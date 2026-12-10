@@ -16,5 +16,6 @@
   "fmMenu.compress": "Compactar (.tar.gz)",
   "fmMenu.extractHere": "Extrair aqui",
   "fmMenu.preview": "Visualizar",
-  "fmMenu.showLinkTarget": "Mostrar destino do link"
+  "fmMenu.showLinkTarget": "Mostrar destino do link",
+  "fmMenu.reveal": "Mostrar no gerenciador de arquivos"
 }

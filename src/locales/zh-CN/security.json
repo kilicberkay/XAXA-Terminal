@@ -1,5 +1,4 @@
 {
-  "security.cancel": "取消",
   "security.close": "关闭",
   "security.loading": "正在加载…",
   "security.resetWord": "重置",
@@ -66,5 +65,7 @@
   "security.vaultLocationHelp": "将 vault.xaxa 存储在同步文件夹（Syncthing、Nextcloud、iCloud、Git）中，外部更改将自动合并。",
   "security.vaultLocationChoose": "选择文件夹",
   "security.vaultLocationReset": "默认",
-  "security.vaultLocationUpdated": "保险库文件夹已更新。"
+  "security.vaultLocationUpdated": "保险库文件夹已更新。",
+  "security.importSettings": "同时应用文件中保存的设置",
+  "security.importSettingsHelp": "编辑器、Shell、日志文件夹、剪贴板、X11 和更新设置保持不变；防截屏保护和自动锁定只能变得更严格。"
 }

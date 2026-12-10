@@ -13,14 +13,16 @@
   "snippets.command": "Commande",
   "snippets.multilineHelp": "Les commandes multilignes sont envoyées ligne par ligne.",
   "snippets.executeOnEnter": "Exécuter avec Entrée",
-  "snippets.deleteTitle": "Supprimer la commande",
-  "snippets.deleteConfirm": "La commande « {name} » sera supprimée.",
   "snippets.search": "Filtrer les extraits",
   "snippets.searchPlaceholder": "Filtrer les extraits…",
   "snippets.noMatch": "Aucun extrait correspondant.",
-  "snippets.confirmBroadcast": "Diffuser vers tous les volets ?",
+  "snippets.confirmBroadcast": "Exécuter dans tous les terminaux en multi-exécution ?",
   "snippets.broadcastRun": "Exécuter",
   "snippets.varsHelp": "Ce snippet contient des variables. Les valeurs sont saisies dans le terminal telles qu'elles ont été entrées.",
   "snippets.varsRun": "Envoyer",
-  "snippets.varsTitle": "Renseigner les valeurs"
+  "snippets.varsTitle": "Renseigner les valeurs",
+  "snippets.deleted": "Commande « {name} » supprimée",
+  "snippets.undo": "Annuler",
+  "snippets.runFocused": "Exécuter uniquement dans le volet actif",
+  "snippets.runFocusedFor": "Exécuter la commande {name} uniquement dans le volet actif"
 }

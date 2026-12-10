@@ -2,5 +2,6 @@
   "app.contentProtectionFailed": "تعذّر تفعيل الحماية من التقاط الشاشة: {error}",
   "app.connecting": "جارٍ الاتصال…",
   "app.disconnected": "انقطع الاتصال",
-  "app.reconnect": "إعادة الاتصال"
+  "app.reconnect": "إعادة الاتصال",
+  "app.editProfile": "تعديل الملف الشخصي"
 }

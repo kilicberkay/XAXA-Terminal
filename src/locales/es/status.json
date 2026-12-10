@@ -21,5 +21,22 @@
   "status.transfersActive": "En curso: {count}",
   "status.transfersDone": "{pct} completado",
   "status.transfersLeft": "quedan {time}",
-  "status.transfersFailed": "Fallidas o incompletas: {count}"
+  "status.transfersFailed": "Fallidas o incompletas: {count}",
+  "status.broadcastTabs": {
+    "one": "en {count} pestaña",
+    "many": "en {count} de pestañas",
+    "other": "en {count} pestañas"
+  },
+  "status.broadcastHidden": {
+    "one": "{count} oculto, no recibe",
+    "many": "{count} de ocultos, no reciben",
+    "other": "{count} ocultos, no reciben"
+  },
+  "status.broadcastHiddenTitle": "Los paneles unidos ocultos por maximizar o por el diseño no reciben la multiejecución hasta que vuelven a mostrarse",
+  "status.zoomReset": "Restablecer el zoom del terminal ({pct})",
+  "status.zoomResetShortcut": "Zoom del terminal: haz clic para volver al tamaño de fuente guardado ({keys})",
+  "status.github": "GitHub",
+  "status.snippets": "Fragmentos",
+  "status.history": "Historial",
+  "status.releaseNotes": "Notas de la versión v{version}"
 }

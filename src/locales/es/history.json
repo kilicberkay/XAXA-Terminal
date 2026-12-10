@@ -1,0 +1,82 @@
+{
+  "history.search": "Buscar en el historial",
+  "history.range": "Periodo",
+  "history.rangeToday": "Hoy",
+  "history.range7": "Últimos 7 días",
+  "history.range30": "Últimos 30 días",
+  "history.rangeAll": "Todo",
+  "history.filters": "Filtrar por tipo",
+  "history.filterAll": "Todo",
+  "history.filterConn": "Conexiones",
+  "history.filterHosts": "Hosts",
+  "history.filterSnippets": "Fragmentos",
+  "history.filterFiles": "Archivos",
+  "history.filterSettings": "Ajustes",
+  "history.filterTabs": "Pestañas",
+  "history.filterAlerts": "Alertas",
+  "history.clear": "Borrar historial…",
+  "history.clearTitle": "Borrar historial",
+  "history.clearBody": "Elimina el historial de actividad y los perfiles eliminados que se guardan para restaurarlos. No se puede deshacer.",
+  "history.clearConfirm": "Borrar",
+  "history.cleared": "Historial borrado",
+  "history.loadFailed": "No se pudo cargar el historial: {error}",
+  "history.loading": "Cargando…",
+  "history.empty": "Aún no hay actividad",
+  "history.noMatch": "No hay actividad que coincida",
+  "history.today": "Hoy",
+  "history.yesterday": "Ayer",
+  "history.restore": "Restaurar",
+  "history.restoreFor": "Restaurar: {name}",
+  "history.restored": "Restaurado",
+  "history.showMore": {
+    "one": "Mostrar {count} más",
+    "many": "Mostrar {count} más",
+    "other": "Mostrar {count} más"
+  },
+  "history.noGroup": "sin grupo",
+  "history.ev.conn.open": "Conectado a {name}",
+  "history.ev.conn.close": "Desconectado de {name}",
+  "history.ev.conn.lost": "Conexión perdida: {name}",
+  "history.ev.profile.create": "Perfil creado: {name}",
+  "history.ev.profile.edit": "Perfil editado: {name}",
+  "history.ev.profile.delete": "Perfil eliminado: {name}",
+  "history.ev.group.rename": "Grupo renombrado: {name}",
+  "history.ev.group.move": {
+    "one": "{count} perfil movido a {name}",
+    "many": "{count} de perfiles movidos a {name}",
+    "other": "{count} perfiles movidos a {name}"
+  },
+  "history.ev.group.remove": "Grupo quitado: {name}",
+  "history.ev.snippet.create": "Fragmento creado: {name}",
+  "history.ev.snippet.edit": "Fragmento editado: {name}",
+  "history.ev.snippet.delete": "Fragmento eliminado: {name}",
+  "history.ev.snippet.run": "Fragmento ejecutado: {name}",
+  "history.ev.transfer.done": "Transferencia completada: {name}",
+  "history.ev.transfer.fail": "Transferencia fallida: {name}",
+  "history.ev.settings.change": {
+    "one": "{count} ajuste cambiado",
+    "many": "{count} de ajustes cambiados",
+    "other": "{count} ajustes cambiados"
+  },
+  "history.ev.settings.import": {
+    "one": "Ajustes importados: {count} cambio",
+    "many": "Ajustes importados: {count} de cambios",
+    "other": "Ajustes importados: {count} cambios"
+  },
+  "history.ev.vault.import": {
+    "one": "{name} importado: {count} perfil añadido",
+    "many": "{name} importado: {count} de perfiles añadidos",
+    "other": "{name} importado: {count} perfiles añadidos"
+  },
+  "history.ev.vault.export": "Exportación cifrada guardada: {name}",
+  "history.ev.hosts.import": {
+    "one": "{count} host importado de {name}",
+    "many": "{count} de hosts importados de {name}",
+    "other": "{count} hosts importados de {name}"
+  },
+  "history.ev.tab.close": "Pestaña cerrada: {name}",
+  "history.ev.vault.lock": "Bóveda bloqueada",
+  "history.ev.history.restore": "Restaurado: {name}",
+  "history.ev.alert": "{name}",
+  "history.restoreUnavailable": "Este cambio ya no se puede restaurar: el elemento se ha modificado, restaurado o eliminado definitivamente desde entonces."
+}

@@ -21,6 +21,11 @@ pub struct FileEntry {
     pub mtime: Option<i64>,
     /// unix permission bits
     pub perms: Option<u32>,
+    /// numeric owner/group ids
+    pub uid: Option<u32>,
+    pub gid: Option<u32>,
+    /// symlink target text (symlinks only)
+    pub target: Option<String>,
 }
 
 /// Command error: short user-facing message; an `err!` key translated by the UI, or plain text.
@@ -189,12 +194,15 @@ mod tests {
             size: u64::from(u32::MAX) + 1,
             mtime: Some(1_700_000_000),
             perms: Some(0o4755),
+            uid: Some(1000),
+            gid: Some(100),
+            target: Some("../b".into()),
         };
         let v = serde_json::to_value(&e).unwrap();
         assert_eq!(
             v,
             json!({"name": "a b.txt", "path": "/home/u/a b.txt", "kind": "symlink", "size": 4_294_967_296u64,
-                   "mtime": 1_700_000_000, "perms": 2541})
+                   "mtime": 1_700_000_000, "perms": 2541, "uid": 1000, "gid": 100, "target": "../b"})
         );
         api_ts::assert_matches("FileEntry", &v);
 
@@ -202,10 +210,15 @@ mod tests {
         let e = FileEntry {
             mtime: None,
             perms: None,
+            uid: None,
+            gid: None,
+            target: None,
             ..e
         };
         let v = serde_json::to_value(e).unwrap();
-        assert_eq!((&v["mtime"], &v["perms"]), (&json!(null), &json!(null)));
+        for k in ["mtime", "perms", "uid", "gid", "target"] {
+            assert_eq!(v[k], json!(null), "{k}");
+        }
     }
 
     #[test]

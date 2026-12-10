@@ -13,6 +13,7 @@ import {
   paletteColors,
   patternError,
   regexMatches,
+  REGEX_TIMEOUT_MS,
   regexTooSlow,
   type HighlightRule,
 } from "./keywordHighlight";
@@ -104,10 +105,23 @@ describe("regex rules (worker)", () => {
     String.raw`^(.*?,){11}P`,
     String.raw`\w*\w*\w*\w*!`,
   ])("catastrophic %s is reported slow instead of hanging", async (p) => {
-    const t0 = performance.now();
-    expect(await regexTooSlow(p, false)).toBe(true);
-    expect(performance.now() - t0).toBeLessThan(2000);
-  });
+    // Fake timeout clock, real worker: the answer comes exactly when the job's budget runs out (worker start-up is not
+    // part of the budget, so a loaded machine cannot make this flaky)
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let result: boolean | undefined;
+      void regexTooSlow(p, false).then((r) => (result = r));
+      await vi.waitUntil(() => vi.getTimerCount() > 0, { timeout: 10_000 });
+      vi.advanceTimersByTime(REGEX_TIMEOUT_MS - 1);
+      await Promise.resolve();
+      expect(result).toBeUndefined();
+      vi.advanceTimersByTime(1);
+      await vi.waitUntil(() => result !== undefined);
+      expect(result).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 30_000);
 
   it("a normal regex passes the check, also right after a slow one", async () => {
     expect(await regexTooSlow(String.raw`(a+)+$`, false)).toBe(true);
@@ -316,14 +330,21 @@ describe("highlightTerminal", () => {
       rule(String.raw`code \d+`, { id: "re", regex: true, color: "green" }),
     ]);
     await write(term, "a".repeat(60) + " code 42\r\n");
-    const t0 = performance.now();
+    // The main thread never runs a regex rule: every RegExp execution goes through exec (also test/matchAll/replace)
+    const exec = vi.spyOn(RegExp.prototype, "exec");
     h.scan();
-    expect(performance.now() - t0).toBeLessThan(50); // the main thread never runs the regex
+    const ran = exec.mock.contexts.map((r) => (r as RegExp).source);
+    exec.mockRestore();
+    expect(ran.filter((src) => src.includes("(a|a)*b") || src.includes(String.raw`code \d+`))).toEqual([]);
     expect(live()).toEqual([]);
-    await vi.waitFor(() => expect(onSlow).toHaveBeenCalledWith("bad"), { timeout: 2000 });
-    await vi.waitFor(() => {
-      h.scan();
-      expect(live()).toEqual([[0, 61, 7, "#00ff00"]]);
-    });
-  });
+    // Wait ceilings only (worker start-up under load), not timing assertions
+    await vi.waitFor(() => expect(onSlow).toHaveBeenCalledWith("bad"), { timeout: 10_000 });
+    await vi.waitFor(
+      () => {
+        h.scan();
+        expect(live()).toEqual([[0, 61, 7, "#00ff00"]]);
+      },
+      { timeout: 10_000 },
+    );
+  }, 30_000);
 });

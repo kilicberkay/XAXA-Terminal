@@ -16,5 +16,15 @@
   "home.shortcuts": "الاختصارات",
   "home.keyCommandPalette": "لوحة الأوامر",
   "home.keyPrevTab": "التبويب السابق",
-  "home.keyLockVault": "قفل الخزنة"
+  "home.keyLockVault": "قفل الخزنة",
+  "home.checklist": "البدء",
+  "home.checklistHide": "إخفاء قائمة البدء",
+  "home.checklistDone": "تم",
+  "home.checklistHost": "أضف خادمًا أو استورد ملف ~/.ssh/config",
+  "home.checklistPalette": "جرّب لوحة الأوامر",
+  "home.checklistPaletteOpen": "فتح",
+  "home.checklistTheme": "اختر سمة ولون تمييز",
+  "home.checklistThemeOpen": "إعدادات المظهر",
+  "home.clearRecent": "مسح",
+  "home.clearRecentLabel": "مسح الجلسات الأخيرة"
 }

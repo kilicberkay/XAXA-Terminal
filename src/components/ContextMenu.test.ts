@@ -113,3 +113,118 @@ describe("ContextMenu", () => {
     expect(onclose).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("ContextMenu — submenus, disabled items and filter", () => {
+  function setupSub() {
+    const pick = vi.fn();
+    const items: MenuItem[] = [
+      { label: "Edit", icon: "edit", run: vi.fn() },
+      { label: "Off", icon: "x", disabled: true, run: pick },
+      {
+        label: "Color",
+        icon: "check",
+        children: [
+          { label: "Red", icon: "check", swatch: "bg-red-500", run: () => pick("red") },
+          { label: "Blue", icon: "check", run: () => pick("blue") },
+        ],
+      },
+    ];
+    const onclose = vi.fn();
+    render(ContextMenu, { x: 0, y: 0, items, onclose });
+    return { pick, onclose };
+  }
+
+  it("checked items are menuitemradio with aria-checked and stay keyboard-navigable", async () => {
+    const pick = vi.fn();
+    const items: MenuItem[] = [
+      { label: "One", icon: "terminal", checked: true, run: () => pick(1) },
+      { label: "Two", icon: "terminal", checked: false, run: () => pick(2) },
+    ];
+    render(ContextMenu, { x: 0, y: 0, items, onclose: vi.fn() });
+    await tick();
+    expect(screen.queryAllByRole("menuitem")).toHaveLength(0);
+    const radios = screen.getAllByRole("menuitemradio");
+    expect(radios.map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+    expect(document.activeElement).toBe(radios[0]);
+    await fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(radios[1]);
+    await fireEvent.click(radios[1]);
+    expect(pick).toHaveBeenCalledWith(2);
+  });
+
+  it("a disabled item can't run and arrow keys skip it", async () => {
+    const { pick, onclose } = setupSub();
+    await tick();
+    expect((item("Off") as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(item("Off"));
+    expect(pick).not.toHaveBeenCalled();
+    expect(onclose).not.toHaveBeenCalled();
+    await fireEvent.keyDown(screen.getAllByRole("menu")[0], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(item("Color"));
+  });
+
+  it("ArrowRight opens a submenu and focuses its first item; ArrowLeft closes it and focus goes back", async () => {
+    setupSub();
+    await tick();
+    item("Color").focus();
+    expect(item("Color").getAttribute("aria-haspopup")).toBe("menu");
+    await fireEvent.keyDown(item("Color"), { key: "ArrowRight" });
+    await tick();
+    expect(item("Color").getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getAllByRole("menu")).toHaveLength(2);
+    expect(document.activeElement).toBe(item("Red"));
+    // Arrow keys stay inside the submenu
+    await fireEvent.keyDown(item("Red"), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(item("Blue"));
+    await fireEvent.keyDown(item("Blue"), { key: "ArrowLeft" });
+    await tick();
+    expect(screen.getAllByRole("menu")).toHaveLength(1);
+    expect(document.activeElement).toBe(item("Color"));
+  });
+
+  it("Escape in a submenu closes only the submenu", async () => {
+    const { onclose } = setupSub();
+    await tick();
+    await fireEvent.click(item("Color"));
+    await tick();
+    await fireEvent.keyDown(item("Red"), { key: "Escape" });
+    await tick();
+    expect(screen.getAllByRole("menu")).toHaveLength(1);
+    expect(onclose).not.toHaveBeenCalled();
+  });
+
+  it("a submenu item runs its action and closes the whole menu", async () => {
+    const { pick, onclose } = setupSub();
+    await fireEvent.click(item("Color"));
+    await tick();
+    expect(item("Red").querySelector(".bg-red-500")).toBeTruthy();
+    await fireEvent.click(item("Blue"));
+    expect(pick).toHaveBeenCalledWith("blue");
+    expect(onclose).toHaveBeenCalledTimes(1);
+  });
+
+  it("long menus get a filter field matching label and hint; Enter runs the first match", async () => {
+    const run = vi.fn();
+    const items: MenuItem[] = Array.from({ length: 13 }, (_, i) => ({
+      label: `host-${i}`,
+      icon: "server",
+      hint: i === 7 ? "Staging" : undefined,
+      run: () => run(i),
+    }));
+    const onclose = vi.fn();
+    render(ContextMenu, { x: 0, y: 0, items, onclose });
+    await tick();
+    const box = screen.getByRole("searchbox", { name: "Filter…" });
+    expect(document.activeElement).toBe(box);
+    await fireEvent.input(box, { target: { value: "stag" } });
+    expect(screen.getAllByRole("menuitem").map((b) => b.textContent?.trim())).toEqual(["host-7 Staging"]);
+    await fireEvent.keyDown(box, { key: "Enter" });
+    expect(run).toHaveBeenCalledWith(7);
+    expect(onclose).toHaveBeenCalledTimes(1);
+  });
+
+  it("short menus have no filter field", () => {
+    setup();
+    expect(screen.queryByRole("searchbox")).toBeNull();
+  });
+});

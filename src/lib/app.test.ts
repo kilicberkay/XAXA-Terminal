@@ -446,9 +446,10 @@ describe("tabs", () => {
 
     // renameTab, focusAdjacentPane, bell, closeAllTabs
     a.renameTab(t.id, "  Production  ");
-    expect(t.title).toBe("Production");
+    expect(t).toMatchObject({ title: "Production", renamed: true });
+    // An empty name gives the automatic name back
     a.renameTab(t.id, "   ");
-    expect(t.title).toBe("Production");
+    expect(t).toMatchObject({ title: "Local terminal", renamed: false });
 
     a.splitPane(t);
     const [p1, p2] = t.panes;
@@ -469,6 +470,119 @@ describe("tabs", () => {
     a.closeAllTabs();
     expect(a.app.tabs).toEqual([]);
     expect(t2.id).toBeTruthy();
+  });
+});
+
+describe("tab extras", () => {
+  it("OSC title is only a tooltip by default; when allowed it names a tab the user didn't rename; it follows the focused pane", () => {
+    a.openLocal(null);
+    const t = tab();
+    const p1 = t.panes[0];
+    a.setPaneTitle(t, p1, "vim notes.txt");
+    expect(t.title).toBe("Local terminal");
+    expect(a.paneLabel(t, p1)).toBe("Local terminal #1");
+    a.settings.programTabTitle = true;
+    a.syncTitle(t);
+    expect(t.title).toBe("vim notes.txt");
+    const p2 = a.splitPane(t)!;
+    a.focusPane(t, p2);
+    expect(t.title).toBe("Local terminal");
+    a.setPaneTitle(t, p1, "htop");
+    expect(t.title).toBe("Local terminal");
+    a.focusPane(t, p1);
+    expect(t.title).toBe("htop");
+    expect(a.paneLabel(t, p1)).toBe("htop #1");
+    expect(a.paneLabel(t, p2)).toBe("Local terminal #2");
+    a.renamePane(p2, "  logs ");
+    expect(a.paneLabel(t, p2)).toBe("logs");
+    a.renamePane(p2, "");
+    expect(a.paneLabel(t, p2)).toBe("Local terminal #2");
+    // A renamed tab keeps its name; clearing it brings the program title back
+    a.renameTab(t.id, "Build");
+    a.setPaneTitle(t, p1, "make");
+    expect(t.title).toBe("Build");
+    a.renameTab(t.id, "");
+    expect(t.title).toBe("make");
+    a.settings.programTabTitle = false;
+  });
+
+  it("reopens the last closed tabs (at most 10) with their name and color; nothing left shows a note", () => {
+    a.openLocal(null);
+    const t = tab();
+    a.renameTab(t.id, "Build");
+    a.setTabColor(t, "green");
+    a.closeTab(t.id);
+    expect(a.closedTabCount()).toBe(1);
+    a.reopenClosedTab();
+    expect(tab()).toMatchObject({ kind: "local", title: "Build", renamed: true, color: "green" });
+    expect(a.closedTabCount()).toBe(0);
+    for (let i = 0; i < 12; i++) a.openLocal(null);
+    a.closeAllTabs();
+    expect(a.closedTabCount()).toBe(10);
+    // Port forwarding is not remembered
+    a.openForwards();
+    a.closeTab(tab().id);
+    expect(a.closedTabCount()).toBe(10);
+    for (let i = 0; i < 10; i++) a.reopenClosedTab();
+    expect(a.closedTabCount()).toBe(0);
+    const before = a.app.tabs.length;
+    a.reopenClosedTab();
+    expect(a.app.tabs.length).toBe(before);
+  });
+
+  it("serial tabs reopen but are not duplicated; tab color falls back to the profile", () => {
+    a.openSerial("/dev/ttyUSB0", 9600);
+    const s = tab();
+    a.duplicateTab(s);
+    expect(a.app.tabs).toHaveLength(1);
+    a.closeTab(s.id);
+    a.reopenClosedTab();
+    expect(tab()).toMatchObject({ kind: "serial", serial: { port: "/dev/ttyUSB0", baud: 9600 } });
+    expect(a.tabColor(tab())).toBeUndefined();
+    a.setTabColor(tab(), "red");
+    expect(a.tabColor(tab())).toBe("red");
+  });
+
+  it("moveActiveTab moves one place without wrapping", () => {
+    a.openLocal(null);
+    const first = tab().id;
+    a.openLocal(null);
+    const second = tab().id;
+    a.moveActiveTab(1);
+    expect(a.app.order).toEqual([first, second]);
+    a.moveActiveTab(-1);
+    expect(a.app.order).toEqual([second, first]);
+    a.moveActiveTab(-1);
+    expect(a.app.order).toEqual([second, first]);
+  });
+
+  it("broadcast scope: join all, leave all; hidden joined panes are counted apart", () => {
+    a.openLocal(null);
+    const t1 = tab();
+    a.splitPane(t1);
+    a.openLocal(null);
+    const t2 = tab();
+    for (const [i, p] of [...t1.panes, ...t2.panes].entries()) a.setPaneTerm(p, `term${i}`);
+    a.broadcastAll();
+    expect(a.app.multiExec).toBe(true);
+    expect(a.broadcastScope()).toEqual({ panes: 3, tabs: 2, hidden: 0 });
+    a.toggleZoom(t1);
+    expect(a.broadcastScope()).toEqual({ panes: 2, tabs: 2, hidden: 1 });
+    a.broadcastNone();
+    expect(a.broadcastScope()).toEqual({ panes: 0, tabs: 0, hidden: 0 });
+    expect(a.app.multiExec).toBe(true);
+  });
+
+  it("reconnectState and reconnectTab: terminal tabs restart ended panes only", () => {
+    a.openLocal(null);
+    const t = tab();
+    const p = t.panes[0];
+    a.setPaneTerm(p, "term1");
+    expect(a.reconnectState(t)).toBeNull();
+    a.markExited(p, 0);
+    expect(a.reconnectState(t)).toBe("reconnect");
+    a.reconnectTab(t);
+    expect(p).toMatchObject({ exited: false, key: 1 });
   });
 });
 
@@ -1046,6 +1160,36 @@ describe("pane sources", () => {
     await settle();
     expect(t.panes[1].source).toMatchObject({ kind: "ssh", connId: "c10" });
   });
+
+  it("Telnet pane: its own session, no SSH connection; restart reopens it and broadcast reaches it", async () => {
+    const tel = prof("t1", { protocol: "telnet", port: 23, autoLog: true });
+    a.app.profiles = [tel];
+    a.openLocal(null);
+    const t = tab();
+    await a.launchInNewPane(t, { kind: "telnet", profile: tel });
+    const p = t.panes[1];
+    expect(p.source).toEqual({ kind: "telnet", host: "t1.example", port: 23, profileId: "t1", title: "server-t1" });
+    expect(p.connecting).toBeFalsy();
+    expect(a.io.of("ssh_connect")).toEqual([]);
+    expect(a.paneConnId(t, p)).toBeNull();
+    // Automatic logging follows the Telnet profile, as in a Telnet tab
+    expect(a.autoLogFor(t, p)).toMatchObject({ name: "server-t1" });
+
+    a.markExited(p, 0);
+    const key = p.key;
+    a.restartPane(t, p);
+    expect(p).toMatchObject({ exited: false, key: key + 1, source: { kind: "telnet" } });
+
+    a.setPaneTerm(t.panes[0], "term-0");
+    a.setPaneTerm(p, "term-1");
+    a.setMultiExec(true);
+    a.sendInput(t.panes[0], "ls\r");
+    await settle();
+    expect(a.io.of("term_write").map((w) => w.termId).sort()).toEqual(["term-0", "term-1"]);
+    a.splitPane(t);
+    expect(t.panes).toHaveLength(3);
+    expect(t.panes[2].source ?? null).toBeNull();
+  });
 });
 
 describe("pane size and zoom", () => {
@@ -1225,6 +1369,15 @@ describe("broadcast input", () => {
     a.runSnippet("uptime", true);
     await settle();
     expect(writes()).toEqual([["t1", "uptime\r"], ["t2", "uptime\r"]]);
+  });
+
+  it("runSnippet: broadcast false sends only to the focused pane even with multi-exec on", async () => {
+    threePanes();
+    a.app.activeId = a.app.tabs[0].id;
+    a.setMultiExec(true);
+    a.runSnippet("uptime", true, "Up", { broadcast: false });
+    await settle();
+    expect(writes()).toEqual([["t2", "uptime\r"]]);
   });
 
   it("runSnippet: if the focused pane was removed from the group the command goes only to it (same rule as sendInput)", async () => {

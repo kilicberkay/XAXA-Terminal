@@ -56,6 +56,7 @@
   "err.ftp.tlsUnsupported": "Sunucu TLS'i (FTPES) desteklemiyor. Şifrelemesiz bağlanmak için oturumun protokolünü FTP olarak değiştir.",
   "err.ftp.tooManyConnections": "FTP sunucusu daha fazla bağlantı kabul etmiyor: {error}",
   "err.ftp.tooManyEntries": "Klasörde çok fazla öğe var (sınır {limit})",
+  "err.history.invalid": "Geçersiz geçmiş kaydı",
   "err.keygen.copyFailed": "Açık anahtar sunucuya eklenemedi: {error}",
   "err.keygen.exists": "~/.ssh içinde bu adda bir anahtar zaten var.",
   "err.keygen.failed": "Anahtar oluşturulamadı: {error}",
@@ -90,6 +91,7 @@
   "err.profile.name": "Profil adı 1-100 karakter olmalı",
   "err.profile.proxyPassword": "Proxy parolası 1–255 bayt olmalı ve bir proxy kullanıcı adı gerektirir",
   "err.profile.notFound": "Profil bulunamadı",
+  "err.profile.exists": "Bu kimliğe sahip bir oturum zaten var",
   "err.profile.read": "Profil dosyası okunamadı: {error}",
   "err.profile.startupCommand": "Başlangıç komutu en fazla 500 karakter olabilir.",
   "err.profile.tunnels": "Kayıtlı tüneller geçersiz (en fazla 20, geçerli port ve hedeflerle).",
@@ -223,5 +225,9 @@
   "err.x11.refused": "X11 yönlendirme: sunucu isteği reddetti (sshd_config içinde X11Forwarding kapalı olabilir veya sunucuda xauth eksik).",
   "err.x11.badDisplay": "X11 yönlendirme: \"{display}\" geçerli bir X ekranı değil (örn. :0, localhost:10.0 veya 127.0.0.1:0.0). Ayarlar'dan düzelt.",
   "err.x11.xauthMissing": "Güvenilmeyen X11 yönlendirme xauth gerektirir, Windows'taki X sunucuları bunu genelde sağlamaz. Oturumu düzenle › Diğer seçenekler altında 'Güvenilen X11 yönlendirme (-Y)' seçeneğini aç, sonra yeniden bağlan.",
-  "err.log.autoOpen": "{dir} içinde otomatik oturum günlüğü oluşturulamadı: {error}. Ayarlar › Terminal bölümünden başka bir günlük klasörü seçin veya bu oturum için “Oturumları otomatik kaydet” seçeneğini kapatın."
+  "err.log.autoOpen": "{dir} içinde otomatik oturum günlüğü oluşturulamadı: {error}. Ayarlar › Terminal bölümünden başka bir günlük klasörü seçin veya bu oturum için “Oturumları otomatik kaydet” seçeneğini kapatın.",
+  "err.profile.tags": "En fazla 20 etiket; her biri en fazla 32 karakter olmalı ve virgül içermemeli.",
+  "err.profile.notes": "Notlar en fazla 2000 karakter olabilir.",
+  "err.fs.special": "Bağlantılar ve özel dosyalar aktarılmaz",
+  "err.window.notTab": "Bu pencere bu şekilde kapatılamaz"
 }

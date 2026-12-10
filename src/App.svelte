@@ -1,14 +1,19 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
+  import { version } from "../package.json";
   import type { UnlistenFn } from "@tauri-apps/api/event";
   import { api, onFtpClosed, onSshClosed, onSshWarning, onTermExit, onVaultLocked } from "./lib/api";
   import {
     activeTab,
     app,
+    closeTab,
+    confirmCloseTabs,
     connectFtpTab,
     connectTab,
     cycleTab,
     focusAdjacentPane,
+    focusedPane,
+    focusPane,
     handleFtpClosed,
     handleSshClosed,
     handleSshWarning,
@@ -17,17 +22,34 @@
     liveConnections,
     loadShells,
     lockVault,
+    moveActiveTab,
+    readStore,
     openLocal,
+    paneConnId,
+    reopenClosedTab,
     requestClosePane,
+    runSnippet,
+    setMultiExec,
     splitPane,
+    toggleRecording,
     toggleZoom,
     tabStatus,
     vaultLocked,
+    writeStore,
   } from "./lib/app.svelte";
+  import { linkWindows } from "./lib/tabWindows.svelte";
+  import { tabWindow } from "./lib/windowRole";
   import { isRtl, t } from "./lib/i18n.svelte";
-  import { comboOf, settings, shortcut, SHORTCUT_IDS, zoomFont, type ShortcutId } from "./lib/settings.svelte";
+  import { comboOf, isMac, settings, shortcut, SHORTCUT_IDS, zoomFont, type ShortcutId } from "./lib/settings.svelte";
   import { errorText, toast } from "./lib/toast.svelte";
+  import { closeDrawer, drawer, openDrawer } from "./lib/drawer.svelte";
+  import { transfers } from "./lib/transfers.svelte";
+  import { plainNotes, releaseUrl, takeWhatsNew } from "./lib/updates.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
+  import Drawer from "./components/Drawer.svelte";
+  import HistoryPanel from "./components/HistoryPanel.svelte";
+  import SnippetsPanel from "./components/SnippetsPanel.svelte";
+  import TransferList from "./components/fm/TransferList.svelte";
   import ConnectDialogs from "./components/ConnectDialogs.svelte";
   import FileManager from "./components/FileManager.svelte";
   import ExternalEditList from "./components/fm/ExternalEditList.svelte";
@@ -45,17 +67,68 @@
 
   const locked = $derived(app.vault !== "unlocked");
   let paletteOpen = $state(false);
+  let paletteMode = $state<"commands" | "shortcuts">("commands");
   // The command palette closes on lock (other dialogs are closed in vaultLocked)
   $effect(() => {
     if (locked) paletteOpen = false;
   });
+
+  // The drawer shows vault data (snippets, history, hosts): it closes on lock
+  $effect(() => {
+    if (locked) untrack(() => closeDrawer(false));
+  });
+
+  // After an update: the release notes saved with the download, once, after the first unlock
+  let whatsNew = $state("");
+  $effect(() => {
+    if (locked || tabWindow) return;
+    const notes = takeWhatsNew(version);
+    if (notes) {
+      whatsNew = notes;
+      untrack(() => openDrawer("whatsnew"));
+    }
+  });
+
+  const DRAWER_TITLE = {
+    snippets: "status.snippets",
+    history: "status.history",
+    transfers: "status.transfers",
+    connections: "status.openConnections",
+    whatsnew: "drawer.whatsNew",
+  } as const;
+  const transferConns = $derived([...new Set(transfers.map((x) => x.connId))]);
+  let confirmDisconnect = $state<string | null>(null);
+
+  function showConnection(connId: string): void {
+    for (const tab of app.tabs) {
+      const pane = tab.panes.find((p) => paneConnId(tab, p) === connId);
+      if (tab.connId !== connId && !pane) continue;
+      app.activeId = tab.id;
+      if (pane) focusPane(tab, pane);
+      app.focusSeq++;
+      return;
+    }
+  }
+
+  /** After the inline confirm closes, focus goes back to the row's disconnect button (the confirm buttons are gone) */
+  async function endConfirm(connId: string): Promise<void> {
+    confirmDisconnect = null;
+    await tick();
+    document.querySelector<HTMLElement>(`[data-disconnect="${CSS.escape(connId)}"]`)?.focus();
+  }
+
+  function disconnect(connId: string): void {
+    void endConfirm(connId);
+    // ssh-closed with no reason follows: tabs show disconnected and no auto-reconnect starts
+    api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error"));
+  }
 
   // Profiles and snippets load when the vault unlocks (initVault → vaultOpened)
   onMount(() => {
     void initVault();
     void loadShells();
     let disposed = false;
-    const unlisten: UnlistenFn[] = [];
+    const unlisten: UnlistenFn[] = [linkWindows()];
     for (const p of [
       onTermExit(handleTermExit),
       onSshClosed(handleSshClosed),
@@ -74,9 +147,15 @@
   // Ctrl+wheel must not zoom the page (TerminalPane changes the font size in the terminal)
     const noZoom = (e: WheelEvent) => e.ctrlKey && e.preventDefault();
     addEventListener("wheel", noZoom, { passive: false });
+    // Timers do not run while the OS sleeps: a tick that comes much later than planned means the machine slept
+    let lastTick = Date.now();
     const idleTimer = setInterval(() => {
+      const now = Date.now();
+      const slept = now - lastTick > SLEEP_GAP_MS;
+      lastTick = now;
       const min = settings.autoLockMinutes;
-      if (min > 0 && Date.now() - lastActivity >= min * 60_000) lockVault();
+      const last = Math.max(lastActivity, Number(readStore(ACTIVITY_KEY)) || 0);
+      if (min > 0 && (slept || now - last >= min * 60_000)) lockVault();
     }, 10_000);
     return () => {
       disposed = true;
@@ -94,6 +173,7 @@
   });
 
   $effect(() => {
+    if (tabWindow) return; // tray and startup settings belong to the main window
     const enabled = settings.closeToTray;
     api.setCloseToTray(enabled, t("settings.trayShow"), t("settings.trayQuit")).catch((e) => {
       if (enabled) toast(t("settings.trayFailed", { error: errorText(e) }), "error");
@@ -101,14 +181,22 @@
   });
 
   $effect(() => {
-    api.setStartMinimized(settings.startMinimized).catch(() => {});
+    if (!tabWindow) api.setStartMinimized(settings.startMinimized).catch(() => {});
   });
 
-  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
-
+  // Larger than background timer throttling (WebViews may delay hidden-window timers to once a minute)
+  const SLEEP_GAP_MS = 3 * 60_000;
   // Auto-lock: last keyboard/mouse/touch activity in the window (xterm included)
   let lastActivity = Date.now();
-  const touch = () => (lastActivity = Date.now());
+  // Shared with the other windows (moved tabs) at most every 10 s: work in any window keeps the vault open
+  const ACTIVITY_KEY = "xaxa.lastActivity";
+  let lastShared = 0;
+  function touch(): void {
+    lastActivity = Date.now();
+    if (lastActivity - lastShared < 10_000) return;
+    lastShared = lastActivity;
+    writeStore(ACTIVITY_KEY, String(lastActivity));
+  }
 
   // In the capture phase: takes only app shortcuts before xterm sees them.
   // Plain Ctrl+letter is left to the terminal (Ctrl+B / Ctrl+K only outside the terminal).
@@ -127,21 +215,20 @@
 
     // Ctrl+Alt+Arrow: focus between split panes; Ctrl+Alt+1..9: tab (in the terminal Ctrl+1..9 are control characters)
     if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey) {
-      if (document.querySelector('dialog[open], [role="alertdialog"][aria-modal="true"]')) return;
       const vertical = e.key === "ArrowUp" || e.key === "ArrowDown";
-      // In RTL the grid columns run right to left
-      const back = vertical ? "ArrowUp" : isRtl() ? "ArrowRight" : "ArrowLeft";
-      if (vertical || e.key === "ArrowLeft" || e.key === "ArrowRight") {
-        if (tab) focusAdjacentPane(tab, e.key === back ? -1 : 1, vertical);
-      } else if (/^Digit[1-9]$/.test(e.code) && e.key === e.code.slice(5) && !e.getModifierState?.("AltGraph")) {
-        // If e.key is not a digit, a character is typed with AltGr (e.g. AltGr+7 = "{" on Turkish Q): left to the terminal
-        switchTab(e.code);
-      } else {
+      const arrow = vertical || e.key === "ArrowLeft" || e.key === "ArrowRight";
+      // If e.key is not a digit, a character is typed with AltGr (e.g. AltGr+7 = "{" on Turkish Q): left to the terminal
+      const digit = /^Digit[1-9]$/.test(e.code) && e.key === e.code.slice(5) && !e.getModifierState?.("AltGraph");
+      if (arrow || digit) {
+        if (document.querySelector('dialog[open], [role="alertdialog"][aria-modal="true"]')) return;
+        // In RTL the grid columns run right to left
+        const back = vertical ? "ArrowUp" : isRtl() ? "ArrowRight" : "ArrowLeft";
+        if (!arrow) switchTab(e.code);
+        else if (tab) focusAdjacentPane(tab, e.key === back ? -1 : 1, vertical);
+        e.preventDefault();
+        e.stopPropagation();
         return;
       }
-      e.preventDefault();
-      e.stopPropagation();
-      return;
     }
 
     const combo = comboOf(e);
@@ -151,16 +238,27 @@
     if (e.target instanceof Element && e.target.closest("[data-shortcut-recorder]")) return;
     // Plain Ctrl+letter/digit belongs to the shell in the terminal (Ctrl+B, Ctrl+K ...); a shortcut only outside the terminal.
     // macOS Cmd never reaches the shell, so Cmd+B / Cmd+K / Cmd+1..9 work in the terminal too.
-    const shellKey = inTerminal && !(isMac && e.metaKey);
+    const shellKey = inTerminal && !(isMac() && e.metaKey);
     const plainLetter = /^Ctrl\+[A-Z]$/.test(combo);
-    const id = shellKey && plainLetter ? undefined : SHORTCUT_IDS.find((x) => shortcut(x) === combo);
+    // Alt+letter/digit/punctuation is the shell's too (readline Alt+B/F/.): in the terminal only a binding the user chose takes it
+    const altPrintable = /^Alt\+(Shift\+)?[^+]$/.test(combo);
+    const id =
+      shellKey && plainLetter
+        ? undefined
+        : SHORTCUT_IDS.find(
+            (x) => shortcut(x) === combo && !(shellKey && altPrintable && settings.shortcuts[x] === undefined),
+          );
     const paletteKey = id === "palette" || (combo === "Ctrl+K" && !shellKey);
 
     // While a modal (<dialog open> or alertdialog) is open, shortcuts must not change tabs behind it; only closing the palette and lock work
-    if (dialogOpen && !(paletteOpen && paletteKey) && id !== "lock") return blockBrowserKeys(e, inTerminal);
+    if (dialogOpen && !(paletteOpen && (paletteKey || id === "shortcutList")) && id !== "lock")
+      return blockBrowserKeys(e, inTerminal);
 
-    if (paletteKey) paletteOpen = !paletteOpen;
-    else if (id) {
+    if (paletteKey || id === "shortcutList") {
+      const mode = paletteKey ? "commands" : "shortcuts";
+      paletteOpen = !(paletteOpen && paletteMode === mode);
+      paletteMode = mode;
+    } else if (id) {
       // Only in the terminal: Ctrl+Shift+Z stays redo in text fields
       if (id === "zoomPane" && !inTerminal) return blockBrowserKeys(e, inTerminal);
       runShortcut(id);
@@ -177,11 +275,18 @@
 
   function runShortcut(id: ShortcutId): void {
     const tab = activeTab();
+    const pane = tab && focusedPane(tab);
     if (id === "newTab") openLocal(null);
-    else if (id === "closeTab") tab && void requestClosePane(tab, tab.focusedPane);
-    else if (id === "splitPane") tab && splitPane(tab);
+    else if (id === "reopenTab") reopenClosedTab();
+    else if (id === "closeTab") tab && void confirmCloseTabs([tab]).then((ok) => ok && closeTab(tab.id));
+    else if (id === "closePane") tab && void requestClosePane(tab, tab.focusedPane);
+    else if (id === "renameTab") tab && (app.renameId = tab.id);
+    else if (id === "splitPane" || id === "splitDown") tab && splitPane(tab, id === "splitDown" ? "col" : "row");
     else if (id === "zoomPane") tab && toggleZoom(tab);
     else if (id === "nextTab" || id === "prevTab") cycleTab(id === "prevTab" ? -1 : 1);
+    else if (id === "moveTabLeft" || id === "moveTabRight") moveActiveTab(id === "moveTabLeft" ? -1 : 1);
+    else if (id === "toggleRecording") tab && pane && toggleRecording(tab, pane);
+    else if (id === "toggleBroadcast") setMultiExec(!app.multiExec);
     else if (id === "toggleSidebar") app.sidebarOpen = !app.sidebarOpen;
     else if (id === "togglePanels") {
       if (tab?.kind === "ssh") tab.sidePanel = !tab.sidePanel;
@@ -197,8 +302,10 @@
    * Browser-specific shortcuts (Save/Print/Reload) are blocked;
    * Ctrl+Shift+R is blocked in the terminal too, so WebView2 doesn't reload the page and drop sessions.
    * stopPropagation is not called, so an open text editor (Ctrl+S) can get the event.
+   * Only with Ctrl/Cmd: Alt alone (macOS Option) types characters such as ß or ®.
    */
   function blockBrowserKeys(e: KeyboardEvent, inTerminal: boolean): void {
+    if (!e.ctrlKey && !e.metaKey) return;
     if (
       (e.shiftKey && e.code === "KeyR") ||
       (!inTerminal && (e.code === "KeyS" || (!e.shiftKey && e.code === "KeyP") || e.code === "KeyR"))
@@ -223,10 +330,10 @@
 <!-- While locked the app is not unmounted (terminals and sessions keep running), only hidden and made inert -->
 <div class="flex h-screen flex-col bg-page text-fg {locked ? 'invisible' : ''}" inert={locked}>
   <TabBar />
-  <div class="flex min-h-0 flex-1">
-    {#if app.sidebarOpen}<Sidebar />{/if}
+  <div class="relative flex min-h-0 flex-1">
+    {#if app.sidebarOpen && !tabWindow}<Sidebar />{/if}
     <main class="relative min-w-0 flex-1">
-      {#if app.tabs.length === 0}<Home />{/if}
+      {#if app.tabs.length === 0 && !tabWindow}<Home />{/if}
       <!-- Tabs are hidden but not removed: terminals survive tab switches -->
       {#each app.tabs as tab (tab.id)}
         <div class="absolute inset-0 {tab.id === app.activeId ? '' : 'invisible'}" inert={tab.id !== app.activeId}>
@@ -248,11 +355,20 @@
                 {#if tab.connecting}
                   <span class="flex items-center gap-2"><Icon name="refresh" class="animate-spin" />{t("app.connecting")}</span>
                 {:else}
-                  <div class="flex flex-col items-center gap-3">
+                  {@const profile = app.profiles.find((p) => p.id === tab.req?.profileId)}
+                  <div class="flex max-w-md flex-col items-center gap-3 px-6 text-center">
                     <span class="flex items-center gap-2"><Icon name="unplug" class="text-danger" />{t("app.disconnected")}</span>
-                    <button type="button" class="btn btn-primary" onclick={() => connectTab(tab)}>
-                      <Icon name="refresh" size={14} />{t("app.reconnect")}
-                    </button>
+                    {#if tab.lastError}<p class="text-xs break-words text-fg-2 select-text">{tab.lastError}</p>{/if}
+                    <div class="flex flex-wrap justify-center gap-2">
+                      <button type="button" class="btn btn-primary" onclick={() => connectTab(tab)}>
+                        <Icon name="refresh" size={14} />{t("app.reconnect")}
+                      </button>
+                      {#if profile}
+                        <button type="button" class="btn" onclick={() => (app.editor = { profile })}>
+                          <Icon name="pencil" size={14} />{t("app.editProfile")}
+                        </button>
+                      {/if}
+                    </div>
                   </div>
                 {/if}
               </div>
@@ -274,11 +390,20 @@
                 {#if tab.connecting}
                   <span class="flex items-center gap-2"><Icon name="refresh" class="animate-spin" />{t("app.connecting")}</span>
                 {:else}
-                  <div class="flex flex-col items-center gap-3">
+                  {@const profile = app.profiles.find((p) => p.id === tab.ftpReq?.profileId)}
+                  <div class="flex max-w-md flex-col items-center gap-3 px-6 text-center">
                     <span class="flex items-center gap-2"><Icon name="unplug" class="text-danger" />{t("app.disconnected")}</span>
-                    <button type="button" class="btn btn-primary" onclick={() => connectFtpTab(tab)}>
-                      <Icon name="refresh" size={14} />{t("app.reconnect")}
-                    </button>
+                    {#if tab.lastError}<p class="text-xs break-words text-fg-2 select-text">{tab.lastError}</p>{/if}
+                    <div class="flex flex-wrap justify-center gap-2">
+                      <button type="button" class="btn btn-primary" onclick={() => connectFtpTab(tab)}>
+                        <Icon name="refresh" size={14} />{t("app.reconnect")}
+                      </button>
+                      {#if profile}
+                        <button type="button" class="btn" onclick={() => (app.editor = { profile })}>
+                          <Icon name="pencil" size={14} />{t("app.editProfile")}
+                        </button>
+                      {/if}
+                    </div>
                   </div>
                 {/if}
               </div>
@@ -289,6 +414,79 @@
         </div>
       {/each}
     </main>
+    <!-- Docked at the end edge: TerminalTab's file panel is at the start edge, so they never overlap (LTR or RTL).
+         With too little room the drawer floats over the main content instead (Drawer.svelte). -->
+    {#if drawer.open}
+      {#key drawer.open}
+        <Drawer title={t(DRAWER_TITLE[drawer.open], { version })} onclose={() => closeDrawer()}>
+          {#if drawer.open === "snippets"}
+            <SnippetsPanel
+              onRun={(command, execute, name, opts) => runSnippet(command, execute, name, opts).then(() => app.focusSeq++)}
+            />
+          {:else if drawer.open === "history"}
+            <HistoryPanel />
+          {:else if drawer.open === "transfers"}
+            {#each transferConns as connId (connId)}
+              <h3 class="px-3 pt-2 text-xs font-medium text-fg-2" dir="auto">{app.connections[connId]?.label ?? connId}</h3>
+              <TransferList {connId} />
+            {:else}
+              <p class="p-3 text-sm text-muted">{t("drawer.noTransfers")}</p>
+            {/each}
+          {:else if drawer.open === "connections"}
+            <ul class="p-1 text-sm">
+              {#each liveConnections() as c (c.connId)}
+                <li class="flex items-center gap-1 rounded-md py-1 ps-2 pe-1 hover:bg-wash">
+                  <Icon name="plug" size={13} class="text-success" />
+                  <span class="min-w-0 flex-1 truncate font-mono text-xs" dir="ltr">{c.label}</span>
+                  {#if confirmDisconnect === c.connId}
+                    <!-- Focus moves to Cancel when the confirm appears: the safe choice, and the clicked button is gone -->
+                    <button type="button" class="btn btn-xs" {@attach (el) => el.focus()} onclick={() => endConfirm(c.connId)}>
+                      {t("common.cancel")}
+                    </button>
+                    <button type="button" class="btn btn-xs btn-danger" onclick={() => disconnect(c.connId)}>
+                      {t("drawer.disconnectConfirm")}
+                    </button>
+                  {:else}
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-xs"
+                      aria-label={t("drawer.showTabFor", { name: c.label })}
+                      onclick={() => showConnection(c.connId)}
+                    >
+                      {t("drawer.showTab")}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-icon size-6 hover:text-danger"
+                      data-disconnect={c.connId}
+                      aria-label={t("drawer.disconnectFor", { name: c.label })}
+                      title={t("drawer.disconnect")}
+                      onclick={() => (confirmDisconnect = c.connId)}
+                    >
+                      <Icon name="unplug" size={13} />
+                    </button>
+                  {/if}
+                </li>
+              {:else}
+                <li class="p-2 text-muted">{t("drawer.noConnections")}</li>
+              {/each}
+            </ul>
+          {:else}
+            <!-- Plain text: Svelte escapes it, HTML is not interpreted -->
+            <pre class="p-3 font-sans text-xs leading-5 whitespace-pre-wrap text-fg-2 select-text">{plainNotes(whatsNew)}</pre>
+            <div class="px-3 pb-3">
+              <button
+                type="button"
+                class="btn btn-ghost btn-xs"
+                onclick={() => api.openExternalUrl(releaseUrl(version)).catch((e) => toast(errorText(e), "error"))}
+              >
+                {t("drawer.viewReleaseNotes")}
+              </button>
+            </div>
+          {/if}
+        </Drawer>
+      {/key}
+    {/if}
   </div>
   <ExternalEditList />
   <StatusBar />
@@ -302,7 +500,7 @@
     onclose={() => (app.editor = null)}
   />
 {/if}
-<CommandPalette bind:open={paletteOpen} />
+<CommandPalette bind:open={paletteOpen} bind:mode={paletteMode} onshortcut={runShortcut} />
 <SettingsDialog />
 <ConnectDialogs />
 <Toasts />

@@ -56,6 +56,7 @@
   "err.ftp.tlsUnsupported": "El servidor no admite TLS (FTPES). Cambie el protocolo de la sesión a FTP para conectarse sin cifrado.",
   "err.ftp.tooManyConnections": "El servidor FTP no acepta más conexiones: {error}",
   "err.ftp.tooManyEntries": "La carpeta tiene demasiados elementos (límite {limit})",
+  "err.history.invalid": "Entrada de historial no válida",
   "err.keygen.copyFailed": "No se pudo instalar la clave pública: {error}",
   "err.keygen.exists": "Ya existe una clave con este nombre en ~/.ssh.",
   "err.keygen.failed": "No se pudo crear la clave: {error}",
@@ -90,6 +91,7 @@
   "err.profile.name": "El nombre del perfil debe tener entre 1 y 100 caracteres",
   "err.profile.proxyPassword": "La contraseña del proxy debe tener entre 1 y 255 bytes y requiere un usuario del proxy",
   "err.profile.notFound": "Perfil no encontrado",
+  "err.profile.exists": "Ya existe un perfil con este ID",
   "err.profile.read": "No se pudo leer el archivo de perfiles: {error}",
   "err.profile.startupCommand": "El comando de inicio puede tener como máximo 500 caracteres.",
   "err.profile.tunnels": "Los túneles guardados no son válidos (máximo 20, con puertos y destinos válidos).",
@@ -223,5 +225,9 @@
   "err.x11.refused": "Reenvío X11: el servidor rechazó la solicitud (puede que X11Forwarding esté desactivado en su sshd_config, o que falte xauth en el servidor).",
   "err.x11.badDisplay": "Reenvío X11: «{display}» no es una pantalla X válida (se espera, p. ej., :0, localhost:10.0 o 127.0.0.1:0.0). Corríjala en Ajustes.",
   "err.x11.xauthMissing": "El reenvío X11 no fiable necesita xauth, que los servidores X de Windows normalmente no incluyen. Active «Reenvío X11 de confianza (-Y)» en Editar sesión › Más opciones y vuelva a conectarse.",
-  "err.log.autoOpen": "No se pudo crear el registro automático de sesión en {dir}: {error}. Elige otra carpeta de registros en Ajustes › Terminal o desactiva «Registrar sesiones automáticamente» para esta sesión."
+  "err.log.autoOpen": "No se pudo crear el registro automático de sesión en {dir}: {error}. Elige otra carpeta de registros en Ajustes › Terminal o desactiva «Registrar sesiones automáticamente» para esta sesión.",
+  "err.profile.tags": "Como máximo 20 etiquetas, de hasta 32 caracteres cada una y sin comas.",
+  "err.profile.notes": "Las notas pueden tener como máximo 2000 caracteres.",
+  "err.fs.special": "Los enlaces y archivos especiales no se transfieren",
+  "err.window.notTab": "Esta ventana no se puede cerrar de esta forma"
 }

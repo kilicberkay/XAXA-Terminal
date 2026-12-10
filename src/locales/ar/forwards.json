@@ -44,5 +44,18 @@
   "forwards.remoteHelp": "يفتح منفذًا على خادم SSH ويعيد توجيهه إلى عنوان يمكن الوصول إليه من هذا الكمبيوتر (مثل إتاحة خادم تطوير محلي للخادم).",
   "forwards.saveToProfile": "حفظ في “{name}”",
   "forwards.saveToProfileTitle": "احفظ هذا النفق في الجلسة؛ يبدأ تلقائيًا مع كل اتصال",
-  "forwards.savedToProfile": "تم حفظ النفق في “{name}”"
+  "forwards.savedToProfile": "تم حفظ النفق في “{name}”",
+  "forwards.stopAllTitle": "هل تريد إيقاف كل الأنفاق؟",
+  "forwards.stopAllWarning": {
+    "zero": "سيتم إيقاف {count} نفق نشط.",
+    "one": "سيتم إيقاف نفق نشط واحد.",
+    "two": "سيتم إيقاف نفقين نشطين.",
+    "few": "سيتم إيقاف {count} أنفاق نشطة.",
+    "many": "سيتم إيقاف {count} نفقًا نشطًا.",
+    "other": "سيتم إيقاف {count} نفق نشط."
+  },
+  "forwards.stopped": "الأنفاق المتوقفة",
+  "forwards.restart": "إعادة التشغيل",
+  "forwards.restartLabel": "إعادة تشغيل النفق {addr}",
+  "forwards.dismissLabel": "إزالة {addr} من القائمة"
 }

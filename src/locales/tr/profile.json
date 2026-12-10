@@ -123,5 +123,12 @@
   "profile.forwardX11Help": "X sunucusu gerekir; Windows'ta varsayılan 127.0.0.1:0.0, Ayarlar'a bak.",
   "profile.forwardX11TrustedHelpWin": "Windows'taki X sunucularının çoğu yalnızca güvenilen modda çalışır. Uzak X uygulamaları diğer X pencerelerini ve paylaşılan panoyu görebilir.",
   "profile.autoLog": "Oturumları otomatik kaydet",
-  "profile.autoLogHelp": "Bu oturumun her bağlantısı, günlük klasöründe yeni bir dosyaya kaydedilir (Ayarlar › Terminal). Günlükler hassas çıktılar içerebilir ve şifrelenmeden saklanır."
+  "profile.autoLogHelp": "Bu oturumun her bağlantısı, günlük klasöründe yeni bir dosyaya kaydedilir (Ayarlar › Terminal). Günlükler hassas çıktılar içerebilir ve şifrelenmeden saklanır.",
+  "profile.tags": "Etiketler",
+  "profile.tagsPlaceholder": "web, prod",
+  "profile.tagsHelp": "Enter veya virgül etiket ekler; tag:ad ile arayın.",
+  "profile.removeTag": "{tag} etiketini kaldır",
+  "profile.tagTooLong": "Bir etiket en fazla {max} karakter olabilir.",
+  "profile.tagsTooMany": "En fazla {max} etiket.",
+  "profile.notes": "Notlar"
 }

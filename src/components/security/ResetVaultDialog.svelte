@@ -68,7 +68,7 @@
     </div>
   </form>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (open = false)}>{t("security.cancel")}</button>
+    <button type="button" class="btn" onclick={() => (open = false)}>{t("common.cancel")}</button>
     <button type="submit" form="{uid}-form" class="btn btn-danger" disabled={!ok || busy}>
       <Icon name={busy ? "refresh" : "trash"} size={14} class={busy ? "animate-spin" : ""} />{t("security.resetTitle")}
     </button>

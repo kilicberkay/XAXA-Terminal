@@ -13,14 +13,16 @@
   "snippets.command": "Perintah",
   "snippets.multilineHelp": "Perintah multibaris dikirim baris demi baris.",
   "snippets.executeOnEnter": "Jalankan dengan Enter",
-  "snippets.deleteTitle": "Hapus snippet",
-  "snippets.deleteConfirm": "Snippet “{name}” akan dihapus.",
   "snippets.search": "Filter cuplikan",
   "snippets.searchPlaceholder": "Filter cuplikan…",
   "snippets.noMatch": "Tidak ada cuplikan yang cocok.",
-  "snippets.confirmBroadcast": "Siarkan ke semua panel?",
+  "snippets.confirmBroadcast": "Jalankan di semua terminal multi-eksekusi?",
   "snippets.broadcastRun": "Jalankan",
   "snippets.varsHelp": "Snippet ini memiliki variabel. Nilainya diketik ke terminal apa adanya.",
   "snippets.varsRun": "Kirim",
-  "snippets.varsTitle": "Isi nilai"
+  "snippets.varsTitle": "Isi nilai",
+  "snippets.deleted": "Snippet “{name}” dihapus",
+  "snippets.undo": "Urungkan",
+  "snippets.runFocused": "Jalankan hanya di panel yang difokuskan",
+  "snippets.runFocusedFor": "Jalankan cuplikan {name} hanya di panel yang difokuskan"
 }

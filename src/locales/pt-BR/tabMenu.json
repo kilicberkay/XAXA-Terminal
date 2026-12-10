@@ -5,5 +5,10 @@
   "tabMenu.duplicate": "Duplicar",
   "tabMenu.reconnect": "Reconectar",
   "tabMenu.closeAll": "Fechar todas as abas",
-  "tabMenu.rename": "Renomear aba"
+  "tabMenu.rename": "Renomear aba",
+  "tabMenu.reconnectForce": "Reconectar (forçar)",
+  "tabMenu.restart": "Reiniciar",
+  "tabMenu.colorDefault": "Padrão do perfil",
+  "tabMenu.moveToWindow": "Mover para nova janela",
+  "tabMenu.moveToMain": "Mover para a janela principal"
 }

@@ -1,0 +1,13 @@
+{
+  "drawer.resize": "调整面板大小",
+  "drawer.close": "关闭面板",
+  "drawer.whatsNew": "v{version} 新功能",
+  "drawer.noTransfers": "没有传输",
+  "drawer.noConnections": "没有打开的 SSH 连接",
+  "drawer.showTab": "显示",
+  "drawer.showTabFor": "显示 {name} 的标签页",
+  "drawer.disconnect": "断开连接",
+  "drawer.disconnectFor": "断开 {name}",
+  "drawer.disconnectConfirm": "断开连接",
+  "drawer.viewReleaseNotes": "查看发行说明"
+}

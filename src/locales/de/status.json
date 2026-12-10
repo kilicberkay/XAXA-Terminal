@@ -19,5 +19,20 @@
   "status.transfersActive": "Laufend: {count}",
   "status.transfersDone": "{pct} erledigt",
   "status.transfersLeft": "noch {time}",
-  "status.transfersFailed": "Fehlgeschlagen oder unvollständig: {count}"
+  "status.transfersFailed": "Fehlgeschlagen oder unvollständig: {count}",
+  "status.broadcastTabs": {
+    "one": "in {count} Tab",
+    "other": "in {count} Tabs"
+  },
+  "status.broadcastHidden": {
+    "one": "{count} ausgeblendet, empfängt nichts",
+    "other": "{count} ausgeblendet, empfangen nichts"
+  },
+  "status.broadcastHiddenTitle": "Einbezogene Bereiche, die durch Maximieren oder das Layout ausgeblendet sind, erhalten erst wieder Multi-Exec-Eingaben, wenn sie sichtbar sind",
+  "status.zoomReset": "Terminal-Zoom zurücksetzen ({pct})",
+  "status.zoomResetShortcut": "Terminal-Zoom: Klicken, um zur gespeicherten Schriftgröße zurückzukehren ({keys})",
+  "status.github": "GitHub",
+  "status.snippets": "Snippets",
+  "status.history": "Verlauf",
+  "status.releaseNotes": "Versionshinweise zu v{version}"
 }

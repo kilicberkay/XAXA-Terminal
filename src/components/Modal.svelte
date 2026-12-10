@@ -10,6 +10,7 @@
     flush = false,
     onBeforeClose,
     onclose,
+    describedby,
     children,
     footer,
   }: {
@@ -19,17 +20,32 @@
     flush?: boolean;
     onBeforeClose?: () => boolean;
     onclose?: () => void;
+    /** Id of the element that explains the dialog (e.g. a confirmation's body text) */
+    describedby?: string;
     children: Snippet;
     footer?: Snippet;
   } = $props();
 
+  const uid = $props.id();
   let dialog: HTMLDialogElement | undefined = $state();
+  let body: HTMLDivElement | undefined = $state();
 
   $effect(() => {
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    else if (!open && dialog.open) dialog.close();
+    if (open && !dialog.open) {
+      dialog.showModal();
+      focusContent(dialog);
+    } else if (!open && dialog.open) dialog.close();
   });
+
+  /** showModal focuses the first button (the header's X): start in the content instead, unless something has autofocus */
+  function focusContent(d: HTMLDialogElement): void {
+    if (d.querySelector("[autofocus]") || !body) return;
+    const field = body.querySelector<HTMLElement>(
+      "input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled)",
+    );
+    (field ?? body).focus();
+  }
 
   function requestClose(): void {
     if (onBeforeClose?.() === false) return;
@@ -37,10 +53,13 @@
   }
 </script>
 
-<!-- Native <dialog>: focus trap, Esc and accessibility come from the browser -->
+<!-- Native <dialog>: focus trap, Esc and accessibility come from the browser.
+     Named by the visible heading; aria-label is the fallback while the content (and the heading) is not rendered. -->
 <dialog
   bind:this={dialog}
   aria-label={title}
+  aria-labelledby="{uid}-title"
+  aria-describedby={describedby}
   class="modal m-auto w-[calc(100%-2rem)] {width} rounded-xl border border-line bg-surface p-0 text-fg backdrop:bg-black/40 backdrop:backdrop-blur-[2px] dark:backdrop:bg-black/60"
   oncancel={(e) => {
     if (onBeforeClose?.() === false) e.preventDefault();
@@ -53,12 +72,12 @@
   {#if open}
     <div class="flex max-h-[85vh] flex-col">
       <div class="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line pe-2 ps-4">
-        <h2 class="truncate text-sm font-semibold text-fg-strong" title={title}>{title}</h2>
+        <h2 id="{uid}-title" class="truncate text-sm font-semibold text-fg-strong" title={title}>{title}</h2>
         <button type="button" class="btn-icon" aria-label={t("common.close")} title={t("common.closeEsc")} onclick={requestClose}>
           <Icon name="x" />
         </button>
       </div>
-      <div class="min-h-0 flex-1 {flush ? 'overflow-hidden' : 'overflow-auto p-4'} text-sm">{@render children()}</div>
+      <div bind:this={body} tabindex="-1" class="min-h-0 flex-1 outline-none {flush ? 'overflow-hidden' : 'overflow-auto p-4'} text-sm">{@render children()}</div>
       {#if footer}
         <div class="flex shrink-0 flex-wrap justify-end gap-2 border-t border-line bg-page/40 px-4 py-3">{@render footer()}</div>
       {/if}

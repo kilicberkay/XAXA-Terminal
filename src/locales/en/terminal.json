@@ -50,7 +50,7 @@
   "terminal.close": "Close",
   "terminal.recordSession": "Record session…",
   "terminal.splitRow": "Split side by side",
-  "terminal.splitRowTitle": "Split side by side (Ctrl+Shift+D)",
+  "terminal.splitRowTitle": "Split side by side ({keys})",
   "terminal.splitCol": "Split top and bottom",
   "terminal.layout": "Pane layout",
   "terminal.layoutGrid": "{cols} columns × {rows} rows",
@@ -93,5 +93,15 @@
   "terminal.reconnected": "reconnected",
   "terminal.restartHint": "Press Enter or R to restart",
   "terminal.reconnectHint": "Press Enter or R to reconnect",
-  "terminal.recordingTo": "Recording to {path}"
+  "terminal.recordingTo": "Recording to {path}",
+  "terminal.splitColTitle": "Split top and bottom ({keys})",
+  "terminal.splitUnavailable": "Splitting isn't available in serial and telnet tabs",
+  "terminal.renamePane": "Rename pane",
+  "terminal.pasteOneLine": "Paste without line breaks",
+  "terminal.riskyPasteTitle": "Paste a risky command?",
+  "terminal.riskyPasteBody": {
+    "one": "Multi-exec is on: this sudo / rm -rf command goes to {count} terminal.",
+    "other": "Multi-exec is on: this sudo / rm -rf command goes to {count} terminals."
+  },
+  "terminal.pasteOneLineNote": "Without line breaks the lines are joined with spaces into one command; nothing runs until you press Enter."
 }

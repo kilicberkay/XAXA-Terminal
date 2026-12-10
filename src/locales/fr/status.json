@@ -21,5 +21,22 @@
   "status.transfersActive": "En cours : {count}",
   "status.transfersDone": "{pct} effectué",
   "status.transfersLeft": "{time} restant",
-  "status.transfersFailed": "Échoués ou incomplets : {count}"
+  "status.transfersFailed": "Échoués ou incomplets : {count}",
+  "status.broadcastTabs": {
+    "one": "dans {count} onglet",
+    "many": "dans {count} d'onglets",
+    "other": "dans {count} onglets"
+  },
+  "status.broadcastHidden": {
+    "one": "{count} masqué, ne reçoit rien",
+    "many": "{count} de masqués, ne reçoivent rien",
+    "other": "{count} masqués, ne reçoivent rien"
+  },
+  "status.broadcastHiddenTitle": "Les volets inclus masqués par l'agrandissement ou la disposition ne reçoivent la multi-exécution qu'une fois réaffichés",
+  "status.zoomReset": "Réinitialiser le zoom du terminal ({pct})",
+  "status.zoomResetShortcut": "Zoom du terminal : cliquez pour revenir à la taille de police enregistrée ({keys})",
+  "status.github": "GitHub",
+  "status.snippets": "Extraits",
+  "status.history": "Historique",
+  "status.releaseNotes": "Notes de version de v{version}"
 }

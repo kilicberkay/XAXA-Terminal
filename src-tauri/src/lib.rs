@@ -54,6 +54,73 @@ fn app_quit(app: AppHandle) {
     app.exit(0);
 }
 
+/// Windows that hold tabs moved out of another window are `tab-1`, `tab-2`, …; the capability
+/// `tab-window.json` grants them exactly this label pattern.
+const TAB_WINDOW_PREFIX: &str = "tab-";
+
+/// Lowest free `tab-N` label: labels are reused, so the window-state file does not grow with every move.
+fn free_tab_label(taken: impl Fn(&str) -> bool) -> String {
+    (1u32..)
+        .map(|n| format!("{TAB_WINDOW_PREFIX}{n}"))
+        .find(|l| !taken(l))
+        .expect("a free label")
+}
+
+/// Opens an empty window running the same frontend; it asks for its tab with the `tab-window-ready` event.
+/// Async: creating a window from a sync command deadlocks on Windows.
+#[tauri::command]
+async fn tab_window_open(app: AppHandle, protected: bool) -> types::CmdResult<String> {
+    let label = free_tab_label(|l| app.get_webview_window(l).is_some());
+    let builder =
+        tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("index.html".into()))
+            .title("XAXA Terminal")
+            .inner_size(960.0, 640.0)
+            .min_inner_size(480.0, 320.0)
+            .content_protected(protected);
+    // WebView2 refuses a second webview whose browser arguments differ from the main window's.
+    #[cfg(windows)]
+    let builder = match app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .and_then(|w| w.additional_browser_args.clone())
+    {
+        Some(args) => builder.additional_browser_args(&args),
+        None => builder,
+    };
+    builder.build().map_err(|e| e.to_string())?;
+    Ok(label)
+}
+
+/// Closes a tab window. Tab windows get no window-destroy permission: one closes only itself (`label` None or its
+/// own); the main window may close a tab window by label (one whose page never loaded cannot close itself).
+#[tauri::command]
+fn tab_window_close(window: tauri::WebviewWindow, label: Option<String>) -> types::CmdResult<()> {
+    let target = tab_close_target(window.label(), label.as_deref()).ok_or("err.window.notTab")?;
+    match window.app_handle().get_webview_window(target) {
+        Some(w) => w.destroy().map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
+}
+
+fn is_tab_window(label: &str) -> bool {
+    label
+        .strip_prefix(TAB_WINDOW_PREFIX)
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The window `tab_window_close` may destroy for `caller`, if any (see there).
+fn tab_close_target<'a>(caller: &'a str, label: Option<&'a str>) -> Option<&'a str> {
+    match label {
+        None if is_tab_window(caller) => Some(caller),
+        Some(l) if l == caller && is_tab_window(l) => Some(l),
+        Some(l) if caller == "main" && is_tab_window(l) => Some(l),
+        _ => None,
+    }
+}
+
 /// Shows the main window (it may be hidden in the tray) before the frontend asks to confirm quitting.
 #[tauri::command]
 fn app_show(app: AppHandle) {
@@ -377,11 +444,14 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "set_quit_confirm",
     "app_quit",
     "app_show",
+    "tab_window_close",
     "updates_managed_externally",
     "local_shells",
     "term_resize",
     "term_close",
     "term_ack",
+    // Only re-routes the output of an already open terminal (a tab moving between windows).
+    "term_attach",
     "ssh_disconnect",
     "ssh_probe",
     "ftp_disconnect",
@@ -492,6 +562,14 @@ pub fn run() {
             {
                 startup_trace::log(format_args!("main focused={focused}"));
             }
+            // Told even when the tab window's page crashed and could not say goodbye itself.
+            if let WindowEvent::Destroyed = event
+                && is_tab_window(window.label())
+            {
+                let _ = window
+                    .app_handle()
+                    .emit_to("main", "tab-window-destroyed", window.label());
+            }
             if let WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == "main"
                 && ((window.state::<CloseToTray>().0.load(Ordering::Relaxed)
@@ -539,10 +617,13 @@ pub fn run() {
             set_quit_confirm,
             app_quit,
             app_show,
+            tab_window_open,
+            tab_window_close,
             term::term_write,
             term::term_write_raw,
             term::term_ack,
             term::term_resize,
+            term::term_attach,
             term::term_close,
             local::local_shells,
             local::local_open,
@@ -569,6 +650,12 @@ pub fn run() {
             profiles::profiles_list,
             profiles::profile_save,
             profiles::profile_delete,
+            profiles::profile_restore,
+            profiles::trash_empty,
+            profiles::profile_trash_ids,
+            vault::history_get,
+            vault::history_append,
+            vault::history_clear,
             profiles::secret_set,
             profiles::secret_clear,
             profiles::totp_set,
@@ -584,7 +671,9 @@ pub fn run() {
             fs_local::cmd::fs_trash,
             fs_local::cmd::fs_copy,
             fs_local::cmd::fs_read_text,
+            fs_local::cmd::fs_read_bytes,
             fs_local::cmd::fs_write_text,
+            fs_local::cmd::fs_reveal,
             ssh::ssh_connect,
             ssh::ssh_default_keys,
             ssh::ssh_trust_host_key,
@@ -601,6 +690,7 @@ pub fn run() {
             ssh::ssh_open_shell,
             sftp::sftp_home,
             sftp::sftp_list,
+            sftp::sftp_stat,
             sftp::sftp_mkdir,
             sftp::sftp_rename,
             sftp::sftp_remove,
@@ -634,6 +724,7 @@ pub fn run() {
             ftp::ftp_rename,
             ftp::ftp_remove,
             ftp::ftp_read_text,
+            ftp::ftp_read_bytes,
             ftp::ftp_write_text,
             ftp::ftp_download,
             ftp::ftp_upload,
@@ -681,6 +772,37 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_windows_close_only_themselves_and_main_closes_tab_windows() {
+        for tab in ["tab-1", "tab-12"] {
+            assert!(is_tab_window(tab), "{tab}");
+        }
+        for other in ["main", "tab-", "tab-x", "tabs-1", "main-tab-1", ""] {
+            assert!(!is_tab_window(other), "{other}");
+        }
+        assert_eq!(tab_close_target("tab-1", None), Some("tab-1"));
+        assert_eq!(tab_close_target("tab-1", Some("tab-1")), Some("tab-1"));
+        assert_eq!(tab_close_target("main", Some("tab-2")), Some("tab-2"));
+        for (caller, label) in [
+            ("tab-1", Some("tab-2")),
+            ("tab-1", Some("main")),
+            ("main", None),
+            ("main", Some("main")),
+            ("main", Some("tab-x")),
+            ("other", Some("tab-1")),
+            ("other", None),
+        ] {
+            assert_eq!(tab_close_target(caller, label), None, "{caller} {label:?}");
+        }
+    }
+
+    #[test]
+    fn tab_window_labels_reuse_the_lowest_free_number() {
+        assert_eq!(free_tab_label(|_| false), "tab-1");
+        let taken = ["tab-1", "tab-2", "tab-4"];
+        assert_eq!(free_tab_label(|l| taken.contains(&l)), "tab-3");
+    }
 
     #[test]
     fn external_url_validation() {
@@ -731,6 +853,7 @@ mod tests {
         }
         for bad in [
             "fs_read_text",
+            "fs_read_bytes",
             "fs_write_text",
             "fs_remove",
             "local_open",
@@ -751,6 +874,11 @@ mod tests {
             "forward_start",
             "external_edit_open",
             "open_external_url",
+            "history_get",
+            "history_append",
+            "history_clear",
+            "profile_restore",
+            "trash_empty",
             "unknown",
         ] {
             assert!(!allowed_while_locked(bad), "{bad}");

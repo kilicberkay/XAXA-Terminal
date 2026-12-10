@@ -44,5 +44,13 @@
   "forwards.remoteHelp": "Membuka port di server SSH dan meneruskannya ke alamat yang dapat dijangkau dari komputer ini (mis. menampilkan server pengembangan lokal ke server).",
   "forwards.saveToProfile": "Simpan ke “{name}”",
   "forwards.saveToProfileTitle": "Simpan terowongan ini di sesi; dimulai otomatis pada setiap koneksi",
-  "forwards.savedToProfile": "Terowongan disimpan ke “{name}”"
+  "forwards.savedToProfile": "Terowongan disimpan ke “{name}”",
+  "forwards.stopAllTitle": "Hentikan semua tunnel?",
+  "forwards.stopAllWarning": {
+    "other": "{count} tunnel aktif akan dihentikan."
+  },
+  "forwards.stopped": "Tunnel yang dihentikan",
+  "forwards.restart": "Mulai ulang",
+  "forwards.restartLabel": "Mulai ulang tunnel {addr}",
+  "forwards.dismissLabel": "Hapus {addr} dari daftar"
 }

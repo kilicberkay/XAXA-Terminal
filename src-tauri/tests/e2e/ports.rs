@@ -432,3 +432,77 @@ async fn remote_stop_times_out_without_restoring_relay() {
     assert!(!listed(&id));
     disconnect(&conn).await;
 }
+
+/// Reads until the peer closes; panics if it stays open past WAIT.
+async fn closed_by_peer(s: &mut TcpStream) {
+    let mut sink = Vec::new();
+    let _ = tokio::time::timeout(WAIT, s.read_to_end(&mut sink))
+        .await
+        .expect("forwarded connection not closed after its target went away");
+}
+
+/// The target of a forward dies: open client connections close, new ones close at once, the forward keeps
+/// listening and works again once the target is back (local, SOCKS and remote forwards).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn forwards_survive_a_dead_target() {
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dest = target.local_addr().unwrap();
+        let (pl, pd) = (free_port(), free_port());
+        let local = try_forward(&c, local_spec(pl, dest)).await.unwrap();
+        let remote = try_forward(&c, remote_spec(0, dest)).await.unwrap();
+        let pr = bound_port(&remote);
+        let dynamic = try_forward(
+            &c,
+            json!({"kind": "dynamic", "bindHost": "127.0.0.1", "bindPort": pd}),
+        )
+        .await
+        .unwrap();
+        let [hi, lo] = dest.port().to_be_bytes();
+        let connect_req = [5, 1, 0, 1, 127, 0, 0, 1, hi, lo];
+
+        // The target accepts, then drops the connection.
+        for kind in ["local", "remote", "socks"] {
+            let mut s = match kind {
+                "local" => TcpStream::connect(("127.0.0.1", pl)).await.unwrap(),
+                "remote" => TcpStream::connect(("127.0.0.1", pr)).await.unwrap(),
+                _ => socks(pd, &[5, 1, 0], &connect_req).await.0,
+            };
+            let (accepted, _) = tokio::time::timeout(WAIT, target.accept())
+                .await
+                .unwrap_or_else(|_| panic!("{}: {kind}: target not reached", b.name))
+                .unwrap();
+            drop(accepted);
+            closed_by_peer(&mut s).await;
+        }
+
+        // The target is gone (connection refused).
+        drop(target);
+        for p in [pl, pr] {
+            let mut s = TcpStream::connect(("127.0.0.1", p)).await.unwrap();
+            closed_by_peer(&mut s).await;
+        }
+        let (_, reply) = socks(pd, &[5, 1, 0], &connect_req).await;
+        assert_ne!(reply.get(1), Some(&0), "{}: SOCKS reported success", b.name);
+
+        // The target is back on the same port.
+        let echo = TcpListener::bind(dest).await.unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = echo.accept().await {
+                tokio::spawn(async move {
+                    let (mut r, mut w) = s.split();
+                    let _ = tokio::io::copy(&mut r, &mut w).await;
+                });
+            }
+        });
+        for (id, p) in [(&local, pl), (&remote, pr)] {
+            assert!(listed(id), "{}", b.name);
+            let mut s = TcpStream::connect(("127.0.0.1", p)).await.unwrap();
+            echo_round_trip(&mut s, b"target is back").await;
+        }
+        assert!(listed(&dynamic));
+        disconnect(&c).await;
+    }
+}

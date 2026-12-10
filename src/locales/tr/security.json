@@ -1,5 +1,4 @@
 {
-  "security.cancel": "Vazgeç",
   "security.close": "Kapat",
   "security.loading": "Yükleniyor…",
   "security.resetWord": "SIFIRLA",
@@ -66,5 +65,7 @@
   "security.vaultLocationHelp": "vault.xaxa dosyasını senkronize bir klasörde (Syncthing, Nextcloud, iCloud, Git) sakla. Dış değişiklikler otomatik birleştirilir.",
   "security.vaultLocationChoose": "Klasör seç",
   "security.vaultLocationReset": "Varsayılan",
-  "security.vaultLocationUpdated": "Kasa klasörü güncellendi."
+  "security.vaultLocationUpdated": "Kasa klasörü güncellendi.",
+  "security.importSettings": "Dosyadaki ayarları da uygula",
+  "security.importSettingsHelp": "Düzenleyici, kabuk, kayıt klasörü, pano, X11 ve güncelleme ayarları olduğu gibi kalır; ekran görüntüsü koruması ve otomatik kilit yalnızca daha sıkı hale gelebilir."
 }

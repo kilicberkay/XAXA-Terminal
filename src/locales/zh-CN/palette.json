@@ -15,5 +15,17 @@
   "palette.off": "关",
   "palette.clearTerminal": "清空终端",
   "palette.retryFailedTransfers": "重试失败的传输",
-  "palette.clearFinishedTransfers": "清除已完成的传输"
+  "palette.clearFinishedTransfers": "清除已完成的传输",
+  "palette.shortcuts": "快捷键",
+  "palette.shortcutsTitle": "键盘快捷键",
+  "palette.shortcutsPlaceholder": "搜索快捷键…",
+  "palette.showShortcuts": "显示键盘快捷键",
+  "palette.toggleCopyOnSelect": "切换选中即复制",
+  "palette.broadcastAll": "多终端同步：加入所有终端",
+  "palette.broadcastTab": "多终端同步：仅当前标签页",
+  "palette.broadcastNone": "多终端同步：移出所有终端",
+  "palette.reopenTab": "重新打开已关闭的标签页",
+  "palette.layout": "布局：{name}",
+  "palette.startRecording": "开始录制（纯文本）",
+  "palette.reportBug": "报告问题"
 }

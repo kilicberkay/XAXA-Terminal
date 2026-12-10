@@ -21,13 +21,11 @@
   "sidebar.more": "Diğer işlemler",
   "sidebar.noMatch": "Eşleşen oturum yok.",
   "sidebar.empty": "Henüz kayıtlı oturum yok. + ile yeni oturum ekle.",
-  "sidebar.snippets": "Komutlar",
   "sidebar.localTerminal": "Yerel terminal",
   "sidebar.openDefaultShell": "Varsayılan kabukla yerel terminal aç",
   "sidebar.localTerminalShortcut": "Yerel terminal ({keys})",
   "sidebar.noShells": "Kabuk bulunamadı",
   "sidebar.deleteTitle": "Oturumu sil",
-  "sidebar.deleteConfirm": "<b>{name}</b> oturumu ve kasadaki kayıtlı parolası silinecek. Bu işlem geri alınamaz.",
   "sidebar.statusConnected": "Bağlı",
   "sidebar.statusConnecting": "Bağlanıyor",
   "sidebar.jumpBadge": "Atlama",
@@ -60,9 +58,6 @@
   "sidebar.removeFromGroup": "Gruptan çıkar",
   "sidebar.deleteCount": "Sil ({count})",
   "sidebar.deleteManyTitle": "Oturumları sil",
-  "sidebar.deleteManyConfirm": {
-    "other": "{count} oturum ve kasadaki kayıtlı parolaları silinecek. Bu işlem geri alınamaz."
-  },
   "sidebar.deletedMany": {
     "other": "{count} oturum silindi"
   },
@@ -88,5 +83,47 @@
   "sidebar.duplicateNoSecret": "Kayıtlı parola ve TOTP kopyalanmaz; gerekirse kopyaya gir.",
   "sidebar.sort": "Oturum sıralaması",
   "sidebar.sortName": "Ada göre",
-  "sidebar.sortRecent": "Son kullanılan"
+  "sidebar.sortRecent": "Son kullanılan",
+  "sidebar.filterMenu": "Filtrele…",
+  "sidebar.updated": {
+    "other": "{count} oturum güncellendi"
+  },
+  "sidebar.updatedPartial": "{count} oturumdan {done} tanesi güncellendi: {error}",
+  "sidebar.copied": "Panoya kopyalandı",
+  "sidebar.openAll": "Tümünü aç",
+  "sidebar.openEachTab": "Her biri yeni sekmede",
+  "sidebar.openTiled": "Tek sekmede yan yana (çoklu komut)",
+  "sidebar.bulkEdit": "Alanları düzenle…",
+  "sidebar.bulkEditTitle": {
+    "other": "{count} oturumu düzenle"
+  },
+  "sidebar.bulkEditHelp": "Yalnızca işaretli alanlar değişir. Anahtar, atlama sunucusu, keepalive ve agent yönlendirme yalnızca SSH oturumlarına uygulanır; otomatik kayıt FTP'yi atlar.",
+  "sidebar.bulkOn": "Açık",
+  "sidebar.bulkOff": "Kapalı",
+  "sidebar.copySshConfig": "~/.ssh/config olarak kopyala",
+  "sidebar.moveToGroupCount": "Gruba taşı ({count})…",
+  "sidebar.goToSession": "Oturuma git",
+  "sidebar.disconnect": "Bağlantıyı kes",
+  "sidebar.copySshCommand": "ssh komutunu kopyala",
+  "sidebar.copyHost": "Sunucu adresini kopyala",
+  "sidebar.connectAll": "Tümüne bağlan",
+  "sidebar.selectAll": "Tümünü seç",
+  "sidebar.colorAll": "Tümünün rengini ayarla",
+  "sidebar.newSessionInGroup": "Bu grupta yeni oturum",
+  "sidebar.newGroup": "Yeni grup…",
+  "sidebar.newGroupTitle": "Yeni grup",
+  "sidebar.newGroupHelp": "Grup, içinde bir oturum olduğunda görünür: ardından bu grubun doldurulduğu yeni oturum düzenleyicisi açılır.",
+  "sidebar.next": "İleri",
+  "sidebar.collapseAll": "Tümünü daralt",
+  "sidebar.expandAll": "Tümünü genişlet",
+  "sidebar.undo": "Geri al",
+  "sidebar.jumpDependents": "Bu oturumlar silinen bir oturumu atlama sunucusu olarak kullanıyor ve onunla birlikte silinecek:",
+  "sidebar.mergeConfirm": "\"{name}\" adında bir grup zaten var. İki grubu birleştirmek için tekrar kaydedin.",
+  "sidebar.merge": "Birleştir",
+  "sidebar.rowHelpFtp": "{name} — çift tıkla veya Enter: {proto} dosya tarayıcısı",
+  "sidebar.rowHelpTelnet": "{name} — çift tıkla veya Enter: Telnet terminali",
+  "sidebar.tagsEdit": "Etiket ekle veya kaldır…",
+  "sidebar.tagsAdd": "Etiket ekle",
+  "sidebar.tagsRemove": "Etiket kaldır",
+  "sidebar.actions": "İşlemler…"
 }

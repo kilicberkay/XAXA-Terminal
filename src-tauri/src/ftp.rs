@@ -992,7 +992,13 @@ fn keep_part(error: &str, part: &Part) -> bool {
         src_size,
         ..
     }) = part;
-    (error == PAUSED || ends_session(error)) && src_mtime.is_some() && src_size.is_some()
+    (error == PAUSED || interrupted(error)) && src_mtime.is_some() && src_size.is_some()
+}
+
+/// Cut off rather than refused: the session ended, or the data connection failed mid-file (425/426), like an SFTP
+/// connection loss. The part so far is worth resuming.
+fn interrupted(error: &str) -> bool {
+    ends_session(error) || error.starts_with("err.ftp.dataFailed")
 }
 
 /// The kept part matching `same`: this transfer's own or, when resuming, one an earlier transfer left. Returns its key.
@@ -1460,10 +1466,44 @@ fn is_posix_line(line: &str) -> bool {
         .is_some_and(|tok| parse_posix_mode_str(tok).is_some())
 }
 
+/// The name column of a POSIX LIST line (with ` -> target` for links): after mode, links, owner, group, size and the
+/// date (`Mon DD HH:MM|YYYY` or ISO `YYYY-MM-DD HH:MM`) comes exactly one space, so names may begin with spaces.
+fn posix_raw_name(line: &str) -> Option<&str> {
+    let mut rest = line;
+    let mut cols = 8;
+    let mut col = 0;
+    while col < cols {
+        rest = rest.trim_start();
+        let end = rest.find(char::is_whitespace)?;
+        let tok = &rest.as_bytes()[..end];
+        if col == 5 && tok.len() == 10 && tok[4] == b'-' && tok[7] == b'-' {
+            cols = 7;
+        }
+        rest = &rest[end..];
+        col += 1;
+    }
+    let mut chars = rest.chars();
+    chars.next();
+    Some(chars.as_str()).filter(|name| !name.is_empty())
+}
+
+/// The entry name from a POSIX name column: a link's ` -> target` is dropped.
+fn posix_name(kind: EntryKind, raw_name: &str) -> &str {
+    if kind == EntryKind::Symlink {
+        raw_name
+            .split_once(" -> ")
+            .map(|(n, _)| n)
+            .unwrap_or(raw_name)
+    } else {
+        raw_name
+    }
+}
+
 /// Parses POSIX or DOS LIST lines when the standard `suppaftp::list::File::from_str` fails.
 fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() || trimmed.starts_with("total ") {
+    // Names may end with spaces: only the start of the line is trimmed.
+    let trimmed = line.trim_start();
+    if trimmed.trim_end().is_empty() || trimmed.starts_with("total ") {
         return None;
     }
 
@@ -1471,52 +1511,20 @@ fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
     if let Some(first_tok) = trimmed.split_whitespace().next()
         && let Some((kind, perms)) = parse_posix_mode_str(first_tok)
     {
-        // First 5 columns: mode, links, owner, group, size
-        let mut rest = trimmed;
-        let mut tokens = Vec::with_capacity(8);
-        for _ in 0..5 {
-            rest = rest.trim_start();
-            let end = rest.find(char::is_whitespace)?;
-            tokens.push(&rest[..end]);
-            rest = &rest[end..];
-        }
-        // Date column: ISO (`YYYY-MM-DD HH:MM`, 2 columns) or classic (`Mon DD HH:MM|YYYY`, 3 columns)
-        rest = rest.trim_start();
-        let date_end = rest.find(char::is_whitespace)?;
-        let date_tok = &rest[..date_end];
-        rest = &rest[date_end..];
-        let extra_date_cols = if date_tok.len() == 10
-            && date_tok.as_bytes()[4] == b'-'
-            && date_tok.as_bytes()[7] == b'-'
-        {
-            1
-        } else {
-            2
-        };
-        for _ in 0..extra_date_cols {
-            rest = rest.trim_start();
-            let end = rest.find(char::is_whitespace)?;
-            rest = &rest[end..];
-        }
-        let raw_name = rest.trim_start();
-        if raw_name.is_empty() {
-            return None;
-        }
-        let name = if kind == EntryKind::Symlink {
-            raw_name
-                .split_once(" -> ")
-                .map(|(n, _)| n)
-                .unwrap_or(raw_name)
-        } else {
-            raw_name
-        };
+        // Fifth column: size
+        let size = trimmed
+            .split_whitespace()
+            .nth(4)
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        let raw_name = posix_raw_name(trimmed)?;
+        let name = posix_name(kind, raw_name);
+        let target = (kind == EntryKind::Symlink)
+            .then(|| raw_name.split_once(" -> ").map(|(_, t)| t.to_string()))
+            .flatten();
         if name == "." || name == ".." {
             return None;
         }
-        let size = tokens
-            .get(4)
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(0);
         return Some(FileEntry {
             name: name.to_string(),
             path: join_remote(dir, name),
@@ -1524,6 +1532,9 @@ fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
             size,
             mtime: None,
             perms: Some(perms),
+            uid: None,
+            gid: None,
+            target,
         });
     }
 
@@ -1548,6 +1559,9 @@ fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
             size: 0,
             mtime: None,
             perms: None,
+            uid: None,
+            gid: None,
+            target: None,
         });
     }
     if let Ok(size) = cols[2].parse::<u64>() {
@@ -1558,6 +1572,9 @@ fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
             size,
             mtime: None,
             perms: None,
+            uid: None,
+            gid: None,
+            target: None,
         });
     }
 
@@ -1565,13 +1582,20 @@ fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
 }
 
 fn parse_list_line(dir: &str, line: &str) -> Option<FileEntry> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() || trimmed.starts_with("total ") {
+    // Names may end with spaces: only the start of the line is trimmed.
+    let trimmed = line.trim_start();
+    if trimmed.trim_end().is_empty() || trimmed.starts_with("total ") {
         return None;
     }
 
     if let Ok(f) = FtpListFile::from_str(trimmed) {
-        let name = f.name().to_string();
+        let posix = is_posix_line(trimmed);
+        // suppaftp drops the leading spaces of a name.
+        let name = match posix_raw_name(trimmed).filter(|_| posix) {
+            Some(raw) if f.is_symlink() => posix_name(EntryKind::Symlink, raw).to_string(),
+            Some(raw) => raw.to_string(),
+            None => f.name().to_string(),
+        };
         if name.is_empty() || name == "." || name == ".." {
             return None;
         }
@@ -1584,7 +1608,7 @@ fn parse_list_line(dir: &str, line: &str) -> Option<FileEntry> {
         } else {
             EntryKind::Other
         };
-        let perms = if is_posix_line(trimmed) {
+        let perms = if posix {
             Some(posix_perms_from_file(&f))
         } else {
             None
@@ -1596,6 +1620,9 @@ fn parse_list_line(dir: &str, line: &str) -> Option<FileEntry> {
             size: f.size() as u64,
             mtime: system_time_to_unix(f.modified()),
             perms,
+            uid: None,
+            gid: None,
+            target: f.symlink().map(|t| t.to_string_lossy().into_owned()),
         });
     }
 
@@ -1628,6 +1655,9 @@ fn parse_mlsd_line(dir: &str, line: &str) -> Option<FileEntry> {
         size: 0,
         mtime: None,
         perms: None,
+        uid: None,
+        gid: None,
+        target: None,
     };
     for fact in facts.split(';') {
         let Some((key, value)) = fact.split_once('=') else {
@@ -1877,11 +1907,11 @@ async fn remote_mtime<T: TokioTlsStream + Send>(
     }
 }
 
-async fn read_text_from<T: TokioTlsStream + Send>(
+async fn read_bytes_from<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     closed: &watch::Sender<bool>,
     path: &str,
-) -> CmdResult<String> {
+) -> CmdResult<Vec<u8>> {
     if remote_size(stream, path)
         .await?
         .is_some_and(|size| size > TEXT_LIMIT)
@@ -1918,6 +1948,15 @@ async fn read_text_from<T: TokioTlsStream + Send>(
     }
 
     transfer.finish().await.map_err(ftp_err)?;
+    Ok(buf)
+}
+
+async fn read_text_from<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    path: &str,
+) -> CmdResult<String> {
+    let buf = read_bytes_from(stream, closed, path).await?;
     if buf.contains(&0) {
         return Err(crate::err!("err.sftp.notText"));
     }
@@ -2188,6 +2227,8 @@ async fn download_from<T: TokioTlsStream + Send>(
             prog.add(n as u64, current);
         }
         ftp_step(closed, async { file.flush().await.map_err(io_err) }).await?;
+        // On disk before the rename makes it the real file: a crash must not leave a renamed, empty file.
+        ftp_step(closed, async { file.sync_all().await.map_err(io_err) }).await?;
         Ok::<_, String>(written)
     }
     .await;
@@ -2215,7 +2256,7 @@ async fn download_from<T: TokioTlsStream + Send>(
     match &result {
         Ok(()) => *resume.partial.lock().unwrap() = None,
         // Refused or failed (not cut off or stopped): the part is of no use.
-        Err(e) if !ends_session(e) => {
+        Err(e) if !interrupted(e) => {
             if resume.partial.lock().unwrap().take().is_some() {
                 let _ = tokio::fs::remove_file(&part_path).await;
             }
@@ -2490,8 +2531,8 @@ async fn join_all(futures: Vec<impl Future<Output = ()>>) {
     .await;
 }
 
-/// Downloads a file or folder (recursively). Symlinks, special files and names unsafe for a local path
-/// inside the folder are skipped; `policy` is applied to existing files.
+/// Downloads a file or folder (recursively). Symlinks and special files inside the folder are skipped; names unsafe
+/// for a local path are skipped and reported; `policy` is applied to existing files.
 #[allow(clippy::too_many_arguments)]
 async fn download<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
@@ -2559,14 +2600,14 @@ async fn download<T: TokioTlsStream + Send>(
             if touched > MAX_RECURSIVE_ENTRIES {
                 return Err(too_many());
             }
-            // The name from the server is appended to a local path: it must be a single, safe path component.
-            if !crate::sftp::safe_name(&e.name) || validate_ftp_arg(&e.name, "").is_err() {
-                continue;
-            }
-            // On case-insensitive file systems a second name must not overwrite the first.
-            if cfg!(any(target_os = "windows", target_os = "macos"))
-                && !seen_lower.insert(e.name.to_lowercase())
+            // The name from the server is appended to a local path: it must be a single, safe path component. On
+            // case-insensitive file systems a second name must not overwrite the first. Either is reported (like SFTP).
+            if !crate::sftp::safe_name(&e.name)
+                || validate_ftp_arg(&e.name, "").is_err()
+                || (cfg!(any(target_os = "windows", target_os = "macos"))
+                    && !seen_lower.insert(e.name.to_lowercase()))
             {
+                skipped.push((e.path, crate::err!("err.fs.unsafeName", name = e.name)));
                 continue;
             }
             let item = Item {
@@ -2581,7 +2622,7 @@ async fn download<T: TokioTlsStream + Send>(
                 EntryKind::Dir => dirs.push(item),
                 EntryKind::File => files.push(item),
                 // A link's target type cannot be known safely via LIST; special files may hang when read.
-                _ => {}
+                _ => skipped.push((item.remote, crate::sftp::SPECIAL_ENTRY.into())),
             }
         }
     }
@@ -2743,6 +2784,8 @@ async fn upload<T: TokioTlsStream + Send>(
         mtime: None,
     }];
     let mut files = Vec::new();
+    // Entries that are not uploaded (links, special files, names FTP cannot carry) and files the server refused.
+    let mut skipped = Vec::new();
     let mut touched = 0usize;
     let mut i = 0usize;
     while let Some(dir) = dirs.get(i) {
@@ -2756,13 +2799,16 @@ async fn upload<T: TokioTlsStream + Send>(
                 return Err(too_many());
             }
             // The name goes into the FTP command line: it must be UTF-8 and contain no CR/LF/NUL.
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
+            let name = match entry.file_name().into_string() {
+                Ok(name) if validate_ftp_arg(&name, "").is_ok() => name,
+                name => {
+                    let name = name.unwrap_or_else(|n| n.to_string_lossy().into_owned());
+                    let err = crate::err!("err.fs.unsafeName", name = name);
+                    skipped.push((join_remote(&rdir, &name), err));
+                    continue;
+                }
             };
-            if validate_ftp_arg(&name, "").is_err() {
-                continue;
-            }
-            // DirEntry type does not follow links: symlinks inside the folder are skipped.
+            // DirEntry type does not follow links: symlinks and special files inside the folder are skipped.
             let kind = entry.file_type().await.map_err(io_err)?;
             let mut item = Item {
                 local: entry.path(),
@@ -2779,6 +2825,8 @@ async fn upload<T: TokioTlsStream + Send>(
                 item.size = m.len();
                 item.mtime = local_mtime(&m);
                 files.push(item);
+            } else {
+                skipped.push((item.remote, crate::sftp::SPECIAL_ENTRY.into()));
             }
         }
     }
@@ -2838,7 +2886,6 @@ async fn upload<T: TokioTlsStream + Send>(
         _ => None,
     };
     // Files the server refused (e.g. 553 for a name it does not allow): the rest is still uploaded.
-    let mut skipped = Vec::new();
     for f in &files {
         let resumed = resuming.as_ref() == Some(&f.remote);
         let existing = listed[f.parent].as_ref().and_then(|m| m.get(&f.name));
@@ -3263,6 +3310,25 @@ pub async fn ftp_read_text(
         .await
 }
 
+/// Image preview: the file as base64, capped like `ftp_read_text` (same as `sftp_read_bytes`).
+#[tauri::command]
+pub async fn ftp_read_bytes(
+    state: State<'_, FtpState>,
+    conn_id: String,
+    path: String,
+) -> CmdResult<String> {
+    validate_ftp_arg(&path, "err.fs.invalidPath")?;
+    let buf = state
+        .command(&conn_id, || {
+            async |session, closed| match &mut session.stream {
+                FtpStream::Plain(s) => read_bytes_from(s, closed, &path).await,
+                FtpStream::Tls(s) => read_bytes_from(s, closed, &path).await,
+            }
+        })
+        .await?;
+    Ok(crate::sftp::encode_base64(&buf))
+}
+
 #[tauri::command]
 pub async fn ftp_write_text(
     state: State<'_, FtpState>,
@@ -3604,7 +3670,11 @@ mod tests {
             assert_eq!(file_refused(&e), matches!(code, 450 | 550 | 553), "{e}");
             assert_eq!(ends_session(&e), closing, "{e}");
             assert_eq!(server_closed(&e), closing, "{e}");
-            assert_eq!(keep_part(&e, &known), closing, "{e}");
+            assert_eq!(
+                keep_part(&e, &known),
+                closing || matches!(code, 425 | 426),
+                "{e}"
+            );
         }
         // The old keys answer as before.
         let old = crate::err!("err.ftp.error", error = "550");
@@ -3710,6 +3780,40 @@ mod tests {
         );
     }
 
+    /// Binary reads (image preview) keep NUL bytes the text read rejects; a file over the cap is refused by SIZE
+    /// before RETR.
+    #[tokio::test]
+    async fn read_bytes_keeps_binary_and_honors_the_cap() {
+        let (addr, server) = fake_server(logged_in(|cmd| match cmd {
+            "SIZE /img.png" => ("213 6", vec![]),
+            "RETR /img.png" => ("150", vec!["PN\0G"]),
+            "SIZE /big.png" => ("213 99999999", vec![]),
+            _ => ("500 unknown", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        let (closed, _) = watch::channel(false);
+        assert_eq!(
+            read_bytes_from(s, &closed, "/img.png").await.unwrap(),
+            b"PN\0G\r\n"
+        );
+        assert_eq!(
+            read_text_from(s, &closed, "/img.png").await.unwrap_err(),
+            "err.sftp.notText"
+        );
+        assert_eq!(
+            read_bytes_from(s, &closed, "/big.png").await.unwrap_err(),
+            "err.sftp.tooBig"
+        );
+        drop(session);
+        assert!(!server.await.unwrap().contains(&"RETR /big.png".to_string()));
+    }
+
     /// A folder upload skips the file the server refuses, uploads the rest and reports it with its reason; a single
     /// refused file fails with the reply's key.
     #[cfg(target_os = "linux")]
@@ -3722,6 +3826,8 @@ mod tests {
         for f in ["a.txt", "sub/dir/file.php", "sub/c.txt"] {
             std::fs::write(root.join(f), b"").unwrap();
         }
+        // A link is not uploaded but reported, so a move keeps the source folder.
+        std::os::unix::fs::symlink(root.join("a.txt"), root.join("link")).unwrap();
         let (addr, server) = fake_server(logged_in(|cmd| match cmd {
             "PWD" => ("257 \"/\"", vec![]),
             "CWD /up" => ("550 No such directory.", vec![]),
@@ -3778,17 +3884,21 @@ mod tests {
         let (key, params) = e.split_once('|').unwrap();
         assert_eq!(key, "err.ftp.skipped", "{e}");
         let params: serde_json::Value = serde_json::from_str(params).unwrap();
-        assert_eq!(params["count"], "1");
-        assert_eq!(params["names"], "file.php");
+        assert_eq!(params["count"], "2");
+        assert_eq!(params["names"], "link, file.php");
         let items: serde_json::Value =
             serde_json::from_str(params["items"].as_str().unwrap()).unwrap();
         assert_eq!(
             items,
-            serde_json::json!([{
-                "rel": "sub/dir/file.php",
-                "error": r#"err.ftp.nameRefused|{"code":"553","reply":"553 Could not create file."}"#,
-            }])
+            serde_json::json!([
+                { "rel": "link", "error": crate::sftp::SPECIAL_ENTRY },
+                {
+                    "rel": "sub/dir/file.php",
+                    "error": r#"err.ftp.nameRefused|{"code":"553","reply":"553 Could not create file."}"#,
+                },
+            ])
         );
+        assert!(!seen.iter().any(|c| c.contains("link")), "{seen:?}");
         for stored in [
             "STOR /up/a.txt",
             "STOR /up/sub/c.txt",
@@ -3962,6 +4072,8 @@ mod tests {
         assert_eq!(entries[2].name, "link");
         assert_eq!(entries[2].kind, EntryKind::Symlink);
         assert_eq!(entries[2].path, "/pub/link");
+        assert_eq!(entries[2].target.as_deref(), Some("readme.txt"));
+        assert_eq!(entries[3].target, None);
 
         assert_eq!(entries[3].name, "my report.pdf");
         assert_eq!(entries[3].kind, EntryKind::File);
@@ -4041,6 +4153,48 @@ mod tests {
     }
 
     #[test]
+    fn list_names_keep_leading_and_trailing_spaces() {
+        let lines = [
+            "-rw-r--r--    1 1000     1000            5 Dec 10 12:00  lead",
+            "-rw-r--r--    1 1000     1000            5 Feb 02  2024 trail ",
+            "-rw-r--r--    1 1000     1000            5 Feb 02  2024   both  ",
+            "lrwxrwxrwx    1 1000     1000            1 Feb 02  2024  a b  -> x",
+            "-rw-r--r-- 1 1000 1000 9 2024-01-01 00:00  iso ",
+            "12-09-26  10:15PM       <DIR>          dos dir ",
+            "12-09-26  10:15PM                  7 dos file",
+        ];
+        let got: Vec<_> = lines
+            .iter()
+            .map(|l| parse_list_line("/d", l).unwrap())
+            .map(|e| (e.name, e.path, e.kind))
+            .collect();
+        let want = [
+            (" lead", EntryKind::File),
+            ("trail ", EntryKind::File),
+            ("  both  ", EntryKind::File),
+            (" a b ", EntryKind::Symlink),
+            (" iso ", EntryKind::File),
+            ("dos dir ", EntryKind::Dir),
+            ("dos file", EntryKind::File),
+        ];
+        for ((name, path, kind), (want_name, want_kind)) in got.into_iter().zip(want) {
+            assert_eq!((name.as_str(), kind), (want_name, want_kind));
+            assert_eq!(path, format!("/d/{want_name}"));
+        }
+        // A year means midnight UTC of that day; a time means this year (or last, if it would be in the future).
+        let year = parse_list_line("/d", lines[1]).unwrap().mtime;
+        assert_eq!(year, Some(1_706_832_000));
+        assert!(parse_list_line("/d", lines[0]).unwrap().mtime.is_some());
+        // Sizes past 4 GiB stay exact.
+        let big = "-rw-r--r-- 1 u g 5000000000 Feb 02  2024 big.iso";
+        assert_eq!(parse_list_line("/d", big).unwrap().size, 5_000_000_000);
+        let big = "12-09-26  10:15PM           5000000000 big.iso";
+        assert_eq!(parse_list_line("/d", big).unwrap().size, 5_000_000_000);
+        let big = "type=file;size=5000000000; big.iso";
+        assert_eq!(parse_mlsd_line("/d", big).unwrap().size, 5_000_000_000);
+    }
+
+    #[test]
     fn parse_fallback_handles_nonstandard_posix() {
         let line = "-rwsr-xr-t 1 1000 1000 9999 2024-01-01 00:00 special file.sh";
         let entry = parse_list_fallback("/bin", line).expect("fallback should parse");
@@ -4049,6 +4203,18 @@ mod tests {
         assert_eq!(entry.kind, EntryKind::File);
         assert_eq!(entry.size, 9999);
         assert_eq!(entry.perms, Some(0o5755));
+        assert_eq!(entry.target, None);
+
+        // A symlink keeps its target; " -> " in a regular file name stays part of the name.
+        let line = "lrwxrwxrwx 1 1000 1000 6 2024-01-01 00:00 my link -> ../a b";
+        let entry = parse_list_fallback("/bin", line).unwrap();
+        assert_eq!(
+            (entry.name.as_str(), entry.target.as_deref()),
+            ("my link", Some("../a b"))
+        );
+        let line = "-rw-r--r-- 1 1000 1000 6 2024-01-01 00:00 a -> b";
+        let entry = parse_list_fallback("/bin", line).unwrap();
+        assert_eq!((entry.name.as_str(), entry.target), ("a -> b", None));
     }
 
     #[test]

@@ -25,7 +25,7 @@ describe("toast", () => {
     expect(toasts[1].id).toBeGreaterThan(toasts[0].id);
   });
 
-  it("info/success close by themselves after 3.5 s, error after 7 s", () => {
+  it("info/success close by themselves after 3.5 s, errors stay until dismissed", () => {
     toast("i", "info");
     toast("s", "success");
     toast("e", "error");
@@ -33,9 +33,20 @@ describe("toast", () => {
     expect(toasts).toHaveLength(3);
     vi.advanceTimersByTime(1);
     expect(toasts.map((t) => t.message)).toEqual(["e"]);
-    vi.advanceTimersByTime(3499);
+    vi.advanceTimersByTime(600_000);
+    expect(toasts.map((t) => t.message)).toEqual(["e"]);
+    // Hovering a sticky toast must not dismiss it on leave
+    pauseToast(toasts[0].id);
+    resumeToast(toasts[0].id);
+    vi.advanceTimersByTime(600_000);
     expect(toasts).toHaveLength(1);
-    vi.advanceTimersByTime(1);
+    dismiss(toasts[0].id);
+    expect(toasts).toHaveLength(0);
+  });
+
+  it("an explicit duration still closes an error toast", () => {
+    toast("e", "error", 5000);
+    vi.advanceTimersByTime(5000);
     expect(toasts).toHaveLength(0);
   });
 
@@ -84,6 +95,55 @@ describe("toast", () => {
     expect(toasts).toHaveLength(1);
     vi.advanceTimersByTime(1);
     expect(toasts).toHaveLength(0);
+  });
+});
+
+describe("toast with an action or expiry callback", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    toasts.length = 0;
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("an error burst evicts plain toasts first; a toast with an action stays", () => {
+    toast("Deleted", "info", 6000, { label: "Undo", run: () => {} });
+    for (let i = 1; i <= 6; i++) toast(`e${i}`, "error");
+    expect(toasts.map((t) => t.message)).toEqual(["Deleted", "e3", "e4", "e5", "e6"]);
+  });
+
+  it("onExpire runs on timeout, close and eviction, not when the action runs or the owner removes it", () => {
+    const expired = vi.fn();
+    toast("a", "info", 1000, undefined, expired);
+    vi.advanceTimersByTime(1000);
+    expect(expired).toHaveBeenCalledTimes(1);
+
+    toast("b", "info", 1000, undefined, expired);
+    dismiss(toasts.at(-1)!.id, true);
+    expect(expired).toHaveBeenCalledTimes(2);
+
+    toast("c", "info", 1000, undefined, expired);
+    dismiss(toasts.at(-1)!.id);
+    vi.advanceTimersByTime(5000);
+    expect(expired).toHaveBeenCalledTimes(2);
+
+    // Paused (hovered or focused): the callback waits too
+    toast("d", "info", 1000, undefined, expired);
+    const id = toasts.at(-1)!.id;
+    pauseToast(id);
+    vi.advanceTimersByTime(5000);
+    expect(expired).toHaveBeenCalledTimes(2);
+    resumeToast(id);
+    vi.advanceTimersByTime(1000);
+    expect(expired).toHaveBeenCalledTimes(3);
+  });
+
+  it("toasts with expiry callbacks are never merged", () => {
+    const first = vi.fn();
+    toast("Deleted", "info", 1000, undefined, first);
+    toast("Deleted", "info", 1000, undefined, vi.fn());
+    expect(toasts).toHaveLength(2);
+    vi.advanceTimersByTime(1000);
+    expect(first).toHaveBeenCalledTimes(1);
   });
 });
 

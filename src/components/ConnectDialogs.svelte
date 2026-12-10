@@ -92,6 +92,15 @@
   });
 </script>
 
+<!-- Host key dialogs of a chain with a jump host: which hop the key belongs to -->
+{#snippet hopNote(p: { hop: "jump" | "target"; target: string; viaJump: boolean })}
+  {#if p.viaJump}
+    <p class="text-xs text-fg-2">
+      {@render segs(rich(p.hop === "jump" ? "connect.hostKeyHopJump" : "connect.hostKeyHopTarget", { target: p.target }))}
+    </p>
+  {/if}
+{/snippet}
+
 <!-- <b>: highlighted server name, <code>: monospace target -->
 {#snippet segs(list: Segment[])}{#each list as s, i (i)}{#if s.tag === "b"}<strong class="font-semibold" dir="ltr">{s.text}</strong>{:else if s.tag === "code"}<span class="font-mono text-fg-strong" dir="ltr">{s.text}</span>{:else}{s.text}{/if}{/each}{/snippet}
 
@@ -104,6 +113,7 @@
           <p class="text-fg-2">
             {@render segs(rich("connect.unknownText", { address: `${p.info.host}:${p.info.port}` }))}
           </p>
+          {@render hopNote(p)}
           <dl class="space-y-1 rounded-lg border border-line bg-wash p-3 text-xs">
             <dt class="text-muted">{t("connect.algorithm")}</dt>
             <dd class="font-mono text-fg" dir="ltr">{p.info.algorithm}</dd>
@@ -119,10 +129,12 @@
           <p class="text-xs text-subtle">
             {t("connect.unknownHelp")}
           </p>
+          <p class="text-xs text-subtle">{t("connect.connectOnceHelp")}</p>
         </div>
         {#snippet footer()}
           <!-- svelte-ignore a11y_autofocus -->
           <button type="button" class="btn" autofocus onclick={() => answer(p, false)}>{t("common.cancel")}</button>
+          <button type="button" class="btn" onclick={() => answer(p, "once")}>{t("connect.connectOnce")}</button>
           <button type="button" class="btn btn-primary" onclick={() => answer(p, true)}>
             <Icon name="shield" size={14} />
             {t("connect.trust")}
@@ -138,6 +150,7 @@
               {@render segs(rich("connect.changedText", { address: `${p.info.host}:${p.info.port}` }))}
             </p>
           </div>
+          {@render hopNote(p)}
           <dl class="space-y-1 rounded-lg border border-line bg-wash p-3 text-xs">
             <dt class="text-muted">{t("connect.savedFingerprint")}</dt>
             <dd class="font-mono break-all text-fg select-text" dir="ltr">{p.previous}</dd>
@@ -172,8 +185,8 @@
         {/snippet}
       </Modal>
     {:else if p.type === "confirm"}
-      <Modal open title={p.title} onclose={() => answer(p, false)}>
-        <p class="text-fg-2">{p.body}</p>
+      <Modal open title={p.title} describedby="confirm-body" onclose={() => answer(p, false)}>
+        <p id="confirm-body" class="text-fg-2">{p.body}</p>
         {#snippet footer()}
           <!-- svelte-ignore a11y_autofocus -->
           <button type="button" class="btn" autofocus onclick={() => answer(p, false)}>{t("common.cancel")}</button>

@@ -16,5 +16,15 @@
   "home.shortcuts": "Pintasan",
   "home.keyCommandPalette": "Palet perintah",
   "home.keyPrevTab": "Tab sebelumnya",
-  "home.keyLockVault": "Kunci brankas"
+  "home.keyLockVault": "Kunci brankas",
+  "home.checklist": "Memulai",
+  "home.checklistHide": "Sembunyikan panduan memulai",
+  "home.checklistDone": "selesai",
+  "home.checklistHost": "Tambahkan server atau impor ~/.ssh/config Anda",
+  "home.checklistPalette": "Coba palet perintah",
+  "home.checklistPaletteOpen": "Buka",
+  "home.checklistTheme": "Pilih tema dan warna aksen",
+  "home.checklistThemeOpen": "Pengaturan tampilan",
+  "home.clearRecent": "Hapus",
+  "home.clearRecentLabel": "Hapus sesi terbaru"
 }

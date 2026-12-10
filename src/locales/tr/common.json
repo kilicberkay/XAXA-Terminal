@@ -10,5 +10,8 @@
   "common.cancel": "İptal",
   "common.save": "Kaydet",
   "common.loading": "Yükleniyor…",
-  "common.retry": "Tekrar dene"
+  "common.retry": "Tekrar dene",
+  "common.copyMessage": "Mesajı kopyala",
+  "common.copied": "Panoya kopyalandı",
+  "common.copyFailed": "Panoya kopyalanamadı"
 }

@@ -1,7 +1,7 @@
 // IPC contract with the Rust backend. Command names and fields must match src-tauri/src/*.rs exactly.
 // Rust uses serde `rename_all = "camelCase"`; Tauri command arguments are sent in camelCase too.
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Protocol = "ssh" | "ftp" | "ftps" | "ftpes" | "telnet";
 export type ProxyKind = "http" | "socks5";
@@ -30,6 +30,14 @@ export const SERIAL_STOP_BITS = [1, 2];
 export const SERIAL_FLOW_CONTROLS: SerialFlowControl[] = ["none", "software", "hardware"];
 export type ProfileColor = "red" | "amber" | "green" | "blue" | "purple";
 export const PROFILE_COLORS: ProfileColor[] = ["red", "amber", "green", "blue", "purple"];
+/** Tag limits per profile (the backend enforces the same; commas separate tags) */
+export const TAG_MAX = 32;
+export const TAGS_MAX = 20;
+export const splitTags = (s: string): string[] =>
+  s
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
 
 export interface Profile {
   id: string;
@@ -70,6 +78,10 @@ export interface Profile {
   ftpActive?: boolean;
   /** SSH/Telnet: record every terminal session to the log folder (Settings) */
   autoLog?: boolean;
+  /** Free-form labels for search and the `tag:` filter (at most 20, each at most 32 characters, no commas) */
+  tags?: string[];
+  /** Free-form notes shown in the host tooltip (at most 2000 characters) */
+  notes?: string;
   /** Whether a password/passphrase is saved in the vault (the value itself never reaches the frontend) */
   hasSecret: boolean;
   /** Whether a TOTP (2FA) secret is saved in the vault */
@@ -92,6 +104,9 @@ export interface AutoLog {
 
 /** A new profile is created if id is empty */
 export type ProfileInput = Omit<Profile, "hasSecret" | "hasTotp" | "hasProxySecret">;
+
+/** A profile to save: vault flags are not sent, so saved passwords, TOTP and proxy passwords stay as they are */
+export const profileInput = ({ hasSecret: _, hasTotp: __, hasProxySecret: ___, ...rest }: Profile): ProfileInput => rest;
 
 export interface ConnectRequest {
   host: string;
@@ -158,8 +173,9 @@ export interface HostKeyInfo {
 export type ConnectResult =
   /** warnings: X11 problems found while connecting (error keys), omitted when empty */
   | { status: "connected"; connId: string; warnings?: string[] }
-  | ({ status: "hostKeyUnknown" } & HostKeyInfo)
-  | ({ status: "hostKeyChanged"; previousFingerprint: string } & HostKeyInfo)
+  /** hop: which hop presented the key; jumpId: the jump host's profile id (hop "jump") */
+  | ({ status: "hostKeyUnknown"; hop: Hop; jumpId?: string } & HostKeyInfo)
+  | ({ status: "hostKeyChanged"; previousFingerprint: string; hop: Hop; jumpId?: string } & HostKeyInfo)
   /** jumpId: profile id of the jump host that asks (hop "jump") */
   | { status: "needSecret"; kind: "password" | "passphrase" | "proxyPassword"; hop: Hop; jumpId?: string }
   | { status: "authFailed"; message: string; hop: Hop; jumpId?: string }
@@ -190,6 +206,8 @@ export interface VaultStatus {
   unlocked: boolean;
   /** An unencrypted profiles.json from an old version exists: imported and deleted once the vault is created */
   legacyProfiles: boolean;
+  /** Identifies the open vault (stable over lock/unlock); missing while locked */
+  id?: string | null;
 }
 
 export interface VaultLocation {
@@ -229,6 +247,11 @@ export interface FileEntry {
   mtime: number | null;
   /** unix permission bits (e.g. 0o755); null if unknown */
   perms: number | null;
+  /** numeric owner/group ids (SFTP, local unix); null if unknown */
+  uid?: number | null;
+  gid?: number | null;
+  /** symlink target as stored in the link; null if unknown or not a link */
+  target?: string | null;
 }
 
 export type ForwardKind = "local" | "dynamic" | "remote";
@@ -414,6 +437,10 @@ export interface ExternalEditEvent {
 /** The vault was locked (manually, on timeout or from another window) */
 export const onVaultLocked = (cb: () => void): Promise<UnlistenFn> => listen("vault-locked", () => cb());
 
+/** Another window unlocked the vault (the backend only announces locking) */
+export const onVaultUnlocked = (cb: () => void): Promise<UnlistenFn> => listen("vault-unlocked", () => cb());
+export const announceVaultUnlocked = (): Promise<void> => emit("vault-unlocked");
+
 /** Closing the main window or tray Quit while the frontend asked to confirm quitting (setQuitConfirm) */
 export const onQuitRequested = (cb: () => void): Promise<UnlistenFn> => listen("quit-requested", () => cb());
 
@@ -444,10 +471,12 @@ export const api = {
   vaultChangePassword: (current: string, next: string) => invoke<void>("vault_change_password", { current, next }),
   /** Permanently deletes the vault and everything in it (irreversible) */
   vaultReset: () => invoke<void>("vault_reset"),
-  /** Writes profiles, passwords, snippets and known_hosts to a file encrypted with a separate password */
-  vaultExport: (path: string, password: string) => invoke<void>("vault_export", { path, password }),
-  /** Merges an encrypted export file; returns the number of profiles added */
-  vaultImport: (path: string, password: string) => invoke<number>("vault_import", { path, password }),
+  /** Writes profiles, passwords, snippets, known_hosts and the app settings to a file encrypted with a separate password */
+  vaultExport: (path: string, password: string, settings: object | null) =>
+    invoke<void>("vault_export", { path, password, settings }),
+  /** Merges an encrypted export file; returns the number of profiles added and the settings it carries (if any) */
+  vaultImport: (path: string, password: string) =>
+    invoke<{ added: number; settings?: Record<string, unknown> }>("vault_import", { path, password }),
   /** Vault folder (BYO sync: Syncthing/Nextcloud/iCloud/Git) */
   vaultLocationGet: () => invoke<VaultLocation>("vault_location_get"),
   vaultLocationSet: (dir: string | null) => invoke<VaultLocation>("vault_location_set", { dir }),
@@ -468,11 +497,26 @@ export const api = {
   appQuit: () => invoke<void>("app_quit"),
   /** Shows, restores and focuses the main window (e.g. hidden in the tray) */
   appShow: () => invoke<void>("app_show"),
+  /** Opens an empty tab window (label tab-N) that asks for its tab with the tab-window-ready event */
+  tabWindowOpen: (contentProtected: boolean) => invoke<string>("tab_window_open", { protected: contentProtected }),
+  /** Closes this tab window; the main window may pass the label of a tab window that never loaded */
+  tabWindowClose: (label?: string) => invoke<void>("tab_window_close", { label: label ?? null }),
 
   // Profiles and secrets (in the vault)
   profilesList: () => invoke<Profile[]>("profiles_list"),
   profileSave: (profile: ProfileInput) => invoke<Profile>("profile_save", { profile }),
+  /** Moves the profile and its secrets to the vault trash */
   profileDelete: (id: string) => invoke<void>("profile_delete", { id }),
+  /** Brings a deleted profile back from the trash with its secrets */
+  profileRestore: (id: string) => invoke<Profile>("profile_restore", { id }),
+  /** Ids of deleted profiles still in the trash (restorable) */
+  profileTrashIds: () => invoke<string[]>("profile_trash_ids"),
+  trashEmpty: () => invoke<void>("trash_empty"),
+
+  // Local activity history (encrypted with the vault key)
+  historyGet: () => invoke<unknown[]>("history_get"),
+  historyAppend: (events: object[]) => invoke<void>("history_append", { events }),
+  historyClear: () => invoke<void>("history_clear"),
   secretSet: (profileId: string, secret: string) => invoke<void>("secret_set", { profileId, secret }),
   secretClear: (profileId: string) => invoke<void>("secret_clear", { profileId }),
   totpSet: (profileId: string, secret: string) => invoke<void>("totp_set", { profileId, secret }),
@@ -489,17 +533,23 @@ export const api = {
     invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput), log }),
   termWrite: (termId: string, data: string) => invoke<void>("term_write", { termId, data }),
   termWriteRaw: (termId: string, data: number[]) => invoke<void>("term_write_raw", { termId, data }),
-  /** Flow control: bytes processed by xterm (the local terminal pauses reading at 4 MiB of unacknowledged data) */
-  termAck: (termId: string, bytes: number) => invoke<void>("term_ack", { termId, bytes }),
+  /**
+   * Flow control: bytes processed by xterm (the local terminal pauses reading at 4 MiB of unacknowledged data).
+   * generation: the attachment generation from termAttach (0 for a terminal opened in this window); stale ones are ignored.
+   */
+  termAck: (termId: string, bytes: number, generation = 0) => invoke<void>("term_ack", { termId, bytes, generation }),
   termResize: (termId: string, cols: number, rows: number) => invoke<void>("term_resize", { termId, cols, rows }),
   termClose: (termId: string) => invoke<void>("term_close", { termId }),
+  /** Sends the open terminal's further output to this window (a tab moved here); the session stays open. Returns the ack generation. */
+  termAttach: (termId: string, onOutput: TermOutput) => invoke<number>("term_attach", { termId, onData: outputChannel(onOutput) }),
 
   // SSH connection and host keys
   sshConnect: (req: ConnectRequest) => invoke<ConnectResult>("ssh_connect", { req }),
   sshDefaultKeys: () => invoke<string[]>("ssh_default_keys"),
   /** Writes the key seen in the last connection attempt to known_hosts; replace=true replaces a changed key */
-  sshTrustHostKey: (host: string, port: number, fingerprint: string, replace: boolean) =>
-    invoke<void>("ssh_trust_host_key", { host, port, fingerprint, replace }),
+  /** once: trust an unknown key until the app quits, without saving it */
+  sshTrustHostKey: (host: string, port: number, fingerprint: string, replace: boolean, once = false) =>
+    invoke<void>("ssh_trust_host_key", { host, port, fingerprint, replace, once }),
   sshDisconnect: (connId: string) => invoke<void>("ssh_disconnect", { connId }),
   /** Pings the server; a dead connection is closed as lost (ssh-closed) */
   sshProbe: (connId: string) => invoke<void>("ssh_probe", { connId }),
@@ -531,7 +581,11 @@ export const api = {
   /** Does not overwrite what exists at the target */
   fsCopy: (from: string, to: string) => invoke<void>("fs_copy", { from, to }),
   fsReadText: (path: string) => invoke<string>("fs_read_text", { path }),
+  /** Image preview: base64 of a local file up to 5 MiB (like sftpReadBytes) */
+  fsReadBytes: (path: string) => invoke<string>("fs_read_bytes", { path }),
   fsWriteText: (path: string, content: string) => invoke<void>("fs_write_text", { path, content }),
+  /** Opens the system file manager showing this local path */
+  fsReveal: (path: string) => invoke<void>("fs_reveal", { path }),
 
   // SFTP (one SFTP session per connection, opened on demand)
   sftpHome: (connId: string) => invoke<string>("sftp_home", { connId }),
@@ -545,6 +599,8 @@ export const api = {
   sftpChown: (connId: string, path: string, uid: number | null, gid: number | null, recursive = false) =>
     invoke<void>("sftp_chown", { connId, path, uid, gid, recursive }),
   sftpReadlink: (connId: string, path: string) => invoke<string>("sftp_readlink", { connId, path }),
+  /** Metadata of these paths; paths that cannot be read are left out */
+  sftpStat: (connId: string, paths: string[]) => invoke<FileEntry[]>("sftp_stat", { connId, paths }),
   sftpSymlink: (connId: string, target: string, linkPath: string) =>
     invoke<void>("sftp_symlink", { connId, target, linkPath }),
   /** At most 5 MiB; error if larger */
@@ -613,6 +669,8 @@ export const api = {
   ftpRemove: (connId: string, path: string, recursive: boolean) =>
     invoke<void>("ftp_remove", { connId, path, recursive }),
   ftpReadText: (connId: string, path: string) => invoke<string>("ftp_read_text", { connId, path }),
+  /** Image preview: base64 of a file up to 5 MiB (like sftpReadBytes) */
+  ftpReadBytes: (connId: string, path: string) => invoke<string>("ftp_read_bytes", { connId, path }),
   ftpWriteText: (connId: string, path: string, content: string) =>
     invoke<void>("ftp_write_text", { connId, path, content }),
   /**

@@ -56,6 +56,7 @@
   "err.ftp.tlsUnsupported": "The server does not support TLS (FTPES). Change the session's protocol to FTP to connect without encryption.",
   "err.ftp.tooManyConnections": "The FTP server is not accepting more connections: {error}",
   "err.ftp.tooManyEntries": "Folder has too many items (limit {limit})",
+  "err.history.invalid": "Invalid history entry",
   "err.keygen.copyFailed": "Could not install the public key: {error}",
   "err.keygen.exists": "A key with this name already exists in ~/.ssh.",
   "err.keygen.failed": "Key could not be created: {error}",
@@ -90,6 +91,7 @@
   "err.profile.name": "Profile name must be 1–100 characters",
   "err.profile.proxyPassword": "The proxy password must be 1–255 bytes and needs a proxy username",
   "err.profile.notFound": "Profile not found",
+  "err.profile.exists": "A session with this ID already exists",
   "err.profile.read": "Couldn't read the profile file: {error}",
   "err.profile.startupCommand": "The startup command can be at most 500 characters.",
   "err.profile.tunnels": "Saved tunnels are invalid (at most 20, with valid ports and targets).",
@@ -223,5 +225,9 @@
   "err.x11.refused": "X11 forwarding: the server refused the request (X11Forwarding may be disabled in its sshd_config, or xauth is missing on the server).",
   "err.x11.badDisplay": "X11 forwarding: \"{display}\" is not a valid X display (expected e.g. :0, localhost:10.0 or 127.0.0.1:0.0). Fix it in Settings.",
   "err.x11.xauthMissing": "Untrusted X11 forwarding needs xauth, which Windows X servers usually don't provide. Turn on 'Trusted X11 forwarding (-Y)' under Edit session › More options, then reconnect.",
-  "err.log.autoOpen": "Couldn't create the automatic session log in {dir}: {error}. Choose another log folder in Settings › Terminal, or turn off “Log sessions automatically” for this session."
+  "err.log.autoOpen": "Couldn't create the automatic session log in {dir}: {error}. Choose another log folder in Settings › Terminal, or turn off “Log sessions automatically” for this session.",
+  "err.profile.tags": "At most 20 tags, each at most 32 characters, without commas.",
+  "err.profile.notes": "Notes can be at most 2000 characters.",
+  "err.fs.special": "Links and special files are not transferred",
+  "err.window.notTab": "This window cannot be closed this way"
 }

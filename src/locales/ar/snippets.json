@@ -13,14 +13,16 @@
   "snippets.command": "الأمر",
   "snippets.multilineHelp": "تُرسل الأوامر متعددة الأسطر سطرًا بسطر.",
   "snippets.executeOnEnter": "التشغيل بـ Enter",
-  "snippets.deleteTitle": "حذف المقتطف",
-  "snippets.deleteConfirm": "سيُحذف المقتطف “{name}”.",
   "snippets.search": "تصفية المقتطفات",
   "snippets.searchPlaceholder": "تصفية المقتطفات…",
   "snippets.noMatch": "لا توجد مقتطفات مطابقة.",
-  "snippets.confirmBroadcast": "البث إلى جميع الأجزاء؟",
+  "snippets.confirmBroadcast": "التشغيل في جميع طرفيات التنفيذ المتعدد؟",
   "snippets.broadcastRun": "تشغيل",
   "snippets.varsHelp": "يحتوي هذا المقطع على متغيرات. تُكتب القيم في الطرفية كما أُدخلت.",
   "snippets.varsRun": "إرسال",
-  "snippets.varsTitle": "أدخل القيم"
+  "snippets.varsTitle": "أدخل القيم",
+  "snippets.deleted": "حُذف المقتطف “{name}”",
+  "snippets.undo": "تراجع",
+  "snippets.runFocused": "تشغيل في اللوحة المحددة فقط",
+  "snippets.runFocusedFor": "تشغيل المقتطف {name} في اللوحة المحددة فقط"
 }

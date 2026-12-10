@@ -53,6 +53,7 @@ beforeEach(() => {
 afterEach(() => clearMocks());
 
 const recentSection = () => screen.getByRole("region", { name: "Recent" });
+const recentItems = () => within(recentSection()).getAllByRole("listitem").map((li) => li.querySelector("button")!);
 
 describe("Home", () => {
   // The card descriptions are built as `${key}Desc`; a removed key rendered as raw "home.localDesc" text
@@ -94,10 +95,10 @@ describe("Home", () => {
   it("lists recent items in stored order, skipping deleted profiles", () => {
     app.recent = ["c", "deleted", "a"];
     render(Home);
-    const items = within(recentSection()).getAllByRole("button");
+    const items = recentItems();
     expect(items.map((b) => b.textContent?.replace(/\s+/g, " ").trim())).toEqual([
-      "gamma root@c.example",
-      "alpha root@a.example",
+      "gamma ssh root@c.example",
+      "alpha ssh root@a.example",
     ]);
   });
 
@@ -109,9 +110,7 @@ describe("Home", () => {
     expect(app.tabs.map((t) => [t.kind, t.title])).toEqual([["ssh", "alpha"]]);
     expect(ipc.argsOf("ssh_connect")[0].req).toMatchObject({ host: "a.example", profileId: "a" });
     expect(app.recent).toEqual(["a", "c"]);
-    const names = within(recentSection())
-      .getAllByRole("button")
-      .map((b) => b.textContent?.trim().split(/\s/)[0]);
+    const names = recentItems().map((b) => b.textContent?.trim().split(/\s/)[0]);
     expect(names).toEqual(["alpha", "gamma"]);
   });
 
@@ -148,11 +147,64 @@ describe("Home", () => {
     app.profiles = [{ ...prof("a", "alpha", "2001:db8::1"), port: 2222 }, prof("b", "beta", "b.example")];
     app.recent = ["a", "b"];
     render(Home);
-    const items = within(recentSection()).getAllByRole("button");
+    const items = recentItems();
     expect(items.map((b) => b.textContent?.replace(/\s+/g, " ").trim())).toEqual([
-      "alpha root@[2001:db8::1]:2222",
-      "beta root@b.example",
+      "alpha ssh root@[2001:db8::1]:2222",
+      "beta ssh root@b.example",
     ]);
+  });
+
+  it("recent items name their protocol; Clear empties the list", async () => {
+    app.profiles = [{ ...prof("a", "alpha", "a.example"), protocol: "ftps", port: 990 }, prof("b", "beta", "b.example")];
+    app.recent = ["a", "b"];
+    render(Home);
+    expect(recentItems().map((b) => b.querySelector(".uppercase")?.textContent)).toEqual(["ftps", "ssh"]);
+    await fireEvent.click(within(recentSection()).getByRole("button", { name: "Clear recent sessions" }));
+    expect(app.recent).toEqual([]);
+    expect(localStorage.getItem("xaxa.recent")).toBe("[]");
+    expect(within(recentSection()).queryByRole("button", { name: "Clear recent sessions" })).toBeNull();
+  });
+
+  describe("getting started checklist", () => {
+    const checklist = () => screen.queryByRole("region", { name: "Get started" });
+    beforeEach(() => Object.assign(settings.checklist, { palette: false, theme: false, hidden: false }));
+    afterEach(() => {
+      Object.assign(settings.checklist, { palette: false, theme: false, hidden: false });
+      app.settingsOpen = false;
+    });
+
+    it("marks the host step done once a profile exists; the palette and theme steps run their action", async () => {
+      const keys: KeyboardEvent[] = [];
+      const onKey = (e: KeyboardEvent) => keys.push(e);
+      addEventListener("keydown", onKey);
+      try {
+        render(Home);
+        const list = within(checklist()!);
+        expect(list.getByText(/Add a server/).textContent).toContain("(done)");
+        await fireEvent.click(list.getByRole("button", { name: "Open Ctrl+K" }));
+        expect(settings.checklist.palette).toBe(true);
+        expect(keys.map((e) => [e.ctrlKey, e.code])).toEqual([[true, "KeyK"]]);
+        await fireEvent.click(list.getByRole("button", { name: "Appearance settings" }));
+        expect(settings.checklist.theme).toBe(true);
+        expect(app.settingsOpen).toBe(true);
+        // Every step done: the checklist goes away
+        expect(checklist()).toBeNull();
+      } finally {
+        removeEventListener("keydown", onKey);
+      }
+    });
+
+    it("can be dismissed and stays hidden", async () => {
+      app.profiles = [];
+      const { unmount } = render(Home);
+      expect(within(checklist()!).getByText(/Add a server/).textContent).not.toContain("(done)");
+      await fireEvent.click(screen.getByRole("button", { name: "Hide getting started" }));
+      expect(settings.checklist.hidden).toBe(true);
+      expect(checklist()).toBeNull();
+      unmount();
+      render(Home);
+      expect(checklist()).toBeNull();
+    });
   });
 
   it("all controls have accessible names (empty and filled recent list)", () => {

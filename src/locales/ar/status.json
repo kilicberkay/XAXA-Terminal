@@ -27,5 +27,28 @@
   "status.transfersActive": "قيد التنفيذ: {count}",
   "status.transfersDone": "اكتمل {pct}",
   "status.transfersLeft": "متبقٍ {time}",
-  "status.transfersFailed": "فشلت أو غير مكتملة: {count}"
+  "status.transfersFailed": "فشلت أو غير مكتملة: {count}",
+  "status.broadcastTabs": {
+    "zero": "في {count} تبويب",
+    "one": "في تبويب واحد",
+    "two": "في تبويبين",
+    "few": "في {count} تبويبات",
+    "many": "في {count} تبويبًا",
+    "other": "في {count} تبويب"
+  },
+  "status.broadcastHidden": {
+    "zero": "{count} مخفية، لا تستقبل",
+    "one": "{count} مخفية، لا تستقبل",
+    "two": "{count} مخفيتان، لا تستقبلان",
+    "few": "{count} مخفية، لا تستقبل",
+    "many": "{count} مخفية، لا تستقبل",
+    "other": "{count} مخفية، لا تستقبل"
+  },
+  "status.broadcastHiddenTitle": "الأجزاء المنضمة المخفية بسبب التكبير أو التخطيط لا تستقبل التنفيذ المتعدد حتى تظهر مجددًا",
+  "status.zoomReset": "إعادة تعيين تكبير الطرفية ({pct})",
+  "status.zoomResetShortcut": "تكبير الطرفية: انقر للعودة إلى حجم الخط المحفوظ ({keys})",
+  "status.github": "GitHub",
+  "status.snippets": "المقتطفات",
+  "status.history": "السجل",
+  "status.releaseNotes": "ملاحظات الإصدار v{version}"
 }

@@ -17,5 +17,18 @@
   "status.transfersActive": "Berjalan: {count}",
   "status.transfersDone": "{pct} selesai",
   "status.transfersLeft": "{time} lagi",
-  "status.transfersFailed": "Gagal atau tidak lengkap: {count}"
+  "status.transfersFailed": "Gagal atau tidak lengkap: {count}",
+  "status.broadcastTabs": {
+    "other": "di {count} tab"
+  },
+  "status.broadcastHidden": {
+    "other": "{count} tersembunyi, tidak menerima"
+  },
+  "status.broadcastHiddenTitle": "Panel tergabung yang tersembunyi karena dimaksimalkan atau tata letak tidak menerima multi-eksekusi sampai ditampilkan lagi",
+  "status.zoomReset": "Atur ulang zoom terminal ({pct})",
+  "status.zoomResetShortcut": "Zoom terminal: klik untuk kembali ke ukuran font yang disimpan ({keys})",
+  "status.github": "GitHub",
+  "status.snippets": "Cuplikan",
+  "status.history": "Riwayat",
+  "status.releaseNotes": "Catatan rilis v{version}"
 }

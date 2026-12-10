@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
-use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::term::{self, TermHandle, Terminals};
@@ -516,6 +516,7 @@ fn local_open_sync<R: Runtime>(
     });
     app.state::<Terminals>().insert(id.clone(), handle.clone());
     let flow = app.state::<Terminals>().flow(&id);
+    let out = app.state::<Terminals>().output(&id, on_data);
 
     let log_id = id.clone();
     let reader_handle = handle.clone();
@@ -544,7 +545,7 @@ fn local_open_sync<R: Runtime>(
             // If xterm falls behind it waits: the queue fills, the reader stops, the shell slows down on the PTY.
             flow.wait_blocking();
             flow.sent(chunk.len());
-            if on_data.send(InvokeResponseBody::Raw(chunk)).is_err() {
+            if !out.send(chunk) {
                 // Webview channel closed: the shell must not run unowned; the waiter calls `finished`.
                 reader_handle.close();
                 return false;
@@ -861,6 +862,7 @@ mod tests {
         use super::*;
         use crate::term::testing::*;
         use crate::term::{term_close, term_resize, term_write};
+        use tauri::ipc::InvokeResponseBody;
 
         type Out = Arc<Mutex<Vec<u8>>>;
 
@@ -980,7 +982,7 @@ mod tests {
                         *late_sink.lock().unwrap() += b.len();
                     }
                     sink.lock().unwrap().extend_from_slice(&b);
-                    crate::term::term_ack(terms, id, b.len());
+                    crate::term::term_ack(terms, id, b.len(), 0);
                 }
                 Ok(())
             });

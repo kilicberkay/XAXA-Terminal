@@ -80,9 +80,7 @@
   "fm.onlyHere": "Nur hier",
   "fm.different": "Unterschiedlich",
   "fm.bookmarks": "Lesezeichen",
-  "fm.bookmarkOpen": "Öffnen",
   "fm.bookmarkAdd": "Lesezeichen hinzufügen",
-  "fm.bookmarkRemove": "Entfernen",
   "fm.confirmUploadTitle": "Hochladen bestätigen",
   "fm.confirmDownloadTitle": "Herunterladen bestätigen",
   "fm.confirmUploadText": {
@@ -98,10 +96,6 @@
   "fm.localSystem": "Lokales System",
   "fm.transferItems": "Zu übertragende Elemente",
   "fm.confirmDontAsk": "Nicht mehr fragen",
-  "fm.deletingCount": {
-    "one": "{count} Element wird gelöscht…",
-    "other": "{count} Elemente werden gelöscht…"
-  },
   "fm.uploadCount": {
     "one": "{count} Element hochladen",
     "other": "{count} Elemente hochladen"
@@ -110,7 +104,6 @@
     "one": "{count} Element herunterladen",
     "other": "{count} Elemente herunterladen"
   },
-  "fm.dropToUpload": "Dateien zum Hochladen ablegen",
   "fm.breadcrumbs": "Pfad-Brotkrumen",
   "fm.editPath": "Pfad bearbeiten",
   "fm.newFile": "Neue Datei",
@@ -143,5 +136,60 @@
   "fm.scanning": {
     "one": "Durchsuche… {count} Datei",
     "other": "Durchsuche… {count} Dateien"
-  }
+  },
+  "fm.colExt": "Erw.",
+  "fm.colOwner": "Besitzer",
+  "fm.resizeColumn": "Spalte {name} in der Breite ändern",
+  "fm.onlyHereLabel": "Nur auf dieser Seite",
+  "fm.newerLabel": "Neuer als auf der anderen Seite",
+  "fm.olderLabel": "Älter als auf der anderen Seite",
+  "fm.differentLabel": "Anders als auf der anderen Seite",
+  "fm.quickTooLarge": "Diese Datei ist für die Schnellansicht zu groß (Limit {size}).",
+  "fm.quickLabel": "Inhalt von {name}",
+  "fm.ftpCopyUnsupported": "FTP-Server können keine Dateien kopieren. Fügen Sie stattdessen im lokalen Bereich ein, um herunterzuladen.",
+  "fm.selectPattern": "Nach Muster auswählen …",
+  "fm.selectPatternLabel": "Muster",
+  "fm.selectPatternHelp": "* steht für beliebig viele Zeichen, ? für genau ein Zeichen, z. B. *.log",
+  "fm.select": "Auswählen",
+  "fm.showExtColumn": "Spalte „Erweiterung“ anzeigen",
+  "fm.hideExtColumn": "Spalte „Erweiterung“ ausblenden",
+  "fm.newFolderTitle": "Neuer Ordner (F7)",
+  "fm.filterGlobHint": "Nach Namen filtern; * und ? dienen als Platzhalter (z. B. *.log)",
+  "fm.remoteFindEmpty": "Geben Sie einen Teil eines Dateinamens oder ein Muster wie *.log ein, um unterhalb von {path} zu suchen.",
+  "fm.kindFolder": "Ordner",
+  "fm.kindLink": "Link",
+  "fm.kindFile": "Datei",
+  "fm.remoteFindDownloadAll": {
+    "one": "{count} Ergebnis herunterladen",
+    "other": "Alle {count} Ergebnisse herunterladen"
+  },
+  "fm.deletingProgress": "Wird gelöscht … {done}/{count}",
+  "fm.deleteStop": "Löschen stoppen",
+  "fm.deleteStopTitle": "Nach dem gerade gelöschten Element anhalten",
+  "fm.confirmOffHint": "Die Übertragungsbestätigung ist aus. Sie können sie unter Einstellungen → Dateien & Übertragungen wieder einschalten.",
+  "fm.confirmMoveNote": "Verschieben: Jedes Quellelement wird nach der Übertragung gelöscht.",
+  "fm.dropToUploadInto": "Ablegen, um nach {dir} hochzuladen",
+  "fm.dropToCopyInto": "Ablegen, um nach {dir} zu kopieren",
+  "fm.selectDifferences": "Unterschiede auswählen",
+  "fm.copyDifferencesToRemote": "Unterschiede auf Remote kopieren",
+  "fm.copyDifferencesToLocal": "Unterschiede nach lokal kopieren",
+  "fm.copyDifferencesTitle": "Kopiert aus dem zuletzt verwendeten Bereich die Elemente, die auf der anderen Seite fehlen, neuer oder anders sind",
+  "fm.noDifferences": "Nichts zu kopieren: keine fehlenden, neueren oder abweichenden Elemente auf dieser Seite.",
+  "fm.bookmarkExists": "Für diese Ordner gibt es bereits ein Lesezeichen.",
+  "fm.bookmarkAddTitle": "Lesezeichen für die aktuellen Ordner setzen (Ctrl+D)",
+  "fm.bookmarkOpenTitle": "Dieses Lesezeichen öffnen",
+  "fm.bookmarkUp": "{name} nach oben verschieben",
+  "fm.bookmarkDown": "{name} nach unten verschieben",
+  "fm.bookmarkRemoveNamed": "Lesezeichen {name} entfernen",
+  "fm.bookmarksEmpty": "Noch keine Lesezeichen. Drücken Sie Ctrl+D, um die aktuellen Ordner zu speichern.",
+  "fm.bookmarkName": "Name (optional)",
+  "fm.bookmarkNameHelp": "Ohne Namen zeigt das Lesezeichen seine Ordner an.",
+  "fm.bookmarkSave": "Lesezeichen speichern",
+  "fm.movedCount": {
+    "one": "{count} Element nach {dir} verschoben",
+    "other": "{count} Elemente nach {dir} verschoben"
+  },
+  "fm.moveSourceKept": "„{name}“ wurde nicht entfernt: Einige Elemente wurden nicht verschoben (siehe Übertragungen).",
+  "fm.bookmarkThis": "Lesezeichen für diese Ordner",
+  "fm.bookmarkRemoveCurrent": "Lesezeichen für diese Ordner entfernen"
 }

@@ -2,7 +2,9 @@ import { tick } from "svelte";
 import { ask as askDialog, save } from "@tauri-apps/plugin-dialog";
 import { notifyDisconnect } from "./notify";
 import {
+  announceVaultUnlocked,
   api,
+  profileInput,
   onQuitRequested,
   SERIAL_DATA_BITS,
   SERIAL_DEFAULTS,
@@ -26,7 +28,9 @@ import {
   type SshClosedEvent,
   type SshWarningEvent,
   type TermExitEvent,
+  type TermOutput,
 } from "./api";
+import { tabWindow } from "./windowRole";
 import { cdLine, OSC7_HOOK, unsafeForTerminal } from "./shell";
 import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
 import { t as tr } from "./i18n.svelte";
@@ -34,6 +38,7 @@ import { errorText, toast } from "./toast.svelte";
 import { settings } from "./settings.svelte";
 import { dropConnTransfers, holdTransfers, pauseConnTransfers, rebindConnTransfers, transfers } from "./transfers.svelte";
 import { externalEdits } from "./externalEdits.svelte";
+import { commitSettingsChange, flushHistory, historyLocked, historyVaultOpened, record, recordSnippetChanges, resetHistory } from "./history.svelte";
 
 export type TabKind = "local" | "ssh" | "sftp" | "ftp" | "telnet" | "forwards" | "serial";
 export type Status = "connecting" | "connected" | "closed";
@@ -59,15 +64,23 @@ export interface Pane {
   source?: PaneSource | null;
   /** An SSH connection is being set up for the pane: the shell opens when it finishes */
   connecting?: boolean;
+  /** Window title the program set (OSC 0/2) */
+  termTitle?: string | null;
+  /** Name given by the user (pane header) */
+  name?: string | null;
 }
 
 /** Different sources in the same grid: a local shell or another server in any tab */
 export type PaneSource =
   | { kind: "local"; shell: string | null; title: string }
-  | { kind: "ssh"; connId: string; profileId: string; title: string };
+  | { kind: "ssh"; connId: string; profileId: string; title: string }
+  | { kind: "telnet"; host: string; port: number; profileId: string; title: string };
 
 /** What to open in the pane (the user's choice); becomes a PaneSource once connected */
-export type LaunchTarget = { kind: "local"; shell: ShellInfo | null } | { kind: "ssh"; profile: Profile };
+export type LaunchTarget =
+  | { kind: "local"; shell: ShellInfo | null }
+  | { kind: "ssh"; profile: Profile }
+  | { kind: "telnet"; profile: Profile };
 
 /** Automatic reconnect state */
 export interface Reconnect {
@@ -112,6 +125,12 @@ export interface Tab {
   fmPaths?: { local?: string; remote?: string };
   /** Renamed by the user: the title is saved with the session */
   renamed?: boolean;
+  /** Name the tab was opened with: the title goes back to it when the user clears the name */
+  autoTitle?: string;
+  /** Tab color chosen for this tab only (otherwise the profile's color) */
+  color?: ProfileColor | null;
+  /** SFTP/FTP: why the connection last dropped or failed (shown on the disconnected screen) */
+  lastError?: string | null;
 }
 
 /** Pane grid. main: the first pane fills the whole left column, the others stack on the right (cols = 2) */
@@ -240,7 +259,17 @@ export const app = $state({
 });
 
 /** Terminal actions of panes (for the command palette); registered by TerminalPane */
-export const paneActions = new Map<string, { clear(): void; reset(): void }>();
+export const paneActions = new Map<
+  string,
+  {
+    clear(): void;
+    reset(): void;
+    /** Terminal text so far (after the output xterm still has queued), replayed when the pane moves to another window */
+    text(): Promise<string>;
+    /** Takes the terminal's output back after a failed move to another window */
+    reattach(): Promise<void>;
+  }
+>();
 
 let seq = 0;
 const uid = () => String(++seq);
@@ -289,7 +318,8 @@ let quitListening: Promise<unknown> | null = null;
 
 export async function initVault(): Promise<void> {
   // Until the listener is up the backend quits without asking: a frontend that failed to load never blocks closing.
-  quitListening ??= onQuitRequested(() => void requestQuit())
+  // Tab windows leave quitting to the main window (they report their sessions to it, see otherWindows).
+  if (!tabWindow) quitListening ??= onQuitRequested(() => void requestQuit())
     .then((unlisten) =>
       api.setQuitConfirm(true).catch((e: unknown) => {
         unlisten(); // the next initVault listens again: no second listener
@@ -319,6 +349,7 @@ export async function initVault(): Promise<void> {
 export async function vaultOpened(): Promise<void> {
   const gen = vaultGen;
   app.vault = "unlocked";
+  announceVaultUnlocked().catch(() => {}); // other windows follow (tabWindows.svelte.ts)
   app.legacyProfiles = false;
   holdTransfers(false);
   if (lockedEditor) app.editor = lockedEditor;
@@ -327,17 +358,33 @@ export async function vaultOpened(): Promise<void> {
   const el = focusBeforeLock;
   focusBeforeLock = null;
   if (el instanceof HTMLElement) void tick().then(() => el.isConnected && el.focus());
+  // Which vault is open: history kept over a lock from elsewhere is written only to the same one
+  api.vaultStatus().then(
+    // No status in the answer (e.g. a mocked IPC) counts as unknown, like an error
+    (s) => gen === vaultGen && historyVaultOpened(s?.id ?? null),
+    () => gen === vaultGen && historyVaultOpened(null),
+  );
   const [profilesOk] = await Promise.all([loadProfiles(), loadSnippets()]);
   if (gen !== vaultGen || app.vault !== "unlocked") return;
-  if (profilesOk) void restoreSession();
+  // A tab window only holds tabs moved into it: it neither restores nor saves the session
+  if (profilesOk && !tabWindow) void restoreSession();
+}
+
+/** Before this window does something that may lock the vault: pending deletes run, history is written */
+export async function settleBeforeLock(): Promise<void> {
+  await Promise.all([...beforeLock].map((f) => f()));
+  await flushHistory();
 }
 
 export function lockVault(): void {
   if (app.vault !== "unlocked") return;
-  api.vaultLock().then(
-    () => vaultLocked(),
-    (e) => toast(tr("session.lockFailed", { error: errorText(e) }), "error"),
-  );
+  record("vault.lock", "");
+  void settleBeforeLock()
+    .then(() => api.vaultLock())
+    .then(
+      () => vaultLocked(),
+      (e) => toast(tr("session.lockFailed", { error: errorText(e) }), "error"),
+    );
 }
 
 /** Profile editor closed by a lock: reopened after unlock with its unsaved form (keepEditorForm) */
@@ -364,6 +411,7 @@ export function vaultLocked(): void {
   // Don't keep vault contents in UI memory while locked either; reloaded on unlock
   app.profiles = [];
   app.snippets = [];
+  historyLocked();
   lockedEditor = app.editor;
   app.editor = null;
   app.settingsOpen = false;
@@ -389,6 +437,8 @@ export async function resetVault(): Promise<void> {
   app.snippets = [];
   app.recent = [];
   writeStore(RECENT_KEY, null);
+  closedTabs.length = 0;
+  resetHistory();
   app.settingsOpen = false;
   app.editor = null;
   lockedEditor = null;
@@ -424,6 +474,7 @@ export async function saveSnippets(next: Snippet[]): Promise<boolean> {
   try {
     await api.snippetsSet(next);
     if (gen !== vaultGen) return false;
+    recordSnippetChanges(app.snippets, next);
     app.snippets = next;
     return true;
   } catch (e) {
@@ -470,6 +521,11 @@ function touchRecent(id: string): void {
   writeStore(RECENT_KEY, JSON.stringify(app.recent));
 }
 
+/** Deferred work that must finish before the app quits (e.g. deletes still waiting for Undo) */
+export const beforeQuit = new Set<() => Promise<unknown>>();
+/** Deferred vault work that must finish before this window locks the vault (deletes still waiting for Undo) */
+export const beforeLock = new Set<() => Promise<unknown>>();
+
 export function forgetRecent(id: string): void {
   app.recent = app.recent.filter((x) => x !== id);
   writeStore(RECENT_KEY, JSON.stringify(app.recent));
@@ -489,7 +545,7 @@ const newPane = (joined = !app.multiExec): Pane => ({
   searchSeq: 0,
 });
 
-const hasTerminal = (kind: TabKind): boolean =>
+export const hasTerminal = (kind: TabKind): boolean =>
   kind === "local" || kind === "ssh" || kind === "serial" || kind === "telnet";
 
 function addTab(init: Pick<Tab, "kind" | "title"> & Partial<Tab>): Tab {
@@ -507,6 +563,7 @@ function addTab(init: Pick<Tab, "kind" | "title"> & Partial<Tab>): Tab {
     follow: readStore(FOLLOW_KEY) !== "0",
     offerSave: false,
     reconnect: null,
+    autoTitle: init.title,
     ...init,
   });
   const tab = app.tabs[app.tabs.length - 1]; // reactive proxy
@@ -697,7 +754,8 @@ export function saveTabAsProfile(tab: Tab): void {
     onSaved: (p) => {
       tab.offerSave = false;
       tab.req = profileReq(p); // reconnect uses the saved profile
-      tab.title = p.name;
+      tab.autoTitle = p.name;
+      if (!tab.renamed) tab.title = p.name;
       const c = tab.connId ? app.connections[tab.connId] : undefined;
       if (c) Object.assign(c, { profileId: p.id, label: p.name });
       touchRecent(p.id);
@@ -778,6 +836,12 @@ async function confirmLive(hasLive: boolean, work = 0, beforeAsk?: () => Promise
 
 let quitting = false;
 
+/** Main window: open tab windows → what quitting would end there (they report it on every change) */
+export const otherWindows = new Map<string, { live: boolean; work: number }>();
+
+/** What closing this window would end: live sessions and pending work (transfers, edits) */
+export const closeCost = (): { live: boolean; work: number } => ({ live: hasLiveTabs(app.tabs), work: pendingWork(null) });
+
 /**
  * Window close / tray Quit: asks like closing every tab, then quits. Everything is counted, also work of connections no tab
  * uses anymore (offline external edit drafts, kept editor text).
@@ -788,8 +852,14 @@ export async function requestQuit(): Promise<void> {
   quitting = true;
   try {
     // The window may be hidden in the tray: shown only when there is something to ask
-    if (!(await confirmLive(hasLiveTabs(app.tabs), pendingWork(null), api.appShow))) return;
+    const others = [...otherWindows.values()];
+    const live = hasLiveTabs(app.tabs) || others.some((w) => w.live);
+    const work = pendingWork(null) + others.reduce((n, w) => n + w.work, 0);
+    if (!(await confirmLive(live, work, api.appShow))) return;
+    await Promise.all([...beforeQuit].map((f) => f()));
     flushSession(); // the debounced save may not have run yet
+    commitSettingsChange();
+    await flushHistory();
     await api.appQuit();
   } catch (e) {
     toast(errorText(e), "error");
@@ -798,9 +868,10 @@ export async function requestQuit(): Promise<void> {
   }
 }
 
-export function closeTab(id: string): void {
+/** Takes the tab out of the window; its sessions and connections are left to the caller */
+function removeTab(id: string): Tab | undefined {
   const i = app.tabs.findIndex((t) => t.id === id);
-  if (i < 0) return;
+  if (i < 0) return undefined;
   app.focusSeq++;
   const [tab] = app.tabs.splice(i, 1);
   const o = app.order.indexOf(id);
@@ -810,9 +881,22 @@ export function closeTab(id: string): void {
   dismissPrompts(tab.id);
   if (app.editor?.tabId === id) app.editor = null;
   if (lockedEditor?.tabId === id) lockedEditor = null;
+  return tab;
+}
+
+/** remember: false for a tab that never connected (nothing to reopen or undo) */
+export function closeTab(id: string, remember = true): void {
+  // Handed over to another window: it leaves through releaseMovedTab, its sessions live on there
+  if (leavingTabs.has(id)) return;
+  const tab = removeTab(id);
+  if (!tab) return;
+  if (remember) rememberClosed(tab);
+  if (remember && (tab.req || tab.ftpReq || tab.telnet || tab.serial))
+    record("tab.close", tab.title, { target: paneTarget(tab), restore: { kind: "tab", snapshot: closedSnapshot(tab) } });
   if (tab.kind === "ftp") {
     if (tab.connId) {
       const connId = tab.connId;
+      if (app.connections[connId]?.status === "connected") record("conn.close", tab.title, { target: paneTarget(tab) });
       delete app.connections[connId];
       // A paused upload's part sits under its real name on the server: delete it before the connection goes
       void dropConn(connId).then(() => api.ftpDisconnect(connId).catch(() => {}));
@@ -836,32 +920,310 @@ export function closeAllTabs(): void {
   for (const id of [...app.order]) closeTab(id);
 }
 
-export function renameTab(id: string, title: string): void {
-  const clean = title.trim();
-  if (!clean) return;
-  const t = app.tabs.find((x) => x.id === id);
-  if (t) Object.assign(t, { title: clean, renamed: true });
+// ---- Moving tabs between windows ----
+
+/**
+ * A tab as it travels to another window (event payload), without secrets. Its terminal text follows once the receiver
+ * has taken the output over (tabScrollback), so nothing printed during the move is lost.
+ */
+export interface MovedTab {
+  tab: Tab;
+  /** The tab's connections; nothing else in the old window used them */
+  connections: Record<string, Connection>;
 }
+
+/** Pane id → terminal text so far (plain text: colors are not kept) */
+export type Scrollback = Record<string, string>;
+
+/**
+ * Why the tab cannot move with its live sessions (an i18n key), or null. A connection shared with another tab, a connection
+ * being set up or reconnected, or transfers and edits on it would split one connection's state over two windows.
+ */
+export function moveBlocker(tab: Tab): string | null {
+  if (!hasTerminal(tab.kind)) return "tabs.moveUnsupported";
+  const conns = new Set(tabConns(tab).filter((c): c is string => !!c));
+  const alone = connsClosedWith([tab]);
+  if ([...conns].some((c) => !alone.has(c))) return "tabs.moveShared";
+  if (tab.connecting || tab.reconnect || tab.panes.some((p) => p.connecting) || [...conns].some((c) => paneReconnecting.has(c)))
+    return "tabs.moveBusy";
+  return pendingWork(conns) ? "tabs.moveBusy" : null;
+}
+
+export function packTab(tab: Tab): MovedTab {
+  const connections: Record<string, Connection> = {};
+  for (const c of tabConns(tab)) if (c && app.connections[c]) connections[c] = $state.snapshot(app.connections[c]);
+  const snap = $state.snapshot(tab);
+  return { tab: { ...snap, req: noSecrets(snap.req), ftpReq: noSecrets(snap.ftpReq) }, connections };
+}
+
+/** Text of the tab's terminals, once the output their xterms still have queued is in (a pane gone meanwhile is skipped) */
+export async function tabScrollback(tab: Tab): Promise<Scrollback> {
+  const out: Scrollback = {};
+  await Promise.all(
+    tab.panes.map(async (p) => {
+      const text = await paneActions.get(p.id)?.text();
+      if (text) out[p.id] = text;
+    }),
+  );
+  return out;
+}
+
+/** Terminals now shown by another window: TerminalPane must not close them when its tab goes away */
+export const movedTerms = new Set<string>();
+
+/** Tabs handed over to another window and about to leave: closing them here must not end their sessions */
+export const leavingTabs = new Set<string>();
+
+/** The tab lives in another window now: it leaves this one without closing its terminals or connections */
+export function releaseMovedTab(id: string): void {
+  leavingTabs.delete(id);
+  const tab = app.tabs.find((t) => t.id === id);
+  if (!tab) return;
+  for (const p of tab.panes) if (p.termId) movedTerms.add(p.termId);
+  for (const c of tabConns(tab)) {
+    if (!c) continue;
+    delete app.connections[c];
+    startupDone.delete(c);
+  }
+  removeTab(id);
+}
+
+/**
+ * Output of a moved terminal: buffered from the attach until both the sender's text (snapshot) and the pane are there,
+ * then the text is written first and the buffered output after it.
+ */
+export class AdoptedOutput {
+  private buf: Uint8Array[] = [];
+  private sink: TermOutput | null = null;
+  private writeText: ((text: string) => void) | null = null;
+  /** null until the sender's text arrives */
+  private text: string | null = null;
+  private live = false;
+  /** Ack generation of this window's attachment (term_attach) */
+  gen = 0;
+  push = (b: Uint8Array): void => {
+    if (this.live) this.sink!(b);
+    else this.buf.push(b);
+  };
+  /** The sender's terminal text ("" if it never came) */
+  snapshot(text: string): void {
+    if (this.text !== null) return;
+    this.text = text;
+    this.flush();
+  }
+  attach(writeText: (text: string) => void, sink: TermOutput): void {
+    this.writeText = writeText;
+    this.sink = sink;
+    this.flush();
+  }
+  private flush(): void {
+    if (this.live || !this.sink || !this.writeText || this.text === null) return;
+    this.live = true;
+    if (this.text) this.writeText(this.text);
+    for (const b of this.buf.splice(0)) this.sink(b);
+  }
+}
+/** Pane id → output of a terminal moved into this window */
+const adopted = new Map<string, AdoptedOutput>();
+export function takeAdopted(paneId: string): AdoptedOutput | undefined {
+  const a = adopted.get(paneId);
+  adopted.delete(paneId);
+  return a;
+}
+
+/**
+ * Adds a tab moved from another window; resolves once its terminals send their output here (buffered until the
+ * sender's text arrives). The returned function finishes the move with that text, or with null when the sender
+ * kept the tab after all: then it leaves this window again without ending its sessions.
+ */
+export async function adoptTab({ tab: src, connections }: MovedTab): Promise<(scrollback: Scrollback | null) => void> {
+  // Ids are per window: the tab and its panes get new ones
+  const ids = new Map(src.panes.map((p) => [p.id, uid()]));
+  const fresh = (old: string | null | undefined) => (old ? (ids.get(old) ?? null) : null);
+  const outputs = new Map(src.panes.map((p) => [p.id, new AdoptedOutput()]));
+  for (const [old, out] of outputs) adopted.set(ids.get(old)!, out);
+  Object.assign(app.connections, connections);
+  app.tabs.push({
+    ...src,
+    id: uid(),
+    panes: src.panes.map((p) => ({ ...p, id: ids.get(p.id)! })),
+    focusedPane: fresh(src.focusedPane) ?? "",
+    zoomed: fresh(src.zoomed),
+    reconnect: null,
+    bell: false,
+  });
+  const tab = app.tabs[app.tabs.length - 1];
+  app.order.push(tab.id);
+  app.activeId = tab.id;
+  await Promise.all(
+    tab.panes.map(async (pane) => {
+      const out = adopted.get(pane.id);
+      if (!pane.termId || !out) return;
+      try {
+        out.gen = await api.termAttach(pane.termId, out.push);
+      } catch {
+        // Ended while moving
+        markExited(pane, null);
+      }
+    }),
+  );
+  return (scrollback) => {
+    if (scrollback) for (const [old, out] of outputs) out.snapshot(scrollback[old] ?? "");
+    else {
+      for (const p of tab.panes) adopted.delete(p.id);
+      releaseMovedTab(tab.id);
+    }
+  };
+}
+
+/** An empty name gives the tab its automatic name back (the program's title or the name it was opened with) */
+export function renameTab(id: string, title: string): void {
+  const clean = title.trim().slice(0, 200);
+  const t = app.tabs.find((x) => x.id === id);
+  if (!t) return;
+  if (clean) {
+    t.autoTitle ??= t.title;
+    Object.assign(t, { title: clean, renamed: true });
+  } else {
+    t.renamed = false;
+    syncTitle(t);
+  }
+}
+
+/** A program's title (OSC 0/2) when the user lets programs name tabs (settings.programTabTitle) */
+function programTitle(pane: Pane | undefined): string | null | undefined {
+  return settings.programTabTitle ? pane?.termTitle : null;
+}
+
+/** A tab not renamed by the user shows its profile/shell name, or its focused pane's program title if allowed */
+export function syncTitle(tab: Tab): void {
+  if (!tab.renamed) tab.title = programTitle(focusedPane(tab)) || tab.autoTitle || tab.title;
+}
+
+export function setPaneTitle(tab: Tab, pane: Pane, title: string): void {
+  pane.termTitle = title.trim().slice(0, 200) || null;
+  if (tab.focusedPane === pane.id) syncTitle(tab);
+}
+
+/** An empty name goes back to the automatic pane label */
+export function renamePane(pane: Pane, name: string): void {
+  pane.name = name.trim().slice(0, 200) || null;
+}
+
+/** Pane name for its header and the hidden panes list */
+export function paneLabel(tab: Tab, pane: Pane): string {
+  if (pane.name) return pane.name;
+  const base = programTitle(pane) || pane.source?.title || tab.autoTitle || tab.title;
+  return `${base} #${tab.panes.indexOf(pane) + 1}`;
+}
+
+/** Where the pane's session runs (user@host:port, serial port, shell) */
+export function paneTarget(tab: Tab, pane?: Pane): string {
+  if (pane?.source) return pane.source.title;
+  if (tab.req) return `${tab.req.username}@${tab.req.host}:${tab.req.port}`;
+  if (tab.ftpReq) return `${tab.ftpReq.username}@${tab.ftpReq.host}:${tab.ftpReq.port}`;
+  if (tab.serial) return `${tab.serial.port} @ ${tab.serial.baud}`;
+  if (tab.telnet) return `${tab.telnet.host}:${tab.telnet.port}`;
+  return tab.shell ?? tr("terminal.defaultShell");
+}
+
+export function setTabColor(tab: Tab, color: ProfileColor | null): void {
+  tab.color = color;
+}
+
+/** This tab's own color first, then its profile's */
+export const tabColor = (tab: Tab): ProfileColor | undefined => tab.color ?? tabProfile(tab)?.color ?? undefined;
 
 export function setTabBell(tab: Tab, on: boolean): void {
   tab.bell = on;
 }
 
-/** Opens the same shell or the same server in a new tab (from the saved profile if any) */
-export function duplicateTab(tab: Tab): void {
-  if (tab.kind === "local") return void addTab({ kind: "local", title: tab.title, shell: tab.shell });
-  if (tab.kind === "telnet" && tab.telnet)
-    return void addTab({ kind: "telnet", title: tab.title, telnet: { ...tab.telnet } });
-  if (tab.kind === "ftp" && tab.ftpReq) {
-    const p = tab.ftpReq.profileId ? app.profiles.find((x) => x.id === tab.ftpReq?.profileId) : undefined;
+/** What reopens a tab: its source and name (no secrets: req/ftpReq never hold one) */
+type LaunchParams = Pick<Tab, "kind" | "title" | "shell" | "req" | "offerSave" | "serial" | "telnet" | "ftpReq">;
+
+/** Opens the same shell or the same server in a new tab (from the saved profile if any); returns the new tab */
+function relaunch(src: LaunchParams): Tab | undefined {
+  const before = app.tabs.length;
+  if (src.kind === "local") addTab({ kind: "local", title: src.title, shell: src.shell });
+  else if (src.kind === "telnet" && src.telnet) addTab({ kind: "telnet", title: src.title, telnet: { ...src.telnet } });
+  else if (src.kind === "serial" && src.serial) addTab({ kind: "serial", title: src.title, serial: { ...src.serial } });
+  else if (src.kind === "ftp" && src.ftpReq) {
+    const p = src.ftpReq.profileId ? app.profiles.find((x) => x.id === src.ftpReq?.profileId) : undefined;
     if (p) void openProfile(p, "ssh");
-    else void connectFtpTab(addTab({ kind: "ftp", title: tab.title, ftpReq: { ...tab.ftpReq } }));
-    return;
+    else void connectFtpTab(addTab({ kind: "ftp", title: src.title, ftpReq: { ...src.ftpReq } }));
+  } else if ((src.kind === "ssh" || src.kind === "sftp") && src.req) {
+    const p = src.req.profileId ? app.profiles.find((x) => x.id === src.req?.profileId) : undefined;
+    if (p) void openProfile(p, src.kind);
+    else void connectTab(addTab({ kind: src.kind, title: src.title, req: { ...src.req }, offerSave: src.offerSave }));
   }
-  if ((tab.kind !== "ssh" && tab.kind !== "sftp") || !tab.req) return;
-  const p = tab.req.profileId ? app.profiles.find((x) => x.id === tab.req?.profileId) : undefined;
-  if (p) void openProfile(p, tab.kind);
-  else void connectTab(addTab({ kind: tab.kind, title: tab.title, req: { ...tab.req }, offerSave: tab.offerSave }));
+  // The tab is added synchronously, the connection follows
+  return app.tabs.length > before ? app.tabs[app.tabs.length - 1] : undefined;
+}
+
+/** A serial device opens in one tab only, so serial tabs are not duplicated */
+export function duplicateTab(tab: Tab): void {
+  if (tab.kind !== "serial") relaunch({ ...tab, title: tab.autoTitle ?? tab.title });
+}
+
+// ---- Reopening closed tabs ----
+
+const MAX_CLOSED = 10;
+export type ClosedTab = LaunchParams & { renamed: boolean; color: ProfileColor | null };
+const closedTabs = $state<ClosedTab[]>([]);
+export const closedTabCount = (): number => closedTabs.length;
+
+type SecretField = "secret" | "saveSecret" | "jumpSecrets" | "proxySecret" | "saveProxySecret";
+
+/** Request without its secret fields (the key itself is left out, not set to null) */
+function noSecrets<T extends object>(r: T | null | undefined): T | null {
+  if (!r) return null;
+  const { secret: _, saveSecret: __, jumpSecrets: ___, proxySecret: ____, saveProxySecret: _____, ...rest } = r as T &
+    Partial<Record<SecretField, unknown>>;
+  return rest as T;
+}
+
+/** What reopens the tab; it also goes into History, so it holds no secrets */
+function closedSnapshot(tab: Tab): ClosedTab {
+  const { kind, shell, req, offerSave, serial, telnet, ftpReq } = $state.snapshot(tab);
+  const title = tab.renamed ? tab.title : (tab.autoTitle ?? tab.title);
+  return {
+    kind,
+    title,
+    shell,
+    req: noSecrets(req),
+    offerSave,
+    serial,
+    telnet,
+    ftpReq: noSecrets(ftpReq),
+    renamed: !!tab.renamed,
+    color: tab.color ?? null,
+  };
+}
+
+function rememberClosed(tab: Tab): void {
+  if (tab.kind === "forwards") return;
+  closedTabs.push(closedSnapshot(tab));
+  if (closedTabs.length > MAX_CLOSED) closedTabs.shift();
+}
+
+/** Opens the most recently closed tab again with the same source, name and color */
+export function reopenClosedTab(): void {
+  const src = closedTabs.pop();
+  if (!src) return void toast(tr("tabs.noClosedTabs"));
+  reopenTab(src);
+}
+
+/** Opens a closed tab from its snapshot (reopen shortcut, History); secrets are asked for as usual */
+export function reopenTab(snapshot: ClosedTab): void {
+  const src: ClosedTab = {
+    ...snapshot,
+    req: snapshot.req && { ...snapshot.req, secret: null, saveSecret: false },
+    ftpReq: snapshot.ftpReq && { ...snapshot.ftpReq, secret: null, saveSecret: false },
+  };
+  const tab = relaunch(src);
+  if (!tab) return;
+  if (src.renamed) renameTab(tab.id, src.title);
+  if (src.color) tab.color = src.color;
 }
 
 export function cycleTab(dir: 1 | -1): void {
@@ -876,6 +1238,12 @@ export function moveTab(from: number, to: number): void {
   if (from < 0 || from >= app.order.length || to < 0 || to >= app.order.length) return;
   const [id] = app.order.splice(from, 1);
   app.order.splice(to, 0, id);
+}
+
+/** Moves the active tab one place back (-1) or forward (1) in the tab bar; no wrap-around */
+export function moveActiveTab(dir: 1 | -1): void {
+  const i = app.activeId ? app.order.indexOf(app.activeId) : -1;
+  if (i >= 0) moveTab(i, i + dir);
 }
 
 export function tabStatus(tab: Tab): Status | null {
@@ -1051,6 +1419,7 @@ export function resizePanes(tab: Tab, axis: "cols" | "rows", index: number, delt
 // State changes live here so components don't mutate props directly
 export const focusPane = (tab: Tab, pane: Pane): void => {
   tab.focusedPane = pane.id;
+  syncTitle(tab);
 };
 /** vertical: one row up/down in the grid (skips by the column count); in the main-pane layout it walks in order */
 export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): void {
@@ -1205,6 +1574,9 @@ const localSource = (shell: ShellInfo | null): PaneSource => {
   return { kind: "local", shell: s?.id ?? null, title: s?.name ?? tr("session.localTitle") };
 };
 
+/** Telnet needs no shared connection: like a local shell, each pane opens its own session */
+const telnetSource = (p: Profile): PaneSource => ({ kind: "telnet", host: p.host, port: p.port, profileId: p.id, title: p.name });
+
 const paneConnectSeq = new WeakMap<Pane, number>();
 /** Panes waiting for a profile connection: while any wait, a cancelled pane must not close the shared connection */
 const profileWaiters = new Map<string, number>();
@@ -1221,9 +1593,10 @@ function releaseUnclaimed(profileId: string, connId: string | null): void {
 export async function openInPane(tab: Tab, pane: Pane, target: LaunchTarget): Promise<boolean> {
   const seq = (paneConnectSeq.get(pane) ?? 0) + 1;
   paneConnectSeq.set(pane, seq);
-  if (target.kind === "local") {
+  if (target.kind !== "ssh") {
     pane.connecting = false;
-    setSource(pane, localSource(target.shell));
+    if (target.kind === "telnet") touchRecent(target.profile.id);
+    setSource(pane, target.kind === "local" ? localSource(target.shell) : telnetSource(target.profile));
     return true;
   }
   const p = target.profile;
@@ -1254,8 +1627,9 @@ export async function openInPane(tab: Tab, pane: Pane, target: LaunchTarget): Pr
 
 /** Opens the selected source in a new pane (empty cell or split); the pane closes if the SSH connection fails */
 export async function launchInNewPane(tab: Tab, target: LaunchTarget): Promise<void> {
-  if (target.kind === "local") {
-    splitPane(tab, undefined, { source: localSource(target.shell) });
+  if (target.kind !== "ssh") {
+    if (target.kind === "telnet") touchRecent(target.profile.id);
+    splitPane(tab, undefined, { source: target.kind === "local" ? localSource(target.shell) : telnetSource(target.profile) });
     return;
   }
   const pane = splitPane(tab, undefined, { connecting: true });
@@ -1283,7 +1657,32 @@ export function setMultiExec(on: boolean): void {
   }
 }
 
+/** Every pane in every tab takes part in broadcast input */
+export function broadcastAll(): void {
+  app.multiExec = true;
+  for (const p of allPanes()) p.joined = true;
+}
+
+/** Every pane leaves broadcast input; the mode stays on so panes can join again one by one */
+export function broadcastNone(): void {
+  for (const p of allPanes()) p.joined = false;
+}
+
 export const joinedCount = (): number => visiblePanes().filter((p) => p.joined && p.termId).length;
+
+/** Joined panes that get input and the tabs they are in; hidden: joined panes that get nothing while hidden */
+export function broadcastScope(): { panes: number; tabs: number; hidden: number } {
+  const visible = new Set(visiblePanes());
+  const scope = { panes: 0, tabs: 0, hidden: 0 };
+  for (const t of app.tabs) {
+    const live = t.panes.filter((p) => p.joined && p.termId);
+    const shown = live.filter((p) => visible.has(p)).length;
+    scope.panes += shown;
+    scope.hidden += live.length - shown;
+    if (shown) scope.tabs++;
+  }
+  return scope;
+}
 
 function writeAll(targets: Pane[], data: string): void {
   for (const p of targets) {
@@ -1297,8 +1696,13 @@ export function sendInput(pane: Pane, data: string, broadcast = true): void {
   writeAll(members.includes(pane) ? members : [pane], data);
 }
 
-/** Sends a saved snippet to the active terminal (to all joined panes if broadcast input is on) */
-export async function runSnippet(command: string, execute: boolean, name = ""): Promise<void> {
+/** Sends a saved snippet to the active terminal (to all joined panes if broadcast input is on, unless broadcast: false) */
+export async function runSnippet(
+  command: string,
+  execute: boolean,
+  name = "",
+  { broadcast = true }: { broadcast?: boolean } = {},
+): Promise<void> {
   const tab = activeTab();
   const pane = tab && focusedPane(tab);
   if (!pane?.termId) return toast(tr("session.openTerminalFirst"));
@@ -1314,7 +1718,9 @@ export async function runSnippet(command: string, execute: boolean, name = ""): 
   const targetPane = targetTab && focusedPane(targetTab);
   if (!targetPane?.termId) return toast(tr("session.openTerminalFirst"));
   // A command run from a focused pane removed from the group must not go to the other servers
-  sendInput(targetPane, command.replace(/\r?\n/g, "\r") + (execute ? "\r" : ""));
+  sendInput(targetPane, command.replace(/\r?\n/g, "\r") + (execute ? "\r" : ""), broadcast);
+  // Only the name: the command may hold the values typed for its {{variables}}
+  record("snippet.run", name);
 }
 
 // ---- Profile extras: color, startup command, saved tunnels ----
@@ -1353,9 +1759,8 @@ function startSavedTunnels(tab: Tab, connId: string): void {
 }
 
 export async function toggleFavorite(p: Profile): Promise<void> {
-  const { hasSecret: _, hasTotp: __, ...rest } = p;
   try {
-    await api.profileSave({ ...rest, favorite: !p.favorite });
+    await api.profileSave({ ...profileInput(p), favorite: !p.favorite });
     await loadProfiles();
   } catch (e) {
     toast(errorText(e), "error");
@@ -1388,7 +1793,26 @@ function releaseConn(connId: string): void {
   delete app.connections[connId];
   startupDone.delete(connId);
   dropConn(connId);
+  if (c?.status === "connected") record("conn.close", c.label);
   if (c?.status !== "closed") api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error"));
+}
+
+/** "reconnect": the session ended; "force": SSH is still connected (a new connection replaces it); null: nothing to do */
+export function reconnectState(tab: Tab): "reconnect" | "force" | null {
+  const st = tabStatus(tab);
+  if (tab.kind === "ssh" && tab.req) return st === "connected" ? "force" : st === "closed" ? "reconnect" : null;
+  if (tab.kind === "sftp" && tab.req) return st === "closed" ? "reconnect" : null;
+  if (tab.kind === "ftp" && tab.ftpReq) return st === "closed" ? "reconnect" : null;
+  if (tab.kind === "local" || tab.kind === "telnet" || tab.kind === "serial")
+    return tab.panes.some((p) => p.exited) ? "reconnect" : null;
+  return null;
+}
+
+/** Reconnects SSH/SFTP/FTP tabs; terminal tabs (local, telnet, serial) restart their ended panes */
+export function reconnectTab(tab: Tab): void {
+  if (tab.kind === "ftp") void connectFtpTab(tab);
+  else if (tab.kind === "ssh" || tab.kind === "sftp") void connectTab(tab);
+  else for (const p of tab.panes) if (p.exited) restartPane(tab, p);
 }
 
 /** Sets up the tab's connection (first connection or reconnect) */
@@ -1406,7 +1830,10 @@ export async function connectTab(tab: Tab): Promise<void> {
     return;
   }
   if (!connId || !attachConn(tab, connId, tab.req.profileId)) {
-    if (!tab.connId) closeTab(tab.id); // don't leave a tab that never connected
+    if (!tab.connId) closeTab(tab.id, false); // don't leave a tab that never connected
+  } else {
+    tab.lastError = null;
+    record("conn.open", tab.title, { target: paneTarget(tab) });
   }
 }
 
@@ -1415,6 +1842,7 @@ export function handleFtpClosed({ connId, reason }: FtpClosedEvent): void {
   const connection = app.connections[connId];
   if (connection?.status !== "connected") return;
   connection.status = "closed";
+  for (const tab of app.tabs) if (tab.connId === connId) tab.lastError = errorText(reason);
   // Like SSH: the queue is kept (paused) and moves to the new connection on reconnect instead of failing item by item.
   pauseConnTransfers(connId);
   toast(tr("session.labeledError", { label: connection.label, error: errorText(reason) }), "error");
@@ -1479,7 +1907,8 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
           saveSecret = a.save;
           continue;
         }
-        toast(tr("session.labeledError", { label: tab.title, error: errorText(e) }), "error");
+        tab.lastError = errorText(e);
+        toast(tr("session.labeledError", { label: tab.title, error: tab.lastError }), "error");
         connId = null;
         break;
       }
@@ -1493,13 +1922,15 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
     return;
   }
   if (!connId) {
-    if (!tab.connId) closeTab(tab.id);
+    if (!tab.connId) closeTab(tab.id, false);
     return;
   }
   const old = tab.connId;
+  tab.lastError = null;
   tab.ftpReq = { ...base, secret: null, saveSecret: false, acceptInvalidCerts };
   tab.connId = connId;
   app.connections[connId] = { label: tab.title, profileId: base.profileId, status: "connected" };
+  record("conn.open", tab.title, { target: paneTarget(tab) });
   if (old && old !== connId) {
     delete app.connections[old];
     rebindConn(old, connId);
@@ -1652,11 +2083,13 @@ export function handleSshClosed(e: SshClosedEvent): void {
   }
   if (c.status === "closed") return;
   c.status = "closed";
+  if (e.reason) for (const tab of app.tabs) if (tab.connId === e.connId) tab.lastError = errorText(e.reason);
   // On a temporary disconnect the transfer queue and .part files are kept; deleted when the tab closes (releaseConn).
   pauseConnTransfers(e.connId);
   const lostMsg = e.reason
     ? tr("session.connectionLostReason", { label: c.label, reason: errorText(e.reason) })
     : tr("session.connectionLost", { label: c.label });
+  if (e.reason) record("conn.lost", c.label, { target: errorText(e.reason) });
   toast(lostMsg, "error");
   notifyDisconnect(c.label, lostMsg);
   // reason null: the user closed it; ones we closed ourselves (releaseConn) are already removed from connections
@@ -1806,7 +2239,7 @@ async function autoReconnect(tab: Tab): Promise<void> {
 export function autoLogFor(tab: Tab, pane: Pane): AutoLog | undefined {
   const src = pane.source;
   const profileId = src
-    ? src.kind === "ssh" && src.profileId
+    ? src.kind !== "local" && src.profileId
     : tab.kind === "ssh"
       ? tab.req?.profileId
       : tab.kind === "telnet" && tab.telnet?.profileId;
@@ -1858,6 +2291,12 @@ export async function startSessionLog(tab: Tab, pane: Pane, plain: boolean): Pro
   }
 }
 
+/** Shortcut: stops a recording, or starts a plain-text one (asks for the file) */
+export function toggleRecording(tab: Tab, pane: Pane): void {
+  if (pane.logging) stopSessionLog(pane);
+  else if (pane.termId && !pane.connecting && !pane.exited) void startSessionLog(tab, pane, true);
+}
+
 export function stopSessionLog(pane: Pane): void {
   if (!pane.logging) return;
   pane.logging = false;
@@ -1900,14 +2339,18 @@ interface SavedTab {
   sources?: (SavedSource | null)[];
   /** Tab name given by the user (only if renamed) */
   title?: string;
+  /** Tab color chosen for this tab only */
+  color?: ProfileColor;
+  /** Pane names given by the user (in order; null: automatic) */
+  paneNames?: (string | null)[];
 }
-type SavedSource = { kind: "local"; shell: string | null } | { kind: "ssh"; profileId: string };
+type SavedSource = { kind: "local"; shell: string | null } | { kind: "ssh" | "telnet"; profileId: string };
 
 const savedSource = (p: Pane): SavedSource | null =>
   p.source?.kind === "local"
     ? { kind: "local", shell: p.source.shell }
-    : p.source?.kind === "ssh"
-      ? { kind: "ssh", profileId: p.source.profileId }
+    : p.source
+      ? { kind: p.source.kind, profileId: p.source.profileId }
       : null;
 interface SavedSession {
   tabs: SavedTab[];
@@ -1945,6 +2388,8 @@ function snapshot(): SavedSession {
         : {}),
       ...(t.panes.some((p) => p.source) ? { sources: t.panes.map(savedSource) } : {}),
       ...(t.renamed ? { title: t.title } : {}),
+      ...(t.color ? { color: t.color } : {}),
+      ...(t.panes.some((p) => p.name) ? { paneNames: t.panes.map((p) => p.name ?? null) } : {}),
     });
   }
   return out;
@@ -2018,6 +2463,9 @@ function restoreSources(tab: Tab, raw: unknown, sshLater: [Pane, Profile][]): vo
       if (!profile) return;
       pane.connecting = true; // the tab's shell must not open; the connection is set up later
       sshLater.push([pane, profile]);
+    } else if (kind === "telnet" && typeof profileId === "string") {
+      const profile = app.profiles.find((p) => p.id === profileId && p.protocol === "telnet");
+      if (profile) pane.source = telnetSource(profile);
     }
   });
 }
@@ -2090,7 +2538,10 @@ async function restoreSession(): Promise<void> {
           tab.zoomed = tab.panes[s.zoomed].id;
         }
         restoreSources(tab, s.sources, sshLater);
+        const names: unknown = s.paneNames;
+        if (Array.isArray(names)) tab.panes.forEach((p, k) => typeof names[k] === "string" && renamePane(p, names[k]));
       }
+      if (typeof s.color === "string" && Object.hasOwn(COLOR_CLASS, s.color)) tab.color = s.color;
       if (typeof s.sidePanel === "boolean") tab.sidePanel = s.sidePanel;
       if (typeof s.title === "string") renameTab(tab.id, s.title.slice(0, 200));
       if (i === saved.active) activeId = tab.id;
@@ -2125,8 +2576,9 @@ export interface SecretAnswer {
   save: boolean;
 }
 export type Prompt =
-  | { type: "hostKeyUnknown"; info: HostKeyInfo }
-  | { type: "hostKeyChanged"; info: HostKeyInfo; previous: string }
+  /** hop/target: which hop presented the key; viaJump: the chain has a jump host. Answer: true, "once" or false */
+  | { type: "hostKeyUnknown"; info: HostKeyInfo; hop: Hop; target: string; viaJump: boolean }
+  | { type: "hostKeyChanged"; info: HostKeyInfo; previous: string; hop: Hop; target: string; viaJump: boolean }
   | { type: "secret"; kind: SecretKind; hop: Hop; target: string; error: string | null; canSave: boolean }
   | {
       type: "interactive";
@@ -2210,15 +2662,22 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
           if (saveSecret || saveProxySecret) void loadProfiles(); // so hasSecret/hasProxySecret update
           if (res.warnings?.length) connWarnings.set(res.connId, res.warnings);
           return res.connId;
-        case "hostKeyUnknown":
-          if (!(await ask<boolean>({ type: "hostKeyUnknown", info: res }, owner))) return null;
-          await api.sshTrustHostKey(res.host, res.port, res.fingerprint, false);
+        case "hostKeyUnknown": {
+          if (res.hop === "jump" && res.jumpId) jumpId = res.jumpId;
+          const hop = { hop: res.hop, target: label(res.hop), viaJump: !!base.jumpProfileId };
+          const trust = await ask<boolean | "once">({ type: "hostKeyUnknown", info: res, ...hop }, owner);
+          if (!trust) return null;
+          await api.sshTrustHostKey(res.host, res.port, res.fingerprint, false, trust === "once");
           break;
-        case "hostKeyChanged":
-          if (!(await ask<boolean>({ type: "hostKeyChanged", info: res, previous: res.previousFingerprint }, owner)))
+        }
+        case "hostKeyChanged": {
+          if (res.hop === "jump" && res.jumpId) jumpId = res.jumpId;
+          const hop = { hop: res.hop, target: label(res.hop), viaJump: !!base.jumpProfileId };
+          if (!(await ask<boolean>({ type: "hostKeyChanged", info: res, previous: res.previousFingerprint, ...hop }, owner)))
             return null;
           await api.sshTrustHostKey(res.host, res.port, res.fingerprint, true);
           break;
+        }
         case "needInteractive": {
           interactive = true;
           const { pendingId, hop, name, instructions, prompts } = res;
@@ -2288,6 +2747,8 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
       }
     }
   } catch (e) {
+    const tab = app.tabs.find((t) => t.id === owner);
+    if (tab) tab.lastError = errorText(e);
     toast(tr("session.labeledError", { label: target, error: errorText(e) }), "error");
     return null;
   } finally {

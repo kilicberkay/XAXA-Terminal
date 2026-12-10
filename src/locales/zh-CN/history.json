@@ -1,0 +1,70 @@
+{
+  "history.search": "搜索历史记录",
+  "history.range": "时间范围",
+  "history.rangeToday": "今天",
+  "history.range7": "最近 7 天",
+  "history.range30": "最近 30 天",
+  "history.rangeAll": "全部时间",
+  "history.filters": "按类型筛选",
+  "history.filterAll": "全部",
+  "history.filterConn": "连接",
+  "history.filterHosts": "主机",
+  "history.filterSnippets": "代码片段",
+  "history.filterFiles": "文件",
+  "history.filterSettings": "设置",
+  "history.filterTabs": "标签页",
+  "history.filterAlerts": "警报",
+  "history.clear": "清除历史记录…",
+  "history.clearTitle": "清除历史记录",
+  "history.clearBody": "删除活动历史记录以及为恢复而保留的已删除配置。此操作无法撤销。",
+  "history.clearConfirm": "清除",
+  "history.cleared": "历史记录已清除",
+  "history.loadFailed": "无法加载历史记录：{error}",
+  "history.loading": "正在加载…",
+  "history.empty": "暂无活动",
+  "history.noMatch": "没有匹配的活动",
+  "history.today": "今天",
+  "history.yesterday": "昨天",
+  "history.restore": "恢复",
+  "history.restoreFor": "恢复：{name}",
+  "history.restored": "已恢复",
+  "history.showMore": {
+    "other": "再显示 {count} 条"
+  },
+  "history.noGroup": "无分组",
+  "history.ev.conn.open": "已连接到 {name}",
+  "history.ev.conn.close": "已断开与 {name} 的连接",
+  "history.ev.conn.lost": "连接已丢失：{name}",
+  "history.ev.profile.create": "已创建配置：{name}",
+  "history.ev.profile.edit": "已编辑配置：{name}",
+  "history.ev.profile.delete": "已删除配置：{name}",
+  "history.ev.group.rename": "已重命名分组：{name}",
+  "history.ev.group.move": {
+    "other": "已将 {count} 个配置移至 {name}"
+  },
+  "history.ev.group.remove": "已移除分组：{name}",
+  "history.ev.snippet.create": "已创建代码片段：{name}",
+  "history.ev.snippet.edit": "已编辑代码片段：{name}",
+  "history.ev.snippet.delete": "已删除代码片段：{name}",
+  "history.ev.snippet.run": "已运行代码片段：{name}",
+  "history.ev.transfer.done": "传输完成：{name}",
+  "history.ev.transfer.fail": "传输失败：{name}",
+  "history.ev.settings.change": {
+    "other": "已更改 {count} 项设置"
+  },
+  "history.ev.settings.import": {
+    "other": "已导入设置：{count} 项更改"
+  },
+  "history.ev.vault.import": {
+    "other": "已导入 {name}：添加了 {count} 个配置"
+  },
+  "history.ev.vault.export": "已保存加密导出：{name}",
+  "history.ev.hosts.import": {
+    "other": "已从 {name} 导入 {count} 个主机"
+  },
+  "history.ev.tab.close": "已关闭标签页：{name}",
+  "history.ev.vault.lock": "保险库已锁定",
+  "history.ev.history.restore": "已恢复：{name}",
+  "history.ev.alert": "{name}",
+  "history.restoreUnavailable": "此更改已无法恢复：该项目此后已被修改、恢复或永久删除。"
+}

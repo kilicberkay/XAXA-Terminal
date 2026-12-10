@@ -13,7 +13,9 @@
 //! the user's real vault, ~/.ssh files and agent are never touched.
 mod bench;
 mod conn;
+mod faults;
 mod files;
+mod lab;
 mod ports;
 mod server;
 
@@ -150,6 +152,8 @@ struct Backend {
 /// The OS reuses ports: the vault key of an earlier test server (or proxy) on the same port in this run
 /// must not cause a "key changed" warning for the new server.
 fn forget_port(port: u16) {
+    // The vault lives in the app's work dir: build the app first.
+    let _ = app();
     let pattern = host_pattern("127.0.0.1", port);
     edit_known_hosts(|t| {
         t.lines()
@@ -239,6 +243,16 @@ async fn respond(pending_id: &str, answers: &[&str]) -> CmdResult<ConnectResult>
 }
 
 fn trust(host: &str, port: u16, fingerprint: &str, replace: bool) -> CmdResult<()> {
+    trust_with(host, port, fingerprint, replace, false)
+}
+
+fn trust_with(
+    host: &str,
+    port: u16,
+    fingerprint: &str,
+    replace: bool,
+    once: bool,
+) -> CmdResult<()> {
     tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current().block_on(ssh_trust_host_key(
             app().clone(),
@@ -247,6 +261,7 @@ fn trust(host: &str, port: u16, fingerprint: &str, replace: bool) -> CmdResult<(
             port,
             fingerprint.into(),
             replace,
+            once,
         ))
     })
 }
@@ -614,7 +629,8 @@ fn pattern(len: usize, seed: u32) -> Vec<u8> {
 }
 
 /// Proxy that relays TCP to the server: after `freeze` no bytes pass but sockets stay open
-/// (unresponsive server); dropping it cuts all connections.
+/// (unresponsive server); dropping it cuts all connections. `start_delayed` holds every segment for up to
+/// `delay` (jitter, order kept) to mimic a slow, jittery link.
 struct Proxy {
     port: u16,
     frozen: Arc<std::sync::atomic::AtomicBool>,
@@ -623,6 +639,10 @@ struct Proxy {
 
 impl Proxy {
     async fn start(upstream: (String, u16)) -> Proxy {
+        Proxy::start_delayed(upstream, Duration::ZERO).await
+    }
+
+    async fn start_delayed(upstream: (String, u16), delay: Duration) -> Proxy {
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
         forget_port(port);
@@ -636,8 +656,8 @@ impl Proxy {
                 };
                 let (cr, cw) = client.into_split();
                 let (sr, sw) = server.into_split();
-                conns.spawn(Proxy::pipe(cr, sw, flag.clone()));
-                conns.spawn(Proxy::pipe(sr, cw, flag.clone()));
+                conns.spawn(Proxy::pipe(cr, sw, flag.clone(), delay));
+                conns.spawn(Proxy::pipe(sr, cw, flag.clone(), delay));
             }
         });
         Proxy { port, frozen, task }
@@ -647,8 +667,10 @@ impl Proxy {
         mut r: tokio::net::tcp::OwnedReadHalf,
         mut w: tokio::net::tcp::OwnedWriteHalf,
         frozen: Arc<std::sync::atomic::AtomicBool>,
+        delay: Duration,
     ) {
         let mut buf = vec![0; 64 * 1024];
+        let mut segment = 0u32;
         while let Ok(n) = r.read(&mut buf).await {
             if n == 0 {
                 break;
@@ -656,6 +678,11 @@ impl Proxy {
             if frozen.load(std::sync::atomic::Ordering::Relaxed) {
                 // Sockets stay open, data is swallowed.
                 std::future::pending::<()>().await;
+            }
+            if !delay.is_zero() {
+                // Deterministic jitter: 0..=100% of `delay`, varying per segment.
+                segment = segment.wrapping_add(1);
+                tokio::time::sleep(delay * (segment * 7 % 11) / 10).await;
             }
             if w.write_all(&buf[..n]).await.is_err() {
                 break;
@@ -695,6 +722,8 @@ async fn host_key_unknown_then_trusted() {
             port,
             algorithm,
             fingerprint: fp,
+            hop: HOP_TARGET,
+            jump_id: None,
         }) = connect(&r).await
         else {
             panic!("{}: expected an unknown key", b.name);
@@ -714,6 +743,54 @@ async fn host_key_unknown_then_trusted() {
         };
         disconnect(&conn_id).await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn host_key_connect_once() {
+    let b = in_process(Opts::default()).await;
+    let pattern = host_pattern(&b.host, b.port);
+    let in_vault = || {
+        vault::known_hosts_get()
+            .unwrap()
+            .lines()
+            .any(|l| line_matches(l, &pattern))
+    };
+    let r = req(&b);
+    let Ok(ConnectResult::HostKeyUnknown {
+        fingerprint: fp, ..
+    }) = connect(&r).await
+    else {
+        panic!("expected an unknown key");
+    };
+    trust_with(&b.host, b.port, &fp, false, true).unwrap();
+    let conn_id = connect_ok(&r).await;
+    disconnect(&conn_id).await;
+    assert!(!in_vault(), "a key trusted once must not be saved");
+
+    // A key the vault knows differently is still reported as changed, and cannot be trusted "once".
+    let stale = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    edit_known_hosts(|t| add_known_host(t, &b.host, b.port, stale.public_key(), true).unwrap());
+    let res = connect(&r).await;
+    let Ok(ConnectResult::HostKeyChanged {
+        fingerprint: fp, ..
+    }) = res
+    else {
+        panic!("expected a changed key: {}", show(&res));
+    };
+    assert!(trust_with(&b.host, b.port, &fp, false, true).is_err());
+    edit_known_hosts(|t| {
+        t.lines()
+            .filter(|l| !line_matches(l, &pattern))
+            .map(|l| format!("{l}\n"))
+            .collect()
+    });
+    app()
+        .state::<SshState>()
+        .session_keys
+        .lock()
+        .unwrap()
+        .clear();
 }
 
 #[tokio::test(flavor = "multi_thread")]

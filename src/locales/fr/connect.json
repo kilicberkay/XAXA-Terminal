@@ -30,5 +30,9 @@
   "connect.tlsCertTitle": "Certificat TLS non fiable",
   "connect.tlsCertBody": "Le certificat TLS de {host} n'a pas pu être vérifié (auto-signé ou invalide). Se connecter quand même ?",
   "connect.tlsCertAccept": "Faire confiance et connecter",
-  "connect.fillTotp": "Remplir le code TOTP"
+  "connect.fillTotp": "Remplir le code TOTP",
+  "connect.connectOnce": "Se connecter une fois",
+  "connect.connectOnceHelp": "Se connecter une fois : la clé est approuvée jusqu’à la fermeture de XAXA Terminal et n’est pas enregistrée dans known_hosts.",
+  "connect.hostKeyHopJump": "Cette clé appartient à l’hôte de rebond <b>{target}</b>, pas au serveur de destination.",
+  "connect.hostKeyHopTarget": "Cette clé appartient au serveur de destination <b>{target}</b>, joint via l’hôte de rebond."
 }

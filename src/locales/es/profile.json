@@ -123,5 +123,12 @@
   "profile.forwardX11Help": "Se necesita un servidor X; en Windows, el valor predeterminado es 127.0.0.1:0.0 (consulte Ajustes).",
   "profile.forwardX11TrustedHelpWin": "La mayoría de los servidores X de Windows solo funcionan en modo de confianza. Las aplicaciones X remotas pueden ver otras ventanas X y el portapapeles compartido.",
   "profile.autoLog": "Registrar sesiones automáticamente",
-  "profile.autoLogHelp": "Cada conexión de esta sesión se guarda en un archivo nuevo en la carpeta de registros (Ajustes › Terminal). Los registros pueden contener salida confidencial y se guardan sin cifrar."
+  "profile.autoLogHelp": "Cada conexión de esta sesión se guarda en un archivo nuevo en la carpeta de registros (Ajustes › Terminal). Los registros pueden contener salida confidencial y se guardan sin cifrar.",
+  "profile.tags": "Etiquetas",
+  "profile.tagsPlaceholder": "web, prod",
+  "profile.tagsHelp": "Intro o coma añade una etiqueta; busca con tag:nombre.",
+  "profile.removeTag": "Quitar la etiqueta {tag}",
+  "profile.tagTooLong": "Una etiqueta puede tener como máximo {max} caracteres.",
+  "profile.tagsTooMany": "Como máximo {max} etiquetas.",
+  "profile.notes": "Notas"
 }

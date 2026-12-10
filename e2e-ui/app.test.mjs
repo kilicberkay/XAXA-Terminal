@@ -128,8 +128,19 @@ describe("XAXA Terminal (real app)", () => {
     await visible(d, profileRow("web-2"));
     await visible(d, text("alice@web.example:2200"));
 
+    // Delete has no confirm dialog: the row hides at once and an Undo toast brings it back
     await profileMenu("web-2", "Delete");
-    await click(d, By.xpath('//dialog[@aria-label="Delete session"]//button[normalize-space()="Delete"]'));
+    await visible(d, text("No saved sessions yet"));
+    await click(d, button("Undo"));
+    await visible(d, profileRow("web-2"));
+
+    await profileMenu("web-2", "Delete");
+    await visible(d, text("No saved sessions yet"));
+    // The real delete runs when the Undo toast expires
+    await waitFor(async () => (await d.findElements(button("Undo"))).length === 0, {
+      timeout: 20_000,
+      message: "Undo toast expired",
+    });
     await visible(d, text("No saved sessions yet"));
   });
 

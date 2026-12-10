@@ -56,6 +56,7 @@
   "err.ftp.tlsUnsupported": "O servidor não oferece suporte a TLS (FTPES). Altere o protocolo da sessão para FTP para conectar sem criptografia.",
   "err.ftp.tooManyConnections": "O servidor FTP não está aceitando mais conexões: {error}",
   "err.ftp.tooManyEntries": "A pasta tem itens demais (limite {limit})",
+  "err.history.invalid": "Entrada de histórico inválida",
   "err.keygen.copyFailed": "Não foi possível instalar a chave pública: {error}",
   "err.keygen.exists": "Já existe uma chave com este nome em ~/.ssh.",
   "err.keygen.failed": "Não foi possível criar a chave: {error}",
@@ -90,6 +91,7 @@
   "err.profile.name": "O nome do perfil deve ter de 1 a 100 caracteres",
   "err.profile.proxyPassword": "A senha do proxy deve ter de 1 a 255 bytes e exige um usuário do proxy",
   "err.profile.notFound": "Perfil não encontrado",
+  "err.profile.exists": "Já existe um perfil com este ID",
   "err.profile.read": "Não foi possível ler o arquivo de perfis: {error}",
   "err.profile.startupCommand": "O comando de inicialização pode ter no máximo 500 caracteres.",
   "err.profile.tunnels": "Os túneis salvos são inválidos (no máximo 20, com portas e destinos válidos).",
@@ -223,5 +225,9 @@
   "err.x11.refused": "Encaminhamento X11: o servidor recusou a solicitação (X11Forwarding pode estar desativado no sshd_config dele, ou o xauth não está instalado no servidor).",
   "err.x11.badDisplay": "Encaminhamento X11: \"{display}\" não é um display X válido (esperado, por exemplo, :0, localhost:10.0 ou 127.0.0.1:0.0). Corrija nas Configurações.",
   "err.x11.xauthMissing": "O encaminhamento X11 não confiável precisa do xauth, que os servidores X do Windows normalmente não fornecem. Ative 'Encaminhamento X11 confiável (-Y)' em Editar sessão › Mais opções e reconecte.",
-  "err.log.autoOpen": "Não foi possível criar o log automático de sessão em {dir}: {error}. Escolha outra pasta de logs em Configurações › Terminal ou desative “Registrar sessões automaticamente” para esta sessão."
+  "err.log.autoOpen": "Não foi possível criar o log automático de sessão em {dir}: {error}. Escolha outra pasta de logs em Configurações › Terminal ou desative “Registrar sessões automaticamente” para esta sessão.",
+  "err.profile.tags": "No máximo 20 tags, cada uma com até 32 caracteres e sem vírgulas.",
+  "err.profile.notes": "As notas podem ter no máximo 2000 caracteres.",
+  "err.fs.special": "Links e arquivos especiais não são transferidos",
+  "err.window.notTab": "Esta janela não pode ser fechada desta forma"
 }

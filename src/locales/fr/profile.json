@@ -123,5 +123,12 @@
   "profile.forwardX11Help": "Serveur X requis ; sous Windows, valeur par défaut 127.0.0.1:0.0, voir les Paramètres.",
   "profile.forwardX11TrustedHelpWin": "La plupart des serveurs X sous Windows ne fonctionnent qu'en mode de confiance. Les applications X distantes peuvent voir les autres fenêtres X et le presse-papiers partagé.",
   "profile.autoLog": "Journaliser les sessions automatiquement",
-  "profile.autoLogHelp": "Chaque connexion de cette session est enregistrée dans un nouveau fichier du dossier des journaux (Paramètres › Terminal). Les journaux peuvent contenir des sorties sensibles et sont stockés sans chiffrement."
+  "profile.autoLogHelp": "Chaque connexion de cette session est enregistrée dans un nouveau fichier du dossier des journaux (Paramètres › Terminal). Les journaux peuvent contenir des sorties sensibles et sont stockés sans chiffrement.",
+  "profile.tags": "Étiquettes",
+  "profile.tagsPlaceholder": "web, prod",
+  "profile.tagsHelp": "Entrée ou virgule ajoute une étiquette ; recherchez avec tag:nom.",
+  "profile.removeTag": "Retirer l’étiquette {tag}",
+  "profile.tagTooLong": "Une étiquette ne peut pas dépasser {max} caractères.",
+  "profile.tagsTooMany": "{max} étiquettes au maximum.",
+  "profile.notes": "Notes"
 }

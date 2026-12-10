@@ -5,5 +5,10 @@
   "tabMenu.duplicate": "复制标签页",
   "tabMenu.reconnect": "重新连接",
   "tabMenu.closeAll": "关闭所有标签页",
-  "tabMenu.rename": "重命名标签页"
+  "tabMenu.rename": "重命名标签页",
+  "tabMenu.reconnectForce": "重新连接（强制）",
+  "tabMenu.restart": "重新启动",
+  "tabMenu.colorDefault": "使用配置默认值",
+  "tabMenu.moveToWindow": "移到新窗口",
+  "tabMenu.moveToMain": "移到主窗口"
 }

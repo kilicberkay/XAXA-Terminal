@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, flush, mockApi } from "./components/test-utils";
 
@@ -45,8 +45,10 @@ vi.mock("./lib/api", async (orig) => {
 import * as apiMod from "./lib/api";
 import * as appMod from "./lib/app.svelte";
 import { app } from "./lib/app.svelte";
-import { settings } from "./lib/settings.svelte";
+import { settings, termFontSize, zoomFont } from "./lib/settings.svelte";
 import { toasts } from "./lib/toast.svelte";
+import { drawer } from "./lib/drawer.svelte";
+import { version } from "../package.json";
 import App from "./App.svelte";
 
 const key = (init: KeyboardEventInit, target: EventTarget = window) => {
@@ -69,11 +71,13 @@ beforeEach(() => {
   app.profiles = [];
   app.snippets = [];
   settings.fontSize = 13;
+  zoomFont(0);
   settings.autoLockMinutes = 15;
   settings.contentProtection = false;
 });
 
 afterEach(() => {
+  drawer.open = null;
   cleanup();
   vi.useRealTimers();
   clearMocks();
@@ -235,6 +239,56 @@ describe("App", () => {
     expect(appMod.cycleTab).not.toHaveBeenCalled();
   });
 
+  it("Snippets live in the footer drawer (not the sidebar); the drawer sits after <main> and closes on lock", async () => {
+    const { container, getByRole, queryByRole } = render(App);
+    await flush();
+    expect(queryByRole("button", { name: "New snippet" })).toBeNull();
+    const toggle = getByRole("button", { name: "Snippets" });
+    await fireEvent.click(toggle);
+    const aside = document.getElementById("app-drawer")!;
+    expect(container.querySelector("main")!.nextElementSibling).toBe(aside);
+    expect(aside.contains(getByRole("button", { name: "New snippet" }))).toBe(true);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    app.vault = "locked";
+    await flush();
+    expect(document.getElementById("app-drawer")).toBeNull();
+  });
+
+  it("after an update, the saved release notes open once in the What's new drawer", async () => {
+    localStorage.setItem(
+      "xaxa.whatsNew",
+      JSON.stringify({ version, notes: "## Fixes\n- Fixed <b>things</b> in **SFTP** ([#12](https://example.com/12))\n* `ls` works" }),
+    );
+    render(App);
+    await flush();
+    const aside = document.getElementById("app-drawer")!;
+    expect(aside.textContent).toContain(`What's new in v${version}`);
+    // Markdown is stripped; HTML is shown as text, not interpreted
+    expect(aside.querySelector("pre")!.textContent).toBe("Fixes\n• Fixed <b>things</b> in SFTP (#12)\n• ls works");
+    await fireEvent.click(screen.getByRole("button", { name: "View release notes" }));
+    expect(ipc.argsOf("open_external_url")).toEqual([{ url: `https://github.com/kilicberkay/xaxa-terminal/releases/tag/v${version}` }]);
+    expect(localStorage.getItem("xaxa.whatsNew")).toBeNull();
+  });
+
+  it("connections drawer: the disconnect confirm takes focus on Cancel; focus comes back to the row afterwards", async () => {
+    app.connections["c9"] = { label: "ops@192.0.2.20:22", profileId: null, status: "connected" };
+    try {
+      drawer.open = "connections";
+      render(App);
+      await flush();
+      const disc = screen.getByRole("button", { name: "Disconnect ops@192.0.2.20:22" });
+      await fireEvent.click(disc);
+      await flush();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await flush();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Disconnect ops@192.0.2.20:22" }));
+      expect(ipc.called("ssh_disconnect")).toBe(false);
+    } finally {
+      delete app.connections["c9"];
+    }
+  });
+
   it("while locked shortcuts don't work, the app is hidden and inert, the lock screen is visible", async () => {
     app.vault = "locked";
     const { container } = render(App);
@@ -264,6 +318,49 @@ describe("App", () => {
     expect(appMod.lockVault).not.toHaveBeenCalled();
   });
 
+  it("locks after the OS slept (a timer tick arrives minutes late) unless auto-lock is off", async () => {
+    vi.useFakeTimers();
+    settings.autoLockMinutes = 60;
+    render(App);
+    await vi.advanceTimersByTimeAsync(10_000);
+    fireEvent.mouseDown(window);
+    // Suspended for 5 minutes: the clock moves on, the interval does not fire meanwhile
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(appMod.lockVault).toHaveBeenCalledOnce();
+
+    vi.mocked(appMod.lockVault).mockClear();
+    settings.autoLockMinutes = 0;
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(appMod.lockVault).not.toHaveBeenCalled();
+  });
+
+  it.each(["sftp", "ftp"] as const)(
+    "a disconnected %s tab shows the last error with Reconnect and Edit profile",
+    async (kind) => {
+      const profile = { id: "p1", name: "web", group: null, host: "192.0.2.10", port: 22, username: "u", auth: "password" as const, keyPath: null, jumpProfileId: null, hasSecret: false };
+      app.profiles = [profile];
+      const req = { profileId: "p1" } as never;
+      app.tabs = [
+        {
+          id: "t1", kind, title: "web", shell: null, req: kind === "sftp" ? req : null, ftpReq: kind === "ftp" ? req : null,
+          connId: null, connecting: false, panes: [], layout: { cols: 1, rows: 1 }, focusedPane: "", sidePanel: false,
+          follow: false, offerSave: false, reconnect: null, lastError: "Connection reset by 192.0.2.10",
+        },
+      ];
+      app.order = ["t1"];
+      app.activeId = "t1";
+      const { getByText, getByRole } = render(App);
+      await flush();
+      expect(getByText("Connection reset by 192.0.2.10")).toBeTruthy();
+      expect(getByRole("button", { name: "Reconnect" })).toBeTruthy();
+      await fireEvent.click(getByRole("button", { name: "Edit profile" }));
+      expect(app.editor?.profile).toEqual(profile);
+      app.editor = null;
+    },
+  );
+
   it("the screenshot protection setting is passed to the backend; an error is reported if it can't be enabled", async () => {
     settings.contentProtection = true;
     render(App);
@@ -292,6 +389,10 @@ describe("App", () => {
     expect(key({ key: "p", code: "KeyP", ctrlKey: true }).defaultPrevented).toBe(true);
     expect(key({ key: "r", code: "KeyR", ctrlKey: true }).defaultPrevented).toBe(true);
     expect(key({ key: "F5", code: "F5" }).defaultPrevented).toBe(true);
+    // macOS Option types characters (Option+S = ß, Option+R = ®, Option+P = π): unbound Alt combos pass through
+    expect(key({ key: "ß", code: "KeyS", altKey: true }).defaultPrevented).toBe(false);
+    expect(key({ key: "®", code: "KeyR", altKey: true }).defaultPrevented).toBe(false);
+    expect(key({ key: "∏", code: "KeyP", altKey: true, shiftKey: true }).defaultPrevented).toBe(false);
 
     const xterm = document.createElement("div");
     xterm.className = "xterm";
@@ -327,28 +428,32 @@ describe("App", () => {
     key({ key: "9", code: "Digit9", ctrlKey: true });
     expect(app.activeId).toBe("t2");
 
-    // Font size (+1, -1, reset, 10..36 range; Ctrl++ zooms in too)
+    // Zoom (+1, -1, reset to the saved size, 10..36 range; Ctrl++ zooms in too); the saved size is untouched
     settings.fontSize = 35;
     key({ key: "=", code: "Equal", ctrlKey: true });
-    expect(settings.fontSize).toBe(36);
+    expect(termFontSize()).toBe(36);
     key({ key: "+", code: "Equal", ctrlKey: true, shiftKey: true });
-    expect(settings.fontSize).toBe(36);
+    expect(termFontSize()).toBe(36);
     key({ key: "-", code: "Minus", ctrlKey: true });
-    expect(settings.fontSize).toBe(35);
+    key({ key: "-", code: "Minus", ctrlKey: true });
+    expect(termFontSize()).toBe(34);
     key({ key: "0", code: "Digit0", ctrlKey: true });
-    expect(settings.fontSize).toBe(13);
+    expect(termFontSize()).toBe(35);
+    expect(settings.fontSize).toBe(35);
 
     // Turkish Q: "-" sits on the US "=" key and "*" on the US "-" key; the produced character decides
+    settings.fontSize = 13;
     key({ key: "-", code: "Equal", ctrlKey: true });
-    expect(settings.fontSize).toBe(12);
+    expect(termFontSize()).toBe(12);
     key({ key: "*", code: "Minus", ctrlKey: true });
     key({ key: "*", code: "Minus", ctrlKey: true });
-    expect(settings.fontSize).toBe(14);
+    expect(termFontSize()).toBe(14);
+    expect(settings.fontSize).toBe(13);
     key({ key: ",", code: "Backslash", ctrlKey: true });
     expect(app.settingsOpen).toBe(true);
   });
 
-  it("Ctrl+Shift+W closes the focused pane first if there are several; Ctrl+Alt+Arrow moves between panes", async () => {
+  it("Ctrl+Shift+X closes the focused pane, Ctrl+Shift+W the whole tab; Ctrl+Alt+Arrow moves between panes", async () => {
     const p1 = { id: "p1", key: 0, termId: null, exited: false, exitCode: null, joined: true, cwd: null, logging: false, searchSeq: 0 };
     const p2 = { id: "p2", key: 0, termId: null, exited: false, exitCode: null, joined: true, cwd: null, logging: false, searchSeq: 0 };
     const tab = {
@@ -381,8 +486,62 @@ describe("App", () => {
     }
 
     // Confirmation (if enabled) and closing the tab on the last pane are in requestClosePane
-    key({ key: "W", code: "KeyW", ctrlKey: true, shiftKey: true });
+    key({ key: "X", code: "KeyX", ctrlKey: true, shiftKey: true });
     expect(appMod.requestClosePane).toHaveBeenCalledWith(app.tabs[0], "p2");
+    key({ key: "W", code: "KeyW", ctrlKey: true, shiftKey: true });
+    await flush();
+    expect(appMod.closeTab).toHaveBeenCalledWith("t1");
+  });
+
+  it("new shortcuts: split down, move tab, reopen, rename, multi-exec, Alt combos and the shortcut list", async () => {
+    const t = (id: string) => ({
+      id, kind: "local" as const, title: id, shell: null, req: null, connId: null, connecting: false, panes: [],
+      layout: { cols: 1, rows: 1 }, focusedPane: "", sidePanel: true, follow: true, offerSave: false, reconnect: null,
+    });
+    app.tabs = [t("t1"), t("t2")];
+    app.order = ["t1", "t2"];
+    app.activeId = "t1";
+    settings.shortcuts = { toggleBroadcast: "Alt+M", renameTab: "Ctrl+Alt+R" };
+    try {
+      render(App);
+      await flush();
+      key({ key: "O", code: "KeyO", ctrlKey: true, shiftKey: true });
+      expect(appMod.splitPane).toHaveBeenLastCalledWith(app.tabs[0], "col");
+      key({ key: "D", code: "KeyD", ctrlKey: true, shiftKey: true });
+      expect(appMod.splitPane).toHaveBeenLastCalledWith(app.tabs[0], "row");
+      expect(key({ key: "PageDown", code: "PageDown", ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(true);
+      expect(app.order).toEqual(["t2", "t1"]);
+      key({ key: "PageUp", code: "PageUp", ctrlKey: true, shiftKey: true });
+      expect(app.order).toEqual(["t1", "t2"]);
+      // Custom Alt and Ctrl+Alt combos
+      key({ key: "m", code: "KeyM", altKey: true });
+      expect(app.multiExec).toBe(true);
+      key({ key: "m", code: "KeyM", altKey: true });
+      expect(app.multiExec).toBe(false);
+      key({ key: "r", code: "KeyR", ctrlKey: true, altKey: true });
+      expect(app.renameId).toBe("t1");
+      app.renameId = null;
+      // An unbound Alt key stays with the program
+      expect(key({ key: "b", code: "KeyB", altKey: true }).defaultPrevented).toBe(false);
+      // In the terminal an Alt+letter the user bound still works; an unbound one (readline Alt+B) goes to the shell
+      const xterm = document.createElement("div");
+      xterm.className = "xterm";
+      document.body.append(xterm);
+      expect(key({ key: "m", code: "KeyM", altKey: true }, xterm).defaultPrevented).toBe(true);
+      expect(app.multiExec).toBe(true);
+      key({ key: "m", code: "KeyM", altKey: true }, xterm);
+      expect(key({ key: "b", code: "KeyB", altKey: true }, xterm).defaultPrevented).toBe(false);
+      xterm.remove();
+      // Ctrl+Shift+H opens the shortcut list; Ctrl+Shift+P switches it to the commands
+      key({ key: "H", code: "KeyH", ctrlKey: true, shiftKey: true });
+      await flush();
+      expect(document.querySelector('[role="combobox"]')?.getAttribute("placeholder")).toBe("Search shortcuts…");
+      key({ key: "P", code: "KeyP", ctrlKey: true, shiftKey: true });
+      await flush();
+      expect(document.querySelector('[role="combobox"]')?.getAttribute("placeholder")).toMatch(/^Type a command/);
+    } finally {
+      settings.shortcuts = {};
+    }
   });
 
   it("in the terminal Ctrl+1..9 stay with the shell, Ctrl+Alt+1..9 switch tabs; an AltGr character goes to the terminal", async () => {
@@ -433,6 +592,16 @@ describe("App", () => {
     } finally {
       settings.shortcuts = {};
     }
+  });
+
+  it("the Home checklist's palette step opens the command palette", async () => {
+    Object.assign(settings.checklist, { palette: false, theme: false, hidden: false });
+    const { getByRole } = render(App);
+    await flush();
+    await fireEvent.click(getByRole("button", { name: "Open Ctrl+K" }));
+    await flush();
+    expect(document.querySelector('[role="combobox"]')).not.toBeNull();
+    settings.checklist.palette = false;
   });
 
   it("Ctrl+K and Ctrl+Shift+P open and close the command palette; search and keyboard run a command", async () => {

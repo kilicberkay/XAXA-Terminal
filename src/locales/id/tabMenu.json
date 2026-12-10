@@ -5,5 +5,10 @@
   "tabMenu.duplicate": "Duplikat",
   "tabMenu.reconnect": "Sambungkan ulang",
   "tabMenu.closeAll": "Tutup semua tab",
-  "tabMenu.rename": "Ganti nama tab"
+  "tabMenu.rename": "Ganti nama tab",
+  "tabMenu.reconnectForce": "Sambungkan ulang (paksa)",
+  "tabMenu.restart": "Mulai ulang",
+  "tabMenu.colorDefault": "Bawaan profil",
+  "tabMenu.moveToWindow": "Pindahkan ke jendela baru",
+  "tabMenu.moveToMain": "Pindahkan ke jendela utama"
 }

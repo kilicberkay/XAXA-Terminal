@@ -15,5 +15,17 @@
   "palette.off": "Kapalı",
   "palette.clearTerminal": "Terminali temizle",
   "palette.retryFailedTransfers": "Başarısız aktarımları yeniden dene",
-  "palette.clearFinishedTransfers": "Biten aktarımları temizle"
+  "palette.clearFinishedTransfers": "Biten aktarımları temizle",
+  "palette.shortcuts": "Kısayollar",
+  "palette.shortcutsTitle": "Klavye kısayolları",
+  "palette.shortcutsPlaceholder": "Kısayollarda ara…",
+  "palette.showShortcuts": "Klavye kısayollarını göster",
+  "palette.toggleCopyOnSelect": "Seçince kopyalamayı aç/kapat",
+  "palette.broadcastAll": "Çoklu komut: tüm terminalleri dahil et",
+  "palette.broadcastTab": "Çoklu komut: yalnızca bu sekme",
+  "palette.broadcastNone": "Çoklu komut: tüm terminalleri çıkar",
+  "palette.reopenTab": "Kapatılan sekmeyi yeniden aç",
+  "palette.layout": "Düzen: {name}",
+  "palette.startRecording": "Kaydı başlat (düz metin)",
+  "palette.reportBug": "Hata bildir"
 }

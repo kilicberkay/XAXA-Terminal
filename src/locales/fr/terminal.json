@@ -50,7 +50,7 @@
   "terminal.close": "Fermer",
   "terminal.recordSession": "Enregistrer la session…",
   "terminal.splitRow": "Diviser côte à côte",
-  "terminal.splitRowTitle": "Diviser côte à côte (Ctrl+Shift+D)",
+  "terminal.splitRowTitle": "Diviser côte à côte ({keys})",
   "terminal.splitCol": "Diviser en haut et en bas",
   "terminal.layout": "Disposition des volets",
   "terminal.layoutGrid": "{cols} colonnes × {rows} lignes",
@@ -94,5 +94,16 @@
   "terminal.reconnected": "reconnecté",
   "terminal.restartHint": "Entrée ou R pour redémarrer",
   "terminal.reconnectHint": "Entrée ou R pour se reconnecter",
-  "terminal.recordingTo": "Enregistrement dans {path}"
+  "terminal.recordingTo": "Enregistrement dans {path}",
+  "terminal.splitColTitle": "Diviser en haut et en bas ({keys})",
+  "terminal.splitUnavailable": "La division n'est pas disponible dans les onglets série et telnet",
+  "terminal.renamePane": "Renommer le volet",
+  "terminal.pasteOneLine": "Coller sans sauts de ligne",
+  "terminal.riskyPasteTitle": "Coller une commande risquée ?",
+  "terminal.riskyPasteBody": {
+    "one": "La multi-exécution est activée : cette commande sudo / rm -rf ira vers {count} terminal.",
+    "many": "La multi-exécution est activée : cette commande sudo / rm -rf ira vers {count} de terminaux.",
+    "other": "La multi-exécution est activée : cette commande sudo / rm -rf ira vers {count} terminaux."
+  },
+  "terminal.pasteOneLineNote": "Sans sauts de ligne, les lignes sont jointes par des espaces en une seule commande ; rien ne s'exécute avant d'appuyer sur Entrée."
 }

@@ -44,5 +44,15 @@
   "forwards.remoteHelp": "Ouvre un port sur le serveur SSH et le redirige vers une adresse accessible depuis cet ordinateur (p. ex. exposer un serveur de développement local au serveur).",
   "forwards.saveToProfile": "Enregistrer dans « {name} »",
   "forwards.saveToProfileTitle": "Enregistrer ce tunnel dans la session ; il démarre automatiquement à chaque connexion",
-  "forwards.savedToProfile": "Tunnel enregistré dans « {name} »"
+  "forwards.savedToProfile": "Tunnel enregistré dans « {name} »",
+  "forwards.stopAllTitle": "Arrêter tous les tunnels ?",
+  "forwards.stopAllWarning": {
+    "one": "{count} tunnel actif sera arrêté.",
+    "many": "{count} de tunnels actifs seront arrêtés.",
+    "other": "{count} tunnels actifs seront arrêtés."
+  },
+  "forwards.stopped": "Tunnels arrêtés",
+  "forwards.restart": "Redémarrer",
+  "forwards.restartLabel": "Redémarrer le tunnel {addr}",
+  "forwards.dismissLabel": "Retirer {addr} de la liste"
 }

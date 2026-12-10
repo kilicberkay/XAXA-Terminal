@@ -14,6 +14,8 @@
     launchInNewPane,
     openSearch,
     paneConnId,
+    paneLabel,
+    paneTarget,
     resetPaneSizes,
     resizePanes,
     saveTabAsProfile,
@@ -29,7 +31,7 @@
     type Tab,
   } from "../lib/app.svelte";
   import { isRtl, t } from "../lib/i18n.svelte";
-  import { settings } from "../lib/settings.svelte";
+  import { keyHint, settings, shortcut } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import FileManager from "./FileManager.svelte";
@@ -70,7 +72,7 @@
       y: r.bottom + 4,
       opener: el,
       items: [
-        ...hidden.map((p) => ({ label: `${tab.title} #${tab.panes.indexOf(p) + 1}`, icon: "terminal" as const, run: () => showPane(tab, p) })),
+        ...hidden.map((p) => ({ label: paneLabel(tab, p), icon: "terminal" as const, run: () => showPane(tab, p) })),
         { label: t("terminal.closeHidden"), icon: "x", danger: true, sep: true, run: () => void closeHiddenPanes(tab) },
       ],
     };
@@ -111,15 +113,9 @@
       items: launchItems((target) => void launchInNewPane(tab, target)),
     };
   }
-  const target = $derived(
-    tab.req
-      ? `${tab.req.username}@${tab.req.host}:${tab.req.port}`
-      : tab.serial
-        ? `${tab.serial.port} @ ${tab.serial.baud}`
-        : tab.telnet
-          ? `${tab.telnet.host}:${tab.telnet.port}`
-          : (tab.shell ?? t("terminal.defaultShell")),
-  );
+  const target = $derived(paneTarget(tab));
+  /** Serial and telnet tabs run a single session: splitting is shown but not available */
+  const canSplit = $derived(tab.kind !== "serial" && tab.kind !== "telnet");
 
   let dragWidth = $state<number | null>(null);
   const clampWidth = (w: number) => Math.round(Math.max(220, Math.min((body?.clientWidth ?? 1200) * 0.6, w)));
@@ -264,7 +260,7 @@
         title={t("dnd.showLocalTitle")}
         onclick={toggleDual}
       >
-        <Icon name="split-h" />
+        <Icon name="monitor" />
       </button>
       <button
         type="button"
@@ -345,26 +341,34 @@
         aria-haspopup="menu"
         aria-expanded={logMenu?.kind === "log"}
         title={t("terminal.recordSession")}
-        disabled={!focused?.termId}
+        disabled={!focused?.termId || focused.connecting || focused.exited || tab.connecting}
         onclick={(e) => focused && openLogMenu(e.currentTarget, focused)}
       >
         <Icon name="record" />
       </button>
     {/if}
-    {#if tab.kind !== "serial" && tab.kind !== "telnet"}
-      <span class="toolbar-sep" aria-hidden="true"></span>
-      <button
-        type="button"
-        class="btn-icon"
-        aria-label={t("terminal.splitRow")}
-        title={t("terminal.splitRowTitle")}
-        onclick={() => splitPane(tab, "row")}
-      >
-        <Icon name="split-h" />
-      </button>
-      <button type="button" class="btn-icon" aria-label={t("terminal.splitCol")} title={t("terminal.splitCol")} onclick={() => splitPane(tab, "col")}>
-        <Icon name="split-v" />
-      </button>
+    <span class="toolbar-sep" aria-hidden="true"></span>
+    <button
+      type="button"
+      class="btn-icon aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:bg-transparent"
+      aria-label={t("terminal.splitRow")}
+      title={canSplit ? keyHint(t("terminal.splitRowTitle"), shortcut("splitPane")) : t("terminal.splitUnavailable")}
+      aria-disabled={!canSplit}
+      onclick={() => splitPane(tab, "row")}
+    >
+      <Icon name="split-h" />
+    </button>
+    <button
+      type="button"
+      class="btn-icon aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:bg-transparent"
+      aria-label={t("terminal.splitCol")}
+      title={canSplit ? keyHint(t("terminal.splitColTitle"), shortcut("splitDown")) : t("terminal.splitUnavailable")}
+      aria-disabled={!canSplit}
+      onclick={() => splitPane(tab, "col")}
+    >
+      <Icon name="split-v" />
+    </button>
+    {#if canSplit}
       <LayoutPicker {tab} />
       {#if hidden.length}
         <button
@@ -384,7 +388,7 @@
 
   <div bind:this={body} class="flex min-h-0 flex-1">
     {#if hasRemote && tab.sidePanel}
-      <aside class="flex min-w-[220px] shrink-0 flex-col overflow-hidden bg-surface" style="width: {sideWidth}px; max-width: 60%">
+      <aside data-file-panel class="flex min-w-[220px] shrink-0 flex-col overflow-hidden bg-surface" style="width: {sideWidth}px; max-width: 60%">
         {#if fileConn && fileStatus === "connected"}
           {#key fileConn}
             <FileManager

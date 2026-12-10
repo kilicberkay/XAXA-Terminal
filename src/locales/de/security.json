@@ -1,5 +1,4 @@
 {
-  "security.cancel": "Abbrechen",
   "security.close": "Schließen",
   "security.loading": "Wird geladen …",
   "security.resetWord": "ZURÜCKSETZEN",
@@ -68,5 +67,7 @@
   "security.vaultLocationHelp": "Speichern Sie vault.xaxa in einem synchronisierten Ordner (Syncthing, Nextcloud, iCloud, Git).",
   "security.vaultLocationChoose": "Ordner wählen",
   "security.vaultLocationReset": "Standard",
-  "security.vaultLocationUpdated": "Tresor-Ordner aktualisiert."
+  "security.vaultLocationUpdated": "Tresor-Ordner aktualisiert.",
+  "security.importSettings": "Auch die in der Datei gespeicherten Einstellungen übernehmen",
+  "security.importSettingsHelp": "Editor-, Shell-, Protokollordner-, Zwischenablage-, X11- und Update-Einstellungen bleiben unverändert; Bildschirmaufnahmeschutz und automatische Sperre können nur strenger werden."
 }

@@ -25,7 +25,9 @@ const base: ConnectRequest = {
   jumpProfileId: null,
   jumpSecrets: {},
 };
-const hostKey = { host: "srv.example.com", port: 2222, algorithm: "ssh-ed25519", fingerprint: "SHA256:NEWfp+abc/123" };
+const hostKey = { host: "srv.example.com", port: 2222, algorithm: "ssh-ed25519", fingerprint: "SHA256:NEWfp+abc/123", hop: "target" as const };
+/** Hop fields of a host key prompt */
+const hk = { hop: "target" as const, target: "root@srv", viaJump: false };
 
 /** Returns ssh_connect / ssh_auth_respond results in order */
 function backend(results: ConnectResult[]) {
@@ -69,11 +71,50 @@ describe("ConnectDialogs — host key", () => {
     await fireEvent.click(btn("Trust and connect"));
     expect(await result).toBe("c1");
     expect(api.argsOf("ssh_trust_host_key")).toEqual([
-      { host: "srv.example.com", port: 2222, fingerprint: "SHA256:NEWfp+abc/123", replace: false },
+      { host: "srv.example.com", port: 2222, fingerprint: "SHA256:NEWfp+abc/123", replace: false, once: false },
     ]);
     expect(api.argsOf("ssh_connect")).toHaveLength(2);
     await tick();
     expect(dialog()).toBeNull();
+  });
+
+  it("unknown key: Connect once trusts the key for this session only", async () => {
+    const api = backend([{ status: "hostKeyUnknown", ...hostKey }, { status: "connected", connId: "c1" }]);
+    render(ConnectDialogs);
+    const result = connectSsh(base, "root@srv");
+    await flush();
+    expect(screen.getByText(/the key is trusted until XAXA Terminal quits/)).toBeTruthy();
+    await fireEvent.click(btn("Connect once"));
+    expect(await result).toBe("c1");
+    expect(api.argsOf("ssh_trust_host_key")).toEqual([
+      { host: "srv.example.com", port: 2222, fingerprint: "SHA256:NEWfp+abc/123", replace: false, once: true },
+    ]);
+  });
+
+  it("host key dialogs of a jump chain say which hop the key belongs to", async () => {
+    app.profiles = [
+      { id: "j1", name: "bastion", group: null, host: "192.0.2.5", port: 22, username: "ops", auth: "key", keyPath: "/k", jumpProfileId: null, hasSecret: false },
+    ];
+    const api = backend([
+      { status: "hostKeyUnknown", ...hostKey, host: "192.0.2.5", port: 22, hop: "jump", jumpId: "j1" },
+      { status: "hostKeyChanged", previousFingerprint: "SHA256:OLDfp", ...hostKey },
+    ]);
+    render(ConnectDialogs);
+    const result = connectSsh({ ...base, jumpProfileId: "j1" }, "root@srv");
+    await flush();
+    expect(dialog()?.textContent).toContain("This key belongs to the jump host ops@192.0.2.5, not to the destination server.");
+    await fireEvent.click(btn("Trust and connect"));
+    await flush();
+    expect(dialog()?.textContent).toContain("This key belongs to the destination server root@srv, reached through the jump host.");
+    await fireEvent.click(btn("Cancel"));
+    expect(await result).toBeNull();
+    expect(api.argsOf("ssh_trust_host_key")).toHaveLength(1);
+  });
+
+  it("without a jump host the dialog has no hop note", async () => {
+    await ask({ type: "hostKeyUnknown", info: hostKey, ...hk });
+    render(ConnectDialogs);
+    expect(dialog()?.textContent).not.toContain("This key belongs to");
   });
 
   it.each([
@@ -112,12 +153,12 @@ describe("ConnectDialogs — host key", () => {
     await fireEvent.click(replace);
     expect(await result).toBe("c2");
     expect(api.argsOf("ssh_trust_host_key")).toEqual([
-      { host: "srv.example.com", port: 2222, fingerprint: "SHA256:NEWfp+abc/123", replace: true },
+      { host: "srv.example.com", port: 2222, fingerprint: "SHA256:NEWfp+abc/123", replace: true, once: false },
     ]);
   });
 
   it("changed key: Cancel answers false", async () => {
-    const resolve = await ask({ type: "hostKeyChanged", info: hostKey, previous: "SHA256:OLDfp" });
+    const resolve = await ask({ type: "hostKeyChanged", info: hostKey, previous: "SHA256:OLDfp", ...hk });
     render(ConnectDialogs);
     await fireEvent.click(btn("Cancel"));
     expect(resolve).toHaveBeenCalledExactlyOnceWith(false);
@@ -126,10 +167,10 @@ describe("ConnectDialogs — host key", () => {
 
   it("changed key: the checkbox does not carry over to the next prompt", async () => {
     render(ConnectDialogs);
-    await ask({ type: "hostKeyChanged", info: hostKey, previous: "SHA256:OLDfp" });
+    await ask({ type: "hostKeyChanged", info: hostKey, previous: "SHA256:OLDfp", ...hk });
     await fireEvent.click(screen.getByRole("checkbox"));
     await fireEvent.click(btn("Cancel"));
-    await ask({ type: "hostKeyChanged", info: hostKey, previous: "SHA256:OLDfp" });
+    await ask({ type: "hostKeyChanged", info: hostKey, previous: "SHA256:OLDfp", ...hk });
     expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(false);
     expect(btn("Replace key and connect").disabled).toBe(true);
   });
@@ -138,7 +179,7 @@ describe("ConnectDialogs — host key", () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     render(ConnectDialogs);
-    await ask({ type: "hostKeyUnknown", info: hostKey });
+    await ask({ type: "hostKeyUnknown", info: hostKey, ...hk });
     expect(btn("Cancel").hasAttribute("autofocus")).toBe(true);
     expect(btn("Trust and connect").hasAttribute("autofocus")).toBe(false);
     await fireEvent.click(btn("Copy fingerprint"));
@@ -151,7 +192,7 @@ describe("ConnectDialogs — host key", () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     render(ConnectDialogs);
-    await ask({ type: "hostKeyChanged", info: hostKey, previous: "SHA256:OLDfp" });
+    await ask({ type: "hostKeyChanged", info: hostKey, previous: "SHA256:OLDfp", ...hk });
     await fireEvent.click(btn("Copy fingerprint"));
     await flush();
     expect(writeText).toHaveBeenCalledExactlyOnceWith("SHA256:NEWfp+abc/123");
@@ -160,10 +201,10 @@ describe("ConnectDialogs — host key", () => {
 
   it("accessibility: host key dialogs", async () => {
     render(ConnectDialogs);
-    await ask({ type: "hostKeyUnknown", info: hostKey });
+    await ask({ type: "hostKeyUnknown", info: hostKey, ...hk });
     expectAccessibleNames(document.body);
     prompt.current = null;
-    await ask({ type: "hostKeyChanged", info: hostKey, previous: "SHA256:OLDfp" });
+    await ask({ type: "hostKeyChanged", info: hostKey, previous: "SHA256:OLDfp", ...hk });
     expectAccessibleNames(document.body);
   });
 });

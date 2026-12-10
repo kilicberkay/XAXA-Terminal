@@ -50,7 +50,7 @@
   "terminal.close": "关闭",
   "terminal.recordSession": "录制会话…",
   "terminal.splitRow": "左右拆分",
-  "terminal.splitRowTitle": "左右拆分 (Ctrl+Shift+D)",
+  "terminal.splitRowTitle": "左右拆分 ({keys})",
   "terminal.splitCol": "上下拆分",
   "terminal.layout": "窗格布局",
   "terminal.layoutGrid": "{cols} 列 × {rows} 行",
@@ -92,5 +92,14 @@
   "terminal.reconnected": "已重新连接",
   "terminal.restartHint": "按 Enter 或 R 重新启动",
   "terminal.reconnectHint": "按 Enter 或 R 重新连接",
-  "terminal.recordingTo": "正在录制到 {path}"
+  "terminal.recordingTo": "正在录制到 {path}",
+  "terminal.splitColTitle": "上下拆分 ({keys})",
+  "terminal.splitUnavailable": "串口和 telnet 标签页不支持拆分",
+  "terminal.renamePane": "重命名窗格",
+  "terminal.pasteOneLine": "去掉换行后粘贴",
+  "terminal.riskyPasteTitle": "粘贴有风险的命令？",
+  "terminal.riskyPasteBody": {
+    "other": "多终端同步已开启：此 sudo / rm -rf 命令将发送到 {count} 个终端。"
+  },
+  "terminal.pasteOneLineNote": "去掉换行后，各行会用空格合并为一条命令；按 Enter 之前不会执行任何内容。"
 }

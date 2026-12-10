@@ -1,0 +1,13 @@
+{
+  "drawer.resize": "Paneli yeniden boyutlandır",
+  "drawer.close": "Paneli kapat",
+  "drawer.whatsNew": "v{version} sürümündeki yenilikler",
+  "drawer.noTransfers": "Aktarım yok",
+  "drawer.noConnections": "Açık SSH bağlantısı yok",
+  "drawer.showTab": "Göster",
+  "drawer.showTabFor": "{name} sekmesini göster",
+  "drawer.disconnect": "Bağlantıyı kes",
+  "drawer.disconnectFor": "{name} bağlantısını kes",
+  "drawer.disconnectConfirm": "Bağlantıyı kes",
+  "drawer.viewReleaseNotes": "Sürüm notlarını görüntüle"
+}

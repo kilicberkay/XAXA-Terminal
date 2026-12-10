@@ -234,6 +234,8 @@ describe("ProfileDialog — new session", () => {
           compression: false,
           ftpActive: false,
           autoLog: false,
+          tags: [],
+          notes: "",
           tunnels: [],
         },
       },
@@ -279,6 +281,8 @@ describe("ProfileDialog — new session", () => {
       compression: false,
       ftpActive: false,
       autoLog: false,
+      tags: [],
+      notes: "",
       tunnels: [],
     });
   });
@@ -420,6 +424,37 @@ describe("ProfileDialog — new session", () => {
     expect(field("Port").value).toBe("2200");
     await submit();
     expect(api.argsOf("profile_save")[0].profile).toMatchObject({ id: "", host: "h.example", port: 2200, username: "u" });
+  });
+
+  it("tags: Enter and comma add chips, duplicates are skipped, Backspace removes the last; notes are saved", async () => {
+    app.profiles = [prof({ id: "o", tags: ["prod", "db"] })];
+    render(ProfileDialog, {
+      profile: null,
+      draft: { name: "Copy", host: "192.0.2.7", username: "u", tags: ["web"], notes: "Old note" },
+      onclose: vi.fn(),
+    });
+    const input = field("Tags");
+    const chips = () => [...document.querySelectorAll("[data-tag]")].map((e) => e.textContent?.trim());
+    expect(chips()).toEqual(["web"]);
+    // Suggestions come from other profiles' tags, minus the ones already on this profile
+    expect([...document.querySelectorAll("#pf-tag-list option")].map((o) => (o as HTMLOptionElement).value)).toEqual(["db", "prod"]);
+    await fireEvent.input(input, { target: { value: " prod " } });
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await fireEvent.input(input, { target: { value: "WEB, api, ca" } });
+    expect(chips()).toEqual(["web", "prod", "api"]);
+    expect(input.value).toBe(" ca");
+    await fireEvent.keyDown(input, { key: "," });
+    await fireEvent.keyDown(input, { key: "Backspace" });
+    expect(chips()).toEqual(["web", "prod", "api"]);
+    await fireEvent.click(btn("Remove tag prod"));
+    await fireEvent.input(input, { target: { value: "x".repeat(33) } });
+    expect(screen.getByText("A tag can be at most 32 characters.")).toBeTruthy();
+    await submit();
+    expect(api.called("profile_save")).toBe(false);
+    await fireEvent.input(input, { target: { value: "edge" } });
+    await type("Notes", "Rack 4\nAsk ops first  ");
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ tags: ["web", "api", "edge"], notes: "Rack 4\nAsk ops first" });
   });
 
   it("Cancel closes the dialog without saving", async () => {
@@ -677,6 +712,8 @@ describe("ProfileDialog — editing", () => {
           compression: false,
           ftpActive: false,
           autoLog: false,
+          tags: [],
+          notes: "",
           tunnels: [],
         },
       },

@@ -18,6 +18,7 @@ vi.hoisted(() => {
 });
 
 import { app, type Pane, type Tab } from "../lib/app.svelte";
+import { settings } from "../lib/settings.svelte";
 import TabBar from "./TabBar.svelte";
 
 const pane = (o: Partial<Pane> = {}): Pane => ({
@@ -213,6 +214,18 @@ describe("TabBar — drag to reorder", () => {
     expect(app.order).toEqual(["t1", "t2", "t3"]);
   });
 
+  it("dragged far below the tab bar, a hint says a release moves the tab to a new window; back on the tabs it goes", async () => {
+    render(TabBar);
+    await fireEvent.pointerDown(tabGroup("bash"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+    await fireEvent.pointerMove(window, { clientX: 10, clientY: 60, pointerId: 1, buttons: 1 });
+    expect(document.querySelector("[data-detach-hint]")).toBeNull();
+    await fireEvent.pointerMove(window, { clientX: 10, clientY: 400, pointerId: 1, buttons: 1 });
+    expect(document.querySelector("[data-detach-hint]")?.textContent?.trim()).toBe("Release to move to a new window");
+    await fireEvent.pointerMove(tabGroup("web-1"), { clientX: 200, clientY: 10, pointerId: 1, buttons: 1 });
+    expect(document.querySelector("[data-detach-hint]")).toBeNull();
+    await fireEvent.pointerCancel(window, { pointerId: 1 });
+  });
+
   it("movement below the drag threshold keeps the order", async () => {
     render(TabBar);
     await fireEvent.pointerDown(tabGroup("bash"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
@@ -284,29 +297,69 @@ describe("TabBar — toolbar buttons", () => {
 });
 
 describe("TabBar — tab menu", () => {
-  const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
+  const allLabels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
+  // The color submenu closes every tab menu
+  const labels = () => allLabels().filter((l) => l !== "Color label");
 
   it("context menu: close items depend on position and work", async () => {
     render(TabBar);
     await fireEvent.contextMenu(tabButton("web-1"));
-    expect(labels()).toEqual(["Close", "Close other tabs", "Close tabs to the right", "Close all tabs", "Rename tab", "Duplicate"]);
+    expect(labels()).toEqual(["Close", "Close other tabs", "Close tabs to the right", "Close all tabs", "Rename tab", "Duplicate", "Move to new window"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Close tabs to the right" }));
     await tick();
     expect(tabTitles()).toEqual(["bash", "web-1"]);
     await fireEvent.contextMenu(tabButton("web-1"));
-    expect(labels()).toEqual(["Close", "Close other tabs", "Close all tabs", "Rename tab", "Duplicate"]);
+    expect(labels()).toEqual(["Close", "Close other tabs", "Close all tabs", "Rename tab", "Duplicate", "Move to new window"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Close other tabs" }));
     await tick();
     expect(tabTitles()).toEqual(["web-1"]);
   });
 
-  it("renaming a tab and closing all tabs work; a connected SSH tab offers Reconnect", async () => {
+  it("Move to new window: offered for terminal tabs only; a tab sharing its connection stays and says why", async () => {
+    render(TabBar);
+    await fireEvent.contextMenu(tabButton("SFTP: web-1"));
+    expect(labels()).not.toContain("Move to new window");
+    await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+
+    // web-1 shares c1 with the SFTP tab
+    await fireEvent.contextMenu(tabButton("web-1"));
+    expect(labels()).not.toContain("Move to main window");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Move to new window" }));
+    await flush();
+    expect(ipc.called("tab_window_open")).toBe(false);
+    expect(tabTitles()).toContain("web-1");
+
+    await fireEvent.contextMenu(tabButton("bash"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Move to new window" }));
+    await flush();
+    expect(ipc.argsOf("tab_window_open")).toEqual([{ protected: false }]);
+  });
+
+  it("dropping a dragged tab far below the tab bar moves it to a new window; dropping on the strip only reorders", async () => {
+    render(TabBar);
+    await fireEvent.pointerDown(tabGroup("bash"), { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+    await fireEvent.pointerMove(document.body, { clientX: 10, clientY: 400, pointerId: 1, buttons: 1 });
+    await fireEvent.pointerUp(document.body, { clientX: 10, clientY: 400, pointerId: 1 });
+    await flush();
+    expect(ipc.argsOf("tab_window_open")).toHaveLength(1);
+    expect(tabTitles()).toEqual(["bash", "web-1", "SFTP: web-1"]);
+
+    // An SFTP tab cannot move: the drop does nothing
+    await fireEvent.pointerDown(tabGroup("SFTP: web-1"), { button: 0, clientX: 10, clientY: 10, pointerId: 2 });
+    await fireEvent.pointerMove(document.body, { clientX: 10, clientY: 400, pointerId: 2, buttons: 1 });
+    await fireEvent.pointerUp(document.body, { clientX: 10, clientY: 400, pointerId: 2 });
+    await flush();
+    expect(ipc.argsOf("tab_window_open")).toHaveLength(1);
+  });
+
+  it("renaming a tab and closing all tabs work; a connected SSH tab offers a forced Reconnect", async () => {
     app.tabs[1].req = { host: "h", port: 22, username: "u" } as unknown as Tab["req"];
     render(TabBar);
 
-    // Reconnect also shows on a connected SSH tab
+    // A connected SSH tab only offers the forced reconnect
     await fireEvent.contextMenu(tabButton("web-1"));
-    expect(labels()).toContain("Reconnect");
+    expect(labels()).toContain("Reconnect (force)");
+    expect(labels()).not.toContain("Reconnect");
     await fireEvent.click(screen.getByRole("menuitem", { name: "Rename tab" }));
     await tick();
     const input = screen.getByRole("textbox", { name: "Rename tab" }) as HTMLInputElement;
@@ -315,7 +368,17 @@ describe("TabBar — tab menu", () => {
     await tick();
     expect(tabTitles()).toContain("prod-api");
 
+    // An empty name gives the automatic name back
     await fireEvent.contextMenu(tabButton("prod-api"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Rename tab" }));
+    await tick();
+    const again = screen.getByRole("textbox", { name: "Rename tab" }) as HTMLInputElement;
+    await fireEvent.input(again, { target: { value: "  " } });
+    await fireEvent.keyDown(again, { key: "Enter" });
+    await tick();
+    expect(tabTitles()).toContain("web-1");
+
+    await fireEvent.contextMenu(tabButton("web-1"));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
     await tick();
     expect(screen.queryAllByRole("group")).toHaveLength(0);
@@ -349,6 +412,56 @@ describe("TabBar — tab menu", () => {
   });
 });
 
+describe("TabBar — colors, restart and indicators", () => {
+  const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
+
+  it("the tab menu sets a color for this tab only and goes back to the profile's", async () => {
+    render(TabBar);
+    await fireEvent.contextMenu(tabButton("bash"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Color label" }));
+    const radios = () => screen.getAllByRole("menuitemradio");
+    expect(radios().map((r) => r.textContent?.trim())).toEqual(["Profile default", "Red (production)", "Amber (staging)", "Green (development)", "Blue", "Purple"]);
+    expect(screen.getByRole("menuitemradio", { name: "Profile default" }).getAttribute("aria-checked")).toBe("true");
+    await fireEvent.click(screen.getByRole("menuitemradio", { name: "Green (development)" }));
+    await tick();
+    expect(app.tabs[0].color).toBe("green");
+    expect(tabGroup("bash").querySelector("[data-tab-color]")?.getAttribute("data-tab-color")).toBe("green");
+    expect(screen.queryByRole("menu")).toBeNull();
+    await fireEvent.contextMenu(tabButton("bash"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Color label" }));
+    expect(radios().filter((r) => r.getAttribute("aria-checked") === "true").map((r) => r.textContent?.trim())).toEqual(["Green (development)"]);
+    await fireEvent.click(screen.getByRole("menuitemradio", { name: "Profile default" }));
+    await tick();
+    expect(app.tabs[0].color).toBeNull();
+    expect(tabGroup("bash").querySelector("[data-tab-color]")).toBeNull();
+  });
+
+  it("a local tab with an ended pane offers Restart; a live one does not", async () => {
+    render(TabBar);
+    await fireEvent.contextMenu(tabButton("bash"));
+    expect(labels()).not.toContain("Restart");
+    await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    app.tabs[0].panes[0].exited = true;
+    await tick();
+    await fireEvent.contextMenu(tabButton("bash"));
+    expect(labels()).toContain("Restart");
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Restart" }));
+    expect(app.tabs[0].panes[0]).toMatchObject({ exited: false, key: 1 });
+  });
+
+  it("the broadcast badge is an icon, unlike the status dot; the close tooltip names the close-tab shortcut", async () => {
+    render(TabBar);
+    await fireEvent.click(screen.getByRole("button", { name: /Multi-exec/ }));
+    const badge = tabGroup("bash").querySelector("[data-broadcast-badge]");
+    expect(badge?.querySelector("svg")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Close tab: bash" }).title).toBe("Close (Ctrl+Shift+W)");
+    settings.shortcuts = { closeTab: "Ctrl+Alt+W" };
+    await tick();
+    expect(screen.getByRole("button", { name: "Close tab: bash" }).title).toBe("Close (Ctrl+Alt+W)");
+    settings.shortcuts = {};
+  });
+});
+
 describe("TabBar — overflow and rename request", () => {
   it("shows the All tabs list when tabs overflow; the chosen tab is activated", async () => {
     const observers: (() => void)[] = [];
@@ -372,9 +485,11 @@ describe("TabBar — overflow and rename request", () => {
       observers.forEach((cb) => cb());
       await flush();
       await fireEvent.click(screen.getByRole("button", { name: "All tabs" }));
-      const items = screen.getAllByRole("menuitem").map((m) => m.textContent?.trim());
-      expect(items).toEqual(["bash ✓", "web-1", "SFTP: web-1"]);
-      await fireEvent.click(screen.getByRole("menuitem", { name: "SFTP: web-1" }));
+      const items = screen.getAllByRole("menuitemradio");
+      expect(items.map((m) => m.textContent?.trim())).toEqual(["bash", "web-1", "SFTP: web-1"]);
+      // The active tab is the checked radio item, not just an icon
+      expect(items.map((m) => m.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
+      await fireEvent.click(screen.getByRole("menuitemradio", { name: "SFTP: web-1" }));
       expect(app.activeId).toBe("t3");
     } finally {
       vi.unstubAllGlobals();

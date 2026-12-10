@@ -44,5 +44,15 @@
   "forwards.remoteHelp": "Abre un puerto en el servidor SSH y lo reenvía a una dirección accesible desde este equipo (p. ej. mostrar un servidor de desarrollo local al servidor).",
   "forwards.saveToProfile": "Guardar en “{name}”",
   "forwards.saveToProfileTitle": "Guardar este túnel en la sesión; se inicia automáticamente en cada conexión",
-  "forwards.savedToProfile": "Túnel guardado en “{name}”"
+  "forwards.savedToProfile": "Túnel guardado en “{name}”",
+  "forwards.stopAllTitle": "¿Detener todos los túneles?",
+  "forwards.stopAllWarning": {
+    "one": "Se detendrá {count} túnel activo.",
+    "many": "Se detendrán {count} de túneles activos.",
+    "other": "Se detendrán {count} túneles activos."
+  },
+  "forwards.stopped": "Túneles detenidos",
+  "forwards.restart": "Reiniciar",
+  "forwards.restartLabel": "Reiniciar el túnel {addr}",
+  "forwards.dismissLabel": "Quitar {addr} de la lista"
 }

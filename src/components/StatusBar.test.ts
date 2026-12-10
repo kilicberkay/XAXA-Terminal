@@ -19,8 +19,10 @@ vi.hoisted(() => {
 
 import { version } from "../../package.json";
 import { app, type Pane, type Tab } from "../lib/app.svelte";
-import { settings, ui } from "../lib/settings.svelte";
+import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { transfers, type Transfer } from "../lib/transfers.svelte";
+import { drawer } from "../lib/drawer.svelte";
+import { REPO_URL } from "../lib/updates.svelte";
 import StatusBar from "./StatusBar.svelte";
 
 const job = (o: Partial<Transfer> & Pick<Transfer, "status">): Transfer => ({
@@ -93,6 +95,7 @@ beforeEach(() => {
 afterEach(() => {
   clearMocks();
   transfers.splice(0);
+  drawer.open = null;
 });
 
 describe("StatusBar", () => {
@@ -124,13 +127,46 @@ describe("StatusBar", () => {
     app.multiExec = true;
     render(StatusBar);
     const status = screen.getByRole("status");
-    expect(status.textContent).toMatch(/Multi-exec on: 2 terminals/);
+    expect(status.textContent).toMatch(/Multi-exec on: 2 terminals\s+in 2 tabs/);
     app.tabs[0].panes[1].joined = true;
     await tick();
-    expect(status.textContent).toMatch(/Multi-exec on: 3 terminals/);
+    expect(status.textContent).toMatch(/Multi-exec on: 3 terminals\s+in 2 tabs/);
+    // A joined pane hidden by maximize is shown as not receiving instead of dropping silently
+    app.tabs[0].zoomed = app.tabs[0].panes[0].id;
+    await tick();
+    expect(status.textContent).toMatch(/Multi-exec on: 2 terminals\s+in 2 tabs\s*1 hidden, not receiving/);
     await fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(app.multiExec).toBe(false);
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows the focused session and its recording; a zoom badge resets the terminal zoom", async () => {
+    const p = pane({ termId: "x", logging: true });
+    app.tabs = [{ ...tab("t1", [p]), req: { host: "192.0.2.10", port: 22, username: "deploy" } as Tab["req"] }];
+    app.activeId = "t1";
+    settings.fontSize = 13;
+    zoomFont(0);
+    render(StatusBar);
+    const info = document.querySelector("[data-session-info]")!;
+    // A terminal tab shows its target in its own toolbar: the footer keeps only the recording state
+    expect(info.textContent).not.toContain("deploy@192.0.2.10:22");
+    expect(info.textContent).toContain("Rec");
+    app.tabs[0].panes[0].logging = false;
+    await tick();
+    expect(document.querySelector("[data-session-info]")).toBeNull();
+    // A file manager tab has no such toolbar: the footer shows where it is connected
+    app.tabs[0].kind = "sftp";
+    await tick();
+    expect(document.querySelector("[data-session-info]")!.textContent).toContain("deploy@192.0.2.10:22");
+    expect(screen.queryByRole("button", { name: /Reset terminal zoom/ })).toBeNull();
+    zoomFont(1);
+    zoomFont(1);
+    await tick();
+    const badge = screen.getByRole("button", { name: /Reset terminal zoom/ });
+    expect(badge.textContent?.trim()).toMatch(/^115\s?%$/);
+    await fireEvent.click(badge);
+    expect(termFontSize()).toBe(13);
+    expect(screen.queryByRole("button", { name: /Reset terminal zoom/ })).toBeNull();
   });
 
   it("Lock vault locks the vault and clears profiles from memory", async () => {
@@ -230,6 +266,50 @@ describe("StatusBar", () => {
   it("shows the app version", () => {
     render(StatusBar);
     expect(screen.getByText(`v${version}`)).toBeTruthy();
+  });
+
+  it("the GitHub button is icon-only with the name GitHub and opens the repo", async () => {
+    render(StatusBar);
+    const btn = screen.getByRole("button", { name: "GitHub" });
+    expect(btn.textContent?.trim()).toBe("");
+    await fireEvent.click(btn);
+    expect(ipc.argsOf("open_external_url")).toEqual([{ url: REPO_URL }]);
+  });
+
+  it("the version opens the release notes of the running version", async () => {
+    render(StatusBar);
+    await fireEvent.click(screen.getByRole("button", { name: `v${version}` }));
+    expect(ipc.argsOf("open_external_url")).toEqual([{ url: `${REPO_URL}/releases/tag/v${version}` }]);
+  });
+
+  it("the Snippets, History and connections toggles open their drawer view and flip aria-expanded", async () => {
+    render(StatusBar);
+    const snippets = screen.getByRole("button", { name: "Snippets" });
+    const history = screen.getByRole("button", { name: "History" });
+    const conns = screen.getByRole("button", { name: /connections/ });
+    for (const b of [snippets, history, conns]) {
+      expect(b.getAttribute("aria-expanded")).toBe("false");
+      expect(b.getAttribute("aria-controls")).toBe("app-drawer");
+    }
+    await fireEvent.click(snippets);
+    expect(drawer.open).toBe("snippets");
+    expect(snippets.getAttribute("aria-expanded")).toBe("true");
+    await fireEvent.click(history);
+    expect(drawer.open).toBe("history");
+    expect(snippets.getAttribute("aria-expanded")).toBe("false");
+    expect(history.getAttribute("aria-expanded")).toBe("true");
+    await fireEvent.click(history);
+    expect(drawer.open).toBeNull();
+    await fireEvent.click(conns);
+    expect(drawer.open).toBe("connections");
+  });
+
+  it("the transfer summary is a button that opens the transfer list", async () => {
+    transfers.push(job({ status: "running", total: 100, done: 50 }));
+    render(StatusBar);
+    await tick();
+    await fireEvent.click(screen.getByRole("button", { name: /Transfers/ }));
+    expect(drawer.open).toBe("transfers");
   });
 
   it("all controls have accessible names (multi-exec off and on)", () => {

@@ -151,3 +151,55 @@ describe("ChmodDialog", () => {
     expect(toasts.at(-1)?.message).toMatch(/^d: .*SITE CHMOD/);
   });
 });
+
+describe("ChmodDialog: owner and group", () => {
+  const owned = (name: string, uid: number, gid: number): FileEntry => ({ ...entry(name, 0o644), uid, gid });
+  const uidBox = () => screen.getByRole("textbox", { name: "Owner ID (uid)" }) as HTMLInputElement;
+  const gidBox = () => screen.getByRole("textbox", { name: "Group ID (gid)" }) as HTMLInputElement;
+
+  it("prefills shared ids; only a changed id is sent to sftp_chown", async () => {
+    const { ipc } = setup([owned("a", 1000, 100), owned("b", 1001, 100)], { sftp_chmod: () => {}, sftp_chown: () => {} });
+    expect(uidBox().value).toBe("");
+    expect(gidBox().value).toBe("100");
+    await fireEvent.input(gidBox(), { target: { value: "33" } });
+    await fireEvent.click(applyBtn());
+    await flush();
+    expect(ipc.argsOf("sftp_chown")).toEqual([
+      { connId: "c1", path: "/srv/a", uid: null, gid: 33, recursive: false },
+      { connId: "c1", path: "/srv/b", uid: null, gid: 33, recursive: false },
+    ]);
+  });
+
+  it("a uid-only change sends null for the group: the backend keeps each file's own gid", async () => {
+    // Contract of sftp_chown: null means "unchanged"; the backend fills it per file from stat (never 0 = root).
+    const { ipc } = setup([owned("a", 1000, 100), owned("b", 1001, 101)], { sftp_chmod: () => {}, sftp_chown: () => {} });
+    expect(gidBox().value).toBe("");
+    await fireEvent.input(uidBox(), { target: { value: "33" } });
+    await fireEvent.click(applyBtn());
+    await flush();
+    expect(ipc.argsOf("sftp_chown")).toEqual([
+      { connId: "c1", path: "/srv/a", uid: 33, gid: null, recursive: false },
+      { connId: "c1", path: "/srv/b", uid: 33, gid: null, recursive: false },
+    ]);
+  });
+
+  it("unchanged ids call no chown; an invalid id blocks Apply", async () => {
+    const { ipc } = setup([owned("a", 1000, 100)], { sftp_chmod: () => {} });
+    await fireEvent.input(gidBox(), { target: { value: "-1" } });
+    expect(applyBtn().disabled).toBe(true);
+    expect(screen.getByRole("alert").textContent).toBe("Enter a number from 0 to 4294967294, or leave it empty.");
+    await fireEvent.input(gidBox(), { target: { value: "100" } });
+    await fireEvent.click(applyBtn());
+    await flush();
+    expect(ipc.called("sftp_chmod")).toBe(true);
+    expect(ipc.called("sftp_chown")).toBe(false);
+  });
+
+  it("FTP shows the owner fields disabled", () => {
+    const ipc = mockApi();
+    render(ChmodDialog, { open: true, connId: "c1", ftp: true, entries: [entry("a", 0o644)], ondone: vi.fn() });
+    expect(uidBox().disabled).toBe(true);
+    expect(screen.getByText("FTP can't change the owner or group.")).toBeTruthy();
+    expect(ipc.calls).toEqual([]);
+  });
+});

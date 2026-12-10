@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { tick } from "svelte";
+import { flushSync, tick } from "svelte";
 
 // settings.svelte.ts (via app.svelte.ts) needs matchMedia when it loads; jsdom has none
 vi.hoisted(() => {
@@ -17,7 +17,7 @@ vi.hoisted(() => {
 });
 
 import type { Snippet } from "../lib/api";
-import { app } from "../lib/app.svelte";
+import { app, beforeLock } from "../lib/app.svelte";
 import { toasts } from "../lib/toast.svelte";
 import SnippetsPanel from "./SnippetsPanel.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
@@ -232,45 +232,119 @@ describe("SnippetsPanel", () => {
     expect(openDialogs()).toEqual([]);
   });
 
-  it("delete asks for confirmation; once confirmed, saves the list without it", async () => {
-    const { m } = setup();
-    await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
-    expect(openDialogs()).toEqual(["Delete snippet"]);
-    expect(within(dialog("Delete snippet")).getByText("The snippet “Disk” will be deleted.")).toBeTruthy();
-    expect(m.called("snippets_set")).toBe(false);
+  describe("delete with Undo", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+    const undoToast = () => toasts.find((t) => t.action?.label === "Undo");
 
-    await fireEvent.click(within(dialog("Delete snippet")).getByRole("button", { name: "Delete" }));
-    await flush();
-    expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }]);
-    expect(app.snippets).toEqual([s2]);
-    expect(openDialogs()).toEqual([]);
-    expect(screen.queryByRole("button", { name: "Run snippet Disk" })).toBeNull();
-  });
-
-  it("saves nothing when the delete is cancelled", async () => {
-    const { m } = setup();
-    await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
-    await fireEvent.click(within(dialog("Delete snippet")).getByRole("button", { name: "Cancel" }));
-    expect(openDialogs()).toEqual([]);
-    expect(m.called("snippets_set")).toBe(false);
-    expect(app.snippets).toEqual([s1, s2]);
-  });
-
-  it("reports a delete error and keeps the confirmation dialog open", async () => {
-    setup({
-      snippets_set: () => {
-        throw "disk full";
-      },
+    it("hides the snippet at once and saves the list without it when the Undo toast expires", async () => {
+      const { m } = setup();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+      expect(screen.queryByRole("button", { name: "Run snippet Disk" })).toBeNull();
+      expect(openDialogs()).toEqual([]);
+      expect(undoToast()?.message).toBe("Snippet “Disk” deleted");
+      expect(m.called("snippets_set")).toBe(false);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }]);
+      expect(app.snippets).toEqual([s2]);
+      expect(undoToast()).toBeUndefined();
     });
-    await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
-    await fireEvent.click(within(dialog("Delete snippet")).getByRole("button", { name: "Delete" }));
-    await flush();
-    expect(toasts.map((t) => t.message)).toEqual(["Couldn't save snippets: disk full"]);
-    expect(openDialogs()).toEqual(["Delete snippet"]);
-    expect(app.snippets).toEqual([s1, s2]);
+
+    it("the beforeLock hook commits a pending delete; a lock from elsewhere drops it and its Undo toast", async () => {
+      const { m } = setup();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+      await Promise.all([...beforeLock].map((f) => f()));
+      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }]);
+
+      await fireEvent.click(screen.getByRole("button", { name: /^Delete: / }));
+      app.vault = "locked";
+      flushSync();
+      expect(undoToast()).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(m.argsOf("snippets_set")).toHaveLength(1);
+      app.vault = "loading";
+    });
+
+    it("Undo brings the snippet back and saves nothing", async () => {
+      const { m } = setup();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+      undoToast()!.action!.run();
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(screen.getByRole("button", { name: "Run snippet Disk" })).toBeTruthy();
+      expect(m.called("snippets_set")).toBe(false);
+      expect(app.snippets).toEqual([s1, s2]);
+    });
+
+    it("Ctrl+Z in the panel undoes the pending delete; from the terminal it does nothing", async () => {
+      const { m } = setup();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+      const term = document.createElement("div");
+      term.tabIndex = 0;
+      document.body.append(term);
+      await fireEvent.keyDown(term, { key: "z", ctrlKey: true });
+      term.remove();
+      expect(undoToast()).toBeTruthy();
+      await fireEvent.keyDown(screen.getByRole("button", { name: "Edit: Update" }), { key: "z", ctrlKey: true });
+      expect(undoToast()).toBeUndefined();
+      expect(screen.getByRole("button", { name: "Run snippet Disk" })).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(m.called("snippets_set")).toBe(false);
+    });
+
+    it("a second delete commits the first one at once", async () => {
+      const { m } = setup();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Update" }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }]);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }, { snippets: [] }]);
+    });
+
+    it("unmounting (section collapsed) commits a pending delete", async () => {
+      const { m, unmount } = setup();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+      unmount();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }]);
+    });
+
+    it("editing another snippet while a delete waits keeps the deleted one undoable", async () => {
+      const { m } = setup();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Edit: Update" }));
+      await type("Name", "Upgrade");
+      await fireEvent.click(saveBtn());
+      await vi.advanceTimersByTimeAsync(0);
+      expect((m.argsOf("snippets_set")[0].snippets as Snippet[]).map((s) => s.id)).toEqual(["s1", "s2"]);
+      undoToast()!.action!.run();
+      await tick();
+      expect(screen.getByRole("button", { name: "Run snippet Disk" })).toBeTruthy();
+    });
+
+    it("a failed save reports the error and shows the snippet again", async () => {
+      setup({
+        snippets_set: () => {
+          throw "disk full";
+        },
+      });
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(toasts.map((t) => t.message)).toEqual(["Couldn't save snippets: disk full"]);
+      expect(app.snippets).toEqual([s1, s2]);
+      expect(screen.getByRole("button", { name: "Run snippet Disk" })).toBeTruthy();
+    });
+
+    it("a vault lock before the timeout saves nothing (the emptied list must not be written)", async () => {
+      const { m } = setup();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
+      app.snippets = [];
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(m.called("snippets_set")).toBe(false);
+    });
   });
 
-  it("accessibility: controls have names in the list, form and delete confirmation", async () => {
+  it("accessibility: controls have names in the list and form", async () => {
     setup();
     expectAccessibleNames(document.body);
     await fireEvent.click(screen.getByRole("button", { name: "New snippet" }));
@@ -318,6 +392,20 @@ describe("SnippetsPanel", () => {
     expect(btn.className).toContain("focus-visible:ring-2");
   });
 
+  it("Run in focused pane only shows only with multi-exec on and runs without broadcast or confirmation", async () => {
+    const { onRun } = setup();
+    expect(screen.queryByRole("button", { name: "Run snippet Disk in focused pane only" })).toBeNull();
+    app.multiExec = true;
+    try {
+      await tick();
+      await fireEvent.click(screen.getByRole("button", { name: "Run snippet Disk in focused pane only" }));
+      expect(onRun).toHaveBeenCalledWith("df -h", true, "Disk", { broadcast: false });
+      expect(screen.queryByText("Run in all multi-exec terminals?")).toBeNull();
+    } finally {
+      app.multiExec = false;
+    }
+  });
+
   it("with multi-exec on, execute=true and multi-line snippets ask for inline broadcast confirmation", async () => {
     app.multiExec = true;
     try {
@@ -329,17 +417,17 @@ describe("SnippetsPanel", () => {
       // multi-line execute=false: its line breaks run every line but the last, so it asks too
       await fireEvent.click(screen.getByRole("button", { name: "Type snippet Update into the terminal" }));
       expect(onRun).toHaveBeenCalledTimes(1);
-      expect(screen.getByText("Broadcast to all panes?")).toBeTruthy();
+      expect(screen.getByText("Run in all multi-exec terminals?")).toBeTruthy();
       await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
       // execute=true asks for confirmation first
       await fireEvent.click(screen.getByRole("button", { name: "Run snippet Disk" }));
       expect(onRun).toHaveBeenCalledTimes(1);
-      expect(screen.getByText("Broadcast to all panes?")).toBeTruthy();
+      expect(screen.getByText("Run in all multi-exec terminals?")).toBeTruthy();
 
       // Cancel closes the confirmation without running
       await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-      expect(screen.queryByText("Broadcast to all panes?")).toBeNull();
+      expect(screen.queryByText("Run in all multi-exec terminals?")).toBeNull();
       expect(onRun).toHaveBeenCalledTimes(1);
 
       // Clicking again and confirming with Run runs it

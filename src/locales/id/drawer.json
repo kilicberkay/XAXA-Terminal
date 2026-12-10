@@ -1,0 +1,13 @@
+{
+  "drawer.resize": "Ubah ukuran panel",
+  "drawer.close": "Tutup panel",
+  "drawer.whatsNew": "Yang baru di v{version}",
+  "drawer.noTransfers": "Tidak ada transfer",
+  "drawer.noConnections": "Tidak ada koneksi SSH terbuka",
+  "drawer.showTab": "Tampilkan",
+  "drawer.showTabFor": "Tampilkan tab {name}",
+  "drawer.disconnect": "Putuskan",
+  "drawer.disconnectFor": "Putuskan {name}",
+  "drawer.disconnectConfirm": "Putuskan",
+  "drawer.viewReleaseNotes": "Lihat catatan rilis"
+}

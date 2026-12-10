@@ -30,5 +30,9 @@
   "connect.tlsCertTitle": "Güvenilmeyen TLS sertifikası",
   "connect.tlsCertBody": "{host} için TLS sertifikası doğrulanamadı (kendinden imzalı veya geçersiz). Yine de bağlanılsın mı?",
   "connect.tlsCertAccept": "Güven ve bağlan",
-  "connect.fillTotp": "TOTP kodunu doldur"
+  "connect.fillTotp": "TOTP kodunu doldur",
+  "connect.connectOnce": "Bir kez bağlan",
+  "connect.connectOnceHelp": "Bir kez bağlan: anahtara XAXA Terminal kapanana kadar güvenilir ve known_hosts dosyasına kaydedilmez.",
+  "connect.hostKeyHopJump": "Bu anahtar hedef sunucuya değil, <b>{target}</b> atlama sunucusuna ait.",
+  "connect.hostKeyHopTarget": "Bu anahtar, atlama sunucusu üzerinden ulaşılan <b>{target}</b> hedef sunucusuna ait."
 }

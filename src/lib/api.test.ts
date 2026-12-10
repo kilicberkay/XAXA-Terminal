@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { Channel } from "@tauri-apps/api/core";
 import { api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onSshClosed, onSshWarning, onTermExit, onTransferProgress,
-  onTransferScan, onVaultLocked, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type Snippet } from "./api";
+  onTransferScan, onVaultLocked, profileInput, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type Snippet } from "./api";
 import { ipc } from "./test-utils";
 
 let io: ReturnType<typeof ipc>;
@@ -48,7 +48,7 @@ const cases: Case[] = [
   ["vaultReset", [], "vault_reset", {}],
   ["vaultUnlockRemembered", [], "vault_unlock_remembered", {}],
   ["vaultRemember", [true], "vault_remember", { enabled: true }],
-  ["vaultExport", ["/d.xaxa", "p"], "vault_export", { path: "/d.xaxa", password: "p" }],
+  ["vaultExport", ["/d.xaxa", "p", null], "vault_export", { path: "/d.xaxa", password: "p", settings: null }],
   ["vaultImport", ["/d.xaxa", "p"], "vault_import", { path: "/d.xaxa", password: "p" }],
   ["vaultLocationGet", [], "vault_location_get", {}],
   ["vaultLocationSet", ["/sync/xaxa"], "vault_location_set", { dir: "/sync/xaxa" }],
@@ -64,6 +64,11 @@ const cases: Case[] = [
   ["profilesList", [], "profiles_list", {}],
   ["profileSave", [profile], "profile_save", { profile }],
   ["profileDelete", ["p1"], "profile_delete", { id: "p1" }],
+  ["profileRestore", ["p1"], "profile_restore", { id: "p1" }],
+  ["trashEmpty", [], "trash_empty", {}],
+  ["historyGet", [], "history_get", {}],
+  ["historyAppend", [[{ id: "e1" }]], "history_append", { events: [{ id: "e1" }] }],
+  ["historyClear", [], "history_clear", {}],
   ["secretSet", ["p1", "s"], "secret_set", { profileId: "p1", secret: "s" }],
   ["secretClear", ["p1"], "secret_clear", { profileId: "p1" }],
   ["totpSet", ["p1", "JBSWY3DPEHPK3PXP"], "totp_set", { profileId: "p1", secret: "JBSWY3DPEHPK3PXP" }],
@@ -74,12 +79,18 @@ const cases: Case[] = [
   ["localShells", [], "local_shells", {}],
   ["termWrite", ["t1", "ls\r"], "term_write", { termId: "t1", data: "ls\r" }],
   ["termWriteRaw", ["t1", [0x7f, 0xff]], "term_write_raw", { termId: "t1", data: [0x7f, 0xff] }],
-  ["termAck", ["t1", 131072], "term_ack", { termId: "t1", bytes: 131072 }],
+  ["termAck", ["t1", 131072], "term_ack", { termId: "t1", bytes: 131072, generation: 0 }],
+  ["termAck", ["t1", 131072, 2], "term_ack", { termId: "t1", bytes: 131072, generation: 2 }],
   ["termResize", ["t1", 80, 24], "term_resize", { termId: "t1", cols: 80, rows: 24 }],
   ["termClose", ["t1"], "term_close", { termId: "t1" }],
+  ["tabWindowOpen", [true], "tab_window_open", { protected: true }],
+  ["tabWindowClose", [], "tab_window_close", { label: null }],
+  ["profileTrashIds", [], "profile_trash_ids", {}],
+  ["tabWindowClose", ["tab-2"], "tab_window_close", { label: "tab-2" }],
   ["sshConnect", [req], "ssh_connect", { req }],
   ["sshDefaultKeys", [], "ssh_default_keys", {}],
-  ["sshTrustHostKey", ["h", 2222, "SHA256:x", true], "ssh_trust_host_key", { host: "h", port: 2222, fingerprint: "SHA256:x", replace: true }],
+  ["sshTrustHostKey", ["h", 2222, "SHA256:x", true], "ssh_trust_host_key", { host: "h", port: 2222, fingerprint: "SHA256:x", replace: true, once: false }],
+  ["sshTrustHostKey", ["h", 2222, "SHA256:x", false, true], "ssh_trust_host_key", { host: "h", port: 2222, fingerprint: "SHA256:x", replace: false, once: true }],
   ["sshDisconnect", ["c1"], "ssh_disconnect", { connId: "c1" }],
   ["sshProbe", ["c1"], "ssh_probe", { connId: "c1" }],
   ["sshAuthRespond", ["pd", ["123"]], "ssh_auth_respond", { pendingId: "pd", responses: ["123"] }],
@@ -98,6 +109,7 @@ const cases: Case[] = [
   ["fsTrash", [["/home/a", "/home/b"]], "fs_trash", { paths: ["/home/a", "/home/b"] }],
   ["fsCopy", ["/home/a", "/home/b"], "fs_copy", { from: "/home/a", to: "/home/b" }],
   ["fsReadText", ["/home/f.txt"], "fs_read_text", { path: "/home/f.txt" }],
+  ["fsReadBytes", ["/home/f.png"], "fs_read_bytes", { path: "/home/f.png" }],
   ["fsWriteText", ["/home/f.txt", "hi"], "fs_write_text", { path: "/home/f.txt", content: "hi" }],
   ["externalEditLocal", ["/f", null], "external_edit_local", { path: "/f", editor: null }],
   ["sftpHome", ["c1"], "sftp_home", { connId: "c1" }],
@@ -109,6 +121,8 @@ const cases: Case[] = [
   ["sftpChmod", ["c1", "/d", 0o755, true], "sftp_chmod", { connId: "c1", path: "/d", mode: 0o755, recursive: true }],
   ["sftpChown", ["c1", "/f", 1000, 1000, false], "sftp_chown", { connId: "c1", path: "/f", uid: 1000, gid: 1000, recursive: false }],
   ["sftpReadlink", ["c1", "/l"], "sftp_readlink", { connId: "c1", path: "/l" }],
+  ["sftpStat", ["c1", ["/a", "/b"]], "sftp_stat", { connId: "c1", paths: ["/a", "/b"] }],
+  ["fsReveal", ["/home/f.txt"], "fs_reveal", { path: "/home/f.txt" }],
   ["sftpSymlink", ["c1", "/t", "/l"], "sftp_symlink", { connId: "c1", target: "/t", linkPath: "/l" }],
   ["sftpReadText", ["c1", "/f"], "sftp_read_text", { connId: "c1", path: "/f" }],
   ["sftpWriteText", ["c1", "/f", "x"], "sftp_write_text", { connId: "c1", path: "/f", content: "x" }],
@@ -150,6 +164,7 @@ const cases: Case[] = [
   ["ftpRename", ["f1", "/a", "/b"], "ftp_rename", { connId: "f1", from: "/a", to: "/b" }],
   ["ftpRemove", ["f1", "/d", true], "ftp_remove", { connId: "f1", path: "/d", recursive: true }],
   ["ftpReadText", ["f1", "/f.txt"], "ftp_read_text", { connId: "f1", path: "/f.txt" }],
+  ["ftpReadBytes", ["f1", "/img.png"], "ftp_read_bytes", { connId: "f1", path: "/img.png" }],
   ["ftpWriteText", ["f1", "/f.txt", "x"], "ftp_write_text", { connId: "f1", path: "/f.txt", content: "x" }],
   ["ftpDownload", ["f1", "/r", "/l", "tr"], "ftp_download", { connId: "f1", remotePath: "/r", localPath: "/l", transferId: "tr", policy: "overwrite", resume: false }],
   ["ftpDownload", ["f1", "/r", "/l", "tr", "newer", true], "ftp_download", { connId: "f1", remotePath: "/r", localPath: "/l", transferId: "tr", policy: "newer", resume: true }],
@@ -178,7 +193,7 @@ const cases: Case[] = [
 
 describe("api wrappers", () => {
   it("the table covers all functions", () => {
-    const tested = new Set([...cases.map((c) => c[0]), "localOpen", "sshOpenShell", "serialOpen", "telnetOpen"]);
+    const tested = new Set([...cases.map((c) => c[0]), "localOpen", "sshOpenShell", "serialOpen", "telnetOpen", "termAttach"]);
     expect(Object.keys(api).filter((k) => !tested.has(k as keyof typeof api))).toEqual([]);
   });
 
@@ -209,6 +224,7 @@ describe("terminal output channel", () => {
       "serial_open",
       { port: "/dev/ttyUSB0", baud: 115200, settings: { dataBits: 7, parity: "odd", stopBits: 2, flowControl: "software" } },
     ],
+    ["termAttach", (cb: (b: Uint8Array) => void) => api.termAttach("t9", cb), "term_attach", { termId: "t9" }],
     ["telnetOpen", (cb: (b: Uint8Array) => void) => api.telnetOpen("switch.example", 23, 80, 24, cb), "telnet_open", { host: "switch.example", port: 23, cols: 80, rows: 24 }],
     [
       "telnetOpen (auto log)",
@@ -261,5 +277,16 @@ describe("events", () => {
     await onVaultLocked(cb);
     await io.emit("vault-locked", { unused: 1 });
     expect(cb).toHaveBeenCalledWith();
+  });
+});
+
+describe("profileInput", () => {
+  it("drops only the vault flags, so a save keeps the stored secrets", () => {
+    const p = {
+      id: "p1", name: "web", group: "prod", host: "192.0.2.10", port: 22, username: "root", auth: "password" as const,
+      keyPath: null, jumpProfileId: "j1", favorite: true, hasSecret: true, hasTotp: true, hasProxySecret: true,
+    };
+    const { hasSecret: _, hasTotp: __, hasProxySecret: ___, ...rest } = p;
+    expect(profileInput(p)).toEqual(rest);
   });
 });

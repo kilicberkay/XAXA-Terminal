@@ -5,5 +5,10 @@
   "tabMenu.duplicate": "Дублировать",
   "tabMenu.reconnect": "Переподключиться",
   "tabMenu.closeAll": "Закрыть все вкладки",
-  "tabMenu.rename": "Переименовать вкладку"
+  "tabMenu.rename": "Переименовать вкладку",
+  "tabMenu.reconnectForce": "Переподключиться (принудительно)",
+  "tabMenu.restart": "Перезапустить",
+  "tabMenu.colorDefault": "Как в профиле",
+  "tabMenu.moveToWindow": "Переместить в новое окно",
+  "tabMenu.moveToMain": "Переместить в главное окно"
 }

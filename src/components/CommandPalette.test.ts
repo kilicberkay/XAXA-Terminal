@@ -3,8 +3,9 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile } from "../lib/api";
 import { app, openLocal, paneActions } from "../lib/app.svelte";
-import { settings } from "../lib/settings.svelte";
+import { settings, termFontSize } from "../lib/settings.svelte";
 import { holdTransfers, transfers, type Transfer } from "../lib/transfers.svelte";
+import { drawer } from "../lib/drawer.svelte";
 import CommandPalette from "./CommandPalette.svelte";
 import { clearMocks, expectAccessibleNames, flush, isModal, mockApi } from "./test-utils";
 
@@ -153,6 +154,30 @@ describe("CommandPalette", () => {
     btn.remove();
   });
 
+  it("Snippets and History open their drawer; Report a bug opens a prefilled GitHub issue", async () => {
+    const ipc = mockApi();
+    const run = async (q: string) => {
+      const { getByRole, unmount } = render(CommandPalette, { props: { open: true } });
+      await flush();
+      const input = getByRole("combobox");
+      await fireEvent.input(input, { target: { value: q } });
+      await flush();
+      await fireEvent.keyDown(input, { key: "Enter" });
+      await flush();
+      unmount();
+    };
+    try {
+      await run("History");
+      expect(drawer.open).toBe("history");
+      drawer.open = null;
+      await run("Report a bug");
+      const [{ url }] = ipc.argsOf("open_external_url") as { url: string }[];
+      expect(url).toMatch(/^https:\/\/github\.com\/kilicberkay\/xaxa-terminal\/issues\/new\?body=/);
+    } finally {
+      drawer.open = null;
+    }
+  });
+
   it("Toggle keyword highlighting flips the setting", async () => {
     settings.keywordHighlight = false;
     const { getByRole } = render(CommandPalette, { props: { open: true } });
@@ -216,12 +241,30 @@ describe("CommandPalette", () => {
     settings.confirmCloseTab = false;
   });
 
+  it("Move to new window opens a tab window for a terminal tab; the main window offers no move back", async () => {
+    const ipc = mockApi({ tab_window_open: () => new Promise(() => {}) });
+    openLocal(null);
+    const { getByRole, queryAllByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    const input = getByRole("combobox");
+    await fireEvent.input(input, { target: { value: "window" } });
+    await flush();
+    const options = queryAllByRole("option").map((o) => o.textContent ?? "");
+    expect(options.some((o) => o.includes("Move to new window"))).toBe(true);
+    expect(options.some((o) => o.includes("Move to main window"))).toBe(false);
+    await fireEvent.input(input, { target: { value: "Move to new window" } });
+    await flush();
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(ipc.argsOf("tab_window_open")).toEqual([{ protected: false }]);
+  });
+
   it("terminal actions: search, clear, reset, font size, rename, split, close pane", async () => {
     openLocal(null);
     const tab = app.tabs[0];
     const pane = tab.panes[0];
     const calls: string[] = [];
-    paneActions.set(pane.id, { clear: () => calls.push("clear"), reset: () => calls.push("reset") });
+    paneActions.set(pane.id, { clear: () => calls.push("clear"), reset: () => calls.push("reset"), text: async () => "", reattach: async () => {} });
     settings.fontSize = 13;
     const run = async (label: string) => {
       const { getByRole, unmount } = render(CommandPalette, { props: { open: true } });
@@ -241,19 +284,109 @@ describe("CommandPalette", () => {
       await run("Reset terminal");
       expect(calls).toEqual(["clear", "reset"]);
       await run("Increase font size");
-      expect(settings.fontSize).toBe(14);
+      expect(termFontSize()).toBe(14);
       await run("Reset font size");
-      expect(settings.fontSize).toBe(13);
+      expect(termFontSize()).toBe(13);
       await run("Rename tab");
       expect(app.renameId).toBe(tab.id);
       app.renameId = null;
-      await run("Split top and bottom");
+      await run("Split pane down");
       expect(tab.panes).toHaveLength(2);
       expect(tab.layout).toEqual({ cols: 1, rows: 2 });
       await run("Close pane");
       expect(tab.panes).toHaveLength(1);
     } finally {
       paneActions.delete(pane.id);
+    }
+  });
+
+  it("new commands: layouts, broadcast scope, tab order, close others, reopen, copy on select, restart", async () => {
+    mockApi({ local_open: () => "t1" });
+    openLocal(null);
+    openLocal(null);
+    const [first, second] = app.tabs;
+    const run = async (label: string) => {
+      const { getByRole, unmount } = render(CommandPalette, { props: { open: true } });
+      await flush();
+      const input = getByRole("combobox");
+      await fireEvent.input(input, { target: { value: label } });
+      await flush();
+      expect(getByRole("option", { selected: true }).textContent).toContain(label);
+      await fireEvent.keyDown(input, { key: "Enter" });
+      await flush();
+      unmount();
+    };
+    await run("Layout: 2 columns × 2 rows");
+    expect(second.layout).toEqual({ cols: 2, rows: 2 });
+    expect(second.panes).toHaveLength(4);
+    await run("Multi-exec: join all terminals");
+    expect(app.multiExec).toBe(true);
+    expect([...first.panes, ...second.panes].every((p) => p.joined)).toBe(true);
+    await run("Multi-exec: leave all terminals");
+    expect([...first.panes, ...second.panes].some((p) => p.joined)).toBe(false);
+    await run("Move tab left");
+    expect(app.order).toEqual([second.id, first.id]);
+    await run("Next tab");
+    expect(app.activeId).toBe(first.id);
+    const copy = settings.copyOnSelect;
+    await run("Toggle copy on select");
+    expect(settings.copyOnSelect).toBe(!copy);
+    settings.copyOnSelect = copy;
+    await run("Close other tabs");
+    expect(app.tabs.map((t) => t.id)).toEqual([first.id]);
+    await run("Reopen closed tab");
+    expect(app.tabs).toHaveLength(2);
+    // An ended local pane can be restarted from the palette
+    const p = app.tabs[0].panes[0];
+    app.activeId = app.tabs[0].id;
+    p.exited = true;
+    await run("Restart");
+    expect(p.exited).toBe(false);
+  });
+
+  it("the shortcut list shows the current keys and runs the action; it opens from the commands too", async () => {
+    settings.shortcuts = { newTab: "Alt+Shift+N" };
+    const onshortcut = vi.fn();
+    try {
+      const { getByRole, getAllByRole } = render(CommandPalette, { props: { open: true, onshortcut } });
+      await flush();
+      const input = getByRole("combobox");
+      await fireEvent.input(input, { target: { value: "Show keyboard shortcuts" } });
+      await flush();
+      await fireEvent.keyDown(input, { key: "Enter" });
+      await flush();
+      expect(input.getAttribute("placeholder")).toBe("Search shortcuts…");
+      const row = getAllByRole("option").find((o) => o.textContent?.includes("New local terminal tab"))!;
+      expect(row.textContent).toContain("Alt+Shift+N");
+      expect(getAllByRole("option").some((o) => o.textContent?.includes("Ctrl+Shift+PageUp"))).toBe(true);
+      await fireEvent.input(input, { target: { value: "New local terminal tab" } });
+      await flush();
+      await fireEvent.keyDown(input, { key: "Enter" });
+      await flush();
+      expect(onshortcut).toHaveBeenCalledWith("newTab");
+    } finally {
+      settings.shortcuts = {};
+    }
+  });
+
+  it("the fixed shortcuts in the list use the platform's key labels for every combo", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    try {
+      const { getByRole, getAllByRole } = render(CommandPalette, { props: { open: true, mode: "shortcuts" } });
+      await flush();
+      expect(getByRole("combobox").getAttribute("placeholder")).toBe("Search shortcuts…");
+      const keys = (label: string) => getAllByRole("option").find((o) => o.textContent?.includes(label))!.querySelector("kbd")!.textContent!.trim();
+      expect(keys("Switch to tab 1")).toBe("⌘1…9 / ⌘⌥1…9");
+      expect(keys("Copy / paste")).toBe("⌘⇧C / ⌘⇧V");
+      expect(keys("Move focus between panes")).toBe("⌘⌥←↑→↓");
+      expect(getAllByRole("option").every((o) => !o.querySelector("kbd")?.textContent?.includes("Ctrl"))).toBe(true);
+      // One entry for the palette (its own key and the fixed Ctrl+K); no repeated "Shortcuts" category on each row
+      expect(getAllByRole("option").filter((o) => o.textContent?.includes("command palette"))).toHaveLength(1);
+      expect(keys("command palette")).toBe("⌘⇧P / ⌘K");
+      expect(getAllByRole("option").some((o) => o.textContent?.includes("Shortcuts"))).toBe(false);
+      expect(keys("File manager: switch")).toBe("Tab");
+    } finally {
+      platform.mockRestore();
     }
   });
 

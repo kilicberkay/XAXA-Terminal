@@ -55,7 +55,7 @@
   "terminal.close": "إغلاق",
   "terminal.recordSession": "تسجيل الجلسة…",
   "terminal.splitRow": "تقسيم جنبًا إلى جنب",
-  "terminal.splitRowTitle": "تقسيم جنبًا إلى جنب (Ctrl+Shift+D)",
+  "terminal.splitRowTitle": "تقسيم جنبًا إلى جنب ({keys})",
   "terminal.splitCol": "تقسيم أعلى وأسفل",
   "terminal.layout": "تخطيط الأجزاء",
   "terminal.layoutGrid": "{cols} أعمدة × {rows} صفوف",
@@ -102,5 +102,19 @@
   "terminal.reconnected": "أُعيد الاتصال",
   "terminal.restartHint": "اضغط Enter أو R لإعادة التشغيل",
   "terminal.reconnectHint": "اضغط Enter أو R لإعادة الاتصال",
-  "terminal.recordingTo": "يتم التسجيل في {path}"
+  "terminal.recordingTo": "يتم التسجيل في {path}",
+  "terminal.splitColTitle": "تقسيم أعلى وأسفل ({keys})",
+  "terminal.splitUnavailable": "التقسيم غير متاح في تبويبات المنفذ التسلسلي وtelnet",
+  "terminal.renamePane": "إعادة تسمية الجزء",
+  "terminal.pasteOneLine": "لصق بدون فواصل أسطر",
+  "terminal.riskyPasteTitle": "لصق أمر خطير؟",
+  "terminal.riskyPasteBody": {
+    "zero": "التنفيذ المتعدد قيد التشغيل: سيُرسل أمر sudo / rm -rf هذا إلى {count} طرفية.",
+    "one": "التنفيذ المتعدد قيد التشغيل: سيُرسل أمر sudo / rm -rf هذا إلى {count} طرفية.",
+    "two": "التنفيذ المتعدد قيد التشغيل: سيُرسل أمر sudo / rm -rf هذا إلى {count} طرفيتين.",
+    "few": "التنفيذ المتعدد قيد التشغيل: سيُرسل أمر sudo / rm -rf هذا إلى {count} طرفيات.",
+    "many": "التنفيذ المتعدد قيد التشغيل: سيُرسل أمر sudo / rm -rf هذا إلى {count} طرفية.",
+    "other": "التنفيذ المتعدد قيد التشغيل: سيُرسل أمر sudo / rm -rf هذا إلى {count} طرفية."
+  },
+  "terminal.pasteOneLineNote": "بدون فواصل الأسطر تُدمج الأسطر بمسافات في أمر واحد؛ لا يُنفَّذ شيء حتى تضغط Enter."
 }

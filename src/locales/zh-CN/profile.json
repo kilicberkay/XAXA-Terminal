@@ -123,5 +123,12 @@
   "profile.forwardX11Help": "需要 X 服务器；在 Windows 上默认为 127.0.0.1:0.0，详见设置。",
   "profile.forwardX11TrustedHelpWin": "大多数 Windows X 服务器只能在受信任模式下工作。远程 X 应用可以看到其他 X 窗口和共享剪贴板。",
   "profile.autoLog": "自动记录会话",
-  "profile.autoLogHelp": "此会话的每次连接都会记录到日志文件夹中的新文件（设置 › 终端）。日志可能包含敏感输出，且以未加密形式存储。"
+  "profile.autoLogHelp": "此会话的每次连接都会记录到日志文件夹中的新文件（设置 › 终端）。日志可能包含敏感输出，且以未加密形式存储。",
+  "profile.tags": "标签",
+  "profile.tagsPlaceholder": "web, prod",
+  "profile.tagsHelp": "按 Enter 或逗号添加标签；用 tag:名称 搜索。",
+  "profile.removeTag": "移除标签 {tag}",
+  "profile.tagTooLong": "标签最多 {max} 个字符。",
+  "profile.tagsTooMany": "最多 {max} 个标签。",
+  "profile.notes": "备注"
 }

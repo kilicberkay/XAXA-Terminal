@@ -28,6 +28,24 @@ export class Terminal {
   /** Selected text (empty: no selection) */
   selection = "";
   modes = { bracketedPasteMode: false, mouseTrackingMode: "none" };
+  /** Normal screen buffer lines; the cursor sits at the end of the last one */
+  lines: { text: string; wrapped?: boolean }[] = [];
+  get buffer() {
+    const lines = this.lines;
+    const normal = {
+      type: "normal",
+      length: lines.length,
+      baseY: 0,
+      cursorY: lines.length - 1,
+      cursorX: lines.at(-1)?.text.length ?? 0,
+      getLine: (i: number) =>
+        lines[i] && {
+          isWrapped: !!lines[i].wrapped,
+          translateToString: (trim = false) => (trim ? lines[i].text.trimEnd() : lines[i].text),
+        },
+    };
+    return { normal, active: normal };
+  }
   /** Last pressCtrlShift event */
   lastKey?: KeyboardEvent;
   private keyHandler?: (e: KeyboardEvent) => boolean;
@@ -69,6 +87,25 @@ export class Terminal {
   onBinary(h: (d: string) => void) {
     this.binaryHandlers.push(h);
     return disposable;
+  }
+  private titleHandlers: ((title: string) => void)[] = [];
+  onTitleChange(h: (title: string) => void) {
+    this.titleHandlers.push(h);
+    return disposable;
+  }
+  /** As if the program set the window title (OSC 0/2) */
+  setTitle(title: string): void {
+    for (const h of this.titleHandlers) h(title);
+  }
+  private resizeHandlers: ((size: { cols: number; rows: number }) => void)[] = [];
+  onResize(h: (size: { cols: number; rows: number }) => void) {
+    this.resizeHandlers.push(h);
+    return disposable;
+  }
+  /** As if a fit changed the grid size */
+  resize(cols: number, rows: number): void {
+    Object.assign(this, { cols, rows });
+    for (const h of this.resizeHandlers) h({ cols, rows });
   }
   onSelectionChange(h: () => void) {
     this.selectionHandlers.push(h);

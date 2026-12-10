@@ -5,5 +5,10 @@
   "tabMenu.duplicate": "Duplizieren",
   "tabMenu.reconnect": "Neu verbinden",
   "tabMenu.closeAll": "Alle Tabs schließen",
-  "tabMenu.rename": "Tab umbenennen"
+  "tabMenu.rename": "Tab umbenennen",
+  "tabMenu.reconnectForce": "Neu verbinden (erzwingen)",
+  "tabMenu.restart": "Neu starten",
+  "tabMenu.colorDefault": "Profilstandard",
+  "tabMenu.moveToWindow": "In neues Fenster verschieben",
+  "tabMenu.moveToMain": "In Hauptfenster verschieben"
 }

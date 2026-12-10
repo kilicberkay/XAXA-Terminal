@@ -5,5 +5,10 @@
   "tabMenu.duplicate": "Duplicar",
   "tabMenu.reconnect": "Reconectar",
   "tabMenu.closeAll": "Cerrar todas las pestañas",
-  "tabMenu.rename": "Renombrar pestaña"
+  "tabMenu.rename": "Renombrar pestaña",
+  "tabMenu.reconnectForce": "Reconectar (forzar)",
+  "tabMenu.restart": "Reiniciar",
+  "tabMenu.colorDefault": "El del perfil",
+  "tabMenu.moveToWindow": "Mover a una ventana nueva",
+  "tabMenu.moveToMain": "Mover a la ventana principal"
 }

@@ -123,5 +123,12 @@
   "profile.forwardX11Help": "É necessário um servidor X; no Windows o padrão é 127.0.0.1:0.0, veja as Configurações.",
   "profile.forwardX11TrustedHelpWin": "A maioria dos servidores X do Windows só funciona no modo confiável. Aplicativos X remotos podem ver outras janelas X e a área de transferência compartilhada.",
   "profile.autoLog": "Registrar sessões automaticamente",
-  "profile.autoLogHelp": "Cada conexão desta sessão é gravada em um novo arquivo na pasta de logs (Configurações › Terminal). Os logs podem conter saídas sensíveis e são armazenados sem criptografia."
+  "profile.autoLogHelp": "Cada conexão desta sessão é gravada em um novo arquivo na pasta de logs (Configurações › Terminal). Os logs podem conter saídas sensíveis e são armazenados sem criptografia.",
+  "profile.tags": "Tags",
+  "profile.tagsPlaceholder": "web, prod",
+  "profile.tagsHelp": "Enter ou vírgula adiciona uma tag; pesquise com tag:nome.",
+  "profile.removeTag": "Remover a tag {tag}",
+  "profile.tagTooLong": "Uma tag pode ter no máximo {max} caracteres.",
+  "profile.tagsTooMany": "No máximo {max} tags.",
+  "profile.notes": "Notas"
 }

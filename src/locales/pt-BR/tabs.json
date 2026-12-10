@@ -20,5 +20,11 @@
     "one": "{count} transferência não concluída ou edição não salva será perdida. Fechar mesmo assim?",
     "many": "{count} transferências não concluídas ou edições não salvas serão perdidas. Fechar mesmo assim?",
     "other": "{count} transferências não concluídas ou edições não salvas serão perdidas. Fechar mesmo assim?"
-  }
+  },
+  "tabs.noClosedTabs": "Nenhuma aba fechada recentemente",
+  "tabs.moveShared": "Esta aba compartilha a conexão com outra aba, então não pode ser movida para outra janela.",
+  "tabs.moveBusy": "Aguarde a conexão ficar pronta e as transferências e edições terminarem; depois mova a aba.",
+  "tabs.moveUnsupported": "Somente abas de terminal podem ser movidas para outra janela.",
+  "tabs.moveFailed": "Não foi possível mover a aba: {error}",
+  "tabs.releaseToDetach": "Solte para mover para uma nova janela"
 }

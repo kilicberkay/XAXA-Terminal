@@ -16,5 +16,6 @@
   "fmMenu.compress": "Сжать (.tar.gz)",
   "fmMenu.extractHere": "Распаковать сюда",
   "fmMenu.preview": "Просмотр",
-  "fmMenu.showLinkTarget": "Показать цель ссылки"
+  "fmMenu.showLinkTarget": "Показать цель ссылки",
+  "fmMenu.reveal": "Показать в файловом менеджере"
 }

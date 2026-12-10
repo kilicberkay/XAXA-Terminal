@@ -18,5 +18,11 @@
   "tabs.allTabs": "Tüm sekmeler",
   "tabs.confirmCloseWorkBody": {
     "other": "{count} tamamlanmamış aktarım veya kaydedilmemiş düzenleme kaybolacak. Yine de kapatılsın mı?"
-  }
+  },
+  "tabs.noClosedTabs": "Yakın zamanda kapatılan sekme yok",
+  "tabs.moveShared": "Bu sekme bağlantısını başka bir sekmeyle paylaşıyor, bu yüzden başka bir pencereye taşınamaz.",
+  "tabs.moveBusy": "Bağlantı hazır olana ve aktarımlar ile düzenlemeler bitene kadar bekleyin, sonra sekmeyi taşıyın.",
+  "tabs.moveUnsupported": "Yalnızca terminal sekmeleri başka bir pencereye taşınabilir.",
+  "tabs.moveFailed": "Sekme taşınamadı: {error}",
+  "tabs.releaseToDetach": "Yeni pencereye taşımak için bırak"
 }

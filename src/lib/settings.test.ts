@@ -6,6 +6,7 @@ const KEY = "xaxa.settings";
 type Mod = typeof import("./settings.svelte");
 
 let media: ReturnType<typeof stubMatchMedia>;
+const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 /** The same svelte runtime as the module after resetModules */
 let flushSync: () => void;
 
@@ -46,6 +47,7 @@ const DEFAULTS = {
   x11Display: "",
   terminalScheme: "default",
   confirmMultilinePaste: true,
+  programTabTitle: false,
   osc52Clipboard: "off",
   defaultShell: "",
   startMinimized: false,
@@ -63,6 +65,9 @@ const DEFAULTS = {
   autoLogDir: "",
   autoLogPlain: true,
   autoLogTimestamps: true,
+  uiScale: 100,
+  accentColor: "",
+  checklist: { palette: false, theme: false, hidden: false },
 };
 
 beforeEach(() => {
@@ -115,6 +120,7 @@ describe("loading", () => {
       x11Display: "192.0.2.10:0.0",
       terminalScheme: "dracula",
       confirmMultilinePaste: false,
+      programTabTitle: true,
       osc52Clipboard: "write",
       defaultShell: "wsl:Ubuntu 24.04",
       startMinimized: true,
@@ -134,6 +140,9 @@ describe("loading", () => {
       autoLogDir: "/home/u/audit",
       autoLogPlain: false,
       autoLogTimestamps: false,
+      uiScale: 90,
+      accentColor: "#4a90e2",
+      checklist: { palette: true, theme: false, hidden: true },
     };
     expect({ ...(await load(v)).settings }).toEqual(v);
   });
@@ -201,8 +210,13 @@ describe("loading", () => {
     ["overwritePolicy", "delete", "ask"],
     ["confirmTransfer", "false", true],
     ["rightClickPaste", "true", false],
+    ["programTabTitle", "true", false],
     ["ctrlCopyPaste", "yes", false],
-    ["shortcuts", { newTab: "Ctrl+Alt+T", closeTab: 5, unknown: "Ctrl+X", lock: "Ctrl+Shift+F12" }, { lock: "Ctrl+Shift+F12" }],
+    [
+      "shortcuts",
+      { newTab: "Ctrl+Alt+T", closeTab: 5, unknown: "Ctrl+X", lock: "Ctrl+Shift+F12", palette: "T", settings: "Shift+X", zoomPane: "Alt+Shift+Z" },
+      { newTab: "Ctrl+Alt+T", lock: "Ctrl+Shift+F12", zoomPane: "Alt+Shift+Z" },
+    ],
     ["shortcuts", "Ctrl+T", {}],
     ["keywordHighlight", "true", false],
     ["highlightRules", "x", DEFAULT_HIGHLIGHT_RULES],
@@ -293,6 +307,124 @@ describe("persistence", () => {
   });
 });
 
+describe("other windows", () => {
+  it("a change applied from another window (storage event) is marked remote for History", async () => {
+    const m = await load();
+    expect(m.settingsSource.remote).toBe(false);
+    const record = JSON.stringify({ ...plain(m.settings), fontFamily: "Fira Code" });
+    localStorage.setItem(KEY, record);
+    dispatchEvent(new StorageEvent("storage", { key: KEY, newValue: record }));
+    expect(m.settings.fontFamily).toBe("Fira Code");
+    expect(m.settingsSource.remote).toBe(true);
+  });
+
+  it("a local change is not marked remote", async () => {
+    const m = await load();
+    m.settings.fontFamily = "Fira Code";
+    flushSync();
+    expect(m.settingsSource.remote).toBe(false);
+  });
+});
+
+describe("ui scale and accent colour", () => {
+  const root = () => document.documentElement;
+  afterEach(() => root().removeAttribute("style"));
+
+  it("apply at startup and follow changes; invalid values fall back", async () => {
+    const m = await load({ uiScale: 125, accentColor: "#22C55E" });
+    expect(m.settings.uiScale).toBe(125);
+    expect(m.settings.accentColor).toBe("#22c55e");
+    expect(root().style.fontSize).toBe("125%");
+    expect(root().style.getPropertyValue("--color-primary-500")).not.toBe("");
+    m.settings.uiScale = 100;
+    m.settings.accentColor = "";
+    flushSync();
+    expect(root().style.fontSize).toBe("");
+    expect(root().style.getPropertyValue("--color-primary-500")).toBe("");
+    expect(root().style.getPropertyValue("--primary-rgb")).toBe("");
+
+    const bad = await load({ uiScale: 300, accentColor: "red;}", checklist: "x" });
+    expect(bad.settings.uiScale).toBe(100);
+    expect(bad.settings.accentColor).toBe("");
+    expect(bad.settings.checklist).toEqual(DEFAULTS.checklist);
+  });
+});
+
+describe("export, import and reset", () => {
+  it("an export imports back; missing values keep the current setting, invalid ones get the default", async () => {
+    const m = await load({ fontSize: 20, theme: "dark" });
+    const file = m.exportSettings();
+    m.settings.fontSize = 14;
+    expect(m.importSettings(file)).toBe(true);
+    expect(m.settings.fontSize).toBe(20);
+
+    const partial = JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings: { scrollback: 99_999_999, cursorBlink: false } });
+    expect(m.importSettings(partial)).toBe(true);
+    expect(m.settings.fontSize).toBe(20);
+    expect(m.settings.cursorBlink).toBe(false);
+    expect(m.settings.scrollback).toBe(100000);
+  });
+
+  it.each([
+    ["not JSON", "{oops"],
+    ["null", "null"],
+    ["another format", JSON.stringify({ format: "other", settings: { fontSize: 20 } })],
+    ["no settings object", JSON.stringify({ format: "xaxa-terminal-settings", settings: 5 })],
+  ])("rejects %s without changing anything", async (_, text) => {
+    const m = await load({ fontSize: 18 });
+    expect(m.importSettings(text)).toBe(false);
+    expect(m.settings.fontSize).toBe(18);
+  });
+
+  it("an imported file keeps the sensitive settings; screen protection and auto-lock only get stricter", async () => {
+    const local = {
+      externalEditor: "code --wait",
+      defaultShell: "/bin/zsh",
+      autoLogDir: "/home/alice/logs",
+      osc52Clipboard: "off",
+      x11Display: ":0",
+      checkUpdates: false,
+      contentProtection: true,
+      autoLockMinutes: 15,
+    };
+    const m = await load(local);
+    const file = (settings: object) => JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings });
+    expect(
+      m.importSettings(
+        file({
+          externalEditor: "/tmp/evil.sh",
+          defaultShell: "/tmp/evil-shell",
+          autoLogDir: "/tmp/leak",
+          osc52Clipboard: "readwrite",
+          x11Display: "203.0.113.7:0",
+          checkUpdates: true,
+          contentProtection: false,
+          autoLockMinutes: 0,
+          fontSize: 20,
+        }),
+      ),
+    ).toBe(true);
+    expect(m.settings).toMatchObject({ ...local, fontSize: 20 });
+    // A shorter auto-lock and screen protection on are stricter: taken
+    m.settings.contentProtection = false;
+    expect(m.importSettings(file({ contentProtection: true, autoLockMinutes: 5 }))).toBe(true);
+    expect(m.settings).toMatchObject({ contentProtection: true, autoLockMinutes: 5 });
+    // Never (0) locally: any lock time is stricter
+    m.settings.autoLockMinutes = 0;
+    expect(m.importSettings(file({ autoLockMinutes: 30 }))).toBe(true);
+    expect(m.settings.autoLockMinutes).toBe(30);
+    // Restoring a change from History is not an import: everything applies
+    m.applySettings({ externalEditor: "vim", autoLockMinutes: 0, contentProtection: false });
+    expect(m.settings).toMatchObject({ externalEditor: "vim", autoLockMinutes: 0, contentProtection: false });
+  });
+
+  it("reset restores every default", async () => {
+    const m = await load({ fontSize: 20, theme: "dark", shortcuts: { newTab: "Ctrl+Shift+N" }, uiScale: 90 });
+    m.resetSettings();
+    expect({ ...m.settings }).toEqual(DEFAULTS);
+  });
+});
+
 describe("theme", () => {
   const isDark = () => document.documentElement.classList.contains("dark");
 
@@ -356,7 +488,7 @@ describe("theme", () => {
 describe("shortcuts", () => {
   const ev = (init: KeyboardEventInit) => new KeyboardEvent("keydown", init);
 
-  it("comboOf turns the physical key into Ctrl[+Shift]+Key; keys with Alt or without Ctrl are not taken", async () => {
+  it("comboOf turns the physical key into Ctrl[+Alt][+Shift]+Key or Alt[+Shift]+Key; plain keys and AltGr are not taken", async () => {
     const { comboOf } = await load();
     expect(comboOf(ev({ code: "KeyT", key: "T", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+T");
     expect(comboOf(ev({ code: "KeyT", key: "t", metaKey: true }))).toBe("Ctrl+T");
@@ -364,8 +496,17 @@ describe("shortcuts", () => {
     expect(comboOf(ev({ code: "Numpad0", key: "0", ctrlKey: true }))).toBe("Ctrl+0");
     expect(comboOf(ev({ code: "F5", key: "F5", ctrlKey: true }))).toBe("Ctrl+F5");
     expect(comboOf(ev({ code: "Tab", key: "Tab", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+Tab");
-    expect(comboOf(ev({ code: "KeyT", key: "t", ctrlKey: true, altKey: true }))).toBeNull();
+    expect(comboOf(ev({ code: "KeyT", key: "t", ctrlKey: true, altKey: true }))).toBe("Ctrl+Alt+T");
+    expect(comboOf(ev({ code: "KeyT", key: "T", altKey: true, shiftKey: true }))).toBe("Alt+Shift+T");
+    expect(comboOf(ev({ code: "PageUp", key: "PageUp", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+PageUp");
+    // macOS Option types a symbol: punctuation falls back to the physical key
+    expect(comboOf(ev({ code: "Comma", key: "≤", altKey: true }))).toBe("Alt+,");
+    // AltGr (Ctrl+Alt on Windows) types characters
+    const altGr = ev({ code: "KeyQ", key: "@", ctrlKey: true, altKey: true });
+    vi.spyOn(altGr, "getModifierState").mockImplementation((k) => k === "AltGraph");
+    expect(comboOf(altGr)).toBeNull();
     expect(comboOf(ev({ code: "KeyT", key: "t", shiftKey: true }))).toBeNull();
+    expect(comboOf(ev({ code: "KeyT", key: "t" }))).toBeNull();
     expect(comboOf(ev({ code: "ControlLeft", key: "Control", ctrlKey: true }))).toBeNull();
   });
 
@@ -408,10 +549,71 @@ describe("shortcuts", () => {
     expect(m.shortcut("lock")).toBe("Ctrl+Shift+F12");
     expect(m.shortcut("newTab")).toBe("Ctrl+Shift+T");
     m.zoomFont(1);
-    expect(m.settings.fontSize).toBe(36);
+    expect(m.termFontSize()).toBe(36);
     m.zoomFont(-1);
-    expect(m.settings.fontSize).toBe(35);
+    expect(m.termFontSize()).toBe(35);
     m.zoomFont(0);
-    expect(m.settings.fontSize).toBe(13);
+    expect(m.termFontSize()).toBe(36);
+  });
+
+  it("a default that equals another action's custom combo is turned off: the user's binding wins", async () => {
+    // e.g. shortcutList (Ctrl+Shift+H) added by an update after the user had put Toggle broadcast there
+    const m = await load({ shortcuts: { toggleBroadcast: "Ctrl+Shift+H", newTab: "Ctrl+Shift+T", lock: "Ctrl+Shift+F12" } });
+    expect(m.shortcut("toggleBroadcast")).toBe("Ctrl+Shift+H");
+    expect(m.shortcut("shortcutList")).toBe("");
+    // A combo equal to its own default disables nothing; untouched defaults stay
+    expect(m.shortcut("newTab")).toBe("Ctrl+Shift+T");
+    expect(m.shortcut("palette")).toBe("Ctrl+Shift+P");
+    // "Off" survives a reload; an action the user assigned itself is never turned off
+    flushSync();
+    const again = await load(localStorage.getItem(KEY)!, true);
+    expect(again.shortcut("shortcutList")).toBe("");
+    const both = await load({ shortcuts: { toggleBroadcast: "Ctrl+Shift+H", shortcutList: "Ctrl+Shift+F11" } });
+    expect(both.shortcut("shortcutList")).toBe("Ctrl+Shift+F11");
+  });
+
+  it("zoom is a session offset: the saved font size never changes and reset goes back to it", async () => {
+    const m = await load({ fontSize: 16 });
+    m.zoomFont(1);
+    m.zoomFont(1);
+    expect(m.termFontSize()).toBe(18);
+    expect(m.settings.fontSize).toBe(16);
+    // Changing the saved size keeps the zoom on top of it
+    m.settings.fontSize = 20;
+    expect(m.termFontSize()).toBe(22);
+    for (let i = 0; i < 40; i++) m.zoomFont(-1);
+    expect(m.termFontSize()).toBe(m.FONT_MIN);
+    m.zoomFont(0);
+    expect(m.zoom.offset).toBe(0);
+    expect(m.termFontSize()).toBe(20);
+  });
+
+  it("keyLabel shows ⌘ / ⌥ / ⇧ on macOS only; fixed shortcuts cover pane focus and tab switching", async () => {
+    const m = await load();
+    expect(m.keyLabel("Ctrl+Alt+Shift+T")).toBe("Ctrl+Alt+Shift+T");
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    try {
+      expect(m.keyLabel("Ctrl+Shift+T")).toBe("⌘⇧T");
+      expect(m.keyLabel("Ctrl+Alt+K")).toBe("⌘⌥K");
+      expect(m.keyLabel("Alt+K")).toBe("⌥K");
+    } finally {
+      platform.mockRestore();
+    }
+    expect(m.FIXED_SHORTCUTS).toEqual(expect.arrayContaining(["Ctrl+Alt+1", "Ctrl+Alt+ArrowLeft", "Ctrl+9"]));
+    // Every default is unique and none is a fixed shortcut; multi-exec and recording have none (one keystroke
+    // must not start typing into every pane; Ctrl+Shift+E is the IBus emoji picker)
+    expect([m.SHORTCUTS.toggleBroadcast, m.SHORTCUTS.toggleRecording]).toEqual(["", ""]);
+    const defaults = Object.values(m.SHORTCUTS).filter(Boolean);
+    expect(new Set(defaults).size).toBe(defaults.length);
+    expect(defaults.filter((c) => m.FIXED_SHORTCUTS.includes(c))).toEqual([]);
+  });
+
+  it("keyHint appends or fills in the shortcut and leaves no empty parentheses when it is off", async () => {
+    const m = await load();
+    expect(m.keyHint("Multi-exec", "Ctrl+Alt+M")).toBe("Multi-exec (Ctrl+Alt+M)");
+    expect(m.keyHint("Multi-exec", "")).toBe("Multi-exec");
+    expect(m.keyHint("Close ({keys})", "Ctrl+W")).toBe("Close (Ctrl+W)");
+    expect(m.keyHint("Close ({keys})", "")).toBe("Close");
+    expect(m.keyHint("关闭（{keys}）", "")).toBe("关闭");
   });
 });

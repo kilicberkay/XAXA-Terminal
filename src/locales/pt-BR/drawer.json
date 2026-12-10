@@ -1,0 +1,13 @@
+{
+  "drawer.resize": "Redimensionar painel",
+  "drawer.close": "Fechar painel",
+  "drawer.whatsNew": "Novidades da v{version}",
+  "drawer.noTransfers": "Nenhuma transferência",
+  "drawer.noConnections": "Nenhuma conexão SSH aberta",
+  "drawer.showTab": "Mostrar",
+  "drawer.showTabFor": "Mostrar aba de {name}",
+  "drawer.disconnect": "Desconectar",
+  "drawer.disconnectFor": "Desconectar {name}",
+  "drawer.disconnectConfirm": "Desconectar",
+  "drawer.viewReleaseNotes": "Ver notas da versão"
+}

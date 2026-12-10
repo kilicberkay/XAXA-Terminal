@@ -2,10 +2,11 @@
   import { tick } from "svelte";
   import { open as openFile, save as saveFile } from "@tauri-apps/plugin-dialog";
   import { api, type VaultLocation } from "../../lib/api";
-  import { loadProfiles, loadSnippets, lockVault, remember, setRemember } from "../../lib/app.svelte";
+  import { loadProfiles, loadSnippets, lockVault, remember, setRemember, settleBeforeLock } from "../../lib/app.svelte";
   import { rich, t } from "../../lib/i18n.svelte";
   import { newPasswordErrors } from "../../lib/password";
-  import { AUTO_LOCK_OPTIONS, settings } from "../../lib/settings.svelte";
+  import { record } from "../../lib/history.svelte";
+  import { applySettings, AUTO_LOCK_OPTIONS, settings, shortcut } from "../../lib/settings.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
@@ -35,6 +36,8 @@
   let tried = $state(false);
   let busy = $state(false);
   let error = $state("");
+  /** Import: settings in the file are applied only when ticked */
+  let withSettings = $state(false);
 
   let rememberBusy = $state(false);
   let vaultLoc = $state<VaultLocation | null>(null);
@@ -53,6 +56,8 @@
     try {
       const picked = await openFile({ directory: true, multiple: false, title: t("security.vaultLocationChoose") });
       if (typeof picked !== "string") return;
+      // Switching to a folder that holds another vault locks this one
+      await settleBeforeLock();
       vaultLoc = await api.vaultLocationSet(picked);
       toast(t("security.vaultLocationUpdated"), "success");
     } catch (e) {
@@ -65,6 +70,8 @@
   async function resetVaultDir(): Promise<void> {
     locBusy = true;
     try {
+      // Switching to a folder that holds another vault locks this one
+      await settleBeforeLock();
       vaultLoc = await api.vaultLocationSet(null);
       toast(t("security.vaultLocationUpdated"), "success");
     } catch (e) {
@@ -100,6 +107,7 @@
     clear();
     action = a;
     path = p;
+    withSettings = false;
     dlgOpen = true;
   }
 
@@ -125,6 +133,8 @@
     }
   }
 
+  const fileName = (p: string): string => p.split(/[\\/]/).pop() ?? p;
+
   async function submit(e: SubmitEvent): Promise<void> {
     e.preventDefault();
     if (busy) return;
@@ -141,11 +151,15 @@
         await api.vaultChangePassword(cur, nw);
         toast(t("security.changed"), "success");
       } else if (a === "export") {
-        await api.vaultExport(path, nw);
+        await api.vaultExport(path, nw, $state.snapshot(settings));
         toast(t("security.exported"), "success");
+        record("vault.export", fileName(path));
       } else {
-        const n = await api.vaultImport(path, cur);
-        toast(t("security.imported", { count: n }), "success");
+        const res = await api.vaultImport(path, cur);
+        // Settings from the file only when asked; validated and guarded like a settings import, History can undo them
+        if (withSettings && res.settings) applySettings(res.settings, true);
+        toast(t("security.imported", { count: res.added }), "success");
+        record("vault.import", fileName(path), { count: res.added });
         await Promise.all([loadProfiles(), loadSnippets()]);
       }
       dlgOpen = false;
@@ -169,7 +183,7 @@
       {/each}
     </select>
     <p id="{uid}-autolock-help" class="help">
-      {#each rich("security.autoLockHelp", { keys: "Ctrl+Shift+L" }) as s, i (i)}{#if s.tag}<span class="kbd" dir="ltr"
+      {#each rich("security.autoLockHelp", { keys: shortcut("lock") }) as s, i (i)}{#if s.tag}<span class="kbd" dir="ltr"
             >{s.text}</span
           >{:else}{s.text}{/if}{/each}
     </p>
@@ -291,6 +305,22 @@
         disabled={busy}
       />
     {/if}
+    {#if action === "import"}
+      <div class="flex items-start gap-2">
+        <input
+          id="{uid}-imp-settings"
+          type="checkbox"
+          class="mt-0.5"
+          bind:checked={withSettings}
+          disabled={busy}
+          aria-describedby="{uid}-imp-settings-help"
+        />
+        <div>
+          <label class="text-sm text-fg" for="{uid}-imp-settings">{t("security.importSettings")}</label>
+          <p id="{uid}-imp-settings-help" class="help">{t("security.importSettingsHelp")}</p>
+        </div>
+      </div>
+    {/if}
     {#if action !== "import"}
       <NewPassword
         id="{uid}-new"
@@ -305,7 +335,7 @@
     {#if error}<p class="field-error" role="alert">{error}</p>{/if}
   </form>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (dlgOpen = false)}>{t("security.cancel")}</button>
+    <button type="button" class="btn" onclick={() => (dlgOpen = false)}>{t("common.cancel")}</button>
     <button type="submit" form="{uid}-form" class="btn btn-primary" disabled={busy}>
       {#if busy}<Icon name="refresh" size={14} class="animate-spin" />{/if}
       {t(action === "change" ? "security.change" : action === "export" ? "security.export" : "security.importTitle")}

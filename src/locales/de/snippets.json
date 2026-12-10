@@ -13,14 +13,16 @@
   "snippets.command": "Befehl",
   "snippets.multilineHelp": "Mehrzeilige Befehle werden zeilenweise gesendet.",
   "snippets.executeOnEnter": "Mit Eingabetaste ausführen",
-  "snippets.deleteTitle": "Snippet löschen",
-  "snippets.deleteConfirm": "Das Snippet „{name}“ wird gelöscht.",
   "snippets.search": "Snippets filtern",
   "snippets.searchPlaceholder": "Snippets filtern…",
   "snippets.noMatch": "Keine passenden Snippets.",
-  "snippets.confirmBroadcast": "An alle Bereiche senden?",
+  "snippets.confirmBroadcast": "In allen Multi-Exec-Terminals ausführen?",
   "snippets.broadcastRun": "Ausführen",
   "snippets.varsHelp": "Dieses Snippet enthält Variablen. Die Werte werden so, wie sie eingegeben wurden, ins Terminal geschrieben.",
   "snippets.varsRun": "Senden",
-  "snippets.varsTitle": "Werte eingeben"
+  "snippets.varsTitle": "Werte eingeben",
+  "snippets.deleted": "Snippet „{name}“ gelöscht",
+  "snippets.undo": "Rückgängig",
+  "snippets.runFocused": "Nur im fokussierten Bereich ausführen",
+  "snippets.runFocusedFor": "Snippet {name} nur im fokussierten Bereich ausführen"
 }

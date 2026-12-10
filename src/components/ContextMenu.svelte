@@ -3,21 +3,59 @@
   export interface MenuItem {
     label: string;
     icon: IconName;
-    run: () => void;
+    /** Not needed for an item that opens a submenu */
+    run?: () => void;
     danger?: boolean;
     /** separator line before the item */
     sep?: boolean;
+    disabled?: boolean;
+    /** Submenu: opened with click, hover, Enter or ArrowRight (ArrowLeft/Esc closes it) */
+    children?: MenuItem[];
+    /** Secondary muted text after the label (e.g. a group name) */
+    hint?: string;
+    /** Color dot class shown instead of the icon (e.g. bg-red-500) */
+    swatch?: string;
+    /** One choice of a set (e.g. the active tab): set on every item of the set, true on the selected one */
+    checked?: boolean;
   }
+  /** Long menus (e.g. the pane launcher with many hosts) get a filter field */
+  const FILTER_MIN = 12;
 </script>
 
 <script lang="ts">
-  import { isRtl } from "../lib/i18n.svelte";
+  import { fold } from "../lib/fold";
+  import { isRtl, t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
+  import Self from "./ContextMenu.svelte";
 
-  let { x, y, items, onclose }: { x: number; y: number; items: MenuItem[]; onclose: () => void } = $props();
+  let {
+    x,
+    y,
+    items,
+    onclose,
+    ondone = onclose,
+    nested = false,
+  }: {
+    x: number;
+    y: number;
+    items: MenuItem[];
+    onclose: () => void;
+    /** Called when an action runs (a submenu closes its whole menu tree with it); defaults to onclose */
+    ondone?: () => void;
+    /** A submenu: ArrowLeft (ArrowRight in RTL) closes it */
+    nested?: boolean;
+  } = $props();
 
   let menu: HTMLDivElement | undefined = $state();
   let pos = $state({ left: 0, top: 0 });
+  let filter = $state("");
+  let sub = $state<{ index: number; x: number; y: number } | null>(null);
+  const showFilter = $derived(items.length > FILTER_MIN);
+  const shown = $derived.by(() => {
+    const q = fold(filter.trim());
+    return q ? items.filter((i) => fold(`${i.label} ${i.hint ?? ""}`).includes(q)) : items;
+  });
+
   // On close, focus returns to the opener so the Tab order does not restart from body (UI-02)
   const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   $effect(() => () => {
@@ -34,23 +72,46 @@
       left: Math.max(4, Math.min(want, window.innerWidth - r.width - 4)),
       top: Math.max(4, Math.min(y, window.innerHeight - r.height - 4)),
     };
-    menu.querySelector<HTMLButtonElement>("button")?.focus();
+    (menu.querySelector<HTMLElement>(":scope > input") ?? buttons()[0])?.focus();
   });
 
   function buttons(): HTMLButtonElement[] {
-    return menu ? [...menu.querySelectorAll<HTMLButtonElement>("button")] : [];
+    return menu ? [...menu.querySelectorAll<HTMLButtonElement>(":scope > button:not(:disabled)")] : [];
+  }
+
+  function openSub(index: number, el: HTMLElement): void {
+    const r = el.getBoundingClientRect();
+    sub = { index, x: isRtl() ? r.left : r.right, y: r.top };
+  }
+
+  function activate(item: MenuItem, index: number, el: HTMLElement): void {
+    if (item.disabled) return;
+    if (item.children) return openSub(index, el);
+    ondone();
+    item.run?.();
   }
 
   function onkeydown(e: KeyboardEvent) {
+    // A submenu is a DOM child: its handled keys must not move focus here too
+    if (e.defaultPrevented) return;
     const list = buttons();
     const i = list.indexOf(document.activeElement as HTMLButtonElement);
+    const forward = isRtl() ? "ArrowLeft" : "ArrowRight";
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const d = e.key === "ArrowDown" ? 1 : -1;
-      list[(i + d + list.length) % list.length]?.focus();
-    } else if (e.key === "Home" || e.key === "End") {
+      list[i < 0 && d < 0 ? list.length - 1 : (i + d + list.length) % list.length]?.focus();
+    } else if ((e.key === "Home" || e.key === "End") && i >= 0) {
       e.preventDefault();
       list[e.key === "Home" ? 0 : list.length - 1]?.focus();
+    } else if (e.key === forward && i >= 0 && list[i].getAttribute("aria-haspopup")) {
+      e.preventDefault();
+      list[i].click();
+    } else if (e.key === (isRtl() ? "ArrowRight" : "ArrowLeft") && nested) {
+      // Inside a submenu: back to the parent item
+      e.preventDefault();
+      e.stopPropagation();
+      onclose();
     } else if (e.key === "Escape" || e.key === "Tab") {
       e.preventDefault();
       // Esc must not also close listeners below (search bar, popup)
@@ -74,19 +135,51 @@
   style="left: {pos.left}px; top: {pos.top}px"
   {onkeydown}
 >
-  {#each items as item, i (i)}
-    {#if item.sep}<div class="menu-sep" role="separator"></div>{/if}
+  {#if showFilter}
+    <input
+      type="search"
+      class="field field-sm mb-1"
+      placeholder={t("sidebar.filterMenu")}
+      aria-label={t("sidebar.filterMenu")}
+      bind:value={filter}
+      oninput={() => (sub = null)}
+      onkeydown={(e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        const first = shown.find((i) => !i.disabled && !i.children);
+        if (first) activate(first, items.indexOf(first), e.currentTarget);
+      }}
+    />
+  {/if}
+  {#each shown as item, i (i)}
+    {@const index = items.indexOf(item)}
+    {#if item.sep && !filter.trim()}<div class="menu-sep" role="separator"></div>{/if}
     <button
       type="button"
-      role="menuitem"
+      role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+      aria-checked={item.checked}
       class="menu-item {item.danger ? 'menu-item-danger' : ''}"
-      onclick={() => {
-        onclose();
-        item.run();
+      disabled={item.disabled}
+      aria-haspopup={item.children ? "menu" : undefined}
+      aria-expanded={item.children ? sub?.index === index : undefined}
+      onclick={(e) => activate(item, index, e.currentTarget)}
+      onpointerenter={(e) => {
+        if (item.children && !item.disabled) openSub(index, e.currentTarget);
+        else if (sub) sub = null;
       }}
     >
-      <Icon name={item.icon} size={14} />
+      {#if item.swatch}
+        <span class="inline-block size-3 shrink-0 rounded-full {item.swatch}" aria-hidden="true"></span>
+      {:else}
+        <Icon name={item.icon} size={14} />
+      {/if}
       <span class="min-w-0 truncate" title={item.label}>{item.label}</span>
+      {#if item.hint}<span class="ms-auto ps-3 truncate text-xs text-muted">{item.hint}</span>{/if}
+      {#if item.checked}<Icon name="check" size={12} class="ms-auto shrink-0" />{/if}
+      {#if item.children}<Icon name="chevron-right" size={12} class="ms-auto text-muted rtl:-scale-x-100" />{/if}
     </button>
   {/each}
+  {#if sub && items[sub.index]?.children}
+    <Self x={sub.x} y={sub.y} items={items[sub.index].children!} onclose={() => (sub = null)} {ondone} nested />
+  {/if}
 </div>

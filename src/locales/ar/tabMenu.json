@@ -5,5 +5,10 @@
   "tabMenu.duplicate": "تكرار",
   "tabMenu.reconnect": "إعادة الاتصال",
   "tabMenu.closeAll": "إغلاق جميع التبويبات",
-  "tabMenu.rename": "إعادة تسمية التبويب"
+  "tabMenu.rename": "إعادة تسمية التبويب",
+  "tabMenu.reconnectForce": "إعادة الاتصال (إجباري)",
+  "tabMenu.restart": "إعادة التشغيل",
+  "tabMenu.colorDefault": "افتراضي الملف الشخصي",
+  "tabMenu.moveToWindow": "نقل إلى نافذة جديدة",
+  "tabMenu.moveToMain": "نقل إلى النافذة الرئيسية"
 }

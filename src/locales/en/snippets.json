@@ -13,14 +13,16 @@
   "snippets.command": "Command",
   "snippets.multilineHelp": "Multi-line commands are sent line by line.",
   "snippets.executeOnEnter": "Run with Enter",
-  "snippets.deleteTitle": "Delete snippet",
-  "snippets.deleteConfirm": "The snippet “{name}” will be deleted.",
   "snippets.search": "Filter snippets",
   "snippets.searchPlaceholder": "Filter snippets…",
   "snippets.noMatch": "No matching snippets.",
-  "snippets.confirmBroadcast": "Broadcast to all panes?",
+  "snippets.confirmBroadcast": "Run in all multi-exec terminals?",
   "snippets.broadcastRun": "Run",
   "snippets.varsTitle": "Fill in values",
   "snippets.varsHelp": "This snippet has variables. The values are typed into the terminal as entered.",
-  "snippets.varsRun": "Send"
+  "snippets.varsRun": "Send",
+  "snippets.deleted": "Snippet “{name}” deleted",
+  "snippets.undo": "Undo",
+  "snippets.runFocused": "Run in focused pane only",
+  "snippets.runFocusedFor": "Run snippet {name} in focused pane only"
 }

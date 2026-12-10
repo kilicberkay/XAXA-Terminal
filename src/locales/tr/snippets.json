@@ -13,14 +13,16 @@
   "snippets.command": "Komut",
   "snippets.multilineHelp": "Çok satırlı komutlar satır satır gönderilir.",
   "snippets.executeOnEnter": "Enter ile çalıştır",
-  "snippets.deleteTitle": "Komutu sil",
-  "snippets.deleteConfirm": "“{name}” komutu silinecek.",
   "snippets.search": "Komutları filtrele",
   "snippets.searchPlaceholder": "Komutları filtrele…",
   "snippets.noMatch": "Eşleşen komut yok.",
-  "snippets.confirmBroadcast": "Tüm bölmelere gönderilsin mi?",
+  "snippets.confirmBroadcast": "Çoklu komuttaki tüm terminallerde çalıştırılsın mı?",
   "snippets.broadcastRun": "Çalıştır",
   "snippets.varsTitle": "Değerleri gir",
   "snippets.varsHelp": "Bu komutta değişkenler var. Değerler yazıldığı gibi terminale gönderilir.",
-  "snippets.varsRun": "Gönder"
+  "snippets.varsRun": "Gönder",
+  "snippets.deleted": "“{name}” komutu silindi",
+  "snippets.undo": "Geri al",
+  "snippets.runFocused": "Yalnızca odaktaki bölmede çalıştır",
+  "snippets.runFocusedFor": "{name} komutunu yalnızca odaktaki bölmede çalıştır"
 }

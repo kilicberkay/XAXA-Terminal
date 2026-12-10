@@ -12,5 +12,10 @@
   "fmChmod.help": "Las casillas y el valor octal se actualizan entre sí.",
   "fmChmod.invalid": "Introduce un valor octal de 3 o 4 dígitos (p. ej., 755).",
   "fmChmod.apply": "Aplicar",
-  "fmChmod.recursive": "Aplicar recursivamente a subcarpetas y archivos"
+  "fmChmod.recursive": "Aplicar recursivamente a subcarpetas y archivos",
+  "fmChmod.ownerId": "ID de propietario (uid)",
+  "fmChmod.groupId": "ID de grupo (gid)",
+  "fmChmod.ownerFtp": "FTP no puede cambiar el propietario ni el grupo.",
+  "fmChmod.ownerInvalid": "Introduce un número de 0 a 4294967294 o déjalo vacío.",
+  "fmChmod.ownerHelp": "IDs numéricos. Déjalo vacío para conservar el propietario o grupo actual."
 }

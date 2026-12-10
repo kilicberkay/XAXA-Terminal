@@ -12,5 +12,10 @@
   "fmChmod.help": "Les cases à cocher et la valeur octale se mettent à jour mutuellement.",
   "fmChmod.invalid": "Saisissez une valeur octale à 3 ou 4 chiffres (p. ex. 755).",
   "fmChmod.apply": "Appliquer",
-  "fmChmod.recursive": "Appliquer récursivement aux sous-dossiers et fichiers"
+  "fmChmod.recursive": "Appliquer récursivement aux sous-dossiers et fichiers",
+  "fmChmod.ownerId": "ID du propriétaire (uid)",
+  "fmChmod.groupId": "ID du groupe (gid)",
+  "fmChmod.ownerFtp": "FTP ne permet pas de changer le propriétaire ni le groupe.",
+  "fmChmod.ownerInvalid": "Saisissez un nombre entre 0 et 4294967294, ou laissez vide.",
+  "fmChmod.ownerHelp": "ID numériques. Laissez vide pour conserver le propriétaire ou le groupe actuel."
 }

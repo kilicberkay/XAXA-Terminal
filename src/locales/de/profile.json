@@ -123,5 +123,12 @@
   "profile.forwardX11Help": "X-Server erforderlich; unter Windows Standard 127.0.0.1:0.0, siehe Einstellungen.",
   "profile.forwardX11TrustedHelpWin": "Die meisten X-Server unter Windows funktionieren nur im vertrauenswürdigen Modus. Remote-X-Anwendungen können andere X-Fenster und die gemeinsame Zwischenablage sehen.",
   "profile.autoLog": "Sitzungen automatisch protokollieren",
-  "profile.autoLogHelp": "Jede Verbindung dieser Sitzung wird in einer neuen Datei im Protokollordner gespeichert (Einstellungen › Terminal). Protokolle können vertrauliche Ausgaben enthalten und werden unverschlüsselt gespeichert."
+  "profile.autoLogHelp": "Jede Verbindung dieser Sitzung wird in einer neuen Datei im Protokollordner gespeichert (Einstellungen › Terminal). Protokolle können vertrauliche Ausgaben enthalten und werden unverschlüsselt gespeichert.",
+  "profile.tags": "Tags",
+  "profile.tagsPlaceholder": "web, prod",
+  "profile.tagsHelp": "Enter oder Komma fügt einen Tag hinzu; Suche mit tag:name.",
+  "profile.removeTag": "Tag {tag} entfernen",
+  "profile.tagTooLong": "Ein Tag darf höchstens {max} Zeichen lang sein.",
+  "profile.tagsTooMany": "Höchstens {max} Tags.",
+  "profile.notes": "Notizen"
 }

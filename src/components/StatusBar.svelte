@@ -1,14 +1,47 @@
 <script lang="ts">
   import { version } from "../../package.json";
-  import { app, joinedCount, liveConnections, lockVault, setMultiExec } from "../lib/app.svelte";
-  import { shortcut, toggleTheme, ui } from "../lib/settings.svelte";
+  import {
+    activeTab,
+    app,
+    broadcastScope,
+    focusedPane,
+    liveConnections,
+    lockVault,
+    paneTarget,
+    setMultiExec,
+  } from "../lib/app.svelte";
+  import { keyHint, settings, shortcut, termFontSize, toggleTheme, ui, zoom, zoomFont } from "../lib/settings.svelte";
   import { fmtNumber, locale, t } from "../lib/i18n.svelte";
   import { transferSummary } from "../lib/transfers.svelte";
+  import { api } from "../lib/api";
+  import { drawer, toggleDrawer, type DrawerId } from "../lib/drawer.svelte";
+  import { errorText, toast } from "../lib/toast.svelte";
+  import { releaseUrl, REPO_URL } from "../lib/updates.svelte";
   import { formatSize } from "./fm/util";
   import Icon from "./Icon.svelte";
   import UpdateNotice from "./UpdateNotice.svelte";
+  import { tabWindow } from "../lib/windowRole";
 
   const live = $derived(liveConnections().length);
+  const openUrl = (url: string) => api.openExternalUrl(url).catch((e) => toast(errorText(e), "error"));
+  /** Props shared by the footer buttons that open a drawer view */
+  const toggle = (id: DrawerId) => ({
+    "aria-expanded": drawer.open === id,
+    "aria-controls": "app-drawer",
+    "data-drawer-toggle": id,
+    onclick: (e: MouseEvent) => toggleDrawer(id, e.currentTarget as Element),
+  });
+  const scope = $derived(app.multiExec ? broadcastScope() : null);
+  /** The active tab's focused session: where it runs and whether it is recorded */
+  const session = $derived.by(() => {
+    const tab = activeTab();
+    if (!tab || tab.kind === "forwards") return null;
+    const pane = focusedPane(tab);
+    // Terminal tabs show the target in their own toolbar (TerminalTab): not repeated here
+    const toolbar = tab.kind === "local" || tab.kind === "ssh" || tab.kind === "serial" || tab.kind === "telnet";
+    return { target: toolbar ? null : paneTarget(tab, pane), recording: !!pane?.logging };
+  });
+  const zoomPct = $derived(fmtNumber(termFontSize() / settings.fontSize, { style: "percent", maximumFractionDigits: 0 }));
 
   const xfer = $derived(transferSummary());
   const moving = $derived(xfer.active + xfer.queued);
@@ -35,13 +68,23 @@
 </script>
 
 <footer class="flex h-7 shrink-0 items-center gap-3 border-t border-line bg-surface px-2 text-xs text-subtle">
-  <span class="flex items-center gap-1.5" title={t("status.openConnections")}>
+  <button
+    type="button"
+    class="flex items-center gap-1.5 rounded px-1 hover:bg-wash hover:text-fg {drawer.open === 'connections' ? 'bg-wash text-fg' : ''}"
+    title={t("status.openConnections")}
+    {...toggle("connections")}
+  >
     <Icon name="plug" size={13} class={live ? "text-success" : ""} />
     {t("status.connections", { count: live })}
-  </span>
+  </button>
 
   {#if moving || failed}
-    <span class="flex items-center gap-1.5 tabular-nums" title={xferText}>
+    <button
+      type="button"
+      class="flex items-center gap-1.5 rounded px-1 tabular-nums hover:bg-wash hover:text-fg {drawer.open === 'transfers' ? 'bg-wash text-fg' : ''}"
+      title={xferText}
+      {...toggle("transfers")}
+    >
       <span class="sr-only">{xferText}</span>
       {#if moving}<span aria-hidden="true">⇅ {fmtNumber(moving)} · {pct}</span>{/if}
       {#if failed}
@@ -50,13 +93,28 @@
           ><Icon name="alert" size={13} />{fmtNumber(failed)}</span
         >
       {/if}
+    </button>
+  {/if}
+
+  {#if session && (session.target || session.recording)}
+    <span class="flex min-w-0 items-center gap-1.5" data-session-info>
+      {#if session.target}<span class="truncate font-mono" dir="auto" title={session.target}>{session.target}</span>{/if}
+      {#if session.recording}
+        <span class="flex shrink-0 items-center gap-1 text-danger">
+          <span class="size-1.5 rounded-full bg-danger-border" aria-hidden="true"></span>{t("terminal.recording")}
+        </span>
+      {/if}
     </span>
   {/if}
 
-  {#if app.multiExec}
+  {#if scope}
     <div class="flex items-center gap-2 rounded bg-primary-700 py-0.5 pe-0.5 ps-2 font-medium text-on-accent" role="status">
       <Icon name="broadcast" size={13} />
-      {t("status.multiExecOn", { count: joinedCount() })}
+      {t("status.multiExecOn", { count: scope.panes })}
+      {t("status.broadcastTabs", { count: scope.tabs })}
+      {#if scope.hidden}
+        <span class="rounded bg-white/20 px-1" title={t("status.broadcastHiddenTitle")}>{t("status.broadcastHidden", { count: scope.hidden })}</span>
+      {/if}
       <button
         type="button"
         class="rounded px-1.5 py-px hover:bg-white/20 focus-visible:outline-white"
@@ -68,13 +126,44 @@
   {/if}
 
   <div class="ms-auto flex items-center gap-1">
-    <UpdateNotice />
+    {#if zoom.offset}
+      <button
+        type="button"
+        class="btn btn-ghost btn-xs tabular-nums"
+        aria-label={t("status.zoomReset", { pct: zoomPct })}
+        title={keyHint(t("status.zoomResetShortcut"), shortcut("fontReset"))}
+        onclick={() => zoomFont(0)}
+      >
+        {zoomPct}
+      </button>
+    {/if}
+    <!-- Updates are the main window's (tab windows have no updater permission) -->
+    {#if !tabWindow}<UpdateNotice />{/if}
+    <button
+      type="button"
+      class="btn-icon size-6 {drawer.open === 'snippets' ? 'bg-wash text-fg' : ''}"
+      aria-label={t("status.snippets")}
+      title={t("status.snippets")}
+      {...toggle("snippets")}
+    >
+      <Icon name="code" size={14} />
+    </button>
+    <button
+      type="button"
+      class="btn-icon size-6 {drawer.open === 'history' ? 'bg-wash text-fg' : ''}"
+      aria-label={t("status.history")}
+      title={t("status.history")}
+      {...toggle("history")}
+    >
+      <Icon name="clock" size={14} />
+    </button>
+    <span class="mx-1 h-4 w-px bg-line" aria-hidden="true"></span>
     <button
       type="button"
       class="btn-icon size-6"
       aria-label={t("status.lockVault")}
       aria-keyshortcuts={["Control", "Meta"].map((m) => shortcut("lock").replace(/^Ctrl\+/, `${m}+`)).join(" ")}
-      title={t("status.lockVaultShortcut", { keys: shortcut("lock") })}
+      title={keyHint(t("status.lockVaultShortcut"), shortcut("lock"))}
       onclick={lockVault}
     >
       <Icon name="lock" size={14} />
@@ -97,6 +186,16 @@
     >
       <Icon name="settings" size={14} />
     </button>
-    <span class="ps-1 font-mono text-muted">v{version}</span>
+    <button type="button" class="btn-icon size-6" aria-label={t("status.github")} title={t("status.github")} onclick={() => openUrl(REPO_URL)}>
+      <Icon name="github" size={14} />
+    </button>
+    <button
+      type="button"
+      class="rounded px-1 font-mono text-muted underline-offset-2 hover:bg-wash hover:text-link hover:underline focus-visible:text-link focus-visible:underline"
+      title={t("status.releaseNotes", { version })}
+      onclick={() => openUrl(releaseUrl(version))}
+    >
+      v{version}
+    </button>
   </div>
 </footer>

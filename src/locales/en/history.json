@@ -1,0 +1,76 @@
+{
+  "history.search": "Search history",
+  "history.range": "Time range",
+  "history.rangeToday": "Today",
+  "history.range7": "Last 7 days",
+  "history.range30": "Last 30 days",
+  "history.rangeAll": "All time",
+  "history.filters": "Filter by type",
+  "history.filterAll": "All",
+  "history.filterConn": "Connections",
+  "history.filterHosts": "Hosts",
+  "history.filterSnippets": "Snippets",
+  "history.filterFiles": "Files",
+  "history.filterSettings": "Settings",
+  "history.filterTabs": "Tabs",
+  "history.filterAlerts": "Alerts",
+  "history.clear": "Clear history…",
+  "history.clearTitle": "Clear history",
+  "history.clearBody": "Deletes the activity history and the deleted sessions kept for restoring. This can't be undone.",
+  "history.clearConfirm": "Clear",
+  "history.cleared": "History cleared",
+  "history.loadFailed": "Couldn't load the history: {error}",
+  "history.loading": "Loading…",
+  "history.empty": "No activity yet",
+  "history.noMatch": "No matching activity",
+  "history.today": "Today",
+  "history.yesterday": "Yesterday",
+  "history.restore": "Restore",
+  "history.restoreFor": "Restore: {name}",
+  "history.restored": "Restored",
+  "history.showMore": {
+    "one": "Show {count} more",
+    "other": "Show {count} more"
+  },
+  "history.noGroup": "no group",
+  "history.ev.conn.open": "Connected to {name}",
+  "history.ev.conn.close": "Disconnected from {name}",
+  "history.ev.conn.lost": "Connection lost: {name}",
+  "history.ev.profile.create": "Session created: {name}",
+  "history.ev.profile.edit": "Session edited: {name}",
+  "history.ev.profile.delete": "Session deleted: {name}",
+  "history.ev.group.rename": "Group renamed: {name}",
+  "history.ev.group.move": {
+    "one": "{count} session moved to {name}",
+    "other": "{count} sessions moved to {name}"
+  },
+  "history.ev.group.remove": "Group removed: {name}",
+  "history.ev.snippet.create": "Snippet created: {name}",
+  "history.ev.snippet.edit": "Snippet edited: {name}",
+  "history.ev.snippet.delete": "Snippet deleted: {name}",
+  "history.ev.snippet.run": "Snippet run: {name}",
+  "history.ev.transfer.done": "Transfer finished: {name}",
+  "history.ev.transfer.fail": "Transfer failed: {name}",
+  "history.ev.settings.change": {
+    "one": "{count} setting changed",
+    "other": "{count} settings changed"
+  },
+  "history.ev.settings.import": {
+    "one": "Settings imported: {count} change",
+    "other": "Settings imported: {count} changes"
+  },
+  "history.ev.vault.import": {
+    "one": "Imported {name}: {count} session added",
+    "other": "Imported {name}: {count} sessions added"
+  },
+  "history.ev.vault.export": "Encrypted export saved: {name}",
+  "history.ev.hosts.import": {
+    "one": "{count} host imported from {name}",
+    "other": "{count} hosts imported from {name}"
+  },
+  "history.ev.tab.close": "Tab closed: {name}",
+  "history.ev.vault.lock": "Vault locked",
+  "history.ev.history.restore": "Restored: {name}",
+  "history.ev.alert": "{name}",
+  "history.restoreUnavailable": "This change can't be restored anymore: the item was changed, restored or deleted for good since."
+}

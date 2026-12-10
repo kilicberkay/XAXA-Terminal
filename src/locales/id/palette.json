@@ -15,5 +15,17 @@
   "palette.off": "Nonaktif",
   "palette.clearTerminal": "Bersihkan terminal",
   "palette.retryFailedTransfers": "Coba lagi transfer yang gagal",
-  "palette.clearFinishedTransfers": "Bersihkan transfer yang selesai"
+  "palette.clearFinishedTransfers": "Bersihkan transfer yang selesai",
+  "palette.shortcuts": "Pintasan",
+  "palette.shortcutsTitle": "Pintasan keyboard",
+  "palette.shortcutsPlaceholder": "Cari pintasan…",
+  "palette.showShortcuts": "Tampilkan pintasan keyboard",
+  "palette.toggleCopyOnSelect": "Alihkan salin saat memilih",
+  "palette.broadcastAll": "Multi-eksekusi: gabungkan semua terminal",
+  "palette.broadcastTab": "Multi-eksekusi: hanya tab ini",
+  "palette.broadcastNone": "Multi-eksekusi: keluarkan semua terminal",
+  "palette.reopenTab": "Buka kembali tab yang ditutup",
+  "palette.layout": "Tata letak: {name}",
+  "palette.startRecording": "Mulai merekam (teks biasa)",
+  "palette.reportBug": "Laporkan bug"
 }

@@ -72,7 +72,7 @@ async fn flooded_shell_is_flow_controlled_without_stalling_the_connection() {
                     let now = (was + RATE / 100).min(sent.load(SeqCst));
                     consumed.store(now, SeqCst);
                     if now > was {
-                        term::term_ack(app().state(), id.clone(), now - was);
+                        term::term_ack(app().state(), id.clone(), now - was, 0);
                     }
                 }
             })

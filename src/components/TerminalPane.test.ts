@@ -2,9 +2,9 @@ import { ask as askDialog } from "@tauri-apps/plugin-dialog";
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { app, handleSshClosed, handleTermExit, openLocal, openProfile, openSerial, paneActions, quickConnect, setMultiExec, splitPane } from "../lib/app.svelte";
+import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTermExit, launchInNewPane, openLocal, openProfile, openSerial, paneActions, quickConnect, setMultiExec, splitPane } from "../lib/app.svelte";
 import type { Profile } from "../lib/api";
-import { settings, ui } from "../lib/settings.svelte";
+import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import TerminalPane from "./TerminalPane.svelte";
 import { fitSize, resetFakes, resizeCallbacks, terms, WebLinksAddon } from "./terminal-fakes";
@@ -96,6 +96,7 @@ beforeEach(() => {
   settings.fontFamily = "";
   settings.terminalScheme = "default";
   settings.confirmMultilinePaste = true;
+  settings.programTabTitle = false;
   settings.ctrlCopyPaste = false;
   settings.fontSize = 13;
   settings.confirmCloseTab = false;
@@ -174,12 +175,12 @@ describe("TerminalPane — input and output", () => {
     expect(ipc.argsOf("term_ack")).toEqual([]);
     term.flushWrites();
     // 192 KiB processed: reported once after passing 128 KiB, together with what accumulated
-    expect(ipc.argsOf("term_ack")).toEqual([{ termId: "t1", bytes: 128 * 1024 }]);
+    expect(ipc.argsOf("term_ack")).toEqual([{ termId: "t1", bytes: 128 * 1024, generation: 0 }]);
     outputs[0].onmessage(chunk);
     term.flushWrites();
     expect(ipc.argsOf("term_ack")).toEqual([
-      { termId: "t1", bytes: 128 * 1024 },
-      { termId: "t1", bytes: 128 * 1024 },
+      { termId: "t1", bytes: 128 * 1024, generation: 0 },
+      { termId: "t1", bytes: 128 * 1024, generation: 0 },
     ]);
   });
 
@@ -374,6 +375,15 @@ describe("TerminalPane — input and output", () => {
     links.handler(new MouseEvent("click", { ctrlKey: true }), "https://example.com");
     await flush();
     expect(ipc.argsOf("open_external_url")).toEqual([{ url: "https://example.com" }]);
+  });
+
+  it("an OSC 8 hyperlink opens only with Ctrl/Cmd+click and through the backend URL check", async () => {
+    const { ipc, term } = await mountLocal({ open_external_url: () => undefined });
+    const activate = (term.options.linkHandler as { activate: (e: MouseEvent, uri: string) => void }).activate;
+    activate(new MouseEvent("click"), "javascript:alert(1)");
+    activate(new MouseEvent("click", { ctrlKey: true }), "file:///etc/passwd");
+    await flush();
+    expect(ipc.argsOf("open_external_url")).toEqual([{ url: "file:///etc/passwd" }]);
   });
 
   it("if the shell cannot open, the error is written to the terminal and the pane shows as ended", async () => {
@@ -765,6 +775,21 @@ describe("TerminalPane — automatic session logs", () => {
     expect(tab.panes[0].logging).toBe(true);
   });
 
+  it("Telnet pane in a local tab: telnet_open gets the pane's host, port and log request", async () => {
+    const ipc = mockApi({ telnet_open: () => "tn2", session_log_path: () => "/l/sw.log" });
+    const sw = profile({ id: "t1", name: "sw", protocol: "telnet", host: "192.0.2.23", port: 2323 });
+    app.profiles = [sw];
+    openLocal(null);
+    const tab = app.tabs.at(-1)!;
+    await launchInNewPane(tab, { kind: "telnet", profile: sw });
+    render(TerminalPane, { tab, pane: tab.panes[1] });
+    await flush();
+    expect(ipc.argsOf("telnet_open")).toEqual([
+      expect.objectContaining({ host: "192.0.2.23", port: 2323, log: expect.objectContaining({ name: "sw" }) }),
+    ]);
+    expect(ipc.argsOf("local_open")).toEqual([]);
+  });
+
   it("local shells and serial ports never send a log request", async () => {
     app.profiles = [profile()];
     const ipc = mockApi({ local_open: () => "l1", serial_open: () => "ser1" });
@@ -936,6 +961,121 @@ describe("TerminalPane — clipboard", () => {
     expect(ipc.called("term_write")).toBe(false);
   });
 
+  it("multi-line paste can be sent without line breaks (with a note that lines are joined); the dialog counts lines without the trailing newline", async () => {
+    settings.confirmMultilinePaste = true;
+    clipboard.readText.mockResolvedValue("echo 1\necho 2\n");
+    const { ipc, term } = await mountLocal();
+    term.pressCtrlShift("KeyV");
+    await flush();
+    expect(screen.getByRole("alertdialog", { name: "Paste 2 lines?" })).toBeTruthy();
+    expect(document.querySelector("[data-paste-join-note]")?.textContent).toContain("joined");
+    await fireEvent.click(screen.getByRole("button", { name: "Paste without line breaks" }));
+    await flush();
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1 echo 2" }]);
+  });
+
+  it("while broadcasting, a single-line sudo / rm -rf paste asks first; other lines and non-broadcast panes don't", async () => {
+    settings.confirmMultilinePaste = false;
+    const { ipc, term, pane } = await mountLocal();
+    clipboard.readText.mockResolvedValue("sudo reboot");
+    term.pressCtrlShift("KeyV");
+    await flush();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(ipc.argsOf("term_write")).toHaveLength(1);
+
+    setMultiExec(true);
+    pane.joined = true;
+    for (const risky of ["sudo reboot", "cd /tmp && rm -rf build", "rm -fr x"]) {
+      clipboard.readText.mockResolvedValue(risky);
+      term.pressCtrlShift("KeyV");
+      await flush();
+      const dialog = screen.getByRole("alertdialog", { name: "Paste a risky command?" });
+      expect(dialog.querySelector("[data-paste-danger]")).not.toBeNull();
+      expect(screen.queryByRole("button", { name: "Paste without line breaks" })).toBeNull();
+      await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await flush();
+    }
+    expect(ipc.argsOf("term_write")).toHaveLength(1);
+    clipboard.readText.mockResolvedValue("ls -rf; echo sudoers");
+    term.pressCtrlShift("KeyV");
+    await flush();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(ipc.argsOf("term_write")).toHaveLength(2);
+  });
+
+  it("OSC title stays a tooltip by default; when allowed it names the tab and the pane header; panes can be renamed", async () => {
+    const { tab, pane, term } = await mountLocal();
+    const before = tab.title;
+    term.setTitle("htop");
+    await flush();
+    expect(tab.title).toBe(before);
+    expect(pane.termTitle).toBe("htop");
+    settings.programTabTitle = true;
+    term.setTitle("htop");
+    await flush();
+    expect(tab.title).toBe("htop");
+    splitPane(tab);
+    await flush();
+    expect(screen.getByText("htop #1")).toBeTruthy();
+    await fireEvent.click(screen.getAllByRole("button", { name: "Rename pane" })[0]);
+    await flush();
+    const input = screen.getByRole("textbox", { name: "Rename pane" });
+    await fireEvent.input(input, { target: { value: "monitor" } });
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(pane.name).toBe("monitor");
+    expect(screen.getByText("monitor")).toBeTruthy();
+    // Escape keeps the old name
+    await fireEvent.dblClick(screen.getByText("monitor"));
+    await flush();
+    const again = screen.getByRole("textbox", { name: "Rename pane" });
+    await fireEvent.input(again, { target: { value: "other" } });
+    await fireEvent.keyDown(again, { key: "Escape" });
+    await flush();
+    expect(pane.name).toBe("monitor");
+  });
+
+  it("a resize shows the columns × rows badge for a moment", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
+    const { term, container } = await mountLocal();
+    vi.useFakeTimers();
+    try {
+      term.resize(120, 40);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(container.querySelector("[data-size-badge]")?.textContent?.trim()).toBe("120×40");
+      expect(container.querySelector("[data-size-badge]")?.getAttribute("dir")).toBe("ltr");
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(container.querySelector("[data-size-badge]")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("bracketed paste markers are stripped from every paste path so pasted text cannot end the paste early", async () => {
+    settings.confirmMultilinePaste = true;
+    const evil = "a\x1b[201~b\x1b[20\x1b[201~1~c";
+    clipboard.readText.mockResolvedValue(evil);
+    const { ipc, term, container } = await mountLocal();
+    term.pressCtrlShift("KeyV");
+    await flush();
+    const host = container.querySelector('[role="presentation"][dir="ltr"]')!;
+    const ev = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, "clipboardData", { value: { getData: () => evil } });
+    host.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    clipboard.readText.mockResolvedValue("x\n\x1b[200~y");
+    term.pressCtrlShift("KeyV");
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "Paste" }));
+    await flush();
+    expect(ipc.argsOf("term_write")).toEqual([
+      { termId: "t1", data: "abc" },
+      { termId: "t1", data: "abc" },
+      { termId: "t1", data: "x\ry" },
+    ]);
+  });
+
   it("right-click opens the menu; Copy appears with a selection; items work", async () => {
     clipboard.readText.mockResolvedValue("pwd");
     const { ipc, container, term } = await mountLocal();
@@ -1097,15 +1237,21 @@ describe("TerminalPane — font size and pane actions", () => {
       host.dispatchEvent(ev);
       return ev.defaultPrevented;
     };
+    const base = settings.fontSize;
     expect(wheel(-100, true)).toBe(true);
-    expect(settings.fontSize).toBe(14);
+    expect(termFontSize()).toBe(base + 1);
     wheel(100, true);
     wheel(100, true);
-    expect(settings.fontSize).toBe(12);
+    expect(termFontSize()).toBe(base - 1);
     expect(wheel(100, false)).toBe(false);
-    expect(settings.fontSize).toBe(12);
+    expect(termFontSize()).toBe(base - 1);
+    // Zoom is a session offset: the saved size stays
+    expect(settings.fontSize).toBe(base);
     await flush();
-    expect(term.options.fontSize).toBe(12);
+    expect(term.options.fontSize).toBe(base - 1);
+    zoomFont(0);
+    await flush();
+    expect(term.options.fontSize).toBe(base);
   });
 
   it("clear/reset actions are registered for the command palette and removed on unmount", async () => {
@@ -1305,5 +1451,50 @@ describe("TerminalPane — dropping files onto an SSH terminal", () => {
     unmount();
     await flush();
     expect(uploads()).toEqual([]);
+  });
+});
+
+describe("TerminalPane — moving between windows", () => {
+  it("a pane moved here shows the earlier text and the live output without opening a new shell", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+    const ipc = mockApi({ term_attach: () => 3, term_ack: () => undefined });
+    openLocal(null);
+    const original = app.tabs[0];
+    const moved = packTab(original);
+    moved.tab.panes[0].termId = "t5";
+    const oldPane = original.panes[0].id;
+    closeTab(original.id);
+
+    const finish = await adoptTab(moved);
+    const tab = app.tabs[0];
+    const { unmount } = render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    const [attach] = ipc.argsOf("term_attach");
+    expect(attach.termId).toBe("t5");
+    // Output after the attach waits for the sender's text, then follows it
+    (attach.onData as { onmessage: (b: ArrayBuffer) => void }).onmessage(new TextEncoder().encode("live").buffer);
+    const term = terms[0];
+    expect(term.text()).not.toContain("live");
+    finish({ [oldPane]: "old text" });
+    expect(term.text()).toMatch(/old text[^]*live/);
+    // Acks carry this window's attachment generation, so the old window's late acks do not count for it
+    (attach.onData as { onmessage: (b: ArrayBuffer) => void }).onmessage(new Uint8Array(128 * 1024).buffer as ArrayBuffer);
+    term.flushWrites();
+    expect(ipc.argsOf("term_ack")).toEqual([{ termId: "t5", bytes: 128 * 1024 + 4, generation: 3 }]);
+    expect(ipc.called("local_open")).toBe(false);
+    expect(ipc.argsOf("term_resize")).toEqual([{ termId: "t5", cols: 80, rows: 24 }]);
+
+    // Its text for the next move: wrapped lines join, the cursor column comes back (the prompt's space included)
+    term.lines = [{ text: "$ echo a" }, { text: "bbbb" }, { text: "cc", wrapped: true }, { text: "$ " }];
+    const text = paneActions.get(tab.panes[0].id)!.text();
+    term.flushWrites();
+    expect(await text).toBe("$ echo a\r\nbbbbcc\r\n$\x1b[3G");
+
+    // Moved on to another window: unmounting leaves the session running
+    movedTerms.add("t5");
+    unmount();
+    await flush();
+    expect(ipc.called("term_close")).toBe(false);
   });
 });

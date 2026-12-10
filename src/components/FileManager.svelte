@@ -5,11 +5,12 @@
   export type CompareMark = "only" | "different" | "newer" | "older";
   export type CompareMode = "size" | "time";
 
-  function differences(entries: FileEntry[], others: FileEntry[], mode: CompareMode) {
-    const byName = new Map(others.map((entry) => [entry.name, entry]));
+  /** fold: name key (lower case when the local folder is case-insensitive, so "A.txt" pairs with "a.txt") */
+  function differences(entries: FileEntry[], others: FileEntry[], mode: CompareMode, fold: (name: string) => string) {
+    const byName = new Map(others.map((entry) => [fold(entry.name), entry]));
     const result = new Map<string, CompareMark>();
     for (const entry of entries) {
-      const other = byName.get(entry.name);
+      const other = byName.get(fold(entry.name));
       if (!other) {
         result.set(entry.name, "only");
       } else if (entry.kind !== other.kind) {
@@ -27,41 +28,9 @@
     return result;
   }
 
-  /** Transfer source; conflict rules use size/date/type when known */
-  export type Source = { path: string; name: string } & Partial<Pick<FileEntry, "kind" | "size" | "mtime">>;
-  export type Decision = { action: "skip" } | { action: "write"; name: string; resume: boolean };
-
-  /** "Resume" only makes sense when the target is a file smaller than the source */
-  export const canResume = (src: Source, dst: FileEntry): boolean =>
-    dst.kind === "file" && src.kind !== "dir" && src.size != null && dst.size < src.size;
-
-  /** "name (1).ext", "name (2).ext"…; appended at the end for folders and names without an extension; a dotfile's leading dot is not an extension */
-  export function uniqueName(name: string, taken: Pick<Set<string>, "has">, isDir: boolean): string {
-    const dot = isDir ? -1 : name.lastIndexOf(".");
-    const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
-    for (let i = 1; ; i++) {
-      const n = `${stem} (${i})${ext}`;
-      if (!taken.has(n)) return n;
-    }
-  }
-
-  /** Decision by rule when the target has an item with the same name (dst) ("ask" never arrives here: the user is asked first) */
-  export function decide(policy: Exclude<OverwritePolicy, "ask">, src: Source, dst: FileEntry, taken: Pick<Set<string>, "has">): Decision {
-    switch (policy) {
-      case "overwrite":
-        return { action: "write", name: src.name, resume: false };
-      case "newer":
-        return src.mtime != null && dst.mtime != null && src.mtime > dst.mtime
-          ? { action: "write", name: src.name, resume: false }
-          : { action: "skip" };
-      case "resume":
-        return canResume(src, dst) ? { action: "write", name: src.name, resume: true } : { action: "skip" };
-      case "rename":
-        return { action: "write", name: uniqueName(src.name, taken, src.kind === "dir"), resume: false };
-      case "skip":
-        return { action: "skip" };
-    }
-  }
+  import { canResume, decide, uniqueName, type Decision, type Source } from "./fm/util";
+  export { canResume, decide, uniqueName };
+  export type { Decision, Source };
 </script>
 
 <script lang="ts">
@@ -125,27 +94,35 @@
   let localSelectedCount = $state(0);
   let remoteSelectedCount = $state(0);
   let remoteBox: HTMLElement | undefined = $state();
+  let localBox: HTMLElement | undefined = $state();
   let root: HTMLElement | undefined = $state();
+  /** Pane focused last (Tab switches; "Copy differences" copies from it) */
+  let activeSide = $state<"local" | "remote">("remote");
 
-  // Ctrl+F (also Ctrl+Shift+F): opens the active tab's filter even if the list is not focused; ignored when the terminal or another field has focus
-  function onFindKey(e: KeyboardEvent): void {
-    if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || e.code !== "KeyF") return;
+  // Ctrl+F (also Ctrl+Shift+F): opens the active tab's filter even if the list is not focused.
+  // Ctrl+D adds a bookmark only with focus inside the file manager. Ignored when the terminal or another field has focus
+  function onWindowKey(e: KeyboardEvent): void {
+    if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || (e.code !== "KeyF" && e.code !== "KeyD")) return;
     if (!root || root.closest("[inert]")) return;
     const active = document.activeElement;
     const inside = !!active && root.contains(active);
     if (!inside && active && active !== document.body) return;
+    if (e.code === "KeyD" && !inside) return;
     e.preventDefault();
+    if (e.code === "KeyD") return openAddBookmark();
     const pane = inside && localPane && !remoteBox?.contains(active) ? localPane : remotePane;
     pane?.focusFilter();
   }
-  let osDragOver = $state(false);
+  /** OS drag over a pane: the side and the folder a drop would go to */
+  let osDrop = $state<{ side: "local" | "remote"; dir: string; row: boolean } | null>(null);
 
   let localEntries = $state<FileEntry[]>([]);
   let remoteEntries = $state<FileEntry[]>([]);
   let comparing = $state(false);
   let compareBy = $state<CompareMode>("size");
-  const localDiff = $derived(comparing ? differences(localEntries, remoteEntries, compareBy) : undefined);
-  const remoteDiff = $derived(comparing ? differences(remoteEntries, localEntries, compareBy) : undefined);
+  const compareFold = $derived(caseInsensitiveLocal(localPath) ? (n: string) => n.toLowerCase() : (n: string) => n);
+  const localDiff = $derived(comparing ? differences(localEntries, remoteEntries, compareBy, compareFold) : undefined);
+  const remoteDiff = $derived(comparing ? differences(remoteEntries, localEntries, compareBy, compareFold) : undefined);
 
   type Paths = { local: string; remote: string };
   let syncRoots = $state<Paths | null>(null);
@@ -174,45 +151,83 @@
   });
 
   // Stable across reconnects (connId changes): the profile or host, else the connection's label
-  const editScope = $derived(`${protocol}|${bookmarkScope || app.connections[connId]?.label || connId}`);
-  const bookmarkKey = $derived(`xaxa.fm.bookmarks.${bookmarkScope || connId}`);
-  let bookmarks = $derived.by((): Paths[] => {
+  const stableScope = $derived(bookmarkScope || app.connections[connId]?.label || connId);
+  const editScope = $derived(`${protocol}|${stableScope}`);
+  const bookmarkKey = $derived(`xaxa.fm.bookmarks.${stableScope}`);
+  type Bookmark = Paths & { name?: string };
+  let bookmarks = $derived.by((): Bookmark[] => {
     try {
       const saved: unknown = JSON.parse(localStorage.getItem(bookmarkKey) ?? "[]");
-      return Array.isArray(saved) ? saved.filter((item) =>
-        item && typeof item.local === "string" && typeof item.remote === "string") : [];
+      return Array.isArray(saved)
+        ? saved
+            .filter((item) => item && typeof item.local === "string" && typeof item.remote === "string")
+            .map((item): Bookmark => ({ local: item.local, remote: item.remote, ...(typeof item.name === "string" && item.name && { name: item.name }) }))
+        : [];
     } catch {
       return [];
     }
-  });
-  let bookmarkIndex = $state(-1);
-  $effect(() => {
-    void bookmarkKey;
-    bookmarkIndex = -1;
   });
   const currentBookmarked = $derived(
     layout === "dual"
       ? bookmarks.some((item) => item.local === localPath && item.remote === remotePath)
       : bookmarks.some((item) => item.remote === remotePath),
   );
+  const canBookmark = $derived(!currentBookmarked && !!remotePath && (layout !== "dual" || !!localPath));
+  const bookmarkLabel = (item: Bookmark) =>
+    item.name || (layout === "dual" && item.local ? `${item.local} ↔ ${item.remote}` : item.remote);
 
-  function saveBookmarks(next: Paths[]) {
+  function saveBookmarks(next: Bookmark[]) {
     try {
       localStorage.setItem(bookmarkKey, JSON.stringify(next));
       bookmarks = next;
-      bookmarkIndex = -1;
     } catch (e) {
       toast(errorText(e), "error");
     }
   }
 
-  function openBookmark(index = bookmarkIndex) {
-    const item = bookmarks[index];
-    if (!item) return;
+  function openBookmark(item: Bookmark) {
+    bookmarksOpen = false;
     syncRequest++;
     syncRoots = null;
     if (layout === "dual" && item.local) void localPane?.navigateTo(item.local);
     if (item.remote) void remotePane?.navigateTo(item.remote);
+  }
+
+  function moveBookmark(index: number, delta: -1 | 1) {
+    const next = [...bookmarks];
+    const to = index + delta;
+    if (to < 0 || to >= next.length) return;
+    [next[index], next[to]] = [next[to], next[index]];
+    saveBookmarks(next);
+  }
+
+  let bookmarksOpen = $state(false);
+  let addBookmarkOpen = $state(false);
+  let bookmarkName = $state("");
+
+  /** The star in the path bar: bookmarks the current folders, or removes their bookmark */
+  function toggleBookmark() {
+    if (!currentBookmarked) return openAddBookmark();
+    saveBookmarks(
+      bookmarks.filter((item) => (layout === "dual" ? item.local !== localPath || item.remote !== remotePath : item.remote !== remotePath)),
+    );
+  }
+
+  function openAddBookmark() {
+    if (!canBookmark) {
+      if (currentBookmarked) toast(t("fm.bookmarkExists"));
+      return;
+    }
+    bookmarkName = "";
+    addBookmarkOpen = true;
+  }
+
+  function submitBookmark(e: SubmitEvent) {
+    e.preventDefault();
+    addBookmarkOpen = false;
+    if (!canBookmark) return;
+    const name = bookmarkName.trim();
+    saveBookmarks([...bookmarks, { local: layout === "dual" ? localPath : "", remote: remotePath, ...(name && { name }) }]);
   }
 
 
@@ -234,28 +249,33 @@
     sourceDir: string | null;
     targetDir: string;
     dontAsk: boolean;
+    /** The sources are deleted once each has transferred */
+    move: boolean;
   };
   let confirm = $state<ConfirmTransfer | null>(null);
   let confirmOpen = $state(false);
 
-  function requestTransfer(direction: TransferDirection) {
-    const entries = (direction === "upload" ? localPane : remotePane)?.getSelected() ?? [];
+  function requestTransfer(
+    direction: TransferDirection,
+    entries: Source[] = (direction === "upload" ? localPane : remotePane)?.getSelected() ?? [],
+    move = false,
+  ) {
     if (!entries.length) return;
+    if (direction === "download" && layout !== "dual") return void downloadIntoFolder(entries, false, move);
     const sourceDir = direction === "upload" ? localPath : remotePath;
     const targetDir = direction === "upload" ? remotePath : localPath;
     if (!targetDir) return toast(t("fm.noTargetDir"), "error");
     if (!settings.confirmTransfer) {
-      void transfer(direction, entries, targetDir);
+      void transfer(direction, entries, targetDir, false, move);
       return;
     }
-    confirm = { direction, entries, sourceDir, targetDir, dontAsk: false };
+    confirm = { direction, entries, sourceDir, targetDir, dontAsk: false, move };
     confirmOpen = true;
   }
 
-  async function requestOsUpload(paths: string[]) {
+  async function requestOsUpload(paths: string[], targetDir = remotePath) {
     if (!paths.length) return;
-    if (!remotePath) return toast(t("fm.noTargetDir"), "error");
-    const targetDir = remotePath;
+    if (!targetDir) return toast(t("fm.noTargetDir"), "error");
     const raw = paths.map((path) => ({ path, name: baseName(path) }));
     if (!settings.confirmTransfer) {
       void transfer("upload", raw, targetDir);
@@ -270,8 +290,19 @@
       sourceDir: parents.length === 1 ? parents[0] : null,
       targetDir,
       dontAsk: false,
+      move: false,
     };
     confirmOpen = true;
+  }
+
+  /** OS drop on the local pane: copies into the folder, conflicts asked like a paste */
+  async function copyOsDrop(paths: string[], dir: string) {
+    const sources = await withLocalMeta(paths.map((path) => ({ path, name: baseName(path) })));
+    if (destroyed) return;
+    await localPane?.copyIn(
+      sources.map((s) => ({ name: s.name, path: s.path, kind: s.kind ?? "file", size: s.size ?? 0, mtime: s.mtime ?? null, perms: null })),
+      dir,
+    );
   }
 
   function closeConfirm() {
@@ -283,8 +314,11 @@
     const cur = confirm;
     closeConfirm();
     if (!cur) return;
-    if (cur.dontAsk) settings.confirmTransfer = false;
-    void transfer(cur.direction, cur.entries, cur.targetDir);
+    if (cur.dontAsk) {
+      settings.confirmTransfer = false;
+      toast(t("fm.confirmOffHint"));
+    }
+    void transfer(cur.direction, cur.entries, cur.targetDir, false, cur.move);
   }
 
   // --- Overwrite prompt ---
@@ -294,16 +328,26 @@
     /** Conflicts still ahead in this transfer ("apply to all" covers them) */
     remaining: number;
     all: boolean;
+    /** A move or copy within one side: there is no partial file to resume */
+    noResume: boolean;
     resolve: (r: { policy: Exclude<OverwritePolicy, "ask">; all: boolean }) => void;
   };
   let ow = $state<Ask | null>(null);
   let owOpen = $state(false);
+  // One question at a time: a pane's move may ask while a transfer is asking
+  let asking: Promise<unknown> = Promise.resolve();
 
-  function askOverwrite(src: Source, dst: FileEntry, remaining: number) {
-    return new Promise<{ policy: Exclude<OverwritePolicy, "ask">; all: boolean }>((resolve) => {
-      ow = { src, dst, remaining, all: false, resolve };
-      owOpen = true;
-    });
+  function askOverwrite(src: Source, dst: FileEntry, remaining: number, noResume = false) {
+    const next = asking.then(
+      () =>
+        new Promise<{ policy: Exclude<OverwritePolicy, "ask">; all: boolean }>((resolve) => {
+          if (destroyed) return resolve({ policy: "skip", all: true });
+          ow = { src, dst, remaining, all: false, noResume, resolve };
+          owOpen = true;
+        }),
+    );
+    asking = next;
+    return next;
   }
 
   /** Comparison hints for one side of a conflict; the newer badge follows the "If newer" rule (strictly later) */
@@ -343,13 +387,13 @@
     if (ow) answer("skip");
   });
 
-  function transfer(direction: TransferDirection, sources: Source[], targetDir: string, held = false) {
-    pending = pending.then(() => prepareTransfer(direction, sources, targetDir, held))
+  function transfer(direction: TransferDirection, sources: Source[], targetDir: string, held = false, move = false) {
+    pending = pending.then(() => prepareTransfer(direction, sources, targetDir, held, move))
       .catch((e) => { if (!destroyed) toast(errorText(e), "error"); });
     return pending;
   }
 
-  async function prepareTransfer(direction: TransferDirection, sources: Source[], targetDir: string, held: boolean) {
+  async function prepareTransfer(direction: TransferDirection, sources: Source[], targetDir: string, held: boolean, move = false) {
     if (destroyed || !sources.length) return;
     if (isFtp && direction === "remote") return;
     if (!targetDir) return toast(t("fm.noTargetDir"), "error");
@@ -376,6 +420,8 @@
     ).map((job) => fold(baseName(job.to))));
     for (const name of reserved) taken.add(name);
     let all: Exclude<OverwritePolicy, "ask"> | null = settings.overwritePolicy === "ask" ? null : settings.overwritePolicy;
+    // An "apply to all" answer in this batch also answers the items that must always be asked about
+    let answeredAll = false;
     const conflicts = (name: string) => reserved.has(fold(name)) || existing.has(fold(name));
     // Items the conflict rule skipped are reported on the batch's first job (a batch with no job reports nothing)
     let skipped = 0;
@@ -394,12 +440,15 @@
       // Folder onto an existing folder: merged, the rule applies to every file inside (except "Rename")
       let inner: FolderPolicy | undefined;
       if (dst) {
-        let policy = all;
+        let policy = s.askOverwrite && !answeredAll ? null : all;
         if (policy === null) {
           const remaining = sources.slice(i + 1).filter((x) => isSafeName(x.name) && conflicts(x.name)).length;
           const r = await askOverwrite(s, dst, remaining);
           policy = r.policy;
-          if (r.all) all = r.policy;
+          if (r.all) {
+            all = r.policy;
+            answeredAll = true;
+          }
         }
         if (s.kind === "dir" && dst.kind === "dir" && policy !== "rename") {
           inner = policy === "resume" ? "overwrite" : policy;
@@ -415,6 +464,7 @@
       taken.add(fold(d.name));
       reserved.add(fold(d.name));
       const destPath = joinPath(targetDir, d.name);
+      let keptShown = false;
       const job = enqueue(
         {
           connId,
@@ -428,11 +478,31 @@
         },
         () => {
           if (!destroyed) (direction === "upload" ? remotePane : localPane)?.refreshAfterTransfer();
+          // A move deletes the source once it is fully copied; a folder merged under a rule that may skip files is kept
+          if (move && job.status === "done" && (inner === undefined || inner === "overwrite")) void removeSource(direction, s);
+          // Skipped or failed entries (links, special files, no access): the source stays, said once
+          else if (move && job.status === "error" && job.retryAt === null && !keptShown) {
+            keptShown = true;
+            toast(t("fm.moveSourceKept", { name: s.name }), "info");
+          }
         },
         held,
       );
       batchJob ??= job;
     }
+  }
+
+  /** Deletes a moved item's source (the local one after an upload, the remote one after a download) */
+  async function removeSource(direction: TransferDirection, s: Source) {
+    const dir = s.kind === "dir";
+    try {
+      if (direction === "upload") await api.fsRemove(s.path, dir);
+      else if (isFtp) await api.ftpRemove(connId, s.path, dir);
+      else await api.sftpRemove(connId, s.path, dir);
+    } catch (e) {
+      if (!destroyed) toast(`${s.name}: ${errorText(e)}`, "error");
+    }
+    if (!destroyed) (direction === "upload" ? localPane : remotePane)?.refreshAfterTransfer();
   }
 
   /** Shows one end of a transfer in the pane of its side: the parent folder, with the item selected */
@@ -594,10 +664,15 @@
     await downloadIntoFolder(sources, held);
   }
 
-  async function downloadIntoFolder(sources: Source[], held = false) {
+  const LAST_DOWNLOAD_DIR = "xaxa.fm.lastDownloadDir";
+
+  async function downloadIntoFolder(sources: Source[], held = false, move = false) {
     try {
-      const dest = await openDialog({ directory: true, title: t("fm.pickDownloadDir") });
-      if (dest) await transfer("download", sources, dest, held);
+      const last = localStorage.getItem(LAST_DOWNLOAD_DIR);
+      const dest = await openDialog({ directory: true, title: t("fm.pickDownloadDir"), ...(last && { defaultPath: last }) });
+      if (!dest) return;
+      localStorage.setItem(LAST_DOWNLOAD_DIR, dest);
+      await transfer("download", sources, dest, held, move);
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -619,18 +694,27 @@
     requestTransfer(from === "local" ? "upload" : "download");
   }
 
-  function isOverRemoteBox(position?: { toLogical: (dpr: number) => { x: number; y: number } }): boolean {
-    if (!remoteBox || !position) return false;
+  type Position = { toLogical: (dpr: number) => { x: number; y: number } };
+
+  /** Where an OS drop at this point goes: the pane under it, and the folder row under it (else the pane's folder) */
+  function osDropAt(position?: Position): { side: "local" | "remote"; dir: string; row: boolean } | null {
+    if (!position) return null;
     // A drop behind an open modal (settings, overwrite question…) is not meant for the panel
-    if (document.querySelector("dialog[open]")) return false;
-    if (getComputedStyle(remoteBox).visibility === "hidden") return false;
-    const r = remoteBox.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) return false;
+    if (document.querySelector("dialog[open]")) return null;
     const { x, y } = position.toLogical(window.devicePixelRatio);
-    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    for (const [side, box, dir] of [["remote", remoteBox, remotePath], ["local", layout === "dual" ? localBox : undefined, localPath]] as const) {
+      if (!box || !dir || getComputedStyle(box).visibility === "hidden") continue;
+      const r = box.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0 || x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+      // jsdom has no elementFromPoint
+      const hit = document.elementFromPoint?.(x, y);
+      const row = hit && box.contains(hit) ? hit.closest<HTMLElement>("tr[data-dir]")?.dataset.dir : undefined;
+      return row ? { side, dir: row, row: true } : { side, dir, row: false };
+    }
+    return null;
   }
 
-  // Dropping files from the OS onto the remote panel (Tauri only)
+  // Dropping files from the OS: onto the remote panel uploads, onto the local panel copies (Tauri only)
   onMount(() => {
     if (!isTauri()) return;
     let unlisten: (() => void) | undefined;
@@ -638,17 +722,19 @@
     getCurrentWebview()
       .onDragDropEvent(({ payload: p }) => {
         if (p.type === "enter" || p.type === "over") {
-          osDragOver = isOverRemoteBox(p.position);
+          osDrop = osDropAt(p.position);
           return;
         }
         if (p.type === "leave") {
-          osDragOver = false;
+          osDrop = null;
           return;
         }
         if (p.type === "drop") {
-          osDragOver = false;
+          osDrop = null;
           if (!p.paths.length) return;
-          if (isOverRemoteBox(p.position)) void requestOsUpload(p.paths);
+          const target = osDropAt(p.position);
+          if (target?.side === "remote") void requestOsUpload(p.paths, target.dir);
+          else if (target) void copyOsDrop(p.paths, target.dir);
         }
       })
       .then(
@@ -657,18 +743,81 @@
       );
     return () => {
       destroyed = true;
-      osDragOver = false;
+      osDrop = null;
       unlisten?.();
     };
   });
+
+  function selectDifferences() {
+    localPane?.selectNames(new Set(localDiff?.keys()));
+    remotePane?.selectNames(new Set(remoteDiff?.keys()));
+  }
+
+  /** Copies the active pane's items that are missing, newer or different on the other side */
+  function copyDifferences() {
+    const fromLocal = activeSide === "local";
+    const diff = fromLocal ? localDiff : remoteDiff;
+    const targets = new Map((fromLocal ? remoteEntries : localEntries).map((e) => [compareFold(e.name), e]));
+    // Compared by size, a "different" file may be older than the target: that overwrite is always asked about
+    const items = (fromLocal ? localEntries : remoteEntries).flatMap((e) => {
+      const mark = diff?.get(e.name);
+      if (mark === undefined || mark === "older") return [];
+      const dst = targets.get(compareFold(e.name));
+      const newerTarget = mark === "different" && dst?.mtime != null && e.mtime != null && dst.mtime - e.mtime > 2;
+      return [newerTarget ? { ...e, askOverwrite: true } : e];
+    });
+    if (!items.length) return toast(t("fm.noDifferences"));
+    requestTransfer(fromLocal ? "upload" : "download", items);
+  }
 </script>
 
-<svelte:window onkeydown={onFindKey} />
+<svelte:window onkeydown={onWindowKey} />
+
+{#snippet dropOverlay(key: string, target: { dir: string; row: boolean })}
+  <!-- Over a folder row only the row is highlighted (by the pane) and the label names it -->
+  <div
+    class="pointer-events-none absolute inset-0 z-20 flex flex-col items-center gap-2 rounded {target.row
+      ? 'justify-end pb-3'
+      : 'justify-center border-2 border-dashed border-primary-500 bg-primary-500/10 backdrop-blur-[1px]'}"
+    role="status"
+  >
+    {#if !target.row}<Icon name="upload" size={24} class="text-primary-500" />{/if}
+    <span class="max-w-[90%] truncate rounded bg-surface/90 px-2.5 py-1 text-xs font-medium text-fg-strong shadow-sm">
+      {t(key, { dir: target.dir })}
+    </span>
+  </div>
+{/snippet}
+
+{#snippet bookmarkActions()}
+  <span class="flex shrink-0 items-center">
+    <button
+      type="button"
+      class="btn-icon size-7"
+      aria-label={t("fm.bookmarkThis")}
+      title={t(currentBookmarked ? "fm.bookmarkRemoveCurrent" : "fm.bookmarkAddTitle")}
+      aria-pressed={currentBookmarked}
+      disabled={!currentBookmarked && !canBookmark}
+      onclick={toggleBookmark}
+    >
+      <Icon name="star" size={14} class={currentBookmarked ? "fill-current text-warning" : ""} />
+    </button>
+    <button
+      type="button"
+      class="btn-icon size-7"
+      aria-haspopup="dialog"
+      aria-label="{t('fm.bookmarks')}{bookmarks.length ? ` (${bookmarks.length})` : ''}"
+      title={t("fm.bookmarks")}
+      onclick={() => (bookmarksOpen = true)}
+    >
+      <Icon name="chevron-down" size={14} />
+    </button>
+  </span>
+{/snippet}
 
 <!-- Busy cursor while a held drag waits for the download: releasing now would not drop anything -->
 <div class="flex h-full min-h-0 flex-col bg-page {desktopGesture ? '**:cursor-progress' : ''}" bind:this={root}>
-  <div class="flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-surface p-1">
-    {#if layout === "dual"}
+  {#if layout === "dual"}
+    <div class="flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-surface p-1">
       <button type="button" class="btn btn-xs" aria-pressed={comparing} onclick={() => (comparing = !comparing)}>
         {t("fm.compare")}
       </button>
@@ -691,48 +840,31 @@
             {t("fm.compareByTime")}
           </button>
         </div>
+        <button type="button" class="btn btn-xs" onclick={selectDifferences}>{t("fm.selectDifferences")}</button>
+        <button type="button" class="btn btn-xs" title={t("fm.copyDifferencesTitle")} onclick={copyDifferences}>
+          {t(activeSide === "local" ? "fm.copyDifferencesToRemote" : "fm.copyDifferencesToLocal")}
+        </button>
       {/if}
       <button type="button" class="btn btn-xs" aria-pressed={!!syncRoots} disabled={!localPath || !remotePath} onclick={toggleSync}>
         {t("fm.sync")}
       </button>
-    {/if}
-    <!-- Bookmark controls wrap as one group, never split across lines -->
-    <div class="flex min-w-0 max-w-full flex-[1_1_20rem] items-center gap-1">
-      <select
-        class="field field-sm min-w-24 flex-1"
-        aria-label={t("fm.bookmarks")}
-        bind:value={bookmarkIndex}
-        onchange={() => {
-          if (bookmarkIndex >= 0) openBookmark(bookmarkIndex);
-        }}
-      >
-        <option value={-1}>{t("fm.bookmarks")}</option>
-        {#each bookmarks as item, index}
-          <option value={index}>{layout === "dual" && item.local ? `${item.local} ↔ ${item.remote}` : item.remote}</option>
-        {/each}
-      </select>
-      <button type="button" class="btn btn-xs shrink-0" disabled={bookmarkIndex < 0} onclick={() => openBookmark()}>{t("fm.bookmarkOpen")}</button>
-      <button
-        type="button"
-        class="btn btn-xs shrink-0"
-        disabled={layout === "dual" ? (!localPath || !remotePath || currentBookmarked) : (!remotePath || currentBookmarked)}
-        onclick={() => saveBookmarks([...bookmarks, { local: layout === "dual" ? localPath : "", remote: remotePath }])}
-      >{t("fm.bookmarkAdd")}</button>
-      <button
-        type="button"
-        class="btn btn-xs shrink-0"
-        disabled={bookmarkIndex < 0}
-        onclick={() => saveBookmarks(bookmarks.filter((_, index) => index !== bookmarkIndex))}
-      >{t("fm.bookmarkRemove")}</button>
     </div>
-  </div>
+  {/if}
   <!-- The remote pane keeps its place in both layouts, so switching layouts does not remount it (path, selection, editor) -->
   <div class="flex min-h-0 flex-1 gap-px bg-line">
     {#if layout === "dual"}
-      <div class="min-w-0 flex-1">
+      <div class="relative min-w-0 flex-1" bind:this={localBox} onfocusin={() => (activeSide = "local")}>
         <FilePane bind:this={localPane} bind:path={localPath} initialPath={localPath || startPaths?.local} side="local" {connId} ontransfer={upload} ondropfrom={onDropFrom}
           onentries={(entries) => (localEntries = entries)} onnavigate={(path) => mirror("local", path)}
-          onselect={(count) => (localSelectedCount = count)} compared={localDiff} />
+          onselect={(count) => (localSelectedCount = count)} compared={localDiff}
+          onsend={(entries, move) => requestTransfer("upload", entries, move)}
+          onswitch={() => remotePane?.focusList()}
+          onpastefrom={(entries, move) => requestTransfer("download", entries, move)}
+          onconflict={(src, dst, remaining) => askOverwrite(src, dst, remaining, true)}
+          osdropdir={osDrop?.side === "local" && osDrop.row ? osDrop.dir : null} />
+        {#if osDrop?.side === "local"}
+          {@render dropOverlay("fm.dropToCopyInto", osDrop)}
+        {/if}
       </div>
       <div class="flex w-11 shrink-0 flex-col items-center justify-center gap-2 bg-surface px-1.5">
         <button
@@ -769,7 +901,7 @@
         </button>
       </div>
     {/if}
-    <div class="relative min-w-0 flex-1" bind:this={remoteBox}>
+    <div class="relative min-w-0 flex-1" bind:this={remoteBox} onfocusin={() => (activeSide = "remote")}>
       <FilePane
         bind:this={remotePane}
         bind:path={remotePath}
@@ -789,17 +921,14 @@
         compared={layout === "dual" ? remoteDiff : undefined}
         oncd={onCd}
         {editScope}
+        onsend={(entries, move) => requestTransfer("download", entries, move)}
+        onpastefrom={layout === "dual" ? (entries, move) => requestTransfer("upload", entries, move) : undefined}
+        pathActions={bookmarkActions}
+        onconflict={(src, dst, remaining) => askOverwrite(src, dst, remaining, true)}
+        osdropdir={osDrop?.side === "remote" && osDrop.row ? osDrop.dir : null}
       />
-      {#if osDragOver}
-        <div
-          class="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded border-2 border-dashed border-primary-500 bg-primary-500/10 backdrop-blur-[1px]"
-          role="status"
-        >
-          <Icon name="upload" size={24} class="text-primary-500" />
-          <span class="rounded bg-surface/90 px-2.5 py-1 text-xs font-medium text-fg-strong shadow-sm">
-            {t("fm.dropToUpload")}
-          </span>
-        </div>
+      {#if osDrop?.side === "remote"}
+        {@render dropOverlay("fm.dropToUploadInto", osDrop)}
       {/if}
     </div>
   </div>
@@ -867,6 +996,9 @@
         <li class="text-muted">{t("fm.andMore", { count: confirm.entries.length - 50 })}</li>
       {/if}
     </ul>
+    {#if confirm.move}
+      <p class="help mt-2">{t("fm.confirmMoveNote")}</p>
+    {/if}
     <label class="check mt-3">
       <input type="checkbox" bind:checked={confirm.dontAsk} />
       {t("fm.confirmDontAsk")}
@@ -925,11 +1057,64 @@
     <button
       type="button"
       class="btn"
-      disabled={isFtp || !ow || !canResume(ow.src, ow.dst)}
+      disabled={isFtp || !ow || ow.noResume || !canResume(ow.src, ow.dst)}
       title={t("overwrite.resumeHelp")}
       onclick={() => answer("resume")}>{t("overwrite.resume")}</button
     >
     <button type="button" class="btn" onclick={() => answer("newer")}>{t("overwrite.newer")}</button>
     <button type="button" class="btn btn-danger" onclick={() => answer("overwrite")}>{t("fm.overwrite")}</button>
+  {/snippet}
+</Modal>
+
+<Modal bind:open={bookmarksOpen} title={t("fm.bookmarks")}>
+  {#if bookmarks.length}
+    <ul class="max-h-80 space-y-1 overflow-y-auto">
+      {#each bookmarks as item, index (index)}
+        {@const label = bookmarkLabel(item)}
+        <li class="flex items-center gap-1 rounded-lg border border-line px-1 py-0.5">
+          <button
+            type="button"
+            class="flex min-w-0 flex-1 flex-col items-start rounded px-2 py-1 text-start hover:bg-wash"
+            title={t("fm.bookmarkOpenTitle")}
+            onclick={() => openBookmark(item)}
+          >
+            <span class="w-full truncate text-sm text-fg-strong" dir="auto">{label}</span>
+            {#if item.name}
+              <span class="w-full truncate font-mono text-[11px] text-muted" dir="ltr"
+                >{layout === "dual" && item.local ? `${item.local} ↔ ${item.remote}` : item.remote}</span
+              >
+            {/if}
+          </button>
+          <button type="button" class="btn-icon size-7" aria-label={t("fm.bookmarkUp", { name: label })} disabled={index === 0}
+            onclick={() => moveBookmark(index, -1)}><Icon name="arrow-up" size={14} /></button>
+          <button type="button" class="btn-icon size-7" aria-label={t("fm.bookmarkDown", { name: label })} disabled={index === bookmarks.length - 1}
+            onclick={() => moveBookmark(index, 1)}><Icon name="arrow-down" size={14} /></button>
+          <button type="button" class="btn-icon size-7 text-danger" aria-label={t("fm.bookmarkRemoveNamed", { name: label })}
+            onclick={() => saveBookmarks(bookmarks.filter((_, i) => i !== index))}><Icon name="trash" size={14} /></button>
+        </li>
+      {/each}
+    </ul>
+  {:else}
+    <p class="empty">{t("fm.bookmarksEmpty")}</p>
+  {/if}
+  {#snippet footer()}
+    <button type="button" class="btn" onclick={() => (bookmarksOpen = false)}>{t("common.close")}</button>
+    <button type="button" class="btn btn-primary" disabled={!canBookmark} onclick={() => { bookmarksOpen = false; openAddBookmark(); }}>
+      {t("fm.bookmarkAdd")}
+    </button>
+  {/snippet}
+</Modal>
+
+<Modal bind:open={addBookmarkOpen} title={t("fm.bookmarkAdd")}>
+  <form id="fm-bookmark-form" onsubmit={submitBookmark}>
+    <label class="label" for="fm-bookmark-name">{t("fm.bookmarkName")}</label>
+    <!-- svelte-ignore a11y_autofocus -->
+    <input id="fm-bookmark-name" class="field" bind:value={bookmarkName} placeholder={layout === "dual" ? `${localPath} ↔ ${remotePath}` : remotePath}
+      autocomplete="off" spellcheck="false" autofocus />
+    <p class="help">{t("fm.bookmarkNameHelp")}</p>
+  </form>
+  {#snippet footer()}
+    <button type="button" class="btn" onclick={() => (addBookmarkOpen = false)}>{t("fm.cancel")}</button>
+    <button type="submit" form="fm-bookmark-form" class="btn btn-primary">{t("fm.bookmarkSave")}</button>
   {/snippet}
 </Modal>

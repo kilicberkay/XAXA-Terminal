@@ -50,7 +50,7 @@
   "terminal.close": "Cerrar",
   "terminal.recordSession": "Grabar sesión…",
   "terminal.splitRow": "Dividir en paralelo",
-  "terminal.splitRowTitle": "Dividir en paralelo (Ctrl+Shift+D)",
+  "terminal.splitRowTitle": "Dividir en paralelo ({keys})",
   "terminal.splitCol": "Dividir arriba y abajo",
   "terminal.layout": "Diseño de paneles",
   "terminal.layoutGrid": "{cols} columnas × {rows} filas",
@@ -94,5 +94,16 @@
   "terminal.reconnected": "reconectado",
   "terminal.restartHint": "Pulsa Enter o R para reiniciar",
   "terminal.reconnectHint": "Pulsa Enter o R para reconectar",
-  "terminal.recordingTo": "Grabando en {path}"
+  "terminal.recordingTo": "Grabando en {path}",
+  "terminal.splitColTitle": "Dividir arriba y abajo ({keys})",
+  "terminal.splitUnavailable": "La división no está disponible en pestañas serie y telnet",
+  "terminal.renamePane": "Renombrar panel",
+  "terminal.pasteOneLine": "Pegar sin saltos de línea",
+  "terminal.riskyPasteTitle": "¿Pegar un comando arriesgado?",
+  "terminal.riskyPasteBody": {
+    "one": "La multiejecución está activa: este comando sudo / rm -rf irá a {count} terminal.",
+    "many": "La multiejecución está activa: este comando sudo / rm -rf irá a {count} de terminales.",
+    "other": "La multiejecución está activa: este comando sudo / rm -rf irá a {count} terminales."
+  },
+  "terminal.pasteOneLineNote": "Sin saltos de línea, las líneas se unen con espacios en un solo comando; nada se ejecuta hasta que pulse Intro."
 }

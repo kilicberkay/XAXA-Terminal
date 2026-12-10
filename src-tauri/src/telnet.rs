@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -36,13 +36,16 @@ const TTYPE_IS: u8 = 0;
 const TTYPE_SEND: u8 = 1;
 const TERM_TYPE: &[u8] = b"xterm-256color";
 
-/// Escapes every `0xFF` (IAC) byte in user data as `0xFF 0xFF` per the Telnet wire protocol.
+/// Encodes user data for the NVT wire (RFC 854): every `0xFF` (IAC) byte becomes `0xFF 0xFF` and a CR not followed
+/// by LF becomes CR NUL (Enter sends a bare CR; servers may otherwise treat the next byte as part of the line end).
 fn escape_iac(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len());
-    for &b in data {
+    for (i, &b) in data.iter().enumerate() {
         out.push(b);
         if b == IAC {
             out.push(IAC);
+        } else if b == b'\r' && data.get(i + 1) != Some(&b'\n') {
+            out.push(0);
         }
     }
     out
@@ -516,7 +519,7 @@ pub async fn telnet_open<R: Runtime>(
         .await
         .map_err(|_| "err.ssh.timeout".to_string())?
         .map_err(|e| crate::err!("err.ssh.connect", error = e))?;
-    let _ = stream.set_nodelay(true);
+    tune(&stream);
     let log = crate::session_log::open_auto(&app, log).await?;
 
     let id = Terminals::new_id();
@@ -526,13 +529,14 @@ pub async fn telnet_open<R: Runtime>(
         log.start(id.clone());
     }
 
+    let out = app.state::<Terminals>().output(&id, on_data);
     let term_id = id.clone();
     let finish_app = app.clone();
     let finish_id = id.clone();
     parts.spawn(
         move |chunk| {
             crate::session_log::tee(&term_id, &chunk);
-            on_data.send(InvokeResponseBody::Raw(chunk)).is_ok()
+            out.send(chunk)
         },
         move || {
             term::finished(&finish_app, &finish_id, None);
@@ -540,6 +544,13 @@ pub async fn telnet_open<R: Runtime>(
     );
 
     Ok(id)
+}
+
+/// Telnet has no keepalive of its own: TCP keepalive notices a peer that vanished without closing.
+fn tune(stream: &tokio::net::TcpStream) {
+    let _ = stream.set_nodelay(true);
+    let keepalive = socket2::TcpKeepalive::new().with_time(Duration::from_secs(30));
+    let _ = socket2::SockRef::from(stream).set_tcp_keepalive(&keepalive);
 }
 
 #[cfg(test)]
@@ -713,6 +724,13 @@ mod tests {
         );
     }
 
+    #[test]
+    fn escape_iac_sends_bare_cr_as_cr_nul() {
+        assert_eq!(escape_iac(b"ls\r"), b"ls\r\0");
+        assert_eq!(escape_iac(b"a\rb\r\nc"), b"a\r\0b\r\nc");
+        assert_eq!(escape_iac("ı\r".as_bytes()), [0xC4, 0xB1, b'\r', 0]);
+    }
+
     #[tokio::test]
     async fn tcp_roundtrip_with_local_listener() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -768,6 +786,8 @@ mod tests {
         });
 
         let stream = TcpStream::connect(addr).await.unwrap();
+        tune(&stream);
+        assert!(socket2::SockRef::from(&stream).keepalive().unwrap());
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
         let done_tx = Mutex::new(Some(done_tx));

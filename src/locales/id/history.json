@@ -1,0 +1,70 @@
+{
+  "history.search": "Cari riwayat",
+  "history.range": "Rentang waktu",
+  "history.rangeToday": "Hari ini",
+  "history.range7": "7 hari terakhir",
+  "history.range30": "30 hari terakhir",
+  "history.rangeAll": "Semua waktu",
+  "history.filters": "Saring menurut jenis",
+  "history.filterAll": "Semua",
+  "history.filterConn": "Koneksi",
+  "history.filterHosts": "Host",
+  "history.filterSnippets": "Snippet",
+  "history.filterFiles": "Berkas",
+  "history.filterSettings": "Pengaturan",
+  "history.filterTabs": "Tab",
+  "history.filterAlerts": "Peringatan",
+  "history.clear": "Hapus riwayat…",
+  "history.clearTitle": "Hapus riwayat",
+  "history.clearBody": "Menghapus riwayat aktivitas dan profil terhapus yang disimpan untuk dipulihkan. Tindakan ini tidak dapat dibatalkan.",
+  "history.clearConfirm": "Hapus",
+  "history.cleared": "Riwayat dihapus",
+  "history.loadFailed": "Tidak dapat memuat riwayat: {error}",
+  "history.loading": "Memuat…",
+  "history.empty": "Belum ada aktivitas",
+  "history.noMatch": "Tidak ada aktivitas yang cocok",
+  "history.today": "Hari ini",
+  "history.yesterday": "Kemarin",
+  "history.restore": "Pulihkan",
+  "history.restoreFor": "Pulihkan: {name}",
+  "history.restored": "Dipulihkan",
+  "history.showMore": {
+    "other": "Tampilkan {count} lagi"
+  },
+  "history.noGroup": "tanpa grup",
+  "history.ev.conn.open": "Terhubung ke {name}",
+  "history.ev.conn.close": "Terputus dari {name}",
+  "history.ev.conn.lost": "Koneksi terputus: {name}",
+  "history.ev.profile.create": "Profil dibuat: {name}",
+  "history.ev.profile.edit": "Profil diedit: {name}",
+  "history.ev.profile.delete": "Profil dihapus: {name}",
+  "history.ev.group.rename": "Grup diganti nama: {name}",
+  "history.ev.group.move": {
+    "other": "{count} profil dipindahkan ke {name}"
+  },
+  "history.ev.group.remove": "Grup dihapus: {name}",
+  "history.ev.snippet.create": "Snippet dibuat: {name}",
+  "history.ev.snippet.edit": "Snippet diedit: {name}",
+  "history.ev.snippet.delete": "Snippet dihapus: {name}",
+  "history.ev.snippet.run": "Snippet dijalankan: {name}",
+  "history.ev.transfer.done": "Transfer selesai: {name}",
+  "history.ev.transfer.fail": "Transfer gagal: {name}",
+  "history.ev.settings.change": {
+    "other": "{count} pengaturan diubah"
+  },
+  "history.ev.settings.import": {
+    "other": "Pengaturan diimpor: {count} perubahan"
+  },
+  "history.ev.vault.import": {
+    "other": "{name} diimpor: {count} profil ditambahkan"
+  },
+  "history.ev.vault.export": "Ekspor terenkripsi disimpan: {name}",
+  "history.ev.hosts.import": {
+    "other": "{count} host diimpor dari {name}"
+  },
+  "history.ev.tab.close": "Tab ditutup: {name}",
+  "history.ev.vault.lock": "Brankas dikunci",
+  "history.ev.history.restore": "Dipulihkan: {name}",
+  "history.ev.alert": "{name}",
+  "history.restoreUnavailable": "Perubahan ini tidak dapat dipulihkan lagi: item telah diubah, dipulihkan, atau dihapus permanen sejak itu."
+}

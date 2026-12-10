@@ -23,5 +23,24 @@
   "status.transfersActive": "Выполняется: {count}",
   "status.transfersDone": "Готово: {pct}",
   "status.transfersLeft": "Осталось: {time}",
-  "status.transfersFailed": "С ошибкой или не завершено: {count}"
+  "status.transfersFailed": "С ошибкой или не завершено: {count}",
+  "status.broadcastTabs": {
+    "one": "в {count} вкладке",
+    "few": "в {count} вкладках",
+    "many": "в {count} вкладках",
+    "other": "в {count} вкладки"
+  },
+  "status.broadcastHidden": {
+    "one": "{count} скрыт, не получает",
+    "few": "{count} скрыто, не получают",
+    "many": "{count} скрыто, не получают",
+    "other": "{count} скрыто, не получают"
+  },
+  "status.broadcastHiddenTitle": "Подключённые панели, скрытые разворачиванием или раскладкой, не получают ввод мультивыполнения, пока снова не станут видны",
+  "status.zoomReset": "Сбросить масштаб терминала ({pct})",
+  "status.zoomResetShortcut": "Масштаб терминала: нажмите, чтобы вернуть сохранённый размер шрифта ({keys})",
+  "status.github": "GitHub",
+  "status.snippets": "Сниппеты",
+  "status.history": "История",
+  "status.releaseNotes": "Примечания к выпуску v{version}"
 }

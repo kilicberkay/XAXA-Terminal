@@ -1,0 +1,13 @@
+{
+  "drawer.resize": "تغيير حجم اللوحة",
+  "drawer.close": "إغلاق اللوحة",
+  "drawer.whatsNew": "الجديد في v{version}",
+  "drawer.noTransfers": "لا توجد عمليات نقل",
+  "drawer.noConnections": "لا توجد اتصالات SSH مفتوحة",
+  "drawer.showTab": "عرض",
+  "drawer.showTabFor": "عرض علامة تبويب {name}",
+  "drawer.disconnect": "قطع الاتصال",
+  "drawer.disconnectFor": "قطع الاتصال بـ {name}",
+  "drawer.disconnectConfirm": "قطع الاتصال",
+  "drawer.viewReleaseNotes": "عرض ملاحظات الإصدار"
+}

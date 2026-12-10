@@ -5,6 +5,8 @@
 //! Key = Argon2id(password, salt), 32 bytes. Salt and nonce come from the OS RNG (getrandom);
 //! a new nonce on every save. The export file uses the same format with a different magic.
 //! While locked, the key and plaintext are not kept in memory (zeroized on release).
+//! The local activity history (`<app_config_dir>/history.xaxa`) uses the same format and the vault key, with its own magic;
+//! it stays next to the app config (not in a synced vault folder) and never goes into exports.
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
@@ -17,6 +19,7 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::Generate;
 use chacha20poly1305::{AeadInOut, KeyInit, XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -39,6 +42,18 @@ pub fn is_unlocked() -> bool {
 
 const VAULT_MAGIC: &[u8; 8] = b"XAXAVLT\0";
 const EXPORT_MAGIC: &[u8; 8] = b"XAXAEXP\0";
+const HISTORY_MAGIC: &[u8; 8] = b"XAXAHST\0";
+const HISTORY_BAD: &str = "err.history.invalid";
+const HISTORY_MAX_BATCH: usize = 100;
+const HISTORY_MAX_EVENT_BYTES: usize = 16 << 10;
+const HISTORY_MAX_TYPE_CHARS: usize = 40;
+const HISTORY_MAX_EVENTS: usize = 5000;
+const HISTORY_MAX_BYTES: usize = 2 << 20;
+/// Restore payloads (profile snapshots, settings) older than this are stripped from history events.
+const HISTORY_RESTORE_MS: u64 = 90 * 24 * 3600 * 1000;
+const MAX_SETTINGS_BYTES: usize = 256 << 10;
+pub(crate) const TRASH_MAX: usize = 50;
+pub(crate) const TRASH_MAX_AGE_MS: u64 = 30 * 24 * 3600 * 1000;
 const FORMAT_VERSION: u8 = 1;
 const PAYLOAD_VERSION: u32 = 1;
 const SALT_LEN: usize = 16;
@@ -109,11 +124,29 @@ impl Drop for Snippet {
     }
 }
 
+/// A deleted profile with its secrets, kept so the delete can be undone (see profiles::restore).
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashedProfile {
+    pub profile: ProfileInput,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<Secret>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub totp: Option<Secret>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_secret: Option<Secret>,
+    /// Unix time in milliseconds
+    pub deleted_at: u64,
+}
+
 /// Encrypted JSON content.
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Payload {
     version: u32,
+    /// Random id of this vault (see `VaultStatus::id`); vaults created before it get one at their next unlock.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    id: String,
     pub profiles: Vec<ProfileInput>,
     /// profile id → password/passphrase
     pub secrets: HashMap<String, Secret>,
@@ -126,20 +159,53 @@ pub struct Payload {
     /// OpenSSH known_hosts format
     pub known_hosts: String,
     pub snippets: Vec<Snippet>,
+    /// Deleted profiles (newest last), restorable until purged
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trash: Vec<TrashedProfile>,
+    /// App settings (frontend JSON); only in export files, never in the vault itself
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settings: Option<serde_json::Value>,
 }
 
 impl Payload {
     pub(crate) fn empty() -> Self {
         Payload {
             version: PAYLOAD_VERSION,
+            id: String::new(),
             profiles: Vec::new(),
             secrets: HashMap::new(),
             totp: HashMap::new(),
             proxy_secrets: HashMap::new(),
             known_hosts: String::new(),
             snippets: Vec::new(),
+            trash: Vec::new(),
+            settings: None,
         }
     }
+}
+
+fn new_vault_id() -> CmdResult<String> {
+    Ok(random::<16>()?.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn trash_expired(t: &TrashedProfile, now: u64) -> bool {
+    now.saturating_sub(t.deleted_at) > TRASH_MAX_AGE_MS
+}
+
+impl Payload {
+    /// Drops trash entries (and their secrets) older than `TRASH_MAX_AGE_MS`, then the oldest beyond `TRASH_MAX`.
+    pub(crate) fn purge_trash(&mut self, now: u64) {
+        self.trash.retain(|t| !trash_expired(t, now));
+        let over = self.trash.len().saturating_sub(TRASH_MAX);
+        self.trash.drain(..over);
+    }
+}
+
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 impl Drop for Payload {
@@ -154,6 +220,10 @@ pub struct VaultStatus {
     exists: bool,
     unlocked: bool,
     legacy_profiles: bool,
+    /// While unlocked: identifies the vault (stable across lock/unlock and password changes, new for a new vault),
+    /// so a window can tell whether it is unlocked again into the same vault. Random, not derived from any secret.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
 }
 
 // ---------- cryptography ----------
@@ -206,7 +276,7 @@ impl Sealer {
         })
     }
 
-    fn seal(&self, magic: &[u8; 8], payload: &Payload) -> CmdResult<Vec<u8>> {
+    fn seal(&self, magic: &[u8; 8], payload: &impl Serialize) -> CmdResult<Vec<u8>> {
         let nonce: [u8; NONCE_LEN] = random()?;
         let mut out = Vec::with_capacity(HEADER_LEN);
         out.extend_from_slice(magic);
@@ -229,6 +299,9 @@ impl Sealer {
     }
 }
 
+/// The bool in the error is true when the file looks corrupt (a `.bak` may be tried).
+type Unsealed<T> = Result<(Sealer, T), (String, bool)>;
+
 /// A corrupt header returns UNKNOWN_FORMAT, a wrong password returns the `bad` error.
 fn unseal(
     magic: &[u8; 8],
@@ -245,7 +318,23 @@ fn unseal_checked(
     bytes: &[u8],
     key_for: impl FnOnce(&[u8], Kdf) -> CmdResult<Zeroizing<[u8; 32]>>,
     bad: &str,
-) -> Result<(Sealer, Payload), (String, bool)> {
+) -> Unsealed<Payload> {
+    let (sealer, buf) = decrypt(magic, bytes, key_for, bad)?;
+    let payload: Payload =
+        serde_json::from_slice(&buf).map_err(|_| ("err.vault.payload".to_string(), true))?;
+    if payload.version != PAYLOAD_VERSION {
+        return Err((UNKNOWN_FORMAT.into(), false));
+    }
+    Ok((sealer, payload))
+}
+
+/// Checks the header and decrypts; the bool in the error is true when the file looks corrupt.
+fn decrypt(
+    magic: &[u8; 8],
+    bytes: &[u8],
+    key_for: impl FnOnce(&[u8], Kdf) -> CmdResult<Zeroizing<[u8; 32]>>,
+    bad: &str,
+) -> Unsealed<Zeroizing<Vec<u8>>> {
     if bytes.len() < 9 || &bytes[..8] != magic {
         return Err((UNKNOWN_FORMAT.into(), true));
     }
@@ -283,12 +372,7 @@ fn unseal_checked(
         .map_err(|e| (e, false))?
         .decrypt_in_place(&XNonce::from(nonce), header, &mut *buf)
         .map_err(|_| (bad.to_string(), false))?;
-    let payload: Payload =
-        serde_json::from_slice(&buf).map_err(|_| ("err.vault.payload".to_string(), true))?;
-    if payload.version != PAYLOAD_VERSION {
-        return Err((UNKNOWN_FORMAT.into(), false));
-    }
-    Ok((Sealer { key, kdf, salt }, payload))
+    Ok((Sealer { key, kdf, salt }, buf))
 }
 
 fn unseal_with(
@@ -395,6 +479,47 @@ fn absolute(path: &str) -> CmdResult<&Path> {
 }
 
 // ---------- validation and merging ----------
+
+/// One history event: a JSON object with a string `id`, a short `type` and a numeric `at`, at most
+/// `HISTORY_MAX_EVENT_BYTES` as compact JSON (UTF-8 bytes).
+fn valid_history_event(e: &Value) -> bool {
+    let fields = e.as_object().is_some_and(|o| {
+        o.get("id").is_some_and(Value::is_string)
+            && o.get("at").is_some_and(Value::is_number)
+            && o.get("type")
+                .and_then(Value::as_str)
+                .is_some_and(|t| !t.is_empty() && t.chars().count() <= HISTORY_MAX_TYPE_CHARS)
+    });
+    fields && serde_json::to_vec(e).is_ok_and(|b| b.len() <= HISTORY_MAX_EVENT_BYTES)
+}
+
+/// Strips old restore payloads, then drops the oldest events over the count or size cap.
+fn cap_history(events: &mut Vec<Value>, now: u64) {
+    for e in events.iter_mut() {
+        let at = e.get("at").and_then(Value::as_f64).unwrap_or(0.0);
+        if now as f64 - at > HISTORY_RESTORE_MS as f64
+            && let Some(o) = e.as_object_mut()
+        {
+            o.remove("restore");
+        }
+    }
+    let sizes: Vec<usize> = events
+        .iter()
+        .map(|e| serde_json::to_vec(e).map_or(0, |b| b.len() + 1))
+        .collect();
+    let mut cut = events.len().saturating_sub(HISTORY_MAX_EVENTS);
+    let mut total: usize = sizes[cut..].iter().sum();
+    while total > HISTORY_MAX_BYTES && cut < sizes.len() {
+        total -= sizes[cut];
+        cut += 1;
+    }
+    events.drain(..cut);
+}
+
+/// Settings travel only as a JSON object of bounded size (the frontend validates every field).
+fn settings_ok(v: &Value) -> bool {
+    v.is_object() && serde_json::to_vec(v).is_ok_and(|b| b.len() <= MAX_SETTINGS_BYTES)
+}
 
 fn validate_snippet(s: &Snippet) -> CmdResult<()> {
     let chars = |x: &str| x.chars().count();
@@ -607,6 +732,16 @@ pub struct VaultLocation {
     pub is_custom: bool,
 }
 
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportResult {
+    /// Number of profiles added
+    pub added: usize,
+    /// App settings carried in the export file, if any
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<Value>,
+}
+
 impl Vault {
     fn new(config_dir: PathBuf, data_dir: PathBuf, kdf: Kdf) -> Self {
         let vault_dir = fs::read_to_string(config_dir.join(VAULT_DIR_POINTER))
@@ -644,6 +779,13 @@ impl Vault {
             is_custom: self.vault_dir != self.config_dir,
         }
     }
+    fn history_path(&self) -> PathBuf {
+        self.config_dir.join("history.xaxa")
+    }
+
+    fn history_bak_path(&self) -> PathBuf {
+        self.config_dir.join("history.xaxa.bak")
+    }
     fn legacy_profiles(&self) -> PathBuf {
         self.config_dir.join("profiles.json")
     }
@@ -657,6 +799,11 @@ impl Vault {
             exists: self.path().try_exists().unwrap_or(true),
             unlocked: self.open.is_some(),
             legacy_profiles: self.legacy_profiles().try_exists().unwrap_or(false),
+            id: self
+                .data()
+                .ok()
+                .map(|d| d.id.clone())
+                .filter(|id| !id.is_empty()),
         }
     }
 
@@ -712,6 +859,7 @@ impl Vault {
         let u = self.open.as_ref().ok_or(LOCKED)?;
         let mut next = self.with_external_changes()?;
         let out = f(&mut next)?;
+        next.purge_trash(now_ms());
         self.write(&u.sealer, &next)?;
         self.last_stamp = self.disk_stamp();
         if let Some(u) = self.open.as_mut() {
@@ -753,6 +901,7 @@ impl Vault {
             return Err("err.vault.exists".into());
         }
         let mut data = Payload::empty();
+        data.id = new_vault_id()?;
         let mut ids = HashSet::new();
         for mut p in profiles::load_legacy(&self.legacy_profiles())? {
             p.jump_profile_id = None;
@@ -831,6 +980,7 @@ impl Vault {
                 self.set_open(Some(Unlocked { sealer, data }));
                 self.fails = 0;
                 self.last_stamp = self.disk_stamp();
+                self.after_unlock();
                 Ok(())
             }
             Err(e) => {
@@ -877,7 +1027,30 @@ impl Vault {
         self.set_open(Some(Unlocked { sealer, data }));
         self.fails = 0;
         self.last_stamp = self.disk_stamp();
+        self.after_unlock();
         Ok(())
+    }
+
+    /// Right after unlock: trash entries past their age (with their secrets) are removed from the file too, not only
+    /// at the next write, and a vault from before ids gets its id. A failed write keeps the vault unlocked; the next
+    /// write purges, the next unlock retries the id.
+    fn after_unlock(&mut self) {
+        let now = now_ms();
+        let Ok(d) = self.data() else { return };
+        let (expired, no_id) = (
+            d.trash.iter().any(|t| trash_expired(t, now)),
+            d.id.is_empty(),
+        );
+        if (expired || no_id)
+            && let Err(e) = self.update(|d| {
+                if d.id.is_empty() {
+                    d.id = new_vault_id()?;
+                }
+                Ok(())
+            })
+        {
+            eprintln!("Could not update the vault after unlock: {e}");
+        }
     }
 
     fn key(&self) -> CmdResult<Zeroizing<[u8; 32]>> {
@@ -917,11 +1090,22 @@ impl Vault {
         check_password(next)?;
         // Like update(): changes synced from another device are merged in, not overwritten.
         let data = self.with_external_changes()?;
+        let history = self.history_read(&self.open.as_ref().ok_or(LOCKED)?.sealer);
         let sealer = Sealer::new(next, self.kdf)?;
         let bytes = sealer.seal(VAULT_MAGIC, &data)?;
         ensure_private_dir(&self.config_dir)?;
         write_atomic(&self.path(), &bytes)?;
         self.last_stamp = self.disk_stamp();
+        // History is re-sealed with the new key; if that fails it is dropped (the old key must not open it).
+        let resealed = if history.is_empty() {
+            remove_if_exists(&self.history_path())
+        } else {
+            self.history_write(&sealer, &history)
+        };
+        if let Err(e) = resealed {
+            let _ = remove_if_exists(&self.history_path());
+            eprintln!("Could not re-seal the history: {e}");
+        }
         if let Some(u) = self.open.as_mut() {
             u.sealer = sealer;
             u.data = data;
@@ -954,21 +1138,32 @@ impl Vault {
                 }
             }
         }
-        for p in [self.legacy_profiles(), self.legacy_known_hosts()] {
+        for p in [
+            self.legacy_profiles(),
+            self.legacy_known_hosts(),
+            self.history_path(),
+        ] {
             remove_if_exists(&p)?;
         }
         Ok(())
     }
 
-    fn export(&self, path: &str, password: &str) -> CmdResult<()> {
+    /// Writes an export file: the vault without its trash, plus the app settings (`settings`, optional).
+    fn export(&self, path: &str, password: &str, settings: Option<Value>) -> CmdResult<()> {
         let path = absolute(path)?;
-        let data = self.data()?;
+        let mut data = self.data()?.clone();
         check_password(password)?;
-        let bytes = Sealer::new(password, self.kdf)?.seal(EXPORT_MAGIC, data)?;
+        if settings.as_ref().is_some_and(|v| !settings_ok(v)) {
+            return Err("err.vault.payload".into());
+        }
+        data.trash.clear();
+        data.id.clear();
+        data.settings = settings;
+        let bytes = Sealer::new(password, self.kdf)?.seal(EXPORT_MAGIC, &data)?;
         write_atomic(path, &bytes)
     }
 
-    fn import(&mut self, path: &str, password: &str) -> CmdResult<usize> {
+    fn import(&mut self, path: &str, password: &str) -> CmdResult<ImportResult> {
         let path = absolute(path)?;
         self.data()?;
         let bytes =
@@ -979,8 +1174,66 @@ impl Vault {
                 crate::types::ReadCappedErr::TooBig => "err.fs.tooBig".to_string(),
                 crate::types::ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
             })?;
-        let (_, incoming) = unseal(EXPORT_MAGIC, &bytes, password, WRONG_FILE_PASSWORD)?;
-        self.update(|d| Ok(merge(d, &incoming, true)))
+        let (_, mut incoming) = unseal(EXPORT_MAGIC, &bytes, password, WRONG_FILE_PASSWORD)?;
+        let settings = incoming.settings.take().filter(settings_ok);
+        let added = self.update(|d| Ok(merge(d, &incoming, true)))?;
+        Ok(ImportResult { added, settings })
+    }
+
+    /// Events sealed with the vault key. A missing or unreadable file (another vault, corrupt) is an empty history.
+    fn history_read(&self, sealer: &Sealer) -> Vec<Value> {
+        let Ok(bytes) = read_vault_file(&self.history_path()) else {
+            return Vec::new();
+        };
+        let events = decrypt(
+            HISTORY_MAGIC,
+            &bytes,
+            |_, _| Ok(sealer.key.clone()),
+            UNKNOWN_FORMAT,
+        )
+        .ok()
+        .and_then(|(_, buf)| serde_json::from_slice(&buf).ok());
+        events.unwrap_or_else(|| {
+            // The next append replaces the file: the first unreadable one is kept aside (never overwritten).
+            let bak = self.history_bak_path();
+            if !bak.exists()
+                && let Err(e) = write_atomic(&bak, &bytes)
+            {
+                eprintln!("Could not keep the unreadable history: {e}");
+            }
+            Vec::new()
+        })
+    }
+
+    fn history_write(&self, sealer: &Sealer, events: &[Value]) -> CmdResult<()> {
+        let bytes = sealer.seal(HISTORY_MAGIC, &events)?;
+        ensure_private_dir(&self.config_dir)?;
+        write_atomic(&self.history_path(), &bytes)
+    }
+
+    fn history_get(&self) -> CmdResult<Vec<Value>> {
+        Ok(self.history_read(&self.open.as_ref().ok_or(LOCKED)?.sealer))
+    }
+
+    fn history_append(&self, events: Vec<Value>) -> CmdResult<()> {
+        let u = self.open.as_ref().ok_or(LOCKED)?;
+        if events.len() > HISTORY_MAX_BATCH {
+            return Err(HISTORY_BAD.into());
+        }
+        // An invalid or oversized event is dropped alone: it must not cost the rest of the batch.
+        let events: Vec<Value> = events.into_iter().filter(valid_history_event).collect();
+        if events.is_empty() {
+            return Ok(());
+        }
+        let mut all = self.history_read(&u.sealer);
+        all.extend(events);
+        cap_history(&mut all, now_ms());
+        self.history_write(&u.sealer, &all)
+    }
+
+    fn history_clear(&self) -> CmdResult<()> {
+        self.open.as_ref().ok_or(LOCKED)?;
+        remove_if_exists(&self.history_path())
     }
 }
 
@@ -1085,12 +1338,16 @@ pub fn vault_location_set(dir: Option<String>) -> CmdResult<VaultLocation> {
         // The target has a vault synced from another device: lock so the user unlocks that vault.
         v.lock();
         drop(v);
-        global()?
-            .app
-            .emit("vault-locked", ())
-            .map_err(|e| e.to_string())?;
+        locked()?;
     }
     Ok(location)
+}
+
+/// After a lock: the "Connect once" host trust ends with the vault session, and every window is told.
+fn locked() -> CmdResult<()> {
+    let app = &global()?.app;
+    app.state::<crate::ssh::SshState>().forget_session_keys();
+    app.emit("vault-locked", ()).map_err(|e| e.to_string())
 }
 
 /// Clears the in-memory vault key and data when the app shuts down.
@@ -1223,10 +1480,7 @@ pub async fn vault_unlock(password: String) -> CmdResult<()> {
 pub async fn vault_lock() -> CmdResult<()> {
     tokio::task::spawn_blocking(|| {
         vault()?.lock();
-        global()?
-            .app
-            .emit("vault-locked", ())
-            .map_err(|e| e.to_string())
+        locked()
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1257,6 +1511,10 @@ pub async fn vault_change_password(current: String, next: String) -> CmdResult<(
 pub async fn vault_reset() -> CmdResult<()> {
     tokio::task::spawn_blocking(|| {
         vault()?.reset()?;
+        global()?
+            .app
+            .state::<crate::ssh::SshState>()
+            .forget_session_keys();
         keychain::delete()
     })
     .await
@@ -1352,17 +1610,42 @@ fn hex_decode(s: &str) -> Option<Zeroizing<[u8; 32]>> {
 }
 
 #[tauri::command]
-pub async fn vault_export(path: String, password: String) -> CmdResult<()> {
+pub async fn vault_export(
+    path: String,
+    password: String,
+    settings: Option<Value>,
+) -> CmdResult<()> {
     tokio::task::spawn_blocking(move || {
         let password = Zeroizing::new(password);
-        vault()?.export(&path, &password)
+        vault()?.export(&path, &password, settings)
     })
     .await
     .map_err(|e| crate::err!("err.vault.write", error = e))?
 }
 
 #[tauri::command]
-pub async fn vault_import(path: String, password: String) -> CmdResult<usize> {
+pub async fn history_get() -> CmdResult<Vec<Value>> {
+    tokio::task::spawn_blocking(|| vault()?.history_get())
+        .await
+        .map_err(|e| crate::err!("err.vault.read", error = e))?
+}
+
+#[tauri::command]
+pub async fn history_append(events: Vec<Value>) -> CmdResult<()> {
+    tokio::task::spawn_blocking(move || vault()?.history_append(events))
+        .await
+        .map_err(|e| crate::err!("err.vault.write", error = e))?
+}
+
+#[tauri::command]
+pub async fn history_clear() -> CmdResult<()> {
+    tokio::task::spawn_blocking(|| vault()?.history_clear())
+        .await
+        .map_err(|e| crate::err!("err.vault.write", error = e))?
+}
+
+#[tauri::command]
+pub async fn vault_import(path: String, password: String) -> CmdResult<ImportResult> {
     tokio::task::spawn_blocking(move || {
         let password = Zeroizing::new(password);
         vault()?.import(&path, &password)
@@ -1446,6 +1729,8 @@ mod tests {
             compression: false,
             ftp_active: false,
             auto_log: false,
+            tags: Vec::new(),
+            notes: String::new(),
         }
     }
 
@@ -1513,18 +1798,22 @@ mod tests {
             VaultStatus {
                 exists: false,
                 unlocked: false,
-                legacy_profiles: false
+                legacy_profiles: false,
+                id: None,
             }
         );
         assert!(v.create("short").is_err());
         v.create(PW).unwrap();
         assert_eq!(v.create(PW).unwrap_err(), "err.vault.exists");
+        let id = v.status().id;
+        assert_eq!(id.as_ref().map(String::len), Some(32));
         assert_eq!(
             v.status(),
             VaultStatus {
                 exists: true,
                 unlocked: true,
-                legacy_profiles: false
+                legacy_profiles: false,
+                id,
             }
         );
         assert!(!v.backup_path().exists());
@@ -1585,7 +1874,7 @@ mod tests {
         assert_eq!(v.update(|_| Ok(())).unwrap_err(), LOCKED);
         assert_eq!(v.change_password(PW, PW).unwrap_err(), LOCKED);
         let out = t.0.join("x.xaxa").display().to_string();
-        assert_eq!(v.export(&out, PW).unwrap_err(), LOCKED);
+        assert_eq!(v.export(&out, PW, None).unwrap_err(), LOCKED);
         assert_eq!(v.import(&out, PW).unwrap_err(), LOCKED);
     }
 
@@ -1749,6 +2038,8 @@ mod tests {
         let mut jumper = profile("Jumper");
         jumper.jump_profile_id = Some(uuid::Uuid::new_v4().to_string()); // unresolvable jump
         jumper.auto_log = true;
+        jumper.tags = vec!["db".into()];
+        jumper.notes = "Backup host".into();
         let mut via_shared = profile("Via shared");
         via_shared.jump_profile_id = Some(shared.id.clone());
         a.update(|d| {
@@ -1776,17 +2067,17 @@ mod tests {
         let file = t.0.join("export.xaxa");
         let file_str = file.display().to_string();
         assert_eq!(
-            a.export("export.xaxa", PW).unwrap_err(),
+            a.export("export.xaxa", PW, None).unwrap_err(),
             "err.fs.absoluteFile"
         );
-        assert!(a.export(&file_str, "short").is_err());
-        a.export(&file_str, PW).unwrap();
+        assert!(a.export(&file_str, "short", None).is_err());
+        a.export(&file_str, PW, None).unwrap();
 
         assert_eq!(
             b.import(&file_str, "wrong-password").unwrap_err(),
             WRONG_FILE_PASSWORD
         );
-        assert_eq!(b.import(&file_str, PW).unwrap(), 2);
+        assert_eq!(b.import(&file_str, PW).unwrap().added, 2);
         let d = b.data().unwrap();
         assert_eq!(d.profiles.len(), 3);
         let find = |id: &str| d.profiles.iter().find(|p| p.id == id).unwrap();
@@ -1795,6 +2086,10 @@ mod tests {
         assert_eq!(d.secrets[&jumper.id].0, "j-secret");
         assert_eq!(find(&jumper.id).jump_profile_id, None);
         assert!(find(&jumper.id).auto_log && !find(&via_shared.id).auto_log);
+        assert_eq!(
+            (&find(&jumper.id).tags, find(&jumper.id).notes.as_str()),
+            (&jumper.tags, "Backup host")
+        );
         assert_eq!(
             find(&via_shared.id).jump_profile_id.as_deref(),
             Some(shared.id.as_str())
@@ -1806,12 +2101,295 @@ mod tests {
         );
 
         // Importing again adds nothing; a vault file is not accepted as an export.
-        assert_eq!(b.import(&file_str, PW).unwrap(), 0);
+        assert_eq!(b.import(&file_str, PW).unwrap().added, 0);
         assert_eq!(b.data().unwrap().known_hosts, "h2 k2\nh1 k1\n");
         assert_eq!(
             b.import(&a.path().display().to_string(), PW).unwrap_err(),
             UNKNOWN_FORMAT
         );
+    }
+
+    fn ev(id: &str, at: u64) -> Value {
+        serde_json::json!({ "id": id, "type": "conn.open", "at": at, "label": "host-label" })
+    }
+
+    fn history_ids(v: &Vault) -> Vec<String> {
+        v.history_get()
+            .unwrap()
+            .iter()
+            .map(|e| e["id"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn history_append_get_clear_and_locked() {
+        let t = temp();
+        let mut v = vault_in(&t);
+        assert_eq!(v.history_get().unwrap_err(), LOCKED);
+        assert_eq!(v.history_append(vec![]).unwrap_err(), LOCKED);
+        assert_eq!(v.history_clear().unwrap_err(), LOCKED);
+        v.create(PW).unwrap();
+        assert!(v.history_get().unwrap().is_empty());
+        let now = now_ms();
+        v.history_append(vec![ev("a", now), ev("b", now)]).unwrap();
+        v.history_append(vec![ev("c", now)]).unwrap();
+        assert_eq!(history_ids(&v), ["a", "b", "c"]);
+        // Sealed with its own magic: no plaintext on disk, and it is not a vault file.
+        let bytes = fs::read(v.history_path()).unwrap();
+        assert_eq!(&bytes[..8], HISTORY_MAGIC);
+        assert!(!bytes.windows(10).any(|w| w == b"host-label"));
+        assert!(unseal(VAULT_MAGIC, &bytes, PW, WRONG_PASSWORD).is_err());
+        #[cfg(unix)]
+        assert_eq!(mode(&v.history_path()), 0o600);
+
+        let mut fresh = vault_in(&t);
+        fresh.unlock(PW).unwrap();
+        assert_eq!(history_ids(&fresh), ["a", "b", "c"]);
+        v.lock();
+        assert_eq!(v.history_get().unwrap_err(), LOCKED);
+        fresh.history_clear().unwrap();
+        assert!(!fresh.history_path().exists());
+        assert!(fresh.history_get().unwrap().is_empty());
+        fresh.history_clear().unwrap();
+    }
+
+    #[test]
+    fn history_skips_bad_events_but_keeps_the_batch() {
+        let t = temp();
+        let mut v = vault_in(&t);
+        v.create(PW).unwrap();
+        let now = now_ms();
+        // The limit is on compact JSON bytes: 2-byte characters count twice.
+        let sized = |id: &str, label: String| serde_json::json!({ "id": id, "type": "conn.open", "at": now, "label": label });
+        let overhead = serde_json::to_vec(&sized("x", String::new()))
+            .unwrap()
+            .len();
+        let fits = sized("f", "é".repeat((HISTORY_MAX_EVENT_BYTES - overhead) / 2));
+        let big = sized(
+            "g",
+            "é".repeat((HISTORY_MAX_EVENT_BYTES - overhead) / 2 + 1),
+        );
+        assert_eq!(
+            v.history_append(vec![ev("a", now); HISTORY_MAX_BATCH + 1])
+                .unwrap_err(),
+            HISTORY_BAD,
+            "an over-long batch is still rejected"
+        );
+        v.history_append(vec![
+            ev("a", now),
+            big,
+            serde_json::json!("text"),
+            serde_json::json!({ "type": "conn.open", "at": 1 }),
+            serde_json::json!({ "id": "e", "type": "", "at": 1 }),
+            serde_json::json!({ "id": "t", "type": "t".repeat(HISTORY_MAX_TYPE_CHARS + 1), "at": 1 }),
+            serde_json::json!({ "id": "s", "type": "conn.open", "at": "1" }),
+            fits,
+            ev("b", now),
+        ])
+        .unwrap();
+        assert_eq!(history_ids(&v), ["a", "f", "b"]);
+        // A batch of only bad events writes nothing.
+        v.history_append(vec![serde_json::json!("text")]).unwrap();
+        assert_eq!(history_ids(&v), ["a", "f", "b"]);
+        v.history_append(vec![ev("c", now); HISTORY_MAX_BATCH])
+            .unwrap();
+    }
+
+    #[test]
+    fn history_cap_drops_oldest_and_strips_old_restores() {
+        let now = now_ms();
+        let mut events: Vec<Value> = (0..HISTORY_MAX_EVENTS + 3)
+            .map(|i| ev(&i.to_string(), now))
+            .collect();
+        cap_history(&mut events, now);
+        assert_eq!(events.len(), HISTORY_MAX_EVENTS);
+        assert_eq!(events[0]["id"], "3");
+
+        let mut events: Vec<Value> = (0..200)
+            .map(|i| {
+                serde_json::json!({ "id": i.to_string(), "type": "t", "at": now, "label": "x".repeat(15_000) })
+            })
+            .collect();
+        cap_history(&mut events, now);
+        let size: usize = events
+            .iter()
+            .map(|e| serde_json::to_vec(e).unwrap().len() + 1)
+            .sum();
+        assert!(size <= HISTORY_MAX_BYTES && events.len() > 100);
+        assert_eq!(events.last().unwrap()["id"], "199");
+
+        let restore = serde_json::json!({ "kind": "profile", "id": "p" });
+        let mut events = vec![
+            serde_json::json!({ "id": "old", "type": "t", "at": now - HISTORY_RESTORE_MS - 1, "restore": restore }),
+            serde_json::json!({ "id": "new", "type": "t", "at": now, "restore": restore }),
+        ];
+        cap_history(&mut events, now);
+        assert!(events[0].get("restore").is_none());
+        assert_eq!(events[1]["restore"], restore);
+    }
+
+    #[test]
+    fn history_follows_password_change_and_reset() {
+        let t = temp();
+        let mut v = vault_in(&t);
+        v.create(PW).unwrap();
+        v.history_append(vec![ev("a", now_ms())]).unwrap();
+        let old = fs::read(v.history_path()).unwrap();
+        v.change_password(PW, "new-password-123").unwrap();
+        assert_eq!(history_ids(&v), ["a"]);
+        let mut fresh = vault_in(&t);
+        fresh.unlock("new-password-123").unwrap();
+        assert_eq!(history_ids(&fresh), ["a"]);
+
+        // A file the key cannot open (another vault, corrupt) is an empty history and gets overwritten; the first
+        // such file is kept as `.bak`, a later one does not replace it.
+        fs::write(v.history_path(), &old).unwrap();
+        assert!(v.history_get().unwrap().is_empty());
+        v.history_append(vec![ev("b", now_ms())]).unwrap();
+        assert_eq!(history_ids(&v), ["b"]);
+        assert_eq!(fs::read(v.history_bak_path()).unwrap(), old);
+        fs::write(v.history_path(), b"corrupt").unwrap();
+        v.history_append(vec![ev("c", now_ms())]).unwrap();
+        assert_eq!(history_ids(&v), ["c"]);
+        assert_eq!(fs::read(v.history_bak_path()).unwrap(), old);
+
+        v.reset().unwrap();
+        assert!(!v.history_path().exists());
+    }
+
+    #[test]
+    fn export_carries_settings_but_not_the_trash() {
+        let (ta, tb) = (temp(), temp());
+        let (mut a, mut b) = (vault_in(&ta), vault_in(&tb));
+        a.create(PW).unwrap();
+        b.create(PW).unwrap();
+        a.update(|d| {
+            d.trash.push(TrashedProfile {
+                profile: profile("Gone"),
+                secret: Some(Secret("trash-secret".into())),
+                totp: None,
+                proxy_secret: None,
+                deleted_at: now_ms(),
+            });
+            Ok(())
+        })
+        .unwrap();
+        let f = ta.0.join("export.xaxa").display().to_string();
+        let settings = serde_json::json!({ "theme": "dark" });
+        assert_eq!(
+            a.export(&f, PW, Some(serde_json::json!("text")))
+                .unwrap_err(),
+            "err.vault.payload"
+        );
+        a.export(&f, PW, Some(settings.clone())).unwrap();
+        let (_, raw) = unseal(
+            EXPORT_MAGIC,
+            &fs::read(&f).unwrap(),
+            PW,
+            WRONG_FILE_PASSWORD,
+        )
+        .unwrap();
+        assert!(raw.trash.is_empty());
+        assert_eq!(
+            a.data().unwrap().trash.len(),
+            1,
+            "the vault keeps its trash"
+        );
+
+        let r = b.import(&f, PW).unwrap();
+        assert_eq!(r.settings, Some(settings));
+        assert!(b.data().unwrap().settings.is_none());
+        assert!(b.data().unwrap().trash.is_empty());
+        // An export without settings (older versions) still imports.
+        a.export(&f, PW, None).unwrap();
+        assert_eq!(b.import(&f, PW).unwrap().settings, None);
+    }
+
+    #[test]
+    fn expired_trash_is_purged_on_unlock_and_on_any_write() {
+        let t = temp();
+        let mut v = vault_in(&t);
+        v.create(PW).unwrap();
+        let trashed = |name: &str, deleted_at: u64| TrashedProfile {
+            profile: profile(name),
+            secret: Some(Secret("trash-secret".into())),
+            totp: None,
+            proxy_secret: None,
+            deleted_at,
+        };
+        let expired = now_ms() - TRASH_MAX_AGE_MS - 1;
+        // Written as an older version (or another device) left it: an expired entry next to a fresh one.
+        let write_trash = |v: &Vault, names: &[(&str, u64)]| {
+            let mut d = v.data().unwrap().clone();
+            d.trash = names.iter().map(|&(n, at)| trashed(n, at)).collect();
+            v.write(&v.open.as_ref().unwrap().sealer, &d).unwrap();
+        };
+        write_trash(&v, &[("Old", expired), ("Fresh", now_ms())]);
+        v.lock();
+        v.unlock(PW).unwrap();
+        let names = |v: &Vault| -> Vec<String> {
+            v.data()
+                .unwrap()
+                .trash
+                .iter()
+                .map(|t| t.profile.name.clone())
+                .collect()
+        };
+        assert_eq!(names(&v), ["Fresh"]);
+        let mut fresh = vault_in(&t);
+        fresh.unlock(PW).unwrap();
+        assert_eq!(names(&fresh), ["Fresh"], "purged on disk too");
+
+        // Any later write purges what expired meanwhile, not only a delete.
+        write_trash(&fresh, &[("Old", expired), ("Fresh", now_ms())]);
+        fresh.last_stamp = fresh.disk_stamp();
+        fresh
+            .update(|d| {
+                d.known_hosts.push_str("example.test ssh-ed25519 AAAA\n");
+                Ok(())
+            })
+            .unwrap();
+        let mut again = vault_in(&t);
+        again.unlock(PW).unwrap();
+        assert_eq!(names(&again), ["Fresh"]);
+    }
+
+    #[test]
+    fn vault_id_is_stable_per_vault_and_new_for_another() {
+        let (ta, tb) = (temp(), temp());
+        let mut a = vault_in(&ta);
+        a.create(PW).unwrap();
+        let id = a.status().id.unwrap();
+        a.lock();
+        a.unlock(PW).unwrap();
+        assert_eq!(a.status().id.as_ref(), Some(&id));
+        a.change_password(PW, "new-password-123").unwrap();
+        assert_eq!(a.status().id.as_ref(), Some(&id));
+        let mut again = vault_in(&ta);
+        again.unlock("new-password-123").unwrap();
+        assert_eq!(again.status().id.as_ref(), Some(&id));
+
+        let mut b = vault_in(&tb);
+        b.create(PW).unwrap();
+        assert_ne!(b.status().id.unwrap(), id);
+        again.reset().unwrap();
+        again.create(PW).unwrap();
+        assert_ne!(
+            again.status().id.unwrap(),
+            id,
+            "a reset vault is another vault"
+        );
+
+        // A vault from before ids gets one at unlock and keeps it.
+        let mut d = b.data().unwrap().clone();
+        d.id.clear();
+        b.write(&b.open.as_ref().unwrap().sealer, &d).unwrap();
+        b.lock();
+        b.unlock(PW).unwrap();
+        let late = b.status().id.unwrap();
+        let mut b2 = vault_in(&tb);
+        b2.unlock(PW).unwrap();
+        assert_eq!(b2.status().id, Some(late));
     }
 
     #[test]
@@ -1846,7 +2424,8 @@ mod tests {
             VaultStatus {
                 exists: false,
                 unlocked: false,
-                legacy_profiles: false
+                legacy_profiles: false,
+                id: None,
             }
         );
     }
@@ -1915,11 +2494,23 @@ mod tests {
             exists: true,
             unlocked: false,
             legacy_profiles: true,
+            id: None,
         })
         .unwrap();
         assert_eq!(
             st,
             serde_json::json!({"exists": true, "unlocked": false, "legacyProfiles": true})
+        );
+        let st = serde_json::to_value(VaultStatus {
+            exists: true,
+            unlocked: true,
+            legacy_profiles: false,
+            id: Some("ab".into()),
+        })
+        .unwrap();
+        assert_eq!(
+            st,
+            serde_json::json!({"exists": true, "unlocked": true, "legacyProfiles": false, "id": "ab"})
         );
     }
 
@@ -2268,13 +2859,14 @@ mod tests {
                 VaultStatus {
                     exists: true,
                     unlocked: false,
-                    legacy_profiles: false
+                    legacy_profiles: false,
+                    id: None,
                 }
             );
             assert_eq!(v.data().err().unwrap(), LOCKED);
             assert_eq!(v.update(|_| Ok(())).unwrap_err(), LOCKED);
             assert_eq!(v.change_password(PW, NEW_PW).unwrap_err(), LOCKED);
-            assert_eq!(v.export(&out, PW).unwrap_err(), LOCKED);
+            assert_eq!(v.export(&out, PW, None).unwrap_err(), LOCKED);
             assert_eq!(v.import(&out, PW).unwrap_err(), LOCKED);
             assert_eq!(v.fails, 0, "password attempts are not counted while locked");
             v.unlock(PW).unwrap();
@@ -2457,7 +3049,7 @@ mod tests {
         let out = t.0.join("export.xaxa");
         fs::write(&out, b"old").unwrap();
         fs::set_permissions(&out, fs::Permissions::from_mode(0o644)).unwrap();
-        v.export(&out.display().to_string(), PW).unwrap();
+        v.export(&out.display().to_string(), PW, None).unwrap();
         assert_eq!(mode(&out), 0o600);
     }
 
@@ -2515,17 +3107,21 @@ mod tests {
         );
         for unc in [r"\\fileserver\share\v.xaxa", "//fileserver/share/v.xaxa"] {
             assert_eq!(v.import(unc, PW).unwrap_err(), "err.fs.invalidPath");
-            assert_eq!(v.export(unc, PW).unwrap_err(), "err.fs.invalidPath");
+            assert_eq!(v.export(unc, PW, None).unwrap_err(), "err.fs.invalidPath");
         }
         assert!(v.import(&f, PW).unwrap_err().starts_with("err.fs.read|"));
-        assert!(v.export(&f, "short").is_err());
+        assert!(v.export(&f, "short", None).is_err());
         assert!(!file.exists());
         assert!(
-            v.export(&t.0.join("missing/export.xaxa").display().to_string(), PW)
-                .is_err()
+            v.export(
+                &t.0.join("missing/export.xaxa").display().to_string(),
+                PW,
+                None
+            )
+            .is_err()
         );
 
-        v.export(&f, PW).unwrap();
+        v.export(&f, PW, None).unwrap();
         let good = fs::read(&file).unwrap();
         assert_eq!(&good[..8], EXPORT_MAGIC);
         let mut flipped = good.clone();

@@ -20,5 +20,11 @@
     "one": "Se perderá {count} transferencia sin terminar o edición sin guardar. ¿Cerrar de todos modos?",
     "many": "Se perderán {count} transferencias sin terminar o ediciones sin guardar. ¿Cerrar de todos modos?",
     "other": "Se perderán {count} transferencias sin terminar o ediciones sin guardar. ¿Cerrar de todos modos?"
-  }
+  },
+  "tabs.noClosedTabs": "No hay pestañas cerradas recientemente",
+  "tabs.moveShared": "Esta pestaña comparte su conexión con otra pestaña, así que no se puede mover a otra ventana.",
+  "tabs.moveBusy": "Espera a que la conexión esté lista y terminen sus transferencias y ediciones; luego mueve la pestaña.",
+  "tabs.moveUnsupported": "Solo las pestañas de terminal se pueden mover a otra ventana.",
+  "tabs.moveFailed": "No se pudo mover la pestaña: {error}",
+  "tabs.releaseToDetach": "Suelte para mover a una nueva ventana"
 }

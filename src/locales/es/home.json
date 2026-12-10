@@ -16,5 +16,15 @@
   "home.shortcuts": "Atajos",
   "home.keyCommandPalette": "Paleta de comandos",
   "home.keyPrevTab": "Pestaña anterior",
-  "home.keyLockVault": "Bloquear bóveda"
+  "home.keyLockVault": "Bloquear bóveda",
+  "home.checklist": "Primeros pasos",
+  "home.checklistHide": "Ocultar primeros pasos",
+  "home.checklistDone": "hecho",
+  "home.checklistHost": "Añade un servidor o importa tu ~/.ssh/config",
+  "home.checklistPalette": "Prueba la paleta de comandos",
+  "home.checklistPaletteOpen": "Abrir",
+  "home.checklistTheme": "Elige un tema y un color de acento",
+  "home.checklistThemeOpen": "Ajustes de apariencia",
+  "home.clearRecent": "Borrar",
+  "home.clearRecentLabel": "Borrar sesiones recientes"
 }

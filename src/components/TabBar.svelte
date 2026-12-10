@@ -8,21 +8,27 @@
     closeTab,
     closeTabsAfter,
     confirmCloseTabs,
-    connectFtpTab,
-    connectTab,
     duplicateTab,
+    focusedPane,
+    hasTerminal,
     moveTab,
     openForwards,
     openLocal,
+    reconnectState,
+    reconnectTab,
     renameTab,
     setMultiExec,
-    tabProfile,
+    setTabColor,
+    tabColor,
     tabStatus,
     type Tab,
     type TabKind,
   } from "../lib/app.svelte";
+  import type { ProfileColor } from "../lib/api";
   import { isRtl, t } from "../lib/i18n.svelte";
-  import { shortcut } from "../lib/settings.svelte";
+  import { keyHint, shortcut } from "../lib/settings.svelte";
+  import { moveTabToWindow } from "../lib/tabWindows.svelte";
+  import { MAIN_WINDOW, tabWindow } from "../lib/windowRole";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
@@ -36,12 +42,19 @@
     serial: "usb",
   };
   const DOT = { connecting: "bg-warning-border animate-pulse", connected: "bg-success-border", closed: "bg-muted" };
+  const COLORS = Object.keys(COLOR_CLASS) as ProfileColor[];
 
   const ordered = $derived(app.order.map((id) => app.tabs.find((t) => t.id === id)).filter((t) => t !== undefined));
   const DRAG_THRESHOLD = 4;
+  /** A tab dropped this far below the tab bar (or outside the window) moves to a new window */
+  const DETACH_DISTANCE = 120;
+  /** Another window can take it: a terminal tab, and not the only tab of a tab window */
+  const detachable = (tab: Tab): boolean => hasTerminal(tab.kind) && (!tabWindow || app.order.length > 1);
   let press: { x: number; y: number; from: number; pointer: number } | null = null;
   let dragging = $state(false);
   let dropAt = $state(-1);
+  /** Pointer position while a release would move the dragged tab to a new window (the hint follows it) */
+  let detachAt = $state<{ x: number; y: number } | null>(null);
   let suppressClick = false;
   let strip: HTMLDivElement | undefined = $state();
   let menu = $state<{ x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
@@ -99,6 +112,15 @@
     press = null;
     dragging = false;
     dropAt = -1;
+    detachAt = null;
+  }
+
+  /** Released here, off the tabs, the dragged tab would move to a new window */
+  function detachesAt(e: PointerEvent, from: number): boolean {
+    const dragged = ordered[from];
+    const bottom = strip?.getBoundingClientRect().bottom ?? 0;
+    const outside = e.clientY < 0 || e.clientX < 0 || e.clientX > innerWidth || e.clientY > Math.min(innerHeight, bottom + DETACH_DISTANCE);
+    return outside && !!dragged && detachable(dragged);
   }
 
   function onWindowPointerMove(e: PointerEvent): void {
@@ -109,6 +131,7 @@
       dragging = true;
     }
     dropAt = tabIndexAt(e);
+    detachAt = dropAt < 0 && detachesAt(e, press.from) ? { x: e.clientX, y: e.clientY } : null;
   }
 
   function onWindowPointerUp(e: PointerEvent): void {
@@ -121,7 +144,8 @@
     if (!wasDragging) return;
     suppressClick = true;
     setTimeout(() => (suppressClick = false));
-    if (target >= 0 && target !== from) moveTab(from, target);
+    if (hit < 0 && detachesAt(e, from)) void moveTabToWindow(ordered[from]);
+    else if (target >= 0 && target !== from) moveTab(from, target);
   }
 
   async function requestClose(tab: Tab): Promise<void> {
@@ -149,11 +173,36 @@
     if (app.order.length > 1)
       items.push({ label: t("tabMenu.closeAll"), icon: "x", run: () => void requestCloseAll() });
     items.push({ label: t("tabMenu.rename"), icon: "pencil", sep: true, run: () => void startRename(tab) });
-    if (tab.kind !== "forwards") items.push({ label: t("tabMenu.duplicate"), icon: "copy", run: () => duplicateTab(tab) });
-    if (tab.req && (tab.kind === "ssh" || (tab.kind === "sftp" && tabStatus(tab) === "closed")))
-      items.push({ label: t("tabMenu.reconnect"), icon: "refresh", run: () => void connectTab(tab) });
-    else if (tab.kind === "ftp" && tab.ftpReq && tabStatus(tab) === "closed")
-      items.push({ label: t("tabMenu.reconnect"), icon: "refresh", run: () => void connectFtpTab(tab) });
+    if (tab.kind !== "forwards" && tab.kind !== "serial")
+      items.push({ label: t("tabMenu.duplicate"), icon: "copy", run: () => duplicateTab(tab) });
+    if (detachable(tab)) items.push({ label: t("tabMenu.moveToWindow"), icon: "maximize", run: () => void moveTabToWindow(tab) });
+    if (tabWindow && hasTerminal(tab.kind))
+      items.push({ label: t("tabMenu.moveToMain"), icon: "monitor", run: () => void moveTabToWindow(tab, MAIN_WINDOW) });
+    // A live session offers no plain Reconnect; SSH can still be forced onto a new connection
+    const reconnect = reconnectState(tab);
+    if (reconnect) {
+      const terminalOnly = tab.kind === "local" || tab.kind === "telnet" || tab.kind === "serial";
+      const label = terminalOnly ? "tabMenu.restart" : reconnect === "force" ? "tabMenu.reconnectForce" : "tabMenu.reconnect";
+      items.push({ label: t(label), icon: "refresh", run: () => reconnectTab(tab) });
+    }
+    if (tab.kind !== "forwards") {
+      const current = tab.color ?? null;
+      items.push({
+        label: t("profile.color"),
+        icon: "palette",
+        sep: true,
+        children: [
+          { label: t("tabMenu.colorDefault"), icon: "x", checked: current === null, run: () => setTabColor(tab, null) },
+          ...COLORS.map((c): MenuItem => ({
+            label: t(`profile.color_${c}`),
+            icon: "dot",
+            swatch: COLOR_CLASS[c],
+            checked: current === c,
+            run: () => setTabColor(tab, c),
+          })),
+        ],
+      });
+    }
     menu = { x, y, items, opener };
   }
 
@@ -186,8 +235,9 @@
       y: r.bottom,
       opener: el,
       items: ordered.map((tab) => ({
-        label: tab.id === app.activeId ? `${tab.title} ✓` : tab.title,
+        label: tab.title,
         icon: ICON[tab.kind],
+        checked: tab.id === app.activeId,
         run: () => (app.activeId = tab.id),
       })),
     };
@@ -216,19 +266,36 @@
   onblur={endDrag}
 />
 
-<header class="flex h-10 shrink-0 items-stretch border-b border-line bg-page">
-  <div class="flex items-center px-1.5">
-    <button
-      type="button"
-      class="btn-icon aria-pressed:bg-transparent aria-pressed:text-fg aria-pressed:hover:bg-wash"
-      aria-label={t("tabs.toggleSidebar")}
-      aria-pressed={app.sidebarOpen}
-      title={t("tabs.sidebarShortcut", { keys: shortcut("toggleSidebar") })}
-      onclick={() => (app.sidebarOpen = !app.sidebarOpen)}
-    >
-      <Icon name="panel-left" class="rtl:-scale-x-100" />
-    </button>
+{#if detachAt}
+  <!-- Past the threshold a release opens a new window: said before it happens, so it is not a surprise -->
+  <div
+    class="pointer-events-none fixed z-50 rounded-md bg-primary-700 px-2 py-0.5 text-[11px] font-medium text-on-accent shadow-lg {isRtl()
+      ? '-translate-x-full'
+      : ''}"
+    style="left: {detachAt.x + (isRtl() ? -12 : 12)}px; top: {detachAt.y + 12}px"
+    role="status"
+    data-detach-hint
+  >
+    {t("tabs.releaseToDetach")}
   </div>
+{/if}
+
+<header class="flex h-10 shrink-0 items-stretch border-b border-line bg-page">
+  <!-- Tab windows have no sidebar -->
+  {#if !tabWindow}
+    <div class="flex items-center px-1.5">
+      <button
+        type="button"
+        class="btn-icon aria-pressed:bg-transparent aria-pressed:text-fg aria-pressed:hover:bg-wash"
+        aria-label={t("tabs.toggleSidebar")}
+        aria-pressed={app.sidebarOpen}
+        title={keyHint(t("tabs.sidebarShortcut"), shortcut("toggleSidebar"))}
+        onclick={() => (app.sidebarOpen = !app.sidebarOpen)}
+      >
+        <Icon name="panel-left" class="rtl:-scale-x-100" />
+      </button>
+    </div>
+  {/if}
 
   <!-- On overflow, tabs shrink first, then scroll horizontally (the wheel scrolls horizontally too) -->
   <div
@@ -242,7 +309,8 @@
       {@const active = tab.id === app.activeId}
       {@const st = tabStatus(tab)}
       {@const broadcasting = app.multiExec && tab.panes.some((p) => p.joined)}
-      {@const color = tabProfile(tab)?.color}
+      {@const color = tabColor(tab)}
+      {@const program = focusedPane(tab)?.termTitle}
       <div
         data-tab={tab.id}
         data-tab-index={i}
@@ -282,7 +350,7 @@
             type="button"
             class="flex h-full min-w-0 flex-1 items-center gap-2 pe-1 ps-3 focus-visible:-outline-offset-2"
             aria-current={active ? "page" : undefined}
-            title={tab.title}
+            title={program && program !== tab.title ? `${tab.title} — ${program}` : tab.title}
             onclick={() => {
               if (!suppressClick) app.activeId = tab.id;
             }}
@@ -315,11 +383,9 @@
             <span class="truncate {active ? 'font-medium' : ''}">{tab.title}</span>
             {#if color}<span class="sr-only">({t(`profile.color_${color}`)})</span>{/if}
             {#if broadcasting}
-              <span
-                class="size-2 shrink-0 rounded-full bg-warning-border"
-                data-broadcast-badge
-                title={t("tabs.broadcasting")}
-              ></span>
+              <span class="shrink-0 text-warning" data-broadcast-badge title={t("tabs.broadcasting")}>
+                <Icon name="broadcast" size={12} />
+              </span>
               <span class="sr-only">({t("tabs.broadcasting")})</span>
             {/if}
             {#if tab.bell && !active}
@@ -343,7 +409,7 @@
             ? 'me-1'
             : 'absolute inset-e-1 top-1/2 -translate-y-1/2 bg-wash opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'}"
           aria-label={t("tabs.closeTab", { title: tab.title })}
-          title={t("tabs.closeShortcut", { keys: shortcut("closeTab") })}
+          title={keyHint(t("tabs.closeShortcut"), shortcut("closeTab"))}
           onclick={() => void requestClose(tab)}
         >
           <Icon name="x" size={14} />
@@ -370,7 +436,7 @@
       type="button"
       class="btn-icon"
       aria-label={t("tabs.newLocal")}
-      title={t("tabs.newLocalShortcut", { keys: shortcut("newTab") })}
+      title={keyHint(t("tabs.newLocalShortcut"), shortcut("newTab"))}
       onclick={() => openLocal(null)}
     >
       <Icon name="plus" />
@@ -384,7 +450,7 @@
       type="button"
       class="btn btn-sm {app.multiExec ? 'btn-primary' : 'btn-ghost text-subtle'}"
       aria-pressed={app.multiExec}
-      title={t("tabs.multiExecHelp")}
+      title={keyHint(t("tabs.multiExecHelp"), shortcut("toggleBroadcast"))}
       onclick={() => setMultiExec(!app.multiExec)}
     >
       <Icon name="broadcast" size={14} />

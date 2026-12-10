@@ -1329,9 +1329,23 @@ async fn ftp_folder_transfers_conflicts_and_chmod() {
         )
     };
     let remote = |p: &str| fs.lock().unwrap().get(p).cloned();
+    // The symlink (Unix only) is not uploaded and is reported as skipped; everything else is.
+    let uploaded = |res: CmdResult<()>| {
+        if cfg!(unix) {
+            let e = res.unwrap_err();
+            assert!(
+                e.starts_with("err.ftp.skipped|")
+                    && e.contains("err.fs.special")
+                    && e.contains(r#""names":"link""#),
+                "{e}"
+            );
+        } else {
+            res.unwrap();
+        }
+    };
 
     // Folder upload: the subfolder is created, a symlink inside the folder is skipped.
-    tokio::time::timeout(WAIT, up(None)).await.unwrap().unwrap();
+    uploaded(tokio::time::timeout(WAIT, up(None)).await.unwrap());
     assert_eq!(remote("/target"), Some(None));
     assert_eq!(remote("/target/sub"), Some(None));
     assert_eq!(remote("/target/a.txt"), Some(Some(b"A".to_vec())));
@@ -1343,14 +1357,11 @@ async fn ftp_folder_transfers_conflicts_and_chmod() {
         .unwrap()
         .insert("/target/a.txt".into(), Some(b"SERVER".to_vec()));
     let skip = Some(ftp::Conflict::Skip);
-    tokio::time::timeout(WAIT, up(skip)).await.unwrap().unwrap();
+    uploaded(tokio::time::timeout(WAIT, up(skip)).await.unwrap());
     assert_eq!(remote("/target/a.txt"), Some(Some(b"SERVER".to_vec())));
     // The date in the server listing (2024) is older than the local file: "newer" overwrites.
     let newer = Some(ftp::Conflict::Newer);
-    tokio::time::timeout(WAIT, up(newer))
-        .await
-        .unwrap()
-        .unwrap();
+    uploaded(tokio::time::timeout(WAIT, up(newer)).await.unwrap());
     assert_eq!(remote("/target/a.txt"), Some(Some(b"A".to_vec())));
 
     // Folder download: the same tree is created locally.
@@ -2110,9 +2121,21 @@ async fn sftp_symlinks() {
         .map(|(n, k)| (n.to_string(), k));
         assert_eq!(kinds, expected, "{}", b.name);
 
-        // A folder download does not follow the links inside it.
+        // A folder download does not follow the links inside it; they are reported as skipped.
         let dest = local_temp().join("links");
-        s.download(&links, &dest, "e2e-links-down").await.unwrap();
+        let e = s
+            .download(&links, &dest, "e2e-links-down")
+            .await
+            .unwrap_err();
+        assert!(
+            e.starts_with("err.sftp.skipped|")
+                && e.contains(r#""count":"3""#)
+                && ["dangling", "dir-link", "file-link"].iter().all(
+                    |n| e.contains(&format!(r#"\"error\":\"err.fs.special\",\"rel\":\"{n}\""#))
+                ),
+            "{}: {e}",
+            b.name
+        );
         let got: Vec<_> = local_tree(&dest).into_keys().collect();
         assert_eq!(got, ["normal.txt", "sub"], "{}", b.name);
         // A local folder that is a symlink is not written through (it could lead outside the target).
@@ -3383,4 +3406,87 @@ async fn remote_find_archive_extract() {
         s.remove(&base, true).await.unwrap();
         disconnect(&c).await;
     }
+}
+
+/// Open file descriptors of this process (Linux only; elsewhere 0, so the check is a no-op).
+fn open_fds() -> usize {
+    std::fs::read_dir("/proc/self/fd").map_or(0, |d| d.count())
+}
+
+/// Opening and closing many SSH shells, SFTP sessions, forwards and FTP sessions leaves no file descriptors,
+/// tokio tasks or state map entries behind.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn open_close_cycles_leak_nothing() {
+    const ROUNDS: usize = 50;
+    let b = in_process(Opts::default()).await;
+    let ftp_server = mem_ftp_server(mem_tree(&[("/a.txt", Some(b"a"))]), true).await;
+    let echo = echo_server().await;
+    let terms = app().state::<term::Terminals>();
+    let round = async || {
+        let c = connect_ok(&req(&b)).await;
+        let shell = Shell::open(&c, 80, 24).await;
+        shell.write("echo leak-check\n");
+        shell.wait_for(b"leak-check").await;
+        sftp::sftp_home(app().state(), app().state(), c.clone())
+            .await
+            .unwrap();
+        let port = free_port();
+        let fwd = start_forward(
+            &c,
+            json!({"kind": "local", "bindHost": "127.0.0.1", "bindPort": port,
+                   "destHost": "127.0.0.1", "destPort": echo.port()}),
+        )
+        .await;
+        let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        echo_round_trip(&mut s, b"ping").await;
+        drop(s);
+        forward::forward_stop(app().state(), fwd.clone())
+            .await
+            .unwrap();
+        term::term_close(app().state(), shell.id.clone()).unwrap();
+        disconnect(&c).await;
+        let f = mem_connect(&ftp_server).await;
+        assert_eq!(ftp_names(&f, "/").await, ["a.txt"]);
+        ftp::ftp_disconnect(app().state(), f.clone()).await.unwrap();
+
+        // Closing removes the session from every state map.
+        assert!(app().state::<SshState>().handle(&c).is_err());
+        assert!(!sftp::has_session_slot(&app().state(), &c));
+        assert!(!app().state::<term::Terminals>().contains(&shell.id));
+        let forwards = serde_json::to_value(forward::forward_list(app().state()).unwrap()).unwrap();
+        assert!(
+            forwards
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|f| f["id"] != fwd.as_str())
+        );
+        assert!(ftp::ftp_home(app().state(), f).await.is_err());
+    };
+    // Warm-up: lazily created resources (vault, runtime workers, caches) are not leaks.
+    for _ in 0..3 {
+        round().await;
+    }
+    let metrics = tokio::runtime::Handle::current().metrics();
+    // Small tolerance: idle runtime and server bookkeeping may hold a few at any moment.
+    async fn settle(what: &str, base: usize, now: impl Fn() -> usize) {
+        let start = std::time::Instant::now();
+        while now() > base + 5 {
+            assert!(
+                start.elapsed() < WAIT,
+                "{what}: baseline {base}, now {}",
+                now()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (fds, tasks, term_count) = (open_fds(), metrics.num_alive_tasks(), terms.count());
+    for _ in 0..ROUNDS {
+        round().await;
+    }
+    settle("open fds", fds, open_fds).await;
+    settle("tokio tasks", tasks, || metrics.num_alive_tasks()).await;
+    assert_eq!(terms.count(), term_count);
 }

@@ -104,6 +104,12 @@ pub struct ProfileInput {
     /// Record every terminal session of this profile to the log folder (SSH, Telnet; off by default)
     #[serde(default)]
     pub auto_log: bool,
+    /// Free-form labels for search and filtering (at most 20, each at most 32 characters)
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Free-form notes shown in the host tooltip (at most 2000 characters)
+    #[serde(default)]
+    pub notes: String,
 }
 
 #[derive(Serialize)]
@@ -245,6 +251,29 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     }
     if p.startup_command.as_deref().is_some_and(|s| len(s) > 500) {
         return Err("err.profile.startupCommand".into());
+    }
+    // Trimmed, empty ones and case-insensitive duplicates dropped (first spelling wins)
+    let mut tags: Vec<String> = Vec::new();
+    for t in p.tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
+        if !tags.iter().any(|k| k.to_lowercase() == t.to_lowercase()) {
+            tags.push(t.to_string());
+        }
+    }
+    p.tags = tags;
+    if p.tags.len() > 20
+        || p.tags
+            .iter()
+            .any(|t| len(t) > 32 || has_ctrl(t) || t.contains(','))
+    {
+        return Err("err.profile.tags".into());
+    }
+    p.notes = p.notes.trim_end().to_string();
+    if len(&p.notes) > 2000
+        || p.notes
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    {
+        return Err("err.profile.notes".into());
     }
     // Format is checked here; address/port validity when the tunnel starts (forward_start)
     let bad_host = |h: &str| h.trim().is_empty() || len(h) > 255 || has_ctrl(h);
@@ -403,11 +432,61 @@ fn delete(d: &mut vault::Payload, id: &str) -> CmdResult<()> {
     if let Some(user) = jump_user(&d.profiles, id) {
         return Err(crate::err!("err.profile.jumpInUse", name = user.name));
     }
-    d.profiles.retain(|p| p.id != id);
-    d.secrets.remove(id);
-    d.totp.remove(id);
-    d.proxy_secrets.remove(id);
+    let Some(i) = d.profiles.iter().position(|p| p.id == id) else {
+        return Ok(());
+    };
+    let profile = d.profiles.remove(i);
+    let now = vault::now_ms();
+    d.trash.retain(|t| t.profile.id != id);
+    d.trash.push(vault::TrashedProfile {
+        profile,
+        secret: d.secrets.remove(id),
+        totp: d.totp.remove(id),
+        proxy_secret: d.proxy_secrets.remove(id),
+        deleted_at: now,
+    });
+    d.purge_trash(now);
     Ok(())
+}
+
+/// Puts a deleted profile back with its secrets, and its jump host if that is in the trash too; a jump host that is
+/// gone for good is cleared.
+fn restore(d: &mut vault::Payload, id: &str) -> CmdResult<Profile> {
+    if d.profiles.iter().any(|p| p.id == id) {
+        return Err("err.profile.exists".into());
+    }
+    let i = d
+        .trash
+        .iter()
+        .rposition(|t| t.profile.id == id)
+        .ok_or("err.profile.notFound")?;
+    let t = d.trash.remove(i);
+    let mut profile = t.profile.clone();
+    // A jump host deleted after this profile comes back with it. Each step takes an entry out of the trash, so a
+    // chain ends; if it cannot come back, the link is cleared below.
+    if let Some(j) = profile.jump_profile_id.clone()
+        && !d.profiles.iter().any(|p| p.id == j)
+        && d.trash.iter().any(|t| t.profile.id == j)
+    {
+        let _ = restore(d, &j);
+    }
+    if profile
+        .jump_profile_id
+        .as_ref()
+        .is_some_and(|j| !d.profiles.iter().any(|p| &p.id == j))
+    {
+        profile.jump_profile_id = None;
+    }
+    for (map, secret) in [
+        (&mut d.secrets, &t.secret),
+        (&mut d.totp, &t.totp),
+        (&mut d.proxy_secrets, &t.proxy_secret),
+    ] {
+        if let Some(s) = secret {
+            map.insert(id.to_string(), s.clone());
+        }
+    }
+    save(d, profile)
 }
 
 #[tauri::command(async)]
@@ -520,10 +599,33 @@ pub fn profile_save(mut profile: ProfileInput) -> CmdResult<Profile> {
     vault::update(|d| save(d, profile))
 }
 
-/// Deletes the profile and its saved password.
+/// Moves the profile and its saved secrets to the vault trash (see profile_restore).
 #[tauri::command(async)]
 pub fn profile_delete(id: String) -> CmdResult<()> {
     vault::update(|d| delete(d, &id))
+}
+
+#[tauri::command(async)]
+pub fn profile_restore(id: String) -> CmdResult<Profile> {
+    vault::update(|d| restore(d, &id))
+}
+
+/// Ids of the deleted profiles that can still be restored (no secrets, no profile data).
+#[tauri::command(async)]
+pub fn profile_trash_ids() -> CmdResult<Vec<String>> {
+    vault::read(|d| Ok(d.trash.iter().map(|t| t.profile.id.clone()).collect()))
+}
+
+/// Permanently drops deleted profiles and their secrets.
+#[tauri::command(async)]
+pub fn trash_empty() -> CmdResult<()> {
+    if vault::read(|d| Ok(d.trash.is_empty()))? {
+        return Ok(());
+    }
+    vault::update(|d| {
+        d.trash.clear();
+        Ok(())
+    })
 }
 
 #[tauri::command(async)]
@@ -578,6 +680,8 @@ mod tests {
             compression: false,
             ftp_active: false,
             auto_log: false,
+            tags: Vec::new(),
+            notes: String::new(),
         }
     }
 
@@ -765,10 +869,12 @@ mod tests {
             "keepaliveSecs",
             "keyPath",
             "name",
+            "notes",
             "port",
             "protocol",
             "proxy",
             "startupCommand",
+            "tags",
             "tunnels",
             "username",
         ];
@@ -925,6 +1031,82 @@ mod tests {
     }
 
     #[test]
+    fn delete_moves_to_trash_and_restore_brings_secrets_back() {
+        let mut d = vault::Payload::empty();
+        let jump = valid("Jump");
+        let mut p = valid("P");
+        p.jump_profile_id = Some(jump.id.clone());
+        p.proxy = Some(ProxyConfig {
+            kind: ProxyKind::Http,
+            host: "proxy.example.com".into(),
+            port: 8080,
+            username: Some("alice".into()),
+        });
+        save(&mut d, jump.clone()).unwrap();
+        save(&mut d, p.clone()).unwrap();
+        d.secrets.insert(p.id.clone(), vault::Secret("pw".into()));
+        d.totp
+            .insert(p.id.clone(), vault::Secret("JBSWY3DPEHPK3PXP".into()));
+        d.proxy_secrets
+            .insert(p.id.clone(), vault::Secret("proxy-pw".into()));
+
+        delete(&mut d, &p.id).unwrap();
+        assert!(d.secrets.is_empty() && d.totp.is_empty() && d.proxy_secrets.is_empty());
+        assert_eq!(d.trash.len(), 1);
+        assert_eq!(
+            restore(&mut d, "missing").err().unwrap(),
+            "err.profile.notFound"
+        );
+
+        // The jump host was deleted after the profile: restoring the profile brings it back and keeps the link.
+        delete(&mut d, &jump.id).unwrap();
+        let back = restore(&mut d, &p.id).unwrap();
+        assert!(back.has_secret && back.has_totp && back.has_proxy_secret);
+        assert_eq!(back.profile.jump_profile_id, Some(jump.id.clone()));
+        assert!(d.profiles.iter().any(|x| x.id == jump.id));
+        assert_eq!(d.secrets[&p.id].0, "pw");
+        assert_eq!(d.totp[&p.id].0, "JBSWY3DPEHPK3PXP");
+        assert_eq!(d.proxy_secrets[&p.id].0, "proxy-pw");
+        assert!(d.trash.is_empty());
+
+        // The jump host is gone for good (purged from the trash): the link is cleared.
+        delete(&mut d, &p.id).unwrap();
+        delete(&mut d, &jump.id).unwrap();
+        d.trash.retain(|t| t.profile.id != jump.id);
+        let back = restore(&mut d, &p.id).unwrap();
+        assert_eq!(back.profile.jump_profile_id, None);
+
+        // Restoring an id that exists again fails and keeps the trash entry.
+        save(&mut d, jump.clone()).unwrap();
+        delete(&mut d, &jump.id).unwrap();
+        save(&mut d, jump.clone()).unwrap();
+        assert_eq!(
+            restore(&mut d, &jump.id).err().unwrap(),
+            "err.profile.exists"
+        );
+        assert_eq!(d.trash.len(), 1);
+    }
+
+    #[test]
+    fn trash_is_capped_by_count_and_age() {
+        let mut d = vault::Payload::empty();
+        for i in 0..vault::TRASH_MAX + 5 {
+            let p = valid(&format!("P{i}"));
+            save(&mut d, p.clone()).unwrap();
+            delete(&mut d, &p.id).unwrap();
+        }
+        assert_eq!(d.trash.len(), vault::TRASH_MAX);
+        assert_eq!(d.trash[0].profile.name, "P5", "the oldest entries go first");
+
+        d.trash[0].deleted_at = vault::now_ms() - vault::TRASH_MAX_AGE_MS - 1;
+        let p = valid("New");
+        save(&mut d, p.clone()).unwrap();
+        delete(&mut d, &p.id).unwrap();
+        assert_eq!(d.trash.len(), vault::TRASH_MAX);
+        assert!(d.trash.iter().all(|t| t.profile.name != "P5"));
+    }
+
+    #[test]
     fn proxy_secret_follows_the_proxy() {
         let mut d = vault::Payload::empty();
         let proxy = ProxyConfig {
@@ -1076,6 +1258,52 @@ mod tests {
         let mut max_cmd = input();
         max_cmd.startup_command = Some("x".repeat(500));
         validate(&mut max_cmd).unwrap();
+    }
+
+    #[test]
+    fn validate_tags_and_notes() {
+        let mut p = input();
+        p.tags = vec![" web ".into(), "".into(), "Web".into(), "prod".into()];
+        p.notes = "line 1\n\tline 2\r\n  ".into();
+        validate(&mut p).unwrap();
+        assert_eq!(p.tags, ["web", "prod"]);
+        assert_eq!(p.notes, "line 1\n\tline 2");
+
+        let cases: Vec<fn(&mut ProfileInput)> = vec![
+            |p| p.tags = (0..21).map(|i| format!("t{i}")).collect(),
+            |p| p.tags = vec!["a".repeat(33)],
+            |p| p.tags = vec!["a,b".into()],
+            |p| p.tags = vec!["a\u{7}".into()],
+        ];
+        for (i, f) in cases.into_iter().enumerate() {
+            let mut p = input();
+            f(&mut p);
+            assert_eq!(
+                validate(&mut p).unwrap_err(),
+                "err.profile.tags",
+                "case {i}"
+            );
+        }
+        let mut max = input();
+        max.tags = (0..20).map(|i| format!("{i}{}", "x".repeat(30))).collect();
+        max.notes = "n".repeat(2000);
+        validate(&mut max).unwrap();
+        for notes in ["n".repeat(2001), "a\u{1b}[31m".into()] {
+            let mut p = input();
+            p.notes = notes;
+            assert_eq!(validate(&mut p).unwrap_err(), "err.profile.notes");
+        }
+
+        // Vaults and backups written before tags/notes existed load with none; both round-trip through JSON.
+        let old: ProfileInput = serde_json::from_value(serde_json::json!({
+            "id": "", "name": "Web", "group": null, "host": "192.0.2.10", "port": 22, "username": "root",
+            "auth": "password", "keyPath": null
+        }))
+        .unwrap();
+        assert!(old.tags.is_empty() && old.notes.is_empty());
+        let back: ProfileInput =
+            serde_json::from_value(serde_json::to_value(&max).unwrap()).unwrap();
+        assert_eq!((back.tags, back.notes), (max.tags, max.notes));
     }
 
     #[test]

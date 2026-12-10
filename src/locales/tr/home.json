@@ -16,5 +16,15 @@
   "home.shortcuts": "Kısayollar",
   "home.keyCommandPalette": "Komut paleti",
   "home.keyPrevTab": "Önceki sekme",
-  "home.keyLockVault": "Kasayı kilitle"
+  "home.keyLockVault": "Kasayı kilitle",
+  "home.checklist": "Başlarken",
+  "home.checklistHide": "Başlarken listesini gizle",
+  "home.checklistDone": "tamamlandı",
+  "home.checklistHost": "Bir sunucu ekle ya da ~/.ssh/config dosyanı içe aktar",
+  "home.checklistPalette": "Komut paletini dene",
+  "home.checklistPaletteOpen": "Aç",
+  "home.checklistTheme": "Bir tema ve vurgu rengi seç",
+  "home.checklistThemeOpen": "Görünüm ayarları",
+  "home.clearRecent": "Temizle",
+  "home.clearRecentLabel": "Son oturumları temizle"
 }

@@ -1,5 +1,4 @@
 {
-  "security.cancel": "Annuler",
   "security.close": "Fermer",
   "security.loading": "Chargement…",
   "security.resetWord": "RÉINITIALISER",
@@ -70,5 +69,7 @@
   "security.vaultLocationHelp": "Stockez vault.xaxa dans un dossier synchronisé (Syncthing, Nextcloud, iCloud, Git).",
   "security.vaultLocationChoose": "Choisir un dossier",
   "security.vaultLocationReset": "Par défaut",
-  "security.vaultLocationUpdated": "Dossier du coffre mis à jour."
+  "security.vaultLocationUpdated": "Dossier du coffre mis à jour.",
+  "security.importSettings": "Appliquer aussi les paramètres enregistrés dans le fichier",
+  "security.importSettingsHelp": "Les paramètres d’éditeur, de shell, de dossier de journaux, de presse-papiers, X11 et de mises à jour restent inchangés ; la protection contre la capture d’écran et le verrouillage automatique ne peuvent que devenir plus stricts."
 }

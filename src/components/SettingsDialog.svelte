@@ -1,23 +1,30 @@
 <script lang="ts">
   import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
-  import { open as openFile } from "@tauri-apps/plugin-dialog";
+  import { open as openFile, save as saveFile } from "@tauri-apps/plugin-dialog";
   import { tick } from "svelte";
   import { version } from "../../package.json";
   import { api } from "../lib/api";
-  import { app } from "../lib/app.svelte";
+  import { app, syncTitle } from "../lib/app.svelte";
   import { AVAILABLE, rich, t } from "../lib/i18n.svelte";
+  import { DEFAULT_ACCENT } from "../lib/accent";
   import { detectLocale, LOCALES } from "../lib/locales";
   import {
     BELL_STYLES,
     clamp,
     cleanEditor,
     comboOf,
+    exportSettings,
     FIXED_SHORTCUTS,
     FONT_MAX,
     FONT_MIN,
+    importSettings,
+    isMac,
+    keyHint,
+    keyLabel,
     MAX_EDITOR_LEN,
     MAX_LIMIT_KBPS,
     OVERWRITE_POLICIES,
+    resetSettings,
     setTheme,
     settings,
     shortcut,
@@ -25,6 +32,7 @@
     SHORTCUT_LABELS,
     SHORTCUTS,
     TERMINAL_SCHEMES,
+    UI_SCALES,
     validX11Display,
     type CursorStyle,
     type ShortcutId,
@@ -46,7 +54,6 @@
   const SWITCHES = ["cursorBlink", "copyOnSelect", "ctrlCopyPaste"] as const;
   const SESSION_SWITCHES = ["restoreTabs", "autoReconnect", "confirmCloseTab"] as const;
   const NOTIFY_SWITCHES = ["notifyDisconnect", "notifyTransfer", "notifyBell"] as const;
-  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
   let autostart = $state(false);
   let autostartBusy = $state(false);
   /** Resolved default folder of automatic session logs (empty until the backend answers) */
@@ -92,14 +99,14 @@
       icon: "settings",
       label: () => t("settings.catGeneral"),
       keywords: () =>
-        `${t("settings.catGeneral")} ${t("settings.appearance")} ${t("settings.theme")} ${t("settings.language")} ${t("settings.closeToTray")} ${t("settings.sessions")} ${t("settings.restoreTabs")} ${t("settings.autoReconnect")} ${t("settings.x11Display")} ${t("settings.autostart")} ${t("settings.startMinimized")} ${t("settings.notifications")} theme language tray sessions tabs reconnect x11 display autostart startup minimized notifications`,
+        `${t("settings.catGeneral")} ${t("settings.appearance")} ${t("settings.theme")} ${t("settings.language")} ${t("settings.uiScale")} ${t("settings.accentColor")} ${t("settings.closeToTray")} ${t("settings.sessions")} ${t("settings.restoreTabs")} ${t("settings.autoReconnect")} ${t("settings.confirmCloseTab")} ${t("settings.x11Display")} ${t("settings.autostart")} ${t("settings.startMinimized")} ${t("settings.notifications")} ${t("settings.notifyDisconnect")} ${t("settings.notifyTransfer")} ${t("settings.notifyBell")} ${t("settings.backup")} ${t("settings.exportSettings")} ${t("settings.importSettings")} ${t("settings.resetSettings")} theme language scale zoom size accent colour color tray sessions tabs reconnect close confirm x11 display autostart startup minimized notifications export import backup reset defaults`,
     },
     {
       id: "terminal",
       icon: "terminal",
       label: () => t("settings.terminal"),
       keywords: () =>
-        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit`,
+        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.programTabTitle")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit`,
     },
     {
       id: "files",
@@ -113,21 +120,21 @@
       icon: "shield",
       label: () => t("settings.catSecurity"),
       keywords: () =>
-        `${t("settings.catSecurity")} ${t("settings.security")} ${t("security.autoLock")} ${t("security.contentProtection")} ${t("security.khTitle")} ${t("security.changeTitle")} ${t("security.exportTitle")} ${t("security.importTitle")} ${t("security.resetTitle")} vault password lock known hosts`,
+        `${t("settings.catSecurity")} ${t("settings.security")} ${t("security.autoLock")} ${t("security.contentProtection")} ${t("security.khTitle")} ${t("security.changeTitle")} ${t("security.exportTitle")} ${t("security.importTitle")} ${t("security.resetTitle")} ${t("security.remember")} ${t("security.vaultLocation")} vault password lock known hosts remember keychain keyring device sync folder location`,
     },
     {
       id: "shortcuts",
       icon: "zap",
       label: () => t("settings.shortcuts"),
       keywords: () =>
-        `${t("settings.shortcuts")} ${t("settings.shortcutCopyPaste")} ${t("settings.shortcutSearch")} ${t("settings.shortcutLock")} ${t("settings.shortcutsEditable")} keyboard keybindings hotkeys ctrl`,
+        `${t("settings.shortcuts")} ${t("settings.shortcutCopyPaste")} ${t("settings.shortcutSearch")} ${SHORTCUT_IDS.map((id) => t(SHORTCUT_LABELS[id])).join(" ")} ${t("settings.shortcutsEditable")} keyboard keybindings hotkeys ctrl`,
     },
     {
       id: "about",
       icon: "info",
       label: () => t("settings.catAbout"),
       keywords: () =>
-        `${t("settings.catAbout")} ${t("settings.updates")} ${t("settings.checkUpdates")} ${t("settings.checkNow")} version update about`,
+        `${t("settings.catAbout")} ${t("settings.updates")} ${t("settings.checkUpdates")} ${t("settings.autoDownloadUpdates")} ${t("settings.checkNow")} version update download about`,
     },
   ];
 
@@ -142,6 +149,50 @@
     // focus() also scrolls the section into view
     const el = document.querySelector<HTMLElement>("#st-highlight input");
     el?.focus();
+  }
+
+  let panel: HTMLDivElement | undefined = $state();
+
+  /** The first setting in the open category whose label matches the filter */
+  function searchHit(q: string): HTMLElement | null {
+    if (!panel || !q) return null;
+    const labels = panel.querySelectorAll<HTMLElement>("label, .label, h3, h4, [data-search]");
+    const hit = [...labels].find((el) => (el.dataset.search ?? el.textContent ?? "").toLowerCase().includes(q));
+    return hit?.closest<HTMLElement>("[data-setting]") ?? hit?.parentElement ?? null;
+  }
+
+  // Jumps to and highlights the matching setting, not only the category
+  $effect(() => {
+    const q = filter.trim().toLowerCase();
+    void active;
+    void tick().then(() => {
+      if (q !== filter.trim().toLowerCase()) return;
+      panel?.querySelectorAll(".search-hit").forEach((el) => el.classList.remove("search-hit"));
+      const row = searchHit(q);
+      row?.classList.add("search-hit");
+      row?.scrollIntoView?.({ block: "nearest" });
+    });
+  });
+
+  /** Enter in the search field moves focus to the highlighted setting */
+  function focusHit(e: KeyboardEvent): void {
+    if (e.key !== "Enter") return;
+    const row = panel?.querySelector<HTMLElement>(".search-hit");
+    const control = row?.querySelector<HTMLElement>("input, select, button, textarea");
+    if (!control) return;
+    e.preventDefault();
+    control.focus();
+  }
+
+  /** Vertical tablist: arrows move between categories (and open them), Home/End to the ends */
+  function tabKey(e: KeyboardEvent, i: number): void {
+    const n = visibleCategories.length;
+    const keys: Record<string, number> = { ArrowDown: (i + 1) % n, ArrowUp: (i - 1 + n) % n, Home: 0, End: n - 1 };
+    const next = keys[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    active = visibleCategories[next].id;
+    document.getElementById(`st-tab-${active}`)?.focus();
   }
 
   const visibleCategories = $derived.by(() => {
@@ -175,6 +226,38 @@
     if (writeBack) input.value = String(settings[key]);
   }
 
+  function commitLineHeight(input: HTMLInputElement, writeBack: boolean): void {
+    const n = input.valueAsNumber;
+    if (Number.isFinite(n)) settings.lineHeight = Math.min(2, Math.max(1, Math.round(n * 10) / 10));
+    if (writeBack) input.value = String(settings.lineHeight);
+  }
+
+  // ---- Settings file / reset ----
+  let resetOpen = $state(false);
+  const settingsFilters = () => [{ name: t("settings.settingsFile"), extensions: ["json"] }];
+
+  async function exportToFile(): Promise<void> {
+    try {
+      const path = await saveFile({ title: t("settings.exportSettings"), defaultPath: "xaxa-settings.json", filters: settingsFilters() });
+      if (!path) return;
+      await api.fsWriteText(path, exportSettings());
+      toast(t("settings.exported"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  async function importFromFile(): Promise<void> {
+    try {
+      const path = await openFile({ title: t("settings.importSettings"), multiple: false, directory: false, filters: settingsFilters() });
+      if (typeof path !== "string") return;
+      if (importSettings(await api.fsReadText(path))) toast(t("settings.imported"), "success");
+      else toast(t("settings.importInvalid"), "error");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
   function commitEditor(input: HTMLInputElement, writeBack: boolean): void {
     settings.externalEditor = cleanEditor(input.value);
     if (writeBack) input.value = settings.externalEditor;
@@ -196,6 +279,8 @@
   // ---- Shortcut binding ----
   let recording = $state<ShortcutId | null>(null);
   let conflict = $state("");
+  /** Alt+letter/digit/punctuation is also a shell key (readline Alt+B/F/.): allowed, with a warning */
+  let altWarning = $state("");
 
   function recordKey(e: KeyboardEvent, id: ShortcutId): void {
     if (recording !== id) return;
@@ -211,12 +296,13 @@
     const other = SHORTCUT_IDS.find((x) => x !== id && shortcut(x) === combo);
     if (other || FIXED_SHORTCUTS.includes(combo)) {
       conflict = t("settings.shortcutConflict", {
-        keys: combo,
+        keys: keyLabel(combo),
         action: other ? t(SHORTCUT_LABELS[other]) : t("settings.shortcutFixed"),
       });
       return;
     }
     conflict = "";
+    altWarning = /^Alt\+(Shift\+)?[^+]$/.test(combo) ? t("settings.shortcutAltWarning", { keys: keyLabel(combo) }) : "";
     if (combo === SHORTCUTS[id]) delete settings.shortcuts[id];
     else settings.shortcuts[id] = combo;
     recording = null;
@@ -271,27 +357,45 @@
           placeholder={t("settings.searchPlaceholder")}
           aria-label={t("settings.search")}
           bind:value={filter}
+          onkeydown={focusHit}
         />
       </div>
-      <nav class="flex flex-1 flex-col gap-0.5 overflow-y-auto" aria-label={t("settings.title")}>
-        {#each visibleCategories as cat (cat.id)}
+      <div
+        class="flex flex-1 flex-col gap-0.5 overflow-y-auto"
+        role="tablist"
+        aria-orientation="vertical"
+        aria-label={t("settings.title")}
+      >
+        {#each visibleCategories as cat, i (cat.id)}
           <button
             type="button"
+            role="tab"
+            id="st-tab-{cat.id}"
+            aria-selected={active === cat.id}
+            aria-controls="st-panel"
+            tabindex={active === cat.id ? 0 : -1}
+            onkeydown={(e) => tabKey(e, i)}
             class="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs font-medium transition-colors {active === cat.id
               ? 'bg-accent-soft text-link'
               : 'text-fg-2 hover:bg-wash hover:text-fg-strong'}"
             title={cat.label()}
-            aria-current={active === cat.id ? "page" : undefined}
             onclick={() => (active = cat.id)}
           >
             <Icon name={cat.icon} size={15} />
             <span class="min-w-0 break-words">{cat.label()}</span>
           </button>
         {/each}
-      </nav>
+      </div>
     </aside>
 
-    <div class="min-w-0 flex-1 overflow-y-auto p-5">
+    <div
+      bind:this={panel}
+      id="st-panel"
+      class="min-w-0 flex-1 overflow-y-auto p-5"
+      role={visibleCategories.length ? "tabpanel" : undefined}
+      aria-labelledby={visibleCategories.length ? `st-tab-${active}` : undefined}
+      tabindex="-1"
+    >
       {#if !visibleCategories.length}
         <p class="empty">{t("settings.noMatch")}</p>
       {:else if active === "general"}
@@ -321,6 +425,40 @@
                   <option value={l.code} lang={l.code}>{l.name}</option>
                 {/each}
               </select>
+            </div>
+            <div>
+              <span class="label" id="st-ui-scale">{t("settings.uiScale")}</span>
+              <div class="segmented" role="group" aria-labelledby="st-ui-scale">
+                {#each UI_SCALES as scale (scale)}
+                  <button
+                    type="button"
+                    class="segment"
+                    aria-pressed={settings.uiScale === scale}
+                    onclick={() => (settings.uiScale = scale)}
+                  >
+                    {scale}%
+                  </button>
+                {/each}
+              </div>
+            </div>
+            <div>
+              <label class="label" for="st-accent">{t("settings.accentColor")}</label>
+              <div class="flex items-center gap-2">
+                <input
+                  id="st-accent"
+                  type="color"
+                  class="h-8 w-12 cursor-pointer rounded-md border border-line bg-transparent p-0.5"
+                  aria-describedby="st-accent-help"
+                  value={settings.accentColor || DEFAULT_ACCENT}
+                  onchange={(e) => (settings.accentColor = e.currentTarget.value)}
+                />
+                {#if settings.accentColor}
+                  <button type="button" class="btn btn-ghost btn-sm" onclick={() => (settings.accentColor = "")}>
+                    {t("settings.accentReset")}
+                  </button>
+                {/if}
+              </div>
+              <p id="st-accent-help" class="help">{t("settings.accentColorHelp")}</p>
             </div>
             <div class="flex items-start justify-between gap-4">
               <div>
@@ -412,7 +550,7 @@
             </div>
           </section>
 
-          <section class="space-y-3 pt-5" aria-labelledby="st-h-notify">
+          <section class="space-y-3 py-5" aria-labelledby="st-h-notify">
             <h3 id="st-h-notify" class="text-sm font-semibold text-fg-strong">{t("settings.notifications")}</h3>
             {#each NOTIFY_SWITCHES as key (key)}
               <div class="flex items-start justify-between gap-4">
@@ -436,6 +574,22 @@
                 >{t("highlight.openSettings")}</button
               >
             </p>
+          </section>
+
+          <section class="space-y-3 pt-5" aria-labelledby="st-h-backup">
+            <h3 id="st-h-backup" class="text-sm font-semibold text-fg-strong">{t("settings.backup")}</h3>
+            <p class="help">{t("settings.backupHelp")}</p>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" class="btn btn-sm" onclick={exportToFile}>
+                <Icon name="download" size={13} />{t("settings.exportSettings")}
+              </button>
+              <button type="button" class="btn btn-sm" onclick={importFromFile}>
+                <Icon name="upload" size={13} />{t("settings.importSettings")}
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm text-danger" onclick={() => (resetOpen = true)}>
+                <Icon name="refresh" size={13} />{t("settings.resetSettings")}
+              </button>
+            </div>
           </section>
         </div>
       {:else if active === "terminal"}
@@ -585,6 +739,22 @@
               />
             </div>
 
+            <div class="flex items-start justify-between gap-4">
+              <div>
+                <label class="text-sm text-fg" for="st-programTabTitle">{t("settings.programTabTitle")}</label>
+                <p id="st-programTabTitle-help" class="help">{t("settings.programTabTitleHelp")}</p>
+              </div>
+              <input
+                id="st-programTabTitle"
+                type="checkbox"
+                class="switch mt-0.5"
+                role="switch"
+                aria-describedby="st-programTabTitle-help"
+                bind:checked={settings.programTabTitle}
+                onchange={() => app.tabs.forEach(syncTitle)}
+              />
+            </div>
+
             <div>
               <label class="label" for="st-osc52">
                 {t("settings.osc52Clipboard")}
@@ -610,13 +780,12 @@
                   min="1"
                   max="2"
                   step="0.1"
+                  aria-describedby="st-line-height-help"
                   value={settings.lineHeight}
-                  onchange={(e) => {
-                    const n = Number(e.currentTarget.value);
-                    settings.lineHeight = Number.isFinite(n) ? Math.min(2, Math.max(1, Math.round(n * 10) / 10)) : 1.2;
-                    e.currentTarget.value = String(settings.lineHeight);
-                  }}
+                  oninput={(e) => commitLineHeight(e.currentTarget, false)}
+                  onchange={(e) => commitLineHeight(e.currentTarget, true)}
                 />
+                <p id="st-line-height-help" class="help">{t("settings.lineHeightHelp", { min: "1.0", max: "2.0" })}</p>
               </div>
               <div>
                 <label class="label" for="st-bell">{t("settings.bellStyle")}</label>
@@ -643,7 +812,7 @@
               />
             </div>
 
-            {#if isMac}
+            {#if isMac()}
               <div class="flex items-start justify-between gap-4">
                 <div>
                   <label class="text-sm text-fg" for="st-macOptionIsMeta">{t("settings.macOptionIsMeta")}</label>
@@ -842,11 +1011,11 @@
             <h4 class="eyebrow">{t("settings.terminal")}</h4>
             <dl class="grid grid-cols-[14rem_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
               <dt dir="ltr">
-                <span class="kbd">Ctrl+Shift+C</span> / <span class="kbd">Ctrl+Shift+V</span>{#if settings.ctrlCopyPaste}
+                <span class="kbd">{keyLabel("Ctrl+Shift+C")}</span> / <span class="kbd">{keyLabel("Ctrl+Shift+V")}</span>{#if settings.ctrlCopyPaste}
                   / <span class="kbd">Ctrl+C</span> / <span class="kbd">Ctrl+V</span>{/if}
               </dt>
               <dd>{t("settings.shortcutCopyPaste")}</dd>
-              <dt dir="ltr"><span class="kbd">Ctrl+Shift+F</span></dt>
+              <dt dir="ltr"><span class="kbd">{keyLabel("Ctrl+Shift+F")}</span></dt>
               <dd>{t("settings.shortcutSearch")}</dd>
               <dt dir="ltr"><span class="kbd">Ctrl+{t("settings.wheel")}</span></dt>
               <dd>{t("settings.shortcutZoom")}</dd>
@@ -860,12 +1029,14 @@
               {t("settings.shortcutsTabs")}
             </h4>
             <dl class="grid grid-cols-[14rem_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
-              <dt dir="ltr"><span class="kbd">Ctrl+1..9</span> / <span class="kbd">Ctrl+Alt+1..9</span></dt>
+              <dt dir="ltr"><span class="kbd">{keyLabel("Ctrl+1..9")}</span> / <span class="kbd">{keyLabel("Ctrl+Alt+1..9")}</span></dt>
               <dd>{t("settings.shortcutSwitchTab")}</dd>
-              <dt dir="ltr"><span class="kbd">Ctrl+Alt+Arrow</span></dt>
+              <dt dir="ltr"><span class="kbd">{keyLabel("Ctrl+Alt+Arrow")}</span></dt>
               <dd>{t("settings.shortcutFocusPane")}</dd>
-              <dt dir="ltr"><span class="kbd">Ctrl+K</span></dt>
+              <dt dir="ltr"><span class="kbd">{keyLabel("Ctrl+K")}</span></dt>
               <dd>{t("settings.shortcutCommandPalette")}</dd>
+              <dt dir="ltr"><span class="kbd">Tab</span></dt>
+              <dd>{t("settings.shortcutFmSwitchPane")}</dd>
             </dl>
           </div>
 
@@ -879,12 +1050,12 @@
                 <li class="flex items-center justify-between gap-3">
                   <span id="sc-{id}">{t(SHORTCUT_LABELS[id])}</span>
                   <span class="flex items-center gap-1">
-                    {#if settings.shortcuts[id]}
+                    {#if settings.shortcuts[id] !== undefined}
                       <button
                         type="button"
                         class="btn-icon size-6"
                         aria-label="{t('settings.shortcutReset')}: {t(SHORTCUT_LABELS[id])}"
-                        title="{t('settings.shortcutReset')} ({SHORTCUTS[id]})"
+                        title={keyHint(t("settings.shortcutReset"), SHORTCUTS[id])}
                         onclick={() => delete settings.shortcuts[id]}
                       >
                         <Icon name="refresh" size={12} />
@@ -899,19 +1070,20 @@
                       aria-labelledby="sc-{id} scb-{id}"
                       aria-pressed={recording === id}
                       onclick={() => {
-                        conflict = "";
+                        conflict = altWarning = "";
                         recording = recording === id ? null : id;
                       }}
                       onkeydown={(e) => recordKey(e, id)}
                       onblur={() => recording === id && (recording = null)}
                     >
-                      {recording === id ? t("settings.shortcutRecord") : shortcut(id)}
+                      {recording === id ? t("settings.shortcutRecord") : keyLabel(shortcut(id)) || t("settings.shortcutOff")}
                     </button>
                   </span>
                 </li>
               {/each}
             </ul>
             {#if conflict}<p class="text-xs text-danger" role="alert">{conflict}</p>{/if}
+            {#if altWarning}<p class="text-xs text-warning" role="status">{altWarning}</p>{/if}
           </div>
 
           <div class="space-y-2">
@@ -919,9 +1091,9 @@
               {t("settings.shortcutsEditor")}
             </h4>
             <dl class="grid grid-cols-[14rem_1fr] gap-x-4 gap-y-1.5 text-xs text-fg-2">
-              <dt dir="ltr"><span class="kbd">Ctrl+S</span></dt>
+              <dt dir="ltr"><span class="kbd">{keyLabel("Ctrl+S")}</span></dt>
               <dd>{t("settings.shortcutEditorSave")}</dd>
-              <dt dir="ltr"><span class="kbd">Ctrl+F</span></dt>
+              <dt dir="ltr"><span class="kbd">{keyLabel("Ctrl+F")}</span></dt>
               <dd>{t("settings.shortcutEditorFind")}</dd>
             </dl>
           </div>
@@ -974,4 +1146,23 @@
       {/if}
     </div>
   </div>
+</Modal>
+
+<Modal bind:open={resetOpen} title={t("settings.resetSettings")} describedby="st-reset-body">
+  <p id="st-reset-body" class="text-fg-2">{t("settings.resetConfirm")}</p>
+  {#snippet footer()}
+    <!-- svelte-ignore a11y_autofocus -->
+    <button type="button" class="btn" autofocus onclick={() => (resetOpen = false)}>{t("common.cancel")}</button>
+    <button
+      type="button"
+      class="btn btn-danger"
+      onclick={() => {
+        resetSettings();
+        resetOpen = false;
+        toast(t("settings.resetDone"), "success");
+      }}
+    >
+      {t("settings.resetSettings")}
+    </button>
+  {/snippet}
 </Modal>
