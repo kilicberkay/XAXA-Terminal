@@ -2220,6 +2220,37 @@ export function handleFtpClosed({ connId, reason }: FtpClosedEvent): void {
   toast(tr("session.labeledError", { label: connection.label, error: errorText(reason) }), "error");
 }
 
+/** The target password dialog of an own-connection tab (FTP, S3, WebDAV, VNC, RDP); saving needs a profile */
+const askTargetSecret = (tab: Tab, profileId: string | null, error: string | null) =>
+  ask<SecretAnswer>({ type: "secret", kind: "password", hop: "target", target: tab.title, error, canSave: !!profileId }, tab.id);
+
+/**
+ * After an own-connection connect attempt: a tab closed meanwhile drops the new connection and a tab that never
+ * connected closes; otherwise setup() stores the tab's secret-free request, the tab takes connId and the old one goes.
+ */
+function adoptOwnConn(tab: Tab, kind: OwnConnKind, connId: string | null, profileId: string | null, setup: () => void): void {
+  if (!app.tabs.some((t) => t.id === tab.id)) {
+    if (connId) OWN_CONN_DISCONNECT[kind](connId).catch(() => {});
+    return;
+  }
+  if (!connId) {
+    if (!tab.connId) closeTab(tab.id, false);
+    return;
+  }
+  const old = tab.connId;
+  tab.lastError = null;
+  setup();
+  tab.connId = connId;
+  app.connections[connId] = { label: tab.title, profileId, status: "connected" };
+  record("conn.open", tab.title, { target: paneTarget(tab) });
+  if (old && old !== connId) {
+    delete app.connections[old];
+    // Remote desktops have no transfers or editors to move to the new connection
+    if (kind !== "vnc" && kind !== "rdp") rebindConn(old, connId);
+    OWN_CONN_DISCONNECT[kind](old).catch(() => {});
+  }
+}
+
 /** Sets up the FTP / FTPS / FTPES connection (first connection or reconnect) */
 export async function connectFtpTab(tab: Tab): Promise<void> {
   if (!tab.ftpReq || tab.connecting) return;
@@ -2255,17 +2286,7 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
         if (raw.includes("err.ftp.auth")) {
           const profile = base.profileId ? app.profiles.find((p) => p.id === base.profileId) : undefined;
           const showErr = askedSecret || !!profile?.hasSecret;
-          const a = await ask<SecretAnswer>(
-            {
-              type: "secret",
-              kind: "password",
-              hop: "target",
-              target: tab.title,
-              error: showErr ? errorText(e) : null,
-              canSave: !!base.profileId,
-            },
-            tab.id,
-          );
+          const a = await askTargetSecret(tab, base.profileId, showErr ? errorText(e) : null);
           if (!a) {
             connId = null;
             break;
@@ -2285,25 +2306,7 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
     secret = null;
     tab.connecting = false;
   }
-  if (!app.tabs.some((t) => t.id === tab.id)) {
-    if (connId) api.ftpDisconnect(connId).catch(() => {});
-    return;
-  }
-  if (!connId) {
-    if (!tab.connId) closeTab(tab.id, false);
-    return;
-  }
-  const old = tab.connId;
-  tab.lastError = null;
-  tab.ftpReq = { ...base, secret: null, saveSecret: false };
-  tab.connId = connId;
-  app.connections[connId] = { label: tab.title, profileId: base.profileId, status: "connected" };
-  record("conn.open", tab.title, { target: paneTarget(tab) });
-  if (old && old !== connId) {
-    delete app.connections[old];
-    rebindConn(old, connId);
-    api.ftpDisconnect(old).catch(() => {});
-  }
+  adoptOwnConn(tab, "ftp", connId, base.profileId, () => (tab.ftpReq = { ...base, secret: null, saveSecret: false }));
 }
 
 /** Sets up an S3 / S3-compatible connection (first connection or reconnect) */
@@ -2323,17 +2326,7 @@ export async function connectS3Tab(tab: Tab): Promise<void> {
           if (saveSecret) void loadProfiles();
           break;
         }
-        const a = await ask<SecretAnswer>(
-          {
-            type: "secret",
-            kind: "password",
-            hop: "target",
-            target: tab.title,
-            error: res.status === "authFailed" ? errorText(res.message) : null,
-            canSave: !!base.profileId,
-          },
-          tab.id,
-        );
+        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null);
         if (!a) {
           connId = null;
           break;
@@ -2351,25 +2344,7 @@ export async function connectS3Tab(tab: Tab): Promise<void> {
     secret = null;
     tab.connecting = false;
   }
-  if (!app.tabs.some((t) => t.id === tab.id)) {
-    if (connId) api.s3Disconnect(connId).catch(() => {});
-    return;
-  }
-  if (!connId) {
-    if (!tab.connId) closeTab(tab.id, false);
-    return;
-  }
-  const old = tab.connId;
-  tab.lastError = null;
-  tab.s3Req = { ...base, secret: null, saveSecret: false };
-  tab.connId = connId;
-  app.connections[connId] = { label: tab.title, profileId: base.profileId, status: "connected" };
-  record("conn.open", tab.title, { target: paneTarget(tab) });
-  if (old && old !== connId) {
-    delete app.connections[old];
-    rebindConn(old, connId);
-    api.s3Disconnect(old).catch(() => {});
-  }
+  adoptOwnConn(tab, "s3", connId, base.profileId, () => (tab.s3Req = { ...base, secret: null, saveSecret: false }));
 }
 
 /** Sets up a WebDAV / WebDAVS connection (first connection or reconnect) */
@@ -2389,17 +2364,7 @@ export async function connectWebDavTab(tab: Tab): Promise<void> {
           if (saveSecret) void loadProfiles();
           break;
         }
-        const a = await ask<SecretAnswer>(
-          {
-            type: "secret",
-            kind: "password",
-            hop: "target",
-            target: tab.title,
-            error: res.status === "authFailed" ? errorText(res.message) : null,
-            canSave: !!base.profileId,
-          },
-          tab.id,
-        );
+        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null);
         if (!a) {
           connId = null;
           break;
@@ -2417,25 +2382,7 @@ export async function connectWebDavTab(tab: Tab): Promise<void> {
     secret = null;
     tab.connecting = false;
   }
-  if (!app.tabs.some((t) => t.id === tab.id)) {
-    if (connId) api.webdavDisconnect(connId).catch(() => {});
-    return;
-  }
-  if (!connId) {
-    if (!tab.connId) closeTab(tab.id, false);
-    return;
-  }
-  const old = tab.connId;
-  tab.lastError = null;
-  tab.webdavReq = { ...base, secret: null, saveSecret: false };
-  tab.connId = connId;
-  app.connections[connId] = { label: tab.title, profileId: base.profileId, status: "connected" };
-  record("conn.open", tab.title, { target: paneTarget(tab) });
-  if (old && old !== connId) {
-    delete app.connections[old];
-    rebindConn(old, connId);
-    api.webdavDisconnect(old).catch(() => {});
-  }
+  adoptOwnConn(tab, "webdav", connId, base.profileId, () => (tab.webdavReq = { ...base, secret: null, saveSecret: false }));
 }
 
 // ---- VNC Remote Desktop ----
@@ -2502,17 +2449,7 @@ export async function connectVncTab(tab: Tab): Promise<void> {
           if (saveSecret) void loadProfiles();
           break;
         }
-        const a = await ask<SecretAnswer>(
-          {
-            type: "secret",
-            kind: "password",
-            hop: "target",
-            target: tab.title,
-            error: res.status === "authFailed" ? errorText(res.message) : null,
-            canSave: !!base.profileId,
-          },
-          tab.id,
-        );
+        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null);
         if (!a) {
           connId = null;
           break;
@@ -2530,25 +2467,10 @@ export async function connectVncTab(tab: Tab): Promise<void> {
     secret = null;
     tab.connecting = false;
   }
-  if (!app.tabs.some((t) => t.id === tab.id)) {
-    if (connId) api.vncDisconnect(connId).catch(() => {});
-    return;
-  }
-  if (!connId) {
-    if (!tab.connId) closeTab(tab.id, false);
-    return;
-  }
-  const old = tab.connId;
-  tab.lastError = null;
-  tab.vncReq = { ...base, secret: null, saveSecret: false };
-  tab.vncMeta = meta;
-  tab.connId = connId;
-  app.connections[connId] = { label: tab.title, profileId: base.profileId, status: "connected" };
-  record("conn.open", tab.title, { target: paneTarget(tab) });
-  if (old && old !== connId) {
-    delete app.connections[old];
-    api.vncDisconnect(old).catch(() => {});
-  }
+  adoptOwnConn(tab, "vnc", connId, base.profileId, () => {
+    tab.vncReq = { ...base, secret: null, saveSecret: false };
+    tab.vncMeta = meta;
+  });
 }
 
 /** Sets up an RDP remote desktop connection (first connection or reconnect) */
@@ -2581,17 +2503,7 @@ export async function connectRdpTab(tab: Tab): Promise<void> {
           await api.rdpTrustCert(res.host, res.port, res.fingerprint);
           continue;
         }
-        const a = await ask<SecretAnswer>(
-          {
-            type: "secret",
-            kind: "password",
-            hop: "target",
-            target: tab.title,
-            error: res.status === "authFailed" ? errorText(res.message) : null,
-            canSave: !!base.profileId,
-          },
-          tab.id,
-        );
+        const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null);
         if (!a) {
           connId = null;
           break;
@@ -2609,25 +2521,10 @@ export async function connectRdpTab(tab: Tab): Promise<void> {
     secret = null;
     tab.connecting = false;
   }
-  if (!app.tabs.some((t) => t.id === tab.id)) {
-    if (connId) api.rdpDisconnect(connId).catch(() => {});
-    return;
-  }
-  if (!connId) {
-    if (!tab.connId) closeTab(tab.id, false);
-    return;
-  }
-  const old = tab.connId;
-  tab.lastError = null;
-  tab.rdpReq = { ...base, secret: null, saveSecret: false };
-  tab.vncMeta = meta;
-  tab.connId = connId;
-  app.connections[connId] = { label: tab.title, profileId: base.profileId, status: "connected" };
-  record("conn.open", tab.title, { target: paneTarget(tab) });
-  if (old && old !== connId) {
-    delete app.connections[old];
-    api.rdpDisconnect(old).catch(() => {});
-  }
+  adoptOwnConn(tab, "rdp", connId, base.profileId, () => {
+    tab.rdpReq = { ...base, secret: null, saveSecret: false };
+    tab.vncMeta = meta;
+  });
 }
 
 // The event may arrive before the IPC response that returns the connection.

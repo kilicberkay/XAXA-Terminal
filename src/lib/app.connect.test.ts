@@ -842,6 +842,8 @@ describe("own-connection tabs (S3, WebDAV, VNC, RDP)", () => {
     expect(a.tabStatus(tab)).toBe("closed");
     expect(a.liveSessions().map((s) => s.id)).toEqual(["c1"]);
     expect(a.reconnectState(tab)).toBe("reconnect");
+    const { enqueue } = await import("./transfers.svelte");
+    const held = enqueue({ connId: "x1", direction: "upload", from: "/l/a", to: "/r/a", name: "a" }, undefined, true);
 
     a.reconnectTab(tab);
     await settle();
@@ -849,6 +851,8 @@ describe("own-connection tabs (S3, WebDAV, VNC, RDP)", () => {
     expect(a.tabStatus(tab)).toBe("connected");
     expect(a.app.connections.x1).toBeUndefined();
     expect(a.io.of(`${kind}_disconnect`)).toEqual([{ connId: "x1" }, { connId: "x1" }]);
+    // Only file connections move their transfers to the new connection
+    expect(held.connId).toBe(kind === "vnc" || kind === "rdp" ? "x1" : "x2");
   });
 
   it.each(kinds)("$kind: reopening uses the saved profile if it still exists, else the closed request without secrets", async ({ kind, protocol, port, hostField, ok }) => {
