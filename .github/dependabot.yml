@@ -12,7 +12,13 @@ updates:
     directory: /src-tauri
     schedule:
       interval: weekly
+    # A dependency joins the first group it matches, so the lockstep groups come first.
     groups:
+      # `#[implement]` needs windows and windows-core at the same version, majors included.
+      windows:
+        patterns: ["windows", "windows-*"]
+      russh:
+        patterns: ["russh", "russh-*"]
       cargo-minor-patch:
         update-types: [minor, patch]
 

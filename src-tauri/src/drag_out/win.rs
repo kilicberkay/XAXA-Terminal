@@ -97,6 +97,12 @@ struct SendStream(IStream);
 // The marshaling stream exists to carry the interface to another thread.
 unsafe impl Send for SendStream {}
 
+/// The shell's data object, created in and only called from the MTA.
+struct MtaDataObject(IDataObject);
+// `#[implement]` requires Send + Sync; MTA interface pointers may be used from any MTA thread.
+unsafe impl Send for MtaDataObject {}
+unsafe impl Sync for MtaDataObject {}
+
 /// Creates the data object in the MTA and returns it marshaled for the calling thread.
 fn create(fetch: Fetch, end: End, started: Arc<AtomicBool>) -> Result<SendStream> {
     static MTA: OnceLock<Result<()>> = OnceLock::new();
@@ -109,10 +115,10 @@ fn create(fetch: Fetch, end: End, started: Arc<AtomicBool>) -> Result<SendStream
             let inner: IDataObject = SHCreateDataObject(None, None, None::<&IDataObject>)?;
             let object: IDataObject = DataObject {
                 fetch,
-                end: Some(end),
+                end: Mutex::new(Some(end)),
                 items: Mutex::new(None),
                 started,
-                inner,
+                inner: MtaDataObject(inner),
             }
             .into();
             CoMarshalInterThreadInterfaceInStream(&IDataObject::IID, &object).map(SendStream)
@@ -155,17 +161,19 @@ fn request(f: &FORMATETC) -> Option<Request> {
 #[implement(IDataObject, IDataObjectAsyncCapability)]
 struct DataObject {
     fetch: Fetch,
-    end: Option<End>,
+    /// Behind a mutex only for `Sync`; taken once in `Drop`.
+    end: Mutex<Option<End>>,
     /// `None` until fetched; `Some(None)` when the download failed.
     items: Mutex<Option<Option<Vec<Item>>>>,
     started: Arc<AtomicBool>,
     /// Keeps the formats the shell stores on the object (drop description, drag image…).
-    inner: IDataObject,
+    inner: MtaDataObject,
 }
 
 impl Drop for DataObject {
     fn drop(&mut self) {
-        if let Some(end) = self.end.take() {
+        let end = self.end.get_mut().unwrap_or_else(PoisonError::into_inner);
+        if let Some(end) = end.take() {
             end();
         }
     }
@@ -191,7 +199,7 @@ impl IDataObject_Impl for DataObject_Impl {
         match request(f) {
             Some(Request::Descriptor) => self.with_items(descriptor),
             Some(Request::Contents(index)) => self.with_items(|items| contents(items, index)),
-            None => unsafe { self.inner.GetData(f) },
+            None => unsafe { self.inner.0.GetData(f) },
         }
     }
 
@@ -202,17 +210,17 @@ impl IDataObject_Impl for DataObject_Impl {
     fn QueryGetData(&self, f: *const FORMATETC) -> HRESULT {
         match unsafe { f.as_ref() } {
             Some(f) if request(f).is_some() => S_OK,
-            Some(f) => unsafe { self.inner.QueryGetData(f) },
+            Some(f) => unsafe { self.inner.0.QueryGetData(f) },
             None => E_INVALIDARG,
         }
     }
 
     fn GetCanonicalFormatEtc(&self, f: *const FORMATETC, out: *mut FORMATETC) -> HRESULT {
-        unsafe { self.inner.GetCanonicalFormatEtc(f, out) }
+        unsafe { self.inner.0.GetCanonicalFormatEtc(f, out) }
     }
 
     fn SetData(&self, f: *const FORMATETC, medium: *const STGMEDIUM, release: BOOL) -> Result<()> {
-        unsafe { self.inner.SetData(f, medium, release.as_bool()) }
+        unsafe { self.inner.0.SetData(f, medium, release.as_bool()) }
     }
 
     fn EnumFormatEtc(&self, direction: u32) -> Result<IEnumFORMATETC> {
