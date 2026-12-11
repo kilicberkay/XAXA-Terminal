@@ -27,7 +27,6 @@
   "fmTransfers.transferred": "Aktarılan",
   "fmTransfers.duration": "Süre",
   "fmTransfers.speed": "Ortalama hız",
-  "fmTransfers.clear": "Temizle",
   "fmTransfers.clearDone": "Tamamlananları temizle",
   "fmTransfers.clearFailed": "Başarısızları temizle",
   "fmTransfers.completedCount": "{count} tamamlandı",

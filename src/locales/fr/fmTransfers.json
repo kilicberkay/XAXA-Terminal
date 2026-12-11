@@ -31,7 +31,6 @@
   "fmTransfers.transferred": "Transféré",
   "fmTransfers.duration": "Durée",
   "fmTransfers.speed": "Vitesse moyenne",
-  "fmTransfers.clear": "Effacer",
   "fmTransfers.clearDone": "Effacer les terminés",
   "fmTransfers.clearFailed": "Effacer les échecs",
   "fmTransfers.completedCount": "{count} terminés",

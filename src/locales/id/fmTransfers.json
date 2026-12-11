@@ -27,7 +27,6 @@
   "fmTransfers.transferred": "Ditransfer",
   "fmTransfers.duration": "Durasi",
   "fmTransfers.speed": "Kecepatan rata-rata",
-  "fmTransfers.clear": "Bersihkan",
   "fmTransfers.clearDone": "Bersihkan yang selesai",
   "fmTransfers.clearFailed": "Bersihkan yang gagal",
   "fmTransfers.completedCount": "{count} selesai",

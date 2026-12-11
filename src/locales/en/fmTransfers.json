@@ -28,7 +28,6 @@
   "fmTransfers.transferred": "Transferred",
   "fmTransfers.duration": "Duration",
   "fmTransfers.speed": "Average speed",
-  "fmTransfers.clear": "Clear",
   "fmTransfers.clearDone": "Clear completed",
   "fmTransfers.clearFailed": "Clear failed",
   "fmTransfers.completedCount": "{count} completed",
