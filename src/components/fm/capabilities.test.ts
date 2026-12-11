@@ -4,6 +4,7 @@ import { ipc } from "../../lib/test-utils";
 import {
   canChmod,
   canCompress,
+  canPause,
   canRemoteFind,
   canServerCopy,
   canSymlink,
@@ -25,6 +26,7 @@ describe("file protocol capabilities", () => {
       canCompress: true,
       canSymlink: true,
       canResume: true,
+      canPause: true,
       canServerCopy: true,
       canExternalEdit: true,
       canReadBytes: true,
@@ -35,6 +37,7 @@ describe("file protocol capabilities", () => {
     expect(canCompress("ftp")).toBe(false);
     expect(canSymlink("ftp")).toBe(false);
     expect(fileCapabilities("ftp").canResume).toBe(false);
+    expect(canPause("ftp")).toBe(true);
     expect(canServerCopy("ftp")).toBe(false);
 
     for (const proto of ["s3", "webdav"] as const) {
@@ -43,6 +46,8 @@ describe("file protocol capabilities", () => {
       expect(canCompress(proto)).toBe(false);
       expect(canSymlink(proto)).toBe(false);
       expect(fileCapabilities(proto).canResume).toBe(false);
+      // No ranged resume: a pause flag would be ignored and the transfer would run to completion
+      expect(canPause(proto)).toBe(false);
       expect(canServerCopy(proto)).toBe(false);
       expect(fileCapabilities(proto).canExternalEdit).toBe(false);
       expect(fileCapabilities(proto).canReadBytes).toBe(false);

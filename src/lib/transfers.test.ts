@@ -308,6 +308,22 @@ describe("pause, resume, retry", () => {
     expect(onDone).toHaveBeenCalledOnce();
   });
 
+  it("S3/WebDAV transfers cannot be paused: no backend call, they keep running or waiting", async () => {
+    io.handlers.s3_upload = () => new Promise(() => {});
+    settings.transferParallel = 1;
+    m.enqueue({ ...up("a"), protocol: "s3" });
+    m.enqueue({ ...up("b"), protocol: "webdav" });
+    await settle();
+    expect(m.canPauseTransfer(byName("a"))).toBe(false);
+    await m.pauseTransfer(byName("a").id);
+    await m.pauseTransfer(byName("b").id);
+    m.pauseAll("c1");
+    await settle();
+    expect(io.of("transfer_pause")).toEqual([]);
+    expect(m.transfers.map((t) => t.status)).toEqual(["running", "queued"]);
+    expect(m.canPauseTransfer({ ...byName("a"), protocol: undefined, ftp: true })).toBe(true);
+  });
+
   it("an 'err.transfer.paused' error counts as a pause even without a request", async () => {
     m.enqueue(up("a"));
     await settle();
