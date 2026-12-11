@@ -24,5 +24,7 @@
   "update.restart": "Mulai ulang",
   "update.install": "Unduh dan pasang",
   "update.ready": "Pembaruan diunduh dan diverifikasi. Klik Pasang.",
-  "update.apply": "Pasang"
+  "update.apply": "Pasang",
+  "update.packageNote": "Dipasang melalui paket sistem: unduh .deb atau .rpm baru dari halaman rilis, lalu pasang.",
+  "update.openRelease": "Buka halaman rilis"
 }

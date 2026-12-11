@@ -1,8 +1,10 @@
 <script lang="ts">
   import { app, liveConnections } from "../lib/app.svelte";
   import { fmtDate as fmt, fmtNumber, t } from "../lib/i18n.svelte";
+  import { api } from "../lib/api";
   import { settings } from "../lib/settings.svelte";
-  import { autoCheck, downloadAndInstall, restart, startAutoChecks, updates } from "../lib/updates.svelte";
+  import { errorText, toast } from "../lib/toast.svelte";
+  import { autoCheck, downloadAndInstall, releaseUrl, restart, startAutoChecks, updates } from "../lib/updates.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -36,7 +38,7 @@
   </button>
 {/if}
 
-{#if unlocked && settings.checkUpdates === null && !updates.managed}
+{#if unlocked && settings.checkUpdates === null && (!updates.managed || updates.packaged)}
   <!-- Existing users are asked once; no request is sent until they answer -->
   <div
     class="toast fixed end-4 bottom-10 z-50 w-80 max-w-[calc(100vw-2rem)] text-xs"
@@ -78,7 +80,11 @@
       {/if}
       <p class="flex items-start gap-2 rounded-lg bg-accent-soft px-3 py-2 text-xs text-fg-2">
         <Icon name="alert" size={14} class="mt-0.5 shrink-0 text-link" />
-        <span>{t(live ? "update.restartWarningLive" : "update.restartWarning", { count: live })}</span>
+        <span
+          >{updates.managed
+            ? t("update.packageNote")
+            : t(live ? "update.restartWarningLive" : "update.restartWarning", { count: live })}</span
+        >
       </p>
       {#if updates.phase === "downloading"}
         <div class="space-y-1">
@@ -97,7 +103,15 @@
     </div>
     {#snippet footer()}
       <button type="button" class="btn" onclick={() => (updates.dialogOpen = false)}>{t("update.close")}</button>
-      {#if updates.phase === "installed"}
+      {#if updates.managed}
+        <button
+          type="button"
+          class="btn btn-primary"
+          onclick={() => api.openExternalUrl(releaseUrl(u.version)).catch((e) => toast(errorText(e), "error"))}
+        >
+          <Icon name="github" size={14} />{t("update.openRelease")}
+        </button>
+      {:else if updates.phase === "installed"}
         <button type="button" class="btn btn-primary" onclick={restart}><Icon name="refresh" size={14} />{t("update.restart")}</button>
       {:else}
         <button

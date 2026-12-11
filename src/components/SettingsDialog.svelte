@@ -1102,6 +1102,9 @@
       {:else if active === "about"}
         <section class="space-y-4" aria-labelledby="st-h-upd">
           <h3 id="st-h-upd" class="text-sm font-semibold text-fg-strong">{t("settings.updates")}</h3>
+          {#if updates.packaged}
+            <p class="help">{t("update.packageNote")}</p>
+          {/if}
           <div class="flex items-start justify-between gap-4">
             <div>
               <label class="text-sm text-fg" for="st-checkUpdates">{t("settings.checkUpdates")}</label>

@@ -25,5 +25,7 @@
   "update.restart": "Restart",
   "update.install": "Download and install",
   "update.ready": "Update downloaded and verified. Click Install to apply.",
-  "update.apply": "Install"
+  "update.apply": "Install",
+  "update.packageNote": "Installed via a system package: download the new .deb or .rpm from the release page and install it.",
+  "update.openRelease": "Open release page"
 }

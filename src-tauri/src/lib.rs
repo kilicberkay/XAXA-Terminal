@@ -392,17 +392,34 @@ fn updates_managed_externally_at(marker: &std::path::Path) -> bool {
     cfg!(target_os = "linux") && marker.exists()
 }
 
-/// In distributions installed by a package manager (Arch PKGBUILD marker file or a non-AppImage Linux package)
-/// in-app updates are disabled.
+/// None: the in-app updater installs updates. "external": portable mode or a package manager (Arch PKGBUILD
+/// marker file) updates the app. "package": a non-AppImage Linux package (.deb/.rpm) with no repository behind
+/// it, so the app still checks for updates but only points at the release page.
+fn update_management(
+    portable: bool,
+    pacman_marker: bool,
+    linux_package: bool,
+) -> Option<&'static str> {
+    if portable || pacman_marker {
+        Some("external")
+    } else if linux_package {
+        Some("package")
+    } else {
+        None
+    }
+}
+
 #[tauri::command]
-fn updates_managed_externally() -> bool {
-    vault::portable_data_dir().is_some()
-        || updates_managed_externally_at(std::path::Path::new(
+fn updates_managed_externally() -> Option<&'static str> {
+    update_management(
+        vault::portable_data_dir().is_some(),
+        updates_managed_externally_at(std::path::Path::new(
             "/usr/share/xaxa-terminal/package-manager",
-        ))
-        || (cfg!(target_os = "linux")
+        )),
+        cfg!(target_os = "linux")
             && !cfg!(debug_assertions)
-            && std::env::var_os("APPIMAGE").is_none())
+            && std::env::var_os("APPIMAGE").is_none(),
+    )
 }
 
 fn validate_external_url(url: &str) -> types::CmdResult<&str> {
@@ -937,5 +954,15 @@ mod tests {
             cfg!(target_os = "linux")
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_management_kinds() {
+        assert_eq!(update_management(false, false, false), None);
+        assert_eq!(update_management(false, false, true), Some("package"));
+        // Portable mode and the pacman marker win over the generic Linux package guess
+        assert_eq!(update_management(true, false, true), Some("external"));
+        assert_eq!(update_management(false, true, true), Some("external"));
+        assert_eq!(update_management(true, false, false), Some("external"));
     }
 }

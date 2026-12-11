@@ -66,12 +66,19 @@ export const updates = $state({
   /** 0..1; null if the size is unknown */
   progress: null as number | null,
   dialogOpen: false,
-  /** A package manager updates the app (Arch): no checks and no prompt card */
+  /** No in-app install: portable mode, a package manager (Arch) or a .deb/.rpm */
   managed: false,
+  /** .deb/.rpm with no repository behind it: checks still run, the new version comes from the release page */
+  packaged: false,
 });
 
-const managedReady = api.updatesManagedExternally().then(
-  (m) => (updates.managed = m),
+/** true: no checks at all (portable mode or a package manager updates the app) */
+const checksOff = api.updatesManagedExternally().then(
+  (m) => {
+    updates.managed = !!m;
+    updates.packaged = m === "package";
+    return updates.managed && !updates.packaged;
+  },
   () => false,
 );
 
@@ -86,7 +93,7 @@ export async function checkNow(): Promise<Update | null> {
   let run: Promise<Update | null> | null = null;
   run = (async () => {
     try {
-      if (await managedReady) throw new Error(t("update.managed"));
+      if (await checksOff) throw new Error(t("update.managed"));
       updates.checking = true;
       try {
         const next = await check({ timeout: 30_000 });
@@ -113,7 +120,7 @@ export async function checkNow(): Promise<Update | null> {
 /** Automatic check: only if allowed; errors like no network / dev build are skipped silently */
 export async function autoCheck(): Promise<void> {
   if (settings.checkUpdates !== true || updates.checking || inflight) return;
-  if (await managedReady) return;
+  if (await checksOff) return;
   if (settings.checkUpdates !== true || updates.checking || inflight) return;
   try {
     const found = await checkNow();
@@ -128,7 +135,7 @@ export async function autoCheck(): Promise<void> {
 /** Silently downloads in the background and verifies the minisign signature; install happens on user approval or on exit. */
 export async function downloadInBackground(): Promise<void> {
   const u = updates.available;
-  if (!u || updates.phase !== "idle" || typeof u.download !== "function") return;
+  if (!u || updates.managed || updates.phase !== "idle" || typeof u.download !== "function") return;
   updates.phase = "downloading";
   updates.progress = null;
   let total = 0;
@@ -161,7 +168,7 @@ export function startAutoChecks(): void {
 
 export async function downloadAndInstall(): Promise<void> {
   const u = updates.available;
-  if (!u || (updates.phase !== "idle" && updates.phase !== "ready")) return;
+  if (!u || updates.managed || (updates.phase !== "idle" && updates.phase !== "ready")) return;
   const alreadyDownloaded = updates.phase === "ready";
   updates.phase = "downloading";
   updates.progress = alreadyDownloaded ? 1 : null;

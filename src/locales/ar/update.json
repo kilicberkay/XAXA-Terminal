@@ -29,5 +29,7 @@
   "update.restart": "إعادة التشغيل",
   "update.install": "تنزيل وتثبيت",
   "update.ready": "تم تنزيل التحديث والتحقق منه. انقر على تثبيت.",
-  "update.apply": "تثبيت"
+  "update.apply": "تثبيت",
+  "update.packageNote": "مثبّت عبر حزمة نظام: نزّل ملف .deb أو .rpm الجديد من صفحة الإصدار وثبّته.",
+  "update.openRelease": "فتح صفحة الإصدار"
 }
