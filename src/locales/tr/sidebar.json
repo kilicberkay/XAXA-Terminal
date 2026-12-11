@@ -127,5 +127,6 @@
   "sidebar.tagsRemove": "Etiket kaldır",
   "sidebar.actions": "İşlemler…",
   "sidebar.searchHint": "Ad, kullanıcı, sunucu, grup veya etikete göre filtrele",
-  "sidebar.loadFailed": "Kayıtlı oturumlar yüklenemedi."
+  "sidebar.loadFailed": "Kayıtlı oturumlar yüklenemedi.",
+  "sidebar.rowHelpSerial": "{name} — çift tıkla veya Enter: Seri port terminali"
 }

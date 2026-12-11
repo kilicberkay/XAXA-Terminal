@@ -37,5 +37,6 @@
     "one": "{count} onglet",
     "many": "{count} d'onglets",
     "other": "{count} onglets"
-  }
+  },
+  "palette.quickConnect": "Connexion rapide : {target}"
 }

@@ -38,5 +38,6 @@
     "few": "{count} вкладки",
     "many": "{count} вкладок",
     "other": "{count} вкладки"
-  }
+  },
+  "palette.quickConnect": "Быстрое подключение: {target}"
 }

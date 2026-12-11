@@ -24,25 +24,16 @@
     tabColor,
     tabStatus,
     type Tab,
-    type TabKind,
   } from "../lib/app.svelte";
   import type { ProfileColor } from "../lib/api";
   import { isRtl, t } from "../lib/i18n.svelte";
+  import { tabKindIcon } from "../lib/protocols";
   import { keyHint, shortcut } from "../lib/settings.svelte";
   import { moveTabToWindow } from "../lib/tabWindows.svelte";
   import { MAIN_WINDOW, tabWindow } from "../lib/windowRole";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
-  import Icon, { type IconName } from "./Icon.svelte";
+  import Icon from "./Icon.svelte";
 
-  const ICON: Record<TabKind, IconName> = {
-    local: "terminal",
-    ssh: "server",
-    sftp: "sftp",
-    ftp: "sftp",
-    telnet: "terminal",
-    forwards: "network",
-    serial: "usb",
-  };
   const DOT = { connecting: "bg-warning-border animate-pulse", connected: "bg-success-border", closed: "bg-muted" };
   const COLORS = Object.keys(COLOR_CLASS) as ProfileColor[];
 
@@ -238,7 +229,7 @@
       opener: el,
       items: ordered.map((tab) => ({
         label: tab.title,
-        icon: ICON[tab.kind],
+        icon: tabKindIcon(tab.kind),
         checked: tab.id === app.activeId,
         run: () => (app.activeId = tab.id),
       })),
@@ -329,7 +320,7 @@
         {#if dropAt === i}<span class="absolute inset-y-1 -start-px w-0.5 rounded-full bg-primary-500"></span>{/if}
         {#if editingId === tab.id}
           <div class="flex h-full min-w-0 flex-1 items-center gap-1.5 pe-1 ps-3">
-            <Icon name={ICON[tab.kind]} size={14} class={active ? "text-link" : "text-muted"} />
+            <Icon name={tabKindIcon(tab.kind)} size={14} class={active ? "text-link" : "text-muted"} />
             <input
               bind:this={editInput}
               bind:value={editTitle}
@@ -385,7 +376,7 @@
             onmousedown={(e) => e.button === 1 && e.preventDefault()}
             onauxclick={(e) => e.button === 1 && void requestClose(tab)}
           >
-            <Icon name={ICON[tab.kind]} size={14} class={active ? "text-link" : "text-muted"} />
+            <Icon name={tabKindIcon(tab.kind)} size={14} class={active ? "text-link" : "text-muted"} />
             <span class="truncate {active ? 'font-medium' : ''}">{tab.title}</span>
             {#if color}<span class="sr-only">({t(`profile.color_${color}`)})</span>{/if}
             {#if broadcasting}

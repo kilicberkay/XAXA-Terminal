@@ -233,6 +233,10 @@ fn protocol_key(p: Protocol) -> u8 {
         Protocol::Ftpes => 3,
         Protocol::Telnet => 4,
         Protocol::Serial => 5,
+        Protocol::S3 => 6,
+        Protocol::WebDav => 7,
+        Protocol::WebDavs => 8,
+        Protocol::Vnc => 9,
     }
 }
 

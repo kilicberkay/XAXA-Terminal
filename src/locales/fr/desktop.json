@@ -1,0 +1,18 @@
+{
+  "desktop.sshTunnel": "Tunnel SSH",
+  "desktop.releaseHint": "Ctrl+Alt+Début pour libérer",
+  "desktop.scale": "Changer le mode d’échelle",
+  "desktop.scaleTitle": "Basculer Ajuster / 1:1",
+  "desktop.scaleFit": "Ajuster",
+  "desktop.viewOnly": "Lecture seule",
+  "desktop.specialKeys": "Envoyer des touches spéciales",
+  "desktop.keys": "Touches",
+  "desktop.keySuper": "Super / Win",
+  "desktop.syncClipboard": "Envoyer le presse-papiers",
+  "desktop.clipboardSent": "Presse-papiers envoyé au bureau distant",
+  "desktop.screenshot": "Enregistrer une capture (PNG)",
+  "desktop.screenshotSaved": "Capture enregistrée",
+  "desktop.refresh": "Actualiser l’écran",
+  "desktop.fullscreen": "Plein écran",
+  "desktop.canvasLabel": "Bureau à distance : {target}"
+}

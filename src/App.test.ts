@@ -31,6 +31,8 @@ vi.mock("./lib/app.svelte", async (orig) => {
     splitPane: vi.fn(),
     focusAdjacentPane: vi.fn(),
     lockVault: vi.fn(),
+    liveSessions: vi.fn((...args: Parameters<typeof m.liveSessions>) => m.liveSessions(...args)),
+    disconnectSession: vi.fn((...args: Parameters<typeof m.disconnectSession>) => m.disconnectSession(...args)),
   };
 });
 
@@ -286,6 +288,42 @@ describe("App", () => {
       expect(ipc.called("ssh_disconnect")).toBe(false);
     } finally {
       delete app.connections["c9"];
+    }
+  });
+
+  it("connections drawer lists SSH, FTP, Serial, and Telnet live sessions with protocol badges", async () => {
+    vi.mocked(appMod.liveSessions).mockReturnValue([
+      { id: "c-ssh", protocol: "ssh", label: "ops@192.0.2.20:22", connId: "c-ssh" },
+      { id: "c-ftp", protocol: "ftps", label: "ftp@files.example:990", connId: "c-ftp", tabId: "t-ftp" },
+      { id: "t-ser", protocol: "serial", label: "COM3 @ 115200", tabId: "t-ser" },
+      { id: "t-tel", protocol: "telnet", label: "router.local:23", tabId: "t-tel" },
+    ]);
+    try {
+      drawer.open = "connections";
+      render(App);
+      await flush();
+      const aside = document.getElementById("app-drawer")!;
+      expect(aside.textContent).toContain("SSH");
+      expect(aside.textContent).toContain("FTPS");
+      expect(aside.textContent).toContain("SERIAL");
+      expect(aside.textContent).toContain("TELNET");
+      expect(aside.textContent).toContain("COM3 @ 115200");
+      expect(aside.textContent).toContain("router.local:23");
+
+      await fireEvent.click(screen.getByRole("button", { name: "Disconnect COM3 @ 115200" }));
+      await flush();
+      await fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+      await flush();
+      expect(appMod.disconnectSession).toHaveBeenCalledWith({
+        id: "t-ser",
+        protocol: "serial",
+        label: "COM3 @ 115200",
+        tabId: "t-ser",
+      });
+    } finally {
+      vi.mocked(appMod.liveSessions).mockReset();
+      const real = await vi.importActual<typeof import("./lib/app.svelte")>("./lib/app.svelte");
+      vi.mocked(appMod.liveSessions).mockImplementation(() => real.liveSessions());
     }
   });
 

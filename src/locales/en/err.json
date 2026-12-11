@@ -233,5 +233,9 @@
   "err.profile.tags": "At most 20 tags, each at most 32 characters, without commas.",
   "err.profile.notes": "Notes can be at most 2000 characters.",
   "err.fs.special": "Links and special files are not transferred",
-  "err.window.notTab": "This window cannot be closed this way"
+  "err.window.notTab": "This window cannot be closed this way",
+  "err.profile.proxyCommand": "ProxyCommand is invalid or too long (max 512 characters, no line breaks)",
+  "err.ssh.invalidKey": "Not a valid SSH private key",
+  "err.ssh.keyTooBig": "SSH private key is too large (max 64 KiB)",
+  "err.sftp.sudoAuth": "sudo authentication failed — check your password and try again."
 }

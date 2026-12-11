@@ -233,5 +233,9 @@
   "err.profile.tags": "En fazla 20 etiket; her biri en fazla 32 karakter olmalı ve virgül içermemeli.",
   "err.profile.notes": "Notlar en fazla 2000 karakter olabilir.",
   "err.fs.special": "Bağlantılar ve özel dosyalar aktarılmaz",
-  "err.window.notTab": "Bu pencere bu şekilde kapatılamaz"
+  "err.window.notTab": "Bu pencere bu şekilde kapatılamaz",
+  "err.profile.proxyCommand": "ProxyCommand geçersiz veya çok uzun (en fazla 512 karakter, satır sonu olmadan)",
+  "err.ssh.invalidKey": "Geçerli bir SSH özel anahtarı değil",
+  "err.ssh.keyTooBig": "SSH özel anahtarı çok büyük (en fazla 64 KiB)",
+  "err.sftp.sudoAuth": "sudo kimlik doğrulaması başarısız — parolanızı kontrol edip tekrar deneyin."
 }

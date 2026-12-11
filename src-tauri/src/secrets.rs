@@ -1,9 +1,16 @@
-//! Profile passwords/passphrases: stored in the main vault (see vault.rs), keyed by profile id.
-//! Values are never returned to the frontend. While locked, every operation is Err("err.vault.locked").
+//! Profile passwords/passphrases and vault-embedded SSH private keys: stored in the main vault (see vault.rs),
+//! keyed by profile id. Values are never returned to the frontend. While locked, every operation is
+//! Err("err.vault.locked").
+use std::path::{Path, PathBuf};
+
+use tauri::Manager;
 use zeroize::Zeroizing;
 
-use crate::types::CmdResult;
+use crate::types::{CmdResult, ReadCappedErr};
 use crate::vault::{self, Payload, Secret};
+
+/// Maximum size of a vault-embedded SSH private key (64 KiB).
+pub const MAX_SSH_KEY_BYTES: usize = 64 * 1024;
 
 pub fn get(profile_id: &str) -> CmdResult<Option<Zeroizing<String>>> {
     vault::read(|d| {
@@ -34,6 +41,131 @@ pub fn clear(profile_id: &str) -> CmdResult<()> {
     })
 }
 
+/// Validates that `pem` fits within `MAX_SSH_KEY_BYTES` and is a valid SSH private key
+/// (unencrypted or passphrase-protected).
+pub fn validate_ssh_key(pem: &str) -> CmdResult<()> {
+    let trimmed = pem.trim();
+    if trimmed.is_empty() {
+        return Err("err.ssh.invalidKey".into());
+    }
+    if pem.len() > MAX_SSH_KEY_BYTES {
+        return Err("err.ssh.keyTooBig".into());
+    }
+    match russh::keys::decode_secret_key(trimmed, None) {
+        Ok(_) | Err(russh::keys::Error::KeyIsEncrypted) => Ok(()),
+        Err(_) => {
+            // Encrypted PuTTY PPK files may fail before passphrase decryption with a different error.
+            let is_encrypted_ppk = trimmed.starts_with("PuTTY-User-Key-File-")
+                && trimmed.contains("Encryption:")
+                && !trimmed.contains("Encryption: none")
+                && trimmed.contains("Private-Lines:")
+                && trimmed.contains("Private-MAC:");
+            if is_encrypted_ppk {
+                Ok(())
+            } else {
+                Err("err.ssh.invalidKey".into())
+            }
+        }
+    }
+}
+
+/// Internal only: returns the vault-embedded SSH private key for `profile_id`.
+/// Never exposed as a Tauri command.
+pub fn get_ssh_key(profile_id: &str) -> CmdResult<Option<Zeroizing<String>>> {
+    vault::read(|d| {
+        Ok(d.ssh_keys
+            .get(profile_id)
+            .map(|s| Zeroizing::new(s.0.clone())))
+    })
+}
+
+pub fn set_ssh_key(profile_id: &str, key_pem: &str) -> CmdResult<()> {
+    validate_ssh_key(key_pem)?;
+    vault::update(|d| insert_ssh_key(d, profile_id, key_pem))
+}
+
+pub fn has_ssh_key(profile_id: &str) -> CmdResult<bool> {
+    vault::read(|d| Ok(d.ssh_keys.contains_key(profile_id)))
+}
+
+pub fn delete_ssh_key(profile_id: &str) -> CmdResult<()> {
+    vault::update(|d| {
+        d.ssh_keys.remove(profile_id);
+        Ok(())
+    })
+}
+
+/// Only for an existing profile; validates and overwrites any previous embedded key.
+fn insert_ssh_key(d: &mut Payload, profile_id: &str, key_pem: &str) -> CmdResult<()> {
+    validate_ssh_key(key_pem)?;
+    if !d.profiles.iter().any(|p| p.id == profile_id) {
+        return Err("err.profile.notFound".into());
+    }
+    d.ssh_keys
+        .insert(profile_id.to_string(), Secret(key_pem.to_string()));
+    Ok(())
+}
+
+fn expand_tilde(path: &str, home: Option<&Path>) -> PathBuf {
+    if let Some(home) = home {
+        if path == "~" {
+            return home.to_path_buf();
+        }
+        if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
+            return home.join(rest);
+        }
+    }
+    PathBuf::from(path)
+}
+
+fn read_ssh_key_file(path: &Path) -> CmdResult<Zeroizing<String>> {
+    let raw = Zeroizing::new(
+        crate::types::read_bytes_capped(path, MAX_SSH_KEY_BYTES as u64).map_err(|e| match e {
+            ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
+            ReadCappedErr::TooBig => "err.ssh.keyTooBig".to_string(),
+            ReadCappedErr::Io(io) => crate::err!("err.ssh.keyFileRead", error = io),
+        })?,
+    );
+    let pem = Zeroizing::new(
+        String::from_utf8(raw.to_vec())
+            .map_err(|e| crate::err!("err.ssh.keyFileRead", error = e))?,
+    );
+    validate_ssh_key(&pem)?;
+    Ok(pem)
+}
+
+#[tauri::command(async)]
+pub fn secret_set_ssh_key(profile_id: String, key_pem: String) -> CmdResult<()> {
+    let key_pem = Zeroizing::new(key_pem);
+    set_ssh_key(&profile_id, &key_pem)
+}
+
+#[tauri::command(async)]
+pub fn secret_import_ssh_key_file(
+    app: tauri::AppHandle,
+    profile_id: String,
+    path: String,
+) -> CmdResult<()> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || crate::profiles::is_unc_path(trimmed) {
+        return Err("err.profile.keyPath".into());
+    }
+    let home = app.path().home_dir().ok();
+    let resolved = expand_tilde(trimmed, home.as_deref());
+    let pem = read_ssh_key_file(&resolved)?;
+    set_ssh_key(&profile_id, &pem)
+}
+
+#[tauri::command(async)]
+pub fn secret_has_ssh_key(profile_id: String) -> CmdResult<bool> {
+    has_ssh_key(&profile_id)
+}
+
+#[tauri::command(async)]
+pub fn secret_delete_ssh_key(profile_id: String) -> CmdResult<()> {
+    delete_ssh_key(&profile_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,5 +189,102 @@ mod tests {
         assert_eq!(d.secrets.len(), 1);
         assert_eq!(d.secrets[&p.id].0, "two");
         assert!(insert(&mut d, "", "x").is_err());
+    }
+
+    fn ed25519_pem(seed: u8, passphrase: Option<&str>) -> String {
+        use russh::keys::ssh_key::{LineEnding, PrivateKey, private::Ed25519Keypair};
+        let kp = Ed25519Keypair::from_seed(&[seed; 32]);
+        let mut key = PrivateKey::from(kp);
+        if let Some(pass) = passphrase {
+            let mut rng: rand::rngs::StdRng = rand::SeedableRng::from_seed([seed; 32]);
+            key = key
+                .encrypt(&mut rng, pass)
+                .expect("encrypt test ed25519 key");
+        }
+        key.to_openssh(LineEnding::LF).unwrap().to_string()
+    }
+
+    #[test]
+    fn validate_ssh_key_accepts_unencrypted_and_encrypted_and_rejects_bad() {
+        let plain = ed25519_pem(1, None);
+        let encrypted = ed25519_pem(2, Some("correct-horse-battery"));
+        validate_ssh_key(&plain).unwrap();
+        validate_ssh_key(&encrypted).unwrap();
+
+        assert_eq!(validate_ssh_key("").unwrap_err(), "err.ssh.invalidKey");
+        assert_eq!(
+            validate_ssh_key("   \n\t ").unwrap_err(),
+            "err.ssh.invalidKey"
+        );
+        assert_eq!(
+            validate_ssh_key("not a private key").unwrap_err(),
+            "err.ssh.invalidKey"
+        );
+        assert_eq!(
+            validate_ssh_key("ENCRYPTED garbage").unwrap_err(),
+            "err.ssh.invalidKey"
+        );
+        let oversized = "A".repeat(MAX_SSH_KEY_BYTES + 1);
+        assert_eq!(
+            validate_ssh_key(&oversized).unwrap_err(),
+            "err.ssh.keyTooBig"
+        );
+    }
+
+    #[test]
+    fn insert_ssh_key_requires_profile_and_overwrites() {
+        let mut d = Payload::empty();
+        let p: crate::profiles::ProfileInput = serde_json::from_value(serde_json::json!({
+            "id": "6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9a10", "name": "A", "group": null, "host": "h",
+            "port": 22, "username": "u", "auth": "key", "keyPath": null
+        }))
+        .unwrap();
+        let k1 = ed25519_pem(3, None);
+        let k2 = ed25519_pem(4, Some("passphrase"));
+
+        assert_eq!(
+            insert_ssh_key(&mut d, &p.id, &k1).unwrap_err(),
+            "err.profile.notFound"
+        );
+        assert!(d.ssh_keys.is_empty());
+
+        d.profiles.push(p.clone());
+        assert_eq!(
+            insert_ssh_key(&mut d, &p.id, "garbage").unwrap_err(),
+            "err.ssh.invalidKey"
+        );
+        assert!(d.ssh_keys.is_empty());
+
+        insert_ssh_key(&mut d, &p.id, &k1).unwrap();
+        insert_ssh_key(&mut d, &p.id, &k2).unwrap();
+        assert_eq!(d.ssh_keys.len(), 1);
+        assert_eq!(d.ssh_keys[&p.id].0, k2);
+    }
+
+    #[test]
+    fn read_ssh_key_file_validates_size_and_content() {
+        let dir = std::env::temp_dir().join(format!("xaxa-ssh-key-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let good_path = dir.join("id_ed25519");
+        let pem = ed25519_pem(5, None);
+        std::fs::write(&good_path, &pem).unwrap();
+        assert_eq!(*read_ssh_key_file(&good_path).unwrap(), pem);
+
+        let bad_path = dir.join("garbage");
+        std::fs::write(&bad_path, "not a key").unwrap();
+        assert_eq!(
+            read_ssh_key_file(&bad_path).unwrap_err(),
+            "err.ssh.invalidKey"
+        );
+
+        let big_path = dir.join("big");
+        std::fs::write(&big_path, vec![b'A'; MAX_SSH_KEY_BYTES + 1]).unwrap();
+        assert_eq!(
+            read_ssh_key_file(&big_path).unwrap_err(),
+            "err.ssh.keyTooBig"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

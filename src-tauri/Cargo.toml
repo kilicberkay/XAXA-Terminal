@@ -26,7 +26,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 socket2 = "0.6"
 tauri-plugin-dialog = "2"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "net", "io-util", "fs", "macros", "time"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "net", "io-util", "fs", "macros", "time", "process"] }
 # 0.66 gates algorithms behind features: keep the 0.65 set (no CBC, 3DES, DSA or sntrup).
 russh = { version = "0.66.1", default-features = false, features = [
     "ring",
@@ -53,7 +53,18 @@ serial2 = "0.2"
 uuid = { version = "1.29.3", features = ["v4"] }
 zeroize = "1.9.2"
 aes = { version = "0.9", features = ["zeroize"] }
+des = "0.9"
+flate2 = "1"
+ironrdp = { version = "0.13", features = ["connector", "session", "input"] }
+ironrdp-tokio = "0.7"
+ironrdp-tls = { version = "0.1", features = ["rustls"] }
 sha2 = "0.11"
+hmac = "0.13"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"] }
+quick-xml = "0.42"
+url = "2"
+base64 = "0.23"
+futures-util = "0.3"
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
 tauri-plugin-updater = "2"

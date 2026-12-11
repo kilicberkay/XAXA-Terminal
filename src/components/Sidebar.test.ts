@@ -1469,14 +1469,35 @@ describe("Sidebar — keyboard, search and fixes", () => {
     expect(await find("color:blue")).toEqual([]);
   });
 
-  it("the row tooltip names the protocol's action", () => {
-    app.profiles = app.profiles.map((p) =>
-      p.id === "p3" ? { ...p, protocol: "telnet", port: 23 } : p.id === "p4" ? { ...p, protocol: "ftps", port: 21 } : p,
-    );
+  it("the row tooltip names the protocol's action", async () => {
+    app.profiles = [
+      ...app.profiles.map((p) =>
+        p.id === "p3" ? { ...p, protocol: "telnet" as const, port: 23 } : p.id === "p4" ? { ...p, protocol: "ftps" as const, port: 21 } : p,
+      ),
+      {
+        id: "p5",
+        name: "uart-dev",
+        group: null,
+        host: "/dev/ttyUSB0",
+        port: 1,
+        username: "",
+        auth: "password",
+        keyPath: null,
+        jumpProfileId: null,
+        protocol: "serial",
+        serial: { baud: 115200, dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" },
+        hasSecret: false,
+      },
+    ];
     render(Sidebar);
     expect(profileButton("web-1").title).toBe("web-1 — double-click or Enter: SSH terminal");
     expect(profileButton("test-box").title).toBe("test-box — double-click or Enter: Telnet terminal");
     expect(profileButton("nas").title).toBe("nas — double-click or Enter: FTPS file browser");
+    expect(profileButton("uart-dev").title).toBe("uart-dev — double-click or Enter: Serial terminal");
+    expect(screen.getByRole("button", { name: "Serial: uart-dev" })).toBeTruthy();
+    await fireEvent.contextMenu(profileButton("uart-dev").closest("li")!);
+    expect(screen.getByRole("menuitem", { name: "Serial" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Telnet" })).toBeNull();
   });
 
   it("the empty state offers Import from ~/.ssh/config", async () => {

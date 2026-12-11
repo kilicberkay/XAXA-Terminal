@@ -36,5 +36,6 @@
   "palette.workspaceTabs": {
     "one": "{count} tab",
     "other": "{count} tabs"
-  }
+  },
+  "palette.quickConnect": "Quick connect: {target}"
 }

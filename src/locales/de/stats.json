@@ -41,5 +41,13 @@
   "stats.load1m": "Last 1m",
   "stats.network": "Netzwerk",
   "stats.uptimeLabel": "Laufzeit",
-  "stats.disks": "Datenträger"
+  "stats.disks": "Datenträger",
+  "stats.tabOverview": "Übersicht",
+  "stats.tabContainers": "Container",
+  "stats.tabServices": "Dienste",
+  "stats.loading": "Wird geladen…",
+  "stats.noContainers": "Keine Container gefunden",
+  "stats.noServices": "Keine systemd-Dienste gefunden",
+  "stats.shell": "Shell",
+  "stats.logs": "Protokolle"
 }

@@ -25,6 +25,7 @@
   import ChmodDialog from "./ChmodDialog.svelte";
   import ContextMenu, { type MenuItem } from "../ContextMenu.svelte";
   import TextEditor from "./TextEditor.svelte";
+  import { fileCapabilities, remoteFs, type FileProtocol } from "./capabilities";
   import { caseInsensitiveLocal, crumbStart, decide, extOf, formatSize, isWinPath, joinPath, nameMatcher, parentPath, rwx, type Decision } from "./util";
   import type { OverwritePolicy } from "../../lib/settings.svelte";
 
@@ -57,7 +58,7 @@
   }: {
     side: Side;
     connId: string;
-    protocol?: "sftp" | "ftp";
+    protocol?: FileProtocol;
     /** narrow side panel: name + size only */
     compact?: boolean;
     path?: string;
@@ -95,8 +96,9 @@
 
   const uid = $props.id();
   const remote = $derived(side === "remote");
+  const caps = $derived(fileCapabilities(protocol));
+  const rfs = $derived(remoteFs(protocol, connId));
   const isFtp = $derived(remote && protocol === "ftp");
-  const isSftp = $derived(remote && protocol !== "ftp");
   // Visible columns from the pane width (22rem: Modified, 28rem: Permissions). Rows, spacers and headers all use the
   // same count: WebKit's table-fixed treats a 0-wide hidden column as auto and splits Name's width with it
   let paneWidth = $state(0);
@@ -110,8 +112,8 @@
     if (compact) return ["size"];
     const out: ColKey[] = showExt ? ["ext", "size"] : ["size"];
     if (paneWidth >= 22 * rem) out.push("mtime");
-    if (paneWidth >= 28 * rem) out.push("perms");
-    if (isSftp && paneWidth >= 34 * rem) out.push("owner");
+    if ((!remote || caps.canChmod) && paneWidth >= 28 * rem) out.push("perms");
+    if (remote && caps.hasOwner && paneWidth >= 34 * rem) out.push("owner");
     return out;
   });
   const cols = $derived(1 + extraCols.length);
@@ -310,7 +312,7 @@
   const crumbFrom = $derived(crumbFold.start);
   // The rarely used toolbar actions move into a "…" menu only when the full row of 28px icons does not fit
   // Move to… is in the toolbar of the local pane only: one more remote icon would push New folder into "…" at the default size
-  const barIcons = $derived(3 + (isSftp ? 1 : 0) + 2 + (remote ? 0 : 1) + (onupload ? 2 : 0) + (remote && ontransfer ? 1 : 0));
+  const barIcons = $derived(3 + (remote && caps.canRemoteFind ? 1 : 0) + 2 + (remote ? 0 : 1) + (onupload ? 2 : 0) + (remote && ontransfer ? 1 : 0));
   const wideBar = $derived(paneWidth === 0 || paneWidth >= barIcons * 1.75 * rem + 1.5 * rem);
 
   $effect(() => {
@@ -360,13 +362,13 @@
     if (!(await navigate(p, { initial: true, quiet: true }))) await goHome();
   }
 
-  const list = (p: string) => (isFtp ? api.ftpList(connId, p) : remote ? api.sftpList(connId, p) : api.fsList(p));
+  const list = (p: string) => (remote ? rfs.list(p) : api.fsList(p));
 
   async function goHome() {
     const seq = reqSeq;
     loading = true;
     try {
-      const home = isFtp ? await api.ftpHome(connId) : remote ? await api.sftpHome(connId) : await api.fsHome();
+      const home = remote ? await rfs.home() : await api.fsHome();
       // Do not override another navigation started meanwhile (e.g. following the terminal)
       if (seq !== reqSeq) return;
       await navigate(home, { initial: true });
@@ -548,7 +550,7 @@
   async function openEntry(e: FileEntry) {
     if (e.kind === "dir") return void navigate(e.path);
     if (e.kind === "symlink" && (await navigate(e.path, { quiet: true }))) return;
-    if (remote && imageMime(e.name)) void openPreview(e);
+    if (remote && caps.canReadBytes && imageMime(e.name)) void openPreview(e);
     else if (remote) openEditor(e);
     else if (!remote && e.kind === "file") {
       api.externalEditLocal(e.path, settings.externalEditor || null).catch((err) => toast(errorText(err), "error"));
@@ -572,15 +574,11 @@
 
   async function openPreview(e: FileEntry) {
     const mime = imageMime(e.name);
-    if (!mime) return;
+    if (!mime || (remote && !rfs.readBytes)) return;
     const seq = ++previewSeq;
     preview = { name: e.name, path: e.path, url: null };
     try {
-      const b64 = await (isFtp
-        ? api.ftpReadBytes(connId, e.path)
-        : remote
-          ? api.sftpReadBytes(connId, e.path)
-          : api.fsReadBytes(e.path));
+      const b64 = await (remote ? rfs.readBytes!(e.path) : api.fsReadBytes(e.path));
       // SVG in <img> runs no scripts; the data URL is used only in this preview
       if (seq === previewSeq && preview?.path === e.path) preview.url = `data:${mime};base64,${b64}`;
     } catch (err) {
@@ -598,7 +596,7 @@
 
   async function quickLook(e: FileEntry) {
     if (e.kind === "dir") return;
-    if (imageMime(e.name)) return openPreview(e);
+    if (imageMime(e.name) && (!remote || caps.canReadBytes)) return openPreview(e);
     const tooLarge = () => t("fm.quickTooLarge", { size: formatSize(QUICK_MAX, locale()) });
     if (e.kind === "file" && e.size > QUICK_MAX) {
       quick = { name: e.name, path: e.path, text: null, error: tooLarge() };
@@ -609,7 +607,7 @@
     try {
       // Binary files are rejected by the backend (err.sftp.notText). A link's size is its target's: the backend
       // stats the target (reads stop at 5 MiB) and the cap is checked on what came back.
-      const text = await (isFtp ? api.ftpReadText(connId, e.path) : remote ? api.sftpReadText(connId, e.path) : api.fsReadText(e.path));
+      const text = await (remote ? rfs.readText(e.path) : api.fsReadText(e.path));
       if (destroyed || seq !== quickSeq || quick?.path !== e.path) return;
       if (new TextEncoder().encode(text).length > QUICK_MAX) quick.error = tooLarge();
       else quick.text = text;
@@ -864,8 +862,8 @@
       e.preventDefault();
       const op = e.key.toLowerCase() === "x" ? "cut" : "copy";
       shared.clip = { op, items: [...selection], dir: path, pane: uid, side, conn: connId };
-      // FTP has no server-side copy: the copy can only be pasted into the other pane
-      if (op === "copy" && isFtp) toast(t("fm.ftpCopyUnsupported"));
+      // Protocols without server-side copy can only be pasted into the other pane
+      if (op === "copy" && remote && !caps.canServerCopy) toast(t("fm.ftpCopyUnsupported"));
     } else if (!mod && !e.altKey && (e.code === "Space" || e.key === " ") && !typeAhead) {
       // During type-ahead a space is part of the name ("my file")
       e.preventDefault();
@@ -924,7 +922,7 @@
     const one = sel.length === 1 ? sel[0] : null;
     const items: MenuItem[] = [];
     if (remote) {
-      if (isSftp && one?.kind === "symlink")
+      if (caps.canSymlink && one?.kind === "symlink")
         items.push({
           label: t("fmMenu.showLinkTarget"),
           icon: "link",
@@ -935,11 +933,11 @@
               .catch((e) => toast(errorText(e), "error"));
           },
         });
-      if (remote && one && one.kind !== "dir" && imageMime(one.name))
+      if (caps.canReadBytes && one && one.kind !== "dir" && imageMime(one.name))
         items.push({ label: t("fmMenu.preview"), icon: "image", run: () => void openPreview(one) });
       if (one && one.kind !== "dir") {
         items.push({ label: t("fmMenu.edit"), icon: "edit", run: () => openEditor(one) });
-        if (isSftp) {
+        if (caps.canExternalEdit) {
           items.push({ label: t("fmMenu.openExternal"), icon: "file", run: () => openExternal(connId, one.path) });
           items.push({ label: t("fmEditor.reviewOpen"), icon: "eye", run: () => openExternal(connId, one.path, true) });
         }
@@ -953,8 +951,8 @@
       if (onupload) items.push({ label: t("fmMenu.uploadEllipsis"), icon: "upload", run: () => onupload(false) });
       if (one) items.push({ label: t("fmMenu.rename"), icon: "pencil", run: () => openPrompt("rename", one) });
       if (sel.length) items.push({ label: t("dnd.moveTo"), icon: "folder", run: () => openMove(sel) });
-      if (isSftp && sel.length) items.push({ label: t("fmMenu.compress"), icon: "archive", sep: true, run: () => void compress(sel) });
-      if (isSftp && one?.kind === "file" && ARCHIVE_RE.test(one.name))
+      if (caps.canCompress && sel.length) items.push({ label: t("fmMenu.compress"), icon: "archive", sep: true, run: () => void compress(sel) });
+      if (caps.canCompress && one?.kind === "file" && ARCHIVE_RE.test(one.name))
         items.push({
           label: t("fmMenu.extractHere"),
           icon: "archive",
@@ -965,7 +963,7 @@
         });
       if (sel.length) {
         // On FTP, permissions are offered only for Unix-style listings (when readable); without SITE CHMOD the server error is shown clearly
-        const chmod = isSftp || sel.every((e) => e.perms !== null);
+        const chmod = caps.canChmod && (protocol === "sftp" || sel.every((e) => e.perms !== null));
         if (chmod) items.push({ label: t("fmMenu.permissions"), icon: "lock", sep: true, run: () => openChmod(sel) });
         items.push({ label: t("fmMenu.delete"), icon: "trash", sep: !chmod, danger: true, run: () => askDelete(sel) });
       }
@@ -1010,7 +1008,7 @@
   function openMoreMenu(e: MouseEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const items: MenuItem[] = [];
-    if (isSftp) items.push({ label: t("fm.remoteFind"), icon: "search", run: openFind });
+    if (remote && caps.canRemoteFind) items.push({ label: t("fm.remoteFind"), icon: "search", run: openFind });
     items.push({ label: t("fm.newFile"), icon: "file", sep: items.length > 0, run: () => openPrompt("mkfile") });
     items.push({ label: t("fm.newFolder"), icon: "folder-plus", run: () => openPrompt("mkdir") });
     if (selection.length) items.push({ label: t("dnd.moveTo"), icon: "folder", run: () => openMove(selection) });
@@ -1110,8 +1108,7 @@
     if (name === r.entry.name) return;
     try {
       const to = joinPath(baseDir, name);
-      if (isFtp) await api.ftpRename(connId, r.entry.path, to);
-      else if (remote) await api.sftpRename(connId, r.entry.path, to);
+      if (remote) await rfs.rename(r.entry.path, to);
       else await api.fsRename(r.entry.path, to);
       if (!destroyed && path === baseDir) await navigate(baseDir, { focus: name });
     } catch (err) {
@@ -1154,7 +1151,7 @@
       shared.clip = null;
       return moveInto(c.items, dir);
     }
-    if (isFtp) return toast(t("fm.ftpCopyUnsupported"));
+    if (remote && !caps.canServerCopy) return toast(t("fm.ftpCopyUnsupported"));
     return copyInto(c.items, dir, c.dir === dir);
   }
 
@@ -1203,7 +1200,7 @@
   }
 
   const removeOne = (en: FileEntry) =>
-    isFtp ? api.ftpRemove(connId, en.path, false) : remote ? api.sftpRemove(connId, en.path, false) : api.fsRemove(en.path, false);
+    remote ? rfs.remove(en.path, false) : api.fsRemove(en.path, false);
 
   /** Copies items into dir on this side; a copy into its own folder gets a free name, other conflicts are asked */
   async function copyInto(items: FileEntry[], dir: string, sameDir: boolean) {
@@ -1281,12 +1278,10 @@
     try {
       const targetPath = joinPath(baseDir, name);
       if (prompt.mode === "mkdir") {
-        if (isFtp) await api.ftpMkdir(connId, targetPath);
-        else if (remote) await api.sftpMkdir(connId, targetPath);
+        if (remote) await rfs.mkdir(targetPath);
         else await api.fsMkdir(targetPath);
       } else {
-        if (isFtp) await api.ftpWriteText(connId, targetPath, "");
-        else if (remote) await api.sftpWriteText(connId, targetPath, "");
+        if (remote) await rfs.writeText(targetPath, "");
         else await api.fsWriteText(targetPath, "");
       }
       promptOpen = false;
@@ -1360,8 +1355,7 @@
       }
       try {
         // A symlink is not deleted recursively: only the link is removed
-        if (isFtp) await api.ftpRemove(connId, en.path, en.kind === "dir");
-        else if (remote) await api.sftpRemove(connId, en.path, en.kind === "dir");
+        if (remote) await rfs.remove(en.path, en.kind === "dir");
         else await api.fsRemove(en.path, en.kind === "dir");
       } catch (err) {
         toast(`${en.name}: ${errorText(err)}`, "error");
@@ -1564,8 +1558,7 @@
       const to = joinPath(dir, name);
       try {
         if (replace) await removeOne(replace);
-        if (isFtp) await api.ftpRename(connId, it.path, to);
-        else if (remote) await api.sftpRename(connId, it.path, to);
+        if (remote) await rfs.rename(it.path, to);
         else await api.fsRename(it.path, to);
         moved++;
       } catch (e) {
@@ -1740,7 +1733,7 @@
       <Icon name="refresh" class={loading ? "animate-spin" : ""} />
     </button>
     {#if wideBar}
-      {#if isSftp}
+      {#if remote && caps.canRemoteFind}
         <button type="button" class="btn-icon" aria-label={t("fm.remoteFind")} title={t("fm.remoteFindTitle")} onclick={openFind}>
           <Icon name="search" />
         </button>
@@ -2100,7 +2093,7 @@
   {/if}
 </Modal>
 
-{#if remote}
+{#if remote && caps.canChmod}
   <ChmodDialog bind:open={chmodOpen} {connId} ftp={isFtp} entries={chmodTargets} ondone={refresh} />
 {/if}
 <Modal open={!!preview} title={preview?.name ?? ""} width="max-w-4xl" onclose={() => (preview = null)}>
@@ -2110,7 +2103,7 @@
     <p class="empty"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
   {/if}
 </Modal>
-{#if isSftp}
+{#if remote && (caps.canRemoteFind || caps.canCompress)}
 
   <Modal bind:open={findOpen} title={t("fm.remoteFind")} width="max-w-xl">
     <form id="{uid}-find" class="flex gap-2" onsubmit={runFind}>
@@ -2184,7 +2177,7 @@
     {protocol}
     path={editPath}
     onsaved={refresh}
-    onOpenExternal={isSftp ? () => openExternal(connId, editPath) : undefined}
+    onOpenExternal={caps.canExternalEdit ? () => openExternal(connId, editPath) : undefined}
     onDownload={ontransfer && editEntry ? () => ontransfer([editEntry!]) : undefined}
     scope={editScope}
     onrestore={(p) => {

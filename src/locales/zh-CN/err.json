@@ -233,5 +233,9 @@
   "err.profile.tags": "最多 20 个标签，每个最多 32 个字符，且不能包含逗号。",
   "err.profile.notes": "备注最多 2000 个字符。",
   "err.fs.special": "不传输链接和特殊文件",
-  "err.window.notTab": "无法以此方式关闭此窗口"
+  "err.window.notTab": "无法以此方式关闭此窗口",
+  "err.profile.proxyCommand": "ProxyCommand 无效或过长（最多 512 个字符，不能包含换行符）",
+  "err.ssh.invalidKey": "不是有效的 SSH 私钥",
+  "err.ssh.keyTooBig": "SSH 私钥过大（最大 64 KiB）",
+  "err.sftp.sudoAuth": "sudo 身份验证失败 — 请检查密码后重试。"
 }

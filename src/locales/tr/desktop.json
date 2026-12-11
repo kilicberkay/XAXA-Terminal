@@ -1,0 +1,18 @@
+{
+  "desktop.sshTunnel": "SSH tüneli",
+  "desktop.releaseHint": "Çıkmak için Ctrl+Alt+Home",
+  "desktop.scale": "Ölçek modunu değiştir",
+  "desktop.scaleTitle": "Sığdır / 1:1 ölçekleme",
+  "desktop.scaleFit": "Sığdır",
+  "desktop.viewOnly": "Salt okunur",
+  "desktop.specialKeys": "Özel tuş gönder",
+  "desktop.keys": "Tuşlar",
+  "desktop.keySuper": "Super / Win",
+  "desktop.syncClipboard": "Panoyu uzak masaüstüne gönder",
+  "desktop.clipboardSent": "Pano uzak masaüstüne gönderildi",
+  "desktop.screenshot": "Ekran görüntüsü kaydet (PNG)",
+  "desktop.screenshotSaved": "Ekran görüntüsü kaydedildi",
+  "desktop.refresh": "Ekranı yenile",
+  "desktop.fullscreen": "Tam ekran",
+  "desktop.canvasLabel": "Uzak masaüstü: {target}"
+}

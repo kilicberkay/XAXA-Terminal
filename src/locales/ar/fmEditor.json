@@ -67,5 +67,8 @@
   "fmEditor.reload": "إعادة تحميل",
   "fmEditor.overwrite": "استبدال",
   "fmEditor.keptUnsaved": "انقطع الاتصال أثناء تحرير {path}. تم الاحتفاظ بتغييراتك غير المحفوظة وسيُعاد فتح المحرر بعد إعادة الاتصال.",
-  "fmEditor.reviewTooLarge": "هذا الملف كبير جداً لعرض الفروق المضمنة. لا يزال بإمكانك رفع الملف المعدل أو تجاهل التغييرات المحلية."
+  "fmEditor.reviewTooLarge": "هذا الملف كبير جداً لعرض الفروق المضمنة. لا يزال بإمكانك رفع الملف المعدل أو تجاهل التغييرات المحلية.",
+  "fmEditor.sudoPrompt": "تم رفض الإذن. هل تريد الحفظ باستخدام sudo؟",
+  "fmEditor.sudoPasswordPlaceholder": "كلمة مرور sudo (اختياري)",
+  "fmEditor.saveWithSudo": "الحفظ باستخدام sudo"
 }

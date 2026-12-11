@@ -41,6 +41,7 @@
   import { isRtl, locale, rich, t } from "../lib/i18n.svelte";
   import { dismiss, errorText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
   import { record, type HistoryType } from "../lib/history.svelte";
+  import { getProtocolMeta, isFileProtocol } from "../lib/protocols";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import GroupPicker from "./GroupPicker.svelte";
   import Icon from "./Icon.svelte";
@@ -108,7 +109,7 @@
     if (conns.some((c) => c.profileId === id && c.status === "connected")) return "connected";
     if (
       conns.some((c) => c.profileId === id && c.status === "connecting") ||
-      app.tabs.some((tab) => (tab.req?.profileId === id || tab.ftpReq?.profileId === id) && tab.connecting)
+      app.tabs.some((tab) => (tab.req?.profileId === id || tab.ftpReq?.profileId === id || tab.s3Req?.profileId === id || tab.webdavReq?.profileId === id || tab.vncReq?.profileId === id) && tab.connecting)
     ) {
       return "connecting";
     }
@@ -116,8 +117,7 @@
   }
 
   const isSshProfile = (p: Profile): boolean => !p.protocol || p.protocol === "ssh";
-  const isFtpProfile = (p: Profile): boolean =>
-    p.protocol === "ftp" || p.protocol === "ftps" || p.protocol === "ftpes";
+  const isFtpProfile = (p: Profile): boolean => isFileProtocol(p.protocol);
 
   function jumpTitle(jumpId: string): string {
     const target = app.profiles.find((x) => x.id === jumpId)?.name;
@@ -501,7 +501,7 @@
   }
 
   const profileTabs = (id: string) =>
-    app.tabs.filter((tab) => (tab.req?.profileId ?? tab.ftpReq?.profileId ?? tab.telnet?.profileId) === id);
+    app.tabs.filter((tab) => (tab.req?.profileId ?? tab.ftpReq?.profileId ?? tab.s3Req?.profileId ?? tab.webdavReq?.profileId ?? tab.vncReq?.profileId ?? tab.telnet?.profileId ?? tab.serial?.profileId) === id);
 
   async function disconnect(id: string): Promise<void> {
     const tabs = profileTabs(id);
@@ -778,14 +778,13 @@
       };
       return;
     }
-    const connectItems: MenuItem[] = isSshProfile(p)
+    const meta = getProtocolMeta(p.protocol);
+    const connectItems: MenuItem[] = meta.canSftp
       ? [
           { icon: "terminal", label: t("sidebar.sshTerminal"), run: () => openProfile(p, "ssh") },
           { icon: "sftp", label: "SFTP", run: () => openProfile(p, "sftp") },
         ]
-      : isFtpProfile(p)
-        ? [{ icon: "sftp", label: (p.protocol ?? "ftp").toUpperCase(), run: () => openProfile(p, "ssh") }]
-        : [{ icon: "terminal", label: "Telnet", run: () => openProfile(p, "ssh") }];
+      : [{ icon: meta.icon, label: meta.label, run: () => openProfile(p, "ssh") }];
     const live = profileTabs(p.id);
     const liveItems: MenuItem[] = live.length
       ? [
@@ -879,9 +878,9 @@
 
   /** The copy opens unsaved in the editor: the vault password/TOTP is not copied, so the user can enter it */
   function duplicate(p: Profile): void {
-    const { id: _, hasSecret, hasTotp, hasProxySecret, ...rest } = p;
+    const { id: _, hasSecret, hasTotp, hasProxySecret, hasEmbeddedKey, ...rest } = p;
     app.editor = { profile: null, draft: { ...rest, name: t("sidebar.copyName", { name: p.name }).slice(0, 100) } };
-    if (hasSecret || hasTotp || hasProxySecret) toast(t("sidebar.duplicateNoSecret"), "info");
+    if (hasSecret || hasTotp || hasProxySecret || hasEmbeddedKey) toast(t("sidebar.duplicateNoSecret"), "info");
   }
 
   // ---- Delete with Undo: rows hide at once, the real delete runs when the Undo toast expires ----
@@ -1182,8 +1181,14 @@
           {#each list as p (p.id)}
             {@const status = profileStatus(p.id)}
             {@const selected = selectedIds.includes(p.id)}
-            {@const isSsh = isSshProfile(p)}
-            {@const isFtp = isFtpProfile(p)}
+            {@const meta = getProtocolMeta(p.protocol)}
+            {@const helpKey = meta.isFileProtocol
+              ? "sidebar.rowHelpFtp"
+              : meta.id === "ssh"
+                ? "sidebar.rowHelp"
+                : meta.id === "serial"
+                  ? "sidebar.rowHelpSerial"
+                  : "sidebar.rowHelpTelnet"}
             <li
               class="group relative flex items-center rounded-md {selected ? 'bg-accent-soft' : 'hover:bg-wash'}"
               data-selected={selected || undefined}
@@ -1201,9 +1206,9 @@
                 class="flex min-w-0 flex-1 items-center gap-2 rounded-md py-0.5 pe-2 focus-visible:-outline-offset-2 {showHeader ? 'ps-6' : 'ps-2'}"
                 style={depth ? `padding-inline-start: ${1.5 + depth * 0.75}rem` : undefined}
                 title={[
-                  t(isFtp ? "sidebar.rowHelpFtp" : isSsh ? "sidebar.rowHelp" : "sidebar.rowHelpTelnet", {
+                  t(helpKey, {
                     name: p.name,
-                    proto: (p.protocol ?? "ftp").toUpperCase(),
+                    proto: meta.label,
                   }),
                   p.tags?.length ? p.tags.map((tag) => `#${tag}`).join(" ") : "",
                   p.notes ?? "",
@@ -1271,7 +1276,7 @@
                   <span class="sr-only">{t(`profile.color_${p.color}`)}</span>
                 {/if}
                 <span class="relative shrink-0">
-                  <Icon name="server" size={14} class="text-muted" />
+                  <Icon name={meta.icon} size={14} class="text-muted" />
                   {#if status}
                     <span
                       class="absolute -end-0.5 -bottom-0.5 size-2 rounded-full ring-1 ring-surface {status === 'connected'
@@ -1322,13 +1327,13 @@
                 <button
                   type="button"
                   class="btn-icon size-6"
-                  aria-label={isFtp ? `${(p.protocol ?? "ftp").toUpperCase()}: ${p.name}` : isSsh ? t("sidebar.sshTerminalFor", { name: p.name }) : `Telnet: ${p.name}`}
-                  title={isFtp ? (p.protocol ?? "ftp").toUpperCase() : isSsh ? t("sidebar.sshTerminal") : "Telnet"}
+                  aria-label={meta.id === "ssh" ? t("sidebar.sshTerminalFor", { name: p.name }) : `${meta.label}: ${p.name}`}
+                  title={meta.id === "ssh" ? t("sidebar.sshTerminal") : meta.label}
                   onclick={() => openProfile(p, "ssh")}
                 >
-                  <Icon name={isFtp ? "sftp" : "terminal"} size={14} />
+                  <Icon name={meta.id === "ssh" ? "terminal" : meta.icon} size={14} />
                 </button>
-                {#if isSsh}
+                {#if meta.canSftp}
                   <button type="button" class="btn-icon size-6" aria-label="SFTP: {p.name}" title="SFTP" onclick={() => openProfile(p, "sftp")}>
                     <Icon name="sftp" size={14} />
                   </button>

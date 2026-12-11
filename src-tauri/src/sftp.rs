@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State, Window};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::OnceCell;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::ssh::{self, SshState};
 use crate::types::{CmdResult, EntryKind, FileEntry};
@@ -1514,6 +1515,163 @@ pub async fn sftp_write_text(
             evict_session(&st, &conn_id, &s);
         }
     })
+}
+
+fn validate_sudo_write_input(path: &str, content: &str) -> CmdResult<()> {
+    if path.is_empty() || path.contains(['\0', '\r', '\n']) {
+        return Err("err.fs.invalidPath".into());
+    }
+    if content.len() as u64 > TEXT_LIMIT {
+        return Err("err.sftp.tooBig".into());
+    }
+    Ok(())
+}
+
+/// Builds the remote shell command for writing a file with `sudo tee`.
+/// With a password, `-k` forces `sudo` to always prompt and consume the first stdin line so
+/// the password can never leak into `tee` even if a timestamp was cached.
+/// Without a password, `-n` fails immediately if authentication is required.
+fn build_sudo_write_command(path: &str, with_password: bool) -> String {
+    let quoted = shell_quote(path);
+    if with_password {
+        format!("LC_ALL=C sudo -k -S -p '' tee -- {quoted} >/dev/null")
+    } else {
+        format!("LC_ALL=C sudo -n tee -- {quoted} >/dev/null")
+    }
+}
+
+fn sanitize_stderr(stderr: &[u8]) -> String {
+    let raw = String::from_utf8_lossy(stderr);
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.len() > 512 {
+        let mut end = 512;
+        while !collapsed.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}...", &collapsed[..end])
+    } else {
+        collapsed
+    }
+}
+
+fn is_sudo_auth_error(stderr_lower: &str) -> bool {
+    [
+        "password is required",
+        "sorry, try again",
+        "incorrect password",
+        "authentication failure",
+        "no tty present",
+        "no askpass program",
+        "not in the sudoers",
+        "not allowed to execute",
+    ]
+    .iter()
+    .any(|needle| stderr_lower.contains(needle))
+}
+
+fn classify_sudo_write_result(exit_code: Option<u32>, stderr: &[u8]) -> CmdResult<()> {
+    if exit_code == Some(0) {
+        return Ok(());
+    }
+    let detail = sanitize_stderr(stderr);
+    let lower = detail.to_ascii_lowercase();
+    if is_sudo_auth_error(&lower) {
+        return Err("err.sftp.sudoAuth".into());
+    }
+    let err = if detail.is_empty() {
+        match exit_code {
+            Some(code) => format!("exit {code}"),
+            None => "sudo write failed".to_string(),
+        }
+    } else {
+        detail
+    };
+    Err(crate::err!("err.sftp.write", error = err))
+}
+
+#[tauri::command]
+pub async fn sftp_write_text_sudo(
+    ssh: State<'_, SshState>,
+    conn_id: String,
+    path: String,
+    content: String,
+    password: Option<String>,
+) -> CmdResult<()> {
+    let password = password.map(Zeroizing::new);
+    validate_sudo_write_input(&path, &content)?;
+    let pw = password.as_deref().filter(|p| !p.is_empty());
+    if let Some(p) = pw
+        && p.contains(['\0', '\r', '\n'])
+    {
+        return Err("err.sftp.sudoAuth".into());
+    }
+
+    let cmd = build_sudo_write_command(&path, pw.is_some());
+    let wrapped = format!("sh -c {}", shell_quote(&cmd));
+
+    let handle = ssh.handle(&conn_id)?;
+    let mut ch = handle
+        .channel_open_session()
+        .await
+        .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
+    if let Err(e) = ch.exec(true, wrapped).await {
+        let _ = ch.close().await;
+        return Err(crate::err!("err.sftp.write", error = e));
+    }
+
+    const SUDO_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+    const WRITE_CHUNK: usize = 32 * 1024;
+
+    let res = tokio::time::timeout(SUDO_WRITE_TIMEOUT, async {
+        let mut write_err: Option<String> = None;
+        if let Some(p) = pw {
+            let pw_line = Zeroizing::new(format!("{p}\n"));
+            if let Err(e) = ch.data(pw_line.as_bytes()).await {
+                write_err = Some(e.to_string());
+            }
+        }
+        if write_err.is_none() {
+            for chunk in content.as_bytes().chunks(WRITE_CHUNK) {
+                if let Err(e) = ch.data(chunk).await {
+                    write_err = Some(e.to_string());
+                    break;
+                }
+            }
+        }
+        let _ = ch.eof().await;
+
+        let mut stderr = Vec::new();
+        let mut exit_code: Option<u32> = None;
+        while let Some(msg) = ch.wait().await {
+            match msg {
+                ChannelMsg::ExtendedData { data, .. } if stderr.len() < 4096 => {
+                    let remain = 4096 - stderr.len();
+                    let take = remain.min(data.len());
+                    stderr.extend_from_slice(&data[..take]);
+                }
+                ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status),
+                ChannelMsg::Failure => {
+                    return Err(crate::err!("err.sftp.write", error = "channel failure"));
+                }
+                ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+        if exit_code.is_none()
+            && stderr.is_empty()
+            && let Some(err) = write_err
+        {
+            return Err(crate::err!("err.sftp.write", error = err));
+        }
+        classify_sudo_write_result(exit_code, &stderr)
+    })
+    .await;
+    let _ = ch.close().await;
+    res.map_err(|_| "err.sftp.timeout".to_string())?
 }
 
 pub(crate) async fn write_file(s: &SftpSession, path: String, data: &[u8]) -> CmdResult<()> {
@@ -4402,5 +4560,84 @@ mod tests {
                 ("/d/b".into(), Some(42), Some(1002)),
             ]
         );
+    }
+
+    #[test]
+    fn sudo_write_command_uses_k_s_with_password_and_n_without() {
+        assert_eq!(
+            build_sudo_write_command("/etc/hosts", true),
+            "LC_ALL=C sudo -k -S -p '' tee -- '/etc/hosts' >/dev/null"
+        );
+        assert_eq!(
+            build_sudo_write_command("/etc/hosts", false),
+            "LC_ALL=C sudo -n tee -- '/etc/hosts' >/dev/null"
+        );
+    }
+
+    #[test]
+    fn sudo_write_command_quotes_special_path_characters() {
+        assert_eq!(
+            build_sudo_write_command("/etc/my config/a'b $HOME `id`", true),
+            "LC_ALL=C sudo -k -S -p '' tee -- '/etc/my config/a'\\''b $HOME `id`' >/dev/null"
+        );
+        assert_eq!(
+            build_sudo_write_command("/tmp/-weird-leading-dash", false),
+            "LC_ALL=C sudo -n tee -- '/tmp/-weird-leading-dash' >/dev/null"
+        );
+    }
+
+    #[test]
+    fn sudo_write_validation_checks_path_and_size_cap() {
+        assert!(validate_sudo_write_input("/etc/hosts", "127.0.0.1 localhost").is_ok());
+        assert_eq!(
+            validate_sudo_write_input("", "x").unwrap_err(),
+            "err.fs.invalidPath"
+        );
+        assert_eq!(
+            validate_sudo_write_input("/etc/\0hosts", "x").unwrap_err(),
+            "err.fs.invalidPath"
+        );
+        assert_eq!(
+            validate_sudo_write_input("/etc/hosts\n", "x").unwrap_err(),
+            "err.fs.invalidPath"
+        );
+        assert_eq!(
+            validate_sudo_write_input("/etc/hosts\r", "x").unwrap_err(),
+            "err.fs.invalidPath"
+        );
+
+        let exact = "a".repeat(TEXT_LIMIT as usize);
+        assert!(validate_sudo_write_input("/etc/hosts", &exact).is_ok());
+        let too_big = "a".repeat(TEXT_LIMIT as usize + 1);
+        assert_eq!(
+            validate_sudo_write_input("/etc/hosts", &too_big).unwrap_err(),
+            "err.sftp.tooBig"
+        );
+    }
+
+    #[test]
+    fn sudo_write_result_classifies_auth_vs_write_errors() {
+        assert!(classify_sudo_write_result(Some(0), b"").is_ok());
+        assert_eq!(
+            classify_sudo_write_result(Some(1), b"sudo: a password is required\n").unwrap_err(),
+            "err.sftp.sudoAuth"
+        );
+        assert_eq!(
+            classify_sudo_write_result(
+                Some(1),
+                b"Sorry, try again.\nsudo: 3 incorrect password attempts\n"
+            )
+            .unwrap_err(),
+            "err.sftp.sudoAuth"
+        );
+        let write_err = classify_sudo_write_result(
+            Some(1),
+            b"tee: /nope/file: No such file or directory\r\n\x07",
+        )
+        .unwrap_err();
+        assert!(write_err.starts_with("err.sftp.write|"));
+        assert!(write_err.contains("No such file or directory"));
+        assert!(!write_err.contains('\x07'));
+        assert!(!write_err.contains('\r'));
     }
 }

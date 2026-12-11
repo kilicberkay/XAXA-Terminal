@@ -248,6 +248,7 @@
           auth: h.keyPath ? "key" : "agent",
           keyPath: h.keyPath,
           proxyJump: h.proxyJump,
+          ...(h.proxyCommand ? { proxyCommand: h.proxyCommand } : {}),
           ...(h.forwardX11 ? { forwardX11: true } : {}),
           ...(h.forwardX11Trusted ? { forwardX11Trusted: true } : {}),
         }));
@@ -361,6 +362,7 @@
           keyPath: proto === "ssh" ? r.h.keyPath : null,
           startupCommand: importCommands && proto === "ssh" ? (r.h.startupCommand ?? null) : null,
           jumpProfileId: target?.row?.id ?? target?.profile?.id ?? null,
+          ...(proto === "ssh" && r.h.proxyCommand ? { proxyCommand: r.h.proxyCommand } : {}),
           ...(r.h.ftpActive ? { ftpActive: true } : {}),
           ...(proto === "ssh" && r.h.forwardX11 ? { forwardX11: true } : {}),
           ...(proto === "ssh" && x11Trusted(r.h) ? { forwardX11Trusted: true } : {}),

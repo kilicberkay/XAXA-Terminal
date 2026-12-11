@@ -57,5 +57,8 @@
   "fmEditor.reload": "Muat ulang",
   "fmEditor.overwrite": "Timpa",
   "fmEditor.keptUnsaved": "Koneksi terputus saat menyunting {path}. Perubahan yang belum disimpan tetap disimpan dan editor terbuka lagi setelah terhubung kembali.",
-  "fmEditor.reviewTooLarge": "File ini terlalu besar untuk perbandingan sebaris. Anda tetap dapat mengunggah file yang diubah atau membuang perubahan lokal."
+  "fmEditor.reviewTooLarge": "File ini terlalu besar untuk perbandingan sebaris. Anda tetap dapat mengunggah file yang diubah atau membuang perubahan lokal.",
+  "fmEditor.sudoPrompt": "Izin ditolak. Simpan dengan sudo?",
+  "fmEditor.sudoPasswordPlaceholder": "Kata sandi sudo (opsional)",
+  "fmEditor.saveWithSudo": "Simpan dengan sudo"
 }

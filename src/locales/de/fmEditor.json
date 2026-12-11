@@ -59,5 +59,8 @@
   "fmEditor.reload": "Neu laden",
   "fmEditor.overwrite": "Überschreiben",
   "fmEditor.keptUnsaved": "Verbindung beim Bearbeiten von {path} verloren. Ihre ungespeicherten Änderungen bleiben erhalten; der Editor öffnet sich nach dem erneuten Verbinden wieder.",
-  "fmEditor.reviewTooLarge": "Diese Datei ist zu groß für einen Inline-Vergleich. Sie können die geänderte Datei trotzdem hochladen oder lokale Änderungen verwerfen."
+  "fmEditor.reviewTooLarge": "Diese Datei ist zu groß für einen Inline-Vergleich. Sie können die geänderte Datei trotzdem hochladen oder lokale Änderungen verwerfen.",
+  "fmEditor.sudoPrompt": "Zugriff verweigert. Mit sudo speichern?",
+  "fmEditor.sudoPasswordPlaceholder": "sudo-Passwort (optional)",
+  "fmEditor.saveWithSudo": "Mit sudo speichern"
 }

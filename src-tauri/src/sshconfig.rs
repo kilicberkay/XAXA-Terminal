@@ -28,6 +28,9 @@ pub struct SshConfigHost {
     /// Raw ProxyJump value (except `none`) or one mapped from an `ssh -W %h:%p` ProxyCommand;
     /// linking it to a profile happens in the UI.
     pub proxy_jump: Option<String>,
+    /// Raw ProxyCommand value (except `none` or one mapped to `proxy_jump`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy_command: Option<String>,
     /// LocalForward / RemoteForward / DynamicForward lines as saved profile tunnels.
     pub tunnels: Vec<ForwardSpec>,
     /// `ForwardX11 yes`; trusted (`ForwardX11Trusted yes`) only together with it
@@ -303,15 +306,27 @@ impl Parser<'_> {
             .filter(|f| !crate::profiles::is_unc_path(f));
         let mut skipped = Vec::new();
         // Like OpenSSH: ProxyJump and ProxyCommand exclude each other and the first one set wins (`none` too).
-        let proxy_jump = match opts().find(|(k, _)| k == "proxyjump" || k == "proxycommand") {
-            Some((k, v)) if k == "proxyjump" => Some(v[0].clone()),
-            Some((_, v)) => proxy_command_jump(v).or_else(|| {
-                skipped.push(SKIP_PROXY_COMMAND);
-                None
-            }),
-            None => None,
+        let (mut proxy_jump, mut proxy_command) = (None, None);
+        match opts().find(|(k, _)| k == "proxyjump" || k == "proxycommand") {
+            Some((k, v)) if k == "proxyjump" => {
+                proxy_jump = Some(v[0].clone()).filter(|v| !v.eq_ignore_ascii_case("none"));
+            }
+            Some((_, v)) => {
+                if let Some(j) = proxy_command_jump(v) {
+                    proxy_jump = Some(j).filter(|v| !v.eq_ignore_ascii_case("none"));
+                } else {
+                    let cmd = format_proxy_command(v);
+                    if cmd.chars().count() <= 512
+                        && !cmd.chars().any(|c| matches!(c, '\0' | '\r' | '\n'))
+                    {
+                        proxy_command = Some(cmd);
+                    } else {
+                        skipped.push(SKIP_PROXY_COMMAND);
+                    }
+                }
+            }
+            None => {}
         }
-        .filter(|v| !v.eq_ignore_ascii_case("none"));
         let mut tunnels: Vec<ForwardSpec> = Vec::new();
         if !get("clearallforwardings").is_some_and(|v| v.eq_ignore_ascii_case("yes")) {
             for (k, v) in opts() {
@@ -343,12 +358,28 @@ impl Parser<'_> {
             username,
             key_path,
             proxy_jump,
+            proxy_command,
             tunnels,
             forward_x11,
             forward_x11_trusted: forward_x11 && yes("forwardx11trusted"),
             skipped,
         })
     }
+}
+
+/// Reconstructs a `ProxyCommand` string from parsed config tokens, re-quoting arguments that contain
+/// whitespace or double quotes so `ssh::parse_proxy_command` reproduces the exact argv.
+fn format_proxy_command(args: &[String]) -> String {
+    args.iter()
+        .map(|a| {
+            if a.is_empty() || a.chars().any(|c| c.is_whitespace() || c == '"') {
+                format!("\"{}\"", a.replace('\\', "\\\\").replace('"', "\\\""))
+            } else {
+                a.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// ProxyCommand as a ProxyJump value: `[user@]host[:port]` from `[exec] ssh [-q] [-x] [-T] [-p port]
@@ -1034,6 +1065,7 @@ Host *
             username: None,
             key_path: Some("k".into()),
             proxy_jump: Some("b".into()),
+            proxy_command: Some("nc %h %p".into()),
             tunnels: vec![ForwardSpec {
                 kind: ForwardKind::Dynamic,
                 bind_host: "127.0.0.1".into(),
@@ -1049,6 +1081,7 @@ Host *
         assert_eq!(
             v,
             serde_json::json!({"alias": "a", "host": "h", "port": 22, "username": null, "keyPath": "k", "proxyJump": "b",
+                "proxyCommand": "nc %h %p",
                 "tunnels": [{"kind": "dynamic", "bindHost": "127.0.0.1", "bindPort": 1080, "destHost": null, "destPort": null}],
                 "forwardX11": true, "forwardX11Trusted": true,
                 "skipped": ["proxyCommand"]})
@@ -1288,26 +1321,86 @@ Host *
         let host = |text: &str| parse(text).remove(0);
         let h = host("Host x\n  ProxyCommand ssh -W %h:%p -l alice bastion\n");
         assert_eq!(
-            (h.proxy_jump.as_deref(), h.skipped.as_slice()),
-            (Some("alice@bastion"), [].as_slice())
+            (
+                h.proxy_jump.as_deref(),
+                h.proxy_command.as_deref(),
+                h.skipped.as_slice()
+            ),
+            (Some("alice@bastion"), None, [].as_slice())
         );
-        // Unsupported: the host is imported without a jump host and the reason is reported.
+        // Arbitrary ProxyCommand: imported into `proxy_command` without skipping.
         let h = host("Host x\n  ProxyCommand nc -X 5 -x proxy.example:1080 %h %p\n  User alice\n");
         assert_eq!(
-            (h.proxy_jump, h.username.as_deref(), h.skipped.as_slice()),
-            (None, Some("alice"), [SKIP_PROXY_COMMAND].as_slice())
+            (
+                h.proxy_jump,
+                h.proxy_command.as_deref(),
+                h.username.as_deref(),
+                h.skipped.as_slice()
+            ),
+            (
+                None,
+                Some("nc -X 5 -x proxy.example:1080 %h %p"),
+                Some("alice"),
+                [].as_slice()
+            )
+        );
+        // Cloudflared, AWS SSM, and quoted executable paths are preserved verbatim/re-quoted.
+        let h = host("Host cf\n  ProxyCommand cloudflared access ssh --hostname %h\n");
+        assert_eq!(
+            h.proxy_command.as_deref(),
+            Some("cloudflared access ssh --hostname %h")
+        );
+        let h = host(
+            "Host ssm\n  ProxyCommand aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters 'portNumber=%p'\n",
+        );
+        assert_eq!(
+            h.proxy_command.as_deref(),
+            Some(
+                "aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters 'portNumber=%p'"
+            )
+        );
+        let h = host(
+            "Host win\n  ProxyCommand \"C:\\Program Files\\cloudflared\\cloudflared.exe\" access ssh --hostname %h\n",
+        );
+        let (prog, args) = crate::ssh::parse_proxy_command(
+            h.proxy_command.as_deref().unwrap(),
+            "app.example",
+            22,
+            "root",
+        )
+        .unwrap();
+        assert_eq!(prog, r"C:\Program Files\cloudflared\cloudflared.exe");
+        assert_eq!(args, ["access", "ssh", "--hostname", "app.example"]);
+        // Oversized ProxyCommand (>512 chars) is skipped rather than producing an invalid profile.
+        let huge = format!("Host big\n  ProxyCommand nc {} %h %p\n", "a".repeat(520));
+        let h = host(&huge);
+        assert_eq!(
+            (h.proxy_jump, h.proxy_command, h.skipped.as_slice()),
+            (None, None, [SKIP_PROXY_COMMAND].as_slice())
         );
         // The first of ProxyJump / ProxyCommand wins, `none` included (OpenSSH semantics).
         let h = host(
             "Host x\n  ProxyJump a\n  ProxyCommand nc %h %p\nHost *\n  ProxyCommand ssh -W %h:%p b\n",
         );
-        assert_eq!((h.proxy_jump.as_deref(), h.skipped.len()), (Some("a"), 0));
+        assert_eq!(
+            (h.proxy_jump.as_deref(), h.proxy_command, h.skipped.len()),
+            (Some("a"), None, 0)
+        );
         let h = host("Host x\n  ProxyCommand ssh -W %h:%p b\n  ProxyJump a\n");
-        assert_eq!(h.proxy_jump.as_deref(), Some("b"));
+        assert_eq!(
+            (h.proxy_jump.as_deref(), h.proxy_command),
+            (Some("b"), None)
+        );
         let h = host("Host x\n  ProxyCommand none\nHost *\n  ProxyJump a\n");
-        assert_eq!((h.proxy_jump, h.skipped.len()), (None, 0));
+        assert_eq!(
+            (h.proxy_jump, h.proxy_command, h.skipped.len()),
+            (None, None, 0)
+        );
         let h = host("Host x\n  ProxyJump none\nHost *\n  ProxyCommand nc %h %p\n");
-        assert_eq!((h.proxy_jump, h.skipped.len()), (None, 0));
+        assert_eq!(
+            (h.proxy_jump, h.proxy_command, h.skipped.len()),
+            (None, None, 0)
+        );
     }
 
     #[test]

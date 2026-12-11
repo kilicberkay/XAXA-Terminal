@@ -38,5 +38,13 @@
   "stats.load1m": "1分钟负载",
   "stats.network": "网络",
   "stats.uptimeLabel": "运行时间",
-  "stats.disks": "磁盘"
+  "stats.disks": "磁盘",
+  "stats.tabOverview": "概览",
+  "stats.tabContainers": "容器",
+  "stats.tabServices": "服务",
+  "stats.loading": "正在加载…",
+  "stats.noContainers": "未找到容器",
+  "stats.noServices": "未找到 systemd 服务",
+  "stats.shell": "终端",
+  "stats.logs": "日志"
 }

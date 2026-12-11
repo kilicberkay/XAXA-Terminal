@@ -134,5 +134,6 @@
   "sidebar.tagsRemove": "Remove tags",
   "sidebar.actions": "Actions…",
   "sidebar.searchHint": "Filter by name, user, host, group, or tag",
-  "sidebar.loadFailed": "Saved sessions could not be loaded."
+  "sidebar.loadFailed": "Saved sessions could not be loaded.",
+  "sidebar.rowHelpSerial": "{name} — double-click or Enter: Serial terminal"
 }

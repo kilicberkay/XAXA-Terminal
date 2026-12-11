@@ -1,0 +1,130 @@
+// X11 KeySym mapping and RFB binary frame decoder for VNC remote desktop.
+
+export const XK_CTRL_L = 0xffe3;
+export const XK_ALT_L = 0xffe9;
+export const XK_DELETE = 0xffff;
+export const XK_SUPER_L = 0xffeb;
+
+const SPECIAL_KEYSYMS: Record<string, number> = {
+  Backspace: 0xff08,
+  Tab: 0xff09,
+  Enter: 0xff0d,
+  Pause: 0xff13,
+  ScrollLock: 0xff14,
+  Escape: 0xff1b,
+  Home: 0xff50,
+  ArrowLeft: 0xff51,
+  ArrowUp: 0xff52,
+  ArrowRight: 0xff53,
+  ArrowDown: 0xff54,
+  PageUp: 0xff55,
+  PageDown: 0xff56,
+  End: 0xff57,
+  PrintScreen: 0xff61,
+  Insert: 0xff63,
+  ContextMenu: 0xff67,
+  NumLock: 0xff7f,
+  F1: 0xffbe,
+  F2: 0xffbf,
+  F3: 0xffc0,
+  F4: 0xffc1,
+  F5: 0xffc2,
+  F6: 0xffc3,
+  F7: 0xffc4,
+  F8: 0xffc5,
+  F9: 0xffc6,
+  F10: 0xffc7,
+  F11: 0xffc8,
+  F12: 0xffc9,
+  CapsLock: 0xffe5,
+  Delete: 0xffff,
+};
+
+/** Maps a DOM KeyboardEvent to an X11 keysym, or null if unmapped. */
+export function keyEventToKeysym(e: Pick<KeyboardEvent, "key" | "code" | "location">): number | null {
+  if (e.key === "Shift") return e.code === "ShiftRight" || e.location === 2 ? 0xffe2 : 0xffe1;
+  if (e.key === "Control") return e.code === "ControlRight" || e.location === 2 ? 0xffe4 : 0xffe3;
+  if (e.key === "Alt") return e.code === "AltRight" || e.location === 2 ? 0xffea : 0xffe9;
+  if (e.key === "AltGraph") return 0xfe03;
+  if (e.key === "Meta" || e.key === "OS") return e.code === "MetaRight" || e.location === 2 ? 0xffec : 0xffeb;
+
+  const special = SPECIAL_KEYSYMS[e.key];
+  if (special !== undefined) return special;
+
+  if (e.key.length === 1) {
+    const cp = e.key.codePointAt(0)!;
+    if (cp >= 0x20 && cp <= 0x7e) return cp;
+    if (cp >= 0xa0 && cp <= 0xff) return cp;
+    if (cp > 0xff) return 0x01000000 | cp;
+  }
+  return null;
+}
+
+/** Converts DOM MouseEvent.buttons bitmask to RFB pointer button mask (bit0=left, bit1=middle, bit2=right). */
+export function domButtonsToVncMask(buttons: number): number {
+  let mask = 0;
+  if (buttons & 1) mask |= 1; // left
+  if (buttons & 4) mask |= 2; // middle
+  if (buttons & 2) mask |= 4; // right
+  return mask;
+}
+
+/** Maps a client pointer position on a scaled canvas element to framebuffer pixel coordinates. */
+export function mapCanvasPoint(
+  clientX: number,
+  clientY: number,
+  rect: Pick<DOMRect, "left" | "top" | "width" | "height">,
+  fbWidth: number,
+  fbHeight: number,
+): { x: number; y: number } {
+  if (fbWidth <= 0 || fbHeight <= 0 || rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
+  const x = Math.round(((clientX - rect.left) / rect.width) * fbWidth);
+  const y = Math.round(((clientY - rect.top) / rect.height) * fbHeight);
+  return {
+    x: Math.max(0, Math.min(fbWidth - 1, x)),
+    y: Math.max(0, Math.min(fbHeight - 1, y)),
+  };
+}
+
+export type VncFrame =
+  | { op: 1; x: number; y: number; w: number; h: number; rgba: Uint8Array }
+  | { op: 2; dstX: number; dstY: number; w: number; h: number; srcX: number; srcY: number }
+  | { op: 3; w: number; h: number };
+
+/** Decodes a little-endian binary VNC frame from the backend Channel<ArrayBuffer>. */
+export function decodeVncFrame(data: Uint8Array): VncFrame | null {
+  if (data.byteLength < 1) return null;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const op = view.getUint8(0);
+  if (op === 1) {
+    if (data.byteLength < 9) return null;
+    const x = view.getUint16(1, true);
+    const y = view.getUint16(3, true);
+    const w = view.getUint16(5, true);
+    const h = view.getUint16(7, true);
+    const expected = w * h * 4;
+    if (data.byteLength < 9 + expected) return null;
+    return { op: 1, x, y, w, h, rgba: data.subarray(9, 9 + expected) };
+  }
+  if (op === 2) {
+    if (data.byteLength < 13) return null;
+    return {
+      op: 2,
+      dstX: view.getUint16(1, true),
+      dstY: view.getUint16(3, true),
+      w: view.getUint16(5, true),
+      h: view.getUint16(7, true),
+      srcX: view.getUint16(9, true),
+      srcY: view.getUint16(11, true),
+    };
+  }
+  if (op === 3) {
+    if (data.byteLength < 5) return null;
+    return {
+      op: 3,
+      w: view.getUint16(1, true),
+      h: view.getUint16(3, true),
+    };
+  }
+  return null;
+}

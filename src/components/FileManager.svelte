@@ -48,6 +48,7 @@
   import ExternalEditList from "./fm/ExternalEditList.svelte";
   import FilePane from "./fm/FilePane.svelte";
   import TransferList from "./fm/TransferList.svelte";
+  import { fileCapabilities, remoteFs, type FileProtocol } from "./fm/capabilities";
   import { baseName, caseInsensitiveLocal, formatSize, isSafeName, isWinPath, joinPath, parentPath, relativeParts } from "./fm/util";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -63,7 +64,7 @@
     onpath,
   }: {
     connId: string;
-    protocol?: "sftp" | "ftp";
+    protocol?: FileProtocol;
     layout: "dual" | "single";
     bookmarkScope?: string;
     /** Terminal's current directory: the remote panel follows it (manual navigation does not block the next change) */
@@ -86,6 +87,8 @@
   });
 
   const isFtp = $derived(protocol === "ftp");
+  const caps = $derived(fileCapabilities(protocol));
+  const rfs = $derived(remoteFs(protocol, connId));
 
   let localPane: ReturnType<typeof FilePane> | undefined = $state();
   let remotePane: ReturnType<typeof FilePane> | undefined = $state();
@@ -406,7 +409,7 @@
 
   async function prepareTransfer(direction: TransferDirection, sources: Source[], targetDir: string, held: boolean, move = false) {
     if (destroyed || !sources.length) return;
-    if (isFtp && direction === "remote") return;
+    if (!caps.canServerCopy && direction === "remote") return;
     if (!targetDir) return toast(t("fm.noTargetDir"), "error");
     // Windows/macOS file names are case-insensitive: "Config.yml" collides with "config.yml" in a local target folder
     const fold = direction === "download" && caseInsensitiveLocal(targetDir) ? (name: string) => name.toLowerCase() : (name: string) => name;
@@ -414,7 +417,7 @@
     try {
       const list =
         direction === "upload"
-          ? await (isFtp ? api.ftpList(connId, targetDir) : api.sftpList(connId, targetDir))
+          ? await rfs.list(targetDir)
           : await api.fsList(targetDir);
       existing = new Map(list.map((e) => [fold(e.name), e]));
     } catch (e) {
@@ -484,6 +487,7 @@
           to: destPath,
           name: d.name,
           resume: d.resume,
+          protocol,
           ...(isFtp ? { ftp: true, policy: inner ?? "overwrite" } : { policy: inner }),
           ...(skipped > 0 && !batchJob && { skippedByPolicy: skipped }),
         },
@@ -509,8 +513,7 @@
     const dir = s.kind === "dir";
     try {
       if (direction === "upload") await api.fsRemove(s.path, dir);
-      else if (isFtp) await api.ftpRemove(connId, s.path, dir);
-      else await api.sftpRemove(connId, s.path, dir);
+      else await rfs.remove(s.path, dir);
     } catch (e) {
       if (!destroyed) toast(`${s.name}: ${errorText(e)}`, "error");
     }
@@ -568,7 +571,7 @@
         id,
         items: entries.map((source) => {
           const { path, name } = source;
-          return { source, transfer: enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, ...(isFtp && { ftp: true }) }) };
+          return { source, transfer: enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, protocol, ...(isFtp && { ftp: true }) }) };
         }),
       };
     } catch (e) {
@@ -630,7 +633,7 @@
       fetching.push({
         id,
         transfers: entries.map(({ path, name }) =>
-          enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, ...(isFtp && { ftp: true }) })),
+          enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, protocol, ...(isFtp && { ftp: true }) })),
       });
     } catch (e) {
       toast(errorText(e), "error");
@@ -964,7 +967,7 @@
       </button>
     </div>
   {/if}
-  {#if !isFtp}<ExternalEditList {connId} />{/if}
+  {#if caps.canExternalEdit}<ExternalEditList {connId} />{/if}
   <TransferList {connId} onreveal={reveal} />
 </div>
 
@@ -1069,7 +1072,7 @@
     <button
       type="button"
       class="btn"
-      disabled={isFtp || !ow || ow.noResume || !canResume(ow.src, ow.dst)}
+      disabled={!caps.canResume || !ow || ow.noResume || !canResume(ow.src, ow.dst)}
       title={t("overwrite.resumeHelp")}
       onclick={() => answer("resume")}>{t("overwrite.resume")}</button
     >

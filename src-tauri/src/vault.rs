@@ -7,7 +7,7 @@
 //! While locked, the key and plaintext are not kept in memory (zeroized on release).
 //! The local activity history (`<app_config_dir>/history.xaxa`) uses the same format and the vault key, with its own magic;
 //! it stays next to the app config (not in a synced vault folder) and never goes into exports.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -135,6 +135,8 @@ pub struct TrashedProfile {
     pub totp: Option<Secret>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy_secret: Option<Secret>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_key: Option<Secret>,
     /// Unix time in milliseconds
     pub deleted_at: u64,
 }
@@ -156,6 +158,9 @@ pub struct Payload {
     /// profile id → HTTP CONNECT / SOCKS5 proxy password
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub proxy_secrets: HashMap<String, Secret>,
+    /// profile id → vault-embedded SSH private key (PEM / OpenSSH format)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ssh_keys: BTreeMap<String, Secret>,
     /// OpenSSH known_hosts format
     pub known_hosts: String,
     /// FTPS/FTPES `host:port` (lowercase) → SHA-256 fingerprint of the certificate the user trusted (pinned)
@@ -179,6 +184,7 @@ impl Payload {
             secrets: HashMap::new(),
             totp: HashMap::new(),
             proxy_secrets: HashMap::new(),
+            ssh_keys: BTreeMap::new(),
             known_hosts: String::new(),
             ftp_certs: HashMap::new(),
             snippets: Vec::new(),
@@ -572,7 +578,13 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
             p.forward_agent = false;
             p.forward_x11_trusted = false;
         }
-        if profiles::validate(&mut p).is_err() || !seen.insert(p.id.clone()) {
+        let valid_ssh_key = incoming
+            .ssh_keys
+            .get(&p.id)
+            .filter(|k| crate::secrets::validate_ssh_key(&k.0).is_ok());
+        if profiles::validate_with_embedded_key(&mut p, valid_ssh_key.is_some()).is_err()
+            || !seen.insert(p.id.clone())
+        {
             continue;
         }
         if let Some(s) = incoming.secrets.get(&p.id) {
@@ -588,6 +600,9 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
             && p.proxy.as_ref().is_some_and(|x| x.username.is_some())
         {
             d.proxy_secrets.insert(p.id.clone(), s.clone());
+        }
+        if let Some(k) = valid_ssh_key {
+            d.ssh_keys.insert(p.id.clone(), k.clone());
         }
         d.profiles.push(p);
     }
@@ -1808,6 +1823,7 @@ mod tests {
             protocol: crate::profiles::Protocol::Ssh,
             cert_path: None,
             proxy: None,
+            proxy_command: None,
             compression: false,
             ftp_active: false,
             auto_log: false,
@@ -1815,6 +1831,8 @@ mod tests {
             notes: String::new(),
             serial: None,
             expect_rules: Vec::new(),
+            s3: None,
+            webdav_path: None,
         }
     }
 
@@ -2110,6 +2128,149 @@ mod tests {
         );
     }
 
+    fn test_ed25519_pem(seed: u8) -> String {
+        use russh::keys::ssh_key::{LineEnding, PrivateKey, private::Ed25519Keypair};
+        let kp = Ed25519Keypair::from_seed(&[seed; 32]);
+        PrivateKey::from(kp)
+            .to_openssh(LineEnding::LF)
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn ssh_keys_roundtrip_backward_compat_and_delete() {
+        // Old vault JSON without `sshKeys` deserializes cleanly with an empty map.
+        let legacy_json = serde_json::json!({
+            "version": 1,
+            "profiles": [],
+            "secrets": {},
+            "knownHosts": "",
+            "snippets": []
+        });
+        let legacy: Payload = serde_json::from_value(legacy_json).unwrap();
+        assert!(legacy.ssh_keys.is_empty());
+        assert!(
+            serde_json::to_value(Payload::empty())
+                .unwrap()
+                .get("sshKeys")
+                .is_none()
+        );
+
+        let t = temp();
+        let mut v = vault_in(&t);
+        v.create(PW).unwrap();
+        let p = profile("KeyHost");
+        let pem = test_ed25519_pem(7);
+        v.update(|d| {
+            d.profiles.push(p.clone());
+            d.ssh_keys.insert(p.id.clone(), Secret(pem.clone()));
+            Ok(())
+        })
+        .unwrap();
+
+        // Lock drops Payload (and zeroizes Secret entries); unlock restores from encrypted file.
+        v.lock();
+        assert!(v.data().is_err());
+        v.unlock(PW).unwrap();
+        assert_eq!(v.data().unwrap().ssh_keys[&p.id].0, pem);
+
+        // Removing the key persists across lock/unlock.
+        v.update(|d| {
+            d.ssh_keys.remove(&p.id);
+            Ok(())
+        })
+        .unwrap();
+        v.lock();
+        v.unlock(PW).unwrap();
+        assert!(v.data().unwrap().ssh_keys.is_empty());
+    }
+
+    #[test]
+    fn merge_carries_ssh_keys_only_for_added_profiles() {
+        let existing = profile("Existing");
+        let mut added = profile("Added");
+        added.auth = crate::profiles::AuthMethod::Key;
+        added.key_path = None;
+        let bad_key_profile = profile("BadKey");
+
+        let local_pem = test_ed25519_pem(1);
+        let incoming_existing_pem = test_ed25519_pem(2);
+        let added_pem = test_ed25519_pem(3);
+        let orphan_pem = test_ed25519_pem(4);
+
+        let mut d = Payload::empty();
+        d.profiles.push(existing.clone());
+        d.ssh_keys
+            .insert(existing.id.clone(), Secret(local_pem.clone()));
+
+        let mut incoming = Payload::empty();
+        incoming
+            .profiles
+            .extend([existing.clone(), added.clone(), bad_key_profile.clone()]);
+        incoming
+            .ssh_keys
+            .insert(existing.id.clone(), Secret(incoming_existing_pem));
+        incoming
+            .ssh_keys
+            .insert(added.id.clone(), Secret(added_pem.clone()));
+        incoming
+            .ssh_keys
+            .insert(bad_key_profile.id.clone(), Secret("not a valid key".into()));
+        incoming
+            .ssh_keys
+            .insert("orphan".into(), Secret(orphan_pem));
+
+        assert_eq!(merge(&mut d, &incoming, true), 2);
+        // Existing profile keeps its local key.
+        assert_eq!(d.ssh_keys[&existing.id].0, local_pem);
+        // Added Key-auth profile without key_path is accepted when it has a valid embedded key.
+        assert_eq!(d.ssh_keys[&added.id].0, added_pem);
+        // Invalid key is dropped; orphan key is ignored.
+        assert!(!d.ssh_keys.contains_key(&bad_key_profile.id));
+        assert!(!d.ssh_keys.contains_key("orphan"));
+    }
+
+    #[test]
+    fn export_import_and_sync_carry_ssh_keys() {
+        let t = temp();
+        let mut a = Vault::new(t.0.join("a"), t.0.join("a"), TINY);
+        let mut b = Vault::new(t.0.join("b"), t.0.join("b"), TINY);
+        a.create(PW).unwrap();
+        b.create(PW).unwrap();
+
+        let mut p = profile("Embedded");
+        p.auth = crate::profiles::AuthMethod::Key;
+        p.key_path = None;
+        let pem = test_ed25519_pem(9);
+        a.update(|d| {
+            d.profiles.push(p.clone());
+            d.ssh_keys.insert(p.id.clone(), Secret(pem.clone()));
+            Ok(())
+        })
+        .unwrap();
+
+        let f = t.0.join("export.xaxa").display().to_string();
+        a.export(&f, PW, None).unwrap();
+        assert_eq!(b.import(&f, PW).unwrap().added, 1);
+        assert_eq!(b.data().unwrap().ssh_keys[&p.id].0, pem);
+
+        // Synced-vault reload merges a new profile + embedded key written by another instance.
+        let mut peer = Vault::new(t.0.join("a"), t.0.join("a"), TINY);
+        peer.unlock(PW).unwrap();
+        let mut p2 = profile("Synced");
+        p2.auth = crate::profiles::AuthMethod::Key;
+        p2.key_path = None;
+        let pem2 = test_ed25519_pem(10);
+        peer.update(|d| {
+            d.profiles.push(p2.clone());
+            d.ssh_keys.insert(p2.id.clone(), Secret(pem2.clone()));
+            Ok(())
+        })
+        .unwrap();
+        assert!(a.sync_from_disk().unwrap());
+        assert_eq!(a.data().unwrap().ssh_keys[&p2.id].0, pem2);
+    }
+
     #[test]
     fn export_import_merge() {
         let t = temp();
@@ -2353,6 +2514,7 @@ mod tests {
                 secret: Some(Secret("trash-secret".into())),
                 totp: None,
                 proxy_secret: None,
+                ssh_key: None,
                 deleted_at: now_ms(),
             });
             Ok(())
@@ -2399,6 +2561,7 @@ mod tests {
             secret: Some(Secret("trash-secret".into())),
             totp: None,
             proxy_secret: None,
+            ssh_key: None,
             deleted_at,
         };
         let expired = now_ms() - TRASH_MAX_AGE_MS - 1;

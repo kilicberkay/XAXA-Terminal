@@ -434,4 +434,65 @@ describe("ServerStats", () => {
     await step();
     expect((btns[1] as HTMLButtonElement).disabled).toBe(false);
   });
+
+  it("loads Docker/Podman containers on demand and runs Shell/Logs commands in the terminal", async () => {
+    const run = vi.fn();
+    const m = mockApi({
+      ssh_stats: () => sample(),
+      ssh_list_containers: () => [
+        { id: "c1", name: "nginx", image: "nginx:alpine", state: "running", status: "Up 2 hours", ports: "80/tcp", runtime: "docker" },
+        { id: "c2", name: "redis", image: "redis:7", state: "exited", status: "Exited (0)", ports: "", runtime: "podman" },
+      ],
+    });
+    render(ServerStats, { connId: "c1", active: true, onRunCommand: run });
+    await step();
+    expect(m.called("ssh_list_containers")).toBe(false);
+
+    await fireEvent.click(group()!);
+    const pop = screen.getByRole("region", { name: "Server details" });
+    await fireEvent.click(within(pop).getByRole("tab", { name: "Containers" }));
+    await step();
+
+    expect(m.argsOf("ssh_list_containers")).toEqual([{ connId: "c1" }]);
+    expect(within(pop).getByText("nginx")).toBeTruthy();
+    expect(within(pop).getByText("redis")).toBeTruthy();
+
+    const shellBtns = within(pop).getAllByRole("button", { name: "Shell" });
+    expect((shellBtns[0] as HTMLButtonElement).disabled).toBe(false);
+    expect((shellBtns[1] as HTMLButtonElement).disabled).toBe(true); // exited container
+
+    await fireEvent.click(shellBtns[0]);
+    expect(run).toHaveBeenCalledWith("docker exec -it nginx sh");
+
+    // Reopen and click Logs on podman container
+    await fireEvent.click(group()!);
+    const pop2 = screen.getByRole("region", { name: "Server details" });
+    const logBtns = within(pop2).getAllByRole("button", { name: "Logs" });
+    await fireEvent.click(logBtns[1]);
+    expect(run).toHaveBeenCalledWith("podman logs -f --tail 100 redis");
+  });
+
+  it("loads systemd services on demand and runs journalctl Logs command", async () => {
+    const run = vi.fn();
+    const m = mockApi({
+      ssh_stats: () => sample(),
+      ssh_list_services: () => [
+        { unit: "sshd.service", load: "loaded", active: "active", sub: "running", description: "OpenSSH Daemon" },
+      ],
+    });
+    render(ServerStats, { connId: "c1", active: true, onRunCommand: run });
+    await step();
+
+    await fireEvent.click(group()!);
+    const pop = screen.getByRole("region", { name: "Server details" });
+    await fireEvent.click(within(pop).getByRole("tab", { name: "Services" }));
+    await step();
+
+    expect(m.argsOf("ssh_list_services")).toEqual([{ connId: "c1" }]);
+    expect(within(pop).getByText("sshd.service")).toBeTruthy();
+    expect(within(pop).getByText("OpenSSH Daemon")).toBeTruthy();
+
+    await fireEvent.click(within(pop).getByRole("button", { name: "Logs" }));
+    expect(run).toHaveBeenCalledWith("journalctl -u sshd.service -f -n 100");
+  });
 });

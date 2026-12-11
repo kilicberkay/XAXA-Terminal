@@ -1,0 +1,18 @@
+{
+  "desktop.sshTunnel": "SSH-Tunnel",
+  "desktop.releaseHint": "Strg+Alt+Pos1 zum Freigeben",
+  "desktop.scale": "Skalierungsmodus umschalten",
+  "desktop.scaleTitle": "Anpassen / 1:1 umschalten",
+  "desktop.scaleFit": "Anpassen",
+  "desktop.viewOnly": "Nur ansehen",
+  "desktop.specialKeys": "Sondertasten senden",
+  "desktop.keys": "Tasten",
+  "desktop.keySuper": "Super / Win",
+  "desktop.syncClipboard": "Zwischenablage senden",
+  "desktop.clipboardSent": "Zwischenablage an Remote-Desktop gesendet",
+  "desktop.screenshot": "Screenshot speichern (PNG)",
+  "desktop.screenshotSaved": "Screenshot gespeichert",
+  "desktop.refresh": "Bildschirm aktualisieren",
+  "desktop.fullscreen": "Vollbild umschalten",
+  "desktop.canvasLabel": "Remote-Desktop: {target}"
+}

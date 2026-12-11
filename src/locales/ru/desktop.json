@@ -1,0 +1,18 @@
+{
+  "desktop.sshTunnel": "SSH-туннель",
+  "desktop.releaseHint": "Ctrl+Alt+Home для освобождения",
+  "desktop.scale": "Переключить масштаб",
+  "desktop.scaleTitle": "Переключить Вписать / 1:1",
+  "desktop.scaleFit": "Вписать",
+  "desktop.viewOnly": "Только просмотр",
+  "desktop.specialKeys": "Отправить спецклавиши",
+  "desktop.keys": "Клавиши",
+  "desktop.keySuper": "Super / Win",
+  "desktop.syncClipboard": "Отправить буфер обмена",
+  "desktop.clipboardSent": "Буфер обмена отправлен",
+  "desktop.screenshot": "Сохранить снимок (PNG)",
+  "desktop.screenshotSaved": "Снимок экрана сохранён",
+  "desktop.refresh": "Обновить экран",
+  "desktop.fullscreen": "Полный экран",
+  "desktop.canvasLabel": "Удалённый рабочий стол: {target}"
+}

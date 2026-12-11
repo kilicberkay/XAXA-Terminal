@@ -1689,6 +1689,58 @@ describe("quick connect", () => {
     expect(tab().req).toMatchObject({ host: "h", port: 2200, username: "root", auth: "key", keyPath: "~/.ssh/id_ed25519" });
   });
 
+  it("supports URI schemes for sftp, ftp, ftps, ftpes, and telnet", async () => {
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c-sftp" });
+    a.io.handlers.ftp_connect = () => "c-ftp";
+
+    expect(a.quickConnect("sftp://deploy@prod.example:2222/var/www")).toBe(true);
+    expect(tab()).toMatchObject({ kind: "sftp", title: "SFTP: deploy@prod.example", fmPaths: { remote: "/var/www" } });
+    await settle();
+
+    expect(a.quickConnect("ftps://ops@nas.example/backups")).toBe(true);
+    expect(tab()).toMatchObject({
+      kind: "ftp",
+      title: "ops@nas.example",
+      ftpReq: { host: "nas.example", port: 990, protocol: "ftps", username: "ops" },
+      fmPaths: { remote: "/backups" },
+    });
+    await settle();
+
+    expect(a.quickConnect("telnet://switch.local:2323")).toBe(true);
+    expect(tab()).toMatchObject({ kind: "telnet", title: "switch.local:2323", telnet: { host: "switch.local", port: 2323 } });
+  });
+
+  it("liveSessions includes SSH, FTP/FTPS, Serial, and Telnet and disconnectSession closes each cleanly", async () => {
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c-ssh" });
+    a.io.handlers.ssh_disconnect = () => null;
+    a.io.handlers.ftp_connect = () => "c-ftp";
+    a.io.handlers.ftp_disconnect = () => null;
+
+    await a.openProfile(prof("p-ssh", { host: "ssh.example", username: "root" }));
+    await a.openProfile(prof("p-ftp", { host: "nas.example", username: "ops", protocol: "ftps", port: 990 }));
+    a.openSerial("/dev/ttyUSB0", 115200);
+    await a.openProfile(prof("p-tel", { host: "router.local", username: "", protocol: "telnet", port: 23 }));
+
+    const sessions = a.liveSessions();
+    expect(sessions.map((s) => s.protocol)).toEqual(["ssh", "ftps", "serial", "telnet"]);
+
+    // Disconnect FTP marks it closed and calls ftp_disconnect
+    const ftpSession = sessions.find((s) => s.protocol === "ftps")!;
+    a.disconnectSession(ftpSession);
+    expect(a.app.connections["c-ftp"].status).toBe("closed");
+    expect(a.io.of("ftp_disconnect")).toHaveLength(1);
+
+    // Disconnect Serial closes its tab
+    const serialSession = sessions.find((s) => s.protocol === "serial")!;
+    a.disconnectSession(serialSession);
+    expect(a.app.tabs.some((t) => t.id === serialSession.tabId)).toBe(false);
+
+    // Disconnect SSH calls ssh_disconnect
+    const sshSession = sessions.find((s) => s.protocol === "ssh")!;
+    a.disconnectSession(sshSession);
+    expect(a.io.of("ssh_disconnect")).toHaveLength(1);
+  });
+
   it("when the agent rejects, a password is asked; the tab request switches to password", async () => {
     const results: ConnectResult[] = [
       { status: "authFailed", message: "err.ssh.agentConnect", hop: "target" },

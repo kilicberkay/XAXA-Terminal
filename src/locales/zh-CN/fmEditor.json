@@ -57,5 +57,8 @@
   "fmEditor.reload": "重新加载",
   "fmEditor.overwrite": "覆盖",
   "fmEditor.keptUnsaved": "编辑 {path} 时连接已断开。未保存的更改已保留，重新连接后编辑器会重新打开。",
-  "fmEditor.reviewTooLarge": "此文件过大，无法显示行内差异对比。你仍可上传修改后的文件或放弃本地更改。"
+  "fmEditor.reviewTooLarge": "此文件过大，无法显示行内差异对比。你仍可上传修改后的文件或放弃本地更改。",
+  "fmEditor.sudoPrompt": "权限被拒绝。是否使用 sudo 保存？",
+  "fmEditor.sudoPasswordPlaceholder": "sudo 密码（可选）",
+  "fmEditor.saveWithSudo": "使用 sudo 保存"
 }

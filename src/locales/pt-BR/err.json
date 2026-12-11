@@ -233,5 +233,9 @@
   "err.profile.tags": "No máximo 20 tags, cada uma com até 32 caracteres e sem vírgulas.",
   "err.profile.notes": "As notas podem ter no máximo 2000 caracteres.",
   "err.fs.special": "Links e arquivos especiais não são transferidos",
-  "err.window.notTab": "Esta janela não pode ser fechada desta forma"
+  "err.window.notTab": "Esta janela não pode ser fechada desta forma",
+  "err.profile.proxyCommand": "ProxyCommand inválido ou longo demais (máx. 512 caracteres, sem quebras de linha)",
+  "err.ssh.invalidKey": "Não é uma chave privada SSH válida",
+  "err.ssh.keyTooBig": "A chave privada SSH é muito grande (máx. 64 KiB)",
+  "err.sftp.sudoAuth": "Falha na autenticação sudo — verifique sua senha e tente novamente."
 }

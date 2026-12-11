@@ -57,5 +57,8 @@
   "fmEditor.reload": "Yeniden yükle",
   "fmEditor.overwrite": "Üzerine yaz",
   "fmEditor.keptUnsaved": "{path} düzenlenirken bağlantı koptu. Kaydedilmemiş değişikliklerin saklandı; yeniden bağlanınca düzenleyici tekrar açılır.",
-  "fmEditor.reviewTooLarge": "Bu dosya satır içi fark görünümü için çok büyük. Yine de değiştirilen dosyayı yükleyebilir veya yerel değişiklikleri atabilirsiniz."
+  "fmEditor.reviewTooLarge": "Bu dosya satır içi fark görünümü için çok büyük. Yine de değiştirilen dosyayı yükleyebilir veya yerel değişiklikleri atabilirsiniz.",
+  "fmEditor.sudoPrompt": "İzin reddedildi. sudo ile kaydedilsin mi?",
+  "fmEditor.sudoPasswordPlaceholder": "sudo parolası (isteğe bağlı)",
+  "fmEditor.saveWithSudo": "sudo ile kaydet"
 }

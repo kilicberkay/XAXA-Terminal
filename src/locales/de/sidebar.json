@@ -134,5 +134,6 @@
   "sidebar.tagsRemove": "Tags entfernen",
   "sidebar.actions": "Aktionen…",
   "sidebar.searchHint": "Nach Name, Benutzer, Host, Gruppe oder Tag filtern",
-  "sidebar.loadFailed": "Gespeicherte Sitzungen konnten nicht geladen werden."
+  "sidebar.loadFailed": "Gespeicherte Sitzungen konnten nicht geladen werden.",
+  "sidebar.rowHelpSerial": "{name} — Doppelklick oder Enter: Serial-Terminal"
 }

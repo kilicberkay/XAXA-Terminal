@@ -494,7 +494,19 @@
 
   {#if fileConn}
     {#key fileConn}
-      <ServerStats connId={fileConn} active={app.activeId === tab.id && fileStatus === "connected"} />
+      <ServerStats
+        connId={fileConn}
+        active={app.activeId === tab.id && fileStatus === "connected"}
+        onRunCommand={(cmd) => {
+          const pane =
+            focusedConn === fileConn && focused?.termId
+              ? focused
+              : tab.panes.find((p) => paneConnId(tab, p) === fileConn && p.termId);
+          if (!pane?.termId) return;
+          api.termWrite(pane.termId, `${cmd}\r`).catch((e) => toast(errorText(e), "error"));
+          app.focusSeq++;
+        }}
+      />
     {/key}
   {/if}
 </div>

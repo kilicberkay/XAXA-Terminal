@@ -233,5 +233,9 @@
   "err.profile.tags": "20 étiquettes au maximum, de 32 caractères au plus chacune, sans virgule.",
   "err.profile.notes": "Les notes ne peuvent pas dépasser 2000 caractères.",
   "err.fs.special": "Les liens et fichiers spéciaux ne sont pas transférés",
-  "err.window.notTab": "Cette fenêtre ne peut pas être fermée de cette façon"
+  "err.window.notTab": "Cette fenêtre ne peut pas être fermée de cette façon",
+  "err.profile.proxyCommand": "ProxyCommand invalide ou trop long (512 caractères max, sans saut de ligne)",
+  "err.ssh.invalidKey": "Clé privée SSH invalide",
+  "err.ssh.keyTooBig": "La clé privée SSH est trop volumineuse (64 Kio max)",
+  "err.sftp.sudoAuth": "Échec de l’authentification sudo — vérifiez votre mot de passe et réessayez."
 }

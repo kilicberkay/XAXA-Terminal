@@ -23,6 +23,7 @@
     openSearch,
     openWorkspace,
     paneActions,
+    quickConnect,
     reconnectState,
     reconnectTab,
     reopenClosedTab,
@@ -37,11 +38,11 @@
     toggleSidePanel,
     toggleZoom,
     workspaces,
-    type TabKind,
   } from "../lib/app.svelte";
   import { version } from "../../package.json";
   import { api } from "../lib/api";
   import { openDrawer } from "../lib/drawer.svelte";
+  import { formatProfileTarget, getProtocolMeta, parseQuickConnectUri, tabKindIcon } from "../lib/protocols";
   import { errorText, toast, UNDO_MS } from "../lib/toast.svelte";
   import { bugReportUrl } from "../lib/updates.svelte";
   import { moveTabToWindow } from "../lib/tabWindows.svelte";
@@ -76,18 +77,6 @@
     /** Runs an app shortcut's action (App.svelte) */
     onshortcut?: (id: ShortcutId) => void;
   } = $props();
-
-  const DEFAULT_PORT: Record<string, number> = { ssh: 22, ftp: 21, ftpes: 21, ftps: 990, telnet: 23 };
-
-  const TAB_ICON: Record<TabKind, IconName> = {
-    local: "terminal",
-    ssh: "server",
-    sftp: "sftp",
-    ftp: "sftp",
-    telnet: "terminal",
-    forwards: "network",
-    serial: "usb",
-  };
 
   type Category = "tab" | "profile" | "snippet" | "action" | "shortcut";
 
@@ -183,7 +172,7 @@
         categoryLabel: tabCat,
         label: tab.title,
         detail: tab.id === app.activeId ? t("palette.activeTab") : undefined,
-        icon: TAB_ICON[tab.kind],
+        icon: tabKindIcon(tab.kind),
         run: () => {
           app.activeId = tab.id;
         },
@@ -192,21 +181,17 @@
 
     const profileCat = t("palette.profiles");
     for (const p of app.profiles) {
-      const proto = p.protocol ?? "ssh";
-      const isSsh = proto === "ssh";
-      const isFtp = proto === "ftp" || proto === "ftps" || proto === "ftpes";
-      const defPort = DEFAULT_PORT[proto] ?? 22;
-      const hostPort = p.port !== defPort ? `${p.host}:${p.port}` : p.host;
+      const meta = getProtocolMeta(p.protocol);
       items.push({
         id: `profile:${p.id}`,
         category: "profile",
         categoryLabel: profileCat,
         label: p.name,
-        detail: p.username ? `${p.username}@${hostPort}` : hostPort,
-        icon: isFtp ? "sftp" : proto === "telnet" ? "terminal" : "server",
-        shortcut: isSsh ? t("palette.shiftSftp") : undefined,
+        detail: formatProfileTarget(p),
+        icon: meta.icon,
+        shortcut: meta.canSftp ? t("palette.shiftSftp") : undefined,
         run: (shift) => {
-          void openProfile(p, isSsh && shift ? "sftp" : "ssh");
+          void openProfile(p, meta.canSftp && shift ? "sftp" : "ssh");
         },
       });
     }
@@ -694,7 +679,7 @@
   const filtered = $derived.by(() => {
     const q = query.trim();
     if (!q) return allItems;
-    return allItems
+    const matches = allItems
       .map((item) => {
         const hay = `${item.label} ${item.detail ?? ""} ${item.categoryLabel}`;
         return { item, score: fuzzyScore(q, hay) };
@@ -702,6 +687,28 @@
       .filter((x) => x.score >= 0)
       .sort((a, b) => b.score - a.score)
       .map((x) => x.item);
+    if (mode === "commands") {
+      const parsed = parseQuickConnectUri(q);
+      if (parsed && (parsed.schemeGiven || parsed.username !== null) && !matches.some((m) => m.category === "profile")) {
+        const meta = getProtocolMeta(parsed.protocol);
+        const protoLabel = parsed.sftp ? "SFTP" : meta.label;
+        const target = parsed.username
+          ? `${parsed.username}@${parsed.host}${parsed.portGiven ? `:${parsed.port}` : ""}`
+          : `${parsed.host}${parsed.portGiven ? `:${parsed.port}` : ""}`;
+        matches.unshift({
+          id: `quick:${q}`,
+          category: "action",
+          categoryLabel: t("palette.actions"),
+          label: t("palette.quickConnect", { target }),
+          detail: protoLabel,
+          icon: parsed.sftp ? "sftp" : meta.icon,
+          run: () => {
+            quickConnect(q);
+          },
+        });
+      }
+    }
+    return matches;
   });
 
   $effect(() => {

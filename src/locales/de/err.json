@@ -233,5 +233,9 @@
   "err.profile.tags": "Höchstens 20 Tags mit je höchstens 32 Zeichen, ohne Kommas.",
   "err.profile.notes": "Notizen dürfen höchstens 2000 Zeichen lang sein.",
   "err.fs.special": "Verknüpfungen und Spezialdateien werden nicht übertragen",
-  "err.window.notTab": "Dieses Fenster kann nicht auf diese Weise geschlossen werden"
+  "err.window.notTab": "Dieses Fenster kann nicht auf diese Weise geschlossen werden",
+  "err.profile.proxyCommand": "ProxyCommand ist ungültig oder zu lang (max. 512 Zeichen, keine Zeilenumbrüche)",
+  "err.ssh.invalidKey": "Kein gültiger privater SSH-Schlüssel",
+  "err.ssh.keyTooBig": "Privater SSH-Schlüssel ist zu groß (max. 64 KiB)",
+  "err.sftp.sudoAuth": "sudo-Authentifizierung fehlgeschlagen — Passwort prüfen und erneut versuchen."
 }

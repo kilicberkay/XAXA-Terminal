@@ -35,5 +35,6 @@
   "palette.workspaceDeleted": "Çalışma alanı silindi: {name}",
   "palette.workspaceTabs": {
     "other": "{count} sekme"
-  }
+  },
+  "palette.quickConnect": "Hızlı bağlan: {target}"
 }

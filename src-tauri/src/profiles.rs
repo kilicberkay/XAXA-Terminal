@@ -21,6 +21,21 @@ pub enum Protocol {
     Ftpes,
     Telnet,
     Serial,
+    S3,
+    WebDav,
+    WebDavs,
+    Vnc,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct S3Config {
+    pub endpoint: String,
+    pub region: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bucket: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub path_style: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +147,9 @@ pub struct ProfileInput {
     /// HTTP CONNECT / SOCKS5 proxy for the SSH connection (optional)
     #[serde(default)]
     pub proxy: Option<ProxyConfig>,
+    /// Custom SSH ProxyCommand (e.g. `cloudflared access ssh --hostname %h`, `nc %h %p`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_command: Option<String>,
     /// SSH compression (-C)
     #[serde(default)]
     pub compression: bool,
@@ -153,6 +171,12 @@ pub struct ProfileInput {
     /// Auto-respond (Expect) triggers run on terminal output (at most 10 rules)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expect_rules: Vec<ExpectRule>,
+    /// S3 / S3-compatible object storage configuration (used when `protocol == Protocol::S3`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub s3: Option<S3Config>,
+    /// Optional base path for WebDAV / WebDAVS (e.g. `/remote.php/dav/files/alice`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webdav_path: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -165,6 +189,8 @@ pub struct Profile {
     has_totp: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     has_proxy_secret: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    has_embedded_key: bool,
 }
 
 /// A saved proxy password belongs to this proxy host, port and username (the proxy kind may change).
@@ -196,6 +222,13 @@ pub(crate) fn is_unc_path(path: &str) -> bool {
 }
 
 pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
+    validate_with_embedded_key(p, false)
+}
+
+pub(crate) fn validate_with_embedded_key(
+    p: &mut ProfileInput,
+    has_embedded_key: bool,
+) -> CmdResult<()> {
     let has_ctrl = |s: &str| s.chars().any(char::is_control);
     let len = |s: &str| s.chars().count();
 
@@ -217,6 +250,18 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
         .map(String::from);
     p.startup_command = p
         .startup_command
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    p.proxy_command = p
+        .proxy_command
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    p.webdav_path = p
+        .webdav_path
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -246,6 +291,58 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
         if p.port == 0 {
             p.port = 1;
         }
+    } else if p.protocol == Protocol::S3 {
+        let Some(cfg) = p.s3.as_mut() else {
+            return Err("err.profile.host".into());
+        };
+        cfg.endpoint = cfg.endpoint.trim().trim_end_matches('/').to_string();
+        cfg.region = cfg.region.trim().to_string();
+        if cfg.region.is_empty() {
+            cfg.region = "us-east-1".to_string();
+        }
+        cfg.bucket = cfg
+            .bucket
+            .as_deref()
+            .map(str::trim)
+            .filter(|b| !b.is_empty())
+            .map(String::from);
+        if !(1..=512).contains(&len(&cfg.endpoint))
+            || cfg
+                .endpoint
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err("err.profile.host".into());
+        }
+        let parsed = url::Url::parse(&cfg.endpoint).map_err(|_| "err.profile.host")?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err("err.profile.host".into());
+        }
+        let endpoint_host = parsed.host_str().ok_or("err.profile.host")?;
+        if len(&cfg.region) > 64
+            || cfg
+                .region
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err("err.profile.host".into());
+        }
+        if cfg
+            .bucket
+            .as_deref()
+            .is_some_and(|b| len(b) > 63 || has_ctrl(b) || b.contains('/') || b.contains('\\'))
+        {
+            return Err("err.profile.host".into());
+        }
+        if p.host.trim().is_empty() {
+            p.host = endpoint_host.to_string();
+        }
+        if !(1..=253).contains(&len(&p.host)) || !crate::ssh::valid_host(&p.host) {
+            return Err("err.profile.host".into());
+        }
+        if p.port == 0 {
+            p.port = parsed.port_or_known_default().unwrap_or(443);
+        }
     } else {
         if !(1..=253).contains(&len(&p.host)) || !crate::ssh::valid_host(&p.host) {
             return Err("err.profile.host".into());
@@ -254,8 +351,18 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
             return Err("err.common.port".into());
         }
     }
+    if p.webdav_path
+        .as_deref()
+        .is_some_and(|path| len(path) > 512 || has_ctrl(path))
+    {
+        return Err("err.profile.host".into());
+    }
     if p.protocol == Protocol::Ssh {
         if !(1..=64).contains(&len(&p.username)) || has_ctrl(&p.username) {
+            return Err("err.profile.username".into());
+        }
+    } else if p.protocol == Protocol::S3 {
+        if len(&p.username) > 128 || has_ctrl(&p.username) {
             return Err("err.profile.username".into());
         }
     } else if len(&p.username) > 64 || has_ctrl(&p.username) {
@@ -301,7 +408,11 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
             return Err("err.profile.username".into());
         }
     }
-    if p.protocol == Protocol::Ssh && p.auth == AuthMethod::Key && p.key_path.is_none() {
+    if p.protocol == Protocol::Ssh
+        && p.auth == AuthMethod::Key
+        && p.key_path.is_none()
+        && !has_embedded_key
+    {
         return Err("err.profile.keyRequired".into());
     }
     if p.color
@@ -312,6 +423,12 @@ pub(crate) fn validate(p: &mut ProfileInput) -> CmdResult<()> {
     }
     if p.startup_command.as_deref().is_some_and(|s| len(s) > 500) {
         return Err("err.profile.startupCommand".into());
+    }
+    if p.proxy_command
+        .as_deref()
+        .is_some_and(|cmd| len(cmd) > 512 || cmd.chars().any(|c| matches!(c, '\0' | '\r' | '\n')))
+    {
+        return Err("err.profile.proxyCommand".into());
     }
     if p.expect_rules.len() > 10 {
         return Err("err.profile.startupCommand".into());
@@ -466,11 +583,13 @@ fn listed(d: &vault::Payload, profile: ProfileInput) -> Profile {
     let has_secret = d.secrets.contains_key(&profile.id);
     let has_totp = d.totp.contains_key(&profile.id);
     let has_proxy_secret = d.proxy_secrets.contains_key(&profile.id);
+    let has_embedded_key = d.ssh_keys.contains_key(&profile.id);
     Profile {
         profile,
         has_secret,
         has_totp,
         has_proxy_secret,
+        has_embedded_key,
     }
 }
 
@@ -516,6 +635,7 @@ fn delete(d: &mut vault::Payload, id: &str) -> CmdResult<()> {
         secret: d.secrets.remove(id),
         totp: d.totp.remove(id),
         proxy_secret: d.proxy_secrets.remove(id),
+        ssh_key: d.ssh_keys.remove(id),
         deleted_at: now,
     });
     d.purge_trash(now);
@@ -558,6 +678,9 @@ fn restore(d: &mut vault::Payload, id: &str) -> CmdResult<Profile> {
         if let Some(s) = secret {
             map.insert(id.to_string(), s.clone());
         }
+    }
+    if let Some(k) = &t.ssh_key {
+        d.ssh_keys.insert(id.to_string(), k.clone());
     }
     save(d, profile)
 }
@@ -667,9 +790,23 @@ pub fn profiles_list() -> CmdResult<Vec<Profile>> {
 }
 
 #[tauri::command(async)]
-pub fn profile_save(mut profile: ProfileInput) -> CmdResult<Profile> {
-    validate(&mut profile)?;
-    vault::update(|d| save(d, profile))
+pub fn profile_save(mut profile: ProfileInput, embedded_key: Option<String>) -> CmdResult<Profile> {
+    let embedded_key = embedded_key.map(Zeroizing::new);
+    if let Some(ref key) = embedded_key {
+        crate::secrets::validate_ssh_key(key)?;
+    }
+    vault::update(|d| {
+        let has_embedded_key = embedded_key.is_some()
+            || (!profile.id.is_empty() && d.ssh_keys.contains_key(&profile.id));
+        validate_with_embedded_key(&mut profile, has_embedded_key)?;
+        let mut saved = save(d, profile)?;
+        if let Some(key) = embedded_key {
+            d.ssh_keys
+                .insert(saved.profile.id.clone(), vault::Secret(key.to_string()));
+            saved.has_embedded_key = true;
+        }
+        Ok(saved)
+    })
 }
 
 /// Moves the profile and its saved secrets to the vault trash (see profile_restore).
@@ -750,6 +887,7 @@ mod tests {
             protocol: Protocol::Ssh,
             cert_path: None,
             proxy: None,
+            proxy_command: None,
             compression: false,
             ftp_active: false,
             auto_log: false,
@@ -757,6 +895,8 @@ mod tests {
             notes: String::new(),
             serial: None,
             expect_rules: Vec::new(),
+            s3: None,
+            webdav_path: None,
         }
     }
 
@@ -981,6 +1121,7 @@ mod tests {
             has_secret: true,
             has_totp: false,
             has_proxy_secret: false,
+            has_embedded_key: false,
         })
         .unwrap();
         assert_eq!(v["auth"], "password");
@@ -1188,9 +1329,16 @@ mod tests {
             .insert(p.id.clone(), vault::Secret("JBSWY3DPEHPK3PXP".into()));
         d.proxy_secrets
             .insert(p.id.clone(), vault::Secret("proxy-pw".into()));
+        d.ssh_keys
+            .insert(p.id.clone(), vault::Secret("embedded-key-pem".into()));
 
         delete(&mut d, &p.id).unwrap();
-        assert!(d.secrets.is_empty() && d.totp.is_empty() && d.proxy_secrets.is_empty());
+        assert!(
+            d.secrets.is_empty()
+                && d.totp.is_empty()
+                && d.proxy_secrets.is_empty()
+                && d.ssh_keys.is_empty()
+        );
         assert_eq!(d.trash.len(), 1);
         assert_eq!(
             restore(&mut d, "missing").err().unwrap(),
@@ -1200,13 +1348,24 @@ mod tests {
         // The jump host was deleted after the profile: restoring the profile brings it back and keeps the link.
         delete(&mut d, &jump.id).unwrap();
         let back = restore(&mut d, &p.id).unwrap();
-        assert!(back.has_secret && back.has_totp && back.has_proxy_secret);
+        assert!(back.has_secret && back.has_totp && back.has_proxy_secret && back.has_embedded_key);
         assert_eq!(back.profile.jump_profile_id, Some(jump.id.clone()));
         assert!(d.profiles.iter().any(|x| x.id == jump.id));
         assert_eq!(d.secrets[&p.id].0, "pw");
         assert_eq!(d.totp[&p.id].0, "JBSWY3DPEHPK3PXP");
         assert_eq!(d.proxy_secrets[&p.id].0, "proxy-pw");
+        assert_eq!(d.ssh_keys[&p.id].0, "embedded-key-pem");
         assert!(d.trash.is_empty());
+
+        // Key-auth profile without key_path is allowed when an embedded key is present.
+        let mut embedded_profile = input();
+        embedded_profile.auth = AuthMethod::Key;
+        embedded_profile.key_path = None;
+        assert_eq!(
+            validate_with_embedded_key(&mut embedded_profile, false).unwrap_err(),
+            "err.profile.keyRequired"
+        );
+        validate_with_embedded_key(&mut embedded_profile, true).unwrap();
 
         // The jump host is gone for good (purged from the trash): the link is cleared.
         delete(&mut d, &p.id).unwrap();
@@ -1478,5 +1637,192 @@ mod tests {
             .map(|i| spec(serde_json::json!({"kind":"dynamic","bindHost":"127.0.0.1","bindPort":1000 + i,"destHost":null,"destPort":null})))
             .collect();
         assert_eq!(validate(&mut many).unwrap_err(), "err.profile.tunnels");
+    }
+
+    #[test]
+    fn validate_proxy_command() {
+        let mut p = input();
+        p.proxy_command = Some("  cloudflared access ssh --hostname %h  ".into());
+        validate(&mut p).unwrap();
+        assert_eq!(
+            p.proxy_command.as_deref(),
+            Some("cloudflared access ssh --hostname %h")
+        );
+        let json = serde_json::to_value(&p).unwrap();
+        assert_eq!(json["proxyCommand"], "cloudflared access ssh --hostname %h");
+        let back: ProfileInput = serde_json::from_value(json).unwrap();
+        assert_eq!(back.proxy_command, p.proxy_command);
+
+        let mut empty = input();
+        empty.proxy_command = Some("   \t  ".into());
+        validate(&mut empty).unwrap();
+        assert_eq!(empty.proxy_command, None);
+        assert!(
+            serde_json::to_value(&empty)
+                .unwrap()
+                .get("proxyCommand")
+                .is_none()
+        );
+
+        let mut max = input();
+        max.proxy_command = Some("a".repeat(512));
+        validate(&mut max).unwrap();
+
+        for bad in [
+            "a".repeat(513),
+            "nc %h %p\nwhoami".into(),
+            "nc %h %p\rwhoami".into(),
+            "nc %h\0%p".into(),
+        ] {
+            let mut q = input();
+            q.proxy_command = Some(bad);
+            assert_eq!(validate(&mut q).unwrap_err(), "err.profile.proxyCommand");
+        }
+    }
+
+    #[test]
+    fn validate_s3_profile() {
+        let mut p = input();
+        p.protocol = Protocol::S3;
+        p.host = String::new();
+        p.port = 0;
+        p.username = "AKIAIOSFODNN7EXAMPLE".into();
+        p.s3 = Some(S3Config {
+            endpoint: "  https://s3.eu-central-1.amazonaws.com/  ".into(),
+            region: "  ".into(),
+            bucket: Some("  my-bucket  ".into()),
+            path_style: true,
+        });
+        validate(&mut p).unwrap();
+        assert_eq!(p.host, "s3.eu-central-1.amazonaws.com");
+        assert_eq!(p.port, 443);
+        let cfg = p.s3.as_ref().unwrap();
+        assert_eq!(cfg.endpoint, "https://s3.eu-central-1.amazonaws.com");
+        assert_eq!(cfg.region, "us-east-1");
+        assert_eq!(cfg.bucket.as_deref(), Some("my-bucket"));
+        assert!(cfg.path_style);
+
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["protocol"], "s3");
+        assert_eq!(v["s3"]["pathStyle"], true);
+        let back: ProfileInput = serde_json::from_value(v).unwrap();
+        assert_eq!(back.s3, p.s3);
+
+        // Missing s3 config fails
+        let mut missing = input();
+        missing.protocol = Protocol::S3;
+        assert_eq!(validate(&mut missing).unwrap_err(), "err.profile.host");
+
+        // Invalid endpoint scheme fails
+        let mut bad_scheme = input();
+        bad_scheme.protocol = Protocol::S3;
+        bad_scheme.s3 = Some(S3Config {
+            endpoint: "ftp://s3.example.com".into(),
+            region: "us-east-1".into(),
+            bucket: None,
+            path_style: false,
+        });
+        assert_eq!(validate(&mut bad_scheme).unwrap_err(), "err.profile.host");
+
+        // Invalid bucket with slash fails
+        let mut bad_bucket = input();
+        bad_bucket.protocol = Protocol::S3;
+        bad_bucket.s3 = Some(S3Config {
+            endpoint: "http://127.0.0.1:9000".into(),
+            region: "us-east-1".into(),
+            bucket: Some("bad/bucket".into()),
+            path_style: true,
+        });
+        assert_eq!(validate(&mut bad_bucket).unwrap_err(), "err.profile.host");
+    }
+
+    #[test]
+    fn validate_webdav_profile() {
+        for (proto, expected) in [(Protocol::WebDav, "webdav"), (Protocol::WebDavs, "webdavs")] {
+            let mut p = input();
+            p.protocol = proto;
+            p.host = "cloud.example.com".into();
+            p.port = if proto == Protocol::WebDavs { 443 } else { 80 };
+            p.username = "alice".into();
+            p.webdav_path = Some("  /remote.php/dav/files/alice  ".into());
+            validate(&mut p).unwrap();
+            assert_eq!(
+                p.webdav_path.as_deref(),
+                Some("/remote.php/dav/files/alice")
+            );
+            let v = serde_json::to_value(&p).unwrap();
+            assert_eq!(v["protocol"], expected);
+            assert_eq!(v["webdavPath"], "/remote.php/dav/files/alice");
+            let back: ProfileInput = serde_json::from_value(v).unwrap();
+            assert_eq!(back.protocol, proto);
+            assert_eq!(back.webdav_path, p.webdav_path);
+        }
+
+        // Control chars in webdav_path fail
+        let mut bad = input();
+        bad.protocol = Protocol::WebDavs;
+        bad.port = 443;
+        bad.webdav_path = Some("/dav\n/evil".into());
+        assert_eq!(validate(&mut bad).unwrap_err(), "err.profile.host");
+
+        // Blank webdav_path becomes None
+        let mut blank = input();
+        blank.protocol = Protocol::WebDavs;
+        blank.port = 443;
+        blank.webdav_path = Some("   ".into());
+        validate(&mut blank).unwrap();
+        assert_eq!(blank.webdav_path, None);
+    }
+
+    #[test]
+    fn validate_vnc_profile_direct_and_with_ssh_jump() {
+        // Direct VNC profile: host + port required, username optional
+        let mut vnc = input();
+        vnc.id = "11111111-1111-4111-8111-111111111111".into();
+        vnc.name = "Workstation VNC".into();
+        vnc.protocol = Protocol::Vnc;
+        vnc.host = "10.0.0.42".into();
+        vnc.port = 5900;
+        vnc.username = String::new();
+        validate(&mut vnc).unwrap();
+
+        let v = serde_json::to_value(&vnc).unwrap();
+        assert_eq!(v["protocol"], "vnc");
+        let back: ProfileInput = serde_json::from_value(v).unwrap();
+        assert_eq!(back.protocol, Protocol::Vnc);
+
+        // Port 0 fails
+        let mut bad_port = vnc.clone();
+        bad_port.port = 0;
+        assert_eq!(validate(&mut bad_port).unwrap_err(), "err.common.port");
+
+        // Empty host fails
+        let mut bad_host = vnc.clone();
+        bad_host.host = String::new();
+        assert_eq!(validate(&mut bad_host).unwrap_err(), "err.profile.host");
+
+        // VNC profile pointing to an SSH jump host succeeds
+        let mut jump = input();
+        jump.id = "22222222-2222-4222-8222-222222222222".into();
+        jump.name = "Bastion".into();
+        jump.protocol = Protocol::Ssh;
+        jump.host = "bastion.example.com".into();
+        jump.port = 22;
+        jump.username = "ops".into();
+        validate(&mut jump).unwrap();
+
+        let mut vnc_jumped = vnc.clone();
+        vnc_jumped.jump_profile_id = Some(jump.id.clone());
+        validate(&mut vnc_jumped).unwrap();
+        check_jump(&[jump.clone()], &vnc_jumped).unwrap();
+
+        // Another profile cannot use a VNC profile as its jump host
+        let mut other = input();
+        other.id = "33333333-3333-4333-8333-333333333333".into();
+        other.jump_profile_id = Some(vnc.id.clone());
+        assert_eq!(
+            check_jump(&[vnc], &other).unwrap_err(),
+            "err.profile.jumpNotFound"
+        );
     }
 }

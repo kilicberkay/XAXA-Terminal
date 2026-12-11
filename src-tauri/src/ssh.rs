@@ -121,6 +121,9 @@ pub struct ConnectRequest {
     cert_path: Option<String>,
     #[serde(default)]
     proxy: Option<ProxyConfig>,
+    /// Custom SSH ProxyCommand (e.g. `cloudflared access ssh --hostname %h`, `nc %h %p`)
+    #[serde(default)]
+    proxy_command: Option<String>,
     /// Proxy password for the hop that connects directly (the outermost jump host, else the target)
     #[serde(default)]
     proxy_secret: Option<String>,
@@ -896,7 +899,7 @@ fn secret_allowed(
     p.protocol == protocol
         && p.host.to_lowercase() == host.to_lowercase()
         && p.port == port
-        && p.username == username
+        && (protocol == Protocol::Vnc || p.username == username)
 }
 
 fn looks_encrypted(text: &str, err: &russh::keys::Error) -> bool {
@@ -927,6 +930,7 @@ struct Hop {
     key_path: Option<String>,
     cert_path: Option<String>,
     proxy: Option<ProxyConfig>,
+    proxy_command: Option<String>,
     profile_id: Option<String>,
     secret: Option<Zeroizing<String>>,
     /// Typed proxy password (only the hop that connects directly uses its proxy)
@@ -1156,9 +1160,287 @@ async fn connect_tcp(
     }
 }
 
+/// Splits a `ProxyCommand` string into executable + arguments, respecting single and double quotes.
+/// Backslashes inside double quotes escape `"` and `\`; outside quotes they escape whitespace and quotes,
+/// preserving Windows paths like `C:\Windows\System32\OpenSSH\ssh.exe`.
+fn split_proxy_command(cmd: &str) -> Result<Vec<String>, String> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    let mut in_tok = false;
+    let mut quote: Option<char> = None;
+    let mut chars = cmd.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        match quote {
+            Some('\'') => {
+                if c == '\'' {
+                    quote = None;
+                } else {
+                    cur.push(c);
+                }
+            }
+            Some('"') => {
+                if c == '"' {
+                    quote = None;
+                } else if c == '\\' {
+                    match chars.peek().copied() {
+                        Some('"' | '\\') => {
+                            cur.push(chars.next().unwrap());
+                        }
+                        _ => cur.push('\\'),
+                    }
+                } else {
+                    cur.push(c);
+                }
+            }
+            None => match c {
+                '\'' | '"' => {
+                    quote = Some(c);
+                    in_tok = true;
+                }
+                '\\' => match chars.peek().copied() {
+                    Some(next) if next.is_whitespace() || matches!(next, '"' | '\'') => {
+                        cur.push(chars.next().unwrap());
+                        in_tok = true;
+                    }
+                    _ => {
+                        cur.push('\\');
+                        in_tok = true;
+                    }
+                },
+                c if c.is_whitespace() => {
+                    if in_tok {
+                        tokens.push(std::mem::take(&mut cur));
+                        in_tok = false;
+                    }
+                }
+                c => {
+                    cur.push(c);
+                    in_tok = true;
+                }
+            },
+            Some(_) => unreachable!(),
+        }
+    }
+    if quote.is_some() {
+        return Err(crate::err!(
+            "err.ssh.connect",
+            error = "ProxyCommand has an unclosed quote"
+        ));
+    }
+    if in_tok {
+        tokens.push(cur);
+    }
+    if tokens.is_empty() || tokens[0].is_empty() {
+        return Err(crate::err!(
+            "err.ssh.connect",
+            error = "ProxyCommand is empty"
+        ));
+    }
+    Ok(tokens)
+}
+
+/// Expands OpenSSH ProxyCommand tokens (`%%`, `%h`, `%p`, `%r`) inside a single already-split argument.
+fn expand_proxy_token(
+    token: &str,
+    host: &str,
+    port: u16,
+    username: &str,
+) -> Result<String, String> {
+    let mut out = String::with_capacity(token.len());
+    let mut chars = token.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('%') => out.push('%'),
+            Some('h') => {
+                if !valid_host(host) {
+                    return Err("err.ssh.invalidHost".into());
+                }
+                out.push_str(host);
+            }
+            Some('p') => {
+                if port == 0 {
+                    return Err("err.common.port".into());
+                }
+                out.push_str(&port.to_string());
+            }
+            Some('r') => {
+                if username.is_empty()
+                    || username
+                        .chars()
+                        .any(|ch| ch.is_whitespace() || ch.is_control())
+                {
+                    return Err("err.ssh.usernameRequired".into());
+                }
+                out.push_str(username);
+            }
+            Some(other) => {
+                return Err(crate::err!(
+                    "err.ssh.connect",
+                    error = format!("unsupported ProxyCommand token: %{other}")
+                ));
+            }
+            None => {
+                return Err(crate::err!(
+                    "err.ssh.connect",
+                    error = "trailing '%' in ProxyCommand"
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Parses and expands a `ProxyCommand` into `(program, args)` with no shell invocation.
+pub(crate) fn parse_proxy_command(
+    cmd: &str,
+    host: &str,
+    port: u16,
+    username: &str,
+) -> Result<(String, Vec<String>), String> {
+    let cmd = cmd.trim();
+    if cmd.is_empty()
+        || cmd.chars().count() > 512
+        || cmd.chars().any(|c| matches!(c, '\0' | '\r' | '\n'))
+    {
+        return Err("err.profile.proxyCommand".into());
+    }
+    let raw = split_proxy_command(cmd)?;
+    let mut expanded = Vec::with_capacity(raw.len());
+    for tok in raw {
+        expanded.push(expand_proxy_token(&tok, host, port, username)?);
+    }
+    let mut it = expanded.into_iter();
+    let prog = it
+        .next()
+        .ok_or_else(|| "err.profile.proxyCommand".to_string())?;
+    if prog.is_empty() {
+        return Err("err.profile.proxyCommand".into());
+    }
+    Ok((prog, it.collect()))
+}
+
+/// Bidirectional async byte stream backed by a spawned `ProxyCommand` child's stdin/stdout.
+/// Holds the `Child` with `kill_on_drop(true)` so the process terminates when the SSH session closes.
+struct ChildStream {
+    _child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    stdout: tokio::process::ChildStdout,
+}
+
+impl tokio::io::AsyncRead for ChildStream {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.stdout).poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncWrite for ChildStream {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.stdin).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.stdin).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.stdin).poll_shutdown(cx)
+    }
+}
+
+struct ProxyCommandProcess {
+    stream: ChildStream,
+    stderr_buf: Arc<Mutex<Vec<u8>>>,
+    stderr_task: tokio::task::JoinHandle<()>,
+}
+
+fn spawn_proxy_command(
+    cmd_str: &str,
+    host: &str,
+    port: u16,
+    username: &str,
+) -> Result<ProxyCommandProcess, String> {
+    let (prog, args) = parse_proxy_command(cmd_str, host, port, username)?;
+    let mut cmd = tokio::process::Command::new(&prog);
+    cmd.args(&args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn().map_err(|e| {
+        crate::err!(
+            "err.ssh.connect",
+            error = format!("ProxyCommand '{prog}' failed to start: {e}")
+        )
+    })?;
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| crate::err!("err.ssh.connect", error = "ProxyCommand stdin unavailable"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| crate::err!("err.ssh.connect", error = "ProxyCommand stdout unavailable"))?;
+    let stderr = child.stderr.take();
+    let stderr_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let buf_clone = stderr_buf.clone();
+    // Drain stderr continuously so a chatty ProxyCommand cannot block on a full pipe buffer.
+    let stderr_task = tokio::spawn(async move {
+        const MAX_STDERR_BYTES: usize = 4096;
+        let Some(mut err) = stderr else {
+            return;
+        };
+        let mut chunk = [0u8; 512];
+        loop {
+            match err.read(&mut chunk).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let mut guard = buf_clone.lock().unwrap();
+                    if guard.len() < MAX_STDERR_BYTES {
+                        let take = n.min(MAX_STDERR_BYTES - guard.len());
+                        guard.extend_from_slice(&chunk[..take]);
+                    }
+                }
+            }
+        }
+    });
+    Ok(ProxyCommandProcess {
+        stream: ChildStream {
+            _child: child,
+            stdin,
+            stdout,
+        },
+        stderr_buf,
+        stderr_task,
+    })
+}
+
 async fn load_cert(
     cert_path: Option<&str>,
-    key_path: &Path,
+    key_path: Option<&Path>,
     home: Option<&Path>,
 ) -> Result<Option<LoadedCert>, Stop> {
     const MAX_CERT_FILE_BYTES: u64 = 1 << 20;
@@ -1190,7 +1472,11 @@ async fn load_cert(
     }
 
     // Without an explicit certificate path, check `<keyPath>-cert.pub` automatically;
-    // if unreadable or invalid, silently fall back to the plain key.
+    // if unreadable or invalid (or when using a vault-embedded key without a disk path),
+    // silently fall back to the plain key.
+    let Some(key_path) = key_path else {
+        return Ok(None);
+    };
     let mut auto_os = key_path.as_os_str().to_os_string();
     auto_os.push("-cert.pub");
     let auto_path = PathBuf::from(auto_os);
@@ -1220,6 +1506,17 @@ impl Hop {
         if self.username.is_empty() || self.username.chars().any(char::is_control) {
             return Err("err.ssh.usernameRequired".into());
         }
+        self.proxy_command = self
+            .proxy_command
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        if self.proxy_command.as_deref().is_some_and(|cmd| {
+            cmd.chars().count() > 512 || cmd.chars().any(|c| matches!(c, '\0' | '\r' | '\n'))
+        }) {
+            return Err("err.profile.proxyCommand".into());
+        }
         Ok(self)
     }
 
@@ -1244,6 +1541,22 @@ impl Hop {
                 return Ok(None);
             }
             vault::read(|d| Ok(d.totp.get(&id).map(|s| Zeroizing::new(s.0.clone()))))
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// The profile's vault-embedded SSH private key; bound to host/port/user like the saved password.
+    async fn stored_ssh_key(&self) -> Option<Zeroizing<String>> {
+        let id = self.profile_id.clone()?;
+        let (host, port, user) = (self.host.clone(), self.port, self.username.clone());
+        blocking(move || {
+            let p = profiles::get(&id)?;
+            if !secret_allowed(&p, Protocol::Ssh, &host, port, &user) {
+                return Ok(None);
+            }
+            secrets::get_ssh_key(&id)
         })
         .await
         .ok()
@@ -1314,34 +1627,39 @@ impl Hop {
                 },
             },
             AuthMethod::Key => {
-                let raw_path = self
-                    .key_path
-                    .clone()
-                    .filter(|p| !p.trim().is_empty())
-                    .ok_or("err.ssh.noKeyFile")?;
-                if crate::profiles::is_unc_path(&raw_path) {
-                    return Err("err.profile.keyPath".into());
-                }
-                let path = expand_tilde(raw_path.trim(), home);
-                const MAX_KEY_FILE_BYTES: u64 = 1 << 20;
-                let key_path = path.clone();
-                let raw_bytes = tokio::task::spawn_blocking(move || {
-                    crate::types::read_bytes_capped(&key_path, MAX_KEY_FILE_BYTES)
-                })
-                .await
-                .map_err(|e| crate::err!("err.ssh.keyFileRead", error = e))?
-                .map_err(|e| match e {
-                    crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
-                    crate::types::ReadCappedErr::TooBig => "err.sftp.tooBig".to_string(),
-                    crate::types::ReadCappedErr::Io(io) => {
-                        crate::err!("err.ssh.keyFileRead", error = io)
+                let (text, disk_path) = if let Some(embedded) = self.stored_ssh_key().await {
+                    (embedded, None)
+                } else {
+                    let raw_path = self
+                        .key_path
+                        .clone()
+                        .filter(|p| !p.trim().is_empty())
+                        .ok_or("err.ssh.noKeyFile")?;
+                    if crate::profiles::is_unc_path(&raw_path) {
+                        return Err("err.profile.keyPath".into());
                     }
-                })?;
-                let raw_bytes = Zeroizing::new(raw_bytes);
-                let text = Zeroizing::new(
-                    String::from_utf8(raw_bytes.to_vec())
-                        .map_err(|e| crate::err!("err.ssh.keyFileRead", error = e))?,
-                );
+                    let path = expand_tilde(raw_path.trim(), home);
+                    const MAX_KEY_FILE_BYTES: u64 = 1 << 20;
+                    let key_path = path.clone();
+                    let raw_bytes = tokio::task::spawn_blocking(move || {
+                        crate::types::read_bytes_capped(&key_path, MAX_KEY_FILE_BYTES)
+                    })
+                    .await
+                    .map_err(|e| crate::err!("err.ssh.keyFileRead", error = e))?
+                    .map_err(|e| match e {
+                        crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
+                        crate::types::ReadCappedErr::TooBig => "err.sftp.tooBig".to_string(),
+                        crate::types::ReadCappedErr::Io(io) => {
+                            crate::err!("err.ssh.keyFileRead", error = io)
+                        }
+                    })?;
+                    let raw_bytes = Zeroizing::new(raw_bytes);
+                    let text = Zeroizing::new(
+                        String::from_utf8(raw_bytes.to_vec())
+                            .map_err(|e| crate::err!("err.ssh.keyFileRead", error = e))?,
+                    );
+                    (text, Some(path))
+                };
                 let text_for_decode = text.clone();
                 let first_decode = tokio::task::spawn_blocking(move || {
                     russh::keys::decode_secret_key(&text_for_decode, None)
@@ -1379,7 +1697,7 @@ impl Hop {
                         (Arc::new(k), from_req.then_some(pass))
                     }
                 };
-                let cert = load_cert(self.cert_path.as_deref(), &path, home).await?;
+                let cert = load_cert(self.cert_path.as_deref(), disk_path.as_deref(), home).await?;
                 Ok((Creds::Key(key, cert), to_save))
             }
             AuthMethod::Agent => Ok((Creds::Agent, None)),
@@ -1467,25 +1785,56 @@ impl Hop {
             preferred,
             ..Default::default()
         });
-        // Only the hop that connects directly goes through its proxy.
-        let proxy_password = match (via, &self.proxy) {
-            (None, Some(_)) => self.proxy_password().await,
+        // Only the hop that connects directly goes through its proxy (skipped if ProxyCommand is set).
+        let proxy_password = match (via, &self.proxy_command, &self.proxy) {
+            (None, None, Some(_)) => self.proxy_password().await,
             _ => None,
         };
         let connect = async {
             let fail = |e: russh::Error| crate::err!("err.ssh.connect", error = e);
             match via {
                 None => {
-                    let stream = connect_tcp(
-                        self.host.as_str(),
-                        self.port,
-                        self.proxy.as_ref(),
-                        proxy_password.as_deref().map(String::as_str),
-                    )
-                    .await?;
-                    client::connect_stream(config, stream, handler)
-                        .await
-                        .map_err(fail)
+                    if let Some(cmd) = self.proxy_command.as_deref() {
+                        let proc = spawn_proxy_command(cmd, &self.host, self.port, &self.username)?;
+                        let stderr_buf = proc.stderr_buf;
+                        let stderr_task = proc.stderr_task;
+                        match client::connect_stream(config, proc.stream, handler).await {
+                            Ok(h) => Ok(h),
+                            Err(e) => {
+                                let _ =
+                                    tokio::time::timeout(Duration::from_millis(150), stderr_task)
+                                        .await;
+                                let stderr_text = {
+                                    let raw = stderr_buf.lock().unwrap();
+                                    let s = String::from_utf8_lossy(&raw);
+                                    let trimmed = s.trim();
+                                    if trimmed.is_empty() {
+                                        None
+                                    } else {
+                                        Some(trimmed.chars().take(256).collect::<String>())
+                                    }
+                                };
+                                Err(match stderr_text {
+                                    Some(err_out) => crate::err!(
+                                        "err.ssh.connect",
+                                        error = format!("ProxyCommand failed: {e} ({err_out})")
+                                    ),
+                                    None => fail(e),
+                                })
+                            }
+                        }
+                    } else {
+                        let stream = connect_tcp(
+                            self.host.as_str(),
+                            self.port,
+                            self.proxy.as_ref(),
+                            proxy_password.as_deref().map(String::as_str),
+                        )
+                        .await?;
+                        client::connect_stream(config, stream, handler)
+                            .await
+                            .map_err(fail)
+                    }
                 }
                 Some(jump) => {
                     let ch = jump
@@ -1683,6 +2032,7 @@ async fn connect(
         key_path: req.key_path.take(),
         cert_path: req.cert_path.take(),
         proxy: req.proxy.take(),
+        proxy_command: req.proxy_command.take(),
         profile_id: req.profile_id.take(),
         secret: req.secret.take().map(Zeroizing::new),
         proxy_secret: None,
@@ -1722,6 +2072,7 @@ async fn connect(
             key_path: p.key_path,
             cert_path: p.cert_path,
             proxy: p.proxy,
+            proxy_command: p.proxy_command,
             // A typed secret wins over the saved one (which may be the wrong one that was just rejected)
             secret: jump_secrets.remove(&id),
             proxy_secret: None,
@@ -2271,6 +2622,106 @@ pub async fn ssh_disconnect(app: AppHandle, conn_id: String) -> CmdResult<()> {
         let _ = tokio::time::timeout(DISCONNECT_TIMEOUT, conn.disconnect()).await;
     }
     Ok(())
+}
+
+/// Opens an in-memory SSH `direct-tcpip` stream to `target_host:target_port` via a jump host.
+/// If `jump_id` matches an already-connected SSH `conn_id`, that handle is reused (returned
+/// `owned_conn_id` is `None`); otherwise `jump_id` is resolved as an SSH profile, connected
+/// (including any chained jump hops), and the temporary `conn_id` is returned so the caller
+/// can disconnect it when the tunneled session ends.
+pub(crate) async fn open_direct_tcpip_via_jump(
+    app: &AppHandle,
+    ssh_state: &SshState,
+    jump_id: &str,
+    target_host: &str,
+    target_port: u16,
+) -> CmdResult<(russh::ChannelStream<Msg>, Option<String>)> {
+    let (handle, owned_conn_id) = if let Ok(existing) = ssh_state.handle(jump_id) {
+        (existing, None)
+    } else {
+        let id = jump_id.to_string();
+        let profile = blocking(move || profiles::get(&id)).await?;
+        if profile.protocol != Protocol::Ssh {
+            return Err("err.profile.jumpNotFound".into());
+        }
+        let req = ConnectRequest {
+            host: profile.host,
+            port: u32::from(profile.port),
+            username: profile.username,
+            auth: profile.auth,
+            key_path: profile.key_path,
+            profile_id: Some(profile.id),
+            secret: None,
+            save_secret: false,
+            jump_profile_id: profile.jump_profile_id,
+            jump_secrets: HashMap::new(),
+            forward_agent: false,
+            forward_x11: false,
+            forward_x11_trusted: false,
+            x11_display: None,
+            keepalive_secs: profile.keepalive_secs,
+            compression: profile.compression,
+            cert_path: profile.cert_path,
+            proxy: profile.proxy,
+            proxy_command: profile.proxy_command,
+            proxy_secret: None,
+            save_proxy_secret: false,
+        };
+        let conn_id = match ssh_connect(app.clone(), req).await? {
+            ConnectResult::Connected { conn_id, .. } => conn_id,
+            ConnectResult::HostKeyUnknown { host, port, .. } => {
+                return Err(crate::err!(
+                    "err.ssh.jump",
+                    error = format!("untrusted host key for {host}:{port}")
+                ));
+            }
+            ConnectResult::HostKeyChanged { host, port, .. } => {
+                return Err(crate::err!(
+                    "err.ssh.jump",
+                    error = format!("host key changed for {host}:{port}")
+                ));
+            }
+            ConnectResult::NeedSecret { .. } => {
+                return Err(crate::err!(
+                    "err.ssh.jump",
+                    error = "jump host requires saved credentials"
+                ));
+            }
+            ConnectResult::AuthFailed { message, .. } => {
+                return Err(crate::err!("err.ssh.jump", error = message));
+            }
+            ConnectResult::NeedInteractive { pending_id, .. } => {
+                ssh_state.auth_waiters.lock().unwrap().remove(&pending_id);
+                return Err(crate::err!(
+                    "err.ssh.jump",
+                    error = "jump host requires interactive authentication"
+                ));
+            }
+        };
+        let h = ssh_state.handle(&conn_id)?;
+        (h, Some(conn_id))
+    };
+
+    let open = tokio::time::timeout(
+        CONNECT_TIMEOUT,
+        handle.channel_open_direct_tcpip(target_host, u32::from(target_port), "127.0.0.1", 0),
+    )
+    .await;
+    match open {
+        Ok(Ok(ch)) => Ok((ch.into_stream(), owned_conn_id)),
+        Ok(Err(e)) => {
+            if let Some(cid) = owned_conn_id {
+                let _ = ssh_disconnect(app.clone(), cid).await;
+            }
+            Err(crate::err!("err.ssh.jumpConnect", error = e))
+        }
+        Err(_) => {
+            if let Some(cid) = owned_conn_id {
+                let _ = ssh_disconnect(app.clone(), cid).await;
+            }
+            Err("err.ssh.timeout".into())
+        }
+    }
 }
 
 /// Pings the server; if no reply arrives within PROBE_TIMEOUT the connection is closed as lost (ssh-closed, auto reconnect).
@@ -3144,6 +3595,7 @@ mod tests {
                 port: 8080,
                 username: username.map(String::from),
             }),
+            proxy_command: None,
             profile_id: Some("jump-id".into()),
             secret: None,
             proxy_secret: None,
@@ -3383,5 +3835,201 @@ mod tests {
             22,
             format!("fp{}", MAX_PENDING_KEYS + 9),
         )));
+    }
+
+    #[test]
+    fn proxy_command_parsing_and_expansion() {
+        let (prog, args) = parse_proxy_command(
+            "cloudflared access ssh --hostname %h --port %p --user %r --pct %%h",
+            "app.example.com",
+            2222,
+            "alice",
+        )
+        .unwrap();
+        assert_eq!(prog, "cloudflared");
+        assert_eq!(
+            args,
+            [
+                "access",
+                "ssh",
+                "--hostname",
+                "app.example.com",
+                "--port",
+                "2222",
+                "--user",
+                "alice",
+                "--pct",
+                "%h",
+            ]
+        );
+
+        // Single and double quotes, AWS SSM style, and Windows paths.
+        let (prog, args) = parse_proxy_command(
+            "aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters 'portNumber=%p'",
+            "i-0123456789abcdef0",
+            22,
+            "ec2-user",
+        )
+        .unwrap();
+        assert_eq!(prog, "aws");
+        assert_eq!(
+            args,
+            [
+                "ssm",
+                "start-session",
+                "--target",
+                "i-0123456789abcdef0",
+                "--document-name",
+                "AWS-StartSSHSession",
+                "--parameters",
+                "portNumber=22",
+            ]
+        );
+
+        let (prog, args) = parse_proxy_command(
+            r#""C:\Program Files\cloudflared\cloudflared.exe" access ssh --hostname "%h""#,
+            "app.example.com",
+            22,
+            "root",
+        )
+        .unwrap();
+        assert_eq!(prog, r"C:\Program Files\cloudflared\cloudflared.exe");
+        assert_eq!(args, ["access", "ssh", "--hostname", "app.example.com"]);
+
+        let (prog, args) = parse_proxy_command(
+            r"C:\Windows\System32\OpenSSH\ssh.exe -W %h:%p bastion",
+            "db.internal",
+            2200,
+            "root",
+        )
+        .unwrap();
+        assert_eq!(prog, r"C:\Windows\System32\OpenSSH\ssh.exe");
+        assert_eq!(args, ["-W", "db.internal:2200", "bastion"]);
+
+        // Escaped quotes/spaces outside and inside double quotes.
+        let (prog, args) = parse_proxy_command(
+            r#"/usr/local/my\ proxy --arg "a \"b\" \\c" %h"#,
+            "host.local",
+            22,
+            "root",
+        )
+        .unwrap();
+        assert_eq!(prog, "/usr/local/my proxy");
+        assert_eq!(args, ["--arg", "a \"b\" \\c", "host.local"]);
+
+        // Invalid commands, quotes, tokens, and characters.
+        for bad in [
+            "",
+            "   ",
+            "\"\"",
+            "nc %h %p\nwhoami",
+            "nc %h %p\rwhoami",
+            "nc %h\0%p",
+            "nc \"unclosed %h",
+            "nc 'unclosed %h",
+            "nc %z %h",
+            "nc %h %",
+        ] {
+            assert!(
+                parse_proxy_command(bad, "example.com", 22, "root").is_err(),
+                "expected error for {bad:?}"
+            );
+        }
+        assert!(parse_proxy_command(&"a".repeat(513), "example.com", 22, "root").is_err());
+
+        // Expanded host/port/user validation.
+        assert_eq!(
+            parse_proxy_command("nc %h %p", "bad host", 22, "root").unwrap_err(),
+            "err.ssh.invalidHost"
+        );
+        assert_eq!(
+            parse_proxy_command("nc %h %p", "host\n", 22, "root").unwrap_err(),
+            "err.ssh.invalidHost"
+        );
+        assert_eq!(
+            parse_proxy_command("nc %h %p", "example.com", 0, "root").unwrap_err(),
+            "err.common.port"
+        );
+        assert_eq!(
+            parse_proxy_command("nc %r@%h %p", "example.com", 22, "bad user").unwrap_err(),
+            "err.ssh.usernameRequired"
+        );
+        assert_eq!(
+            parse_proxy_command("nc %r@%h %p", "example.com", 22, "bad\x07user").unwrap_err(),
+            "err.ssh.usernameRequired"
+        );
+    }
+
+    #[tokio::test]
+    async fn proxy_command_spawn_missing_binary_errors() {
+        let err = spawn_proxy_command(
+            "xaxa-nonexistent-proxy-binary-9f8e7d6c %h %p",
+            "example.com",
+            22,
+            "root",
+        )
+        .err()
+        .unwrap();
+        assert!(err.starts_with("err.ssh.connect|"), "got {err}");
+        assert!(err.contains("xaxa-nonexistent-proxy-binary-9f8e7d6c"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn proxy_command_child_stream_roundtrip_and_stderr() {
+        let mut proc = spawn_proxy_command("cat", "example.com", 22, "root").unwrap();
+        proc.stream.write_all(b"hello proxy").await.unwrap();
+        proc.stream.flush().await.unwrap();
+        let mut buf = [0u8; 11];
+        proc.stream.read_exact(&mut buf).await.unwrap();
+        assert_eq!(&buf, b"hello proxy");
+        drop(proc.stream);
+        let _ = tokio::time::timeout(Duration::from_secs(1), proc.stderr_task).await;
+
+        let proc = spawn_proxy_command(
+            "sh -c 'echo proxy_stderr_marker >&2; exit 1'",
+            "example.com",
+            22,
+            "root",
+        )
+        .unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(1), proc.stderr_task).await;
+        let stderr = String::from_utf8_lossy(&proc.stderr_buf.lock().unwrap()).into_owned();
+        assert!(
+            stderr.contains("proxy_stderr_marker"),
+            "expected stderr snippet, got {stderr:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn embedded_key_decode_unencrypted_and_encrypted_in_memory() {
+        use russh::keys::ssh_key::{LineEnding, PrivateKey, private::Ed25519Keypair};
+
+        let kp = Ed25519Keypair::from_seed(&[42u8; 32]);
+        let plain_key = PrivateKey::from(kp);
+        let plain_pem = plain_key.to_openssh(LineEnding::LF).unwrap().to_string();
+        let decoded_plain = russh::keys::decode_secret_key(&plain_pem, None).unwrap();
+        assert_eq!(
+            decoded_plain.public_key().to_bytes().unwrap(),
+            plain_key.public_key().to_bytes().unwrap()
+        );
+
+        let mut rng: rand::rngs::StdRng = rand::SeedableRng::from_seed([43u8; 32]);
+        let enc_key = plain_key.encrypt(&mut rng, "vault-passphrase").unwrap();
+        let enc_pem = enc_key.to_openssh(LineEnding::LF).unwrap().to_string();
+
+        let err = russh::keys::decode_secret_key(&enc_pem, None).unwrap_err();
+        assert!(looks_encrypted(&enc_pem, &err));
+        assert!(russh::keys::decode_secret_key(&enc_pem, Some("wrong-pass")).is_err());
+
+        let decoded_enc =
+            russh::keys::decode_secret_key(&enc_pem, Some("vault-passphrase")).unwrap();
+        assert_eq!(
+            decoded_enc.public_key().to_bytes().unwrap(),
+            plain_key.public_key().to_bytes().unwrap()
+        );
+
+        // Embedded key without disk path or explicit cert_path produces no cert.
+        assert!(matches!(load_cert(None, None, None).await, Ok(None)));
     }
 }

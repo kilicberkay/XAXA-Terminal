@@ -35,5 +35,6 @@
   "palette.workspaceDeleted": "Ruang kerja dihapus: {name}",
   "palette.workspaceTabs": {
     "other": "{count} tab"
-  }
+  },
+  "palette.quickConnect": "Sambung cepat: {target}"
 }

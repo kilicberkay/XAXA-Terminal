@@ -498,4 +498,16 @@ describe("CommandPalette", () => {
       holdTransfers(false);
     }
   });
+
+  it("offers Quick Connect for URIs and user@host when no saved profile matches", async () => {
+    const { getByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    const input = getByRole("combobox");
+    await fireEvent.input(input, { target: { value: "telnet://router.local:2323" } });
+    await flush();
+    expect(getByRole("option", { selected: true }).textContent).toContain("Quick connect: router.local:2323");
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(app.tabs.some((tab) => tab.kind === "telnet" && tab.telnet?.host === "router.local" && tab.telnet?.port === 2323)).toBe(true);
+  });
 });

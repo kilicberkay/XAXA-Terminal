@@ -63,5 +63,13 @@
   "stats.load1m": "الحمل (1 د)",
   "stats.network": "الشبكة",
   "stats.uptimeLabel": "مدة التشغيل",
-  "stats.disks": "الأقراص"
+  "stats.disks": "الأقراص",
+  "stats.tabOverview": "نظرة عامة",
+  "stats.tabContainers": "الحاويات",
+  "stats.tabServices": "الخدمات",
+  "stats.loading": "جارٍ التحميل…",
+  "stats.noContainers": "لم يتم العثور على حاويات",
+  "stats.noServices": "لم يتم العثور على خدمات systemd",
+  "stats.shell": "طرفية",
+  "stats.logs": "السجلات"
 }

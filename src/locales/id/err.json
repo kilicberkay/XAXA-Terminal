@@ -233,5 +233,9 @@
   "err.profile.tags": "Maksimal 20 tag, masing-masing maksimal 32 karakter, tanpa koma.",
   "err.profile.notes": "Catatan maksimal 2000 karakter.",
   "err.fs.special": "Tautan dan file khusus tidak ditransfer",
-  "err.window.notTab": "Jendela ini tidak dapat ditutup dengan cara ini"
+  "err.window.notTab": "Jendela ini tidak dapat ditutup dengan cara ini",
+  "err.profile.proxyCommand": "ProxyCommand tidak valid atau terlalu panjang (maks. 512 karakter, tanpa baris baru)",
+  "err.ssh.invalidKey": "Bukan kunci privat SSH yang valid",
+  "err.ssh.keyTooBig": "Kunci privat SSH terlalu besar (maks. 64 KiB)",
+  "err.sftp.sudoAuth": "Autentikasi sudo gagal — periksa kata sandi Anda dan coba lagi."
 }

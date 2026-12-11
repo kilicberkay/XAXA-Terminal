@@ -72,17 +72,27 @@
     ftpes: 21,
     telnet: 23,
     serial: 1,
+    s3: 443,
+    webdav: 80,
+    webdavs: 443,
+    vnc: 5900,
   };
-  const STANDARD_PORTS = new Set([22, 21, 990, 23, 1]);
+  const STANDARD_PORTS = new Set([22, 21, 990, 23, 1, 80, 443, 5900]);
 
-  const PROTOCOLS: { value: Protocol; key: string }[] = [
+  const PROTOCOLS_TERMINAL: { value: Protocol; key: string }[] = [
     { value: "ssh", key: "profile.protocolSsh" },
-    { value: "ftp", key: "profile.protocolFtp" },
-    { value: "ftps", key: "profile.protocolFtps" },
-    { value: "ftpes", key: "profile.protocolFtpes" },
     { value: "telnet", key: "profile.protocolTelnet" },
     { value: "serial", key: "sidebar.serialPort" },
   ];
+  const PROTOCOLS_FILES: { value: Protocol; key: string }[] = [
+    { value: "ftp", key: "profile.protocolFtp" },
+    { value: "ftps", key: "profile.protocolFtps" },
+    { value: "ftpes", key: "profile.protocolFtpes" },
+    { value: "s3", key: "profile.protocolS3" },
+    { value: "webdav", key: "profile.protocolWebDav" },
+    { value: "webdavs", key: "profile.protocolWebDavs" },
+  ];
+  const PROTOCOLS_DESKTOP: { value: Protocol; key: string }[] = [{ value: "vnc", key: "profile.protocolVnc" }];
 
   const initProtocol: Protocol = src?.protocol ?? "ssh";
 
@@ -100,6 +110,7 @@
     proxyHost: src?.proxy?.host ?? "",
     proxyPort: (src?.proxy?.port ?? null) as number | null,
     proxyUsername: src?.proxy?.username ?? "",
+    proxyCommand: src?.proxyCommand ?? "",
     /** "" = no jump host */
     jump: src?.jumpProfileId ?? "",
     /** "" = no color */
@@ -119,6 +130,11 @@
     serialParity: (src?.serial?.parity ?? SERIAL_DEFAULTS.parity) as SerialParity,
     serialStopBits: src?.serial?.stopBits ?? SERIAL_DEFAULTS.stopBits,
     serialFlowControl: (src?.serial?.flowControl ?? SERIAL_DEFAULTS.flowControl) as SerialFlowControl,
+    s3Endpoint: src?.s3?.endpoint ?? (src?.protocol === "s3" ? (src.host ?? "") : ""),
+    s3Region: src?.s3?.region ?? "us-east-1",
+    s3Bucket: src?.s3?.bucket ?? "",
+    s3PathStyle: src?.s3?.pathStyle ?? false,
+    webdavPath: src?.webdavPath ?? "",
     expectRules: (src?.expectRules ?? []).map((r): ExpectRule => ({ pattern: r.pattern, send: r.send, once: r.once })),
     tags: [...(src?.tags ?? [])],
     notes: src?.notes ?? "",
@@ -158,7 +174,8 @@
           f.ftpActive ||
           f.autoLog ||
           f.expectRules.length > 0 ||
-          f.proxyKind
+          f.proxyKind ||
+          f.proxyCommand
         ),
     ),
   );
@@ -175,13 +192,23 @@
   let totpSecret = $state("");
   let confirmClearTotp = $state(false);
   let totp = $state<TotpCode | null>(null);
+  // Vault-embedded encrypted SSH private key: raw key never leaves Rust; paste/import writes it into vault.xaxa
+  let hasEmbeddedKey = $state(init?.hasEmbeddedKey ?? false);
+  let embeddedKeyPem = $state("");
+  let embeddedKeyImportPath = $state("");
+  let pasteKeyOpen = $state(false);
+  let confirmClearEmbeddedKey = $state(false);
 
   const initialSnapshot = untrack(() => JSON.stringify(form()));
 
   const isSsh = $derived(f.protocol === "ssh");
   const isFtp = $derived(f.protocol === "ftp" || f.protocol === "ftps" || f.protocol === "ftpes");
+  const isS3 = $derived(f.protocol === "s3");
+  const isWebDav = $derived(f.protocol === "webdav" || f.protocol === "webdavs");
+  const isFileProto = $derived(isFtp || isS3 || isWebDav);
   const isSerial = $derived(f.protocol === "serial");
-  const canSaveSecret = $derived(isFtp || (isSsh && f.auth !== "agent"));
+  const isVnc = $derived(f.protocol === "vnc");
+  const canSaveSecret = $derived(isFileProto || isVnc || (isSsh && f.auth !== "agent"));
   // A proxy password needs a proxy username (HTTP Basic / RFC 1929)
   const hasProxyUser = $derived(isSsh && !!f.proxyKind && !!f.proxyUsername.trim());
 
@@ -191,7 +218,8 @@
       JSON.stringify(rest) !== initialSnapshot ||
       (canSaveSecret && saveSecret && secret.length > 0) ||
       (isSsh && totpSecret.length > 0) ||
-      (hasProxyUser && proxySecret.length > 0)
+      (hasProxyUser && proxySecret.length > 0) ||
+      (isSsh && f.auth === "key" && (embeddedKeyPem.trim().length > 0 || embeddedKeyImportPath.length > 0))
     );
   });
 
@@ -396,15 +424,30 @@
     }
   }
 
-  const secretLabel = $derived(t(isSsh && f.auth === "key" ? "profile.passphrase" : "profile.password"));
+  const secretLabel = $derived(
+    t(isS3 ? "profile.s3SecretKey" : isSsh && f.auth === "key" ? "profile.passphrase" : "profile.password"),
+  );
 
   // Same rules as the backend; the final check is still server-side
   const errors = $derived({
     name: !f.name.trim() ? t("profile.nameRequired") : f.name.trim().length > 100 ? t("profile.nameTooLong", { max: 100 }) : "",
-    host: !f.host.trim() ? t("profile.hostRequired") : /\s/.test(f.host.trim()) ? t("profile.hostSpaces") : "",
-    port: Number.isInteger(f.port) && f.port! >= 1 && f.port! <= 65535 ? "" : t("profile.portRange"),
+    host: isS3
+      ? !f.s3Endpoint.trim()
+        ? t("profile.hostRequired")
+        : /\s/.test(f.s3Endpoint.trim())
+          ? t("profile.hostSpaces")
+          : ""
+      : !f.host.trim()
+        ? t("profile.hostRequired")
+        : /\s/.test(f.host.trim())
+          ? t("profile.hostSpaces")
+          : "",
+    port: isS3 || isSerial || (Number.isInteger(f.port) && f.port! >= 1 && f.port! <= 65535) ? "" : t("profile.portRange"),
     username: isSsh && !f.username.trim() ? t("profile.usernameRequired") : "",
-    keyPath: isSsh && f.auth === "key" && !f.keyPath.trim() ? t("profile.keyFileRequired") : "",
+    keyPath:
+      isSsh && f.auth === "key" && !f.keyPath.trim() && !hasEmbeddedKey && !embeddedKeyPem.trim() && !embeddedKeyImportPath
+        ? t("profile.keyFileRequired")
+        : "",
     secret:
       canSaveSecret && saveSecret && !secret
         ? t("profile.secretRequired")
@@ -424,6 +467,10 @@
         ? Number.isInteger(f.proxyPort) && f.proxyPort! >= 1 && f.proxyPort! <= 65535
           ? ""
           : t("profile.portRange")
+        : "",
+    proxyCommand:
+      isSsh && f.proxyCommand.trim() && (f.proxyCommand.trim().length > 512 || /[\0\r\n]/.test(f.proxyCommand))
+        ? t("err.profile.proxyCommand")
         : "",
     keepaliveSecs:
       !isSsh ||
@@ -493,7 +540,15 @@
     tried = true;
     saveError = null;
     commitTags(); // a typed but not yet added tag is saved too
-    if (errors.proxyHost || errors.proxyPort || errors.proxySecret || errors.keepaliveSecs || errors.startupCommand || errors.tunnels) {
+    if (
+      errors.proxyHost ||
+      errors.proxyPort ||
+      errors.proxySecret ||
+      errors.proxyCommand ||
+      errors.keepaliveSecs ||
+      errors.startupCommand ||
+      errors.tunnels
+    ) {
       moreOpen = true; // do not leave the error inside a collapsed section
     }
     if (Object.values(errors).some(Boolean)) {
@@ -513,61 +568,103 @@
             }
           : null;
       const old = f.id ? app.profiles.find((p) => p.id === f.id) : undefined;
-      const saved = await api.profileSave({
-        id: f.id,
-        name: f.name.trim(),
-        group: f.group.trim() || null,
-        protocol: f.protocol,
-        host: f.host.trim(),
-        port: isSerial ? 1 : f.port!,
-        username: f.protocol === "telnet" || isSerial ? "" : f.username.trim(),
-        auth: isSsh ? f.auth : "password",
-        keyPath: isSsh && f.auth === "key" ? f.keyPath.trim() : null,
-        certPath: isSsh && f.auth === "key" ? f.certPath.trim() || null : null,
-        ...(isSerial
-          ? {
-              serial: {
-                baud: Math.max(1, Math.trunc(Number(f.serialBaud) || 115200)),
-                dataBits: f.serialDataBits,
-                parity: f.serialParity,
-                stopBits: f.serialStopBits,
-                flowControl: f.serialFlowControl,
-              },
-            }
-          : {}),
-        ...(!isFtp && f.expectRules.some((r) => r.pattern.trim())
-          ? {
-              expectRules: f.expectRules
-                .filter((r) => r.pattern.trim())
-                .slice(0, 10)
-                .map((r) => ({ pattern: r.pattern.trim(), send: r.send, once: r.once })),
-            }
-          : {}),
-        proxy,
-        jumpProfileId: isSsh ? f.jump || null : null,
-        color: f.color || null,
-        favorite: f.favorite,
-        startupCommand: isSsh ? f.startupCommand.trim() || null : null,
-        forwardAgent: isSsh ? f.forwardAgent : false,
-        forwardX11: isSsh ? f.forwardX11 : false,
-        forwardX11Trusted: isSsh && f.forwardX11 ? f.forwardX11Trusted : false,
-        keepaliveSecs: isSsh ? f.keepaliveSecs : null,
-        compression: isSsh ? f.compression : false,
-        ftpActive: isFtp && f.ftpActive,
-        autoLog: !isFtp && f.autoLog,
-        tags: f.tags,
-        notes: f.notes.trimEnd(),
-        tunnels: isSsh
-          ? f.tunnels.map((r) => ({
-              kind: r.kind,
-              bindHost: r.bindHost.trim(),
-              bindPort: parsePort(r.bindPort)!,
-              destHost: r.kind === "dynamic" ? null : r.destHost.trim(),
-              destPort: r.kind === "dynamic" ? null : parsePort(r.destPort),
-            }))
-          : [],
-      });
+      const pendingPem = isSsh && f.auth === "key" && embeddedKeyPem.trim() ? embeddedKeyPem.trim() : null;
+      const pendingImportPath = !pendingPem && isSsh && f.auth === "key" && embeddedKeyImportPath ? embeddedKeyImportPath : null;
+      const s3EndpointTrim = f.s3Endpoint.trim();
+      let s3Host = f.host.trim();
+      let s3Port = 443;
+      if (isS3 && s3EndpointTrim) {
+        try {
+          const parsed = new URL(/^https?:\/\//i.test(s3EndpointTrim) ? s3EndpointTrim : `https://${s3EndpointTrim}`);
+          s3Host = parsed.hostname || s3EndpointTrim;
+          s3Port = parsed.port ? Number(parsed.port) : parsed.protocol === "http:" ? 80 : 443;
+        } catch {
+          s3Host = s3EndpointTrim.replace(/^https?:\/\//i, "").split("/")[0] || s3EndpointTrim;
+        }
+      }
+      const saved = await api.profileSave(
+        {
+          id: f.id,
+          name: f.name.trim(),
+          group: f.group.trim() || null,
+          protocol: f.protocol,
+          host: isS3 ? s3Host : f.host.trim(),
+          port: isSerial ? 1 : isS3 ? s3Port : f.port!,
+          username: f.protocol === "telnet" || isSerial || isVnc ? "" : f.username.trim(),
+          auth: isSsh ? f.auth : "password",
+          keyPath: isSsh && f.auth === "key" ? f.keyPath.trim() || (pendingImportPath ?? null) : null,
+          certPath: isSsh && f.auth === "key" ? f.certPath.trim() || null : null,
+          ...(isSerial
+            ? {
+                serial: {
+                  baud: Math.max(1, Math.trunc(Number(f.serialBaud) || 115200)),
+                  dataBits: f.serialDataBits,
+                  parity: f.serialParity,
+                  stopBits: f.serialStopBits,
+                  flowControl: f.serialFlowControl,
+                },
+              }
+            : {}),
+          ...(isS3
+            ? {
+                s3: {
+                  endpoint: s3EndpointTrim,
+                  region: f.s3Region.trim() || "us-east-1",
+                  bucket: f.s3Bucket.trim() || null,
+                  pathStyle: f.s3PathStyle,
+                },
+              }
+            : {}),
+          ...(isWebDav && f.webdavPath.trim() ? { webdavPath: f.webdavPath.trim() } : {}),
+          ...(!isFileProto && !isVnc && f.expectRules.some((r) => r.pattern.trim())
+            ? {
+                expectRules: f.expectRules
+                  .filter((r) => r.pattern.trim())
+                  .slice(0, 10)
+                  .map((r) => ({ pattern: r.pattern.trim(), send: r.send, once: r.once })),
+              }
+            : {}),
+          proxy,
+          ...(isSsh && f.proxyCommand.trim() ? { proxyCommand: f.proxyCommand.trim() } : {}),
+          jumpProfileId: isSsh || isVnc ? f.jump || null : null,
+          color: f.color || null,
+          favorite: f.favorite,
+          startupCommand: isSsh ? f.startupCommand.trim() || null : null,
+          forwardAgent: isSsh ? f.forwardAgent : false,
+          forwardX11: isSsh ? f.forwardX11 : false,
+          forwardX11Trusted: isSsh && f.forwardX11 ? f.forwardX11Trusted : false,
+          keepaliveSecs: isSsh ? f.keepaliveSecs : null,
+          compression: isSsh ? f.compression : false,
+          ftpActive: isFtp && f.ftpActive,
+          autoLog: !isFileProto && !isVnc && f.autoLog,
+          tags: f.tags,
+          notes: f.notes.trimEnd(),
+          tunnels: isSsh
+            ? f.tunnels.map((r) => ({
+                kind: r.kind,
+                bindHost: r.bindHost.trim(),
+                bindPort: parsePort(r.bindPort)!,
+                destHost: r.kind === "dynamic" ? null : r.destHost.trim(),
+                destPort: r.kind === "dynamic" ? null : parsePort(r.destPort),
+              }))
+            : [],
+        },
+        pendingPem,
+      );
       f.id = saved.id; // if saving the secret fails, a retry must not create a duplicate
+      if (pendingPem) {
+        hasEmbeddedKey = true;
+        embeddedKeyPem = "";
+        pasteKeyOpen = false;
+      } else if (pendingImportPath) {
+        await api.secretImportSshKeyFile(saved.id, pendingImportPath);
+        hasEmbeddedKey = true;
+        embeddedKeyImportPath = "";
+        // If the user imported into the vault without keeping a local key path, clear the temporary path
+        if (!f.keyPath.trim()) {
+          await api.profileSave({ ...profileInput(saved), keyPath: null });
+        }
+      }
       const target = `${saved.username ? `${saved.username}@` : ""}${saved.host}:${saved.port}`;
       if (old) record("profile.edit", saved.name, { target, restore: { kind: "profileEdit", before: profileInput(old) } });
       else record("profile.create", saved.name, { target });
@@ -606,6 +703,40 @@
       hasTotp = false;
       confirmClearTotp = false;
       toast(t("profile.totpCleared"), "success");
+      await loadProfiles();
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  async function importKeyToVault(): Promise<void> {
+    try {
+      const picked = await openFile({ multiple: false, directory: false, title: t("profile.importKeyToVault") });
+      if (typeof picked !== "string" || !picked) return;
+      if (f.id) {
+        await api.secretImportSshKeyFile(f.id, picked);
+        hasEmbeddedKey = true;
+        embeddedKeyPem = "";
+        embeddedKeyImportPath = "";
+        pasteKeyOpen = false;
+        toast(t("profile.hasEmbeddedKey"), "success");
+        await loadProfiles();
+      } else {
+        embeddedKeyImportPath = picked;
+        embeddedKeyPem = "";
+        pasteKeyOpen = false;
+      }
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  async function clearEmbeddedKey(): Promise<void> {
+    try {
+      await api.secretDeleteSshKey(f.id);
+      hasEmbeddedKey = false;
+      confirmClearEmbeddedKey = false;
+      toast(t("profile.embeddedKeyCleared"), "success");
       await loadProfiles();
     } catch (e) {
       toast(errorText(e), "error");
@@ -713,80 +844,136 @@
         value={f.protocol}
         onchange={(e) => onProtocolChange(e.currentTarget.value as Protocol)}
       >
-        {#each PROTOCOLS as p (p.value)}
-          <option value={p.value}>{t(p.key)}</option>
-        {/each}
+        <optgroup label={t("profile.groupTerminal")}>
+          {#each PROTOCOLS_TERMINAL as p (p.value)}
+            <option value={p.value}>{t(p.key)}</option>
+          {/each}
+        </optgroup>
+        <optgroup label={t("profile.groupFiles")}>
+          {#each PROTOCOLS_FILES as p (p.value)}
+            <option value={p.value}>{t(p.key)}</option>
+          {/each}
+        </optgroup>
+        <optgroup label={t("profile.groupDesktop")}>
+          {#each PROTOCOLS_DESKTOP as p (p.value)}
+            <option value={p.value}>{t(p.key)}</option>
+          {/each}
+        </optgroup>
       </select>
-      {#if f.protocol === "ftp" || f.protocol === "telnet"}
+      {#if f.protocol === "ftp" || f.protocol === "telnet" || f.protocol === "webdav" || (isVnc && !f.jump)}
         <p class="mt-1 flex items-center gap-1.5 text-xs text-warning" role="status">
           <Icon name="alert" size={13} class="shrink-0" />
           <span>{t("profile.unencryptedWarning")}</span>
         </p>
       {/if}
     </div>
-    <div class={isSerial ? "col-span-4" : "col-span-4"}>
-      <label class="label" for="pf-host">{t(isSerial ? "sidebar.serialDevice" : "profile.host")}</label>
-      <input
-        id="pf-host"
-        class="field font-mono"
-        dir="ltr"
-        bind:value={f.host}
-        placeholder={isSerial ? "/dev/ttyUSB0 / COM3" : t("profile.hostPlaceholder")}
-        spellcheck="false"
-        aria-invalid={!!err("host")}
-        aria-describedby={err("host") ? "pf-host-err" : undefined}
-      />
-      {#if err("host")}<p id="pf-host-err" class="field-error">{err("host")}</p>{/if}
-    </div>
-    {#if isSerial}
-      <div class="col-span-2">
-        <label class="label" for="pf-baud">{t("sidebar.serialBaud")}</label>
-        <input id="pf-baud" class="field font-mono" dir="ltr" type="number" min="1" bind:value={f.serialBaud} />
-      </div>
-      <div class="col-span-6 grid grid-cols-4 gap-2">
-        <div>
-          <label class="label" for="pf-s-bits">{t("sidebar.serialDataBits")}</label>
-          <select id="pf-s-bits" class="field" bind:value={f.serialDataBits}>
-            {#each SERIAL_DATA_BITS as b (b)}<option value={b}>{b}</option>{/each}
-          </select>
-        </div>
-        <div>
-          <label class="label" for="pf-s-parity">{t("sidebar.serialParity")}</label>
-          <select id="pf-s-parity" class="field" bind:value={f.serialParity}>
-            {#each SERIAL_PARITIES as p (p)}<option value={p}>{p}</option>{/each}
-          </select>
-        </div>
-        <div>
-          <label class="label" for="pf-s-stop">{t("sidebar.serialStopBits")}</label>
-          <select id="pf-s-stop" class="field" bind:value={f.serialStopBits}>
-            {#each SERIAL_STOP_BITS as s (s)}<option value={s}>{s}</option>{/each}
-          </select>
-        </div>
-        <div>
-          <label class="label" for="pf-s-flow">{t("sidebar.serialFlow")}</label>
-          <select id="pf-s-flow" class="field" bind:value={f.serialFlowControl}>
-            {#each SERIAL_FLOW_CONTROLS as fc (fc)}<option value={fc}>{fc}</option>{/each}
-          </select>
-        </div>
-      </div>
-    {:else}
-      <div class="col-span-2">
-        <label class="label" for="pf-port">{t("profile.port")}</label>
+    {#if isS3}
+      <div class="col-span-6">
+        <label class="label" for="pf-s3-endpoint">{t("profile.s3Endpoint")}</label>
         <input
-          id="pf-port"
+          id="pf-s3-endpoint"
           class="field font-mono"
           dir="ltr"
-          type="number"
-          min="1"
-          max="65535"
-          bind:value={f.port}
-          aria-invalid={!!err("port")}
-          aria-describedby={err("port") ? "pf-port-err" : undefined}
+          bind:value={f.s3Endpoint}
+          placeholder="https://s3.us-east-1.amazonaws.com"
+          spellcheck="false"
+          aria-invalid={!!err("host")}
+          aria-describedby={err("host") ? "pf-host-err" : undefined}
         />
-        {#if err("port")}<p id="pf-port-err" class="field-error">{err("port")}</p>{/if}
+        {#if err("host")}<p id="pf-host-err" class="field-error">{err("host")}</p>{/if}
       </div>
+      <div class="col-span-3">
+        <label class="label" for="pf-s3-region">{t("profile.s3Region")}</label>
+        <input id="pf-s3-region" class="field font-mono" dir="ltr" bind:value={f.s3Region} placeholder="us-east-1" spellcheck="false" />
+      </div>
+      <div class="col-span-3">
+        <label class="label" for="pf-s3-bucket">{t("profile.s3Bucket")}</label>
+        <input id="pf-s3-bucket" class="field font-mono" dir="ltr" bind:value={f.s3Bucket} placeholder={t("profile.optional")} spellcheck="false" />
+      </div>
+      <div class="col-span-6">
+        <label class="check">
+          <input id="pf-s3-path-style" type="checkbox" bind:checked={f.s3PathStyle} />
+          {t("profile.s3PathStyle")}
+        </label>
+      </div>
+    {:else}
+      <div class="col-span-4">
+        <label class="label" for="pf-host">{t(isSerial ? "sidebar.serialDevice" : "profile.host")}</label>
+        <input
+          id="pf-host"
+          class="field font-mono"
+          dir="ltr"
+          bind:value={f.host}
+          placeholder={isSerial ? "/dev/ttyUSB0 / COM3" : t("profile.hostPlaceholder")}
+          spellcheck="false"
+          aria-invalid={!!err("host")}
+          aria-describedby={err("host") ? "pf-host-err" : undefined}
+        />
+        {#if err("host")}<p id="pf-host-err" class="field-error">{err("host")}</p>{/if}
+      </div>
+      {#if isSerial}
+        <div class="col-span-2">
+          <label class="label" for="pf-baud">{t("sidebar.serialBaud")}</label>
+          <input id="pf-baud" class="field font-mono" dir="ltr" type="number" min="1" bind:value={f.serialBaud} />
+        </div>
+        <div class="col-span-6 grid grid-cols-4 gap-2">
+          <div>
+            <label class="label" for="pf-s-bits">{t("sidebar.serialDataBits")}</label>
+            <select id="pf-s-bits" class="field" bind:value={f.serialDataBits}>
+              {#each SERIAL_DATA_BITS as b (b)}<option value={b}>{b}</option>{/each}
+            </select>
+          </div>
+          <div>
+            <label class="label" for="pf-s-parity">{t("sidebar.serialParity")}</label>
+            <select id="pf-s-parity" class="field" bind:value={f.serialParity}>
+              {#each SERIAL_PARITIES as p (p)}<option value={p}>{p}</option>{/each}
+            </select>
+          </div>
+          <div>
+            <label class="label" for="pf-s-stop">{t("sidebar.serialStopBits")}</label>
+            <select id="pf-s-stop" class="field" bind:value={f.serialStopBits}>
+              {#each SERIAL_STOP_BITS as s (s)}<option value={s}>{s}</option>{/each}
+            </select>
+          </div>
+          <div>
+            <label class="label" for="pf-s-flow">{t("sidebar.serialFlow")}</label>
+            <select id="pf-s-flow" class="field" bind:value={f.serialFlowControl}>
+              {#each SERIAL_FLOW_CONTROLS as fc (fc)}<option value={fc}>{fc}</option>{/each}
+            </select>
+          </div>
+        </div>
+      {:else}
+        <div class="col-span-2">
+          <label class="label" for="pf-port">{t("profile.port")}</label>
+          <input
+            id="pf-port"
+            class="field font-mono"
+            dir="ltr"
+            type="number"
+            min="1"
+            max="65535"
+            bind:value={f.port}
+            aria-invalid={!!err("port")}
+            aria-describedby={err("port") ? "pf-port-err" : undefined}
+          />
+          {#if err("port")}<p id="pf-port-err" class="field-error">{err("port")}</p>{/if}
+        </div>
+      {/if}
+      {#if isWebDav}
+        <div class="col-span-6">
+          <label class="label" for="pf-webdav-path">{t("profile.webdavPath")}</label>
+          <input
+            id="pf-webdav-path"
+            class="field font-mono"
+            dir="ltr"
+            bind:value={f.webdavPath}
+            placeholder="/remote.php/dav/files/user"
+            spellcheck="false"
+          />
+        </div>
+      {/if}
     {/if}
-    {#if f.protocol !== "telnet" && !isSerial}
+    {#if f.protocol !== "telnet" && !isSerial && !isVnc}
       {#if identityPresets.length > 0}
         <div class="col-span-6 flex flex-wrap items-center gap-1.5">
           <Icon name="key" size={12} class="shrink-0 text-muted" />
@@ -802,7 +989,7 @@
         </div>
       {/if}
       <div class="col-span-6">
-        <label class="label" for="pf-user">{t("profile.username")}</label>
+        <label class="label" for="pf-user">{t(isS3 ? "profile.s3AccessKey" : "profile.username")}</label>
         <input
           id="pf-user"
           class="field font-mono"
@@ -818,7 +1005,7 @@
       </div>
     {/if}
 
-    {#if isSsh}
+    {#if isSsh || isVnc}
       <div class="col-span-6">
         <label class="label" for="pf-jump">{t("profile.jump")}</label>
         <select id="pf-jump" class="field" bind:value={f.jump} aria-describedby="pf-jump-help">
@@ -831,6 +1018,9 @@
           {t("profile.jumpHelp")}
         </p>
       </div>
+    {/if}
+
+    {#if isSsh}
 
       <div class="col-span-6">
         <span class="label" id="pf-auth">{t("profile.auth")}</span>
@@ -921,6 +1111,62 @@
             </p>
           {/if}
         </div>
+        <div class="col-span-6 space-y-2 rounded-lg border border-line p-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="label mb-0">{t("profile.embeddedKeyTitle")}</span>
+            <div class="flex flex-wrap gap-1.5">
+              <button type="button" class="btn btn-sm" onclick={importKeyToVault}>
+                <Icon name="upload" size={12} />{t("profile.importKeyToVault")}
+              </button>
+              <button type="button" class="btn btn-sm" aria-expanded={pasteKeyOpen} onclick={() => (pasteKeyOpen = !pasteKeyOpen)}>
+                <Icon name="key" size={12} />{t("profile.pasteKeyToVault")}
+              </button>
+            </div>
+          </div>
+          <p class="help mt-0">{t("profile.embeddedKeyHelp")}</p>
+          {#if pasteKeyOpen}
+            <textarea
+              id="pf-embedded-key"
+              class="textarea font-mono text-xs"
+              dir="ltr"
+              rows="4"
+              bind:value={embeddedKeyPem}
+              placeholder={t("profile.pasteKeyPlaceholder")}
+              spellcheck="false"
+              autocomplete="off"
+            ></textarea>
+          {/if}
+          {#if embeddedKeyImportPath || embeddedKeyPem.trim()}
+            <div class="flex items-center justify-between gap-2">
+              <span class="badge"><Icon name="lock" size={11} />{t("profile.embeddedKeyPending")}</span>
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm"
+                onclick={() => {
+                  embeddedKeyImportPath = "";
+                  embeddedKeyPem = "";
+                }}>{t("common.cancel")}</button
+              >
+            </div>
+          {:else if hasEmbeddedKey && f.id}
+            {#if confirmClearEmbeddedKey}
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs text-danger">{t("profile.clearEmbeddedKeyConfirm")}</span>
+                <div class="flex shrink-0 gap-1.5">
+                  <button type="button" class="btn btn-sm" onclick={() => (confirmClearEmbeddedKey = false)}>{t("common.cancel")}</button>
+                  <button type="button" class="btn btn-danger btn-sm" onclick={clearEmbeddedKey}>{t("common.delete")}</button>
+                </div>
+              </div>
+            {:else}
+              <div class="flex items-center justify-between gap-2">
+                <span class="badge"><Icon name="lock" size={11} />{t("profile.hasEmbeddedKey")}</span>
+                <button type="button" class="btn btn-danger-ghost btn-sm" onclick={() => (confirmClearEmbeddedKey = true)}>
+                  {t("profile.clearEmbeddedKey")}
+                </button>
+              </div>
+            {/if}
+          {/if}
+        </div>
         <div class="col-span-6">
           <label class="label" for="pf-cert">{t("profile.certPath")}</label>
           <div class="flex gap-2">
@@ -942,7 +1188,7 @@
       <div class="col-span-6 space-y-3 rounded-lg border border-line p-3">
         <label class="check">
           <input type="checkbox" bind:checked={saveSecret} />
-          {t(isSsh && f.auth === "key" ? "profile.savePassphrase" : "profile.savePassword")}
+          {t(isS3 ? "profile.saveSecretKey" : isSsh && f.auth === "key" ? "profile.savePassphrase" : "profile.savePassword")}
         </label>
         {#if saveSecret}
           <PasswordInput
@@ -1123,7 +1369,7 @@
           <input type="checkbox" bind:checked={f.favorite} />
           {t("profile.favorite")}
         </label>
-        {#if !isFtp}
+        {#if !isFileProto && !isVnc}
           <div>
             <label class="check">
               <input type="checkbox" bind:checked={f.autoLog} aria-describedby="pf-auto-log-help" />
@@ -1181,6 +1427,23 @@
           </div>
         {/if}
         {#if isSsh}
+          <div>
+            <label class="label" for="pf-proxy-cmd">{t("profile.proxyCommand")}</label>
+            <input
+              id="pf-proxy-cmd"
+              class="field font-mono text-xs"
+              dir="ltr"
+              bind:value={f.proxyCommand}
+              maxlength="512"
+              placeholder={t("profile.proxyCommandPlaceholder")}
+              spellcheck="false"
+              autocomplete="off"
+              aria-invalid={!!err("proxyCommand")}
+              aria-describedby={err("proxyCommand") ? "pf-proxy-cmd-err pf-proxy-cmd-help" : "pf-proxy-cmd-help"}
+            />
+            {#if err("proxyCommand")}<p id="pf-proxy-cmd-err" class="field-error" role="alert">{err("proxyCommand")}</p>{/if}
+            <p id="pf-proxy-cmd-help" class="help">{t("profile.proxyCommandHelp")}</p>
+          </div>
           <div class="space-y-2">
             <label class="label" for="pf-proxy-kind">{t("profile.proxy")}</label>
             <select

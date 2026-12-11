@@ -3,6 +3,7 @@
   import { t } from "../lib/i18n.svelte";
   import { toast, UNDO_MS } from "../lib/toast.svelte";
   import { keyLabel, settings, shortcut } from "../lib/settings.svelte";
+  import { protocolIcon } from "../lib/protocols";
   import BrandLockup from "./BrandLockup.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import SshConfigImport from "./SshConfigImport.svelte";
@@ -33,12 +34,6 @@
 
   function onClearRecent(): void {
     toast(t("home.recentCleared"), "info", UNDO_MS, { label: t("common.undo"), run: clearRecent() });
-  }
-
-  function profileIcon(protocol?: string): IconName {
-    if (protocol === "ftp" || protocol === "ftps" || protocol === "ftpes") return "sftp";
-    if (protocol === "telnet") return "terminal";
-    return "server";
   }
 
   const ACTIONS: { icon: IconName; key: string; run: () => void }[] = [
@@ -149,7 +144,7 @@
                   class="flex h-10 w-full items-center gap-3 px-3 text-start text-sm hover:bg-wash focus-visible:-outline-offset-2"
                   onclick={() => openProfile(p, "ssh")}
                 >
-                  <Icon name={profileIcon(p.protocol)} size={14} class="shrink-0 text-muted" />
+                  <Icon name={protocolIcon(p.protocol)} size={14} class="shrink-0 text-muted" />
                   <span class="min-w-0 flex-1 truncate text-fg">{p.name}</span>
                   <span class="shrink-0 rounded border border-line px-1 font-mono text-[10px] leading-4 text-muted uppercase" dir="ltr"
                     >{p.protocol ?? "ssh"}</span

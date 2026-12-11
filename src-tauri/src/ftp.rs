@@ -1243,16 +1243,26 @@ fn pinned_verifier(pin: Option<String>) -> PinnedCertVerifier {
     }
 }
 
-/// The connector and the slot its verifier reports a refused certificate in.
-fn build_tls_connector(pin: Option<String>) -> CmdResult<(AsyncRustlsConnector, RejectedSlot)> {
+/// Builds the rustls `ClientConfig` (handling both system-roots and TOFU-pinned certificate paths)
+/// with an explicit per-connection in-memory TLS session cache so FTPS/FTPES data channels resume
+/// the control channel's TLS session (required by strict servers such as vsftpd `require_ssl_reuse=YES`
+/// and ProFTPD).
+fn build_tls_config(pin: Option<String>) -> CmdResult<(rustls::ClientConfig, RejectedSlot)> {
     let verifier = pinned_verifier(pin);
     let rejected = verifier.rejected.clone();
-    let config = rustls::ClientConfig::builder_with_provider(verifier.provider.clone())
+    let mut config = rustls::ClientConfig::builder_with_provider(verifier.provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| crate::err!("err.ftp.tls", error = e))?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
+    config.resumption = rustls::client::Resumption::in_memory_sessions(32);
+    Ok((config, rejected))
+}
+
+/// The connector and the slot its verifier reports a refused certificate in.
+fn build_tls_connector(pin: Option<String>) -> CmdResult<(AsyncRustlsConnector, RejectedSlot)> {
+    let (config, rejected) = build_tls_config(pin)?;
     let connector = TokioRustlsConnector::from(Arc::new(config));
     Ok((AsyncRustlsConnector::from(connector), rejected))
 }
@@ -5116,5 +5126,23 @@ y5AYhbbMqggzYhaK4n2wMGYVIS7OQ5dB
             serde_json::json!({"host": "127.0.0.1", "port": "990", "fingerprint": "NEW",
                 "reason": "expired", "previous": "OLD"})
         );
+    }
+
+    #[test]
+    fn tls_config_enables_session_resumption_for_system_and_pinned_paths() {
+        let self_fp = cert_fingerprint(&pem(TEST_SELF_SIGNED));
+        let disabled = format!("{:?}", rustls::client::Resumption::disabled());
+        for pin in [None, Some(self_fp)] {
+            let (config, _rejected) = build_tls_config(pin.clone()).expect("TLS config builds");
+            let resumption_dbg = format!("{:?}", config.resumption);
+            assert_ne!(resumption_dbg, disabled);
+            assert!(
+                resumption_dbg.contains("SessionIdOrTickets"),
+                "expected TLS 1.2 session resumption enabled, got {resumption_dbg}"
+            );
+            let server_name = ServerName::try_from("localhost").unwrap();
+            assert!(rustls::ClientConnection::new(Arc::new(config), server_name).is_ok());
+            assert!(build_tls_connector(pin).is_ok());
+        }
     }
 }
