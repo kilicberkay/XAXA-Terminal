@@ -43,6 +43,7 @@
   import ContextMenu, { type MenuItem } from "../ContextMenu.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
+  import { capturePointer } from "../pointerDrag";
   import { formatSize } from "./util";
 
   let { connId, onreveal }: { connId: string; onreveal?: (t: Transfer, end: "from" | "to") => void } = $props();
@@ -92,21 +93,9 @@
   let listHeight = $state(180);
   const clampHeight = (h: number) => Math.round(Math.max(110, Math.min(Math.max(220, window.innerHeight * 0.5), h)));
   function startResize(e: PointerEvent): void {
-    const el = e.currentTarget as HTMLElement;
     const startY = e.clientY;
     const startH = listHeight;
-    el.setPointerCapture?.(e.pointerId);
-    const move = (ev: PointerEvent) => (listHeight = clampHeight(startH + (startY - ev.clientY)));
-    const stop = () => {
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", stop);
-      el.removeEventListener("pointercancel", stop);
-      el.removeEventListener("lostpointercapture", stop);
-    };
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", stop);
-    el.addEventListener("pointercancel", stop);
-    el.addEventListener("lostpointercapture", stop);
+    capturePointer(e, (ev) => (listHeight = clampHeight(startH + (startY - ev.clientY))));
   }
 
   let logOpen = $state(false);
