@@ -1222,20 +1222,7 @@ pub async fn s3_read_text(
         let text = resp.text().await.unwrap_or_default();
         return Err(format_http_error(status, &text));
     }
-    if resp.content_length().is_some_and(|len| len > TEXT_LIMIT) {
-        return Err("err.fs.tooBig".into());
-    }
-
-    let mut buf = Vec::new();
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("S3 read failed: {e}"))?;
-        if buf.len().saturating_add(chunk.len()) as u64 > TEXT_LIMIT {
-            return Err("err.fs.tooBig".into());
-        }
-        buf.extend_from_slice(&chunk);
-    }
-    String::from_utf8(buf).map_err(|_| "err.fs.notUtf8".into())
+    read_capped_text(resp, "S3").await
 }
 
 #[tauri::command]
@@ -1269,6 +1256,101 @@ pub async fn s3_write_text(
     Ok(())
 }
 
+/// Reads a text response body of at most `TEXT_LIMIT` bytes.
+pub(crate) async fn read_capped_text(resp: reqwest::Response, proto: &str) -> CmdResult<String> {
+    if resp.content_length().is_some_and(|len| len > TEXT_LIMIT) {
+        return Err("err.fs.tooBig".into());
+    }
+    let mut buf = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("{proto} read failed: {e}"))?;
+        if buf.len().saturating_add(chunk.len()) as u64 > TEXT_LIMIT {
+            return Err("err.fs.tooBig".into());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    String::from_utf8(buf).map_err(|_| "err.fs.notUtf8".into())
+}
+
+/// Writes a download body to `local`, reporting `(done, total)` progress at most every `PROGRESS_INTERVAL`.
+pub(crate) async fn download_to_file<B: AsRef<[u8]>, E: std::fmt::Display>(
+    mut body: impl futures_util::Stream<Item = Result<B, E>> + Unpin,
+    total: u64,
+    local: &Path,
+    proto: &str,
+    progress: impl Fn(u64, u64),
+) -> CmdResult<()> {
+    if let Some(parent) = local.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("Failed to create directory: {e}"))?;
+    }
+
+    let mut file = tokio::fs::File::create(local)
+        .await
+        .map_err(|e| format!("Failed to create local file: {e}"))?;
+
+    progress(0, total);
+    let mut done: u64 = 0;
+    let mut last_emit = Instant::now();
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk.map_err(|e| format!("{proto} download failed: {e}"))?;
+        let chunk = chunk.as_ref();
+        file.write_all(chunk)
+            .await
+            .map_err(|e| format!("Failed to write local file: {e}"))?;
+        done += chunk.len() as u64;
+        if last_emit.elapsed() >= PROGRESS_INTERVAL {
+            progress(done, total.max(done));
+            last_emit = Instant::now();
+        }
+    }
+    file.flush()
+        .await
+        .map_err(|e| format!("Failed to flush local file: {e}"))?;
+    progress(done, total.max(done));
+    Ok(())
+}
+
+/// Upload body streamed from `file` with progress events.
+pub(crate) fn progress_body(
+    app: &AppHandle,
+    transfer_id: &str,
+    current: &str,
+    file: tokio::fs::File,
+    total: u64,
+) -> Body {
+    let app_clone = app.clone();
+    let tid = transfer_id.to_string();
+    let cur = current.to_string();
+    let stream = futures_util::stream::try_unfold(
+        (file, 0u64, Instant::now()),
+        move |(mut f, mut sent, mut last_emit)| {
+            let app_c = app_clone.clone();
+            let tid_c = tid.clone();
+            let cur_c = cur.clone();
+            async move {
+                let mut buf = vec![0u8; TRANSFER_CHUNK];
+                let n = f.read(&mut buf).await?;
+                if n == 0 {
+                    return Ok::<_, std::io::Error>(None);
+                }
+                buf.truncate(n);
+                sent += n as u64;
+                if last_emit.elapsed() >= PROGRESS_INTERVAL {
+                    emit_progress(&app_c, &tid_c, sent, total, &cur_c);
+                    last_emit = Instant::now();
+                }
+                Ok(Some((buf, (f, sent, last_emit))))
+            }
+        },
+    );
+    Body::wrap_stream(stream)
+}
+
 #[tauri::command]
 pub async fn s3_download(
     app: AppHandle,
@@ -1295,39 +1377,14 @@ pub async fn s3_download(
 
     let total = resp.content_length().unwrap_or(0);
     let current = key.rsplit('/').next().unwrap_or(&key);
-    let local = Path::new(&local_path);
-    if let Some(parent) = local.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|e| format!("Failed to create directory: {e}"))?;
-    }
-
-    let mut file = tokio::fs::File::create(local)
-        .await
-        .map_err(|e| format!("Failed to create local file: {e}"))?;
-
-    emit_progress(&app, &transfer_id, 0, total, current);
-    let mut done: u64 = 0;
-    let mut last_emit = Instant::now();
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("S3 download failed: {e}"))?;
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| format!("Failed to write local file: {e}"))?;
-        done += chunk.len() as u64;
-        if last_emit.elapsed() >= PROGRESS_INTERVAL {
-            emit_progress(&app, &transfer_id, done, total.max(done), current);
-            last_emit = Instant::now();
-        }
-    }
-    file.flush()
-        .await
-        .map_err(|e| format!("Failed to flush local file: {e}"))?;
-    emit_progress(&app, &transfer_id, done, total.max(done), current);
-    Ok(())
+    download_to_file(
+        resp.bytes_stream(),
+        total,
+        Path::new(&local_path),
+        "S3",
+        |done, total| emit_progress(&app, &transfer_id, done, total, current),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1361,34 +1418,14 @@ pub async fn s3_upload(
 
     emit_progress(&app, &transfer_id, 0, total, &current);
 
-    let app_clone = app.clone();
-    let tid = transfer_id.clone();
-    let cur = current.clone();
-    let stream = futures_util::stream::try_unfold(
-        (file, 0u64, Instant::now()),
-        move |(mut f, mut sent, mut last_emit)| {
-            let app_c = app_clone.clone();
-            let tid_c = tid.clone();
-            let cur_c = cur.clone();
-            async move {
-                let mut buf = vec![0u8; TRANSFER_CHUNK];
-                let n = f.read(&mut buf).await?;
-                if n == 0 {
-                    return Ok::<_, std::io::Error>(None);
-                }
-                buf.truncate(n);
-                sent += n as u64;
-                if last_emit.elapsed() >= PROGRESS_INTERVAL {
-                    emit_progress(&app_c, &tid_c, sent, total, &cur_c);
-                    last_emit = Instant::now();
-                }
-                Ok(Some((buf, (f, sent, last_emit))))
-            }
-        },
-    );
-
     let resp = conn
-        .send_stream(Method::PUT, &bucket, &key, total, Body::wrap_stream(stream))
+        .send_stream(
+            Method::PUT,
+            &bucket,
+            &key,
+            total,
+            progress_body(&app, &transfer_id, &current, file, total),
+        )
         .await?;
     let status = resp.status();
     if !status.is_success() {

@@ -2,20 +2,17 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
-use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use futures_util::StreamExt;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use reqwest::header::{
     AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue,
 };
-use reqwest::{Body, Client, Method, StatusCode};
+use reqwest::{Client, Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use url::Url;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
@@ -23,15 +20,13 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::s3::{
-    aws_uri_encode, clean_virtual_path, install_rustls_provider, parse_iso8601_mtime, push_xml_ref,
+    aws_uri_encode, clean_virtual_path, download_to_file, install_rustls_provider,
+    parse_iso8601_mtime, progress_body, push_xml_ref, read_capped_text,
 };
-use crate::sftp::{TEXT_LIMIT, emit_progress};
+use crate::sftp::emit_progress;
 use crate::types::{
     CmdResult, EntryKind, FileEntry, days_from_civil, percent_decode, sort_entries,
 };
-
-const TRANSFER_CHUNK: usize = 256 * 1024;
-const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
 
 const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:">
@@ -646,19 +641,7 @@ pub async fn webdav_read_text(
     if !status.is_success() {
         return Err(format_status_error("GET", status));
     }
-    if resp.content_length().is_some_and(|len| len > TEXT_LIMIT) {
-        return Err("err.fs.tooBig".into());
-    }
-    let mut buf = Vec::new();
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("WebDAV read failed: {e}"))?;
-        if buf.len().saturating_add(chunk.len()) as u64 > TEXT_LIMIT {
-            return Err("err.fs.tooBig".into());
-        }
-        buf.extend_from_slice(&chunk);
-    }
-    String::from_utf8(buf).map_err(|_| "err.fs.notUtf8".into())
+    read_capped_text(resp, "WebDAV").await
 }
 
 #[tauri::command]
@@ -712,39 +695,14 @@ pub async fn webdav_download(
 
     let total = resp.content_length().unwrap_or(0);
     let current = remote_path.rsplit('/').next().unwrap_or(&remote_path);
-    let local = Path::new(&local_path);
-    if let Some(parent) = local.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|e| format!("Failed to create directory: {e}"))?;
-    }
-
-    let mut file = tokio::fs::File::create(local)
-        .await
-        .map_err(|e| format!("Failed to create local file: {e}"))?;
-
-    emit_progress(&app, &transfer_id, 0, total, current);
-    let mut done: u64 = 0;
-    let mut last_emit = Instant::now();
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("WebDAV download failed: {e}"))?;
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| format!("Failed to write local file: {e}"))?;
-        done += chunk.len() as u64;
-        if last_emit.elapsed() >= PROGRESS_INTERVAL {
-            emit_progress(&app, &transfer_id, done, total.max(done), current);
-            last_emit = Instant::now();
-        }
-    }
-    file.flush()
-        .await
-        .map_err(|e| format!("Failed to flush local file: {e}"))?;
-    emit_progress(&app, &transfer_id, done, total.max(done), current);
-    Ok(())
+    download_to_file(
+        resp.bytes_stream(),
+        total,
+        Path::new(&local_path),
+        "WebDAV",
+        |done, total| emit_progress(&app, &transfer_id, done, total, current),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -781,37 +739,11 @@ pub async fn webdav_upload(
 
     emit_progress(&app, &transfer_id, 0, total, &current);
 
-    let app_clone = app.clone();
-    let tid = transfer_id.clone();
-    let cur = current.clone();
-    let stream = futures_util::stream::try_unfold(
-        (file, 0u64, Instant::now()),
-        move |(mut f, mut sent, mut last_emit)| {
-            let app_c = app_clone.clone();
-            let tid_c = tid.clone();
-            let cur_c = cur.clone();
-            async move {
-                let mut buf = vec![0u8; TRANSFER_CHUNK];
-                let n = f.read(&mut buf).await?;
-                if n == 0 {
-                    return Ok::<_, std::io::Error>(None);
-                }
-                buf.truncate(n);
-                sent += n as u64;
-                if last_emit.elapsed() >= PROGRESS_INTERVAL {
-                    emit_progress(&app_c, &tid_c, sent, total, &cur_c);
-                    last_emit = Instant::now();
-                }
-                Ok(Some((buf, (f, sent, last_emit))))
-            }
-        },
-    );
-
     let resp = conn
         .client
         .request(Method::PUT, url)
         .headers(headers)
-        .body(Body::wrap_stream(stream))
+        .body(progress_body(&app, &transfer_id, &current, file, total))
         .send()
         .await
         .map_err(|e| format!("WebDAV upload failed: {e}"))?;
