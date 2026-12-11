@@ -66,7 +66,6 @@ export const canChmod = (protocol: FileProtocol): boolean => CAPABILITIES[protoc
 export const canRemoteFind = (protocol: FileProtocol): boolean => CAPABILITIES[protocol].canRemoteFind;
 export const canCompress = (protocol: FileProtocol): boolean => CAPABILITIES[protocol].canCompress;
 export const canSymlink = (protocol: FileProtocol): boolean => CAPABILITIES[protocol].canSymlink;
-export const canResumeProtocol = (protocol: FileProtocol): boolean => CAPABILITIES[protocol].canResume;
 export const canServerCopy = (protocol: FileProtocol): boolean => CAPABILITIES[protocol].canServerCopy;
 
 export interface RemoteFsAdapter {

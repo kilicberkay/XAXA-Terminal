@@ -100,8 +100,7 @@
   import { isRtl, rich, t, t as tr } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
-  import { decide, type Decision, type Source } from "./FileManager.svelte";
-  import { baseName, isSafeName, joinPath, parentPath } from "./fm/util";
+  import { baseName, decide, isSafeName, joinPath, parentPath, type Decision, type Source } from "./fm/util";
   import { launchItems } from "./launchItems";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";

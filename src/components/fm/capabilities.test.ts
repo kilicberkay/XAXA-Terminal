@@ -5,7 +5,6 @@ import {
   canChmod,
   canCompress,
   canRemoteFind,
-  canResumeProtocol,
   canServerCopy,
   canSymlink,
   fileCapabilities,
@@ -35,7 +34,7 @@ describe("file protocol capabilities", () => {
     expect(canRemoteFind("ftp")).toBe(false);
     expect(canCompress("ftp")).toBe(false);
     expect(canSymlink("ftp")).toBe(false);
-    expect(canResumeProtocol("ftp")).toBe(false);
+    expect(fileCapabilities("ftp").canResume).toBe(false);
     expect(canServerCopy("ftp")).toBe(false);
 
     for (const proto of ["s3", "webdav"] as const) {
@@ -43,7 +42,7 @@ describe("file protocol capabilities", () => {
       expect(canRemoteFind(proto)).toBe(false);
       expect(canCompress(proto)).toBe(false);
       expect(canSymlink(proto)).toBe(false);
-      expect(canResumeProtocol(proto)).toBe(false);
+      expect(fileCapabilities(proto).canResume).toBe(false);
       expect(canServerCopy(proto)).toBe(false);
       expect(fileCapabilities(proto).canExternalEdit).toBe(false);
       expect(fileCapabilities(proto).canReadBytes).toBe(false);

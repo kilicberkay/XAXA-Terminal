@@ -25,7 +25,7 @@
     tabStatus,
     type Tab,
   } from "../lib/app.svelte";
-  import type { ProfileColor } from "../lib/api";
+  import { PROFILE_COLORS } from "../lib/api";
   import { isRtl, t } from "../lib/i18n.svelte";
   import { tabKindIcon } from "../lib/protocols";
   import { keyHint, shortcut } from "../lib/settings.svelte";
@@ -35,7 +35,6 @@
   import Icon from "./Icon.svelte";
 
   const DOT = { connecting: "bg-warning-border animate-pulse", connected: "bg-success-border", closed: "bg-muted" };
-  const COLORS = Object.keys(COLOR_CLASS) as ProfileColor[];
 
   const ordered = $derived(app.order.map((id) => app.tabs.find((t) => t.id === id)).filter((t) => t !== undefined));
   const DRAG_THRESHOLD = 4;
@@ -186,7 +185,7 @@
         sep: true,
         children: [
           { label: t("tabMenu.colorDefault"), icon: "x", checked: current === null, run: () => setTabColor(tab, null) },
-          ...COLORS.map((c): MenuItem => ({
+          ...PROFILE_COLORS.map((c): MenuItem => ({
             label: t(`profile.color_${c}`),
             icon: "dot",
             swatch: COLOR_CLASS[c],

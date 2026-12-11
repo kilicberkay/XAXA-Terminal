@@ -28,9 +28,7 @@
     return result;
   }
 
-  import { canResume, decide, uniqueName, type Decision, type Source } from "./fm/util";
-  export { canResume, decide, uniqueName };
-  export type { Decision, Source };
+  import { canResume, decide, type Decision, type Source } from "./fm/util";
 </script>
 
 <script lang="ts">

@@ -1,9 +1,11 @@
 <script lang="ts" module>
+  import { readStore, writeStore } from "../../lib/app.svelte";
+
   const HIDDEN_KEY = "xaxa.fm.showHidden";
   /** Pointer drag highlight: shared between panes (target pane id and folder) */
   const dnd = $state<{ over: string | null; overDir: string | null }>({ over: null, overDir: null });
   /** Hidden file visibility: shared by all FilePane instances in the dual view */
-  const prefs = $state({ showHidden: localStorage.getItem(HIDDEN_KEY) === "1" });
+  const prefs = $state({ showHidden: readStore(HIDDEN_KEY) === "1" });
   /** Ctrl+C / Ctrl+X: shared, so Ctrl+V in the other pane of the same file manager transfers the items */
   const shared = $state<{ clip: { op: "cut" | "copy"; items: import("../../lib/api").FileEntry[]; dir: string; pane: string; side: "local" | "remote"; conn: string } | null }>({ clip: null });
   /** Resizable column widths (px), stored per side */
@@ -107,7 +109,7 @@
   const colStore = untrack(() => `xaxa.fm.cols.${side}`);
   const extStore = untrack(() => `xaxa.fm.ext.${side}`);
   let colW = $state<Record<ColKey, number>>({ ...COL_DEFAULTS, ...readCols() });
-  let showExt = $state(localStorage.getItem(extStore) === "1");
+  let showExt = $state(readStore(extStore) === "1");
   /** Columns after Name, in order; Modified from 22rem, Permissions from 28rem, Owner (SFTP) from 34rem */
   const extraCols = $derived.by((): ColKey[] => {
     if (compact) return ["size"];
@@ -125,7 +127,7 @@
 
   function readCols(): Partial<Record<ColKey, number>> {
     try {
-      const saved: unknown = JSON.parse(localStorage.getItem(colStore) ?? "{}");
+      const saved: unknown = JSON.parse(readStore(colStore) ?? "{}");
       if (!saved || typeof saved !== "object") return {};
       return Object.fromEntries(
         Object.entries(saved).filter(([k, v]) => k in COL_DEFAULTS && typeof v === "number" && v >= 32 && v <= 480),
@@ -137,16 +139,12 @@
 
   function setColWidth(k: ColKey, w: number) {
     colW[k] = Math.round(Math.max(32, Math.min(480, w)));
-    try {
-      localStorage.setItem(colStore, JSON.stringify(colW));
-    } catch {
-      // storage full: the width still applies for this session
-    }
+    writeStore(colStore, JSON.stringify(colW)); // storage full: the width still applies for this session
   }
 
   function toggleExt() {
     showExt = !showExt;
-    localStorage.setItem(extStore, showExt ? "1" : "0");
+    writeStore(extStore, showExt ? "1" : "0");
   }
 
   // Dragging a column's start edge away from the column (toward Name) widens it
@@ -181,7 +179,7 @@
   }
   const dateFmt = $derived(new Intl.DateTimeFormat(locale(), { dateStyle: "short", timeStyle: "short" }));
 
-  prefs.showHidden = localStorage.getItem(HIDDEN_KEY) === "1";
+  prefs.showHidden = readStore(HIDDEN_KEY) === "1";
 
   let entries = $state<FileEntry[]>([]);
   let loading = $state(false);
@@ -215,7 +213,7 @@
   const showHidden = $derived(prefs.showHidden);
   type SortKey = "name" | "ext" | "size" | "mtime" | "perms" | "owner";
   const sortStore = untrack(() => `xaxa.fm.sort.${side}`);
-  const savedSort = localStorage.getItem(sortStore)?.split(":") ?? [];
+  const savedSort = readStore(sortStore)?.split(":") ?? [];
   const savedKey = (["name", "ext", "size", "mtime", "perms", "owner"] as const).find((k) => k === savedSort[0]);
   let sortKey = $state<SortKey>(savedKey ?? "name");
   let sortAsc = $state(!savedKey || savedSort[1] !== "desc");
@@ -338,7 +336,7 @@
 
   function toggleShowHidden() {
     prefs.showHidden = !prefs.showHidden;
-    localStorage.setItem(HIDDEN_KEY, prefs.showHidden ? "1" : "0");
+    writeStore(HIDDEN_KEY, prefs.showHidden ? "1" : "0");
   }
 
   $effect(() => {
@@ -1554,7 +1552,7 @@
       sortKey = k;
       sortAsc = true;
     }
-    localStorage.setItem(sortStore, `${sortKey}:${sortAsc ? "asc" : "desc"}`);
+    writeStore(sortStore, `${sortKey}:${sortAsc ? "asc" : "desc"}`);
   }
 
   const ariaSort = (k: typeof sortKey) => (sortKey === k ? (sortAsc ? "ascending" : "descending") : "none");

@@ -182,10 +182,10 @@
     overflow: hidden;
   }
   .brand-mark .l {
-    animation: brand-in-l 320ms cubic-bezier(0.2, 0, 0, 1) both;
+    animation: brand-in-l 320ms var(--ease-smooth) both;
   }
   .brand-mark .r {
-    animation: brand-in-r 320ms cubic-bezier(0.2, 0, 0, 1) both;
+    animation: brand-in-r 320ms var(--ease-smooth) both;
   }
   .brand-mark .c {
     opacity: 0;
