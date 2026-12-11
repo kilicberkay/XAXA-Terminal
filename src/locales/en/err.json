@@ -237,5 +237,15 @@
   "err.profile.proxyCommand": "ProxyCommand is invalid or too long (max 512 characters, no line breaks)",
   "err.ssh.invalidKey": "Not a valid SSH private key",
   "err.ssh.keyTooBig": "SSH private key is too large (max 64 KiB)",
-  "err.sftp.sudoAuth": "sudo authentication failed — check your password and try again."
+  "err.sftp.sudoAuth": "sudo authentication failed — check your password and try again.",
+  "err.rdp.closed": "RDP connection closed",
+  "err.rdp.connect": "RDP connection failed: {error}",
+  "err.rdp.handshake": "RDP handshake failed: {error}",
+  "err.rdp.notFound": "RDP connection not found",
+  "err.rdp.timeout": "RDP connection timed out",
+  "err.vnc.closed": "VNC connection closed",
+  "err.vnc.connect": "VNC connection failed: {error}",
+  "err.vnc.handshake": "VNC handshake failed: {error}",
+  "err.vnc.notFound": "VNC connection not found",
+  "err.vnc.timeout": "VNC connection timed out"
 }

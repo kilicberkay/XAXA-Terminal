@@ -237,5 +237,15 @@
   "err.profile.proxyCommand": "ProxyCommand 无效或过长（最多 512 个字符，不能包含换行符）",
   "err.ssh.invalidKey": "不是有效的 SSH 私钥",
   "err.ssh.keyTooBig": "SSH 私钥过大（最大 64 KiB）",
-  "err.sftp.sudoAuth": "sudo 身份验证失败 — 请检查密码后重试。"
+  "err.sftp.sudoAuth": "sudo 身份验证失败 — 请检查密码后重试。",
+  "err.rdp.closed": "RDP 连接已关闭",
+  "err.rdp.connect": "RDP 连接失败：{error}",
+  "err.rdp.handshake": "RDP 握手失败：{error}",
+  "err.rdp.notFound": "未找到 RDP 连接",
+  "err.rdp.timeout": "RDP 连接超时",
+  "err.vnc.closed": "VNC 连接已关闭",
+  "err.vnc.connect": "VNC 连接失败：{error}",
+  "err.vnc.handshake": "VNC 握手失败：{error}",
+  "err.vnc.notFound": "未找到 VNC 连接",
+  "err.vnc.timeout": "VNC 连接超时"
 }

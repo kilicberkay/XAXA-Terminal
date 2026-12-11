@@ -237,5 +237,15 @@
   "err.profile.proxyCommand": "ProxyCommand ist ungültig oder zu lang (max. 512 Zeichen, keine Zeilenumbrüche)",
   "err.ssh.invalidKey": "Kein gültiger privater SSH-Schlüssel",
   "err.ssh.keyTooBig": "Privater SSH-Schlüssel ist zu groß (max. 64 KiB)",
-  "err.sftp.sudoAuth": "sudo-Authentifizierung fehlgeschlagen — Passwort prüfen und erneut versuchen."
+  "err.sftp.sudoAuth": "sudo-Authentifizierung fehlgeschlagen — Passwort prüfen und erneut versuchen.",
+  "err.rdp.closed": "RDP-Verbindung geschlossen",
+  "err.rdp.connect": "RDP-Verbindung fehlgeschlagen: {error}",
+  "err.rdp.handshake": "RDP-Handshake fehlgeschlagen: {error}",
+  "err.rdp.notFound": "RDP-Verbindung nicht gefunden",
+  "err.rdp.timeout": "Zeitüberschreitung bei der RDP-Verbindung",
+  "err.vnc.closed": "VNC-Verbindung geschlossen",
+  "err.vnc.connect": "VNC-Verbindung fehlgeschlagen: {error}",
+  "err.vnc.handshake": "VNC-Handshake fehlgeschlagen: {error}",
+  "err.vnc.notFound": "VNC-Verbindung nicht gefunden",
+  "err.vnc.timeout": "Zeitüberschreitung bei der VNC-Verbindung"
 }

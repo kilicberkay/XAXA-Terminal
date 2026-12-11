@@ -237,5 +237,15 @@
   "err.profile.proxyCommand": "ProxyCommand no es válido o es demasiado largo (máx. 512 caracteres, sin saltos de línea)",
   "err.ssh.invalidKey": "No es una clave privada SSH válida",
   "err.ssh.keyTooBig": "La clave privada SSH es demasiado grande (máx. 64 KiB)",
-  "err.sftp.sudoAuth": "Error de autenticación de sudo — comprueba tu contraseña e inténtalo de nuevo."
+  "err.sftp.sudoAuth": "Error de autenticación de sudo — comprueba tu contraseña e inténtalo de nuevo.",
+  "err.rdp.closed": "Conexión RDP cerrada",
+  "err.rdp.connect": "Error de conexión RDP: {error}",
+  "err.rdp.handshake": "Error en la negociación RDP: {error}",
+  "err.rdp.notFound": "Conexión RDP no encontrada",
+  "err.rdp.timeout": "Se agotó el tiempo de espera de la conexión RDP",
+  "err.vnc.closed": "Conexión VNC cerrada",
+  "err.vnc.connect": "Error de conexión VNC: {error}",
+  "err.vnc.handshake": "Error en la negociación VNC: {error}",
+  "err.vnc.notFound": "Conexión VNC no encontrada",
+  "err.vnc.timeout": "Se agotó el tiempo de espera de la conexión VNC"
 }

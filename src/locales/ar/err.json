@@ -237,5 +237,15 @@
   "err.profile.proxyCommand": "أمر ProxyCommand غير صالح أو طويل جدًا (الحد الأقصى 512 حرفًا بدون أسطر جديدة)",
   "err.ssh.invalidKey": "ليس مفتاح SSH خاصًا صالحًا",
   "err.ssh.keyTooBig": "مفتاح SSH الخاص كبير جدًا (الحد الأقصى 64 كيلوبايت)",
-  "err.sftp.sudoAuth": "فشلت مصادقة sudo — تحقق من كلمة المرور وحاول مرة أخرى."
+  "err.sftp.sudoAuth": "فشلت مصادقة sudo — تحقق من كلمة المرور وحاول مرة أخرى.",
+  "err.rdp.closed": "أُغلق اتصال RDP",
+  "err.rdp.connect": "فشل اتصال RDP: {error}",
+  "err.rdp.handshake": "فشلت مصافحة RDP: {error}",
+  "err.rdp.notFound": "لم يتم العثور على اتصال RDP",
+  "err.rdp.timeout": "انتهت مهلة اتصال RDP",
+  "err.vnc.closed": "أُغلق اتصال VNC",
+  "err.vnc.connect": "فشل اتصال VNC: {error}",
+  "err.vnc.handshake": "فشلت مصافحة VNC: {error}",
+  "err.vnc.notFound": "لم يتم العثور على اتصال VNC",
+  "err.vnc.timeout": "انتهت مهلة اتصال VNC"
 }

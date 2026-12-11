@@ -237,5 +237,15 @@
   "err.profile.proxyCommand": "ProxyCommand tidak valid atau terlalu panjang (maks. 512 karakter, tanpa baris baru)",
   "err.ssh.invalidKey": "Bukan kunci privat SSH yang valid",
   "err.ssh.keyTooBig": "Kunci privat SSH terlalu besar (maks. 64 KiB)",
-  "err.sftp.sudoAuth": "Autentikasi sudo gagal — periksa kata sandi Anda dan coba lagi."
+  "err.sftp.sudoAuth": "Autentikasi sudo gagal — periksa kata sandi Anda dan coba lagi.",
+  "err.rdp.closed": "Koneksi RDP ditutup",
+  "err.rdp.connect": "Koneksi RDP gagal: {error}",
+  "err.rdp.handshake": "Handshake RDP gagal: {error}",
+  "err.rdp.notFound": "Koneksi RDP tidak ditemukan",
+  "err.rdp.timeout": "Waktu koneksi RDP habis",
+  "err.vnc.closed": "Koneksi VNC ditutup",
+  "err.vnc.connect": "Koneksi VNC gagal: {error}",
+  "err.vnc.handshake": "Handshake VNC gagal: {error}",
+  "err.vnc.notFound": "Koneksi VNC tidak ditemukan",
+  "err.vnc.timeout": "Waktu koneksi VNC habis"
 }
