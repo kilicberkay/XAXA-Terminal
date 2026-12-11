@@ -78,8 +78,9 @@ const profile: ProfileInput = { id: "", name: "n", group: null, host: "h", port:
 const snippets: Snippet[] = [{ id: "1", name: "a", command: "ls", execute: true }];
 const spec: ForwardSpec = { kind: "local", bindHost: "127.0.0.1", bindPort: 8080, destHost: "db.example", destPort: 5432 };
 
-type Case = [keyof typeof api, unknown[], string, Record<string, unknown>];
+type Case = [keyof typeof api, unknown[], string, Record<string, unknown> | ArrayBuffer];
 // [function, arguments, Rust command, expected camelCase arguments]
+const imageBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer;
 const cases: Case[] = [
   ["vaultStatus", [], "vault_status", {}],
   ["vaultCreate", ["test-password"], "vault_create", { password: "test-password" }],
@@ -156,6 +157,8 @@ const cases: Case[] = [
   ["fsReadText", ["/home/f.txt"], "fs_read_text", { path: "/home/f.txt" }],
   ["fsReadBytes", ["/home/f.png"], "fs_read_bytes", { path: "/home/f.png" }],
   ["fsWriteText", ["/home/f.txt", "hi"], "fs_write_text", { path: "/home/f.txt", content: "hi" }],
+  // Raw request body: the bytes are not wrapped in a JSON object
+  ["fsWriteTempImage", [imageBytes], "fs_write_temp_image", imageBytes],
   ["externalEditLocal", ["/f", null], "external_edit_local", { path: "/f", editor: null }],
   ["sftpHome", ["c1"], "sftp_home", { connId: "c1" }],
   ["sftpList", ["c1", "/"], "sftp_list", { connId: "c1", path: "/" }],

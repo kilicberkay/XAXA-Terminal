@@ -40,6 +40,7 @@
   "err.fs.readDir": "تعذّرت قراءة المجلد: {error}",
   "err.fs.targetIsDir": "الهدف مجلد: {path}",
   "err.fs.tooBig": "الملف كبير جدًا",
+  "err.fs.notImage": "يمكن لصق صور PNG وJPEG وGIF وWebP فقط",
   "err.fs.unsafeName": "اسم ملف غير آمن: {name}",
   "err.fs.write": "تعذّرت الكتابة: {error}",
   "err.fs.writePath": "تعذّرت كتابة الملف ({path}): {error}",

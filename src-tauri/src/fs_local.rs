@@ -396,6 +396,43 @@ pub fn fs_write_text(path: String, content: String) -> CmdResult<()> {
         .map_err(|e| crate::err!("err.fs.write", error = e))
 }
 
+/// Larger than any screenshot; the image is only staged for an upload
+const PASTED_IMAGE_LIMIT: usize = 64 * 1024 * 1024;
+
+/// File extension for the image formats AI agents accept, recognised by the file signature
+fn image_ext(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if data.starts_with(b"\xff\xd8\xff") {
+        Some("jpg")
+    } else if data.starts_with(b"GIF8") {
+        Some("gif")
+    } else if data.len() >= 12 && data.starts_with(b"RIFF") && &data[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+/// A pasted clipboard image as an owner-only temp file (random name), so it can go through the upload queue
+pub fn fs_write_temp_image(data: &[u8]) -> CmdResult<String> {
+    use std::io::Write;
+    let ext = image_ext(data).ok_or("err.fs.notImage")?;
+    if data.len() > PASTED_IMAGE_LIMIT {
+        return Err("err.fs.tooBig".into());
+    }
+    let path = std::env::temp_dir().join(format!("xaxa-paste-{}.{ext}", uuid::Uuid::new_v4()));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    if let Err(e) = opts.open(&path).and_then(|mut f| f.write_all(data)) {
+        let _ = std::fs::remove_file(&path);
+        return Err(crate::err!("err.fs.write", error = e));
+    }
+    Ok(path.display().to_string())
+}
+
 /// Writes to a temp file in the same folder and renames: a crash or full disk never leaves the original file half-written.
 fn write_atomic(
     path: &Path,
@@ -540,6 +577,16 @@ pub mod cmd {
         blocking(move || super::fs_write_text(path, content)).await
     }
 
+    /// The image bytes come as the raw request body (no JSON number array for megabytes of data)
+    #[tauri::command]
+    pub async fn fs_write_temp_image(request: tauri::ipc::Request<'_>) -> CmdResult<String> {
+        let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+            return Err("err.fs.notImage".into());
+        };
+        let data = data.clone();
+        blocking(move || super::fs_write_temp_image(&data)).await
+    }
+
     #[tauri::command]
     pub async fn fs_reveal(path: String) -> CmdResult<()> {
         blocking(move || super::fs_reveal(path)).await
@@ -565,6 +612,42 @@ mod tests {
             cmd::fs_read_text("relative".into()).await,
             Err("err.fs.absolute".into())
         );
+    }
+
+    #[test]
+    fn pasted_image_is_an_owner_only_temp_file_named_by_its_format() {
+        let png = b"\x89PNG\r\n\x1a\nfake-image-data";
+        let path = fs_write_temp_image(png).unwrap();
+        let p = Path::new(&path);
+        let name = p.file_name().unwrap().to_string_lossy();
+        assert!(
+            name.starts_with("xaxa-paste-") && name.ends_with(".png"),
+            "{name}"
+        );
+        assert_eq!(p.parent().unwrap(), std::env::temp_dir());
+        assert_eq!(std::fs::read(p).unwrap(), png);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(p).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        std::fs::remove_file(p).unwrap();
+        // Each paste gets its own name
+        let a = fs_write_temp_image(b"\xff\xd8\xff\xe0jpeg").unwrap();
+        let b = fs_write_temp_image(b"\xff\xd8\xff\xe0jpeg").unwrap();
+        assert!(a.ends_with(".jpg") && a != b);
+        std::fs::remove_file(a).unwrap();
+        std::fs::remove_file(b).unwrap();
+        assert_eq!(image_ext(b"GIF89a"), Some("gif"));
+        assert_eq!(image_ext(b"RIFF\0\0\0\0WEBPVP8 "), Some("webp"));
+        assert_eq!(
+            fs_write_temp_image(b"II*\0tiff"),
+            Err("err.fs.notImage".into())
+        );
+        assert_eq!(fs_write_temp_image(b""), Err("err.fs.notImage".into()));
     }
 
     fn list(dir: &Path) -> Vec<FileEntry> {

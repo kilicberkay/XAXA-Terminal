@@ -40,6 +40,7 @@
   "err.fs.readDir": "Não foi possível ler a pasta: {error}",
   "err.fs.targetIsDir": "O destino é uma pasta: {path}",
   "err.fs.tooBig": "O arquivo é grande demais",
+  "err.fs.notImage": "Só é possível colar imagens PNG, JPEG, GIF e WebP",
   "err.fs.unsafeName": "Nome de arquivo inseguro: {name}",
   "err.fs.write": "Não foi possível gravar: {error}",
   "err.fs.writePath": "Não foi possível gravar o arquivo ({path}): {error}",

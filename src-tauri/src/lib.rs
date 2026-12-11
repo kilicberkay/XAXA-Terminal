@@ -739,6 +739,7 @@ pub fn run() {
             fs_local::cmd::fs_read_text,
             fs_local::cmd::fs_read_bytes,
             fs_local::cmd::fs_write_text,
+            fs_local::cmd::fs_write_temp_image,
             fs_local::cmd::fs_reveal,
             ssh::ssh_connect,
             ssh::ssh_default_keys,
