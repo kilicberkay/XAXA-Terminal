@@ -1,7 +1,7 @@
 //! Profile passwords/passphrases and vault-embedded SSH private keys: stored in the main vault (see vault.rs),
 //! keyed by profile id. Values are never returned to the frontend. While locked, every operation is
 //! Err("err.vault.locked").
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use tauri::Manager;
 use zeroize::Zeroizing;
@@ -80,7 +80,6 @@ pub fn get_ssh_key(profile_id: &str) -> CmdResult<Option<Zeroizing<String>>> {
 }
 
 pub fn set_ssh_key(profile_id: &str, key_pem: &str) -> CmdResult<()> {
-    validate_ssh_key(key_pem)?;
     vault::update(|d| insert_ssh_key(d, profile_id, key_pem))
 }
 
@@ -106,18 +105,6 @@ fn insert_ssh_key(d: &mut Payload, profile_id: &str, key_pem: &str) -> CmdResult
     Ok(())
 }
 
-fn expand_tilde(path: &str, home: Option<&Path>) -> PathBuf {
-    if let Some(home) = home {
-        if path == "~" {
-            return home.to_path_buf();
-        }
-        if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
-            return home.join(rest);
-        }
-    }
-    PathBuf::from(path)
-}
-
 fn read_ssh_key_file(path: &Path) -> CmdResult<Zeroizing<String>> {
     let raw = Zeroizing::new(
         crate::types::read_bytes_capped(path, MAX_SSH_KEY_BYTES as u64).map_err(|e| match e {
@@ -126,9 +113,11 @@ fn read_ssh_key_file(path: &Path) -> CmdResult<Zeroizing<String>> {
             ReadCappedErr::Io(io) => crate::err!("err.ssh.keyFileRead", error = io),
         })?,
     );
+    // Validate the borrowed bytes: a FromUtf8Error would carry an unzeroed copy of the key.
     let pem = Zeroizing::new(
-        String::from_utf8(raw.to_vec())
-            .map_err(|e| crate::err!("err.ssh.keyFileRead", error = e))?,
+        std::str::from_utf8(&raw)
+            .map_err(|e| crate::err!("err.ssh.keyFileRead", error = e))?
+            .to_owned(),
     );
     validate_ssh_key(&pem)?;
     Ok(pem)
@@ -151,7 +140,7 @@ pub fn secret_import_ssh_key_file(
         return Err("err.profile.keyPath".into());
     }
     let home = app.path().home_dir().ok();
-    let resolved = expand_tilde(trimmed, home.as_deref());
+    let resolved = crate::ssh::expand_tilde(trimmed, home.as_deref());
     let pem = read_ssh_key_file(&resolved)?;
     set_ssh_key(&profile_id, &pem)
 }

@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use russh::client::{
     self, AuthResult, DisconnectReason, KeyboardInteractiveAuthResponse, Msg, Prompt,
 };
@@ -909,7 +911,7 @@ fn looks_encrypted(text: &str, err: &russh::keys::Error) -> bool {
             && !text.contains("Encryption: none"))
 }
 
-fn expand_tilde(path: &str, home: Option<&Path>) -> PathBuf {
+pub(crate) fn expand_tilde(path: &str, home: Option<&Path>) -> PathBuf {
     if let Some(home) = home {
         if path == "~" {
             return home.to_path_buf();
@@ -937,38 +939,6 @@ struct Hop {
     proxy_secret: Option<Zeroizing<String>>,
     /// HOP_JUMP | HOP_TARGET
     label: &'static str,
-}
-
-fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = u32::from(chunk[0]);
-        let b1 = if chunk.len() > 1 {
-            u32::from(chunk[1])
-        } else {
-            0
-        };
-        let b2 = if chunk.len() > 2 {
-            u32::from(chunk[2])
-        } else {
-            0
-        };
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
-        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(n & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
 }
 
 /// `password` is sent only with a proxy username (empty if None). Rejected proxy credentials: `PROXY_AUTH`.
@@ -1006,7 +976,7 @@ async fn connect_tcp(
                     return Err("err.ssh.connect".into());
                 }
                 let creds = Zeroizing::new(format!("{user}:{}", password.unwrap_or("")));
-                let encoded = Zeroizing::new(base64_encode(creds.as_bytes()));
+                let encoded = Zeroizing::new(BASE64_STANDARD.encode(creds.as_bytes()));
                 req.push_str("Proxy-Authorization: Basic ");
                 req.push_str(&encoded);
                 req.push_str("\r\n");
@@ -1654,9 +1624,11 @@ impl Hop {
                         }
                     })?;
                     let raw_bytes = Zeroizing::new(raw_bytes);
+                    // Validate the borrowed bytes: a FromUtf8Error would carry an unzeroed copy of the key.
                     let text = Zeroizing::new(
-                        String::from_utf8(raw_bytes.to_vec())
-                            .map_err(|e| crate::err!("err.ssh.keyFileRead", error = e))?,
+                        std::str::from_utf8(&raw_bytes)
+                            .map_err(|e| crate::err!("err.ssh.keyFileRead", error = e))?
+                            .to_owned(),
                     );
                     (text, Some(path))
                 };
@@ -2625,82 +2597,75 @@ pub async fn ssh_disconnect(app: AppHandle, conn_id: String) -> CmdResult<()> {
 }
 
 /// Opens an in-memory SSH `direct-tcpip` stream to `target_host:target_port` via a jump host.
-/// If `jump_id` matches an already-connected SSH `conn_id`, that handle is reused (returned
-/// `owned_conn_id` is `None`); otherwise `jump_id` is resolved as an SSH profile, connected
-/// (including any chained jump hops), and the temporary `conn_id` is returned so the caller
-/// can disconnect it when the tunneled session ends.
+/// `jump_id` is resolved as an SSH profile and connected (including any chained jump hops); the
+/// returned `conn_id` belongs to the caller, which disconnects it when the tunneled session ends.
 pub(crate) async fn open_direct_tcpip_via_jump(
     app: &AppHandle,
     ssh_state: &SshState,
     jump_id: &str,
     target_host: &str,
     target_port: u16,
-) -> CmdResult<(russh::ChannelStream<Msg>, Option<String>)> {
-    let (handle, owned_conn_id) = if let Ok(existing) = ssh_state.handle(jump_id) {
-        (existing, None)
-    } else {
-        let id = jump_id.to_string();
-        let profile = blocking(move || profiles::get(&id)).await?;
-        if profile.protocol != Protocol::Ssh {
-            return Err("err.profile.jumpNotFound".into());
-        }
-        let req = ConnectRequest {
-            host: profile.host,
-            port: u32::from(profile.port),
-            username: profile.username,
-            auth: profile.auth,
-            key_path: profile.key_path,
-            profile_id: Some(profile.id),
-            secret: None,
-            save_secret: false,
-            jump_profile_id: profile.jump_profile_id,
-            jump_secrets: HashMap::new(),
-            forward_agent: false,
-            forward_x11: false,
-            forward_x11_trusted: false,
-            x11_display: None,
-            keepalive_secs: profile.keepalive_secs,
-            compression: profile.compression,
-            cert_path: profile.cert_path,
-            proxy: profile.proxy,
-            proxy_command: profile.proxy_command,
-            proxy_secret: None,
-            save_proxy_secret: false,
-        };
-        let conn_id = match ssh_connect(app.clone(), req).await? {
-            ConnectResult::Connected { conn_id, .. } => conn_id,
-            ConnectResult::HostKeyUnknown { host, port, .. } => {
-                return Err(crate::err!(
-                    "err.ssh.jump",
-                    error = format!("untrusted host key for {host}:{port}")
-                ));
-            }
-            ConnectResult::HostKeyChanged { host, port, .. } => {
-                return Err(crate::err!(
-                    "err.ssh.jump",
-                    error = format!("host key changed for {host}:{port}")
-                ));
-            }
-            ConnectResult::NeedSecret { .. } => {
-                return Err(crate::err!(
-                    "err.ssh.jump",
-                    error = "jump host requires saved credentials"
-                ));
-            }
-            ConnectResult::AuthFailed { message, .. } => {
-                return Err(crate::err!("err.ssh.jump", error = message));
-            }
-            ConnectResult::NeedInteractive { pending_id, .. } => {
-                ssh_state.auth_waiters.lock().unwrap().remove(&pending_id);
-                return Err(crate::err!(
-                    "err.ssh.jump",
-                    error = "jump host requires interactive authentication"
-                ));
-            }
-        };
-        let h = ssh_state.handle(&conn_id)?;
-        (h, Some(conn_id))
+) -> CmdResult<(russh::ChannelStream<Msg>, String)> {
+    let id = jump_id.to_string();
+    let profile = blocking(move || profiles::get(&id)).await?;
+    if profile.protocol != Protocol::Ssh {
+        return Err("err.profile.jumpNotFound".into());
+    }
+    let req = ConnectRequest {
+        host: profile.host,
+        port: u32::from(profile.port),
+        username: profile.username,
+        auth: profile.auth,
+        key_path: profile.key_path,
+        profile_id: Some(profile.id),
+        secret: None,
+        save_secret: false,
+        jump_profile_id: profile.jump_profile_id,
+        jump_secrets: HashMap::new(),
+        forward_agent: false,
+        forward_x11: false,
+        forward_x11_trusted: false,
+        x11_display: None,
+        keepalive_secs: profile.keepalive_secs,
+        compression: profile.compression,
+        cert_path: profile.cert_path,
+        proxy: profile.proxy,
+        proxy_command: profile.proxy_command,
+        proxy_secret: None,
+        save_proxy_secret: false,
     };
+    let conn_id = match ssh_connect(app.clone(), req).await? {
+        ConnectResult::Connected { conn_id, .. } => conn_id,
+        ConnectResult::HostKeyUnknown { host, port, .. } => {
+            return Err(crate::err!(
+                "err.ssh.jump",
+                error = format!("untrusted host key for {host}:{port}")
+            ));
+        }
+        ConnectResult::HostKeyChanged { host, port, .. } => {
+            return Err(crate::err!(
+                "err.ssh.jump",
+                error = format!("host key changed for {host}:{port}")
+            ));
+        }
+        ConnectResult::NeedSecret { .. } => {
+            return Err(crate::err!(
+                "err.ssh.jump",
+                error = "jump host requires saved credentials"
+            ));
+        }
+        ConnectResult::AuthFailed { message, .. } => {
+            return Err(crate::err!("err.ssh.jump", error = message));
+        }
+        ConnectResult::NeedInteractive { pending_id, .. } => {
+            ssh_state.auth_waiters.lock().unwrap().remove(&pending_id);
+            return Err(crate::err!(
+                "err.ssh.jump",
+                error = "jump host requires interactive authentication"
+            ));
+        }
+    };
+    let handle = ssh_state.handle(&conn_id)?;
 
     let open = tokio::time::timeout(
         CONNECT_TIMEOUT,
@@ -2708,17 +2673,13 @@ pub(crate) async fn open_direct_tcpip_via_jump(
     )
     .await;
     match open {
-        Ok(Ok(ch)) => Ok((ch.into_stream(), owned_conn_id)),
+        Ok(Ok(ch)) => Ok((ch.into_stream(), conn_id)),
         Ok(Err(e)) => {
-            if let Some(cid) = owned_conn_id {
-                let _ = ssh_disconnect(app.clone(), cid).await;
-            }
+            let _ = ssh_disconnect(app.clone(), conn_id).await;
             Err(crate::err!("err.ssh.jumpConnect", error = e))
         }
         Err(_) => {
-            if let Some(cid) = owned_conn_id {
-                let _ = ssh_disconnect(app.clone(), cid).await;
-            }
+            let _ = ssh_disconnect(app.clone(), conn_id).await;
             Err("err.ssh.timeout".into())
         }
     }

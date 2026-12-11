@@ -235,47 +235,23 @@ pub(crate) fn validate_with_embedded_key(
 ) -> CmdResult<()> {
     let has_ctrl = |s: &str| s.chars().any(char::is_control);
     let len = |s: &str| s.chars().count();
+    let trimmed = |s: &Option<String>| {
+        s.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    };
 
     p.name = p.name.trim().to_string();
-    p.group = p
-        .group
-        .as_deref()
-        .map(str::trim)
-        .filter(|g| !g.is_empty())
-        .map(String::from);
+    p.group = trimmed(&p.group);
     p.key_path = p.key_path.take().filter(|k| !k.trim().is_empty());
     p.cert_path = p.cert_path.take().filter(|c| !c.trim().is_empty());
     p.jump_profile_id = p.jump_profile_id.take().filter(|j| !j.is_empty());
-    p.color = p
-        .color
-        .as_deref()
-        .map(str::trim)
-        .filter(|c| !c.is_empty())
-        .map(String::from);
-    p.startup_command = p
-        .startup_command
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from);
-    p.proxy_command = p
-        .proxy_command
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from);
-    p.webdav_path = p
-        .webdav_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from);
-    p.rdp_domain = p
-        .rdp_domain
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from);
+    p.color = trimmed(&p.color);
+    p.startup_command = trimmed(&p.startup_command);
+    p.proxy_command = trimmed(&p.proxy_command);
+    p.webdav_path = trimmed(&p.webdav_path);
+    p.rdp_domain = trimmed(&p.rdp_domain);
 
     if p.id.is_empty() {
         p.id = uuid::Uuid::new_v4().to_string();
@@ -310,12 +286,7 @@ pub(crate) fn validate_with_embedded_key(
         if cfg.region.is_empty() {
             cfg.region = "us-east-1".to_string();
         }
-        cfg.bucket = cfg
-            .bucket
-            .as_deref()
-            .map(str::trim)
-            .filter(|b| !b.is_empty())
-            .map(String::from);
+        cfg.bucket = trimmed(&cfg.bucket);
         if !(1..=512).contains(&len(&cfg.endpoint))
             || cfg
                 .endpoint
@@ -404,12 +375,7 @@ pub(crate) fn validate_with_embedded_key(
     }
     if let Some(proxy) = &mut p.proxy {
         proxy.host = proxy.host.trim().to_string();
-        proxy.username = proxy
-            .username
-            .as_deref()
-            .map(str::trim)
-            .filter(|u| !u.is_empty())
-            .map(String::from);
+        proxy.username = trimmed(&proxy.username);
         if !(1..=253).contains(&len(&proxy.host)) || !crate::ssh::valid_host(&proxy.host) {
             return Err("err.profile.host".into());
         }

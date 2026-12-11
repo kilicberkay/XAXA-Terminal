@@ -299,15 +299,18 @@ pub async fn ssh_copy_id(
     let cmd = copy_id_command(&pub_line);
 
     let handle = ssh.handle(&conn_id)?;
-    let mut ch = handle
-        .channel_open_session()
+    // One deadline for opening, starting and waiting, so a stuck connection cannot hang the command.
+    let deadline = tokio::time::Instant::now() + COPY_ID_TIMEOUT;
+    let timed_out = || "err.keygen.timeout".to_string();
+    let mut ch = tokio::time::timeout_at(deadline, handle.channel_open_session())
         .await
+        .map_err(|_| timed_out())?
         .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
-    ch.exec(true, cmd)
-        .await
-        .map_err(|e| crate::err!("err.keygen.copyFailed", error = e))?;
 
-    let status = tokio::time::timeout(COPY_ID_TIMEOUT, async {
+    let status = tokio::time::timeout_at(deadline, async {
+        ch.exec(true, cmd)
+            .await
+            .map_err(|e| crate::err!("err.keygen.copyFailed", error = e))?;
         let mut exit_code: Option<u32> = None;
         let mut stderr = Vec::new();
         while let Some(msg) = ch.wait().await {
@@ -327,7 +330,7 @@ pub async fn ssh_copy_id(
     .await;
     let _ = ch.close().await;
 
-    let (exit_code, stderr) = status.map_err(|_| "err.keygen.timeout".to_string())??;
+    let (exit_code, stderr) = status.map_err(|_| timed_out())??;
     match exit_code {
         Some(0) => Ok(()),
         Some(code) => {
