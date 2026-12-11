@@ -37,7 +37,7 @@
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, onMount, untrack } from "svelte";
   import { api, onDragOutFetch, type FolderPolicy } from "../lib/api";
-  import { app } from "../lib/app.svelte";
+  import { app, readStore, writeStore } from "../lib/app.svelte";
   import { fmtDate, locale, rich, t } from "../lib/i18n.svelte";
   import { settings } from "../lib/settings.svelte";
 
@@ -681,10 +681,10 @@
 
   async function downloadIntoFolder(sources: Source[], held = false, move = false) {
     try {
-      const last = localStorage.getItem(LAST_DOWNLOAD_DIR);
+      const last = readStore(LAST_DOWNLOAD_DIR);
       const dest = await openDialog({ directory: true, title: t("fm.pickDownloadDir"), ...(last && { defaultPath: last }) });
       if (!dest) return;
-      localStorage.setItem(LAST_DOWNLOAD_DIR, dest);
+      writeStore(LAST_DOWNLOAD_DIR, dest);
       await transfer("download", sources, dest, held, move);
     } catch (e) {
       toast(errorText(e), "error");
