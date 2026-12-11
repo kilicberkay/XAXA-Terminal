@@ -1,11 +1,5 @@
-<script lang="ts">
-  import { api, type GeneratedKey, type SshKeyType } from "../lib/api";
-  import { t } from "../lib/i18n.svelte";
-  import { errorText, toast } from "../lib/toast.svelte";
-  import Icon from "./Icon.svelte";
-  import PasswordInput from "./security/PasswordInput.svelte";
-
-  let { open = $bindable(false), onkey }: { open?: boolean; onkey: (path: string) => void } = $props();
+<script module lang="ts">
+  import type { GeneratedKey, SshKeyType } from "../lib/api";
 
   const KEY_TYPES: { value: SshKeyType; label: string; file: string }[] = [
     { value: "ed25519", label: "Ed25519", file: "id_xaxa_ed25519" },
@@ -16,38 +10,62 @@
     { value: "ecdsa-p521", label: "ECDSA P-521", file: "id_ecdsa" },
   ];
   const keyFileOf = (type: SshKeyType): string => KEY_TYPES.find((k) => k.value === type)!.file;
-  let keyType = $state<SshKeyType>("ed25519");
-  let keyName = $state(keyFileOf("ed25519"));
+
+  /** Owned by the dialog so the inputs survive the panel unmounting when the auth method changes */
+  export interface KeygenForm {
+    open: boolean;
+    keyType: SshKeyType;
+    keyName: string;
+    keyPass: string;
+    busy: boolean;
+    generated: GeneratedKey | null;
+  }
+
+  export const newKeygenForm = (): KeygenForm => ({
+    open: false,
+    keyType: "ed25519",
+    keyName: keyFileOf("ed25519"),
+    keyPass: "",
+    busy: false,
+    generated: null,
+  });
+</script>
+
+<script lang="ts">
+  import { api } from "../lib/api";
+  import { t } from "../lib/i18n.svelte";
+  import { errorText, toast } from "../lib/toast.svelte";
+  import Icon from "./Icon.svelte";
+  import PasswordInput from "./security/PasswordInput.svelte";
+
+  let { form = $bindable(), onkey }: { form: KeygenForm; onkey: (path: string) => void } = $props();
 
   function onKeyTypeChange(next: SshKeyType): void {
     // Only a still-default file name follows the type; a name the user typed is kept
-    if (keyName.trim() === keyFileOf(keyType)) keyName = keyFileOf(next);
-    keyType = next;
+    if (form.keyName.trim() === keyFileOf(form.keyType)) form.keyName = keyFileOf(next);
+    form.keyType = next;
   }
-  let keyPass = $state("");
-  let keygenBusy = $state(false);
-  let generated = $state<GeneratedKey | null>(null);
 
   async function generateKey(): Promise<void> {
-    if (keygenBusy) return;
-    keygenBusy = true;
+    if (form.busy) return;
+    form.busy = true;
     try {
-      generated = await api.sshKeygen(keyName.trim(), keyPass || null, keyType);
-      onkey(generated.privatePath);
-      keyPass = "";
-      open = false;
+      form.generated = await api.sshKeygen(form.keyName.trim(), form.keyPass || null, form.keyType);
+      onkey(form.generated.privatePath);
+      form.keyPass = "";
+      form.open = false;
       toast(t("profile.keyCreated"), "success");
     } catch (e) {
       toast(errorText(e), "error");
     } finally {
-      keygenBusy = false;
+      form.busy = false;
     }
   }
 
   async function copyPublicKey(): Promise<void> {
-    if (!generated) return;
+    if (!form.generated) return;
     try {
-      await navigator.clipboard.writeText(generated.publicKey);
+      await navigator.clipboard.writeText(form.generated.publicKey);
       toast(t("profile.publicKeyCopied"), "success");
     } catch (e) {
       toast(errorText(e), "error");
@@ -55,7 +73,7 @@
   }
 </script>
 
-{#if open}
+{#if form.open}
   <div class="mt-2 space-y-2 rounded-lg border border-line bg-wash p-3">
     <p class="help mt-0">{t("profile.generateHelp")}</p>
     <div>
@@ -63,8 +81,8 @@
       <select
         id="pf-keytype"
         class="field"
-        value={keyType}
-        disabled={keygenBusy}
+        value={form.keyType}
+        disabled={form.busy}
         onchange={(e) => onKeyTypeChange(e.currentTarget.value as SshKeyType)}
       >
         {#each KEY_TYPES as k (k.value)}
@@ -74,18 +92,18 @@
     </div>
     <div>
       <label class="label" for="pf-keyname">{t("profile.keyName")}</label>
-      <input id="pf-keyname" class="field font-mono text-xs" dir="ltr" bind:value={keyName} maxlength="64" spellcheck="false" />
+      <input id="pf-keyname" class="field font-mono text-xs" dir="ltr" bind:value={form.keyName} maxlength="64" spellcheck="false" />
     </div>
-    <PasswordInput id="pf-keypass" label={t("profile.keyPassphraseOptional")} bind:value={keyPass} autocomplete="new-password" />
+    <PasswordInput id="pf-keypass" label={t("profile.keyPassphraseOptional")} bind:value={form.keyPass} autocomplete="new-password" />
     <div class="flex justify-end">
       <button
         type="button"
         class="btn btn-primary btn-sm"
-        disabled={keygenBusy || !keyName.trim()}
-        aria-busy={keygenBusy}
+        disabled={form.busy || !form.keyName.trim()}
+        aria-busy={form.busy}
         onclick={generateKey}
       >
-        {#if keygenBusy}
+        {#if form.busy}
           <Icon name="refresh" size={14} class="animate-spin" />{t("profile.creatingKey")}
         {:else}
           {t("profile.createKey")}
@@ -94,14 +112,14 @@
     </div>
   </div>
 {/if}
-{#if generated}
+{#if form.generated}
   <div class="mt-2 space-y-1.5 rounded-lg border border-line p-3 text-xs" role="status">
     <div class="flex items-center justify-between gap-2">
       <span class="font-medium text-fg-strong">{t("profile.publicKey")}</span>
       <button type="button" class="btn btn-sm" onclick={copyPublicKey}><Icon name="copy" size={12} />{t("profile.copyPublicKey")}</button>
     </div>
-    <p class="font-mono break-all text-fg-2 select-text" dir="ltr">{generated.publicKey}</p>
-    <p class="font-mono text-muted" dir="ltr">{generated.fingerprint}</p>
+    <p class="font-mono break-all text-fg-2 select-text" dir="ltr">{form.generated.publicKey}</p>
+    <p class="font-mono text-muted" dir="ltr">{form.generated.fingerprint}</p>
     <p class="help">{t("profile.publicKeyHelp")}</p>
   </div>
 {/if}

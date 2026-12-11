@@ -32,7 +32,7 @@
   import { record } from "../lib/history.svelte";
   import GroupPicker from "./GroupPicker.svelte";
   import Icon from "./Icon.svelte";
-  import KeygenPanel from "./KeygenPanel.svelte";
+  import KeygenPanel, { newKeygenForm } from "./KeygenPanel.svelte";
   import Modal from "./Modal.svelte";
   import PasswordInput from "./security/PasswordInput.svelte";
 
@@ -273,7 +273,7 @@
     !parsePort(r.bindPort) ||
     (r.kind !== "dynamic" && (!r.destHost.trim() || !parsePort(r.destPort)));
 
-  let keygenOpen = $state(false);
+  let keygen = $state(newKeygenForm());
 
   $effect(() => {
     if (!dirty) confirmDiscard = false;
@@ -1024,11 +1024,11 @@
               aria-describedby={err("keyPath") ? "pf-key-err" : undefined}
             />
             <button type="button" class="btn shrink-0" onclick={browse}>{t("profile.browse")}</button>
-            <button type="button" class="btn shrink-0" aria-expanded={keygenOpen} onclick={() => (keygenOpen = !keygenOpen)}>
+            <button type="button" class="btn shrink-0" aria-expanded={keygen.open} onclick={() => (keygen.open = !keygen.open)}>
               <Icon name="key" size={14} />{t("profile.generateKey")}
             </button>
           </div>
-          <KeygenPanel bind:open={keygenOpen} onkey={(path) => (f.keyPath = path)} />
+          <KeygenPanel bind:form={keygen} onkey={(path) => (f.keyPath = path)} />
           {#if err("keyPath")}<p id="pf-key-err" class="field-error" role="alert">{err("keyPath")}</p>{/if}
           {#if isPublicKey}
             <p class="help flex items-center gap-1.5 text-warn-fg" role="status">
