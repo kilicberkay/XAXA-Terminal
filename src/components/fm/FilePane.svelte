@@ -24,6 +24,7 @@
   import Modal from "../Modal.svelte";
   import ChmodDialog from "./ChmodDialog.svelte";
   import ContextMenu, { type MenuItem } from "../ContextMenu.svelte";
+  import RemoteFind from "./RemoteFind.svelte";
   import TextEditor from "./TextEditor.svelte";
   import { fileCapabilities, remoteFs, type FileProtocol } from "./capabilities";
   import { caseInsensitiveLocal, crumbStart, decide, extOf, formatSize, isWinPath, joinPath, nameMatcher, parentPath, rwx, type Decision } from "./util";
@@ -618,34 +619,8 @@
 
   // --- Remote search ---
   let findOpen = $state(false);
-  let findQuery = $state("");
-  let findBusy = $state(false);
-  let findResults = $state<FileEntry[] | null>(null);
-  let findSeq = 0;
-
-  async function runFind(ev: SubmitEvent) {
-    ev.preventDefault();
-    const q = findQuery.trim();
-    if (!q || findBusy) return;
-    const seq = ++findSeq;
-    findBusy = true;
-    try {
-      const paths = await api.sshRemoteFind(connId, path, q);
-      if (destroyed || seq !== findSeq) return;
-      // Size and type for the results; without them the paths are still listed
-      const stats = paths.length ? await api.sftpStat(connId, paths).catch(() => [] as FileEntry[]) : [];
-      if (destroyed || seq !== findSeq) return;
-      const byPath = new Map(stats.map((en) => [en.path, en]));
-      findResults = paths.map((p) => byPath.get(p) ?? { name: p.split("/").pop() || p, path: p, kind: "other", size: 0, mtime: null, perms: null });
-    } catch (err) {
-      if (!destroyed && seq === findSeq) toast(errorText(err), "error");
-    } finally {
-      if (seq === findSeq) findBusy = false;
-    }
-  }
 
   function goToResult(p: string) {
-    findOpen = false;
     const dir = parentPath(p);
     if (dir !== null) void navigate(dir, { focus: p.split("/").pop() });
   }
@@ -1001,7 +976,6 @@
   }
 
   function openFind() {
-    findResults = null;
     findOpen = true;
   }
 
@@ -2105,58 +2079,7 @@
 </Modal>
 {#if remote && (caps.canRemoteFind || caps.canCompress)}
 
-  <Modal bind:open={findOpen} title={t("fm.remoteFind")} width="max-w-xl">
-    <form id="{uid}-find" class="flex gap-2" onsubmit={runFind}>
-      <!-- svelte-ignore a11y_autofocus -->
-      <input
-        class="field"
-        bind:value={findQuery}
-        aria-label={t("fm.remoteFindQuery")}
-        placeholder={t("fm.remoteFindPlaceholder")}
-        spellcheck="false"
-        autocomplete="off"
-        autofocus
-      />
-      <button type="submit" class="btn btn-primary shrink-0" disabled={findBusy || !findQuery.trim()}>
-        <Icon name={findBusy ? "refresh" : "search"} size={14} class={findBusy ? "animate-spin" : ""} />{t("fm.remoteFindRun")}
-      </button>
-    </form>
-    <p class="help">{t(findQuery.trim() ? "fm.remoteFindHelp" : "fm.remoteFindEmpty", { path })}</p>
-    {#if findResults}
-      {#if findResults.length}
-        <ul class="mt-3 max-h-80 overflow-y-auto rounded-lg border border-line text-xs">
-          {#each findResults as r (r.path)}
-            <li>
-              <button type="button" class="flex w-full items-center gap-2 px-3 py-1.5 text-start hover:bg-wash" title={r.path} onclick={() => goToResult(r.path)}>
-                <Icon name={r.kind === "dir" ? "folder" : r.kind === "symlink" ? "link" : "file"} size={12} class="shrink-0 text-muted" />
-                <span class="sr-only">{t(r.kind === "dir" ? "fm.kindFolder" : r.kind === "symlink" ? "fm.kindLink" : "fm.kindFile")}</span>
-                <span class="min-w-0 flex-1 truncate font-mono" dir="ltr">{r.path}</span>
-                {#if r.kind === "file"}<span class="shrink-0 text-muted tabular-nums" dir="ltr">{formatSize(r.size, locale())}</span>{/if}
-              </button>
-            </li>
-          {/each}
-        </ul>
-        {#if ontransfer}
-          <div class="mt-2 flex justify-end">
-            <button
-              type="button"
-              class="btn btn-sm"
-              onclick={() => {
-                const all = findResults ?? [];
-                findOpen = false;
-                ontransfer(all);
-              }}
-            >
-              <Icon name="download" size={14} />{t("fm.remoteFindDownloadAll", { count: findResults.length })}
-            </button>
-          </div>
-        {/if}
-      {:else}
-        <p class="empty">{t("fm.remoteFindNone")}</p>
-      {/if}
-    {/if}
-  </Modal>
-
+  <RemoteFind bind:open={findOpen} {connId} {path} formId="{uid}-find" {ontransfer} ongo={goToResult} />
 
   <Modal open={!!extractTarget} title={t("fm.extractTitle")} onclose={() => (extractTarget = null)}>
     <p class="text-fg-2">{t("fm.extractConfirm", { name: extractTarget?.name ?? "", dir: extractDir })}</p>
