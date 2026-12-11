@@ -1506,3 +1506,120 @@ describe("TerminalPane — moving between windows", () => {
     expect(ipc.called("term_close")).toBe(false);
   });
 });
+
+describe("TerminalPane — pasting images", () => {
+  const LOCAL_TMP = "/tmp/local-test";
+  const png = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "image.png", { type: "image/png" });
+  let clipboard: { readText: ReturnType<typeof vi.fn>; read: ReturnType<typeof vi.fn> };
+  beforeEach(() => {
+    clipboard = {
+      readText: vi.fn(() => Promise.resolve("")),
+      read: vi.fn(() => Promise.resolve([{ types: ["image/tiff", "image/png"], getType: (type: string) => Promise.resolve(type === "image/png" ? png() : new Blob()) }])),
+    };
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: clipboard });
+  });
+  const errorToasts = () => toasts.filter((t) => t.kind === "error").map((t) => t.message);
+  const ctrl = (code: string) => new KeyboardEvent("keydown", { code, key: code.slice(3).toLowerCase(), ctrlKey: true, cancelable: true });
+
+  async function mountSshImage(extra: Record<string, Handler> = {}) {
+    const ipc = mockApi({
+      ssh_connect: () => ({ status: "connected", connId: "c1" }),
+      ssh_open_shell: () => "s1",
+      fs_write_temp_image: () => `${LOCAL_TMP}/xaxa-paste-0f1e2d3c.png`,
+      sftp_upload: () => undefined,
+      ...extra,
+    });
+    quickConnect("alice@server.example");
+    await flush();
+    const tab = app.tabs.at(-1)!;
+    const { container } = render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    return { ipc, container, term: terms[0], writes: () => ipc.argsOf("term_write").map((a) => a.data) };
+  }
+
+  it("SSH: Ctrl+Shift+V with an image and no text uploads it to the server's /tmp and pastes its path", async () => {
+    const { ipc, term, writes } = await mountSshImage();
+    expect(term.pressCtrlShift("KeyV")).toBe(false);
+    await flush();
+    await flush();
+    // The PNG is chosen over the TIFF and sent as the raw request body
+    expect(ipc.argsOf("fs_write_temp_image")[0]).toBeInstanceOf(ArrayBuffer);
+    expect(ipc.argsOf("sftp_upload").map((a) => [a.connId, a.localPath, a.remotePath])).toEqual([
+      ["c1", `${LOCAL_TMP}/xaxa-paste-0f1e2d3c.png`, "/tmp/xaxa-paste-0f1e2d3c.png"],
+    ]);
+    expect(writes()).toEqual(["/tmp/xaxa-paste-0f1e2d3c.png"]);
+    // The local copy is removed
+    expect(ipc.argsOf("fs_remove")).toEqual([{ path: `${LOCAL_TMP}/xaxa-paste-0f1e2d3c.png`, recursive: false }]);
+    expect(errorToasts()).toEqual([]);
+  });
+
+  it("SSH: a native paste event's image file is used without reading the clipboard", async () => {
+    const { ipc, container, writes } = await mountSshImage();
+    const ev = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, "clipboardData", { value: { getData: () => "", files: [png()] } });
+    container.querySelector('[role="presentation"][dir="ltr"]')!.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    await flush();
+    await flush();
+    expect(clipboard.read).not.toHaveBeenCalled();
+    expect(ipc.argsOf("sftp_upload").map((a) => a.remotePath)).toEqual(["/tmp/xaxa-paste-0f1e2d3c.png"]);
+    expect(writes()).toEqual(["/tmp/xaxa-paste-0f1e2d3c.png"]);
+  });
+
+  it("SSH: text in the clipboard is pasted as before; the image is ignored", async () => {
+    clipboard.readText.mockResolvedValue("ls");
+    const { ipc, term, writes } = await mountSshImage();
+    term.pressCtrlShift("KeyV");
+    await flush();
+    expect(writes()).toEqual(["ls"]);
+    expect(clipboard.read).not.toHaveBeenCalled();
+    expect(ipc.called("fs_write_temp_image")).toBe(false);
+  });
+
+  it("SSH: a failed upload shows an error and pastes nothing", async () => {
+    const { ipc, term, writes } = await mountSshImage({
+      sftp_upload: () => {
+        throw "err.fs.denied";
+      },
+    });
+    term.pressCtrlShift("KeyV");
+    await flush();
+    await flush();
+    expect(ipc.called("sftp_upload")).toBe(true);
+    expect(writes()).toEqual([]);
+    expect(errorToasts()).toHaveLength(1);
+    expect(errorToasts()[0]).toContain("xaxa-paste-0f1e2d3c.png");
+    expect(ipc.argsOf("fs_remove")).toEqual([{ path: `${LOCAL_TMP}/xaxa-paste-0f1e2d3c.png`, recursive: false }]);
+  });
+
+  it("SSH: an image the backend rejects shows an error and uploads nothing", async () => {
+    const { ipc, term, writes } = await mountSshImage({ fs_write_temp_image: () => Promise.reject("err.fs.notImage") });
+    term.pressCtrlShift("KeyV");
+    await flush();
+    await flush();
+    expect(ipc.called("fs_write_temp_image")).toBe(true);
+    expect(errorToasts()).toEqual(["Couldn't paste the image: Only PNG, JPEG, GIF and WebP images can be pasted"]);
+    expect(ipc.called("sftp_upload")).toBe(false);
+    expect(writes()).toEqual([]);
+  });
+
+  it("local, Windows-style Ctrl+V with no text sends ^V so an AI agent reads the clipboard itself", async () => {
+    settings.ctrlCopyPaste = true;
+    const { ipc, term } = await mountLocal();
+    expect(term.key(ctrl("KeyV"))).toBe(false);
+    await flush();
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "\x16" }]);
+    expect(clipboard.read).not.toHaveBeenCalled();
+    // An image-only clipboard can make readText fail: ^V still goes through, without an error
+    clipboard.readText.mockRejectedValue(new DOMException("No text", "NotFoundError"));
+    term.key(ctrl("KeyV"));
+    await flush();
+    expect(ipc.argsOf("term_write").map((a) => a.data)).toEqual(["\x16", "\x16"]);
+    expect(errorToasts()).toEqual([]);
+    // Ctrl+Shift+V does not send ^V
+    clipboard.readText.mockResolvedValue("");
+    term.pressCtrlShift("KeyV");
+    await flush();
+    expect(ipc.argsOf("term_write")).toHaveLength(2);
+  });
+});
