@@ -366,7 +366,7 @@
   flush={true}
   onclose={() => (filter = "")}
 >
-  <div class="flex h-[min(900px,calc(85vh-3rem-2px))] min-h-0">
+  <div class="flex h-[min(640px,calc(85vh-3rem-2px))] min-h-0">
     <aside class="flex w-[210px] shrink-0 flex-col gap-2 border-e border-line bg-wash/40 p-2.5">
       <div class="relative">
         <Icon name="search" size={14} class="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted" />
