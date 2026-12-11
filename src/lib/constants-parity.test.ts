@@ -10,6 +10,7 @@ const sources = import.meta.glob<string>(
     "../../src-tauri/src/keygen.rs",
     "./history.svelte.ts",
     "../components/ProfileDialog.svelte",
+    "../components/KeygenPanel.svelte",
   ],
   { eager: true, query: "?raw", import: "default" },
 );
@@ -26,8 +27,9 @@ const number = (file: string, re: RegExp): number => numbers(file, re)[0];
 const VAULT = "../../src-tauri/src/vault.rs";
 const PROFILES = "../../src-tauri/src/profiles.rs";
 const DIALOG = "../components/ProfileDialog.svelte";
-/** `maxlength` of the ProfileDialog field with this id */
-const maxlength = (id: string): number => number(DIALOG, new RegExp(`id="${id}"[^>]*?maxlength="(\\d+)"`));
+/** `maxlength` of the field with this id (ProfileDialog unless another component is given) */
+const maxlength = (id: string, file = DIALOG): number =>
+  number(file, new RegExp(`id="${id}"[^>]*?maxlength="(\\d+)"`));
 
 describe("Rust and TypeScript limits match", () => {
   it("minimum vault password length", () => {
@@ -51,6 +53,6 @@ describe("Rust and TypeScript limits match", () => {
     expect(maxlength("pf-notes")).toBe(number(PROFILES, /len\(&p\.notes\) > ([\d_]+)/));
     expect(maxlength("pf-proxy-cmd")).toBe(number(PROFILES, /len\(cmd\) > ([\d_]+)/));
     expect(maxlength("pf-proxy-user")).toBe(number(PROFILES, /\|u\| len\(u\) > ([\d_]+)/));
-    expect(maxlength("pf-keyname")).toBe(number("../../src-tauri/src/keygen.rs", /name\.len\(\) <= ([\d_]+)/));
+    expect(maxlength("pf-keyname", "../components/KeygenPanel.svelte")).toBe(number("../../src-tauri/src/keygen.rs", /name\.len\(\) <= ([\d_]+)/));
   });
 });
