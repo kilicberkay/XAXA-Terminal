@@ -152,7 +152,7 @@ gtk = "0.19"
 # Drag-out as virtual files (src/drag_out/win.rs); both are already in the tree via tauri/wry.
 # windows-core is needed by the `#[implement]` macro of `windows`.
 [target.'cfg(windows)'.dependencies]
-windows-core = "0.62"
+windows-core = "0.101"
 windows = { version = "0.62", features = [
     "Win32_Graphics_Gdi",
     "Win32_Storage_FileSystem",
