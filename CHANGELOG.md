@@ -29,7 +29,7 @@ New protocols and remote AI agent support: S3, WebDAV/WebDAVS, VNC and RDP sessi
   - IPv6 hosts are shown in brackets in S3 endpoints and `host:port` tab titles.
   - The blue pane color stripe is visible again; dragging a file manager column edge ends cleanly when the pointer is lost; key generation inputs survive the panel being reopened.
 - **UI and accessibility**: loading states of file panes, history and SSH config import are announced to screen readers, every profile field error is announced, and missing SFTP, WebDAV, S3, VNC and RDP error messages are translated in all 10 languages.
-- **Dependencies**: added `ironrdp` (RDP), `reqwest` and `quick-xml` (S3 and WebDAV) and `des` (VNC authentication); the hand-written SHA-1 used for TOTP and hashed `known_hosts` is replaced by the `hmac` and `sha1` crates.
+- **Dependencies**: added `ironrdp` (RDP), `reqwest` and `quick-xml` (S3 and WebDAV) and `des` (VNC authentication); the hand-written SHA-1 used for TOTP and hashed `known_hosts` is replaced by the `hmac` and `sha1` crates. `ironrdp` 0.13 still pulls in older `rsa`, `crypto-bigint` and `curve25519-dalek` versions with known advisories (RUSTSEC-2023-0071, RUSTSEC-2026-0387, RUSTSEC-2026-0620); none of the affected code paths is used by the password-based RDP client or built with a stable compiler, and they will go away with the next `ironrdp` release.
 - Quality: shared code paths for connections, transfers and dialogs (no intended behavior change), many new app tests, and a faster parallel end-to-end test suite.
 
 ## [0.9.14]
