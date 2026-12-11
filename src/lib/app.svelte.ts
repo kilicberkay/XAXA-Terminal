@@ -2168,65 +2168,14 @@ export interface LiveSession {
 
 /** Unified live sessions across SSH, FTP/FTPS/FTPES, S3, WebDAV/WebDAVS, Serial, and Telnet */
 export function liveSessions(): LiveSession[] {
-  const out: LiveSession[] = [];
-  const nonSshConnIds = new Set<string>();
+  const out: LiveSession[] = liveConnections().map(({ connId, label }) => ({ id: connId, protocol: "ssh", label, connId }));
   for (const tab of app.tabs) {
-    if (ownsConn(tab.kind) && tab.connId) nonSshConnIds.add(tab.connId);
-  }
-  for (const [connId, c] of Object.entries(app.connections)) {
-    if (c.status !== "connected" || nonSshConnIds.has(connId)) continue;
-    out.push({ id: connId, protocol: "ssh", label: c.label, connId });
-  }
-  for (const tab of app.tabs) {
-    if (tab.kind === "ftp") {
-      if (tab.connId && app.connections[tab.connId]?.status === "connected") {
-        out.push({
-          id: tab.connId,
-          protocol: tab.ftpReq?.protocol ?? "ftp",
-          label: app.connections[tab.connId].label || tab.title,
-          connId: tab.connId,
-          tabId: tab.id,
-        });
-      }
-    } else if (tab.kind === "s3") {
-      if (tab.connId && app.connections[tab.connId]?.status === "connected") {
-        out.push({
-          id: tab.connId,
-          protocol: "s3",
-          label: app.connections[tab.connId].label || tab.title,
-          connId: tab.connId,
-          tabId: tab.id,
-        });
-      }
-    } else if (tab.kind === "webdav") {
-      if (tab.connId && app.connections[tab.connId]?.status === "connected") {
-        out.push({
-          id: tab.connId,
-          protocol: tab.webdavReq?.tls ? "webdavs" : "webdav",
-          label: app.connections[tab.connId].label || tab.title,
-          connId: tab.connId,
-          tabId: tab.id,
-        });
-      }
-    } else if (tab.kind === "vnc") {
-      if (tab.connId && app.connections[tab.connId]?.status === "connected") {
-        out.push({
-          id: tab.connId,
-          protocol: "vnc",
-          label: app.connections[tab.connId].label || tab.title,
-          connId: tab.connId,
-          tabId: tab.id,
-        });
-      }
-    } else if (tab.kind === "rdp") {
-      if (tab.connId && app.connections[tab.connId]?.status === "connected") {
-        out.push({
-          id: tab.connId,
-          protocol: "rdp",
-          label: app.connections[tab.connId].label || tab.title,
-          connId: tab.connId,
-          tabId: tab.id,
-        });
+    if (ownsConn(tab.kind)) {
+      const conn = tab.connId ? app.connections[tab.connId] : undefined;
+      if (tab.connId && conn?.status === "connected") {
+        const protocol: Protocol =
+          tab.kind === "ftp" ? (tab.ftpReq?.protocol ?? "ftp") : tab.kind === "webdav" ? (tab.webdavReq?.tls ? "webdavs" : "webdav") : tab.kind;
+        out.push({ id: tab.connId, protocol, label: conn.label || tab.title, connId: tab.connId, tabId: tab.id });
       }
     } else if (tab.kind === "serial" && tabStatus(tab) === "connected") {
       out.push({
