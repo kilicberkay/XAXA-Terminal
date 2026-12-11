@@ -264,7 +264,7 @@ jobs:
 
       - name: Sign Windows artifacts (SignPath.io)
         if: runner.os == 'Windows' && vars.SIGNPATH_ORG_ID != '' && env.HAS_SIGNPATH_TOKEN == 'true'
-        uses: signpath/github-action-submit-signing-request@v2
+        uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORG_ID }}
