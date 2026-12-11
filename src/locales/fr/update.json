@@ -26,5 +26,7 @@
   "update.restart": "Redémarrer",
   "update.install": "Télécharger et installer",
   "update.ready": "Mise à jour téléchargée et vérifiée. Cliquez sur Installer.",
-  "update.apply": "Installer"
+  "update.apply": "Installer",
+  "update.packageNote": "Installé via un paquet système : téléchargez le nouveau .deb ou .rpm depuis la page de la version et installez-le.",
+  "update.openRelease": "Ouvrir la page de la version"
 }

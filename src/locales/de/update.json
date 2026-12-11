@@ -25,5 +25,7 @@
   "update.restart": "Neu starten",
   "update.install": "Herunterladen und installieren",
   "update.ready": "Update heruntergeladen und verifiziert. Zum Anwenden auf Installieren klicken.",
-  "update.apply": "Installieren"
+  "update.apply": "Installieren",
+  "update.packageNote": "Über ein Systempaket installiert: Laden Sie die neue .deb- oder .rpm-Datei von der Release-Seite herunter und installieren Sie sie.",
+  "update.openRelease": "Release-Seite öffnen"
 }

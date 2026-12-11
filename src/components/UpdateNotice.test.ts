@@ -26,7 +26,7 @@ import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import { updates } from "../lib/updates.svelte";
 import UpdateNotice from "./UpdateNotice.svelte";
-import { expectAccessibleNames, flush } from "./test-utils";
+import { clearMocks, expectAccessibleNames, flush, mockApi } from "./test-utils";
 
 const checkMock = vi.mocked(check);
 const relaunchMock = vi.mocked(relaunch);
@@ -78,6 +78,7 @@ describe("UpdateNotice", () => {
     updates.progress = null;
     updates.dialogOpen = false;
     updates.managed = false;
+    updates.packaged = false;
     settings.checkUpdates = null;
     app.vault = "unlocked";
     app.connections = {};
@@ -161,6 +162,31 @@ describe("UpdateNotice", () => {
     settings.checkUpdates = false;
     render(UpdateNotice);
     expect(consent()).toBeNull();
+  });
+
+  it("a .deb/.rpm install still gets the consent card", () => {
+    updates.managed = true;
+    updates.packaged = true;
+    render(UpdateNotice);
+    expect(consent()).not.toBeNull();
+  });
+
+  it("a .deb/.rpm install: the dialog links to the release page and offers no install", async () => {
+    const ipc = mockApi();
+    updates.managed = true;
+    updates.packaged = true;
+    settings.checkUpdates = true;
+    const { downloadAndInstall } = await openWith();
+    const d = within(dialog()!);
+    expect(badge()).not.toBeNull();
+    expect(d.getByText(/download the new \.deb or \.rpm from the release page/)).toBeTruthy();
+    expect(d.queryByText(/open SSH sessions are closed/)).toBeNull();
+    expect(d.queryByRole("button", { name: "Download and install" })).toBeNull();
+    await fireEvent.click(d.getByRole("button", { name: "Open release page" }));
+    await flush();
+    expect(ipc.argsOf("open_external_url")).toEqual([{ url: "https://github.com/kilicberkay/xaxa-terminal/releases/tag/v1.2.0" }]);
+    expect(downloadAndInstall).not.toHaveBeenCalled();
+    clearMocks();
   });
 
   it("shows the badge when a new version exists; clicking it opens the details dialog", async () => {

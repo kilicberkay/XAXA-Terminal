@@ -24,5 +24,7 @@
   "update.restart": "重新启动",
   "update.install": "下载并安装",
   "update.ready": "更新已下载并验证。点击安装以应用。",
-  "update.apply": "安装"
+  "update.apply": "安装",
+  "update.packageNote": "通过系统软件包安装：请从发布页面下载新的 .deb 或 .rpm 并安装。",
+  "update.openRelease": "打开发布页面"
 }

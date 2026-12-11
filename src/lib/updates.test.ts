@@ -16,7 +16,7 @@ let io: ReturnType<typeof ipc>;
 const MANAGED_TEXT = "This installation is updated by the package manager (e.g. pacman -Syu).";
 const DAY = 24 * 60 * 60 * 1000;
 
-async function load(managed: boolean | Error = false): Promise<void> {
+async function load(managed: "package" | "external" | null | Error = null): Promise<void> {
   vi.resetModules();
   io = ipc();
   io.handlers.updates_managed_externally = () => (managed instanceof Error ? Promise.reject(managed.message) : managed);
@@ -165,8 +165,8 @@ describe("checkNow", () => {
   });
 });
 
-describe("installation updated by a package manager (Arch)", () => {
-  beforeEach(() => load(true));
+describe("installation updated by a package manager (Arch) or portable mode", () => {
+  beforeEach(() => load("external"));
 
   it("marked managed; a manual check is rejected with an explanatory message", async () => {
     expect(m.updates.managed).toBe(true);
@@ -185,6 +185,42 @@ describe("installation updated by a package manager (Arch)", () => {
     expect(m.updates.managed).toBe(false);
     await m.checkNow();
     expect(h.check).toHaveBeenCalledOnce();
+  });
+});
+
+describe("installed from a .deb/.rpm (no repository)", () => {
+  beforeEach(() => load("package"));
+
+  it("still checks; a found update is announced but never downloaded or installed", async () => {
+    expect(m.updates.managed).toBe(true);
+    expect(m.updates.packaged).toBe(true);
+    const { u, fn } = fakeUpdate([{ event: "Finished" }]);
+    const download = vi.fn();
+    Object.assign(u, { download });
+    h.check.mockResolvedValue(u);
+    settings.checkUpdates = true;
+    settings.autoDownloadUpdates = true;
+    await m.autoCheck();
+    expect(h.check).toHaveBeenCalledOnce();
+    expect(m.updates.available?.version).toBe("9.9.9");
+    await m.downloadInBackground();
+    await m.downloadAndInstall();
+    expect(download).not.toHaveBeenCalled();
+    expect(fn).not.toHaveBeenCalled();
+    expect(m.updates.phase).toBe("idle");
+  });
+
+  it("up to date: nothing is announced", async () => {
+    settings.checkUpdates = true;
+    await m.autoCheck();
+    expect(h.check).toHaveBeenCalledOnce();
+    expect(m.updates.available).toBeNull();
+  });
+
+  it("respects a declined update check", async () => {
+    settings.checkUpdates = false;
+    await m.autoCheck();
+    expect(h.check).not.toHaveBeenCalled();
   });
 });
 
@@ -326,7 +362,7 @@ describe("links and release notes", () => {
 
   it("a portable Windows build also prefills the install type", async () => {
     vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
-    await load(true);
+    await load("external");
     const url = new URL(m.bugReportUrl("1.2.3"));
     expect(url.searchParams.get("os")).toBe("Windows");
     expect(url.searchParams.get("install")).toBe("Windows portable (.zip)");
@@ -334,7 +370,7 @@ describe("links and release notes", () => {
 
   it("a managed Linux install leaves the install type empty", async () => {
     vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-    await load(true);
+    await load("package");
     expect(new URL(m.bugReportUrl("1.2.3")).searchParams.has("install")).toBe(false);
   });
 
