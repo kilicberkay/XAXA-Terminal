@@ -1566,6 +1566,26 @@ describe("TerminalPane — pasting images", () => {
     expect(writes()).toEqual(["/tmp/xaxa-paste-0f1e2d3c.png"]);
   });
 
+  it("SSH: with broadcast input on, the uploaded path goes only to the source pane", async () => {
+    const { ipc, term } = await mountSshImage();
+    const source = app.tabs.at(-1)!;
+    openLocal(null);
+    const peer = app.tabs.at(-1)!.panes[0];
+    peer.termId = "t2";
+    app.activeId = source.id;
+    setMultiExec(true);
+    source.panes[0].joined = true;
+    peer.joined = true;
+    term.pressCtrlShift("KeyV");
+    await flush();
+    await flush();
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "s1", data: "/tmp/xaxa-paste-0f1e2d3c.png" }]);
+    // Typed input is still broadcast
+    term.type("x");
+    await flush();
+    expect(ipc.argsOf("term_write").slice(1).map((a) => a.termId)).toEqual(["s1", "t2"]);
+  });
+
   it("SSH: text in the clipboard is pasted as before; the image is ignored", async () => {
     clipboard.readText.mockResolvedValue("ls");
     const { ipc, term, writes } = await mountSshImage();

@@ -428,15 +428,24 @@
     term?.focus();
   }
 
+  /** Set while pasting text meant for this pane only (xterm emits the paste synchronously through onData) */
+  let pasteHereOnly = false;
+
   // xterm does not filter pasted text: a pasted "\x1b[201~" would end bracketed paste early and the rest would run
   // as typed commands. Removing a marker can join its neighbours into a new one, so repeat until none is left.
-  function pasteText(text: string): void {
+  // broadcast false: joined panes do not get it even with broadcast input on
+  function pasteText(text: string, broadcast = true): void {
     let prev;
     do {
       prev = text;
       text = text.replace(/\x1b\[20[01]~/g, "");
     } while (text !== prev);
-    term?.paste(text);
+    pasteHereOnly = !broadcast;
+    try {
+      term?.paste(text);
+    } finally {
+      pasteHereOnly = false;
+    }
   }
 
   function cancelPaste(): void {
@@ -564,7 +573,8 @@
       if (job.status !== "done") return;
       // The upload keeps the local file's 0600; Windows has no such mode to copy. Best effort: some servers refuse SETSTAT
       if (isWindows) void api.sftpChmod(connId, to, 0o600).catch(() => {});
-      if (!disposed) pasteText(to);
+      // The file exists only on this server
+      if (!disposed) pasteText(to, false);
     });
   }
 
@@ -773,7 +783,7 @@
       let userInput = false;
       core?.onUserInput?.(() => { userInput = true; });
       t.onData((data) => {
-        const broadcast = userInput;
+        const broadcast = userInput && !pasteHereOnly;
         userInput = false;
         if (!disposed) sendInput(pane, data, broadcast);
       });
