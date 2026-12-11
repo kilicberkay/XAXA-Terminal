@@ -474,30 +474,30 @@ fn join(dir: &str, name: &str) -> String {
     }
 }
 
-pub(crate) fn is_windows_unsafe_name(name: &str) -> bool {
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end()
-        .to_ascii_uppercase();
+/// Windows device names (CON, NUL, COM0-9, LPT¹…), case-insensitive. `stem` is the part before the first dot:
+/// Windows opens the device for `CON.txt` too.
+pub(crate) fn is_windows_device_stem(stem: &str) -> bool {
+    let stem = stem.to_ascii_uppercase();
     let numbered = stem
         .strip_prefix("COM")
         .or_else(|| stem.strip_prefix("LPT"));
+    matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || numbered.is_some_and(|n| {
+        matches!(
+            n,
+            "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+        )
+    })
+}
+
+pub(crate) fn is_windows_unsafe_name(name: &str) -> bool {
     name.contains(':')
         || name.ends_with([' ', '.'])
         || name.contains(['<', '>', '"', '|', '?', '*'])
         || name.chars().any(char::is_control)
-        || matches!(
-            stem.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        )
-        || numbered.is_some_and(|n| {
-            matches!(
-                n,
-                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-            )
-        })
+        || is_windows_device_stem(name.split('.').next().unwrap_or_default().trim_end())
 }
 
 /// A remote file name must be a single, normal path component (prevents writing outside localPath).
@@ -4000,9 +4000,13 @@ mod tests {
             assert!(!safe_name(bad), "{bad:?}");
         }
         assert!(!is_windows_unsafe_name("a.txt"));
+        for ok in ["COM10", "console", "LPT⁴", "a.con"] {
+            assert!(!is_windows_unsafe_name(ok), "{ok:?}");
+        }
         for bad in [
-            "CON", "prn.txt", "AUX", "nul.log", "COM1", "com9.txt", "LPT1", "lpt9", "CONIN$",
-            "CONOUT$", "file.", "file ", "a:b", "a<b", "a|b", "a?b", "a*b",
+            "CON", "prn.txt", "AUX", "nul.log", "COM0", "COM1", "com9.txt", "LPT1", "lpt9", "lpt0",
+            "CONIN$", "CONOUT$", "COM¹", "con .txt", "file.", "file ", "a:b", "a<b", "a|b", "a?b",
+            "a*b",
         ] {
             assert!(is_windows_unsafe_name(bad), "{bad:?}");
         }

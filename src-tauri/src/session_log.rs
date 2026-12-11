@@ -397,20 +397,7 @@ fn sanitize_name(name: &str) -> String {
         return "session".into();
     }
     // Windows takes the part before the first dot as the device name (CON.txt is CON)
-    let stem = out
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_uppercase();
-    let device = matches!(
-        stem.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || ((stem.starts_with("COM") || stem.starts_with("LPT"))
-        && matches!(
-            &stem[3..],
-            "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-        ));
-    if device {
+    if crate::sftp::is_windows_device_stem(out.split('.').next().unwrap_or_default()) {
         format!("_{out}")
     } else {
         out.into()
