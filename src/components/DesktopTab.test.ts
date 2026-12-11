@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { app, attachVncFrameSink, openRdp, openVnc, type Tab } from "../lib/app.svelte";
+import { app, attachDesktopFrameSink, openRdp, openVnc, type Tab } from "../lib/app.svelte";
 import { decodeVncFrame, domButtonsToVncMask, keyEventToKeysym, mapCanvasPoint, XK_ALT_L, XK_CTRL_L, XK_DELETE, XK_SUPER_L } from "../lib/vncKeys";
 import DesktopTab from "./DesktopTab.svelte";
 import { clearMocks, expectAccessibleNames, mockApi } from "./test-utils";
@@ -179,7 +179,7 @@ describe("DesktopTab", () => {
 
     // Deliver binary frames via a mock connect sink
     let capturedFrameCb: ((b: Uint8Array) => void) | null = null;
-    const unsub = attachVncFrameSink(tab.id, () => {});
+    const unsub = attachDesktopFrameSink(tab.id, () => {});
     unsub();
     // Re-trigger via openVnc channel in another test; here we test op=1/2/3 directly by invoking vnc_connect
     expect(capturedFrameCb).toBeNull();

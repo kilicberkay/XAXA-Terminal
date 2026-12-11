@@ -4,7 +4,6 @@ import { notifyDisconnect } from "./notify";
 import {
   announceVaultUnlocked,
   api,
-  profileInput,
   onQuitRequested,
   SERIAL_DATA_BITS,
   SERIAL_DEFAULTS,
@@ -2147,15 +2146,6 @@ function startSavedTunnels(tab: Tab, connId: string): void {
     );
 }
 
-export async function toggleFavorite(p: Profile): Promise<void> {
-  try {
-    await api.profileSave({ ...profileInput(p), favorite: !p.favorite });
-    await loadProfiles();
-  } catch (e) {
-    toast(errorText(e), "error");
-  }
-}
-
 // ---- Connections ----
 
 export const liveConnections = (): { connId: string; label: string }[] =>
@@ -2524,8 +2514,6 @@ export async function connectS3Tab(tab: Tab): Promise<void> {
   }
 }
 
-export const connectS3 = connectS3Tab;
-
 /** Sets up a WebDAV / WebDAVS connection (first connection or reconnect) */
 export async function connectWebDavTab(tab: Tab): Promise<void> {
   if (!tab.webdavReq || tab.connecting) return;
@@ -2592,8 +2580,6 @@ export async function connectWebDavTab(tab: Tab): Promise<void> {
   }
 }
 
-export const connectWebDav = connectWebDavTab;
-
 // ---- VNC Remote Desktop ----
 type VncFrameHandler = (data: Uint8Array) => void;
 const vncFrameSinks = new Map<string, { sink: VncFrameHandler | null; queue: Uint8Array[] }>();
@@ -2612,7 +2598,7 @@ function pushVncFrame(tabId: string, data: Uint8Array): void {
 }
 
 /** Subscribes DesktopTab to binary framebuffer frames for this tab and replays any early buffered frames */
-export function attachVncFrameSink(tabId: string, sink: VncFrameHandler): () => void {
+export function attachDesktopFrameSink(tabId: string, sink: VncFrameHandler): () => void {
   let entry = vncFrameSinks.get(tabId);
   if (!entry) {
     entry = { sink, queue: [] };
@@ -2626,8 +2612,6 @@ export function attachVncFrameSink(tabId: string, sink: VncFrameHandler): () => 
     if (cur && cur.sink === sink) cur.sink = null;
   };
 }
-
-export const attachDesktopFrameSink = attachVncFrameSink;
 
 export function handleVncClosed({ connId, reason }: VncClosedEvent): void {
   if (!app.tabs.some((tab) => tab.kind === "vnc" && tab.connId === connId)) return;
