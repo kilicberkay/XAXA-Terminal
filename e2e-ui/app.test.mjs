@@ -147,12 +147,8 @@ describe("XAXA Terminal (real app)", () => {
   step("settings: theme, system tray and Sessions toggles survive a restart", async () => {
     const dark = await h.isDark(d);
     await click(d, label(dark ? "Switch to light theme" : "Switch to dark theme"));
-    // Until the wave transition (View Transition) ends, the overlay swallows clicks
-    await waitFor(
-      () => d.executeScript("return !document.documentElement.classList.contains('theme-reveal')"),
-      { message: "theme transition finished" },
-    );
-    assert.equal(await h.isDark(d), !dark);
+    // The theme is committed in the View Transition callback, after the click returns
+    await waitFor(async () => (await h.isDark(d)) === !dark, { message: "theme switched" });
 
     await openSettings();
     const tray = await visible(d, field("Close to system tray"));

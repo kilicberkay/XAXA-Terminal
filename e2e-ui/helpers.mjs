@@ -189,18 +189,15 @@ export const field = (labelText) => By.xpath(`//*[@id=//label[normalize-space()=
 
 export async function click(driver, locator) {
   const el = await visible(driver, locator);
+  await waitFor(() => el.isEnabled(), { message: `enabled ${locator}` });
+  // The driver rejects the click (ElementNotInteractable) while an overlay such as a View Transition covers it; retry
   await waitFor(
-    async () =>
-      (await el.isEnabled()) &&
-      (await driver.executeScript((node) => {
-        const rect = node.getBoundingClientRect();
-        if (!rect.width || !rect.height) return false;
-        const target = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-        return target === node || node.contains(target);
-      }, el)),
-    { message: `interactable ${locator}` },
+    async () => {
+      await el.click();
+      return true;
+    },
+    { message: `click ${locator}` },
   );
-  await el.click();
   return el;
 }
 
