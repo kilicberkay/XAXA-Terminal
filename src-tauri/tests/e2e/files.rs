@@ -356,7 +356,7 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
             ftp::ftp_transfer_cancel(app().state(), id.into()).unwrap();
             (Duration::from_secs(1), "err.sftp.cancelled")
         }
-        FtpDownloadEnd::Timeout => (Duration::from_secs(35), "err.sftp.timeout"),
+        FtpDownloadEnd::Timeout => (Duration::from_secs(10), "err.sftp.timeout"),
         _ => (WAIT, "err.ftp.closedByServer"),
     };
     let result = tokio::time::timeout(expected.0, task)

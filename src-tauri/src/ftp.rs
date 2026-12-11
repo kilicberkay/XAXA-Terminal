@@ -34,7 +34,11 @@ use crate::tls::{
 };
 use crate::types::{CmdResult, EntryKind, FileEntry, sort_entries};
 
+#[cfg(not(test))]
 const OP_TIMEOUT: Duration = Duration::from_secs(30);
+// In (e2e) tests, the inactivity timeout scenario finishes within seconds.
+#[cfg(test)]
+const OP_TIMEOUT: Duration = Duration::from_secs(5);
 const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Passive data connection: a firewall that drops the passive ports would otherwise stall until the OS gives up
 /// (~21 s on Windows, OP_TIMEOUT elsewhere) before the active fallback. Covers two lost SYNs on Linux, one on Windows.
