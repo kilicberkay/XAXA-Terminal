@@ -18,8 +18,8 @@
     /** One choice of a set (e.g. the active tab): set on every item of the set, true on the selected one */
     checked?: boolean;
   }
-  /** Long menus (e.g. the pane launcher with many hosts) get a filter field */
-  const FILTER_MIN = 12;
+  /** Only long menus (e.g. the pane launcher with many hosts) get a filter field; short ones use type-ahead */
+  const FILTER_MIN = 15;
 </script>
 
 <script lang="ts">
@@ -112,6 +112,14 @@
       e.preventDefault();
       e.stopPropagation();
       onclose();
+    } else if (i >= 0 && e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // Type-ahead on a focused item (not the filter field): the next item whose label starts with the typed letter
+      const k = fold(e.key);
+      const next = [...list.slice(i + 1), ...list.slice(0, i + 1)].find((b) => fold(b.textContent?.trim() ?? "").startsWith(k));
+      if (next) {
+        e.preventDefault();
+        next.focus();
+      }
     } else if (e.key === "Escape" || e.key === "Tab") {
       e.preventDefault();
       // Esc must not also close listeners below (search bar, popup)
