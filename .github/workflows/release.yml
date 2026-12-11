@@ -395,6 +395,49 @@ jobs:
       - name: Download release assets
         run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/assets"
 
+      # The parallel build jobs each read, merge and re-upload latest.json, so one job can overwrite
+      # another's platform (v0.9.14 lost darwin-x86_64). Add any missing platform from its bundle and .sig.
+      - name: Complete latest.json
+        working-directory: ${{ runner.temp }}/assets
+        run: |
+          set -euo pipefail
+          # API asset URLs, like tauri-action writes them (browser URLs of a draft are not reachable).
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" \
+            --jq "[.[] | select(.tag_name == \"$TAG\") | .assets[] | {(.name): .url}] | add" > "$RUNNER_TEMP/asset-urls.json"
+          added=$(python3 - "$RUNNER_TEMP/asset-urls.json" <<'EOF'
+          import glob, json, sys
+          urls = json.load(open(sys.argv[1]))
+          latest = json.load(open("latest.json"))
+          bundles = {
+              "*_x64-setup.exe": ["windows-x86_64", "windows-x86_64-nsis"],
+              "*_amd64.AppImage": ["linux-x86_64", "linux-x86_64-appimage"],
+              "*_amd64.deb": ["linux-x86_64-deb"],
+              "*.x86_64.rpm": ["linux-x86_64-rpm"],
+              "*_aarch64.app.tar.gz": ["darwin-aarch64", "darwin-aarch64-app"],
+              "*_x64.app.tar.gz": ["darwin-x86_64", "darwin-x86_64-app"],
+          }
+          added = []
+          for pattern, keys in bundles.items():
+              files = glob.glob(pattern)
+              if len(files) != 1:
+                  sys.exit(f"::error::expected one {pattern}, found {files}")
+              entry = {"signature": open(files[0] + ".sig").read(), "url": urls[files[0]]}
+              for key in keys:
+                  if key not in latest["platforms"]:
+                      latest["platforms"][key] = entry
+                      added.append(key)
+          if added:
+              json.dump(latest, open("latest.json", "w"), indent=2)
+          print(" ".join(added))
+          EOF
+          )
+          if [[ -z "$added" ]]; then
+            echo "latest.json has every platform"
+          else
+            echo "::warning::latest.json was missing: $added"
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber latest.json
+          fi
+
       - name: Generate and upload SHA256SUMS.txt
         working-directory: ${{ runner.temp }}/assets
         run: |
