@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { app, attachVncFrameSink, openVnc, type Tab } from "../lib/app.svelte";
+import { app, attachVncFrameSink, openRdp, openVnc, type Tab } from "../lib/app.svelte";
 import { decodeVncFrame, domButtonsToVncMask, keyEventToKeysym, mapCanvasPoint, XK_ALT_L, XK_CTRL_L, XK_DELETE, XK_SUPER_L } from "../lib/vncKeys";
 import DesktopTab from "./DesktopTab.svelte";
 import { clearMocks, expectAccessibleNames, mockApi } from "./test-utils";
@@ -292,5 +292,125 @@ describe("DesktopTab", () => {
     expect(screen.getByText("Connection lost")).toBeTruthy();
     expect(screen.getByText("Connection refused")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Reconnect" }).length).toBeGreaterThan(0);
+  });
+
+  function makeRdpTab(over: Partial<Tab> = {}): Tab {
+    const tab: Tab = {
+      id: "rdp-tab-1",
+      kind: "rdp",
+      title: "WinBox",
+      shell: null,
+      req: null,
+      connId: "r1",
+      connecting: false,
+      panes: [],
+      layout: { cols: 1, rows: 1 },
+      focusedPane: "",
+      sidePanel: false,
+      follow: false,
+      offerSave: false,
+      reconnect: null,
+      rdpReq: {
+        host: "192.0.2.20",
+        port: 3390,
+        username: "Administrator",
+        domain: "CORP",
+        profileId: null,
+        secret: null,
+        saveSecret: false,
+        jumpProfileId: "jump-1",
+      },
+      vncMeta: { width: 1280, height: 720, name: "WinBox" },
+      ...over,
+    };
+    app.tabs = [tab];
+    app.order = [tab.id];
+    app.activeId = tab.id;
+    if (tab.connId) {
+      app.connections[tab.connId] = { label: tab.title, profileId: null, status: "connected" };
+    }
+    return tab;
+  }
+
+  it("routes RDP pointer, wheel, keyboard scancodes, and Ctrl+Alt+Del to rdp_* IPC commands", async () => {
+    const m = mockApi({
+      rdp_pointer: () => undefined,
+      rdp_key: () => undefined,
+    });
+    const tab = makeRdpTab();
+    const { container } = render(DesktopTab, { tab });
+
+    expect(screen.getByText("Administrator@192.0.2.20:3390")).toBeTruthy();
+    expect(screen.getByText("1280×720")).toBeTruthy();
+    expect(screen.getByText("Bastion")).toBeTruthy();
+    expectAccessibleNames(container);
+
+    const canvas = container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement;
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 640,
+      bottom: 360,
+      width: 640,
+      height: 360,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    await fireEvent.mouseDown(canvas, { clientX: 100, clientY: 50, buttons: 1 });
+    expect(m.argsOf("rdp_pointer")).toEqual([{ connId: "r1", x: 200, y: 100, buttons: 1, wheelDelta: 0 }]);
+
+    await fireEvent.wheel(canvas, { clientX: 100, clientY: 50, deltaY: -120, buttons: 0 });
+    expect(m.argsOf("rdp_pointer").slice(-1)).toEqual([{ connId: "r1", x: 200, y: 100, buttons: 0, wheelDelta: 120 }]);
+
+    await fireEvent.keyDown(canvas, { key: "ArrowUp", code: "ArrowUp" });
+    await fireEvent.keyUp(canvas, { key: "ArrowUp", code: "ArrowUp" });
+    expect(m.argsOf("rdp_key")).toEqual([
+      { connId: "r1", scancode: 0x48, extended: true, down: true },
+      { connId: "r1", scancode: 0x48, extended: true, down: false },
+    ]);
+
+    // Special keys Ctrl+Alt+Del via rdp_key
+    await fireEvent.click(screen.getByRole("button", { name: "Send special keys" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Ctrl+Alt+Del" }));
+    await waitFor(() => {
+      expect(m.argsOf("rdp_key").slice(-6)).toEqual([
+        { connId: "r1", scancode: 0x1d, extended: false, down: true },
+        { connId: "r1", scancode: 0x38, extended: false, down: true },
+        { connId: "r1", scancode: 0x53, extended: true, down: true },
+        { connId: "r1", scancode: 0x53, extended: true, down: false },
+        { connId: "r1", scancode: 0x38, extended: false, down: false },
+        { connId: "r1", scancode: 0x1d, extended: false, down: false },
+      ]);
+    });
+  });
+
+  it("receives binary op=1 and op=3 frames through rdp_connect channel", async () => {
+    type Internals = { runCallback: (id: number, data: unknown) => void };
+    const internals = () => (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
+    let channelId = -1;
+    mockApi({
+      rdp_connect: (args) => {
+        channelId = (args.onFrame as { id: number }).id;
+        return { status: "connected", connId: "r2", width: 1024, height: 768, name: "WinServer" };
+      },
+      rdp_key: () => undefined,
+    });
+
+    await openRdp({ host: "win.local", port: 3389, username: "admin", domain: null, profileId: null, secret: null, saveSecret: false });
+    const tab = app.tabs[0];
+    const { container } = render(DesktopTab, { tab });
+
+    internals().runCallback(channelId, { index: 0, message: makeRectFrame(2, 4, 1, 1, [255, 128, 64, 255]).buffer });
+    internals().runCallback(channelId, { index: 1, message: makeResizeFrame(1920, 1080).buffer });
+
+    await waitFor(() => {
+      expect(screen.getByText("1920×1080")).toBeTruthy();
+    });
+    expect(putImageData).toHaveBeenCalledOnce();
+    const canvas = container.querySelector("canvas") as HTMLCanvasElement;
+    expect(canvas.width).toBe(1920);
+    expect(canvas.height).toBe(1080);
   });
 });

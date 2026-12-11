@@ -2,9 +2,10 @@
   import { onMount } from "svelte";
   import type { UnlistenFn } from "@tauri-apps/api/event";
   import { api, onVncClipboard } from "../lib/api";
-  import { app, attachVncFrameSink, connectVncTab, tabStatus, type Tab } from "../lib/app.svelte";
+  import { app, attachDesktopFrameSink, connectRdpTab, connectVncTab, tabStatus, type Tab } from "../lib/app.svelte";
   import { isRtl, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
+  import { codeToRdpScancode, RDP_CTRL_ALT_DEL, RDP_SUPER, type RdpScancode } from "../lib/rdpScancodes";
   import {
     decodeVncFrame,
     domButtonsToVncMask,
@@ -31,22 +32,29 @@
   let fbWidth = $state(0);
   let fbHeight = $state(0);
   const heldKeys = new Set<number>();
+  const heldRdpKeys = new Map<string, RdpScancode>();
 
+  const isRdp = $derived(tab.kind === "rdp");
   const status = $derived(tabStatus(tab));
   const connected = $derived(status === "connected" && !!tab.connId);
-  const target = $derived(
-    tab.vncReq
-      ? tab.vncReq.port === 5900
-        ? tab.vncReq.host
-        : `${tab.vncReq.host}:${tab.vncReq.port}`
-      : tab.title,
-  );
-  const jumpProfile = $derived(
-    tab.vncReq?.jumpProfileId ? app.profiles.find((p) => p.id === tab.vncReq?.jumpProfileId) : undefined,
-  );
-  const profile = $derived(
-    tab.vncReq?.profileId ? app.profiles.find((p) => p.id === tab.vncReq?.profileId) : undefined,
-  );
+  const target = $derived.by(() => {
+    if (tab.rdpReq) {
+      const hostPort = tab.rdpReq.port === 3389 ? tab.rdpReq.host : `${tab.rdpReq.host}:${tab.rdpReq.port}`;
+      return tab.rdpReq.username ? `${tab.rdpReq.username}@${hostPort}` : hostPort;
+    }
+    if (tab.vncReq) {
+      return tab.vncReq.port === 5900 ? tab.vncReq.host : `${tab.vncReq.host}:${tab.vncReq.port}`;
+    }
+    return tab.title;
+  });
+  const jumpProfileId = $derived(tab.rdpReq?.jumpProfileId ?? tab.vncReq?.jumpProfileId ?? null);
+  const jumpProfile = $derived(jumpProfileId ? app.profiles.find((p) => p.id === jumpProfileId) : undefined);
+  const profileId = $derived(tab.rdpReq?.profileId ?? tab.vncReq?.profileId ?? null);
+  const profile = $derived(profileId ? app.profiles.find((p) => p.id === profileId) : undefined);
+
+  function reconnect(): void {
+    void (isRdp ? connectRdpTab(tab) : connectVncTab(tab));
+  }
 
   // Sync initial dimensions & viewOnly from vncMeta when connection establishes
   $effect(() => {
@@ -107,25 +115,27 @@
     const id = tab.id;
     const conn = tab.connId;
     if (!conn || !canvasEl) return;
-    return attachVncFrameSink(id, applyFrame);
+    return attachDesktopFrameSink(id, applyFrame);
   });
 
   // Listen for remote VNC clipboard updates and fullscreen changes
   onMount(() => {
     let disposed = false;
     let unlisten: UnlistenFn | null = null;
-    onVncClipboard((e) => {
-      if (!tab.connId || e.connId !== tab.connId) return;
-      if (e.text && navigator.clipboard?.writeText) {
-        navigator.clipboard.writeText(e.text).catch(() => {});
-      }
-    }).then(
-      (fn) => {
-        if (disposed) fn();
-        else unlisten = fn;
-      },
-      () => {},
-    );
+    if (!isRdp) {
+      onVncClipboard((e) => {
+        if (!tab.connId || e.connId !== tab.connId) return;
+        if (e.text && navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(e.text).catch(() => {});
+        }
+      }).then(
+        (fn) => {
+          if (disposed) fn();
+          else unlisten = fn;
+        },
+        () => {},
+      );
+    }
 
     const onFsChange = () => {
       fullscreen = !!rootEl && document.fullscreenElement === rootEl;
@@ -143,10 +153,14 @@
     };
   });
 
-  function sendPointer(clientX: number, clientY: number, buttons: number): void {
+  function sendPointer(clientX: number, clientY: number, buttons: number, wheelDelta = 0): void {
     if (!connected || !tab.connId || viewOnly || !canvasEl) return;
     const { x, y } = mapCanvasPoint(clientX, clientY, canvasEl.getBoundingClientRect(), fbWidth || canvasEl.width, fbHeight || canvasEl.height);
-    api.vncPointer(tab.connId, x, y, buttons).catch(() => {});
+    if (isRdp) {
+      api.rdpPointer(tab.connId, x, y, buttons, wheelDelta).catch(() => {});
+    } else {
+      api.vncPointer(tab.connId, x, y, buttons).catch(() => {});
+    }
   }
 
   function onMouseMove(e: MouseEvent): void {
@@ -170,20 +184,27 @@
     if (!connected || !tab.connId || viewOnly || !canvasEl) return;
     e.preventDefault();
     const base = domButtonsToVncMask(e.buttons);
+    const { x, y } = mapCanvasPoint(e.clientX, e.clientY, canvasEl.getBoundingClientRect(), fbWidth || canvasEl.width, fbHeight || canvasEl.height);
+    if (isRdp) {
+      const wheelDelta = e.deltaY < 0 ? 120 : e.deltaY > 0 ? -120 : 0;
+      if (!wheelDelta) return;
+      api.rdpPointer(tab.connId, x, y, base, wheelDelta).catch(() => {});
+      return;
+    }
     let wheelBit = 0;
     if (e.deltaY < 0) wheelBit = 8;
     else if (e.deltaY > 0) wheelBit = 16;
     else if (e.deltaX < 0) wheelBit = 32;
     else if (e.deltaX > 0) wheelBit = 64;
     if (!wheelBit) return;
-    const { x, y } = mapCanvasPoint(e.clientX, e.clientY, canvasEl.getBoundingClientRect(), fbWidth || canvasEl.width, fbHeight || canvasEl.height);
     api.vncPointer(tab.connId, x, y, base | wheelBit).catch(() => {});
     api.vncPointer(tab.connId, x, y, base).catch(() => {});
   }
 
   function releaseHeldKeys(): void {
-    if (!tab.connId || heldKeys.size === 0) {
+    if (!tab.connId) {
       heldKeys.clear();
+      heldRdpKeys.clear();
       return;
     }
     const connId = tab.connId;
@@ -191,6 +212,10 @@
       api.vncKey(connId, sym, false).catch(() => {});
     }
     heldKeys.clear();
+    for (const sc of heldRdpKeys.values()) {
+      api.rdpKey(connId, sc.scancode, sc.extended, false).catch(() => {});
+    }
+    heldRdpKeys.clear();
   }
 
   function onKeyDown(e: KeyboardEvent): void {
@@ -202,6 +227,15 @@
       return;
     }
     if (!connected || !tab.connId || viewOnly) return;
+    if (isRdp) {
+      const sc = codeToRdpScancode(e.code);
+      if (!sc) return;
+      e.preventDefault();
+      e.stopPropagation();
+      heldRdpKeys.set(e.code, sc);
+      api.rdpKey(tab.connId, sc.scancode, sc.extended, true).catch(() => {});
+      return;
+    }
     const sym = keyEventToKeysym(e);
     if (sym === null) return;
     e.preventDefault();
@@ -212,6 +246,15 @@
 
   function onKeyUp(e: KeyboardEvent): void {
     if (!connected || !tab.connId || viewOnly) return;
+    if (isRdp) {
+      const sc = codeToRdpScancode(e.code);
+      if (!sc) return;
+      e.preventDefault();
+      e.stopPropagation();
+      heldRdpKeys.delete(e.code);
+      api.rdpKey(tab.connId, sc.scancode, sc.extended, false).catch(() => {});
+      return;
+    }
     const sym = keyEventToKeysym(e);
     if (sym === null) return;
     e.preventDefault();
@@ -231,6 +274,17 @@
     }
   }
 
+  async function sendRdpChord(seq: readonly RdpScancode[]): Promise<void> {
+    if (!connected || !tab.connId || viewOnly) return;
+    const connId = tab.connId;
+    try {
+      for (const sc of seq) await api.rdpKey(connId, sc.scancode, sc.extended, true);
+      for (const sc of [...seq].reverse()) await api.rdpKey(connId, sc.scancode, sc.extended, false);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
   function openKeysMenu(el: HTMLElement): void {
     const r = el.getBoundingClientRect();
     keysMenu = {
@@ -238,8 +292,16 @@
       y: r.bottom + 4,
       opener: el,
       items: [
-        { label: "Ctrl+Alt+Del", icon: "zap", run: () => void sendKeyChord([XK_CTRL_L, XK_ALT_L, XK_DELETE]) },
-        { label: t("desktop.keySuper"), icon: "monitor", run: () => void sendKeyChord([XK_SUPER_L]) },
+        {
+          label: "Ctrl+Alt+Del",
+          icon: "zap",
+          run: () => void (isRdp ? sendRdpChord(RDP_CTRL_ALT_DEL) : sendKeyChord([XK_CTRL_L, XK_ALT_L, XK_DELETE])),
+        },
+        {
+          label: t("desktop.keySuper"),
+          icon: "monitor",
+          run: () => void (isRdp ? sendRdpChord(RDP_SUPER) : sendKeyChord([XK_SUPER_L])),
+        },
       ],
     };
   }
@@ -260,7 +322,7 @@
     try {
       const url = canvasEl.toDataURL("image/png");
       const a = document.createElement("a");
-      const safeName = (tab.title || "vnc").replace(/[^a-zA-Z0-9._-]+/g, "_");
+      const safeName = (tab.title || (isRdp ? "rdp" : "vnc")).replace(/[^a-zA-Z0-9._-]+/g, "_");
       a.href = url;
       a.download = `${safeName}-${Date.now()}.png`;
       a.click();
@@ -296,7 +358,7 @@
     {#if fbWidth > 0 && fbHeight > 0}
       <span class="badge shrink-0 font-mono text-[11px]" dir="ltr">{fbWidth}×{fbHeight}</span>
     {/if}
-    {#if tab.vncReq?.jumpProfileId}
+    {#if jumpProfileId}
       <span class="badge shrink-0 text-[11px]" title={t("desktop.sshTunnel")}>
         <Icon name="shield" size={11} />
         <span>{jumpProfile ? jumpProfile.name : t("desktop.sshTunnel")}</span>
@@ -346,16 +408,18 @@
       <span>{t("desktop.keys")}</span>
     </button>
 
-    <button
-      type="button"
-      class="btn-icon"
-      aria-label={t("desktop.syncClipboard")}
-      title={t("desktop.syncClipboard")}
-      disabled={!connected}
-      onclick={() => void syncClipboard()}
-    >
-      <Icon name="copy" />
-    </button>
+    {#if !isRdp}
+      <button
+        type="button"
+        class="btn-icon"
+        aria-label={t("desktop.syncClipboard")}
+        title={t("desktop.syncClipboard")}
+        disabled={!connected}
+        onclick={() => void syncClipboard()}
+      >
+        <Icon name="copy" />
+      </button>
+    {/if}
 
     <button
       type="button"
@@ -368,16 +432,18 @@
       <Icon name="image" />
     </button>
 
-    <button
-      type="button"
-      class="btn-icon"
-      aria-label={t("desktop.refresh")}
-      title={t("desktop.refresh")}
-      disabled={!connected}
-      onclick={requestRefresh}
-    >
-      <Icon name="refresh" />
-    </button>
+    {#if !isRdp}
+      <button
+        type="button"
+        class="btn-icon"
+        aria-label={t("desktop.refresh")}
+        title={t("desktop.refresh")}
+        disabled={!connected}
+        onclick={requestRefresh}
+      >
+        <Icon name="refresh" />
+      </button>
+    {/if}
 
     <button
       type="button"
@@ -398,7 +464,7 @@
       aria-label={t("app.reconnect")}
       title={t("app.reconnect")}
       disabled={tab.connecting}
-      onclick={() => void connectVncTab(tab)}
+      onclick={reconnect}
     >
       <Icon name="plug" />
     </button>
@@ -447,7 +513,7 @@
             </span>
             {#if tab.lastError}<p class="text-xs break-words text-fg-2 select-text">{tab.lastError}</p>{/if}
             <div class="flex flex-wrap justify-center gap-2">
-              <button type="button" class="btn btn-primary" onclick={() => void connectVncTab(tab)}>
+              <button type="button" class="btn btn-primary" onclick={reconnect}>
                 <Icon name="refresh" size={14} />{t("app.reconnect")}
               </button>
               {#if profile}

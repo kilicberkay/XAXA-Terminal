@@ -25,6 +25,7 @@ pub enum Protocol {
     WebDav,
     WebDavs,
     Vnc,
+    Rdp,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -177,6 +178,9 @@ pub struct ProfileInput {
     /// Optional base path for WebDAV / WebDAVS (e.g. `/remote.php/dav/files/alice`)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webdav_path: Option<String>,
+    /// Optional Windows/AD domain for RDP (used when `protocol == Protocol::Rdp`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_domain: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -262,6 +266,12 @@ pub(crate) fn validate_with_embedded_key(
         .map(String::from);
     p.webdav_path = p
         .webdav_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    p.rdp_domain = p
+        .rdp_domain
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -354,6 +364,12 @@ pub(crate) fn validate_with_embedded_key(
     if p.webdav_path
         .as_deref()
         .is_some_and(|path| len(path) > 512 || has_ctrl(path))
+    {
+        return Err("err.profile.host".into());
+    }
+    if p.rdp_domain
+        .as_deref()
+        .is_some_and(|d| len(d) > 128 || has_ctrl(d))
     {
         return Err("err.profile.host".into());
     }
@@ -897,6 +913,7 @@ mod tests {
             expect_rules: Vec::new(),
             s3: None,
             webdav_path: None,
+            rdp_domain: None,
         }
     }
 
@@ -1822,6 +1839,79 @@ mod tests {
         other.jump_profile_id = Some(vnc.id.clone());
         assert_eq!(
             check_jump(&[vnc], &other).unwrap_err(),
+            "err.profile.jumpNotFound"
+        );
+    }
+
+    #[test]
+    fn validate_rdp_profile_direct_domain_and_with_ssh_jump() {
+        // Direct RDP profile with optional domain
+        let mut rdp = input();
+        rdp.id = "44444444-4444-4444-8444-444444444444".into();
+        rdp.name = "Windows Server".into();
+        rdp.protocol = Protocol::Rdp;
+        rdp.host = "192.0.2.50".into();
+        rdp.port = 3389;
+        rdp.username = "Administrator".into();
+        rdp.rdp_domain = Some("  CORP  ".into());
+        validate(&mut rdp).unwrap();
+        assert_eq!(rdp.rdp_domain.as_deref(), Some("CORP"));
+
+        let v = serde_json::to_value(&rdp).unwrap();
+        assert_eq!(v["protocol"], "rdp");
+        assert_eq!(v["rdpDomain"], "CORP");
+        let back: ProfileInput = serde_json::from_value(v).unwrap();
+        assert_eq!(back.protocol, Protocol::Rdp);
+        assert_eq!(back.rdp_domain.as_deref(), Some("CORP"));
+
+        // Blank domain trims to None and is omitted from JSON
+        let mut blank_dom = rdp.clone();
+        blank_dom.rdp_domain = Some("   ".into());
+        validate(&mut blank_dom).unwrap();
+        assert_eq!(blank_dom.rdp_domain, None);
+        let v_blank = serde_json::to_value(&blank_dom).unwrap();
+        assert!(v_blank.get("rdpDomain").is_none());
+
+        // Domain > 128 chars or with control chars fails
+        let mut long_dom = rdp.clone();
+        long_dom.rdp_domain = Some("a".repeat(129));
+        assert_eq!(validate(&mut long_dom).unwrap_err(), "err.profile.host");
+
+        let mut ctrl_dom = rdp.clone();
+        ctrl_dom.rdp_domain = Some("CORP\nBAD".into());
+        assert_eq!(validate(&mut ctrl_dom).unwrap_err(), "err.profile.host");
+
+        // Port 0 fails
+        let mut bad_port = rdp.clone();
+        bad_port.port = 0;
+        assert_eq!(validate(&mut bad_port).unwrap_err(), "err.common.port");
+
+        // Empty host fails
+        let mut bad_host = rdp.clone();
+        bad_host.host = String::new();
+        assert_eq!(validate(&mut bad_host).unwrap_err(), "err.profile.host");
+
+        // RDP profile pointing to an SSH jump host succeeds
+        let mut jump = input();
+        jump.id = "55555555-5555-4555-8555-555555555555".into();
+        jump.name = "Bastion".into();
+        jump.protocol = Protocol::Ssh;
+        jump.host = "bastion.example.com".into();
+        jump.port = 22;
+        jump.username = "ops".into();
+        validate(&mut jump).unwrap();
+
+        let mut rdp_jumped = rdp.clone();
+        rdp_jumped.jump_profile_id = Some(jump.id.clone());
+        validate(&mut rdp_jumped).unwrap();
+        check_jump(&[jump], &rdp_jumped).unwrap();
+
+        // Another profile cannot use an RDP profile as its jump host
+        let mut other = input();
+        other.id = "66666666-6666-4666-8666-666666666666".into();
+        other.jump_profile_id = Some(rdp.id.clone());
+        assert_eq!(
+            check_jump(&[rdp], &other).unwrap_err(),
             "err.profile.jumpNotFound"
         );
     }

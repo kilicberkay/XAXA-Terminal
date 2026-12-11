@@ -166,5 +166,8 @@
   "profile.saveSecretKey": "Gizli erişim anahtarını kasaya kaydet",
   "profile.webdavPath": "Temel yol (isteğe bağlı)",
   "profile.groupDesktop": "Uzak masaüstü",
-  "profile.protocolVnc": "VNC"
+  "profile.protocolVnc": "VNC",
+  "profile.protocolRdp": "RDP",
+  "profile.rdpDomain": "Etki alanı (isteğe bağlı)",
+  "profile.rdpDomainPlaceholder": "CORP"
 }

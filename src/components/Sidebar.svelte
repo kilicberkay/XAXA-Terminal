@@ -109,7 +109,7 @@
     if (conns.some((c) => c.profileId === id && c.status === "connected")) return "connected";
     if (
       conns.some((c) => c.profileId === id && c.status === "connecting") ||
-      app.tabs.some((tab) => (tab.req?.profileId === id || tab.ftpReq?.profileId === id || tab.s3Req?.profileId === id || tab.webdavReq?.profileId === id || tab.vncReq?.profileId === id) && tab.connecting)
+      app.tabs.some((tab) => (tab.req?.profileId === id || tab.ftpReq?.profileId === id || tab.s3Req?.profileId === id || tab.webdavReq?.profileId === id || tab.vncReq?.profileId === id || tab.rdpReq?.profileId === id) && tab.connecting)
     ) {
       return "connecting";
     }
@@ -501,7 +501,7 @@
   }
 
   const profileTabs = (id: string) =>
-    app.tabs.filter((tab) => (tab.req?.profileId ?? tab.ftpReq?.profileId ?? tab.s3Req?.profileId ?? tab.webdavReq?.profileId ?? tab.vncReq?.profileId ?? tab.telnet?.profileId ?? tab.serial?.profileId) === id);
+    app.tabs.filter((tab) => (tab.req?.profileId ?? tab.ftpReq?.profileId ?? tab.s3Req?.profileId ?? tab.webdavReq?.profileId ?? tab.vncReq?.profileId ?? tab.rdpReq?.profileId ?? tab.telnet?.profileId ?? tab.serial?.profileId) === id);
 
   async function disconnect(id: string): Promise<void> {
     const tabs = profileTabs(id);

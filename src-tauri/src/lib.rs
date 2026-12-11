@@ -10,6 +10,7 @@ mod launch;
 mod local;
 mod net;
 mod profiles;
+mod rdp;
 mod s3;
 mod scp;
 mod secrets;
@@ -488,6 +489,7 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "s3_disconnect",
     "webdav_disconnect",
     "vnc_disconnect",
+    "rdp_disconnect",
     "ssh_auth_cancel",
     "session_log_stop",
     "forward_stop",
@@ -505,8 +507,9 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
 /// and remote edits, FTP, session logs and the remaining external edits. Used on quit and on vault reset.
 pub(crate) fn close_all_sessions(app: &tauri::AppHandle) {
     app.state::<term::Terminals>().close_all();
-    // VNC sessions may tunnel over SSH: stop them before SSH connections are closed.
+    // VNC & RDP sessions may tunnel over SSH: stop them before SSH connections are closed.
     vnc::VncManager::drop_all(app);
+    rdp::RdpManager::drop_all(app);
     // SSH connections are closed cleanly first (readers can pass final output to the log), logs last.
     ssh::SshState::drop_all(app);
     ftp::FtpState::drop_all(app);
@@ -587,6 +590,7 @@ pub fn run() {
         .manage(s3::S3Manager::default())
         .manage(webdav::WebDavManager::default())
         .manage(vnc::VncManager::default())
+        .manage(rdp::RdpManager::default())
         .manage(external_edit::EditState::default())
         .manage(CloseToTray::default())
         .manage(QuitConfirm::default())
@@ -823,6 +827,10 @@ pub fn run() {
             vnc::vnc_key,
             vnc::vnc_clipboard,
             vnc::vnc_request_refresh,
+            rdp::rdp_connect,
+            rdp::rdp_disconnect,
+            rdp::rdp_pointer,
+            rdp::rdp_key,
             forward::forward_start,
             forward::forward_stop,
             forward::forward_list,
@@ -944,6 +952,8 @@ mod tests {
             "local_shells",
             "ssh_probe",
             "ftp_disconnect",
+            "vnc_disconnect",
+            "rdp_disconnect",
             "set_quit_confirm",
             "app_quit",
             "app_show",
@@ -981,6 +991,9 @@ mod tests {
             "profile_restore",
             "trash_empty",
             "launch_take",
+            "rdp_connect",
+            "rdp_pointer",
+            "rdp_key",
             "unknown",
         ] {
             assert!(!allowed_while_locked(bad), "{bad}");

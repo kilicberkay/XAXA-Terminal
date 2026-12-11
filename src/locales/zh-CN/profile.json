@@ -166,5 +166,8 @@
   "profile.saveSecretKey": "将私有访问密钥保存到保险库",
   "profile.webdavPath": "基础路径（可选）",
   "profile.groupDesktop": "远程桌面",
-  "profile.protocolVnc": "VNC"
+  "profile.protocolVnc": "VNC",
+  "profile.protocolRdp": "RDP",
+  "profile.rdpDomain": "域（可选）",
+  "profile.rdpDomainPlaceholder": "CORP"
 }

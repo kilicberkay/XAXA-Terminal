@@ -166,5 +166,8 @@
   "profile.saveSecretKey": "Simpan secret access key ke brankas",
   "profile.webdavPath": "Jalur dasar (opsional)",
   "profile.groupDesktop": "Desktop jarak jauh",
-  "profile.protocolVnc": "VNC"
+  "profile.protocolVnc": "VNC",
+  "profile.protocolRdp": "RDP",
+  "profile.rdpDomain": "Domain (opsional)",
+  "profile.rdpDomainPlaceholder": "CORP"
 }

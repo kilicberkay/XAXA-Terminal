@@ -55,7 +55,7 @@ zeroize = "1.9.2"
 aes = { version = "0.9", features = ["zeroize"] }
 des = "0.9"
 flate2 = "1"
-ironrdp = { version = "0.13", features = ["connector", "session", "input"] }
+ironrdp = { version = "0.13", features = ["connector", "session", "input", "graphics"] }
 ironrdp-tokio = "0.7"
 ironrdp-tls = { version = "0.1", features = ["rustls"] }
 sha2 = "0.11"

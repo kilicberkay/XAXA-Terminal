@@ -11,7 +11,7 @@ import {
 import type { Protocol } from "./api";
 
 describe("PROTOCOL_META", () => {
-  const ALL: Protocol[] = ["ssh", "ftp", "ftps", "ftpes", "telnet", "serial", "s3", "webdav", "webdavs", "vnc"];
+  const ALL: Protocol[] = ["ssh", "ftp", "ftps", "ftpes", "telnet", "serial", "s3", "webdav", "webdavs", "vnc", "rdp"];
 
   it("defines metadata for every protocol with consistent defaults", () => {
     expect(Object.keys(PROTOCOL_META).sort()).toEqual([...ALL].sort());
@@ -126,6 +126,17 @@ describe("PROTOCOL_META", () => {
       canSftp: false,
       hasSecret: true,
     });
+    expect(PROTOCOL_META.rdp).toMatchObject({
+      icon: "monitor",
+      category: "desktop",
+      defaultPort: 3389,
+      tabKind: "rdp",
+      isFileProtocol: false,
+      isUnencrypted: false,
+      canSplit: false,
+      canSftp: false,
+      hasSecret: true,
+    });
   });
 
   it("helpers fall back to ssh when protocol is omitted or null", () => {
@@ -146,6 +157,8 @@ describe("PROTOCOL_META", () => {
     expect(protocolIcon("webdavs")).toBe("globe");
     expect(protocolIcon("vnc")).toBe("monitor");
     expect(isFileProtocol("vnc")).toBe(false);
+    expect(protocolIcon("rdp")).toBe("monitor");
+    expect(isFileProtocol("rdp")).toBe(false);
     expect(isFileProtocol("ssh")).toBe(false);
     expect(isFileProtocol("serial")).toBe(false);
     expect(isFileProtocol(undefined)).toBe(false);
@@ -161,6 +174,7 @@ describe("PROTOCOL_META", () => {
     expect(tabKindIcon("s3")).toBe("cloud");
     expect(tabKindIcon("webdav")).toBe("globe");
     expect(tabKindIcon("vnc")).toBe("monitor");
+    expect(tabKindIcon("rdp")).toBe("monitor");
     expect(tabKindIcon("forwards")).toBe("network");
   });
 });
@@ -178,6 +192,8 @@ describe("formatProfileTarget", () => {
     expect(formatProfileTarget({ protocol: "webdavs", username: "alice", host: "dav.local", port: 8443 })).toBe("alice@dav.local:8443");
     expect(formatProfileTarget({ protocol: "vnc", username: "", host: "desktop.local", port: 5900 })).toBe("desktop.local");
     expect(formatProfileTarget({ protocol: "vnc", username: "", host: "desktop.local", port: 5901 })).toBe("desktop.local:5901");
+    expect(formatProfileTarget({ protocol: "rdp", username: "admin", host: "win.local", port: 3389 })).toBe("admin@win.local");
+    expect(formatProfileTarget({ protocol: "rdp", username: "admin", host: "win.local", port: 3390 })).toBe("admin@win.local:3390");
   });
 
   it("brackets IPv6 addresses when a non-default port is shown", () => {
@@ -322,6 +338,28 @@ describe("parseQuickConnectUri", () => {
       keyPath: null,
       path: null,
     });
+    expect(parseQuickConnectUri("rdp://win.local")).toEqual({
+      protocol: "rdp",
+      sftp: false,
+      schemeGiven: true,
+      username: null,
+      host: "win.local",
+      port: 3389,
+      portGiven: false,
+      keyPath: null,
+      path: null,
+    });
+    expect(parseQuickConnectUri("rdp://Administrator@192.0.2.8:3390")).toEqual({
+      protocol: "rdp",
+      sftp: false,
+      schemeGiven: true,
+      username: "Administrator",
+      host: "192.0.2.8",
+      port: 3390,
+      portGiven: true,
+      keyPath: null,
+      path: null,
+    });
   });
 
   it("parses shorthand [user@]host[:port] and ssh CLI forms", () => {
@@ -353,7 +391,7 @@ describe("parseQuickConnectUri", () => {
     "",
     "   ",
     "http://example.com",
-    "rdp://host",
+    "gopher://host",
     "ssh://",
     "ssh://[]",
     "ssh://user@host:0",

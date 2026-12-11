@@ -76,8 +76,9 @@
     webdav: 80,
     webdavs: 443,
     vnc: 5900,
+    rdp: 3389,
   };
-  const STANDARD_PORTS = new Set([22, 21, 990, 23, 1, 80, 443, 5900]);
+  const STANDARD_PORTS = new Set([22, 21, 990, 23, 1, 80, 443, 5900, 3389]);
 
   const PROTOCOLS_TERMINAL: { value: Protocol; key: string }[] = [
     { value: "ssh", key: "profile.protocolSsh" },
@@ -92,7 +93,10 @@
     { value: "webdav", key: "profile.protocolWebDav" },
     { value: "webdavs", key: "profile.protocolWebDavs" },
   ];
-  const PROTOCOLS_DESKTOP: { value: Protocol; key: string }[] = [{ value: "vnc", key: "profile.protocolVnc" }];
+  const PROTOCOLS_DESKTOP: { value: Protocol; key: string }[] = [
+    { value: "vnc", key: "profile.protocolVnc" },
+    { value: "rdp", key: "profile.protocolRdp" },
+  ];
 
   const initProtocol: Protocol = src?.protocol ?? "ssh";
 
@@ -135,6 +139,7 @@
     s3Bucket: src?.s3?.bucket ?? "",
     s3PathStyle: src?.s3?.pathStyle ?? false,
     webdavPath: src?.webdavPath ?? "",
+    rdpDomain: src?.rdpDomain ?? "",
     expectRules: (src?.expectRules ?? []).map((r): ExpectRule => ({ pattern: r.pattern, send: r.send, once: r.once })),
     tags: [...(src?.tags ?? [])],
     notes: src?.notes ?? "",
@@ -208,7 +213,9 @@
   const isFileProto = $derived(isFtp || isS3 || isWebDav);
   const isSerial = $derived(f.protocol === "serial");
   const isVnc = $derived(f.protocol === "vnc");
-  const canSaveSecret = $derived(isFileProto || isVnc || (isSsh && f.auth !== "agent"));
+  const isRdp = $derived(f.protocol === "rdp");
+  const isDesktop = $derived(isVnc || isRdp);
+  const canSaveSecret = $derived(isFileProto || isDesktop || (isSsh && f.auth !== "agent"));
   // A proxy password needs a proxy username (HTTP Basic / RFC 1929)
   const hasProxyUser = $derived(isSsh && !!f.proxyKind && !!f.proxyUsername.trim());
 
@@ -616,7 +623,8 @@
               }
             : {}),
           ...(isWebDav && f.webdavPath.trim() ? { webdavPath: f.webdavPath.trim() } : {}),
-          ...(!isFileProto && !isVnc && f.expectRules.some((r) => r.pattern.trim())
+          ...(isRdp && f.rdpDomain.trim() ? { rdpDomain: f.rdpDomain.trim() } : {}),
+          ...(!isFileProto && !isDesktop && f.expectRules.some((r) => r.pattern.trim())
             ? {
                 expectRules: f.expectRules
                   .filter((r) => r.pattern.trim())
@@ -626,7 +634,7 @@
             : {}),
           proxy,
           ...(isSsh && f.proxyCommand.trim() ? { proxyCommand: f.proxyCommand.trim() } : {}),
-          jumpProfileId: isSsh || isVnc ? f.jump || null : null,
+          jumpProfileId: isSsh || isDesktop ? f.jump || null : null,
           color: f.color || null,
           favorite: f.favorite,
           startupCommand: isSsh ? f.startupCommand.trim() || null : null,
@@ -636,7 +644,7 @@
           keepaliveSecs: isSsh ? f.keepaliveSecs : null,
           compression: isSsh ? f.compression : false,
           ftpActive: isFtp && f.ftpActive,
-          autoLog: !isFileProto && !isVnc && f.autoLog,
+          autoLog: !isFileProto && !isDesktop && f.autoLog,
           tags: f.tags,
           notes: f.notes.trimEnd(),
           tunnels: isSsh
@@ -1005,7 +1013,22 @@
       </div>
     {/if}
 
-    {#if isSsh || isVnc}
+    {#if isRdp}
+      <div class="col-span-6">
+        <label class="label" for="pf-rdp-domain">{t("profile.rdpDomain")}</label>
+        <input
+          id="pf-rdp-domain"
+          class="field font-mono"
+          dir="ltr"
+          bind:value={f.rdpDomain}
+          placeholder={t("profile.rdpDomainPlaceholder")}
+          spellcheck="false"
+          autocomplete="off"
+        />
+      </div>
+    {/if}
+
+    {#if isSsh || isDesktop}
       <div class="col-span-6">
         <label class="label" for="pf-jump">{t("profile.jump")}</label>
         <select id="pf-jump" class="field" bind:value={f.jump} aria-describedby="pf-jump-help">
@@ -1369,7 +1392,7 @@
           <input type="checkbox" bind:checked={f.favorite} />
           {t("profile.favorite")}
         </label>
-        {#if !isFileProto && !isVnc}
+        {#if !isFileProto && !isDesktop}
           <div>
             <label class="check">
               <input type="checkbox" bind:checked={f.autoLog} aria-describedby="pf-auto-log-help" />

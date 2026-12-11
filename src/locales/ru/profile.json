@@ -166,5 +166,8 @@
   "profile.saveSecretKey": "Сохранить Secret Access Key в хранилище",
   "profile.webdavPath": "Базовый путь (необязательно)",
   "profile.groupDesktop": "Удалённый рабочий стол",
-  "profile.protocolVnc": "VNC"
+  "profile.protocolVnc": "VNC",
+  "profile.protocolRdp": "RDP",
+  "profile.rdpDomain": "Домен (необязательно)",
+  "profile.rdpDomainPlaceholder": "CORP"
 }

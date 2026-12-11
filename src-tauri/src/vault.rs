@@ -1833,6 +1833,7 @@ mod tests {
             expect_rules: Vec::new(),
             s3: None,
             webdav_path: None,
+            rdp_domain: None,
         }
     }
 

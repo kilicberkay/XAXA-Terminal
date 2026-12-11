@@ -3,7 +3,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type Protocol = "ssh" | "ftp" | "ftps" | "ftpes" | "telnet" | "serial" | "s3" | "webdav" | "webdavs" | "vnc";
+export type Protocol = "ssh" | "ftp" | "ftps" | "ftpes" | "telnet" | "serial" | "s3" | "webdav" | "webdavs" | "vnc" | "rdp";
 export interface S3Config {
   endpoint: string;
   region: string;
@@ -105,6 +105,8 @@ export interface Profile {
   s3?: S3Config | null;
   /** WebDAV base path when protocol is "webdav" or "webdavs" */
   webdavPath?: string | null;
+  /** RDP optional Windows domain when protocol is "rdp" */
+  rdpDomain?: string | null;
   /** Auto-respond (Expect) rules run on terminal output */
   expectRules?: ExpectRule[];
   /** Whether a password/passphrase is saved in the vault (the value itself never reaches the frontend) */
@@ -251,6 +253,30 @@ export interface VncClipboardEvent {
 export interface VncClosedEvent {
   connId: string;
   reason: string;
+}
+
+export interface RdpConnectRequest {
+  host: string;
+  port: number;
+  username: string;
+  domain?: string | null;
+  width?: number;
+  height?: number;
+  profileId: string | null;
+  secret: string | null;
+  saveSecret: boolean;
+  jumpProfileId?: string | null;
+  viewOnly?: boolean;
+}
+
+export type RdpConnectResult =
+  | { status: "connected"; connId: string; width: number; height: number; name: string }
+  | { status: "needSecret" }
+  | { status: "authFailed"; message: string };
+
+export interface RdpClosedEvent {
+  connId: string;
+  reason: string | null;
 }
 
 export interface ContainerInfo {
@@ -422,6 +448,8 @@ export const onVncClipboard = (cb: (e: VncClipboardEvent) => void): Promise<Unli
   listen<VncClipboardEvent>("vnc-clipboard", (e) => cb(e.payload));
 export const onVncClosed = (cb: (e: VncClosedEvent) => void): Promise<UnlistenFn> =>
   listen<VncClosedEvent>("vnc-closed", (e) => cb(e.payload));
+export const onRdpClosed = (cb: (e: RdpClosedEvent) => void): Promise<UnlistenFn> =>
+  listen<RdpClosedEvent>("rdp-closed", (e) => cb(e.payload));
 export const onTransferProgress = (cb: (e: TransferProgressEvent) => void): Promise<UnlistenFn> =>
   listen<TransferProgressEvent>("transfer-progress", (e) => cb(e.payload));
 /** Number of files found while scanning a folder transfer (the total isn't known yet) */
@@ -927,6 +955,15 @@ export const api = {
   vncKey: (connId: string, keysym: number, down: boolean) => invoke<void>("vnc_key", { connId, keysym, down }),
   vncClipboard: (connId: string, text: string) => invoke<void>("vnc_clipboard", { connId, text }),
   vncRequestRefresh: (connId: string, full: boolean) => invoke<void>("vnc_request_refresh", { connId, full }),
+
+  // RDP remote desktop
+  rdpConnect: (req: RdpConnectRequest, onFrame: (data: Uint8Array) => void) =>
+    invoke<RdpConnectResult>("rdp_connect", { req, onFrame: outputChannel(onFrame) }),
+  rdpDisconnect: (connId: string) => invoke<void>("rdp_disconnect", { connId }),
+  rdpPointer: (connId: string, x: number, y: number, buttons: number, wheelDelta: number) =>
+    invoke<void>("rdp_pointer", { connId, x, y, buttons, wheelDelta }),
+  rdpKey: (connId: string, scancode: number, extended: boolean, down: boolean) =>
+    invoke<void>("rdp_key", { connId, scancode, extended, down }),
 
   /** Downloads a remote file to a temp folder and opens it in the local editor; uploads back on every save. editor null = system default */
   externalEditLocal: (path: string, editor: string | null) => invoke<void>("external_edit_local", { path, editor }),

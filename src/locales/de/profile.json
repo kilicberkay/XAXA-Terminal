@@ -166,5 +166,8 @@
   "profile.saveSecretKey": "Secret Access Key im Tresor speichern",
   "profile.webdavPath": "Basispfad (optional)",
   "profile.groupDesktop": "Remote-Desktop",
-  "profile.protocolVnc": "VNC"
+  "profile.protocolVnc": "VNC",
+  "profile.protocolRdp": "RDP",
+  "profile.rdpDomain": "Domäne (optional)",
+  "profile.rdpDomainPlaceholder": "CORP"
 }

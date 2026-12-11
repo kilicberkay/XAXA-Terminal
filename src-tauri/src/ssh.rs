@@ -3204,6 +3204,32 @@ mod tests {
             22,
             "alice"
         ));
+        let rdp_profile = profiles::ProfileInput {
+            protocol: Protocol::Rdp,
+            port: 3389,
+            ..ftps_profile
+        };
+        assert!(secret_allowed(
+            &rdp_profile,
+            Protocol::Rdp,
+            "example.com",
+            3389,
+            "alice"
+        ));
+        assert!(!secret_allowed(
+            &rdp_profile,
+            Protocol::Rdp,
+            "example.com",
+            3389,
+            "bob"
+        ));
+        assert!(!secret_allowed(
+            &rdp_profile,
+            ssh,
+            "example.com",
+            3389,
+            "alice"
+        ));
     }
 
     #[test]

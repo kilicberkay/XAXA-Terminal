@@ -166,5 +166,8 @@
   "profile.saveSecretKey": "Guardar clave de acceso secreta en la bóveda",
   "profile.webdavPath": "Ruta base (opcional)",
   "profile.groupDesktop": "Escritorio remoto",
-  "profile.protocolVnc": "VNC"
+  "profile.protocolVnc": "VNC",
+  "profile.protocolRdp": "RDP",
+  "profile.rdpDomain": "Dominio (opcional)",
+  "profile.rdpDomainPlaceholder": "CORP"
 }

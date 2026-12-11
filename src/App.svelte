@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { version } from "../package.json";
   import type { UnlistenFn } from "@tauri-apps/api/event";
-  import { api, onFtpClosed, onLaunchRequest, onSshClosed, onSshWarning, onTermExit, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
+  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onSshClosed, onSshWarning, onTermExit, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
   import {
     activeTab,
     app,
@@ -19,6 +19,7 @@
     focusedPane,
     focusPane,
     handleFtpClosed,
+    handleRdpClosed,
     handleSshClosed,
     handleSshWarning,
     handleTermExit,
@@ -153,6 +154,7 @@
       onSshWarning(handleSshWarning),
       onFtpClosed(handleFtpClosed),
       onVncClosed(handleVncClosed),
+      onRdpClosed(handleRdpClosed),
       onVaultLocked(vaultLocked),
       onVaultSynced(() => {
         if (!locked && !tabWindow) void reloadVaultData();
@@ -460,7 +462,7 @@
                 {/if}
               </div>
             {/if}
-          {:else if tab.kind === "vnc"}
+          {:else if tab.kind === "vnc" || tab.kind === "rdp"}
             <DesktopTab {tab} />
           {:else}
             <ForwardsView connections={liveConnections()} />

@@ -3,7 +3,7 @@ import type { TabKind } from "./app.svelte";
 import type { IconName } from "../components/Icon.svelte";
 
 export type ProtocolCategory = "terminal" | "files" | "desktop";
-export type ProtocolTabKind = "ssh" | "ftp" | "telnet" | "serial" | "s3" | "webdav" | "vnc";
+export type ProtocolTabKind = "ssh" | "ftp" | "telnet" | "serial" | "s3" | "webdav" | "vnc" | "rdp";
 
 export interface ProtocolMeta {
   id: Protocol;
@@ -161,6 +161,20 @@ export const PROTOCOL_META: Record<Protocol, ProtocolMeta> = {
     canSftp: false,
     hasSecret: true,
   },
+  rdp: {
+    id: "rdp",
+    label: "RDP",
+    badge: "RDP",
+    icon: "monitor",
+    category: "desktop",
+    defaultPort: 3389,
+    tabKind: "rdp",
+    isFileProtocol: false,
+    isUnencrypted: false,
+    canSplit: false,
+    canSftp: false,
+    hasSecret: true,
+  },
 };
 
 export function getProtocolMeta(protocol?: Protocol | null): ProtocolMeta {
@@ -225,6 +239,7 @@ const URI_PROTOCOLS: Record<string, { protocol: Protocol; sftp: boolean }> = {
   webdav: { protocol: "webdav", sftp: false },
   webdavs: { protocol: "webdavs", sftp: false },
   vnc: { protocol: "vnc", sftp: false },
+  rdp: { protocol: "rdp", sftp: false },
 };
 const AUTHORITY_RE = /^(?:([^@\s]+)@)?(\[[^\]\s]+\]|[^:\s@[\]]+)(?::(\d{1,5}))?$/;
 

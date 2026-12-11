@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { Channel } from "@tauri-apps/api/core";
-import { api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onSshClosed, onSshWarning, onTermExit, onTransferProgress,
-  onTransferScan, onVaultLocked, onVncClipboard, onVncClosed, profileInput, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type S3ConnectRequest, type Snippet, type VncConnectRequest, type WebDavConnectRequest } from "./api";
+import { api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onRdpClosed, onSshClosed, onSshWarning, onTermExit, onTransferProgress,
+  onTransferScan, onVaultLocked, onVncClipboard, onVncClosed, profileInput, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type RdpConnectRequest, type S3ConnectRequest, type Snippet, type VncConnectRequest, type WebDavConnectRequest } from "./api";
 import { ipc } from "./test-utils";
 
 let io: ReturnType<typeof ipc>;
@@ -56,6 +56,19 @@ const vncReq: VncConnectRequest = {
   host: "desktop.example.com",
   port: 5900,
   profileId: "p4",
+  secret: "pw",
+  saveSecret: false,
+  jumpProfileId: "j1",
+  viewOnly: false,
+};
+const rdpReq: RdpConnectRequest = {
+  host: "win.example.com",
+  port: 3389,
+  username: "Administrator",
+  domain: "CORP",
+  width: 1280,
+  height: 720,
+  profileId: "p5",
   secret: "pw",
   saveSecret: false,
   jumpProfileId: "j1",
@@ -249,6 +262,9 @@ const cases: Case[] = [
   ["vncKey", ["v1", 0xff0d, true], "vnc_key", { connId: "v1", keysym: 0xff0d, down: true }],
   ["vncClipboard", ["v1", "hello"], "vnc_clipboard", { connId: "v1", text: "hello" }],
   ["vncRequestRefresh", ["v1", true], "vnc_request_refresh", { connId: "v1", full: true }],
+  ["rdpDisconnect", ["r1"], "rdp_disconnect", { connId: "r1" }],
+  ["rdpPointer", ["r1", 100, 200, 1, 0], "rdp_pointer", { connId: "r1", x: 100, y: 200, buttons: 1, wheelDelta: 0 }],
+  ["rdpKey", ["r1", 0x1c, false, true], "rdp_key", { connId: "r1", scancode: 0x1c, extended: false, down: true }],
   ["externalEditOpen", ["c1", "/f", null], "external_edit_open", { connId: "c1", remotePath: "/f", editor: null }],
   ["externalEditOpen", ["c1", "/f", null, true], "external_edit_open", { connId: "c1", remotePath: "/f", editor: null, review: true }],
   ["externalEditPreview", ["e1"], "external_edit_preview", { editId: "e1" }],
@@ -258,7 +274,7 @@ const cases: Case[] = [
 
 describe("api wrappers", () => {
   it("the table covers all functions", () => {
-    const tested = new Set([...cases.map((c) => c[0]), "localOpen", "sshOpenShell", "serialOpen", "telnetOpen", "termAttach", "vncConnect"]);
+    const tested = new Set([...cases.map((c) => c[0]), "localOpen", "sshOpenShell", "serialOpen", "telnetOpen", "termAttach", "vncConnect", "rdpConnect"]);
     expect(Object.keys(api).filter((k) => !tested.has(k as keyof typeof api))).toEqual([]);
   });
 
@@ -329,6 +345,21 @@ describe("terminal output channel", () => {
     internals().runCallback(id, { index: 0, message: new Uint8Array([3, 0, 5, 208, 2]).buffer });
     expect(frames).toEqual([[3, 0, 5, 208, 2]]);
   });
+
+  it("rdpConnect: arguments and binary onFrame Channel<ArrayBuffer> delivery", async () => {
+    io.handlers.rdp_connect = () => ({ status: "connected", connId: "r1", width: 1280, height: 720, name: "Windows" });
+    const frames: number[][] = [];
+    const res = await api.rdpConnect(rdpReq, (b) => frames.push([...b]));
+    expect(res).toEqual({ status: "connected", connId: "r1", width: 1280, height: 720, name: "Windows" });
+    const [call] = io.calls;
+    expect(call.cmd).toBe("rdp_connect");
+    const { onFrame, ...rest } = call.args;
+    expect(rest).toEqual({ req: rdpReq });
+    expect(onFrame).toBeInstanceOf(Channel);
+    const id = (onFrame as Channel<ArrayBuffer>).id;
+    internals().runCallback(id, { index: 0, message: new Uint8Array([3, 0, 5, 208, 2]).buffer });
+    expect(frames).toEqual([[3, 0, 5, 208, 2]]);
+  });
 });
 
 describe("events", () => {
@@ -339,6 +370,7 @@ describe("events", () => {
     ["ftp-closed", onFtpClosed, { connId: "c1", reason: "err.sftp.timeout" }],
     ["vnc-clipboard", onVncClipboard, { connId: "v1", text: "copied" }],
     ["vnc-closed", onVncClosed, { connId: "v1", reason: "EOF" }],
+    ["rdp-closed", onRdpClosed, { connId: "r1", reason: "EOF" }],
     ["transfer-progress", onTransferProgress, { transferId: "x", done: 1, total: 2, current: "/a" }],
     ["transfer-scan", onTransferScan, { transferId: "x", files: 3 }],
     ["drag-out-fetch", onDragOutFetch, "batch"],

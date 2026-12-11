@@ -166,5 +166,8 @@
   "profile.saveSecretKey": "Save secret access key to vault",
   "profile.webdavPath": "Base path (optional)",
   "profile.groupDesktop": "Remote desktop",
-  "profile.protocolVnc": "VNC"
+  "profile.protocolVnc": "VNC",
+  "profile.protocolRdp": "RDP",
+  "profile.rdpDomain": "Domain (optional)",
+  "profile.rdpDomainPlaceholder": "CORP"
 }

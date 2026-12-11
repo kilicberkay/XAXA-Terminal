@@ -166,5 +166,8 @@
   "profile.saveSecretKey": "حفظ مفتاح الوصول السري في الخزنة",
   "profile.webdavPath": "المسار الأساسي (اختياري)",
   "profile.groupDesktop": "سطح المكتب البعيد",
-  "profile.protocolVnc": "VNC"
+  "profile.protocolVnc": "VNC",
+  "profile.protocolRdp": "RDP",
+  "profile.rdpDomain": "النطاق (اختياري)",
+  "profile.rdpDomainPlaceholder": "CORP"
 }

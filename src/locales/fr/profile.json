@@ -166,5 +166,8 @@
   "profile.saveSecretKey": "Enregistrer la clé d’accès secrète dans le coffre",
   "profile.webdavPath": "Chemin de base (facultatif)",
   "profile.groupDesktop": "Bureau à distance",
-  "profile.protocolVnc": "VNC"
+  "profile.protocolVnc": "VNC",
+  "profile.protocolRdp": "RDP",
+  "profile.rdpDomain": "Domaine (facultatif)",
+  "profile.rdpDomainPlaceholder": "CORP"
 }
