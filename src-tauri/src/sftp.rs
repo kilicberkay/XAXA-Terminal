@@ -2179,6 +2179,27 @@ where
     r
 }
 
+/// Runs a transfer without pause/resume support (S3, WebDAV) under the shared registry. Cancel drops the future, so a
+/// stalled request stops too and the command returns `err.sftp.cancelled`; pause is ignored and the transfer goes on.
+pub(crate) async fn run_cancellable(
+    st: &SftpState,
+    id: &str,
+    transfer: impl Future<Output = CmdResult<()>>,
+) -> CmdResult<()> {
+    run_transfer(st, id, |state| async move {
+        tokio::select! {
+            r = transfer => r,
+            () = async {
+                // Polled in short slices like the speed limiter's waits.
+                while state.load(Ordering::Relaxed) != CANCEL {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            } => Err(CANCELLED.into()),
+        }
+    })
+    .await
+}
+
 /// Lists the download source: a folder is walked level by level, a single file becomes a one-entry plan.
 /// Returns the plan and whether the source is a folder.
 async fn plan_download(
@@ -3980,6 +4001,7 @@ mod tests {
     }
 
     use super::*;
+    use futures_util::StreamExt as _;
 
     #[test]
     fn archive_listing_rejects_traversal_and_links() {
@@ -4145,6 +4167,102 @@ mod tests {
         let start = tokio::time::Instant::now();
         assert_eq!(lim.take(1024, &state).await, Err(CANCELLED.to_string()));
         assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    /// Sets the cancel flag once `ready` holds, as `transfer_cancel` does from the UI.
+    fn cancel_when(
+        st: Arc<SftpState>,
+        id: &'static str,
+        ready: impl Fn() -> bool + Send + 'static,
+    ) {
+        tokio::spawn(async move {
+            while !ready() || active_transfers(&st) == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            set_state(&st, id, CANCEL);
+        });
+    }
+
+    #[tokio::test]
+    async fn cancelled_download_removes_its_part_and_keeps_the_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("file.txt");
+        std::fs::write(&local, b"old content").unwrap();
+        let has_part = {
+            let dir = dir.path().to_path_buf();
+            move || {
+                std::fs::read_dir(&dir)
+                    .unwrap()
+                    .any(|e| e.unwrap().file_name().to_string_lossy().ends_with(".part"))
+            }
+        };
+        // A stalled body: one chunk, then nothing, so only cancel can end the download.
+        let first: Vec<Result<&[u8], String>> = vec![Ok(b"partial")];
+        let body = futures_util::stream::iter(first).chain(futures_util::stream::pending());
+        let st = Arc::new(SftpState::default());
+        cancel_when(st.clone(), "t1", has_part.clone());
+        let r = run_cancellable(
+            &st,
+            "t1",
+            crate::s3::download_to_file(body, 100, &local, "S3", |_, _| {}),
+        )
+        .await;
+        assert_eq!(r, Err(CANCELLED.to_string()));
+        assert_eq!(std::fs::read(&local).unwrap(), b"old content");
+        assert!(!has_part());
+        assert_eq!(active_transfers(&st), 0);
+    }
+
+    #[tokio::test]
+    async fn cancelled_upload_drops_the_request() {
+        crate::s3::install_rustls_provider();
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/bucket/file.txt", server.local_addr().unwrap());
+        let got_chunk = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // The server reads the request but never answers; it reports EOF once the client drops the connection.
+        let server = {
+            let got_chunk = got_chunk.clone();
+            tokio::spawn(async move {
+                let (mut sock, _) = server.accept().await.unwrap();
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 1024];
+                loop {
+                    let n = sock.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        return buf;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if buf.windows(7).any(|w| w == b"partial") {
+                        got_chunk.store(true, Ordering::Relaxed);
+                    }
+                }
+            })
+        };
+        // An upload body that stalls after its first chunk.
+        let first: Vec<Result<&[u8], std::io::Error>> = vec![Ok(b"partial")];
+        let body = futures_util::stream::iter(first).chain(futures_util::stream::pending());
+        let st = Arc::new(SftpState::default());
+        let flag = got_chunk.clone();
+        cancel_when(st.clone(), "t2", move || flag.load(Ordering::Relaxed));
+        let r = run_cancellable(&st, "t2", async {
+            reqwest::Client::new()
+                .put(url)
+                .header(reqwest::header::CONTENT_LENGTH, 100)
+                .body(reqwest::Body::wrap_stream(body))
+                .send()
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
+        .await;
+        assert_eq!(r, Err(CANCELLED.to_string()));
+        // The connection is closed with the body incomplete, so the server cannot store a truncated object.
+        let received = tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("connection was not closed")
+            .unwrap();
+        assert!(received.ends_with(b"partial"));
+        assert_eq!(active_transfers(&st), 0);
     }
 
     #[test]
