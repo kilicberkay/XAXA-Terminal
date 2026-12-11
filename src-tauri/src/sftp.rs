@@ -3946,7 +3946,7 @@ fn start_desktop_drag(window: &Window, paths: Vec<PathBuf>) -> CmdResult<()> {
 }
 
 /// For e2e tests: number of registered (in-progress) transfers.
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
 pub(crate) fn active_transfers(st: &SftpState) -> usize {
     st.transfers.lock().unwrap().len()
 }
