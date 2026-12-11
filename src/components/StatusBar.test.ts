@@ -276,6 +276,13 @@ describe("StatusBar", () => {
     expect(ipc.argsOf("open_external_url")).toEqual([{ url: REPO_URL }]);
   });
 
+  it("the bug button opens the prefilled bug report form", async () => {
+    render(StatusBar);
+    await fireEvent.click(screen.getByRole("button", { name: "Report a bug" }));
+    const [{ url }] = ipc.argsOf("open_external_url") as [{ url: string }];
+    expect(url.startsWith(`${REPO_URL}/issues/new?template=bug_report.yml&version=${version}&os=`)).toBe(true);
+  });
+
   it("the version opens the release notes of the running version", async () => {
     render(StatusBar);
     await fireEvent.click(screen.getByRole("button", { name: `v${version}` }));

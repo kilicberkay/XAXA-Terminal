@@ -9,10 +9,16 @@ const DAY = 24 * 60 * 60 * 1000;
 
 /** Same repo as the updater endpoint in tauri.conf.json */
 export const REPO_URL = "https://github.com/kilicberkay/xaxa-terminal";
-/** New-issue form prefilled with the app version and OS only: no hosts, paths or other user data */
+/**
+ * Bug report issue form (.github/ISSUE_TEMPLATE/bug_report.yml) prefilled by field id with the app version,
+ * OS and, when known, the install type only: no hosts, paths or other user data. The user submits it.
+ */
 export function bugReportUrl(version: string): string {
   const os = isMac() ? "macOS" : onWindows() ? "Windows" : "Linux";
-  return `${REPO_URL}/issues/new?body=${encodeURIComponent(`XAXA Terminal v${version}\nOS: ${os}\n\n`)}`;
+  const q = new URLSearchParams({ template: "bug_report.yml", version, os });
+  // Only portable mode is certain from here; `managed` on Linux covers several package formats
+  if (os === "Windows" && updates.managed) q.set("install", "Windows portable (.zip)");
+  return `${REPO_URL}/issues/new?${q}`;
 }
 export const releaseUrl = (version: string): string => `${REPO_URL}/releases/tag/v${encodeURIComponent(version)}`;
 

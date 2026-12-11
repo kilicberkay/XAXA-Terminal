@@ -18,7 +18,7 @@
   import { api } from "../lib/api";
   import { drawer, toggleDrawer, type DrawerId } from "../lib/drawer.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
-  import { releaseUrl, REPO_URL } from "../lib/updates.svelte";
+  import { bugReportUrl, releaseUrl, REPO_URL } from "../lib/updates.svelte";
   import { formatSize } from "./fm/util";
   import Icon from "./Icon.svelte";
   import UpdateNotice from "./UpdateNotice.svelte";
@@ -198,6 +198,15 @@
     </button>
     <button type="button" class="btn-icon size-6" aria-label={t("status.github")} title={t("status.github")} onclick={() => openUrl(REPO_URL)}>
       <Icon name="github" size={14} />
+    </button>
+    <button
+      type="button"
+      class="btn-icon size-6"
+      aria-label={t("palette.reportBug")}
+      title={t("palette.reportBug")}
+      onclick={() => openUrl(bugReportUrl(version))}
+    >
+      <Icon name="bug" size={14} />
     </button>
     <button
       type="button"

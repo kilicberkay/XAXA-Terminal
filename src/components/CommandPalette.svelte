@@ -388,7 +388,7 @@
         category: "action",
         categoryLabel: actionCat,
         label: t("palette.reportBug"),
-        icon: "alert",
+        icon: "bug",
         run: () => void api.openExternalUrl(bugReportUrl(version)).catch((e) => toast(errorText(e), "error")),
       },
       {
