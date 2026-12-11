@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-22.04
     permissions:
       contents: read
+      actions: read
     outputs:
       body: ${{ steps.notes.outputs.body }}
       auto: ${{ steps.notes.outputs.auto }}
@@ -30,6 +31,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      # Only release commits that are on main and passed CI + UI e2e there.
+      - name: Main ancestry and CI gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHA=$(git rev-parse 'HEAD^{commit}')
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "::error::$SHA is not on origin/main."
+            exit 1
+          fi
+          # Up to 45 min (90 x 30 s) for the latest CI and UI e2e runs of this commit to finish.
+          # A run concludes "success" only if every job succeeded or was skipped.
+          for _ in $(seq 90); do
+            out=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$SHA&per_page=100" --jq '
+              [.workflow_runs[] | select(.name == "CI" or .name == "UI e2e")]
+              | group_by(.name) | map(max_by(.run_number)) as $runs
+              | ($runs[] | "\(.name): \(.status) \(.conclusion // "-") \(.html_url)"),
+                (if ($runs | length) < 2 or ($runs | any(.status != "completed")) then "wait"
+                 elif ($runs | all(.conclusion == "success")) then "pass" else "fail" end)')
+            echo "$out"
+            case "$(tail -n1 <<<"$out")" in
+              pass) exit 0 ;;
+              fail) echo "::error::CI / UI e2e did not succeed for $SHA (re-run them, then re-run this workflow)."; exit 1 ;;
+            esac
+            sleep 30
+          done
+          echo "::error::Timed out waiting for CI / UI e2e runs of $SHA."
+          exit 1
 
       - name: Version consistency
         run: |
@@ -59,6 +89,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
+          # Tag caches cannot be reused by later tags; keep the cache budget for main.
+          save-if: false
 
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=moderate
@@ -154,6 +186,7 @@ jobs:
         with:
           workspaces: src-tauri -> target
           key: ${{ matrix.target }}
+          save-if: false
 
       - run: npm ci
 
