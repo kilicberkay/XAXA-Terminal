@@ -1,7 +1,7 @@
 //! SCP fallback over an SSH exec channel (`scp -f` / `scp -t`) for servers without an SFTP subsystem
 //! (e.g. OpenWrt, Dropbear, routers/switches, minimal containers).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use russh::{Channel, ChannelMsg, client::Msg};
@@ -212,6 +212,12 @@ pub async fn upload(
     Ok(())
 }
 
+/// Fixed-length temp name in the target's folder: a long target name cannot push it past NAME_MAX (255 bytes).
+fn part_path(local_path: &Path) -> CmdResult<PathBuf> {
+    let parent = local_path.parent().ok_or("err.fs.invalidPath")?;
+    Ok(parent.join(format!(".xaxa-{}.part", uuid::Uuid::new_v4())))
+}
+
 /// Downloads a single remote file at `remote_path` to `local_path` via `scp -f`.
 pub async fn download(
     ssh: &SshState,
@@ -260,17 +266,12 @@ pub async fn download(
 
     r.send_ack().await?;
 
-    let parent = local_path.parent().ok_or("err.fs.invalidPath")?;
-    let tmp_name = format!(
-        ".{}.{}.part",
-        local_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("scp"),
-        uuid::Uuid::new_v4().simple()
-    );
-    let tmp_path = parent.join(tmp_name);
-    let mut file = tokio::fs::File::create(&tmp_path)
+    let tmp_path = part_path(local_path)?;
+    // create_new without an explicit mode: the final file keeps the umask default permissions as before.
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp_path)
         .await
         .map_err(|e| crate::err!("err.fs.write", error = e))?;
 
@@ -329,6 +330,16 @@ mod tests {
         assert!(shell_quote_path("").is_err());
         assert!(shell_quote_path("/tmp/a\nb").is_err());
         assert!(shell_quote_path("/tmp/a\0b").is_err());
+    }
+
+    #[test]
+    fn part_path_stays_within_name_max() {
+        let long = PathBuf::from(format!("/d/{}", "ç".repeat(127)));
+        let part = part_path(&long).unwrap();
+        assert_eq!(part.parent().unwrap(), Path::new("/d"));
+        let file = part.file_name().unwrap().to_str().unwrap();
+        assert!(file.len() <= 255, "{}", file.len());
+        assert!(file.starts_with(".xaxa-") && file.ends_with(".part"));
     }
 
     #[test]
