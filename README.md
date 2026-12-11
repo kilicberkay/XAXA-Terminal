@@ -34,7 +34,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 
 - **Your infrastructure stays on your machine.** No account, no cloud sync, no backend, no analytics. Profiles, secrets, known hosts and snippets live in one local vault file encrypted with Argon2id and XChaCha20-Poly1305.
 - **Every protocol in one window.** SSH, SFTP, FTP/FTPS/FTPES, Telnet, serial ports and local shells, with a terminal, a dual-pane file manager and a tunnel manager side by side.
-- **Small and native.** A Rust backend on the system WebView instead of a bundled browser: the 0.9.10 Windows installer is 4.7 MiB, the macOS disk images 5.2–5.6 MiB and the `.deb`/`.rpm` packages 6.5 MiB.
+- **Small and native.** A Rust backend on the system WebView instead of a bundled browser: the 0.9.13 Windows installer is 4.9 MiB, the macOS disk images 5.4–5.9 MiB and the `.deb`/`.rpm` packages 6.7 MiB.
 - **Bring your sessions with you.** Import hosts from `~/.ssh/config`, MobaXterm, PuTTY / KiTTY, WinSCP and FileZilla.
 
 ## Tour
@@ -97,7 +97,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 - ProxyJump chains, HTTP CONNECT and SOCKS5 proxies, local / remote / dynamic port forwarding.
 - X11 forwarding (`-X` / `-Y`); on Windows with an X server such as VcXsrv or X410.
 - Strict `known_hosts` verification with a built-in Known Hosts manager.
-- Session groups (nested), favorites, color tags, reusable SSH identity presets, tag-aware snippet ranking, quick connect (`user@host:port`, `ssh …`), CLI arguments (`--profile`, `--sftp`, `--local`) and OS protocol handlers (`ssh://`, `sftp://`, `telnet://`), tab restore.
+- Session groups (nested), favorites, color tags, reusable SSH identity presets, tag-aware snippet ranking, quick connect (`user@host:port`, `ssh …`), CLI arguments (`--profile`, `--sftp`, `--local`, `ssh user@host`) and OS protocol handlers (`ssh://`, `sftp://`, `telnet://`; `ftp://`, `ftps://` and `ftpes://` links are accepted as arguments), tab restore.
 - **Synced vault auto-reload**: place `vault.xaxa` in a Syncthing / Nextcloud / iCloud / OneDrive folder and external changes are merged and reloaded live without conflicts.
 
 <details>
@@ -176,22 +176,25 @@ Pre-built packages for every release are on the [Releases](https://github.com/ki
 | Platform | Package | How to install |
 | --- | --- | --- |
 | Windows (x64) | `XAXA.Terminal_<version>_x64-setup.exe` | Run the installer (per-user, no administrator rights). |
-| Windows Portable (x64) | `XAXA.Terminal_<version>_x64-portable.zip` | Unzip anywhere (including USB) and run `xaxa-terminal.exe`; data stays in the local `data/` folder. |
+| Windows Portable (x64) | `XAXA.Terminal_<version>_x64-portable.zip` | Unzip anywhere (including USB) and run `xaxa-terminal.exe`; the vault and history stay in a `data/` folder next to it. |
 | macOS 10.15+ (Apple Silicon / Intel) | `XAXA.Terminal_<version>_aarch64.dmg` / `_x64.dmg` | Open the disk image and drag **XAXA Terminal** to **Applications**. |
 | Debian / Ubuntu | `XAXA.Terminal_<version>_amd64.deb` | `sudo apt install ./XAXA.Terminal_<version>_amd64.deb` |
 | Fedora / openSUSE | `XAXA.Terminal-<version>-1.x86_64.rpm` | `sudo dnf install ./XAXA.Terminal-<version>-1.x86_64.rpm` or `sudo zypper install ./…rpm` |
 | Any Linux (x86_64) | `XAXA.Terminal_<version>_amd64.AppImage` | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
 | Arch Linux | `PKGBUILD` (+ `SRCINFO`) attached to each stable release | Download `PKGBUILD` into an empty directory and run `makepkg -si`. |
+| macOS (Homebrew) | [`kilicberkay/tap`](https://github.com/kilicberkay/homebrew-tap) cask | `brew install --cask kilicberkay/tap/xaxa-terminal` (the tap can lag behind the latest release). |
+
+Scoop (`xaxa-terminal.json`) and Winget (`kilicberkay.XAXATerminal*.yaml`) manifests are attached to each release, but are not published in a Scoop bucket or the Winget repository yet.
 
 > [!IMPORTANT]
 > Packages are not OS code-signed yet (no Authenticode, no Apple notarization). Windows SmartScreen may warn on first run: choose **More info → Run anyway**. On macOS, if Gatekeeper blocks the app, run:
 > ```sh
 > xattr -dr com.apple.quarantine "/Applications/XAXA Terminal.app"
 > ```
-> Every release ships `SHA256SUMS.txt` and a GitHub build provenance attestation, so you can verify downloads. Free code signing on Windows is provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) (see [code signing policy](docs/CODE_SIGNING.md)).
+> Every release ships `SHA256SUMS.txt` and a GitHub build provenance attestation, so you can verify downloads. Windows code signing through [SignPath.io](https://signpath.io/) (certificate by [SignPath Foundation](https://signpath.org/)) is prepared but not active yet; see the [code signing policy](docs/CODE_SIGNING.md).
 
 > [!NOTE]
-> In-app updates work for the Windows installer, macOS and the AppImage, and are verified with the project's minisign key. Installs from `.deb`, `.rpm` or the `PKGBUILD` do not self-update; install the newer package instead.
+> In-app updates work for the Windows installer, macOS and the AppImage, and are verified with the project's minisign key. Installs from `.deb`, `.rpm`, the `PKGBUILD` or the portable zip do not self-update; install the newer package instead.
 
 ## Security model
 
@@ -204,7 +207,7 @@ XAXA Terminal keeps credentials and infrastructure metadata on your machine. Det
 | Memory hygiene | The master password is never written to disk; keys and decrypted vault contents are zeroized when the vault locks. |
 | Private keys | Never copied into the vault; only the file path is stored. |
 | Remember on this device | Off by default. When enabled, the derived vault key (never the password) is stored in the OS keychain so the vault opens at startup; anyone signed in to your OS account can then open it. |
-| Updates | Update checks against GitHub Releases are opt-in (**Settings → Updates**); packages are verified against the embedded minisign public key before installation. |
+| Updates | Update checks against GitHub Releases are opt-in (**Settings → About & Updates**); packages are verified against the embedded minisign public key before installation. |
 | Local diagnostics | Windows only: the first two minutes of startup are logged to `%LOCALAPPDATA%\com.xaxa.terminal\logs\startup.log`. It never leaves your machine. |
 
 <details>
@@ -221,19 +224,23 @@ You can move it to a folder of your choice (for example a synced directory you c
 </details>
 
 > [!WARNING]
-> A forgotten master password cannot be recovered. Keep encrypted backups with **Settings → Security → Export**.
+> A forgotten master password cannot be recovered. Keep encrypted backups with **Settings → Security & Vault → Encrypted export**.
 
 ## Keyboard shortcuts
 
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+K` (outside the terminal) / `Ctrl+Shift+P` | Command palette |
-| `Ctrl+Shift+T` | New local terminal |
-| `Ctrl+Shift+W` | Close the focused pane (the tab when it is the last pane) |
+| `Ctrl+Shift+T` | New local terminal tab |
+| `Ctrl+Shift+W` | Close the active tab |
+| `Ctrl+Shift+X` | Close the focused pane |
+| `Ctrl+Shift+Y` | Reopen the last closed tab |
+| `Ctrl+Shift+F2` | Rename the tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+| `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` | Move the tab left / right |
 | `Ctrl+1` – `Ctrl+9` | Go to tab 1–9 (outside the terminal) |
 | `Ctrl+Alt+1` – `Ctrl+Alt+9` | Go to tab 1–9 (also inside the terminal) |
-| `Ctrl+Shift+D` | Split the active pane |
+| `Ctrl+Shift+D` / `Ctrl+Shift+O` | Split the active pane right / down |
 | `Ctrl+Shift+Z` | Zoom / restore the focused pane |
 | `Ctrl+Alt+Arrow` | Move focus between panes |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / paste in the terminal |
@@ -242,6 +249,7 @@ You can move it to a folder of your choice (for example a synced directory you c
 | `Ctrl+Shift+B` | Toggle the SFTP side panel on SSH tabs; the sidebar on other tabs |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Bigger / smaller / reset terminal font |
 | `Ctrl+,` | Settings |
+| `Ctrl+Shift+H` | Show keyboard shortcuts |
 | `Ctrl+Shift+L` | Lock the vault |
 
 <details>

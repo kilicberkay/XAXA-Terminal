@@ -4,13 +4,20 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [0.9.13]
 
-Command line and link launcher, workspaces, serial, SCP and expect support, and portable and package-manager builds.
+Command line and link launcher, workspaces, serial, SCP and expect support, UX guardrails for production servers, and portable and package-manager builds. Existing profiles and vaults load unchanged.
 
-- **Launcher**: open hosts and sessions from the command line or a URI link.
-- **Workspaces**: save and reopen a set of tabs.
-- **Serial, SCP and expect**: serial ports, SCP transfers and expect-style scripted sessions.
-- **Packaging**: a Windows portable zip (data stays next to the executable), and Homebrew, Scoop and Winget manifests. Windows installers are signed when signing is configured.
-- **UX guardrails**: additional confirmations and safeguards on destructive or risky actions.
+- **Launcher**: open sessions from the command line (`--profile <name>` with optional `--sftp`, `--local`, or `ssh` / `sftp` followed by `user@host[:port]` with `-p`, `-l`, `-i`) or from `ssh://`, `sftp://`, `ftp://`, `ftps://`, `ftpes://` and `telnet://` links. XAXA Terminal registers as a handler for `ssh://`, `sftp://` and `telnet://` links (on Windows without overriding the current default). Requests wait until the vault is unlocked.
+- **Workspaces**: save the open tabs and pane layout as a named workspace and reopen or delete it from the command palette.
+- **Serial profiles**: serial ports can be saved as profiles (baud rate, data bits, parity, stop bits, flow control) and logged automatically like SSH and Telnet.
+- **Expect / auto-respond**: per-profile rules send a response when a text pattern appears in SSH, Telnet or serial output, once or repeatedly.
+- **SCP fallback**: the SFTP side panel falls back to SCP on devices without an SFTP subsystem.
+- **Production guardrails**: panes of red-tagged hosts show an accent bar, are not added to multi-exec automatically, and confirm risky or multi-line pastes.
+- **Server stats**: listening TCP ports are listed with one-click `-L` port forwarding.
+- **Terminal path actions**: open a selected remote path in the external editor or download it over SFTP.
+- **Identity presets and snippets**: the profile dialog offers the username, authentication and key of existing profiles as reusable identity presets; snippets that match the host's tags or group are ranked first.
+- **Synced vault**: external changes to `vault.xaxa` (for example from a sync folder) are merged and reloaded live.
+- **UI/UX**: refreshed look across the sidebar, tabs, dialogs, transfers and toasts ("Dismiss all"), theme changes use a View Transition (skipped with reduced motion), a resizable transfer list with retry counts, and a "Load into form" action for port forwards. The interface size and accent color settings were removed.
+- **Packaging**: a Windows portable zip (the vault and history stay in a `data` folder next to the executable; in-app updates are off), and Homebrew, Scoop and Winget manifests attached to each release. A SignPath.io code signing step is prepared but not active yet, so 0.9.13 builds are unsigned.
 
 ## [0.9.12]
 

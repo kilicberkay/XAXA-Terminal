@@ -3,7 +3,7 @@
 pkgname=xaxa-terminal-bin
 pkgver=@PKGVER@
 pkgrel=1
-pkgdesc="Local-only SSH, SFTP and terminal client"
+pkgdesc="Local-only SSH, SFTP, FTP/FTPS, Telnet, serial and local terminal client"
 arch=('x86_64')
 url="https://github.com/kilicberkay/xaxa-terminal"
 license=('MIT')
