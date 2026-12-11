@@ -1931,7 +1931,7 @@
       {#if !view.length && !loading && (entries.length || !error)}
         <p class="empty">{t(entries.length ? "fm.noMatch" : "fm.emptyFolder")}</p>
       {:else if loading && !entries.length}
-        <p class="empty"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
+        <p class="empty" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
       {/if}
     {/if}
   </div>
@@ -2061,7 +2061,7 @@
       tabindex="0"
       aria-label={t("fm.quickLabel", { name: quick.name })}>{quick.text}</pre>
   {:else}
-    <p class="empty"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
+    <p class="empty" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
   {/if}
 </Modal>
 
@@ -2072,7 +2072,7 @@
   {#if preview?.url}
     <img src={preview.url} alt={preview.name} class="mx-auto max-h-[70vh] max-w-full object-contain" />
   {:else}
-    <p class="empty"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
+    <p class="empty" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
   {/if}
 </Modal>
 {#if remote && (caps.canRemoteFind || caps.canCompress)}
