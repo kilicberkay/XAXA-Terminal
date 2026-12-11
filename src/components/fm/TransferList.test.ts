@@ -245,6 +245,29 @@ describe("TransferList", () => {
     expect(transfers.filter((t) => t.status === "paused")).toEqual([]);
   });
 
+  it("S3/WebDAV transfers offer cancel but no pause (no resume support); pause all skips them", async () => {
+    const ipc = mockApi();
+    add({ id: "s", name: "a", status: "running", protocol: "s3", total: 10, done: 1 });
+    add({ id: "w", name: "b", status: "queued", protocol: "webdav" });
+    render(TransferList, { connId: "c1" });
+    const btn = (name: string) => screen.queryByRole("button", { name });
+    expect(btn("Pause transfer of a")).toBeNull();
+    expect(btn("Pause transfer of b")).toBeNull();
+    expect(btn("Pause all")).toBeNull();
+    expect(cancelBtn("a")).toBeTruthy();
+    expect(cancelBtn("b")).toBeTruthy();
+
+    await fireEvent.contextMenu(rows()[0]);
+    expect(menuItems()).not.toContain("Pause");
+    expect(ipc.called("transfer_pause")).toBe(false);
+
+    // Mixed with a pausable SFTP job: "Pause all" pauses only that one
+    add({ id: "f", name: "c", status: "queued" });
+    await tick();
+    await fireEvent.click(btn("Pause all")!);
+    expect(transfers.map((t) => t.status)).toEqual(["running", "queued", "paused"]);
+  });
+
   it("the collapse/expand button hides the list and reports its state", async () => {
     add({ id: "1", name: "a", status: "running" });
     render(TransferList, { connId: "c1" });

@@ -2,6 +2,7 @@
 // progress comes from the transfer-progress event.
 import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
+import { canPause } from "../components/fm/capabilities";
 import { caseInsensitiveLocal, isWinPath, joinPath } from "../components/fm/util";
 import { api, onTransferProgress, onTransferScan, type FtpConflict } from "./api";
 import { t as tr } from "./i18n.svelte";
@@ -396,10 +397,14 @@ export async function cancelTransfer(id: string): Promise<void> {
   }
 }
 
+/** Whether the user can pause this transfer: S3/WebDAV cannot resume, so they only offer cancel */
+export const canPauseTransfer = (t: Transfer): boolean => canPause(t.protocol ?? (t.ftp ? "ftp" : "sftp"));
+
 /** Stops a running transfer keeping its partial file; a waiting one leaves the queue but stays in the list */
 export async function pauseTransfer(id: string): Promise<void> {
-  autoPaused.delete(id);
   const t = transfers.find((x) => x.id === id);
+  if (t && !canPauseTransfer(t)) return;
+  autoPaused.delete(id);
   if (t?.status === "queued" || (t?.status === "error" && t.retryAt !== null)) {
     if (t.status === "error") t.resume = true;
     cancelRetry(t);

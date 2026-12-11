@@ -8,6 +8,8 @@ export interface FileProtocolCapabilities {
   canCompress: boolean;
   canSymlink: boolean;
   canResume: boolean;
+  /** A running transfer can stop and later continue from its partial file */
+  canPause: boolean;
   canServerCopy: boolean;
   canExternalEdit: boolean;
   canReadBytes: boolean;
@@ -21,6 +23,7 @@ const CAPABILITIES: Record<FileProtocol, FileProtocolCapabilities> = {
     canCompress: true,
     canSymlink: true,
     canResume: true,
+    canPause: true,
     canServerCopy: true,
     canExternalEdit: true,
     canReadBytes: true,
@@ -32,6 +35,7 @@ const CAPABILITIES: Record<FileProtocol, FileProtocolCapabilities> = {
     canCompress: false,
     canSymlink: false,
     canResume: false,
+    canPause: true,
     canServerCopy: false,
     canExternalEdit: false,
     canReadBytes: true,
@@ -43,6 +47,7 @@ const CAPABILITIES: Record<FileProtocol, FileProtocolCapabilities> = {
     canCompress: false,
     canSymlink: false,
     canResume: false,
+    canPause: false,
     canServerCopy: false,
     canExternalEdit: false,
     canReadBytes: false,
@@ -54,6 +59,7 @@ const CAPABILITIES: Record<FileProtocol, FileProtocolCapabilities> = {
     canCompress: false,
     canSymlink: false,
     canResume: false,
+    canPause: false,
     canServerCopy: false,
     canExternalEdit: false,
     canReadBytes: false,
@@ -66,6 +72,7 @@ export const canChmod = (protocol: FileProtocol): boolean => CAPABILITIES[protoc
 export const canRemoteFind = (protocol: FileProtocol): boolean => CAPABILITIES[protocol].canRemoteFind;
 export const canCompress = (protocol: FileProtocol): boolean => CAPABILITIES[protocol].canCompress;
 export const canSymlink = (protocol: FileProtocol): boolean => CAPABILITIES[protocol].canSymlink;
+export const canPause = (protocol: FileProtocol): boolean => CAPABILITIES[protocol].canPause;
 export const canServerCopy = (protocol: FileProtocol): boolean => CAPABILITIES[protocol].canServerCopy;
 
 export interface RemoteFsAdapter {

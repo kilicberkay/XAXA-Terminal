@@ -26,6 +26,7 @@ import {
   type S3ConnectRequest,
   type SerialSettings,
   type SerialTarget,
+  type SessionLogErrorEvent,
   type ShellInfo,
   type Snippet,
   type SshClosedEvent,
@@ -66,6 +67,8 @@ export interface Pane {
   logging: boolean;
   /** The recording's file (shown in the badge tooltip) */
   logPath?: string | null;
+  /** The recording's id from session_log_start; null for an automatic one (its id is not sent to the UI) */
+  logId?: number | null;
   /** When incremented, the pane's search bar opens/focuses */
   searchSeq: number;
   /** The pane's own source; otherwise the tab's source (tab shell, tab connection, serial port) */
@@ -1733,7 +1736,7 @@ const earlyTermExits = new Map<string, number | null>();
 /** autoLogging: the backend already records this shell (the profile's "Log sessions automatically") */
 export const setPaneTerm = (pane: Pane, termId: string, autoLogging = false): void => {
   pane.termId = termId;
-  if (autoLogging) Object.assign(pane, { logging: true, logPath: null });
+  if (autoLogging) Object.assign(pane, { logging: true, logPath: null, logId: null });
   if (earlyTermExits.has(termId)) {
     const code = earlyTermExits.get(termId) ?? null;
     earlyTermExits.delete(termId);
@@ -2128,7 +2131,8 @@ export function liveSessions(): LiveSession[] {
 export function disconnectSession(session: LiveSession): void {
   if (session.protocol === "ssh" && session.connId) {
     // ssh-closed with no reason follows: tabs show disconnected and no auto-reconnect starts
-    api.sshDisconnect(session.connId).catch((e) => toast(errorText(e), "error"));
+    const connId = session.connId;
+    removePastedImages(connId, () => api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error")));
     return;
   }
   const p = session.protocol;
@@ -2149,10 +2153,30 @@ function dropConn(connId: string): Promise<void> {
   return dropConnTransfers(connId);
 }
 
-/** A reconnect replaced the connection: transfers and kept editor text move to the new one */
+/** A reconnect replaced the connection: transfers, kept editor text and pasted images move to the new one */
 function rebindConn(oldConnId: string, newConnId: string): void {
   rebindConnTransfers(oldConnId, newConnId);
   for (const s of strandedEditors) if (s.connId === oldConnId) s.connId = newConnId;
+  const images = pastedImages.get(oldConnId);
+  pastedImages.delete(oldConnId);
+  for (const path of images ?? []) trackPastedImage(newConnId, path);
+}
+
+/** Clipboard images uploaded to each SSH connection's /tmp (image paste); an agent may read them any time until it closes */
+const pastedImages = new Map<string, string[]>();
+export function trackPastedImage(connId: string, path: string): void {
+  pastedImages.set(connId, [...(pastedImages.get(connId) ?? []), path]);
+}
+/** A server that doesn't answer must not hold the disconnect back for long */
+const PASTED_CLEANUP_MS = 5_000;
+/** Deletes the connection's pasted images, then runs next (at once when there are none) */
+function removePastedImages(connId: string, next: () => void): void {
+  const paths = pastedImages.get(connId);
+  pastedImages.delete(connId);
+  if (!paths) return next();
+  // Best effort: the server may refuse or the connection may already be gone
+  const removed = Promise.all(paths.map((p) => api.sftpRemove(connId, p, false).catch(() => {})));
+  void Promise.race([removed, new Promise((r) => setTimeout(r, PASTED_CLEANUP_MS))]).then(next);
 }
 
 /** Closes the connection if no tab or pane uses it anymore */
@@ -2163,7 +2187,8 @@ function releaseConn(connId: string): void {
   startupDone.delete(connId);
   dropConn(connId);
   if (c?.status === "connected") record("conn.close", c.label);
-  if (c?.status !== "closed") api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error"));
+  if (c?.status === "closed") pastedImages.delete(connId);
+  else removePastedImages(connId, () => api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error")));
 }
 
 /** "reconnect": the session ended; "force": SSH is still connected (a new connection replaces it); null: nothing to do */
@@ -2881,8 +2906,8 @@ export async function startSessionLog(tab: Tab, pane: Pane, plain: boolean): Pro
       filters: [{ name: tr("session.logFileFilter"), extensions: ["log", "txt"] }],
     });
     if (!path || !active()) return;
-    await api.sessionLogStart(termId, path, plain);
-    if (active()) Object.assign(pane, { logging: true, logPath: path });
+    const logId = await api.sessionLogStart(termId, path, plain);
+    if (active()) Object.assign(pane, { logging: true, logPath: path, logId });
     else void api.sessionLogStop(termId).catch((e) => toast(errorText(e), "error"));
   } catch (e) {
     toast(tr("session.logStartFailed", { error: errorText(e) }), "error");
@@ -2901,9 +2926,10 @@ export function stopSessionLog(pane: Pane): void {
   if (pane.termId) api.sessionLogStop(pane.termId).catch((e) => toast(errorText(e), "error"));
 }
 
-/** The backend stopped a recording it couldn't write (session-log-error) */
-export function sessionLogFailed(pane: Pane, message: string): void {
-  pane.logging = false;
+/** The backend could not write a recording (session-log-error); a stopped or replaced one's late error is only
+ * reported, the current recording goes on. Without an id (automatic recording) the terminal had no other log yet. */
+export function sessionLogFailed(pane: Pane, { logId, message }: SessionLogErrorEvent): void {
+  if (pane.logging && (pane.logId == null || pane.logId === logId)) pane.logging = false;
   toast(errorText(message), "error");
 }
 

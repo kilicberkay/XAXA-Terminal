@@ -480,6 +480,8 @@ export const onForwardClosed = (cb: (e: ForwardClosedEvent) => void): Promise<Un
 /** The backend could not write the session recording and stopped */
 export interface SessionLogErrorEvent {
   termId: string;
+  /** The failed log (session_log_start's result); a stopped or replaced log reports with its own id */
+  logId: number;
   message: string;
 }
 export const onSessionLogError = (cb: (e: SessionLogErrorEvent) => void): Promise<UnlistenFn> =>
@@ -752,7 +754,7 @@ export const api = {
 
   /** Starts writing terminal output to a file (absolute path); plain=true strips ANSI color/control sequences */
   sessionLogStart: (termId: string, path: string, plain: boolean) =>
-    invoke<void>("session_log_start", { termId, path, plain }),
+    invoke<number>("session_log_start", { termId, path, plain }),
   sessionLogStop: (termId: string) => invoke<void>("session_log_stop", { termId }),
   /** File of the terminal's active recording; null if it is not (or no longer) recording */
   sessionLogPath: (termId: string) => invoke<string | null>("session_log_path", { termId }),

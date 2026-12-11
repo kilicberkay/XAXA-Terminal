@@ -21,6 +21,7 @@
     type FailedItem,
   } from "../../lib/transferErrors";
   import {
+    canPauseTransfer,
     cancelTransfer,
     clearTransfers,
     isAutoPaused,
@@ -303,6 +304,9 @@
   const canRetry = (x: Transfer) => x.status === "error" || x.status === "cancelled";
   /** Failed, with an automatic retry scheduled: still pausable and cancellable */
   const waiting = (x: Transfer) => x.status === "error" && x.retryAt !== null;
+  /** S3/WebDAV cannot resume, so they offer only cancel */
+  const pausable = (x: Transfer) => canPauseTransfer(x) && (x.status === "running" || x.status === "queued" || waiting(x));
+  const anyPausable = $derived(list.some(pausable));
   const isActive = (x: Transfer) => x.status === "running" || x.status === "queued" || x.status === "paused" || waiting(x);
   const canRetryGroup = (items: FailedItem[]) => classify(items[0]?.error ?? "").actions.includes("retry");
 
@@ -398,7 +402,7 @@
     if (retryable.length)
       items.push({ label: many(t("transferQueue.retry"), retryable), icon: "refresh", run: () => retryable.forEach(retry) });
     if (sel.length === 1) {
-      if (x.status === "running" || x.status === "queued" || waiting(x))
+      if (pausable(x))
         items.push({ label: t("transferQueue.pause"), icon: "pause", run: () => void pauseTransfer(x.id) });
       if (stateOf(x) === "paused") items.push({ label: t("transferQueue.resume"), icon: "play", run: () => resumeTransfer(x.id) });
       if (x.status === "queued")
@@ -576,7 +580,7 @@
           </button>
         {/if}
         <!-- One slot: pausing everything leaves only "Resume all" -->
-        {#if busy}
+        {#if anyPausable}
           <button
             type="button"
             class="btn-icon size-6"
@@ -767,7 +771,7 @@
                     <Icon name="arrow-down" size={14} />
                   </button>
                 {/if}
-                {#if x.status === "running" || x.status === "queued" || st === "retry"}
+                {#if pausable(x)}
                   <button
                     type="button"
                     class="btn-icon size-6"

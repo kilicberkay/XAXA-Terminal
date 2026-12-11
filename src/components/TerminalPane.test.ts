@@ -837,14 +837,20 @@ describe("TerminalPane — header, recording and multi-exec", () => {
     expect(screen.queryByText("Rec")).toBeNull();
   });
 
-  it("a session-log-error event stops only this terminal's recording and reports the error", async () => {
+  it("a session-log-error event stops only this terminal's current recording and reports the error", async () => {
     const { pane } = await mountLocal();
-    pane.logging = true;
-    await emit("session-log-error", { termId: "other", message: "x" });
+    Object.assign(pane, { logging: true, logId: 2 });
+    await emit("session-log-error", { termId: "other", logId: 2, message: "x" });
     await flush();
     expect(pane.logging).toBe(true);
 
-    await emit("session-log-error", { termId: "t1", message: "Disk full" });
+    // A replaced log's late error: reported, but the new recording goes on
+    await emit("session-log-error", { termId: "t1", logId: 1, message: "Old disk full" });
+    await flush();
+    expect(pane.logging).toBe(true);
+    expect(toasts.map((t) => [t.kind, t.message])).toContainEqual(["error", "Old disk full"]);
+
+    await emit("session-log-error", { termId: "t1", logId: 2, message: "Disk full" });
     await flush();
     expect(pane.logging).toBe(false);
     expect(screen.queryByText("Rec")).toBeNull();
@@ -1551,6 +1557,12 @@ describe("TerminalPane — pasting images", () => {
     // The local copy is removed
     expect(ipc.argsOf("fs_remove")).toEqual([{ path: `${LOCAL_TMP}/xaxa-paste-0f1e2d3c.png`, recursive: false }]);
     expect(errorToasts()).toEqual([]);
+    // The remote copy stays while an agent may still read it; it is deleted when the connection closes
+    expect(ipc.called("sftp_remove")).toBe(false);
+    closeTab(app.tabs.at(-1)!.id);
+    await flush();
+    expect(ipc.argsOf("sftp_remove")).toEqual([{ connId: "c1", path: "/tmp/xaxa-paste-0f1e2d3c.png", recursive: false }]);
+    expect(ipc.called("ssh_disconnect")).toBe(true);
   });
 
   it("SSH: a native paste event's image file is used without reading the clipboard", async () => {
