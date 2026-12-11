@@ -65,6 +65,35 @@ pub(crate) fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     era * 146_097 + (doe as i64) - 719_468
 }
 
+/// Lossy `%XX` decoding: invalid escapes are kept as is, invalid UTF-8 becomes U+FFFD.
+pub(crate) fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(hi), Some(lo)) = (hex_val(b[i + 1]), hex_val(b[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+pub(crate) fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 /// Command error: short user-facing message; an `err!` key translated by the UI, or plain text.
 pub type CmdResult<T> = Result<T, String>;
 
@@ -99,6 +128,15 @@ pub fn read_bytes_capped(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, 
         return Err(ReadCappedErr::TooBig);
     }
     Ok(buf)
+}
+
+/// [`read_bytes_capped`] with the usual file-read errors (`invalidPath`, `sftp.tooBig`, `fs.read`).
+pub fn read_capped(path: &std::path::Path, limit: u64) -> CmdResult<Vec<u8>> {
+    read_bytes_capped(path, limit).map_err(|e| match e {
+        ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
+        ReadCappedErr::TooBig => "err.sftp.tooBig".to_string(),
+        ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
+    })
 }
 
 /// Error text translated by the UI: `err.<key>` or `err.<key>|{"name":"value"}`

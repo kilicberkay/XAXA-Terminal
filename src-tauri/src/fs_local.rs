@@ -346,12 +346,7 @@ fn copy_tree(src: &Path, dst: &Path, meta: &std::fs::Metadata) -> std::io::Resul
 
 /// A regular file (links followed) up to the text limit, the same cap as remote reads
 fn read_capped(path: &str) -> CmdResult<Vec<u8>> {
-    let p = require_abs(path)?;
-    crate::types::read_bytes_capped(p, crate::sftp::TEXT_LIMIT).map_err(|e| match e {
-        crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
-        crate::types::ReadCappedErr::TooBig => "err.sftp.tooBig".to_string(),
-        crate::types::ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
-    })
+    crate::types::read_capped(require_abs(path)?, crate::sftp::TEXT_LIMIT)
 }
 
 /// Image preview of a local file: base64, capped like `fs_read_text` (same as `sftp_read_bytes`)

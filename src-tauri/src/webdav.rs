@@ -22,9 +22,13 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
-use crate::s3::{aws_uri_encode, install_rustls_provider, parse_iso8601_mtime};
+use crate::s3::{
+    aws_uri_encode, clean_virtual_path, install_rustls_provider, parse_iso8601_mtime, push_xml_ref,
+};
 use crate::sftp::{TEXT_LIMIT, emit_progress};
-use crate::types::{CmdResult, EntryKind, FileEntry, days_from_civil, sort_entries};
+use crate::types::{
+    CmdResult, EntryKind, FileEntry, days_from_civil, percent_decode, sort_entries,
+};
 
 const TRANSFER_CHUNK: usize = 256 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
@@ -90,13 +94,9 @@ pub struct WebDavManager {
 }
 
 impl WebDavManager {
-    pub fn disconnect_all(&self) {
-        self.sessions.lock().unwrap().clear();
-    }
-
     pub fn drop_all<R: tauri::Runtime>(app: &AppHandle<R>) {
         if let Some(mgr) = app.try_state::<WebDavManager>() {
-            mgr.disconnect_all();
+            mgr.sessions.lock().unwrap().clear();
         }
     }
 
@@ -116,31 +116,15 @@ pub(crate) fn normalize_base_path(raw: Option<&str>) -> CmdResult<String> {
     let Some(p) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(String::new());
     };
-    if p.chars().any(char::is_control) {
-        return Err("err.fs.invalidPath".into());
-    }
-    let trimmed = p.trim_matches('/');
+    let trimmed = clean_virtual_path(p)?;
     if trimmed.is_empty() {
         return Ok(String::new());
-    }
-    if trimmed.split('/').any(|seg| seg == "..") {
-        return Err("err.fs.invalidPath".into());
     }
     Ok(format!("/{trimmed}"))
 }
 
 fn normalize_virtual_path(path: &str) -> CmdResult<String> {
-    if path.chars().any(char::is_control) {
-        return Err("err.fs.invalidPath".into());
-    }
-    let trimmed = path.trim().trim_matches('/');
-    if trimmed.is_empty() {
-        return Ok("/".to_string());
-    }
-    if trimmed.split('/').any(|seg| seg == "..") {
-        return Err("err.fs.invalidPath".into());
-    }
-    Ok(format!("/{trimmed}"))
+    Ok(format!("/{}", clean_virtual_path(path)?))
 }
 
 fn encode_path_segments(path: &str) -> String {
@@ -176,34 +160,6 @@ pub(crate) fn join_webdav_url(
     let mut url = origin.clone();
     url.set_path(&encoded);
     Ok(url)
-}
-
-fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }
 
 /// Parses RFC 1123 HTTP dates (`Tue, 14 Nov 2023 22:13:20 GMT`) or ISO-8601 timestamps.
@@ -273,25 +229,6 @@ fn href_to_virtual_path(href: &str, base_path: &str) -> Option<String> {
         Some("/".to_string())
     } else {
         Some(format!("/{norm}"))
-    }
-}
-
-fn push_xml_ref(out: &mut String, e: &quick_xml::events::BytesRef<'_>) {
-    if let Ok(Some(ch)) = e.resolve_char_ref() {
-        out.push(ch);
-        return;
-    }
-    match e.xml10_content().as_ref() {
-        "amp" => out.push('&'),
-        "lt" => out.push('<'),
-        "gt" => out.push('>'),
-        "quot" => out.push('"'),
-        "apos" => out.push('\''),
-        other => {
-            out.push('&');
-            out.push_str(other);
-            out.push(';');
-        }
     }
 }
 

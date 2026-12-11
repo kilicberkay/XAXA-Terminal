@@ -90,13 +90,9 @@ pub struct S3Manager {
 }
 
 impl S3Manager {
-    pub fn disconnect_all(&self) {
-        self.sessions.lock().unwrap().clear();
-    }
-
     pub fn drop_all<R: tauri::Runtime>(app: &AppHandle<R>) {
         if let Some(mgr) = app.try_state::<S3Manager>() {
-            mgr.disconnect_all();
+            mgr.sessions.lock().unwrap().clear();
         }
     }
 
@@ -365,18 +361,24 @@ fn build_request_target(
     Ok((url, host_header, canonical_uri))
 }
 
-/// Splits a virtual S3 path like `"/"`, `"/my-bucket"`, `"/my-bucket/dir/file.txt"`
-/// into `(Option<bucket>, key)`.
-pub(crate) fn split_s3_path(path: &str) -> CmdResult<(Option<String>, String)> {
+/// A virtual path without surrounding whitespace and slashes; control characters and `..` segments are refused.
+pub(crate) fn clean_virtual_path(path: &str) -> CmdResult<&str> {
     if path.chars().any(char::is_control) {
         return Err("err.fs.invalidPath".into());
     }
     let trimmed = path.trim().trim_matches('/');
-    if trimmed.is_empty() {
-        return Ok((None, String::new()));
-    }
     if trimmed.split('/').any(|seg| seg == "..") {
         return Err("err.fs.invalidPath".into());
+    }
+    Ok(trimmed)
+}
+
+/// Splits a virtual S3 path like `"/"`, `"/my-bucket"`, `"/my-bucket/dir/file.txt"`
+/// into `(Option<bucket>, key)`.
+pub(crate) fn split_s3_path(path: &str) -> CmdResult<(Option<String>, String)> {
+    let trimmed = clean_virtual_path(path)?;
+    if trimmed.is_empty() {
+        return Ok((None, String::new()));
     }
     match trimmed.split_once('/') {
         Some((bucket, key)) => Ok((Some(bucket.to_string()), key.to_string())),
@@ -424,7 +426,7 @@ async fn stored_s3_secret(
 
 // ---------- XML Parsing ----------
 
-fn push_xml_ref(out: &mut String, e: &quick_xml::events::BytesRef<'_>) {
+pub(crate) fn push_xml_ref(out: &mut String, e: &quick_xml::events::BytesRef<'_>) {
     if let Ok(Some(ch)) = e.resolve_char_ref() {
         out.push(ch);
         return;
