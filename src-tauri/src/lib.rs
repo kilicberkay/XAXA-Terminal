@@ -189,8 +189,10 @@ fn set_start_minimized(app: AppHandle, enabled: bool) -> types::CmdResult<()> {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         std::fs::write(&path, b"1").map_err(|e| e.to_string())?;
-    } else if path.exists() {
-        let _ = std::fs::remove_file(&path);
+    } else if let Err(e) = std::fs::remove_file(&path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(e.to_string());
     }
     Ok(())
 }
