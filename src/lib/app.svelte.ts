@@ -33,6 +33,7 @@ import {
   type SshWarningEvent,
   type TermExitEvent,
   type TermOutput,
+  type TlsCertInfo,
   type VncClosedEvent,
   type VncConnectRequest,
   type WebDavConnectRequest,
@@ -3515,17 +3516,6 @@ export async function openWorkspace(id: string): Promise<boolean> {
 // ---- Connect flow and dialogs ----
 
 export type SecretKind = "password" | "passphrase" | "proxyPassword";
-/** FTPS/FTPES (err.ftp.certUntrusted) or RDP (certUntrusted result) certificate that failed verification */
-export interface TlsCertInfo {
-  host: string;
-  port: number;
-  /** SHA-256, colon-separated hex */
-  fingerprint: string;
-  reason: "unknownCa" | "expired" | "hostname" | "invalid";
-  /** The fingerprint pinned before; non-empty: the certificate changed */
-  previous: string;
-}
-
 function tlsCertInfo(raw: string): TlsCertInfo | null {
   const json = raw.startsWith("err.ftp.certUntrusted|") ? raw.slice("err.ftp.certUntrusted|".length) : null;
   if (!json) return null;

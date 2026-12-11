@@ -225,10 +225,7 @@ export interface WebDavConnectRequest {
   saveSecret: boolean;
 }
 
-export type WebDavConnectResult =
-  | { status: "connected"; connId: string }
-  | { status: "needSecret" }
-  | { status: "authFailed"; message: string };
+export type WebDavConnectResult = S3ConnectResult;
 
 export interface VncConnectRequest {
   host: string;
@@ -252,7 +249,8 @@ export interface VncClipboardEvent {
 
 export interface VncClosedEvent {
   connId: string;
-  reason: string;
+  /** null: closed without an error */
+  reason: string | null;
 }
 
 export interface RdpConnectRequest {
@@ -273,20 +271,21 @@ export type RdpConnectResult =
   | { status: "connected"; connId: string; width: number; height: number; name: string }
   | { status: "needSecret" }
   | { status: "authFailed"; message: string }
-  /** Certificate refused by verification and not the pinned one; previous non-empty: the certificate changed */
-  | {
-      status: "certUntrusted";
-      host: string;
-      port: number;
-      fingerprint: string;
-      reason: "unknownCa" | "expired" | "hostname" | "invalid";
-      previous: string;
-    };
+  /** Certificate refused by verification and not the pinned one */
+  | ({ status: "certUntrusted" } & TlsCertInfo);
 
-export interface RdpClosedEvent {
-  connId: string;
-  reason: string | null;
+/** FTPS/FTPES (err.ftp.certUntrusted) or RDP (certUntrusted result) certificate that failed verification */
+export interface TlsCertInfo {
+  host: string;
+  port: number;
+  /** SHA-256, colon-separated hex */
+  fingerprint: string;
+  reason: "unknownCa" | "expired" | "hostname" | "invalid";
+  /** The fingerprint pinned before; non-empty: the certificate changed */
+  previous: string;
 }
+
+export type RdpClosedEvent = VncClosedEvent;
 
 export interface ContainerInfo {
   id: string;
