@@ -1209,9 +1209,7 @@ impl Vault {
         self.data()?;
         let bytes =
             crate::types::read_bytes_capped(path, MAX_IMPORT_BYTES).map_err(|e| match e {
-                crate::types::ReadCappedErr::NotFile => {
-                    crate::err!("err.fs.read", error = "not a regular file")
-                }
+                crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
                 crate::types::ReadCappedErr::TooBig => "err.fs.tooBig".to_string(),
                 crate::types::ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
             })?;

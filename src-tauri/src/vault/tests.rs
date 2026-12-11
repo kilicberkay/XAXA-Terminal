@@ -1730,10 +1730,9 @@ fn import_rejects_bad_files() {
     assert_eq!(v.import(&f, PW).unwrap_err(), "err.fs.tooBig");
     sparse.set_len(MAX_IMPORT_BYTES).unwrap();
     assert_eq!(v.import(&f, PW).unwrap_err(), UNKNOWN_FORMAT);
-    assert!(
-        v.import(&t.0.display().to_string(), PW)
-            .unwrap_err()
-            .starts_with("err.fs.read|")
+    assert_eq!(
+        v.import(&t.0.display().to_string(), PW).unwrap_err(),
+        "err.fs.invalidPath"
     );
     // Failed imports change neither the vault nor the wrong-password counter.
     assert_eq!(snippet_ids(&v), ["s1"]);
