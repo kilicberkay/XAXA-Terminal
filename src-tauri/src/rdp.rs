@@ -36,6 +36,7 @@ use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::ssh::{self, SshState};
 use crate::types::CmdResult;
+use crate::vnc::{RECT_HEADER_LEN, encode_resize_frame, new_rect_frame, set_opaque};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 const INPUT_QUEUE_CAP: usize = 256;
@@ -46,9 +47,6 @@ const MIN_WIDTH: u16 = 640;
 const MAX_WIDTH: u16 = 3840;
 const MIN_HEIGHT: u16 = 480;
 const MAX_HEIGHT: u16 = 2160;
-
-const OP_RECT: u8 = 1;
-const OP_RESIZE: u8 = 3;
 
 /// Zero-cost `Sync` adapter for `AsyncRead + AsyncWrite + Send + Unpin` streams
 /// (such as `russh::ChannelStream<Msg>`), required by `ironrdp_tokio::TokioStream`.
@@ -277,33 +275,17 @@ pub(crate) fn encode_dirty_rect_frame(
         return None;
     }
 
-    let mut frame = Vec::with_capacity(9 + pixel_bytes);
-    frame.push(OP_RECT);
-    frame.extend_from_slice(&x.to_le_bytes());
-    frame.extend_from_slice(&y.to_le_bytes());
-    frame.extend_from_slice(&w.to_le_bytes());
-    frame.extend_from_slice(&h.to_le_bytes());
-
+    let mut frame = new_rect_frame(x, y, w, h, pixel_bytes);
     let x_offset = usize::from(x) * 4;
-    for row in usize::from(y)..usize::from(y) + usize::from(h) {
-        let start = row * stride + x_offset;
-        let end = start + row_bytes;
-        frame.extend_from_slice(&fb_data[start..end]);
+    for (i, dst) in frame[RECT_HEADER_LEN..]
+        .chunks_exact_mut(row_bytes)
+        .enumerate()
+    {
+        let start = (usize::from(y) + i) * stride + x_offset;
+        dst.copy_from_slice(&fb_data[start..start + row_bytes]);
     }
-    // Force alpha byte to 0xFF so pixels render opaque in Canvas ImageData.
-    for px in frame[9..].as_chunks_mut::<4>().0 {
-        px[3] = 0xFF;
-    }
+    set_opaque(&mut frame);
     Some(frame)
-}
-
-/// `[3u8, w: u16le, h: u16le]`
-pub(crate) fn encode_resize_frame(w: u16, h: u16) -> Vec<u8> {
-    let mut frame = Vec::with_capacity(5);
-    frame.push(OP_RESIZE);
-    frame.extend_from_slice(&w.to_le_bytes());
-    frame.extend_from_slice(&h.to_le_bytes());
-    frame
 }
 
 // ---------- IronRDP Configuration & Input Translation ----------
@@ -1064,6 +1046,7 @@ pub fn rdp_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vnc::{OP_RECT, OP_RESIZE};
 
     #[test]
     fn dirty_rect_extraction_and_binary_frame_encoding() {

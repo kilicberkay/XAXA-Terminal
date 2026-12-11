@@ -35,9 +35,11 @@ const ENC_COPYRECT: i32 = 1;
 const ENC_ZLIB: i32 = 6;
 const ENC_DESKTOP_SIZE: i32 = -223;
 
-const OP_RECT: u8 = 1;
+pub(crate) const OP_RECT: u8 = 1;
 const OP_COPYRECT: u8 = 2;
-const OP_RESIZE: u8 = 3;
+pub(crate) const OP_RESIZE: u8 = 3;
+/// Length of the `[op, x, y, w, h]` header in front of a rect frame's pixels.
+pub(crate) const RECT_HEADER_LEN: usize = 9;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -171,19 +173,30 @@ pub(crate) fn vnc_des_encrypt(password: &str, challenge: &[u8; 16]) -> [u8; 16] 
 
 // ---------- Binary Frame Encoding (Rust -> Frontend Channel) ----------
 
-/// `[1u8, x: u16le, y: u16le, w: u16le, h: u16le, ...RGBA pixels (w*h*4 bytes)]`
-/// Forces alpha byte to `0xFF` so 24-bit TrueColor pixels render opaque in Canvas `ImageData`.
-pub(crate) fn encode_rect_frame(x: u16, y: u16, w: u16, h: u16, pixels: &mut [u8]) -> Vec<u8> {
-    for px in pixels.as_chunks_mut::<4>().0 {
+/// `[1u8, x: u16le, y: u16le, w: u16le, h: u16le, ...RGBA pixels (w*h*4 bytes)]` with zeroed pixels,
+/// so callers fill `frame[RECT_HEADER_LEN..]` in place and then call `set_opaque`.
+pub(crate) fn new_rect_frame(x: u16, y: u16, w: u16, h: u16, pixel_bytes: usize) -> Vec<u8> {
+    let mut frame = vec![0u8; RECT_HEADER_LEN + pixel_bytes];
+    frame[0] = OP_RECT;
+    for (i, v) in [x, y, w, h].into_iter().enumerate() {
+        frame[1 + 2 * i..3 + 2 * i].copy_from_slice(&v.to_le_bytes());
+    }
+    frame
+}
+
+/// Forces the alpha byte of every pixel in a rect frame to `0xFF` so 24-bit TrueColor pixels render
+/// opaque in Canvas `ImageData`.
+pub(crate) fn set_opaque(frame: &mut [u8]) {
+    for px in frame[RECT_HEADER_LEN..].as_chunks_mut::<4>().0 {
         px[3] = 0xFF;
     }
-    let mut frame = Vec::with_capacity(9 + pixels.len());
-    frame.push(OP_RECT);
-    frame.extend_from_slice(&x.to_le_bytes());
-    frame.extend_from_slice(&y.to_le_bytes());
-    frame.extend_from_slice(&w.to_le_bytes());
-    frame.extend_from_slice(&h.to_le_bytes());
-    frame.extend_from_slice(pixels);
+}
+
+#[cfg(test)]
+fn encode_rect_frame(x: u16, y: u16, w: u16, h: u16, pixels: &mut [u8]) -> Vec<u8> {
+    let mut frame = new_rect_frame(x, y, w, h, pixels.len());
+    frame[RECT_HEADER_LEN..].copy_from_slice(pixels);
+    set_opaque(&mut frame);
     frame
 }
 
@@ -513,14 +526,15 @@ async fn rfb_handshake<S: AsyncRead + AsyncWrite + Unpin>(
 
 // ---------- Framebuffer Rect Decoding ----------
 
+/// Inflates exactly `out.len()` bytes from `compressed` into `out`.
 fn decompress_zlib_rect(
     decompressor: &mut Decompress,
     compressed: &[u8],
-    expected_len: usize,
-) -> io::Result<Vec<u8>> {
-    let mut out = vec![0u8; expected_len];
+    out: &mut [u8],
+) -> io::Result<()> {
+    let expected_len = out.len();
     if expected_len == 0 {
-        return Ok(out);
+        return Ok(());
     }
     let start_in = decompressor.total_in();
     let start_out = decompressor.total_out();
@@ -554,7 +568,7 @@ fn decompress_zlib_rect(
             format!("zlib rect size mismatch: got {final_out}, expected {expected_len}"),
         ));
     }
-    Ok(out)
+    Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -592,15 +606,10 @@ async fn read_framebuffer_rect<R: AsyncRead + Unpin>(
                     "raw rect exceeds maximum frame size",
                 ));
             }
-            let mut pixels = vec![0u8; pixel_bytes];
-            reader.read_exact(&mut pixels).await?;
-            Ok(DecodedRect::Frame(encode_rect_frame(
-                x,
-                y,
-                w,
-                h,
-                &mut pixels,
-            )))
+            let mut frame = new_rect_frame(x, y, w, h, pixel_bytes);
+            reader.read_exact(&mut frame[RECT_HEADER_LEN..]).await?;
+            set_opaque(&mut frame);
+            Ok(DecodedRect::Frame(frame))
         }
         ENC_COPYRECT => {
             let mut src = [0u8; 4];
@@ -633,14 +642,10 @@ async fn read_framebuffer_rect<R: AsyncRead + Unpin>(
             }
             let mut compressed = vec![0u8; zlen];
             reader.read_exact(&mut compressed).await?;
-            let mut pixels = decompress_zlib_rect(decompressor, &compressed, pixel_bytes)?;
-            Ok(DecodedRect::Frame(encode_rect_frame(
-                x,
-                y,
-                w,
-                h,
-                &mut pixels,
-            )))
+            let mut frame = new_rect_frame(x, y, w, h, pixel_bytes);
+            decompress_zlib_rect(decompressor, &compressed, &mut frame[RECT_HEADER_LEN..])?;
+            set_opaque(&mut frame);
+            Ok(DecodedRect::Frame(frame))
         }
         ENC_DESKTOP_SIZE => Ok(DecodedRect::Resize {
             width: w,
