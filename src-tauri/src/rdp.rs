@@ -31,10 +31,10 @@ use tokio::task::JoinHandle;
 use tokio_rustls::client::TlsStream;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::ftp::RejectedCert;
 use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::ssh::{self, SshState};
+use crate::tls::RejectedCert;
 use crate::types::CmdResult;
 use crate::vnc::{RECT_HEADER_LEN, encode_resize_frame, new_rect_frame, set_opaque};
 
@@ -354,7 +354,7 @@ fn tls_server_name(host: &str) -> &str {
 /// Vault key of a pinned RDP certificate: the FTPS key with an `rdp:` prefix, so an RDP and an FTPS server
 /// on the same host:port never share a pin.
 fn rdp_cert_pin_key(host: &str, port: u16) -> String {
-    format!("rdp:{}", crate::ftp::cert_pin_key(host, port))
+    format!("rdp:{}", crate::tls::cert_pin_key(host, port))
 }
 
 /// The certificate's subjectPublicKey bits, which CredSSP binds to (what `ironrdp_tls::upgrade` returned),
@@ -382,10 +382,10 @@ async fn tls_upgrade<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let (mut config, rejected) = crate::ftp::build_tls_config(pin)?;
+    let (mut config, rejected) = crate::tls::build_tls_config(pin)?;
     // CredSSP does not support TLS session resumption (MS-CSSP 3.1.5).
     config.resumption = rustls::client::Resumption::disabled();
-    let name = rustls_pki_types::ServerName::try_from(server_name.to_owned())
+    let name = rustls::pki_types::ServerName::try_from(server_name.to_owned())
         .map_err(|e| e.to_string())?;
     let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
     let mut tls = match connector.connect(name, stream).await {
@@ -768,7 +768,7 @@ where
     } = opts;
 
     let config = build_config(username, (*password).clone(), domain, width, height);
-    let pin = crate::ftp::cert_pin(rdp_cert_pin_key(&host, port)).await;
+    let pin = crate::tls::cert_pin(rdp_cert_pin_key(&host, port)).await;
     let previous = pin.clone().unwrap_or_default();
 
     // `ironrdp_tokio::connect_finalize` is not `Send` (it holds `&mut dyn AsyncNetworkClient`),
@@ -934,10 +934,10 @@ pub async fn rdp_trust_cert(host: String, port: u16, fingerprint: String) -> Cmd
     if port == 0 {
         return Err("err.common.port".into());
     }
-    if !crate::ftp::is_cert_fingerprint(&fingerprint) {
+    if !crate::tls::is_cert_fingerprint(&fingerprint) {
         return Err(crate::err!("err.ftp.certFingerprint"));
     }
-    crate::ftp::pin_cert(rdp_cert_pin_key(host, port), fingerprint).await
+    crate::tls::pin_cert(rdp_cert_pin_key(host, port), fingerprint).await
 }
 
 #[tauri::command]
@@ -1231,8 +1231,8 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
 
     /// Runs the client TLS upgrade against an in-memory TLS server (any byte stream, like the SSH tunnel).
     async fn upgrade_with_pin(pin: Option<&str>) -> Result<Result<Vec<u8>, RejectedCert>, String> {
-        use rustls_pki_types::pem::PemObject;
-        use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
         #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let config = rustls::ServerConfig::builder_with_provider(provider)
@@ -1286,7 +1286,7 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
         assert_eq!(rdp_cert_pin_key("::1", 3389), "rdp:[::1]:3389");
         assert_ne!(
             rdp_cert_pin_key("192.0.2.10", 990),
-            crate::ftp::cert_pin_key("192.0.2.10", 990)
+            crate::tls::cert_pin_key("192.0.2.10", 990)
         );
         assert!(server_public_key(b"not a certificate").is_err());
     }

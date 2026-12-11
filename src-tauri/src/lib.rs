@@ -23,6 +23,7 @@ mod sshconfig;
 mod stats;
 mod telnet;
 mod term;
+mod tls;
 mod totp;
 mod types;
 mod vault;
