@@ -1273,7 +1273,9 @@ pub(crate) async fn read_capped_text(resp: reqwest::Response, proto: &str) -> Cm
     String::from_utf8(buf).map_err(|_| "err.fs.notUtf8".into())
 }
 
-/// Writes a download body to `local`, reporting `(done, total)` progress at most every `PROGRESS_INTERVAL`.
+/// Writes a download body into a part file next to `local` and renames it over `local` when complete: a failed
+/// transfer leaves an existing file untouched and removes the part. Reports `(done, total)` progress at most every
+/// `PROGRESS_INTERVAL`.
 pub(crate) async fn download_to_file<B: AsRef<[u8]>, E: std::fmt::Display>(
     mut body: impl futures_util::Stream<Item = Result<B, E>> + Unpin,
     total: u64,
@@ -1289,30 +1291,52 @@ pub(crate) async fn download_to_file<B: AsRef<[u8]>, E: std::fmt::Display>(
             .map_err(|e| format!("Failed to create directory: {e}"))?;
     }
 
-    let mut file = tokio::fs::File::create(local)
-        .await
-        .map_err(|e| format!("Failed to create local file: {e}"))?;
-
-    progress(0, total);
-    let mut done: u64 = 0;
-    let mut last_emit = Instant::now();
-    while let Some(chunk) = body.next().await {
-        let chunk = chunk.map_err(|e| format!("{proto} download failed: {e}"))?;
-        let chunk = chunk.as_ref();
-        file.write_all(chunk)
+    // A fixed-length name: appending to a long file name could exceed the file system's name limit.
+    let part = local.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()));
+    let result = async {
+        let mut file = tokio::fs::File::create_new(&part)
+            .await
+            .map_err(|e| format!("Failed to create local file: {e}"))?;
+        progress(0, total);
+        let mut done: u64 = 0;
+        let mut last_emit = Instant::now();
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk.map_err(|e| format!("{proto} download failed: {e}"))?;
+            let chunk = chunk.as_ref();
+            file.write_all(chunk)
+                .await
+                .map_err(|e| format!("Failed to write local file: {e}"))?;
+            done += chunk.len() as u64;
+            if last_emit.elapsed() >= PROGRESS_INTERVAL {
+                progress(done, total.max(done));
+                last_emit = Instant::now();
+            }
+        }
+        file.flush()
+            .await
+            .map_err(|e| format!("Failed to flush local file: {e}"))?;
+        // On disk before the rename makes it the real file: a crash must not leave a renamed, empty file.
+        file.sync_all()
+            .await
+            .map_err(|e| format!("Failed to flush local file: {e}"))?;
+        // Closed first: Windows cannot rename an open file.
+        drop(file);
+        tokio::fs::rename(&part, local)
             .await
             .map_err(|e| format!("Failed to write local file: {e}"))?;
-        done += chunk.len() as u64;
-        if last_emit.elapsed() >= PROGRESS_INTERVAL {
+        Ok::<_, String>(done)
+    }
+    .await;
+    match result {
+        Ok(done) => {
             progress(done, total.max(done));
-            last_emit = Instant::now();
+            Ok(())
+        }
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&part).await;
+            Err(e)
         }
     }
-    file.flush()
-        .await
-        .map_err(|e| format!("Failed to flush local file: {e}"))?;
-    progress(done, total.max(done));
-    Ok(())
 }
 
 /// Upload body streamed from `file` with progress events.
@@ -1489,6 +1513,54 @@ mod tests {
             sig.authorization,
             "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"
         );
+    }
+
+    fn part_files(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".part"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn download_replaces_the_target_only_when_complete() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("sub/file.txt");
+        let chunks: Vec<Result<&[u8], String>> = vec![Ok(b"new "), Ok(b"content")];
+        let last = std::sync::Mutex::new((0, 0));
+        download_to_file(
+            futures_util::stream::iter(chunks),
+            11,
+            &local,
+            "S3",
+            |done, total| *last.lock().unwrap() = (done, total),
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&local).unwrap(), b"new content");
+        assert_eq!(*last.lock().unwrap(), (11, 11));
+        assert!(part_files(local.parent().unwrap()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn failed_download_keeps_the_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("file.txt");
+        std::fs::write(&local, b"old content").unwrap();
+        let chunks: Vec<Result<&[u8], String>> = vec![Ok(b"partial"), Err("reset".into())];
+        let err = download_to_file(
+            futures_util::stream::iter(chunks),
+            100,
+            &local,
+            "S3",
+            |_, _| {},
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, "S3 download failed: reset");
+        assert_eq!(std::fs::read(&local).unwrap(), b"old content");
+        assert!(part_files(dir.path()).is_empty());
     }
 
     #[test]
