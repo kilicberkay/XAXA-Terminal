@@ -105,6 +105,37 @@ describe("session record (xaxa.session)", () => {
     expect(raw).not.toContain("root");
   });
 
+  it("FTP, S3, WebDAV, VNC and RDP tabs are stored by profile id, quick ones are skipped, and they restore", async () => {
+    const own = (id: string, protocol: Profile["protocol"], port: number): Profile => ({ ...prof(id), protocol, port });
+    const profiles = [own("f", "ftp", 21), own("s", "s3", 443), own("w", "webdav", 80), own("v", "vnc", 5900), own("r", "rdp", 3389)];
+    const desk = { width: 800, height: 600, name: "desk" };
+    const handlers = () => {
+      a.io.handlers.ftp_connect = () => "f1";
+      a.io.handlers.s3_connect = () => ({ status: "connected", connId: "s1" });
+      a.io.handlers.webdav_connect = () => ({ status: "connected", connId: "w1" });
+      a.io.handlers.vnc_connect = () => ({ status: "connected", connId: "v1", ...desk });
+      a.io.handlers.rdp_connect = () => ({ status: "connected", connId: "r1", ...desk });
+    };
+    await unlock(profiles);
+    handlers();
+    for (const p of profiles) await a.openProfile(p);
+    a.quickConnect("vnc://192.0.2.5");
+    await settle();
+    await persist();
+    const kinds = ["ftp", "s3", "webdav", "vnc", "rdp"];
+    expect(saved().tabs.map((t: { kind: string; profileId: string }) => [t.kind, t.profileId])).toEqual(
+      kinds.map((k, i) => [k, profiles[i]!.id]),
+    );
+
+    const stored = localStorage.getItem(SESSION)!;
+    await disposeApp(a);
+    a = await loadApp();
+    localStorage.setItem(SESSION, stored);
+    handlers();
+    await unlock(profiles);
+    expect(a.app.tabs.map((t) => [t.kind, t.title, a.tabStatus(t)])).toEqual(kinds.map((k, i) => [k, profiles[i]!.name, "connected"]));
+  });
+
   it("active -1 if the active tab is a quick connection", async () => {
     await unlock();
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
@@ -162,6 +193,7 @@ describe("restore", () => {
         { kind: "sftp", profileId: "p1", sidePanel: false },
         { kind: "forwards" },
         { kind: "unknown" },
+        { kind: "constructor", profileId: "p1" },
         null,
         "text",
       ],

@@ -1209,30 +1209,17 @@ export function closeTab(id: string, remember = true): void {
   if (remember) rememberClosed(tab);
   if (remember && (tab.req || tab.ftpReq || tab.s3Req || tab.webdavReq || tab.vncReq || tab.rdpReq || tab.telnet || tab.serial))
     record("tab.close", tab.title, { target: paneTarget(tab), restore: { kind: "tab", snapshot: closedSnapshot(tab) } });
-  if (tab.kind === "vnc" || tab.kind === "rdp") {
-    vncFrameSinks.delete(tab.id);
+  if (ownsConn(tab.kind)) {
+    const desktop = tab.kind === "vnc" || tab.kind === "rdp";
+    if (desktop) vncFrameSinks.delete(tab.id);
     if (tab.connId) {
       const connId = tab.connId;
       if (app.connections[connId]?.status === "connected") record("conn.close", tab.title, { target: paneTarget(tab) });
       delete app.connections[connId];
-      if (tab.kind === "rdp") api.rdpDisconnect(connId).catch(() => {});
-      else api.vncDisconnect(connId).catch(() => {});
-    }
-    return;
-  }
-  if (tab.kind === "ftp" || tab.kind === "s3" || tab.kind === "webdav") {
-    if (tab.connId) {
-      const connId = tab.connId;
-      if (app.connections[connId]?.status === "connected") record("conn.close", tab.title, { target: paneTarget(tab) });
-      delete app.connections[connId];
+      const disconnect = OWN_CONN_DISCONNECT[tab.kind];
       // A paused upload's part sits under its real name on the server: delete it before the connection goes
-      const disconnect =
-        tab.kind === "s3"
-          ? () => api.s3Disconnect(connId)
-          : tab.kind === "webdav"
-            ? () => api.webdavDisconnect(connId)
-            : () => api.ftpDisconnect(connId);
-      void dropConn(connId).then(() => disconnect().catch(() => {}));
+      if (desktop) disconnect(connId).catch(() => {});
+      else void dropConn(connId).then(() => disconnect(connId).catch(() => {}));
     }
     return;
   }
@@ -2151,9 +2138,21 @@ function startSavedTunnels(tab: Tab, connId: string): void {
 
 // ---- Connections ----
 
+/** Tab kinds that own their backend connection (one per tab, never shared with panes) and how it is closed */
+const OWN_CONN_DISCONNECT = {
+  ftp: (connId: string) => api.ftpDisconnect(connId),
+  s3: (connId: string) => api.s3Disconnect(connId),
+  webdav: (connId: string) => api.webdavDisconnect(connId),
+  vnc: (connId: string) => api.vncDisconnect(connId),
+  rdp: (connId: string) => api.rdpDisconnect(connId),
+} satisfies Partial<Record<TabKind, (connId: string) => Promise<void>>>;
+type OwnConnKind = keyof typeof OWN_CONN_DISCONNECT;
+/** hasOwn, not `in`: restored session kinds are untrusted ("constructor" must not match) */
+const ownsConn = (kind: string): kind is OwnConnKind => Object.hasOwn(OWN_CONN_DISCONNECT, kind);
+
 export const liveConnections = (): { connId: string; label: string }[] =>
   Object.entries(app.connections)
-    .filter(([connId, c]) => c.status === "connected" && !app.tabs.some((t) => (t.kind === "ftp" || t.kind === "s3" || t.kind === "webdav" || t.kind === "vnc" || t.kind === "rdp") && t.connId === connId))
+    .filter(([connId, c]) => c.status === "connected" && !app.tabs.some((t) => ownsConn(t.kind) && t.connId === connId))
     .map(([connId, c]) => ({ connId, label: c.label }));
 
 export interface LiveSession {
@@ -2172,7 +2171,7 @@ export function liveSessions(): LiveSession[] {
   const out: LiveSession[] = [];
   const nonSshConnIds = new Set<string>();
   for (const tab of app.tabs) {
-    if ((tab.kind === "ftp" || tab.kind === "s3" || tab.kind === "webdav" || tab.kind === "vnc" || tab.kind === "rdp") && tab.connId) nonSshConnIds.add(tab.connId);
+    if (ownsConn(tab.kind) && tab.connId) nonSshConnIds.add(tab.connId);
   }
   for (const [connId, c] of Object.entries(app.connections)) {
     if (c.status !== "connected" || nonSshConnIds.has(connId)) continue;
@@ -2255,29 +2254,13 @@ export function disconnectSession(session: LiveSession): void {
     api.sshDisconnect(session.connId).catch((e) => toast(errorText(e), "error"));
     return;
   }
-  if (isFileProtocol(session.protocol) && session.connId) {
+  const p = session.protocol;
+  const kind = p === "ftps" || p === "ftpes" ? "ftp" : p === "webdavs" ? "webdav" : p;
+  if (ownsConn(kind) && session.connId) {
     const conn = app.connections[session.connId];
     if (conn) conn.status = "closed";
-    pauseConnTransfers(session.connId);
-    const disconnect =
-      session.protocol === "s3"
-        ? api.s3Disconnect(session.connId)
-        : session.protocol === "webdav" || session.protocol === "webdavs"
-          ? api.webdavDisconnect(session.connId)
-          : api.ftpDisconnect(session.connId);
-    disconnect.catch((e) => toast(errorText(e), "error"));
-    return;
-  }
-  if (session.protocol === "vnc" && session.connId) {
-    const conn = app.connections[session.connId];
-    if (conn) conn.status = "closed";
-    api.vncDisconnect(session.connId).catch((e) => toast(errorText(e), "error"));
-    return;
-  }
-  if (session.protocol === "rdp" && session.connId) {
-    const conn = app.connections[session.connId];
-    if (conn) conn.status = "closed";
-    api.rdpDisconnect(session.connId).catch((e) => toast(errorText(e), "error"));
+    if (isFileProtocol(p)) pauseConnTransfers(session.connId);
+    OWN_CONN_DISCONNECT[kind](session.connId).catch((e) => toast(errorText(e), "error"));
     return;
   }
   if (session.tabId) closeTab(session.tabId);
@@ -3215,7 +3198,7 @@ function snapshot(): SavedSession {
     const t = app.tabs.find((x) => x.id === id);
     if (!t) continue;
     const profileId = t.req?.profileId ?? t.ftpReq?.profileId ?? t.s3Req?.profileId ?? t.webdavReq?.profileId ?? t.vncReq?.profileId ?? t.rdpReq?.profileId ?? null;
-    if ((t.kind === "ssh" || t.kind === "sftp" || t.kind === "ftp" || t.kind === "s3" || t.kind === "webdav" || t.kind === "vnc" || t.kind === "rdp") && !profileId) continue; // quick connection
+    if ((t.kind === "ssh" || t.kind === "sftp" || ownsConn(t.kind)) && !profileId) continue; // quick connection
     if (id === app.activeId) out.active = out.tabs.length;
     out.tabs.push({
       kind: t.kind,
@@ -3346,7 +3329,7 @@ async function openSavedTabs(
       const p = app.profiles.find((x) => x.id === s.profileId);
       if (!p) continue;
       pending = openProfile(p, s.kind);
-    } else if (s.kind === "ftp" || s.kind === "s3" || s.kind === "webdav" || s.kind === "vnc" || s.kind === "rdp") {
+    } else if (ownsConn(s.kind)) {
       const p = app.profiles.find((x) => x.id === s.profileId);
       if (!p) continue;
       pending = openProfile(p, "ssh");
