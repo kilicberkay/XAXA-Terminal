@@ -126,9 +126,11 @@ fn read_ssh_key_file(path: &Path) -> CmdResult<Zeroizing<String>> {
             ReadCappedErr::Io(io) => crate::err!("err.ssh.keyFileRead", error = io),
         })?,
     );
+    // Validate the borrowed bytes: a FromUtf8Error would carry an unzeroed copy of the key.
     let pem = Zeroizing::new(
-        String::from_utf8(raw.to_vec())
-            .map_err(|e| crate::err!("err.ssh.keyFileRead", error = e))?,
+        std::str::from_utf8(&raw)
+            .map_err(|e| crate::err!("err.ssh.keyFileRead", error = e))?
+            .to_owned(),
     );
     validate_ssh_key(&pem)?;
     Ok(pem)
