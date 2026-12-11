@@ -1915,8 +1915,11 @@ async fn authenticate(
                 auto_detected,
             }) = cert
             {
+                // For RSA the hash picks both the certificate algorithm name and the signature.
+                let hash = rsa_hash(h, key.public_key()).await;
+                let cert_key = PrivateKeyWithHashAlg::new(key.clone(), hash);
                 let cert_res =
-                    auth_reply(h.authenticate_openssh_cert(user, key.clone(), *cert)).await?;
+                    auth_reply(h.authenticate_openssh_cert(user, cert_key, *cert)).await?;
                 if auto_detected
                     && matches!(
                         cert_res,
@@ -1926,7 +1929,6 @@ async fn authenticate(
                         }
                     )
                 {
-                    let hash = rsa_hash(h, key.public_key()).await;
                     let key = PrivateKeyWithHashAlg::new(key, hash);
                     auth_reply(h.authenticate_publickey(user, key)).await?
                 } else {
