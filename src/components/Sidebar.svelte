@@ -279,8 +279,23 @@
     return favs.length && !searching ? [{ path: FAVORITES, depth: 0, list: favs, total: favs.length }, ...sections] : sections;
   });
 
-  // Bulk actions apply only to visible (search-matching) selected rows, so a hidden profile is not deleted by mistake
-  const visibleIds = $derived(new Set(groups.flatMap((s) => s.list.map((p) => p.id))));
+  /** Rows on screen: search-matching and not inside a collapsed group (a lone Ungrouped list has no header to collapse) */
+  const visibleIds = $derived(
+    new Set(
+      groups
+        .filter(
+          (s) =>
+            searching ||
+            (!ancestors(s.path).some((a) => collapsed[a]) &&
+              (!collapsed[s.path] || (groups.length === 1 && s.path === UNGROUPED))),
+        )
+        .flatMap((s) => s.list.map((p) => p.id)),
+    ),
+  );
+  // Rows leaving the screen (search, collapse, delete) leave the selection, so bulk actions never hit hidden rows
+  $effect(() => {
+    if (selectedIds.some((id) => !visibleIds.has(id))) selectedIds = selectedIds.filter((id) => visibleIds.has(id));
+  });
   const selectedProfiles = $derived(app.profiles.filter((p) => selectedIds.includes(p.id) && visibleIds.has(p.id)));
   const inGroup = (g: string) => app.profiles.filter((p) => underGroup(groupPath(p), g));
   const rowsOf = (el: HTMLElement) => [...(el.closest("nav")?.querySelectorAll<HTMLElement>("[data-row]") ?? [])];
@@ -834,7 +849,12 @@
         {
           icon: "list-checks",
           label: t("sidebar.selectAll"),
-          run: () => (selectedIds = members.filter((p) => visibleIds.has(p.id)).map((p) => p.id)),
+          run: () => {
+            // The group and its subgroups open, so the selection stays on screen
+            for (const k of Object.keys(collapsed)) if (underGroup(k, group)) delete collapsed[k];
+            writeStore(COLLAPSED_KEY, JSON.stringify(collapsed));
+            selectedIds = members.filter((p) => visibleIds.has(p.id)).map((p) => p.id);
+          },
         },
         ...groupOnly,
         { icon: "folder-plus", label: t("sidebar.newGroup"), run: () => (renaming = { from: null, to: editable ? `${group}/` : "" }) },
@@ -1065,7 +1085,8 @@
   </div>
 
   <div aria-live="polite">
-    {#if selectedProfiles.length}
+    <!-- Only a multi-selection gets the bulk bar; a single row uses its context menu -->
+    {#if selectedProfiles.length > 1}
       <div class="flex h-8 items-center gap-1 border-b border-line pe-1.5 ps-3 text-xs text-subtle">
         <span class="flex-1 truncate">{t("sidebar.selectedCount", { count: selectedProfiles.length })}</span>
         <button
@@ -1092,10 +1113,15 @@
     {/if}
   </div>
 
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <!-- Esc is the keyboard equivalent of clicking the empty area -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
   <nav
     class="min-h-0 flex-1 overflow-y-auto p-1.5 text-sm {drag ? 'cursor-grabbing select-none' : ''}"
     aria-label={t("sidebar.sessionList")}
+    onclick={(e) => {
+      // Empty space below or between the rows clears the selection (not the click that ends a drag)
+      if (e.target === e.currentTarget && !suppressClick) selectedIds = [];
+    }}
     onkeydown={(e) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyA") {
         e.preventDefault();
@@ -1138,11 +1164,11 @@
             } else if ((e.key === back && isExpanded) || (e.key === forward && !isExpanded)) {
               e.preventDefault();
               if (!searching) toggleGroup(group);
-            } else if (e.key === "ArrowDown") {
-              // Into the group's rows (or the next header's)
+            } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              // To the next/previous row or header, so collapsed groups stay reachable
               e.preventDefault();
-              const from = e.currentTarget;
-              rowsOf(from).find((r) => from.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING)?.focus();
+              const items = [...(e.currentTarget.closest("nav")?.querySelectorAll<HTMLElement>("[data-row], [data-header]") ?? [])];
+              items[items.indexOf(e.currentTarget) + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
             }
           }}
         >
