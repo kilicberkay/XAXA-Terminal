@@ -1580,15 +1580,23 @@ pub async fn vault_change_password(current: String, next: String) -> CmdResult<(
 #[tauri::command]
 pub async fn vault_reset() -> CmdResult<()> {
     tokio::task::spawn_blocking(|| {
-        vault()?.reset()?;
-        global()?
-            .app
-            .state::<crate::ssh::SshState>()
-            .forget_session_keys();
+        reset_and_close_sessions()?;
         keychain::delete()
     })
     .await
     .map_err(|e| crate::err!("err.vault.write", error = e))?
+}
+
+/// Reset is allowed on the lock screen and lets anyone create a new vault: the old owner's live sessions (root shells,
+/// tunnels, transfers) must end with it, or the new vault would unlock straight into them. Sessions are closed even if
+/// the reset fails halfway (the vault file may already be gone). Blocking: call outside async code.
+pub(crate) fn reset_and_close_sessions() -> CmdResult<()> {
+    let app = &global()?.app;
+    // reset() locks first, so guard_locked keeps new sessions from opening while these close.
+    let res = vault()?.reset();
+    crate::close_all_sessions(app);
+    app.state::<crate::ssh::SshState>().forget_session_keys();
+    res
 }
 
 /// "Remember on this device": writes the unlocked vault's key to the OS keyring or deletes it from there.
@@ -3506,6 +3514,8 @@ mod tests {
         v.reset().unwrap();
         v.create(PW).unwrap();
         v.lock();
+        // Only reset makes a locked vault creatable again (vault_create is allowed on the lock screen)
+        assert_eq!(v.create(NEW_PW).unwrap_err(), "err.vault.exists");
         v.reset().unwrap();
         assert!(!v.path().exists());
         v.create(NEW_PW).unwrap();

@@ -1822,3 +1822,66 @@ async fn vault_location_move_and_back() {
     );
     app().unlisten(locked_l);
 }
+
+/// Reset (allowed on the lock screen) ends every live session: a new vault must not unlock into the old owner's
+/// shells, tunnels or SFTP. vault_create stays refused while the locked vault exists.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn vault_reset_closes_live_sessions() {
+    let (closed_listener, closed) = collect("ssh-closed").await;
+    let echo = echo_server().await;
+    let b = in_process(Opts::default()).await;
+    let c = connect_ok(&req(&b)).await;
+    let shell = open_shell(&c).await;
+    let port = free_port();
+    let fwd = start_forward(
+        &c,
+        json!({"kind": "local", "bindHost": "127.0.0.1", "bindPort": port,
+               "destHost": "127.0.0.1", "destPort": echo.port()}),
+    )
+    .await;
+    sftp::sftp_home(app().state(), app().state(), c.clone())
+        .await
+        .unwrap();
+
+    vault::vault_lock().await.unwrap();
+    assert_eq!(
+        vault::vault_create("another-password".into())
+            .await
+            .unwrap_err(),
+        "err.vault.exists"
+    );
+    // vault_reset minus the OS keyring step: the developer's real remembered key must stay untouched.
+    tokio::task::spawn_blocking(vault::reset_and_close_sessions)
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert!(app().state::<SshState>().handle(&c).is_err());
+    wait_event(&closed, "connId", &c).await;
+    assert_eq!(
+        term::term_write(app().state(), shell, "id\n".into()).unwrap_err(),
+        "err.term.notFound"
+    );
+    let forwards = serde_json::to_value(forward::forward_list(app().state()).unwrap()).unwrap();
+    assert!(
+        forwards
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["id"] != fwd.as_str())
+    );
+    let mut refused = false;
+    for _ in 0..50 {
+        if TcpStream::connect(("127.0.0.1", port)).await.is_err() {
+            refused = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(refused, "forward port should close");
+
+    // Restore the shared unlocked vault for the other tests.
+    vault::vault_create(MASTER.into()).await.unwrap();
+    app().unlisten(closed_listener);
+}

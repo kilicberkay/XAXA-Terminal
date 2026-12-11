@@ -194,7 +194,10 @@ describe("vault", () => {
     expect(a.io.of("vault_reset")).toHaveLength(1);
     expect(a.app).toMatchObject({ vault: "setup", profiles: [], snippets: [], recent: [], settingsOpen: false, editor: null, legacyProfiles: false });
     expect(localStorage.getItem("xaxa.recent")).toBeNull();
-    expect(a.app.tabs).toHaveLength(1); // open sessions keep running
+    // The backend ended every session: no tab is left to reach them, none can be reopened
+    expect(a.app.tabs).toEqual([]);
+    expect(a.app.activeId).toBeNull();
+    expect(a.closedTabCount()).toBe(0);
   });
 
   it("resetVault cancels open prompts, holds the transfer queue and drops kept editor text", async () => {

@@ -125,6 +125,21 @@ fn remove_dir(dir: &Path) {
     }
 }
 
+/// Stops every edit (quit, vault reset): no watcher keeps uploading once its sessions are gone.
+pub fn drop_all<R: Runtime>(app: &AppHandle<R>) {
+    let edits: Vec<Edit> = app
+        .state::<EditState>()
+        .edits
+        .lock()
+        .unwrap()
+        .drain()
+        .map(|(_, e)| e)
+        .collect();
+    for e in edits {
+        finish(app, e, None);
+    }
+}
+
 /// Called by ssh.rs when a connection closes: stops all edits of that connection.
 pub fn drop_conn<R: Runtime>(app: &AppHandle<R>, state: &EditState, conn_id: &str) {
     let mut map = state.edits.lock().unwrap();
