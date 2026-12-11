@@ -20,8 +20,8 @@ Report it privately through GitHub: [**Report a vulnerability**](https://github.
 Examples of what we want to hear about:
 
 - Vault cryptography, key handling or anything that exposes secrets in memory, on disk or in logs
-- Host key verification bypasses (`known_hosts`, ProxyJump hops, certificates)
-- Path traversal or unsafe file handling in SFTP, FTP, archives or the external editor round-trip
+- Host key or TLS certificate verification bypasses (`known_hosts`, ProxyJump hops, SSH certificates, FTPS and RDP certificate pinning)
+- Path traversal or unsafe file handling in SFTP, FTP, S3, WebDAV, archives, pasted image uploads or the external editor round-trip
 - Terminal escape-sequence injection (OSC 52, OSC 7, links) or IPC commands reachable from untrusted input
 - Update signature verification issues
 

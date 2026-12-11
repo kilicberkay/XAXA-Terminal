@@ -28,7 +28,7 @@ Project layout:
 | Path | Contents |
 | --- | --- |
 | `src/` | Svelte 5 + TypeScript frontend (`components/`, `lib/`, `locales/`) |
-| `src-tauri/` | Rust backend: SSH, SFTP, FTP, PTY, vault, importers |
+| `src-tauri/` | Rust backend: SSH, SFTP, FTP, S3, WebDAV, VNC, RDP, PTY, vault, importers |
 | `src-tauri/tests/e2e/` | Rust end-to-end tests against in-process and OpenSSH test servers |
 | `e2e-ui/` | WebDriver UI tests (`tauri-driver`) |
 | `packaging/` | Arch Linux `PKGBUILD`, Homebrew cask, Scoop and Winget manifest templates |

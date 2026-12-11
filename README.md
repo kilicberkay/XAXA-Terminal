@@ -5,7 +5,7 @@
   <img alt="XAXA Terminal — Your server. Direct." src="docs/brand/readme-header-light.svg" width="100%">
 </picture>
 
-### Local-only SSH, SFTP, FTP/FTPS, Telnet, serial and local terminal client for Windows, Linux and macOS.
+### Local-only SSH, SFTP, FTP/FTPS, S3, WebDAV, VNC, RDP, Telnet, serial and local terminal client for Windows, Linux and macOS.
 
 No account. No cloud. No telemetry. A lightweight, open-source alternative to MobaXterm,<br>
 built with Tauri 2 (Rust) and Svelte 5.
@@ -33,7 +33,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 ## Why XAXA
 
 - **Your infrastructure stays on your machine.** No account, no cloud sync, no backend, no analytics. Profiles, secrets, known hosts and snippets live in one local vault file encrypted with Argon2id and XChaCha20-Poly1305.
-- **Every protocol in one window.** SSH, SFTP, FTP/FTPS/FTPES, Telnet, serial ports and local shells, with a terminal, a dual-pane file manager and a tunnel manager side by side.
+- **Every protocol in one window.** SSH, SFTP, FTP/FTPS/FTPES, S3, WebDAV, VNC, RDP, Telnet, serial ports and local shells, with a terminal, a dual-pane file manager, remote desktop tabs and a tunnel manager side by side.
 - **Small and native.** A Rust backend on the system WebView instead of a bundled browser: the 0.9.13 Windows installer is 4.9 MiB, the macOS disk images 5.4–5.9 MiB and the `.deb`/`.rpm` packages 6.7 MiB.
 - **Bring your sessions with you.** Import hosts from `~/.ssh/config`, MobaXterm, PuTTY / KiTTY, WinSCP and FileZilla.
 
@@ -82,23 +82,28 @@ built with Tauri 2 (Rust) and Svelte 5.
 - Local shells: anything in `/etc/shells` on Linux and macOS; PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and WSL on Windows.
 - Saved **serial port** (COM / `/dev/tty*`) and Telnet profiles as terminal tabs, with automatic session logging and **Expect / auto-respond triggers**.
 - Automatic per-profile session logs with optional timestamps.
+- **Images for AI agents over SSH**: paste a clipboard image into an SSH pane and it is uploaded to the server's `/tmp`, with its path pasted for the agent to open; the files are removed when the connection closes.
 - **Keyword highlighting** (off by default): color words or regex matches in the output, with optional notifications when a background tab matches.
 
 ### Files
 
 - SFTP side panel next to the shell (with automatic **SCP fallback** for devices without an SFTP subsystem), or a full local ↔ remote dual-pane file manager with folder comparison, synchronized browsing and bookmarks.
-- Standalone FTP, FTPS and FTPES connections.
+- Standalone FTP, FTPS and FTPES, S3 / S3-compatible (AWS, MinIO, …) and WebDAV / WebDAVS connections.
 - Resumable transfer queue with parallel and speed limits, conflict rules and automatic retry of temporary errors.
 - Folder follow (OSC 7), external editor round-trip, built-in text editor, remote find, archive / extract and recursive `chmod` / `chown`.
 
 ### Connections
 
 - Password, private key, OpenSSH certificates, SSH agent (including FIDO2 / YubiKey hardware keys via `ssh-agent`) and keyboard-interactive / 2FA, with optional TOTP autofill.
-- ProxyJump chains, HTTP CONNECT and SOCKS5 proxies, local / remote / dynamic port forwarding.
+- ProxyJump chains, custom ProxyCommand (`cloudflared`, AWS SSM, `nc`), HTTP CONNECT and SOCKS5 proxies, local / remote / dynamic port forwarding.
 - X11 forwarding (`-X` / `-Y`); on Windows with an X server such as VcXsrv or X410.
 - Strict `known_hosts` verification with a built-in Known Hosts manager.
-- Session groups (nested), favorites, color tags, reusable SSH identity presets, tag-aware snippet ranking, quick connect (`user@host:port`, `ssh …`), CLI arguments (`--profile`, `--sftp`, `--local`, `ssh user@host`) and OS protocol handlers (`ssh://`, `sftp://`, `telnet://`; `ftp://`, `ftps://` and `ftpes://` links are accepted as arguments), tab restore.
+- Session groups (nested), favorites, color tags, reusable SSH identity presets, tag-aware snippet ranking, quick connect (`user@host:port`, `ssh …`, `vnc://`, `rdp://`, `s3://`, `webdav://`), CLI arguments (`--profile`, `--sftp`, `--local`, `ssh user@host`) and OS protocol handlers (`ssh://`, `sftp://`, `telnet://`; `ftp://`, `ftps://` and `ftpes://` links are accepted as arguments), tab restore.
 - **Synced vault auto-reload**: place `vault.xaxa` in a Syncthing / Nextcloud / iCloud / OneDrive folder and external changes are merged and reloaded live without conflicts.
+
+### Remote desktop
+
+- **VNC and RDP** tabs, directly or through an SSH jump host, with Fit / 1:1 scaling, view-only mode, special keys, screenshots and fullscreen.
 
 <details>
 <summary><b>Full feature reference</b></summary>
@@ -111,7 +116,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 - **Serial and Telnet**: serial ports with data bits, parity, stop bits and flow control; Telnet sessions as terminal tabs.
 - **Session logs**: record any session by hand (plain text or raw ANSI), or turn on automatic logging per SSH / Telnet profile: every connection is written to its own `<session name>_<date>_<time>.log` in a configurable folder, with an optional `[YYYY-MM-DD HH:MM:SS]` prefix per line.
 - **Keyword highlighting** (off by default): rules of words or regexes color matches in terminal output, with defaults for errors, warnings and success. A rule can also send a desktop notification when new output matches in a background tab. Copied text, logs and recordings stay unchanged.
-- **Clipboard**: optional Windows-style `Ctrl+C` / `Ctrl+V` (on by default on Windows), copy on select, middle-click paste, multi-line paste confirmation (skipped when the program uses bracketed paste), and opt-in OSC 52 clipboard access for remote tmux / vim.
+- **Clipboard**: optional Windows-style `Ctrl+C` / `Ctrl+V` (on by default on Windows), copy on select, middle-click paste, multi-line paste confirmation (skipped when the program uses bracketed paste), opt-in OSC 52 clipboard access for remote tmux / vim, and pasting clipboard images into SSH panes as uploaded files for AI agents on the server.
 - **Sessions**: groups and nested groups (`Staging/DB`), multi-select move and delete, sorting by name or recent use, quick connect (`host`, `host:port`, or an `ssh -p … -i … user@host` command), and tab restore on startup (can be turned off).
 - **Command palette**: `Ctrl+K` / `Ctrl+Shift+P` for sessions, tabs, terminal actions and transfers.
 - **Snippets**: reusable commands stored in the encrypted vault; run or paste them with one click.
@@ -119,28 +124,35 @@ built with Tauri 2 (Rust) and Svelte 5.
 
 #### SSH
 
-- **Authentication**: password, private key (with passphrase), OpenSSH user certificates, SSH agent, and keyboard-interactive / 2FA prompts, with optional TOTP (RFC 6238) autofill per profile.
-- **ProxyJump and proxies**: jump / bastion hosts with per-hop authentication and host key verification, HTTP CONNECT and SOCKS5 proxies (optional username and password).
+- **Authentication**: password, private key (with passphrase; read from a file or optionally stored encrypted in the vault), OpenSSH user certificates, SSH agent, and keyboard-interactive / 2FA prompts, with optional TOTP (RFC 6238) autofill per profile.
+- **ProxyJump and proxies**: jump / bastion hosts with per-hop authentication and host key verification, a custom ProxyCommand per profile (`%h`, `%p`, `%r`), HTTP CONNECT and SOCKS5 proxies (optional username and password).
 - **Host keys**: strict `known_hosts` validation with SHA-256 fingerprints, key-change warnings, `@revoked` enforcement and a Known Hosts manager.
-- **Import**: `~/.ssh/config` (including `Include`, port forwards and `ssh -W` ProxyCommand), FileZilla (`sitemanager.xml`), MobaXterm (`.mxtsessions` / `MobaXterm.ini`, read automatically on Windows), PuTTY / KiTTY (`.reg` export) and WinSCP (`WinSCP.ini`). FileZilla and MobaXterm FTP sites and MobaXterm Telnet sessions are imported too.
-- **X11 forwarding**: per-profile `-X` (untrusted cookie from `xauth`) or `-Y` (trusted), also through ProxyJump; the server only gets a random fake cookie. Windows has no built-in X server: install one such as VcXsrv or X410 (configurable X11 display, default `127.0.0.1:0.0`); trusted mode is preselected there because those servers usually ship without `xauth`.
+- **Import**: `~/.ssh/config` (including `Include`, port forwards and ProxyCommand), FileZilla (`sitemanager.xml`), MobaXterm (`.mxtsessions` / `MobaXterm.ini`, read automatically on Windows), PuTTY / KiTTY (`.reg` export) and WinSCP (`WinSCP.ini`). FileZilla and MobaXterm FTP sites and MobaXterm Telnet sessions are imported too.
+- **X11 forwarding**: per-profile `-X` (untrusted cookie from `xauth`) or `-Y` (trusted), also through ProxyJump; the server only gets a random fake cookie. Windows has no built-in X server: install one such as VcXsrv or X410 (configurable X11 display, default `127.0.0.1:0.0`); trusted mode is preselected there because those servers usually ship without `xauth`. On Linux, X servers listening only on the abstract socket (such as WSLg) are reached too.
 - **Keys**: generate Ed25519, RSA or ECDSA keys in the app and install the public key on a server (`ssh-copy-id`).
 - **Per-profile options**: agent forwarding, compression, keep-alive, auto-reconnect, startup commands, auto-start tunnels, color tags and favorites.
 - **Dual-stack connect**: SSH, proxy, Telnet and FTP connections use Happy Eyeballs (RFC 8305), so a host with a broken IPv6 route falls back to IPv4 quickly.
 
-#### SFTP, FTP and file manager
+#### SFTP, FTP, S3, WebDAV and file manager
 
-- **Protocols**: SFTP over SSH, plus standalone FTP / FTPS / FTPES (passive or active mode chosen per server, or active mode forced per profile; parallel transfers over pooled connections).
+- **Protocols**: SFTP over SSH, plus standalone FTP / FTPS / FTPES (passive or active mode chosen per server, or active mode forced per profile; parallel transfers over pooled connections), S3 / S3-compatible storage (custom endpoint and region, optional bucket, path-style addressing for MinIO and self-hosted servers) and WebDAV / WebDAVS (optional base path).
 - **Layouts**: side panel next to the shell, or a local ↔ remote dual-pane file manager with folder comparison, synchronized browsing and bookmarks.
 - **Folder follow (OSC 7)**: the panel follows the terminal's working directory, and you can `cd` the terminal from the file tree.
 - **External editor round-trip**: open remote files in your local editor; saved changes are detected and uploaded back, with an optional diff review.
-- **Remote tools**: remote find, archive and extract, server-to-server copy, recursive `chmod` / `chown`, a syntax-highlighted text editor, and local file operations (create, rename, cut / copy / paste, delete to Recycle Bin / Trash).
+- **Remote tools**: remote find, archive and extract, server-to-server copy, recursive `chmod` / `chown`, a syntax-highlighted text editor (with **Save with sudo** for files you cannot write), and local file operations (create, rename, cut / copy / paste, delete to Recycle Bin / Trash).
 - **Transfer queue**: resumable uploads and downloads (SFTP and FTP), per-connection parallel limits, speed limits, overwrite / newer-only / rename / resume / skip rules, automatic retry of temporary server errors, plain-language error explanations with per-file failure lists, and drag-and-drop. On Windows, remote files can be dragged straight to Explorer or the desktop.
 
 #### Networking and monitoring
 
 - **Port forwarding**: local (`-L`), remote (`-R`) and dynamic SOCKS5 (`-D`) tunnels from a dedicated view; tunnels can be saved to a profile and started automatically.
-- **Server stats**: a status bar with CPU, load, memory, network throughput, uptime, logged-in users, disk usage and listening TCP ports with **one-click `-L` port forwarding** for connected Linux servers.
+- **Server stats**: a status bar with CPU, load, memory, network throughput, uptime, logged-in users, disk usage and listening TCP ports with **one-click `-L` port forwarding** for connected Linux servers, plus Containers (Docker / Podman) and Services (systemd) tabs with one-click shell and log commands.
+
+#### Remote desktop
+
+- **VNC**: RFB 3.8 with password authentication; send the local clipboard and refresh the screen from the toolbar.
+- **RDP**: TLS with Network Level Authentication and an optional Windows domain; untrusted certificates are pinned by SHA-256 fingerprint after you confirm them, like FTPS.
+- **SSH jump host**: VNC and RDP connections can be tunnelled through a saved SSH profile in memory, without opening a local port.
+- **Toolbar**: Fit / 1:1 scaling, view-only mode (enforced in the backend), special keys (Ctrl+Alt+Del, Super / Win), screenshot to PNG and fullscreen. `Ctrl+Alt+Home` releases the keyboard.
 
 #### Desktop integration
 
@@ -163,11 +175,10 @@ built with Tauri 2 (Rust) and Svelte 5.
 | Local shell tabs | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | Credential storage | Master-password vault | Master password | Encrypted vault | Encrypted container | Local vault | Local / WebDAV | Master password (WinSCP) |
 | Cloud sync | BYO-Sync (no account) | — | Paid plans | — | — | GitHub / WebDAV | — |
-| RDP / VNC | ❌ | ✅ | — | — | — | ✅ | — |
+| RDP / VNC | ✅ | ✅ | — | — | — | ✅ | — |
 | Runtime | Tauri (system WebView) | Native | Electron | Electron | C++ / Qt | Electron | Native |
 
 — means the vendor's official pages do not state it (checked December 2026). ¹ PuTTY also runs on Unix; WinSCP is Windows-only.
-If you need RDP or VNC, MobaXterm still covers that; XAXA focuses on SSH, file transfer and terminals.
 
 ## Install
 
@@ -205,7 +216,7 @@ XAXA Terminal keeps credentials and infrastructure metadata on your machine. Det
 | Accounts, cloud, telemetry | None. No backend server, no analytics, no crash reporting. |
 | Vault encryption | Argon2id (64 MiB, t=3, p=1) key derivation + XChaCha20-Poly1305 AEAD with a random salt, a fresh 24-byte nonce per write and header AAD. |
 | Memory hygiene | The master password is never written to disk; keys and decrypted vault contents are zeroized when the vault locks. |
-| Private keys | Never copied into the vault; only the file path is stored. |
+| Private keys | By default only the file path is stored. A key you import or paste into a profile is stored inside the encrypted vault. |
 | Remember on this device | Off by default. When enabled, the derived vault key (never the password) is stored in the OS keychain so the vault opens at startup; anyone signed in to your OS account can then open it. |
 | Updates | Update checks against GitHub Releases are opt-in (**Settings → About & Updates**); packages are verified against the embedded minisign public key before installation. |
 | Local diagnostics | Windows only: the first two minutes of startup are logged to `%LOCALAPPDATA%\com.xaxa.terminal\logs\startup.log`. It never leaves your machine. |
@@ -260,6 +271,7 @@ You can move it to a folder of your choice (for example a synced directory you c
 | `Ctrl+Click` | Open a link in the terminal |
 | `Ctrl+S` / `Ctrl+F` | Save / find in the built-in editor |
 | `Ctrl+F` or `/` · `F2` · `F5` | Filter · rename · refresh in the file manager |
+| `Ctrl+Alt+Home` | Release the keyboard from a VNC / RDP tab |
 
 App shortcuts can be reassigned in **Settings → Shortcuts**. On macOS, use `Cmd` instead of `Ctrl` (pane focus and `Ctrl+Alt+1` – `Ctrl+Alt+9` keep `Ctrl+Alt`); `Cmd+B`, `Cmd+K` and `Cmd+1` – `Cmd+9` work inside the terminal too.
 
