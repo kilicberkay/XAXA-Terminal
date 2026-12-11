@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use aes::Aes256;
-use aes::cipher::{BlockEncrypt, KeyInit, generic_array::GenericArray};
+use aes::cipher::{Array, BlockCipherEncrypt, KeyInit};
 use serde::Serialize;
 use sha2::{Digest, Sha512};
 use tauri::AppHandle;
@@ -726,7 +726,7 @@ fn decrypt_mobaxterm_master(
     let cipher = Aes256::new_from_slice(&digest[..32]).ok();
     digest.as_mut_slice().zeroize();
     let cipher = cipher?;
-    let mut shift = GenericArray::from([0u8; 16]);
+    let mut shift = Array::from([0u8; 16]);
     cipher.encrypt_block(&mut shift);
 
     let mut plain = Zeroizing::new(Vec::with_capacity(ct.len()));
@@ -1739,7 +1739,7 @@ mod tests {
     fn encrypt_moba(master: &str, plain: &str) -> String {
         let digest = Sha512::digest(master.as_bytes());
         let cipher = Aes256::new_from_slice(&digest[..32]).unwrap();
-        let mut shift = GenericArray::from([0u8; 16]);
+        let mut shift = Array::from([0u8; 16]);
         cipher.encrypt_block(&mut shift);
         let mut ct = Vec::with_capacity(plain.len());
         for &p in plain.as_bytes() {
@@ -2369,6 +2369,16 @@ alice@192.0.2.40={pw}\r\n"
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn mobaxterm_master_decrypt_matches_fixed_vector() {
+        // Fake vector produced by the aes 0.8 implementation; guards the cipher API port.
+        const CT: &str = "li8aPWy5Q+RdWf5eJCk=";
+        assert_eq!(encrypt_moba("fake-master-pw", "Fake-Secret!42"), CT);
+        let plain = decrypt_mobaxterm_master("fake-master-pw", CT).unwrap();
+        assert_eq!(plain.as_str(), "Fake-Secret!42");
+        assert!(decrypt_mobaxterm_master("wrong-master-pw", CT).is_none());
     }
 
     #[test]
