@@ -238,6 +238,7 @@
   "err.ssh.invalidKey": "Kein gültiger privater SSH-Schlüssel",
   "err.ssh.keyTooBig": "Privater SSH-Schlüssel ist zu groß (max. 64 KiB)",
   "err.sftp.sudoAuth": "sudo-Authentifizierung fehlgeschlagen — Passwort prüfen und erneut versuchen.",
+  "err.sftp.write": "Die Datei konnte nicht geschrieben werden: {error}",
   "err.rdp.closed": "RDP-Verbindung geschlossen",
   "err.rdp.connect": "RDP-Verbindung fehlgeschlagen: {error}",
   "err.rdp.handshake": "RDP-Handshake fehlgeschlagen: {error}",
@@ -247,5 +248,8 @@
   "err.vnc.connect": "VNC-Verbindung fehlgeschlagen: {error}",
   "err.vnc.handshake": "VNC-Handshake fehlgeschlagen: {error}",
   "err.vnc.notFound": "VNC-Verbindung nicht gefunden",
-  "err.vnc.timeout": "Zeitüberschreitung bei der VNC-Verbindung"
+  "err.vnc.timeout": "Zeitüberschreitung bei der VNC-Verbindung",
+  "err.s3.notFound": "S3-Verbindung nicht gefunden",
+  "err.webdav.invalidProtocol": "Ungültiges WebDAV-Protokoll",
+  "err.webdav.notFound": "WebDAV-Verbindung nicht gefunden"
 }

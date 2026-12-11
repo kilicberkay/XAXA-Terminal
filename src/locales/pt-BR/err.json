@@ -238,6 +238,7 @@
   "err.ssh.invalidKey": "Não é uma chave privada SSH válida",
   "err.ssh.keyTooBig": "A chave privada SSH é muito grande (máx. 64 KiB)",
   "err.sftp.sudoAuth": "Falha na autenticação sudo — verifique sua senha e tente novamente.",
+  "err.sftp.write": "Não foi possível gravar o arquivo: {error}",
   "err.rdp.closed": "Conexão RDP encerrada",
   "err.rdp.connect": "Falha na conexão RDP: {error}",
   "err.rdp.handshake": "Falha no handshake RDP: {error}",
@@ -247,5 +248,8 @@
   "err.vnc.connect": "Falha na conexão VNC: {error}",
   "err.vnc.handshake": "Falha no handshake VNC: {error}",
   "err.vnc.notFound": "Conexão VNC não encontrada",
-  "err.vnc.timeout": "Tempo limite da conexão VNC esgotado"
+  "err.vnc.timeout": "Tempo limite da conexão VNC esgotado",
+  "err.s3.notFound": "Conexão S3 não encontrada",
+  "err.webdav.invalidProtocol": "Protocolo WebDAV inválido",
+  "err.webdav.notFound": "Conexão WebDAV não encontrada"
 }

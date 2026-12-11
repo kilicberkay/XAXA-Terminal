@@ -238,6 +238,7 @@
   "err.ssh.invalidKey": "ليس مفتاح SSH خاصًا صالحًا",
   "err.ssh.keyTooBig": "مفتاح SSH الخاص كبير جدًا (الحد الأقصى 64 كيلوبايت)",
   "err.sftp.sudoAuth": "فشلت مصادقة sudo — تحقق من كلمة المرور وحاول مرة أخرى.",
+  "err.sftp.write": "تعذّرت كتابة الملف: {error}",
   "err.rdp.closed": "أُغلق اتصال RDP",
   "err.rdp.connect": "فشل اتصال RDP: {error}",
   "err.rdp.handshake": "فشلت مصافحة RDP: {error}",
@@ -247,5 +248,8 @@
   "err.vnc.connect": "فشل اتصال VNC: {error}",
   "err.vnc.handshake": "فشلت مصافحة VNC: {error}",
   "err.vnc.notFound": "لم يتم العثور على اتصال VNC",
-  "err.vnc.timeout": "انتهت مهلة اتصال VNC"
+  "err.vnc.timeout": "انتهت مهلة اتصال VNC",
+  "err.s3.notFound": "لم يتم العثور على اتصال S3",
+  "err.webdav.invalidProtocol": "بروتوكول WebDAV غير صالح",
+  "err.webdav.notFound": "لم يتم العثور على اتصال WebDAV"
 }

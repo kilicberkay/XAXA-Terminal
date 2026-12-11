@@ -238,6 +238,7 @@
   "err.ssh.invalidKey": "Bukan kunci privat SSH yang valid",
   "err.ssh.keyTooBig": "Kunci privat SSH terlalu besar (maks. 64 KiB)",
   "err.sftp.sudoAuth": "Autentikasi sudo gagal — periksa kata sandi Anda dan coba lagi.",
+  "err.sftp.write": "Tidak dapat menulis berkas: {error}",
   "err.rdp.closed": "Koneksi RDP ditutup",
   "err.rdp.connect": "Koneksi RDP gagal: {error}",
   "err.rdp.handshake": "Handshake RDP gagal: {error}",
@@ -247,5 +248,8 @@
   "err.vnc.connect": "Koneksi VNC gagal: {error}",
   "err.vnc.handshake": "Handshake VNC gagal: {error}",
   "err.vnc.notFound": "Koneksi VNC tidak ditemukan",
-  "err.vnc.timeout": "Waktu koneksi VNC habis"
+  "err.vnc.timeout": "Waktu koneksi VNC habis",
+  "err.s3.notFound": "Koneksi S3 tidak ditemukan",
+  "err.webdav.invalidProtocol": "Protokol WebDAV tidak valid",
+  "err.webdav.notFound": "Koneksi WebDAV tidak ditemukan"
 }

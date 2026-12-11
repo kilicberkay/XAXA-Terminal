@@ -238,6 +238,7 @@
   "err.ssh.invalidKey": "Geçerli bir SSH özel anahtarı değil",
   "err.ssh.keyTooBig": "SSH özel anahtarı çok büyük (en fazla 64 KiB)",
   "err.sftp.sudoAuth": "sudo kimlik doğrulaması başarısız — parolanızı kontrol edip tekrar deneyin.",
+  "err.sftp.write": "Dosya yazılamadı: {error}",
   "err.rdp.closed": "RDP bağlantısı kapandı",
   "err.rdp.connect": "RDP bağlantısı kurulamadı: {error}",
   "err.rdp.handshake": "RDP el sıkışması başarısız: {error}",
@@ -247,5 +248,8 @@
   "err.vnc.connect": "VNC bağlantısı kurulamadı: {error}",
   "err.vnc.handshake": "VNC el sıkışması başarısız: {error}",
   "err.vnc.notFound": "VNC bağlantısı bulunamadı",
-  "err.vnc.timeout": "VNC bağlantısı zaman aşımına uğradı"
+  "err.vnc.timeout": "VNC bağlantısı zaman aşımına uğradı",
+  "err.s3.notFound": "S3 bağlantısı bulunamadı",
+  "err.webdav.invalidProtocol": "Geçersiz WebDAV protokolü",
+  "err.webdav.notFound": "WebDAV bağlantısı bulunamadı"
 }
