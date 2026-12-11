@@ -2,6 +2,36 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.9.15]
+
+New protocols and remote AI agent support: S3, WebDAV/WebDAVS, VNC and RDP sessions (VNC and RDP optionally through an SSH jump host), pasting clipboard images into SSH sessions, custom SSH ProxyCommand, private keys stored in the vault, container and service tabs in server stats, and many transfer and UI fixes. Existing profiles and vaults load unchanged.
+
+- **Security**:
+  - RDP verifies the server's TLS certificate. An untrusted certificate is shown with its host, reason and SHA-256 fingerprint and, once confirmed, pinned for that host and port in the vault (like FTPS); a changed certificate shows a warning that must be confirmed.
+  - VNC and RDP view-only mode is enforced by the backend too: while it is on, pointer, keyboard and clipboard input never reaches the remote desktop.
+- **S3 and WebDAV**: new S3 / S3-compatible (AWS Signature V4, custom endpoint and region, optional bucket, path-style addressing for MinIO and self-hosted servers) and WebDAV / WebDAVS (optional base path) profiles open in the dual-pane file manager with the transfer queue. Secret keys and passwords can be saved in the vault.
+- **VNC and RDP**: new remote desktop profiles open as tabs, directly or through a saved SSH profile as jump host (tunnelled in memory, no local port is opened). RDP supports an optional Windows domain and Network Level Authentication; VNC supports password authentication. The toolbar has Fit / 1:1 scaling, view-only, special keys (Ctrl+Alt+Del, Super), screenshot to PNG and fullscreen; VNC can also send the clipboard and refresh the screen.
+- **Protocol picker and quick connect**: the new session dialog groups protocols into Terminal, File transfer and Remote desktop. Quick connect and the command palette accept `s3://`, `webdav://`, `webdavs://`, `vnc://` and `rdp://`.
+- **Images for AI agents over SSH**: pasting an image (with no text) into an SSH pane uploads it to `/tmp/xaxa-paste-<id>.<ext>` on the server (owner-only permissions) and pastes that path into the same pane, so AI coding agents on the server can open it. The uploaded files are deleted when the connection closes. With Windows-style `Ctrl+C` / `Ctrl+V` on, `Ctrl+V` in a local pane with no text on the clipboard now reaches the program, so a local agent can read a clipboard image itself.
+- **SSH**:
+  - Custom ProxyCommand per profile (for example `cloudflared access ssh --hostname %h`, AWS SSM or `nc`), with `%h`, `%p`, `%r` and `%%`. `~/.ssh/config` import now keeps other ProxyCommands too (`ssh -W` still becomes a jump host).
+  - A private key can be imported or pasted into the encrypted vault, so the profile works on every device that opens the vault without a local key file. Storing only the key path remains the default.
+  - X11 forwarding also reaches local X servers that only listen on the Linux abstract socket (for example WSLg, where `/tmp/.X11-unix` is read-only).
+  - The "Install public key" (`ssh-copy-id`) button is back, and it can no longer hang while opening the channel.
+- **Server stats**: Containers (Docker / Podman) and Services (systemd) tabs with one-click Shell and Logs buttons that run the command in the terminal.
+- **Editor**: saving a remote file without write permission offers "Save with sudo".
+- **Fixes**:
+  - S3 and WebDAV downloads write to a part file and replace the target only when complete, so a failed or cancelled download no longer truncates the existing local file. Cancel stops S3 and WebDAV transfers, and Pause is no longer offered for them because they cannot resume. Relative local paths are rejected.
+  - Command history is no longer wiped when the history file cannot be read, including during a password change.
+  - VNC and RDP sessions that close right after connecting no longer leave their SSH jump connection open.
+  - A write error from a replaced or stopped session log no longer marks the new recording as failed.
+  - SCP download part file names stay within the file name length limit.
+  - IPv6 hosts are shown in brackets in S3 endpoints and `host:port` tab titles.
+  - The blue pane color stripe is visible again; dragging a file manager column edge ends cleanly when the pointer is lost; key generation inputs survive the panel being reopened.
+- **UI and accessibility**: loading states of file panes, history and SSH config import are announced to screen readers, every profile field error is announced, and missing SFTP, WebDAV, S3, VNC and RDP error messages are translated in all 10 languages.
+- **Dependencies**: added `ironrdp` (RDP), `reqwest` and `quick-xml` (S3 and WebDAV) and `des` (VNC authentication); the hand-written SHA-1 used for TOTP and hashed `known_hosts` is replaced by the `hmac` and `sha1` crates.
+- Quality: shared code paths for connections, transfers and dialogs (no intended behavior change), many new app tests, and a faster parallel end-to-end test suite.
+
 ## [0.9.14]
 
 Security and polish release: resetting the vault now closes every live session, FTPS certificates are pinned by fingerprint, SFTP saves never truncate a file in place, deb/rpm installs learn about new versions, and many sidebar, settings and status bar fixes. Existing profiles and vaults load unchanged.
