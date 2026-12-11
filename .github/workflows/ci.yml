@@ -146,8 +146,7 @@ jobs:
 
       - name: cargo test (e2e, Linux + protocol lab)
         if: runner.os == 'Linux'
-        working-directory: src-tauri
-        run: xvfb-run -a cargo test --lib e2e -- --ignored --skip e2e::bench --test-threads=1
+        run: xvfb-run -a src-tauri/tests/docker/lab.sh e2e
 
       - name: Lab logs
         if: runner.os == 'Linux' && failure()
