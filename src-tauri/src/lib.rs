@@ -6,6 +6,7 @@ mod fs_local;
 mod ftp;
 mod importers;
 mod keygen;
+mod known_hosts;
 mod launch;
 mod local;
 mod net;
@@ -188,8 +189,10 @@ fn set_start_minimized(app: AppHandle, enabled: bool) -> types::CmdResult<()> {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         std::fs::write(&path, b"1").map_err(|e| e.to_string())?;
-    } else if path.exists() {
-        let _ = std::fs::remove_file(&path);
+    } else if let Err(e) = std::fs::remove_file(&path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(e.to_string());
     }
     Ok(())
 }
@@ -751,8 +754,8 @@ pub fn run() {
             session_log::session_log_stop,
             session_log::session_log_path,
             session_log::session_log_default_dir,
-            vault::known_hosts_list,
-            vault::known_hosts_remove,
+            known_hosts::known_hosts_list,
+            known_hosts::known_hosts_remove,
             ssh::ssh_open_shell,
             sftp::sftp_home,
             sftp::sftp_list,

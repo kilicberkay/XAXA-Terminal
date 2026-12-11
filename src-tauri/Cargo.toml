@@ -44,6 +44,7 @@ russh = { version = "0.66.1", default-features = false, features = [
 russh-sftp = "4.0.0"
 # Seeded CSPRNG for RSA/ECDSA key generation (already in the dependency tree via russh)
 rand = { version = "0.10", default-features = false, features = ["std_rng"] }
+# "deprecated" gates connect_secure_implicit_with_stream, needed for implicit FTPS
 suppaftp = { version = "13.1.0", features = ["tokio-rustls-ring", "deprecated"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
@@ -59,7 +60,9 @@ ironrdp = { version = "0.13", features = ["connector", "session", "input", "grap
 ironrdp-tokio = "0.7"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 sha2 = "0.11"
-hmac = "0.13"
+hmac = { version = "0.13", features = ["zeroize"] }
+# HMAC-SHA1 for TOTP and hashed known_hosts; same version russh already pulls in
+sha1 = { version = "0.11", default-features = false, features = ["zeroize"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"] }
 quick-xml = "0.42"
 url = "2"
