@@ -21,122 +21,71 @@ describe("PROTOCOL_META", () => {
       expect(m.id).toBe(p);
       expect(m.label.length).toBeGreaterThan(0);
       expect(m.badge.length).toBeGreaterThan(0);
-      expect(["terminal", "files", "desktop"]).toContain(m.category);
       expect(m.defaultPort).toBeGreaterThan(0);
     }
   });
 
-  it("classifies file protocols, unencrypted protocols, and capabilities accurately", () => {
+  it("classifies icons, default ports, file protocols and SFTP support", () => {
     expect(PROTOCOL_META.ssh).toMatchObject({
       icon: "server",
-      category: "terminal",
       defaultPort: 22,
-      tabKind: "ssh",
       isFileProtocol: false,
-      isUnencrypted: false,
-      canSplit: true,
       canSftp: true,
-      hasSecret: true,
     });
     expect(PROTOCOL_META.ftp).toMatchObject({
       icon: "sftp",
-      category: "files",
       defaultPort: 21,
-      tabKind: "ftp",
       isFileProtocol: true,
-      isUnencrypted: true,
-      canSplit: false,
       canSftp: false,
-      hasSecret: true,
     });
     expect(PROTOCOL_META.ftps).toMatchObject({
       icon: "sftp",
-      category: "files",
       defaultPort: 990,
-      tabKind: "ftp",
       isFileProtocol: true,
-      isUnencrypted: false,
-      hasSecret: true,
     });
     expect(PROTOCOL_META.ftpes).toMatchObject({
       icon: "sftp",
-      category: "files",
       defaultPort: 21,
-      tabKind: "ftp",
       isFileProtocol: true,
-      isUnencrypted: false,
-      hasSecret: true,
     });
     expect(PROTOCOL_META.telnet).toMatchObject({
       icon: "terminal",
-      category: "terminal",
       defaultPort: 23,
-      tabKind: "telnet",
       isFileProtocol: false,
-      isUnencrypted: true,
-      canSplit: false,
       canSftp: false,
-      hasSecret: false,
     });
     expect(PROTOCOL_META.serial).toMatchObject({
       icon: "usb",
-      category: "terminal",
       defaultPort: 1,
-      tabKind: "serial",
       isFileProtocol: false,
-      isUnencrypted: false,
-      canSplit: false,
       canSftp: false,
-      hasSecret: false,
     });
     expect(PROTOCOL_META.s3).toMatchObject({
       icon: "cloud",
-      category: "files",
       defaultPort: 443,
-      tabKind: "s3",
       isFileProtocol: true,
-      isUnencrypted: false,
-      hasSecret: true,
     });
     expect(PROTOCOL_META.webdav).toMatchObject({
       icon: "globe",
-      category: "files",
       defaultPort: 80,
-      tabKind: "webdav",
       isFileProtocol: true,
-      isUnencrypted: true,
-      hasSecret: true,
     });
     expect(PROTOCOL_META.webdavs).toMatchObject({
       icon: "globe",
-      category: "files",
       defaultPort: 443,
-      tabKind: "webdav",
       isFileProtocol: true,
-      isUnencrypted: false,
-      hasSecret: true,
     });
     expect(PROTOCOL_META.vnc).toMatchObject({
       icon: "monitor",
-      category: "desktop",
       defaultPort: 5900,
-      tabKind: "vnc",
       isFileProtocol: false,
-      isUnencrypted: true,
-      canSplit: false,
       canSftp: false,
-      hasSecret: true,
     });
     expect(PROTOCOL_META.rdp).toMatchObject({
       icon: "monitor",
-      category: "desktop",
       defaultPort: 3389,
-      tabKind: "rdp",
       isFileProtocol: false,
-      isUnencrypted: false,
-      canSplit: false,
       canSftp: false,
-      hasSecret: true,
     });
   });
 

@@ -2,22 +2,14 @@ import type { Profile, Protocol } from "./api";
 import type { TabKind } from "./app.svelte";
 import type { IconName } from "../components/Icon.svelte";
 
-export type ProtocolCategory = "terminal" | "files" | "desktop";
-export type ProtocolTabKind = "ssh" | "ftp" | "telnet" | "serial" | "s3" | "webdav" | "vnc" | "rdp";
-
 export interface ProtocolMeta {
   id: Protocol;
   label: string;
   badge: string;
   icon: IconName;
-  category: ProtocolCategory;
   defaultPort: number;
-  tabKind: ProtocolTabKind;
   isFileProtocol: boolean;
-  isUnencrypted: boolean;
-  canSplit: boolean;
   canSftp: boolean;
-  hasSecret: boolean;
 }
 
 export const PROTOCOL_META: Record<Protocol, ProtocolMeta> = {
@@ -26,154 +18,99 @@ export const PROTOCOL_META: Record<Protocol, ProtocolMeta> = {
     label: "SSH",
     badge: "SSH",
     icon: "server",
-    category: "terminal",
     defaultPort: 22,
-    tabKind: "ssh",
     isFileProtocol: false,
-    isUnencrypted: false,
-    canSplit: true,
     canSftp: true,
-    hasSecret: true,
   },
   ftp: {
     id: "ftp",
     label: "FTP",
     badge: "FTP",
     icon: "sftp",
-    category: "files",
     defaultPort: 21,
-    tabKind: "ftp",
     isFileProtocol: true,
-    isUnencrypted: true,
-    canSplit: false,
     canSftp: false,
-    hasSecret: true,
   },
   ftps: {
     id: "ftps",
     label: "FTPS",
     badge: "FTPS",
     icon: "sftp",
-    category: "files",
     defaultPort: 990,
-    tabKind: "ftp",
     isFileProtocol: true,
-    isUnencrypted: false,
-    canSplit: false,
     canSftp: false,
-    hasSecret: true,
   },
   ftpes: {
     id: "ftpes",
     label: "FTPES",
     badge: "FTPES",
     icon: "sftp",
-    category: "files",
     defaultPort: 21,
-    tabKind: "ftp",
     isFileProtocol: true,
-    isUnencrypted: false,
-    canSplit: false,
     canSftp: false,
-    hasSecret: true,
   },
   telnet: {
     id: "telnet",
     label: "Telnet",
     badge: "TELNET",
     icon: "terminal",
-    category: "terminal",
     defaultPort: 23,
-    tabKind: "telnet",
     isFileProtocol: false,
-    isUnencrypted: true,
-    canSplit: false,
     canSftp: false,
-    hasSecret: false,
   },
   serial: {
     id: "serial",
     label: "Serial",
     badge: "SERIAL",
     icon: "usb",
-    category: "terminal",
     defaultPort: 1,
-    tabKind: "serial",
     isFileProtocol: false,
-    isUnencrypted: false,
-    canSplit: false,
     canSftp: false,
-    hasSecret: false,
   },
   s3: {
     id: "s3",
     label: "S3",
     badge: "S3",
     icon: "cloud",
-    category: "files",
     defaultPort: 443,
-    tabKind: "s3",
     isFileProtocol: true,
-    isUnencrypted: false,
-    canSplit: false,
     canSftp: false,
-    hasSecret: true,
   },
   webdav: {
     id: "webdav",
     label: "WebDAV",
     badge: "WEBDAV",
     icon: "globe",
-    category: "files",
     defaultPort: 80,
-    tabKind: "webdav",
     isFileProtocol: true,
-    isUnencrypted: true,
-    canSplit: false,
     canSftp: false,
-    hasSecret: true,
   },
   webdavs: {
     id: "webdavs",
     label: "WebDAVS",
     badge: "WEBDAVS",
     icon: "globe",
-    category: "files",
     defaultPort: 443,
-    tabKind: "webdav",
     isFileProtocol: true,
-    isUnencrypted: false,
-    canSplit: false,
     canSftp: false,
-    hasSecret: true,
   },
   vnc: {
     id: "vnc",
     label: "VNC",
     badge: "VNC",
     icon: "monitor",
-    category: "desktop",
     defaultPort: 5900,
-    tabKind: "vnc",
     isFileProtocol: false,
-    isUnencrypted: true,
-    canSplit: false,
     canSftp: false,
-    hasSecret: true,
   },
   rdp: {
     id: "rdp",
     label: "RDP",
     badge: "RDP",
     icon: "monitor",
-    category: "desktop",
     defaultPort: 3389,
-    tabKind: "rdp",
     isFileProtocol: false,
-    isUnencrypted: false,
-    canSplit: false,
     canSftp: false,
-    hasSecret: true,
   },
 };
 
