@@ -1019,7 +1019,7 @@
     </label>
   {/if}
   {#snippet footer()}
-    <button type="button" class="btn" onclick={closeConfirm}>{t("fm.cancel")}</button>
+    <button type="button" class="btn" onclick={closeConfirm}>{t("common.cancel")}</button>
     {#if confirm}
       <button type="button" class="btn btn-primary" onclick={submitConfirm}>
         <Icon name={confirm.direction === "upload" ? "upload" : "download"} size={14} />
@@ -1125,7 +1125,7 @@
     <p class="help">{t("fm.bookmarkNameHelp")}</p>
   </form>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (addBookmarkOpen = false)}>{t("fm.cancel")}</button>
+    <button type="button" class="btn" onclick={() => (addBookmarkOpen = false)}>{t("common.cancel")}</button>
     <button type="submit" form="fm-bookmark-form" class="btn btn-primary">{t("fm.bookmarkSave")}</button>
   {/snippet}
 </Modal>

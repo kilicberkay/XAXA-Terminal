@@ -81,7 +81,7 @@
       {/if}
     </div>
     {#if loading && !hosts.length}
-      <p class="empty" role="status"><Icon name="refresh" class="animate-spin" />{t("security.loading")}</p>
+      <p class="empty" role="status"><Icon name="refresh" class="animate-spin" />{t("common.loading")}</p>
     {:else if loadError && !hosts.length}
       <div class="empty" role="alert">
         <Icon name="alert" class="text-danger" />

@@ -225,7 +225,7 @@
       </details>
     {/if}
   {:else if busy}
-    <p role="status" class="empty py-8"><Icon name="refresh" class="animate-spin" />{t("fm.loading")}</p>
+    <p role="status" class="empty py-8"><Icon name="refresh" class="animate-spin" />{t("common.loading")}</p>
   {/if}
   {#snippet footer()}
     {#if noChanges}

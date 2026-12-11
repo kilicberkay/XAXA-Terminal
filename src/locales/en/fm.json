@@ -49,7 +49,6 @@
   "fm.colPerms": "Permissions",
   "fm.noMatch": "No matching items.",
   "fm.emptyFolder": "Folder is empty.",
-  "fm.loading": "Loading…",
   "fm.itemCount": {
     "one": "{count} item",
     "other": "{count} items"
@@ -58,7 +57,6 @@
     "other": "{count} selected"
   },
   "fm.rename": "Rename",
-  "fm.cancel": "Cancel",
   "fm.create": "Create",
   "fm.deleteTitle": "Confirm deletion",
   "fm.deleteDirsWarning": "Folders will be permanently deleted with all their contents.",

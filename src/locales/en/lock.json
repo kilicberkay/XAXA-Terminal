@@ -4,7 +4,6 @@
   "lock.titleOpening": "Opening vault",
   "lock.stateFailed": "Could not get vault status: {error}",
   "lock.retry": "Try again",
-  "lock.loading": "Loading…",
   "lock.setupInfo": "Your sessions, passwords, known_hosts entries and commands are encrypted on this device with your master password. If you forget it, they <b>cannot be recovered</b>.",
   "lock.legacyMigrate": "Your existing sessions will be moved into the vault.",
   "lock.checkUpdates": "Check for updates automatically (only a version query is sent to GitHub)",

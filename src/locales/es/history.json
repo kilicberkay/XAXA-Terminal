@@ -20,7 +20,6 @@
   "history.clearConfirm": "Borrar",
   "history.cleared": "Historial borrado",
   "history.loadFailed": "No se pudo cargar el historial: {error}",
-  "history.loading": "Cargando…",
   "history.empty": "Aún no hay actividad",
   "history.noMatch": "No hay actividad que coincida",
   "history.today": "Hoy",

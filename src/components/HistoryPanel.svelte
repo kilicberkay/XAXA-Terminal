@@ -179,7 +179,7 @@
         <p class="text-xs text-danger" role="alert">{t("history.loadFailed", { error: loadError })}</p>
       </div>
     {:else if !history.loaded}
-      <p class="empty text-xs">{t("history.loading")}</p>
+      <p class="empty text-xs">{t("common.loading")}</p>
     {:else if !history.events.length}
       <div class="empty">
         <Icon name="clock" size={20} class="mb-2 opacity-50" />

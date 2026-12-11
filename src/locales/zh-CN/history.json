@@ -20,7 +20,6 @@
   "history.clearConfirm": "清除",
   "history.cleared": "历史记录已清除",
   "history.loadFailed": "无法加载历史记录：{error}",
-  "history.loading": "正在加载…",
   "history.empty": "暂无活动",
   "history.noMatch": "没有匹配的活动",
   "history.today": "今天",

@@ -1,6 +1,5 @@
 {
   "security.close": "Schließen",
-  "security.loading": "Wird geladen …",
   "security.resetWord": "ZURÜCKSETZEN",
   "security.resetTitle": "Tresor zurücksetzen",
   "security.resetWarning": "Alle Sitzungen, gespeicherten Passwörter, known_hosts-Einträge und Befehle werden <b>aus der App entfernt</b>. Die alte Tresordatei bleibt als verschlüsselte Sicherung im Konfigurationsordner (sie lässt sich nur mit dem alten Master-Passwort öffnen). Anschließend legen Sie ein neues Master-Passwort fest. Geöffnete Verbindungen und Tabs werden geschlossen.",

@@ -1388,7 +1388,7 @@
           </button>
         {/if}
         <button bind:this={cancelPasteBtn} type="button" class="btn btn-sm" onclick={cancelPaste}>
-          {t("terminal.cancel")}
+          {t("common.cancel")}
         </button>
       </div>
       {#if pasteLines > 1}
@@ -1466,7 +1466,7 @@
         >
           {t("terminal.retryNow")}
         </button>
-        <button type="button" class="btn btn-sm" onclick={() => cancelReconnect(tab)}>{t("terminal.cancel")}</button>
+        <button type="button" class="btn btn-sm" onclick={() => cancelReconnect(tab)}>{t("common.cancel")}</button>
       </div>
     </div>
   {:else if tab.connecting && tab.connId && !ownSource}

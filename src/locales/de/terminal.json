@@ -31,7 +31,6 @@
     "other": ", {count} s"
   },
   "terminal.retryNow": "Jetzt erneut versuchen",
-  "terminal.cancel": "Abbrechen",
   "terminal.connectionLost": "Verbindung unterbrochen",
   "terminal.sessionEnded": "Sitzung beendet",
   "terminal.restart": "Neu starten",

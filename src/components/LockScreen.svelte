@@ -114,7 +114,7 @@
             >
           {:else}
             <p class="flex items-center justify-center gap-2 text-sm text-muted" role="status">
-              <Icon name="refresh" size={14} class="animate-spin" />{t("lock.loading")}
+              <Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}
             </p>
           {/if}
         {:else}

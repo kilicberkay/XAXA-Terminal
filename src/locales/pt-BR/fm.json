@@ -49,7 +49,6 @@
   "fm.colPerms": "Permissões",
   "fm.noMatch": "Nenhum item correspondente.",
   "fm.emptyFolder": "A pasta está vazia.",
-  "fm.loading": "Carregando…",
   "fm.itemCount": {
     "one": "{count} item",
     "many": "{count} de itens",
@@ -59,7 +58,6 @@
     "other": "Selecionados: {count}"
   },
   "fm.rename": "Renomear",
-  "fm.cancel": "Cancelar",
   "fm.create": "Criar",
   "fm.deleteTitle": "Confirmar exclusão",
   "fm.deleteDirsWarning": "As pastas serão excluídas permanentemente com todo o seu conteúdo.",

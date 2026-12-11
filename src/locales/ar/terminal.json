@@ -36,7 +36,6 @@
     "other": "، {count} ث"
   },
   "terminal.retryNow": "إعادة المحاولة الآن",
-  "terminal.cancel": "إلغاء",
   "terminal.connectionLost": "انقطع الاتصال",
   "terminal.sessionEnded": "انتهت الجلسة",
   "terminal.restart": "إعادة التشغيل",

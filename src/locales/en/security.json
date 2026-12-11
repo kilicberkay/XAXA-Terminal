@@ -1,6 +1,5 @@
 {
   "security.close": "Close",
-  "security.loading": "Loading…",
   "security.resetWord": "RESET",
   "security.resetTitle": "Reset vault",
   "security.resetWarning": "All sessions, saved passwords, known_hosts entries and commands are <b>removed from the app</b>. The old vault file stays in the config folder as an encrypted backup (it can only be opened with the old master password). You will then set a new master password. Open connections and tabs are closed.",

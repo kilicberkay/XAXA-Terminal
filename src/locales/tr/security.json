@@ -1,6 +1,5 @@
 {
   "security.close": "Kapat",
-  "security.loading": "Yükleniyor…",
   "security.resetWord": "SIFIRLA",
   "security.resetTitle": "Kasayı sıfırla",
   "security.resetWarning": "Kasadaki tüm oturumlar, kayıtlı parolalar, known_hosts kayıtları ve komutlar <b>uygulamadan kaldırılır</b>. Eski kasa dosyası yapılandırma klasöründe şifreli yedek olarak kalır (yalnızca eski ana parolayla açılabilir). Ardından yeni bir ana parola belirlersin. Açık bağlantılar ve sekmeler kapatılır.",

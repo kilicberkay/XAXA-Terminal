@@ -31,7 +31,6 @@
     "other": "，{count} 秒"
   },
   "terminal.retryNow": "立即重试",
-  "terminal.cancel": "取消",
   "terminal.connectionLost": "连接已断开",
   "terminal.sessionEnded": "会话已结束",
   "terminal.restart": "重新启动",

@@ -49,7 +49,6 @@
   "fm.colPerms": "Izin",
   "fm.noMatch": "Tidak ada item yang cocok.",
   "fm.emptyFolder": "Folder kosong.",
-  "fm.loading": "Memuat…",
   "fm.itemCount": {
     "other": "{count} item"
   },
@@ -57,7 +56,6 @@
     "other": "{count} dipilih"
   },
   "fm.rename": "Ganti nama",
-  "fm.cancel": "Batal",
   "fm.create": "Buat",
   "fm.deleteTitle": "Konfirmasi penghapusan",
   "fm.deleteDirsWarning": "Folder akan dihapus permanen beserta seluruh isinya.",

@@ -4,7 +4,6 @@
   "lock.titleOpening": "正在打开保管库",
   "lock.stateFailed": "无法获取保管库状态：{error}",
   "lock.retry": "重试",
-  "lock.loading": "正在加载…",
   "lock.setupInfo": "您的会话、密码、known_hosts 条目和命令会使用主密码在此设备上加密。如果您忘记主密码，这些数据将<b>无法恢复</b>。",
   "lock.legacyMigrate": "您现有的会话将被迁移到保管库中。",
   "lock.checkUpdates": "自动检查更新（仅向 GitHub 发送版本查询）",

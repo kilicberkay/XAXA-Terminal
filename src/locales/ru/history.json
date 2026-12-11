@@ -20,7 +20,6 @@
   "history.clearConfirm": "Очистить",
   "history.cleared": "История очищена",
   "history.loadFailed": "Не удалось загрузить историю: {error}",
-  "history.loading": "Загрузка…",
   "history.empty": "Пока нет действий",
   "history.noMatch": "Нет подходящих действий",
   "history.today": "Сегодня",

@@ -49,7 +49,6 @@
   "fm.colPerms": "İzinler",
   "fm.noMatch": "Eşleşen öğe yok.",
   "fm.emptyFolder": "Klasör boş.",
-  "fm.loading": "Yükleniyor…",
   "fm.itemCount": {
     "other": "{count} öğe"
   },
@@ -57,7 +56,6 @@
     "other": "{count} seçili"
   },
   "fm.rename": "Yeniden adlandır",
-  "fm.cancel": "İptal",
   "fm.create": "Oluştur",
   "fm.deleteTitle": "Silmeyi onayla",
   "fm.deleteDirsWarning": "Klasörler tüm içerikleriyle birlikte kalıcı olarak silinecek.",

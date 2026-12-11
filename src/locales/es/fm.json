@@ -49,7 +49,6 @@
   "fm.colPerms": "Permisos",
   "fm.noMatch": "No hay elementos coincidentes.",
   "fm.emptyFolder": "La carpeta está vacía.",
-  "fm.loading": "Cargando…",
   "fm.itemCount": {
     "one": "{count} elemento",
     "many": "{count} de elementos",
@@ -61,7 +60,6 @@
     "other": "{count} seleccionados"
   },
   "fm.rename": "Renombrar",
-  "fm.cancel": "Cancelar",
   "fm.create": "Crear",
   "fm.deleteTitle": "Confirmar eliminación",
   "fm.deleteDirsWarning": "Las carpetas se eliminarán de forma permanente con todo su contenido.",

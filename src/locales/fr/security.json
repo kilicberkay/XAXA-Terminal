@@ -1,6 +1,5 @@
 {
   "security.close": "Fermer",
-  "security.loading": "Chargement…",
   "security.resetWord": "RÉINITIALISER",
   "security.resetTitle": "Réinitialiser le coffre",
   "security.resetWarning": "Toutes les sessions, tous les mots de passe enregistrés, les entrées known_hosts et les commandes sont <b>retirés de l'application</b>. L'ancien fichier du coffre reste dans le dossier de configuration comme sauvegarde chiffrée (il ne peut être ouvert qu'avec l'ancien mot de passe principal). Vous définirez ensuite un nouveau mot de passe principal. Les connexions et onglets ouverts sont fermés.",

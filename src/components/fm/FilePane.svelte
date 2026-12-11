@@ -1915,7 +1915,7 @@
       {#if !view.length && !loading && (entries.length || !error)}
         <p class="empty">{t(entries.length ? "fm.noMatch" : "fm.emptyFolder")}</p>
       {:else if loading && !entries.length}
-        <p class="empty" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
+        <p class="empty" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}</p>
       {/if}
     {/if}
   </div>
@@ -1978,7 +1978,7 @@
       {#if prompt.mode === "select"}<p class="help">{t("fm.selectPatternHelp")}</p>{/if}
     </form>
     {#snippet footer()}
-      <button type="button" class="btn" onclick={() => (promptOpen = false)} disabled={promptBusy}>{t("fm.cancel")}</button>
+      <button type="button" class="btn" onclick={() => (promptOpen = false)} disabled={promptBusy}>{t("common.cancel")}</button>
       <button type="submit" form="{uid}-prompt" class="btn btn-primary" disabled={promptBusy}>
         {t(prompt.mode === "move" ? "dnd.move" : prompt.mode === "select" ? "fm.select" : "fm.create")}
       </button>
@@ -2034,7 +2034,7 @@
       tabindex="0"
       aria-label={t("fm.quickLabel", { name: quick.name })}>{quick.text}</pre>
   {:else}
-    <p class="empty" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
+    <p class="empty" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}</p>
   {/if}
 </Modal>
 
@@ -2045,7 +2045,7 @@
   {#if preview?.url}
     <img src={preview.url} alt={preview.name} class="mx-auto max-h-[70vh] max-w-full object-contain" />
   {:else}
-    <p class="empty" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
+    <p class="empty" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}</p>
   {/if}
 </Modal>
 {#if remote && (caps.canRemoteFind || caps.canCompress)}
@@ -2056,7 +2056,7 @@
     <p class="text-fg-2">{t("fm.extractConfirm", { name: extractTarget?.name ?? "", dir: extractDir })}</p>
     <p class="help">{t("fm.extractOverwriteWarning")}</p>
     {#snippet footer()}
-      <button type="button" class="btn" onclick={() => (extractTarget = null)}>{t("fm.cancel")}</button>
+      <button type="button" class="btn" onclick={() => (extractTarget = null)}>{t("common.cancel")}</button>
       <button type="button" class="btn btn-danger" onclick={() => extract(false)}>{t("fm.extractOverwrite")}</button>
       <button type="button" class="btn btn-primary" onclick={() => extract(true)}>
         <Icon name="archive" size={14} />{t("fm.extractToFolder", { dir: extractDir })}

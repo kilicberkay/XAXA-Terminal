@@ -49,7 +49,6 @@
   "fm.colPerms": "Permissions",
   "fm.noMatch": "Aucun élément correspondant.",
   "fm.emptyFolder": "Le dossier est vide.",
-  "fm.loading": "Chargement…",
   "fm.itemCount": {
     "one": "{count} élément",
     "many": "{count} d’éléments",
@@ -61,7 +60,6 @@
     "other": "{count} sélectionnés"
   },
   "fm.rename": "Renommer",
-  "fm.cancel": "Annuler",
   "fm.create": "Créer",
   "fm.deleteTitle": "Confirmer la suppression",
   "fm.deleteDirsWarning": "Les dossiers seront supprimés définitivement avec tout leur contenu.",

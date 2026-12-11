@@ -31,7 +31,6 @@
     "other": ", {count} s"
   },
   "terminal.retryNow": "Reintentar ahora",
-  "terminal.cancel": "Cancelar",
   "terminal.connectionLost": "Conexión perdida",
   "terminal.sessionEnded": "Sesión finalizada",
   "terminal.restart": "Reiniciar",

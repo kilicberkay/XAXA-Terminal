@@ -491,7 +491,7 @@
   {#if saveConflict}
     <div class="flex flex-wrap items-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-sm text-warn-fg" role="alert">
       <span class="flex-1">{t("fmEditor.conflict")}</span>
-      <button type="button" class="btn btn-ghost btn-sm" onclick={() => (saveConflict = false)}>{t("fm.cancel")}</button>
+      <button type="button" class="btn btn-ghost btn-sm" onclick={() => (saveConflict = false)}>{t("common.cancel")}</button>
       <button type="button" class="btn btn-sm" onclick={() => void load()}>{t("fmEditor.reload")}</button>
       <button type="button" class="btn btn-danger btn-sm" onclick={() => void save(true)}>{t("fmEditor.overwrite")}</button>
     </div>
@@ -524,7 +524,7 @@
           sudoError = null;
         }}
       >
-        {t("fm.cancel")}
+        {t("common.cancel")}
       </button>
       <button type="submit" class="btn btn-primary btn-sm" disabled={saving}>
         {t("fmEditor.saveWithSudo")}
@@ -535,7 +535,7 @@
   {#if confirmClose}
     <div class="flex flex-wrap items-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-sm text-warn-fg" role="alert">
       <span class="flex-1">{t("fmEditor.unsavedChanges")}</span>
-      <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmClose = false)}>{t("fm.cancel")}</button>
+      <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmClose = false)}>{t("common.cancel")}</button>
       <button type="button" class="btn btn-danger btn-sm" onclick={() => (open = false)}>{t("fmEditor.closeWithoutSaving")}</button>
       <button type="button" class="btn btn-primary btn-sm" onclick={async () => (await save()) && (open = false)}>{t("fmEditor.saveAndClose")}</button>
     </div>
@@ -619,7 +619,7 @@
       </div>
     {:else}
       {#if loading}
-        <p class="empty absolute inset-0 text-sm"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
+        <p class="empty absolute inset-0 text-sm"><Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}</p>
       {/if}
       <div class="flex size-full">
         {#if lineNumbers}

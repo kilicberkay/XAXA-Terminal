@@ -49,7 +49,6 @@
   "fm.colPerms": "الأذونات",
   "fm.noMatch": "لا توجد عناصر مطابقة.",
   "fm.emptyFolder": "المجلد فارغ.",
-  "fm.loading": "جارٍ التحميل…",
   "fm.itemCount": {
     "zero": "{count} عنصرًا",
     "one": "{count} عنصر",
@@ -67,7 +66,6 @@
     "other": "{count} محدد"
   },
   "fm.rename": "إعادة تسمية",
-  "fm.cancel": "إلغاء",
   "fm.create": "إنشاء",
   "fm.deleteTitle": "تأكيد الحذف",
   "fm.deleteDirsWarning": "ستُحذف المجلدات نهائيًا مع كل محتوياتها.",
