@@ -24,6 +24,7 @@
   import { enqueue } from "../../lib/transfers.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
+  import { capturePointer } from "../pointerDrag";
   import ChmodDialog from "./ChmodDialog.svelte";
   import ContextMenu, { type MenuItem } from "../ContextMenu.svelte";
   import RemoteFind from "./RemoteFind.svelte";
@@ -152,20 +153,10 @@
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    const el = e.currentTarget as HTMLElement;
     const x0 = e.clientX;
     const w0 = colW[k];
     const dir = isRtl() ? 1 : -1;
-    el.setPointerCapture?.(e.pointerId);
-    const move = (ev: PointerEvent) => setColWidth(k, w0 + (ev.clientX - x0) * dir);
-    const up = () => {
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", up);
-      el.removeEventListener("pointercancel", up);
-    };
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
-    el.addEventListener("pointercancel", up);
+    capturePointer(e, (ev) => setColWidth(k, w0 + (ev.clientX - x0) * dir));
   }
 
   /** Keyboard resize: the arrow pointing toward Name widens */
