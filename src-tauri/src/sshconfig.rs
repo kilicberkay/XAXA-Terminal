@@ -8,6 +8,8 @@ use crate::forward::{ForwardKind, ForwardSpec};
 use crate::types::CmdResult;
 
 const MAX_INCLUDE_DEPTH: usize = 5;
+/// Size cap for the main config and each included file.
+const MAX_CONFIG_BYTES: u64 = 4 << 20;
 /// Each alias is resolved against every block: the cap keeps a huge config from costing quadratic time.
 const MAX_ALIASES: usize = 2000;
 /// Same limit as profile validation.
@@ -55,7 +57,6 @@ pub async fn ssh_config_hosts(app: AppHandle) -> CmdResult<Vec<SshConfigHost>> {
 }
 
 fn read_config(home: &Path) -> CmdResult<Vec<SshConfigHost>> {
-    const MAX_CONFIG_BYTES: u64 = 4 << 20;
     let path = home.join(".ssh").join("config");
     let bytes = match crate::types::read_bytes_capped(&path, MAX_CONFIG_BYTES) {
         Ok(b) => b,
@@ -187,7 +188,6 @@ impl Parser<'_> {
 
     fn include(&mut self, file: &Path, ctx: &[Vec<String>], depth: usize) {
         const MAX_INCLUDE_FILES: usize = 64;
-        const MAX_CONFIG_BYTES: u64 = 4 << 20;
         if depth + 1 > MAX_INCLUDE_DEPTH || self.included >= MAX_INCLUDE_FILES {
             return;
         }
