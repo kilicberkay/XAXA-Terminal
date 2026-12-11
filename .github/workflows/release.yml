@@ -167,9 +167,9 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: XAXA Terminal ${{ github.ref_name }}
           releaseBody: |
-            Local-only SSH, SFTP and terminal client. No account. No cloud. No telemetry. Packages are not OS code-signed; in-app updates are signed with the XAXA updater key.
+            Local-only SSH, SFTP, FTP/FTPS, Telnet and serial client for Windows, Linux and macOS. No account. No cloud. No telemetry. Packages are not OS code-signed; in-app updates are signed with the XAXA updater key.
 
-            Installation: https://github.com/${{ github.repository }}#installation
+            Installation: https://github.com/${{ github.repository }}#install
 
             ${{ needs.preflight.outputs.body }}
           generateReleaseNotes: ${{ needs.preflight.outputs.auto == 'true' }}
