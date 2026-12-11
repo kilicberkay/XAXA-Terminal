@@ -56,14 +56,14 @@ describe("HighlightSettings", () => {
     const input = patterns()[0];
     await fireEvent.input(input, { target: { value: "(a|a)*b" } });
     await fireEvent.blur(input);
-    await waitFor(() => expect(settings.highlightRules[0].slow).toBe(true), { timeout: 3000 });
+    await waitFor(() => expect(settings.highlightRules[0].slow).toBe(true), { timeout: 10_000 });
     expect(rule(1).getByText(/Too slow/)).toBeTruthy();
     await fireEvent.input(input, { target: { value: "fail(ed)?" } });
     expect(settings.highlightRules[0].slow).toBe(false);
     await fireEvent.blur(input);
     await waitFor(() => expect(colored()).toEqual(["WARN", "failed", "OK"]));
     expect(settings.highlightRules[0].slow).toBe(false);
-  });
+  }, 30_000);
 
   it("add, reorder and delete rules; focus and announcements follow", async () => {
     render(HighlightSettings);

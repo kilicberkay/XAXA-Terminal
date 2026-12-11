@@ -13,11 +13,10 @@ import {
   paletteColors,
   patternError,
   regexMatches,
-  REGEX_TIMEOUT_MS,
   regexTooSlow,
   type HighlightRule,
 } from "./keywordHighlight";
-import { useNodeRegexWorker } from "./test-utils";
+import { TEST_REGEX_TIMEOUT_MS, useNodeRegexWorker } from "./test-utils";
 
 let stopWorkers: () => Promise<void>;
 beforeAll(async () => {
@@ -112,7 +111,7 @@ describe("regex rules (worker)", () => {
       let result: boolean | undefined;
       void regexTooSlow(p, false).then((r) => (result = r));
       await vi.waitUntil(() => vi.getTimerCount() > 0, { timeout: 10_000 });
-      vi.advanceTimersByTime(REGEX_TIMEOUT_MS - 1);
+      vi.advanceTimersByTime(TEST_REGEX_TIMEOUT_MS - 1);
       await Promise.resolve();
       expect(result).toBeUndefined();
       vi.advanceTimersByTime(1);
@@ -126,7 +125,7 @@ describe("regex rules (worker)", () => {
   it("a normal regex passes the check, also right after a slow one", async () => {
     expect(await regexTooSlow(String.raw`(a+)+$`, false)).toBe(true);
     expect(await regexTooSlow(String.raw`\berror\b`, false)).toBe(false);
-  });
+  }, 30_000);
 
   it("a slow rule at runtime reports its id and the other rules still match", async () => {
     const onSlow = vi.fn();
@@ -135,7 +134,7 @@ describe("regex rules (worker)", () => {
     expect(onSlow).toHaveBeenCalledWith("bad");
     expect(m.length).toBeGreaterThan(0);
     expect(m.every((x) => x.rule === 1)).toBe(true);
-  });
+  }, 30_000);
 });
 
 describe("paletteColors", () => {

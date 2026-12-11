@@ -5,6 +5,7 @@ import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { version } from "../../package.json";
 import { app } from "../lib/app.svelte";
+import { loadLocale } from "../lib/i18n.svelte";
 import { settings, TERMINAL_SCHEMES, type Settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import { updates } from "../lib/updates.svelte";
@@ -57,6 +58,8 @@ describe("SettingsDialog", () => {
     await fireEvent.change(select, { target: { value: "tr" } });
     await tick();
     expect(settings.language).toBe("tr");
+    // The lazy dictionary import is slow on a cold, loaded first run: wait for it, not for waitFor's 1 s default
+    await loadLocale("tr");
     await waitFor(() => expect(document.documentElement.lang).toBe("tr"));
     // The UI switches to Turkish without a reload
     expect(screen.getByLabelText("Dil")).toBe(select);
