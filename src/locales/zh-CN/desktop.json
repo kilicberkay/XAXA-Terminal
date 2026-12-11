@@ -1,0 +1,18 @@
+{
+  "desktop.sshTunnel": "SSH 隧道",
+  "desktop.releaseHint": "按 Ctrl+Alt+Home 释放焦点",
+  "desktop.scale": "切换缩放模式",
+  "desktop.scaleTitle": "切换自适应 / 1:1 缩放",
+  "desktop.scaleFit": "自适应",
+  "desktop.viewOnly": "仅查看",
+  "desktop.specialKeys": "发送特殊按键",
+  "desktop.keys": "按键",
+  "desktop.keySuper": "Super / Win",
+  "desktop.syncClipboard": "发送剪贴板到远程",
+  "desktop.clipboardSent": "剪贴板已发送到远程桌面",
+  "desktop.screenshot": "保存截图 (PNG)",
+  "desktop.screenshotSaved": "截图已保存",
+  "desktop.refresh": "刷新画面",
+  "desktop.fullscreen": "切换全屏",
+  "desktop.canvasLabel": "远程桌面：{target}"
+}

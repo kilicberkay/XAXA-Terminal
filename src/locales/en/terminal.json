@@ -31,7 +31,6 @@
     "other": ", {count} s"
   },
   "terminal.retryNow": "Retry now",
-  "terminal.cancel": "Cancel",
   "terminal.connectionLost": "Connection lost",
   "terminal.sessionEnded": "Session ended",
   "terminal.restart": "Restart",
@@ -89,6 +88,9 @@
   "terminal.uploadingFiles": "Uploading {count} files…",
   "terminal.uploadedFile": "Uploaded to {dir}",
   "terminal.uploadedFiles": "Uploaded {count} files to {dir}",
+  "terminal.uploadingImage": "Uploading the image to the server…",
+  "terminal.imagePasteFailed": "Couldn't paste the image: {error}",
+  "terminal.imagePasteOffline": "Not connected: the image can't be uploaded to the server",
   "terminal.restarted": "restarted",
   "terminal.reconnected": "reconnected",
   "terminal.restartHint": "Press Enter or R to restart",

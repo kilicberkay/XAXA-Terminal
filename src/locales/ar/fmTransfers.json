@@ -37,7 +37,6 @@
   "fmTransfers.transferred": "المنقول",
   "fmTransfers.duration": "المدة",
   "fmTransfers.speed": "متوسط السرعة",
-  "fmTransfers.clear": "مسح",
   "fmTransfers.clearDone": "مسح المكتملة",
   "fmTransfers.clearFailed": "مسح الفاشلة",
   "fmTransfers.completedCount": "المكتملة: {count}",

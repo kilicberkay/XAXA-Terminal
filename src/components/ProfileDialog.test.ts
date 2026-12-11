@@ -996,6 +996,24 @@ describe("ProfileDialog — color, favorite, startup command, tunnels, key gener
     expect(field("Private key file").value).toBe("/home/alice/.ssh/id_work");
     expect(screen.getByText("ssh-rsa AAAA test")).toBeTruthy();
   });
+
+  it("New key: keeps the generator inputs when the auth method changes and comes back", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fireEvent.click(btn("Private key"));
+    await fireEvent.click(btn("New key"));
+    await fireEvent.change(field("Key type"), { target: { value: "ecdsa-p384" } });
+    await type("File name", "id_kept");
+    await type("Passphrase (optional)", "secret");
+
+    await fireEvent.click(btn("Password"));
+    expect(screen.queryByLabelText("Key type")).toBeNull();
+    await fireEvent.click(btn("Private key"));
+
+    expect(btn("New key").getAttribute("aria-expanded")).toBe("true");
+    expect(field("Key type").value).toBe("ecdsa-p384");
+    expect(field("File name").value).toBe("id_kept");
+    expect(field("Passphrase (optional)").value).toBe("secret");
+  });
 });
 
 describe("ProfileDialog — TOTP secret", () => {

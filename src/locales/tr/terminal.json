@@ -31,7 +31,6 @@
     "other": ", {count} sn"
   },
   "terminal.retryNow": "Şimdi dene",
-  "terminal.cancel": "İptal",
   "terminal.connectionLost": "Bağlantı koptu",
   "terminal.sessionEnded": "Oturum sonlandı",
   "terminal.restart": "Yeniden başlat",
@@ -88,6 +87,9 @@
   "terminal.uploadingFiles": "{count} dosya yükleniyor…",
   "terminal.uploadedFile": "{dir} klasörüne yüklendi",
   "terminal.uploadedFiles": "{count} dosya {dir} klasörüne yüklendi",
+  "terminal.uploadingImage": "Görsel sunucuya yükleniyor…",
+  "terminal.imagePasteFailed": "Görsel yapıştırılamadı: {error}",
+  "terminal.imagePasteOffline": "Bağlı değil: görsel sunucuya yüklenemiyor",
   "terminal.restarted": "yeniden başlatıldı",
   "terminal.reconnected": "yeniden bağlandı",
   "terminal.restartHint": "Yeniden başlatmak için Enter veya R",

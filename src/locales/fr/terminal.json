@@ -31,7 +31,6 @@
     "other": ", {count} s"
   },
   "terminal.retryNow": "Réessayer maintenant",
-  "terminal.cancel": "Annuler",
   "terminal.connectionLost": "Connexion perdue",
   "terminal.sessionEnded": "Session terminée",
   "terminal.restart": "Redémarrer",
@@ -90,6 +89,9 @@
   "terminal.uploadingFiles": "Envoi de {count} fichiers…",
   "terminal.uploadedFile": "Envoyé vers {dir}",
   "terminal.uploadedFiles": "{count} fichiers envoyés vers {dir}",
+  "terminal.uploadingImage": "Envoi de l'image vers le serveur…",
+  "terminal.imagePasteFailed": "Impossible de coller l'image : {error}",
+  "terminal.imagePasteOffline": "Non connecté : impossible d'envoyer l'image vers le serveur",
   "terminal.restarted": "redémarré",
   "terminal.reconnected": "reconnecté",
   "terminal.restartHint": "Entrée ou R pour redémarrer",

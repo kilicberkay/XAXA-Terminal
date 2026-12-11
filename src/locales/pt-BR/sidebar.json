@@ -141,5 +141,6 @@
   "sidebar.tagsRemove": "Remover tags",
   "sidebar.actions": "Ações…",
   "sidebar.searchHint": "Filtrar por nome, usuário, host, grupo ou tag",
-  "sidebar.loadFailed": "Não foi possível carregar as sessões salvas."
+  "sidebar.loadFailed": "Não foi possível carregar as sessões salvas.",
+  "sidebar.rowHelpSerial": "{name} — clique duplo ou Enter: terminal Serial"
 }

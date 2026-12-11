@@ -6,6 +6,7 @@
   import { t } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
+  import { fileCapabilities, remoteFs, type FileProtocol } from "./capabilities";
   import { highlightLines, languageOf, type Lang } from "./highlight";
 
   let {
@@ -21,7 +22,7 @@
   }: {
     open?: boolean;
     connId: string;
-    protocol?: "sftp" | "ftp";
+    protocol?: FileProtocol;
     path: string;
     onsaved?: () => void;
     onOpenExternal?: () => void;
@@ -42,7 +43,12 @@
   let saving = $state(false);
   let confirmClose = $state(false);
   let saveConflict = $state(false);
+  let sudoPrompt = $state(false);
+  let sudoPassword = $state("");
+  let sudoError = $state<string | null>(null);
   let loadError = $state<string | null>(null);
+  const caps = $derived(fileCapabilities(protocol));
+  const rfs = $derived(remoteFs(protocol, connId));
   let wordWrap = $state(false);
   let cursorLine = $state(1);
   let cursorCol = $state(1);
@@ -200,6 +206,9 @@
       original = "";
       confirmClose = false;
       saveConflict = false;
+      sudoPrompt = false;
+      sudoPassword = "";
+      sudoError = null;
       saving = false;
     }
   });
@@ -225,6 +234,9 @@
     saving = false;
     confirmClose = false;
     saveConflict = false;
+    sudoPrompt = false;
+    sudoPassword = "";
+    sudoError = null;
     loadError = null;
     findOpen = false;
     findQuery = "";
@@ -242,9 +254,7 @@
       return;
     }
     try {
-      const content = protocol === "ftp"
-        ? await api.ftpReadText(connId, path)
-        : await api.sftpReadText(connId, path);
+      const content = await rfs.readText(path);
       if (destroyed || seq !== loadSeq) return;
       text = original = content;
       await tick();
@@ -271,18 +281,22 @@
     return raw === "err.editor.conflict" || raw.startsWith("err.editor.conflict|");
   }
 
+  function isPermissionError(e: unknown): boolean {
+    const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
+    const key = raw.split("|", 1)[0];
+    return key === "err.fs.denied" || /permission denied/i.test(raw);
+  }
+
   async function save(force = false): Promise<boolean> {
     if (!dirty || saving || loading || loadError) return false;
     const seq = loadSeq;
     saving = true;
     saveConflict = false;
+    sudoPrompt = false;
+    sudoError = null;
     const content = text;
     try {
-      if (protocol === "ftp") {
-        await api.ftpWriteText(connId, path, content);
-      } else {
-        await api.sftpWriteText(connId, path, content, force ? undefined : original);
-      }
+      await rfs.writeText(path, content, force ? undefined : original);
       if (destroyed || seq !== loadSeq) return false;
       original = content;
       confirmClose = false;
@@ -294,8 +308,47 @@
       if (!force && isConflictError(e)) {
         confirmClose = false;
         saveConflict = true;
+      } else if (protocol === "sftp" && isPermissionError(e)) {
+        confirmClose = false;
+        sudoPrompt = true;
+        sudoError = null;
       } else {
         toast(errorText(e), "error");
+      }
+      return false;
+    } finally {
+      if (!destroyed && seq === loadSeq) saving = false;
+    }
+  }
+
+  async function saveWithSudo(e?: SubmitEvent): Promise<boolean> {
+    e?.preventDefault();
+    if (!dirty || saving || loading || loadError || protocol !== "sftp") return false;
+    const seq = loadSeq;
+    saving = true;
+    sudoError = null;
+    const content = text;
+    const pw = sudoPassword || null;
+    try {
+      await api.sftpWriteTextSudo(connId, path, content, pw);
+      if (destroyed || seq !== loadSeq) return false;
+      original = content;
+      sudoPrompt = false;
+      sudoPassword = "";
+      sudoError = null;
+      confirmClose = false;
+      toast(t("fmEditor.saved"), "success");
+      onsaved?.();
+      return true;
+    } catch (err) {
+      if (destroyed || seq !== loadSeq) return false;
+      const msg = errorText(err);
+      const raw = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+      if (raw === "err.sftp.sudoAuth" || raw.startsWith("err.sftp.sudoAuth|")) {
+        sudoError = msg;
+      } else {
+        sudoPrompt = false;
+        toast(msg, "error");
       }
       return false;
     } finally {
@@ -438,16 +491,51 @@
   {#if saveConflict}
     <div class="flex flex-wrap items-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-sm text-warn-fg" role="alert">
       <span class="flex-1">{t("fmEditor.conflict")}</span>
-      <button type="button" class="btn btn-ghost btn-sm" onclick={() => (saveConflict = false)}>{t("fm.cancel")}</button>
+      <button type="button" class="btn btn-ghost btn-sm" onclick={() => (saveConflict = false)}>{t("common.cancel")}</button>
       <button type="button" class="btn btn-sm" onclick={() => void load()}>{t("fmEditor.reload")}</button>
       <button type="button" class="btn btn-danger btn-sm" onclick={() => void save(true)}>{t("fmEditor.overwrite")}</button>
     </div>
   {/if}
 
+  {#if sudoPrompt}
+    <form
+      class="flex flex-wrap items-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-sm text-warn-fg"
+      role="alert"
+      onsubmit={(e) => void saveWithSudo(e)}
+    >
+      <span class="flex-1">
+        {sudoError ?? t("fmEditor.sudoPrompt")}
+      </span>
+      <input
+        type="password"
+        class="field field-sm w-44"
+        bind:value={sudoPassword}
+        placeholder={t("fmEditor.sudoPasswordPlaceholder")}
+        aria-label={t("fmEditor.sudoPasswordPlaceholder")}
+        autocomplete="off"
+        disabled={saving}
+      />
+      <button
+        type="button"
+        class="btn btn-ghost btn-sm"
+        onclick={() => {
+          sudoPrompt = false;
+          sudoPassword = "";
+          sudoError = null;
+        }}
+      >
+        {t("common.cancel")}
+      </button>
+      <button type="submit" class="btn btn-primary btn-sm" disabled={saving}>
+        {t("fmEditor.saveWithSudo")}
+      </button>
+    </form>
+  {/if}
+
   {#if confirmClose}
     <div class="flex flex-wrap items-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-sm text-warn-fg" role="alert">
       <span class="flex-1">{t("fmEditor.unsavedChanges")}</span>
-      <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmClose = false)}>{t("fm.cancel")}</button>
+      <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmClose = false)}>{t("common.cancel")}</button>
       <button type="button" class="btn btn-danger btn-sm" onclick={() => (open = false)}>{t("fmEditor.closeWithoutSaving")}</button>
       <button type="button" class="btn btn-primary btn-sm" onclick={async () => (await save()) && (open = false)}>{t("fmEditor.saveAndClose")}</button>
     </div>
@@ -514,7 +602,7 @@
         <Icon name="alert" size={24} class="text-warning" />
         <p class="text-sm font-medium text-fg-strong">{loadError}</p>
         <div class="flex flex-wrap items-center justify-center gap-2">
-          {#if protocol !== "ftp"}
+          {#if caps.canExternalEdit}
             <button type="button" class="btn btn-primary btn-sm" onclick={handleOpenExternal}>
               <Icon name="file" size={14} /> {t("fmMenu.openExternal")}
             </button>
@@ -531,7 +619,7 @@
       </div>
     {:else}
       {#if loading}
-        <p class="empty absolute inset-0 text-sm"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
+        <p class="empty absolute inset-0 text-sm"><Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}</p>
       {/if}
       <div class="flex size-full">
         {#if lineNumbers}

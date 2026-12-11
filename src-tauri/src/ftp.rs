@@ -5,14 +5,9 @@ use std::path::Path;
 use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex as StdMutex, OnceLock};
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rustls::client::WebPkiServerVerifier;
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::CryptoProvider;
-use rustls::{DigitallySignedStruct, Error as TlsError, RootCertStore, SignatureScheme};
-use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
 use serde::{Deserialize, Serialize};
 use suppaftp::Status;
 use suppaftp::list::{File as FtpListFile, ListParser, PosixPexQuery};
@@ -28,13 +23,22 @@ use tokio::sync::{Mutex as AsyncMutex, Semaphore, SemaphorePermit, watch};
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
-use crate::secrets;
-use crate::sftp::{PAUSED, Part, RUN, SftpState, io_err};
-use crate::types::{CmdResult, EntryKind, FileEntry};
+use crate::sftp::{
+    FolderPolicy, MAX_RECURSIVE_ENTRIES, PAUSED, Part, RUN, SftpState, TEXT_LIMIT, emit_progress,
+    io_err, too_many,
+};
+use crate::tls::{
+    RejectedSlot, build_tls_config, cert_pin, cert_pin_key, is_cert_fingerprint, pin_cert,
+};
+use crate::types::{CmdResult, EntryKind, FileEntry, sort_entries};
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+#[cfg(not(test))]
 const OP_TIMEOUT: Duration = Duration::from_secs(30);
+// In (e2e) tests, the inactivity timeout scenario finishes within seconds.
+#[cfg(test)]
+const OP_TIMEOUT: Duration = Duration::from_secs(5);
 const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Passive data connection: a firewall that drops the passive ports would otherwise stall until the OS gives up
 /// (~21 s on Windows, OP_TIMEOUT elsewhere) before the active fallback. Covers two lost SYNs on Linux, one on Windows.
@@ -274,11 +278,9 @@ async fn probe(session: &mut FtpSession, mode: &DataMode) -> bool {
     }
     usable
 }
-const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
 // 256 KiB: a quarter of the per-chunk overhead of 64 KiB (tokio::fs blocking-pool hops, step timers), ~2x on loopback;
 // no change once latency-bound (benchmarks/findings/14-transfer-tuning-ftp.md).
 const TRANSFER_CHUNK: usize = 256 * 1024;
-const MAX_RECURSIVE_ENTRIES: usize = 100_000;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1074,201 +1076,13 @@ struct FtpClosed<'a> {
     reason: &'a str,
 }
 
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct TransferProgress<'a> {
-    transfer_id: &'a str,
-    done: u64,
-    total: u64,
-    current: &'a str,
-}
-
-fn emit_progress(app: &AppHandle, transfer_id: &str, done: u64, total: u64, current: &str) {
-    let _ = app.emit(
-        "transfer-progress",
-        TransferProgress {
-            transfer_id,
-            done,
-            total,
-            current,
-        },
-    );
-}
-
 // ---------- TLS configuration ----------
-
-/// The server certificate the verifier refused; the trust prompt shows it and can pin it for this host:port.
-#[derive(Debug, PartialEq)]
-struct RejectedCert {
-    fingerprint: String,
-    /// unknownCa (also self-signed), expired, hostname or invalid
-    reason: &'static str,
-}
-
-type RejectedSlot = Arc<StdMutex<Option<RejectedCert>>>;
-
-/// Normal webpki verification against the system roots; a certificate that fails it is accepted only if its
-/// SHA-256 fingerprint is the one the user pinned for this host:port (like an SSH known_hosts entry).
-#[derive(Debug)]
-struct PinnedCertVerifier {
-    provider: Arc<CryptoProvider>,
-    /// None when the system has no root certificates: every certificate then needs a pin.
-    webpki: Option<Arc<WebPkiServerVerifier>>,
-    pin: Option<String>,
-    rejected: RejectedSlot,
-}
-
-/// SHA-256 of the DER certificate as colon-separated uppercase hex (the form browsers and openssl show).
-fn cert_fingerprint(cert: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(cert)
-        .iter()
-        .map(|b| format!("{b:02X}"))
-        .collect::<Vec<_>>()
-        .join(":")
-}
-
-fn is_cert_fingerprint(s: &str) -> bool {
-    s.len() == 95
-        && s.split(':').all(|b| {
-            b.len() == 2
-                && b.bytes()
-                    .all(|c| c.is_ascii_digit() || (b'A'..=b'F').contains(&c))
-        })
-}
-
-fn cert_reason(e: &TlsError) -> &'static str {
-    use rustls::CertificateError as C;
-    match e {
-        TlsError::InvalidCertificate(C::UnknownIssuer) => "unknownCa",
-        TlsError::InvalidCertificate(
-            C::Expired | C::ExpiredContext { .. } | C::NotValidYet | C::NotValidYetContext { .. },
-        ) => "expired",
-        TlsError::InvalidCertificate(C::NotValidForName | C::NotValidForNameContext { .. }) => {
-            "hostname"
-        }
-        _ => "invalid",
-    }
-}
-
-impl ServerCertVerifier for PinnedCertVerifier {
-    fn verify_server_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        intermediates: &[CertificateDer<'_>],
-        server_name: &ServerName<'_>,
-        ocsp_response: &[u8],
-        now: UnixTime,
-    ) -> Result<ServerCertVerified, TlsError> {
-        let err = match &self.webpki {
-            Some(v) => {
-                match v.verify_server_cert(
-                    end_entity,
-                    intermediates,
-                    server_name,
-                    ocsp_response,
-                    now,
-                ) {
-                    Ok(ok) => return Ok(ok),
-                    Err(e) => e,
-                }
-            }
-            None => TlsError::InvalidCertificate(rustls::CertificateError::UnknownIssuer),
-        };
-        let fingerprint = cert_fingerprint(end_entity);
-        if self.pin.as_deref() == Some(fingerprint.as_str()) {
-            return Ok(ServerCertVerified::assertion());
-        }
-        *self.rejected.lock().unwrap() = Some(RejectedCert {
-            fingerprint,
-            reason: cert_reason(&err),
-        });
-        Err(err)
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, TlsError> {
-        rustls::crypto::verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &self.provider.signature_verification_algorithms,
-        )
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, TlsError> {
-        rustls::crypto::verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &self.provider.signature_verification_algorithms,
-        )
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.provider
-            .signature_verification_algorithms
-            .supported_schemes()
-    }
-}
-
-fn pinned_verifier(pin: Option<String>) -> PinnedCertVerifier {
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    // The system store is read from disk or the OS keychain: once per app run, not on every login.
-    static WEBPKI: OnceLock<Option<Arc<WebPkiServerVerifier>>> = OnceLock::new();
-    let webpki = WEBPKI.get_or_init(|| {
-        let mut roots = RootCertStore::empty();
-        for cert in rustls_native_certs::load_native_certs().certs {
-            let _ = roots.add(cert);
-        }
-        WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
-            .build()
-            .ok()
-    });
-    PinnedCertVerifier {
-        provider,
-        webpki: webpki.clone(),
-        pin,
-        rejected: RejectedSlot::default(),
-    }
-}
 
 /// The connector and the slot its verifier reports a refused certificate in.
 fn build_tls_connector(pin: Option<String>) -> CmdResult<(AsyncRustlsConnector, RejectedSlot)> {
-    let verifier = pinned_verifier(pin);
-    let rejected = verifier.rejected.clone();
-    let config = rustls::ClientConfig::builder_with_provider(verifier.provider.clone())
-        .with_safe_default_protocol_versions()
-        .map_err(|e| crate::err!("err.ftp.tls", error = e))?
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(verifier))
-        .with_no_client_auth();
+    let (config, rejected) = build_tls_config(pin)?;
     let connector = TokioRustlsConnector::from(Arc::new(config));
     Ok((AsyncRustlsConnector::from(connector), rejected))
-}
-
-/// Vault key of a pinned certificate: `host:port` / `[v6]:port`, lowercase.
-fn cert_pin_key(host: &str, port: u16) -> String {
-    format_addr(&host.trim_matches(['[', ']']).to_ascii_lowercase(), port)
-}
-
-/// The fingerprint pinned for host:port; a locked vault has no pins (only CA-valid certificates pass).
-async fn cert_pin(host: &str, port: u16) -> Option<String> {
-    let key = cert_pin_key(host, port);
-    tokio::task::spawn_blocking(move || crate::vault::read(|d| Ok(d.ftp_certs.get(&key).cloned())))
-        .await
-        .ok()?
-        .ok()?
 }
 
 /// `err.ftp.certUntrusted` with what the trust prompt shows, if the verifier refused the certificate;
@@ -1295,15 +1109,7 @@ pub async fn ftp_trust_cert(host: String, port: u16, fingerprint: String) -> Cmd
     if !is_cert_fingerprint(&fingerprint) {
         return Err(crate::err!("err.ftp.certFingerprint"));
     }
-    let key = cert_pin_key(&host, port);
-    tokio::task::spawn_blocking(move || {
-        crate::vault::update(|d| {
-            d.ftp_certs.insert(key, fingerprint);
-            Ok(())
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    pin_cert(cert_pin_key(&host, port), fingerprint).await
 }
 
 // ---------- Error and validation helpers ----------
@@ -1475,7 +1281,7 @@ fn validate_host(host: &str) -> CmdResult<String> {
     Ok(trimmed.to_string())
 }
 
-fn format_addr(host: &str, port: u16) -> String {
+pub(crate) fn format_addr(host: &str, port: u16) -> String {
     if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]:{port}")
     } else {
@@ -1758,12 +1564,12 @@ fn parse_list_line(dir: &str, line: &str) -> Option<FileEntry> {
 }
 
 fn parse_list_output(dir: &str, lines: &[String]) -> Vec<FileEntry> {
-    sort_entries(
-        lines
-            .iter()
-            .filter_map(|line| parse_list_line(dir, line))
-            .collect(),
-    )
+    let mut entries: Vec<FileEntry> = lines
+        .iter()
+        .filter_map(|line| parse_list_line(dir, line))
+        .collect();
+    sort_entries(&mut entries);
+    entries
 }
 
 /// Parses an MLSD line (RFC 3659: `fact=value;...; name`, exact UTC times); the folder's own and parent entries are skipped.
@@ -1822,17 +1628,6 @@ fn parse_mlsd_line(dir: &str, line: &str) -> Option<FileEntry> {
     Some(entry)
 }
 
-fn sort_entries(mut entries: Vec<FileEntry>) -> Vec<FileEntry> {
-    entries.sort_by_cached_key(|e| {
-        (
-            e.kind != EntryKind::Dir,
-            e.name.to_lowercase(),
-            e.name.clone(),
-        )
-    });
-    entries
-}
-
 // ---------- Generic stream operations (shared by Plain & TLS) ----------
 
 /// Lists a folder with the connection's listing command. A command the server turns out not to support is replaced
@@ -1859,12 +1654,12 @@ async fn list_with<T: TokioTlsStream + Send>(
     if *mode == Listing::Mlsd {
         match stream.mlsd(Some(path)).await {
             Ok(lines) => {
-                return Ok(sort_entries(
-                    lines
-                        .iter()
-                        .filter_map(|line| parse_mlsd_line(path, line))
-                        .collect(),
-                ));
+                let mut entries: Vec<FileEntry> = lines
+                    .iter()
+                    .filter_map(|line| parse_mlsd_line(path, line))
+                    .collect();
+                sort_entries(&mut entries);
+                return Ok(entries);
             }
             // FEAT advertised MLST but MLSD itself is not implemented.
             Err(FtpError::UnexpectedResponse(r)) if matches!(r.status.code(), 500 | 502 | 504) => {
@@ -2166,25 +1961,6 @@ impl<'a> Progress<'a> {
     }
 }
 
-/// Rule applied in a folder transfer when a file with the same name exists at the target.
-#[derive(Deserialize, Clone, Copy, Default, Debug, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Conflict {
-    #[default]
-    Overwrite,
-    Newer,
-    Skip,
-}
-
-/// Whether to overwrite an existing target; "newer" overwrites if both times are known and the source is newer.
-fn should_write(policy: Conflict, src_mtime: Option<i64>, dst_mtime: Option<i64>) -> bool {
-    match policy {
-        Conflict::Overwrite => true,
-        Conflict::Skip => false,
-        Conflict::Newer => matches!((src_mtime, dst_mtime), (Some(s), Some(d)) if s > d),
-    }
-}
-
 /// Item in a folder transfer plan; `parent` is the index of the parent folder in the folder list.
 struct Item<L> {
     local: L,
@@ -2193,10 +1969,6 @@ struct Item<L> {
     name: String,
     size: u64,
     mtime: Option<i64>,
-}
-
-fn too_many() -> String {
-    crate::err!("err.ftp.tooManyEntries", limit = MAX_RECURSIVE_ENTRIES)
 }
 
 fn not_dir(path: &dyn std::fmt::Display) -> String {
@@ -2670,7 +2442,7 @@ async fn download<T: TokioTlsStream + Send>(
     resume: &Resume<'_>,
     remote_root: &str,
     local_root: &Path,
-    policy: Conflict,
+    policy: FolderPolicy,
     extra: Option<Extra<'_>>,
 ) -> CmdResult<()> {
     if !remote_is_dir(stream, closed, remote_root).await? {
@@ -2756,7 +2528,7 @@ async fn download<T: TokioTlsStream + Send>(
     }
     prog.set_total(files.iter().map(|f| f.size).sum());
     // Other rules may still skip files, so the count is only final when everything is overwritten.
-    if policy == Conflict::Overwrite {
+    if policy == FolderPolicy::Overwrite {
         crate::sftp::emit_planned(
             prog.app,
             prog.id,
@@ -2783,7 +2555,7 @@ async fn download<T: TokioTlsStream + Send>(
     for f in &files {
         let write = match tokio::fs::symlink_metadata(&f.local).await {
             Ok(m) if m.is_dir() => false,
-            Ok(m) => should_write(policy, f.mtime, local_mtime(&m)),
+            Ok(m) => policy.writes(f.mtime, Some(local_mtime(&m))),
             Err(_) => true,
         };
         if write {
@@ -2892,7 +2664,7 @@ async fn upload<T: TokioTlsStream + Send>(
     resume: &Resume<'_>,
     local_root: &Path,
     remote_root: &str,
-    policy: Conflict,
+    policy: FolderPolicy,
 ) -> CmdResult<()> {
     let meta = tokio::fs::metadata(local_root).await.map_err(io_err)?;
     if meta.is_file() {
@@ -2960,7 +2732,7 @@ async fn upload<T: TokioTlsStream + Send>(
     }
     prog.set_total(files.iter().map(|f| f.size).sum());
     // Other rules may still skip files, so the count is only final when everything is overwritten.
-    if policy == Conflict::Overwrite {
+    if policy == FolderPolicy::Overwrite {
         crate::sftp::emit_planned(
             prog.app,
             prog.id,
@@ -3020,7 +2792,7 @@ async fn upload<T: TokioTlsStream + Send>(
         let write = match existing {
             _ if resumed => true,
             Some(e) if e.kind == EntryKind::Dir => false,
-            Some(e) => should_write(policy, f.mtime, e.mtime),
+            Some(e) => policy.writes(f.mtime, Some(e.mtime)),
             None => true,
         };
         if !write {
@@ -3270,7 +3042,7 @@ pub async fn ftp_connect(
     let addr = format_addr(&host, req.port);
     let cert_pin = match req.protocol {
         Protocol::Ftp => None,
-        _ => cert_pin(&host, req.port).await,
+        _ => cert_pin(cert_pin_key(&host, req.port)).await,
     };
     let params = FtpParams {
         mode: Arc::new(DataMode::new(addr, req.ftp_active, state.servers.clone())),
@@ -3287,8 +3059,7 @@ pub async fn ftp_connect(
         && let (Some(id), Some(secret)) = (req.profile_id.clone(), req.secret.clone())
         && !secret.is_empty()
     {
-        let secret = Zeroizing::new(secret);
-        let _ = tokio::task::spawn_blocking(move || secrets::set(&id, &secret)).await;
+        crate::ssh::save_secret(Some(id), Some(Zeroizing::new(secret))).await;
     }
 
     let conn_id = Uuid::new_v4().to_string();
@@ -3494,7 +3265,7 @@ pub async fn ftp_download(
     local_path: String,
     transfer_id: String,
     resume: bool,
-    policy: Option<Conflict>,
+    policy: Option<FolderPolicy>,
     // Transfer sessions a folder download may use (the queue's parallel transfers); one if not given.
     parallel: Option<usize>,
 ) -> CmdResult<()> {
@@ -3550,7 +3321,7 @@ pub async fn ftp_upload(
     remote_path: String,
     transfer_id: String,
     resume: bool,
-    policy: Option<Conflict>,
+    policy: Option<FolderPolicy>,
 ) -> CmdResult<()> {
     validate_ftp_arg(&remote_path, "err.fs.invalidPath")?;
     let local = Path::new(&local_path);
@@ -3671,6 +3442,7 @@ mod bench;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tls::{RejectedCert, cert_fingerprint};
 
     #[test]
     fn connection_errors_keep_detail_and_end_session() {
@@ -3690,14 +3462,17 @@ mod tests {
 
     #[test]
     fn conflict_policy_per_file() {
-        assert!(should_write(Conflict::Overwrite, None, Some(5)));
-        assert!(!should_write(Conflict::Skip, Some(9), Some(5)));
-        assert!(should_write(Conflict::Newer, Some(9), Some(5)));
-        assert!(!should_write(Conflict::Newer, Some(5), Some(5)));
-        assert!(!should_write(Conflict::Newer, None, Some(5)));
-        assert!(!should_write(Conflict::Newer, Some(9), None));
-        let p: Conflict = serde_json::from_value(serde_json::json!("newer")).unwrap();
-        assert_eq!(p, Conflict::Newer);
+        // FTP passes i64 times; the shared rule is generic over the time type.
+        let t = |v: i64| Some(v);
+        assert!(FolderPolicy::Overwrite.writes(None, Some(t(5))));
+        assert!(!FolderPolicy::Skip.writes(t(9), Some(t(5))));
+        assert!(FolderPolicy::Newer.writes(t(9), Some(t(5))));
+        assert!(!FolderPolicy::Newer.writes(t(5), Some(t(5))));
+        assert!(!FolderPolicy::Newer.writes(None, Some(t(5))));
+        assert!(!FolderPolicy::Newer.writes(t(9), Some(None)));
+        let p: FolderPolicy = serde_json::from_value(serde_json::json!("newer")).unwrap();
+        assert_eq!(p, FolderPolicy::Newer);
+        assert_eq!(FolderPolicy::default(), FolderPolicy::Overwrite);
     }
 
     #[test]
@@ -3996,7 +3771,7 @@ mod tests {
             &resume,
             &root,
             "/up",
-            Conflict::Overwrite,
+            FolderPolicy::Overwrite,
         )
         .await;
         let single = upload(
@@ -4007,7 +3782,7 @@ mod tests {
             &resume,
             &root.join("a.txt"),
             "/single.php",
-            Conflict::Overwrite,
+            FolderPolicy::Overwrite,
         )
         .await;
         drop(session);
@@ -4104,7 +3879,7 @@ mod tests {
                 &resume,
                 &root,
                 target,
-                Conflict::Overwrite,
+                FolderPolicy::Overwrite,
             )
             .await
         };
@@ -4984,119 +4759,6 @@ mod tests {
         );
     }
 
-    // Test certificates (P-256, valid until 2126): a CA, a `localhost` server certificate it issued and a
-    // self-signed `localhost` certificate (what a MITM or a home server presents).
-    const TEST_CA: &str = "-----BEGIN CERTIFICATE-----
-MIIBlDCCATugAwIBAgIUBK4HXd9SSEiKuorIRhwKJka4fegwCgYIKoZIzj0EAwIw
-FzEVMBMGA1UEAwwMWEFYQSBUZXN0IENBMCAXDTI2MTIxMTA2NTMzNFoYDzIxMjYx
-MTE3MDY1MzM0WjAXMRUwEwYDVQQDDAxYQVhBIFRlc3QgQ0EwWTATBgcqhkjOPQIB
-BggqhkjOPQMBBwNCAASq+QKeSuhaqkNgxx+iU+h/hgPCJpeVU4llQByObWkJbhkh
-afbYccI7R5NQXy8wYHHbqziXef8tmfakCw4BSd88o2MwYTAdBgNVHQ4EFgQUp4r6
-duM5BDsRBMb5G8vUfaJqnRcwHwYDVR0jBBgwFoAUp4r6duM5BDsRBMb5G8vUfaJq
-nRcwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAgQwCgYIKoZIzj0EAwID
-RwAwRAIgfI4uQEpK+yRzSsyKGyeVqH8xRK+VfrAZbY6yDuQHk4ICIBlLmFmUJ1kc
-R79yipf8A6kg18AhuomSXaZ+oE4UDGzq
------END CERTIFICATE-----";
-    const TEST_CA_LEAF: &str = "-----BEGIN CERTIFICATE-----
-MIIBpzCCAU2gAwIBAgIUaeoipAKBlXYnaXK+r7CbQXVM0wswCgYIKoZIzj0EAwIw
-FzEVMBMGA1UEAwwMWEFYQSBUZXN0IENBMCAXDTI2MTIxMTA2NTMzNFoYDzIxMjYx
-MTE3MDY1MzM0WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggq
-hkjOPQMBBwNCAATEj8MdZQzA+7QCn0fSx/jK/TF+1JT2MHPwkXn/Ji3Ow6tAskFW
-RWgnTPXyuq6I0djxT7H0u1B1Zw8SNA0h2rd4o3gwdjAUBgNVHREEDTALgglsb2Nh
-bGhvc3QwCQYDVR0TBAIwADATBgNVHSUEDDAKBggrBgEFBQcDATAdBgNVHQ4EFgQU
-nowdshGZUigKgQSoO5XXa5WsJ84wHwYDVR0jBBgwFoAUp4r6duM5BDsRBMb5G8vU
-faJqnRcwCgYIKoZIzj0EAwIDSAAwRQIgGFTqBdyaiuousGR68BgyxA+vlohD6Hpk
-Cx7c5Ab8aoMCIQDGb/AmNdunLJnqicGYT46LQxQHnlRfQZLJlpPSXKJqKg==
------END CERTIFICATE-----";
-    const TEST_SELF_SIGNED: &str = "-----BEGIN CERTIFICATE-----
-MIIBlDCCATugAwIBAgIUSVzSLyd/FQKUn5Ly9Em8amySXYIwCgYIKoZIzj0EAwIw
-FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MTIxMTA2NTMzNFoYDzIxMjYxMTE3
-MDY1MzM0WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO
-PQMBBwNCAAT8Y5g4DVLZ528kFx+osRAkuXr7U4TuR48oI8RDF82+LjY8ZAbx+i3O
-j7Mb34qyWaVH8ix2DNlF/YnubjI/qswLo2kwZzAdBgNVHQ4EFgQUb0mMARJgl+Rk
-nhYohwm/qgV0I/MwHwYDVR0jBBgwFoAUb0mMARJgl+RknhYohwm/qgV0I/MwDwYD
-VR0TAQH/BAUwAwEB/zAUBgNVHREEDTALgglsb2NhbGhvc3QwCgYIKoZIzj0EAwID
-RwAwRAIgdN2jPClbOPfXulsPO2gxCwVKdX9L/xVuiB9fFLAGJqsCIFoWnOZuSiHc
-y5AYhbbMqggzYhaK4n2wMGYVIS7OQ5dB
------END CERTIFICATE-----";
-
-    fn pem(s: &str) -> CertificateDer<'static> {
-        use rustls_pki_types::pem::PemObject;
-        CertificateDer::from_pem_slice(s.as_bytes()).unwrap()
-    }
-
-    /// The verifier with the test CA as the only root (or no roots at all).
-    fn test_verifier(with_ca: bool, pin: Option<String>) -> PinnedCertVerifier {
-        let mut v = pinned_verifier(pin);
-        v.webpki = with_ca.then(|| {
-            let mut roots = RootCertStore::empty();
-            roots.add(pem(TEST_CA)).unwrap();
-            WebPkiServerVerifier::builder_with_provider(Arc::new(roots), v.provider.clone())
-                .build()
-                .unwrap()
-        });
-        v
-    }
-
-    fn verify(v: &PinnedCertVerifier, cert: &str, name: &'static str) -> bool {
-        let name = ServerName::try_from(name).unwrap();
-        v.verify_server_cert(&pem(cert), &[], &name, &[], UnixTime::now())
-            .is_ok()
-    }
-
-    #[test]
-    fn pinned_verifier_accepts_ca_certs_and_only_the_pinned_one_otherwise() {
-        let self_fp = cert_fingerprint(&pem(TEST_SELF_SIGNED));
-        let leaf_fp = cert_fingerprint(&pem(TEST_CA_LEAF));
-        assert!(is_cert_fingerprint(&self_fp) && is_cert_fingerprint(&leaf_fp));
-        assert_ne!(self_fp, leaf_fp);
-
-        // A CA-issued certificate passes webpki: no pin needed, nothing reported.
-        let v = test_verifier(true, None);
-        assert!(verify(&v, TEST_CA_LEAF, "localhost"));
-        assert_eq!(*v.rejected.lock().unwrap(), None);
-
-        // Self-signed without a pin: refused, its fingerprint reported for the trust prompt.
-        assert!(!verify(&v, TEST_SELF_SIGNED, "localhost"));
-        let rejected = v.rejected.lock().unwrap().take().unwrap();
-        assert_eq!(rejected.fingerprint, self_fp);
-
-        // Pinned: exactly that certificate is accepted.
-        let v = test_verifier(true, Some(self_fp.clone()));
-        assert!(verify(&v, TEST_SELF_SIGNED, "localhost"));
-        // Another certificate (here a valid one for a different name) is refused despite the pin.
-        assert!(!verify(&v, TEST_CA_LEAF, "ftp.example.com"));
-        assert_eq!(
-            v.rejected.lock().unwrap().take(),
-            Some(RejectedCert {
-                fingerprint: leaf_fp.clone(),
-                reason: "hostname"
-            })
-        );
-
-        // No system roots: every certificate needs its pin.
-        let v = test_verifier(false, Some(leaf_fp.clone()));
-        assert!(verify(&v, TEST_CA_LEAF, "ftp.example.com"));
-        assert!(!verify(&v, TEST_SELF_SIGNED, "localhost"));
-        assert_eq!(
-            v.rejected.lock().unwrap().take().map(|r| r.reason),
-            Some("unknownCa")
-        );
-    }
-
-    #[test]
-    fn cert_pin_key_and_fingerprint_format() {
-        assert_eq!(cert_pin_key("FTP.Example.com", 990), "ftp.example.com:990");
-        assert_eq!(cert_pin_key("[::1]", 21), "[::1]:21");
-        assert_eq!(cert_pin_key("::1", 21), "[::1]:21");
-        let fp = cert_fingerprint(b"x");
-        assert_eq!(fp.len(), 95);
-        assert!(is_cert_fingerprint(&fp));
-        assert!(!is_cert_fingerprint(&fp.to_lowercase()));
-        assert!(!is_cert_fingerprint(&fp[3..]));
-        assert!(!is_cert_fingerprint(&fp.replace(':', "-")));
-    }
-
     #[test]
     fn untrusted_cert_error_carries_the_prompt_details() {
         let mut params = test_params("127.0.0.1:990".into(), Protocol::Ftps, data_mode(false));
@@ -5116,5 +4778,12 @@ y5AYhbbMqggzYhaK4n2wMGYVIS7OQ5dB
             serde_json::json!({"host": "127.0.0.1", "port": "990", "fingerprint": "NEW",
                 "reason": "expired", "previous": "OLD"})
         );
+    }
+
+    #[test]
+    fn tls_connector_builds_for_system_and_pinned_paths() {
+        for pin in [None, Some(cert_fingerprint(b"x"))] {
+            assert!(build_tls_connector(pin).is_ok());
+        }
     }
 }

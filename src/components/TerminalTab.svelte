@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { open as openFile } from "@tauri-apps/plugin-dialog";
   import { api } from "../lib/api";
   import {
     app,
@@ -39,6 +40,7 @@
   import Icon from "./Icon.svelte";
   import LayoutPicker from "./LayoutPicker.svelte";
   import { launchItems } from "./launchItems";
+  import { capturePointer } from "./pointerDrag";
   import ServerStats from "./ServerStats.svelte";
   import TerminalPane from "./TerminalPane.svelte";
 
@@ -135,6 +137,29 @@
     if (dual && settings.sidePanelWidth < DUAL_MIN_WIDTH) setWidth(DUAL_MIN_WIDTH);
   }
 
+  // ---- ssh-copy-id ----
+  let copyingKey = $state(false);
+  async function installPublicKey(): Promise<void> {
+    const connId = fileConn;
+    if (!connId || copyingKey) return;
+    try {
+      const path = await openFile({
+        title: t("terminal.choosePublicKey"),
+        multiple: false,
+        directory: false,
+        filters: [{ name: t("terminal.publicKeyFilter"), extensions: ["pub"] }],
+      });
+      if (typeof path !== "string") return;
+      copyingKey = true;
+      await api.sshCopyId(connId, path);
+      toast(t("terminal.publicKeyInstalled"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      copyingKey = false;
+    }
+  }
+
   // ---- Pane grid and dividers ----
   type Axis = "cols" | "rows";
   let panesEl: HTMLDivElement | undefined = $state();
@@ -157,28 +182,16 @@
 
   function startPaneResize(e: PointerEvent, axis: Axis, index: number): void {
     if (!panesEl) return;
-    const el = e.currentTarget as HTMLElement;
-    el.setPointerCapture?.(e.pointerId);
     const row = axis === "cols";
     const total = row ? panesEl.clientWidth : panesEl.clientHeight;
     // In RTL, columns run right to left
     const dir = row && isRtl() ? -1 : 1;
     let last = row ? e.clientX : e.clientY;
-    const move = (ev: PointerEvent) => {
+    capturePointer(e, (ev) => {
       const pos = row ? ev.clientX : ev.clientY;
       if (total > 0) resizePanes(tab, axis, index, (dir * (pos - last)) / total);
       last = pos;
-    };
-    const stop = () => {
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", stop);
-      el.removeEventListener("pointercancel", stop);
-      el.removeEventListener("lostpointercapture", stop);
-    };
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", stop);
-    el.addEventListener("pointercancel", stop);
-    el.addEventListener("lostpointercapture", stop);
+    });
   }
 
   function paneResizeKey(e: KeyboardEvent, axis: Axis, index: number): void {
@@ -191,29 +204,20 @@
   }
 
   function startResize(e: PointerEvent): void {
-    const el = e.currentTarget as HTMLElement;
     const startX = e.clientX;
     const startW = settings.sidePanelWidth;
-    el.setPointerCapture?.(e.pointerId);
     // In RTL the panel is on the right: dragging left widens it
     const dir = isRtl() ? -1 : 1;
-    const move = (ev: PointerEvent) => {
-      dragWidth = clampWidth(startW + dir * (ev.clientX - startX));
-    };
-    const stop = () => {
-      if (dragWidth !== null) {
-        settings.sidePanelWidth = dragWidth;
-        dragWidth = null;
-      }
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", stop);
-      el.removeEventListener("pointercancel", stop);
-      el.removeEventListener("lostpointercapture", stop);
-    };
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", stop);
-    el.addEventListener("pointercancel", stop);
-    el.addEventListener("lostpointercapture", stop);
+    capturePointer(
+      e,
+      (ev) => (dragWidth = clampWidth(startW + dir * (ev.clientX - startX))),
+      () => {
+        if (dragWidth !== null) {
+          settings.sidePanelWidth = dragWidth;
+          dragWidth = null;
+        }
+      },
+    );
   }
 </script>
 
@@ -249,6 +253,16 @@
         onclick={() => toggleFollow(tab)}
       >
         <Icon name="locate" />
+      </button>
+      <button
+        type="button"
+        class="btn-icon"
+        aria-label={t("terminal.installPublicKey")}
+        title={t("terminal.installPublicKeyTitle")}
+        disabled={fileStatus !== "connected" || copyingKey}
+        onclick={installPublicKey}
+      >
+        <Icon name="key" />
       </button>
       {#if tab.follow && fileStatus === "connected" && focusedConn === fileConn && focused?.termId && !focused.cwd}
         <button
@@ -494,7 +508,19 @@
 
   {#if fileConn}
     {#key fileConn}
-      <ServerStats connId={fileConn} active={app.activeId === tab.id && fileStatus === "connected"} />
+      <ServerStats
+        connId={fileConn}
+        active={app.activeId === tab.id && fileStatus === "connected"}
+        onRunCommand={(cmd) => {
+          const pane =
+            focusedConn === fileConn && focused?.termId
+              ? focused
+              : tab.panes.find((p) => paneConnId(tab, p) === fileConn && p.termId);
+          if (!pane?.termId) return;
+          api.termWrite(pane.termId, `${cmd}\r`).catch((e) => toast(errorText(e), "error"));
+          app.focusSeq++;
+        }}
+      />
     {/key}
   {/if}
 </div>

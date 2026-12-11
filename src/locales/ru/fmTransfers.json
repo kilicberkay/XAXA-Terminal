@@ -30,7 +30,6 @@
   "fmTransfers.transferred": "Передано",
   "fmTransfers.duration": "Длительность",
   "fmTransfers.speed": "Средняя скорость",
-  "fmTransfers.clear": "Очистить",
   "fmTransfers.clearDone": "Убрать завершённые",
   "fmTransfers.clearFailed": "Убрать неудачные",
   "fmTransfers.completedCount": "Завершено: {count}",

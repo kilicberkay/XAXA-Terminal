@@ -38,12 +38,16 @@
     writeStore,
   } from "../lib/app.svelte";
   import { fold } from "../lib/fold";
-  import { isRtl, locale, rich, t } from "../lib/i18n.svelte";
-  import { dismiss, errorText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
+  import { isRtl, locale, t } from "../lib/i18n.svelte";
+  import Rich from "./Rich.svelte";
+  import { copyText, dismiss, errorText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
   import { record, type HistoryType } from "../lib/history.svelte";
+  import { getProtocolMeta, isFileProtocol } from "../lib/protocols";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import DragChip from "./DragChip.svelte";
   import GroupPicker from "./GroupPicker.svelte";
   import Icon from "./Icon.svelte";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import Modal from "./Modal.svelte";
   import SshConfigImport from "./SshConfigImport.svelte";
 
@@ -108,7 +112,7 @@
     if (conns.some((c) => c.profileId === id && c.status === "connected")) return "connected";
     if (
       conns.some((c) => c.profileId === id && c.status === "connecting") ||
-      app.tabs.some((tab) => (tab.req?.profileId === id || tab.ftpReq?.profileId === id) && tab.connecting)
+      app.tabs.some((tab) => (tab.req?.profileId === id || tab.ftpReq?.profileId === id || tab.s3Req?.profileId === id || tab.webdavReq?.profileId === id || tab.vncReq?.profileId === id || tab.rdpReq?.profileId === id) && tab.connecting)
     ) {
       return "connecting";
     }
@@ -116,8 +120,7 @@
   }
 
   const isSshProfile = (p: Profile): boolean => !p.protocol || p.protocol === "ssh";
-  const isFtpProfile = (p: Profile): boolean =>
-    p.protocol === "ftp" || p.protocol === "ftps" || p.protocol === "ftpes";
+  const isFtpProfile = (p: Profile): boolean => isFileProtocol(p.protocol);
 
   function jumpTitle(jumpId: string): string {
     const target = app.profiles.find((x) => x.id === jumpId)?.name;
@@ -474,14 +477,7 @@
       .concat("\n");
   }
 
-  async function copy(text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast(t("sidebar.copied"), "success");
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
-  }
+  const copy = (text: string) => copyText(text, t("sidebar.copied"));
 
   const openEach = (list: Profile[]): void => list.forEach((p) => void openProfile(p, "ssh"));
 
@@ -501,7 +497,7 @@
   }
 
   const profileTabs = (id: string) =>
-    app.tabs.filter((tab) => (tab.req?.profileId ?? tab.ftpReq?.profileId ?? tab.telnet?.profileId) === id);
+    app.tabs.filter((tab) => (tab.req?.profileId ?? tab.ftpReq?.profileId ?? tab.s3Req?.profileId ?? tab.webdavReq?.profileId ?? tab.vncReq?.profileId ?? tab.rdpReq?.profileId ?? tab.telnet?.profileId ?? tab.serial?.profileId) === id);
 
   async function disconnect(id: string): Promise<void> {
     const tabs = profileTabs(id);
@@ -778,14 +774,13 @@
       };
       return;
     }
-    const connectItems: MenuItem[] = isSshProfile(p)
+    const meta = getProtocolMeta(p.protocol);
+    const connectItems: MenuItem[] = meta.canSftp
       ? [
           { icon: "terminal", label: t("sidebar.sshTerminal"), run: () => openProfile(p, "ssh") },
           { icon: "sftp", label: "SFTP", run: () => openProfile(p, "sftp") },
         ]
-      : isFtpProfile(p)
-        ? [{ icon: "sftp", label: (p.protocol ?? "ftp").toUpperCase(), run: () => openProfile(p, "ssh") }]
-        : [{ icon: "terminal", label: "Telnet", run: () => openProfile(p, "ssh") }];
+      : [{ icon: meta.icon, label: meta.label, run: () => openProfile(p, "ssh") }];
     const live = profileTabs(p.id);
     const liveItems: MenuItem[] = live.length
       ? [
@@ -879,9 +874,9 @@
 
   /** The copy opens unsaved in the editor: the vault password/TOTP is not copied, so the user can enter it */
   function duplicate(p: Profile): void {
-    const { id: _, hasSecret, hasTotp, hasProxySecret, ...rest } = p;
+    const { id: _, hasSecret, hasTotp, hasProxySecret, hasEmbeddedKey, ...rest } = p;
     app.editor = { profile: null, draft: { ...rest, name: t("sidebar.copyName", { name: p.name }).slice(0, 100) } };
-    if (hasSecret || hasTotp || hasProxySecret) toast(t("sidebar.duplicateNoSecret"), "info");
+    if (hasSecret || hasTotp || hasProxySecret || hasEmbeddedKey) toast(t("sidebar.duplicateNoSecret"), "info");
   }
 
   // ---- Delete with Undo: rows hide at once, the real delete runs when the Undo toast expires ----
@@ -1182,8 +1177,14 @@
           {#each list as p (p.id)}
             {@const status = profileStatus(p.id)}
             {@const selected = selectedIds.includes(p.id)}
-            {@const isSsh = isSshProfile(p)}
-            {@const isFtp = isFtpProfile(p)}
+            {@const meta = getProtocolMeta(p.protocol)}
+            {@const helpKey = meta.isFileProtocol
+              ? "sidebar.rowHelpFtp"
+              : meta.id === "ssh"
+                ? "sidebar.rowHelp"
+                : meta.id === "serial"
+                  ? "sidebar.rowHelpSerial"
+                  : "sidebar.rowHelpTelnet"}
             <li
               class="group relative flex items-center rounded-md {selected ? 'bg-accent-soft' : 'hover:bg-wash'}"
               data-selected={selected || undefined}
@@ -1201,9 +1202,9 @@
                 class="flex min-w-0 flex-1 items-center gap-2 rounded-md py-0.5 pe-2 focus-visible:-outline-offset-2 {showHeader ? 'ps-6' : 'ps-2'}"
                 style={depth ? `padding-inline-start: ${1.5 + depth * 0.75}rem` : undefined}
                 title={[
-                  t(isFtp ? "sidebar.rowHelpFtp" : isSsh ? "sidebar.rowHelp" : "sidebar.rowHelpTelnet", {
+                  t(helpKey, {
                     name: p.name,
-                    proto: (p.protocol ?? "ftp").toUpperCase(),
+                    proto: meta.label,
                   }),
                   p.tags?.length ? p.tags.map((tag) => `#${tag}`).join(" ") : "",
                   p.notes ?? "",
@@ -1271,7 +1272,7 @@
                   <span class="sr-only">{t(`profile.color_${p.color}`)}</span>
                 {/if}
                 <span class="relative shrink-0">
-                  <Icon name="server" size={14} class="text-muted" />
+                  <Icon name={meta.icon} size={14} class="text-muted" />
                   {#if status}
                     <span
                       class="absolute -end-0.5 -bottom-0.5 size-2 rounded-full ring-1 ring-surface {status === 'connected'
@@ -1322,13 +1323,13 @@
                 <button
                   type="button"
                   class="btn-icon size-6"
-                  aria-label={isFtp ? `${(p.protocol ?? "ftp").toUpperCase()}: ${p.name}` : isSsh ? t("sidebar.sshTerminalFor", { name: p.name }) : `Telnet: ${p.name}`}
-                  title={isFtp ? (p.protocol ?? "ftp").toUpperCase() : isSsh ? t("sidebar.sshTerminal") : "Telnet"}
+                  aria-label={meta.id === "ssh" ? t("sidebar.sshTerminalFor", { name: p.name }) : `${meta.label}: ${p.name}`}
+                  title={meta.id === "ssh" ? t("sidebar.sshTerminal") : meta.label}
                   onclick={() => openProfile(p, "ssh")}
                 >
-                  <Icon name={isFtp ? "sftp" : "terminal"} size={14} />
+                  <Icon name={meta.id === "ssh" ? "terminal" : meta.icon} size={14} />
                 </button>
-                {#if isSsh}
+                {#if meta.canSftp}
                   <button type="button" class="btn-icon size-6" aria-label="SFTP: {p.name}" title="SFTP" onclick={() => openProfile(p, "sftp")}>
                     <Icon name="sftp" size={14} />
                   </button>
@@ -1464,15 +1465,7 @@
 />
 
 {#if drag}
-  <div
-    class="pointer-events-none fixed z-50 rounded-md bg-primary-700 px-2 py-0.5 text-[11px] font-medium text-on-accent shadow-lg {isRtl()
-      ? '-translate-x-full'
-      : ''}"
-    style="left: {drag.x + (isRtl() ? -12 : 12)}px; top: {drag.y + 12}px"
-    aria-hidden="true"
-  >
-    {t("dnd.items", { count: drag.list.length })}
-  </div>
+  <DragChip x={drag.x} y={drag.y} text={t("dnd.items", { count: drag.list.length })} />
 {/if}
 
 <SshConfigImport bind:open={importOpen} onImported={loadProfiles} />
@@ -1549,7 +1542,14 @@
   {/snippet}
 </Modal>
 
-<Modal open={!!deleting} title={t((deleting?.list.length ?? 0) > 1 ? "sidebar.deleteManyTitle" : "sidebar.deleteTitle")} onclose={() => (deleting = null)}>
+<ConfirmDialog
+  open={!!deleting}
+  title={t((deleting?.list.length ?? 0) > 1 ? "sidebar.deleteManyTitle" : "sidebar.deleteTitle")}
+  action={t("sidebar.deleteCount", { count: (deleting?.list.length ?? 0) + (deleting?.dependents.length ?? 0) })}
+  icon="trash"
+  onconfirm={confirmDelete}
+  onclose={() => (deleting = null)}
+>
   {#if deleting}
     <div class="flex gap-2 rounded-lg border border-warn-line bg-warn-soft p-3 text-xs text-warn-fg" role="alert">
       <Icon name="alert" size={14} class="mt-0.5 shrink-0 text-warn-strong" />
@@ -1561,14 +1561,7 @@
       </div>
     </div>
   {/if}
-  {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (deleting = null)}>{t("common.cancel")}</button>
-    <button type="button" class="btn btn-danger" onclick={confirmDelete}>
-      <Icon name="trash" size={14} />
-      {t("sidebar.deleteCount", { count: (deleting?.list.length ?? 0) + (deleting?.dependents.length ?? 0) })}
-    </button>
-  {/snippet}
-</Modal>
+</ConfirmDialog>
 
 <Modal open={!!moving} title={t("sidebar.moveTitle")} onclose={() => (moving = null)}>
   <form id="move-form" onsubmit={submitMove}>
@@ -1620,15 +1613,17 @@
   {/snippet}
 </Modal>
 
-<Modal open={removingGroup !== null} title={t("sidebar.removeGroup")} onclose={() => (removingGroup = null)}>
+<ConfirmDialog
+  open={removingGroup !== null}
+  title={t("sidebar.removeGroup")}
+  action={t("sidebar.removeGroup")}
+  onconfirm={removeGroup}
+  onclose={() => (removingGroup = null)}
+>
   <p class="text-fg-2">
-    {#each rich("sidebar.removeGroupConfirm", { name: removingGroup ?? "" }) as s, i (i)}{#if s.tag}<strong class="text-fg-strong">{s.text}</strong>{:else}{s.text}{/if}{/each}
+    <Rich key="sidebar.removeGroupConfirm" params={{ name: removingGroup ?? "" }} tagClass="text-fg-strong" />
   </p>
-  {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (removingGroup = null)}>{t("common.cancel")}</button>
-    <button type="button" class="btn btn-danger" onclick={removeGroup}>{t("sidebar.removeGroup")}</button>
-  {/snippet}
-</Modal>
+</ConfirmDialog>
 
 <Modal open={!!bulk} title={t("sidebar.bulkEditTitle", { count: bulk?.list.length ?? 0 })} onclose={() => (bulk = null)}>
   {#if bulk}

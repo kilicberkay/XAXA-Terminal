@@ -44,5 +44,12 @@
   "stats.load1m": "Carga 1m",
   "stats.network": "Red",
   "stats.uptimeLabel": "Tiempo activo",
-  "stats.disks": "Discos"
+  "stats.disks": "Discos",
+  "stats.tabOverview": "Resumen",
+  "stats.tabContainers": "Contenedores",
+  "stats.tabServices": "Servicios",
+  "stats.noContainers": "No se encontraron contenedores",
+  "stats.noServices": "No se encontraron servicios systemd",
+  "stats.shell": "Shell",
+  "stats.logs": "Registros"
 }

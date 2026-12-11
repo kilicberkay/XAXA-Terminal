@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { Channel } from "@tauri-apps/api/core";
-import { api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onSshClosed, onSshWarning, onTermExit, onTransferProgress,
-  onTransferScan, onVaultLocked, profileInput, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type Snippet } from "./api";
+import { api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onRdpClosed, onSshClosed, onSshWarning, onTermExit, onTransferProgress,
+  onTransferScan, onVaultLocked, onVncClipboard, onVncClosed, profileInput, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type RdpConnectRequest, type S3ConnectRequest, type Snippet, type VncConnectRequest, type WebDavConnectRequest } from "./api";
 import { ipc } from "./test-utils";
 
 let io: ReturnType<typeof ipc>;
@@ -32,12 +32,55 @@ const ftpReq: FtpConnectRequest = {
   secret: "s",
   saveSecret: false,
 };
+const s3Req: S3ConnectRequest = {
+  endpoint: "https://s3.us-east-1.amazonaws.com",
+  region: "us-east-1",
+  bucket: "my-bucket",
+  pathStyle: false,
+  accessKey: "AKIA123",
+  profileId: "p2",
+  secret: "sec",
+  saveSecret: true,
+};
+const webdavReq: WebDavConnectRequest = {
+  host: "dav.example.com",
+  port: 443,
+  tls: true,
+  basePath: "/remote.php/dav/files/u",
+  username: "u",
+  profileId: "p3",
+  secret: "pw",
+  saveSecret: false,
+};
+const vncReq: VncConnectRequest = {
+  host: "desktop.example.com",
+  port: 5900,
+  profileId: "p4",
+  secret: "pw",
+  saveSecret: false,
+  jumpProfileId: "j1",
+  viewOnly: false,
+};
+const rdpReq: RdpConnectRequest = {
+  host: "win.example.com",
+  port: 3389,
+  username: "Administrator",
+  domain: "CORP",
+  width: 1280,
+  height: 720,
+  profileId: "p5",
+  secret: "pw",
+  saveSecret: false,
+  jumpProfileId: "j1",
+  viewOnly: false,
+};
 const profile: ProfileInput = { id: "", name: "n", group: null, host: "h", port: 22, username: "u", auth: "key", keyPath: "/k", jumpProfileId: null };
 const snippets: Snippet[] = [{ id: "1", name: "a", command: "ls", execute: true }];
 const spec: ForwardSpec = { kind: "local", bindHost: "127.0.0.1", bindPort: 8080, destHost: "db.example", destPort: 5432 };
 
-type Case = [keyof typeof api, unknown[], string, Record<string, unknown>];
+type Case = [keyof typeof api, unknown[], string, Record<string, unknown> | ArrayBuffer];
 // [function, arguments, Rust command, expected camelCase arguments]
+const imageBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer;
 const cases: Case[] = [
   ["vaultStatus", [], "vault_status", {}],
   ["vaultCreate", ["test-password"], "vault_create", { password: "test-password" }],
@@ -70,6 +113,10 @@ const cases: Case[] = [
   ["historyClear", [], "history_clear", {}],
   ["secretSet", ["p1", "s"], "secret_set", { profileId: "p1", secret: "s" }],
   ["secretClear", ["p1"], "secret_clear", { profileId: "p1" }],
+  ["secretSetSshKey", ["p1", "pem"], "secret_set_ssh_key", { profileId: "p1", keyPem: "pem" }],
+  ["secretImportSshKeyFile", ["p1", "/k/id"], "secret_import_ssh_key_file", { profileId: "p1", path: "/k/id" }],
+  ["secretHasSshKey", ["p1"], "secret_has_ssh_key", { profileId: "p1" }],
+  ["secretDeleteSshKey", ["p1"], "secret_delete_ssh_key", { profileId: "p1" }],
   ["totpSet", ["p1", "JBSWY3DPEHPK3PXP"], "totp_set", { profileId: "p1", secret: "JBSWY3DPEHPK3PXP" }],
   ["totpClear", ["p1"], "totp_clear", { profileId: "p1" }],
   ["proxySecretSet", ["p1", "s3cret"], "proxy_secret_set", { profileId: "p1", secret: "s3cret" }],
@@ -110,6 +157,8 @@ const cases: Case[] = [
   ["fsReadText", ["/home/f.txt"], "fs_read_text", { path: "/home/f.txt" }],
   ["fsReadBytes", ["/home/f.png"], "fs_read_bytes", { path: "/home/f.png" }],
   ["fsWriteText", ["/home/f.txt", "hi"], "fs_write_text", { path: "/home/f.txt", content: "hi" }],
+  // Raw request body: the bytes are not wrapped in a JSON object
+  ["fsWriteTempImage", [imageBytes], "fs_write_temp_image", imageBytes],
   ["externalEditLocal", ["/f", null], "external_edit_local", { path: "/f", editor: null }],
   ["sftpHome", ["c1"], "sftp_home", { connId: "c1" }],
   ["sftpList", ["c1", "/"], "sftp_list", { connId: "c1", path: "/" }],
@@ -125,6 +174,8 @@ const cases: Case[] = [
   ["sftpSymlink", ["c1", "/t", "/l"], "sftp_symlink", { connId: "c1", target: "/t", linkPath: "/l" }],
   ["sftpReadText", ["c1", "/f"], "sftp_read_text", { connId: "c1", path: "/f" }],
   ["sftpWriteText", ["c1", "/f", "x"], "sftp_write_text", { connId: "c1", path: "/f", content: "x" }],
+  ["sftpWriteTextSudo", ["c1", "/etc/hosts", "127.0.0.1 localhost", "pw"], "sftp_write_text_sudo", { connId: "c1", path: "/etc/hosts", content: "127.0.0.1 localhost", password: "pw" }],
+  ["sftpWriteTextSudo", ["c1", "/etc/hosts", "127.0.0.1 localhost", null], "sftp_write_text_sudo", { connId: "c1", path: "/etc/hosts", content: "127.0.0.1 localhost", password: null }],
   ["sftpDownload", ["c1", "/r", "/l", "tr"], "sftp_download", { connId: "c1", remotePath: "/r", localPath: "/l", transferId: "tr", resume: false }],
   ["sftpDownload", ["c1", "/r", "/l", "tr", true], "sftp_download", { connId: "c1", remotePath: "/r", localPath: "/l", transferId: "tr", resume: true }],
   ["sftpUpload", ["c1", "/l", "/r", "tr"], "sftp_upload", { connId: "c1", localPath: "/l", remotePath: "/r", transferId: "tr", resume: false }],
@@ -158,6 +209,7 @@ const cases: Case[] = [
   ["ftpConnect", [ftpReq], "ftp_connect", { req: ftpReq }],
   ["ftpTrustCert", ["h", 990, "AB:CD"], "ftp_trust_cert", { host: "h", port: 990, fingerprint: "AB:CD" }],
   ["ftpDisconnect", ["f1"], "ftp_disconnect", { connId: "f1" }],
+  ["rdpTrustCert", ["h", 3389, "AB:CD"], "rdp_trust_cert", { host: "h", port: 3389, fingerprint: "AB:CD" }],
   ["ftpHome", ["f1"], "ftp_home", { connId: "f1" }],
   ["ftpList", ["f1", "/"], "ftp_list", { connId: "f1", path: "/" }],
   ["ftpMkdir", ["f1", "/d"], "ftp_mkdir", { connId: "f1", path: "/d" }],
@@ -174,6 +226,28 @@ const cases: Case[] = [
   ["ftpTransferCancel", ["tr"], "ftp_transfer_cancel", { transferId: "tr" }],
   ["ftpTransferPause", ["tr"], "ftp_transfer_pause", { transferId: "tr" }],
   ["ftpChmod", ["f1", "/f", 0o644], "ftp_chmod", { connId: "f1", path: "/f", mode: 0o644 }],
+  ["s3Connect", [s3Req], "s3_connect", { req: s3Req }],
+  ["s3Disconnect", ["s1"], "s3_disconnect", { connId: "s1" }],
+  ["s3Home", ["s1"], "s3_home", { connId: "s1" }],
+  ["s3List", ["s1", "/"], "s3_list", { connId: "s1", path: "/" }],
+  ["s3Mkdir", ["s1", "/dir"], "s3_mkdir", { connId: "s1", path: "/dir" }],
+  ["s3Delete", ["s1", "/dir", true], "s3_delete", { connId: "s1", path: "/dir", isDir: true }],
+  ["s3Rename", ["s1", "/a", "/b"], "s3_rename", { connId: "s1", from: "/a", to: "/b" }],
+  ["s3ReadText", ["s1", "/f.txt"], "s3_read_text", { connId: "s1", path: "/f.txt" }],
+  ["s3WriteText", ["s1", "/f.txt", "hi"], "s3_write_text", { connId: "s1", path: "/f.txt", content: "hi" }],
+  ["s3Download", ["s1", "/r", "/l", "tr"], "s3_download", { connId: "s1", remotePath: "/r", localPath: "/l", transferId: "tr" }],
+  ["s3Upload", ["s1", "/l", "/r", "tr"], "s3_upload", { connId: "s1", localPath: "/l", remotePath: "/r", transferId: "tr" }],
+  ["webdavConnect", [webdavReq], "webdav_connect", { req: webdavReq }],
+  ["webdavDisconnect", ["w1"], "webdav_disconnect", { connId: "w1" }],
+  ["webdavHome", ["w1"], "webdav_home", { connId: "w1" }],
+  ["webdavList", ["w1", "/"], "webdav_list", { connId: "w1", path: "/" }],
+  ["webdavMkdir", ["w1", "/dir"], "webdav_mkdir", { connId: "w1", path: "/dir" }],
+  ["webdavDelete", ["w1", "/dir"], "webdav_delete", { connId: "w1", path: "/dir" }],
+  ["webdavRename", ["w1", "/a", "/b"], "webdav_rename", { connId: "w1", from: "/a", to: "/b" }],
+  ["webdavReadText", ["w1", "/f.txt"], "webdav_read_text", { connId: "w1", path: "/f.txt" }],
+  ["webdavWriteText", ["w1", "/f.txt", "hi"], "webdav_write_text", { connId: "w1", path: "/f.txt", content: "hi" }],
+  ["webdavDownload", ["w1", "/r", "/l", "tr"], "webdav_download", { connId: "w1", remotePath: "/r", localPath: "/l", transferId: "tr" }],
+  ["webdavUpload", ["w1", "/l", "/r", "tr"], "webdav_upload", { connId: "w1", localPath: "/l", remotePath: "/r", transferId: "tr" }],
   ["sshKeygen", ["id_xaxa"], "ssh_keygen", { name: "id_xaxa", keyType: "ed25519", passphrase: null }],
   ["sshKeygen", ["id_rsa", "pw", "rsa-4096"], "ssh_keygen", { name: "id_rsa", keyType: "rsa-4096", passphrase: "pw" }],
   ["sshCopyId", ["c1", "~/.ssh/id_xaxa.pub"], "ssh_copy_id", { connId: "c1", pubKeyPath: "~/.ssh/id_xaxa.pub" }],
@@ -185,6 +259,18 @@ const cases: Case[] = [
   ["sshRemoteArchive", ["c1", "/srv", ["a", "b"], "out.tar.gz"], "ssh_remote_archive", { connId: "c1", dir: "/srv", names: ["a", "b"], archiveName: "out.tar.gz" }],
   ["sshRemoteExtract", ["c1", "/srv/out.tar.gz", "/srv"], "ssh_remote_extract", { connId: "c1", archivePath: "/srv/out.tar.gz", destDir: "/srv" }],
   ["sshStats", ["c1"], "ssh_stats", { connId: "c1" }],
+  ["sshListContainers", ["c1"], "ssh_list_containers", { connId: "c1" }],
+  ["sshListServices", ["c1"], "ssh_list_services", { connId: "c1" }],
+  ["vncDisconnect", ["v1"], "vnc_disconnect", { connId: "v1" }],
+  ["vncPointer", ["v1", 100, 200, 1], "vnc_pointer", { connId: "v1", x: 100, y: 200, buttons: 1 }],
+  ["vncKey", ["v1", 0xff0d, true], "vnc_key", { connId: "v1", keysym: 0xff0d, down: true }],
+  ["vncClipboard", ["v1", "hello"], "vnc_clipboard", { connId: "v1", text: "hello" }],
+  ["vncRequestRefresh", ["v1", true], "vnc_request_refresh", { connId: "v1", full: true }],
+  ["vncSetViewOnly", ["v1", true], "vnc_set_view_only", { connId: "v1", viewOnly: true }],
+  ["rdpDisconnect", ["r1"], "rdp_disconnect", { connId: "r1" }],
+  ["rdpPointer", ["r1", 100, 200, 1, 0], "rdp_pointer", { connId: "r1", x: 100, y: 200, buttons: 1, wheelDelta: 0 }],
+  ["rdpKey", ["r1", 0x1c, false, true], "rdp_key", { connId: "r1", scancode: 0x1c, extended: false, down: true }],
+  ["rdpSetViewOnly", ["r1", true], "rdp_set_view_only", { connId: "r1", viewOnly: true }],
   ["externalEditOpen", ["c1", "/f", null], "external_edit_open", { connId: "c1", remotePath: "/f", editor: null }],
   ["externalEditOpen", ["c1", "/f", null, true], "external_edit_open", { connId: "c1", remotePath: "/f", editor: null, review: true }],
   ["externalEditPreview", ["e1"], "external_edit_preview", { editId: "e1" }],
@@ -194,7 +280,7 @@ const cases: Case[] = [
 
 describe("api wrappers", () => {
   it("the table covers all functions", () => {
-    const tested = new Set([...cases.map((c) => c[0]), "localOpen", "sshOpenShell", "serialOpen", "telnetOpen", "termAttach"]);
+    const tested = new Set([...cases.map((c) => c[0]), "localOpen", "sshOpenShell", "serialOpen", "telnetOpen", "termAttach", "vncConnect", "rdpConnect"]);
     expect(Object.keys(api).filter((k) => !tested.has(k as keyof typeof api))).toEqual([]);
   });
 
@@ -250,6 +336,36 @@ describe("terminal output channel", () => {
     internals().runCallback(id, { index: 0, message: new Uint8Array([1, 2]).buffer });
     expect(got).toEqual([[1, 2], [3]]);
   });
+
+  it("vncConnect: arguments and binary onFrame Channel<ArrayBuffer> delivery", async () => {
+    io.handlers.vnc_connect = () => ({ status: "connected", connId: "v1", width: 1280, height: 720, name: "Desktop" });
+    const frames: number[][] = [];
+    const res = await api.vncConnect(vncReq, (b) => frames.push([...b]));
+    expect(res).toEqual({ status: "connected", connId: "v1", width: 1280, height: 720, name: "Desktop" });
+    const [call] = io.calls;
+    expect(call.cmd).toBe("vnc_connect");
+    const { onFrame, ...rest } = call.args;
+    expect(rest).toEqual({ req: vncReq });
+    expect(onFrame).toBeInstanceOf(Channel);
+    const id = (onFrame as Channel<ArrayBuffer>).id;
+    internals().runCallback(id, { index: 0, message: new Uint8Array([3, 0, 5, 208, 2]).buffer });
+    expect(frames).toEqual([[3, 0, 5, 208, 2]]);
+  });
+
+  it("rdpConnect: arguments and binary onFrame Channel<ArrayBuffer> delivery", async () => {
+    io.handlers.rdp_connect = () => ({ status: "connected", connId: "r1", width: 1280, height: 720, name: "Windows" });
+    const frames: number[][] = [];
+    const res = await api.rdpConnect(rdpReq, (b) => frames.push([...b]));
+    expect(res).toEqual({ status: "connected", connId: "r1", width: 1280, height: 720, name: "Windows" });
+    const [call] = io.calls;
+    expect(call.cmd).toBe("rdp_connect");
+    const { onFrame, ...rest } = call.args;
+    expect(rest).toEqual({ req: rdpReq });
+    expect(onFrame).toBeInstanceOf(Channel);
+    const id = (onFrame as Channel<ArrayBuffer>).id;
+    internals().runCallback(id, { index: 0, message: new Uint8Array([3, 0, 5, 208, 2]).buffer });
+    expect(frames).toEqual([[3, 0, 5, 208, 2]]);
+  });
 });
 
 describe("events", () => {
@@ -258,6 +374,9 @@ describe("events", () => {
     ["ssh-closed", onSshClosed, { connId: "c1", reason: "EOF" }],
     ["ssh-warning", onSshWarning, { connId: "c1", message: "err.x11.refused" }],
     ["ftp-closed", onFtpClosed, { connId: "c1", reason: "err.sftp.timeout" }],
+    ["vnc-clipboard", onVncClipboard, { connId: "v1", text: "copied" }],
+    ["vnc-closed", onVncClosed, { connId: "v1", reason: "EOF" }],
+    ["rdp-closed", onRdpClosed, { connId: "r1", reason: "EOF" }],
     ["transfer-progress", onTransferProgress, { transferId: "x", done: 1, total: 2, current: "/a" }],
     ["transfer-scan", onTransferScan, { transferId: "x", files: 3 }],
     ["drag-out-fetch", onDragOutFetch, "batch"],

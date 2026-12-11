@@ -141,5 +141,6 @@
   "sidebar.tagsRemove": "Quitar etiquetas",
   "sidebar.actions": "Acciones…",
   "sidebar.searchHint": "Filtrar por nombre, usuario, host, grupo o etiqueta",
-  "sidebar.loadFailed": "No se pudieron cargar las sesiones guardadas."
+  "sidebar.loadFailed": "No se pudieron cargar las sesiones guardadas.",
+  "sidebar.rowHelpSerial": "{name} — doble clic o Enter: terminal Serial"
 }

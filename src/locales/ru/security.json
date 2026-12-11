@@ -1,6 +1,5 @@
 {
   "security.close": "Закрыть",
-  "security.loading": "Загрузка…",
   "security.resetWord": "СБРОС",
   "security.resetTitle": "Сброс хранилища",
   "security.resetWarning": "Все сеансы, сохранённые пароли, записи known_hosts и команды <b>удаляются из приложения</b>. Старый файл хранилища остаётся в папке конфигурации как зашифрованная резервная копия (его можно открыть только старым мастер-паролем). После этого вы зададите новый мастер-пароль. Открытые соединения и вкладки будут закрыты.",
@@ -12,7 +11,6 @@
   "security.manage": "Управление…",
   "security.khLoadFailed": "Не удалось загрузить ключи хостов: {error}",
   "security.khCopied": "Отпечаток скопирован",
-  "security.khCopyFailed": "Не удалось скопировать: {error}",
   "security.khRemoved": "Ключ для {host} удалён",
   "security.khSearch": "Поиск",
   "security.khSearchLabel": "Поиск по ключам хостов",

@@ -8,7 +8,7 @@
   import { tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { fmtDate, fmtNumber, isRtl, locale, t } from "../../lib/i18n.svelte";
-  import { errorText, toast } from "../../lib/toast.svelte";
+  import { copyText, errorText } from "../../lib/toast.svelte";
   import {
     classify,
     errorReport,
@@ -21,6 +21,7 @@
     type FailedItem,
   } from "../../lib/transferErrors";
   import {
+    canPauseTransfer,
     cancelTransfer,
     clearTransfers,
     isAutoPaused,
@@ -43,6 +44,7 @@
   import ContextMenu, { type MenuItem } from "../ContextMenu.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
+  import { capturePointer } from "../pointerDrag";
   import { formatSize } from "./util";
 
   let { connId, onreveal }: { connId: string; onreveal?: (t: Transfer, end: "from" | "to") => void } = $props();
@@ -92,21 +94,9 @@
   let listHeight = $state(180);
   const clampHeight = (h: number) => Math.round(Math.max(110, Math.min(Math.max(220, window.innerHeight * 0.5), h)));
   function startResize(e: PointerEvent): void {
-    const el = e.currentTarget as HTMLElement;
     const startY = e.clientY;
     const startH = listHeight;
-    el.setPointerCapture?.(e.pointerId);
-    const move = (ev: PointerEvent) => (listHeight = clampHeight(startH + (startY - ev.clientY)));
-    const stop = () => {
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", stop);
-      el.removeEventListener("pointercancel", stop);
-      el.removeEventListener("lostpointercapture", stop);
-    };
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", stop);
-    el.addEventListener("pointercancel", stop);
-    el.addEventListener("lostpointercapture", stop);
+    capturePointer(e, (ev) => (listHeight = clampHeight(startH + (startY - ev.clientY))));
   }
 
   let logOpen = $state(false);
@@ -314,17 +304,13 @@
   const canRetry = (x: Transfer) => x.status === "error" || x.status === "cancelled";
   /** Failed, with an automatic retry scheduled: still pausable and cancellable */
   const waiting = (x: Transfer) => x.status === "error" && x.retryAt !== null;
+  /** S3/WebDAV cannot resume, so they offer only cancel */
+  const pausable = (x: Transfer) => canPauseTransfer(x) && (x.status === "running" || x.status === "queued" || waiting(x));
+  const anyPausable = $derived(list.some(pausable));
   const isActive = (x: Transfer) => x.status === "running" || x.status === "queued" || x.status === "paused" || waiting(x);
   const canRetryGroup = (items: FailedItem[]) => classify(items[0]?.error ?? "").actions.includes("retry");
 
-  async function copy(text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast(t("fmTransfers.copied"), "success");
-    } catch (e) {
-      toast(t("fm.copyFailed", { error: errorText(e) }), "error");
-    }
-  }
+  const copy = (text: string) => copyText(text, t("fmTransfers.copied"));
 
   /** "Show in folder" opens the destination; a server-to-server copy's one may be on another connection's file manager */
   const canReveal = (x: Transfer) => !!onreveal && (x.direction !== "remote" || x.dstConnId === connId);
@@ -416,7 +402,7 @@
     if (retryable.length)
       items.push({ label: many(t("transferQueue.retry"), retryable), icon: "refresh", run: () => retryable.forEach(retry) });
     if (sel.length === 1) {
-      if (x.status === "running" || x.status === "queued" || waiting(x))
+      if (pausable(x))
         items.push({ label: t("transferQueue.pause"), icon: "pause", run: () => void pauseTransfer(x.id) });
       if (stateOf(x) === "paused") items.push({ label: t("transferQueue.resume"), icon: "play", run: () => resumeTransfer(x.id) });
       if (x.status === "queued")
@@ -594,7 +580,7 @@
           </button>
         {/if}
         <!-- One slot: pausing everything leaves only "Resume all" -->
-        {#if busy}
+        {#if anyPausable}
           <button
             type="button"
             class="btn-icon size-6"
@@ -785,7 +771,7 @@
                     <Icon name="arrow-down" size={14} />
                   </button>
                 {/if}
-                {#if x.status === "running" || x.status === "queued" || st === "retry"}
+                {#if pausable(x)}
                   <button
                     type="button"
                     class="btn-icon size-6"

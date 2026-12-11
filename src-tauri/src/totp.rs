@@ -1,7 +1,9 @@
-//! RFC 6238 TOTP (SHA-1, 6 digits, 30 s) — zero external dependencies.
+//! RFC 6238 TOTP (SHA-1, 6 digits, 30 s) on the RustCrypto `hmac` + `sha1` crates.
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use hmac::{Hmac, KeyInit, Mac};
 use serde::Serialize;
+use sha1::Sha1;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::types::CmdResult;
@@ -109,90 +111,11 @@ fn decode_base32(s: &str) -> Option<Zeroizing<Vec<u8>>> {
     (!out.is_empty()).then_some(out)
 }
 
-fn sha1(data: &[u8]) -> [u8; 20] {
-    let mut h: [u32; 5] = [
-        0x6745_2301,
-        0xEFCD_AB89,
-        0x98BA_DCFE,
-        0x1032_5476,
-        0xC3D2_E1F0,
-    ];
-    let bit_len = (data.len() as u64) * 8;
-    let mut msg = Zeroizing::new(data.to_vec());
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-    for chunk in msg.as_chunks::<64>().0 {
-        let mut w = Zeroizing::new([0u32; 80]);
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes([
-                chunk[i * 4],
-                chunk[i * 4 + 1],
-                chunk[i * 4 + 2],
-                chunk[i * 4 + 3],
-            ]);
-        }
-        for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e] = h;
-        for (i, &wi) in w.iter().enumerate() {
-            let (f, k) = match i {
-                0..=19 => ((b & c) | ((!b) & d), 0x5A82_7999u32),
-                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1u32),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
-                _ => (b ^ c ^ d, 0xCA62_C1D6),
-            };
-            let temp = a
-                .rotate_left(5)
-                .wrapping_add(f)
-                .wrapping_add(e)
-                .wrapping_add(k)
-                .wrapping_add(wi);
-            e = d;
-            d = c;
-            c = b.rotate_left(30);
-            b = a;
-            a = temp;
-        }
-        h[0] = h[0].wrapping_add(a);
-        h[1] = h[1].wrapping_add(b);
-        h[2] = h[2].wrapping_add(c);
-        h[3] = h[3].wrapping_add(d);
-        h[4] = h[4].wrapping_add(e);
-    }
-    let mut out = [0u8; 20];
-    for (i, word) in h.iter().enumerate() {
-        out[i * 4..(i + 1) * 4].copy_from_slice(&word.to_be_bytes());
-    }
-    h.zeroize();
-    out
-}
-
-/// Key-derived intermediate buffers (k, ipad, opad, inner) are zeroed after use.
+/// HMAC-SHA1 (RFC 2104). The `zeroize` features of hmac/sha1 wipe the key-derived hash states on drop.
 pub(crate) fn hmac_sha1(key: &[u8], msg: &[u8]) -> [u8; 20] {
-    let mut k = Zeroizing::new([0u8; 64]);
-    if key.len() > 64 {
-        k[..20].copy_from_slice(&sha1(key));
-    } else {
-        k[..key.len()].copy_from_slice(key);
-    }
-    let mut ipad = Zeroizing::new([0x36u8; 64]);
-    let mut opad = Zeroizing::new([0x5cu8; 64]);
-    for i in 0..64 {
-        ipad[i] ^= k[i];
-        opad[i] ^= k[i];
-    }
-    let mut inner = Zeroizing::new(Vec::with_capacity(64 + msg.len()));
-    inner.extend_from_slice(&*ipad);
-    inner.extend_from_slice(msg);
-    let inner_hash = Zeroizing::new(sha1(&inner));
-    let mut outer = Zeroizing::new(Vec::with_capacity(84));
-    outer.extend_from_slice(&*opad);
-    outer.extend_from_slice(&*inner_hash);
-    sha1(&outer)
+    let mut mac = Hmac::<Sha1>::new_from_slice(key).expect("HMAC accepts any key size");
+    mac.update(msg);
+    mac.finalize().into_bytes().into()
 }
 
 pub fn generate_at(secret_b32: &str, unix_secs: u64) -> CmdResult<TotpCode> {

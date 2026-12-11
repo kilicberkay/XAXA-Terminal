@@ -1,6 +1,7 @@
 <script lang="ts">
   import { GOOD, MIN_PASSWORD, newPasswordErrors, passwordScore, STRENGTH_LABELS } from "../../lib/password";
-  import { rich, t } from "../../lib/i18n.svelte";
+  import { t } from "../../lib/i18n.svelte";
+  import Rich from "../Rich.svelte";
   import PasswordInput from "./PasswordInput.svelte";
 
   let {
@@ -48,9 +49,7 @@
       {#if !value}
         {t("password.hint", { min: MIN_PASSWORD })}
       {:else}
-        {#each rich("password.strength", { label: t(STRENGTH_LABELS[score]) }) as s, i (i)}{#if s.tag}<span
-              class="font-medium text-fg-2">{s.text}</span
-            >{:else}{s.text}{/if}{/each}{#if score > 0 && score < GOOD}{" "}{t("password.weakHint")}{/if}
+        <Rich key="password.strength" params={{ label: t(STRENGTH_LABELS[score]) }} tag="span" tagClass="font-medium text-fg-2" />{#if score > 0 && score < GOOD}{" "}{t("password.weakHint")}{/if}
       {/if}
     </p>
   </div>

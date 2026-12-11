@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::term::Terminals;
-use crate::types::CmdResult;
+use crate::types::{CmdResult, civil};
 
 struct LogHandle {
     tx: Mutex<Option<mpsc::SyncSender<Vec<u8>>>>,
@@ -34,12 +34,40 @@ static LOGS: LazyLock<Mutex<HashMap<String, Arc<LogHandle>>>> = LazyLock::new(De
 static DETACHED: Mutex<Vec<Writer>> = Mutex::new(Vec::new());
 /// For the error event; set on the first session_log_start (one app per process).
 static APP: OnceLock<AppHandle> = OnceLock::new();
+/// Identifies each log of a terminal, so a replaced or stopped log's late error is not taken for the current one's.
+static NEXT_LOG_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct LogError<'a> {
     term_id: &'a str,
+    log_id: u64,
     message: String,
+}
+
+/// The single report of a log's write failure (session_log_stop does not report it again).
+/// `current`: the log was still recording and is now stopped; otherwise it was already stopped or replaced.
+fn report_error(term_id: &str, log_id: u64, current: bool, e: &std::io::Error) {
+    let message = if current {
+        crate::err!("err.log.stopped", error = e)
+    } else {
+        crate::err!("err.log.write", error = e)
+    };
+    #[cfg(test)]
+    tests::REPORTED
+        .lock()
+        .unwrap()
+        .push((term_id.to_owned(), log_id, current));
+    if let Some(app) = APP.get() {
+        let _ = app.emit(
+            "session-log-error",
+            LogError {
+                term_id,
+                log_id,
+                message,
+            },
+        );
+    }
 }
 
 /// Sets the app handle for the error event at startup (auto logs can start before any session_log_start).
@@ -193,6 +221,7 @@ fn create_file(path: &Path) -> Result<File, CreateFileErr> {
 }
 
 /// Starts writing the terminal's output to `path`. With plain=true, ANSI escape sequences are stripped.
+/// Returns the log id that its session-log-error event carries.
 #[tauri::command]
 pub async fn session_log_start(
     app: AppHandle,
@@ -200,13 +229,13 @@ pub async fn session_log_start(
     term_id: String,
     path: String,
     plain: bool,
-) -> CmdResult<()> {
+) -> CmdResult<u64> {
     if !terms.contains(&term_id) {
         return Err("err.term.notFound".into());
     }
     APP.get_or_init(|| app);
     let id = term_id.clone();
-    tokio::task::spawn_blocking(move || start(id, &path, plain))
+    let log_id = tokio::task::spawn_blocking(move || start(id, &path, plain))
         .await
         .map_err(|e| crate::err!("err.log.open", error = e))??;
     // If the terminal ended while the file was opening, `finished` found no log: release it here.
@@ -214,10 +243,10 @@ pub async fn session_log_start(
         stop_detached(&term_id);
         return Err("err.term.notFound".into());
     }
-    Ok(())
+    Ok(log_id)
 }
 
-pub(crate) fn start(term_id: String, path: &str, plain: bool) -> CmdResult<()> {
+pub(crate) fn start(term_id: String, path: &str, plain: bool) -> CmdResult<u64> {
     let path = Path::new(path);
     if !path.is_absolute() {
         return Err("err.log.absolute".into());
@@ -227,8 +256,13 @@ pub(crate) fn start(term_id: String, path: &str, plain: bool) -> CmdResult<()> {
         CreateFileErr::InUse => "err.log.inUse".into(),
         CreateFileErr::Io(e) => crate::err!("err.log.open", error = e),
     })?;
-    start_with_file(term_id, file, path.to_path_buf(), plain, None);
-    Ok(())
+    Ok(start_with_file(
+        term_id,
+        file,
+        path.to_path_buf(),
+        plain,
+        None,
+    ))
 }
 
 /// Path of the terminal's active log; None if it is not (or no longer) recording.
@@ -397,20 +431,7 @@ fn sanitize_name(name: &str) -> String {
         return "session".into();
     }
     // Windows takes the part before the first dot as the device name (CON.txt is CON)
-    let stem = out
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_uppercase();
-    let device = matches!(
-        stem.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || ((stem.starts_with("COM") || stem.starts_with("LPT"))
-        && matches!(
-            &stem[3..],
-            "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-        ));
-    if device {
+    if crate::sftp::is_windows_device_stem(out.split('.').next().unwrap_or_default()) {
         format!("_{out}")
     } else {
         out.into()
@@ -421,20 +442,6 @@ fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
-}
-
-/// Seconds since the epoch → [year, month, day, hour, minute, second] (H. Hinnant's civil_from_days).
-fn civil(secs: i64) -> [i64; 6] {
-    let (days, sod) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    let z = days + 719_468;
-    let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    [year, month, day, sod / 3600, sod % 3600 / 60, sod % 60]
 }
 
 /// Prefixes every line with `[YYYY-MM-DD HH:MM:SS] `. The line-start state carries across chunks:
@@ -465,7 +472,14 @@ impl LineStamp {
     }
 }
 
-fn start_with_file(term_id: String, file: File, path: PathBuf, plain: bool, stamp: Option<i64>) {
+fn start_with_file(
+    term_id: String,
+    file: File,
+    path: PathBuf,
+    plain: bool,
+    stamp: Option<i64>,
+) -> u64 {
+    let log_id = NEXT_LOG_ID.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(512);
     let dropped = Arc::new(AtomicU64::new(0));
     let handle = Arc::new(LogHandle {
@@ -477,49 +491,45 @@ fn start_with_file(term_id: String, file: File, path: PathBuf, plain: bool, stam
     let id_for_thread = term_id.clone();
     let entry_for_thread = Arc::downgrade(&handle);
     let jh = std::thread::spawn(move || {
-        let mut out = BufWriter::new(file);
-        let mut strip = plain.then(AnsiStrip::default);
-        let mut stamp = stamp.map(LineStamp::new);
-        while let Ok(chunk) = rx.recv() {
-            let mut batch_bytes = chunk.len();
-            let mut write_res = write_chunk(&mut out, &mut strip, &mut stamp, &chunk);
-            while write_res.is_ok() && batch_bytes < 256 * 1024 {
-                match rx.try_recv() {
-                    Ok(more) => {
-                        batch_bytes += more.len();
-                        write_res = write_chunk(&mut out, &mut strip, &mut stamp, &more);
-                    }
-                    Err(_) => break,
-                }
-            }
-            let flush_res = write_res
-                .and_then(|()| write_dropped(&mut out, &dropped, &mut stamp))
-                .and_then(|()| out.flush());
-            if let Err(e) = flush_res {
-                if let Some(entry) = entry_for_thread.upgrade() {
-                    let mut logs = LOGS.lock().unwrap();
-                    if logs
-                        .get(&id_for_thread)
-                        .is_some_and(|cur| Arc::ptr_eq(cur, &entry))
-                    {
-                        logs.remove(&id_for_thread);
-                        ACTIVE.store(logs.len(), Ordering::Relaxed);
+        let res = (|| {
+            let mut out = BufWriter::new(file);
+            let mut strip = plain.then(AnsiStrip::default);
+            let mut stamp = stamp.map(LineStamp::new);
+            while let Ok(chunk) = rx.recv() {
+                let mut batch_bytes = chunk.len();
+                let mut write_res = write_chunk(&mut out, &mut strip, &mut stamp, &chunk);
+                while write_res.is_ok() && batch_bytes < 256 * 1024 {
+                    match rx.try_recv() {
+                        Ok(more) => {
+                            batch_bytes += more.len();
+                            write_res = write_chunk(&mut out, &mut strip, &mut stamp, &more);
+                        }
+                        Err(_) => break,
                     }
                 }
-                if let Some(app) = APP.get() {
-                    let _ = app.emit(
-                        "session-log-error",
-                        LogError {
-                            term_id: &id_for_thread,
-                            message: crate::err!("err.log.stopped", error = e),
-                        },
-                    );
-                }
-                return Err(e);
+                write_res
+                    .and_then(|()| write_dropped(&mut out, &dropped, &mut stamp))
+                    .and_then(|()| out.flush())?;
             }
+            write_dropped(&mut out, &dropped, &mut stamp)?;
+            out.flush()
+        })();
+        // Also after a stop or replacement (final flush): the event's log id keeps it off the newer log.
+        if let Err(e) = &res {
+            let mut current = false;
+            if let Some(entry) = entry_for_thread.upgrade() {
+                let mut logs = LOGS.lock().unwrap();
+                current = logs
+                    .get(&id_for_thread)
+                    .is_some_and(|cur| Arc::ptr_eq(cur, &entry));
+                if current {
+                    logs.remove(&id_for_thread);
+                    ACTIVE.store(logs.len(), Ordering::Relaxed);
+                }
+            }
+            report_error(&id_for_thread, log_id, current, e);
         }
-        write_dropped(&mut out, &dropped, &mut stamp)?;
-        out.flush()
+        res
     });
     *handle.writer.lock().unwrap() = Some(jh);
     let prev = {
@@ -528,19 +538,22 @@ fn start_with_file(term_id: String, file: File, path: PathBuf, plain: bool, stam
         ACTIVE.store(logs.len(), Ordering::Relaxed);
         prev
     };
-    if let Some(prev) = prev {
-        let _ = finish_handle(&prev);
+    // A write error of the previous log was reported by its writer; only a panicked writer is left.
+    if let Some(prev) = prev
+        && let Err(e) = finish_handle(&prev)
+    {
+        eprintln!("Could not finish the previous session log: {e}");
     }
+    log_id
 }
 
 fn finish_handle(entry: &LogHandle) -> CmdResult<()> {
     entry.tx.lock().unwrap().take();
-    if let Some(jh) = entry.writer.lock().unwrap().take() {
-        match jh.join() {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => return Err(crate::err!("err.log.write", error = e)),
-            Err(_) => return Err("err.log.write".into()),
-        }
+    // A write error is not returned: the writer already reported it once (session-log-error)
+    if let Some(jh) = entry.writer.lock().unwrap().take()
+        && jh.join().is_err()
+    {
+        return Err("err.log.write".into());
     }
     Ok(())
 }
@@ -813,6 +826,16 @@ pub(crate) mod tests {
     // ---------- file writing (process-wide LOGS/ACTIVE: tests run serially) ----------
 
     static SERIAL: Mutex<()> = Mutex::new(());
+    /// (term id, log id, still current) of every reported write error
+    pub(super) static REPORTED: Mutex<Vec<(String, u64, bool)>> = Mutex::new(Vec::new());
+
+    fn reported(term_id: &str) -> Vec<(u64, bool)> {
+        let list = REPORTED.lock().unwrap();
+        list.iter()
+            .filter(|(t, ..)| t == term_id)
+            .map(|(_, id, current)| (*id, *current))
+            .collect()
+    }
 
     /// Other modules' tests that touch process-wide log state (e.g. term.rs) take this lock too.
     pub(crate) fn serial() -> std::sync::MutexGuard<'static, ()> {
@@ -1247,7 +1270,7 @@ pub(crate) mod tests {
         let t = temp();
         let ok = t.0.join("good.log");
         start("t-good".into(), &ok.display().to_string(), false).unwrap();
-        start_with_file(
+        let fail_id = start_with_file(
             "t-fail".into(),
             failing_file(&t.0),
             PathBuf::new(),
@@ -1268,6 +1291,68 @@ pub(crate) mod tests {
         wait_read(&ok, b"ok");
         stop("t-fail").unwrap();
         stop("t-good").unwrap();
+        assert_eq!(active(), 0);
+        assert_eq!(reported("t-fail"), vec![(fail_id, true)]);
+        assert!(reported("t-good").is_empty());
+    }
+
+    #[test]
+    fn error_event_carries_the_log_id() {
+        let e = LogError {
+            term_id: "t-1",
+            log_id: 7,
+            message: "err.log.stopped".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(e).unwrap(),
+            serde_json::json!({ "termId": "t-1", "logId": 7, "message": "err.log.stopped" })
+        );
+        assert_eq!(
+            crate::types::api_ts::fields("SessionLogErrorEvent"),
+            ["termId", "logId", "message"]
+        );
+    }
+
+    /// A failing log whose final flush fails: the error comes once the writer is stopped or replaced.
+    fn failing_on_finish(term_id: &str, dir: &Path) -> u64 {
+        let id = start_with_file(
+            term_id.into(),
+            failing_file(dir),
+            PathBuf::new(),
+            false,
+            None,
+        );
+        LOGS.lock().unwrap()[term_id]
+            .dropped
+            .fetch_add(5, Ordering::Relaxed);
+        id
+    }
+
+    #[test]
+    fn replaced_log_reports_its_own_id_and_the_new_log_keeps_running() {
+        let _g = serial();
+        let t = temp();
+        let new_path = t.0.join("new.log");
+        let old_id = failing_on_finish("t-replace", &t.0);
+        let new_id = start("t-replace".into(), &new_path.display().to_string(), false).unwrap();
+        assert!(new_id > old_id);
+        // start joins the previous writer, so its error is already reported (as no longer current)
+        assert_eq!(reported("t-replace"), vec![(old_id, false)]);
+        assert!(LOGS.lock().unwrap().contains_key("t-replace"));
+        tee("t-replace", b"still recording");
+        wait_read(&new_path, b"still recording");
+        stop("t-replace").unwrap();
+        assert_eq!(reported("t-replace"), vec![(old_id, false)]);
+    }
+
+    #[test]
+    fn stop_does_not_report_a_write_error_twice() {
+        let _g = serial();
+        let t = temp();
+        let id = failing_on_finish("t-stop-fail", &t.0);
+        // The event is the one report; the command does not fail with the same error.
+        assert_eq!(stop("t-stop-fail"), Ok(()));
+        assert_eq!(reported("t-stop-fail"), vec![(id, false)]);
         assert_eq!(active(), 0);
     }
 }

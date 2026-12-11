@@ -16,7 +16,6 @@
   "fm.remoteHomeFailed": "تعذّر الحصول على المجلد الرئيسي البعيد: {error}",
   "fm.localHomeFailed": "تعذّر الحصول على المجلد الرئيسي المحلي: {error}",
   "fm.pathCopied": "تم نسخ المسار",
-  "fm.copyFailed": "تعذّر النسخ: {error}",
   "fm.nameEmpty": "لا يمكن أن يكون الاسم فارغًا.",
   "fm.nameSlash": "لا يمكن أن يحتوي الاسم على “/”.",
   "fm.nameInvalid": "اسم غير صالح.",
@@ -50,7 +49,6 @@
   "fm.colPerms": "الأذونات",
   "fm.noMatch": "لا توجد عناصر مطابقة.",
   "fm.emptyFolder": "المجلد فارغ.",
-  "fm.loading": "جارٍ التحميل…",
   "fm.itemCount": {
     "zero": "{count} عنصرًا",
     "one": "{count} عنصر",
@@ -68,7 +66,6 @@
     "other": "{count} محدد"
   },
   "fm.rename": "إعادة تسمية",
-  "fm.cancel": "إلغاء",
   "fm.create": "إنشاء",
   "fm.deleteTitle": "تأكيد الحذف",
   "fm.deleteDirsWarning": "ستُحذف المجلدات نهائيًا مع كل محتوياتها.",

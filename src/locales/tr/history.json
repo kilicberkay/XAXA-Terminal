@@ -20,7 +20,6 @@
   "history.clearConfirm": "Temizle",
   "history.cleared": "Geçmiş temizlendi",
   "history.loadFailed": "Geçmiş yüklenemedi: {error}",
-  "history.loading": "Yükleniyor…",
   "history.empty": "Henüz etkinlik yok",
   "history.noMatch": "Eşleşen etkinlik yok",
   "history.today": "Bugün",

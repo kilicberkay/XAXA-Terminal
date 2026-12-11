@@ -127,5 +127,6 @@
   "sidebar.tagsRemove": "Hapus tag",
   "sidebar.actions": "Tindakan…",
   "sidebar.searchHint": "Filter menurut nama, pengguna, host, grup, atau tag",
-  "sidebar.loadFailed": "Sesi tersimpan tidak dapat dimuat."
+  "sidebar.loadFailed": "Sesi tersimpan tidak dapat dimuat.",
+  "sidebar.rowHelpSerial": "{name} — klik ganda atau Enter: terminal Serial"
 }

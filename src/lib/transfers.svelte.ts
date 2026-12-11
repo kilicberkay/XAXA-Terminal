@@ -2,6 +2,7 @@
 // progress comes from the transfer-progress event.
 import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
+import { canPause } from "../components/fm/capabilities";
 import { caseInsensitiveLocal, isWinPath, joinPath } from "../components/fm/util";
 import { api, onTransferProgress, onTransferScan, type FtpConflict } from "./api";
 import { t as tr } from "./i18n.svelte";
@@ -38,6 +39,8 @@ export interface Transfer {
   resume: boolean;
   /** FTP transfer: one transfer per connection */
   ftp?: boolean;
+  /** Remote file protocol for this transfer (defaults to "ftp" if ftp is true, else "sftp") */
+  protocol?: "sftp" | "ftp" | "s3" | "webdav";
   /** Rule applied to existing files inside a folder transfer onto an existing folder */
   policy?: FtpConflict;
   /** When the last run ended (done, error, cancelled) */
@@ -204,7 +207,7 @@ function listenProgress(): Promise<unknown> {
 }
 
 export function enqueue(
-  t: Pick<Transfer, "connId" | "dstConnId" | "direction" | "from" | "to" | "name" | "ftp" | "policy" | "skippedByPolicy" | "parentId"> & { resume?: boolean },
+  t: Pick<Transfer, "connId" | "dstConnId" | "direction" | "from" | "to" | "name" | "ftp" | "protocol" | "policy" | "skippedByPolicy" | "parentId"> & { resume?: boolean },
   onDone?: () => void,
   held = false,
 ): Transfer {
@@ -279,18 +282,23 @@ async function run(t: Transfer): Promise<void> {
       t.resume = true;
       return;
     }
-    if (t.ftp) {
+    const proto = t.protocol ?? (t.ftp ? "ftp" : "sftp");
+    if (proto === "ftp") {
       const policy = t.policy ?? "overwrite";
       if (t.direction === "upload") await api.ftpUpload(t.connId, t.from, t.to, t.id, policy, t.resume);
       else await api.ftpDownload(t.connId, t.from, t.to, t.id, policy, t.resume, settings.transferParallel);
-    }
-    else if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id, t.resume, t.policy);
+    } else if (proto === "s3") {
+      if (t.direction === "upload") await api.s3Upload(t.connId, t.from, t.to, t.id);
+      else await api.s3Download(t.connId, t.from, t.to, t.id);
+    } else if (proto === "webdav") {
+      if (t.direction === "upload") await api.webdavUpload(t.connId, t.from, t.to, t.id);
+      else await api.webdavDownload(t.connId, t.from, t.to, t.id);
+    } else if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id, t.resume, t.policy);
     else if (t.direction === "remote") {
       // A remote copy without a target connection must not fall back to a download
       if (!t.dstConnId) throw new Error("dstConnId missing");
       await api.sftpRemoteCopy(t.connId, t.from, t.dstConnId, t.to, t.id, t.resume);
-    }
-    else await api.sftpDownload(t.connId, t.from, t.to, t.id, t.resume, t.policy);
+    } else await api.sftpDownload(t.connId, t.from, t.to, t.id, t.resume, t.policy);
     t.status = "done";
     if (t.total) t.done = t.total;
     notifyTransfer(t.name, tr("settings.notifyTransfer"));
@@ -389,10 +397,14 @@ export async function cancelTransfer(id: string): Promise<void> {
   }
 }
 
+/** Whether the user can pause this transfer: S3/WebDAV cannot resume, so they only offer cancel */
+export const canPauseTransfer = (t: Transfer): boolean => canPause(t.protocol ?? (t.ftp ? "ftp" : "sftp"));
+
 /** Stops a running transfer keeping its partial file; a waiting one leaves the queue but stays in the list */
 export async function pauseTransfer(id: string): Promise<void> {
-  autoPaused.delete(id);
   const t = transfers.find((x) => x.id === id);
+  if (t && !canPauseTransfer(t)) return;
+  autoPaused.delete(id);
   if (t?.status === "queued" || (t?.status === "error" && t.retryAt !== null)) {
     if (t.status === "error") t.resume = true;
     cancelRetry(t);
@@ -462,8 +474,8 @@ export function retryFailedItems(id: string, rels?: string[]): void {
   if (!picked.length) return;
   const onDone = onFinish.get(t.id);
   for (const { rel } of picked) {
-    const { connId, dstConnId, direction, ftp, policy } = t;
-    enqueue({ connId, dstConnId, direction, ftp, policy, from: below(t.from, rel), to: below(t.to, rel), name: rel, parentId: t.id }, onDone);
+    const { connId, dstConnId, direction, ftp, protocol, policy } = t;
+    enqueue({ connId, dstConnId, direction, ftp, protocol, policy, from: below(t.from, rel), to: below(t.to, rel), name: rel, parentId: t.id }, onDone);
   }
   t.retried = (t.retried ?? 0) + picked.length;
   const left = items.filter((i) => !picked.includes(i));

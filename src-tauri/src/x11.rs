@@ -154,9 +154,7 @@ impl X11 {
             }
             #[cfg(unix)]
             Target::Unix(path) => {
-                match tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::UnixStream::connect(path))
-                    .await
-                {
+                match tokio::time::timeout(CONNECT_TIMEOUT, connect_unix(path)).await {
                     Ok(Ok(sock)) => {
                         forward(sock, &first, &mut ch).await;
                         true
@@ -272,6 +270,22 @@ fn parse_display(d: &str) -> Option<(Target, u32)> {
         return Some((Target::Tcp("127.0.0.1".into(), port), screen));
     }
     crate::ssh::valid_host(host).then(|| (Target::Tcp(host.into(), port), screen))
+}
+
+/// Connects to a local X server socket. On Linux, a standard `/tmp/.X11-unix/X{n}` path is first tried in the
+/// abstract namespace, like libxcb: a read-only /tmp/.X11-unix (e.g. WSLg) leaves the X server only that one.
+#[cfg(unix)]
+async fn connect_unix(path: &std::path::Path) -> std::io::Result<tokio::net::UnixStream> {
+    #[cfg(target_os = "linux")]
+    if path.starts_with("/tmp/.X11-unix") {
+        // tokio's connect treats a leading NUL as an abstract name (non-blocking, so the timeout still applies).
+        let mut name = std::ffi::OsString::from("\0");
+        name.push(path);
+        if let Ok(sock) = tokio::net::UnixStream::connect(name).await {
+            return Ok(sock);
+        }
+    }
+    tokio::net::UnixStream::connect(path).await
 }
 
 const fn pad4(n: usize) -> usize {
@@ -541,6 +555,39 @@ mod tests {
             assert_eq!(parse_display(":0"), Some((tcp("127.0.0.1", 6000), 0)));
             assert_eq!(parse_display("/tmp/x:0"), None);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn local_display_reaches_the_abstract_socket() {
+        let n = 40000 + std::process::id() % 10000;
+        let Some((Target::Unix(path), _)) = parse_display(&format!(":{n}")) else {
+            panic!("not a unix target");
+        };
+        assert!(
+            !path.exists(),
+            "{path:?} must only exist in the abstract namespace"
+        );
+        let listener = tokio::net::UnixListener::bind(format!("\0{}", path.display())).unwrap();
+        let (connected, accepted) = tokio::join!(connect_unix(&path), listener.accept());
+        connected.unwrap();
+        accepted.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn explicit_display_path_uses_the_file_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let display = format!("{}/org.xquartz:0", dir.path().display());
+        let Some((Target::Unix(path), _)) = parse_display(&display) else {
+            panic!("not a unix target");
+        };
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let (connected, accepted) = tokio::join!(connect_unix(&path), listener.accept());
+        connected.unwrap();
+        accepted.unwrap();
+        drop(listener);
+        assert!(connect_unix(&dir.path().join("missing:0")).await.is_err());
     }
 
     #[test]

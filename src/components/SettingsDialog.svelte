@@ -5,7 +5,8 @@
   import { version } from "../../package.json";
   import { api } from "../lib/api";
   import { app, syncTitle } from "../lib/app.svelte";
-  import { AVAILABLE, rich, t } from "../lib/i18n.svelte";
+  import { AVAILABLE, t } from "../lib/i18n.svelte";
+  import Rich from "./Rich.svelte";
   import { detectLocale, LOCALES } from "../lib/locales";
   import {
     BELL_STYLES,
@@ -41,6 +42,7 @@
   import { checkNow, updates } from "../lib/updates.svelte";
   import HighlightSettings from "./HighlightSettings.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import Modal from "./Modal.svelte";
   import SecuritySettings from "./security/SecuritySettings.svelte";
 
@@ -359,6 +361,23 @@
   }
 </script>
 
+{#snippet switchRow(key: (typeof SWITCHES | typeof SESSION_SWITCHES | typeof NOTIFY_SWITCHES)[number])}
+  <div class="flex items-start justify-between gap-4">
+    <div>
+      <label class="text-sm text-fg" for="st-{key}">{t(`settings.${key}`)}</label>
+      <p id="st-{key}-help" class="help">{t(`settings.${key}Help`)}</p>
+    </div>
+    <input
+      id="st-{key}"
+      type="checkbox"
+      class="switch mt-0.5"
+      role="switch"
+      aria-describedby="st-{key}-help"
+      bind:checked={settings[key]}
+    />
+  </div>
+{/snippet}
+
 <Modal
   bind:open={app.settingsOpen}
   title={t("settings.title")}
@@ -500,20 +519,7 @@
           <section class="space-y-3 py-5" aria-labelledby="st-h-sessions">
             <h3 id="st-h-sessions" class="text-sm font-semibold text-fg-strong">{t("settings.sessions")}</h3>
             {#each SESSION_SWITCHES as key (key)}
-              <div class="flex items-start justify-between gap-4">
-                <div>
-                  <label class="text-sm text-fg" for="st-{key}">{t(`settings.${key}`)}</label>
-                  <p id="st-{key}-help" class="help">{t(`settings.${key}Help`)}</p>
-                </div>
-                <input
-                  id="st-{key}"
-                  type="checkbox"
-                  class="switch mt-0.5"
-                  role="switch"
-                  aria-describedby="st-{key}-help"
-                  bind:checked={settings[key]}
-                />
-              </div>
+              {@render switchRow(key)}
             {/each}
             <div>
               <label class="label" for="st-x11-display">{t("settings.x11Display")}</label>
@@ -539,20 +545,7 @@
           <section class="space-y-3 py-5" aria-labelledby="st-h-notify">
             <h3 id="st-h-notify" class="text-sm font-semibold text-fg-strong">{t("settings.notifications")}</h3>
             {#each NOTIFY_SWITCHES as key (key)}
-              <div class="flex items-start justify-between gap-4">
-                <div>
-                  <label class="text-sm text-fg" for="st-{key}">{t(`settings.${key}`)}</label>
-                  <p id="st-{key}-help" class="help">{t(`settings.${key}Help`)}</p>
-                </div>
-                <input
-                  id="st-{key}"
-                  type="checkbox"
-                  class="switch mt-0.5"
-                  role="switch"
-                  aria-describedby="st-{key}-help"
-                  bind:checked={settings[key]}
-                />
-              </div>
+              {@render switchRow(key)}
             {/each}
             <p class="help">
               {t("highlight.generalHint")}
@@ -674,20 +667,7 @@
             </div>
 
             {#each SWITCHES as key (key)}
-              <div class="flex items-start justify-between gap-4">
-                <div>
-                  <label class="text-sm text-fg" for="st-{key}">{t(`settings.${key}`)}</label>
-                  <p id="st-{key}-help" class="help">{t(`settings.${key}Help`)}</p>
-                </div>
-                <input
-                  id="st-{key}"
-                  type="checkbox"
-                  class="switch mt-0.5"
-                  role="switch"
-                  aria-describedby="st-{key}-help"
-                  bind:checked={settings[key]}
-                />
-              </div>
+              {@render switchRow(key)}
             {/each}
 
             <div class="flex items-start justify-between gap-4">
@@ -1145,10 +1125,7 @@
               <Icon name="refresh" size={14} class={updates.checking ? "animate-spin" : ""} />{t("settings.checkNow")}
             </button>
             <p class="min-w-0 text-xs text-muted" role="status">
-              {#each rich("settings.currentVersion", { version: `v${version}` }) as s, i (i)}{#if s.tag}<span
-                    class="font-mono"
-                    dir="ltr">{s.text}</span
-                  >{:else}{s.text}{/if}{/each}{#if updateResult}<br />{updateResult}{/if}
+              <Rich key="settings.currentVersion" params={{ version: `v${version}` }} tag="span" tagClass="font-mono" dir="ltr" />{#if updateResult}<br />{updateResult}{/if}
             </p>
           </div>
         </section>
@@ -1157,21 +1134,15 @@
   </div>
 </Modal>
 
-<Modal bind:open={resetOpen} title={t("settings.resetSettings")} describedby="st-reset-body">
-  <p id="st-reset-body" class="text-fg-2">{t("settings.resetConfirm")}</p>
-  {#snippet footer()}
-    <!-- svelte-ignore a11y_autofocus -->
-    <button type="button" class="btn" autofocus onclick={() => (resetOpen = false)}>{t("common.cancel")}</button>
-    <button
-      type="button"
-      class="btn btn-danger"
-      onclick={() => {
-        resetSettings();
-        resetOpen = false;
-        toast(t("settings.resetDone"), "success");
-      }}
-    >
-      {t("settings.resetSettings")}
-    </button>
-  {/snippet}
-</Modal>
+<ConfirmDialog
+  bind:open={resetOpen}
+  title={t("settings.resetSettings")}
+  action={t("settings.resetSettings")}
+  onconfirm={() => {
+    resetSettings();
+    resetOpen = false;
+    toast(t("settings.resetDone"), "success");
+  }}
+>
+  <p class="text-fg-2">{t("settings.resetConfirm")}</p>
+</ConfirmDialog>

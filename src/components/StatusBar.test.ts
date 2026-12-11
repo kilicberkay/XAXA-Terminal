@@ -114,6 +114,22 @@ describe("StatusBar", () => {
     expect(screen.getByTitle("Open SSH connections").textContent?.trim()).toBe("1 connection");
   });
 
+  it("counts live FTP, Serial, and Telnet sessions alongside SSH", async () => {
+    render(StatusBar);
+    app.connections = {
+      ssh1: { label: "a", profileId: null, status: "connected" },
+      ftp1: { label: "ftp", profileId: null, status: "connected" },
+    };
+    app.tabs = [
+      { ...tab("t-ftp", []), kind: "ftp", connId: "ftp1" },
+      { ...tab("t-ser", [pane({ termId: "s1" })]), kind: "serial", serial: { port: "COM3", baud: 115200, dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" } },
+      { ...tab("t-tel", [pane({ termId: "t1" })]), kind: "telnet", telnet: { host: "router", port: 23 } },
+      { ...tab("t-tel-closed", [pane({ exited: true })]), kind: "telnet", telnet: { host: "old", port: 23 } },
+    ];
+    await tick();
+    expect(screen.getByTitle("Open SSH connections").textContent?.trim()).toBe("4 connections");
+  });
+
   it("shows no notice while multi-exec is off", () => {
     render(StatusBar);
     expect(screen.queryByRole("status")).toBeNull();

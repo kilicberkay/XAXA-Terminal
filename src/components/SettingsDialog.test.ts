@@ -612,7 +612,7 @@ describe("SettingsDialog", () => {
     await fireEvent.click(btn("Reset to defaults"));
     await tick();
     const dlg = screen.getByRole("dialog", { name: "Reset to defaults" });
-    expect(dlg.getAttribute("aria-describedby")).toBe("st-reset-body");
+    expect(document.getElementById(dlg.getAttribute("aria-describedby") ?? "")?.textContent).toContain("Every setting, including shortcuts");
     await fireEvent.click(within(dlg).getByRole("button", { name: "Cancel" }));
     await tick();
     expect(settings.fontSize).toBe(22);

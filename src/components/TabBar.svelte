@@ -24,27 +24,18 @@
     tabColor,
     tabStatus,
     type Tab,
-    type TabKind,
   } from "../lib/app.svelte";
-  import type { ProfileColor } from "../lib/api";
+  import { PROFILE_COLORS } from "../lib/api";
   import { isRtl, t } from "../lib/i18n.svelte";
+  import DragChip from "./DragChip.svelte";
+  import { tabKindIcon } from "../lib/protocols";
   import { keyHint, shortcut } from "../lib/settings.svelte";
   import { moveTabToWindow } from "../lib/tabWindows.svelte";
   import { MAIN_WINDOW, tabWindow } from "../lib/windowRole";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
-  import Icon, { type IconName } from "./Icon.svelte";
+  import Icon from "./Icon.svelte";
 
-  const ICON: Record<TabKind, IconName> = {
-    local: "terminal",
-    ssh: "server",
-    sftp: "sftp",
-    ftp: "sftp",
-    telnet: "terminal",
-    forwards: "network",
-    serial: "usb",
-  };
   const DOT = { connecting: "bg-warning-border animate-pulse", connected: "bg-success-border", closed: "bg-muted" };
-  const COLORS = Object.keys(COLOR_CLASS) as ProfileColor[];
 
   const ordered = $derived(app.order.map((id) => app.tabs.find((t) => t.id === id)).filter((t) => t !== undefined));
   const DRAG_THRESHOLD = 4;
@@ -195,7 +186,7 @@
         sep: true,
         children: [
           { label: t("tabMenu.colorDefault"), icon: "x", checked: current === null, run: () => setTabColor(tab, null) },
-          ...COLORS.map((c): MenuItem => ({
+          ...PROFILE_COLORS.map((c): MenuItem => ({
             label: t(`profile.color_${c}`),
             icon: "dot",
             swatch: COLOR_CLASS[c],
@@ -238,7 +229,7 @@
       opener: el,
       items: ordered.map((tab) => ({
         label: tab.title,
-        icon: ICON[tab.kind],
+        icon: tabKindIcon(tab.kind),
         checked: tab.id === app.activeId,
         run: () => (app.activeId = tab.id),
       })),
@@ -270,16 +261,7 @@
 
 {#if detachAt}
   <!-- Past the threshold a release opens a new window: said before it happens, so it is not a surprise -->
-  <div
-    class="pointer-events-none fixed z-50 rounded-md bg-primary-700 px-2 py-0.5 text-[11px] font-medium text-on-accent shadow-lg {isRtl()
-      ? '-translate-x-full'
-      : ''}"
-    style="left: {detachAt.x + (isRtl() ? -12 : 12)}px; top: {detachAt.y + 12}px"
-    role="status"
-    data-detach-hint
-  >
-    {t("tabs.releaseToDetach")}
-  </div>
+  <DragChip x={detachAt.x} y={detachAt.y} text={t("tabs.releaseToDetach")} live data-detach-hint="" />
 {/if}
 
 <header class="flex h-10 shrink-0 items-stretch border-b border-line bg-page">
@@ -329,7 +311,7 @@
         {#if dropAt === i}<span class="absolute inset-y-1 -start-px w-0.5 rounded-full bg-primary-500"></span>{/if}
         {#if editingId === tab.id}
           <div class="flex h-full min-w-0 flex-1 items-center gap-1.5 pe-1 ps-3">
-            <Icon name={ICON[tab.kind]} size={14} class={active ? "text-link" : "text-muted"} />
+            <Icon name={tabKindIcon(tab.kind)} size={14} class={active ? "text-link" : "text-muted"} />
             <input
               bind:this={editInput}
               bind:value={editTitle}
@@ -385,7 +367,7 @@
             onmousedown={(e) => e.button === 1 && e.preventDefault()}
             onauxclick={(e) => e.button === 1 && void requestClose(tab)}
           >
-            <Icon name={ICON[tab.kind]} size={14} class={active ? "text-link" : "text-muted"} />
+            <Icon name={tabKindIcon(tab.kind)} size={14} class={active ? "text-link" : "text-muted"} />
             <span class="truncate {active ? 'font-medium' : ''}">{tab.title}</span>
             {#if color}<span class="sr-only">({t(`profile.color_${color}`)})</span>{/if}
             {#if broadcasting}

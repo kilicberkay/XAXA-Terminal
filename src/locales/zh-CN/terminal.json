@@ -31,7 +31,6 @@
     "other": "，{count} 秒"
   },
   "terminal.retryNow": "立即重试",
-  "terminal.cancel": "取消",
   "terminal.connectionLost": "连接已断开",
   "terminal.sessionEnded": "会话已结束",
   "terminal.restart": "重新启动",
@@ -88,6 +87,9 @@
   "terminal.uploadingFiles": "正在上传 {count} 个文件…",
   "terminal.uploadedFile": "已上传至 {dir}",
   "terminal.uploadedFiles": "已将 {count} 个文件上传至 {dir}",
+  "terminal.uploadingImage": "正在将图片上传到服务器…",
+  "terminal.imagePasteFailed": "无法粘贴图片：{error}",
+  "terminal.imagePasteOffline": "未连接：无法将图片上传到服务器",
   "terminal.restarted": "已重新启动",
   "terminal.reconnected": "已重新连接",
   "terminal.restartHint": "按 Enter 或 R 重新启动",

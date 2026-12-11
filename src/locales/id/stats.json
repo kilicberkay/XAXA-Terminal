@@ -38,5 +38,12 @@
   "stats.load1m": "Beban 1m",
   "stats.network": "Jaringan",
   "stats.uptimeLabel": "Waktu aktif",
-  "stats.disks": "Disk"
+  "stats.disks": "Disk",
+  "stats.tabOverview": "Ringkasan",
+  "stats.tabContainers": "Kontainer",
+  "stats.tabServices": "Layanan",
+  "stats.noContainers": "Tidak ada kontainer ditemukan",
+  "stats.noServices": "Tidak ada layanan systemd ditemukan",
+  "stats.shell": "Shell",
+  "stats.logs": "Log"
 }

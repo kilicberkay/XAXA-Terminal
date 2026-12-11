@@ -4,7 +4,6 @@
   "lock.titleOpening": "Ouverture du coffre",
   "lock.stateFailed": "Impossible d’obtenir l’état du coffre : {error}",
   "lock.retry": "Réessayer",
-  "lock.loading": "Chargement…",
   "lock.setupInfo": "Vos sessions, mots de passe, entrées known_hosts et commandes sont chiffrés sur cet appareil avec votre mot de passe principal. Si vous l’oubliez, ils <b>ne pourront pas être récupérés</b>.",
   "lock.legacyMigrate": "Vos sessions existantes seront transférées dans le coffre.",
   "lock.checkUpdates": "Rechercher automatiquement les mises à jour (seule une requête de version est envoyée à GitHub)",

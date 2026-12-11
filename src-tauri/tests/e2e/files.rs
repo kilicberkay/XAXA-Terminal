@@ -356,7 +356,7 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
             ftp::ftp_transfer_cancel(app().state(), id.into()).unwrap();
             (Duration::from_secs(1), "err.sftp.cancelled")
         }
-        FtpDownloadEnd::Timeout => (Duration::from_secs(35), "err.sftp.timeout"),
+        FtpDownloadEnd::Timeout => (Duration::from_secs(10), "err.sftp.timeout"),
         _ => (WAIT, "err.ftp.closedByServer"),
     };
     let result = tokio::time::timeout(expected.0, task)
@@ -1316,7 +1316,7 @@ async fn ftp_folder_transfers_conflicts_and_chmod() {
     std::fs::write(src.join("sub/b.txt"), b"BB").unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(src.join("a.txt"), src.join("link")).unwrap();
-    let up = |policy: Option<ftp::Conflict>| {
+    let up = |policy: Option<sftp::FolderPolicy>| {
         ftp::ftp_upload(
             app().clone(),
             app().state(),
@@ -1356,11 +1356,11 @@ async fn ftp_folder_transfers_conflicts_and_chmod() {
     fs.lock()
         .unwrap()
         .insert("/target/a.txt".into(), Some(b"SERVER".to_vec()));
-    let skip = Some(ftp::Conflict::Skip);
+    let skip = Some(sftp::FolderPolicy::Skip);
     uploaded(tokio::time::timeout(WAIT, up(skip)).await.unwrap());
     assert_eq!(remote("/target/a.txt"), Some(Some(b"SERVER".to_vec())));
     // The date in the server listing (2024) is older than the local file: "newer" overwrites.
-    let newer = Some(ftp::Conflict::Newer);
+    let newer = Some(sftp::FolderPolicy::Newer);
     uploaded(tokio::time::timeout(WAIT, up(newer)).await.unwrap());
     assert_eq!(remote("/target/a.txt"), Some(Some(b"A".to_vec())));
 

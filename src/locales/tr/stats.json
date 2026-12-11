@@ -38,5 +38,12 @@
   "stats.load1m": "Yük (1 dk)",
   "stats.network": "Ağ",
   "stats.uptimeLabel": "Çalışma süresi",
-  "stats.disks": "Diskler"
+  "stats.disks": "Diskler",
+  "stats.tabOverview": "Genel bakış",
+  "stats.tabContainers": "Konteynerler",
+  "stats.tabServices": "Servisler",
+  "stats.noContainers": "Konteyner bulunamadı",
+  "stats.noServices": "systemd servisi bulunamadı",
+  "stats.shell": "Kabuk",
+  "stats.logs": "Günlük"
 }

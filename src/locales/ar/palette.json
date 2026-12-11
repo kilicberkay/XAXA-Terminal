@@ -40,5 +40,6 @@
     "few": "{count} تبويبات",
     "many": "{count} تبويبًا",
     "other": "{count} تبويب"
-  }
+  },
+  "palette.quickConnect": "اتصال سريع: {target}"
 }

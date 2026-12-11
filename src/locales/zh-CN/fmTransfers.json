@@ -27,7 +27,6 @@
   "fmTransfers.transferred": "已传输",
   "fmTransfers.duration": "用时",
   "fmTransfers.speed": "平均速度",
-  "fmTransfers.clear": "清除",
   "fmTransfers.clearDone": "清除已完成",
   "fmTransfers.clearFailed": "清除失败项",
   "fmTransfers.completedCount": "已完成 {count} 个",

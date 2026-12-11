@@ -37,5 +37,6 @@
     "one": "{count} aba",
     "many": "{count} de abas",
     "other": "{count} abas"
-  }
+  },
+  "palette.quickConnect": "Conexão rápida: {target}"
 }

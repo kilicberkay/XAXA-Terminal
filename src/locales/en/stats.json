@@ -41,5 +41,12 @@
   "stats.load1m": "Load 1m",
   "stats.network": "Network",
   "stats.uptimeLabel": "Uptime",
-  "stats.disks": "Disks"
+  "stats.disks": "Disks",
+  "stats.tabOverview": "Overview",
+  "stats.tabContainers": "Containers",
+  "stats.tabServices": "Services",
+  "stats.noContainers": "No containers found",
+  "stats.noServices": "No systemd services found",
+  "stats.shell": "Shell",
+  "stats.logs": "Logs"
 }

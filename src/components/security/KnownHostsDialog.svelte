@@ -1,7 +1,8 @@
 <script lang="ts">
   import { api, type KnownHost } from "../../lib/api";
-  import { rich, t } from "../../lib/i18n.svelte";
-  import { errorText, toast } from "../../lib/toast.svelte";
+  import { t } from "../../lib/i18n.svelte";
+  import Rich from "../Rich.svelte";
+  import { copyText, errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
 
@@ -36,15 +37,6 @@
       toast(t("security.khLoadFailed", { error: loadError }), "error");
     } finally {
       loading = false;
-    }
-  }
-
-  async function copy(fp: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(fp);
-      toast(t("security.khCopied"), "success");
-    } catch (e) {
-      toast(t("security.khCopyFailed", { error: errorText(e) }), "error");
     }
   }
 
@@ -89,7 +81,7 @@
       {/if}
     </div>
     {#if loading && !hosts.length}
-      <p class="empty" role="status"><Icon name="refresh" class="animate-spin" />{t("security.loading")}</p>
+      <p class="empty" role="status"><Icon name="refresh" class="animate-spin" />{t("common.loading")}</p>
     {:else if loadError && !hosts.length}
       <div class="empty" role="alert">
         <Icon name="alert" class="text-danger" />
@@ -129,7 +121,7 @@
                     class="btn-icon"
                     aria-label={t("security.khCopyLabel", { host: hostName(h.host) })}
                     title={t("security.khCopy")}
-                    onclick={() => copy(h.fingerprint)}
+                    onclick={() => copyText(h.fingerprint, t("security.khCopied"))}
                   >
                     <Icon name="copy" size={14} />
                   </button>
@@ -161,9 +153,7 @@
   {#if target}
     <div id="kh-remove-body" class="space-y-2">
       <p>
-        {#each rich("security.khRemoveConfirm", { host: hostName(target.host), algorithm: target.algorithm }) as s, i (i)}{#if s.tag}<code
-              class="font-mono text-fg-strong">{s.text}</code
-            >{:else}{s.text}{/if}{/each}
+        <Rich key="security.khRemoveConfirm" params={{ host: hostName(target.host), algorithm: target.algorithm }} tag="code" tagClass="font-mono text-fg-strong" />
       </p>
       <p class="font-mono text-xs break-all text-muted" dir="ltr">{target.fingerprint}</p>
       <p class="help">{t("security.khRemoveHelp")}</p>

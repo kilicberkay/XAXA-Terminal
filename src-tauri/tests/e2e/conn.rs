@@ -856,7 +856,7 @@ async fn proxy_password_prompt_save_and_reuse() {
     let id = save_profile(&b, None, None);
     let mut p = profiles::get(&id).unwrap();
     p.proxy = Some(serde_json::from_value(proxy.clone()).unwrap());
-    profiles::profile_save(p.clone()).unwrap();
+    profiles::profile_save(p.clone(), None).unwrap();
     let has_proxy_secret = || {
         let list = serde_json::to_value(profiles::profiles_list().unwrap()).unwrap();
         let me = list
@@ -920,7 +920,7 @@ async fn proxy_password_prompt_save_and_reuse() {
 
     // Removing the proxy from the profile drops its password
     p.proxy = None;
-    profiles::profile_save(p).unwrap();
+    profiles::profile_save(p, None).unwrap();
     assert!(!has_proxy_secret());
     profiles::profile_delete(id).unwrap();
 }

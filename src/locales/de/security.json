@@ -1,6 +1,5 @@
 {
   "security.close": "Schließen",
-  "security.loading": "Wird geladen …",
   "security.resetWord": "ZURÜCKSETZEN",
   "security.resetTitle": "Tresor zurücksetzen",
   "security.resetWarning": "Alle Sitzungen, gespeicherten Passwörter, known_hosts-Einträge und Befehle werden <b>aus der App entfernt</b>. Die alte Tresordatei bleibt als verschlüsselte Sicherung im Konfigurationsordner (sie lässt sich nur mit dem alten Master-Passwort öffnen). Anschließend legen Sie ein neues Master-Passwort fest. Geöffnete Verbindungen und Tabs werden geschlossen.",
@@ -12,7 +11,6 @@
   "security.manage": "Verwalten …",
   "security.khLoadFailed": "Host-Schlüssel konnten nicht geladen werden: {error}",
   "security.khCopied": "Fingerabdruck kopiert",
-  "security.khCopyFailed": "Kopieren nicht möglich: {error}",
   "security.khRemoved": "Schlüssel für {host} entfernt",
   "security.khSearch": "Suchen",
   "security.khSearchLabel": "Host-Schlüssel durchsuchen",

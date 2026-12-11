@@ -1,5 +1,20 @@
 [advisories]
 yanked = "deny"
+# All three come only through ironrdp 0.13 -> picky 7.0.0-rc.17 / sspi 0.16. Every published ironrdp
+# (up to 0.17) pins release-candidate crypto that conflicts with russh 0.66; drop these ignores and
+# upgrade once an ironrdp release uses sspi >= 0.24 (rsa 0.10, crypto-bigint 0.7).
+ignore = [
+    # rsa 0.9 Marvin timing leak: affects private-key operations only. Our RDP client authenticates
+    # with username/password NLA; picky's RSA private-key path is the smart-card credential branch we
+    # never use, and licensing encrypts with the server's public key.
+    { id = "RUSTSEC-2023-0071", reason = "RDP client does no RSA private-key operations (no smart-card auth)" },
+    # crypto-bigint 0.5 timing variability: reached via elliptic-curve 0.13 (p256/p384/p521) in picky;
+    # secret-dependent EC math would only occur in smart-card/PKU2U signing, which we don't use.
+    { id = "RUSTSEC-2026-0387", reason = "no secret EC arithmetic on our RDP path (password NLA only)" },
+    # curve25519-dalek 4.1 AVX-512 bug: that backend is only compiled with a nightly rustc; CI and
+    # releases build with stable and no target-cpu flags.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend is nightly-only; we build with stable" },
+]
 
 [licenses]
 allow = [

@@ -415,7 +415,7 @@ fn save_profile(b: &Backend, jump: Option<&str>, key: Option<&str>) -> String {
         "jumpProfileId": jump,
     }))
     .unwrap();
-    profiles::profile_save(p).unwrap();
+    profiles::profile_save(p, None).unwrap();
     id
 }
 
@@ -1717,7 +1717,7 @@ async fn totp_commands() {
         "username": "u", "auth": "password", "keyPath": null, "jumpProfileId": null,
     }))
     .unwrap();
-    profiles::profile_save(p).unwrap();
+    profiles::profile_save(p, None).unwrap();
     assert!(!has_totp(&id));
     assert_eq!(
         profiles::totp_code(id.clone()).unwrap_err(),
@@ -1783,7 +1783,7 @@ async fn vault_location_move_and_back() {
         "username": "u", "auth": "password", "keyPath": null, "jumpProfileId": null,
     }))
     .unwrap();
-    profiles::profile_save(p).unwrap();
+    profiles::profile_save(p, None).unwrap();
     assert_ne!(
         std::fs::read(&moved).unwrap(),
         before,

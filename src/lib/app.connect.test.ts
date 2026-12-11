@@ -1,7 +1,8 @@
 // connectSsh state machine: every ConnectResult status, dialogs, jump host and errors
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
-import type { ConnectRequest, ConnectResult, Profile } from "./api";
+import type { ConnectRequest, ConnectResult, Profile, Protocol } from "./api";
+import type { Tab } from "./app.svelte";
 import { deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
 
 let a: AppCtx;
@@ -235,6 +236,42 @@ describe("connected", () => {
     expect(a.io.of("ftp_trust_cert")).toHaveLength(1);
     expect(a.io.of("ftp_connect")).toHaveLength(3);
     expect(tab.connId).toBe("ftp1");
+  });
+
+  it("an untrusted RDP certificate is pinned only after the fingerprint prompt, then the connect is retried", async () => {
+    const fp = Array(32).fill("AB").join(":");
+    const old = Array(32).fill("CD").join(":");
+    const untrusted = (previous: string) => ({
+      status: "certUntrusted",
+      host: "rdp.example.com",
+      port: 3389,
+      fingerprint: fp,
+      reason: "unknownCa",
+      previous,
+    });
+    const connectedRdp = { status: "connected", connId: "r1", width: 1280, height: 720, name: "rdp.example.com" };
+    const results: unknown[] = [untrusted(""), connectedRdp];
+    a.io.handlers.rdp_connect = () => results.shift();
+    a.io.handlers.rdp_trust_cert = () => null;
+    a.io.handlers.rdp_disconnect = () => null;
+
+    const opened = a.openProfile({ ...jump, protocol: "rdp", host: "rdp.example.com", port: 3389 });
+    const info = { host: "rdp.example.com", port: 3389, fingerprint: fp, reason: "unknownCa", previous: "" };
+    await reply({ type: "tlsCert", info }, true);
+    await opened;
+    expect(a.io.of("rdp_trust_cert")).toEqual([{ host: "rdp.example.com", port: 3389, fingerprint: fp }]);
+    const tab = a.app.tabs[0]!;
+    expect(tab.connId).toBe("r1");
+    expect(a.io.of("rdp_connect")).toHaveLength(2);
+
+    // A changed certificate on reconnect: cancel pins nothing, does not retry and keeps the old session.
+    results.push(untrusted(old));
+    const again = a.connectRdpTab(tab);
+    await reply({ type: "tlsCert", info: { fingerprint: fp, previous: old } }, false);
+    await again;
+    expect(a.io.of("rdp_trust_cert")).toHaveLength(1);
+    expect(a.io.of("rdp_connect")).toHaveLength(3);
+    expect(tab.connId).toBe("r1");
   });
 
   it("an FTP disconnect pauses the queue and Reconnect moves it to the new connection", async () => {
@@ -682,5 +719,195 @@ describe("errors and dialog answers", () => {
     a.answer(a.prompt.current!, { secret: "pw2", save: false });
     expect(await p2).toBe("c2-h2");
     expect(a.prompt.current).toBeNull();
+  });
+});
+
+describe("own-connection tabs (S3, WebDAV, VNC, RDP)", () => {
+  type OwnKind = "s3" | "webdav" | "vnc" | "rdp";
+  const screen = { width: 1024, height: 768, name: "desk" };
+  const kinds: { kind: OwnKind; protocol: Protocol; port: number; hostField: string; ok: (connId: string) => unknown }[] = [
+    { kind: "s3", protocol: "s3", port: 443, hostField: "endpoint", ok: (connId) => ({ status: "connected", connId }) },
+    { kind: "webdav", protocol: "webdavs", port: 443, hostField: "host", ok: (connId) => ({ status: "connected", connId }) },
+    { kind: "vnc", protocol: "vnc", port: 5900, hostField: "host", ok: (connId) => ({ status: "connected", connId, ...screen }) },
+    { kind: "rdp", protocol: "rdp", port: 3389, hostField: "host", ok: (connId) => ({ status: "connected", connId, ...screen }) },
+  ];
+  const profile = (protocol: Protocol, port: number, extra: Partial<Profile> = {}): Profile => ({
+    ...jump,
+    host: "192.0.2.10",
+    protocol,
+    port,
+    ...extra,
+  });
+  const reqOf = (t: Tab) => (t.s3Req ?? t.webdavReq ?? t.vncReq ?? t.rdpReq) as unknown as Record<string, unknown>;
+  const sent = (kind: OwnKind) => a.io.of(`${kind}_connect`).map((x) => x.req as Record<string, unknown>);
+
+  /** <kind>_connect returns these results in order (Error → rejection); <kind>_disconnect succeeds */
+  function serve(kind: OwnKind, results: unknown[]) {
+    a.io.handlers[`${kind}_connect`] = () => {
+      const r = results.shift();
+      if (r === undefined) throw new Error("unexpected call");
+      return r instanceof Error ? Promise.reject(r.message) : r;
+    };
+    a.io.handlers[`${kind}_disconnect`] = () => null;
+  }
+
+  it.each(kinds)("$kind: asks for the password, shows the auth error, retries and keeps no secret", async ({ kind, protocol, port, ok }) => {
+    serve(kind, [{ status: "needSecret" }, { status: "authFailed", message: "Access denied" }, ok("x1")]);
+    const opened = a.openProfile(profile(protocol, port));
+    await reply({ type: "secret", kind: "password", hop: "target", target: "bastion", error: null, canSave: true }, { secret: "a", save: false });
+    await reply({ type: "secret", error: "Access denied" }, { secret: "b", save: true });
+    await opened;
+    expect(sent(kind).map((r) => [r.secret, r.saveSecret])).toEqual([[null, false], ["a", false], ["b", true]]);
+    const tab = a.app.tabs[0]!;
+    expect(a.tabStatus(tab)).toBe("connected");
+    expect(tab).toMatchObject({ connId: "x1", lastError: null });
+    expect(reqOf(tab)).toMatchObject({ profileId: "j", secret: null, saveSecret: false });
+    expect(a.app.connections.x1).toEqual({ label: "bastion", profileId: "j", status: "connected" });
+    if (kind === "vnc" || kind === "rdp") expect(tab.vncMeta).toEqual({ ...screen, viewOnly: undefined });
+    await settle();
+    expect(a.io.of("profiles_list")).toHaveLength(1);
+  });
+
+  it.each(kinds)("$kind: cancelling the password prompt drops a tab that never connected", async ({ kind, protocol, port }) => {
+    serve(kind, [{ status: "needSecret" }]);
+    const opened = a.openProfile(profile(protocol, port));
+    await reply({ type: "secret" }, null);
+    await opened;
+    expect(a.app.tabs).toEqual([]);
+    expect(a.closedTabCount()).toBe(0);
+    expect(a.toasts).toEqual([]);
+  });
+
+  it.each(kinds)("$kind: a connect error is a toast; a failed reconnect keeps the tab with its error", async ({ kind, protocol, port, ok }) => {
+    serve(kind, [new Error("Connection refused by 192.0.2.10")]);
+    await a.openProfile(profile(protocol, port));
+    expect(a.app.tabs).toEqual([]);
+    expect(a.toasts.at(-1)).toMatchObject({ kind: "error", message: "bastion: Connection refused by 192.0.2.10" });
+
+    serve(kind, [ok("x1"), new Error("Network unreachable")]);
+    await a.openProfile(profile(protocol, port));
+    const tab = a.app.tabs[0]!;
+    a.app.connections.x1.status = "closed";
+    a.reconnectTab(tab);
+    await settle();
+    expect(tab).toMatchObject({ connId: "x1", lastError: "Network unreachable", connecting: false });
+    expect(a.tabStatus(tab)).toBe("closed");
+  });
+
+  it.each(kinds)("$kind: closing a connected tab disconnects and forgets its connection", async ({ kind, protocol, port, ok }) => {
+    serve(kind, [ok("x1")]);
+    await a.openProfile(profile(protocol, port));
+    a.closeTab(a.app.tabs[0]!.id);
+    await settle();
+    expect(a.app.connections.x1).toBeUndefined();
+    expect(a.io.of(`${kind}_disconnect`)).toEqual([{ connId: "x1" }]);
+    expect(a.closedTabCount()).toBe(1);
+  });
+
+  it.each(kinds)("$kind: a tab closed while connecting disconnects the late connection", async ({ kind, protocol, port, ok }) => {
+    const d = deferred<unknown>();
+    a.io.handlers[`${kind}_connect`] = () => d.promise;
+    a.io.handlers[`${kind}_disconnect`] = () => null;
+    const opened = a.openProfile(profile(protocol, port));
+    await settle();
+    const tab = a.app.tabs[0]!;
+    expect(a.tabStatus(tab)).toBe("connecting");
+    a.closeTab(tab.id);
+    expect(a.io.of(`${kind}_disconnect`)).toEqual([]);
+    d.resolve(ok("x1"));
+    await opened;
+    await settle();
+    expect(a.io.of(`${kind}_disconnect`)).toEqual([{ connId: "x1" }]);
+    expect(a.app.connections.x1).toBeUndefined();
+  });
+
+  it.each(kinds)("$kind: listed as a live session (not an SSH connection), disconnected from the drawer and reconnected", async ({ kind, protocol, port, ok }) => {
+    serve(kind, [ok("x1"), ok("x2")]);
+    a.app.connections.c1 = { label: "web", profileId: null, status: "connected" };
+    await a.openProfile(profile(protocol, port));
+    const tab = a.app.tabs[0]!;
+    expect(a.liveConnections()).toEqual([{ connId: "c1", label: "web" }]);
+    const sessions = a.liveSessions();
+    expect(sessions).toEqual([
+      { id: "c1", protocol: "ssh", label: "web", connId: "c1" },
+      { id: "x1", protocol, label: "bastion", connId: "x1", tabId: tab.id },
+    ]);
+
+    a.io.handlers[`${kind}_disconnect`] = () => Promise.reject("already gone");
+    a.disconnectSession(sessions[1]!);
+    await settle();
+    expect(a.io.of(`${kind}_disconnect`)).toEqual([{ connId: "x1" }]);
+    expect(a.toasts.at(-1)).toMatchObject({ kind: "error", message: "already gone" });
+    expect(a.app.tabs).toHaveLength(1);
+    expect(a.tabStatus(tab)).toBe("closed");
+    expect(a.liveSessions().map((s) => s.id)).toEqual(["c1"]);
+    expect(a.reconnectState(tab)).toBe("reconnect");
+    const { enqueue } = await import("./transfers.svelte");
+    const held = enqueue({ connId: "x1", direction: "upload", from: "/l/a", to: "/r/a", name: "a" }, undefined, true);
+
+    a.reconnectTab(tab);
+    await settle();
+    expect(tab.connId).toBe("x2");
+    expect(a.tabStatus(tab)).toBe("connected");
+    expect(a.app.connections.x1).toBeUndefined();
+    expect(a.io.of(`${kind}_disconnect`)).toEqual([{ connId: "x1" }, { connId: "x1" }]);
+    // Only file connections move their transfers to the new connection
+    expect(held.connId).toBe(kind === "vnc" || kind === "rdp" ? "x1" : "x2");
+  });
+
+  it.each(kinds)("$kind: reopening uses the saved profile if it still exists, else the closed request without secrets", async ({ kind, protocol, port, hostField, ok }) => {
+    serve(kind, [ok("x1"), ok("x2"), ok("x3")]);
+    const p = profile(protocol, port);
+    a.app.profiles = [p];
+    await a.openProfile(p);
+    a.closeTab(a.app.tabs[0]!.id);
+
+    a.app.profiles = [{ ...p, host: "192.0.2.20" }];
+    a.reopenClosedTab();
+    await settle();
+    const viaProfile = a.app.tabs[0]!;
+    expect(viaProfile).toMatchObject({ kind, title: "bastion", connId: "x2" });
+    expect(sent(kind)[1]).toMatchObject({ [hostField]: "192.0.2.20", profileId: "j", secret: null });
+
+    a.closeTab(viaProfile.id);
+    a.app.profiles = [];
+    a.reopenClosedTab();
+    await settle();
+    expect(a.app.tabs[0]).toMatchObject({ kind, title: "bastion", connId: "x3" });
+    expect(sent(kind)[2]).toEqual({ ...sent(kind)[1] });
+    expect(a.closedTabCount()).toBe(0);
+  });
+});
+
+describe("remote desktop close events", () => {
+  const desk = { status: "connected", width: 800, height: 600, name: "desk" };
+
+  it.each(["vnc", "rdp"] as const)("%s: only its own tabs close; a reason is shown, a clean close and stale events are not", async (kind) => {
+    const results = [{ ...desk, connId: "x1" }, { ...desk, connId: "x2" }];
+    a.io.handlers[`${kind}_connect`] = () => results.shift();
+    a.io.handlers[`${kind}_disconnect`] = () => null;
+    await a.openProfile({ ...jump, protocol: kind, port: kind === "vnc" ? 5900 : 3389 });
+    const tab = a.app.tabs[0]!;
+    const own = (e: { connId: string; reason: string | null }) => a.handleDesktopClosed(kind, e);
+    const other = (e: { connId: string; reason: string | null }) => a.handleDesktopClosed(kind === "vnc" ? "rdp" : "vnc", e);
+
+    other({ connId: "x1", reason: "err.sftp.timeout" });
+    expect(a.tabStatus(tab)).toBe("connected");
+
+    own({ connId: "x1", reason: "err.sftp.timeout" });
+    expect(a.tabStatus(tab)).toBe("closed");
+    expect(tab.lastError).toBe("The remote command timed out.");
+    expect(a.toasts.map((t) => t.message)).toEqual(["bastion: The remote command timed out."]);
+
+    a.reconnectTab(tab);
+    await settle();
+    expect(tab.connId).toBe("x2");
+    own({ connId: "x1", reason: "err.sftp.timeout" });
+    expect(a.tabStatus(tab)).toBe("connected");
+
+    own({ connId: "x2", reason: null });
+    expect(a.tabStatus(tab)).toBe("closed");
+    expect(tab.lastError).toBeNull();
+    expect(a.toasts).toHaveLength(1);
   });
 });

@@ -1,12 +1,12 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { api, type ServerStats } from "../lib/api";
+  import { api, type ContainerInfo, type ServerStats, type ServiceInfo } from "../lib/api";
   import { fmtNumber, locale, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { usagePct } from "./fm/util";
   import Icon from "./Icon.svelte";
 
-  let { connId, active }: { connId: string; active: boolean } = $props();
+  let { connId, active, onRunCommand }: { connId: string; active: boolean; onRunCommand?: (cmd: string) => void } = $props();
 
   const INTERVAL = 5000;
   const MAX_INTERVAL = 60_000;
@@ -32,6 +32,15 @@
   let rootEl: HTMLDivElement | undefined = $state();
   let inflight: Promise<unknown> | null = null;
 
+  type PopoverTab = "overview" | "containers" | "services";
+  let popoverTab = $state<PopoverTab>("overview");
+  let containers = $state<ContainerInfo[] | null>(null);
+  let containersLoading = $state(false);
+  let containersError = $state<string | null>(null);
+  let services = $state<ServiceInfo[] | null>(null);
+  let servicesLoading = $state(false);
+  let servicesError = $state<string | null>(null);
+
   $effect(() => {
     void connId;
     untrack(() => {
@@ -42,6 +51,13 @@
       forwarded = {};
       forwarding = null;
       inflight = null;
+      popoverTab = "overview";
+      containers = null;
+      containersLoading = false;
+      containersError = null;
+      services = null;
+      servicesLoading = false;
+      servicesError = null;
     });
   });
 
@@ -169,7 +185,58 @@
     }
   }
 
+  async function loadContainers(force = false): Promise<void> {
+    if (containersLoading || (!force && containers !== null)) return;
+    const id = connId;
+    containersLoading = true;
+    containersError = null;
+    try {
+      const list = await api.sshListContainers(id);
+      if (id === connId) containers = list;
+    } catch (e) {
+      if (id === connId) containersError = errorText(e);
+    } finally {
+      if (id === connId) containersLoading = false;
+    }
+  }
+
+  async function loadServices(force = false): Promise<void> {
+    if (servicesLoading || (!force && services !== null)) return;
+    const id = connId;
+    servicesLoading = true;
+    servicesError = null;
+    try {
+      const list = await api.sshListServices(id);
+      if (id === connId) services = list;
+    } catch (e) {
+      if (id === connId) servicesError = errorText(e);
+    } finally {
+      if (id === connId) servicesLoading = false;
+    }
+  }
+
+  function selectTab(next: PopoverTab): void {
+    popoverTab = next;
+    if (next === "containers") void loadContainers();
+    else if (next === "services") void loadServices();
+  }
+
+  const safeArg = (v: string) => (/^[a-zA-Z0-9_.:/@-]+$/.test(v) ? v : `'${v.replace(/'/g, "'\\''")}'`);
+
+  function runTerminalCmd(cmd: string): void {
+    onRunCommand?.(cmd);
+    expanded = false;
+  }
+
   function refreshNow(): void {
+    if (popoverTab === "containers") {
+      void loadContainers(true);
+      return;
+    }
+    if (popoverTab === "services") {
+      void loadServices(true);
+      return;
+    }
     refreshing = true;
     refreshSeq++;
   }
@@ -233,7 +300,7 @@
               title={t("stats.refresh")}
               onclick={refreshNow}
             >
-              <Icon name="refresh" size={13} class={refreshing ? "animate-spin" : ""} />
+              <Icon name="refresh" size={13} class={refreshing || containersLoading || servicesLoading ? "animate-spin" : ""} />
             </button>
             <button
               type="button"
@@ -250,6 +317,23 @@
           </div>
         </div>
 
+        <div class="mb-2.5 flex items-center gap-1 rounded-lg bg-wash p-0.5" role="tablist" aria-label={t("stats.details")}>
+          {#each [["overview", "stats.tabOverview"], ["containers", "stats.tabContainers"], ["services", "stats.tabServices"]] as const as [id, labelKey] (id)}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={popoverTab === id}
+              class="flex-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors {popoverTab === id
+                ? 'bg-raised text-fg-strong shadow-xs'
+                : 'text-muted hover:text-fg'}"
+              onclick={() => selectTab(id)}
+            >
+              {t(labelKey)}
+            </button>
+          {/each}
+        </div>
+
+        {#if popoverTab === "overview"}
         <div class="grid grid-cols-1 gap-x-4 gap-y-2 @xs:grid-cols-2">
           <div>
             <div class="text-[11px] text-muted">CPU</div>
@@ -348,6 +432,105 @@
               {/each}
             </div>
           </div>
+        {/if}
+        {:else if popoverTab === "containers"}
+          {#if containersLoading && !containers}
+            <div class="flex items-center justify-center gap-1.5 py-6 text-muted">
+              <Icon name="refresh" size={13} class="animate-spin" />
+              <span>{t("common.loading")}</span>
+            </div>
+          {:else if containersError}
+            <p class="py-4 text-center text-muted">{containersError}</p>
+          {:else if !containers?.length}
+            <p class="py-4 text-center text-muted">{t("stats.noContainers")}</p>
+          {:else}
+            <div class="space-y-1.5">
+              {#each containers as c (c.id || c.name)}
+                {@const rt = c.runtime === "podman" ? "podman" : "docker"}
+                {@const running = c.state.toLowerCase() === "running"}
+                <div class="flex items-center gap-2 rounded-lg border border-hairline bg-surface/60 px-2 py-1.5">
+                  <span
+                    class="size-1.5 shrink-0 rounded-full {running ? 'bg-success' : 'bg-muted'}"
+                    title={c.state}
+                  ></span>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1.5">
+                      <span class="truncate font-mono text-[11px] font-medium text-fg" dir="ltr">{c.name}</span>
+                      <span class="shrink-0 rounded bg-wash px-1 text-[10px] uppercase text-muted">{rt}</span>
+                    </div>
+                    <div class="truncate text-[10px] text-muted" dir="ltr" title="{c.image} · {c.status}">
+                      {c.image}{#if c.status} · {c.status}{/if}
+                    </div>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      class="btn btn-xs"
+                      disabled={!onRunCommand || !running}
+                      title={`${rt} exec -it ${c.name} sh`}
+                      onclick={() => runTerminalCmd(`${rt} exec -it ${safeArg(c.name)} sh`)}
+                    >
+                      <Icon name="terminal" size={11} />
+                      <span>{t("stats.shell")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-xs"
+                      disabled={!onRunCommand}
+                      title={`${rt} logs -f --tail 100 ${c.name}`}
+                      onclick={() => runTerminalCmd(`${rt} logs -f --tail 100 ${safeArg(c.name)}`)}
+                    >
+                      <Icon name="file" size={11} />
+                      <span>{t("stats.logs")}</span>
+                    </button>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        {:else if popoverTab === "services"}
+          {#if servicesLoading && !services}
+            <div class="flex items-center justify-center gap-1.5 py-6 text-muted">
+              <Icon name="refresh" size={13} class="animate-spin" />
+              <span>{t("common.loading")}</span>
+            </div>
+          {:else if servicesError}
+            <p class="py-4 text-center text-muted">{servicesError}</p>
+          {:else if !services?.length}
+            <p class="py-4 text-center text-muted">{t("stats.noServices")}</p>
+          {:else}
+            <div class="space-y-1.5">
+              {#each services as s (s.unit)}
+                {@const isActive = s.active === "active"}
+                {@const isFailed = s.active === "failed"}
+                <div class="flex items-center gap-2 rounded-lg border border-hairline bg-surface/60 px-2 py-1.5">
+                  <span
+                    class="size-1.5 shrink-0 rounded-full {isActive ? 'bg-success' : isFailed ? 'bg-danger' : 'bg-muted'}"
+                    title="{s.active} ({s.sub})"
+                  ></span>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1.5">
+                      <span class="truncate font-mono text-[11px] font-medium text-fg" dir="ltr">{s.unit}</span>
+                      <span class="shrink-0 text-[10px] {isFailed ? 'text-danger' : 'text-muted'}">{s.sub || s.active}</span>
+                    </div>
+                    {#if s.description}
+                      <div class="truncate text-[10px] text-muted" title={s.description}>{s.description}</div>
+                    {/if}
+                  </div>
+                  <button
+                    type="button"
+                    class="btn btn-xs shrink-0"
+                    disabled={!onRunCommand}
+                    title={`journalctl -u ${s.unit} -f -n 100`}
+                    onclick={() => runTerminalCmd(`journalctl -u ${safeArg(s.unit)} -f -n 100`)}
+                  >
+                    <Icon name="file" size={11} />
+                    <span>{t("stats.logs")}</span>
+                  </button>
+                </div>
+              {/each}
+            </div>
+          {/if}
         {/if}
       </div>
     {/if}

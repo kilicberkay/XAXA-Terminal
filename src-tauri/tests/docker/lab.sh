@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Local protocol lab (see compose.yml). Usage: ./lab.sh up | down | env | test
+# Local protocol lab (see compose.yml). Usage: ./lab.sh up | down | env | test | e2e
 # test: every check, fail-fast, against the lab (started and always stopped again), with a summary per stage.
+# e2e: the Rust e2e suite in parallel shards (needs a display and, for the lab tests, the `env` variables).
 # Keys and the serial port pair live in $XAXA_LAB_DIR (default: .lab next to this script, git-ignored).
 # up and down are idempotent: up recreates every container and the serial pair from scratch.
 set -eu
@@ -69,12 +70,56 @@ down() {
 }
 
 # X client tests (and the UI tests) get their own Xvfb display when xvfb-run exists, like CI.
+# -noreset: otherwise Xvfb resets when xauth disconnects and drops the cookie the X11 tests just generated.
 headless() {
   if command -v xvfb-run >/dev/null; then
-    env -u WAYLAND_DISPLAY xvfb-run -a --server-args="-screen 0 1920x1080x24" "$@"
+    env -u WAYLAND_DISPLAY xvfb-run -a --server-args="-screen 0 1920x1080x24 -noreset" "$@"
   else
     "$@"
   fi
+}
+
+# Rust e2e in parallel shards of one test binary; each shard is serial (the tests share per-process state:
+# app, env vars, speed limits, vault). e2e::lab stays in one shard (one serial pty pair, FTP passive port ranges).
+# Sequential equivalent: cargo test --lib e2e -- --ignored --skip e2e::bench --test-threads=1
+e2e_shards=(
+  "e2e::files::ftp_ e2e::files::sftp_recursive_ e2e::files::sftp_folder_speed_"
+  "e2e::files:: --skip e2e::files::ftp_ --skip e2e::files::sftp_recursive_ --skip e2e::files::sftp_folder_speed_"
+  "e2e::conn e2e::faults"
+  "e2e --skip e2e::files --skip e2e::conn --skip e2e::faults"
+)
+run_e2e() {
+  local src bin logs shard i rc=0 pids=()
+  src=$(cd "$here/../.." && pwd)
+  bin=$(cargo test --manifest-path "$src/Cargo.toml" --lib --no-run --message-format=json \
+    | grep -o '"executable":"[^"]*"' | cut -d'"' -f4)
+  [ -x "$bin" ] || { echo "test binary not found" >&2; return 1; }
+  cd "$src"
+  # Every e2e test runs in exactly one shard.
+  list() { "$bin" --list --ignored --skip e2e::bench "$@" | grep ': test$' | sort; }
+  # shellcheck disable=SC2086 # a shard is a list of test filters
+  if ! diff <(list e2e) <(for shard in "${e2e_shards[@]}"; do list $shard; done | sort); then
+    echo "e2e shards do not cover every test exactly once (diff above: < missing, > duplicated)" >&2
+    return 1
+  fi
+  logs=$(mktemp -d)
+  for i in "${!e2e_shards[@]}"; do
+    # shellcheck disable=SC2086 # a shard is a list of test filters
+    "$bin" --ignored --test-threads=1 --skip e2e::bench ${e2e_shards[$i]} >"$logs/$i.log" 2>&1 &
+    pids+=($!)
+  done
+  for i in "${!pids[@]}"; do
+    if wait "${pids[$i]}"; then
+      echo "=== shard $i (${e2e_shards[$i]}): PASS"
+      grep '^test result' "$logs/$i.log"
+    else
+      rc=1
+      echo "=== shard $i (${e2e_shards[$i]}): FAIL"
+      cat "$logs/$i.log"
+    fi
+  done
+  rm -rf "$logs"
+  return "$rc"
 }
 
 summary=()
@@ -125,8 +170,7 @@ run_tests() {
   trap 'down >/dev/null 2>&1 || true' EXIT
   stage "lab up" up
   eval "$(print_env)"
-  stage "Rust e2e (in-process + lab)" headless cargo test --manifest-path "$src/Cargo.toml" --lib e2e -- \
-    --ignored --skip e2e::bench --test-threads=1
+  stage "Rust e2e (in-process + lab)" headless "$here/lab.sh" e2e
   local driver=${TAURI_DRIVER:-$HOME/.cargo/bin/tauri-driver}
   if [ ! -x "$driver" ]; then
     summary+=("SKIPPED  UI e2e (tauri-driver not found at $driver)")
@@ -147,5 +191,6 @@ up) up >&2 && print_env ;;
 down) down ;;
 env) print_env ;;
 test) run_tests ;;
-*) echo "usage: $0 up | down | env | test" >&2; exit 2 ;;
+e2e) run_e2e ;;
+*) echo "usage: $0 up | down | env | test | e2e" >&2; exit 2 ;;
 esac

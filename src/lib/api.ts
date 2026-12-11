@@ -3,7 +3,13 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type Protocol = "ssh" | "ftp" | "ftps" | "ftpes" | "telnet" | "serial";
+export type Protocol = "ssh" | "ftp" | "ftps" | "ftpes" | "telnet" | "serial" | "s3" | "webdav" | "webdavs" | "vnc" | "rdp";
+export interface S3Config {
+  endpoint: string;
+  region: string;
+  bucket?: string | null;
+  pathStyle?: boolean;
+}
 export type ProxyKind = "http" | "socks5";
 export interface ProxyConfig {
   kind: ProxyKind;
@@ -81,6 +87,8 @@ export interface Profile {
   certPath?: string | null;
   /** HTTP CONNECT / SOCKS5 proxy for the SSH connection */
   proxy?: ProxyConfig | null;
+  /** Arbitrary SSH ProxyCommand (e.g. `cloudflared access ssh --hostname %h`, `aws ssm ...`) */
+  proxyCommand?: string | null;
   /** SSH compression (-C) */
   compression?: boolean;
   /** FTP: always active mode (otherwise the faster of passive and active is picked after connecting) */
@@ -93,6 +101,12 @@ export interface Profile {
   notes?: string;
   /** Serial port settings when protocol is "serial" */
   serial?: SerialProfileConfig | null;
+  /** S3 / S3-compatible settings when protocol is "s3" */
+  s3?: S3Config | null;
+  /** WebDAV base path when protocol is "webdav" or "webdavs" */
+  webdavPath?: string | null;
+  /** RDP optional Windows domain when protocol is "rdp" */
+  rdpDomain?: string | null;
   /** Auto-respond (Expect) rules run on terminal output */
   expectRules?: ExpectRule[];
   /** Whether a password/passphrase is saved in the vault (the value itself never reaches the frontend) */
@@ -101,6 +115,8 @@ export interface Profile {
   hasTotp?: boolean;
   /** Whether a proxy password is saved in the vault (dropped when the proxy host, port or username changes) */
   hasProxySecret?: boolean;
+  /** Whether an encrypted SSH private key is stored directly in the vault */
+  hasEmbeddedKey?: boolean;
 }
 
 /** "Log sessions automatically": the backend creates the file before the shell's first output */
@@ -116,10 +132,16 @@ export interface AutoLog {
 }
 
 /** A new profile is created if id is empty */
-export type ProfileInput = Omit<Profile, "hasSecret" | "hasTotp" | "hasProxySecret">;
+export type ProfileInput = Omit<Profile, "hasSecret" | "hasTotp" | "hasProxySecret" | "hasEmbeddedKey">;
 
-/** A profile to save: vault flags are not sent, so saved passwords, TOTP and proxy passwords stay as they are */
-export const profileInput = ({ hasSecret: _, hasTotp: __, hasProxySecret: ___, ...rest }: Profile): ProfileInput => rest;
+/** A profile to save: vault flags are not sent, so saved passwords, TOTP, proxy passwords and embedded keys stay as they are */
+export const profileInput = ({
+  hasSecret: _,
+  hasTotp: __,
+  hasProxySecret: ___,
+  hasEmbeddedKey: ____,
+  ...rest
+}: Profile): ProfileInput => rest;
 
 export interface ConnectRequest {
   host: string;
@@ -151,6 +173,8 @@ export interface ConnectRequest {
   certPath?: string | null;
   /** HTTP CONNECT / SOCKS5 proxy for the SSH connection */
   proxy?: ProxyConfig | null;
+  /** Arbitrary SSH ProxyCommand */
+  proxyCommand?: string | null;
   /** Typed proxy password for the hop that connects directly (outermost jump host, else the target); null = vault */
   proxySecret?: string | null;
   /** Save proxySecret to the target profile after a successful login (ignored with jump hosts) */
@@ -172,6 +196,113 @@ export interface FtpConnectRequest {
   saveSecret: boolean;
   /** Start in active mode (profile setting) */
   ftpActive?: boolean;
+}
+
+export interface S3ConnectRequest {
+  endpoint: string;
+  region: string;
+  bucket?: string | null;
+  pathStyle?: boolean;
+  accessKey: string;
+  profileId: string | null;
+  secret: string | null;
+  saveSecret: boolean;
+}
+
+export type S3ConnectResult =
+  | { status: "connected"; connId: string }
+  | { status: "needSecret" }
+  | { status: "authFailed"; message: string };
+
+export interface WebDavConnectRequest {
+  host: string;
+  port: number;
+  tls: boolean;
+  basePath?: string | null;
+  username: string;
+  profileId: string | null;
+  secret: string | null;
+  saveSecret: boolean;
+}
+
+export type WebDavConnectResult = S3ConnectResult;
+
+export interface VncConnectRequest {
+  host: string;
+  port: number;
+  profileId: string | null;
+  secret: string | null;
+  saveSecret: boolean;
+  jumpProfileId?: string | null;
+  viewOnly?: boolean;
+}
+
+export type VncConnectResult =
+  | { status: "connected"; connId: string; width: number; height: number; name: string }
+  | { status: "needSecret" }
+  | { status: "authFailed"; message: string };
+
+export interface VncClipboardEvent {
+  connId: string;
+  text: string;
+}
+
+export interface VncClosedEvent {
+  connId: string;
+  /** null: closed without an error */
+  reason: string | null;
+}
+
+export interface RdpConnectRequest {
+  host: string;
+  port: number;
+  username: string;
+  domain?: string | null;
+  width?: number;
+  height?: number;
+  profileId: string | null;
+  secret: string | null;
+  saveSecret: boolean;
+  jumpProfileId?: string | null;
+  viewOnly?: boolean;
+}
+
+export type RdpConnectResult =
+  | { status: "connected"; connId: string; width: number; height: number; name: string }
+  | { status: "needSecret" }
+  | { status: "authFailed"; message: string }
+  /** Certificate refused by verification and not the pinned one */
+  | ({ status: "certUntrusted" } & TlsCertInfo);
+
+/** FTPS/FTPES (err.ftp.certUntrusted) or RDP (certUntrusted result) certificate that failed verification */
+export interface TlsCertInfo {
+  host: string;
+  port: number;
+  /** SHA-256, colon-separated hex */
+  fingerprint: string;
+  reason: "unknownCa" | "expired" | "hostname" | "invalid";
+  /** The fingerprint pinned before; non-empty: the certificate changed */
+  previous: string;
+}
+
+export type RdpClosedEvent = VncClosedEvent;
+
+export interface ContainerInfo {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  ports: string;
+  runtime: string;
+}
+
+export interface ServiceInfo {
+  unit: string;
+  load: string;
+  active: string;
+  sub: string;
+  description: string;
 }
 
 export interface HostKeyInfo {
@@ -321,6 +452,12 @@ export const onSshWarning = (cb: (e: SshWarningEvent) => void): Promise<Unlisten
   listen<SshWarningEvent>("ssh-warning", (e) => cb(e.payload));
 export const onFtpClosed = (cb: (e: FtpClosedEvent) => void): Promise<UnlistenFn> =>
   listen<FtpClosedEvent>("ftp-closed", (e) => cb(e.payload));
+export const onVncClipboard = (cb: (e: VncClipboardEvent) => void): Promise<UnlistenFn> =>
+  listen<VncClipboardEvent>("vnc-clipboard", (e) => cb(e.payload));
+export const onVncClosed = (cb: (e: VncClosedEvent) => void): Promise<UnlistenFn> =>
+  listen<VncClosedEvent>("vnc-closed", (e) => cb(e.payload));
+export const onRdpClosed = (cb: (e: RdpClosedEvent) => void): Promise<UnlistenFn> =>
+  listen<RdpClosedEvent>("rdp-closed", (e) => cb(e.payload));
 export const onTransferProgress = (cb: (e: TransferProgressEvent) => void): Promise<UnlistenFn> =>
   listen<TransferProgressEvent>("transfer-progress", (e) => cb(e.payload));
 /** Number of files found while scanning a folder transfer (the total isn't known yet) */
@@ -343,6 +480,8 @@ export const onForwardClosed = (cb: (e: ForwardClosedEvent) => void): Promise<Un
 /** The backend could not write the session recording and stopped */
 export interface SessionLogErrorEvent {
   termId: string;
+  /** The failed log (session_log_start's result); a stopped or replaced log reports with its own id */
+  logId: number;
   message: string;
 }
 export const onSessionLogError = (cb: (e: SessionLogErrorEvent) => void): Promise<UnlistenFn> =>
@@ -357,6 +496,8 @@ export interface SshConfigHost {
   keyPath: string | null;
   /** Raw ProxyJump value (`[user@]host[:port]`, may be a comma-separated multi-jump) or one mapped from `ProxyCommand ssh -W %h:%p` */
   proxyJump: string | null;
+  /** Arbitrary ProxyCommand imported from ~/.ssh/config */
+  proxyCommand?: string | null;
   /** LocalForward / RemoteForward / DynamicForward lines as saved tunnels */
   tunnels: ForwardSpec[];
   /** ForwardX11 yes (only present when true) */
@@ -381,6 +522,8 @@ export interface ImportedHost {
   password?: string | null;
   /** ssh config / MobaXterm gateway: raw ProxyJump value */
   proxyJump?: string | null;
+  /** ssh config arbitrary ProxyCommand */
+  proxyCommand?: string | null;
   /** MobaXterm "Execute command": saved only when the user opts in */
   startupCommand?: string | null;
   /** FileZilla: the password is protected by the FileZilla master password and was not imported */
@@ -546,7 +689,8 @@ export const api = {
 
   // Profiles and secrets (in the vault)
   profilesList: () => invoke<Profile[]>("profiles_list"),
-  profileSave: (profile: ProfileInput) => invoke<Profile>("profile_save", { profile }),
+  profileSave: (profile: ProfileInput, embeddedKey?: string | null) =>
+    invoke<Profile>("profile_save", embeddedKey ? { profile, embeddedKey } : { profile }),
   /** Moves the profile and its secrets to the vault trash */
   profileDelete: (id: string) => invoke<void>("profile_delete", { id }),
   /** Brings a deleted profile back from the trash with its secrets */
@@ -561,6 +705,11 @@ export const api = {
   historyClear: () => invoke<void>("history_clear"),
   secretSet: (profileId: string, secret: string) => invoke<void>("secret_set", { profileId, secret }),
   secretClear: (profileId: string) => invoke<void>("secret_clear", { profileId }),
+  secretSetSshKey: (profileId: string, keyPem: string) => invoke<void>("secret_set_ssh_key", { profileId, keyPem }),
+  secretImportSshKeyFile: (profileId: string, path: string) =>
+    invoke<void>("secret_import_ssh_key_file", { profileId, path }),
+  secretHasSshKey: (profileId: string) => invoke<boolean>("secret_has_ssh_key", { profileId }),
+  secretDeleteSshKey: (profileId: string) => invoke<void>("secret_delete_ssh_key", { profileId }),
   totpSet: (profileId: string, secret: string) => invoke<void>("totp_set", { profileId, secret }),
   totpClear: (profileId: string) => invoke<void>("totp_clear", { profileId }),
   proxySecretSet: (profileId: string, secret: string) => invoke<void>("proxy_secret_set", { profileId, secret }),
@@ -605,7 +754,7 @@ export const api = {
 
   /** Starts writing terminal output to a file (absolute path); plain=true strips ANSI color/control sequences */
   sessionLogStart: (termId: string, path: string, plain: boolean) =>
-    invoke<void>("session_log_start", { termId, path, plain }),
+    invoke<number>("session_log_start", { termId, path, plain }),
   sessionLogStop: (termId: string) => invoke<void>("session_log_stop", { termId }),
   /** File of the terminal's active recording; null if it is not (or no longer) recording */
   sessionLogPath: (termId: string) => invoke<string | null>("session_log_path", { termId }),
@@ -626,6 +775,8 @@ export const api = {
   /** Image preview: base64 of a local file up to 5 MiB (like sftpReadBytes) */
   fsReadBytes: (path: string) => invoke<string>("fs_read_bytes", { path }),
   fsWriteText: (path: string, content: string) => invoke<void>("fs_write_text", { path, content }),
+  /** Pasted clipboard image (PNG/JPEG/GIF/WebP) as an owner-only temp file; returns its path */
+  fsWriteTempImage: (data: ArrayBuffer) => invoke<string>("fs_write_temp_image", data),
   /** Opens the system file manager showing this local path */
   fsReveal: (path: string) => invoke<void>("fs_reveal", { path }),
 
@@ -652,6 +803,8 @@ export const api = {
       "sftp_write_text",
       expectedBaseline !== undefined ? { connId, path, content, expectedBaseline } : { connId, path, content },
     ),
+  sftpWriteTextSudo: (connId: string, path: string, content: string, password: string | null) =>
+    invoke<void>("sftp_write_text_sudo", { connId, path, content, password }),
   /** File or folder (recursive). Progress: transfer-progress event */
   /** resume: continues if the partial file (`.part`) is smaller than the source; the partial file is kept on error/pause */
   /** policy: rule for same-named files inside when the folder lands on an existing folder */
@@ -742,6 +895,37 @@ export const api = {
   /** SITE CHMOD; "err.ftp.chmodUnsupported" if the server doesn't support it */
   ftpChmod: (connId: string, path: string, mode: number) => invoke<void>("ftp_chmod", { connId, path, mode }),
 
+  // S3 / S3-compatible object storage file manager
+  s3Connect: (req: S3ConnectRequest) => invoke<S3ConnectResult>("s3_connect", { req }),
+  s3Disconnect: (connId: string) => invoke<void>("s3_disconnect", { connId }),
+  s3Home: (connId: string) => invoke<string>("s3_home", { connId }),
+  s3List: (connId: string, path: string) => invoke<FileEntry[]>("s3_list", { connId, path }),
+  s3Mkdir: (connId: string, path: string) => invoke<void>("s3_mkdir", { connId, path }),
+  s3Delete: (connId: string, path: string, isDir: boolean) => invoke<void>("s3_delete", { connId, path, isDir }),
+  s3Rename: (connId: string, from: string, to: string) => invoke<void>("s3_rename", { connId, from, to }),
+  s3ReadText: (connId: string, path: string) => invoke<string>("s3_read_text", { connId, path }),
+  s3WriteText: (connId: string, path: string, content: string) => invoke<void>("s3_write_text", { connId, path, content }),
+  s3Download: (connId: string, remotePath: string, localPath: string, transferId: string) =>
+    invoke<void>("s3_download", { connId, remotePath, localPath, transferId }),
+  s3Upload: (connId: string, localPath: string, remotePath: string, transferId: string) =>
+    invoke<void>("s3_upload", { connId, localPath, remotePath, transferId }),
+
+  // WebDAV / WebDAVS file manager
+  webdavConnect: (req: WebDavConnectRequest) => invoke<WebDavConnectResult>("webdav_connect", { req }),
+  webdavDisconnect: (connId: string) => invoke<void>("webdav_disconnect", { connId }),
+  webdavHome: (connId: string) => invoke<string>("webdav_home", { connId }),
+  webdavList: (connId: string, path: string) => invoke<FileEntry[]>("webdav_list", { connId, path }),
+  webdavMkdir: (connId: string, path: string) => invoke<void>("webdav_mkdir", { connId, path }),
+  webdavDelete: (connId: string, path: string) => invoke<void>("webdav_delete", { connId, path }),
+  webdavRename: (connId: string, from: string, to: string) => invoke<void>("webdav_rename", { connId, from, to }),
+  webdavReadText: (connId: string, path: string) => invoke<string>("webdav_read_text", { connId, path }),
+  webdavWriteText: (connId: string, path: string, content: string) =>
+    invoke<void>("webdav_write_text", { connId, path, content }),
+  webdavDownload: (connId: string, remotePath: string, localPath: string, transferId: string) =>
+    invoke<void>("webdav_download", { connId, remotePath, localPath, transferId }),
+  webdavUpload: (connId: string, localPath: string, remotePath: string, transferId: string) =>
+    invoke<void>("webdav_upload", { connId, localPath, remotePath, transferId }),
+
   // SSH key generator and ssh-copy-id
   sshKeygen: (name: string, passphrase?: string | null, keyType: SshKeyType = "ed25519") =>
     invoke<GeneratedKey>("ssh_keygen", { name, keyType, passphrase: passphrase ?? null }),
@@ -771,6 +955,31 @@ export const api = {
 
   // Server status (/proc read over an exec channel)
   sshStats: (connId: string) => invoke<ServerStats>("ssh_stats", { connId }),
+  sshListContainers: (connId: string) => invoke<ContainerInfo[]>("ssh_list_containers", { connId }),
+  sshListServices: (connId: string) => invoke<ServiceInfo[]>("ssh_list_services", { connId }),
+
+  // VNC remote desktop
+  vncConnect: (req: VncConnectRequest, onFrame: (data: Uint8Array) => void) =>
+    invoke<VncConnectResult>("vnc_connect", { req, onFrame: outputChannel(onFrame) }),
+  vncDisconnect: (connId: string) => invoke<void>("vnc_disconnect", { connId }),
+  vncPointer: (connId: string, x: number, y: number, buttons: number) =>
+    invoke<void>("vnc_pointer", { connId, x, y, buttons }),
+  vncKey: (connId: string, keysym: number, down: boolean) => invoke<void>("vnc_key", { connId, keysym, down }),
+  vncClipboard: (connId: string, text: string) => invoke<void>("vnc_clipboard", { connId, text }),
+  vncRequestRefresh: (connId: string, full: boolean) => invoke<void>("vnc_request_refresh", { connId, full }),
+  vncSetViewOnly: (connId: string, viewOnly: boolean) => invoke<void>("vnc_set_view_only", { connId, viewOnly }),
+
+  // RDP remote desktop
+  rdpConnect: (req: RdpConnectRequest, onFrame: (data: Uint8Array) => void) =>
+    invoke<RdpConnectResult>("rdp_connect", { req, onFrame: outputChannel(onFrame) }),
+  rdpTrustCert: (host: string, port: number, fingerprint: string) =>
+    invoke<void>("rdp_trust_cert", { host, port, fingerprint }),
+  rdpDisconnect: (connId: string) => invoke<void>("rdp_disconnect", { connId }),
+  rdpPointer: (connId: string, x: number, y: number, buttons: number, wheelDelta: number) =>
+    invoke<void>("rdp_pointer", { connId, x, y, buttons, wheelDelta }),
+  rdpKey: (connId: string, scancode: number, extended: boolean, down: boolean) =>
+    invoke<void>("rdp_key", { connId, scancode, extended, down }),
+  rdpSetViewOnly: (connId: string, viewOnly: boolean) => invoke<void>("rdp_set_view_only", { connId, viewOnly }),
 
   /** Downloads a remote file to a temp folder and opens it in the local editor; uploads back on every save. editor null = system default */
   externalEditLocal: (path: string, editor: string | null) => invoke<void>("external_edit_local", { path, editor }),

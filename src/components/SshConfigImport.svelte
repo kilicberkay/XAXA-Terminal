@@ -12,7 +12,8 @@
   } from "../lib/api";
   import { app } from "../lib/app.svelte";
   import { onWindows } from "../lib/settings.svelte";
-  import { isRtl, rich, t } from "../lib/i18n.svelte";
+  import { isRtl, t } from "../lib/i18n.svelte";
+  import Rich from "./Rich.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { record } from "../lib/history.svelte";
   import { isLoopback } from "./fm/util";
@@ -248,6 +249,7 @@
           auth: h.keyPath ? "key" : "agent",
           keyPath: h.keyPath,
           proxyJump: h.proxyJump,
+          ...(h.proxyCommand ? { proxyCommand: h.proxyCommand } : {}),
           ...(h.forwardX11 ? { forwardX11: true } : {}),
           ...(h.forwardX11Trusted ? { forwardX11Trusted: true } : {}),
         }));
@@ -361,6 +363,7 @@
           keyPath: proto === "ssh" ? r.h.keyPath : null,
           startupCommand: importCommands && proto === "ssh" ? (r.h.startupCommand ?? null) : null,
           jumpProfileId: target?.row?.id ?? target?.profile?.id ?? null,
+          ...(proto === "ssh" && r.h.proxyCommand ? { proxyCommand: r.h.proxyCommand } : {}),
           ...(r.h.ftpActive ? { ftpActive: true } : {}),
           ...(proto === "ssh" && r.h.forwardX11 ? { forwardX11: true } : {}),
           ...(proto === "ssh" && x11Trusted(r.h) ? { forwardX11Trusted: true } : {}),
@@ -517,7 +520,7 @@
     </div>
   {/if}
   {#if loading}
-    <p class="empty"><Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}</p>
+    <p class="empty" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}</p>
   {:else if loadError}
     <div class="empty" role="alert">
       <Icon name="alert" class="text-danger" />
@@ -682,9 +685,7 @@
                           <p class="mt-1 flex items-start gap-1 text-[11px] text-warn-fg">
                             <Icon name="shield-alert" size={11} class="mt-0.5 shrink-0" />
                             <span>
-                              {#each rich("forwards.exposedWarning", { host: exposed.join(", ") }) as seg, j (j)}{#if seg.tag}<strong dir="ltr"
-                                    >{seg.text}</strong
-                                  >{:else}{seg.text}{/if}{/each}
+                              <Rich key="forwards.exposedWarning" params={{ host: exposed.join(", ") }} dir="ltr" />
                             </span>
                           </p>
                         {/if}

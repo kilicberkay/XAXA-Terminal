@@ -551,6 +551,30 @@ describe("tab extras", () => {
     expect(a.tabColor(tab())).toBe("red");
   });
 
+  it("SSH/SFTP tabs reopen from their saved profile, else from the request; telnet from its target", async () => {
+    let n = 0;
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: `c${++n}` });
+    const p = prof("p1");
+    a.app.profiles = [p];
+    await a.openProfile(p, "sftp");
+    a.closeTab(tab().id);
+    a.app.profiles = [{ ...p, host: "moved.example" }];
+    a.reopenClosedTab();
+    await settle();
+    expect(tab()).toMatchObject({ kind: "sftp", title: "SFTP: server-p1", req: { profileId: "p1", host: "moved.example" } });
+
+    a.quickConnect("root@192.0.2.9:2222");
+    await settle();
+    a.duplicateTab(tab());
+    await settle();
+    expect(tab()).toMatchObject({ kind: "ssh", title: "root@192.0.2.9", offerSave: true, req: { host: "192.0.2.9", port: 2222, profileId: null, secret: null } });
+
+    a.quickConnect("telnet://sw.lan:2323");
+    a.closeTab(tab().id);
+    a.reopenClosedTab();
+    expect(tab()).toMatchObject({ kind: "telnet", title: "sw.lan:2323", telnet: { host: "sw.lan", port: 2323 } });
+  });
+
   it("moveActiveTab moves one place without wrapping", () => {
     a.openLocal(null);
     const first = tab().id;
@@ -1531,6 +1555,20 @@ describe("session recording", () => {
     expect(p.logging).toBe(true);
   });
 
+  it("the started recording's id is kept, so a replaced recording's late error is told apart", async () => {
+    a.openLocal(null);
+    const p = tab().panes[0];
+    a.setPaneTerm(p, "t1", true);
+    a.io.handlers["plugin:dialog|save"] = () => "/home/u/k.log";
+    a.io.handlers.session_log_start = () => 5;
+    await a.startSessionLog(tab(), p, true);
+    expect(p).toMatchObject({ logging: true, logId: 5 });
+    // The automatic recording it replaced (no id known to the UI) fails while finishing
+    a.sessionLogFailed(p, { termId: "t1", logId: 4, message: "Disk full" });
+    expect(p.logging).toBe(true);
+    expect(lastToast()).toMatchObject({ kind: "error", message: "Disk full" });
+  });
+
   it("doesn't start if the dialog is cancelled or the terminal changes meanwhile", async () => {
     a.openLocal(null);
     const p = tab().panes[0];
@@ -1590,13 +1628,34 @@ describe("session recording", () => {
     expect(lastToast()?.message).toBe("missing");
   });
 
-  it("sessionLogFailed drops the recording and reports it", () => {
+  it("sessionLogFailed drops the current recording and reports it", () => {
     a.openLocal(null);
     const p = tab().panes[0];
-    p.logging = true;
-    a.sessionLogFailed(p, "Disk full");
+    Object.assign(p, { logging: true, logId: 3 });
+    a.sessionLogFailed(p, { termId: "t1", logId: 3, message: "Disk full" });
     expect(p.logging).toBe(false);
     expect(lastToast()).toMatchObject({ kind: "error", message: "Disk full" });
+  });
+
+  it("sessionLogFailed of an automatic recording (id unknown to the UI) stops it", () => {
+    a.openLocal(null);
+    const p = tab().panes[0];
+    a.setPaneTerm(p, "t1", true);
+    a.sessionLogFailed(p, { termId: "t1", logId: 9, message: "Disk full" });
+    expect(p.logging).toBe(false);
+  });
+
+  it("sessionLogFailed of a stopped or replaced recording only reports it; the current one goes on", () => {
+    a.openLocal(null);
+    const p = tab().panes[0];
+    Object.assign(p, { logging: true, logId: 3 });
+    a.sessionLogFailed(p, { termId: "t1", logId: 2, message: "Couldn't write the recording file: Disk full" });
+    expect(p.logging).toBe(true);
+    expect(lastToast()).toMatchObject({ kind: "error", message: "Couldn't write the recording file: Disk full" });
+    a.stopSessionLog(p);
+    a.sessionLogFailed(p, { termId: "t1", logId: 3, message: "late" });
+    expect(p.logging).toBe(false);
+    expect(lastToast()?.message).toBe("late");
   });
 });
 
@@ -1687,6 +1746,160 @@ describe("quick connect", () => {
     a.io.handlers.ssh_connect = () => new Promise(() => {});
     expect(a.quickConnect("ssh -i ~/.ssh/id_ed25519 -p 2200 root@h")).toBe(true);
     expect(tab().req).toMatchObject({ host: "h", port: 2200, username: "root", auth: "key", keyPath: "~/.ssh/id_ed25519" });
+  });
+
+  it("supports URI schemes for sftp, ftp, ftps, ftpes, and telnet", async () => {
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c-sftp" });
+    a.io.handlers.ftp_connect = () => "c-ftp";
+
+    expect(a.quickConnect("sftp://deploy@prod.example:2222/var/www")).toBe(true);
+    expect(tab()).toMatchObject({ kind: "sftp", title: "SFTP: deploy@prod.example", fmPaths: { remote: "/var/www" } });
+    await settle();
+
+    expect(a.quickConnect("ftps://ops@nas.example/backups")).toBe(true);
+    expect(tab()).toMatchObject({
+      kind: "ftp",
+      title: "ops@nas.example",
+      ftpReq: { host: "nas.example", port: 990, protocol: "ftps", username: "ops" },
+      fmPaths: { remote: "/backups" },
+    });
+    await settle();
+
+    expect(a.quickConnect("telnet://switch.local:2323")).toBe(true);
+    expect(tab()).toMatchObject({ kind: "telnet", title: "switch.local:2323", telnet: { host: "switch.local", port: 2323 } });
+  });
+
+  it("IPv6 telnet, VNC and RDP titles bracket the address before a port", () => {
+    a.io.handlers.vnc_connect = () => new Promise(() => {});
+    a.io.handlers.rdp_connect = () => new Promise(() => {});
+    expect(a.quickConnect("telnet://[::1]:2323")).toBe(true);
+    expect(tab()).toMatchObject({ title: "[::1]:2323", telnet: { host: "::1", port: 2323 } });
+    a.applyLaunchRequest({ kind: "telnet", host: "2001:db8::7", port: 2323, portGiven: true });
+    expect(tab().title).toBe("[2001:db8::7]:2323");
+    void a.openVnc({ host: "::1", port: 5901, profileId: null, secret: null, saveSecret: false });
+    expect(tab().title).toBe("[::1]:5901");
+    void a.openRdp({ host: "::1", port: 3390, username: "admin", profileId: null, secret: null, saveSecret: false });
+    expect(tab().title).toBe("admin@[::1]:3390");
+    void a.openRdp({ host: "::1", port: 3389, username: "", profileId: null, secret: null, saveSecret: false });
+    expect(tab().title).toBe("::1");
+  });
+
+  it.each([
+    [
+      "s3://AKIDEXAMPLE@s3.example.com/my-bucket/dir",
+      {
+        kind: "s3",
+        title: "s3.example.com/my-bucket",
+        s3Req: { endpoint: "https://s3.example.com", region: "us-east-1", bucket: "my-bucket", pathStyle: false, accessKey: "AKIDEXAMPLE", profileId: null, secret: null, saveSecret: false },
+      },
+    ],
+    ["s3://key@minio.lan:9000", { kind: "s3", title: "minio.lan", s3Req: { endpoint: "https://minio.lan:9000", bucket: null } }],
+    [
+      "webdavs://ann@dav.example/remote.php",
+      {
+        kind: "webdav",
+        title: "ann@dav.example",
+        webdavReq: { host: "dav.example", port: 443, tls: true, basePath: "/remote.php", username: "ann", profileId: null, secret: null, saveSecret: false },
+      },
+    ],
+    ["webdav://ann@dav.example:8080", { kind: "webdav", title: "ann@dav.example", webdavReq: { port: 8080, tls: false, basePath: null } }],
+    [
+      "vnc://192.0.2.5:5901",
+      { kind: "vnc", title: "192.0.2.5:5901", vncReq: { host: "192.0.2.5", port: 5901, profileId: null, secret: null, saveSecret: false, jumpProfileId: null } },
+    ],
+    ["vnc://192.0.2.5", { kind: "vnc", title: "192.0.2.5", vncReq: { port: 5900 } }],
+    [
+      "rdp://admin@192.0.2.6:3390",
+      {
+        kind: "rdp",
+        title: "admin@192.0.2.6:3390",
+        rdpReq: { host: "192.0.2.6", port: 3390, username: "admin", domain: null, profileId: null, secret: null, saveSecret: false, jumpProfileId: null },
+      },
+    ],
+    ["rdp://admin@192.0.2.6", { kind: "rdp", title: "admin@192.0.2.6", rdpReq: { port: 3389 } }],
+    ["s3://key@[::1]:9000/b", { kind: "s3", title: "::1/b", s3Req: { endpoint: "https://[::1]:9000", bucket: "b" } }],
+    ["s3://key@[::1]", { kind: "s3", title: "::1", s3Req: { endpoint: "https://[::1]" } }],
+    ["vnc://[::1]:5901", { kind: "vnc", title: "[::1]:5901", vncReq: { host: "::1", port: 5901 } }],
+    ["vnc://[::1]", { kind: "vnc", title: "::1", vncReq: { host: "::1", port: 5900 } }],
+    ["rdp://admin@[2001:db8::5]:3390", { kind: "rdp", title: "admin@[2001:db8::5]:3390", rdpReq: { host: "2001:db8::5" } }],
+  ])("%s opens an unsaved tab", (text, expected) => {
+    for (const cmd of ["s3_connect", "webdav_connect", "vnc_connect", "rdp_connect"]) a.io.handlers[cmd] = () => new Promise(() => {});
+    expect(a.quickConnect(text)).toBe(true);
+    expect(tab()).toMatchObject({ offerSave: true, connecting: true, ...expected });
+  });
+
+  it("without a user name s3, webdav, vnc, rdp, ftp and telnet open the matching saved profile, otherwise a draft", () => {
+    for (const cmd of ["s3_connect", "webdav_connect", "vnc_connect", "rdp_connect", "ftp_connect"]) a.io.handlers[cmd] = () => new Promise(() => {});
+    a.app.profiles = [
+      prof("s3", { protocol: "s3", host: "", port: 443, s3: { endpoint: "https://S3.example.com", region: "eu-west-1", bucket: null, pathStyle: false } }),
+      prof("dav", { protocol: "webdav", host: "Dav.lan", port: 80 }),
+      prof("vnc", { protocol: "vnc", host: "vnc.lan", port: 5900 }),
+      prof("rdp", { protocol: "rdp", host: "win.lan", port: 3389 }),
+      prof("ftp", { protocol: "ftp", host: "files.lan", port: 21 }),
+      prof("tel", { protocol: "telnet", host: "sw.lan", port: 23 }),
+    ];
+    const opens = (text: string, id: string, extra: Record<string, unknown> = {}) => {
+      const n = a.app.tabs.length;
+      expect(a.quickConnect(text)).toBe(true);
+      expect(a.app.tabs).toHaveLength(n + 1);
+      expect(tab()).toMatchObject({ title: `server-${id}`, ...extra });
+    };
+    opens("s3://s3.example.com/b", "s3", { kind: "s3", fmPaths: { remote: "/b" } });
+    opens("webdav://dav.lan/docs", "dav", { kind: "webdav", fmPaths: { remote: "/docs" } });
+    opens("vnc://vnc.lan", "vnc", { kind: "vnc" });
+    opens("rdp://win.lan", "rdp", { kind: "rdp" });
+    opens("ftp://files.lan/pub", "ftp", { kind: "ftp", fmPaths: { remote: "/pub" } });
+    opens("telnet://sw.lan", "tel", { kind: "telnet" });
+    expect(a.app.editor).toBeNull();
+
+    const n = a.app.tabs.length;
+    const draft = (text: string, d: Record<string, unknown>) => {
+      expect(a.quickConnect(text)).toBe(true);
+      expect(a.app.editor).toEqual({ profile: null, draft: d });
+    };
+    draft("s3://other.example/bkt", {
+      name: "other.example",
+      protocol: "s3",
+      host: "other.example",
+      port: 443,
+      s3: { endpoint: "https://other.example", region: "us-east-1", bucket: "bkt", pathStyle: false },
+    });
+    draft("webdav://dav.lan:8080/docs", { name: "dav.lan", protocol: "webdav", host: "dav.lan", port: 8080, webdavPath: "/docs" });
+    draft("webdavs://dav.lan", { name: "dav.lan", protocol: "webdavs", host: "dav.lan", port: 443 });
+    draft("rdp://win.lan:3390", { name: "win.lan", protocol: "rdp", host: "win.lan", port: 3390 });
+    draft("ftpes://files.lan", { name: "files.lan", protocol: "ftpes", host: "files.lan", port: 21 });
+    expect(a.app.tabs).toHaveLength(n);
+  });
+
+  it("liveSessions includes SSH, FTP/FTPS, Serial, and Telnet and disconnectSession closes each cleanly", async () => {
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c-ssh" });
+    a.io.handlers.ssh_disconnect = () => null;
+    a.io.handlers.ftp_connect = () => "c-ftp";
+    a.io.handlers.ftp_disconnect = () => null;
+
+    await a.openProfile(prof("p-ssh", { host: "ssh.example", username: "root" }));
+    await a.openProfile(prof("p-ftp", { host: "nas.example", username: "ops", protocol: "ftps", port: 990 }));
+    a.openSerial("/dev/ttyUSB0", 115200);
+    await a.openProfile(prof("p-tel", { host: "router.local", username: "", protocol: "telnet", port: 23 }));
+
+    const sessions = a.liveSessions();
+    expect(sessions.map((s) => s.protocol)).toEqual(["ssh", "ftps", "serial", "telnet"]);
+
+    // Disconnect FTP marks it closed and calls ftp_disconnect
+    const ftpSession = sessions.find((s) => s.protocol === "ftps")!;
+    a.disconnectSession(ftpSession);
+    expect(a.app.connections["c-ftp"].status).toBe("closed");
+    expect(a.io.of("ftp_disconnect")).toHaveLength(1);
+
+    // Disconnect Serial closes its tab
+    const serialSession = sessions.find((s) => s.protocol === "serial")!;
+    a.disconnectSession(serialSession);
+    expect(a.app.tabs.some((t) => t.id === serialSession.tabId)).toBe(false);
+
+    // Disconnect SSH calls ssh_disconnect
+    const sshSession = sessions.find((s) => s.protocol === "ssh")!;
+    a.disconnectSession(sshSession);
+    expect(a.io.of("ssh_disconnect")).toHaveLength(1);
   });
 
   it("when the agent rejects, a password is asked; the tab request switches to password", async () => {
@@ -1845,6 +2058,38 @@ describe("launch requests (CLI & URI)", () => {
     expect(a.io.of("launch_take")).toHaveLength(1);
     expect(a.app.tabs).toHaveLength(1);
     expect(tab().kind).toBe("local");
+  });
+
+  it("an ftp launch request opens the saved profile only when protocol, host, port and user match", () => {
+    a.io.handlers.ftp_connect = () => new Promise(() => {});
+    a.app.profiles = [prof("f1", { protocol: "ftps", host: "Ftp.example", port: 990, username: "bob" })];
+    const ftp = (extra: Record<string, unknown>) =>
+      a.applyLaunchRequest({ kind: "ftp", protocol: "ftps", host: "ftp.example", port: 990, portGiven: false, username: "bob", remotePath: null, ...extra } as never);
+
+    ftp({ remotePath: "/pub" });
+    expect(tab()).toMatchObject({ title: "server-f1", ftpReq: { profileId: "f1" }, fmPaths: { remote: "/pub" } });
+    ftp({ username: null });
+    expect(tab()).toMatchObject({ title: "server-f1" });
+    expect(a.app.tabs).toHaveLength(2);
+
+    ftp({ username: "eve" });
+    expect(tab()).toMatchObject({
+      title: "eve@ftp.example",
+      offerSave: true,
+      ftpReq: { host: "ftp.example", port: 990, protocol: "ftps", username: "eve", profileId: null, secret: null, saveSecret: false },
+    });
+    ftp({ protocol: "ftpes", port: 21, username: null });
+    expect(a.app.editor).toEqual({ profile: null, draft: { name: "ftp.example", host: "ftp.example", port: 21, protocol: "ftpes" } });
+    expect(a.app.tabs).toHaveLength(3);
+  });
+
+  it("drainLaunchRequests logs a failed launch_take and opens nothing", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    a.io.handlers.launch_take = () => Promise.reject("ipc down");
+    a.app.vault = "unlocked";
+    await a.drainLaunchRequests();
+    expect(error).toHaveBeenCalledWith("Failed to take launch requests", "ipc down");
+    expect(a.app.tabs).toHaveLength(0);
   });
 
   it("respects explicit -i key instead of hijacking a saved profile, and aborts if vault locks mid-IPC", async () => {
@@ -2104,6 +2349,64 @@ describe("connection lifecycle", () => {
     expect(t.panes.map((p) => [p.key, p.termId])).toEqual([[2, null], [1, null]]);
     expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c1" }]);
     expect(Object.keys(a.app.connections)).toEqual(["c2"]);
+  });
+
+  it("pasted images are deleted from the server before the connection closes with its last tab", async () => {
+    const t = await sshTab();
+    a.trackPastedImage("c1", "/tmp/xaxa-paste-1.png");
+    a.trackPastedImage("c1", "/tmp/xaxa-paste-2.png");
+    a.closeTab(t.id);
+    await settle();
+    expect(a.io.of("sftp_remove")).toEqual([
+      { connId: "c1", path: "/tmp/xaxa-paste-1.png", recursive: false },
+      { connId: "c1", path: "/tmp/xaxa-paste-2.png", recursive: false },
+    ]);
+    // Deleted over the connection, so it closes only afterwards
+    expect(a.io.calls.map((c) => c.cmd).filter((c) => c === "sftp_remove" || c === "ssh_disconnect")).toEqual([
+      "sftp_remove",
+      "sftp_remove",
+      "ssh_disconnect",
+    ]);
+  });
+
+  it("a failed image delete is ignored; the connection still closes", async () => {
+    const t = await sshTab();
+    a.trackPastedImage("c1", "/tmp/xaxa-paste-1.png");
+    a.io.handlers.sftp_remove = () => Promise.reject("err.sftp.noSuchFile");
+    const before = a.toasts.length;
+    a.closeTab(t.id);
+    await settle();
+    expect(a.io.of("sftp_remove")).toHaveLength(1);
+    expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c1" }]);
+    expect(a.toasts.length).toBe(before);
+  });
+
+  it("a reconnect moves the images to the new connection; a dropped connection's are forgotten on close", async () => {
+    const t = await sshTab();
+    a.trackPastedImage("c1", "/tmp/xaxa-paste-1.png");
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    await a.connectTab(t);
+    await settle();
+    expect(a.io.of("sftp_remove")).toEqual([]);
+    a.closeTab(t.id);
+    await settle();
+    expect(a.io.of("sftp_remove")).toEqual([{ connId: "c2", path: "/tmp/xaxa-paste-1.png", recursive: false }]);
+
+    const t2 = await sshTab(prof("p2"), "c3");
+    a.trackPastedImage("c3", "/tmp/xaxa-paste-3.png");
+    a.handleSshClosed({ connId: "c3", reason: "EOF" });
+    a.closeTab(t2.id);
+    await settle();
+    expect(a.io.of("sftp_remove")).toHaveLength(1);
+  });
+
+  it("disconnecting an SSH session deletes its pasted images first", async () => {
+    await sshTab();
+    a.trackPastedImage("c1", "/tmp/xaxa-paste-1.png");
+    a.disconnectSession(a.liveSessions().find((s) => s.protocol === "ssh")!);
+    await settle();
+    expect(a.io.of("sftp_remove")).toEqual([{ connId: "c1", path: "/tmp/xaxa-paste-1.png", recursive: false }]);
+    expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c1" }]);
   });
 
   it("connectTab has no effect on a tab without a request", async () => {

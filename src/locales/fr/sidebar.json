@@ -141,5 +141,6 @@
   "sidebar.tagsRemove": "Retirer des étiquettes",
   "sidebar.actions": "Actions…",
   "sidebar.searchHint": "Filtrer par nom, utilisateur, hôte, groupe ou tag",
-  "sidebar.loadFailed": "Impossible de charger les sessions enregistrées."
+  "sidebar.loadFailed": "Impossible de charger les sessions enregistrées.",
+  "sidebar.rowHelpSerial": "{name} — double-clic ou Entrée : terminal Serial"
 }

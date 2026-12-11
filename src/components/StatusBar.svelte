@@ -7,7 +7,7 @@
     broadcastNone,
     broadcastScope,
     focusedPane,
-    liveConnections,
+    liveSessions,
     lockVault,
     paneTarget,
     setMultiExec,
@@ -24,7 +24,7 @@
   import UpdateNotice from "./UpdateNotice.svelte";
   import { tabWindow } from "../lib/windowRole";
 
-  const live = $derived(liveConnections().length);
+  const live = $derived(liveSessions().length);
   const openUrl = (url: string) => api.openExternalUrl(url).catch((e) => toast(errorText(e), "error"));
   /** Props shared by the footer buttons that open a drawer view */
   const toggle = (id: DrawerId) => ({

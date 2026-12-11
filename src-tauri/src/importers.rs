@@ -14,7 +14,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::profiles::{AuthMethod, Protocol};
 use crate::ssh;
-use crate::types::CmdResult;
+use crate::types::{CmdResult, hex_val, percent_decode, read_capped};
 
 const MAX_IMPORT_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_HOSTS: usize = 2000;
@@ -191,22 +191,12 @@ fn decode_code_page(bytes: &[u8], code_page: u32) -> Option<String> {
 }
 
 fn read_text_capped(path: &Path) -> CmdResult<String> {
-    let bytes =
-        crate::types::read_bytes_capped(path, MAX_IMPORT_FILE_BYTES).map_err(|e| match e {
-            crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
-            crate::types::ReadCappedErr::TooBig => "err.sftp.tooBig".to_string(),
-            crate::types::ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
-        })?;
+    let bytes = read_capped(path, MAX_IMPORT_FILE_BYTES)?;
     String::from_utf8(bytes).map_err(|e| crate::err!("err.fs.read", error = e))
 }
 
 fn read_ini_text_capped(path: &Path) -> CmdResult<String> {
-    let bytes =
-        crate::types::read_bytes_capped(path, MAX_IMPORT_FILE_BYTES).map_err(|e| match e {
-            crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
-            crate::types::ReadCappedErr::TooBig => "err.sftp.tooBig".to_string(),
-            crate::types::ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
-        })?;
+    let bytes = read_capped(path, MAX_IMPORT_FILE_BYTES)?;
     Ok(decode_ini_bytes(bytes))
 }
 
@@ -233,6 +223,11 @@ fn protocol_key(p: Protocol) -> u8 {
         Protocol::Ftpes => 3,
         Protocol::Telnet => 4,
         Protocol::Serial => 5,
+        Protocol::S3 => 6,
+        Protocol::WebDav => 7,
+        Protocol::WebDavs => 8,
+        Protocol::Vnc => 9,
+        Protocol::Rdp => 10,
     }
 }
 
@@ -590,12 +585,7 @@ fn decode_reg_bytes(bytes: &[u8]) -> String {
 }
 
 fn read_reg_text_capped(path: &Path) -> CmdResult<String> {
-    let bytes =
-        crate::types::read_bytes_capped(path, MAX_IMPORT_FILE_BYTES).map_err(|e| match e {
-            crate::types::ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
-            crate::types::ReadCappedErr::TooBig => "err.sftp.tooBig".to_string(),
-            crate::types::ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
-        })?;
+    let bytes = read_capped(path, MAX_IMPORT_FILE_BYTES)?;
     Ok(decode_reg_bytes(&bytes))
 }
 
@@ -1311,34 +1301,6 @@ fn moba_gateway(fields: &[&str]) -> Result<Option<String>, &'static str> {
         hops.push(format!("{user}{host}{port}"));
     }
     Ok((!hops.is_empty()).then(|| hops.join(",")))
-}
-
-fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let (Some(hi), Some(lo)) = (hex_val(b[i + 1]), hex_val(b[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }
 
 fn unescape_reg_str(s: &str) -> Option<String> {

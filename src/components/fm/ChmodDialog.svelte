@@ -175,7 +175,7 @@
     {/if}
   </form>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (open = false)}>{t("fm.cancel")}</button>
+    <button type="button" class="btn" onclick={() => (open = false)}>{t("common.cancel")}</button>
     <button type="submit" form="chmod-form" class="btn btn-primary" disabled={!valid || !ownerValid}>{t("fmChmod.apply")}</button>
   {/snippet}
 </Modal>

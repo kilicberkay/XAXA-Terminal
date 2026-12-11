@@ -1,0 +1,18 @@
+{
+  "desktop.sshTunnel": "Terowongan SSH",
+  "desktop.releaseHint": "Ctrl+Alt+Home untuk melepas",
+  "desktop.scale": "Ubah mode skala",
+  "desktop.scaleTitle": "Ganti Pas / 1:1",
+  "desktop.scaleFit": "Pas",
+  "desktop.viewOnly": "Hanya lihat",
+  "desktop.specialKeys": "Kirim tombol khusus",
+  "desktop.keys": "Tombol",
+  "desktop.keySuper": "Super / Win",
+  "desktop.syncClipboard": "Kirim papan klip ke jarak jauh",
+  "desktop.clipboardSent": "Papan klip dikirim ke desktop jarak jauh",
+  "desktop.screenshot": "Simpan tangkapan layar (PNG)",
+  "desktop.screenshotSaved": "Tangkapan layar disimpan",
+  "desktop.refresh": "Segarkan layar",
+  "desktop.fullscreen": "Layar penuh",
+  "desktop.canvasLabel": "Desktop jarak jauh: {target}"
+}

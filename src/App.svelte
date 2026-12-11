@@ -2,25 +2,30 @@
   import { onMount, tick, untrack } from "svelte";
   import { version } from "../package.json";
   import type { UnlistenFn } from "@tauri-apps/api/event";
-  import { api, onFtpClosed, onLaunchRequest, onSshClosed, onSshWarning, onTermExit, onVaultLocked, onVaultSynced } from "./lib/api";
+  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onSshClosed, onSshWarning, onTermExit, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
   import {
     activeTab,
     app,
     closeTab,
     confirmCloseTabs,
     connectFtpTab,
+    connectS3Tab,
     connectTab,
+    connectWebDavTab,
     cycleTab,
+    disconnectSession,
     drainLaunchRequests,
     focusAdjacentPane,
     focusedPane,
     focusPane,
+    handleDesktopClosed,
     handleFtpClosed,
     handleSshClosed,
     handleSshWarning,
     handleTermExit,
     initVault,
     liveConnections,
+    liveSessions,
     loadShells,
     lockVault,
     moveActiveTab,
@@ -38,7 +43,9 @@
     tabStatus,
     vaultLocked,
     writeStore,
+    type LiveSession,
   } from "./lib/app.svelte";
+  import { getProtocolMeta } from "./lib/protocols";
   import { linkWindows } from "./lib/tabWindows.svelte";
   import { tabWindow } from "./lib/windowRole";
   import { isRtl, t } from "./lib/i18n.svelte";
@@ -53,6 +60,7 @@
   import SnippetsPanel from "./components/SnippetsPanel.svelte";
   import TransferList from "./components/fm/TransferList.svelte";
   import ConnectDialogs from "./components/ConnectDialogs.svelte";
+  import DesktopTab from "./components/DesktopTab.svelte";
   import FileManager from "./components/FileManager.svelte";
   import ExternalEditList from "./components/fm/ExternalEditList.svelte";
   import ForwardsView from "./components/ForwardsView.svelte";
@@ -101,10 +109,19 @@
   const transferConns = $derived([...new Set(transfers.map((x) => x.connId))]);
   let confirmDisconnect = $state<string | null>(null);
 
-  function showConnection(connId: string): void {
+  function showSession(session: LiveSession): void {
+    if (session.tabId) {
+      const tab = app.tabs.find((t) => t.id === session.tabId);
+      if (tab) {
+        app.activeId = tab.id;
+        app.focusSeq++;
+        return;
+      }
+    }
+    if (!session.connId) return;
     for (const tab of app.tabs) {
-      const pane = tab.panes.find((p) => paneConnId(tab, p) === connId);
-      if (tab.connId !== connId && !pane) continue;
+      const pane = tab.panes.find((p) => paneConnId(tab, p) === session.connId);
+      if (tab.connId !== session.connId && !pane) continue;
       app.activeId = tab.id;
       if (pane) focusPane(tab, pane);
       app.focusSeq++;
@@ -113,16 +130,15 @@
   }
 
   /** After the inline confirm closes, focus goes back to the row's disconnect button (the confirm buttons are gone) */
-  async function endConfirm(connId: string): Promise<void> {
+  async function endConfirm(sessionId: string): Promise<void> {
     confirmDisconnect = null;
     await tick();
-    document.querySelector<HTMLElement>(`[data-disconnect="${CSS.escape(connId)}"]`)?.focus();
+    document.querySelector<HTMLElement>(`[data-disconnect="${CSS.escape(sessionId)}"]`)?.focus();
   }
 
-  function disconnect(connId: string): void {
-    void endConfirm(connId);
-    // ssh-closed with no reason follows: tabs show disconnected and no auto-reconnect starts
-    api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error"));
+  function disconnect(session: LiveSession): void {
+    void endConfirm(session.id);
+    disconnectSession(session);
   }
 
   // Profiles and snippets load when the vault unlocks (initVault → vaultOpened)
@@ -136,6 +152,8 @@
       onSshClosed(handleSshClosed),
       onSshWarning(handleSshWarning),
       onFtpClosed(handleFtpClosed),
+      onVncClosed((e) => handleDesktopClosed("vnc", e)),
+      onRdpClosed((e) => handleDesktopClosed("rdp", e)),
       onVaultLocked(vaultLocked),
       onVaultSynced(() => {
         if (!locked && !tabWindow) void reloadVaultData();
@@ -212,6 +230,15 @@
     touch();
     // Keys that confirm or edit an IME composition (CJK input) are not shortcuts
     if (locked || e.isComposing) return;
+    const desktopCapture = e.target instanceof Element ? e.target.closest("[data-desktop-capture]") : null;
+    if (desktopCapture) {
+      if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && e.key === "Home") {
+        (desktopCapture as HTMLElement).blur();
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      return;
+    }
     const inTerminal = e.target instanceof Element && !!e.target.closest(".xterm");
     const tab = activeTab();
 
@@ -384,13 +411,24 @@
                 {/if}
               </div>
             {/if}
-          {:else if tab.kind === "ftp"}
+          {:else if tab.kind === "ftp" || tab.kind === "s3" || tab.kind === "webdav"}
+            {@const fmProto = tab.kind}
+            {@const fmProfileId = tab.ftpReq?.profileId ?? tab.s3Req?.profileId ?? tab.webdavReq?.profileId}
+            {@const fmScope =
+              fmProfileId ??
+              (tab.ftpReq
+                ? JSON.stringify([tab.ftpReq.protocol, tab.ftpReq.host, tab.ftpReq.port, tab.ftpReq.username])
+                : tab.s3Req
+                  ? JSON.stringify(["s3", tab.s3Req.endpoint, tab.s3Req.region, tab.s3Req.bucket ?? "", tab.s3Req.accessKey])
+                  : tab.webdavReq
+                    ? JSON.stringify([tab.webdavReq.tls ? "webdavs" : "webdav", tab.webdavReq.host, tab.webdavReq.port, tab.webdavReq.basePath ?? "", tab.webdavReq.username])
+                    : "")}
             {#if tab.connId && tabStatus(tab) === "connected"}
               {#key tab.connId}
                 <FileManager
                   connId={tab.connId}
-                  protocol="ftp"
-                  bookmarkScope={tab.ftpReq?.profileId ?? (tab.ftpReq ? JSON.stringify([tab.ftpReq.protocol, tab.ftpReq.host, tab.ftpReq.port, tab.ftpReq.username]) : "")}
+                  protocol={fmProto}
+                  bookmarkScope={fmScope}
                   layout="dual"
                   initialPaths={tab.fmPaths}
                   onpath={(side, p) => (tab.fmPaths = { ...tab.fmPaths, [side]: p })}
@@ -401,12 +439,16 @@
                 {#if tab.connecting}
                   <span class="flex items-center gap-2"><Icon name="refresh" class="animate-spin" />{t("app.connecting")}</span>
                 {:else}
-                  {@const profile = app.profiles.find((p) => p.id === tab.ftpReq?.profileId)}
+                  {@const profile = app.profiles.find((p) => p.id === fmProfileId)}
                   <div class="flex max-w-md flex-col items-center gap-3 px-6 text-center">
                     <span class="flex items-center gap-2"><Icon name="unplug" class="text-danger" />{t("app.disconnected")}</span>
                     {#if tab.lastError}<p class="text-xs break-words text-fg-2 select-text">{tab.lastError}</p>{/if}
                     <div class="flex flex-wrap justify-center gap-2">
-                      <button type="button" class="btn btn-primary" onclick={() => connectFtpTab(tab)}>
+                      <button
+                        type="button"
+                        class="btn btn-primary"
+                        onclick={() => (tab.kind === "s3" ? connectS3Tab(tab) : tab.kind === "webdav" ? connectWebDavTab(tab) : connectFtpTab(tab))}
+                      >
                         <Icon name="refresh" size={14} />{t("app.reconnect")}
                       </button>
                       {#if profile}
@@ -419,6 +461,8 @@
                 {/if}
               </div>
             {/if}
+          {:else if tab.kind === "vnc" || tab.kind === "rdp"}
+            <DesktopTab {tab} />
           {:else}
             <ForwardsView connections={liveConnections()} />
           {/if}
@@ -445,34 +489,36 @@
             {/each}
           {:else if drawer.open === "connections"}
             <ul class="p-1 text-sm">
-              {#each liveConnections() as c (c.connId)}
-                <li class="flex items-center gap-1 rounded-md py-1 ps-2 pe-1 hover:bg-wash">
-                  <Icon name="plug" size={13} class="text-success" />
-                  <span class="min-w-0 flex-1 truncate font-mono text-xs" dir="ltr">{c.label}</span>
-                  {#if confirmDisconnect === c.connId}
+              {#each liveSessions() as s (s.id)}
+                {@const meta = getProtocolMeta(s.protocol)}
+                <li class="flex items-center gap-1.5 rounded-md py-1 ps-2 pe-1 hover:bg-wash">
+                  <Icon name={meta.icon} size={13} class="text-success" />
+                  <span class="shrink-0 rounded bg-wash px-1 text-[10px] leading-4 font-medium uppercase text-muted">{meta.badge}</span>
+                  <span class="min-w-0 flex-1 truncate font-mono text-xs" dir="ltr">{s.label}</span>
+                  {#if confirmDisconnect === s.id}
                     <!-- Focus moves to Cancel when the confirm appears: the safe choice, and the clicked button is gone -->
-                    <button type="button" class="btn btn-xs" {@attach (el) => el.focus()} onclick={() => endConfirm(c.connId)}>
+                    <button type="button" class="btn btn-xs" {@attach (el) => el.focus()} onclick={() => endConfirm(s.id)}>
                       {t("common.cancel")}
                     </button>
-                    <button type="button" class="btn btn-xs btn-danger" onclick={() => disconnect(c.connId)}>
+                    <button type="button" class="btn btn-xs btn-danger" onclick={() => disconnect(s)}>
                       {t("drawer.disconnectConfirm")}
                     </button>
                   {:else}
                     <button
                       type="button"
                       class="btn btn-ghost btn-xs"
-                      aria-label={t("drawer.showTabFor", { name: c.label })}
-                      onclick={() => showConnection(c.connId)}
+                      aria-label={t("drawer.showTabFor", { name: s.label })}
+                      onclick={() => showSession(s)}
                     >
                       {t("drawer.showTab")}
                     </button>
                     <button
                       type="button"
                       class="btn-icon size-6 hover:text-danger"
-                      data-disconnect={c.connId}
-                      aria-label={t("drawer.disconnectFor", { name: c.label })}
+                      data-disconnect={s.id}
+                      aria-label={t("drawer.disconnectFor", { name: s.label })}
                       title={t("drawer.disconnect")}
-                      onclick={() => (confirmDisconnect = c.connId)}
+                      onclick={() => (confirmDisconnect = s.id)}
                     >
                       <Icon name="unplug" size={13} />
                     </button>

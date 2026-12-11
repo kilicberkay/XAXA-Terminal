@@ -80,6 +80,7 @@
     tabStatus,
     takeAdopted,
     toggleZoom,
+    trackPastedImage,
     type Pane,
     type Tab,
   } from "../lib/app.svelte";
@@ -97,11 +98,11 @@
   import { extractRemotePath, parseOsc7 } from "../lib/shell";
   import { schemeBackground, terminalTheme } from "../lib/terminalTheme";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
-  import { isRtl, rich, t, t as tr } from "../lib/i18n.svelte";
+  import { isRtl, t, t as tr } from "../lib/i18n.svelte";
+  import Rich from "./Rich.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
-  import { decide, type Decision, type Source } from "./FileManager.svelte";
-  import { baseName, isSafeName, joinPath, parentPath } from "./fm/util";
+  import { baseName, decide, isSafeName, joinPath, parentPath, type Decision, type Source } from "./fm/util";
   import { launchItems } from "./launchItems";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -429,15 +430,24 @@
     term?.focus();
   }
 
+  /** Set while pasting text meant for this pane only (xterm emits the paste synchronously through onData) */
+  let pasteHereOnly = false;
+
   // xterm does not filter pasted text: a pasted "\x1b[201~" would end bracketed paste early and the rest would run
   // as typed commands. Removing a marker can join its neighbours into a new one, so repeat until none is left.
-  function pasteText(text: string): void {
+  // broadcast false: joined panes do not get it even with broadcast input on
+  function pasteText(text: string, broadcast = true): void {
     let prev;
     do {
       prev = text;
       text = text.replace(/\x1b\[20[01]~/g, "");
     } while (text !== prev);
-    term?.paste(text);
+    pasteHereOnly = !broadcast;
+    try {
+      term?.paste(text);
+    } finally {
+      pasteHereOnly = false;
+    }
   }
 
   function cancelPaste(): void {
@@ -451,7 +461,7 @@
     red: "bg-danger",
     amber: "bg-warning",
     green: "bg-success",
-    blue: "bg-info",
+    blue: "bg-blue-500",
     purple: "bg-purple-500",
   } as const;
 
@@ -470,6 +480,14 @@
   // Shift+Insert, middle click and menu paste reach xterm's textarea as a native paste event
   function onNativePaste(e: ClipboardEvent): void {
     const text = e.clipboardData?.getData("text/plain") ?? "";
+    // The event carries the clipboard's files without the permission prompt navigator.clipboard.read() may show
+    const image = !text && isSsh ? pickImage(Array.from(e.clipboardData?.files ?? [])) : undefined;
+    if (image) {
+      e.preventDefault();
+      e.stopPropagation();
+      void pasteImage(image);
+      return;
+    }
     const held = holdMultiline(text);
     if (!held && !text.includes("\x1b")) return;
     e.preventDefault();
@@ -477,19 +495,91 @@
     if (!held) pasteText(text);
   }
 
-  async function paste(): Promise<void> {
+  /** ctrlV: plain Ctrl+V taken over by the Windows-style setting */
+  async function paste(ctrlV = false): Promise<void> {
+    let text = "";
+    let failed: unknown = null;
     try {
-      const text = await navigator.clipboard.readText();
-      if (!text) {
-        term?.focus();
-        return;
-      }
+      text = await navigator.clipboard.readText();
+    } catch (e) {
+      failed = e;
+    }
+    if (text) {
       if (holdMultiline(text)) return;
       pasteText(text);
       term?.focus();
-    } catch (e) {
-      toast(t("terminal.pasteFailed", { error: errorText(e) }), "error");
+      return;
     }
+    if (!isSsh && ctrlV) {
+      // No text (an image, say): ^V goes through as without the setting, so an AI agent reads the clipboard itself
+      sendInput(pane, "\x16");
+      term?.focus();
+      return;
+    }
+    if (isSsh) {
+      try {
+        const image = await clipboardImage();
+        if (image) {
+          term?.focus();
+          await pasteImage(image);
+          return;
+        }
+      } catch (e) {
+        failed ??= e;
+      }
+    }
+    if (failed) toast(t("terminal.pasteFailed", { error: errorText(failed) }), "error");
+    else term?.focus();
+  }
+
+  /** PNG first: macOS also offers the same screenshot as TIFF, which AI agents don't read */
+  function pickImage(blobs: Blob[]): Blob | undefined {
+    const images = blobs.filter((b) => b.type.startsWith("image/"));
+    return images.find((b) => b.type === "image/png") ?? images[0];
+  }
+
+  // Keyboard shortcuts have no paste event; this API may be missing or ask for permission depending on the webview
+  async function clipboardImage(): Promise<Blob | undefined> {
+    if (!navigator.clipboard?.read) return undefined;
+    for (const item of await navigator.clipboard.read()) {
+      const type = item.types.find((x) => x === "image/png") ?? item.types.find((x) => x.startsWith("image/"));
+      if (type) return item.getType(type);
+    }
+    return undefined;
+  }
+
+  /**
+   * AI agents (Claude Code, Codex…) on the server can't reach this machine's clipboard: the image is uploaded
+   * to the server's /tmp (random name, owner-only, outside the working folder) and its path pasted instead
+   */
+  async function pasteImage(image: Blob): Promise<void> {
+    const connId = paneConnId(tab, pane);
+    if (lost || !connId || app.connections[connId]?.status !== "connected") {
+      toast(t("terminal.imagePasteOffline"), "error");
+      return;
+    }
+    let local: string;
+    try {
+      local = await api.fsWriteTempImage(await image.arrayBuffer());
+    } catch (e) {
+      toast(t("terminal.imagePasteFailed", { error: errorText(e) }), "error");
+      return;
+    }
+    const name = baseName(local);
+    const to = `/tmp/${name}`;
+    toast(t("terminal.uploadingImage"), "info");
+    const job = enqueue({ connId, direction: "upload", from: local, to, name }, () => {
+      if (job.status === "error" && job.retryAt !== null) return; // an automatic retry calls back again
+      void api.fsRemove(local, false).catch(() => {});
+      // A failure was already reported by the transfer queue
+      if (job.status !== "done") return;
+      // Removed when the connection closes cleanly, not now: the agent reads it later
+      trackPastedImage(job.connId, to);
+      // The upload keeps the local file's 0600; Windows has no such mode to copy. Best effort: some servers refuse SETSTAT
+      if (isWindows) void api.sftpChmod(connId, to, 0o600).catch(() => {});
+      // The file exists only on this server
+      if (!disposed) pasteText(to, false);
+    });
   }
 
   // shortcut: a fixed pattern catches common destructive commands; a configurable list if users ask
@@ -669,7 +759,7 @@
         // Windows habit: Ctrl+C copies if there is a selection (otherwise ^C goes to the shell), Ctrl+V pastes
         const plainCtrl = e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
         if (settings.ctrlCopyPaste && plainCtrl && (e.code === "KeyV" || (e.code === "KeyC" && t.hasSelection()))) {
-          if (e.code === "KeyV") void paste();
+          if (e.code === "KeyV") void paste(true);
           else {
             copy();
             t.clearSelection();
@@ -697,7 +787,7 @@
       let userInput = false;
       core?.onUserInput?.(() => { userInput = true; });
       t.onData((data) => {
-        const broadcast = userInput;
+        const broadcast = userInput && !pasteHereOnly;
         userInput = false;
         if (!disposed) sendInput(pane, data, broadcast);
       });
@@ -845,7 +935,7 @@
     })();
 
     const unlistenLog = onSessionLogError((e) => {
-      if (openedId && e.termId === openedId) sessionLogFailed(pane, e.message);
+      if (openedId && e.termId === openedId) sessionLogFailed(pane, e);
     });
 
     return () => {
@@ -1388,7 +1478,7 @@
           </button>
         {/if}
         <button bind:this={cancelPasteBtn} type="button" class="btn btn-sm" onclick={cancelPaste}>
-          {t("terminal.cancel")}
+          {t("common.cancel")}
         </button>
       </div>
       {#if pasteLines > 1}
@@ -1466,7 +1556,7 @@
         >
           {t("terminal.retryNow")}
         </button>
-        <button type="button" class="btn btn-sm" onclick={() => cancelReconnect(tab)}>{t("terminal.cancel")}</button>
+        <button type="button" class="btn btn-sm" onclick={() => cancelReconnect(tab)}>{t("common.cancel")}</button>
       </div>
     </div>
   {:else if tab.connecting && tab.connId && !ownSource}
@@ -1491,10 +1581,7 @@
 <Modal bind:open={dropConflictOpen} title={t("fm.overwriteTitle")} onclose={() => dropConflict && answerDrop("skip")}>
   {#if dropConflict}
     <p class="mb-3 text-fg-2">
-      {#each rich("fm.overwriteText", { name: dropConflict.name }) as s}{#if s.tag === "b"}<strong
-            class="font-mono font-medium break-all text-fg-strong"
-            dir="auto">{s.text}</strong
-          >{:else}{s.text}{/if}{/each}
+      <Rich key="fm.overwriteText" params={{ name: dropConflict.name }} tagClass="font-mono font-medium break-all text-fg-strong" dir="auto" />
     </p>
     <label class="check">
       <input type="checkbox" bind:checked={dropConflict.all} />

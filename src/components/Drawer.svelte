@@ -4,6 +4,7 @@
   import { settings } from "../lib/settings.svelte";
   import { isRtl, t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
+  import { capturePointer } from "./pointerDrag";
 
   let {
     title,
@@ -70,24 +71,15 @@
   }
 
   function startResize(e: PointerEvent): void {
-    const el = e.currentTarget as HTMLElement;
     const startX = e.clientX;
     const startW = width;
-    el.setPointerCapture?.(e.pointerId);
     // The drawer sits at the end edge: dragging toward the start widens it
     const dir = isRtl() ? 1 : -1;
-    const move = (ev: PointerEvent) => (width = clamp(startW + dir * (ev.clientX - startX)));
-    const stop = () => {
-      setWidth(width);
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", stop);
-      el.removeEventListener("pointercancel", stop);
-      el.removeEventListener("lostpointercapture", stop);
-    };
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", stop);
-    el.addEventListener("pointercancel", stop);
-    el.addEventListener("lostpointercapture", stop);
+    capturePointer(
+      e,
+      (ev) => (width = clamp(startW + dir * (ev.clientX - startX))),
+      () => setWidth(width),
+    );
   }
 </script>
 

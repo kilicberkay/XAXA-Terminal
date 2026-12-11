@@ -28,9 +28,7 @@
     return result;
   }
 
-  import { canResume, decide, uniqueName, type Decision, type Source } from "./fm/util";
-  export { canResume, decide, uniqueName };
-  export type { Decision, Source };
+  import { canResume, decide, type Decision, type Source } from "./fm/util";
 </script>
 
 <script lang="ts">
@@ -39,8 +37,9 @@
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, onMount, untrack } from "svelte";
   import { api, onDragOutFetch, type FolderPolicy } from "../lib/api";
-  import { app } from "../lib/app.svelte";
-  import { fmtDate, locale, rich, t } from "../lib/i18n.svelte";
+  import { app, readStore, writeStore } from "../lib/app.svelte";
+  import { fmtDate, locale, t } from "../lib/i18n.svelte";
+  import Rich from "./Rich.svelte";
   import { settings } from "../lib/settings.svelte";
 
   import { errorText, toast, UNDO_MS } from "../lib/toast.svelte";
@@ -48,6 +47,7 @@
   import ExternalEditList from "./fm/ExternalEditList.svelte";
   import FilePane from "./fm/FilePane.svelte";
   import TransferList from "./fm/TransferList.svelte";
+  import { fileCapabilities, remoteFs, type FileProtocol } from "./fm/capabilities";
   import { baseName, caseInsensitiveLocal, formatSize, isSafeName, isWinPath, joinPath, parentPath, relativeParts } from "./fm/util";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -63,7 +63,7 @@
     onpath,
   }: {
     connId: string;
-    protocol?: "sftp" | "ftp";
+    protocol?: FileProtocol;
     layout: "dual" | "single";
     bookmarkScope?: string;
     /** Terminal's current directory: the remote panel follows it (manual navigation does not block the next change) */
@@ -86,6 +86,8 @@
   });
 
   const isFtp = $derived(protocol === "ftp");
+  const caps = $derived(fileCapabilities(protocol));
+  const rfs = $derived(remoteFs(protocol, connId));
 
   let localPane: ReturnType<typeof FilePane> | undefined = $state();
   let remotePane: ReturnType<typeof FilePane> | undefined = $state();
@@ -406,7 +408,7 @@
 
   async function prepareTransfer(direction: TransferDirection, sources: Source[], targetDir: string, held: boolean, move = false) {
     if (destroyed || !sources.length) return;
-    if (isFtp && direction === "remote") return;
+    if (!caps.canServerCopy && direction === "remote") return;
     if (!targetDir) return toast(t("fm.noTargetDir"), "error");
     // Windows/macOS file names are case-insensitive: "Config.yml" collides with "config.yml" in a local target folder
     const fold = direction === "download" && caseInsensitiveLocal(targetDir) ? (name: string) => name.toLowerCase() : (name: string) => name;
@@ -414,7 +416,7 @@
     try {
       const list =
         direction === "upload"
-          ? await (isFtp ? api.ftpList(connId, targetDir) : api.sftpList(connId, targetDir))
+          ? await rfs.list(targetDir)
           : await api.fsList(targetDir);
       existing = new Map(list.map((e) => [fold(e.name), e]));
     } catch (e) {
@@ -484,6 +486,7 @@
           to: destPath,
           name: d.name,
           resume: d.resume,
+          protocol,
           ...(isFtp ? { ftp: true, policy: inner ?? "overwrite" } : { policy: inner }),
           ...(skipped > 0 && !batchJob && { skippedByPolicy: skipped }),
         },
@@ -509,8 +512,7 @@
     const dir = s.kind === "dir";
     try {
       if (direction === "upload") await api.fsRemove(s.path, dir);
-      else if (isFtp) await api.ftpRemove(connId, s.path, dir);
-      else await api.sftpRemove(connId, s.path, dir);
+      else await rfs.remove(s.path, dir);
     } catch (e) {
       if (!destroyed) toast(`${s.name}: ${errorText(e)}`, "error");
     }
@@ -568,7 +570,7 @@
         id,
         items: entries.map((source) => {
           const { path, name } = source;
-          return { source, transfer: enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, ...(isFtp && { ftp: true }) }) };
+          return { source, transfer: enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, protocol, ...(isFtp && { ftp: true }) }) };
         }),
       };
     } catch (e) {
@@ -630,7 +632,7 @@
       fetching.push({
         id,
         transfers: entries.map(({ path, name }) =>
-          enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, ...(isFtp && { ftp: true }) })),
+          enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, protocol, ...(isFtp && { ftp: true }) })),
       });
     } catch (e) {
       toast(errorText(e), "error");
@@ -680,10 +682,10 @@
 
   async function downloadIntoFolder(sources: Source[], held = false, move = false) {
     try {
-      const last = localStorage.getItem(LAST_DOWNLOAD_DIR);
+      const last = readStore(LAST_DOWNLOAD_DIR);
       const dest = await openDialog({ directory: true, title: t("fm.pickDownloadDir"), ...(last && { defaultPath: last }) });
       if (!dest) return;
-      localStorage.setItem(LAST_DOWNLOAD_DIR, dest);
+      writeStore(LAST_DOWNLOAD_DIR, dest);
       await transfer("download", sources, dest, held, move);
     } catch (e) {
       toast(errorText(e), "error");
@@ -964,7 +966,7 @@
       </button>
     </div>
   {/if}
-  {#if !isFtp}<ExternalEditList {connId} />{/if}
+  {#if caps.canExternalEdit}<ExternalEditList {connId} />{/if}
   <TransferList {connId} onreveal={reveal} />
 </div>
 
@@ -1017,7 +1019,7 @@
     </label>
   {/if}
   {#snippet footer()}
-    <button type="button" class="btn" onclick={closeConfirm}>{t("fm.cancel")}</button>
+    <button type="button" class="btn" onclick={closeConfirm}>{t("common.cancel")}</button>
     {#if confirm}
       <button type="button" class="btn btn-primary" onclick={submitConfirm}>
         <Icon name={confirm.direction === "upload" ? "upload" : "download"} size={14} />
@@ -1042,10 +1044,7 @@
       {#each hints(a, b) as hint}<span class="badge ms-1.5 align-middle">{hint}</span>{/each}
     {/snippet}
     <p class="mb-3 text-fg-2">
-      {#each rich("fm.overwriteText", { name: ow.src.name }) as s}{#if s.tag === "b"}<strong
-            class="font-mono font-medium break-all text-fg-strong"
-            dir="auto">{s.text}</strong
-          >{:else}{s.text}{/if}{/each}
+      <Rich key="fm.overwriteText" params={{ name: ow.src.name }} tagClass="font-mono font-medium break-all text-fg-strong" dir="auto" />
     </p>
     <dl class="mb-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg bg-wash px-3 py-2 text-xs">
       <dt class="text-muted">{t("overwrite.source")}</dt>
@@ -1069,7 +1068,7 @@
     <button
       type="button"
       class="btn"
-      disabled={isFtp || !ow || ow.noResume || !canResume(ow.src, ow.dst)}
+      disabled={!caps.canResume || !ow || ow.noResume || !canResume(ow.src, ow.dst)}
       title={t("overwrite.resumeHelp")}
       onclick={() => answer("resume")}>{t("overwrite.resume")}</button
     >
@@ -1126,7 +1125,7 @@
     <p class="help">{t("fm.bookmarkNameHelp")}</p>
   </form>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (addBookmarkOpen = false)}>{t("fm.cancel")}</button>
+    <button type="button" class="btn" onclick={() => (addBookmarkOpen = false)}>{t("common.cancel")}</button>
     <button type="submit" form="fm-bookmark-form" class="btn btn-primary">{t("fm.bookmarkSave")}</button>
   {/snippet}
 </Modal>

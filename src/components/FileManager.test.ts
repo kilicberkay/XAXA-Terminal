@@ -892,6 +892,22 @@ describe("FileManager: single panel", () => {
     expect(dialogOpen).toHaveBeenLastCalledWith({ directory: true, title: "Choose download folder", defaultPath: "/dl" });
   });
 
+  it("Download still works when storage is unavailable", async () => {
+    const { ipc } = await setup({ layout: "single" });
+    const denied = () => {
+      throw new Error("denied");
+    };
+    const get = vi.spyOn(Storage.prototype, "getItem").mockImplementation(denied);
+    const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(denied);
+    onTestFinished(() => {
+      get.mockRestore();
+      set.mockRestore();
+    });
+    dialogOpen.mockResolvedValueOnce("/dl");
+    await menuAction(rowIn("Remote", "b.txt"), "Download");
+    expect(xfer(ipc, "sftp_download")).toEqual([{ connId: "c1", remotePath: "/srv/b.txt", localPath: "/dl/b.txt" }]);
+  });
+
   it("Upload files with multi-select and Upload folder with one folder call sftp_upload", async () => {
     const { ipc } = await setup({ layout: "single" });
     dialogOpen.mockResolvedValueOnce(["/x/e.txt", "C:\\y\\f.txt"]);

@@ -1,4 +1,4 @@
-import { translateError } from "./i18n.svelte";
+import { t, translateError } from "./i18n.svelte";
 
 export type ToastKind = "info" | "success" | "error";
 export interface Toast {
@@ -97,4 +97,16 @@ export function dismiss(id: number, expired = false): void {
 /** Turns invoke errors (an "err.*" key from Rust or plain text) into a readable message in the active language */
 export function errorText(e: unknown): string {
   return translateError(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
+}
+
+/** Copies text to the clipboard and reports the outcome in a toast; true when it was copied */
+export async function copyText(text: string, okMsg: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(okMsg, "success");
+    return true;
+  } catch {
+    toast(t("common.copyFailed"), "error");
+    return false;
+  }
 }

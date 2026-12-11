@@ -61,5 +61,8 @@
   "fmEditor.reload": "Recarregar",
   "fmEditor.overwrite": "Sobrescrever",
   "fmEditor.keptUnsaved": "A conexão caiu enquanto você editava {path}. Suas alterações não salvas foram mantidas e o editor será reaberto após reconectar.",
-  "fmEditor.reviewTooLarge": "Este arquivo é grande demais para comparação em linha. Você ainda pode enviar o arquivo modificado ou descartar as alterações locais."
+  "fmEditor.reviewTooLarge": "Este arquivo é grande demais para comparação em linha. Você ainda pode enviar o arquivo modificado ou descartar as alterações locais.",
+  "fmEditor.sudoPrompt": "Permissão negada. Salvar com sudo?",
+  "fmEditor.sudoPasswordPlaceholder": "Senha do sudo (opcional)",
+  "fmEditor.saveWithSudo": "Salvar com sudo"
 }

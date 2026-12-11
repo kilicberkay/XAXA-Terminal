@@ -1,0 +1,1723 @@
+//! S3 / S3-compatible object storage backend (AWS S3, Cloudflare R2, MinIO, Backblaze B2, DO Spaces, Hetzner).
+//! Uses pure-Rust AWS Signature Version 4 (`AWS4-HMAC-SHA256`) over `reqwest` + `rustls`.
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use futures_util::StreamExt;
+use hmac::{Hmac, KeyInit, Mac};
+use quick_xml::Reader;
+use quick_xml::events::Event;
+use reqwest::header::{AUTHORIZATION, CONTENT_LENGTH, HOST, HeaderMap, HeaderName, HeaderValue};
+use reqwest::{Body, Client, Method, StatusCode};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tauri::{AppHandle, Manager, State};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use url::Url;
+use uuid::Uuid;
+use zeroize::{Zeroize, Zeroizing};
+
+use crate::net::CONNECT_TIMEOUT;
+use crate::profiles::Protocol;
+use crate::secrets;
+use crate::sftp::{SftpState, TEXT_LIMIT, emit_progress, require_absolute, run_cancellable};
+use crate::types::{CmdResult, EntryKind, FileEntry, civil, days_from_civil, sort_entries};
+
+type HmacSha256 = Hmac<Sha256>;
+
+const TRANSFER_CHUNK: usize = 256 * 1024;
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
+const MAX_LIST_PAGES: usize = 100;
+const UNSIGNED_PAYLOAD: &str = "UNSIGNED-PAYLOAD";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct S3ConnectRequest {
+    pub endpoint: String,
+    pub region: String,
+    pub access_key: String,
+    #[serde(default)]
+    pub bucket: Option<String>,
+    #[serde(default)]
+    pub path_style: bool,
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    #[serde(default)]
+    pub secret: Option<String>,
+    #[serde(default)]
+    pub save_secret: bool,
+}
+
+impl Drop for S3ConnectRequest {
+    fn drop(&mut self) {
+        self.secret.zeroize();
+    }
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum S3ConnectResult {
+    #[serde(rename_all = "camelCase")]
+    Connected {
+        conn_id: String,
+    },
+    NeedSecret,
+    AuthFailed {
+        message: String,
+    },
+}
+
+#[derive(Clone)]
+struct S3ConfigInternal {
+    endpoint: Url,
+    region: String,
+    access_key: String,
+    secret_key: Zeroizing<String>,
+    bucket: Option<String>,
+    path_style: bool,
+}
+
+struct S3Connection {
+    client: Client,
+    cfg: S3ConfigInternal,
+}
+
+#[derive(Default)]
+pub struct S3Manager {
+    sessions: StdMutex<HashMap<String, Arc<S3Connection>>>,
+}
+
+impl S3Manager {
+    pub fn drop_all<R: tauri::Runtime>(app: &AppHandle<R>) {
+        if let Some(mgr) = app.try_state::<S3Manager>() {
+            mgr.sessions.lock().unwrap().clear();
+        }
+    }
+
+    fn get(&self, conn_id: &str) -> CmdResult<Arc<S3Connection>> {
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(conn_id)
+            .cloned()
+            .ok_or_else(|| "err.s3.notFound".into())
+    }
+}
+
+pub(crate) fn install_rustls_provider() {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+// ---------- AWS Signature Version 4 ----------
+
+fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        use std::fmt::Write;
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+pub(crate) fn sha256_hex(data: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    hex_lower(&hasher.finalize())
+}
+
+fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
+    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key size");
+    mac.update(data);
+    let bytes = mac.finalize().into_bytes();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&bytes);
+    out
+}
+
+/// RFC 3986 URI encoding required by AWS Signature Version 4.
+/// When `encode_slash` is false, `/` is preserved (for canonical URI paths).
+pub(crate) fn aws_uri_encode(input: &str, encode_slash: bool) -> String {
+    let mut out = String::with_capacity(input.len());
+    for &b in input.as_bytes() {
+        let unreserved = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~');
+        if unreserved || (!encode_slash && b == b'/') {
+            out.push(b as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+/// Converts Unix timestamp (seconds) to `(YYYYMMDDTHHMMSSZ, YYYYMMDD)` in UTC.
+pub(crate) fn unix_secs_to_amz_date(secs: u64) -> (String, String) {
+    let [y, m, d, hour, min, sec] = civil(secs as i64);
+    let date_stamp = format!("{y:04}{m:02}{d:02}");
+    let amz_date = format!("{date_stamp}T{hour:02}{min:02}{sec:02}Z");
+    (amz_date, date_stamp)
+}
+
+/// Parses ISO-8601 UTC timestamps returned by S3 (`2023-11-14T22:13:20.000Z` or `2023-11-14T22:13:20Z`).
+pub(crate) fn parse_iso8601_mtime(s: &str) -> Option<i64> {
+    let s = s.trim();
+    if s.len() < 19 {
+        return None;
+    }
+    let b = s.as_bytes();
+    if b[4] != b'-'
+        || b[7] != b'-'
+        || (b[10] != b'T' && b[10] != b't')
+        || b[13] != b':'
+        || b[16] != b':'
+    {
+        return None;
+    }
+    let year: i64 = s[0..4].parse().ok()?;
+    let month: u32 = s[5..7].parse().ok()?;
+    let day: u32 = s[8..10].parse().ok()?;
+    let hour: i64 = s[11..13].parse().ok()?;
+    let min: i64 = s[14..16].parse().ok()?;
+    let sec: i64 = s[17..19].parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 60 {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    Some(days * 86_400 + hour * 3600 + min * 60 + sec)
+}
+
+#[derive(Debug)]
+struct SigV4Output {
+    authorization: String,
+    amz_date: String,
+    payload_hash: String,
+}
+
+struct SigV4Request<'a> {
+    method: &'a str,
+    canonical_uri: &'a str,
+    query_params: &'a [(&'a str, &'a str)],
+    host_header: &'a str,
+    extra_headers: &'a [(&'a str, &'a str)],
+    payload_hash: &'a str,
+    access_key: &'a str,
+    secret_key: &'a str,
+    region: &'a str,
+    amz_date: &'a str,
+    date_stamp: &'a str,
+}
+
+/// Computes AWS Signature Version 4 headers for an S3 request.
+fn sign_v4(req: &SigV4Request<'_>) -> SigV4Output {
+    let mut encoded_query: Vec<(String, String)> = req
+        .query_params
+        .iter()
+        .map(|(k, v)| (aws_uri_encode(k, true), aws_uri_encode(v, true)))
+        .collect();
+    encoded_query.sort();
+    let canonical_query = encoded_query
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("&");
+
+    let mut headers: Vec<(String, String)> = vec![
+        ("host".to_string(), req.host_header.trim().to_string()),
+        (
+            "x-amz-content-sha256".to_string(),
+            req.payload_hash.to_string(),
+        ),
+        ("x-amz-date".to_string(), req.amz_date.to_string()),
+    ];
+    for (k, v) in req.extra_headers {
+        headers.push((k.to_ascii_lowercase(), v.trim().to_string()));
+    }
+    headers.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut canonical_headers = String::new();
+    let mut signed_headers_list = Vec::with_capacity(headers.len());
+    for (k, v) in &headers {
+        canonical_headers.push_str(k);
+        canonical_headers.push(':');
+        canonical_headers.push_str(v);
+        canonical_headers.push('\n');
+        signed_headers_list.push(k.as_str());
+    }
+    let signed_headers = signed_headers_list.join(";");
+
+    let canonical_request = format!(
+        "{}\n{}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\n{}",
+        req.method, req.canonical_uri, req.payload_hash
+    );
+    let canonical_request_hash = sha256_hex(canonical_request.as_bytes());
+    let scope = format!("{}/{}/s3/aws4_request", req.date_stamp, req.region);
+    let string_to_sign = format!(
+        "AWS4-HMAC-SHA256\n{}\n{scope}\n{canonical_request_hash}",
+        req.amz_date
+    );
+
+    let mut k_secret = Vec::with_capacity(4 + req.secret_key.len());
+    k_secret.extend_from_slice(b"AWS4");
+    k_secret.extend_from_slice(req.secret_key.as_bytes());
+    let k_date = hmac_sha256(&k_secret, req.date_stamp.as_bytes());
+    k_secret.zeroize();
+    let k_region = hmac_sha256(&k_date, req.region.as_bytes());
+    let k_service = hmac_sha256(&k_region, b"s3");
+    let k_signing = hmac_sha256(&k_service, b"aws4_request");
+    let signature = hex_lower(&hmac_sha256(&k_signing, string_to_sign.as_bytes()));
+
+    let authorization = format!(
+        "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed_headers}, Signature={signature}",
+        req.access_key
+    );
+
+    SigV4Output {
+        authorization,
+        amz_date: req.amz_date.to_string(),
+        payload_hash: req.payload_hash.to_string(),
+    }
+}
+
+// ---------- Endpoint / URL / Path helpers ----------
+
+fn use_path_style(cfg: &S3ConfigInternal, bucket: &str) -> bool {
+    if cfg.path_style {
+        return true;
+    }
+    let Some(host) = cfg.endpoint.host_str() else {
+        return true;
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse::<std::net::IpAddr>().is_ok()
+        || (cfg.endpoint.scheme() == "https" && bucket.contains('.'))
+}
+
+fn build_request_target(
+    cfg: &S3ConfigInternal,
+    bucket: Option<&str>,
+    key: &str,
+    query: &[(&str, &str)],
+) -> CmdResult<(Url, String, String)> {
+    let base = &cfg.endpoint;
+    let base_host = base.host_str().ok_or("err.profile.host")?;
+    let port_suffix = base.port().map(|p| format!(":{p}")).unwrap_or_default();
+    let base_path = base.path().trim_end_matches('/');
+
+    let (host_header, raw_path) = match bucket {
+        None => {
+            let path = if base_path.is_empty() {
+                "/".to_string()
+            } else {
+                format!("{base_path}/")
+            };
+            (format!("{base_host}{port_suffix}"), path)
+        }
+        Some(b) => {
+            let trimmed_key = key.trim_start_matches('/');
+            if use_path_style(cfg, b) {
+                let path = if trimmed_key.is_empty() {
+                    format!("{base_path}/{b}")
+                } else {
+                    format!("{base_path}/{b}/{trimmed_key}")
+                };
+                (format!("{base_host}{port_suffix}"), path)
+            } else {
+                let host = format!("{b}.{base_host}{port_suffix}");
+                let path = if trimmed_key.is_empty() {
+                    if base_path.is_empty() {
+                        "/".to_string()
+                    } else {
+                        format!("{base_path}/")
+                    }
+                } else {
+                    format!("{base_path}/{trimmed_key}")
+                };
+                (host, path)
+            }
+        }
+    };
+
+    let canonical_uri = aws_uri_encode(&raw_path, false);
+    let mut url_str = format!("{}://{}{}", base.scheme(), host_header, canonical_uri);
+    if !query.is_empty() {
+        let mut encoded: Vec<(String, String)> = query
+            .iter()
+            .map(|(k, v)| (aws_uri_encode(k, true), aws_uri_encode(v, true)))
+            .collect();
+        encoded.sort();
+        url_str.push('?');
+        url_str.push_str(
+            &encoded
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join("&"),
+        );
+    }
+    let url = Url::parse(&url_str).map_err(|e| format!("Invalid S3 URL: {e}"))?;
+    Ok((url, host_header, canonical_uri))
+}
+
+/// A virtual path without surrounding whitespace and slashes; control characters and `..` segments are refused.
+pub(crate) fn clean_virtual_path(path: &str) -> CmdResult<&str> {
+    if path.chars().any(char::is_control) {
+        return Err("err.fs.invalidPath".into());
+    }
+    let trimmed = path.trim().trim_matches('/');
+    if trimmed.split('/').any(|seg| seg == "..") {
+        return Err("err.fs.invalidPath".into());
+    }
+    Ok(trimmed)
+}
+
+/// Splits a virtual S3 path like `"/"`, `"/my-bucket"`, `"/my-bucket/dir/file.txt"`
+/// into `(Option<bucket>, key)`.
+pub(crate) fn split_s3_path(path: &str) -> CmdResult<(Option<String>, String)> {
+    let trimmed = clean_virtual_path(path)?;
+    if trimmed.is_empty() {
+        return Ok((None, String::new()));
+    }
+    match trimmed.split_once('/') {
+        Some((bucket, key)) => Ok((Some(bucket.to_string()), key.to_string())),
+        None => Ok((Some(trimmed.to_string()), String::new())),
+    }
+}
+
+fn require_bucket_path(path: &str) -> CmdResult<(String, String)> {
+    match split_s3_path(path)? {
+        (Some(bucket), key) => Ok((bucket, key)),
+        (None, _) => Err("err.fs.invalidPath".into()),
+    }
+}
+
+fn normalize_endpoint(raw: &str) -> String {
+    raw.trim().trim_end_matches('/').to_ascii_lowercase()
+}
+
+async fn stored_s3_secret(
+    profile_id: &Option<String>,
+    endpoint: &str,
+    access_key: &str,
+) -> Option<Zeroizing<String>> {
+    let id = profile_id.clone()?;
+    let endpoint_norm = normalize_endpoint(endpoint);
+    let access_key = access_key.to_string();
+    tokio::task::spawn_blocking(move || {
+        let p = crate::profiles::get(&id)?;
+        if p.protocol != Protocol::S3 || p.username != access_key {
+            return Ok(None);
+        }
+        let endpoint_matches =
+            p.s3.as_ref()
+                .is_some_and(|cfg| normalize_endpoint(&cfg.endpoint) == endpoint_norm);
+        if !endpoint_matches {
+            return Ok(None);
+        }
+        secrets::get(&id)
+    })
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .flatten()
+}
+
+// ---------- XML Parsing ----------
+
+pub(crate) fn push_xml_ref(out: &mut String, e: &quick_xml::events::BytesRef<'_>) {
+    if let Ok(Some(ch)) = e.resolve_char_ref() {
+        out.push(ch);
+        return;
+    }
+    match e.xml10_content().as_ref() {
+        "amp" => out.push('&'),
+        "lt" => out.push('<'),
+        "gt" => out.push('>'),
+        "quot" => out.push('"'),
+        "apos" => out.push('\''),
+        other => {
+            out.push('&');
+            out.push_str(other);
+            out.push(';');
+        }
+    }
+}
+
+fn extract_s3_error_message(body: &str) -> Option<String> {
+    let mut reader = Reader::from_str(body);
+    let mut in_message = false;
+    let mut in_code = false;
+    let mut message = String::new();
+    let mut code = String::new();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                let name = e.local_name();
+                if name.as_ref() == "Message" {
+                    in_message = true;
+                } else if name.as_ref() == "Code" {
+                    in_code = true;
+                }
+            }
+            Ok(Event::End(_)) => {
+                in_message = false;
+                in_code = false;
+            }
+            Ok(Event::Text(e)) => {
+                let text = e.xml10_content();
+                if in_message {
+                    message.push_str(&text);
+                } else if in_code {
+                    code.push_str(&text);
+                }
+            }
+            Ok(Event::GeneralRef(e)) => {
+                if in_message {
+                    push_xml_ref(&mut message, &e);
+                } else if in_code {
+                    push_xml_ref(&mut code, &e);
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    match (!code.is_empty(), !message.is_empty()) {
+        (true, true) => Some(format!("{code}: {message}")),
+        (false, true) => Some(message),
+        (true, false) => Some(code),
+        (false, false) => None,
+    }
+}
+
+pub(crate) fn parse_list_buckets_xml(xml: &str) -> CmdResult<Vec<FileEntry>> {
+    let mut reader = Reader::from_str(xml);
+    let mut entries = Vec::new();
+    let mut in_bucket = false;
+    let mut field = String::new();
+    let mut cur_name = String::new();
+    let mut cur_date = String::new();
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                let local = e.local_name();
+                let local = local.as_ref();
+                if local == "Bucket" {
+                    in_bucket = true;
+                    cur_name.clear();
+                    cur_date.clear();
+                } else if in_bucket {
+                    field = local.to_string();
+                }
+            }
+            Ok(Event::End(e)) => {
+                let local = e.local_name();
+                if local.as_ref() == "Bucket" {
+                    in_bucket = false;
+                    if !cur_name.is_empty() {
+                        entries.push(FileEntry {
+                            path: format!("/{cur_name}"),
+                            name: cur_name.clone(),
+                            kind: EntryKind::Dir,
+                            size: 0,
+                            mtime: parse_iso8601_mtime(&cur_date),
+                            perms: None,
+                            uid: None,
+                            gid: None,
+                            target: None,
+                        });
+                    }
+                } else if in_bucket {
+                    field.clear();
+                }
+            }
+            Ok(Event::Text(e)) if in_bucket => {
+                let text = e.xml10_content();
+                match field.as_str() {
+                    "Name" => cur_name.push_str(&text),
+                    "CreationDate" => cur_date.push_str(&text),
+                    _ => {}
+                }
+            }
+            Ok(Event::GeneralRef(e)) if in_bucket => match field.as_str() {
+                "Name" => push_xml_ref(&mut cur_name, &e),
+                "CreationDate" => push_xml_ref(&mut cur_date, &e),
+                _ => {}
+            },
+            Ok(Event::Eof) => break,
+            Err(e) => return Err(format!("Failed to parse S3 bucket list XML: {e}")),
+            _ => {}
+        }
+    }
+    sort_entries(&mut entries);
+    Ok(entries)
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct ListObjectsPage {
+    pub entries: Vec<FileEntry>,
+    pub raw_keys: Vec<String>,
+    pub next_continuation_token: Option<String>,
+    pub is_truncated: bool,
+}
+
+pub(crate) fn parse_list_objects_v2_xml(
+    xml: &str,
+    bucket: &str,
+    prefix: &str,
+) -> CmdResult<ListObjectsPage> {
+    let mut reader = Reader::from_str(xml);
+    let mut page = ListObjectsPage::default();
+
+    let mut in_contents = false;
+    let mut in_common_prefixes = false;
+    let mut field = String::new();
+
+    let mut cur_key = String::new();
+    let mut cur_size = String::new();
+    let mut cur_mtime = String::new();
+    let mut cur_prefix = String::new();
+    let mut cur_truncated = String::new();
+    let mut cur_token = String::new();
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                let local = e.local_name();
+                match local.as_ref() {
+                    "Contents" => {
+                        in_contents = true;
+                        cur_key.clear();
+                        cur_size.clear();
+                        cur_mtime.clear();
+                    }
+                    "CommonPrefixes" => {
+                        in_common_prefixes = true;
+                        cur_prefix.clear();
+                    }
+                    other => {
+                        field = other.to_string();
+                    }
+                }
+            }
+            Ok(Event::End(e)) => {
+                let local = e.local_name();
+                match local.as_ref() {
+                    "Contents" => {
+                        in_contents = false;
+                        if !cur_key.is_empty() {
+                            page.raw_keys.push(cur_key.clone());
+                            // Skip directory placeholder objects
+                            if cur_key != prefix && !cur_key.ends_with('/') {
+                                let name =
+                                    cur_key.strip_prefix(prefix).unwrap_or(&cur_key).to_string();
+                                if !name.is_empty() {
+                                    page.entries.push(FileEntry {
+                                        path: format!("/{bucket}/{cur_key}"),
+                                        name,
+                                        kind: EntryKind::File,
+                                        size: cur_size.trim().parse().unwrap_or(0),
+                                        mtime: parse_iso8601_mtime(&cur_mtime),
+                                        perms: None,
+                                        uid: None,
+                                        gid: None,
+                                        target: None,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    "CommonPrefixes" => {
+                        in_common_prefixes = false;
+                        let trimmed = cur_prefix.trim_end_matches('/');
+                        let name = trimmed
+                            .strip_prefix(prefix)
+                            .unwrap_or(trimmed)
+                            .trim_matches('/')
+                            .to_string();
+                        if !name.is_empty() {
+                            page.entries.push(FileEntry {
+                                path: format!("/{bucket}/{trimmed}"),
+                                name,
+                                kind: EntryKind::Dir,
+                                size: 0,
+                                mtime: None,
+                                perms: None,
+                                uid: None,
+                                gid: None,
+                                target: None,
+                            });
+                        }
+                    }
+                    _ => {
+                        field.clear();
+                    }
+                }
+            }
+            Ok(Event::Text(e)) => {
+                let text = e.xml10_content();
+                if in_contents {
+                    match field.as_str() {
+                        "Key" => cur_key.push_str(&text),
+                        "Size" => cur_size.push_str(&text),
+                        "LastModified" => cur_mtime.push_str(&text),
+                        _ => {}
+                    }
+                } else if in_common_prefixes {
+                    if field == "Prefix" {
+                        cur_prefix.push_str(&text);
+                    }
+                } else {
+                    match field.as_str() {
+                        "IsTruncated" => cur_truncated.push_str(&text),
+                        "NextContinuationToken" => cur_token.push_str(&text),
+                        _ => {}
+                    }
+                }
+            }
+            Ok(Event::GeneralRef(e)) => {
+                if in_contents {
+                    match field.as_str() {
+                        "Key" => push_xml_ref(&mut cur_key, &e),
+                        "Size" => push_xml_ref(&mut cur_size, &e),
+                        "LastModified" => push_xml_ref(&mut cur_mtime, &e),
+                        _ => {}
+                    }
+                } else if in_common_prefixes && field == "Prefix" {
+                    push_xml_ref(&mut cur_prefix, &e);
+                } else if !in_common_prefixes && field == "NextContinuationToken" {
+                    push_xml_ref(&mut cur_token, &e);
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => return Err(format!("Failed to parse S3 ListObjectsV2 XML: {e}")),
+            _ => {}
+        }
+    }
+
+    page.is_truncated = cur_truncated.trim().eq_ignore_ascii_case("true");
+    if !cur_token.is_empty() {
+        page.next_continuation_token = Some(cur_token);
+    }
+    Ok(page)
+}
+
+// ---------- Signed HTTP execution ----------
+
+impl S3Connection {
+    async fn send_bytes(
+        &self,
+        method: Method,
+        bucket: Option<&str>,
+        key: &str,
+        query: &[(&str, &str)],
+        extra_headers: &[(&str, &str)],
+        body: Vec<u8>,
+    ) -> CmdResult<reqwest::Response> {
+        let payload_hash = sha256_hex(&body);
+        let (url, host_header, canonical_uri) =
+            build_request_target(&self.cfg, bucket, key, query)?;
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let (amz_date, date_stamp) = unix_secs_to_amz_date(now_secs);
+        let sig = sign_v4(&SigV4Request {
+            method: method.as_str(),
+            canonical_uri: &canonical_uri,
+            query_params: query,
+            host_header: &host_header,
+            extra_headers,
+            payload_hash: &payload_hash,
+            access_key: &self.cfg.access_key,
+            secret_key: &self.cfg.secret_key,
+            region: &self.cfg.region,
+            amz_date: &amz_date,
+            date_stamp: &date_stamp,
+        });
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            HOST,
+            HeaderValue::from_str(&host_header).map_err(|e| e.to_string())?,
+        );
+        headers.insert(
+            HeaderName::from_static("x-amz-date"),
+            HeaderValue::from_str(&sig.amz_date).map_err(|e| e.to_string())?,
+        );
+        headers.insert(
+            HeaderName::from_static("x-amz-content-sha256"),
+            HeaderValue::from_str(&sig.payload_hash).map_err(|e| e.to_string())?,
+        );
+        headers.insert(
+            AUTHORIZATION,
+            HeaderValue::from_str(&sig.authorization).map_err(|e| e.to_string())?,
+        );
+        for (k, v) in extra_headers {
+            let name = HeaderName::from_bytes(k.as_bytes()).map_err(|e| e.to_string())?;
+            let val = HeaderValue::from_str(v).map_err(|e| e.to_string())?;
+            headers.insert(name, val);
+        }
+
+        self.client
+            .request(method, url)
+            .headers(headers)
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| format!("S3 request failed: {e}"))
+    }
+
+    async fn send_stream(
+        &self,
+        method: Method,
+        bucket: &str,
+        key: &str,
+        content_length: u64,
+        body: Body,
+    ) -> CmdResult<reqwest::Response> {
+        let (url, host_header, canonical_uri) =
+            build_request_target(&self.cfg, Some(bucket), key, &[])?;
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let (amz_date, date_stamp) = unix_secs_to_amz_date(now_secs);
+        let sig = sign_v4(&SigV4Request {
+            method: method.as_str(),
+            canonical_uri: &canonical_uri,
+            query_params: &[],
+            host_header: &host_header,
+            extra_headers: &[],
+            payload_hash: UNSIGNED_PAYLOAD,
+            access_key: &self.cfg.access_key,
+            secret_key: &self.cfg.secret_key,
+            region: &self.cfg.region,
+            amz_date: &amz_date,
+            date_stamp: &date_stamp,
+        });
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            HOST,
+            HeaderValue::from_str(&host_header).map_err(|e| e.to_string())?,
+        );
+        headers.insert(
+            HeaderName::from_static("x-amz-date"),
+            HeaderValue::from_str(&sig.amz_date).map_err(|e| e.to_string())?,
+        );
+        headers.insert(
+            HeaderName::from_static("x-amz-content-sha256"),
+            HeaderValue::from_static(UNSIGNED_PAYLOAD),
+        );
+        headers.insert(
+            AUTHORIZATION,
+            HeaderValue::from_str(&sig.authorization).map_err(|e| e.to_string())?,
+        );
+        headers.insert(
+            CONTENT_LENGTH,
+            HeaderValue::from_str(&content_length.to_string()).map_err(|e| e.to_string())?,
+        );
+
+        self.client
+            .request(method, url)
+            .headers(headers)
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| format!("S3 upload failed: {e}"))
+    }
+
+    async fn list_all_keys(&self, bucket: &str, prefix: &str) -> CmdResult<Vec<String>> {
+        let mut keys = Vec::new();
+        let mut token: Option<String> = None;
+        for _ in 0..MAX_LIST_PAGES {
+            let mut query: Vec<(&str, &str)> = vec![("list-type", "2")];
+            if !prefix.is_empty() {
+                query.push(("prefix", prefix));
+            }
+            if let Some(ref t) = token {
+                query.push(("continuation-token", t.as_str()));
+            }
+            let resp = self
+                .send_bytes(Method::GET, Some(bucket), "", &query, &[], Vec::new())
+                .await?;
+            let status = resp.status();
+            let text = resp.text().await.map_err(|e| e.to_string())?;
+            if !status.is_success() {
+                return Err(format_http_error(status, &text));
+            }
+            let page = parse_list_objects_v2_xml(&text, bucket, prefix)?;
+            keys.extend(page.raw_keys);
+            if page.is_truncated && page.next_continuation_token.is_some() {
+                token = page.next_continuation_token;
+            } else {
+                break;
+            }
+        }
+        Ok(keys)
+    }
+
+    async fn copy_object(
+        &self,
+        src_bucket: &str,
+        src_key: &str,
+        dst_bucket: &str,
+        dst_key: &str,
+    ) -> CmdResult<()> {
+        let copy_source = format!(
+            "/{}/{}",
+            aws_uri_encode(src_bucket, true),
+            aws_uri_encode(src_key, false)
+        );
+        let resp = self
+            .send_bytes(
+                Method::PUT,
+                Some(dst_bucket),
+                dst_key,
+                &[],
+                &[("x-amz-copy-source", &copy_source)],
+                Vec::new(),
+            )
+            .await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            return Err(format_http_error(status, &text));
+        }
+        Ok(())
+    }
+
+    async fn delete_object(&self, bucket: &str, key: &str) -> CmdResult<()> {
+        let resp = self
+            .send_bytes(Method::DELETE, Some(bucket), key, &[], &[], Vec::new())
+            .await?;
+        let status = resp.status();
+        if !status.is_success() && status != StatusCode::NOT_FOUND {
+            let text = resp.text().await.unwrap_or_default();
+            return Err(format_http_error(status, &text));
+        }
+        Ok(())
+    }
+}
+
+fn format_http_error(status: StatusCode, body: &str) -> String {
+    if let Some(msg) = extract_s3_error_message(body) {
+        format!("S3 error ({}): {msg}", status.as_u16())
+    } else {
+        format!("S3 error: HTTP {}", status.as_u16())
+    }
+}
+
+// ---------- Tauri Commands ----------
+
+#[tauri::command]
+pub async fn s3_connect(
+    state: State<'_, S3Manager>,
+    req: S3ConnectRequest,
+) -> CmdResult<S3ConnectResult> {
+    install_rustls_provider();
+
+    let endpoint_str = req.endpoint.trim().trim_end_matches('/');
+    let endpoint = Url::parse(endpoint_str).map_err(|_| "err.profile.host")?;
+    if !matches!(endpoint.scheme(), "http" | "https") || endpoint.host_str().is_none() {
+        return Err("err.profile.host".into());
+    }
+
+    let region = {
+        let r = req.region.trim();
+        if r.is_empty() {
+            "us-east-1".to_string()
+        } else {
+            r.to_string()
+        }
+    };
+    let access_key = req.access_key.trim().to_string();
+    let bucket = req
+        .bucket
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .map(String::from);
+
+    let secret_key = if let Some(ref s) = req.secret
+        && !s.is_empty()
+    {
+        Zeroizing::new(s.clone())
+    } else if req.profile_id.is_some() {
+        match stored_s3_secret(&req.profile_id, endpoint_str, &access_key).await {
+            Some(s) if !s.is_empty() => s,
+            _ => return Ok(S3ConnectResult::NeedSecret),
+        }
+    } else {
+        return Ok(S3ConnectResult::NeedSecret);
+    };
+
+    let client = Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .build()
+        .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
+
+    let conn = Arc::new(S3Connection {
+        client,
+        cfg: S3ConfigInternal {
+            endpoint,
+            region,
+            access_key,
+            secret_key,
+            bucket: bucket.clone(),
+            path_style: req.path_style,
+        },
+    });
+
+    // Verify credentials with ListObjectsV2 (if fixed bucket) or ListBuckets.
+    let resp = match bucket.as_deref() {
+        Some(b) => {
+            conn.send_bytes(
+                Method::GET,
+                Some(b),
+                "",
+                &[("list-type", "2"), ("max-keys", "1")],
+                &[],
+                Vec::new(),
+            )
+            .await?
+        }
+        None => {
+            conn.send_bytes(Method::GET, None, "", &[], &[], Vec::new())
+                .await?
+        }
+    };
+
+    let status = resp.status();
+    if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+        let body = resp.text().await.unwrap_or_default();
+        let message = extract_s3_error_message(&body)
+            .unwrap_or_else(|| format!("Authentication failed (HTTP {})", status.as_u16()));
+        return Ok(S3ConnectResult::AuthFailed { message });
+    }
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format_http_error(status, &body));
+    }
+
+    if req.save_secret
+        && let (Some(id), Some(secret)) = (req.profile_id.clone(), req.secret.clone())
+        && !secret.is_empty()
+    {
+        crate::ssh::save_secret(Some(id), Some(Zeroizing::new(secret))).await;
+    }
+
+    let conn_id = Uuid::new_v4().to_string();
+    state.sessions.lock().unwrap().insert(conn_id.clone(), conn);
+    Ok(S3ConnectResult::Connected { conn_id })
+}
+
+#[tauri::command]
+pub async fn s3_disconnect(state: State<'_, S3Manager>, conn_id: String) -> CmdResult<()> {
+    state.sessions.lock().unwrap().remove(&conn_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn s3_home(state: State<'_, S3Manager>, conn_id: String) -> CmdResult<String> {
+    let conn = state.get(&conn_id)?;
+    Ok(match &conn.cfg.bucket {
+        Some(b) => format!("/{b}"),
+        None => "/".to_string(),
+    })
+}
+
+#[tauri::command]
+pub async fn s3_list(
+    state: State<'_, S3Manager>,
+    conn_id: String,
+    path: String,
+) -> CmdResult<Vec<FileEntry>> {
+    let conn = state.get(&conn_id)?;
+    let (bucket, key) = split_s3_path(&path)?;
+
+    let Some(bucket) = bucket else {
+        if let Some(ref fixed) = conn.cfg.bucket {
+            return Ok(vec![FileEntry {
+                name: fixed.clone(),
+                path: format!("/{fixed}"),
+                kind: EntryKind::Dir,
+                size: 0,
+                mtime: None,
+                perms: None,
+                uid: None,
+                gid: None,
+                target: None,
+            }]);
+        }
+        let resp = conn
+            .send_bytes(Method::GET, None, "", &[], &[], Vec::new())
+            .await?;
+        let status = resp.status();
+        let text = resp.text().await.map_err(|e| e.to_string())?;
+        if !status.is_success() {
+            return Err(format_http_error(status, &text));
+        }
+        return parse_list_buckets_xml(&text);
+    };
+
+    let prefix = if key.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", key.trim_end_matches('/'))
+    };
+
+    let mut entries = Vec::new();
+    let mut token: Option<String> = None;
+    for _ in 0..MAX_LIST_PAGES {
+        let mut query: Vec<(&str, &str)> = vec![("list-type", "2"), ("delimiter", "/")];
+        if !prefix.is_empty() {
+            query.push(("prefix", &prefix));
+        }
+        if let Some(ref t) = token {
+            query.push(("continuation-token", t.as_str()));
+        }
+        let resp = conn
+            .send_bytes(Method::GET, Some(&bucket), "", &query, &[], Vec::new())
+            .await?;
+        let status = resp.status();
+        let text = resp.text().await.map_err(|e| e.to_string())?;
+        if !status.is_success() {
+            return Err(format_http_error(status, &text));
+        }
+        let page = parse_list_objects_v2_xml(&text, &bucket, &prefix)?;
+        entries.extend(page.entries);
+        if page.is_truncated && page.next_continuation_token.is_some() {
+            token = page.next_continuation_token;
+        } else {
+            break;
+        }
+    }
+    sort_entries(&mut entries);
+    Ok(entries)
+}
+
+#[tauri::command]
+pub async fn s3_mkdir(state: State<'_, S3Manager>, conn_id: String, path: String) -> CmdResult<()> {
+    let conn = state.get(&conn_id)?;
+    let (bucket, key) = require_bucket_path(&path)?;
+    let target_key = if key.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", key.trim_end_matches('/'))
+    };
+    let resp = conn
+        .send_bytes(
+            Method::PUT,
+            Some(&bucket),
+            &target_key,
+            &[],
+            &[],
+            Vec::new(),
+        )
+        .await?;
+    let status = resp.status();
+    if !status.is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        return Err(format_http_error(status, &text));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn s3_delete(
+    state: State<'_, S3Manager>,
+    conn_id: String,
+    path: String,
+    is_dir: bool,
+) -> CmdResult<()> {
+    let conn = state.get(&conn_id)?;
+    let (bucket, key) = require_bucket_path(&path)?;
+
+    if key.is_empty() {
+        let resp = conn
+            .send_bytes(Method::DELETE, Some(&bucket), "", &[], &[], Vec::new())
+            .await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            return Err(format_http_error(status, &text));
+        }
+        return Ok(());
+    }
+
+    if !is_dir {
+        return conn.delete_object(&bucket, &key).await;
+    }
+
+    let prefix = format!("{}/", key.trim_end_matches('/'));
+    let mut keys = conn.list_all_keys(&bucket, &prefix).await?;
+    if !keys.iter().any(|k| k == &prefix) {
+        keys.push(prefix);
+    }
+    for k in keys {
+        conn.delete_object(&bucket, &k).await?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn s3_rename(
+    state: State<'_, S3Manager>,
+    conn_id: String,
+    from: String,
+    to: String,
+) -> CmdResult<()> {
+    let conn = state.get(&conn_id)?;
+    let (src_bucket, src_key) = require_bucket_path(&from)?;
+    let (dst_bucket, dst_key) = require_bucket_path(&to)?;
+    if src_key.is_empty() || dst_key.is_empty() {
+        return Err("err.fs.invalidPath".into());
+    }
+    if src_bucket == dst_bucket && src_key == dst_key {
+        return Ok(());
+    }
+
+    // Check if `from` is a folder prefix with child objects.
+    let src_prefix = format!("{}/", src_key.trim_end_matches('/'));
+    let dst_prefix = format!("{}/", dst_key.trim_end_matches('/'));
+    let folder_keys = conn.list_all_keys(&src_bucket, &src_prefix).await?;
+    if !folder_keys.is_empty() {
+        for k in folder_keys {
+            let suffix = k.strip_prefix(&src_prefix).unwrap_or("");
+            let new_key = format!("{dst_prefix}{suffix}");
+            conn.copy_object(&src_bucket, &k, &dst_bucket, &new_key)
+                .await?;
+            conn.delete_object(&src_bucket, &k).await?;
+        }
+        return Ok(());
+    }
+
+    conn.copy_object(&src_bucket, &src_key, &dst_bucket, &dst_key)
+        .await?;
+    conn.delete_object(&src_bucket, &src_key).await
+}
+
+#[tauri::command]
+pub async fn s3_read_text(
+    state: State<'_, S3Manager>,
+    conn_id: String,
+    path: String,
+) -> CmdResult<String> {
+    let conn = state.get(&conn_id)?;
+    let (bucket, key) = require_bucket_path(&path)?;
+    if key.is_empty() {
+        return Err("err.fs.invalidPath".into());
+    }
+
+    let resp = conn
+        .send_bytes(Method::GET, Some(&bucket), &key, &[], &[], Vec::new())
+        .await?;
+    let status = resp.status();
+    if !status.is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        return Err(format_http_error(status, &text));
+    }
+    read_capped_text(resp, "S3").await
+}
+
+#[tauri::command]
+pub async fn s3_write_text(
+    state: State<'_, S3Manager>,
+    conn_id: String,
+    path: String,
+    content: String,
+) -> CmdResult<()> {
+    let conn = state.get(&conn_id)?;
+    let (bucket, key) = require_bucket_path(&path)?;
+    if key.is_empty() {
+        return Err("err.fs.invalidPath".into());
+    }
+
+    let resp = conn
+        .send_bytes(
+            Method::PUT,
+            Some(&bucket),
+            &key,
+            &[],
+            &[],
+            content.into_bytes(),
+        )
+        .await?;
+    let status = resp.status();
+    if !status.is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        return Err(format_http_error(status, &text));
+    }
+    Ok(())
+}
+
+/// Reads a text response body of at most `TEXT_LIMIT` bytes.
+pub(crate) async fn read_capped_text(resp: reqwest::Response, proto: &str) -> CmdResult<String> {
+    if resp.content_length().is_some_and(|len| len > TEXT_LIMIT) {
+        return Err("err.fs.tooBig".into());
+    }
+    let mut buf = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("{proto} read failed: {e}"))?;
+        if buf.len().saturating_add(chunk.len()) as u64 > TEXT_LIMIT {
+            return Err("err.fs.tooBig".into());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    String::from_utf8(buf).map_err(|_| "err.fs.notUtf8".into())
+}
+
+/// Writes a download body into a part file next to `local` and renames it over `local` when complete: a failed
+/// transfer leaves an existing file untouched and removes the part. Reports `(done, total)` progress at most every
+/// `PROGRESS_INTERVAL`.
+pub(crate) async fn download_to_file<B: AsRef<[u8]>, E: std::fmt::Display>(
+    mut body: impl futures_util::Stream<Item = Result<B, E>> + Unpin,
+    total: u64,
+    local: &Path,
+    proto: &str,
+    progress: impl Fn(u64, u64),
+) -> CmdResult<()> {
+    if let Some(parent) = local.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("Failed to create directory: {e}"))?;
+    }
+
+    // A fixed-length name: appending to a long file name could exceed the file system's name limit.
+    let part = local.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()));
+    let _cleanup = RemovePart(&part);
+    let result = async {
+        let mut file = tokio::fs::File::create_new(&part)
+            .await
+            .map_err(|e| format!("Failed to create local file: {e}"))?;
+        progress(0, total);
+        let mut done: u64 = 0;
+        let mut last_emit = Instant::now();
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk.map_err(|e| format!("{proto} download failed: {e}"))?;
+            let chunk = chunk.as_ref();
+            file.write_all(chunk)
+                .await
+                .map_err(|e| format!("Failed to write local file: {e}"))?;
+            done += chunk.len() as u64;
+            if last_emit.elapsed() >= PROGRESS_INTERVAL {
+                progress(done, total.max(done));
+                last_emit = Instant::now();
+            }
+        }
+        file.flush()
+            .await
+            .map_err(|e| format!("Failed to flush local file: {e}"))?;
+        // On disk before the rename makes it the real file: a crash must not leave a renamed, empty file.
+        file.sync_all()
+            .await
+            .map_err(|e| format!("Failed to flush local file: {e}"))?;
+        // Closed first: Windows cannot rename an open file.
+        drop(file);
+        tokio::fs::rename(&part, local)
+            .await
+            .map_err(|e| format!("Failed to write local file: {e}"))?;
+        Ok::<_, String>(done)
+    }
+    .await;
+    let done = result?;
+    progress(done, total.max(done));
+    Ok(())
+}
+
+/// Removes the download part on every exit, including a dropped future (app exit); after the rename it is gone.
+struct RemovePart<'a>(&'a Path);
+
+impl Drop for RemovePart<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0);
+    }
+}
+
+/// Upload body streamed from `file` with progress events.
+pub(crate) fn progress_body(
+    app: &AppHandle,
+    transfer_id: &str,
+    current: &str,
+    file: tokio::fs::File,
+    total: u64,
+) -> Body {
+    let app_clone = app.clone();
+    let tid = transfer_id.to_string();
+    let cur = current.to_string();
+    let stream = futures_util::stream::try_unfold(
+        (file, 0u64, Instant::now()),
+        move |(mut f, mut sent, mut last_emit)| {
+            let app_c = app_clone.clone();
+            let tid_c = tid.clone();
+            let cur_c = cur.clone();
+            async move {
+                let mut buf = vec![0u8; TRANSFER_CHUNK];
+                let n = f.read(&mut buf).await?;
+                if n == 0 {
+                    return Ok::<_, std::io::Error>(None);
+                }
+                buf.truncate(n);
+                sent += n as u64;
+                if last_emit.elapsed() >= PROGRESS_INTERVAL {
+                    emit_progress(&app_c, &tid_c, sent, total, &cur_c);
+                    last_emit = Instant::now();
+                }
+                Ok(Some((buf, (f, sent, last_emit))))
+            }
+        },
+    );
+    Body::wrap_stream(stream)
+}
+
+#[tauri::command]
+pub async fn s3_download(
+    app: AppHandle,
+    state: State<'_, S3Manager>,
+    transfers: State<'_, SftpState>,
+    conn_id: String,
+    remote_path: String,
+    local_path: String,
+    transfer_id: String,
+) -> CmdResult<()> {
+    let local = require_absolute(&local_path)?;
+    let conn = state.get(&conn_id)?;
+    let (bucket, key) = require_bucket_path(&remote_path)?;
+    if key.is_empty() {
+        return Err("err.fs.invalidPath".into());
+    }
+
+    run_cancellable(&transfers, &transfer_id, async {
+        let resp = conn
+            .send_bytes(Method::GET, Some(&bucket), &key, &[], &[], Vec::new())
+            .await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            return Err(format_http_error(status, &text));
+        }
+
+        let total = resp.content_length().unwrap_or(0);
+        let current = key.rsplit('/').next().unwrap_or(&key);
+        download_to_file(resp.bytes_stream(), total, &local, "S3", |done, total| {
+            emit_progress(&app, &transfer_id, done, total, current)
+        })
+        .await
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn s3_upload(
+    app: AppHandle,
+    state: State<'_, S3Manager>,
+    transfers: State<'_, SftpState>,
+    conn_id: String,
+    local_path: String,
+    remote_path: String,
+    transfer_id: String,
+) -> CmdResult<()> {
+    let local = require_absolute(&local_path)?;
+    let conn = state.get(&conn_id)?;
+    let (bucket, key) = require_bucket_path(&remote_path)?;
+    if key.is_empty() {
+        return Err("err.fs.invalidPath".into());
+    }
+
+    run_cancellable(&transfers, &transfer_id, async {
+        let file = tokio::fs::File::open(&local)
+            .await
+            .map_err(|e| format!("Failed to open local file: {e}"))?;
+        let meta = file
+            .metadata()
+            .await
+            .map_err(|e| format!("Failed to stat local file: {e}"))?;
+        let total = meta.len();
+        let current = local
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&key)
+            .to_string();
+
+        emit_progress(&app, &transfer_id, 0, total, &current);
+
+        let resp = conn
+            .send_stream(
+                Method::PUT,
+                &bucket,
+                &key,
+                total,
+                progress_body(&app, &transfer_id, &current, file, total),
+            )
+            .await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            return Err(format_http_error(status, &text));
+        }
+        emit_progress(&app, &transfer_id, total, total, &current);
+        Ok(())
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sigv4_matches_aws_official_test_vector() {
+        // AWS S3 Signature Version 4 official example: GET /test.txt
+        // https://docs.aws.amazon.com/AmazonS3/latest/API/sig-v4-header-based-auth.html
+        let payload_hash = sha256_hex(b"");
+        assert_eq!(
+            payload_hash,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        let sig = sign_v4(&SigV4Request {
+            method: "GET",
+            canonical_uri: "/test.txt",
+            query_params: &[],
+            host_header: "examplebucket.s3.amazonaws.com",
+            extra_headers: &[("range", "bytes=0-9")],
+            payload_hash: &payload_hash,
+            access_key: "AKIAIOSFODNN7EXAMPLE",
+            secret_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            region: "us-east-1",
+            amz_date: "20130524T000000Z",
+            date_stamp: "20130524",
+        });
+        assert_eq!(
+            sig.authorization,
+            "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
+        );
+    }
+
+    #[test]
+    fn sigv4_list_bucket_query_vector() {
+        // AWS S3 official example: GET Bucket (List Objects) with lifecycle/prefix query params
+        let payload_hash = sha256_hex(b"");
+        let sig = sign_v4(&SigV4Request {
+            method: "GET",
+            canonical_uri: "/",
+            query_params: &[("max-keys", "2"), ("prefix", "J")],
+            host_header: "examplebucket.s3.amazonaws.com",
+            extra_headers: &[],
+            payload_hash: &payload_hash,
+            access_key: "AKIAIOSFODNN7EXAMPLE",
+            secret_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            region: "us-east-1",
+            amz_date: "20130524T000000Z",
+            date_stamp: "20130524",
+        });
+        assert_eq!(
+            sig.authorization,
+            "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"
+        );
+    }
+
+    fn part_files(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".part"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn download_replaces_the_target_only_when_complete() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("sub/file.txt");
+        let chunks: Vec<Result<&[u8], String>> = vec![Ok(b"new "), Ok(b"content")];
+        let last = std::sync::Mutex::new((0, 0));
+        download_to_file(
+            futures_util::stream::iter(chunks),
+            11,
+            &local,
+            "S3",
+            |done, total| *last.lock().unwrap() = (done, total),
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&local).unwrap(), b"new content");
+        assert_eq!(*last.lock().unwrap(), (11, 11));
+        assert!(part_files(local.parent().unwrap()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn failed_download_keeps_the_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("file.txt");
+        std::fs::write(&local, b"old content").unwrap();
+        let chunks: Vec<Result<&[u8], String>> = vec![Ok(b"partial"), Err("reset".into())];
+        let err = download_to_file(
+            futures_util::stream::iter(chunks),
+            100,
+            &local,
+            "S3",
+            |_, _| {},
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, "S3 download failed: reset");
+        assert_eq!(std::fs::read(&local).unwrap(), b"old content");
+        assert!(part_files(dir.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn dropped_download_removes_its_part() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("file.txt");
+        std::fs::write(&local, b"old content").unwrap();
+        let first: Vec<Result<&[u8], String>> = vec![Ok(b"partial")];
+        let body = futures_util::stream::iter(first).chain(futures_util::stream::pending());
+        let mut download = Box::pin(download_to_file(body, 100, &local, "S3", |_, _| {}));
+        // Run the download until its part exists, then drop it mid-transfer.
+        while part_files(dir.path()).is_empty() {
+            tokio::select! {
+                r = &mut download => panic!("download finished: {r:?}"),
+                _ = tokio::time::sleep(Duration::from_millis(5)) => {}
+            }
+        }
+        drop(download);
+        assert_eq!(std::fs::read(&local).unwrap(), b"old content");
+        assert!(part_files(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn amz_date_and_iso8601_roundtrip() {
+        assert_eq!(
+            unix_secs_to_amz_date(0),
+            ("19700101T000000Z".into(), "19700101".into())
+        );
+        assert_eq!(
+            unix_secs_to_amz_date(1_700_000_000),
+            ("20231114T221320Z".into(), "20231114".into())
+        );
+        assert_eq!(
+            parse_iso8601_mtime("2023-11-14T22:13:20.000Z"),
+            Some(1_700_000_000)
+        );
+        assert_eq!(parse_iso8601_mtime("invalid"), None);
+    }
+
+    #[test]
+    fn parse_list_buckets_response() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ListAllMyBucketsResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <Buckets>
+    <Bucket>
+      <Name>zeta-logs</Name>
+      <CreationDate>2023-11-14T22:13:20.000Z</CreationDate>
+    </Bucket>
+    <Bucket>
+      <Name>alpha-assets</Name>
+      <CreationDate>2024-01-01T00:00:00Z</CreationDate>
+    </Bucket>
+  </Buckets>
+</ListAllMyBucketsResult>"#;
+
+        let entries = parse_list_buckets_xml(xml).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].name, "alpha-assets");
+        assert_eq!(entries[0].path, "/alpha-assets");
+        assert_eq!(entries[0].kind, EntryKind::Dir);
+        assert_eq!(entries[1].name, "zeta-logs");
+        assert_eq!(entries[1].mtime, Some(1_700_000_000));
+    }
+
+    #[test]
+    fn parse_list_objects_v2_response() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <Name>my-bucket</Name>
+  <Prefix>docs/</Prefix>
+  <IsTruncated>true</IsTruncated>
+  <NextContinuationToken>tok123</NextContinuationToken>
+  <Contents>
+    <Key>docs/</Key>
+    <LastModified>2023-11-14T22:13:20.000Z</LastModified>
+    <Size>0</Size>
+  </Contents>
+  <Contents>
+    <Key>docs/readme.md</Key>
+    <LastModified>2023-11-14T22:13:20.000Z</LastModified>
+    <Size>4096</Size>
+  </Contents>
+  <CommonPrefixes>
+    <Prefix>docs/images/</Prefix>
+  </CommonPrefixes>
+</ListBucketResult>"#;
+
+        let page = parse_list_objects_v2_xml(xml, "my-bucket", "docs/").unwrap();
+        assert!(page.is_truncated);
+        assert_eq!(page.next_continuation_token.as_deref(), Some("tok123"));
+        assert_eq!(page.entries.len(), 2);
+
+        let file = page
+            .entries
+            .iter()
+            .find(|e| e.kind == EntryKind::File)
+            .unwrap();
+        assert_eq!(file.name, "readme.md");
+        assert_eq!(file.path, "/my-bucket/docs/readme.md");
+        assert_eq!(file.size, 4096);
+        assert_eq!(file.mtime, Some(1_700_000_000));
+
+        let dir = page
+            .entries
+            .iter()
+            .find(|e| e.kind == EntryKind::Dir)
+            .unwrap();
+        assert_eq!(dir.name, "images");
+        assert_eq!(dir.path, "/my-bucket/docs/images");
+    }
+
+    #[test]
+    fn path_splitting() {
+        assert_eq!(split_s3_path("/").unwrap(), (None, String::new()));
+        assert_eq!(split_s3_path("").unwrap(), (None, String::new()));
+        assert_eq!(
+            split_s3_path("/my-bucket").unwrap(),
+            (Some("my-bucket".into()), String::new())
+        );
+        assert_eq!(
+            split_s3_path("/my-bucket/a/b/c.txt").unwrap(),
+            (Some("my-bucket".into()), "a/b/c.txt".into())
+        );
+        assert!(split_s3_path("/my-bucket/../etc/passwd").is_err());
+        assert!(split_s3_path("/my-bucket/bad\0key").is_err());
+    }
+
+    #[test]
+    fn connect_result_json_shape() {
+        let ok = serde_json::to_value(S3ConnectResult::Connected {
+            conn_id: "c1".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            ok,
+            serde_json::json!({ "status": "connected", "connId": "c1" })
+        );
+
+        let need = serde_json::to_value(S3ConnectResult::NeedSecret).unwrap();
+        assert_eq!(need, serde_json::json!({ "status": "needSecret" }));
+
+        let fail = serde_json::to_value(S3ConnectResult::AuthFailed {
+            message: "bad key".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            fail,
+            serde_json::json!({ "status": "authFailed", "message": "bad key" })
+        );
+    }
+}

@@ -11,11 +11,15 @@ use crate::ssh::SshState;
 use crate::types::CmdResult;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+const LIST_TIMEOUT: Duration = Duration::from_secs(8);
 /// /proc/mounts and df can be long on servers with many mount points (k8s/docker).
 const OUTPUT_LIMIT: usize = 256 * 1024;
+const LIST_OUTPUT_LIMIT: usize = 1024 * 1024;
 const FAILED: &str = "err.stats.failed";
 const MAX_DISKS: usize = 8;
 const MAX_PORTS: usize = 12;
+const MAX_CONTAINERS: usize = 200;
+const MAX_SERVICES: usize = 200;
 
 /// Fixed command (no user input). Since the user's login shell may be fish/csh,
 /// everything runs inside `sh -c`; sections are separated by `@@name` lines. In containers the root (`/`) may be
@@ -32,6 +36,18 @@ echo @@net; cat /proc/net/dev; echo @@who; who 2>/dev/null; \
 echo @@mounts; grep -E \"^/dev/| zfs |^overlay / \" /proc/mounts; \
 echo @@df; df -kPl -x tmpfs -x devtmpfs -x squashfs 2>/dev/null || df -kP / 2>/dev/null; \
 echo @@ports; (ss -tlnpH 2>/dev/null || ss -tlnH 2>/dev/null) | head -n 40'";
+
+/// Fixed read-only command: checks docker then podman, prints runtime marker + tab-delimited container rows.
+const CONTAINERS_CMD: &str = "env LC_ALL=C sh -c '\
+if command -v docker >/dev/null 2>&1; then \
+  out=$(docker ps -a --format \"{{.ID}}\\t{{.Names}}\\t{{.Image}}\\t{{.State}}\\t{{.Status}}\\t{{.Ports}}\" 2>/dev/null) && { echo @@runtime:docker; [ -n \"$out\" ] && printf \"%s\\n\" \"$out\" | head -n 200; exit 0; }; \
+fi; \
+if command -v podman >/dev/null 2>&1; then \
+  out=$(podman ps -a --format \"{{.ID}}\\t{{.Names}}\\t{{.Image}}\\t{{.State}}\\t{{.Status}}\\t{{.Ports}}\" 2>/dev/null) && { echo @@runtime:podman; [ -n \"$out\" ] && printf \"%s\\n\" \"$out\" | head -n 200; exit 0; }; \
+fi'";
+
+/// Fixed read-only command: lists systemd service units if systemctl is installed and reachable.
+const SERVICES_CMD: &str = "env LC_ALL=C sh -c 'command -v systemctl >/dev/null 2>&1 && systemctl list-units --type=service --all --no-pager --no-legend --plain 2>/dev/null || true'";
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -73,6 +89,28 @@ pub struct Disk {
     pub used: u64,
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ContainerInfo {
+    pub id: String,
+    pub name: String,
+    pub image: String,
+    pub state: String,
+    pub status: String,
+    pub ports: String,
+    pub runtime: String,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceInfo {
+    pub unit: String,
+    pub load: String,
+    pub active: String,
+    pub sub: String,
+    pub description: String,
+}
+
 /// Counters for rate calculation; the remote /proc/uptime is the clock (independent of network latency).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Sample {
@@ -93,30 +131,40 @@ pub fn drop_conn(state: &StatsState, conn_id: &str) {
     state.prev.lock().unwrap().remove(conn_id);
 }
 
-#[tauri::command]
-pub async fn ssh_stats(
-    ssh: State<'_, SshState>,
-    st: State<'_, StatsState>,
-    conn_id: String,
-) -> CmdResult<ServerStats> {
-    let handle = ssh.handle(&conn_id)?;
+async fn run_ssh_cmd(
+    ssh: &SshState,
+    conn_id: &str,
+    cmd: &str,
+    timeout: Duration,
+    output_limit: usize,
+) -> CmdResult<Vec<u8>> {
+    let handle = ssh.handle(conn_id)?;
     // One deadline for all steps so polls do not pile up on a stuck connection.
-    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    let deadline = tokio::time::Instant::now() + timeout;
     let timed_out = || "err.stats.timeout".to_string();
     let mut ch = tokio::time::timeout_at(deadline, handle.channel_open_session())
         .await
         .map_err(|_| timed_out())?
         .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
     let run = async {
-        ch.exec(true, STATS_CMD)
+        ch.exec(true, cmd)
             .await
             .map_err(|e| crate::err!("err.stats.exec", error = e))?;
-        read_output(&mut ch).await
+        read_output(&mut ch, output_limit).await
     };
     let out = tokio::time::timeout_at(deadline, run).await;
     // Still polled once past the deadline, so the close request is queued unless the connection is stuck.
     let _ = tokio::time::timeout_at(deadline, ch.close()).await;
-    let out = out.map_err(|_| timed_out())??;
+    out.map_err(|_| timed_out())?
+}
+
+#[tauri::command]
+pub async fn ssh_stats(
+    ssh: State<'_, SshState>,
+    st: State<'_, StatsState>,
+    conn_id: String,
+) -> CmdResult<ServerStats> {
+    let out = run_ssh_cmd(&ssh, &conn_id, STATS_CMD, TIMEOUT, OUTPUT_LIMIT).await?;
 
     let (mut stats, sample) = decode_stats(&out)?;
     let mut prev = st.prev.lock().unwrap();
@@ -130,6 +178,40 @@ pub async fn ssh_stats(
     Ok(stats)
 }
 
+#[tauri::command]
+pub async fn ssh_list_containers(
+    ssh: State<'_, SshState>,
+    conn_id: String,
+) -> CmdResult<Vec<ContainerInfo>> {
+    let out = run_ssh_cmd(
+        &ssh,
+        &conn_id,
+        CONTAINERS_CMD,
+        LIST_TIMEOUT,
+        LIST_OUTPUT_LIMIT,
+    )
+    .await?;
+    let text = String::from_utf8_lossy(&out);
+    Ok(parse_containers(&text))
+}
+
+#[tauri::command]
+pub async fn ssh_list_services(
+    ssh: State<'_, SshState>,
+    conn_id: String,
+) -> CmdResult<Vec<ServiceInfo>> {
+    let out = run_ssh_cmd(
+        &ssh,
+        &conn_id,
+        SERVICES_CMD,
+        LIST_TIMEOUT,
+        LIST_OUTPUT_LIMIT,
+    )
+    .await?;
+    let text = String::from_utf8_lossy(&out);
+    Ok(parse_services(&text))
+}
+
 fn decode_stats(out: &[u8]) -> CmdResult<(ServerStats, Sample)> {
     let text = String::from_utf8_lossy(out);
     if text.trim() == "@@unsupported" {
@@ -139,13 +221,13 @@ fn decode_stats(out: &[u8]) -> CmdResult<(ServerStats, Sample)> {
 }
 
 /// Only stdout is read; stderr is skipped.
-async fn read_output(ch: &mut Channel<Msg>) -> CmdResult<Vec<u8>> {
+async fn read_output(ch: &mut Channel<Msg>, limit: usize) -> CmdResult<Vec<u8>> {
     let mut out = Vec::new();
     while let Some(msg) = ch.wait().await {
         match msg {
             ChannelMsg::Data { data } => {
                 out.extend_from_slice(&data);
-                if out.len() > OUTPUT_LIMIT {
+                if out.len() > limit {
                     return Err(FAILED.into());
                 }
             }
@@ -433,6 +515,135 @@ fn cpu_percent(prev: (u64, u64), cur: (u64, u64)) -> Option<f64> {
     let total = cur.0.checked_sub(prev.0).filter(|t| *t > 0)?;
     let idle = cur.1.checked_sub(prev.1)?.min(total);
     Some((total - idle) as f64 * 100.0 / total as f64)
+}
+
+/// Parses `CONTAINERS_CMD` output (`@@runtime:docker` / `@@runtime:podman` followed by
+/// tab-delimited `ID\tNames\tImage\tState\tStatus\tPorts` rows), capped at `MAX_CONTAINERS`.
+pub fn parse_containers(out: &str) -> Vec<ContainerInfo> {
+    let mut runtime: Option<&str> = None;
+    let mut containers = Vec::new();
+
+    for raw_line in out.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(rt) = trimmed.strip_prefix("@@runtime:") {
+            let rt = rt.trim();
+            runtime = matches!(rt, "docker" | "podman").then_some(rt);
+            continue;
+        }
+        let Some(rt) = runtime else {
+            continue;
+        };
+        if containers.len() >= MAX_CONTAINERS {
+            break;
+        }
+        let mut cols = line.split('\t');
+        let Some(id) = cols.next().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let Some(name) = cols.next().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let Some(image) = cols.next().map(str::trim) else {
+            continue;
+        };
+        let Some(state) = cols.next().map(str::trim) else {
+            continue;
+        };
+        let Some(status) = cols.next().map(str::trim) else {
+            continue;
+        };
+        let ports = cols.next().unwrap_or("").trim();
+
+        containers.push(ContainerInfo {
+            id: id.to_string(),
+            name: name.to_string(),
+            image: image.to_string(),
+            state: state.to_string(),
+            status: status.to_string(),
+            ports: ports.to_string(),
+            runtime: rt.to_string(),
+        });
+    }
+
+    containers
+}
+
+fn split_first_token(s: &str) -> Option<(&str, &str)> {
+    let s = s.trim_start();
+    if s.is_empty() {
+        return None;
+    }
+    match s.find(char::is_whitespace) {
+        Some(idx) => Some((&s[..idx], &s[idx..])),
+        None => Some((s, "")),
+    }
+}
+
+fn service_priority(s: &ServiceInfo) -> u8 {
+    if s.active == "failed" || s.sub == "failed" {
+        0
+    } else if s.active == "active" && s.sub == "running" {
+        1
+    } else if matches!(
+        s.active.as_str(),
+        "active" | "activating" | "reloading" | "deactivating"
+    ) {
+        2
+    } else {
+        3
+    }
+}
+
+/// Parses `systemctl list-units --type=service --all --no-pager --no-legend --plain` output
+/// into `ServiceInfo`, prioritizing failed and active services and capping at `MAX_SERVICES`.
+pub fn parse_services(out: &str) -> Vec<ServiceInfo> {
+    let mut services = Vec::new();
+
+    for raw_line in out.lines() {
+        let line = raw_line
+            .trim()
+            .trim_start_matches(['●', '×', '*'])
+            .trim_start();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((unit, rest)) = split_first_token(line) else {
+            continue;
+        };
+        let Some((load, rest)) = split_first_token(rest) else {
+            continue;
+        };
+        if unit == "UNIT" && load == "LOAD" {
+            continue;
+        }
+        let Some((active, rest)) = split_first_token(rest) else {
+            continue;
+        };
+        let Some((sub, rest)) = split_first_token(rest) else {
+            continue;
+        };
+        let description = rest.trim();
+
+        services.push(ServiceInfo {
+            unit: unit.to_string(),
+            load: load.to_string(),
+            active: active.to_string(),
+            sub: sub.to_string(),
+            description: description.to_string(),
+        });
+    }
+
+    services.sort_by(|a, b| {
+        service_priority(a)
+            .cmp(&service_priority(b))
+            .then_with(|| a.unit.cmp(&b.unit))
+    });
+    services.truncate(MAX_SERVICES);
+    services
 }
 
 #[cfg(test)]
@@ -1005,5 +1216,227 @@ ESTAB  0 0   10.0.0.1:22 10.0.0.2:55555
         assert_eq!(parsed.len(), MAX_PORTS);
         assert_eq!(parsed[0].port, 443);
         assert_eq!(parsed[0].process.as_deref(), Some("caddy"));
+    }
+
+    #[test]
+    fn parses_docker_and_podman_containers() {
+        let docker_out = "\
+@@runtime:docker
+a1b2c3d4e5f6\tnginx-proxy\tnginx:alpine\trunning\tUp 3 hours\t0.0.0.0:80->80/tcp, :::80->80/tcp
+f6e5d4c3b2a1\tredis-cache\tredis:7\texited\tExited (0) 2 days ago\t
+998877665544\tworker\tapp:latest\trunning\tUp 10 minutes
+";
+        let containers = parse_containers(docker_out);
+        assert_eq!(
+            containers,
+            vec![
+                ContainerInfo {
+                    id: "a1b2c3d4e5f6".into(),
+                    name: "nginx-proxy".into(),
+                    image: "nginx:alpine".into(),
+                    state: "running".into(),
+                    status: "Up 3 hours".into(),
+                    ports: "0.0.0.0:80->80/tcp, :::80->80/tcp".into(),
+                    runtime: "docker".into(),
+                },
+                ContainerInfo {
+                    id: "f6e5d4c3b2a1".into(),
+                    name: "redis-cache".into(),
+                    image: "redis:7".into(),
+                    state: "exited".into(),
+                    status: "Exited (0) 2 days ago".into(),
+                    ports: "".into(),
+                    runtime: "docker".into(),
+                },
+                ContainerInfo {
+                    id: "998877665544".into(),
+                    name: "worker".into(),
+                    image: "app:latest".into(),
+                    state: "running".into(),
+                    status: "Up 10 minutes".into(),
+                    ports: "".into(),
+                    runtime: "docker".into(),
+                },
+            ]
+        );
+
+        let podman_out = "@@runtime:podman\r\n1234567890ab\tpg\tpostgres:16\trunning\tUp 5 days\t127.0.0.1:5432->5432/tcp\r\n";
+        let podman = parse_containers(podman_out);
+        assert_eq!(
+            podman,
+            vec![ContainerInfo {
+                id: "1234567890ab".into(),
+                name: "pg".into(),
+                image: "postgres:16".into(),
+                state: "running".into(),
+                status: "Up 5 days".into(),
+                ports: "127.0.0.1:5432->5432/tcp".into(),
+                runtime: "podman".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn containers_cap_and_missing_runtime() {
+        // Missing runtime, empty output, or unknown runtime returns empty list.
+        assert!(parse_containers("").is_empty());
+        assert!(parse_containers("   \n\n").is_empty());
+        assert!(parse_containers("@@runtime:docker\n").is_empty());
+        assert!(parse_containers("a1b2c3\tweb\tnginx\trunning\tUp 1m\t80/tcp\n").is_empty());
+        assert!(
+            parse_containers("@@runtime:nerdctl\na1b2c3\tweb\tnginx\trunning\tUp 1m\t80/tcp\n")
+                .is_empty()
+        );
+
+        // Malformed lines are skipped; long lists are capped at MAX_CONTAINERS (200).
+        let mut long =
+            String::from("@@runtime:docker\nmalformed-line\n\tmissing-id\timg\trunning\tUp\t\n");
+        for i in 0..250 {
+            long.push_str(&format!(
+                "id{i:04}\tapp-{i:04}\tnginx:latest\trunning\tUp {i} minutes\t\n"
+            ));
+        }
+        let parsed = parse_containers(&long);
+        assert_eq!(parsed.len(), MAX_CONTAINERS);
+        assert_eq!(parsed[0].id, "id0000");
+        assert_eq!(parsed[MAX_CONTAINERS - 1].id, "id0199");
+    }
+
+    #[test]
+    fn parses_systemd_services_with_bullets_and_priority() {
+        let out = "\
+  UNIT                          LOAD      ACTIVE   SUB     DESCRIPTION
+  apt-daily.service             loaded    inactive dead    Daily apt download activities
+  ssh.service                   loaded    active   running OpenBSD Secure Shell server
+● backup.service                loaded    failed   failed  Nightly backup job with extra words
+  network-online.service        loaded    active   exited  Wait for Network to be Configured
+  nginx.service                 loaded    active   running A high performance web server and a reverse proxy server
+× crasher.service               loaded    failed   failed
+  not-found.service             not-found inactive dead    not-found.service
+";
+        let services = parse_services(out);
+        assert_eq!(
+            services,
+            vec![
+                ServiceInfo {
+                    unit: "backup.service".into(),
+                    load: "loaded".into(),
+                    active: "failed".into(),
+                    sub: "failed".into(),
+                    description: "Nightly backup job with extra words".into(),
+                },
+                ServiceInfo {
+                    unit: "crasher.service".into(),
+                    load: "loaded".into(),
+                    active: "failed".into(),
+                    sub: "failed".into(),
+                    description: "".into(),
+                },
+                ServiceInfo {
+                    unit: "nginx.service".into(),
+                    load: "loaded".into(),
+                    active: "active".into(),
+                    sub: "running".into(),
+                    description: "A high performance web server and a reverse proxy server".into(),
+                },
+                ServiceInfo {
+                    unit: "ssh.service".into(),
+                    load: "loaded".into(),
+                    active: "active".into(),
+                    sub: "running".into(),
+                    description: "OpenBSD Secure Shell server".into(),
+                },
+                ServiceInfo {
+                    unit: "network-online.service".into(),
+                    load: "loaded".into(),
+                    active: "active".into(),
+                    sub: "exited".into(),
+                    description: "Wait for Network to be Configured".into(),
+                },
+                ServiceInfo {
+                    unit: "apt-daily.service".into(),
+                    load: "loaded".into(),
+                    active: "inactive".into(),
+                    sub: "dead".into(),
+                    description: "Daily apt download activities".into(),
+                },
+                ServiceInfo {
+                    unit: "not-found.service".into(),
+                    load: "not-found".into(),
+                    active: "inactive".into(),
+                    sub: "dead".into(),
+                    description: "not-found.service".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn services_empty_and_capped_with_priority() {
+        assert!(parse_services("").is_empty());
+        assert!(parse_services("   \n\t\n").is_empty());
+        assert!(parse_services("short line\n").is_empty());
+
+        // 220 inactive services alphabetically before a failed and a running service:
+        // failed and running must be preserved within the 200 cap.
+        let mut out = String::new();
+        for i in 0..220 {
+            out.push_str(&format!(
+                "  aaa-{i:03}.service loaded inactive dead Inactive service {i}\n"
+            ));
+        }
+        out.push_str("  zzz-running.service loaded active running Running service\n");
+        out.push_str("● zzz-failed.service loaded failed failed Failed service\n");
+
+        let services = parse_services(&out);
+        assert_eq!(services.len(), MAX_SERVICES);
+        assert_eq!(services[0].unit, "zzz-failed.service");
+        assert_eq!(services[1].unit, "zzz-running.service");
+        assert_eq!(services[2].unit, "aaa-000.service");
+    }
+
+    #[test]
+    fn container_and_service_json_camel_case() {
+        let c = serde_json::to_value(ContainerInfo {
+            id: "abc".into(),
+            name: "web".into(),
+            image: "nginx".into(),
+            state: "running".into(),
+            status: "Up 1m".into(),
+            ports: "80/tcp".into(),
+            runtime: "docker".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            c,
+            serde_json::json!({
+                "id": "abc",
+                "name": "web",
+                "image": "nginx",
+                "state": "running",
+                "status": "Up 1m",
+                "ports": "80/tcp",
+                "runtime": "docker",
+            })
+        );
+
+        let s = serde_json::to_value(ServiceInfo {
+            unit: "ssh.service".into(),
+            load: "loaded".into(),
+            active: "active".into(),
+            sub: "running".into(),
+            description: "OpenBSD Secure Shell server".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            s,
+            serde_json::json!({
+                "unit": "ssh.service",
+                "load": "loaded",
+                "active": "active",
+                "sub": "running",
+                "description": "OpenBSD Secure Shell server",
+            })
+        );
     }
 }

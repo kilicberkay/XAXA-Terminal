@@ -25,7 +25,8 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 
 use super::{
-    Conflict, FtpConnectRequest, FtpState, ftp_connect, ftp_disconnect, ftp_download, ftp_upload,
+    FolderPolicy, FtpConnectRequest, FtpState, ftp_connect, ftp_disconnect, ftp_download,
+    ftp_upload,
 };
 use crate::profiles::Protocol;
 use crate::sftp::SftpState;
@@ -281,9 +282,9 @@ fn test_tls(dir: &Path) -> Option<(TlsAcceptor, String)> {
     ])) {
         return None;
     }
-    let cert = rustls_pki_types::CertificateDer::from(std::fs::read(&cert).ok()?);
-    let fingerprint = super::cert_fingerprint(&cert);
-    let key = rustls_pki_types::PrivatePkcs8KeyDer::from(std::fs::read(&key).ok()?);
+    let cert = rustls::pki_types::CertificateDer::from(std::fs::read(&cert).ok()?);
+    let fingerprint = crate::tls::cert_fingerprint(&cert);
+    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(std::fs::read(&key).ok()?);
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ServerConfig::builder_with_provider(provider)
@@ -625,7 +626,7 @@ async fn transfer_throughput() {
                                 format!("/up/{case}"),
                                 id,
                                 false,
-                                Some(Conflict::Overwrite),
+                                Some(FolderPolicy::Overwrite),
                             )
                             .await;
                         } else {
@@ -640,7 +641,7 @@ async fn transfer_throughput() {
                                 local,
                                 id,
                                 false,
-                                Some(Conflict::Overwrite),
+                                Some(FolderPolicy::Overwrite),
                                 Some(parallel),
                             )
                             .await;

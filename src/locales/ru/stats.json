@@ -47,5 +47,12 @@
   "stats.load1m": "Нагр. 1м",
   "stats.network": "Сеть",
   "stats.uptimeLabel": "Время работы",
-  "stats.disks": "Диски"
+  "stats.disks": "Диски",
+  "stats.tabOverview": "Обзор",
+  "stats.tabContainers": "Контейнеры",
+  "stats.tabServices": "Службы",
+  "stats.noContainers": "Контейнеры не найдены",
+  "stats.noServices": "Службы systemd не найдены",
+  "stats.shell": "Оболочка",
+  "stats.logs": "Журнал"
 }

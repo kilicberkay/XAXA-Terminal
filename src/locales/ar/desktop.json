@@ -1,0 +1,18 @@
+{
+  "desktop.sshTunnel": "نفق SSH",
+  "desktop.releaseHint": "Ctrl+Alt+Home لتحرير التركيز",
+  "desktop.scale": "تبديل وضع التحجيم",
+  "desktop.scaleTitle": "تبديل ملاءمة / 1:1",
+  "desktop.scaleFit": "ملاءمة",
+  "desktop.viewOnly": "عرض فقط",
+  "desktop.specialKeys": "إرسال مفاتيح خاصة",
+  "desktop.keys": "المفاتيح",
+  "desktop.keySuper": "Super / Win",
+  "desktop.syncClipboard": "إرسال الحافظة إلى البعيد",
+  "desktop.clipboardSent": "تم إرسال الحافظة إلى سطح المكتب البعيد",
+  "desktop.screenshot": "حفظ لقطة شاشة (PNG)",
+  "desktop.screenshotSaved": "تم حفظ لقطة الشاشة",
+  "desktop.refresh": "تحديث الشاشة",
+  "desktop.fullscreen": "ملء الشاشة",
+  "desktop.canvasLabel": "سطح المكتب البعيد: {target}"
+}

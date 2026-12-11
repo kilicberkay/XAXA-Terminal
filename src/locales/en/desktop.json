@@ -1,0 +1,18 @@
+{
+  "desktop.sshTunnel": "SSH tunnel",
+  "desktop.releaseHint": "Ctrl+Alt+Home to release",
+  "desktop.scale": "Toggle scale mode",
+  "desktop.scaleTitle": "Toggle Fit / 1:1 scaling",
+  "desktop.scaleFit": "Fit",
+  "desktop.viewOnly": "View only",
+  "desktop.specialKeys": "Send special keys",
+  "desktop.keys": "Keys",
+  "desktop.keySuper": "Super / Win",
+  "desktop.syncClipboard": "Send clipboard to remote",
+  "desktop.clipboardSent": "Clipboard sent to remote desktop",
+  "desktop.screenshot": "Save screenshot (PNG)",
+  "desktop.screenshotSaved": "Screenshot saved",
+  "desktop.refresh": "Refresh screen",
+  "desktop.fullscreen": "Toggle fullscreen",
+  "desktop.canvasLabel": "Remote desktop: {target}"
+}

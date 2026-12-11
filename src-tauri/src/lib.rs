@@ -6,10 +6,13 @@ mod fs_local;
 mod ftp;
 mod importers;
 mod keygen;
+mod known_hosts;
 mod launch;
 mod local;
 mod net;
 mod profiles;
+mod rdp;
+mod s3;
 mod scp;
 mod secrets;
 mod serial;
@@ -20,9 +23,12 @@ mod sshconfig;
 mod stats;
 mod telnet;
 mod term;
+mod tls;
 mod totp;
 mod types;
 mod vault;
+mod vnc;
+mod webdav;
 mod x11;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -184,8 +190,10 @@ fn set_start_minimized(app: AppHandle, enabled: bool) -> types::CmdResult<()> {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         std::fs::write(&path, b"1").map_err(|e| e.to_string())?;
-    } else if path.exists() {
-        let _ = std::fs::remove_file(&path);
+    } else if let Err(e) = std::fs::remove_file(&path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(e.to_string());
     }
     Ok(())
 }
@@ -482,6 +490,10 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "ssh_disconnect",
     "ssh_probe",
     "ftp_disconnect",
+    "s3_disconnect",
+    "webdav_disconnect",
+    "vnc_disconnect",
+    "rdp_disconnect",
     "ssh_auth_cancel",
     "session_log_stop",
     "forward_stop",
@@ -499,9 +511,14 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
 /// and remote edits, FTP, session logs and the remaining external edits. Used on quit and on vault reset.
 pub(crate) fn close_all_sessions(app: &tauri::AppHandle) {
     app.state::<term::Terminals>().close_all();
+    // VNC & RDP sessions may tunnel over SSH: stop them before SSH connections are closed.
+    vnc::VncManager::drop_all(app);
+    rdp::RdpManager::drop_all(app);
     // SSH connections are closed cleanly first (readers can pass final output to the log), logs last.
     ssh::SshState::drop_all(app);
     ftp::FtpState::drop_all(app);
+    s3::S3Manager::drop_all(app);
+    webdav::WebDavManager::drop_all(app);
     session_log::stop_all();
     external_edit::drop_all(app);
 }
@@ -574,6 +591,10 @@ pub fn run() {
         .manage(forward::ForwardState::default())
         .manage(stats::StatsState::default())
         .manage(ftp::FtpState::default())
+        .manage(s3::S3Manager::default())
+        .manage(webdav::WebDavManager::default())
+        .manage(vnc::VncManager::default())
+        .manage(rdp::RdpManager::default())
         .manage(external_edit::EditState::default())
         .manage(CloseToTray::default())
         .manage(QuitConfirm::default())
@@ -703,6 +724,10 @@ pub fn run() {
             vault::history_clear,
             profiles::secret_set,
             profiles::secret_clear,
+            secrets::secret_set_ssh_key,
+            secrets::secret_import_ssh_key_file,
+            secrets::secret_has_ssh_key,
+            secrets::secret_delete_ssh_key,
             profiles::totp_set,
             profiles::totp_clear,
             profiles::proxy_secret_set,
@@ -718,6 +743,7 @@ pub fn run() {
             fs_local::cmd::fs_read_text,
             fs_local::cmd::fs_read_bytes,
             fs_local::cmd::fs_write_text,
+            fs_local::cmd::fs_write_temp_image,
             fs_local::cmd::fs_reveal,
             ssh::ssh_connect,
             ssh::ssh_default_keys,
@@ -730,8 +756,8 @@ pub fn run() {
             session_log::session_log_stop,
             session_log::session_log_path,
             session_log::session_log_default_dir,
-            vault::known_hosts_list,
-            vault::known_hosts_remove,
+            known_hosts::known_hosts_list,
+            known_hosts::known_hosts_remove,
             ssh::ssh_open_shell,
             sftp::sftp_home,
             sftp::sftp_list,
@@ -746,6 +772,7 @@ pub fn run() {
             sftp::sftp_read_text,
             sftp::sftp_read_bytes,
             sftp::sftp_write_text,
+            sftp::sftp_write_text_sudo,
             sftp::sftp_download,
             sftp::sftp_drag_prepare,
             sftp::sftp_drag_start,
@@ -777,6 +804,41 @@ pub fn run() {
             ftp::ftp_transfer_cancel,
             ftp::ftp_transfer_pause,
             ftp::ftp_chmod,
+            s3::s3_connect,
+            s3::s3_disconnect,
+            s3::s3_home,
+            s3::s3_list,
+            s3::s3_mkdir,
+            s3::s3_delete,
+            s3::s3_rename,
+            s3::s3_read_text,
+            s3::s3_write_text,
+            s3::s3_download,
+            s3::s3_upload,
+            webdav::webdav_connect,
+            webdav::webdav_disconnect,
+            webdav::webdav_home,
+            webdav::webdav_list,
+            webdav::webdav_mkdir,
+            webdav::webdav_delete,
+            webdav::webdav_rename,
+            webdav::webdav_read_text,
+            webdav::webdav_write_text,
+            webdav::webdav_download,
+            webdav::webdav_upload,
+            vnc::vnc_connect,
+            vnc::vnc_disconnect,
+            vnc::vnc_pointer,
+            vnc::vnc_key,
+            vnc::vnc_clipboard,
+            vnc::vnc_request_refresh,
+            vnc::vnc_set_view_only,
+            rdp::rdp_connect,
+            rdp::rdp_trust_cert,
+            rdp::rdp_disconnect,
+            rdp::rdp_pointer,
+            rdp::rdp_key,
+            rdp::rdp_set_view_only,
             forward::forward_start,
             forward::forward_stop,
             forward::forward_list,
@@ -786,6 +848,8 @@ pub fn run() {
             importers::import_putty,
             importers::import_winscp,
             stats::ssh_stats,
+            stats::ssh_list_containers,
+            stats::ssh_list_services,
             external_edit::external_edit_open,
             external_edit::external_edit_local,
             external_edit::external_edit_stop,
@@ -896,6 +960,8 @@ mod tests {
             "local_shells",
             "ssh_probe",
             "ftp_disconnect",
+            "vnc_disconnect",
+            "rdp_disconnect",
             "set_quit_confirm",
             "app_quit",
             "app_show",
@@ -914,6 +980,8 @@ mod tests {
             "ssh_keygen",
             "ssh_copy_id",
             "ssh_stats",
+            "ssh_list_containers",
+            "ssh_list_services",
             "ftp_connect",
             "ftp_list",
             "telnet_open",
@@ -931,6 +999,12 @@ mod tests {
             "profile_restore",
             "trash_empty",
             "launch_take",
+            "rdp_connect",
+            "rdp_trust_cert",
+            "rdp_pointer",
+            "rdp_key",
+            "rdp_set_view_only",
+            "vnc_set_view_only",
             "unknown",
         ] {
             assert!(!allowed_while_locked(bad), "{bad}");
