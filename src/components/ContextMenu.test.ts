@@ -205,7 +205,7 @@ describe("ContextMenu — submenus, disabled items and filter", () => {
 
   it("long menus get a filter field matching label and hint; Enter runs the first match", async () => {
     const run = vi.fn();
-    const items: MenuItem[] = Array.from({ length: 13 }, (_, i) => ({
+    const items: MenuItem[] = Array.from({ length: 16 }, (_, i) => ({
       label: `host-${i}`,
       icon: "server",
       hint: i === 7 ? "Staging" : undefined,
@@ -226,5 +226,29 @@ describe("ContextMenu — submenus, disabled items and filter", () => {
   it("short menus have no filter field", () => {
     setup();
     expect(screen.queryByRole("searchbox")).toBeNull();
+  });
+
+  it("a 15-item menu (e.g. a session row) has no filter field and focuses its first item", async () => {
+    const items: MenuItem[] = Array.from({ length: 15 }, (_, i) => ({ label: `item-${i}`, icon: "server", run: vi.fn() }));
+    render(ContextMenu, { x: 0, y: 0, items, onclose: vi.fn() });
+    await tick();
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(document.activeElement).toBe(item("item-0"));
+  });
+
+  it("typing a letter moves focus to the next item starting with it, wrapping around", async () => {
+    setup([{ label: "Duplicate", icon: "copy", run: vi.fn() }]);
+    await tick();
+    const menu = screen.getByRole("menu");
+    await fireEvent.keyDown(menu, { key: "d" });
+    expect(document.activeElement).toBe(item("Delete"));
+    await fireEvent.keyDown(menu, { key: "D" });
+    expect(document.activeElement).toBe(item("Duplicate"));
+    await fireEvent.keyDown(menu, { key: "d" });
+    expect(document.activeElement).toBe(item("Delete"));
+    await fireEvent.keyDown(menu, { key: "c" });
+    expect(document.activeElement).toBe(item("Copy path"));
+    await fireEvent.keyDown(menu, { key: "z" });
+    expect(document.activeElement).toBe(item("Copy path"));
   });
 });
