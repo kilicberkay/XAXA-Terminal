@@ -1,33 +1,31 @@
 //! WebDAV / WebDAVS backend (Nextcloud, ownCloud, Synology/QNAP NAS, Apache/nginx mod_dav).
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
-use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use futures_util::StreamExt;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use reqwest::header::{
     AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue,
 };
-use reqwest::{Body, Client, Method, StatusCode};
+use reqwest::{Client, Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use url::Url;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
-use crate::s3::{aws_uri_encode, install_rustls_provider, parse_iso8601_mtime};
-use crate::sftp::{TEXT_LIMIT, emit_progress};
-use crate::types::{CmdResult, EntryKind, FileEntry, sort_entries};
-
-const TRANSFER_CHUNK: usize = 256 * 1024;
-const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
+use crate::s3::{
+    aws_uri_encode, clean_virtual_path, download_to_file, install_rustls_provider,
+    parse_iso8601_mtime, progress_body, push_xml_ref, read_capped_text,
+};
+use crate::sftp::{emit_progress, require_absolute};
+use crate::types::{
+    CmdResult, EntryKind, FileEntry, days_from_civil, percent_decode, sort_entries,
+};
 
 const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:">
@@ -90,13 +88,9 @@ pub struct WebDavManager {
 }
 
 impl WebDavManager {
-    pub fn disconnect_all(&self) {
-        self.sessions.lock().unwrap().clear();
-    }
-
     pub fn drop_all<R: tauri::Runtime>(app: &AppHandle<R>) {
         if let Some(mgr) = app.try_state::<WebDavManager>() {
-            mgr.disconnect_all();
+            mgr.sessions.lock().unwrap().clear();
         }
     }
 
@@ -116,31 +110,15 @@ pub(crate) fn normalize_base_path(raw: Option<&str>) -> CmdResult<String> {
     let Some(p) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(String::new());
     };
-    if p.chars().any(char::is_control) {
-        return Err("err.fs.invalidPath".into());
-    }
-    let trimmed = p.trim_matches('/');
+    let trimmed = clean_virtual_path(p)?;
     if trimmed.is_empty() {
         return Ok(String::new());
-    }
-    if trimmed.split('/').any(|seg| seg == "..") {
-        return Err("err.fs.invalidPath".into());
     }
     Ok(format!("/{trimmed}"))
 }
 
 fn normalize_virtual_path(path: &str) -> CmdResult<String> {
-    if path.chars().any(char::is_control) {
-        return Err("err.fs.invalidPath".into());
-    }
-    let trimmed = path.trim().trim_matches('/');
-    if trimmed.is_empty() {
-        return Ok("/".to_string());
-    }
-    if trimmed.split('/').any(|seg| seg == "..") {
-        return Err("err.fs.invalidPath".into());
-    }
-    Ok(format!("/{trimmed}"))
+    Ok(format!("/{}", clean_virtual_path(path)?))
 }
 
 fn encode_path_segments(path: &str) -> String {
@@ -176,45 +154,6 @@ pub(crate) fn join_webdav_url(
     let mut url = origin.clone();
     url.set_path(&encoded);
     Ok(url)
-}
-
-fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = (y - era * 400) as u64;
-    let m = m as u64;
-    let d = d as u64;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + (doe as i64) - 719_468
 }
 
 /// Parses RFC 1123 HTTP dates (`Tue, 14 Nov 2023 22:13:20 GMT`) or ISO-8601 timestamps.
@@ -284,25 +223,6 @@ fn href_to_virtual_path(href: &str, base_path: &str) -> Option<String> {
         Some("/".to_string())
     } else {
         Some(format!("/{norm}"))
-    }
-}
-
-fn push_xml_ref(out: &mut String, e: &quick_xml::events::BytesRef<'_>) {
-    if let Ok(Some(ch)) = e.resolve_char_ref() {
-        out.push(ch);
-        return;
-    }
-    match e.xml10_content().as_ref() {
-        "amp" => out.push('&'),
-        "lt" => out.push('<'),
-        "gt" => out.push('>'),
-        "quot" => out.push('"'),
-        "apos" => out.push('\''),
-        other => {
-            out.push('&');
-            out.push_str(other);
-            out.push(';');
-        }
     }
 }
 
@@ -720,19 +640,7 @@ pub async fn webdav_read_text(
     if !status.is_success() {
         return Err(format_status_error("GET", status));
     }
-    if resp.content_length().is_some_and(|len| len > TEXT_LIMIT) {
-        return Err("err.fs.tooBig".into());
-    }
-    let mut buf = Vec::new();
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("WebDAV read failed: {e}"))?;
-        if buf.len().saturating_add(chunk.len()) as u64 > TEXT_LIMIT {
-            return Err("err.fs.tooBig".into());
-        }
-        buf.extend_from_slice(&chunk);
-    }
-    String::from_utf8(buf).map_err(|_| "err.fs.notUtf8".into())
+    read_capped_text(resp, "WebDAV").await
 }
 
 #[tauri::command]
@@ -769,6 +677,7 @@ pub async fn webdav_download(
     local_path: String,
     transfer_id: String,
 ) -> CmdResult<()> {
+    let local = require_absolute(&local_path)?;
     let conn = state.get(&conn_id)?;
     let url = conn.url_for(&remote_path, false)?;
     let headers = conn.base_headers()?;
@@ -786,39 +695,14 @@ pub async fn webdav_download(
 
     let total = resp.content_length().unwrap_or(0);
     let current = remote_path.rsplit('/').next().unwrap_or(&remote_path);
-    let local = Path::new(&local_path);
-    if let Some(parent) = local.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|e| format!("Failed to create directory: {e}"))?;
-    }
-
-    let mut file = tokio::fs::File::create(local)
-        .await
-        .map_err(|e| format!("Failed to create local file: {e}"))?;
-
-    emit_progress(&app, &transfer_id, 0, total, current);
-    let mut done: u64 = 0;
-    let mut last_emit = Instant::now();
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("WebDAV download failed: {e}"))?;
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| format!("Failed to write local file: {e}"))?;
-        done += chunk.len() as u64;
-        if last_emit.elapsed() >= PROGRESS_INTERVAL {
-            emit_progress(&app, &transfer_id, done, total.max(done), current);
-            last_emit = Instant::now();
-        }
-    }
-    file.flush()
-        .await
-        .map_err(|e| format!("Failed to flush local file: {e}"))?;
-    emit_progress(&app, &transfer_id, done, total.max(done), current);
-    Ok(())
+    download_to_file(
+        resp.bytes_stream(),
+        total,
+        &local,
+        "WebDAV",
+        |done, total| emit_progress(&app, &transfer_id, done, total, current),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -830,11 +714,12 @@ pub async fn webdav_upload(
     remote_path: String,
     transfer_id: String,
 ) -> CmdResult<()> {
+    let local = require_absolute(&local_path)?;
     let conn = state.get(&conn_id)?;
     let url = conn.url_for(&remote_path, false)?;
     let mut headers = conn.base_headers()?;
 
-    let file = tokio::fs::File::open(&local_path)
+    let file = tokio::fs::File::open(&local)
         .await
         .map_err(|e| format!("Failed to open local file: {e}"))?;
     let meta = file
@@ -842,7 +727,7 @@ pub async fn webdav_upload(
         .await
         .map_err(|e| format!("Failed to stat local file: {e}"))?;
     let total = meta.len();
-    let current = Path::new(&local_path)
+    let current = local
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or(&remote_path)
@@ -855,37 +740,11 @@ pub async fn webdav_upload(
 
     emit_progress(&app, &transfer_id, 0, total, &current);
 
-    let app_clone = app.clone();
-    let tid = transfer_id.clone();
-    let cur = current.clone();
-    let stream = futures_util::stream::try_unfold(
-        (file, 0u64, Instant::now()),
-        move |(mut f, mut sent, mut last_emit)| {
-            let app_c = app_clone.clone();
-            let tid_c = tid.clone();
-            let cur_c = cur.clone();
-            async move {
-                let mut buf = vec![0u8; TRANSFER_CHUNK];
-                let n = f.read(&mut buf).await?;
-                if n == 0 {
-                    return Ok::<_, std::io::Error>(None);
-                }
-                buf.truncate(n);
-                sent += n as u64;
-                if last_emit.elapsed() >= PROGRESS_INTERVAL {
-                    emit_progress(&app_c, &tid_c, sent, total, &cur_c);
-                    last_emit = Instant::now();
-                }
-                Ok(Some((buf, (f, sent, last_emit))))
-            }
-        },
-    );
-
     let resp = conn
         .client
         .request(Method::PUT, url)
         .headers(headers)
-        .body(Body::wrap_stream(stream))
+        .body(progress_body(&app, &transfer_id, &current, file, total))
         .send()
         .await
         .map_err(|e| format!("WebDAV upload failed: {e}"))?;

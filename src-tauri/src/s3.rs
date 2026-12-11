@@ -22,8 +22,8 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::secrets;
-use crate::sftp::{TEXT_LIMIT, emit_progress};
-use crate::types::{CmdResult, EntryKind, FileEntry, sort_entries};
+use crate::sftp::{TEXT_LIMIT, emit_progress, require_absolute};
+use crate::types::{CmdResult, EntryKind, FileEntry, civil, days_from_civil, sort_entries};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -90,13 +90,9 @@ pub struct S3Manager {
 }
 
 impl S3Manager {
-    pub fn disconnect_all(&self) {
-        self.sessions.lock().unwrap().clear();
-    }
-
     pub fn drop_all<R: tauri::Runtime>(app: &AppHandle<R>) {
         if let Some(mgr) = app.try_state::<S3Manager>() {
-            mgr.disconnect_all();
+            mgr.sessions.lock().unwrap().clear();
         }
     }
 
@@ -158,39 +154,11 @@ pub(crate) fn aws_uri_encode(input: &str, encode_slash: bool) -> String {
 }
 
 /// Converts Unix timestamp (seconds) to `(YYYYMMDDTHHMMSSZ, YYYYMMDD)` in UTC.
-/// Uses Howard Hinnant's civil-from-days algorithm.
 pub(crate) fn unix_secs_to_amz_date(secs: u64) -> (String, String) {
-    let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
-    let hour = rem / 3600;
-    let min = (rem % 3600) / 60;
-    let sec = rem % 60;
-
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-
+    let [y, m, d, hour, min, sec] = civil(secs as i64);
     let date_stamp = format!("{y:04}{m:02}{d:02}");
     let amz_date = format!("{date_stamp}T{hour:02}{min:02}{sec:02}Z");
     (amz_date, date_stamp)
-}
-
-fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = (y - era * 400) as u64;
-    let m = m as u64;
-    let d = d as u64;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + (doe as i64) - 719_468
 }
 
 /// Parses ISO-8601 UTC timestamps returned by S3 (`2023-11-14T22:13:20.000Z` or `2023-11-14T22:13:20Z`).
@@ -393,18 +361,24 @@ fn build_request_target(
     Ok((url, host_header, canonical_uri))
 }
 
-/// Splits a virtual S3 path like `"/"`, `"/my-bucket"`, `"/my-bucket/dir/file.txt"`
-/// into `(Option<bucket>, key)`.
-pub(crate) fn split_s3_path(path: &str) -> CmdResult<(Option<String>, String)> {
+/// A virtual path without surrounding whitespace and slashes; control characters and `..` segments are refused.
+pub(crate) fn clean_virtual_path(path: &str) -> CmdResult<&str> {
     if path.chars().any(char::is_control) {
         return Err("err.fs.invalidPath".into());
     }
     let trimmed = path.trim().trim_matches('/');
-    if trimmed.is_empty() {
-        return Ok((None, String::new()));
-    }
     if trimmed.split('/').any(|seg| seg == "..") {
         return Err("err.fs.invalidPath".into());
+    }
+    Ok(trimmed)
+}
+
+/// Splits a virtual S3 path like `"/"`, `"/my-bucket"`, `"/my-bucket/dir/file.txt"`
+/// into `(Option<bucket>, key)`.
+pub(crate) fn split_s3_path(path: &str) -> CmdResult<(Option<String>, String)> {
+    let trimmed = clean_virtual_path(path)?;
+    if trimmed.is_empty() {
+        return Ok((None, String::new()));
     }
     match trimmed.split_once('/') {
         Some((bucket, key)) => Ok((Some(bucket.to_string()), key.to_string())),
@@ -452,7 +426,7 @@ async fn stored_s3_secret(
 
 // ---------- XML Parsing ----------
 
-fn push_xml_ref(out: &mut String, e: &quick_xml::events::BytesRef<'_>) {
+pub(crate) fn push_xml_ref(out: &mut String, e: &quick_xml::events::BytesRef<'_>) {
     if let Ok(Some(ch)) = e.resolve_char_ref() {
         out.push(ch);
         return;
@@ -1248,20 +1222,7 @@ pub async fn s3_read_text(
         let text = resp.text().await.unwrap_or_default();
         return Err(format_http_error(status, &text));
     }
-    if resp.content_length().is_some_and(|len| len > TEXT_LIMIT) {
-        return Err("err.fs.tooBig".into());
-    }
-
-    let mut buf = Vec::new();
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("S3 read failed: {e}"))?;
-        if buf.len().saturating_add(chunk.len()) as u64 > TEXT_LIMIT {
-            return Err("err.fs.tooBig".into());
-        }
-        buf.extend_from_slice(&chunk);
-    }
-    String::from_utf8(buf).map_err(|_| "err.fs.notUtf8".into())
+    read_capped_text(resp, "S3").await
 }
 
 #[tauri::command]
@@ -1295,33 +1256,33 @@ pub async fn s3_write_text(
     Ok(())
 }
 
-#[tauri::command]
-pub async fn s3_download(
-    app: AppHandle,
-    state: State<'_, S3Manager>,
-    conn_id: String,
-    remote_path: String,
-    local_path: String,
-    transfer_id: String,
+/// Reads a text response body of at most `TEXT_LIMIT` bytes.
+pub(crate) async fn read_capped_text(resp: reqwest::Response, proto: &str) -> CmdResult<String> {
+    if resp.content_length().is_some_and(|len| len > TEXT_LIMIT) {
+        return Err("err.fs.tooBig".into());
+    }
+    let mut buf = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("{proto} read failed: {e}"))?;
+        if buf.len().saturating_add(chunk.len()) as u64 > TEXT_LIMIT {
+            return Err("err.fs.tooBig".into());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    String::from_utf8(buf).map_err(|_| "err.fs.notUtf8".into())
+}
+
+/// Writes a download body into a part file next to `local` and renames it over `local` when complete: a failed
+/// transfer leaves an existing file untouched and removes the part. Reports `(done, total)` progress at most every
+/// `PROGRESS_INTERVAL`.
+pub(crate) async fn download_to_file<B: AsRef<[u8]>, E: std::fmt::Display>(
+    mut body: impl futures_util::Stream<Item = Result<B, E>> + Unpin,
+    total: u64,
+    local: &Path,
+    proto: &str,
+    progress: impl Fn(u64, u64),
 ) -> CmdResult<()> {
-    let conn = state.get(&conn_id)?;
-    let (bucket, key) = require_bucket_path(&remote_path)?;
-    if key.is_empty() {
-        return Err("err.fs.invalidPath".into());
-    }
-
-    let resp = conn
-        .send_bytes(Method::GET, Some(&bucket), &key, &[], &[], Vec::new())
-        .await?;
-    let status = resp.status();
-    if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
-        return Err(format_http_error(status, &text));
-    }
-
-    let total = resp.content_length().unwrap_or(0);
-    let current = key.rsplit('/').next().unwrap_or(&key);
-    let local = Path::new(&local_path);
     if let Some(parent) = local.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -1330,66 +1291,68 @@ pub async fn s3_download(
             .map_err(|e| format!("Failed to create directory: {e}"))?;
     }
 
-    let mut file = tokio::fs::File::create(local)
-        .await
-        .map_err(|e| format!("Failed to create local file: {e}"))?;
-
-    emit_progress(&app, &transfer_id, 0, total, current);
-    let mut done: u64 = 0;
-    let mut last_emit = Instant::now();
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("S3 download failed: {e}"))?;
-        file.write_all(&chunk)
+    // A fixed-length name: appending to a long file name could exceed the file system's name limit.
+    let part = local.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()));
+    let _cleanup = RemovePart(&part);
+    let result = async {
+        let mut file = tokio::fs::File::create_new(&part)
+            .await
+            .map_err(|e| format!("Failed to create local file: {e}"))?;
+        progress(0, total);
+        let mut done: u64 = 0;
+        let mut last_emit = Instant::now();
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk.map_err(|e| format!("{proto} download failed: {e}"))?;
+            let chunk = chunk.as_ref();
+            file.write_all(chunk)
+                .await
+                .map_err(|e| format!("Failed to write local file: {e}"))?;
+            done += chunk.len() as u64;
+            if last_emit.elapsed() >= PROGRESS_INTERVAL {
+                progress(done, total.max(done));
+                last_emit = Instant::now();
+            }
+        }
+        file.flush()
+            .await
+            .map_err(|e| format!("Failed to flush local file: {e}"))?;
+        // On disk before the rename makes it the real file: a crash must not leave a renamed, empty file.
+        file.sync_all()
+            .await
+            .map_err(|e| format!("Failed to flush local file: {e}"))?;
+        // Closed first: Windows cannot rename an open file.
+        drop(file);
+        tokio::fs::rename(&part, local)
             .await
             .map_err(|e| format!("Failed to write local file: {e}"))?;
-        done += chunk.len() as u64;
-        if last_emit.elapsed() >= PROGRESS_INTERVAL {
-            emit_progress(&app, &transfer_id, done, total.max(done), current);
-            last_emit = Instant::now();
-        }
+        Ok::<_, String>(done)
     }
-    file.flush()
-        .await
-        .map_err(|e| format!("Failed to flush local file: {e}"))?;
-    emit_progress(&app, &transfer_id, done, total.max(done), current);
+    .await;
+    let done = result?;
+    progress(done, total.max(done));
     Ok(())
 }
 
-#[tauri::command]
-pub async fn s3_upload(
-    app: AppHandle,
-    state: State<'_, S3Manager>,
-    conn_id: String,
-    local_path: String,
-    remote_path: String,
-    transfer_id: String,
-) -> CmdResult<()> {
-    let conn = state.get(&conn_id)?;
-    let (bucket, key) = require_bucket_path(&remote_path)?;
-    if key.is_empty() {
-        return Err("err.fs.invalidPath".into());
+/// Removes the download part on every exit, including a dropped future (app exit); after the rename it is gone.
+struct RemovePart<'a>(&'a Path);
+
+impl Drop for RemovePart<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0);
     }
+}
 
-    let file = tokio::fs::File::open(&local_path)
-        .await
-        .map_err(|e| format!("Failed to open local file: {e}"))?;
-    let meta = file
-        .metadata()
-        .await
-        .map_err(|e| format!("Failed to stat local file: {e}"))?;
-    let total = meta.len();
-    let current = Path::new(&local_path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(&key)
-        .to_string();
-
-    emit_progress(&app, &transfer_id, 0, total, &current);
-
+/// Upload body streamed from `file` with progress events.
+pub(crate) fn progress_body(
+    app: &AppHandle,
+    transfer_id: &str,
+    current: &str,
+    file: tokio::fs::File,
+    total: u64,
+) -> Body {
     let app_clone = app.clone();
-    let tid = transfer_id.clone();
-    let cur = current.clone();
+    let tid = transfer_id.to_string();
+    let cur = current.to_string();
     let stream = futures_util::stream::try_unfold(
         (file, 0u64, Instant::now()),
         move |(mut f, mut sent, mut last_emit)| {
@@ -1412,9 +1375,82 @@ pub async fn s3_upload(
             }
         },
     );
+    Body::wrap_stream(stream)
+}
+
+#[tauri::command]
+pub async fn s3_download(
+    app: AppHandle,
+    state: State<'_, S3Manager>,
+    conn_id: String,
+    remote_path: String,
+    local_path: String,
+    transfer_id: String,
+) -> CmdResult<()> {
+    let local = require_absolute(&local_path)?;
+    let conn = state.get(&conn_id)?;
+    let (bucket, key) = require_bucket_path(&remote_path)?;
+    if key.is_empty() {
+        return Err("err.fs.invalidPath".into());
+    }
 
     let resp = conn
-        .send_stream(Method::PUT, &bucket, &key, total, Body::wrap_stream(stream))
+        .send_bytes(Method::GET, Some(&bucket), &key, &[], &[], Vec::new())
+        .await?;
+    let status = resp.status();
+    if !status.is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        return Err(format_http_error(status, &text));
+    }
+
+    let total = resp.content_length().unwrap_or(0);
+    let current = key.rsplit('/').next().unwrap_or(&key);
+    download_to_file(resp.bytes_stream(), total, &local, "S3", |done, total| {
+        emit_progress(&app, &transfer_id, done, total, current)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn s3_upload(
+    app: AppHandle,
+    state: State<'_, S3Manager>,
+    conn_id: String,
+    local_path: String,
+    remote_path: String,
+    transfer_id: String,
+) -> CmdResult<()> {
+    let local = require_absolute(&local_path)?;
+    let conn = state.get(&conn_id)?;
+    let (bucket, key) = require_bucket_path(&remote_path)?;
+    if key.is_empty() {
+        return Err("err.fs.invalidPath".into());
+    }
+
+    let file = tokio::fs::File::open(&local)
+        .await
+        .map_err(|e| format!("Failed to open local file: {e}"))?;
+    let meta = file
+        .metadata()
+        .await
+        .map_err(|e| format!("Failed to stat local file: {e}"))?;
+    let total = meta.len();
+    let current = local
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&key)
+        .to_string();
+
+    emit_progress(&app, &transfer_id, 0, total, &current);
+
+    let resp = conn
+        .send_stream(
+            Method::PUT,
+            &bucket,
+            &key,
+            total,
+            progress_body(&app, &transfer_id, &current, file, total),
+        )
         .await?;
     let status = resp.status();
     if !status.is_success() {
@@ -1478,6 +1514,74 @@ mod tests {
             sig.authorization,
             "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"
         );
+    }
+
+    fn part_files(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".part"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn download_replaces_the_target_only_when_complete() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("sub/file.txt");
+        let chunks: Vec<Result<&[u8], String>> = vec![Ok(b"new "), Ok(b"content")];
+        let last = std::sync::Mutex::new((0, 0));
+        download_to_file(
+            futures_util::stream::iter(chunks),
+            11,
+            &local,
+            "S3",
+            |done, total| *last.lock().unwrap() = (done, total),
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&local).unwrap(), b"new content");
+        assert_eq!(*last.lock().unwrap(), (11, 11));
+        assert!(part_files(local.parent().unwrap()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn failed_download_keeps_the_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("file.txt");
+        std::fs::write(&local, b"old content").unwrap();
+        let chunks: Vec<Result<&[u8], String>> = vec![Ok(b"partial"), Err("reset".into())];
+        let err = download_to_file(
+            futures_util::stream::iter(chunks),
+            100,
+            &local,
+            "S3",
+            |_, _| {},
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, "S3 download failed: reset");
+        assert_eq!(std::fs::read(&local).unwrap(), b"old content");
+        assert!(part_files(dir.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn dropped_download_removes_its_part() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("file.txt");
+        std::fs::write(&local, b"old content").unwrap();
+        let first: Vec<Result<&[u8], String>> = vec![Ok(b"partial")];
+        let body = futures_util::stream::iter(first).chain(futures_util::stream::pending());
+        let mut download = Box::pin(download_to_file(body, 100, &local, "S3", |_, _| {}));
+        // Run the download until its part exists, then drop it mid-transfer.
+        while part_files(dir.path()).is_empty() {
+            tokio::select! {
+                r = &mut download => panic!("download finished: {r:?}"),
+                _ = tokio::time::sleep(Duration::from_millis(5)) => {}
+            }
+        }
+        drop(download);
+        assert_eq!(std::fs::read(&local).unwrap(), b"old content");
+        assert!(part_files(dir.path()).is_empty());
     }
 
     #[test]

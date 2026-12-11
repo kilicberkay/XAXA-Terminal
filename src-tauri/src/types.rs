@@ -39,6 +39,61 @@ pub fn sort_entries(entries: &mut [FileEntry]) {
     });
 }
 
+/// Seconds since the epoch → [year, month, day, hour, minute, second] in UTC (H. Hinnant's civil_from_days).
+pub(crate) fn civil(secs: i64) -> [i64; 6] {
+    let (days, sod) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    let z = days + 719_468;
+    let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    [year, month, day, sod / 3600, sod % 3600 / 60, sod % 60]
+}
+
+/// Days since the epoch of a proleptic Gregorian date (H. Hinnant's days_from_civil).
+pub(crate) fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m = m as u64;
+    let d = d as u64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + (doe as i64) - 719_468
+}
+
+/// Lossy `%XX` decoding: invalid escapes are kept as is, invalid UTF-8 becomes U+FFFD.
+pub(crate) fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(hi), Some(lo)) = (hex_val(b[i + 1]), hex_val(b[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+pub(crate) fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 /// Command error: short user-facing message; an `err!` key translated by the UI, or plain text.
 pub type CmdResult<T> = Result<T, String>;
 
@@ -73,6 +128,15 @@ pub fn read_bytes_capped(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, 
         return Err(ReadCappedErr::TooBig);
     }
     Ok(buf)
+}
+
+/// [`read_bytes_capped`] with the usual file-read errors (`invalidPath`, `sftp.tooBig`, `fs.read`).
+pub fn read_capped(path: &std::path::Path, limit: u64) -> CmdResult<Vec<u8>> {
+    read_bytes_capped(path, limit).map_err(|e| match e {
+        ReadCappedErr::NotFile => "err.fs.invalidPath".to_string(),
+        ReadCappedErr::TooBig => "err.sftp.tooBig".to_string(),
+        ReadCappedErr::Io(io) => crate::err!("err.fs.read", error = io),
+    })
 }
 
 /// Error text translated by the UI: `err.<key>` or `err.<key>|{"name":"value"}`
