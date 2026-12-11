@@ -790,7 +790,7 @@
         aria-invalid={!!err("name")}
         aria-describedby={err("name") ? "pf-name-err" : undefined}
       />
-      {#if err("name")}<p id="pf-name-err" class="field-error">{err("name")}</p>{/if}
+      {#if err("name")}<p id="pf-name-err" class="field-error" role="alert">{err("name")}</p>{/if}
     </div>
     <div class="col-span-3">
       <label class="label" for="pf-group">{t("profile.group")}</label>
@@ -840,7 +840,7 @@
           aria-invalid={!!err("host")}
           aria-describedby={err("host") ? "pf-host-err" : undefined}
         />
-        {#if err("host")}<p id="pf-host-err" class="field-error">{err("host")}</p>{/if}
+        {#if err("host")}<p id="pf-host-err" class="field-error" role="alert">{err("host")}</p>{/if}
       </div>
       <div class="col-span-3">
         <label class="label" for="pf-s3-region">{t("profile.s3Region")}</label>
@@ -869,7 +869,7 @@
           aria-invalid={!!err("host")}
           aria-describedby={err("host") ? "pf-host-err" : undefined}
         />
-        {#if err("host")}<p id="pf-host-err" class="field-error">{err("host")}</p>{/if}
+        {#if err("host")}<p id="pf-host-err" class="field-error" role="alert">{err("host")}</p>{/if}
       </div>
       {#if isSerial}
         <div class="col-span-2">
@@ -916,7 +916,7 @@
             aria-invalid={!!err("port")}
             aria-describedby={err("port") ? "pf-port-err" : undefined}
           />
-          {#if err("port")}<p id="pf-port-err" class="field-error">{err("port")}</p>{/if}
+          {#if err("port")}<p id="pf-port-err" class="field-error" role="alert">{err("port")}</p>{/if}
         </div>
       {/if}
       {#if isWebDav}
@@ -961,7 +961,7 @@
           aria-invalid={!!err("username")}
           aria-describedby={err("username") ? "pf-user-err" : undefined}
         />
-        {#if err("username")}<p id="pf-user-err" class="field-error">{err("username")}</p>{/if}
+        {#if err("username")}<p id="pf-user-err" class="field-error" role="alert">{err("username")}</p>{/if}
       </div>
     {/if}
 
@@ -1029,7 +1029,7 @@
             </button>
           </div>
           <KeygenPanel bind:open={keygenOpen} onkey={(path) => (f.keyPath = path)} />
-          {#if err("keyPath")}<p id="pf-key-err" class="field-error">{err("keyPath")}</p>{/if}
+          {#if err("keyPath")}<p id="pf-key-err" class="field-error" role="alert">{err("keyPath")}</p>{/if}
           {#if isPublicKey}
             <p class="help flex items-center gap-1.5 text-warn-fg" role="status">
               <Icon name="alert" size={12} class="text-warn-strong" />
