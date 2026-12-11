@@ -2,6 +2,24 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.9.14]
+
+Security and polish release: resetting the vault now closes every live session, FTPS certificates are pinned by fingerprint, SFTP saves never truncate a file in place, deb/rpm installs learn about new versions, and many sidebar, settings and status bar fixes. Existing profiles and vaults load unchanged.
+
+- **Security**:
+  - Resetting the vault from the lock screen closes all open terminals, SSH, SFTP and FTP sessions, port forwards, X11 forwarding and external edits. Before, reset followed by creating a new vault gave access to the previous owner's live sessions without the old password.
+  - FTPS/FTPES: accepting an invalid certificate now pins its SHA-256 fingerprint for that host and port (stored in the vault, like SSH host keys) instead of accepting any certificate for the rest of the tab. The prompt shows the host, the reason (unknown CA, expired, wrong hostname) and the fingerprint; a changed certificate shows a warning that must be confirmed. Valid certificates still connect without a prompt.
+  - SFTP: saving a text file into a folder that is not writable is refused and the file stays unchanged, instead of being overwritten in place (a disconnect mid-write could leave it empty or partial). When a replace fails and its rollback fails too, the error names the backup file.
+- **Updates on Linux packages**: `.deb` and `.rpm` installs now check for updates (with the same consent and setting) and show the new version with an "Open release page" button to download the new package. They still never download or install by themselves.
+- **Report a bug**: a bug button in the status bar (and the command palette action) opens a prefilled GitHub issue form with only the app version and OS. Nothing is sent automatically.
+- **Sidebar**: a plain click selects a single host without opening the bulk bar, which now appears for two or more selected rows (Ctrl/Cmd+click, Shift+click, Shift+arrows, Ctrl+A). Clicking empty space clears the selection, hidden rows (search, collapsed group, deleted) leave it, and arrow keys reach collapsed group headers. The session list shows a loading state and an error with Retry.
+- **Settings**: the settings dialog keeps one fixed size across categories; only its content scrolls, starting at the top for each category.
+- **Context menus**: only long menus (more than 15 items) show the filter box; short menus such as the session menu open without it. Focused menus support first-letter type-ahead.
+- **Undo and workspaces**: Undo toasts for resetting all shortcuts, deleting a highlight rule or a file manager bookmark, and clearing recent sessions. Workspaces are deleted with Shift+Enter (with Undo) instead of Shift+click, a taken name gets a number instead of being overwritten, and the toast says when the 20-workspace limit dropped the oldest one.
+- **Status bar and UI**: the status bar fits narrow tab windows (text truncates, secondary buttons hide), multi-exec buttons say what they do, and the "connection lost" toast closes once auto-reconnect succeeds. Workspace, expect rule and status bar texts are translated in all languages, expect rule fields have accessible names, and right-to-left layouts mirror forwarding arrows and the toast timer.
+- **Dependencies**: updated `russh` (0.66; same key exchange and cipher order, no CBC or SHA-1 key exchange), `aes`, `sha2` and `windows`.
+- Release and CI hardening: releases are built only from commits on main that passed CI.
+
 ## [0.9.13]
 
 Command line and link launcher, workspaces, serial, SCP and expect support, UX guardrails for production servers, and portable and package-manager builds. Existing profiles and vaults load unchanged.
