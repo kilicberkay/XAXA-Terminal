@@ -206,6 +206,7 @@ const cases: Case[] = [
   ["ftpConnect", [ftpReq], "ftp_connect", { req: ftpReq }],
   ["ftpTrustCert", ["h", 990, "AB:CD"], "ftp_trust_cert", { host: "h", port: 990, fingerprint: "AB:CD" }],
   ["ftpDisconnect", ["f1"], "ftp_disconnect", { connId: "f1" }],
+  ["rdpTrustCert", ["h", 3389, "AB:CD"], "rdp_trust_cert", { host: "h", port: 3389, fingerprint: "AB:CD" }],
   ["ftpHome", ["f1"], "ftp_home", { connId: "f1" }],
   ["ftpList", ["f1", "/"], "ftp_list", { connId: "f1", path: "/" }],
   ["ftpMkdir", ["f1", "/d"], "ftp_mkdir", { connId: "f1", path: "/d" }],

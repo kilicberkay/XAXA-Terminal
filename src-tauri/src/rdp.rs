@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::Mutex as StdMutex;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -25,11 +25,13 @@ use ironrdp_tokio::{FramedWrite as _, TokioFramed};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _, ReadBuf};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use tokio_rustls::client::TlsStream;
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::ftp::RejectedCert;
 use crate::profiles::Protocol;
 use crate::ssh::{self, SshState};
 use crate::types::CmdResult;
@@ -150,6 +152,15 @@ pub enum RdpConnectResult {
     NeedSecret,
     AuthFailed {
         message: String,
+    },
+    /// The server certificate failed verification and is not the pinned one: the frontend shows the
+    /// FTPS trust prompt and calls `rdp_trust_cert`. A non-empty `previous` means the certificate changed.
+    CertUntrusted {
+        host: String,
+        port: u16,
+        fingerprint: String,
+        reason: &'static str,
+        previous: String,
     },
 }
 
@@ -352,6 +363,61 @@ fn tls_server_name(host: &str) -> &str {
         .unwrap_or(host)
 }
 
+/// Vault key of a pinned RDP certificate: the FTPS key with an `rdp:` prefix, so an RDP and an FTPS server
+/// on the same host:port never share a pin.
+fn rdp_cert_pin_key(host: &str, port: u16) -> String {
+    format!("rdp:{}", crate::ftp::cert_pin_key(host, port))
+}
+
+/// The certificate's subjectPublicKey bits, which CredSSP binds to (what `ironrdp_tls::upgrade` returned),
+/// decoded with ironrdp's own X.509 parser so no extra dependency is needed.
+fn server_public_key(cert: &[u8]) -> Result<Vec<u8>, String> {
+    use ironrdp::pdu::rdp::server_license::ServerCertificate;
+    use ironrdp::pdu::rdp::server_license::cert::{CertificateType, X509CertificateChain};
+    ServerCertificate {
+        issued_permanently: true,
+        certificate: CertificateType::X509(X509CertificateChain {
+            certificate_array: vec![cert.to_vec()],
+        }),
+    }
+    .get_public_key()
+    .map_err(|e| e.to_string())
+}
+
+/// `ironrdp_tls::upgrade` with the FTPS trust model instead of accepting any certificate (and without
+/// SSLKEYLOGFILE): system roots, else only the pinned fingerprint. `Ok(Err(_))` is a refused certificate.
+async fn tls_upgrade<S>(
+    stream: S,
+    server_name: &str,
+    pin: Option<String>,
+) -> Result<Result<(TlsStream<S>, Vec<u8>), RejectedCert>, String>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (mut config, rejected) = crate::ftp::build_tls_config(pin)?;
+    // CredSSP does not support TLS session resumption (MS-CSSP 3.1.5).
+    config.resumption = rustls::client::Resumption::disabled();
+    let name = rustls_pki_types::ServerName::try_from(server_name.to_owned())
+        .map_err(|e| e.to_string())?;
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+    let mut tls = match connector.connect(name, stream).await {
+        Ok(tls) => tls,
+        Err(e) => {
+            let refused = rejected.lock().unwrap().take();
+            return refused.map(Err).ok_or_else(|| e.to_string());
+        }
+    };
+    tls.flush().await.map_err(|e| e.to_string())?;
+    let cert = tls
+        .get_ref()
+        .1
+        .peer_certificates()
+        .and_then(|c| c.first())
+        .ok_or("peer certificate is missing")?;
+    let key = server_public_key(cert)?;
+    Ok(Ok((tls, key)))
+}
+
 /// Translates an `RdpInput` into `ironrdp::input::Operation`s using DOM `MouseEvent.buttons` bitmask:
 /// - bit 0 (`0x01`): Left
 /// - bit 1 (`0x02`): Right
@@ -413,9 +479,10 @@ fn input_to_operations(db: &Database, input: RdpInput) -> Vec<Operation> {
 enum RdpHandshakeOutcome<S> {
     Connected {
         connection_result: Box<ConnectionResult>,
-        framed: Box<TokioFramed<ironrdp_tls::TlsStream<SyncStream<S>>>>,
+        framed: Box<TokioFramed<TlsStream<SyncStream<S>>>>,
     },
     AuthFailed(String),
+    CertUntrusted(RejectedCert),
 }
 
 fn is_auth_error(err: &connector::ConnectorError) -> bool {
@@ -429,13 +496,12 @@ async fn perform_rdp_handshake<S>(
     stream: S,
     client_addr: SocketAddr,
     host: &str,
+    pin: Option<String>,
     config: connector::Config,
 ) -> Result<RdpHandshakeOutcome<S>, String>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    crate::s3::install_rustls_provider();
-
     let mut framed = TokioFramed::new(SyncStream::new(stream));
     let mut connector = ClientConnector::new(config, client_addr);
 
@@ -445,9 +511,11 @@ where
 
     let initial_stream = framed.into_inner_no_leftover();
     let tls_host = tls_server_name(host);
-    let (upgraded_stream, server_public_key) = ironrdp_tls::upgrade(initial_stream, tls_host)
-        .await
-        .map_err(|e| e.to_string())?;
+    let (upgraded_stream, server_public_key) =
+        match tls_upgrade(initial_stream, tls_host, pin).await? {
+            Ok(upgraded) => upgraded,
+            Err(cert) => return Ok(RdpHandshakeOutcome::CertUntrusted(cert)),
+        };
 
     let upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
     let mut upgraded_framed = TokioFramed::new(upgraded_stream);
@@ -672,6 +740,7 @@ async fn resolve_secret(
 
 struct ConnectOpts {
     host: String,
+    port: u16,
     username: String,
     domain: Option<String>,
     width: u16,
@@ -697,6 +766,7 @@ where
 {
     let ConnectOpts {
         host,
+        port,
         username,
         domain,
         width,
@@ -710,6 +780,8 @@ where
     } = opts;
 
     let config = build_config(username, (*password).clone(), domain, width, height);
+    let pin = crate::ftp::cert_pin(rdp_cert_pin_key(&host, port)).await;
+    let previous = pin.clone().unwrap_or_default();
 
     // `ironrdp_tokio::connect_finalize` is not `Send` (it holds `&mut dyn AsyncNetworkClient`),
     // so the handshake runs on a blocking thread instead of inside this `Send` command future.
@@ -718,7 +790,7 @@ where
     let handshake = tokio::task::spawn_blocking(move || {
         rt.block_on(tokio::time::timeout(
             HANDSHAKE_TIMEOUT,
-            perform_rdp_handshake(stream, client_addr, &host_for_hs, config),
+            perform_rdp_handshake(stream, client_addr, &host_for_hs, pin, config),
         ))
     })
     .await;
@@ -751,6 +823,18 @@ where
                 let _ = ssh::ssh_disconnect(app.clone(), cid).await;
             }
             Ok(RdpConnectResult::AuthFailed { message })
+        }
+        RdpHandshakeOutcome::CertUntrusted(cert) => {
+            if let Some(cid) = owned_ssh_conn_id {
+                let _ = ssh::ssh_disconnect(app.clone(), cid).await;
+            }
+            Ok(RdpConnectResult::CertUntrusted {
+                host,
+                port,
+                fingerprint: cert.fingerprint,
+                reason: cert.reason,
+                previous,
+            })
         }
         RdpHandshakeOutcome::Connected {
             connection_result,
@@ -853,6 +937,7 @@ pub async fn rdp_connect(
             fallback_addr,
             ConnectOpts {
                 host,
+                port,
                 username,
                 domain,
                 width,
@@ -883,6 +968,7 @@ pub async fn rdp_connect(
             client_addr,
             ConnectOpts {
                 host,
+                port,
                 username,
                 domain,
                 width,
@@ -898,6 +984,22 @@ pub async fn rdp_connect(
         )
         .await
     }
+}
+
+/// Pins the certificate the user chose to trust for an RDP host:port (replaces an older pin).
+#[tauri::command]
+pub async fn rdp_trust_cert(host: String, port: u16, fingerprint: String) -> CmdResult<()> {
+    let host = host.trim();
+    if host.is_empty() || !ssh::valid_host(host) {
+        return Err("err.profile.host".into());
+    }
+    if port == 0 {
+        return Err("err.common.port".into());
+    }
+    if !crate::ftp::is_cert_fingerprint(&fingerprint) {
+        return Err(crate::err!("err.ftp.certFingerprint"));
+    }
+    crate::ftp::pin_cert(rdp_cert_pin_key(host, port), fingerprint).await
 }
 
 #[tauri::command]
@@ -1108,5 +1210,108 @@ mod tests {
         assert_eq!(tls_server_name("win.example.com"), "win.example.com");
         assert_eq!(tls_server_name("192.0.2.10"), "192.0.2.10");
         assert_eq!(tls_server_name("[::1]"), "::1");
+    }
+
+    // Throwaway self-signed P-256 leaf certificate (CA:FALSE, like a Windows RDP one) for rdp.example.com
+    // and its key, made for this test only.
+    const TEST_CERT: &str = "-----BEGIN CERTIFICATE-----
+MIIBujCCAWCgAwIBAgIUaWmNwVwLMWcv9KjrfJr88BiQVa8wCgYIKoZIzj0EAwIw
+GjEYMBYGA1UEAwwPcmRwLmV4YW1wbGUuY29tMCAXDTI2MTIxMTExMjgwM1oYDzIx
+MjYxMTE3MTEyODAzWjAaMRgwFgYDVQQDDA9yZHAuZXhhbXBsZS5jb20wWTATBgcq
+hkjOPQIBBggqhkjOPQMBBwNCAARaPSKcwu2nf9kVaewS2PnWSQgzCZeTXBywRSAJ
+1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+o4GBMH8wHQYDVR0O
+BBYEFLP0gPTYNbzNomrJQFMalRDYkXEYMB8GA1UdIwQYMBaAFLP0gPTYNbzNomrJ
+QFMalRDYkXEYMBoGA1UdEQQTMBGCD3JkcC5leGFtcGxlLmNvbTAMBgNVHRMBAf8E
+AjAAMBMGA1UdJQQMMAoGCCsGAQUFBwMBMAoGCCqGSM49BAMCA0gAMEUCIFzynlhQ
+jZ930YGcZvQSar0oo9q3/9AJD4QN5biyPYoWAiEAjQgxCRzt6jmrTKG8DDeWmtel
+cCa1u2TxQ+g8pxOXrs8=
+-----END CERTIFICATE-----";
+    const TEST_KEY: &str = "-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgrOJMzOW2cnr5DSr0
+Vtc1dp/E6T6NPIYf1IREYMxMUY+hRANCAARaPSKcwu2nf9kVaewS2PnWSQgzCZeT
+XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
+-----END PRIVATE KEY-----";
+    /// `openssl x509 -fingerprint -sha256` of TEST_CERT.
+    const TEST_FP: &str = "4F:07:2A:42:FB:E9:19:27:6E:CD:41:48:13:2D:86:9A:7C:19:96:42:2F:2F:FA:ED:3D:6E:81:F9:6C:D8:28:93";
+    /// The uncompressed EC point in TEST_CERT's subjectPublicKeyInfo.
+    const TEST_PUBLIC_KEY: &str = "045a3d229cc2eda77fd91569ec12d8f9d64908330997935c1cb0452009d550cedc4f43d6a267e9b0425ad93fc8768562b707bc1016013d1097c3dbc388aa911efe";
+
+    /// Runs the client TLS upgrade against an in-memory TLS server (any byte stream, like the SSH tunnel).
+    async fn upgrade_with_pin(pin: Option<&str>) -> Result<Result<Vec<u8>, RejectedCert>, String> {
+        use rustls_pki_types::pem::PemObject;
+        use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![CertificateDer::from_pem_slice(TEST_CERT.as_bytes()).unwrap()],
+                PrivateKeyDer::from_pem_slice(TEST_KEY.as_bytes()).unwrap(),
+            )
+            .unwrap();
+        let (client, server) = tokio::io::duplex(16 * 1024);
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+        let server = tokio::spawn(async move { acceptor.accept(server).await.map(|_tls| ()) });
+        let result = tls_upgrade(client, "rdp.example.com", pin.map(String::from))
+            .await
+            .map(|r| r.map(|(_tls, key)| key));
+        let _ = server.await;
+        result
+    }
+
+    #[tokio::test]
+    async fn tls_upgrade_accepts_only_the_pinned_certificate_and_returns_its_public_key() {
+        // No pin: a self-signed certificate is refused and reported for the trust prompt.
+        let refused = upgrade_with_pin(None).await.unwrap().unwrap_err();
+        assert_eq!(
+            refused,
+            RejectedCert {
+                fingerprint: TEST_FP.into(),
+                reason: "unknownCa"
+            }
+        );
+
+        // Pinned: the handshake completes and yields the subjectPublicKey CredSSP needs.
+        let key = upgrade_with_pin(Some(TEST_FP)).await.unwrap().unwrap();
+        let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, TEST_PUBLIC_KEY);
+
+        // A different pin (the certificate changed): refused again with the new fingerprint.
+        let other = ["AB"; 32].join(":");
+        let refused = upgrade_with_pin(Some(&other)).await.unwrap().unwrap_err();
+        assert_eq!(refused.fingerprint, TEST_FP);
+    }
+
+    #[test]
+    fn rdp_cert_pins_do_not_collide_with_ftps_pins() {
+        assert_eq!(
+            rdp_cert_pin_key("RDP.Example.com", 3389),
+            "rdp:rdp.example.com:3389"
+        );
+        assert_eq!(rdp_cert_pin_key("::1", 3389), "rdp:[::1]:3389");
+        assert_ne!(
+            rdp_cert_pin_key("192.0.2.10", 990),
+            crate::ftp::cert_pin_key("192.0.2.10", 990)
+        );
+        assert!(server_public_key(b"not a certificate").is_err());
+    }
+
+    #[test]
+    fn untrusted_certificate_result_json_shape() {
+        let v = serde_json::to_value(RdpConnectResult::CertUntrusted {
+            host: "rdp.example.com".into(),
+            port: 3389,
+            fingerprint: "NEW".into(),
+            reason: "expired",
+            previous: "OLD".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"status": "certUntrusted", "host": "rdp.example.com", "port": 3389,
+                "fingerprint": "NEW", "reason": "expired", "previous": "OLD"})
+        );
     }
 }

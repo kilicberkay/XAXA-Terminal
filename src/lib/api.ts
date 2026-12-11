@@ -272,7 +272,16 @@ export interface RdpConnectRequest {
 export type RdpConnectResult =
   | { status: "connected"; connId: string; width: number; height: number; name: string }
   | { status: "needSecret" }
-  | { status: "authFailed"; message: string };
+  | { status: "authFailed"; message: string }
+  /** Certificate refused by verification and not the pinned one; previous non-empty: the certificate changed */
+  | {
+      status: "certUntrusted";
+      host: string;
+      port: number;
+      fingerprint: string;
+      reason: "unknownCa" | "expired" | "hostname" | "invalid";
+      previous: string;
+    };
 
 export interface RdpClosedEvent {
   connId: string;
@@ -959,6 +968,8 @@ export const api = {
   // RDP remote desktop
   rdpConnect: (req: RdpConnectRequest, onFrame: (data: Uint8Array) => void) =>
     invoke<RdpConnectResult>("rdp_connect", { req, onFrame: outputChannel(onFrame) }),
+  rdpTrustCert: (host: string, port: number, fingerprint: string) =>
+    invoke<void>("rdp_trust_cert", { host, port, fingerprint }),
   rdpDisconnect: (connId: string) => invoke<void>("rdp_disconnect", { connId }),
   rdpPointer: (connId: string, x: number, y: number, buttons: number, wheelDelta: number) =>
     invoke<void>("rdp_pointer", { connId, x, y, buttons, wheelDelta }),

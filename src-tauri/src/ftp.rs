@@ -1099,13 +1099,13 @@ fn emit_progress(app: &AppHandle, transfer_id: &str, done: u64, total: u64, curr
 
 /// The server certificate the verifier refused; the trust prompt shows it and can pin it for this host:port.
 #[derive(Debug, PartialEq)]
-struct RejectedCert {
-    fingerprint: String,
+pub(crate) struct RejectedCert {
+    pub(crate) fingerprint: String,
     /// unknownCa (also self-signed), expired, hostname or invalid
-    reason: &'static str,
+    pub(crate) reason: &'static str,
 }
 
-type RejectedSlot = Arc<StdMutex<Option<RejectedCert>>>;
+pub(crate) type RejectedSlot = Arc<StdMutex<Option<RejectedCert>>>;
 
 /// Normal webpki verification against the system roots; a certificate that fails it is accepted only if its
 /// SHA-256 fingerprint is the one the user pinned for this host:port (like an SSH known_hosts entry).
@@ -1128,7 +1128,7 @@ fn cert_fingerprint(cert: &[u8]) -> String {
         .join(":")
 }
 
-fn is_cert_fingerprint(s: &str) -> bool {
+pub(crate) fn is_cert_fingerprint(s: &str) -> bool {
     s.len() == 95
         && s.split(':').all(|b| {
             b.len() == 2
@@ -1247,7 +1247,9 @@ fn pinned_verifier(pin: Option<String>) -> PinnedCertVerifier {
 /// with an explicit per-connection in-memory TLS session cache so FTPS/FTPES data channels resume
 /// the control channel's TLS session (required by strict servers such as vsftpd `require_ssl_reuse=YES`
 /// and ProFTPD).
-fn build_tls_config(pin: Option<String>) -> CmdResult<(rustls::ClientConfig, RejectedSlot)> {
+pub(crate) fn build_tls_config(
+    pin: Option<String>,
+) -> CmdResult<(rustls::ClientConfig, RejectedSlot)> {
     let verifier = pinned_verifier(pin);
     let rejected = verifier.rejected.clone();
     let mut config = rustls::ClientConfig::builder_with_provider(verifier.provider.clone())
@@ -1268,13 +1270,12 @@ fn build_tls_connector(pin: Option<String>) -> CmdResult<(AsyncRustlsConnector, 
 }
 
 /// Vault key of a pinned certificate: `host:port` / `[v6]:port`, lowercase.
-fn cert_pin_key(host: &str, port: u16) -> String {
+pub(crate) fn cert_pin_key(host: &str, port: u16) -> String {
     format_addr(&host.trim_matches(['[', ']']).to_ascii_lowercase(), port)
 }
 
-/// The fingerprint pinned for host:port; a locked vault has no pins (only CA-valid certificates pass).
-async fn cert_pin(host: &str, port: u16) -> Option<String> {
-    let key = cert_pin_key(host, port);
+/// The fingerprint pinned under a vault key; a locked vault has no pins (only CA-valid certificates pass).
+pub(crate) async fn cert_pin(key: String) -> Option<String> {
     tokio::task::spawn_blocking(move || crate::vault::read(|d| Ok(d.ftp_certs.get(&key).cloned())))
         .await
         .ok()?
@@ -1305,7 +1306,11 @@ pub async fn ftp_trust_cert(host: String, port: u16, fingerprint: String) -> Cmd
     if !is_cert_fingerprint(&fingerprint) {
         return Err(crate::err!("err.ftp.certFingerprint"));
     }
-    let key = cert_pin_key(&host, port);
+    pin_cert(cert_pin_key(&host, port), fingerprint).await
+}
+
+/// Stores a trusted certificate fingerprint under a vault key (replaces an older pin).
+pub(crate) async fn pin_cert(key: String, fingerprint: String) -> CmdResult<()> {
     tokio::task::spawn_blocking(move || {
         crate::vault::update(|d| {
             d.ftp_certs.insert(key, fingerprint);
@@ -3280,7 +3285,7 @@ pub async fn ftp_connect(
     let addr = format_addr(&host, req.port);
     let cert_pin = match req.protocol {
         Protocol::Ftp => None,
-        _ => cert_pin(&host, req.port).await,
+        _ => cert_pin(cert_pin_key(&host, req.port)).await,
     };
     let params = FtpParams {
         mode: Arc::new(DataMode::new(addr, req.ftp_active, state.servers.clone())),

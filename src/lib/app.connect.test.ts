@@ -237,6 +237,42 @@ describe("connected", () => {
     expect(tab.connId).toBe("ftp1");
   });
 
+  it("an untrusted RDP certificate is pinned only after the fingerprint prompt, then the connect is retried", async () => {
+    const fp = Array(32).fill("AB").join(":");
+    const old = Array(32).fill("CD").join(":");
+    const untrusted = (previous: string) => ({
+      status: "certUntrusted",
+      host: "rdp.example.com",
+      port: 3389,
+      fingerprint: fp,
+      reason: "unknownCa",
+      previous,
+    });
+    const connectedRdp = { status: "connected", connId: "r1", width: 1280, height: 720, name: "rdp.example.com" };
+    const results: unknown[] = [untrusted(""), connectedRdp];
+    a.io.handlers.rdp_connect = () => results.shift();
+    a.io.handlers.rdp_trust_cert = () => null;
+    a.io.handlers.rdp_disconnect = () => null;
+
+    const opened = a.openProfile({ ...jump, protocol: "rdp", host: "rdp.example.com", port: 3389 });
+    const info = { host: "rdp.example.com", port: 3389, fingerprint: fp, reason: "unknownCa", previous: "" };
+    await reply({ type: "tlsCert", info }, true);
+    await opened;
+    expect(a.io.of("rdp_trust_cert")).toEqual([{ host: "rdp.example.com", port: 3389, fingerprint: fp }]);
+    const tab = a.app.tabs[0]!;
+    expect(tab.connId).toBe("r1");
+    expect(a.io.of("rdp_connect")).toHaveLength(2);
+
+    // A changed certificate on reconnect: cancel pins nothing, does not retry and keeps the old session.
+    results.push(untrusted(old));
+    const again = a.connectRdpTab(tab);
+    await reply({ type: "tlsCert", info: { fingerprint: fp, previous: old } }, false);
+    await again;
+    expect(a.io.of("rdp_trust_cert")).toHaveLength(1);
+    expect(a.io.of("rdp_connect")).toHaveLength(3);
+    expect(tab.connId).toBe("r1");
+  });
+
   it("an FTP disconnect pauses the queue and Reconnect moves it to the new connection", async () => {
     a.io.handlers.ftp_connect = () => "ftp1";
     a.io.handlers.ftp_disconnect = () => null;

@@ -163,7 +163,8 @@ pub struct Payload {
     pub ssh_keys: BTreeMap<String, Secret>,
     /// OpenSSH known_hosts format
     pub known_hosts: String,
-    /// FTPS/FTPES `host:port` (lowercase) → SHA-256 fingerprint of the certificate the user trusted (pinned)
+    /// FTPS/FTPES `host:port` and RDP `rdp:host:port` (lowercase) → SHA-256 fingerprint of the certificate
+    /// the user trusted (pinned)
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub ftp_certs: HashMap<String, String>,
     pub snippets: Vec<Snippet>,

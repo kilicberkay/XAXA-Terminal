@@ -2738,6 +2738,15 @@ export async function connectRdpTab(tab: Tab): Promise<void> {
           if (saveSecret) void loadProfiles();
           break;
         }
+        if (res.status === "certUntrusted") {
+          // Same trust prompt as FTPS: only this exact certificate is pinned for host:port
+          if (!(await ask<boolean>({ type: "tlsCert", info: res }, tab.id))) {
+            connId = null;
+            break;
+          }
+          await api.rdpTrustCert(res.host, res.port, res.fingerprint);
+          continue;
+        }
         const a = await ask<SecretAnswer>(
           {
             type: "secret",
@@ -3522,7 +3531,7 @@ export async function openWorkspace(id: string): Promise<boolean> {
 // ---- Connect flow and dialogs ----
 
 export type SecretKind = "password" | "passphrase" | "proxyPassword";
-/** FTPS/FTPES certificate that failed verification (err.ftp.certUntrusted) */
+/** FTPS/FTPES (err.ftp.certUntrusted) or RDP (certUntrusted result) certificate that failed verification */
 export interface TlsCertInfo {
   host: string;
   port: number;

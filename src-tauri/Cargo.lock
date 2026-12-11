@@ -2963,17 +2963,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ironrdp-tls"
-version = "0.1.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d41382c1ba115f4db731c5784140f551c11a956050be8bb6030c09278a97eda7"
-dependencies = [
- "tokio",
- "tokio-rustls",
- "x509-cert",
-]
-
-[[package]]
 name = "ironrdp-tokio"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8458,7 +8447,6 @@ dependencies = [
  "gtk",
  "hmac 0.13.0",
  "ironrdp",
- "ironrdp-tls",
  "ironrdp-tokio",
  "keyring",
  "portable-pty",
@@ -8487,6 +8475,7 @@ dependencies = [
  "tauri-plugin-window-state",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "url",
  "uuid",
  "windows 0.101.0",
