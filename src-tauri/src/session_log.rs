@@ -514,8 +514,11 @@ fn start_with_file(term_id: String, file: File, path: PathBuf, plain: bool, stam
         ACTIVE.store(logs.len(), Ordering::Relaxed);
         prev
     };
-    if let Some(prev) = prev {
-        let _ = finish_handle(&prev);
+    // Not a session-log-error event: the UI would mark the new recording of this terminal as stopped.
+    if let Some(prev) = prev
+        && let Err(e) = finish_handle(&prev)
+    {
+        eprintln!("Could not finish the previous session log: {e}");
     }
 }
 
