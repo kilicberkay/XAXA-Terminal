@@ -129,6 +129,9 @@ jobs:
             target: x86_64-apple-darwin
             args: --target x86_64-apple-darwin
     runs-on: ${{ matrix.platform }}
+    # Secrets are not allowed in step if:, and a step's own env is not visible there either.
+    env:
+      HAS_SIGNPATH_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -227,10 +230,7 @@ jobs:
           gh release upload "$env:TAG" --repo "$env:GITHUB_REPOSITORY" --clobber "$zipPath"
 
       - name: Sign Windows artifacts (SignPath.io)
-        # secrets are not allowed in step if:, so the check goes through env
-        env:
-          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
-        if: runner.os == 'Windows' && vars.SIGNPATH_ORG_ID != '' && env.SIGNPATH_API_TOKEN != ''
+        if: runner.os == 'Windows' && vars.SIGNPATH_ORG_ID != '' && env.HAS_SIGNPATH_TOKEN == 'true'
         uses: signpath/github-action-submit-signing-request@v2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -282,6 +282,8 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.ref_name }}
+      # Secrets are not allowed in step if:, and a step's own env is not visible there either.
+      HAS_WINGET_TOKEN: ${{ secrets.WINGET_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -316,10 +318,7 @@ jobs:
             "$RUNNER_TEMP/out/winget/kilicberkay.XAXATerminal.locale.en-US.yaml"
 
       - name: Submit Winget PR (when WINGET_TOKEN is configured)
-        # secrets are not allowed in step if:, so the check goes through env
-        env:
-          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
-        if: env.WINGET_TOKEN != ''
+        if: env.HAS_WINGET_TOKEN == 'true'
         uses: vedantmgoyal9/winget-releaser@v2
         with:
           identifier: kilicberkay.XAXATerminal
