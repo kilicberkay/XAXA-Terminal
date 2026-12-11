@@ -6,10 +6,8 @@ name: UI e2e
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "LICENSE", "packaging/**"]
   pull_request:
     branches: [main]
-    paths-ignore: ["**.md", "LICENSE", "packaging/**"]
 
 permissions:
   contents: read
@@ -18,9 +16,31 @@ concurrency:
   group: ui-e2e-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# Path filtering is per job (see ci.yml): a skipped job still satisfies the required check.
 jobs:
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.diff.outputs.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - id: diff
+        run: |
+          files=$(git diff --name-only HEAD^1 HEAD)
+          echo "$files"
+          app=false
+          grep -qvE '(\.md$|^LICENSE$|^(packaging|docs|benchmarks)/)' <<<"$files" && app=true
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+
   linux:
     name: ui-e2e (ubuntu-22.04)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -43,6 +63,7 @@ jobs:
         with:
           workspaces: src-tauri
           key: ui-e2e
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:

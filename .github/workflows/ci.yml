@@ -3,9 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "docs/**"]
   pull_request:
-    paths-ignore: ["**.md", "docs/**"]
   schedule:
     - cron: "0 6 * * 1"
 
@@ -16,11 +14,39 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# Path filtering is done per job (changes job + job-level `if`), not with workflow-level paths
+# filters: a skipped job still reports a passing check, so required checks never hang.
+# Pushes to main always run everything (cache warm-up, release gate).
 jobs:
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      rust: ${{ steps.diff.outputs.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      # HEAD is the PR merge commit, so HEAD^1..HEAD is exactly what the PR changes on top of the base.
+      - id: diff
+        run: |
+          files=$(git diff --name-only HEAD^1 HEAD)
+          echo "$files"
+          code=false rust=false
+          grep -qvE '(\.md$|^docs/)' <<<"$files" && code=true
+          grep -qE '^(src-tauri/|Cargo\.|rust-toolchain|\.github/workflows/ci\.yml$)' <<<"$files" && rust=true
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+
   frontend:
     name: frontend & packaging
+    needs: changes
     # The weekly scheduled run is only for the dependency audit (audit job).
-    if: github.event_name != 'schedule'
+    # Outputs are empty unless the changes job ran and decided 'false', so this fails open.
+    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -58,7 +84,8 @@ jobs:
 
   check:
     name: rust (${{ matrix.os }})
-    if: github.event_name != 'schedule'
+    needs: changes
+    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.changes.outputs.rust != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -86,6 +113,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: cargo fmt
         if: runner.os == 'Linux'
@@ -132,6 +160,21 @@ jobs:
         env:
           XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
         run: src-tauri/tests/docker/lab.sh down
+
+  # Single required check for the rust matrix: a skipped matrix job reports under the
+  # unexpanded name "rust (${{ matrix.os }})", so the per-OS names cannot be required.
+  rust:
+    name: rust
+    needs: check
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.check.result }}
+        run: |
+          echo "rust matrix: $RESULT"
+          [[ "$RESULT" == success || "$RESULT" == skipped ]]
 
   audit:
     name: audit
