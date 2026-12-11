@@ -44,6 +44,7 @@
   import { record, type HistoryType } from "../lib/history.svelte";
   import { getProtocolMeta, isFileProtocol } from "../lib/protocols";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import DragChip from "./DragChip.svelte";
   import GroupPicker from "./GroupPicker.svelte";
   import Icon from "./Icon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
@@ -1464,15 +1465,7 @@
 />
 
 {#if drag}
-  <div
-    class="pointer-events-none fixed z-50 rounded-md bg-primary-700 px-2 py-0.5 text-[11px] font-medium text-on-accent shadow-lg {isRtl()
-      ? '-translate-x-full'
-      : ''}"
-    style="left: {drag.x + (isRtl() ? -12 : 12)}px; top: {drag.y + 12}px"
-    aria-hidden="true"
-  >
-    {t("dnd.items", { count: drag.list.length })}
-  </div>
+  <DragChip x={drag.x} y={drag.y} text={t("dnd.items", { count: drag.list.length })} />
 {/if}
 
 <SshConfigImport bind:open={importOpen} onImported={loadProfiles} />

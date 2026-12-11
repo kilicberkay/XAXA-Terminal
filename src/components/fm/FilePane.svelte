@@ -24,6 +24,7 @@
   import { enqueue } from "../../lib/transfers.svelte";
   import Icon from "../Icon.svelte";
   import ConfirmDialog from "../ConfirmDialog.svelte";
+  import DragChip from "../DragChip.svelte";
   import Modal from "../Modal.svelte";
   import { capturePointer } from "../pointerDrag";
   import ChmodDialog from "./ChmodDialog.svelte";
@@ -1953,15 +1954,7 @@
 {/if}
 
 {#if drag}
-  <div
-    class="pointer-events-none fixed z-50 rounded-md bg-primary-700 px-2 py-0.5 text-[11px] font-medium text-on-accent shadow-lg {isRtl()
-      ? '-translate-x-full'
-      : ''}"
-    style="left: {drag.x + (isRtl() ? -12 : 12)}px; top: {drag.y + 12}px"
-    aria-hidden="true"
-  >
-    {t("dnd.items", { count: drag.items.length })}
-  </div>
+  <DragChip x={drag.x} y={drag.y} text={t("dnd.items", { count: drag.items.length })} />
 {/if}
 
 <!-- Create / rename / delete are used in the local pane too -->
