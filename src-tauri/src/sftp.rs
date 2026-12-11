@@ -474,30 +474,30 @@ fn join(dir: &str, name: &str) -> String {
     }
 }
 
-pub(crate) fn is_windows_unsafe_name(name: &str) -> bool {
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end()
-        .to_ascii_uppercase();
+/// Windows device names (CON, NUL, COM0-9, LPT¹…), case-insensitive. `stem` is the part before the first dot:
+/// Windows opens the device for `CON.txt` too.
+pub(crate) fn is_windows_device_stem(stem: &str) -> bool {
+    let stem = stem.to_ascii_uppercase();
     let numbered = stem
         .strip_prefix("COM")
         .or_else(|| stem.strip_prefix("LPT"));
+    matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || numbered.is_some_and(|n| {
+        matches!(
+            n,
+            "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+        )
+    })
+}
+
+pub(crate) fn is_windows_unsafe_name(name: &str) -> bool {
     name.contains(':')
         || name.ends_with([' ', '.'])
         || name.contains(['<', '>', '"', '|', '?', '*'])
         || name.chars().any(char::is_control)
-        || matches!(
-            stem.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        )
-        || numbered.is_some_and(|n| {
-            matches!(
-                n,
-                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-            )
-        })
+        || is_windows_device_stem(name.split('.').next().unwrap_or_default().trim_end())
 }
 
 /// A remote file name must be a single, normal path component (prevents writing outside localPath).
@@ -513,7 +513,6 @@ fn is_protected_remove_path(path: &str) -> bool {
     if path.is_empty() || path.contains('\0') {
         return true;
     }
-    let abs = path.starts_with('/');
     let mut depth: isize = 0;
     for seg in path.split('/') {
         match seg {
@@ -522,7 +521,6 @@ fn is_protected_remove_path(path: &str) -> bool {
             _ => depth += 1,
         }
     }
-    let _ = abs;
     depth <= 0
 }
 
@@ -545,7 +543,7 @@ fn remote_name_ok(name: &str) -> bool {
 /// the transfer does not count as complete (a move must not delete a source folder that still holds it).
 pub(crate) const SPECIAL_ENTRY: &str = "err.fs.special";
 
-fn too_many() -> String {
+pub(crate) fn too_many() -> String {
     crate::err!("err.ftp.tooManyEntries", limit = MAX_RECURSIVE_ENTRIES)
 }
 
@@ -922,7 +920,7 @@ async fn list_level(
         .collect())
 }
 
-const MAX_RECURSIVE_ENTRIES: usize = 100_000;
+pub(crate) const MAX_RECURSIVE_ENTRIES: usize = 100_000;
 
 /// The id `attrs` leaves unchanged when an owner change sets only one of uid/gid: russh-sftp sends both whenever
 /// either is set (a missing one as 0, root), so it is taken from the file's current attributes. `None` if the server
@@ -1177,27 +1175,8 @@ pub(crate) async fn read_text(s: &SftpSession, path: &str) -> CmdResult<String> 
 }
 
 pub(crate) fn encode_base64(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = u32::from(chunk[0]);
-        let b1 = chunk.get(1).copied().map(u32::from).unwrap_or(0);
-        let b2 = chunk.get(2).copied().map(u32::from).unwrap_or(0);
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
-        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(triple & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(input)
 }
 
 #[tauri::command]
@@ -2002,9 +1981,10 @@ pub(crate) fn emit_planned<'a>(
 }
 
 /// Rule applied when a folder transfer finds a same-named file at the target (an "ask" answer also ends up here).
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Deserialize, Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum FolderPolicy {
+    #[default]
     Overwrite,
     Skip,
     Newer,
@@ -2012,7 +1992,11 @@ pub enum FolderPolicy {
 
 impl FolderPolicy {
     /// `dst`: None if the target does not exist, else its modification time. true: the file is transferred.
-    fn writes(self, src_mtime: Option<u32>, dst: Option<Option<u32>>) -> bool {
+    pub(crate) fn writes<T: PartialOrd>(
+        self,
+        src_mtime: Option<T>,
+        dst: Option<Option<T>>,
+    ) -> bool {
         let Some(dst_mtime) = dst else {
             return true;
         };
@@ -2052,11 +2036,7 @@ impl Progress<'_> {
     }
 
     fn check(&self) -> CmdResult<()> {
-        match self.state.load(Ordering::Relaxed) {
-            RUN => Ok(()),
-            CANCEL => Err(CANCELLED.into()),
-            _ => Err(PAUSED.into()),
-        }
+        check_state(&self.state)
     }
 
     fn add(&mut self, n: usize, current: &str) -> CmdResult<()> {
@@ -2199,6 +2179,309 @@ where
     r
 }
 
+/// Lists the download source: a folder is walked level by level, a single file becomes a one-entry plan.
+/// Returns the plan and whether the source is a folder.
+async fn plan_download(
+    s: &Arc<SftpSession>,
+    st: &SftpState,
+    conn: &str,
+    prog: &mut Progress<'_>,
+    remote_path: &str,
+    local: &Path,
+    policy: Option<FolderPolicy>,
+) -> CmdResult<(Plan<String, PathBuf>, bool)> {
+    // A selected item that is a symlink is followed; links inside folders are skipped and reported.
+    let mut plan: Plan<String, PathBuf> = Plan::default();
+    let meta = s
+        .metadata(remote_path)
+        .await
+        .map_err(|e| session_err(st, conn, s, e))?;
+    if meta.is_dir() {
+        let mut level = vec![(remote_path.to_string(), local.to_path_buf())];
+        let mut touched = 0usize;
+        while !level.is_empty() {
+            prog.check()?;
+            // The folders of one level are listed in parallel, then entries reported as folders are checked with lstat.
+            let listed = run_bounded(
+                level
+                    .drain(..)
+                    .map(|(rdir, ldir)| {
+                        let (s, state) = (s.clone(), prog.state.clone());
+                        async move {
+                            check_state(&state)?;
+                            let entries = s.read_dir(rdir.as_str()).await;
+                            CmdResult::Ok((rdir, ldir, entries))
+                        }
+                    })
+                    .collect(),
+            )
+            .await?;
+            let (mut dirs, mut files) = (Vec::new(), Vec::new());
+            for (rdir, ldir, entries) in listed {
+                // A subfolder that cannot be listed is skipped (and not created locally); the selected folder aborts.
+                let entries = match entries.map_err(|e| session_err(st, conn, s, e)) {
+                    Err(e) if rdir != remote_path && skippable(&e) => {
+                        plan.skipped.push((rdir, e));
+                        continue;
+                    }
+                    entries => entries?,
+                };
+                plan.dirs.push(ldir.clone());
+                let mut seen_lower = std::collections::HashSet::<String>::new();
+                for e in entries {
+                    touched += 1;
+                    if touched > MAX_RECURSIVE_ENTRIES {
+                        return Err(too_many());
+                    }
+                    let name = e.file_name();
+                    let rp = join(&rdir, &name);
+                    // A non-UTF-8 or platform-invalid name, or (on case-insensitive Windows/macOS file systems) a second
+                    // clashing name that would overwrite the first, skips only that entry.
+                    if name.contains('\u{fffd}')
+                        || !safe_name(&name)
+                        || (cfg!(any(target_os = "windows", target_os = "macos"))
+                            && !seen_lower.insert(name.to_lowercase()))
+                    {
+                        plan.skipped
+                            .push((rp, crate::err!("err.fs.unsafeName", name = name)));
+                        continue;
+                    }
+                    let lp = ldir.join(&name);
+                    match e.file_type() {
+                        ft if ft.is_dir() => dirs.push((rp, lp, e.metadata())),
+                        FileType::File => files.push((rp, lp, e.metadata())),
+                        _ => plan.skipped.push((rp, SPECIAL_ENTRY.into())),
+                    }
+                }
+            }
+            let typed = run_bounded(
+                dirs.into_iter()
+                    .map(|(rp, lp, attrs)| {
+                        let s = s.clone();
+                        async move {
+                            let ft = real_type(&s, &rp, FileType::Dir).await;
+                            CmdResult::Ok((rp, lp, attrs, ft))
+                        }
+                    })
+                    .collect(),
+            )
+            .await?;
+            for (rp, lp, attrs, ft) in typed {
+                match ft.map_err(sftp_err) {
+                    Err(e) if skippable(&e) => plan.skipped.push((rp, e)),
+                    Err(e) => return Err(e),
+                    Ok(FileType::Dir) => level.push((rp, lp)),
+                    Ok(FileType::File) => files.push((rp, lp, attrs)),
+                    Ok(_) => plan.skipped.push((rp, SPECIAL_ENTRY.into())),
+                }
+            }
+            for (rp, lp, attrs) in files {
+                if let Some(p) = policy.filter(|p| *p != FolderPolicy::Overwrite) {
+                    let dst = tokio::fs::metadata(&lp).await.ok();
+                    if !p.writes(attrs.mtime, dst.map(|m| file_mtime_secs(&m))) {
+                        continue;
+                    }
+                }
+                plan.files.push((rp, lp, attrs.len()))
+            }
+            prog.scanned(plan.files.len());
+        }
+    } else if meta.file_type() == FileType::Other && meta.permissions.is_some() {
+        // Reading a FIFO/socket/device can block forever.
+        return Err("err.fs.invalidPath".into());
+    } else {
+        plan.files
+            .push((remote_path.to_string(), local.to_path_buf(), meta.len()));
+    }
+    Ok((plan, meta.is_dir()))
+}
+
+/// A local file with the remote file's size and modification time whose contents match is already complete
+/// (resume does not download it again).
+async fn already_downloaded(
+    s: &SftpSession,
+    rp: &str,
+    lp: &Path,
+    size: u64,
+    prog: &Progress<'_>,
+) -> CmdResult<bool> {
+    if let Ok(m) = tokio::fs::symlink_metadata(lp).await
+        && m.is_file()
+        && m.len() == size
+    {
+        let remote_mtime = s.metadata(rp).await.ok().and_then(|rm| rm.mtime);
+        if same_mtime(file_mtime_secs(&m), remote_mtime) {
+            return completed_contents_match(
+                tokio::fs::File::open(lp).await.ok(),
+                s.open(rp).await.ok(),
+                size,
+                prog,
+                true,
+            )
+            .await;
+        }
+    }
+    Ok(false)
+}
+
+/// Creates the local folders of a download plan; a subfolder that cannot be created is skipped with its files.
+async fn create_local_dirs(plan: &mut Plan<String, PathBuf>, local: &Path) -> CmdResult<()> {
+    // Folders come parent first. An existing symlink is never followed (it could lead outside the target folder),
+    // so create_dir_all can only create the missing parents of the selected target.
+    // A subfolder that cannot be created (no access) is skipped together with its contents.
+    let mut failed: Vec<&PathBuf> = Vec::new();
+    for d in &plan.dirs {
+        if failed.iter().any(|f| d.starts_with(f)) {
+            continue;
+        }
+        match tokio::fs::symlink_metadata(d).await {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => return Err(crate::err!("err.ftp.targetNotDir", path = d.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                match tokio::fs::create_dir_all(d).await.map_err(entry_io_err) {
+                    Err(e) if *d != local && skippable(&e) => {
+                        plan.skipped.push((d.display().to_string(), e));
+                        failed.push(d);
+                    }
+                    r => r?,
+                }
+            }
+            // An unsearchable parent (no execute permission) is skipped like a folder that can't be created
+            Err(e) => match entry_io_err(e) {
+                e if *d != local && skippable(&e) => {
+                    plan.skipped.push((d.display().to_string(), e));
+                    failed.push(d);
+                }
+                e => return Err(e),
+            },
+        }
+    }
+    plan.files
+        .retain(|(_, lp, _)| !failed.iter().any(|f| lp.starts_with(f)));
+    Ok(())
+}
+
+/// Downloads the small files of a folder from `s` on up to `FOLDER_WORKERS` parallel tasks (mirror of `put_small_files`).
+/// Per-entry errors go to `skipped`; the first other error stops the rest.
+async fn get_small_files(
+    app: &AppHandle,
+    s: &Arc<SftpSession>,
+    prog: &mut Progress<'_>,
+    files: Vec<&(String, PathBuf, u64)>,
+    resume: bool,
+    skipped: &mut Vec<(String, String)>,
+) -> CmdResult<()> {
+    let done = Arc::new(AtomicU64::new(prog.done));
+    let last = Arc::new(Mutex::new(prog.last));
+    let sem = Arc::new(tokio::sync::Semaphore::new(FOLDER_WORKERS));
+    let batch_abort = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut set = tokio::task::JoinSet::new();
+    let mut names = HashMap::new();
+    for (rp, lp, size) in files {
+        let name = rp.clone();
+        let s = s.clone();
+        let app = app.clone();
+        let id_owned = prog.id.to_string();
+        let state = prog.state.clone();
+        let batch_abort = batch_abort.clone();
+        let done = done.clone();
+        let last = last.clone();
+        let sem = sem.clone();
+        let total = prog.total;
+        let rp = rp.clone();
+        let lp = lp.clone();
+        let size = *size;
+        let task = set.spawn(async move {
+            let _permit = sem.acquire().await.map_err(|_| CANCELLED.to_string())?;
+            if batch_abort.load(Ordering::Relaxed) {
+                return Err(CANCELLED.to_string());
+            }
+            check_state(&state)?;
+            let transfers = app.state::<SftpState>();
+            let limit = &transfers.down_limit;
+            let check = Progress {
+                app: &app,
+                id: &id_owned,
+                state: state.clone(),
+                limit,
+                total,
+                done: 0,
+                last: Instant::now(),
+            };
+            if resume && already_downloaded(&s, &rp, &lp, size, &check).await? {
+                add_shared_progress(&app, &id_owned, &done, &last, total, size, &rp);
+                return Ok(());
+            }
+            let part = lp.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()));
+            let r = async {
+                let mut src = s.open(rp.as_str()).await.map_err(sftp_err)?;
+                let remote_meta = src.metadata().await.ok();
+                let remote_mtime = remote_meta.as_ref().and_then(|m| m.mtime);
+                let remote_perms = remote_meta.as_ref().and_then(|m| m.permissions);
+                let mut dst = create_part(&part).await.map_err(entry_io_err)?;
+                // Do not allocate a zeroed 1 MiB buffer per small file (noticeable with thousands of files).
+                let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
+                loop {
+                    if batch_abort.load(Ordering::Relaxed) {
+                        return Err(CANCELLED.to_string());
+                    }
+                    check_state(&state)?;
+                    let want = limit.chunk().min(buf.len());
+                    let n = src.read(&mut buf[..want]).await.map_err(io_err)?;
+                    if n == 0 {
+                        break;
+                    }
+                    limit.take(n, &state).await?;
+                    dst.write_all(&buf[..n]).await.map_err(io_err)?;
+                    add_shared_progress(&app, &id_owned, &done, &last, total, n as u64, &rp);
+                }
+                dst.shutdown().await.map_err(io_err)?;
+                dst.sync_all().await.map_err(io_err)?;
+                let std_dst = dst.into_std().await;
+                apply_local_perms(&std_dst, remote_perms);
+                apply_local_mtime(&std_dst, remote_mtime);
+                drop(std_dst);
+                tokio::fs::rename(&part, &lp).await.map_err(entry_io_err)
+            }
+            .await;
+            if r.is_err() {
+                let _ = tokio::fs::remove_file(&part).await;
+            }
+            r
+        });
+        names.insert(task.id(), name);
+    }
+    let mut first_err: Option<String> = None;
+    while let Some(res) = set.join_next_with_id().await {
+        match res {
+            Ok((_, Ok(()))) => {}
+            Ok((task, Err(e))) if skippable(&e) => {
+                skipped.extend(names.remove(&task).map(|n| (n, e)))
+            }
+            Ok((_, Err(e))) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                    // Cooperative cancel instead of abort_all: the other tasks clean up their .part files and exit.
+                    batch_abort.store(true, Ordering::Relaxed);
+                }
+            }
+            Err(e) if !e.is_cancelled() => {
+                if first_err.is_none() {
+                    first_err = Some(e.to_string());
+                    batch_abort.store(true, Ordering::Relaxed);
+                }
+            }
+            Err(_) => {}
+        }
+    }
+    prog.done = done.load(Ordering::Relaxed);
+    prog.last = *last.lock().unwrap();
+    if let Some(e) = first_err {
+        return Err(e);
+    }
+    Ok(())
+}
+
 // Tauri command: dependencies are injected as State, arguments come from the UI.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
@@ -2238,127 +2521,10 @@ pub async fn sftp_download(
             done: 0,
             last: Instant::now(),
         };
-        // A selected item that is a symlink is followed; links inside folders are skipped and reported.
-        let mut plan: Plan<String, PathBuf> = Plan::default();
-        let meta = s.metadata(&remote_path).await.map_err(|e| session_err(st, conn, &s, e))?;
-        if meta.is_dir() {
-            let mut level = vec![(remote_path.clone(), local.clone())];
-            let mut touched = 0usize;
-            while !level.is_empty() {
-                prog.check()?;
-                // The folders of one level are listed in parallel, then entries reported as folders are checked with lstat.
-                let listed = run_bounded(level.drain(..).map(|(rdir, ldir)| {
-                    let (s, state) = (s.clone(), prog.state.clone());
-                    async move {
-                        check_state(&state)?;
-                        let entries = s.read_dir(rdir.as_str()).await;
-                        CmdResult::Ok((rdir, ldir, entries))
-                    }
-                }).collect()).await?;
-                let (mut dirs, mut files) = (Vec::new(), Vec::new());
-                for (rdir, ldir, entries) in listed {
-                    // A subfolder that cannot be listed is skipped (and not created locally); the selected folder aborts.
-                    let entries = match entries.map_err(|e| session_err(st, conn, &s, e)) {
-                        Err(e) if rdir != remote_path && skippable(&e) => {
-                            plan.skipped.push((rdir, e));
-                            continue;
-                        }
-                        entries => entries?,
-                    };
-                    plan.dirs.push(ldir.clone());
-                    let mut seen_lower = std::collections::HashSet::<String>::new();
-                    for e in entries {
-                        touched += 1;
-                        if touched > MAX_RECURSIVE_ENTRIES {
-                            return Err(too_many());
-                        }
-                        let name = e.file_name();
-                        let rp = join(&rdir, &name);
-                        // A non-UTF-8 or platform-invalid name, or (on case-insensitive Windows/macOS file systems) a second
-                        // clashing name that would overwrite the first, skips only that entry.
-                        if name.contains('\u{fffd}')
-                            || !safe_name(&name)
-                            || (cfg!(any(target_os = "windows", target_os = "macos"))
-                                && !seen_lower.insert(name.to_lowercase()))
-                        {
-                            plan.skipped.push((rp, crate::err!("err.fs.unsafeName", name = name)));
-                            continue;
-                        }
-                        let lp = ldir.join(&name);
-                        match e.file_type() {
-                            ft if ft.is_dir() => dirs.push((rp, lp, e.metadata())),
-                            FileType::File => files.push((rp, lp, e.metadata())),
-                            _ => plan.skipped.push((rp, SPECIAL_ENTRY.into())),
-                        }
-                    }
-                }
-                let typed = run_bounded(dirs.into_iter().map(|(rp, lp, attrs)| {
-                    let s = s.clone();
-                    async move {
-                        let ft = real_type(&s, &rp, FileType::Dir).await;
-                        CmdResult::Ok((rp, lp, attrs, ft))
-                    }
-                }).collect()).await?;
-                for (rp, lp, attrs, ft) in typed {
-                    match ft.map_err(sftp_err) {
-                        Err(e) if skippable(&e) => plan.skipped.push((rp, e)),
-                        Err(e) => return Err(e),
-                        Ok(FileType::Dir) => level.push((rp, lp)),
-                        Ok(FileType::File) => files.push((rp, lp, attrs)),
-                        Ok(_) => plan.skipped.push((rp, SPECIAL_ENTRY.into())),
-                    }
-                }
-                for (rp, lp, attrs) in files {
-                    if let Some(p) = policy.filter(|p| *p != FolderPolicy::Overwrite) {
-                        let dst = tokio::fs::metadata(&lp).await.ok();
-                        if !p.writes(attrs.mtime, dst.map(|m| file_mtime_secs(&m))) {
-                            continue;
-                        }
-                    }
-                    plan.files.push((rp, lp, attrs.len()))
-                }
-                prog.scanned(plan.files.len());
-            }
-        } else if meta.file_type() == FileType::Other && meta.permissions.is_some() {
-            // Reading a FIFO/socket/device can block forever.
-            return Err("err.fs.invalidPath".into());
-        } else {
-            plan.files
-                .push((remote_path.clone(), local.clone(), meta.len()));
-        }
-        // Folders come parent first. An existing symlink is never followed (it could lead outside the target folder),
-        // so create_dir_all can only create the missing parents of the selected target.
-        // A subfolder that cannot be created (no access) is skipped together with its contents.
-        let mut failed: Vec<&PathBuf> = Vec::new();
-        for d in &plan.dirs {
-            if failed.iter().any(|f| d.starts_with(f)) {
-                continue;
-            }
-            match tokio::fs::symlink_metadata(d).await {
-                Ok(m) if m.is_dir() => {}
-                Ok(_) => return Err(crate::err!("err.ftp.targetNotDir", path = d.display())),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    match tokio::fs::create_dir_all(d).await.map_err(entry_io_err) {
-                        Err(e) if *d != local && skippable(&e) => {
-                            plan.skipped.push((d.display().to_string(), e));
-                            failed.push(d);
-                        }
-                        r => r?,
-                    }
-                }
-                // An unsearchable parent (no execute permission) is skipped like a folder that can't be created
-                Err(e) => match entry_io_err(e) {
-                    e if *d != local && skippable(&e) => {
-                        plan.skipped.push((d.display().to_string(), e));
-                        failed.push(d);
-                    }
-                    e => return Err(e),
-                },
-            }
-        }
-        plan.files.retain(|(_, lp, _)| !failed.iter().any(|f| lp.starts_with(f)));
+        let (mut plan, folder) =
+            plan_download(&s, st, conn, &mut prog, &remote_path, &local, policy).await?;
+        create_local_dirs(&mut plan, &local).await?;
         prog.total = plan.total();
-        let folder = meta.is_dir();
         if folder {
             emit_planned(&app, id, plan.files.len(), plan.files.iter().map(|f| f.0.as_str()));
         }
@@ -2375,125 +2541,7 @@ pub async fn sftp_download(
             (Vec::new(), plan.files.iter().collect())
         };
         if !small_files.is_empty() {
-            let done = Arc::new(AtomicU64::new(prog.done));
-            let last = Arc::new(Mutex::new(prog.last));
-            let sem = Arc::new(tokio::sync::Semaphore::new(FOLDER_WORKERS));
-            let batch_abort = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let mut set = tokio::task::JoinSet::new();
-            let mut names = HashMap::new();
-            for (rp, lp, size) in small_files {
-                let name = rp.clone();
-                let s = s.clone();
-                let app = app.clone();
-                let id_owned = id.to_string();
-                let state = prog.state.clone();
-                let batch_abort = batch_abort.clone();
-                let done = done.clone();
-                let last = last.clone();
-                let sem = sem.clone();
-                let total = prog.total;
-                let rp = rp.clone();
-                let lp = lp.clone();
-                let size = *size;
-                let task = set.spawn(async move {
-                    let _permit = sem.acquire().await.map_err(|_| CANCELLED.to_string())?;
-                    if batch_abort.load(Ordering::Relaxed) {
-                        return Err(CANCELLED.to_string());
-                    }
-                    check_state(&state)?;
-                    let transfers = app.state::<SftpState>();
-                    let limit = &transfers.down_limit;
-                    if resume
-                        && let Ok(m) = tokio::fs::symlink_metadata(&lp).await
-                        && m.is_file()
-                        && m.len() == size
-                    {
-                        let remote_mtime = s.metadata(rp.as_str()).await.ok().and_then(|rm| rm.mtime);
-                        if same_mtime(file_mtime_secs(&m), remote_mtime) {
-                            let check = Progress {
-                                app: &app,
-                                id: &id_owned,
-                                state: state.clone(),
-                                limit,
-                                total,
-                                done: 0,
-                                last: Instant::now(),
-                            };
-                            if completed_contents_match(
-                                tokio::fs::File::open(&lp).await.ok(),
-                                s.open(rp.as_str()).await.ok(),
-                                size, &check, true,
-                            ).await? {
-                                add_shared_progress(&app, &id_owned, &done, &last, total, size, &rp);
-                                return Ok(());
-                            }
-                        }
-                    }
-                    let part = lp.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()));
-                    let r = async {
-                        let mut src = s.open(rp.as_str()).await.map_err(sftp_err)?;
-                        let remote_meta = src.metadata().await.ok();
-                        let remote_mtime = remote_meta.as_ref().and_then(|m| m.mtime);
-                        let remote_perms = remote_meta.as_ref().and_then(|m| m.permissions);
-                        let mut dst = create_part(&part).await.map_err(entry_io_err)?;
-                        // Do not allocate a zeroed 1 MiB buffer per small file (noticeable with thousands of files).
-                        let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
-                        loop {
-                            if batch_abort.load(Ordering::Relaxed) {
-                                return Err(CANCELLED.to_string());
-                            }
-                            check_state(&state)?;
-                            let want = limit.chunk().min(buf.len());
-                            let n = src.read(&mut buf[..want]).await.map_err(io_err)?;
-                            if n == 0 {
-                                break;
-                            }
-                            limit.take(n, &state).await?;
-                            dst.write_all(&buf[..n]).await.map_err(io_err)?;
-                            add_shared_progress(&app, &id_owned, &done, &last, total, n as u64, &rp);
-                        }
-                        dst.shutdown().await.map_err(io_err)?;
-                        dst.sync_all().await.map_err(io_err)?;
-                        let std_dst = dst.into_std().await;
-                        apply_local_perms(&std_dst, remote_perms);
-                        apply_local_mtime(&std_dst, remote_mtime);
-                        drop(std_dst);
-                        tokio::fs::rename(&part, &lp).await.map_err(entry_io_err)
-                    }
-                    .await;
-                    if r.is_err() {
-                        let _ = tokio::fs::remove_file(&part).await;
-                    }
-                    r
-                });
-                names.insert(task.id(), name);
-            }
-            let mut first_err: Option<String> = None;
-            while let Some(res) = set.join_next_with_id().await {
-                match res {
-                    Ok((_, Ok(()))) => {}
-                    Ok((task, Err(e))) if skippable(&e) => plan.skipped.extend(names.remove(&task).map(|n| (n, e))),
-                    Ok((_, Err(e))) => {
-                        if first_err.is_none() {
-                            first_err = Some(e);
-                            // Cooperative cancel instead of abort_all: the other tasks clean up their .part files and exit.
-                            batch_abort.store(true, Ordering::Relaxed);
-                        }
-                    }
-                    Err(e) if !e.is_cancelled() => {
-                        if first_err.is_none() {
-                            first_err = Some(e.to_string());
-                            batch_abort.store(true, Ordering::Relaxed);
-                        }
-                    }
-                    Err(_) => {}
-                }
-            }
-            prog.done = done.load(Ordering::Relaxed);
-            prog.last = *last.lock().unwrap();
-            if let Some(e) = first_err {
-                return Err(e);
-            }
+            get_small_files(&app, &s, &mut prog, small_files, resume, &mut plan.skipped).await?;
         }
         for (rp, lp, size) in seq_files {
             prog.check()?;
@@ -2519,22 +2567,10 @@ pub async fn sftp_download(
             let (part, existed, saved_mtime) = match saved {
                 Some(Part::Local { path, src_mtime, .. }) => (path, true, src_mtime),
                 _ => {
-                    if resume
-                        && let Ok(m) = tokio::fs::symlink_metadata(lp).await
-                        && m.is_file()
-                        && m.len() == *size
-                    {
-                        let remote_mtime = s.metadata(rp.as_str()).await.ok().and_then(|rm| rm.mtime);
-                        if same_mtime(file_mtime_secs(&m), remote_mtime)
-                            && completed_contents_match(
-                                tokio::fs::File::open(lp).await.ok(), s.open(rp.as_str()).await.ok(),
-                                *size, &prog, true,
-                            ).await?
-                        {
-                            prog.done += *size;
-                            prog.emit(rp);
-                            continue;
-                        }
+                    if resume && already_downloaded(&s, rp, lp, *size, &prog).await? {
+                        prog.done += *size;
+                        prog.emit(rp);
+                        continue;
                     }
                     (
                         lp.with_file_name(format!(".xaxa-{}.part", uuid::Uuid::new_v4())),
@@ -4020,9 +4056,13 @@ mod tests {
             assert!(!safe_name(bad), "{bad:?}");
         }
         assert!(!is_windows_unsafe_name("a.txt"));
+        for ok in ["COM10", "console", "LPT⁴", "a.con"] {
+            assert!(!is_windows_unsafe_name(ok), "{ok:?}");
+        }
         for bad in [
-            "CON", "prn.txt", "AUX", "nul.log", "COM1", "com9.txt", "LPT1", "lpt9", "CONIN$",
-            "CONOUT$", "file.", "file ", "a:b", "a<b", "a|b", "a?b", "a*b",
+            "CON", "prn.txt", "AUX", "nul.log", "COM0", "COM1", "com9.txt", "LPT1", "lpt9", "lpt0",
+            "CONIN$", "CONOUT$", "COM¹", "con .txt", "file.", "file ", "a:b", "a<b", "a|b", "a?b",
+            "a*b",
         ] {
             assert!(is_windows_unsafe_name(bad), "{bad:?}");
         }
@@ -4113,7 +4153,7 @@ mod tests {
         // Without a target, every rule writes.
         for p in [Overwrite, Skip, Newer] {
             assert!(p.writes(Some(5), None), "{p:?}");
-            assert!(p.writes(None, None), "{p:?}");
+            assert!(p.writes::<u32>(None, None), "{p:?}");
         }
         assert!(Overwrite.writes(Some(1), Some(Some(9))));
         assert!(!Skip.writes(Some(9), Some(Some(1))));

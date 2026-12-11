@@ -246,6 +246,133 @@ fn port(p: Option<u32>) -> CmdResult<u16> {
         .ok_or_else(|| "err.common.port".into())
 }
 
+/// Remote (-R) forward: the server listens on `bind_host:requested_port` (0: a port it picks) and opens
+/// `forwarded-tcpip` channels that are routed to `dest` through `remote_targets`.
+async fn start_remote_forward(
+    ssh_state: &SshState,
+    fwd_state: &ForwardState,
+    handle: Arc<SshHandle>,
+    conn_id: String,
+    mut spec: ForwardSpec,
+    (dest_host, dest_port): (String, u16),
+    requested_port: u32,
+) -> CmdResult<String> {
+    let (cancel_tx, _) = tokio::sync::watch::channel(false);
+    if requested_port > 0 {
+        let mut targets = fwd_state.remote_targets.lock().unwrap();
+        let key = (conn_id.clone(), spec.bind_host.clone(), requested_port);
+        if targets.contains_key(&key) {
+            return Err(crate::err!(
+                "err.forward.inUse",
+                addr = format!("{}:{}", spec.bind_host, requested_port)
+            ));
+        }
+        targets.insert(key, (dest_host.clone(), dest_port, cancel_tx.clone()));
+    }
+    // Drops the requested-port reservation when the request fails.
+    let release = || {
+        if requested_port > 0 {
+            fwd_state.remote_targets.lock().unwrap().remove(&(
+                conn_id.clone(),
+                spec.bind_host.clone(),
+                requested_port,
+            ));
+        }
+    };
+    let _pending_guard = if requested_port == 0 {
+        Some(PendingRemoteGuard::enter(fwd_state, &conn_id))
+    } else {
+        None
+    };
+    let returned_port = match tokio::time::timeout(
+        Duration::from_secs(15),
+        handle.tcpip_forward(&spec.bind_host, requested_port),
+    )
+    .await
+    {
+        Ok(Ok(p)) => p,
+        res => {
+            release();
+            let error = match res {
+                Ok(Err(e)) => e.to_string(),
+                _ => "timeout".into(),
+            };
+            return Err(crate::err!(
+                "err.forward.listen",
+                addr = format!("{}:{}", spec.bind_host, requested_port),
+                error = error
+            ));
+        }
+    };
+    let actual_port = if requested_port == 0 || returned_port > 0 {
+        returned_port
+    } else {
+        requested_port
+    };
+    if actual_port == 0 || actual_port > u32::from(u16::MAX) {
+        release();
+        let _ = cancel_remote(&handle, &spec.bind_host, actual_port).await;
+        return Err(crate::err!(
+            "err.forward.listen",
+            addr = format!("{}:{}", spec.bind_host, requested_port),
+            error = "err.forward.invalidPort"
+        ));
+    }
+    if actual_port != requested_port {
+        let occupied = {
+            let mut targets = fwd_state.remote_targets.lock().unwrap();
+            if requested_port > 0 {
+                targets.remove(&(conn_id.clone(), spec.bind_host.clone(), requested_port));
+            }
+            let key = (conn_id.clone(), spec.bind_host.clone(), actual_port);
+            if let std::collections::hash_map::Entry::Vacant(e) = targets.entry(key) {
+                e.insert((dest_host, dest_port, cancel_tx));
+                false
+            } else {
+                true
+            }
+        };
+        if occupied {
+            let _ = cancel_remote(&handle, &spec.bind_host, actual_port).await;
+            return Err(crate::err!(
+                "err.forward.inUse",
+                addr = format!("{}:{}", spec.bind_host, actual_port)
+            ));
+        }
+    }
+    drop(_pending_guard);
+    spec.bind_port = actual_port;
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let bind_host = spec.bind_host.clone();
+    fwd_state.inner.lock().unwrap().insert(
+        id.clone(),
+        Entry {
+            info: ActiveForward {
+                id: id.clone(),
+                conn_id: conn_id.clone(),
+                spec,
+            },
+            kind: EntryKind::Remote(Arc::new(RemoteForward {
+                handle: handle.clone(),
+                key: (conn_id.clone(), bind_host.clone(), actual_port),
+                stop: tokio::sync::Mutex::new(()),
+            })),
+        },
+    );
+    if ssh_state.handle(&conn_id).is_err() || handle.is_closed() {
+        fwd_state.inner.lock().unwrap().remove(&id);
+        fwd_state
+            .remote_targets
+            .lock()
+            .unwrap()
+            .remove(&(conn_id, bind_host.clone(), actual_port));
+        let _ = cancel_remote(&handle, &bind_host, actual_port).await;
+        return Err("err.ssh.notFound".into());
+    }
+    Ok(id)
+}
+
 #[tauri::command]
 pub async fn forward_start(
     app: AppHandle,
@@ -277,134 +404,17 @@ pub async fn forward_start(
     let handle = ssh_state.handle(&conn_id)?;
 
     if spec.kind == ForwardKind::Remote {
-        let (dest_host, dest_port) = dest.expect("remote forward requires target");
-        let requested_port = u32::from(bind_port);
-        let (cancel_tx, _) = tokio::sync::watch::channel(false);
-        if requested_port > 0 {
-            let mut targets = fwd_state.remote_targets.lock().unwrap();
-            let key = (conn_id.clone(), spec.bind_host.clone(), requested_port);
-            if targets.contains_key(&key) {
-                return Err(crate::err!(
-                    "err.forward.inUse",
-                    addr = format!("{}:{}", spec.bind_host, requested_port)
-                ));
-            }
-            targets.insert(key, (dest_host.clone(), dest_port, cancel_tx.clone()));
-        }
-        let _pending_guard = if requested_port == 0 {
-            Some(PendingRemoteGuard::enter(&fwd_state, &conn_id))
-        } else {
-            None
-        };
-        let returned_port = match tokio::time::timeout(
-            Duration::from_secs(15),
-            handle.tcpip_forward(&spec.bind_host, requested_port),
+        let dest = dest.expect("remote forward requires target");
+        return start_remote_forward(
+            &ssh_state,
+            &fwd_state,
+            handle,
+            conn_id,
+            spec,
+            dest,
+            u32::from(bind_port),
         )
-        .await
-        {
-            Ok(Ok(p)) => p,
-            Ok(Err(e)) => {
-                if requested_port > 0 {
-                    fwd_state.remote_targets.lock().unwrap().remove(&(
-                        conn_id.clone(),
-                        spec.bind_host.clone(),
-                        requested_port,
-                    ));
-                }
-                return Err(crate::err!(
-                    "err.forward.listen",
-                    addr = format!("{}:{}", spec.bind_host, requested_port),
-                    error = e
-                ));
-            }
-            Err(_) => {
-                if requested_port > 0 {
-                    fwd_state.remote_targets.lock().unwrap().remove(&(
-                        conn_id.clone(),
-                        spec.bind_host.clone(),
-                        requested_port,
-                    ));
-                }
-                return Err(crate::err!(
-                    "err.forward.listen",
-                    addr = format!("{}:{}", spec.bind_host, requested_port),
-                    error = "timeout"
-                ));
-            }
-        };
-        let actual_port = if requested_port == 0 || returned_port > 0 {
-            returned_port
-        } else {
-            requested_port
-        };
-        if actual_port == 0 || actual_port > u32::from(u16::MAX) {
-            if requested_port > 0 {
-                fwd_state.remote_targets.lock().unwrap().remove(&(
-                    conn_id.clone(),
-                    spec.bind_host.clone(),
-                    requested_port,
-                ));
-            }
-            let _ = cancel_remote(&handle, &spec.bind_host, actual_port).await;
-            return Err(crate::err!(
-                "err.forward.listen",
-                addr = format!("{}:{}", spec.bind_host, requested_port),
-                error = "err.forward.invalidPort"
-            ));
-        }
-        if actual_port != requested_port {
-            let occupied = {
-                let mut targets = fwd_state.remote_targets.lock().unwrap();
-                if requested_port > 0 {
-                    targets.remove(&(conn_id.clone(), spec.bind_host.clone(), requested_port));
-                }
-                let key = (conn_id.clone(), spec.bind_host.clone(), actual_port);
-                if let std::collections::hash_map::Entry::Vacant(e) = targets.entry(key) {
-                    e.insert((dest_host, dest_port, cancel_tx));
-                    false
-                } else {
-                    true
-                }
-            };
-            if occupied {
-                let _ = cancel_remote(&handle, &spec.bind_host, actual_port).await;
-                return Err(crate::err!(
-                    "err.forward.inUse",
-                    addr = format!("{}:{}", spec.bind_host, actual_port)
-                ));
-            }
-        }
-        drop(_pending_guard);
-        spec.bind_port = actual_port;
-
-        let id = uuid::Uuid::new_v4().to_string();
-        let bind_host = spec.bind_host.clone();
-        fwd_state.inner.lock().unwrap().insert(
-            id.clone(),
-            Entry {
-                info: ActiveForward {
-                    id: id.clone(),
-                    conn_id: conn_id.clone(),
-                    spec,
-                },
-                kind: EntryKind::Remote(Arc::new(RemoteForward {
-                    handle: handle.clone(),
-                    key: (conn_id.clone(), bind_host.clone(), actual_port),
-                    stop: tokio::sync::Mutex::new(()),
-                })),
-            },
-        );
-        if ssh_state.handle(&conn_id).is_err() || handle.is_closed() {
-            fwd_state.inner.lock().unwrap().remove(&id);
-            fwd_state.remote_targets.lock().unwrap().remove(&(
-                conn_id,
-                bind_host.clone(),
-                actual_port,
-            ));
-            let _ = cancel_remote(&handle, &bind_host, actual_port).await;
-            return Err("err.ssh.notFound".into());
-        }
-        return Ok(id);
+        .await;
     }
 
     let listener = TcpListener::bind((bind_ip, bind_port))

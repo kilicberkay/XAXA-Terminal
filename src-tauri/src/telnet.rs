@@ -319,20 +319,17 @@ async fn telnet_writer(
 ) {
     loop {
         if *close_rx.borrow() {
-            let _ = writer.shutdown().await;
             break;
         }
         tokio::select! {
             biased;
             res = close_rx.changed() => {
                 if res.is_err() || *close_rx.borrow() {
-                    let _ = writer.shutdown().await;
                     break;
                 }
             }
             Some(reply) = ctrl_rx.recv() => {
                 if !write_or_close(&mut writer, &reply, &mut close_rx).await {
-                    let _ = writer.shutdown().await;
                     break;
                 }
             }
@@ -340,30 +337,27 @@ async fn telnet_writer(
                 // The handle (resize sender) is gone: the terminal no longer exists. Without this the
                 // always-ready Err would spin the loop, since this task keeps its own close_tx alive.
                 if res.is_err() {
-                    let _ = writer.shutdown().await;
                     break;
                 }
                 let dims = *resize_rx.borrow_and_update();
                 if let Some((cols, rows)) = dims {
                     let pkt = encode_naws(cols, rows);
                     if !write_or_close(&mut writer, &pkt, &mut close_rx).await {
-                        let _ = writer.shutdown().await;
                         break;
                     }
                 }
             }
             maybe = data_rx.recv() => {
                 let Some(d) = maybe else {
-                    let _ = writer.shutdown().await;
                     break;
                 };
                 if !write_or_close(&mut writer, &d, &mut close_rx).await {
-                    let _ = writer.shutdown().await;
                     break;
                 }
             }
         }
     }
+    let _ = writer.shutdown().await;
     let _ = close_tx.send(true);
 }
 

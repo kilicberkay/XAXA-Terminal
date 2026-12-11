@@ -30,7 +30,10 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
-use crate::sftp::{PAUSED, Part, RUN, SftpState, TEXT_LIMIT, emit_progress, io_err};
+use crate::sftp::{
+    FolderPolicy, MAX_RECURSIVE_ENTRIES, PAUSED, Part, RUN, SftpState, TEXT_LIMIT, emit_progress,
+    io_err, too_many,
+};
 use crate::types::{CmdResult, EntryKind, FileEntry, sort_entries};
 
 const OP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -276,7 +279,6 @@ async fn probe(session: &mut FtpSession, mode: &DataMode) -> bool {
 // 256 KiB: a quarter of the per-chunk overhead of 64 KiB (tokio::fs blocking-pool hops, step timers), ~2x on loopback;
 // no change once latency-bound (benchmarks/findings/14-transfer-tuning-ftp.md).
 const TRANSFER_CHUNK: usize = 256 * 1024;
-const MAX_RECURSIVE_ENTRIES: usize = 100_000;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -2147,25 +2149,6 @@ impl<'a> Progress<'a> {
     }
 }
 
-/// Rule applied in a folder transfer when a file with the same name exists at the target.
-#[derive(Deserialize, Clone, Copy, Default, Debug, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Conflict {
-    #[default]
-    Overwrite,
-    Newer,
-    Skip,
-}
-
-/// Whether to overwrite an existing target; "newer" overwrites if both times are known and the source is newer.
-fn should_write(policy: Conflict, src_mtime: Option<i64>, dst_mtime: Option<i64>) -> bool {
-    match policy {
-        Conflict::Overwrite => true,
-        Conflict::Skip => false,
-        Conflict::Newer => matches!((src_mtime, dst_mtime), (Some(s), Some(d)) if s > d),
-    }
-}
-
 /// Item in a folder transfer plan; `parent` is the index of the parent folder in the folder list.
 struct Item<L> {
     local: L,
@@ -2174,10 +2157,6 @@ struct Item<L> {
     name: String,
     size: u64,
     mtime: Option<i64>,
-}
-
-fn too_many() -> String {
-    crate::err!("err.ftp.tooManyEntries", limit = MAX_RECURSIVE_ENTRIES)
 }
 
 fn not_dir(path: &dyn std::fmt::Display) -> String {
@@ -2651,7 +2630,7 @@ async fn download<T: TokioTlsStream + Send>(
     resume: &Resume<'_>,
     remote_root: &str,
     local_root: &Path,
-    policy: Conflict,
+    policy: FolderPolicy,
     extra: Option<Extra<'_>>,
 ) -> CmdResult<()> {
     if !remote_is_dir(stream, closed, remote_root).await? {
@@ -2737,7 +2716,7 @@ async fn download<T: TokioTlsStream + Send>(
     }
     prog.set_total(files.iter().map(|f| f.size).sum());
     // Other rules may still skip files, so the count is only final when everything is overwritten.
-    if policy == Conflict::Overwrite {
+    if policy == FolderPolicy::Overwrite {
         crate::sftp::emit_planned(
             prog.app,
             prog.id,
@@ -2764,7 +2743,7 @@ async fn download<T: TokioTlsStream + Send>(
     for f in &files {
         let write = match tokio::fs::symlink_metadata(&f.local).await {
             Ok(m) if m.is_dir() => false,
-            Ok(m) => should_write(policy, f.mtime, local_mtime(&m)),
+            Ok(m) => policy.writes(f.mtime, Some(local_mtime(&m))),
             Err(_) => true,
         };
         if write {
@@ -2873,7 +2852,7 @@ async fn upload<T: TokioTlsStream + Send>(
     resume: &Resume<'_>,
     local_root: &Path,
     remote_root: &str,
-    policy: Conflict,
+    policy: FolderPolicy,
 ) -> CmdResult<()> {
     let meta = tokio::fs::metadata(local_root).await.map_err(io_err)?;
     if meta.is_file() {
@@ -2941,7 +2920,7 @@ async fn upload<T: TokioTlsStream + Send>(
     }
     prog.set_total(files.iter().map(|f| f.size).sum());
     // Other rules may still skip files, so the count is only final when everything is overwritten.
-    if policy == Conflict::Overwrite {
+    if policy == FolderPolicy::Overwrite {
         crate::sftp::emit_planned(
             prog.app,
             prog.id,
@@ -3001,7 +2980,7 @@ async fn upload<T: TokioTlsStream + Send>(
         let write = match existing {
             _ if resumed => true,
             Some(e) if e.kind == EntryKind::Dir => false,
-            Some(e) => should_write(policy, f.mtime, e.mtime),
+            Some(e) => policy.writes(f.mtime, Some(e.mtime)),
             None => true,
         };
         if !write {
@@ -3474,7 +3453,7 @@ pub async fn ftp_download(
     local_path: String,
     transfer_id: String,
     resume: bool,
-    policy: Option<Conflict>,
+    policy: Option<FolderPolicy>,
     // Transfer sessions a folder download may use (the queue's parallel transfers); one if not given.
     parallel: Option<usize>,
 ) -> CmdResult<()> {
@@ -3530,7 +3509,7 @@ pub async fn ftp_upload(
     remote_path: String,
     transfer_id: String,
     resume: bool,
-    policy: Option<Conflict>,
+    policy: Option<FolderPolicy>,
 ) -> CmdResult<()> {
     validate_ftp_arg(&remote_path, "err.fs.invalidPath")?;
     let local = Path::new(&local_path);
@@ -3670,14 +3649,17 @@ mod tests {
 
     #[test]
     fn conflict_policy_per_file() {
-        assert!(should_write(Conflict::Overwrite, None, Some(5)));
-        assert!(!should_write(Conflict::Skip, Some(9), Some(5)));
-        assert!(should_write(Conflict::Newer, Some(9), Some(5)));
-        assert!(!should_write(Conflict::Newer, Some(5), Some(5)));
-        assert!(!should_write(Conflict::Newer, None, Some(5)));
-        assert!(!should_write(Conflict::Newer, Some(9), None));
-        let p: Conflict = serde_json::from_value(serde_json::json!("newer")).unwrap();
-        assert_eq!(p, Conflict::Newer);
+        // FTP passes i64 times; the shared rule is generic over the time type.
+        let t = |v: i64| Some(v);
+        assert!(FolderPolicy::Overwrite.writes(None, Some(t(5))));
+        assert!(!FolderPolicy::Skip.writes(t(9), Some(t(5))));
+        assert!(FolderPolicy::Newer.writes(t(9), Some(t(5))));
+        assert!(!FolderPolicy::Newer.writes(t(5), Some(t(5))));
+        assert!(!FolderPolicy::Newer.writes(None, Some(t(5))));
+        assert!(!FolderPolicy::Newer.writes(t(9), Some(None)));
+        let p: FolderPolicy = serde_json::from_value(serde_json::json!("newer")).unwrap();
+        assert_eq!(p, FolderPolicy::Newer);
+        assert_eq!(FolderPolicy::default(), FolderPolicy::Overwrite);
     }
 
     #[test]
@@ -3976,7 +3958,7 @@ mod tests {
             &resume,
             &root,
             "/up",
-            Conflict::Overwrite,
+            FolderPolicy::Overwrite,
         )
         .await;
         let single = upload(
@@ -3987,7 +3969,7 @@ mod tests {
             &resume,
             &root.join("a.txt"),
             "/single.php",
-            Conflict::Overwrite,
+            FolderPolicy::Overwrite,
         )
         .await;
         drop(session);
@@ -4084,7 +4066,7 @@ mod tests {
                 &resume,
                 &root,
                 target,
-                Conflict::Overwrite,
+                FolderPolicy::Overwrite,
             )
             .await
         };
