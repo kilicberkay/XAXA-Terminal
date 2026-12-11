@@ -67,9 +67,18 @@ fn tree_hash(root: &Path) -> BTreeMap<String, String> {
             }
         } else {
             let mut h = Sha256::new();
-            std::io::copy(&mut std::fs::File::open(p).unwrap(), &mut h).unwrap();
+            let mut f = std::fs::File::open(p).unwrap();
+            let mut buf = vec![0u8; 1 << 16];
+            loop {
+                let n = std::io::Read::read(&mut f, &mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                h.update(&buf[..n]);
+            }
             let rel = p.strip_prefix(base).unwrap().to_string_lossy().into_owned();
-            out.insert(rel, format!("{:x}", h.finalize()));
+            let hex: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+            out.insert(rel, hex);
         }
     }
     let mut out = BTreeMap::new();
