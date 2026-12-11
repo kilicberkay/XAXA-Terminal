@@ -80,6 +80,7 @@
     tabStatus,
     takeAdopted,
     toggleZoom,
+    trackPastedImage,
     type Pane,
     type Tab,
   } from "../lib/app.svelte";
@@ -572,6 +573,8 @@
       void api.fsRemove(local, false).catch(() => {});
       // A failure was already reported by the transfer queue
       if (job.status !== "done") return;
+      // Removed when the connection closes cleanly, not now: the agent reads it later
+      trackPastedImage(job.connId, to);
       // The upload keeps the local file's 0600; Windows has no such mode to copy. Best effort: some servers refuse SETSTAT
       if (isWindows) void api.sftpChmod(connId, to, 0o600).catch(() => {});
       // The file exists only on this server

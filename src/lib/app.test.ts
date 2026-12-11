@@ -2351,6 +2351,64 @@ describe("connection lifecycle", () => {
     expect(Object.keys(a.app.connections)).toEqual(["c2"]);
   });
 
+  it("pasted images are deleted from the server before the connection closes with its last tab", async () => {
+    const t = await sshTab();
+    a.trackPastedImage("c1", "/tmp/xaxa-paste-1.png");
+    a.trackPastedImage("c1", "/tmp/xaxa-paste-2.png");
+    a.closeTab(t.id);
+    await settle();
+    expect(a.io.of("sftp_remove")).toEqual([
+      { connId: "c1", path: "/tmp/xaxa-paste-1.png", recursive: false },
+      { connId: "c1", path: "/tmp/xaxa-paste-2.png", recursive: false },
+    ]);
+    // Deleted over the connection, so it closes only afterwards
+    expect(a.io.calls.map((c) => c.cmd).filter((c) => c === "sftp_remove" || c === "ssh_disconnect")).toEqual([
+      "sftp_remove",
+      "sftp_remove",
+      "ssh_disconnect",
+    ]);
+  });
+
+  it("a failed image delete is ignored; the connection still closes", async () => {
+    const t = await sshTab();
+    a.trackPastedImage("c1", "/tmp/xaxa-paste-1.png");
+    a.io.handlers.sftp_remove = () => Promise.reject("err.sftp.noSuchFile");
+    const before = a.toasts.length;
+    a.closeTab(t.id);
+    await settle();
+    expect(a.io.of("sftp_remove")).toHaveLength(1);
+    expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c1" }]);
+    expect(a.toasts.length).toBe(before);
+  });
+
+  it("a reconnect moves the images to the new connection; a dropped connection's are forgotten on close", async () => {
+    const t = await sshTab();
+    a.trackPastedImage("c1", "/tmp/xaxa-paste-1.png");
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    await a.connectTab(t);
+    await settle();
+    expect(a.io.of("sftp_remove")).toEqual([]);
+    a.closeTab(t.id);
+    await settle();
+    expect(a.io.of("sftp_remove")).toEqual([{ connId: "c2", path: "/tmp/xaxa-paste-1.png", recursive: false }]);
+
+    const t2 = await sshTab(prof("p2"), "c3");
+    a.trackPastedImage("c3", "/tmp/xaxa-paste-3.png");
+    a.handleSshClosed({ connId: "c3", reason: "EOF" });
+    a.closeTab(t2.id);
+    await settle();
+    expect(a.io.of("sftp_remove")).toHaveLength(1);
+  });
+
+  it("disconnecting an SSH session deletes its pasted images first", async () => {
+    await sshTab();
+    a.trackPastedImage("c1", "/tmp/xaxa-paste-1.png");
+    a.disconnectSession(a.liveSessions().find((s) => s.protocol === "ssh")!);
+    await settle();
+    expect(a.io.of("sftp_remove")).toEqual([{ connId: "c1", path: "/tmp/xaxa-paste-1.png", recursive: false }]);
+    expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c1" }]);
+  });
+
   it("connectTab has no effect on a tab without a request", async () => {
     a.openLocal(null);
     await a.connectTab(tab());

@@ -1557,6 +1557,12 @@ describe("TerminalPane — pasting images", () => {
     // The local copy is removed
     expect(ipc.argsOf("fs_remove")).toEqual([{ path: `${LOCAL_TMP}/xaxa-paste-0f1e2d3c.png`, recursive: false }]);
     expect(errorToasts()).toEqual([]);
+    // The remote copy stays while an agent may still read it; it is deleted when the connection closes
+    expect(ipc.called("sftp_remove")).toBe(false);
+    closeTab(app.tabs.at(-1)!.id);
+    await flush();
+    expect(ipc.argsOf("sftp_remove")).toEqual([{ connId: "c1", path: "/tmp/xaxa-paste-0f1e2d3c.png", recursive: false }]);
+    expect(ipc.called("ssh_disconnect")).toBe(true);
   });
 
   it("SSH: a native paste event's image file is used without reading the clipboard", async () => {

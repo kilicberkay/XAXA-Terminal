@@ -2131,7 +2131,8 @@ export function liveSessions(): LiveSession[] {
 export function disconnectSession(session: LiveSession): void {
   if (session.protocol === "ssh" && session.connId) {
     // ssh-closed with no reason follows: tabs show disconnected and no auto-reconnect starts
-    api.sshDisconnect(session.connId).catch((e) => toast(errorText(e), "error"));
+    const connId = session.connId;
+    removePastedImages(connId, () => api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error")));
     return;
   }
   const p = session.protocol;
@@ -2152,10 +2153,30 @@ function dropConn(connId: string): Promise<void> {
   return dropConnTransfers(connId);
 }
 
-/** A reconnect replaced the connection: transfers and kept editor text move to the new one */
+/** A reconnect replaced the connection: transfers, kept editor text and pasted images move to the new one */
 function rebindConn(oldConnId: string, newConnId: string): void {
   rebindConnTransfers(oldConnId, newConnId);
   for (const s of strandedEditors) if (s.connId === oldConnId) s.connId = newConnId;
+  const images = pastedImages.get(oldConnId);
+  pastedImages.delete(oldConnId);
+  for (const path of images ?? []) trackPastedImage(newConnId, path);
+}
+
+/** Clipboard images uploaded to each SSH connection's /tmp (image paste); an agent may read them any time until it closes */
+const pastedImages = new Map<string, string[]>();
+export function trackPastedImage(connId: string, path: string): void {
+  pastedImages.set(connId, [...(pastedImages.get(connId) ?? []), path]);
+}
+/** A server that doesn't answer must not hold the disconnect back for long */
+const PASTED_CLEANUP_MS = 5_000;
+/** Deletes the connection's pasted images, then runs next (at once when there are none) */
+function removePastedImages(connId: string, next: () => void): void {
+  const paths = pastedImages.get(connId);
+  pastedImages.delete(connId);
+  if (!paths) return next();
+  // Best effort: the server may refuse or the connection may already be gone
+  const removed = Promise.all(paths.map((p) => api.sftpRemove(connId, p, false).catch(() => {})));
+  void Promise.race([removed, new Promise((r) => setTimeout(r, PASTED_CLEANUP_MS))]).then(next);
 }
 
 /** Closes the connection if no tab or pane uses it anymore */
@@ -2166,7 +2187,8 @@ function releaseConn(connId: string): void {
   startupDone.delete(connId);
   dropConn(connId);
   if (c?.status === "connected") record("conn.close", c.label);
-  if (c?.status !== "closed") api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error"));
+  if (c?.status === "closed") pastedImages.delete(connId);
+  else removePastedImages(connId, () => api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error")));
 }
 
 /** "reconnect": the session ended; "force": SSH is still connected (a new connection replaces it); null: nothing to do */
