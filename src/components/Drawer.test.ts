@@ -17,7 +17,7 @@ vi.hoisted(() => {
 });
 
 import { closeDrawer, drawer, openDrawer } from "../lib/drawer.svelte";
-import { isRtl } from "../lib/i18n.svelte";
+import { isRtl, loadLocale } from "../lib/i18n.svelte";
 import { settings } from "../lib/settings.svelte";
 import Drawer from "./Drawer.svelte";
 import { clearMocks, expectAccessibleNames, mockApi } from "./test-utils";
@@ -107,6 +107,8 @@ describe("Drawer", () => {
 
     settings.language = "ar";
     try {
+      // The lazy dictionary import is slow on a cold, loaded first run: wait for it, not for waitFor's 1 s default
+      await loadLocale("ar");
       await waitFor(() => expect(isRtl()).toBe(true));
       await fireEvent.keyDown(sep, { key: "ArrowRight" });
       // Already at the maximum: ArrowLeft narrows it in RTL

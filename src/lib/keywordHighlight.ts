@@ -184,6 +184,7 @@ let worker: WorkerLike | null = null;
 let ready = false;
 let busy: Job | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
+let timeoutMs = REGEX_TIMEOUT_MS;
 const queue: Job[] = [];
 
 function startWorker(): void {
@@ -230,7 +231,7 @@ function pump(): void {
       if (queue[i].source === job.source && queue[i].flags === job.flags) queue.splice(i, 1)[0].resolve(null);
     }
     finish(null);
-  }, REGEX_TIMEOUT_MS);
+  }, timeoutMs);
 }
 
 /** Runs a regex over texts in the shared worker; null if it timed out */
@@ -241,11 +242,12 @@ export function runRegex(source: string, flags: string, texts: string[]): Promis
   });
 }
 
-/** Tests: run the worker body elsewhere (e.g. a Node worker thread) */
-export function setRegexWorker(factory: () => WorkerLike): void {
+/** Tests: run the worker body elsewhere (e.g. a Node worker thread), with a budget a loaded machine cannot exceed */
+export function setRegexWorker(factory: () => WorkerLike, budgetMs = REGEX_TIMEOUT_MS): void {
   worker?.terminate();
   worker = null;
   makeWorker = factory;
+  timeoutMs = budgetMs;
 }
 
 // Inputs that make common catastrophic patterns blow up: (a|a)*b, (a+)+$, (.*?,){11}P, \w*\w*\w*!

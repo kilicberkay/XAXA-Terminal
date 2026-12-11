@@ -108,6 +108,12 @@ interface NodeWorker {
 }
 
 /**
+ * Regex budget in tests: with the real 100 ms, a fast regex timed out on a loaded machine (the worker thread or the
+ * main thread was not scheduled in time) and was reported slow. A catastrophic regex still never finishes in it.
+ */
+export const TEST_REGEX_TIMEOUT_MS = 2000;
+
+/**
  * Runs the keyword-highlight regex worker body in a Node worker thread (jsdom has no Worker), so a
  * catastrophic regex really blocks only that thread. Returns a cleanup function.
  */
@@ -132,7 +138,7 @@ export async function useNodeRegexWorker(): Promise<() => Promise<void>> {
     };
     w.on("message", (data) => like.onmessage?.({ data }));
     return like;
-  });
+  }, TEST_REGEX_TIMEOUT_MS);
   return async () => {
     await Promise.all(workers.map((w) => w.terminate()));
   };

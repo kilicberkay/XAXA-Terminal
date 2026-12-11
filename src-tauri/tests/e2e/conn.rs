@@ -84,18 +84,37 @@ async fn flooded_shell_is_flow_controlled_without_stalling_the_connection() {
         other.wait_for(b"\r\nstill-responsive\r\n").await;
         let other_ms = t.elapsed().as_millis();
 
-        let deadline = Instant::now() + WAIT + Duration::from_secs((expected.len() / RATE) as u64);
+        // Progress-based: on a loaded runner the server's PTY (not the emulated xterm) can be the bottleneck, so a
+        // fixed deadline was flaky. A stall is WAIT without a byte sent or consumed; the overall cap catches a trickle.
+        let started = Instant::now();
+        let (mut progress, mut last_progress) = ((0, 0), Instant::now());
         loop {
             let done = {
                 let o = out.lock().unwrap();
                 find(&o[o.len().saturating_sub(4096)..], &tail).is_some()
             };
-            if done && consumed.load(SeqCst) == sent.load(SeqCst) {
+            let now = (sent.load(SeqCst), consumed.load(SeqCst));
+            if done && now.0 == now.1 {
                 break;
             }
-            assert!(Instant::now() < deadline, "{}: flood timed out", b.name);
+            if now != progress {
+                (progress, last_progress) = (now, Instant::now());
+            }
+            assert!(
+                last_progress.elapsed() < WAIT && started.elapsed() < 8 * WAIT,
+                "{}: flood timed out after {:?} (no progress for {:?}): sent {} of {} bytes, consumed {}, \
+                 peak in flight {}, tail seen {done}",
+                b.name,
+                started.elapsed(),
+                last_progress.elapsed(),
+                now.0,
+                expected.len(),
+                now.1,
+                peak.load(SeqCst)
+            );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        println!("flood {}: drained in {:?}", b.name, started.elapsed());
         reader.abort();
         let peak = peak.load(SeqCst);
         println!(

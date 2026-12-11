@@ -4406,19 +4406,20 @@ mod tests {
 
     #[tokio::test]
     async fn probe_prefers_passive_unless_active_is_clearly_faster() {
-        // Active not faster: passive. Active gets a 20 ms handicap so loopback jitter on a busy CI machine (seen on
-        // Windows) cannot make an equally fast passive listing lose twice.
+        // Active not faster: passive. The production code times with the real clock, so the delays carry the margins
+        // against loopback jitter on busy CI machines (seen on Windows): with a 50 ms handicap passive would have to be
+        // >60 ms late twice to lose, while active keeps 250 ms of PROBE_ACTIVE_TIMEOUT (more risks the cut).
         let (usable, mode, _, seen) = probe_server(Data {
-            active_delay: Duration::from_millis(20),
+            active_delay: Duration::from_millis(50),
             ..Data::default()
         })
         .await;
         assert!(usable && !mode.active() && remembered(&mode) == Some(false));
         assert_eq!(seen[..3], ["LIST", "PORT", "LIST"]);
 
-        // Slow passive data connections: active, after passive lost twice.
+        // Slow passive data connections: active, after passive lost twice (active may be ~200 ms late and still win).
         let slow = Data {
-            passive_delay: Duration::from_millis(60),
+            passive_delay: Duration::from_millis(250),
             ..Data::default()
         };
         let (usable, mode, _, seen) = probe_server(slow).await;
