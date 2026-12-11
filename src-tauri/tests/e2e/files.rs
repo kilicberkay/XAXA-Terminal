@@ -2041,6 +2041,21 @@ async fn sftp_chmod_and_modes() {
             Err("err.fs.notFound".into())
         );
 
+        // A non-writable folder can't take the temp file: the save is refused instead of writing in place
+        // (a disconnect mid-write would leave a truncated file). In-process only: the test user is not root there.
+        if b.server.is_some() {
+            let locked = format!("{dir}/locked.txt");
+            s.write(&locked, "original").await.unwrap();
+            s.chmod(&dir, 0o550).await.unwrap();
+            assert_eq!(
+                s.write(&locked, "replacement").await,
+                Err("err.editor.dirNotWritable".into())
+            );
+            assert_eq!(s.read(&locked).await.unwrap(), "original");
+            s.chmod(&dir, 0o750).await.unwrap();
+            s.remove(&locked, false).await.unwrap();
+        }
+
         // Recursive chmod applies to the whole tree even when it removes x/r (directories change last).
         let deep = format!("{dir}/deep");
         s.mkdir(&deep).await.unwrap();
