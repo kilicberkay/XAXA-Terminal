@@ -284,6 +284,7 @@ jobs:
       TAG: ${{ github.ref_name }}
       # Secrets are not allowed in step if:, and a step's own env is not visible there either.
       HAS_WINGET_TOKEN: ${{ secrets.WINGET_TOKEN != '' }}
+      HAS_HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -316,6 +317,25 @@ jobs:
             "$RUNNER_TEMP/out/winget/kilicberkay.XAXATerminal.yaml" \
             "$RUNNER_TEMP/out/winget/kilicberkay.XAXATerminal.installer.yaml" \
             "$RUNNER_TEMP/out/winget/kilicberkay.XAXATerminal.locale.en-US.yaml"
+
+      - name: Update Homebrew tap
+        if: env.HAS_HOMEBREW_TAP_TOKEN == 'true'
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          tap="$RUNNER_TEMP/homebrew-tap"
+          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/kilicberkay/homebrew-tap.git" "$tap"
+          cp "$RUNNER_TEMP/out/homebrew/xaxa-terminal.rb" "$tap/Casks/xaxa-terminal.rb"
+          cd "$tap"
+          if git diff --quiet; then
+            echo "Homebrew tap already up to date"
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898283+github-actions[bot]@users.noreply.github.com' \
+            commit -am "xaxa-terminal ${TAG#v}"
+          git push origin HEAD:main
 
       - name: Submit Winget PR (when WINGET_TOKEN is configured)
         if: env.HAS_WINGET_TOKEN == 'true'
