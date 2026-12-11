@@ -1710,6 +1710,88 @@ describe("quick connect", () => {
     expect(tab()).toMatchObject({ kind: "telnet", title: "switch.local:2323", telnet: { host: "switch.local", port: 2323 } });
   });
 
+  it.each([
+    [
+      "s3://AKIDEXAMPLE@s3.example.com/my-bucket/dir",
+      {
+        kind: "s3",
+        title: "s3.example.com/my-bucket",
+        s3Req: { endpoint: "https://s3.example.com", region: "us-east-1", bucket: "my-bucket", pathStyle: false, accessKey: "AKIDEXAMPLE", profileId: null, secret: null, saveSecret: false },
+      },
+    ],
+    ["s3://key@minio.lan:9000", { kind: "s3", title: "minio.lan", s3Req: { endpoint: "https://minio.lan:9000", bucket: null } }],
+    [
+      "webdavs://ann@dav.example/remote.php",
+      {
+        kind: "webdav",
+        title: "ann@dav.example",
+        webdavReq: { host: "dav.example", port: 443, tls: true, basePath: "/remote.php", username: "ann", profileId: null, secret: null, saveSecret: false },
+      },
+    ],
+    ["webdav://ann@dav.example:8080", { kind: "webdav", title: "ann@dav.example", webdavReq: { port: 8080, tls: false, basePath: null } }],
+    [
+      "vnc://192.0.2.5:5901",
+      { kind: "vnc", title: "192.0.2.5:5901", vncReq: { host: "192.0.2.5", port: 5901, profileId: null, secret: null, saveSecret: false, jumpProfileId: null } },
+    ],
+    ["vnc://192.0.2.5", { kind: "vnc", title: "192.0.2.5", vncReq: { port: 5900 } }],
+    [
+      "rdp://admin@192.0.2.6:3390",
+      {
+        kind: "rdp",
+        title: "admin@192.0.2.6:3390",
+        rdpReq: { host: "192.0.2.6", port: 3390, username: "admin", domain: null, profileId: null, secret: null, saveSecret: false, jumpProfileId: null },
+      },
+    ],
+    ["rdp://admin@192.0.2.6", { kind: "rdp", title: "admin@192.0.2.6", rdpReq: { port: 3389 } }],
+  ])("%s opens an unsaved tab", (text, expected) => {
+    for (const cmd of ["s3_connect", "webdav_connect", "vnc_connect", "rdp_connect"]) a.io.handlers[cmd] = () => new Promise(() => {});
+    expect(a.quickConnect(text)).toBe(true);
+    expect(tab()).toMatchObject({ offerSave: true, connecting: true, ...expected });
+  });
+
+  it("without a user name s3, webdav, vnc, rdp, ftp and telnet open the matching saved profile, otherwise a draft", () => {
+    for (const cmd of ["s3_connect", "webdav_connect", "vnc_connect", "rdp_connect", "ftp_connect"]) a.io.handlers[cmd] = () => new Promise(() => {});
+    a.app.profiles = [
+      prof("s3", { protocol: "s3", host: "", port: 443, s3: { endpoint: "https://S3.example.com", region: "eu-west-1", bucket: null, pathStyle: false } }),
+      prof("dav", { protocol: "webdav", host: "Dav.lan", port: 80 }),
+      prof("vnc", { protocol: "vnc", host: "vnc.lan", port: 5900 }),
+      prof("rdp", { protocol: "rdp", host: "win.lan", port: 3389 }),
+      prof("ftp", { protocol: "ftp", host: "files.lan", port: 21 }),
+      prof("tel", { protocol: "telnet", host: "sw.lan", port: 23 }),
+    ];
+    const opens = (text: string, id: string, extra: Record<string, unknown> = {}) => {
+      const n = a.app.tabs.length;
+      expect(a.quickConnect(text)).toBe(true);
+      expect(a.app.tabs).toHaveLength(n + 1);
+      expect(tab()).toMatchObject({ title: `server-${id}`, ...extra });
+    };
+    opens("s3://s3.example.com/b", "s3", { kind: "s3", fmPaths: { remote: "/b" } });
+    opens("webdav://dav.lan/docs", "dav", { kind: "webdav", fmPaths: { remote: "/docs" } });
+    opens("vnc://vnc.lan", "vnc", { kind: "vnc" });
+    opens("rdp://win.lan", "rdp", { kind: "rdp" });
+    opens("ftp://files.lan/pub", "ftp", { kind: "ftp", fmPaths: { remote: "/pub" } });
+    opens("telnet://sw.lan", "tel", { kind: "telnet" });
+    expect(a.app.editor).toBeNull();
+
+    const n = a.app.tabs.length;
+    const draft = (text: string, d: Record<string, unknown>) => {
+      expect(a.quickConnect(text)).toBe(true);
+      expect(a.app.editor).toEqual({ profile: null, draft: d });
+    };
+    draft("s3://other.example/bkt", {
+      name: "other.example",
+      protocol: "s3",
+      host: "other.example",
+      port: 443,
+      s3: { endpoint: "https://other.example", region: "us-east-1", bucket: "bkt", pathStyle: false },
+    });
+    draft("webdav://dav.lan:8080/docs", { name: "dav.lan", protocol: "webdav", host: "dav.lan", port: 8080, webdavPath: "/docs" });
+    draft("webdavs://dav.lan", { name: "dav.lan", protocol: "webdavs", host: "dav.lan", port: 443 });
+    draft("rdp://win.lan:3390", { name: "win.lan", protocol: "rdp", host: "win.lan", port: 3390 });
+    draft("ftpes://files.lan", { name: "files.lan", protocol: "ftpes", host: "files.lan", port: 21 });
+    expect(a.app.tabs).toHaveLength(n);
+  });
+
   it("liveSessions includes SSH, FTP/FTPS, Serial, and Telnet and disconnectSession closes each cleanly", async () => {
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c-ssh" });
     a.io.handlers.ssh_disconnect = () => null;
@@ -1897,6 +1979,29 @@ describe("launch requests (CLI & URI)", () => {
     expect(a.io.of("launch_take")).toHaveLength(1);
     expect(a.app.tabs).toHaveLength(1);
     expect(tab().kind).toBe("local");
+  });
+
+  it("an ftp launch request opens the saved profile only when protocol, host, port and user match", () => {
+    a.io.handlers.ftp_connect = () => new Promise(() => {});
+    a.app.profiles = [prof("f1", { protocol: "ftps", host: "Ftp.example", port: 990, username: "bob" })];
+    const ftp = (extra: Record<string, unknown>) =>
+      a.applyLaunchRequest({ kind: "ftp", protocol: "ftps", host: "ftp.example", port: 990, portGiven: false, username: "bob", remotePath: null, ...extra } as never);
+
+    ftp({ remotePath: "/pub" });
+    expect(tab()).toMatchObject({ title: "server-f1", ftpReq: { profileId: "f1" }, fmPaths: { remote: "/pub" } });
+    ftp({ username: null });
+    expect(tab()).toMatchObject({ title: "server-f1" });
+    expect(a.app.tabs).toHaveLength(2);
+
+    ftp({ username: "eve" });
+    expect(tab()).toMatchObject({
+      title: "eve@ftp.example",
+      offerSave: true,
+      ftpReq: { host: "ftp.example", port: 990, protocol: "ftps", username: "eve", profileId: null, secret: null, saveSecret: false },
+    });
+    ftp({ protocol: "ftpes", port: 21, username: null });
+    expect(a.app.editor).toEqual({ profile: null, draft: { name: "ftp.example", host: "ftp.example", port: 21, protocol: "ftpes" } });
+    expect(a.app.tabs).toHaveLength(3);
   });
 
   it("drainLaunchRequests logs a failed launch_take and opens nothing", async () => {
