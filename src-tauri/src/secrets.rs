@@ -80,7 +80,6 @@ pub fn get_ssh_key(profile_id: &str) -> CmdResult<Option<Zeroizing<String>>> {
 }
 
 pub fn set_ssh_key(profile_id: &str, key_pem: &str) -> CmdResult<()> {
-    validate_ssh_key(key_pem)?;
     vault::update(|d| insert_ssh_key(d, profile_id, key_pem))
 }
 
