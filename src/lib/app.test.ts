@@ -1555,6 +1555,20 @@ describe("session recording", () => {
     expect(p.logging).toBe(true);
   });
 
+  it("the started recording's id is kept, so a replaced recording's late error is told apart", async () => {
+    a.openLocal(null);
+    const p = tab().panes[0];
+    a.setPaneTerm(p, "t1", true);
+    a.io.handlers["plugin:dialog|save"] = () => "/home/u/k.log";
+    a.io.handlers.session_log_start = () => 5;
+    await a.startSessionLog(tab(), p, true);
+    expect(p).toMatchObject({ logging: true, logId: 5 });
+    // The automatic recording it replaced (no id known to the UI) fails while finishing
+    a.sessionLogFailed(p, { termId: "t1", logId: 4, message: "Disk full" });
+    expect(p.logging).toBe(true);
+    expect(lastToast()).toMatchObject({ kind: "error", message: "Disk full" });
+  });
+
   it("doesn't start if the dialog is cancelled or the terminal changes meanwhile", async () => {
     a.openLocal(null);
     const p = tab().panes[0];
@@ -1614,13 +1628,34 @@ describe("session recording", () => {
     expect(lastToast()?.message).toBe("missing");
   });
 
-  it("sessionLogFailed drops the recording and reports it", () => {
+  it("sessionLogFailed drops the current recording and reports it", () => {
     a.openLocal(null);
     const p = tab().panes[0];
-    p.logging = true;
-    a.sessionLogFailed(p, "Disk full");
+    Object.assign(p, { logging: true, logId: 3 });
+    a.sessionLogFailed(p, { termId: "t1", logId: 3, message: "Disk full" });
     expect(p.logging).toBe(false);
     expect(lastToast()).toMatchObject({ kind: "error", message: "Disk full" });
+  });
+
+  it("sessionLogFailed of an automatic recording (id unknown to the UI) stops it", () => {
+    a.openLocal(null);
+    const p = tab().panes[0];
+    a.setPaneTerm(p, "t1", true);
+    a.sessionLogFailed(p, { termId: "t1", logId: 9, message: "Disk full" });
+    expect(p.logging).toBe(false);
+  });
+
+  it("sessionLogFailed of a stopped or replaced recording only reports it; the current one goes on", () => {
+    a.openLocal(null);
+    const p = tab().panes[0];
+    Object.assign(p, { logging: true, logId: 3 });
+    a.sessionLogFailed(p, { termId: "t1", logId: 2, message: "Couldn't write the recording file: Disk full" });
+    expect(p.logging).toBe(true);
+    expect(lastToast()).toMatchObject({ kind: "error", message: "Couldn't write the recording file: Disk full" });
+    a.stopSessionLog(p);
+    a.sessionLogFailed(p, { termId: "t1", logId: 3, message: "late" });
+    expect(p.logging).toBe(false);
+    expect(lastToast()?.message).toBe("late");
   });
 });
 

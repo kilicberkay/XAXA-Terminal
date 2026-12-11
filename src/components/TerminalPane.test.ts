@@ -837,14 +837,20 @@ describe("TerminalPane — header, recording and multi-exec", () => {
     expect(screen.queryByText("Rec")).toBeNull();
   });
 
-  it("a session-log-error event stops only this terminal's recording and reports the error", async () => {
+  it("a session-log-error event stops only this terminal's current recording and reports the error", async () => {
     const { pane } = await mountLocal();
-    pane.logging = true;
-    await emit("session-log-error", { termId: "other", message: "x" });
+    Object.assign(pane, { logging: true, logId: 2 });
+    await emit("session-log-error", { termId: "other", logId: 2, message: "x" });
     await flush();
     expect(pane.logging).toBe(true);
 
-    await emit("session-log-error", { termId: "t1", message: "Disk full" });
+    // A replaced log's late error: reported, but the new recording goes on
+    await emit("session-log-error", { termId: "t1", logId: 1, message: "Old disk full" });
+    await flush();
+    expect(pane.logging).toBe(true);
+    expect(toasts.map((t) => [t.kind, t.message])).toContainEqual(["error", "Old disk full"]);
+
+    await emit("session-log-error", { termId: "t1", logId: 2, message: "Disk full" });
     await flush();
     expect(pane.logging).toBe(false);
     expect(screen.queryByText("Rec")).toBeNull();

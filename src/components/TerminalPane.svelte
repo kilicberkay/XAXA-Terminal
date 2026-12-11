@@ -932,7 +932,7 @@
     })();
 
     const unlistenLog = onSessionLogError((e) => {
-      if (openedId && e.termId === openedId) sessionLogFailed(pane, e.message);
+      if (openedId && e.termId === openedId) sessionLogFailed(pane, e);
     });
 
     return () => {
