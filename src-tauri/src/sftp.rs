@@ -2296,6 +2296,34 @@ async fn plan_download(
     Ok((plan, meta.is_dir()))
 }
 
+/// A local file with the remote file's size and modification time whose contents match is already complete
+/// (resume does not download it again).
+async fn already_downloaded(
+    s: &SftpSession,
+    rp: &str,
+    lp: &Path,
+    size: u64,
+    prog: &Progress<'_>,
+) -> CmdResult<bool> {
+    if let Ok(m) = tokio::fs::symlink_metadata(lp).await
+        && m.is_file()
+        && m.len() == size
+    {
+        let remote_mtime = s.metadata(rp).await.ok().and_then(|rm| rm.mtime);
+        if same_mtime(file_mtime_secs(&m), remote_mtime) {
+            return completed_contents_match(
+                tokio::fs::File::open(lp).await.ok(),
+                s.open(rp).await.ok(),
+                size,
+                prog,
+                true,
+            )
+            .await;
+        }
+    }
+    Ok(false)
+}
+
 /// Creates the local folders of a download plan; a subfolder that cannot be created is skipped with its files.
 async fn create_local_dirs(plan: &mut Plan<String, PathBuf>, local: &Path) -> CmdResult<()> {
     // Folders come parent first. An existing symlink is never followed (it could lead outside the target folder),
@@ -2371,35 +2399,18 @@ async fn get_small_files(
             check_state(&state)?;
             let transfers = app.state::<SftpState>();
             let limit = &transfers.down_limit;
-            if resume
-                && let Ok(m) = tokio::fs::symlink_metadata(&lp).await
-                && m.is_file()
-                && m.len() == size
-            {
-                let remote_mtime = s.metadata(rp.as_str()).await.ok().and_then(|rm| rm.mtime);
-                if same_mtime(file_mtime_secs(&m), remote_mtime) {
-                    let check = Progress {
-                        app: &app,
-                        id: &id_owned,
-                        state: state.clone(),
-                        limit,
-                        total,
-                        done: 0,
-                        last: Instant::now(),
-                    };
-                    if completed_contents_match(
-                        tokio::fs::File::open(&lp).await.ok(),
-                        s.open(rp.as_str()).await.ok(),
-                        size,
-                        &check,
-                        true,
-                    )
-                    .await?
-                    {
-                        add_shared_progress(&app, &id_owned, &done, &last, total, size, &rp);
-                        return Ok(());
-                    }
-                }
+            let check = Progress {
+                app: &app,
+                id: &id_owned,
+                state: state.clone(),
+                limit,
+                total,
+                done: 0,
+                last: Instant::now(),
+            };
+            if resume && already_downloaded(&s, &rp, &lp, size, &check).await? {
+                add_shared_progress(&app, &id_owned, &done, &last, total, size, &rp);
+                return Ok(());
             }
             let part = lp.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()));
             let r = async {
@@ -2556,22 +2567,10 @@ pub async fn sftp_download(
             let (part, existed, saved_mtime) = match saved {
                 Some(Part::Local { path, src_mtime, .. }) => (path, true, src_mtime),
                 _ => {
-                    if resume
-                        && let Ok(m) = tokio::fs::symlink_metadata(lp).await
-                        && m.is_file()
-                        && m.len() == *size
-                    {
-                        let remote_mtime = s.metadata(rp.as_str()).await.ok().and_then(|rm| rm.mtime);
-                        if same_mtime(file_mtime_secs(&m), remote_mtime)
-                            && completed_contents_match(
-                                tokio::fs::File::open(lp).await.ok(), s.open(rp.as_str()).await.ok(),
-                                *size, &prog, true,
-                            ).await?
-                        {
-                            prog.done += *size;
-                            prog.emit(rp);
-                            continue;
-                        }
+                    if resume && already_downloaded(&s, rp, lp, *size, &prog).await? {
+                        prog.done += *size;
+                        prog.emit(rp);
+                        continue;
                     }
                     (
                         lp.with_file_name(format!(".xaxa-{}.part", uuid::Uuid::new_v4())),
