@@ -52,6 +52,8 @@
   "err.ftp.notFound": "FTP connection not found",
   "err.ftp.resumeMismatch": "The resumed file does not match the source size. Transfer it again.",
   "err.ftp.targetNotDir": "Target exists and is not a folder: {path}",
+  "err.ftp.certUntrusted": "The TLS certificate of {host}:{port} is not trusted (SHA-256 {fingerprint}).",
+  "err.ftp.certFingerprint": "Invalid certificate fingerprint.",
   "err.ftp.tls": "FTPS TLS handshake failed: {error}",
   "err.ftp.tlsUnsupported": "The server does not support TLS (FTPES). Change the session's protocol to FTP to connect without encryption.",
   "err.ftp.tooManyConnections": "The FTP server is not accepting more connections: {error}",

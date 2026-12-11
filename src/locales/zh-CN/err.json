@@ -52,6 +52,8 @@
   "err.ftp.notFound": "未找到 FTP 连接",
   "err.ftp.resumeMismatch": "续传后的文件大小与源文件不一致。请重新传输。",
   "err.ftp.targetNotDir": "目标已存在且不是文件夹：{path}",
+  "err.ftp.certUntrusted": "{host}:{port} 的 TLS 证书不受信任（SHA-256 {fingerprint}）。",
+  "err.ftp.certFingerprint": "证书指纹无效。",
   "err.ftp.tls": "FTPS TLS 握手失败：{error}",
   "err.ftp.tlsUnsupported": "服务器不支持 TLS (FTPES)。请将会话协议改为 FTP 以不加密方式连接。",
   "err.ftp.tooManyConnections": "FTP 服务器不再接受更多连接：{error}",

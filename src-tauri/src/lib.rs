@@ -734,6 +734,7 @@ pub fn run() {
             sftp::transfer_rebind_conn,
             sftp::transfer_set_limits,
             ftp::ftp_connect,
+            ftp::ftp_trust_cert,
             ftp::ftp_disconnect,
             ftp::ftp_home,
             ftp::ftp_list,

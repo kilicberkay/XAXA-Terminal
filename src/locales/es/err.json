@@ -52,6 +52,8 @@
   "err.ftp.notFound": "Conexión FTP no encontrada",
   "err.ftp.resumeMismatch": "El archivo reanudado no coincide con el tamaño del origen. Vuelva a transferirlo.",
   "err.ftp.targetNotDir": "El destino existe y no es una carpeta: {path}",
+  "err.ftp.certUntrusted": "El certificado TLS de {host}:{port} no es de confianza (SHA-256 {fingerprint}).",
+  "err.ftp.certFingerprint": "Huella de certificado no válida.",
   "err.ftp.tls": "Error en el protocolo TLS de FTPS: {error}",
   "err.ftp.tlsUnsupported": "El servidor no admite TLS (FTPES). Cambie el protocolo de la sesión a FTP para conectarse sin cifrado.",
   "err.ftp.tooManyConnections": "El servidor FTP no acepta más conexiones: {error}",

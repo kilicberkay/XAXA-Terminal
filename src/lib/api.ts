@@ -170,7 +170,6 @@ export interface FtpConnectRequest {
   profileId: string | null;
   secret: string | null;
   saveSecret: boolean;
-  acceptInvalidCerts?: boolean;
   /** Start in active mode (profile setting) */
   ftpActive?: boolean;
 }
@@ -704,6 +703,9 @@ export const api = {
 
   // FTP / FTPS / FTPES file manager
   ftpConnect: (req: FtpConnectRequest) => invoke<string>("ftp_connect", { req }),
+  /** Pins the FTPS/FTPES certificate (SHA-256 fingerprint) the user trusted for host:port */
+  ftpTrustCert: (host: string, port: number, fingerprint: string) =>
+    invoke<void>("ftp_trust_cert", { host, port, fingerprint }),
   ftpDisconnect: (connId: string) => invoke<void>("ftp_disconnect", { connId }),
   ftpHome: (connId: string) => invoke<string>("ftp_home", { connId }),
   ftpList: (connId: string, path: string) => invoke<FileEntry[]>("ftp_list", { connId, path }),

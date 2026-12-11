@@ -206,6 +206,37 @@ describe("connected", () => {
     expect(a.toasts.at(-1)?.message).toContain("Change the session's protocol to FTP");
   });
 
+  it("an untrusted FTPS certificate is pinned only after the fingerprint prompt; a changed one warns", async () => {
+    const fp = Array(32).fill("AB").join(":");
+    const old = Array(32).fill("CD").join(":");
+    const untrusted = (previous: string) =>
+      `err.ftp.certUntrusted|${JSON.stringify({ host: "jh", port: "990", fingerprint: fp, reason: "hostname", previous })}`;
+    const results = [untrusted(""), "ftp1"];
+    a.io.handlers.ftp_connect = () => {
+      const r = results.shift()!;
+      return r.startsWith("err.") ? Promise.reject(r) : r;
+    };
+    a.io.handlers.ftp_trust_cert = () => null;
+    a.io.handlers.ftp_disconnect = () => null;
+
+    const opened = a.openProfile({ ...jump, protocol: "ftps", port: 990 });
+    await reply({ type: "tlsCert", info: { host: "jh", port: 990, fingerprint: fp, reason: "hostname", previous: "" } }, true);
+    await opened;
+    expect(a.io.of("ftp_trust_cert")).toEqual([{ host: "jh", port: 990, fingerprint: fp }]);
+    const tab = a.app.tabs[0]!;
+    expect(tab.connId).toBe("ftp1");
+    expect(a.io.of("ftp_connect")).toHaveLength(2);
+
+    // A different certificate later: the changed warning; cancel pins nothing and does not retry.
+    results.push(untrusted(old));
+    const again = a.connectFtpTab(tab);
+    await reply({ type: "tlsCert", info: { fingerprint: fp, previous: old } }, false);
+    await again;
+    expect(a.io.of("ftp_trust_cert")).toHaveLength(1);
+    expect(a.io.of("ftp_connect")).toHaveLength(3);
+    expect(tab.connId).toBe("ftp1");
+  });
+
   it("an FTP disconnect pauses the queue and Reconnect moves it to the new connection", async () => {
     a.io.handlers.ftp_connect = () => "ftp1";
     a.io.handlers.ftp_disconnect = () => null;

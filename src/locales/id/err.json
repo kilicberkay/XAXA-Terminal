@@ -52,6 +52,8 @@
   "err.ftp.notFound": "Koneksi FTP tidak ditemukan",
   "err.ftp.resumeMismatch": "Ukuran file yang dilanjutkan tidak sesuai dengan sumber. Transfer ulang file tersebut.",
   "err.ftp.targetNotDir": "Target sudah ada dan bukan folder: {path}",
+  "err.ftp.certUntrusted": "Sertifikat TLS {host}:{port} tidak tepercaya (SHA-256 {fingerprint}).",
+  "err.ftp.certFingerprint": "Sidik jari sertifikat tidak valid.",
   "err.ftp.tls": "Handshake TLS FTPS gagal: {error}",
   "err.ftp.tlsUnsupported": "Server tidak mendukung TLS (FTPES). Ubah protokol sesi menjadi FTP untuk terhubung tanpa enkripsi.",
   "err.ftp.tooManyConnections": "Server FTP tidak menerima koneksi lagi: {error}",

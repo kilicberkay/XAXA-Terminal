@@ -2010,34 +2010,30 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
   const base = tab.ftpReq;
   let secret: string | null = base.secret ?? null;
   let saveSecret = base.saveSecret;
-  let acceptInvalidCerts = base.acceptInvalidCerts ?? false;
   let askedSecret = false;
   let connId: string | null = null;
   try {
     for (;;) {
       try {
-        connId = await api.ftpConnect({ ...base, secret, saveSecret, acceptInvalidCerts });
+        connId = await api.ftpConnect({ ...base, secret, saveSecret });
         if (saveSecret) void loadProfiles();
         break;
-      } catch (e) {
+      } catch (caught) {
+        let e = caught;
         const raw = typeof e === "string" ? e : String(e);
-        // Not "err.ftp.tlsUnsupported": a server without TLS is not a certificate problem
-        if (raw.includes("err.ftp.tls|") && !acceptInvalidCerts) {
-          const ok = await ask<boolean>(
-            {
-              type: "confirm",
-              title: tr("connect.tlsCertTitle"),
-              body: tr("connect.tlsCertBody", { host: base.host }),
-              action: tr("connect.tlsCertAccept"),
-            },
-            tab.id,
-          );
-          if (!ok) {
+        const cert = tlsCertInfo(raw);
+        if (cert) {
+          // Only this exact certificate is pinned for host:port; any other one asks again (like an SSH host key)
+          if (!(await ask<boolean>({ type: "tlsCert", info: cert }, tab.id))) {
             connId = null;
             break;
           }
-          acceptInvalidCerts = true;
-          continue;
+          try {
+            await api.ftpTrustCert(cert.host, cert.port, cert.fingerprint);
+            continue;
+          } catch (err) {
+            e = err;
+          }
         }
         if (raw.includes("err.ftp.auth")) {
           const profile = base.profileId ? app.profiles.find((p) => p.id === base.profileId) : undefined;
@@ -2082,7 +2078,7 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
   }
   const old = tab.connId;
   tab.lastError = null;
-  tab.ftpReq = { ...base, secret: null, saveSecret: false, acceptInvalidCerts };
+  tab.ftpReq = { ...base, secret: null, saveSecret: false };
   tab.connId = connId;
   app.connections[connId] = { label: tab.title, profileId: base.profileId, status: "connected" };
   record("conn.open", tab.title, { target: paneTarget(tab) });
@@ -2804,6 +2800,27 @@ export async function openWorkspace(id: string): Promise<boolean> {
 // ---- Connect flow and dialogs ----
 
 export type SecretKind = "password" | "passphrase" | "proxyPassword";
+/** FTPS/FTPES certificate that failed verification (err.ftp.certUntrusted) */
+export interface TlsCertInfo {
+  host: string;
+  port: number;
+  /** SHA-256, colon-separated hex */
+  fingerprint: string;
+  reason: "unknownCa" | "expired" | "hostname" | "invalid";
+  /** The fingerprint pinned before; non-empty: the certificate changed */
+  previous: string;
+}
+
+function tlsCertInfo(raw: string): TlsCertInfo | null {
+  const json = raw.startsWith("err.ftp.certUntrusted|") ? raw.slice("err.ftp.certUntrusted|".length) : null;
+  if (!json) return null;
+  try {
+    const v = JSON.parse(json) as Record<string, string>;
+    return { host: v.host, port: Number(v.port), fingerprint: v.fingerprint, reason: v.reason as TlsCertInfo["reason"], previous: v.previous };
+  } catch {
+    return null;
+  }
+}
 export interface SecretAnswer {
   secret: string;
   save: boolean;
@@ -2812,6 +2829,8 @@ export type Prompt =
   /** hop/target: which hop presented the key; viaJump: the chain has a jump host. Answer: true, "once" or false */
   | { type: "hostKeyUnknown"; info: HostKeyInfo; hop: Hop; target: string; viaJump: boolean }
   | { type: "hostKeyChanged"; info: HostKeyInfo; previous: string; hop: Hop; target: string; viaJump: boolean }
+  /** Answer: true (pin this certificate) or false */
+  | { type: "tlsCert"; info: TlsCertInfo }
   | { type: "secret"; kind: SecretKind; hop: Hop; target: string; error: string | null; canSave: boolean }
   | {
       type: "interactive";

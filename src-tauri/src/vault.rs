@@ -158,6 +158,9 @@ pub struct Payload {
     pub proxy_secrets: HashMap<String, Secret>,
     /// OpenSSH known_hosts format
     pub known_hosts: String,
+    /// FTPS/FTPES `host:port` (lowercase) → SHA-256 fingerprint of the certificate the user trusted (pinned)
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub ftp_certs: HashMap<String, String>,
     pub snippets: Vec<Snippet>,
     /// Deleted profiles (newest last), restorable until purged
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -177,6 +180,7 @@ impl Payload {
             totp: HashMap::new(),
             proxy_secrets: HashMap::new(),
             known_hosts: String::new(),
+            ftp_certs: HashMap::new(),
             snippets: Vec::new(),
             trash: Vec::new(),
             settings: None,
