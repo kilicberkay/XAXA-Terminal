@@ -53,6 +53,8 @@
   "err.ftp.notFound": "Connexion FTP introuvable",
   "err.ftp.resumeMismatch": "Le fichier repris n'a pas la taille de la source. Transférez-le à nouveau.",
   "err.ftp.targetNotDir": "La cible existe et n'est pas un dossier : {path}",
+  "err.ftp.certUntrusted": "Le certificat TLS de {host}:{port} n'est pas approuvé (SHA-256 {fingerprint}).",
+  "err.ftp.certFingerprint": "Empreinte de certificat invalide.",
   "err.ftp.tls": "Échec de la négociation TLS FTPS : {error}",
   "err.ftp.tlsUnsupported": "Le serveur ne prend pas en charge TLS (FTPES). Changez le protocole de la session en FTP pour vous connecter sans chiffrement.",
   "err.ftp.tooManyConnections": "Le serveur FTP n’accepte plus de connexions : {error}",

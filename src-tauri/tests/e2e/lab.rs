@@ -27,15 +27,10 @@ fn collected() -> (Channel, Arc<Mutex<Vec<u8>>>) {
     (channel, out)
 }
 
-async fn ftp_open(
-    host: &str,
-    port: u16,
-    protocol: Protocol,
-    accept_invalid_certs: bool,
-) -> CmdResult<String> {
+async fn ftp_open(host: &str, port: u16, protocol: Protocol) -> CmdResult<String> {
     let request = serde_json::from_value(json!({
         "host": host, "port": port, "protocol": protocol, "username": USER,
-        "secret": PASSWORD, "saveSecret": false, "acceptInvalidCerts": accept_invalid_certs,
+        "secret": PASSWORD, "saveSecret": false,
     }))
     .unwrap();
     ftp::ftp_connect(app().clone(), app().state(), request).await
@@ -49,7 +44,7 @@ async fn ftp_entries(conn: &str, path: &str) -> Vec<(String, u64)> {
         .collect()
 }
 
-/// Connect (self-signed certificate refused unless accepted), list, upload, download, rename, delete and a
+/// Connect (self-signed certificate refused until pinned, a different pin reported as changed), list, upload, download, rename, delete and a
 /// permission error, for plain FTP, FTPES and implicit FTPS. Several rounds: the server must survive TLS sessions.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
@@ -72,16 +67,29 @@ async fn lab_ftp_ftpes_ftps_file_operations() {
         for (host, port, protocol) in &modes {
             let case = format!("{protocol:?} round {round}");
             let tls = *protocol != Protocol::Ftp;
-            if tls {
-                let refused = ftp_open(host, *port, *protocol, false).await;
-                assert!(
-                    refused
-                        .as_ref()
-                        .is_err_and(|e| e.starts_with("err.ftp.tls")),
-                    "{case}: self-signed certificate must be refused: {refused:?}"
-                );
+            if tls && round == 0 {
+                let untrusted = async || {
+                    let e = ftp_open(host, *port, *protocol).await.unwrap_err();
+                    let json = e.strip_prefix("err.ftp.certUntrusted|");
+                    let json =
+                        json.unwrap_or_else(|| panic!("{case}: not a certificate prompt: {e}"));
+                    serde_json::from_str::<serde_json::Value>(json).unwrap()
+                };
+                let cert = untrusted().await;
+                assert_eq!(cert["previous"], "", "{case}: never pinned: {cert}");
+                let fingerprint = cert["fingerprint"].as_str().unwrap().to_string();
+                let other = ["00"; 32].join(":");
+                ftp::ftp_trust_cert(host.clone(), *port, other.clone())
+                    .await
+                    .unwrap();
+                let changed = untrusted().await;
+                assert_eq!(changed["previous"], other.as_str(), "{case}: {changed}");
+                assert_eq!(changed["fingerprint"], fingerprint.as_str());
+                ftp::ftp_trust_cert(host.clone(), *port, fingerprint)
+                    .await
+                    .unwrap();
             }
-            let conn = ftp_open(host, *port, *protocol, tls).await.unwrap();
+            let conn = ftp_open(host, *port, *protocol).await.unwrap();
             let home = ftp::ftp_home(app().state(), conn.clone()).await.unwrap();
             let dir = format!(
                 "{}/xaxa-e2e-{}",
@@ -534,7 +542,7 @@ async fn lab_ftp_edge_case_files() {
     let src = local_temp();
     write_edge_files(&src);
     for (case, (host, port)) in servers {
-        let conn = ftp_open(&host, port, Protocol::Ftp, false).await.unwrap();
+        let conn = ftp_open(&host, port, Protocol::Ftp).await.unwrap();
         let home = ftp::ftp_home(app().state(), conn.clone()).await.unwrap();
         let home = home.trim_end_matches('/');
         let dir = format!("{home}/xaxa-e2e-{}", uuid::Uuid::new_v4().simple());

@@ -53,6 +53,8 @@
   "err.ftp.notFound": "FTP-подключение не найдено",
   "err.ftp.resumeMismatch": "Размер возобновлённого файла не совпадает с источником. Передайте его заново.",
   "err.ftp.targetNotDir": "Цель существует и не является папкой: {path}",
+  "err.ftp.certUntrusted": "TLS-сертификат {host}:{port} не является доверенным (SHA-256 {fingerprint}).",
+  "err.ftp.certFingerprint": "Недопустимый отпечаток сертификата.",
   "err.ftp.tls": "Ошибка TLS-рукопожатия FTPS: {error}",
   "err.ftp.tlsUnsupported": "Сервер не поддерживает TLS (FTPES). Измените протокол сеанса на FTP, чтобы подключиться без шифрования.",
   "err.ftp.tooManyConnections": "FTP-сервер не принимает новые подключения: {error}",

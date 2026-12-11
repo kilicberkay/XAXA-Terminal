@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
 use rustls::{DigitallySignedStruct, Error as TlsError, RootCertStore, SignatureScheme};
@@ -289,8 +290,6 @@ pub struct FtpConnectRequest {
     pub profile_id: Option<String>,
     pub secret: Option<String>,
     pub save_secret: bool,
-    #[serde(default)]
-    pub accept_invalid_certs: bool,
     /// Always active mode (profile setting); otherwise the faster mode is picked automatically (see probe).
     #[serde(default)]
     pub ftp_active: bool,
@@ -439,7 +438,8 @@ struct FtpParams {
     host: String,
     port: u16,
     protocol: Protocol,
-    accept_invalid_certs: bool,
+    /// Fingerprint the user pinned for this host:port (read from the vault at connect).
+    cert_pin: Option<String>,
     username: String,
     password: Zeroizing<String>,
     /// Data mode: set by the profile, the probe or a failed data connection (sessions open in it).
@@ -1097,21 +1097,93 @@ fn emit_progress(app: &AppHandle, transfer_id: &str, done: u64, total: u64, curr
 
 // ---------- TLS configuration ----------
 
-/// Verifier that accepts self-signed or invalid certificates (`accept_invalid_certs = true`).
-/// The handshake signature is still verified with the public key of the presented certificate.
-#[derive(Debug)]
-struct NoCertVerifier(Arc<CryptoProvider>);
+/// The server certificate the verifier refused; the trust prompt shows it and can pin it for this host:port.
+#[derive(Debug, PartialEq)]
+struct RejectedCert {
+    fingerprint: String,
+    /// unknownCa (also self-signed), expired, hostname or invalid
+    reason: &'static str,
+}
 
-impl ServerCertVerifier for NoCertVerifier {
+type RejectedSlot = Arc<StdMutex<Option<RejectedCert>>>;
+
+/// Normal webpki verification against the system roots; a certificate that fails it is accepted only if its
+/// SHA-256 fingerprint is the one the user pinned for this host:port (like an SSH known_hosts entry).
+#[derive(Debug)]
+struct PinnedCertVerifier {
+    provider: Arc<CryptoProvider>,
+    /// None when the system has no root certificates: every certificate then needs a pin.
+    webpki: Option<Arc<WebPkiServerVerifier>>,
+    pin: Option<String>,
+    rejected: RejectedSlot,
+}
+
+/// SHA-256 of the DER certificate as colon-separated uppercase hex (the form browsers and openssl show).
+fn cert_fingerprint(cert: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(cert)
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+fn is_cert_fingerprint(s: &str) -> bool {
+    s.len() == 95
+        && s.split(':').all(|b| {
+            b.len() == 2
+                && b.bytes()
+                    .all(|c| c.is_ascii_digit() || (b'A'..=b'F').contains(&c))
+        })
+}
+
+fn cert_reason(e: &TlsError) -> &'static str {
+    use rustls::CertificateError as C;
+    match e {
+        TlsError::InvalidCertificate(C::UnknownIssuer) => "unknownCa",
+        TlsError::InvalidCertificate(
+            C::Expired | C::ExpiredContext { .. } | C::NotValidYet | C::NotValidYetContext { .. },
+        ) => "expired",
+        TlsError::InvalidCertificate(C::NotValidForName | C::NotValidForNameContext { .. }) => {
+            "hostname"
+        }
+        _ => "invalid",
+    }
+}
+
+impl ServerCertVerifier for PinnedCertVerifier {
     fn verify_server_cert(
         &self,
-        _end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: UnixTime,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
     ) -> Result<ServerCertVerified, TlsError> {
-        Ok(ServerCertVerified::assertion())
+        let err = match &self.webpki {
+            Some(v) => {
+                match v.verify_server_cert(
+                    end_entity,
+                    intermediates,
+                    server_name,
+                    ocsp_response,
+                    now,
+                ) {
+                    Ok(ok) => return Ok(ok),
+                    Err(e) => e,
+                }
+            }
+            None => TlsError::InvalidCertificate(rustls::CertificateError::UnknownIssuer),
+        };
+        let fingerprint = cert_fingerprint(end_entity);
+        if self.pin.as_deref() == Some(fingerprint.as_str()) {
+            return Ok(ServerCertVerified::assertion());
+        }
+        *self.rejected.lock().unwrap() = Some(RejectedCert {
+            fingerprint,
+            reason: cert_reason(&err),
+        });
+        Err(err)
     }
 
     fn verify_tls12_signature(
@@ -1124,7 +1196,7 @@ impl ServerCertVerifier for NoCertVerifier {
             message,
             cert,
             dss,
-            &self.0.signature_verification_algorithms,
+            &self.provider.signature_verification_algorithms,
         )
     }
 
@@ -1138,44 +1210,100 @@ impl ServerCertVerifier for NoCertVerifier {
             message,
             cert,
             dss,
-            &self.0.signature_verification_algorithms,
+            &self.provider.signature_verification_algorithms,
         )
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
     }
 }
 
-fn build_tls_connector(accept_invalid_certs: bool) -> CmdResult<AsyncRustlsConnector> {
+fn pinned_verifier(pin: Option<String>) -> PinnedCertVerifier {
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
+    // The system store is read from disk or the OS keychain: once per app run, not on every login.
+    static WEBPKI: OnceLock<Option<Arc<WebPkiServerVerifier>>> = OnceLock::new();
+    let webpki = WEBPKI.get_or_init(|| {
+        let mut roots = RootCertStore::empty();
+        for cert in rustls_native_certs::load_native_certs().certs {
+            let _ = roots.add(cert);
+        }
+        WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
+            .build()
+            .ok()
+    });
+    PinnedCertVerifier {
+        provider,
+        webpki: webpki.clone(),
+        pin,
+        rejected: RejectedSlot::default(),
+    }
+}
+
+/// The connector and the slot its verifier reports a refused certificate in.
+fn build_tls_connector(pin: Option<String>) -> CmdResult<(AsyncRustlsConnector, RejectedSlot)> {
+    let verifier = pinned_verifier(pin);
+    let rejected = verifier.rejected.clone();
+    let config = rustls::ClientConfig::builder_with_provider(verifier.provider.clone())
         .with_safe_default_protocol_versions()
-        .map_err(|e| crate::err!("err.ftp.tls", error = e))?;
-
-    let config = if accept_invalid_certs {
-        builder
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(NoCertVerifier(provider)))
-            .with_no_client_auth()
-    } else {
-        // The system store is read from disk or the OS keychain: once per app run, not on every login.
-        static ROOTS: OnceLock<Arc<RootCertStore>> = OnceLock::new();
-        let roots = ROOTS.get_or_init(|| {
-            let mut roots = RootCertStore::empty();
-            for cert in rustls_native_certs::load_native_certs().certs {
-                let _ = roots.add(cert);
-            }
-            Arc::new(roots)
-        });
-        builder
-            .with_root_certificates(roots.clone())
-            .with_no_client_auth()
-    };
-
+        .map_err(|e| crate::err!("err.ftp.tls", error = e))?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(verifier))
+        .with_no_client_auth();
     let connector = TokioRustlsConnector::from(Arc::new(config));
-    Ok(AsyncRustlsConnector::from(connector))
+    Ok((AsyncRustlsConnector::from(connector), rejected))
+}
+
+/// Vault key of a pinned certificate: `host:port` / `[v6]:port`, lowercase.
+fn cert_pin_key(host: &str, port: u16) -> String {
+    format_addr(&host.trim_matches(['[', ']']).to_ascii_lowercase(), port)
+}
+
+/// The fingerprint pinned for host:port; a locked vault has no pins (only CA-valid certificates pass).
+async fn cert_pin(host: &str, port: u16) -> Option<String> {
+    let key = cert_pin_key(host, port);
+    tokio::task::spawn_blocking(move || crate::vault::read(|d| Ok(d.ftp_certs.get(&key).cloned())))
+        .await
+        .ok()?
+        .ok()?
+}
+
+/// `err.ftp.certUntrusted` with what the trust prompt shows, if the verifier refused the certificate;
+/// a non-empty `previous` (the pinned fingerprint) means the certificate changed.
+fn cert_untrusted_err(params: &FtpParams, rejected: &RejectedSlot) -> Option<String> {
+    let cert = rejected.lock().unwrap().take()?;
+    Some(crate::err!(
+        "err.ftp.certUntrusted",
+        host = params.host,
+        port = params.port,
+        fingerprint = cert.fingerprint,
+        reason = cert.reason,
+        previous = params.cert_pin.as_deref().unwrap_or(""),
+    ))
+}
+
+/// Pins the certificate the user chose to trust for host:port (replaces an older pin).
+#[tauri::command]
+pub async fn ftp_trust_cert(host: String, port: u16, fingerprint: String) -> CmdResult<()> {
+    let host = validate_host(&host)?;
+    if port == 0 {
+        return Err(crate::err!("err.common.port"));
+    }
+    if !is_cert_fingerprint(&fingerprint) {
+        return Err(crate::err!("err.ftp.certFingerprint"));
+    }
+    let key = cert_pin_key(&host, port);
+    tokio::task::spawn_blocking(move || {
+        crate::vault::update(|d| {
+            d.ftp_certs.insert(key, fingerprint);
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // ---------- Error and validation helpers ----------
@@ -3021,19 +3149,17 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
             }
             Protocol::Ftpes => {
                 let accepted = Arc::new(AtomicBool::new(false));
-                let ctx = AuthTlsAccepted(
-                    build_tls_connector(params.accept_invalid_certs)?,
-                    accepted.clone(),
-                );
+                let (connector, rejected) = build_tls_connector(params.cert_pin.clone())?;
+                let ctx = AuthTlsAccepted(connector, accepted.clone());
                 let stream = AsyncRustlsFtpStream::connect_with_stream(tcp().await?)
                     .await
                     .map_err(|e| ftp_login_err(e, ftp_connect_err))?
                     .passive_stream_builder(passive_builder(&params.mode))
                     .active_mode(DATA_CONNECT_TIMEOUT);
-                let mut stream = stream
-                    .into_secure(ctx, &params.host)
-                    .await
-                    .map_err(|e| ftp_secure_err(e, accepted.load(Ordering::Relaxed)))?;
+                let mut stream = stream.into_secure(ctx, &params.host).await.map_err(|e| {
+                    cert_untrusted_err(params, &rejected)
+                        .unwrap_or_else(|| ftp_secure_err(e, accepted.load(Ordering::Relaxed)))
+                })?;
                 stream
                     .login(params.username.as_str(), params.password.as_str())
                     .await
@@ -3052,14 +3178,17 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                 })
             }
             Protocol::Ftps => {
-                let ctx = build_tls_connector(params.accept_invalid_certs)?;
+                let (ctx, rejected) = build_tls_connector(params.cert_pin.clone())?;
                 let mut stream = AsyncRustlsFtpStream::connect_secure_implicit_with_stream(
                     tcp().await?,
                     ctx,
                     &params.host,
                 )
                 .await
-                .map_err(|e| ftp_login_err(e, ftp_tls_err))?
+                .map_err(|e| {
+                    cert_untrusted_err(params, &rejected)
+                        .unwrap_or_else(|| ftp_login_err(e, ftp_tls_err))
+                })?
                 .passive_stream_builder(passive_builder(&params.mode))
                 .active_mode(DATA_CONNECT_TIMEOUT);
                 stream
@@ -3139,12 +3268,16 @@ pub async fn ftp_connect(
     validate_ftp_arg(&password, "err.ftp.auth")?;
 
     let addr = format_addr(&host, req.port);
+    let cert_pin = match req.protocol {
+        Protocol::Ftp => None,
+        _ => cert_pin(&host, req.port).await,
+    };
     let params = FtpParams {
         mode: Arc::new(DataMode::new(addr, req.ftp_active, state.servers.clone())),
         host: host.trim_matches(['[', ']']).to_string(),
         port: req.port,
         protocol: req.protocol,
-        accept_invalid_certs: req.accept_invalid_certs,
+        cert_pin,
         username,
         password,
     };
@@ -4595,7 +4728,7 @@ mod tests {
             host: addr.ip().to_string(),
             port: addr.port(),
             protocol,
-            accept_invalid_certs: true,
+            cert_pin: None,
             username: "alice".into(),
             password: Zeroizing::new("pw".into()),
             mode,
@@ -4811,7 +4944,6 @@ mod tests {
         assert_eq!(req.port, 21);
         assert_eq!(req.protocol, Protocol::Ftpes);
         assert_eq!(req.username, "alice");
-        assert!(!req.accept_invalid_certs);
         assert!(!req.ftp_active);
 
         let req: FtpConnectRequest = serde_json::from_value(serde_json::json!({
@@ -4848,6 +4980,140 @@ mod tests {
         let refused = suppaftp::types::Response::new(Status::BadSequence, b"503 no".to_vec());
         assert!(
             ftp_secure_err(FtpError::UnexpectedResponse(refused), true).starts_with("err.ftp.tls|")
+        );
+    }
+
+    // Test certificates (P-256, valid until 2126): a CA, a `localhost` server certificate it issued and a
+    // self-signed `localhost` certificate (what a MITM or a home server presents).
+    const TEST_CA: &str = "-----BEGIN CERTIFICATE-----
+MIIBlDCCATugAwIBAgIUBK4HXd9SSEiKuorIRhwKJka4fegwCgYIKoZIzj0EAwIw
+FzEVMBMGA1UEAwwMWEFYQSBUZXN0IENBMCAXDTI2MTIxMTA2NTMzNFoYDzIxMjYx
+MTE3MDY1MzM0WjAXMRUwEwYDVQQDDAxYQVhBIFRlc3QgQ0EwWTATBgcqhkjOPQIB
+BggqhkjOPQMBBwNCAASq+QKeSuhaqkNgxx+iU+h/hgPCJpeVU4llQByObWkJbhkh
+afbYccI7R5NQXy8wYHHbqziXef8tmfakCw4BSd88o2MwYTAdBgNVHQ4EFgQUp4r6
+duM5BDsRBMb5G8vUfaJqnRcwHwYDVR0jBBgwFoAUp4r6duM5BDsRBMb5G8vUfaJq
+nRcwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAgQwCgYIKoZIzj0EAwID
+RwAwRAIgfI4uQEpK+yRzSsyKGyeVqH8xRK+VfrAZbY6yDuQHk4ICIBlLmFmUJ1kc
+R79yipf8A6kg18AhuomSXaZ+oE4UDGzq
+-----END CERTIFICATE-----";
+    const TEST_CA_LEAF: &str = "-----BEGIN CERTIFICATE-----
+MIIBpzCCAU2gAwIBAgIUaeoipAKBlXYnaXK+r7CbQXVM0wswCgYIKoZIzj0EAwIw
+FzEVMBMGA1UEAwwMWEFYQSBUZXN0IENBMCAXDTI2MTIxMTA2NTMzNFoYDzIxMjYx
+MTE3MDY1MzM0WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggq
+hkjOPQMBBwNCAATEj8MdZQzA+7QCn0fSx/jK/TF+1JT2MHPwkXn/Ji3Ow6tAskFW
+RWgnTPXyuq6I0djxT7H0u1B1Zw8SNA0h2rd4o3gwdjAUBgNVHREEDTALgglsb2Nh
+bGhvc3QwCQYDVR0TBAIwADATBgNVHSUEDDAKBggrBgEFBQcDATAdBgNVHQ4EFgQU
+nowdshGZUigKgQSoO5XXa5WsJ84wHwYDVR0jBBgwFoAUp4r6duM5BDsRBMb5G8vU
+faJqnRcwCgYIKoZIzj0EAwIDSAAwRQIgGFTqBdyaiuousGR68BgyxA+vlohD6Hpk
+Cx7c5Ab8aoMCIQDGb/AmNdunLJnqicGYT46LQxQHnlRfQZLJlpPSXKJqKg==
+-----END CERTIFICATE-----";
+    const TEST_SELF_SIGNED: &str = "-----BEGIN CERTIFICATE-----
+MIIBlDCCATugAwIBAgIUSVzSLyd/FQKUn5Ly9Em8amySXYIwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MTIxMTA2NTMzNFoYDzIxMjYxMTE3
+MDY1MzM0WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAAT8Y5g4DVLZ528kFx+osRAkuXr7U4TuR48oI8RDF82+LjY8ZAbx+i3O
+j7Mb34qyWaVH8ix2DNlF/YnubjI/qswLo2kwZzAdBgNVHQ4EFgQUb0mMARJgl+Rk
+nhYohwm/qgV0I/MwHwYDVR0jBBgwFoAUb0mMARJgl+RknhYohwm/qgV0I/MwDwYD
+VR0TAQH/BAUwAwEB/zAUBgNVHREEDTALgglsb2NhbGhvc3QwCgYIKoZIzj0EAwID
+RwAwRAIgdN2jPClbOPfXulsPO2gxCwVKdX9L/xVuiB9fFLAGJqsCIFoWnOZuSiHc
+y5AYhbbMqggzYhaK4n2wMGYVIS7OQ5dB
+-----END CERTIFICATE-----";
+
+    fn pem(s: &str) -> CertificateDer<'static> {
+        use rustls_pki_types::pem::PemObject;
+        CertificateDer::from_pem_slice(s.as_bytes()).unwrap()
+    }
+
+    /// The verifier with the test CA as the only root (or no roots at all).
+    fn test_verifier(with_ca: bool, pin: Option<String>) -> PinnedCertVerifier {
+        let mut v = pinned_verifier(pin);
+        v.webpki = with_ca.then(|| {
+            let mut roots = RootCertStore::empty();
+            roots.add(pem(TEST_CA)).unwrap();
+            WebPkiServerVerifier::builder_with_provider(Arc::new(roots), v.provider.clone())
+                .build()
+                .unwrap()
+        });
+        v
+    }
+
+    fn verify(v: &PinnedCertVerifier, cert: &str, name: &'static str) -> bool {
+        let name = ServerName::try_from(name).unwrap();
+        v.verify_server_cert(&pem(cert), &[], &name, &[], UnixTime::now())
+            .is_ok()
+    }
+
+    #[test]
+    fn pinned_verifier_accepts_ca_certs_and_only_the_pinned_one_otherwise() {
+        let self_fp = cert_fingerprint(&pem(TEST_SELF_SIGNED));
+        let leaf_fp = cert_fingerprint(&pem(TEST_CA_LEAF));
+        assert!(is_cert_fingerprint(&self_fp) && is_cert_fingerprint(&leaf_fp));
+        assert_ne!(self_fp, leaf_fp);
+
+        // A CA-issued certificate passes webpki: no pin needed, nothing reported.
+        let v = test_verifier(true, None);
+        assert!(verify(&v, TEST_CA_LEAF, "localhost"));
+        assert_eq!(*v.rejected.lock().unwrap(), None);
+
+        // Self-signed without a pin: refused, its fingerprint reported for the trust prompt.
+        assert!(!verify(&v, TEST_SELF_SIGNED, "localhost"));
+        let rejected = v.rejected.lock().unwrap().take().unwrap();
+        assert_eq!(rejected.fingerprint, self_fp);
+
+        // Pinned: exactly that certificate is accepted.
+        let v = test_verifier(true, Some(self_fp.clone()));
+        assert!(verify(&v, TEST_SELF_SIGNED, "localhost"));
+        // Another certificate (here a valid one for a different name) is refused despite the pin.
+        assert!(!verify(&v, TEST_CA_LEAF, "ftp.example.com"));
+        assert_eq!(
+            v.rejected.lock().unwrap().take(),
+            Some(RejectedCert {
+                fingerprint: leaf_fp.clone(),
+                reason: "hostname"
+            })
+        );
+
+        // No system roots: every certificate needs its pin.
+        let v = test_verifier(false, Some(leaf_fp.clone()));
+        assert!(verify(&v, TEST_CA_LEAF, "ftp.example.com"));
+        assert!(!verify(&v, TEST_SELF_SIGNED, "localhost"));
+        assert_eq!(
+            v.rejected.lock().unwrap().take().map(|r| r.reason),
+            Some("unknownCa")
+        );
+    }
+
+    #[test]
+    fn cert_pin_key_and_fingerprint_format() {
+        assert_eq!(cert_pin_key("FTP.Example.com", 990), "ftp.example.com:990");
+        assert_eq!(cert_pin_key("[::1]", 21), "[::1]:21");
+        assert_eq!(cert_pin_key("::1", 21), "[::1]:21");
+        let fp = cert_fingerprint(b"x");
+        assert_eq!(fp.len(), 95);
+        assert!(is_cert_fingerprint(&fp));
+        assert!(!is_cert_fingerprint(&fp.to_lowercase()));
+        assert!(!is_cert_fingerprint(&fp[3..]));
+        assert!(!is_cert_fingerprint(&fp.replace(':', "-")));
+    }
+
+    #[test]
+    fn untrusted_cert_error_carries_the_prompt_details() {
+        let mut params = test_params("127.0.0.1:990".into(), Protocol::Ftps, data_mode(false));
+        let rejected = RejectedSlot::default();
+        assert_eq!(cert_untrusted_err(&params, &rejected), None);
+        params.cert_pin = Some("OLD".into());
+        *rejected.lock().unwrap() = Some(RejectedCert {
+            fingerprint: "NEW".into(),
+            reason: "expired",
+        });
+        let e = cert_untrusted_err(&params, &rejected).unwrap();
+        let (key, json) = e.split_once('|').unwrap();
+        assert_eq!(key, "err.ftp.certUntrusted");
+        let v: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"host": "127.0.0.1", "port": "990", "fingerprint": "NEW",
+                "reason": "expired", "previous": "OLD"})
         );
     }
 }

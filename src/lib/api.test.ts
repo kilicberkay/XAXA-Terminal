@@ -31,7 +31,6 @@ const ftpReq: FtpConnectRequest = {
   profileId: "p1",
   secret: "s",
   saveSecret: false,
-  acceptInvalidCerts: false,
 };
 const profile: ProfileInput = { id: "", name: "n", group: null, host: "h", port: 22, username: "u", auth: "key", keyPath: "/k", jumpProfileId: null };
 const snippets: Snippet[] = [{ id: "1", name: "a", command: "ls", execute: true }];
@@ -157,6 +156,7 @@ const cases: Case[] = [
   ["importPutty", ["/tmp/putty.reg"], "import_putty", { path: "/tmp/putty.reg" }],
   ["importWinscp", ["/tmp/WinSCP.ini"], "import_winscp", { path: "/tmp/WinSCP.ini" }],
   ["ftpConnect", [ftpReq], "ftp_connect", { req: ftpReq }],
+  ["ftpTrustCert", ["h", 990, "AB:CD"], "ftp_trust_cert", { host: "h", port: 990, fingerprint: "AB:CD" }],
   ["ftpDisconnect", ["f1"], "ftp_disconnect", { connId: "f1" }],
   ["ftpHome", ["f1"], "ftp_home", { connId: "f1" }],
   ["ftpList", ["f1", "/"], "ftp_list", { connId: "f1", path: "/" }],

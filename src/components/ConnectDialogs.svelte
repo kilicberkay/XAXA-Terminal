@@ -184,6 +184,65 @@
           </button>
         {/snippet}
       </Modal>
+    {:else if p.type === "tlsCert"}
+      {@const changed = !!p.info.previous}
+      {@const address = `${p.info.host}:${p.info.port}`}
+      <Modal
+        open
+        title={t(changed ? "connect.tlsCertChangedTitle" : "connect.tlsCertTitle")}
+        width="max-w-lg"
+        onclose={() => (reset(), answer(p, false))}
+      >
+        <div class="space-y-3">
+          {#if changed}
+            <div class="flex gap-3 rounded-lg border border-danger/30 bg-danger-soft p-3 text-danger">
+              <Icon name="shield-alert" size={20} class="mt-0.5" />
+              <p class="text-sm">{@render segs(rich("connect.tlsCertChangedText", { address }))}</p>
+            </div>
+          {:else}
+            <p class="text-fg-2">{@render segs(rich("connect.tlsCertText", { address }))}</p>
+          {/if}
+          <dl class="space-y-1 rounded-lg border border-line bg-wash p-3 text-xs">
+            <dt class="text-muted">{t("connect.tlsCertProblem")}</dt>
+            <dd class="text-fg">{t(`connect.tlsCertReason.${p.info.reason}`)}</dd>
+            {#if changed}
+              <dt class="pt-1 text-muted">{t("connect.savedFingerprint")}</dt>
+              <dd class="font-mono break-all text-fg select-text" dir="ltr">{p.info.previous}</dd>
+            {/if}
+            <dt class="pt-1 text-muted">{t("connect.tlsCertFingerprint")}</dt>
+            <dd class="flex items-center justify-between gap-2 font-mono break-all select-text {changed ? 'text-danger' : 'text-fg-strong'}" dir="ltr"><span>{p.info.fingerprint}</span><button
+                type="button"
+                class="btn-icon shrink-0"
+                aria-label={t("connect.copyFingerprint")}
+                title={t("connect.copyFingerprint")}
+                onclick={() => copyFingerprint(p.info.fingerprint)}
+              ><Icon name="copy" size={14} /></button></dd>
+          </dl>
+          <p class="text-xs text-subtle">{t("connect.tlsCertHelp")}</p>
+          {#if changed}
+            <label class="check items-start">
+              <input type="checkbox" class="mt-0.5" bind:checked={confirmed} />
+              {t("connect.tlsCertConfirmChange")}
+            </label>
+          {/if}
+        </div>
+        {#snippet footer()}
+          <!-- svelte-ignore a11y_autofocus -->
+          <button type="button" class="btn" autofocus onclick={() => (reset(), answer(p, false))}>{t("common.cancel")}</button>
+          <button
+            type="button"
+            class="btn {changed ? 'btn-danger' : 'btn-primary'}"
+            disabled={changed && !confirmed}
+            onclick={() => {
+              reset();
+              answer(p, true);
+            }}
+          >
+            <Icon name="shield" size={14} />
+            {t("connect.tlsCertAccept")}
+          </button>
+        {/snippet}
+      </Modal>
     {:else if p.type === "confirm"}
       <Modal open title={p.title} describedby="confirm-body" onclose={() => answer(p, false)}>
         <p id="confirm-body" class="text-fg-2">{p.body}</p>

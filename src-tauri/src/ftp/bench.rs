@@ -247,8 +247,8 @@ async fn delayed(mut from: OwnedReadHalf, mut to: OwnedWriteHalf, delay: Duratio
     tokio::join!(read, write);
 }
 
-/// Throwaway self-signed certificate made with the `openssl` CLI; None if it is not available.
-fn test_tls(dir: &Path) -> Option<TlsAcceptor> {
+/// Throwaway self-signed certificate made with the `openssl` CLI and its fingerprint; None if openssl is missing.
+fn test_tls(dir: &Path) -> Option<(TlsAcceptor, String)> {
     let (cert, key) = (dir.join("cert.der"), dir.join("key.der"));
     let ok = |args: &[&str]| {
         std::process::Command::new("openssl")
@@ -282,6 +282,7 @@ fn test_tls(dir: &Path) -> Option<TlsAcceptor> {
         return None;
     }
     let cert = rustls_pki_types::CertificateDer::from(std::fs::read(&cert).ok()?);
+    let fingerprint = super::cert_fingerprint(&cert);
     let key = rustls_pki_types::PrivatePkcs8KeyDer::from(std::fs::read(&key).ok()?);
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
@@ -291,7 +292,7 @@ fn test_tls(dir: &Path) -> Option<TlsAcceptor> {
         .with_no_client_auth()
         .with_single_cert(vec![cert], key.into())
         .ok()?;
-    Some(TlsAcceptor::from(Arc::new(config)))
+    Some((TlsAcceptor::from(Arc::new(config)), fingerprint))
 }
 
 /// Once per process: a windowless Tauri app with the FTP and SFTP state (parts are not persisted).
@@ -302,16 +303,19 @@ pub(super) fn app() -> &'static AppHandle {
         std::thread::spawn(move || {
             let mut ctx = tauri::test::mock_context(tauri::test::noop_assets());
             ctx.config_mut().identifier = "com.example.ftpbench".into();
+            let dir = std::env::temp_dir().join("xaxa-ftp-bench");
+            let _ = std::fs::remove_dir_all(&dir); // a fresh vault for the certificate pins
             ctx.config_mut().app.app_directories_override =
-                Some(tauri::utils::config::AppDirectoriesOverride::Root(
-                    std::env::temp_dir().join("xaxa-ftp-bench"),
-                ));
+                Some(tauri::utils::config::AppDirectoriesOverride::Root(dir));
             let app = tauri::Builder::default()
                 .any_thread()
                 .manage(FtpState::default())
                 .manage(SftpState::default())
                 .build(ctx)
                 .expect("could not build the Tauri app (no display?)");
+            crate::vault::init(app.handle()).unwrap();
+            tauri::async_runtime::block_on(crate::vault::vault_create("bench-master".into()))
+                .unwrap();
             tx.send(app.handle().clone()).unwrap();
             // The app (event loop owner) lives on this thread.
             loop {
@@ -541,7 +545,7 @@ async fn transfer_throughput() {
             }
             let mock = Arc::new(Mock {
                 root: srv.clone(),
-                tls: tls.clone(),
+                tls: tls.as_ref().map(|(acceptor, _)| acceptor.clone()),
                 implicit: protocol == Protocol::Ftps,
                 delay: Duration::from_millis(rtt_ms / 2),
             });
@@ -561,6 +565,11 @@ async fn transfer_throughput() {
                 }
             });
             let addr = rx.await.unwrap();
+            if let Some((_, fingerprint)) = tls.as_ref().filter(|_| protocol != Protocol::Ftp) {
+                super::ftp_trust_cert("127.0.0.1".into(), addr.port(), fingerprint.clone())
+                    .await
+                    .unwrap();
+            }
             let conn = ftp_connect(
                 app.clone(),
                 app.state(),
@@ -572,7 +581,6 @@ async fn transfer_throughput() {
                     profile_id: None,
                     secret: Some("bench-password".into()),
                     save_secret: false,
-                    accept_invalid_certs: true,
                     ftp_active: false,
                 },
             )

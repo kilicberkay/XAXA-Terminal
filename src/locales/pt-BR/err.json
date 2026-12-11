@@ -53,6 +53,8 @@
   "err.ftp.notFound": "Conexão FTP não encontrada",
   "err.ftp.resumeMismatch": "O arquivo retomado não corresponde ao tamanho da origem. Transfira-o novamente.",
   "err.ftp.targetNotDir": "O destino existe e não é uma pasta: {path}",
+  "err.ftp.certUntrusted": "O certificado TLS de {host}:{port} não é confiável (SHA-256 {fingerprint}).",
+  "err.ftp.certFingerprint": "Impressão digital de certificado inválida.",
   "err.ftp.tls": "Falha no handshake TLS do FTPS: {error}",
   "err.ftp.tlsUnsupported": "O servidor não oferece suporte a TLS (FTPES). Altere o protocolo da sessão para FTP para conectar sem criptografia.",
   "err.ftp.tooManyConnections": "O servidor FTP não está aceitando mais conexões: {error}",
