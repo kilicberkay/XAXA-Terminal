@@ -1052,7 +1052,10 @@ export function applyLaunchRequest(req: LaunchRequest): void {
 /** Drains and executes pending CLI / URI launch requests from the backend */
 export async function drainLaunchRequests(): Promise<void> {
   if (app.vault !== "unlocked" || tabWindow) return;
-  const reqs = await api.launchTake().catch(() => []);
+  const reqs = await api.launchTake().catch((e: unknown) => {
+    console.error("Failed to take launch requests", e);
+    return [];
+  });
   if (!Array.isArray(reqs) || reqs.length === 0 || app.vault !== "unlocked") return;
   for (const r of reqs) applyLaunchRequest(r);
 }

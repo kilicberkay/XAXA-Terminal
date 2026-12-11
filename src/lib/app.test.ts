@@ -1899,6 +1899,15 @@ describe("launch requests (CLI & URI)", () => {
     expect(tab().kind).toBe("local");
   });
 
+  it("drainLaunchRequests logs a failed launch_take and opens nothing", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    a.io.handlers.launch_take = () => Promise.reject("ipc down");
+    a.app.vault = "unlocked";
+    await a.drainLaunchRequests();
+    expect(error).toHaveBeenCalledWith("Failed to take launch requests", "ipc down");
+    expect(a.app.tabs).toHaveLength(0);
+  });
+
   it("respects explicit -i key instead of hijacking a saved profile, and aborts if vault locks mid-IPC", async () => {
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
     a.app.profiles = [prof("p1", { name: "Web", host: "web.example", port: 22, username: "root", auth: "password" })];
