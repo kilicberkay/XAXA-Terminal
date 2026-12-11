@@ -182,7 +182,7 @@ Pre-built packages for every release are on the [Releases](https://github.com/ki
 | Fedora / openSUSE | `XAXA.Terminal-<version>-1.x86_64.rpm` | `sudo dnf install ./XAXA.Terminal-<version>-1.x86_64.rpm` or `sudo zypper install ./…rpm` |
 | Any Linux (x86_64) | `XAXA.Terminal_<version>_amd64.AppImage` | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
 | Arch Linux | `PKGBUILD` (+ `SRCINFO`) attached to each stable release | Download `PKGBUILD` into an empty directory and run `makepkg -si`. |
-| macOS (Homebrew) | [`kilicberkay/tap`](https://github.com/kilicberkay/homebrew-tap) cask | `brew install --cask kilicberkay/tap/xaxa-terminal` (the tap can lag behind the latest release). |
+| macOS (Homebrew) | [`kilicberkay/tap`](https://github.com/kilicberkay/homebrew-tap) cask | `brew install --cask kilicberkay/tap/xaxa-terminal`. |
 
 Scoop (`xaxa-terminal.json`) and Winget (`kilicberkay.XAXATerminal*.yaml`) manifests are attached to each release, but are not published in a Scoop bucket or the Winget repository yet.
 
