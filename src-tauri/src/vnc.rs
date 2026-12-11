@@ -882,40 +882,12 @@ async fn finish_connect<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     )
     .await;
 
-    let outcome = match handshake {
-        Ok(Ok(o)) => o,
-        Ok(Err(e)) => {
-            if let Some(cid) = owned_ssh_conn_id {
-                let _ = ssh::ssh_disconnect(app.clone(), cid).await;
-            }
-            return Err(crate::err!("err.vnc.handshake", error = e));
-        }
-        Err(_) => {
-            if let Some(cid) = owned_ssh_conn_id {
-                let _ = ssh::ssh_disconnect(app.clone(), cid).await;
-            }
-            return Err("err.vnc.timeout".into());
-        }
-    };
-
-    match outcome {
-        HandshakeOutcome::NeedSecret => {
-            if let Some(cid) = owned_ssh_conn_id {
-                let _ = ssh::ssh_disconnect(app.clone(), cid).await;
-            }
-            Ok(VncConnectResult::NeedSecret)
-        }
-        HandshakeOutcome::AuthFailed(message) => {
-            if let Some(cid) = owned_ssh_conn_id {
-                let _ = ssh::ssh_disconnect(app.clone(), cid).await;
-            }
-            Ok(VncConnectResult::AuthFailed { message })
-        }
-        HandshakeOutcome::Connected {
+    let failed = match handshake {
+        Ok(Ok(HandshakeOutcome::Connected {
             width,
             height,
             name,
-        } => {
+        })) => {
             if save_secret
                 && typed_secret
                 && let (Some(pid), Some(sec)) = (profile_id, secret)
@@ -924,6 +896,8 @@ async fn finish_connect<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             }
 
             let conn_id = uuid::Uuid::new_v4().to_string();
+            // Spawn under the lock: a session that ends at once must find its entry to clean up.
+            let mut sessions = state.sessions.lock().unwrap();
             let handle = spawn_session(
                 app.clone(),
                 conn_id.clone(),
@@ -933,19 +907,25 @@ async fn finish_connect<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 owned_ssh_conn_id,
                 on_frame,
             );
-            state
-                .sessions
-                .lock()
-                .unwrap()
-                .insert(conn_id.clone(), handle);
-            Ok(VncConnectResult::Connected {
+            sessions.insert(conn_id.clone(), handle);
+            return Ok(VncConnectResult::Connected {
                 conn_id,
                 width,
                 height,
                 name,
-            })
+            });
         }
+        Ok(Ok(HandshakeOutcome::NeedSecret)) => Ok(VncConnectResult::NeedSecret),
+        Ok(Ok(HandshakeOutcome::AuthFailed(message))) => {
+            Ok(VncConnectResult::AuthFailed { message })
+        }
+        Ok(Err(e)) => Err(crate::err!("err.vnc.handshake", error = e)),
+        Err(_) => Err("err.vnc.timeout".into()),
+    };
+    if let Some(cid) = owned_ssh_conn_id {
+        let _ = ssh::ssh_disconnect(app.clone(), cid).await;
     }
+    failed
 }
 
 #[tauri::command]
@@ -972,24 +952,19 @@ pub async fn vnc_connect(
 
     let (secret, typed_secret) = resolve_secret(&profile_id, &host, port, provided_secret).await;
 
+    let mut opts = ConnectOpts {
+        secret,
+        typed_secret,
+        save_secret,
+        profile_id,
+        view_only,
+        owned_ssh_conn_id: None,
+    };
     if let Some(jump_id) = jump_profile_id {
-        let (stream, owned_ssh_conn_id) =
+        let (stream, ssh_conn_id) =
             ssh::open_direct_tcpip_via_jump(&app, &ssh_state, &jump_id, &host, port).await?;
-        finish_connect(
-            &app,
-            &state,
-            stream,
-            ConnectOpts {
-                secret,
-                typed_secret,
-                save_secret,
-                profile_id,
-                view_only,
-                owned_ssh_conn_id,
-            },
-            on_frame,
-        )
-        .await
+        opts.owned_ssh_conn_id = Some(ssh_conn_id);
+        finish_connect(&app, &state, stream, opts, on_frame).await
     } else {
         let tcp =
             match tokio::time::timeout(CONNECT_TIMEOUT, crate::net::connect(&host, port)).await {
@@ -998,21 +973,7 @@ pub async fn vnc_connect(
                 Err(_) => return Err("err.vnc.timeout".into()),
             };
         let _ = tcp.set_nodelay(true);
-        finish_connect(
-            &app,
-            &state,
-            tcp,
-            ConnectOpts {
-                secret,
-                typed_secret,
-                save_secret,
-                profile_id,
-                view_only,
-                owned_ssh_conn_id: None,
-            },
-            on_frame,
-        )
-        .await
+        finish_connect(&app, &state, tcp, opts, on_frame).await
     }
 }
 

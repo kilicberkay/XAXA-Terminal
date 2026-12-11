@@ -777,51 +777,11 @@ where
     })
     .await;
 
-    let outcome = match handshake {
-        Ok(Ok(Ok(o))) => o,
-        Ok(Ok(Err(e))) => {
-            if let Some(cid) = owned_ssh_conn_id {
-                let _ = ssh::ssh_disconnect(app.clone(), cid).await;
-            }
-            return Err(crate::err!("err.rdp.handshake", error = e));
-        }
-        Ok(Err(_)) => {
-            if let Some(cid) = owned_ssh_conn_id {
-                let _ = ssh::ssh_disconnect(app.clone(), cid).await;
-            }
-            return Err("err.rdp.timeout".into());
-        }
-        Err(e) => {
-            if let Some(cid) = owned_ssh_conn_id {
-                let _ = ssh::ssh_disconnect(app.clone(), cid).await;
-            }
-            return Err(crate::err!("err.rdp.handshake", error = e));
-        }
-    };
-
-    match outcome {
-        RdpHandshakeOutcome::AuthFailed(message) => {
-            if let Some(cid) = owned_ssh_conn_id {
-                let _ = ssh::ssh_disconnect(app.clone(), cid).await;
-            }
-            Ok(RdpConnectResult::AuthFailed { message })
-        }
-        RdpHandshakeOutcome::CertUntrusted(cert) => {
-            if let Some(cid) = owned_ssh_conn_id {
-                let _ = ssh::ssh_disconnect(app.clone(), cid).await;
-            }
-            Ok(RdpConnectResult::CertUntrusted {
-                host,
-                port,
-                fingerprint: cert.fingerprint,
-                reason: cert.reason,
-                previous,
-            })
-        }
-        RdpHandshakeOutcome::Connected {
+    let failed = match handshake {
+        Ok(Ok(Ok(RdpHandshakeOutcome::Connected {
             connection_result,
             framed,
-        } => {
+        }))) => {
             if save_secret
                 && typed_secret
                 && let Some(pid) = profile_id
@@ -832,6 +792,8 @@ where
             let actual_w = connection_result.desktop_size.width;
             let actual_h = connection_result.desktop_size.height;
             let conn_id = uuid::Uuid::new_v4().to_string();
+            // Spawn under the lock: a session that ends at once must find its entry to clean up.
+            let mut sessions = state.sessions.lock().unwrap();
             let handle = spawn_session(
                 app.clone(),
                 conn_id.clone(),
@@ -841,19 +803,34 @@ where
                 owned_ssh_conn_id,
                 on_frame,
             );
-            state
-                .sessions
-                .lock()
-                .unwrap()
-                .insert(conn_id.clone(), handle);
-            Ok(RdpConnectResult::Connected {
+            sessions.insert(conn_id.clone(), handle);
+            return Ok(RdpConnectResult::Connected {
                 conn_id,
                 width: actual_w,
                 height: actual_h,
                 name: host,
+            });
+        }
+        Ok(Ok(Ok(RdpHandshakeOutcome::AuthFailed(message)))) => {
+            Ok(RdpConnectResult::AuthFailed { message })
+        }
+        Ok(Ok(Ok(RdpHandshakeOutcome::CertUntrusted(cert)))) => {
+            Ok(RdpConnectResult::CertUntrusted {
+                host,
+                port,
+                fingerprint: cert.fingerprint,
+                reason: cert.reason,
+                previous,
             })
         }
+        Ok(Ok(Err(e))) => Err(crate::err!("err.rdp.handshake", error = e)),
+        Ok(Err(_)) => Err("err.rdp.timeout".into()),
+        Err(e) => Err(crate::err!("err.rdp.handshake", error = e)),
+    };
+    if let Some(cid) = owned_ssh_conn_id {
+        let _ = ssh::ssh_disconnect(app.clone(), cid).await;
     }
+    failed
 }
 
 #[tauri::command]
@@ -908,62 +885,36 @@ pub async fn rdp_connect(
 
     let fallback_addr = SocketAddr::from(([127, 0, 0, 1], 0));
 
+    let mut opts = ConnectOpts {
+        host,
+        port,
+        username,
+        domain,
+        width,
+        height,
+        password,
+        typed_secret,
+        save_secret,
+        profile_id,
+        view_only,
+        owned_ssh_conn_id: None,
+    };
     if let Some(jump_id) = jump_profile_id {
-        let (stream, owned_ssh_conn_id) =
-            ssh::open_direct_tcpip_via_jump(&app, &ssh, &jump_id, &host, port).await?;
-        finish_connect(
-            &app,
-            &state,
-            stream,
-            fallback_addr,
-            ConnectOpts {
-                host,
-                port,
-                username,
-                domain,
-                width,
-                height,
-                password,
-                typed_secret,
-                save_secret,
-                profile_id,
-                view_only,
-                owned_ssh_conn_id,
-            },
-            on_frame,
-        )
-        .await
+        let (stream, ssh_conn_id) =
+            ssh::open_direct_tcpip_via_jump(&app, &ssh, &jump_id, &opts.host, port).await?;
+        opts.owned_ssh_conn_id = Some(ssh_conn_id);
+        finish_connect(&app, &state, stream, fallback_addr, opts, on_frame).await
     } else {
-        let tcp =
-            match tokio::time::timeout(CONNECT_TIMEOUT, crate::net::connect(&host, port)).await {
-                Ok(Ok(s)) => s,
-                Ok(Err(e)) => return Err(crate::err!("err.rdp.connect", error = e)),
-                Err(_) => return Err("err.rdp.timeout".into()),
-            };
+        let tcp = match tokio::time::timeout(CONNECT_TIMEOUT, crate::net::connect(&opts.host, port))
+            .await
+        {
+            Ok(Ok(s)) => s,
+            Ok(Err(e)) => return Err(crate::err!("err.rdp.connect", error = e)),
+            Err(_) => return Err("err.rdp.timeout".into()),
+        };
         let _ = tcp.set_nodelay(true);
         let client_addr = tcp.local_addr().unwrap_or(fallback_addr);
-        finish_connect(
-            &app,
-            &state,
-            tcp,
-            client_addr,
-            ConnectOpts {
-                host,
-                port,
-                username,
-                domain,
-                width,
-                height,
-                password,
-                typed_secret,
-                save_secret,
-                profile_id,
-                view_only,
-                owned_ssh_conn_id: None,
-            },
-            on_frame,
-        )
-        .await
+        finish_connect(&app, &state, tcp, client_addr, opts, on_frame).await
     }
 }
 
