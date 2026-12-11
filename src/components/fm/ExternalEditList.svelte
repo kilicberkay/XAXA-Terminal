@@ -3,7 +3,7 @@
   import { api, type ExternalEditPreview } from "../../lib/api";
   import { app } from "../../lib/app.svelte";
   import { locale, t } from "../../lib/i18n.svelte";
-  import { errorText, toast } from "../../lib/toast.svelte";
+  import { copyText, errorText } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
   import ConfirmDialog from "../ConfirmDialog.svelte";
   import Modal from "../Modal.svelte";
@@ -103,14 +103,8 @@
     }
   }
 
-  async function copyDraft() {
-    if (!preview) return;
-    try {
-      await navigator.clipboard.writeText(preview.draft);
-      toast(t("fmEditor.reviewCopied"), "success");
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
+  function copyDraft() {
+    if (preview) void copyText(preview.draft, t("fmEditor.reviewCopied"));
   }
 
   function stop(edit: ExternalEdit) {
@@ -237,7 +231,7 @@
     {#if noChanges}
       <span class="me-auto text-xs text-muted">{t("fmEditor.reviewNoChanges")}</span>
     {/if}
-    <button type="button" class="btn btn-ghost btn-sm" disabled={!preview} onclick={() => void copyDraft()}>{t("fmEditor.reviewCopy")}</button>
+    <button type="button" class="btn btn-ghost btn-sm" disabled={!preview} onclick={copyDraft}>{t("fmEditor.reviewCopy")}</button>
     <button type="button" class="btn btn-sm" disabled={busy || !selected} onclick={() => selected && void loadReview(selected)}>{t("fmMenu.refresh")}</button>
     <button type="button" class="btn btn-primary btn-sm" disabled={!canSave} onclick={() => void saveReview()}>
       <Icon name="upload" size={14} />{t(busy && preview ? "fmEditor.saving" : "fmEditor.reviewSend")}

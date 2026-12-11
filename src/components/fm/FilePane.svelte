@@ -20,7 +20,7 @@
   import { openExternal } from "../../lib/externalEdits.svelte";
   import { isRtl, locale, t } from "../../lib/i18n.svelte";
   import { settings } from "../../lib/settings.svelte";
-  import { errorText, toast } from "../../lib/toast.svelte";
+  import { copyText, errorText, toast } from "../../lib/toast.svelte";
   import { enqueue } from "../../lib/transfers.svelte";
   import Icon from "../Icon.svelte";
   import ConfirmDialog from "../ConfirmDialog.svelte";
@@ -951,7 +951,7 @@
       label: t("fmMenu.copyPath"),
       icon: "copy",
       sep: items.length > 0,
-      run: () => copyPath(sel.length ? sel.map((e) => e.path).join("\n") : path),
+      run: () => copyText(sel.length ? sel.map((e) => e.path).join("\n") : path, t("fm.pathCopied")),
     });
     if (path) {
       items.push({ label: t("fmMenu.newFile"), icon: "file", run: () => openPrompt("mkfile") });
@@ -986,15 +986,6 @@
   function closeMenu() {
     menu = null;
     table?.focus();
-  }
-
-  async function copyPath(p: string) {
-    try {
-      await navigator.clipboard.writeText(p);
-      toast(t("fm.pathCopied"), "success");
-    } catch (e) {
-      toast(t("fm.copyFailed", { error: errorText(e) }), "error");
-    }
   }
 
   // --- Create folder/file, move to, select by pattern ---

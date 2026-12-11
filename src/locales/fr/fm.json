@@ -16,7 +16,6 @@
   "fm.remoteHomeFailed": "Impossible d’obtenir le dossier personnel distant : {error}",
   "fm.localHomeFailed": "Impossible d’obtenir le dossier personnel local : {error}",
   "fm.pathCopied": "Chemin copié",
-  "fm.copyFailed": "Impossible de copier : {error}",
   "fm.nameEmpty": "Le nom ne peut pas être vide.",
   "fm.nameSlash": "Le nom ne peut pas contenir « / ».",
   "fm.nameInvalid": "Nom non valide.",

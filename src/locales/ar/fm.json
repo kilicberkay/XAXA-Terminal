@@ -16,7 +16,6 @@
   "fm.remoteHomeFailed": "تعذّر الحصول على المجلد الرئيسي البعيد: {error}",
   "fm.localHomeFailed": "تعذّر الحصول على المجلد الرئيسي المحلي: {error}",
   "fm.pathCopied": "تم نسخ المسار",
-  "fm.copyFailed": "تعذّر النسخ: {error}",
   "fm.nameEmpty": "لا يمكن أن يكون الاسم فارغًا.",
   "fm.nameSlash": "لا يمكن أن يحتوي الاسم على “/”.",
   "fm.nameInvalid": "اسم غير صالح.",

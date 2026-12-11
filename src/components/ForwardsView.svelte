@@ -4,7 +4,7 @@
   import { app, loadProfiles } from "../lib/app.svelte";
   import { t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
-  import { errorText, toast } from "../lib/toast.svelte";
+  import { copyText, errorText, toast } from "../lib/toast.svelte";
   import { record } from "../lib/history.svelte";
   import { isLoopback, parsePort } from "./fm/util";
   import Icon from "./Icon.svelte";
@@ -181,15 +181,6 @@
     destHost = f.spec.destHost ?? "";
     destPort = f.spec.destPort !== null ? String(f.spec.destPort) : "";
     submitted = false;
-  }
-
-  async function copyAddr(address: string) {
-    try {
-      await navigator.clipboard.writeText(address);
-      toast(t("forwards.copied", { addr: address }), "success");
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
   }
 
   // Keep the list current when a new connection auto-starts its saved tunnels
@@ -407,7 +398,7 @@
                       class="btn-icon size-5"
                       aria-label={t("forwards.copyAddress", { addr: localAddr })}
                       title={t("forwards.copy")}
-                      onclick={() => copyAddr(localAddr)}
+                      onclick={() => copyText(localAddr, t("forwards.copied", { addr: localAddr }))}
                     >
                       <Icon name="copy" size={12} />
                     </button>

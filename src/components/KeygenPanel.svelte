@@ -34,7 +34,7 @@
 <script lang="ts">
   import { api } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
-  import { errorText, toast } from "../lib/toast.svelte";
+  import { copyText, errorText, toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
   import PasswordInput from "./security/PasswordInput.svelte";
 
@@ -62,14 +62,8 @@
     }
   }
 
-  async function copyPublicKey(): Promise<void> {
-    if (!form.generated) return;
-    try {
-      await navigator.clipboard.writeText(form.generated.publicKey);
-      toast(t("profile.publicKeyCopied"), "success");
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
+  function copyPublicKey(): void {
+    if (form.generated) void copyText(form.generated.publicKey, t("profile.publicKeyCopied"));
   }
 </script>
 

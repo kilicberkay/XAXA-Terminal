@@ -12,7 +12,6 @@
   "security.manage": "Gerenciar…",
   "security.khLoadFailed": "Não foi possível carregar as chaves de host: {error}",
   "security.khCopied": "Impressão digital copiada",
-  "security.khCopyFailed": "Não foi possível copiar: {error}",
   "security.khRemoved": "Chave de {host} removida",
   "security.khSearch": "Pesquisar",
   "security.khSearchLabel": "Pesquisar chaves de host",

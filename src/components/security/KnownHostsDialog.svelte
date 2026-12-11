@@ -2,7 +2,7 @@
   import { api, type KnownHost } from "../../lib/api";
   import { t } from "../../lib/i18n.svelte";
   import Rich from "../Rich.svelte";
-  import { errorText, toast } from "../../lib/toast.svelte";
+  import { copyText, errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
 
@@ -37,15 +37,6 @@
       toast(t("security.khLoadFailed", { error: loadError }), "error");
     } finally {
       loading = false;
-    }
-  }
-
-  async function copy(fp: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(fp);
-      toast(t("security.khCopied"), "success");
-    } catch (e) {
-      toast(t("security.khCopyFailed", { error: errorText(e) }), "error");
     }
   }
 
@@ -130,7 +121,7 @@
                     class="btn-icon"
                     aria-label={t("security.khCopyLabel", { host: hostName(h.host) })}
                     title={t("security.khCopy")}
-                    onclick={() => copy(h.fingerprint)}
+                    onclick={() => copyText(h.fingerprint, t("security.khCopied"))}
                   >
                     <Icon name="copy" size={14} />
                   </button>

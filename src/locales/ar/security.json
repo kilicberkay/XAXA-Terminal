@@ -12,7 +12,6 @@
   "security.manage": "إدارة…",
   "security.khLoadFailed": "تعذّر تحميل مفاتيح المضيفين: {error}",
   "security.khCopied": "تم نسخ البصمة",
-  "security.khCopyFailed": "تعذّر النسخ: {error}",
   "security.khRemoved": "تمت إزالة مفتاح {host}",
   "security.khSearch": "بحث",
   "security.khSearchLabel": "البحث في مفاتيح المضيفين",

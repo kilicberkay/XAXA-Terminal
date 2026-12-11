@@ -16,7 +16,6 @@
   "fm.remoteHomeFailed": "Could not get remote home folder: {error}",
   "fm.localHomeFailed": "Could not get local home folder: {error}",
   "fm.pathCopied": "Path copied",
-  "fm.copyFailed": "Could not copy: {error}",
   "fm.nameEmpty": "Name cannot be empty.",
   "fm.nameSlash": "Name cannot contain “/”.",
   "fm.nameInvalid": "Invalid name.",

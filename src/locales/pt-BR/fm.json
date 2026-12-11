@@ -16,7 +16,6 @@
   "fm.remoteHomeFailed": "Não foi possível obter a pasta pessoal remota: {error}",
   "fm.localHomeFailed": "Não foi possível obter a pasta pessoal local: {error}",
   "fm.pathCopied": "Caminho copiado",
-  "fm.copyFailed": "Não foi possível copiar: {error}",
   "fm.nameEmpty": "O nome não pode ficar vazio.",
   "fm.nameSlash": "O nome não pode conter “/”.",
   "fm.nameInvalid": "Nome inválido.",

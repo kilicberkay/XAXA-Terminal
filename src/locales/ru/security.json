@@ -12,7 +12,6 @@
   "security.manage": "Управление…",
   "security.khLoadFailed": "Не удалось загрузить ключи хостов: {error}",
   "security.khCopied": "Отпечаток скопирован",
-  "security.khCopyFailed": "Не удалось скопировать: {error}",
   "security.khRemoved": "Ключ для {host} удалён",
   "security.khSearch": "Поиск",
   "security.khSearchLabel": "Поиск по ключам хостов",

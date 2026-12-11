@@ -16,7 +16,6 @@
   "fm.remoteHomeFailed": "无法获取远程主文件夹：{error}",
   "fm.localHomeFailed": "无法获取本地主文件夹：{error}",
   "fm.pathCopied": "路径已复制",
-  "fm.copyFailed": "无法复制：{error}",
   "fm.nameEmpty": "名称不能为空。",
   "fm.nameSlash": "名称不能包含“/”。",
   "fm.nameInvalid": "名称无效。",

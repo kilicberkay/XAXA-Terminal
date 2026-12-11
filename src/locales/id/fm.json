@@ -16,7 +16,6 @@
   "fm.remoteHomeFailed": "Tidak dapat memperoleh folder home jarak jauh: {error}",
   "fm.localHomeFailed": "Tidak dapat memperoleh folder home lokal: {error}",
   "fm.pathCopied": "Path disalin",
-  "fm.copyFailed": "Tidak dapat menyalin: {error}",
   "fm.nameEmpty": "Nama tidak boleh kosong.",
   "fm.nameSlash": "Nama tidak boleh mengandung “/”.",
   "fm.nameInvalid": "Nama tidak valid.",

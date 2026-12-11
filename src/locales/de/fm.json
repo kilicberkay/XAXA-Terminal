@@ -16,7 +16,6 @@
   "fm.remoteHomeFailed": "Remote-Home-Ordner konnte nicht ermittelt werden: {error}",
   "fm.localHomeFailed": "Lokaler Home-Ordner konnte nicht ermittelt werden: {error}",
   "fm.pathCopied": "Pfad kopiert",
-  "fm.copyFailed": "Kopieren nicht möglich: {error}",
   "fm.nameEmpty": "Der Name darf nicht leer sein.",
   "fm.nameSlash": "Der Name darf kein „/“ enthalten.",
   "fm.nameInvalid": "Ungültiger Name.",

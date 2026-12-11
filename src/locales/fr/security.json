@@ -12,7 +12,6 @@
   "security.manage": "Gérer…",
   "security.khLoadFailed": "Impossible de charger les clés d’hôte : {error}",
   "security.khCopied": "Empreinte copiée",
-  "security.khCopyFailed": "Impossible de copier : {error}",
   "security.khRemoved": "Clé de {host} supprimée",
   "security.khSearch": "Rechercher",
   "security.khSearchLabel": "Rechercher des clés d’hôte",

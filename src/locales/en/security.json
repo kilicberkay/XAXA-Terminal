@@ -12,7 +12,6 @@
   "security.manage": "Manage…",
   "security.khLoadFailed": "Could not load host keys: {error}",
   "security.khCopied": "Fingerprint copied",
-  "security.khCopyFailed": "Could not copy: {error}",
   "security.khRemoved": "Key for {host} removed",
   "security.khSearch": "Search",
   "security.khSearchLabel": "Search host keys",

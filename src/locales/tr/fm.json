@@ -16,7 +16,6 @@
   "fm.remoteHomeFailed": "Uzak ana dizin alınamadı: {error}",
   "fm.localHomeFailed": "Yerel ana dizin alınamadı: {error}",
   "fm.pathCopied": "Yol kopyalandı",
-  "fm.copyFailed": "Kopyalanamadı: {error}",
   "fm.nameEmpty": "Ad boş olamaz.",
   "fm.nameSlash": "Ad “/” içeremez.",
   "fm.nameInvalid": "Geçersiz ad.",

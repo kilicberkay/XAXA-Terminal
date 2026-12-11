@@ -8,7 +8,7 @@
   import { tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { fmtDate, fmtNumber, isRtl, locale, t } from "../../lib/i18n.svelte";
-  import { errorText, toast } from "../../lib/toast.svelte";
+  import { copyText, errorText } from "../../lib/toast.svelte";
   import {
     classify,
     errorReport,
@@ -306,14 +306,7 @@
   const isActive = (x: Transfer) => x.status === "running" || x.status === "queued" || x.status === "paused" || waiting(x);
   const canRetryGroup = (items: FailedItem[]) => classify(items[0]?.error ?? "").actions.includes("retry");
 
-  async function copy(text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast(t("fmTransfers.copied"), "success");
-    } catch (e) {
-      toast(t("fm.copyFailed", { error: errorText(e) }), "error");
-    }
-  }
+  const copy = (text: string) => copyText(text, t("fmTransfers.copied"));
 
   /** "Show in folder" opens the destination; a server-to-server copy's one may be on another connection's file manager */
   const canReveal = (x: Transfer) => !!onreveal && (x.direction !== "remote" || x.dstConnId === connId);

@@ -12,7 +12,6 @@
   "security.manage": "Yönet…",
   "security.khLoadFailed": "Sunucu anahtarları alınamadı: {error}",
   "security.khCopied": "Parmak izi kopyalandı",
-  "security.khCopyFailed": "Kopyalanamadı: {error}",
   "security.khRemoved": "{host} anahtarı kaldırıldı",
   "security.khSearch": "Ara",
   "security.khSearchLabel": "Sunucu anahtarlarında ara",

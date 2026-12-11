@@ -40,7 +40,7 @@
   import { fold } from "../lib/fold";
   import { isRtl, locale, t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
-  import { dismiss, errorText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
+  import { copyText, dismiss, errorText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
   import { record, type HistoryType } from "../lib/history.svelte";
   import { getProtocolMeta, isFileProtocol } from "../lib/protocols";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
@@ -476,14 +476,7 @@
       .concat("\n");
   }
 
-  async function copy(text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast(t("sidebar.copied"), "success");
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
-  }
+  const copy = (text: string) => copyText(text, t("sidebar.copied"));
 
   const openEach = (list: Profile[]): void => list.forEach((p) => void openProfile(p, "ssh"));
 

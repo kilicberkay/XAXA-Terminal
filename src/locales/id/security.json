@@ -12,7 +12,6 @@
   "security.manage": "Kelola…",
   "security.khLoadFailed": "Tidak dapat memuat kunci host: {error}",
   "security.khCopied": "Sidik jari disalin",
-  "security.khCopyFailed": "Tidak dapat menyalin: {error}",
   "security.khRemoved": "Kunci untuk {host} dihapus",
   "security.khSearch": "Cari",
   "security.khSearchLabel": "Cari kunci host",

@@ -2,20 +2,13 @@
   import { api } from "../lib/api";
   import { answer, app, prompt, type SecretKind } from "../lib/app.svelte";
   import { rich, t, type Segment } from "../lib/i18n.svelte";
-  import { errorText, toast } from "../lib/toast.svelte";
+  import { copyText, errorText, toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Modal from "./Modal.svelte";
   import PasswordInput from "./security/PasswordInput.svelte";
 
-  async function copyFingerprint(fp: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(fp);
-      toast(t("security.khCopied"), "success");
-    } catch (e) {
-      toast(t("security.khCopyFailed", { error: errorText(e) }), "error");
-    }
-  }
+  const copyFingerprint = (fp: string) => copyText(fp, t("security.khCopied"));
 
   /** Field label and prompt text per secret kind */
   const SECRET_KEYS: Record<SecretKind, [string, string]> = {

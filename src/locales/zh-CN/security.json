@@ -12,7 +12,6 @@
   "security.manage": "管理…",
   "security.khLoadFailed": "无法加载主机密钥：{error}",
   "security.khCopied": "指纹已复制",
-  "security.khCopyFailed": "无法复制：{error}",
   "security.khRemoved": "已移除 {host} 的密钥",
   "security.khSearch": "搜索",
   "security.khSearchLabel": "搜索主机密钥",

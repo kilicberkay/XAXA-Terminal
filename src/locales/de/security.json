@@ -12,7 +12,6 @@
   "security.manage": "Verwalten …",
   "security.khLoadFailed": "Host-Schlüssel konnten nicht geladen werden: {error}",
   "security.khCopied": "Fingerabdruck kopiert",
-  "security.khCopyFailed": "Kopieren nicht möglich: {error}",
   "security.khRemoved": "Schlüssel für {host} entfernt",
   "security.khSearch": "Suchen",
   "security.khSearchLabel": "Host-Schlüssel durchsuchen",

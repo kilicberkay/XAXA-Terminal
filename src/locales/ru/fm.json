@@ -16,7 +16,6 @@
   "fm.remoteHomeFailed": "Не удалось получить удалённую домашнюю папку: {error}",
   "fm.localHomeFailed": "Не удалось получить локальную домашнюю папку: {error}",
   "fm.pathCopied": "Путь скопирован",
-  "fm.copyFailed": "Не удалось скопировать: {error}",
   "fm.nameEmpty": "Имя не может быть пустым.",
   "fm.nameSlash": "Имя не может содержать «/».",
   "fm.nameInvalid": "Недопустимое имя.",
