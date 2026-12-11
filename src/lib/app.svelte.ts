@@ -1207,7 +1207,7 @@ export function closeTab(id: string, remember = true): void {
   const tab = removeTab(id);
   if (!tab) return;
   if (remember) rememberClosed(tab);
-  if (remember && (tab.req || tab.ftpReq || tab.s3Req || tab.webdavReq || tab.vncReq || tab.rdpReq || tab.telnet || tab.serial))
+  if (remember && (tabReq(tab) || tab.telnet || tab.serial))
     record("tab.close", tab.title, { target: paneTarget(tab), restore: { kind: "tab", snapshot: closedSnapshot(tab) } });
   if (ownsConn(tab.kind)) {
     const desktop = tab.kind === "vnc" || tab.kind === "rdp";
@@ -1489,34 +1489,20 @@ type LaunchParams = Pick<Tab, "kind" | "title" | "shell" | "req" | "offerSave" |
 /** Opens the same shell or the same server in a new tab (from the saved profile if any); returns the new tab */
 function relaunch(src: LaunchParams): Tab | undefined {
   const before = app.tabs.length;
+  const saved = tabProfile(src);
   if (src.kind === "local") addTab({ kind: "local", title: src.title, shell: src.shell });
   else if (src.kind === "telnet" && src.telnet) addTab({ kind: "telnet", title: src.title, telnet: { ...src.telnet } });
   else if (src.kind === "serial" && src.serial) addTab({ kind: "serial", title: src.title, serial: { ...src.serial } });
-  else if (src.kind === "ftp" && src.ftpReq) {
-    const p = src.ftpReq.profileId ? app.profiles.find((x) => x.id === src.ftpReq?.profileId) : undefined;
-    if (p) void openProfile(p, "ssh");
-    else void connectFtpTab(addTab({ kind: "ftp", title: src.title, ftpReq: { ...src.ftpReq } }));
-  } else if (src.kind === "s3" && src.s3Req) {
-    const p = src.s3Req.profileId ? app.profiles.find((x) => x.id === src.s3Req?.profileId) : undefined;
-    if (p) void openProfile(p, "ssh");
-    else void connectS3Tab(addTab({ kind: "s3", title: src.title, s3Req: { ...src.s3Req } }));
-  } else if (src.kind === "webdav" && src.webdavReq) {
-    const p = src.webdavReq.profileId ? app.profiles.find((x) => x.id === src.webdavReq?.profileId) : undefined;
-    if (p) void openProfile(p, "ssh");
-    else void connectWebDavTab(addTab({ kind: "webdav", title: src.title, webdavReq: { ...src.webdavReq } }));
-  } else if (src.kind === "vnc" && src.vncReq) {
-    const p = src.vncReq.profileId ? app.profiles.find((x) => x.id === src.vncReq?.profileId) : undefined;
-    if (p) void openProfile(p, "ssh");
-    else void connectVncTab(addTab({ kind: "vnc", title: src.title, vncReq: { ...src.vncReq } }));
-  } else if (src.kind === "rdp" && src.rdpReq) {
-    const p = src.rdpReq.profileId ? app.profiles.find((x) => x.id === src.rdpReq?.profileId) : undefined;
-    if (p) void openProfile(p, "ssh");
-    else void connectRdpTab(addTab({ kind: "rdp", title: src.title, rdpReq: { ...src.rdpReq } }));
-  } else if ((src.kind === "ssh" || src.kind === "sftp") && src.req) {
-    const p = src.req.profileId ? app.profiles.find((x) => x.id === src.req?.profileId) : undefined;
-    if (p) void openProfile(p, src.kind);
-    else void connectTab(addTab({ kind: src.kind, title: src.title, req: { ...src.req }, offerSave: src.offerSave }));
-  }
+  // Every other kind with a saved profile reopens from it (its current settings); otherwise from the request
+  else if (saved) void openProfile(saved, src.kind === "sftp" ? "sftp" : "ssh");
+  else if (src.kind === "ftp" && src.ftpReq) void connectFtpTab(addTab({ kind: "ftp", title: src.title, ftpReq: { ...src.ftpReq } }));
+  else if (src.kind === "s3" && src.s3Req) void connectS3Tab(addTab({ kind: "s3", title: src.title, s3Req: { ...src.s3Req } }));
+  else if (src.kind === "webdav" && src.webdavReq)
+    void connectWebDavTab(addTab({ kind: "webdav", title: src.title, webdavReq: { ...src.webdavReq } }));
+  else if (src.kind === "vnc" && src.vncReq) void connectVncTab(addTab({ kind: "vnc", title: src.title, vncReq: { ...src.vncReq } }));
+  else if (src.kind === "rdp" && src.rdpReq) void connectRdpTab(addTab({ kind: "rdp", title: src.title, rdpReq: { ...src.rdpReq } }));
+  else if ((src.kind === "ssh" || src.kind === "sftp") && src.req)
+    void connectTab(addTab({ kind: src.kind, title: src.title, req: { ...src.req }, offerSave: src.offerSave }));
   // The tab is added synchronously, the connection follows
   return app.tabs.length > before ? app.tabs[app.tabs.length - 1] : undefined;
 }
@@ -2111,8 +2097,12 @@ export const COLOR_CLASS: Record<ProfileColor, string> = {
   purple: "bg-purple-500",
 };
 
-export const tabProfile = (tab: Tab): Profile | undefined => {
-  const pid = tab.req?.profileId ?? tab.ftpReq?.profileId ?? tab.s3Req?.profileId ?? tab.webdavReq?.profileId ?? tab.vncReq?.profileId ?? tab.rdpReq?.profileId;
+type ReqField = "req" | "ftpReq" | "s3Req" | "webdavReq" | "vncReq" | "rdpReq";
+/** The tab's connection request, whichever protocol it is (a tab has at most one) */
+const tabReq = (tab: Pick<Tab, ReqField>) => tab.req ?? tab.ftpReq ?? tab.s3Req ?? tab.webdavReq ?? tab.vncReq ?? tab.rdpReq ?? null;
+
+export const tabProfile = (tab: Pick<Tab, ReqField>): Profile | undefined => {
+  const pid = tabReq(tab)?.profileId;
   return pid ? app.profiles.find((p) => p.id === pid) : undefined;
 };
 
@@ -2242,12 +2232,7 @@ function releaseConn(connId: string): void {
 export function reconnectState(tab: Tab): "reconnect" | "force" | null {
   const st = tabStatus(tab);
   if (tab.kind === "ssh" && tab.req) return st === "connected" ? "force" : st === "closed" ? "reconnect" : null;
-  if (tab.kind === "sftp" && tab.req) return st === "closed" ? "reconnect" : null;
-  if (tab.kind === "ftp" && tab.ftpReq) return st === "closed" ? "reconnect" : null;
-  if (tab.kind === "s3" && tab.s3Req) return st === "closed" ? "reconnect" : null;
-  if (tab.kind === "webdav" && tab.webdavReq) return st === "closed" ? "reconnect" : null;
-  if (tab.kind === "vnc" && tab.vncReq) return st === "closed" ? "reconnect" : null;
-  if (tab.kind === "rdp" && tab.rdpReq) return st === "closed" ? "reconnect" : null;
+  if ((tab.kind === "sftp" || ownsConn(tab.kind)) && tabReq(tab)) return st === "closed" ? "reconnect" : null;
   if (tab.kind === "local" || tab.kind === "telnet" || tab.kind === "serial")
     return tab.panes.some((p) => p.exited) ? "reconnect" : null;
   return null;
@@ -3146,7 +3131,7 @@ function snapshot(): SavedSession {
   for (const id of app.order) {
     const t = app.tabs.find((x) => x.id === id);
     if (!t) continue;
-    const profileId = t.req?.profileId ?? t.ftpReq?.profileId ?? t.s3Req?.profileId ?? t.webdavReq?.profileId ?? t.vncReq?.profileId ?? t.rdpReq?.profileId ?? null;
+    const profileId = tabReq(t)?.profileId ?? null;
     if ((t.kind === "ssh" || t.kind === "sftp" || ownsConn(t.kind)) && !profileId) continue; // quick connection
     if (id === app.activeId) out.active = out.tabs.length;
     out.tabs.push({

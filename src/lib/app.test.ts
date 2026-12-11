@@ -551,6 +551,30 @@ describe("tab extras", () => {
     expect(a.tabColor(tab())).toBe("red");
   });
 
+  it("SSH/SFTP tabs reopen from their saved profile, else from the request; telnet from its target", async () => {
+    let n = 0;
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: `c${++n}` });
+    const p = prof("p1");
+    a.app.profiles = [p];
+    await a.openProfile(p, "sftp");
+    a.closeTab(tab().id);
+    a.app.profiles = [{ ...p, host: "moved.example" }];
+    a.reopenClosedTab();
+    await settle();
+    expect(tab()).toMatchObject({ kind: "sftp", title: "SFTP: server-p1", req: { profileId: "p1", host: "moved.example" } });
+
+    a.quickConnect("root@192.0.2.9:2222");
+    await settle();
+    a.duplicateTab(tab());
+    await settle();
+    expect(tab()).toMatchObject({ kind: "ssh", title: "root@192.0.2.9", offerSave: true, req: { host: "192.0.2.9", port: 2222, profileId: null, secret: null } });
+
+    a.quickConnect("telnet://sw.lan:2323");
+    a.closeTab(tab().id);
+    a.reopenClosedTab();
+    expect(tab()).toMatchObject({ kind: "telnet", title: "sw.lan:2323", telnet: { host: "sw.lan", port: 2323 } });
+  });
+
   it("moveActiveTab moves one place without wrapping", () => {
     a.openLocal(null);
     const first = tab().id;
