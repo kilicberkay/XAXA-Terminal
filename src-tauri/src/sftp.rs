@@ -1505,7 +1505,11 @@ pub async fn sftp_write_text(
     res.inspect_err(|e| {
         if !matches!(
             e.split_once('|').map(|(k, _)| k).unwrap_or(e.as_str()),
-            "err.fs.targetIsDir" | "err.fs.denied" | "err.fs.notFound" | "err.editor.conflict"
+            "err.fs.targetIsDir"
+                | "err.fs.denied"
+                | "err.fs.notFound"
+                | "err.editor.conflict"
+                | "err.editor.dirNotWritable"
         ) {
             evict_session(&st, &conn_id, &s);
         }
@@ -1665,25 +1669,12 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
 
     let mut f = match tmp_open {
         Ok(f) => f,
-        // For text whose full content is in memory, allow writing in place if the folder is not writable.
+        // The folder is not writable, so the target can't be replaced atomically. Writing it in place is refused: a
+        // disconnect mid-write would leave it truncated or half old, half new.
         Err(SftpError::Status(st))
-            if limit.is_none()
-                && meta.existed
-                && st.status_code == StatusCode::PermissionDenied =>
+            if meta.existed && st.status_code == StatusCode::PermissionDenied =>
         {
-            if let Some((_, baseline)) = expected
-                && (s.canonicalize(path).await.map_err(sftp_err)? != target
-                    || read_text(s, &target).await? != baseline)
-            {
-                return Err("err.editor.conflict".into());
-            }
-            let mut direct = s
-                .open_with_flags(target.as_str(), OpenFlags::WRITE | OpenFlags::TRUNCATE)
-                .await
-                .map_err(sftp_err)?;
-            tokio::io::copy(src, &mut direct).await.map_err(io_err)?;
-            direct.shutdown().await.map_err(io_err)?;
-            return Ok(());
+            return Err("err.editor.dirNotWritable".into());
         }
         Err(e) => return Err(sftp_err(e)),
     };
@@ -1741,7 +1732,14 @@ async fn replace(s: &SftpSession, tmp: &str, target: &str) -> CmdResult<()> {
     let backup = format!("{tmp}.orig");
     s.rename(target, backup.as_str()).await.map_err(sftp_err)?;
     if let Err(e) = s.rename(tmp, target).await {
-        let _ = s.rename(backup.as_str(), target).await;
+        if s.rename(backup.as_str(), target).await.is_err() {
+            // The original survives only under the backup name: tell the user where.
+            return Err(crate::err!(
+                "err.sftp.replaceFailed",
+                backup = backup,
+                error = sftp_err(e)
+            ));
+        }
         return Err(sftp_err(e));
     }
     let _ = s.remove_file(backup).await;

@@ -3,7 +3,7 @@
   "security.loading": "Chargement…",
   "security.resetWord": "RÉINITIALISER",
   "security.resetTitle": "Réinitialiser le coffre",
-  "security.resetWarning": "Toutes les sessions, tous les mots de passe enregistrés, les entrées known_hosts et les commandes sont <b>retirés de l'application</b>. L'ancien fichier du coffre reste dans le dossier de configuration comme sauvegarde chiffrée (il ne peut être ouvert qu'avec l'ancien mot de passe principal). Vous définirez ensuite un nouveau mot de passe principal. Les connexions ouvertes restent ouvertes.",
+  "security.resetWarning": "Toutes les sessions, tous les mots de passe enregistrés, les entrées known_hosts et les commandes sont <b>retirés de l'application</b>. L'ancien fichier du coffre reste dans le dossier de configuration comme sauvegarde chiffrée (il ne peut être ouvert qu'avec l'ancien mot de passe principal). Vous définirez ensuite un nouveau mot de passe principal. Les connexions et onglets ouverts sont fermés.",
   "security.resetTypeWord": "Saisissez <b>{word}</b> pour confirmer",
   "security.resetHelp": "Retire toutes les sessions, tous les mots de passe et toutes les commandes ; l'ancien coffre est conservé comme sauvegarde chiffrée.",
   "security.dangerZone": "Zone de danger",

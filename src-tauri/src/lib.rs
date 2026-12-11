@@ -495,6 +495,17 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "external_edit_stop",
 ];
 
+/// Ends every live session: terminals (local, SSH, serial, telnet), SSH connections with their SFTP, forwards, X11
+/// and remote edits, FTP, session logs and the remaining external edits. Used on quit and on vault reset.
+pub(crate) fn close_all_sessions(app: &tauri::AppHandle) {
+    app.state::<term::Terminals>().close_all();
+    // SSH connections are closed cleanly first (readers can pass final output to the log), logs last.
+    ssh::SshState::drop_all(app);
+    ftp::FtpState::drop_all(app);
+    session_log::stop_all();
+    external_edit::drop_all(app);
+}
+
 fn allowed_while_locked(command: &str) -> bool {
     ALLOWED_WHILE_LOCKED.contains(&command)
 }
@@ -784,11 +795,7 @@ pub fn run() {
         .expect("error while running tauri application")
         .run(|app, event| match event {
             tauri::RunEvent::Exit => {
-                app.state::<term::Terminals>().close_all();
-                // SSH connections are closed cleanly first (readers can pass final output to the log), logs last.
-                ssh::SshState::drop_all(app);
-                ftp::FtpState::drop_all(app);
-                session_log::stop_all();
+                close_all_sessions(app);
                 external_edit::cleanup(app);
                 vault::lock_all();
             }

@@ -3,7 +3,7 @@
   "security.loading": "Yükleniyor…",
   "security.resetWord": "SIFIRLA",
   "security.resetTitle": "Kasayı sıfırla",
-  "security.resetWarning": "Kasadaki tüm oturumlar, kayıtlı parolalar, known_hosts kayıtları ve komutlar <b>uygulamadan kaldırılır</b>. Eski kasa dosyası yapılandırma klasöründe şifreli yedek olarak kalır (yalnızca eski ana parolayla açılabilir). Ardından yeni bir ana parola belirlersin. Açık bağlantılar kapanmaz.",
+  "security.resetWarning": "Kasadaki tüm oturumlar, kayıtlı parolalar, known_hosts kayıtları ve komutlar <b>uygulamadan kaldırılır</b>. Eski kasa dosyası yapılandırma klasöründe şifreli yedek olarak kalır (yalnızca eski ana parolayla açılabilir). Ardından yeni bir ana parola belirlersin. Açık bağlantılar ve sekmeler kapatılır.",
   "security.resetTypeWord": "Onaylamak için <b>{word}</b> yaz",
   "security.resetHelp": "Tüm oturumları, parolaları ve komutları kaldırır; eski kasa şifreli yedek olarak saklanır.",
   "security.dangerZone": "Tehlikeli bölge",

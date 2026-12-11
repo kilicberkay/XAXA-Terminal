@@ -438,9 +438,13 @@ function cancelPrompts(): void {
 /** No vault is open (locked, or deleted and not set up again): the backend rejects connections and transfers */
 const vaultClosed = (): boolean => app.vault === "locked" || app.vault === "setup";
 
-/** Deletes the vault and its contents; errors are thrown to the caller. Open sessions keep running. */
+/**
+ * Deletes the vault and its contents; errors are thrown to the caller. The backend ends every live session (they belong
+ * to the old vault's owner), so all tabs close too.
+ */
 export async function resetVault(): Promise<void> {
   await api.vaultReset();
+  for (const id of [...app.order]) closeTab(id, false);
   setRememberFlag(false);
   vaultGen++;
   app.profiles = [];
