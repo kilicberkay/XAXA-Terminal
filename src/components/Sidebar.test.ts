@@ -1350,13 +1350,65 @@ describe("Sidebar — keyboard, search and fixes", () => {
     expect(document.activeElement).toBe(profileButton("db-1"));
   });
 
-  it("Esc clears a single selection too and the selection bar shows for one row", async () => {
+  it("Up/Down on a header move between rows and headers, also past collapsed groups", async () => {
+    render(Sidebar);
+    await fireEvent.click(header(/^Üretim/));
+    await fireEvent.keyDown(header(/^Üretim/), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(header(/^Ungrouped/));
+    await fireEvent.keyDown(header(/^Üretim/), { key: "ArrowUp" });
+    expect(document.activeElement).toBe(profileButton("test-box"));
+  });
+
+  it("a plain click highlights one row without the bulk bar; Esc clears it", async () => {
     render(Sidebar);
     await fireEvent.click(profileButton("nas"));
-    expect(screen.getByText("1 selected")).toBeTruthy();
+    expect(isSel("nas")).toBe(true);
+    expect(screen.queryByText(/selected$/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Actions…" })).toBeNull();
+    await fireEvent.click(profileButton("db-1"), { ctrlKey: true });
+    expect(screen.getByText("2 selected")).toBeTruthy();
+    await fireEvent.click(profileButton("db-1"), { ctrlKey: true });
+    expect(screen.queryByText(/selected$/)).toBeNull();
     await fireEvent.keyDown(profileButton("nas"), { key: "Escape" });
     expect(isSel("nas")).toBe(false);
+  });
+
+  it("clicking the list's empty space clears the selection; clicking a row does not", async () => {
+    render(Sidebar);
+    await fireEvent.click(profileButton("db-1"));
+    await fireEvent.click(profileButton("nas"), { ctrlKey: true });
+    await fireEvent.click(profileButton("nas").closest("li")!);
+    expect(isSel("db-1") && isSel("nas")).toBe(true);
+    await fireEvent.click(nav());
+    expect(isSel("db-1") || isSel("nas")).toBe(false);
+  });
+
+  it("rows hidden by a collapsed group or the search leave the selection", async () => {
+    render(Sidebar);
+    await fireEvent.click(profileButton("db-1"));
+    await fireEvent.click(profileButton("nas"), { ctrlKey: true });
+    await fireEvent.click(header(/^Üretim/));
     expect(screen.queryByText(/selected$/)).toBeNull();
+    await fireEvent.click(header(/^Üretim/));
+    expect(isSel("db-1")).toBe(false);
+    expect(isSel("nas")).toBe(true);
+
+    await fireEvent.click(profileButton("web-1"), { ctrlKey: true });
+    expect(screen.getByText("2 selected")).toBeTruthy();
+    await fireEvent.input(screen.getByRole("searchbox", { name: "Search sessions" }), { target: { value: "nas" } });
+    expect(screen.queryByText(/selected$/)).toBeNull();
+    await fireEvent.input(screen.getByRole("searchbox", { name: "Search sessions" }), { target: { value: "" } });
+    expect(isSel("web-1")).toBe(false);
+    expect(isSel("nas")).toBe(true);
+  });
+
+  it("Select all on a collapsed group opens it so the selection is visible", async () => {
+    render(Sidebar);
+    await fireEvent.click(header(/^Üretim/));
+    await fireEvent.contextMenu(header(/^Üretim/));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Select all" }));
+    expect(header(/^Üretim/).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("2 selected")).toBeTruthy();
   });
 
   it("Ctrl+A works with focus on a group header", async () => {
@@ -1375,7 +1427,8 @@ describe("Sidebar — keyboard, search and fixes", () => {
     // A row outside the selection becomes the selection
     await fireEvent.click(screen.getByRole("button", { name: "More actions: web-1" }));
     expect(screen.getByRole("menuitem", { name: "Delete" })).toBeTruthy();
-    expect(screen.getByText("1 selected")).toBeTruthy();
+    expect(isSel("web-1")).toBe(true);
+    expect(isSel("db-1")).toBe(false);
   });
 
   it("search matches the color label and supports color:, proto: and group: filters", async () => {
