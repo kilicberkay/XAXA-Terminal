@@ -618,6 +618,41 @@ fn history_append_get_clear_and_locked() {
 }
 
 #[test]
+fn history_read_error_fails_append_without_overwriting() {
+    let t = temp();
+    let mut v = vault_in(&t);
+    v.create(PW).unwrap();
+    // Not a regular file: the append fails and the path is left alone.
+    fs::create_dir_all(v.history_path()).unwrap();
+    let err = v.history_append(vec![ev("a", now_ms())]).unwrap_err();
+    assert!(err.starts_with("err.fs.read|"), "{err}");
+    assert!(v.history_get().unwrap_err().starts_with("err.fs.read|"));
+    // A password change fails before writing anything, instead of dropping the history.
+    let err = v.change_password(PW, "new-password-123").unwrap_err();
+    assert!(err.starts_with("err.fs.read|"), "{err}");
+    vault_in(&t).unlock(PW).unwrap();
+    assert!(v.history_path().is_dir());
+    fs::remove_dir(v.history_path()).unwrap();
+
+    // An existing history that cannot be read (e.g. locked by a sync tool) is kept, not replaced by the new batch.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        v.history_append(vec![ev("a", now_ms())]).unwrap();
+        let before = fs::read(v.history_path()).unwrap();
+        fs::set_permissions(v.history_path(), fs::Permissions::from_mode(0o000)).unwrap();
+        // root ignores file permissions: the read error cannot be produced there.
+        if fs::File::open(v.history_path()).is_err() {
+            let err = v.history_append(vec![ev("b", now_ms())]).unwrap_err();
+            assert!(err.starts_with("err.fs.read|"), "{err}");
+            fs::set_permissions(v.history_path(), fs::Permissions::from_mode(0o600)).unwrap();
+            assert_eq!(fs::read(v.history_path()).unwrap(), before);
+            assert_eq!(history_ids(&v), ["a"]);
+        }
+    }
+}
+
+#[test]
 fn history_skips_bad_events_but_keeps_the_batch() {
     let t = temp();
     let mut v = vault_in(&t);

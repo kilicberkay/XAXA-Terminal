@@ -1130,7 +1130,8 @@ impl Vault {
         check_password(next)?;
         // Like update(): changes synced from another device are merged in, not overwritten.
         let data = self.with_external_changes()?;
-        let history = self.history_read(&self.open.as_ref().ok_or(LOCKED)?.sealer);
+        // Read before anything is written: a history that cannot be read now fails the change instead of being dropped.
+        let history = self.history_read(&self.open.as_ref().ok_or(LOCKED)?.sealer)?;
         let sealer = Sealer::new(next, self.kdf)?;
         let bytes = sealer.seal(VAULT_MAGIC, &data)?;
         ensure_private_dir(&self.config_dir)?;
@@ -1220,10 +1221,14 @@ impl Vault {
         Ok(ImportResult { added, settings })
     }
 
-    /// Events sealed with the vault key. A missing or unreadable file (another vault, corrupt) is an empty history.
-    fn history_read(&self, sealer: &Sealer) -> Vec<Value> {
-        let Ok(bytes) = read_vault_file(&self.history_path()) else {
-            return Vec::new();
+    /// Events sealed with the vault key. A missing file or one the key cannot open (another vault, corrupt) is an
+    /// empty history; any other read error (locked by a sync tool, no permission) is returned, so an append never
+    /// replaces a history it could not read.
+    fn history_read(&self, sealer: &Sealer) -> CmdResult<Vec<Value>> {
+        let bytes = match read_vault_file(&self.history_path()) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(crate::err!("err.fs.read", error = e)),
         };
         let events = decrypt(
             HISTORY_MAGIC,
@@ -1233,7 +1238,7 @@ impl Vault {
         )
         .ok()
         .and_then(|(_, buf)| serde_json::from_slice(&buf).ok());
-        events.unwrap_or_else(|| {
+        Ok(events.unwrap_or_else(|| {
             // The next append replaces the file: the first unreadable one is kept aside (never overwritten).
             let bak = self.history_bak_path();
             if !bak.exists()
@@ -1242,7 +1247,7 @@ impl Vault {
                 eprintln!("Could not keep the unreadable history: {e}");
             }
             Vec::new()
-        })
+        }))
     }
 
     fn history_write(&self, sealer: &Sealer, events: &[Value]) -> CmdResult<()> {
@@ -1252,7 +1257,7 @@ impl Vault {
     }
 
     fn history_get(&self) -> CmdResult<Vec<Value>> {
-        Ok(self.history_read(&self.open.as_ref().ok_or(LOCKED)?.sealer))
+        self.history_read(&self.open.as_ref().ok_or(LOCKED)?.sealer)
     }
 
     fn history_append(&self, events: Vec<Value>) -> CmdResult<()> {
@@ -1265,7 +1270,7 @@ impl Vault {
         if events.is_empty() {
             return Ok(());
         }
-        let mut all = self.history_read(&u.sealer);
+        let mut all = self.history_read(&u.sealer)?;
         all.extend(events);
         cap_history(&mut all, now_ms());
         self.history_write(&u.sealer, &all)
