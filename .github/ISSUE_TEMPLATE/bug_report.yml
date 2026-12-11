@@ -32,7 +32,7 @@ body:
     attributes:
       label: XAXA Terminal version
       description: Shown in the status bar and in Settings → About & Updates.
-      placeholder: "0.9.10"
+      placeholder: "0.9.13"
     validations:
       required: true
   - type: dropdown
@@ -58,7 +58,9 @@ body:
       label: Installation type
       options:
         - Windows installer (.exe)
+        - Windows portable (.zip)
         - macOS disk image (.dmg)
+        - Homebrew (macOS)
         - Debian / Ubuntu (.deb)
         - Fedora / openSUSE (.rpm)
         - AppImage

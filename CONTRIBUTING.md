@@ -31,7 +31,7 @@ Project layout:
 | `src-tauri/` | Rust backend: SSH, SFTP, FTP, PTY, vault, importers |
 | `src-tauri/tests/e2e/` | Rust end-to-end tests against in-process and OpenSSH test servers |
 | `e2e-ui/` | WebDriver UI tests (`tauri-driver`) |
-| `packaging/` | Arch Linux `PKGBUILD` template |
+| `packaging/` | Arch Linux `PKGBUILD`, Homebrew cask, Scoop and Winget manifest templates |
 | `docs/` | Brand assets, screenshots and background reports (`docs/audit/`) |
 
 ## Checks
