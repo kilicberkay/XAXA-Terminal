@@ -381,7 +381,7 @@ fn tree_hash(root: &Path) -> Option<String> {
     } else {
         return None;
     }
-    Some(format!("{:x}", h.finalize()))
+    Some(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 fn remove(path: &Path) {
