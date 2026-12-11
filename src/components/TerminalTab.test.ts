@@ -1,4 +1,4 @@
-import { save } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answer, app, handleSshClosed, handleTermExit, openLocal, openSerial, prompt, quickConnect, setMultiExec } from "../lib/app.svelte";
@@ -22,9 +22,11 @@ vi.mock("@xterm/addon-web-links", () => import("./terminal-fakes"));
 vi.mock("@tauri-apps/plugin-dialog", async (orig) => ({
   ...(await orig<typeof import("@tauri-apps/plugin-dialog")>()),
   save: vi.fn(),
+  open: vi.fn(),
 }));
 
 const saveMock = vi.mocked(save);
+const openMock = vi.mocked(open);
 const btn = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 /** Pane root (found by the "<title> #n" text in its header) */
 const paneRoot = (label: string) => screen.getByText(label).closest(".bg-term-bg") as HTMLElement;
@@ -43,6 +45,7 @@ async function mountLocal(extra: Record<string, Handler> = {}) {
 beforeEach(() => {
   resetFakes();
   saveMock.mockReset();
+  openMock.mockReset();
   app.tabs = [];
   app.order = [];
   app.activeId = null;
@@ -559,6 +562,41 @@ describe("TerminalTab — folder following (OSC 7)", () => {
     expect(tab.follow).toBe(false);
     expect(btn("Follow folder").getAttribute("aria-pressed")).toBe("false");
     expect(screen.queryByRole("button", { name: "Enable following" })).toBeNull();
+  });
+});
+
+describe("TerminalTab — install public key (ssh-copy-id)", () => {
+  it("is disabled until the connection is up; installs the chosen .pub file and confirms", async () => {
+    let resolveConnect!: (v: unknown) => void;
+    const ipc = mockApi({
+      ssh_connect: () => new Promise((r) => (resolveConnect = r)),
+      ssh_open_shell: () => "s1",
+      ssh_stats: () => Promise.reject("unsupported"),
+      ssh_copy_id: () => undefined,
+    });
+    quickConnect("root@server.example");
+    const tab = app.tabs[0];
+    tab.sidePanel = false;
+    render(TerminalTab, { tab });
+    await flush();
+    expect(btn("Install public key").disabled).toBe(true);
+
+    resolveConnect({ status: "connected", connId: "c1" });
+    await flush();
+    expect(btn("Install public key").disabled).toBe(false);
+
+    openMock.mockResolvedValueOnce(null);
+    await fireEvent.click(btn("Install public key"));
+    await flush();
+    expect(ipc.argsOf("ssh_copy_id")).toEqual([]);
+
+    openMock.mockResolvedValueOnce("/home/me/.ssh/id_ed25519.pub");
+    await fireEvent.click(btn("Install public key"));
+    await flush();
+    expect(openMock).toHaveBeenLastCalledWith(expect.objectContaining({ filters: [{ name: "Public key", extensions: ["pub"] }] }));
+    expect(ipc.argsOf("ssh_copy_id")).toEqual([{ connId: "c1", pubKeyPath: "/home/me/.ssh/id_ed25519.pub" }]);
+    expect(toasts.filter((t) => t.kind === "success").map((t) => t.message)).toContain("Public key added to ~/.ssh/authorized_keys");
+    expect(errors()).toEqual([]);
   });
 });
 
