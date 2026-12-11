@@ -3,7 +3,7 @@
 Free code signing on Windows is provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
 
 > [!NOTE]
-> Signing is not active yet: the SignPath variables below are not configured, so releases up to and including 0.9.13 are unsigned.
+> Signing is not active yet: the SignPath variables below are not configured, so releases up to and including 0.9.14 are unsigned.
 
 ## Signing Policy
 

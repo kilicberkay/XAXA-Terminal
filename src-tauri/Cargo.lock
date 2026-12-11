@@ -7187,7 +7187,7 @@ dependencies = [
 
 [[package]]
 name = "xaxa-terminal"
-version = "0.9.13"
+version = "0.9.14"
 dependencies = [
  "aes 0.9.4",
  "argon2",
