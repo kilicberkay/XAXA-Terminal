@@ -196,6 +196,9 @@ export function isFileProtocol(protocol?: Protocol | null): boolean {
   return getProtocolMeta(protocol).isFileProtocol;
 }
 
+/** Wraps an IPv6 literal in brackets for `host:port` and URLs; other and already bracketed hosts are unchanged */
+export const bracketHost = (host: string): string => (host.includes(":") && !host.startsWith("[") ? `[${host}]` : host);
+
 export function formatProfileTarget(
   profile: Pick<Profile, "protocol" | "username" | "host" | "port" | "serial" | "s3" | "webdavPath">,
 ): string {
@@ -206,8 +209,7 @@ export function formatProfileTarget(
     return s3?.bucket ? `${endpoint}/${s3.bucket}` : endpoint;
   }
   const defaultPort = getProtocolMeta(protocol).defaultPort;
-  const bracketed = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
-  const address = port === defaultPort ? host : `${bracketed}:${port}`;
+  const address = port === defaultPort ? host : `${bracketHost(host)}:${port}`;
   return username ? `${username}@${address}` : address;
 }
 

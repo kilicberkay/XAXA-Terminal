@@ -46,7 +46,7 @@ import { settings } from "./settings.svelte";
 import { dropConnTransfers, holdTransfers, pauseConnTransfers, rebindConnTransfers, transfers } from "./transfers.svelte";
 import { externalEdits } from "./externalEdits.svelte";
 import { commitSettingsChange, flushHistory, historyLocked, historyVaultOpened, record, recordSnippetChanges, resetHistory } from "./history.svelte";
-import { formatProfileTarget, isFileProtocol, parseQuickConnectUri } from "./protocols";
+import { bracketHost, formatProfileTarget, isFileProtocol, parseQuickConnectUri } from "./protocols";
 
 export type TabKind = "local" | "ssh" | "sftp" | "ftp" | "s3" | "webdav" | "telnet" | "forwards" | "serial" | "vnc" | "rdp";
 export type Status = "connecting" | "connected" | "closed";
@@ -642,12 +642,12 @@ export function openForwards(): void {
 }
 
 export function openVnc(req: VncConnectRequest, title?: string): Promise<void> {
-  const label = title || (req.port === 5900 ? req.host : `${req.host}:${req.port}`);
+  const label = title || (req.port === 5900 ? req.host : `${bracketHost(req.host)}:${req.port}`);
   return connectVncTab(addTab({ kind: "vnc", title: label, vncReq: req, offerSave: !req.profileId }));
 }
 
 export function openRdp(req: RdpConnectRequest, title?: string): Promise<void> {
-  const hostPort = req.port === 3389 ? req.host : `${req.host}:${req.port}`;
+  const hostPort = req.port === 3389 ? req.host : `${bracketHost(req.host)}:${req.port}`;
   const label = title || (req.username ? `${req.username}@${hostPort}` : hostPort);
   return connectRdpTab(addTab({ kind: "rdp", title: label, rdpReq: req, offerSave: !req.profileId }));
 }
@@ -802,7 +802,7 @@ export function quickConnect(text: string): boolean {
       (p) => p.protocol === "telnet" && p.host.toLowerCase() === h && (!portGiven || p.port === port),
     );
     if (saved) void openProfile(saved, "ssh");
-    else addTab({ kind: "telnet", title: portGiven && port !== 23 ? `${host}:${port}` : host, telnet: { host, port }, offerSave: true });
+    else addTab({ kind: "telnet", title: portGiven && port !== 23 ? `${bracketHost(host)}:${port}` : host, telnet: { host, port }, offerSave: true });
     return true;
   }
 
@@ -814,7 +814,7 @@ export function quickConnect(text: string): boolean {
     else {
       void openVnc(
         { host, port, profileId: null, secret: null, saveSecret: false, jumpProfileId: null },
-        portGiven && port !== 5900 ? `${host}:${port}` : host,
+        portGiven && port !== 5900 ? `${bracketHost(host)}:${port}` : host,
       );
     }
     return true;
@@ -829,7 +829,7 @@ export function quickConnect(text: string): boolean {
       else app.editor = { profile: null, draft: { name: host, protocol: "rdp", host, port } };
       return true;
     }
-    const hostPort = portGiven && port !== 3389 ? `${host}:${port}` : host;
+    const hostPort = portGiven && port !== 3389 ? `${bracketHost(host)}:${port}` : host;
     void openRdp(
       { host, port, username, domain: null, profileId: null, secret: null, saveSecret: false, jumpProfileId: null },
       `${username}@${hostPort}`,
@@ -839,7 +839,7 @@ export function quickConnect(text: string): boolean {
 
   if (isFileProtocol(protocol)) {
     if (protocol === "s3") {
-      const endpoint = `https://${host}${portGiven && port !== 443 ? `:${port}` : ""}`;
+      const endpoint = `https://${bracketHost(host)}${portGiven && port !== 443 ? `:${port}` : ""}`;
       const bucket = path ? path.replace(/^\/+/, "").split("/")[0] || null : null;
       if (!username) {
         const saved = app.profiles.find(
@@ -974,7 +974,7 @@ export function applyLaunchRequest(req: LaunchRequest): void {
     );
     if (saved) void openProfile(saved, "ssh");
     else {
-      const title = req.portGiven ? `${req.host}:${req.port}` : req.host;
+      const title = req.portGiven ? `${bracketHost(req.host)}:${req.port}` : req.host;
       addTab({ kind: "telnet", title, telnet: { host: req.host, port: req.port } });
     }
     return;
@@ -3651,7 +3651,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
           if (hop === "jump" && res.jumpId) jumpId = res.jumpId;
           if (res.status === "needSecret" ? res.kind === "proxyPassword" : res.message === "err.ssh.proxyAuth") {
             const proxy = hop === "target" ? base.proxy : jumpProfile()?.proxy;
-            const host = proxy && (proxy.host.includes(":") ? `[${proxy.host}]` : proxy.host);
+            const host = proxy && bracketHost(proxy.host);
             const a: SecretAnswer | null = await ask<SecretAnswer>({
               type: "secret",
               kind: "proxyPassword",

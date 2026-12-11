@@ -1710,6 +1710,21 @@ describe("quick connect", () => {
     expect(tab()).toMatchObject({ kind: "telnet", title: "switch.local:2323", telnet: { host: "switch.local", port: 2323 } });
   });
 
+  it("IPv6 telnet, VNC and RDP titles bracket the address before a port", () => {
+    a.io.handlers.vnc_connect = () => new Promise(() => {});
+    a.io.handlers.rdp_connect = () => new Promise(() => {});
+    expect(a.quickConnect("telnet://[::1]:2323")).toBe(true);
+    expect(tab()).toMatchObject({ title: "[::1]:2323", telnet: { host: "::1", port: 2323 } });
+    a.applyLaunchRequest({ kind: "telnet", host: "2001:db8::7", port: 2323, portGiven: true });
+    expect(tab().title).toBe("[2001:db8::7]:2323");
+    void a.openVnc({ host: "::1", port: 5901, profileId: null, secret: null, saveSecret: false });
+    expect(tab().title).toBe("[::1]:5901");
+    void a.openRdp({ host: "::1", port: 3390, username: "admin", profileId: null, secret: null, saveSecret: false });
+    expect(tab().title).toBe("admin@[::1]:3390");
+    void a.openRdp({ host: "::1", port: 3389, username: "", profileId: null, secret: null, saveSecret: false });
+    expect(tab().title).toBe("::1");
+  });
+
   it.each([
     [
       "s3://AKIDEXAMPLE@s3.example.com/my-bucket/dir",
@@ -1743,6 +1758,11 @@ describe("quick connect", () => {
       },
     ],
     ["rdp://admin@192.0.2.6", { kind: "rdp", title: "admin@192.0.2.6", rdpReq: { port: 3389 } }],
+    ["s3://key@[::1]:9000/b", { kind: "s3", title: "::1/b", s3Req: { endpoint: "https://[::1]:9000", bucket: "b" } }],
+    ["s3://key@[::1]", { kind: "s3", title: "::1", s3Req: { endpoint: "https://[::1]" } }],
+    ["vnc://[::1]:5901", { kind: "vnc", title: "[::1]:5901", vncReq: { host: "::1", port: 5901 } }],
+    ["vnc://[::1]", { kind: "vnc", title: "::1", vncReq: { host: "::1", port: 5900 } }],
+    ["rdp://admin@[2001:db8::5]:3390", { kind: "rdp", title: "admin@[2001:db8::5]:3390", rdpReq: { host: "2001:db8::5" } }],
   ])("%s opens an unsaved tab", (text, expected) => {
     for (const cmd of ["s3_connect", "webdav_connect", "vnc_connect", "rdp_connect"]) a.io.handlers[cmd] = () => new Promise(() => {});
     expect(a.quickConnect(text)).toBe(true);

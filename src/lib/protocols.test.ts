@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  bracketHost,
   formatProfileTarget,
   getProtocolMeta,
   isFileProtocol,
@@ -176,6 +177,16 @@ describe("PROTOCOL_META", () => {
     expect(tabKindIcon("vnc")).toBe("monitor");
     expect(tabKindIcon("rdp")).toBe("monitor");
     expect(tabKindIcon("forwards")).toBe("network");
+  });
+});
+
+describe("bracketHost", () => {
+  it("brackets IPv6 literals only", () => {
+    expect(bracketHost("::1")).toBe("[::1]");
+    expect(bracketHost("2001:db8::5")).toBe("[2001:db8::5]");
+    expect(bracketHost("[::1]")).toBe("[::1]");
+    expect(bracketHost("192.0.2.10")).toBe("192.0.2.10");
+    expect(bracketHost("host.example")).toBe("host.example");
   });
 });
 
