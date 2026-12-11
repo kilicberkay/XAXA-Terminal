@@ -3,22 +3,54 @@ import { describe, expect, it } from "vitest";
 import { MIN_PASSWORD } from "./password";
 import { NAME_MAX } from "./snippets";
 
-const vault = Object.values(
-  import.meta.glob<string>("../../src-tauri/src/vault.rs", { eager: true, query: "?raw", import: "default" }),
-)[0];
+const sources = import.meta.glob<string>(
+  [
+    "../../src-tauri/src/vault.rs",
+    "../../src-tauri/src/profiles.rs",
+    "../../src-tauri/src/keygen.rs",
+    "./history.svelte.ts",
+    "../components/ProfileDialog.svelte",
+  ],
+  { eager: true, query: "?raw", import: "default" },
+);
 
-const rustNumber = (re: RegExp): number => {
-  const m = vault.match(re);
-  expect(m, String(re)).not.toBeNull();
-  return Number(m![1].replace(/_/g, ""));
+const numbers = (file: string, re: RegExp): number[] => {
+  const src = sources[file];
+  expect(src, file).toBeTypeOf("string");
+  const m = src.match(re);
+  expect(m, `${file} ${re}`).not.toBeNull();
+  return m!.slice(1).map((n) => Number(n.replace(/_/g, "")));
 };
+const number = (file: string, re: RegExp): number => numbers(file, re)[0];
+
+const VAULT = "../../src-tauri/src/vault.rs";
+const PROFILES = "../../src-tauri/src/profiles.rs";
+const DIALOG = "../components/ProfileDialog.svelte";
+/** `maxlength` of the ProfileDialog field with this id */
+const maxlength = (id: string): number => number(DIALOG, new RegExp(`id="${id}"[^>]*?maxlength="(\\d+)"`));
 
 describe("Rust and TypeScript limits match", () => {
   it("minimum vault password length", () => {
-    expect(rustNumber(/const MIN_PASSWORD_CHARS: usize = ([\d_]+);/)).toBe(MIN_PASSWORD);
+    expect(number(VAULT, /const MIN_PASSWORD_CHARS: usize = ([\d_]+);/)).toBe(MIN_PASSWORD);
   });
 
   it("maximum snippet name length", () => {
-    expect(rustNumber(/chars\(&s\.name\) > ([\d_]+)/)).toBe(NAME_MAX);
+    expect(number(VAULT, /chars\(&s\.name\) > ([\d_]+)/)).toBe(NAME_MAX);
+  });
+
+  it("history batch size and event byte limit", () => {
+    expect(number("./history.svelte.ts", /const BATCH = ([\d_]+);/)).toBe(
+      number(VAULT, /const HISTORY_MAX_BATCH: usize = ([\d_]+);/),
+    );
+    const [base, shift] = numbers(VAULT, /const HISTORY_MAX_EVENT_BYTES: usize = ([\d_]+) << ([\d_]+);/);
+    expect(number("./history.svelte.ts", /const MAX_EVENT_BYTES = ([\d_]+);/)).toBeLessThan(base * 2 ** shift);
+  });
+
+  it("profile form field lengths", () => {
+    expect(maxlength("pf-name")).toBe(number(PROFILES, /\(1\.\.=([\d_]+)\)\.contains\(&len\(&p\.name\)\)/));
+    expect(maxlength("pf-notes")).toBe(number(PROFILES, /len\(&p\.notes\) > ([\d_]+)/));
+    expect(maxlength("pf-proxy-cmd")).toBe(number(PROFILES, /len\(cmd\) > ([\d_]+)/));
+    expect(maxlength("pf-proxy-user")).toBe(number(PROFILES, /\|u\| len\(u\) > ([\d_]+)/));
+    expect(maxlength("pf-keyname")).toBe(number("../../src-tauri/src/keygen.rs", /name\.len\(\) <= ([\d_]+)/));
   });
 });
