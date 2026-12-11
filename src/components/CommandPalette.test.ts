@@ -172,7 +172,7 @@ describe("CommandPalette", () => {
       drawer.open = null;
       await run("Report a bug");
       const [{ url }] = ipc.argsOf("open_external_url") as { url: string }[];
-      expect(url).toMatch(/^https:\/\/github\.com\/kilicberkay\/xaxa-terminal\/issues\/new\?body=/);
+      expect(url).toMatch(/^https:\/\/github\.com\/kilicberkay\/xaxa-terminal\/issues\/new\?template=bug_report\.yml&/);
     } finally {
       drawer.open = null;
     }

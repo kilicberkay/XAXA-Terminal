@@ -315,11 +315,27 @@ describe("restart", () => {
 });
 
 describe("links and release notes", () => {
-  it("the bug report URL carries only the version and OS", () => {
-    const url = new URL(m.bugReportUrl("1.2.3"));
+  it("the bug report URL opens the issue form with only the version and OS prefilled", () => {
+    const url = new URL(m.bugReportUrl("1.2.3 &x=<y>"));
     expect(url.origin + url.pathname).toBe(`${m.REPO_URL}/issues/new`);
-    expect([...url.searchParams.keys()]).toEqual(["body"]);
-    expect(url.searchParams.get("body")).toMatch(/^XAXA Terminal v1\.2\.3\nOS: (Linux|macOS|Windows)\n\n$/);
+    expect([...url.searchParams.keys()]).toEqual(["template", "version", "os"]);
+    expect(url.searchParams.get("template")).toBe("bug_report.yml");
+    expect(url.searchParams.get("version")).toBe("1.2.3 &x=<y>");
+    expect(url.searchParams.get("os")).toMatch(/^(Linux|macOS|Windows)$/);
+  });
+
+  it("a portable Windows build also prefills the install type", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    await load(true);
+    const url = new URL(m.bugReportUrl("1.2.3"));
+    expect(url.searchParams.get("os")).toBe("Windows");
+    expect(url.searchParams.get("install")).toBe("Windows portable (.zip)");
+  });
+
+  it("a managed Linux install leaves the install type empty", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    await load(true);
+    expect(new URL(m.bugReportUrl("1.2.3")).searchParams.has("install")).toBe(false);
   });
 
   it("notes of an installed update are kept for that version and read once", async () => {
