@@ -70,6 +70,12 @@ built with Tauri 2 (Rust) and Svelte 5.
       <p align="center"><b>10 languages</b>, including Arabic (RTL)</p>
     </td>
   </tr>
+  <tr>
+    <td colspan="2" align="center" valign="top">
+      <a href="docs/screenshots/remote-desktop-dark.png"><img alt="VNC remote desktop tab connected through the bastion-eu SSH jump host, with Fit scaling, view-only and special-key controls" src="docs/screenshots/remote-desktop-dark.png" width="50%"></a>
+      <p align="center"><b>Remote desktop</b> (VNC / RDP) through an SSH jump host</p>
+    </td>
+  </tr>
 </table>
 
 ## Features
