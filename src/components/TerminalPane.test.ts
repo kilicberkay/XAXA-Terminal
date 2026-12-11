@@ -818,6 +818,14 @@ describe("TerminalPane — header, recording and multi-exec", () => {
     expect(pane.joined).toBe(false);
   });
 
+  it("a blue-tagged pane shows a visible blue stripe", async () => {
+    const { tab, container } = await mountLocal();
+    tab.color = "blue";
+    await flush();
+    const stripe = container.querySelector("[data-pane-color='blue'] > span[aria-hidden='true']");
+    expect(stripe?.classList.contains("bg-blue-500")).toBe(true);
+  });
+
   it("the recording badge shows; the stop button in the header calls session_log_stop", async () => {
     const { ipc, pane } = await mountLocal();
     pane.logging = true;

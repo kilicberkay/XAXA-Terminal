@@ -451,7 +451,7 @@
     red: "bg-danger",
     amber: "bg-warning",
     green: "bg-success",
-    blue: "bg-info",
+    blue: "bg-blue-500",
     purple: "bg-purple-500",
   } as const;
 
