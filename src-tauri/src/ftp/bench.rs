@@ -25,7 +25,8 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 
 use super::{
-    Conflict, FtpConnectRequest, FtpState, ftp_connect, ftp_disconnect, ftp_download, ftp_upload,
+    FolderPolicy, FtpConnectRequest, FtpState, ftp_connect, ftp_disconnect, ftp_download,
+    ftp_upload,
 };
 use crate::profiles::Protocol;
 use crate::sftp::SftpState;
@@ -625,7 +626,7 @@ async fn transfer_throughput() {
                                 format!("/up/{case}"),
                                 id,
                                 false,
-                                Some(Conflict::Overwrite),
+                                Some(FolderPolicy::Overwrite),
                             )
                             .await;
                         } else {
@@ -640,7 +641,7 @@ async fn transfer_throughput() {
                                 local,
                                 id,
                                 false,
-                                Some(Conflict::Overwrite),
+                                Some(FolderPolicy::Overwrite),
                                 Some(parallel),
                             )
                             .await;

@@ -545,7 +545,7 @@ fn remote_name_ok(name: &str) -> bool {
 /// the transfer does not count as complete (a move must not delete a source folder that still holds it).
 pub(crate) const SPECIAL_ENTRY: &str = "err.fs.special";
 
-fn too_many() -> String {
+pub(crate) fn too_many() -> String {
     crate::err!("err.ftp.tooManyEntries", limit = MAX_RECURSIVE_ENTRIES)
 }
 
@@ -922,7 +922,7 @@ async fn list_level(
         .collect())
 }
 
-const MAX_RECURSIVE_ENTRIES: usize = 100_000;
+pub(crate) const MAX_RECURSIVE_ENTRIES: usize = 100_000;
 
 /// The id `attrs` leaves unchanged when an owner change sets only one of uid/gid: russh-sftp sends both whenever
 /// either is set (a missing one as 0, root), so it is taken from the file's current attributes. `None` if the server
@@ -2002,9 +2002,10 @@ pub(crate) fn emit_planned<'a>(
 }
 
 /// Rule applied when a folder transfer finds a same-named file at the target (an "ask" answer also ends up here).
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Deserialize, Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum FolderPolicy {
+    #[default]
     Overwrite,
     Skip,
     Newer,
@@ -2012,7 +2013,11 @@ pub enum FolderPolicy {
 
 impl FolderPolicy {
     /// `dst`: None if the target does not exist, else its modification time. true: the file is transferred.
-    fn writes(self, src_mtime: Option<u32>, dst: Option<Option<u32>>) -> bool {
+    pub(crate) fn writes<T: PartialOrd>(
+        self,
+        src_mtime: Option<T>,
+        dst: Option<Option<T>>,
+    ) -> bool {
         let Some(dst_mtime) = dst else {
             return true;
         };
@@ -4113,7 +4118,7 @@ mod tests {
         // Without a target, every rule writes.
         for p in [Overwrite, Skip, Newer] {
             assert!(p.writes(Some(5), None), "{p:?}");
-            assert!(p.writes(None, None), "{p:?}");
+            assert!(p.writes::<u32>(None, None), "{p:?}");
         }
         assert!(Overwrite.writes(Some(1), Some(Some(9))));
         assert!(!Skip.writes(Some(9), Some(Some(1))));
