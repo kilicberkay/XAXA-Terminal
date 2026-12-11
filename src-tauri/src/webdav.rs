@@ -24,7 +24,7 @@ use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::s3::{aws_uri_encode, install_rustls_provider, parse_iso8601_mtime};
 use crate::sftp::{TEXT_LIMIT, emit_progress};
-use crate::types::{CmdResult, EntryKind, FileEntry, sort_entries};
+use crate::types::{CmdResult, EntryKind, FileEntry, days_from_civil, sort_entries};
 
 const TRANSFER_CHUNK: usize = 256 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
@@ -204,17 +204,6 @@ fn hex_val(b: u8) -> Option<u8> {
         b'A'..=b'F' => Some(b - b'A' + 10),
         _ => None,
     }
-}
-
-fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = (y - era * 400) as u64;
-    let m = m as u64;
-    let d = d as u64;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + (doe as i64) - 719_468
 }
 
 /// Parses RFC 1123 HTTP dates (`Tue, 14 Nov 2023 22:13:20 GMT`) or ISO-8601 timestamps.
