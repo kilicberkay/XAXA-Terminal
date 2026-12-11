@@ -4201,12 +4201,16 @@ mod tests {
         let body = futures_util::stream::iter(first).chain(futures_util::stream::pending());
         let st = Arc::new(SftpState::default());
         cancel_when(st.clone(), "t1", has_part.clone());
-        let r = run_cancellable(
-            &st,
-            "t1",
-            crate::s3::download_to_file(body, 100, &local, "S3", |_, _| {}),
+        let r = tokio::time::timeout(
+            Duration::from_secs(10),
+            run_cancellable(
+                &st,
+                "t1",
+                crate::s3::download_to_file(body, 100, &local, "S3", |_, _| {}),
+            ),
         )
-        .await;
+        .await
+        .expect("cancel did not stop the download");
         assert_eq!(r, Err(CANCELLED.to_string()));
         assert_eq!(std::fs::read(&local).unwrap(), b"old content");
         assert!(!has_part());
@@ -4244,7 +4248,7 @@ mod tests {
         let st = Arc::new(SftpState::default());
         let flag = got_chunk.clone();
         cancel_when(st.clone(), "t2", move || flag.load(Ordering::Relaxed));
-        let r = run_cancellable(&st, "t2", async {
+        let upload = run_cancellable(&st, "t2", async {
             reqwest::Client::new()
                 .put(url)
                 .header(reqwest::header::CONTENT_LENGTH, 100)
@@ -4253,8 +4257,10 @@ mod tests {
                 .await
                 .map(|_| ())
                 .map_err(|e| e.to_string())
-        })
-        .await;
+        });
+        let r = tokio::time::timeout(Duration::from_secs(10), upload)
+            .await
+            .expect("cancel did not stop the upload");
         assert_eq!(r, Err(CANCELLED.to_string()));
         // The connection is closed with the body incomplete, so the server cannot store a truncated object.
         let received = tokio::time::timeout(Duration::from_secs(5), server)
