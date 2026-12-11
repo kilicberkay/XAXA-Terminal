@@ -20,7 +20,6 @@
   "history.clearConfirm": "Löschen",
   "history.cleared": "Verlauf gelöscht",
   "history.loadFailed": "Verlauf konnte nicht geladen werden: {error}",
-  "history.loading": "Wird geladen…",
   "history.empty": "Noch keine Aktivität",
   "history.noMatch": "Keine passende Aktivität",
   "history.today": "Heute",

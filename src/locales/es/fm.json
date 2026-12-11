@@ -16,7 +16,6 @@
   "fm.remoteHomeFailed": "No se pudo obtener la carpeta personal remota: {error}",
   "fm.localHomeFailed": "No se pudo obtener la carpeta personal local: {error}",
   "fm.pathCopied": "Ruta copiada",
-  "fm.copyFailed": "No se pudo copiar: {error}",
   "fm.nameEmpty": "El nombre no puede estar vacío.",
   "fm.nameSlash": "El nombre no puede contener “/”.",
   "fm.nameInvalid": "Nombre no válido.",
@@ -50,7 +49,6 @@
   "fm.colPerms": "Permisos",
   "fm.noMatch": "No hay elementos coincidentes.",
   "fm.emptyFolder": "La carpeta está vacía.",
-  "fm.loading": "Cargando…",
   "fm.itemCount": {
     "one": "{count} elemento",
     "many": "{count} de elementos",
@@ -62,7 +60,6 @@
     "other": "{count} seleccionados"
   },
   "fm.rename": "Renombrar",
-  "fm.cancel": "Cancelar",
   "fm.create": "Crear",
   "fm.deleteTitle": "Confirmar eliminación",
   "fm.deleteDirsWarning": "Las carpetas se eliminarán de forma permanente con todo su contenido.",

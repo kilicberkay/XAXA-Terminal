@@ -20,7 +20,6 @@
   "history.clearConfirm": "Hapus",
   "history.cleared": "Riwayat dihapus",
   "history.loadFailed": "Tidak dapat memuat riwayat: {error}",
-  "history.loading": "Memuat…",
   "history.empty": "Belum ada aktivitas",
   "history.noMatch": "Tidak ada aktivitas yang cocok",
   "history.today": "Hari ini",

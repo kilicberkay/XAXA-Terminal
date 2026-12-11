@@ -16,7 +16,6 @@
   "fm.remoteHomeFailed": "无法获取远程主文件夹：{error}",
   "fm.localHomeFailed": "无法获取本地主文件夹：{error}",
   "fm.pathCopied": "路径已复制",
-  "fm.copyFailed": "无法复制：{error}",
   "fm.nameEmpty": "名称不能为空。",
   "fm.nameSlash": "名称不能包含“/”。",
   "fm.nameInvalid": "名称无效。",
@@ -50,7 +49,6 @@
   "fm.colPerms": "权限",
   "fm.noMatch": "没有匹配的项目。",
   "fm.emptyFolder": "文件夹为空。",
-  "fm.loading": "正在加载…",
   "fm.itemCount": {
     "other": "{count} 个项目"
   },
@@ -58,7 +56,6 @@
     "other": "已选择 {count} 项"
   },
   "fm.rename": "重命名",
-  "fm.cancel": "取消",
   "fm.create": "创建",
   "fm.deleteTitle": "确认删除",
   "fm.deleteDirsWarning": "文件夹及其所有内容将被永久删除。",

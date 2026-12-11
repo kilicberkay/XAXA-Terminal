@@ -437,7 +437,7 @@
           {#if containersLoading && !containers}
             <div class="flex items-center justify-center gap-1.5 py-6 text-muted">
               <Icon name="refresh" size={13} class="animate-spin" />
-              <span>{t("stats.loading")}</span>
+              <span>{t("common.loading")}</span>
             </div>
           {:else if containersError}
             <p class="py-4 text-center text-muted">{containersError}</p>
@@ -492,7 +492,7 @@
           {#if servicesLoading && !services}
             <div class="flex items-center justify-center gap-1.5 py-6 text-muted">
               <Icon name="refresh" size={13} class="animate-spin" />
-              <span>{t("stats.loading")}</span>
+              <span>{t("common.loading")}</span>
             </div>
           {:else if servicesError}
             <p class="py-4 text-center text-muted">{servicesError}</p>

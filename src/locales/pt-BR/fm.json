@@ -16,7 +16,6 @@
   "fm.remoteHomeFailed": "Não foi possível obter a pasta pessoal remota: {error}",
   "fm.localHomeFailed": "Não foi possível obter a pasta pessoal local: {error}",
   "fm.pathCopied": "Caminho copiado",
-  "fm.copyFailed": "Não foi possível copiar: {error}",
   "fm.nameEmpty": "O nome não pode ficar vazio.",
   "fm.nameSlash": "O nome não pode conter “/”.",
   "fm.nameInvalid": "Nome inválido.",
@@ -50,7 +49,6 @@
   "fm.colPerms": "Permissões",
   "fm.noMatch": "Nenhum item correspondente.",
   "fm.emptyFolder": "A pasta está vazia.",
-  "fm.loading": "Carregando…",
   "fm.itemCount": {
     "one": "{count} item",
     "many": "{count} de itens",
@@ -60,7 +58,6 @@
     "other": "Selecionados: {count}"
   },
   "fm.rename": "Renomear",
-  "fm.cancel": "Cancelar",
   "fm.create": "Criar",
   "fm.deleteTitle": "Confirmar exclusão",
   "fm.deleteDirsWarning": "As pastas serão excluídas permanentemente com todo o seu conteúdo.",

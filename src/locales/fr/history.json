@@ -20,7 +20,6 @@
   "history.clearConfirm": "Effacer",
   "history.cleared": "Historique effacé",
   "history.loadFailed": "Impossible de charger l’historique : {error}",
-  "history.loading": "Chargement…",
   "history.empty": "Aucune activité pour l’instant",
   "history.noMatch": "Aucune activité correspondante",
   "history.today": "Aujourd’hui",

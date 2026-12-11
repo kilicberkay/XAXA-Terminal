@@ -4,7 +4,6 @@
   "lock.titleOpening": "Abrindo o cofre",
   "lock.stateFailed": "Não foi possível obter o estado do cofre: {error}",
   "lock.retry": "Tentar novamente",
-  "lock.loading": "Carregando…",
   "lock.setupInfo": "Suas sessões, senhas, entradas do known_hosts e comandos são criptografados neste dispositivo com a sua senha mestra. Se você a esquecer, eles <b>não poderão ser recuperados</b>.",
   "lock.legacyMigrate": "Suas sessões existentes serão movidas para o cofre.",
   "lock.checkUpdates": "Verificar atualizações automaticamente (apenas uma consulta de versão é enviada ao GitHub)",

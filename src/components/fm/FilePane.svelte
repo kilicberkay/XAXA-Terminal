@@ -20,9 +20,11 @@
   import { openExternal } from "../../lib/externalEdits.svelte";
   import { isRtl, locale, t } from "../../lib/i18n.svelte";
   import { settings } from "../../lib/settings.svelte";
-  import { errorText, toast } from "../../lib/toast.svelte";
+  import { copyText, errorText, toast } from "../../lib/toast.svelte";
   import { enqueue } from "../../lib/transfers.svelte";
   import Icon from "../Icon.svelte";
+  import ConfirmDialog from "../ConfirmDialog.svelte";
+  import DragChip from "../DragChip.svelte";
   import Modal from "../Modal.svelte";
   import { capturePointer } from "../pointerDrag";
   import ChmodDialog from "./ChmodDialog.svelte";
@@ -950,7 +952,7 @@
       label: t("fmMenu.copyPath"),
       icon: "copy",
       sep: items.length > 0,
-      run: () => copyPath(sel.length ? sel.map((e) => e.path).join("\n") : path),
+      run: () => copyText(sel.length ? sel.map((e) => e.path).join("\n") : path, t("fm.pathCopied")),
     });
     if (path) {
       items.push({ label: t("fmMenu.newFile"), icon: "file", run: () => openPrompt("mkfile") });
@@ -985,15 +987,6 @@
   function closeMenu() {
     menu = null;
     table?.focus();
-  }
-
-  async function copyPath(p: string) {
-    try {
-      await navigator.clipboard.writeText(p);
-      toast(t("fm.pathCopied"), "success");
-    } catch (e) {
-      toast(t("fm.copyFailed", { error: errorText(e) }), "error");
-    }
   }
 
   // --- Create folder/file, move to, select by pattern ---
@@ -1922,7 +1915,7 @@
       {#if !view.length && !loading && (entries.length || !error)}
         <p class="empty">{t(entries.length ? "fm.noMatch" : "fm.emptyFolder")}</p>
       {:else if loading && !entries.length}
-        <p class="empty" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
+        <p class="empty" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}</p>
       {/if}
     {/if}
   </div>
@@ -1961,15 +1954,7 @@
 {/if}
 
 {#if drag}
-  <div
-    class="pointer-events-none fixed z-50 rounded-md bg-primary-700 px-2 py-0.5 text-[11px] font-medium text-on-accent shadow-lg {isRtl()
-      ? '-translate-x-full'
-      : ''}"
-    style="left: {drag.x + (isRtl() ? -12 : 12)}px; top: {drag.y + 12}px"
-    aria-hidden="true"
-  >
-    {t("dnd.items", { count: drag.items.length })}
-  </div>
+  <DragChip x={drag.x} y={drag.y} text={t("dnd.items", { count: drag.items.length })} />
 {/if}
 
 <!-- Create / rename / delete are used in the local pane too -->
@@ -1993,14 +1978,24 @@
       {#if prompt.mode === "select"}<p class="help">{t("fm.selectPatternHelp")}</p>{/if}
     </form>
     {#snippet footer()}
-      <button type="button" class="btn" onclick={() => (promptOpen = false)} disabled={promptBusy}>{t("fm.cancel")}</button>
+      <button type="button" class="btn" onclick={() => (promptOpen = false)} disabled={promptBusy}>{t("common.cancel")}</button>
       <button type="submit" form="{uid}-prompt" class="btn btn-primary" disabled={promptBusy}>
         {t(prompt.mode === "move" ? "dnd.move" : prompt.mode === "select" ? "fm.select" : "fm.create")}
       </button>
     {/snippet}
   </Modal>
 
-  <Modal bind:open={deleteOpen} title={t(deletePermanent ? "fm.deleteTitle" : "fm.trashTitle")}>
+  <ConfirmDialog
+    bind:open={deleteOpen}
+    title={t(deletePermanent ? "fm.deleteTitle" : "fm.trashTitle")}
+    action={!deletePermanent
+      ? t("fm.trashConfirm")
+      : remote
+        ? t("fm.deleteCount", { count: deleteTargets.length })
+        : t("fm.deletePermanent")}
+    icon="trash"
+    onconfirm={doDelete}
+  >
     <p class="mb-3 text-fg-2">
       {#if !deletePermanent}
         {t("fm.trashWarning")}
@@ -2025,20 +2020,7 @@
       {/each}
       {#if deleteTargets.length > 50}<li class="text-muted">{t("fm.andMore", { count: deleteTargets.length - 50 })}</li>{/if}
     </ul>
-    {#snippet footer()}
-      <button type="button" class="btn" onclick={() => (deleteOpen = false)}>{t("fm.cancel")}</button>
-      <button type="button" class="btn btn-danger" onclick={doDelete}>
-        <Icon name="trash" size={14} />
-        {#if !deletePermanent}
-          {t("fm.trashConfirm")}
-        {:else if remote}
-          {t("fm.deleteCount", { count: deleteTargets.length })}
-        {:else}
-          {t("fm.deletePermanent")}
-        {/if}
-      </button>
-    {/snippet}
-  </Modal>
+  </ConfirmDialog>
 
 <Modal open={!!quick} title={quick?.name ?? ""} width="max-w-4xl" onclose={() => (quick = null)}>
   {#if quick?.error}
@@ -2052,7 +2034,7 @@
       tabindex="0"
       aria-label={t("fm.quickLabel", { name: quick.name })}>{quick.text}</pre>
   {:else}
-    <p class="empty" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
+    <p class="empty" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}</p>
   {/if}
 </Modal>
 
@@ -2063,7 +2045,7 @@
   {#if preview?.url}
     <img src={preview.url} alt={preview.name} class="mx-auto max-h-[70vh] max-w-full object-contain" />
   {:else}
-    <p class="empty" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("fm.loading")}</p>
+    <p class="empty" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}</p>
   {/if}
 </Modal>
 {#if remote && (caps.canRemoteFind || caps.canCompress)}
@@ -2074,7 +2056,7 @@
     <p class="text-fg-2">{t("fm.extractConfirm", { name: extractTarget?.name ?? "", dir: extractDir })}</p>
     <p class="help">{t("fm.extractOverwriteWarning")}</p>
     {#snippet footer()}
-      <button type="button" class="btn" onclick={() => (extractTarget = null)}>{t("fm.cancel")}</button>
+      <button type="button" class="btn" onclick={() => (extractTarget = null)}>{t("common.cancel")}</button>
       <button type="button" class="btn btn-danger" onclick={() => extract(false)}>{t("fm.extractOverwrite")}</button>
       <button type="button" class="btn btn-primary" onclick={() => extract(true)}>
         <Icon name="archive" size={14} />{t("fm.extractToFolder", { dir: extractDir })}

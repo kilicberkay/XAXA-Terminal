@@ -1,6 +1,5 @@
 {
   "security.close": "Cerrar",
-  "security.loading": "Cargando…",
   "security.resetWord": "RESTABLECER",
   "security.resetTitle": "Restablecer la bóveda",
   "security.resetWarning": "Todas las sesiones, contraseñas guardadas, entradas de known_hosts y comandos se <b>eliminan de la aplicación</b>. El archivo anterior de la bóveda permanece en la carpeta de configuración como copia de seguridad cifrada (solo se puede abrir con la contraseña maestra anterior). Después deberás establecer una nueva contraseña maestra. Las conexiones y pestañas abiertas se cierran.",
@@ -12,7 +11,6 @@
   "security.manage": "Administrar…",
   "security.khLoadFailed": "No se pudieron cargar las claves de host: {error}",
   "security.khCopied": "Huella copiada",
-  "security.khCopyFailed": "No se pudo copiar: {error}",
   "security.khRemoved": "Clave de {host} eliminada",
   "security.khSearch": "Buscar",
   "security.khSearchLabel": "Buscar claves de host",

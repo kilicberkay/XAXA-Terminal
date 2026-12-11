@@ -20,7 +20,6 @@
   "history.clearConfirm": "مسح",
   "history.cleared": "تم مسح السجل",
   "history.loadFailed": "تعذّر تحميل السجل: {error}",
-  "history.loading": "جارٍ التحميل…",
   "history.empty": "لا يوجد نشاط بعد",
   "history.noMatch": "لا يوجد نشاط مطابق",
   "history.today": "اليوم",

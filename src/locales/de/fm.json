@@ -16,7 +16,6 @@
   "fm.remoteHomeFailed": "Remote-Home-Ordner konnte nicht ermittelt werden: {error}",
   "fm.localHomeFailed": "Lokaler Home-Ordner konnte nicht ermittelt werden: {error}",
   "fm.pathCopied": "Pfad kopiert",
-  "fm.copyFailed": "Kopieren nicht möglich: {error}",
   "fm.nameEmpty": "Der Name darf nicht leer sein.",
   "fm.nameSlash": "Der Name darf kein „/“ enthalten.",
   "fm.nameInvalid": "Ungültiger Name.",
@@ -50,7 +49,6 @@
   "fm.colPerms": "Berechtigungen",
   "fm.noMatch": "Keine passenden Elemente.",
   "fm.emptyFolder": "Der Ordner ist leer.",
-  "fm.loading": "Wird geladen …",
   "fm.itemCount": {
     "one": "{count} Element",
     "other": "{count} Elemente"
@@ -59,7 +57,6 @@
     "other": "{count} ausgewählt"
   },
   "fm.rename": "Umbenennen",
-  "fm.cancel": "Abbrechen",
   "fm.create": "Erstellen",
   "fm.deleteTitle": "Löschen bestätigen",
   "fm.deleteDirsWarning": "Ordner werden mit allen Inhalten endgültig gelöscht.",

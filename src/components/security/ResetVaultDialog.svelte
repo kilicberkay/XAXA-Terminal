@@ -1,6 +1,7 @@
 <script lang="ts">
   import { resetVault } from "../../lib/app.svelte";
-  import { locale, rich, t } from "../../lib/i18n.svelte";
+  import { locale, t } from "../../lib/i18n.svelte";
+  import Rich from "../Rich.svelte";
   import { errorText } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
@@ -44,14 +45,12 @@
     <div class="flex gap-3 rounded-lg bg-danger-soft p-3 text-danger">
       <Icon name="shield-alert" size={20} class="mt-0.5" />
       <p>
-        {#each rich("security.resetWarning") as s, i (i)}{#if s.tag}<strong>{s.text}</strong>{:else}{s.text}{/if}{/each}
+        <Rich key="security.resetWarning" />
       </p>
     </div>
     <div>
       <label class="label" for="{uid}-word"
-        >{#each rich("security.resetTypeWord", { word }) as s, i (i)}{#if s.tag}<span class="font-mono text-fg-strong"
-              >{s.text}</span
-            >{:else}{s.text}{/if}{/each}</label
+        ><Rich key="security.resetTypeWord" params={{ word }} tag="span" tagClass="font-mono text-fg-strong" /></label
       >
       <!-- svelte-ignore a11y_autofocus -->
       <input

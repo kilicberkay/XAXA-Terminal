@@ -3,8 +3,9 @@
   import { api, type ExternalEditPreview } from "../../lib/api";
   import { app } from "../../lib/app.svelte";
   import { locale, t } from "../../lib/i18n.svelte";
-  import { errorText, toast } from "../../lib/toast.svelte";
+  import { copyText, errorText } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
+  import ConfirmDialog from "../ConfirmDialog.svelte";
   import Modal from "../Modal.svelte";
   import { reviewLines } from "./util";
 
@@ -102,14 +103,8 @@
     }
   }
 
-  async function copyDraft() {
-    if (!preview) return;
-    try {
-      await navigator.clipboard.writeText(preview.draft);
-      toast(t("fmEditor.reviewCopied"), "success");
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
+  function copyDraft() {
+    if (preview) void copyText(preview.draft, t("fmEditor.reviewCopied"));
   }
 
   function stop(edit: ExternalEdit) {
@@ -230,13 +225,13 @@
       </details>
     {/if}
   {:else if busy}
-    <p role="status" class="empty py-8"><Icon name="refresh" class="animate-spin" />{t("fm.loading")}</p>
+    <p role="status" class="empty py-8"><Icon name="refresh" class="animate-spin" />{t("common.loading")}</p>
   {/if}
   {#snippet footer()}
     {#if noChanges}
       <span class="me-auto text-xs text-muted">{t("fmEditor.reviewNoChanges")}</span>
     {/if}
-    <button type="button" class="btn btn-ghost btn-sm" disabled={!preview} onclick={() => void copyDraft()}>{t("fmEditor.reviewCopy")}</button>
+    <button type="button" class="btn btn-ghost btn-sm" disabled={!preview} onclick={copyDraft}>{t("fmEditor.reviewCopy")}</button>
     <button type="button" class="btn btn-sm" disabled={busy || !selected} onclick={() => selected && void loadReview(selected)}>{t("fmMenu.refresh")}</button>
     <button type="button" class="btn btn-primary btn-sm" disabled={!canSave} onclick={() => void saveReview()}>
       <Icon name="upload" size={14} />{t(busy && preview ? "fmEditor.saving" : "fmEditor.reviewSend")}
@@ -244,14 +239,16 @@
   {/snippet}
 </Modal>
 
-<Modal bind:open={discardOpen} title={t("fmEditor.reviewDiscard")} onclose={() => (discard = null)}>
+<ConfirmDialog
+  bind:open={discardOpen}
+  title={t("fmEditor.reviewDiscard")}
+  action={t("fmEditor.reviewDiscard")}
+  onconfirm={() => {
+    if (discard) void stopExternal(discard.editId);
+    discardOpen = false;
+  }}
+  onclose={() => (discard = null)}
+>
   <p>{t("fmEditor.reviewDiscardConfirm")}</p>
   {#if discard}<p dir="auto" class="mt-2 break-all font-mono text-xs text-muted">{discard.remotePath}</p>{/if}
-  {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (discardOpen = false)}>{t("fm.cancel")}</button>
-    <button type="button" class="btn btn-danger" onclick={() => {
-      if (discard) void stopExternal(discard.editId);
-      discardOpen = false;
-    }}>{t("fmEditor.reviewDiscard")}</button>
-  {/snippet}
-</Modal>
+</ConfirmDialog>

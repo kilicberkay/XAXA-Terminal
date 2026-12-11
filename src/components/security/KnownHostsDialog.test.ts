@@ -151,7 +151,7 @@ describe("KnownHostsDialog", () => {
     await flush();
     await fireEvent.click(screen.getByRole("button", { name: "Copy fingerprint of 192.0.2.5" }));
     await flush();
-    expect(lastToast()).toMatchObject({ kind: "error", message: "Could not copy: permission denied" });
+    expect(lastToast()).toMatchObject({ kind: "error", message: "Could not copy to the clipboard" });
   });
 
   it("removal asks for confirmation; Cancel deletes nothing", async () => {

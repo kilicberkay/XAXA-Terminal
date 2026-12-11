@@ -31,7 +31,6 @@
     "other": ", {count} с"
   },
   "terminal.retryNow": "Повторить сейчас",
-  "terminal.cancel": "Отмена",
   "terminal.connectionLost": "Соединение потеряно",
   "terminal.sessionEnded": "Сеанс завершён",
   "terminal.restart": "Перезапустить",

@@ -97,7 +97,8 @@
   import { extractRemotePath, parseOsc7 } from "../lib/shell";
   import { schemeBackground, terminalTheme } from "../lib/terminalTheme";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
-  import { isRtl, rich, t, t as tr } from "../lib/i18n.svelte";
+  import { isRtl, t, t as tr } from "../lib/i18n.svelte";
+  import Rich from "./Rich.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import { baseName, decide, isSafeName, joinPath, parentPath, type Decision, type Source } from "./fm/util";
@@ -1387,7 +1388,7 @@
           </button>
         {/if}
         <button bind:this={cancelPasteBtn} type="button" class="btn btn-sm" onclick={cancelPaste}>
-          {t("terminal.cancel")}
+          {t("common.cancel")}
         </button>
       </div>
       {#if pasteLines > 1}
@@ -1465,7 +1466,7 @@
         >
           {t("terminal.retryNow")}
         </button>
-        <button type="button" class="btn btn-sm" onclick={() => cancelReconnect(tab)}>{t("terminal.cancel")}</button>
+        <button type="button" class="btn btn-sm" onclick={() => cancelReconnect(tab)}>{t("common.cancel")}</button>
       </div>
     </div>
   {:else if tab.connecting && tab.connId && !ownSource}
@@ -1490,10 +1491,7 @@
 <Modal bind:open={dropConflictOpen} title={t("fm.overwriteTitle")} onclose={() => dropConflict && answerDrop("skip")}>
   {#if dropConflict}
     <p class="mb-3 text-fg-2">
-      {#each rich("fm.overwriteText", { name: dropConflict.name }) as s}{#if s.tag === "b"}<strong
-            class="font-mono font-medium break-all text-fg-strong"
-            dir="auto">{s.text}</strong
-          >{:else}{s.text}{/if}{/each}
+      <Rich key="fm.overwriteText" params={{ name: dropConflict.name }} tagClass="font-mono font-medium break-all text-fg-strong" dir="auto" />
     </p>
     <label class="check">
       <input type="checkbox" bind:checked={dropConflict.all} />

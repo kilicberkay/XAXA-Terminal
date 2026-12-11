@@ -48,7 +48,6 @@
   "stats.tabOverview": "Visão geral",
   "stats.tabContainers": "Contêineres",
   "stats.tabServices": "Serviços",
-  "stats.loading": "Carregando…",
   "stats.noContainers": "Nenhum contêiner encontrado",
   "stats.noServices": "Nenhum serviço systemd encontrado",
   "stats.shell": "Shell",

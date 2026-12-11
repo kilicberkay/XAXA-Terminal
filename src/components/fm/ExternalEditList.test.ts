@@ -198,7 +198,7 @@ describe("ExternalEditList", () => {
       await openReview();
       await fireEvent.click(screen.getByRole("button", { name: "Copy draft" }));
       await flush();
-      expect(toasts.map((t) => t.message)).toEqual(["clipboard locked"]);
+      expect(toasts.map((t) => t.message)).toEqual(["Could not copy to the clipboard"]);
     });
   });
 

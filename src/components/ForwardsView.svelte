@@ -2,12 +2,13 @@
   import { onMount } from "svelte";
   import { api, onForwardClosed, profileInput, type ActiveForward, type ForwardKind, type ForwardSpec } from "../lib/api";
   import { app, loadProfiles } from "../lib/app.svelte";
-  import { rich, t } from "../lib/i18n.svelte";
-  import { errorText, toast } from "../lib/toast.svelte";
+  import { t } from "../lib/i18n.svelte";
+  import Rich from "./Rich.svelte";
+  import { copyText, errorText, toast } from "../lib/toast.svelte";
   import { record } from "../lib/history.svelte";
   import { isLoopback, parsePort } from "./fm/util";
   import Icon from "./Icon.svelte";
-  import Modal from "./Modal.svelte";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
 
   let { connections }: { connections: { connId: string; label: string }[] } = $props();
 
@@ -182,15 +183,6 @@
     submitted = false;
   }
 
-  async function copyAddr(address: string) {
-    try {
-      await navigator.clipboard.writeText(address);
-      toast(t("forwards.copied", { addr: address }), "success");
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
-  }
-
   // Keep the list current when a new connection auto-starts its saved tunnels
   let prevConnKey: string | null = null;
   $effect(() => {
@@ -326,9 +318,7 @@
             <p class="flex items-start gap-2 rounded-lg border border-warn-line bg-warn-soft p-3 text-xs leading-4 text-warn-fg" role="alert">
               <Icon name="shield-alert" size={16} />
               <span>
-                {#each rich("forwards.exposedWarning", { host: bindHost.trim() }) as seg, i (i)}{#if seg.tag}<strong dir="ltr"
-                      >{seg.text}</strong
-                    >{:else}{seg.text}{/if}{/each}
+                <Rich key="forwards.exposedWarning" params={{ host: bindHost.trim() }} dir="ltr" />
               </span>
             </p>
           {/if}
@@ -408,7 +398,7 @@
                       class="btn-icon size-5"
                       aria-label={t("forwards.copyAddress", { addr: localAddr })}
                       title={t("forwards.copy")}
-                      onclick={() => copyAddr(localAddr)}
+                      onclick={() => copyText(localAddr, t("forwards.copied", { addr: localAddr }))}
                     >
                       <Icon name="copy" size={12} />
                     </button>
@@ -498,12 +488,6 @@
   </div>
 </div>
 
-<Modal bind:open={stopAllOpen} title={t("forwards.stopAllTitle")}>
+<ConfirmDialog bind:open={stopAllOpen} title={t("forwards.stopAllTitle")} action={t("forwards.stopAll")} icon="stop" onconfirm={stopAll}>
   <p class="text-fg-2">{t("forwards.stopAllWarning", { count: forwards.length })}</p>
-  {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (stopAllOpen = false)}>{t("common.cancel")}</button>
-    <button type="button" class="btn btn-danger" onclick={stopAll}>
-      <Icon name="stop" size={14} /> {t("forwards.stopAll")}
-    </button>
-  {/snippet}
-</Modal>
+</ConfirmDialog>

@@ -28,7 +28,7 @@
   import { parsePort } from "./fm/util";
   import { isRtl, t } from "../lib/i18n.svelte";
   import { onWindows } from "../lib/settings.svelte";
-  import { errorText, toast } from "../lib/toast.svelte";
+  import { copyText, errorText, toast } from "../lib/toast.svelte";
   import { record } from "../lib/history.svelte";
   import GroupPicker from "./GroupPicker.svelte";
   import Icon from "./Icon.svelte";
@@ -714,14 +714,8 @@
     }
   }
 
-  async function copyTotp(): Promise<void> {
-    if (!totp) return;
-    try {
-      await navigator.clipboard.writeText(totp.code);
-      toast(t("profile.totpCopied"), "success");
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
+  function copyTotp(): void {
+    if (totp) void copyText(totp.code, t("profile.totpCopied"));
   }
 
   async function clearSecret(): Promise<void> {

@@ -42,7 +42,6 @@
   "stats.tabOverview": "Ringkasan",
   "stats.tabContainers": "Kontainer",
   "stats.tabServices": "Layanan",
-  "stats.loading": "Memuat…",
   "stats.noContainers": "Tidak ada kontainer ditemukan",
   "stats.noServices": "Tidak ada layanan systemd ditemukan",
   "stats.shell": "Shell",

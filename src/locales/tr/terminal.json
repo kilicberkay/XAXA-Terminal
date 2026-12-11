@@ -31,7 +31,6 @@
     "other": ", {count} sn"
   },
   "terminal.retryNow": "Şimdi dene",
-  "terminal.cancel": "İptal",
   "terminal.connectionLost": "Bağlantı koptu",
   "terminal.sessionEnded": "Oturum sonlandı",
   "terminal.restart": "Yeniden başlat",

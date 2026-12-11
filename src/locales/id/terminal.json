@@ -31,7 +31,6 @@
     "other": ", {count} dtk"
   },
   "terminal.retryNow": "Coba sekarang",
-  "terminal.cancel": "Batal",
   "terminal.connectionLost": "Koneksi terputus",
   "terminal.sessionEnded": "Sesi berakhir",
   "terminal.restart": "Mulai ulang",

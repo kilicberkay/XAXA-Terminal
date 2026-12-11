@@ -51,7 +51,6 @@
   "stats.tabOverview": "Обзор",
   "stats.tabContainers": "Контейнеры",
   "stats.tabServices": "Службы",
-  "stats.loading": "Загрузка…",
   "stats.noContainers": "Контейнеры не найдены",
   "stats.noServices": "Службы systemd не найдены",
   "stats.shell": "Оболочка",

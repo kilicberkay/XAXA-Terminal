@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { t } from "../lib/i18n.svelte";
-  import { dismiss, pauseToast, resumeToast, toast, toasts } from "../lib/toast.svelte";
+  import { copyText, dismiss, pauseToast, resumeToast, toasts } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
 
   let container: HTMLDivElement | undefined = $state();
@@ -51,15 +51,10 @@
   let copyIconTimer: ReturnType<typeof setTimeout> | undefined;
 
   async function copy(id: number, message: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(message);
-      copiedId = id;
-      clearTimeout(copyIconTimer);
-      copyIconTimer = setTimeout(() => (copiedId = null), 1500);
-      toast(t("common.copied"), "success");
-    } catch {
-      toast(t("common.copyFailed"), "error");
-    }
+    if (!(await copyText(message, t("common.copied")))) return;
+    copiedId = id;
+    clearTimeout(copyIconTimer);
+    copyIconTimer = setTimeout(() => (copiedId = null), 1500);
   }
 </script>
 
