@@ -14,7 +14,8 @@ export default defineConfig({
     strictPort: true,
     host: host || "127.0.0.1",
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
-    watch: { ignored: ["**/src-tauri/**"] },
+    // Root-anchored, not **/.claude/**: agent worktrees live under .claude/, so a bare glob would ignore everything in them.
+    watch: { ignored: ["**/src-tauri/**", `${import.meta.dirname}/.claude/**`] },
   },
   build: {
     target: "es2022",
