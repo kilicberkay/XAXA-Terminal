@@ -27,7 +27,8 @@
   let toggleBtn: HTMLButtonElement | undefined = $state();
   let refreshSeq = $state(0);
   let refreshing = $state(false);
-  let forwarded = $state<Record<number, boolean>>({});
+  /** Remote port → local port its -L tunnel listens on */
+  let forwarded = $state<Record<number, number>>({});
   let forwarding = $state<number | null>(null);
   let rootEl: HTMLDivElement | undefined = $state();
   let inflight: Promise<unknown> | null = null;
@@ -166,18 +167,22 @@
   const usersTitle = $derived(users.map((u) => `${u.name} (${u.sessions})`).join(", "));
 
   async function forwardPort(port: number): Promise<void> {
-    if (forwarding === port || forwarded[port]) return;
+    if (forwarding === port || port in forwarded) return;
     forwarding = port;
+    const start = (bindPort: number) =>
+      api.forwardStart(connId, { kind: "local", bindHost: "127.0.0.1", bindPort, destHost: "127.0.0.1", destPort: port });
     try {
-      await api.forwardStart(connId, {
-        kind: "local",
-        bindHost: "127.0.0.1",
-        bindPort: port,
-        destHost: "127.0.0.1",
-        destPort: port,
-      });
-      forwarded = { ...forwarded, [port]: true };
-      toast(t("forwards.started", { addr: `127.0.0.1:${port}` }), "success");
+      let local = port;
+      try {
+        await start(local);
+      } catch (e) {
+        // Ports below 1024 need root on Linux: fall back to the familiar 8080/8443-style port.
+        if (port >= 1024 || !String(e).startsWith("err.forward.permission")) throw e;
+        local = port + 8000;
+        await start(local);
+      }
+      forwarded = { ...forwarded, [port]: local };
+      toast(t("forwards.started", { addr: `127.0.0.1:${local}` }), "success");
     } catch (e) {
       toast(errorText(e), "error");
     } finally {
@@ -408,12 +413,12 @@
                   <button
                     type="button"
                     class="btn btn-xs shrink-0"
-                    disabled={forwarding === p.port || forwarded[p.port]}
+                    disabled={forwarding === p.port || p.port in forwarded}
                     title={t("forwards.start")}
                     onclick={() => void forwardPort(p.port)}
                   >
-                    <Icon name={forwarded[p.port] ? "check" : "link"} size={11} />
-                    <span>{forwarded[p.port] ? `127.0.0.1:${p.port}` : "-L"}</span>
+                    <Icon name={p.port in forwarded ? "check" : "link"} size={11} />
+                    <span>{p.port in forwarded ? `127.0.0.1:${forwarded[p.port]}` : "-L"}</span>
                   </button>
                 </div>
               {/each}
