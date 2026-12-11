@@ -6,6 +6,7 @@ mod fs_local;
 mod ftp;
 mod importers;
 mod keygen;
+mod known_hosts;
 mod launch;
 mod local;
 mod net;
@@ -751,8 +752,8 @@ pub fn run() {
             session_log::session_log_stop,
             session_log::session_log_path,
             session_log::session_log_default_dir,
-            vault::known_hosts_list,
-            vault::known_hosts_remove,
+            known_hosts::known_hosts_list,
+            known_hosts::known_hosts_remove,
             ssh::ssh_open_shell,
             sftp::sftp_home,
             sftp::sftp_list,
