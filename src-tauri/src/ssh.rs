@@ -909,7 +909,7 @@ fn looks_encrypted(text: &str, err: &russh::keys::Error) -> bool {
             && !text.contains("Encryption: none"))
 }
 
-fn expand_tilde(path: &str, home: Option<&Path>) -> PathBuf {
+pub(crate) fn expand_tilde(path: &str, home: Option<&Path>) -> PathBuf {
     if let Some(home) = home {
         if path == "~" {
             return home.to_path_buf();
