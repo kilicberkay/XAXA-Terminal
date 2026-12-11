@@ -884,8 +884,8 @@ describe("remote desktop close events", () => {
     a.io.handlers[`${kind}_disconnect`] = () => null;
     await a.openProfile({ ...jump, protocol: kind, port: kind === "vnc" ? 5900 : 3389 });
     const tab = a.app.tabs[0]!;
-    const own = kind === "vnc" ? a.handleVncClosed : a.handleRdpClosed;
-    const other = kind === "vnc" ? a.handleRdpClosed : a.handleVncClosed;
+    const own = (e: { connId: string; reason: string | null }) => a.handleDesktopClosed(kind, e);
+    const other = (e: { connId: string; reason: string | null }) => a.handleDesktopClosed(kind === "vnc" ? "rdp" : "vnc", e);
 
     other({ connId: "x1", reason: "err.sftp.timeout" });
     expect(a.tabStatus(tab)).toBe("connected");

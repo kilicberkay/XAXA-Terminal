@@ -22,7 +22,6 @@ import {
   type Profile,
   type ProfileColor,
   type Protocol,
-  type RdpClosedEvent,
   type RdpConnectRequest,
   type S3ConnectRequest,
   type SerialSettings,
@@ -2617,17 +2616,9 @@ export function attachDesktopFrameSink(tabId: string, sink: VncFrameHandler): ()
   };
 }
 
-export function handleVncClosed({ connId, reason }: VncClosedEvent): void {
-  if (!app.tabs.some((tab) => tab.kind === "vnc" && tab.connId === connId)) return;
-  const connection = app.connections[connId];
-  if (connection?.status !== "connected") return;
-  connection.status = "closed";
-  for (const tab of app.tabs) if (tab.connId === connId) tab.lastError = reason ? errorText(reason) : null;
-  if (reason) toast(tr("session.labeledError", { label: connection.label, error: errorText(reason) }), "error");
-}
-
-export function handleRdpClosed({ connId, reason }: RdpClosedEvent): void {
-  if (!app.tabs.some((tab) => tab.kind === "rdp" && tab.connId === connId)) return;
+/** vnc-closed / rdp-closed; a null reason is a clean close (no error shown) */
+export function handleDesktopClosed(kind: "vnc" | "rdp", { connId, reason }: VncClosedEvent): void {
+  if (!app.tabs.some((tab) => tab.kind === kind && tab.connId === connId)) return;
   const connection = app.connections[connId];
   if (connection?.status !== "connected") return;
   connection.status = "closed";

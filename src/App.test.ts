@@ -33,6 +33,7 @@ vi.mock("./lib/app.svelte", async (orig) => {
     lockVault: vi.fn(),
     liveSessions: vi.fn((...args: Parameters<typeof m.liveSessions>) => m.liveSessions(...args)),
     disconnectSession: vi.fn((...args: Parameters<typeof m.disconnectSession>) => m.disconnectSession(...args)),
+    handleDesktopClosed: vi.fn(),
   };
 });
 
@@ -41,7 +42,7 @@ const unlisten = vi.hoisted(() => ({ count: 0 }));
 vi.mock("./lib/api", async (orig) => {
   const m = await orig<typeof import("./lib/api")>();
   const on = () => vi.fn(async () => () => void unlisten.count++);
-  return { ...m, onTermExit: on(), onSshClosed: on(), onSshWarning: on(), onFtpClosed: on(), onVaultLocked: on() };
+  return { ...m, onTermExit: on(), onSshClosed: on(), onSshWarning: on(), onFtpClosed: on(), onVncClosed: on(), onRdpClosed: on(), onVaultLocked: on() };
 });
 
 import * as apiMod from "./lib/api";
@@ -96,9 +97,14 @@ describe("App", () => {
     expect(apiMod.onSshWarning).toHaveBeenCalledWith(appMod.handleSshWarning);
     expect(apiMod.onFtpClosed).toHaveBeenCalledWith(appMod.handleFtpClosed);
     expect(apiMod.onVaultLocked).toHaveBeenCalledWith(appMod.vaultLocked);
+    const closed = { connId: "x1", reason: null };
+    vi.mocked(apiMod.onVncClosed).mock.calls[0]![0](closed);
+    expect(appMod.handleDesktopClosed).toHaveBeenLastCalledWith("vnc", closed);
+    vi.mocked(apiMod.onRdpClosed).mock.calls[0]![0](closed);
+    expect(appMod.handleDesktopClosed).toHaveBeenLastCalledWith("rdp", closed);
     unlisten.count = 0;
     unmount();
-    expect(unlisten.count).toBe(5);
+    expect(unlisten.count).toBe(7);
   });
 
   it("if the component unmounts before listeners are set up, late-resolving listeners are cleaned up at once", async () => {
@@ -121,7 +127,7 @@ describe("App", () => {
     await flush();
     unlisten.count = 0;
     unmount();
-    expect(unlisten.count).toBe(4);
+    expect(unlisten.count).toBe(6);
     errSpy.mockRestore();
   });
 
