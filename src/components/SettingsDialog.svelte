@@ -359,6 +359,23 @@
   }
 </script>
 
+{#snippet switchRow(key: (typeof SWITCHES | typeof SESSION_SWITCHES | typeof NOTIFY_SWITCHES)[number])}
+  <div class="flex items-start justify-between gap-4">
+    <div>
+      <label class="text-sm text-fg" for="st-{key}">{t(`settings.${key}`)}</label>
+      <p id="st-{key}-help" class="help">{t(`settings.${key}Help`)}</p>
+    </div>
+    <input
+      id="st-{key}"
+      type="checkbox"
+      class="switch mt-0.5"
+      role="switch"
+      aria-describedby="st-{key}-help"
+      bind:checked={settings[key]}
+    />
+  </div>
+{/snippet}
+
 <Modal
   bind:open={app.settingsOpen}
   title={t("settings.title")}
@@ -500,20 +517,7 @@
           <section class="space-y-3 py-5" aria-labelledby="st-h-sessions">
             <h3 id="st-h-sessions" class="text-sm font-semibold text-fg-strong">{t("settings.sessions")}</h3>
             {#each SESSION_SWITCHES as key (key)}
-              <div class="flex items-start justify-between gap-4">
-                <div>
-                  <label class="text-sm text-fg" for="st-{key}">{t(`settings.${key}`)}</label>
-                  <p id="st-{key}-help" class="help">{t(`settings.${key}Help`)}</p>
-                </div>
-                <input
-                  id="st-{key}"
-                  type="checkbox"
-                  class="switch mt-0.5"
-                  role="switch"
-                  aria-describedby="st-{key}-help"
-                  bind:checked={settings[key]}
-                />
-              </div>
+              {@render switchRow(key)}
             {/each}
             <div>
               <label class="label" for="st-x11-display">{t("settings.x11Display")}</label>
@@ -539,20 +543,7 @@
           <section class="space-y-3 py-5" aria-labelledby="st-h-notify">
             <h3 id="st-h-notify" class="text-sm font-semibold text-fg-strong">{t("settings.notifications")}</h3>
             {#each NOTIFY_SWITCHES as key (key)}
-              <div class="flex items-start justify-between gap-4">
-                <div>
-                  <label class="text-sm text-fg" for="st-{key}">{t(`settings.${key}`)}</label>
-                  <p id="st-{key}-help" class="help">{t(`settings.${key}Help`)}</p>
-                </div>
-                <input
-                  id="st-{key}"
-                  type="checkbox"
-                  class="switch mt-0.5"
-                  role="switch"
-                  aria-describedby="st-{key}-help"
-                  bind:checked={settings[key]}
-                />
-              </div>
+              {@render switchRow(key)}
             {/each}
             <p class="help">
               {t("highlight.generalHint")}
@@ -674,20 +665,7 @@
             </div>
 
             {#each SWITCHES as key (key)}
-              <div class="flex items-start justify-between gap-4">
-                <div>
-                  <label class="text-sm text-fg" for="st-{key}">{t(`settings.${key}`)}</label>
-                  <p id="st-{key}-help" class="help">{t(`settings.${key}Help`)}</p>
-                </div>
-                <input
-                  id="st-{key}"
-                  type="checkbox"
-                  class="switch mt-0.5"
-                  role="switch"
-                  aria-describedby="st-{key}-help"
-                  bind:checked={settings[key]}
-                />
-              </div>
+              {@render switchRow(key)}
             {/each}
 
             <div class="flex items-start justify-between gap-4">
