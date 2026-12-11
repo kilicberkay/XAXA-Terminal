@@ -965,6 +965,7 @@ export const api = {
   vncKey: (connId: string, keysym: number, down: boolean) => invoke<void>("vnc_key", { connId, keysym, down }),
   vncClipboard: (connId: string, text: string) => invoke<void>("vnc_clipboard", { connId, text }),
   vncRequestRefresh: (connId: string, full: boolean) => invoke<void>("vnc_request_refresh", { connId, full }),
+  vncSetViewOnly: (connId: string, viewOnly: boolean) => invoke<void>("vnc_set_view_only", { connId, viewOnly }),
 
   // RDP remote desktop
   rdpConnect: (req: RdpConnectRequest, onFrame: (data: Uint8Array) => void) =>
@@ -976,6 +977,7 @@ export const api = {
     invoke<void>("rdp_pointer", { connId, x, y, buttons, wheelDelta }),
   rdpKey: (connId: string, scancode: number, extended: boolean, down: boolean) =>
     invoke<void>("rdp_key", { connId, scancode, extended, down }),
+  rdpSetViewOnly: (connId: string, viewOnly: boolean) => invoke<void>("rdp_set_view_only", { connId, viewOnly }),
 
   /** Downloads a remote file to a temp folder and opens it in the local editor; uploads back on every save. editor null = system default */
   externalEditLocal: (path: string, editor: string | null) => invoke<void>("external_edit_local", { path, editor }),

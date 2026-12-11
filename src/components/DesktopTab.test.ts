@@ -229,6 +229,11 @@ describe("DesktopTab", () => {
     await fireEvent.keyDown(canvas, { key: "a", code: "KeyA" });
     expect(m.argsOf("vnc_pointer")).toHaveLength(3);
     expect(m.argsOf("vnc_key")).toHaveLength(2);
+    // ...and is enforced by the backend as well
+    expect(m.argsOf("vnc_set_view_only")).toEqual([
+      { connId: "v1", viewOnly: false },
+      { connId: "v1", viewOnly: true },
+    ]);
 
     // Refresh button
     await fireEvent.click(screen.getByRole("button", { name: "Refresh screen" }));
@@ -384,6 +389,13 @@ describe("DesktopTab", () => {
         { connId: "r1", scancode: 0x1d, extended: false, down: false },
       ]);
     });
+
+    // View-only is enforced by the backend too
+    await fireEvent.click(screen.getByRole("button", { name: "View only" }));
+    expect(m.argsOf("rdp_set_view_only")).toEqual([
+      { connId: "r1", viewOnly: false },
+      { connId: "r1", viewOnly: true },
+    ]);
   });
 
   it("receives binary op=1 and op=3 frames through rdp_connect channel", async () => {

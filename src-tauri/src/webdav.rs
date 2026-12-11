@@ -22,7 +22,7 @@ use crate::s3::{
     aws_uri_encode, clean_virtual_path, download_to_file, install_rustls_provider,
     parse_iso8601_mtime, progress_body, push_xml_ref, read_capped_text,
 };
-use crate::sftp::{emit_progress, require_absolute};
+use crate::sftp::{SftpState, emit_progress, require_absolute, run_cancellable};
 use crate::types::{
     CmdResult, EntryKind, FileEntry, days_from_civil, percent_decode, sort_entries,
 };
@@ -672,6 +672,7 @@ pub async fn webdav_write_text(
 pub async fn webdav_download(
     app: AppHandle,
     state: State<'_, WebDavManager>,
+    transfers: State<'_, SftpState>,
     conn_id: String,
     remote_path: String,
     local_path: String,
@@ -681,27 +682,30 @@ pub async fn webdav_download(
     let conn = state.get(&conn_id)?;
     let url = conn.url_for(&remote_path, false)?;
     let headers = conn.base_headers()?;
-    let resp = conn
-        .client
-        .request(Method::GET, url)
-        .headers(headers)
-        .send()
-        .await
-        .map_err(|e| format!("WebDAV download failed: {e}"))?;
-    let status = resp.status();
-    if !status.is_success() {
-        return Err(format_status_error("GET", status));
-    }
+    run_cancellable(&transfers, &transfer_id, async {
+        let resp = conn
+            .client
+            .request(Method::GET, url)
+            .headers(headers)
+            .send()
+            .await
+            .map_err(|e| format!("WebDAV download failed: {e}"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(format_status_error("GET", status));
+        }
 
-    let total = resp.content_length().unwrap_or(0);
-    let current = remote_path.rsplit('/').next().unwrap_or(&remote_path);
-    download_to_file(
-        resp.bytes_stream(),
-        total,
-        &local,
-        "WebDAV",
-        |done, total| emit_progress(&app, &transfer_id, done, total, current),
-    )
+        let total = resp.content_length().unwrap_or(0);
+        let current = remote_path.rsplit('/').next().unwrap_or(&remote_path);
+        download_to_file(
+            resp.bytes_stream(),
+            total,
+            &local,
+            "WebDAV",
+            |done, total| emit_progress(&app, &transfer_id, done, total, current),
+        )
+        .await
+    })
     .await
 }
 
@@ -709,6 +713,7 @@ pub async fn webdav_download(
 pub async fn webdav_upload(
     app: AppHandle,
     state: State<'_, WebDavManager>,
+    transfers: State<'_, SftpState>,
     conn_id: String,
     local_path: String,
     remote_path: String,
@@ -719,41 +724,44 @@ pub async fn webdav_upload(
     let url = conn.url_for(&remote_path, false)?;
     let mut headers = conn.base_headers()?;
 
-    let file = tokio::fs::File::open(&local)
-        .await
-        .map_err(|e| format!("Failed to open local file: {e}"))?;
-    let meta = file
-        .metadata()
-        .await
-        .map_err(|e| format!("Failed to stat local file: {e}"))?;
-    let total = meta.len();
-    let current = local
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(&remote_path)
-        .to_string();
+    run_cancellable(&transfers, &transfer_id, async {
+        let file = tokio::fs::File::open(&local)
+            .await
+            .map_err(|e| format!("Failed to open local file: {e}"))?;
+        let meta = file
+            .metadata()
+            .await
+            .map_err(|e| format!("Failed to stat local file: {e}"))?;
+        let total = meta.len();
+        let current = local
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&remote_path)
+            .to_string();
 
-    headers.insert(
-        CONTENT_LENGTH,
-        HeaderValue::from_str(&total.to_string()).map_err(|e| e.to_string())?,
-    );
+        headers.insert(
+            CONTENT_LENGTH,
+            HeaderValue::from_str(&total.to_string()).map_err(|e| e.to_string())?,
+        );
 
-    emit_progress(&app, &transfer_id, 0, total, &current);
+        emit_progress(&app, &transfer_id, 0, total, &current);
 
-    let resp = conn
-        .client
-        .request(Method::PUT, url)
-        .headers(headers)
-        .body(progress_body(&app, &transfer_id, &current, file, total))
-        .send()
-        .await
-        .map_err(|e| format!("WebDAV upload failed: {e}"))?;
-    let status = resp.status();
-    if !status.is_success() {
-        return Err(format_status_error("PUT", status));
-    }
-    emit_progress(&app, &transfer_id, total, total, &current);
-    Ok(())
+        let resp = conn
+            .client
+            .request(Method::PUT, url)
+            .headers(headers)
+            .body(progress_body(&app, &transfer_id, &current, file, total))
+            .send()
+            .await
+            .map_err(|e| format!("WebDAV upload failed: {e}"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(format_status_error("PUT", status));
+        }
+        emit_progress(&app, &transfer_id, total, total, &current);
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]

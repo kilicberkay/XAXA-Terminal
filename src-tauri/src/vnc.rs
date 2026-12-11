@@ -140,6 +140,12 @@ impl VncManager {
         }
         tx.try_send(bytes).map_err(|_| "err.vnc.closed".into())
     }
+
+    fn set_view_only(&self, conn_id: &str, view_only: bool) -> CmdResult<()> {
+        let mut map = self.sessions.lock().unwrap();
+        map.get_mut(conn_id).ok_or("err.vnc.notFound")?.view_only = view_only;
+        Ok(())
+    }
 }
 
 // ---------- VNC DES Authentication (RFC 6143 Section 7.2.2) ----------
@@ -1026,6 +1032,16 @@ pub fn vnc_clipboard(state: State<'_, VncManager>, conn_id: String, text: String
     state.send_cmd(&conn_id, encode_client_cut_text(&text), true)
 }
 
+/// Switches view-only for a running session; while it is on, pointer, key and clipboard input is dropped here too.
+#[tauri::command]
+pub fn vnc_set_view_only(
+    state: State<'_, VncManager>,
+    conn_id: String,
+    view_only: bool,
+) -> CmdResult<()> {
+    state.set_view_only(&conn_id, view_only)
+}
+
 #[tauri::command]
 pub fn vnc_request_refresh(
     state: State<'_, VncManager>,
@@ -1047,6 +1063,45 @@ mod tests {
     use super::*;
     use des::cipher::BlockCipherDecrypt;
     use flate2::{Compress, Compression, FlushCompress};
+
+    #[tokio::test]
+    async fn view_only_drops_input_but_not_refresh() {
+        let mgr = VncManager::default();
+        let (write_tx, mut rx) = mpsc::channel(8);
+        mgr.sessions.lock().unwrap().insert(
+            "v1".into(),
+            VncSessionHandle {
+                write_tx,
+                dims: Arc::new(StdMutex::new((800, 600))),
+                view_only: false,
+                reader_task: tokio::spawn(async {}),
+                writer_task: tokio::spawn(async {}),
+                owned_ssh_conn_id: None,
+            },
+        );
+        mgr.send_cmd("v1", encode_key_event(0x61, true), true)
+            .unwrap();
+        assert_eq!(rx.try_recv().unwrap(), encode_key_event(0x61, true));
+
+        mgr.set_view_only("v1", true).unwrap();
+        mgr.send_cmd("v1", encode_pointer_event(1, 2, 1), true)
+            .unwrap();
+        mgr.send_cmd("v1", encode_client_cut_text("x"), true)
+            .unwrap();
+        assert!(rx.try_recv().is_err());
+        // Non-input messages (screen refresh) still go out.
+        mgr.send_cmd("v1", vec![3], false).unwrap();
+        assert_eq!(rx.try_recv().unwrap(), vec![3]);
+
+        mgr.set_view_only("v1", false).unwrap();
+        mgr.send_cmd("v1", encode_key_event(0x61, false), true)
+            .unwrap();
+        assert_eq!(rx.try_recv().unwrap(), encode_key_event(0x61, false));
+        assert_eq!(
+            mgr.set_view_only("missing", true),
+            Err("err.vnc.notFound".to_string())
+        );
+    }
 
     #[test]
     fn vnc_des_key_bit_reversal_and_challenge_encryption() {

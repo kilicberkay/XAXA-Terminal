@@ -31,10 +31,10 @@ use tokio::task::JoinHandle;
 use tokio_rustls::client::TlsStream;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::ftp::RejectedCert;
 use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::ssh::{self, SshState};
+use crate::tls::RejectedCert;
 use crate::types::CmdResult;
 use crate::vnc::{RECT_HEADER_LEN, encode_resize_frame, new_rect_frame, set_opaque};
 
@@ -227,6 +227,12 @@ impl RdpManager {
         }
         tx.try_send(input).map_err(|_| "err.rdp.closed".into())
     }
+
+    fn set_view_only(&self, conn_id: &str, view_only: bool) -> CmdResult<()> {
+        let mut map = self.sessions.lock().unwrap();
+        map.get_mut(conn_id).ok_or("err.rdp.notFound")?.view_only = view_only;
+        Ok(())
+    }
 }
 
 // ---------- Dimension Clamping & Binary Frame Encoding ----------
@@ -348,7 +354,7 @@ fn tls_server_name(host: &str) -> &str {
 /// Vault key of a pinned RDP certificate: the FTPS key with an `rdp:` prefix, so an RDP and an FTPS server
 /// on the same host:port never share a pin.
 fn rdp_cert_pin_key(host: &str, port: u16) -> String {
-    format!("rdp:{}", crate::ftp::cert_pin_key(host, port))
+    format!("rdp:{}", crate::tls::cert_pin_key(host, port))
 }
 
 /// The certificate's subjectPublicKey bits, which CredSSP binds to (what `ironrdp_tls::upgrade` returned),
@@ -376,10 +382,10 @@ async fn tls_upgrade<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let (mut config, rejected) = crate::ftp::build_tls_config(pin)?;
+    let (mut config, rejected) = crate::tls::build_tls_config(pin)?;
     // CredSSP does not support TLS session resumption (MS-CSSP 3.1.5).
     config.resumption = rustls::client::Resumption::disabled();
-    let name = rustls_pki_types::ServerName::try_from(server_name.to_owned())
+    let name = rustls::pki_types::ServerName::try_from(server_name.to_owned())
         .map_err(|e| e.to_string())?;
     let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
     let mut tls = match connector.connect(name, stream).await {
@@ -762,7 +768,7 @@ where
     } = opts;
 
     let config = build_config(username, (*password).clone(), domain, width, height);
-    let pin = crate::ftp::cert_pin(rdp_cert_pin_key(&host, port)).await;
+    let pin = crate::tls::cert_pin(rdp_cert_pin_key(&host, port)).await;
     let previous = pin.clone().unwrap_or_default();
 
     // `ironrdp_tokio::connect_finalize` is not `Send` (it holds `&mut dyn AsyncNetworkClient`),
@@ -928,10 +934,10 @@ pub async fn rdp_trust_cert(host: String, port: u16, fingerprint: String) -> Cmd
     if port == 0 {
         return Err("err.common.port".into());
     }
-    if !crate::ftp::is_cert_fingerprint(&fingerprint) {
+    if !crate::tls::is_cert_fingerprint(&fingerprint) {
         return Err(crate::err!("err.ftp.certFingerprint"));
     }
-    crate::ftp::pin_cert(rdp_cert_pin_key(host, port), fingerprint).await
+    crate::tls::pin_cert(rdp_cert_pin_key(host, port), fingerprint).await
 }
 
 #[tauri::command]
@@ -954,6 +960,16 @@ pub async fn rdp_disconnect(
         );
     }
     Ok(())
+}
+
+/// Switches view-only for a running session; while it is on, pointer and key input is dropped here too.
+#[tauri::command]
+pub fn rdp_set_view_only(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    view_only: bool,
+) -> CmdResult<()> {
+    state.set_view_only(&conn_id, view_only)
 }
 
 #[tauri::command]
@@ -998,6 +1014,50 @@ pub fn rdp_key(
 mod tests {
     use super::*;
     use crate::vnc::{OP_RECT, OP_RESIZE};
+
+    #[tokio::test]
+    async fn view_only_drops_input() {
+        let mgr = RdpManager::default();
+        let (input_tx, mut rx) = mpsc::channel(8);
+        mgr.sessions.lock().unwrap().insert(
+            "r1".into(),
+            RdpSessionHandle {
+                input_tx,
+                view_only: false,
+                session_task: tokio::spawn(async {}),
+                owned_ssh_conn_id: None,
+            },
+        );
+        let key = RdpInput::Key {
+            scancode: 0x1e,
+            extended: false,
+            down: true,
+        };
+        mgr.send_input("r1", key).unwrap();
+        assert!(rx.try_recv().is_ok());
+
+        mgr.set_view_only("r1", true).unwrap();
+        mgr.send_input("r1", key).unwrap();
+        mgr.send_input(
+            "r1",
+            RdpInput::Pointer {
+                x: 1,
+                y: 2,
+                buttons: 1,
+                wheel_delta: 0,
+            },
+        )
+        .unwrap();
+        assert!(rx.try_recv().is_err());
+
+        mgr.set_view_only("r1", false).unwrap();
+        mgr.send_input("r1", key).unwrap();
+        assert!(rx.try_recv().is_ok());
+        assert_eq!(
+            mgr.set_view_only("missing", true),
+            Err("err.rdp.notFound".to_string())
+        );
+    }
 
     #[test]
     fn dirty_rect_extraction_and_binary_frame_encoding() {
@@ -1171,8 +1231,8 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
 
     /// Runs the client TLS upgrade against an in-memory TLS server (any byte stream, like the SSH tunnel).
     async fn upgrade_with_pin(pin: Option<&str>) -> Result<Result<Vec<u8>, RejectedCert>, String> {
-        use rustls_pki_types::pem::PemObject;
-        use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
         #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let config = rustls::ServerConfig::builder_with_provider(provider)
@@ -1226,7 +1286,7 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
         assert_eq!(rdp_cert_pin_key("::1", 3389), "rdp:[::1]:3389");
         assert_ne!(
             rdp_cert_pin_key("192.0.2.10", 990),
-            crate::ftp::cert_pin_key("192.0.2.10", 990)
+            crate::tls::cert_pin_key("192.0.2.10", 990)
         );
         assert!(server_public_key(b"not a certificate").is_err());
     }

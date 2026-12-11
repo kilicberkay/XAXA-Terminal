@@ -22,7 +22,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::secrets;
-use crate::sftp::{TEXT_LIMIT, emit_progress, require_absolute};
+use crate::sftp::{SftpState, TEXT_LIMIT, emit_progress, require_absolute, run_cancellable};
 use crate::types::{CmdResult, EntryKind, FileEntry, civil, days_from_civil, sort_entries};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -1382,6 +1382,7 @@ pub(crate) fn progress_body(
 pub async fn s3_download(
     app: AppHandle,
     state: State<'_, S3Manager>,
+    transfers: State<'_, SftpState>,
     conn_id: String,
     remote_path: String,
     local_path: String,
@@ -1394,19 +1395,22 @@ pub async fn s3_download(
         return Err("err.fs.invalidPath".into());
     }
 
-    let resp = conn
-        .send_bytes(Method::GET, Some(&bucket), &key, &[], &[], Vec::new())
-        .await?;
-    let status = resp.status();
-    if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
-        return Err(format_http_error(status, &text));
-    }
+    run_cancellable(&transfers, &transfer_id, async {
+        let resp = conn
+            .send_bytes(Method::GET, Some(&bucket), &key, &[], &[], Vec::new())
+            .await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            return Err(format_http_error(status, &text));
+        }
 
-    let total = resp.content_length().unwrap_or(0);
-    let current = key.rsplit('/').next().unwrap_or(&key);
-    download_to_file(resp.bytes_stream(), total, &local, "S3", |done, total| {
-        emit_progress(&app, &transfer_id, done, total, current)
+        let total = resp.content_length().unwrap_or(0);
+        let current = key.rsplit('/').next().unwrap_or(&key);
+        download_to_file(resp.bytes_stream(), total, &local, "S3", |done, total| {
+            emit_progress(&app, &transfer_id, done, total, current)
+        })
+        .await
     })
     .await
 }
@@ -1415,6 +1419,7 @@ pub async fn s3_download(
 pub async fn s3_upload(
     app: AppHandle,
     state: State<'_, S3Manager>,
+    transfers: State<'_, SftpState>,
     conn_id: String,
     local_path: String,
     remote_path: String,
@@ -1427,38 +1432,41 @@ pub async fn s3_upload(
         return Err("err.fs.invalidPath".into());
     }
 
-    let file = tokio::fs::File::open(&local)
-        .await
-        .map_err(|e| format!("Failed to open local file: {e}"))?;
-    let meta = file
-        .metadata()
-        .await
-        .map_err(|e| format!("Failed to stat local file: {e}"))?;
-    let total = meta.len();
-    let current = local
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(&key)
-        .to_string();
+    run_cancellable(&transfers, &transfer_id, async {
+        let file = tokio::fs::File::open(&local)
+            .await
+            .map_err(|e| format!("Failed to open local file: {e}"))?;
+        let meta = file
+            .metadata()
+            .await
+            .map_err(|e| format!("Failed to stat local file: {e}"))?;
+        let total = meta.len();
+        let current = local
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&key)
+            .to_string();
 
-    emit_progress(&app, &transfer_id, 0, total, &current);
+        emit_progress(&app, &transfer_id, 0, total, &current);
 
-    let resp = conn
-        .send_stream(
-            Method::PUT,
-            &bucket,
-            &key,
-            total,
-            progress_body(&app, &transfer_id, &current, file, total),
-        )
-        .await?;
-    let status = resp.status();
-    if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
-        return Err(format_http_error(status, &text));
-    }
-    emit_progress(&app, &transfer_id, total, total, &current);
-    Ok(())
+        let resp = conn
+            .send_stream(
+                Method::PUT,
+                &bucket,
+                &key,
+                total,
+                progress_body(&app, &transfer_id, &current, file, total),
+            )
+            .await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            return Err(format_http_error(status, &text));
+        }
+        emit_progress(&app, &transfer_id, total, total, &current);
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]
