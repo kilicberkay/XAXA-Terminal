@@ -7,7 +7,7 @@ cask "xaxa-terminal" do
 
   url "https://github.com/kilicberkay/XAXA-Terminal/releases/download/v#{version}/XAXA.Terminal_#{version}_#{arch}.dmg"
   name "XAXA Terminal"
-  desc "Local-only SSH, SFTP, FTP/FTPS, Telnet, serial and local terminal client"
+  desc "Local-only SSH, SFTP, FTP/FTPS, S3, WebDAV, VNC, RDP and terminal client"
   homepage "https://github.com/kilicberkay/XAXA-Terminal"
 
   depends_on macos: ">= :catalina"

@@ -1,6 +1,6 @@
 {
   "version": "@PKGVER@",
-  "description": "Local-only SSH, SFTP, FTP/FTPS, Telnet, serial and local terminal client. No account. No cloud. No telemetry.",
+  "description": "Local-only SSH, SFTP, FTP/FTPS, S3, WebDAV, VNC, RDP, Telnet, serial and local terminal client. No account. No cloud. No telemetry.",
   "homepage": "https://github.com/kilicberkay/XAXA-Terminal",
   "license": "MIT",
   "architecture": {

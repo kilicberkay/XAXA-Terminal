@@ -32,7 +32,7 @@ body:
     attributes:
       label: XAXA Terminal version
       description: Shown in the status bar and in Settings → About & Updates.
-      placeholder: "0.9.14"
+      placeholder: "0.9.15"
     validations:
       required: true
   - type: dropdown
