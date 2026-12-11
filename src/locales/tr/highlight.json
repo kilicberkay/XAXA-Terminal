@@ -33,5 +33,6 @@
   "highlight.preview": "Önizleme",
   "highlight.notifyBody": "Çıktıda “{text}”",
   "highlight.generalHint": "Anahtar kelime vurgulama kuralları da bildirim gönderebilir.",
-  "highlight.openSettings": "Anahtar kelime vurgulamayı aç"
+  "highlight.openSettings": "Anahtar kelime vurgulamayı aç",
+  "highlight.removed": "Vurgulama kuralı silindi"
 }

@@ -130,5 +130,13 @@
   "profile.removeTag": "{tag} etiketini kaldır",
   "profile.tagTooLong": "Bir etiket en fazla {max} karakter olabilir.",
   "profile.tagsTooMany": "En fazla {max} etiket.",
-  "profile.notes": "Notlar"
+  "profile.notes": "Notlar",
+  "profile.expectTitle": "Bekle / Otomatik yanıtla",
+  "profile.expectMatchPlaceholder": "Eşleşme (ör. Password:)",
+  "profile.expectSendPlaceholder": "Gönder (ör. enable\\r)",
+  "profile.expectMatch": "Kural {n}: beklenecek metin",
+  "profile.expectSend": "Kural {n}: gönderilecek metin",
+  "profile.expectOnce": "Oturum başına yalnızca bir kez yanıtla",
+  "profile.expectOnceRule": "Kural {n}: oturum başına yalnızca bir kez yanıtla",
+  "profile.expectRemove": "Kural {n} kaldır"
 }

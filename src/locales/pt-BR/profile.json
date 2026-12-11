@@ -130,5 +130,13 @@
   "profile.removeTag": "Remover a tag {tag}",
   "profile.tagTooLong": "Uma tag pode ter no máximo {max} caracteres.",
   "profile.tagsTooMany": "No máximo {max} tags.",
-  "profile.notes": "Notas"
+  "profile.notes": "Notas",
+  "profile.expectTitle": "Esperar / Responder automaticamente",
+  "profile.expectMatchPlaceholder": "Correspondência (ex.: Password:)",
+  "profile.expectSendPlaceholder": "Enviar (ex.: enable\\r)",
+  "profile.expectMatch": "Regra {n}: texto a esperar",
+  "profile.expectSend": "Regra {n}: texto a enviar",
+  "profile.expectOnce": "Responder só uma vez por sessão",
+  "profile.expectOnceRule": "Regra {n}: responder só uma vez por sessão",
+  "profile.expectRemove": "Remover a regra {n}"
 }

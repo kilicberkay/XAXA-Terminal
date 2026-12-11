@@ -489,6 +489,21 @@ describe("SettingsDialog", () => {
     settings.shortcuts = {};
   });
 
+  it("Reset all clears the custom shortcuts with an Undo that brings them back", async () => {
+    settings.shortcuts = { newTab: "Ctrl+Shift+N", lock: "" };
+    toasts.splice(0);
+    render(SettingsDialog);
+    await openCat("Shortcuts");
+    await fireEvent.click(screen.getByRole("button", { name: "Reset all" }));
+    expect(settings.shortcuts).toEqual({});
+    const undo = toasts.find((x) => x.message === "All shortcuts were reset to their defaults.");
+    expect(undo?.action?.label).toBe("Undo");
+    undo!.action!.run();
+    expect(settings.shortcuts).toEqual({ newTab: "Ctrl+Shift+N", lock: "" });
+    settings.shortcuts = {};
+    toasts.splice(0);
+  });
+
   it("categories are tabs: one tab stop, arrows/Home/End move and open, the panel is labelled by the tab", async () => {
     render(SettingsDialog);
     const tabs = within(screen.getByRole("tablist", { name: "Settings" })).getAllByRole("tab");

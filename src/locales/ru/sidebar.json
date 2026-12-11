@@ -147,5 +147,6 @@
   "sidebar.tagsAdd": "Добавить теги",
   "sidebar.tagsRemove": "Удалить теги",
   "sidebar.actions": "Действия…",
-  "sidebar.searchHint": "Фильтр по имени, пользователю, хосту, группе или тегу"
+  "sidebar.searchHint": "Фильтр по имени, пользователю, хосту, группе или тегу",
+  "sidebar.loadFailed": "Не удалось загрузить сохранённые сеансы."
 }

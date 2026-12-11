@@ -539,6 +539,25 @@ describe("automatic reconnect", () => {
     expect(attempts()).toBe(6);
   });
 
+  it("the connection-lost error goes away once a reconnect works, and stays when it fails", async () => {
+    const lost = () => a.toasts.filter((x) => x.kind === "error" && x.message.includes("connection lost"));
+    const t = await connectedTab(() => ({ status: "connected", connId: "c2" }));
+    a.handleSshClosed({ connId: "c1", reason: "EOF" });
+    expect(lost()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2000);
+    await settle();
+    expect(t.connId).toBe("c2");
+    expect(lost()).toHaveLength(0);
+
+    // Every attempt fails: the error stays
+    a.io.handlers.ssh_connect = () => Promise.reject("network error");
+    a.handleSshClosed({ connId: "c2", reason: "EOF" });
+    await vi.advanceTimersByTimeAsync(120_000);
+    await settle();
+    expect(t.reconnect).toBeNull();
+    expect(lost()).toHaveLength(1);
+  });
+
   it("attempts are dialog-free: no secrets are sent", async () => {
     await connectedTab();
     a.handleSshClosed({ connId: "c1", reason: "EOF" });

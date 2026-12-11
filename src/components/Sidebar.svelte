@@ -39,7 +39,7 @@
   } from "../lib/app.svelte";
   import { fold } from "../lib/fold";
   import { isRtl, locale, rich, t } from "../lib/i18n.svelte";
-  import { dismiss, errorText, toast, toasts } from "../lib/toast.svelte";
+  import { dismiss, errorText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
   import { record, type HistoryType } from "../lib/history.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import GroupPicker from "./GroupPicker.svelte";
@@ -885,7 +885,6 @@
   }
 
   // ---- Delete with Undo: rows hide at once, the real delete runs when the Undo toast expires ----
-  const UNDO_MS = 6000;
   let hiddenIds = $state<string[]>([]);
   interface PendingDelete {
     list: Profile[];
@@ -1356,6 +1355,17 @@
       {/if}
       {/if}
     {:else}
+      {#if !search && app.profilesStatus === "loading"}
+        <p class="empty" role="status">{t("common.loading")}</p>
+      {:else if !search && app.profilesStatus === "error"}
+        <p class="empty" role="alert">{t("sidebar.loadFailed")}</p>
+        <button type="button" class="btn btn-sm mx-auto flex" onclick={() => {
+          app.profilesStatus = "loading";
+          void loadProfiles();
+        }}>
+          {t("common.retry")}
+        </button>
+      {:else}
       <p class="empty">
         {t(search ? "sidebar.noMatch" : "sidebar.empty")}
       </p>
@@ -1363,6 +1373,7 @@
         <button type="button" class="btn btn-sm mx-auto flex" onclick={() => (importOpen = true)}>
           <Icon name="import" size={14} />{t("sidebar.importSshConfig")}
         </button>
+      {/if}
       {/if}
     {/each}
   </nav>

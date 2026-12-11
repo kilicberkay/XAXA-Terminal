@@ -126,5 +126,6 @@
   "sidebar.tagsAdd": "添加标签",
   "sidebar.tagsRemove": "移除标签",
   "sidebar.actions": "操作…",
-  "sidebar.searchHint": "按名称、用户、主机、分组或标签筛选"
+  "sidebar.searchHint": "按名称、用户、主机、分组或标签筛选",
+  "sidebar.loadFailed": "无法加载已保存的会话。"
 }

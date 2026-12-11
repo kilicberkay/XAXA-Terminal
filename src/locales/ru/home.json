@@ -26,5 +26,6 @@
   "home.checklistTheme": "Выберите тему",
   "home.checklistThemeOpen": "Настройки внешнего вида",
   "home.clearRecent": "Очистить",
-  "home.clearRecentLabel": "Очистить недавние сеансы"
+  "home.clearRecentLabel": "Очистить недавние сеансы",
+  "home.recentCleared": "Недавние сеансы очищены"
 }

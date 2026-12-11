@@ -119,7 +119,18 @@ describe("StatusBar", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("shows the number of open terminals in multi-exec while it is on; Close turns it off", async () => {
+  it("multi-exec scope buttons name what they do", async () => {
+    app.tabs = [tab("t1", [pane({ termId: "x", joined: true })])];
+    app.multiExec = true;
+    render(StatusBar);
+    const off = screen.getByRole("button", { name: "Turn off multi-exec" });
+    expect(off.textContent?.trim()).toBe("Turn off");
+    expect(screen.getByRole("button", { name: "Multi-exec: join all terminals" }).textContent?.trim()).toBe("All");
+    expect(screen.getByRole("button", { name: "Multi-exec: leave all terminals" }).textContent?.trim()).toBe("None");
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+  });
+
+  it("shows the number of open terminals in multi-exec while it is on; Turn off turns it off", async () => {
     app.tabs = [
       tab("t1", [pane({ termId: "x", joined: true }), pane({ termId: "y", joined: false })]),
       tab("t2", [pane({ termId: "z", joined: true }), pane({ termId: null, joined: true })]),
@@ -135,7 +146,7 @@ describe("StatusBar", () => {
     app.tabs[0].zoomed = app.tabs[0].panes[0].id;
     await tick();
     expect(status.textContent).toMatch(/Multi-exec on: 2 terminals\s+in 2 tabs\s*1 hidden, not receiving/);
-    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Turn off multi-exec" }));
     expect(app.multiExec).toBe(false);
     expect(screen.queryByRole("status")).toBeNull();
   });

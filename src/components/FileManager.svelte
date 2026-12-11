@@ -43,7 +43,7 @@
   import { fmtDate, locale, rich, t } from "../lib/i18n.svelte";
   import { settings } from "../lib/settings.svelte";
 
-  import { errorText, toast } from "../lib/toast.svelte";
+  import { errorText, toast, UNDO_MS } from "../lib/toast.svelte";
   import { enqueue, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
   import ExternalEditList from "./fm/ExternalEditList.svelte";
   import FilePane from "./fm/FilePane.svelte";
@@ -183,6 +183,17 @@
     } catch (e) {
       toast(errorText(e), "error");
     }
+  }
+
+  function removeBookmark(index: number) {
+    const item = bookmarks[index];
+    saveBookmarks(bookmarks.filter((_, i) => i !== index));
+    toast(t("fm.bookmarkRemoved", { name: bookmarkLabel(item) }), "info", UNDO_MS, {
+      label: t("common.undo"),
+      run: () => {
+        if (!bookmarks.includes(item)) saveBookmarks([...bookmarks.slice(0, index), item, ...bookmarks.slice(index)]);
+      },
+    });
   }
 
   function openBookmark(item: Bookmark) {
@@ -1086,12 +1097,12 @@
               >
             {/if}
           </button>
-          <button type="button" class="btn-icon size-7" aria-label={t("fm.bookmarkUp", { name: label })} disabled={index === 0}
-            onclick={() => moveBookmark(index, -1)}><Icon name="arrow-up" size={14} /></button>
-          <button type="button" class="btn-icon size-7" aria-label={t("fm.bookmarkDown", { name: label })} disabled={index === bookmarks.length - 1}
-            onclick={() => moveBookmark(index, 1)}><Icon name="arrow-down" size={14} /></button>
+          <button type="button" class="btn-icon size-7" aria-label={t("fm.bookmarkUp", { name: label })} title={t("fm.bookmarkUp", { name: label })}
+            disabled={index === 0} onclick={() => moveBookmark(index, -1)}><Icon name="arrow-up" size={14} /></button>
+          <button type="button" class="btn-icon size-7" aria-label={t("fm.bookmarkDown", { name: label })} title={t("fm.bookmarkDown", { name: label })}
+            disabled={index === bookmarks.length - 1} onclick={() => moveBookmark(index, 1)}><Icon name="arrow-down" size={14} /></button>
           <button type="button" class="btn-icon size-7 text-danger" aria-label={t("fm.bookmarkRemoveNamed", { name: label })}
-            onclick={() => saveBookmarks(bookmarks.filter((_, i) => i !== index))}><Icon name="trash" size={14} /></button>
+            title={t("fm.bookmarkRemoveNamed", { name: label })} onclick={() => removeBookmark(index)}><Icon name="trash" size={14} /></button>
         </li>
       {/each}
     </ul>

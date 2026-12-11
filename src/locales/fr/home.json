@@ -26,5 +26,6 @@
   "home.checklistTheme": "Choisissez un thème",
   "home.checklistThemeOpen": "Réglages d’apparence",
   "home.clearRecent": "Effacer",
-  "home.clearRecentLabel": "Effacer les sessions récentes"
+  "home.clearRecentLabel": "Effacer les sessions récentes",
+  "home.recentCleared": "Sessions récentes effacées"
 }

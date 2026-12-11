@@ -27,5 +27,14 @@
   "palette.reopenTab": "Geschlossenen Tab wieder öffnen",
   "palette.layout": "Layout: {name}",
   "palette.startRecording": "Aufzeichnung starten (Klartext)",
-  "palette.reportBug": "Fehler melden"
+  "palette.reportBug": "Fehler melden",
+  "palette.saveWorkspace": "Arbeitsbereich speichern",
+  "palette.workspaceDefault": "Arbeitsbereich {n}",
+  "palette.workspaceSaved": "Arbeitsbereich gespeichert: {name} ({tabs})",
+  "palette.workspaceDropped": "Der älteste Arbeitsbereich, {name}, wurde wegen des Limits entfernt.",
+  "palette.workspaceDeleted": "Arbeitsbereich gelöscht: {name}",
+  "palette.workspaceTabs": {
+    "one": "{count} Tab",
+    "other": "{count} Tabs"
+  }
 }

@@ -133,5 +133,6 @@
   "sidebar.tagsAdd": "Add tags",
   "sidebar.tagsRemove": "Remove tags",
   "sidebar.actions": "Actions…",
-  "sidebar.searchHint": "Filter by name, user, host, group, or tag"
+  "sidebar.searchHint": "Filter by name, user, host, group, or tag",
+  "sidebar.loadFailed": "Saved sessions could not be loaded."
 }

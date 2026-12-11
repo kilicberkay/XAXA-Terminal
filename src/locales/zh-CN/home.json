@@ -26,5 +26,6 @@
   "home.checklistTheme": "选择主题",
   "home.checklistThemeOpen": "外观设置",
   "home.clearRecent": "清除",
-  "home.clearRecentLabel": "清除最近的会话"
+  "home.clearRecentLabel": "清除最近的会话",
+  "home.recentCleared": "已清除最近的会话"
 }

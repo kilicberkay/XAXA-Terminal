@@ -3,6 +3,7 @@ import { tick } from "svelte";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { defaultRules } from "../lib/keywordHighlight";
 import { settings } from "../lib/settings.svelte";
+import { toasts } from "../lib/toast.svelte";
 import { useNodeRegexWorker } from "../lib/test-utils";
 import HighlightSettings from "./HighlightSettings.svelte";
 
@@ -87,5 +88,18 @@ describe("HighlightSettings", () => {
     for (let n = 3; n > 0; n--) await fireEvent.click(screen.getByRole("button", { name: `Delete rule ${n}` }));
     await tick();
     expect(document.activeElement?.textContent).toBe("Add rule");
+  });
+
+  it("a deleted rule can be brought back in its place with Undo", async () => {
+    toasts.splice(0);
+    render(HighlightSettings);
+    const before = settings.highlightRules.map((r) => r.id);
+    await fireEvent.click(screen.getByRole("button", { name: "Delete rule 2" }));
+    expect(settings.highlightRules.map((r) => r.id)).toEqual(before.filter((_, i) => i !== 1));
+    const undo = toasts.find((x) => x.message === "Highlight rule removed");
+    expect(undo?.action?.label).toBe("Undo");
+    undo!.action!.run();
+    expect(settings.highlightRules.map((r) => r.id)).toEqual(before);
+    toasts.splice(0);
   });
 });

@@ -14,5 +14,6 @@
   "common.copyMessage": "Mesajı kopyala",
   "common.copied": "Panoya kopyalandı",
   "common.copyFailed": "Panoya kopyalanamadı",
-  "common.dismissAll": "Tümünü kapat"
+  "common.dismissAll": "Tümünü kapat",
+  "common.undo": "Geri al"
 }

@@ -27,5 +27,15 @@
   "palette.reopenTab": "Rouvrir l'onglet fermé",
   "palette.layout": "Disposition : {name}",
   "palette.startRecording": "Démarrer l'enregistrement (texte brut)",
-  "palette.reportBug": "Signaler un bug"
+  "palette.reportBug": "Signaler un bug",
+  "palette.saveWorkspace": "Enregistrer l'espace de travail",
+  "palette.workspaceDefault": "Espace de travail {n}",
+  "palette.workspaceSaved": "Espace de travail enregistré : {name} ({tabs})",
+  "palette.workspaceDropped": "L'espace de travail le plus ancien, {name}, a été supprimé pour respecter la limite.",
+  "palette.workspaceDeleted": "Espace de travail supprimé : {name}",
+  "palette.workspaceTabs": {
+    "one": "{count} onglet",
+    "many": "{count} d'onglets",
+    "other": "{count} onglets"
+  }
 }

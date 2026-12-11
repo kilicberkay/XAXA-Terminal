@@ -130,5 +130,13 @@
   "profile.removeTag": "Tag {tag} entfernen",
   "profile.tagTooLong": "Ein Tag darf höchstens {max} Zeichen lang sein.",
   "profile.tagsTooMany": "Höchstens {max} Tags.",
-  "profile.notes": "Notizen"
+  "profile.notes": "Notizen",
+  "profile.expectTitle": "Erwarten / Automatisch antworten",
+  "profile.expectMatchPlaceholder": "Treffer (z. B. Password:)",
+  "profile.expectSendPlaceholder": "Senden (z. B. enable\\r)",
+  "profile.expectMatch": "Regel {n}: erwarteter Text",
+  "profile.expectSend": "Regel {n}: zu sendender Text",
+  "profile.expectOnce": "Nur einmal pro Sitzung antworten",
+  "profile.expectOnceRule": "Regel {n}: nur einmal pro Sitzung antworten",
+  "profile.expectRemove": "Regel {n} entfernen"
 }

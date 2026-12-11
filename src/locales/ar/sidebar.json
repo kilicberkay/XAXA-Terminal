@@ -161,5 +161,6 @@
   "sidebar.tagsAdd": "إضافة وسوم",
   "sidebar.tagsRemove": "إزالة وسوم",
   "sidebar.actions": "الإجراءات…",
-  "sidebar.searchHint": "تصفية حسب الاسم أو المستخدم أو المضيف أو المجموعة أو الوسم"
+  "sidebar.searchHint": "تصفية حسب الاسم أو المستخدم أو المضيف أو المجموعة أو الوسم",
+  "sidebar.loadFailed": "تعذّر تحميل الجلسات المحفوظة."
 }

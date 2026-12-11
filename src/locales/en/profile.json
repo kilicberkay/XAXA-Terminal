@@ -130,5 +130,13 @@
   "profile.removeTag": "Remove tag {tag}",
   "profile.tagTooLong": "A tag can be at most {max} characters.",
   "profile.tagsTooMany": "At most {max} tags.",
-  "profile.notes": "Notes"
+  "profile.notes": "Notes",
+  "profile.expectTitle": "Expect / Auto-respond",
+  "profile.expectMatchPlaceholder": "Match (e.g. Password:)",
+  "profile.expectSendPlaceholder": "Send (e.g. enable\\r)",
+  "profile.expectMatch": "Rule {n}: text to wait for",
+  "profile.expectSend": "Rule {n}: text to send",
+  "profile.expectOnce": "Respond only once per session",
+  "profile.expectOnceRule": "Rule {n}: respond only once per session",
+  "profile.expectRemove": "Remove rule {n}"
 }

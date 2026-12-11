@@ -130,5 +130,13 @@
   "profile.removeTag": "移除标签 {tag}",
   "profile.tagTooLong": "标签最多 {max} 个字符。",
   "profile.tagsTooMany": "最多 {max} 个标签。",
-  "profile.notes": "备注"
+  "profile.notes": "备注",
+  "profile.expectTitle": "等待 / 自动应答",
+  "profile.expectMatchPlaceholder": "匹配（例如 Password:）",
+  "profile.expectSendPlaceholder": "发送（例如 enable\\r）",
+  "profile.expectMatch": "规则 {n}：等待的文本",
+  "profile.expectSend": "规则 {n}：要发送的文本",
+  "profile.expectOnce": "每个会话只应答一次",
+  "profile.expectOnceRule": "规则 {n}：每个会话只应答一次",
+  "profile.expectRemove": "移除规则 {n}"
 }

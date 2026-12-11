@@ -33,5 +33,6 @@
   "highlight.preview": "Pré-visualização",
   "highlight.notifyBody": "“{text}” na saída",
   "highlight.generalHint": "As regras de destaque de palavras-chave também podem enviar notificações.",
-  "highlight.openSettings": "Abrir destaque de palavras-chave"
+  "highlight.openSettings": "Abrir destaque de palavras-chave",
+  "highlight.removed": "Regra de destaque removida"
 }

@@ -33,5 +33,6 @@
   "highlight.preview": "معاينة",
   "highlight.notifyBody": "«{text}» في المخرجات",
   "highlight.generalHint": "يمكن لقواعد تمييز الكلمات المفتاحية أيضًا إرسال إشعارات.",
-  "highlight.openSettings": "فتح تمييز الكلمات المفتاحية"
+  "highlight.openSettings": "فتح تمييز الكلمات المفتاحية",
+  "highlight.removed": "أُزيلت قاعدة التمييز"
 }

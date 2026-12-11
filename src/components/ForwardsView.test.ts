@@ -291,10 +291,12 @@ describe("ForwardsView", () => {
     const rows = screen.getAllByRole("row").slice(1);
     const cells = rows.map((r) => within(r).getAllByRole("cell").map((c) => c.textContent?.replace(/\s+/g, " ").trim()));
     expect(cells).toEqual([
-      ["-L Local", "127.0.0.1:8080", "→db.example.com:5432", "web-01", "Stop"],
-      ["-D Dynamic", "0.0.0.0:1080 exposed to the network", "→SOCKS5", "db-01", "Stop"],
-      ["-L Local", "[::1]:2222", "→[2001:db8::1]:22", "deadbeef (closed)", "Stop"],
+      ["-L Local", "127.0.0.1:8080", "db.example.com:5432", "web-01", "Stop"],
+      ["-D Dynamic", "0.0.0.0:1080 exposed to the network", "SOCKS5", "db-01", "Stop"],
+      ["-L Local", "[::1]:2222", "[2001:db8::1]:22", "deadbeef (closed)", "Stop"],
     ]);
+    // The bind → destination arrow is an icon that mirrors in right-to-left languages
+    expect(within(rows[0]).getAllByRole("cell")[2].querySelector("svg")?.getAttribute("class")).toContain("rtl:-scale-x-100");
     // -L and -D badges look different; addresses are selectable
     const badges = rows.map((r) => r.querySelector(".badge")?.className ?? "");
     expect(badges[0]).toContain("bg-accent-soft");

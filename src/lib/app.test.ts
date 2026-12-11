@@ -233,10 +233,15 @@ describe("vault", () => {
 describe("profiles, shells, snippets", () => {
   it("a loadProfiles / loadShells error empties the list and is reported", async () => {
     a.app.profiles = [prof("p1")];
+    expect(a.app.profilesStatus).toBe("loading");
     a.io.handlers.profiles_list = () => Promise.reject("locked");
     await a.loadProfiles();
     expect(a.app.profiles).toEqual([]);
+    expect(a.app.profilesStatus).toBe("error");
     expect(lastToast()?.message).toBe("Couldn't load sessions: locked");
+    a.io.handlers.profiles_list = () => [prof("p1")];
+    await a.loadProfiles();
+    expect(a.app.profilesStatus).toBe("ready");
 
     a.io.handlers.local_shells = () => [{ id: "/bin/bash", name: "bash", path: "/bin/bash", args: [] }];
     await a.loadShells();
@@ -1929,22 +1934,24 @@ describe("saved workspaces", () => {
     a.openLocal(null);
     const t0 = tab();
     a.splitPane(t0, "row");
-    const ws = a.saveWorkspace("Daily Grid");
-    expect(ws).not.toBeNull();
-    expect(ws!.session.tabs).toHaveLength(1);
-    expect(ws!.session.tabs[0].panes).toBe(2);
+    const saved = a.saveWorkspace("Daily Grid");
+    expect(saved).not.toBeNull();
+    const ws = saved!.ws;
+    expect(saved!.dropped).toBeNull();
+    expect(ws.session.tabs).toHaveLength(1);
+    expect(ws.session.tabs[0].panes).toBe(2);
 
     a.closeTab(t0.id);
     expect(a.app.tabs).toHaveLength(0);
 
-    expect(await a.openWorkspace(ws!.id)).toBe(true);
+    expect(await a.openWorkspace(ws.id)).toBe(true);
     expect(a.app.tabs).toHaveLength(1);
     expect(tab().panes).toHaveLength(2);
 
-    a.deleteWorkspace(ws!.id);
-    expect(a.workspaces.some((w) => w.id === ws!.id)).toBe(false);
+    a.deleteWorkspace(ws.id);
+    expect(a.workspaces.some((w) => w.id === ws.id)).toBe(false);
 
-    // Edge cases: empty name / 0 tabs return null; case-insensitive overwrite keeps 1 entry; missing profile doesn't crash
+    // Edge cases: empty name / 0 tabs return null; a taken name (any case) gets a number; missing profile doesn't crash
     expect(a.saveWorkspace("   ")).toBeNull();
     a.closeTab(tab().id);
     expect(a.saveWorkspace("Empty")).toBeNull();
@@ -1953,17 +1960,49 @@ describe("saved workspaces", () => {
     const p = prof("p-ws", { name: "Temp Server" });
     a.app.profiles = [p];
     await a.openProfile(p, "ssh");
-    const ws1 = a.saveWorkspace("Ops");
-    const ws2 = a.saveWorkspace("ops");
-    expect(ws1!.id).toBe(ws2!.id);
-    expect(a.workspaces.filter((w) => w.name.toLowerCase() === "ops")).toHaveLength(1);
+    const ws1 = a.saveWorkspace("Ops")!.ws;
+    const ws2 = a.saveWorkspace("ops")!.ws;
+    const ws3 = a.saveWorkspace("OPS")!.ws;
+    expect(ws1.id).not.toBe(ws2.id);
+    expect([ws1.name, ws2.name, ws3.name]).toEqual(["Ops", "ops (2)", "OPS (3)"]);
+    expect(a.workspaces.filter((w) => w.name.toLowerCase().startsWith("ops"))).toHaveLength(3);
 
     // Delete the profile and reopen the workspace: skips missing profile without throwing
     a.closeTab(tab().id);
     a.app.profiles = [];
-    expect(await a.openWorkspace(ws2!.id)).toBe(true);
+    expect(await a.openWorkspace(ws2.id)).toBe(true);
     expect(a.app.tabs).toHaveLength(0);
-    a.deleteWorkspace(ws2!.id);
+    a.deleteWorkspace(ws2.id);
+  });
+
+  it("at the limit the oldest is dropped and reported; undo takes the save back and restores it", () => {
+    a.openLocal(null);
+    const saved = Array.from({ length: 20 }, (_, i) => a.saveWorkspace(`ws${i}`)!);
+    expect(saved.every((s) => s.dropped === null)).toBe(true);
+    const over = a.saveWorkspace("one more")!;
+    expect(over.dropped?.name).toBe("ws0");
+    expect(a.workspaces).toHaveLength(20);
+    expect(a.workspaces.some((w) => w.name === "ws0")).toBe(false);
+
+    over.undo();
+    expect(a.workspaces).toHaveLength(20);
+    expect(a.workspaces.some((w) => w.id === over.ws.id)).toBe(false);
+    expect(a.workspaces.at(-1)?.name).toBe("ws0");
+    expect(JSON.parse(localStorage.getItem("xaxa.workspaces.v1")!).at(-1).name).toBe("ws0");
+  });
+
+  it("delete returns an undo that puts the workspace back in its place", () => {
+    a.openLocal(null);
+    const [x, y, z] = ["x", "y", "z"].map((n) => a.saveWorkspace(n)!.ws);
+    const undo = a.deleteWorkspace(y.id)!;
+    expect(a.workspaces.map((w) => w.name)).toEqual(["z", "x"]);
+    expect(JSON.parse(localStorage.getItem("xaxa.workspaces.v1")!)).toHaveLength(2);
+    undo();
+    expect(a.workspaces.map((w) => w.id)).toEqual([z.id, y.id, x.id]);
+    // A second undo does not add it twice
+    undo();
+    expect(a.workspaces).toHaveLength(3);
+    expect(a.deleteWorkspace("missing")).toBeNull();
   });
 });
 

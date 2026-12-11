@@ -26,5 +26,6 @@
   "home.checklistTheme": "Pick a theme",
   "home.checklistThemeOpen": "Appearance settings",
   "home.clearRecent": "Clear",
-  "home.clearRecentLabel": "Clear recent sessions"
+  "home.clearRecentLabel": "Clear recent sessions",
+  "home.recentCleared": "Recent sessions cleared"
 }

@@ -181,5 +181,6 @@
   },
   "fm.moveSourceKept": "“{name}” tidak dihapus: beberapa item tidak dipindahkan (lihat Transfer).",
   "fm.bookmarkThis": "Tandai folder ini",
-  "fm.bookmarkRemoveCurrent": "Hapus penanda untuk folder ini"
+  "fm.bookmarkRemoveCurrent": "Hapus penanda untuk folder ini",
+  "fm.bookmarkRemoved": "Markah dihapus: {name}"
 }

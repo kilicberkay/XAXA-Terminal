@@ -27,5 +27,13 @@
   "palette.reopenTab": "Buka kembali tab yang ditutup",
   "palette.layout": "Tata letak: {name}",
   "palette.startRecording": "Mulai merekam (teks biasa)",
-  "palette.reportBug": "Laporkan bug"
+  "palette.reportBug": "Laporkan bug",
+  "palette.saveWorkspace": "Simpan ruang kerja",
+  "palette.workspaceDefault": "Ruang kerja {n}",
+  "palette.workspaceSaved": "Ruang kerja disimpan: {name} ({tabs})",
+  "palette.workspaceDropped": "Ruang kerja terlama, {name}, dihapus agar tetap dalam batas.",
+  "palette.workspaceDeleted": "Ruang kerja dihapus: {name}",
+  "palette.workspaceTabs": {
+    "other": "{count} tab"
+  }
 }

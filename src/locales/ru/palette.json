@@ -27,5 +27,16 @@
   "palette.reopenTab": "Открыть закрытую вкладку",
   "palette.layout": "Раскладка: {name}",
   "palette.startRecording": "Начать запись (обычный текст)",
-  "palette.reportBug": "Сообщить об ошибке"
+  "palette.reportBug": "Сообщить об ошибке",
+  "palette.saveWorkspace": "Сохранить рабочую область",
+  "palette.workspaceDefault": "Рабочая область {n}",
+  "palette.workspaceSaved": "Рабочая область сохранена: {name} ({tabs})",
+  "palette.workspaceDropped": "Самая старая рабочая область, {name}, удалена из-за ограничения.",
+  "palette.workspaceDeleted": "Рабочая область удалена: {name}",
+  "palette.workspaceTabs": {
+    "one": "{count} вкладка",
+    "few": "{count} вкладки",
+    "many": "{count} вкладок",
+    "other": "{count} вкладки"
+  }
 }

@@ -2,7 +2,8 @@ import { fireEvent, render } from "@testing-library/svelte";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile } from "../lib/api";
-import { app, openLocal, paneActions } from "../lib/app.svelte";
+import { app, openLocal, paneActions, workspaces } from "../lib/app.svelte";
+import { toasts } from "../lib/toast.svelte";
 import { settings, termFontSize } from "../lib/settings.svelte";
 import { holdTransfers, transfers, type Transfer } from "../lib/transfers.svelte";
 import { drawer } from "../lib/drawer.svelte";
@@ -400,6 +401,62 @@ describe("CommandPalette", () => {
     await flush();
     expect(app.tabs.some((tab) => tab.kind === "sftp" && tab.title.includes("Staging DB"))).toBe(true);
     vi.restoreAllMocks();
+  });
+
+  it("workspaces: translated save/detail text; Shift+click never deletes; Shift+Enter deletes with Undo", async () => {
+    workspaces.splice(0);
+    toasts.splice(0);
+    app.vault = "unlocked";
+    openLocal(null);
+    const pick = async (q: string, shift = false) => {
+      const { getByRole, unmount } = render(CommandPalette, { props: { open: true } });
+      await flush();
+      await fireEvent.input(getByRole("combobox"), { target: { value: q } });
+      await flush();
+      const option = getByRole("option", { selected: true });
+      return { option, getByRole, unmount, enter: () => fireEvent.keyDown(getByRole("combobox"), { key: "Enter", shiftKey: shift }) };
+    };
+
+    let p = await pick("Save workspace");
+    await p.enter();
+    await flush();
+    p.unmount();
+    expect(workspaces).toHaveLength(1);
+    expect(toasts.at(-1)?.message).toBe(`Workspace saved: ${workspaces[0].name} (1 tab)`);
+    // Renamed so the search finds the workspace, not the open tab it was named after
+    const name = (workspaces[0].name = "Daily grid");
+
+    p = await pick(name);
+    expect(p.option.textContent).toContain("1 tab");
+    // The tab count is plain text: not forced left-to-right or monospace like hosts and commands
+    const detail = p.option.querySelector(".text-xs.text-muted")!;
+    expect(detail.getAttribute("dir")).toBe("auto");
+    expect(detail.className).not.toContain("font-mono");
+    await fireEvent.click(p.option, { shiftKey: true });
+    await flush();
+    p.unmount();
+    expect(workspaces).toHaveLength(1);
+
+    p = await pick(name, true);
+    await p.enter();
+    await flush();
+    p.unmount();
+    expect(workspaces).toHaveLength(0);
+    const undo = toasts.find((x) => x.message === `Workspace deleted: ${name}`);
+    expect(undo?.action?.label).toBe("Undo");
+    undo!.action!.run();
+    expect(workspaces.map((w) => w.name)).toEqual([name]);
+    workspaces.splice(0);
+  });
+
+  it("profile and snippet details stay left-to-right monospace", async () => {
+    const { getByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    await fireEvent.input(getByRole("combobox"), { target: { value: "Prod Web" } });
+    await flush();
+    const detail = getByRole("option", { selected: true }).querySelector(".text-xs.text-muted")!;
+    expect(detail.getAttribute("dir")).toBe("ltr");
+    expect(detail.className).toContain("font-mono");
   });
 
   it("transfer commands appear only when applicable: retry failed and clear finished on every connection", async () => {

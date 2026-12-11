@@ -1044,7 +1044,16 @@ describe("FileManager: hidden tab drop guard and bookmark reset", () => {
     expect(JSON.parse(localStorage.getItem("xaxa.fm.bookmarks.s1")!).map((b: { remote: string }) => b.remote)).toEqual(["/var/log", "/srv"]);
     await fireEvent.click(within(list).getByRole("button", { name: "Remove bookmark /dl ↔ /var/log" }));
     expect(JSON.parse(localStorage.getItem("xaxa.fm.bookmarks.s1")!)).toEqual([{ local: "/home/me", remote: "/srv", name: "Home" }]);
+    // Undo puts it back in its place
+    expect(toasts.map((x) => [x.message, x.action?.label])).toEqual([["Bookmark removed: /dl ↔ /var/log", "Undo"]]);
+    toasts[0].action!.run();
+    await flush();
+    expect(JSON.parse(localStorage.getItem("xaxa.fm.bookmarks.s1")!).map((b: { remote: string }) => b.remote)).toEqual(["/var/log", "/srv"]);
+    // The icon buttons say what they do on hover too
+    expect(within(list).getByRole("button", { name: "Move Home up" }).getAttribute("title")).toBe("Move Home up");
+    await fireEvent.click(within(list).getByRole("button", { name: "Remove bookmark /dl ↔ /var/log" }));
     expectAccessibleNames(document.body);
+    toasts.splice(0);
     await fireEvent.click(within(list).getAllByRole("button", { name: "Close" }).at(-1)!);
 
     // Ctrl+D works only with focus inside the file manager (not from the terminal or the page)

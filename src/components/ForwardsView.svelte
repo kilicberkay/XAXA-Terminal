@@ -290,7 +290,7 @@
               {@render err("fw-bport", errors.bindPort)}
             </div>
             {#if kind !== "dynamic"}
-              <div class="hidden items-end pb-2 text-muted select-none @xl:flex" aria-hidden="true">→</div>
+              <div class="hidden items-end pb-2.5 text-muted select-none @xl:flex"><Icon name="arrow-right" size={14} class="rtl:-scale-x-100" /></div>
               <div class="min-w-0">
                 <label class="label" for="fw-dhost">{t(kind === "remote" ? "forwards.remoteDestHost" : "forwards.destHost")}</label>
                 <input
@@ -417,9 +417,9 @@
                     {/if}
                   </div>
                 </td>
-                <td class="font-mono text-xs" dir="ltr">
+                <td class="font-mono text-xs">
                   <div class="flex max-w-52 items-center">
-                    <span class="me-1.5 shrink-0 text-muted select-none" aria-hidden="true">→</span><span class="truncate select-text" title={f.spec.kind === "dynamic" ? "SOCKS5" : addr(f.spec.destHost ?? "", f.spec.destPort)}>
+                    <Icon name="arrow-right" size={12} class="me-1.5 shrink-0 text-muted rtl:-scale-x-100" /><span class="truncate select-text" dir="ltr" title={f.spec.kind === "dynamic" ? "SOCKS5" : addr(f.spec.destHost ?? "", f.spec.destPort)}>
                       {f.spec.kind === "dynamic" ? "SOCKS5" : addr(f.spec.destHost ?? "", f.spec.destPort)}
                     </span>
                   </div>

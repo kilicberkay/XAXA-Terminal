@@ -168,5 +168,6 @@
   "settings.programTabTitleHelp": "Programs like htop or vim can rename the tab and pane (OSC title). When off, the tab keeps the session name and the program's title is shown in its tooltip.",
   "settings.shortcutAltWarning": "{keys} is also a shell key (e.g. Alt+B / Alt+F move by word): in the terminal this shortcut takes it from the shell.",
   "settings.shortcutFmSwitchPane": "File manager: switch from the local to the remote pane (Tab in the remote pane leaves the file manager)",
-  "settings.shortcutResetAll": "Reset all"
+  "settings.shortcutResetAll": "Reset all",
+  "settings.shortcutsResetDone": "All shortcuts were reset to their defaults."
 }

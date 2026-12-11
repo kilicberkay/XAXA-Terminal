@@ -42,7 +42,7 @@
   import { version } from "../../package.json";
   import { api } from "../lib/api";
   import { openDrawer } from "../lib/drawer.svelte";
-  import { errorText, toast } from "../lib/toast.svelte";
+  import { errorText, toast, UNDO_MS } from "../lib/toast.svelte";
   import { bugReportUrl } from "../lib/updates.svelte";
   import { moveTabToWindow } from "../lib/tabWindows.svelte";
   import { MAIN_WINDOW, tabWindow } from "../lib/windowRole";
@@ -235,12 +235,13 @@
         category: "action",
         categoryLabel: actionCat,
         label: ws.name,
-        detail: `${ws.session.tabs.length} ${t("palette.tabs").toLowerCase()}`,
+        detail: t("palette.workspaceTabs", { count: ws.session.tabs.length }),
         icon: "split-h",
         shortcut: "Shift+Enter: ✕",
         run: (shift) => {
-          if (shift) deleteWorkspace(ws.id);
-          else void openWorkspace(ws.id);
+          if (!shift) return void openWorkspace(ws.id);
+          const undo = deleteWorkspace(ws.id);
+          if (undo) toast(t("palette.workspaceDeleted", { name: ws.name }), "info", UNDO_MS, { label: t("common.undo"), run: undo });
         },
       });
     }
@@ -249,13 +250,17 @@
         id: "action:save-workspace",
         category: "action",
         categoryLabel: actionCat,
-        label: `${t("common.save")} workspace`,
+        label: t("palette.saveWorkspace"),
         detail: activeTab()?.title ?? undefined,
         icon: "split-h",
         run: () => {
-          const name = activeTab()?.title || `Workspace ${workspaces.length + 1}`;
-          const ws = saveWorkspace(name);
-          if (ws) toast(`${ws.name} (${ws.session.tabs.length})`, "success", 2000);
+          const saved = saveWorkspace(activeTab()?.title || t("palette.workspaceDefault", { n: workspaces.length + 1 }));
+          if (!saved) return;
+          const { ws, dropped, undo } = saved;
+          const msg = t("palette.workspaceSaved", { name: ws.name, tabs: t("palette.workspaceTabs", { count: ws.session.tabs.length }) });
+          // Dropping the oldest workspace at the limit is said, with Undo
+          if (dropped) toast(`${msg} ${t("palette.workspaceDropped", { name: dropped.name })}`, "info", UNDO_MS, { label: t("common.undo"), run: undo });
+          else toast(msg, "success", 2000);
         },
       });
     }
@@ -875,13 +880,15 @@
               onpointermove={(e) => {
                 if (e.movementX || e.movementY) selected = i;
               }}
-              onclick={(e) => execute(item, e.shiftKey)}
+              onclick={(e) => execute(item, e.shiftKey && !item.id.startsWith("workspace:"))}
             >
               <Icon name={item.icon} size={15} class={active ? "text-link" : "text-muted"} />
               <div class="min-w-0 flex-1">
                 <div class="truncate font-medium">{item.label}</div>
                 {#if item.detail}
-                  <div class="truncate font-mono text-xs text-muted" dir="ltr">{item.detail}</div>
+                  <!-- Hosts and commands read left to right; other details follow their own text -->
+                  {@const code = item.category === "profile" || item.category === "snippet"}
+                  <div class="truncate text-xs text-muted {code ? 'font-mono' : ''}" dir={code ? "ltr" : "auto"}>{item.detail}</div>
                 {/if}
               </div>
               <!-- In the shortcut list every item has the same category: not repeated on each row -->

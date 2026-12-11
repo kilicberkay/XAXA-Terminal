@@ -130,5 +130,13 @@
   "profile.removeTag": "Удалить тег {tag}",
   "profile.tagTooLong": "Тег может содержать не более {max} символов.",
   "profile.tagsTooMany": "Не более {max} тегов.",
-  "profile.notes": "Заметки"
+  "profile.notes": "Заметки",
+  "profile.expectTitle": "Ожидание / Автоответ",
+  "profile.expectMatchPlaceholder": "Совпадение (напр., Password:)",
+  "profile.expectSendPlaceholder": "Отправить (напр., enable\\r)",
+  "profile.expectMatch": "Правило {n}: ожидаемый текст",
+  "profile.expectSend": "Правило {n}: текст для отправки",
+  "profile.expectOnce": "Отвечать один раз за сеанс",
+  "profile.expectOnceRule": "Правило {n}: отвечать один раз за сеанс",
+  "profile.expectRemove": "Удалить правило {n}"
 }

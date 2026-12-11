@@ -211,5 +211,6 @@
   },
   "fm.moveSourceKept": "«{name}» не удалён: некоторые элементы не были перемещены (см. «Передачи»).",
   "fm.bookmarkThis": "Добавить эти папки в закладки",
-  "fm.bookmarkRemoveCurrent": "Удалить закладку на эти папки"
+  "fm.bookmarkRemoveCurrent": "Удалить закладку на эти папки",
+  "fm.bookmarkRemoved": "Закладка удалена: {name}"
 }

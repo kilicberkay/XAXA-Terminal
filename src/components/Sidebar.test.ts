@@ -56,6 +56,7 @@ beforeEach(() => {
   });
   Object.assign(app, {
     profiles: structuredClone(PROFILES),
+    profilesStatus: "ready",
     shells: [
       { id: "/bin/bash", name: "bash", path: "/bin/bash", args: [] },
       { id: "/usr/bin/zsh", name: "zsh", path: "/usr/bin/zsh", args: [] },
@@ -121,6 +122,25 @@ describe("Sidebar — profile list", () => {
     app.profiles = [];
     render(Sidebar);
     expect(screen.getByText(/No saved sessions yet/)).toBeTruthy();
+  });
+
+  it("shows loading until the first load, and an error with Retry instead of the empty state when it fails", async () => {
+    app.profiles = [];
+    app.profilesStatus = "loading";
+    render(Sidebar);
+    expect(within(nav()).getByRole("status").textContent).toBe("Loading…");
+    expect(screen.queryByText(/No saved sessions yet/)).toBeNull();
+
+    app.profilesStatus = "error";
+    await flush();
+    expect(within(nav()).getByRole("alert").textContent).toBe("Saved sessions could not be loaded.");
+    expect(screen.queryByText(/No saved sessions yet/)).toBeNull();
+    // Retry loads the list again
+    await fireEvent.click(within(nav()).getByRole("button", { name: "Try again" }));
+    await flush();
+    expect(ipc.called("profiles_list")).toBe(true);
+    expect(app.profilesStatus).toBe("ready");
+    expect(visibleNames()).toContain("web-1");
   });
 });
 

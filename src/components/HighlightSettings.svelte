@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
   import { t } from "../lib/i18n.svelte";
+  import { toast, UNDO_MS } from "../lib/toast.svelte";
   import {
     compileRules,
     HIGHLIGHT_COLORS,
@@ -125,6 +126,13 @@
     clearTimeout(timers.get(rule.id));
     timers.delete(rule.id);
     delete shown[rule.id];
+    toast(t("highlight.removed"), "info", UNDO_MS, {
+      label: t("common.undo"),
+      run: () => {
+        const rules = settings.highlightRules;
+        if (!rules.some((r) => r.id === rule.id)) rules.splice(Math.min(i, rules.length), 0, rule);
+      },
+    });
     await tick();
     // The next row (now at the same index), else the previous one, else Add
     const next = settings.highlightRules[i] ?? settings.highlightRules[i - 1];

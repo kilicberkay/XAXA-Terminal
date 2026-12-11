@@ -130,5 +130,13 @@
   "profile.removeTag": "Hapus tag {tag}",
   "profile.tagTooLong": "Tag maksimal {max} karakter.",
   "profile.tagsTooMany": "Maksimal {max} tag.",
-  "profile.notes": "Catatan"
+  "profile.notes": "Catatan",
+  "profile.expectTitle": "Tunggu / Balas otomatis",
+  "profile.expectMatchPlaceholder": "Cocokkan (mis. Password:)",
+  "profile.expectSendPlaceholder": "Kirim (mis. enable\\r)",
+  "profile.expectMatch": "Aturan {n}: teks yang ditunggu",
+  "profile.expectSend": "Aturan {n}: teks yang dikirim",
+  "profile.expectOnce": "Balas hanya sekali per sesi",
+  "profile.expectOnceRule": "Aturan {n}: balas hanya sekali per sesi",
+  "profile.expectRemove": "Hapus aturan {n}"
 }

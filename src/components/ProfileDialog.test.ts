@@ -521,6 +521,18 @@ describe("ProfileDialog — new session", () => {
     expect(box.closest("details")?.open).toBe(true);
   });
 
+  it("expect / auto-respond rules: translated heading, every field named by its rule", async () => {
+    render(ProfileDialog, { profile: prof({ id: "s1", expectRules: [{ pattern: "Password:", send: "x", once: true }] }), onclose: vi.fn() });
+    expect(screen.getByText("Expect / Auto-respond")).toBeTruthy();
+    expect((screen.getByRole("textbox", { name: "Rule 1: text to wait for" }) as HTMLInputElement).value).toBe("Password:");
+    expect(screen.getByRole("textbox", { name: "Rule 1: text to send" }).getAttribute("placeholder")).toBe("Send (e.g. enable\\r)");
+    const once = screen.getByRole("checkbox", { name: "Rule 1: respond only once per session" }) as HTMLInputElement;
+    expect(once.checked).toBe(true);
+    expect(once.closest("label")?.getAttribute("title")).toBe("Respond only once per session");
+    await fireEvent.click(screen.getByRole("button", { name: "Remove rule 1" }));
+    expect(screen.queryByRole("textbox", { name: "Rule 1: text to wait for" })).toBeNull();
+  });
+
   it("switching the protocol to FTP / Telnet updates the default port and saves the protocol", async () => {
     render(ProfileDialog, { profile: null, onclose: vi.fn() });
     const proto = screen.getByLabelText("Protocol") as HTMLSelectElement;

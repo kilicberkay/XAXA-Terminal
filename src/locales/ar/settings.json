@@ -168,5 +168,6 @@
   "settings.programTabTitleHelp": "يمكن لبرامج مثل htop أو vim إعادة تسمية علامة التبويب واللوحة (عنوان OSC). عند الإيقاف تحتفظ علامة التبويب باسم الجلسة ويظهر عنوان البرنامج في التلميح.",
   "settings.shortcutAltWarning": "{keys} مفتاح تستخدمه الصدفة أيضًا (مثل Alt+B / Alt+F للتنقل بين الكلمات): في الطرفية يأخذه هذا الاختصار من الصدفة.",
   "settings.shortcutFmSwitchPane": "مدير الملفات: الانتقال من اللوحة المحلية إلى البعيدة (Tab في اللوحة البعيدة يخرج من مدير الملفات)",
-  "settings.shortcutResetAll": "إعادة تعيين الكل"
+  "settings.shortcutResetAll": "إعادة تعيين الكل",
+  "settings.shortcutsResetDone": "أُعيدت كل الاختصارات إلى قيمها الافتراضية."
 }

@@ -30,5 +30,9 @@
   "status.github": "GitHub",
   "status.snippets": "命令片段",
   "status.history": "历史记录",
-  "status.releaseNotes": "v{version} 发行说明"
+  "status.releaseNotes": "v{version} 发行说明",
+  "status.multiExecOff": "关闭多终端同步",
+  "status.multiExecOffShort": "关闭",
+  "status.broadcastAllShort": "全部",
+  "status.broadcastNoneShort": "无"
 }
