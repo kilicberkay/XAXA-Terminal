@@ -1293,6 +1293,7 @@ pub(crate) async fn download_to_file<B: AsRef<[u8]>, E: std::fmt::Display>(
 
     // A fixed-length name: appending to a long file name could exceed the file system's name limit.
     let part = local.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()));
+    let _cleanup = RemovePart(&part);
     let result = async {
         let mut file = tokio::fs::File::create_new(&part)
             .await
@@ -1327,15 +1328,17 @@ pub(crate) async fn download_to_file<B: AsRef<[u8]>, E: std::fmt::Display>(
         Ok::<_, String>(done)
     }
     .await;
-    match result {
-        Ok(done) => {
-            progress(done, total.max(done));
-            Ok(())
-        }
-        Err(e) => {
-            let _ = tokio::fs::remove_file(&part).await;
-            Err(e)
-        }
+    let done = result?;
+    progress(done, total.max(done));
+    Ok(())
+}
+
+/// Removes the download part on every exit, including a dropped future (app exit); after the rename it is gone.
+struct RemovePart<'a>(&'a Path);
+
+impl Drop for RemovePart<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0);
     }
 }
 
@@ -1557,6 +1560,26 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(err, "S3 download failed: reset");
+        assert_eq!(std::fs::read(&local).unwrap(), b"old content");
+        assert!(part_files(dir.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn dropped_download_removes_its_part() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("file.txt");
+        std::fs::write(&local, b"old content").unwrap();
+        let first: Vec<Result<&[u8], String>> = vec![Ok(b"partial")];
+        let body = futures_util::stream::iter(first).chain(futures_util::stream::pending());
+        let mut download = Box::pin(download_to_file(body, 100, &local, "S3", |_, _| {}));
+        // Run the download until its part exists, then drop it mid-transfer.
+        while part_files(dir.path()).is_empty() {
+            tokio::select! {
+                r = &mut download => panic!("download finished: {r:?}"),
+                _ = tokio::time::sleep(Duration::from_millis(5)) => {}
+            }
+        }
+        drop(download);
         assert_eq!(std::fs::read(&local).unwrap(), b"old content");
         assert!(part_files(dir.path()).is_empty());
     }
