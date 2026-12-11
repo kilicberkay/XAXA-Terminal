@@ -149,11 +149,11 @@ opt-level = 3
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
 
-# Drag-out as virtual files (src/drag_out/win.rs); both are already in the tree via tauri/wry.
+# Drag-out as virtual files (src/drag_out/win.rs).
 # windows-core is needed by the `#[implement]` macro of `windows`.
 [target.'cfg(windows)'.dependencies]
-windows-core = "0.62"
-windows = { version = "0.62", features = [
+windows-core = "0.101"
+windows = { version = "0.101", features = [
     "Win32_Graphics_Gdi",
     "Win32_Storage_FileSystem",
     "Win32_System_Com_Marshal",
