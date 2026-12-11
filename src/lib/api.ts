@@ -773,6 +773,8 @@ export const api = {
   /** Image preview: base64 of a local file up to 5 MiB (like sftpReadBytes) */
   fsReadBytes: (path: string) => invoke<string>("fs_read_bytes", { path }),
   fsWriteText: (path: string, content: string) => invoke<void>("fs_write_text", { path, content }),
+  /** Pasted clipboard image (PNG/JPEG/GIF/WebP) as an owner-only temp file; returns its path */
+  fsWriteTempImage: (data: ArrayBuffer) => invoke<string>("fs_write_temp_image", data),
   /** Opens the system file manager showing this local path */
   fsReveal: (path: string) => invoke<void>("fs_reveal", { path }),
 

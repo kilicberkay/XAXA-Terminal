@@ -40,6 +40,7 @@
   "err.fs.readDir": "Impossible de lire le dossier : {error}",
   "err.fs.targetIsDir": "La cible est un dossier : {path}",
   "err.fs.tooBig": "Le fichier est trop volumineux",
+  "err.fs.notImage": "Seules les images PNG, JPEG, GIF et WebP peuvent être collées",
   "err.fs.unsafeName": "Nom de fichier dangereux : {name}",
   "err.fs.write": "Écriture impossible : {error}",
   "err.fs.writePath": "Impossible d’écrire le fichier ({path}) : {error}",

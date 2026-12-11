@@ -40,6 +40,7 @@
   "err.fs.readDir": "Couldn't read the folder: {error}",
   "err.fs.targetIsDir": "The target is a folder: {path}",
   "err.fs.tooBig": "File is too large",
+  "err.fs.notImage": "Only PNG, JPEG, GIF and WebP images can be pasted",
   "err.fs.unsafeName": "Unsafe file name: {name}",
   "err.fs.write": "Couldn't write: {error}",
   "err.fs.writePath": "Couldn't write the file ({path}): {error}",

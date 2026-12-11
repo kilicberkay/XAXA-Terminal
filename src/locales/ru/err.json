@@ -40,6 +40,7 @@
   "err.fs.readDir": "Не удалось прочитать папку: {error}",
   "err.fs.targetIsDir": "Целевой объект — папка: {path}",
   "err.fs.tooBig": "Файл слишком большой",
+  "err.fs.notImage": "Можно вставлять только изображения PNG, JPEG, GIF и WebP",
   "err.fs.unsafeName": "Небезопасное имя файла: {name}",
   "err.fs.write": "Не удалось записать: {error}",
   "err.fs.writePath": "Не удалось записать файл ({path}): {error}",

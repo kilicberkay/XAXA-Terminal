@@ -40,6 +40,7 @@
   "err.fs.readDir": "Tidak dapat membaca folder: {error}",
   "err.fs.targetIsDir": "Targetnya adalah folder: {path}",
   "err.fs.tooBig": "Berkas terlalu besar",
+  "err.fs.notImage": "Hanya gambar PNG, JPEG, GIF, dan WebP yang dapat ditempelkan",
   "err.fs.unsafeName": "Nama berkas tidak aman: {name}",
   "err.fs.write": "Gagal menulis: {error}",
   "err.fs.writePath": "Tidak dapat menulis berkas ({path}): {error}",

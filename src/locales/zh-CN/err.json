@@ -40,6 +40,7 @@
   "err.fs.readDir": "无法读取文件夹：{error}",
   "err.fs.targetIsDir": "目标是一个文件夹：{path}",
   "err.fs.tooBig": "文件过大",
+  "err.fs.notImage": "只能粘贴 PNG、JPEG、GIF 和 WebP 图片",
   "err.fs.unsafeName": "不安全的文件名：{name}",
   "err.fs.write": "无法写入：{error}",
   "err.fs.writePath": "无法写入文件（{path}）：{error}",

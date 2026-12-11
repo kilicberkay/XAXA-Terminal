@@ -40,6 +40,7 @@
   "err.fs.readDir": "Der Ordner konnte nicht gelesen werden: {error}",
   "err.fs.targetIsDir": "Das Ziel ist ein Ordner: {path}",
   "err.fs.tooBig": "Die Datei ist zu groß",
+  "err.fs.notImage": "Nur PNG-, JPEG-, GIF- und WebP-Bilder können eingefügt werden",
   "err.fs.unsafeName": "Unsicherer Dateiname: {name}",
   "err.fs.write": "Schreiben fehlgeschlagen: {error}",
   "err.fs.writePath": "Die Datei konnte nicht geschrieben werden ({path}): {error}",

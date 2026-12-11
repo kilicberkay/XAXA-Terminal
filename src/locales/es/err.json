@@ -40,6 +40,7 @@
   "err.fs.readDir": "No se pudo leer la carpeta: {error}",
   "err.fs.targetIsDir": "El destino es una carpeta: {path}",
   "err.fs.tooBig": "El archivo es demasiado grande",
+  "err.fs.notImage": "Solo se pueden pegar imágenes PNG, JPEG, GIF y WebP",
   "err.fs.unsafeName": "Nombre de archivo no seguro: {name}",
   "err.fs.write": "No se pudo escribir: {error}",
   "err.fs.writePath": "No se pudo escribir el archivo ({path}): {error}",
