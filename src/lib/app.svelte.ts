@@ -780,6 +780,35 @@ export function openProfile(
   return Promise.resolve();
 }
 
+/** A hand-typed target's saved profile: matching protocol (match), same host in any case, same port if one was typed */
+function findSaved(target: { host: string; port: number; portGiven: boolean }, match: (p: Profile) => boolean): Profile | undefined {
+  const h = target.host.toLowerCase();
+  return app.profiles.find((p) => match(p) && p.host.toLowerCase() === h && (!target.portGiven || p.port === target.port));
+}
+
+/** Unsaved SSH/SFTP tab from a typed target (agent auth unless a key file was given) */
+function openQuickSsh(host: string, port: number, username: string, keyPath: string | null, sftp: boolean, fmPaths?: { remote: string }): void {
+  const req: ConnectRequest = {
+    host,
+    port,
+    username,
+    auth: keyPath ? "key" : "agent",
+    keyPath,
+    profileId: null,
+    secret: null,
+    saveSecret: false,
+    jumpProfileId: null,
+  };
+  const title = sftp ? `SFTP: ${username}@${host}` : `${username}@${host}`;
+  void connectTab(addTab({ kind: sftp ? "sftp" : "ssh", title, req, offerSave: true, ...(fmPaths ? { fmPaths } : {}) }));
+}
+
+/** Unsaved FTP/FTPS/FTPES tab from a typed target */
+function openQuickFtp(protocol: FtpConnectRequest["protocol"], host: string, port: number, username: string, fmPaths?: { remote: string }): void {
+  const ftpReq: FtpConnectRequest = { host, port, protocol, username, profileId: null, secret: null, saveSecret: false };
+  void connectFtpTab(addTab({ kind: "ftp", title: `${username}@${host}`, ftpReq, offerSave: true, ...(fmPaths ? { fmPaths } : {}) }));
+}
+
 /**
  * Quick connect: if the input is a saved profile name, that profile opens. Supports URI schemes
  * (`ssh://`, `sftp://`, `ftp://`, `ftps://`, `ftpes://`, `telnet://`) as well as `[user@]host[:port]` and
@@ -795,21 +824,16 @@ export function quickConnect(text: string): boolean {
   const parsed = parseQuickConnectUri(text);
   if (!parsed) return false;
   const { protocol, sftp, username, host, port, portGiven, keyPath, path } = parsed;
-  const h = host.toLowerCase();
 
   if (protocol === "telnet") {
-    const saved = app.profiles.find(
-      (p) => p.protocol === "telnet" && p.host.toLowerCase() === h && (!portGiven || p.port === port),
-    );
+    const saved = findSaved(parsed, (p) => p.protocol === "telnet");
     if (saved) void openProfile(saved, "ssh");
     else addTab({ kind: "telnet", title: portGiven && port !== 23 ? `${bracketHost(host)}:${port}` : host, telnet: { host, port }, offerSave: true });
     return true;
   }
 
   if (protocol === "vnc") {
-    const saved = app.profiles.find(
-      (p) => p.protocol === "vnc" && p.host.toLowerCase() === h && (!portGiven || p.port === port),
-    );
+    const saved = findSaved(parsed, (p) => p.protocol === "vnc");
     if (saved) void openProfile(saved, "ssh");
     else {
       void openVnc(
@@ -822,9 +846,7 @@ export function quickConnect(text: string): boolean {
 
   if (protocol === "rdp") {
     if (!username) {
-      const saved = app.profiles.find(
-        (p) => p.protocol === "rdp" && p.host.toLowerCase() === h && (!portGiven || p.port === port),
-      );
+      const saved = findSaved(parsed, (p) => p.protocol === "rdp");
       if (saved) void openProfile(saved, "ssh");
       else app.editor = { profile: null, draft: { name: host, protocol: "rdp", host, port } };
       return true;
@@ -837,118 +859,72 @@ export function quickConnect(text: string): boolean {
     return true;
   }
 
-  if (isFileProtocol(protocol)) {
-    if (protocol === "s3") {
-      const endpoint = `https://${bracketHost(host)}${portGiven && port !== 443 ? `:${port}` : ""}`;
-      const bucket = path ? path.replace(/^\/+/, "").split("/")[0] || null : null;
-      if (!username) {
-        const saved = app.profiles.find(
-          (p) => p.protocol === "s3" && (p.s3?.endpoint || p.host).toLowerCase().includes(h),
-        );
-        if (saved) void openProfile(saved, "ssh", path ? { remote: path } : undefined);
-        else app.editor = { profile: null, draft: { name: host, protocol: "s3", host, port, s3: { endpoint, region: "us-east-1", bucket, pathStyle: false } } };
-        return true;
-      }
-      const s3Req: S3ConnectRequest = {
-        endpoint,
-        region: "us-east-1",
-        bucket,
-        pathStyle: false,
-        accessKey: username,
-        profileId: null,
-        secret: null,
-        saveSecret: false,
-      };
-      void connectS3Tab(
-        addTab({
-          kind: "s3",
-          title: bucket ? `${host}/${bucket}` : host,
-          s3Req,
-          offerSave: true,
-        }),
-      );
-      return true;
-    }
-    if (protocol === "webdav" || protocol === "webdavs") {
-      if (!username) {
-        const saved = app.profiles.find(
-          (p) => p.protocol === protocol && p.host.toLowerCase() === h && (!portGiven || p.port === port),
-        );
-        if (saved) void openProfile(saved, "ssh", path ? { remote: path } : undefined);
-        else app.editor = { profile: null, draft: { name: host, protocol, host, port, ...(path ? { webdavPath: path } : {}) } };
-        return true;
-      }
-      const webdavReq: WebDavConnectRequest = {
-        host,
-        port,
-        tls: protocol === "webdavs",
-        basePath: path,
-        username,
-        profileId: null,
-        secret: null,
-        saveSecret: false,
-      };
-      void connectWebDavTab(
-        addTab({
-          kind: "webdav",
-          title: `${username}@${host}`,
-          webdavReq,
-          offerSave: true,
-        }),
-      );
-      return true;
-    }
+  const remote = path ? { remote: path } : undefined;
+  if (protocol === "s3") {
+    const endpoint = `https://${bracketHost(host)}${portGiven && port !== 443 ? `:${port}` : ""}`;
+    const bucket = path ? path.replace(/^\/+/, "").split("/")[0] || null : null;
     if (!username) {
+      const h = host.toLowerCase();
       const saved = app.profiles.find(
-        (p) => p.protocol === protocol && p.host.toLowerCase() === h && (!portGiven || p.port === port),
+        (p) => p.protocol === "s3" && (p.s3?.endpoint || p.host).toLowerCase().includes(h),
       );
-      if (saved) void openProfile(saved, "ssh", path ? { remote: path } : undefined);
-      else app.editor = { profile: null, draft: { name: host, protocol, host, port } };
+      if (saved) void openProfile(saved, "ssh", remote);
+      else app.editor = { profile: null, draft: { name: host, protocol: "s3", host, port, s3: { endpoint, region: "us-east-1", bucket, pathStyle: false } } };
       return true;
     }
-    const ftpReq: FtpConnectRequest = {
+    const s3Req: S3ConnectRequest = {
+      endpoint,
+      region: "us-east-1",
+      bucket,
+      pathStyle: false,
+      accessKey: username,
+      profileId: null,
+      secret: null,
+      saveSecret: false,
+    };
+    void connectS3Tab(addTab({ kind: "s3", title: bucket ? `${host}/${bucket}` : host, s3Req, offerSave: true }));
+    return true;
+  }
+
+  if (protocol === "webdav" || protocol === "webdavs") {
+    if (!username) {
+      const saved = findSaved(parsed, (p) => p.protocol === protocol);
+      if (saved) void openProfile(saved, "ssh", remote);
+      else app.editor = { profile: null, draft: { name: host, protocol, host, port, ...(path ? { webdavPath: path } : {}) } };
+      return true;
+    }
+    const webdavReq: WebDavConnectRequest = {
       host,
       port,
-      protocol: protocol as "ftp" | "ftps" | "ftpes",
+      tls: protocol === "webdavs",
+      basePath: path,
       username,
       profileId: null,
       secret: null,
       saveSecret: false,
     };
-    void connectFtpTab(
-      addTab({
-        kind: "ftp",
-        title: `${username}@${host}`,
-        ftpReq,
-        offerSave: true,
-        ...(path ? { fmPaths: { remote: path } } : {}),
-      }),
-    );
+    void connectWebDavTab(addTab({ kind: "webdav", title: `${username}@${host}`, webdavReq, offerSave: true }));
+    return true;
+  }
+
+  if (protocol === "ftp" || protocol === "ftps" || protocol === "ftpes") {
+    if (!username) {
+      const saved = findSaved(parsed, (p) => p.protocol === protocol);
+      if (saved) void openProfile(saved, "ssh", remote);
+      else app.editor = { profile: null, draft: { name: host, protocol, host, port } };
+      return true;
+    }
+    openQuickFtp(protocol, host, port, username, remote);
     return true;
   }
 
   if (!username) {
-    const saved = app.profiles.find(
-      (p) => (!p.protocol || p.protocol === "ssh") && p.host.toLowerCase() === h && (!portGiven || p.port === port),
-    );
-    if (saved) void openProfile(saved, sftp ? "sftp" : "ssh", sftp && path ? { remote: path } : undefined);
+    const saved = findSaved(parsed, (p) => !p.protocol || p.protocol === "ssh");
+    if (saved) void openProfile(saved, sftp ? "sftp" : "ssh", sftp ? remote : undefined);
     else app.editor = { profile: null, draft: { name: host, host, port, ...(keyPath ? { auth: "key", keyPath } : {}) } };
     return true;
   }
-  const req: ConnectRequest = {
-    host,
-    port,
-    username,
-    auth: keyPath ? "key" : "agent",
-    keyPath,
-    profileId: null,
-    secret: null,
-    saveSecret: false,
-    jumpProfileId: null,
-  };
-  const kind = sftp ? "sftp" : "ssh";
-  const title = sftp ? `SFTP: ${username}@${host}` : `${username}@${host}`;
-  void connectTab(addTab({ kind, title, req, offerSave: true, ...(sftp && path ? { fmPaths: { remote: path } } : {}) }));
+  openQuickSsh(host, port, username, keyPath, sftp, sftp ? remote : undefined);
   return true;
 }
 
@@ -968,10 +944,7 @@ export function applyLaunchRequest(req: LaunchRequest): void {
     return;
   }
   if (req.kind === "telnet") {
-    const h = req.host.toLowerCase();
-    const saved = app.profiles.find(
-      (p) => p.protocol === "telnet" && p.host.toLowerCase() === h && (!req.portGiven || p.port === req.port),
-    );
+    const saved = findSaved(req, (p) => p.protocol === "telnet");
     if (saved) void openProfile(saved, "ssh");
     else {
       const title = req.portGiven ? `${bracketHost(req.host)}:${req.port}` : req.host;
@@ -980,15 +953,8 @@ export function applyLaunchRequest(req: LaunchRequest): void {
     return;
   }
   if (req.kind === "ftp") {
-    const h = req.host.toLowerCase();
     const fmPaths = req.remotePath ? { remote: req.remotePath } : undefined;
-    const saved = app.profiles.find(
-      (p) =>
-        p.protocol === req.protocol &&
-        p.host.toLowerCase() === h &&
-        (!req.portGiven || p.port === req.port) &&
-        (!req.username || p.username === req.username),
-    );
+    const saved = findSaved(req, (p) => p.protocol === req.protocol && (!req.username || p.username === req.username));
     if (saved) {
       void openProfile(saved, "ssh", fmPaths);
       return;
@@ -997,33 +963,17 @@ export function applyLaunchRequest(req: LaunchRequest): void {
       app.editor = { profile: null, draft: { name: req.host, host: req.host, port: req.port, protocol: req.protocol } };
       return;
     }
-    const ftpReq: FtpConnectRequest = {
-      host: req.host,
-      port: req.port,
-      protocol: req.protocol,
-      username: req.username,
-      profileId: null,
-      secret: null,
-      saveSecret: false,
-    };
-    void connectFtpTab(
-      addTab({ kind: "ftp", title: `${req.username}@${req.host}`, ftpReq, offerSave: true, ...(fmPaths ? { fmPaths } : {}) }),
-    );
+    openQuickFtp(req.protocol, req.host, req.port, req.username, fmPaths);
     return;
   }
   // req.kind === "ssh" (SSH or SFTP)
-  const h = req.host.toLowerCase();
-  const kind = req.sftp ? "sftp" : "ssh";
   const fmPaths = req.sftp && req.remotePath ? { remote: req.remotePath } : undefined;
-  const saved = app.profiles.find(
-    (p) =>
-      (!p.protocol || p.protocol === "ssh") &&
-      p.host.toLowerCase() === h &&
-      (!req.portGiven || p.port === req.port) &&
-      (!req.username || (p.username === req.username && !req.keyPath)),
+  const saved = findSaved(
+    req,
+    (p) => (!p.protocol || p.protocol === "ssh") && (!req.username || (p.username === req.username && !req.keyPath)),
   );
   if (saved) {
-    void openProfile(saved, kind, fmPaths);
+    void openProfile(saved, req.sftp ? "sftp" : "ssh", fmPaths);
     return;
   }
   if (!req.username) {
@@ -1033,19 +983,7 @@ export function applyLaunchRequest(req: LaunchRequest): void {
     };
     return;
   }
-  const connectReq: ConnectRequest = {
-    host: req.host,
-    port: req.port,
-    username: req.username,
-    auth: req.keyPath ? "key" : "agent",
-    keyPath: req.keyPath,
-    profileId: null,
-    secret: null,
-    saveSecret: false,
-    jumpProfileId: null,
-  };
-  const title = req.sftp ? `SFTP: ${req.username}@${req.host}` : `${req.username}@${req.host}`;
-  void connectTab(addTab({ kind, title, req: connectReq, offerSave: true, ...(fmPaths ? { fmPaths } : {}) }));
+  openQuickSsh(req.host, req.port, req.username, req.keyPath, req.sftp, fmPaths);
 }
 
 /** Drains and executes pending CLI / URI launch requests from the backend */
