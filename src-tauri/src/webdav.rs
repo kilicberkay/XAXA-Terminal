@@ -1,6 +1,5 @@
 //! WebDAV / WebDAVS backend (Nextcloud, ownCloud, Synology/QNAP NAS, Apache/nginx mod_dav).
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
 
 use base64::Engine as _;
@@ -23,7 +22,7 @@ use crate::s3::{
     aws_uri_encode, clean_virtual_path, download_to_file, install_rustls_provider,
     parse_iso8601_mtime, progress_body, push_xml_ref, read_capped_text,
 };
-use crate::sftp::emit_progress;
+use crate::sftp::{emit_progress, require_absolute};
 use crate::types::{
     CmdResult, EntryKind, FileEntry, days_from_civil, percent_decode, sort_entries,
 };
@@ -678,6 +677,7 @@ pub async fn webdav_download(
     local_path: String,
     transfer_id: String,
 ) -> CmdResult<()> {
+    let local = require_absolute(&local_path)?;
     let conn = state.get(&conn_id)?;
     let url = conn.url_for(&remote_path, false)?;
     let headers = conn.base_headers()?;
@@ -698,7 +698,7 @@ pub async fn webdav_download(
     download_to_file(
         resp.bytes_stream(),
         total,
-        Path::new(&local_path),
+        &local,
         "WebDAV",
         |done, total| emit_progress(&app, &transfer_id, done, total, current),
     )
@@ -714,11 +714,12 @@ pub async fn webdav_upload(
     remote_path: String,
     transfer_id: String,
 ) -> CmdResult<()> {
+    let local = require_absolute(&local_path)?;
     let conn = state.get(&conn_id)?;
     let url = conn.url_for(&remote_path, false)?;
     let mut headers = conn.base_headers()?;
 
-    let file = tokio::fs::File::open(&local_path)
+    let file = tokio::fs::File::open(&local)
         .await
         .map_err(|e| format!("Failed to open local file: {e}"))?;
     let meta = file
@@ -726,7 +727,7 @@ pub async fn webdav_upload(
         .await
         .map_err(|e| format!("Failed to stat local file: {e}"))?;
     let total = meta.len();
-    let current = Path::new(&local_path)
+    let current = local
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or(&remote_path)

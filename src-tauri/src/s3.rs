@@ -22,7 +22,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::secrets;
-use crate::sftp::{TEXT_LIMIT, emit_progress};
+use crate::sftp::{TEXT_LIMIT, emit_progress, require_absolute};
 use crate::types::{CmdResult, EntryKind, FileEntry, civil, days_from_civil, sort_entries};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -1384,6 +1384,7 @@ pub async fn s3_download(
     local_path: String,
     transfer_id: String,
 ) -> CmdResult<()> {
+    let local = require_absolute(&local_path)?;
     let conn = state.get(&conn_id)?;
     let (bucket, key) = require_bucket_path(&remote_path)?;
     if key.is_empty() {
@@ -1401,13 +1402,9 @@ pub async fn s3_download(
 
     let total = resp.content_length().unwrap_or(0);
     let current = key.rsplit('/').next().unwrap_or(&key);
-    download_to_file(
-        resp.bytes_stream(),
-        total,
-        Path::new(&local_path),
-        "S3",
-        |done, total| emit_progress(&app, &transfer_id, done, total, current),
-    )
+    download_to_file(resp.bytes_stream(), total, &local, "S3", |done, total| {
+        emit_progress(&app, &transfer_id, done, total, current)
+    })
     .await
 }
 
@@ -1420,13 +1417,14 @@ pub async fn s3_upload(
     remote_path: String,
     transfer_id: String,
 ) -> CmdResult<()> {
+    let local = require_absolute(&local_path)?;
     let conn = state.get(&conn_id)?;
     let (bucket, key) = require_bucket_path(&remote_path)?;
     if key.is_empty() {
         return Err("err.fs.invalidPath".into());
     }
 
-    let file = tokio::fs::File::open(&local_path)
+    let file = tokio::fs::File::open(&local)
         .await
         .map_err(|e| format!("Failed to open local file: {e}"))?;
     let meta = file
@@ -1434,7 +1432,7 @@ pub async fn s3_upload(
         .await
         .map_err(|e| format!("Failed to stat local file: {e}"))?;
     let total = meta.len();
-    let current = Path::new(&local_path)
+    let current = local
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or(&key)
