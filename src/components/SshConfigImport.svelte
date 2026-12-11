@@ -520,7 +520,7 @@
     </div>
   {/if}
   {#if loading}
-    <p class="empty"><Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}</p>
+    <p class="empty" role="status"><Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}</p>
   {:else if loadError}
     <div class="empty" role="alert">
       <Icon name="alert" class="text-danger" />
