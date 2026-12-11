@@ -28,12 +28,11 @@ use tokio::sync::{Mutex as AsyncMutex, Semaphore, SemaphorePermit, watch};
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
-use crate::secrets;
-use crate::sftp::{PAUSED, Part, RUN, SftpState, io_err};
-use crate::types::{CmdResult, EntryKind, FileEntry};
+use crate::sftp::{PAUSED, Part, RUN, SftpState, TEXT_LIMIT, emit_progress, io_err};
+use crate::types::{CmdResult, EntryKind, FileEntry, sort_entries};
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const OP_TIMEOUT: Duration = Duration::from_secs(30);
 const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Passive data connection: a firewall that drops the passive ports would otherwise stall until the OS gives up
@@ -274,7 +273,6 @@ async fn probe(session: &mut FtpSession, mode: &DataMode) -> bool {
     }
     usable
 }
-const TEXT_LIMIT: u64 = 5 * 1024 * 1024;
 // 256 KiB: a quarter of the per-chunk overhead of 64 KiB (tokio::fs blocking-pool hops, step timers), ~2x on loopback;
 // no change once latency-bound (benchmarks/findings/14-transfer-tuning-ftp.md).
 const TRANSFER_CHUNK: usize = 256 * 1024;
@@ -1074,27 +1072,6 @@ struct FtpClosed<'a> {
     reason: &'a str,
 }
 
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct TransferProgress<'a> {
-    transfer_id: &'a str,
-    done: u64,
-    total: u64,
-    current: &'a str,
-}
-
-fn emit_progress(app: &AppHandle, transfer_id: &str, done: u64, total: u64, current: &str) {
-    let _ = app.emit(
-        "transfer-progress",
-        TransferProgress {
-            transfer_id,
-            done,
-            total,
-            current,
-        },
-    );
-}
-
 // ---------- TLS configuration ----------
 
 /// The server certificate the verifier refused; the trust prompt shows it and can pin it for this host:port.
@@ -1773,12 +1750,12 @@ fn parse_list_line(dir: &str, line: &str) -> Option<FileEntry> {
 }
 
 fn parse_list_output(dir: &str, lines: &[String]) -> Vec<FileEntry> {
-    sort_entries(
-        lines
-            .iter()
-            .filter_map(|line| parse_list_line(dir, line))
-            .collect(),
-    )
+    let mut entries: Vec<FileEntry> = lines
+        .iter()
+        .filter_map(|line| parse_list_line(dir, line))
+        .collect();
+    sort_entries(&mut entries);
+    entries
 }
 
 /// Parses an MLSD line (RFC 3659: `fact=value;...; name`, exact UTC times); the folder's own and parent entries are skipped.
@@ -1837,17 +1814,6 @@ fn parse_mlsd_line(dir: &str, line: &str) -> Option<FileEntry> {
     Some(entry)
 }
 
-fn sort_entries(mut entries: Vec<FileEntry>) -> Vec<FileEntry> {
-    entries.sort_by_cached_key(|e| {
-        (
-            e.kind != EntryKind::Dir,
-            e.name.to_lowercase(),
-            e.name.clone(),
-        )
-    });
-    entries
-}
-
 // ---------- Generic stream operations (shared by Plain & TLS) ----------
 
 /// Lists a folder with the connection's listing command. A command the server turns out not to support is replaced
@@ -1874,12 +1840,12 @@ async fn list_with<T: TokioTlsStream + Send>(
     if *mode == Listing::Mlsd {
         match stream.mlsd(Some(path)).await {
             Ok(lines) => {
-                return Ok(sort_entries(
-                    lines
-                        .iter()
-                        .filter_map(|line| parse_mlsd_line(path, line))
-                        .collect(),
-                ));
+                let mut entries: Vec<FileEntry> = lines
+                    .iter()
+                    .filter_map(|line| parse_mlsd_line(path, line))
+                    .collect();
+                sort_entries(&mut entries);
+                return Ok(entries);
             }
             // FEAT advertised MLST but MLSD itself is not implemented.
             Err(FtpError::UnexpectedResponse(r)) if matches!(r.status.code(), 500 | 502 | 504) => {
@@ -3302,8 +3268,7 @@ pub async fn ftp_connect(
         && let (Some(id), Some(secret)) = (req.profile_id.clone(), req.secret.clone())
         && !secret.is_empty()
     {
-        let secret = Zeroizing::new(secret);
-        let _ = tokio::task::spawn_blocking(move || secrets::set(&id, &secret)).await;
+        crate::ssh::save_secret(Some(id), Some(Zeroizing::new(secret))).await;
     }
 
     let conn_id = Uuid::new_v4().to_string();

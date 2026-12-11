@@ -10,10 +10,10 @@ use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{mpsc, watch};
 
+use crate::net::CONNECT_TIMEOUT;
 use crate::term::{self, TermHandle, Terminals};
 use crate::types::CmdResult;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const WRITE_QUEUE_CAP: usize = 1024;
 const CTRL_QUEUE_CAP: usize = 256;
 const READ_BUF_SIZE: usize = 4096;

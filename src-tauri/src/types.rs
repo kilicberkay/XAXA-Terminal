@@ -28,6 +28,17 @@ pub struct FileEntry {
     pub target: Option<String>,
 }
 
+/// Folders first, then case-insensitive by name; names differing only in case get a stable, deterministic order.
+pub fn sort_entries(entries: &mut [FileEntry]) {
+    entries.sort_by_cached_key(|e| {
+        (
+            e.kind != EntryKind::Dir,
+            e.name.to_lowercase(),
+            e.name.clone(),
+        )
+    });
+}
+
 /// Command error: short user-facing message; an `err!` key translated by the UI, or plain text.
 pub type CmdResult<T> = Result<T, String>;
 
@@ -141,6 +152,34 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn sort_entries_dirs_first_then_name_with_case_tiebreak() {
+        let entry = |name: &str, kind| FileEntry {
+            name: name.into(),
+            path: format!("/{name}"),
+            kind,
+            size: 0,
+            mtime: None,
+            perms: None,
+            uid: None,
+            gid: None,
+            target: None,
+        };
+        let names = |v: &[FileEntry]| v.iter().map(|e| e.name.clone()).collect::<Vec<_>>();
+        let mut a = vec![
+            entry("b", EntryKind::File),
+            entry("Zdir", EntryKind::Dir),
+            entry("B", EntryKind::File),
+            entry("a", EntryKind::File),
+        ];
+        let mut b: Vec<FileEntry> = a.iter().rev().cloned().collect();
+        sort_entries(&mut a);
+        sort_entries(&mut b);
+        // "B" and "b" compare equal case-insensitively; the exact-name tiebreak fixes their order.
+        assert_eq!(names(&a), ["Zdir", "a", "B", "b"]);
+        assert_eq!(names(&a), names(&b));
+    }
 
     #[test]
     fn err_keys() {

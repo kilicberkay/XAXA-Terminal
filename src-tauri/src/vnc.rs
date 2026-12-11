@@ -15,11 +15,11 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::ssh::{self, SshState};
 use crate::types::CmdResult;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_REASON_LEN: usize = 4096;
 const MAX_DESKTOP_NAME_LEN: usize = 4096;
@@ -915,7 +915,7 @@ async fn finish_connect<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 && typed_secret
                 && let (Some(pid), Some(sec)) = (profile_id, secret)
             {
-                let _ = tokio::task::spawn_blocking(move || crate::secrets::set(&pid, &sec)).await;
+                ssh::save_secret(Some(pid), Some(sec)).await;
             }
 
             let conn_id = uuid::Uuid::new_v4().to_string();

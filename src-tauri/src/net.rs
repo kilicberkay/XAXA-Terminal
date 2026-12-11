@@ -13,6 +13,8 @@ use tokio::task::JoinSet;
 
 /// RFC 8305 recommends 250 ms: long enough for a healthy connect, short next to a lost SYN (1-3 s).
 const ATTEMPT_DELAY: Duration = Duration::from_millis(250);
+/// Default limit for establishing a connection to a server.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub async fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
     let addrs = tokio::net::lookup_host((host, port)).await?.collect();

@@ -260,7 +260,7 @@ pub(crate) async fn evict_if_dead<T>(st: &SftpState, conn_id: &str, result: &Cmd
 }
 
 /// The download part is opened readable by the owner only; remote permissions are applied in the final step.
-async fn create_part(path: &Path) -> std::io::Result<tokio::fs::File> {
+pub(crate) async fn create_part(path: &Path) -> std::io::Result<tokio::fs::File> {
     let mut opts = tokio::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -706,13 +706,7 @@ pub async fn sftp_list(
         .map(|e| file_entry(e.file_name(), join(&path, &e.file_name()), &e.metadata()))
         .collect();
     fill_link_targets(&s, &mut list).await;
-    list.sort_by_cached_key(|e| {
-        (
-            e.kind != EntryKind::Dir,
-            e.name.to_lowercase(),
-            e.name.clone(),
-        )
-    });
+    crate::types::sort_entries(&mut list);
     Ok(list)
 }
 
@@ -1957,6 +1951,24 @@ struct TransferProgress<'a> {
     current: &'a str,
 }
 
+pub(crate) fn emit_progress(
+    app: &AppHandle,
+    transfer_id: &str,
+    done: u64,
+    total: u64,
+    current: &str,
+) {
+    let _ = app.emit(
+        "transfer-progress",
+        TransferProgress {
+            transfer_id,
+            done,
+            total,
+            current,
+        },
+    );
+}
+
 /// Number of files found while scanning a folder (total size not known yet).
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -2024,13 +2036,7 @@ struct Progress<'a> {
 
 impl Progress<'_> {
     fn emit(&self, current: &str) {
-        let p = TransferProgress {
-            transfer_id: self.id,
-            done: self.done,
-            total: self.total,
-            current,
-        };
-        let _ = self.app.emit("transfer-progress", p);
+        emit_progress(self.app, self.id, self.done, self.total, current);
     }
 
     fn scanned(&mut self, files: usize) {
@@ -2099,15 +2105,7 @@ fn add_shared_progress(
     if guard.elapsed() >= Duration::from_millis(100) {
         *guard = Instant::now();
         drop(guard);
-        let _ = app.emit(
-            "transfer-progress",
-            TransferProgress {
-                transfer_id: id,
-                done: cur,
-                total,
-                current,
-            },
-        );
+        emit_progress(app, id, cur, total, current);
     }
 }
 
@@ -2172,7 +2170,7 @@ impl<S, D> Plan<S, D> {
     }
 }
 
-fn require_absolute(p: &str) -> CmdResult<PathBuf> {
+pub(crate) fn require_absolute(p: &str) -> CmdResult<PathBuf> {
     let p = PathBuf::from(p);
     if p.is_absolute() {
         Ok(p)

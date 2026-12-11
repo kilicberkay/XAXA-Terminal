@@ -13,20 +13,20 @@ use reqwest::header::{AUTHORIZATION, CONTENT_LENGTH, HOST, HeaderMap, HeaderName
 use reqwest::{Body, Client, Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use url::Url;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::secrets;
-use crate::types::{CmdResult, EntryKind, FileEntry};
+use crate::sftp::{TEXT_LIMIT, emit_progress};
+use crate::types::{CmdResult, EntryKind, FileEntry, sort_entries};
 
 type HmacSha256 = Hmac<Sha256>;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-const TEXT_LIMIT: usize = 5 * 1024 * 1024;
 const TRANSFER_CHUNK: usize = 256 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
 const MAX_LIST_PAGES: usize = 100;
@@ -67,27 +67,6 @@ pub enum S3ConnectResult {
     AuthFailed {
         message: String,
     },
-}
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct TransferProgress<'a> {
-    transfer_id: &'a str,
-    done: u64,
-    total: u64,
-    current: &'a str,
-}
-
-fn emit_progress(app: &AppHandle, transfer_id: &str, done: u64, total: u64, current: &str) {
-    let _ = app.emit(
-        "transfer-progress",
-        TransferProgress {
-            transfer_id,
-            done,
-            total,
-            current,
-        },
-    );
 }
 
 #[derive(Clone)]
@@ -752,16 +731,6 @@ pub(crate) fn parse_list_objects_v2_xml(
     Ok(page)
 }
 
-fn sort_entries(entries: &mut [FileEntry]) {
-    entries.sort_by(|a, b| {
-        let a_dir = a.kind == EntryKind::Dir;
-        let b_dir = b.kind == EntryKind::Dir;
-        b_dir
-            .cmp(&a_dir)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
-}
-
 // ---------- Signed HTTP execution ----------
 
 impl S3Connection {
@@ -1065,8 +1034,7 @@ pub async fn s3_connect(
         && let (Some(id), Some(secret)) = (req.profile_id.clone(), req.secret.clone())
         && !secret.is_empty()
     {
-        let secret = Zeroizing::new(secret);
-        let _ = tokio::task::spawn_blocking(move || secrets::set(&id, &secret)).await;
+        crate::ssh::save_secret(Some(id), Some(Zeroizing::new(secret))).await;
     }
 
     let conn_id = Uuid::new_v4().to_string();
@@ -1280,10 +1248,7 @@ pub async fn s3_read_text(
         let text = resp.text().await.unwrap_or_default();
         return Err(format_http_error(status, &text));
     }
-    if resp
-        .content_length()
-        .is_some_and(|len| len as usize > TEXT_LIMIT)
-    {
+    if resp.content_length().is_some_and(|len| len > TEXT_LIMIT) {
         return Err("err.fs.tooBig".into());
     }
 
@@ -1291,7 +1256,7 @@ pub async fn s3_read_text(
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| format!("S3 read failed: {e}"))?;
-        if buf.len().saturating_add(chunk.len()) > TEXT_LIMIT {
+        if buf.len().saturating_add(chunk.len()) as u64 > TEXT_LIMIT {
             return Err("err.fs.tooBig".into());
         }
         buf.extend_from_slice(&chunk);

@@ -91,13 +91,7 @@ pub fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
         })
         .collect();
     // Names that differ only in case also sort stably, independent of read_dir order.
-    entries.sort_by_cached_key(|e| {
-        (
-            e.kind != EntryKind::Dir,
-            e.name.to_lowercase(),
-            e.name.clone(),
-        )
-    });
+    crate::types::sort_entries(&mut entries);
     Ok(entries)
 }
 

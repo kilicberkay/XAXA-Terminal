@@ -30,7 +30,7 @@ use crate::{external_edit, forward, secrets, sftp, stats, vault, x11};
 
 // In (e2e) tests, timeout/keepalive/2FA wait scenarios finish within seconds.
 #[cfg(not(test))]
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const CONNECT_TIMEOUT: Duration = crate::net::CONNECT_TIMEOUT;
 #[cfg(test)]
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 #[cfg(not(test))]
@@ -640,7 +640,7 @@ impl client::Handler for Client {
                     return;
                 }
                 conn = tokio::time::timeout(
-                    Duration::from_secs(15),
+                    crate::net::CONNECT_TIMEOUT,
                     crate::net::connect(&dest_host, dest_port),
                 ) => conn,
             };
@@ -1903,7 +1903,7 @@ impl Hop {
 }
 
 /// A save error does not break the connection; the secret is not logged.
-async fn save_secret(profile_id: Option<String>, secret: Option<Zeroizing<String>>) {
+pub(crate) async fn save_secret(profile_id: Option<String>, secret: Option<Zeroizing<String>>) {
     let (Some(id), Some(s)) = (profile_id, secret) else {
         return;
     };

@@ -32,11 +32,11 @@ use tokio_rustls::client::TlsStream;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::ftp::RejectedCert;
+use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::ssh::{self, SshState};
 use crate::types::CmdResult;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 const INPUT_QUEUE_CAP: usize = 256;
 
@@ -844,8 +844,7 @@ where
                 && typed_secret
                 && let Some(pid) = profile_id
             {
-                let _ =
-                    tokio::task::spawn_blocking(move || crate::secrets::set(&pid, &password)).await;
+                ssh::save_secret(Some(pid), Some(password)).await;
             }
 
             let actual_w = connection_result.desktop_size.width;

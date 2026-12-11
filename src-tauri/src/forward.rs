@@ -531,7 +531,7 @@ async fn open_direct(
 ) -> io::Result<russh::ChannelStream<russh::client::Msg>> {
     // An unresponsive target must not hold a connection permit (MAX_FORWARD_CONNS) indefinitely.
     tokio::time::timeout(
-        DIAL_TIMEOUT,
+        crate::net::CONNECT_TIMEOUT,
         handle.channel_open_direct_tcpip(
             host,
             port.into(),
@@ -561,7 +561,6 @@ async fn serve_local(
 // ---------- SOCKS5 (RFC 1928): unauthenticated CONNECT only ----------
 
 const SOCKS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
-const DIAL_TIMEOUT: Duration = Duration::from_secs(15);
 const REP_GENERAL_FAILURE: u8 = 1;
 const REP_CMD_NOT_SUPPORTED: u8 = 7;
 const REP_ATYP_NOT_SUPPORTED: u8 = 8;
