@@ -830,11 +830,13 @@ pub fn run() {
             vnc::vnc_key,
             vnc::vnc_clipboard,
             vnc::vnc_request_refresh,
+            vnc::vnc_set_view_only,
             rdp::rdp_connect,
             rdp::rdp_trust_cert,
             rdp::rdp_disconnect,
             rdp::rdp_pointer,
             rdp::rdp_key,
+            rdp::rdp_set_view_only,
             forward::forward_start,
             forward::forward_stop,
             forward::forward_list,
@@ -999,6 +1001,8 @@ mod tests {
             "rdp_trust_cert",
             "rdp_pointer",
             "rdp_key",
+            "rdp_set_view_only",
+            "vnc_set_view_only",
             "unknown",
         ] {
             assert!(!allowed_while_locked(bad), "{bad}");

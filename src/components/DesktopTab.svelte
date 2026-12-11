@@ -73,6 +73,14 @@
     }
   });
 
+  // The backend drops input too while view-only is on; re-sent for every (re)connected session. A failure is not
+  // reported: the UI blocks input either way, and a closing session has nothing left to protect.
+  $effect(() => {
+    const connId = connected ? tab.connId : null;
+    if (!connId) return;
+    (isRdp ? api.rdpSetViewOnly : api.vncSetViewOnly)(connId, viewOnly).catch(() => {});
+  });
+
   function applyFrame(data: Uint8Array): void {
     const frame = decodeVncFrame(data);
     if (!frame || !canvasEl) return;

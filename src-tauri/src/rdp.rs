@@ -227,6 +227,12 @@ impl RdpManager {
         }
         tx.try_send(input).map_err(|_| "err.rdp.closed".into())
     }
+
+    fn set_view_only(&self, conn_id: &str, view_only: bool) -> CmdResult<()> {
+        let mut map = self.sessions.lock().unwrap();
+        map.get_mut(conn_id).ok_or("err.rdp.notFound")?.view_only = view_only;
+        Ok(())
+    }
 }
 
 // ---------- Dimension Clamping & Binary Frame Encoding ----------
@@ -956,6 +962,16 @@ pub async fn rdp_disconnect(
     Ok(())
 }
 
+/// Switches view-only for a running session; while it is on, pointer and key input is dropped here too.
+#[tauri::command]
+pub fn rdp_set_view_only(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    view_only: bool,
+) -> CmdResult<()> {
+    state.set_view_only(&conn_id, view_only)
+}
+
 #[tauri::command]
 pub fn rdp_pointer(
     state: State<'_, RdpManager>,
@@ -998,6 +1014,50 @@ pub fn rdp_key(
 mod tests {
     use super::*;
     use crate::vnc::{OP_RECT, OP_RESIZE};
+
+    #[tokio::test]
+    async fn view_only_drops_input() {
+        let mgr = RdpManager::default();
+        let (input_tx, mut rx) = mpsc::channel(8);
+        mgr.sessions.lock().unwrap().insert(
+            "r1".into(),
+            RdpSessionHandle {
+                input_tx,
+                view_only: false,
+                session_task: tokio::spawn(async {}),
+                owned_ssh_conn_id: None,
+            },
+        );
+        let key = RdpInput::Key {
+            scancode: 0x1e,
+            extended: false,
+            down: true,
+        };
+        mgr.send_input("r1", key).unwrap();
+        assert!(rx.try_recv().is_ok());
+
+        mgr.set_view_only("r1", true).unwrap();
+        mgr.send_input("r1", key).unwrap();
+        mgr.send_input(
+            "r1",
+            RdpInput::Pointer {
+                x: 1,
+                y: 2,
+                buttons: 1,
+                wheel_delta: 0,
+            },
+        )
+        .unwrap();
+        assert!(rx.try_recv().is_err());
+
+        mgr.set_view_only("r1", false).unwrap();
+        mgr.send_input("r1", key).unwrap();
+        assert!(rx.try_recv().is_ok());
+        assert_eq!(
+            mgr.set_view_only("missing", true),
+            Err("err.rdp.notFound".to_string())
+        );
+    }
 
     #[test]
     fn dirty_rect_extraction_and_binary_frame_encoding() {
