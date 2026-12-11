@@ -50,5 +50,9 @@
   "status.github": "GitHub",
   "status.snippets": "المقتطفات",
   "status.history": "السجل",
-  "status.releaseNotes": "ملاحظات الإصدار v{version}"
+  "status.releaseNotes": "ملاحظات الإصدار v{version}",
+  "status.multiExecOff": "إيقاف التنفيذ المتعدد",
+  "status.multiExecOffShort": "إيقاف",
+  "status.broadcastAllShort": "الكل",
+  "status.broadcastNoneShort": "لا شيء"
 }

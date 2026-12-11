@@ -140,5 +140,6 @@
   "sidebar.tagsAdd": "Añadir etiquetas",
   "sidebar.tagsRemove": "Quitar etiquetas",
   "sidebar.actions": "Acciones…",
-  "sidebar.searchHint": "Filtrar por nombre, usuario, host, grupo o etiqueta"
+  "sidebar.searchHint": "Filtrar por nombre, usuario, host, grupo o etiqueta",
+  "sidebar.loadFailed": "No se pudieron cargar las sesiones guardadas."
 }

@@ -26,5 +26,6 @@
   "home.checklistTheme": "Bir tema seç",
   "home.checklistThemeOpen": "Görünüm ayarları",
   "home.clearRecent": "Temizle",
-  "home.clearRecentLabel": "Son oturumları temizle"
+  "home.clearRecentLabel": "Son oturumları temizle",
+  "home.recentCleared": "Son oturumlar temizlendi"
 }

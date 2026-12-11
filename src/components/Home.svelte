@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { app, forgetRecent, loadProfiles, openForwards, openLocal, openProfile, profileTarget } from "../lib/app.svelte";
+  import { app, clearRecent, loadProfiles, openForwards, openLocal, openProfile, profileTarget } from "../lib/app.svelte";
   import { t } from "../lib/i18n.svelte";
+  import { toast, UNDO_MS } from "../lib/toast.svelte";
   import { keyLabel, settings, shortcut } from "../lib/settings.svelte";
   import BrandLockup from "./BrandLockup.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
@@ -30,8 +31,8 @@
     app.settingsOpen = true;
   }
 
-  function clearRecent(): void {
-    for (const id of [...app.recent]) forgetRecent(id);
+  function onClearRecent(): void {
+    toast(t("home.recentCleared"), "info", UNDO_MS, { label: t("common.undo"), run: clearRecent() });
   }
 
   function profileIcon(protocol?: string): IconName {
@@ -135,7 +136,7 @@
               type="button"
               class="text-xs text-link hover:underline"
               aria-label={t("home.clearRecentLabel")}
-              onclick={clearRecent}>{t("home.clearRecent")}</button
+              onclick={onClearRecent}>{t("home.clearRecent")}</button
             >
           {/if}
         </div>

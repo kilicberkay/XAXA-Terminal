@@ -38,5 +38,9 @@
   "status.github": "GitHub",
   "status.snippets": "Extraits",
   "status.history": "Historique",
-  "status.releaseNotes": "Notes de version de v{version}"
+  "status.releaseNotes": "Notes de version de v{version}",
+  "status.multiExecOff": "Désactiver la multi-exécution",
+  "status.multiExecOffShort": "Désactiver",
+  "status.broadcastAllShort": "Tous",
+  "status.broadcastNoneShort": "Aucun"
 }

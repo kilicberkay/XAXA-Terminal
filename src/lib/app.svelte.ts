@@ -35,7 +35,7 @@ import { tabWindow } from "./windowRole";
 import { cdLine, OSC7_HOOK, unsafeForTerminal } from "./shell";
 import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
 import { t as tr } from "./i18n.svelte";
-import { errorText, toast } from "./toast.svelte";
+import { dismiss, errorText, toast, toasts } from "./toast.svelte";
 import { settings } from "./settings.svelte";
 import { dropConnTransfers, holdTransfers, pauseConnTransfers, rebindConnTransfers, transfers } from "./transfers.svelte";
 import { externalEdits } from "./externalEdits.svelte";
@@ -231,6 +231,8 @@ export const app = $state({
   /** There are old unencrypted profiles to move into the vault */
   legacyProfiles: false,
   profiles: [] as Profile[],
+  /** The session list shows loading until the first load after unlock, and an error with Retry if it failed */
+  profilesStatus: "loading" as "loading" | "ready" | "error",
   snippets: [] as Snippet[],
   shells: [] as ShellInfo[],
   /** Creation order: content is drawn in this order so DOM nodes don't move */
@@ -420,6 +422,7 @@ export function vaultLocked(): void {
   remember.lockedInSession = true;
   // Don't keep vault contents in UI memory while locked either; reloaded on unlock
   app.profiles = [];
+  app.profilesStatus = "loading";
   app.snippets = [];
   historyLocked();
   lockedEditor = app.editor;
@@ -506,10 +509,12 @@ export async function loadProfiles(): Promise<boolean> {
     const profiles = await api.profilesList();
     if (gen !== vaultGen) return false;
     app.profiles = profiles;
+    app.profilesStatus = "ready";
     return true;
   } catch (e) {
     if (gen !== vaultGen) return false;
     app.profiles = [];
+    app.profilesStatus = "error";
     toast(tr("session.profilesLoadFailed", { error: errorText(e) }), "error");
     return false;
   }
@@ -543,6 +548,17 @@ export const beforeLock = new Set<() => Promise<unknown>>();
 export function forgetRecent(id: string): void {
   app.recent = app.recent.filter((x) => x !== id);
   writeStore(RECENT_KEY, JSON.stringify(app.recent));
+}
+
+/** Empties the recent list; the returned undo brings the cleared entries back after any opened meanwhile */
+export function clearRecent(): () => void {
+  const cleared = app.recent;
+  app.recent = [];
+  writeStore(RECENT_KEY, "[]");
+  return () => {
+    app.recent = [...app.recent, ...cleared.filter((id) => !app.recent.includes(id))].slice(0, 8);
+    writeStore(RECENT_KEY, JSON.stringify(app.recent));
+  };
 }
 
 // ---- Tabs ----
@@ -2164,7 +2180,7 @@ function paneWait(connId: string, ms: number, online = false): Promise<void> {
   });
 }
 
-async function autoReconnectPaneConn(oldConnId: string, profileId: string): Promise<void> {
+async function autoReconnectPaneConn(oldConnId: string, profileId: string, lostMsg: string): Promise<void> {
   if (paneReconnecting.has(oldConnId)) return;
   // Take the request now: if the vault locks while waiting, app.profiles empties
   const profile = app.profiles.find((p) => p.id === profileId);
@@ -2194,6 +2210,7 @@ async function autoReconnectPaneConn(oldConnId: string, profileId: string): Prom
         }
         rebindConn(oldConnId, res.connId);
         releaseConn(oldConnId);
+        dropLostToast(lostMsg);
         return;
       }
       if (res === "user") break;
@@ -2255,11 +2272,16 @@ export function handleSshClosed(e: SshClosedEvent): void {
     app.tabs.find((t) => t.kind === "sftp" && t.connId === e.connId);
   if (owner) {
     const connecting = app.tabs.some((tab) => tab.connId === e.connId && tab.connecting);
-    if (!owner.reconnect && !connecting) void autoReconnect(owner);
+    if (!owner.reconnect && !connecting) void autoReconnect(owner, lostMsg);
   } else if (c.profileId) {
     const usedByPane = allPanes().some((p) => p.source?.kind === "ssh" && p.source.connId === e.connId);
-    if (usedByPane) void autoReconnectPaneConn(e.connId, c.profileId);
+    if (usedByPane) void autoReconnectPaneConn(e.connId, c.profileId, lostMsg);
   }
+}
+
+/** A reconnect that worked takes back its "connection lost" error (errors stay until dismissed) */
+function dropLostToast(message: string): void {
+  for (const x of toasts.filter((x) => x.kind === "error" && x.message === message)) dismiss(x.id);
 }
 
 /** SSH connections with a probe in flight (one ping at a time per connection) */
@@ -2351,7 +2373,7 @@ async function connectQuiet(req: ConnectRequest): Promise<{ connId: string } | "
   }
 }
 
-async function autoReconnect(tab: Tab): Promise<void> {
+async function autoReconnect(tab: Tab, lostMsg: string): Promise<void> {
   const req = tab.req;
   if (!req) return;
   tab.reconnect = { attempt: 0, at: null, offline: false };
@@ -2377,6 +2399,7 @@ async function autoReconnect(tab: Tab): Promise<void> {
     }
     if (typeof res === "object" && attachConn(tab, res.connId, req.profileId)) {
       tab.reconnect = null;
+      dropLostToast(lostMsg);
       return;
     }
     if (res === "user") break;
@@ -2767,31 +2790,48 @@ function persistWorkspaces(): void {
   writeStore(WORKSPACES_KEY, JSON.stringify(workspaces));
 }
 
-/** Saves the current open tabs and split-pane layouts as a named workspace (overwrites same name). */
-export function saveWorkspace(rawName: string): SavedWorkspace | null {
-  const name = rawName.trim().slice(0, 60);
-  if (!name) return null;
+/**
+ * Saves the current open tabs and split-pane layouts as a new workspace. A taken name gets a number ("bash (2)").
+ * At the limit the oldest workspace is dropped: returned so the caller can say so; undo() takes the save back.
+ */
+export function saveWorkspace(rawName: string): { ws: SavedWorkspace; dropped: SavedWorkspace | null; undo: () => void } | null {
+  const base = rawName.trim().slice(0, 60);
+  if (!base) return null;
   const snap = snapshot();
   if (snap.tabs.length === 0) return null;
-  const idx = workspaces.findIndex((w) => w.name.toLowerCase() === name.toLowerCase());
+  const taken = (n: string) => workspaces.some((w) => w.name.toLowerCase() === n.toLowerCase());
+  let name = base;
+  for (let i = 2; taken(name); i++) name = `${base} (${i})`;
   const ws: SavedWorkspace = {
-    id: idx >= 0 ? workspaces[idx].id : `ws-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    id: `ws-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     name,
     savedAt: Date.now(),
     session: snap,
   };
-  if (idx >= 0) workspaces.splice(idx, 1);
   workspaces.unshift(ws);
-  if (workspaces.length > MAX_WORKSPACES) workspaces.length = MAX_WORKSPACES;
+  const dropped = workspaces.length > MAX_WORKSPACES ? (workspaces.pop() ?? null) : null;
   persistWorkspaces();
-  return ws;
+  const undo = () => {
+    const i = workspaces.findIndex((w) => w.id === ws.id);
+    if (i < 0) return;
+    workspaces.splice(i, 1);
+    if (dropped && !workspaces.some((w) => w.id === dropped.id)) workspaces.push(dropped);
+    persistWorkspaces();
+  };
+  return { ws, dropped, undo };
 }
 
-export function deleteWorkspace(id: string): void {
+/** Deletes a workspace; the returned undo puts it back in its place (null if not found) */
+export function deleteWorkspace(id: string): (() => void) | null {
   const idx = workspaces.findIndex((w) => w.id === id);
-  if (idx < 0) return;
-  workspaces.splice(idx, 1);
+  if (idx < 0) return null;
+  const [ws] = workspaces.splice(idx, 1);
   persistWorkspaces();
+  return () => {
+    if (workspaces.some((w) => w.id === ws.id)) return;
+    workspaces.splice(Math.min(idx, workspaces.length), 0, ws);
+    persistWorkspaces();
+  };
 }
 
 export async function openWorkspace(id: string): Promise<boolean> {

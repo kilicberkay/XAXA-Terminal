@@ -14,5 +14,6 @@
   "common.copyMessage": "Copiar mensaje",
   "common.copied": "Copiado al portapapeles",
   "common.copyFailed": "No se pudo copiar al portapapeles",
-  "common.dismissAll": "Cerrar todo"
+  "common.dismissAll": "Cerrar todo",
+  "common.undo": "Deshacer"
 }

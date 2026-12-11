@@ -37,7 +37,7 @@
     type TerminalScheme,
     type Theme,
   } from "../lib/settings.svelte";
-  import { errorText, toast } from "../lib/toast.svelte";
+  import { errorText, toast, UNDO_MS } from "../lib/toast.svelte";
   import { checkNow, updates } from "../lib/updates.svelte";
   import HighlightSettings from "./HighlightSettings.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
@@ -1036,9 +1036,14 @@
                   type="button"
                   class="btn btn-xs btn-danger-ghost"
                   onclick={() => {
+                    const prev = { ...settings.shortcuts };
                     for (const k of SHORTCUT_IDS) delete settings.shortcuts[k];
                     conflict = altWarning = "";
                     recording = null;
+                    toast(t("settings.shortcutsResetDone"), "info", UNDO_MS, {
+                      label: t("common.undo"),
+                      run: () => Object.assign(settings.shortcuts, prev),
+                    });
                   }}
                 >
                   {t("settings.shortcutResetAll")}

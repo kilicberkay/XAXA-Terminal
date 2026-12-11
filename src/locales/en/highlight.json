@@ -33,5 +33,6 @@
   "highlight.preview": "Preview",
   "highlight.notifyBody": "“{text}” in the output",
   "highlight.generalHint": "Keyword highlight rules can also send notifications.",
-  "highlight.openSettings": "Open keyword highlighting"
+  "highlight.openSettings": "Open keyword highlighting",
+  "highlight.removed": "Highlight rule removed"
 }

@@ -26,5 +26,6 @@
   "home.checklistTheme": "اختر سمة",
   "home.checklistThemeOpen": "إعدادات المظهر",
   "home.clearRecent": "مسح",
-  "home.clearRecentLabel": "مسح الجلسات الأخيرة"
+  "home.clearRecentLabel": "مسح الجلسات الأخيرة",
+  "home.recentCleared": "مُسحت الجلسات الأخيرة"
 }

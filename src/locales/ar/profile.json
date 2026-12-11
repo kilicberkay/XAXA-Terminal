@@ -130,5 +130,13 @@
   "profile.removeTag": "إزالة الوسم {tag}",
   "profile.tagTooLong": "يمكن أن يصل الوسم إلى {max} حرفًا كحد أقصى.",
   "profile.tagsTooMany": "{max} وسمًا كحد أقصى.",
-  "profile.notes": "ملاحظات"
+  "profile.notes": "ملاحظات",
+  "profile.expectTitle": "الانتظار / الرد التلقائي",
+  "profile.expectMatchPlaceholder": "النص المطابق (مثل Password:)",
+  "profile.expectSendPlaceholder": "الإرسال (مثل enable\\r)",
+  "profile.expectMatch": "القاعدة {n}: النص المنتظر",
+  "profile.expectSend": "القاعدة {n}: النص المرسل",
+  "profile.expectOnce": "الرد مرة واحدة فقط لكل جلسة",
+  "profile.expectOnceRule": "القاعدة {n}: الرد مرة واحدة فقط لكل جلسة",
+  "profile.expectRemove": "إزالة القاعدة {n}"
 }

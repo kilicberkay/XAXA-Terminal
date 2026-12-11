@@ -14,5 +14,6 @@
   "common.copyMessage": "Копировать сообщение",
   "common.copied": "Скопировано в буфер обмена",
   "common.copyFailed": "Не удалось скопировать в буфер обмена",
-  "common.dismissAll": "Закрыть все"
+  "common.dismissAll": "Закрыть все",
+  "common.undo": "Отменить"
 }

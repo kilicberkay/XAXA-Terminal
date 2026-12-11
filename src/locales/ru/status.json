@@ -42,5 +42,9 @@
   "status.github": "GitHub",
   "status.snippets": "Сниппеты",
   "status.history": "История",
-  "status.releaseNotes": "Примечания к выпуску v{version}"
+  "status.releaseNotes": "Примечания к выпуску v{version}",
+  "status.multiExecOff": "Выключить мультивыполнение",
+  "status.multiExecOffShort": "Выключить",
+  "status.broadcastAllShort": "Все",
+  "status.broadcastNoneShort": "Ни одного"
 }

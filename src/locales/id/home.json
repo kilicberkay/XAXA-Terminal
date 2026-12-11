@@ -26,5 +26,6 @@
   "home.checklistTheme": "Pilih tema",
   "home.checklistThemeOpen": "Pengaturan tampilan",
   "home.clearRecent": "Hapus",
-  "home.clearRecentLabel": "Hapus sesi terbaru"
+  "home.clearRecentLabel": "Hapus sesi terbaru",
+  "home.recentCleared": "Sesi terbaru dihapus"
 }

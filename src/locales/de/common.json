@@ -14,5 +14,6 @@
   "common.copyMessage": "Meldung kopieren",
   "common.copied": "In die Zwischenablage kopiert",
   "common.copyFailed": "Kopieren in die Zwischenablage fehlgeschlagen",
-  "common.dismissAll": "Alle schließen"
+  "common.dismissAll": "Alle schließen",
+  "common.undo": "Rückgängig"
 }

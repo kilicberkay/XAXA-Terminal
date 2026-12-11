@@ -114,7 +114,7 @@
       </button>
       {#if item.action && item.durationMs}
         <div
-          class="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 origin-left bg-primary-500/50 animate-[toast-shrink_linear_forwards] group-hover/toast:[animation-play-state:paused] group-focus-within/toast:[animation-play-state:paused]"
+          class="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 origin-left rtl:origin-right bg-primary-500/50 animate-[toast-shrink_linear_forwards] group-hover/toast:[animation-play-state:paused] group-focus-within/toast:[animation-play-state:paused]"
           style:animation-duration="{item.durationMs}ms"
           aria-hidden="true"
         ></div>

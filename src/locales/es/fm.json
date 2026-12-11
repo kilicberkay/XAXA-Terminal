@@ -203,5 +203,6 @@
   },
   "fm.moveSourceKept": "“{name}” no se eliminó: algunos elementos no se movieron (consulta Transferencias).",
   "fm.bookmarkThis": "Añadir estas carpetas a marcadores",
-  "fm.bookmarkRemoveCurrent": "Quitar el marcador de estas carpetas"
+  "fm.bookmarkRemoveCurrent": "Quitar el marcador de estas carpetas",
+  "fm.bookmarkRemoved": "Marcador eliminado: {name}"
 }

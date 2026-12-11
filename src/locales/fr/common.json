@@ -14,5 +14,6 @@
   "common.copyMessage": "Copier le message",
   "common.copied": "Copié dans le presse-papiers",
   "common.copyFailed": "Impossible de copier dans le presse-papiers",
-  "common.dismissAll": "Tout fermer"
+  "common.dismissAll": "Tout fermer",
+  "common.undo": "Annuler"
 }

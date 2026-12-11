@@ -27,5 +27,13 @@
   "palette.reopenTab": "重新打开已关闭的标签页",
   "palette.layout": "布局：{name}",
   "palette.startRecording": "开始录制（纯文本）",
-  "palette.reportBug": "报告问题"
+  "palette.reportBug": "报告问题",
+  "palette.saveWorkspace": "保存工作区",
+  "palette.workspaceDefault": "工作区 {n}",
+  "palette.workspaceSaved": "已保存工作区：{name}（{tabs}）",
+  "palette.workspaceDropped": "已达上限，最早的工作区 {name} 已被移除。",
+  "palette.workspaceDeleted": "已删除工作区：{name}",
+  "palette.workspaceTabs": {
+    "other": "{count} 个标签页"
+  }
 }

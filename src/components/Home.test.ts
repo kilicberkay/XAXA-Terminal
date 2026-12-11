@@ -18,6 +18,7 @@ vi.hoisted(() => {
 
 import type { Profile } from "../lib/api";
 import { app } from "../lib/app.svelte";
+import { toasts } from "../lib/toast.svelte";
 import { settings } from "../lib/settings.svelte";
 import Home from "./Home.svelte";
 
@@ -163,6 +164,13 @@ describe("Home", () => {
     expect(app.recent).toEqual([]);
     expect(localStorage.getItem("xaxa.recent")).toBe("[]");
     expect(within(recentSection()).queryByRole("button", { name: "Clear recent sessions" })).toBeNull();
+    // Undo brings the list back, after a session opened meanwhile
+    const undo = toasts.find((x) => x.message === "Recent sessions cleared");
+    expect(undo?.action?.label).toBe("Undo");
+    app.recent = ["b"];
+    undo!.action!.run();
+    expect(app.recent).toEqual(["b", "a"]);
+    expect(localStorage.getItem("xaxa.recent")).toBe('["b","a"]');
   });
 
   describe("getting started checklist", () => {

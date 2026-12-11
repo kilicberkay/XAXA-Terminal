@@ -27,5 +27,13 @@
   "palette.reopenTab": "Kapatılan sekmeyi yeniden aç",
   "palette.layout": "Düzen: {name}",
   "palette.startRecording": "Kaydı başlat (düz metin)",
-  "palette.reportBug": "Hata bildir"
+  "palette.reportBug": "Hata bildir",
+  "palette.saveWorkspace": "Çalışma alanını kaydet",
+  "palette.workspaceDefault": "Çalışma alanı {n}",
+  "palette.workspaceSaved": "Çalışma alanı kaydedildi: {name} ({tabs})",
+  "palette.workspaceDropped": "Sınırı aşmamak için en eski çalışma alanı ({name}) silindi.",
+  "palette.workspaceDeleted": "Çalışma alanı silindi: {name}",
+  "palette.workspaceTabs": {
+    "other": "{count} sekme"
+  }
 }

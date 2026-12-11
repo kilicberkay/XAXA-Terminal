@@ -33,5 +33,6 @@
   "highlight.preview": "Vista previa",
   "highlight.notifyBody": "«{text}» en la salida",
   "highlight.generalHint": "Las reglas de resaltado de palabras clave también pueden enviar notificaciones.",
-  "highlight.openSettings": "Abrir resaltado de palabras clave"
+  "highlight.openSettings": "Abrir resaltado de palabras clave",
+  "highlight.removed": "Regla de resaltado eliminada"
 }

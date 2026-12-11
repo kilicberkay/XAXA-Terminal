@@ -33,5 +33,6 @@
   "highlight.preview": "Pratinjau",
   "highlight.notifyBody": "“{text}” di keluaran",
   "highlight.generalHint": "Aturan penyorotan kata kunci juga dapat mengirim notifikasi.",
-  "highlight.openSettings": "Buka penyorotan kata kunci"
+  "highlight.openSettings": "Buka penyorotan kata kunci",
+  "highlight.removed": "Aturan sorotan dihapus"
 }

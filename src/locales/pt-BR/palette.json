@@ -27,5 +27,15 @@
   "palette.reopenTab": "Reabrir aba fechada",
   "palette.layout": "Layout: {name}",
   "palette.startRecording": "Iniciar gravação (texto simples)",
-  "palette.reportBug": "Relatar um bug"
+  "palette.reportBug": "Relatar um bug",
+  "palette.saveWorkspace": "Salvar espaço de trabalho",
+  "palette.workspaceDefault": "Espaço de trabalho {n}",
+  "palette.workspaceSaved": "Espaço de trabalho salvo: {name} ({tabs})",
+  "palette.workspaceDropped": "O espaço de trabalho mais antigo, {name}, foi removido para respeitar o limite.",
+  "palette.workspaceDeleted": "Espaço de trabalho excluído: {name}",
+  "palette.workspaceTabs": {
+    "one": "{count} aba",
+    "many": "{count} de abas",
+    "other": "{count} abas"
+  }
 }

@@ -168,5 +168,6 @@
   "settings.programTabTitleHelp": "Programas como htop ou vim podem renomear a aba e o painel (título OSC). Desativado, a aba mantém o nome da sessão e o título do programa aparece na dica.",
   "settings.shortcutAltWarning": "{keys} também é uma tecla do shell (ex.: Alt+B / Alt+F movem por palavra): no terminal este atalho a toma do shell.",
   "settings.shortcutFmSwitchPane": "Gerenciador de arquivos: passar do painel local para o remoto (Tab no painel remoto sai do gerenciador)",
-  "settings.shortcutResetAll": "Redefinir tudo"
+  "settings.shortcutResetAll": "Redefinir tudo",
+  "settings.shortcutsResetDone": "Todos os atalhos foram redefinidos para o padrão."
 }

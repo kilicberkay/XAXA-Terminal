@@ -126,5 +126,6 @@
   "sidebar.tagsAdd": "Tambah tag",
   "sidebar.tagsRemove": "Hapus tag",
   "sidebar.actions": "Tindakan…",
-  "sidebar.searchHint": "Filter menurut nama, pengguna, host, grup, atau tag"
+  "sidebar.searchHint": "Filter menurut nama, pengguna, host, grup, atau tag",
+  "sidebar.loadFailed": "Sesi tersimpan tidak dapat dimuat."
 }

@@ -33,5 +33,6 @@
   "highlight.preview": "预览",
   "highlight.notifyBody": "输出中出现“{text}”",
   "highlight.generalHint": "关键词高亮规则也可以发送通知。",
-  "highlight.openSettings": "打开关键词高亮"
+  "highlight.openSettings": "打开关键词高亮",
+  "highlight.removed": "已移除高亮规则"
 }

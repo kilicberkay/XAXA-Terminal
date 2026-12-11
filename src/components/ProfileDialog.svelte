@@ -1133,7 +1133,7 @@
           </div>
           <div class="space-y-2">
             <div class="flex items-center justify-between">
-              <span class="label mb-0">Expect / Auto-respond</span>
+              <span class="label mb-0">{t("profile.expectTitle")}</span>
               {#if f.expectRules.length < 10}
                 <button
                   type="button"
@@ -1151,24 +1151,27 @@
                   class="field h-7 flex-1 font-mono text-xs"
                   dir="ltr"
                   bind:value={rule.pattern}
-                  placeholder="Match (e.g. Password:)"
+                  placeholder={t("profile.expectMatchPlaceholder")}
+                  aria-label={t("profile.expectMatch", { n: idx + 1 })}
                   spellcheck="false"
                 />
                 <input
                   class="field h-7 flex-1 font-mono text-xs"
                   dir="ltr"
                   bind:value={rule.send}
-                  placeholder="Send (e.g. enable\r)"
+                  placeholder={t("profile.expectSendPlaceholder")}
+                  aria-label={t("profile.expectSend", { n: idx + 1 })}
                   spellcheck="false"
                 />
-                <label class="check shrink-0 text-[11px]" title="Fire once per session">
-                  <input type="checkbox" bind:checked={rule.once} />
-                  <span>1×</span>
+                <label class="check shrink-0 text-[11px]" title={t("profile.expectOnce")}>
+                  <input type="checkbox" bind:checked={rule.once} aria-label={t("profile.expectOnceRule", { n: idx + 1 })} />
+                  <span aria-hidden="true">1×</span>
                 </label>
                 <button
                   type="button"
                   class="btn-icon size-7 shrink-0"
-                  aria-label={t("common.delete")}
+                  aria-label={t("profile.expectRemove", { n: idx + 1 })}
+                  title={t("profile.expectRemove", { n: idx + 1 })}
                   onclick={() => (f.expectRules = f.expectRules.filter((_, i) => i !== idx))}
                 >
                   <Icon name="x" size={12} />
@@ -1344,7 +1347,7 @@
                   aria-invalid={tried && parsePort(r.bindPort) === null}
                 />
                 {#if r.kind !== "dynamic"}
-                  <span class="text-muted" aria-hidden="true">→</span>
+                  <Icon name="arrow-right" size={13} class="shrink-0 text-muted rtl:-scale-x-100" />
                   <input
                     class="field min-w-0 flex-1 font-mono text-xs"
                     dir="ltr"

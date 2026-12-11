@@ -201,5 +201,6 @@
   },
   "fm.moveSourceKept": "“{name}” não foi removido: alguns itens não foram movidos (veja Transferências).",
   "fm.bookmarkThis": "Adicionar estas pastas aos favoritos",
-  "fm.bookmarkRemoveCurrent": "Remover o favorito destas pastas"
+  "fm.bookmarkRemoveCurrent": "Remover o favorito destas pastas",
+  "fm.bookmarkRemoved": "Favorito removido: {name}"
 }

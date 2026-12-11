@@ -69,10 +69,11 @@
   );
 </script>
 
-<footer class="flex h-7 shrink-0 items-center gap-3 border-t border-line bg-surface px-2 text-xs text-subtle">
+<!-- Narrow windows (tab windows go down to 480 px): text truncates and secondary buttons hide, nothing spills out -->
+<footer class="@container flex h-7 min-w-0 shrink-0 items-center gap-3 overflow-hidden border-t border-line bg-surface px-2 text-xs whitespace-nowrap text-subtle">
   <button
     type="button"
-    class="flex items-center gap-1.5 rounded px-1 hover:bg-wash hover:text-fg {drawer.open === 'connections' ? 'bg-wash text-fg' : ''}"
+    class="flex shrink-0 items-center gap-1.5 rounded px-1 hover:bg-wash hover:text-fg {drawer.open === 'connections' ? 'bg-wash text-fg' : ''}"
     title={t("status.openConnections")}
     {...toggle("connections")}
   >
@@ -83,7 +84,7 @@
   {#if moving || failed}
     <button
       type="button"
-      class="flex items-center gap-1.5 rounded px-1 tabular-nums hover:bg-wash hover:text-fg {drawer.open === 'transfers' ? 'bg-wash text-fg' : ''}"
+      class="flex shrink-0 items-center gap-1.5 rounded px-1 tabular-nums hover:bg-wash hover:text-fg {drawer.open === 'transfers' ? 'bg-wash text-fg' : ''}"
       title={xferText}
       {...toggle("transfers")}
     >
@@ -110,32 +111,34 @@
   {/if}
 
   {#if scope}
-    <div class="flex items-center gap-1.5">
-      <div class="flex items-center gap-2 rounded border border-warn-line bg-warn-soft py-0.5 pe-0.5 ps-2 font-medium text-warn-fg" role="status">
-        <Icon name="broadcast" size={13} />
-        {t("status.multiExecOn", { count: scope.panes })}
-        {t("status.broadcastTabs", { count: scope.tabs })}
+    {@const scopeText = `${t("status.multiExecOn", { count: scope.panes })} ${t("status.broadcastTabs", { count: scope.tabs })}`}
+    <div class="flex min-w-0 items-center gap-1.5">
+      <div class="flex min-w-0 items-center gap-2 rounded border border-warn-line bg-warn-soft py-0.5 pe-0.5 ps-2 font-medium text-warn-fg" role="status">
+        <Icon name="broadcast" size={13} class="shrink-0" />
+        <span class="truncate" title={scopeText}>{scopeText}</span>
         {#if scope.hidden}
-          <span class="rounded bg-warning/15 px-1" title={t("status.broadcastHiddenTitle")}>{t("status.broadcastHidden", { count: scope.hidden })}</span>
+          <span class="shrink-0 rounded bg-warning/15 px-1" title={t("status.broadcastHiddenTitle")}>{t("status.broadcastHidden", { count: scope.hidden })}</span>
         {/if}
         <button
           type="button"
-          class="rounded px-1.5 py-px hover:bg-warning/20"
+          class="shrink-0 rounded px-1.5 py-px hover:bg-warning/20"
+          aria-label={t("status.multiExecOff")}
+          title={t("status.multiExecOff")}
           onclick={() => setMultiExec(false)}
         >
-          {t("common.close")}
+          {t("status.multiExecOffShort")}
         </button>
       </div>
-      <button type="button" class="btn btn-xs h-5 px-1.5" title={t("palette.broadcastAll")} onclick={broadcastAll}>
-        {t("fmTransfers.filter.all")}
+      <button type="button" class="btn btn-xs h-5 shrink-0 px-1.5 @max-xl:hidden" aria-label={t("palette.broadcastAll")} title={t("palette.broadcastAll")} onclick={broadcastAll}>
+        {t("status.broadcastAllShort")}
       </button>
-      <button type="button" class="btn btn-xs h-5 px-1.5" title={t("palette.broadcastNone")} onclick={broadcastNone}>
-        {t("palette.broadcastNone")}
+      <button type="button" class="btn btn-xs h-5 shrink-0 px-1.5 @max-xl:hidden" aria-label={t("palette.broadcastNone")} title={t("palette.broadcastNone")} onclick={broadcastNone}>
+        {t("status.broadcastNoneShort")}
       </button>
     </div>
   {/if}
 
-  <div class="ms-auto flex items-center gap-1">
+  <div class="ms-auto flex shrink-0 items-center gap-1">
     {#if zoom.offset}
       <button
         type="button"
@@ -196,12 +199,13 @@
     >
       <Icon name="settings" size={14} />
     </button>
-    <button type="button" class="btn-icon size-6" aria-label={t("status.github")} title={t("status.github")} onclick={() => openUrl(REPO_URL)}>
+    <!-- Secondary links hide in a narrow window (bug report: command palette, version: Settings > About); so do All/None (palette) -->
+    <button type="button" class="btn-icon size-6 @max-2xl:hidden" aria-label={t("status.github")} title={t("status.github")} onclick={() => openUrl(REPO_URL)}>
       <Icon name="github" size={14} />
     </button>
     <button
       type="button"
-      class="btn-icon size-6"
+      class="btn-icon size-6 @max-2xl:hidden"
       aria-label={t("palette.reportBug")}
       title={t("palette.reportBug")}
       onclick={() => openUrl(bugReportUrl(version))}
@@ -210,7 +214,7 @@
     </button>
     <button
       type="button"
-      class="rounded px-1 font-mono text-muted underline-offset-2 hover:bg-wash hover:text-link hover:underline focus-visible:text-link focus-visible:underline"
+      class="rounded px-1 font-mono text-muted underline-offset-2 @max-2xl:hidden hover:bg-wash hover:text-link hover:underline focus-visible:text-link focus-visible:underline"
       title={t("status.releaseNotes", { version })}
       onclick={() => openUrl(releaseUrl(version))}
     >

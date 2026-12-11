@@ -27,5 +27,14 @@
   "palette.reopenTab": "Reopen closed tab",
   "palette.layout": "Layout: {name}",
   "palette.startRecording": "Start recording (plain text)",
-  "palette.reportBug": "Report a bug"
+  "palette.reportBug": "Report a bug",
+  "palette.saveWorkspace": "Save workspace",
+  "palette.workspaceDefault": "Workspace {n}",
+  "palette.workspaceSaved": "Workspace saved: {name} ({tabs})",
+  "palette.workspaceDropped": "The oldest workspace, {name}, was removed to stay within the limit.",
+  "palette.workspaceDeleted": "Workspace deleted: {name}",
+  "palette.workspaceTabs": {
+    "one": "{count} tab",
+    "other": "{count} tabs"
+  }
 }

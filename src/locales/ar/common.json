@@ -14,5 +14,6 @@
   "common.copyMessage": "نسخ الرسالة",
   "common.copied": "تم النسخ إلى الحافظة",
   "common.copyFailed": "تعذّر النسخ إلى الحافظة",
-  "common.dismissAll": "إغلاق الكل"
+  "common.dismissAll": "إغلاق الكل",
+  "common.undo": "تراجع"
 }

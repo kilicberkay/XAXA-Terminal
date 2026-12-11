@@ -3,7 +3,7 @@
   import { NAME_MAX, rankSnippetsForProfile, snippetError, type Snippet } from "../lib/snippets";
   import { fold } from "../lib/fold";
   import { t } from "../lib/i18n.svelte";
-  import { dismiss, errorText, toast, toasts } from "../lib/toast.svelte";
+  import { dismiss, errorText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -112,7 +112,6 @@
   }
 
   // ---- Delete with Undo: hidden at once, saved when the Undo toast expires ----
-  const UNDO_MS = 6000;
   interface PendingDelete {
     id: string;
     undo: () => void;

@@ -181,5 +181,6 @@
   },
   "fm.moveSourceKept": "未删除“{name}”：部分项目未能移动（见“传输”）。",
   "fm.bookmarkThis": "为这些文件夹添加书签",
-  "fm.bookmarkRemoveCurrent": "移除这些文件夹的书签"
+  "fm.bookmarkRemoveCurrent": "移除这些文件夹的书签",
+  "fm.bookmarkRemoved": "已移除书签：{name}"
 }

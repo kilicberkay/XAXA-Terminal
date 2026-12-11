@@ -26,5 +26,6 @@
   "home.checklistTheme": "Design wählen",
   "home.checklistThemeOpen": "Darstellungseinstellungen",
   "home.clearRecent": "Leeren",
-  "home.clearRecentLabel": "Zuletzt verwendete Sitzungen leeren"
+  "home.clearRecentLabel": "Zuletzt verwendete Sitzungen leeren",
+  "home.recentCleared": "Zuletzt verwendete Sitzungen geleert"
 }

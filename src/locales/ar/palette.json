@@ -27,5 +27,18 @@
   "palette.reopenTab": "إعادة فتح التبويب المغلق",
   "palette.layout": "التخطيط: {name}",
   "palette.startRecording": "بدء التسجيل (نص عادي)",
-  "palette.reportBug": "الإبلاغ عن خطأ"
+  "palette.reportBug": "الإبلاغ عن خطأ",
+  "palette.saveWorkspace": "حفظ مساحة العمل",
+  "palette.workspaceDefault": "مساحة العمل {n}",
+  "palette.workspaceSaved": "حُفظت مساحة العمل: {name} ({tabs})",
+  "palette.workspaceDropped": "أُزيلت أقدم مساحة عمل، {name}، للبقاء ضمن الحد.",
+  "palette.workspaceDeleted": "حُذفت مساحة العمل: {name}",
+  "palette.workspaceTabs": {
+    "zero": "{count} تبويب",
+    "one": "تبويب واحد",
+    "two": "تبويبان",
+    "few": "{count} تبويبات",
+    "many": "{count} تبويبًا",
+    "other": "{count} تبويب"
+  }
 }

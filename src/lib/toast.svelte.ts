@@ -23,6 +23,8 @@ let next = 1;
 export const toastHooks: { onError: ((message: string) => void) | null } = { onError: null };
 export const toasts = $state<Toast[]>([]);
 const timers = new Map<number, TimerEntry>();
+/** How long an Undo toast waits before its change sticks */
+export const UNDO_MS = 6000;
 /** Keep an error burst from filling the screen: the oldest toast is dropped */
 const MAX_TOASTS = 5;
 

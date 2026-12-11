@@ -33,5 +33,6 @@
   "highlight.preview": "Aperçu",
   "highlight.notifyBody": "« {text} » dans la sortie",
   "highlight.generalHint": "Les règles de mise en évidence des mots-clés peuvent aussi envoyer des notifications.",
-  "highlight.openSettings": "Ouvrir la mise en évidence des mots-clés"
+  "highlight.openSettings": "Ouvrir la mise en évidence des mots-clés",
+  "highlight.removed": "Règle de surlignage supprimée"
 }

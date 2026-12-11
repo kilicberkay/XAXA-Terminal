@@ -33,5 +33,6 @@
   "highlight.preview": "Vorschau",
   "highlight.notifyBody": "„{text}“ in der Ausgabe",
   "highlight.generalHint": "Regeln der Schlüsselwort-Hervorhebung können ebenfalls benachrichtigen.",
-  "highlight.openSettings": "Schlüsselwort-Hervorhebung öffnen"
+  "highlight.openSettings": "Schlüsselwort-Hervorhebung öffnen",
+  "highlight.removed": "Hervorhebungsregel entfernt"
 }

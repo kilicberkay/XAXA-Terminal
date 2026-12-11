@@ -168,5 +168,6 @@
   "settings.programTabTitleHelp": "htop veya vim gibi programlar sekmeyi ve bölmeyi yeniden adlandırabilir (OSC başlığı). Kapalıyken sekme oturum adını korur, programın başlığı ipucunda gösterilir.",
   "settings.shortcutAltWarning": "{keys} kabukta da kullanılır (ör. Alt+B / Alt+F kelime kelime ilerler): terminalde bu kısayol, tuşu kabuk yerine uygulamaya yönlendirir.",
   "settings.shortcutFmSwitchPane": "Dosya yöneticisi: uzak bölmeye geç (Tab ile çık)",
-  "settings.shortcutResetAll": "Tümünü sıfırla"
+  "settings.shortcutResetAll": "Tümünü sıfırla",
+  "settings.shortcutsResetDone": "Tüm kısayollar varsayılana sıfırlandı."
 }

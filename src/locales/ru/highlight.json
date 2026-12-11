@@ -33,5 +33,6 @@
   "highlight.preview": "Предпросмотр",
   "highlight.notifyBody": "«{text}» в выводе",
   "highlight.generalHint": "Правила подсветки ключевых слов тоже могут отправлять уведомления.",
-  "highlight.openSettings": "Открыть подсветку ключевых слов"
+  "highlight.openSettings": "Открыть подсветку ключевых слов",
+  "highlight.removed": "Правило подсветки удалено"
 }

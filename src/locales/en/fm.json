@@ -191,5 +191,6 @@
   },
   "fm.moveSourceKept": "“{name}” was not removed: some items were not moved (see Transfers).",
   "fm.bookmarkThis": "Bookmark these folders",
-  "fm.bookmarkRemoveCurrent": "Remove the bookmark for these folders"
+  "fm.bookmarkRemoveCurrent": "Remove the bookmark for these folders",
+  "fm.bookmarkRemoved": "Bookmark removed: {name}"
 }

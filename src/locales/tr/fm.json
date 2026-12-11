@@ -181,5 +181,6 @@
   },
   "fm.moveSourceKept": "“{name}” silinmedi: bazı öğeler taşınamadı (Aktarımlar'a bak).",
   "fm.bookmarkThis": "Bu klasörleri yer imlerine ekle",
-  "fm.bookmarkRemoveCurrent": "Bu klasörlerin yer imini kaldır"
+  "fm.bookmarkRemoveCurrent": "Bu klasörlerin yer imini kaldır",
+  "fm.bookmarkRemoved": "Yer imi kaldırıldı: {name}"
 }

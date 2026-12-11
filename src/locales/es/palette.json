@@ -27,5 +27,15 @@
   "palette.reopenTab": "Reabrir pestaña cerrada",
   "palette.layout": "Diseño: {name}",
   "palette.startRecording": "Iniciar grabación (texto plano)",
-  "palette.reportBug": "Informar de un error"
+  "palette.reportBug": "Informar de un error",
+  "palette.saveWorkspace": "Guardar espacio de trabajo",
+  "palette.workspaceDefault": "Espacio de trabajo {n}",
+  "palette.workspaceSaved": "Espacio de trabajo guardado: {name} ({tabs})",
+  "palette.workspaceDropped": "Se eliminó el espacio de trabajo más antiguo, {name}, para no superar el límite.",
+  "palette.workspaceDeleted": "Espacio de trabajo eliminado: {name}",
+  "palette.workspaceTabs": {
+    "one": "{count} pestaña",
+    "many": "{count} de pestañas",
+    "other": "{count} pestañas"
+  }
 }

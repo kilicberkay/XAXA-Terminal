@@ -236,5 +236,6 @@
   },
   "fm.moveSourceKept": "لم تتم إزالة \"{name}\": لم يتم نقل بعض العناصر (راجع عمليات النقل).",
   "fm.bookmarkThis": "إضافة هذه المجلدات إلى الإشارات المرجعية",
-  "fm.bookmarkRemoveCurrent": "إزالة الإشارة المرجعية لهذه المجلدات"
+  "fm.bookmarkRemoveCurrent": "إزالة الإشارة المرجعية لهذه المجلدات",
+  "fm.bookmarkRemoved": "أُزيلت الإشارة المرجعية: {name}"
 }
