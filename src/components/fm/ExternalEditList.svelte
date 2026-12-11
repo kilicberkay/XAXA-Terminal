@@ -5,6 +5,7 @@
   import { locale, t } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
+  import ConfirmDialog from "../ConfirmDialog.svelte";
   import Modal from "../Modal.svelte";
   import { reviewLines } from "./util";
 
@@ -244,14 +245,16 @@
   {/snippet}
 </Modal>
 
-<Modal bind:open={discardOpen} title={t("fmEditor.reviewDiscard")} onclose={() => (discard = null)}>
+<ConfirmDialog
+  bind:open={discardOpen}
+  title={t("fmEditor.reviewDiscard")}
+  action={t("fmEditor.reviewDiscard")}
+  onconfirm={() => {
+    if (discard) void stopExternal(discard.editId);
+    discardOpen = false;
+  }}
+  onclose={() => (discard = null)}
+>
   <p>{t("fmEditor.reviewDiscardConfirm")}</p>
   {#if discard}<p dir="auto" class="mt-2 break-all font-mono text-xs text-muted">{discard.remotePath}</p>{/if}
-  {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (discardOpen = false)}>{t("fm.cancel")}</button>
-    <button type="button" class="btn btn-danger" onclick={() => {
-      if (discard) void stopExternal(discard.editId);
-      discardOpen = false;
-    }}>{t("fmEditor.reviewDiscard")}</button>
-  {/snippet}
-</Modal>
+</ConfirmDialog>

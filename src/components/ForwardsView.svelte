@@ -7,7 +7,7 @@
   import { record } from "../lib/history.svelte";
   import { isLoopback, parsePort } from "./fm/util";
   import Icon from "./Icon.svelte";
-  import Modal from "./Modal.svelte";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
 
   let { connections }: { connections: { connId: string; label: string }[] } = $props();
 
@@ -498,12 +498,6 @@
   </div>
 </div>
 
-<Modal bind:open={stopAllOpen} title={t("forwards.stopAllTitle")}>
+<ConfirmDialog bind:open={stopAllOpen} title={t("forwards.stopAllTitle")} action={t("forwards.stopAll")} icon="stop" onconfirm={stopAll}>
   <p class="text-fg-2">{t("forwards.stopAllWarning", { count: forwards.length })}</p>
-  {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (stopAllOpen = false)}>{t("common.cancel")}</button>
-    <button type="button" class="btn btn-danger" onclick={stopAll}>
-      <Icon name="stop" size={14} /> {t("forwards.stopAll")}
-    </button>
-  {/snippet}
-</Modal>
+</ConfirmDialog>

@@ -45,6 +45,7 @@
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import GroupPicker from "./GroupPicker.svelte";
   import Icon from "./Icon.svelte";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import Modal from "./Modal.svelte";
   import SshConfigImport from "./SshConfigImport.svelte";
 
@@ -1554,7 +1555,14 @@
   {/snippet}
 </Modal>
 
-<Modal open={!!deleting} title={t((deleting?.list.length ?? 0) > 1 ? "sidebar.deleteManyTitle" : "sidebar.deleteTitle")} onclose={() => (deleting = null)}>
+<ConfirmDialog
+  open={!!deleting}
+  title={t((deleting?.list.length ?? 0) > 1 ? "sidebar.deleteManyTitle" : "sidebar.deleteTitle")}
+  action={t("sidebar.deleteCount", { count: (deleting?.list.length ?? 0) + (deleting?.dependents.length ?? 0) })}
+  icon="trash"
+  onconfirm={confirmDelete}
+  onclose={() => (deleting = null)}
+>
   {#if deleting}
     <div class="flex gap-2 rounded-lg border border-warn-line bg-warn-soft p-3 text-xs text-warn-fg" role="alert">
       <Icon name="alert" size={14} class="mt-0.5 shrink-0 text-warn-strong" />
@@ -1566,14 +1574,7 @@
       </div>
     </div>
   {/if}
-  {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (deleting = null)}>{t("common.cancel")}</button>
-    <button type="button" class="btn btn-danger" onclick={confirmDelete}>
-      <Icon name="trash" size={14} />
-      {t("sidebar.deleteCount", { count: (deleting?.list.length ?? 0) + (deleting?.dependents.length ?? 0) })}
-    </button>
-  {/snippet}
-</Modal>
+</ConfirmDialog>
 
 <Modal open={!!moving} title={t("sidebar.moveTitle")} onclose={() => (moving = null)}>
   <form id="move-form" onsubmit={submitMove}>
@@ -1625,15 +1626,17 @@
   {/snippet}
 </Modal>
 
-<Modal open={removingGroup !== null} title={t("sidebar.removeGroup")} onclose={() => (removingGroup = null)}>
+<ConfirmDialog
+  open={removingGroup !== null}
+  title={t("sidebar.removeGroup")}
+  action={t("sidebar.removeGroup")}
+  onconfirm={removeGroup}
+  onclose={() => (removingGroup = null)}
+>
   <p class="text-fg-2">
     {#each rich("sidebar.removeGroupConfirm", { name: removingGroup ?? "" }) as s, i (i)}{#if s.tag}<strong class="text-fg-strong">{s.text}</strong>{:else}{s.text}{/if}{/each}
   </p>
-  {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (removingGroup = null)}>{t("common.cancel")}</button>
-    <button type="button" class="btn btn-danger" onclick={removeGroup}>{t("sidebar.removeGroup")}</button>
-  {/snippet}
-</Modal>
+</ConfirmDialog>
 
 <Modal open={!!bulk} title={t("sidebar.bulkEditTitle", { count: bulk?.list.length ?? 0 })} onclose={() => (bulk = null)}>
   {#if bulk}

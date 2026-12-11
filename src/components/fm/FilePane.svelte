@@ -23,6 +23,7 @@
   import { errorText, toast } from "../../lib/toast.svelte";
   import { enqueue } from "../../lib/transfers.svelte";
   import Icon from "../Icon.svelte";
+  import ConfirmDialog from "../ConfirmDialog.svelte";
   import Modal from "../Modal.svelte";
   import { capturePointer } from "../pointerDrag";
   import ChmodDialog from "./ChmodDialog.svelte";
@@ -2000,7 +2001,17 @@
     {/snippet}
   </Modal>
 
-  <Modal bind:open={deleteOpen} title={t(deletePermanent ? "fm.deleteTitle" : "fm.trashTitle")}>
+  <ConfirmDialog
+    bind:open={deleteOpen}
+    title={t(deletePermanent ? "fm.deleteTitle" : "fm.trashTitle")}
+    action={!deletePermanent
+      ? t("fm.trashConfirm")
+      : remote
+        ? t("fm.deleteCount", { count: deleteTargets.length })
+        : t("fm.deletePermanent")}
+    icon="trash"
+    onconfirm={doDelete}
+  >
     <p class="mb-3 text-fg-2">
       {#if !deletePermanent}
         {t("fm.trashWarning")}
@@ -2025,20 +2036,7 @@
       {/each}
       {#if deleteTargets.length > 50}<li class="text-muted">{t("fm.andMore", { count: deleteTargets.length - 50 })}</li>{/if}
     </ul>
-    {#snippet footer()}
-      <button type="button" class="btn" onclick={() => (deleteOpen = false)}>{t("fm.cancel")}</button>
-      <button type="button" class="btn btn-danger" onclick={doDelete}>
-        <Icon name="trash" size={14} />
-        {#if !deletePermanent}
-          {t("fm.trashConfirm")}
-        {:else if remote}
-          {t("fm.deleteCount", { count: deleteTargets.length })}
-        {:else}
-          {t("fm.deletePermanent")}
-        {/if}
-      </button>
-    {/snippet}
-  </Modal>
+  </ConfirmDialog>
 
 <Modal open={!!quick} title={quick?.name ?? ""} width="max-w-4xl" onclose={() => (quick = null)}>
   {#if quick?.error}

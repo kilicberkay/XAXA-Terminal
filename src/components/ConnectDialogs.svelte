@@ -4,6 +4,7 @@
   import { rich, t, type Segment } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import Modal from "./Modal.svelte";
   import PasswordInput from "./security/PasswordInput.svelte";
 
@@ -244,14 +245,9 @@
         {/snippet}
       </Modal>
     {:else if p.type === "confirm"}
-      <Modal open title={p.title} describedby="confirm-body" onclose={() => answer(p, false)}>
-        <p id="confirm-body" class="text-fg-2">{p.body}</p>
-        {#snippet footer()}
-          <!-- svelte-ignore a11y_autofocus -->
-          <button type="button" class="btn" autofocus onclick={() => answer(p, false)}>{t("common.cancel")}</button>
-          <button type="button" class="btn btn-danger" onclick={() => answer(p, true)}>{p.action}</button>
-        {/snippet}
-      </Modal>
+      <ConfirmDialog open title={p.title} action={p.action} onconfirm={() => answer(p, true)} onclose={() => answer(p, false)}>
+        <p class="text-fg-2">{p.body}</p>
+      </ConfirmDialog>
     {:else if p.type === "vars"}
       <Modal open title={p.name || t("snippets.varsTitle")} onclose={() => answer(p, null)}>
         <form id="vars-form" class="space-y-3" onsubmit={submitVars}>

@@ -5,7 +5,7 @@
   import { fmtDate, locale, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
-  import Modal from "./Modal.svelte";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
 
   const FILTERS = ["all", "conn", "hosts", "snippets", "files", "settings", "tabs", "alerts"] as const;
   type Filter = (typeof FILTERS)[number];
@@ -234,10 +234,6 @@
   </div>
 </div>
 
-<Modal open={confirmClear} title={t("history.clearTitle")} onclose={() => (confirmClear = false)}>
+<ConfirmDialog bind:open={confirmClear} title={t("history.clearTitle")} action={t("history.clearConfirm")} onconfirm={doClear}>
   <p class="text-fg-2">{t("history.clearBody")}</p>
-  {#snippet footer()}
-    <button type="button" class="btn" onclick={() => (confirmClear = false)}>{t("common.cancel")}</button>
-    <button type="button" class="btn btn-danger" onclick={doClear}>{t("history.clearConfirm")}</button>
-  {/snippet}
-</Modal>
+</ConfirmDialog>

@@ -41,6 +41,7 @@
   import { checkNow, updates } from "../lib/updates.svelte";
   import HighlightSettings from "./HighlightSettings.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import Modal from "./Modal.svelte";
   import SecuritySettings from "./security/SecuritySettings.svelte";
 
@@ -1135,21 +1136,15 @@
   </div>
 </Modal>
 
-<Modal bind:open={resetOpen} title={t("settings.resetSettings")} describedby="st-reset-body">
-  <p id="st-reset-body" class="text-fg-2">{t("settings.resetConfirm")}</p>
-  {#snippet footer()}
-    <!-- svelte-ignore a11y_autofocus -->
-    <button type="button" class="btn" autofocus onclick={() => (resetOpen = false)}>{t("common.cancel")}</button>
-    <button
-      type="button"
-      class="btn btn-danger"
-      onclick={() => {
-        resetSettings();
-        resetOpen = false;
-        toast(t("settings.resetDone"), "success");
-      }}
-    >
-      {t("settings.resetSettings")}
-    </button>
-  {/snippet}
-</Modal>
+<ConfirmDialog
+  bind:open={resetOpen}
+  title={t("settings.resetSettings")}
+  action={t("settings.resetSettings")}
+  onconfirm={() => {
+    resetSettings();
+    resetOpen = false;
+    toast(t("settings.resetDone"), "success");
+  }}
+>
+  <p class="text-fg-2">{t("settings.resetConfirm")}</p>
+</ConfirmDialog>
