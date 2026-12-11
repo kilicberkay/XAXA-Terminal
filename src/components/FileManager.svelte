@@ -38,7 +38,8 @@
   import { onDestroy, onMount, untrack } from "svelte";
   import { api, onDragOutFetch, type FolderPolicy } from "../lib/api";
   import { app, readStore, writeStore } from "../lib/app.svelte";
-  import { fmtDate, locale, rich, t } from "../lib/i18n.svelte";
+  import { fmtDate, locale, t } from "../lib/i18n.svelte";
+  import Rich from "./Rich.svelte";
   import { settings } from "../lib/settings.svelte";
 
   import { errorText, toast, UNDO_MS } from "../lib/toast.svelte";
@@ -1043,10 +1044,7 @@
       {#each hints(a, b) as hint}<span class="badge ms-1.5 align-middle">{hint}</span>{/each}
     {/snippet}
     <p class="mb-3 text-fg-2">
-      {#each rich("fm.overwriteText", { name: ow.src.name }) as s}{#if s.tag === "b"}<strong
-            class="font-mono font-medium break-all text-fg-strong"
-            dir="auto">{s.text}</strong
-          >{:else}{s.text}{/if}{/each}
+      <Rich key="fm.overwriteText" params={{ name: ow.src.name }} tagClass="font-mono font-medium break-all text-fg-strong" dir="auto" />
     </p>
     <dl class="mb-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg bg-wash px-3 py-2 text-xs">
       <dt class="text-muted">{t("overwrite.source")}</dt>

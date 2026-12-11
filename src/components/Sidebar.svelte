@@ -38,7 +38,8 @@
     writeStore,
   } from "../lib/app.svelte";
   import { fold } from "../lib/fold";
-  import { isRtl, locale, rich, t } from "../lib/i18n.svelte";
+  import { isRtl, locale, t } from "../lib/i18n.svelte";
+  import Rich from "./Rich.svelte";
   import { dismiss, errorText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
   import { record, type HistoryType } from "../lib/history.svelte";
   import { getProtocolMeta, isFileProtocol } from "../lib/protocols";
@@ -1634,7 +1635,7 @@
   onclose={() => (removingGroup = null)}
 >
   <p class="text-fg-2">
-    {#each rich("sidebar.removeGroupConfirm", { name: removingGroup ?? "" }) as s, i (i)}{#if s.tag}<strong class="text-fg-strong">{s.text}</strong>{:else}{s.text}{/if}{/each}
+    <Rich key="sidebar.removeGroupConfirm" params={{ name: removingGroup ?? "" }} tagClass="text-fg-strong" />
   </p>
 </ConfirmDialog>
 

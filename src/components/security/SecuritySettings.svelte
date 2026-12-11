@@ -3,7 +3,8 @@
   import { open as openFile, save as saveFile } from "@tauri-apps/plugin-dialog";
   import { api, type VaultLocation } from "../../lib/api";
   import { loadProfiles, loadSnippets, lockVault, remember, setRemember, settleBeforeLock } from "../../lib/app.svelte";
-  import { rich, t } from "../../lib/i18n.svelte";
+  import { t } from "../../lib/i18n.svelte";
+  import Rich from "../Rich.svelte";
   import { newPasswordErrors } from "../../lib/password";
   import { record } from "../../lib/history.svelte";
   import { applySettings, AUTO_LOCK_OPTIONS, settings, shortcut } from "../../lib/settings.svelte";
@@ -183,9 +184,7 @@
       {/each}
     </select>
     <p id="{uid}-autolock-help" class="help">
-      {#each rich("security.autoLockHelp", { keys: shortcut("lock") }) as s, i (i)}{#if s.tag}<span class="kbd" dir="ltr"
-            >{s.text}</span
-          >{:else}{s.text}{/if}{/each}
+      <Rich key="security.autoLockHelp" params={{ keys: shortcut("lock") }} tag="span" tagClass="kbd" dir="ltr" />
     </p>
   </div>
 
@@ -283,9 +282,7 @@
   <form id="{uid}-form" class="space-y-3" onsubmit={submit} novalidate>
     {#if action !== "change"}
       <p class="text-xs text-muted">
-        {#each rich("security.file", { path }) as s, i (i)}{#if s.tag}<span class="font-mono break-all text-fg-2" dir="ltr"
-              >{s.text}</span
-            >{:else}{s.text}{/if}{/each}
+        <Rich key="security.file" params={{ path }} tag="span" tagClass="font-mono break-all text-fg-2" dir="ltr" />
       </p>
     {/if}
     {#if action === "export"}

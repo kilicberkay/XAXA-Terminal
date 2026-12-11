@@ -2,7 +2,8 @@
   import { onMount } from "svelte";
   import { api, onForwardClosed, profileInput, type ActiveForward, type ForwardKind, type ForwardSpec } from "../lib/api";
   import { app, loadProfiles } from "../lib/app.svelte";
-  import { rich, t } from "../lib/i18n.svelte";
+  import { t } from "../lib/i18n.svelte";
+  import Rich from "./Rich.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { record } from "../lib/history.svelte";
   import { isLoopback, parsePort } from "./fm/util";
@@ -326,9 +327,7 @@
             <p class="flex items-start gap-2 rounded-lg border border-warn-line bg-warn-soft p-3 text-xs leading-4 text-warn-fg" role="alert">
               <Icon name="shield-alert" size={16} />
               <span>
-                {#each rich("forwards.exposedWarning", { host: bindHost.trim() }) as seg, i (i)}{#if seg.tag}<strong dir="ltr"
-                      >{seg.text}</strong
-                    >{:else}{seg.text}{/if}{/each}
+                <Rich key="forwards.exposedWarning" params={{ host: bindHost.trim() }} dir="ltr" />
               </span>
             </p>
           {/if}

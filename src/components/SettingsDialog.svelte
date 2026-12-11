@@ -5,7 +5,8 @@
   import { version } from "../../package.json";
   import { api } from "../lib/api";
   import { app, syncTitle } from "../lib/app.svelte";
-  import { AVAILABLE, rich, t } from "../lib/i18n.svelte";
+  import { AVAILABLE, t } from "../lib/i18n.svelte";
+  import Rich from "./Rich.svelte";
   import { detectLocale, LOCALES } from "../lib/locales";
   import {
     BELL_STYLES,
@@ -1124,10 +1125,7 @@
               <Icon name="refresh" size={14} class={updates.checking ? "animate-spin" : ""} />{t("settings.checkNow")}
             </button>
             <p class="min-w-0 text-xs text-muted" role="status">
-              {#each rich("settings.currentVersion", { version: `v${version}` }) as s, i (i)}{#if s.tag}<span
-                    class="font-mono"
-                    dir="ltr">{s.text}</span
-                  >{:else}{s.text}{/if}{/each}{#if updateResult}<br />{updateResult}{/if}
+              <Rich key="settings.currentVersion" params={{ version: `v${version}` }} tag="span" tagClass="font-mono" dir="ltr" />{#if updateResult}<br />{updateResult}{/if}
             </p>
           </div>
         </section>

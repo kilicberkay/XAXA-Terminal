@@ -2,7 +2,8 @@
   import { onMount, tick } from "svelte";
   import { api } from "../lib/api";
   import { app, initVault, remember, unlockRemembered, vaultOpened } from "../lib/app.svelte";
-  import { rich, t } from "../lib/i18n.svelte";
+  import { t } from "../lib/i18n.svelte";
+  import Rich from "./Rich.svelte";
   import { newPasswordErrors } from "../lib/password";
   import { settings } from "../lib/settings.svelte";
   import { errorText } from "../lib/toast.svelte";
@@ -120,8 +121,7 @@
           <form class="space-y-4" onsubmit={submit} novalidate>
             {#if setup}
               <p class="text-sm text-fg-2">
-                {#each rich("lock.setupInfo") as s, i (i)}{#if s.tag}<strong class="text-fg-strong">{s.text}</strong
-                    >{:else}{s.text}{/if}{/each}
+                <Rich key="lock.setupInfo" tagClass="text-fg-strong" />
               </p>
               {#if app.legacyProfiles}
                 <p class="flex items-center gap-2 rounded-lg bg-accent-soft px-3 py-2 text-xs text-fg-2">

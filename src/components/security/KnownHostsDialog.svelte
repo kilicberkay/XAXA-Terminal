@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, type KnownHost } from "../../lib/api";
-  import { rich, t } from "../../lib/i18n.svelte";
+  import { t } from "../../lib/i18n.svelte";
+  import Rich from "../Rich.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
@@ -161,9 +162,7 @@
   {#if target}
     <div id="kh-remove-body" class="space-y-2">
       <p>
-        {#each rich("security.khRemoveConfirm", { host: hostName(target.host), algorithm: target.algorithm }) as s, i (i)}{#if s.tag}<code
-              class="font-mono text-fg-strong">{s.text}</code
-            >{:else}{s.text}{/if}{/each}
+        <Rich key="security.khRemoveConfirm" params={{ host: hostName(target.host), algorithm: target.algorithm }} tag="code" tagClass="font-mono text-fg-strong" />
       </p>
       <p class="font-mono text-xs break-all text-muted" dir="ltr">{target.fingerprint}</p>
       <p class="help">{t("security.khRemoveHelp")}</p>
