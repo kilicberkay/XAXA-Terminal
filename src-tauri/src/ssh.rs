@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use russh::client::{
     self, AuthResult, DisconnectReason, KeyboardInteractiveAuthResponse, Msg, Prompt,
 };
@@ -939,38 +941,6 @@ struct Hop {
     label: &'static str,
 }
 
-fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = u32::from(chunk[0]);
-        let b1 = if chunk.len() > 1 {
-            u32::from(chunk[1])
-        } else {
-            0
-        };
-        let b2 = if chunk.len() > 2 {
-            u32::from(chunk[2])
-        } else {
-            0
-        };
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
-        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(n & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
-}
-
 /// `password` is sent only with a proxy username (empty if None). Rejected proxy credentials: `PROXY_AUTH`.
 async fn connect_tcp(
     host: &str,
@@ -1006,7 +976,7 @@ async fn connect_tcp(
                     return Err("err.ssh.connect".into());
                 }
                 let creds = Zeroizing::new(format!("{user}:{}", password.unwrap_or("")));
-                let encoded = Zeroizing::new(base64_encode(creds.as_bytes()));
+                let encoded = Zeroizing::new(BASE64_STANDARD.encode(creds.as_bytes()));
                 req.push_str("Proxy-Authorization: Basic ");
                 req.push_str(&encoded);
                 req.push_str("\r\n");
