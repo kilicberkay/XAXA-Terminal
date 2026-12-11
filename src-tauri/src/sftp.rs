@@ -513,7 +513,6 @@ fn is_protected_remove_path(path: &str) -> bool {
     if path.is_empty() || path.contains('\0') {
         return true;
     }
-    let abs = path.starts_with('/');
     let mut depth: isize = 0;
     for seg in path.split('/') {
         match seg {
@@ -522,7 +521,6 @@ fn is_protected_remove_path(path: &str) -> bool {
             _ => depth += 1,
         }
     }
-    let _ = abs;
     depth <= 0
 }
 
@@ -2057,11 +2055,7 @@ impl Progress<'_> {
     }
 
     fn check(&self) -> CmdResult<()> {
-        match self.state.load(Ordering::Relaxed) {
-            RUN => Ok(()),
-            CANCEL => Err(CANCELLED.into()),
-            _ => Err(PAUSED.into()),
-        }
+        check_state(&self.state)
     }
 
     fn add(&mut self, n: usize, current: &str) -> CmdResult<()> {
