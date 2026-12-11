@@ -70,9 +70,10 @@ down() {
 }
 
 # X client tests (and the UI tests) get their own Xvfb display when xvfb-run exists, like CI.
+# -noreset: otherwise Xvfb resets when xauth disconnects and drops the cookie the X11 tests just generated.
 headless() {
   if command -v xvfb-run >/dev/null; then
-    env -u WAYLAND_DISPLAY xvfb-run -a --server-args="-screen 0 1920x1080x24" "$@"
+    env -u WAYLAND_DISPLAY xvfb-run -a --server-args="-screen 0 1920x1080x24 -noreset" "$@"
   else
     "$@"
   fi
