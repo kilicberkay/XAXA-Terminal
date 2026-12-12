@@ -33,6 +33,7 @@ use ironrdp::input::{
 };
 use ironrdp::pdu::gcc::KeyboardType;
 use ironrdp::pdu::geometry::InclusiveRectangle;
+use ironrdp::pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags};
 use ironrdp::pdu::rdp::capability_sets::{MajorPlatformType, client_codecs_capabilities};
 use ironrdp::pdu::rdp::client_info::{PerformanceFlags, TimezoneInfo};
 use ironrdp::session::fast_path::ProcessorBuilder as FastPathProcessorBuilder;
@@ -456,7 +457,17 @@ impl RdpManager {
         if view_only && !matches!(input, RdpInput::ReleaseAll) {
             return Ok(());
         }
-        tx.try_send(input).map_err(|_| "err.rdp.closed".into())
+        match tx.try_send(input) {
+            Ok(()) => Ok(()),
+            // A dropped release leaves the key held on the remote: deliver it once the queue drains
+            Err(mpsc::error::TrySendError::Full(input)) if is_release(&input) => {
+                tauri::async_runtime::spawn(async move {
+                    let _ = tx.send(input).await;
+                });
+                Ok(())
+            }
+            Err(_) => Err("err.rdp.closed".into()),
+        }
     }
 
     fn send_control(&self, conn_id: &str, ctrl: RdpControl) -> CmdResult<()> {
@@ -893,6 +904,37 @@ where
 /// - bit 3 (`0x08`): X1 (Back)
 /// - bit 4 (`0x10`): X2 (Forward)
 #[cfg_attr(has_freerdp3, allow(dead_code))]
+fn is_release(input: &RdpInput) -> bool {
+    matches!(
+        input,
+        RdpInput::Key { down: false, .. }
+            | RdpInput::UnicodeKey { down: false, .. }
+            | RdpInput::ReleaseAll
+    )
+}
+
+/// Auto-repeat of a key that is already down, as a plain key-down event. The input database would
+/// send release + press instead, and a released Alt closes the remote Alt+Tab switcher.
+fn key_repeat_event(db: &Database, input: &RdpInput) -> Option<FastPathInputEvent> {
+    let RdpInput::Key {
+        scancode,
+        extended,
+        down: true,
+    } = *input
+    else {
+        return None;
+    };
+    if !db.is_key_pressed(Scancode::from_u8(extended, scancode)) {
+        return None;
+    }
+    let flags = if extended {
+        KeyboardFlags::EXTENDED
+    } else {
+        KeyboardFlags::empty()
+    };
+    Some(FastPathInputEvent::KeyboardEvent(flags, scancode))
+}
+
 fn input_to_operations(db: &Database, input: RdpInput) -> Vec<Operation> {
     match input {
         RdpInput::Pointer {
@@ -1659,6 +1701,10 @@ where
                                 events.extend(input_db.release_all());
                             }
                             other => {
+                                if let Some(repeat) = key_repeat_event(&input_db, &other) {
+                                    events.push(repeat);
+                                    continue;
+                                }
                                 let ops = input_to_operations(&input_db, other);
                                 events.extend(input_db.apply(ops));
                             }
@@ -2775,36 +2821,43 @@ pub fn desktop_close_monitor_windows(app: AppHandle, conn_id: String) -> CmdResu
 /// Grabs or releases the keyboard seat on Linux (GTK3/Wayland `zwp_keyboard_shortcuts_inhibit_v1`)
 /// so host shortcuts such as Alt+Tab and Super/Win are forwarded to the remote desktop.
 #[tauri::command]
-pub fn desktop_set_keyboard_grab(window: tauri::WebviewWindow, grab: bool) -> CmdResult<()> {
+pub async fn desktop_set_keyboard_grab(window: tauri::WebviewWindow, grab: bool) -> CmdResult<()> {
     #[cfg(target_os = "linux")]
     {
+        let (tx, rx) = tokio::sync::oneshot::channel();
         let win = window.clone();
         window
             .run_on_main_thread(move || {
                 use gdk::prelude::SeatExt as _;
                 use gtk::prelude::WidgetExt;
+                let mut ok = true;
                 if let Ok(gtk_win) = win.gtk_window() {
                     let display = WidgetExt::display(&gtk_win);
                     if let Some(seat) = display.default_seat() {
                         if grab {
-                            if let Some(gdk_win) = WidgetExt::window(&gtk_win) {
-                                let _ = seat.grab(
+                            ok = WidgetExt::window(&gtk_win).is_some_and(|gdk_win| {
+                                seat.grab(
                                     &gdk_win,
                                     gdk::SeatCapabilities::KEYBOARD,
                                     true,
                                     None,
                                     None,
                                     None,
-                                );
-                            }
+                                ) == gdk::GrabStatus::Success
+                            });
                         } else {
                             seat.ungrab();
                         }
                     }
                 }
+                let _ = tx.send(ok);
             })
             .map_err(|e| e.to_string())?;
-        Ok(())
+        // Kısayollar yerelde kalır: kullanıcıya bir kez söylenir
+        match rx.await {
+            Ok(false) => Err("err.desktop.keyboardGrab".into()),
+            _ => Ok(()),
+        }
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -4116,6 +4169,61 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
         for i in 0..16 {
             assert_eq!(&pkt[6 + i * 6..6 + (i + 1) * 6], &m1);
         }
+    }
+
+    #[test]
+    fn only_releases_wait_for_a_full_input_queue() {
+        let key = |down| RdpInput::Key {
+            scancode: 0x1E,
+            extended: false,
+            down,
+        };
+        assert!(is_release(&key(false)));
+        assert!(is_release(&RdpInput::ReleaseAll));
+        assert!(is_release(&RdpInput::UnicodeKey {
+            ch: 'a',
+            down: false
+        }));
+        assert!(!is_release(&key(true)));
+        assert!(!is_release(&RdpInput::TypeText("x".into())));
+    }
+
+    #[test]
+    fn held_key_repeat_is_a_plain_press_without_release() {
+        let mut db = Database::new();
+        let alt = RdpInput::Key {
+            scancode: 0x38,
+            extended: false,
+            down: true,
+        };
+        // İlk basış veritabanından geçer
+        assert!(key_repeat_event(&db, &alt).is_none());
+        let first = db.apply(input_to_operations(&db, alt.clone()));
+        assert_eq!(first.len(), 1);
+        // Tekrar: araya bırakma girmeden yalnız basış
+        let repeat = key_repeat_event(&db, &alt).expect("repeat");
+        assert!(matches!(
+            repeat,
+            FastPathInputEvent::KeyboardEvent(flags, 0x38) if flags.is_empty()
+        ));
+        let right_alt = RdpInput::Key {
+            scancode: 0x38,
+            extended: true,
+            down: true,
+        };
+        assert!(key_repeat_event(&db, &right_alt).is_none());
+        db.apply(input_to_operations(&db, right_alt.clone()));
+        assert!(matches!(
+            key_repeat_event(&db, &right_alt),
+            Some(FastPathInputEvent::KeyboardEvent(flags, 0x38)) if flags == KeyboardFlags::EXTENDED
+        ));
+        // Bırakma tekrar sayılmaz
+        let up = RdpInput::Key {
+            scancode: 0x38,
+            extended: false,
+            down: false,
+        };
+        assert!(key_repeat_event(&db, &up).is_none());
     }
 
     #[test]

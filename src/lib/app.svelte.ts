@@ -50,6 +50,7 @@ import { dropConnTransfers, holdTransfers, pauseConnTransfers, rebindConnTransfe
 import { externalEdits } from "./externalEdits.svelte";
 import { commitSettingsChange, flushHistory, historyLocked, historyVaultOpened, record, recordSnippetChanges, resetHistory } from "./history.svelte";
 import { bracketHost, formatProfileTarget, isFileProtocol, parseQuickConnectUri } from "./protocols";
+import { guessRdpKeyboardLayout } from "./rdpScancodes";
 
 export type TabKind = "local" | "ssh" | "sftp" | "ftp" | "s3" | "webdav" | "telnet" | "forwards" | "serial" | "vnc" | "rdp";
 export type Status = "connecting" | "connected" | "closed";
@@ -2668,7 +2669,10 @@ export async function connectRdpTab(tab: Tab): Promise<void> {
   try {
     for (;;) {
       try {
-        const res = await api.rdpConnect({ ...base, secret, saveSecret }, (frame) => pushVncFrame(tab.id, frame));
+        const res = await api.rdpConnect(
+          { ...base, keyboardLayout: base.keyboardLayout || guessRdpKeyboardLayout() || undefined, secret, saveSecret },
+          (frame) => pushVncFrame(tab.id, frame),
+        );
         if (res.status === "connected") {
           connId = res.connId;
           meta = { width: res.width, height: res.height, name: res.name, viewOnly: base.viewOnly };

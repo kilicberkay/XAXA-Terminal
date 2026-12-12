@@ -255,6 +255,7 @@
   "err.webdav.notFound": "Connexion WebDAV introuvable",
   "err.rdp.viewOnly": "Saisie désactivée en lecture seule",
   "err.rdp.recordFailed": "Échec de la finalisation. Vérifiez le fichier et l’espace libre.",
+  "err.desktop.keyboardGrab": "Impossible de capturer les raccourcis système ; Alt+Tab et les touches similaires restent sur cet ordinateur.",
   "err.vnc.clipboardLimit": "Presse-papiers VNC limité à 2 Mio",
   "err.vnc.clipboardEncoding": "Texte incompatible avec Latin-1. Essayez la saisie au clavier."
 }

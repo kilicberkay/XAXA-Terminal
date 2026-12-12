@@ -541,7 +541,12 @@
       onwheel={onWheel}
       onkeydown={onKeyDown}
       onkeyup={onKeyUp}
-      onblur={() => { releasePointer(); releaseHeldKeys(); }}
+      onfocus={() => api.desktopSetKeyboardGrab(true).catch(() => {})}
+      onblur={() => {
+        api.desktopSetKeyboardGrab(false).catch(() => {});
+        releasePointer();
+        releaseHeldKeys();
+      }}
     ></canvas>
   {/key}
 

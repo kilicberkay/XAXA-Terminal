@@ -237,14 +237,8 @@
     // Keys that confirm or edit an IME composition (CJK input) are not shortcuts
     if (locked || e.isComposing) return;
     const desktopCapture = e.target instanceof Element ? e.target.closest("[data-desktop-capture]") : null;
-    if (desktopCapture) {
-      if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && e.key === "Home") {
-        (desktopCapture as HTMLElement).blur();
-        e.preventDefault();
-        e.stopPropagation();
-      }
-      return;
-    }
+    // Remote screens handle every key themselves, Ctrl+Alt+Home (release) included
+    if (desktopCapture) return;
     const inTerminal = e.target instanceof Element && !!e.target.closest(".xterm");
     const tab = activeTab();
 

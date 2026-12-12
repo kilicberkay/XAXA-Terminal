@@ -2,6 +2,12 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [Unreleased]
+
+- **Desktop keyboard**: Alt+Tab, Super and other system shortcuts now reach the remote desktop right after entering fullscreen (the remote screen gets focus; before, it needed a click first). Shortcuts are captured in windowed mode too, and in multi-monitor windows. Fullscreen now uses the app window, so Escape and the F key no longer leave fullscreen and reach the remote instead. One desktop tab can no longer release another tab's capture, and a failed capture is reported once.
+- **Desktop keyboard**: Ctrl+Alt+Home works again in the real app (it releases the keyboard and, in fullscreen, focuses the toolbar).
+- **RDP**: a held key (e.g. Alt in Alt+Tab) no longer sends a release on every auto-repeat with the built-in engine; key releases are no longer dropped when the input queue is full (no stuck keys); with the "Auto" keyboard layout, the layout is now picked from the system language instead of the server default, so Turkish and AltGr characters come out right.
+
 ## [0.9.17]
 
 Remote desktop reliability and VNC performance: VNC Tight (with JPEG) and ZRLE encodings, automatic VNC image quality, UTF-8 VNC clipboard, a self-healing RDP frame stream, smoother touchpad scrolling and more session stats. Existing profiles and vaults load unchanged.

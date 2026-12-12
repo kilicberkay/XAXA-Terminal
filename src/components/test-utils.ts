@@ -1,5 +1,5 @@
 // Shared helpers for component tests (not part of the app bundle; only *.test.ts files import it).
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { queryAllByRole } from "@testing-library/svelte";
 import { expect } from "vitest";
 
@@ -73,6 +73,7 @@ export function mockApi(handlers: Record<string, Handler> = {}) {
     },
     { shouldMockEvents: true },
   );
+  mockWindows("main");
   return {
     calls,
     /** Arguments of a given command, in call order */

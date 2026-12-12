@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, onMount, untrack } from "svelte";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { save as saveFile } from "@tauri-apps/plugin-dialog";
   import {
     api,
@@ -475,19 +476,22 @@
     };
   });
 
-  // True fullscreen OS-level keyboard grab (Alt+Tab, Super)
+  // OS-level keyboard grab (Alt+Tab, Super) while the remote screen has focus, in a window or fullscreen
+  let grabWarned = false;
   $effect(() => {
-    const wantOsGrab = connected && fullscreen && keyboardGrab && !viewOnly && captured;
+    const wantOsGrab = connected && keyboardGrab && !viewOnly && captured;
+    if (!wantOsGrab) return;
     const kb =
       typeof navigator !== "undefined"
         ? (navigator as { keyboard?: { lock?: (keys: string[]) => Promise<void>; unlock?: () => void } }).keyboard
         : undefined;
-    api.desktopSetKeyboardGrab(wantOsGrab).catch(() => {});
-    if (wantOsGrab) {
-      kb?.lock?.(["AltLeft", "AltRight", "Tab", "MetaLeft", "MetaRight"])?.catch(() => {});
-    } else {
-      kb?.unlock?.();
-    }
+    api.desktopSetKeyboardGrab(true).catch((e) => {
+      if (grabWarned) return;
+      grabWarned = true;
+      toast(errorText(e), "error");
+    });
+    kb?.lock?.(["AltLeft", "AltRight", "Tab", "MetaLeft", "MetaRight", "Escape", "F4"])?.catch(() => {});
+    // Yalnız yakalayan sekme bırakır: başka bir masaüstü sekmesi yakalamayı kaldıramaz
     return () => {
       api.desktopSetKeyboardGrab(false).catch(() => {});
       kb?.unlock?.();
@@ -1105,11 +1109,6 @@
       else writeNative();
     }));
 
-    const onFsChange = () => {
-      fullscreen = !!rootEl && document.fullscreenElement === rootEl;
-      if (!fullscreen) barVisible = false;
-    };
-    document.addEventListener("fullscreenchange", onFsChange);
     return () => {
       disposed = true;
       clearReconnectTimer();
@@ -1125,7 +1124,6 @@
           // ignore unlisten errors during teardown
         }
       }
-      document.removeEventListener("fullscreenchange", onFsChange);
       releaseHeldKeys();
     };
   });
@@ -1821,18 +1819,59 @@
     api.vncRequestRefresh(tab.connId, true).catch((e) => toast(errorText(e), "error"));
   }
 
-  async function toggleFullscreen(): Promise<void> {
-    if (!rootEl) return;
+  /**
+   * Fullscreen is the native window's, with this tab covering it. Element fullscreen (requestFullscreen)
+   * is not used: WebKitGTK eats Escape, f and F there to leave fullscreen, so they never reach the remote.
+   */
+  async function setFullscreen(on: boolean): Promise<void> {
+    if (on === fullscreen) return;
     try {
-      if (document.fullscreenElement === rootEl) {
-        await document.exitFullscreen();
+      await getCurrentWindow().setFullscreen(on);
+      fullscreen = on;
+      if (on) {
+        // Kısayolların uzak tarafa gitmesi için uzak ekran odakta olmalı
+        await tick();
+        canvasEl?.focus();
       } else {
-        await rootEl.requestFullscreen();
+        barVisible = false;
       }
     } catch (e) {
       toast(errorText(e), "error");
     }
   }
+
+  function toggleFullscreen(): Promise<void> {
+    return setFullscreen(!fullscreen);
+  }
+
+  // Pencere yöneticisi tam ekrandan çıkarırsa (ör. KDE kısayolu) durumu eşitle
+  $effect(() => {
+    if (!fullscreen) return;
+    const win = getCurrentWindow();
+    // Girişteki ilk boyut olayları tam ekran durumundan önce gelebilir: önce tam ekranı görmek gerekir
+    let seenOn = false;
+    const unlisten = win.onResized(() => {
+      void win
+        .isFullscreen()
+        .then((on) => {
+          if (on) seenOn = true;
+          else if (seenOn && fullscreen) {
+            fullscreen = false;
+            barVisible = false;
+          }
+        })
+        .catch(() => {});
+    });
+    return () => void unlisten.then((f) => f()).catch(() => {});
+  });
+
+  // Başka sekmeye geçilince ya da sekme kapanınca pencere tam ekranda kalmasın
+  $effect(() => {
+    if (fullscreen && app.activeId !== tab.id) void setFullscreen(false);
+  });
+  onMount(() => () => {
+    if (fullscreen) void getCurrentWindow().setFullscreen(false).catch(() => {});
+  });
 
   // Resolution & DPI actions
   async function applyResolution(w: number, h: number, mode: ScaleMode = "fit"): Promise<void> {
@@ -1986,9 +2025,7 @@
         renderer.setCrop(primarySlice.ox, primarySlice.oy, primarySlice.vw, primarySlice.vh);
       }
       await api.rdpRepaint(connId).catch(() => {});
-      if (rootEl && !document.fullscreenElement) {
-        rootEl.requestFullscreen?.().catch(() => {});
-      }
+      void setFullscreen(true);
     } catch (e) {
       if (tab.connId === connId) await exitMultiMonitor();
       toast(errorText(e), "error");
@@ -2011,8 +2048,8 @@
       const targetW = viewW >= 320 ? clampEven(viewW, 640, 3840) : fbWidth || 1280;
       const targetH = viewH >= 240 ? clampEven(viewH, 480, 2160) : fbHeight || 720;
       await api.rdpResize(connId, targetW, targetH, dpiScale);
-      if (rootEl && document.fullscreenElement === rootEl) {
-        document.exitFullscreen?.().catch(() => {});
+      if (fullscreen) {
+        void setFullscreen(false);
       }
     } catch (e) {
       toast(errorText(e), "error");
@@ -2317,7 +2354,12 @@
 />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div bind:this={rootEl} data-desktop-tab-id={tab.id} class="relative flex h-full flex-col bg-page" onmousemove={onRootMouseMove}>
+<div
+  bind:this={rootEl}
+  data-desktop-tab-id={tab.id}
+  class="flex flex-col bg-page {fullscreen ? 'fixed inset-0 z-40' : 'relative h-full'}"
+  onmousemove={onRootMouseMove}
+>
   {#if !fullscreen}
     <div class="toolbar">
       <Icon name="monitor" size={14} class="shrink-0 text-muted" />
@@ -2555,6 +2597,7 @@
     </div>
   {:else}
     <!-- Floating auto-hide fullscreen toolbar -->
+    <!-- svelte-ignore a11y_click_events_have_key_events (clicks come from the buttons inside; Enter/Space on them fire click too) -->
     <div
       class="fixed top-0 left-1/2 z-40 -translate-x-1/2 focus-within:translate-y-0 focus-within:opacity-100 focus-within:pointer-events-auto transition-all duration-200 {barPinned ||
       barVisible ||
@@ -2564,6 +2607,12 @@
       onfocusin={() => (barVisible = true)}
       onmouseleave={() => {
         if (!barPinned && !activeMenu) barVisible = false;
+      }}
+      onclick={() => {
+        // Düğme işi bitince odak uzak ekrana döner (menü açıldıysa menüde kalır)
+        void tick().then(() => {
+          if (!activeMenu && !openPopover && fullscreen) canvasEl?.focus();
+        });
       }}
     >
       <div

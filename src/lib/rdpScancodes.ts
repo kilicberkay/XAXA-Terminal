@@ -170,3 +170,42 @@ export const RDP_ALT_F4: readonly RdpScancode[] = [SCANCODES.AltLeft, SCANCODES.
 
 /** Special key sequence for PrintScreen. */
 export const RDP_PRINT_SCREEN: readonly RdpScancode[] = [SCANCODES.PrintScreen];
+
+/** Windows keyboard layout ids (KLID) by language tag, most specific first. */
+const RDP_LAYOUTS_BY_LANG: Record<string, number> = {
+  "en-GB": 0x0809,
+  "pt-BR": 0x0416,
+  "zh-CN": 0x0804,
+  ar: 0x0401,
+  de: 0x0407,
+  en: 0x0409,
+  es: 0x040a,
+  fr: 0x040c,
+  id: 0x0409,
+  it: 0x0410,
+  ja: 0x0411,
+  ko: 0x0412,
+  nl: 0x0413,
+  pl: 0x0415,
+  pt: 0x0816,
+  ru: 0x0419,
+  tr: 0x041f,
+  zh: 0x0804,
+};
+
+/**
+ * Keyboard layout to announce when the profile says "Auto": without one the server picks its own
+ * default (usually US), and Turkish letters and AltGr characters come out wrong.
+ * shortcut: guessed from the system language, not read from the OS keyboard layout (a Turkish
+ * F or a US keyboard on a Turkish system still needs the profile setting); read the real layout
+ * in the backend if that turns out to matter.
+ */
+export function guessRdpKeyboardLayout(languages: readonly string[] = navigator.languages): number {
+  for (const lang of languages) {
+    const [base, region] = lang.split("-");
+    const tag = region ? `${base.toLowerCase()}-${region.toUpperCase()}` : base.toLowerCase();
+    const layout = RDP_LAYOUTS_BY_LANG[tag] ?? RDP_LAYOUTS_BY_LANG[base.toLowerCase()];
+    if (layout) return layout;
+  }
+  return 0;
+}

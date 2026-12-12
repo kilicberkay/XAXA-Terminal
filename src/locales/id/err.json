@@ -255,6 +255,7 @@
   "err.webdav.notFound": "Koneksi WebDAV tidak ditemukan",
   "err.rdp.viewOnly": "Input dinonaktifkan dalam mode hanya lihat",
   "err.rdp.recordFailed": "Rekaman gagal diselesaikan. Periksa berkas dan ruang kosong.",
+  "err.desktop.keyboardGrab": "Pintasan sistem tidak dapat ditangkap; Alt+Tab dan tombol serupa tetap di komputer ini.",
   "err.vnc.clipboardLimit": "Papan klip VNC dibatasi hingga 2 MiB",
   "err.vnc.clipboardEncoding": "Teks ini tidak dapat dikirim sebagai Latin-1. Coba ketik isi papan klip."
 }

@@ -327,24 +327,29 @@ describe("DesktopTab", () => {
     }
   });
 
-  it("tam ekranda Ctrl+Alt+Home araç çubuğunu açıp klavye odağını ona verir", async () => {
-    mockApi({ desktop_set_keyboard_grab: () => undefined });
+  it("tam ekran pencereyi tam ekran yapar, uzak ekranı odaklar; Ctrl+Alt+Home araç çubuğuna geçer", async () => {
+    const m = mockApi({ desktop_set_keyboard_grab: () => undefined });
     const { container } = render(DesktopTab, { tab: makeVncTab() });
-    const root = container.firstElementChild as HTMLElement;
-    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => root });
-    try {
-      document.dispatchEvent(new Event("fullscreenchange"));
-      const toolbar = await screen.findByRole("toolbar");
-      const canvas = container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement;
-      await fireEvent.keyDown(canvas, { key: "Home", code: "Home", ctrlKey: true, altKey: true });
-      await waitFor(() => expect(toolbar.contains(document.activeElement)).toBe(true));
-      const grab = screen.getByRole("button", { name: "Capture shortcuts" });
-      expect(grab.getAttribute("aria-pressed")).toBe("true");
-      await fireEvent.click(grab);
-      expect(grab.getAttribute("aria-pressed")).toBe("false");
-    } finally {
-      delete (document as { fullscreenElement?: unknown }).fullscreenElement;
-    }
+    // Öğe tam ekranı kullanılmaz (WebKitGTK Esc ve f tuşlarını yutar)
+    const requestFullscreen = vi.fn();
+    (container.firstElementChild as HTMLElement).requestFullscreen = requestFullscreen;
+    await fireEvent.click(screen.getByRole("button", { name: "Toggle fullscreen" }));
+    await waitFor(() => expect(m.argsOf("plugin:window|set_fullscreen")).toEqual([{ label: "main", value: true }]));
+    expect(requestFullscreen).not.toHaveBeenCalled();
+    const toolbar = await screen.findByRole("toolbar");
+    const canvas = container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement;
+    // Alt+Tab'ın uzağa gitmesi için odak ve klavye yakalama uzak ekranda
+    await waitFor(() => expect(document.activeElement).toBe(canvas));
+    await waitFor(() => expect(m.argsOf("desktop_set_keyboard_grab")).toContainEqual({ grab: true }));
+    await fireEvent.keyDown(canvas, { key: "Home", code: "Home", ctrlKey: true, altKey: true });
+    await waitFor(() => expect(toolbar.contains(document.activeElement)).toBe(true));
+    expect(m.argsOf("desktop_set_keyboard_grab").at(-1)).toEqual({ grab: false });
+    const grab = screen.getByRole("button", { name: "Capture shortcuts" });
+    expect(grab.getAttribute("aria-pressed")).toBe("true");
+    await fireEvent.click(grab);
+    expect(grab.getAttribute("aria-pressed")).toBe("false");
+    await fireEvent.click(screen.getByRole("button", { name: "Exit fullscreen" }));
+    await waitFor(() => expect(m.argsOf("plugin:window|set_fullscreen").at(-1)).toEqual({ label: "main", value: false }));
   });
 
   it("sends Ctrl+Alt+Del from the special keys menu", async () => {
