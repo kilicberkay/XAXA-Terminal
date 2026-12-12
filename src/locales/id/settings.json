@@ -178,6 +178,7 @@
   "settings.desktopIdleOff": "Mati",
   "settings.desktopIdleMinutes": "{min} mnt",
   "settings.desktopIdleAction": "Saat diam",
+  "settings.desktopScrollSpeed": "Kecepatan gulir (RDP/VNC)",
   "settings.desktopIdleLock": "Kunci layar jarak jauh (Win+L)",
   "settings.desktopIdleDisconnect": "Putuskan sesi"
 }

@@ -68,6 +68,8 @@
   "desktop.statsResolution": "Разрешение",
   "desktop.statsChannels": "Каналы",
   "desktop.statsQuality": "Качество",
+  "desktop.statsLatency": "Задержка",
+  "desktop.statsStreamDrops": "Переподключения потока",
   "desktop.popOut": "Открыть в отдельном окне",
   "desktop.exitFullscreen": "Выйти из полноэкранного режима",
   "desktop.pinBar": "Закрепить панель",

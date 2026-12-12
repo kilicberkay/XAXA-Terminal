@@ -68,6 +68,8 @@
   "desktop.statsResolution": "Resolusi",
   "desktop.statsChannels": "Saluran",
   "desktop.statsQuality": "Kualitas",
+  "desktop.statsLatency": "Latensi",
+  "desktop.statsStreamDrops": "Sambung ulang aliran",
   "desktop.popOut": "Buka di jendela terpisah",
   "desktop.exitFullscreen": "Keluar dari layar penuh",
   "desktop.pinBar": "Sematkan bilah alat",

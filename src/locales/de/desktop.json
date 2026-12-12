@@ -68,6 +68,8 @@
   "desktop.statsResolution": "Auflösung",
   "desktop.statsChannels": "Kanäle",
   "desktop.statsQuality": "Qualität",
+  "desktop.statsLatency": "Latenz",
+  "desktop.statsStreamDrops": "Stream-Neuverbindungen",
   "desktop.popOut": "In separatem Fenster öffnen",
   "desktop.exitFullscreen": "Vollbild beenden",
   "desktop.pinBar": "Symbolleiste anheften",

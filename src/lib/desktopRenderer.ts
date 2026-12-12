@@ -334,6 +334,24 @@ export class DesktopCanvasRenderer {
     }
   }
 
+  /** Draws a decoded image (e.g. a JPEG tile) at (x, y). */
+  putImage(x: number, y: number, image: ImageBitmap): void {
+    if (this.disposed || image.width <= 0 || image.height <= 0) return;
+    if (this.gl && this.texture) {
+      if (this.width === 0 || this.height === 0) return;
+      const gl = this.gl;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.texture);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, image);
+      this.schedulePresent();
+      return;
+    }
+    if (this.ctx2d) {
+      this.ctx2d.drawImage(image, x, y);
+      this.schedulePresent();
+    }
+  }
+
   /** Renders the latest texture to the drawing buffer synchronously (used before canvas.toDataURL). */
   flush(): void {
     this.present();
@@ -723,5 +741,93 @@ export class DesktopCanvasRenderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+}
+
+/**
+ * Applies frames in arrival order even when some decode asynchronously (JPEG tiles): those decode in
+ * parallel, and every later frame waits until the earlier ones are drawn.
+ * `decodeAsync` returns null for frames it does not handle; they go to `apply` directly.
+ */
+export function orderedFrames(
+  apply: (data: Uint8Array) => void,
+  decodeAsync: (data: Uint8Array) => Promise<() => void> | null,
+): (data: Uint8Array) => void {
+  const queue: Array<Uint8Array | Promise<(() => void) | null>> = [];
+  let draining = false;
+  const drain = async (): Promise<void> => {
+    if (draining) return;
+    draining = true;
+    while (queue.length > 0) {
+      const head = queue[0];
+      if (head instanceof Uint8Array) {
+        queue.shift();
+        apply(head);
+        continue;
+      }
+      const draw = await head;
+      queue.shift();
+      draw?.();
+    }
+    draining = false;
+  };
+  return (data) => {
+    const pending = decodeAsync(data);
+    if (pending === null && queue.length === 0) {
+      apply(data);
+      return;
+    }
+    queue.push(pending === null ? data : pending.catch(() => null));
+    void drain();
+  };
+}
+
+/**
+ * DPI scale to send after the window moves to a monitor with another pixel ratio: the current scale
+ * changes by the same ratio, snapped to the nearest allowed value (so a user's own choice is kept relative).
+ */
+export function scaleForPixelRatio(current: number, oldRatio: number, newRatio: number, options: readonly number[]): number {
+  if (!(oldRatio > 0) || !(newRatio > 0) || options.length === 0) return current;
+  const want = (current * newRatio) / oldRatio;
+  return options.reduce((best, s) => (Math.abs(s - want) < Math.abs(best - want) ? s : best), options[0]);
+}
+
+/**
+ * Frame timing for the stats panel: jitter of frame intervals (RFC 3550 style smoothing) and the
+ * time from an input event to the next frame.
+ * shortcut: latency is input→next frame, so it reads low while the screen is already changing; upgrade
+ * with a server round-trip probe if exact numbers are needed.
+ */
+export class FrameTiming {
+  private lastFrame = 0;
+  private lastInterval = -1;
+  private pendingInput = 0;
+  jitterMs = 0;
+  latencyMs = 0;
+
+  input(now: number): void {
+    if (this.pendingInput === 0) this.pendingInput = now;
+  }
+
+  frame(now: number): void {
+    if (this.lastFrame > 0) {
+      const interval = now - this.lastFrame;
+      if (this.lastInterval >= 0) this.jitterMs += (Math.abs(interval - this.lastInterval) - this.jitterMs) / 16;
+      this.lastInterval = interval;
+    }
+    this.lastFrame = now;
+    if (this.pendingInput > 0) {
+      const sample = now - this.pendingInput;
+      this.latencyMs = this.latencyMs === 0 ? sample : this.latencyMs + (sample - this.latencyMs) / 8;
+      this.pendingInput = 0;
+    }
+  }
+
+  reset(): void {
+    this.lastFrame = 0;
+    this.lastInterval = -1;
+    this.pendingInput = 0;
+    this.jitterMs = 0;
+    this.latencyMs = 0;
   }
 }

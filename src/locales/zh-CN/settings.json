@@ -178,6 +178,7 @@
   "settings.desktopIdleOff": "关闭",
   "settings.desktopIdleMinutes": "{min} 分钟",
   "settings.desktopIdleAction": "空闲时操作",
+  "settings.desktopScrollSpeed": "滚动速度（RDP/VNC）",
   "settings.desktopIdleLock": "锁定远程屏幕 (Win+L)",
   "settings.desktopIdleDisconnect": "断开会话"
 }

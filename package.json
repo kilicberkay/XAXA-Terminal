@@ -17,6 +17,7 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "tauri": "tauri",
+    "dev:isolated": "tauri dev --config src-tauri/tauri.isolated.conf.json",
     "test": "vitest run"
   },
   "license": "MIT",

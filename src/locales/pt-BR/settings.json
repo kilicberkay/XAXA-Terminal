@@ -178,6 +178,7 @@
   "settings.desktopIdleOff": "Desativado",
   "settings.desktopIdleMinutes": "{min} min",
   "settings.desktopIdleAction": "Quando inativo",
+  "settings.desktopScrollSpeed": "Velocidade de rolagem (RDP/VNC)",
   "settings.desktopIdleLock": "Bloquear tela remota (Win+L)",
   "settings.desktopIdleDisconnect": "Desconectar sessão"
 }

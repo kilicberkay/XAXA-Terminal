@@ -405,7 +405,7 @@ pub(crate) struct RdpSessionHandle {
     pub(crate) on_frame: Arc<StdMutex<Channel<InvokeResponseBody>>>,
     pub(crate) ws_tx: crate::desktop_ws::StreamRoute,
     pub(crate) ws_server: Arc<StdMutex<Option<DesktopWsServer>>>,
-    pub(crate) mirrors: Arc<StdMutex<HashMap<String, Channel<InvokeResponseBody>>>>,
+    pub(crate) mirrors: MirrorMap,
     pub(crate) view_only: bool,
     pub(crate) clipboard: bool,
     pub(crate) session_task: JoinHandle<()>,
@@ -418,6 +418,16 @@ pub struct RdpManager {
 }
 
 impl RdpManager {
+    /// Stops sending frames to the mirrors of a destroyed window.
+    pub(crate) fn drop_window_mirrors(&self, label: &str) {
+        for s in self.sessions.lock().unwrap().values() {
+            s.mirrors
+                .lock()
+                .unwrap()
+                .retain(|_, sink| sink.window.as_deref() != Some(label));
+        }
+    }
+
     pub fn drop_all<R: tauri::Runtime>(app: &AppHandle<R>) {
         if let Some(mgr) = app.try_state::<RdpManager>() {
             let drained: Vec<(String, RdpSessionHandle)> =
@@ -1100,19 +1110,91 @@ pub(crate) fn send_primary_frame(
         .is_ok()
 }
 
+/// Area of the remote desktop a monitor window shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct FrameRegion {
+    pub(crate) x: u32,
+    pub(crate) y: u32,
+    pub(crate) w: u32,
+    pub(crate) h: u32,
+}
+
+impl FrameRegion {
+    fn hits(&self, x: u32, y: u32, w: u32, h: u32) -> bool {
+        w > 0
+            && h > 0
+            && x < self.x + self.w
+            && self.x < x + w
+            && y < self.y + self.h
+            && self.y < y + h
+    }
+}
+
+pub(crate) struct MirrorSink {
+    pub(crate) ch: Channel<InvokeResponseBody>,
+    /// `None`: the window gets every frame.
+    pub(crate) region: Option<FrameRegion>,
+    /// Label of the window that shows it: a closed window cannot unregister its mirror itself.
+    pub(crate) window: Option<String>,
+}
+
+pub(crate) type MirrorMap = Arc<StdMutex<HashMap<String, MirrorSink>>>;
+
+fn le16(frame: &[u8], at: usize) -> Option<u32> {
+    frame
+        .get(at..at + 2)
+        .map(|b| u32::from(u16::from_le_bytes([b[0], b[1]])))
+}
+
+/// Whether a binary frame changes pixels inside `region`. Frames without pixels
+/// (resize, audio, unknown) always pass; a copy passes when its destination is inside,
+/// and the window asks for a repaint itself when the source lies outside.
+pub(crate) fn frame_hits_region(frame: &[u8], region: &FrameRegion) -> bool {
+    let rect = |at: usize| -> Option<(u32, u32, u32, u32)> {
+        Some((
+            le16(frame, at)?,
+            le16(frame, at + 2)?,
+            le16(frame, at + 4)?,
+            le16(frame, at + 6)?,
+        ))
+    };
+    match frame.first() {
+        Some(1 | 2 | 6 | 7) => rect(1).is_none_or(|(x, y, w, h)| region.hits(x, y, w, h)),
+        Some(5) => {
+            let Some(count) = le16(frame, 1) else {
+                return true;
+            };
+            let mut at = 3usize;
+            for _ in 0..count {
+                let Some((x, y, w, h)) = rect(at) else {
+                    return true;
+                };
+                if region.hits(x, y, w, h) {
+                    return true;
+                }
+                at += 8 + (w as usize) * (h as usize) * 4;
+            }
+            false
+        }
+        _ => true,
+    }
+}
+
 pub(crate) fn broadcast_frame(
     ws_tx: &crate::desktop_ws::StreamRoute,
     on_frame: &Arc<StdMutex<Channel<InvokeResponseBody>>>,
-    mirrors: &Arc<StdMutex<HashMap<String, Channel<InvokeResponseBody>>>>,
+    mirrors: &MirrorMap,
     frame: Vec<u8>,
 ) -> bool {
-    let mirror_map = mirrors.lock().unwrap();
-    if !mirror_map.is_empty() {
-        for ch in mirror_map.values() {
-            let _ = ch.send(InvokeResponseBody::Raw(frame.clone()));
+    {
+        let mirror_map = mirrors.lock().unwrap();
+        // Her pencere yalnız kendi bölgesine düşen kareyi alır: gereksiz kopya ve GPU yüklemesi olmaz.
+        for sink in mirror_map.values() {
+            if sink.region.is_none_or(|r| frame_hits_region(&frame, &r)) {
+                let _ = sink.ch.send(InvokeResponseBody::Raw(frame.clone()));
+            }
         }
     }
-    drop(mirror_map);
     send_primary_frame(ws_tx, on_frame, frame)
 }
 
@@ -1206,7 +1288,7 @@ async fn handle_stage_outputs<S>(
     image: &mut DecodedImage,
     ws_tx: &crate::desktop_ws::StreamRoute,
     on_frame: &Arc<StdMutex<Channel<InvokeResponseBody>>>,
-    mirrors: &Arc<StdMutex<HashMap<String, Channel<InvokeResponseBody>>>>,
+    mirrors: &MirrorMap,
     app: &AppHandle,
     conn_id: &str,
 ) -> Result<Option<String>, String>
@@ -1500,8 +1582,7 @@ where
     let on_frame_shared = Arc::new(StdMutex::new(on_frame));
     let ws_tx_shared: crate::desktop_ws::StreamRoute = Arc::new(StdMutex::new(None));
     let ws_server_shared: Arc<StdMutex<Option<DesktopWsServer>>> = Arc::new(StdMutex::new(None));
-    let mirrors_shared: Arc<StdMutex<HashMap<String, Channel<InvokeResponseBody>>>> =
-        Arc::new(StdMutex::new(HashMap::new()));
+    let mirrors_shared: MirrorMap = Arc::new(StdMutex::new(HashMap::new()));
 
     let task_conn_id = conn_id.clone();
     let task_app = app.clone();
@@ -1800,8 +1881,8 @@ where
                         RdpControl::StopRecord(reply) => RdpRecorder::finish(recorder.take(), reply),
                         RdpControl::RepaintFull { mirror_id } => {
                             if let Some(mid) = mirror_id {
-                                if let Some(ch) = task_mirrors.lock().unwrap().get(&mid) {
-                                    repaint_channel(ch, &image);
+                                if let Some(sink) = task_mirrors.lock().unwrap().get(&mid) {
+                                    repaint_channel(&sink.ch, &image);
                                 }
                             } else {
                                 repaint_primary(&task_ws_tx, &task_on_frame, &image);
@@ -2481,24 +2562,46 @@ pub async fn rdp_ws_attach(
 
 #[tauri::command]
 pub fn rdp_add_mirror(
+    window: tauri::WebviewWindow,
     state: State<'_, RdpManager>,
     conn_id: String,
     mirror_id: String,
+    region: Option<FrameRegion>,
     on_frame: Channel<InvokeResponseBody>,
 ) -> CmdResult<()> {
+    let region = region.filter(|r| r.w > 0 && r.h > 0);
     let tx = {
         let map = state.sessions.lock().unwrap();
         let s = map.get(&conn_id).ok_or("err.rdp.notFound")?;
-        s.mirrors
-            .lock()
-            .unwrap()
-            .insert(mirror_id.clone(), on_frame);
+        s.mirrors.lock().unwrap().insert(
+            mirror_id.clone(),
+            MirrorSink {
+                ch: on_frame,
+                region,
+                window: Some(window.label().to_string()),
+            },
+        );
         s.control_tx.clone()
     };
     tx.send(RdpControl::RepaintFull {
         mirror_id: Some(mirror_id),
     })
     .map_err(|_| "err.rdp.closed".into())
+}
+
+/// Repaints one monitor window, e.g. after a copy whose source it never received.
+#[tauri::command]
+pub fn rdp_repaint_mirror(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    mirror_id: String,
+) -> CmdResult<()> {
+    state.send_control(
+        &conn_id,
+        RdpControl::RepaintFull {
+            mirror_id: Some(mirror_id),
+        },
+    )
 }
 
 #[tauri::command]
@@ -3261,6 +3364,77 @@ pub async fn desktop_save_bytes(path: String, data_base64: String) -> CmdResult<
         .map_err(|e| e.to_string())
 }
 
+type CaptureFile = Arc<tokio::sync::Mutex<tokio::fs::File>>;
+
+/// Browser (MediaRecorder) recordings written to disk chunk by chunk, keyed by an opaque id.
+static CAPTURE_FILES: std::sync::LazyLock<StdMutex<HashMap<String, CaptureFile>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn capture_file(id: &str) -> CmdResult<CaptureFile> {
+    CAPTURE_FILES
+        .lock()
+        .unwrap()
+        .get(id)
+        .cloned()
+        .ok_or_else(|| "err.rdp.recordFailed".into())
+}
+
+/// Opens a new `.webm`/`.mp4` file for a browser recording; never overwrites an existing file.
+#[tauri::command]
+pub async fn desktop_record_open(path: String) -> CmdResult<String> {
+    let path = std::path::PathBuf::from(path.trim());
+    let ext_ok = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("webm") || e.eq_ignore_ascii_case("mp4"));
+    if !path.is_absolute() || !ext_ok {
+        return Err("err.common.invalidPath".into());
+    }
+    let file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .await
+        .map_err(|_| "err.rdp.recordFailed")?;
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    CAPTURE_FILES
+        .lock()
+        .unwrap()
+        .insert(id.clone(), Arc::new(tokio::sync::Mutex::new(file)));
+    Ok(id)
+}
+
+/// Appends one recorder chunk (raw IPC body) to the file named by the `x-record-id` header.
+#[tauri::command]
+pub async fn desktop_record_write(request: tauri::ipc::Request<'_>) -> CmdResult<()> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("err.rdp.recordFailed".into());
+    };
+    let id = request
+        .headers()
+        .get("x-record-id")
+        .and_then(|v| v.to_str().ok())
+        .ok_or("err.rdp.recordFailed")?;
+    let file = capture_file(id)?;
+    file.lock()
+        .await
+        .write_all(data)
+        .await
+        .map_err(|_| "err.rdp.recordFailed".into())
+}
+
+/// Flushes and closes a browser recording; the file stays on disk even if the flush fails.
+#[tauri::command]
+pub async fn desktop_record_close(id: String) -> CmdResult<()> {
+    let file = capture_file(&id)?;
+    CAPTURE_FILES.lock().unwrap().remove(&id);
+    let mut f = file.lock().await;
+    f.flush().await.map_err(|_| "err.rdp.recordFailed")?;
+    f.sync_all()
+        .await
+        .map_err(|_| "err.rdp.recordFailed".into())
+}
+
 pub(crate) fn os_clipboard_write_png(bytes: &[u8]) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
@@ -3314,6 +3488,71 @@ pub async fn desktop_clipboard_write_png(data_base64: String) -> CmdResult<()> {
 mod tests {
     use super::*;
     use crate::vnc::{OP_RECT, OP_RESIZE};
+
+    #[tokio::test]
+    async fn browser_recording_opens_only_new_video_files() {
+        let dir = std::env::temp_dir().join(format!("xaxa-rec-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok = dir.join("a.webm").to_string_lossy().into_owned();
+        assert!(desktop_record_open("rel.webm".into()).await.is_err());
+        assert!(
+            desktop_record_open(dir.join("a.txt").to_string_lossy().into_owned())
+                .await
+                .is_err()
+        );
+        let id = desktop_record_open(ok.clone()).await.unwrap();
+        // Var olan dosyanın üzerine yazılmaz
+        assert!(desktop_record_open(ok.clone()).await.is_err());
+        capture_file(&id)
+            .unwrap()
+            .lock()
+            .await
+            .write_all(b"chunk")
+            .await
+            .unwrap();
+        desktop_record_close(id.clone()).await.unwrap();
+        assert!(desktop_record_close(id).await.is_err());
+        assert_eq!(std::fs::read(&ok).unwrap(), b"chunk");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn mirror_region_filters_pixel_frames() {
+        let r = FrameRegion {
+            x: 1920,
+            y: 0,
+            w: 1280,
+            h: 720,
+        };
+        let rect = |op: u8, x: u16, y: u16, w: u16, h: u16| {
+            let mut f = vec![op];
+            for v in [x, y, w, h] {
+                f.extend_from_slice(&v.to_le_bytes());
+            }
+            f
+        };
+        // Tek dikdörtgen ve YUV: alan içi/dışı, kenara değen
+        assert!(!frame_hits_region(&rect(OP_RECT, 0, 0, 100, 100), &r));
+        assert!(frame_hits_region(&rect(OP_RECT, 1900, 10, 30, 10), &r));
+        assert!(!frame_hits_region(&rect(OP_RECT, 1820, 10, 100, 10), &r));
+        assert!(!frame_hits_region(&rect(6, 1920, 720, 10, 10), &r));
+        assert!(frame_hits_region(&rect(7, 3199, 719, 1, 1), &r));
+        // Kopya hedefe göre süzülür
+        assert!(frame_hits_region(&rect(2, 2000, 0, 10, 10), &r));
+        assert!(!frame_hits_region(&rect(2, 0, 0, 10, 10), &r));
+        // Toplu kare: piksellerin ardındaki ikinci döşeme alana düşer
+        let mut batch = vec![5u8, 2, 0];
+        batch.extend_from_slice(&rect(0, 0, 0, 1, 1)[1..]);
+        batch.extend_from_slice(&[0; 4]);
+        batch.extend_from_slice(&rect(0, 2000, 5, 1, 1)[1..]);
+        batch.extend_from_slice(&[0; 4]);
+        assert!(frame_hits_region(&batch, &r));
+        batch[1] = 1;
+        assert!(!frame_hits_region(&batch, &r));
+        // Piksel taşımayan ya da kısa kareler her pencereye gider
+        assert!(frame_hits_region(&[OP_RESIZE, 0, 4, 0, 3], &r));
+        assert!(frame_hits_region(&[OP_RECT, 1], &r));
+    }
 
     #[test]
     fn recorder_validates_ffmpeg_exit_and_handles_resize() {
@@ -3952,6 +4191,40 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
     }
 
     #[tokio::test]
+    async fn destroyed_window_mirrors_are_dropped() {
+        let mgr = RdpManager::default();
+        let (input_tx, _rx) = mpsc::channel(8);
+        let (control_tx, _ctrl_rx) = mpsc::unbounded_channel();
+        let sink = |window: &str| MirrorSink {
+            ch: Channel::new(|_| Ok(())),
+            region: None,
+            window: Some(window.into()),
+        };
+        let mirrors: MirrorMap = Arc::new(StdMutex::new(HashMap::from([
+            ("a".to_string(), sink("rdp-mon-r1-0")),
+            ("b".to_string(), sink("rdp-mon-r1-1")),
+        ])));
+        mgr.sessions.lock().unwrap().insert(
+            "r1".into(),
+            RdpSessionHandle {
+                input_tx,
+                control_tx,
+                on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
+                ws_tx: Arc::new(StdMutex::new(None)),
+                ws_server: Arc::new(StdMutex::new(None)),
+                mirrors: mirrors.clone(),
+                view_only: false,
+                clipboard: true,
+                session_task: tokio::spawn(async {}),
+                owned_ssh_conn_id: None,
+            },
+        );
+        mgr.drop_window_mirrors("rdp-mon-r1-0");
+        let left: Vec<String> = mirrors.lock().unwrap().keys().cloned().collect();
+        assert_eq!(left, vec!["b".to_string()]);
+    }
+
+    #[tokio::test]
     async fn lock_workstation_sends_win_l_scancode_sequence() {
         let mgr = RdpManager::default();
         let (input_tx, mut rx) = mpsc::channel(8);
@@ -4053,12 +4326,16 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
         let mut mirror_map = HashMap::new();
         mirror_map.insert(
             "m1".to_string(),
-            Channel::new(move |body| {
-                if let InvokeResponseBody::Raw(bytes) = body {
-                    mirror_clone.lock().unwrap().push(bytes);
-                }
-                Ok(())
-            }),
+            MirrorSink {
+                ch: Channel::new(move |body| {
+                    if let InvokeResponseBody::Raw(bytes) = body {
+                        mirror_clone.lock().unwrap().push(bytes);
+                    }
+                    Ok(())
+                }),
+                region: None,
+                window: None,
+            },
         );
         let mirrors = Arc::new(StdMutex::new(mirror_map));
 

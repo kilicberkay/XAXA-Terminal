@@ -68,6 +68,8 @@
   "desktop.statsResolution": "الدقة",
   "desktop.statsChannels": "القنوات",
   "desktop.statsQuality": "الجودة",
+  "desktop.statsLatency": "زمن الاستجابة",
+  "desktop.statsStreamDrops": "إعادة اتصال البث",
   "desktop.popOut": "فتح في نافذة منفصلة",
   "desktop.exitFullscreen": "الخروج من ملء الشاشة",
   "desktop.pinBar": "تثبيت شريط الأدوات",

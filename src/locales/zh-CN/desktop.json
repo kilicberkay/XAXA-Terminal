@@ -68,6 +68,8 @@
   "desktop.statsResolution": "分辨率",
   "desktop.statsChannels": "通道",
   "desktop.statsQuality": "画质",
+  "desktop.statsLatency": "延迟",
+  "desktop.statsStreamDrops": "视频流重连",
   "desktop.popOut": "在独立窗口中打开",
   "desktop.exitFullscreen": "退出全屏",
   "desktop.pinBar": "固定工具栏",

@@ -68,6 +68,8 @@
   "desktop.statsResolution": "Resolution",
   "desktop.statsChannels": "Channels",
   "desktop.statsQuality": "Quality",
+  "desktop.statsLatency": "Latency",
+  "desktop.statsStreamDrops": "Stream reconnects",
   "desktop.popOut": "Open in separate window",
   "desktop.exitFullscreen": "Exit fullscreen",
   "desktop.pinBar": "Pin toolbar",

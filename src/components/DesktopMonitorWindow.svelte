@@ -6,7 +6,8 @@
   import { DesktopCanvasRenderer } from "../lib/desktopRenderer";
   import { t } from "../lib/i18n.svelte";
   import { codeToRdpScancode, type RdpScancode } from "../lib/rdpScancodes";
-  import { decodeVncFrame, mapCanvasPoint, yuvPlanesToRgba } from "../lib/vncKeys";
+  import { settings } from "../lib/settings.svelte";
+  import { decodeVncFrame, mapCanvasPoint, rdpWheelEvents, WheelAccumulator, yuvPlanesToRgba } from "../lib/vncKeys";
   import Icon from "./Icon.svelte";
 
   let {
@@ -89,7 +90,7 @@
           canvasEl.width = vw;
           canvasEl.height = vh;
           canvasEl.focus();
-          void api.rdpAddMirror(connId, mirrorId, applyFrame).catch(() => {});
+          void api.rdpAddMirror(connId, mirrorId, applyFrame, mirrorRegion()).catch(() => {});
         });
       }
       if (created.mode === "webgl2") {
@@ -163,9 +164,28 @@
     ctx.drawImage(fbCanvas, ix1, iy1, bw, bh, ix1 - ox, iy1 - oy, bw, bh);
   }
 
+  /** The backend sends only the frames that touch this window's area. */
+  function mirrorRegion(): { x: number; y: number; w: number; h: number } | undefined {
+    if (ox < 0 || oy < 0 || vw <= 0 || vh <= 0) return undefined;
+    return { x: Math.round(ox), y: Math.round(oy), w: Math.round(vw), h: Math.round(vh) };
+  }
+
+  let repaintTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** A copy whose source lies outside this window's area reads pixels it never received: repaint them. */
+  function checkCopySource(srcX: number, srcY: number, w: number, h: number): void {
+    const inside = srcX >= ox && srcY >= oy && srcX + w <= ox + vw && srcY + h <= oy + vh;
+    if (inside || repaintTimer || closed) return;
+    repaintTimer = setTimeout(() => {
+      repaintTimer = null;
+      if (!closed) void api.rdpRepaintMirror(connId, mirrorId).catch(() => {});
+    }, 100);
+  }
+
   function applyFrame(data: Uint8Array): void {
     const frame = decodeVncFrame(data);
     if (!frame || !canvasEl) return;
+    if (frame.op === 2) checkCopySource(frame.srcX, frame.srcY, frame.w, frame.h);
 
     const r = getGpuRenderer();
     if (r) {
@@ -340,15 +360,16 @@
     sendPointer(e.clientX, e.clientY, e.buttons & 0x1f);
   }
 
+  const wheel = new WheelAccumulator();
+
   function onWheel(e: WheelEvent): void {
     if (closed) return;
     e.preventDefault();
     cancelPendingMove();
     const buttons = e.buttons & 0x1f;
-    const wheelDelta = e.deltaY < 0 ? 120 : e.deltaY > 0 ? -120 : 0;
-    const wheelX = e.deltaX > 0 ? 120 : e.deltaX < 0 ? -120 : 0;
-    if (!wheelDelta && !wheelX) return;
-    sendPointer(e.clientX, e.clientY, buttons, wheelDelta, wheelX);
+    for (const [vy, vx] of rdpWheelEvents(wheel, e, settings.desktopScrollSpeed)) {
+      sendPointer(e.clientX, e.clientY, buttons, vy, vx);
+    }
   }
 
   function releaseHeldKeys(): void {
@@ -422,7 +443,7 @@
     let disposed = false;
     const unlisten: UnlistenFn[] = [];
 
-    const attach = () => api.rdpAddMirror(connId, id, applyFrame).catch(() => {});
+    const attach = () => api.rdpAddMirror(connId, id, applyFrame, mirrorRegion()).catch(() => {});
     void attach();
     const lost = (e: Event) => e.preventDefault();
     const restore = () => {
@@ -478,6 +499,10 @@
       if (pillHideTimer) {
         clearTimeout(pillHideTimer);
         pillHideTimer = null;
+      }
+      if (repaintTimer) {
+        clearTimeout(repaintTimer);
+        repaintTimer = null;
       }
       ro?.disconnect();
       canvas?.removeEventListener("webglcontextlost", lost);

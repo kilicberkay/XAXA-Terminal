@@ -178,6 +178,7 @@
   "settings.desktopIdleOff": "Выкл.",
   "settings.desktopIdleMinutes": "{min} мин",
   "settings.desktopIdleAction": "При бездействии",
+  "settings.desktopScrollSpeed": "Скорость прокрутки (RDP/VNC)",
   "settings.desktopIdleLock": "Заблокировать удалённый экран (Win+L)",
   "settings.desktopIdleDisconnect": "Отключить сессию"
 }

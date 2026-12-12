@@ -178,6 +178,7 @@
   "settings.desktopIdleOff": "Kapalı",
   "settings.desktopIdleMinutes": "{min} dk",
   "settings.desktopIdleAction": "Süre dolunca",
+  "settings.desktopScrollSpeed": "Kaydırma hızı (RDP/VNC)",
   "settings.desktopIdleLock": "Uzak ekranı kilitle (Win+L)",
   "settings.desktopIdleDisconnect": "Bağlantıyı kes"
 }

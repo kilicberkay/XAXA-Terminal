@@ -1487,6 +1487,22 @@ export function setTabBell(tab: Tab, on: boolean): void {
   tab.bell = on;
 }
 
+// Desktop tab state changes go through here: a component mutating its `tab` prop in place
+// triggers Svelte's ownership_invalid_mutation warning.
+export function setDesktopViewOnly(tab: Tab, viewOnly: boolean): void {
+  if (tab.rdpReq) tab.rdpReq.viewOnly = viewOnly;
+  if (tab.vncReq) tab.vncReq.viewOnly = viewOnly;
+  if (tab.vncMeta) tab.vncMeta = { ...tab.vncMeta, viewOnly };
+}
+
+export function setDesktopSize(tab: Tab, width: number, height: number): void {
+  if (tab.vncMeta) tab.vncMeta = { ...tab.vncMeta, width, height };
+}
+
+export function setRdpClipboard(tab: Tab, on: boolean): void {
+  if (tab.rdpReq) tab.rdpReq.clipboard = on;
+}
+
 /** What reopens a tab: its source and name (no secrets: req/ftpReq/s3Req/webdavReq never hold one) */
 type LaunchParams = Pick<Tab, "kind" | "title" | "shell" | "req" | "offerSave" | "serial" | "telnet" | "ftpReq" | "s3Req" | "webdavReq" | "vncReq" | "rdpReq">;
 

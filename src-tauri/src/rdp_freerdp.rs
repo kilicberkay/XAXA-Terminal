@@ -228,7 +228,7 @@ struct CallbackState {
     conn_id: String,
     ws_tx: crate::desktop_ws::StreamRoute,
     on_frame: Arc<StdMutex<Channel<InvokeResponseBody>>>,
-    mirrors: Arc<StdMutex<HashMap<String, Channel<InvokeResponseBody>>>>,
+    mirrors: crate::rdp::MirrorMap,
     fb_size: StdMutex<(u16, u16)>,
     caps: StdMutex<(bool, bool)>,
     local_clipboard_text: StdMutex<Option<String>>,
@@ -526,15 +526,17 @@ unsafe extern "C" fn cb_on_repaint(
         let full_frame = pack_batch_frame(fb_base, stride as usize, &full);
 
         if let Some(mid) = mirror_id {
-            if let Some(ch) = cb
+            if let Some(sink) = cb
                 .mirrors
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .get(&mid)
             {
-                let _ = ch.send(InvokeResponseBody::Raw(encode_resize_frame(width, height)));
+                let _ = sink
+                    .ch
+                    .send(InvokeResponseBody::Raw(encode_resize_frame(width, height)));
                 if let Some(frame) = full_frame {
-                    let _ = ch.send(InvokeResponseBody::Raw(frame));
+                    let _ = sink.ch.send(InvokeResponseBody::Raw(frame));
                 }
             }
         } else {
@@ -1094,8 +1096,7 @@ pub(crate) async fn connect_embedded(
     let on_frame_shared = Arc::new(StdMutex::new(on_frame));
     let ws_tx_shared: crate::desktop_ws::StreamRoute = Arc::new(StdMutex::new(None));
     let ws_server_shared: Arc<StdMutex<Option<DesktopWsServer>>> = Arc::new(StdMutex::new(None));
-    let mirrors_shared: Arc<StdMutex<HashMap<String, Channel<InvokeResponseBody>>>> =
-        Arc::new(StdMutex::new(HashMap::new()));
+    let mirrors_shared: crate::rdp::MirrorMap = Arc::new(StdMutex::new(HashMap::new()));
 
     let cb_state = Arc::new(CallbackState {
         app: app.clone(),

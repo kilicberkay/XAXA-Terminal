@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DesktopCanvasRenderer } from "./desktopRenderer";
+import { DesktopCanvasRenderer, FrameTiming, orderedFrames, scaleForPixelRatio } from "./desktopRenderer";
 
-import { decodeVncFrame, yuvPlanesToRgba } from "./vncKeys";
+import { decodeVncFrame, rdpWheelEvents, WheelAccumulator, yuvPlanesToRgba } from "./vncKeys";
 
 it("YUV420 ve YUV444 için aynı boyuttaki RGBA belleğini yeniden kullanır", () => {
   const y = Uint8Array.of(0, 64, 128, 255);
@@ -506,5 +506,118 @@ describe("DesktopCanvasRenderer", () => {
       expect(y).toBe(6);
       expect(Array.from(imgData.data)).toEqual([255, 0, 128, 255]);
     });
+  });
+});
+
+describe("orderedFrames", () => {
+  it("JPEG çözülürken sonraki kareleri bekletir ve sırayı korur", async () => {
+    const applied: string[] = [];
+    const resolvers: Array<() => void> = [];
+    const receive = orderedFrames(
+      (d) => applied.push(`f${d[1]}`),
+      (d) =>
+        d[0] === 8
+          ? new Promise<() => void>((res) => resolvers.push(() => res(() => applied.push(`j${d[1]}`))))
+          : null,
+    );
+    receive(Uint8Array.of(1, 1)); // kuyruk boşken doğrudan
+    expect(applied).toEqual(["f1"]);
+    receive(Uint8Array.of(8, 2));
+    receive(Uint8Array.of(8, 3));
+    receive(Uint8Array.of(1, 4));
+    expect(applied).toEqual(["f1"]);
+    // İkinci JPEG önce çözülse de birinciden önce çizilmez
+    resolvers[1]();
+    await Promise.resolve();
+    expect(applied).toEqual(["f1"]);
+    resolvers[0]();
+    await vi.waitFor(() => expect(applied).toEqual(["f1", "j2", "j3", "f4"]));
+    receive(Uint8Array.of(1, 5));
+    expect(applied.at(-1)).toBe("f5");
+  });
+
+  it("çözülemeyen JPEG sırayı kilitlemez", async () => {
+    const applied: number[] = [];
+    const receive = orderedFrames(
+      (d) => applied.push(d[1]),
+      (d) => (d[0] === 8 ? Promise.reject(new Error("bozuk")) : null),
+    );
+    receive(Uint8Array.of(8, 1));
+    receive(Uint8Array.of(1, 2));
+    await vi.waitFor(() => expect(applied).toEqual([2]));
+  });
+
+  it("op=8 JPEG karesini çözer", () => {
+    const f = decodeVncFrame(Uint8Array.of(8, 1, 0, 2, 0, 3, 0, 4, 0, 0xff, 0xd8));
+    expect(f).toEqual({ op: 8, x: 1, y: 2, w: 3, h: 4, jpeg: Uint8Array.of(0xff, 0xd8) });
+    expect(decodeVncFrame(Uint8Array.of(8, 1, 0, 2, 0, 3, 0, 4, 0))).toBeNull();
+  });
+});
+
+describe("scaleForPixelRatio", () => {
+  const opts = [100, 125, 150, 175, 200];
+  it("ölçeği monitör oranıyla birlikte değiştirir ve en yakın seçeneğe yuvarlar", () => {
+    expect(scaleForPixelRatio(100, 1, 2, opts)).toBe(200);
+    expect(scaleForPixelRatio(200, 2, 1, opts)).toBe(100);
+    expect(scaleForPixelRatio(150, 1, 1.25, opts)).toBe(175);
+    expect(scaleForPixelRatio(125, 1.25, 1, opts)).toBe(100);
+    expect(scaleForPixelRatio(100, 1, 3, opts)).toBe(200);
+  });
+  it("geçersiz oranda ölçeği korur", () => {
+    expect(scaleForPixelRatio(125, 0, 2, opts)).toBe(125);
+    expect(scaleForPixelRatio(125, 1, Number.NaN, opts)).toBe(125);
+  });
+});
+
+describe("FrameTiming", () => {
+  it("düzenli karelerde titreşim sıfır kalır, düzensizde artar", () => {
+    const t = new FrameTiming();
+    for (let i = 0; i < 10; i += 1) t.frame(1000 + i * 16);
+    expect(t.jitterMs).toBe(0);
+    t.frame(1000 + 9 * 16 + 48);
+    expect(t.jitterMs).toBeCloseTo(32 / 16);
+  });
+
+  it("girdiden sonraki ilk kareye kadar geçen süreyi ölçer", () => {
+    const t = new FrameTiming();
+    t.input(100);
+    t.input(120); // bekleyen girdi varken yenisi süreyi sıfırlamaz
+    t.frame(140);
+    expect(t.latencyMs).toBe(40);
+    t.frame(200); // girdisiz kare gecikmeyi değiştirmez
+    expect(t.latencyMs).toBe(40);
+    t.input(300);
+    t.frame(380);
+    expect(t.latencyMs).toBe(45);
+    t.reset();
+    expect([t.latencyMs, t.jitterMs]).toEqual([0, 0]);
+  });
+});
+
+describe("tekerlek birikimi", () => {
+  const ev = (deltaY: number, deltaX = 0, deltaMode = 0) => ({ deltaY, deltaX, deltaMode }) as WheelEvent;
+
+  it("fare çentiği bir çentik, dokunmatik yüzey kırıntıları birikerek gider", () => {
+    const acc = new WheelAccumulator();
+    expect(rdpWheelEvents(acc, ev(-100), 1)).toEqual([[120, 0]]);
+    expect(rdpWheelEvents(acc, ev(53), 1)).toEqual([[-120, 0]]); // WebKit çentiği
+    // 4 px'lik kırıntılar: çeyrek çentik (25 px) yedinci olayda dolar ve 30 birim gönderilir
+    const sent = [1, 2, 3, 4, 5, 6, 7].flatMap(() => rdpWheelEvents(acc, ev(4), 1));
+    expect(sent).toEqual([[-30, 0]]);
+  });
+
+  it("satır kipini, hızı ve en fazla 240 birimi uygular", () => {
+    const acc = new WheelAccumulator();
+    expect(rdpWheelEvents(acc, ev(3, 0, 1), 1)).toEqual([[-120, 0]]); // 3 satır = 57 px: fare çentiği sayılır
+    expect(rdpWheelEvents(acc, ev(-100), 3)).toEqual([[240, 0], [120, 0]]);
+    expect(rdpWheelEvents(acc, ev(0, 100), 0.5)).toEqual([[0, 60]]);
+  });
+
+  it("VNC tam tık sayar ve yön değişince artığı atar", () => {
+    const acc = new WheelAccumulator();
+    expect(acc.take(0, 60, 0, 1, 1)).toEqual({ x: 0, y: 1 });
+    expect(acc.take(0, 10, 0, 1, 1)).toEqual({ x: 0, y: 0 });
+    expect(acc.take(0, -10, 0, 1, 1)).toEqual({ x: 0, y: 0 });
+    expect(acc.take(0, -300, 0, 1, 1)).toEqual({ x: 0, y: -3 });
   });
 });

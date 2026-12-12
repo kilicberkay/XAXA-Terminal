@@ -1440,6 +1440,7 @@ pub fn init(app: &AppHandle) -> CmdResult<()> {
     GLOBAL
         .set(global)
         .map_err(|_| "err.vault.alreadyInit".to_string())?;
+    let _ = keychain::SERVICE.set(keychain::service_for(&app.config().identifier));
     start_sync_watcher(app.clone());
     Ok(())
 }
@@ -1659,8 +1660,21 @@ mod keychain {
 
     use crate::types::CmdResult;
 
+    pub(super) static SERVICE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+    /// The installed app keeps its original entry; another identifier (e.g. `npm run dev:isolated`)
+    /// gets its own, so it never overwrites the installed app's remembered key.
+    pub(super) fn service_for(identifier: &str) -> String {
+        if identifier == "com.xaxa.terminal" {
+            "xaxa-terminal".into()
+        } else {
+            format!("xaxa-terminal ({identifier})")
+        }
+    }
+
     fn entry() -> CmdResult<keyring::Entry> {
-        keyring::Entry::new("xaxa-terminal", "vault-key")
+        let service = SERVICE.get().map_or("xaxa-terminal", String::as_str);
+        keyring::Entry::new(service, "vault-key")
             .map_err(|e| crate::err!("err.vault.keychain", error = e))
     }
 

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { Channel } from "@tauri-apps/api/core";
 import { api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onRdpClosed, onRdpMonitorsClosed, onSshClosed, onSshWarning, onTermExit, onTransferProgress,
-  onTransferScan, onVaultLocked, onVncClipboard, onVncClosed, profileInput, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type RdpConnectRequest, type RdpMonitorInput, type RdpNativeLaunchRequest, type S3ConnectRequest, type Snippet, type VncConnectRequest, type WebDavConnectRequest } from "./api";
+  onTransferScan, onVaultLocked, onVncClipboard, onVncClosed, onVncStats, profileInput, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type RdpConnectRequest, type RdpMonitorInput, type RdpNativeLaunchRequest, type S3ConnectRequest, type Snippet, type VncConnectRequest, type WebDavConnectRequest } from "./api";
 import { ipc } from "./test-utils";
 
 let io: ReturnType<typeof ipc>;
@@ -304,6 +304,7 @@ const cases: Case[] = [
   ["rdpEmbeddedEngine", [], "rdp_embedded_engine", {}],
   ["rdpWsAttach", ["r1"], "rdp_ws_attach", { connId: "r1" }],
   ["rdpRemoveMirror", ["r1", "m1"], "rdp_remove_mirror", { connId: "r1", mirrorId: "m1" }],
+  ["rdpRepaintMirror", ["r1", "m1"], "rdp_repaint_mirror", { connId: "r1", mirrorId: "m1" }],
   ["desktopListMonitors", [], "desktop_list_monitors", {}],
   ["desktopOpenMonitorWindow", [monitorWinOpts], "desktop_open_monitor_window", monitorWinOpts],
   ["desktopCloseMonitorWindows", ["r1"], "desktop_close_monitor_windows", { connId: "r1" }],
@@ -315,6 +316,9 @@ const cases: Case[] = [
   ["desktopResolveCapturePath", ["screenshot", "shot.png"], "desktop_resolve_capture_path", { kind: "screenshot", filename: "shot.png" }],
   ["desktopResolveCapturePath", ["recording", "rec.mp4", "/custom"], "desktop_resolve_capture_path", { kind: "recording", filename: "rec.mp4", customDir: "/custom" }],
   ["desktopSaveBytes", ["/tmp/a.png", "iVBORw0="], "desktop_save_bytes", { path: "/tmp/a.png", dataBase64: "iVBORw0=" }],
+  ["desktopRecordOpen", ["/tmp/a.webm"], "desktop_record_open", { path: "/tmp/a.webm" }],
+  ["desktopRecordWrite", ["id1", imageBytes], "desktop_record_write", imageBytes],
+  ["desktopRecordClose", ["id1"], "desktop_record_close", { id: "id1" }],
   ["rdpSyncOsClipboard", ["r1"], "rdp_sync_os_clipboard", { connId: "r1" }],
   ["rdpRecordStart", ["r1", "/tmp/a.mp4"], "rdp_record_start", { connId: "r1", path: "/tmp/a.mp4" }],
   ["rdpRecordStop", ["r1"], "rdp_record_stop", { connId: "r1" }],
@@ -437,6 +441,16 @@ describe("terminal output channel", () => {
   });
 });
 
+describe("desktopRecordWrite", () => {
+  it("kaydın kimliğini başlıkta, parçayı ham gövdede gönderir", async () => {
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (...a: unknown[]) => unknown } }).__TAURI_INTERNALS__;
+    const spy = vi.spyOn(internals, "invoke");
+    const chunk = new Uint8Array([1, 2, 3]).buffer;
+    await api.desktopRecordWrite("id1", chunk);
+    expect(spy).toHaveBeenCalledWith("desktop_record_write", chunk, { headers: { "x-record-id": "id1" } });
+  });
+});
+
 describe("events", () => {
   it.each([
     ["term-exit", onTermExit, { termId: "t1", code: 0 }],
@@ -445,6 +459,7 @@ describe("events", () => {
     ["ftp-closed", onFtpClosed, { connId: "c1", reason: "err.sftp.timeout" }],
     ["vnc-clipboard", onVncClipboard, { connId: "v1", text: "copied" }],
     ["vnc-closed", onVncClosed, { connId: "v1", reason: "EOF" }],
+    ["vnc-stats", onVncStats, { connId: "v1", fps: 30, wireBytesPerSec: 1000, encoding: "Tight", quality: "high" }],
     ["rdp-closed", onRdpClosed, { connId: "r1", reason: "EOF" }],
     ["rdp-monitors-closed", onRdpMonitorsClosed, { connId: "r1" }],
     ["transfer-progress", onTransferProgress, { transferId: "x", done: 1, total: 2, current: "/a" }],

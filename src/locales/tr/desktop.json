@@ -68,6 +68,8 @@
   "desktop.statsResolution": "Çözünürlük",
   "desktop.statsChannels": "Kanallar",
   "desktop.statsQuality": "Kalite",
+  "desktop.statsLatency": "Gecikme",
+  "desktop.statsStreamDrops": "Akış yeniden bağlandı",
   "desktop.popOut": "Ayrı pencerede aç",
   "desktop.exitFullscreen": "Tam ekrandan çık",
   "desktop.pinBar": "Çubuğu sabitle",

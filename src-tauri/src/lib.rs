@@ -33,6 +33,7 @@ mod totp;
 mod types;
 mod vault;
 mod vnc;
+mod vnc_codec;
 mod webdav;
 mod x11;
 
@@ -630,6 +631,14 @@ pub fn run() {
             {
                 startup_trace::log(format_args!("main focused={focused}"));
             }
+            // A closed monitor window cannot remove its frame mirror itself.
+            if let WindowEvent::Destroyed = event
+                && window.label().starts_with("rdp-mon-")
+            {
+                window
+                    .state::<rdp::RdpManager>()
+                    .drop_window_mirrors(window.label());
+            }
             // Told even when the tab window's page crashed and could not say goodbye itself.
             if let WindowEvent::Destroyed = event
                 && is_tab_window(window.label())
@@ -862,6 +871,10 @@ pub fn run() {
             rdp::rdp_embedded_engine,
             rdp::rdp_add_mirror,
             rdp::rdp_remove_mirror,
+            rdp::rdp_repaint_mirror,
+            rdp::desktop_record_open,
+            rdp::desktop_record_write,
+            rdp::desktop_record_close,
             rdp::desktop_list_monitors,
             rdp::desktop_open_monitor_window,
             rdp::desktop_close_monitor_windows,
