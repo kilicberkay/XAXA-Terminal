@@ -897,13 +897,6 @@ where
     Ok(Ok((tls, key)))
 }
 
-/// Translates an `RdpInput` into `ironrdp::input::Operation`s using DOM `MouseEvent.buttons` bitmask:
-/// - bit 0 (`0x01`): Left
-/// - bit 1 (`0x02`): Right
-/// - bit 2 (`0x04`): Middle
-/// - bit 3 (`0x08`): X1 (Back)
-/// - bit 4 (`0x10`): X2 (Forward)
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 fn is_release(input: &RdpInput) -> bool {
     matches!(
         input,
@@ -915,6 +908,7 @@ fn is_release(input: &RdpInput) -> bool {
 
 /// Auto-repeat of a key that is already down, as a plain key-down event. The input database would
 /// send release + press instead, and a released Alt closes the remote Alt+Tab switcher.
+#[cfg_attr(has_freerdp3, allow(dead_code))]
 fn key_repeat_event(db: &Database, input: &RdpInput) -> Option<FastPathInputEvent> {
     let RdpInput::Key {
         scancode,
@@ -935,6 +929,13 @@ fn key_repeat_event(db: &Database, input: &RdpInput) -> Option<FastPathInputEven
     Some(FastPathInputEvent::KeyboardEvent(flags, scancode))
 }
 
+/// Translates an `RdpInput` into `ironrdp::input::Operation`s using DOM `MouseEvent.buttons` bitmask:
+/// - bit 0 (`0x01`): Left
+/// - bit 1 (`0x02`): Right
+/// - bit 2 (`0x04`): Middle
+/// - bit 3 (`0x08`): X1 (Back)
+/// - bit 4 (`0x10`): X2 (Forward)
+#[cfg_attr(has_freerdp3, allow(dead_code))]
 fn input_to_operations(db: &Database, input: RdpInput) -> Vec<Operation> {
     match input {
         RdpInput::Pointer {
