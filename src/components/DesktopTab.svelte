@@ -2995,7 +2995,7 @@
         {#if isRdp}
           <dt class="text-muted">{t("desktop.statsQuality")}</dt>
           <dd class="text-end font-mono text-fg">
-            {tab.rdpReq?.quality ?? profile?.rdpQuality ?? "balanced"}{#if codecName} · {codecName}{#if hwDecode} (HW){/if}{/if}
+            {tab.rdpReq?.quality ?? profile?.rdpQuality ?? "balanced"}{codecName ? ` · ${codecName}${hwDecode ? " (HW)" : ""}` : ""}
           </dd>
         {:else}
           <dt><label class="text-muted" for="vnc-quality-{tab.id}">{t("desktop.statsQuality")}</label></dt>
@@ -3011,7 +3011,7 @@
               {/each}
             </select>
             {#if vncQuality}
-              <span class="font-mono text-fg">{vncQuality}{#if codecName} · {codecName}{/if}</span>
+              <span class="font-mono text-fg">{vncQuality}{codecName ? ` · ${codecName}` : ""}</span>
             {/if}
           </dd>
         {/if}

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { emit } from "@tauri-apps/api/event";
 import { toasts } from "../lib/toast.svelte";
 import { api } from "../lib/api";
 import { app, attachDesktopFrameSink, openRdp, openVnc, type Tab } from "../lib/app.svelte";
@@ -794,6 +795,9 @@ describe("DesktopTab", () => {
     expectAccessibleNames(container);
     const select = screen.getByLabelText("Quality") as HTMLSelectElement;
     expect(select.value).toBe("auto");
+    await emit("vnc-stats", { connId: "v1", fps: 30, wireBytesPerSec: 1000, encoding: "Tight", quality: "high" });
+    // Svelte blok başındaki boşluğu kırpmamalı
+    expect(await screen.findByText("high · Tight")).toBeTruthy();
     await fireEvent.change(select, { target: { value: "lossless" } });
     await fireEvent.change(select, { target: { value: "auto" } });
     await waitFor(() =>
