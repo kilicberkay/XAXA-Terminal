@@ -2,6 +2,10 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [Unreleased]
+
+- **RDP**: the FreeRDP 3 engine is now picked at runtime. Linux deb/rpm packages ship the FreeRDP bridge, and in-tab RDP uses it (H.264/AVC444, audio, multi-monitor) whenever FreeRDP 3 is installed; otherwise it falls back to the built-in IronRDP engine. Before, release packages always used IronRDP. FFmpeg is loaded at runtime too, so any FFmpeg version works.
+
 ## [0.9.17]
 
 Remote desktop reliability and VNC performance: VNC Tight (with JPEG) and ZRLE encodings, automatic VNC image quality, UTF-8 VNC clipboard, a self-healing RDP frame stream, smoother touchpad scrolling and more session stats. Existing profiles and vaults load unchanged.

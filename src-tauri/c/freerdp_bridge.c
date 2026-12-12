@@ -42,10 +42,157 @@
 #include <freerdp/update.h>
 
 #ifdef XAXA_HAS_AVCODEC
+#include <dlfcn.h>
 #include <libavcodec/avcodec.h>
 #include <libavutil/frame.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/mem.h>
+#include <libavutil/opt.h>
+
+/*
+ * libavcodec is loaded at runtime (dlopen), never linked: its file name changes with every FFmpeg
+ * major version (.so.60 on Ubuntu 24.04, .so.63 on Arch), and a hard link would keep the whole bridge
+ * from loading. Struct layouts are only stable within one major version, so fields beyond the
+ * long-stable AVFrame/AVPacket prefix are touched only when the loaded major matches the headers
+ * (same_abi); otherwise options go through av_opt_set and decoding stays in software.
+ */
+typedef struct {
+    int tried;
+    int loaded;
+    int same_abi;
+    unsigned (*avcodec_version)(void);
+    unsigned (*avutil_version)(void);
+    const AVCodec* (*avcodec_find_decoder)(enum AVCodecID);
+    AVCodecContext* (*avcodec_alloc_context3)(const AVCodec*);
+    int (*avcodec_open2)(AVCodecContext*, const AVCodec*, AVDictionary**);
+    void (*avcodec_free_context)(AVCodecContext**);
+    int (*avcodec_send_packet)(AVCodecContext*, const AVPacket*);
+    int (*avcodec_receive_frame)(AVCodecContext*, AVFrame*);
+    enum AVPixelFormat (*avcodec_default_get_format)(struct AVCodecContext*, const enum AVPixelFormat*);
+    const AVCodecHWConfig* (*avcodec_get_hw_config)(const AVCodec*, int);
+    AVPacket* (*av_packet_alloc)(void);
+    void (*av_packet_free)(AVPacket**);
+    void (*av_packet_unref)(AVPacket*);
+    int (*av_new_packet)(AVPacket*, int);
+    AVFrame* (*av_frame_alloc)(void);
+    void (*av_frame_free)(AVFrame**);
+    void (*av_frame_unref)(AVFrame*);
+    void* (*av_malloc)(size_t);
+    void* (*av_mallocz)(size_t);
+    void (*av_free)(void*);
+    AVBufferRef* (*av_buffer_ref)(const AVBufferRef*);
+    void (*av_buffer_unref)(AVBufferRef**);
+    int (*av_hwdevice_ctx_create)(AVBufferRef**, enum AVHWDeviceType, const char*, AVDictionary*, int);
+    int (*av_hwframe_transfer_data)(AVFrame*, const AVFrame*, int);
+    int (*av_opt_set)(void*, const char*, const char*, int);
+    int (*av_opt_set_int)(void*, const char*, int64_t, int);
+} XaxaAv;
+
+static XaxaAv g_av;
+
+static void* xaxa_av_open(void) {
+    char name[96];
+    /* The major version the headers describe first, then newer and older ones. */
+    int majors[16];
+    int n = 0;
+    majors[n++] = LIBAVCODEC_VERSION_MAJOR;
+    for (int m = 64; m >= 58; --m) {
+        if (m != LIBAVCODEC_VERSION_MAJOR) majors[n++] = m;
+    }
+    for (int i = 0; i < n; ++i) {
+#ifdef __APPLE__
+        static const char* dirs[] = {"", "/opt/homebrew/lib/", "/usr/local/lib/"};
+        for (size_t d = 0; d < sizeof(dirs) / sizeof(dirs[0]); ++d) {
+            snprintf(name, sizeof(name), "%slibavcodec.%d.dylib", dirs[d], majors[i]);
+            void* h = dlopen(name, RTLD_NOW | RTLD_LOCAL);
+            if (h) return h;
+        }
+#else
+        snprintf(name, sizeof(name), "libavcodec.so.%d", majors[i]);
+        void* h = dlopen(name, RTLD_NOW | RTLD_LOCAL);
+        if (h) return h;
+#endif
+    }
+    return NULL;
+}
+
+/* Loads libavcodec once; 0 when it is missing or lacks a needed function (FreeRDP then decodes H.264 itself). */
+static int xaxa_av_load(void) {
+    if (g_av.tried) return g_av.loaded;
+    g_av.tried = 1;
+    void* h = xaxa_av_open();
+    if (!h) return 0;
+    int ok = 1;
+    /* dlsym on the libavcodec handle also finds the libavutil functions it depends on. */
+#define XAXA_AV_SYM(name) \
+    do { \
+        *(void**)(&g_av.name) = dlsym(h, #name); \
+        if (!g_av.name) ok = 0; \
+    } while (0)
+    XAXA_AV_SYM(avcodec_version);
+    XAXA_AV_SYM(avutil_version);
+    XAXA_AV_SYM(avcodec_find_decoder);
+    XAXA_AV_SYM(avcodec_alloc_context3);
+    XAXA_AV_SYM(avcodec_open2);
+    XAXA_AV_SYM(avcodec_free_context);
+    XAXA_AV_SYM(avcodec_send_packet);
+    XAXA_AV_SYM(avcodec_receive_frame);
+    XAXA_AV_SYM(avcodec_default_get_format);
+    XAXA_AV_SYM(avcodec_get_hw_config);
+    XAXA_AV_SYM(av_packet_alloc);
+    XAXA_AV_SYM(av_packet_free);
+    XAXA_AV_SYM(av_packet_unref);
+    XAXA_AV_SYM(av_new_packet);
+    XAXA_AV_SYM(av_frame_alloc);
+    XAXA_AV_SYM(av_frame_free);
+    XAXA_AV_SYM(av_frame_unref);
+    XAXA_AV_SYM(av_malloc);
+    XAXA_AV_SYM(av_mallocz);
+    XAXA_AV_SYM(av_free);
+    XAXA_AV_SYM(av_buffer_ref);
+    XAXA_AV_SYM(av_buffer_unref);
+    XAXA_AV_SYM(av_hwdevice_ctx_create);
+    XAXA_AV_SYM(av_hwframe_transfer_data);
+    XAXA_AV_SYM(av_opt_set);
+    XAXA_AV_SYM(av_opt_set_int);
+#undef XAXA_AV_SYM
+    if (!ok) {
+        dlclose(h);
+        memset(&g_av, 0, sizeof(g_av));
+        g_av.tried = 1;
+        return 0;
+    }
+    g_av.same_abi = (int)(g_av.avcodec_version() >> 16) == LIBAVCODEC_VERSION_MAJOR &&
+                    (int)(g_av.avutil_version() >> 16) == LIBAVUTIL_VERSION_MAJOR;
+    g_av.loaded = 1;
+    return 1;
+}
+
+/* Every FFmpeg call below goes through the loaded table. */
+#define avcodec_find_decoder g_av.avcodec_find_decoder
+#define avcodec_alloc_context3 g_av.avcodec_alloc_context3
+#define avcodec_open2 g_av.avcodec_open2
+#define avcodec_free_context g_av.avcodec_free_context
+#define avcodec_send_packet g_av.avcodec_send_packet
+#define avcodec_receive_frame g_av.avcodec_receive_frame
+#define avcodec_default_get_format g_av.avcodec_default_get_format
+#define avcodec_get_hw_config g_av.avcodec_get_hw_config
+#define av_packet_alloc g_av.av_packet_alloc
+#define av_packet_free g_av.av_packet_free
+#define av_packet_unref g_av.av_packet_unref
+#define av_new_packet g_av.av_new_packet
+#define av_frame_alloc g_av.av_frame_alloc
+#define av_frame_free g_av.av_frame_free
+#define av_frame_unref g_av.av_frame_unref
+#define av_malloc g_av.av_malloc
+#define av_mallocz g_av.av_mallocz
+#define av_free g_av.av_free
+#define av_buffer_ref g_av.av_buffer_ref
+#define av_buffer_unref g_av.av_buffer_unref
+#define av_hwdevice_ctx_create g_av.av_hwdevice_ctx_create
+#define av_hwframe_transfer_data g_av.av_hwframe_transfer_data
+#define av_opt_set g_av.av_opt_set
+#define av_opt_set_int g_av.av_opt_set_int
 #endif
 
 #define XAXA_CTX_MAGIC      0x58415841u
@@ -1176,17 +1323,22 @@ static void try_attach_hw_decoder(const AVCodec* codec, AVCodecContext* c, XaxaH
     d->hw_failed = 1;
 }
 
+/* Slice threading keeps 0-frame decode latency (never frame-thread). AVOptions work on any FFmpeg major. */
+static void set_low_latency_options(AVCodecContext* c) {
+    av_opt_set(c, "flags", "+low_delay", 0);
+    av_opt_set(c, "thread_type", "slice", 0);
+    av_opt_set_int(c, "threads", 4, 0);
+}
+
 static int ensure_h264_decoder(XaxaH264Dec* d, AVPacket** pkt_slot) {
     if (!d->ctx) {
         const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_H264);
         if (!codec) return 0;
         AVCodecContext* c = avcodec_alloc_context3(codec);
         if (!c) return 0;
-        c->flags |= AV_CODEC_FLAG_LOW_DELAY;
-        /* Slice threading keeps 0-frame decode latency (never frame-thread). */
-        c->thread_type = FF_THREAD_SLICE;
-        c->thread_count = 4;
-        try_attach_hw_decoder(codec, c, d);
+        set_low_latency_options(c);
+        /* Donanım çözücü alanları yalnız aynı ABI'de güvenle yazılabilir */
+        if (g_av.same_abi) try_attach_hw_decoder(codec, c, d);
         if (avcodec_open2(c, codec, NULL) < 0) {
             avcodec_free_context(&c);
             if (d->hw_dev) av_buffer_unref(&d->hw_dev);
@@ -1196,9 +1348,7 @@ static int ensure_h264_decoder(XaxaH264Dec* d, AVPacket** pkt_slot) {
             /* Retry pure software decode cleanly */
             c = avcodec_alloc_context3(codec);
             if (!c) return 0;
-            c->flags |= AV_CODEC_FLAG_LOW_DELAY;
-            c->thread_type = FF_THREAD_SLICE;
-            c->thread_count = 4;
+            set_low_latency_options(c);
             if (avcodec_open2(c, codec, NULL) < 0) {
                 avcodec_free_context(&c);
                 return 0;
@@ -2143,6 +2293,8 @@ static void xaxa_on_channel_connected(void* context, const ChannelConnectedEvent
             RdpgfxClientContext* gfx = (RdpgfxClientContext*)e->pInterface;
             if (gdi_graphics_pipeline_init(rctx->gdi, gfx)) {
 #ifdef XAXA_HAS_AVCODEC
+                /* libavcodec yoksa H.264'ü FreeRDP kendisi çözer (RGB yolu) */
+                if (xaxa_av_load()) {
                 xctx->gfx = gfx;
                 xctx->orig_gfx_surface_command = gfx->SurfaceCommand;
                 xctx->orig_gfx_delete_surface = gfx->DeleteSurface;
@@ -2160,6 +2312,7 @@ static void xaxa_on_channel_connected(void* context, const ChannelConnectedEvent
                 gfx->CacheToSurface = xaxa_gfx_cache_to_surface;
                 gfx->SolidFill = xaxa_gfx_solid_fill;
                 gfx->EndFrame = xaxa_gfx_end_frame;
+                }
 #endif
             }
         }

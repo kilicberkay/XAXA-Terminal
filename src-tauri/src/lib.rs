@@ -14,7 +14,7 @@ mod net;
 mod profiles;
 mod rdp;
 mod rdp_audio;
-#[cfg(has_freerdp3)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod rdp_freerdp;
 mod rdp_native;
 mod s3;

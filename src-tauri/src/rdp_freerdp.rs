@@ -1,6 +1,6 @@
 //! Embedded `libfreerdp3` (MS-RDPEGFX H.264/AVC444 + native RDPSND/AUDIN/RDPDR) backend
-//! for in-tab RDP sessions on Linux hosts where `libfreerdp3` is installed at build time.
-#![cfg(has_freerdp3)]
+//! for in-tab RDP sessions. The C bridge (c/freerdp_bridge.c, built as its own shared library) is
+//! loaded at runtime, so the same package works with and without FreeRDP 3 installed.
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -175,49 +175,119 @@ impl Default for XaxaRdpConnectOut {
     }
 }
 
-unsafe extern "C" {
-    fn xaxa_freerdp_new(
-        cfg: *const XaxaRdpConfig,
-        cbs: *const XaxaRdpCallbacks,
-    ) -> *mut XaxaRdpSession;
+/// Bridge library file name, looked up next to the binary and in `../lib/xaxa-terminal/`.
+#[cfg(target_os = "macos")]
+const BRIDGE_FILE: &str = "libxaxa_freerdp.dylib";
+#[cfg(not(target_os = "macos"))]
+const BRIDGE_FILE: &str = "libxaxa_freerdp.so";
+
+/// Declares the bridge functions once: a table filled from the loaded library and same-named
+/// wrappers, so call sites read like ordinary FFI calls.
+macro_rules! bridge_api {
+    ($(fn $name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)?;)*) => {
+        struct Bridge {
+            $($name: unsafe extern "C" fn($($ty),*) $(-> $ret)?,)*
+            _lib: libloading::Library,
+        }
+
+        impl Bridge {
+            /// # Safety
+            /// The library must be a FreeRDP bridge built from c/freerdp_bridge.c (same signatures).
+            unsafe fn from_library(lib: libloading::Library) -> Result<Self, libloading::Error> {
+                unsafe {
+                    Ok(Self {
+                        $($name: *lib.get(concat!(stringify!($name), "\0").as_bytes())?,)*
+                        _lib: lib,
+                    })
+                }
+            }
+        }
+
+        $(
+            #[allow(clippy::too_many_arguments)]
+            unsafe fn $name($($arg: $ty),*) $(-> $ret)? {
+                unsafe { (loaded_bridge().$name)($($arg),*) }
+            }
+        )*
+    };
+}
+
+bridge_api! {
+    fn xaxa_freerdp_new(cfg: *const XaxaRdpConfig, cbs: *const XaxaRdpCallbacks) -> *mut XaxaRdpSession;
     fn xaxa_freerdp_connect(sess: *mut XaxaRdpSession, out: *mut XaxaRdpConnectOut) -> i32;
-    fn xaxa_freerdp_run_loop(
-        sess: *mut XaxaRdpSession,
-        out_error_code: *mut u32,
-        out_error_msg: *mut c_char,
-        out_error_msg_cap: usize,
-    );
+    fn xaxa_freerdp_run_loop(sess: *mut XaxaRdpSession, out_error_code: *mut u32, out_error_msg: *mut c_char, out_error_msg_cap: usize);
     fn xaxa_freerdp_request_stop(sess: *mut XaxaRdpSession);
     fn xaxa_freerdp_free(sess: *mut XaxaRdpSession);
-
-    fn xaxa_freerdp_send_pointer(
-        sess: *mut XaxaRdpSession,
-        x: u16,
-        y: u16,
-        buttons: u8,
-        wheel_delta: i16,
-        wheel_x: i16,
-    );
+    fn xaxa_freerdp_send_pointer(sess: *mut XaxaRdpSession, x: u16, y: u16, buttons: u8, wheel_delta: i16, wheel_x: i16);
     fn xaxa_freerdp_send_key(sess: *mut XaxaRdpSession, scancode: u8, extended: u8, down: u8);
     fn xaxa_freerdp_send_unicode(sess: *mut XaxaRdpSession, code_unit: u16, down: u8);
-    fn xaxa_freerdp_sync_locks(
-        sess: *mut XaxaRdpSession,
-        scroll_lock: u8,
-        num_lock: u8,
-        caps_lock: u8,
-    );
+    fn xaxa_freerdp_sync_locks(sess: *mut XaxaRdpSession, scroll_lock: u8, num_lock: u8, caps_lock: u8);
     fn xaxa_freerdp_release_all(sess: *mut XaxaRdpSession);
     fn xaxa_freerdp_resize(sess: *mut XaxaRdpSession, width: u32, height: u32, scale_factor: u32);
-    fn xaxa_freerdp_set_monitors(
-        sess: *mut XaxaRdpSession,
-        monitors: *const XaxaRdpMonitor,
-        count: usize,
-    );
+    fn xaxa_freerdp_set_monitors(sess: *mut XaxaRdpSession, monitors: *const XaxaRdpMonitor, count: usize);
     fn xaxa_freerdp_clipboard_send(sess: *mut XaxaRdpSession, utf8: *const c_char, len: usize);
     fn xaxa_freerdp_set_clipboard_enabled(sess: *mut XaxaRdpSession, enabled: u8);
     fn xaxa_freerdp_set_audio_muted(sess: *mut XaxaRdpSession, muted: u8);
     fn xaxa_freerdp_request_repaint(sess: *mut XaxaRdpSession, tag: u64);
     fn xaxa_freerdp_request_snapshot(sess: *mut XaxaRdpSession);
+}
+
+static BRIDGE: std::sync::OnceLock<Option<Bridge>> = std::sync::OnceLock::new();
+
+fn bridge_candidates() -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    if let Some(path) = std::env::var_os("XAXA_FREERDP_BRIDGE") {
+        out.push(path.into());
+    }
+    #[cfg(debug_assertions)]
+    if let Some(path) = option_env!("XAXA_DEV_FREERDP_BRIDGE") {
+        out.push(path.into());
+    }
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|p| p.to_path_buf()))
+    {
+        out.push(dir.join(BRIDGE_FILE));
+        out.push(dir.join("../lib/xaxa-terminal").join(BRIDGE_FILE));
+        #[cfg(target_os = "macos")]
+        out.push(dir.join("../Frameworks").join(BRIDGE_FILE));
+    }
+    out
+}
+
+/// Loads the FreeRDP 3 bridge once. `false` when the bridge or FreeRDP 3 itself is not installed:
+/// RDP then uses the built-in IronRDP engine.
+pub(crate) fn available() -> bool {
+    BRIDGE
+        .get_or_init(|| {
+            let mut last_error = None;
+            for path in bridge_candidates() {
+                if !path.is_file() {
+                    continue;
+                }
+                // SAFETY: only our own bridge file names next to the app binary (or the path the
+                // user set in XAXA_FREERDP_BRIDGE) are loaded; its initialisers only set up FreeRDP.
+                match unsafe { libloading::Library::new(&path) }
+                    .and_then(|lib| unsafe { Bridge::from_library(lib) })
+                {
+                    Ok(bridge) => return Some(bridge),
+                    Err(e) => last_error = Some(format!("{}: {e}", path.display())),
+                }
+            }
+            if let Some(e) = last_error {
+                // Most often FreeRDP 3 is not installed (libfreerdp3.so.3 missing)
+                eprintln!("FreeRDP 3 bridge not loaded, using IronRDP: {e}");
+            }
+            None
+        })
+        .is_some()
+}
+
+fn loaded_bridge() -> &'static Bridge {
+    BRIDGE
+        .get()
+        .and_then(Option::as_ref)
+        .expect("FreeRDP bridge used before available() returned true")
 }
 
 // ---------- Callback State & Zero-Shadow Batch Packing ----------
@@ -1579,6 +1649,11 @@ mod tests {
 
     #[test]
     fn c_bridge_session_new_configure_and_free_roundtrip() {
+        // Köprü yalnız FreeRDP 3 geliştirme dosyaları olan makinede derlenir
+        if !available() {
+            eprintln!("FreeRDP 3 köprüsü yok, test atlandı");
+            return;
+        }
         let host = CString::new("127.0.0.1").unwrap();
         let user = CString::new("testuser").unwrap();
         let pass = CString::new("testpass").unwrap();

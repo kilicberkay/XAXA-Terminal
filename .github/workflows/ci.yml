@@ -160,6 +160,22 @@ jobs:
           XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
         run: src-tauri/tests/docker/lab.sh down
 
+  # The FreeRDP 3 bridge is a separate shared library (c/build-bridge.sh); build it where FreeRDP 3 exists.
+  freerdp-bridge:
+    name: freerdp bridge (ubuntu 24.04)
+    needs: changes
+    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.changes.outputs.rust != 'false' }}
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gcc libc6-dev pkg-config freerdp3-dev libavcodec-dev
+          sh src-tauri/c/build-bridge.sh /tmp/libxaxa_freerdp.so
+
   # Single required check for the rust matrix: a skipped matrix job reports under the
   # unexpanded name "rust (${{ matrix.os }})", so the per-OS names cannot be required.
   rust:

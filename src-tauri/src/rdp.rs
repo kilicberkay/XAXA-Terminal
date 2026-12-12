@@ -50,7 +50,6 @@ use tokio_rustls::client::TlsStream;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::desktop_ws::{DesktopWsEndpoint, DesktopWsServer};
-#[cfg(not(has_freerdp3))]
 use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::rdp_audio::{AudioChunk, XaxaRdpsndSvc};
@@ -59,10 +58,8 @@ use crate::tls::RejectedCert;
 use crate::types::CmdResult;
 use crate::vnc::{RECT_HEADER_LEN, encode_resize_frame, new_rect_frame, set_opaque};
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 pub(crate) const INPUT_QUEUE_CAP: usize = 256;
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 const CF_UNICODETEXT: ClipboardFormatId = ClipboardFormatId(13);
 
 pub(crate) const OP_AUDIO: u8 = 4;
@@ -77,10 +74,8 @@ const MAX_HEIGHT: u16 = 2160;
 /// Zero-cost `Sync` adapter for `AsyncRead + AsyncWrite + Send + Unpin` streams
 /// (such as `russh::ChannelStream<Msg>`), required by `ironrdp_tokio::TokioStream`.
 /// `poll_*` methods take `Pin<&mut Self>`, so `Mutex::get_mut()` never locks.
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 struct SyncStream<S>(StdMutex<S>);
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 impl<S> SyncStream<S> {
     fn new(stream: S) -> Self {
         Self(StdMutex::new(stream))
@@ -326,7 +321,6 @@ pub(crate) enum RdpControl {
     },
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 enum ClipEvent {
     Ready,
     RequestFormatList,
@@ -335,13 +329,11 @@ enum ClipEvent {
     FormatDataResponse { is_error: bool, data: Vec<u8> },
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 #[derive(Debug)]
 struct XaxaCliprdrBackend {
     tx: mpsc::UnboundedSender<ClipEvent>,
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 impl XaxaCliprdrBackend {
     fn new(tx: mpsc::UnboundedSender<ClipEvent>) -> Self {
         Self { tx }
@@ -753,7 +745,6 @@ pub(crate) fn encode_audio_frame(
 
 // ---------- IronRDP Configuration & Input Translation ----------
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 struct BuildConfigOpts<'a> {
     username: String,
     password: String,
@@ -767,7 +758,6 @@ struct BuildConfigOpts<'a> {
     enable_server_pointer: Option<bool>,
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 fn build_config(opts: BuildConfigOpts<'_>) -> connector::Config {
     // Enables RemoteFX by default (the only accelerated codec ironrdp-session 0.7 FastPath decodes;
     // NsCodec is intentionally omitted because FastPath does not implement an NsCodec decoder).
@@ -822,7 +812,6 @@ fn build_config(opts: BuildConfigOpts<'_>) -> connector::Config {
     }
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 fn tls_server_name(host: &str) -> &str {
     host.strip_prefix('[')
         .and_then(|s| s.strip_suffix(']'))
@@ -837,7 +826,6 @@ pub(crate) fn rdp_cert_pin_key(host: &str, port: u16) -> String {
 
 /// The certificate's subjectPublicKey bits, which CredSSP binds to (what `ironrdp_tls::upgrade` returned),
 /// decoded with ironrdp's own X.509 parser so no extra dependency is needed.
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 fn server_public_key(cert: &[u8]) -> Result<Vec<u8>, String> {
     use ironrdp::pdu::rdp::server_license::ServerCertificate;
     use ironrdp::pdu::rdp::server_license::cert::{CertificateType, X509CertificateChain};
@@ -853,7 +841,6 @@ fn server_public_key(cert: &[u8]) -> Result<Vec<u8>, String> {
 
 /// `ironrdp_tls::upgrade` with the FTPS trust model instead of accepting any certificate (and without
 /// SSLKEYLOGFILE): system roots, else only the pinned fingerprint. `Ok(Err(_))` is a refused certificate.
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 async fn tls_upgrade<S>(
     stream: S,
     server_name: &str,
@@ -892,7 +879,6 @@ where
 /// - bit 2 (`0x04`): Middle
 /// - bit 3 (`0x08`): X1 (Back)
 /// - bit 4 (`0x10`): X2 (Forward)
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 fn input_to_operations(db: &Database, input: RdpInput) -> Vec<Operation> {
     match input {
         RdpInput::Pointer {
@@ -983,7 +969,6 @@ fn input_to_operations(db: &Database, input: RdpInput) -> Vec<Operation> {
 
 // ---------- Handshake & Active Session Loop ----------
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 enum RdpHandshakeOutcome<S> {
     Connected {
         connection_result: Box<ConnectionResult>,
@@ -993,7 +978,6 @@ enum RdpHandshakeOutcome<S> {
     CertUntrusted(RejectedCert),
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 fn is_auth_error(err: &connector::ConnectorError) -> bool {
     matches!(
         err.kind,
@@ -1001,7 +985,6 @@ fn is_auth_error(err: &connector::ConnectorError) -> bool {
     )
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 fn caps_max_num_monitors(caps: &ironrdp::displaycontrol::pdu::DisplayControlCapabilities) -> u32 {
     let mut buf = WriteBuf::new();
     if ironrdp::core::encode_buf(caps, &mut buf).is_ok() && buf.filled().len() >= 4 {
@@ -1016,7 +999,6 @@ fn caps_max_num_monitors(caps: &ironrdp::displaycontrol::pdu::DisplayControlCapa
     }
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 async fn perform_rdp_handshake<S>(
     stream: S,
@@ -1198,7 +1180,6 @@ pub(crate) fn broadcast_frame(
     send_primary_frame(ws_tx, on_frame, frame)
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 fn repaint_primary(
     ws_tx: &crate::desktop_ws::StreamRoute,
     on_frame: &Arc<StdMutex<Channel<InvokeResponseBody>>>,
@@ -1220,7 +1201,6 @@ fn repaint_primary(
     }
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 fn repaint_channel(channel: &Channel<InvokeResponseBody>, image: &DecodedImage) {
     let w = image.width();
     let h = image.height();
@@ -1238,14 +1218,12 @@ fn repaint_channel(channel: &Channel<InvokeResponseBody>, image: &DecodedImage) 
     }
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 enum PendingCursor {
     Default,
     Hidden,
     Bitmap(Arc<DecodedPointer>),
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 fn emit_cursor_event(app: &AppHandle, conn_id: &str, cursor: PendingCursor) {
     let evt = match cursor {
         PendingCursor::Default => RdpCursorEvent {
@@ -1279,7 +1257,6 @@ fn emit_cursor_event(app: &AppHandle, conn_id: &str, cursor: PendingCursor) {
     let _ = app.emit("rdp-cursor", evt);
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 async fn handle_stage_outputs<S>(
     outputs: Vec<ActiveStageOutput>,
@@ -1375,7 +1352,6 @@ where
     Ok(None)
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 async fn send_cliprdr_messages<S>(
     active_stage: &mut ActiveStage,
     framed: &mut TokioFramed<S>,
@@ -1393,7 +1369,6 @@ where
     Ok(())
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 async fn apply_display_control<S>(
     active_stage: &mut ActiveStage,
     framed: &mut TokioFramed<S>,
@@ -1451,7 +1426,6 @@ where
     Ok(())
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 struct SpawnSessionArgs<S> {
     app: AppHandle,
     conn_id: String,
@@ -1466,7 +1440,6 @@ struct SpawnSessionArgs<S> {
     audio_rx: mpsc::UnboundedReceiver<AudioChunk>,
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 fn db_mouse_buttons_mask(db: &Database) -> u8 {
     let mut mask = 0u8;
     if db.is_mouse_button_pressed(MouseButton::Left) {
@@ -1490,7 +1463,6 @@ fn db_mouse_buttons_mask(db: &Database) -> u8 {
 /// Coalesces consecutive move-only `RdpInput::Pointer` events queued in `rx` when button state
 /// and wheel deltas haven't changed, returning the latest move plus any trailing non-move input
 /// that terminated the drain so high-DPI mouse moves never starve `read_pdu()`.
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 fn coalesce_pointer_moves(
     first: RdpInput,
     current_buttons: u8,
@@ -1556,7 +1528,6 @@ fn coalesce_pointer_moves(
     )
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 fn spawn_session<S>(args: SpawnSessionArgs<S>) -> RdpSessionHandle
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
@@ -1971,9 +1942,9 @@ pub(crate) struct ConnectOpts {
     pub(crate) quality: Option<String>,
     pub(crate) clipboard: bool,
     pub(crate) audio: Option<bool>,
-    #[cfg_attr(not(has_freerdp3), allow(dead_code))]
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) microphone: Option<bool>,
-    #[cfg_attr(not(has_freerdp3), allow(dead_code))]
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) shared_folder: Option<String>,
     pub(crate) keyboard_layout: Option<u32>,
     pub(crate) enable_server_pointer: Option<bool>,
@@ -1985,7 +1956,6 @@ pub(crate) struct ConnectOpts {
     pub(crate) owned_ssh_conn_id: Option<String>,
 }
 
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 async fn finish_connect<S>(
     app: &AppHandle,
     state: &RdpManager,
@@ -2201,12 +2171,18 @@ pub async fn rdp_connect(
         owned_ssh_conn_id: None,
     };
 
-    #[cfg(has_freerdp3)]
-    {
-        crate::rdp_freerdp::connect_embedded(&app, &state, &ssh, opts, jump_profile_id, on_frame)
-            .await
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if crate::rdp_freerdp::available() {
+        return crate::rdp_freerdp::connect_embedded(
+            &app,
+            &state,
+            &ssh,
+            opts,
+            jump_profile_id,
+            on_frame,
+        )
+        .await;
     }
-    #[cfg(not(has_freerdp3))]
     {
         let fallback_addr = SocketAddr::from(([127, 0, 0, 1], 0));
         let mut opts = opts;
@@ -2504,11 +2480,11 @@ pub fn rdp_attach(
 
 #[tauri::command]
 pub fn rdp_embedded_engine() -> &'static str {
-    if cfg!(has_freerdp3) {
-        "FreeRDP 3"
-    } else {
-        "IronRDP"
-    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let freerdp = crate::rdp_freerdp::available();
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let freerdp = false;
+    if freerdp { "FreeRDP 3" } else { "IronRDP" }
 }
 
 #[tauri::command]
@@ -3002,7 +2978,6 @@ pub async fn rdp_sync_os_clipboard(
 }
 
 #[cfg(target_os = "linux")]
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 struct NativeAudioPlayer {
     sample_rate: u32,
     channels: u8,
@@ -3011,7 +2986,6 @@ struct NativeAudioPlayer {
 }
 
 #[cfg(target_os = "linux")]
-#[cfg_attr(has_freerdp3, allow(dead_code))]
 impl NativeAudioPlayer {
     fn start(sample_rate: u32, channels: u8) -> Option<Self> {
         use std::io::Write as _;
