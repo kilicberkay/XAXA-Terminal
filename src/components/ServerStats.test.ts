@@ -435,6 +435,29 @@ describe("ServerStats", () => {
     expect((btns[1] as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("falls back to port + 8000 when a privileged port can't be bound locally", async () => {
+    const m = mockApi({
+      ssh_stats: () => sample({ ports: [{ port: 80, bind: "0.0.0.0", process: "nginx" }] }),
+      forward_start: (args) => {
+        const { bindPort } = (args as { spec: { bindPort: number } }).spec;
+        if (bindPort === 80) throw `err.forward.permission|${JSON.stringify({ port: "80" })}`;
+        return "fwd-1";
+      },
+    });
+    render(ServerStats, { connId: "c1", active: true });
+    await step();
+    await fireEvent.click(group()!);
+    const pop = screen.getByRole("region", { name: "Server details" });
+    await fireEvent.click(within(pop).getByRole("button", { name: /-L/ }));
+    await step();
+    const specs = m.argsOf("forward_start").map((a) => (a as { spec: { bindPort: number; destPort: number } }).spec);
+    expect(specs).toMatchObject([
+      { bindPort: 80, destPort: 80 },
+      { bindPort: 8080, destPort: 80 },
+    ]);
+    expect(within(pop).getByRole("button", { name: /127\.0\.0\.1:8080/ })).toBeTruthy();
+  });
+
   it("loads Docker/Podman containers on demand and runs Shell/Logs commands in the terminal", async () => {
     const run = vi.fn();
     const m = mockApi({
