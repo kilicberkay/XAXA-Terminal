@@ -1167,3 +1167,311 @@ describe("ProfileDialog — proxy password", () => {
   });
 });
 
+describe("ProfileDialog — RDP settings & .rdp import/export", () => {
+  it("renders RDP settings for RDP profiles and saves display, session, and Wake-on-LAN fields", async () => {
+    savedProfile = prof({ id: "rdp-1", name: "WinBox", protocol: "rdp", host: "10.0.0.5", port: 3389 });
+    api = mockApi({
+      profile_save: () => savedProfile,
+      profiles_list: () => [savedProfile],
+      wol_wake: () => undefined,
+    });
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    expect(screen.queryByText("RDP Display & Session")).toBeNull();
+
+    await fireEvent.change(screen.getByLabelText("Protocol"), { target: { value: "rdp" } });
+    expect(field("Port").value).toBe("3389");
+    expect(screen.getByText("RDP Display & Session")).toBeTruthy();
+
+    await type("Name", "WinBox");
+    await type("Host", "10.0.0.5");
+    await type("Username", "Administrator");
+    await type("Domain (optional)", "CORP");
+
+    await fireEvent.change(screen.getByLabelText("Resolution"), { target: { value: "2560x1440" } });
+    await fireEvent.change(screen.getByLabelText("DPI Scale"), { target: { value: "150" } });
+    await fireEvent.change(screen.getByLabelText("Quality"), { target: { value: "lan" } });
+    await fireEvent.change(screen.getByLabelText("Keyboard layout"), { target: { value: String(0x041f) } });
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Sync clipboard" }));
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Auto-reconnect on drop" }));
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Multi-monitor mode" }));
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Start in view-only mode" }));
+    await type("Wake-on-LAN MAC", "AA:BB:CC:DD:EE:FF");
+
+    await fireEvent.click(btn("Wake-on-LAN"));
+    await flush();
+    expect(api.argsOf("wol_wake")).toEqual([{ mac: "AA:BB:CC:DD:EE:FF" }]);
+
+    expectAccessibleNames(document.body);
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({
+      name: "WinBox",
+      protocol: "rdp",
+      host: "10.0.0.5",
+      port: 3389,
+      username: "Administrator",
+      rdpDomain: "CORP",
+      rdpWidth: 2560,
+      rdpHeight: 1440,
+      rdpScaleFactor: 150,
+      rdpQuality: "lan",
+      rdpKeyboardLayout: 0x041f,
+      rdpClipboard: false,
+      rdpAutoReconnect: true,
+      rdpMultiMonitor: true,
+      rdpViewOnly: true,
+      wolMac: "AA:BB:CC:DD:EE:FF",
+    });
+  });
+
+  it("supports custom RDP resolution and restores saved RDP settings when editing", async () => {
+    const existingRdp = prof({
+      id: "rdp-2",
+      name: "CustomDesk",
+      protocol: "rdp",
+      host: "rdp.corp.local",
+      port: 3390,
+      username: "alice",
+      rdpDomain: "ACME",
+      rdpWidth: 1440,
+      rdpHeight: 900,
+      rdpScaleFactor: 125,
+      rdpQuality: "low",
+      rdpKeyboardLayout: 0x0409,
+      rdpClipboard: false,
+      rdpAutoReconnect: true,
+      rdpMultiMonitor: true,
+      rdpViewOnly: true,
+      wolMac: "00:11:22:33:44:55",
+    });
+    savedProfile = existingRdp;
+    api = mockApi({ profile_save: () => savedProfile, profiles_list: () => [savedProfile] });
+    render(ProfileDialog, { profile: existingRdp, onclose: vi.fn() });
+
+    const resSelect = screen.getByLabelText("Resolution") as HTMLSelectElement;
+    expect(resSelect.value).toBe("custom");
+    expect((document.getElementById("pf-rdp-w") as HTMLInputElement).value).toBe("1440");
+    expect((document.getElementById("pf-rdp-h") as HTMLInputElement).value).toBe("900");
+    expect(resSelect.closest("details")?.open).toBe(true);
+
+    await fireEvent.input(document.getElementById("pf-rdp-w")!, { target: { value: "1680" } });
+    await fireEvent.input(document.getElementById("pf-rdp-h")!, { target: { value: "1050" } });
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({
+      rdpWidth: 1680,
+      rdpHeight: 1050,
+      rdpScaleFactor: 125,
+      rdpQuality: "low",
+      rdpKeyboardLayout: 0x0409,
+      rdpClipboard: false,
+      rdpAutoReconnect: true,
+      rdpMultiMonitor: true,
+      rdpViewOnly: true,
+      wolMac: "00:11:22:33:44:55",
+    });
+  });
+
+  it("imports a .rdp file and populates host, port, username, domain, resolution, quality, and multi-monitor fields", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fireEvent.change(screen.getByLabelText("Protocol"), { target: { value: "rdp" } });
+
+    expect((btn("Export .rdp") as HTMLButtonElement).disabled).toBe(true);
+
+    const fileInput = document.querySelector('input[type="file"][accept=".rdp"]') as HTMLInputElement;
+    expect(fileInput).toBeTruthy();
+
+    const rdpContent = [
+      "full address:s:win11.office.local:3391",
+      "username:s:OFFICE\\jdoe",
+      "desktopwidth:i:1920",
+      "desktopheight:i:1080",
+      "desktopscalefactor:i:125",
+      "session bpp:i:32",
+      "connection type:i:6",
+      "redirectclipboard:i:0",
+      "use multimon:i:1",
+    ].join("\r\n");
+
+    const validFile = new File([rdpContent], "office.rdp", { type: "application/x-rdp" });
+    Object.defineProperty(fileInput, "files", { value: [validFile], configurable: true });
+    await fireEvent.change(fileInput);
+    await flush();
+
+    expect(field("Host").value).toBe("win11.office.local");
+    expect(field("Port").value).toBe("3391");
+    expect(field("Username").value).toBe("jdoe");
+    expect(field("Domain (optional)").value).toBe("OFFICE");
+    expect((screen.getByLabelText("Resolution") as HTMLSelectElement).value).toBe("1920x1080");
+    expect((screen.getByLabelText("DPI Scale") as HTMLSelectElement).value).toBe("125");
+    expect((screen.getByLabelText("Quality") as HTMLSelectElement).value).toBe("lan");
+    expect((screen.getByRole("checkbox", { name: "Sync clipboard" }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole("checkbox", { name: "Multi-monitor mode" }) as HTMLInputElement).checked).toBe(true);
+    expect((btn("Export .rdp") as HTMLButtonElement).disabled).toBe(false);
+    expect(toasts.map((t) => [t.kind, t.message])).toContainEqual(["success", "Loaded settings from .rdp file"]);
+
+    // Invalid .rdp file shows an error toast
+    const badFile = new File(["invalid content without host"], "bad.rdp", { type: "application/x-rdp" });
+    Object.defineProperty(fileInput, "files", { value: [badFile], configurable: true });
+    await fireEvent.change(fileInput);
+    await flush();
+    expect(toasts.map((t) => [t.kind, t.message])).toContainEqual([
+      "error",
+      "Could not read a valid host from the .rdp file",
+    ]);
+  });
+
+  it("renders desktop session & Wake-on-LAN settings for VNC profiles and persists them", async () => {
+    savedProfile = prof({ id: "vnc-1", name: "LinuxDesk", protocol: "vnc", host: "10.0.0.8", port: 5900 });
+    api = mockApi({
+      profile_save: () => savedProfile,
+      profiles_list: () => [savedProfile],
+      wol_wake: () => undefined,
+    });
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+
+    await fireEvent.change(screen.getByLabelText("Protocol"), { target: { value: "vnc" } });
+    expect(field("Port").value).toBe("5900");
+
+    // RDP-only controls are hidden for VNC
+    expect(screen.queryByLabelText("Resolution")).toBeNull();
+    expect(screen.queryByLabelText("DPI Scale")).toBeNull();
+    expect(screen.queryByLabelText("Quality")).toBeNull();
+    expect(screen.queryByLabelText("Keyboard layout")).toBeNull();
+    expect(screen.queryByLabelText("Domain (optional)")).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "Sync clipboard" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "Multi-monitor mode" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Import .rdp" })).toBeNull();
+
+    // Shared desktop settings are visible for VNC
+    await type("Name", "LinuxDesk");
+    await type("Host", "10.0.0.8");
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Auto-reconnect on drop" }));
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Start in view-only mode" }));
+    await type("Wake-on-LAN MAC", "aa-bb-cc-dd-ee-ff");
+
+    await fireEvent.click(btn("Wake-on-LAN"));
+    await flush();
+    expect(api.argsOf("wol_wake")).toEqual([{ mac: "aa-bb-cc-dd-ee-ff" }]);
+
+    expectAccessibleNames(document.body);
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({
+      name: "LinuxDesk",
+      protocol: "vnc",
+      host: "10.0.0.8",
+      port: 5900,
+      rdpAutoReconnect: true,
+      rdpViewOnly: true,
+      wolMac: "aa-bb-cc-dd-ee-ff",
+    });
+  });
+
+  it("validates custom RDP resolution bounds and Wake-on-LAN MAC address format before saving", async () => {
+    savedProfile = prof({ id: "rdp-3", name: "WinVal", protocol: "rdp", host: "10.0.0.9", port: 3389 });
+    api = mockApi({ profile_save: () => savedProfile, profiles_list: () => [savedProfile] });
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+
+    await fireEvent.change(screen.getByLabelText("Protocol"), { target: { value: "rdp" } });
+    await type("Name", "WinVal");
+    await type("Host", "10.0.0.9");
+    await fireEvent.change(screen.getByLabelText("Resolution"), { target: { value: "custom" } });
+
+    const wInput = document.getElementById("pf-rdp-w") as HTMLInputElement;
+    const hInput = document.getElementById("pf-rdp-h") as HTMLInputElement;
+    const macInput = field("Wake-on-LAN MAC");
+
+    // Out-of-range dimensions & invalid MAC block save with inline errors
+    await fireEvent.input(wInput, { target: { value: "320" } });
+    await fireEvent.input(hInput, { target: { value: "4000" } });
+    await fireEvent.input(macInput, { target: { value: "not-a-mac" } });
+    await submit();
+
+    expect(api.called("profile_save")).toBe(false);
+    expect(wInput.getAttribute("aria-invalid")).toBe("true");
+    expect(hInput.getAttribute("aria-invalid")).toBe("true");
+    expect(macInput.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById("pf-rdp-w-err")?.textContent).toContain("640–3840");
+    expect(document.getElementById("pf-rdp-h-err")?.textContent).toContain("480–2160");
+    expect(document.getElementById("pf-wol-mac-err")).toBeTruthy();
+
+    // Fixing dimensions and using 12-hex MAC allows saving
+    await fireEvent.input(wInput, { target: { value: "1280" } });
+    await fireEvent.input(hInput, { target: { value: "800" } });
+    await fireEvent.input(macInput, { target: { value: "aabbccddeeff" } });
+    await submit();
+
+    expect(api.called("profile_save")).toBe(true);
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({
+      rdpWidth: 1280,
+      rdpHeight: 800,
+      wolMac: "aabbccddeeff",
+    });
+  });
+
+  it("saves and restores RDP audio, microphone, and shared local folder settings", async () => {
+    savedProfile = prof({
+      id: "rdp-free-1",
+      name: "FreeRdpBox",
+      protocol: "rdp",
+      host: "10.0.0.12",
+      port: 3389,
+      rdpAudio: false,
+      rdpMicrophone: true,
+      rdpSharedFolder: "/home/user/share",
+    });
+    api = mockApi({ profile_save: () => savedProfile, profiles_list: () => [savedProfile] });
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+
+    await fireEvent.change(screen.getByLabelText("Protocol"), { target: { value: "rdp" } });
+    await type("Name", "FreeRdpBox");
+    await type("Host", "10.0.0.12");
+
+    const audioBox = screen.getByRole("checkbox", { name: "Redirect remote audio" }) as HTMLInputElement;
+    const micBox = screen.getByRole("checkbox", { name: "Redirect microphone" }) as HTMLInputElement;
+    const shareInput = screen.getByLabelText("Shared local folder") as HTMLInputElement;
+
+    // Defaults
+    expect(audioBox.checked).toBe(true);
+    expect(micBox.checked).toBe(false);
+    expect(shareInput.value).toBe("");
+
+    await fireEvent.click(audioBox);
+    await fireEvent.click(micBox);
+
+    vi.mocked(openFile).mockResolvedValueOnce("/home/user/share");
+    await fireEvent.click(within(shareInput.parentElement!).getByRole("button", { name: "Browse" }));
+    await flush();
+    expect(openFile).toHaveBeenCalledWith(expect.objectContaining({ directory: true }));
+    expect(shareInput.value).toBe("/home/user/share");
+
+    expectAccessibleNames(document.body);
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({
+      name: "FreeRdpBox",
+      protocol: "rdp",
+      host: "10.0.0.12",
+      rdpAudio: false,
+      rdpMicrophone: true,
+      rdpSharedFolder: "/home/user/share",
+    });
+
+    // Reopen existing profile and verify restoration
+    cleanup();
+    clearMocks();
+    api = mockApi({ profile_save: () => savedProfile, profiles_list: () => [savedProfile] });
+    render(ProfileDialog, { profile: savedProfile, onclose: vi.fn() });
+
+    const restoredAudio = screen.getByRole("checkbox", { name: "Redirect remote audio" }) as HTMLInputElement;
+    expect(restoredAudio.checked).toBe(false);
+    expect(restoredAudio.closest("details")?.open).toBe(true);
+    expect((screen.getByRole("checkbox", { name: "Redirect microphone" }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Shared local folder") as HTMLInputElement).value).toBe("/home/user/share");
+
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({
+      rdpAudio: false,
+      rdpMicrophone: true,
+      rdpSharedFolder: "/home/user/share",
+    });
+  });
+});
+

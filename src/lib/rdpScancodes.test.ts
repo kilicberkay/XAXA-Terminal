@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { codeToRdpScancode, RDP_CTRL_ALT_DEL, RDP_SUPER } from "./rdpScancodes";
+import {
+  codeToRdpScancode,
+  RDP_ALT_F4,
+  RDP_ALT_TAB,
+  RDP_CTRL_ALT_DEL,
+  RDP_CTRL_SHIFT_ESC,
+  RDP_PRINT_SCREEN,
+  RDP_SUPER,
+  RDP_WIN_D,
+  RDP_WIN_L,
+  RDP_WIN_R,
+} from "./rdpScancodes";
 
 describe("rdpScancodes", () => {
   it("maps letters, digits, function keys, and punctuation to PS/2 Set 1 scancodes", () => {
@@ -57,12 +68,38 @@ describe("rdpScancodes", () => {
     expect(codeToRdpScancode("")).toBeNull();
   });
 
-  it("provides Ctrl+Alt+Del and Super/Win key sequence helpers", () => {
+  it("provides Ctrl+Alt+Del, Super/Win, and standard Windows chord helpers", () => {
     expect(RDP_CTRL_ALT_DEL).toEqual([
       { scancode: 0x1d, extended: false },
       { scancode: 0x38, extended: false },
       { scancode: 0x53, extended: true },
     ]);
     expect(RDP_SUPER).toEqual([{ scancode: 0x5b, extended: true }]);
+    expect(RDP_CTRL_SHIFT_ESC).toEqual([
+      { scancode: 0x1d, extended: false },
+      { scancode: 0x2a, extended: false },
+      { scancode: 0x01, extended: false },
+    ]);
+    expect(RDP_WIN_R).toEqual([
+      { scancode: 0x5b, extended: true },
+      { scancode: 0x13, extended: false },
+    ]);
+    expect(RDP_WIN_L).toEqual([
+      { scancode: 0x5b, extended: true },
+      { scancode: 0x26, extended: false },
+    ]);
+    expect(RDP_WIN_D).toEqual([
+      { scancode: 0x5b, extended: true },
+      { scancode: 0x20, extended: false },
+    ]);
+    expect(RDP_ALT_TAB).toEqual([
+      { scancode: 0x38, extended: false },
+      { scancode: 0x0f, extended: false },
+    ]);
+    expect(RDP_ALT_F4).toEqual([
+      { scancode: 0x38, extended: false },
+      { scancode: 0x3e, extended: false },
+    ]);
+    expect(RDP_PRINT_SCREEN).toEqual([{ scancode: 0x37, extended: true }]);
   });
 });

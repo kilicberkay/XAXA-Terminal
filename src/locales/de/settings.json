@@ -169,5 +169,15 @@
   "settings.shortcutAltWarning": "{keys} ist auch eine Shell-Taste (z. B. springen Alt+B / Alt+F wortweise): Im Terminal nimmt dieses Kürzel sie der Shell weg.",
   "settings.shortcutFmSwitchPane": "Dateimanager: vom lokalen zum entfernten Bereich wechseln (Tab im entfernten Bereich verlässt den Dateimanager)",
   "settings.shortcutResetAll": "Alle zurücksetzen",
-  "settings.shortcutsResetDone": "Alle Tastenkürzel wurden auf die Standardwerte zurückgesetzt."
+  "settings.shortcutsResetDone": "Alle Tastenkürzel wurden auf die Standardwerte zurückgesetzt.",
+  "settings.desktopCaptures": "Remote-Desktop-Aufnahmen",
+  "settings.desktopCapturesHelp": "Wo RDP-/VNC-Screenshots und Videoaufnahmen automatisch gespeichert werden. Leer lassen, um die Ordner „Bilder“ und „Videos“ des Systems zu verwenden.",
+  "settings.captureFolder": "Speicherordner",
+  "settings.captureFolderDefault": "Systemordner Bilder / Videos",
+  "settings.desktopIdleTimeout": "Inaktivitäts-Zeitlimit",
+  "settings.desktopIdleOff": "Aus",
+  "settings.desktopIdleMinutes": "{min} Min.",
+  "settings.desktopIdleAction": "Bei Inaktivität",
+  "settings.desktopIdleLock": "Remote-Bildschirm sperren (Win+L)",
+  "settings.desktopIdleDisconnect": "Sitzung trennen"
 }

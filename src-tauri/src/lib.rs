@@ -1,4 +1,5 @@
 // Module ownership: term.rs and types.rs are the shared contract; commands are registered only in this file.
+pub mod desktop_ws;
 mod drag_out;
 mod external_edit;
 mod forward;
@@ -12,6 +13,10 @@ mod local;
 mod net;
 mod profiles;
 mod rdp;
+mod rdp_audio;
+#[cfg(has_freerdp3)]
+mod rdp_freerdp;
+mod rdp_native;
 mod s3;
 mod scp;
 mod secrets;
@@ -494,6 +499,8 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "webdav_disconnect",
     "vnc_disconnect",
     "rdp_disconnect",
+    "desktop_close_monitor_windows",
+    "desktop_set_keyboard_grab",
     "ssh_auth_cancel",
     "session_log_stop",
     "forward_stop",
@@ -833,12 +840,44 @@ pub fn run() {
             vnc::vnc_clipboard,
             vnc::vnc_request_refresh,
             vnc::vnc_set_view_only,
+            vnc::vnc_attach,
             rdp::rdp_connect,
             rdp::rdp_trust_cert,
             rdp::rdp_disconnect,
             rdp::rdp_pointer,
             rdp::rdp_key,
+            rdp::rdp_unicode_key,
+            rdp::rdp_type_text,
+            rdp::rdp_sync_locks,
+            rdp::rdp_release_all,
             rdp::rdp_set_view_only,
+            rdp::rdp_resize,
+            rdp::rdp_set_monitors,
+            rdp::rdp_clipboard_send,
+            rdp::rdp_set_clipboard,
+            rdp::rdp_set_audio_muted,
+            rdp::rdp_attach,
+            rdp::rdp_ws_attach,
+            rdp::rdp_add_mirror,
+            rdp::rdp_remove_mirror,
+            rdp::desktop_list_monitors,
+            rdp::desktop_open_monitor_window,
+            rdp::desktop_close_monitor_windows,
+            rdp::desktop_set_keyboard_grab,
+            rdp::rdp_type_stored_secret,
+            rdp::rdp_lock_and_disconnect,
+            rdp::desktop_clipboard_read,
+            rdp::desktop_clipboard_write,
+            rdp::desktop_clipboard_write_png,
+            rdp::desktop_default_capture_dir,
+            rdp::desktop_resolve_capture_path,
+            rdp::desktop_save_bytes,
+            rdp::rdp_sync_os_clipboard,
+            rdp::rdp_record_start,
+            rdp::rdp_record_stop,
+            rdp::wol_wake,
+            rdp_native::rdp_native_available,
+            rdp_native::rdp_native_launch,
             forward::forward_start,
             forward::forward_stop,
             forward::forward_list,
@@ -962,6 +1001,7 @@ mod tests {
             "ftp_disconnect",
             "vnc_disconnect",
             "rdp_disconnect",
+            "desktop_set_keyboard_grab",
             "set_quit_confirm",
             "app_quit",
             "app_show",
@@ -1003,6 +1043,8 @@ mod tests {
             "rdp_trust_cert",
             "rdp_pointer",
             "rdp_key",
+            "rdp_type_stored_secret",
+            "rdp_lock_and_disconnect",
             "rdp_set_view_only",
             "vnc_set_view_only",
             "unknown",

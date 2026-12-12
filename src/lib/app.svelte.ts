@@ -5,6 +5,7 @@ import {
   announceVaultUnlocked,
   api,
   onQuitRequested,
+  onRdpCapabilities,
   SERIAL_DATA_BITS,
   SERIAL_DEFAULTS,
   SERIAL_FLOW_CONTROLS,
@@ -23,6 +24,7 @@ import {
   type ProfileColor,
   type Protocol,
   type RdpConnectRequest,
+  type RdpNativeLaunchRequest,
   type S3ConnectRequest,
   type SerialSettings,
   type SerialTarget,
@@ -737,21 +739,60 @@ export function openProfile(
       secret: null,
       saveSecret: false,
       jumpProfileId: p.jumpProfileId ?? null,
+      viewOnly: p.rdpViewOnly ?? undefined,
     };
     return connectVncTab(addTab({ kind: "vnc", title: p.name, vncReq }));
   }
   if (proto === "rdp") {
-    const rdpReq: RdpConnectRequest = {
-      host: p.host,
-      port: p.port,
-      username: p.username,
-      domain: p.rdpDomain ?? null,
-      profileId: p.id,
-      secret: null,
-      saveSecret: false,
-      jumpProfileId: p.jumpProfileId ?? null,
+    const openEmbedded = () => {
+      const rdpReq: RdpConnectRequest = {
+        host: p.host,
+        port: p.port,
+        username: p.username,
+        domain: p.rdpDomain ?? null,
+        width: p.rdpWidth ?? undefined,
+        height: p.rdpHeight ?? undefined,
+        scaleFactor: p.rdpScaleFactor ?? undefined,
+        quality: p.rdpQuality ?? undefined,
+        clipboard: p.rdpClipboard ?? undefined,
+        audio: p.rdpAudio ?? undefined,
+        microphone: p.rdpMicrophone ?? undefined,
+        sharedFolder: p.rdpSharedFolder ?? undefined,
+        keyboardLayout: p.rdpKeyboardLayout ?? undefined,
+        viewOnly: p.rdpViewOnly ?? undefined,
+        profileId: p.id,
+        secret: null,
+        saveSecret: false,
+        jumpProfileId: p.jumpProfileId ?? null,
+      };
+      return connectRdpTab(addTab({ kind: "rdp", title: p.name, rdpReq }));
     };
-    return connectRdpTab(addTab({ kind: "rdp", title: p.name, rdpReq }));
+    if (p.rdpEngine === "freerdp") {
+      return (async () => {
+        const outcome = await launchNativeRdp({
+          host: p.host,
+          port: p.port,
+          username: p.username,
+          domain: p.rdpDomain ?? undefined,
+          profileId: p.id,
+          jumpProfileId: p.jumpProfileId ?? undefined,
+          title: p.name,
+          width: p.rdpWidth ?? undefined,
+          height: p.rdpHeight ?? undefined,
+          scaleFactor: p.rdpScaleFactor ?? undefined,
+          quality: p.rdpQuality ?? undefined,
+          clipboard: p.rdpClipboard ?? undefined,
+          audio: p.rdpAudio ?? undefined,
+          microphone: p.rdpMicrophone ?? undefined,
+          multiMonitor: p.rdpMultiMonitor ?? undefined,
+          autoReconnect: p.rdpAutoReconnect ?? undefined,
+          sharedFolder: p.rdpSharedFolder ?? undefined,
+        });
+        if (outcome === "launched" || outcome === "cancelled") return;
+        await openEmbedded();
+      })();
+    }
+    return openEmbedded();
   }
   if (proto === "telnet") {
     addTab({ kind: "telnet", title: p.name, telnet: { host: p.host, port: p.port, profileId: p.id } });
@@ -1155,6 +1196,7 @@ export function closeTab(id: string, remember = true): void {
     if (desktop) vncFrameSinks.delete(tab.id);
     if (tab.connId) {
       const connId = tab.connId;
+      if (tab.kind === "rdp") rdpCapsCache.delete(connId);
       if (app.connections[connId]?.status === "connected") record("conn.close", tab.title, { target: paneTarget(tab) });
       delete app.connections[connId];
       const disconnect = OWN_CONN_DISCONNECT[tab.kind];
@@ -1201,7 +1243,7 @@ export type Scrollback = Record<string, string>;
  * being set up or reconnected, or transfers and edits on it would split one connection's state over two windows.
  */
 export function moveBlocker(tab: Tab): string | null {
-  if (!hasTerminal(tab.kind)) return "tabs.moveUnsupported";
+  if (!hasTerminal(tab.kind) && tab.kind !== "rdp" && tab.kind !== "vnc") return "tabs.moveUnsupported";
   const conns = new Set(tabConns(tab).filter((c): c is string => !!c));
   const alone = connsClosedWith([tab]);
   if ([...conns].some((c) => !alone.has(c))) return "tabs.moveShared";
@@ -1251,6 +1293,8 @@ export function releaseMovedTab(id: string): void {
   leavingTabs.delete(id);
   const tab = app.tabs.find((t) => t.id === id);
   if (!tab) return;
+  if (tab.kind === "vnc" || tab.kind === "rdp") vncFrameSinks.delete(tab.id);
+  if (tab.kind === "rdp" && tab.connId) rdpCapsCache.delete(tab.connId);
   for (const p of tab.panes) if (p.termId) movedTerms.add(p.termId);
   for (const c of tabConns(tab)) {
     if (!c) continue;
@@ -1339,6 +1383,25 @@ export async function adoptTab({ tab: src, connections }: MovedTab): Promise<(sc
       }
     }),
   );
+  if ((tab.kind === "rdp" || tab.kind === "vnc") && tab.connId) {
+    const connId = tab.connId;
+    if (!app.connections[connId]) {
+      app.connections[connId] = {
+        label: tab.title,
+        profileId: tabReq(tab)?.profileId ?? null,
+        status: "connected",
+      };
+    }
+    try {
+      if (tab.kind === "rdp") {
+        await api.rdpAttach(connId, (data) => pushVncFrame(tab.id, data));
+      } else {
+        await api.vncAttach(connId, (data) => pushVncFrame(tab.id, data));
+      }
+    } catch {
+      if (app.connections[connId]) app.connections[connId].status = "closed";
+    }
+  }
   return (scrollback) => {
     if (scrollback) for (const [old, out] of outputs) out.snapshot(scrollback[old] ?? "");
     else {
@@ -2410,7 +2473,31 @@ export async function connectWebDavTab(tab: Tab): Promise<void> {
   adoptOwnConn(tab, "webdav", connId, base.profileId, () => (tab.webdavReq = { ...base, secret: null, saveSecret: false }));
 }
 
-// ---- VNC Remote Desktop ----
+// ---- VNC / RDP Remote Desktop ----
+export interface RdpCapabilities {
+  displayControl: boolean;
+  clipboard: boolean;
+}
+const rdpCapsCache = new Map<string, RdpCapabilities>();
+let rdpCapsListening: Promise<unknown> | null = null;
+
+export function setRdpCapabilities(connId: string, caps: RdpCapabilities): void {
+  rdpCapsCache.set(connId, caps);
+}
+
+export function getRdpCapabilities(connId: string): RdpCapabilities | undefined {
+  return rdpCapsCache.get(connId);
+}
+
+function ensureRdpCapsListener(): Promise<unknown> {
+  rdpCapsListening ??= onRdpCapabilities((e) => {
+    setRdpCapabilities(e.connId, { displayControl: e.displayControl, clipboard: e.clipboard });
+  }).catch(() => {
+    rdpCapsListening = null;
+  });
+  return rdpCapsListening;
+}
+
 type VncFrameHandler = (data: Uint8Array) => void;
 const vncFrameSinks = new Map<string, { sink: VncFrameHandler | null; queue: Uint8Array[] }>();
 
@@ -2443,8 +2530,39 @@ export function attachDesktopFrameSink(tabId: string, sink: VncFrameHandler): ()
   };
 }
 
+/** Disconnects the active RDP or VNC session cleanly without closing the tab */
+export async function disconnectDesktopTab(tab: Tab): Promise<void> {
+  if (tab.kind !== "rdp" && tab.kind !== "vnc") return;
+  const connId = tab.connId;
+  vncFrameSinks.delete(tab.id);
+  tab.connId = null;
+  tab.connecting = false;
+  tab.lastError = null;
+  if (!connId) return;
+  if (tab.kind === "rdp") rdpCapsCache.delete(connId);
+  if (app.connections[connId]?.status === "connected") record("conn.close", tab.title, { target: paneTarget(tab) });
+  delete app.connections[connId];
+  await (tab.kind === "rdp" ? api.rdpDisconnect(connId) : api.vncDisconnect(connId)).catch(() => {});
+}
+
+/** Reattaches a desktop tab's framebuffer channel to this window after a failed move */
+export async function reattachDesktopTab(tab: Tab): Promise<void> {
+  if ((tab.kind !== "rdp" && tab.kind !== "vnc") || !tab.connId) return;
+  const connId = tab.connId;
+  try {
+    if (tab.kind === "rdp") {
+      await api.rdpAttach(connId, (data) => pushVncFrame(tab.id, data));
+    } else {
+      await api.vncAttach(connId, (data) => pushVncFrame(tab.id, data));
+    }
+  } catch {
+    if (app.connections[connId]) app.connections[connId].status = "closed";
+  }
+}
+
 /** vnc-closed / rdp-closed; a null reason is a clean close (no error shown) */
 export function handleDesktopClosed(kind: "vnc" | "rdp", { connId, reason }: VncClosedEvent): void {
+  if (kind === "rdp") rdpCapsCache.delete(connId);
   if (!app.tabs.some((tab) => tab.kind === kind && tab.connId === connId)) return;
   const connection = app.connections[connId];
   if (connection?.status !== "connected") return;
@@ -2502,6 +2620,7 @@ export async function connectVncTab(tab: Tab): Promise<void> {
 export async function connectRdpTab(tab: Tab): Promise<void> {
   if (!tab.rdpReq || tab.connecting) return;
   tab.connecting = true;
+  await ensureRdpCapsListener();
   const base = tab.rdpReq;
   let secret: string | null = base.secret ?? null;
   let saveSecret = base.saveSecret;
@@ -2550,6 +2669,44 @@ export async function connectRdpTab(tab: Tab): Promise<void> {
     tab.rdpReq = { ...base, secret: null, saveSecret: false };
     tab.vncMeta = meta;
   });
+}
+
+/** Launches an RDP session in native FreeRDP 3, prompting for a password via the vault flow if needed */
+export async function launchNativeRdp(req: RdpNativeLaunchRequest): Promise<"launched" | "cancelled" | "unavailable"> {
+  const hostPort = req.port === 3389 ? req.host : `${bracketHost(req.host)}:${req.port}`;
+  const label = req.title || (req.username ? `${req.username}@${hostPort}` : hostPort);
+  let cur = req;
+  let savedSecret = false;
+  try {
+    for (;;) {
+      const res = await api.rdpNativeLaunch(cur);
+      if (res.status === "needSecret") {
+        const ans = await ask<SecretAnswer>({
+          type: "secret",
+          kind: "password",
+          hop: "target",
+          target: label,
+          error: null,
+          canSave: !!req.profileId,
+        });
+        if (!ans) return "cancelled";
+        savedSecret = ans.save;
+        cur = { ...req, secret: ans.secret, saveSecret: ans.save };
+        continue;
+      }
+      if (res.status === "launched") {
+        if (savedSecret) void loadProfiles();
+        const bin = res.binary.split(/[\\/]/).pop() || res.binary;
+        toast(tr("desktop.nativeLaunched", { bin }), "success");
+        return "launched";
+      }
+      toast(tr("desktop.nativeUnavailable"), "info");
+      return "unavailable";
+    }
+  } catch (e) {
+    toast(tr("session.labeledError", { label, error: errorText(e) }), "error");
+    return "cancelled";
+  }
 }
 
 // The event may arrive before the IPC response that returns the connection.

@@ -145,3 +145,28 @@ export const RDP_CTRL_ALT_DEL: readonly RdpScancode[] = [
 
 /** Special key sequence for Super / Windows key (Left Meta). */
 export const RDP_SUPER: readonly RdpScancode[] = [SCANCODES.MetaLeft];
+
+/** Special key sequence for Ctrl+Shift+Esc (Task Manager). */
+export const RDP_CTRL_SHIFT_ESC: readonly RdpScancode[] = [
+  SCANCODES.ControlLeft,
+  SCANCODES.ShiftLeft,
+  SCANCODES.Escape,
+];
+
+/** Special key sequence for Win+R (Run dialog). */
+export const RDP_WIN_R: readonly RdpScancode[] = [SCANCODES.MetaLeft, SCANCODES.KeyR];
+
+/** Special key sequence for Win+L (Lock workstation). */
+export const RDP_WIN_L: readonly RdpScancode[] = [SCANCODES.MetaLeft, SCANCODES.KeyL];
+
+/** Special key sequence for Win+D (Show desktop). */
+export const RDP_WIN_D: readonly RdpScancode[] = [SCANCODES.MetaLeft, SCANCODES.KeyD];
+
+/** Special key sequence for Alt+Tab (Window switcher). */
+export const RDP_ALT_TAB: readonly RdpScancode[] = [SCANCODES.AltLeft, SCANCODES.Tab];
+
+/** Special key sequence for Alt+F4 (Close active window). */
+export const RDP_ALT_F4: readonly RdpScancode[] = [SCANCODES.AltLeft, SCANCODES.F4];
+
+/** Special key sequence for PrintScreen. */
+export const RDP_PRINT_SCREEN: readonly RdpScancode[] = [SCANCODES.PrintScreen];

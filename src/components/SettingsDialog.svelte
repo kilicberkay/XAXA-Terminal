@@ -13,6 +13,7 @@
     clamp,
     cleanEditor,
     comboOf,
+    DESKTOP_IDLE_OPTIONS,
     exportSettings,
     FIXED_SHORTCUTS,
     FONT_MAX,
@@ -34,6 +35,7 @@
     TERMINAL_SCHEMES,
     validX11Display,
     type CursorStyle,
+    type DesktopIdleAction,
     type ShortcutId,
     type TerminalScheme,
     type Theme,
@@ -59,6 +61,9 @@
   /** Resolved default folder of automatic session logs (empty until the backend answers) */
   let defaultLogDir = $state("");
   const logDir = $derived(settings.autoLogDir || defaultLogDir);
+  /** Resolved default folder of remote desktop captures (empty until the backend answers) */
+  let defaultCaptureDir = $state("");
+  const captureDir = $derived(settings.desktopCaptureDir || defaultCaptureDir);
   /** Long paths keep their end (the folder name) visible; the full path is in the tooltip */
   const pathTail = (p: string, max = 56): string => (p.length > max ? `…${p.slice(-(max - 1))}` : p);
 
@@ -70,6 +75,10 @@
     void api
       .sessionLogDefaultDir()
       .then((d) => (defaultLogDir = d))
+      .catch(() => {});
+    void api
+      .desktopDefaultCaptureDir?.()
+      ?.then((d) => (defaultCaptureDir = d))
       .catch(() => {});
   });
 
@@ -106,7 +115,7 @@
       icon: "terminal",
       label: () => t("settings.terminal"),
       keywords: () =>
-        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.programTabTitle")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit`,
+        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.programTabTitle")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} ${t("settings.desktopCaptures")} ${t("settings.captureFolder")} ${t("settings.desktopIdleTimeout")} ${t("settings.desktopIdleAction")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit rdp vnc screenshot recording capture idle timeout`,
     },
     {
       id: "files",
@@ -346,6 +355,15 @@
     try {
       const path = await openFile({ title: t("settings.pickLogFolder"), multiple: false, directory: true });
       if (typeof path === "string") settings.autoLogDir = path;
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  async function browseCaptureDir(): Promise<void> {
+    try {
+      const picked = await openFile({ directory: true, defaultPath: captureDir || undefined });
+      if (typeof picked === "string") settings.desktopCaptureDir = picked;
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -848,6 +866,60 @@
                 onchange={(e) => (settings.autoLogTimestamps = e.currentTarget.checked)}
               />
             </div>
+          </section>
+
+          <section class="space-y-3 py-5" aria-labelledby="st-h-captures" aria-describedby="st-captures-help">
+            <h3 id="st-h-captures" class="text-sm font-semibold text-fg-strong">{t("settings.desktopCaptures")}</h3>
+            <p id="st-captures-help" class="help">{t("settings.desktopCapturesHelp")}</p>
+            <div class="flex items-start justify-between gap-3" role="group" aria-labelledby="st-capture-dir">
+              <div class="min-w-0">
+                <p id="st-capture-dir" class="text-sm text-fg">{t("settings.captureFolder")}</p>
+                {#if captureDir}
+                  <p class="mt-1 font-mono text-xs text-fg-2" dir="ltr" title={captureDir}>{pathTail(captureDir)}</p>
+                {:else}
+                  <p class="help mt-1">{t("settings.captureFolderDefault")}</p>
+                {/if}
+              </div>
+              <div class="flex shrink-0 gap-1.5">
+                <button type="button" class="btn btn-sm" onclick={browseCaptureDir}>
+                  <Icon name="folder" size={13} />{t("settings.browse")}
+                </button>
+                {#if settings.desktopCaptureDir}
+                  <button type="button" class="btn btn-ghost btn-sm" onclick={() => (settings.desktopCaptureDir = "")}>
+                    {t("settings.shortcutReset")}
+                  </button>
+                {/if}
+              </div>
+            </div>
+            <div>
+              <label class="label" for="st-desktop-idle">{t("settings.desktopIdleTimeout")}</label>
+              <select
+                id="st-desktop-idle"
+                class="field w-72 max-w-full"
+                value={String(settings.desktopIdleTimeoutMin)}
+                onchange={(e) => (settings.desktopIdleTimeoutMin = Number(e.currentTarget.value))}
+              >
+                {#each DESKTOP_IDLE_OPTIONS as mins (mins)}
+                  <option value={String(mins)}>
+                    {mins === 0 ? t("settings.desktopIdleOff") : t("settings.desktopIdleMinutes", { min: mins })}
+                  </option>
+                {/each}
+              </select>
+            </div>
+            {#if settings.desktopIdleTimeoutMin > 0}
+              <div>
+                <label class="label" for="st-desktop-idle-action">{t("settings.desktopIdleAction")}</label>
+                <select
+                  id="st-desktop-idle-action"
+                  class="field w-72 max-w-full"
+                  value={settings.desktopIdleAction}
+                  onchange={(e) => (settings.desktopIdleAction = e.currentTarget.value as DesktopIdleAction)}
+                >
+                  <option value="lock">{t("settings.desktopIdleLock")}</option>
+                  <option value="disconnect">{t("settings.desktopIdleDisconnect")}</option>
+                </select>
+              </div>
+            {/if}
           </section>
           <div id="st-highlight" class="pt-5">
             <HighlightSettings />

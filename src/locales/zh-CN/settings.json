@@ -169,5 +169,15 @@
   "settings.shortcutAltWarning": "{keys} 也是 Shell 按键（例如 Alt+B / Alt+F 按单词移动）：在终端中此快捷键会从 Shell 抢占该按键。",
   "settings.shortcutFmSwitchPane": "文件管理器：从本地窗格切换到远程窗格（在远程窗格中按 Tab 会离开文件管理器）",
   "settings.shortcutResetAll": "全部重置",
-  "settings.shortcutsResetDone": "所有快捷键已恢复为默认值。"
+  "settings.shortcutsResetDone": "所有快捷键已恢复为默认值。",
+  "settings.desktopCaptures": "远程桌面捕获",
+  "settings.desktopCapturesHelp": "自动保存 RDP/VNC 截图和视频录制的文件夹。留空则使用系统的“图片”和“视频”文件夹。",
+  "settings.captureFolder": "保存文件夹",
+  "settings.captureFolderDefault": "系统图片 / 视频文件夹",
+  "settings.desktopIdleTimeout": "空闲超时",
+  "settings.desktopIdleOff": "关闭",
+  "settings.desktopIdleMinutes": "{min} 分钟",
+  "settings.desktopIdleAction": "空闲时操作",
+  "settings.desktopIdleLock": "锁定远程屏幕 (Win+L)",
+  "settings.desktopIdleDisconnect": "断开会话"
 }

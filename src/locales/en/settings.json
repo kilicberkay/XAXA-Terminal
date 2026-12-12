@@ -169,5 +169,15 @@
   "settings.shortcutAltWarning": "{keys} is also a shell key (e.g. Alt+B / Alt+F move by word): in the terminal this shortcut takes it from the shell.",
   "settings.shortcutFmSwitchPane": "File manager: switch from the local to the remote pane (Tab in the remote pane leaves the file manager)",
   "settings.shortcutResetAll": "Reset all",
-  "settings.shortcutsResetDone": "All shortcuts were reset to their defaults."
+  "settings.shortcutsResetDone": "All shortcuts were reset to their defaults.",
+  "settings.desktopCaptures": "Remote desktop captures",
+  "settings.desktopCapturesHelp": "Where RDP/VNC screenshots and video recordings are saved automatically. Leave empty for your OS Pictures and Videos folders.",
+  "settings.captureFolder": "Save folder",
+  "settings.captureFolderDefault": "System Pictures / Videos folder",
+  "settings.desktopIdleTimeout": "Idle timeout",
+  "settings.desktopIdleOff": "Off",
+  "settings.desktopIdleMinutes": "{min} min",
+  "settings.desktopIdleAction": "When idle",
+  "settings.desktopIdleLock": "Lock remote screen (Win+L)",
+  "settings.desktopIdleDisconnect": "Disconnect session"
 }

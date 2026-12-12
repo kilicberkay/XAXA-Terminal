@@ -10,6 +10,8 @@ export type Osc52Mode = "off" | "write" | "readwrite";
 export const OSC52_MODES: Osc52Mode[] = ["off", "write", "readwrite"];
 export type BellStyle = "none" | "visual" | "sound";
 export const BELL_STYLES: BellStyle[] = ["none", "visual", "sound"];
+export type DesktopIdleAction = "lock" | "disconnect";
+export const DESKTOP_IDLE_OPTIONS = [0, 5, 10, 15, 30, 60];
 /** If an item with the same name exists at the target: ask, overwrite, overwrite if the source is newer, resume, write with a new name, skip */
 export type OverwritePolicy = "ask" | "overwrite" | "newer" | "resume" | "rename" | "skip";
 export const OVERWRITE_POLICIES: OverwritePolicy[] = ["ask", "overwrite", "newer", "resume", "rename", "skip"];
@@ -292,6 +294,12 @@ export interface Settings {
   highlightRules: HighlightRule[];
   /** Folder of automatic session logs (profiles with "Log sessions automatically"); empty = app data logs/sessions */
   autoLogDir: string;
+  /** Folder for automatic RDP/VNC screenshots and video recordings; empty = OS Pictures / Videos folder */
+  desktopCaptureDir: string;
+  /** Lock or disconnect idle RDP/VNC sessions after inactivity (minutes); 0 = off */
+  desktopIdleTimeoutMin: number;
+  /** Action taken when an RDP/VNC session hits the idle timeout */
+  desktopIdleAction: DesktopIdleAction;
   /** Automatic logs: ANSI sequences stripped (plain text) instead of raw output */
   autoLogPlain: boolean;
   /** Automatic plain logs: [YYYY-MM-DD HH:MM:SS] before each line */
@@ -347,6 +355,9 @@ const DEFAULTS: Settings = {
   keywordHighlight: false,
   highlightRules: defaultRules(),
   autoLogDir: "",
+  desktopCaptureDir: "",
+  desktopIdleTimeoutMin: 0,
+  desktopIdleAction: "lock",
   autoLogPlain: true,
   autoLogTimestamps: true,
   checklist: { palette: false, theme: false, hidden: false },
@@ -430,6 +441,11 @@ function parseSettings(raw: Partial<Settings>): Settings {
     keywordHighlight: raw.keywordHighlight === true,
     highlightRules: cleanRules(raw.highlightRules),
     autoLogDir: typeof raw.autoLogDir === "string" ? raw.autoLogDir.slice(0, 1024) : "",
+    desktopCaptureDir: typeof raw.desktopCaptureDir === "string" ? raw.desktopCaptureDir.slice(0, 1024) : "",
+    desktopIdleTimeoutMin: DESKTOP_IDLE_OPTIONS.includes(raw.desktopIdleTimeoutMin as number)
+      ? (raw.desktopIdleTimeoutMin as number)
+      : DEFAULTS.desktopIdleTimeoutMin,
+    desktopIdleAction: raw.desktopIdleAction === "disconnect" ? "disconnect" : "lock",
     autoLogPlain: typeof raw.autoLogPlain === "boolean" ? raw.autoLogPlain : DEFAULTS.autoLogPlain,
     autoLogTimestamps: typeof raw.autoLogTimestamps === "boolean" ? raw.autoLogTimestamps : DEFAULTS.autoLogTimestamps,
     checklist: {
@@ -469,7 +485,7 @@ export function importSettings(text: string): boolean {
 export const settingsSource = { imported: false, remote: false };
 
 /** Settings that run programs, write files, reach the clipboard or the network: a file never changes them */
-const KEPT_ON_IMPORT = ["externalEditor", "defaultShell", "autoLogDir", "osc52Clipboard", "x11Display", "checkUpdates"] as const;
+const KEPT_ON_IMPORT = ["externalEditor", "defaultShell", "autoLogDir", "desktopCaptureDir", "osc52Clipboard", "x11Display", "checkUpdates"] as const;
 
 /** An imported file keeps the sensitive settings and may only make screen protection and auto-lock stricter */
 export function guardImport(current: Settings, next: Settings): Settings {

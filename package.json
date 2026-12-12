@@ -1,6 +1,6 @@
 {
   "name": "xaxa-terminal",
-  "version": "0.9.15",
+  "version": "0.9.16",
   "description": "Local-only SSH, SFTP, and terminal client. No account. No cloud. No telemetry.",
   "author": "Berkay KILIÇ",
   "homepage": "https://github.com/kilicberkay/xaxa-terminal",

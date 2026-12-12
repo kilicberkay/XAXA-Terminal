@@ -75,6 +75,10 @@
   --color-raised: var(--raised);
 }
 
+@utility shadow-pop {
+  box-shadow: var(--shadow-pop);
+}
+
 @layer base {
   :root {
     color-scheme: light;

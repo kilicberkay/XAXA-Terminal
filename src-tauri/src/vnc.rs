@@ -97,6 +97,7 @@ struct VncClosedEvent<'a> {
 struct VncSessionHandle {
     write_tx: mpsc::Sender<Vec<u8>>,
     dims: Arc<StdMutex<(u16, u16)>>,
+    on_frame: Arc<StdMutex<Channel<InvokeResponseBody>>>,
     view_only: bool,
     reader_task: JoinHandle<()>,
     writer_task: JoinHandle<()>,
@@ -680,6 +681,7 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let (mut reader, mut writer) = tokio::io::split(stream);
     let (write_tx, mut write_rx) = mpsc::channel::<Vec<u8>>(WRITE_QUEUE_CAP);
     let dims = Arc::new(StdMutex::new((initial_width, initial_height)));
+    let on_frame_shared = Arc::new(StdMutex::new(on_frame));
 
     // Enqueue initial full-screen FramebufferUpdateRequest
     let _ = write_tx.try_send(encode_fb_update_request(
@@ -710,6 +712,7 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 
     let reader_write_tx = write_tx.clone();
     let reader_dims = dims.clone();
+    let reader_on_frame = on_frame_shared.clone();
     let reader_conn_id = conn_id.clone();
     let reader_app = app.clone();
 
@@ -737,10 +740,10 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                     for _ in 0..num_rects {
                         match read_framebuffer_rect(&mut reader, &mut decompressor).await {
                             Ok(DecodedRect::Frame(frame)) => {
-                                if on_frame.send(InvokeResponseBody::Raw(frame)).is_err() {
-                                    failed = Some("frame channel closed".to_string());
-                                    break;
-                                }
+                                let _ = reader_on_frame
+                                    .lock()
+                                    .unwrap()
+                                    .send(InvokeResponseBody::Raw(frame));
                             }
                             Ok(DecodedRect::Resize {
                                 width,
@@ -748,10 +751,10 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                                 frame,
                             }) => {
                                 *reader_dims.lock().unwrap() = (width, height);
-                                if on_frame.send(InvokeResponseBody::Raw(frame)).is_err() {
-                                    failed = Some("frame channel closed".to_string());
-                                    break;
-                                }
+                                let _ = reader_on_frame
+                                    .lock()
+                                    .unwrap()
+                                    .send(InvokeResponseBody::Raw(frame));
                             }
                             Err(e) => {
                                 failed = Some(e.to_string());
@@ -836,6 +839,7 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     VncSessionHandle {
         write_tx,
         dims,
+        on_frame: on_frame_shared,
         view_only,
         reader_task,
         writer_task,
@@ -1043,6 +1047,24 @@ pub fn vnc_set_view_only(
 }
 
 #[tauri::command]
+pub fn vnc_attach(
+    state: State<'_, VncManager>,
+    conn_id: String,
+    on_frame: Channel<InvokeResponseBody>,
+) -> CmdResult<()> {
+    let (tx, w, h) = {
+        let map = state.sessions.lock().unwrap();
+        let s = map.get(&conn_id).ok_or("err.vnc.notFound")?;
+        let (w, h) = *s.dims.lock().unwrap();
+        let _ = on_frame.send(InvokeResponseBody::Raw(encode_resize_frame(w, h)));
+        *s.on_frame.lock().unwrap() = on_frame;
+        (s.write_tx.clone(), w, h)
+    };
+    tx.try_send(encode_fb_update_request(false, 0, 0, w, h))
+        .map_err(|_| "err.vnc.closed".into())
+}
+
+#[tauri::command]
 pub fn vnc_request_refresh(
     state: State<'_, VncManager>,
     conn_id: String,
@@ -1073,6 +1095,7 @@ mod tests {
             VncSessionHandle {
                 write_tx,
                 dims: Arc::new(StdMutex::new((800, 600))),
+                on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
                 view_only: false,
                 reader_task: tokio::spawn(async {}),
                 writer_task: tokio::spawn(async {}),
