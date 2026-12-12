@@ -2,6 +2,7 @@
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { queryAllByRole } from "@testing-library/svelte";
 import { expect } from "vitest";
+import mainCapability from "../../src-tauri/capabilities/default.json";
 
 // jsdom does not implement the <dialog> modal API. The browser behavior the tests need:
 // showModal/close, the `open` property, Esc → cancel → close while modal.
@@ -63,12 +64,42 @@ export type Handler = (args: Record<string, unknown>) => unknown;
  * Mocks Tauri IPC. One handler per command name; an unknown command returns `undefined`.
  * Every call is recorded in `calls`. Events (listen/emit) are mocked too.
  */
+// Core plugin commands that "core:default" already allows (Tauri's core:<plugin>:default sets).
+// shortcut: only the ones the app calls; a new one fails pluginPermissionErrors until listed here or allowed in the capability
+const CORE_DEFAULT_COMMANDS = new Set(["window|is_fullscreen", "event|listen", "event|unlisten", "event|emit", "event|emit_to"]);
+const CORE_PLUGINS = new Set(["window", "webview", "event", "app", "path", "image", "resources", "menu", "tray"]);
+const permissionErrors: string[] = [];
+
+/**
+ * A plugin command the mocked IPC accepts but the real app rejects ("... not allowed") when the
+ * main window's capability does not grant it (tests run as the main window).
+ * shortcut: tab windows (capabilities/tab-window.json) are not checked; check them too if a test runs as a tab window
+ */
+function checkPluginPermission(cmd: string): void {
+  const m = /^plugin:([^|]+)\|(.+)$/.exec(cmd);
+  if (!m) return;
+  const [, plugin, command] = m;
+  const prefix = CORE_PLUGINS.has(plugin) ? `core:${plugin}` : plugin;
+  const wanted = `${prefix}:allow-${command.replaceAll("_", "-")}`;
+  const perms = mainCapability.permissions.map((p) => (typeof p === "string" ? p : (p as { identifier: string }).identifier));
+  const byDefault = CORE_PLUGINS.has(plugin)
+    ? perms.includes("core:default") && CORE_DEFAULT_COMMANDS.has(`${plugin}|${command}`)
+    : perms.includes(`${plugin}:default`);
+  if (!perms.includes(wanted) && !byDefault) permissionErrors.push(`${cmd}: add "${wanted}" to capabilities/default.json`);
+}
+
+/** Permission errors since the last call (test-setup fails the test when any are left). */
+export function takePluginPermissionErrors(): string[] {
+  return permissionErrors.splice(0);
+}
+
 export function mockApi(handlers: Record<string, Handler> = {}) {
   const calls: { cmd: string; args: Record<string, unknown> }[] = [];
   mockIPC(
     (cmd, payload) => {
       const args = (payload ?? {}) as Record<string, unknown>;
       calls.push({ cmd, args });
+      checkPluginPermission(cmd);
       return handlers[cmd]?.(args);
     },
     { shouldMockEvents: true },
