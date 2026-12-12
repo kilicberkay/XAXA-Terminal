@@ -100,5 +100,8 @@
   "desktop.audioUnmute": "取消静音远程音频",
   "desktop.openNative": "在 FreeRDP 3 中打开 (60 FPS)",
   "desktop.nativeLaunched": "已在 FreeRDP 3 ({bin}) 中打开",
-  "desktop.nativeUnavailable": "此系统未安装 FreeRDP 3"
+  "desktop.nativeUnavailable": "此系统未安装 FreeRDP 3",
+  "desktop.embeddedFallback": "这些设置将使用内置引擎",
+  "desktop.ironLimits": "IronRDP 不支持麦克风或文件夹共享。",
+  "desktop.lockRequested": "已发送锁定请求"
 }

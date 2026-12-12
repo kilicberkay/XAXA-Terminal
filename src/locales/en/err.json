@@ -252,5 +252,9 @@
   "err.vnc.timeout": "VNC connection timed out",
   "err.s3.notFound": "S3 connection not found",
   "err.webdav.invalidProtocol": "Invalid WebDAV protocol",
-  "err.webdav.notFound": "WebDAV connection not found"
+  "err.webdav.notFound": "WebDAV connection not found",
+  "err.rdp.viewOnly": "Input is disabled in view-only mode",
+  "err.rdp.recordFailed": "Recording could not be finalized. Check the file and available space.",
+  "err.vnc.clipboardLimit": "The VNC clipboard is limited to 2 MiB",
+  "err.vnc.clipboardEncoding": "This text cannot be sent as Latin-1. Try typing the clipboard."
 }

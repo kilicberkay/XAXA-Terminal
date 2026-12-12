@@ -100,5 +100,8 @@
   "desktop.audioUnmute": "Включить удалённый звук",
   "desktop.openNative": "Открыть в FreeRDP 3 (60 FPS)",
   "desktop.nativeLaunched": "Открыто в FreeRDP 3 ({bin})",
-  "desktop.nativeUnavailable": "FreeRDP 3 не установлен в этой системе"
+  "desktop.nativeUnavailable": "FreeRDP 3 не установлен в этой системе",
+  "desktop.embeddedFallback": "Будет использован встроенный движок",
+  "desktop.ironLimits": "IronRDP не поддерживает общий доступ к микрофону и папкам.",
+  "desktop.lockRequested": "Запрос блокировки отправлен"
 }

@@ -51,10 +51,11 @@ export function keyEventToKeysym(e: Pick<KeyboardEvent, "key" | "code" | "locati
   const special = SPECIAL_KEYSYMS[e.key];
   if (special !== undefined) return special;
 
-  if (e.key.length === 1) {
+  if (e.key.length === 1 || (e.key.length === 2 && e.key.codePointAt(0)! > 0xffff)) {
     const cp = e.key.codePointAt(0)!;
     if (cp >= 0x20 && cp <= 0x7e) return cp;
     if (cp >= 0xa0 && cp <= 0xff) return cp;
+    if (cp >= 0xd800 && cp <= 0xdfff) return null;
     if (cp > 0xff) return 0x01000000 | cp;
   }
   return null;
@@ -164,14 +165,14 @@ export function decodeVncFrame(data: Uint8Array): VncFrame | null {
     const rects: RectTile[] = [];
     let offset = 3;
     for (let i = 0; i < count; i += 1) {
-      if (offset + 8 > data.byteLength) break;
+      if (offset + 8 > data.byteLength) return null;
       const x = view.getUint16(offset, true);
       const y = view.getUint16(offset + 2, true);
       const w = view.getUint16(offset + 4, true);
       const h = view.getUint16(offset + 6, true);
       offset += 8;
       const byteLen = w * h * 4;
-      if (offset + byteLen > data.byteLength) break;
+      if (offset + byteLen > data.byteLength) return null;
       if (w > 0 && h > 0) {
         rects.push({ x, y, w, h, rgba: data.subarray(offset, offset + byteLen) });
       }
@@ -185,6 +186,7 @@ export function decodeVncFrame(data: Uint8Array): VncFrame | null {
     const y = view.getUint16(3, true);
     const w = view.getUint16(5, true);
     const h = view.getUint16(7, true);
+    if (op === 6 && ((w | h) & 1)) return null;
     const chromaW = op === 6 ? w >> 1 : w;
     const chromaH = op === 6 ? h >> 1 : h;
     const yLen = w * h;
@@ -215,8 +217,10 @@ export function yuvPlanesToRgba(
   vPlane: Uint8Array,
   chromaW: number,
   chromaH: number,
+  reuse?: Uint8Array,
 ): Uint8Array {
-  const out = new Uint8Array(w * h * 4);
+  const size = w * h * 4;
+  const out = reuse?.length === size ? reuse : new Uint8Array(size);
   const subX = chromaW < w ? 1 : 0;
   const subY = chromaH < h ? 1 : 0;
   let dst = 0;

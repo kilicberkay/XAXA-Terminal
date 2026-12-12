@@ -252,5 +252,9 @@
   "err.vnc.timeout": "Waktu koneksi VNC habis",
   "err.s3.notFound": "Koneksi S3 tidak ditemukan",
   "err.webdav.invalidProtocol": "Protokol WebDAV tidak valid",
-  "err.webdav.notFound": "Koneksi WebDAV tidak ditemukan"
+  "err.webdav.notFound": "Koneksi WebDAV tidak ditemukan",
+  "err.rdp.viewOnly": "Input dinonaktifkan dalam mode hanya lihat",
+  "err.rdp.recordFailed": "Rekaman gagal diselesaikan. Periksa berkas dan ruang kosong.",
+  "err.vnc.clipboardLimit": "Papan klip VNC dibatasi hingga 2 MiB",
+  "err.vnc.clipboardEncoding": "Teks ini tidak dapat dikirim sebagai Latin-1. Coba ketik isi papan klip."
 }

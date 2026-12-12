@@ -100,5 +100,8 @@
   "desktop.audioUnmute": "إلغاء كتم الصوت البعيد",
   "desktop.openNative": "فتح في FreeRDP 3 (60 FPS)",
   "desktop.nativeLaunched": "تم الفتح في FreeRDP 3 ({bin})",
-  "desktop.nativeUnavailable": "برنامج FreeRDP 3 غير مثبت على هذا النظام"
+  "desktop.nativeUnavailable": "برنامج FreeRDP 3 غير مثبت على هذا النظام",
+  "desktop.embeddedFallback": "تستخدم هذه الإعدادات المحرك المدمج",
+  "desktop.ironLimits": "لا يدعم IronRDP مشاركة الميكروفون أو المجلدات.",
+  "desktop.lockRequested": "تم إرسال طلب القفل"
 }

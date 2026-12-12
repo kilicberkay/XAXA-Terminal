@@ -767,7 +767,7 @@ export function openProfile(
       };
       return connectRdpTab(addTab({ kind: "rdp", title: p.name, rdpReq }));
     };
-    if (p.rdpEngine === "freerdp") {
+    if (p.rdpEngine === "freerdp" && !p.rdpViewOnly && !p.rdpKeyboardLayout) {
       return (async () => {
         const outcome = await launchNativeRdp({
           host: p.host,
@@ -2499,18 +2499,22 @@ function ensureRdpCapsListener(): Promise<unknown> {
 }
 
 type VncFrameHandler = (data: Uint8Array) => void;
-const vncFrameSinks = new Map<string, { sink: VncFrameHandler | null; queue: Uint8Array[] }>();
+const vncFrameSinks = new Map<string, { sink: VncFrameHandler | null; queue: Uint8Array[]; bytes: number; refresh: boolean }>();
 
 function pushVncFrame(tabId: string, data: Uint8Array): void {
   let entry = vncFrameSinks.get(tabId);
   if (!entry) {
-    entry = { sink: null, queue: [] };
+    entry = { sink: null, queue: [], bytes: 0, refresh: false };
     vncFrameSinks.set(tabId, entry);
   }
   if (entry.sink) {
     entry.sink(data);
-  } else if (entry.queue.length < 256) {
+  } else if (!entry.refresh && entry.queue.length < 256 && entry.bytes + data.byteLength <= 64 * 1024 * 1024) {
+    entry.bytes += data.byteLength;
     entry.queue.push(data);
+  } else {
+    entry.refresh = true;
+    entry.queue.length = 0;
   }
 }
 
@@ -2518,11 +2522,20 @@ function pushVncFrame(tabId: string, data: Uint8Array): void {
 export function attachDesktopFrameSink(tabId: string, sink: VncFrameHandler): () => void {
   let entry = vncFrameSinks.get(tabId);
   if (!entry) {
-    entry = { sink, queue: [] };
+    entry = { sink, queue: [], bytes: 0, refresh: false };
     vncFrameSinks.set(tabId, entry);
   } else {
     entry.sink = sink;
     for (const frame of entry.queue.splice(0)) sink(frame);
+    entry.bytes = 0;
+    if (entry.refresh) {
+      entry.refresh = false;
+      const tab = app.tabs.find((item) => item.id === tabId);
+      if (tab?.connId) {
+        const refresh = tab.kind === "rdp" ? api.rdpRepaint(tab.connId) : api.vncRequestRefresh(tab.connId, true);
+        void refresh.catch((e) => toast(errorText(e), "error"));
+      }
+    }
   }
   return () => {
     const cur = vncFrameSinks.get(tabId);
@@ -2581,7 +2594,11 @@ export async function connectVncTab(tab: Tab): Promise<void> {
   let connId: string | null = null;
   let meta: { width: number; height: number; name: string; viewOnly?: boolean } | null = null;
   const existingSink = vncFrameSinks.get(tab.id);
-  if (existingSink) existingSink.queue.length = 0;
+  if (existingSink) {
+    existingSink.queue.length = 0;
+    existingSink.bytes = 0;
+    existingSink.refresh = false;
+  }
   try {
     for (;;) {
       try {
@@ -2627,7 +2644,11 @@ export async function connectRdpTab(tab: Tab): Promise<void> {
   let connId: string | null = null;
   let meta: { width: number; height: number; name: string; viewOnly?: boolean } | null = null;
   const existingSink = vncFrameSinks.get(tab.id);
-  if (existingSink) existingSink.queue.length = 0;
+  if (existingSink) {
+    existingSink.queue.length = 0;
+    existingSink.bytes = 0;
+    existingSink.refresh = false;
+  }
   try {
     for (;;) {
       try {

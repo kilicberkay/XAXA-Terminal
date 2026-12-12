@@ -300,6 +300,8 @@ const cases: Case[] = [
   ["rdpSetClipboard", ["r1", true], "rdp_set_clipboard", { connId: "r1", enabled: true }],
   ["rdpSetAudioMuted", ["r1", true], "rdp_set_audio_muted", { connId: "r1", muted: true }],
   ["rdpSetViewOnly", ["r1", true], "rdp_set_view_only", { connId: "r1", viewOnly: true }],
+  ["rdpRepaint", ["r1"], "rdp_repaint", { connId: "r1" }],
+  ["rdpEmbeddedEngine", [], "rdp_embedded_engine", {}],
   ["rdpWsAttach", ["r1"], "rdp_ws_attach", { connId: "r1" }],
   ["rdpRemoveMirror", ["r1", "m1"], "rdp_remove_mirror", { connId: "r1", mirrorId: "m1" }],
   ["desktopListMonitors", [], "desktop_list_monitors", {}],

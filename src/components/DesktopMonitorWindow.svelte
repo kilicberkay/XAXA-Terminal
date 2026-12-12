@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import type { UnlistenFn } from "@tauri-apps/api/event";
-  import { api, onRdpClipboard, onRdpClosed, onRdpCursor } from "../lib/api";
+  import { tick, onMount } from "svelte";
+  import { emit, type UnlistenFn } from "@tauri-apps/api/event";
+  import { api, onRdpClosed, onRdpCursor } from "../lib/api";
   import { cursorEventToCss } from "../lib/desktopCursor";
   import { DesktopCanvasRenderer } from "../lib/desktopRenderer";
   import { t } from "../lib/i18n.svelte";
@@ -26,6 +26,7 @@
   } = $props();
 
   let viewportEl: HTMLDivElement | undefined = $state();
+  let force2d = $state(false);
   let canvasEl: HTMLCanvasElement | undefined = $state();
   let viewW = $state(0);
   let viewH = $state(0);
@@ -64,6 +65,7 @@
     }, delay);
   }
 
+  let yuvRgba: Uint8Array | undefined;
   let fbCanvas: HTMLCanvasElement | null = null;
   let fbCtx: CanvasRenderingContext2D | null = null;
   let canvasCtx: CanvasRenderingContext2D | null = null;
@@ -77,9 +79,19 @@
 
   function getGpuRenderer(): DesktopCanvasRenderer | null {
     if (!canvasEl) return null;
-    if (rendererOwner !== canvasEl || !renderer) {
+    if (rendererOwner !== canvasEl) {
       renderer?.dispose();
-      const created = new DesktopCanvasRenderer(canvasEl);
+      const created = new DesktopCanvasRenderer(canvasEl, force2d);
+      if (created.needsFreshCanvas) {
+        force2d = true;
+        void tick().then(() => {
+          if (!canvasEl || closed) return;
+          canvasEl.width = vw;
+          canvasEl.height = vh;
+          canvasEl.focus();
+          void api.rdpAddMirror(connId, mirrorId, applyFrame).catch(() => {});
+        });
+      }
       if (created.mode === "webgl2") {
         created.setCrop(ox, oy, vw, vh);
         renderer = created;
@@ -229,7 +241,7 @@
     if (frame.op === 6 || frame.op === 7) {
       const ctx = ensureFb(frame.x + frame.w, frame.y + frame.h);
       if (!ctx) return;
-      const rgba = yuvPlanesToRgba(
+      yuvRgba = yuvPlanesToRgba(
         frame.w,
         frame.h,
         frame.yPlane,
@@ -237,8 +249,9 @@
         frame.vPlane,
         frame.chromaW,
         frame.chromaH,
+        yuvRgba,
       );
-      ctx.putImageData(makeFrameImageData(ctx, rgba, frame.w, frame.h), frame.x, frame.y);
+      ctx.putImageData(makeFrameImageData(ctx, yuvRgba, frame.w, frame.h), frame.x, frame.y);
       blitRect(frame.x, frame.y, frame.w, frame.h);
       return;
     }
@@ -261,8 +274,25 @@
     };
   }
 
+  let dragPoint: { x: number; y: number } | null = null;
+  let lastActivity = 0;
+  function reportActivity(): void {
+    const now = Date.now();
+    if (now - lastActivity < 1000) return;
+    lastActivity = now;
+    void emit("rdp-monitor-activity", connId).catch(() => {});
+  }
+
+  function releasePointer(): void {
+    cancelPendingMove();
+    if (dragPoint) sendPointer(dragPoint.x, dragPoint.y, 0);
+    dragPoint = null;
+  }
+
   function sendPointer(clientX: number, clientY: number, buttons: number, wheelDelta = 0, wheelX = 0): void {
     if (closed) return;
+    reportActivity();
+    dragPoint = buttons ? { x: clientX, y: clientY } : null;
     const { x, y } = toVirtualPoint(clientX, clientY);
     api.rdpPointer(connId, x, y, buttons, wheelDelta, wheelX || undefined).catch(() => {});
   }
@@ -334,6 +364,7 @@
   }
 
   function onKeyDown(e: KeyboardEvent): void {
+    reportActivity();
     if (closed) return;
     if (isExitShortcut(e)) {
       e.preventDefault();
@@ -391,7 +422,18 @@
     let disposed = false;
     const unlisten: UnlistenFn[] = [];
 
-    api.rdpAddMirror(connId, id, applyFrame).catch(() => {});
+    const attach = () => api.rdpAddMirror(connId, id, applyFrame).catch(() => {});
+    void attach();
+    const lost = (e: Event) => e.preventDefault();
+    const restore = () => {
+      renderer?.dispose();
+      renderer = null;
+      rendererOwner = null;
+      void attach();
+    };
+    const canvas = canvasEl;
+    canvas?.addEventListener("webglcontextlost", lost);
+    canvas?.addEventListener("webglcontextrestored", restore);
 
     for (const p of [
       onRdpClosed((e) => {
@@ -403,12 +445,6 @@
       onRdpCursor((e) => {
         if (e.connId !== connId) return;
         cursorCss = cursorEventToCss(e);
-      }),
-      onRdpClipboard((e) => {
-        if (e.connId !== connId) return;
-        if (document.hasFocus() && e.text && navigator.clipboard?.writeText) {
-          navigator.clipboard.writeText(e.text).catch(() => {});
-        }
       }),
     ]) {
       p.then(
@@ -444,6 +480,8 @@
         pillHideTimer = null;
       }
       ro?.disconnect();
+      canvas?.removeEventListener("webglcontextlost", lost);
+      canvas?.removeEventListener("webglcontextrestored", restore);
       removeEventListener("contextmenu", noContext);
       removeEventListener("keydown", onGlobalKey, true);
       releaseHeldKeys();
@@ -459,21 +497,28 @@
   });
 </script>
 
+<svelte:window onblur={releasePointer} onmouseup={(e) => {
+  if (dragPoint && e.target !== canvasEl) onMouseUp(e);
+}} />
+
 <div bind:this={viewportEl} class="relative flex h-screen w-screen items-center justify-center overflow-hidden bg-black select-none">
-  <canvas
-    bind:this={canvasEl}
-    tabindex="0"
-    data-desktop-capture
-    class="block outline-none"
-    style={canvasStyle}
-    onmousemove={onMouseMove}
-    onmousedown={onMouseDown}
-    onmouseup={onMouseUp}
-    onwheel={onWheel}
-    onkeydown={onKeyDown}
-    onkeyup={onKeyUp}
-    onblur={releaseHeldKeys}
-  ></canvas>
+  {#key force2d}
+    <canvas
+      bind:this={canvasEl}
+      tabindex="0"
+      data-desktop-capture
+      aria-label={t("desktop.monitorWindowTitle", { num: idx + 1 })}
+      class="block outline-none focus-visible:ring-1 focus-visible:ring-primary-500"
+      style={canvasStyle}
+      onmousemove={onMouseMove}
+      onmousedown={onMouseDown}
+      onmouseup={onMouseUp}
+      onwheel={onWheel}
+      onkeydown={onKeyDown}
+      onkeyup={onKeyUp}
+      onblur={() => { releasePointer(); releaseHeldKeys(); }}
+    ></canvas>
+  {/key}
 
   <!-- Minimal top-center hover trigger strip -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->

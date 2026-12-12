@@ -252,5 +252,9 @@
   "err.vnc.timeout": "انتهت مهلة اتصال VNC",
   "err.s3.notFound": "لم يتم العثور على اتصال S3",
   "err.webdav.invalidProtocol": "بروتوكول WebDAV غير صالح",
-  "err.webdav.notFound": "لم يتم العثور على اتصال WebDAV"
+  "err.webdav.notFound": "لم يتم العثور على اتصال WebDAV",
+  "err.rdp.viewOnly": "الإدخال معطل في وضع العرض فقط",
+  "err.rdp.recordFailed": "تعذر إنهاء التسجيل. تحقق من الملف والمساحة المتاحة.",
+  "err.vnc.clipboardLimit": "حد حافظة VNC هو 2 MiB",
+  "err.vnc.clipboardEncoding": "لا يمكن إرسال النص بترميز Latin-1. جرّب كتابة محتوى الحافظة."
 }

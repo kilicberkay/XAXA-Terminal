@@ -54,6 +54,8 @@ void main() {
 }
 `;
 
+export const desktopPreviews = new Map<string, (target: HTMLCanvasElement) => void>();
+
 export class DesktopCanvasRenderer {
   readonly mode: "webgl2" | "2d";
 
@@ -74,18 +76,35 @@ export class DesktopCanvasRenderer {
   private yuvTexV: WebGLTexture | null = null;
   private yuvLastYSize: [number, number] = [0, 0];
   private yuvLastCSize: [number, number] = [0, 0];
+  private yuvRgba?: Uint8Array;
   private yuvInitFailed = false;
   private width = 0;
   private height = 0;
   private rafId: number | null = null;
   private disposed = false;
+  private visible = true;
+  private presented = 0;
 
-  constructor(canvas: HTMLCanvasElement) {
+  setVisible(value: boolean): void {
+    if (this.visible === value) return;
+    this.visible = value;
+    if (value) this.schedulePresent();
+  }
+
+  takePresentedFrames(): number {
+    const frames = this.presented;
+    this.presented = 0;
+    return frames;
+  }
+
+  readonly needsFreshCanvas: boolean;
+
+  constructor(canvas: HTMLCanvasElement, force2d = false) {
     this.canvas = canvas;
 
     let gl: WebGL2RenderingContext | null = null;
     try {
-      gl = canvas.getContext("webgl2", {
+      gl = force2d ? null : canvas.getContext("webgl2", {
         alpha: false,
         antialias: false,
         depth: false,
@@ -108,6 +127,8 @@ export class DesktopCanvasRenderer {
         this.ctx2d = null;
       }
     }
+    // WebGL bağlamı alındıktan sonra aynı tuval üzerinde 2D bağlamı açılamaz.
+    this.needsFreshCanvas = !!gl && !this.gl && !this.ctx2d;
   }
 
   private initWebGL2(gl: WebGL2RenderingContext): boolean {
@@ -220,6 +241,7 @@ export class DesktopCanvasRenderer {
   /** Crops the displayed output on the GPU to a sub-rectangle of the full desktop texture. */
   setCrop(ox: number, oy: number, vw: number, vh: number): void {
     if (this.disposed || vw <= 0 || vh <= 0) return;
+    if (this.crop?.ox === ox && this.crop.oy === oy && this.crop.vw === vw && this.crop.vh === vh) return;
     this.crop = { ox, oy, vw, vh };
     if (this.canvas.width !== vw) this.canvas.width = vw;
     if (this.canvas.height !== vh) this.canvas.height = vh;
@@ -279,6 +301,7 @@ export class DesktopCanvasRenderer {
         imgData.data.set(rgba.subarray(0, byteLen));
       }
       this.ctx2d.putImageData(imgData, x, y);
+      this.schedulePresent();
     }
   }
 
@@ -466,8 +489,8 @@ export class DesktopCanvasRenderer {
       return;
     }
 
-    const rgba = yuvPlanesToRgba(w, h, yPlane, uPlane, vPlane, chromaW, chromaH);
-    this.putRect(x, y, w, h, rgba);
+    this.yuvRgba = yuvPlanesToRgba(w, h, yPlane, uPlane, vPlane, chromaW, chromaH, this.yuvRgba);
+    this.putRect(x, y, w, h, this.yuvRgba);
   }
 
   private ensureCopyPipeline(gl: WebGL2RenderingContext): boolean {
@@ -574,6 +597,7 @@ export class DesktopCanvasRenderer {
 
     if (this.ctx2d) {
       this.ctx2d.drawImage(this.canvas, srcX, srcY, w, h, dstX, dstY, w, h);
+      this.schedulePresent();
     }
   }
 
@@ -616,6 +640,7 @@ export class DesktopCanvasRenderer {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.yuvRgba = undefined;
 
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
@@ -666,10 +691,12 @@ export class DesktopCanvasRenderer {
     this.ctx2d = null;
   }
 
-  private schedulePresent(): void {
-    if (this.disposed || this.rafId !== null) return;
+  schedulePresent(): void {
+    if (!this.visible || this.disposed || this.rafId !== null) return;
     this.rafId = requestAnimationFrame(() => {
       this.rafId = null;
+      if (!this.visible) return;
+      this.presented += 1;
       this.present();
     });
   }
@@ -678,9 +705,7 @@ export class DesktopCanvasRenderer {
     if (this.disposed || !this.gl || !this.program || !this.texture) return;
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    if (this.crop && this.width > 0 && this.height > 0) {
-      gl.viewport(0, 0, this.crop.vw, this.crop.vh);
-    }
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.useProgram(this.program);
     if (this.cropLoc !== null && typeof gl.uniform4f === "function") {
       if (this.crop && this.width > 0 && this.height > 0) {

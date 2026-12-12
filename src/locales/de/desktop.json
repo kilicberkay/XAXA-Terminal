@@ -100,5 +100,8 @@
   "desktop.audioUnmute": "Remote-Audio einschalten",
   "desktop.openNative": "In FreeRDP 3 öffnen (60 FPS)",
   "desktop.nativeLaunched": "In FreeRDP 3 ({bin}) geöffnet",
-  "desktop.nativeUnavailable": "FreeRDP 3 ist auf diesem System nicht installiert"
+  "desktop.nativeUnavailable": "FreeRDP 3 ist auf diesem System nicht installiert",
+  "desktop.embeddedFallback": "Diese Einstellungen nutzen die integrierte Engine",
+  "desktop.ironLimits": "IronRDP unterstützt keine Mikrofon- oder Ordnerfreigabe.",
+  "desktop.lockRequested": "Sperranfrage gesendet"
 }

@@ -1,6 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopCanvasRenderer } from "./desktopRenderer";
 
+import { decodeVncFrame, yuvPlanesToRgba } from "./vncKeys";
+
+it("YUV420 ve YUV444 için aynı boyuttaki RGBA belleğini yeniden kullanır", () => {
+  const y = Uint8Array.of(0, 64, 128, 255);
+  const neutral = Uint8Array.of(128);
+  const first = yuvPlanesToRgba(2, 2, y, neutral, neutral, 1, 1);
+  expect([...first]).toEqual([0, 0, 0, 255, 64, 64, 64, 255, 128, 128, 128, 255, 255, 255, 255, 255]);
+  const second = yuvPlanesToRgba(2, 2, y, new Uint8Array(4), new Uint8Array(4).fill(255), 2, 2, first);
+  expect(second).toBe(first);
+  expect([...second.slice(8, 12)]).toEqual([255, 82, 0, 255]);
+  expect(yuvPlanesToRgba(1, 1, y, neutral, neutral, 1, 1, first)).toHaveLength(4);
+});
+
+it("eksik renk örneği olan tek genişlikli YUV420 karosunu reddeder", () => {
+  const packet = new Uint8Array(17);
+  packet.set([6, 0, 0, 0, 0, 3, 0, 2, 0]);
+  expect(decodeVncFrame(packet)).toBeNull();
+});
+
 interface MockWebGL2 {
   VERTEX_SHADER: number;
   FRAGMENT_SHADER: number;
@@ -230,6 +249,23 @@ describe("DesktopCanvasRenderer", () => {
       expect(gl.pixelStorei).toHaveBeenCalledWith(gl.UNPACK_ALIGNMENT, 1);
     });
 
+    it("gizli sekmeyi çizmez ve görünür olduğunda tek kare sayar", () => {
+      const gl = createMockWebGL2();
+      const { canvas } = createMockCanvas(gl);
+      const renderer = new DesktopCanvasRenderer(canvas);
+      renderer.resize(800, 600);
+      renderer.setVisible(false);
+      renderer.putRect(0, 0, 1, 1, new Uint8Array(4));
+      flushRaf();
+      expect(renderer.takePresentedFrames()).toBe(0);
+      expect(gl.drawArrays).not.toHaveBeenCalled();
+      renderer.setVisible(true);
+      renderer.putRect(1, 1, 1, 1, new Uint8Array(4));
+      flushRaf();
+      expect(renderer.takePresentedFrames()).toBe(1);
+      expect(renderer.takePresentedFrames()).toBe(0);
+    });
+
     it("allocates GPU texture and updates viewport on resize", () => {
       const gl = createMockWebGL2();
       const { canvas } = createMockCanvas(gl);
@@ -401,6 +437,19 @@ describe("DesktopCanvasRenderer", () => {
       renderer.putRect(0, 0, 4, 4, new Uint8Array(64));
       expect(gl.deleteProgram).toHaveBeenCalledTimes(2);
       expect(gl.texSubImage2D).not.toHaveBeenCalled();
+    });
+
+    it("WebGL bağlamı 2D kullanımını engelliyorsa yeni tuval ister", () => {
+      const gl = createMockWebGL2({ compileOk: false });
+      const locked = new DesktopCanvasRenderer(createMockCanvas(gl).canvas);
+      expect(locked.needsFreshCanvas).toBe(true);
+      const ctx = createMockCtx2D();
+      const next = createMockCanvas(gl, ctx);
+      const fallback = new DesktopCanvasRenderer(next.canvas, true);
+      expect(next.getContext).not.toHaveBeenCalledWith("webgl2", expect.anything());
+      expect(fallback.needsFreshCanvas).toBe(false);
+      fallback.putRect(0, 0, 1, 1, Uint8Array.of(1, 2, 3, 255));
+      expect(ctx.putImageData).toHaveBeenCalledTimes(1);
     });
 
     it("falls back to 2D if shader compilation fails", () => {

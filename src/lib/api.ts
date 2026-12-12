@@ -1109,6 +1109,8 @@ export const api = {
   rdpSetViewOnly: (connId: string, viewOnly: boolean) => invoke<void>("rdp_set_view_only", { connId, viewOnly }),
   rdpAttach: (connId: string, onFrame: (data: Uint8Array) => void) =>
     invoke<void>("rdp_attach", { connId, onFrame: outputChannel(onFrame) }),
+  rdpRepaint: (connId: string) => invoke<void>("rdp_repaint", { connId }),
+  rdpEmbeddedEngine: () => invoke<"FreeRDP 3" | "IronRDP">("rdp_embedded_engine"),
   rdpWsAttach: (connId: string) => invoke<DesktopWsEndpoint>("rdp_ws_attach", { connId }),
   rdpAddMirror: (connId: string, mirrorId: string, onFrame: (data: Uint8Array) => void) =>
     invoke<void>("rdp_add_mirror", { connId, mirrorId, onFrame: outputChannel(onFrame) }),

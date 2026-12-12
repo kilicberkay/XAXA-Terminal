@@ -252,5 +252,9 @@
   "err.vnc.timeout": "Tempo limite da conexão VNC esgotado",
   "err.s3.notFound": "Conexão S3 não encontrada",
   "err.webdav.invalidProtocol": "Protocolo WebDAV inválido",
-  "err.webdav.notFound": "Conexão WebDAV não encontrada"
+  "err.webdav.notFound": "Conexão WebDAV não encontrada",
+  "err.rdp.viewOnly": "Entrada desativada no modo de visualização",
+  "err.rdp.recordFailed": "Não foi possível finalizar a gravação. Confira o arquivo e o espaço livre.",
+  "err.vnc.clipboardLimit": "A área de transferência VNC aceita até 2 MiB",
+  "err.vnc.clipboardEncoding": "Texto incompatível com Latin-1. Tente enviar como digitação."
 }

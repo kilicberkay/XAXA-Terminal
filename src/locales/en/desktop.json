@@ -100,5 +100,8 @@
   "desktop.audioUnmute": "Unmute remote audio",
   "desktop.openNative": "Open in FreeRDP 3 (60 FPS)",
   "desktop.nativeLaunched": "Opened in FreeRDP 3 ({bin})",
-  "desktop.nativeUnavailable": "FreeRDP 3 is not installed on this system"
+  "desktop.nativeUnavailable": "FreeRDP 3 is not installed on this system",
+  "desktop.embeddedFallback": "These settings use the built-in engine",
+  "desktop.ironLimits": "IronRDP does not support microphone or folder sharing.",
+  "desktop.lockRequested": "Lock request sent"
 }

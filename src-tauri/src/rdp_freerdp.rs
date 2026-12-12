@@ -22,8 +22,8 @@ use crate::desktop_ws::DesktopWsServer;
 use crate::rdp::{
     ConnectOpts, INPUT_QUEUE_CAP, RdpCapabilitiesEvent, RdpClipboardEvent, RdpClosedEvent,
     RdpConnectResult, RdpControl, RdpCursorEvent, RdpInput, RdpManager, RdpRecorder,
-    RdpSessionHandle, broadcast_frame, close_monitor_windows_for, os_clipboard_write,
-    os_clipboard_write_png, rdp_cert_pin_key, send_primary_frame,
+    RdpSessionHandle, broadcast_frame, close_monitor_windows_for, os_clipboard_write_png,
+    rdp_cert_pin_key, send_primary_frame,
 };
 use crate::ssh::{self, SshState};
 use crate::types::CmdResult;
@@ -222,17 +222,11 @@ unsafe extern "C" {
 
 // ---------- Callback State & Zero-Shadow Batch Packing ----------
 
-struct RecorderTarget {
-    width: u16,
-    height: u16,
-    frame_tx: std::sync::mpsc::SyncSender<Vec<u8>>,
-}
-
 struct CallbackState {
     app: AppHandle,
     rt: tokio::runtime::Handle,
     conn_id: String,
-    ws_tx: Arc<StdMutex<Option<mpsc::Sender<Vec<u8>>>>>,
+    ws_tx: crate::desktop_ws::StreamRoute,
     on_frame: Arc<StdMutex<Channel<InvokeResponseBody>>>,
     mirrors: Arc<StdMutex<HashMap<String, Channel<InvokeResponseBody>>>>,
     fb_size: StdMutex<(u16, u16)>,
@@ -241,7 +235,7 @@ struct CallbackState {
     clipboard_enabled: AtomicBool,
     next_repaint_tag: AtomicU64,
     pending_repaints: StdMutex<HashMap<u64, Option<String>>>,
-    recorder_target: StdMutex<Option<RecorderTarget>>,
+    recorder_target: StdMutex<Option<crate::rdp::RecordingSender>>,
 }
 
 /// Packs one or more strided RGBX dirty rects from `fb_base` into a single binary packet.
@@ -577,9 +571,9 @@ unsafe extern "C" fn cb_on_snapshot(
         let Some(ref target) = *guard else {
             return;
         };
-        if target.width != width || target.height != height {
+        let Ok(slot) = target.try_reserve() else {
             return;
-        }
+        };
         let row_bytes = usize::from(width) * 4;
         let stride_usize = stride as usize;
         if stride_usize < row_bytes {
@@ -591,7 +585,7 @@ unsafe extern "C" fn cb_on_snapshot(
                 unsafe { std::slice::from_raw_parts(fb_base.add(row * stride_usize), row_bytes) };
             buf.extend_from_slice(src);
         }
-        let _ = target.frame_tx.try_send(buf);
+        slot.send((width, height, buf));
     }));
 }
 
@@ -679,10 +673,6 @@ unsafe extern "C" fn cb_on_clipboard_text(userdata: *mut c_void, utf8: *const c_
         if let Ok(mut slot) = cb.local_clipboard_text.lock() {
             *slot = Some(text.clone());
         }
-        let text_for_os = text.clone();
-        cb.rt.spawn_blocking(move || {
-            let _ = os_clipboard_write(&text_for_os);
-        });
         let _ = cb.app.emit(
             "rdp-clipboard",
             RdpClipboardEvent {
@@ -1102,7 +1092,7 @@ pub(crate) async fn connect_embedded(
 
     let conn_id = uuid::Uuid::new_v4().to_string();
     let on_frame_shared = Arc::new(StdMutex::new(on_frame));
-    let ws_tx_shared: Arc<StdMutex<Option<mpsc::Sender<Vec<u8>>>>> = Arc::new(StdMutex::new(None));
+    let ws_tx_shared: crate::desktop_ws::StreamRoute = Arc::new(StdMutex::new(None));
     let ws_server_shared: Arc<StdMutex<Option<DesktopWsServer>>> = Arc::new(StdMutex::new(None));
     let mirrors_shared: Arc<StdMutex<HashMap<String, Channel<InvokeResponseBody>>>> =
         Arc::new(StdMutex::new(HashMap::new()));
@@ -1117,7 +1107,7 @@ pub(crate) async fn connect_embedded(
         fb_size: StdMutex::new((width, height)),
         caps: StdMutex::new((false, false)),
         local_clipboard_text: StdMutex::new(None),
-        clipboard_enabled: AtomicBool::new(clipboard),
+        clipboard_enabled: AtomicBool::new(clipboard && !view_only),
         next_repaint_tag: AtomicU64::new(1),
         pending_repaints: StdMutex::new(HashMap::new()),
         recorder_target: StdMutex::new(None),
@@ -1156,7 +1146,7 @@ pub(crate) async fn connect_embedded(
             scale_factor: sf,
             keyboard_layout: kbd,
             quality: qual,
-            clipboard: u8::from(clipboard),
+            clipboard: u8::from(clipboard && !view_only),
             audio: u8::from(audio_on),
             microphone: u8::from(mic_on),
             enable_server_pointer: u8::from(ptr_on),
@@ -1341,8 +1331,10 @@ pub(crate) async fn connect_embedded(
                             }
                         }
                         RdpControl::ClipboardSend(text) => {
-                            if task_cb.clipboard_enabled.load(Ordering::Relaxed) {
-                                if let Ok(mut slot) = task_cb.local_clipboard_text.lock() {
+                            if !text.is_empty() {
+                                if task_cb.clipboard_enabled.load(Ordering::Relaxed)
+                                    && let Ok(mut slot) = task_cb.local_clipboard_text.lock()
+                                {
                                     *slot = Some(text.clone());
                                 }
                                 let bytes = text.as_bytes();
@@ -1383,6 +1375,9 @@ pub(crate) async fn connect_embedded(
                         }
                         RdpControl::SetClipboard(enabled) => {
                             task_cb.clipboard_enabled.store(enabled, Ordering::Relaxed);
+                            if !enabled {
+                                *task_cb.local_clipboard_text.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                            }
                             unsafe {
                                 xaxa_freerdp_set_clipboard_enabled(handle.raw(), u8::from(enabled));
                             }
@@ -1390,27 +1385,17 @@ pub(crate) async fn connect_embedded(
                         RdpControl::SetAudioMuted(muted) => unsafe {
                             xaxa_freerdp_set_audio_muted(handle.raw(), u8::from(muted));
                         },
-                        RdpControl::StartRecord { path } => {
-                            *task_cb.recorder_target.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                            if let Some(old) = recorder.take() {
-                                tokio::task::spawn_blocking(move || old.stop());
-                            }
+                        RdpControl::StartRecord { path, reply } => {
                             let (rw, rh) = *task_cb.fb_size.lock().unwrap_or_else(|e| e.into_inner());
-                            if let Ok(rec) = RdpRecorder::start(&path, rw, rh) {
-                                *task_cb.recorder_target.lock().unwrap_or_else(|e| e.into_inner()) =
-                                    Some(RecorderTarget {
-                                        width: rec.width,
-                                        height: rec.height,
-                                        frame_tx: rec.frame_tx.clone(),
-                                    });
-                                recorder = Some(rec);
+                            let result = RdpRecorder::begin(&mut recorder, &path, rw, rh);
+                            if let Some(rec) = recorder.as_ref() {
+                                *task_cb.recorder_target.lock().unwrap_or_else(|e| e.into_inner()) = Some(rec.frame_tx.clone());
                             }
+                            let _ = reply.send(result);
                         }
-                        RdpControl::StopRecord => {
+                        RdpControl::StopRecord(reply) => {
                             *task_cb.recorder_target.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                            if let Some(rec) = recorder.take() {
-                                tokio::task::spawn_blocking(move || rec.stop());
-                            }
+                            RdpRecorder::finish(recorder.take(), reply);
                         }
                         RdpControl::RepaintFull { mirror_id } => {
                             let tag = task_cb.next_repaint_tag.fetch_add(1, Ordering::Relaxed);
@@ -1467,6 +1452,7 @@ pub(crate) async fn connect_embedded(
         ws_server: ws_server_shared,
         mirrors: mirrors_shared,
         view_only,
+        clipboard,
         session_task,
         owned_ssh_conn_id,
     };

@@ -100,5 +100,8 @@
   "desktop.audioUnmute": "Aktifkan audio jarak jauh",
   "desktop.openNative": "Buka di FreeRDP 3 (60 FPS)",
   "desktop.nativeLaunched": "Dibuka di FreeRDP 3 ({bin})",
-  "desktop.nativeUnavailable": "FreeRDP 3 tidak terpasang di sistem ini"
+  "desktop.nativeUnavailable": "FreeRDP 3 tidak terpasang di sistem ini",
+  "desktop.embeddedFallback": "Pengaturan ini menggunakan mesin bawaan",
+  "desktop.ironLimits": "IronRDP tidak mendukung berbagi mikrofon atau folder.",
+  "desktop.lockRequested": "Permintaan penguncian dikirim"
 }

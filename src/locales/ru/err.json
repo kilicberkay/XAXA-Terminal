@@ -252,5 +252,9 @@
   "err.vnc.timeout": "Время ожидания VNC-подключения истекло",
   "err.s3.notFound": "S3-подключение не найдено",
   "err.webdav.invalidProtocol": "Недопустимый протокол WebDAV",
-  "err.webdav.notFound": "WebDAV-подключение не найдено"
+  "err.webdav.notFound": "WebDAV-подключение не найдено",
+  "err.rdp.viewOnly": "В режиме просмотра ввод отключён",
+  "err.rdp.recordFailed": "Не удалось завершить запись. Проверьте файл и свободное место.",
+  "err.vnc.clipboardLimit": "Буфер обмена VNC ограничен 2 МиБ",
+  "err.vnc.clipboardEncoding": "Текст нельзя передать в Latin-1. Попробуйте ввод с клавиатуры."
 }

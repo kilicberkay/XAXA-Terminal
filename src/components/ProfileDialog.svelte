@@ -282,6 +282,15 @@
   const isSerial = $derived(f.protocol === "serial");
   const isVnc = $derived(f.protocol === "vnc");
   const isRdp = $derived(f.protocol === "rdp");
+  let embeddedEngine = $state("");
+  let nativeAvailable = $state(false);
+  const needsEmbedded = $derived(f.rdpViewOnly || !!f.rdpKeyboardLayout);
+  const usesIron = $derived(embeddedEngine === "IronRDP" && (needsEmbedded || f.rdpEngine === "embedded" || !nativeAvailable));
+  $effect(() => {
+    if (!isRdp) return;
+    void api.rdpEmbeddedEngine().then((name) => (embeddedEngine = name)).catch(() => {});
+    void api.rdpNativeAvailable().then((path) => (nativeAvailable = !!path)).catch(() => {});
+  });
   const isDesktop = $derived(isVnc || isRdp);
   const canSaveSecret = $derived(isFileProto || isDesktop || (isSsh && f.auth !== "agent"));
   // A proxy password needs a proxy username (HTTP Basic / RFC 1929)
@@ -1285,6 +1294,16 @@
                 </div>
               </div>
             {/if}
+            <div>
+              <label class="label" for="pf-rdp-engine">{t("profile.rdpEngine")}</label>
+              <select id="pf-rdp-engine" class="field" bind:value={f.rdpEngine}>
+                <option value="embedded">{embeddedEngine || t("profile.rdpEngineEmbedded")}</option>
+                <option value="freerdp" disabled={needsEmbedded || !nativeAvailable}>FreeRDP 3 ↗</option>
+              </select>
+              {#if f.rdpEngine === "freerdp" && (needsEmbedded || !nativeAvailable)}
+                <p class="text-xs text-muted" role="status">{t("desktop.embeddedFallback")} {embeddedEngine}</p>
+              {/if}
+            </div>
             <div class="grid grid-cols-2 gap-3">
               <div>
                 <label class="label" for="pf-rdp-quality">{t("profile.rdpQuality")}</label>
@@ -1331,17 +1350,21 @@
                 {t("profile.rdpAudio")}
               </label>
               <label class="check">
-                <input type="checkbox" bind:checked={f.rdpMicrophone} />
+                <input type="checkbox" disabled={usesIron} bind:checked={f.rdpMicrophone} />
                 {t("profile.rdpMicrophone")}
               </label>
             {/if}
           </div>
           {#if isRdp}
             <div>
+              {#if usesIron}
+                <p class="text-xs text-muted" role="status">{t("desktop.ironLimits")}</p>
+              {/if}
               <label class="label" for="pf-rdp-share">{t("profile.rdpSharedFolder")}</label>
               <div class="flex gap-2">
                 <input
                   id="pf-rdp-share"
+                  disabled={usesIron}
                   class="field font-mono text-xs"
                   dir="ltr"
                   bind:value={f.rdpSharedFolder}
@@ -1354,6 +1377,7 @@
                   class="btn btn-sm shrink-0"
                   aria-label={t("profile.browse")}
                   title={t("profile.browse")}
+                  disabled={usesIron}
                   onclick={browseRdpShare}
                 >
                   <Icon name="folder" size={13} />

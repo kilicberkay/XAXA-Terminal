@@ -252,5 +252,9 @@
   "err.vnc.timeout": "Zeitüberschreitung bei der VNC-Verbindung",
   "err.s3.notFound": "S3-Verbindung nicht gefunden",
   "err.webdav.invalidProtocol": "Ungültiges WebDAV-Protokoll",
-  "err.webdav.notFound": "WebDAV-Verbindung nicht gefunden"
+  "err.webdav.notFound": "WebDAV-Verbindung nicht gefunden",
+  "err.rdp.viewOnly": "Im Anzeigemodus sind Eingaben gesperrt",
+  "err.rdp.recordFailed": "Aufnahme fehlgeschlagen. Datei und freien Speicher prüfen.",
+  "err.vnc.clipboardLimit": "VNC-Zwischenablage auf 2 MiB begrenzt",
+  "err.vnc.clipboardEncoding": "Kein Latin-1-Text. Versuchen Sie die Tastatureingabe."
 }

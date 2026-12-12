@@ -100,5 +100,8 @@
   "desktop.audioUnmute": "Uzak sesi aç",
   "desktop.openNative": "FreeRDP 3 ile aç (60 FPS)",
   "desktop.nativeLaunched": "FreeRDP 3 ({bin}) ile açıldı",
-  "desktop.nativeUnavailable": "Bu sistemde FreeRDP 3 kurulu değil"
+  "desktop.nativeUnavailable": "Bu sistemde FreeRDP 3 kurulu değil",
+  "desktop.embeddedFallback": "Bu ayarlarla dahili motor kullanılacak",
+  "desktop.ironLimits": "IronRDP mikrofon ve klasör paylaşımını desteklemiyor.",
+  "desktop.lockRequested": "Kilit isteği gönderildi"
 }
