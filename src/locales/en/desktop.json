@@ -68,6 +68,12 @@
   "desktop.statsResolution": "Resolution",
   "desktop.statsChannels": "Channels",
   "desktop.statsQuality": "Quality",
+  "desktop.vncQuality.auto": "Automatic",
+  "desktop.vncQuality.lossless": "Lossless",
+  "desktop.vncQuality.high": "High",
+  "desktop.vncQuality.low": "Low bandwidth",
+  "desktop.statsLatency": "Latency",
+  "desktop.statsStreamDrops": "Stream reconnects",
   "desktop.popOut": "Open in separate window",
   "desktop.exitFullscreen": "Exit fullscreen",
   "desktop.pinBar": "Pin toolbar",
@@ -100,5 +106,8 @@
   "desktop.audioUnmute": "Unmute remote audio",
   "desktop.openNative": "Open in FreeRDP 3 (60 FPS)",
   "desktop.nativeLaunched": "Opened in FreeRDP 3 ({bin})",
-  "desktop.nativeUnavailable": "FreeRDP 3 is not installed on this system"
+  "desktop.nativeUnavailable": "FreeRDP 3 is not installed on this system",
+  "desktop.embeddedFallback": "These settings use the built-in engine",
+  "desktop.ironLimits": "IronRDP does not support microphone or folder sharing.",
+  "desktop.lockRequested": "Lock request sent"
 }

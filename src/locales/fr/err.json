@@ -252,5 +252,9 @@
   "err.vnc.timeout": "Délai de connexion VNC dépassé",
   "err.s3.notFound": "Connexion S3 introuvable",
   "err.webdav.invalidProtocol": "Protocole WebDAV non valide",
-  "err.webdav.notFound": "Connexion WebDAV introuvable"
+  "err.webdav.notFound": "Connexion WebDAV introuvable",
+  "err.rdp.viewOnly": "Saisie désactivée en lecture seule",
+  "err.rdp.recordFailed": "Échec de la finalisation. Vérifiez le fichier et l’espace libre.",
+  "err.vnc.clipboardLimit": "Presse-papiers VNC limité à 2 Mio",
+  "err.vnc.clipboardEncoding": "Texte incompatible avec Latin-1. Essayez la saisie au clavier."
 }

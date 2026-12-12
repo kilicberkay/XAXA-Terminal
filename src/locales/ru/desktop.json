@@ -68,6 +68,12 @@
   "desktop.statsResolution": "Разрешение",
   "desktop.statsChannels": "Каналы",
   "desktop.statsQuality": "Качество",
+  "desktop.vncQuality.auto": "Автоматически",
+  "desktop.vncQuality.lossless": "Без потерь",
+  "desktop.vncQuality.high": "Высокое",
+  "desktop.vncQuality.low": "Низкая пропускная способность",
+  "desktop.statsLatency": "Задержка",
+  "desktop.statsStreamDrops": "Переподключения потока",
   "desktop.popOut": "Открыть в отдельном окне",
   "desktop.exitFullscreen": "Выйти из полноэкранного режима",
   "desktop.pinBar": "Закрепить панель",
@@ -100,5 +106,8 @@
   "desktop.audioUnmute": "Включить удалённый звук",
   "desktop.openNative": "Открыть в FreeRDP 3 (60 FPS)",
   "desktop.nativeLaunched": "Открыто в FreeRDP 3 ({bin})",
-  "desktop.nativeUnavailable": "FreeRDP 3 не установлен в этой системе"
+  "desktop.nativeUnavailable": "FreeRDP 3 не установлен в этой системе",
+  "desktop.embeddedFallback": "Будет использован встроенный движок",
+  "desktop.ironLimits": "IronRDP не поддерживает общий доступ к микрофону и папкам.",
+  "desktop.lockRequested": "Запрос блокировки отправлен"
 }

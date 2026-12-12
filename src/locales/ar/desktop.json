@@ -68,6 +68,12 @@
   "desktop.statsResolution": "الدقة",
   "desktop.statsChannels": "القنوات",
   "desktop.statsQuality": "الجودة",
+  "desktop.vncQuality.auto": "تلقائي",
+  "desktop.vncQuality.lossless": "بلا فقد",
+  "desktop.vncQuality.high": "عالية",
+  "desktop.vncQuality.low": "نطاق ترددي منخفض",
+  "desktop.statsLatency": "زمن الاستجابة",
+  "desktop.statsStreamDrops": "إعادة اتصال البث",
   "desktop.popOut": "فتح في نافذة منفصلة",
   "desktop.exitFullscreen": "الخروج من ملء الشاشة",
   "desktop.pinBar": "تثبيت شريط الأدوات",
@@ -100,5 +106,8 @@
   "desktop.audioUnmute": "إلغاء كتم الصوت البعيد",
   "desktop.openNative": "فتح في FreeRDP 3 (60 FPS)",
   "desktop.nativeLaunched": "تم الفتح في FreeRDP 3 ({bin})",
-  "desktop.nativeUnavailable": "برنامج FreeRDP 3 غير مثبت على هذا النظام"
+  "desktop.nativeUnavailable": "برنامج FreeRDP 3 غير مثبت على هذا النظام",
+  "desktop.embeddedFallback": "تستخدم هذه الإعدادات المحرك المدمج",
+  "desktop.ironLimits": "لا يدعم IronRDP مشاركة الميكروفون أو المجلدات.",
+  "desktop.lockRequested": "تم إرسال طلب القفل"
 }

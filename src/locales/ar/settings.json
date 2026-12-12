@@ -178,6 +178,7 @@
   "settings.desktopIdleOff": "إيقاف",
   "settings.desktopIdleMinutes": "{min} دقيقة",
   "settings.desktopIdleAction": "عند عدم النشاط",
+  "settings.desktopScrollSpeed": "سرعة التمرير (RDP/VNC)",
   "settings.desktopIdleLock": "قفل الشاشة البعيدة (Win+L)",
   "settings.desktopIdleDisconnect": "قطع الجلسة"
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
-  import type { UnlistenFn } from "@tauri-apps/api/event";
+  import { tick, onMount, untrack } from "svelte";
+  import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { save as saveFile } from "@tauri-apps/plugin-dialog";
   import {
     api,
@@ -10,6 +10,7 @@
     onRdpMonitorsClosed,
     onRdpStats,
     onVncClipboard,
+    onVncStats,
     type MonitorInfo,
     type RdpMonitorInput,
   } from "../lib/api";
@@ -19,12 +20,21 @@
     connectRdpTab,
     connectVncTab,
     disconnectDesktopTab,
+    setDesktopSize,
+    setDesktopViewOnly,
+    setRdpClipboard,
     tabStatus,
     type Tab,
   } from "../lib/app.svelte";
   import { DesktopAudioPlayer } from "../lib/desktopAudio";
   import { cursorEventToCss } from "../lib/desktopCursor";
-  import { DesktopCanvasRenderer } from "../lib/desktopRenderer";
+  import {
+    DesktopCanvasRenderer,
+    desktopPreviews,
+    FrameTiming,
+    orderedFrames,
+    scaleForPixelRatio,
+  } from "../lib/desktopRenderer";
   import { isRtl, t } from "../lib/i18n.svelte";
   import { serializeRdpFile } from "../lib/rdpFile";
   import {
@@ -49,6 +59,8 @@
     domButtonsToVncMask,
     keyEventToKeysym,
     mapCanvasPoint,
+    rdpWheelEvents,
+    WheelAccumulator,
     XK_ALT_L,
     XK_CTRL_L,
     XK_DELETE,
@@ -71,6 +83,9 @@
     stats: 240,
   };
   const MAX_RECONNECT_ATTEMPTS = 6;
+  const WS_MAX_RETRIES = 8;
+  const WS_RETRY_BASE_MS = 250;
+  const WS_RETRY_MAX_MS = 5000;
 
   const RESOLUTION_PRESETS: readonly [number, number][] = [
     [1280, 720],
@@ -85,6 +100,7 @@
 
   let rootEl: HTMLDivElement | undefined = $state();
   let viewportEl: HTMLDivElement | undefined = $state();
+  let force2d = $state(false);
   let canvasEl: HTMLCanvasElement | undefined = $state();
 
   const isRdp = $derived(tab.kind === "rdp");
@@ -148,6 +164,7 @@
   let selectedMonitorIndices = $state<number[]>([]);
   let multiMonitorCount = $state(1);
   let primarySlice = $state<PrimarySlice | null>(null);
+  let yuvRgba: Uint8Array | undefined;
   let fbCanvas: HTMLCanvasElement | null = null;
   let fbCtx: CanvasRenderingContext2D | null = null;
   let canvasCtx: CanvasRenderingContext2D | null = null;
@@ -161,6 +178,7 @@
   let fullscreen = $state(false);
   let barPinned = $state(false);
   let barVisible = $state(false);
+  let barEl = $state<HTMLDivElement | null>(null);
 
   // Popovers & menus
   let openPopover = $state<PopoverKind | null>(null);
@@ -185,7 +203,6 @@
   let nativeRecording = false;
   let recordingPath = "";
   let mediaRecorder: MediaRecorder | null = null;
-  let recordedChunks: Blob[] = [];
   let recordTimer: ReturnType<typeof setInterval> | null = null;
 
   // Live session stats
@@ -194,12 +211,27 @@
   let bytesPerSec = $state(0);
   let codecName = $state<string | null>(null);
   let hwDecode = $state(false);
-  let hasBackendStats = false;
-  let framesInWindow = 0;
+  let hasBackendStats = $state(false);
+  let serverFps = $state(0);
+  let gfxBytesPerSec = $state(0);
+  let vncQuality = $state<string | null>(null);
+  /** Quality the user fixed for this VNC session; "auto" follows the link speed */
+  let vncQualityMode = $state<"auto" | "lossless" | "high" | "low">("auto");
+  const VNC_QUALITY_MODES = ["auto", "lossless", "high", "low"] as const;
+  let latencyMs = $state(0);
+  let jitterMs = $state(0);
+  /** Times the WebSocket frame stream dropped (queue full or closed) and fell back to IPC */
+  let streamDrops = $state(0);
+  const timing = new FrameTiming();
+  let engine = $state("");
+  let previewRevision = 0;
   let bytesInWindow = 0;
 
   let resizeTimer: ReturnType<typeof setTimeout> | null = null;
-  const heldKeys = new Set<number>();
+  const heldKeys = new Map<string, number>();
+  let dragPoint: { x: number; y: number } | null = null;
+  let online = $state(true);
+  let recordingBusy = $state(false);
   const heldRdpKeys = new Map<string, RdpScancode>();
   const heldUnicodeKeys = new Map<string, string>();
   const pointerButtons = (b: number) => (isRdp ? b & 0x1f : domButtonsToVncMask(b));
@@ -223,8 +255,8 @@
   }
 
   function formatBandwidth(bps: number): string {
-    if (bps >= 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(1)} MB/s`;
-    if (bps >= 1024) return `${(bps / 1024).toFixed(1)} KB/s`;
+    if (bps >= 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(1)} MiB/s`;
+    if (bps >= 1024) return `${(bps / 1024).toFixed(1)} KiB/s`;
     return `${bps} B/s`;
   }
 
@@ -290,18 +322,19 @@
     void (isRdp ? connectRdpTab(tab) : connectVncTab(tab));
   }
 
-  function disconnect(): Promise<void> {
+  async function disconnect(): Promise<void> {
     manualDisconnect = true;
     clearReconnectTimer();
     clearResizeTimer();
     cancelPendingMove();
-    stopRecording();
+    await stopRecording();
     releaseHeldKeys();
     if (isRdp && tab.connId && multiMonitorCount > 1) {
       api.desktopCloseMonitorWindows(tab.connId).catch(() => {});
     }
     multiMonitorCount = 1;
     primarySlice = null;
+    yuvRgba = undefined;
     fbCanvas = null;
     fbCtx = null;
     dispReady = false;
@@ -312,19 +345,20 @@
   }
 
   async function lockAndDisconnect(): Promise<void> {
-    if (!isRdp || !connected || !tab.connId) return;
+    if (!isRdp || !connected || !tab.connId || viewOnly) return;
     const connId = tab.connId;
     manualDisconnect = true;
     clearReconnectTimer();
     clearResizeTimer();
     cancelPendingMove();
-    stopRecording();
+    await stopRecording();
     releaseHeldKeys();
     if (multiMonitorCount > 1) {
       api.desktopCloseMonitorWindows(connId).catch(() => {});
     }
     multiMonitorCount = 1;
     primarySlice = null;
+    yuvRgba = undefined;
     fbCanvas = null;
     fbCtx = null;
     dispReady = false;
@@ -340,11 +374,12 @@
   }
 
   function toggleViewOnly(): void {
-    viewOnly = !viewOnly;
-    if (tab.vncMeta) {
-      tab.vncMeta = { ...tab.vncMeta, viewOnly };
+    if (!viewOnly) {
+      releasePointer();
+      releaseHeldKeys(true);
     }
-    if (viewOnly) releaseHeldKeys(true);
+    viewOnly = !viewOnly;
+    setDesktopViewOnly(tab, viewOnly);
   }
 
   function toggleAudioMute(): void {
@@ -401,6 +436,7 @@
   // Reset session-scoped state on unexpected disconnect
   $effect(() => {
     if (connected) return;
+    dragPoint = null;
     cancelPendingMove();
     audioPlayer.close();
     disposeRenderer();
@@ -408,6 +444,7 @@
     cliprdrReady = false;
     multiMonitorCount = 1;
     primarySlice = null;
+    yuvRgba = undefined;
     fbCanvas = null;
     fbCtx = null;
     remoteCursor = "default";
@@ -421,7 +458,21 @@
   $effect(() => {
     const connId = connected ? tab.connId : null;
     if (!connId) return;
-    (isRdp ? api.rdpSetViewOnly : api.vncSetViewOnly)(connId, viewOnly).catch(() => {});
+    (isRdp ? api.rdpSetViewOnly : api.vncSetViewOnly)(connId, viewOnly).catch((e) => {
+      if (tab.connId !== connId || !connected) return;
+      toast(errorText(e), "error");
+      if (viewOnly) void disconnect();
+    });
+  });
+
+  // Arka plandaki oturumların sistem panosunu değiştirmesini engelle.
+  $effect(() => {
+    if (!isRdp || !connected || !tab.connId || app.activeId === tab.id) return;
+    const connId = tab.connId;
+    void api.rdpSetClipboard(connId, false).catch(() => {});
+    return () => {
+      if (connected && tab.connId === connId) void api.rdpSetClipboard(connId, clipboardSync).catch(() => {});
+    };
   });
 
   // True fullscreen OS-level keyboard grab (Alt+Tab, Super)
@@ -452,10 +503,11 @@
     const timeoutMs = timeoutMin * 60_000;
     const iv = setInterval(() => {
       if (Date.now() - lastActivityAt >= timeoutMs) {
-        if (settings.desktopIdleAction === "lock" && isRdp) {
-          void sendRdpChord(RDP_WIN_L);
+        if (settings.desktopIdleAction === "lock" && isRdp && !viewOnly) {
           lastActivityAt = Date.now();
-          toast(t("desktop.idleTriggered"), "info");
+          void sendRdpChord(RDP_WIN_L).then((sent) => {
+            if (sent) toast(t("desktop.lockRequested"), "info");
+          });
         } else {
           disconnect();
           toast(t("desktop.idleTriggered"), "info");
@@ -474,7 +526,6 @@
       return;
     }
     const vaultUnlocked = app.vault === "unlocked";
-    const online = typeof navigator === "undefined" || navigator.onLine !== false;
     if (
       !manualDisconnect &&
       !tab.connecting &&
@@ -515,20 +566,30 @@
       codecName = null;
       hwDecode = false;
       hasBackendStats = false;
-      framesInWindow = 0;
+      serverFps = 0;
+      gfxBytesPerSec = 0;
+      vncQuality = null;
+      vncQualityMode = "auto";
+      latencyMs = 0;
+      jitterMs = 0;
+      streamDrops = 0;
+      timing.reset();
       bytesInWindow = 0;
       return;
     }
     const startedAt = Date.now();
+    let sampledAt = startedAt;
     durationSecs = 0;
     const iv = setInterval(() => {
       durationSecs = Math.floor((Date.now() - startedAt) / 1000);
-      if (!hasBackendStats) {
-        fps = framesInWindow;
-        bytesPerSec = bytesInWindow;
-      }
-      framesInWindow = 0;
+      const now = Date.now();
+      const factor = 1000 / Math.max(1, now - sampledAt);
+      sampledAt = now;
+      fps = Math.round((renderer?.takePresentedFrames() ?? 0) * factor);
+      bytesPerSec = Math.round(bytesInWindow * factor);
       bytesInWindow = 0;
+      latencyMs = Math.round(timing.latencyMs);
+      jitterMs = Math.round(timing.jitterMs);
     }, 1000);
     return () => clearInterval(iv);
   });
@@ -562,6 +623,28 @@
     return () => clearResizeTimer();
   });
 
+  // Pencere farklı ölçekli bir monitöre geçince RDP DPI'ını aynı oranda güncelle
+  $effect(() => {
+    if (!isRdp || typeof window.matchMedia !== "function") return;
+    let ratio = window.devicePixelRatio || 1;
+    let query: MediaQueryList | null = null;
+    const watch = () => {
+      query?.removeEventListener("change", onChange);
+      query = window.matchMedia(`(resolution: ${ratio}dppx)`);
+      query.addEventListener("change", onChange);
+    };
+    function onChange(): void {
+      const next = window.devicePixelRatio || 1;
+      if (next === ratio) return;
+      const scale = scaleForPixelRatio(dpiScale, ratio, next, DPI_OPTIONS);
+      ratio = next;
+      watch();
+      if (scale !== dpiScale) void applyDpiScale(scale);
+    }
+    watch();
+    return () => query?.removeEventListener("change", onChange);
+  });
+
   // Observe viewport dimensions
   $effect(() => {
     const el = viewportEl;
@@ -591,16 +674,60 @@
     }
     if (rendererOwner !== canvasEl || !renderer) {
       disposeRenderer();
-      renderer = new DesktopCanvasRenderer(canvasEl);
+      renderer = new DesktopCanvasRenderer(canvasEl, force2d);
+      if (renderer.needsFreshCanvas) {
+        const connId = tab.connId;
+        force2d = true;
+        void tick().then(() => {
+          if (!canvasEl || !connected || !connId || connId !== tab.connId) return;
+          if (isRdp) void api.rdpRepaint(connId).catch((e) => toast(errorText(e), "error"));
+          else requestRefresh();
+        });
+        return null;
+      }
+      renderer.setVisible(app.activeId === tab.id || recording);
       rendererOwner = canvasEl;
     }
     return renderer;
   }
 
   $effect(() => {
-    if (primarySlice) {
+    const visible = app.activeId === tab.id || recording;
+    renderer?.setVisible(visible);
+  });
+
+  $effect(() => {
+    const canvas = canvasEl;
+    const id = tab.id;
+    if (!canvas || !connected) return;
+    const revisions = new WeakMap<HTMLCanvasElement, number>();
+    desktopPreviews.set(id, (target) => {
+      if (revisions.get(target) === previewRevision) return;
+      if (!canvas.width || !canvas.height) return;
+      const ctx = target.getContext("2d");
+      if (!ctx) return;
+      renderer?.flush();
+      const ratio = Math.min(target.width / canvas.width, target.height / canvas.height);
+      const w = canvas.width * ratio;
+      const h = canvas.height * ratio;
+      ctx.clearRect(0, 0, target.width, target.height);
+      ctx.drawImage(canvas, (target.width - w) / 2, (target.height - h) / 2, w, h);
+      revisions.set(target, previewRevision);
+    });
+    const restore = () => {
       disposeRenderer();
-    }
+      if (!tab.connId) return;
+      if (isRdp) void api.rdpRepaint(tab.connId).catch((e) => toast(errorText(e), "error"));
+      else requestRefresh();
+    };
+    const lost = (e: Event) => e.preventDefault();
+    canvas.addEventListener("webglcontextlost", lost);
+    canvas.addEventListener("webglcontextrestored", restore);
+    return () => {
+      desktopPreviews.delete(id);
+      canvas.removeEventListener("webglcontextlost", lost);
+      canvas.removeEventListener("webglcontextrestored", restore);
+    };
   });
 
   function getCanvasCtx(): CanvasRenderingContext2D | null {
@@ -665,6 +792,7 @@
     const ctx = getCanvasCtx();
     if (!ctx) return;
     ctx.drawImage(fbCanvas, ix1, iy1, bw, bh, ix1 - ox, iy1 - oy, bw, bh);
+    renderer?.schedulePresent();
   }
 
   function applyFrame(data: Uint8Array): void {
@@ -675,7 +803,7 @@
       audioPlayer.enqueue(frame.sampleRate, frame.channels, frame.bitsPerSample, frame.pcm);
       return;
     }
-    framesInWindow += 1;
+    previewRevision += 1;
     bytesInWindow += data.byteLength;
     if (!canvasEl) return;
 
@@ -687,7 +815,6 @@
     }
 
     if (primarySlice && (!r || r.mode !== "webgl2")) {
-      if (renderer) disposeRenderer();
       if (frame.op === 3) {
         fbWidth = frame.w;
         fbHeight = frame.h;
@@ -700,9 +827,7 @@
         canvasEl.width = primarySlice.vw;
         canvasEl.height = primarySlice.vh;
         getCanvasCtx()?.clearRect(0, 0, canvasEl.width, canvasEl.height);
-        if (tab.vncMeta) {
-          tab.vncMeta = { ...tab.vncMeta, width: frame.w, height: frame.h };
-        }
+        setDesktopSize(tab, frame.w, frame.h);
         return;
       }
 
@@ -728,7 +853,7 @@
       if (frame.op === 6 || frame.op === 7) {
         const ctx = ensureFb(frame.x + frame.w, frame.y + frame.h);
         if (!ctx) return;
-        const rgba = yuvPlanesToRgba(
+        yuvRgba = yuvPlanesToRgba(
           frame.w,
           frame.h,
           frame.yPlane,
@@ -736,8 +861,9 @@
           frame.vPlane,
           frame.chromaW,
           frame.chromaH,
+          yuvRgba,
         );
-        ctx.putImageData(makeFrameImageData(ctx, rgba, frame.w, frame.h), frame.x, frame.y);
+        ctx.putImageData(makeFrameImageData(ctx, yuvRgba, frame.w, frame.h), frame.x, frame.y);
         blitPrimaryRect(frame.x, frame.y, frame.w, frame.h);
         return;
       }
@@ -760,9 +886,7 @@
       customW = frame.w;
       customH = frame.h;
       r.resize(frame.w, frame.h);
-      if (tab.vncMeta) {
-        tab.vncMeta = { ...tab.vncMeta, width: frame.w, height: frame.h };
-      }
+      setDesktopSize(tab, frame.w, frame.h);
       return;
     }
 
@@ -816,37 +940,80 @@
     }
   }
 
+  /** Tight JPEG tiles: the browser decodes them off the main thread; null for every other frame. */
+  function decodeJpegFrame(data: Uint8Array): Promise<() => void> | null {
+    if (data[0] !== 8 || typeof createImageBitmap !== "function") return null;
+    const frame = decodeVncFrame(data);
+    if (!frame || frame.op !== 8) return null;
+    const blob = new Blob([frame.jpeg as Uint8Array<ArrayBuffer>], { type: "image/jpeg" });
+    return createImageBitmap(blob).then((bitmap) => () => {
+      previewRevision += 1;
+      bytesInWindow += data.byteLength;
+      getRenderer()?.putImage(frame.x, frame.y, bitmap);
+      bitmap.close();
+    });
+  }
+
+  const orderedReceive = orderedFrames(applyFrame, decodeJpegFrame, () => {
+    if (tab.connId && !isRdp) void api.vncRequestRefresh(tab.connId, true).catch(() => {});
+  });
+  function receiveFrame(data: Uint8Array): void {
+    if (data[0] !== 4) timing.frame(performance.now());
+    orderedReceive(data);
+  }
+
   // Subscribe to binary frames from app.svelte.ts (+ localhost binary WebSocket for RDP)
   $effect(() => {
     const id = tab.id;
     const conn = tab.connId;
     if (!conn || !canvasEl) return;
-    const detachSink = attachDesktopFrameSink(id, applyFrame);
+    const detachSink = untrack(() => attachDesktopFrameSink(id, receiveFrame));
     let cancelled = false;
     let ws: WebSocket | null = null;
+    let wsRetryTimer: ReturnType<typeof setTimeout> | null = null;
+    let wsRetries = 0;
 
     if (isRdp && typeof WebSocket !== "undefined") {
       const attach = (api as { rdpWsAttach?: (connId: string) => Promise<{ port: number; token: string }> }).rdpWsAttach;
-      attach
-        ?.(conn)
-        ?.then(({ port, token }) => {
-          if (cancelled || !port || !token) return;
-          const sock = new WebSocket(`ws://127.0.0.1:${port}/?token=${encodeURIComponent(token)}`);
-          sock.binaryType = "arraybuffer";
-          sock.onmessage = (ev) => {
-            if (ev.data instanceof ArrayBuffer) {
-              applyFrame(new Uint8Array(ev.data));
-            }
-          };
-          ws = sock;
-        })
-        .catch(() => {
-          // Fallback: Tauri Channel sink continues delivering frames
-        });
+      // Soket koparsa kareler Tauri kanalından akmaya devam eder; geri dönüşü artan beklemeyle yeniden dener.
+      const openWs = (): void => {
+        wsRetryTimer = null;
+        attach
+          ?.(conn)
+          ?.then(({ port, token }) => {
+            if (cancelled || !port || !token) return;
+            const sock = new WebSocket(`ws://127.0.0.1:${port}/?token=${encodeURIComponent(token)}`);
+            sock.binaryType = "arraybuffer";
+            sock.onopen = () => {
+              wsRetries = 0;
+            };
+            sock.onmessage = (ev) => {
+              if (!cancelled && tab.connId === conn && ev.data instanceof ArrayBuffer) {
+                receiveFrame(new Uint8Array(ev.data));
+              }
+            };
+            sock.onclose = () => {
+              if (cancelled || tab.connId !== conn || ws !== sock) return;
+              ws = null;
+              streamDrops += 1;
+              void api.rdpRepaint(conn).catch((e) => toast(errorText(e), "error"));
+              if (wsRetries < WS_MAX_RETRIES) {
+                wsRetryTimer = setTimeout(openWs, Math.min(WS_RETRY_MAX_MS, WS_RETRY_BASE_MS * 2 ** wsRetries));
+                wsRetries += 1;
+              }
+            };
+            ws = sock;
+          })
+          .catch(() => {
+            // Oturum kapanmış ya da sunucu yok: Tauri kanalı kareleri taşımaya devam eder
+          });
+      };
+      openWs();
     }
 
     return () => {
       cancelled = true;
+      if (wsRetryTimer) clearTimeout(wsRetryTimer);
       if (ws) {
         try {
           ws.close();
@@ -874,6 +1041,10 @@
     };
 
     if (isRdp) {
+      track(listen<string>("rdp-monitor-activity", (e) => {
+        if (tab.connId === e.payload) lastActivityAt = Date.now();
+      }));
+      void api.rdpEmbeddedEngine().then((name) => (engine = name)).catch(() => {});
       track(
         onRdpCapabilities((e) => {
           if (!tab.connId || e.connId !== tab.connId) return;
@@ -885,18 +1056,10 @@
         onRdpStats((e) => {
           if (!tab.connId || e.connId !== tab.connId) return;
           hasBackendStats = true;
-          fps = e.fps;
-          bytesPerSec = e.wireBytesPerSec;
+          serverFps = e.fps;
+          gfxBytesPerSec = e.wireBytesPerSec;
           codecName = e.codec;
           hwDecode = e.hwDecode;
-        }),
-      );
-      track(
-        onRdpClipboard((e) => {
-          if (!tab.connId || e.connId !== tab.connId || !clipboardSync) return;
-          if (e.text && navigator.clipboard?.writeText) {
-            navigator.clipboard.writeText(e.text).catch(() => {});
-          }
         }),
       );
       track(
@@ -910,6 +1073,7 @@
           if (!tab.connId || e.connId !== tab.connId || applyingMultiMonitor) return;
           multiMonitorCount = 1;
           primarySlice = null;
+          yuvRgba = undefined;
           fbCanvas = null;
           fbCtx = null;
           const targetW = viewW >= 320 ? clampEven(viewW, 640, 3840) : fbWidth || 1280;
@@ -919,19 +1083,27 @@
       );
     } else {
       track(
-        onVncClipboard((e) => {
-          if (!tab.connId || e.connId !== tab.connId || !clipboardSync) return;
-          if (!e.text) return;
-          if (navigator.clipboard?.writeText) {
-            navigator.clipboard.writeText(e.text).catch(() => {
-              api.desktopClipboardWrite(e.text).catch(() => {});
-            });
-          } else {
-            api.desktopClipboardWrite(e.text).catch(() => {});
-          }
+        onVncStats((e) => {
+          if (!tab.connId || e.connId !== tab.connId) return;
+          hasBackendStats = true;
+          serverFps = Math.round(e.fps);
+          gfxBytesPerSec = e.wireBytesPerSec;
+          codecName = e.encoding;
+          vncQuality = e.quality;
         }),
       );
     }
+    const listenClipboard = isRdp ? onRdpClipboard : onVncClipboard;
+    track(listenClipboard((e) => {
+      if (!e.text || !clipboardSync || !canSendClipboard(e.connId)) return;
+      const writeNative = () => {
+        if (!disposed && clipboardSync && canSendClipboard(e.connId)) {
+          void api.desktopClipboardWrite(e.text).catch(() => {});
+        }
+      };
+      if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(e.text).catch(writeNative);
+      else writeNative();
+    }));
 
     const onFsChange = () => {
       fullscreen = !!rootEl && document.fullscreenElement === rootEl;
@@ -974,6 +1146,7 @@
 
   function sendPointer(clientX: number, clientY: number, buttons: number, wheelDelta = 0, wheelX = 0): void {
     if (!connected || !tab.connId || viewOnly || !canvasEl) return;
+    dragPoint = buttons ? { x: clientX, y: clientY } : null;
     const { x, y } = mapPointerToRemote(clientX, clientY);
     if (isRdp) {
       api.rdpPointer(tab.connId, x, y, buttons, wheelDelta, wheelX || undefined).catch(() => {});
@@ -1000,6 +1173,7 @@
   }
 
   function onMouseMove(e: MouseEvent): void {
+    lastActivityAt = Date.now();
     if (!connected || !tab.connId || viewOnly || !canvasEl) return;
     pendingMove = { clientX: e.clientX, clientY: e.clientY, buttons: pointerButtons(e.buttons) };
     if (moveRafId === null) {
@@ -1018,6 +1192,7 @@
     if (viewOnly) return;
     e.preventDefault();
     cancelPendingMove();
+    timing.input(performance.now());
     sendPointer(e.clientX, e.clientY, pointerButtons(e.buttons));
   }
 
@@ -1033,28 +1208,37 @@
     sendPointer(e.clientX, e.clientY, pointerButtons(e.buttons));
   }
 
+  const wheel = new WheelAccumulator();
+  /** At most this many VNC wheel clicks per event, so a fast flick cannot flood the server. */
+  const VNC_WHEEL_MAX = 8;
+
   function onWheel(e: WheelEvent): void {
     lastActivityAt = Date.now();
     if (!connected || !tab.connId || viewOnly || !canvasEl) return;
     e.preventDefault();
     cancelPendingMove();
     const base = pointerButtons(e.buttons);
+    dragPoint = base ? { x: e.clientX, y: e.clientY } : null;
     const { x, y } = mapPointerToRemote(e.clientX, e.clientY);
+    const speed = settings.desktopScrollSpeed;
+    timing.input(performance.now());
     if (isRdp) {
-      const wheelDelta = e.deltaY < 0 ? 120 : e.deltaY > 0 ? -120 : 0;
-      const wheelX = e.deltaX < 0 ? -120 : e.deltaX > 0 ? 120 : 0;
-      if (!wheelDelta && !wheelX) return;
-      api.rdpPointer(tab.connId, x, y, base, wheelDelta, wheelX || undefined).catch(() => {});
+      for (const [vy, vx] of rdpWheelEvents(wheel, e, speed)) {
+        api.rdpPointer(tab.connId, x, y, base, vy, vx || undefined).catch(() => {});
+      }
       return;
     }
-    let wheelBit = 0;
-    if (e.deltaY < 0) wheelBit = 8;
-    else if (e.deltaY > 0) wheelBit = 16;
-    else if (e.deltaX < 0) wheelBit = 32;
-    else if (e.deltaX > 0) wheelBit = 64;
-    if (!wheelBit) return;
-    api.vncPointer(tab.connId, x, y, base | wheelBit).catch(() => {});
-    api.vncPointer(tab.connId, x, y, base).catch(() => {});
+    const steps = wheel.take(e.deltaX, e.deltaY, e.deltaMode, speed, 1);
+    for (const [count, negBit, posBit] of [
+      [steps.y, 8, 16],
+      [steps.x, 32, 64],
+    ] as const) {
+      const bit = count < 0 ? negBit : posBit;
+      for (let i = 0; i < Math.min(VNC_WHEEL_MAX, Math.abs(count)); i += 1) {
+        api.vncPointer(tab.connId, x, y, base | bit).catch(() => {});
+        api.vncPointer(tab.connId, x, y, base).catch(() => {});
+      }
+    }
   }
 
   function releaseHeldKeys(notifyRdp = false): void {
@@ -1065,7 +1249,7 @@
       return;
     }
     const connId = tab.connId;
-    for (const sym of heldKeys) {
+    for (const sym of heldKeys.values()) {
       api.vncKey(connId, sym, false).catch(() => {});
     }
     heldKeys.clear();
@@ -1093,6 +1277,7 @@
 
   function onKeyDown(e: KeyboardEvent): void {
     lastActivityAt = Date.now();
+    if (connected && !viewOnly) timing.input(performance.now());
     audioPlayer.unlock();
     if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && e.key === "Home") {
       e.preventDefault();
@@ -1100,6 +1285,11 @@
       api.desktopSetKeyboardGrab(false).catch(() => {});
       releaseHeldKeys(true);
       canvasEl?.blur();
+      // Tam ekranda araç çubuğuna klavyeyle ulaşılabilsin
+      if (fullscreen) {
+        barVisible = true;
+        void tick().then(() => barEl?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus());
+      }
       return;
     }
     if (isRdp && connected && !viewOnly && e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && e.code === "KeyL") {
@@ -1141,11 +1331,11 @@
       api.rdpKey(tab.connId, sc.scancode, sc.extended, true).catch(() => {});
       return;
     }
-    const sym = keyEventToKeysym(e);
+    const sym = heldKeys.get(e.code || e.key) ?? keyEventToKeysym(e);
     if (sym === null) return;
     e.preventDefault();
     e.stopPropagation();
-    heldKeys.add(sym);
+    heldKeys.set(e.code || e.key, sym);
     api.vncKey(tab.connId, sym, true).catch(() => {});
   }
 
@@ -1175,33 +1365,44 @@
       api.rdpKey(tab.connId, sc.scancode, sc.extended, false).catch(() => {});
       return;
     }
-    const sym = keyEventToKeysym(e);
+    const sym = heldKeys.get(e.code || e.key) ?? keyEventToKeysym(e);
     if (sym === null) return;
     e.preventDefault();
     e.stopPropagation();
-    heldKeys.delete(sym);
+    heldKeys.delete(e.code || e.key);
     api.vncKey(tab.connId, sym, false).catch(() => {});
   }
 
   async function sendKeyChord(keysyms: number[]): Promise<void> {
     if (!connected || !tab.connId || viewOnly) return;
     const connId = tab.connId;
+    const pressed: number[] = [];
     try {
-      for (const sym of keysyms) await api.vncKey(connId, sym, true);
-      for (const sym of [...keysyms].reverse()) await api.vncKey(connId, sym, false);
+      for (const sym of keysyms) {
+        await api.vncKey(connId, sym, true);
+        pressed.push(sym);
+      }
+      while (pressed.length) {
+        await api.vncKey(connId, pressed[pressed.length - 1], false);
+        pressed.pop();
+      }
     } catch (e) {
+      for (const sym of pressed.reverse()) await api.vncKey(connId, sym, false).catch(() => {});
       toast(errorText(e), "error");
     }
   }
 
-  async function sendRdpChord(seq: readonly RdpScancode[]): Promise<void> {
-    if (!connected || !tab.connId || viewOnly) return;
+  async function sendRdpChord(seq: readonly RdpScancode[]): Promise<boolean> {
+    if (!connected || !tab.connId || viewOnly) return false;
     const connId = tab.connId;
     try {
       for (const sc of seq) await api.rdpKey(connId, sc.scancode, sc.extended, true);
       for (const sc of [...seq].reverse()) await api.rdpKey(connId, sc.scancode, sc.extended, false);
+      return true;
     } catch (e) {
+      void api.rdpReleaseAll(connId).catch(() => {});
       toast(errorText(e), "error");
+      return false;
     }
   }
 
@@ -1224,7 +1425,7 @@
   async function runQuickMacro(cmd: string): Promise<void> {
     if (!isRdp || !connected || !tab.connId || viewOnly) return;
     const connId = tab.connId;
-    await sendRdpChord(RDP_WIN_R);
+    if (!(await sendRdpChord(RDP_WIN_R))) return;
     await new Promise((r) => setTimeout(r, 350));
     if (!connected || tab.connId !== connId) return;
     try {
@@ -1237,7 +1438,7 @@
   let lastOsClipSyncAt = 0;
 
   function syncOsClipboardToRemote(force = false): void {
-    if (!isRdp || !connected || !tab.connId || !clipboardSync) return;
+    if (!isRdp || !connected || !tab.connId || viewOnly || !clipboardSync || app.activeId !== tab.id) return;
     const now = Date.now();
     if (!force && now - lastOsClipSyncAt < 350) return;
     lastOsClipSyncAt = now;
@@ -1257,15 +1458,21 @@
     return "";
   }
 
+  function canSendClipboard(connId: string): boolean {
+    return connected && tab.connId === connId && !viewOnly && app.activeId === tab.id;
+  }
+
   async function typeClipboard(): Promise<void> {
-    if (!connected || !tab.connId || viewOnly) return;
+    const connId = tab.connId;
+    if (!connId || !canSendClipboard(connId)) return;
     try {
       const text = await readLocalClipboard();
-      if (!text) return;
+      if (!text || !canSendClipboard(connId)) return;
       if (isRdp) {
-        await api.rdpTypeText(tab.connId, text);
+        await api.rdpTypeText(connId, text);
       } else {
         for (const ch of text.replace(/\r\n/g, "\n")) {
+          if (!canSendClipboard(connId)) return;
           const sym =
             ch === "\n" || ch === "\r"
               ? 0xff0d
@@ -1273,8 +1480,8 @@
                 ? 0xff09
                 : keyEventToKeysym({ key: ch, code: "", location: 0 });
           if (sym !== null) {
-            await api.vncKey(tab.connId, sym, true);
-            await api.vncKey(tab.connId, sym, false);
+            await api.vncKey(connId, sym, true);
+            await api.vncKey(connId, sym, false);
           }
         }
       }
@@ -1285,13 +1492,15 @@
   }
 
   async function syncClipboard(): Promise<void> {
-    if (!connected || !tab.connId) return;
+    if (!connected || !tab.connId || viewOnly) return;
+    const connId = tab.connId;
     try {
       const text = await readLocalClipboard();
+      if (!text || !canSendClipboard(connId)) return;
       if (isRdp) {
-        await api.rdpClipboardSend(tab.connId, text);
+        await api.rdpClipboardSend(connId, text);
       } else {
-        await api.vncClipboard(tab.connId, text);
+        await api.vncClipboard(connId, text);
       }
       toast(t("desktop.clipboardSent"), "success");
     } catch (e) {
@@ -1309,6 +1518,7 @@
     }
     try {
       await api.rdpSetClipboard(tab.connId, next);
+      setRdpClipboard(tab, next);
       clipboardSync = next;
       toast(t(next ? "desktop.clipboardSyncOn" : "desktop.clipboardSyncOff"), "success");
     } catch (e) {
@@ -1346,8 +1556,9 @@
       let path: string | null = null;
       try {
         path = await api.desktopResolveCapturePath("screenshot", filename, customDir);
-      } catch {
-        path = null;
+      } catch (e) {
+        toast(errorText(e), "error");
+        return;
       }
       if (typeof path === "string" && path.length > 0) {
         const b64 = url.replace(/^data:image\/png;base64,/, "");
@@ -1400,7 +1611,18 @@
   }
 
   async function startRecording(): Promise<void> {
-    if (!canvasEl || !connected || recording) return;
+    if (!canvasEl || !connected || recording || recordingBusy) return;
+    recordingBusy = true;
+    try {
+      await beginRecording();
+    } finally {
+      recordingBusy = false;
+    }
+  }
+
+  async function beginRecording(): Promise<void> {
+    if (!canvasEl || !connected) return;
+    const connId = tab.connId;
     const filename = `${safeFilenameBase()}-${Date.now()}.mp4`;
     if (isRdp && tab.connId) {
       const customDir = (settings as { desktopCaptureDir?: string }).desktopCaptureDir || undefined;
@@ -1412,7 +1634,12 @@
       }
       if (typeof path === "string" && path.length > 0) {
         try {
-          await api.rdpRecordStart(tab.connId, path);
+          if (!connId || tab.connId !== connId || !connected) return;
+          await api.rdpRecordStart(connId, path);
+          if (tab.connId !== connId || !connected || !canvasEl) {
+            await api.rdpRecordStop(connId).catch(() => {});
+            return;
+          }
           recordingPath = path;
           nativeRecording = true;
           recording = true;
@@ -1421,18 +1648,23 @@
             recordSecs += 1;
           }, 1000);
           return;
-        } catch {
+        } catch (e) {
           recordingPath = "";
-          // Fall back to browser MediaRecorder if ffmpeg is unavailable
+          if (e !== "desktop.recordUnsupported") {
+            toast(errorText(e), "error");
+            return;
+          }
         }
       }
     }
+    if (!canvasEl || !connected || tab.connId !== connId) return;
     if (typeof MediaRecorder === "undefined" || typeof canvasEl.captureStream !== "function") {
       toast(t("desktop.recordUnsupported"), "error");
       return;
     }
+    let stream: MediaStream | undefined;
     try {
-      const stream = canvasEl.captureStream(30);
+      stream = canvasEl.captureStream(30);
       const candidates = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4;codecs=avc1", "video/mp4"];
       const picked =
         typeof MediaRecorder.isTypeSupported === "function"
@@ -1441,22 +1673,53 @@
       const rec = picked ? new MediaRecorder(stream, { mimeType: picked }) : new MediaRecorder(stream);
       const actualMime = rec.mimeType || picked || "video/webm";
       const ext = actualMime.includes("mp4") ? "mp4" : "webm";
-      recordedChunks = [];
-      rec.ondataavailable = (ev) => {
-        if (ev.data.size > 0) recordedChunks.push(ev.data);
+      let fileId: string;
+      let path: string;
+      try {
+        const customDir = (settings as { desktopCaptureDir?: string }).desktopCaptureDir || undefined;
+        path = await api.desktopResolveCapturePath("recording", `${safeFilenameBase()}-${Date.now()}.${ext}`, customDir);
+        fileId = await api.desktopRecordOpen(path);
+      } catch (e) {
+        stream.getTracks().forEach((track) => track.stop());
+        toast(errorText(e), "error");
+        return;
+      }
+      if (!canvasEl || !connected || tab.connId !== connId) {
+        stream.getTracks().forEach((track) => track.stop());
+        void api.desktopRecordClose(fileId).catch(() => {});
+        return;
+      }
+      // Parçalar sırayla diske yazılır: uzun kayıtta bellekte yalnız yazılmayı bekleyen parça kalır.
+      let writes: Promise<void> = Promise.resolve();
+      let failed = false;
+      const fail = () => {
+        if (failed) return;
+        failed = true;
+        toast(t("err.rdp.recordFailed"), "error");
+        if (mediaRecorder === rec) void stopRecording();
       };
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size === 0 || failed) return;
+        const chunk = ev.data;
+        writes = writes
+          .then(async () => {
+            if (!failed) await api.desktopRecordWrite(fileId, await chunk.arrayBuffer());
+          })
+          .catch(fail);
+      };
+      rec.onerror = fail;
       rec.onstop = () => {
-        const blob = new Blob(recordedChunks, { type: actualMime });
-        recordedChunks = [];
-        if (blob.size > 0) {
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = `${safeFilenameBase()}-${Date.now()}.${ext}`;
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(url), 10_000);
-          toast(t("desktop.recordSaved"), "success");
-        }
+        if (mediaRecorder === rec) void stopRecording();
+        void writes
+          .then(() => api.desktopRecordClose(fileId))
+          .then(
+            () => {
+              if (!failed) toastSavedFile(t("desktop.recordSaved"), path);
+            },
+            () => {
+              if (!failed) toast(t("err.rdp.recordFailed"), "error");
+            },
+          );
       };
       rec.start(1000);
       nativeRecording = false;
@@ -1467,11 +1730,12 @@
         recordSecs += 1;
       }, 1000);
     } catch {
+      stream?.getTracks().forEach((track) => track.stop());
       toast(t("desktop.recordUnsupported"), "error");
     }
   }
 
-  function stopRecording(): void {
+  async function stopRecording(): Promise<void> {
     if (recordTimer) {
       clearInterval(recordTimer);
       recordTimer = null;
@@ -1480,15 +1744,17 @@
       nativeRecording = false;
       const savedPath = recordingPath;
       recordingPath = "";
-      if (tab.connId) {
-        api.rdpRecordStop(tab.connId).catch(() => {});
-      }
+      recordingBusy = true;
       recording = false;
       recordSecs = 0;
-      if (savedPath) {
+      try {
+        if (!tab.connId) throw new Error("err.rdp.closed");
+        await api.rdpRecordStop(tab.connId);
         toastSavedFile(t("desktop.recordSaved"), savedPath);
-      } else {
-        toast(t("desktop.recordSaved"), "success");
+      } catch {
+        toast(t("err.rdp.recordFailed"), "error");
+      } finally {
+        recordingBusy = false;
       }
       return;
     }
@@ -1571,6 +1837,7 @@
   // Resolution & DPI actions
   async function applyResolution(w: number, h: number, mode: ScaleMode = "fit"): Promise<void> {
     if (!connected || !tab.connId || !isRdp) return;
+    if (multiMonitorCount > 1) return;
     const ew = clampEven(w, 640, 3840);
     const eh = clampEven(h, 480, 2160);
     scaleMode = mode;
@@ -1590,7 +1857,20 @@
     sendAutoResize(true);
   }
 
+  async function setVncQuality(mode: typeof vncQualityMode): Promise<void> {
+    if (!tab.connId) return;
+    const previous = vncQualityMode;
+    vncQualityMode = mode;
+    try {
+      await api.vncSetQuality(tab.connId, mode === "auto" ? null : mode);
+    } catch (e) {
+      vncQualityMode = previous;
+      toast(errorText(e), "error");
+    }
+  }
+
   async function applyDpiScale(dpi: number): Promise<void> {
+    if (multiMonitorCount > 1) return;
     dpiScale = dpi;
     if (!connected || !tab.connId || !isRdp) return;
     try {
@@ -1637,6 +1917,17 @@
   }
 
   let applyingMultiMonitor = false;
+  let configuredMonitorSession: string | null = null;
+  $effect(() => {
+    const conn = tab.connId;
+    if (!isRdp || !connected || !dispReady || !profile?.rdpMultiMonitor || !conn || configuredMonitorSession === conn) return;
+    configuredMonitorSession = conn;
+    void loadMonitors().then(() => {
+      if (connected && tab.connId === conn && monitors.length > 1 && !applyingMultiMonitor) {
+        void applyMultiMonitor(monitors);
+      }
+    });
+  });
 
   async function applyMultiMonitor(chosen: MonitorInfo[]): Promise<void> {
     if (!connected || !tab.connId || !isRdp || chosen.length === 0) return;
@@ -1680,7 +1971,6 @@
           protected: settings.contentProtection,
         });
       }
-      disposeRenderer();
       primarySlice = {
         ox: primaryMon.x - minX,
         oy: primaryMon.y - minY,
@@ -1692,10 +1982,15 @@
         canvasEl.height = primarySlice.vh;
       }
       multiMonitorCount = chosen.length;
+      if (renderer?.mode === "webgl2") {
+        renderer.setCrop(primarySlice.ox, primarySlice.oy, primarySlice.vw, primarySlice.vh);
+      }
+      await api.rdpRepaint(connId).catch(() => {});
       if (rootEl && !document.fullscreenElement) {
         rootEl.requestFullscreen?.().catch(() => {});
       }
     } catch (e) {
+      if (tab.connId === connId) await exitMultiMonitor();
       toast(errorText(e), "error");
     } finally {
       applyingMultiMonitor = false;
@@ -1710,6 +2005,7 @@
       await api.desktopCloseMonitorWindows(connId).catch(() => {});
       multiMonitorCount = 1;
       primarySlice = null;
+      yuvRgba = undefined;
       fbCanvas = null;
       fbCtx = null;
       const targetW = viewW >= 320 ? clampEven(viewW, 640, 3840) : fbWidth || 1280;
@@ -1837,6 +2133,7 @@
       items.push(
         {
           label: t("desktop.lockAndDisconnect"),
+          disabled: viewOnly,
           icon: "lock",
           sep: true,
           run: () => void lockAndDisconnect(),
@@ -1900,6 +2197,7 @@
       },
       {
         label: t("desktop.syncClipboard"),
+        disabled: viewOnly,
         icon: "copy",
         run: () => void syncClipboard(),
       },
@@ -1978,7 +2276,14 @@
     suppressNextCanvasClick = true;
   }
 
-  function onWindowMouseUp(): void {
+  function releasePointer(): void {
+    cancelPendingMove();
+    if (dragPoint) sendPointer(dragPoint.x, dragPoint.y, 0);
+    dragPoint = null;
+  }
+
+  function onWindowMouseUp(e: MouseEvent): void {
+    if (dragPoint && e.target !== canvasEl) onMouseUp(e);
     suppressNextCanvasClick = false;
   }
 
@@ -2006,6 +2311,8 @@
   onkeydown={onWindowKeyDown}
   onpointerdown={onWindowPointerDown}
   onmouseup={onWindowMouseUp}
+  bind:online
+  onblur={releasePointer}
   onresize={onWindowResize}
 />
 
@@ -2025,7 +2332,7 @@
             aria-label={t("desktop.resolution")}
             aria-expanded={openPopover === "resolution"}
             title={t("desktop.resolution")}
-            disabled={!connected}
+            disabled={!connected || multiMonitorCount > 1}
             onclick={(e) => togglePopover("resolution", e.currentTarget, false)}
             dir="ltr"
           >
@@ -2249,16 +2556,20 @@
   {:else}
     <!-- Floating auto-hide fullscreen toolbar -->
     <div
-      class="fixed top-0 left-1/2 z-40 -translate-x-1/2 transition-all duration-200 {barPinned ||
+      class="fixed top-0 left-1/2 z-40 -translate-x-1/2 focus-within:translate-y-0 focus-within:opacity-100 focus-within:pointer-events-auto transition-all duration-200 {barPinned ||
       barVisible ||
       !!activeMenu
         ? 'translate-y-0 opacity-100'
         : 'pointer-events-none -translate-y-full opacity-0'}"
+      onfocusin={() => (barVisible = true)}
       onmouseleave={() => {
         if (!barPinned && !activeMenu) barVisible = false;
       }}
     >
       <div
+        bind:this={barEl}
+        role="toolbar"
+        aria-label={t("desktop.fullscreen")}
         class="flex items-center gap-1.5 rounded-b-lg border border-t-0 border-line bg-raised/95 px-2.5 py-1 shadow-pop backdrop-blur-md"
       >
         <button
@@ -2275,7 +2586,23 @@
         {#if fbWidth > 0 && fbHeight > 0}
           <span class="badge font-mono text-[10px]" dir="ltr">{fbWidth}×{fbHeight}</span>
         {/if}
+        {#if connected}
+          <span class="badge font-mono text-[10px]" dir="ltr" title={t("desktop.statsLatency")}>
+            {fps} FPS{#if latencyMs > 0} · {latencyMs} ms{/if}
+          </span>
+        {/if}
         <span class="toolbar-sep" aria-hidden="true"></span>
+        <button
+          type="button"
+          class="btn-icon {keyboardGrab ? 'text-link' : ''}"
+          aria-label={t("desktop.keyboardGrab")}
+          aria-pressed={keyboardGrab}
+          title={t("desktop.keyboardGrab")}
+          disabled={!connected || viewOnly}
+          onclick={() => (keyboardGrab = !keyboardGrab)}
+        >
+          <Icon name="lock" size={14} />
+        </button>
         <button
           type="button"
           class="btn-icon"
@@ -2642,7 +2969,23 @@
         <dd class="text-end font-mono text-fg" dir="ltr">{fps}</dd>
 
         <dt class="text-muted">{t("desktop.statsBandwidth")}</dt>
-        <dd class="text-end font-mono text-fg" dir="ltr">{formatBandwidth(bytesPerSec)}</dd>
+        <dd class="text-end font-mono text-fg" dir="ltr">{formatBandwidth(bytesPerSec)} · IPC</dd>
+        {#if latencyMs > 0 || jitterMs > 0}
+          <dt class="text-muted">{t("desktop.statsLatency")}</dt>
+          <dd class="text-end font-mono text-fg" dir="ltr">{latencyMs} ms · ±{jitterMs} ms</dd>
+        {/if}
+        {#if streamDrops > 0}
+          <dt class="text-muted">{t("desktop.statsStreamDrops")}</dt>
+          <dd class="text-end font-mono text-fg" dir="ltr">{streamDrops}</dd>
+        {/if}
+        {#if hasBackendStats}
+          <dt class="text-muted">{isRdp ? "GFX" : "RFB"}</dt>
+          <dd class="text-end font-mono text-fg" dir="ltr">{serverFps} FPS · {formatBandwidth(gfxBytesPerSec)}</dd>
+        {/if}
+        {#if engine}
+          <dt class="text-muted">{t("profile.rdpEngine")}</dt>
+          <dd class="text-end font-mono text-fg">{engine}</dd>
+        {/if}
 
         <dt class="text-muted">{t("desktop.statsResolution")}</dt>
         <dd class="text-end font-mono text-fg" dir="ltr">
@@ -2652,7 +2995,24 @@
         {#if isRdp}
           <dt class="text-muted">{t("desktop.statsQuality")}</dt>
           <dd class="text-end font-mono text-fg">
-            {tab.rdpReq?.quality ?? profile?.rdpQuality ?? "balanced"}{#if codecName} · {codecName}{#if hwDecode} (HW){/if}{/if}
+            {tab.rdpReq?.quality ?? profile?.rdpQuality ?? "balanced"}{codecName ? ` · ${codecName}${hwDecode ? " (HW)" : ""}` : ""}
+          </dd>
+        {:else}
+          <dt><label class="text-muted" for="vnc-quality-{tab.id}">{t("desktop.statsQuality")}</label></dt>
+          <dd class="flex flex-col items-end gap-1">
+            <select
+              id="vnc-quality-{tab.id}"
+              class="field field-sm w-full text-xs"
+              value={vncQualityMode}
+              onchange={(e) => void setVncQuality(e.currentTarget.value as typeof vncQualityMode)}
+            >
+              {#each VNC_QUALITY_MODES as mode (mode)}
+                <option value={mode}>{t(`desktop.vncQuality.${mode}`)}</option>
+              {/each}
+            </select>
+            {#if vncQuality}
+              <span class="font-mono text-fg">{vncQuality}{codecName ? ` · ${codecName}` : ""}</span>
+            {/if}
           </dd>
         {/if}
 
@@ -2680,33 +3040,36 @@
       : 'items-center justify-center overflow-hidden'}"
   >
     {#if connected}
-      <canvas
-        bind:this={canvasEl}
-        tabindex="0"
-        data-desktop-capture={keyboardGrab && !viewOnly ? "" : undefined}
-        aria-label={t("desktop.canvasLabel", { target })}
-        class="block outline-none focus-visible:ring-1 focus-visible:ring-primary-500 {viewportScrollable
-          ? 'm-auto shrink-0'
-          : 'max-h-full max-w-full'}"
-        style={canvasStyle}
-        onmouseenter={() => syncOsClipboardToRemote()}
-        onmousemove={onMouseMove}
-        onmousedown={onMouseDown}
-        onmouseup={onMouseUp}
-        onwheel={onWheel}
-        oncontextmenu={(e) => e.preventDefault()}
-        onkeydown={onKeyDown}
-        onkeyup={onKeyUp}
-        onfocus={() => {
-          captured = true;
-          needsLockSync = true;
-          syncOsClipboardToRemote(true);
-        }}
-        onblur={() => {
-          captured = false;
-          releaseHeldKeys(true);
-        }}
-      ></canvas>
+      {#key force2d}
+        <canvas
+          bind:this={canvasEl}
+          tabindex="0"
+          data-desktop-capture={keyboardGrab && !viewOnly ? "" : undefined}
+          aria-label={t("desktop.canvasLabel", { target })}
+          class="block outline-none focus-visible:ring-1 focus-visible:ring-primary-500 {viewportScrollable
+            ? 'm-auto shrink-0'
+            : 'max-h-full max-w-full'}"
+          style={canvasStyle}
+          onmouseenter={() => syncOsClipboardToRemote()}
+          onmousemove={onMouseMove}
+          onmousedown={onMouseDown}
+          onmouseup={onMouseUp}
+          onwheel={onWheel}
+          oncontextmenu={(e) => e.preventDefault()}
+          onkeydown={onKeyDown}
+          onkeyup={onKeyUp}
+          onfocus={() => {
+            captured = true;
+            needsLockSync = true;
+            syncOsClipboardToRemote(true);
+          }}
+          onblur={() => {
+            captured = false;
+            releasePointer();
+            releaseHeldKeys(true);
+          }}
+        ></canvas>
+      {/key}
     {:else}
       <div class="grid h-full w-full place-items-center text-sm text-muted">
         {#if tab.connecting}

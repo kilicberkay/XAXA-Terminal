@@ -967,10 +967,14 @@ static UINT xaxa_clip_server_format_data_request(
     size_t wide_chars = 0;
 
     EnterCriticalSection(&xctx->clip_lock);
-    if (xctx->clipboard_enabled &&
-        request->requestedFormatId == XAXA_CF_UNICODETEXT &&
+    if (request->requestedFormatId == XAXA_CF_UNICODETEXT &&
         xctx->local_clip_utf8) {
         wide = ConvertUtf8NToWCharAlloc(xctx->local_clip_utf8, xctx->local_clip_len, &wide_chars);
+        if (!xctx->clipboard_enabled) {
+            free(xctx->local_clip_utf8);
+            xctx->local_clip_utf8 = NULL;
+            xctx->local_clip_len = 0;
+        }
     }
     LeaveCriticalSection(&xctx->clip_lock);
 
@@ -2625,16 +2629,13 @@ static void drain_commands(XaxaRdpContext* xctx) {
                 break;
             case CMD_CLIPBOARD_SEND: {
                 EnterCriticalSection(&xctx->clip_lock);
-                uint8_t enabled = xctx->clipboard_enabled;
-                if (enabled) {
-                    free(xctx->local_clip_utf8);
-                    xctx->local_clip_utf8 = cmd->u.clip.utf8;
-                    xctx->local_clip_len = cmd->u.clip.len;
-                    cmd->u.clip.utf8 = NULL; /* transferred ownership */
-                    cmd->u.clip.len = 0;
-                }
+                free(xctx->local_clip_utf8);
+                xctx->local_clip_utf8 = cmd->u.clip.utf8;
+                xctx->local_clip_len = cmd->u.clip.len;
+                cmd->u.clip.utf8 = NULL;
+                cmd->u.clip.len = 0;
                 LeaveCriticalSection(&xctx->clip_lock);
-                if (enabled && xctx->cliprdr && xctx->clip_ready) {
+                if (xctx->cliprdr && xctx->clip_ready) {
                     (void)xaxa_clip_send_format_list(xctx->cliprdr, 1);
                 }
                 break;
@@ -2642,6 +2643,11 @@ static void drain_commands(XaxaRdpContext* xctx) {
             case CMD_SET_CLIPBOARD_ENABLED:
                 EnterCriticalSection(&xctx->clip_lock);
                 xctx->clipboard_enabled = cmd->u.flag.enabled;
+                if (!xctx->clipboard_enabled) {
+                    free(xctx->local_clip_utf8);
+                    xctx->local_clip_utf8 = NULL;
+                    xctx->local_clip_len = 0;
+                }
                 LeaveCriticalSection(&xctx->clip_lock);
                 break;
             case CMD_REPAINT_FULL:

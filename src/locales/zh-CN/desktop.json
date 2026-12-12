@@ -68,6 +68,12 @@
   "desktop.statsResolution": "分辨率",
   "desktop.statsChannels": "通道",
   "desktop.statsQuality": "画质",
+  "desktop.vncQuality.auto": "自动",
+  "desktop.vncQuality.lossless": "无损",
+  "desktop.vncQuality.high": "高",
+  "desktop.vncQuality.low": "低带宽",
+  "desktop.statsLatency": "延迟",
+  "desktop.statsStreamDrops": "视频流重连",
   "desktop.popOut": "在独立窗口中打开",
   "desktop.exitFullscreen": "退出全屏",
   "desktop.pinBar": "固定工具栏",
@@ -100,5 +106,8 @@
   "desktop.audioUnmute": "取消静音远程音频",
   "desktop.openNative": "在 FreeRDP 3 中打开 (60 FPS)",
   "desktop.nativeLaunched": "已在 FreeRDP 3 ({bin}) 中打开",
-  "desktop.nativeUnavailable": "此系统未安装 FreeRDP 3"
+  "desktop.nativeUnavailable": "此系统未安装 FreeRDP 3",
+  "desktop.embeddedFallback": "这些设置将使用内置引擎",
+  "desktop.ironLimits": "IronRDP 不支持麦克风或文件夹共享。",
+  "desktop.lockRequested": "已发送锁定请求"
 }

@@ -12,6 +12,8 @@ export type BellStyle = "none" | "visual" | "sound";
 export const BELL_STYLES: BellStyle[] = ["none", "visual", "sound"];
 export type DesktopIdleAction = "lock" | "disconnect";
 export const DESKTOP_IDLE_OPTIONS = [0, 5, 10, 15, 30, 60];
+/** Wheel and touchpad scroll speed in RDP/VNC (multiplier) */
+export const DESKTOP_SCROLL_SPEEDS = [0.25, 0.5, 1, 1.5, 2, 3];
 /** If an item with the same name exists at the target: ask, overwrite, overwrite if the source is newer, resume, write with a new name, skip */
 export type OverwritePolicy = "ask" | "overwrite" | "newer" | "resume" | "rename" | "skip";
 export const OVERWRITE_POLICIES: OverwritePolicy[] = ["ask", "overwrite", "newer", "resume", "rename", "skip"];
@@ -300,6 +302,8 @@ export interface Settings {
   desktopIdleTimeoutMin: number;
   /** Action taken when an RDP/VNC session hits the idle timeout */
   desktopIdleAction: DesktopIdleAction;
+  /** Wheel and touchpad scroll speed in RDP/VNC (one of DESKTOP_SCROLL_SPEEDS) */
+  desktopScrollSpeed: number;
   /** Automatic logs: ANSI sequences stripped (plain text) instead of raw output */
   autoLogPlain: boolean;
   /** Automatic plain logs: [YYYY-MM-DD HH:MM:SS] before each line */
@@ -358,6 +362,7 @@ const DEFAULTS: Settings = {
   desktopCaptureDir: "",
   desktopIdleTimeoutMin: 0,
   desktopIdleAction: "lock",
+  desktopScrollSpeed: 1,
   autoLogPlain: true,
   autoLogTimestamps: true,
   checklist: { palette: false, theme: false, hidden: false },
@@ -446,6 +451,9 @@ function parseSettings(raw: Partial<Settings>): Settings {
       ? (raw.desktopIdleTimeoutMin as number)
       : DEFAULTS.desktopIdleTimeoutMin,
     desktopIdleAction: raw.desktopIdleAction === "disconnect" ? "disconnect" : "lock",
+    desktopScrollSpeed: DESKTOP_SCROLL_SPEEDS.includes(raw.desktopScrollSpeed as number)
+      ? (raw.desktopScrollSpeed as number)
+      : DEFAULTS.desktopScrollSpeed,
     autoLogPlain: typeof raw.autoLogPlain === "boolean" ? raw.autoLogPlain : DEFAULTS.autoLogPlain,
     autoLogTimestamps: typeof raw.autoLogTimestamps === "boolean" ? raw.autoLogTimestamps : DEFAULTS.autoLogTimestamps,
     checklist: {

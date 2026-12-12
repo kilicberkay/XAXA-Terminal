@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DesktopMonitorWindow from "./DesktopMonitorWindow.svelte";
 import { clearMocks, expectAccessibleNames, mockApi } from "./test-utils";
@@ -108,6 +108,7 @@ describe("DesktopMonitorWindow", () => {
     expect(addCalls).toHaveLength(1);
     expect(addCalls[0].connId).toBe("rdp-42");
     expect(addCalls[0].mirrorId).toMatch(/^mon-1-[a-z0-9]+$/);
+    expect(addCalls[0].region).toEqual({ x: 1920, y: 0, w: 2560, h: 1440 });
     expect((addCalls[0].onFrame as { id: number }).id).toEqual(expect.any(Number));
     expect(m.argsOf("rdp_remove_mirror")).toHaveLength(0);
 
@@ -116,6 +117,28 @@ describe("DesktopMonitorWindow", () => {
     expect(m.argsOf("rdp_remove_mirror")).toEqual([
       { connId: "rdp-42", mirrorId: addCalls[0].mirrorId },
     ]);
+  });
+
+  it("kaynağı pencere alanı dışında kalan kopyada yalnız bu pencereyi yeniden boyatır", async () => {
+    let channelId = -1;
+    const m = mockApi({
+      rdp_add_mirror: (args) => {
+        channelId = (args.onFrame as { id: number }).id;
+      },
+      rdp_remove_mirror: () => undefined,
+      rdp_repaint_mirror: () => undefined,
+    });
+    render(DesktopMonitorWindow, { connId: "rdp-1", idx: 1, ox: 1920, oy: 0, vw: 1280, vh: 720 });
+    const mirrorId = m.argsOf("rdp_add_mirror")[0].mirrorId;
+
+    // Kaynak alanın içinde: yeniden boyama gerekmez
+    internals().runCallback(channelId, { index: 0, message: makeCopyRectFrame(2000, 10, 50, 40, 2100, 300).buffer });
+    // Kaynak birincil monitörde (alan dışında): iki kopya tek isteğe toplanır
+    internals().runCallback(channelId, { index: 1, message: makeCopyRectFrame(1950, 10, 50, 40, 100, 300).buffer });
+    internals().runCallback(channelId, { index: 2, message: makeCopyRectFrame(1950, 60, 50, 40, 100, 400).buffer });
+    await waitFor(() => {
+      expect(m.argsOf("rdp_repaint_mirror")).toEqual([{ connId: "rdp-1", mirrorId }]);
+    });
   });
 
   it("receives op=1 dirty rect, op=2 copyRect, and op=3 resize frames and blits only the (ox, oy, vw, vh) slice", () => {

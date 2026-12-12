@@ -68,6 +68,12 @@
   "desktop.statsResolution": "Resolusi",
   "desktop.statsChannels": "Saluran",
   "desktop.statsQuality": "Kualitas",
+  "desktop.vncQuality.auto": "Otomatis",
+  "desktop.vncQuality.lossless": "Tanpa kehilangan",
+  "desktop.vncQuality.high": "Tinggi",
+  "desktop.vncQuality.low": "Bandwidth rendah",
+  "desktop.statsLatency": "Latensi",
+  "desktop.statsStreamDrops": "Sambung ulang aliran",
   "desktop.popOut": "Buka di jendela terpisah",
   "desktop.exitFullscreen": "Keluar dari layar penuh",
   "desktop.pinBar": "Sematkan bilah alat",
@@ -100,5 +106,8 @@
   "desktop.audioUnmute": "Aktifkan audio jarak jauh",
   "desktop.openNative": "Buka di FreeRDP 3 (60 FPS)",
   "desktop.nativeLaunched": "Dibuka di FreeRDP 3 ({bin})",
-  "desktop.nativeUnavailable": "FreeRDP 3 tidak terpasang di sistem ini"
+  "desktop.nativeUnavailable": "FreeRDP 3 tidak terpasang di sistem ini",
+  "desktop.embeddedFallback": "Pengaturan ini menggunakan mesin bawaan",
+  "desktop.ironLimits": "IronRDP tidak mendukung berbagi mikrofon atau folder.",
+  "desktop.lockRequested": "Permintaan penguncian dikirim"
 }

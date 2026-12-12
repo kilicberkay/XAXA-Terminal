@@ -1,5 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { emit } from "@tauri-apps/api/event";
+import { toasts } from "../lib/toast.svelte";
 import { api } from "../lib/api";
 import { app, attachDesktopFrameSink, openRdp, openVnc, type Tab } from "../lib/app.svelte";
 import { decodeVncFrame, domButtonsToVncMask, keyEventToKeysym, mapCanvasPoint, XK_ALT_L, XK_CTRL_L, XK_DELETE, XK_SUPER_L } from "../lib/vncKeys";
@@ -58,6 +60,8 @@ describe("vncKeys", () => {
     expect(keyEventToKeysym({ key: "A", code: "KeyA", location: 0 })).toBe(0x41);
     expect(keyEventToKeysym({ key: " ", code: "Space", location: 0 })).toBe(0x20);
     expect(keyEventToKeysym({ key: "ü", code: "BracketLeft", location: 0 })).toBe(0x00fc);
+    expect(keyEventToKeysym({ key: "𝄞", code: "", location: 0 })).toBe(0x0101d11e);
+    expect(decodeVncFrame(Uint8Array.of(5, 1, 0, 2))).toBeNull();
     expect(keyEventToKeysym({ key: "ğ", code: "BracketLeft", location: 0 })).toBe(0x0100011f);
     expect(keyEventToKeysym({ key: "Enter", code: "Enter", location: 0 })).toBe(0xff0d);
     expect(keyEventToKeysym({ key: "Tab", code: "Tab", location: 0 })).toBe(0xff09);
@@ -127,7 +131,7 @@ describe("DesktopTab", () => {
     drawImage = vi.fn();
     ctxSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
       (type: string) =>
-        type === "2d" ? ({ putImageData, createImageData, drawImage } as unknown as CanvasRenderingContext2D) : null,
+        type === "2d" ? ({ putImageData, createImageData, drawImage, clearRect: vi.fn() } as unknown as CanvasRenderingContext2D) : null,
     );
   });
 
@@ -285,6 +289,64 @@ describe("DesktopTab", () => {
     expect(canvas.height).toBe(768);
   });
 
+  it("Tight JPEG döşemesini çözüp sırayı bozmadan çizer", async () => {
+    type Internals = { runCallback: (id: number, data: unknown) => void };
+    const internals = () => (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
+    let channelId = -1;
+    mockApi({
+      vnc_connect: (args) => {
+        channelId = (args.onFrame as { id: number }).id;
+        return { status: "connected", connId: "v3", width: 800, height: 600, name: "Lab" };
+      },
+    });
+    let release!: () => void;
+    const bitmap = { width: 2, height: 2, close: vi.fn() };
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn((blob: Blob) => {
+        expect(blob.type).toBe("image/jpeg");
+        return new Promise((res) => (release = () => res(bitmap)));
+      }),
+    );
+    try {
+      await openVnc({ host: "lab.local", port: 5900, profileId: null, secret: null, saveSecret: false });
+      render(DesktopTab, { tab: app.tabs[0] });
+      const jpeg = Uint8Array.of(8, 3, 0, 4, 0, 2, 0, 2, 0, 0xff, 0xd8, 0xff, 0xd9);
+      internals().runCallback(channelId, { index: 0, message: jpeg.buffer });
+      internals().runCallback(channelId, { index: 1, message: makeRectFrame(5, 6, 1, 1, [10, 20, 30, 255]).buffer });
+      await Promise.resolve();
+      // JPEG çözülene kadar sonraki dikdörtgen bekler
+      expect(putImageData).not.toHaveBeenCalled();
+      release();
+      await waitFor(() => expect(putImageData).toHaveBeenCalledOnce());
+      expect(drawImage).toHaveBeenCalledWith(bitmap, 3, 4);
+      expect(drawImage.mock.invocationCallOrder[0]).toBeLessThan(putImageData.mock.invocationCallOrder[0]);
+      expect(bitmap.close).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("tam ekranda Ctrl+Alt+Home araç çubuğunu açıp klavye odağını ona verir", async () => {
+    mockApi({ desktop_set_keyboard_grab: () => undefined });
+    const { container } = render(DesktopTab, { tab: makeVncTab() });
+    const root = container.firstElementChild as HTMLElement;
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => root });
+    try {
+      document.dispatchEvent(new Event("fullscreenchange"));
+      const toolbar = await screen.findByRole("toolbar");
+      const canvas = container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement;
+      await fireEvent.keyDown(canvas, { key: "Home", code: "Home", ctrlKey: true, altKey: true });
+      await waitFor(() => expect(toolbar.contains(document.activeElement)).toBe(true));
+      const grab = screen.getByRole("button", { name: "Capture shortcuts" });
+      expect(grab.getAttribute("aria-pressed")).toBe("true");
+      await fireEvent.click(grab);
+      expect(grab.getAttribute("aria-pressed")).toBe("false");
+    } finally {
+      delete (document as { fullscreenElement?: unknown }).fullscreenElement;
+    }
+  });
+
   it("sends Ctrl+Alt+Del from the special keys menu", async () => {
     const m = mockApi({ vnc_key: () => undefined });
     const tab = makeVncTab();
@@ -350,6 +412,142 @@ describe("DesktopTab", () => {
     }
     return tab;
   }
+
+  it("salt izlemede otomatik ve elle pano aktarımını engeller", async () => {
+    const m = mockApi({ rdp_set_view_only: () => undefined, rdp_sync_os_clipboard: () => true });
+    const tab = makeRdpTab();
+    tab.rdpReq!.viewOnly = true;
+    const { container } = render(DesktopTab, { tab });
+    const canvas = container.querySelector("canvas")!;
+    await fireEvent.mouseEnter(canvas);
+    await fireEvent.focus(canvas);
+    expect(m.argsOf("rdp_sync_os_clipboard")).toEqual([]);
+    await fireEvent.click(screen.getByRole("button", { name: "Clipboard sync" }));
+    expect(screen.getByRole("menuitem", { name: "Send clipboard to remote" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("salt izlemede kilitle ve bağlantıyı kes eylemini kapatır", async () => {
+    mockApi();
+    const tab = makeRdpTab();
+    tab.rdpReq!.viewOnly = true;
+    render(DesktopTab, { tab });
+    await fireEvent.click(screen.getByRole("button", { name: "Send special keys" }));
+    expect(screen.getByRole("menuitem", { name: "Lock & disconnect (Win+L)" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("VNC kısayolu yarım kalırsa önceki tuşları bırakır", async () => {
+    const m = mockApi({
+      vnc_key: ({ keysym }) => keysym === 0xffe9 ? Promise.reject("err.vnc.closed") : undefined,
+    });
+    render(DesktopTab, { tab: makeVncTab() });
+    await fireEvent.click(screen.getByRole("button", { name: "Send special keys" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Ctrl+Alt+Del" }));
+    await waitFor(() => expect(m.argsOf("vnc_key")).toEqual([
+      { connId: "v1", keysym: 0xffe3, down: true },
+      { connId: "v1", keysym: 0xffe9, down: true },
+      { connId: "v1", keysym: 0xffe3, down: false },
+    ]));
+  });
+
+  it("VNC tuşunu ilk basıldığı simgeyle bırakır ve tuval dışında sürüklemeyi bitirir", async () => {
+    const m = mockApi({ vnc_pointer: () => undefined, vnc_key: () => undefined });
+    const { container } = render(DesktopTab, { tab: makeVncTab() });
+    const canvas = container.querySelector("canvas")!;
+    await fireEvent.keyDown(canvas, { key: "A", code: "KeyA", shiftKey: true });
+    await fireEvent.keyUp(canvas, { key: "a", code: "KeyA" });
+    expect(m.argsOf("vnc_key")).toEqual([
+      { connId: "v1", keysym: 65, down: true }, { connId: "v1", keysym: 65, down: false },
+    ]);
+    await fireEvent.mouseDown(canvas, { buttons: 1 });
+    await fireEvent.mouseUp(document.body, { buttons: 0 });
+    expect(m.argsOf("vnc_pointer").at(-1)).toMatchObject({ buttons: 0 });
+  });
+
+  it("yerel kaydın başlangıç hatasını tarayıcı desteği hatasıyla gizlemez", async () => {
+    mockApi({
+      rdp_set_view_only: () => undefined,
+      desktop_resolve_capture_path: () => "/tmp/test.mp4",
+      rdp_record_start: () => Promise.reject("err.rdp.recordFailed"),
+    });
+    render(DesktopTab, { tab: makeRdpTab() });
+    await fireEvent.click(screen.getByRole("button", { name: "Capture & Record" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Start video recording" }));
+    await waitFor(() => expect(toasts.some((t) => t.message.includes("could not be finalized"))).toBe(true));
+  });
+
+  it("tarayıcı kaydını parça parça sırayla diske yazar ve dosyayı kapatır", async () => {
+    const recorders: FakeRecorder[] = [];
+    class FakeRecorder {
+      static isTypeSupported = (m: string) => m === "video/webm;codecs=vp9";
+      mimeType: string;
+      state = "inactive";
+      stream: { getTracks: () => { stop: () => void }[] };
+      ondataavailable: ((ev: { data: unknown }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(stream: FakeRecorder["stream"], opts: { mimeType: string }) {
+        this.stream = stream;
+        this.mimeType = opts.mimeType;
+        recorders.push(this);
+      }
+      start() {
+        this.state = "recording";
+      }
+      emit(bytes: number[]) {
+        const buf = new Uint8Array(bytes).buffer;
+        this.ondataavailable?.({ data: { size: bytes.length, arrayBuffer: async () => buf } });
+      }
+      stop() {
+        this.state = "inactive";
+        this.emit([9]);
+        this.onstop?.();
+      }
+    }
+    vi.stubGlobal("MediaRecorder", FakeRecorder);
+    const capture = vi.fn(() => ({ getTracks: () => [{ stop: vi.fn() }] }));
+    (HTMLCanvasElement.prototype as unknown as { captureStream: unknown }).captureStream = capture;
+    try {
+      const m = mockApi({
+        desktop_resolve_capture_path: (a) => `/videos/${a.filename as string}`,
+        desktop_record_open: () => "f1",
+        desktop_record_write: () => undefined,
+        desktop_record_close: () => undefined,
+      });
+      render(DesktopTab, { tab: makeVncTab() });
+      await fireEvent.click(screen.getByRole("button", { name: "Capture & Record" }));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Start video recording" }));
+      await waitFor(() => expect(recorders).toHaveLength(1));
+      expect(m.argsOf("desktop_resolve_capture_path")[0].filename).toMatch(/\.webm$/);
+      expect(m.argsOf("desktop_record_open")[0].path).toMatch(/^\/videos\/.*\.webm$/);
+      recorders[0].emit([1, 2]);
+      recorders[0].emit([3]);
+      await fireEvent.click(await screen.findByRole("button", { name: "Stop recording" }));
+      await waitFor(() => expect(m.argsOf("desktop_record_close")).toEqual([{ id: "f1" }]));
+      const written = m.argsOf("desktop_record_write").map((b) => [...new Uint8Array(b as unknown as ArrayBuffer)]);
+      expect(written).toEqual([[1, 2], [3], [9]]);
+      await waitFor(() => expect(toasts.some((t) => t.message.startsWith("Recording saved"))).toBe(true));
+    } finally {
+      toasts.splice(0);
+      vi.unstubAllGlobals();
+      delete (HTMLCanvasElement.prototype as unknown as { captureStream?: unknown }).captureStream;
+    }
+  });
+
+  it("kayıt yazılamadıysa kaydedildi bildirimi göstermez", async () => {
+    const m = mockApi({
+      rdp_set_view_only: () => undefined,
+      desktop_resolve_capture_path: () => "/tmp/test.mp4",
+      rdp_record_start: () => undefined,
+      rdp_record_stop: () => Promise.reject("err.rdp.recordFailed"),
+    });
+    render(DesktopTab, { tab: makeRdpTab() });
+    await fireEvent.click(screen.getByRole("button", { name: "Capture & Record" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Start video recording" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Stop recording" }));
+    await waitFor(() => expect(m.argsOf("rdp_record_stop")).toHaveLength(1));
+    expect(toasts.some((t) => t.message.startsWith("Recording saved"))).toBe(false);
+    expect(toasts.some((t) => t.message.includes("could not be finalized"))).toBe(true);
+  });
 
   it("routes RDP pointer, wheel, keyboard scancodes, and Ctrl+Alt+Del to rdp_* IPC commands", async () => {
     const m = mockApi({
@@ -590,6 +788,26 @@ describe("DesktopTab", () => {
     });
   });
 
+  it("VNC kalitesi istatistik panelinden sabitlenir ve otomatiğe döner", async () => {
+    const m = mockApi({ vnc_set_quality: () => undefined });
+    const { container } = render(DesktopTab, { tab: makeVncTab() });
+    await fireEvent.click(screen.getByRole("button", { name: "Session info & stats" }));
+    expectAccessibleNames(container);
+    const select = screen.getByLabelText("Quality") as HTMLSelectElement;
+    expect(select.value).toBe("auto");
+    await emit("vnc-stats", { connId: "v1", fps: 30, wireBytesPerSec: 1000, encoding: "Tight", quality: "high" });
+    // Svelte blok başındaki boşluğu kırpmamalı
+    expect(await screen.findByText("high · Tight")).toBeTruthy();
+    await fireEvent.change(select, { target: { value: "lossless" } });
+    await fireEvent.change(select, { target: { value: "auto" } });
+    await waitFor(() =>
+      expect(m.argsOf("vnc_set_quality")).toEqual([
+        { connId: "v1", quality: "lossless" },
+        { connId: "v1", quality: null },
+      ]),
+    );
+  });
+
   it("renders live session stats popover with duration, FPS, quality, and channels", async () => {
     mockApi({ rdp_set_view_only: () => undefined });
     const tab = makeRdpTab();
@@ -743,6 +961,22 @@ describe("DesktopTab", () => {
     });
   });
 
+  it("sekme değişince VNC pano yazımını tuşu bırakarak durdurur", async () => {
+    const tab = makeVncTab();
+    const m = mockApi({
+      desktop_clipboard_read: () => "ab",
+      vnc_key: () => { app.activeId = "other"; },
+      vnc_set_view_only: () => undefined,
+    });
+    render(DesktopTab, { tab });
+    await fireEvent.click(screen.getByRole("button", { name: "Clipboard sync" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Type clipboard (keystrokes)" }));
+    await waitFor(() => expect(m.argsOf("vnc_key")).toEqual([
+      { connId: "v1", keysym: 97, down: true },
+      { connId: "v1", keysym: 97, down: false },
+    ]));
+  });
+
   it("normalizes CRLF in VNC typeClipboard to a single Enter keysym (0xff0d)", async () => {
     const readText = vi.fn().mockResolvedValue("a\r\nb");
     Object.defineProperty(navigator, "clipboard", {
@@ -861,6 +1095,8 @@ describe("DesktopTab", () => {
       expect(screen.getByText("Open Remote Desktops")).toBeTruthy();
     });
 
+    expect(toDataUrlSpy).not.toHaveBeenCalled();
+    expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 320, 180);
     await fireEvent.click(screen.getByRole("button", { name: /LinuxLab/ }));
 
     await waitFor(() => {
@@ -943,6 +1179,7 @@ describe("DesktopTab", () => {
       url: string;
       binaryType: string;
       onmessage: ((ev: { data: unknown }) => void) | null;
+      onclose: (() => void) | null;
       close: ReturnType<typeof vi.fn>;
     }> = [];
     const OriginalWS = globalThis.WebSocket;
@@ -950,6 +1187,7 @@ describe("DesktopTab", () => {
       url: string;
       binaryType = "";
       onmessage: ((ev: { data: unknown }) => void) | null = null;
+      onclose: (() => void) | null = null;
       close = vi.fn();
       constructor(url: string) {
         this.url = url;
@@ -986,8 +1224,15 @@ describe("DesktopTab", () => {
       expect(canvas.width).toBe(1600);
       expect(canvas.height).toBe(900);
 
+      // Soket koparsa yeniden bağlanır; çıkarken açık olan soket kapanır
+      sockets[0].onclose?.();
+      await waitFor(() => {
+        expect(sockets).toHaveLength(2);
+      });
+      expect(apiExt.rdpWsAttach).toHaveBeenCalledTimes(2);
+
       unmount();
-      expect(sockets[0].close).toHaveBeenCalledOnce();
+      expect(sockets[1].close).toHaveBeenCalledOnce();
     } finally {
       vi.stubGlobal("WebSocket", OriginalWS);
       if (hadRdpWsAttach) {

@@ -5,6 +5,8 @@
 //! base64 encoding or Tauri IPC JSON serialization overhead.
 
 use std::io::IoSlice;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -19,7 +21,78 @@ use uuid::Uuid;
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_HANDSHAKE_BYTES: usize = 4096;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
-const CHANNEL_CAPACITY: usize = 512;
+const CHANNEL_CAPACITY: usize = 128;
+const QUEUE_BYTES: usize = 96 * 1024 * 1024;
+
+type Packet = (Vec<u8>, tokio::sync::OwnedSemaphorePermit);
+pub(crate) type StreamRoute = Arc<Mutex<Option<FrameSender>>>;
+
+/// Frames dropped while the queue was full. Once the queue drains, the last dropped resize is sent
+/// and the whole screen is repainted, so the picture is whole again without closing the stream.
+#[derive(Default)]
+pub(crate) struct Shed {
+    dirty: AtomicBool,
+    resize: Mutex<Option<Vec<u8>>>,
+}
+
+impl Shed {
+    fn drop_frame(&self, frame: Vec<u8>) {
+        if frame.first() == Some(&3) {
+            *self.resize.lock().unwrap() = Some(frame);
+        }
+        self.dirty.store(true, Ordering::Release);
+    }
+
+    /// `None` when nothing was dropped; otherwise the resize frame to send before repainting, if any.
+    fn take(&self) -> Option<Option<Vec<u8>>> {
+        if !self.dirty.swap(false, Ordering::AcqRel) {
+            return None;
+        }
+        Some(self.resize.lock().unwrap().take())
+    }
+}
+
+pub(crate) struct FrameSender {
+    tx: mpsc::Sender<Packet>,
+    budget: Arc<tokio::sync::Semaphore>,
+    shed: Arc<Shed>,
+}
+
+impl FrameSender {
+    pub(crate) fn channel(cap: usize) -> (Self, mpsc::Receiver<Packet>) {
+        let (tx, rx) = mpsc::channel(cap);
+        (
+            Self {
+                tx,
+                budget: Arc::new(tokio::sync::Semaphore::new(QUEUE_BYTES)),
+                shed: Arc::default(),
+            },
+            rx,
+        )
+    }
+
+    /// Queues a frame. A full queue drops it (see [`Shed`]); `Err` only when the client is gone.
+    pub(crate) fn try_send(&self, frame: Vec<u8>) -> Result<(), Vec<u8>> {
+        if self.tx.is_closed() {
+            return Err(frame);
+        }
+        let permit = u32::try_from(frame.capacity())
+            .ok()
+            .and_then(|len| self.budget.clone().try_acquire_many_owned(len).ok());
+        let Some(permit) = permit else {
+            self.shed.drop_frame(frame);
+            return Ok(());
+        };
+        match self.tx.try_send((frame, permit)) {
+            Ok(()) => Ok(()),
+            Err(mpsc::error::TrySendError::Full((frame, _))) => {
+                self.shed.drop_frame(frame);
+                Ok(())
+            }
+            Err(mpsc::error::TrySendError::Closed((frame, _))) => Err(frame),
+        }
+    }
+}
 
 const HTTP_400: &[u8] =
     b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -37,14 +110,18 @@ pub struct DesktopWsEndpoint {
 pub struct DesktopWsServer {
     port: u16,
     token: String,
-    tx: mpsc::Sender<Vec<u8>>,
+    #[cfg(test)]
+    route: StreamRoute,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl DesktopWsServer {
     /// Binds an ephemeral `127.0.0.1:0` TCP listener, generates a 256-bit random
     /// hex authentication token, and spawns the background accept/stream task.
-    pub async fn start() -> Result<Self, String> {
+    pub(crate) async fn start(
+        route: StreamRoute,
+        repaint: impl Fn() + Send + 'static,
+    ) -> Result<Self, String> {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .map_err(|e| format!("Failed to bind desktop WebSocket listener: {e}"))?;
@@ -53,17 +130,18 @@ impl DesktopWsServer {
             .map_err(|e| format!("Failed to read desktop WebSocket local address: {e}"))?
             .port();
         let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-        let (tx, rx) = mpsc::channel::<Vec<u8>>(CHANNEL_CAPACITY);
+        let active_route = route.clone();
 
         let expected_token = token.clone();
         let task = tokio::spawn(async move {
-            run_server(listener, expected_token, rx).await;
+            run_server(listener, expected_token, active_route, repaint).await;
         });
 
         Ok(Self {
             port,
             token,
-            tx,
+            #[cfg(test)]
+            route,
             task,
         })
     }
@@ -75,12 +153,13 @@ impl DesktopWsServer {
         }
     }
 
-    pub fn sender(&self) -> mpsc::Sender<Vec<u8>> {
-        self.tx.clone()
-    }
-
-    pub fn try_send(&self, frame: Vec<u8>) -> bool {
-        self.tx.try_send(frame).is_ok()
+    #[cfg(test)]
+    fn try_send(&self, frame: Vec<u8>) -> bool {
+        self.route
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|tx| tx.try_send(frame).is_ok())
     }
 
     pub fn stop(self) {
@@ -284,10 +363,22 @@ async fn perform_handshake(
     Ok(())
 }
 
+async fn write_frame<W: AsyncWriteExt + Unpin>(writer: &mut W, payload: &[u8]) -> bool {
+    matches!(
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            write_ws_binary_frame(writer, payload)
+        )
+        .await,
+        Ok(Ok(()))
+    )
+}
+
 async fn run_server(
     listener: TcpListener,
     expected_token: String,
-    mut rx: mpsc::Receiver<Vec<u8>>,
+    route: StreamRoute,
+    repaint: impl Fn(),
 ) {
     loop {
         let Ok((mut stream, _addr)) = listener.accept().await else {
@@ -310,19 +401,27 @@ async fn run_server(
             Err(HandshakeError::Io) => continue,
         }
 
+        // Yalnızca doğrulanmış istemciye geç. Her bağlantı kendi kuyruğuyla başlar.
+        let (tx, mut rx) = FrameSender::channel(CHANNEL_CAPACITY);
+        let shed = tx.shed.clone();
+        *route.lock().unwrap() = Some(tx);
+        repaint();
         let (mut reader, mut writer) = stream.split();
         let mut discard_buf = [0u8; 512];
 
         loop {
             tokio::select! {
                 maybe_frame = rx.recv() => {
-                    let Some(payload) = maybe_frame else {
-                        let _ = writer.write_all(&[0x88, 0x00]).await;
-                        let _ = writer.shutdown().await;
-                        return;
-                    };
-                    if write_ws_binary_frame(&mut writer, &payload).await.is_err() {
+                    let Some((payload, permit)) = maybe_frame else { break };
+                    if rx.is_closed() || !write_frame(&mut writer, &payload).await {
                         break;
+                    }
+                    drop(permit);
+                    if rx.is_empty() && let Some(resize) = shed.take() {
+                        if let Some(resize) = resize && !write_frame(&mut writer, &resize).await {
+                            break;
+                        }
+                        repaint();
                     }
                 }
                 read_res = reader.read(&mut discard_buf) => {
@@ -339,12 +438,36 @@ async fn run_server(
                 }
             }
         }
+        *route.lock().unwrap() = None;
+        drop(stream);
+        repaint();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_queue_drops_frames_and_keeps_the_last_resize() {
+        let (tx, mut rx) = FrameSender::channel(1);
+        assert!(tx.try_send(vec![1, 0]).is_ok());
+        assert_eq!(tx.shed.take(), None);
+        // Kuyruk dolu: kareler düşer ama akış açık kalır
+        assert!(tx.try_send(vec![1, 1]).is_ok());
+        assert!(tx.try_send(vec![3, 9, 9]).is_ok());
+        assert!(tx.try_send(vec![1, 2]).is_ok());
+        assert_eq!(rx.try_recv().unwrap().0, vec![1, 0]);
+        assert!(rx.try_recv().is_err());
+        assert_eq!(tx.shed.take(), Some(Some(vec![3, 9, 9])));
+        assert_eq!(tx.shed.take(), None);
+        assert!(tx.try_send(vec![1, 3]).is_ok());
+        assert!(tx.try_send(vec![1, 4]).is_ok());
+        assert_eq!(tx.shed.take(), Some(None));
+        // İstemci gittiyse kare geri döner (çağıran IPC'ye geçer)
+        drop(rx);
+        assert_eq!(tx.try_send(vec![1, 5]), Err(vec![1, 5]));
+    }
 
     #[test]
     fn rfc6455_accept_key_vector() {
@@ -427,7 +550,15 @@ mod tests {
 
     #[tokio::test]
     async fn loopback_auth_and_binary_streaming() {
-        let server = DesktopWsServer::start().await.unwrap();
+        let route = Arc::new(Mutex::new(None));
+        let ready = Arc::new(tokio::sync::Notify::new());
+        let notify = ready.clone();
+        let server = DesktopWsServer::start(route.clone(), move || {
+            notify.notify_one();
+        })
+        .await
+        .unwrap();
+        assert!(!server.try_send(vec![1]));
         let endpoint = server.endpoint();
         assert_eq!(endpoint.token.len(), 64);
 
@@ -467,6 +598,7 @@ mod tests {
             "missing accept header: {resp}"
         );
 
+        ready.notified().await;
         let payload_small = b"hello-rdp-tile".to_vec();
         let payload_medium: Vec<u8> = (0..512u32).map(|i| (i & 0xff) as u8).collect();
         let payload_large: Vec<u8> = (0..70_000u32).map(|i| (i % 251) as u8).collect();
@@ -489,6 +621,8 @@ mod tests {
 
         // 3. Disconnect and verify server accepts a subsequent reconnection.
         drop(client);
+        ready.notified().await;
+        assert!(route.lock().unwrap().is_none());
         let mut client2 = TcpStream::connect(("127.0.0.1", endpoint.port))
             .await
             .unwrap();
@@ -496,6 +630,7 @@ mod tests {
         let resp2 = read_http_response(&mut client2).await;
         assert!(resp2.starts_with("HTTP/1.1 101 Switching Protocols"));
 
+        ready.notified().await;
         let payload_reconn = b"after-popout-reconnect".to_vec();
         assert!(server.try_send(payload_reconn.clone()));
         let (op4, rx4) = read_ws_frame(&mut client2).await;

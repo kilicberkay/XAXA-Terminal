@@ -563,6 +563,16 @@ export interface RdpStatsEvent {
   codec: string;
   hwDecode: boolean;
 }
+/** About once a second from a VNC session: updates a second, wire rate, last encoding and quality tier */
+export interface VncStatsEvent {
+  connId: string;
+  fps: number;
+  wireBytesPerSec: number;
+  encoding: string;
+  quality: "lossless" | "high" | "low";
+}
+export const onVncStats = (cb: (e: VncStatsEvent) => void): Promise<UnlistenFn> =>
+  listen<VncStatsEvent>("vnc-stats", (e) => cb(e.payload));
 export const onRdpCursor = (cb: (e: RdpCursorEvent) => void): Promise<UnlistenFn> =>
   listen<RdpCursorEvent>("rdp-cursor", (e) => cb(e.payload));
 export const onRdpStats = (cb: (e: RdpStatsEvent) => void): Promise<UnlistenFn> =>
@@ -1077,6 +1087,9 @@ export const api = {
   vncClipboard: (connId: string, text: string) => invoke<void>("vnc_clipboard", { connId, text }),
   vncRequestRefresh: (connId: string, full: boolean) => invoke<void>("vnc_request_refresh", { connId, full }),
   vncSetViewOnly: (connId: string, viewOnly: boolean) => invoke<void>("vnc_set_view_only", { connId, viewOnly }),
+  /** Fixes the VNC image quality; null follows the link speed again */
+  vncSetQuality: (connId: string, quality: VncStatsEvent["quality"] | null) =>
+    invoke<void>("vnc_set_quality", { connId, quality }),
   vncAttach: (connId: string, onFrame: (data: Uint8Array) => void) =>
     invoke<void>("vnc_attach", { connId, onFrame: outputChannel(onFrame) }),
 
@@ -1109,10 +1122,18 @@ export const api = {
   rdpSetViewOnly: (connId: string, viewOnly: boolean) => invoke<void>("rdp_set_view_only", { connId, viewOnly }),
   rdpAttach: (connId: string, onFrame: (data: Uint8Array) => void) =>
     invoke<void>("rdp_attach", { connId, onFrame: outputChannel(onFrame) }),
+  rdpRepaint: (connId: string) => invoke<void>("rdp_repaint", { connId }),
+  rdpEmbeddedEngine: () => invoke<"FreeRDP 3" | "IronRDP">("rdp_embedded_engine"),
   rdpWsAttach: (connId: string) => invoke<DesktopWsEndpoint>("rdp_ws_attach", { connId }),
-  rdpAddMirror: (connId: string, mirrorId: string, onFrame: (data: Uint8Array) => void) =>
-    invoke<void>("rdp_add_mirror", { connId, mirrorId, onFrame: outputChannel(onFrame) }),
+  rdpAddMirror: (
+    connId: string,
+    mirrorId: string,
+    onFrame: (data: Uint8Array) => void,
+    region?: { x: number; y: number; w: number; h: number },
+  ) =>
+    invoke<void>("rdp_add_mirror", { connId, mirrorId, ...(region ? { region } : {}), onFrame: outputChannel(onFrame) }),
   rdpRemoveMirror: (connId: string, mirrorId: string) => invoke<void>("rdp_remove_mirror", { connId, mirrorId }),
+  rdpRepaintMirror: (connId: string, mirrorId: string) => invoke<void>("rdp_repaint_mirror", { connId, mirrorId }),
   desktopListMonitors: () => invoke<MonitorInfo[]>("desktop_list_monitors"),
   desktopOpenMonitorWindow: (opts: {
     connId: string;
@@ -1136,6 +1157,10 @@ export const api = {
   desktopResolveCapturePath: (kind: "screenshot" | "recording", filename: string, customDir?: string) =>
     invoke<string>("desktop_resolve_capture_path", { kind, filename, ...(customDir ? { customDir } : {}) }),
   desktopSaveBytes: (path: string, dataBase64: string) => invoke<void>("desktop_save_bytes", { path, dataBase64 }),
+  desktopRecordOpen: (path: string) => invoke<string>("desktop_record_open", { path }),
+  desktopRecordWrite: (id: string, chunk: ArrayBuffer) =>
+    invoke<void>("desktop_record_write", chunk, { headers: { "x-record-id": id } }),
+  desktopRecordClose: (id: string) => invoke<void>("desktop_record_close", { id }),
   rdpSyncOsClipboard: (connId: string) => invoke<boolean>("rdp_sync_os_clipboard", { connId }),
   rdpRecordStart: (connId: string, path: string) => invoke<void>("rdp_record_start", { connId, path }),
   rdpRecordStop: (connId: string) => invoke<void>("rdp_record_stop", { connId }),

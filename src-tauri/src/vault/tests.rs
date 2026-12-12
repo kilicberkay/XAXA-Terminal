@@ -1991,3 +1991,13 @@ fn known_hosts_remove_locked_and_persisted() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn keyring_entry_is_separate_for_other_identifiers() {
+    // Kurulu uygulamanın kayıtlı anahtarı değişmez; yalıtılmış geliştirme kopyası ayrı kayıt kullanır
+    assert_eq!(keychain::service_for("com.xaxa.terminal"), "xaxa-terminal");
+    assert_eq!(
+        keychain::service_for("com.xaxa.terminal.dev"),
+        "xaxa-terminal (com.xaxa.terminal.dev)"
+    );
+}

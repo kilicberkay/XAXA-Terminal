@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { Tab } from "../lib/app.svelte";
+  import { app, type Tab } from "../lib/app.svelte";
+  import { desktopPreviews } from "../lib/desktopRenderer";
   import { t } from "../lib/i18n.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -17,13 +18,13 @@
   } = $props();
 
   let open = $state(true);
-  let snapshots: Record<string, string> = $state({});
+
 
   const desktopTabs = $derived(tabs.filter((tab) => tab.kind === "rdp" || tab.kind === "vnc"));
 
   function tabStatus(tab: Tab): "connected" | "connecting" | "closed" {
     if (tab.connecting) return "connecting";
-    if (tab.connId) return "connected";
+    if (tab.connId && (app.connections[tab.connId]?.status ?? "connected") === "connected") return "connected";
     return "closed";
   }
 
@@ -39,32 +40,12 @@
     return meta && meta.width > 0 && meta.height > 0 ? `${meta.width}×${meta.height}` : "";
   }
 
-  function escapeAttr(val: string): string {
-    return typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(val) : val.replace(/"/g, '\\"');
+  function preview(canvas: HTMLCanvasElement, id: string) {
+    const draw = () => desktopPreviews.get(id)?.(canvas);
+    draw();
+    const timer = setInterval(draw, 1500);
+    return { destroy: () => clearInterval(timer) };
   }
-
-  function captureSnapshots(): void {
-    const next: Record<string, string> = {};
-    for (const tab of desktopTabs) {
-      if (!tab.connId || tab.connecting) continue;
-      const selector = `[data-desktop-tab-id="${escapeAttr(tab.id)}"] canvas`;
-      const canvas = document.querySelector<HTMLCanvasElement>(selector);
-      if (!canvas || canvas.width === 0 || canvas.height === 0) continue;
-      try {
-        next[tab.id] = canvas.toDataURL("image/jpeg", 0.65);
-      } catch {
-        // ignore tainted or unready canvas
-      }
-    }
-    snapshots = next;
-  }
-
-  $effect(() => {
-    void desktopTabs;
-    captureSnapshots();
-    const timer = setInterval(captureSnapshots, 1500);
-    return () => clearInterval(timer);
-  });
 
   function selectTab(tabId: string): void {
     open = false;
@@ -86,7 +67,6 @@
         {@const active = tab.id === activeTabId}
         {@const host = tabHost(tab)}
         {@const resolution = tabResolution(tab)}
-        {@const preview = snapshots[tab.id]}
         <button
           type="button"
           class="group flex flex-col overflow-hidden rounded-lg border text-start transition-colors {active
@@ -95,13 +75,8 @@
           onclick={() => selectTab(tab.id)}
         >
           <div class="relative aspect-video w-full overflow-hidden border-b border-line bg-page">
-            {#if preview}
-              <img
-                src={preview}
-                alt={tab.title}
-                class="h-full w-full object-contain bg-black"
-                draggable="false"
-              />
+            {#if status === "connected"}
+              <canvas width="320" height="180" aria-hidden="true" class="h-full w-full bg-black" use:preview={tab.id}></canvas>
             {:else}
               <div class="flex h-full w-full flex-col items-center justify-center gap-1.5 text-muted">
                 <Icon name="monitor" size={26} />

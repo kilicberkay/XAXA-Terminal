@@ -36,10 +36,6 @@ const DEFAULT_PITCH: u32 = 0x0001_0000;
 const MAX_CLIENT_VERSION: u16 = 8;
 const HIGH_QUALITY: u16 = 0x0002;
 
-const DEFAULT_SAMPLE_RATE: u32 = 44_100;
-const DEFAULT_CHANNELS: u8 = 2;
-const DEFAULT_BITS_PER_SAMPLE: u8 = 16;
-
 /// Decoded PCM audio frame delivered to the playback pipeline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioChunk {
@@ -127,6 +123,7 @@ pub struct XaxaRdpsndSvc {
     tx: mpsc::UnboundedSender<AudioChunk>,
     server_formats: Vec<AudioFormatEntry>,
     pending_wave: Option<PendingWave>,
+    volume: [u16; 2],
 }
 
 impl XaxaRdpsndSvc {
@@ -137,28 +134,29 @@ impl XaxaRdpsndSvc {
             tx,
             server_formats: Vec::new(),
             pending_wave: None,
+            volume: [u16::MAX; 2],
         }
     }
 
-    fn lookup_format(&self, format_no: u16) -> (u32, u8, u8) {
-        self.server_formats
-            .get(usize::from(format_no))
-            .map(|f| {
-                let channels = u8::try_from(f.channels).unwrap_or(DEFAULT_CHANNELS).max(1);
-                let bits_per_sample = u8::try_from(f.bits_per_sample)
-                    .unwrap_or(DEFAULT_BITS_PER_SAMPLE)
-                    .max(8);
-                (f.samples_per_sec, channels, bits_per_sample)
-            })
-            .unwrap_or((
-                DEFAULT_SAMPLE_RATE,
-                DEFAULT_CHANNELS,
-                DEFAULT_BITS_PER_SAMPLE,
-            ))
-    }
-
-    fn emit_pcm(&self, format_no: u16, pcm: Vec<u8>) {
-        let (sample_rate, channels, bits_per_sample) = self.lookup_format(format_no);
+    fn emit_pcm(&self, format_no: u16, mut pcm: Vec<u8>) {
+        let Some(format) = self
+            .server_formats
+            .iter()
+            .filter(|f| f.is_supported_pcm())
+            .nth(usize::from(format_no))
+        else {
+            return;
+        };
+        let sample_rate = format.samples_per_sec;
+        let channels = format.channels as u8;
+        let bits_per_sample = format.bits_per_sample as u8;
+        if self.volume != [u16::MAX; 2] {
+            for (i, sample) in pcm.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                let value = i32::from(i16::from_le_bytes([sample[0], sample[1]]));
+                let gain = i32::from(self.volume[i % usize::from(channels)]);
+                sample.copy_from_slice(&((value * gain / 65535) as i16).to_le_bytes());
+            }
+        }
         let _ = self.tx.send(AudioChunk {
             sample_rate,
             channels,
@@ -231,7 +229,7 @@ impl XaxaRdpsndSvc {
             offset = data_end;
         }
 
-        let matched: Vec<&AudioFormatEntry> = self
+        let matched: Vec<_> = self
             .server_formats
             .iter()
             .filter(|f| f.is_supported_pcm())
@@ -345,7 +343,14 @@ impl SvcProcessor for XaxaRdpsndSvc {
                 Ok(vec![encode_wave_confirm(timestamp, block_no)])
             }
 
-            SNDC_CLOSE | SNDC_SETVOLUME | SNDC_SETPITCH | SNDC_CRYPTKEY => Ok(Vec::new()),
+            SNDC_SETVOLUME if body.len() >= 4 => {
+                self.volume = [
+                    u16::from_le_bytes([body[0], body[1]]),
+                    u16::from_le_bytes([body[2], body[3]]),
+                ];
+                Ok(Vec::new())
+            }
+            SNDC_CLOSE | SNDC_SETPITCH | SNDC_CRYPTKEY => Ok(Vec::new()),
 
             _ => Ok(Vec::new()),
         }
@@ -535,6 +540,25 @@ mod tests {
         // Verify QualityModePdu
         let qm = &replies[1];
         assert_eq!(qm, &[SNDC_QUALITYMODE, 0, 4, 0, 0x02, 0x00, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn filtered_formats_and_stereo_volume() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut svc = XaxaRdpsndSvc::new(tx);
+        svc.process(&build_server_formats_pdu(
+            8,
+            &[make_pcm_format(8000, 1, 8), make_pcm_format(48000, 2, 16)],
+        ))
+        .unwrap();
+        svc.process(&[SNDC_SETVOLUME, 0, 4, 0, 0, 0, 255, 255])
+            .unwrap();
+        svc.emit_pcm(0, vec![10, 0, 20, 0]);
+        let pcm = rx.try_recv().unwrap();
+        assert_eq!(
+            (pcm.sample_rate, pcm.channels, pcm.pcm),
+            (48000, 2, vec![0, 0, 20, 0])
+        );
     }
 
     #[test]

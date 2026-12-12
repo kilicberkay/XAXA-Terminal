@@ -19,12 +19,16 @@ use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::ssh::{self, SshState};
 use crate::types::CmdResult;
+use crate::vnc_codec::{
+    ENC_COMPRESS_LEVEL_0, ENC_EXT_CLIPBOARD, ENC_JPEG_QUALITY_0, ENC_TIGHT, ENC_ZRLE,
+    ExtClipAction, TightStreams,
+};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_REASON_LEN: usize = 4096;
 const MAX_DESKTOP_NAME_LEN: usize = 4096;
-const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
-const MAX_CUT_TEXT_LEN: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_CUT_TEXT_LEN: usize = 2 * 1024 * 1024;
 const WRITE_QUEUE_CAP: usize = 256;
 
 const SEC_NONE: u8 = 1;
@@ -34,6 +38,11 @@ const ENC_RAW: i32 = 0;
 const ENC_COPYRECT: i32 = 1;
 const ENC_ZLIB: i32 = 6;
 const ENC_DESKTOP_SIZE: i32 = -223;
+const ENC_CONTINUOUS: i32 = -313;
+const CONTINUOUS_UPDATES: u8 = 150;
+const OP_RECT_BATCH: u8 = 5;
+/// Until the link is measured: JPEG only where it pays off, text lossless.
+const INITIAL_QUALITY: VncQuality = VncQuality::High;
 
 pub(crate) const OP_RECT: u8 = 1;
 const OP_COPYRECT: u8 = 2;
@@ -94,11 +103,23 @@ struct VncClosedEvent<'a> {
     reason: Option<String>,
 }
 
+/// Clipboard state shared by the command side and the reader.
+#[derive(Default)]
+struct ClipState {
+    /// The server speaks Extended Clipboard with text: UTF-8 instead of Latin-1.
+    ext: bool,
+    /// Our latest clipboard text, sent when the server requests it.
+    pending: Option<String>,
+}
+
 struct VncSessionHandle {
     write_tx: mpsc::Sender<Vec<u8>>,
     dims: Arc<StdMutex<(u16, u16)>>,
+    clip: Arc<StdMutex<ClipState>>,
     on_frame: Arc<StdMutex<Channel<InvokeResponseBody>>>,
     view_only: bool,
+    /// Quality the user fixed for this session; `None` follows the link speed.
+    quality_lock: Arc<StdMutex<Option<VncQuality>>>,
     reader_task: JoinHandle<()>,
     writer_task: JoinHandle<()>,
     owned_ssh_conn_id: Option<String>,
@@ -140,6 +161,47 @@ impl VncManager {
             return Ok(());
         }
         tx.try_send(bytes).map_err(|_| "err.vnc.closed".into())
+    }
+
+    fn send_clipboard(&self, conn_id: &str, text: String) -> CmdResult<()> {
+        let (tx, view_only, clip) = {
+            let map = self.sessions.lock().unwrap();
+            let s = map.get(conn_id).ok_or("err.vnc.notFound")?;
+            (s.write_tx.clone(), s.view_only, s.clip.clone())
+        };
+        if view_only {
+            return Ok(());
+        }
+        let msg = {
+            let mut clip = clip.lock().unwrap();
+            if clip.ext {
+                if text.len() > MAX_CUT_TEXT_LEN {
+                    return Err("err.vnc.clipboardLimit".into());
+                }
+                // The server asks for the text after this notice.
+                clip.pending = Some(text);
+                crate::vnc_codec::ext_notify(true)
+            } else {
+                encode_client_cut_text(&text)?
+            }
+        };
+        tx.try_send(msg).map_err(|_| "err.vnc.closed".into())
+    }
+
+    /// Fixes the quality (sent to the server at once) or, with `None`, goes back to following the link.
+    fn set_quality(&self, conn_id: &str, quality: Option<VncQuality>) -> CmdResult<()> {
+        let (tx, lock) = {
+            let map = self.sessions.lock().unwrap();
+            let s = map.get(conn_id).ok_or("err.vnc.notFound")?;
+            (s.write_tx.clone(), s.quality_lock.clone())
+        };
+        *lock.lock().unwrap() = quality;
+        match quality {
+            Some(q) => tx
+                .try_send(encode_set_encodings(q))
+                .map_err(|_| "err.vnc.closed".into()),
+            None => Ok(()),
+        }
     }
 
     fn set_view_only(&self, conn_id: &str, view_only: bool) -> CmdResult<()> {
@@ -257,13 +319,60 @@ fn encode_set_pixel_format_rgba() -> [u8; 20] {
     ]
 }
 
-fn encode_set_encodings() -> Vec<u8> {
-    const ENCODINGS: [i32; 4] = [ENC_ZLIB, ENC_COPYRECT, ENC_RAW, ENC_DESKTOP_SIZE];
-    let mut buf = Vec::with_capacity(4 + ENCODINGS.len() * 4);
+/// What the session asks the server for, picked from the measured link speed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum VncQuality {
+    /// Fast link: no JPEG, light compression.
+    Lossless,
+    /// JPEG quality 8 for photo-like areas (text stays lossless).
+    High,
+    /// Slow link: JPEG quality 5, strong compression.
+    Low,
+}
+
+impl VncQuality {
+    /// Tight compression level and JPEG quality (`None`: the server never sends JPEG).
+    fn levels(self) -> (i32, Option<i32>) {
+        match self {
+            Self::Lossless => (1, None),
+            Self::High => (2, Some(8)),
+            Self::Low => (6, Some(5)),
+        }
+    }
+
+    /// The tier for a measured throughput in bytes/s; the gaps between the thresholds keep it from flapping.
+    pub(crate) fn for_rate(self, bytes_per_sec: f64) -> Self {
+        const MBIT: f64 = 125_000.0;
+        match self {
+            Self::Lossless if bytes_per_sec < 30.0 * MBIT => Self::High,
+            Self::High if bytes_per_sec >= 60.0 * MBIT => Self::Lossless,
+            Self::High if bytes_per_sec < 2.0 * MBIT => Self::Low,
+            Self::Low if bytes_per_sec >= 5.0 * MBIT => Self::High,
+            q => q,
+        }
+    }
+}
+
+fn encode_set_encodings(quality: VncQuality) -> Vec<u8> {
+    let (level, jpeg) = quality.levels();
+    let mut encodings = vec![
+        ENC_COPYRECT,
+        ENC_TIGHT,
+        ENC_ZRLE,
+        ENC_ZLIB,
+        ENC_RAW,
+        ENC_DESKTOP_SIZE,
+        ENC_CONTINUOUS,
+        ENC_EXT_CLIPBOARD,
+        ENC_COMPRESS_LEVEL_0 + level,
+    ];
+    encodings.extend(jpeg.map(|q| ENC_JPEG_QUALITY_0 + q));
+    let mut buf = Vec::with_capacity(4 + encodings.len() * 4);
     buf.push(2); // SetEncodings
     buf.push(0); // padding
-    buf.extend_from_slice(&(ENCODINGS.len() as u16).to_be_bytes());
-    for enc in ENCODINGS {
+    buf.extend_from_slice(&(encodings.len() as u16).to_be_bytes());
+    for enc in encodings {
         buf.extend_from_slice(&enc.to_be_bytes());
     }
     buf
@@ -278,6 +387,22 @@ fn encode_fb_update_request(incremental: bool, x: u16, y: u16, w: u16, h: u16) -
     buf.extend_from_slice(&w.to_be_bytes());
     buf.extend_from_slice(&h.to_be_bytes());
     buf
+}
+
+fn enable_continuous(w: u16, h: u16) -> Vec<u8> {
+    let mut msg = encode_fb_update_request(true, 0, 0, w, h);
+    msg[0] = CONTINUOUS_UPDATES;
+    msg
+}
+
+fn check_dimensions(w: u16, h: u16) -> io::Result<()> {
+    if w == 0 || h == 0 || usize::from(w) * usize::from(h) > MAX_FRAME_BYTES / 4 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Geçersiz VNC ekran boyutu",
+        ));
+    }
+    Ok(())
 }
 
 fn encode_key_event(keysym: u32, down: bool) -> Vec<u8> {
@@ -298,21 +423,20 @@ fn encode_pointer_event(x: u16, y: u16, buttons: u8) -> Vec<u8> {
     buf
 }
 
-fn encode_client_cut_text(text: &str) -> Vec<u8> {
-    let latin1: Vec<u8> = text
-        .chars()
-        .take(MAX_CUT_TEXT_LEN)
-        .map(|c| {
-            let code = c as u32;
-            if code <= 0xFF { code as u8 } else { b'?' }
-        })
-        .collect();
+fn encode_client_cut_text(text: &str) -> CmdResult<Vec<u8>> {
+    let mut latin1 = Vec::with_capacity(text.len().min(MAX_CUT_TEXT_LEN));
+    for c in text.chars() {
+        if latin1.len() == MAX_CUT_TEXT_LEN {
+            return Err("err.vnc.clipboardLimit".into());
+        }
+        latin1.push(u8::try_from(c).map_err(|_| "err.vnc.clipboardEncoding")?);
+    }
     let mut buf = Vec::with_capacity(8 + latin1.len());
     buf.push(6); // ClientCutText
     buf.extend_from_slice(&[0, 0, 0]);
     buf.extend_from_slice(&(latin1.len() as u32).to_be_bytes());
     buf.extend_from_slice(&latin1);
-    buf
+    Ok(buf)
 }
 
 // ---------- RFB Handshake ----------
@@ -421,8 +545,12 @@ async fn rfb_handshake<S: AsyncRead + AsyncWrite + Unpin>(
                     let reason = read_reason_string(stream).await?;
                     return Ok(HandshakeOutcome::AuthFailed(reason));
                 }
+                1 if secret.is_none() => {}
                 1 => {
-                    // None: no SecurityResult in RFB 3.3
+                    return Err(io::Error::new(
+                        io::ErrorKind::Unsupported,
+                        "Parola belirtildi ancak VNC sunucusu kimlik doğrulaması istemedi",
+                    ));
                 }
                 2 => {
                     let Some(password) = secret else {
@@ -456,10 +584,10 @@ async fn rfb_handshake<S: AsyncRead + AsyncWrite + Unpin>(
             let mut types = vec![0u8; count];
             stream.read_exact(&mut types).await?;
 
-            let chosen = if types.contains(&SEC_NONE) {
-                SEC_NONE
-            } else if types.contains(&SEC_VNC_AUTH) {
+            let chosen = if types.contains(&SEC_VNC_AUTH) {
                 SEC_VNC_AUTH
+            } else if types.contains(&SEC_NONE) && secret.is_none() {
+                SEC_NONE
             } else {
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
@@ -507,6 +635,7 @@ async fn rfb_handshake<S: AsyncRead + AsyncWrite + Unpin>(
     stream.read_exact(&mut init_hdr).await?;
     let width = u16::from_be_bytes([init_hdr[0], init_hdr[1]]);
     let height = u16::from_be_bytes([init_hdr[2], init_hdr[3]]);
+    check_dimensions(width, height)?;
     let name_len =
         u32::from_be_bytes([init_hdr[20], init_hdr[21], init_hdr[22], init_hdr[23]]) as usize;
     if name_len > MAX_DESKTOP_NAME_LEN {
@@ -521,7 +650,9 @@ async fn rfb_handshake<S: AsyncRead + AsyncWrite + Unpin>(
 
     // 5. SetPixelFormat (32bpp little-endian RGBA) + SetEncodings
     stream.write_all(&encode_set_pixel_format_rgba()).await?;
-    stream.write_all(&encode_set_encodings()).await?;
+    stream
+        .write_all(&encode_set_encodings(INITIAL_QUALITY))
+        .await?;
     stream.flush().await?;
 
     Ok(HandshakeOutcome::Connected {
@@ -534,7 +665,7 @@ async fn rfb_handshake<S: AsyncRead + AsyncWrite + Unpin>(
 // ---------- Framebuffer Rect Decoding ----------
 
 /// Inflates exactly `out.len()` bytes from `compressed` into `out`.
-fn decompress_zlib_rect(
+pub(crate) fn decompress_zlib_rect(
     decompressor: &mut Decompress,
     compressed: &[u8],
     out: &mut [u8],
@@ -588,10 +719,94 @@ enum DecodedRect {
     },
 }
 
-/// Reads and decodes a single RFB framebuffer rectangle into a binary frame ready for the Channel.
+fn flush_tiles(batch: &mut Vec<u8>, count: &mut u16, send: &impl Fn(Vec<u8>)) {
+    if *count == 0 {
+        return;
+    }
+    batch[1..3].copy_from_slice(&count.to_le_bytes());
+    send(std::mem::take(batch));
+    *count = 0;
+}
+
+/// Per-session decoder state: each zlib-based encoding keeps its own streams.
+#[derive(Default)]
+struct RectDecoders {
+    zlib: Option<Decompress>,
+    zrle: Option<Decompress>,
+    tight: TightStreams,
+    /// Encoding of the last pixel rect, for the stats.
+    last: Option<i32>,
+}
+
+fn encoding_name(encoding: Option<i32>) -> &'static str {
+    match encoding {
+        Some(ENC_TIGHT) => "Tight",
+        Some(ENC_ZRLE) => "ZRLE",
+        Some(ENC_ZLIB) => "Zlib",
+        Some(ENC_RAW) => "Raw",
+        _ => "",
+    }
+}
+
+/// Counts the bytes read from the server.
+struct CountingReader<R> {
+    inner: R,
+    bytes: u64,
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for CountingReader<R> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        let before = buf.filled().len();
+        let polled = std::pin::Pin::new(&mut self.inner).poll_read(cx, buf);
+        self.bytes += (buf.filled().len() - before) as u64;
+        polled
+    }
+}
+
+/// Link speed from the time spent receiving updates: idle time between updates does not count.
+#[derive(Default)]
+struct LinkMeter {
+    bytes: u64,
+    busy: Duration,
+    since: Option<std::time::Instant>,
+}
+
+impl LinkMeter {
+    const MIN_BYTES: u64 = 512 * 1024;
+    const PERIOD: Duration = Duration::from_secs(3);
+
+    /// Adds one update; every few seconds with enough data, returns bytes per second.
+    fn record(&mut self, bytes: u64, busy: Duration, now: std::time::Instant) -> Option<f64> {
+        let since = *self.since.get_or_insert(now);
+        self.bytes += bytes;
+        self.busy += busy;
+        if self.bytes < Self::MIN_BYTES || now - since < Self::PERIOD || self.busy.is_zero() {
+            return None;
+        }
+        let rate = self.bytes as f64 / self.busy.as_secs_f64();
+        *self = Self::default();
+        Some(rate)
+    }
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct VncStatsEvent<'a> {
+    conn_id: &'a str,
+    /// FramebufferUpdates a second.
+    fps: f64,
+    wire_bytes_per_sec: f64,
+    encoding: &'static str,
+    quality: VncQuality,
+}
+
 async fn read_framebuffer_rect<R: AsyncRead + Unpin>(
     reader: &mut R,
-    decompressor: &mut Decompress,
+    decoders: &mut RectDecoders,
 ) -> io::Result<DecodedRect> {
     let mut hdr = [0u8; 12];
     reader.read_exact(&mut hdr).await?;
@@ -600,6 +815,9 @@ async fn read_framebuffer_rect<R: AsyncRead + Unpin>(
     let w = u16::from_be_bytes([hdr[4], hdr[5]]);
     let h = u16::from_be_bytes([hdr[6], hdr[7]]);
     let encoding = i32::from_be_bytes([hdr[8], hdr[9], hdr[10], hdr[11]]);
+    if encoding != ENC_COPYRECT && encoding != ENC_DESKTOP_SIZE {
+        decoders.last = Some(encoding);
+    }
 
     match encoding {
         ENC_RAW => {
@@ -650,15 +868,28 @@ async fn read_framebuffer_rect<R: AsyncRead + Unpin>(
             let mut compressed = vec![0u8; zlen];
             reader.read_exact(&mut compressed).await?;
             let mut frame = new_rect_frame(x, y, w, h, pixel_bytes);
+            let decompressor = decoders.zlib.get_or_insert_with(|| Decompress::new(true));
             decompress_zlib_rect(decompressor, &compressed, &mut frame[RECT_HEADER_LEN..])?;
             set_opaque(&mut frame);
             Ok(DecodedRect::Frame(frame))
         }
-        ENC_DESKTOP_SIZE => Ok(DecodedRect::Resize {
-            width: w,
-            height: h,
-            frame: encode_resize_frame(w, h),
-        }),
+        ENC_ZRLE => {
+            let zrle = decoders.zrle.get_or_insert_with(|| Decompress::new(true));
+            Ok(DecodedRect::Frame(
+                crate::vnc_codec::read_zrle(reader, zrle, (x, y, w, h)).await?,
+            ))
+        }
+        ENC_TIGHT => Ok(DecodedRect::Frame(
+            crate::vnc_codec::read_tight(reader, &mut decoders.tight, (x, y, w, h)).await?,
+        )),
+        ENC_DESKTOP_SIZE => {
+            check_dimensions(w, h)?;
+            Ok(DecodedRect::Resize {
+                width: w,
+                height: h,
+                frame: encode_resize_frame(w, h),
+            })
+        }
         other => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("unsupported RFB encoding: {other}"),
@@ -678,7 +909,15 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     on_frame: Channel<InvokeResponseBody>,
 ) -> VncSessionHandle {
     let (initial_width, initial_height) = initial_dims;
-    let (mut reader, mut writer) = tokio::io::split(stream);
+    let (reader, mut writer) = tokio::io::split(stream);
+    let mut reader = CountingReader {
+        inner: reader,
+        bytes: 0,
+    };
+    let clip = Arc::new(StdMutex::new(ClipState::default()));
+    let reader_clip = clip.clone();
+    let quality_lock: Arc<StdMutex<Option<VncQuality>>> = Arc::default();
+    let reader_quality_lock = quality_lock.clone();
     let (write_tx, mut write_rx) = mpsc::channel::<Vec<u8>>(WRITE_QUEUE_CAP);
     let dims = Arc::new(StdMutex::new((initial_width, initial_height)));
     let on_frame_shared = Arc::new(StdMutex::new(on_frame));
@@ -717,10 +956,19 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let reader_app = app.clone();
 
     let reader_task = tokio::spawn(async move {
-        let mut decompressor = Decompress::new(true);
+        let mut continuous = false;
+        let mut decoders = RectDecoders::default();
+        let mut quality = INITIAL_QUALITY;
+        let mut meter = LinkMeter::default();
+        let mut stats_at = std::time::Instant::now();
+        let (mut stats_bytes, mut stats_updates) = (0u64, 0u32);
         let reason: Option<String> = loop {
             let mut msg_type = [0u8; 1];
-            match reader.read_exact(&mut msg_type).await {
+            let read = tokio::select! {
+                _ = reader_write_tx.closed() => break Some("err.vnc.closed".into()),
+                result = reader.read_exact(&mut msg_type) => result,
+            };
+            match read {
                 Ok(_) => {}
                 Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
                     break Some("connection closed by server".to_string());
@@ -729,32 +977,64 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             }
 
             match msg_type[0] {
+                CONTINUOUS_UPDATES => {
+                    // İlk EndOfContinuousUpdates bildirimi sunucu desteğini doğrular.
+                    let (w, h) = *reader_dims.lock().unwrap();
+                    continuous = !continuous;
+                    let request = if continuous {
+                        enable_continuous(w, h)
+                    } else {
+                        encode_fb_update_request(true, 0, 0, w, h)
+                    };
+                    if reader_write_tx.send(request).await.is_err() {
+                        break Some("err.vnc.closed".into());
+                    }
+                }
                 0 => {
                     // FramebufferUpdate
+                    let started = std::time::Instant::now();
+                    let bytes_before = reader.bytes - 1;
                     let mut hdr = [0u8; 3];
                     if let Err(e) = reader.read_exact(&mut hdr).await {
                         break Some(e.to_string());
                     }
                     let num_rects = u16::from_be_bytes([hdr[1], hdr[2]]);
+                    let mut resized = false;
+                    let mut batch = Vec::new();
+                    let mut count = 0u16;
+                    let send = |frame| {
+                        let _ = reader_on_frame
+                            .lock()
+                            .unwrap()
+                            .send(InvokeResponseBody::Raw(frame));
+                    };
                     let mut failed = None;
                     for _ in 0..num_rects {
-                        match read_framebuffer_rect(&mut reader, &mut decompressor).await {
+                        match read_framebuffer_rect(&mut reader, &mut decoders).await {
                             Ok(DecodedRect::Frame(frame)) => {
-                                let _ = reader_on_frame
-                                    .lock()
-                                    .unwrap()
-                                    .send(InvokeResponseBody::Raw(frame));
+                                if frame[0] == OP_RECT && frame.len() < 64 * 1024 {
+                                    if count == 0 {
+                                        batch.extend_from_slice(&[OP_RECT_BATCH, 0, 0]);
+                                    }
+                                    batch.extend_from_slice(&frame[1..]);
+                                    count += 1;
+                                    if batch.len() >= 256 * 1024 || count >= 64 {
+                                        flush_tiles(&mut batch, &mut count, &send);
+                                    }
+                                } else {
+                                    flush_tiles(&mut batch, &mut count, &send);
+                                    send(frame);
+                                }
                             }
                             Ok(DecodedRect::Resize {
                                 width,
                                 height,
                                 frame,
                             }) => {
+                                flush_tiles(&mut batch, &mut count, &send);
                                 *reader_dims.lock().unwrap() = (width, height);
-                                let _ = reader_on_frame
-                                    .lock()
-                                    .unwrap()
-                                    .send(InvokeResponseBody::Raw(frame));
+                                resized = true;
+                                send(frame);
                             }
                             Err(e) => {
                                 failed = Some(e.to_string());
@@ -765,13 +1045,58 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                     if let Some(err) = failed {
                         break Some(err);
                     }
-                    let (w, h) = *reader_dims.lock().unwrap();
-                    if reader_write_tx
-                        .send(encode_fb_update_request(true, 0, 0, w, h))
-                        .await
-                        .is_err()
+                    flush_tiles(&mut batch, &mut count, &send);
+
+                    let now = std::time::Instant::now();
+                    let locked = *reader_quality_lock.lock().unwrap();
+                    if let Some(q) = locked {
+                        // Elle seçilen kaliteyi komut zaten sunucuya gönderdi
+                        quality = q;
+                    } else if let Some(rate) =
+                        meter.record(reader.bytes - bytes_before, now - started, now)
                     {
-                        break Some("writer closed".to_string());
+                        let next = quality.for_rate(rate);
+                        if next != quality {
+                            quality = next;
+                            if reader_write_tx
+                                .send(encode_set_encodings(quality))
+                                .await
+                                .is_err()
+                            {
+                                break Some("err.vnc.closed".into());
+                            }
+                        }
+                    }
+                    stats_updates += 1;
+                    let since = now - stats_at;
+                    if since >= Duration::from_secs(1) {
+                        let secs = since.as_secs_f64();
+                        let _ = reader_app.emit(
+                            "vnc-stats",
+                            VncStatsEvent {
+                                conn_id: &reader_conn_id,
+                                fps: f64::from(stats_updates) / secs,
+                                wire_bytes_per_sec: (reader.bytes - stats_bytes) as f64 / secs,
+                                encoding: encoding_name(decoders.last),
+                                quality,
+                            },
+                        );
+                        (stats_at, stats_bytes, stats_updates) = (now, reader.bytes, 0);
+                    }
+                    let (w, h) = *reader_dims.lock().unwrap();
+                    if continuous
+                        && resized
+                        && reader_write_tx.send(enable_continuous(w, h)).await.is_err()
+                    {
+                        break Some("err.vnc.closed".into());
+                    }
+                    if (!continuous || resized)
+                        && reader_write_tx
+                            .send(encode_fb_update_request(!resized, 0, 0, w, h))
+                            .await
+                            .is_err()
+                    {
+                        break Some("err.vnc.closed".into());
                     }
                 }
                 1 => {
@@ -795,7 +1120,46 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                     if let Err(e) = reader.read_exact(&mut hdr).await {
                         break Some(e.to_string());
                     }
-                    let len = u32::from_be_bytes([hdr[3], hdr[4], hdr[5], hdr[6]]) as usize;
+                    let len = i32::from_be_bytes([hdr[3], hdr[4], hdr[5], hdr[6]]);
+                    if len < 0 {
+                        // Extended Clipboard: flags word and payload.
+                        let len = len.unsigned_abs() as usize;
+                        if len > MAX_CUT_TEXT_LEN + 64 * 1024 {
+                            break Some("ServerCutText exceeds maximum length".to_string());
+                        }
+                        let mut buf = vec![0u8; len];
+                        if let Err(e) = reader.read_exact(&mut buf).await {
+                            break Some(e.to_string());
+                        }
+                        let pending = reader_clip.lock().unwrap().pending.clone();
+                        let reply =
+                            match crate::vnc_codec::handle_ext_clip(&buf, pending.as_deref()) {
+                                Ok(ExtClipAction::Caps { text }) => {
+                                    reader_clip.lock().unwrap().ext = text;
+                                    Some(crate::vnc_codec::ext_caps())
+                                }
+                                Ok(ExtClipAction::Reply(msg)) => Some(msg),
+                                Ok(ExtClipAction::Text(text)) => {
+                                    let _ = reader_app.emit(
+                                        "vnc-clipboard",
+                                        VncClipboardEvent {
+                                            conn_id: &reader_conn_id,
+                                            text,
+                                        },
+                                    );
+                                    None
+                                }
+                                // Bozuk pano verisi oturumu düşürmez.
+                                Ok(ExtClipAction::Ignore) | Err(_) => None,
+                            };
+                        if let Some(msg) = reply
+                            && reader_write_tx.send(msg).await.is_err()
+                        {
+                            break Some("err.vnc.closed".into());
+                        }
+                        continue;
+                    }
+                    let len = len as usize;
                     if len > MAX_CUT_TEXT_LEN {
                         break Some("ServerCutText exceeds maximum length".to_string());
                     }
@@ -839,8 +1203,10 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     VncSessionHandle {
         write_tx,
         dims,
+        clip,
         on_frame: on_frame_shared,
         view_only,
+        quality_lock,
         reader_task,
         writer_task,
         owned_ssh_conn_id,
@@ -1033,7 +1399,7 @@ pub fn vnc_key(
 
 #[tauri::command]
 pub fn vnc_clipboard(state: State<'_, VncManager>, conn_id: String, text: String) -> CmdResult<()> {
-    state.send_cmd(&conn_id, encode_client_cut_text(&text), true)
+    state.send_clipboard(&conn_id, text)
 }
 
 /// Switches view-only for a running session; while it is on, pointer, key and clipboard input is dropped here too.
@@ -1044,6 +1410,16 @@ pub fn vnc_set_view_only(
     view_only: bool,
 ) -> CmdResult<()> {
     state.set_view_only(&conn_id, view_only)
+}
+
+/// Fixes the session's image quality, or with `null` lets it follow the link speed again.
+#[tauri::command]
+pub fn vnc_set_quality(
+    state: State<'_, VncManager>,
+    conn_id: String,
+    quality: Option<VncQuality>,
+) -> CmdResult<()> {
+    state.set_quality(&conn_id, quality)
 }
 
 #[tauri::command]
@@ -1086,6 +1462,305 @@ mod tests {
     use des::cipher::BlockCipherDecrypt;
     use flate2::{Compress, Compression, FlushCompress};
 
+    #[test]
+    fn continuous_updates_dimensions_and_clipboard() {
+        assert_eq!(
+            enable_continuous(800, 600),
+            [150, 1, 0, 0, 0, 0, 3, 32, 2, 88]
+        );
+        let encodings = encode_set_encodings(VncQuality::Lossless);
+        assert!(encodings.ends_with(&(ENC_COMPRESS_LEVEL_0 + 1).to_be_bytes()));
+        assert!(
+            encodings
+                .as_chunks::<4>()
+                .0
+                .contains(&ENC_CONTINUOUS.to_be_bytes())
+        );
+        assert!(
+            encode_set_encodings(VncQuality::Low)
+                .ends_with(&(ENC_JPEG_QUALITY_0 + 5).to_be_bytes())
+        );
+        assert!(check_dimensions(0, 1080).is_err());
+        assert!(check_dimensions(65535, 65535).is_err());
+        assert!(check_dimensions(3840, 2160).is_ok());
+        assert!(encode_client_cut_text("İğüş").is_err());
+        assert_eq!(&encode_client_cut_text("ö").unwrap()[8..], &[246]);
+        assert!(encode_client_cut_text(&"x".repeat(MAX_CUT_TEXT_LEN + 1)).is_err());
+    }
+
+    /// Gerçek sunucuya karşı: `XAXA_VNC_TEST=127.0.0.1:5999` (parolasız TigerVNC). Sunucu panosunu
+    /// değiştirmek için `XAXA_VNC_DOCKER=<konteyner>` verilirse içinde `xclip` çalıştırılır.
+    #[tokio::test]
+    #[ignore]
+    async fn live_server_tight_zrle_and_utf8_clipboard() {
+        let Ok(addr) = std::env::var("XAXA_VNC_TEST") else {
+            return;
+        };
+        for only_zrle in [false, true] {
+            let mut stream = tokio::net::TcpStream::connect(&addr).await.unwrap();
+            let HandshakeOutcome::Connected { width, height, .. } =
+                rfb_handshake(&mut stream, None).await.unwrap()
+            else {
+                panic!("bağlanılamadı");
+            };
+            if only_zrle {
+                let mut msg = vec![2, 0, 0, 3];
+                for enc in [ENC_ZRLE, ENC_EXT_CLIPBOARD, ENC_DESKTOP_SIZE] {
+                    msg.extend_from_slice(&enc.to_be_bytes());
+                }
+                stream.write_all(&msg).await.unwrap();
+            }
+            stream
+                .write_all(&encode_fb_update_request(false, 0, 0, width, height))
+                .await
+                .unwrap();
+            let mut decoders = RectDecoders::default();
+            let (mut pixels, mut caps, mut clip_text) = (0usize, false, None::<String>);
+            let mut jpeg = false;
+            // Sunucunun metnini aldıktan sonra kendi metnimizi gönderip sunucu panosunda ararız
+            let mut pending: Option<&str> = None;
+            let mut provided = false;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+            let mut asked_clip = false;
+            while tokio::time::Instant::now() < deadline {
+                let mut t = [0u8; 1];
+                match tokio::time::timeout(Duration::from_secs(2), stream.read_exact(&mut t)).await
+                {
+                    Ok(r) => r.unwrap(),
+                    Err(_) => {
+                        stream
+                            .write_all(&encode_fb_update_request(true, 0, 0, width, height))
+                            .await
+                            .unwrap();
+                        continue;
+                    }
+                };
+                match t[0] {
+                    0 => {
+                        let mut hdr = [0u8; 3];
+                        stream.read_exact(&mut hdr).await.unwrap();
+                        for _ in 0..u16::from_be_bytes([hdr[1], hdr[2]]) {
+                            if let DecodedRect::Frame(f) =
+                                read_framebuffer_rect(&mut stream, &mut decoders)
+                                    .await
+                                    .unwrap()
+                                && (f[0] == OP_RECT || f[0] == crate::vnc_codec::OP_JPEG)
+                            {
+                                // JPEG döşemesi de alanı kaplar; boyut başlıktan okunur
+                                let (w, h) = (
+                                    usize::from(u16::from_le_bytes([f[5], f[6]])),
+                                    usize::from(u16::from_le_bytes([f[7], f[8]])),
+                                );
+                                pixels += w * h * 4;
+                                jpeg |= f[0] == crate::vnc_codec::OP_JPEG;
+                            }
+                        }
+                        let want = if only_zrle { ENC_ZRLE } else { ENC_TIGHT };
+                        assert!(
+                            pixels == 0 || decoders.last == Some(want),
+                            "{:?}",
+                            decoders.last
+                        );
+                    }
+                    3 => {
+                        let mut hdr = [0u8; 7];
+                        stream.read_exact(&mut hdr).await.unwrap();
+                        let len = i32::from_be_bytes([hdr[3], hdr[4], hdr[5], hdr[6]]);
+                        let mut buf = vec![0u8; len.unsigned_abs() as usize];
+                        stream.read_exact(&mut buf).await.unwrap();
+                        assert!(len < 0, "eklentiyi isteyen istemciye düz metin gelmemeli");
+                        let is_request =
+                            u32::from_be_bytes(buf[..4].try_into().unwrap()) & (1 << 25) != 0;
+                        match crate::vnc_codec::handle_ext_clip(&buf, pending).unwrap() {
+                            ExtClipAction::Caps { text } => {
+                                assert!(text);
+                                caps = true;
+                                stream
+                                    .write_all(&crate::vnc_codec::ext_caps())
+                                    .await
+                                    .unwrap();
+                            }
+                            ExtClipAction::Reply(msg) => {
+                                provided |= is_request && pending.is_some();
+                                stream.write_all(&msg).await.unwrap();
+                            }
+                            ExtClipAction::Text(text) => {
+                                clip_text = Some(text);
+                                pending = Some("istemciden ğüşİ\nsatır");
+                                stream
+                                    .write_all(&crate::vnc_codec::ext_notify(true))
+                                    .await
+                                    .unwrap();
+                            }
+                            ExtClipAction::Ignore => {}
+                        }
+                    }
+                    other => panic!("beklenmeyen ileti {other}"),
+                }
+                if caps
+                    && !asked_clip
+                    && let Ok(container) = std::env::var("XAXA_VNC_DOCKER")
+                {
+                    asked_clip = true;
+                    let status = std::process::Command::new("docker")
+                        .args(["exec", "-e", "DISPLAY=:1", &container, "sh", "-c"])
+                        .arg("printf 'çğüş İı\nikinci' | xclip -selection clipboard")
+                        .status()
+                        .unwrap();
+                    assert!(status.success());
+                }
+                let docker = std::env::var("XAXA_VNC_DOCKER").is_ok();
+                if pixels >= usize::from(width) * usize::from(height) * 4
+                    && caps
+                    && (!docker || provided)
+                {
+                    break;
+                }
+            }
+            assert!(
+                pixels >= usize::from(width) * usize::from(height) * 4,
+                "ekranın tamamı gelmedi: {pixels}"
+            );
+            assert!(caps, "Extended Clipboard yetenekleri gelmedi");
+            eprintln!("zrle_only={only_zrle} jpeg={jpeg} pixels={pixels}");
+            if let Ok(container) = std::env::var("XAXA_VNC_DOCKER") {
+                assert_eq!(clip_text.as_deref(), Some("çğüş İı\nikinci"));
+                assert!(provided, "sunucu metnimizi istemedi");
+                // vncconfig, gelen metni X panosuna geçirir
+                let mut got = String::new();
+                for _ in 0..20 {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    let out = std::process::Command::new("docker")
+                        .args([
+                            "exec",
+                            "-e",
+                            "DISPLAY=:1",
+                            &container,
+                            "xclip",
+                            "-o",
+                            "-selection",
+                            "clipboard",
+                        ])
+                        .output()
+                        .unwrap();
+                    got = String::from_utf8_lossy(&out.stdout).into_owned();
+                    if got == "istemciden ğüşİ\nsatır" {
+                        break;
+                    }
+                }
+                assert_eq!(got, "istemciden ğüşİ\nsatır");
+            }
+        }
+    }
+
+    #[test]
+    fn quality_follows_link_speed_with_hysteresis() {
+        const MBIT: f64 = 125_000.0;
+        use VncQuality::*;
+        assert_eq!(High.for_rate(100.0 * MBIT), Lossless);
+        // Eşikler arasında kalan hız katmanı değiştirmez
+        assert_eq!(Lossless.for_rate(40.0 * MBIT), Lossless);
+        assert_eq!(High.for_rate(40.0 * MBIT), High);
+        assert_eq!(Lossless.for_rate(10.0 * MBIT), High);
+        assert_eq!(High.for_rate(1.0 * MBIT), Low);
+        assert_eq!(Low.for_rate(3.0 * MBIT), Low);
+        assert_eq!(Low.for_rate(6.0 * MBIT), High);
+
+        let t0 = std::time::Instant::now();
+        let mut meter = LinkMeter::default();
+        // Az veri ya da kısa süre ölçüm vermez
+        assert_eq!(
+            meter.record(1024 * 1024, Duration::from_millis(100), t0),
+            None
+        );
+        assert_eq!(
+            meter.record(10, Duration::ZERO, t0 + Duration::from_secs(1)),
+            None
+        );
+        let rate = meter
+            .record(
+                1024 * 1024 - 10,
+                Duration::from_millis(100),
+                t0 + Duration::from_secs(4),
+            )
+            .unwrap();
+        assert!((rate - 2.0 * 1024.0 * 1024.0 / 0.2).abs() < 1.0);
+        // Ölçüm sonrası sayaç sıfırlanır
+        assert_eq!(
+            meter.record(1024, Duration::from_millis(1), t0 + Duration::from_secs(9)),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn clipboard_uses_utf8_once_the_server_supports_it() {
+        let mgr = VncManager::default();
+        let (write_tx, mut rx) = mpsc::channel(8);
+        let clip = Arc::new(StdMutex::new(ClipState::default()));
+        mgr.sessions.lock().unwrap().insert(
+            "v1".into(),
+            VncSessionHandle {
+                write_tx,
+                dims: Arc::new(StdMutex::new((800, 600))),
+                clip: clip.clone(),
+                on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
+                view_only: false,
+                quality_lock: Arc::default(),
+                reader_task: tokio::spawn(async {}),
+                writer_task: tokio::spawn(async {}),
+                owned_ssh_conn_id: None,
+            },
+        );
+        // Eklenti yokken Latin-1: Türkçe harfler gönderilemez
+        assert_eq!(
+            mgr.send_clipboard("v1", "ğ".into()),
+            Err("err.vnc.clipboardEncoding".to_string())
+        );
+        clip.lock().unwrap().ext = true;
+        mgr.send_clipboard("v1", "ğüş".into()).unwrap();
+        assert_eq!(rx.try_recv().unwrap(), crate::vnc_codec::ext_notify(true));
+        assert_eq!(clip.lock().unwrap().pending.as_deref(), Some("ğüş"));
+        assert_eq!(
+            mgr.send_clipboard("v1", "x".repeat(MAX_CUT_TEXT_LEN + 1)),
+            Err("err.vnc.clipboardLimit".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn fixed_quality_is_sent_at_once_and_can_be_released() {
+        let mgr = VncManager::default();
+        let (write_tx, mut rx) = mpsc::channel(8);
+        let lock: Arc<StdMutex<Option<VncQuality>>> = Arc::default();
+        mgr.sessions.lock().unwrap().insert(
+            "v1".into(),
+            VncSessionHandle {
+                write_tx,
+                dims: Arc::new(StdMutex::new((800, 600))),
+                clip: Arc::new(StdMutex::new(ClipState::default())),
+                on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
+                view_only: true,
+                quality_lock: lock.clone(),
+                reader_task: tokio::spawn(async {}),
+                writer_task: tokio::spawn(async {}),
+                owned_ssh_conn_id: None,
+            },
+        );
+        mgr.set_quality("v1", Some(VncQuality::Lossless)).unwrap();
+        assert_eq!(*lock.lock().unwrap(), Some(VncQuality::Lossless));
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            encode_set_encodings(VncQuality::Lossless)
+        );
+        mgr.set_quality("v1", None).unwrap();
+        assert_eq!(*lock.lock().unwrap(), None);
+        assert!(rx.try_recv().is_err());
+        assert!(mgr.set_quality("nope", None).is_err());
+        assert_eq!(
+            serde_json::from_str::<Option<VncQuality>>("\"low\"").unwrap(),
+            Some(VncQuality::Low)
+        );
+    }
+
     #[tokio::test]
     async fn view_only_drops_input_but_not_refresh() {
         let mgr = VncManager::default();
@@ -1095,8 +1770,10 @@ mod tests {
             VncSessionHandle {
                 write_tx,
                 dims: Arc::new(StdMutex::new((800, 600))),
+                clip: Arc::new(StdMutex::new(ClipState::default())),
                 on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
                 view_only: false,
+                quality_lock: Arc::default(),
                 reader_task: tokio::spawn(async {}),
                 writer_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
@@ -1109,7 +1786,7 @@ mod tests {
         mgr.set_view_only("v1", true).unwrap();
         mgr.send_cmd("v1", encode_pointer_event(1, 2, 1), true)
             .unwrap();
-        mgr.send_cmd("v1", encode_client_cut_text("x"), true)
+        mgr.send_cmd("v1", encode_client_cut_text("x").unwrap(), true)
             .unwrap();
         assert!(rx.try_recv().is_err());
         // Non-input messages (screen refresh) still go out.
@@ -1264,7 +1941,7 @@ mod tests {
         wire.extend_from_slice(&ENC_DESKTOP_SIZE.to_be_bytes());
 
         let mut cursor = io::Cursor::new(wire);
-        let mut decompressor = Decompress::new(true);
+        let mut decompressor = RectDecoders::default();
 
         let r1 = read_framebuffer_rect(&mut cursor, &mut decompressor)
             .await
@@ -1324,6 +2001,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn refuses_no_auth_when_password_was_supplied() {
+        for banner in [b"RFB 003.003\n", b"RFB 003.007\n", b"RFB 003.008\n"] {
+            let (mut client, mut server) = tokio::io::duplex(128);
+            server.write_all(banner).await.unwrap();
+            if banner == b"RFB 003.003\n" {
+                server.write_all(&1u32.to_be_bytes()).await.unwrap();
+            } else {
+                server.write_all(&[1, SEC_NONE]).await.unwrap();
+            }
+            server.shutdown().await.unwrap();
+            let err = rfb_handshake(&mut client, Some("test")).await.unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+        }
+    }
+
+    #[tokio::test]
     async fn rfb_38_handshake_vnc_auth_and_need_secret() {
         let challenge = [7u8; 16];
         let expected_resp = vnc_des_encrypt("s3cr3t", &challenge);
@@ -1347,7 +2040,10 @@ mod tests {
             server.write_all(b"RFB 003.008\n").await.unwrap();
             let mut ver = [0u8; 12];
             server.read_exact(&mut ver).await.unwrap();
-            server.write_all(&[1, SEC_VNC_AUTH]).await.unwrap();
+            server
+                .write_all(&[2, SEC_NONE, SEC_VNC_AUTH])
+                .await
+                .unwrap();
             let mut chosen = [0u8; 1];
             server.read_exact(&mut chosen).await.unwrap();
             assert_eq!(chosen[0], SEC_VNC_AUTH);
@@ -1367,11 +2063,13 @@ mod tests {
             init.extend_from_slice(&8u32.to_be_bytes());
             init.extend_from_slice(b"TestDesk");
             server.write_all(&init).await.unwrap();
-            // Client sends SetPixelFormat (20B) + SetEncodings (4 + 4*4 = 20B)
-            let mut post = [0u8; 40];
+            let mut post = [0u8; 44];
             server.read_exact(&mut post).await.unwrap();
             assert_eq!(&post[0..20], &encode_set_pixel_format_rgba());
-            assert_eq!(&post[20..40], &encode_set_encodings()[..]);
+            let encodings = encode_set_encodings(INITIAL_QUALITY);
+            let mut post2 = vec![0u8; encodings.len() - 24];
+            server.read_exact(&mut post2).await.unwrap();
+            assert_eq!([&post[20..44], &post2[..]].concat(), encodings);
         });
         let outcome = rfb_handshake(&mut client, Some("s3cr3t")).await.unwrap();
         srv.await.unwrap();

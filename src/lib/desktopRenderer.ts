@@ -54,6 +54,8 @@ void main() {
 }
 `;
 
+export const desktopPreviews = new Map<string, (target: HTMLCanvasElement) => void>();
+
 export class DesktopCanvasRenderer {
   readonly mode: "webgl2" | "2d";
 
@@ -74,18 +76,35 @@ export class DesktopCanvasRenderer {
   private yuvTexV: WebGLTexture | null = null;
   private yuvLastYSize: [number, number] = [0, 0];
   private yuvLastCSize: [number, number] = [0, 0];
+  private yuvRgba?: Uint8Array;
   private yuvInitFailed = false;
   private width = 0;
   private height = 0;
   private rafId: number | null = null;
   private disposed = false;
+  private visible = true;
+  private presented = 0;
 
-  constructor(canvas: HTMLCanvasElement) {
+  setVisible(value: boolean): void {
+    if (this.visible === value) return;
+    this.visible = value;
+    if (value) this.schedulePresent();
+  }
+
+  takePresentedFrames(): number {
+    const frames = this.presented;
+    this.presented = 0;
+    return frames;
+  }
+
+  readonly needsFreshCanvas: boolean;
+
+  constructor(canvas: HTMLCanvasElement, force2d = false) {
     this.canvas = canvas;
 
     let gl: WebGL2RenderingContext | null = null;
     try {
-      gl = canvas.getContext("webgl2", {
+      gl = force2d ? null : canvas.getContext("webgl2", {
         alpha: false,
         antialias: false,
         depth: false,
@@ -108,6 +127,8 @@ export class DesktopCanvasRenderer {
         this.ctx2d = null;
       }
     }
+    // WebGL bağlamı alındıktan sonra aynı tuval üzerinde 2D bağlamı açılamaz.
+    this.needsFreshCanvas = !!gl && !this.gl && !this.ctx2d;
   }
 
   private initWebGL2(gl: WebGL2RenderingContext): boolean {
@@ -220,6 +241,7 @@ export class DesktopCanvasRenderer {
   /** Crops the displayed output on the GPU to a sub-rectangle of the full desktop texture. */
   setCrop(ox: number, oy: number, vw: number, vh: number): void {
     if (this.disposed || vw <= 0 || vh <= 0) return;
+    if (this.crop?.ox === ox && this.crop.oy === oy && this.crop.vw === vw && this.crop.vh === vh) return;
     this.crop = { ox, oy, vw, vh };
     if (this.canvas.width !== vw) this.canvas.width = vw;
     if (this.canvas.height !== vh) this.canvas.height = vh;
@@ -279,6 +301,7 @@ export class DesktopCanvasRenderer {
         imgData.data.set(rgba.subarray(0, byteLen));
       }
       this.ctx2d.putImageData(imgData, x, y);
+      this.schedulePresent();
     }
   }
 
@@ -308,6 +331,24 @@ export class DesktopCanvasRenderer {
 
     for (const r of rects) {
       this.putRect(r.x, r.y, r.w, r.h, r.rgba);
+    }
+  }
+
+  /** Draws a decoded image (e.g. a JPEG tile) at (x, y). */
+  putImage(x: number, y: number, image: ImageBitmap): void {
+    if (this.disposed || image.width <= 0 || image.height <= 0) return;
+    if (this.gl && this.texture) {
+      if (this.width === 0 || this.height === 0) return;
+      const gl = this.gl;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.texture);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, image);
+      this.schedulePresent();
+      return;
+    }
+    if (this.ctx2d) {
+      this.ctx2d.drawImage(image, x, y);
+      this.schedulePresent();
     }
   }
 
@@ -466,8 +507,8 @@ export class DesktopCanvasRenderer {
       return;
     }
 
-    const rgba = yuvPlanesToRgba(w, h, yPlane, uPlane, vPlane, chromaW, chromaH);
-    this.putRect(x, y, w, h, rgba);
+    this.yuvRgba = yuvPlanesToRgba(w, h, yPlane, uPlane, vPlane, chromaW, chromaH, this.yuvRgba);
+    this.putRect(x, y, w, h, this.yuvRgba);
   }
 
   private ensureCopyPipeline(gl: WebGL2RenderingContext): boolean {
@@ -574,6 +615,7 @@ export class DesktopCanvasRenderer {
 
     if (this.ctx2d) {
       this.ctx2d.drawImage(this.canvas, srcX, srcY, w, h, dstX, dstY, w, h);
+      this.schedulePresent();
     }
   }
 
@@ -616,6 +658,7 @@ export class DesktopCanvasRenderer {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.yuvRgba = undefined;
 
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
@@ -666,10 +709,12 @@ export class DesktopCanvasRenderer {
     this.ctx2d = null;
   }
 
-  private schedulePresent(): void {
-    if (this.disposed || this.rafId !== null) return;
+  schedulePresent(): void {
+    if (!this.visible || this.disposed || this.rafId !== null) return;
     this.rafId = requestAnimationFrame(() => {
       this.rafId = null;
+      if (!this.visible) return;
+      this.presented += 1;
       this.present();
     });
   }
@@ -678,9 +723,7 @@ export class DesktopCanvasRenderer {
     if (this.disposed || !this.gl || !this.program || !this.texture) return;
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    if (this.crop && this.width > 0 && this.height > 0) {
-      gl.viewport(0, 0, this.crop.vw, this.crop.vh);
-    }
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.useProgram(this.program);
     if (this.cropLoc !== null && typeof gl.uniform4f === "function") {
       if (this.crop && this.width > 0 && this.height > 0) {
@@ -698,5 +741,107 @@ export class DesktopCanvasRenderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+}
+
+/** Frames waiting behind a JPEG decode before the queue gives up and asks for a full repaint. */
+export const MAX_PENDING_FRAMES = 256;
+
+/**
+ * Applies frames in arrival order even when some decode asynchronously (JPEG tiles): those decode in
+ * parallel, and every later frame waits until the earlier ones are drawn.
+ * `decodeAsync` returns null for frames it does not handle; they go to `apply` directly.
+ * If decoding falls behind by more than `maxPending` frames, the waiting pixel frames are dropped
+ * (resize frames are kept) and `onOverflow` asks the server for a full repaint.
+ */
+export function orderedFrames(
+  apply: (data: Uint8Array) => void,
+  decodeAsync: (data: Uint8Array) => Promise<() => void> | null,
+  onOverflow: () => void = () => {},
+  maxPending = MAX_PENDING_FRAMES,
+): (data: Uint8Array) => void {
+  type Entry = { data: Uint8Array; draw: Promise<(() => void) | null> | null };
+  let queue: Entry[] = [];
+  let draining = false;
+  const drain = async (): Promise<void> => {
+    if (draining) return;
+    draining = true;
+    while (queue.length > 0) {
+      const head = queue[0];
+      if (head.draw === null) {
+        queue.shift();
+        apply(head.data);
+        continue;
+      }
+      const draw = await head.draw;
+      // Beklerken kuyruk taşıp boşaltıldıysa bu kare artık geçersiz
+      if (queue[0] !== head) continue;
+      queue.shift();
+      draw?.();
+    }
+    draining = false;
+  };
+  return (data) => {
+    const pending = decodeAsync(data);
+    if (pending === null && queue.length === 0) {
+      apply(data);
+      return;
+    }
+    queue.push({ data, draw: pending === null ? null : pending.catch(() => null) });
+    if (queue.length > maxPending) {
+      queue = queue.filter((e) => e.draw === null && e.data[0] === 3);
+      onOverflow();
+    }
+    void drain();
+  };
+}
+
+/**
+ * DPI scale to send after the window moves to a monitor with another pixel ratio: the current scale
+ * changes by the same ratio, snapped to the nearest allowed value (so a user's own choice is kept relative).
+ */
+export function scaleForPixelRatio(current: number, oldRatio: number, newRatio: number, options: readonly number[]): number {
+  if (!(oldRatio > 0) || !(newRatio > 0) || options.length === 0) return current;
+  const want = (current * newRatio) / oldRatio;
+  return options.reduce((best, s) => (Math.abs(s - want) < Math.abs(best - want) ? s : best), options[0]);
+}
+
+/**
+ * Frame timing for the stats panel: jitter of frame intervals (RFC 3550 style smoothing) and the
+ * time from an input event to the next frame.
+ * shortcut: latency is input→next frame, so it reads low while the screen is already changing; upgrade
+ * with a server round-trip probe if exact numbers are needed.
+ */
+export class FrameTiming {
+  private lastFrame = 0;
+  private lastInterval = -1;
+  private pendingInput = 0;
+  jitterMs = 0;
+  latencyMs = 0;
+
+  input(now: number): void {
+    if (this.pendingInput === 0) this.pendingInput = now;
+  }
+
+  frame(now: number): void {
+    if (this.lastFrame > 0) {
+      const interval = now - this.lastFrame;
+      if (this.lastInterval >= 0) this.jitterMs += (Math.abs(interval - this.lastInterval) - this.jitterMs) / 16;
+      this.lastInterval = interval;
+    }
+    this.lastFrame = now;
+    if (this.pendingInput > 0) {
+      const sample = now - this.pendingInput;
+      this.latencyMs = this.latencyMs === 0 ? sample : this.latencyMs + (sample - this.latencyMs) / 8;
+      this.pendingInput = 0;
+    }
+  }
+
+  reset(): void {
+    this.lastFrame = 0;
+    this.lastInterval = -1;
+    this.pendingInput = 0;
+    this.jitterMs = 0;
+    this.latencyMs = 0;
   }
 }

@@ -459,13 +459,12 @@ pub async fn rdp_native_launch(
     if let Some(mut stdin) = child.stdin.take() {
         let line = Zeroizing::new(format!("{}\n", *password));
         let write_res = stdin.write_all(line.as_bytes()).await;
-        let flush_res = if write_res.is_ok() {
-            stdin.flush().await
-        } else {
-            Ok(())
+        let result = match write_res {
+            Ok(()) => stdin.flush().await,
+            Err(e) => Err(e),
         };
         drop(stdin);
-        if let Err(e) = write_res.or(flush_res) {
+        if let Err(e) = result {
             let _ = child.kill().await;
             cleanup_jump(&app, jump_cleanup).await;
             return Err(e.to_string());
@@ -475,9 +474,8 @@ pub async fn rdp_native_launch(
     // Surface immediate FreeRDP launch/auth/TLS failures instead of reporting false success.
     if let Ok(wait_res) = tokio::time::timeout(Duration::from_millis(500), child.wait()).await {
         cleanup_jump(&app, jump_cleanup).await;
-        if let Ok(status) = wait_res
-            && !status.success()
-        {
+        let status = wait_res.map_err(|e| e.to_string())?;
+        if !status.success() {
             let raw = stderr_buf.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let text = String::from_utf8_lossy(&raw);
             let detail = text
@@ -491,12 +489,22 @@ pub async fn rdp_native_launch(
         }
     } else {
         let app_wait = app.clone();
+        let pending_secret = if save_secret && typed_secret {
+            profile_id.map(|pid| (pid, password))
+        } else {
+            None
+        };
         tokio::spawn(async move {
-            let _ = child.wait().await;
+            let finished = child.wait().await;
             cleanup_jump(&app_wait, jump_cleanup).await;
+            if finished.is_ok_and(|status| status.success())
+                && let Some((pid, password)) = pending_secret
+            {
+                ssh::save_secret(Some(pid), Some(password)).await;
+            }
         });
+        return Ok(RdpNativeLaunchResult::Launched { binary });
     }
-
     if save_secret
         && typed_secret
         && let Some(pid) = profile_id

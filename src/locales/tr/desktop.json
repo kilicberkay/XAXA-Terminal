@@ -68,6 +68,12 @@
   "desktop.statsResolution": "Çözünürlük",
   "desktop.statsChannels": "Kanallar",
   "desktop.statsQuality": "Kalite",
+  "desktop.vncQuality.auto": "Otomatik",
+  "desktop.vncQuality.lossless": "Kayıpsız",
+  "desktop.vncQuality.high": "Yüksek",
+  "desktop.vncQuality.low": "Düşük bant genişliği",
+  "desktop.statsLatency": "Gecikme",
+  "desktop.statsStreamDrops": "Akış yeniden bağlandı",
   "desktop.popOut": "Ayrı pencerede aç",
   "desktop.exitFullscreen": "Tam ekrandan çık",
   "desktop.pinBar": "Çubuğu sabitle",
@@ -100,5 +106,8 @@
   "desktop.audioUnmute": "Uzak sesi aç",
   "desktop.openNative": "FreeRDP 3 ile aç (60 FPS)",
   "desktop.nativeLaunched": "FreeRDP 3 ({bin}) ile açıldı",
-  "desktop.nativeUnavailable": "Bu sistemde FreeRDP 3 kurulu değil"
+  "desktop.nativeUnavailable": "Bu sistemde FreeRDP 3 kurulu değil",
+  "desktop.embeddedFallback": "Bu ayarlarla dahili motor kullanılacak",
+  "desktop.ironLimits": "IronRDP mikrofon ve klasör paylaşımını desteklemiyor.",
+  "desktop.lockRequested": "Kilit isteği gönderildi"
 }

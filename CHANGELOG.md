@@ -2,6 +2,25 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.9.17]
+
+Remote desktop reliability and VNC performance: VNC Tight (with JPEG) and ZRLE encodings, automatic VNC image quality, UTF-8 VNC clipboard, a self-healing RDP frame stream, smoother touchpad scrolling and more session stats. Existing profiles and vaults load unchanged.
+
+- **VNC**:
+  - Tight (JPEG, palette, gradient, fill) and ZRLE encodings use far less bandwidth than Zlib/Raw. JPEG tiles are decoded by the WebView off the main thread and drawn in arrival order.
+  - Image quality follows the measured link speed (lossless, high, low bandwidth) and can be fixed per session from the session info popover.
+  - The clipboard is sent as UTF-8 when the server supports the extended clipboard (for example TigerVNC), so non-Latin text arrives intact in both directions.
+  - Session info shows server updates per second, wire bandwidth, encoding and quality.
+- **RDP**:
+  - A full frame queue no longer closes the loopback stream: frames are dropped and the whole screen is repainted once the queue drains. If the stream does close, it reconnects with backoff.
+  - Monitor windows receive only their own area of the remote desktop, and their resources are released when the window closes.
+  - The DPI scale follows the window to a monitor with another scale factor.
+  - View-only is enforced for input, recording errors are reported, and the embedded-engine fallback is explained.
+- **Input**: touchpad scrolling accumulates small movements instead of sending a full wheel notch each time; a new **Scroll speed (RDP/VNC)** setting.
+- **Stats & fullscreen**: latency, jitter and stream reconnects in session info. The fullscreen toolbar shows FPS and latency, has a shortcut-capture toggle, and `Ctrl+Alt+Home` moves keyboard focus to it.
+- **Recording**: browser recordings are written to disk while recording instead of being held in memory.
+- **Development**: `npm run dev:isolated` runs a separate dev app (own identifier, port and keychain entry) next to the installed app.
+
 ## [0.9.16]
 
 Major Remote Desktop (RDP & VNC) upgrade: embedded 60 FPS hardware-accelerated `libfreerdp3` H.264/AVC444 engine with native audio, multi-monitor span, bidirectional text & image clipboard, dynamic resolution, WebGL2 GPU YUV rendering, screen recording and screenshot annotation, and full UI/UX polish. Existing profiles and vaults load unchanged.

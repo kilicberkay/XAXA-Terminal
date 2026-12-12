@@ -252,5 +252,9 @@
   "err.vnc.timeout": "VNC bağlantısı zaman aşımına uğradı",
   "err.s3.notFound": "S3 bağlantısı bulunamadı",
   "err.webdav.invalidProtocol": "Geçersiz WebDAV protokolü",
-  "err.webdav.notFound": "WebDAV bağlantısı bulunamadı"
+  "err.webdav.notFound": "WebDAV bağlantısı bulunamadı",
+  "err.rdp.viewOnly": "Salt izleme açıkken girdi gönderilemez",
+  "err.rdp.recordFailed": "Video kaydı tamamlanamadı. Dosyayı ve boş alanı kontrol edin.",
+  "err.vnc.clipboardLimit": "VNC panosu 2 MiB ile sınırlı",
+  "err.vnc.clipboardEncoding": "Bu metin Latin-1 ile gönderilemiyor. Panoyu tuşlamayı deneyin."
 }

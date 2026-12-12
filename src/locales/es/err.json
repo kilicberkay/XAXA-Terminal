@@ -252,5 +252,9 @@
   "err.vnc.timeout": "Se agotó el tiempo de espera de la conexión VNC",
   "err.s3.notFound": "Conexión S3 no encontrada",
   "err.webdav.invalidProtocol": "Protocolo WebDAV no válido",
-  "err.webdav.notFound": "Conexión WebDAV no encontrada"
+  "err.webdav.notFound": "Conexión WebDAV no encontrada",
+  "err.rdp.viewOnly": "Entrada desactivada en modo de solo lectura",
+  "err.rdp.recordFailed": "No se pudo finalizar la grabación. Comprueba el archivo y el espacio libre.",
+  "err.vnc.clipboardLimit": "El portapapeles VNC admite hasta 2 MiB",
+  "err.vnc.clipboardEncoding": "El texto no admite Latin-1. Prueba a escribir el portapapeles."
 }

@@ -14,6 +14,7 @@
     cleanEditor,
     comboOf,
     DESKTOP_IDLE_OPTIONS,
+    DESKTOP_SCROLL_SPEEDS,
     exportSettings,
     FIXED_SHORTCUTS,
     FONT_MAX,
@@ -115,7 +116,7 @@
       icon: "terminal",
       label: () => t("settings.terminal"),
       keywords: () =>
-        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.programTabTitle")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} ${t("settings.desktopCaptures")} ${t("settings.captureFolder")} ${t("settings.desktopIdleTimeout")} ${t("settings.desktopIdleAction")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit rdp vnc screenshot recording capture idle timeout`,
+        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.programTabTitle")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} ${t("settings.desktopCaptures")} ${t("settings.captureFolder")} ${t("settings.desktopIdleTimeout")} ${t("settings.desktopIdleAction")} ${t("settings.desktopScrollSpeed")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit rdp vnc screenshot recording capture idle timeout scroll wheel touchpad`,
     },
     {
       id: "files",
@@ -903,6 +904,19 @@
                   <option value={String(mins)}>
                     {mins === 0 ? t("settings.desktopIdleOff") : t("settings.desktopIdleMinutes", { min: mins })}
                   </option>
+                {/each}
+              </select>
+            </div>
+            <div>
+              <label class="label" for="st-desktop-scroll">{t("settings.desktopScrollSpeed")}</label>
+              <select
+                id="st-desktop-scroll"
+                class="field w-72 max-w-full"
+                value={String(settings.desktopScrollSpeed)}
+                onchange={(e) => (settings.desktopScrollSpeed = Number(e.currentTarget.value))}
+              >
+                {#each DESKTOP_SCROLL_SPEEDS as speed (speed)}
+                  <option value={String(speed)}>{speed}×</option>
                 {/each}
               </select>
             </div>

@@ -252,5 +252,9 @@
   "err.vnc.timeout": "VNC 连接超时",
   "err.s3.notFound": "未找到 S3 连接",
   "err.webdav.invalidProtocol": "无效的 WebDAV 协议",
-  "err.webdav.notFound": "未找到 WebDAV 连接"
+  "err.webdav.notFound": "未找到 WebDAV 连接",
+  "err.rdp.viewOnly": "仅查看模式禁止输入",
+  "err.rdp.recordFailed": "无法完成录像，请检查文件和可用空间。",
+  "err.vnc.clipboardLimit": "VNC 剪贴板上限为 2 MiB",
+  "err.vnc.clipboardEncoding": "无法用 Latin-1 发送此文本。请尝试键入剪贴板内容。"
 }
