@@ -2,6 +2,8 @@
 // Rust uses serde `rename_all = "camelCase"`; Tauri command arguments are sent in camelCase too.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { RdpCursorEvent } from "./desktopCursor";
+export type { RdpCursorEvent };
 
 export type Protocol = "ssh" | "ftp" | "ftps" | "ftpes" | "telnet" | "serial" | "s3" | "webdav" | "webdavs" | "vnc" | "rdp";
 export interface S3Config {
@@ -107,6 +109,20 @@ export interface Profile {
   webdavPath?: string | null;
   /** RDP optional Windows domain when protocol is "rdp" */
   rdpDomain?: string | null;
+  rdpWidth?: number | null;
+  rdpHeight?: number | null;
+  rdpScaleFactor?: number | null;
+  rdpQuality?: "lan" | "balanced" | "low" | null;
+  rdpClipboard?: boolean | null;
+  rdpKeyboardLayout?: number | null;
+  rdpAutoReconnect?: boolean | null;
+  rdpMultiMonitor?: boolean | null;
+  rdpViewOnly?: boolean | null;
+  rdpEngine?: "embedded" | "freerdp" | null;
+  rdpAudio?: boolean | null;
+  rdpMicrophone?: boolean | null;
+  rdpSharedFolder?: string | null;
+  wolMac?: string | null;
   /** Auto-respond (Expect) rules run on terminal output */
   expectRules?: ExpectRule[];
   /** Whether a password/passphrase is saved in the vault (the value itself never reaches the frontend) */
@@ -260,11 +276,59 @@ export interface RdpConnectRequest {
   domain?: string | null;
   width?: number;
   height?: number;
+  scaleFactor?: number;
+  quality?: "lan" | "balanced" | "low";
+  clipboard?: boolean;
+  audio?: boolean;
+  microphone?: boolean;
+  sharedFolder?: string;
+  keyboardLayout?: number;
+  enableServerPointer?: boolean;
   profileId: string | null;
   secret: string | null;
   saveSecret: boolean;
   jumpProfileId?: string | null;
   viewOnly?: boolean;
+}
+
+export interface RdpMonitorInput {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  isPrimary: boolean;
+  scaleFactor?: number;
+}
+
+export interface MonitorInfo {
+  index: number;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  scaleFactor: number;
+  isPrimary: boolean;
+}
+
+export interface DesktopWsEndpoint {
+  port: number;
+  token: string;
+}
+
+export interface RdpCapabilitiesEvent {
+  connId: string;
+  displayControl: boolean;
+  clipboard: boolean;
+}
+
+export interface RdpMonitorsClosedEvent {
+  connId: string;
+}
+
+export interface RdpClipboardEvent {
+  connId: string;
+  text: string;
 }
 
 export type RdpConnectResult =
@@ -273,6 +337,34 @@ export type RdpConnectResult =
   | { status: "authFailed"; message: string }
   /** Certificate refused by verification and not the pinned one */
   | ({ status: "certUntrusted" } & TlsCertInfo);
+
+export interface RdpNativeLaunchRequest {
+  host: string;
+  port: number;
+  username: string;
+  domain?: string | null;
+  profileId?: string | null;
+  secret?: string | null;
+  saveSecret?: boolean;
+  jumpProfileId?: string | null;
+  title?: string | null;
+  width?: number;
+  height?: number;
+  scaleFactor?: number;
+  quality?: "lan" | "balanced" | "low";
+  clipboard?: boolean;
+  audio?: boolean;
+  microphone?: boolean;
+  multiMonitor?: boolean;
+  fullscreen?: boolean;
+  autoReconnect?: boolean;
+  sharedFolder?: string | null;
+}
+
+export type RdpNativeLaunchResult =
+  | { status: "launched"; binary: string }
+  | { status: "needSecret" }
+  | { status: "unavailable" };
 
 /** FTPS/FTPES (err.ftp.certUntrusted) or RDP (certUntrusted result) certificate that failed verification */
 export interface TlsCertInfo {
@@ -458,6 +550,23 @@ export const onVncClosed = (cb: (e: VncClosedEvent) => void): Promise<UnlistenFn
   listen<VncClosedEvent>("vnc-closed", (e) => cb(e.payload));
 export const onRdpClosed = (cb: (e: RdpClosedEvent) => void): Promise<UnlistenFn> =>
   listen<RdpClosedEvent>("rdp-closed", (e) => cb(e.payload));
+export const onRdpCapabilities = (cb: (e: RdpCapabilitiesEvent) => void): Promise<UnlistenFn> =>
+  listen<RdpCapabilitiesEvent>("rdp-capabilities", (e) => cb(e.payload));
+export const onRdpMonitorsClosed = (cb: (e: RdpMonitorsClosedEvent) => void): Promise<UnlistenFn> =>
+  listen<RdpMonitorsClosedEvent>("rdp-monitors-closed", (e) => cb(e.payload));
+export const onRdpClipboard = (cb: (e: RdpClipboardEvent) => void): Promise<UnlistenFn> =>
+  listen<RdpClipboardEvent>("rdp-clipboard", (e) => cb(e.payload));
+export interface RdpStatsEvent {
+  connId: string;
+  fps: number;
+  wireBytesPerSec: number;
+  codec: string;
+  hwDecode: boolean;
+}
+export const onRdpCursor = (cb: (e: RdpCursorEvent) => void): Promise<UnlistenFn> =>
+  listen<RdpCursorEvent>("rdp-cursor", (e) => cb(e.payload));
+export const onRdpStats = (cb: (e: RdpStatsEvent) => void): Promise<UnlistenFn> =>
+  listen<RdpStatsEvent>("rdp-stats", (e) => cb(e.payload));
 export const onTransferProgress = (cb: (e: TransferProgressEvent) => void): Promise<UnlistenFn> =>
   listen<TransferProgressEvent>("transfer-progress", (e) => cb(e.payload));
 /** Number of files found while scanning a folder transfer (the total isn't known yet) */
@@ -968,6 +1077,8 @@ export const api = {
   vncClipboard: (connId: string, text: string) => invoke<void>("vnc_clipboard", { connId, text }),
   vncRequestRefresh: (connId: string, full: boolean) => invoke<void>("vnc_request_refresh", { connId, full }),
   vncSetViewOnly: (connId: string, viewOnly: boolean) => invoke<void>("vnc_set_view_only", { connId, viewOnly }),
+  vncAttach: (connId: string, onFrame: (data: Uint8Array) => void) =>
+    invoke<void>("vnc_attach", { connId, onFrame: outputChannel(onFrame) }),
 
   // RDP remote desktop
   rdpConnect: (req: RdpConnectRequest, onFrame: (data: Uint8Array) => void) =>
@@ -975,11 +1086,67 @@ export const api = {
   rdpTrustCert: (host: string, port: number, fingerprint: string) =>
     invoke<void>("rdp_trust_cert", { host, port, fingerprint }),
   rdpDisconnect: (connId: string) => invoke<void>("rdp_disconnect", { connId }),
-  rdpPointer: (connId: string, x: number, y: number, buttons: number, wheelDelta: number) =>
-    invoke<void>("rdp_pointer", { connId, x, y, buttons, wheelDelta }),
+  rdpPointer: (connId: string, x: number, y: number, buttons: number, wheelDelta: number, wheelX?: number) =>
+    invoke<void>("rdp_pointer", { connId, x, y, buttons, wheelDelta, ...(wheelX ? { wheelX } : {}) }),
   rdpKey: (connId: string, scancode: number, extended: boolean, down: boolean) =>
     invoke<void>("rdp_key", { connId, scancode, extended, down }),
+  rdpUnicodeKey: (connId: string, ch: string, down: boolean) =>
+    invoke<void>("rdp_unicode_key", { connId, ch, down }),
+  rdpTypeText: (connId: string, text: string) => invoke<void>("rdp_type_text", { connId, text }),
+  rdpTypeStoredSecret: (connId: string, profileId: string | null, host: string, port: number, username: string) =>
+    invoke<boolean>("rdp_type_stored_secret", { connId, profileId, host, port, username }),
+  rdpLockAndDisconnect: (connId: string) => invoke<void>("rdp_lock_and_disconnect", { connId }),
+  rdpSyncLocks: (connId: string, scrollLock: boolean, numLock: boolean, capsLock: boolean) =>
+    invoke<void>("rdp_sync_locks", { connId, scrollLock, numLock, capsLock }),
+  rdpReleaseAll: (connId: string) => invoke<void>("rdp_release_all", { connId }),
+  rdpResize: (connId: string, width: number, height: number, scaleFactor?: number) =>
+    invoke<void>("rdp_resize", { connId, width, height, ...(scaleFactor !== undefined ? { scaleFactor } : {}) }),
+  rdpSetMonitors: (connId: string, monitors: RdpMonitorInput[]) =>
+    invoke<void>("rdp_set_monitors", { connId, monitors }),
+  rdpClipboardSend: (connId: string, text: string) => invoke<void>("rdp_clipboard_send", { connId, text }),
+  rdpSetClipboard: (connId: string, enabled: boolean) => invoke<void>("rdp_set_clipboard", { connId, enabled }),
+  rdpSetAudioMuted: (connId: string, muted: boolean) => invoke<void>("rdp_set_audio_muted", { connId, muted }),
   rdpSetViewOnly: (connId: string, viewOnly: boolean) => invoke<void>("rdp_set_view_only", { connId, viewOnly }),
+  rdpAttach: (connId: string, onFrame: (data: Uint8Array) => void) =>
+    invoke<void>("rdp_attach", { connId, onFrame: outputChannel(onFrame) }),
+  rdpWsAttach: (connId: string) => invoke<DesktopWsEndpoint>("rdp_ws_attach", { connId }),
+  rdpAddMirror: (connId: string, mirrorId: string, onFrame: (data: Uint8Array) => void) =>
+    invoke<void>("rdp_add_mirror", { connId, mirrorId, onFrame: outputChannel(onFrame) }),
+  rdpRemoveMirror: (connId: string, mirrorId: string) => invoke<void>("rdp_remove_mirror", { connId, mirrorId }),
+  desktopListMonitors: () => invoke<MonitorInfo[]>("desktop_list_monitors"),
+  desktopOpenMonitorWindow: (opts: {
+    connId: string;
+    monitorIndex: number;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    offsetX: number;
+    offsetY: number;
+    viewW: number;
+    viewH: number;
+    protected: boolean;
+  }) => invoke<string>("desktop_open_monitor_window", opts),
+  desktopCloseMonitorWindows: (connId: string) => invoke<void>("desktop_close_monitor_windows", { connId }),
+  desktopSetKeyboardGrab: (grab: boolean) => invoke<void>("desktop_set_keyboard_grab", { grab }),
+  desktopClipboardRead: () => invoke<string>("desktop_clipboard_read"),
+  desktopClipboardWrite: (text: string) => invoke<void>("desktop_clipboard_write", { text }),
+  desktopClipboardWritePng: (dataBase64: string) => invoke<void>("desktop_clipboard_write_png", { dataBase64 }),
+  desktopDefaultCaptureDir: () => invoke<string>("desktop_default_capture_dir"),
+  desktopResolveCapturePath: (kind: "screenshot" | "recording", filename: string, customDir?: string) =>
+    invoke<string>("desktop_resolve_capture_path", { kind, filename, ...(customDir ? { customDir } : {}) }),
+  desktopSaveBytes: (path: string, dataBase64: string) => invoke<void>("desktop_save_bytes", { path, dataBase64 }),
+  rdpSyncOsClipboard: (connId: string) => invoke<boolean>("rdp_sync_os_clipboard", { connId }),
+  rdpRecordStart: (connId: string, path: string) => invoke<void>("rdp_record_start", { connId, path }),
+  rdpRecordStop: (connId: string) => invoke<void>("rdp_record_stop", { connId }),
+  wolWake: (mac: string, broadcast?: string, port?: number) =>
+    invoke<void>("wol_wake", {
+      mac,
+      ...(broadcast !== undefined ? { broadcast } : {}),
+      ...(port !== undefined ? { port } : {}),
+    }),
+  rdpNativeAvailable: () => invoke<string | null>("rdp_native_available"),
+  rdpNativeLaunch: (req: RdpNativeLaunchRequest) => invoke<RdpNativeLaunchResult>("rdp_native_launch", { req }),
 
   /** Downloads a remote file to a temp folder and opens it in the local editor; uploads back on every save. editor null = system default */
   externalEditLocal: (path: string, editor: string | null) => invoke<void>("external_edit_local", { path, editor }),

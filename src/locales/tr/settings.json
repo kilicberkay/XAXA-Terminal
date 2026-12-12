@@ -169,5 +169,15 @@
   "settings.shortcutAltWarning": "{keys} kabukta da kullanılır (ör. Alt+B / Alt+F kelime kelime ilerler): terminalde bu kısayol, tuşu kabuk yerine uygulamaya yönlendirir.",
   "settings.shortcutFmSwitchPane": "Dosya yöneticisi: uzak bölmeye geç (Tab ile çık)",
   "settings.shortcutResetAll": "Tümünü sıfırla",
-  "settings.shortcutsResetDone": "Tüm kısayollar varsayılana sıfırlandı."
+  "settings.shortcutsResetDone": "Tüm kısayollar varsayılana sıfırlandı.",
+  "settings.desktopCaptures": "Uzak masaüstü kayıtları",
+  "settings.desktopCapturesHelp": "RDP/VNC ekran görüntüleri ve video kayıtlarının otomatik kaydedileceği klasör. Boş bırakılırsa işletim sisteminin Resimler ve Videolar klasörü kullanılır.",
+  "settings.captureFolder": "Kayıt klasörü",
+  "settings.captureFolderDefault": "Sistem Resimler / Videolar klasörü",
+  "settings.desktopIdleTimeout": "Boşta kalma süresi",
+  "settings.desktopIdleOff": "Kapalı",
+  "settings.desktopIdleMinutes": "{min} dk",
+  "settings.desktopIdleAction": "Süre dolunca",
+  "settings.desktopIdleLock": "Uzak ekranı kilitle (Win+L)",
+  "settings.desktopIdleDisconnect": "Bağlantıyı kes"
 }

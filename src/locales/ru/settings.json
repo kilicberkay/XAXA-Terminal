@@ -169,5 +169,15 @@
   "settings.shortcutAltWarning": "{keys} также используется оболочкой (например, Alt+B / Alt+F перемещают по словам): в терминале это сочетание забирает клавишу у оболочки.",
   "settings.shortcutFmSwitchPane": "Файловый менеджер: перейти с локальной панели на удалённую (Tab на удалённой панели выводит из файлового менеджера)",
   "settings.shortcutResetAll": "Сбросить все",
-  "settings.shortcutsResetDone": "Все сочетания клавиш сброшены по умолчанию."
+  "settings.shortcutsResetDone": "Все сочетания клавиш сброшены по умолчанию.",
+  "settings.desktopCaptures": "Записи удалённого рабочего стола",
+  "settings.desktopCapturesHelp": "Куда автоматически сохраняются снимки экрана и видеозаписи RDP/VNC. Оставьте пустым, чтобы использовать системные папки «Изображения» и «Видео».",
+  "settings.captureFolder": "Папка сохранения",
+  "settings.captureFolderDefault": "Системная папка «Изображения» / «Видео»",
+  "settings.desktopIdleTimeout": "Тайм-аут бездействия",
+  "settings.desktopIdleOff": "Выкл.",
+  "settings.desktopIdleMinutes": "{min} мин",
+  "settings.desktopIdleAction": "При бездействии",
+  "settings.desktopIdleLock": "Заблокировать удалённый экран (Win+L)",
+  "settings.desktopIdleDisconnect": "Отключить сессию"
 }

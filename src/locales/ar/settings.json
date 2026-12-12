@@ -169,5 +169,15 @@
   "settings.shortcutAltWarning": "{keys} مفتاح تستخدمه الصدفة أيضًا (مثل Alt+B / Alt+F للتنقل بين الكلمات): في الطرفية يأخذه هذا الاختصار من الصدفة.",
   "settings.shortcutFmSwitchPane": "مدير الملفات: الانتقال من اللوحة المحلية إلى البعيدة (Tab في اللوحة البعيدة يخرج من مدير الملفات)",
   "settings.shortcutResetAll": "إعادة تعيين الكل",
-  "settings.shortcutsResetDone": "أُعيدت كل الاختصارات إلى قيمها الافتراضية."
+  "settings.shortcutsResetDone": "أُعيدت كل الاختصارات إلى قيمها الافتراضية.",
+  "settings.desktopCaptures": "لقطات وتسجيلات سطح المكتب البعيد",
+  "settings.desktopCapturesHelp": "المجلد الذي تُحفظ فيه لقطات الشاشة وتسجيلات الفيديو لـ RDP/VNC تلقائيًا. اتركه فارغًا لاستخدام مجلدَي الصور والفيديو في النظام.",
+  "settings.captureFolder": "مجلد الحفظ",
+  "settings.captureFolderDefault": "مجلد الصور / الفيديو في النظام",
+  "settings.desktopIdleTimeout": "مهلة عدم النشاط",
+  "settings.desktopIdleOff": "إيقاف",
+  "settings.desktopIdleMinutes": "{min} دقيقة",
+  "settings.desktopIdleAction": "عند عدم النشاط",
+  "settings.desktopIdleLock": "قفل الشاشة البعيدة (Win+L)",
+  "settings.desktopIdleDisconnect": "قطع الجلسة"
 }

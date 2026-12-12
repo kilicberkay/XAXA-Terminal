@@ -169,5 +169,15 @@
   "settings.shortcutAltWarning": "{keys} est aussi une touche du shell (p. ex. Alt+B / Alt+F se déplacent par mot) : dans le terminal, ce raccourci la prend au shell.",
   "settings.shortcutFmSwitchPane": "Gestionnaire de fichiers : passer du volet local au volet distant (Tab dans le volet distant quitte le gestionnaire)",
   "settings.shortcutResetAll": "Tout réinitialiser",
-  "settings.shortcutsResetDone": "Tous les raccourcis ont été réinitialisés."
+  "settings.shortcutsResetDone": "Tous les raccourcis ont été réinitialisés.",
+  "settings.desktopCaptures": "Captures du bureau à distance",
+  "settings.desktopCapturesHelp": "Emplacement d'enregistrement automatique des captures d'écran et enregistrements vidéo RDP/VNC. Laissez vide pour utiliser les dossiers Images et Vidéos du système.",
+  "settings.captureFolder": "Dossier d'enregistrement",
+  "settings.captureFolderDefault": "Dossier Images / Vidéos du système",
+  "settings.desktopIdleTimeout": "Délai d’inactivité",
+  "settings.desktopIdleOff": "Désactivé",
+  "settings.desktopIdleMinutes": "{min} min",
+  "settings.desktopIdleAction": "En cas d’inactivité",
+  "settings.desktopIdleLock": "Verrouiller l’écran distant (Win+L)",
+  "settings.desktopIdleDisconnect": "Déconnecter la session"
 }

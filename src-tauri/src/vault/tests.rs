@@ -52,6 +52,20 @@ fn profile(name: &str) -> ProfileInput {
         s3: None,
         webdav_path: None,
         rdp_domain: None,
+        rdp_width: None,
+        rdp_height: None,
+        rdp_scale_factor: None,
+        rdp_quality: None,
+        rdp_clipboard: None,
+        rdp_keyboard_layout: None,
+        rdp_auto_reconnect: None,
+        rdp_multi_monitor: None,
+        rdp_view_only: None,
+        rdp_engine: None,
+        rdp_audio: None,
+        rdp_microphone: None,
+        rdp_shared_folder: None,
+        wol_mac: None,
     }
 }
 

@@ -29,6 +29,7 @@
   import { isRtl, t } from "../lib/i18n.svelte";
   import { onWindows } from "../lib/settings.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
+  import { parseRdpFile, serializeRdpFile } from "../lib/rdpFile";
   import { record } from "../lib/history.svelte";
   import GroupPicker from "./GroupPicker.svelte";
   import Icon from "./Icon.svelte";
@@ -97,6 +98,40 @@
     { value: "rdp", key: "profile.protocolRdp" },
   ];
 
+  const RDP_PRESET_RESOLUTIONS = ["1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160"] as const;
+  type RdpResolution = "auto" | (typeof RDP_PRESET_RESOLUTIONS)[number] | "custom";
+  const RDP_SCALE_FACTORS = [100, 125, 150, 175, 200] as const;
+  const RDP_KEYBOARD_LAYOUTS: { value: number; key?: string; label?: string }[] = [
+    { value: 0, key: "profile.rdpLayoutAuto" },
+    { value: 0x041f, label: "Türkçe Q" },
+    { value: 0x0001041f, label: "Türkçe F" },
+    { value: 0x0409, label: "English US" },
+    { value: 0x0407, label: "Deutsch" },
+    { value: 0x040c, label: "Français" },
+    { value: 0x040a, label: "Español" },
+    { value: 0x0419, label: "Русский" },
+  ];
+
+  function deriveRdpResolution(w?: number | null, h?: number | null): RdpResolution {
+    if (!w || !h || w <= 0 || h <= 0) return "auto";
+    const key = `${w}x${h}`;
+    return (RDP_PRESET_RESOLUTIONS as readonly string[]).includes(key) ? (key as RdpResolution) : "custom";
+  }
+
+  function snapScaleFactor(n?: number | null): number {
+    if (!n || !Number.isFinite(n)) return 100;
+    let best: number = RDP_SCALE_FACTORS[0];
+    let bestDiff = Math.abs(n - best);
+    for (const s of RDP_SCALE_FACTORS) {
+      const diff = Math.abs(n - s);
+      if (diff < bestDiff) {
+        best = s;
+        bestDiff = diff;
+      }
+    }
+    return best;
+  }
+
   const initProtocol: Protocol = src?.protocol ?? "ssh";
 
   const form = () => ({
@@ -139,6 +174,21 @@
     s3PathStyle: src?.s3?.pathStyle ?? false,
     webdavPath: src?.webdavPath ?? "",
     rdpDomain: src?.rdpDomain ?? "",
+    rdpEngine: (src?.rdpEngine ?? "embedded") as "embedded" | "freerdp",
+    rdpResolution: deriveRdpResolution(src?.rdpWidth, src?.rdpHeight),
+    rdpWidth: src?.rdpWidth != null ? String(src.rdpWidth) : "",
+    rdpHeight: src?.rdpHeight != null ? String(src.rdpHeight) : "",
+    rdpScaleFactor: snapScaleFactor(src?.rdpScaleFactor),
+    rdpQuality: (src?.rdpQuality ?? "balanced") as "lan" | "balanced" | "low",
+    rdpKeyboardLayout: src?.rdpKeyboardLayout ?? 0,
+    rdpClipboard: src?.rdpClipboard ?? true,
+    rdpAudio: src?.rdpAudio ?? true,
+    rdpMicrophone: src?.rdpMicrophone ?? false,
+    rdpSharedFolder: src?.rdpSharedFolder ?? "",
+    rdpAutoReconnect: src?.rdpAutoReconnect ?? false,
+    rdpMultiMonitor: src?.rdpMultiMonitor ?? false,
+    rdpViewOnly: src?.rdpViewOnly ?? false,
+    wolMac: src?.wolMac ?? "",
     expectRules: (src?.expectRules ?? []).map((r): ExpectRule => ({ pattern: r.pattern, send: r.send, once: r.once })),
     tags: [...(src?.tags ?? [])],
     notes: src?.notes ?? "",
@@ -183,6 +233,25 @@
         ),
     ),
   );
+  let rdpSettingsOpen = $state(
+    untrack(
+      () =>
+        f.rdpEngine !== "embedded" ||
+        f.rdpResolution !== "auto" ||
+        f.rdpScaleFactor !== 100 ||
+        f.rdpQuality !== "balanced" ||
+        f.rdpKeyboardLayout !== 0 ||
+        !f.rdpClipboard ||
+        !f.rdpAudio ||
+        f.rdpMicrophone ||
+        !!f.rdpSharedFolder.trim() ||
+        f.rdpAutoReconnect ||
+        f.rdpMultiMonitor ||
+        f.rdpViewOnly ||
+        !!f.wolMac.trim(),
+    ),
+  );
+  let rdpFileInput = $state<HTMLInputElement>();
   let hasSecret = $state(init?.hasSecret ?? false);
   let saveSecret = $state(false);
   let secret = $state("");
@@ -387,6 +456,8 @@
     t(isS3 ? "profile.s3SecretKey" : isSsh && f.auth === "key" ? "profile.passphrase" : "profile.password"),
   );
 
+  const WOL_MAC_RE = /^(?:([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}|[0-9a-fA-F]{12})$/;
+
   // Same rules as the backend; the final check is still server-side
   const errors = $derived({
     name: !f.name.trim() ? t("profile.nameRequired") : f.name.trim().length > 100 ? t("profile.nameTooLong", { max: 100 }) : "",
@@ -441,6 +512,28 @@
     startupCommand: isSsh && f.startupCommand.trim().length > 500 ? t("profile.startupTooLong", { max: 500 }) : "",
     tunnels: isSsh && f.tunnels.some(tunnelInvalid) ? t("profile.tunnelInvalid") : "",
     tags: tagError,
+    rdpWidth:
+      isRdp && f.rdpResolution === "custom"
+        ? (() => {
+            const w = Number(f.rdpWidth.trim());
+            return f.rdpWidth.trim() && Number.isInteger(w) && w >= 640 && w <= 3840
+              ? ""
+              : `${t("profile.rdpResolution")} (W): 640–3840`;
+          })()
+        : "",
+    rdpHeight:
+      isRdp && f.rdpResolution === "custom"
+        ? (() => {
+            const h = Number(f.rdpHeight.trim());
+            return f.rdpHeight.trim() && Number.isInteger(h) && h >= 480 && h <= 2160
+              ? ""
+              : `${t("profile.rdpResolution")} (H): 480–2160`;
+          })()
+        : "",
+    wolMac:
+      isDesktop && f.wolMac.trim() && !WOL_MAC_RE.test(f.wolMac.trim())
+        ? `${t("profile.wolMac")}: ${t("profile.wolMacPlaceholder")}`
+        : "",
   });
   const err = (k: keyof typeof errors) => (tried ? errors[k] : "");
 
@@ -484,6 +577,117 @@
     }
   }
 
+  async function browseRdpShare(): Promise<void> {
+    try {
+      const path = await openFile({
+        title: t("profile.rdpSharedFolder"),
+        multiple: false,
+        directory: true,
+      });
+      if (typeof path === "string") f.rdpSharedFolder = path;
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  function resolvedRdpDimensions(): { width: number; height: number } | null {
+    if (f.rdpResolution === "auto") return null;
+    if (f.rdpResolution === "custom") {
+      const w = Math.trunc(Number(f.rdpWidth));
+      const h = Math.trunc(Number(f.rdpHeight));
+      if (Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0) return { width: w, height: h };
+      return null;
+    }
+    const [wStr, hStr] = f.rdpResolution.split("x");
+    const width = Number(wStr);
+    const height = Number(hStr);
+    return Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0 ? { width, height } : null;
+  }
+
+  async function onRdpFileSelected(e: Event): Promise<void> {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    try {
+      const text = typeof file.text === "function" ? await file.text() : await new Response(file).text();
+      const parsed = parseRdpFile(text);
+      if (!parsed) {
+        toast(t("profile.importRdpInvalid"), "error");
+        return;
+      }
+      f.host = parsed.host;
+      f.port = parsed.port;
+      if (parsed.username !== undefined) f.username = parsed.username;
+      if (parsed.domain !== undefined) f.rdpDomain = parsed.domain;
+      if (parsed.width !== undefined && parsed.height !== undefined) {
+        f.rdpResolution = deriveRdpResolution(parsed.width, parsed.height);
+        f.rdpWidth = String(parsed.width);
+        f.rdpHeight = String(parsed.height);
+      }
+      if (parsed.scaleFactor !== undefined) f.rdpScaleFactor = snapScaleFactor(parsed.scaleFactor);
+      if (parsed.quality !== undefined) f.rdpQuality = parsed.quality;
+      if (parsed.clipboard !== undefined) f.rdpClipboard = parsed.clipboard;
+      if (parsed.multiMonitor !== undefined) f.rdpMultiMonitor = parsed.multiMonitor;
+      if (
+        (parsed.width !== undefined && parsed.height !== undefined) ||
+        parsed.scaleFactor !== undefined ||
+        parsed.quality !== undefined ||
+        parsed.clipboard === false ||
+        parsed.multiMonitor
+      ) {
+        rdpSettingsOpen = true;
+      }
+      toast(t("profile.importRdpLoaded"), "success");
+    } catch {
+      toast(t("profile.importRdpInvalid"), "error");
+    }
+  }
+
+  function exportRdp(): void {
+    const host = f.host.trim();
+    if (!host) return;
+    const dims = resolvedRdpDimensions();
+    const scale = Number(f.rdpScaleFactor);
+    const content = serializeRdpFile({
+      host,
+      port: f.port ?? 3389,
+      username: f.username.trim() || undefined,
+      domain: f.rdpDomain.trim() || null,
+      width: dims?.width ?? null,
+      height: dims?.height ?? null,
+      scaleFactor: scale !== 100 ? scale : null,
+      quality: f.rdpQuality,
+      clipboard: f.rdpClipboard,
+      multiMonitor: f.rdpMultiMonitor,
+    });
+    const safeName =
+      (f.name.trim() || host)
+        .replace(/[^a-zA-Z0-9._-]+/g, "_")
+        .replace(/^_+|_+$/g, "") || "connection";
+    const blob = new Blob([content], { type: "application/x-rdp" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${safeName}.rdp`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toast(t("desktop.exportedRdp"), "success");
+  }
+
+  async function sendWol(): Promise<void> {
+    const mac = f.wolMac.trim();
+    if (!mac) return;
+    try {
+      await api.wolWake(mac);
+      toast(t("desktop.wakeSent"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
   let saveError = $state<string | null>(null);
   let discardBannerEl = $state<HTMLDivElement>();
 
@@ -509,6 +713,9 @@
       errors.tunnels
     ) {
       moreOpen = true; // do not leave the error inside a collapsed section
+    }
+    if (errors.rdpWidth || errors.rdpHeight || errors.wolMac) {
+      rdpSettingsOpen = true;
     }
     if (Object.values(errors).some(Boolean)) {
       await tick();
@@ -576,6 +783,31 @@
             : {}),
           ...(isWebDav && f.webdavPath.trim() ? { webdavPath: f.webdavPath.trim() } : {}),
           ...(isRdp && f.rdpDomain.trim() ? { rdpDomain: f.rdpDomain.trim() } : {}),
+          ...(() => {
+            if (!isDesktop) return {};
+            const common = {
+              ...(f.rdpAutoReconnect ? { rdpAutoReconnect: true } : {}),
+              ...(f.rdpViewOnly ? { rdpViewOnly: true } : {}),
+              ...(f.wolMac.trim() ? { wolMac: f.wolMac.trim() } : {}),
+            };
+            if (!isRdp) return common;
+            const dims = resolvedRdpDimensions();
+            const scale = Number(f.rdpScaleFactor);
+            const layout = Number(f.rdpKeyboardLayout);
+            return {
+              ...common,
+              ...(f.rdpEngine !== "embedded" ? { rdpEngine: f.rdpEngine } : {}),
+              ...(dims ? { rdpWidth: dims.width, rdpHeight: dims.height } : {}),
+              ...(scale !== 100 ? { rdpScaleFactor: scale } : {}),
+              ...(f.rdpQuality !== "balanced" ? { rdpQuality: f.rdpQuality } : {}),
+              rdpClipboard: f.rdpClipboard,
+              ...(layout !== 0 ? { rdpKeyboardLayout: layout } : {}),
+              ...(f.rdpMultiMonitor ? { rdpMultiMonitor: true } : {}),
+              ...(f.rdpAudio === false ? { rdpAudio: false } : {}),
+              ...(f.rdpMicrophone ? { rdpMicrophone: true } : {}),
+              ...(f.rdpSharedFolder.trim() ? { rdpSharedFolder: f.rdpSharedFolder.trim() } : {}),
+            };
+          })(),
           ...(!isFileProto && !isDesktop && f.expectRules.some((r) => r.pattern.trim())
             ? {
                 expectRules: f.expectRules
@@ -961,7 +1193,26 @@
 
     {#if isRdp}
       <div class="col-span-6">
-        <label class="label" for="pf-rdp-domain">{t("profile.rdpDomain")}</label>
+        <div class="mb-1 flex items-center justify-between gap-2">
+          <label class="label mb-0" for="pf-rdp-domain">{t("profile.rdpDomain")}</label>
+          <div class="flex items-center gap-1">
+            <input
+              bind:this={rdpFileInput}
+              type="file"
+              accept=".rdp"
+              class="hidden"
+              aria-hidden="true"
+              tabindex="-1"
+              onchange={onRdpFileSelected}
+            />
+            <button type="button" class="btn btn-ghost btn-xs" onclick={() => rdpFileInput?.click()}>
+              <Icon name="import" size={12} />{t("profile.importRdp")}
+            </button>
+            <button type="button" class="btn btn-ghost btn-xs" disabled={!f.host.trim()} onclick={exportRdp}>
+              <Icon name="download" size={12} />{t("profile.exportRdp")}
+            </button>
+          </div>
+        </div>
         <input
           id="pf-rdp-domain"
           class="field font-mono"
@@ -972,6 +1223,174 @@
           autocomplete="off"
         />
       </div>
+    {/if}
+
+    {#if isDesktop}
+      <details class="col-span-6 rounded-lg border border-line" bind:open={rdpSettingsOpen}>
+        <summary class="flex cursor-pointer items-center gap-1.5 px-3 py-2 text-sm font-medium text-fg-2 select-none">
+          <Icon name="sliders" size={14} class="text-muted" />
+          <span>{t(isRdp ? "profile.rdpSettings" : "profile.groupDesktop")}</span>
+        </summary>
+        <div class="space-y-3 border-t border-line p-3">
+          {#if isRdp}
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="label" for="pf-rdp-res">{t("profile.rdpResolution")}</label>
+                <select id="pf-rdp-res" class="field" bind:value={f.rdpResolution}>
+                  <option value="auto">{t("profile.rdpResAuto")}</option>
+                  {#each RDP_PRESET_RESOLUTIONS as res (res)}
+                    <option value={res}>{res.replace("x", " × ")}</option>
+                  {/each}
+                  <option value="custom">{t("desktop.resolutionCustom")}</option>
+                </select>
+              </div>
+              <div>
+                <label class="label" for="pf-rdp-dpi">{t("profile.rdpDpi")}</label>
+                <select id="pf-rdp-dpi" class="field" bind:value={f.rdpScaleFactor}>
+                  {#each RDP_SCALE_FACTORS as scale (scale)}
+                    <option value={scale}>{scale}%</option>
+                  {/each}
+                </select>
+              </div>
+            </div>
+            {#if f.rdpResolution === "custom"}
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="label" for="pf-rdp-w">{t("profile.rdpResolution")} (W)</label>
+                  <input
+                    id="pf-rdp-w"
+                    class="field font-mono text-xs"
+                    dir="ltr"
+                    inputmode="numeric"
+                    placeholder="1920"
+                    bind:value={f.rdpWidth}
+                    aria-invalid={!!err("rdpWidth")}
+                    aria-describedby={err("rdpWidth") ? "pf-rdp-w-err" : undefined}
+                  />
+                  {#if err("rdpWidth")}<p id="pf-rdp-w-err" class="field-error" role="alert">{err("rdpWidth")}</p>{/if}
+                </div>
+                <div>
+                  <label class="label" for="pf-rdp-h">{t("profile.rdpResolution")} (H)</label>
+                  <input
+                    id="pf-rdp-h"
+                    class="field font-mono text-xs"
+                    dir="ltr"
+                    inputmode="numeric"
+                    placeholder="1080"
+                    bind:value={f.rdpHeight}
+                    aria-invalid={!!err("rdpHeight")}
+                    aria-describedby={err("rdpHeight") ? "pf-rdp-h-err" : undefined}
+                  />
+                  {#if err("rdpHeight")}<p id="pf-rdp-h-err" class="field-error" role="alert">{err("rdpHeight")}</p>{/if}
+                </div>
+              </div>
+            {/if}
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="label" for="pf-rdp-quality">{t("profile.rdpQuality")}</label>
+                <select id="pf-rdp-quality" class="field" bind:value={f.rdpQuality}>
+                  <option value="lan">{t("profile.rdpQualityLan")}</option>
+                  <option value="balanced">{t("profile.rdpQualityBalanced")}</option>
+                  <option value="low">{t("profile.rdpQualityLow")}</option>
+                </select>
+              </div>
+              <div>
+                <label class="label" for="pf-rdp-layout">{t("profile.rdpKeyboardLayout")}</label>
+                <select id="pf-rdp-layout" class="field" bind:value={f.rdpKeyboardLayout}>
+                  {#each RDP_KEYBOARD_LAYOUTS as layout (layout.value)}
+                    <option value={layout.value}>{layout.key ? t(layout.key) : layout.label}</option>
+                  {/each}
+                </select>
+              </div>
+            </div>
+          {/if}
+          <div class="grid grid-cols-2 gap-2.5">
+            {#if isRdp}
+              <label class="check">
+                <input type="checkbox" bind:checked={f.rdpClipboard} />
+                {t("profile.rdpClipboard")}
+              </label>
+            {/if}
+            <label class="check">
+              <input type="checkbox" bind:checked={f.rdpAutoReconnect} />
+              {t("profile.rdpAutoReconnect")}
+            </label>
+            {#if isRdp}
+              <label class="check">
+                <input type="checkbox" bind:checked={f.rdpMultiMonitor} />
+                {t("profile.rdpMultiMonitor")}
+              </label>
+            {/if}
+            <label class="check">
+              <input type="checkbox" bind:checked={f.rdpViewOnly} />
+              {t("profile.rdpViewOnly")}
+            </label>
+            {#if isRdp}
+              <label class="check">
+                <input type="checkbox" bind:checked={f.rdpAudio} />
+                {t("profile.rdpAudio")}
+              </label>
+              <label class="check">
+                <input type="checkbox" bind:checked={f.rdpMicrophone} />
+                {t("profile.rdpMicrophone")}
+              </label>
+            {/if}
+          </div>
+          {#if isRdp}
+            <div>
+              <label class="label" for="pf-rdp-share">{t("profile.rdpSharedFolder")}</label>
+              <div class="flex gap-2">
+                <input
+                  id="pf-rdp-share"
+                  class="field font-mono text-xs"
+                  dir="ltr"
+                  bind:value={f.rdpSharedFolder}
+                  placeholder={t("profile.rdpSharedFolderPlaceholder")}
+                  spellcheck="false"
+                  autocomplete="off"
+                />
+                <button
+                  type="button"
+                  class="btn btn-sm shrink-0"
+                  aria-label={t("profile.browse")}
+                  title={t("profile.browse")}
+                  onclick={browseRdpShare}
+                >
+                  <Icon name="folder" size={13} />
+                </button>
+              </div>
+            </div>
+          {/if}
+          <div>
+            <label class="label" for="pf-wol-mac">{t("profile.wolMac")}</label>
+            <div class="flex gap-2">
+              <input
+                id="pf-wol-mac"
+                class="field font-mono text-xs"
+                dir="ltr"
+                bind:value={f.wolMac}
+                placeholder={t("profile.wolMacPlaceholder")}
+                spellcheck="false"
+                autocomplete="off"
+                aria-invalid={!!err("wolMac")}
+                aria-describedby={err("wolMac") ? "pf-wol-mac-err" : undefined}
+              />
+              {#if f.wolMac.trim()}
+                <button
+                  type="button"
+                  class="btn btn-sm shrink-0"
+                  aria-label={t("desktop.wakeHost")}
+                  title={t("desktop.wakeHost")}
+                  onclick={sendWol}
+                >
+                  <Icon name="power" size={13} />
+                </button>
+              {/if}
+            </div>
+            {#if err("wolMac")}<p id="pf-wol-mac-err" class="field-error" role="alert">{err("wolMac")}</p>{/if}
+          </div>
+        </div>
+      </details>
     {/if}
 
     {#if isSsh || isDesktop}

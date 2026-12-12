@@ -169,5 +169,15 @@
   "settings.shortcutAltWarning": "{keys} também é uma tecla do shell (ex.: Alt+B / Alt+F movem por palavra): no terminal este atalho a toma do shell.",
   "settings.shortcutFmSwitchPane": "Gerenciador de arquivos: passar do painel local para o remoto (Tab no painel remoto sai do gerenciador)",
   "settings.shortcutResetAll": "Redefinir tudo",
-  "settings.shortcutsResetDone": "Todos os atalhos foram redefinidos para o padrão."
+  "settings.shortcutsResetDone": "Todos os atalhos foram redefinidos para o padrão.",
+  "settings.desktopCaptures": "Capturas da área de trabalho remota",
+  "settings.desktopCapturesHelp": "Onde capturas de tela e gravações de vídeo RDP/VNC são salvas automaticamente. Deixe vazio para usar as pastas Imagens e Vídeos do sistema.",
+  "settings.captureFolder": "Pasta de salvamento",
+  "settings.captureFolderDefault": "Pasta Imagens / Vídeos do sistema",
+  "settings.desktopIdleTimeout": "Tempo de inatividade",
+  "settings.desktopIdleOff": "Desativado",
+  "settings.desktopIdleMinutes": "{min} min",
+  "settings.desktopIdleAction": "Quando inativo",
+  "settings.desktopIdleLock": "Bloquear tela remota (Win+L)",
+  "settings.desktopIdleDisconnect": "Desconectar sessão"
 }

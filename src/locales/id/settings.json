@@ -169,5 +169,15 @@
   "settings.shortcutAltWarning": "{keys} juga tombol shell (mis. Alt+B / Alt+F berpindah per kata): di terminal pintasan ini mengambilnya dari shell.",
   "settings.shortcutFmSwitchPane": "Pengelola file: pindah dari panel lokal ke panel remote (Tab di panel remote keluar dari pengelola file)",
   "settings.shortcutResetAll": "Reset semua",
-  "settings.shortcutsResetDone": "Semua pintasan dikembalikan ke bawaan."
+  "settings.shortcutsResetDone": "Semua pintasan dikembalikan ke bawaan.",
+  "settings.desktopCaptures": "Tangkapan desktop jarak jauh",
+  "settings.desktopCapturesHelp": "Lokasi penyimpanan otomatis tangkapan layar dan rekaman video RDP/VNC. Kosongkan untuk menggunakan folder Gambar dan Video sistem.",
+  "settings.captureFolder": "Folder simpan",
+  "settings.captureFolderDefault": "Folder Gambar / Video sistem",
+  "settings.desktopIdleTimeout": "Batas waktu diam",
+  "settings.desktopIdleOff": "Mati",
+  "settings.desktopIdleMinutes": "{min} mnt",
+  "settings.desktopIdleAction": "Saat diam",
+  "settings.desktopIdleLock": "Kunci layar jarak jauh (Win+L)",
+  "settings.desktopIdleDisconnect": "Putuskan sesi"
 }

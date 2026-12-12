@@ -47,7 +47,7 @@
   } from "./lib/app.svelte";
   import { getProtocolMeta } from "./lib/protocols";
   import { linkWindows } from "./lib/tabWindows.svelte";
-  import { tabWindow } from "./lib/windowRole";
+  import { parseRdpMonitorParams, tabWindow } from "./lib/windowRole";
   import { isRtl, t } from "./lib/i18n.svelte";
   import { comboOf, isMac, settings, shortcut, SHORTCUT_IDS, zoomFont, type ShortcutId } from "./lib/settings.svelte";
   import { errorText, toast } from "./lib/toast.svelte";
@@ -60,6 +60,7 @@
   import SnippetsPanel from "./components/SnippetsPanel.svelte";
   import TransferList from "./components/fm/TransferList.svelte";
   import ConnectDialogs from "./components/ConnectDialogs.svelte";
+  import DesktopMonitorWindow from "./components/DesktopMonitorWindow.svelte";
   import DesktopTab from "./components/DesktopTab.svelte";
   import FileManager from "./components/FileManager.svelte";
   import ExternalEditList from "./components/fm/ExternalEditList.svelte";
@@ -75,6 +76,7 @@
   import TerminalTab from "./components/TerminalTab.svelte";
   import Toasts from "./components/Toasts.svelte";
 
+  const rdpMonitorParams = parseRdpMonitorParams();
   const locked = $derived(app.vault !== "unlocked");
   let paletteOpen = $state(false);
   let paletteMode = $state<"commands" | "shortcuts">("commands");
@@ -91,7 +93,7 @@
   // After an update: the release notes saved with the download, once, after the first unlock
   let whatsNew = $state("");
   $effect(() => {
-    if (locked || tabWindow) return;
+    if (rdpMonitorParams || locked || tabWindow) return;
     const notes = takeWhatsNew(version);
     if (notes) {
       whatsNew = notes;
@@ -143,6 +145,7 @@
 
   // Profiles and snippets load when the vault unlocks (initVault → vaultOpened)
   onMount(() => {
+    if (rdpMonitorParams) return;
     void initVault();
     void loadShells();
     let disposed = false;
@@ -192,6 +195,7 @@
   });
 
   $effect(() => {
+    if (rdpMonitorParams) return;
     const on = settings.contentProtection;
     api.setContentProtection(on).catch((e) => {
       if (on) toast(t("app.contentProtectionFailed", { error: errorText(e) }), "error");
@@ -199,7 +203,7 @@
   });
 
   $effect(() => {
-    if (tabWindow) return; // tray and startup settings belong to the main window
+    if (rdpMonitorParams || tabWindow) return; // tray and startup settings belong to the main window
     const enabled = settings.closeToTray;
     api.setCloseToTray(enabled, t("settings.trayShow"), t("settings.trayQuit")).catch((e) => {
       if (enabled) toast(t("settings.trayFailed", { error: errorText(e) }), "error");
@@ -207,7 +211,7 @@
   });
 
   $effect(() => {
-    if (!tabWindow) api.setStartMinimized(settings.startMinimized).catch(() => {});
+    if (!rdpMonitorParams && !tabWindow) api.setStartMinimized(settings.startMinimized).catch(() => {});
   });
 
   // Larger than background timer throttling (WebViews may delay hidden-window timers to once a minute)
@@ -218,6 +222,7 @@
   const ACTIVITY_KEY = "xaxa.lastActivity";
   let lastShared = 0;
   function touch(): void {
+    if (rdpMonitorParams) return;
     lastActivity = Date.now();
     if (lastActivity - lastShared < 10_000) return;
     lastShared = lastActivity;
@@ -227,6 +232,7 @@
   // In the capture phase: takes only app shortcuts before xterm sees them.
   // Plain Ctrl+letter is left to the terminal (Ctrl+B / Ctrl+K only outside the terminal).
   function onKey(e: KeyboardEvent): void {
+    if (rdpMonitorParams) return;
     touch();
     // Keys that confirm or edit an IME composition (CJK input) are not shortcuts
     if (locked || e.isComposing) return;
@@ -355,6 +361,7 @@
    * (cut/copy/paste). Places with their own menu (terminal, file list, sessions) already block it.
    */
   function nativeMenu(e: MouseEvent): void {
+    if (rdpMonitorParams) return;
     const el = e.target as HTMLElement | null;
     const editable = el?.closest("input, textarea, [contenteditable='true']") && !el.closest(".xterm");
     if (!editable) e.preventDefault();
@@ -363,6 +370,9 @@
 
 <svelte:window oncontextmenu={nativeMenu} onkeydowncapture={onKey} onmousedowncapture={touch} onwheelcapture={touch} ontouchstartcapture={touch} />
 
+{#if rdpMonitorParams}
+  <DesktopMonitorWindow {...rdpMonitorParams} />
+{:else}
 <!-- While locked the app is not unmounted (terminals and sessions keep running), only hidden and made inert -->
 <div class="flex h-screen flex-col bg-page text-fg {locked ? 'invisible' : ''}" inert={locked}>
   <div class="relative flex min-h-0 flex-1">
@@ -564,3 +574,4 @@
 <ConnectDialogs />
 <Toasts />
 {#if locked}<LockScreen />{/if}
+{/if}

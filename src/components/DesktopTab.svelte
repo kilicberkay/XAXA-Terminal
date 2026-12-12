@@ -1,13 +1,51 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import type { UnlistenFn } from "@tauri-apps/api/event";
-  import { api, onVncClipboard } from "../lib/api";
-  import { app, attachDesktopFrameSink, connectRdpTab, connectVncTab, tabStatus, type Tab } from "../lib/app.svelte";
+  import { save as saveFile } from "@tauri-apps/plugin-dialog";
+  import {
+    api,
+    onRdpCapabilities,
+    onRdpClipboard,
+    onRdpCursor,
+    onRdpMonitorsClosed,
+    onRdpStats,
+    onVncClipboard,
+    type MonitorInfo,
+    type RdpMonitorInput,
+  } from "../lib/api";
+  import {
+    app,
+    attachDesktopFrameSink,
+    connectRdpTab,
+    connectVncTab,
+    disconnectDesktopTab,
+    tabStatus,
+    type Tab,
+  } from "../lib/app.svelte";
+  import { DesktopAudioPlayer } from "../lib/desktopAudio";
+  import { cursorEventToCss } from "../lib/desktopCursor";
+  import { DesktopCanvasRenderer } from "../lib/desktopRenderer";
   import { isRtl, t } from "../lib/i18n.svelte";
+  import { serializeRdpFile } from "../lib/rdpFile";
+  import {
+    codeToRdpScancode,
+    RDP_ALT_F4,
+    RDP_ALT_TAB,
+    RDP_CTRL_ALT_DEL,
+    RDP_CTRL_SHIFT_ESC,
+    RDP_PRINT_SCREEN,
+    RDP_SUPER,
+    RDP_WIN_D,
+    RDP_WIN_L,
+    RDP_WIN_R,
+    type RdpScancode,
+  } from "../lib/rdpScancodes";
+  import { settings } from "../lib/settings.svelte";
+  import { moveTabToWindow } from "../lib/tabWindows.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
-  import { codeToRdpScancode, RDP_CTRL_ALT_DEL, RDP_SUPER, type RdpScancode } from "../lib/rdpScancodes";
   import {
     decodeVncFrame,
+    yuvPlanesToRgba,
     domButtonsToVncMask,
     keyEventToKeysym,
     mapCanvasPoint,
@@ -16,27 +54,43 @@
     XK_DELETE,
     XK_SUPER_L,
   } from "../lib/vncKeys";
+  import { tabWindow } from "../lib/windowRole";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import DesktopWallModal from "./DesktopWallModal.svelte";
   import Icon from "./Icon.svelte";
+  import ScreenshotAnnotator from "./ScreenshotAnnotator.svelte";
+
+  type ScaleMode = "auto" | "fit" | "stretch" | "1:1" | "zoom";
+  type PopoverKind = "resolution" | "scale" | "stats";
+  type MenuKind = "keys" | "clipboard" | "capture";
+  type PrimarySlice = { ox: number; oy: number; vw: number; vh: number };
+
+  const POPOVER_WIDTH: Record<PopoverKind, number> = {
+    resolution: 240,
+    scale: 256,
+    stats: 240,
+  };
+  const MAX_RECONNECT_ATTEMPTS = 6;
+
+  const RESOLUTION_PRESETS: readonly [number, number][] = [
+    [1280, 720],
+    [1600, 900],
+    [1920, 1080],
+    [2560, 1440],
+    [3840, 2160],
+  ];
+  const DPI_OPTIONS = [100, 125, 150, 175, 200] as const;
 
   let { tab }: { tab: Tab } = $props();
 
   let rootEl: HTMLDivElement | undefined = $state();
+  let viewportEl: HTMLDivElement | undefined = $state();
   let canvasEl: HTMLCanvasElement | undefined = $state();
-  let scaleMode = $state<"fit" | "1:1">("fit");
-  let viewOnly = $state(false);
-  let fullscreen = $state(false);
-  let captured = $state(false);
-  let keysMenu = $state<{ x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
-
-  let fbWidth = $state(0);
-  let fbHeight = $state(0);
-  const heldKeys = new Set<number>();
-  const heldRdpKeys = new Map<string, RdpScancode>();
 
   const isRdp = $derived(tab.kind === "rdp");
   const status = $derived(tabStatus(tab));
   const connected = $derived(status === "connected" && !!tab.connId);
+  const desktopTabs = $derived(app.tabs.filter((t) => t.kind === "rdp" || t.kind === "vnc"));
   const target = $derived.by(() => {
     if (tab.rdpReq) {
       const hostPort = tab.rdpReq.port === 3389 ? tab.rdpReq.host : `${tab.rdpReq.host}:${tab.rdpReq.port}`;
@@ -52,20 +106,291 @@
   const profileId = $derived(tab.rdpReq?.profileId ?? tab.vncReq?.profileId ?? null);
   const profile = $derived(profileId ? app.profiles.find((p) => p.id === profileId) : undefined);
 
-  function reconnect(): void {
+  const initialScaleMode = untrack<ScaleMode>(() => {
+    const fixedRes =
+      tab.kind !== "rdp" ||
+      !!tab.rdpReq?.width ||
+      !!tab.rdpReq?.height ||
+      !!profile?.rdpWidth ||
+      !!profile?.rdpHeight;
+    return fixedRes ? "fit" : "auto";
+  });
+
+  // Display & scaling state
+  let scaleMode = $state<ScaleMode>(initialScaleMode);
+  let zoomLevel = $state(1);
+  let dpiScale = $state(untrack(() => tab.rdpReq?.scaleFactor ?? profile?.rdpScaleFactor ?? 100));
+  let fbWidth = $state(0);
+  let fbHeight = $state(0);
+  let viewW = $state(0);
+  let viewH = $state(0);
+  let customW = $state(1920);
+  let customH = $state(1080);
+
+  // Input & session controls
+  let viewOnly = $state(untrack(() => tab.rdpReq?.viewOnly ?? tab.vncReq?.viewOnly ?? false));
+  let keyboardGrab = $state(true);
+  let unicodeInput = $state(false);
+  let clipboardSync = $state(untrack(() => tab.rdpReq?.clipboard ?? profile?.rdpClipboard ?? true));
+  let audioMuted = $state(false);
+  const audioPlayer = new DesktopAudioPlayer();
+  let captured = $state(false);
+  let remoteCursor = $state("default");
+  let needsLockSync = false;
+
+  // Capabilities
+  let dispReady = $state(false);
+  let cliprdrReady = $state(false);
+
+  // Multi-monitor
+  let monitors = $state<MonitorInfo[]>([]);
+  let monitorsLoading = $state(false);
+  let selectedMonitorIndices = $state<number[]>([]);
+  let multiMonitorCount = $state(1);
+  let primarySlice = $state<PrimarySlice | null>(null);
+  let fbCanvas: HTMLCanvasElement | null = null;
+  let fbCtx: CanvasRenderingContext2D | null = null;
+  let canvasCtx: CanvasRenderingContext2D | null = null;
+  let canvasCtxOwner: HTMLCanvasElement | null = null;
+  let renderer: DesktopCanvasRenderer | null = null;
+  let rendererOwner: HTMLCanvasElement | null = null;
+  let pendingMove: { clientX: number; clientY: number; buttons: number } | null = null;
+  let moveRafId: number | null = null;
+
+  // Fullscreen & floating bar
+  let fullscreen = $state(false);
+  let barPinned = $state(false);
+  let barVisible = $state(false);
+
+  // Popovers & menus
+  let openPopover = $state<PopoverKind | null>(null);
+  let popoverAnchor = $state<{ left: number; top: number }>({ left: 8, top: 38 });
+  let popoverOpener: HTMLElement | null = null;
+  let suppressNextCanvasClick = false;
+  let activeMenu = $state<{ kind: MenuKind; x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
+  let annotateImageUrl = $state<string | null>(null);
+  let wallOpen = $state(false);
+  let lastActivityAt = Date.now();
+
+  // Disconnect & Auto-Reconnect
+  let manualDisconnect = $state(false);
+  let autoReconnect = $state(untrack(() => profile?.rdpAutoReconnect ?? false));
+  let reconnectCountdown = $state(0);
+  let reconnectAttempt = 0;
+  let reconnectTimer: ReturnType<typeof setInterval> | null = null;
+
+  // Recording
+  let recording = $state(false);
+  let recordSecs = $state(0);
+  let nativeRecording = false;
+  let recordingPath = "";
+  let mediaRecorder: MediaRecorder | null = null;
+  let recordedChunks: Blob[] = [];
+  let recordTimer: ReturnType<typeof setInterval> | null = null;
+
+  // Live session stats
+  let durationSecs = $state(0);
+  let fps = $state(0);
+  let bytesPerSec = $state(0);
+  let codecName = $state<string | null>(null);
+  let hwDecode = $state(false);
+  let hasBackendStats = false;
+  let framesInWindow = 0;
+  let bytesInWindow = 0;
+
+  let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+  const heldKeys = new Set<number>();
+  const heldRdpKeys = new Map<string, RdpScancode>();
+  const heldUnicodeKeys = new Map<string, string>();
+  const pointerButtons = (b: number) => (isRdp ? b & 0x1f : domButtonsToVncMask(b));
+
+  function clampEven(n: number, min: number, max: number): number {
+    return Math.max(min, Math.min(max, Math.round(n / 2) * 2));
+  }
+
+  function formatDuration(totalSecs: number): string {
+    const h = Math.floor(totalSecs / 3600);
+    const m = Math.floor((totalSecs % 3600) / 60);
+    const s = totalSecs % 60;
+    const pad = (v: number) => String(v).padStart(2, "0");
+    return `${pad(h)}:${pad(m)}:${pad(s)}`;
+  }
+
+  function formatRecordTime(totalSecs: number): string {
+    const m = Math.floor(totalSecs / 60);
+    const s = totalSecs % 60;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+
+  function formatBandwidth(bps: number): string {
+    if (bps >= 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(1)} MB/s`;
+    if (bps >= 1024) return `${(bps / 1024).toFixed(1)} KB/s`;
+    return `${bps} B/s`;
+  }
+
+  const scaleLabel = $derived.by(() => {
+    if (scaleMode === "auto") return t("desktop.scaleAuto");
+    if (scaleMode === "fit") return t("desktop.scaleFit");
+    if (scaleMode === "stretch") return t("desktop.scaleStretch");
+    if (scaleMode === "1:1") return "1:1";
+    return `${Math.round(zoomLevel * 100)}%`;
+  });
+
+  const displayW = $derived(primarySlice ? primarySlice.vw : fbWidth);
+  const displayH = $derived(primarySlice ? primarySlice.vh : fbHeight);
+
+  const canvasStyle = $derived.by(() => {
+    const parts: string[] = [];
+    const cursor = viewOnly ? "default" : isRdp ? remoteCursor : "crosshair";
+    parts.push(`cursor: ${cursor}`);
+
+    if (scaleMode === "stretch") {
+      parts.push("width: 100%", "height: 100%");
+    } else if (scaleMode === "1:1") {
+      const w = displayW || 800;
+      const h = displayH || 600;
+      parts.push(`width: ${w}px`, `height: ${h}px`);
+    } else if (scaleMode === "zoom") {
+      const w = Math.max(1, Math.round((displayW || 800) * zoomLevel));
+      const h = Math.max(1, Math.round((displayH || 600) * zoomLevel));
+      parts.push(`width: ${w}px`, `height: ${h}px`);
+    } else if (viewW > 0 && viewH > 0 && displayW > 0 && displayH > 0) {
+      const scale = Math.min(viewW / displayW, viewH / displayH);
+      const dw = Math.max(1, Math.round(displayW * scale));
+      const dh = Math.max(1, Math.round(displayH * scale));
+      parts.push(`width: ${dw}px`, `height: ${dh}px`);
+    } else if (displayW > 0 && displayH > 0) {
+      parts.push(`aspect-ratio: ${displayW} / ${displayH}`);
+    }
+    return parts.join("; ");
+  });
+
+  const viewportScrollable = $derived(scaleMode === "1:1" || scaleMode === "zoom");
+
+  function clearReconnectTimer(): void {
+    if (reconnectTimer) {
+      clearInterval(reconnectTimer);
+      reconnectTimer = null;
+    }
+    reconnectCountdown = 0;
+  }
+
+  function clearResizeTimer(): void {
+    if (resizeTimer) {
+      clearTimeout(resizeTimer);
+      resizeTimer = null;
+    }
+  }
+
+  function reconnect(fromAuto = false): void {
+    audioPlayer.unlock();
+    manualDisconnect = false;
+    if (!fromAuto) reconnectAttempt = 0;
+    clearReconnectTimer();
     void (isRdp ? connectRdpTab(tab) : connectVncTab(tab));
+  }
+
+  function disconnect(): Promise<void> {
+    manualDisconnect = true;
+    clearReconnectTimer();
+    clearResizeTimer();
+    cancelPendingMove();
+    stopRecording();
+    releaseHeldKeys();
+    if (isRdp && tab.connId && multiMonitorCount > 1) {
+      api.desktopCloseMonitorWindows(tab.connId).catch(() => {});
+    }
+    multiMonitorCount = 1;
+    primarySlice = null;
+    fbCanvas = null;
+    fbCtx = null;
+    dispReady = false;
+    cliprdrReady = false;
+    openPopover = null;
+    activeMenu = null;
+    return disconnectDesktopTab(tab);
+  }
+
+  async function lockAndDisconnect(): Promise<void> {
+    if (!isRdp || !connected || !tab.connId) return;
+    const connId = tab.connId;
+    manualDisconnect = true;
+    clearReconnectTimer();
+    clearResizeTimer();
+    cancelPendingMove();
+    stopRecording();
+    releaseHeldKeys();
+    if (multiMonitorCount > 1) {
+      api.desktopCloseMonitorWindows(connId).catch(() => {});
+    }
+    multiMonitorCount = 1;
+    primarySlice = null;
+    fbCanvas = null;
+    fbCtx = null;
+    dispReady = false;
+    cliprdrReady = false;
+    openPopover = null;
+    activeMenu = null;
+    try {
+      await api.rdpLockAndDisconnect(connId);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+    await disconnectDesktopTab(tab);
+  }
+
+  function toggleViewOnly(): void {
+    viewOnly = !viewOnly;
+    if (tab.vncMeta) {
+      tab.vncMeta = { ...tab.vncMeta, viewOnly };
+    }
+    if (viewOnly) releaseHeldKeys(true);
+  }
+
+  function toggleAudioMute(): void {
+    audioMuted = !audioMuted;
+    audioPlayer.setMuted(audioMuted);
+    if (isRdp && tab.connId) {
+      (api as { rdpSetAudioMuted?: (id: string, m: boolean) => Promise<void> })
+        .rdpSetAudioMuted?.(tab.connId, audioMuted)
+        ?.catch(() => {});
+    }
+  }
+
+  function cancelAutoReconnect(): void {
+    manualDisconnect = true;
+    clearReconnectTimer();
+  }
+
+  async function wakeHost(): Promise<void> {
+    if (!profile?.wolMac) return;
+    try {
+      await api.wolWake(profile.wolMac);
+      toast(t("desktop.wakeSent"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
   }
 
   // Sync initial dimensions & viewOnly from vncMeta when connection establishes
   $effect(() => {
     const meta = tab.vncMeta;
+    const canvas = canvasEl;
     if (!meta) return;
     if (meta.width > 0 && meta.height > 0 && (fbWidth !== meta.width || fbHeight !== meta.height)) {
       fbWidth = meta.width;
       fbHeight = meta.height;
-      if (canvasEl) {
-        canvasEl.width = meta.width;
-        canvasEl.height = meta.height;
+      customW = meta.width;
+      customH = meta.height;
+    }
+    if (canvas && meta.width > 0 && meta.height > 0) {
+      const targetW = primarySlice ? primarySlice.vw : meta.width;
+      const targetH = primarySlice ? primarySlice.vh : meta.height;
+      if (!primarySlice && renderer && rendererOwner === canvas) {
+        renderer.resize(targetW, targetH);
+      } else if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
       }
     }
     if (meta.viewOnly !== undefined) {
@@ -73,25 +398,368 @@
     }
   });
 
-  // The backend drops input too while view-only is on; re-sent for every (re)connected session. A failure is not
-  // reported: the UI blocks input either way, and a closing session has nothing left to protect.
+  // Reset session-scoped state on unexpected disconnect
+  $effect(() => {
+    if (connected) return;
+    cancelPendingMove();
+    audioPlayer.close();
+    disposeRenderer();
+    dispReady = false;
+    cliprdrReady = false;
+    multiMonitorCount = 1;
+    primarySlice = null;
+    fbCanvas = null;
+    fbCtx = null;
+    remoteCursor = "default";
+    stopRecording();
+    heldKeys.clear();
+    heldRdpKeys.clear();
+    heldUnicodeKeys.clear();
+  });
+
+  // The backend drops input too while view-only is on; re-sent for every (re)connected session.
   $effect(() => {
     const connId = connected ? tab.connId : null;
     if (!connId) return;
     (isRdp ? api.rdpSetViewOnly : api.vncSetViewOnly)(connId, viewOnly).catch(() => {});
   });
 
+  // True fullscreen OS-level keyboard grab (Alt+Tab, Super)
+  $effect(() => {
+    const wantOsGrab = connected && fullscreen && keyboardGrab && !viewOnly && captured;
+    const kb =
+      typeof navigator !== "undefined"
+        ? (navigator as { keyboard?: { lock?: (keys: string[]) => Promise<void>; unlock?: () => void } }).keyboard
+        : undefined;
+    api.desktopSetKeyboardGrab(wantOsGrab).catch(() => {});
+    if (wantOsGrab) {
+      kb?.lock?.(["AltLeft", "AltRight", "Tab", "MetaLeft", "MetaRight"])?.catch(() => {});
+    } else {
+      kb?.unlock?.();
+    }
+    return () => {
+      api.desktopSetKeyboardGrab(false).catch(() => {});
+      kb?.unlock?.();
+    };
+  });
+
+  // Idle timeout protection
+  $effect(() => {
+    if (!connected) return;
+    lastActivityAt = Date.now();
+    const timeoutMin = settings.desktopIdleTimeoutMin;
+    if (timeoutMin <= 0) return;
+    const timeoutMs = timeoutMin * 60_000;
+    const iv = setInterval(() => {
+      if (Date.now() - lastActivityAt >= timeoutMs) {
+        if (settings.desktopIdleAction === "lock" && isRdp) {
+          void sendRdpChord(RDP_WIN_L);
+          lastActivityAt = Date.now();
+          toast(t("desktop.idleTriggered"), "info");
+        } else {
+          disconnect();
+          toast(t("desktop.idleTriggered"), "info");
+        }
+      }
+    }, 15_000);
+    return () => clearInterval(iv);
+  });
+
+  // Auto-reconnect on unexpected disconnect (bounded attempts, requires unlocked vault & network online)
+  $effect(() => {
+    if (connected) {
+      reconnectAttempt = 0;
+      manualDisconnect = false;
+      clearReconnectTimer();
+      return;
+    }
+    const vaultUnlocked = app.vault === "unlocked";
+    const online = typeof navigator === "undefined" || navigator.onLine !== false;
+    if (
+      !manualDisconnect &&
+      !tab.connecting &&
+      autoReconnect &&
+      tab.lastError &&
+      reconnectAttempt < MAX_RECONNECT_ATTEMPTS &&
+      vaultUnlocked &&
+      online
+    ) {
+      if (!reconnectTimer) {
+        const delay = Math.min(30, 3 * Math.pow(2, reconnectAttempt));
+        reconnectCountdown = delay;
+        reconnectTimer = setInterval(() => {
+          if (manualDisconnect || app.vault !== "unlocked" || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+            clearReconnectTimer();
+            return;
+          }
+          if (reconnectCountdown <= 1) {
+            clearReconnectTimer();
+            reconnectAttempt += 1;
+            reconnect(true);
+          } else {
+            reconnectCountdown -= 1;
+          }
+        }, 1000);
+      }
+    } else {
+      clearReconnectTimer();
+    }
+  });
+
+  // Live session stats ticker while connected
+  $effect(() => {
+    if (!connected) {
+      durationSecs = 0;
+      fps = 0;
+      bytesPerSec = 0;
+      codecName = null;
+      hwDecode = false;
+      hasBackendStats = false;
+      framesInWindow = 0;
+      bytesInWindow = 0;
+      return;
+    }
+    const startedAt = Date.now();
+    durationSecs = 0;
+    const iv = setInterval(() => {
+      durationSecs = Math.floor((Date.now() - startedAt) / 1000);
+      if (!hasBackendStats) {
+        fps = framesInWindow;
+        bytesPerSec = bytesInWindow;
+      }
+      framesInWindow = 0;
+      bytesInWindow = 0;
+    }, 1000);
+    return () => clearInterval(iv);
+  });
+
+  // Dynamic resolution resize for RDPEDISP in Auto mode
+  function sendAutoResize(force = false): void {
+    if (!isRdp || !connected || !tab.connId || scaleMode !== "auto" || multiMonitorCount > 1) return;
+    if (viewW < 320 || viewH < 240) return;
+    const targetW = clampEven(viewW, 640, 3840);
+    const targetH = clampEven(viewH, 480, 2160);
+    if (!force && fbWidth > 0 && fbHeight > 0) {
+      if (targetW === fbWidth && targetH === fbHeight) return;
+      if (Math.abs(targetW - fbWidth) < 16 && Math.abs(targetH - fbHeight) < 16) return;
+    }
+    api.rdpResize(tab.connId, targetW, targetH, dpiScale).catch(() => {});
+  }
+
+  $effect(() => {
+    const _w = viewW;
+    const _h = viewH;
+    const _ready = dispReady;
+    const _mode = scaleMode;
+    const _conn = connected ? tab.connId : null;
+    const _multi = multiMonitorCount;
+    clearResizeTimer();
+    if (!isRdp || !_conn || _mode !== "auto" || _multi > 1 || _w < 320 || _h < 240) return;
+    resizeTimer = setTimeout(() => {
+      resizeTimer = null;
+      sendAutoResize(_ready && (fbWidth === 0 || fbHeight === 0));
+    }, 350);
+    return () => clearResizeTimer();
+  });
+
+  // Observe viewport dimensions
+  $effect(() => {
+    const el = viewportEl;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      viewW = Math.round(entry.contentRect.width);
+      viewH = Math.round(entry.contentRect.height);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
+  function disposeRenderer(): void {
+    if (renderer) {
+      renderer.dispose();
+      renderer = null;
+    }
+    rendererOwner = null;
+  }
+
+  function getRenderer(): DesktopCanvasRenderer | null {
+    if (!canvasEl) {
+      disposeRenderer();
+      return null;
+    }
+    if (rendererOwner !== canvasEl || !renderer) {
+      disposeRenderer();
+      renderer = new DesktopCanvasRenderer(canvasEl);
+      rendererOwner = canvasEl;
+    }
+    return renderer;
+  }
+
+  $effect(() => {
+    if (primarySlice) {
+      disposeRenderer();
+    }
+  });
+
+  function getCanvasCtx(): CanvasRenderingContext2D | null {
+    if (!canvasEl) {
+      canvasCtx = null;
+      canvasCtxOwner = null;
+      return null;
+    }
+    if (canvasCtxOwner !== canvasEl || !canvasCtx) {
+      canvasCtx = canvasEl.getContext("2d", { alpha: false });
+      canvasCtxOwner = canvasEl;
+    }
+    return canvasCtx;
+  }
+
+  function makeFrameImageData(ctx: CanvasRenderingContext2D, rgba: Uint8Array, w: number, h: number): ImageData {
+    if (typeof ImageData === "function" && rgba.buffer instanceof ArrayBuffer) {
+      return new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength), w, h);
+    }
+    const img = ctx.createImageData(w, h);
+    img.data.set(rgba);
+    return img;
+  }
+
+  function ensureFb(minW: number, minH: number): CanvasRenderingContext2D | null {
+    if (!fbCanvas) {
+      fbCanvas = document.createElement("canvas");
+      fbCanvas.width = Math.max(primarySlice ? primarySlice.ox + primarySlice.vw : 0, minW);
+      fbCanvas.height = Math.max(primarySlice ? primarySlice.oy + primarySlice.vh : 0, minH);
+      fbCtx = fbCanvas.getContext("2d", { alpha: false });
+      return fbCtx;
+    }
+    if (fbCanvas.width < minW || fbCanvas.height < minH) {
+      const nextW = Math.max(fbCanvas.width, minW);
+      const nextH = Math.max(fbCanvas.height, minH);
+      const copy = document.createElement("canvas");
+      copy.width = fbCanvas.width;
+      copy.height = fbCanvas.height;
+      copy.getContext("2d", { alpha: false })?.drawImage(fbCanvas, 0, 0);
+      fbCanvas.width = nextW;
+      fbCanvas.height = nextH;
+      fbCtx = fbCanvas.getContext("2d", { alpha: false });
+      fbCtx?.drawImage(copy, 0, 0);
+    }
+    return fbCtx;
+  }
+
+  function blitPrimaryRect(rx: number, ry: number, rw: number, rh: number): void {
+    if (!canvasEl || !fbCanvas || !primarySlice) return;
+    const { ox, oy, vw, vh } = primarySlice;
+    const ix1 = Math.max(rx, ox);
+    const iy1 = Math.max(ry, oy);
+    const ix2 = Math.min(rx + rw, ox + vw);
+    const iy2 = Math.min(ry + rh, oy + vh);
+    const bw = ix2 - ix1;
+    const bh = iy2 - iy1;
+    if (bw <= 0 || bh <= 0) return;
+    if (canvasEl.width !== vw || canvasEl.height !== vh) {
+      canvasEl.width = vw;
+      canvasEl.height = vh;
+    }
+    const ctx = getCanvasCtx();
+    if (!ctx) return;
+    ctx.drawImage(fbCanvas, ix1, iy1, bw, bh, ix1 - ox, iy1 - oy, bw, bh);
+  }
+
   function applyFrame(data: Uint8Array): void {
     const frame = decodeVncFrame(data);
-    if (!frame || !canvasEl) return;
-    const ctx = canvasEl.getContext("2d");
-    if (!ctx) return;
+    if (!frame) return;
+    if (frame.op === 4) {
+      bytesInWindow += data.byteLength;
+      audioPlayer.enqueue(frame.sampleRate, frame.channels, frame.bitsPerSample, frame.pcm);
+      return;
+    }
+    framesInWindow += 1;
+    bytesInWindow += data.byteLength;
+    if (!canvasEl) return;
+
+    const r = getRenderer();
+    if (primarySlice && r && r.mode === "webgl2") {
+      r.setCrop(primarySlice.ox, primarySlice.oy, primarySlice.vw, primarySlice.vh);
+    } else if (!primarySlice && r && r.mode === "webgl2") {
+      r.clearCrop();
+    }
+
+    if (primarySlice && (!r || r.mode !== "webgl2")) {
+      if (renderer) disposeRenderer();
+      if (frame.op === 3) {
+        fbWidth = frame.w;
+        fbHeight = frame.h;
+        customW = frame.w;
+        customH = frame.h;
+        if (!fbCanvas) fbCanvas = document.createElement("canvas");
+        fbCanvas.width = frame.w;
+        fbCanvas.height = frame.h;
+        fbCtx = fbCanvas.getContext("2d", { alpha: false });
+        canvasEl.width = primarySlice.vw;
+        canvasEl.height = primarySlice.vh;
+        getCanvasCtx()?.clearRect(0, 0, canvasEl.width, canvasEl.height);
+        if (tab.vncMeta) {
+          tab.vncMeta = { ...tab.vncMeta, width: frame.w, height: frame.h };
+        }
+        return;
+      }
+
+      if (frame.op === 1) {
+        if (frame.w === 0 || frame.h === 0) return;
+        const ctx = ensureFb(frame.x + frame.w, frame.y + frame.h);
+        if (!ctx) return;
+        ctx.putImageData(makeFrameImageData(ctx, frame.rgba, frame.w, frame.h), frame.x, frame.y);
+        blitPrimaryRect(frame.x, frame.y, frame.w, frame.h);
+        return;
+      }
+
+      if (frame.op === 5) {
+        for (const tile of frame.rects) {
+          const ctx = ensureFb(tile.x + tile.w, tile.y + tile.h);
+          if (!ctx) continue;
+          ctx.putImageData(makeFrameImageData(ctx, tile.rgba, tile.w, tile.h), tile.x, tile.y);
+          blitPrimaryRect(tile.x, tile.y, tile.w, tile.h);
+        }
+        return;
+      }
+
+      if (frame.op === 6 || frame.op === 7) {
+        const ctx = ensureFb(frame.x + frame.w, frame.y + frame.h);
+        if (!ctx) return;
+        const rgba = yuvPlanesToRgba(
+          frame.w,
+          frame.h,
+          frame.yPlane,
+          frame.uPlane,
+          frame.vPlane,
+          frame.chromaW,
+          frame.chromaH,
+        );
+        ctx.putImageData(makeFrameImageData(ctx, rgba, frame.w, frame.h), frame.x, frame.y);
+        blitPrimaryRect(frame.x, frame.y, frame.w, frame.h);
+        return;
+      }
+
+      if (frame.op === 2) {
+        if (frame.w === 0 || frame.h === 0) return;
+        const ctx = ensureFb(Math.max(frame.srcX, frame.dstX) + frame.w, Math.max(frame.srcY, frame.dstY) + frame.h);
+        if (!ctx || !fbCanvas) return;
+        ctx.drawImage(fbCanvas, frame.srcX, frame.srcY, frame.w, frame.h, frame.dstX, frame.dstY, frame.w, frame.h);
+        blitPrimaryRect(frame.dstX, frame.dstY, frame.w, frame.h);
+      }
+      return;
+    }
+
+    if (!r) return;
 
     if (frame.op === 3) {
       fbWidth = frame.w;
       fbHeight = frame.h;
-      canvasEl.width = frame.w;
-      canvasEl.height = frame.h;
+      customW = frame.w;
+      customH = frame.h;
+      r.resize(frame.w, frame.h);
       if (tab.vncMeta) {
         tab.vncMeta = { ...tab.vncMeta, width: frame.w, height: frame.h };
       }
@@ -103,100 +771,280 @@
       if (canvasEl.width === 0 || canvasEl.height === 0) {
         fbWidth = Math.max(fbWidth, frame.x + frame.w);
         fbHeight = Math.max(fbHeight, frame.y + frame.h);
-        canvasEl.width = fbWidth;
-        canvasEl.height = fbHeight;
+        r.resize(fbWidth, fbHeight);
       }
-      const img = ctx.createImageData(frame.w, frame.h);
-      img.data.set(frame.rgba);
-      ctx.putImageData(img, frame.x, frame.y);
+      r.putRect(frame.x, frame.y, frame.w, frame.h, frame.rgba);
+      return;
+    }
+
+    if (frame.op === 5) {
+      if (frame.rects.length === 0) return;
+      if (canvasEl.width === 0 || canvasEl.height === 0) {
+        for (const tile of frame.rects) {
+          fbWidth = Math.max(fbWidth, tile.x + tile.w);
+          fbHeight = Math.max(fbHeight, tile.y + tile.h);
+        }
+        r.resize(fbWidth, fbHeight);
+      }
+      r.putRects(frame.rects);
+      return;
+    }
+
+    if (frame.op === 6 || frame.op === 7) {
+      if (canvasEl.width === 0 || canvasEl.height === 0) {
+        fbWidth = Math.max(fbWidth, frame.x + frame.w);
+        fbHeight = Math.max(fbHeight, frame.y + frame.h);
+        r.resize(fbWidth, fbHeight);
+      }
+      r.putYuvRect(
+        frame.x,
+        frame.y,
+        frame.w,
+        frame.h,
+        frame.yPlane,
+        frame.uPlane,
+        frame.vPlane,
+        frame.chromaW,
+        frame.chromaH,
+      );
       return;
     }
 
     if (frame.op === 2) {
       if (frame.w === 0 || frame.h === 0) return;
-      ctx.drawImage(canvasEl, frame.srcX, frame.srcY, frame.w, frame.h, frame.dstX, frame.dstY, frame.w, frame.h);
+      r.copyRect(frame.srcX, frame.srcY, frame.dstX, frame.dstY, frame.w, frame.h);
     }
   }
 
-  // Subscribe to binary frames from app.svelte.ts
+  // Subscribe to binary frames from app.svelte.ts (+ localhost binary WebSocket for RDP)
   $effect(() => {
     const id = tab.id;
     const conn = tab.connId;
     if (!conn || !canvasEl) return;
-    return attachDesktopFrameSink(id, applyFrame);
+    const detachSink = attachDesktopFrameSink(id, applyFrame);
+    let cancelled = false;
+    let ws: WebSocket | null = null;
+
+    if (isRdp && typeof WebSocket !== "undefined") {
+      const attach = (api as { rdpWsAttach?: (connId: string) => Promise<{ port: number; token: string }> }).rdpWsAttach;
+      attach
+        ?.(conn)
+        ?.then(({ port, token }) => {
+          if (cancelled || !port || !token) return;
+          const sock = new WebSocket(`ws://127.0.0.1:${port}/?token=${encodeURIComponent(token)}`);
+          sock.binaryType = "arraybuffer";
+          sock.onmessage = (ev) => {
+            if (ev.data instanceof ArrayBuffer) {
+              applyFrame(new Uint8Array(ev.data));
+            }
+          };
+          ws = sock;
+        })
+        .catch(() => {
+          // Fallback: Tauri Channel sink continues delivering frames
+        });
+    }
+
+    return () => {
+      cancelled = true;
+      if (ws) {
+        try {
+          ws.close();
+        } catch {
+          // ignore close errors during teardown
+        }
+        ws = null;
+      }
+      detachSink();
+    };
   });
 
-  // Listen for remote VNC clipboard updates and fullscreen changes
+  // Listen for remote clipboard, RDP capabilities/cursor, and fullscreen changes
   onMount(() => {
     let disposed = false;
-    let unlisten: UnlistenFn | null = null;
-    if (!isRdp) {
-      onVncClipboard((e) => {
-        if (!tab.connId || e.connId !== tab.connId) return;
-        if (e.text && navigator.clipboard?.writeText) {
-          navigator.clipboard.writeText(e.text).catch(() => {});
-        }
-      }).then(
+    const unlisteners: UnlistenFn[] = [];
+    const track = (p: Promise<UnlistenFn>) => {
+      p.then(
         (fn) => {
           if (disposed) fn();
-          else unlisten = fn;
+          else unlisteners.push(fn);
         },
         () => {},
+      );
+    };
+
+    if (isRdp) {
+      track(
+        onRdpCapabilities((e) => {
+          if (!tab.connId || e.connId !== tab.connId) return;
+          dispReady = e.displayControl;
+          cliprdrReady = e.clipboard;
+        }),
+      );
+      track(
+        onRdpStats((e) => {
+          if (!tab.connId || e.connId !== tab.connId) return;
+          hasBackendStats = true;
+          fps = e.fps;
+          bytesPerSec = e.wireBytesPerSec;
+          codecName = e.codec;
+          hwDecode = e.hwDecode;
+        }),
+      );
+      track(
+        onRdpClipboard((e) => {
+          if (!tab.connId || e.connId !== tab.connId || !clipboardSync) return;
+          if (e.text && navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(e.text).catch(() => {});
+          }
+        }),
+      );
+      track(
+        onRdpCursor((ev) => {
+          if (!tab.connId || ev.connId !== tab.connId) return;
+          remoteCursor = cursorEventToCss(ev);
+        }),
+      );
+      track(
+        onRdpMonitorsClosed((e) => {
+          if (!tab.connId || e.connId !== tab.connId || applyingMultiMonitor) return;
+          multiMonitorCount = 1;
+          primarySlice = null;
+          fbCanvas = null;
+          fbCtx = null;
+          const targetW = viewW >= 320 ? clampEven(viewW, 640, 3840) : fbWidth || 1280;
+          const targetH = viewH >= 240 ? clampEven(viewH, 480, 2160) : fbHeight || 720;
+          api.rdpResize(e.connId, targetW, targetH, dpiScale).catch(() => {});
+        }),
+      );
+    } else {
+      track(
+        onVncClipboard((e) => {
+          if (!tab.connId || e.connId !== tab.connId || !clipboardSync) return;
+          if (!e.text) return;
+          if (navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(e.text).catch(() => {
+              api.desktopClipboardWrite(e.text).catch(() => {});
+            });
+          } else {
+            api.desktopClipboardWrite(e.text).catch(() => {});
+          }
+        }),
       );
     }
 
     const onFsChange = () => {
       fullscreen = !!rootEl && document.fullscreenElement === rootEl;
+      if (!fullscreen) barVisible = false;
     };
     document.addEventListener("fullscreenchange", onFsChange);
     return () => {
       disposed = true;
-      try {
-        unlisten?.();
-      } catch {
-        // ignore unlisten errors during teardown
+      clearReconnectTimer();
+      clearResizeTimer();
+      cancelPendingMove();
+      stopRecording();
+      audioPlayer.close();
+      disposeRenderer();
+      for (const fn of unlisteners) {
+        try {
+          fn();
+        } catch {
+          // ignore unlisten errors during teardown
+        }
       }
       document.removeEventListener("fullscreenchange", onFsChange);
       releaseHeldKeys();
     };
   });
 
-  function sendPointer(clientX: number, clientY: number, buttons: number, wheelDelta = 0): void {
+  function mapPointerToRemote(clientX: number, clientY: number): { x: number; y: number } {
+    if (!canvasEl) return { x: 0, y: 0 };
+    const targetW = primarySlice ? primarySlice.vw : fbWidth || canvasEl.width;
+    const targetH = primarySlice ? primarySlice.vh : fbHeight || canvasEl.height;
+    const { x: localX, y: localY } = mapCanvasPoint(
+      clientX,
+      clientY,
+      canvasEl.getBoundingClientRect(),
+      targetW,
+      targetH,
+    );
+    return primarySlice ? { x: localX + primarySlice.ox, y: localY + primarySlice.oy } : { x: localX, y: localY };
+  }
+
+  function sendPointer(clientX: number, clientY: number, buttons: number, wheelDelta = 0, wheelX = 0): void {
     if (!connected || !tab.connId || viewOnly || !canvasEl) return;
-    const { x, y } = mapCanvasPoint(clientX, clientY, canvasEl.getBoundingClientRect(), fbWidth || canvasEl.width, fbHeight || canvasEl.height);
+    const { x, y } = mapPointerToRemote(clientX, clientY);
     if (isRdp) {
-      api.rdpPointer(tab.connId, x, y, buttons, wheelDelta).catch(() => {});
+      api.rdpPointer(tab.connId, x, y, buttons, wheelDelta, wheelX || undefined).catch(() => {});
     } else {
       api.vncPointer(tab.connId, x, y, buttons).catch(() => {});
     }
   }
 
+  function cancelPendingMove(): void {
+    pendingMove = null;
+    if (moveRafId !== null) {
+      cancelAnimationFrame(moveRafId);
+      moveRafId = null;
+    }
+  }
+
+  function flushPendingMove(): void {
+    moveRafId = null;
+    const move = pendingMove;
+    pendingMove = null;
+    if (move) {
+      sendPointer(move.clientX, move.clientY, move.buttons);
+    }
+  }
+
   function onMouseMove(e: MouseEvent): void {
-    sendPointer(e.clientX, e.clientY, domButtonsToVncMask(e.buttons));
+    if (!connected || !tab.connId || viewOnly || !canvasEl) return;
+    pendingMove = { clientX: e.clientX, clientY: e.clientY, buttons: pointerButtons(e.buttons) };
+    if (moveRafId === null) {
+      moveRafId = requestAnimationFrame(flushPendingMove);
+    }
   }
 
   function onMouseDown(e: MouseEvent): void {
+    lastActivityAt = Date.now();
+    audioPlayer.unlock();
+    if (suppressNextCanvasClick) {
+      e.preventDefault();
+      return;
+    }
     canvasEl?.focus();
     if (viewOnly) return;
     e.preventDefault();
-    sendPointer(e.clientX, e.clientY, domButtonsToVncMask(e.buttons));
+    cancelPendingMove();
+    sendPointer(e.clientX, e.clientY, pointerButtons(e.buttons));
   }
 
   function onMouseUp(e: MouseEvent): void {
+    if (suppressNextCanvasClick) {
+      suppressNextCanvasClick = false;
+      e.preventDefault();
+      return;
+    }
     if (viewOnly) return;
     e.preventDefault();
-    sendPointer(e.clientX, e.clientY, domButtonsToVncMask(e.buttons));
+    cancelPendingMove();
+    sendPointer(e.clientX, e.clientY, pointerButtons(e.buttons));
   }
 
   function onWheel(e: WheelEvent): void {
+    lastActivityAt = Date.now();
     if (!connected || !tab.connId || viewOnly || !canvasEl) return;
     e.preventDefault();
-    const base = domButtonsToVncMask(e.buttons);
-    const { x, y } = mapCanvasPoint(e.clientX, e.clientY, canvasEl.getBoundingClientRect(), fbWidth || canvasEl.width, fbHeight || canvasEl.height);
+    cancelPendingMove();
+    const base = pointerButtons(e.buttons);
+    const { x, y } = mapPointerToRemote(e.clientX, e.clientY);
     if (isRdp) {
       const wheelDelta = e.deltaY < 0 ? 120 : e.deltaY > 0 ? -120 : 0;
-      if (!wheelDelta) return;
-      api.rdpPointer(tab.connId, x, y, base, wheelDelta).catch(() => {});
+      const wheelX = e.deltaX < 0 ? -120 : e.deltaX > 0 ? 120 : 0;
+      if (!wheelDelta && !wheelX) return;
+      api.rdpPointer(tab.connId, x, y, base, wheelDelta, wheelX || undefined).catch(() => {});
       return;
     }
     let wheelBit = 0;
@@ -209,10 +1057,11 @@
     api.vncPointer(tab.connId, x, y, base).catch(() => {});
   }
 
-  function releaseHeldKeys(): void {
+  function releaseHeldKeys(notifyRdp = false): void {
     if (!tab.connId) {
       heldKeys.clear();
       heldRdpKeys.clear();
+      heldUnicodeKeys.clear();
       return;
     }
     const connId = tab.connId;
@@ -224,18 +1073,66 @@
       api.rdpKey(connId, sc.scancode, sc.extended, false).catch(() => {});
     }
     heldRdpKeys.clear();
+    for (const ch of heldUnicodeKeys.values()) {
+      api.rdpUnicodeKey(connId, ch, false).catch(() => {});
+    }
+    heldUnicodeKeys.clear();
+    if (notifyRdp && isRdp) {
+      api.rdpReleaseAll(connId).catch(() => {});
+    }
+  }
+
+  function isLocalShortcut(e: KeyboardEvent): boolean {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "Tab") return true;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === "w" || k === "t" || k === "n" || k === "r" || k === "q" || k === "tab") return true;
+    }
+    return false;
   }
 
   function onKeyDown(e: KeyboardEvent): void {
+    lastActivityAt = Date.now();
+    audioPlayer.unlock();
     if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && e.key === "Home") {
       e.preventDefault();
       e.stopPropagation();
-      releaseHeldKeys();
+      api.desktopSetKeyboardGrab(false).catch(() => {});
+      releaseHeldKeys(true);
       canvasEl?.blur();
       return;
     }
+    if (isRdp && connected && !viewOnly && e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && e.code === "KeyL") {
+      e.preventDefault();
+      e.stopPropagation();
+      void sendRdpChord(RDP_WIN_L);
+      return;
+    }
     if (!connected || !tab.connId || viewOnly) return;
+    if (!keyboardGrab && isLocalShortcut(e)) return;
+
     if (isRdp) {
+      if (clipboardSync && (e.code === "ControlLeft" || e.code === "ControlRight" || (e.ctrlKey && e.code === "KeyV"))) {
+        syncOsClipboardToRemote();
+      }
+      if (needsLockSync && typeof e.getModifierState === "function") {
+        needsLockSync = false;
+        api
+          .rdpSyncLocks(
+            tab.connId,
+            e.getModifierState("ScrollLock"),
+            e.getModifierState("NumLock"),
+            e.getModifierState("CapsLock"),
+          )
+          .catch(() => {});
+      }
+      if (unicodeInput && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        heldUnicodeKeys.set(e.code, e.key);
+        api.rdpUnicodeKey(tab.connId, e.key, true).catch(() => {});
+        return;
+      }
       const sc = codeToRdpScancode(e.code);
       if (!sc) return;
       e.preventDefault();
@@ -254,7 +1151,22 @@
 
   function onKeyUp(e: KeyboardEvent): void {
     if (!connected || !tab.connId || viewOnly) return;
+    if (!keyboardGrab && isLocalShortcut(e)) return;
     if (isRdp) {
+      const heldChar = heldUnicodeKeys.get(e.code);
+      if (heldChar !== undefined) {
+        e.preventDefault();
+        e.stopPropagation();
+        heldUnicodeKeys.delete(e.code);
+        api.rdpUnicodeKey(tab.connId, heldChar, false).catch(() => {});
+        return;
+      }
+      if (unicodeInput && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        api.rdpUnicodeKey(tab.connId, e.key, false).catch(() => {});
+        return;
+      }
       const sc = codeToRdpScancode(e.code);
       if (!sc) return;
       e.preventDefault();
@@ -293,48 +1205,346 @@
     }
   }
 
-  function openKeysMenu(el: HTMLElement): void {
-    const r = el.getBoundingClientRect();
-    keysMenu = {
-      x: isRtl() ? r.right : r.left,
-      y: r.bottom + 4,
-      opener: el,
-      items: [
-        {
-          label: "Ctrl+Alt+Del",
-          icon: "zap",
-          run: () => void (isRdp ? sendRdpChord(RDP_CTRL_ALT_DEL) : sendKeyChord([XK_CTRL_L, XK_ALT_L, XK_DELETE])),
-        },
-        {
-          label: t("desktop.keySuper"),
-          icon: "monitor",
-          run: () => void (isRdp ? sendRdpChord(RDP_SUPER) : sendKeyChord([XK_SUPER_L])),
-        },
-      ],
-    };
+  async function typeVaultPassword(): Promise<void> {
+    if (!isRdp || !connected || !tab.connId || !tab.rdpReq || viewOnly) return;
+    try {
+      const ok = await api.rdpTypeStoredSecret(
+        tab.connId,
+        tab.rdpReq.profileId ?? null,
+        tab.rdpReq.host,
+        tab.rdpReq.port,
+        tab.rdpReq.username,
+      );
+      toast(t(ok ? "desktop.passwordTyped" : "desktop.noSavedPassword"), ok ? "success" : "info");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  async function runQuickMacro(cmd: string): Promise<void> {
+    if (!isRdp || !connected || !tab.connId || viewOnly) return;
+    const connId = tab.connId;
+    await sendRdpChord(RDP_WIN_R);
+    await new Promise((r) => setTimeout(r, 350));
+    if (!connected || tab.connId !== connId) return;
+    try {
+      await api.rdpTypeText(connId, `${cmd}\n`);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  let lastOsClipSyncAt = 0;
+
+  function syncOsClipboardToRemote(force = false): void {
+    if (!isRdp || !connected || !tab.connId || !clipboardSync) return;
+    const now = Date.now();
+    if (!force && now - lastOsClipSyncAt < 350) return;
+    lastOsClipSyncAt = now;
+    api.rdpSyncOsClipboard(tab.connId).catch(() => {});
+  }
+
+  async function readLocalClipboard(): Promise<string> {
+    try {
+      const native = await api.desktopClipboardRead();
+      if (typeof native === "string") return native;
+    } catch {
+      // Fall back to Web Clipboard API in browser / test environments
+    }
+    if (navigator.clipboard?.readText) {
+      return await navigator.clipboard.readText();
+    }
+    return "";
+  }
+
+  async function typeClipboard(): Promise<void> {
+    if (!connected || !tab.connId || viewOnly) return;
+    try {
+      const text = await readLocalClipboard();
+      if (!text) return;
+      if (isRdp) {
+        await api.rdpTypeText(tab.connId, text);
+      } else {
+        for (const ch of text.replace(/\r\n/g, "\n")) {
+          const sym =
+            ch === "\n" || ch === "\r"
+              ? 0xff0d
+              : ch === "\t"
+                ? 0xff09
+                : keyEventToKeysym({ key: ch, code: "", location: 0 });
+          if (sym !== null) {
+            await api.vncKey(tab.connId, sym, true);
+            await api.vncKey(tab.connId, sym, false);
+          }
+        }
+      }
+      toast(t("desktop.clipboardTyped"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
   }
 
   async function syncClipboard(): Promise<void> {
     if (!connected || !tab.connId) return;
     try {
-      const text = await navigator.clipboard.readText();
-      await api.vncClipboard(tab.connId, text);
+      const text = await readLocalClipboard();
+      if (isRdp) {
+        await api.rdpClipboardSend(tab.connId, text);
+      } else {
+        await api.vncClipboard(tab.connId, text);
+      }
       toast(t("desktop.clipboardSent"), "success");
     } catch (e) {
       toast(errorText(e), "error");
     }
   }
 
-  function takeScreenshot(): void {
-    if (!canvasEl || !connected) return;
+  async function toggleClipboardSync(): Promise<void> {
+    if (!connected || !tab.connId) return;
+    const next = !clipboardSync;
+    if (!isRdp) {
+      clipboardSync = next;
+      toast(t(next ? "desktop.clipboardSyncOn" : "desktop.clipboardSyncOff"), "success");
+      return;
+    }
     try {
-      const url = canvasEl.toDataURL("image/png");
+      await api.rdpSetClipboard(tab.connId, next);
+      clipboardSync = next;
+      toast(t(next ? "desktop.clipboardSyncOn" : "desktop.clipboardSyncOff"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  function safeFilenameBase(): string {
+    return (tab.title || (isRdp ? "rdp" : "vnc")).replace(/[^a-zA-Z0-9._-]+/g, "_");
+  }
+
+  async function pickSavePath(defaultName: string, filterName: string, extensions: string[]): Promise<string | null | undefined> {
+    try {
+      const picked = await saveFile({
+        defaultPath: defaultName,
+        filters: [{ name: filterName, extensions }],
+      });
+      return picked;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function toastSavedFile(label: string, path: string): void {
+    toast(`${label}: ${path}`, "success", 6000, {
+      label: t("fmMenu.reveal"),
+      run: () => void api.fsReveal(path).catch(() => {}),
+    });
+  }
+
+  async function savePngDataUrl(url: string): Promise<void> {
+    try {
+      const filename = `${safeFilenameBase()}-${Date.now()}.png`;
+      const customDir = settings.desktopCaptureDir || undefined;
+      let path: string | null = null;
+      try {
+        path = await api.desktopResolveCapturePath("screenshot", filename, customDir);
+      } catch {
+        path = null;
+      }
+      if (typeof path === "string" && path.length > 0) {
+        const b64 = url.replace(/^data:image\/png;base64,/, "");
+        await api.desktopSaveBytes(path, b64);
+        toastSavedFile(t("desktop.screenshotSaved"), path);
+        return;
+      }
       const a = document.createElement("a");
-      const safeName = (tab.title || (isRdp ? "rdp" : "vnc")).replace(/[^a-zA-Z0-9._-]+/g, "_");
       a.href = url;
-      a.download = `${safeName}-${Date.now()}.png`;
+      a.download = filename;
       a.click();
       toast(t("desktop.screenshotSaved"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  async function copyPngDataUrl(url: string): Promise<void> {
+    try {
+      const b64 = url.replace(/^data:image\/png;base64,/, "");
+      try {
+        await api.desktopClipboardWritePng(b64);
+        toast(t("desktop.screenshotCopied"), "success");
+        return;
+      } catch {
+        // Fall back to Web Clipboard API on macOS/Windows/tests
+      }
+      const res = await fetch(url);
+      const blob = await res.blob();
+      if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) {
+        throw new Error("Clipboard image write unavailable");
+      }
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      toast(t("desktop.screenshotCopied"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  async function takeScreenshot(): Promise<void> {
+    if (!canvasEl || !connected) return;
+    renderer?.flush();
+    await savePngDataUrl(canvasEl.toDataURL("image/png"));
+  }
+
+  async function copyScreenshot(): Promise<void> {
+    if (!canvasEl || !connected) return;
+    renderer?.flush();
+    await copyPngDataUrl(canvasEl.toDataURL("image/png"));
+  }
+
+  async function startRecording(): Promise<void> {
+    if (!canvasEl || !connected || recording) return;
+    const filename = `${safeFilenameBase()}-${Date.now()}.mp4`;
+    if (isRdp && tab.connId) {
+      const customDir = (settings as { desktopCaptureDir?: string }).desktopCaptureDir || undefined;
+      let path: string | null = null;
+      try {
+        path = await api.desktopResolveCapturePath("recording", filename, customDir);
+      } catch {
+        path = null;
+      }
+      if (typeof path === "string" && path.length > 0) {
+        try {
+          await api.rdpRecordStart(tab.connId, path);
+          recordingPath = path;
+          nativeRecording = true;
+          recording = true;
+          recordSecs = 0;
+          recordTimer = setInterval(() => {
+            recordSecs += 1;
+          }, 1000);
+          return;
+        } catch {
+          recordingPath = "";
+          // Fall back to browser MediaRecorder if ffmpeg is unavailable
+        }
+      }
+    }
+    if (typeof MediaRecorder === "undefined" || typeof canvasEl.captureStream !== "function") {
+      toast(t("desktop.recordUnsupported"), "error");
+      return;
+    }
+    try {
+      const stream = canvasEl.captureStream(30);
+      const candidates = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4;codecs=avc1", "video/mp4"];
+      const picked =
+        typeof MediaRecorder.isTypeSupported === "function"
+          ? candidates.find((m) => MediaRecorder.isTypeSupported(m))
+          : undefined;
+      const rec = picked ? new MediaRecorder(stream, { mimeType: picked }) : new MediaRecorder(stream);
+      const actualMime = rec.mimeType || picked || "video/webm";
+      const ext = actualMime.includes("mp4") ? "mp4" : "webm";
+      recordedChunks = [];
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) recordedChunks.push(ev.data);
+      };
+      rec.onstop = () => {
+        const blob = new Blob(recordedChunks, { type: actualMime });
+        recordedChunks = [];
+        if (blob.size > 0) {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `${safeFilenameBase()}-${Date.now()}.${ext}`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 10_000);
+          toast(t("desktop.recordSaved"), "success");
+        }
+      };
+      rec.start(1000);
+      nativeRecording = false;
+      mediaRecorder = rec;
+      recording = true;
+      recordSecs = 0;
+      recordTimer = setInterval(() => {
+        recordSecs += 1;
+      }, 1000);
+    } catch {
+      toast(t("desktop.recordUnsupported"), "error");
+    }
+  }
+
+  function stopRecording(): void {
+    if (recordTimer) {
+      clearInterval(recordTimer);
+      recordTimer = null;
+    }
+    if (nativeRecording) {
+      nativeRecording = false;
+      const savedPath = recordingPath;
+      recordingPath = "";
+      if (tab.connId) {
+        api.rdpRecordStop(tab.connId).catch(() => {});
+      }
+      recording = false;
+      recordSecs = 0;
+      if (savedPath) {
+        toastSavedFile(t("desktop.recordSaved"), savedPath);
+      } else {
+        toast(t("desktop.recordSaved"), "success");
+      }
+      return;
+    }
+    if (mediaRecorder) {
+      if (mediaRecorder.state !== "inactive") {
+        try {
+          mediaRecorder.stop();
+        } catch {
+          // ignore stop errors
+        }
+      }
+      try {
+        mediaRecorder.stream.getTracks().forEach((tr) => tr.stop());
+      } catch {
+        // ignore track stop errors
+      }
+    }
+    mediaRecorder = null;
+    recording = false;
+    recordSecs = 0;
+  }
+
+  async function exportRdpFile(): Promise<void> {
+    if (!tab.rdpReq) return;
+    try {
+      const content = serializeRdpFile({
+        host: tab.rdpReq.host,
+        port: tab.rdpReq.port,
+        username: tab.rdpReq.username,
+        domain: tab.rdpReq.domain,
+        width: fbWidth || tab.rdpReq.width,
+        height: fbHeight || tab.rdpReq.height,
+        scaleFactor: dpiScale,
+        quality: tab.rdpReq.quality ?? profile?.rdpQuality ?? "balanced",
+        clipboard: clipboardSync,
+        multiMonitor: multiMonitorCount > 1,
+      });
+      const filename = `${safeFilenameBase()}.rdp`;
+      const path = await pickSavePath(filename, "RDP Profile", ["rdp"]);
+      if (path === null) return;
+      if (typeof path === "string" && path.length > 0) {
+        const bytes = new TextEncoder().encode(content);
+        let bin = "";
+        for (const b of bytes) bin += String.fromCharCode(b);
+        await api.desktopSaveBytes(path, btoa(bin));
+        toast(`${t("desktop.exportedRdp")}: ${path}`, "success");
+        return;
+      }
+      const blob = new Blob([content], { type: "application/x-rdp" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      toast(t("desktop.exportedRdp"), "success");
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -357,144 +1567,1129 @@
       toast(errorText(e), "error");
     }
   }
+
+  // Resolution & DPI actions
+  async function applyResolution(w: number, h: number, mode: ScaleMode = "fit"): Promise<void> {
+    if (!connected || !tab.connId || !isRdp) return;
+    const ew = clampEven(w, 640, 3840);
+    const eh = clampEven(h, 480, 2160);
+    scaleMode = mode;
+    customW = ew;
+    customH = eh;
+    openPopover = null;
+    try {
+      await api.rdpResize(tab.connId, ew, eh, dpiScale);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  function setAutoResolution(): void {
+    scaleMode = "auto";
+    openPopover = null;
+    sendAutoResize(true);
+  }
+
+  async function applyDpiScale(dpi: number): Promise<void> {
+    dpiScale = dpi;
+    if (!connected || !tab.connId || !isRdp) return;
+    try {
+      await api.rdpResize(tab.connId, fbWidth || 1280, fbHeight || 720, dpi);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  function adjustZoom(delta: number): void {
+    zoomLevel = Math.max(0.5, Math.min(2.0, Math.round((zoomLevel + delta) * 100) / 100));
+    scaleMode = "zoom";
+  }
+
+  function resetZoom(): void {
+    zoomLevel = 1;
+    scaleMode = "1:1";
+  }
+
+  // Multi-monitor actions
+  async function loadMonitors(): Promise<void> {
+    if (!isRdp) return;
+    monitorsLoading = true;
+    try {
+      const list = await api.desktopListMonitors();
+      monitors = list;
+      if (selectedMonitorIndices.length === 0 && list.length > 0) {
+        selectedMonitorIndices = list.map((m) => m.index);
+      }
+    } catch {
+      monitors = [];
+    } finally {
+      monitorsLoading = false;
+    }
+  }
+
+  function toggleMonitorChoice(index: number): void {
+    if (selectedMonitorIndices.includes(index)) {
+      if (selectedMonitorIndices.length <= 1) return;
+      selectedMonitorIndices = selectedMonitorIndices.filter((i) => i !== index);
+    } else {
+      selectedMonitorIndices = [...selectedMonitorIndices, index];
+    }
+  }
+
+  let applyingMultiMonitor = false;
+
+  async function applyMultiMonitor(chosen: MonitorInfo[]): Promise<void> {
+    if (!connected || !tab.connId || !isRdp || chosen.length === 0) return;
+    const connId = tab.connId;
+    openPopover = null;
+    if (chosen.length === 1) {
+      await exitMultiMonitor();
+      return;
+    }
+    const minX = Math.min(...chosen.map((m) => m.x));
+    const minY = Math.min(...chosen.map((m) => m.y));
+    const hasPrimary = chosen.some((m) => m.isPrimary);
+    const primaryMon = chosen.find((m) => m.isPrimary) ?? chosen[0];
+    const inputs: RdpMonitorInput[] = chosen.map((m, i) => ({
+      left: m.x,
+      top: m.y,
+      width: m.width,
+      height: m.height,
+      isPrimary: hasPrimary ? m.isPrimary : i === 0,
+      scaleFactor: Math.round((m.scaleFactor || 1) * 100),
+    }));
+    applyingMultiMonitor = true;
+    try {
+      await api.desktopCloseMonitorWindows(connId).catch(() => {});
+      await api.rdpSetMonitors(connId, inputs);
+      for (let i = 0; i < chosen.length; i++) {
+        const m = chosen[i];
+        const isPrimary = hasPrimary ? m.isPrimary : i === 0;
+        if (isPrimary) continue;
+        await api.desktopOpenMonitorWindow({
+          connId,
+          monitorIndex: m.index,
+          x: m.x,
+          y: m.y,
+          width: m.width,
+          height: m.height,
+          offsetX: m.x - minX,
+          offsetY: m.y - minY,
+          viewW: Math.max(200, m.width & ~1),
+          viewH: m.height,
+          protected: settings.contentProtection,
+        });
+      }
+      disposeRenderer();
+      primarySlice = {
+        ox: primaryMon.x - minX,
+        oy: primaryMon.y - minY,
+        vw: Math.max(200, primaryMon.width & ~1),
+        vh: primaryMon.height,
+      };
+      if (canvasEl) {
+        canvasEl.width = primarySlice.vw;
+        canvasEl.height = primarySlice.vh;
+      }
+      multiMonitorCount = chosen.length;
+      if (rootEl && !document.fullscreenElement) {
+        rootEl.requestFullscreen?.().catch(() => {});
+      }
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      applyingMultiMonitor = false;
+    }
+  }
+
+  async function exitMultiMonitor(): Promise<void> {
+    if (!connected || !tab.connId || !isRdp) return;
+    const connId = tab.connId;
+    openPopover = null;
+    try {
+      await api.desktopCloseMonitorWindows(connId).catch(() => {});
+      multiMonitorCount = 1;
+      primarySlice = null;
+      fbCanvas = null;
+      fbCtx = null;
+      const targetW = viewW >= 320 ? clampEven(viewW, 640, 3840) : fbWidth || 1280;
+      const targetH = viewH >= 240 ? clampEven(viewH, 480, 2160) : fbHeight || 720;
+      await api.rdpResize(connId, targetW, targetH, dpiScale);
+      if (rootEl && document.fullscreenElement === rootEl) {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }
+
+  // Popover & ContextMenu openers
+  function togglePopover(kind: PopoverKind, el: HTMLElement, alignRight = false): void {
+    activeMenu = null;
+    if (openPopover === kind) {
+      openPopover = null;
+      popoverOpener = null;
+      return;
+    }
+    popoverOpener = el;
+    const r = el.getBoundingClientRect();
+    const rootRect = rootEl?.getBoundingClientRect();
+    const top = rootRect ? r.bottom - rootRect.top + 4 : 38;
+    let left = 8;
+    if (rootRect) {
+      const pw = POPOVER_WIDTH[kind];
+      const preferRight = isRtl() ? !alignRight : alignRight;
+      const rawLeft = preferRight ? r.right - rootRect.left - pw : r.left - rootRect.left;
+      left = Math.max(8, Math.min(rawLeft, Math.max(8, rootRect.width - pw - 8)));
+    }
+    popoverAnchor = { left, top };
+    openPopover = kind;
+    if (kind === "scale" && isRdp) {
+      void loadMonitors();
+    }
+  }
+
+  function openMenu(kind: MenuKind, el: HTMLElement, items: MenuItem[]): void {
+    openPopover = null;
+    popoverOpener = null;
+    const r = el.getBoundingClientRect();
+    activeMenu = {
+      kind,
+      x: isRtl() ? r.right : r.left,
+      y: r.bottom + 4,
+      opener: el,
+      items,
+    };
+  }
+
+  function openKeysMenu(el: HTMLElement): void {
+    const items: MenuItem[] = [
+      {
+        label: "Ctrl+Alt+Del",
+        icon: "zap",
+        disabled: viewOnly,
+        run: () => void (isRdp ? sendRdpChord(RDP_CTRL_ALT_DEL) : sendKeyChord([XK_CTRL_L, XK_ALT_L, XK_DELETE])),
+      },
+      {
+        label: t("desktop.keyTaskMgr"),
+        icon: "activity",
+        disabled: viewOnly,
+        run: () => void (isRdp ? sendRdpChord(RDP_CTRL_SHIFT_ESC) : sendKeyChord([XK_CTRL_L, 0xffe1, 0xff1b])),
+      },
+      {
+        label: t("desktop.keySuper"),
+        icon: "monitor",
+        disabled: viewOnly,
+        run: () => void (isRdp ? sendRdpChord(RDP_SUPER) : sendKeyChord([XK_SUPER_L])),
+      },
+      {
+        label: t("desktop.keyWinR"),
+        icon: "terminal",
+        disabled: viewOnly,
+        run: () => void (isRdp ? sendRdpChord(RDP_WIN_R) : sendKeyChord([XK_SUPER_L, 0x72])),
+      },
+      {
+        label: t("desktop.keyWinL"),
+        icon: "lock",
+        disabled: viewOnly,
+        run: () => void (isRdp ? sendRdpChord(RDP_WIN_L) : sendKeyChord([XK_SUPER_L, 0x6c])),
+      },
+      {
+        label: t("desktop.keyWinD"),
+        icon: "layout-grid",
+        disabled: viewOnly,
+        run: () => void (isRdp ? sendRdpChord(RDP_WIN_D) : sendKeyChord([XK_SUPER_L, 0x64])),
+      },
+      {
+        label: t("desktop.keyAltTab"),
+        icon: "split-h",
+        disabled: viewOnly,
+        run: () => void (isRdp ? sendRdpChord(RDP_ALT_TAB) : sendKeyChord([XK_ALT_L, 0xff09])),
+      },
+      {
+        label: t("desktop.keyAltF4"),
+        icon: "x",
+        disabled: viewOnly,
+        run: () => void (isRdp ? sendRdpChord(RDP_ALT_F4) : sendKeyChord([XK_ALT_L, 0xffc1])),
+      },
+      {
+        label: t("desktop.keyPrintScreen"),
+        icon: "image",
+        disabled: viewOnly,
+        run: () => void (isRdp ? sendRdpChord(RDP_PRINT_SCREEN) : sendKeyChord([0xff61])),
+      },
+      {
+        label: t("desktop.typeClipboard"),
+        icon: "keyboard",
+        sep: true,
+        disabled: viewOnly,
+        run: () => void typeClipboard(),
+      },
+    ];
+    if (isRdp && !viewOnly) {
+      items.push({
+        label: t("desktop.typeVaultPassword"),
+        icon: "key",
+        run: () => void typeVaultPassword(),
+      });
+    }
+    if (isRdp) {
+      items.push(
+        {
+          label: t("desktop.lockAndDisconnect"),
+          icon: "lock",
+          sep: true,
+          run: () => void lockAndDisconnect(),
+        },
+        {
+          label: t("desktop.macroPowerShell"),
+          icon: "terminal",
+          sep: true,
+          disabled: viewOnly,
+          run: () => void runQuickMacro("powershell"),
+        },
+        {
+          label: t("desktop.macroCmd"),
+          icon: "terminal",
+          disabled: viewOnly,
+          run: () => void runQuickMacro("cmd"),
+        },
+        {
+          label: t("desktop.macroServices"),
+          icon: "settings",
+          disabled: viewOnly,
+          run: () => void runQuickMacro("services.msc"),
+        },
+      );
+    }
+    items.push({
+      label: t("desktop.keyboardGrab"),
+      icon: "keyboard",
+      sep: true,
+      checked: keyboardGrab,
+      run: () => {
+        keyboardGrab = !keyboardGrab;
+      },
+    });
+    if (isRdp) {
+      items.push({
+        label: t("desktop.unicodeInput"),
+        icon: "globe",
+        checked: unicodeInput,
+        run: () => {
+          unicodeInput = !unicodeInput;
+        },
+      });
+    }
+    items.push({
+      label: t("desktop.viewOnly"),
+      icon: viewOnly ? "eye" : "eye-off",
+      checked: viewOnly,
+      run: toggleViewOnly,
+    });
+    openMenu("keys", el, items);
+  }
+
+  function openClipboardMenu(el: HTMLElement): void {
+    const items: MenuItem[] = [
+      {
+        label: t("desktop.clipboardSync"),
+        icon: "clipboard",
+        checked: clipboardSync,
+        run: () => void toggleClipboardSync(),
+      },
+      {
+        label: t("desktop.syncClipboard"),
+        icon: "copy",
+        run: () => void syncClipboard(),
+      },
+      {
+        label: t("desktop.typeClipboard"),
+        icon: "keyboard",
+        disabled: viewOnly,
+        run: () => void typeClipboard(),
+      },
+    ];
+    if (isRdp && !viewOnly) {
+      items.push({
+        label: t("desktop.typeVaultPassword"),
+        icon: "key",
+        run: () => void typeVaultPassword(),
+      });
+    }
+    openMenu("clipboard", el, items);
+  }
+
+  function openCaptureMenu(el: HTMLElement): void {
+    const items: MenuItem[] = [
+      {
+        label: t("desktop.screenshot"),
+        icon: "image",
+        run: takeScreenshot,
+      },
+      {
+        label: t("desktop.screenshotCopy"),
+        icon: "copy",
+        run: () => void copyScreenshot(),
+      },
+      {
+        label: t("desktop.annotateScreenshot"),
+        icon: "pencil",
+        run: () => {
+          if (canvasEl) {
+            renderer?.flush();
+            annotateImageUrl = canvasEl.toDataURL("image/png");
+          }
+        },
+      },
+      {
+        label: recording ? t("desktop.recordStop") : t("desktop.recordStart"),
+        icon: "video",
+        danger: recording,
+        run: () => (recording ? stopRecording() : startRecording()),
+      },
+    ];
+    if (isRdp && tab.rdpReq) {
+      items.push({
+        label: t("desktop.exportRdp"),
+        icon: "download",
+        sep: true,
+        run: exportRdpFile,
+      });
+    }
+    openMenu("capture", el, items);
+  }
+
+  function onWindowKeyDown(e: KeyboardEvent): void {
+    if (e.key === "Escape" && openPopover) {
+      e.preventDefault();
+      openPopover = null;
+      if (popoverOpener?.isConnected) popoverOpener.focus();
+      popoverOpener = null;
+    }
+  }
+
+  function onWindowPointerDown(e: PointerEvent): void {
+    if (!openPopover) return;
+    const node = e.target as HTMLElement | null;
+    if (node?.closest("[data-desktop-popover]") || node?.closest("[data-desktop-popover-trigger]")) return;
+    openPopover = null;
+    popoverOpener = null;
+    suppressNextCanvasClick = true;
+  }
+
+  function onWindowMouseUp(): void {
+    suppressNextCanvasClick = false;
+  }
+
+  function onWindowResize(): void {
+    if (openPopover) {
+      openPopover = null;
+      popoverOpener = null;
+    }
+  }
+
+  function onRootMouseMove(e: MouseEvent): void {
+    if (!fullscreen || !rootEl) return;
+    const rect = rootEl.getBoundingClientRect();
+    const relY = e.clientY - rect.top;
+    const centerX = rect.left + rect.width / 2;
+    if (relY <= 6 && Math.abs(e.clientX - centerX) <= 240) {
+      barVisible = true;
+    } else if (!barPinned && !activeMenu && barVisible && relY > 64) {
+      barVisible = false;
+    }
+  }
 </script>
 
-<div bind:this={rootEl} class="flex h-full flex-col bg-page">
-  <div class="toolbar">
-    <Icon name="monitor" size={14} class="shrink-0 text-muted" />
-    <span class="min-w-0 truncate font-mono text-xs text-fg-2" title={target} dir="ltr">{target}</span>
-    {#if fbWidth > 0 && fbHeight > 0}
-      <span class="badge shrink-0 font-mono text-[11px]" dir="ltr">{fbWidth}×{fbHeight}</span>
-    {/if}
-    {#if jumpProfileId}
-      <span class="badge shrink-0 text-[11px]" title={t("desktop.sshTunnel")}>
-        <Icon name="shield" size={11} />
-        <span>{jumpProfile ? jumpProfile.name : t("desktop.sshTunnel")}</span>
-      </span>
-    {/if}
-    {#if captured && !viewOnly}
-      <span class="hidden shrink-0 text-[11px] text-muted sm:inline">{t("desktop.releaseHint")}</span>
-    {/if}
-    <span class="min-w-0 flex-1"></span>
+<svelte:window
+  onkeydown={onWindowKeyDown}
+  onpointerdown={onWindowPointerDown}
+  onmouseup={onWindowMouseUp}
+  onresize={onWindowResize}
+/>
 
-    <button
-      type="button"
-      class="btn btn-ghost btn-xs shrink-0"
-      aria-label={t("desktop.scale")}
-      aria-pressed={scaleMode === "fit"}
-      title={t("desktop.scaleTitle")}
-      onclick={() => (scaleMode = scaleMode === "fit" ? "1:1" : "fit")}
-    >
-      {scaleMode === "fit" ? t("desktop.scaleFit") : "1:1"}
-    </button>
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div bind:this={rootEl} data-desktop-tab-id={tab.id} class="relative flex h-full flex-col bg-page" onmousemove={onRootMouseMove}>
+  {#if !fullscreen}
+    <div class="toolbar">
+      <Icon name="monitor" size={14} class="shrink-0 text-muted" />
+      <span class="min-w-0 truncate font-mono text-xs text-fg-2" title={target} dir="ltr">{target}</span>
 
-    <button
-      type="button"
-      class="btn-icon"
-      aria-label={t("desktop.viewOnly")}
-      aria-pressed={viewOnly}
-      title={t("desktop.viewOnly")}
-      onclick={() => {
-        viewOnly = !viewOnly;
-        if (viewOnly) releaseHeldKeys();
+      {#if fbWidth > 0 && fbHeight > 0}
+        {#if isRdp}
+          <button
+            type="button"
+            data-desktop-popover-trigger
+            class="badge shrink-0 cursor-pointer font-mono text-[11px] hover:border-line-strong"
+            aria-label={t("desktop.resolution")}
+            aria-expanded={openPopover === "resolution"}
+            title={t("desktop.resolution")}
+            disabled={!connected}
+            onclick={(e) => togglePopover("resolution", e.currentTarget, false)}
+            dir="ltr"
+          >
+            <span>{fbWidth}×{fbHeight}</span>
+            {#if dpiScale !== 100}
+              <span class="text-muted">@{dpiScale}%</span>
+            {/if}
+          </button>
+        {:else}
+          <span class="badge shrink-0 font-mono text-[11px]" dir="ltr">{fbWidth}×{fbHeight}</span>
+        {/if}
+      {/if}
+
+      {#if multiMonitorCount > 1}
+        <span class="badge max-w-28 shrink-0 text-[11px]">
+          <Icon name="monitors" size={11} class="shrink-0" />
+          <span class="truncate">{t("desktop.multiMonitorActive", { count: multiMonitorCount })}</span>
+        </span>
+      {/if}
+
+      {#if jumpProfileId}
+        <span class="badge max-w-28 shrink-0 text-[11px]" title={t("desktop.sshTunnel")}>
+          <Icon name="shield" size={11} class="shrink-0" />
+          <span class="truncate">{jumpProfile ? jumpProfile.name : t("desktop.sshTunnel")}</span>
+        </span>
+      {/if}
+
+      {#if captured && !viewOnly}
+        <span class="hidden shrink-0 text-[11px] text-muted xl:inline">{t("desktop.releaseHint")}</span>
+      {/if}
+
+      <span class="min-w-0 flex-1"></span>
+
+      {#if recording}
+        <button
+          type="button"
+          class="btn btn-xs shrink-0 border-danger-border bg-danger-soft font-mono text-danger"
+          aria-label={t("desktop.recordStop")}
+          title={t("desktop.recordStop")}
+          onclick={stopRecording}
+        >
+          <span class="inline-block size-2 animate-pulse rounded-full bg-danger-border" aria-hidden="true"></span>
+          <span>{formatRecordTime(recordSecs)}</span>
+        </button>
+      {/if}
+
+      <button
+        type="button"
+        data-desktop-popover-trigger
+        class="btn btn-ghost btn-xs shrink-0"
+        aria-label={t("desktop.scale")}
+        aria-expanded={openPopover === "scale"}
+        title={t("desktop.scaleTitle")}
+        onclick={(e) => togglePopover("scale", e.currentTarget, true)}
+      >
+        <span>{scaleLabel}</span>
+        <Icon name="chevron-down" size={11} class="text-muted" />
+      </button>
+
+      <button
+        type="button"
+        class="btn-icon"
+        aria-label={t("desktop.viewOnly")}
+        aria-pressed={viewOnly}
+        title={t("desktop.viewOnly")}
+        onclick={toggleViewOnly}
+      >
+        <Icon name={viewOnly ? "eye" : "eye-off"} />
+      </button>
+
+      <button
+        type="button"
+        class="btn btn-ghost btn-xs shrink-0"
+        aria-label={t("desktop.specialKeys")}
+        aria-haspopup="menu"
+        aria-expanded={activeMenu?.kind === "keys"}
+        title={t("desktop.specialKeys")}
+        disabled={!connected}
+        onclick={(e) => openKeysMenu(e.currentTarget)}
+      >
+        <Icon name="zap" size={13} />
+        <span class="hidden lg:inline">{t("desktop.keys")}</span>
+      </button>
+
+      <button
+        type="button"
+        class="btn-icon {clipboardSync ? '' : 'opacity-50'}"
+        aria-label={t("desktop.clipboardSync")}
+        aria-haspopup="menu"
+        aria-expanded={activeMenu?.kind === "clipboard"}
+        title={t("desktop.clipboardSync")}
+        disabled={!connected}
+        onclick={(e) => openClipboardMenu(e.currentTarget)}
+      >
+        <Icon name="clipboard" />
+      </button>
+
+      <button
+        type="button"
+        class="btn-icon"
+        aria-label={t("desktop.capture")}
+        aria-haspopup="menu"
+        aria-expanded={activeMenu?.kind === "capture"}
+        title={t("desktop.capture")}
+        disabled={!connected}
+        onclick={(e) => openCaptureMenu(e.currentTarget)}
+      >
+        <Icon name="image" />
+      </button>
+
+      {#if isRdp}
+        <button
+          type="button"
+          class="btn-icon"
+          aria-label={t(audioMuted ? "desktop.audioUnmute" : "desktop.audioMute")}
+          aria-pressed={audioMuted}
+          title={t(audioMuted ? "desktop.audioUnmute" : "desktop.audioMute")}
+          disabled={!connected}
+          onclick={toggleAudioMute}
+        >
+          <Icon name={audioMuted ? "volume-x" : "volume-2"} />
+        </button>
+      {/if}
+
+      {#if !isRdp}
+        <button
+          type="button"
+          class="btn-icon"
+          aria-label={t("desktop.refresh")}
+          title={t("desktop.refresh")}
+          disabled={!connected}
+          onclick={requestRefresh}
+        >
+          <Icon name="refresh" />
+        </button>
+      {/if}
+
+      <button
+        type="button"
+        data-desktop-popover-trigger
+        class="btn-icon"
+        aria-label={t("desktop.stats")}
+        aria-expanded={openPopover === "stats"}
+        title={t("desktop.stats")}
+        disabled={!connected}
+        onclick={(e) => togglePopover("stats", e.currentTarget, true)}
+      >
+        <Icon name="activity" />
+      </button>
+
+      {#if desktopTabs.length >= 2}
+        <button
+          type="button"
+          class="btn-icon"
+          aria-label={t("desktop.desktopWall", { count: desktopTabs.length })}
+          title={t("desktop.desktopWall", { count: desktopTabs.length })}
+          onclick={() => (wallOpen = true)}
+        >
+          <Icon name="layout-grid" />
+        </button>
+      {/if}
+
+      {#if !tabWindow}
+        <button
+          type="button"
+          class="btn-icon"
+          aria-label={t("desktop.popOut")}
+          title={t("desktop.popOut")}
+          onclick={() => void moveTabToWindow(tab)}
+        >
+          <Icon name="external-link" />
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="btn-icon"
+          aria-label={t("tabMenu.moveToMain")}
+          title={t("tabMenu.moveToMain")}
+          onclick={() => void moveTabToWindow(tab, "main")}
+        >
+          <Icon name="panel-left" />
+        </button>
+      {/if}
+
+      <button
+        type="button"
+        class="btn-icon"
+        aria-label={t("desktop.fullscreen")}
+        aria-pressed={fullscreen}
+        title={t("desktop.fullscreen")}
+        onclick={() => void toggleFullscreen()}
+      >
+        <Icon name="maximize" />
+      </button>
+
+      <span class="toolbar-sep" aria-hidden="true"></span>
+
+      {#if connected}
+        <button
+          type="button"
+          class="btn-icon text-danger"
+          aria-label={t("desktop.disconnect")}
+          title={t("desktop.disconnectTitle")}
+          onclick={disconnect}
+        >
+          <Icon name="unplug" />
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="btn-icon"
+          aria-label={t("app.reconnect")}
+          title={t("app.reconnect")}
+          disabled={tab.connecting}
+          onclick={() => reconnect()}
+        >
+          <Icon name="plug" />
+        </button>
+      {/if}
+    </div>
+  {:else}
+    <!-- Floating auto-hide fullscreen toolbar -->
+    <div
+      class="fixed top-0 left-1/2 z-40 -translate-x-1/2 transition-all duration-200 {barPinned ||
+      barVisible ||
+      !!activeMenu
+        ? 'translate-y-0 opacity-100'
+        : 'pointer-events-none -translate-y-full opacity-0'}"
+      onmouseleave={() => {
+        if (!barPinned && !activeMenu) barVisible = false;
       }}
     >
-      <Icon name={viewOnly ? "eye" : "eye-off"} />
-    </button>
+      <div
+        class="flex items-center gap-1.5 rounded-b-lg border border-t-0 border-line bg-raised/95 px-2.5 py-1 shadow-pop backdrop-blur-md"
+      >
+        <button
+          type="button"
+          class="btn-icon"
+          aria-label={barPinned ? t("desktop.unpinBar") : t("desktop.pinBar")}
+          aria-pressed={barPinned}
+          title={barPinned ? t("desktop.unpinBar") : t("desktop.pinBar")}
+          onclick={() => (barPinned = !barPinned)}
+        >
+          <Icon name="pin" size={14} />
+        </button>
+        <span class="max-w-44 truncate font-mono text-xs text-fg-2" dir="ltr">{target}</span>
+        {#if fbWidth > 0 && fbHeight > 0}
+          <span class="badge font-mono text-[10px]" dir="ltr">{fbWidth}×{fbHeight}</span>
+        {/if}
+        <span class="toolbar-sep" aria-hidden="true"></span>
+        <button
+          type="button"
+          class="btn-icon"
+          aria-label={t("desktop.specialKeys")}
+          title={t("desktop.specialKeys")}
+          disabled={!connected}
+          onclick={(e) => openKeysMenu(e.currentTarget)}
+        >
+          <Icon name="zap" size={14} />
+        </button>
+        <button
+          type="button"
+          class="btn-icon"
+          aria-label={t("desktop.typeClipboard")}
+          title={t("desktop.typeClipboard")}
+          disabled={!connected || viewOnly}
+          onclick={() => void typeClipboard()}
+        >
+          <Icon name="keyboard" size={14} />
+        </button>
+        <button
+          type="button"
+          class="btn-icon"
+          aria-label={t("desktop.screenshot")}
+          title={t("desktop.screenshot")}
+          disabled={!connected}
+          onclick={takeScreenshot}
+        >
+          <Icon name="image" size={14} />
+        </button>
+        <button
+          type="button"
+          class="btn-icon {recording ? 'text-danger' : ''}"
+          aria-label={recording ? t("desktop.recordStop") : t("desktop.recordStart")}
+          title={recording ? t("desktop.recordStop") : t("desktop.recordStart")}
+          disabled={!connected}
+          onclick={() => (recording ? stopRecording() : startRecording())}
+        >
+          <Icon name="video" size={14} />
+        </button>
+        {#if isRdp}
+          <button
+            type="button"
+            class="btn-icon"
+            aria-label={t(audioMuted ? "desktop.audioUnmute" : "desktop.audioMute")}
+            aria-pressed={audioMuted}
+            title={t(audioMuted ? "desktop.audioUnmute" : "desktop.audioMute")}
+            disabled={!connected}
+            onclick={toggleAudioMute}
+          >
+            <Icon name={audioMuted ? "volume-x" : "volume-2"} size={14} />
+          </button>
+        {/if}
+        <button
+          type="button"
+          class="btn-icon"
+          aria-label={t("desktop.exitFullscreen")}
+          title={t("desktop.exitFullscreen")}
+          onclick={() => void toggleFullscreen()}
+        >
+          <Icon name="minimize" size={14} />
+        </button>
+        {#if connected}
+          <button
+            type="button"
+            class="btn-icon text-danger"
+            aria-label={t("desktop.disconnect")}
+            title={t("desktop.disconnectTitle")}
+            onclick={disconnect}
+          >
+            <Icon name="unplug" size={14} />
+          </button>
+        {/if}
+      </div>
+    </div>
+  {/if}
 
-    <button
-      type="button"
-      class="btn btn-ghost btn-xs shrink-0"
-      aria-label={t("desktop.specialKeys")}
-      aria-haspopup="menu"
-      aria-expanded={!!keysMenu}
-      title={t("desktop.specialKeys")}
-      disabled={!connected || viewOnly}
-      onclick={(e) => openKeysMenu(e.currentTarget)}
+  <!-- Resolution & DPI Popover (RDP) -->
+  {#if openPopover === "resolution" && isRdp}
+    <div
+      data-desktop-popover
+      class="absolute z-40 max-h-[calc(100%-46px)] w-60 overflow-y-auto rounded-lg border border-line bg-raised p-2.5 text-xs shadow-pop"
+      style="top: {popoverAnchor.top}px; left: {popoverAnchor.left}px"
     >
-      <Icon name="zap" size={13} />
-      <span>{t("desktop.keys")}</span>
-    </button>
+      <div class="mb-2 flex items-center justify-between">
+        <span class="font-medium text-fg">{t("desktop.resolution")}</span>
+        <span class="font-mono text-[11px] text-muted" dir="ltr">{fbWidth}×{fbHeight}</span>
+      </div>
 
-    {#if !isRdp}
       <button
         type="button"
-        class="btn-icon"
-        aria-label={t("desktop.syncClipboard")}
-        title={t("desktop.syncClipboard")}
-        disabled={!connected}
-        onclick={() => void syncClipboard()}
+        class="btn btn-xs mb-2 w-full justify-between {scaleMode === 'auto'
+          ? 'border-primary-500/40 bg-accent-soft text-fg'
+          : 'btn-ghost'}"
+        onclick={setAutoResolution}
       >
-        <Icon name="copy" />
+        <span>{t("desktop.resolutionAuto")}</span>
+        {#if scaleMode === "auto"}<Icon name="check" size={12} class="text-link" />{/if}
       </button>
-    {/if}
 
-    <button
-      type="button"
-      class="btn-icon"
-      aria-label={t("desktop.screenshot")}
-      title={t("desktop.screenshot")}
-      disabled={!connected}
-      onclick={takeScreenshot}
+      <div class="mb-2 grid grid-cols-2 gap-1">
+        {#each RESOLUTION_PRESETS as [w, h] (`${w}x${h}`)}
+          <button
+            type="button"
+            class="btn btn-xs font-mono {fbWidth === w && fbHeight === h && scaleMode !== 'auto'
+              ? 'border-primary-500/40 bg-accent-soft text-fg'
+              : 'btn-ghost'}"
+            onclick={() => void applyResolution(w, h, "fit")}
+          >
+            {w}×{h}
+          </button>
+        {/each}
+      </div>
+
+      <div class="mb-2.5 border-t border-hairline pt-2">
+        <div class="mb-1 text-[11px] text-muted">{t("desktop.resolutionCustom")}</div>
+        <form
+          class="flex items-center gap-1"
+          onsubmit={(e) => {
+            e.preventDefault();
+            void applyResolution(customW, customH, "fit");
+          }}
+        >
+          <input
+            type="number"
+            min={640}
+            max={3840}
+            step={2}
+            aria-label="{t('desktop.resolutionCustom')} W"
+            class="field field-sm w-16 font-mono text-xs"
+            bind:value={customW}
+          />
+          <span class="text-muted">×</span>
+          <input
+            type="number"
+            min={480}
+            max={2160}
+            step={2}
+            aria-label="{t('desktop.resolutionCustom')} H"
+            class="field field-sm w-16 font-mono text-xs"
+            bind:value={customH}
+          />
+          <button type="submit" class="btn btn-primary btn-xs ms-auto">
+            {t("desktop.apply")}
+          </button>
+        </form>
+      </div>
+
+      <div class="border-t border-hairline pt-2">
+        <div class="mb-1.5 text-[11px] text-muted">{t("desktop.dpiScale")}</div>
+        <div class="flex flex-wrap gap-1">
+          {#each DPI_OPTIONS as dpi (dpi)}
+            <button
+              type="button"
+              class="btn btn-xs font-mono {dpiScale === dpi
+                ? 'border-primary-500/40 bg-accent-soft text-fg'
+                : 'btn-ghost'}"
+              onclick={() => void applyDpiScale(dpi)}
+            >
+              {dpi}%
+            </button>
+          {/each}
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  <!-- Display / Scale & Multi-Monitor Popover -->
+  {#if openPopover === "scale"}
+    <div
+      data-desktop-popover
+      class="absolute z-40 max-h-[calc(100%-46px)] w-64 overflow-y-auto rounded-lg border border-line bg-raised p-2.5 text-xs shadow-pop"
+      style="top: {popoverAnchor.top}px; left: {popoverAnchor.left}px"
     >
-      <Icon name="image" />
-    </button>
+      <div class="flex flex-col gap-1">
+        {#if isRdp}
+          <button
+            type="button"
+            class="flex items-start gap-2 rounded-md px-2 py-1.5 text-start transition-colors hover:bg-wash {scaleMode ===
+            'auto'
+              ? 'bg-accent-soft'
+              : ''}"
+            onclick={() => setAutoResolution()}
+          >
+            <div class="min-w-0 flex-1">
+              <div class="font-medium text-fg">{t("desktop.scaleAuto")}</div>
+              <div class="text-[11px] text-muted">{t("desktop.scaleAutoDesc")}</div>
+            </div>
+            {#if scaleMode === "auto"}<Icon name="check" size={13} class="mt-0.5 text-link" />{/if}
+          </button>
+        {/if}
 
-    {#if !isRdp}
-      <button
-        type="button"
-        class="btn-icon"
-        aria-label={t("desktop.refresh")}
-        title={t("desktop.refresh")}
-        disabled={!connected}
-        onclick={requestRefresh}
-      >
-        <Icon name="refresh" />
-      </button>
-    {/if}
+        <button
+          type="button"
+          class="flex items-start gap-2 rounded-md px-2 py-1.5 text-start transition-colors hover:bg-wash {scaleMode ===
+          'fit'
+            ? 'bg-accent-soft'
+            : ''}"
+          onclick={() => {
+            scaleMode = "fit";
+            openPopover = null;
+          }}
+        >
+          <div class="min-w-0 flex-1">
+            <div class="font-medium text-fg">{t("desktop.scaleFit")}</div>
+            <div class="text-[11px] text-muted">{t("desktop.scaleFitDesc")}</div>
+          </div>
+          {#if scaleMode === "fit"}<Icon name="check" size={13} class="mt-0.5 text-link" />{/if}
+        </button>
 
-    <button
-      type="button"
-      class="btn-icon"
-      aria-label={t("desktop.fullscreen")}
-      aria-pressed={fullscreen}
-      title={t("desktop.fullscreen")}
-      onclick={() => void toggleFullscreen()}
+        <button
+          type="button"
+          class="flex items-start gap-2 rounded-md px-2 py-1.5 text-start transition-colors hover:bg-wash {scaleMode ===
+          'stretch'
+            ? 'bg-accent-soft'
+            : ''}"
+          onclick={() => {
+            scaleMode = "stretch";
+            openPopover = null;
+          }}
+        >
+          <div class="min-w-0 flex-1">
+            <div class="font-medium text-fg">{t("desktop.scaleStretch")}</div>
+            <div class="text-[11px] text-muted">{t("desktop.scaleStretchDesc")}</div>
+          </div>
+          {#if scaleMode === "stretch"}<Icon name="check" size={13} class="mt-0.5 text-link" />{/if}
+        </button>
+
+        <button
+          type="button"
+          class="flex items-start gap-2 rounded-md px-2 py-1.5 text-start transition-colors hover:bg-wash {scaleMode ===
+          '1:1'
+            ? 'bg-accent-soft'
+            : ''}"
+          onclick={() => {
+            scaleMode = "1:1";
+            zoomLevel = 1;
+            openPopover = null;
+          }}
+        >
+          <div class="min-w-0 flex-1">
+            <div class="font-medium text-fg">{t("desktop.scaleOriginal")}</div>
+            <div class="text-[11px] text-muted">{t("desktop.scaleOriginalDesc")}</div>
+          </div>
+          {#if scaleMode === "1:1"}<Icon name="check" size={13} class="mt-0.5 text-link" />{/if}
+        </button>
+      </div>
+
+      <div class="mt-2 flex items-center justify-between border-t border-hairline pt-2">
+        <span class="text-[11px] text-muted">{t("desktop.zoom")}</span>
+        <div class="flex items-center gap-1">
+          <button
+            type="button"
+            class="btn-icon"
+            aria-label={t("desktop.zoomOut")}
+            title={t("desktop.zoomOut")}
+            disabled={zoomLevel <= 0.5}
+            onclick={() => adjustZoom(-0.25)}
+          >
+            <Icon name="zoom-out" size={13} />
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-xs min-w-12 font-mono"
+            aria-label={t("desktop.zoomReset")}
+            title={t("desktop.zoomReset")}
+            onclick={resetZoom}
+          >
+            {Math.round(zoomLevel * 100)}%
+          </button>
+          <button
+            type="button"
+            class="btn-icon"
+            aria-label={t("desktop.zoomIn")}
+            title={t("desktop.zoomIn")}
+            disabled={zoomLevel >= 2.0}
+            onclick={() => adjustZoom(0.25)}
+          >
+            <Icon name="zoom-in" size={13} />
+          </button>
+        </div>
+      </div>
+
+      {#if isRdp && connected}
+        <div class="mt-2 border-t border-hairline pt-2">
+          <div class="mb-1.5 flex items-center gap-1.5 font-medium text-fg">
+            <Icon name="monitors" size={13} class="text-muted" />
+            <span>{t("desktop.multiMonitor")}</span>
+          </div>
+
+          {#if monitorsLoading}
+            <div class="py-1 text-[11px] text-muted">…</div>
+          {:else if monitors.length <= 1}
+            <div class="py-1 text-[11px] text-muted">{t("desktop.multiMonitorNone")}</div>
+          {:else}
+            <div class="mb-2 flex flex-col gap-1">
+              {#each monitors as m (m.index)}
+                <label class="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 hover:bg-wash">
+                  <input
+                    type="checkbox"
+                    checked={selectedMonitorIndices.includes(m.index)}
+                    onchange={() => toggleMonitorChoice(m.index)}
+                  />
+                  <span class="min-w-0 flex-1 truncate text-fg-2">
+                    {m.name || t("desktop.monitorWindowTitle", { num: m.index + 1 })}
+                  </span>
+                  <span class="font-mono text-[10px] text-muted" dir="ltr">{m.width}×{m.height}</span>
+                  {#if m.isPrimary}
+                    <span class="badge text-[10px]">{t("desktop.multiMonitorPrimary")}</span>
+                  {/if}
+                </label>
+              {/each}
+            </div>
+
+            <div class="flex flex-col gap-1">
+              <button
+                type="button"
+                class="btn btn-xs w-full justify-center"
+                onclick={() => void applyMultiMonitor(monitors)}
+              >
+                {t("desktop.multiMonitorAll", { count: monitors.length })}
+              </button>
+              <button
+                type="button"
+                class="btn btn-primary btn-xs w-full justify-center"
+                disabled={selectedMonitorIndices.length === 0}
+                onclick={() =>
+                  void applyMultiMonitor(monitors.filter((m) => selectedMonitorIndices.includes(m.index)))}
+              >
+                {t("desktop.multiMonitorApply", { count: selectedMonitorIndices.length })}
+              </button>
+              {#if multiMonitorCount > 1}
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-xs w-full justify-center"
+                  onclick={() => void exitMultiMonitor()}
+                >
+                  {t("desktop.multiMonitorSingle")}
+                </button>
+              {/if}
+            </div>
+          {/if}
+        </div>
+      {/if}
+    </div>
+  {/if}
+
+  <!-- Live Session Stats Popover -->
+  {#if openPopover === "stats" && connected}
+    <div
+      data-desktop-popover
+      class="absolute z-40 max-h-[calc(100%-46px)] w-60 overflow-y-auto rounded-lg border border-line bg-raised p-2.5 text-xs shadow-pop"
+      style="top: {popoverAnchor.top}px; left: {popoverAnchor.left}px"
     >
-      <Icon name="maximize" />
-    </button>
+      <div class="mb-2 flex items-center gap-1.5 font-medium text-fg">
+        <Icon name="activity" size={13} class="text-link" />
+        <span>{t("desktop.stats")}</span>
+      </div>
+      <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[11px]">
+        <dt class="text-muted">{t("desktop.statsDuration")}</dt>
+        <dd class="text-end font-mono text-fg" dir="ltr">{formatDuration(durationSecs)}</dd>
 
-    <span class="toolbar-sep" aria-hidden="true"></span>
+        <dt class="text-muted">{t("desktop.statsFps")}</dt>
+        <dd class="text-end font-mono text-fg" dir="ltr">{fps}</dd>
 
-    <button
-      type="button"
-      class="btn-icon"
-      aria-label={t("app.reconnect")}
-      title={t("app.reconnect")}
-      disabled={tab.connecting}
-      onclick={reconnect}
-    >
-      <Icon name="plug" />
-    </button>
-  </div>
+        <dt class="text-muted">{t("desktop.statsBandwidth")}</dt>
+        <dd class="text-end font-mono text-fg" dir="ltr">{formatBandwidth(bytesPerSec)}</dd>
 
+        <dt class="text-muted">{t("desktop.statsResolution")}</dt>
+        <dd class="text-end font-mono text-fg" dir="ltr">
+          {fbWidth}×{fbHeight}{#if isRdp} @ {dpiScale}%{/if}
+        </dd>
+
+        {#if isRdp}
+          <dt class="text-muted">{t("desktop.statsQuality")}</dt>
+          <dd class="text-end font-mono text-fg">
+            {tab.rdpReq?.quality ?? profile?.rdpQuality ?? "balanced"}{#if codecName} · {codecName}{#if hwDecode} (HW){/if}{/if}
+          </dd>
+        {/if}
+
+        {#if isRdp || jumpProfileId}
+          <dt class="text-muted">{t("desktop.statsChannels")}</dt>
+          <dd class="flex flex-wrap justify-end gap-1 font-mono text-[10px]">
+            {#if isRdp}
+              <span class="badge">DISP {dispReady ? "✓" : "–"}</span>
+              <span class="badge">CLIPRDR {cliprdrReady ? "✓" : "–"}</span>
+            {/if}
+            {#if jumpProfileId}
+              <span class="badge">SSH</span>
+            {/if}
+          </dd>
+        {/if}
+      </dl>
+    </div>
+  {/if}
+
+  <!-- Viewport -->
   <div
-    class="relative flex min-h-0 flex-1 bg-term-bg {scaleMode === 'fit'
-      ? 'items-center justify-center overflow-hidden'
-      : 'items-start justify-start overflow-auto'}"
+    bind:this={viewportEl}
+    class="relative flex min-h-0 flex-1 {connected ? 'bg-term-bg' : 'bg-page'} {viewportScrollable
+      ? 'items-start justify-start overflow-auto'
+      : 'items-center justify-center overflow-hidden'}"
   >
     {#if connected}
       <canvas
         bind:this={canvasEl}
-        width={fbWidth || 800}
-        height={fbHeight || 600}
         tabindex="0"
-        data-desktop-capture
+        data-desktop-capture={keyboardGrab && !viewOnly ? "" : undefined}
         aria-label={t("desktop.canvasLabel", { target })}
-        class="block outline-none focus-visible:ring-1 focus-visible:ring-primary-500 {scaleMode === 'fit'
-          ? 'max-h-full max-w-full'
-          : 'shrink-0'} {viewOnly ? 'cursor-default' : 'cursor-crosshair'}"
-        style={scaleMode === "fit" && fbWidth > 0 && fbHeight > 0 ? `aspect-ratio: ${fbWidth} / ${fbHeight};` : undefined}
+        class="block outline-none focus-visible:ring-1 focus-visible:ring-primary-500 {viewportScrollable
+          ? 'm-auto shrink-0'
+          : 'max-h-full max-w-full'}"
+        style={canvasStyle}
+        onmouseenter={() => syncOsClipboardToRemote()}
         onmousemove={onMouseMove}
         onmousedown={onMouseDown}
         onmouseup={onMouseUp}
@@ -502,10 +2697,14 @@
         oncontextmenu={(e) => e.preventDefault()}
         onkeydown={onKeyDown}
         onkeyup={onKeyUp}
-        onfocus={() => (captured = true)}
+        onfocus={() => {
+          captured = true;
+          needsLockSync = true;
+          syncOsClipboardToRemote(true);
+        }}
         onblur={() => {
           captured = false;
-          releaseHeldKeys();
+          releaseHeldKeys(true);
         }}
       ></canvas>
     {:else}
@@ -520,34 +2719,75 @@
               <Icon name="unplug" class="text-danger" />{t("app.disconnected")}
             </span>
             {#if tab.lastError}<p class="text-xs break-words text-fg-2 select-text">{tab.lastError}</p>{/if}
+
+            {#if reconnectCountdown > 0}
+              <div class="flex items-center gap-2 text-xs text-fg-2" role="status">
+                <span>{t("desktop.reconnectingIn", { sec: reconnectCountdown })}</span>
+                <button type="button" class="btn btn-ghost btn-xs" onclick={cancelAutoReconnect}>
+                  {t("desktop.cancelReconnect")}
+                </button>
+              </div>
+            {/if}
+
             <div class="flex flex-wrap justify-center gap-2">
-              <button type="button" class="btn btn-primary" onclick={reconnect}>
+              <button type="button" class="btn btn-primary" onclick={() => reconnect()}>
                 <Icon name="refresh" size={14} />{t("app.reconnect")}
               </button>
+              {#if profile?.wolMac}
+                <button type="button" class="btn" onclick={() => void wakeHost()}>
+                  <Icon name="power" size={14} />{t("desktop.wakeHost")}
+                </button>
+              {/if}
               {#if profile}
                 <button type="button" class="btn" onclick={() => (app.editor = { profile })}>
                   <Icon name="pencil" size={14} />{t("app.editProfile")}
                 </button>
               {/if}
             </div>
+
+            <label class="mt-1 flex cursor-pointer items-center gap-2 text-xs text-muted">
+              <input type="checkbox" bind:checked={autoReconnect} />
+              <span>{t("desktop.autoReconnect")}</span>
+            </label>
           </div>
         {/if}
       </div>
     {/if}
   </div>
 
-  {#if keysMenu}
-    {#key keysMenu}
+  {#if activeMenu}
+    {#key activeMenu}
       <ContextMenu
-        x={keysMenu.x}
-        y={keysMenu.y}
-        items={keysMenu.items}
+        x={activeMenu.x}
+        y={activeMenu.y}
+        items={activeMenu.items}
         onclose={() => {
-          const opener = keysMenu?.opener;
-          keysMenu = null;
+          const opener = activeMenu?.opener;
+          activeMenu = null;
           if (opener?.isConnected) opener.focus();
         }}
       />
     {/key}
+  {/if}
+
+  {#if annotateImageUrl}
+    <ScreenshotAnnotator
+      imageUrl={annotateImageUrl}
+      onsave={(url) => void savePngDataUrl(url)}
+      oncopy={(url) => void copyPngDataUrl(url)}
+      onclose={() => (annotateImageUrl = null)}
+    />
+  {/if}
+
+  {#if wallOpen}
+    <DesktopWallModal
+      tabs={desktopTabs}
+      activeTabId={app.activeId}
+      onselect={(id) => {
+        app.activeId = id;
+        wallOpen = false;
+      }}
+      onclose={() => (wallOpen = false)}
+    />
   {/if}
 </div>

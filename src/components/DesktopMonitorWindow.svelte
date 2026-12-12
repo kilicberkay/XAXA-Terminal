@@ -1,0 +1,512 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import type { UnlistenFn } from "@tauri-apps/api/event";
+  import { api, onRdpClipboard, onRdpClosed, onRdpCursor } from "../lib/api";
+  import { cursorEventToCss } from "../lib/desktopCursor";
+  import { DesktopCanvasRenderer } from "../lib/desktopRenderer";
+  import { t } from "../lib/i18n.svelte";
+  import { codeToRdpScancode, type RdpScancode } from "../lib/rdpScancodes";
+  import { decodeVncFrame, mapCanvasPoint, yuvPlanesToRgba } from "../lib/vncKeys";
+  import Icon from "./Icon.svelte";
+
+  let {
+    connId,
+    idx,
+    ox,
+    oy,
+    vw,
+    vh,
+  }: {
+    connId: string;
+    idx: number;
+    ox: number;
+    oy: number;
+    vw: number;
+    vh: number;
+  } = $props();
+
+  let viewportEl: HTMLDivElement | undefined = $state();
+  let canvasEl: HTMLCanvasElement | undefined = $state();
+  let viewW = $state(0);
+  let viewH = $state(0);
+  let cursorCss = $state("default");
+  let closed = $state(false);
+  let pillVisible = $state(true);
+  let pillHideTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const mirrorId = $derived(`mon-${idx}-${Math.random().toString(36).slice(2, 8)}`);
+  const heldKeys = new Map<string, RdpScancode>();
+
+  const canvasStyle = $derived.by(() => {
+    const parts = [`cursor: ${cursorCss}`];
+    if (viewW > 0 && viewH > 0 && vw > 0 && vh > 0) {
+      const scale = Math.min(viewW / vw, viewH / vh);
+      parts.push(`width: ${Math.max(1, Math.round(vw * scale))}px`, `height: ${Math.max(1, Math.round(vh * scale))}px`);
+    } else if (vw > 0 && vh > 0) {
+      parts.push(`aspect-ratio: ${vw} / ${vh}`);
+    }
+    return parts.join("; ");
+  });
+
+  function showPill(): void {
+    if (pillHideTimer) {
+      clearTimeout(pillHideTimer);
+      pillHideTimer = null;
+    }
+    pillVisible = true;
+  }
+
+  function scheduleHidePill(delay = 250): void {
+    if (pillHideTimer) clearTimeout(pillHideTimer);
+    pillHideTimer = setTimeout(() => {
+      pillHideTimer = null;
+      pillVisible = false;
+    }, delay);
+  }
+
+  let fbCanvas: HTMLCanvasElement | null = null;
+  let fbCtx: CanvasRenderingContext2D | null = null;
+  let canvasCtx: CanvasRenderingContext2D | null = null;
+  let canvasCtxOwner: HTMLCanvasElement | null = null;
+  let renderer: DesktopCanvasRenderer | null = null;
+  let rendererOwner: HTMLCanvasElement | null = null;
+  let gpuFbW = 0;
+  let gpuFbH = 0;
+  let pendingMove: { clientX: number; clientY: number; buttons: number } | null = null;
+  let moveRafId: number | null = null;
+
+  function getGpuRenderer(): DesktopCanvasRenderer | null {
+    if (!canvasEl) return null;
+    if (rendererOwner !== canvasEl || !renderer) {
+      renderer?.dispose();
+      const created = new DesktopCanvasRenderer(canvasEl);
+      if (created.mode === "webgl2") {
+        created.setCrop(ox, oy, vw, vh);
+        renderer = created;
+      } else {
+        created.dispose();
+        renderer = null;
+      }
+      rendererOwner = canvasEl;
+    }
+    return renderer;
+  }
+
+  function getCanvasCtx(): CanvasRenderingContext2D | null {
+    if (!canvasEl) {
+      canvasCtx = null;
+      canvasCtxOwner = null;
+      return null;
+    }
+    if (canvasCtxOwner !== canvasEl || !canvasCtx) {
+      canvasCtx = canvasEl.getContext("2d", { alpha: false });
+      canvasCtxOwner = canvasEl;
+    }
+    return canvasCtx;
+  }
+
+  function makeFrameImageData(ctx: CanvasRenderingContext2D, rgba: Uint8Array, w: number, h: number): ImageData {
+    if (typeof ImageData === "function" && rgba.buffer instanceof ArrayBuffer) {
+      return new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength), w, h);
+    }
+    const img = ctx.createImageData(w, h);
+    img.data.set(rgba);
+    return img;
+  }
+
+  function ensureFb(minW: number, minH: number): CanvasRenderingContext2D | null {
+    if (!fbCanvas) {
+      fbCanvas = document.createElement("canvas");
+      fbCanvas.width = Math.max(ox + vw, minW);
+      fbCanvas.height = Math.max(oy + vh, minH);
+      fbCtx = fbCanvas.getContext("2d", { alpha: false });
+      return fbCtx;
+    }
+    if (fbCanvas.width < minW || fbCanvas.height < minH) {
+      const nextW = Math.max(fbCanvas.width, minW);
+      const nextH = Math.max(fbCanvas.height, minH);
+      const copy = document.createElement("canvas");
+      copy.width = fbCanvas.width;
+      copy.height = fbCanvas.height;
+      copy.getContext("2d", { alpha: false })?.drawImage(fbCanvas, 0, 0);
+      fbCanvas.width = nextW;
+      fbCanvas.height = nextH;
+      fbCtx = fbCanvas.getContext("2d", { alpha: false });
+      fbCtx?.drawImage(copy, 0, 0);
+    }
+    return fbCtx;
+  }
+
+  function blitRect(rx: number, ry: number, rw: number, rh: number): void {
+    if (!canvasEl || !fbCanvas) return;
+    const ix1 = Math.max(rx, ox);
+    const iy1 = Math.max(ry, oy);
+    const ix2 = Math.min(rx + rw, ox + vw);
+    const iy2 = Math.min(ry + rh, oy + vh);
+    const bw = ix2 - ix1;
+    const bh = iy2 - iy1;
+    if (bw <= 0 || bh <= 0) return;
+    const ctx = getCanvasCtx();
+    if (!ctx) return;
+    ctx.drawImage(fbCanvas, ix1, iy1, bw, bh, ix1 - ox, iy1 - oy, bw, bh);
+  }
+
+  function applyFrame(data: Uint8Array): void {
+    const frame = decodeVncFrame(data);
+    if (!frame || !canvasEl) return;
+
+    const r = getGpuRenderer();
+    if (r) {
+      if (frame.op === 3) {
+        gpuFbW = frame.w;
+        gpuFbH = frame.h;
+        r.resize(frame.w, frame.h);
+        r.setCrop(ox, oy, vw, vh);
+        return;
+      }
+      if (gpuFbW === 0 || gpuFbH === 0) {
+        gpuFbW = Math.max(ox + vw, 1);
+        gpuFbH = Math.max(oy + vh, 1);
+        r.resize(gpuFbW, gpuFbH);
+        r.setCrop(ox, oy, vw, vh);
+      }
+      if (frame.op === 1) {
+        if (frame.w > 0 && frame.h > 0) r.putRect(frame.x, frame.y, frame.w, frame.h, frame.rgba);
+        return;
+      }
+      if (frame.op === 5) {
+        if (frame.rects.length > 0) r.putRects(frame.rects);
+        return;
+      }
+      if (frame.op === 6 || frame.op === 7) {
+        r.putYuvRect(
+          frame.x,
+          frame.y,
+          frame.w,
+          frame.h,
+          frame.yPlane,
+          frame.uPlane,
+          frame.vPlane,
+          frame.chromaW,
+          frame.chromaH,
+        );
+        return;
+      }
+      if (frame.op === 2 && frame.w > 0 && frame.h > 0) {
+        r.copyRect(frame.srcX, frame.srcY, frame.dstX, frame.dstY, frame.w, frame.h);
+      }
+      return;
+    }
+
+    if (frame.op === 3) {
+      if (!fbCanvas) fbCanvas = document.createElement("canvas");
+      fbCanvas.width = frame.w;
+      fbCanvas.height = frame.h;
+      fbCtx = fbCanvas.getContext("2d", { alpha: false });
+      getCanvasCtx()?.clearRect(0, 0, canvasEl.width, canvasEl.height);
+      return;
+    }
+
+    if (frame.op === 1) {
+      if (frame.w === 0 || frame.h === 0) return;
+      const ctx = ensureFb(frame.x + frame.w, frame.y + frame.h);
+      if (!ctx) return;
+      ctx.putImageData(makeFrameImageData(ctx, frame.rgba, frame.w, frame.h), frame.x, frame.y);
+      blitRect(frame.x, frame.y, frame.w, frame.h);
+      return;
+    }
+
+    if (frame.op === 5) {
+      for (const tile of frame.rects) {
+        const ctx = ensureFb(tile.x + tile.w, tile.y + tile.h);
+        if (!ctx) continue;
+        ctx.putImageData(makeFrameImageData(ctx, tile.rgba, tile.w, tile.h), tile.x, tile.y);
+        blitRect(tile.x, tile.y, tile.w, tile.h);
+      }
+      return;
+    }
+
+    if (frame.op === 6 || frame.op === 7) {
+      const ctx = ensureFb(frame.x + frame.w, frame.y + frame.h);
+      if (!ctx) return;
+      const rgba = yuvPlanesToRgba(
+        frame.w,
+        frame.h,
+        frame.yPlane,
+        frame.uPlane,
+        frame.vPlane,
+        frame.chromaW,
+        frame.chromaH,
+      );
+      ctx.putImageData(makeFrameImageData(ctx, rgba, frame.w, frame.h), frame.x, frame.y);
+      blitRect(frame.x, frame.y, frame.w, frame.h);
+      return;
+    }
+
+    if (frame.op === 2) {
+      if (frame.w === 0 || frame.h === 0) return;
+      const ctx = ensureFb(Math.max(frame.srcX, frame.dstX) + frame.w, Math.max(frame.srcY, frame.dstY) + frame.h);
+      if (!ctx || !fbCanvas) return;
+      ctx.drawImage(fbCanvas, frame.srcX, frame.srcY, frame.w, frame.h, frame.dstX, frame.dstY, frame.w, frame.h);
+      blitRect(frame.dstX, frame.dstY, frame.w, frame.h);
+    }
+  }
+
+  function toVirtualPoint(clientX: number, clientY: number): { x: number; y: number } {
+    if (!canvasEl) return { x: Math.max(0, Math.round(ox)), y: Math.max(0, Math.round(oy)) };
+    const { x: localX, y: localY } = mapCanvasPoint(clientX, clientY, canvasEl.getBoundingClientRect(), vw, vh);
+    return {
+      x: Math.max(0, Math.round(ox + localX)),
+      y: Math.max(0, Math.round(oy + localY)),
+    };
+  }
+
+  function sendPointer(clientX: number, clientY: number, buttons: number, wheelDelta = 0, wheelX = 0): void {
+    if (closed) return;
+    const { x, y } = toVirtualPoint(clientX, clientY);
+    api.rdpPointer(connId, x, y, buttons, wheelDelta, wheelX || undefined).catch(() => {});
+  }
+
+  function cancelPendingMove(): void {
+    pendingMove = null;
+    if (moveRafId !== null) {
+      cancelAnimationFrame(moveRafId);
+      moveRafId = null;
+    }
+  }
+
+  function flushPendingMove(): void {
+    moveRafId = null;
+    const move = pendingMove;
+    pendingMove = null;
+    if (move) {
+      sendPointer(move.clientX, move.clientY, move.buttons);
+    }
+  }
+
+  function onMouseMove(e: MouseEvent): void {
+    if (e.clientY <= 12 && viewW > 0 && Math.abs(e.clientX - viewW / 2) <= 220) {
+      showPill();
+    } else if (pillVisible && e.clientY > 64 && !pillHideTimer) {
+      scheduleHidePill(250);
+    }
+    if (closed) return;
+    pendingMove = { clientX: e.clientX, clientY: e.clientY, buttons: e.buttons & 0x1f };
+    if (moveRafId === null) {
+      moveRafId = requestAnimationFrame(flushPendingMove);
+    }
+  }
+
+  function onMouseDown(e: MouseEvent): void {
+    canvasEl?.focus();
+    e.preventDefault();
+    cancelPendingMove();
+    sendPointer(e.clientX, e.clientY, e.buttons & 0x1f);
+  }
+
+  function onMouseUp(e: MouseEvent): void {
+    e.preventDefault();
+    cancelPendingMove();
+    sendPointer(e.clientX, e.clientY, e.buttons & 0x1f);
+  }
+
+  function onWheel(e: WheelEvent): void {
+    if (closed) return;
+    e.preventDefault();
+    cancelPendingMove();
+    const buttons = e.buttons & 0x1f;
+    const wheelDelta = e.deltaY < 0 ? 120 : e.deltaY > 0 ? -120 : 0;
+    const wheelX = e.deltaX > 0 ? 120 : e.deltaX < 0 ? -120 : 0;
+    if (!wheelDelta && !wheelX) return;
+    sendPointer(e.clientX, e.clientY, buttons, wheelDelta, wheelX);
+  }
+
+  function releaseHeldKeys(): void {
+    for (const sc of heldKeys.values()) {
+      api.rdpKey(connId, sc.scancode, sc.extended, false).catch(() => {});
+    }
+    heldKeys.clear();
+  }
+
+  function isExitShortcut(e: KeyboardEvent): boolean {
+    if (e.key === "F11") return true;
+    return e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && (e.key === "Home" || e.key === "Escape");
+  }
+
+  function onKeyDown(e: KeyboardEvent): void {
+    if (closed) return;
+    if (isExitShortcut(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      releaseHeldKeys();
+      closeMonitor();
+      return;
+    }
+    const sc = codeToRdpScancode(e.code);
+    if (!sc) return;
+    e.preventDefault();
+    e.stopPropagation();
+    heldKeys.set(e.code, sc);
+    api.rdpKey(connId, sc.scancode, sc.extended, true).catch(() => {});
+  }
+
+  function onKeyUp(e: KeyboardEvent): void {
+    if (closed) return;
+    const sc = codeToRdpScancode(e.code);
+    if (!sc) return;
+    e.preventDefault();
+    e.stopPropagation();
+    heldKeys.delete(e.code);
+    api.rdpKey(connId, sc.scancode, sc.extended, false).catch(() => {});
+  }
+
+  function closeMonitor(): void {
+    api.desktopCloseMonitorWindows(connId).catch(() => {});
+    window.close();
+  }
+
+  onMount(() => {
+    const id = mirrorId;
+    if (canvasEl) {
+      canvasEl.width = vw;
+      canvasEl.height = vh;
+      canvasEl.focus();
+    }
+
+    let ro: ResizeObserver | null = null;
+    if (viewportEl) {
+      viewW = viewportEl.clientWidth;
+      viewH = viewportEl.clientHeight;
+      if (typeof ResizeObserver !== "undefined") {
+        ro = new ResizeObserver((entries) => {
+          const entry = entries[0];
+          if (!entry) return;
+          viewW = Math.round(entry.contentRect.width);
+          viewH = Math.round(entry.contentRect.height);
+        });
+        ro.observe(viewportEl);
+      }
+    }
+
+    let disposed = false;
+    const unlisten: UnlistenFn[] = [];
+
+    api.rdpAddMirror(connId, id, applyFrame).catch(() => {});
+
+    for (const p of [
+      onRdpClosed((e) => {
+        if (e.connId !== connId) return;
+        closed = true;
+        cancelPendingMove();
+        window.close();
+      }),
+      onRdpCursor((e) => {
+        if (e.connId !== connId) return;
+        cursorCss = cursorEventToCss(e);
+      }),
+      onRdpClipboard((e) => {
+        if (e.connId !== connId) return;
+        if (document.hasFocus() && e.text && navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(e.text).catch(() => {});
+        }
+      }),
+    ]) {
+      p.then(
+        (fn) => {
+          if (disposed) fn();
+          else unlisten.push(fn);
+        },
+        () => {},
+      );
+    }
+
+    const noContext = (e: MouseEvent) => e.preventDefault();
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if (isExitShortcut(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        releaseHeldKeys();
+        closeMonitor();
+      }
+    };
+    addEventListener("contextmenu", noContext);
+    addEventListener("keydown", onGlobalKey, true);
+    scheduleHidePill(4000);
+
+    return () => {
+      disposed = true;
+      cancelPendingMove();
+      renderer?.dispose();
+      renderer = null;
+      rendererOwner = null;
+      if (pillHideTimer) {
+        clearTimeout(pillHideTimer);
+        pillHideTimer = null;
+      }
+      ro?.disconnect();
+      removeEventListener("contextmenu", noContext);
+      removeEventListener("keydown", onGlobalKey, true);
+      releaseHeldKeys();
+      unlisten.forEach((u) => {
+        try {
+          u();
+        } catch {
+          // ignore teardown errors
+        }
+      });
+      api.rdpRemoveMirror(connId, id).catch(() => {});
+    };
+  });
+</script>
+
+<div bind:this={viewportEl} class="relative flex h-screen w-screen items-center justify-center overflow-hidden bg-black select-none">
+  <canvas
+    bind:this={canvasEl}
+    tabindex="0"
+    data-desktop-capture
+    class="block outline-none"
+    style={canvasStyle}
+    onmousemove={onMouseMove}
+    onmousedown={onMouseDown}
+    onmouseup={onMouseUp}
+    onwheel={onWheel}
+    onkeydown={onKeyDown}
+    onkeyup={onKeyUp}
+    onblur={releaseHeldKeys}
+  ></canvas>
+
+  <!-- Minimal top-center hover trigger strip -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="fixed top-0 left-1/2 z-50 h-3 w-72 -translate-x-1/2"
+    aria-hidden="true"
+    onmouseenter={showPill}
+    onmouseleave={() => scheduleHidePill(250)}
+  ></div>
+
+  <!-- Minimal top-center hover pill -->
+  <div
+    role="region"
+    aria-label={t("desktop.monitorWindowTitle", { num: idx + 1 })}
+    class="fixed top-1.5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-black/80 px-3 py-1.5 text-xs text-white/90 shadow-lg backdrop-blur-md transition-opacity duration-150 {pillVisible
+      ? 'opacity-100'
+      : 'pointer-events-none opacity-0'}"
+    onmouseenter={showPill}
+    onmouseleave={() => scheduleHidePill(250)}
+  >
+    <Icon name="monitor" size={13} class="text-white/75" />
+    <span class="font-medium">{t("desktop.monitorWindowTitle", { num: idx + 1 })}</span>
+    <span class="font-mono text-[11px] text-white/60" dir="ltr">{vw}×{vh}</span>
+    <span class="hidden text-[11px] text-white/50 sm:inline">· F11 / Ctrl+Alt+Home</span>
+    <button
+      type="button"
+      class="ml-1 inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-white/25"
+      aria-label={t("common.close")}
+      title={t("common.close")}
+      onclick={closeMonitor}
+    >
+      <Icon name="x" size={12} />
+      <span>{t("common.close")}</span>
+    </button>
+  </div>
+</div>

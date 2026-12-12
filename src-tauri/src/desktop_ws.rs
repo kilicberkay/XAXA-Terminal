@@ -1,0 +1,507 @@
+//! Minimal, zero-extra-dependency RFC 6455 loopback WebSocket binary streamer.
+//!
+//! Used by desktop sessions (RDP / VNC) to stream raw binary frame tiles directly
+//! from Rust to the WebView over `ws://127.0.0.1:<port>/?token=<token>` without
+//! base64 encoding or Tauri IPC JSON serialization overhead.
+
+use std::io::IoSlice;
+use std::time::Duration;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use serde::Serialize;
+use sha1::{Digest, Sha1};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+const MAX_HANDSHAKE_BYTES: usize = 4096;
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+const CHANNEL_CAPACITY: usize = 512;
+
+const HTTP_400: &[u8] =
+    b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+const HTTP_403: &[u8] = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+/// Connection details returned to the frontend so it can open a loopback WebSocket.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopWsEndpoint {
+    pub port: u16,
+    pub token: String,
+}
+
+/// Loopback WebSocket server streaming unmasked RFC 6455 binary frames.
+pub struct DesktopWsServer {
+    port: u16,
+    token: String,
+    tx: mpsc::Sender<Vec<u8>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl DesktopWsServer {
+    /// Binds an ephemeral `127.0.0.1:0` TCP listener, generates a 256-bit random
+    /// hex authentication token, and spawns the background accept/stream task.
+    pub async fn start() -> Result<Self, String> {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| format!("Failed to bind desktop WebSocket listener: {e}"))?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| format!("Failed to read desktop WebSocket local address: {e}"))?
+            .port();
+        let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let (tx, rx) = mpsc::channel::<Vec<u8>>(CHANNEL_CAPACITY);
+
+        let expected_token = token.clone();
+        let task = tokio::spawn(async move {
+            run_server(listener, expected_token, rx).await;
+        });
+
+        Ok(Self {
+            port,
+            token,
+            tx,
+            task,
+        })
+    }
+
+    pub fn endpoint(&self) -> DesktopWsEndpoint {
+        DesktopWsEndpoint {
+            port: self.port,
+            token: self.token.clone(),
+        }
+    }
+
+    pub fn sender(&self) -> mpsc::Sender<Vec<u8>> {
+        self.tx.clone()
+    }
+
+    pub fn try_send(&self, frame: Vec<u8>) -> bool {
+        self.tx.try_send(frame).is_ok()
+    }
+
+    pub fn stop(self) {
+        self.task.abort();
+    }
+}
+
+impl Drop for DesktopWsServer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// Computes the RFC 6455 `Sec-WebSocket-Accept` header value for a client key.
+pub(crate) fn ws_accept_key(client_key: &str) -> String {
+    let mut hasher = Sha1::new();
+    hasher.update(client_key.trim().as_bytes());
+    hasher.update(WS_GUID.as_bytes());
+    BASE64_STANDARD.encode(hasher.finalize())
+}
+
+/// Writes an unmasked server-to-client RFC 6455 binary frame (`FIN=1, opcode=0x2`)
+/// using vectored I/O so the payload is never copied into a second heap buffer.
+async fn write_ws_binary_frame<W: AsyncWriteExt + Unpin>(
+    writer: &mut W,
+    payload: &[u8],
+) -> std::io::Result<()> {
+    let mut header = [0u8; 10];
+    let len = payload.len();
+    header[0] = 0x82; // FIN = 1, RSV = 0, opcode = 0x2 (binary)
+    let hdr_len = if len < 126 {
+        header[1] = len as u8;
+        2
+    } else if len <= u16::MAX as usize {
+        header[1] = 126;
+        header[2..4].copy_from_slice(&(len as u16).to_be_bytes());
+        4
+    } else {
+        header[1] = 127;
+        header[2..10].copy_from_slice(&(len as u64).to_be_bytes());
+        10
+    };
+
+    let mut hdr_off = 0usize;
+    let mut pay_off = 0usize;
+    while hdr_off < hdr_len || pay_off < len {
+        let n = if hdr_off < hdr_len && pay_off < len {
+            let slices = [
+                IoSlice::new(&header[hdr_off..hdr_len]),
+                IoSlice::new(&payload[pay_off..]),
+            ];
+            writer.write_vectored(&slices).await?
+        } else if hdr_off < hdr_len {
+            writer.write(&header[hdr_off..hdr_len]).await?
+        } else {
+            writer.write(&payload[pay_off..]).await?
+        };
+        if n == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "websocket write zero",
+            ));
+        }
+        if hdr_off < hdr_len {
+            let used_hdr = n.min(hdr_len - hdr_off);
+            hdr_off += used_hdr;
+            pay_off += n - used_hdr;
+        } else {
+            pay_off += n;
+        }
+    }
+    Ok(())
+}
+
+/// Encodes a single unmasked server-to-client RFC 6455 binary frame (`FIN=1, opcode=0x2`).
+#[cfg(test)]
+pub(crate) fn encode_ws_binary_frame(payload: &[u8]) -> Vec<u8> {
+    let len = payload.len();
+    let header_len = if len < 126 {
+        2
+    } else if len <= u16::MAX as usize {
+        4
+    } else {
+        10
+    };
+
+    let mut frame = Vec::with_capacity(header_len + len);
+    frame.push(0x82); // FIN = 1, RSV = 0, opcode = 0x2 (binary)
+    if len < 126 {
+        frame.push(len as u8);
+    } else if len <= u16::MAX as usize {
+        frame.push(126);
+        frame.extend_from_slice(&(len as u16).to_be_bytes());
+    } else {
+        frame.push(127);
+        frame.extend_from_slice(&(len as u64).to_be_bytes());
+    }
+    frame.extend_from_slice(payload);
+    frame
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+enum HandshakeError {
+    BadRequest,
+    Forbidden,
+    Io,
+}
+
+async fn perform_handshake(
+    stream: &mut TcpStream,
+    expected_token: &str,
+) -> Result<(), HandshakeError> {
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 1024];
+
+    let read_result = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
+        loop {
+            let n = stream
+                .read(&mut chunk)
+                .await
+                .map_err(|_| HandshakeError::Io)?;
+            if n == 0 {
+                return Err(HandshakeError::BadRequest);
+            }
+            if buf.len() + n > MAX_HANDSHAKE_BYTES {
+                return Err(HandshakeError::BadRequest);
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                return Ok(());
+            }
+        }
+    })
+    .await;
+
+    match read_result {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => return Err(e),
+        Err(_) => return Err(HandshakeError::BadRequest),
+    }
+
+    let header_end = buf
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or(HandshakeError::BadRequest)?;
+    let header_str =
+        std::str::from_utf8(&buf[..header_end]).map_err(|_| HandshakeError::BadRequest)?;
+    let mut lines = header_str.split("\r\n");
+
+    let request_line = lines.next().ok_or(HandshakeError::BadRequest)?;
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().ok_or(HandshakeError::BadRequest)?;
+    let target = parts.next().ok_or(HandshakeError::BadRequest)?;
+    let version = parts.next().ok_or(HandshakeError::BadRequest)?;
+
+    if method != "GET" || !version.starts_with("HTTP/1.") {
+        return Err(HandshakeError::BadRequest);
+    }
+
+    let provided_token = target
+        .strip_prefix("/?token=")
+        .ok_or(HandshakeError::Forbidden)?;
+    if !constant_time_eq(provided_token.as_bytes(), expected_token.as_bytes()) {
+        return Err(HandshakeError::Forbidden);
+    }
+
+    let mut ws_key: Option<&str> = None;
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.trim().eq_ignore_ascii_case("sec-websocket-key") {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                ws_key = Some(trimmed);
+            }
+        }
+    }
+
+    let ws_key = ws_key.ok_or(HandshakeError::BadRequest)?;
+    let accept = ws_accept_key(ws_key);
+    let response = format!(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+    );
+
+    stream
+        .write_all(response.as_bytes())
+        .await
+        .map_err(|_| HandshakeError::Io)?;
+    stream.flush().await.map_err(|_| HandshakeError::Io)?;
+    Ok(())
+}
+
+async fn run_server(
+    listener: TcpListener,
+    expected_token: String,
+    mut rx: mpsc::Receiver<Vec<u8>>,
+) {
+    loop {
+        let Ok((mut stream, _addr)) = listener.accept().await else {
+            continue;
+        };
+        let _ = stream.set_nodelay(true);
+
+        match perform_handshake(&mut stream, &expected_token).await {
+            Ok(()) => {}
+            Err(HandshakeError::Forbidden) => {
+                let _ = stream.write_all(HTTP_403).await;
+                let _ = stream.shutdown().await;
+                continue;
+            }
+            Err(HandshakeError::BadRequest) => {
+                let _ = stream.write_all(HTTP_400).await;
+                let _ = stream.shutdown().await;
+                continue;
+            }
+            Err(HandshakeError::Io) => continue,
+        }
+
+        let (mut reader, mut writer) = stream.split();
+        let mut discard_buf = [0u8; 512];
+
+        loop {
+            tokio::select! {
+                maybe_frame = rx.recv() => {
+                    let Some(payload) = maybe_frame else {
+                        let _ = writer.write_all(&[0x88, 0x00]).await;
+                        let _ = writer.shutdown().await;
+                        return;
+                    };
+                    if write_ws_binary_frame(&mut writer, &payload).await.is_err() {
+                        break;
+                    }
+                }
+                read_res = reader.read(&mut discard_buf) => {
+                    match read_res {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {
+                            // Client sent a Close control frame (opcode 0x8).
+                            if (discard_buf[0] & 0x0f) == 0x08 {
+                                let _ = writer.write_all(&[0x88, 0x00]).await;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rfc6455_accept_key_vector() {
+        assert_eq!(
+            ws_accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        );
+    }
+
+    #[test]
+    fn encode_ws_binary_frame_lengths() {
+        // 7-bit length (< 126)
+        let small = vec![0xAB; 10];
+        let small_frame = encode_ws_binary_frame(&small);
+        assert_eq!(small_frame.len(), 2 + 10);
+        assert_eq!(small_frame[0], 0x82);
+        assert_eq!(small_frame[1], 10);
+        assert_eq!(&small_frame[2..], &small[..]);
+
+        // 16-bit length (126..=65535)
+        let medium = vec![0xCD; 200];
+        let medium_frame = encode_ws_binary_frame(&medium);
+        assert_eq!(medium_frame.len(), 4 + 200);
+        assert_eq!(medium_frame[0], 0x82);
+        assert_eq!(medium_frame[1], 126);
+        assert_eq!(u16::from_be_bytes([medium_frame[2], medium_frame[3]]), 200);
+        assert_eq!(&medium_frame[4..], &medium[..]);
+
+        // 64-bit length (> 65535)
+        let large = vec![0xEF; 70_000];
+        let large_frame = encode_ws_binary_frame(&large);
+        assert_eq!(large_frame.len(), 10 + 70_000);
+        assert_eq!(large_frame[0], 0x82);
+        assert_eq!(large_frame[1], 127);
+        let len_bytes: [u8; 8] = large_frame[2..10].try_into().unwrap();
+        assert_eq!(u64::from_be_bytes(len_bytes), 70_000);
+        assert_eq!(&large_frame[10..], &large[..]);
+    }
+
+    async fn read_http_response(stream: &mut TcpStream) -> String {
+        let mut buf = Vec::new();
+        let mut byte = [0u8; 1];
+        loop {
+            let n = stream.read(&mut byte).await.unwrap();
+            assert!(n > 0, "unexpected EOF while reading HTTP response");
+            buf.push(byte[0]);
+            if buf.ends_with(b"\r\n\r\n") {
+                break;
+            }
+        }
+        String::from_utf8(buf).unwrap()
+    }
+
+    async fn read_ws_frame(stream: &mut TcpStream) -> (u8, Vec<u8>) {
+        let mut header = [0u8; 2];
+        stream.read_exact(&mut header).await.unwrap();
+        let first = header[0];
+        let len_code = header[1] & 0x7f;
+        assert_eq!(header[1] & 0x80, 0, "server frames must be unmasked");
+
+        let payload_len = match len_code {
+            0..=125 => len_code as usize,
+            126 => {
+                let mut ext = [0u8; 2];
+                stream.read_exact(&mut ext).await.unwrap();
+                u16::from_be_bytes(ext) as usize
+            }
+            127 => {
+                let mut ext = [0u8; 8];
+                stream.read_exact(&mut ext).await.unwrap();
+                u64::from_be_bytes(ext) as usize
+            }
+            _ => unreachable!(),
+        };
+
+        let mut payload = vec![0u8; payload_len];
+        stream.read_exact(&mut payload).await.unwrap();
+        (first, payload)
+    }
+
+    #[tokio::test]
+    async fn loopback_auth_and_binary_streaming() {
+        let server = DesktopWsServer::start().await.unwrap();
+        let endpoint = server.endpoint();
+        assert_eq!(endpoint.token.len(), 64);
+
+        // 1. Wrong token must be rejected with 403 Forbidden.
+        {
+            let mut bad_client = TcpStream::connect(("127.0.0.1", endpoint.port))
+                .await
+                .unwrap();
+            let req = format!(
+                "GET /?token=wrongtoken HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+                endpoint.port
+            );
+            bad_client.write_all(req.as_bytes()).await.unwrap();
+            let resp = read_http_response(&mut bad_client).await;
+            assert!(
+                resp.starts_with("HTTP/1.1 403 Forbidden"),
+                "expected 403, got: {resp}"
+            );
+        }
+
+        // 2. Valid token must upgrade with 101 and stream binary frames.
+        let mut client = TcpStream::connect(("127.0.0.1", endpoint.port))
+            .await
+            .unwrap();
+        let req = format!(
+            "GET /?token={} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+            endpoint.token, endpoint.port
+        );
+        client.write_all(req.as_bytes()).await.unwrap();
+        let resp = read_http_response(&mut client).await;
+        assert!(
+            resp.starts_with("HTTP/1.1 101 Switching Protocols"),
+            "expected 101, got: {resp}"
+        );
+        assert!(
+            resp.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="),
+            "missing accept header: {resp}"
+        );
+
+        let payload_small = b"hello-rdp-tile".to_vec();
+        let payload_medium: Vec<u8> = (0..512u32).map(|i| (i & 0xff) as u8).collect();
+        let payload_large: Vec<u8> = (0..70_000u32).map(|i| (i % 251) as u8).collect();
+
+        assert!(server.try_send(payload_small.clone()));
+        assert!(server.try_send(payload_medium.clone()));
+        assert!(server.try_send(payload_large.clone()));
+
+        let (op1, rx1) = read_ws_frame(&mut client).await;
+        assert_eq!(op1, 0x82);
+        assert_eq!(rx1, payload_small);
+
+        let (op2, rx2) = read_ws_frame(&mut client).await;
+        assert_eq!(op2, 0x82);
+        assert_eq!(rx2, payload_medium);
+
+        let (op3, rx3) = read_ws_frame(&mut client).await;
+        assert_eq!(op3, 0x82);
+        assert_eq!(rx3, payload_large);
+
+        // 3. Disconnect and verify server accepts a subsequent reconnection.
+        drop(client);
+        let mut client2 = TcpStream::connect(("127.0.0.1", endpoint.port))
+            .await
+            .unwrap();
+        client2.write_all(req.as_bytes()).await.unwrap();
+        let resp2 = read_http_response(&mut client2).await;
+        assert!(resp2.starts_with("HTTP/1.1 101 Switching Protocols"));
+
+        let payload_reconn = b"after-popout-reconnect".to_vec();
+        assert!(server.try_send(payload_reconn.clone()));
+        let (op4, rx4) = read_ws_frame(&mut client2).await;
+        assert_eq!(op4, 0x82);
+        assert_eq!(rx4, payload_reconn);
+
+        server.stop();
+    }
+}

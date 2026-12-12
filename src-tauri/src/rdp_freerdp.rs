@@ -1,0 +1,1656 @@
+//! Embedded `libfreerdp3` (MS-RDPEGFX H.264/AVC444 + native RDPSND/AUDIN/RDPDR) backend
+//! for in-tab RDP sessions on Linux hosts where `libfreerdp3` is installed at build time.
+#![cfg(has_freerdp3)]
+
+use std::collections::HashMap;
+use std::ffi::{CStr, CString, c_char, c_void};
+use std::io::Write as _;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
+
+use base64::Engine as _;
+use flate2::Compression;
+use flate2::write::ZlibEncoder;
+use serde::Serialize;
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::net::TcpListener;
+use tokio::sync::{mpsc, oneshot};
+
+use crate::desktop_ws::DesktopWsServer;
+use crate::rdp::{
+    ConnectOpts, INPUT_QUEUE_CAP, RdpCapabilitiesEvent, RdpClipboardEvent, RdpClosedEvent,
+    RdpConnectResult, RdpControl, RdpCursorEvent, RdpInput, RdpManager, RdpRecorder,
+    RdpSessionHandle, broadcast_frame, close_monitor_windows_for, os_clipboard_write,
+    os_clipboard_write_png, rdp_cert_pin_key, send_primary_frame,
+};
+use crate::ssh::{self, SshState};
+use crate::types::CmdResult;
+use crate::vnc::{RECT_HEADER_LEN, encode_resize_frame, new_rect_frame};
+
+// ---------- FFI Declarations (matches src-tauri/c/freerdp_bridge.h) ----------
+
+const XAXA_RDP_OK: i32 = 0;
+const XAXA_RDP_AUTH_FAILED: i32 = 1;
+const XAXA_RDP_CERT_UNTRUSTED: i32 = 2;
+
+const XAXA_CURSOR_DEFAULT: u8 = 0;
+const XAXA_CURSOR_HIDDEN: u8 = 1;
+const XAXA_CURSOR_BITMAP: u8 = 2;
+
+const XAXA_QUALITY_BALANCED: u8 = 0;
+const XAXA_QUALITY_LAN: u8 = 1;
+const XAXA_QUALITY_LOW: u8 = 2;
+
+const OP_COPY: u8 = 2;
+/// Binary opcode for a batched multi-rect paint frame:
+/// `[5u8, count: u16le, (x: u16le, y: u16le, w: u16le, h: u16le, ...RGBX)*count]`.
+pub(crate) const OP_RECT_BATCH: u8 = 5;
+/// Binary opcode for a direct GPU YUV420P (I420) tile (1.5 bytes/pixel):
+/// `[6u8, x: u16le, y: u16le, w: u16le, h: u16le, ...Y(w*h), ...U((w/2)*(h/2)), ...V((w/2)*(h/2))]`.
+pub(crate) const OP_YUV420_RECT: u8 = 6;
+/// Binary opcode for a direct GPU YUV444P tile (3 bytes/pixel, AVC444 crisp text):
+/// `[7u8, x: u16le, y: u16le, w: u16le, h: u16le, ...Y(w*h), ...U(w*h), ...V(w*h)]`.
+pub(crate) const OP_YUV444_RECT: u8 = 7;
+
+#[repr(C)]
+struct XaxaRdpSession {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+struct XaxaRdpConfig {
+    host: *const c_char,
+    port: u16,
+    username: *const c_char,
+    password: *const c_char,
+    domain: *const c_char,
+    pinned_cert_fp: *const c_char,
+    shared_folder: *const c_char,
+    width: u32,
+    height: u32,
+    scale_factor: u32,
+    keyboard_layout: u32,
+    quality: u8,
+    clipboard: u8,
+    audio: u8,
+    microphone: u8,
+    enable_server_pointer: u8,
+}
+
+#[repr(C)]
+struct XaxaRdpMonitor {
+    left: i32,
+    top: i32,
+    width: u32,
+    height: u32,
+    scale_factor: u32,
+    is_primary: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct XaxaRdpDirtyRect {
+    x: u16,
+    y: u16,
+    w: u16,
+    h: u16,
+}
+
+type OnPaintBatchFn =
+    unsafe extern "C" fn(*mut c_void, *const u8, u32, *const XaxaRdpDirtyRect, usize);
+type OnYuvRectFn = unsafe extern "C" fn(
+    *mut c_void,
+    u16,
+    u16,
+    u16,
+    u16,
+    *const u8,
+    u32,
+    *const u8,
+    u32,
+    *const u8,
+    u32,
+);
+type OnCopyRectFn = unsafe extern "C" fn(*mut c_void, u16, u16, u16, u16, u16, u16);
+type OnRepaintFn = unsafe extern "C" fn(*mut c_void, u64, u16, u16, *const u8, u32);
+type OnSnapshotFn = unsafe extern "C" fn(*mut c_void, u16, u16, *const u8, u32);
+type OnResizeFn = unsafe extern "C" fn(*mut c_void, u16, u16);
+type OnCursorFn = unsafe extern "C" fn(*mut c_void, u8, u16, u16, u16, u16, *const u8, usize);
+type OnClipboardFn = unsafe extern "C" fn(*mut c_void, *const c_char, usize);
+type OnClipboardImageFn = unsafe extern "C" fn(*mut c_void, u8, *const u8, usize);
+type OnCapsFn = unsafe extern "C" fn(*mut c_void, u8, u8);
+type OnStatsFn = unsafe extern "C" fn(*mut c_void, u32, u64, *const c_char, u8);
+
+#[repr(C)]
+struct XaxaRdpCallbacks {
+    userdata: *mut c_void,
+    on_paint_batch: Option<OnPaintBatchFn>,
+    on_yuv420_rect: Option<OnYuvRectFn>,
+    on_yuv444_rect: Option<OnYuvRectFn>,
+    on_copy_rect: Option<OnCopyRectFn>,
+    on_repaint: Option<OnRepaintFn>,
+    on_snapshot: Option<OnSnapshotFn>,
+    on_resize: Option<OnResizeFn>,
+    on_cursor: Option<OnCursorFn>,
+    on_clipboard_text: Option<OnClipboardFn>,
+    on_clipboard_image: Option<OnClipboardImageFn>,
+    on_capabilities: Option<OnCapsFn>,
+    on_stats: Option<OnStatsFn>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct RdpStatsEvent<'a> {
+    conn_id: &'a str,
+    fps: u32,
+    wire_bytes_per_sec: u64,
+    codec: &'a str,
+    hw_decode: bool,
+}
+
+#[repr(C)]
+struct XaxaRdpConnectOut {
+    status: i32,
+    width: u16,
+    height: u16,
+    error_code: u32,
+    error_msg: [c_char; 256],
+    cert_fp: [c_char; 128],
+    cert_is_changed: u8,
+}
+
+impl Default for XaxaRdpConnectOut {
+    fn default() -> Self {
+        Self {
+            status: 0,
+            width: 0,
+            height: 0,
+            error_code: 0,
+            error_msg: [0; 256],
+            cert_fp: [0; 128],
+            cert_is_changed: 0,
+        }
+    }
+}
+
+unsafe extern "C" {
+    fn xaxa_freerdp_new(
+        cfg: *const XaxaRdpConfig,
+        cbs: *const XaxaRdpCallbacks,
+    ) -> *mut XaxaRdpSession;
+    fn xaxa_freerdp_connect(sess: *mut XaxaRdpSession, out: *mut XaxaRdpConnectOut) -> i32;
+    fn xaxa_freerdp_run_loop(
+        sess: *mut XaxaRdpSession,
+        out_error_code: *mut u32,
+        out_error_msg: *mut c_char,
+        out_error_msg_cap: usize,
+    );
+    fn xaxa_freerdp_request_stop(sess: *mut XaxaRdpSession);
+    fn xaxa_freerdp_free(sess: *mut XaxaRdpSession);
+
+    fn xaxa_freerdp_send_pointer(
+        sess: *mut XaxaRdpSession,
+        x: u16,
+        y: u16,
+        buttons: u8,
+        wheel_delta: i16,
+        wheel_x: i16,
+    );
+    fn xaxa_freerdp_send_key(sess: *mut XaxaRdpSession, scancode: u8, extended: u8, down: u8);
+    fn xaxa_freerdp_send_unicode(sess: *mut XaxaRdpSession, code_unit: u16, down: u8);
+    fn xaxa_freerdp_sync_locks(
+        sess: *mut XaxaRdpSession,
+        scroll_lock: u8,
+        num_lock: u8,
+        caps_lock: u8,
+    );
+    fn xaxa_freerdp_release_all(sess: *mut XaxaRdpSession);
+    fn xaxa_freerdp_resize(sess: *mut XaxaRdpSession, width: u32, height: u32, scale_factor: u32);
+    fn xaxa_freerdp_set_monitors(
+        sess: *mut XaxaRdpSession,
+        monitors: *const XaxaRdpMonitor,
+        count: usize,
+    );
+    fn xaxa_freerdp_clipboard_send(sess: *mut XaxaRdpSession, utf8: *const c_char, len: usize);
+    fn xaxa_freerdp_set_clipboard_enabled(sess: *mut XaxaRdpSession, enabled: u8);
+    fn xaxa_freerdp_set_audio_muted(sess: *mut XaxaRdpSession, muted: u8);
+    fn xaxa_freerdp_request_repaint(sess: *mut XaxaRdpSession, tag: u64);
+    fn xaxa_freerdp_request_snapshot(sess: *mut XaxaRdpSession);
+}
+
+// ---------- Callback State & Zero-Shadow Batch Packing ----------
+
+struct RecorderTarget {
+    width: u16,
+    height: u16,
+    frame_tx: std::sync::mpsc::SyncSender<Vec<u8>>,
+}
+
+struct CallbackState {
+    app: AppHandle,
+    rt: tokio::runtime::Handle,
+    conn_id: String,
+    ws_tx: Arc<StdMutex<Option<mpsc::Sender<Vec<u8>>>>>,
+    on_frame: Arc<StdMutex<Channel<InvokeResponseBody>>>,
+    mirrors: Arc<StdMutex<HashMap<String, Channel<InvokeResponseBody>>>>,
+    fb_size: StdMutex<(u16, u16)>,
+    caps: StdMutex<(bool, bool)>,
+    local_clipboard_text: StdMutex<Option<String>>,
+    clipboard_enabled: AtomicBool,
+    next_repaint_tag: AtomicU64,
+    pending_repaints: StdMutex<HashMap<u64, Option<String>>>,
+    recorder_target: StdMutex<Option<RecorderTarget>>,
+}
+
+/// Packs one or more strided RGBX dirty rects from `fb_base` into a single binary packet.
+/// Emits `OP_RECT (1)` for a single tile and `OP_RECT_BATCH (5)` for multi-tile frames,
+/// without running any per-pixel CPU alpha pass (WebGL2 forces alpha=1.0 on the GPU).
+fn pack_batch_frame(
+    fb_base: *const u8,
+    stride: usize,
+    rects: &[XaxaRdpDirtyRect],
+) -> Option<Vec<u8>> {
+    if fb_base.is_null() || rects.is_empty() || stride == 0 {
+        return None;
+    }
+
+    if rects.len() == 1 {
+        let r = rects[0];
+        if r.w == 0 || r.h == 0 {
+            return None;
+        }
+        let row_bytes = usize::from(r.w).checked_mul(4)?;
+        let x_off = usize::from(r.x).checked_mul(4)?;
+        if x_off.checked_add(row_bytes)? > stride {
+            return None;
+        }
+        let pixel_bytes = row_bytes.checked_mul(usize::from(r.h))?;
+        let mut frame = new_rect_frame(r.x, r.y, r.w, r.h, pixel_bytes);
+        let base_off = usize::from(r.y).checked_mul(stride)?.checked_add(x_off)?;
+        for (row, dst) in frame[RECT_HEADER_LEN..]
+            .chunks_exact_mut(row_bytes)
+            .enumerate()
+        {
+            let src = unsafe {
+                std::slice::from_raw_parts(fb_base.add(base_off + row * stride), row_bytes)
+            };
+            dst.copy_from_slice(src);
+        }
+        return Some(frame);
+    }
+
+    let mut total_bytes = 3usize;
+    let mut valid_count = 0u16;
+    for r in rects {
+        if r.w == 0 || r.h == 0 {
+            continue;
+        }
+        let row_bytes = usize::from(r.w).checked_mul(4)?;
+        let x_off = usize::from(r.x).checked_mul(4)?;
+        if x_off.checked_add(row_bytes)? > stride {
+            continue;
+        }
+        let pixel_bytes = row_bytes.checked_mul(usize::from(r.h))?;
+        total_bytes = total_bytes.checked_add(8)?.checked_add(pixel_bytes)?;
+        valid_count = valid_count.checked_add(1)?;
+    }
+    if valid_count == 0 {
+        return None;
+    }
+
+    let mut frame = Vec::with_capacity(total_bytes);
+    frame.push(OP_RECT_BATCH);
+    frame.extend_from_slice(&valid_count.to_le_bytes());
+
+    for r in rects {
+        if r.w == 0 || r.h == 0 {
+            continue;
+        }
+        let row_bytes = usize::from(r.w) * 4;
+        let x_off = usize::from(r.x) * 4;
+        if x_off + row_bytes > stride {
+            continue;
+        }
+        frame.extend_from_slice(&r.x.to_le_bytes());
+        frame.extend_from_slice(&r.y.to_le_bytes());
+        frame.extend_from_slice(&r.w.to_le_bytes());
+        frame.extend_from_slice(&r.h.to_le_bytes());
+        let base_off = usize::from(r.y) * stride + x_off;
+        for row in 0..usize::from(r.h) {
+            let src = unsafe {
+                std::slice::from_raw_parts(fb_base.add(base_off + row * stride), row_bytes)
+            };
+            frame.extend_from_slice(src);
+        }
+    }
+    Some(frame)
+}
+
+unsafe extern "C" fn cb_on_paint_batch(
+    userdata: *mut c_void,
+    fb_base: *const u8,
+    stride: u32,
+    rects: *const XaxaRdpDirtyRect,
+    count: usize,
+) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if userdata.is_null() || fb_base.is_null() || rects.is_null() || count == 0 {
+            return;
+        }
+        let cb = unsafe { &*(userdata as *const CallbackState) };
+        let slice = unsafe { std::slice::from_raw_parts(rects, count) };
+        let Some(frame) = pack_batch_frame(fb_base, stride as usize, slice) else {
+            return;
+        };
+        let _ = broadcast_frame(&cb.ws_tx, &cb.on_frame, &cb.mirrors, frame);
+    }));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pack_yuv_rect_frame(
+    op: u8,
+    x: u16,
+    y: u16,
+    w: u16,
+    h: u16,
+    y_plane: *const u8,
+    y_stride: usize,
+    u_plane: *const u8,
+    u_stride: usize,
+    v_plane: *const u8,
+    v_stride: usize,
+    chroma_shift: u8,
+) -> Option<Vec<u8>> {
+    if y_plane.is_null() || u_plane.is_null() || v_plane.is_null() || w == 0 || h == 0 {
+        return None;
+    }
+    let yw = usize::from(w);
+    let yh = usize::from(h);
+    let cw = yw >> chroma_shift;
+    let ch = yh >> chroma_shift;
+    if cw == 0 || ch == 0 || y_stride < yw || u_stride < cw || v_stride < cw {
+        return None;
+    }
+    let y_bytes = yw.checked_mul(yh)?;
+    let c_bytes = cw.checked_mul(ch)?;
+    let total = 9usize
+        .checked_add(y_bytes)?
+        .checked_add(c_bytes)?
+        .checked_add(c_bytes)?;
+    let mut frame = Vec::with_capacity(total);
+    frame.push(op);
+    frame.extend_from_slice(&x.to_le_bytes());
+    frame.extend_from_slice(&y.to_le_bytes());
+    frame.extend_from_slice(&w.to_le_bytes());
+    frame.extend_from_slice(&h.to_le_bytes());
+
+    for row in 0..yh {
+        let src = unsafe { std::slice::from_raw_parts(y_plane.add(row * y_stride), yw) };
+        frame.extend_from_slice(src);
+    }
+    for row in 0..ch {
+        let src = unsafe { std::slice::from_raw_parts(u_plane.add(row * u_stride), cw) };
+        frame.extend_from_slice(src);
+    }
+    for row in 0..ch {
+        let src = unsafe { std::slice::from_raw_parts(v_plane.add(row * v_stride), cw) };
+        frame.extend_from_slice(src);
+    }
+    Some(frame)
+}
+
+unsafe extern "C" fn cb_on_yuv420_rect(
+    userdata: *mut c_void,
+    x: u16,
+    y: u16,
+    w: u16,
+    h: u16,
+    y_plane: *const u8,
+    y_stride: u32,
+    u_plane: *const u8,
+    u_stride: u32,
+    v_plane: *const u8,
+    v_stride: u32,
+) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if userdata.is_null() {
+            return;
+        }
+        let cb = unsafe { &*(userdata as *const CallbackState) };
+        let Some(frame) = pack_yuv_rect_frame(
+            OP_YUV420_RECT,
+            x,
+            y,
+            w,
+            h,
+            y_plane,
+            y_stride as usize,
+            u_plane,
+            u_stride as usize,
+            v_plane,
+            v_stride as usize,
+            1,
+        ) else {
+            return;
+        };
+        let _ = broadcast_frame(&cb.ws_tx, &cb.on_frame, &cb.mirrors, frame);
+    }));
+}
+
+unsafe extern "C" fn cb_on_yuv444_rect(
+    userdata: *mut c_void,
+    x: u16,
+    y: u16,
+    w: u16,
+    h: u16,
+    y_plane: *const u8,
+    y_stride: u32,
+    u_plane: *const u8,
+    u_stride: u32,
+    v_plane: *const u8,
+    v_stride: u32,
+) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if userdata.is_null() {
+            return;
+        }
+        let cb = unsafe { &*(userdata as *const CallbackState) };
+        let Some(frame) = pack_yuv_rect_frame(
+            OP_YUV444_RECT,
+            x,
+            y,
+            w,
+            h,
+            y_plane,
+            y_stride as usize,
+            u_plane,
+            u_stride as usize,
+            v_plane,
+            v_stride as usize,
+            0,
+        ) else {
+            return;
+        };
+        let _ = broadcast_frame(&cb.ws_tx, &cb.on_frame, &cb.mirrors, frame);
+    }));
+}
+
+unsafe extern "C" fn cb_on_copy_rect(
+    userdata: *mut c_void,
+    dst_x: u16,
+    dst_y: u16,
+    w: u16,
+    h: u16,
+    src_x: u16,
+    src_y: u16,
+) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if userdata.is_null() || w == 0 || h == 0 {
+            return;
+        }
+        let cb = unsafe { &*(userdata as *const CallbackState) };
+        let mut frame = Vec::with_capacity(13);
+        frame.push(OP_COPY);
+        frame.extend_from_slice(&dst_x.to_le_bytes());
+        frame.extend_from_slice(&dst_y.to_le_bytes());
+        frame.extend_from_slice(&w.to_le_bytes());
+        frame.extend_from_slice(&h.to_le_bytes());
+        frame.extend_from_slice(&src_x.to_le_bytes());
+        frame.extend_from_slice(&src_y.to_le_bytes());
+        let _ = broadcast_frame(&cb.ws_tx, &cb.on_frame, &cb.mirrors, frame);
+    }));
+}
+
+unsafe extern "C" fn cb_on_repaint(
+    userdata: *mut c_void,
+    tag: u64,
+    width: u16,
+    height: u16,
+    fb_base: *const u8,
+    stride: u32,
+) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if userdata.is_null() || fb_base.is_null() || width == 0 || height == 0 {
+            return;
+        }
+        let cb = unsafe { &*(userdata as *const CallbackState) };
+        let mirror_id = cb
+            .pending_repaints
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&tag)
+            .flatten();
+
+        let full = [XaxaRdpDirtyRect {
+            x: 0,
+            y: 0,
+            w: width,
+            h: height,
+        }];
+        let full_frame = pack_batch_frame(fb_base, stride as usize, &full);
+
+        if let Some(mid) = mirror_id {
+            if let Some(ch) = cb
+                .mirrors
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&mid)
+            {
+                let _ = ch.send(InvokeResponseBody::Raw(encode_resize_frame(width, height)));
+                if let Some(frame) = full_frame {
+                    let _ = ch.send(InvokeResponseBody::Raw(frame));
+                }
+            }
+        } else {
+            let _ = send_primary_frame(&cb.ws_tx, &cb.on_frame, encode_resize_frame(width, height));
+            if let Some(frame) = full_frame {
+                let _ = send_primary_frame(&cb.ws_tx, &cb.on_frame, frame);
+            }
+            let (dc, cl) = *cb.caps.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = cb.app.emit(
+                "rdp-capabilities",
+                RdpCapabilitiesEvent {
+                    conn_id: &cb.conn_id,
+                    display_control: dc,
+                    clipboard: cl,
+                },
+            );
+        }
+    }));
+}
+
+unsafe extern "C" fn cb_on_snapshot(
+    userdata: *mut c_void,
+    width: u16,
+    height: u16,
+    fb_base: *const u8,
+    stride: u32,
+) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if userdata.is_null() || fb_base.is_null() || width == 0 || height == 0 {
+            return;
+        }
+        let cb = unsafe { &*(userdata as *const CallbackState) };
+        let guard = cb.recorder_target.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(ref target) = *guard else {
+            return;
+        };
+        if target.width != width || target.height != height {
+            return;
+        }
+        let row_bytes = usize::from(width) * 4;
+        let stride_usize = stride as usize;
+        if stride_usize < row_bytes {
+            return;
+        }
+        let mut buf = Vec::with_capacity(row_bytes * usize::from(height));
+        for row in 0..usize::from(height) {
+            let src =
+                unsafe { std::slice::from_raw_parts(fb_base.add(row * stride_usize), row_bytes) };
+            buf.extend_from_slice(src);
+        }
+        let _ = target.frame_tx.try_send(buf);
+    }));
+}
+
+unsafe extern "C" fn cb_on_resize(userdata: *mut c_void, width: u16, height: u16) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if userdata.is_null() || width == 0 || height == 0 {
+            return;
+        }
+        let cb = unsafe { &*(userdata as *const CallbackState) };
+        if let Ok(mut sz) = cb.fb_size.lock() {
+            *sz = (width, height);
+        }
+        let _ = broadcast_frame(
+            &cb.ws_tx,
+            &cb.on_frame,
+            &cb.mirrors,
+            encode_resize_frame(width, height),
+        );
+    }));
+}
+
+unsafe extern "C" fn cb_on_cursor(
+    userdata: *mut c_void,
+    kind: u8,
+    width: u16,
+    height: u16,
+    hotspot_x: u16,
+    hotspot_y: u16,
+    rgba_data: *const u8,
+    rgba_len: usize,
+) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if userdata.is_null() {
+            return;
+        }
+        let cb = unsafe { &*(userdata as *const CallbackState) };
+        let evt = match kind {
+            XAXA_CURSOR_DEFAULT => RdpCursorEvent {
+                conn_id: &cb.conn_id,
+                kind: "default",
+                width: None,
+                height: None,
+                hotspot_x: None,
+                hotspot_y: None,
+                rgba_base64: None,
+            },
+            XAXA_CURSOR_HIDDEN => RdpCursorEvent {
+                conn_id: &cb.conn_id,
+                kind: "hidden",
+                width: None,
+                height: None,
+                hotspot_x: None,
+                hotspot_y: None,
+                rgba_base64: None,
+            },
+            XAXA_CURSOR_BITMAP if !rgba_data.is_null() && rgba_len > 0 => {
+                let bytes = unsafe { std::slice::from_raw_parts(rgba_data, rgba_len) };
+                RdpCursorEvent {
+                    conn_id: &cb.conn_id,
+                    kind: "bitmap",
+                    width: Some(width),
+                    height: Some(height),
+                    hotspot_x: Some(hotspot_x),
+                    hotspot_y: Some(hotspot_y),
+                    rgba_base64: Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
+                }
+            }
+            _ => return,
+        };
+        let _ = cb.app.emit("rdp-cursor", evt);
+    }));
+}
+
+unsafe extern "C" fn cb_on_clipboard_text(userdata: *mut c_void, utf8: *const c_char, len: usize) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if userdata.is_null() || utf8.is_null() {
+            return;
+        }
+        let cb = unsafe { &*(userdata as *const CallbackState) };
+        if !cb.clipboard_enabled.load(Ordering::Relaxed) {
+            return;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(utf8 as *const u8, len) };
+        let text = String::from_utf8_lossy(bytes).into_owned();
+        if let Ok(mut slot) = cb.local_clipboard_text.lock() {
+            *slot = Some(text.clone());
+        }
+        let text_for_os = text.clone();
+        cb.rt.spawn_blocking(move || {
+            let _ = os_clipboard_write(&text_for_os);
+        });
+        let _ = cb.app.emit(
+            "rdp-clipboard",
+            RdpClipboardEvent {
+                conn_id: &cb.conn_id,
+                text,
+            },
+        );
+    }));
+}
+
+fn png_crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320u32 & mask);
+        }
+    }
+    !crc
+}
+
+fn push_png_chunk(out: &mut Vec<u8>, tag: &[u8; 4], payload: &[u8]) {
+    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    let start = out.len();
+    out.extend_from_slice(tag);
+    out.extend_from_slice(payload);
+    let crc = png_crc32(&out[start..]);
+    out.extend_from_slice(&crc.to_be_bytes());
+}
+
+/// Converts a 24-bit or 32-bit uncompressed Windows `CF_DIB` (`BITMAPINFOHEADER`)
+/// buffer (e.g. from `Win+Shift+S` on Windows) into standard PNG bytes.
+fn dib_to_png(dib: &[u8]) -> Option<Vec<u8>> {
+    if dib.len() < 40 {
+        return None;
+    }
+    let header_size = u32::from_le_bytes(dib[0..4].try_into().ok()?) as usize;
+    if header_size < 40 || header_size > dib.len() {
+        return None;
+    }
+    let width_i32 = i32::from_le_bytes(dib[4..8].try_into().ok()?);
+    let height_i32 = i32::from_le_bytes(dib[8..12].try_into().ok()?);
+    let bpp = u16::from_le_bytes(dib[14..16].try_into().ok()?);
+    let compression = u32::from_le_bytes(dib[16..20].try_into().ok()?);
+    if width_i32 <= 0 || height_i32 == 0 || (bpp != 24 && bpp != 32) {
+        return None;
+    }
+    // BI_RGB = 0, BI_BITFIELDS = 3 (extra 12-byte color masks immediately follow 40-byte header)
+    if compression != 0 && compression != 3 {
+        return None;
+    }
+    let width = width_i32 as usize;
+    let height = height_i32.unsigned_abs() as usize;
+    if width > 8192 || height > 8192 {
+        return None;
+    }
+    let top_down = height_i32 < 0;
+    let mask_extra = if compression == 3 && header_size == 40 {
+        12usize
+    } else {
+        0usize
+    };
+    let pixel_offset = header_size.checked_add(mask_extra)?;
+    let bytes_per_px = usize::from(bpp / 8);
+    let src_stride = (width * bytes_per_px).div_ceil(4) * 4;
+    let needed = pixel_offset.checked_add(src_stride.checked_mul(height)?)?;
+    if dib.len() < needed {
+        return None;
+    }
+
+    let mut raw = Vec::with_capacity((width * 3 + 1) * height);
+    for y in 0..height {
+        let src_y = if top_down { y } else { height - 1 - y };
+        let row = &dib[pixel_offset + src_y * src_stride..pixel_offset + (src_y + 1) * src_stride];
+        raw.push(0u8); // PNG filter type 0 (None)
+        for x in 0..width {
+            let off = x * bytes_per_px;
+            // DIB stores BGR(A); PNG color type 2 expects RGB.
+            raw.push(row[off + 2]);
+            raw.push(row[off + 1]);
+            raw.push(row[off]);
+        }
+    }
+
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(&raw).ok()?;
+    let idat = encoder.finish().ok()?;
+
+    let mut png = Vec::with_capacity(64 + idat.len());
+    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&(width as u32).to_be_bytes());
+    ihdr[4..8].copy_from_slice(&(height as u32).to_be_bytes());
+    ihdr[8] = 8; // bit depth
+    ihdr[9] = 2; // RGB
+    push_png_chunk(&mut png, b"IHDR", &ihdr);
+    push_png_chunk(&mut png, b"IDAT", &idat);
+    push_png_chunk(&mut png, b"IEND", &[]);
+    Some(png)
+}
+
+unsafe extern "C" fn cb_on_clipboard_image(
+    userdata: *mut c_void,
+    is_png: u8,
+    data: *const u8,
+    len: usize,
+) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if userdata.is_null() || data.is_null() || len == 0 || len > 32 * 1024 * 1024 {
+            return;
+        }
+        let cb = unsafe { &*(userdata as *const CallbackState) };
+        if !cb.clipboard_enabled.load(Ordering::Relaxed) {
+            return;
+        }
+        let raw = unsafe { std::slice::from_raw_parts(data, len) }.to_vec();
+        cb.rt.spawn_blocking(move || {
+            let png = if is_png != 0 {
+                Some(raw)
+            } else {
+                dib_to_png(&raw)
+            };
+            if let Some(bytes) = png {
+                let _ = os_clipboard_write_png(&bytes);
+            }
+        });
+    }));
+}
+
+unsafe extern "C" fn cb_on_stats(
+    userdata: *mut c_void,
+    fps: u32,
+    wire_bytes_per_sec: u64,
+    codec: *const c_char,
+    hw_decode: u8,
+) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if userdata.is_null() {
+            return;
+        }
+        let cb = unsafe { &*(userdata as *const CallbackState) };
+        let codec_str = if codec.is_null() {
+            "GDI".to_string()
+        } else {
+            unsafe { CStr::from_ptr(codec) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        let _ = cb.app.emit(
+            "rdp-stats",
+            RdpStatsEvent {
+                conn_id: &cb.conn_id,
+                fps,
+                wire_bytes_per_sec,
+                codec: &codec_str,
+                hw_decode: hw_decode != 0,
+            },
+        );
+    }));
+}
+
+unsafe extern "C" fn cb_on_capabilities(userdata: *mut c_void, disp_ready: u8, clip_ready: u8) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if userdata.is_null() {
+            return;
+        }
+        let cb = unsafe { &*(userdata as *const CallbackState) };
+        let dc = disp_ready != 0;
+        let cl = clip_ready != 0;
+        if let Ok(mut caps) = cb.caps.lock() {
+            *caps = (dc, cl);
+        }
+        let _ = cb.app.emit(
+            "rdp-capabilities",
+            RdpCapabilitiesEvent {
+                conn_id: &cb.conn_id,
+                display_control: dc,
+                clipboard: cl,
+            },
+        );
+    }));
+}
+
+// ---------- Ownership Wrapper (Guarantees Zero UAF / Zero Leaks) ----------
+
+#[derive(Clone, Copy)]
+struct SendSessionPtr(*mut XaxaRdpSession);
+unsafe impl Send for SendSessionPtr {}
+unsafe impl Sync for SendSessionPtr {}
+
+impl SendSessionPtr {
+    fn raw(self) -> *mut XaxaRdpSession {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SendCbPtr(*const CallbackState);
+unsafe impl Send for SendCbPtr {}
+
+impl SendCbPtr {
+    fn raw(self) -> *const CallbackState {
+        self.0
+    }
+}
+
+struct FreeRdpHandle {
+    sess: SendSessionPtr,
+    cb_raw: SendCbPtr,
+    loop_thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl FreeRdpHandle {
+    fn raw(&self) -> *mut XaxaRdpSession {
+        self.sess.0
+    }
+}
+
+impl Drop for FreeRdpHandle {
+    fn drop(&mut self) {
+        let sess = self.sess;
+        let cb_raw = self.cb_raw;
+        let thread = self.loop_thread.take();
+        unsafe {
+            xaxa_freerdp_request_stop(sess.raw());
+        }
+        let _ = std::thread::Builder::new()
+            .name("xaxa-rdp-cleanup".into())
+            .spawn(move || {
+                if let Some(th) = thread {
+                    let _ = th.join();
+                }
+                unsafe {
+                    xaxa_freerdp_free(sess.raw());
+                    drop(Arc::from_raw(cb_raw.raw()));
+                }
+            });
+    }
+}
+
+struct AbortOnDrop(Option<tokio::task::JoinHandle<()>>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        if let Some(t) = self.0.take() {
+            t.abort();
+        }
+    }
+}
+
+// ---------- Helpers ----------
+
+fn quality_code(quality: Option<&str>) -> u8 {
+    match quality.map(str::trim) {
+        Some("lan") => XAXA_QUALITY_LAN,
+        Some("low") => XAXA_QUALITY_LOW,
+        _ => XAXA_QUALITY_BALANCED,
+    }
+}
+
+fn cbuf_to_string(buf: &[c_char]) -> String {
+    let bytes: &[u8] = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len()) };
+    let nul = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    String::from_utf8_lossy(&bytes[..nul]).into_owned()
+}
+
+fn send_input_to_freerdp(sess: *mut XaxaRdpSession, input: RdpInput) {
+    match input {
+        RdpInput::Pointer {
+            x,
+            y,
+            buttons,
+            wheel_delta,
+            wheel_x,
+        } => unsafe {
+            xaxa_freerdp_send_pointer(sess, x, y, buttons, wheel_delta, wheel_x);
+        },
+        RdpInput::Key {
+            scancode,
+            extended,
+            down,
+        } => unsafe {
+            xaxa_freerdp_send_key(sess, scancode, u8::from(extended), u8::from(down));
+        },
+        RdpInput::UnicodeKey { ch, down } => {
+            let mut units = [0u16; 2];
+            for unit in ch.encode_utf16(&mut units).iter().copied() {
+                unsafe {
+                    xaxa_freerdp_send_unicode(sess, unit, u8::from(down));
+                }
+            }
+        }
+        RdpInput::TypeText(text) => {
+            let mut units = [0u16; 2];
+            for ch in text.chars() {
+                match ch {
+                    '\r' => {}
+                    '\n' => unsafe {
+                        xaxa_freerdp_send_key(sess, 0x1C, 0, 1);
+                        xaxa_freerdp_send_key(sess, 0x1C, 0, 0);
+                    },
+                    '\t' => unsafe {
+                        xaxa_freerdp_send_key(sess, 0x0F, 0, 1);
+                        xaxa_freerdp_send_key(sess, 0x0F, 0, 0);
+                    },
+                    c => {
+                        for unit in c.encode_utf16(&mut units).iter().copied() {
+                            unsafe {
+                                xaxa_freerdp_send_unicode(sess, unit, 1);
+                                xaxa_freerdp_send_unicode(sess, unit, 0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        RdpInput::SyncLocks {
+            scroll_lock,
+            num_lock,
+            caps_lock,
+        } => unsafe {
+            xaxa_freerdp_sync_locks(
+                sess,
+                u8::from(scroll_lock),
+                u8::from(num_lock),
+                u8::from(caps_lock),
+            );
+        },
+        RdpInput::ReleaseAll => unsafe {
+            xaxa_freerdp_release_all(sess);
+        },
+    }
+}
+
+// ---------- Entry Point Called From `rdp_connect` ----------
+
+pub(crate) async fn connect_embedded(
+    app: &AppHandle,
+    state: &RdpManager,
+    ssh: &SshState,
+    opts: ConnectOpts,
+    jump_profile_id: Option<String>,
+    on_frame: Channel<InvokeResponseBody>,
+) -> CmdResult<RdpConnectResult> {
+    let ConnectOpts {
+        host,
+        port,
+        username,
+        domain,
+        width,
+        height,
+        scale_factor,
+        quality,
+        clipboard,
+        audio,
+        microphone,
+        shared_folder,
+        keyboard_layout,
+        enable_server_pointer,
+        password,
+        typed_secret,
+        save_secret,
+        profile_id,
+        view_only,
+        owned_ssh_conn_id: _,
+    } = opts;
+
+    let pin = crate::tls::cert_pin(rdp_cert_pin_key(&host, port)).await;
+    let previous = pin.clone().unwrap_or_default();
+
+    let (connect_host, connect_port, owned_ssh_conn_id, jump_proxy_task) = if let Some(jump_id) =
+        jump_profile_id
+    {
+        let (mut remote_stream, ssh_conn_id) =
+            ssh::open_direct_tcpip_via_jump(app, ssh, &jump_id, &host, port).await?;
+        let listener = match TcpListener::bind("127.0.0.1:0").await {
+            Ok(l) => l,
+            Err(e) => {
+                let _ = ssh::ssh_disconnect(app.clone(), ssh_conn_id).await;
+                return Err(e.to_string());
+            }
+        };
+        let local_port = match listener.local_addr() {
+            Ok(addr) => addr.port(),
+            Err(e) => {
+                let _ = ssh::ssh_disconnect(app.clone(), ssh_conn_id).await;
+                return Err(e.to_string());
+            }
+        };
+        let proxy_task = tokio::spawn(async move {
+            if let Ok((mut local_stream, _)) = listener.accept().await {
+                let _ = local_stream.set_nodelay(true);
+                let _ = tokio::io::copy_bidirectional(&mut local_stream, &mut remote_stream).await;
+            }
+        });
+        (
+            "127.0.0.1".to_string(),
+            local_port,
+            Some(ssh_conn_id),
+            Some(proxy_task),
+        )
+    } else {
+        (host.clone(), port, None, None)
+    };
+
+    let cleanup_jump = |proxy: Option<tokio::task::JoinHandle<()>>,
+                        cid: Option<String>,
+                        app_c: AppHandle| async move {
+        if let Some(t) = proxy {
+            t.abort();
+        }
+        if let Some(id) = cid {
+            let _ = ssh::ssh_disconnect(app_c, id).await;
+        }
+    };
+
+    let conn_id = uuid::Uuid::new_v4().to_string();
+    let on_frame_shared = Arc::new(StdMutex::new(on_frame));
+    let ws_tx_shared: Arc<StdMutex<Option<mpsc::Sender<Vec<u8>>>>> = Arc::new(StdMutex::new(None));
+    let ws_server_shared: Arc<StdMutex<Option<DesktopWsServer>>> = Arc::new(StdMutex::new(None));
+    let mirrors_shared: Arc<StdMutex<HashMap<String, Channel<InvokeResponseBody>>>> =
+        Arc::new(StdMutex::new(HashMap::new()));
+
+    let cb_state = Arc::new(CallbackState {
+        app: app.clone(),
+        rt: tokio::runtime::Handle::current(),
+        conn_id: conn_id.clone(),
+        ws_tx: ws_tx_shared.clone(),
+        on_frame: on_frame_shared.clone(),
+        mirrors: mirrors_shared.clone(),
+        fb_size: StdMutex::new((width, height)),
+        caps: StdMutex::new((false, false)),
+        local_clipboard_text: StdMutex::new(None),
+        clipboard_enabled: AtomicBool::new(clipboard),
+        next_repaint_tag: AtomicU64::new(1),
+        pending_repaints: StdMutex::new(HashMap::new()),
+        recorder_target: StdMutex::new(None),
+    });
+
+    let c_host = CString::new(connect_host.as_str()).map_err(|_| "err.profile.host".to_string())?;
+    let c_user = CString::new(username.as_str()).map_err(|_| "err.profile.username".to_string())?;
+    let c_pass = CString::new(password.as_str()).map_err(|_| "err.rdp.handshake".to_string())?;
+    let c_domain = domain.as_deref().and_then(|d| CString::new(d).ok());
+    let c_pin = pin.as_deref().and_then(|p| CString::new(p).ok());
+    let c_share = shared_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|f| !f.is_empty() && !f.chars().any(char::is_control))
+        .and_then(|f| CString::new(f).ok());
+
+    let cb_raw = SendCbPtr(Arc::into_raw(cb_state.clone()));
+    let qual = quality_code(quality.as_deref());
+    let sf = scale_factor.unwrap_or(100);
+    let kbd = keyboard_layout.unwrap_or(0);
+    let audio_on = audio.unwrap_or(true);
+    let mic_on = microphone.unwrap_or(false);
+    let ptr_on = enable_server_pointer.unwrap_or(true);
+
+    let hs_res = tokio::task::spawn_blocking(move || {
+        let cfg = XaxaRdpConfig {
+            host: c_host.as_ptr(),
+            port: connect_port,
+            username: c_user.as_ptr(),
+            password: c_pass.as_ptr(),
+            domain: c_domain.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            pinned_cert_fp: c_pin.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            shared_folder: c_share.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            width: u32::from(width),
+            height: u32::from(height),
+            scale_factor: sf,
+            keyboard_layout: kbd,
+            quality: qual,
+            clipboard: u8::from(clipboard),
+            audio: u8::from(audio_on),
+            microphone: u8::from(mic_on),
+            enable_server_pointer: u8::from(ptr_on),
+        };
+        let cbs = XaxaRdpCallbacks {
+            userdata: cb_raw.raw() as *mut c_void,
+            on_paint_batch: Some(cb_on_paint_batch),
+            on_yuv420_rect: Some(cb_on_yuv420_rect),
+            on_yuv444_rect: Some(cb_on_yuv444_rect),
+            on_copy_rect: Some(cb_on_copy_rect),
+            on_repaint: Some(cb_on_repaint),
+            on_snapshot: Some(cb_on_snapshot),
+            on_resize: Some(cb_on_resize),
+            on_cursor: Some(cb_on_cursor),
+            on_clipboard_text: Some(cb_on_clipboard_text),
+            on_clipboard_image: Some(cb_on_clipboard_image),
+            on_capabilities: Some(cb_on_capabilities),
+            on_stats: Some(cb_on_stats),
+        };
+
+        let sess = unsafe { xaxa_freerdp_new(&cfg, &cbs) };
+        if sess.is_null() {
+            unsafe {
+                drop(Arc::from_raw(cb_raw.raw()));
+            }
+            return Err("failed to initialize FreeRDP 3 context".to_string());
+        }
+
+        let mut out = XaxaRdpConnectOut::default();
+        let status = unsafe { xaxa_freerdp_connect(sess, &mut out) };
+        if status == XAXA_RDP_OK {
+            Ok(Ok((SendSessionPtr(sess), cb_raw, out.width, out.height)))
+        } else {
+            unsafe {
+                xaxa_freerdp_free(sess);
+                drop(Arc::from_raw(cb_raw.raw()));
+            }
+            Ok(Err(out))
+        }
+    })
+    .await;
+
+    let (sess_ptr, cb_raw, actual_w, actual_h) = match hs_res {
+        Ok(Ok(Ok(tuple))) => tuple,
+        Ok(Ok(Err(out))) => {
+            cleanup_jump(jump_proxy_task, owned_ssh_conn_id, app.clone()).await;
+            return match out.status {
+                XAXA_RDP_AUTH_FAILED => Ok(RdpConnectResult::AuthFailed {
+                    message: cbuf_to_string(&out.error_msg),
+                }),
+                XAXA_RDP_CERT_UNTRUSTED => Ok(RdpConnectResult::CertUntrusted {
+                    host,
+                    port,
+                    fingerprint: cbuf_to_string(&out.cert_fp),
+                    reason: "unknownCa",
+                    previous,
+                }),
+                _ => {
+                    let msg = cbuf_to_string(&out.error_msg);
+                    Err(crate::err!("err.rdp.handshake", error = msg))
+                }
+            };
+        }
+        Ok(Err(e)) => {
+            cleanup_jump(jump_proxy_task, owned_ssh_conn_id, app.clone()).await;
+            return Err(crate::err!("err.rdp.handshake", error = e));
+        }
+        Err(e) => {
+            cleanup_jump(jump_proxy_task, owned_ssh_conn_id, app.clone()).await;
+            return Err(crate::err!("err.rdp.handshake", error = e));
+        }
+    };
+
+    if let Ok(mut sz) = cb_state.fb_size.lock() {
+        *sz = (actual_w, actual_h);
+    }
+
+    if save_secret
+        && typed_secret
+        && let Some(pid) = profile_id
+    {
+        ssh::save_secret(Some(pid), Some(password)).await;
+    }
+
+    let (input_tx, mut input_rx) = mpsc::channel::<RdpInput>(INPUT_QUEUE_CAP);
+    let (control_tx, mut control_rx) = mpsc::unbounded_channel::<RdpControl>();
+    let (loop_done_tx, mut loop_done_rx) = oneshot::channel::<Option<String>>();
+
+    let thread_name = format!("xaxa-rdp-{}", &conn_id[..conn_id.len().min(8)]);
+    let loop_thread = match std::thread::Builder::new()
+        .name(thread_name)
+        .spawn(move || {
+            let mut err_code: u32 = 0;
+            let mut err_buf = [0 as c_char; 256];
+            unsafe {
+                xaxa_freerdp_run_loop(
+                    sess_ptr.raw(),
+                    &mut err_code,
+                    err_buf.as_mut_ptr(),
+                    err_buf.len(),
+                );
+            }
+            let reason = if err_code != 0 {
+                let msg = cbuf_to_string(&err_buf);
+                if msg.is_empty() {
+                    Some(format!("RDP error 0x{err_code:08x}"))
+                } else {
+                    Some(msg)
+                }
+            } else {
+                None
+            };
+            let _ = loop_done_tx.send(reason);
+        }) {
+        Ok(th) => th,
+        Err(e) => {
+            unsafe {
+                xaxa_freerdp_request_stop(sess_ptr.raw());
+                xaxa_freerdp_free(sess_ptr.raw());
+                drop(Arc::from_raw(cb_raw.raw()));
+            }
+            cleanup_jump(jump_proxy_task, owned_ssh_conn_id, app.clone()).await;
+            return Err(e.to_string());
+        }
+    };
+
+    let freerdp_handle = FreeRdpHandle {
+        sess: sess_ptr,
+        cb_raw,
+        loop_thread: Some(loop_thread),
+    };
+
+    let task_conn_id = conn_id.clone();
+    let task_app = app.clone();
+    let task_cb = cb_state.clone();
+    let task_ws_tx = ws_tx_shared.clone();
+    let task_ws_server = ws_server_shared.clone();
+
+    let mut sessions = state.sessions.lock().unwrap();
+    let session_task = tokio::spawn(async move {
+        let handle = freerdp_handle;
+        let _jump_proxy = AbortOnDrop(jump_proxy_task);
+        let mut recorder: Option<RdpRecorder> = None;
+        let mut record_tick = tokio::time::interval(Duration::from_millis(66));
+        record_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+        let reason: Option<String> = loop {
+            tokio::select! {
+                done = &mut loop_done_rx => {
+                    break done.ok().flatten();
+                }
+                maybe_input = input_rx.recv() => {
+                    let Some(inp) = maybe_input else {
+                        break None;
+                    };
+                    send_input_to_freerdp(handle.raw(), inp);
+                }
+                _ = record_tick.tick(), if recorder.is_some() => unsafe {
+                    xaxa_freerdp_request_snapshot(handle.raw());
+                },
+                Some(ctrl) = control_rx.recv() => {
+                    match ctrl {
+                        RdpControl::Resize { width, height, scale_factor } => unsafe {
+                            xaxa_freerdp_resize(handle.raw(), width, height, scale_factor.unwrap_or(100));
+                        },
+                        RdpControl::SetMonitors(monitors) => {
+                            let ffi_mons: Vec<XaxaRdpMonitor> = monitors
+                                .iter()
+                                .map(|m| XaxaRdpMonitor {
+                                    left: m.left,
+                                    top: m.top,
+                                    width: m.width,
+                                    height: m.height,
+                                    scale_factor: m.scale_factor.unwrap_or(100),
+                                    is_primary: u8::from(m.is_primary),
+                                })
+                                .collect();
+                            if !ffi_mons.is_empty() {
+                                unsafe {
+                                    xaxa_freerdp_set_monitors(handle.raw(), ffi_mons.as_ptr(), ffi_mons.len());
+                                }
+                            }
+                        }
+                        RdpControl::ClipboardSend(text) => {
+                            if task_cb.clipboard_enabled.load(Ordering::Relaxed) {
+                                if let Ok(mut slot) = task_cb.local_clipboard_text.lock() {
+                                    *slot = Some(text.clone());
+                                }
+                                let bytes = text.as_bytes();
+                                unsafe {
+                                    xaxa_freerdp_clipboard_send(
+                                        handle.raw(),
+                                        bytes.as_ptr() as *const c_char,
+                                        bytes.len(),
+                                    );
+                                }
+                            }
+                        }
+                        RdpControl::ClipboardSyncIfChanged(text) => {
+                            if task_cb.clipboard_enabled.load(Ordering::Relaxed) && !text.is_empty() {
+                                let should_send = {
+                                    let mut slot = task_cb
+                                        .local_clipboard_text
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner());
+                                    if slot.as_deref() == Some(text.as_str()) {
+                                        false
+                                    } else {
+                                        *slot = Some(text.clone());
+                                        true
+                                    }
+                                };
+                                if should_send {
+                                    let bytes = text.as_bytes();
+                                    unsafe {
+                                        xaxa_freerdp_clipboard_send(
+                                            handle.raw(),
+                                            bytes.as_ptr() as *const c_char,
+                                            bytes.len(),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        RdpControl::SetClipboard(enabled) => {
+                            task_cb.clipboard_enabled.store(enabled, Ordering::Relaxed);
+                            unsafe {
+                                xaxa_freerdp_set_clipboard_enabled(handle.raw(), u8::from(enabled));
+                            }
+                        }
+                        RdpControl::SetAudioMuted(muted) => unsafe {
+                            xaxa_freerdp_set_audio_muted(handle.raw(), u8::from(muted));
+                        },
+                        RdpControl::StartRecord { path } => {
+                            *task_cb.recorder_target.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                            if let Some(old) = recorder.take() {
+                                tokio::task::spawn_blocking(move || old.stop());
+                            }
+                            let (rw, rh) = *task_cb.fb_size.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Ok(rec) = RdpRecorder::start(&path, rw, rh) {
+                                *task_cb.recorder_target.lock().unwrap_or_else(|e| e.into_inner()) =
+                                    Some(RecorderTarget {
+                                        width: rec.width,
+                                        height: rec.height,
+                                        frame_tx: rec.frame_tx.clone(),
+                                    });
+                                recorder = Some(rec);
+                            }
+                        }
+                        RdpControl::StopRecord => {
+                            *task_cb.recorder_target.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                            if let Some(rec) = recorder.take() {
+                                tokio::task::spawn_blocking(move || rec.stop());
+                            }
+                        }
+                        RdpControl::RepaintFull { mirror_id } => {
+                            let tag = task_cb.next_repaint_tag.fetch_add(1, Ordering::Relaxed);
+                            task_cb
+                                .pending_repaints
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .insert(tag, mirror_id);
+                            unsafe {
+                                xaxa_freerdp_request_repaint(handle.raw(), tag);
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
+        *task_cb
+            .recorder_target
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        if let Some(rec) = recorder.take() {
+            tokio::task::spawn_blocking(move || rec.stop());
+        }
+        drop(_jump_proxy);
+        drop(handle);
+
+        if let Some(srv) = task_ws_server.lock().unwrap().take() {
+            srv.stop();
+        }
+        *task_ws_tx.lock().unwrap() = None;
+
+        let removed = task_app.state::<RdpManager>().take(&task_conn_id);
+        close_monitor_windows_for(&task_app, &task_conn_id);
+        if let Some(session) = removed {
+            if let Some(ssh_cid) = session.owned_ssh_conn_id {
+                let _ = ssh::ssh_disconnect(task_app.clone(), ssh_cid).await;
+            }
+            let _ = task_app.emit(
+                "rdp-closed",
+                RdpClosedEvent {
+                    conn_id: &task_conn_id,
+                    reason,
+                },
+            );
+        }
+    });
+
+    let handle = RdpSessionHandle {
+        input_tx,
+        control_tx,
+        on_frame: on_frame_shared,
+        ws_tx: ws_tx_shared,
+        ws_server: ws_server_shared,
+        mirrors: mirrors_shared,
+        view_only,
+        session_task,
+        owned_ssh_conn_id,
+    };
+    sessions.insert(conn_id.clone(), handle);
+
+    Ok(RdpConnectResult::Connected {
+        conn_id,
+        width: actual_w,
+        height: actual_h,
+        name: host,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vnc::OP_RECT;
+
+    #[test]
+    fn pack_batch_frame_single_rect_emits_op_rect() {
+        let stride = 16usize; // 4px wide
+        let mut fb = vec![0u8; stride * 3];
+        for y in 0..3usize {
+            for x in 0..4usize {
+                let off = y * stride + x * 4;
+                fb[off] = (x * 10) as u8;
+                fb[off + 1] = (y * 20) as u8;
+                fb[off + 2] = 0x55;
+                fb[off + 3] = 0x00;
+            }
+        }
+        let rects = [XaxaRdpDirtyRect {
+            x: 1,
+            y: 1,
+            w: 2,
+            h: 2,
+        }];
+        let frame = pack_batch_frame(fb.as_ptr(), stride, &rects).unwrap();
+        assert_eq!(frame.len(), 9 + 2 * 2 * 4);
+        assert_eq!(frame[0], OP_RECT);
+        assert_eq!(u16::from_le_bytes([frame[1], frame[2]]), 1);
+        assert_eq!(u16::from_le_bytes([frame[3], frame[4]]), 1);
+        assert_eq!(u16::from_le_bytes([frame[5], frame[6]]), 2);
+        assert_eq!(u16::from_le_bytes([frame[7], frame[8]]), 2);
+        assert_eq!(
+            &frame[9..],
+            &[
+                10, 20, 0x55, 0x00, 20, 20, 0x55, 0x00, 10, 40, 0x55, 0x00, 20, 40, 0x55, 0x00,
+            ]
+        );
+    }
+
+    #[test]
+    fn pack_batch_frame_multiple_rects_emits_op_rect_batch() {
+        let stride = 16usize; // 4px wide
+        let mut fb = vec![0u8; stride * 2];
+        // pixel (0,0) = [1,2,3,4], pixel (2,1) = [5,6,7,8]
+        fb[0..4].copy_from_slice(&[1, 2, 3, 4]);
+        fb[stride + 8..stride + 12].copy_from_slice(&[5, 6, 7, 8]);
+
+        let rects = [
+            XaxaRdpDirtyRect {
+                x: 0,
+                y: 0,
+                w: 1,
+                h: 1,
+            },
+            XaxaRdpDirtyRect {
+                x: 2,
+                y: 1,
+                w: 1,
+                h: 1,
+            },
+        ];
+        let frame = pack_batch_frame(fb.as_ptr(), stride, &rects).unwrap();
+        assert_eq!(frame[0], OP_RECT_BATCH);
+        assert_eq!(u16::from_le_bytes([frame[1], frame[2]]), 2);
+        // Rect 0: header (8) + 4 bytes
+        assert_eq!(u16::from_le_bytes([frame[3], frame[4]]), 0);
+        assert_eq!(u16::from_le_bytes([frame[5], frame[6]]), 0);
+        assert_eq!(u16::from_le_bytes([frame[7], frame[8]]), 1);
+        assert_eq!(u16::from_le_bytes([frame[9], frame[10]]), 1);
+        assert_eq!(&frame[11..15], &[1, 2, 3, 4]);
+        // Rect 1: header (8) + 4 bytes
+        assert_eq!(u16::from_le_bytes([frame[15], frame[16]]), 2);
+        assert_eq!(u16::from_le_bytes([frame[17], frame[18]]), 1);
+        assert_eq!(u16::from_le_bytes([frame[19], frame[20]]), 1);
+        assert_eq!(u16::from_le_bytes([frame[21], frame[22]]), 1);
+        assert_eq!(&frame[23..27], &[5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn quality_code_maps_presets() {
+        assert_eq!(quality_code(Some("lan")), XAXA_QUALITY_LAN);
+        assert_eq!(quality_code(Some("low")), XAXA_QUALITY_LOW);
+        assert_eq!(quality_code(Some("balanced")), XAXA_QUALITY_BALANCED);
+        assert_eq!(quality_code(None), XAXA_QUALITY_BALANCED);
+    }
+
+    #[test]
+    fn cbuf_to_string_stops_at_nul() {
+        let mut buf = [0 as c_char; 16];
+        for (i, b) in b"hello\0world".iter().enumerate() {
+            buf[i] = *b as c_char;
+        }
+        assert_eq!(cbuf_to_string(&buf), "hello");
+    }
+
+    #[test]
+    fn dib_to_png_converts_32bit_windows_dib_to_valid_png() {
+        // Minimal 2x2 32-bit bottom-up BI_RGB DIB
+        let mut dib = vec![0u8; 40 + 2 * 2 * 4];
+        dib[0..4].copy_from_slice(&40u32.to_le_bytes());
+        dib[4..8].copy_from_slice(&2i32.to_le_bytes());
+        dib[8..12].copy_from_slice(&2i32.to_le_bytes());
+        dib[12..14].copy_from_slice(&1u16.to_le_bytes());
+        dib[14..16].copy_from_slice(&32u16.to_le_bytes());
+        let png = dib_to_png(&dib).expect("valid PNG");
+        assert_eq!(&png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+        assert_eq!(&png[12..16], b"IHDR");
+        assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
+    }
+
+    #[test]
+    fn c_bridge_session_new_configure_and_free_roundtrip() {
+        let host = CString::new("127.0.0.1").unwrap();
+        let user = CString::new("testuser").unwrap();
+        let pass = CString::new("testpass").unwrap();
+        let domain = CString::new("WORKGROUP").unwrap();
+        let pin = CString::new("AA:BB:CC:DD:EE:FF").unwrap();
+        let share = CString::new("/tmp").unwrap();
+
+        let cfg = XaxaRdpConfig {
+            host: host.as_ptr(),
+            port: 3389,
+            username: user.as_ptr(),
+            password: pass.as_ptr(),
+            domain: domain.as_ptr(),
+            pinned_cert_fp: pin.as_ptr(),
+            shared_folder: share.as_ptr(),
+            width: 1920,
+            height: 1080,
+            scale_factor: 125,
+            keyboard_layout: 0,
+            quality: XAXA_QUALITY_LAN,
+            clipboard: 1,
+            audio: 1,
+            microphone: 1,
+            enable_server_pointer: 1,
+        };
+        let cbs = XaxaRdpCallbacks {
+            userdata: std::ptr::null_mut(),
+            on_paint_batch: None,
+            on_yuv420_rect: None,
+            on_yuv444_rect: None,
+            on_copy_rect: None,
+            on_repaint: None,
+            on_snapshot: None,
+            on_resize: None,
+            on_cursor: None,
+            on_clipboard_text: None,
+            on_clipboard_image: None,
+            on_capabilities: None,
+            on_stats: None,
+        };
+
+        let sess = unsafe { xaxa_freerdp_new(&cfg, &cbs) };
+        assert!(!sess.is_null(), "xaxa_freerdp_new returned NULL");
+        unsafe {
+            xaxa_freerdp_send_pointer(sess, 100, 200, 1, 120, 0);
+            xaxa_freerdp_send_pointer(sess, 105, 205, 1, 0, 0);
+            xaxa_freerdp_send_key(sess, 0x1E, 0, 1);
+            xaxa_freerdp_send_unicode(sess, 'ğ' as u16, 1);
+            xaxa_freerdp_sync_locks(sess, 0, 1, 0);
+            xaxa_freerdp_resize(sess, 2560, 1440, 100);
+            xaxa_freerdp_clipboard_send(sess, b"hi".as_ptr() as *const c_char, 2);
+            xaxa_freerdp_set_clipboard_enabled(sess, 0);
+            xaxa_freerdp_set_audio_muted(sess, 1);
+            xaxa_freerdp_request_repaint(sess, 1);
+            xaxa_freerdp_request_snapshot(sess);
+            xaxa_freerdp_request_snapshot(sess);
+            xaxa_freerdp_release_all(sess);
+            xaxa_freerdp_request_stop(sess);
+            xaxa_freerdp_free(sess);
+        }
+    }
+}

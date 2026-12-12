@@ -1,0 +1,319 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import DesktopMonitorWindow from "./DesktopMonitorWindow.svelte";
+import { clearMocks, expectAccessibleNames, mockApi } from "./test-utils";
+
+type Internals = { runCallback: (id: number, data: unknown) => void };
+const internals = () => (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
+
+interface MockCanvasCtx {
+  putImageData: ReturnType<typeof vi.fn>;
+  createImageData: ReturnType<typeof vi.fn>;
+  drawImage: ReturnType<typeof vi.fn>;
+  clearRect: ReturnType<typeof vi.fn>;
+}
+
+function makeRectFrame(x: number, y: number, w: number, h: number, rgba: number[]): Uint8Array {
+  const buf = new Uint8Array(9 + w * h * 4);
+  const view = new DataView(buf.buffer);
+  view.setUint8(0, 1);
+  view.setUint16(1, x, true);
+  view.setUint16(3, y, true);
+  view.setUint16(5, w, true);
+  view.setUint16(7, h, true);
+  buf.set(rgba, 9);
+  return buf;
+}
+
+function makeCopyRectFrame(dstX: number, dstY: number, w: number, h: number, srcX: number, srcY: number): Uint8Array {
+  const buf = new Uint8Array(13);
+  const view = new DataView(buf.buffer);
+  view.setUint8(0, 2);
+  view.setUint16(1, dstX, true);
+  view.setUint16(3, dstY, true);
+  view.setUint16(5, w, true);
+  view.setUint16(7, h, true);
+  view.setUint16(9, srcX, true);
+  view.setUint16(11, srcY, true);
+  return buf;
+}
+
+function makeResizeFrame(w: number, h: number): Uint8Array {
+  const buf = new Uint8Array(5);
+  const view = new DataView(buf.buffer);
+  view.setUint8(0, 3);
+  view.setUint16(1, w, true);
+  view.setUint16(3, h, true);
+  return buf;
+}
+
+describe("DesktopMonitorWindow", () => {
+  let ctxMap: WeakMap<HTMLCanvasElement, MockCanvasCtx>;
+  let createdCanvases: HTMLCanvasElement[];
+  let ctxSpy: ReturnType<typeof vi.spyOn>;
+  let closeSpy: ReturnType<typeof vi.spyOn>;
+
+  function getMockCtx(el: HTMLCanvasElement): MockCanvasCtx {
+    let ctx = ctxMap.get(el);
+    if (!ctx) {
+      ctx = {
+        putImageData: vi.fn(),
+        createImageData: vi.fn((w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) })),
+        drawImage: vi.fn(),
+        clearRect: vi.fn(),
+      };
+      ctxMap.set(el, ctx);
+      createdCanvases.push(el);
+    }
+    return ctx;
+  }
+
+  beforeEach(() => {
+    ctxMap = new WeakMap();
+    createdCanvases = [];
+    ctxSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+      return getMockCtx(this) as unknown as CanvasRenderingContext2D;
+    });
+    closeSpy = vi.spyOn(window, "close").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    cleanup();
+    ctxSpy.mockRestore();
+    closeSpy.mockRestore();
+    clearMocks();
+  });
+
+  it("attaches RDP mirror via rdp_add_mirror on mount and removes it via rdp_remove_mirror on unmount", () => {
+    const m = mockApi({
+      rdp_add_mirror: () => undefined,
+      rdp_remove_mirror: () => undefined,
+    });
+
+    const { container, unmount } = render(DesktopMonitorWindow, {
+      connId: "rdp-42",
+      idx: 1,
+      ox: 1920,
+      oy: 0,
+      vw: 2560,
+      vh: 1440,
+    });
+
+    const canvas = container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement;
+    expect(canvas).toBeTruthy();
+    expect(canvas.width).toBe(2560);
+    expect(canvas.height).toBe(1440);
+
+    const addCalls = m.argsOf("rdp_add_mirror");
+    expect(addCalls).toHaveLength(1);
+    expect(addCalls[0].connId).toBe("rdp-42");
+    expect(addCalls[0].mirrorId).toMatch(/^mon-1-[a-z0-9]+$/);
+    expect((addCalls[0].onFrame as { id: number }).id).toEqual(expect.any(Number));
+    expect(m.argsOf("rdp_remove_mirror")).toHaveLength(0);
+
+    unmount();
+
+    expect(m.argsOf("rdp_remove_mirror")).toEqual([
+      { connId: "rdp-42", mirrorId: addCalls[0].mirrorId },
+    ]);
+  });
+
+  it("receives op=1 dirty rect, op=2 copyRect, and op=3 resize frames and blits only the (ox, oy, vw, vh) slice", () => {
+    let channelId = -1;
+    mockApi({
+      rdp_add_mirror: (args) => {
+        channelId = (args.onFrame as { id: number }).id;
+      },
+      rdp_remove_mirror: () => undefined,
+    });
+
+    const { container } = render(DesktopMonitorWindow, {
+      connId: "rdp-1",
+      idx: 1,
+      ox: 1920,
+      oy: 100,
+      vw: 1280,
+      vh: 720,
+    });
+
+    const visibleCanvas = container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement;
+    const visibleCtx = getMockCtx(visibleCanvas);
+
+    // 1) op=1 completely outside monitor slice [1920..3200, 100..820] -> updates fbCanvas only, does NOT blit visible canvas
+    const outsideRgba = new Array(2 * 2 * 4).fill(255);
+    internals().runCallback(channelId, { index: 0, message: makeRectFrame(100, 50, 2, 2, outsideRgba).buffer });
+
+    const fbCanvas = createdCanvases.find((c) => c !== visibleCanvas) as HTMLCanvasElement;
+    expect(fbCanvas).toBeTruthy();
+    const fbCtx = getMockCtx(fbCanvas);
+    expect(fbCtx.putImageData).toHaveBeenCalledTimes(1);
+    expect(fbCtx.putImageData.mock.calls[0].slice(1)).toEqual([100, 50]);
+    expect(visibleCtx.drawImage).not.toHaveBeenCalled();
+
+    // 2) op=1 partially overlapping left/top edge of slice: rect [1910..1940, 90..120]
+    //    Intersection with [1920..3200, 100..820] is [1920..1940, 100..120] => bw=20, bh=20, dst=(0, 0)
+    const partialRgba = new Array(30 * 30 * 4).fill(128);
+    internals().runCallback(channelId, { index: 1, message: makeRectFrame(1910, 90, 30, 30, partialRgba).buffer });
+    expect(fbCtx.putImageData).toHaveBeenCalledTimes(2);
+    expect(visibleCtx.drawImage).toHaveBeenCalledTimes(1);
+    expect(visibleCtx.drawImage).toHaveBeenLastCalledWith(fbCanvas, 1920, 100, 20, 20, 0, 0, 20, 20);
+
+    // 3) op=1 fully inside slice: rect [2000..2004, 250..253] => dst=(80, 150)
+    const insideRgba = new Array(4 * 3 * 4).fill(64);
+    internals().runCallback(channelId, { index: 2, message: makeRectFrame(2000, 250, 4, 3, insideRgba).buffer });
+    expect(visibleCtx.drawImage).toHaveBeenCalledTimes(2);
+    expect(visibleCtx.drawImage).toHaveBeenLastCalledWith(fbCanvas, 2000, 250, 4, 3, 80, 150, 4, 3);
+
+    // 4) op=2 copyRect into slice: dst [2100..2150, 300..340] from src [2000..2050, 200..240]
+    internals().runCallback(channelId, { index: 3, message: makeCopyRectFrame(2100, 300, 50, 40, 2000, 200).buffer });
+    expect(fbCtx.drawImage).toHaveBeenCalledWith(fbCanvas, 2000, 200, 50, 40, 2100, 300, 50, 40);
+    expect(visibleCtx.drawImage).toHaveBeenCalledTimes(3);
+    expect(visibleCtx.drawImage).toHaveBeenLastCalledWith(fbCanvas, 2100, 300, 50, 40, 180, 200, 50, 40);
+
+    // 5) op=3 resize frame resets offscreen framebuffer dimensions and clears visible canvas
+    internals().runCallback(channelId, { index: 4, message: makeResizeFrame(3840, 1440).buffer });
+    expect(fbCanvas.width).toBe(3840);
+    expect(fbCanvas.height).toBe(1440);
+    expect(visibleCtx.clearRect).toHaveBeenCalledWith(0, 0, 1280, 720);
+    expect(visibleCanvas.width).toBe(1280);
+    expect(visibleCanvas.height).toBe(720);
+  });
+
+  it("translates mouse pointer coordinates by (+ox, +oy) and sends raw RDP button bitmask", async () => {
+    const m = mockApi({
+      rdp_add_mirror: () => undefined,
+      rdp_remove_mirror: () => undefined,
+      rdp_pointer: () => undefined,
+    });
+
+    const { container } = render(DesktopMonitorWindow, {
+      connId: "rdp-2",
+      idx: 1,
+      ox: 1920,
+      oy: 100,
+      vw: 1280,
+      vh: 720,
+    });
+
+    const canvas = container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement;
+    // Canvas rendered at half scale (640x360) offset by (100, 50) in the viewport
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      left: 100,
+      top: 50,
+      right: 740,
+      bottom: 410,
+      width: 640,
+      height: 360,
+      x: 100,
+      y: 50,
+      toJSON: () => ({}),
+    });
+
+    // clientX=200 -> localX=(100/640)*1280=200 -> virtualX=1920+200=2120
+    // clientY=100 -> localY=(50/360)*720=100   -> virtualY=100+100=200
+    // Left click (1), right click (2, NOT VNC 4), middle click (4, NOT VNC 2), X1 (8), masked high bits (0xff -> 0x1f)
+    await fireEvent.mouseDown(canvas, { clientX: 200, clientY: 100, buttons: 1 });
+    await fireEvent.mouseDown(canvas, { clientX: 200, clientY: 100, buttons: 2 });
+    await fireEvent.mouseDown(canvas, { clientX: 200, clientY: 100, buttons: 4 });
+    await fireEvent.mouseDown(canvas, { clientX: 200, clientY: 100, buttons: 8 });
+    await fireEvent.mouseDown(canvas, { clientX: 200, clientY: 100, buttons: 0xff });
+    await fireEvent.mouseUp(canvas, { clientX: 200, clientY: 100, buttons: 0 });
+
+    expect(m.argsOf("rdp_pointer")).toEqual([
+      { connId: "rdp-2", x: 2120, y: 200, buttons: 1, wheelDelta: 0 },
+      { connId: "rdp-2", x: 2120, y: 200, buttons: 2, wheelDelta: 0 },
+      { connId: "rdp-2", x: 2120, y: 200, buttons: 4, wheelDelta: 0 },
+      { connId: "rdp-2", x: 2120, y: 200, buttons: 8, wheelDelta: 0 },
+      { connId: "rdp-2", x: 2120, y: 200, buttons: 0x1f, wheelDelta: 0 },
+      { connId: "rdp-2", x: 2120, y: 200, buttons: 0, wheelDelta: 0 },
+    ]);
+
+    // Wheel vertical + horizontal with (+ox, +oy) translation
+    await fireEvent.wheel(canvas, { clientX: 200, clientY: 100, deltaY: -120, deltaX: 60, buttons: 2 });
+    expect(m.argsOf("rdp_pointer").slice(-1)).toEqual([
+      { connId: "rdp-2", x: 2120, y: 200, buttons: 2, wheelDelta: 120, wheelX: 120 },
+    ]);
+
+    // Mouse move coalesced via requestAnimationFrame
+    let rafCb: FrameRequestCallback | null = null;
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCb = cb;
+      return 1;
+    });
+    await fireEvent.mouseMove(canvas, { clientX: 420, clientY: 230, buttons: 2 });
+    expect(rafCb).not.toBeNull();
+    rafCb!(16);
+    rafSpy.mockRestore();
+
+    // clientX=420 -> localX=(320/640)*1280=640 -> virtualX=1920+640=2560
+    // clientY=230 -> localY=(180/360)*720=360 -> virtualY=100+360=460
+    expect(m.argsOf("rdp_pointer").slice(-1)).toEqual([
+      { connId: "rdp-2", x: 2560, y: 460, buttons: 2, wheelDelta: 0 },
+    ]);
+  });
+
+  it("exits multi-monitor cleanly via desktop_close_monitor_windows on F11 and Ctrl+Alt+Home", async () => {
+    const m = mockApi({
+      rdp_add_mirror: () => undefined,
+      rdp_remove_mirror: () => undefined,
+      rdp_key: () => undefined,
+      desktop_close_monitor_windows: () => undefined,
+    });
+
+    const { container } = render(DesktopMonitorWindow, {
+      connId: "rdp-9",
+      idx: 2,
+      ox: 3840,
+      oy: 0,
+      vw: 1920,
+      vh: 1080,
+    });
+
+    const canvas = container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement;
+
+    // Hold a key first so we verify exit shortcuts release held keys before closing
+    await fireEvent.keyDown(canvas, { key: "a", code: "KeyA" });
+    expect(m.argsOf("rdp_key")).toEqual([{ connId: "rdp-9", scancode: 0x1e, extended: false, down: true }]);
+
+    // F11 triggers desktop_close_monitor_windows + window.close and releases held key
+    await fireEvent.keyDown(canvas, { key: "F11", code: "F11" });
+    expect(m.argsOf("rdp_key")).toEqual([
+      { connId: "rdp-9", scancode: 0x1e, extended: false, down: true },
+      { connId: "rdp-9", scancode: 0x1e, extended: false, down: false },
+    ]);
+    expect(m.argsOf("desktop_close_monitor_windows")).toEqual([{ connId: "rdp-9" }]);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+
+    // Ctrl+Alt+Home also triggers desktop_close_monitor_windows + window.close without forwarding Home
+    await fireEvent.keyDown(canvas, { key: "Home", code: "Home", ctrlKey: true, altKey: true });
+    expect(m.argsOf("desktop_close_monitor_windows")).toEqual([{ connId: "rdp-9" }, { connId: "rdp-9" }]);
+    expect(closeSpy).toHaveBeenCalledTimes(2);
+    expect(m.argsOf("rdp_key")).toHaveLength(2);
+
+    // Close button in the hover pill also exits multi-monitor
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(m.argsOf("desktop_close_monitor_windows")).toHaveLength(3);
+    expect(closeSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it("renders accessible monitor pill and passes accessible name checks", () => {
+    mockApi({
+      rdp_add_mirror: () => undefined,
+      rdp_remove_mirror: () => undefined,
+    });
+
+    const { container } = render(DesktopMonitorWindow, {
+      connId: "rdp-a11y",
+      idx: 1,
+      ox: 1920,
+      oy: 0,
+      vw: 1920,
+      vh: 1080,
+    });
+
+    expect(screen.getByRole("region", { name: "Monitor 2" })).toBeTruthy();
+    expect(screen.getByText("1920×1080")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+    expectAccessibleNames(container);
+  });
+});

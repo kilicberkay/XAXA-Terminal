@@ -169,5 +169,15 @@
   "settings.shortcutAltWarning": "{keys} también es una tecla del shell (p. ej., Alt+B / Alt+F mueven por palabras): en el terminal este atajo se la quita al shell.",
   "settings.shortcutFmSwitchPane": "Gestor de archivos: pasar del panel local al remoto (Tab en el panel remoto sale del gestor de archivos)",
   "settings.shortcutResetAll": "Restablecer todo",
-  "settings.shortcutsResetDone": "Todos los atajos se restablecieron a sus valores predeterminados."
+  "settings.shortcutsResetDone": "Todos los atajos se restablecieron a sus valores predeterminados.",
+  "settings.desktopCaptures": "Capturas de escritorio remoto",
+  "settings.desktopCapturesHelp": "Dónde se guardan automáticamente las capturas de pantalla y grabaciones de vídeo de RDP/VNC. Déjalo vacío para usar las carpetas Imágenes y Vídeos del sistema.",
+  "settings.captureFolder": "Carpeta de guardado",
+  "settings.captureFolderDefault": "Carpeta Imágenes / Vídeos del sistema",
+  "settings.desktopIdleTimeout": "Tiempo de inactividad",
+  "settings.desktopIdleOff": "Desactivado",
+  "settings.desktopIdleMinutes": "{min} min",
+  "settings.desktopIdleAction": "Al quedar inactivo",
+  "settings.desktopIdleLock": "Bloquear pantalla remota (Win+L)",
+  "settings.desktopIdleDisconnect": "Desconectar sesión"
 }

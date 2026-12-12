@@ -181,6 +181,34 @@ pub struct ProfileInput {
     /// Optional Windows/AD domain for RDP (used when `protocol == Protocol::Rdp`)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rdp_domain: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_width: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_height: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_scale_factor: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_quality: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_clipboard: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_keyboard_layout: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_auto_reconnect: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_multi_monitor: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_view_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_engine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_audio: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_microphone: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_shared_folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wol_mac: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -252,6 +280,10 @@ pub(crate) fn validate_with_embedded_key(
     p.proxy_command = trimmed(&p.proxy_command);
     p.webdav_path = trimmed(&p.webdav_path);
     p.rdp_domain = trimmed(&p.rdp_domain);
+    p.rdp_quality = trimmed(&p.rdp_quality);
+    p.rdp_engine = trimmed(&p.rdp_engine);
+    p.rdp_shared_folder = trimmed(&p.rdp_shared_folder);
+    p.wol_mac = trimmed(&p.wol_mac);
 
     if p.id.is_empty() {
         p.id = uuid::Uuid::new_v4().to_string();
@@ -341,6 +373,25 @@ pub(crate) fn validate_with_embedded_key(
     if p.rdp_domain
         .as_deref()
         .is_some_and(|d| len(d) > 128 || has_ctrl(d))
+    {
+        return Err("err.profile.host".into());
+    }
+    if p.rdp_width.is_some_and(|w| !(200..=8192).contains(&w))
+        || p.rdp_height.is_some_and(|h| !(200..=8192).contains(&h))
+        || p.rdp_scale_factor
+            .is_some_and(|sf| !(100..=500).contains(&sf))
+        || p.rdp_quality
+            .as_deref()
+            .is_some_and(|q| !matches!(q, "lan" | "balanced" | "low"))
+        || p.rdp_engine
+            .as_deref()
+            .is_some_and(|e| !matches!(e, "embedded" | "freerdp"))
+        || p.rdp_shared_folder
+            .as_deref()
+            .is_some_and(|f| len(f) > 1024 || has_ctrl(f))
+        || p.wol_mac
+            .as_deref()
+            .is_some_and(|mac| crate::rdp::parse_wol_mac(mac).is_err())
     {
         return Err("err.profile.host".into());
     }
@@ -880,6 +931,20 @@ mod tests {
             s3: None,
             webdav_path: None,
             rdp_domain: None,
+            rdp_width: None,
+            rdp_height: None,
+            rdp_scale_factor: None,
+            rdp_quality: None,
+            rdp_clipboard: None,
+            rdp_keyboard_layout: None,
+            rdp_auto_reconnect: None,
+            rdp_multi_monitor: None,
+            rdp_view_only: None,
+            rdp_engine: None,
+            rdp_audio: None,
+            rdp_microphone: None,
+            rdp_shared_folder: None,
+            wol_mac: None,
         }
     }
 
@@ -1880,5 +1945,91 @@ mod tests {
             check_jump(&[rdp], &other).unwrap_err(),
             "err.profile.jumpNotFound"
         );
+    }
+
+    #[test]
+    fn validate_rdp_pro_profile_fields() {
+        let mut p = input();
+        p.protocol = Protocol::Rdp;
+        p.port = 3389;
+        p.rdp_width = Some(1920);
+        p.rdp_height = Some(1080);
+        p.rdp_scale_factor = Some(150);
+        p.rdp_quality = Some("  lan  ".into());
+        p.rdp_clipboard = Some(true);
+        p.rdp_keyboard_layout = Some(0x0409);
+        p.rdp_auto_reconnect = Some(true);
+        p.rdp_multi_monitor = Some(true);
+        p.rdp_view_only = Some(false);
+        p.rdp_engine = Some("  freerdp  ".into());
+        p.rdp_audio = Some(true);
+        p.rdp_microphone = Some(true);
+        p.rdp_shared_folder = Some("  /home/user/share  ".into());
+        p.wol_mac = Some("  AA:BB:CC:DD:EE:FF  ".into());
+        validate(&mut p).unwrap();
+        assert_eq!(p.rdp_quality.as_deref(), Some("lan"));
+        assert_eq!(p.rdp_engine.as_deref(), Some("freerdp"));
+        assert_eq!(p.rdp_shared_folder.as_deref(), Some("/home/user/share"));
+        assert_eq!(p.wol_mac.as_deref(), Some("AA:BB:CC:DD:EE:FF"));
+
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["rdpWidth"], 1920);
+        assert_eq!(v["rdpHeight"], 1080);
+        assert_eq!(v["rdpScaleFactor"], 150);
+        assert_eq!(v["rdpQuality"], "lan");
+        assert_eq!(v["rdpClipboard"], true);
+        assert_eq!(v["rdpKeyboardLayout"], 0x0409);
+        assert_eq!(v["rdpAutoReconnect"], true);
+        assert_eq!(v["rdpMultiMonitor"], true);
+        assert_eq!(v["rdpViewOnly"], false);
+        assert_eq!(v["rdpEngine"], "freerdp");
+        assert_eq!(v["rdpAudio"], true);
+        assert_eq!(v["rdpMicrophone"], true);
+        assert_eq!(v["rdpSharedFolder"], "/home/user/share");
+        assert_eq!(v["wolMac"], "AA:BB:CC:DD:EE:FF");
+
+        let back: ProfileInput = serde_json::from_value(v).unwrap();
+        assert_eq!(back.rdp_width, Some(1920));
+        assert_eq!(back.rdp_quality.as_deref(), Some("lan"));
+        assert_eq!(back.rdp_engine.as_deref(), Some("freerdp"));
+        assert_eq!(back.rdp_audio, Some(true));
+        assert_eq!(back.rdp_microphone, Some(true));
+        assert_eq!(back.rdp_shared_folder.as_deref(), Some("/home/user/share"));
+        assert_eq!(back.wol_mac.as_deref(), Some("AA:BB:CC:DD:EE:FF"));
+
+        // Invalid values rejected
+        let mut bad_q = p.clone();
+        bad_q.rdp_quality = Some("ultra".into());
+        assert_eq!(validate(&mut bad_q).unwrap_err(), "err.profile.host");
+
+        let mut bad_eng = p.clone();
+        bad_eng.rdp_engine = Some("mstsc".into());
+        assert_eq!(validate(&mut bad_eng).unwrap_err(), "err.profile.host");
+
+        let mut bad_folder_ctrl = p.clone();
+        bad_folder_ctrl.rdp_shared_folder = Some("/tmp/bad\npath".into());
+        assert_eq!(
+            validate(&mut bad_folder_ctrl).unwrap_err(),
+            "err.profile.host"
+        );
+
+        let mut bad_folder_len = p.clone();
+        bad_folder_len.rdp_shared_folder = Some("a".repeat(1025));
+        assert_eq!(
+            validate(&mut bad_folder_len).unwrap_err(),
+            "err.profile.host"
+        );
+
+        let mut bad_sf = p.clone();
+        bad_sf.rdp_scale_factor = Some(50);
+        assert_eq!(validate(&mut bad_sf).unwrap_err(), "err.profile.host");
+
+        let mut bad_w = p.clone();
+        bad_w.rdp_width = Some(100);
+        assert_eq!(validate(&mut bad_w).unwrap_err(), "err.profile.host");
+
+        let mut bad_mac = p.clone();
+        bad_mac.wol_mac = Some("not-a-mac".into());
+        assert_eq!(validate(&mut bad_mac).unwrap_err(), "err.profile.host");
     }
 }

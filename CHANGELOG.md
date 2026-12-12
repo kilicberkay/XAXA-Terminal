@@ -2,6 +2,27 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [0.9.16]
+
+Major Remote Desktop (RDP & VNC) upgrade: embedded 60 FPS hardware-accelerated `libfreerdp3` H.264/AVC444 engine with native audio, multi-monitor span, bidirectional text & image clipboard, dynamic resolution, WebGL2 GPU YUV rendering, screen recording and screenshot annotation, and full UI/UX polish. Existing profiles and vaults load unchanged.
+
+- **High-performance embedded RDP engine (`libfreerdp3` + WebGL2 GPU YUV)**:
+  - In-tab RDP sessions automatically use embedded `libfreerdp3` when installed (Linux/macOS, with automatic pure-Rust `ironrdp` fallback on Windows or when `libfreerdp3` is absent).
+  - Supports MS-RDPEGFX `AVC444v2` / `AVC444` / `AVC420` H.264 decoding via `libavcodec` (with optional VA-API / CUDA / VDPAU / VideoToolbox / D3D11VA hardware decode and automatic CPU fallback) rendered directly to WebGL2 via GPU YUV420/YUV444 FBO shaders and zero-copy vectored localhost WebSocket streaming.
+  - Pixel-exact `REGION16` dirty-surface synchronization keeps `SurfaceToCache`, `CacheToSurface`, `SolidFill`, `ClearCodec`, and GPU `SurfaceToSurface` scrolling artifact-free and strictly ordered.
+  - Real wire network bandwidth, server frame rate, active codec, and hardware-decode status are shown in the session info popover.
+- **Audio & microphone**:
+  - Native Windows 11 / Server RDP audio playback (`rdpsnd` SVC & `AUDIO_PLAYBACK_DVC` DVC) and optional microphone redirection (`audin`) with zero-click per-tab mute/unmute.
+- **Multi-monitor & dynamic resolution**:
+  - Automatic display resize (`DISP` dynamic resolution) matches the tab or fullscreen viewport, with HiDPI scaling presets and smart zoom/pan.
+  - Span RDP sessions across multiple real local monitors (secondary monitor windows use GPU UV cropping with matched monitor geometry and clean exit).
+- **Clipboard, files & input**:
+  - Bidirectional text and image (`PNG` / Windows `CF_DIB`) clipboard sync (`CLIPRDR`), plus shared folder mapping (`RDPDR`) and `.rdp` file import/export.
+  - Fullscreen keyboard capture grabs `Alt+Tab`, `Win+L`, and system shortcuts cleanly (with `Ctrl+Alt+Home` release hint), plus server cursor shapes (`rdpPointer`), Shift+Right-Click lock sync, and extended special-key menu.
+- **Capture, recording & UI/UX**:
+  - Configurable default media save directory in Settings (with OS Videos default) and clickable save toast to open captures immediately.
+  - Built-in MP4 screen recording (`ffmpeg`), screenshot annotation overlay, multi-session Desktop Wall overview, pop-out & dock-back tab controls, and full localization across all 10 languages.
+
 ## [0.9.15]
 
 New protocols and remote AI agent support: S3, WebDAV/WebDAVS, VNC and RDP sessions (VNC and RDP optionally through an SSH jump host), pasting clipboard images into SSH sessions, custom SSH ProxyCommand, private keys stored in the vault, container and service tabs in server stats, and many transfer and UI fixes. Existing profiles and vaults load unchanged.

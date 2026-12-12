@@ -86,10 +86,32 @@ export function mapCanvasPoint(
   };
 }
 
+export interface RectTile {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rgba: Uint8Array;
+}
+
 export type VncFrame =
   | { op: 1; x: number; y: number; w: number; h: number; rgba: Uint8Array }
   | { op: 2; dstX: number; dstY: number; w: number; h: number; srcX: number; srcY: number }
-  | { op: 3; w: number; h: number };
+  | { op: 3; w: number; h: number }
+  | { op: 4; sampleRate: number; channels: number; bitsPerSample: number; pcm: Uint8Array }
+  | { op: 5; rects: RectTile[] }
+  | {
+      op: 6 | 7;
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      yPlane: Uint8Array;
+      uPlane: Uint8Array;
+      vPlane: Uint8Array;
+      chromaW: number;
+      chromaH: number;
+    };
 
 /** Decodes a little-endian binary VNC frame from the backend Channel<ArrayBuffer>. */
 export function decodeVncFrame(data: Uint8Array): VncFrame | null {
@@ -126,5 +148,101 @@ export function decodeVncFrame(data: Uint8Array): VncFrame | null {
       h: view.getUint16(3, true),
     };
   }
+  if (op === 4) {
+    if (data.byteLength < 8) return null;
+    return {
+      op: 4,
+      channels: view.getUint8(1),
+      bitsPerSample: view.getUint8(2),
+      sampleRate: view.getUint32(4, true),
+      pcm: data.subarray(8),
+    };
+  }
+  if (op === 5) {
+    if (data.byteLength < 3) return null;
+    const count = view.getUint16(1, true);
+    const rects: RectTile[] = [];
+    let offset = 3;
+    for (let i = 0; i < count; i += 1) {
+      if (offset + 8 > data.byteLength) break;
+      const x = view.getUint16(offset, true);
+      const y = view.getUint16(offset + 2, true);
+      const w = view.getUint16(offset + 4, true);
+      const h = view.getUint16(offset + 6, true);
+      offset += 8;
+      const byteLen = w * h * 4;
+      if (offset + byteLen > data.byteLength) break;
+      if (w > 0 && h > 0) {
+        rects.push({ x, y, w, h, rgba: data.subarray(offset, offset + byteLen) });
+      }
+      offset += byteLen;
+    }
+    return { op: 5, rects };
+  }
+  if (op === 6 || op === 7) {
+    if (data.byteLength < 9) return null;
+    const x = view.getUint16(1, true);
+    const y = view.getUint16(3, true);
+    const w = view.getUint16(5, true);
+    const h = view.getUint16(7, true);
+    const chromaW = op === 6 ? w >> 1 : w;
+    const chromaH = op === 6 ? h >> 1 : h;
+    const yLen = w * h;
+    const cLen = chromaW * chromaH;
+    if (yLen === 0 || cLen === 0 || data.byteLength < 9 + yLen + cLen * 2) return null;
+    return {
+      op,
+      x,
+      y,
+      w,
+      h,
+      yPlane: data.subarray(9, 9 + yLen),
+      uPlane: data.subarray(9 + yLen, 9 + yLen + cLen),
+      vPlane: data.subarray(9 + yLen + cLen, 9 + yLen + cLen * 2),
+      chromaW,
+      chromaH,
+    };
+  }
   return null;
+}
+
+/** CPU BT.601 full-range YUV420/YUV444 -> RGBA fallback (only used on Canvas 2D surfaces). */
+export function yuvPlanesToRgba(
+  w: number,
+  h: number,
+  yPlane: Uint8Array,
+  uPlane: Uint8Array,
+  vPlane: Uint8Array,
+  chromaW: number,
+  chromaH: number,
+): Uint8Array {
+  const out = new Uint8Array(w * h * 4);
+  const subX = chromaW < w ? 1 : 0;
+  const subY = chromaH < h ? 1 : 0;
+  let dst = 0;
+  for (let py = 0; py < h; py += 1) {
+    const yRow = py * w;
+    const cRow = (py >> subY) * chromaW;
+    for (let px = 0; px < w; px += 1) {
+      const y = yPlane[yRow + px];
+      const ci = cRow + (px >> subX);
+      const cb = uPlane[ci] - 128;
+      const cr = vPlane[ci] - 128;
+      let r = (y + ((359 * cr) >> 8)) | 0;
+      let g = (y - ((88 * cb + 183 * cr) >> 8)) | 0;
+      let b = (y + ((454 * cb) >> 8)) | 0;
+      if (r < 0) r = 0;
+      else if (r > 255) r = 255;
+      if (g < 0) g = 0;
+      else if (g > 255) g = 255;
+      if (b < 0) b = 0;
+      else if (b > 255) b = 255;
+      out[dst] = r;
+      out[dst + 1] = g;
+      out[dst + 2] = b;
+      out[dst + 3] = 255;
+      dst += 4;
+    }
+  }
+  return out;
 }

@@ -1,6 +1,6 @@
 [package]
 name = "xaxa-terminal"
-version = "0.9.15"
+version = "0.9.16"
 description = "Local-only SSH, SFTP, FTP, S3, WebDAV, VNC, RDP and terminal client. No account. No cloud. No telemetry."
 authors = ["Berkay KILIÇ"]
 license = "MIT"
@@ -19,6 +19,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.build-dependencies]
+cc = "1"
+pkg-config = "0.3"
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
@@ -55,7 +59,7 @@ zeroize = "1.9.2"
 aes = { version = "0.9", features = ["zeroize"] }
 des = "0.9"
 flate2 = "1"
-ironrdp = { version = "0.13", features = ["connector", "session", "input", "graphics"] }
+ironrdp = { version = "0.13", features = ["connector", "session", "input", "graphics", "displaycontrol", "dvc", "svc", "cliprdr", "rdpsnd"] }
 ironrdp-tokio = "0.7"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 sha2 = "0.11"
@@ -174,6 +178,7 @@ opt-level = 3
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
+gdk = "0.19"
 
 # Drag-out as virtual files (src/drag_out/win.rs).
 # windows-core is needed by the `#[implement]` macro of `windows`.
