@@ -283,6 +283,8 @@ const cases: Case[] = [
   ["vncClipboard", ["v1", "hello"], "vnc_clipboard", { connId: "v1", text: "hello" }],
   ["vncRequestRefresh", ["v1", true], "vnc_request_refresh", { connId: "v1", full: true }],
   ["vncSetViewOnly", ["v1", true], "vnc_set_view_only", { connId: "v1", viewOnly: true }],
+  ["vncSetQuality", ["v1", "lossless"], "vnc_set_quality", { connId: "v1", quality: "lossless" }],
+  ["vncSetQuality", ["v1", null], "vnc_set_quality", { connId: "v1", quality: null }],
   ["rdpDisconnect", ["r1"], "rdp_disconnect", { connId: "r1" }],
   ["rdpPointer", ["r1", 100, 200, 1, 0], "rdp_pointer", { connId: "r1", x: 100, y: 200, buttons: 1, wheelDelta: 0 }],
   ["rdpPointer", ["r1", 100, 200, 1, 0, -120], "rdp_pointer", { connId: "r1", x: 100, y: 200, buttons: 1, wheelDelta: 0, wheelX: -120 }],

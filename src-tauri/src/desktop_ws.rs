@@ -5,6 +5,7 @@
 //! base64 encoding or Tauri IPC JSON serialization overhead.
 
 use std::io::IoSlice;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -26,9 +27,35 @@ const QUEUE_BYTES: usize = 96 * 1024 * 1024;
 type Packet = (Vec<u8>, tokio::sync::OwnedSemaphorePermit);
 pub(crate) type StreamRoute = Arc<Mutex<Option<FrameSender>>>;
 
+/// Frames dropped while the queue was full. Once the queue drains, the last dropped resize is sent
+/// and the whole screen is repainted, so the picture is whole again without closing the stream.
+#[derive(Default)]
+pub(crate) struct Shed {
+    dirty: AtomicBool,
+    resize: Mutex<Option<Vec<u8>>>,
+}
+
+impl Shed {
+    fn drop_frame(&self, frame: Vec<u8>) {
+        if frame.first() == Some(&3) {
+            *self.resize.lock().unwrap() = Some(frame);
+        }
+        self.dirty.store(true, Ordering::Release);
+    }
+
+    /// `None` when nothing was dropped; otherwise the resize frame to send before repainting, if any.
+    fn take(&self) -> Option<Option<Vec<u8>>> {
+        if !self.dirty.swap(false, Ordering::AcqRel) {
+            return None;
+        }
+        Some(self.resize.lock().unwrap().take())
+    }
+}
+
 pub(crate) struct FrameSender {
     tx: mpsc::Sender<Packet>,
     budget: Arc<tokio::sync::Semaphore>,
+    shed: Arc<Shed>,
 }
 
 impl FrameSender {
@@ -38,21 +65,32 @@ impl FrameSender {
             Self {
                 tx,
                 budget: Arc::new(tokio::sync::Semaphore::new(QUEUE_BYTES)),
+                shed: Arc::default(),
             },
             rx,
         )
     }
 
+    /// Queues a frame. A full queue drops it (see [`Shed`]); `Err` only when the client is gone.
     pub(crate) fn try_send(&self, frame: Vec<u8>) -> Result<(), Vec<u8>> {
-        let Ok(len) = u32::try_from(frame.capacity()) else {
+        if self.tx.is_closed() {
             return Err(frame);
+        }
+        let permit = u32::try_from(frame.capacity())
+            .ok()
+            .and_then(|len| self.budget.clone().try_acquire_many_owned(len).ok());
+        let Some(permit) = permit else {
+            self.shed.drop_frame(frame);
+            return Ok(());
         };
-        let Ok(permit) = self.budget.clone().try_acquire_many_owned(len) else {
-            return Err(frame);
-        };
-        self.tx
-            .try_send((frame, permit))
-            .map_err(|e| e.into_inner().0)
+        match self.tx.try_send((frame, permit)) {
+            Ok(()) => Ok(()),
+            Err(mpsc::error::TrySendError::Full((frame, _))) => {
+                self.shed.drop_frame(frame);
+                Ok(())
+            }
+            Err(mpsc::error::TrySendError::Closed((frame, _))) => Err(frame),
+        }
     }
 }
 
@@ -325,6 +363,17 @@ async fn perform_handshake(
     Ok(())
 }
 
+async fn write_frame<W: AsyncWriteExt + Unpin>(writer: &mut W, payload: &[u8]) -> bool {
+    matches!(
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            write_ws_binary_frame(writer, payload)
+        )
+        .await,
+        Ok(Ok(()))
+    )
+}
+
 async fn run_server(
     listener: TcpListener,
     expected_token: String,
@@ -354,6 +403,7 @@ async fn run_server(
 
         // Yalnızca doğrulanmış istemciye geç. Her bağlantı kendi kuyruğuyla başlar.
         let (tx, mut rx) = FrameSender::channel(CHANNEL_CAPACITY);
+        let shed = tx.shed.clone();
         *route.lock().unwrap() = Some(tx);
         repaint();
         let (mut reader, mut writer) = stream.split();
@@ -362,11 +412,16 @@ async fn run_server(
         loop {
             tokio::select! {
                 maybe_frame = rx.recv() => {
-                    let Some((payload, _permit)) = maybe_frame else { break };
-                    if rx.is_closed() || !matches!(tokio::time::timeout(
-                        Duration::from_secs(3), write_ws_binary_frame(&mut writer, &payload)
-                    ).await, Ok(Ok(()))) {
+                    let Some((payload, permit)) = maybe_frame else { break };
+                    if rx.is_closed() || !write_frame(&mut writer, &payload).await {
                         break;
+                    }
+                    drop(permit);
+                    if rx.is_empty() && let Some(resize) = shed.take() {
+                        if let Some(resize) = resize && !write_frame(&mut writer, &resize).await {
+                            break;
+                        }
+                        repaint();
                     }
                 }
                 read_res = reader.read(&mut discard_buf) => {
@@ -392,6 +447,27 @@ async fn run_server(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_queue_drops_frames_and_keeps_the_last_resize() {
+        let (tx, mut rx) = FrameSender::channel(1);
+        assert!(tx.try_send(vec![1, 0]).is_ok());
+        assert_eq!(tx.shed.take(), None);
+        // Kuyruk dolu: kareler düşer ama akış açık kalır
+        assert!(tx.try_send(vec![1, 1]).is_ok());
+        assert!(tx.try_send(vec![3, 9, 9]).is_ok());
+        assert!(tx.try_send(vec![1, 2]).is_ok());
+        assert_eq!(rx.try_recv().unwrap().0, vec![1, 0]);
+        assert!(rx.try_recv().is_err());
+        assert_eq!(tx.shed.take(), Some(Some(vec![3, 9, 9])));
+        assert_eq!(tx.shed.take(), None);
+        assert!(tx.try_send(vec![1, 3]).is_ok());
+        assert!(tx.try_send(vec![1, 4]).is_ok());
+        assert_eq!(tx.shed.take(), Some(None));
+        // İstemci gittiyse kare geri döner (çağıran IPC'ye geçer)
+        drop(rx);
+        assert_eq!(tx.try_send(vec![1, 5]), Err(vec![1, 5]));
+    }
 
     #[test]
     fn rfc6455_accept_key_vector() {

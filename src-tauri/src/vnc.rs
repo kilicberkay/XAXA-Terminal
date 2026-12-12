@@ -118,6 +118,8 @@ struct VncSessionHandle {
     clip: Arc<StdMutex<ClipState>>,
     on_frame: Arc<StdMutex<Channel<InvokeResponseBody>>>,
     view_only: bool,
+    /// Quality the user fixed for this session; `None` follows the link speed.
+    quality_lock: Arc<StdMutex<Option<VncQuality>>>,
     reader_task: JoinHandle<()>,
     writer_task: JoinHandle<()>,
     owned_ssh_conn_id: Option<String>,
@@ -184,6 +186,22 @@ impl VncManager {
             }
         };
         tx.try_send(msg).map_err(|_| "err.vnc.closed".into())
+    }
+
+    /// Fixes the quality (sent to the server at once) or, with `None`, goes back to following the link.
+    fn set_quality(&self, conn_id: &str, quality: Option<VncQuality>) -> CmdResult<()> {
+        let (tx, lock) = {
+            let map = self.sessions.lock().unwrap();
+            let s = map.get(conn_id).ok_or("err.vnc.notFound")?;
+            (s.write_tx.clone(), s.quality_lock.clone())
+        };
+        *lock.lock().unwrap() = quality;
+        match quality {
+            Some(q) => tx
+                .try_send(encode_set_encodings(q))
+                .map_err(|_| "err.vnc.closed".into()),
+            None => Ok(()),
+        }
     }
 
     fn set_view_only(&self, conn_id: &str, view_only: bool) -> CmdResult<()> {
@@ -302,7 +320,7 @@ fn encode_set_pixel_format_rgba() -> [u8; 20] {
 }
 
 /// What the session asks the server for, picked from the measured link speed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum VncQuality {
     /// Fast link: no JPEG, light compression.
@@ -898,6 +916,8 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     };
     let clip = Arc::new(StdMutex::new(ClipState::default()));
     let reader_clip = clip.clone();
+    let quality_lock: Arc<StdMutex<Option<VncQuality>>> = Arc::default();
+    let reader_quality_lock = quality_lock.clone();
     let (write_tx, mut write_rx) = mpsc::channel::<Vec<u8>>(WRITE_QUEUE_CAP);
     let dims = Arc::new(StdMutex::new((initial_width, initial_height)));
     let on_frame_shared = Arc::new(StdMutex::new(on_frame));
@@ -1028,7 +1048,11 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                     flush_tiles(&mut batch, &mut count, &send);
 
                     let now = std::time::Instant::now();
-                    if let Some(rate) =
+                    let locked = *reader_quality_lock.lock().unwrap();
+                    if let Some(q) = locked {
+                        // Elle seçilen kaliteyi komut zaten sunucuya gönderdi
+                        quality = q;
+                    } else if let Some(rate) =
                         meter.record(reader.bytes - bytes_before, now - started, now)
                     {
                         let next = quality.for_rate(rate);
@@ -1182,6 +1206,7 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         clip,
         on_frame: on_frame_shared,
         view_only,
+        quality_lock,
         reader_task,
         writer_task,
         owned_ssh_conn_id,
@@ -1385,6 +1410,16 @@ pub fn vnc_set_view_only(
     view_only: bool,
 ) -> CmdResult<()> {
     state.set_view_only(&conn_id, view_only)
+}
+
+/// Fixes the session's image quality, or with `null` lets it follow the link speed again.
+#[tauri::command]
+pub fn vnc_set_quality(
+    state: State<'_, VncManager>,
+    conn_id: String,
+    quality: Option<VncQuality>,
+) -> CmdResult<()> {
+    state.set_quality(&conn_id, quality)
 }
 
 #[tauri::command]
@@ -1670,6 +1705,7 @@ mod tests {
                 clip: clip.clone(),
                 on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
                 view_only: false,
+                quality_lock: Arc::default(),
                 reader_task: tokio::spawn(async {}),
                 writer_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
@@ -1691,6 +1727,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn fixed_quality_is_sent_at_once_and_can_be_released() {
+        let mgr = VncManager::default();
+        let (write_tx, mut rx) = mpsc::channel(8);
+        let lock: Arc<StdMutex<Option<VncQuality>>> = Arc::default();
+        mgr.sessions.lock().unwrap().insert(
+            "v1".into(),
+            VncSessionHandle {
+                write_tx,
+                dims: Arc::new(StdMutex::new((800, 600))),
+                clip: Arc::new(StdMutex::new(ClipState::default())),
+                on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
+                view_only: true,
+                quality_lock: lock.clone(),
+                reader_task: tokio::spawn(async {}),
+                writer_task: tokio::spawn(async {}),
+                owned_ssh_conn_id: None,
+            },
+        );
+        mgr.set_quality("v1", Some(VncQuality::Lossless)).unwrap();
+        assert_eq!(*lock.lock().unwrap(), Some(VncQuality::Lossless));
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            encode_set_encodings(VncQuality::Lossless)
+        );
+        mgr.set_quality("v1", None).unwrap();
+        assert_eq!(*lock.lock().unwrap(), None);
+        assert!(rx.try_recv().is_err());
+        assert!(mgr.set_quality("nope", None).is_err());
+        assert_eq!(
+            serde_json::from_str::<Option<VncQuality>>("\"low\"").unwrap(),
+            Some(VncQuality::Low)
+        );
+    }
+
+    #[tokio::test]
     async fn view_only_drops_input_but_not_refresh() {
         let mgr = VncManager::default();
         let (write_tx, mut rx) = mpsc::channel(8);
@@ -1702,6 +1773,7 @@ mod tests {
                 clip: Arc::new(StdMutex::new(ClipState::default())),
                 on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
                 view_only: false,
+                quality_lock: Arc::default(),
                 reader_task: tokio::spawn(async {}),
                 writer_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,

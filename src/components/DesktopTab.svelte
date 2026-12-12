@@ -215,6 +215,9 @@
   let serverFps = $state(0);
   let gfxBytesPerSec = $state(0);
   let vncQuality = $state<string | null>(null);
+  /** Quality the user fixed for this VNC session; "auto" follows the link speed */
+  let vncQualityMode = $state<"auto" | "lossless" | "high" | "low">("auto");
+  const VNC_QUALITY_MODES = ["auto", "lossless", "high", "low"] as const;
   let latencyMs = $state(0);
   let jitterMs = $state(0);
   /** Times the WebSocket frame stream dropped (queue full or closed) and fell back to IPC */
@@ -566,6 +569,7 @@
       serverFps = 0;
       gfxBytesPerSec = 0;
       vncQuality = null;
+      vncQualityMode = "auto";
       latencyMs = 0;
       jitterMs = 0;
       streamDrops = 0;
@@ -950,7 +954,9 @@
     });
   }
 
-  const orderedReceive = orderedFrames(applyFrame, decodeJpegFrame);
+  const orderedReceive = orderedFrames(applyFrame, decodeJpegFrame, () => {
+    if (tab.connId && !isRdp) void api.vncRequestRefresh(tab.connId, true).catch(() => {});
+  });
   function receiveFrame(data: Uint8Array): void {
     if (data[0] !== 4) timing.frame(performance.now());
     orderedReceive(data);
@@ -1849,6 +1855,18 @@
     scaleMode = "auto";
     openPopover = null;
     sendAutoResize(true);
+  }
+
+  async function setVncQuality(mode: typeof vncQualityMode): Promise<void> {
+    if (!tab.connId) return;
+    const previous = vncQualityMode;
+    vncQualityMode = mode;
+    try {
+      await api.vncSetQuality(tab.connId, mode === "auto" ? null : mode);
+    } catch (e) {
+      vncQualityMode = previous;
+      toast(errorText(e), "error");
+    }
   }
 
   async function applyDpiScale(dpi: number): Promise<void> {
@@ -2979,9 +2997,23 @@
           <dd class="text-end font-mono text-fg">
             {tab.rdpReq?.quality ?? profile?.rdpQuality ?? "balanced"}{#if codecName} · {codecName}{#if hwDecode} (HW){/if}{/if}
           </dd>
-        {:else if vncQuality}
-          <dt class="text-muted">{t("desktop.statsQuality")}</dt>
-          <dd class="text-end font-mono text-fg">{vncQuality}{#if codecName} · {codecName}{/if}</dd>
+        {:else}
+          <dt><label class="text-muted" for="vnc-quality-{tab.id}">{t("desktop.statsQuality")}</label></dt>
+          <dd class="flex flex-col items-end gap-1">
+            <select
+              id="vnc-quality-{tab.id}"
+              class="field field-sm w-full text-xs"
+              value={vncQualityMode}
+              onchange={(e) => void setVncQuality(e.currentTarget.value as typeof vncQualityMode)}
+            >
+              {#each VNC_QUALITY_MODES as mode (mode)}
+                <option value={mode}>{t(`desktop.vncQuality.${mode}`)}</option>
+              {/each}
+            </select>
+            {#if vncQuality}
+              <span class="font-mono text-fg">{vncQuality}{#if codecName} · {codecName}{/if}</span>
+            {/if}
+          </dd>
         {/if}
 
         {#if isRdp || jumpProfileId}

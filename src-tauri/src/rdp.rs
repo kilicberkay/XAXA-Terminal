@@ -1094,7 +1094,7 @@ pub(crate) fn send_primary_frame(
             match tx.try_send(frame) {
                 Ok(()) => return true,
                 Err(frame) => {
-                    // Kuyruk dolduğunda eski akışı kapat. Sunucu IPC üzerinden tam ekranı yeniler.
+                    // İstemci gitti: kareler IPC'den akar, sunucu tam ekranı yeniler.
                     *active = None;
                     frame
                 }
@@ -4348,16 +4348,23 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
         assert!(primary_frames.lock().unwrap().is_empty());
         assert_eq!(*mirror_frames.lock().unwrap(), vec![vec![1, 2, 3]]);
 
+        // Dolu kuyruk akışı kapatmaz: kare düşer, IPC'ye gitmez
         let (full_tx, _full_rx) = crate::desktop_ws::FrameSender::channel(1);
         full_tx.try_send(vec![1]).unwrap();
         let full = Arc::new(StdMutex::new(Some(full_tx)));
-        let fallback = Channel::new(|_| Ok(()));
+        let fallback_frames = Arc::new(StdMutex::new(0));
+        let counter = fallback_frames.clone();
+        let fallback = Channel::new(move |_| {
+            *counter.lock().unwrap() += 1;
+            Ok(())
+        });
         assert!(send_primary_frame(
             &full,
             &Arc::new(StdMutex::new(fallback)),
             vec![3]
         ));
-        assert!(full.lock().unwrap().is_none());
+        assert!(full.lock().unwrap().is_some());
+        assert_eq!(*fallback_frames.lock().unwrap(), 0);
 
         // Drop WS receiver -> next broadcast clears ws_tx and falls back to on_frame
         drop(rx);

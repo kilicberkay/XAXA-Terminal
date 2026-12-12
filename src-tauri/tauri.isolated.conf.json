@@ -1,3 +1,8 @@
 {
-  "identifier": "com.xaxa.terminal.dev"
+  "identifier": "com.xaxa.terminal.dev",
+  "productName": "XAXA Terminal Dev",
+  "build": {
+    "beforeDevCommand": "npm run dev -- --port 1424 --bypass-lock",
+    "devUrl": "http://localhost:1424"
+  }
 }

@@ -787,6 +787,23 @@ describe("DesktopTab", () => {
     });
   });
 
+  it("VNC kalitesi istatistik panelinden sabitlenir ve otomatiğe döner", async () => {
+    const m = mockApi({ vnc_set_quality: () => undefined });
+    const { container } = render(DesktopTab, { tab: makeVncTab() });
+    await fireEvent.click(screen.getByRole("button", { name: "Session info & stats" }));
+    expectAccessibleNames(container);
+    const select = screen.getByLabelText("Quality") as HTMLSelectElement;
+    expect(select.value).toBe("auto");
+    await fireEvent.change(select, { target: { value: "lossless" } });
+    await fireEvent.change(select, { target: { value: "auto" } });
+    await waitFor(() =>
+      expect(m.argsOf("vnc_set_quality")).toEqual([
+        { connId: "v1", quality: "lossless" },
+        { connId: "v1", quality: null },
+      ]),
+    );
+  });
+
   it("renders live session stats popover with duration, FPS, quality, and channels", async () => {
     mockApi({ rdp_set_view_only: () => undefined });
     const tab = makeRdpTab();

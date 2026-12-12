@@ -744,28 +744,38 @@ export class DesktopCanvasRenderer {
   }
 }
 
+/** Frames waiting behind a JPEG decode before the queue gives up and asks for a full repaint. */
+export const MAX_PENDING_FRAMES = 256;
+
 /**
  * Applies frames in arrival order even when some decode asynchronously (JPEG tiles): those decode in
  * parallel, and every later frame waits until the earlier ones are drawn.
  * `decodeAsync` returns null for frames it does not handle; they go to `apply` directly.
+ * If decoding falls behind by more than `maxPending` frames, the waiting pixel frames are dropped
+ * (resize frames are kept) and `onOverflow` asks the server for a full repaint.
  */
 export function orderedFrames(
   apply: (data: Uint8Array) => void,
   decodeAsync: (data: Uint8Array) => Promise<() => void> | null,
+  onOverflow: () => void = () => {},
+  maxPending = MAX_PENDING_FRAMES,
 ): (data: Uint8Array) => void {
-  const queue: Array<Uint8Array | Promise<(() => void) | null>> = [];
+  type Entry = { data: Uint8Array; draw: Promise<(() => void) | null> | null };
+  let queue: Entry[] = [];
   let draining = false;
   const drain = async (): Promise<void> => {
     if (draining) return;
     draining = true;
     while (queue.length > 0) {
       const head = queue[0];
-      if (head instanceof Uint8Array) {
+      if (head.draw === null) {
         queue.shift();
-        apply(head);
+        apply(head.data);
         continue;
       }
-      const draw = await head;
+      const draw = await head.draw;
+      // Beklerken kuyruk taşıp boşaltıldıysa bu kare artık geçersiz
+      if (queue[0] !== head) continue;
       queue.shift();
       draw?.();
     }
@@ -777,7 +787,11 @@ export function orderedFrames(
       apply(data);
       return;
     }
-    queue.push(pending === null ? data : pending.catch(() => null));
+    queue.push({ data, draw: pending === null ? null : pending.catch(() => null) });
+    if (queue.length > maxPending) {
+      queue = queue.filter((e) => e.draw === null && e.data[0] === 3);
+      onOverflow();
+    }
     void drain();
   };
 }

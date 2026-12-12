@@ -1087,6 +1087,9 @@ export const api = {
   vncClipboard: (connId: string, text: string) => invoke<void>("vnc_clipboard", { connId, text }),
   vncRequestRefresh: (connId: string, full: boolean) => invoke<void>("vnc_request_refresh", { connId, full }),
   vncSetViewOnly: (connId: string, viewOnly: boolean) => invoke<void>("vnc_set_view_only", { connId, viewOnly }),
+  /** Fixes the VNC image quality; null follows the link speed again */
+  vncSetQuality: (connId: string, quality: VncStatsEvent["quality"] | null) =>
+    invoke<void>("vnc_set_quality", { connId, quality }),
   vncAttach: (connId: string, onFrame: (data: Uint8Array) => void) =>
     invoke<void>("vnc_attach", { connId, onFrame: outputChannel(onFrame) }),
 

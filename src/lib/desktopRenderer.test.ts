@@ -547,6 +547,29 @@ describe("orderedFrames", () => {
     await vi.waitFor(() => expect(applied).toEqual([2]));
   });
 
+  it("çözme geride kalınca bekleyen pikselleri atar, boyut karesini tutar ve yenileme ister", async () => {
+    const applied: string[] = [];
+    const overflow = vi.fn();
+    let release!: () => void;
+    const receive = orderedFrames(
+      (d) => applied.push(`f${d[0]}:${d[1]}`),
+      (d) =>
+        d[0] === 8 ? new Promise<() => void>((res) => (release = () => res(() => applied.push("jpeg")))) : null,
+      overflow,
+      3,
+    );
+    receive(Uint8Array.of(8, 0));
+    receive(Uint8Array.of(1, 1));
+    receive(Uint8Array.of(3, 2));
+    expect(overflow).not.toHaveBeenCalled();
+    receive(Uint8Array.of(1, 3));
+    expect(overflow).toHaveBeenCalledOnce();
+    release();
+    await vi.waitFor(() => expect(applied).toEqual(["f3:2"]));
+    receive(Uint8Array.of(1, 4));
+    expect(applied).toEqual(["f3:2", "f1:4"]);
+  });
+
   it("op=8 JPEG karesini çözer", () => {
     const f = decodeVncFrame(Uint8Array.of(8, 1, 0, 2, 0, 3, 0, 4, 0, 0xff, 0xd8));
     expect(f).toEqual({ op: 8, x: 1, y: 2, w: 3, h: 4, jpeg: Uint8Array.of(0xff, 0xd8) });

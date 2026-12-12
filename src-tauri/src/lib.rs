@@ -849,6 +849,7 @@ pub fn run() {
             vnc::vnc_clipboard,
             vnc::vnc_request_refresh,
             vnc::vnc_set_view_only,
+            vnc::vnc_set_quality,
             vnc::vnc_attach,
             rdp::rdp_connect,
             rdp::rdp_trust_cert,
