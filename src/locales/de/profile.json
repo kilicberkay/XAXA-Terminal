@@ -79,6 +79,7 @@
   "profile.tunnelsHelp": "Startet automatisch, wenn sich das SSH-Terminal verbindet. -L: lokaler Port zu einem Ziel über den Server; -R: Server-Port zu einem Ziel auf diesem Computer; -D: SOCKS5-Proxy.",
   "profile.forwardAgent": "SSH-Agent weiterleiten (-A)",
   "profile.compression": "Komprimierung (-C)",
+  "profile.ftpLatin1": "Zeichenkodierung (Latin-1)",
   "profile.ftpActive": "Immer aktiven Modus verwenden (PORT)",
   "profile.ftpActiveHelp": "Aus (automatisch): Nach dem Verbinden werden passiver und aktiver Modus verglichen und der schnellere verwendet (bei Gleichstand passiv); schlägt eine Datenverbindung fehl, wird ebenfalls gewechselt. Einschalten, um nur den aktiven Modus zu verwenden.",
   "profile.keepaliveSecs": "KeepAlive-Intervall (Sekunden)",

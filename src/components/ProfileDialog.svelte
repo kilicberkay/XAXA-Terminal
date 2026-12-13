@@ -162,6 +162,7 @@
     keepaliveSecs: (src?.keepaliveSecs ?? null) as number | null,
     compression: src?.compression ?? false,
     ftpActive: src?.ftpActive ?? false,
+    ftpLatin1: src?.ftpLatin1 ?? false,
     autoLog: src?.autoLog ?? false,
     telnetType: src?.telnet?.ttype ?? "",
     telnetUser: src?.telnet?.user ?? "",
@@ -238,6 +239,7 @@
           f.keepaliveSecs != null ||
           f.compression ||
           f.ftpActive ||
+          f.ftpLatin1 ||
           f.autoLog ||
           f.expectRules.length > 0 ||
           f.proxyKind ||
@@ -907,6 +909,7 @@
           keepaliveSecs: isSsh ? f.keepaliveSecs : null,
           compression: isSsh ? f.compression : false,
           ftpActive: isFtp && f.ftpActive,
+          ...(isFtp && f.ftpLatin1 ? { ftpLatin1: true } : {}),
           autoLog: !isFileProto && !isDesktop && f.autoLog,
           tags: f.tags,
           notes: f.notes.trimEnd(),
@@ -2219,6 +2222,10 @@
               {t("profile.ftpActive")}
             </label>
             <p id="pf-ftp-active-help" class="help">{t("profile.ftpActiveHelp")}</p>
+            <label class="check">
+              <input type="checkbox" bind:checked={f.ftpLatin1} />
+              {t("profile.ftpLatin1")}
+            </label>
           </div>
         {/if}
       </div>

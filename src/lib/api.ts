@@ -97,6 +97,7 @@ export interface Profile {
   compression?: boolean;
   /** FTP: always active mode (otherwise the faster of passive and active is picked after connecting) */
   ftpActive?: boolean;
+  ftpLatin1?: boolean;
   /** SSH/Telnet: record every terminal session to the log folder (Settings) */
   autoLog?: boolean;
   /** Free-form labels for search and the `tag:` filter (at most 20, each at most 32 characters, no commas) */
@@ -230,6 +231,7 @@ export interface FtpConnectRequest {
   saveSecret: boolean;
   /** Start in active mode (profile setting) */
   ftpActive?: boolean;
+  ftpLatin1?: boolean;
 }
 
 export interface S3ConnectRequest {

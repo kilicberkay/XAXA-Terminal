@@ -295,6 +295,8 @@ pub struct FtpConnectRequest {
     /// Always active mode (profile setting); otherwise the faster mode is picked automatically (see probe).
     #[serde(default)]
     pub ftp_active: bool,
+    #[serde(default)]
+    pub ftp_latin1: bool,
 }
 
 impl Drop for FtpConnectRequest {
@@ -437,6 +439,7 @@ struct FtpConnection {
 }
 
 struct FtpParams {
+    latin1: bool,
     /// Name or IP (without brackets): looked up for connecting and the TLS server name.
     host: String,
     port: u16,
@@ -2850,9 +2853,33 @@ fn optional<T: Default>(result: FtpResult<T>) -> FtpResult<T> {
     }
 }
 
+#[derive(Debug)]
+struct Latin1;
+
+impl suppaftp::Encoding for Latin1 {
+    fn decode(&self, bytes: &[u8]) -> String {
+        bytes.iter().copied().map(char::from).collect()
+    }
+
+    fn encode(&self, text: &str) -> std::io::Result<Vec<u8>> {
+        text.chars()
+            .map(|c| u8::try_from(c).map_err(|_| std::io::ErrorKind::InvalidInput.into()))
+            .collect()
+    }
+}
+
+#[test]
+fn latin1_roundtrip() {
+    use suppaftp::Encoding;
+    let bytes: Vec<u8> = (0..=255).collect();
+    assert_eq!(Latin1.encode(&Latin1.decode(&bytes)).unwrap(), bytes);
+    assert!(Latin1.encode("ş").is_err());
+}
+
 /// Reads FEAT after login and picks the listing command and the passive mode (EPSV on IPv6), which it sets.
 async fn negotiate<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
+    latin1: bool,
 ) -> FtpResult<(Arc<StdMutex<Listing>>, Mode, bool)> {
     // PASV carries an IPv4 address only; RFC 2428 servers may refuse it on IPv6.
     let passive = if stream
@@ -2874,7 +2901,11 @@ async fn negotiate<T: TokioTlsStream + Send>(
     let has = |name: &str| features.keys().any(|k| k.eq_ignore_ascii_case(name));
     if has("UTF8") {
         // Some servers (IIS) keep the ANSI code page until asked. The reply does not matter: others answer 202 "always on".
-        optional(stream.opts("UTF8", Some("ON")).await)?;
+        optional(
+            stream
+                .opts("UTF8", Some(if latin1 { "OFF" } else { "ON" }))
+                .await,
+        )?;
     }
     // RFC 3659 advertises MLSD under the MLST feature; some servers list MLSD too.
     let listing = if has("MLST") || has("MLSD") {
@@ -2902,6 +2933,9 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     .passive_stream_builder(passive_builder(&params.mode))
                     // Mode::Active only to set the accept timeout; negotiate() sets the passive mode.
                     .active_mode(DATA_CONNECT_TIMEOUT);
+                if params.latin1 {
+                    stream.set_encoding(Latin1).await;
+                }
                 stream
                     .login(params.username.as_str(), params.password.as_str())
                     .await
@@ -2912,7 +2946,9 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     .map_err(ftp_err)?;
                 // The control connection's IP instead of the IP in the PASV reply: NAT/multi-homed servers report a wrong address
                 stream.set_passive_nat_workaround(true);
-                let (listing, passive, hash) = negotiate(&mut stream).await.map_err(ftp_err)?;
+                let (listing, passive, hash) = negotiate(&mut stream, params.latin1)
+                    .await
+                    .map_err(ftp_err)?;
                 Ok::<FtpSession, String>(FtpSession {
                     stream: FtpStream::Plain(stream),
                     listing,
@@ -2934,6 +2970,9 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     cert_untrusted_err(params, &rejected)
                         .unwrap_or_else(|| ftp_secure_err(e, accepted.load(Ordering::Relaxed)))
                 })?;
+                if params.latin1 {
+                    stream.set_encoding(Latin1).await;
+                }
                 stream
                     .login(params.username.as_str(), params.password.as_str())
                     .await
@@ -2943,7 +2982,9 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     .await
                     .map_err(ftp_err)?;
                 stream.set_passive_nat_workaround(true);
-                let (listing, passive, hash) = negotiate(&mut stream).await.map_err(ftp_err)?;
+                let (listing, passive, hash) = negotiate(&mut stream, params.latin1)
+                    .await
+                    .map_err(ftp_err)?;
                 Ok(FtpSession {
                     stream: FtpStream::Tls(stream),
                     listing,
@@ -2966,6 +3007,9 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                 })?
                 .passive_stream_builder(passive_builder(&params.mode))
                 .active_mode(DATA_CONNECT_TIMEOUT);
+                if params.latin1 {
+                    stream.set_encoding(Latin1).await;
+                }
                 stream
                     .login(params.username.as_str(), params.password.as_str())
                     .await
@@ -2986,7 +3030,9 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     .await
                     .map_err(ftp_err)?;
                 stream.set_passive_nat_workaround(true);
-                let (listing, passive, hash) = negotiate(&mut stream).await.map_err(ftp_err)?;
+                let (listing, passive, hash) = negotiate(&mut stream, params.latin1)
+                    .await
+                    .map_err(ftp_err)?;
                 Ok(FtpSession {
                     stream: FtpStream::Tls(stream),
                     listing,
@@ -3049,6 +3095,7 @@ pub async fn ftp_connect(
         _ => cert_pin(cert_pin_key(&host, req.port)).await,
     };
     let params = FtpParams {
+        latin1: req.ftp_latin1,
         mode: Arc::new(DataMode::new(addr, req.ftp_active, state.servers.clone())),
         host: host.trim_matches(['[', ']']).to_string(),
         port: req.port,
@@ -4562,6 +4609,7 @@ mod tests {
     fn test_params(addr: String, protocol: Protocol, mode: Arc<DataMode>) -> FtpParams {
         let addr: std::net::SocketAddr = addr.parse().unwrap();
         FtpParams {
+            latin1: false,
             host: addr.ip().to_string(),
             port: addr.port(),
             protocol,
@@ -4751,7 +4799,7 @@ mod tests {
             _ => ("501 no", vec![]),
         }).await;
         let mut stream = AsyncFtpStream::connect(&addr).await.unwrap();
-        assert!(negotiate(&mut stream).await.unwrap().2);
+        assert!(negotiate(&mut stream, false).await.unwrap().2);
         assert_eq!(
             ftp_sha256(&mut stream, "/a b").await.unwrap(),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -4777,17 +4825,17 @@ mod tests {
         })
         .await;
         let mut stream = AsyncFtpStream::connect(&addr).await.unwrap();
-        let (listing, _, _) = negotiate(&mut stream).await.unwrap();
+        let (listing, _, _) = negotiate(&mut stream, false).await.unwrap();
         assert_eq!(*listing.lock().unwrap(), Listing::Mlsd);
 
         let (addr, _server) = fake_server(|_| ("500 unknown command", vec![])).await;
         let mut stream = AsyncFtpStream::connect(&addr).await.unwrap();
-        let (listing, _, _) = negotiate(&mut stream).await.unwrap();
+        let (listing, _, _) = negotiate(&mut stream, false).await.unwrap();
         assert_eq!(*listing.lock().unwrap(), Listing::ListAll);
 
         let (addr, _server) = fake_server(|_| ("421 too many connections", vec![])).await;
         let mut stream = AsyncFtpStream::connect(&addr).await.unwrap();
-        assert!(negotiate(&mut stream).await.is_err());
+        assert!(negotiate(&mut stream, false).await.is_err());
     }
 
     #[test]

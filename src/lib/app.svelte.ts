@@ -727,6 +727,7 @@ export function openProfile(
       secret: null,
       saveSecret: false,
       ...(p.ftpActive ? { ftpActive: true } : {}),
+      ...(p.ftpLatin1 ? { ftpLatin1: true } : {}),
     };
     return connectFtpTab(addTab({ kind: "ftp", title: p.name, ftpReq, ...(fmPaths ? { fmPaths } : {}) }));
   }

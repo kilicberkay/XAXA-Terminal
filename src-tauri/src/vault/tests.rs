@@ -44,6 +44,7 @@ fn profile(name: &str) -> ProfileInput {
         proxy_command: None,
         compression: false,
         ftp_active: false,
+        ftp_latin1: false,
         auto_log: false,
         tags: Vec::new(),
         notes: String::new(),

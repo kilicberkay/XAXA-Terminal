@@ -159,6 +159,8 @@ pub struct ProfileInput {
     /// FTP: start in active mode (PORT). Off: passive, switching to active only if the data connection fails.
     #[serde(default)]
     pub ftp_active: bool,
+    #[serde(default)]
+    pub ftp_latin1: bool,
     /// Record every terminal session of this profile to the log folder (SSH, Telnet; off by default)
     #[serde(default)]
     pub auto_log: bool,
@@ -979,6 +981,7 @@ mod tests {
             proxy_command: None,
             compression: false,
             ftp_active: false,
+            ftp_latin1: false,
             auto_log: false,
             tags: Vec::new(),
             notes: String::new(),
@@ -1255,6 +1258,7 @@ mod tests {
             "forwardX11",
             "forwardX11Trusted",
             "ftpActive",
+            "ftpLatin1",
             "group",
             "hasSecret",
             "host",

@@ -79,6 +79,7 @@
   "profile.tunnelsHelp": "Dimulai otomatis saat terminal SSH terhubung. -L: port lokal ke target melalui server; -R: port server ke target di komputer ini; -D: proxy SOCKS5.",
   "profile.forwardAgent": "Teruskan agen SSH (-A)",
   "profile.compression": "Kompresi (-C)",
+  "profile.ftpLatin1": "Pengodean karakter (Latin-1)",
   "profile.ftpActive": "Selalu gunakan mode aktif (PORT)",
   "profile.ftpActiveHelp": "Nonaktif (otomatis): setelah terhubung, mode pasif dan aktif dibandingkan dan yang lebih cepat digunakan (pasif jika sama); mode juga beralih jika koneksi data gagal. Aktifkan untuk hanya menggunakan mode aktif.",
   "profile.keepaliveSecs": "Interval KeepAlive (detik)",
