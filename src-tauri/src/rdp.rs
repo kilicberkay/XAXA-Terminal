@@ -487,7 +487,9 @@ impl RdpManager {
                 let _ = file.sync_all().await;
             });
         }
-        let mgr = app.state::<RdpManager>();
+        let Some(mgr) = app.try_state::<RdpManager>() else {
+            return;
+        };
         let ids: Vec<_> = mgr.sessions.lock().unwrap().keys().cloned().collect();
         for id in ids {
             let _ = mgr.send_input(&id, RdpInput::ReleaseAll);
@@ -1294,52 +1296,76 @@ impl FrameRegion {
     }
 
     fn frame(self, frame: &[u8]) -> Option<Vec<u8>> {
-        if frame.first() != Some(&1) || frame.len() < RECT_HEADER_LEN {
+        let &op = frame.first()?;
+        if !matches!(op, 1 | 5 | 6 | 7) || frame.len() < RECT_HEADER_LEN {
             return frame_hits_region(frame, &self).then(|| frame.to_vec());
         }
-        let x = le16(frame, 1)?;
-        let y = le16(frame, 3)?;
-        let w = le16(frame, 5)?;
-        let h = le16(frame, 7)?;
-        if !self.hits(x, y, w, h) {
-            return None;
+        let (count, mut data) = if op == 5 {
+            (le16(frame, 1)?, &frame[3..])
+        } else {
+            (1, &frame[1..])
+        };
+        let mut result = if op == 5 { vec![5, 0, 0] } else { vec![op] };
+        let mut kept = 0u16;
+        for _ in 0..count {
+            let x = le16(data, 0)?;
+            let y = le16(data, 2)?;
+            let w = le16(data, 4)?;
+            let h = le16(data, 6)?;
+            let yuv = matches!(op, 6 | 7);
+            let step = if op == 6 { 2 } else { 1 };
+            if w % step != 0 || h % step != 0 {
+                return None;
+            }
+            let area = (w as usize).checked_mul(h as usize)?;
+            let bytes = match op {
+                6 => area.checked_add(area / 2)?,
+                7 => area.checked_mul(3)?,
+                _ => area.checked_mul(4)?,
+            };
+            let (pixels, rest) = data.get(8..)?.split_at_checked(bytes)?;
+            data = rest;
+            if !self.hits(x, y, w, h) {
+                continue;
+            }
+            // 4:2:0 renk örnekleri 2×2 pikseli paylaşır. Kesimi dışa doğru hizala.
+            let left = self.x.saturating_sub(x) / step * step;
+            let top = self.y.saturating_sub(y) / step * step;
+            let right = (self.x.saturating_add(self.w) - x).min(w).div_ceil(step) * step;
+            let bottom = (self.y.saturating_add(self.h) - y).min(h).div_ceil(step) * step;
+            for v in [x + left, y + top, right - left, bottom - top] {
+                result.extend_from_slice(&u16::try_from(v).ok()?.to_le_bytes());
+            }
+            kept += 1;
+            if (right - left, bottom - top) == (w, h) {
+                result.extend_from_slice(pixels);
+                continue;
+            }
+            let mut offset = 0;
+            for plane in 0..if yuv { 3 } else { 1 } {
+                let div = if plane == 0 { 1 } else { step };
+                let bpp = if yuv { 1 } else { 4 };
+                let stride = (w / div) as usize * bpp;
+                let start = (left / div) as usize * bpp;
+                let end = (right / div) as usize * bpp;
+                result.reserve((end - start) * ((bottom - top) / div) as usize);
+                for row in top / div..bottom / div {
+                    let base = offset + row as usize * stride;
+                    result.extend_from_slice(&pixels[base + start..base + end]);
+                }
+                offset += stride * (h / div) as usize;
+            }
         }
-        let left = x.max(self.x);
-        let top = y.max(self.y);
-        let width = (x + w)
-            .min(self.x.saturating_add(self.w))
-            .checked_sub(left)?;
-        let height = (y + h)
-            .min(self.y.saturating_add(self.h))
-            .checked_sub(top)?;
-        if width == 0 || height == 0 {
-            return None;
+        if op == 5 {
+            result[1..3].copy_from_slice(&kept.to_le_bytes());
         }
-        let stride = w as usize * 4;
-        let pixels = frame.get(RECT_HEADER_LEN..)?;
-        if stride.checked_mul(h as usize)? != pixels.len() {
-            return None;
-        }
-        let row_bytes = width as usize * 4;
-        let mut result = new_rect_frame(
-            left.try_into().ok()?,
-            top.try_into().ok()?,
-            width as u16,
-            height as u16,
-            row_bytes * height as usize,
-        );
-        for (i, row) in result[RECT_HEADER_LEN..]
-            .chunks_exact_mut(row_bytes)
-            .enumerate()
-        {
-            let start = ((top - y) as usize + i) * stride + (left - x) as usize * 4;
-            row.copy_from_slice(&pixels[start..start + row_bytes]);
-        }
-        Some(result)
+        (kept != 0 && data.is_empty()).then_some(result)
     }
 
     fn hits(&self, x: u32, y: u32, w: u32, h: u32) -> bool {
-        w > 0
+        self.w > 0
+            && self.h > 0
+            && w > 0
             && h > 0
             && x < self.x.saturating_add(self.w)
             && self.x < x.saturating_add(w)
@@ -3895,6 +3921,19 @@ mod tests {
         batch.extend_from_slice(&rect(0, 2000, 5, 1, 1)[1..]);
         batch.extend_from_slice(&[0; 4]);
         assert!(frame_hits_region(&batch, &r));
+        let part = r.frame(&batch).unwrap();
+        assert_eq!(&part[..3], &[5, 1, 0]);
+        assert_eq!(part[3..], batch[15..]);
+        let mut yuv = rect(6, 1918, 0, 4, 2);
+        yuv.extend(0..12);
+        let part = r.frame(&yuv).unwrap();
+        assert_eq!(part[..9], rect(6, 1920, 0, 2, 2));
+        assert_eq!(part[9..], [2, 3, 6, 7, 9, 11]);
+        yuv[0] = 7;
+        yuv.extend(12..24);
+        let part = r.frame(&yuv).unwrap();
+        assert_eq!(part[..9], rect(7, 1920, 0, 2, 2));
+        assert_eq!(part[9..], [2, 3, 6, 7, 10, 11, 14, 15, 18, 19, 22, 23]);
         batch[1] = 1;
         assert!(!frame_hits_region(&batch, &r));
         // Piksel taşımayan ya da kısa kareler her pencereye gider

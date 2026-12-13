@@ -71,9 +71,13 @@ built with Tauri 2 (Rust) and Svelte 5.
     </td>
   </tr>
   <tr>
-    <td colspan="2" align="center" valign="top">
-      <a href="docs/screenshots/remote-desktop-dark.png"><img alt="VNC remote desktop tab connected through the bastion-eu SSH jump host, with the session info popover showing FPS, latency, Tight encoding and the image quality setting" src="docs/screenshots/remote-desktop-dark.png" width="50%"></a>
-      <p align="center"><b>Remote desktop</b> (VNC / RDP) through an SSH jump host</p>
+    <td width="50%" align="center" valign="top">
+      <a href="docs/screenshots/remote-desktop-dark.png"><img alt="Linux desktop connected over TigerVNC, with the session info popover showing Tight encoding, image quality and queue counters" src="docs/screenshots/remote-desktop-dark.png"></a>
+      <p align="center"><b>VNC</b> · live session stats</p>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <a href="docs/screenshots/rdp-session-dark.png"><img alt="New RDP session dialog with resolution, DPI scale and RDP engine settings" src="docs/screenshots/rdp-session-dark.png"></a>
+      <p align="center"><b>RDP</b> · display and session settings</p>
     </td>
   </tr>
 </table>
@@ -155,8 +159,10 @@ built with Tauri 2 (Rust) and Svelte 5.
 
 #### Remote desktop
 
-- **VNC**: RFB 3.8 with password authentication; send the local clipboard and refresh the screen from the toolbar.
-- **RDP**: TLS with Network Level Authentication and an optional Windows domain; untrusted certificates are pinned by SHA-256 fingerprint after you confirm them, like FTPS.
+- **VNC**: Tight, JPEG and ZRLE encodings. When the server advertises single-screen resizing, pick the resolution from the toolbar. Receiving the remote clipboard is a setting; sending local text is a separate toolbar action.
+- **Securing VNC**: turn on *Require TLS* in the profile (VeNCrypt 0.2, X509Vnc or X509None) or use an SSH jump host. Classic VNC password authentication does not encrypt the screen traffic. On first connect, verify the server's SHA-256 fingerprint through an independent channel. When TLS is required or a certificate was pinned before, the app never falls back to plain text.
+- **RDP**: the Linux DEB, RPM and Arch packages use FreeRDP 3 when a compatible version is installed and fall back to IronRDP when the bridge cannot be loaded. Session info shows the active engine. Microphone and folder redirection need FreeRDP; view-only mode redirects neither.
+- **Session info** shows P50, P95 and P99 of the time from input to the next painted frame over the last 256 samples; it is not a network round-trip measurement. Received, applied and dropped counts refer to display queue messages, and one frame can span several messages.
 - **SSH jump host**: VNC and RDP connections can be tunnelled through a saved SSH profile in memory, without opening a local port.
 - **Toolbar**: Fit / 1:1 scaling, view-only mode (enforced in the backend), special keys (Ctrl+Alt+Del, Super / Win), screenshot to PNG and fullscreen. `Ctrl+Alt+Home` releases the keyboard.
 

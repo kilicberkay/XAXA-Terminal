@@ -6,10 +6,10 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [0.9.18]
 
-- **RDP ve VNC** oturumlarında yoğun trafikte tuş bırakma, sürükleme, pano, yeniden bağlanma ve kayıt kapatma hataları düzeltildi. Kasa kilitlendiğinde uzak görüntü, giriş ve pano aktarımı durur.
-- **VNC** profillerine isteğe bağlı VeNCrypt X.509 desteği eklendi. İstemci artık sunucunun imlecini ve desteklenen tek ekranlı oturumlarda çözünürlük değişimini işler. Tight akışında gereksiz tam ekran yenilemeleri azaltıldı.
-- **RDP** için Linux DEB ve RPM paketlerine FreeRDP 3 köprüsü eklendi. Köprü yüklenemezse sekme IronRDP ile açılır. Çoklu monitör yerleşimi, donanım destekli görüntü çözme ve salt izleme modunda aygıt yönlendirmesi düzeltildi.
-- **Oturum bilgileri** görüntü kuyruğunu, düşen iletileri ve girdiden ilk çizime kadar geçen sürenin yüzdeliklerini gösterir.
+- **RDP and VNC**: fixes dropped key releases, drags, clipboard, reconnects and recording shutdown under heavy traffic. Locking the vault now stops remote display, input and clipboard transfer.
+- **VNC**: optional VeNCrypt X.509 support in profiles. The client now handles the server-side cursor and, on supported single-screen sessions, resolution changes. Fewer needless full-screen refreshes in Tight streams.
+- **RDP**: the Linux DEB and RPM packages ship a FreeRDP 3 bridge; when it cannot be loaded the tab opens with IronRDP. Fixes multi-monitor layout, hardware decoding and device redirection in view-only mode. Monitor windows now receive only their own area for H.264 (YUV) and batched frames too.
+- **Session info** shows the display queue, dropped messages and percentiles of the time from input to the first painted frame.
 
 - **Desktop keyboard**: Alt+Tab, Super and other system shortcuts now reach the remote desktop right after entering fullscreen (the remote screen gets focus; before, it needed a click first). Shortcuts are captured in windowed mode too, and in multi-monitor windows. Fullscreen now uses the app window, so Escape and the F key no longer leave fullscreen and reach the remote instead. One desktop tab can no longer release another tab's capture, and a failed capture is reported once.
 - **Desktop keyboard**: Ctrl+Alt+Home works again in the real app (it releases the keyboard and, in fullscreen, focuses the toolbar).

@@ -1395,7 +1395,9 @@ fn locked() -> CmdResult<()> {
     let app = &global()?.app;
     app.state::<crate::ssh::SshState>().forget_session_keys();
     crate::rdp::RdpManager::lock_desktops(app);
-    app.state::<crate::vnc::VncManager>().lock_desktops();
+    if let Some(vnc) = app.try_state::<crate::vnc::VncManager>() {
+        vnc.lock_desktops();
+    }
     app.emit("vault-locked", ()).map_err(|e| e.to_string())
 }
 
