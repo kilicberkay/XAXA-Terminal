@@ -1552,9 +1552,18 @@ function relaunch(src: LaunchParams): Tab | undefined {
   return app.tabs.length > before ? app.tabs[app.tabs.length - 1] : undefined;
 }
 
-/** A serial device opens in one tab only, so serial tabs are not duplicated */
+/**
+ * A serial device opens in one tab only, so serial tabs are not duplicated. A connected SSH tab opens its copy as a
+ * new shell channel on the same connection: no new login or 2FA prompt (the shared connection closes with its last tab).
+ */
 export function duplicateTab(tab: Tab): void {
-  if (tab.kind !== "serial") relaunch({ ...tab, title: tab.autoTitle ?? tab.title });
+  if (tab.kind === "serial") return;
+  const title = tab.autoTitle ?? tab.title;
+  if (tab.kind === "ssh" && tab.connId && app.connections[tab.connId]?.status === "connected") {
+    addTab({ kind: "ssh", title, req: tab.req && { ...tab.req }, connId: tab.connId, offerSave: tab.offerSave });
+    return;
+  }
+  relaunch({ ...tab, title });
 }
 
 // ---- Reopening closed tabs ----
@@ -2842,7 +2851,11 @@ function attachConn(tab: Tab, connId: string, profileId: string | null): boolean
   for (const p of tab.panes) if (!p.source) resetPane(p);
   // Tabs sharing this connection (e.g. the same profile's SFTP tab) and panes using it as their own source move to the new connection too
   for (const t of app.tabs) {
-    if (old && t !== tab && t.connId === old) t.connId = connId;
+    if (old && t !== tab && t.connId === old) {
+      t.connId = connId;
+      // A duplicated SSH tab on the same connection opens its shells on the new one
+      for (const p of t.panes) if (!p.source) resetPane(p);
+    }
     for (const p of t.panes)
       if (old && p.source?.kind === "ssh" && p.source.connId === old) {
         p.source.connId = connId;

@@ -548,6 +548,38 @@ describe("automatic reconnect", () => {
   }
   const attempts = () => a.io.of("ssh_connect").length - 1;
 
+  it("a duplicated SSH tab shares the connection: no new login, and both reopen their shells after a reconnect", async () => {
+    const t = await connectedTab(() => ({ status: "connected", connId: "c2" }));
+    a.duplicateTab(t);
+    const copy = tab();
+    expect(copy).not.toBe(t);
+    expect(copy).toMatchObject({ kind: "ssh", connId: "c1" });
+    expect(attempts()).toBe(0);
+    a.setPaneTerm(copy.panes[0], "t9");
+    // Reconnecting the original moves the copy to the new connection with a fresh shell
+    a.handleSshClosed({ connId: "c1", reason: "Connection reset" });
+    a.reconnectTab(t);
+    await settle();
+    expect([t.connId, copy.connId]).toEqual(["c2", "c2"]);
+    expect(copy.panes[0].termId).toBeNull();
+    // The shared connection closes with its last tab
+    a.closeTab(t.id);
+    await settle();
+    expect(a.io.of("ssh_disconnect")).toEqual([]);
+    a.closeTab(copy.id);
+    await settle();
+    expect(a.io.of("ssh_disconnect").map((x) => x.connId)).toEqual(["c2"]);
+  });
+
+  it("a duplicate of an SSH tab without a live connection logs in again", async () => {
+    const t = await connectedTab(() => ({ status: "connected", connId: "c2" }));
+    a.handleSshClosed({ connId: "c1", reason: "Connection reset" });
+    a.duplicateTab(t);
+    await settle();
+    expect(attempts()).toBeGreaterThanOrEqual(1);
+    expect(tab().connId).toBe("c2");
+  });
+
   it("tries 6 times at 2/5/10/20/30/30 s intervals, then gives up", async () => {
     vi.setSystemTime(0);
     const t = await connectedTab();

@@ -10,6 +10,7 @@ All notable changes to XAXA Terminal are documented in this file.
 - **SFTP**: recursive delete and change permissions report how many entries they had to leave because the names are not valid UTF-8, instead of finishing as if everything was done.
 - **SFTP uploads**: each uploaded file is flushed to disk on the server (`fsync@openssh.com`) before it replaces the target, like downloads already are locally.
 - **Terminal**: with shell integration (OSC 133) enabled in the shell, jump between prompts with `Ctrl+Shift+Up` / `Ctrl+Shift+Down` (configurable), copy the last command's output from the terminal menu or the command palette, and see a red mark next to the prompt of a command that failed. Without the marks the keys still reach the program.
+- **SSH**: duplicating a connected SSH tab opens a new shell on the same connection, without logging in or answering a 2FA prompt again. The connection closes with its last tab; like other tabs that share a connection, it cannot be moved to another window.
 - **Serial**: the quick-open dialog takes any baud rate, with common rates up to 3,000,000 suggested.
 
 ## [0.9.19]
