@@ -171,6 +171,7 @@
     serialStopBits: src?.serial?.stopBits ?? SERIAL_DEFAULTS.stopBits,
     serialFlowControl: (src?.serial?.flowControl ?? SERIAL_DEFAULTS.flowControl) as SerialFlowControl,
     s3Endpoint: src?.s3?.endpoint ?? (src?.protocol === "s3" ? (src.host ?? "") : ""),
+    awsProfile: src?.s3?.credentialsProfile ?? "",
     s3Region: src?.s3?.region ?? "us-east-1",
     s3Bucket: src?.s3?.bucket ?? "",
     s3PathStyle: src?.s3?.pathStyle ?? false,
@@ -322,7 +323,7 @@
     void api.rdpNativeAvailable().then((path) => (nativeAvailable = !!path)).catch(() => {});
   });
   const isDesktop = $derived(isVnc || isRdp);
-  const canSaveSecret = $derived(isFileProto || isDesktop || (isSsh && f.auth !== "agent"));
+  const canSaveSecret = $derived((isFileProto && !(isS3 && f.awsProfile.trim())) || isDesktop || (isSsh && f.auth !== "agent"));
   // A proxy password needs a proxy username (HTTP Basic / RFC 1929)
   const hasProxyUser = $derived(isSsh && !!f.proxyKind && !!f.proxyUsername.trim());
 
@@ -844,6 +845,7 @@
             ? {
                 s3: {
                   endpoint: s3EndpointTrim,
+                  ...(f.awsProfile.trim() ? { credentialsProfile: f.awsProfile.trim() } : {}),
                   region: f.s3Region.trim() || "us-east-1",
                   bucket: f.s3Bucket.trim() || null,
                   pathStyle: f.s3PathStyle,
@@ -1146,6 +1148,10 @@
         {#if err("host")}<p id="pf-host-err" class="field-error" role="alert">{err("host")}</p>{/if}
       </div>
       <div class="col-span-3">
+        <label class="label" for="pf-aws-profile">{t("profile.awsProfile")}</label>
+        <input id="pf-aws-profile" class="field font-mono" dir="ltr" bind:value={f.awsProfile} maxlength="128" placeholder={t("profile.optional")} spellcheck="false" />
+      </div>
+      <div class="col-span-3">
         <label class="label" for="pf-s3-region">{t("profile.s3Region")}</label>
         <input id="pf-s3-region" class="field font-mono" dir="ltr" bind:value={f.s3Region} placeholder="us-east-1" spellcheck="false" />
       </div>
@@ -1268,6 +1274,7 @@
         <label class="label" for="pf-user">{t(isS3 ? "profile.s3AccessKey" : "profile.username")}</label>
         <input
           id="pf-user"
+          disabled={isS3 && !!f.awsProfile.trim()}
           class="field font-mono"
           dir="ltr"
           bind:value={f.username}

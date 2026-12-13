@@ -1,4 +1,6 @@
 {
+  "profile.awsProfile": "AWS profili (~/.aws/credentials)",
+  "profile.awsConfirm": "{endpoint} için ~/.aws/credentials dosyasındaki {name} profili kullanılsın mı?",
   "profile.authPassword": "Parola",
   "profile.authKey": "Özel anahtar",
   "profile.authAgent": "SSH agent",

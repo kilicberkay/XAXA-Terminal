@@ -1,4 +1,6 @@
 {
+  "profile.awsProfile": "ملف تعريف AWS (~/.aws/credentials)",
+  "profile.awsConfirm": "هل تستخدم {name} من ‎~/.aws/credentials للاتصال بـ {endpoint}؟",
   "profile.authPassword": "كلمة المرور",
   "profile.authKey": "المفتاح الخاص",
   "profile.authAgent": "وكيل SSH",

@@ -1,4 +1,6 @@
 {
+  "profile.awsProfile": "AWS 配置文件 (~/.aws/credentials)",
+  "profile.awsConfirm": "使用 ~/.aws/credentials 中的 {name} 连接 {endpoint}？",
   "profile.authPassword": "密码",
   "profile.authKey": "私钥",
   "profile.authAgent": "SSH 代理",

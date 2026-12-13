@@ -1,4 +1,5 @@
 {
+  "err.s3.credentials": "تحقق من ملف تعريف AWS وبيانات الاعتماد وعنوان HTTPS.",
   "err.common.port": "يجب أن يكون المنفذ بين 1 و65535",
   "err.drag.start": "تعذر بدء السحب: {error}",
   "err.drag.longPath": "المسار أطول من أن يُسحب إلى Windows (بحد أقصى 259 حرفًا): {path}",

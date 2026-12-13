@@ -1,4 +1,5 @@
 {
+  "err.s3.credentials": "AWS kimlik bilgileri kullanılamadı. Profil adını, erişim bilgilerini ve HTTPS adresini kontrol edin.",
   "err.common.port": "Port 1-65535 arasında olmalı",
   "err.drag.start": "Sürükleme başlatılamadı: {error}",
   "err.drag.longPath": "Windows'a sürüklemek için yol çok uzun (en fazla 259 karakter): {path}",

@@ -31,6 +31,8 @@ pub enum Protocol {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct S3Config {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credentials_profile: Option<String>,
     pub endpoint: String,
     pub region: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -359,6 +361,15 @@ pub(crate) fn validate_with_embedded_key(
         let parsed = url::Url::parse(&cfg.endpoint).map_err(|_| "err.profile.host")?;
         if !matches!(parsed.scheme(), "http" | "https") {
             return Err("err.profile.host".into());
+        }
+        cfg.credentials_profile = trimmed(&cfg.credentials_profile);
+        if let Some(name) = &cfg.credentials_profile
+            && (name.len() > 128
+                || name.contains(['[', ']'])
+                || has_ctrl(name)
+                || parsed.scheme() != "https")
+        {
+            return Err("err.s3.credentials".into());
         }
         let endpoint_host = parsed.host_str().ok_or("err.profile.host")?;
         if len(&cfg.region) > 64
@@ -1791,6 +1802,7 @@ mod tests {
         p.port = 0;
         p.username = "AKIAIOSFODNN7EXAMPLE".into();
         p.s3 = Some(S3Config {
+            credentials_profile: None,
             endpoint: "  https://s3.eu-central-1.amazonaws.com/  ".into(),
             region: "  ".into(),
             bucket: Some("  my-bucket  ".into()),
@@ -1820,6 +1832,7 @@ mod tests {
         let mut bad_scheme = input();
         bad_scheme.protocol = Protocol::S3;
         bad_scheme.s3 = Some(S3Config {
+            credentials_profile: None,
             endpoint: "ftp://s3.example.com".into(),
             region: "us-east-1".into(),
             bucket: None,
@@ -1831,6 +1844,7 @@ mod tests {
         let mut bad_bucket = input();
         bad_bucket.protocol = Protocol::S3;
         bad_bucket.s3 = Some(S3Config {
+            credentials_profile: None,
             endpoint: "http://127.0.0.1:9000".into(),
             region: "us-east-1".into(),
             bucket: Some("bad/bucket".into()),

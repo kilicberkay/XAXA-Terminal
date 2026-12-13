@@ -737,6 +737,7 @@ export function openProfile(
       bucket: p.s3?.bucket ?? null,
       pathStyle: !!p.s3?.pathStyle,
       accessKey: p.username,
+      credentialsProfile: p.s3?.credentialsProfile,
       profileId: p.id,
       secret: null,
       saveSecret: false,
@@ -2483,7 +2484,9 @@ export async function connectS3Tab(tab: Tab): Promise<void> {
   try {
     for (;;) {
       try {
+        if (base.credentialsProfile && !await askDialog(tr("profile.awsConfirm", { name: base.credentialsProfile, endpoint: base.endpoint }), { kind: "warning" })) break;
         const res = await api.s3Connect({ ...base, secret, saveSecret });
+        if (base.credentialsProfile && res.status !== "connected") throw "err.s3.credentials";
         if (res.status === "connected") {
           connId = res.connId;
           if (saveSecret) void loadProfiles();

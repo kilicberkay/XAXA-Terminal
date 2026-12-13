@@ -1,4 +1,5 @@
 {
+  "err.s3.credentials": "Cannot use AWS credentials. Check the profile name, credentials and HTTPS endpoint.",
   "err.common.port": "Port must be between 1 and 65535",
   "err.drag.start": "Could not start dragging: {error}",
   "err.drag.longPath": "Path too long for dragging to Windows (max. 259 characters): {path}",

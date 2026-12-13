@@ -1,4 +1,6 @@
 {
+  "profile.awsProfile": "AWS profile (~/.aws/credentials)",
+  "profile.awsConfirm": "Use profile {name} from ~/.aws/credentials for {endpoint}?",
   "profile.authPassword": "Password",
   "profile.authKey": "Private key",
   "profile.authAgent": "SSH agent",

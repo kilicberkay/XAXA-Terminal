@@ -1,4 +1,6 @@
 {
+  "profile.awsProfile": "Profil AWS (~/.aws/credentials)",
+  "profile.awsConfirm": "Gunakan profil {name} dari ~/.aws/credentials untuk {endpoint}?",
   "profile.authPassword": "Kata sandi",
   "profile.authKey": "Kunci privat",
   "profile.authAgent": "Agen SSH",

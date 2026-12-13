@@ -1,4 +1,5 @@
 {
+  "err.s3.credentials": "Periksa profil AWS, kredensial, dan alamat HTTPS.",
   "err.common.port": "Port harus antara 1 dan 65535",
   "err.drag.start": "Tidak dapat mulai menyeret: {error}",
   "err.drag.longPath": "Jalur terlalu panjang untuk diseret ke Windows (maks. 259 karakter): {path}",

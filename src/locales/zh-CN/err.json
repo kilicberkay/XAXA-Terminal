@@ -1,4 +1,5 @@
 {
+  "err.s3.credentials": "请检查 AWS 配置、凭据及 HTTPS 地址。",
   "err.common.port": "端口必须介于 1 到 65535 之间",
   "err.drag.start": "无法开始拖动：{error}",
   "err.drag.longPath": "路径过长，无法拖到 Windows（最多 259 个字符）：{path}",

@@ -8483,6 +8483,7 @@ dependencies = [
  "keyring",
  "libc",
  "libloading",
+ "md-5",
  "portable-pty",
  "quick-xml",
  "rand 0.10.4",

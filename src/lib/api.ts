@@ -7,6 +7,7 @@ export type { RdpCursorEvent };
 
 export type Protocol = "ssh" | "ftp" | "ftps" | "ftpes" | "telnet" | "serial" | "s3" | "webdav" | "webdavs" | "vnc" | "rdp";
 export interface S3Config {
+  credentialsProfile?: string | null;
   endpoint: string;
   region: string;
   bucket?: string | null;
@@ -232,6 +233,7 @@ export interface FtpConnectRequest {
 }
 
 export interface S3ConnectRequest {
+  credentialsProfile?: string | null;
   endpoint: string;
   region: string;
   bucket?: string | null;

@@ -1,4 +1,5 @@
 {
+  "err.s3.credentials": "Vérifiez le profil AWS, les identifiants et l’adresse HTTPS.",
   "err.common.port": "Le port doit être compris entre 1 et 65535",
   "err.drag.start": "Impossible de commencer le glissement : {error}",
   "err.drag.longPath": "Chemin trop long pour le glisser vers Windows (259 caractères max.) : {path}",

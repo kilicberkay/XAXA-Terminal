@@ -1,4 +1,5 @@
 {
+  "err.s3.credentials": "AWS-Profil, Zugangsdaten und HTTPS-Adresse prüfen.",
   "err.common.port": "Der Port muss zwischen 1 und 65535 liegen",
   "err.drag.start": "Ziehen konnte nicht gestartet werden: {error}",
   "err.drag.longPath": "Pfad zu lang zum Ziehen nach Windows (max. 259 Zeichen): {path}",
