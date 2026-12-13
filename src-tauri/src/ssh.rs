@@ -255,6 +255,7 @@ pub struct SshState {
     pending_seq: AtomicU64,
     /// Interactive logins waiting for the user's answer: wait id → channel to the flow.
     auth_waiters: Mutex<HashMap<String, AuthWaiter>>,
+    sign_request: Mutex<Option<(String, oneshot::Sender<bool>)>>,
 }
 
 impl SshState {
@@ -768,6 +769,9 @@ impl client::Handler for Client {
                 .await;
             return Ok(());
         };
+        let app = self.app.clone();
+        let conn_id = self.conn_id.clone();
+        let host = format!("{}:{}", self.host, self.port);
         tokio::spawn(async move {
             let _permit = permit;
             let agent_stream = tokio::time::timeout(Duration::from_secs(5), open_agent_stream())
@@ -780,7 +784,7 @@ impl client::Handler for Client {
             };
             reply.accept().await;
             let mut ch = channel.into_stream();
-            let _ = tokio::io::copy_bidirectional(&mut agent, &mut ch).await;
+            let _ = forward_agent_frames(&app, &conn_id, &host, &mut agent, &mut ch).await;
         });
         Ok(())
     }
@@ -836,6 +840,112 @@ impl client::Handler for Client {
             tokio::spawn(conn.disconnect());
         }
         result
+    }
+}
+
+#[tauri::command]
+pub fn ssh_sign_reply(state: State<'_, SshState>, id: String, allow: bool) {
+    let mut pending = state.sign_request.lock().unwrap();
+    if pending.as_ref().is_some_and(|(key, _)| *key == id)
+        && let Some((_, sender)) = pending.take()
+    {
+        let _ = sender.send(allow);
+    }
+}
+
+async fn approve_signature(app: &AppHandle, conn: &str, host: &str, fingerprint: &str) -> bool {
+    let state = app.state::<SshState>();
+    let id = uuid::Uuid::new_v4().to_string();
+    let (tx, rx) = oneshot::channel();
+    {
+        let mut pending = state.sign_request.lock().unwrap();
+        if pending.is_some() {
+            return false;
+        }
+        *pending = Some((id.clone(), tx));
+    }
+    let event = serde_json::json!({"id":id, "connId":conn, "host":host, "fingerprint":fingerprint});
+    let approved = app.emit("ssh-sign", event).is_ok()
+        && matches!(
+            tokio::time::timeout(Duration::from_secs(60), rx).await,
+            Ok(Ok(true))
+        );
+    ssh_sign_reply(state, id, false);
+    approved
+}
+
+async fn agent_frame(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> std::io::Result<Vec<u8>> {
+    let size = stream.read_u32().await?;
+    if !(1..=262144).contains(&size) {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let mut data = vec![0; size as usize];
+    stream.read_exact(&mut data).await?;
+    Ok(data)
+}
+
+fn agent_string(data: &mut &[u8]) -> Option<Vec<u8>> {
+    let size = u32::from_be_bytes(data.get(..4)?.try_into().ok()?) as usize;
+    let (field, rest) = data.get(4..)?.split_at_checked(size)?;
+    *data = rest;
+    Some(field.to_vec())
+}
+
+fn signing_key(mut body: &[u8]) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let key = agent_string(&mut body)?;
+    if key.is_empty() || agent_string(&mut body)?.is_empty() || body.len() != 4 {
+        return None;
+    }
+    Some(format!(
+        "SHA256:{}",
+        base64::engine::general_purpose::STANDARD_NO_PAD.encode(Sha256::digest(key))
+    ))
+}
+
+async fn forward_agent_frames(
+    app: &AppHandle,
+    conn: &str,
+    host: &str,
+    agent: &mut (impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin),
+    channel: &mut (impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin),
+) -> std::io::Result<()> {
+    loop {
+        let request = agent_frame(channel).await?;
+        let mut body = &request[1..];
+        let allowed = match request[0] {
+            11 => body.is_empty(),
+            13 => match signing_key(body) {
+                Some(key) => approve_signature(app, conn, host, &key).await,
+                None => false,
+            },
+            27 => agent_string(&mut body).as_deref() == Some(b"session-bind@openssh.com"),
+            _ => false,
+        };
+        if !allowed || !crate::vault::is_unlocked() || app.state::<SshState>().handle(conn).is_err()
+        {
+            channel.write_all(&[0, 0, 0, 1, 5]).await?;
+            continue;
+        }
+        agent.write_u32(request.len() as u32).await?;
+        agent.write_all(&request).await?;
+        agent.flush().await?;
+        let response = agent_frame(agent).await?;
+        channel.write_u32(response.len() as u32).await?;
+        channel.write_all(&response).await?;
+        channel.flush().await?;
+    }
+}
+
+#[tokio::test]
+async fn agent_rejects_invalid_lengths_and_truncated_signatures() {
+    for n in [0_u32, 262145, u32::MAX] {
+        assert!(agent_frame(&mut &n.to_be_bytes()[..]).await.is_err());
+    }
+    let body = b"\0\0\0\x01k\0\0\0\x01d\0\0\0\0";
+    assert!(signing_key(body).unwrap().starts_with("SHA256:"));
+    for n in 0..body.len() {
+        assert!(signing_key(&body[..n]).is_none());
     }
 }
 

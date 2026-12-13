@@ -772,6 +772,7 @@ pub fn run() {
             ssh::ssh_probe,
             ssh::ssh_auth_respond,
             ssh::ssh_auth_cancel,
+            ssh::ssh_sign_reply,
             session_log::session_log_start,
             session_log::session_log_stop,
             session_log::session_log_path,

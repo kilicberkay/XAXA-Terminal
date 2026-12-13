@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { version } from "../package.json";
   import type { UnlistenFn } from "@tauri-apps/api/event";
-  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onRdpNativeFailed, onSshClosed, onSshWarning, onTermExit, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
+  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onRdpNativeFailed, onSshClosed, onSshSign, onSshWarning, onTermExit, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
   import {
     activeTab,
     app,
@@ -22,6 +22,7 @@
     handleFtpClosed,
     handleSshClosed,
     handleSshWarning,
+    handleSshSign,
     handleTermExit,
     initVault,
     liveConnections,
@@ -155,6 +156,7 @@
       onTermExit(handleTermExit),
       onSshClosed(handleSshClosed),
       onSshWarning(handleSshWarning),
+      onSshSign(handleSshSign),
       onFtpClosed(handleFtpClosed),
       onVncClosed((e) => handleDesktopClosed("vnc", e)),
       onRdpClosed((e) => handleDesktopClosed("rdp", e)),

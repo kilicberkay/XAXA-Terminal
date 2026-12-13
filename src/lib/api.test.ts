@@ -159,6 +159,7 @@ const cases: Case[] = [
   ["sshDisconnect", ["c1"], "ssh_disconnect", { connId: "c1" }],
   ["sshProbe", ["c1"], "ssh_probe", { connId: "c1" }],
   ["sshAuthRespond", ["pd", ["123"]], "ssh_auth_respond", { pendingId: "pd", responses: ["123"] }],
+  ["sshSignReply", ["a", false], "ssh_sign_reply", { id: "a", allow: false }],
   ["sshAuthCancel", ["pd"], "ssh_auth_cancel", { pendingId: "pd" }],
   ["knownHostsList", [], "known_hosts_list", {}],
   ["knownHostsRemove", ["[h]:2222", "SHA256:x"], "known_hosts_remove", { host: "[h]:2222", fingerprint: "SHA256:x" }],

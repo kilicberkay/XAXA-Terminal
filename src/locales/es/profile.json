@@ -77,6 +77,7 @@
   "profile.tunnelInvalid": "Cada túnel necesita un puerto válido; -L y -R también necesitan host y puerto de destino",
   "profile.tunnels": "Túneles guardados",
   "profile.tunnelsHelp": "Se inician automáticamente cuando se conecta el terminal SSH. -L: puerto local hacia un destino a través del servidor; -R: puerto del servidor hacia un destino en este equipo; -D: proxy SOCKS5.",
+  "profile.signConfirm": "¿Permitir esta firma solicitada por {host} con la clave {key}?",
   "profile.forwardAgent": "Reenviar agente SSH (-A)",
   "profile.conservativeSftp": "Modo de compatibilidad SFTP",
   "profile.compression": "Compresión (-C)",

@@ -580,6 +580,9 @@ export const onTermExit = (cb: (e: TermExitEvent) => void): Promise<UnlistenFn> 
   listen<TermExitEvent>("term-exit", (e) => cb(e.payload));
 export const onSshClosed = (cb: (e: SshClosedEvent) => void): Promise<UnlistenFn> =>
   listen<SshClosedEvent>("ssh-closed", (e) => cb(e.payload));
+export interface SignRequest { id: string; connId: string; host: string; fingerprint: string }
+export const onSshSign = (cb: (e: SignRequest) => void): Promise<UnlistenFn> =>
+  listen<SignRequest>("ssh-sign", (e) => cb(e.payload));
 export interface SshWarningEvent {
   connId: string;
   /** Error key (translated with errorText) */
@@ -917,6 +920,7 @@ export const api = {
   /** needInteractive answers; the result is a ConnectResult again (connected, new question, authFailed …) */
   sshAuthRespond: (pendingId: string, responses: string[]) =>
     invoke<ConnectResult>("ssh_auth_respond", { pendingId, responses }),
+  sshSignReply: (id: string, allow: boolean) => invoke<void>("ssh_sign_reply", { id, allow }),
   sshAuthCancel: (pendingId: string) => invoke<void>("ssh_auth_cancel", { pendingId }),
 
   knownHostsList: () => invoke<KnownHost[]>("known_hosts_list"),

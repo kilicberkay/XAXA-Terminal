@@ -35,6 +35,7 @@ import {
   type Snippet,
   type SshClosedEvent,
   type SshWarningEvent,
+  type SignRequest,
   type TermExitEvent,
   type TermOutput,
   type TlsCertInfo,
@@ -3018,6 +3019,14 @@ function showWarning(key: string, label: string | undefined, profileId: string |
     15000,
     edit && { label: tr("profile.editTitle"), run: () => (app.editor = { profile: edit }) },
   );
+}
+
+export async function handleSshSign(e: SignRequest): Promise<void> {
+  let allow = false;
+  if (app.vault === "unlocked" && app.connections[e.connId]) {
+    allow = await askDialog(tr("profile.signConfirm", { host: e.host, key: e.fingerprint }), { kind: "warning" }).catch(() => false);
+  }
+  await api.sshSignReply(e.id, allow && app.vault === "unlocked" && !!app.connections[e.connId]).catch(() => {});
 }
 
 export function handleSshWarning(e: SshWarningEvent): void {
