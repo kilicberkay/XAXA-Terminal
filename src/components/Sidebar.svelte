@@ -16,7 +16,7 @@
     type ProfileInput,
     type SerialSettings,
   } from "../lib/api";
-  import { shortcut } from "../lib/settings.svelte";
+  import { shortcut, isMac } from "../lib/settings.svelte";
   import {
     activeTab,
     app,
@@ -1520,7 +1520,7 @@
       <div>
         <label class="label" for="serial-parity">{t("sidebar.serialParity")}</label>
         <select id="serial-parity" class="field" bind:value={serialLine.parity}>
-          {#each SERIAL_PARITIES as p (p)}<option value={p}>{t(`sidebar.serialParity_${p}`)}</option>{/each}
+          {#each SERIAL_PARITIES.filter((p) => !isMac() || (p !== "mark" && p !== "space")) as p (p)}<option value={p}>{t(`sidebar.serialParity_${p}`)}</option>{/each}
         </select>
       </div>
       <div>

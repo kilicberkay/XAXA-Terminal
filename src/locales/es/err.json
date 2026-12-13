@@ -100,6 +100,7 @@
   "err.profile.read": "No se pudo leer el archivo de perfiles: {error}",
   "err.profile.startupCommand": "El comando de inicio puede tener como máximo 500 caracteres.",
   "err.profile.tunnels": "Los túneles guardados no son válidos (máximo 20, con puertos y destinos válidos).",
+  "err.profile.telnetType": "TTYPE admite hasta 40 caracteres ASCII visibles sin espacios.",
   "err.profile.username": "El nombre de usuario debe tener entre 1 y 64 caracteres",
   "err.serial.invalidBaud": "Velocidad en baudios no válida.",
   "err.serial.invalidPort": "Puerto serie no válido.",

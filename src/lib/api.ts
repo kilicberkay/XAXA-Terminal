@@ -20,7 +20,8 @@ export interface ProxyConfig {
   username?: string | null;
 }
 export type AuthMethod = "password" | "key" | "agent";
-export type SerialParity = "none" | "odd" | "even";
+export type TermControl = { dtr: boolean } | { rts: boolean } | "break" | "ip" | "ayt";
+export type SerialParity = "none" | "odd" | "even" | "mark" | "space";
 export type SerialFlowControl = "none" | "software" | "hardware";
 /** Serial line settings (serial.rs SerialSettings); the defaults are 8N1 without flow control */
 export interface SerialSettings {
@@ -35,7 +36,7 @@ export type SerialTarget = { port: string; baud: number; profileId?: string } & 
 export type SerialProfileConfig = { baud: number } & SerialSettings;
 export const SERIAL_DEFAULTS: SerialSettings = { dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" };
 export const SERIAL_DATA_BITS = [5, 6, 7, 8];
-export const SERIAL_PARITIES: SerialParity[] = ["none", "odd", "even"];
+export const SERIAL_PARITIES: SerialParity[] = ["none", "odd", "even", "mark", "space"];
 export const SERIAL_STOP_BITS = [1, 2];
 export const SERIAL_FLOW_CONTROLS: SerialFlowControl[] = ["none", "software", "hardware"];
 export type ProfileColor = "red" | "amber" | "green" | "blue" | "purple";
@@ -103,6 +104,7 @@ export interface Profile {
   notes?: string;
   /** Serial port settings when protocol is "serial" */
   serial?: SerialProfileConfig | null;
+  telnet?: { ttype: string; user: string } | null;
   /** S3 / S3-compatible settings when protocol is "s3" */
   s3?: S3Config | null;
   /** WebDAV base path when protocol is "webdav" or "webdavs" */
@@ -881,6 +883,7 @@ export const api = {
     invoke<string>("local_open", { shell, cwd, cols, rows, onData: outputChannel(onOutput) }),
   sshOpenShell: (connId: string, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
     invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput), log }),
+  termControl: (termId: string, control: TermControl) => invoke<void>("term_control", { termId, control }),
   termWrite: (termId: string, data: string) => invoke<void>("term_write", { termId, data }),
   termWriteRaw: (termId: string, data: number[]) => invoke<void>("term_write_raw", { termId, data }),
   /**
@@ -1096,8 +1099,8 @@ export const api = {
   serialPorts: () => invoke<string[]>("serial_ports"),
   serialOpen: ({ port, baud, profileId: _profileId, ...settings }: SerialTarget, onOutput: (data: Uint8Array) => void, log?: AutoLog) =>
     invoke<string>("serial_open", { port, baud, settings, onData: outputChannel(onOutput), ...(log ? { log } : {}) }),
-  telnetOpen: (host: string, port: number, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
-    invoke<string>("telnet_open", { host, port, cols, rows, onData: outputChannel(onOutput), log }),
+  telnetOpen: (host: string, port: number, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog, options?: Profile["telnet"]) =>
+    invoke<string>("telnet_open", { host, port, screen: { cols, rows, options }, onData: outputChannel(onOutput), log }),
 
   // External URL opener (http/https only)
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),

@@ -100,6 +100,7 @@
   "err.profile.read": "تعذّرت قراءة ملف الجلسات: {error}",
   "err.profile.startupCommand": "يمكن أن يصل أمر البدء إلى 500 حرف كحد أقصى.",
   "err.profile.tunnels": "الأنفاق المحفوظة غير صالحة (20 كحد أقصى، بمنافذ ووجهات صالحة).",
+  "err.profile.telnetType": "يقبل TTYPE حتى 40 محرف ASCII مرئيًا دون مسافات.",
   "err.profile.username": "يجب أن يتكون اسم المستخدم من 1 إلى 64 حرفًا",
   "err.serial.invalidBaud": "معدل الباود غير صالح.",
   "err.serial.invalidPort": "المنفذ التسلسلي غير صالح.",

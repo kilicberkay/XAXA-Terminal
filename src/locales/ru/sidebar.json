@@ -38,6 +38,8 @@
   "sidebar.serialParity": "Чётность",
   "sidebar.serialParity_none": "Нет",
   "sidebar.serialParity_odd": "Нечётная",
+  "sidebar.serialParity_mark": "Mark (1)",
+  "sidebar.serialParity_space": "Space (0)",
   "sidebar.serialParity_even": "Чётная",
   "sidebar.serialStopBits": "Стоп-биты",
   "sidebar.serialFlow": "Управление потоком",

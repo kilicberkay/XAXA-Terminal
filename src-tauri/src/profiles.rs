@@ -169,6 +169,8 @@ pub struct ProfileInput {
     /// Serial port line settings (used when `protocol == Protocol::Serial`)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serial: Option<SerialProfileConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telnet: Option<crate::telnet::TelnetOptions>,
     /// Auto-respond (Expect) triggers run on terminal output (at most 10 rules)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expect_rules: Vec<ExpectRule>,
@@ -284,6 +286,9 @@ pub(crate) fn validate_with_embedded_key(
     p: &mut ProfileInput,
     has_embedded_key: bool,
 ) -> CmdResult<()> {
+    if let Some(options) = &p.telnet {
+        options.validate()?;
+    }
     let has_ctrl = |s: &str| s.chars().any(char::is_control);
     let len = |s: &str| s.chars().count();
     let trimmed = |s: &Option<String>| {
@@ -967,6 +972,7 @@ mod tests {
             tags: Vec::new(),
             notes: String::new(),
             serial: None,
+            telnet: None,
             expect_rules: Vec::new(),
             s3: None,
             webdav_path: None,

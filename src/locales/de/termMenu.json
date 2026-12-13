@@ -1,4 +1,8 @@
 {
+  "termMenu.serial": "Serielle Schnittstelle",
+  "termMenu.reopen": "Bei Trennung denselben Port erneut öffnen",
+  "termMenu.hex": "Hex-Ansicht",
+  "termMenu.echo": "Lokales Echo",
   "termMenu.copy": "Kopieren",
   "termMenu.paste": "Einfügen",
   "termMenu.selectAll": "Alles auswählen",

@@ -100,6 +100,7 @@
   "err.profile.read": "Couldn't read the profile file: {error}",
   "err.profile.startupCommand": "The startup command can be at most 500 characters.",
   "err.profile.tunnels": "Saved tunnels are invalid (at most 20, with valid ports and targets).",
+  "err.profile.telnetType": "TTYPE accepts up to 40 printable ASCII characters without spaces.",
   "err.profile.username": "Username must be 1–64 characters",
   "err.serial.invalidBaud": "Invalid baud rate.",
   "err.serial.invalidPort": "Invalid serial port.",

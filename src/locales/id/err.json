@@ -100,6 +100,7 @@
   "err.profile.read": "Tidak dapat membaca berkas profil: {error}",
   "err.profile.startupCommand": "Perintah awal maksimal 500 karakter.",
   "err.profile.tunnels": "Terowongan tersimpan tidak valid (maksimal 20, dengan port dan target yang valid).",
+  "err.profile.telnetType": "TTYPE menerima hingga 40 karakter ASCII yang terlihat tanpa spasi.",
   "err.profile.username": "Nama pengguna harus 1–64 karakter",
   "err.serial.invalidBaud": "Baud rate tidak valid.",
   "err.serial.invalidPort": "Port serial tidak valid.",

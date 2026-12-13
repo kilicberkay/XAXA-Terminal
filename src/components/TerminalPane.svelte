@@ -39,7 +39,7 @@
   import { WebglAddon } from "@xterm/addon-webgl";
   import { WebLinksAddon } from "@xterm/addon-web-links";
   import { Unicode11Addon } from "@xterm/addon-unicode11";
-  import { api, onSessionLogError, type FileEntry, type FolderPolicy } from "../lib/api";
+  import { api, onSessionLogError, type FileEntry, type FolderPolicy, type TermControl } from "../lib/api";
   import { ExpectRunner } from "../lib/expect";
   import { openExternal } from "../lib/externalEdits.svelte";
   import { compileRules, highlightTerminal, paletteColors } from "../lib/keywordHighlight";
@@ -164,6 +164,22 @@
   const status = $derived(tabStatus(tab));
   /** The pane uses the tab's source (shell, connection, serial port); with its own source the tab's connection state does not matter */
   const ownSource = $derived(pane.source ?? null);
+  const serial = $derived(!ownSource && tab.kind === "serial");
+  let autoReopen = $state(false);
+  let serialHex = $state(false);
+  let localEcho = $state(false);
+  let lineEnd = $state<"CR" | "LF" | "CRLF">("CR");
+  let retryingSerial = false;
+  $effect(() => {
+    if (!serial || !autoReopen || !pane.exited || pane.connecting) return;
+    const timer = setTimeout(() => {
+      if (!disposed && pane.exited && autoReopen) {
+        retryingSerial = true;
+        restartPane(tab, pane);
+      }
+    }, 2000);
+    return () => clearTimeout(timer);
+  });
   const isSsh = $derived(ownSource ? ownSource.kind === "ssh" : tab.kind === "ssh");
   const lost = $derived(
     ownSource
@@ -662,6 +678,29 @@
       { label: t("termMenu.paste"), icon: "import", run: () => void paste() },
       { label: t("termMenu.selectAll"), icon: "check", run: () => term?.selectAll() },
     );
+    const telnet = ownSource ? ownSource.kind === "telnet" : tab.kind === "telnet";
+    const id = pane.termId;
+    const control = (label: string, command: TermControl): MenuItem => ({
+      label, icon: "terminal", disabled: !id,
+      run: () => { if (id) void api.termControl(id, command).catch((e) => toast(errorText(e), "error")); },
+    });
+    if (serial || telnet) {
+      const children = [control(telnet ? "BRK" : "BREAK (250 ms)", "break")];
+      if (telnet) children.push(control("AYT", "ayt"), control("IP", "ip"));
+      if (serial) {
+        children.push(control("DTR ↑", { dtr: true }), control("DTR ↓", { dtr: false }));
+        if (tab.serial?.flowControl !== "hardware")
+          children.push(control("RTS ↑", { rts: true }), control("RTS ↓", { rts: false }));
+        children.push(
+          { label: t("termMenu.reopen"), icon: autoReopen ? "check" : "refresh", sep: true, run: () => { autoReopen = !autoReopen; retryingSerial = false; } },
+          { label: t("termMenu.hex"), icon: serialHex ? "check" : "terminal", run: () => (serialHex = !serialHex) },
+          { label: t("termMenu.echo"), icon: localEcho ? "check" : "terminal", run: () => (localEcho = !localEcho) },
+        );
+        for (const value of ["CR", "LF", "CRLF"] as const)
+          children.push({ label: `Enter → ${value}`, icon: "terminal", checked: lineEnd === value, run: () => (lineEnd = value) });
+      }
+      items.push({ label: telnet ? "Telnet" : t("termMenu.serial"), icon: "terminal", sep: true, children });
+    }
     const liveSsh = paneConnId(tab, pane);
     const selectedPath = hasSel && liveSsh ? extractRemotePath(term!.getSelection(), pane.cwd ?? null) : null;
     if (liveSsh && selectedPath) {
@@ -815,6 +854,10 @@
       let userInput = false;
       core?.onUserInput?.(() => { userInput = true; });
       t.onData((data) => {
+        if (serial && userInput) {
+          if (data === "\r") data = lineEnd === "LF" ? "\n" : lineEnd === "CRLF" ? "\r\n" : "\r";
+          if (localEcho && !data.includes("\x1b")) t.write(data.replace(/[^\r\n\t\x20-\x7e\u00a0-\uffff]/g, ""));
+        }
         const broadcast = userInput && !pasteHereOnly;
         userInput = false;
         if (!disposed) sendInput(pane, data, broadcast);
@@ -1123,7 +1166,7 @@
     closeOpened();
     reportPalette = false;
     exitShown = false;
-    if (again) {
+    if (again && !retryingSerial) {
       // The previous program (vim, less, tmux) may have left the alternate screen / mouse / modes on: reset without clearing history
       const note = tr(isSsh ? "terminal.reconnected" : "terminal.restarted");
       t.write(`\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[!p\r\n\x1b[2m── ${note} ──\x1b[0m\r\n`);
@@ -1158,7 +1201,8 @@
           api.termWrite(id, reply).catch(() => {});
         }
       }
-      t.write(b, () => {
+      const display = serial && serialHex ? Array.from(b, (byte) => byte.toString(16).padStart(2, "0") + " ").join("") : b;
+      t.write(display, () => {
         processed += b.length;
         if (processed >= ACK_STEP && id && live()) {
           api.termAck(id, processed, ackGen()).catch(() => {});
@@ -1203,7 +1247,8 @@
           : src?.kind === "ssh"
             ? await api.sshOpenShell(src.connId, size.cols, size.rows, out, log)
             : telnet
-              ? await api.telnetOpen(telnet.host, telnet.port, size.cols, size.rows, out, log)
+              ? await api.telnetOpen(telnet.host, telnet.port, size.cols, size.rows, out, log,
+                  app.profiles.find((p) => p.id === telnet.profileId && p.protocol === "telnet" && p.host === telnet.host && p.port === telnet.port)?.telnet)
               : tab.kind === "ssh"
                 ? await api.sshOpenShell(tab.connId!, size.cols, size.rows, out, log)
                 : tab.kind === "serial" && tab.serial
@@ -1212,6 +1257,10 @@
       if (!live()) {
         api.termClose(id).catch(() => {});
         return;
+      }
+      if (retryingSerial) {
+        t.write(`\r\n[${tr("terminal.reconnected")}]\r\n`);
+        retryingSerial = false;
       }
       openedId = id;
       setPaneTerm(pane, id, !!log);
@@ -1227,7 +1276,7 @@
       refit(); // in case the size changed while opening
     } catch (e) {
       if (!live()) return;
-      t.write(`\x1b[31m${errorText(e)}\x1b[0m\r\n`);
+      if (!retryingSerial) t.write(`\x1b[31m${errorText(e)}\x1b[0m\r\n`);
       markExited(pane, null);
     }
   }
@@ -1374,9 +1423,9 @@
   });
 
   $effect(() => {
-    if (term && pane.exited && !exitShown) {
+    if (term && pane.exited && !exitShown && !retryingSerial) {
       exitShown = true;
-      term.write(`\r\n\x1b[2m[${t("terminal.exited", { code: pane.exitCode ?? "?" })}]\x1b[0m\r\n`);
+      term.write(`\r\n\x1b[2m[${serial && autoReopen ? t("terminal.reconnecting") : t("terminal.exited", { code: pane.exitCode ?? "?" })}]\x1b[0m\r\n`);
     }
   });
 

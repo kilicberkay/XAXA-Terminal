@@ -100,6 +100,7 @@
   "err.profile.read": "无法读取配置文件：{error}",
   "err.profile.startupCommand": "启动命令最多 500 个字符。",
   "err.profile.tunnels": "已保存的隧道无效（最多 20 个，且端口和目标必须有效）。",
+  "err.profile.telnetType": "TTYPE 最多允许 40 个可见 ASCII 字符，不能包含空格。",
   "err.profile.username": "用户名必须为 1–64 个字符",
   "err.serial.invalidBaud": "波特率无效。",
   "err.serial.invalidPort": "串口无效。",

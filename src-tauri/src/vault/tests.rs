@@ -48,6 +48,7 @@ fn profile(name: &str) -> ProfileInput {
         tags: Vec::new(),
         notes: String::new(),
         serial: None,
+        telnet: None,
         expect_rules: Vec::new(),
         s3: None,
         webdav_path: None,

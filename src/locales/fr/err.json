@@ -100,6 +100,7 @@
   "err.profile.read": "Impossible de lire le fichier de profil : {error}",
   "err.profile.startupCommand": "La commande de démarrage ne peut pas dépasser 500 caractères.",
   "err.profile.tunnels": "Les tunnels enregistrés sont invalides (20 au maximum, avec des ports et des cibles valides).",
+  "err.profile.telnetType": "TTYPE accepte jusqu’à 40 caractères ASCII visibles sans espaces.",
   "err.profile.username": "Le nom d’utilisateur doit comporter de 1 à 64 caractères",
   "err.serial.invalidBaud": "Débit en bauds invalide.",
   "err.serial.invalidPort": "Port série invalide.",

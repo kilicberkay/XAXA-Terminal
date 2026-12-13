@@ -368,6 +368,22 @@ describe("TerminalPane — input and output", () => {
     expect(tab.panes[0].termId).toBe("ser1");
   });
 
+  it("seri port kopunca yalnız açıkça etkinleştirilmişse aynı yolu yeniden açar", async () => {
+    const ipc = mockApi({ serial_open: () => "ser1" });
+    openSerial("/dev/serial/by-id/device", 9600);
+    const tab = app.tabs.at(-1)!;
+    const { container } = render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    await fireEvent.contextMenu(container.querySelector('[role="presentation"]')!);
+    await fireEvent.click(screen.getByText("Serial port"));
+    await fireEvent.click(screen.getByText("Reopen the same port on disconnect"));
+    vi.useFakeTimers();
+    handleTermExit({ termId: "ser1", code: null });
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(ipc.argsOf("serial_open").map((a) => a.port)).toEqual(["/dev/serial/by-id/device", "/dev/serial/by-id/device"]);
+    vi.useRealTimers();
+  });
+
   it("a serial port tab sends its line settings and keeps them on restart", async () => {
     const ipc = mockApi({ serial_open: () => "ser1" });
     const settings = { dataBits: 7, parity: "even", stopBits: 2, flowControl: "hardware" } as const;

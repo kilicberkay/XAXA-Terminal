@@ -701,6 +701,7 @@ pub fn run() {
             tab_window_open,
             tab_window_close,
             launch::launch_take,
+            term::term_control,
             term::term_write,
             term::term_write_raw,
             term::term_ack,

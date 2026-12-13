@@ -8481,6 +8481,7 @@ dependencies = [
  "ironrdp",
  "ironrdp-tokio",
  "keyring",
+ "libc",
  "libloading",
  "portable-pty",
  "quick-xml",

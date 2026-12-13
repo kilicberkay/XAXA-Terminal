@@ -12,7 +12,20 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::types::CmdResult;
 
+#[derive(serde::Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub enum TermControl {
+    Dtr(bool),
+    Rts(bool),
+    Break,
+    Ayt,
+    Ip,
+}
+
 pub trait TermHandle: Send + Sync {
+    fn control(&self, _: TermControl) -> CmdResult<()> {
+        Err("err.serial.invalidSettings".into())
+    }
     fn write(&self, data: &[u8]) -> CmdResult<()>;
     fn resize(&self, cols: u16, rows: u16) -> CmdResult<()>;
     /// Terminates the process/channel; calling it again must be harmless.
@@ -277,6 +290,18 @@ pub fn finished<R: Runtime>(app: &AppHandle<R>, id: &str, code: Option<i32>) {
     // Called from the reader's tokio task: does not wait for the log file to reach disk.
     crate::session_log::stop_detached(id);
     let _ = app.emit("term-exit", TermExit { term_id: id, code });
+}
+
+#[tauri::command]
+pub async fn term_control(
+    terms: State<'_, Terminals>,
+    term_id: String,
+    control: TermControl,
+) -> CmdResult<()> {
+    let term = terms.get(&term_id)?;
+    tokio::task::spawn_blocking(move || term.control(control))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 // Write commands are sync: they run on the main thread in arrival order. With `async` each key runs on a separate

@@ -31,6 +31,33 @@ const OPT_ECHO: u8 = 1;
 const OPT_SGA: u8 = 3;
 const OPT_TTYPE: u8 = 24;
 const OPT_NAWS: u8 = 31;
+const OPT_NEW_ENVIRON: u8 = 39;
+
+#[derive(serde::Serialize, serde::Deserialize, Default, Debug, Clone)]
+#[serde(default)]
+pub struct TelnetOptions {
+    pub ttype: String,
+    pub user: String,
+}
+
+impl TelnetOptions {
+    pub(crate) fn validate(&self) -> CmdResult<()> {
+        if self.ttype.len() > 40 || !self.ttype.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err("err.profile.telnetType".into());
+        }
+        if self.user.len() > 64 || self.user.chars().any(char::is_control) {
+            return Err("err.profile.username".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct TelnetScreen {
+    pub cols: u16,
+    pub rows: u16,
+    pub options: Option<TelnetOptions>,
+}
 
 const TTYPE_IS: u8 = 0;
 const TTYPE_SEND: u8 = 1;
@@ -89,6 +116,8 @@ struct TelnetParser {
     sga_remote: bool,
     sga_local: bool,
     ttype_local: bool,
+    env_local: bool,
+    options: TelnetOptions,
 }
 
 impl TelnetParser {
@@ -102,6 +131,8 @@ impl TelnetParser {
             sga_remote: false,
             sga_local: false,
             ttype_local: false,
+            env_local: false,
+            options: TelnetOptions::default(),
         }
     }
 
@@ -149,6 +180,12 @@ impl TelnetParser {
                                 out_reply.extend_from_slice(&[IAC, WILL, OPT_TTYPE]);
                             }
                         }
+                        OPT_NEW_ENVIRON if !self.options.user.is_empty() => {
+                            if !self.env_local {
+                                self.env_local = true;
+                                out_reply.extend_from_slice(&[IAC, WILL, OPT_NEW_ENVIRON]);
+                            }
+                        }
                         OPT_SGA => {
                             if !self.sga_local {
                                 self.sga_local = true;
@@ -173,6 +210,10 @@ impl TelnetParser {
                                 self.ttype_local = false;
                                 out_reply.extend_from_slice(&[IAC, WONT, OPT_TTYPE]);
                             }
+                        }
+                        OPT_NEW_ENVIRON if self.env_local => {
+                            self.env_local = false;
+                            out_reply.extend_from_slice(&[IAC, WONT, OPT_NEW_ENVIRON]);
                         }
                         OPT_SGA if self.sga_local => {
                             self.sga_local = false;
@@ -248,7 +289,23 @@ impl TelnetParser {
     fn handle_subneg(&self, out_reply: &mut Vec<u8>) {
         if self.subneg.as_slice() == [OPT_TTYPE, TTYPE_SEND] {
             out_reply.extend_from_slice(&[IAC, SB, OPT_TTYPE, TTYPE_IS]);
-            out_reply.extend_from_slice(TERM_TYPE);
+            let ttype = self.options.ttype.as_bytes();
+            out_reply.extend_from_slice(if ttype.is_empty() { TERM_TYPE } else { ttype });
+            out_reply.extend_from_slice(&[IAC, SE]);
+        } else if self.env_local
+            && let Some(request) = self.subneg.strip_prefix(&[OPT_NEW_ENVIRON, 1])
+        {
+            out_reply.extend_from_slice(&[IAC, SB, OPT_NEW_ENVIRON, 0]);
+            if request.is_empty()
+                || request.strip_prefix(&[0]).is_some_and(|names| {
+                    names
+                        .split(|&b| b == 0 || b == 3)
+                        .any(|name| name.is_empty() || name == b"USER")
+                })
+            {
+                out_reply.extend_from_slice(b"\0USER\x01");
+                out_reply.extend_from_slice(self.options.user.as_bytes());
+            }
             out_reply.extend_from_slice(&[IAC, SE]);
         }
     }
@@ -262,20 +319,35 @@ struct TelnetTerm {
     naws_enabled: Arc<AtomicBool>,
 }
 
-impl TermHandle for TelnetTerm {
-    fn write(&self, data: &[u8]) -> CmdResult<()> {
+impl TelnetTerm {
+    fn send(&self, bytes: Vec<u8>) -> CmdResult<()> {
         if *self.close_tx.borrow() {
-            return Err("err.term.closed".to_string());
+            return Err("err.term.closed".into());
         }
-        if data.is_empty() {
+        if bytes.is_empty() {
             return Ok(());
         }
-        let escaped = escape_iac(data);
-        match self.data_tx.try_send(escaped) {
-            Ok(()) => Ok(()),
-            Err(mpsc::error::TrySendError::Full(_)) => Err("err.term.busy".to_string()),
-            Err(mpsc::error::TrySendError::Closed(_)) => Err("err.term.closed".to_string()),
-        }
+        self.data_tx.try_send(bytes).map_err(|err| match err {
+            mpsc::error::TrySendError::Full(_) => "err.term.busy".to_string(),
+            mpsc::error::TrySendError::Closed(_) => "err.term.closed".to_string(),
+        })
+    }
+}
+
+impl TermHandle for TelnetTerm {
+    fn control(&self, control: crate::term::TermControl) -> CmdResult<()> {
+        use crate::term::TermControl;
+        let command = match control {
+            TermControl::Break => 243,
+            TermControl::Ip => 244,
+            TermControl::Ayt => 246,
+            _ => return Err("err.serial.invalidSettings".into()),
+        };
+        self.send(vec![IAC, command])
+    }
+
+    fn write(&self, data: &[u8]) -> CmdResult<()> {
+        self.send(escape_iac(data))
     }
 
     fn resize(&self, cols: u16, rows: u16) -> CmdResult<()> {
@@ -502,12 +574,13 @@ pub async fn telnet_open<R: Runtime>(
     app: AppHandle<R>,
     host: String,
     port: u16,
-    cols: u16,
-    rows: u16,
+    screen: TelnetScreen,
     on_data: Channel,
     log: Option<crate::session_log::AutoLog>,
 ) -> CmdResult<String> {
     validate_open_args(&host, port)?;
+    let options = screen.options.unwrap_or_default();
+    options.validate()?;
 
     let stream = tokio::time::timeout(CONNECT_TIMEOUT, crate::net::connect(&host, port))
         .await
@@ -517,7 +590,8 @@ pub async fn telnet_open<R: Runtime>(
     let log = crate::session_log::open_auto(&app, log).await?;
 
     let id = Terminals::new_id();
-    let (handle, parts) = prepare_session(stream, cols, rows);
+    let (handle, mut parts) = prepare_session(stream, screen.cols, screen.rows);
+    parts.parser.options = options;
     app.state::<Terminals>().insert(id.clone(), handle);
     if let Some(log) = log {
         log.start(id.clone());
@@ -551,6 +625,65 @@ fn tune(stream: &tokio::net::TcpStream) {
 mod tests {
     use super::*;
     use tokio::net::TcpListener;
+
+    #[test]
+    fn telnet_user_is_opt_in_and_requires_negotiation() {
+        let (mut parser, _) = make_parser(80, 24);
+        let request = [
+            IAC,
+            DO,
+            OPT_NEW_ENVIRON,
+            IAC,
+            SB,
+            OPT_NEW_ENVIRON,
+            1,
+            IAC,
+            SE,
+        ];
+        let mut reply = vec![];
+        parser.feed(&request, &mut vec![], &mut reply);
+        assert_eq!(reply, [IAC, WONT, OPT_NEW_ENVIRON]);
+        parser.options.user = "alice".into();
+        parser.options.ttype = "VT100".into();
+        reply.clear();
+        parser.feed(&request, &mut vec![], &mut reply);
+        assert_eq!(
+            reply,
+            b"\xff\xfb\x27\xff\xfa\x27\x00\x00USER\x01alice\xff\xf0"
+        );
+        reply.clear();
+        parser.feed(
+            &[IAC, SB, OPT_TTYPE, TTYPE_SEND, IAC, SE],
+            &mut vec![],
+            &mut reply,
+        );
+        assert_eq!(reply, b"\xff\xfa\x18\x00VT100\xff\xf0");
+        parser.options.user.push('\r');
+        assert!(parser.options.validate().is_err());
+    }
+
+    #[test]
+    fn telnet_controls_are_not_escaped() {
+        use crate::term::TermControl;
+        let (data_tx, mut rx) = mpsc::channel(4);
+        let term = TelnetTerm {
+            data_tx,
+            resize_tx: watch::channel(None).0,
+            close_tx: watch::channel(false).0,
+            size: Arc::new(Mutex::new((80, 24))),
+            naws_enabled: Arc::new(AtomicBool::new(false)),
+        };
+        for (control, code) in [
+            (TermControl::Break, 243),
+            (TermControl::Ip, 244),
+            (TermControl::Ayt, 246),
+        ] {
+            term.control(control).unwrap();
+            assert_eq!(rx.try_recv().unwrap(), [IAC, code]);
+        }
+        term.write(&[IAC]).unwrap();
+        assert_eq!(rx.try_recv().unwrap(), [IAC, IAC]);
+    }
 
     fn make_parser(cols: u16, rows: u16) -> (TelnetParser, Arc<AtomicBool>) {
         let size = Arc::new(Mutex::new((cols, rows)));
@@ -894,8 +1027,11 @@ mod tests {
             app.handle().clone(),
             "127.0.0.1".into(),
             port,
-            80,
-            24,
+            TelnetScreen {
+                cols: 80,
+                rows: 24,
+                options: None,
+            },
             Channel::new(|_| Ok(())),
             Some(log),
         )

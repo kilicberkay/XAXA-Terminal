@@ -27,7 +27,7 @@
   import { app, COLOR_CLASS, dropLockedEditor, keepEditorForm, loadProfiles, openProfile } from "../lib/app.svelte";
   import { parsePort } from "./fm/util";
   import { isRtl, t } from "../lib/i18n.svelte";
-  import { onWindows } from "../lib/settings.svelte";
+  import { onWindows, isMac } from "../lib/settings.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
   import { parseRdpFile, serializeRdpFile } from "../lib/rdpFile";
   import { record } from "../lib/history.svelte";
@@ -163,6 +163,8 @@
     compression: src?.compression ?? false,
     ftpActive: src?.ftpActive ?? false,
     autoLog: src?.autoLog ?? false,
+    telnetType: src?.telnet?.ttype ?? "",
+    telnetUser: src?.telnet?.user ?? "",
     serialBaud: src?.serial?.baud ?? 115200,
     serialDataBits: src?.serial?.dataBits ?? SERIAL_DEFAULTS.dataBits,
     serialParity: (src?.serial?.parity ?? SERIAL_DEFAULTS.parity) as SerialParity,
@@ -825,6 +827,8 @@
           auth: isSsh ? f.auth : "password",
           keyPath: isSsh && f.auth === "key" ? f.keyPath.trim() || (pendingImportPath ?? null) : null,
           certPath: isSsh && f.auth === "key" ? f.certPath.trim() || null : null,
+          ...(f.protocol === "telnet" && (f.telnetType.trim() || f.telnetUser.trim())
+            ? { telnet: { ttype: f.telnetType.trim(), user: f.telnetUser.trim() } } : {}),
           ...(isSerial
             ? {
                 serial: {
@@ -1170,6 +1174,16 @@
         />
         {#if err("host")}<p id="pf-host-err" class="field-error" role="alert">{err("host")}</p>{/if}
       </div>
+      {#if f.protocol === "telnet"}
+        <div class="col-span-2">
+          <label class="label" for="pf-ttype">TTYPE</label>
+          <input id="pf-ttype" class="field" dir="ltr" maxlength="40" placeholder="xterm-256color" bind:value={f.telnetType} />
+        </div>
+        <div class="col-span-2">
+          <label class="label" for="pf-env-user">{t("profile.username")} (NEW-ENVIRON USER)</label>
+          <input id="pf-env-user" class="field" maxlength="64" autocomplete="off" bind:value={f.telnetUser} />
+        </div>
+      {/if}
       {#if isSerial}
         <div class="col-span-2">
           <label class="label" for="pf-baud">{t("sidebar.serialBaud")}</label>
@@ -1188,7 +1202,7 @@
           <div>
             <label class="label" for="pf-s-parity">{t("sidebar.serialParity")}</label>
             <select id="pf-s-parity" class="field" bind:value={f.serialParity}>
-              {#each SERIAL_PARITIES as p (p)}<option value={p}>{p}</option>{/each}
+              {#each SERIAL_PARITIES.filter((p) => !isMac() || (p !== "mark" && p !== "space")) as p (p)}<option value={p}>{p}</option>{/each}
             </select>
           </div>
           <div>
