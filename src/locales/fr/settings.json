@@ -170,7 +170,7 @@
   "settings.shortcutFmSwitchPane": "Gestionnaire de fichiers : passer du volet local au volet distant (Tab dans le volet distant quitte le gestionnaire)",
   "settings.shortcutResetAll": "Tout réinitialiser",
   "settings.shortcutsResetDone": "Tous les raccourcis ont été réinitialisés.",
-  "settings.desktopCaptures": "Captures du bureau à distance",
+  "settings.desktopCaptures": "Bureau à distance (RDP/VNC)",
   "settings.desktopCapturesHelp": "Emplacement d'enregistrement automatique des captures d'écran et enregistrements vidéo RDP/VNC. Laissez vide pour utiliser les dossiers Images et Vidéos du système.",
   "settings.captureFolder": "Dossier d'enregistrement",
   "settings.captureFolderDefault": "Dossier Images / Vidéos du système",
@@ -179,6 +179,10 @@
   "settings.desktopIdleMinutes": "{min} min",
   "settings.desktopIdleAction": "En cas d’inactivité",
   "settings.desktopScrollSpeed": "Vitesse de défilement (RDP/VNC)",
+  "settings.desktopInvertScroll": "Inverser le sens du défilement (RDP/VNC)",
+  "settings.desktopInvertScrollHelp": "Inverse le défilement à la molette et au pavé tactile dans les sessions RDP/VNC.",
+  "settings.desktopGpuVideo": "Décodage vidéo GPU (expérimental, FreeRDP)",
+  "settings.desktopGpuVideoHelp": "Décode le H.264 sur le GPU : moins de charge CPU, mais un défilement rapide peut laisser du texte périmé. S'applique aux nouvelles connexions.",
   "settings.desktopIdleLock": "Verrouiller l’écran distant (Win+L)",
   "settings.desktopIdleDisconnect": "Déconnecter la session"
 }

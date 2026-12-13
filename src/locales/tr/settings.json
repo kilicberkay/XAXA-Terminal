@@ -170,7 +170,7 @@
   "settings.shortcutFmSwitchPane": "Dosya yöneticisi: uzak bölmeye geç (Tab ile çık)",
   "settings.shortcutResetAll": "Tümünü sıfırla",
   "settings.shortcutsResetDone": "Tüm kısayollar varsayılana sıfırlandı.",
-  "settings.desktopCaptures": "Uzak masaüstü kayıtları",
+  "settings.desktopCaptures": "Uzak masaüstü (RDP/VNC)",
   "settings.desktopCapturesHelp": "RDP/VNC ekran görüntüleri ve video kayıtlarının otomatik kaydedileceği klasör. Boş bırakılırsa işletim sisteminin Resimler ve Videolar klasörü kullanılır.",
   "settings.captureFolder": "Kayıt klasörü",
   "settings.captureFolderDefault": "Sistem Resimler / Videolar klasörü",
@@ -179,6 +179,10 @@
   "settings.desktopIdleMinutes": "{min} dk",
   "settings.desktopIdleAction": "Süre dolunca",
   "settings.desktopScrollSpeed": "Kaydırma hızı (RDP/VNC)",
+  "settings.desktopInvertScroll": "Kaydırma yönünü ters çevir (RDP/VNC)",
+  "settings.desktopInvertScrollHelp": "RDP/VNC oturumlarında tekerlek ve dokunmatik yüzey kaydırmasını ters çevirir.",
+  "settings.desktopGpuVideo": "GPU ile video kod çözme (deneysel, FreeRDP)",
+  "settings.desktopGpuVideoHelp": "H.264 kodunu GPU'da çözer: CPU'yu daha az yorar, ancak hızlı kaydırmada ekranda eski metin izleri kalabilir. Yeni bağlantılarda geçerli olur.",
   "settings.desktopIdleLock": "Uzak ekranı kilitle (Win+L)",
   "settings.desktopIdleDisconnect": "Bağlantıyı kes"
 }

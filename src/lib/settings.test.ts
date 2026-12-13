@@ -67,6 +67,8 @@ const DEFAULTS = {
   desktopIdleTimeoutMin: 0,
   desktopIdleAction: "lock",
   desktopScrollSpeed: 1,
+  desktopInvertScroll: false,
+  desktopGpuVideo: false,
   autoLogPlain: true,
   autoLogTimestamps: true,
   checklist: { palette: false, theme: false, hidden: false },
@@ -144,6 +146,8 @@ describe("loading", () => {
       desktopIdleTimeoutMin: 15,
       desktopIdleAction: "disconnect",
       desktopScrollSpeed: 1.5,
+      desktopInvertScroll: true,
+      desktopGpuVideo: true,
       autoLogPlain: false,
       autoLogTimestamps: false,
       checklist: { palette: true, theme: false, hidden: true },
@@ -197,6 +201,10 @@ describe("loading", () => {
     ["desktopScrollSpeed", 0.5, 0.5],
     ["desktopScrollSpeed", 7, 1],
     ["desktopScrollSpeed", "2", 1],
+    ["desktopInvertScroll", true, true],
+    ["desktopInvertScroll", "true", false],
+    ["desktopGpuVideo", true, true],
+    ["desktopGpuVideo", 1, false],
     ["autoLogPlain", "false", true],
     ["autoLogTimestamps", 0, true],
     ["externalEditor", "  vim  ", "vim"],
@@ -285,6 +293,13 @@ describe("helpers", () => {
 
   it("AUTO_LOCK_OPTIONS includes 0 (never)", async () => {
     expect((await load()).AUTO_LOCK_OPTIONS).toEqual([0, 5, 15, 30, 60]);
+  });
+
+  it("desktopWheelSpeed negates the scroll speed when the direction is inverted", async () => {
+    const { settings, desktopWheelSpeed } = await load({ desktopScrollSpeed: 1.5 });
+    expect(desktopWheelSpeed()).toBe(1.5);
+    settings.desktopInvertScroll = true;
+    expect(desktopWheelSpeed()).toBe(-1.5);
   });
 });
 

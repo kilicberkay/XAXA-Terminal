@@ -4,6 +4,17 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.19]
+
+- **VNC**: with a lossy (JPEG) quality, the screen is refreshed once losslessly after 1.5 s without changes, so text is sharp again. A blinking text cursor does not count as a change.
+- **RDP multi-monitor**: a remote window can now be dragged from one monitor to another; before, the pointer stopped at the edge of the monitor where the drag started. With monitors of different scaling the pointer may drift during the drag and snaps back on release.
+- **RDP**: FreeRDP composes the screen again by default, to stop stale or overlapping text after fast scrolling. GPU H.264 decoding is now an experimental setting (Settings, Terminal, Remote desktop).
+- **RDP**: a session that no tab, wall preview, recording or monitor window shows asks the server to stop sending frames, which saves bandwidth and CPU.
+- **Remote desktop**: new setting to invert the scroll direction in RDP and VNC.
+- **RDP profiles**: choose the security protocol (automatic, NLA only or TLS only; `.rdp` files map `enablecredsspsupport:i:0` to TLS) and allow legacy TLS for Windows 7 / Server 2008 hosts with the FreeRDP 3 engine.
+- **RDP profiles**: RD Gateway (signs in with the session credentials; its certificate must be trusted by the system, and it cannot be combined with a jump host or the IronRDP engine), printer and smart card redirection, admin (console) session, start program and load balance info for the FreeRDP 3 engines, also read from and written to `.rdp` files.
+- **RDP multi-monitor**: with the FreeRDP 3 engine, a multi-monitor profile now starts the session with the full monitor layout instead of resizing after connect, so servers without Display Control (Windows 7, some xrdp) also get one window per monitor. Importing a `.rdp` file that sets a gateway, start program, admin session or device redirection shows a reminder to review them.
+
 ## [0.9.18]
 
 - **RDP and VNC**: fixes dropped key releases, drags, clipboard, reconnects and recording shutdown under heavy traffic. Locking the vault now stops remote display, input and clipboard transfer.

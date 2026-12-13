@@ -304,6 +304,10 @@ export interface Settings {
   desktopIdleAction: DesktopIdleAction;
   /** Wheel and touchpad scroll speed in RDP/VNC (one of DESKTOP_SCROLL_SPEEDS) */
   desktopScrollSpeed: number;
+  /** Reverse the wheel and touchpad scroll direction sent to RDP/VNC */
+  desktopInvertScroll: boolean;
+  /** Experimental: decode RDP H.264 on the GPU (faster, may leave artifacts); off = FreeRDP's own composition */
+  desktopGpuVideo: boolean;
   /** Automatic logs: ANSI sequences stripped (plain text) instead of raw output */
   autoLogPlain: boolean;
   /** Automatic plain logs: [YYYY-MM-DD HH:MM:SS] before each line */
@@ -363,6 +367,8 @@ const DEFAULTS: Settings = {
   desktopIdleTimeoutMin: 0,
   desktopIdleAction: "lock",
   desktopScrollSpeed: 1,
+  desktopInvertScroll: false,
+  desktopGpuVideo: false,
   autoLogPlain: true,
   autoLogTimestamps: true,
   checklist: { palette: false, theme: false, hidden: false },
@@ -454,6 +460,8 @@ function parseSettings(raw: Partial<Settings>): Settings {
     desktopScrollSpeed: DESKTOP_SCROLL_SPEEDS.includes(raw.desktopScrollSpeed as number)
       ? (raw.desktopScrollSpeed as number)
       : DEFAULTS.desktopScrollSpeed,
+    desktopInvertScroll: raw.desktopInvertScroll === true,
+    desktopGpuVideo: raw.desktopGpuVideo === true,
     autoLogPlain: typeof raw.autoLogPlain === "boolean" ? raw.autoLogPlain : DEFAULTS.autoLogPlain,
     autoLogTimestamps: typeof raw.autoLogTimestamps === "boolean" ? raw.autoLogTimestamps : DEFAULTS.autoLogTimestamps,
     checklist: {
@@ -521,6 +529,11 @@ export function resetSettings(): void {
 }
 
 export const settings = $state<Settings>(load());
+
+/** RDP/VNC wheel multiplier: the speed setting, negative when the scroll direction is inverted. */
+export function desktopWheelSpeed(): number {
+  return settings.desktopInvertScroll ? -settings.desktopScrollSpeed : settings.desktopScrollSpeed;
+}
 /** Active theme (the OS preference if System is selected) */
 export const ui = $state({ dark: false });
 

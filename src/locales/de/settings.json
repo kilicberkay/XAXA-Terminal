@@ -170,7 +170,7 @@
   "settings.shortcutFmSwitchPane": "Dateimanager: vom lokalen zum entfernten Bereich wechseln (Tab im entfernten Bereich verlässt den Dateimanager)",
   "settings.shortcutResetAll": "Alle zurücksetzen",
   "settings.shortcutsResetDone": "Alle Tastenkürzel wurden auf die Standardwerte zurückgesetzt.",
-  "settings.desktopCaptures": "Remote-Desktop-Aufnahmen",
+  "settings.desktopCaptures": "Remote-Desktop (RDP/VNC)",
   "settings.desktopCapturesHelp": "Wo RDP-/VNC-Screenshots und Videoaufnahmen automatisch gespeichert werden. Leer lassen, um die Ordner „Bilder“ und „Videos“ des Systems zu verwenden.",
   "settings.captureFolder": "Speicherordner",
   "settings.captureFolderDefault": "Systemordner Bilder / Videos",
@@ -179,6 +179,10 @@
   "settings.desktopIdleMinutes": "{min} Min.",
   "settings.desktopIdleAction": "Bei Inaktivität",
   "settings.desktopScrollSpeed": "Scrollgeschwindigkeit (RDP/VNC)",
+  "settings.desktopInvertScroll": "Scrollrichtung umkehren (RDP/VNC)",
+  "settings.desktopInvertScrollHelp": "Kehrt das Scrollen mit Mausrad und Touchpad in RDP/VNC-Sitzungen um.",
+  "settings.desktopGpuVideo": "GPU-Videodekodierung (experimentell, FreeRDP)",
+  "settings.desktopGpuVideoHelp": "Dekodiert H.264 auf der GPU: entlastet die CPU, aber schnelles Scrollen kann Textreste hinterlassen. Gilt für neue Verbindungen.",
   "settings.desktopIdleLock": "Remote-Bildschirm sperren (Win+L)",
   "settings.desktopIdleDisconnect": "Sitzung trennen"
 }

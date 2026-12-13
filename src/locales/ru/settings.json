@@ -170,7 +170,7 @@
   "settings.shortcutFmSwitchPane": "Файловый менеджер: перейти с локальной панели на удалённую (Tab на удалённой панели выводит из файлового менеджера)",
   "settings.shortcutResetAll": "Сбросить все",
   "settings.shortcutsResetDone": "Все сочетания клавиш сброшены по умолчанию.",
-  "settings.desktopCaptures": "Записи удалённого рабочего стола",
+  "settings.desktopCaptures": "Удалённый рабочий стол (RDP/VNC)",
   "settings.desktopCapturesHelp": "Куда автоматически сохраняются снимки экрана и видеозаписи RDP/VNC. Оставьте пустым, чтобы использовать системные папки «Изображения» и «Видео».",
   "settings.captureFolder": "Папка сохранения",
   "settings.captureFolderDefault": "Системная папка «Изображения» / «Видео»",
@@ -179,6 +179,10 @@
   "settings.desktopIdleMinutes": "{min} мин",
   "settings.desktopIdleAction": "При бездействии",
   "settings.desktopScrollSpeed": "Скорость прокрутки (RDP/VNC)",
+  "settings.desktopInvertScroll": "Обратное направление прокрутки (RDP/VNC)",
+  "settings.desktopInvertScrollHelp": "Меняет направление прокрутки колесом и тачпадом в сеансах RDP/VNC.",
+  "settings.desktopGpuVideo": "Декодирование видео на GPU (экспериментально, FreeRDP)",
+  "settings.desktopGpuVideoHelp": "Декодирует H.264 на GPU: меньше нагрузка на ЦП, но при быстрой прокрутке может оставаться устаревший текст. Применяется к новым подключениям.",
   "settings.desktopIdleLock": "Заблокировать удалённый экран (Win+L)",
   "settings.desktopIdleDisconnect": "Отключить сессию"
 }

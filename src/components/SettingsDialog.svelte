@@ -57,6 +57,7 @@
   const SWITCHES = ["cursorBlink", "copyOnSelect", "ctrlCopyPaste"] as const;
   const SESSION_SWITCHES = ["restoreTabs", "autoReconnect", "confirmCloseTab"] as const;
   const NOTIFY_SWITCHES = ["notifyDisconnect", "notifyTransfer", "notifyBell"] as const;
+  const DESKTOP_SWITCHES = ["desktopInvertScroll", "desktopGpuVideo"] as const;
   let autostart = $state(false);
   let autostartBusy = $state(false);
   /** Resolved default folder of automatic session logs (empty until the backend answers) */
@@ -116,7 +117,7 @@
       icon: "terminal",
       label: () => t("settings.terminal"),
       keywords: () =>
-        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.programTabTitle")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} ${t("settings.desktopCaptures")} ${t("settings.captureFolder")} ${t("settings.desktopIdleTimeout")} ${t("settings.desktopIdleAction")} ${t("settings.desktopScrollSpeed")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit rdp vnc screenshot recording capture idle timeout scroll wheel touchpad`,
+        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.programTabTitle")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} ${t("settings.desktopCaptures")} ${t("settings.captureFolder")} ${t("settings.desktopIdleTimeout")} ${t("settings.desktopIdleAction")} ${t("settings.desktopScrollSpeed")} ${t("settings.desktopInvertScroll")} ${t("settings.desktopGpuVideo")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit rdp vnc screenshot recording capture idle timeout scroll wheel touchpad invert reverse gpu h264 video`,
     },
     {
       id: "files",
@@ -380,7 +381,7 @@
   }
 </script>
 
-{#snippet switchRow(key: (typeof SWITCHES | typeof SESSION_SWITCHES | typeof NOTIFY_SWITCHES)[number])}
+{#snippet switchRow(key: (typeof SWITCHES | typeof SESSION_SWITCHES | typeof NOTIFY_SWITCHES | typeof DESKTOP_SWITCHES)[number])}
   <div class="flex items-start justify-between gap-4">
     <div>
       <label class="text-sm text-fg" for="st-{key}">{t(`settings.${key}`)}</label>
@@ -869,10 +870,10 @@
             </div>
           </section>
 
-          <section class="space-y-3 py-5" aria-labelledby="st-h-captures" aria-describedby="st-captures-help">
+          <section class="space-y-3 py-5" aria-labelledby="st-h-captures">
             <h3 id="st-h-captures" class="text-sm font-semibold text-fg-strong">{t("settings.desktopCaptures")}</h3>
             <p id="st-captures-help" class="help">{t("settings.desktopCapturesHelp")}</p>
-            <div class="flex items-start justify-between gap-3" role="group" aria-labelledby="st-capture-dir">
+            <div class="flex items-start justify-between gap-3" role="group" aria-labelledby="st-capture-dir" aria-describedby="st-captures-help">
               <div class="min-w-0">
                 <p id="st-capture-dir" class="text-sm text-fg">{t("settings.captureFolder")}</p>
                 {#if captureDir}
@@ -907,19 +908,6 @@
                 {/each}
               </select>
             </div>
-            <div>
-              <label class="label" for="st-desktop-scroll">{t("settings.desktopScrollSpeed")}</label>
-              <select
-                id="st-desktop-scroll"
-                class="field w-72 max-w-full"
-                value={String(settings.desktopScrollSpeed)}
-                onchange={(e) => (settings.desktopScrollSpeed = Number(e.currentTarget.value))}
-              >
-                {#each DESKTOP_SCROLL_SPEEDS as speed (speed)}
-                  <option value={String(speed)}>{speed}×</option>
-                {/each}
-              </select>
-            </div>
             {#if settings.desktopIdleTimeoutMin > 0}
               <div>
                 <label class="label" for="st-desktop-idle-action">{t("settings.desktopIdleAction")}</label>
@@ -934,6 +922,22 @@
                 </select>
               </div>
             {/if}
+            <div>
+              <label class="label" for="st-desktop-scroll">{t("settings.desktopScrollSpeed")}</label>
+              <select
+                id="st-desktop-scroll"
+                class="field w-72 max-w-full"
+                value={String(settings.desktopScrollSpeed)}
+                onchange={(e) => (settings.desktopScrollSpeed = Number(e.currentTarget.value))}
+              >
+                {#each DESKTOP_SCROLL_SPEEDS as speed (speed)}
+                  <option value={String(speed)}>{speed}×</option>
+                {/each}
+              </select>
+            </div>
+            {#each DESKTOP_SWITCHES as key (key)}
+              {@render switchRow(key)}
+            {/each}
           </section>
           <div id="st-highlight" class="pt-5">
             <HighlightSettings />

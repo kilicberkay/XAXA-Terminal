@@ -114,6 +114,6 @@
   "desktop.nativeLaunched": "Aberto no FreeRDP 3 ({bin})",
   "desktop.nativeUnavailable": "FreeRDP 3 não está instalado neste sistema",
   "desktop.embeddedFallback": "Estas opções usam o mecanismo integrado",
-  "desktop.ironLimits": "O IronRDP não permite compartilhar microfone ou pastas.",
+  "desktop.ironLimits": "O mecanismo IronRDP integrado ignora o redirecionamento de dispositivos, o TLS legado e as opções de sessão, e não consegue conectar por um gateway de RD.",
   "desktop.lockRequested": "Solicitação de bloqueio enviada"
 }

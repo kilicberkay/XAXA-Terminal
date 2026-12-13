@@ -1236,6 +1236,8 @@ describe("ProfileDialog — RDP settings & .rdp import/export", () => {
       rdpHeight: 900,
       rdpScaleFactor: 125,
       rdpQuality: "low",
+      rdpSecurity: "tls",
+      rdpLegacyTls: true,
       rdpKeyboardLayout: 0x0409,
       rdpClipboard: false,
       rdpAutoReconnect: true,
@@ -1252,6 +1254,7 @@ describe("ProfileDialog — RDP settings & .rdp import/export", () => {
     expect((document.getElementById("pf-rdp-w") as HTMLInputElement).value).toBe("1440");
     expect((document.getElementById("pf-rdp-h") as HTMLInputElement).value).toBe("900");
     expect(resSelect.closest("details")?.open).toBe(true);
+    expect((screen.getByLabelText("Security") as HTMLSelectElement).value).toBe("tls");
 
     await fireEvent.input(document.getElementById("pf-rdp-w")!, { target: { value: "1680" } });
     await fireEvent.input(document.getElementById("pf-rdp-h")!, { target: { value: "1050" } });
@@ -1261,6 +1264,8 @@ describe("ProfileDialog — RDP settings & .rdp import/export", () => {
       rdpHeight: 1050,
       rdpScaleFactor: 125,
       rdpQuality: "low",
+      rdpSecurity: "tls",
+      rdpLegacyTls: true,
       rdpKeyboardLayout: 0x0409,
       rdpClipboard: false,
       rdpAutoReconnect: true,
@@ -1307,6 +1312,7 @@ describe("ProfileDialog — RDP settings & .rdp import/export", () => {
     expect((screen.getByRole("checkbox", { name: "Multi-monitor mode" }) as HTMLInputElement).checked).toBe(true);
     expect((btn("Export .rdp") as HTMLButtonElement).disabled).toBe(false);
     expect(toasts.map((t) => [t.kind, t.message])).toContainEqual(["success", "Loaded settings from .rdp file"]);
+    expect(toasts.some((t) => t.message.includes("Review them before saving"))).toBe(false);
 
     // Invalid .rdp file shows an error toast
     const badFile = new File(["invalid content without host"], "bad.rdp", { type: "application/x-rdp" });
@@ -1317,6 +1323,53 @@ describe("ProfileDialog — RDP settings & .rdp import/export", () => {
       "error",
       "Could not read a valid host from the .rdp file",
     ]);
+  });
+
+  it("flags a start program or gateway from an imported .rdp file and opens the advanced options", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fireEvent.change(screen.getByLabelText("Protocol"), { target: { value: "rdp" } });
+    const fileInput = document.querySelector('input[type="file"][accept=".rdp"]') as HTMLInputElement;
+    const rdp = ["full address:s:192.0.2.30", "alternate shell:s:cmd.exe /c calc", "gatewayhostname:s:gw.example.com", "gatewayusagemethod:i:1"];
+    Object.defineProperty(fileInput, "files", { value: [new File([rdp.join("\r\n")], "x.rdp")], configurable: true });
+    await fireEvent.change(fileInput);
+    await flush();
+    expect(toasts.map((t) => [t.kind, t.message])).toContainEqual([
+      "info",
+      "This .rdp file sets a gateway, start program, admin session or device redirection. Review them before saving.",
+    ]);
+    const shell = screen.getByLabelText("Start program") as HTMLInputElement;
+    expect(shell.value).toBe("cmd.exe /c calc");
+    expect((screen.getByLabelText("RD Gateway") as HTMLInputElement).value).toBe("gw.example.com");
+    expect(shell.closest("details")?.open).toBe(true);
+  });
+
+  it("flags device redirection alone from an imported .rdp file", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fireEvent.change(screen.getByLabelText("Protocol"), { target: { value: "rdp" } });
+    const fileInput = document.querySelector('input[type="file"][accept=".rdp"]') as HTMLInputElement;
+    const rdp = "full address:s:192.0.2.30\r\nredirectprinters:i:1\r\n";
+    Object.defineProperty(fileInput, "files", { value: [new File([rdp], "x.rdp")], configurable: true });
+    await fireEvent.change(fileInput);
+    await flush();
+    expect(toasts.some((t) => t.kind === "info" && t.message.includes("Review them before saving"))).toBe(true);
+    expect((screen.getByRole("checkbox", { name: "Redirect printers" }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("refuses an RD Gateway together with a jump host before saving", async () => {
+    app.profiles = [prof({ id: "bastion", name: "Bastion" })];
+    api = mockApi({ profile_save: () => savedProfile });
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fireEvent.change(screen.getByLabelText("Protocol"), { target: { value: "rdp" } });
+    await type("Name", "GatewayDesk");
+    await type("Host", "192.0.2.20");
+    await type("RD Gateway", "gw.example.com");
+    await fireEvent.change(screen.getByLabelText("Jump host (ProxyJump)"), { target: { value: "bastion" } });
+    await submit();
+    expect(api.argsOf("profile_save")).toEqual([]);
+    const gateway = screen.getByLabelText("RD Gateway") as HTMLInputElement;
+    expect(gateway.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById("pf-rdp-gateway-err")?.textContent).toBeTruthy();
+    expect(gateway.closest("details")?.open).toBe(true);
   });
 
   it("renders desktop session & Wake-on-LAN settings for VNC profiles and persists them", async () => {
@@ -1408,6 +1461,57 @@ describe("ProfileDialog — RDP settings & .rdp import/export", () => {
       rdpHeight: 800,
       wolMac: "aabbccddeeff",
     });
+  });
+
+  it("saves RD Gateway, device redirection and session options and disables them on IronRDP", async () => {
+    api = mockApi({ profile_save: () => savedProfile, profiles_list: () => [savedProfile] });
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fireEvent.change(screen.getByLabelText("Protocol"), { target: { value: "rdp" } });
+    await type("Name", "GatewayDesk");
+    await type("Host", "192.0.2.20");
+
+    // Rarely used options stay folded until one of them is set
+    expect((screen.getByLabelText("RD Gateway") as HTMLInputElement).closest("details")?.open).toBe(false);
+    expect(screen.queryByLabelText("Gateway user name")).toBeNull();
+    await type("RD Gateway", " gw.example.com:8443 ");
+    await type("Start program", "C:\\Tools\\app.exe");
+    await type("Load balance info", "tsv://MS Terminal Services Plugin.1.Pool");
+    for (const name of ["Redirect printers", "Redirect smart cards", "Admin (console) session"]) {
+      await fireEvent.click(screen.getByRole("checkbox", { name }));
+    }
+    expectAccessibleNames(document.body);
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({
+      rdpGateway: "gw.example.com:8443",
+      rdpStartProgram: "C:\\Tools\\app.exe",
+      rdpLoadBalanceInfo: "tsv://MS Terminal Services Plugin.1.Pool",
+      rdpPrinters: true,
+      rdpSmartcards: true,
+      rdpAdminSession: true,
+    });
+
+    cleanup();
+    clearMocks();
+    api = mockApi({ rdp_embedded_engine: () => "IronRDP", rdp_native_available: () => null });
+    render(ProfileDialog, {
+      profile: prof({ id: "rdp-gw", name: "GatewayDesk", protocol: "rdp", host: "192.0.2.20", port: 3389, rdpGateway: "gw.example.com" }),
+      onclose: vi.fn(),
+    });
+    await flush();
+    const gateway = screen.getByLabelText("RD Gateway") as HTMLInputElement;
+    expect(gateway.closest("details")?.open).toBe(true);
+    // A saved gateway blocks IronRDP connects, so it stays editable until it is removed
+    expect(gateway.disabled).toBe(false);
+    expect(gateway.getAttribute("aria-describedby")).toContain("pf-iron-limits");
+    await fireEvent.input(gateway, { target: { value: "" } });
+    expect(gateway.disabled).toBe(true);
+    for (const name of ["Redirect printers", "Redirect smart cards", "Admin (console) session"]) {
+      expect((screen.getByRole("checkbox", { name }) as HTMLInputElement).disabled).toBe(true);
+    }
+    for (const label of ["Start program", "Load balance info"]) {
+      expect((screen.getByLabelText(label) as HTMLInputElement).disabled).toBe(true);
+    }
+    expect(document.getElementById("pf-iron-limits")?.textContent).toContain("RD Gateway");
   });
 
   it("saves and restores RDP audio, microphone, and shared local folder settings", async () => {

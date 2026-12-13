@@ -170,7 +170,7 @@
   "settings.shortcutFmSwitchPane": "Pengelola file: pindah dari panel lokal ke panel remote (Tab di panel remote keluar dari pengelola file)",
   "settings.shortcutResetAll": "Reset semua",
   "settings.shortcutsResetDone": "Semua pintasan dikembalikan ke bawaan.",
-  "settings.desktopCaptures": "Tangkapan desktop jarak jauh",
+  "settings.desktopCaptures": "Desktop jarak jauh (RDP/VNC)",
   "settings.desktopCapturesHelp": "Lokasi penyimpanan otomatis tangkapan layar dan rekaman video RDP/VNC. Kosongkan untuk menggunakan folder Gambar dan Video sistem.",
   "settings.captureFolder": "Folder simpan",
   "settings.captureFolderDefault": "Folder Gambar / Video sistem",
@@ -179,6 +179,10 @@
   "settings.desktopIdleMinutes": "{min} mnt",
   "settings.desktopIdleAction": "Saat diam",
   "settings.desktopScrollSpeed": "Kecepatan gulir (RDP/VNC)",
+  "settings.desktopInvertScroll": "Balik arah gulir (RDP/VNC)",
+  "settings.desktopInvertScrollHelp": "Membalik arah gulir roda dan touchpad dalam sesi RDP/VNC.",
+  "settings.desktopGpuVideo": "Dekode video GPU (eksperimental, FreeRDP)",
+  "settings.desktopGpuVideoHelp": "Mendekode H.264 di GPU: lebih ringan untuk CPU, tetapi gulir cepat dapat meninggalkan teks lama. Berlaku untuk koneksi baru.",
   "settings.desktopIdleLock": "Kunci layar jarak jauh (Win+L)",
   "settings.desktopIdleDisconnect": "Putuskan sesi"
 }

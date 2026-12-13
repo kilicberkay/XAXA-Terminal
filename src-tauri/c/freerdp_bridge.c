@@ -216,7 +216,8 @@ typedef enum {
     CMD_CLIPBOARD_SEND,
     CMD_SET_CLIPBOARD_ENABLED,
     CMD_REPAINT_FULL,
-    CMD_RECORD_SNAPSHOT
+    CMD_RECORD_SNAPSHOT,
+    CMD_SET_OUTPUT_VISIBLE
 } XaxaCmdKind;
 
 typedef struct XaxaCmd {
@@ -313,9 +314,13 @@ typedef struct {
     XaxaRdpCallbacks callbacks;
     char* pinned_cert_fp;
     uint8_t enable_server_pointer;
+    uint8_t gpu_video;
+    /* RDPGFX is up without our hooks: FreeRDP's gdi composes it, so stats_codec stays empty. */
+    uint8_t gfx_gdi_active;
 
     /* Handshake cert rejection details */
     uint8_t cert_rejected;
+    uint8_t gateway_cert_rejected;
     uint8_t cert_is_changed;
     char cert_fp[128];
 
@@ -556,7 +561,7 @@ static void maybe_emit_stats(XaxaRdpContext* xctx) {
 
     uint32_t fps = (uint32_t)((xctx->stats_frames * 1000ULL) / elapsed);
     uint64_t bps = (xctx->stats_wire_bytes * 1000ULL) / elapsed;
-    const char* codec = xctx->stats_codec[0] != '\0' ? xctx->stats_codec : "GDI";
+    const char* codec = xctx->stats_codec[0] != '\0' ? xctx->stats_codec : xctx->gfx_gdi_active ? "GFX" : "GDI";
     xctx->callbacks.on_stats(xctx->callbacks.userdata, fps, bps, codec, xctx->stats_hw_decode);
     xctx->stats_last_tick_ms = now;
     xctx->stats_frames = 0;
@@ -2357,9 +2362,11 @@ static void xaxa_on_channel_connected(void* context, const ChannelConnectedEvent
         if (rctx->gdi && e->pInterface) {
             RdpgfxClientContext* gfx = (RdpgfxClientContext*)e->pInterface;
             if (gdi_graphics_pipeline_init(rctx->gdi, gfx)) {
+                xctx->gfx_gdi_active = 1;
 #ifdef XAXA_HAS_AVCODEC
-                /* libavcodec yoksa H.264'ü FreeRDP kendisi çözer (RGB yolu) */
-                if (xaxa_av_load()) {
+                /* Opt-in only: without the hooks (or libavcodec) FreeRDP's gdi decodes H.264 and composes
+                 * every surface itself (RGB path), which avoids stale pixels after fast scrolling. */
+                if (xctx->gpu_video && xaxa_av_load()) {
                 xctx->gfx = gfx;
                 xctx->orig_gfx_surface_command = gfx->SurfaceCommand;
                 xctx->orig_gfx_delete_surface = gfx->DeleteSurface;
@@ -2409,6 +2416,7 @@ static void xaxa_on_channel_disconnected(void* context, const ChannelDisconnecte
     rdpContext* rctx = &xctx->context;
 
     if (strcmp(e->name, RDPGFX_DVC_CHANNEL_NAME) == 0) {
+        xctx->gfx_gdi_active = 0;
 #ifdef XAXA_HAS_AVCODEC
         yuv_surfaces_free_all(xctx);
         xctx->gfx = NULL;
@@ -2445,9 +2453,17 @@ static void xaxa_on_channel_disconnected(void* context, const ChannelDisconnecte
 
 /* ---------- Certificate Verification (Matches Xaxa TOFU Pin) ---------- */
 
-static DWORD verify_cert_common(freerdp* instance, const char* fingerprint) {
+static DWORD verify_cert_common(freerdp* instance, const char* fingerprint, DWORD flags) {
     if (!instance || !instance->context) return 0;
     XaxaRdpContext* xctx = (XaxaRdpContext*)instance->context;
+
+    /* The pin belongs to the target host: a gateway certificate must never be compared with it or
+     * stored under it. shortcut: untrusted gateway certificates are refused, add a gateway pin if
+     * private-CA gateways need TOFU. */
+    if (flags & VERIFY_CERT_FLAG_GATEWAY) {
+        xctx->gateway_cert_rejected = 1;
+        return 0;
+    }
 
     char norm[128];
     normalize_sha256_fp(fingerprint, norm, sizeof(norm));
@@ -2484,8 +2500,7 @@ static DWORD xaxa_verify_cert_ex(
     (void)common_name;
     (void)subject;
     (void)issuer;
-    (void)flags;
-    return verify_cert_common(instance, fingerprint);
+    return verify_cert_common(instance, fingerprint, flags);
 }
 
 static DWORD xaxa_verify_changed_cert_ex(
@@ -2509,8 +2524,7 @@ static DWORD xaxa_verify_changed_cert_ex(
     (void)old_subject;
     (void)old_issuer;
     (void)old_fingerprint;
-    (void)flags;
-    return verify_cert_common(instance, new_fingerprint);
+    return verify_cert_common(instance, new_fingerprint, flags);
 }
 
 /* ---------- PreConnect / PostConnect / PostDisconnect ---------- */
@@ -2773,9 +2787,11 @@ static void exec_resize(XaxaRdpContext* xctx, uint32_t width, uint32_t height, u
     send_or_queue_monitors(xctx, layout, 1u);
 }
 
-static void exec_set_monitors(XaxaRdpContext* xctx, const XaxaRdpMonitor* items, size_t count) {
-    if (!items || count == 0) return;
-    if (count > 16) return;
+/* Monitor layout with the primary at (0,0) and the others relative to it, sizes clamped.
+ * Used both at connect (TS_UD_CS_MONITOR) and for Display Control. NULL on bad input; caller frees. */
+static DISPLAY_CONTROL_MONITOR_LAYOUT* build_monitor_layouts(const XaxaRdpMonitor* items, size_t count) {
+    if (!items || count == 0) return NULL;
+    if (count > 16) return NULL;
 
     size_t primary_idx = 0;
     for (size_t i = 0; i < count; ++i) {
@@ -2789,7 +2805,7 @@ static void exec_set_monitors(XaxaRdpContext* xctx, const XaxaRdpMonitor* items,
 
     DISPLAY_CONTROL_MONITOR_LAYOUT* layouts =
         (DISPLAY_CONTROL_MONITOR_LAYOUT*)calloc(count, sizeof(DISPLAY_CONTROL_MONITOR_LAYOUT));
-    if (!layouts) return;
+    if (!layouts) return NULL;
 
     for (size_t i = 0; i < count; ++i) {
         uint32_t w = clamp_even_dim(items[i].width);
@@ -2812,8 +2828,52 @@ static void exec_set_monitors(XaxaRdpContext* xctx, const XaxaRdpMonitor* items,
         layouts[i].DesktopScaleFactor = (sf >= 100u && sf <= 500u) ? sf : 100u;
         layouts[i].DeviceScaleFactor = 100u;
     }
+    return layouts;
+}
 
-    send_or_queue_monitors(xctx, layouts, (uint32_t)count);
+static void exec_set_monitors(XaxaRdpContext* xctx, const XaxaRdpMonitor* items, size_t count) {
+    DISPLAY_CONTROL_MONITOR_LAYOUT* layouts = build_monitor_layouts(items, count);
+    if (layouts) send_or_queue_monitors(xctx, layouts, (uint32_t)count);
+}
+
+/* Initial multi-monitor layout (MS-RDPBCGR TS_UD_CS_MONITOR), the same normalization as Display Control. */
+static BOOL set_initial_monitors(rdpSettings* s, const XaxaRdpMonitor* items, size_t count) {
+    DISPLAY_CONTROL_MONITOR_LAYOUT* layouts = build_monitor_layouts(items, count);
+    if (!layouts) return FALSE;
+    BOOL ok = freerdp_settings_set_pointer_len(s, FreeRDP_MonitorDefArray, NULL, count);
+    int32_t left = 0, top = 0, right = 0, bottom = 0; /* the primary is at (0,0) */
+    for (size_t i = 0; ok && i < count; ++i) {
+        rdpMonitor* m = (rdpMonitor*)freerdp_settings_get_pointer_array_writable(s, FreeRDP_MonitorDefArray, i);
+        if (!m) {
+            ok = FALSE;
+            break;
+        }
+        const DISPLAY_CONTROL_MONITOR_LAYOUT* l = &layouts[i];
+        m->x = l->Left;
+        m->y = l->Top;
+        m->width = (INT32)l->Width;
+        m->height = (INT32)l->Height;
+        m->is_primary = (l->Flags & DISPLAY_CONTROL_MONITOR_PRIMARY) ? 1u : 0u;
+        m->orig_screen = (UINT32)i;
+        m->attributes.physicalWidth = l->PhysicalWidth;
+        m->attributes.physicalHeight = l->PhysicalHeight;
+        m->attributes.orientation = l->Orientation;
+        m->attributes.desktopScaleFactor = l->DesktopScaleFactor;
+        m->attributes.deviceScaleFactor = l->DeviceScaleFactor;
+        if (m->x < left) left = m->x;
+        if (m->y < top) top = m->y;
+        if (m->x + m->width > right) right = m->x + m->width;
+        if (m->y + m->height > bottom) bottom = m->y + m->height;
+    }
+    free(layouts);
+    /* The core data keeps a 16-bit size; the server takes the real desktop from the monitor array. */
+    uint32_t width = (uint32_t)(right - left), height = (uint32_t)(bottom - top);
+    ok &= freerdp_settings_set_uint32(s, FreeRDP_MonitorCount, (UINT32)count);
+    ok &= freerdp_settings_set_bool(s, FreeRDP_UseMultimon, TRUE);
+    ok &= freerdp_settings_set_bool(s, FreeRDP_HasMonitorAttributes, TRUE);
+    ok &= freerdp_settings_set_uint32(s, FreeRDP_DesktopWidth, width > 8192u ? 8192u : width);
+    ok &= freerdp_settings_set_uint32(s, FreeRDP_DesktopHeight, height > 8192u ? 8192u : height);
+    return ok;
 }
 
 static void drain_commands(XaxaRdpContext* xctx) {
@@ -2918,6 +2978,18 @@ static void drain_commands(XaxaRdpContext* xctx) {
                     );
                 }
                 break;
+            case CMD_SET_OUTPUT_VISIBLE: {
+                rdpContext* ctx = &xctx->context;
+                rdpGdi* gdi = ctx->gdi;
+                /* Only when the server advertised suppressOutputSupport (General Capability Set). */
+                if (ctx->update && ctx->update->SuppressOutput && gdi && gdi->width > 0 && gdi->height > 0 &&
+                    freerdp_settings_get_bool(ctx->settings, FreeRDP_SuppressOutput)) {
+                    /* Same full-desktop area xfreerdp sends on MapNotify. */
+                    RECTANGLE_16 area = { 0, 0, (UINT16)gdi->width, (UINT16)gdi->height };
+                    (void)ctx->update->SuppressOutput(ctx, cmd->u.flag.enabled, &area);
+                }
+                break;
+            }
             case CMD_RECORD_SNAPSHOT:
                 if (xctx->callbacks.on_snapshot && xctx->context.gdi &&
                     xctx->context.gdi->primary_buffer &&
@@ -3034,6 +3106,7 @@ XaxaRdpSession* xaxa_freerdp_new(const XaxaRdpConfig* cfg, const XaxaRdpCallback
     xctx->magic = XAXA_CTX_MAGIC;
     xctx->callbacks = *cbs;
     xctx->enable_server_pointer = cfg->enable_server_pointer ? 1 : 0;
+    xctx->gpu_video = cfg->gpu_video ? 1 : 0;
     xctx->clipboard_enabled = cfg->clipboard ? 1 : 0;
     xctx->disp_max_monitors = 1;
     atomic_init(&xctx->audio_muted, 0);
@@ -3162,10 +3235,63 @@ XaxaRdpSession* xaxa_freerdp_new(const XaxaRdpConfig* cfg, const XaxaRdpCallback
         ok &= freerdp_settings_set_bool(s, FreeRDP_RedirectDrives, TRUE);
     }
 
+    if (cfg->printers) {
+        const char* printer_args[1] = { "printer" };
+        ok &= freerdp_client_add_device_channel(s, 1, printer_args);
+        ok &= freerdp_settings_set_bool(s, FreeRDP_DeviceRedirection, TRUE);
+        ok &= freerdp_settings_set_bool(s, FreeRDP_RedirectPrinters, TRUE);
+    }
+    if (cfg->smartcards) {
+        const char* smartcard_args[1] = { "smartcard" };
+        ok &= freerdp_client_add_device_channel(s, 1, smartcard_args);
+        ok &= freerdp_settings_set_bool(s, FreeRDP_DeviceRedirection, TRUE);
+        ok &= freerdp_settings_set_bool(s, FreeRDP_RedirectSmartCards, TRUE);
+    }
+
+    if (cfg->admin_session) {
+        ok &= freerdp_settings_set_bool(s, FreeRDP_ConsoleSession, TRUE);
+    }
+    if (cfg->start_program && cfg->start_program[0] != '\0') {
+        ok &= freerdp_settings_set_string(s, FreeRDP_AlternateShell, cfg->start_program);
+        ok &= freerdp_settings_set_string(s, FreeRDP_ShellWorkingDirectory, "");
+    }
+    if (cfg->load_balance_info && cfg->load_balance_info[0] != '\0') {
+        size_t lb_len = strlen(cfg->load_balance_info);
+        ok &= freerdp_settings_set_pointer_len(s, FreeRDP_LoadBalanceInfo, cfg->load_balance_info, lb_len);
+    }
+
+    /* RD Gateway: HTTP or RPC transport, whichever the gateway offers */
+    if (cfg->gateway_host && cfg->gateway_host[0] != '\0') {
+        ok &= freerdp_set_gateway_usage_method(s, TSC_PROXY_MODE_DIRECT);
+        ok &= freerdp_settings_set_bool(s, FreeRDP_GatewayEnabled, TRUE);
+        ok &= freerdp_settings_set_string(s, FreeRDP_GatewayHostname, cfg->gateway_host);
+        ok &= freerdp_settings_set_uint32(s, FreeRDP_GatewayPort, cfg->gateway_port ? cfg->gateway_port : 443u);
+        ok &= freerdp_settings_set_bool(s, FreeRDP_GatewayHttpTransport, TRUE);
+        ok &= freerdp_settings_set_bool(s, FreeRDP_GatewayRpcTransport, TRUE);
+        /* The gateway signs in with the session credentials (a separate gateway account would need its
+         * own vault secret; sending the session password to another account would leak it). */
+        ok &= freerdp_settings_set_bool(s, FreeRDP_GatewayUseSameCredentials, TRUE);
+        ok &= freerdp_settings_set_string(s, FreeRDP_GatewayUsername, cfg->username);
+        if (cfg->domain && cfg->domain[0] != '\0') {
+            ok &= freerdp_settings_set_string(s, FreeRDP_GatewayDomain, cfg->domain);
+        }
+        ok &= freerdp_settings_set_string(s, FreeRDP_GatewayPassword, cfg->password);
+    }
+
+    if (cfg->monitors && cfg->monitor_count > 1) {
+        ok &= set_initial_monitors(s, cfg->monitors, cfg->monitor_count);
+    }
+
     /* TLS/NLA security + SHA-256 fingerprint callbacks */
-    ok &= freerdp_settings_set_bool(s, FreeRDP_NlaSecurity, TRUE);
-    ok &= freerdp_settings_set_bool(s, FreeRDP_TlsSecurity, TRUE);
+    BOOL nla = cfg->security_nla || !cfg->security_tls;
+    BOOL tls = cfg->security_tls || !cfg->security_nla;
+    ok &= freerdp_settings_set_bool(s, FreeRDP_NlaSecurity, nla);
+    ok &= freerdp_settings_set_bool(s, FreeRDP_TlsSecurity, tls);
     ok &= freerdp_settings_set_bool(s, FreeRDP_RdpSecurity, FALSE);
+    if (cfg->legacy_tls) {
+        /* OpenSSL security level 0 still accepts the TLS 1.0 / weak ciphers old servers offer. */
+        ok &= freerdp_settings_set_uint32(s, FreeRDP_TlsSecLevel, 0u);
+    }
     ok &= freerdp_settings_set_bool(s, FreeRDP_IgnoreCertificate, FALSE);
     ok &= freerdp_settings_set_bool(s, FreeRDP_AutoAcceptCertificate, FALSE);
     ok &= freerdp_settings_set_bool(s, FreeRDP_CertificateCallbackPreferPEM, FALSE);
@@ -3199,6 +3325,10 @@ int32_t xaxa_freerdp_connect(XaxaRdpSession* sess, XaxaRdpConnectOut* out) {
         return XAXA_RDP_OK;
     }
 
+    if (xctx->gateway_cert_rejected) {
+        out->status = XAXA_RDP_GATEWAY_CERT;
+        return XAXA_RDP_GATEWAY_CERT;
+    }
     if (xctx->cert_rejected) {
         out->status = XAXA_RDP_CERT_UNTRUSTED;
         out->cert_is_changed = xctx->cert_is_changed;
@@ -3437,4 +3567,14 @@ void xaxa_freerdp_request_snapshot(XaxaRdpSession* sess) {
     if (!cmd) return;
     cmd->kind = CMD_RECORD_SNAPSHOT;
     enqueue_cmd(sess, cmd);
+}
+
+void xaxa_freerdp_set_output_visible(XaxaRdpSession* sess, uint8_t visible) {
+    XaxaCmd* cmd = new_cmd(sess);
+    if (!cmd) return;
+    cmd->kind = CMD_SET_OUTPUT_VISIBLE;
+    cmd->u.flag.enabled = visible ? 1 : 0;
+    enqueue_cmd(sess, cmd);
+    /* Tag 0 is never a pending mirror repaint: it repaints the primary view. */
+    if (visible) xaxa_freerdp_request_repaint(sess, 0);
 }

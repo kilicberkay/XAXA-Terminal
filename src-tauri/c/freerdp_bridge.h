@@ -15,6 +15,7 @@ typedef struct XaxaRdpSession XaxaRdpSession;
 #define XAXA_RDP_AUTH_FAILED    1
 #define XAXA_RDP_CERT_UNTRUSTED 2
 #define XAXA_RDP_ERROR          3
+#define XAXA_RDP_GATEWAY_CERT   4  /* the RD Gateway certificate is not trusted by the system CA store */
 
 /* Cursor event kinds */
 #define XAXA_CURSOR_DEFAULT 0
@@ -25,6 +26,15 @@ typedef struct XaxaRdpSession XaxaRdpSession;
 #define XAXA_QUALITY_BALANCED 0
 #define XAXA_QUALITY_LAN      1
 #define XAXA_QUALITY_LOW      2
+
+typedef struct {
+    int32_t left;
+    int32_t top;
+    uint32_t width;
+    uint32_t height;
+    uint32_t scale_factor;       /* 100..500, 0 = default */
+    uint8_t is_primary;          /* 0 or 1 */
+} XaxaRdpMonitor;
 
 typedef struct {
     const char* host;
@@ -43,16 +53,20 @@ typedef struct {
     uint8_t audio;               /* 0 or 1 */
     uint8_t microphone;          /* 0 or 1 */
     uint8_t enable_server_pointer; /* 0 or 1 */
+    uint8_t gpu_video;           /* 1: own RDPGFX H.264 -> YUV path; 0: FreeRDP gdi composes (stable) */
+    uint8_t security_tls;        /* offer TLS security (plain RDP security is never offered) */
+    uint8_t security_nla;        /* offer NLA (CredSSP); both 0 is treated as both 1 */
+    uint8_t legacy_tls;          /* 1: TLS security level 0 for old servers (Windows 7 / 2008) */
+    const char* gateway_host;    /* nullable: RD Gateway, HTTP or RPC transport picked automatically */
+    uint16_t gateway_port;       /* 0 = 443 */
+    const char* start_program;   /* nullable: alternate shell */
+    const char* load_balance_info; /* nullable */
+    const XaxaRdpMonitor* monitors; /* nullable: monitor layout sent at connect (TS_UD_CS_MONITOR) */
+    uint32_t monitor_count;      /* used when 2..16 */
+    uint8_t printers;            /* 0 or 1 */
+    uint8_t smartcards;          /* 0 or 1 */
+    uint8_t admin_session;       /* 0 or 1: console session */
 } XaxaRdpConfig;
-
-typedef struct {
-    int32_t left;
-    int32_t top;
-    uint32_t width;
-    uint32_t height;
-    uint32_t scale_factor;       /* 100..500, 0 = default */
-    uint8_t is_primary;          /* 0 or 1 */
-} XaxaRdpMonitor;
 
 typedef struct {
     uint16_t x;
@@ -207,6 +221,8 @@ void xaxa_freerdp_set_clipboard_enabled(XaxaRdpSession* sess, uint8_t enabled);
 void xaxa_freerdp_set_audio_muted(XaxaRdpSession* sess, uint8_t muted);
 void xaxa_freerdp_request_repaint(XaxaRdpSession* sess, uint64_t tag);
 void xaxa_freerdp_request_snapshot(XaxaRdpSession* sess);
+/* Suppress Output PDU (MS-RDPBCGR 2.2.11.3): 0 stops server updates, 1 resumes them and repaints. */
+void xaxa_freerdp_set_output_visible(XaxaRdpSession* sess, uint8_t visible);
 
 #ifdef __cplusplus
 }
