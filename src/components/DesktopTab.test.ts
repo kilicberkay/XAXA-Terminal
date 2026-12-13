@@ -290,6 +290,32 @@ describe("DesktopTab", () => {
     expect(canvas.height).toBe(768);
   });
 
+  it("gizli sekmede piksel karelerini atlar ve öne gelince tam yenileme ister", async () => {
+    type Internals = { runCallback: (id: number, data: unknown) => void };
+    const internals = () => (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
+    let channelId = -1;
+    const m = mockApi({
+      vnc_connect: (args) => {
+        channelId = (args.onFrame as { id: number }).id;
+        return { status: "connected", connId: "vh", width: 800, height: 600, name: "Lab" };
+      },
+      vnc_request_refresh: () => undefined,
+    });
+    await openVnc({ host: "lab.local", port: 5900, profileId: null, secret: null, saveSecret: false });
+    const tab = app.tabs[0];
+    render(DesktopTab, { tab });
+    app.activeId = null;
+    internals().runCallback(channelId, { index: 0, message: makeRectFrame(5, 6, 1, 1, [10, 20, 30, 255]).buffer });
+    internals().runCallback(channelId, { index: 1, message: makeResizeFrame(1024, 768).buffer });
+    await waitFor(() => expect(screen.getByText("1024×768")).toBeTruthy());
+    expect(putImageData).not.toHaveBeenCalled();
+    expect(m.argsOf("vnc_request_refresh")).toEqual([]);
+    app.activeId = tab.id;
+    await waitFor(() => expect(m.argsOf("vnc_request_refresh")).toEqual([{ connId: "vh", full: true }]));
+    internals().runCallback(channelId, { index: 2, message: makeRectFrame(5, 6, 1, 1, [10, 20, 30, 255]).buffer });
+    await waitFor(() => expect(putImageData).toHaveBeenCalledOnce());
+  });
+
   it("Tight JPEG döşemesini çözüp sırayı bozmadan çizer", async () => {
     type Internals = { runCallback: (id: number, data: unknown) => void };
     const internals = () => (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;

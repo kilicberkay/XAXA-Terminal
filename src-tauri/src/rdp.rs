@@ -3346,6 +3346,9 @@ struct NativeAudioPlayer {
     channels: u8,
     tx: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
     worker: Option<std::thread::JoinHandle<()>>,
+    /// Oynatıcıya yazılmayı bekleyen PCM baytı; sınır web oynatıcısıyla aynı 250 ms.
+    queued: Arc<std::sync::atomic::AtomicUsize>,
+    max_queued: usize,
 }
 
 #[cfg(target_os = "linux")]
@@ -3392,9 +3395,13 @@ impl NativeAudioPlayer {
 
         let mut stdin = child.stdin.take()?;
         let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
+        let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let worker_queued = queued.clone();
         let worker = std::thread::spawn(move || {
             while let Ok(pcm) = rx.recv() {
-                if stdin.write_all(&pcm).is_err() {
+                let ok = stdin.write_all(&pcm).is_ok();
+                worker_queued.fetch_sub(pcm.len(), std::sync::atomic::Ordering::AcqRel);
+                if !ok {
                     break;
                 }
             }
@@ -3407,16 +3414,32 @@ impl NativeAudioPlayer {
             channels,
             tx: Some(tx),
             worker: Some(worker),
+            queued,
+            max_queued: native_audio_budget(sample_rate, channels),
         })
     }
 
+    /// Kuyruk 250 ms'yi aşarsa parça düşer: gecikme birikmez.
     fn try_send(&self, pcm: Vec<u8>) -> Result<(), Vec<u8>> {
+        use std::sync::atomic::Ordering;
         let Some(ref tx) = self.tx else {
             return Err(pcm);
         };
+        let len = pcm.len();
+        if self.queued.fetch_add(len, Ordering::AcqRel) + len > self.max_queued {
+            self.queued.fetch_sub(len, Ordering::AcqRel);
+            return Ok(());
+        }
         match tx.try_send(pcm) {
-            Ok(()) | Err(std::sync::mpsc::TrySendError::Full(_)) => Ok(()),
-            Err(std::sync::mpsc::TrySendError::Disconnected(pcm)) => Err(pcm),
+            Ok(()) => Ok(()),
+            Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                self.queued.fetch_sub(len, Ordering::AcqRel);
+                Ok(())
+            }
+            Err(std::sync::mpsc::TrySendError::Disconnected(pcm)) => {
+                self.queued.fetch_sub(len, Ordering::AcqRel);
+                Err(pcm)
+            }
         }
     }
 
@@ -3426,6 +3449,12 @@ impl NativeAudioPlayer {
             let _ = worker.join();
         }
     }
+}
+
+/// 16 bit PCM'de 250 ms'lik bayt sayısı.
+#[cfg(target_os = "linux")]
+fn native_audio_budget(sample_rate: u32, channels: u8) -> usize {
+    sample_rate as usize * channels as usize * 2 / 4
 }
 
 #[cfg(target_os = "linux")]
@@ -4869,6 +4898,29 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
             u32::from_le_bytes([empty[4], empty[5], empty[6], empty[7]]),
             48_000
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_audio_queue_is_bounded_by_duration() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(64);
+        let player = NativeAudioPlayer {
+            sample_rate: 48_000,
+            channels: 2,
+            tx: Some(tx),
+            worker: None,
+            queued: Arc::default(),
+            max_queued: native_audio_budget(48_000, 2),
+        };
+        assert_eq!(player.max_queued, 48_000);
+        // 100 ms'lik parçalar: ilk ikisi sığar, üçüncüsü 250 ms'yi aşar ve düşer
+        for _ in 0..3 {
+            assert!(player.try_send(vec![0; 19_200]).is_ok());
+        }
+        assert_eq!(rx.try_iter().count(), 2);
+        drop(rx);
+        player.queued.store(0, std::sync::atomic::Ordering::Release);
+        assert!(player.try_send(vec![0; 4]).is_err());
     }
 
     #[test]

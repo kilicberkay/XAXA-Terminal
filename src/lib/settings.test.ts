@@ -467,12 +467,22 @@ describe("theme", () => {
 
   it("no transition starts if the appearance doesn't change", async () => {
     const m = await load({ theme: "light" });
+    document.documentElement.classList.remove("theme-transition");
+    m.setTheme("system", document.body); // system is light too: no change
+    flushSync();
+    expect(document.documentElement.classList.contains("theme-transition")).toBe(false);
+  });
+
+  it("switches the theme with a CSS transition, never a View Transition (crashes WebKitGTK 2.54 without DMABUF)", async () => {
+    const m = await load({ theme: "light" });
     const start = vi.fn();
     Object.assign(document, { startViewTransition: start });
     try {
-      m.setTheme("system", document.body); // system is light too: no change
+      m.setTheme("dark");
       flushSync();
       expect(start).not.toHaveBeenCalled();
+      expect(isDark()).toBe(true);
+      expect(document.documentElement.classList.contains("theme-transition")).toBe(true);
     } finally {
       delete (document as { startViewTransition?: unknown }).startViewTransition;
     }

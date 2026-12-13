@@ -723,9 +723,28 @@
     return renderer;
   }
 
+  // Gizli sekme piksel karelerini GPU'ya yüklemez ve JPEG çözmez; öne gelince ya da duvar önizlemesi isteyince tek tam yenileme ister.
+  let hiddenStale = false;
+  let previewUntil = 0;
+
+  function dropWhileHidden(data: Uint8Array): boolean {
+    if (app.activeId === tab.id || recording || performance.now() < previewUntil) return false;
+    hiddenStale = true;
+    bytesInWindow += data.byteLength;
+    return true;
+  }
+
+  function catchUpHidden(): void {
+    if (!hiddenStale || !connected || !tab.connId) return;
+    hiddenStale = false;
+    if (isRdp) void api.rdpRepaint(tab.connId).catch((e) => toast(errorText(e), "error"));
+    else requestRefresh();
+  }
+
   $effect(() => {
     const visible = app.activeId === tab.id || recording;
     renderer?.setVisible(visible);
+    if (visible) untrack(catchUpHidden);
   });
 
   $effect(() => {
@@ -734,6 +753,9 @@
     if (!canvas || !connected) return;
     const revisions = new WeakMap<HTMLCanvasElement, number>();
     desktopPreviews.set(id, (target) => {
+      // Duvar 1,5 sn'de bir sorar; açık kaldıkça kareler çizilmeye devam eder.
+      previewUntil = performance.now() + 4000;
+      catchUpHidden();
       if (revisions.get(target) === previewRevision) return;
       if (!canvas.width || !canvas.height) return;
       const ctx = target.getContext("2d");
@@ -1019,6 +1041,7 @@
     readQueue = orderedReceive.stats;
     function receiveFrame(data: Uint8Array): void {
       if (data[0] === 4 || data[0] === 9) return applyFrame(data);
+      if (data[0] !== 3 && dropWhileHidden(data)) return;
       orderedReceive(data);
     }
     const detachSink = untrack(() => attachDesktopFrameSink(id, receiveFrame));
