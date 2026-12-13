@@ -752,6 +752,27 @@ fn history_cap_drops_oldest_and_strips_old_restores() {
 }
 
 #[test]
+fn scrollback_is_encrypted_and_requires_unlock() {
+    let t = temp();
+    let mut v = vault_in(&t);
+    v.create(PW).unwrap();
+    v.scrollback_write(Some("terminal output".into())).unwrap();
+    let raw = fs::read(v.scrollback_path()).unwrap();
+    assert!(!String::from_utf8_lossy(&raw).contains("terminal output"));
+    v.lock();
+    assert_eq!(v.scrollback_read().unwrap_err(), LOCKED);
+    assert_eq!(v.scrollback_write(None).unwrap_err(), LOCKED);
+    v.unlock(PW).unwrap();
+    v.change_password(PW, "new-password-123").unwrap();
+    assert_eq!(
+        v.scrollback_read().unwrap().as_deref(),
+        Some("terminal output")
+    );
+    v.scrollback_write(None).unwrap();
+    assert_eq!(v.scrollback_read().unwrap(), None);
+}
+
+#[test]
 fn history_follows_password_change_and_reset() {
     let t = temp();
     let mut v = vault_in(&t);

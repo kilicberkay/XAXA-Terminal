@@ -25,6 +25,8 @@
   "settings.copyOnSelect": "Copiar al seleccionar",
   "settings.copyOnSelectHelp": "El texto seleccionado en el terminal se copia al portapapeles de inmediato.",
   "settings.sessions": "Sesiones",
+  "settings.restoreScrollback": "Restaurar historial del terminal",
+  "settings.restoreScrollbackHelp": "Restaura la salida con las pestañas. Puede incluir datos privados. Se cifra localmente al salir y al bloquear manualmente.",
   "settings.restoreTabs": "Restaurar pestañas",
   "settings.restoreTabsHelp": "Al desbloquear la bóveda, se reabren las últimas pestañas y paneles abiertos. Solo se almacenan los ID de perfil.",
   "settings.autoReconnect": "Reconectar si se interrumpe",

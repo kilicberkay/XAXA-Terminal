@@ -66,6 +66,7 @@
     renamePane,
     requestClosePane,
     restartPane,
+    takePreviousOutput,
     runStartupCommand,
     sendInput,
     sessionLogFailed,
@@ -1019,6 +1020,7 @@
         copyLastOutput,
         hasCommands: () => commands.length > 0,
         // After the output already handed to xterm is processed
+        recentText: () => bufferText(t, 65536),
         text: () => new Promise((resolve) => t.write("", () => resolve(bufferText(t)))),
         reattach: async () => {
           if (!openedId || !output) return;
@@ -1061,10 +1063,19 @@
    * Plain text of the normal screen buffer up to the cursor, with the cursor column restored, so the shell prompt
    * continues where it was. A full-screen program (alternate screen) redraws itself on the next resize or key.
    */
-  function bufferText(t: Terminal): string {
+  function bufferText(t: Terminal, limit?: number): string {
     const b = t.buffer.normal;
     const onNormal = t.buffer.active.type === "normal";
     const last = onNormal ? b.baseY + b.cursorY : b.length - 1;
+    if (limit) {
+      let tail = "";
+      for (let i = last; i >= 0 && tail.length < limit; i--) {
+        const line = b.getLine(i);
+        if (!line) break;
+        tail = (i && !line.isWrapped ? "\r\n" : "") + line.translateToString(true) + tail;
+      }
+      return tail.slice(-limit);
+    }
     let text = "";
     for (let i = 0; i <= last; i++) {
       const line = b.getLine(i);
@@ -1166,6 +1177,8 @@
     closeOpened();
     reportPalette = false;
     exitShown = false;
+    const previous = !again && takePreviousOutput(pane.id);
+    if (previous) t.write(`${previous}\r\n── ${tr("terminal.restarted")} ──\r\n`);
     if (again && !retryingSerial) {
       // The previous program (vim, less, tmux) may have left the alternate screen / mouse / modes on: reset without clearing history
       const note = tr(isSsh ? "terminal.reconnected" : "terminal.restarted");

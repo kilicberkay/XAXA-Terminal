@@ -25,6 +25,8 @@
   "settings.copyOnSelect": "Seçince panoya kopyala",
   "settings.copyOnSelectHelp": "Terminalde seçilen metin hemen panoya kopyalanır.",
   "settings.sessions": "Oturumlar",
+  "settings.restoreScrollback": "Terminal geçmişini geri yükle",
+  "settings.restoreScrollbackHelp": "Sekmelerle birlikte son çıktıyı geri yükler. Hassas bilgiler içerebilir. Çıkışta ve elle kilitlerken yerel olarak şifrelenir.",
   "settings.restoreTabs": "Sekmeleri geri yükle",
   "settings.restoreTabsHelp": "Kasa açılınca son açık sekmeler ve bölmeler yeniden açılır. Yalnızca profil kimlikleri saklanır.",
   "settings.autoReconnect": "Kopunca yeniden bağlan",

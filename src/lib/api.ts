@@ -861,6 +861,8 @@ export const api = {
   trashEmpty: () => invoke<void>("trash_empty"),
 
   // Local activity history (encrypted with the vault key)
+  scrollbackRead: () => invoke<string | null>("scrollback_read"),
+  scrollbackWrite: (text: string | null) => invoke<void>("scrollback_write", { text }),
   historyGet: () => invoke<unknown[]>("history_get"),
   historyAppend: (events: object[]) => invoke<void>("history_append", { events }),
   historyClear: () => invoke<void>("history_clear"),

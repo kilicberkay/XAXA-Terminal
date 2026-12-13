@@ -65,6 +65,17 @@ it("yalnız aynı kasanın onaylanan aktarımını yeni bağlantıda duraklatır
   expect(localStorage.getItem("xaxa.pending.vault1")).toBeNull();
 });
 
+it("önceki çıktı oturum düzeni eşleşince kontrol karakterlerinden arındırılır", async () => {
+  const layout = { tabs: [{ kind: "local", shell: null, panes: 1 }], active: 0 };
+  localStorage.setItem(SESSION, JSON.stringify(layout));
+  a.settings.restoreScrollback = true;
+  a.io.handlers.scrollback_read = () => JSON.stringify({ layout: JSON.stringify(layout), output: [["a\x1b]52;c;data\x07"]] });
+  await unlock();
+  const id = tab().panes[0].id;
+  expect(a.takePreviousOutput(id)).toBe("a]52;c;data");
+  expect(a.takePreviousOutput(id)).toBeUndefined();
+});
+
 describe("session record (xaxa.session)", () => {
   it("not written until restore finishes (an empty list must not overwrite the previous session)", async () => {
     localStorage.setItem(SESSION, JSON.stringify({ tabs: [], active: -1, isaret: 1 }));

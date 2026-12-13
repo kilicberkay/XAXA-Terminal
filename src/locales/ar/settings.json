@@ -25,6 +25,8 @@
   "settings.copyOnSelect": "النسخ عند التحديد",
   "settings.copyOnSelectHelp": "يُنسخ النص المحدد في الطرفية إلى الحافظة فورًا.",
   "settings.sessions": "الجلسات",
+  "settings.restoreScrollback": "استعادة سجل الطرفية",
+  "settings.restoreScrollbackHelp": "استعد المخرجات مع علامات التبويب. قد تتضمن بيانات حساسة. تُشفّر محليًا عند الخروج والقفل اليدوي.",
   "settings.restoreTabs": "استعادة التبويبات",
   "settings.restoreTabsHelp": "عند إلغاء قفل الخزنة تُعاد فتح آخر التبويبات والأجزاء المفتوحة. تُخزَّن معرّفات الجلسات فقط.",
   "settings.autoReconnect": "إعادة الاتصال عند الانقطاع",

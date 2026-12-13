@@ -25,6 +25,8 @@
   "settings.copyOnSelect": "选中即复制",
   "settings.copyOnSelectHelp": "在终端中选中的文本会立即复制到剪贴板。",
   "settings.sessions": "会话",
+  "settings.restoreScrollback": "恢复终端回滚记录",
+  "settings.restoreScrollbackHelp": "随标签页恢复最近输出。可能包含敏感数据。退出或手动锁定时在本地加密。",
   "settings.restoreTabs": "恢复标签页",
   "settings.restoreTabsHelp": "解锁保管库后，会重新打开上次打开的标签页和窗格。仅保存配置 ID。",
   "settings.autoReconnect": "断开后自动重连",

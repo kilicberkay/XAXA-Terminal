@@ -124,6 +124,8 @@ const cases: Case[] = [
   ["profileDelete", ["p1"], "profile_delete", { id: "p1" }],
   ["profileRestore", ["p1"], "profile_restore", { id: "p1" }],
   ["trashEmpty", [], "trash_empty", {}],
+  ["scrollbackRead", [], "scrollback_read", {}],
+  ["scrollbackWrite", ["text"], "scrollback_write", { text: "text" }],
   ["historyGet", [], "history_get", {}],
   ["historyAppend", [[{ id: "e1" }]], "history_append", { events: [{ id: "e1" }] }],
   ["historyClear", [], "history_clear", {}],

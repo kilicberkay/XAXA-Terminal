@@ -246,6 +246,7 @@ export interface Settings {
   closeToTray: boolean;
   /** Restore the last open tabs (local shells, SSH profiles, panes) when the vault unlocks */
   restoreTabs: boolean;
+  restoreScrollback: boolean;
   /** Reconnect SSH automatically after an unexpected disconnect (only those that connect without prompts) */
   autoReconnect: boolean;
   /** Check GitHub for signed updates on startup; null = user hasn't chosen yet (asked during setup) */
@@ -343,6 +344,7 @@ const DEFAULTS: Settings = {
   contentProtection: false,
   closeToTray: true,
   restoreTabs: true,
+  restoreScrollback: false,
   autoReconnect: true,
   checkUpdates: null,
   language: "system",
@@ -423,6 +425,7 @@ function parseSettings(raw: Partial<Settings>): Settings {
       : DEFAULTS.autoLockMinutes,
     contentProtection: raw.contentProtection === true,
     closeToTray: typeof raw.closeToTray === "boolean" ? raw.closeToTray : DEFAULTS.closeToTray,
+    restoreScrollback: raw.restoreScrollback === true,
     restoreTabs: typeof raw.restoreTabs === "boolean" ? raw.restoreTabs : DEFAULTS.restoreTabs,
     autoReconnect: typeof raw.autoReconnect === "boolean" ? raw.autoReconnect : DEFAULTS.autoReconnect,
     checkUpdates: typeof raw.checkUpdates === "boolean" ? raw.checkUpdates : null,

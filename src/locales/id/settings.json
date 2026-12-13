@@ -25,6 +25,8 @@
   "settings.copyOnSelect": "Salin saat memilih",
   "settings.copyOnSelectHelp": "Teks yang dipilih di terminal langsung disalin ke papan klip.",
   "settings.sessions": "Sesi",
+  "settings.restoreScrollback": "Pulihkan riwayat terminal",
+  "settings.restoreScrollbackHelp": "Pulihkan keluaran bersama tab. Mungkin berisi data sensitif. Dienkripsi secara lokal saat keluar atau dikunci manual.",
   "settings.restoreTabs": "Pulihkan tab",
   "settings.restoreTabsHelp": "Saat brankas dibuka, tab dan panel yang terakhir terbuka dibuka kembali. Hanya ID profil yang disimpan.",
   "settings.autoReconnect": "Sambungkan ulang saat terputus",

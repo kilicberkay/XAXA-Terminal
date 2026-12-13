@@ -25,6 +25,8 @@
   "settings.copyOnSelect": "Copier à la sélection",
   "settings.copyOnSelectHelp": "Le texte sélectionné dans le terminal est immédiatement copié dans le presse-papiers.",
   "settings.sessions": "Sessions",
+  "settings.restoreScrollback": "Restaurer l’historique du terminal",
+  "settings.restoreScrollbackHelp": "Restaure la sortie avec les onglets. Peut contenir des données sensibles. Chiffrement local à la fermeture et au verrouillage manuel.",
   "settings.restoreTabs": "Restaurer les onglets",
   "settings.restoreTabsHelp": "Lorsque le coffre est déverrouillé, les derniers onglets et volets ouverts sont rouverts. Seuls les identifiants de profil sont stockés.",
   "settings.autoReconnect": "Se reconnecter en cas de coupure",

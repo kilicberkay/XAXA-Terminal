@@ -25,6 +25,8 @@
   "settings.copyOnSelect": "Copiar ao selecionar",
   "settings.copyOnSelectHelp": "O texto selecionado no terminal é copiado imediatamente para a área de transferência.",
   "settings.sessions": "Sessões",
+  "settings.restoreScrollback": "Restaurar histórico do terminal",
+  "settings.restoreScrollbackHelp": "Restaura a saída com as abas. Pode conter dados confidenciais. Criptografado localmente ao sair ou bloquear manualmente.",
   "settings.restoreTabs": "Restaurar abas",
   "settings.restoreTabsHelp": "Quando o cofre é desbloqueado, as últimas abas e painéis abertos são reabertos. Somente os IDs dos perfis são armazenados.",
   "settings.autoReconnect": "Reconectar quando cair",

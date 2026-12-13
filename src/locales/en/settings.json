@@ -25,6 +25,8 @@
   "settings.copyOnSelect": "Copy on select",
   "settings.copyOnSelectHelp": "Text selected in the terminal is copied to the clipboard immediately.",
   "settings.sessions": "Sessions",
+  "settings.restoreScrollback": "Restore previous terminal output",
+  "settings.restoreScrollbackHelp": "Restore recent output with tabs. It may contain sensitive data. Encrypted locally on quit and manual lock.",
   "settings.restoreTabs": "Restore tabs",
   "settings.restoreTabsHelp": "When the vault is unlocked, the last open tabs and panes are reopened. Only profile IDs are stored.",
   "settings.autoReconnect": "Reconnect when dropped",

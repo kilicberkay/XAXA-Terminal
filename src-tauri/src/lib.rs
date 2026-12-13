@@ -736,6 +736,8 @@ pub fn run() {
             profiles::profile_restore,
             profiles::trash_empty,
             profiles::profile_trash_ids,
+            vault::scrollback_read,
+            vault::scrollback_write,
             vault::history_get,
             vault::history_append,
             vault::history_clear,

@@ -25,6 +25,8 @@
   "settings.copyOnSelect": "Beim Auswählen kopieren",
   "settings.copyOnSelectHelp": "Im Terminal ausgewählter Text wird sofort in die Zwischenablage kopiert.",
   "settings.sessions": "Sitzungen",
+  "settings.restoreScrollback": "Terminalverlauf wiederherstellen",
+  "settings.restoreScrollbackHelp": "Letzte Ausgabe mit Tabs laden. Kann vertrauliche Daten enthalten. Beim Beenden und manuellen Sperren lokal verschlüsselt.",
   "settings.restoreTabs": "Tabs wiederherstellen",
   "settings.restoreTabsHelp": "Beim Entsperren des Tresors werden die zuletzt geöffneten Tabs und Bereiche wieder geöffnet. Es werden nur Profil-IDs gespeichert.",
   "settings.autoReconnect": "Bei Verbindungsabbruch neu verbinden",

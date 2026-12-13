@@ -307,6 +307,7 @@ export const paneActions = new Map<
     hasCommands(): boolean;
     /** Terminal text so far (after the output xterm still has queued), replayed when the pane moves to another window */
     text(): Promise<string>;
+    recentText?(): string;
     /** Takes the terminal's output back after a failed move to another window */
     reattach(): Promise<void>;
   }
@@ -426,6 +427,7 @@ export async function reloadVaultData(): Promise<void> {
 /** Before this window does something that may lock the vault: pending deletes run, history is written */
 export async function settleBeforeLock(): Promise<void> {
   await Promise.all([...beforeLock].map((f) => f()));
+  await saveScrollback().catch((e) => toast(errorText(e), "error"));
   await flushHistory();
 }
 
@@ -459,6 +461,7 @@ export function vaultLocked(): void {
   vaultGen++;
   focusBeforeLock = document.activeElement;
   app.vault = "locked";
+  previousOutput.clear();
   holdTransfers(true);
   remember.lockedInSession = true;
   // Don't keep vault contents in UI memory while locked either; reloaded on unlock
@@ -1193,6 +1196,7 @@ export async function requestQuit(): Promise<void> {
     const work = pendingWork(null) + others.reduce((n, w) => n + w.work, 0);
     if (!(await confirmLive(live, work, api.appShow))) return;
     await Promise.all([...beforeQuit].map((f) => f()));
+    await saveScrollback();
     flushSession(); // the debounced save may not have run yet
     commitSettingsChange();
     await flushHistory();
@@ -3352,13 +3356,14 @@ let restoreStarted = false;
 /** A restore interrupted by a lock continues from this record (opened tabs are not duplicated) */
 let restoreNext = 0;
 
-function snapshot(): SavedSession {
+function snapshot(panes?: string[][]): SavedSession {
   const out: SavedSession = { tabs: [], active: -1 };
   for (const id of app.order) {
     const t = app.tabs.find((x) => x.id === id);
     if (!t) continue;
     const profileId = tabReq(t)?.profileId ?? null;
     if ((t.kind === "ssh" || t.kind === "sftp" || ownsConn(t.kind)) && !profileId) continue; // quick connection
+    panes?.push(t.panes.map((p) => p.id));
     if (id === app.activeId) out.active = out.tabs.length;
     out.tabs.push({
       kind: t.kind,
@@ -3383,6 +3388,44 @@ function snapshot(): SavedSession {
   }
   return out;
 }
+
+const previousOutput = new Map<string, string>();
+export function takePreviousOutput(id: string) {
+  const text = previousOutput.get(id);
+  previousOutput.delete(id);
+  return text;
+}
+
+async function saveScrollback() {
+  if (tabWindow || app.vault !== "unlocked" || !settings.restoreTabs || !settings.restoreScrollback) return;
+  const gen = vaultGen;
+  const panes: string[][] = [];
+  const layout = JSON.stringify(snapshot(panes));
+  const output: string[][] = [];
+  let remaining = 1024 * 1024;
+  for (const group of panes) {
+    const lines: string[] = [];
+    for (const id of group) {
+      const text = remaining ? paneActions.get(id)?.recentText?.() : "";
+      if (gen !== vaultGen) return;
+      const tail = text?.slice(-Math.min(remaining, 65536)) ?? "";
+      remaining -= tail.length;
+      lines.push(tail);
+    }
+    output.push(lines);
+  }
+  if (layout === JSON.stringify(snapshot())) await api.scrollbackWrite(JSON.stringify({ layout, output }));
+}
+
+$effect.root(() => {
+  let enabled = false;
+  $effect(() => {
+    if (tabWindow || app.vault !== "unlocked") return;
+    const next = settings.restoreTabs && settings.restoreScrollback;
+    if (enabled && !next) void api.scrollbackWrite(null).catch((e) => toast(errorText(e), "error"));
+    enabled = next;
+  });
+});
 
 let pendingSave: string | null = null;
 function flushSession(): void {
@@ -3462,7 +3505,7 @@ function restoreSources(tab: Tab, raw: unknown, sshLater: [Pane, Profile][]): vo
 /** Opens a saved session's tabs in order (used by both startup restore and named workspaces). Returns true if locked mid-open. */
 async function openSavedTabs(
   saved: SavedSession,
-  opts?: { startAt?: number; onStep?: (next: number) => void },
+  opts?: { startAt?: number; onStep?: (next: number) => void; output?: string[][] },
 ): Promise<boolean> {
   await shellsLoaded;
   let activeId: string | null = null;
@@ -3522,6 +3565,11 @@ async function openSavedTabs(
       const names: unknown = s.paneNames;
       if (Array.isArray(names)) tab.panes.forEach((p, k) => typeof names[k] === "string" && renamePane(p, names[k]));
     }
+    const lines = opts?.output?.[i];
+    if (Array.isArray(lines)) tab.panes.forEach((p, k) => {
+      const text = lines[k];
+      if (typeof text === "string" && text) previousOutput.set(p.id, text.slice(-65536).replace(/[\x00-\x09\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, ""));
+    });
     if (typeof s.color === "string" && Object.hasOwn(COLOR_CLASS, s.color)) tab.color = s.color;
     if (typeof s.sidePanel === "boolean") tab.sidePanel = s.sidePanel;
     if (typeof s.title === "string") renameTab(tab.id, s.title.slice(0, 200));
@@ -3550,7 +3598,17 @@ async function restoreSession(): Promise<void> {
     await shellsLoaded;
     const saved = settings.restoreTabs ? loadSession() : null;
     if (!saved) return;
+    let output: string[][] | undefined;
+    if (settings.restoreScrollback) {
+      try {
+        const data = JSON.parse(await api.scrollbackRead() ?? "null");
+        if (data?.layout === JSON.stringify(saved) && Array.isArray(data.output)) output = data.output;
+      } catch (e) {
+        toast(errorText(e), "error");
+      }
+    }
     lockedMidRestore = await openSavedTabs(saved, {
+      output,
       startAt: restoreNext,
       onStep: (n) => (restoreNext = n),
     });
