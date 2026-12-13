@@ -780,6 +780,120 @@ pub async fn webdav_download(
     .await
 }
 
+const DAV_CHUNK: u64 = 10 * 1024 * 1024;
+
+fn upload_collection(destination: &Url) -> Option<Url> {
+    let (prefix, rest) = destination.path().split_once("/remote.php/dav/files/")?;
+    let (user, file) = rest.split_once('/')?;
+    if user.is_empty() || file.is_empty() {
+        return None;
+    }
+    let mut url = destination.clone();
+    url.set_path(&format!(
+        "{prefix}/remote.php/dav/uploads/{user}/xaxa-{}",
+        Uuid::new_v4()
+    ));
+    Some(url)
+}
+
+struct DavUpload {
+    conn: Arc<WebDavConnection>,
+    collection: Option<Url>,
+}
+
+impl Drop for DavUpload {
+    fn drop(&mut self) {
+        if let Some(url) = self.collection.take()
+            && let Ok(headers) = self.conn.base_headers()
+        {
+            let request = self.conn.client.delete(url).headers(headers);
+            tokio::spawn(async move {
+                let _ = request.send().await;
+            });
+        }
+    }
+}
+
+async fn chunk_upload(
+    conn: Arc<WebDavConnection>,
+    collection: Url,
+    destination: &Url,
+    mut file: tokio::fs::File,
+    total: u64,
+    mtime: Option<&HeaderValue>,
+    progress: impl Fn(u64),
+) -> CmdResult<()> {
+    use tokio::io::AsyncReadExt;
+    let mut headers = conn.base_headers()?;
+    headers.insert(
+        "destination",
+        HeaderValue::from_str(destination.as_str()).map_err(|e| e.to_string())?,
+    );
+    headers.insert("oc-total-length", total.into());
+    let response = conn
+        .client
+        .request(Method::from_bytes(b"MKCOL").unwrap(), collection.clone())
+        .headers(headers.clone())
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if response.status() != StatusCode::CREATED {
+        return Err(format_status_error("MKCOL", response.status()));
+    }
+    let mut pending = DavUpload {
+        conn: conn.clone(),
+        collection: Some(collection.clone()),
+    };
+    let part = |name: &str| {
+        let mut url = collection.clone();
+        url.path_segments_mut().expect("HTTP").push(name);
+        url
+    };
+    let mut done = 0;
+    for number in 1..=total.div_ceil(DAV_CHUNK) {
+        let size = (total - done).min(DAV_CHUNK);
+        let mut data = vec![0; size as usize];
+        file.read_exact(&mut data)
+            .await
+            .map_err(|e| e.to_string())?;
+        let response = conn
+            .client
+            .put(part(&format!("{number:05}")))
+            .headers(headers.clone())
+            .body(data)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !response.status().is_success() {
+            return Err(format_status_error("PUT", response.status()));
+        }
+        done += size;
+        if done < total {
+            progress(done);
+        }
+    }
+    headers.insert("overwrite", HeaderValue::from_static("F"));
+    if let Some(time) = mtime {
+        headers.insert("x-oc-mtime", time.clone());
+    }
+    let response = conn
+        .client
+        .request(Method::from_bytes(b"MOVE").unwrap(), part(".file"))
+        .headers(headers)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    match response.status() {
+        StatusCode::PRECONDITION_FAILED => Err("err.fs.exists".into()),
+        StatusCode::CREATED | StatusCode::NO_CONTENT | StatusCode::OK => {
+            pending.collection = None;
+            progress(total);
+            Ok(())
+        }
+        status => Err(format_status_error("MOVE", status)),
+    }
+}
+
 #[tauri::command]
 pub async fn webdav_upload(
     app: AppHandle,
@@ -827,6 +941,23 @@ pub async fn webdav_upload(
 
         emit_progress(&app, &transfer_id, 0, total, &current);
 
+        // MOVE koşulları kaynağa uygulanır. Mevcut hedefin ETag denetimi için PUT kullan.
+        if etag.as_deref() == Some("")
+            && total > DAV_CHUNK
+            && total.div_ceil(DAV_CHUNK) <= 10000
+            && let Some(collection) = upload_collection(&url)
+        {
+            return chunk_upload(
+                conn.clone(),
+                collection,
+                &url,
+                file,
+                total,
+                headers.get("x-oc-mtime"),
+                |done| emit_progress(&app, &transfer_id, done, total, &current),
+            )
+            .await;
+        }
         let resp = conn
             .client
             .request(Method::PUT, url)
@@ -851,6 +982,49 @@ pub async fn webdav_upload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn nextcloud_chunks_keep_destination_and_refuse_overwrite() {
+        install_rustls_provider();
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let log = seen.clone();
+        let base = crate::net::http_stub(move |head| {
+            log.lock().unwrap().push(head.to_ascii_lowercase());
+            (201, String::new())
+        })
+        .await;
+        let conn = Arc::new(WebDavConnection {
+            client: Client::new(),
+            origin: Url::parse(&base).unwrap(),
+            base_path: String::new(),
+            auth_header: None,
+        });
+        assert!(upload_collection(&conn.origin).is_none());
+        let dest = conn
+            .url_for("/cloud/remote.php/dav/files/a b/dir/test", false)
+            .unwrap();
+        let collection = upload_collection(&dest).unwrap();
+        assert!(
+            collection
+                .path()
+                .starts_with("/cloud/remote.php/dav/uploads/a%20b/xaxa-")
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test");
+        std::fs::write(&path, b"test").unwrap();
+        let file = tokio::fs::File::open(path).await.unwrap();
+        chunk_upload(conn, collection, &dest, file, 4, None, |n| assert_eq!(n, 4))
+            .await
+            .unwrap();
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[0].starts_with("mkcol "));
+        assert!(requests[1].contains("/00001 http"));
+        assert!(requests[2].contains("/.file http") && requests[2].contains("overwrite: f"));
+        assert!(requests.iter().all(
+            |r| r.contains(&format!("destination: {dest}")) && r.contains("oc-total-length: 4")
+        ));
+    }
 
     async fn move_against(status: u16) -> (CmdResult<()>, String) {
         install_rustls_provider();
