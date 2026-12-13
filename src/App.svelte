@@ -31,6 +31,7 @@
     moveActiveTab,
     readStore,
     openLocal,
+    paneActions,
     paneConnId,
     reloadVaultData,
     reopenClosedTab,
@@ -297,7 +298,11 @@
       // Only Ctrl+Shift+Z stays redo inside editable text fields
       const inEditable = e.target instanceof Element && !!e.target.closest("input, textarea, [contenteditable]");
       if (id === "zoomPane" && combo === "Ctrl+Shift+Z" && !inTerminal && inEditable) return blockBrowserKeys(e, inTerminal);
-      runShortcut(id);
+      // Without shell integration marks the keys stay the terminal program's
+      if (id === "prevCommand" || id === "nextCommand") {
+        const pane = tab && focusedPane(tab);
+        if (!pane || !paneActions.get(pane.id)?.jumpCommand(id === "prevCommand" ? -1 : 1)) return;
+      } else runShortcut(id);
     } else if (/^Ctrl\+[1-9]$/.test(combo) && !shellKey) switchTab(combo);
     else return blockBrowserKeys(e, inTerminal);
     e.preventDefault();
@@ -323,6 +328,7 @@
     else if (id === "moveTabLeft" || id === "moveTabRight") moveActiveTab(id === "moveTabLeft" ? -1 : 1);
     else if (id === "toggleRecording") tab && pane && toggleRecording(tab, pane);
     else if (id === "toggleBroadcast") setMultiExec(!app.multiExec);
+    else if (id === "prevCommand" || id === "nextCommand") pane && paneActions.get(pane.id)?.jumpCommand(id === "prevCommand" ? -1 : 1);
     else if (id === "toggleSidebar") app.sidebarOpen = !app.sidebarOpen;
     else if (id === "togglePanels") {
       if (tab?.kind === "ssh") tab.sidePanel = !tab.sidePanel;

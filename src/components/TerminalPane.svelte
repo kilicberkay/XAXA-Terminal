@@ -33,7 +33,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onMount, tick, untrack } from "svelte";
-  import { Terminal, type ITheme } from "@xterm/xterm";
+  import { Terminal, type IMarker, type ITheme } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
   import { SearchAddon, type ISearchOptions } from "@xterm/addon-search";
   import { WebglAddon } from "@xterm/addon-webgl";
@@ -659,6 +659,12 @@
         { label: t("fmMenu.download"), icon: "download", run: () => void downloadSelectedPath(liveSsh, selectedPath) },
       );
     }
+    if (commands.length)
+      items.push(
+        { label: keyHint(t("terminal.prevCommand"), shortcut("prevCommand")), icon: "chevron-up", sep: true, run: () => jumpCommand(-1) },
+        { label: keyHint(t("terminal.nextCommand"), shortcut("nextCommand")), icon: "chevron-down", run: () => jumpCommand(1) },
+        { label: t("terminal.copyLastOutput"), icon: "copy", run: copyLastOutput },
+      );
     items.push(
       { label: t("termMenu.find"), icon: "search", sep: true, run: () => openSearch(pane) },
       { label: t("termMenu.clear"), icon: "trash", run: () => term?.clear() },
@@ -853,11 +859,13 @@
         }
         return true;
       });
-      // OSC 133 (FinalTerm / shell integration): notify in the background when a long (≥ 10 s) command finishes
+      // OSC 133 (FinalTerm / shell integration): command marks for jumping between prompts and copying the last
+      // output, a gutter mark on failed commands, and a notification in the background when a long (≥ 10 s) command finishes
       let cmdStart: number | null = null;
       t.parser.registerOscHandler(133, (data) => {
         const parts = data.split(";");
         const marker = parts[0];
+        markCommand(t, marker, parts[1]);
         if (marker === "C") {
           cmdStart = Date.now();
         } else if (marker === "D") {
@@ -913,6 +921,9 @@
       paneActions.set(pane.id, {
         clear: () => t.clear(),
         reset: () => t.reset(),
+        jumpCommand,
+        copyLastOutput,
+        hasCommands: () => commands.length > 0,
         // After the output already handed to xterm is processed
         text: () => new Promise((resolve) => t.write("", () => resolve(bufferText(t)))),
         reattach: async () => {
@@ -968,6 +979,77 @@
       text += line.translateToString(true);
     }
     return onNormal ? `${text}\x1b[${b.cursorX + 1}G` : `${text}\r\n`;
+  }
+
+  // ---- Shell integration command marks (OSC 133) ----
+  type CommandMarks = { prompt: IMarker; output?: IMarker; end?: IMarker };
+  /** Commands in the normal buffer, oldest first; a mark trimmed out of the scrollback drops its command */
+  let commands: CommandMarks[] = [];
+  const MAX_COMMANDS = 2000;
+
+  function markCommand(t: Terminal, kind: string | undefined, code: string | undefined): void {
+    // A full-screen program's marks would point into the alternate buffer
+    if (t.buffer.active.type !== "normal") return;
+    if (kind !== "A" && kind !== "C" && kind !== "D") return;
+    const m = t.registerMarker(0);
+    if (!m) return;
+    let last = commands.at(-1);
+    // A prompt starts a command; shells that send only C/D start one at the output
+    if (kind === "A" || !last || (kind === "C" && last.output)) {
+      last = { prompt: m };
+      const cmd = last;
+      m.onDispose(() => (commands = commands.filter((c) => c !== cmd)));
+      commands.push(cmd);
+      if (commands.length > MAX_COMMANDS) commands.shift()?.prompt.dispose();
+      if (kind === "A") return;
+    }
+    if (kind === "C") last.output = m;
+    else if (!last.end) {
+      last.end = m;
+      if (code && /^\d+$/.test(code) && Number(code) !== 0) {
+        t.registerDecoration({ marker: last.prompt, x: 0, width: 1, height: 1 })?.onRender((el) => {
+          el.classList.add("cmd-failed");
+          el.title = tr("terminal.commandFailed", { code: Number(code) });
+        });
+      }
+    }
+  }
+
+  /** Scrolls to the previous (-1) or next (1) prompt; false when the shell sent no command marks */
+  function jumpCommand(dir: -1 | 1): boolean {
+    const t = term;
+    if (!t || t.buffer.active.type !== "normal") return false;
+    const lines = commands.map((c) => c.prompt.line).filter((l) => l >= 0);
+    if (!lines.length) return false;
+    const top = t.buffer.active.viewportY;
+    const target = dir < 0 ? lines.filter((l) => l < top).at(-1) : lines.find((l) => l > top);
+    if (target !== undefined) t.scrollToLine(target);
+    else if (dir > 0) t.scrollToBottom();
+    return true;
+  }
+
+  /** Output of the last finished command (between its C and D marks) */
+  function lastOutput(t: Terminal): string | null {
+    const cmd = [...commands].reverse().find((c) => c.output && c.end && c.end.line > c.output.line);
+    if (!cmd?.output || !cmd.end) return null;
+    const b = t.buffer.normal;
+    let text = "";
+    for (let i = cmd.output.line; i < cmd.end.line; i++) {
+      const line = b.getLine(i);
+      if (!line) break;
+      if (i > cmd.output.line && !line.isWrapped) text += "\n";
+      text += line.translateToString(true);
+    }
+    return text.replace(/\s+$/, "");
+  }
+
+  function copyLastOutput(): void {
+    const text = term ? lastOutput(term) : null;
+    if (!text) {
+      toast(t("terminal.noCommandOutput"), "info");
+      return;
+    }
+    navigator.clipboard.writeText(text).catch((e) => toast(t("terminal.copyFailed", { error: errorText(e) }), "error"));
   }
 
   /** When the pane closes or a new shell opens, the old one closes; recording stops too (a no-op in the backend without one) */

@@ -30,11 +30,18 @@ export class Terminal {
   modes = { bracketedPasteMode: false, mouseTrackingMode: "none" };
   /** Normal screen buffer lines; the cursor sits at the end of the last one */
   lines: { text: string; wrapped?: boolean }[] = [];
+  /** Top line of the viewport (scrollToLine) */
+  viewportY = 0;
+  /** Buffer shown: "alternate" for a full-screen program */
+  bufferType = "normal";
+  markers: { line: number; isDisposed: boolean; onDispose: (h: () => void) => typeof disposable }[] = [];
+  decorations: { marker: { line: number }; options: Record<string, unknown>; elements: HTMLElement[] }[] = [];
   get buffer() {
     const lines = this.lines;
     const normal = {
-      type: "normal",
+      type: this.bufferType,
       length: lines.length,
+      viewportY: this.viewportY,
       baseY: 0,
       cursorY: lines.length - 1,
       cursorX: lines.at(-1)?.text.length ?? 0,
@@ -45,6 +52,31 @@ export class Terminal {
         },
     };
     return { normal, active: normal };
+  }
+  /** A marker on the cursor line (the last line) */
+  registerMarker(offset = 0) {
+    const marker = { line: this.lines.length - 1 + offset, isDisposed: false, onDispose: () => disposable };
+    this.markers.push(marker);
+    return marker;
+  }
+  registerDecoration(options: { marker: { line: number } }) {
+    const deco = { marker: options.marker, options, elements: [] as HTMLElement[] };
+    this.decorations.push(deco);
+    return {
+      onRender: (h: (el: HTMLElement) => void) => {
+        const el = document.createElement("div");
+        deco.elements.push(el);
+        h(el);
+        return disposable;
+      },
+      dispose: () => {},
+    };
+  }
+  scrollToLine(line: number): void {
+    this.viewportY = line;
+  }
+  scrollToBottom(): void {
+    this.viewportY = Math.max(0, this.lines.length - this.rows);
   }
   /** Last pressCtrlShift event */
   lastKey?: KeyboardEvent;

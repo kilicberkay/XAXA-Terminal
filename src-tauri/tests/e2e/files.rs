@@ -3208,10 +3208,16 @@ async fn sftp_upload_sets_attrs_even_when_combined_setstat_is_rejected() {
         )
         .unwrap();
         let c = connect_ok(&req(&backend)).await;
+        let fsyncs = server::FSYNCS.load(std::sync::atomic::Ordering::SeqCst);
         Sftp(c.clone())
             .upload(&local, "/target.txt", &format!("e2e-setstat-{reject}"))
             .await
             .unwrap();
+        // The uploaded part is fsynced before it replaces the target.
+        assert_eq!(
+            server::FSYNCS.load(std::sync::atomic::Ordering::SeqCst),
+            fsyncs + 1
+        );
         let meta = std::fs::metadata(root.join("target.txt")).unwrap();
         assert_eq!(
             std::fs::read_to_string(root.join("target.txt")).unwrap(),

@@ -681,7 +681,8 @@
   }
 
   // ---- Serial port ----
-  const BAUDS = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
+  // Suggestions only: any rate the adapter accepts can be typed (custom and >921600 rates for USB adapters)
+  const BAUDS = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600, 1000000, 1500000, 2000000, 3000000];
   let serialOpen = $state(false);
   let serialPorts = $state<string[]>([]);
   let serialPort = $state("");
@@ -709,8 +710,9 @@
 
   function connectSerial(e: SubmitEvent): void {
     e.preventDefault();
-    if (!serialPort.trim()) return;
-    openSerial(serialPort.trim(), serialBaud, { ...serialLine });
+    const baud = Math.trunc(Number(serialBaud));
+    if (!serialPort.trim() || !(baud >= 1)) return;
+    openSerial(serialPort.trim(), baud, { ...serialLine });
     serialOpen = false;
   }
 
@@ -1503,9 +1505,10 @@
     </div>
     <div>
       <label class="label" for="serial-baud">{t("sidebar.serialBaud")}</label>
-      <select id="serial-baud" class="field" bind:value={serialBaud}>
-        {#each BAUDS as b (b)}<option value={b}>{b}</option>{/each}
-      </select>
+      <input id="serial-baud" class="field font-mono" dir="ltr" type="number" min="1" step="1" required list="serial-bauds" bind:value={serialBaud} />
+      <datalist id="serial-bauds">
+        {#each BAUDS as b (b)}<option value={b}></option>{/each}
+      </datalist>
     </div>
     <div class="grid grid-cols-2 gap-3">
       <div>

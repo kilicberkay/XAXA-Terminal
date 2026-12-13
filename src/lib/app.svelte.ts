@@ -294,6 +294,10 @@ export const paneActions = new Map<
   {
     clear(): void;
     reset(): void;
+    /** Scrolls to the previous (-1) or next (1) shell prompt (OSC 133); false without command marks */
+    jumpCommand(dir: -1 | 1): boolean;
+    copyLastOutput(): void;
+    hasCommands(): boolean;
     /** Terminal text so far (after the output xterm still has queued), replayed when the pane moves to another window */
     text(): Promise<string>;
     /** Takes the terminal's output back after a failed move to another window */

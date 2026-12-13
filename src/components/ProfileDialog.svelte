@@ -1173,7 +1173,10 @@
       {#if isSerial}
         <div class="col-span-2">
           <label class="label" for="pf-baud">{t("sidebar.serialBaud")}</label>
-          <input id="pf-baud" class="field font-mono" dir="ltr" type="number" min="1" bind:value={f.serialBaud} />
+          <input id="pf-baud" class="field font-mono" dir="ltr" type="number" min="1" list="pf-bauds" bind:value={f.serialBaud} />
+          <datalist id="pf-bauds">
+            {#each [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600, 1000000, 1500000, 2000000, 3000000] as b (b)}<option value={b}></option>{/each}
+          </datalist>
         </div>
         <div class="col-span-6 grid grid-cols-4 gap-2">
           <div>

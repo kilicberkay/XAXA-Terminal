@@ -66,6 +66,9 @@ export const SHORTCUTS = {
   fontSmaller: "Ctrl+-",
   fontReset: "Ctrl+0",
   shortcutList: "Ctrl+Shift+H",
+  // OSC 133 prompts; only shells with shell integration send the marks
+  prevCommand: "Ctrl+Shift+ArrowUp",
+  nextCommand: "Ctrl+Shift+ArrowDown",
 } as const;
 export type ShortcutId = keyof typeof SHORTCUTS;
 /** Translation keys of the shortcut names */
@@ -93,6 +96,8 @@ export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
   fontSmaller: "settings.shortcutFontSmaller",
   fontReset: "settings.shortcutFontReset",
   shortcutList: "settings.shortcutList",
+  prevCommand: "terminal.prevCommand",
+  nextCommand: "terminal.nextCommand",
 };
 export const SHORTCUT_IDS = Object.keys(SHORTCUTS) as ShortcutId[];
 /** Fixed shortcuts by action (in-terminal, Ctrl+K, tab numbers, pane focus) */

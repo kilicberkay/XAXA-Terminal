@@ -3660,7 +3660,10 @@ async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
                 .await
                 .map_err(io_err)?;
             prog.done += offset;
-            pump(src, &mut f, prog, current, &mut part_valid).await
+            pump(src, &mut f, prog, current, &mut part_valid).await?;
+            // fsync@openssh.com before the part replaces the target, like the local sync_all of a download; a
+            // no-op on servers without the extension.
+            f.flush().await.map_err(io_err)
         }
         .await;
         finish_part(&mut f, &mut part_valid).await?;

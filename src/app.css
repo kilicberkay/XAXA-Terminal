@@ -857,3 +857,9 @@ html.theme-transition *::after {
 .xterm .xterm-viewport {
   background-color: var(--term-bg);
 }
+
+/* OSC 133: a failed command's prompt line gets a mark on its first cell (xterm decoration element) */
+.xterm .cmd-failed {
+  box-shadow: inset 2px 0 0 var(--danger-border);
+  pointer-events: none;
+}

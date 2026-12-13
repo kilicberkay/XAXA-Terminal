@@ -736,6 +736,9 @@ async fn fake_shell(mut ch: Channel<Msg>, sizes: Sizes) {
 
 /// SFTP on the real file system. The client sees the root as `/` (POSIX paths on Windows too);
 /// `..` cannot escape the root. Like SFTPv3, rename does not overwrite an existing target (same as OpenSSH).
+/// fsync@openssh.com requests the in-process server answered (e2e tests run one at a time).
+pub(crate) static FSYNCS: AtomicU64 = AtomicU64::new(0);
+
 struct SftpFs {
     root: PathBuf,
     canon_root: PathBuf,
@@ -852,7 +855,24 @@ impl russh_sftp::server::Handler for SftpFs {
         _version: u32,
         _ext: HashMap<String, String>,
     ) -> Result<Version, Self::Error> {
-        Ok(Version::new())
+        let mut version = Version::new();
+        version
+            .extensions
+            .insert(russh_sftp::extensions::FSYNC.into(), "1".into());
+        Ok(version)
+    }
+
+    async fn extended(
+        &mut self,
+        id: u32,
+        request: String,
+        _data: Vec<u8>,
+    ) -> Result<russh_sftp::protocol::Packet, Self::Error> {
+        if request != russh_sftp::extensions::FSYNC {
+            return Err(StatusCode::OpUnsupported);
+        }
+        FSYNCS.fetch_add(1, Ordering::SeqCst);
+        Ok(russh_sftp::protocol::Packet::Status(ok(id)))
     }
 
     async fn realpath(&mut self, id: u32, path: SftpString) -> Result<Name, Self::Error> {

@@ -1090,6 +1090,54 @@ describe("TerminalPane — clipboard", () => {
     ]);
   });
 
+  it("OSC 133 marks: jump between prompts, copy the last output, mark failed commands", async () => {
+    const { container, term, pane } = await mountLocal();
+    const host = container.querySelector('[role="presentation"]')!;
+    const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
+    // Without marks the menu has no command items and the shortcut keys stay the program's
+    await fireEvent.contextMenu(host);
+    expect(labels()).not.toContain("Copy last command output");
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(paneActions.get(pane.id)?.jumpCommand(-1)).toBe(false);
+
+    // The cursor is on the last line; Enter moves it to a new line before the shell sends C
+    const line = (text: string) => term.lines.push({ text });
+    line("$ ls");
+    term.osc(133, "A");
+    line("a.txt");
+    term.osc(133, "C");
+    line("b.txt");
+    line("$ false");
+    term.osc(133, "D;0");
+    term.osc(133, "A");
+    line("$ ");
+    term.osc(133, "C");
+    term.osc(133, "D;1");
+    term.osc(133, "A");
+    // The failed command's prompt line gets the gutter mark; a successful one does not
+    expect(term.decorations.map((d) => d.marker.line)).toEqual([3]);
+    expect(term.markers.map((m) => m.line)).toEqual([0, 1, 3, 3, 4, 4, 4]);
+    expect(term.decorations[0].elements[0].classList.contains("cmd-failed")).toBe(true);
+
+    term.viewportY = 4;
+    expect(paneActions.get(pane.id)?.jumpCommand(-1)).toBe(true);
+    expect(term.viewportY).toBe(3);
+    expect(paneActions.get(pane.id)?.jumpCommand(-1)).toBe(true);
+    expect(term.viewportY).toBe(0);
+    expect(paneActions.get(pane.id)?.jumpCommand(1)).toBe(true);
+    expect(term.viewportY).toBe(3);
+
+    await fireEvent.contextMenu(host);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Copy last command output" }));
+    // The last finished command with output is "ls" (the failed one printed nothing between C and D)
+    expect(clipboard.writeText).toHaveBeenCalledWith("a.txt\nb.txt");
+
+    // A full-screen program's sequences leave the marks alone
+    term.bufferType = "alternate";
+    term.osc(133, "A");
+    expect(term.markers).toHaveLength(7);
+  });
+
   it("right-click opens the menu; Copy appears with a selection; items work", async () => {
     clipboard.readText.mockResolvedValue("pwd");
     const { ipc, container, term } = await mountLocal();

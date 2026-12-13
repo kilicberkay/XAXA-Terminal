@@ -532,6 +532,36 @@
       );
     }
     const pane = cur ? focusedPane(cur) : undefined;
+    if (cur && pane && paneActions.get(pane.id)?.hasCommands()) {
+      items.push(
+        {
+          id: "action:prevCommand",
+          category: "action",
+          categoryLabel: actionCat,
+          label: t("terminal.prevCommand"),
+          icon: "chevron-up",
+          shortcut: keyLabel(shortcut("prevCommand")),
+          run: () => paneActions.get(pane.id)?.jumpCommand(-1),
+        },
+        {
+          id: "action:nextCommand",
+          category: "action",
+          categoryLabel: actionCat,
+          label: t("terminal.nextCommand"),
+          icon: "chevron-down",
+          shortcut: keyLabel(shortcut("nextCommand")),
+          run: () => paneActions.get(pane.id)?.jumpCommand(1),
+        },
+        {
+          id: "action:copyLastOutput",
+          category: "action",
+          categoryLabel: actionCat,
+          label: t("terminal.copyLastOutput"),
+          icon: "copy",
+          run: () => paneActions.get(pane.id)?.copyLastOutput(),
+        },
+      );
+    }
     if (cur && pane) {
       items.push(
         {

@@ -265,7 +265,7 @@ describe("CommandPalette", () => {
     const tab = app.tabs[0];
     const pane = tab.panes[0];
     const calls: string[] = [];
-    paneActions.set(pane.id, { clear: () => calls.push("clear"), reset: () => calls.push("reset"), text: async () => "", reattach: async () => {} });
+    paneActions.set(pane.id, { clear: () => calls.push("clear"), reset: () => calls.push("reset"), jumpCommand: () => false, copyLastOutput: () => {}, hasCommands: () => false, text: async () => "", reattach: async () => {} });
     settings.fontSize = 13;
     const run = async (label: string) => {
       const { getByRole, unmount } = render(CommandPalette, { props: { open: true } });
