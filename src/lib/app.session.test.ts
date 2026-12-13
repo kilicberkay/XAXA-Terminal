@@ -47,6 +47,24 @@ async function unlock(profiles: Profile[] = []) {
   await settle();
 }
 
+it("yalnız aynı kasanın onaylanan aktarımını yeni bağlantıda duraklatır", async () => {
+  const queue = await import("./transfers.svelte");
+  a.io.handlers.vault_status = () => ({ id: "vault1", unlocked: true, exists: true });
+  a.io.handlers["plugin:dialog|message"] = () => "Yes";
+  a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "new" });
+  const item = { profile: "p", protocol: "sftp", direction: "download", from: "/remote/a", to: "/local/a" };
+  localStorage.setItem("xaxa.pending.vault1", JSON.stringify([item]));
+  localStorage.setItem("xaxa.pending.vault2", JSON.stringify([item, item]));
+  await unlock([prof("p")]);
+  await persist();
+  expect(queue.transfers).toMatchObject([{ connId: "new", status: "paused", resume: true }]);
+  expect(a.io.of("sftp_download")).toEqual([]);
+  expect(JSON.parse(localStorage.getItem("xaxa.pending.vault2")!)).toHaveLength(2);
+  await queue.cancelTransfer(queue.transfers[0].id);
+  await persist();
+  expect(localStorage.getItem("xaxa.pending.vault1")).toBeNull();
+});
+
 describe("session record (xaxa.session)", () => {
   it("not written until restore finishes (an empty list must not overwrite the previous session)", async () => {
     localStorage.setItem(SESSION, JSON.stringify({ tabs: [], active: -1, isaret: 1 }));
@@ -396,7 +414,8 @@ describe("restore", () => {
     for (const [record, expected] of [
       [{ ...line }, line],
       [{}, defaults],
-      [{ dataBits: 9, parity: "mark", stopBits: "2", flowControl: null }, defaults],
+      [{ parity: "mark" }, { ...defaults, parity: "mark" }],
+      [{ dataBits: 9, parity: "other", stopBits: "2", flowControl: null }, defaults],
       [{ dataBits: 5, flowControl: "software" }, { ...defaults, dataBits: 5, flowControl: "software" }],
     ] as const) {
       await disposeApp(a);

@@ -48,7 +48,7 @@ import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippet
 import { t as tr } from "./i18n.svelte";
 import { dismiss, errorText, toast, toasts } from "./toast.svelte";
 import { settings } from "./settings.svelte";
-import { dropConnTransfers, holdTransfers, pauseConnTransfers, rebindConnTransfers, transfers } from "./transfers.svelte";
+import { dropConnTransfers, holdTransfers, pauseConnTransfers, pendingTransfers, readPending, rebindConnTransfers, restoreTransfer, transfers } from "./transfers.svelte";
 import { externalEdits } from "./externalEdits.svelte";
 import { commitSettingsChange, flushHistory, historyLocked, historyVaultOpened, record, recordSnippetChanges, resetHistory } from "./history.svelte";
 import { bracketHost, formatProfileTarget, isFileProtocol, parseQuickConnectUri } from "./protocols";
@@ -400,7 +400,8 @@ export async function vaultOpened(): Promise<void> {
   focusBeforeLock = null;
   if (el instanceof HTMLElement) void tick().then(() => el.isConnected && el.focus());
   // Which vault is open: history kept over a lock from elsewhere is written only to the same one
-  api.vaultStatus().then(
+  const vault = api.vaultStatus().catch(() => null);
+  vault.then(
     // No status in the answer (e.g. a mocked IPC) counts as unknown, like an error
     (s) => gen === vaultGen && historyVaultOpened(s?.id ?? null),
     () => gen === vaultGen && historyVaultOpened(null),
@@ -409,7 +410,9 @@ export async function vaultOpened(): Promise<void> {
   if (gen !== vaultGen || app.vault !== "unlocked") return;
   // A tab window only holds tabs moved into it: it neither restores nor saves the session
   if (profilesOk && !tabWindow) {
-    void restoreSession();
+    void Promise.all([restoreSession(), vault]).then(([, status]) => {
+      if (status?.id && gen === vaultGen && session.restored) return restoreQueue(status.id, gen);
+    }).catch((e) => toast(errorText(e), "error"));
     void drainLaunchRequests();
   }
 }
@@ -485,6 +488,9 @@ const vaultClosed = (): boolean => app.vault === "locked" || app.vault === "setu
  */
 export async function resetVault(): Promise<void> {
   await api.vaultReset();
+  if (queueKey) writeStore(queueKey, null);
+  queueKey = null;
+  deferredTransfers = [];
   for (const id of [...app.order]) closeTab(id, false);
   setRememberFlag(false);
   vaultGen++;
@@ -3239,6 +3245,64 @@ export function openSearch(pane: Pane): void {
 }
 
 // ---- Restoring tabs ----
+
+let queueKey = $state<string | null>(null);
+let restoringQueue = false;
+
+let deferredTransfers: ReturnType<typeof readPending> = [];
+
+$effect.root(() => {
+  $effect(() => {
+    if (!queueKey || app.vault !== "unlocked" || tabWindow || app.profilesStatus !== "ready") return;
+    const items = pendingTransfers((id) => app.connections[id]?.profileId ?? undefined);
+    items.push(...deferredTransfers);
+    writeStore(queueKey, items.length ? JSON.stringify(items) : null);
+  });
+});
+
+async function restoreQueue(vault: string, gen: number) {
+  const key = "xaxa.pending." + vault;
+  if (queueKey === key || restoringQueue) return;
+  restoringQueue = true;
+  try {
+    const saved = readPending(readStore(key));
+    deferredTransfers = [];
+    const active = () => gen === vaultGen && app.vault === "unlocked";
+    if (!saved.length || !await askDialog(tr("transferQueue.restore", { n: saved.length }), { kind: "warning" })) {
+      if (active()) queueKey = key;
+      return;
+    }
+    const tried = new Set<string>();
+    async function connection(identity: string, protocol: string) {
+      const p = app.profiles.find((profile) => profile.id === identity);
+      if (!p || !active()) return null;
+      const proto = p.protocol ?? "ssh";
+      if (proto !== "ssh" && !isFileProtocol(proto)) return null;
+      const expected = proto === "ssh" ? "sftp" : proto.startsWith("ftp") ? "ftp" : proto.startsWith("webdav") ? "webdav" : "s3";
+      if (protocol !== expected) return null;
+      if (!liveConn(p.id) && !tried.has(identity)) {
+        tried.add(identity);
+        await openProfile(p, "sftp");
+      }
+      return active() ? liveConn(p.id) : null;
+    }
+    for (const item of saved) {
+      if (!active()) return;
+      const id = await connection(item.profile, item.protocol);
+      if (!id) {
+        deferredTransfers.push(item);
+        continue;
+      }
+      const dst = item.direction === "remote" && item.target ? await connection(item.target, "sftp") : null;
+      if (!active()) return;
+      if (item.direction === "remote" && !dst) deferredTransfers.push(item);
+      else restoreTransfer(item, id, dst ?? undefined);
+    }
+    if (active()) queueKey = key;
+  } finally {
+    restoringQueue = false;
+  }
+}
 
 const SESSION_KEY = "xaxa.session";
 

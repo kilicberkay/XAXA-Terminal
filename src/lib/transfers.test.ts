@@ -45,6 +45,25 @@ const progress = (transferId: string, done: number, total: number, current = "")
   io.emit("transfer-progress", { transferId, done, total, current });
 
 describe("queue", () => {
+  it("kuyruğu bağlantı kimliği olmadan saklar ve yeni bağlantıda duraklatılmış olarak açar", async () => {
+    m.enqueue(up("a"), undefined, true);
+    m.enqueue({ ...up("b"), direction: "download", from: "/remote/b", to: "/local/b" }, undefined, true);
+    m.enqueue(up("guest", "temp"), undefined, true);
+    const raw = JSON.stringify(m.pendingTransfers((id) => id === "c1" ? "profile" : undefined));
+    expect(raw).not.toContain("c1");
+    expect(raw).not.toContain("guest");
+    m.transfers.splice(0);
+    for (const item of m.readPending(raw)) m.restoreTransfer(item, "new");
+    expect(m.transfers).toMatchObject([
+      { connId: "new", name: "a", status: "paused", resume: false },
+      { connId: "new", name: "b", status: "paused", resume: true },
+    ]);
+    expect(m.readPending(raw.replace("/local/a", "/x/../unsafe"))).toHaveLength(1);
+    expect(m.readPending("broken")).toEqual([]);
+    await settle();
+    expect(io.of("sftp_upload")).toEqual([]);
+  });
+
   it("upload and download start with the right command and arguments", async () => {
     m.enqueue(up("a.txt"));
     m.enqueue({ connId: "c2", direction: "download", from: "/remote/b", to: "/local/b", name: "b" });

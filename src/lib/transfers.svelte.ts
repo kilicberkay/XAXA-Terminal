@@ -79,6 +79,52 @@ export interface Transfer {
   parentId?: string;
 }
 
+type PendingTransfer = Pick<Transfer, "direction" | "from" | "to" | "policy" | "etag"> & {
+  profile: string;
+  target?: string;
+  protocol: NonNullable<Transfer["protocol"]>;
+};
+
+export function pendingTransfers(profileFor: (conn: string) => string | undefined): PendingTransfer[] {
+  const saved: PendingTransfer[] = [];
+  for (const t of transfers) {
+    if (t.status !== "queued" && t.status !== "paused" && t.status !== "running" && t.retryAt === null) continue;
+    const profile = profileFor(t.connId);
+    const target = t.dstConnId ? profileFor(t.dstConnId) : undefined;
+    if (!profile || (t.direction === "remote" && !target)) continue;
+    const { direction, from, to, policy, etag } = t;
+    saved.push({ profile, target, direction, from, to, policy, etag, protocol: t.protocol ?? (t.ftp ? "ftp" : "sftp") });
+  }
+  return saved;
+}
+
+export function readPending(raw: string | null): PendingTransfer[] {
+  if (!raw) return [];
+  try {
+    const rows = JSON.parse(raw);
+    if (!Array.isArray(rows)) return [];
+    const path = (v: unknown) => typeof v === "string" && /^(?:\/|[a-z]:[\\/]|\\\\)/i.test(v)
+      && !/[\0\r\n]/.test(v) && !v.split(/[\\/]/).includes("..");
+    return rows.filter((x) => x && typeof x.profile === "string" && path(x.from) && path(x.to)
+      && ["ftp", "sftp", "webdav", "s3"].includes(x.protocol)
+      && (x.direction === "upload" || x.direction === "download"
+        || (x.direction === "remote" && x.protocol === "sftp" && typeof x.target === "string"))
+      && (x.policy === undefined || ["overwrite", "skip", "newer"].includes(x.policy))
+      && (x.etag === undefined || typeof x.etag === "string"));
+  } catch {
+    return [];
+  }
+}
+
+export function restoreTransfer(item: PendingTransfer, connId: string, dstConnId?: string) {
+  const { direction, from, to, protocol, policy, etag } = item;
+  if (direction === "remote" && !dstConnId) return;
+  const name = to.split(/[\\/]/).pop() || to;
+  // Yeniden başlatmada kaynak silme işlemi tekrarlanmaz. Kullanıcı yolları gözden geçirip aktarımı sürdürür.
+  enqueue({ connId, dstConnId, direction, from, to, name, protocol, policy, etag, ftp: protocol === "ftp",
+    resume: direction === "download" && (protocol === "sftp" || protocol === "ftp") }, undefined, true);
+}
+
 /** Rust ends a paused transfer with this error: not counted as a failure */
 const PAUSED = "err.transfer.paused";
 const LOG_KEY = "xaxa.transferLog";
