@@ -95,6 +95,7 @@ export interface Profile {
   proxyCommand?: string | null;
   /** SSH compression (-C) */
   compression?: boolean;
+  conservativeSftp?: boolean;
   /** FTP: always active mode (otherwise the faster of passive and active is picked after connecting) */
   ftpActive?: boolean;
   ftpLatin1?: boolean;
@@ -216,6 +217,7 @@ export interface ConnectRequest {
   saveProxySecret?: boolean;
   /** SSH compression (-C) */
   compression?: boolean;
+  conservativeSftp?: boolean;
 }
 
 /** Rule applied to a file that already exists at the target in an FTP folder transfer */

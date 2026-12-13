@@ -78,6 +78,7 @@
   "profile.tunnels": "Túneles guardados",
   "profile.tunnelsHelp": "Se inician automáticamente cuando se conecta el terminal SSH. -L: puerto local hacia un destino a través del servidor; -R: puerto del servidor hacia un destino en este equipo; -D: proxy SOCKS5.",
   "profile.forwardAgent": "Reenviar agente SSH (-A)",
+  "profile.conservativeSftp": "Modo de compatibilidad SFTP",
   "profile.compression": "Compresión (-C)",
   "profile.ftpLatin1": "Codificación (Latin-1)",
   "profile.ftpActive": "Usar siempre el modo activo (PORT)",

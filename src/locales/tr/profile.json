@@ -78,6 +78,7 @@
   "profile.addTunnel": "Tünel ekle",
   "profile.tunnelsHelp": "SSH terminali bağlanınca otomatik başlatılır. -L: yerel porttan sunucu üzerinden hedefe; -R: sunucudaki porttan bu bilgisayardaki hedefe; -D: SOCKS5 proxy.",
   "profile.forwardAgent": "SSH agent yönlendir (-A)",
+  "profile.conservativeSftp": "SFTP uyumluluk modu",
   "profile.compression": "Sıkıştırma (-C)",
   "profile.ftpLatin1": "Karakter kodlaması (Latin-1)",
   "profile.ftpActive": "Her zaman aktif mod (PORT)",

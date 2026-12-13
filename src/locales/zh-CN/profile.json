@@ -78,6 +78,7 @@
   "profile.tunnels": "已保存的隧道",
   "profile.tunnelsHelp": "SSH 终端连接时自动启动。-L：经服务器将本地端口转发到目标；-R：将服务器端口转发到本机上的目标；-D：SOCKS5 代理。",
   "profile.forwardAgent": "转发 SSH 代理 (-A)",
+  "profile.conservativeSftp": "SFTP 兼容模式",
   "profile.compression": "压缩 (-C)",
   "profile.ftpLatin1": "字符编码 (Latin-1)",
   "profile.ftpActive": "始终使用主动模式 (PORT)",

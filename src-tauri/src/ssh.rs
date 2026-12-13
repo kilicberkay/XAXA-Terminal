@@ -120,6 +120,8 @@ pub struct ConnectRequest {
     #[serde(default)]
     compression: bool,
     #[serde(default)]
+    conservative_sftp: bool,
+    #[serde(default)]
     cert_path: Option<String>,
     #[serde(default)]
     proxy: Option<ProxyConfig>,
@@ -219,6 +221,7 @@ pub(crate) type SshHandle = client::Handle<Client>;
 
 /// Registered connection: other modules only use the target session.
 struct Conn {
+    conservative_sftp: bool,
     target: Arc<SshHandle>,
     /// Jump hosts from outermost to innermost (closed in reverse order).
     jumps: Vec<Arc<SshHandle>>,
@@ -255,6 +258,14 @@ pub struct SshState {
 }
 
 impl SshState {
+    pub(crate) fn conservative_sftp(&self, id: &str) -> bool {
+        self.conns
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_some_and(|c| c.conservative_sftp)
+    }
+
     pub(crate) fn handle(&self, conn_id: &str) -> CmdResult<Arc<SshHandle>> {
         self.conns
             .lock()
@@ -1762,6 +1773,7 @@ impl Hop {
         x11: Option<Arc<x11::X11>>,
         keepalive_secs: Option<u16>,
         compression: bool,
+        conservative_sftp: bool,
         asker: &mut Asker,
     ) -> Result<SshHandle, Stop> {
         let rejected = Arc::new(Mutex::new(None));
@@ -1820,7 +1832,7 @@ impl Hop {
         }
         let config = Arc::new(client::Config {
             // Room for 64 SFTP reads on long links (sftp::read_depth): 100 MiB down at 20 ms RTT 229 -> 346 MiB/s.
-            window_size: 32 * 1024 * 1024,
+            window_size: if conservative_sftp { 2 } else { 32 } * 1024 * 1024,
             // The jump session carries the inner session's packets; they are split at the default 32 KiB limit. Measured,
             // 256 KiB sped up ProxyJump transfers by ~55%, 64 KiB made no difference (benchmarks/findings/03-ssh.md).
             // russh only writes a log line above 65535; the app has no logger.
@@ -2180,6 +2192,7 @@ async fn connect(
                 None,
                 keepalive_secs,
                 compression,
+                false,
                 asker,
             )
             .await
@@ -2206,6 +2219,7 @@ async fn connect(
             x11.clone(),
             keepalive_secs,
             compression,
+            req.conservative_sftp,
             asker,
         )
         .await
@@ -2239,6 +2253,7 @@ async fn connect(
     app.state::<SshState>().conns.lock().unwrap().insert(
         conn_id.clone(),
         Conn {
+            conservative_sftp: req.conservative_sftp,
             target: handle,
             jumps: jump_handles,
             forward_agent,
@@ -2715,6 +2730,7 @@ pub(crate) async fn open_direct_tcpip_via_jump(
         x11_display: None,
         keepalive_secs: profile.keepalive_secs,
         compression: profile.compression,
+        conservative_sftp: profile.conservative_sftp,
         cert_path: profile.cert_path,
         proxy: profile.proxy,
         proxy_command: profile.proxy_command,

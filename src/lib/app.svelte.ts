@@ -699,6 +699,7 @@ const profileReq = (p: Profile): ConnectRequest => ({
   ...(p.forwardX11 && p.forwardX11Trusted ? { forwardX11Trusted: true } : {}),
   ...(p.forwardX11 && settings.x11Display ? { x11Display: settings.x11Display } : {}),
   ...(p.keepaliveSecs != null ? { keepaliveSecs: p.keepaliveSecs } : {}),
+  ...(p.conservativeSftp ? { conservativeSftp: true } : {}),
   ...(p.compression ? { compression: true } : {}),
   ...(p.certPath ? { certPath: p.certPath } : {}),
   ...(p.proxy ? { proxy: p.proxy } : {}),

@@ -43,6 +43,7 @@ fn profile(name: &str) -> ProfileInput {
         proxy: None,
         proxy_command: None,
         compression: false,
+        conservative_sftp: false,
         ftp_active: false,
         ftp_latin1: false,
         auto_log: false,

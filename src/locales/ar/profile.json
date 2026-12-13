@@ -78,6 +78,7 @@
   "profile.tunnels": "الأنفاق المحفوظة",
   "profile.tunnelsHelp": "تبدأ تلقائيًا عند اتصال طرفية SSH. -L: منفذ محلي إلى هدف عبر الخادم؛ -R: منفذ على الخادم إلى هدف على هذا الكمبيوتر؛ -D: وكيل SOCKS5.",
   "profile.forwardAgent": "تمرير وكيل SSH (-A)",
+  "profile.conservativeSftp": "وضع توافق SFTP",
   "profile.compression": "الضغط (-C)",
   "profile.ftpLatin1": "ترميز الأسماء (Latin-1)",
   "profile.ftpActive": "استخدام الوضع النشط دائمًا (PORT)",

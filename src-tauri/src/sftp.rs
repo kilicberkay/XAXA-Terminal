@@ -299,24 +299,37 @@ pub(crate) async fn session(
     res
 }
 
+fn session_config(conservative: bool, elapsed: Duration) -> russh_sftp::client::Config {
+    if conservative {
+        return russh_sftp::client::Config {
+            max_packet_len: 32768,
+            max_write_packet_len: 32768,
+            max_concurrent_reads: 1,
+            max_concurrent_writes: 1,
+            request_timeout_secs: 300,
+        };
+    }
+    russh_sftp::client::Config {
+        max_packet_len: 262_144,
+        max_write_packet_len: 262_144,
+        max_concurrent_reads: read_depth(elapsed),
+        // Upload in-flight data is capped by the server's channel window (2 MiB on OpenSSH/russh), so
+        // more writes barely help on latency and double the delayed-ACK stalls on servers that send
+        // small replies under Nagle (13-transfer-tuning-sftp.md).
+        max_concurrent_writes: 8,
+        // A reply can queue behind all reads in flight (32 x 256 KiB = 8 MiB per transfer): 60 s failed
+        // a 4 MiB download below ~1 Mbit/s. Dead links are detected by the SSH keepalive instead.
+        request_timeout_secs: 300,
+    }
+}
+
 /// Opens a new SFTP channel and session on the connection.
 async fn open_session(ssh: &SshState, conn_id: &str) -> CmdResult<Arc<SftpSession>> {
     let started = Instant::now();
     let ch = ssh::open_sftp_channel(ssh, conn_id).await?;
     let s = SftpSession::new_with_config(
         ch.into_stream(),
-        russh_sftp::client::Config {
-            max_packet_len: 262_144,
-            max_write_packet_len: 262_144,
-            max_concurrent_reads: read_depth(started.elapsed()),
-            // Upload in-flight data is capped by the server's channel window (2 MiB on OpenSSH/russh), so
-            // more writes barely help on latency and double the delayed-ACK stalls on servers that send
-            // small replies under Nagle (13-transfer-tuning-sftp.md).
-            max_concurrent_writes: 8,
-            // A reply can queue behind all reads in flight (32 x 256 KiB = 8 MiB per transfer): 60 s failed
-            // a 4 MiB download below ~1 Mbit/s. Dead links are detected by the SSH keepalive instead.
-            request_timeout_secs: 300,
-        },
+        session_config(ssh.conservative_sftp(conn_id), started.elapsed()),
     )
     .await
     .map_err(|e| crate::err!("err.sftp.start", error = e))?;
@@ -361,7 +374,8 @@ async fn upload_session<'a>(
         Ok(()) => return slot(main.clone()),
         Err(busy) => busy,
     };
-    if busy < UPLOAD_CHANNELS
+    if !ssh.conservative_sftp(conn_id)
+        && busy < UPLOAD_CHANNELS
         && let Ok(extra) = open_session(ssh, conn_id).await
     {
         let mut uploads = st.uploads.lock().unwrap();
@@ -4605,6 +4619,17 @@ mod tests {
         let file = part.strip_prefix("/d/").unwrap();
         assert!(file.len() <= 255 && file.len() > 250, "{}", file.len());
         assert!(file.starts_with(".xaxa-ç") && file.ends_with(".part"));
+    }
+
+    #[test]
+    fn compatibility_limits_packets_and_pipeline() {
+        let c = session_config(true, Duration::from_secs(1));
+        assert_eq!((c.max_packet_len, c.max_write_packet_len), (32768, 32768));
+        assert_eq!((c.max_concurrent_reads, c.max_concurrent_writes), (1, 1));
+        assert_eq!(
+            session_config(false, Duration::ZERO).max_concurrent_reads,
+            32
+        );
     }
 
     #[test]

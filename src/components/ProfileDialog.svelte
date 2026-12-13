@@ -160,6 +160,7 @@
     forwardX11Trusted: src?.forwardX11Trusted ?? false,
     // type="number" binding yields number | null; keeping it as text would crash .trim()
     keepaliveSecs: (src?.keepaliveSecs ?? null) as number | null,
+    conservativeSftp: src?.conservativeSftp ?? false,
     compression: src?.compression ?? false,
     ftpActive: src?.ftpActive ?? false,
     ftpLatin1: src?.ftpLatin1 ?? false,
@@ -237,6 +238,7 @@
           f.forwardAgent ||
           f.forwardX11 ||
           f.keepaliveSecs != null ||
+          f.conservativeSftp ||
           f.compression ||
           f.ftpActive ||
           f.ftpLatin1 ||
@@ -907,6 +909,7 @@
           forwardX11: isSsh ? f.forwardX11 : false,
           forwardX11Trusted: isSsh && f.forwardX11 ? f.forwardX11Trusted : false,
           keepaliveSecs: isSsh ? f.keepaliveSecs : null,
+          ...(isSsh && f.conservativeSftp ? { conservativeSftp: true } : {}),
           compression: isSsh ? f.compression : false,
           ftpActive: isFtp && f.ftpActive,
           ...(isFtp && f.ftpLatin1 ? { ftpLatin1: true } : {}),
@@ -2101,6 +2104,10 @@
             <label class="check">
               <input type="checkbox" bind:checked={f.compression} />
               {t("profile.compression")}
+            </label>
+            <label class="check">
+              <input type="checkbox" bind:checked={f.conservativeSftp} />
+              {t("profile.conservativeSftp")}
             </label>
             <fieldset class="col-span-2 min-w-0">
               <legend class="sr-only">{t("profile.forwardX11")}</legend>
