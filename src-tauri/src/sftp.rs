@@ -810,6 +810,7 @@ pub async fn sftp_remove(
     // children before parents.
     let mut levels = vec![vec![path]];
     let mut touched = 0usize;
+    let mut unreadable = 0usize;
     loop {
         let entries = list_level(&s, levels.last().unwrap(), None)
             .await
@@ -817,8 +818,9 @@ pub async fn sftp_remove(
         let mut found = Vec::new();
         for (dir, e) in entries {
             let name = e.file_name();
-            // Non-UTF-8 (lossily decoded) names must not abort the delete.
+            // A non-UTF-8 (lossily decoded) name cannot be addressed: it is counted and reported at the end.
             if !remote_name_ok(&name) {
+                unreadable += 1;
                 continue;
             }
             touched += 1;
@@ -852,7 +854,7 @@ pub async fn sftp_remove(
         levels.push(next);
     }
     for level in levels.into_iter().rev() {
-        run_bounded(
+        let removed = run_bounded(
             level
                 .into_iter()
                 .map(|d| {
@@ -861,10 +863,22 @@ pub async fn sftp_remove(
                 })
                 .collect(),
         )
-        .await
-        .map_err(err)?;
+        .await;
+        // The folders holding an unreadable name cannot be emptied: remove the rest and report the names.
+        if unreadable == 0 {
+            removed.map_err(err)?;
+        }
     }
-    Ok(())
+    unreadable_names(unreadable)
+}
+
+/// Recursive delete and chmod skip entries whose names are not valid UTF-8 (russh-sftp decodes them lossily, so
+/// the path cannot be sent back); the operation must not look complete when it left them alone.
+fn unreadable_names(count: usize) -> CmdResult<()> {
+    if count == 0 {
+        return Ok(());
+    }
+    Err(crate::err!("err.fs.unreadableNames", count = count))
 }
 
 /// Runs `jobs` with at most `FOLDER_WORKERS` in flight and returns their results in completion order. The first error
@@ -978,6 +992,7 @@ async fn apply_metadata_recursive(
     });
     let mut levels = vec![vec![path]];
     let mut touched = 1usize;
+    let mut unreadable = 0usize;
     loop {
         let entries = list_level(s, levels.last().unwrap(), open.clone())
             .await
@@ -986,6 +1001,7 @@ async fn apply_metadata_recursive(
         for (dir, e) in entries {
             let name = e.file_name();
             if !remote_name_ok(&name) {
+                unreadable += 1;
                 continue;
             }
             touched += 1;
@@ -1032,7 +1048,7 @@ async fn apply_metadata_recursive(
         .await
         .map_err(err)?;
     }
-    Ok(())
+    unreadable_names(unreadable)
 }
 
 #[tauri::command]
@@ -1282,7 +1298,7 @@ pub async fn ssh_remote_find(
     conn_id: String,
     dir: String,
     query: String,
-) -> CmdResult<Vec<String>> {
+) -> CmdResult<RemoteFindResult> {
     let dir = dir.trim();
     let query = query.trim();
     if !remote_abs(dir) {
@@ -1300,20 +1316,35 @@ pub async fn ssh_remote_find(
         .collect();
     let pattern = format!("*{escaped_query}*");
     let cmd = format!(
-        "find {} -maxdepth 5 -iname {} 2>/dev/null | head -n 100",
+        "find {} -maxdepth 5 -iname {} 2>/dev/null | head -n {}",
         shell_quote(dir),
-        shell_quote(&pattern)
+        shell_quote(&pattern),
+        REMOTE_FIND_LIMIT + 1
     );
     let (stdout, _, _) =
         run_ssh_exec(&ssh, &conn_id, &cmd, Duration::from_secs(20), 256 * 1024).await?;
-    let text = String::from_utf8_lossy(&stdout);
-    Ok(text
+    Ok(remote_find_result(&String::from_utf8_lossy(&stdout)))
+}
+
+const REMOTE_FIND_LIMIT: usize = 100;
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct RemoteFindResult {
+    pub paths: Vec<String>,
+    /// More matches exist than `paths` holds: one line past the limit is requested so the UI can say so.
+    pub truncated: bool,
+}
+
+fn remote_find_result(stdout: &str) -> RemoteFindResult {
+    let mut paths: Vec<String> = stdout
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
-        .take(100)
         .map(ToString::to_string)
-        .collect())
+        .collect();
+    let truncated = paths.len() > REMOTE_FIND_LIMIT;
+    paths.truncate(REMOTE_FIND_LIMIT);
+    RemoteFindResult { paths, truncated }
 }
 
 #[tauri::command]
@@ -3953,6 +3984,25 @@ pub(crate) fn active_transfers(st: &SftpState) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn remote_find_reports_results_past_the_limit() {
+        let lines: String = (0..=super::REMOTE_FIND_LIMIT)
+            .map(|i| format!("/srv/f{i}\n"))
+            .collect();
+        let res = super::remote_find_result(&lines);
+        assert!(res.truncated);
+        assert_eq!(res.paths.len(), super::REMOTE_FIND_LIMIT);
+        assert_eq!(res.paths.last().unwrap(), "/srv/f99");
+        let res = super::remote_find_result("/srv/a\n\n  /srv/b  \n");
+        assert_eq!(
+            res,
+            super::RemoteFindResult {
+                paths: vec!["/srv/a".into(), "/srv/b".into()],
+                truncated: false
+            }
+        );
+    }
+
     #[test]
     fn scan_progress_sends_paths_only_when_planned() {
         let scan = |paths| {

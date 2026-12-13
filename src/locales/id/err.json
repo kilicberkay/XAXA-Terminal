@@ -235,6 +235,7 @@
   "err.profile.tags": "Maksimal 20 tag, masing-masing maksimal 32 karakter, tanpa koma.",
   "err.profile.notes": "Catatan maksimal 2000 karakter.",
   "err.fs.special": "Tautan dan file khusus tidak ditransfer",
+  "err.fs.unreadableNames": "{count} item dibiarkan tanpa perubahan: namanya bukan UTF-8 yang valid. Ganti namanya di server lalu coba lagi.",
   "err.window.notTab": "Jendela ini tidak dapat ditutup dengan cara ini",
   "err.profile.proxyCommand": "ProxyCommand tidak valid atau terlalu panjang (maks. 512 karakter, tanpa baris baru)",
   "err.ssh.invalidKey": "Bukan kunci privat SSH yang valid",

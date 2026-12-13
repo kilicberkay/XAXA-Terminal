@@ -2097,6 +2097,43 @@ async fn sftp_chmod_and_modes() {
     }
 }
 
+/// A name that is not valid UTF-8 reaches the client lossily decoded and cannot be addressed: recursive chmod and
+/// delete handle everything else and then report how many entries they left. In-process server only (the OpenSSH
+/// image has no such fixture).
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_recursive_ops_report_unreadable_names() {
+    use std::os::unix::ffi::OsStrExt;
+    for b in backends().await {
+        let Some(srv) = &b.server else { continue };
+        let tree = srv.root.join("e2e-latin1");
+        std::fs::create_dir_all(tree.join("sub")).unwrap();
+        std::fs::write(tree.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt")), "x").unwrap();
+        std::fs::write(tree.join("sub/plain.txt"), "x").unwrap();
+        let c = connect_ok(&req(&b)).await;
+        let s = Sftp(c.clone());
+        let dir = format!("{}/e2e-latin1", s.home().await.trim_end_matches('/'));
+        let chmod = sftp::sftp_chmod(
+            app().state(),
+            app().state(),
+            c.clone(),
+            dir.clone(),
+            0o700,
+            Some(true),
+        )
+        .await;
+        assert!(chmod.unwrap_err().starts_with("err.fs.unreadableNames|"));
+        let removed = s.remove(&dir, true).await;
+        assert!(removed.unwrap_err().starts_with("err.fs.unreadableNames|"));
+        // Everything addressable is gone; only the folder holding the unreadable name is left
+        assert!(!tree.join("sub").exists());
+        assert_eq!(std::fs::read_dir(&tree).unwrap().count(), 1);
+        std::fs::remove_dir_all(&tree).unwrap();
+        disconnect(&c).await;
+    }
+}
+
 /// `e2e-links`: `sub/`, `normal.txt`, `dir-link → dir`, `file-link → file`, `dangling → missing`.
 /// The Dockerfile creates it in the OpenSSH container; for the in-process server it is created here.
 #[cfg(unix)]
@@ -3264,7 +3301,9 @@ fn exec_path(b: &Backend, p: &str) -> String {
 
 #[cfg(unix)]
 async fn remote_find(c: &str, dir: &str, query: &str) -> CmdResult<Vec<String>> {
-    sftp::ssh_remote_find(app().state(), c.into(), dir.into(), query.into()).await
+    sftp::ssh_remote_find(app().state(), c.into(), dir.into(), query.into())
+        .await
+        .map(|r| r.paths)
 }
 
 #[cfg(unix)]

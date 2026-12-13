@@ -235,6 +235,7 @@
   "err.profile.tags": "No máximo 20 tags, cada uma com até 32 caracteres e sem vírgulas.",
   "err.profile.notes": "As notas podem ter no máximo 2000 caracteres.",
   "err.fs.special": "Links e arquivos especiais não são transferidos",
+  "err.fs.unreadableNames": "{count} item(ns) ficaram inalterados: os nomes não são UTF-8 válido. Renomeie-os no servidor e tente novamente.",
   "err.window.notTab": "Esta janela não pode ser fechada desta forma",
   "err.profile.proxyCommand": "ProxyCommand inválido ou longo demais (máx. 512 caracteres, sem quebras de linha)",
   "err.ssh.invalidKey": "Não é uma chave privada SSH válida",

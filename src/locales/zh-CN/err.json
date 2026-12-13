@@ -235,6 +235,7 @@
   "err.profile.tags": "最多 20 个标签，每个最多 32 个字符，且不能包含逗号。",
   "err.profile.notes": "备注最多 2000 个字符。",
   "err.fs.special": "不传输链接和特殊文件",
+  "err.fs.unreadableNames": "有 {count} 个项目未被更改：其名称不是有效的 UTF-8。请在服务器上重命名后重试。",
   "err.window.notTab": "无法以此方式关闭此窗口",
   "err.profile.proxyCommand": "ProxyCommand 无效或过长（最多 512 个字符，不能包含换行符）",
   "err.ssh.invalidKey": "不是有效的 SSH 私钥",

@@ -28,6 +28,7 @@
   let query = $state("");
   let busy = $state(false);
   let results = $state<FileEntry[] | null>(null);
+  let truncated = $state(false);
   let seq = 0;
   let destroyed = false;
   onDestroy(() => (destroyed = true));
@@ -44,12 +45,14 @@
     const my = ++seq;
     busy = true;
     try {
-      const paths = await api.sshRemoteFind(connId, path, q);
+      const found = await api.sshRemoteFind(connId, path, q);
       if (destroyed || my !== seq) return;
+      const paths = found.paths;
       // Size and type for the results; without them the paths are still listed
       const stats = paths.length ? await api.sftpStat(connId, paths).catch(() => [] as FileEntry[]) : [];
       if (destroyed || my !== seq) return;
       const byPath = new Map(stats.map((en) => [en.path, en]));
+      truncated = found.truncated;
       results = paths.map((p) => byPath.get(p) ?? { name: p.split("/").pop() || p, path: p, kind: "other", size: 0, mtime: null, perms: null });
     } catch (err) {
       if (!destroyed && my === seq) toast(errorText(err), "error");
@@ -95,6 +98,9 @@
           </li>
         {/each}
       </ul>
+      {#if truncated}
+        <p class="help" role="status">{t("fm.remoteFindTruncated", { count: results.length })}</p>
+      {/if}
       {#if ontransfer}
         <div class="mt-2 flex justify-end">
           <button

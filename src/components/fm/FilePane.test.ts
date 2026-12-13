@@ -1054,7 +1054,7 @@ describe("FilePane: context menu", () => {
       { ontransfer },
       {
         sftp_read_bytes: () => "iVBORw0KGgo=",
-        ssh_remote_find: () => ["/home/u/docs/readme.md", "/home/u/docs"],
+        ssh_remote_find: () => ({ paths: ["/home/u/docs/readme.md", "/home/u/docs"], truncated: true }),
         sftp_stat: () => [ent("/home/u/docs", "readme.md", "file", 2048), ent("/home/u", "docs", "dir", 4096)],
       },
     );
@@ -1074,6 +1074,8 @@ describe("FilePane: context menu", () => {
     // Each result shows its type and, for files, its size
     expect(screen.getByRole("button", { name: "File /home/u/docs/readme.md 2.0 KiB" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Folder /home/u/docs" })).toBeTruthy();
+    // More matches than the server returned: the dialog says the list is cut short
+    expect(within(screen.getByRole("dialog")).getByRole("status").textContent).toContain("Only the first 2 matches");
     await fireEvent.click(screen.getByRole("button", { name: "Download all 2 results" }));
     expect(ontransfer).toHaveBeenCalledWith([expect.objectContaining({ path: "/home/u/docs/readme.md" }), expect.objectContaining({ path: "/home/u/docs" })]);
     await fireEvent.click(screen.getByRole("button", { name: "Search on server" }));

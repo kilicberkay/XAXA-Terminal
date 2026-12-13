@@ -592,32 +592,40 @@ pub async fn webdav_rename(
     from: String,
     to: String,
 ) -> CmdResult<()> {
-    let conn = state.get(&conn_id)?;
-    let from_url = conn.url_for(&from, false)?;
-    let to_url = conn.url_for(&to, false)?;
-    let mut headers = conn.base_headers()?;
-    headers.insert(
-        HeaderName::from_static("destination"),
-        HeaderValue::from_str(to_url.as_str()).map_err(|e| e.to_string())?,
-    );
-    headers.insert(
-        HeaderName::from_static("overwrite"),
-        HeaderValue::from_static("T"),
-    );
+    state.get(&conn_id)?.move_to(&from, &to).await
+}
 
-    let mv = Method::from_bytes(b"MOVE").expect("valid HTTP method");
-    let resp = conn
-        .client
-        .request(mv, from_url)
-        .headers(headers)
-        .send()
-        .await
-        .map_err(|e| format!("WebDAV rename failed: {e}"))?;
-    let status = resp.status();
-    if !status.is_success() {
-        return Err(format_status_error("MOVE", status));
+impl WebDavConnection {
+    /// MOVE with `Overwrite: F`: the file manager resolves name conflicts itself before it renames, so an entry
+    /// that appeared at the target after the listing is reported instead of silently replaced (a folder target
+    /// would lose its whole tree).
+    async fn move_to(&self, from: &str, to: &str) -> CmdResult<()> {
+        let from_url = self.url_for(from, false)?;
+        let to_url = self.url_for(to, false)?;
+        let mut headers = self.base_headers()?;
+        headers.insert(
+            HeaderName::from_static("destination"),
+            HeaderValue::from_str(to_url.as_str()).map_err(|e| e.to_string())?,
+        );
+        headers.insert(
+            HeaderName::from_static("overwrite"),
+            HeaderValue::from_static("F"),
+        );
+
+        let mv = Method::from_bytes(b"MOVE").expect("valid HTTP method");
+        let resp = self
+            .client
+            .request(mv, from_url)
+            .headers(headers)
+            .send()
+            .await
+            .map_err(|e| format!("WebDAV rename failed: {e}"))?;
+        match resp.status() {
+            StatusCode::PRECONDITION_FAILED => Err("err.fs.exists".into()),
+            status if status.is_success() => Ok(()),
+            status => Err(format_status_error("MOVE", status)),
+        }
     }
-    Ok(())
 }
 
 #[tauri::command]
@@ -767,6 +775,37 @@ pub async fn webdav_upload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn move_against(status: u16) -> (CmdResult<()>, String) {
+        install_rustls_provider();
+        let seen = Arc::new(StdMutex::new(String::new()));
+        let log = seen.clone();
+        let base = crate::net::http_stub(move |head| {
+            *log.lock().unwrap() = head.to_ascii_lowercase();
+            (status, String::new())
+        })
+        .await;
+        let conn = WebDavConnection {
+            client: Client::new(),
+            origin: Url::parse(&base).unwrap(),
+            base_path: String::new(),
+            auth_header: None,
+        };
+        let res = conn.move_to("/docs/a", "/docs/b").await;
+        let head = seen.lock().unwrap().clone();
+        (res, head)
+    }
+
+    #[tokio::test]
+    async fn move_never_overwrites_and_reports_an_existing_target() {
+        let (res, head) = move_against(412).await;
+        assert!(head.starts_with("move /docs/a "), "{head}");
+        assert!(head.contains("overwrite: f\r\n"), "{head}");
+        assert!(head.contains("destination: http://127.0.0.1:"), "{head}");
+        assert_eq!(res.unwrap_err(), "err.fs.exists");
+        assert!(move_against(201).await.0.is_ok());
+        assert!(move_against(500).await.0.unwrap_err().contains("HTTP 500"));
+    }
 
     #[test]
     fn propfind_parses_nextcloud_lowercase_d_prefix() {

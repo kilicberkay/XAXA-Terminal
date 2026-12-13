@@ -62,6 +62,41 @@ async fn connect_addrs(addrs: Vec<SocketAddr>) -> io::Result<TcpStream> {
     }
 }
 
+/// A one-request-per-connection HTTP server for tests of the HTTP protocols (S3, WebDAV): `respond` gets the
+/// request head (request line and headers) and returns the status code and body. Returns the base URL.
+#[cfg(test)]
+pub(crate) async fn http_stub<F>(respond: F) -> String
+where
+    F: Fn(&str) -> (u16, String) + Send + Sync + 'static,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let respond = std::sync::Arc::new(respond);
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let respond = respond.clone();
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match sock.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let (status, body) = respond(&String::from_utf8_lossy(&head));
+                let reply = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    base
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

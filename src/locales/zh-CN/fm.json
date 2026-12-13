@@ -111,6 +111,7 @@
   "fm.remoteFind": "在服务器上搜索",
   "fm.remoteFindHelp": "在 {path} 下最多搜索 5 层；最多 100 个结果。",
   "fm.remoteFindNone": "没有匹配的文件。",
+  "fm.remoteFindTruncated": "仅显示前 {count} 个匹配项。请在更深的文件夹中搜索，或使用更具体的名称。",
   "fm.remoteFindPlaceholder": "例如 nginx.conf 或 *.log",
   "fm.remoteFindQuery": "文件名包含",
   "fm.remoteFindRun": "搜索",

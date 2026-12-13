@@ -120,6 +120,7 @@
   "fm.remoteFindRun": "Search",
   "fm.remoteFindHelp": "Searches up to 5 levels below {path}; at most 100 results.",
   "fm.remoteFindNone": "No matching files.",
+  "fm.remoteFindTruncated": "Only the first {count} matches are shown. Search a deeper folder or a more specific name.",
   "fm.extractTitle": "Extract archive",
   "fm.extractConfirm": "{name} will be extracted into a new folder named {dir}.",
   "fm.extractOverwriteWarning": "Extracting into the current folder overwrites existing files with the same names.",

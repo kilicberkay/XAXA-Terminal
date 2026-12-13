@@ -118,6 +118,7 @@
   "fm.remoteFind": "Auf dem Server suchen",
   "fm.remoteFindHelp": "Durchsucht bis zu 5 Ebenen unterhalb von {path}; höchstens 100 Ergebnisse.",
   "fm.remoteFindNone": "Keine passenden Dateien.",
+  "fm.remoteFindTruncated": "Nur die ersten {count} Treffer werden angezeigt. Suchen Sie in einem tieferen Ordner oder nach einem genaueren Namen.",
   "fm.remoteFindPlaceholder": "z. B. nginx.conf oder *.log",
   "fm.remoteFindQuery": "Dateiname enthält",
   "fm.remoteFindRun": "Suchen",

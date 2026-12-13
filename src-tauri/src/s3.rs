@@ -832,10 +832,24 @@ impl S3Connection {
     }
 
     async fn list_all_keys(&self, bucket: &str, prefix: &str) -> CmdResult<Vec<String>> {
-        let mut keys = Vec::new();
+        Ok(self.list_objects(bucket, prefix, false).await?.raw_keys)
+    }
+
+    /// Pages through ListObjectsV2. Past `MAX_LIST_PAGES` it fails instead of returning part of the folder, so
+    /// a listing never looks complete and a folder delete or move never runs on a partial key list.
+    async fn list_objects(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        delimiter: bool,
+    ) -> CmdResult<ListObjectsPage> {
+        let mut all = ListObjectsPage::default();
         let mut token: Option<String> = None;
         for _ in 0..MAX_LIST_PAGES {
             let mut query: Vec<(&str, &str)> = vec![("list-type", "2")];
+            if delimiter {
+                query.push(("delimiter", "/"));
+            }
             if !prefix.is_empty() {
                 query.push(("prefix", prefix));
             }
@@ -851,14 +865,14 @@ impl S3Connection {
                 return Err(format_http_error(status, &text));
             }
             let page = parse_list_objects_v2_xml(&text, bucket, prefix)?;
-            keys.extend(page.raw_keys);
-            if page.is_truncated && page.next_continuation_token.is_some() {
-                token = page.next_continuation_token;
-            } else {
-                break;
+            all.entries.extend(page.entries);
+            all.raw_keys.extend(page.raw_keys);
+            match page.next_continuation_token {
+                Some(t) if page.is_truncated => token = Some(t),
+                _ => return Ok(all),
             }
         }
-        Ok(keys)
+        Err(crate::sftp::too_many())
     }
 
     async fn copy_object(
@@ -1071,32 +1085,7 @@ pub async fn s3_list(
         format!("{}/", key.trim_end_matches('/'))
     };
 
-    let mut entries = Vec::new();
-    let mut token: Option<String> = None;
-    for _ in 0..MAX_LIST_PAGES {
-        let mut query: Vec<(&str, &str)> = vec![("list-type", "2"), ("delimiter", "/")];
-        if !prefix.is_empty() {
-            query.push(("prefix", &prefix));
-        }
-        if let Some(ref t) = token {
-            query.push(("continuation-token", t.as_str()));
-        }
-        let resp = conn
-            .send_bytes(Method::GET, Some(&bucket), "", &query, &[], Vec::new())
-            .await?;
-        let status = resp.status();
-        let text = resp.text().await.map_err(|e| e.to_string())?;
-        if !status.is_success() {
-            return Err(format_http_error(status, &text));
-        }
-        let page = parse_list_objects_v2_xml(&text, &bucket, &prefix)?;
-        entries.extend(page.entries);
-        if page.is_truncated && page.next_continuation_token.is_some() {
-            token = page.next_continuation_token;
-        } else {
-            break;
-        }
-    }
+    let mut entries = conn.list_objects(&bucket, &prefix, true).await?.entries;
     sort_entries(&mut entries);
     Ok(entries)
 }
@@ -1530,6 +1519,62 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .filter(|n| n.ends_with(".part"))
             .collect()
+    }
+
+    fn stub_connection(base: &str) -> S3Connection {
+        install_rustls_provider();
+        S3Connection {
+            client: Client::new(),
+            cfg: S3ConfigInternal {
+                endpoint: Url::parse(base).unwrap(),
+                region: "us-east-1".into(),
+                access_key: "AKIDEXAMPLE".into(),
+                secret_key: Zeroizing::new("secret".into()),
+                bucket: None,
+                path_style: true,
+            },
+        }
+    }
+
+    fn list_page(key: &str, truncated: bool) -> String {
+        format!(
+            "<ListBucketResult><IsTruncated>{truncated}</IsTruncated><NextContinuationToken>t</NextContinuationToken>\
+             <Contents><Key>{key}</Key><Size>1</Size></Contents></ListBucketResult>"
+        )
+    }
+
+    #[tokio::test]
+    async fn listing_fails_past_the_page_limit_instead_of_returning_part_of_it() {
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        let base = crate::net::http_stub(move |_| {
+            let n = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            (200, list_page(&format!("dir/k{n}"), true))
+        })
+        .await;
+        let conn = stub_connection(&base);
+        let err = conn.list_all_keys("b", "dir/").await.unwrap_err();
+        assert!(err.contains("err.ftp.tooManyEntries"), "{err}");
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            MAX_LIST_PAGES
+        );
+        let err = conn.list_objects("b", "dir/", true).await.unwrap_err();
+        assert!(err.contains("err.ftp.tooManyEntries"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn listing_follows_continuation_tokens_to_the_last_page() {
+        let base = crate::net::http_stub(|head| {
+            let last = head.contains("continuation-token=t");
+            (200, list_page(if last { "dir/b" } else { "dir/a" }, !last))
+        })
+        .await;
+        let keys = stub_connection(&base)
+            .list_all_keys("b", "dir/")
+            .await
+            .unwrap();
+        assert_eq!(keys, ["dir/a", "dir/b"]);
     }
 
     #[tokio::test]

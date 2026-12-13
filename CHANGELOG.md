@@ -4,6 +4,11 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+- **S3**: a folder with more than 100,000 objects now reports "too many entries" instead of showing, deleting or moving only part of it as if it were complete.
+- **WebDAV**: renaming or moving no longer overwrites an entry that appeared at the target after the folder was listed; it reports that the name already exists.
+- **Search on server**: when more than 100 files match, the dialog now says the list is cut short.
+- **SFTP**: recursive delete and change permissions report how many entries they had to leave because the names are not valid UTF-8, instead of finishing as if everything was done.
+
 ## [0.9.19]
 
 - **VNC**: with a lossy (JPEG) quality, the screen is refreshed once losslessly after 1.5 s without changes, so text is sharp again. A blinking text cursor does not count as a change.

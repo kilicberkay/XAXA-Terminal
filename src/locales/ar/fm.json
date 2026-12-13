@@ -151,6 +151,7 @@
   "fm.remoteFind": "بحث على الخادم",
   "fm.remoteFindHelp": "يبحث حتى 5 مستويات أسفل {path}؛ بحد أقصى 100 نتيجة.",
   "fm.remoteFindNone": "لا توجد ملفات مطابقة.",
+  "fm.remoteFindTruncated": "تُعرض أول {count} نتيجة مطابقة فقط. ابحث في مجلد أعمق أو باسم أكثر تحديدًا.",
   "fm.remoteFindPlaceholder": "مثل nginx.conf أو *.log",
   "fm.remoteFindQuery": "اسم الملف يحتوي على",
   "fm.remoteFindRun": "بحث",

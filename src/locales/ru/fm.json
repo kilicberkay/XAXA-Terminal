@@ -132,6 +132,7 @@
   "fm.remoteFind": "Поиск на сервере",
   "fm.remoteFindHelp": "Ищет до 5 уровней вглубь от {path}; не более 100 результатов.",
   "fm.remoteFindNone": "Подходящих файлов нет.",
+  "fm.remoteFindTruncated": "Показаны только первые {count} совпадений. Ищите в более глубокой папке или по более точному имени.",
   "fm.remoteFindPlaceholder": "напр. nginx.conf или *.log",
   "fm.remoteFindQuery": "Имя файла содержит",
   "fm.remoteFindRun": "Найти",

@@ -111,6 +111,7 @@
   "fm.remoteFind": "Cari di server",
   "fm.remoteFindHelp": "Mencari hingga 5 tingkat di bawah {path}; maksimal 100 hasil.",
   "fm.remoteFindNone": "Tidak ada berkas yang cocok.",
+  "fm.remoteFindTruncated": "Hanya {count} kecocokan pertama yang ditampilkan. Cari di folder yang lebih dalam atau dengan nama yang lebih spesifik.",
   "fm.remoteFindPlaceholder": "mis. nginx.conf atau *.log",
   "fm.remoteFindQuery": "Nama berkas mengandung",
   "fm.remoteFindRun": "Cari",

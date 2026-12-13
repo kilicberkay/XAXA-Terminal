@@ -235,6 +235,7 @@
   "err.profile.tags": "Höchstens 20 Tags mit je höchstens 32 Zeichen, ohne Kommas.",
   "err.profile.notes": "Notizen dürfen höchstens 2000 Zeichen lang sein.",
   "err.fs.special": "Verknüpfungen und Spezialdateien werden nicht übertragen",
+  "err.fs.unreadableNames": "{count} Element(e) wurden nicht geändert: Ihre Namen sind kein gültiges UTF-8. Benennen Sie sie auf dem Server um und versuchen Sie es erneut.",
   "err.window.notTab": "Dieses Fenster kann nicht auf diese Weise geschlossen werden",
   "err.profile.proxyCommand": "ProxyCommand ist ungültig oder zu lang (max. 512 Zeichen, keine Zeilenumbrüche)",
   "err.ssh.invalidKey": "Kein gültiger privater SSH-Schlüssel",

@@ -4759,6 +4759,118 @@ mod tests {
         );
     }
 
+    /// Control-connection certificate of the FTPS data-connection test (self-signed, `ftp.example.com`).
+    const CONTROL_CERT: &str = "-----BEGIN CERTIFICATE-----
+MIIBhjCCASygAwIBAgIUYhPd2dNJnybP7g6cayUFLCZVOF4wCgYIKoZIzj0EAwIw
+GjEYMBYGA1UEAwwPZnRwLmV4YW1wbGUuY29tMCAXDTI2MTIxMzE4MDI0NloYDzIx
+MjYxMTE5MTgwMjQ2WjAaMRgwFgYDVQQDDA9mdHAuZXhhbXBsZS5jb20wWTATBgcq
+hkjOPQIBBggqhkjOPQMBBwNCAAQQa8KPT3JoBpP9aCaEXGxA11udhLtTlwSAfpbs
+mpVvBolxcC5rVN4kKp21NbE7affVIixslTnyCEA7AdrwlLCwo04wTDAdBgNVHQ4E
+FgQUOwvubwXwOVYBJ4ehBm0nwKaAr3QwDwYDVR0TAQH/BAUwAwEB/zAaBgNVHREE
+EzARgg9mdHAuZXhhbXBsZS5jb20wCgYIKoZIzj0EAwIDSAAwRQIgbo8lr4OZKs1w
+7YBaKu9ZO9b0FNUL6fvex0Y282CS7gkCIQDO/5/Z6xB5Q2COC/3f98soatqB4hdg
+4dHqhAtar34VDA==
+-----END CERTIFICATE-----";
+    const CONTROL_KEY: &str = "-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg7CNIWyMMPBwqPUfL
+skFoH26v0JI9PPF+Uln5vGPYyDGhRANCAAQQa8KPT3JoBpP9aCaEXGxA11udhLtT
+lwSAfpbsmpVvBolxcC5rVN4kKp21NbE7affVIixslTnyCEA7AdrwlLCw
+-----END PRIVATE KEY-----";
+
+    /// A TLS server presenting CONTROL_CERT, and its fingerprint.
+    fn control_acceptor() -> (tokio_rustls::TlsAcceptor, String) {
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+        let cert = CertificateDer::from_pem_slice(CONTROL_CERT.as_bytes()).unwrap();
+        let fingerprint = cert_fingerprint(&cert);
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert],
+                PrivateKeyDer::from_pem_slice(CONTROL_KEY.as_bytes()).unwrap(),
+            )
+            .unwrap();
+        (
+            tokio_rustls::TlsAcceptor::from(Arc::new(config)),
+            fingerprint,
+        )
+    }
+
+    /// Implicit-FTPS server whose control connection presents CONTROL_CERT and whose data connections use `data`
+    /// (a separate TLS server: always a full handshake, nothing to resume).
+    async fn ftps_server(data: tokio_rustls::TlsAcceptor) -> (String, String) {
+        use tokio::io::AsyncBufReadExt;
+        let (control, fingerprint) = control_acceptor();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let (read, mut write) = tokio::io::split(control.accept(tcp).await.unwrap());
+            let mut lines = tokio::io::BufReader::new(read).lines();
+            let mut pasv = None;
+            write.write_all(b"220 ready\r\n").await.unwrap();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let answer = match line.split(' ').next().unwrap_or_default() {
+                    "USER" => "331 password please".to_string(),
+                    "PASS" => "230 logged in".to_string(),
+                    "PBSZ" | "PROT" | "TYPE" => "200 ok".to_string(),
+                    "PASV" => {
+                        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                        let p = l.local_addr().unwrap().port();
+                        pasv = Some(l);
+                        format!(
+                            "227 Entering Passive Mode (127,0,0,1,{},{})",
+                            p >> 8,
+                            p & 0xff
+                        )
+                    }
+                    "LIST" => {
+                        write.write_all(b"150 here\r\n").await.unwrap();
+                        let (tcp, _) = pasv.take().unwrap().accept().await.unwrap();
+                        if let Ok(mut tls) = data.accept(tcp).await {
+                            let _ = tls.write_all(format!("{FILE_LINE}\r\n").as_bytes()).await;
+                            let _ = tls.shutdown().await;
+                        }
+                        "226 done".to_string()
+                    }
+                    _ => "500 unknown".to_string(),
+                };
+                if write
+                    .write_all(format!("{answer}\r\n").as_bytes())
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        (addr, fingerprint)
+    }
+
+    /// WinSCP 6.7.2 fixed data connections that accepted any certificate after a full TLS handshake. Here the data
+    /// connection goes through the same verifier as the control connection: the pinned control certificate does
+    /// not let a different data certificate through.
+    #[tokio::test]
+    async fn ftps_data_connection_verifies_its_own_certificate() {
+        let list = async |data| {
+            let (addr, control_fp) = ftps_server(data).await;
+            let mode = data_mode(false);
+            let mut params = test_params(addr, Protocol::Ftps, mode.clone());
+            params.cert_pin = Some(control_fp);
+            let mut session = open_session(&params).await.unwrap();
+            list_in_mode(&mut session, &mode).await
+        };
+        // Same certificate on the data connection: the listing arrives.
+        assert_eq!(list(control_acceptor().0).await, Ok(1));
+        // A different, untrusted certificate: refused.
+        let err = list(crate::rdp::tls_fixture().0).await.unwrap_err();
+        assert!(err.contains("UnknownIssuer"), "{err}");
+    }
+
     #[test]
     fn untrusted_cert_error_carries_the_prompt_details() {
         let mut params = test_params("127.0.0.1:990".into(), Protocol::Ftps, data_mode(false));

@@ -1106,7 +1106,7 @@ export const api = {
   // SFTP image preview, remote search and archiving
   sftpReadBytes: (connId: string, path: string) => invoke<string>("sftp_read_bytes", { connId, path }),
   sshRemoteFind: (connId: string, dir: string, query: string) =>
-    invoke<string[]>("ssh_remote_find", { connId, dir, query }),
+    invoke<{ paths: string[]; truncated: boolean }>("ssh_remote_find", { connId, dir, query }),
   sshRemoteArchive: (connId: string, dir: string, names: string[], archiveName: string) =>
     invoke<void>("ssh_remote_archive", { connId, dir, names, archiveName }),
   sshRemoteExtract: (connId: string, archivePath: string, destDir: string) =>

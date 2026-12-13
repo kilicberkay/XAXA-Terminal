@@ -127,6 +127,7 @@
   "fm.remoteFind": "Buscar en el servidor",
   "fm.remoteFindHelp": "Busca hasta 5 niveles por debajo de {path}; máximo 100 resultados.",
   "fm.remoteFindNone": "No hay archivos coincidentes.",
+  "fm.remoteFindTruncated": "Solo se muestran las primeras {count} coincidencias. Busca en una carpeta más profunda o con un nombre más concreto.",
   "fm.remoteFindPlaceholder": "p. ej. nginx.conf o *.log",
   "fm.remoteFindQuery": "El nombre del archivo contiene",
   "fm.remoteFindRun": "Buscar",
