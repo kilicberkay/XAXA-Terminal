@@ -1,4 +1,7 @@
 {
+  "snippets.compose": "Taslak",
+  "snippets.targets": "Her sekmenin odaktaki bölmesi",
+  "snippets.sendDraft": "Gönder ({count})",
   "snippets.new": "Yeni komut",
   "snippets.saved": "Kayıtlı komutlar",
   "snippets.noEnterTitle": "{command}\n(Enter gönderilmez)",

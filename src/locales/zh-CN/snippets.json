@@ -1,4 +1,7 @@
 {
+  "snippets.compose": "草稿",
+  "snippets.targets": "各标签页的焦点窗格",
+  "snippets.sendDraft": "发送 ({count})",
   "snippets.new": "新建片段",
   "snippets.saved": "已保存的片段",
   "snippets.noEnterTitle": "{command}\n（不发送 Enter）",

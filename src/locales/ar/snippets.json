@@ -1,4 +1,7 @@
 {
+  "snippets.compose": "مسودة",
+  "snippets.targets": "الجزء النشط لكل علامة تبويب",
+  "snippets.sendDraft": "إرسال ({count})",
   "snippets.new": "مقتطف جديد",
   "snippets.saved": "المقتطفات المحفوظة",
   "snippets.noEnterTitle": "{command}\n(لا يُرسل Enter)",

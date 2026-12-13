@@ -2137,6 +2137,30 @@ function writeAll(targets: Pane[], data: string): void {
   }
 }
 
+export function draftTargets() {
+  const visible = new Set(visiblePanes());
+  return app.tabs.flatMap((tab) => {
+    const pane = focusedPane(tab);
+    if (!pane?.termId || pane.connecting || pane.exited || !visible.has(pane)) return [];
+    const source = pane.source;
+    const profile = source
+      ? source.kind === "local" ? null : app.profiles.find((p) => p.id === source.profileId)
+      : tabProfile(tab);
+    return [{
+      pane, id: pane.termId, title: pane.source?.title ?? tab.title,
+      tags: profile?.tags ?? [], prod: isProdPane(tab, pane),
+    }];
+  });
+}
+
+export function sendDraft(ids: string[], command: string, execute: boolean): boolean {
+  if (!command.trim() || /[\x00-\x1f\x7f]/.test(command)) return false;
+  const targets = draftTargets().filter((target) => ids.includes(target.id));
+  if (!targets.length || targets.length !== ids.length) return false;
+  writeAll(targets.map((target) => target.pane), command + (execute ? "\r" : ""));
+  return true;
+}
+
 export function sendInput(pane: Pane, data: string, broadcast = true): void {
   const members = broadcast && app.multiExec && pane.joined ? visiblePanes().filter((p) => p.joined) : [];
   writeAll(members.includes(pane) ? members : [pane], data);

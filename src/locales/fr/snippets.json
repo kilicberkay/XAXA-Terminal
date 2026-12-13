@@ -1,4 +1,7 @@
 {
+  "snippets.compose": "Brouillon",
+  "snippets.targets": "Volet actif de chaque onglet",
+  "snippets.sendDraft": "Envoyer ({count})",
   "snippets.new": "Nouvelle commande",
   "snippets.saved": "Commandes enregistrées",
   "snippets.noEnterTitle": "{command}\n(Entrée n’est pas envoyée)",
