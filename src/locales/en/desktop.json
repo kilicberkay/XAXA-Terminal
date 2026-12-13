@@ -114,6 +114,6 @@
   "desktop.nativeLaunched": "Opened in FreeRDP 3 ({bin})",
   "desktop.nativeUnavailable": "FreeRDP 3 is not installed on this system",
   "desktop.embeddedFallback": "These settings use the built-in engine",
-  "desktop.ironLimits": "IronRDP does not support microphone or folder sharing.",
+  "desktop.ironLimits": "The built-in IronRDP engine ignores device redirection, legacy TLS and session options, and cannot connect through an RD Gateway.",
   "desktop.lockRequested": "Lock request sent"
 }

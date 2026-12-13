@@ -20,10 +20,12 @@ import {
   type Hop,
   type InteractivePrompt,
   type LaunchRequest,
+  type MonitorInfo,
   type Profile,
   type ProfileColor,
   type Protocol,
   type RdpConnectRequest,
+  type RdpMonitorInput,
   type RdpNativeLaunchRequest,
   type S3ConnectRequest,
   type SerialSettings,
@@ -139,6 +141,8 @@ export interface Tab {
   vncReq?: VncConnectRequest | null;
   /** RDP reconnect request; secret is always null */
   rdpReq?: RdpConnectRequest | null;
+  /** RDP: the session was started with the local monitor layout (servers without Display Control keep it) */
+  rdpConnectMonitors?: boolean;
   /** VNC/RDP desktop metadata returned on connect */
   vncMeta?: { width: number; height: number; name: string; viewOnly?: boolean } | null;
   /** Pane shown alone temporarily (Ctrl+Shift+Z) */
@@ -746,6 +750,15 @@ export function openProfile(
     return connectVncTab(addTab({ kind: "vnc", title: p.name, vncReq }));
   }
   if (proto === "rdp") {
+    // FreeRDP 3 options, the same for the embedded and the native engine (IronRDP ignores them)
+    const advanced = {
+      gateway: p.rdpGateway ?? undefined,
+      printers: p.rdpPrinters ?? undefined,
+      smartcards: p.rdpSmartcards ?? undefined,
+      adminSession: p.rdpAdminSession ?? undefined,
+      startProgram: p.rdpStartProgram ?? undefined,
+      loadBalanceInfo: p.rdpLoadBalanceInfo ?? undefined,
+    };
     const openEmbedded = () => {
       const rdpReq: RdpConnectRequest = {
         host: p.host,
@@ -756,6 +769,9 @@ export function openProfile(
         height: p.rdpHeight ?? undefined,
         scaleFactor: p.rdpScaleFactor ?? undefined,
         quality: p.rdpQuality ?? undefined,
+        security: p.rdpSecurity ?? undefined,
+        legacyTls: p.rdpLegacyTls ?? undefined,
+        ...advanced,
         clipboard: p.rdpClipboard ?? undefined,
         audio: p.rdpAudio ?? undefined,
         microphone: p.rdpMicrophone ?? undefined,
@@ -789,6 +805,9 @@ export function openProfile(
           multiMonitor: p.rdpMultiMonitor ?? undefined,
           autoReconnect: p.rdpAutoReconnect ?? undefined,
           sharedFolder: p.rdpSharedFolder ?? undefined,
+          security: p.rdpSecurity ?? undefined,
+          legacyTls: p.rdpLegacyTls ?? undefined,
+          ...advanced,
         });
         if (outcome === "launched" || outcome === "cancelled") return;
         await openEmbedded();
@@ -2675,6 +2694,19 @@ export async function connectVncTab(tab: Tab): Promise<void> {
   finishDesktopConnect("vnc", connId);
 }
 
+/** Local monitors as an RDP layout; without a flagged primary the first one is primary */
+export function rdpMonitorInputs(chosen: MonitorInfo[]): RdpMonitorInput[] {
+  const hasPrimary = chosen.some((m) => m.isPrimary);
+  return chosen.map((m, i) => ({
+    left: m.x,
+    top: m.y,
+    width: m.width,
+    height: m.height,
+    isPrimary: hasPrimary ? m.isPrimary : i === 0,
+    scaleFactor: Math.round((m.scaleFactor || 1) * 100),
+  }));
+}
+
 /** Sets up an RDP remote desktop connection (first connection or reconnect) */
 export async function connectRdpTab(tab: Tab): Promise<void> {
   if (!tab.rdpReq || tab.connecting) return;
@@ -2686,15 +2718,29 @@ export async function connectRdpTab(tab: Tab): Promise<void> {
   let connId: string | null = null;
   let meta: { width: number; height: number; name: string; viewOnly?: boolean } | null = null;
   try {
+    // DesktopTab enters multi-monitor right after connect in this case: start the session with that layout
+    let monitors: RdpMonitorInput[] | undefined;
+    if (app.activeId === tab.id && app.profiles.find((p) => p.id === base.profileId)?.rdpMultiMonitor) {
+      const list = await api.desktopListMonitors().catch((): MonitorInfo[] => []);
+      if (list.length > 1) monitors = rdpMonitorInputs(list);
+    }
     for (;;) {
       try {
         const res = await api.rdpConnect(
-          { ...base, keyboardLayout: base.keyboardLayout || guessRdpKeyboardLayout() || undefined, secret, saveSecret },
+          {
+            ...base,
+            keyboardLayout: base.keyboardLayout || guessRdpKeyboardLayout() || undefined,
+            gpuVideo: settings.desktopGpuVideo,
+            ...(monitors ? { monitors } : {}),
+            secret,
+            saveSecret,
+          },
           desktopChannel(tab.id),
         );
         if (res.status === "connected") {
           connId = res.connId;
           meta = { width: res.width, height: res.height, name: res.name, viewOnly: base.viewOnly };
+          tab.rdpConnectMonitors = !!monitors;
           if (saveSecret) void loadProfiles();
           break;
         }

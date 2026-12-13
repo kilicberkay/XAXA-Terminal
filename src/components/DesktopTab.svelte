@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, onMount, untrack } from "svelte";
+  import { tick, onDestroy, onMount, untrack } from "svelte";
   import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { ask, save as saveFile } from "@tauri-apps/plugin-dialog";
@@ -14,7 +14,6 @@
     onVncClipboard,
     onVncStats,
     type MonitorInfo,
-    type RdpMonitorInput,
   } from "../lib/api";
   import {
     app,
@@ -23,6 +22,7 @@
     connectVncTab,
     disconnectDesktopTab,
     getRdpCapabilities,
+    rdpMonitorInputs,
     setDesktopSize,
     setDesktopViewOnly,
     setRdpClipboard,
@@ -54,7 +54,7 @@
     RDP_WIN_R,
     type RdpScancode,
   } from "../lib/rdpScancodes";
-  import { settings } from "../lib/settings.svelte";
+  import { desktopWheelSpeed, settings } from "../lib/settings.svelte";
   import { moveTabToWindow } from "../lib/tabWindows.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import {
@@ -62,7 +62,7 @@
     yuvPlanesToRgba,
     domButtonsToVncMask,
     keyEventToKeysym,
-    mapCanvasPoint,
+    mapSlicePoint,
     rdpWheelEvents,
     WheelAccumulator,
     XK_ALT_L,
@@ -747,6 +747,62 @@
     if (visible) untrack(catchUpHidden);
   });
 
+  /** Quick tab switches should not toggle the server's output on and off. */
+  const OUTPUT_HIDE_DELAY_MS = 3000;
+  const OUTPUT_RETRY_MS = 1000;
+  let disposedOutput = false;
+  const outputShown = () => app.activeId === tab.id || recording || multiMonitorCount > 1;
+  let suppressedConn: string | null = null;
+  let outputTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** While nothing shows this RDP session the server stops sending frames (MS-RDPBCGR Suppress Output). */
+  function setRdpOutput(shown: boolean): void {
+    if (outputTimer) {
+      clearTimeout(outputTimer);
+      outputTimer = null;
+    }
+    const connId = tab.connId;
+    if (!isRdp || !connId) return;
+    if (shown) {
+      if (suppressedConn === connId) {
+        // A lost request would leave the session frozen: keep it marked so the next show retries.
+        void api.rdpSetOutputVisible(connId, true).catch(() => {
+          if (tab.connId !== connId || suppressedConn !== null) return;
+          suppressedConn = connId;
+          // Retry shortly while the session is on screen (the control queue may have been full).
+          setTimeout(() => {
+            if (!disposedOutput && outputShown()) setRdpOutput(true);
+          }, OUTPUT_RETRY_MS);
+        });
+      }
+      suppressedConn = null;
+      return;
+    }
+    outputTimer = setTimeout(() => {
+      outputTimer = null;
+      if (tab.connId !== connId || suppressedConn === connId) return;
+      suppressedConn = connId;
+      void api.rdpSetOutputVisible(connId, false).catch(() => {});
+    }, OUTPUT_HIDE_DELAY_MS);
+  }
+
+  $effect(() => {
+    if (!connected || !tab.connId) return;
+    const shown = outputShown();
+    untrack(() => setRdpOutput(shown));
+    return () => {
+      if (outputTimer) clearTimeout(outputTimer);
+      outputTimer = null;
+    };
+  });
+
+  onDestroy(() => {
+    disposedOutput = true;
+    // The tab may move to another window with its live connection: the new view starts unsuppressed.
+    if (suppressedConn) void api.rdpSetOutputVisible(suppressedConn, true).catch(() => {});
+    suppressedConn = null;
+  });
+
   $effect(() => {
     const canvas = canvasEl;
     const id = tab.id;
@@ -755,6 +811,11 @@
     desktopPreviews.set(id, (target) => {
       // Duvar 1,5 sn'de bir sorar; açık kaldıkça kareler çizilmeye devam eder.
       previewUntil = performance.now() + 4000;
+      if (app.activeId !== tab.id && !recording && multiMonitorCount <= 1) {
+        // The wall shows this hidden session: keep frames coming until it stops asking.
+        setRdpOutput(true);
+        setRdpOutput(false);
+      }
       catchUpHidden();
       if (revisions.get(target) === previewRevision) return;
       if (!canvas.width || !canvas.height) return;
@@ -1134,7 +1195,10 @@
       }));
       void api.rdpEmbeddedEngine().then((name) => {
         engine = name;
-        if (name === "IronRDP" && (tab.rdpReq?.microphone || tab.rdpReq?.sharedFolder?.trim())) {
+        const r = tab.rdpReq;
+        const ignored = r?.microphone || r?.sharedFolder?.trim() || r?.printers || r?.smartcards || r?.adminSession ||
+          r?.startProgram?.trim() || r?.loadBalanceInfo?.trim() || r?.legacyTls;
+        if (name === "IronRDP" && ignored) {
           toast(t("desktop.ironLimits"), "info");
         }
       }).catch(() => {});
@@ -1223,24 +1287,20 @@
     };
   });
 
-  function mapPointerToRemote(clientX: number, clientY: number): { x: number; y: number } {
+  function mapPointerToRemote(clientX: number, clientY: number, dragging: boolean): { x: number; y: number } {
     if (!canvasEl) return { x: 0, y: 0 };
-    const targetW = primarySlice ? primarySlice.vw : fbWidth || canvasEl.width;
-    const targetH = primarySlice ? primarySlice.vh : fbHeight || canvasEl.height;
-    const { x: localX, y: localY } = mapCanvasPoint(
-      clientX,
-      clientY,
-      canvasEl.getBoundingClientRect(),
-      targetW,
-      targetH,
-    );
-    return primarySlice ? { x: localX + primarySlice.ox, y: localY + primarySlice.oy } : { x: localX, y: localY };
+    const desktopW = fbWidth || canvasEl.width;
+    const desktopH = fbHeight || canvasEl.height;
+    const slice = primarySlice ?? { ox: 0, oy: 0, vw: desktopW, vh: desktopH };
+    return mapSlicePoint(clientX, clientY, canvasEl.getBoundingClientRect(), slice, desktopW, desktopH, dragging);
   }
 
   function sendPointer(clientX: number, clientY: number, buttons: number, wheelDelta = 0, wheelX = 0): void {
     if (!connected || !tab.connId || viewOnly || !canvasEl) return;
+    // The release of a drag is still part of it: it must land where the pointer is, not at the slice edge.
+    const dragging = buttons !== 0 || dragPoint !== null;
     dragPoint = buttons ? { x: clientX, y: clientY } : null;
-    const { x, y } = mapPointerToRemote(clientX, clientY);
+    const { x, y } = mapPointerToRemote(clientX, clientY, dragging);
     if (isRdp) {
       api.rdpPointer(tab.connId, x, y, buttons, wheelDelta, wheelX || undefined).catch(() => {});
     } else {
@@ -1312,8 +1372,8 @@
     cancelPendingMove();
     const base = pointerButtons(e.buttons);
     dragPoint = base ? { x: e.clientX, y: e.clientY } : null;
-    const { x, y } = mapPointerToRemote(e.clientX, e.clientY);
-    const speed = settings.desktopScrollSpeed;
+    const { x, y } = mapPointerToRemote(e.clientX, e.clientY, base !== 0);
+    const speed = desktopWheelSpeed();
     timing.input(performance.now());
     if (isRdp) {
       for (const [vy, vx] of rdpWheelEvents(wheel, e, speed)) {
@@ -2073,7 +2133,9 @@
   $effect(() => {
     const conn = tab.connId;
     if (app.vault === "locked") { configuredMonitorSession = null; return; }
-    if (app.activeId !== tab.id || !isRdp || !connected || !dispReady || !profile?.rdpMultiMonitor || !conn || configuredMonitorSession === conn) return;
+    // Without Display Control the layout sent at connect (FreeRDP only) still gives one slice per monitor
+    const layoutReady = dispReady || (tab.rdpConnectMonitors && engine.startsWith("FreeRDP"));
+    if (app.activeId !== tab.id || !isRdp || !connected || !layoutReady || !profile?.rdpMultiMonitor || !conn || configuredMonitorSession === conn) return;
     configuredMonitorSession = conn;
     void loadMonitors().then(() => {
       if (connected && tab.connId === conn && monitors.length > 1 && !applyingMultiMonitor) {
@@ -2093,14 +2155,7 @@
     const minY = Math.min(...chosen.map((m) => m.y));
     const hasPrimary = chosen.some((m) => m.isPrimary);
     const primaryMon = chosen.find((m) => m.isPrimary) ?? chosen[0];
-    const inputs: RdpMonitorInput[] = chosen.map((m, i) => ({
-      left: m.x,
-      top: m.y,
-      width: m.width,
-      height: m.height,
-      isPrimary: hasPrimary ? m.isPrimary : i === 0,
-      scaleFactor: Math.round((m.scaleFactor || 1) * 100),
-    }));
+    const inputs = rdpMonitorInputs(chosen);
     applyingMultiMonitor = true;
     try {
       await api.desktopCloseMonitorWindows(connId).catch(() => {});
@@ -2454,6 +2509,11 @@
     dragPoint = null;
   }
 
+  /** A drag that leaves the canvas (into another monitor's window) keeps moving the remote pointer. */
+  function onWindowMouseMove(e: MouseEvent): void {
+    if (dragPoint && e.target !== canvasEl) onMouseMove(e);
+  }
+
   function onWindowMouseUp(e: MouseEvent): void {
     if (dragPoint && e.target !== canvasEl) onMouseUp(e);
     suppressNextCanvasClick = false;
@@ -2483,6 +2543,7 @@
   onkeydown={onWindowKeyDown}
   onpointerdown={onWindowPointerDown}
   onmouseup={onWindowMouseUp}
+  onmousemove={onWindowMouseMove}
   bind:online
   onblur={releasePointer}
   onresize={onWindowResize}
@@ -3181,7 +3242,7 @@
         {/if}
         {#if hasBackendStats}
           <dt class="text-muted">{isRdp ? "GFX" : "RFB"}</dt>
-          <dd class="whitespace-nowrap text-end font-mono text-fg" dir="ltr">{serverFps} FPS · {isRdp && codecName === "GDI" && !gfxBytesPerSec ? "—" : formatBandwidth(gfxBytesPerSec)}</dd>
+          <dd class="whitespace-nowrap text-end font-mono text-fg" dir="ltr">{serverFps} FPS · {isRdp && !gfxBytesPerSec ? "—" : formatBandwidth(gfxBytesPerSec)}</dd>
         {/if}
         {#if engine}
           <dt class="text-muted">{t("profile.rdpEngine")}</dt>

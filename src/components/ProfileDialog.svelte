@@ -180,6 +180,14 @@
     rdpHeight: src?.rdpHeight != null ? String(src.rdpHeight) : "",
     rdpScaleFactor: snapScaleFactor(src?.rdpScaleFactor),
     rdpQuality: (src?.rdpQuality ?? "balanced") as "lan" | "balanced" | "low",
+    rdpSecurity: (src?.rdpSecurity ?? "auto") as "auto" | "nla" | "tls",
+    rdpLegacyTls: src?.rdpLegacyTls ?? false,
+    rdpGateway: src?.rdpGateway ?? "",
+    rdpPrinters: src?.rdpPrinters ?? false,
+    rdpSmartcards: src?.rdpSmartcards ?? false,
+    rdpAdminSession: src?.rdpAdminSession ?? false,
+    rdpStartProgram: src?.rdpStartProgram ?? "",
+    rdpLoadBalanceInfo: src?.rdpLoadBalanceInfo ?? "",
     rdpKeyboardLayout: src?.rdpKeyboardLayout ?? 0,
     rdpClipboard: src?.rdpClipboard ?? true,
     rdpAudio: src?.rdpAudio ?? true,
@@ -234,6 +242,16 @@
         ),
     ),
   );
+  let rdpAdvancedOpen = $state(
+    untrack(
+      () =>
+        f.rdpLegacyTls ||
+        !!f.rdpGateway.trim() ||
+        f.rdpAdminSession ||
+        !!f.rdpStartProgram.trim() ||
+        !!f.rdpLoadBalanceInfo.trim(),
+    ),
+  );
   let rdpSettingsOpen = $state(
     untrack(
       () =>
@@ -241,6 +259,14 @@
         f.rdpResolution !== "auto" ||
         f.rdpScaleFactor !== 100 ||
         f.rdpQuality !== "balanced" ||
+        f.rdpSecurity !== "auto" ||
+        f.rdpLegacyTls ||
+        !!f.rdpGateway.trim() ||
+        f.rdpPrinters ||
+        f.rdpSmartcards ||
+        f.rdpAdminSession ||
+        !!f.rdpStartProgram.trim() ||
+        !!f.rdpLoadBalanceInfo.trim() ||
         f.rdpKeyboardLayout !== 0 ||
         !f.rdpClipboard ||
         !f.rdpAudio ||
@@ -471,6 +497,7 @@
 
   // Same rules as the backend; the final check is still server-side
   const errors = $derived({
+    rdpGateway: isRdp && f.rdpGateway.trim() && f.jump ? t("err.rdp.gatewayJump") : "",
     name: !f.name.trim() ? t("profile.nameRequired") : f.name.trim().length > 100 ? t("profile.nameTooLong", { max: 100 }) : "",
     host: isS3
       ? !f.s3Endpoint.trim()
@@ -638,18 +665,37 @@
       }
       if (parsed.scaleFactor !== undefined) f.rdpScaleFactor = snapScaleFactor(parsed.scaleFactor);
       if (parsed.quality !== undefined) f.rdpQuality = parsed.quality;
+      if (parsed.security !== undefined) f.rdpSecurity = parsed.security;
       if (parsed.clipboard !== undefined) f.rdpClipboard = parsed.clipboard;
       if (parsed.multiMonitor !== undefined) f.rdpMultiMonitor = parsed.multiMonitor;
+      if (parsed.gateway !== undefined) f.rdpGateway = parsed.gateway;
+      if (parsed.printers !== undefined) f.rdpPrinters = parsed.printers;
+      if (parsed.smartcards !== undefined) f.rdpSmartcards = parsed.smartcards;
+      if (parsed.adminSession !== undefined) f.rdpAdminSession = parsed.adminSession;
+      if (parsed.startProgram !== undefined) f.rdpStartProgram = parsed.startProgram;
+      if (parsed.loadBalanceInfo !== undefined) f.rdpLoadBalanceInfo = parsed.loadBalanceInfo;
       if (
         (parsed.width !== undefined && parsed.height !== undefined) ||
         parsed.scaleFactor !== undefined ||
         parsed.quality !== undefined ||
+        parsed.security !== undefined ||
         parsed.clipboard === false ||
-        parsed.multiMonitor
+        parsed.multiMonitor ||
+        parsed.gateway ||
+        parsed.printers ||
+        parsed.smartcards ||
+        parsed.adminSession ||
+        parsed.startProgram ||
+        parsed.loadBalanceInfo
       ) {
         rdpSettingsOpen = true;
       }
+      if (parsed.gateway || parsed.adminSession || parsed.startProgram || parsed.loadBalanceInfo) rdpAdvancedOpen = true;
       toast(t("profile.importRdpLoaded"), "success");
+      // A downloaded .rdp file can run a program or reach local devices: make that visible before saving.
+      if (parsed.startProgram || parsed.printers || parsed.smartcards || parsed.adminSession || parsed.gateway) {
+        toast(t("profile.importRdpReview"), "info");
+      }
     } catch {
       toast(t("profile.importRdpInvalid"), "error");
     }
@@ -669,8 +715,15 @@
       height: dims?.height ?? null,
       scaleFactor: scale !== 100 ? scale : null,
       quality: f.rdpQuality,
+      security: f.rdpSecurity,
       clipboard: f.rdpClipboard,
       multiMonitor: f.rdpMultiMonitor,
+      gateway: f.rdpGateway,
+      printers: f.rdpPrinters,
+      smartcards: f.rdpSmartcards,
+      adminSession: f.rdpAdminSession,
+      startProgram: f.rdpStartProgram,
+      loadBalanceInfo: f.rdpLoadBalanceInfo,
     });
     const safeName =
       (f.name.trim() || host)
@@ -725,9 +778,10 @@
     ) {
       moreOpen = true; // do not leave the error inside a collapsed section
     }
-    if (errors.rdpWidth || errors.rdpHeight || errors.wolMac) {
+    if (errors.rdpWidth || errors.rdpHeight || errors.wolMac || errors.rdpGateway) {
       rdpSettingsOpen = true;
     }
+    if (errors.rdpGateway) rdpAdvancedOpen = true;
     if (Object.values(errors).some(Boolean)) {
       await tick();
       document.querySelector<HTMLElement>('#profile-form [aria-invalid="true"]')?.focus();
@@ -811,6 +865,14 @@
               ...(dims ? { rdpWidth: dims.width, rdpHeight: dims.height } : {}),
               ...(scale !== 100 ? { rdpScaleFactor: scale } : {}),
               ...(f.rdpQuality !== "balanced" ? { rdpQuality: f.rdpQuality } : {}),
+              ...(f.rdpSecurity !== "auto" ? { rdpSecurity: f.rdpSecurity } : {}),
+              ...(f.rdpLegacyTls ? { rdpLegacyTls: true } : {}),
+              ...(f.rdpGateway.trim() ? { rdpGateway: f.rdpGateway.trim() } : {}),
+              ...(f.rdpPrinters ? { rdpPrinters: true } : {}),
+              ...(f.rdpSmartcards ? { rdpSmartcards: true } : {}),
+              ...(f.rdpAdminSession ? { rdpAdminSession: true } : {}),
+              ...(f.rdpStartProgram.trim() ? { rdpStartProgram: f.rdpStartProgram.trim() } : {}),
+              ...(f.rdpLoadBalanceInfo.trim() ? { rdpLoadBalanceInfo: f.rdpLoadBalanceInfo.trim() } : {}),
               rdpClipboard: f.rdpClipboard,
               ...(layout !== 0 ? { rdpKeyboardLayout: layout } : {}),
               ...(f.rdpMultiMonitor ? { rdpMultiMonitor: true } : {}),
@@ -1243,6 +1305,9 @@
           <span>{t(isRdp ? "profile.rdpSettings" : "profile.groupDesktop")}</span>
         </summary>
         <div class="space-y-3 border-t border-line p-3">
+          {#if isRdp && usesIron}
+            <p id="pf-iron-limits" class="text-xs text-muted">{t("desktop.ironLimits")}</p>
+          {/if}
           {#if isRdp}
             <div class="grid grid-cols-2 gap-3">
               <div>
@@ -1324,6 +1389,91 @@
                 </select>
               </div>
             </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="label" for="pf-rdp-security">{t("profile.rdpSecurity")}</label>
+                <select id="pf-rdp-security" class="field" bind:value={f.rdpSecurity}>
+                  <option value="auto">{t("profile.rdpSecurityAuto")}</option>
+                  <option value="nla">{t("profile.rdpSecurityNla")}</option>
+                  <option value="tls">{t("profile.rdpSecurityTls")}</option>
+                </select>
+              </div>
+            </div>
+            <details class="rounded-lg border border-line" bind:open={rdpAdvancedOpen}>
+              <summary class="cursor-pointer px-3 py-2 text-sm font-medium text-fg-2 select-none">{t("profile.moreOptions")}</summary>
+              <div class="space-y-3 border-t border-line p-3">
+                <div>
+                  <label class="check">
+                    <input
+                      type="checkbox"
+                      disabled={usesIron}
+                      aria-describedby={usesIron ? "pf-rdp-legacy-tls-help pf-iron-limits" : "pf-rdp-legacy-tls-help"}
+                      bind:checked={f.rdpLegacyTls}
+                    />
+                    {t("profile.rdpLegacyTls")}
+                  </label>
+                  <p id="pf-rdp-legacy-tls-help" class="help">{t("profile.rdpLegacyTlsHelp")}</p>
+                </div>
+                <div>
+                  <label class="label" for="pf-rdp-gateway">{t("profile.rdpGateway")}</label>
+                  <input
+                    id="pf-rdp-gateway"
+                    class="field font-mono text-xs"
+                    dir="ltr"
+                    disabled={usesIron && !f.rdpGateway.trim()}
+                    aria-describedby={[err("rdpGateway") && "pf-rdp-gateway-err", "pf-rdp-gateway-help", usesIron && "pf-iron-limits"]
+                      .filter(Boolean)
+                      .join(" ")}
+                    aria-invalid={!!err("rdpGateway")}
+                    bind:value={f.rdpGateway}
+                    placeholder="gateway.example.com"
+                    spellcheck="false"
+                    autocomplete="off"
+                  />
+                  {#if err("rdpGateway")}<p id="pf-rdp-gateway-err" class="field-error" role="alert">{err("rdpGateway")}</p>{/if}
+                  <p id="pf-rdp-gateway-help" class="help">{t("profile.rdpGatewayHelp")}</p>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                  <div>
+                    <label class="label" for="pf-rdp-shell">{t("profile.rdpStartProgram")}</label>
+                    <input
+                      id="pf-rdp-shell"
+                      class="field font-mono text-xs"
+                      dir="ltr"
+                      disabled={usesIron}
+                      aria-describedby={usesIron ? "pf-rdp-shell-help pf-iron-limits" : "pf-rdp-shell-help"}
+                      bind:value={f.rdpStartProgram}
+                      placeholder="notepad.exe"
+                      spellcheck="false"
+                      autocomplete="off"
+                    />
+                    <p id="pf-rdp-shell-help" class="help">{t("profile.rdpStartProgramHelp")}</p>
+                  </div>
+                  <div>
+                    <label class="label" for="pf-rdp-lb">{t("profile.rdpLoadBalanceInfo")}</label>
+                    <input
+                      id="pf-rdp-lb"
+                      class="field font-mono text-xs"
+                      dir="ltr"
+                      disabled={usesIron}
+                      aria-describedby={usesIron ? "pf-iron-limits" : undefined}
+                      bind:value={f.rdpLoadBalanceInfo}
+                      spellcheck="false"
+                      autocomplete="off"
+                    />
+                  </div>
+                </div>
+                <label class="check">
+                  <input
+                    type="checkbox"
+                    disabled={usesIron}
+                    aria-describedby={usesIron ? "pf-iron-limits" : undefined}
+                    bind:checked={f.rdpAdminSession}
+                  />
+                  {t("profile.rdpAdminSession")}
+                </label>
+              </div>
+            </details>
           {/if}
           <div class="grid grid-cols-2 gap-2.5">
             {#if isRdp}
@@ -1358,21 +1508,42 @@
                 {t("profile.rdpAudio")}
               </label>
               <label class="check">
-                <input type="checkbox" disabled={usesIron} bind:checked={f.rdpMicrophone} />
+                <input
+                  type="checkbox"
+                  disabled={usesIron}
+                  aria-describedby={usesIron ? "pf-iron-limits" : undefined}
+                  bind:checked={f.rdpMicrophone}
+                />
                 {t("profile.rdpMicrophone")}
+              </label>
+              <label class="check">
+                <input
+                  type="checkbox"
+                  disabled={usesIron}
+                  aria-describedby={usesIron ? "pf-iron-limits" : undefined}
+                  bind:checked={f.rdpPrinters}
+                />
+                {t("profile.rdpPrinters")}
+              </label>
+              <label class="check">
+                <input
+                  type="checkbox"
+                  disabled={usesIron}
+                  aria-describedby={usesIron ? "pf-iron-limits" : undefined}
+                  bind:checked={f.rdpSmartcards}
+                />
+                {t("profile.rdpSmartcards")}
               </label>
             {/if}
           </div>
           {#if isRdp}
             <div>
-              {#if usesIron}
-                <p class="text-xs text-muted" role="status">{t("desktop.ironLimits")}</p>
-              {/if}
               <label class="label" for="pf-rdp-share">{t("profile.rdpSharedFolder")}</label>
               <div class="flex gap-2">
                 <input
                   id="pf-rdp-share"
                   disabled={usesIron}
+                  aria-describedby={usesIron ? "pf-iron-limits" : undefined}
                   class="field font-mono text-xs"
                   dir="ltr"
                   bind:value={f.rdpSharedFolder}

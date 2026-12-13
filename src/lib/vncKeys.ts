@@ -87,6 +87,41 @@ export function mapCanvasPoint(
   };
 }
 
+export interface DesktopSlice {
+  ox: number;
+  oy: number;
+  vw: number;
+  vh: number;
+}
+
+/**
+ * Maps a pointer on a canvas that shows one slice (monitor) of a larger remote desktop.
+ * While a button is held the OS keeps sending moves to the window where the drag started, even
+ * over the next monitor's window, so a drag is clamped to the whole desktop instead of the slice:
+ * that lets a remote window be dragged from one monitor to another.
+ */
+export function mapSlicePoint(
+  clientX: number,
+  clientY: number,
+  rect: Pick<DOMRect, "left" | "top" | "width" | "height">,
+  slice: DesktopSlice,
+  desktopW: number,
+  desktopH: number,
+  dragging: boolean,
+): { x: number; y: number } {
+  if (!dragging || slice.vw <= 0 || slice.vh <= 0 || rect.width <= 0 || rect.height <= 0) {
+    const local = mapCanvasPoint(clientX, clientY, rect, slice.vw, slice.vh);
+    return { x: slice.ox + local.x, y: slice.oy + local.y };
+  }
+  // shortcut: outside the slice this uses the source window's scale, so with mixed-DPI monitors the
+  // point drifts until the button is released; map through each window's screen rect if that bites.
+  const x = slice.ox + Math.round(((clientX - rect.left) / rect.width) * slice.vw);
+  const y = slice.oy + Math.round(((clientY - rect.top) / rect.height) * slice.vh);
+  const maxX = Math.max(slice.ox + slice.vw, desktopW) - 1;
+  const maxY = Math.max(slice.oy + slice.vh, desktopH) - 1;
+  return { x: Math.max(0, Math.min(maxX, x)), y: Math.max(0, Math.min(maxY, y)) };
+}
+
 export interface RectTile {
   x: number;
   y: number;

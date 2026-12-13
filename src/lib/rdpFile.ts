@@ -11,6 +11,15 @@ export interface ParsedRdpFile {
   quality?: "lan" | "balanced" | "low";
   clipboard?: boolean;
   multiMonitor?: boolean;
+  /** Only "tls" maps: `enablecredsspsupport:i:0` turns NLA off; 1 is mstsc's default (auto). */
+  security?: "tls";
+  /** `gatewayhostname`, unless `gatewayusagemethod` says not to use it (0 or 4) */
+  gateway?: string;
+  printers?: boolean;
+  smartcards?: boolean;
+  adminSession?: boolean;
+  startProgram?: string;
+  loadBalanceInfo?: string;
 }
 
 export interface SerializeRdpFileOptions {
@@ -24,6 +33,13 @@ export interface SerializeRdpFileOptions {
   quality?: string | null;
   clipboard?: boolean | null;
   multiMonitor?: boolean | null;
+  security?: string | null;
+  gateway?: string | null;
+  printers?: boolean | null;
+  smartcards?: boolean | null;
+  adminSession?: boolean | null;
+  startProgram?: string | null;
+  loadBalanceInfo?: string | null;
 }
 
 const DEFAULT_RDP_PORT = 3389;
@@ -82,6 +98,12 @@ function parseIntValue(raw: string): number | null {
   return Number.isSafeInteger(n) ? n : null;
 }
 
+/** `:i:1` / `:i:0` as a boolean; anything else is undefined */
+function parseFlag(raw: string): boolean | undefined {
+  const n = parseIntValue(raw);
+  return n === 1 ? true : n === 0 ? false : undefined;
+}
+
 /** Parses Microsoft `.rdp` file content into structured connection options, or null if no valid host. */
 export function parseRdpFile(raw: string): ParsedRdpFile | null {
   // Strip UTF-8 / UTF-16 BOM if present
@@ -101,6 +123,10 @@ export function parseRdpFile(raw: string): ParsedRdpFile | null {
   let multiMonitor: boolean | undefined;
   let sessionBpp: number | undefined;
   let connectionType: number | undefined;
+  let credssp: number | undefined;
+  let gateway: string | undefined;
+  let gatewayUsage: number | undefined;
+  const extra: Pick<ParsedRdpFile, "printers" | "smartcards" | "adminSession" | "startProgram" | "loadBalanceInfo"> = {};
 
   for (const line of lines) {
     const trimmed = line.trim();
@@ -183,6 +209,32 @@ export function parseRdpFile(raw: string): ParsedRdpFile | null {
         if (n !== null) connectionType = n;
         break;
       }
+      case "enablecredsspsupport": {
+        const n = parseIntValue(value);
+        if (n !== null) credssp = n;
+        break;
+      }
+      case "gatewayhostname":
+        gateway = value.trim() || undefined;
+        break;
+      case "gatewayusagemethod":
+        gatewayUsage = parseIntValue(value) ?? undefined;
+        break;
+      case "redirectprinters":
+        extra.printers = parseFlag(value);
+        break;
+      case "redirectsmartcards":
+        extra.smartcards = parseFlag(value);
+        break;
+      case "administrative session":
+        extra.adminSession = parseFlag(value);
+        break;
+      case "alternate shell":
+        extra.startProgram = value.trim() || undefined;
+        break;
+      case "loadbalanceinfo":
+        extra.loadBalanceInfo = value.trim() || undefined;
+        break;
     }
   }
 
@@ -201,6 +253,11 @@ export function parseRdpFile(raw: string): ParsedRdpFile | null {
   if (scaleFactor !== undefined) result.scaleFactor = scaleFactor;
   if (clipboard !== undefined) result.clipboard = clipboard;
   if (multiMonitor !== undefined) result.multiMonitor = multiMonitor;
+  if (credssp === 0) result.security = "tls";
+  if (gateway && gatewayUsage !== 0 && gatewayUsage !== 4) result.gateway = gateway;
+  for (const [k, v] of Object.entries(extra)) {
+    if (v !== undefined) Object.assign(result, { [k]: v });
+  }
 
   if (sessionBpp === 16) {
     result.quality = "low";
@@ -265,6 +322,19 @@ export function serializeRdpFile(opts: SerializeRdpFileOptions): string {
   if (typeof opts.multiMonitor === "boolean") {
     lines.push(`use multimon:i:${opts.multiMonitor ? 1 : 0}`);
   }
+  if (opts.security === "tls") {
+    lines.push("enablecredsspsupport:i:0");
+  }
+  if (opts.gateway?.trim()) {
+    // 1: always use the gateway, as the profile does; mstsc honours the usage method only with the profile flag
+    lines.push(`gatewayhostname:s:${opts.gateway.trim()}`, "gatewayusagemethod:i:1", "gatewayprofileusagemethod:i:1");
+  }
+  // Written when off too: mstsc redirects printers and smart cards by default
+  if (typeof opts.printers === "boolean") lines.push(`redirectprinters:i:${opts.printers ? 1 : 0}`);
+  if (typeof opts.smartcards === "boolean") lines.push(`redirectsmartcards:i:${opts.smartcards ? 1 : 0}`);
+  if (opts.adminSession) lines.push("administrative session:i:1");
+  if (opts.startProgram?.trim()) lines.push(`alternate shell:s:${opts.startProgram.trim()}`);
+  if (opts.loadBalanceInfo?.trim()) lines.push(`loadbalanceinfo:s:${opts.loadBalanceInfo.trim()}`);
 
   return `${lines.join("\r\n")}\r\n`;
 }

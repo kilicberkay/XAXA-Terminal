@@ -114,6 +114,6 @@
   "desktop.nativeLaunched": "Dibuka di FreeRDP 3 ({bin})",
   "desktop.nativeUnavailable": "FreeRDP 3 tidak terpasang di sistem ini",
   "desktop.embeddedFallback": "Pengaturan ini menggunakan mesin bawaan",
-  "desktop.ironLimits": "IronRDP tidak mendukung berbagi mikrofon atau folder.",
+  "desktop.ironLimits": "Mesin IronRDP bawaan mengabaikan pengalihan perangkat, TLS lama, dan opsi sesi, serta tidak dapat menyambung melalui RD Gateway.",
   "desktop.lockRequested": "Permintaan penguncian dikirim"
 }

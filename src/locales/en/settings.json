@@ -170,7 +170,7 @@
   "settings.shortcutFmSwitchPane": "File manager: switch from the local to the remote pane (Tab in the remote pane leaves the file manager)",
   "settings.shortcutResetAll": "Reset all",
   "settings.shortcutsResetDone": "All shortcuts were reset to their defaults.",
-  "settings.desktopCaptures": "Remote desktop captures",
+  "settings.desktopCaptures": "Remote desktop (RDP/VNC)",
   "settings.desktopCapturesHelp": "Where RDP/VNC screenshots and video recordings are saved automatically. Leave empty for your OS Pictures and Videos folders.",
   "settings.captureFolder": "Save folder",
   "settings.captureFolderDefault": "System Pictures / Videos folder",
@@ -179,6 +179,10 @@
   "settings.desktopIdleMinutes": "{min} min",
   "settings.desktopIdleAction": "When idle",
   "settings.desktopScrollSpeed": "Scroll speed (RDP/VNC)",
+  "settings.desktopInvertScroll": "Invert scroll direction (RDP/VNC)",
+  "settings.desktopInvertScrollHelp": "Reverses wheel and touchpad scrolling in RDP/VNC sessions.",
+  "settings.desktopGpuVideo": "GPU video decoding (experimental, FreeRDP)",
+  "settings.desktopGpuVideoHelp": "Decodes H.264 on the GPU: lighter on the CPU, but fast scrolling may leave stale text. Applies to new connections.",
   "settings.desktopIdleLock": "Lock remote screen (Win+L)",
   "settings.desktopIdleDisconnect": "Disconnect session"
 }

@@ -113,6 +113,20 @@ export interface Profile {
   rdpHeight?: number | null;
   rdpScaleFactor?: number | null;
   rdpQuality?: "lan" | "balanced" | "low" | null;
+  /** "auto": NLA or TLS, whichever the server picks */
+  rdpSecurity?: "auto" | "nla" | "tls" | null;
+  /** Weak TLS for old servers (Windows 7 / Server 2008) */
+  rdpLegacyTls?: boolean | null;
+  /** FreeRDP 3 engine: RD Gateway "host[:port]" */
+  rdpGateway?: string | null;
+  /** Empty: the session account */
+  rdpPrinters?: boolean | null;
+  rdpSmartcards?: boolean | null;
+  /** Admin (console) session */
+  rdpAdminSession?: boolean | null;
+  /** Program started instead of the desktop (alternate shell) */
+  rdpStartProgram?: string | null;
+  rdpLoadBalanceInfo?: string | null;
   rdpClipboard?: boolean | null;
   rdpKeyboardLayout?: number | null;
   rdpAutoReconnect?: boolean | null;
@@ -287,6 +301,18 @@ export interface RdpConnectRequest {
   sharedFolder?: string;
   keyboardLayout?: number;
   enableServerPointer?: boolean;
+  /** FreeRDP 3 engine: H.264 as YUV planes to the WebGL renderer (default off: FreeRDP composes RGB) */
+  gpuVideo?: boolean | null;
+  security?: "auto" | "nla" | "tls";
+  legacyTls?: boolean;
+  gateway?: string;
+  printers?: boolean;
+  smartcards?: boolean;
+  adminSession?: boolean;
+  startProgram?: string;
+  loadBalanceInfo?: string;
+  /** FreeRDP 3 engine: monitor layout sent at connect (TS_UD_CS_MONITOR) */
+  monitors?: RdpMonitorInput[];
   profileId: string | null;
   secret: string | null;
   saveSecret: boolean;
@@ -362,6 +388,14 @@ export interface RdpNativeLaunchRequest {
   fullscreen?: boolean;
   autoReconnect?: boolean;
   sharedFolder?: string | null;
+  security?: "auto" | "nla" | "tls";
+  legacyTls?: boolean;
+  gateway?: string;
+  printers?: boolean;
+  smartcards?: boolean;
+  adminSession?: boolean;
+  startProgram?: string;
+  loadBalanceInfo?: string;
 }
 
 export type RdpNativeLaunchResult =
@@ -1132,6 +1166,7 @@ export const api = {
   rdpAttach: (connId: string, onFrame: (data: Uint8Array) => void) =>
     invoke<void>("rdp_attach", { connId, onFrame: outputChannel(onFrame) }),
   rdpRepaint: (connId: string) => invoke<void>("rdp_repaint", { connId }),
+  rdpSetOutputVisible: (connId: string, visible: boolean) => invoke<void>("rdp_set_output_visible", { connId, visible }),
   rdpEmbeddedEngine: () => invoke<"FreeRDP 3" | "IronRDP">("rdp_embedded_engine"),
   rdpWsAttach: (connId: string) => invoke<DesktopWsEndpoint>("rdp_ws_attach", { connId }),
   rdpAddMirror: (

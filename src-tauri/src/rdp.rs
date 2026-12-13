@@ -169,6 +169,33 @@ pub struct RdpConnectRequest {
     pub keyboard_layout: Option<u32>,
     #[serde(default)]
     pub enable_server_pointer: Option<bool>,
+    /// FreeRDP 3 engine: decode H.264 into YUV planes for the WebGL renderer (off: FreeRDP composes RGB).
+    #[serde(default)]
+    pub gpu_video: Option<bool>,
+    /// "auto" (NLA or TLS, the server picks), "nla" or "tls"; anything else is "auto".
+    #[serde(default)]
+    pub security: Option<String>,
+    /// Accept the weak TLS old servers (Windows 7 / Server 2008) offer.
+    #[serde(default)]
+    pub legacy_tls: Option<bool>,
+    /// FreeRDP 3 engine: RD Gateway "host[:port]" (port 443 by default).
+    #[serde(default)]
+    pub gateway: Option<String>,
+    #[serde(default)]
+    pub printers: Option<bool>,
+    #[serde(default)]
+    pub smartcards: Option<bool>,
+    /// Admin (console) session.
+    #[serde(default)]
+    pub admin_session: Option<bool>,
+    /// Program started instead of the desktop (alternate shell).
+    #[serde(default)]
+    pub start_program: Option<String>,
+    #[serde(default)]
+    pub load_balance_info: Option<String>,
+    /// FreeRDP 3 engine: monitor layout sent at connect (TS_UD_CS_MONITOR); Display Control still applies it later.
+    #[serde(default)]
+    pub monitors: Option<Vec<RdpMonitorInput>>,
 }
 
 impl Drop for RdpConnectRequest {
@@ -313,6 +340,7 @@ pub(crate) enum RdpControl {
     ClipboardSyncIfChanged(String),
     SetClipboard(bool),
     SetAudioMuted(bool),
+    SetOutputVisible(bool),
     StartRecord {
         path: String,
         reply: RecordReply,
@@ -661,6 +689,41 @@ pub(crate) fn decode_utf16le_nul(bytes: &[u8]) -> String {
     String::from_utf16_lossy(&units)
 }
 
+/// FreeRDP 3 only options of a connect request, validated. View-only sessions redirect no devices.
+fn freerdp_extras(
+    req: &mut RdpConnectRequest,
+    jump: bool,
+    view_only: bool,
+) -> CmdResult<FreeRdpExtras> {
+    let gateway = match optional_text(req.gateway.take(), 260, true)? {
+        Some(gw) => Some(
+            parse_gateway(&gw)
+                .map(|(h, p)| (h.to_string(), p))
+                .ok_or("err.profile.host")?,
+        ),
+        None => None,
+    };
+    if gateway.is_some() && jump {
+        return Err("err.rdp.gatewayJump".into());
+    }
+    Ok(FreeRdpExtras {
+        gateway,
+        printers: req.printers.unwrap_or(false) && !view_only,
+        smartcards: req.smartcards.unwrap_or(false) && !view_only,
+        admin_session: req.admin_session.unwrap_or(false),
+        start_program: optional_text(req.start_program.take(), 512, false)?,
+        load_balance_info: optional_text(req.load_balance_info.take(), 512, false)?,
+        monitors: connect_monitors(req.monitors.take()),
+    })
+}
+
+/// A layout the bridge cannot send would fail the whole connect: start single-monitor instead.
+fn connect_monitors(monitors: Option<Vec<RdpMonitorInput>>) -> Vec<RdpMonitorInput> {
+    monitors
+        .filter(|m| m.len() >= 2 && build_monitor_layout(m).is_ok())
+        .unwrap_or_default()
+}
+
 pub(crate) fn build_monitor_layout(
     monitors: &[RdpMonitorInput],
 ) -> Result<DisplayControlMonitorLayout, String> {
@@ -900,6 +963,56 @@ struct BuildConfigOpts<'a> {
     audio: Option<bool>,
     keyboard_layout: Option<u32>,
     enable_server_pointer: Option<bool>,
+    security: Option<&'a str>,
+}
+
+/// RD Gateway "host[:port]" as (host, port); port 443 by default. None when the value is not valid.
+/// An IPv6 literal without a port is taken as the host (several colons).
+pub(crate) fn parse_gateway(gateway: &str) -> Option<(&str, u16)> {
+    let gateway = gateway.trim();
+    let parse_port = |p: &str| p.parse().ok().filter(|p: &u16| *p != 0);
+    let (host, port) = if let Some(rest) = gateway.strip_prefix('[') {
+        // "[v6]" or "[v6]:port"
+        match rest.split_once(']')? {
+            (host, "") => (host, 443),
+            (host, port) => (host, parse_port(port.strip_prefix(':')?)?),
+        }
+    } else {
+        match gateway.split_once(':') {
+            Some((host, port)) if !port.contains(':') => (host, parse_port(port)?),
+            _ => (gateway, 443),
+        }
+    };
+    (gateway.chars().count() <= 260 && ssh::valid_host(host)).then_some((host, port))
+}
+
+/// Optional profile text (gateway account, start program, load balance info): trimmed, empty is None,
+/// at most `max` characters, no control characters. `no_comma`: it goes into xfreerdp's comma-separated /gateway.
+pub(crate) fn optional_text(
+    value: Option<String>,
+    max: usize,
+    no_comma: bool,
+) -> CmdResult<Option<String>> {
+    let value = value
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(String::from);
+    if value.as_deref().is_some_and(|v| {
+        v.chars().count() > max || v.chars().any(|c| c.is_control() || (no_comma && c == ','))
+    }) {
+        return Err("err.profile.host".into());
+    }
+    Ok(value)
+}
+
+/// Security protocols to offer as (TLS, NLA). Plain RDP security is never offered.
+pub(crate) fn security_protocols(security: Option<&str>) -> (bool, bool) {
+    match security.map(str::trim) {
+        Some("nla") => (false, true),
+        Some("tls") => (true, false),
+        _ => (true, true),
+    }
 }
 
 fn build_config(opts: BuildConfigOpts<'_>) -> connector::Config {
@@ -910,6 +1023,7 @@ fn build_config(opts: BuildConfigOpts<'_>) -> connector::Config {
     let (color_depth, lossy_compression, performance_flags) = quality_preset_config(opts.quality);
     let desktop_scale_factor = opts.scale_factor.unwrap_or(100).clamp(100, 500);
     let enable_server_pointer = opts.enable_server_pointer.unwrap_or(true);
+    let (enable_tls, enable_credssp) = security_protocols(opts.security);
 
     connector::Config {
         desktop_size: DesktopSize {
@@ -917,8 +1031,8 @@ fn build_config(opts: BuildConfigOpts<'_>) -> connector::Config {
             height: opts.height,
         },
         desktop_scale_factor,
-        enable_tls: true,
-        enable_credssp: true,
+        enable_tls,
+        enable_credssp,
         credentials: Credentials::UsernamePassword {
             username: opts.username,
             password: opts.password,
@@ -2137,6 +2251,8 @@ where
                         RdpControl::SetAudioMuted(muted) => {
                             audio_muted = muted;
                         }
+                        // shortcut: IronRDP keeps receiving updates for hidden tabs, send the Suppress Output PDU here if its CPU use matters
+                        RdpControl::SetOutputVisible(_) => {}
                         RdpControl::StartRecord { path, reply } => {
                             record_dirty = true;
                             let result = RdpRecorder::begin(&mut recorder, &path, image.width(), image.height());
@@ -2227,6 +2343,20 @@ async fn resolve_secret(
     (stored, false)
 }
 
+/// FreeRDP 3 engine only; IronRDP ignores them (the profile dialog says so).
+#[derive(Default)]
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) struct FreeRdpExtras {
+    /// (host, port)
+    pub(crate) gateway: Option<(String, u16)>,
+    pub(crate) printers: bool,
+    pub(crate) smartcards: bool,
+    pub(crate) admin_session: bool,
+    pub(crate) start_program: Option<String>,
+    pub(crate) load_balance_info: Option<String>,
+    pub(crate) monitors: Vec<RdpMonitorInput>,
+}
+
 pub(crate) struct ConnectOpts {
     pub(crate) host: String,
     pub(crate) port: u16,
@@ -2244,6 +2374,13 @@ pub(crate) struct ConnectOpts {
     pub(crate) shared_folder: Option<String>,
     pub(crate) keyboard_layout: Option<u32>,
     pub(crate) enable_server_pointer: Option<bool>,
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) gpu_video: bool,
+    pub(crate) security: Option<String>,
+    // shortcut: IronRDP ignores it (rustls has no TLS 1.0/1.1), add a fallback if old servers must work there
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) legacy_tls: bool,
+    pub(crate) extras: FreeRdpExtras,
     pub(crate) password: Zeroizing<String>,
     pub(crate) typed_secret: bool,
     pub(crate) save_secret: bool,
@@ -2278,6 +2415,10 @@ where
         shared_folder: _,
         keyboard_layout,
         enable_server_pointer,
+        gpu_video: _,
+        security,
+        legacy_tls: _,
+        extras: _,
         password,
         typed_secret,
         save_secret,
@@ -2297,6 +2438,7 @@ where
         audio,
         keyboard_layout,
         enable_server_pointer,
+        security: security.as_deref(),
     });
     let pin = crate::tls::cert_pin(rdp_cert_pin_key(&host, port)).await;
     let previous = pin.clone().unwrap_or_default();
@@ -2437,6 +2579,10 @@ pub async fn rdp_connect(
     let shared_folder = req.shared_folder.take().filter(|_| !view_only);
     let keyboard_layout = req.keyboard_layout;
     let enable_server_pointer = req.enable_server_pointer;
+    let gpu_video = req.gpu_video.unwrap_or(false);
+    let security = req.security.take();
+    let legacy_tls = req.legacy_tls.unwrap_or(false);
+    let extras = freerdp_extras(&mut req, jump_profile_id.is_some(), view_only)?;
 
     let (secret, typed_secret) =
         resolve_secret(&profile_id, &host, port, &username, provided_secret).await;
@@ -2459,6 +2605,10 @@ pub async fn rdp_connect(
         shared_folder,
         keyboard_layout,
         enable_server_pointer,
+        gpu_video,
+        security,
+        legacy_tls,
+        extras,
         password,
         typed_secret,
         save_secret,
@@ -2480,6 +2630,10 @@ pub async fn rdp_connect(
         .await;
     }
     {
+        // IronRDP cannot tunnel through an RD Gateway: connecting straight to the host would bypass it.
+        if opts.extras.gateway.is_some() {
+            return Err("err.rdp.gatewayIron".into());
+        }
         let fallback_addr = SocketAddr::from(([127, 0, 0, 1], 0));
         let mut opts = opts;
         if let Some(jump_id) = jump_profile_id {
@@ -2799,6 +2953,16 @@ pub fn rdp_embedded_engine() -> &'static str {
 #[tauri::command]
 pub fn rdp_repaint(state: State<'_, RdpManager>, conn_id: String) -> CmdResult<()> {
     state.send_control(&conn_id, RdpControl::RepaintFull { mirror_id: None })
+}
+
+/// Hidden tab: asks the server to stop (or resume) sending screen updates (Suppress Output PDU).
+#[tauri::command]
+pub fn rdp_set_output_visible(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    visible: bool,
+) -> CmdResult<()> {
+    state.send_control(&conn_id, RdpControl::SetOutputVisible(visible))
 }
 
 #[tauri::command]
@@ -4200,6 +4364,63 @@ mod tests {
     }
 
     #[test]
+    fn parse_gateway_splits_port_and_rejects_bad_hosts() {
+        assert_eq!(
+            parse_gateway("gw.example.com"),
+            Some(("gw.example.com", 443))
+        );
+        assert_eq!(
+            parse_gateway(" gw.example.com:8443 "),
+            Some(("gw.example.com", 8443))
+        );
+        assert_eq!(parse_gateway("2001:db8::1"), Some(("2001:db8::1", 443)));
+        assert_eq!(
+            parse_gateway("[2001:db8::1]:8443"),
+            Some(("2001:db8::1", 8443))
+        );
+        assert_eq!(parse_gateway("[2001:db8::1]"), Some(("2001:db8::1", 443)));
+        for bad in [
+            "",
+            ":443",
+            "gw.example.com:0",
+            "gw.example.com:",
+            "gw,u:x",
+            "gw.exa\u{1}mple.com",
+            "[2001:db8::1]8443",
+            "[2001:db8::1:443",
+        ] {
+            assert_eq!(parse_gateway(bad), None, "{bad:?}");
+        }
+        assert_eq!(parse_gateway(&"a".repeat(261)), None);
+    }
+
+    #[test]
+    fn optional_text_trims_caps_and_rejects_control_chars() {
+        assert_eq!(optional_text(None, 8, false), Ok(None));
+        assert_eq!(optional_text(Some("  ".into()), 8, false), Ok(None));
+        assert_eq!(
+            optional_text(Some(" a,b ".into()), 8, false),
+            Ok(Some("a,b".into()))
+        );
+        assert!(optional_text(Some("a,b".into()), 8, true).is_err());
+        assert!(optional_text(Some("a\tb".into()), 8, false).is_err());
+        assert!(optional_text(Some("ğ".repeat(9)), 8, false).is_err());
+        assert_eq!(
+            optional_text(Some("ğ".repeat(8)), 8, false),
+            Ok(Some("ğ".repeat(8)))
+        );
+    }
+
+    #[test]
+    fn security_protocols_never_drop_both_and_default_to_negotiation() {
+        assert_eq!(security_protocols(None), (true, true));
+        assert_eq!(security_protocols(Some("auto")), (true, true));
+        assert_eq!(security_protocols(Some("rdp")), (true, true));
+        assert_eq!(security_protocols(Some(" nla ")), (false, true));
+        assert_eq!(security_protocols(Some("tls")), (true, false));
+    }
+
+    #[test]
     fn request_result_json_shape_and_dimension_clamping() {
         // Dimension clamping & defaults
         assert_eq!(clamp_desktop_size(None, None), (1280, 720));
@@ -4219,9 +4440,33 @@ mod tests {
             "secret": "p@ss",
             "saveSecret": true,
             "jumpProfileId": "22222222-2222-4222-8222-222222222222",
-            "viewOnly": true
+            "viewOnly": true,
+            "gpuVideo": true,
+            "security": "tls",
+            "legacyTls": true,
+            "gateway": "gw.example.com:8443",
+            "printers": true,
+            "smartcards": true,
+            "adminSession": true,
+            "startProgram": "notepad.exe",
+            "loadBalanceInfo": "tsv://MS Terminal Services Plugin.1.Pool",
+            "monitors": [{ "left": -1920, "top": 0, "width": 1920, "height": 1080, "isPrimary": false }]
         }))
         .unwrap();
+        assert_eq!(req.gateway.as_deref(), Some("gw.example.com:8443"));
+        assert_eq!(
+            (req.printers, req.smartcards, req.admin_session),
+            (Some(true), Some(true), Some(true))
+        );
+        assert_eq!(req.start_program.as_deref(), Some("notepad.exe"));
+        assert_eq!(
+            req.load_balance_info.as_deref(),
+            Some("tsv://MS Terminal Services Plugin.1.Pool")
+        );
+        assert_eq!(req.monitors.as_ref().map(|m| m[0].left), Some(-1920));
+        assert_eq!(req.gpu_video, Some(true));
+        assert_eq!(req.security.as_deref(), Some("tls"));
+        assert_eq!(req.legacy_tls, Some(true));
         assert_eq!(req.host, "win.example.com");
         assert_eq!(req.port, 3389);
         assert_eq!(req.username, "Administrator");
@@ -4252,6 +4497,11 @@ mod tests {
         assert_eq!(min.height, None);
         assert!(!min.save_secret);
         assert!(!min.view_only);
+        assert_eq!(min.gpu_video, None);
+        assert_eq!(min.security, None);
+        assert_eq!(min.legacy_tls, None);
+        assert_eq!(min.gateway, None);
+        assert!(min.monitors.is_none());
 
         // RdpConnectResult tagged camelCase serialization
         let connected = serde_json::to_value(RdpConnectResult::Connected {
@@ -4282,6 +4532,66 @@ mod tests {
         assert_eq!(
             failed,
             serde_json::json!({ "status": "authFailed", "message": "bad password" })
+        );
+    }
+
+    #[test]
+    fn freerdp_extras_validates_and_drops_devices_in_view_only() {
+        let req = || -> RdpConnectRequest {
+            serde_json::from_value(serde_json::json!({
+                "host": "192.0.2.20",
+                "port": 3389,
+                "username": "admin",
+                "saveSecret": false,
+                "gateway": " gw.example.com:8443 ",
+                "printers": true,
+                "smartcards": true,
+                "adminSession": true,
+                "startProgram": " notepad.exe ",
+            }))
+            .unwrap()
+        };
+        let ex = freerdp_extras(&mut req(), false, false).unwrap();
+        assert_eq!(ex.gateway, Some(("gw.example.com".into(), 8443)));
+        assert!(ex.printers && ex.smartcards && ex.admin_session);
+        assert_eq!(ex.start_program.as_deref(), Some("notepad.exe"));
+        let ex = freerdp_extras(&mut req(), false, true).unwrap();
+        assert!(!ex.printers && !ex.smartcards);
+        assert_eq!(
+            freerdp_extras(&mut req(), true, false).err().as_deref(),
+            Some("err.rdp.gatewayJump")
+        );
+        let mut bad = req();
+        bad.gateway = Some("gw,x".into());
+        assert_eq!(
+            freerdp_extras(&mut bad, false, false).err().as_deref(),
+            Some("err.profile.host")
+        );
+    }
+
+    #[test]
+    fn connect_monitors_drops_layouts_the_bridge_cannot_send() {
+        let mon = |left: i32, width: u32| RdpMonitorInput {
+            left,
+            top: 0,
+            width,
+            height: 1080,
+            is_primary: left == 0,
+            scale_factor: None,
+        };
+        assert_eq!(connect_monitors(None).len(), 0);
+        assert_eq!(connect_monitors(Some(vec![mon(0, 1920)])).len(), 0);
+        assert_eq!(
+            connect_monitors(Some(vec![mon(0, 1920), mon(1920, 1920)])).len(),
+            2
+        );
+        assert_eq!(
+            connect_monitors(Some((0..17).map(|i| mon(i * 1920, 1920)).collect())).len(),
+            0
+        );
+        assert_eq!(
+            connect_monitors(Some(vec![mon(0, 1920), mon(1920, 100)])).len(),
+            0
         );
     }
 

@@ -286,6 +286,68 @@ describe("connected", () => {
     expect(tab.connId).toBe("r1");
   });
 
+  it("RDP profiles pass the FreeRDP 3 options to both engines and the monitor layout at connect", async () => {
+    const advanced = {
+      rdpGateway: "gw.example.com:8443",
+      rdpPrinters: true,
+      rdpSmartcards: true,
+      rdpAdminSession: true,
+      rdpStartProgram: "notepad.exe",
+      rdpLoadBalanceInfo: "tsv://MS Terminal Services Plugin.1.Pool",
+    };
+    const sent = {
+      gateway: "gw.example.com:8443",
+      printers: true,
+      smartcards: true,
+      adminSession: true,
+      startProgram: "notepad.exe",
+      loadBalanceInfo: "tsv://MS Terminal Services Plugin.1.Pool",
+    };
+    const rdp: Profile = { ...jump, id: "r", protocol: "rdp", host: "192.0.2.30", port: 3389, rdpMultiMonitor: true, ...advanced };
+    a.app.profiles = [rdp];
+    a.io.handlers.desktop_list_monitors = () => [
+      { index: 0, name: "A", x: -1920, y: 0, width: 1920, height: 1080, scaleFactor: 1, isPrimary: false },
+      { index: 1, name: "B", x: 0, y: 0, width: 2560, height: 1440, scaleFactor: 1.5, isPrimary: true },
+    ];
+    a.io.handlers.rdp_connect = () => ({ status: "connected", connId: "r1", width: 4480, height: 1440, name: "rdp" });
+    await a.openProfile(rdp);
+    const req = a.io.of("rdp_connect")[0]!.req as Record<string, unknown>;
+    expect(req).toMatchObject(sent);
+    expect(req.monitors).toEqual([
+      { left: -1920, top: 0, width: 1920, height: 1080, isPrimary: false, scaleFactor: 100 },
+      { left: 0, top: 0, width: 2560, height: 1440, isPrimary: true, scaleFactor: 150 },
+    ]);
+    // Asked again at every connect, never kept in the tab's request
+    expect(a.app.tabs[0]!.rdpReq).not.toHaveProperty("monitors");
+    expect(a.app.tabs[0]!.rdpConnectMonitors).toBe(true);
+
+    // A tab reconnecting in the background does not take the layout (it would not open monitor windows)
+    const bg = a.app.tabs[0]!;
+    a.app.activeId = "other";
+    await a.connectRdpTab(bg);
+    expect(a.io.of("rdp_connect").at(-1)!.req).not.toHaveProperty("monitors");
+    expect(bg.rdpConnectMonitors).toBe(false);
+    a.app.activeId = bg.id;
+
+    // A single monitor sends no layout
+    a.io.handlers.desktop_list_monitors = () => [{ index: 0, name: "A", x: 0, y: 0, width: 1920, height: 1080, scaleFactor: 1, isPrimary: true }];
+    await a.openProfile(rdp);
+    expect(a.io.of("rdp_connect")).toHaveLength(3);
+    expect(a.io.of("rdp_connect")[2]!.req).not.toHaveProperty("monitors");
+
+    a.io.handlers.rdp_native_launch = () => ({ status: "launched", binary: "/usr/bin/xfreerdp3" });
+    await a.openProfile({ ...rdp, rdpEngine: "freerdp" });
+    expect(a.io.of("rdp_native_launch")[0]!.req).toMatchObject(sent);
+  });
+
+  it("rdpMonitorInputs makes the first monitor primary when none is flagged", () => {
+    const mon = (x: number) => ({ index: x, name: "M", x, y: 0, width: 1280, height: 1024, scaleFactor: 0, isPrimary: false });
+    expect(a.rdpMonitorInputs([mon(0), mon(1280)]).map((m) => [m.isPrimary, m.scaleFactor])).toEqual([
+      [true, 100],
+      [false, 100],
+    ]);
+  });
+
   it("an FTP disconnect pauses the queue and Reconnect moves it to the new connection", async () => {
     a.io.handlers.ftp_connect = () => "ftp1";
     a.io.handlers.ftp_disconnect = () => null;

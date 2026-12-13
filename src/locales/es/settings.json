@@ -170,7 +170,7 @@
   "settings.shortcutFmSwitchPane": "Gestor de archivos: pasar del panel local al remoto (Tab en el panel remoto sale del gestor de archivos)",
   "settings.shortcutResetAll": "Restablecer todo",
   "settings.shortcutsResetDone": "Todos los atajos se restablecieron a sus valores predeterminados.",
-  "settings.desktopCaptures": "Capturas de escritorio remoto",
+  "settings.desktopCaptures": "Escritorio remoto (RDP/VNC)",
   "settings.desktopCapturesHelp": "Dónde se guardan automáticamente las capturas de pantalla y grabaciones de vídeo de RDP/VNC. Déjalo vacío para usar las carpetas Imágenes y Vídeos del sistema.",
   "settings.captureFolder": "Carpeta de guardado",
   "settings.captureFolderDefault": "Carpeta Imágenes / Vídeos del sistema",
@@ -179,6 +179,10 @@
   "settings.desktopIdleMinutes": "{min} min",
   "settings.desktopIdleAction": "Al quedar inactivo",
   "settings.desktopScrollSpeed": "Velocidad de desplazamiento (RDP/VNC)",
+  "settings.desktopInvertScroll": "Invertir dirección de desplazamiento (RDP/VNC)",
+  "settings.desktopInvertScrollHelp": "Invierte el desplazamiento con la rueda y el panel táctil en sesiones RDP/VNC.",
+  "settings.desktopGpuVideo": "Decodificación de vídeo por GPU (experimental, FreeRDP)",
+  "settings.desktopGpuVideoHelp": "Decodifica H.264 en la GPU: menos carga de CPU, pero el desplazamiento rápido puede dejar texto antiguo. Se aplica a nuevas conexiones.",
   "settings.desktopIdleLock": "Bloquear pantalla remota (Win+L)",
   "settings.desktopIdleDisconnect": "Desconectar sesión"
 }

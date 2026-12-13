@@ -114,6 +114,6 @@
   "desktop.nativeLaunched": "Ouvert dans FreeRDP 3 ({bin})",
   "desktop.nativeUnavailable": "FreeRDP 3 n’est pas installé sur ce système",
   "desktop.embeddedFallback": "Ces réglages utilisent le moteur intégré",
-  "desktop.ironLimits": "IronRDP ne prend pas en charge le partage du micro ou des dossiers.",
+  "desktop.ironLimits": "Le moteur IronRDP intégré ignore la redirection de périphériques, l'ancien TLS et les options de session, et ne peut pas se connecter via une passerelle RD.",
   "desktop.lockRequested": "Demande de verrouillage envoyée"
 }

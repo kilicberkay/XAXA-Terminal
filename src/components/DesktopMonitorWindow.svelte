@@ -8,8 +8,8 @@
   import { DesktopCanvasRenderer } from "../lib/desktopRenderer";
   import { t } from "../lib/i18n.svelte";
   import { codeToRdpScancode, isLocalShortcut, type RdpScancode } from "../lib/rdpScancodes";
-  import { settings } from "../lib/settings.svelte";
-  import { decodeVncFrame, mapCanvasPoint, rdpWheelEvents, WheelAccumulator, yuvPlanesToRgba } from "../lib/vncKeys";
+  import { desktopWheelSpeed } from "../lib/settings.svelte";
+  import { decodeVncFrame, mapSlicePoint, rdpWheelEvents, WheelAccumulator, yuvPlanesToRgba } from "../lib/vncKeys";
   import Icon from "./Icon.svelte";
 
   let {
@@ -88,6 +88,9 @@
   let rendererOwner: HTMLCanvasElement | null = null;
   let gpuFbW = 0;
   let gpuFbH = 0;
+  /** Whole remote desktop size, from the backend's resize frames; bounds a drag into another monitor. */
+  let desktopW = 0;
+  let desktopH = 0;
   let pendingMove: { clientX: number; clientY: number; buttons: number } | null = null;
   let moveRafId: number | null = null;
 
@@ -198,6 +201,10 @@
   function applyFrame(data: Uint8Array): void {
     const frame = decodeVncFrame(data);
     if (closed || !frame || !canvasEl) return;
+    if (frame.op === 3) {
+      desktopW = frame.w;
+      desktopH = frame.h;
+    }
     if (frame.op === 2) checkCopySource(frame.srcX, frame.srcY, frame.w, frame.h);
 
     const r = getGpuRenderer();
@@ -298,13 +305,10 @@
     }
   }
 
-  function toVirtualPoint(clientX: number, clientY: number): { x: number; y: number } {
+  function toVirtualPoint(clientX: number, clientY: number, dragging: boolean): { x: number; y: number } {
     if (!canvasEl) return { x: Math.max(0, Math.round(ox)), y: Math.max(0, Math.round(oy)) };
-    const { x: localX, y: localY } = mapCanvasPoint(clientX, clientY, canvasEl.getBoundingClientRect(), vw, vh);
-    return {
-      x: Math.max(0, Math.round(ox + localX)),
-      y: Math.max(0, Math.round(oy + localY)),
-    };
+    const slice = { ox: Math.max(0, Math.round(ox)), oy: Math.max(0, Math.round(oy)), vw, vh };
+    return mapSlicePoint(clientX, clientY, canvasEl.getBoundingClientRect(), slice, desktopW, desktopH, dragging);
   }
 
   let dragPoint: { x: number; y: number } | null = null;
@@ -325,8 +329,10 @@
   function sendPointer(clientX: number, clientY: number, buttons: number, wheelDelta = 0, wheelX = 0): void {
     if (closed || controls.viewOnly) return;
     reportActivity();
+    // The release of a drag is still part of it: it must land where the pointer is, not at the slice edge.
+    const dragging = buttons !== 0 || dragPoint !== null;
     dragPoint = buttons ? { x: clientX, y: clientY } : null;
-    const { x, y } = toVirtualPoint(clientX, clientY);
+    const { x, y } = toVirtualPoint(clientX, clientY, dragging);
     api.rdpPointer(connId, x, y, buttons, wheelDelta, wheelX || undefined).catch(() => {});
   }
 
@@ -380,7 +386,7 @@
     e.preventDefault();
     cancelPendingMove();
     const buttons = e.buttons & 0x1f;
-    for (const [vy, vx] of rdpWheelEvents(wheel, e, settings.desktopScrollSpeed)) {
+    for (const [vy, vx] of rdpWheelEvents(wheel, e, desktopWheelSpeed())) {
       sendPointer(e.clientX, e.clientY, buttons, vy, vx);
     }
   }
@@ -548,6 +554,8 @@
 
 <svelte:window onblur={releasePointer} onmouseup={(e) => {
   if (dragPoint && e.target !== canvasEl) onMouseUp(e);
+}} onmousemove={(e) => {
+  if (dragPoint && e.target !== canvasEl) onMouseMove(e);
 }} />
 
 <div bind:this={viewportEl} class="relative flex h-screen w-screen items-center justify-center overflow-hidden bg-black select-none">

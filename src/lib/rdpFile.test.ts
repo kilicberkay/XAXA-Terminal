@@ -158,4 +158,58 @@ describe("rdpFile", () => {
       quality: "balanced",
     });
   });
+
+  it("maps enablecredsspsupport:i:0 to TLS security and only TLS back", () => {
+    const tls = serializeRdpFile({ host: "192.0.2.7", security: "tls" });
+    expect(tls).toContain("enablecredsspsupport:i:0\r\n");
+    expect(parseRdpFile(tls)?.security).toBe("tls");
+
+    for (const security of ["auto", "nla", null]) {
+      expect(serializeRdpFile({ host: "192.0.2.7", security })).not.toContain("enablecredsspsupport");
+    }
+    expect(parseRdpFile("full address:s:192.0.2.7\r\nenablecredsspsupport:i:1\r\n")?.security).toBeUndefined();
+  });
+
+  it("round-trips RD Gateway, printer, smart card, admin session, alternate shell and load balance info", () => {
+    const text = serializeRdpFile({
+      host: "192.0.2.7",
+      gateway: " gw.example.com:8443 ",
+      printers: true,
+      smartcards: false,
+      adminSession: true,
+      startProgram: "C:\\Tools\\app.exe /x",
+      loadBalanceInfo: "tsv://MS Terminal Services Plugin.1.Pool",
+    });
+    for (const line of [
+      "gatewayhostname:s:gw.example.com:8443",
+      "gatewayusagemethod:i:1",
+      "gatewayprofileusagemethod:i:1",
+      "redirectprinters:i:1",
+      "redirectsmartcards:i:0",
+      "administrative session:i:1",
+      "alternate shell:s:C:\\Tools\\app.exe /x",
+      "loadbalanceinfo:s:tsv://MS Terminal Services Plugin.1.Pool",
+    ]) {
+      expect(text).toContain(`${line}\r\n`);
+    }
+    expect(parseRdpFile(text)).toMatchObject({
+      gateway: "gw.example.com:8443",
+      printers: true,
+      smartcards: false,
+      adminSession: true,
+      startProgram: "C:\\Tools\\app.exe /x",
+      loadBalanceInfo: "tsv://MS Terminal Services Plugin.1.Pool",
+    });
+
+    // Unset options are not written (admin session only when on)
+    const plain = serializeRdpFile({ host: "192.0.2.7", gateway: "  ", adminSession: false, startProgram: null });
+    expect(plain).not.toMatch(/gateway|administrative|alternate shell|loadbalanceinfo|redirectprinters|redirectsmartcards/);
+    expect(parseRdpFile(plain)).toEqual({ host: "192.0.2.7", port: 3389 });
+
+    // A gateway the file says not to use is not imported
+    for (const usage of [0, 4]) {
+      expect(parseRdpFile(`full address:s:192.0.2.7\r\ngatewayhostname:s:gw.example.com\r\ngatewayusagemethod:i:${usage}\r\n`)?.gateway).toBeUndefined();
+    }
+    expect(parseRdpFile("full address:s:192.0.2.7\r\ngatewayhostname:s:gw.example.com\r\ngatewayusagemethod:i:2\r\n")?.gateway).toBe("gw.example.com");
+  });
 });

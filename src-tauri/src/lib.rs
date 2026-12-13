@@ -872,6 +872,7 @@ pub fn run() {
             rdp::rdp_attach,
             rdp::rdp_ws_attach,
             rdp::rdp_repaint,
+            rdp::rdp_set_output_visible,
             rdp::rdp_embedded_engine,
             rdp::rdp_add_mirror,
             rdp::rdp_remove_mirror,

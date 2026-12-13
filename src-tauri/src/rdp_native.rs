@@ -55,6 +55,24 @@ pub struct RdpNativeLaunchRequest {
     pub auto_reconnect: Option<bool>,
     #[serde(default)]
     pub shared_folder: Option<String>,
+    /// "auto" | "nla" | "tls"; plain RDP security is never offered.
+    #[serde(default)]
+    pub security: Option<String>,
+    #[serde(default)]
+    pub legacy_tls: Option<bool>,
+    /// RD Gateway "host[:port]"
+    #[serde(default)]
+    pub gateway: Option<String>,
+    #[serde(default)]
+    pub printers: Option<bool>,
+    #[serde(default)]
+    pub smartcards: Option<bool>,
+    #[serde(default)]
+    pub admin_session: Option<bool>,
+    #[serde(default)]
+    pub start_program: Option<String>,
+    #[serde(default)]
+    pub load_balance_info: Option<String>,
 }
 
 impl Drop for RdpNativeLaunchRequest {
@@ -89,6 +107,10 @@ pub(crate) struct LaunchArgs {
     pub auto_reconnect: Option<bool>,
     pub shared_folder: Option<String>,
     pub cert_pin: Option<String>,
+    pub security: Option<String>,
+    pub legacy_tls: Option<bool>,
+    /// Validated like the embedded request; `monitors` is unused (xfreerdp's /multimon finds them).
+    pub extras: crate::rdp::FreeRdpExtras,
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -229,6 +251,41 @@ pub(crate) fn build_freerdp_args(opts: &LaunchArgs) -> Vec<String> {
     if opts.auto_reconnect.unwrap_or(false) {
         args.push("+auto-reconnect".to_string());
     }
+    // Same choice as the embedded engines: never fall back to plain RDP security.
+    args.push(
+        match crate::rdp::security_protocols(opts.security.as_deref()) {
+            (false, true) => "/sec:nla".to_string(),
+            (true, false) => "/sec:tls".to_string(),
+            _ => "/sec:rdp:off".to_string(),
+        },
+    );
+    if opts.legacy_tls.unwrap_or(false) {
+        args.push("/tls:seclevel:0".to_string());
+    }
+
+    let ex = &opts.extras;
+    if let Some((host, port)) = &ex.gateway {
+        // No password here: the gateway gets the session credentials read from stdin.
+        args.push(format!(
+            "/gateway:g:{}",
+            crate::ftp::format_addr(host, *port)
+        ));
+    }
+    if ex.printers {
+        args.push("/printer".to_string());
+    }
+    if ex.smartcards {
+        args.push("/smartcard".to_string());
+    }
+    if ex.admin_session {
+        args.push("+admin".to_string());
+    }
+    if let Some(shell) = &ex.start_program {
+        args.push(format!("/shell:{shell}"));
+    }
+    if let Some(info) = &ex.load_balance_info {
+        args.push(format!("/load-balance-info:{info}"));
+    }
 
     if let Some(folder) = opts
         .shared_folder
@@ -323,6 +380,27 @@ pub async fn rdp_native_launch(
     let port = req.port;
     let profile_id = req.profile_id.take().filter(|s| !s.trim().is_empty());
     let jump_profile_id = req.jump_profile_id.take().filter(|s| !s.trim().is_empty());
+    let text = crate::rdp::optional_text;
+    let gateway = match text(req.gateway.take(), 260, true)? {
+        Some(gw) => Some(
+            crate::rdp::parse_gateway(&gw)
+                .map(|(h, p)| (h.to_string(), p))
+                .ok_or("err.profile.host")?,
+        ),
+        None => None,
+    };
+    if gateway.is_some() && jump_profile_id.is_some() {
+        return Err("err.rdp.gatewayJump".into());
+    }
+    let extras = crate::rdp::FreeRdpExtras {
+        gateway,
+        printers: req.printers.unwrap_or(false),
+        smartcards: req.smartcards.unwrap_or(false),
+        admin_session: req.admin_session.unwrap_or(false),
+        start_program: text(req.start_program.take(), 512, false)?,
+        load_balance_info: text(req.load_balance_info.take(), 512, false)?,
+        monitors: Vec::new(),
+    };
     let provided_secret = req.secret.take().map(Zeroizing::new);
     let save_secret = req.save_secret;
 
@@ -416,6 +494,9 @@ pub async fn rdp_native_launch(
         auto_reconnect: req.auto_reconnect,
         shared_folder: req.shared_folder.take(),
         cert_pin,
+        security: req.security.take(),
+        legacy_tls: req.legacy_tls,
+        extras,
     });
 
     let mut cmd = tokio::process::Command::new(&binary);
@@ -545,6 +626,9 @@ mod tests {
             auto_reconnect: Some(true),
             shared_folder: Some("/home/user/share".into()),
             cert_pin: None,
+            security: None,
+            legacy_tls: None,
+            extras: Default::default(),
         }
     }
 
@@ -573,6 +657,69 @@ mod tests {
         // In multimon mode, explicit /w and /h are omitted
         assert!(!args.iter().any(|a| a.starts_with("/w:")));
         assert!(!args.iter().any(|a| a.starts_with("/h:")));
+    }
+
+    #[test]
+    fn build_freerdp_args_never_offers_plain_rdp_security() {
+        let mut opts = sample_args();
+        let sec = |opts: &LaunchArgs| {
+            build_freerdp_args(opts)
+                .into_iter()
+                .filter(|a| a.starts_with("/sec") || a.starts_with("/tls"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sec(&opts), ["/sec:rdp:off"]);
+        opts.security = Some("nla".into());
+        assert_eq!(sec(&opts), ["/sec:nla"]);
+        opts.security = Some("tls".into());
+        opts.legacy_tls = Some(true);
+        assert_eq!(sec(&opts), ["/sec:tls", "/tls:seclevel:0"]);
+        opts.security = Some("rdp".into());
+        opts.legacy_tls = None;
+        assert_eq!(sec(&opts), ["/sec:rdp:off"]);
+    }
+
+    #[test]
+    fn build_freerdp_args_adds_gateway_devices_and_session_options() {
+        let mut opts = sample_args();
+        let base = build_freerdp_args(&opts);
+        assert!(!base.iter().any(|a| a.starts_with("/gateway")
+            || a == "/printer"
+            || a == "/smartcard"
+            || a == "+admin"
+            || a.starts_with("/shell")
+            || a.starts_with("/load-balance-info")));
+
+        opts.extras = crate::rdp::FreeRdpExtras {
+            gateway: Some(("gw.example.com".into(), 443)),
+            printers: true,
+            smartcards: true,
+            admin_session: true,
+            start_program: Some("C:\\Tools\\app.exe /x".into()),
+            load_balance_info: Some("tsv://MS Terminal Services Plugin.1.Pool".into()),
+            ..Default::default()
+        };
+        let args = build_freerdp_args(&opts);
+        for want in [
+            "/gateway:g:gw.example.com:443",
+            "/printer",
+            "/smartcard",
+            "+admin",
+            "/shell:C:\\Tools\\app.exe /x",
+            "/load-balance-info:tsv://MS Terminal Services Plugin.1.Pool",
+        ] {
+            assert!(args.iter().any(|a| a == want), "{want} missing in {args:?}");
+        }
+
+        // The gateway takes the session credentials, never a password on the command line
+        opts.extras.gateway = Some(("192.0.2.10".into(), 8443));
+        let args = build_freerdp_args(&opts);
+        assert!(args.contains(&"/gateway:g:192.0.2.10:8443".to_string()));
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.starts_with("/p:") || a.contains(",p:"))
+        );
     }
 
     #[test]

@@ -189,6 +189,27 @@ pub struct ProfileInput {
     pub rdp_scale_factor: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rdp_quality: Option<String>,
+    /// "auto" (NLA or TLS, the server picks), "nla" or "tls"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_security: Option<String>,
+    /// Weak TLS for old servers (Windows 7 / Server 2008)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_legacy_tls: Option<bool>,
+    /// FreeRDP 3 engine: RD Gateway "host[:port]"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_gateway: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_printers: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_smartcards: Option<bool>,
+    /// Admin (console) session
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_admin_session: Option<bool>,
+    /// Program started instead of the desktop (alternate shell)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_start_program: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_load_balance_info: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rdp_clipboard: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -283,6 +304,7 @@ pub(crate) fn validate_with_embedded_key(
     p.webdav_path = trimmed(&p.webdav_path);
     p.rdp_domain = trimmed(&p.rdp_domain);
     p.rdp_quality = trimmed(&p.rdp_quality);
+    p.rdp_security = trimmed(&p.rdp_security);
     p.rdp_engine = trimmed(&p.rdp_engine);
     p.rdp_shared_folder = trimmed(&p.rdp_shared_folder);
     p.wol_mac = trimmed(&p.wol_mac);
@@ -378,6 +400,19 @@ pub(crate) fn validate_with_embedded_key(
     {
         return Err("err.profile.host".into());
     }
+    p.rdp_gateway = crate::rdp::optional_text(p.rdp_gateway.take(), 260, true)?;
+    p.rdp_start_program = crate::rdp::optional_text(p.rdp_start_program.take(), 512, false)?;
+    p.rdp_load_balance_info =
+        crate::rdp::optional_text(p.rdp_load_balance_info.take(), 512, false)?;
+    if p.rdp_gateway
+        .as_deref()
+        .is_some_and(|gw| crate::rdp::parse_gateway(gw).is_none())
+    {
+        return Err("err.profile.host".into());
+    }
+    if p.rdp_gateway.is_some() && p.jump_profile_id.is_some() {
+        return Err("err.rdp.gatewayJump".into());
+    }
     if p.rdp_width.is_some_and(|w| !(200..=8192).contains(&w))
         || p.rdp_height.is_some_and(|h| !(200..=8192).contains(&h))
         || p.rdp_scale_factor
@@ -385,6 +420,9 @@ pub(crate) fn validate_with_embedded_key(
         || p.rdp_quality
             .as_deref()
             .is_some_and(|q| !matches!(q, "lan" | "balanced" | "low"))
+        || p.rdp_security
+            .as_deref()
+            .is_some_and(|sec| !matches!(sec, "auto" | "nla" | "tls"))
         || p.rdp_engine
             .as_deref()
             .is_some_and(|e| !matches!(e, "embedded" | "freerdp"))
@@ -937,6 +975,14 @@ mod tests {
             rdp_height: None,
             rdp_scale_factor: None,
             rdp_quality: None,
+            rdp_security: None,
+            rdp_legacy_tls: None,
+            rdp_gateway: None,
+            rdp_printers: None,
+            rdp_smartcards: None,
+            rdp_admin_session: None,
+            rdp_start_program: None,
+            rdp_load_balance_info: None,
             rdp_clipboard: None,
             rdp_keyboard_layout: None,
             rdp_auto_reconnect: None,
@@ -1959,6 +2005,8 @@ mod tests {
         p.rdp_height = Some(1080);
         p.rdp_scale_factor = Some(150);
         p.rdp_quality = Some("  lan  ".into());
+        p.rdp_security = Some("  tls  ".into());
+        p.rdp_legacy_tls = Some(true);
         p.rdp_clipboard = Some(true);
         p.rdp_keyboard_layout = Some(0x0409);
         p.rdp_auto_reconnect = Some(true);
@@ -1981,6 +2029,8 @@ mod tests {
         assert_eq!(v["rdpHeight"], 1080);
         assert_eq!(v["rdpScaleFactor"], 150);
         assert_eq!(v["rdpQuality"], "lan");
+        assert_eq!(v["rdpSecurity"], "tls");
+        assert_eq!(v["rdpLegacyTls"], true);
         assert_eq!(v["rdpClipboard"], true);
         assert_eq!(v["rdpKeyboardLayout"], 0x0409);
         assert_eq!(v["rdpAutoReconnect"], true);
@@ -2006,6 +2056,62 @@ mod tests {
         let mut bad_q = p.clone();
         bad_q.rdp_quality = Some("ultra".into());
         assert_eq!(validate(&mut bad_q).unwrap_err(), "err.profile.host");
+
+        // Plain RDP security is not offered
+        let mut bad_sec = p.clone();
+        bad_sec.rdp_security = Some("rdp".into());
+        assert_eq!(validate(&mut bad_sec).unwrap_err(), "err.profile.host");
+
+        // RD Gateway and the other FreeRDP 3 options
+        let mut adv = p.clone();
+        adv.rdp_gateway = Some("  gw.example.com:8443  ".into());
+        adv.rdp_printers = Some(true);
+        adv.rdp_smartcards = Some(true);
+        adv.rdp_admin_session = Some(true);
+        adv.rdp_start_program = Some(" C:\\Tools\\app.exe /x ".into());
+        adv.rdp_load_balance_info = Some("tsv://MS Terminal Services Plugin.1.Pool".into());
+        validate(&mut adv).unwrap();
+        assert_eq!(adv.rdp_gateway.as_deref(), Some("gw.example.com:8443"));
+        assert_eq!(
+            adv.rdp_start_program.as_deref(),
+            Some("C:\\Tools\\app.exe /x")
+        );
+        let v = serde_json::to_value(&adv).unwrap();
+        assert_eq!(v["rdpGateway"], "gw.example.com:8443");
+        assert_eq!(v["rdpPrinters"], true);
+        assert_eq!(v["rdpSmartcards"], true);
+        assert_eq!(v["rdpAdminSession"], true);
+        assert_eq!(
+            v["rdpLoadBalanceInfo"],
+            "tsv://MS Terminal Services Plugin.1.Pool"
+        );
+        for gw in [
+            "gw.exa\nmple.com",
+            "gw.example.com:0",
+            "gw.example.com:x",
+            "gw,p:x.example.com",
+            "gw.example.com:99999",
+        ] {
+            let mut bad = p.clone();
+            bad.rdp_gateway = Some(gw.into());
+            assert_eq!(
+                validate(&mut bad).unwrap_err(),
+                "err.profile.host",
+                "{gw:?}"
+            );
+        }
+        let mut bad_gw_len = p.clone();
+        bad_gw_len.rdp_gateway = Some("a".repeat(261));
+        assert_eq!(validate(&mut bad_gw_len).unwrap_err(), "err.profile.host");
+        let mut bad_shell = p.clone();
+        bad_shell.rdp_start_program = Some("a".repeat(513));
+        assert_eq!(validate(&mut bad_shell).unwrap_err(), "err.profile.host");
+        let mut bad_lb = p.clone();
+        bad_lb.rdp_load_balance_info = Some("pool\u{7}".into());
+        assert_eq!(validate(&mut bad_lb).unwrap_err(), "err.profile.host");
+        let mut gw_jump = adv.clone();
+        gw_jump.jump_profile_id = Some("22222222-2222-4222-8222-222222222222".into());
+        assert_eq!(validate(&mut gw_jump).unwrap_err(), "err.rdp.gatewayJump");
 
         let mut bad_eng = p.clone();
         bad_eng.rdp_engine = Some("mstsc".into());

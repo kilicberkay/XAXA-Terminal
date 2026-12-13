@@ -276,6 +276,36 @@ describe("DesktopMonitorWindow", () => {
     ]);
   });
 
+  it("a drag that leaves the canvas continues into the next monitor; hover stays clamped to the slice", async () => {
+    const m = mockApi({ rdp_add_mirror: () => undefined, rdp_remove_mirror: () => undefined, rdp_pointer: () => undefined });
+    const { container } = render(DesktopMonitorWindow, { connId: "rdp-3", idx: 1, ox: 1920, oy: 0, vw: 1280, vh: 720 });
+    const canvas = container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement;
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      left: 100, top: 50, right: 740, bottom: 410, width: 640, height: 360, x: 100, y: 50, toJSON: () => ({}),
+    });
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      cb(16);
+      return 1;
+    });
+    try {
+      await fireEvent.mouseDown(canvas, { clientX: 200, clientY: 100, buttons: 1 });
+      // The OS keeps sending the drag to this window: clientX=0 is 100 CSS px left of the canvas = 200 remote px
+      await fireEvent.mouseMove(window, { clientX: 0, clientY: 100, buttons: 1 });
+      expect(m.argsOf("rdp_pointer").slice(-1)).toEqual([{ connId: "rdp-3", x: 1720, y: 100, buttons: 1, wheelDelta: 0 }]);
+      // The drop lands where the pointer is, not at the slice edge
+      await fireEvent.mouseUp(window, { clientX: 0, clientY: 100, buttons: 0 });
+      expect(m.argsOf("rdp_pointer").slice(-1)).toEqual([{ connId: "rdp-3", x: 1720, y: 100, buttons: 0, wheelDelta: 0 }]);
+      // Without a held button a window-level move is ignored and a canvas move stays in the slice
+      const sent = m.argsOf("rdp_pointer").length;
+      await fireEvent.mouseMove(window, { clientX: 0, clientY: 100, buttons: 0 });
+      expect(m.argsOf("rdp_pointer")).toHaveLength(sent);
+      await fireEvent.mouseMove(canvas, { clientX: 0, clientY: 100, buttons: 0 });
+      expect(m.argsOf("rdp_pointer").slice(-1)).toEqual([{ connId: "rdp-3", x: 1920, y: 100, buttons: 0, wheelDelta: 0 }]);
+    } finally {
+      rafSpy.mockRestore();
+    }
+  });
+
   it("ikincil ekran kasa kilidinde görüntüyü kapatır", async () => {
     mockApi();
     const { container } = render(DesktopMonitorWindow, { connId: "r", idx: 1, ox: 0, oy: 0, vw: 800, vh: 600 });

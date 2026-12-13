@@ -114,6 +114,6 @@
   "desktop.nativeLaunched": "FreeRDP 3 ({bin}) ile açıldı",
   "desktop.nativeUnavailable": "Bu sistemde FreeRDP 3 kurulu değil",
   "desktop.embeddedFallback": "Bu ayarlarla dahili motor kullanılacak",
-  "desktop.ironLimits": "IronRDP mikrofon ve klasör paylaşımını desteklemiyor.",
+  "desktop.ironLimits": "Dahili IronRDP motoru aygıt yönlendirmeyi, eski TLS'yi ve oturum seçeneklerini yok sayar; RD Ağ Geçidi üzerinden bağlanamaz.",
   "desktop.lockRequested": "Kilit isteği gönderildi"
 }

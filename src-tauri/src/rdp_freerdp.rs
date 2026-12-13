@@ -34,6 +34,7 @@ use crate::vnc::{RECT_HEADER_LEN, encode_resize_frame, new_rect_frame};
 const XAXA_RDP_OK: i32 = 0;
 const XAXA_RDP_AUTH_FAILED: i32 = 1;
 const XAXA_RDP_CERT_UNTRUSTED: i32 = 2;
+const XAXA_RDP_GATEWAY_CERT: i32 = 4;
 
 const XAXA_CURSOR_DEFAULT: u8 = 0;
 const XAXA_CURSOR_HIDDEN: u8 = 1;
@@ -77,6 +78,19 @@ struct XaxaRdpConfig {
     audio: u8,
     microphone: u8,
     enable_server_pointer: u8,
+    gpu_video: u8,
+    security_tls: u8,
+    security_nla: u8,
+    legacy_tls: u8,
+    gateway_host: *const c_char,
+    gateway_port: u16,
+    start_program: *const c_char,
+    load_balance_info: *const c_char,
+    monitors: *const XaxaRdpMonitor,
+    monitor_count: u32,
+    printers: u8,
+    smartcards: u8,
+    admin_session: u8,
 }
 
 #[repr(C)]
@@ -87,6 +101,20 @@ struct XaxaRdpMonitor {
     height: u32,
     scale_factor: u32,
     is_primary: u8,
+}
+
+fn ffi_monitors(monitors: &[crate::rdp::RdpMonitorInput]) -> Vec<XaxaRdpMonitor> {
+    monitors
+        .iter()
+        .map(|m| XaxaRdpMonitor {
+            left: m.left,
+            top: m.top,
+            width: m.width,
+            height: m.height,
+            scale_factor: m.scale_factor.unwrap_or(100),
+            is_primary: u8::from(m.is_primary),
+        })
+        .collect()
 }
 
 #[repr(C)]
@@ -231,6 +259,7 @@ bridge_api! {
     fn xaxa_freerdp_set_audio_muted(sess: *mut XaxaRdpSession, muted: u8);
     fn xaxa_freerdp_request_repaint(sess: *mut XaxaRdpSession, tag: u64);
     fn xaxa_freerdp_request_snapshot(sess: *mut XaxaRdpSession);
+    fn xaxa_freerdp_set_output_visible(sess: *mut XaxaRdpSession, visible: u8);
 }
 
 static BRIDGE: std::sync::OnceLock<Option<Bridge>> = std::sync::OnceLock::new();
@@ -1148,6 +1177,10 @@ pub(crate) async fn connect_embedded(
         shared_folder,
         keyboard_layout,
         enable_server_pointer,
+        gpu_video,
+        security,
+        legacy_tls,
+        extras,
         password,
         typed_secret,
         save_secret,
@@ -1246,8 +1279,22 @@ pub(crate) async fn connect_embedded(
     let kbd = keyboard_layout.unwrap_or(0);
     let audio_on = audio.unwrap_or(true);
     let mic_on = microphone.unwrap_or(false);
-    let redirects_devices = mic_on || c_share.is_some();
+    let redirects_devices = mic_on || c_share.is_some() || extras.printers || extras.smartcards;
     let ptr_on = enable_server_pointer.unwrap_or(true);
+    let (sec_tls, sec_nla) = crate::rdp::security_protocols(security.as_deref());
+    // Values are validated in rdp_connect; an interior NUL just drops the option.
+    let c_opt = |v: &Option<String>| v.as_deref().and_then(|v| CString::new(v).ok());
+    let c_gw_host = extras
+        .gateway
+        .as_ref()
+        .and_then(|(h, _)| CString::new(h.as_str()).ok());
+    let gw_port = extras.gateway.as_ref().map_or(0, |(_, p)| *p);
+    let c_shell = c_opt(&extras.start_program);
+    let c_lb = c_opt(&extras.load_balance_info);
+    let ffi_mons = ffi_monitors(&extras.monitors);
+    let (printers, smartcards, admin_session) =
+        (extras.printers, extras.smartcards, extras.admin_session);
+    let c_ptr = |v: &Option<CString>| v.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
 
     let hs_res = tokio::task::spawn_blocking(move || {
         let cfg = XaxaRdpConfig {
@@ -1267,6 +1314,19 @@ pub(crate) async fn connect_embedded(
             audio: u8::from(audio_on),
             microphone: u8::from(mic_on),
             enable_server_pointer: u8::from(ptr_on),
+            gpu_video: u8::from(gpu_video),
+            security_tls: u8::from(sec_tls),
+            security_nla: u8::from(sec_nla),
+            legacy_tls: u8::from(legacy_tls),
+            gateway_host: c_ptr(&c_gw_host),
+            gateway_port: gw_port,
+            start_program: c_ptr(&c_shell),
+            load_balance_info: c_ptr(&c_lb),
+            monitors: ffi_mons.as_ptr(),
+            monitor_count: ffi_mons.len() as u32,
+            printers: u8::from(printers),
+            smartcards: u8::from(smartcards),
+            admin_session: u8::from(admin_session),
         };
         let cbs = XaxaRdpCallbacks {
             userdata: cb_raw.raw() as *mut c_void,
@@ -1321,6 +1381,7 @@ pub(crate) async fn connect_embedded(
                     reason: "unknownCa",
                     previous,
                 }),
+                XAXA_RDP_GATEWAY_CERT => Err("err.rdp.gatewayCert".into()),
                 _ => {
                     let msg = cbuf_to_string(&out.error_msg);
                     Err(crate::err!("err.rdp.handshake", error = msg))
@@ -1450,17 +1511,7 @@ pub(crate) async fn connect_embedded(
                             xaxa_freerdp_resize(handle.raw(), width, height, scale_factor.unwrap_or(100));
                         },
                         RdpControl::SetMonitors(monitors) => {
-                            let ffi_mons: Vec<XaxaRdpMonitor> = monitors
-                                .iter()
-                                .map(|m| XaxaRdpMonitor {
-                                    left: m.left,
-                                    top: m.top,
-                                    width: m.width,
-                                    height: m.height,
-                                    scale_factor: m.scale_factor.unwrap_or(100),
-                                    is_primary: u8::from(m.is_primary),
-                                })
-                                .collect();
+                            let ffi_mons = ffi_monitors(&monitors);
                             if !ffi_mons.is_empty() {
                                 unsafe {
                                     xaxa_freerdp_set_monitors(handle.raw(), ffi_mons.as_ptr(), ffi_mons.len());
@@ -1522,6 +1573,9 @@ pub(crate) async fn connect_embedded(
                         }
                         RdpControl::SetAudioMuted(muted) => unsafe {
                             xaxa_freerdp_set_audio_muted(handle.raw(), u8::from(muted));
+                        },
+                        RdpControl::SetOutputVisible(visible) => unsafe {
+                            xaxa_freerdp_set_output_visible(handle.raw(), u8::from(visible));
                         },
                         RdpControl::StartRecord { path, reply } => {
                             let (rw, rh) = *task_cb.fb_size.lock().unwrap_or_else(|e| e.into_inner());
@@ -1736,6 +1790,28 @@ mod tests {
         let domain = CString::new("WORKGROUP").unwrap();
         let pin = CString::new("AA:BB:CC:DD:EE:FF").unwrap();
         let share = CString::new("/tmp").unwrap();
+        let gw = CString::new("gw.example.com").unwrap();
+        let shell = CString::new("C:\\Tools\\app.exe").unwrap();
+        let lb = CString::new("tsv://MS Terminal Services Plugin.1.Pool").unwrap();
+        // Primary second and a monitor left of it: the bridge moves the primary to (0,0)
+        let monitors = ffi_monitors(&[
+            crate::rdp::RdpMonitorInput {
+                left: -1920,
+                top: 0,
+                width: 1920,
+                height: 1080,
+                is_primary: false,
+                scale_factor: None,
+            },
+            crate::rdp::RdpMonitorInput {
+                left: 0,
+                top: 0,
+                width: 2560,
+                height: 1440,
+                is_primary: true,
+                scale_factor: Some(125),
+            },
+        ]);
 
         let cfg = XaxaRdpConfig {
             host: host.as_ptr(),
@@ -1754,6 +1830,19 @@ mod tests {
             audio: 1,
             microphone: 1,
             enable_server_pointer: 1,
+            gpu_video: 0,
+            security_tls: 1,
+            security_nla: 0,
+            legacy_tls: 1,
+            gateway_host: gw.as_ptr(),
+            gateway_port: 8443,
+            start_program: shell.as_ptr(),
+            load_balance_info: lb.as_ptr(),
+            monitors: monitors.as_ptr(),
+            monitor_count: monitors.len() as u32,
+            printers: 1,
+            smartcards: 1,
+            admin_session: 1,
         };
         let cbs = XaxaRdpCallbacks {
             userdata: std::ptr::null_mut(),
@@ -1791,6 +1880,8 @@ mod tests {
             xaxa_freerdp_set_clipboard_enabled(sess, 0);
             xaxa_freerdp_set_audio_muted(sess, 1);
             xaxa_freerdp_request_repaint(sess, 1);
+            xaxa_freerdp_set_output_visible(sess, 0);
+            xaxa_freerdp_set_output_visible(sess, 1);
             xaxa_freerdp_request_snapshot(sess);
             xaxa_freerdp_request_snapshot(sess);
             xaxa_freerdp_release_all(sess);

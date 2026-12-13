@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopCanvasRenderer, FrameTiming, orderedFrames, scaleForPixelRatio } from "./desktopRenderer";
 
-import { decodeVncFrame, rdpWheelEvents, WheelAccumulator, yuvPlanesToRgba } from "./vncKeys";
+import { decodeVncFrame, mapSlicePoint, rdpWheelEvents, WheelAccumulator, yuvPlanesToRgba } from "./vncKeys";
 
 it("YUV420 ve YUV444 için aynı boyuttaki RGBA belleğini yeniden kullanır", () => {
   const y = Uint8Array.of(0, 64, 128, 255);
@@ -696,6 +696,12 @@ describe("tekerlek birikimi", () => {
     expect(sent).toEqual([[-30, 0]]);
   });
 
+  it("negative speed inverts the scroll direction", () => {
+    const acc = new WheelAccumulator();
+    expect(rdpWheelEvents(acc, ev(-100), -1)).toEqual([[-120, 0]]);
+    expect(rdpWheelEvents(acc, ev(0, 100), -1)).toEqual([[0, -120]]);
+  });
+
   it("satır kipini, hızı ve en fazla 240 birimi uygular", () => {
     const acc = new WheelAccumulator();
     expect(rdpWheelEvents(acc, ev(3, 0, 1), 1)).toEqual([[-120, 0]]); // 3 satır = 57 px: fare çentiği sayılır
@@ -709,5 +715,29 @@ describe("tekerlek birikimi", () => {
     expect(acc.take(0, 10, 0, 1, 1)).toEqual({ x: 0, y: 0 });
     expect(acc.take(0, -10, 0, 1, 1)).toEqual({ x: 0, y: 0 });
     expect(acc.take(0, -300, 0, 1, 1)).toEqual({ x: 0, y: -3 });
+  });
+});
+
+describe("mapSlicePoint", () => {
+  // Right monitor: remote slice x 1920..3839 shown in a 960 CSS px wide window (2x DPR).
+  const rect = { left: 0, top: 0, width: 960, height: 540 };
+  const slice = { ox: 1920, oy: 0, vw: 1920, vh: 1080 };
+
+  it("hover stays inside its own monitor", () => {
+    expect(mapSlicePoint(-200, 100, rect, slice, 3840, 1080, false)).toEqual({ x: 1920, y: 200 });
+    expect(mapSlicePoint(480, 270, rect, slice, 3840, 1080, false)).toEqual({ x: 2880, y: 540 });
+  });
+
+  it("a drag continues into the left monitor", () => {
+    expect(mapSlicePoint(-200, 100, rect, slice, 3840, 1080, true)).toEqual({ x: 1520, y: 200 });
+  });
+
+  it("a drag is still clamped to the whole desktop", () => {
+    expect(mapSlicePoint(-5000, -50, rect, slice, 3840, 1080, true)).toEqual({ x: 0, y: 0 });
+    expect(mapSlicePoint(5000, 5000, rect, slice, 3840, 1080, true)).toEqual({ x: 3839, y: 1079 });
+  });
+
+  it("an unknown desktop size falls back to the slice", () => {
+    expect(mapSlicePoint(5000, 100, rect, slice, 0, 0, true)).toEqual({ x: 3839, y: 200 });
   });
 });
