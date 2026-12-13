@@ -30,6 +30,7 @@
   "err.fs.denied": "Acesso negado",
   "err.fs.error": "Erro de arquivo: {error}",
   "err.fs.home": "Pasta pessoal não encontrada: {error}",
+  "err.fs.checksumUnsupported": "O servidor não oferece suporte à verificação SHA-256.",
   "err.fs.invalidPath": "Caminho de arquivo inválido",
   "err.fs.localAbsolute": "O caminho local deve ser absoluto",
   "err.fs.notEmpty": "A pasta não está vazia",

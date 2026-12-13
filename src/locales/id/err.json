@@ -30,6 +30,7 @@
   "err.fs.denied": "Akses ditolak",
   "err.fs.error": "Kesalahan berkas: {error}",
   "err.fs.home": "Folder home tidak ditemukan: {error}",
+  "err.fs.checksumUnsupported": "Server tidak mendukung verifikasi SHA-256.",
   "err.fs.invalidPath": "Path berkas tidak valid",
   "err.fs.localAbsolute": "Path lokal harus absolut",
   "err.fs.notEmpty": "Folder tidak kosong",

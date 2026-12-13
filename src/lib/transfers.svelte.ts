@@ -1,5 +1,6 @@
 // SFTP/FTP transfer queue: at most settings.transferParallel transfers run at once per connection;
 // progress comes from the transfer-progress event.
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { canPause } from "../components/fm/capabilities";
@@ -11,6 +12,20 @@ import { notifyTransfer } from "./notify";
 import { settings } from "./settings.svelte";
 import { errorText, dismiss, toast, toasts } from "./toast.svelte";
 import { classify, failedItems, kindTitle, RETRY_DELAYS, type ErrorKind, type FailedItem } from "./transferErrors";
+
+export async function compareChecksum(protocol: "ftp" | "sftp", connId: string, remotePath: string, localPath?: string): Promise<void> {
+  try {
+    const local = localPath ?? await openDialog({ title: tr("fm.checksum"), multiple: false, directory: false });
+    if (!local) return;
+    toast(tr("fm.checksumRunning", { name: remotePath }));
+    const checksum = protocol === "ftp" ? api.ftpChecksum : api.sshChecksum;
+    const result = await checksum(connId, remotePath, local);
+    const match = result.remote === result.local;
+    toast(tr(match ? "fm.checksumMatch" : "fm.checksumMismatch", { name: remotePath }), match ? "success" : "error");
+  } catch (err) {
+    toast(`${remotePath}: ${errorText(err)}`, "error");
+  }
+}
 
 export type TransferStatus = "queued" | "running" | "paused" | "done" | "error" | "cancelled";
 export type TransferDirection = "upload" | "download" | "remote";

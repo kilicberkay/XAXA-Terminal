@@ -271,6 +271,8 @@ const cases: Case[] = [
   ["openExternalUrl", ["https://example.com"], "open_external_url", { url: "https://example.com" }],
   ["launchTake", [], "launch_take", {}],
   ["sftpReadBytes", ["c1", "/img.png"], "sftp_read_bytes", { connId: "c1", path: "/img.png" }],
+  ["sshChecksum", ["c1", "/srv/a", "/tmp/a"], "ssh_checksum", { connId: "c1", remotePath: "/srv/a", localPath: "/tmp/a" }],
+  ["ftpChecksum", ["c1", "/srv/a", "/tmp/a"], "ftp_checksum", { connId: "c1", remotePath: "/srv/a", localPath: "/tmp/a" }],
   ["sshRemoteFind", ["c1", "/srv", "nginx"], "ssh_remote_find", { connId: "c1", dir: "/srv", query: "nginx" }],
   ["sshRemoteArchive", ["c1", "/srv", ["a", "b"], "out.tar.gz"], "ssh_remote_archive", { connId: "c1", dir: "/srv", names: ["a", "b"], archiveName: "out.tar.gz" }],
   ["sshRemoteExtract", ["c1", "/srv/out.tar.gz", "/srv"], "ssh_remote_extract", { connId: "c1", archivePath: "/srv/out.tar.gz", destDir: "/srv" }],

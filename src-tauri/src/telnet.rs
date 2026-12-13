@@ -559,6 +559,41 @@ mod tests {
     }
 
     #[test]
+    fn random_inputs_telnet() {
+        let sample = [IAC, DO, OPT_TTYPE, IAC, SB, OPT_TTYPE, TTYPE_SEND, IAC, SE];
+        for input in crate::tests::random_inputs(&sample) {
+            let (mut whole, _) = make_parser(80, 24);
+            let (mut parts, _) = make_parser(80, 24);
+            let (mut data, mut reply) = (Vec::new(), Vec::new());
+            let (mut part_data, mut part_reply) = (Vec::new(), Vec::new());
+            whole.feed(&input, &mut data, &mut reply);
+            for byte in input.chunks(1) {
+                parts.feed(byte, &mut part_data, &mut part_reply);
+                assert!(parts.subneg.len() <= MAX_SUBNEG_LEN);
+            }
+            assert!(data.len() <= input.len());
+            assert_eq!(data, part_data);
+            assert_eq!(reply, part_reply);
+            assert_eq!(whole.state, parts.state);
+        }
+    }
+
+    #[test]
+    fn random_inputs_telnet_unterminated_subnegotiation() {
+        let (mut parser, _) = make_parser(80, 24);
+        let (mut data, mut reply) = (Vec::new(), Vec::new());
+        parser.feed(&[IAC, SB], &mut data, &mut reply);
+        for input in crate::tests::random_inputs(b"terminal") {
+            parser.feed(&escape_iac(&input), &mut data, &mut reply);
+            assert!(parser.subneg.len() <= MAX_SUBNEG_LEN);
+        }
+        assert_eq!(parser.subneg.len(), MAX_SUBNEG_LEN);
+        parser.feed(&[IAC, SE, b'x'], &mut data, &mut reply);
+        assert!(parser.subneg.is_empty());
+        assert_eq!(data, b"x");
+    }
+
+    #[test]
     fn validate_open_args_checks_host_and_port() {
         assert_eq!(
             validate_open_args("", 23).unwrap_err(),

@@ -21,7 +21,7 @@
   import { isRtl, locale, t } from "../../lib/i18n.svelte";
   import { settings } from "../../lib/settings.svelte";
   import { copyText, errorText, toast } from "../../lib/toast.svelte";
-  import { enqueue } from "../../lib/transfers.svelte";
+  import { compareChecksum, enqueue } from "../../lib/transfers.svelte";
   import Icon from "../Icon.svelte";
   import ConfirmDialog from "../ConfirmDialog.svelte";
   import DragChip from "../DragChip.svelte";
@@ -908,6 +908,8 @@
           items.push({ label: t("fmEditor.reviewOpen"), icon: "eye", run: () => openExternal(connId, one.path, true) });
         }
       }
+      if ((protocol === "sftp" || protocol === "ftp") && one?.kind === "file")
+        items.push({ label: t("fm.checksum"), icon: "check", run: () => void compareChecksum(isFtp ? "ftp" : "sftp", connId, one.path) });
       if (oncd && (one?.kind === "dir" || !sel.length))
         items.push({ label: t("fmMenu.cdHere"), icon: "terminal", run: () => oncd(one?.path ?? path) });
       if (sel.length && ontransfer) items.push({ label: t("fmMenu.download"), icon: "download", run: () => ontransfer(sel) });

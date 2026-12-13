@@ -30,6 +30,7 @@
   "err.fs.denied": "Zugriff verweigert",
   "err.fs.error": "Dateifehler: {error}",
   "err.fs.home": "Home-Ordner nicht gefunden: {error}",
+  "err.fs.checksumUnsupported": "Der Server unterstützt keine SHA-256-Prüfung.",
   "err.fs.invalidPath": "Ungültiger Dateipfad",
   "err.fs.localAbsolute": "Der lokale Pfad muss absolut sein",
   "err.fs.notEmpty": "Der Ordner ist nicht leer",

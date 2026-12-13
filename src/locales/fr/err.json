@@ -30,6 +30,7 @@
   "err.fs.denied": "Accès refusé",
   "err.fs.error": "Erreur de fichier : {error}",
   "err.fs.home": "Dossier personnel introuvable : {error}",
+  "err.fs.checksumUnsupported": "Le serveur ne prend pas en charge la vérification SHA-256.",
   "err.fs.invalidPath": "Chemin de fichier non valide",
   "err.fs.localAbsolute": "Le chemin local doit être absolu",
   "err.fs.notEmpty": "Le dossier n’est pas vide",

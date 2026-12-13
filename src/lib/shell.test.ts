@@ -14,6 +14,24 @@ describe("parseOscProgress (OSC 9;4)", () => {
 });
 
 describe("parseOsc7", () => {
+  it("sabit tohumlu rastgele girdilerde yalnızca sınırlı mutlak yollar üretir", () => {
+    let seed = 0x58415841;
+    const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+    const alphabet = "/%ABCDEF0123456789%üç \n\0";
+    for (let i = 0; i < 512; i++) {
+      let data = ["file://h/", "file://", ""][i % 3];
+      const length = next() >>> 24;
+      for (let j = 0; j < length; j++) data += alphabet[next() % alphabet.length];
+      const path = parseOsc7(data);
+      if (path !== null) {
+        expect(path.startsWith("/")).toBe(true);
+        expect(path.length).toBeLessThanOrEqual(data.length - "file://".length);
+      } else {
+        expect(data).not.toMatch(/^file:\/\/[^/]*\//);
+      }
+    }
+  });
+
   it("basic paths, percent-encoding and invalid input", () => {
     expect(parseOsc7("file://web1/var/www/htdocs")).toBe("/var/www/htdocs");
     expect(parseOsc7("file:///tmp")).toBe("/tmp");

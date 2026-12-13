@@ -30,6 +30,7 @@
   "err.fs.denied": "Acceso denegado",
   "err.fs.error": "Error de archivo: {error}",
   "err.fs.home": "No se encontró la carpeta personal: {error}",
+  "err.fs.checksumUnsupported": "El servidor no admite la verificación SHA-256.",
   "err.fs.invalidPath": "Ruta de archivo no válida",
   "err.fs.localAbsolute": "La ruta local debe ser absoluta",
   "err.fs.notEmpty": "La carpeta no está vacía",

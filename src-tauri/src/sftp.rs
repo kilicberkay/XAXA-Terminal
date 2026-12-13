@@ -1326,6 +1326,82 @@ pub async fn ssh_remote_find(
     Ok(remote_find_result(&String::from_utf8_lossy(&stdout)))
 }
 
+/// SHA-256 of a remote file and of a local one, for "Compare checksum" after a transfer.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct ChecksumResult {
+    pub remote: String,
+    pub local: String,
+}
+
+#[tauri::command]
+pub async fn ssh_checksum(
+    ssh: State<'_, SshState>,
+    conn_id: String,
+    remote_path: String,
+    local_path: String,
+) -> CmdResult<ChecksumResult> {
+    if !remote_abs(&remote_path) {
+        return Err("err.fs.invalidPath".into());
+    }
+    let local = local_sha256(PathBuf::from(local_path));
+    let q = shell_quote(&remote_path);
+    // GNU/BusyBox coreutils first, then Perl's shasum (macOS, BSD); 127 when neither exists
+    let cmd = format!(
+        "test -f {q} || exit 1; if command -v sha256sum >/dev/null 2>&1; then sha256sum -- {q}; \
+         elif command -v shasum >/dev/null 2>&1; then shasum -a 256 -- {q}; else exit 127; fi"
+    );
+    let remote = async {
+        // Hashing reads the whole file on the server: allow minutes for large ones
+        let (stdout, stderr, code) =
+            run_ssh_exec(&ssh, &conn_id, &cmd, Duration::from_secs(900), 4096).await?;
+        if code == Some(127) {
+            return Err(crate::err!("err.fs.checksumUnsupported"));
+        }
+        check_exec_status(code, &stderr)?;
+        parse_sha256_line(&String::from_utf8_lossy(&stdout))
+            .ok_or_else(|| crate::err!("err.fs.checksumUnsupported"))
+    };
+    let (remote, local) = tokio::join!(remote, local);
+    Ok(ChecksumResult {
+        remote: remote?,
+        local: local?,
+    })
+}
+
+pub(crate) async fn local_sha256(path: PathBuf) -> CmdResult<String> {
+    if !path.is_absolute() {
+        return Err("err.fs.invalidPath".into());
+    }
+    use sha2::{Digest, Sha256};
+    tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+        if !std::fs::metadata(&path).map_err(io_err)?.is_file() {
+            return Err("err.fs.invalidPath".into());
+        }
+        let mut file = std::fs::File::open(&path).map_err(io_err)?;
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = file.read(&mut buf).map_err(io_err)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        Ok(crate::s3::hex_lower(&hasher.finalize()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The hash from a `sha256sum`/`shasum` line: GNU prefixes it with `\` when the name needed escaping.
+pub(crate) fn parse_sha256_line(out: &str) -> Option<String> {
+    let first = out.split_whitespace().next()?;
+    let hash = first.strip_prefix('\\').unwrap_or(first);
+    (hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| hash.to_ascii_lowercase())
+}
+
 const REMOTE_FIND_LIMIT: usize = 100;
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -3987,6 +4063,22 @@ pub(crate) fn active_transfers(st: &SftpState) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sha256_line_is_read_from_gnu_bsd_and_escaped_output() {
+        let h = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        assert_eq!(
+            parse_sha256_line(&format!("{h}  /srv/a.txt\n")).as_deref(),
+            Some(h)
+        );
+        assert_eq!(
+            parse_sha256_line(&format!("\\{h}  /srv/a\\nb\n")).as_deref(),
+            Some(h)
+        );
+        assert_eq!(parse_sha256_line(&h.to_uppercase()).as_deref(), Some(h));
+        assert_eq!(parse_sha256_line("sha256sum: /x: No such file"), None);
+        assert_eq!(parse_sha256_line(""), None);
+    }
+
     #[test]
     fn remote_find_reports_results_past_the_limit() {
         let lines: String = (0..=super::REMOTE_FIND_LIMIT)

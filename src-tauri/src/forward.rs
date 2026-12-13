@@ -740,11 +740,26 @@ mod tests {
     async fn run(input: &[u8]) -> (io::Result<Result<(String, u16), u8>>, Vec<u8>) {
         let (mut client, mut server) = tokio::io::duplex(1024);
         client.write_all(input).await.unwrap();
+        client.shutdown().await.unwrap();
         let r = socks_handshake(&mut server).await;
         drop(server);
         let mut out = Vec::new();
         client.read_to_end(&mut out).await.unwrap();
         (r, out)
+    }
+
+    #[tokio::test]
+    async fn random_inputs_socks5() {
+        for bytes in crate::tests::random_inputs(b"\x05\x01\x00\x05\x01\x00\x03\x06a.test\x00\x16")
+        {
+            let (result, reply) = run(&bytes).await;
+            assert!(reply.len() <= 12);
+            if let Ok(Ok((host, port))) = result {
+                assert!(!host.is_empty() && host.len() <= 255);
+                assert_ne!(port, 0);
+                assert_eq!(reply, [5, 0]);
+            }
+        }
     }
 
     #[tokio::test]

@@ -30,6 +30,7 @@
   "err.fs.denied": "Access denied",
   "err.fs.error": "File error: {error}",
   "err.fs.home": "Home folder not found: {error}",
+  "err.fs.checksumUnsupported": "The server does not support SHA-256 verification.",
   "err.fs.invalidPath": "Invalid file path",
   "err.fs.localAbsolute": "Local path must be absolute",
   "err.fs.notEmpty": "Folder is not empty",

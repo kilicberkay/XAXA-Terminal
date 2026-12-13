@@ -311,6 +311,7 @@ enum FtpStream {
 /// A logged-in control connection and the listing command, shared by all sessions of the connection so a
 /// fallback learned on one is kept by the others and after a reconnect.
 struct FtpSession {
+    hash: bool,
     stream: FtpStream,
     listing: Arc<StdMutex<Listing>>,
     /// PASV, or EPSV when the server is reached over IPv6 (see negotiate).
@@ -2852,7 +2853,7 @@ fn optional<T: Default>(result: FtpResult<T>) -> FtpResult<T> {
 /// Reads FEAT after login and picks the listing command and the passive mode (EPSV on IPv6), which it sets.
 async fn negotiate<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
-) -> FtpResult<(Arc<StdMutex<Listing>>, Mode)> {
+) -> FtpResult<(Arc<StdMutex<Listing>>, Mode, bool)> {
     // PASV carries an IPv4 address only; RFC 2428 servers may refuse it on IPv6.
     let passive = if stream
         .get_ref()
@@ -2881,7 +2882,7 @@ async fn negotiate<T: TokioTlsStream + Send>(
     } else {
         Listing::ListAll
     };
-    Ok((Arc::new(StdMutex::new(listing)), passive))
+    Ok((Arc::new(StdMutex::new(listing)), passive, has("HASH")))
 }
 
 /// Logs in with the stored details (main connection and transfer connection take the same path).
@@ -2911,10 +2912,11 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     .map_err(ftp_err)?;
                 // The control connection's IP instead of the IP in the PASV reply: NAT/multi-homed servers report a wrong address
                 stream.set_passive_nat_workaround(true);
-                let (listing, passive) = negotiate(&mut stream).await.map_err(ftp_err)?;
+                let (listing, passive, hash) = negotiate(&mut stream).await.map_err(ftp_err)?;
                 Ok::<FtpSession, String>(FtpSession {
                     stream: FtpStream::Plain(stream),
                     listing,
+                    hash,
                     passive,
                     active: false,
                 })
@@ -2941,10 +2943,11 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     .await
                     .map_err(ftp_err)?;
                 stream.set_passive_nat_workaround(true);
-                let (listing, passive) = negotiate(&mut stream).await.map_err(ftp_err)?;
+                let (listing, passive, hash) = negotiate(&mut stream).await.map_err(ftp_err)?;
                 Ok(FtpSession {
                     stream: FtpStream::Tls(stream),
                     listing,
+                    hash,
                     passive,
                     active: false,
                 })
@@ -2983,10 +2986,11 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     .await
                     .map_err(ftp_err)?;
                 stream.set_passive_nat_workaround(true);
-                let (listing, passive) = negotiate(&mut stream).await.map_err(ftp_err)?;
+                let (listing, passive, hash) = negotiate(&mut stream).await.map_err(ftp_err)?;
                 Ok(FtpSession {
                     stream: FtpStream::Tls(stream),
                     listing,
+                    hash,
                     passive,
                     active: false,
                 })
@@ -3119,6 +3123,63 @@ pub async fn ftp_home(state: State<'_, FtpState>, conn_id: String) -> CmdResult<
             }
         })
         .await
+}
+
+async fn ftp_sha256<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    path: &str,
+) -> CmdResult<String> {
+    validate_ftp_arg(path, "err.fs.invalidPath")?;
+    match stream.opts("HASH", Some("SHA-256")).await {
+        Err(FtpError::UnexpectedResponse(r)) if r.status != Status::NotAvailable => {
+            return Err("err.fs.checksumUnsupported".into());
+        }
+        result => result.map_err(ftp_err)?,
+    }
+    let response = stream
+        .custom_command(format!("HASH {path}"), &[Status::File])
+        .await
+        .map_err(ftp_err)?;
+    let body = String::from_utf8_lossy(&response.body);
+    let mut fields = body.split_whitespace();
+    let unsupported = || "err.fs.checksumUnsupported".to_string();
+    if fields.next() != Some("213") {
+        return Err(unsupported());
+    }
+    let mut hash = fields.next().ok_or_else(unsupported)?;
+    if hash.eq_ignore_ascii_case("SHA-256") {
+        hash = fields.next().ok_or_else(unsupported)?;
+        if hash
+            .strip_prefix("0-")
+            .is_some_and(|end| end.parse::<u64>().is_ok())
+        {
+            hash = fields.next().ok_or_else(unsupported)?;
+        }
+    }
+    crate::sftp::parse_sha256_line(hash).ok_or_else(unsupported)
+}
+
+#[tauri::command]
+pub async fn ftp_checksum(
+    state: State<'_, FtpState>,
+    conn_id: String,
+    remote_path: String,
+    local_path: String,
+) -> CmdResult<crate::sftp::ChecksumResult> {
+    validate_ftp_arg(&remote_path, "err.fs.invalidPath")?;
+    let remote = state.command(&conn_id, || {
+        async |session, _| {
+            if !session.hash {
+                return Err("err.fs.checksumUnsupported".into());
+            }
+            match &mut session.stream {
+                FtpStream::Plain(s) => ftp_sha256(s, &remote_path).await,
+                FtpStream::Tls(s) => ftp_sha256(s, &remote_path).await,
+            }
+        }
+    });
+    let (remote, local) = tokio::try_join!(remote, crate::sftp::local_sha256(local_path.into()))?;
+    Ok(crate::sftp::ChecksumResult { remote, local })
 }
 
 #[tauri::command]
@@ -4681,6 +4742,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ftp_hash_uses_sha256_and_rejects_other_algorithms() {
+        let (addr, _server) = fake_server(|cmd| match cmd {
+            "FEAT" => ("211-Features:\r\n HASH SHA-256;SHA-1*;\r\n211 End", vec![]),
+            "OPTS HASH SHA-256" => ("200 SHA-256", vec![]),
+            "HASH /a b" => ("213 SHA-256 0-3 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad /a b", vec![]),
+            "HASH /other" => ("213 SHA-1 0-3 abc /other", vec![]),
+            _ => ("501 no", vec![]),
+        }).await;
+        let mut stream = AsyncFtpStream::connect(&addr).await.unwrap();
+        assert!(negotiate(&mut stream).await.unwrap().2);
+        assert_eq!(
+            ftp_sha256(&mut stream, "/a b").await.unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            ftp_sha256(&mut stream, "/other").await.unwrap_err(),
+            "err.fs.checksumUnsupported"
+        );
+        assert_eq!(
+            ftp_sha256(&mut stream, "/a\r\nNOOP").await.unwrap_err(),
+            "err.fs.invalidPath"
+        );
+    }
+
+    #[tokio::test]
     async fn negotiate_ignores_refusals_but_not_a_closing_server() {
         let (addr, _server) = fake_server(|cmd| match cmd {
             "FEAT" => (
@@ -4691,12 +4777,12 @@ mod tests {
         })
         .await;
         let mut stream = AsyncFtpStream::connect(&addr).await.unwrap();
-        let (listing, _) = negotiate(&mut stream).await.unwrap();
+        let (listing, _, _) = negotiate(&mut stream).await.unwrap();
         assert_eq!(*listing.lock().unwrap(), Listing::Mlsd);
 
         let (addr, _server) = fake_server(|_| ("500 unknown command", vec![])).await;
         let mut stream = AsyncFtpStream::connect(&addr).await.unwrap();
-        let (listing, _) = negotiate(&mut stream).await.unwrap();
+        let (listing, _, _) = negotiate(&mut stream).await.unwrap();
         assert_eq!(*listing.lock().unwrap(), Listing::ListAll);
 
         let (addr, _server) = fake_server(|_| ("421 too many connections", vec![])).await;

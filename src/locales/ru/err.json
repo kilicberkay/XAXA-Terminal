@@ -30,6 +30,7 @@
   "err.fs.denied": "Доступ запрещён",
   "err.fs.error": "Ошибка файла: {error}",
   "err.fs.home": "Домашняя папка не найдена: {error}",
+  "err.fs.checksumUnsupported": "Сервер не поддерживает проверку SHA-256.",
   "err.fs.invalidPath": "Недопустимый путь к файлу",
   "err.fs.localAbsolute": "Локальный путь должен быть абсолютным",
   "err.fs.notEmpty": "Папка не пуста",

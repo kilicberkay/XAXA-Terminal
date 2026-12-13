@@ -30,6 +30,7 @@
   "err.fs.denied": "访问被拒绝",
   "err.fs.error": "文件错误：{error}",
   "err.fs.home": "找不到主文件夹：{error}",
+  "err.fs.checksumUnsupported": "服务器不支持 SHA-256 校验。",
   "err.fs.invalidPath": "文件路径无效",
   "err.fs.localAbsolute": "本地路径必须是绝对路径",
   "err.fs.notEmpty": "文件夹不为空",

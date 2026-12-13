@@ -797,6 +797,7 @@ pub fn run() {
             sftp::sftp_upload,
             sftp::sftp_remote_copy,
             sftp::ssh_remote_find,
+            sftp::ssh_checksum,
             sftp::ssh_remote_archive,
             sftp::ssh_remote_extract,
             sftp::transfer_cancel,
@@ -809,6 +810,7 @@ pub fn run() {
             ftp::ftp_disconnect,
             ftp::ftp_home,
             ftp::ftp_list,
+            ftp::ftp_checksum,
             ftp::ftp_mkdir,
             ftp::ftp_rename,
             ftp::ftp_remove,
@@ -947,6 +949,24 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Geçerli örneğin başını, ortasını veya sonunu bozarak aynı girdileri her koşuda üretir.
+    pub(crate) fn random_inputs(sample: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
+        use rand::{Rng, RngExt, SeedableRng, rngs::StdRng};
+        let mut rng = StdRng::seed_from_u64(0x5841_5841);
+        (0..512).map(move |i| {
+            let start = rng.random_range(0..=sample.len());
+            let mut input = sample[..start].to_vec();
+            if i % 3 != 0 {
+                let len = rng.random_range(1..=128);
+                input.resize(start + len, 0);
+                rng.fill_bytes(&mut input[start..]);
+                let end = rng.random_range(start..=sample.len());
+                input.extend_from_slice(&sample[end..]);
+            }
+            input
+        })
+    }
 
     #[test]
     fn tab_windows_close_only_themselves_and_main_closes_tab_windows() {

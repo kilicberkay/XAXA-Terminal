@@ -3313,6 +3313,55 @@ async fn remote_find(c: &str, dir: &str, query: &str) -> CmdResult<Vec<String>> 
 }
 
 #[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn checksum_matches_a_copy_and_catches_a_changed_byte() {
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let s = Sftp(c.clone());
+        let base = s.temp_dir().await;
+        let body = "x".repeat(300_000);
+        s.write(&format!("{base}/a b.bin"), &body).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("a b.bin");
+        std::fs::write(&local, &body).unwrap();
+        let sum = |remote: String| {
+            sftp::ssh_checksum(
+                app().state(),
+                c.clone(),
+                remote,
+                local.to_string_lossy().into_owned(),
+            )
+        };
+        let r = sum(exec_path(&b, &format!("{base}/a b.bin")))
+            .await
+            .unwrap();
+        assert_eq!(r.remote, r.local, "{}", b.name);
+        assert_eq!(r.local.len(), 64);
+        // One changed byte on the local copy
+        let mut changed = body.clone().into_bytes();
+        changed[150_000] = b'y';
+        std::fs::write(&local, &changed).unwrap();
+        let r = sum(exec_path(&b, &format!("{base}/a b.bin")))
+            .await
+            .unwrap();
+        assert_ne!(r.remote, r.local, "{}", b.name);
+        // The path is quoted, never run by the shell
+        assert!(
+            sum(exec_path(&b, &format!("{base}/$(touch pwned)")))
+                .await
+                .is_err()
+        );
+        assert!(!s.names(&base).await.contains(&"pwned".into()));
+        assert_eq!(
+            sum("relative".into()).await,
+            Err("err.fs.invalidPath".into())
+        );
+        disconnect(&c).await;
+    }
+}
+
+#[cfg(unix)]
 async fn remote_archive(c: &str, dir: &str, names: &[&str], archive: &str) -> CmdResult<()> {
     let names = names.iter().map(|n| n.to_string()).collect();
     sftp::ssh_remote_archive(app().state(), c.into(), dir.into(), names, archive.into()).await

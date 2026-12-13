@@ -8,6 +8,9 @@ import { transfers } from "../../lib/transfers.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "../test-utils";
 import FilePane from "./FilePane.svelte";
 
+const dialogOpen = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: dialogOpen }));
+
 // settings.svelte.ts needs matchMedia when it loads; jsdom has none. vi.hoisted runs before the imports.
 vi.hoisted(() => {
   window.matchMedia ??= (media: string) =>
@@ -950,6 +953,16 @@ describe("FilePane: create folder / rename / delete", () => {
 describe("FilePane: context menu", () => {
   const cbs = () => ({ ontransfer: vi.fn(), onupload: vi.fn(), oncd: vi.fn() });
 
+  it("yerel dosya seçimi iptal edilirse karşılaştırmayı başlatmaz", async () => {
+    const { ipc } = await remote();
+    dialogOpen.mockResolvedValueOnce(null);
+    await fireEvent.contextMenu(row("a.txt"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Compare SHA-256" }));
+    await flush();
+    expect(dialogOpen).toHaveBeenCalledOnce();
+    expect(ipc.argsOf("ssh_checksum")).toEqual([]);
+  });
+
   it("items for a remote file", async () => {
     await remote(cbs());
     await fireEvent.contextMenu(row("a.txt"));
@@ -958,6 +971,7 @@ describe("FilePane: context menu", () => {
       "Edit",
       "Open in external editor",
       "Edit with review",
+      "Compare SHA-256",
       "Download",
       "Upload…",
       "Rename",

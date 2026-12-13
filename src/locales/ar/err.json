@@ -30,6 +30,7 @@
   "err.fs.denied": "تم رفض الوصول",
   "err.fs.error": "خطأ في الملف: {error}",
   "err.fs.home": "لم يُعثر على المجلد الرئيسي: {error}",
+  "err.fs.checksumUnsupported": "لا يدعم الخادم التحقق باستخدام SHA-256.",
   "err.fs.invalidPath": "مسار الملف غير صالح",
   "err.fs.localAbsolute": "يجب أن يكون المسار المحلي مطلقًا",
   "err.fs.notEmpty": "المجلد غير فارغ",

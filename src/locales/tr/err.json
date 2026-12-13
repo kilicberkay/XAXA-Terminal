@@ -30,6 +30,7 @@
   "err.fs.denied": "Erişim reddedildi",
   "err.fs.error": "Dosya hatası: {error}",
   "err.fs.home": "Ana dizin bulunamadı: {error}",
+  "err.fs.checksumUnsupported": "Sunucu SHA-256 doğrulamasını desteklemiyor.",
   "err.fs.invalidPath": "Geçersiz dosya yolu",
   "err.fs.localAbsolute": "Yerel yol mutlak olmalı",
   "err.fs.notEmpty": "Klasör boş değil",

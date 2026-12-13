@@ -4,6 +4,8 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+- **SFTP ve FTP/FTPS** kullanıcıları uzak dosya menüsünden veya tamamlanan tek dosya aktarımından yerel ve uzak dosyanın SHA-256 değerlerini karşılaştırabilir. Sunucuda SFTP için `sha256sum` veya `shasum`, FTP için SHA-256 destekli `HASH` gerekir.
+
 - **S3**: a folder with more than 100,000 objects now reports "too many entries" instead of showing, deleting or moving only part of it as if it were complete.
 - **WebDAV**: renaming or moving no longer overwrites an entry that appeared at the target after the folder was listed; it reports that the name already exists.
 - **Search on server**: when more than 100 files match, the dialog now says the list is cut short.
