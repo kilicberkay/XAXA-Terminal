@@ -32,6 +32,9 @@ const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
   <d:prop>
     <d:resourcetype/>
     <d:getcontentlength/>
+    <d:quota-available-bytes/>
+    <d:quota-used-bytes/>
+    <d:getetag/>
     <d:getlastmodified/>
   </d:prop>
 </d:propfind>"#;
@@ -226,14 +229,25 @@ fn href_to_virtual_path(href: &str, base_path: &str) -> Option<String> {
     }
 }
 
+#[derive(Default, Serialize)]
+pub struct DavListing {
+    entries: Vec<FileEntry>,
+    available: Option<u64>,
+    used: Option<u64>,
+    etags: HashMap<String, String>,
+}
+
 pub(crate) fn parse_propfind_xml(
     xml: &str,
     base_path: &str,
     requested_dir: &str,
-) -> CmdResult<Vec<FileEntry>> {
+) -> CmdResult<DavListing> {
     let req_norm = normalize_virtual_path(requested_dir)?;
     let mut reader = Reader::from_str(xml);
-    let mut entries = Vec::new();
+    let mut result = DavListing::default();
+    let mut available = String::new();
+    let mut used = String::new();
+    let mut etag = String::new();
 
     let mut in_response = false;
     let mut in_resourcetype = false;
@@ -253,6 +267,9 @@ pub(crate) fn parse_propfind_xml(
                         in_response = true;
                         in_resourcetype = false;
                         cur_href.clear();
+                        available.clear();
+                        used.clear();
+                        etag.clear();
                         cur_is_dir = false;
                         cur_size.clear();
                         cur_mtime.clear();
@@ -285,8 +302,12 @@ pub(crate) fn parse_propfind_xml(
                         let href_trimmed = cur_href.trim();
                         if !href_trimmed.is_empty()
                             && let Some(vpath) = href_to_virtual_path(href_trimmed, base_path)
-                            && vpath != req_norm
                         {
+                            if vpath == req_norm {
+                                result.available = available.trim().parse().ok();
+                                result.used = used.trim().parse().ok();
+                                continue;
+                            }
                             let name = vpath
                                 .trim_end_matches('/')
                                 .rsplit('/')
@@ -294,7 +315,10 @@ pub(crate) fn parse_propfind_xml(
                                 .unwrap_or("")
                                 .to_string();
                             if !name.is_empty() {
-                                entries.push(FileEntry {
+                                if !etag.trim().is_empty() {
+                                    result.etags.insert(vpath.clone(), etag.trim().to_string());
+                                }
+                                result.entries.push(FileEntry {
                                     name,
                                     path: vpath,
                                     kind: if cur_is_dir {
@@ -327,6 +351,9 @@ pub(crate) fn parse_propfind_xml(
             Ok(Event::Text(e)) if in_response => {
                 let text = e.xml10_content();
                 match field.as_str() {
+                    "quota-available-bytes" => available.push_str(&text),
+                    "quota-used-bytes" => used.push_str(&text),
+                    "getetag" => etag.push_str(&text),
                     "href" => cur_href.push_str(&text),
                     "getcontentlength" => cur_size.push_str(&text),
                     "getlastmodified" => cur_mtime.push_str(&text),
@@ -334,6 +361,7 @@ pub(crate) fn parse_propfind_xml(
                 }
             }
             Ok(Event::GeneralRef(e)) if in_response => match field.as_str() {
+                "getetag" => push_xml_ref(&mut etag, &e),
                 "href" => push_xml_ref(&mut cur_href, &e),
                 "getcontentlength" => push_xml_ref(&mut cur_size, &e),
                 "getlastmodified" => push_xml_ref(&mut cur_mtime, &e),
@@ -345,8 +373,8 @@ pub(crate) fn parse_propfind_xml(
         }
     }
 
-    sort_entries(&mut entries);
-    Ok(entries)
+    sort_entries(&mut result.entries);
+    Ok(result)
 }
 
 // ---------- HTTP execution ----------
@@ -507,7 +535,7 @@ pub async fn webdav_list(
     state: State<'_, WebDavManager>,
     conn_id: String,
     path: String,
-) -> CmdResult<Vec<FileEntry>> {
+) -> CmdResult<DavListing> {
     let conn = state.get(&conn_id)?;
     let url = conn.url_for(&path, true)?;
     let mut headers = conn.base_headers()?;
@@ -628,12 +656,41 @@ impl WebDavConnection {
     }
 }
 
+fn response_etag(resp: &reqwest::Response) -> Option<String> {
+    resp.headers()
+        .get(reqwest::header::ETAG)?
+        .to_str()
+        .ok()
+        .map(str::to_owned)
+}
+
+fn condition(headers: &mut HeaderMap, etag: Option<&str>) -> CmdResult<()> {
+    use reqwest::header::{IF_MATCH, IF_NONE_MATCH};
+    match etag {
+        None => (),
+        Some("") => {
+            headers.insert(IF_NONE_MATCH, HeaderValue::from_static("*"));
+        }
+        Some(tag) => {
+            let quoted = tag.strip_prefix('"').and_then(|s| s.strip_suffix('"'));
+            if !quoted.is_some_and(|s| s.bytes().all(|b| b == b'!' || (0x23..=0x7e).contains(&b))) {
+                return Err("err.editor.conflict".into());
+            }
+            headers.insert(
+                IF_MATCH,
+                HeaderValue::from_str(tag).map_err(|_| "err.editor.conflict")?,
+            );
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn webdav_read_text(
     state: State<'_, WebDavManager>,
     conn_id: String,
     path: String,
-) -> CmdResult<String> {
+) -> CmdResult<(String, Option<String>)> {
     let conn = state.get(&conn_id)?;
     let url = conn.url_for(&path, false)?;
     let headers = conn.base_headers()?;
@@ -648,7 +705,8 @@ pub async fn webdav_read_text(
     if !status.is_success() {
         return Err(format_status_error("GET", status));
     }
-    read_capped_text(resp, "WebDAV").await
+    let etag = response_etag(&resp);
+    Ok((read_capped_text(resp, "WebDAV").await?, etag))
 }
 
 #[tauri::command]
@@ -657,10 +715,12 @@ pub async fn webdav_write_text(
     conn_id: String,
     path: String,
     content: String,
-) -> CmdResult<()> {
+    etag: Option<String>,
+) -> CmdResult<Option<String>> {
     let conn = state.get(&conn_id)?;
     let url = conn.url_for(&path, false)?;
-    let headers = conn.base_headers()?;
+    let mut headers = conn.base_headers()?;
+    condition(&mut headers, etag.as_deref())?;
     let resp = conn
         .client
         .request(Method::PUT, url)
@@ -670,10 +730,13 @@ pub async fn webdav_write_text(
         .await
         .map_err(|e| format!("WebDAV write failed: {e}"))?;
     let status = resp.status();
+    if status == StatusCode::PRECONDITION_FAILED {
+        return Err("err.editor.conflict".into());
+    }
     if !status.is_success() {
         return Err(format_status_error("PUT", status));
     }
-    Ok(())
+    Ok(response_etag(&resp))
 }
 
 #[tauri::command]
@@ -721,17 +784,19 @@ pub async fn webdav_download(
 pub async fn webdav_upload(
     app: AppHandle,
     state: State<'_, WebDavManager>,
-    transfers: State<'_, SftpState>,
     conn_id: String,
     local_path: String,
     remote_path: String,
     transfer_id: String,
+    etag: Option<String>,
 ) -> CmdResult<()> {
     let local = require_absolute(&local_path)?;
     let conn = state.get(&conn_id)?;
     let url = conn.url_for(&remote_path, false)?;
     let mut headers = conn.base_headers()?;
+    condition(&mut headers, etag.as_deref())?;
 
+    let transfers = app.state::<SftpState>();
     run_cancellable(&transfers, &transfer_id, async {
         let file = tokio::fs::File::open(&local)
             .await
@@ -740,6 +805,14 @@ pub async fn webdav_upload(
             .metadata()
             .await
             .map_err(|e| format!("Failed to stat local file: {e}"))?;
+        if !meta.is_file() {
+            return Err("err.fs.invalidPath".into());
+        }
+        if let Ok(modified) = meta.modified()
+            && let Ok(time) = modified.duration_since(std::time::UNIX_EPOCH)
+        {
+            headers.insert("x-oc-mtime", time.as_secs().into());
+        }
         let total = meta.len();
         let current = local
             .file_name()
@@ -763,6 +836,9 @@ pub async fn webdav_upload(
             .await
             .map_err(|e| format!("WebDAV upload failed: {e}"))?;
         let status = resp.status();
+        if status == StatusCode::PRECONDITION_FAILED {
+            return Err("err.fs.exists".into());
+        }
         if !status.is_success() {
             return Err(format_status_error("PUT", status));
         }
@@ -808,6 +884,31 @@ mod tests {
     }
 
     #[test]
+    fn dav_write_preconditions() {
+        let mut headers = HeaderMap::new();
+        condition(&mut headers, Some("")).unwrap();
+        assert_eq!(headers["if-none-match"], "*");
+        let mut headers = HeaderMap::new();
+        condition(&mut headers, Some("\"abc\"")).unwrap();
+        assert_eq!(headers["if-match"], "\"abc\"");
+        for bad in ["*", "W/\"abc\"", "\"a\", \"b\"", "\"a\r\nb\""] {
+            assert!(condition(&mut headers, Some(bad)).is_err());
+        }
+    }
+
+    #[test]
+    fn propfind_quota_and_etags() {
+        let xml = r#"<multistatus>
+        <response><href>/</href><quota-available-bytes>0</quota-available-bytes><quota-used-bytes>1024</quota-used-bytes></response>
+        <response><href>/a</href><getetag>&quot;abc&quot;</getetag><quota-available-bytes>9999</quota-available-bytes></response>
+        </multistatus>"#;
+        let result = parse_propfind_xml(xml, "", "/").unwrap();
+        assert_eq!(result.available, Some(0));
+        assert_eq!(result.used, Some(1024));
+        assert_eq!(result.etags["/a"], "\"abc\"");
+    }
+
+    #[test]
     fn propfind_parses_nextcloud_lowercase_d_prefix() {
         let xml = r#"<?xml version="1.0"?>
 <d:multistatus xmlns:d="DAV:">
@@ -841,7 +942,9 @@ mod tests {
   </d:response>
 </d:multistatus>"#;
 
-        let entries = parse_propfind_xml(xml, "/remote.php/dav/files/alice", "/Docs").unwrap();
+        let entries = parse_propfind_xml(xml, "/remote.php/dav/files/alice", "/Docs")
+            .unwrap()
+            .entries;
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].name, "Sub Folder");
         assert_eq!(entries[0].path, "/Docs/Sub Folder");
@@ -869,7 +972,7 @@ mod tests {
   </D:response>
 </D:multistatus>"#;
 
-        let entries = parse_propfind_xml(xml_upper, "", "/").unwrap();
+        let entries = parse_propfind_xml(xml_upper, "", "/").unwrap().entries;
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "notes.txt");
         assert_eq!(entries[0].path, "/notes.txt");
@@ -887,7 +990,9 @@ mod tests {
   </response>
 </multistatus>"#;
 
-        let entries2 = parse_propfind_xml(xml_unprefixed, "/dav", "/").unwrap();
+        let entries2 = parse_propfind_xml(xml_unprefixed, "/dav", "/")
+            .unwrap()
+            .entries;
         assert_eq!(entries2.len(), 1);
         assert_eq!(entries2[0].name, "photos");
         assert_eq!(entries2[0].path, "/photos");

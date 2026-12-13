@@ -18,7 +18,8 @@ vi.hoisted(() => {
 });
 
 const dialogOpen = vi.hoisted(() => vi.fn());
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: dialogOpen }));
+const ask = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: dialogOpen, ask }));
 
 type DragDropCb = (ev: { payload: { type: string; paths: string[]; position: { toLogical: (dpr: number) => { x: number; y: number } } } }) => void;
 const osDrop = vi.hoisted(() => ({ tauri: false, cb: null as DragDropCb | null }));
@@ -906,6 +907,16 @@ describe("FileManager: single panel", () => {
     dialogOpen.mockResolvedValueOnce("/dl");
     await menuAction(rowIn("Remote", "b.txt"), "Download");
     expect(xfer(ipc, "sftp_download")).toEqual([{ connId: "c1", remotePath: "/srv/b.txt", localPath: "/dl/b.txt" }]);
+  });
+
+  it("boş alan yetersizse kullanıcı iptal ettiğinde yükleme başlamaz", async () => {
+    const { ipc } = await setup({ layout: "single" }, { sftp_available: () => 0 });
+    dialogOpen.mockResolvedValueOnce(["/home/me/a.txt"]);
+    ask.mockResolvedValueOnce(false);
+    await fireEvent.click(screen.getByRole("button", { name: "Upload files" }));
+    await flush();
+    expect(ask).toHaveBeenCalledOnce();
+    expect(ipc.argsOf("sftp_upload")).toEqual([]);
   });
 
   it("Upload files with multi-select and Upload folder with one folder call sftp_upload", async () => {

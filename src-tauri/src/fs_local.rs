@@ -528,6 +528,38 @@ pub mod cmd {
     }
 
     #[tauri::command]
+    pub async fn fs_upload_size(paths: Vec<String>) -> CmdResult<u64> {
+        blocking(move || {
+            use crate::sftp::{MAX_RECURSIVE_ENTRIES, io_err, too_many};
+            let mut stack = Vec::new();
+            for path in paths {
+                stack.push(super::require_abs(&path)?.to_owned());
+            }
+            let mut count = stack.len();
+            let mut total = 0u64;
+            while let Some(path) = stack.pop() {
+                if count > MAX_RECURSIVE_ENTRIES {
+                    return Err(too_many());
+                }
+                let meta = std::fs::symlink_metadata(&path).map_err(io_err)?;
+                if meta.is_file() {
+                    total = total.saturating_add(meta.len());
+                } else if meta.is_dir() {
+                    for child in std::fs::read_dir(path).map_err(io_err)? {
+                        count += 1;
+                        if count > MAX_RECURSIVE_ENTRIES {
+                            return Err(too_many());
+                        }
+                        stack.push(child.map_err(io_err)?.path());
+                    }
+                }
+            }
+            Ok(total)
+        })
+        .await
+    }
+
+    #[tauri::command]
     pub async fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
         blocking(move || super::fs_list(path)).await
     }
@@ -603,6 +635,14 @@ mod tests {
         let list = cmd::fs_list(d.path().display().to_string()).await.unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].name, "sub");
+        std::fs::write(sub.join("a"), b"abc").unwrap();
+        std::fs::write(d.path().join("b"), b"xy").unwrap();
+        assert_eq!(
+            cmd::fs_upload_size(vec![d.path().display().to_string()])
+                .await
+                .unwrap(),
+            5
+        );
         assert_eq!(
             cmd::fs_read_text("relative".into()).await,
             Err("err.fs.absolute".into())

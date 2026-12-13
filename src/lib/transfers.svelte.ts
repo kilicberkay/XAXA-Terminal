@@ -55,6 +55,7 @@ export interface Transfer {
   /** FTP transfer: one transfer per connection */
   ftp?: boolean;
   /** Remote file protocol for this transfer (defaults to "ftp" if ftp is true, else "sftp") */
+  etag?: string;
   protocol?: "sftp" | "ftp" | "s3" | "webdav";
   /** Rule applied to existing files inside a folder transfer onto an existing folder */
   policy?: FtpConflict;
@@ -222,7 +223,7 @@ function listenProgress(): Promise<unknown> {
 }
 
 export function enqueue(
-  t: Pick<Transfer, "connId" | "dstConnId" | "direction" | "from" | "to" | "name" | "ftp" | "protocol" | "policy" | "skippedByPolicy" | "parentId"> & { resume?: boolean },
+  t: Pick<Transfer, "connId" | "dstConnId" | "direction" | "from" | "to" | "name" | "ftp" | "protocol" | "etag" | "policy" | "skippedByPolicy" | "parentId"> & { resume?: boolean },
   onDone?: () => void,
   held = false,
 ): Transfer {
@@ -306,7 +307,7 @@ async function run(t: Transfer): Promise<void> {
       if (t.direction === "upload") await api.s3Upload(t.connId, t.from, t.to, t.id);
       else await api.s3Download(t.connId, t.from, t.to, t.id);
     } else if (proto === "webdav") {
-      if (t.direction === "upload") await api.webdavUpload(t.connId, t.from, t.to, t.id);
+      if (t.direction === "upload") await api.webdavUpload(t.connId, t.from, t.to, t.id, t.etag);
       else await api.webdavDownload(t.connId, t.from, t.to, t.id);
     } else if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id, t.resume, t.policy);
     else if (t.direction === "remote") {

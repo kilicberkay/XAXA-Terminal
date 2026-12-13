@@ -34,7 +34,7 @@
 <script lang="ts">
   import { isTauri } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { open as openDialog } from "@tauri-apps/plugin-dialog";
+  import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, onMount, untrack } from "svelte";
   import { api, onDragOutFetch, type FolderPolicy } from "../lib/api";
   import { app, readStore, writeStore } from "../lib/app.svelte";
@@ -413,16 +413,30 @@
     // Windows/macOS file names are case-insensitive: "Config.yml" collides with "config.yml" in a local target folder
     const fold = direction === "download" && caseInsensitiveLocal(targetDir) ? (name: string) => name.toLowerCase() : (name: string) => name;
     let existing: Map<string, FileEntry>;
+    let available: number | null = null;
+    let etags: Record<string, string> = {};
     try {
       const list =
         direction === "upload"
-          ? await rfs.list(targetDir)
+          ? await rfs.list(targetDir, (free, _, tags) => { available = free; etags = tags; })
           : await api.fsList(targetDir);
       existing = new Map(list.map((e) => [fold(e.name), e]));
     } catch (e) {
       return toast(`${targetDir}: ${errorText(e)}`, "error");
     }
-    if (direction === "upload") sources = await withLocalMeta(sources);
+    if (direction === "upload") {
+      sources = await withLocalMeta(sources);
+      if (protocol === "sftp") available = await api.sftpAvailable(connId, targetDir).catch(() => null);
+      if (available != null && !destroyed) {
+        const total = sources.some((s) => s.kind === "dir" || s.size == null)
+          ? await api.fsUploadSize(sources.map((s) => s.path))
+          : sources.reduce((sum, s) => sum + (s.size ?? 0), 0);
+        if (total > available && !destroyed) {
+          const message = t("fm.lowSpace", { size: formatSize(total, locale()), free: formatSize(available, locale()) });
+          if (!await ask(message, { title: t("fm.confirmUploadTitle"), kind: "warning" })) return;
+        }
+      }
+    }
     // Renamed items count as taken too, so two "a (1).txt" in one transfer do not collide
     const taken = new Set(existing.keys());
     const isTaken = { has: (name: string) => taken.has(fold(name)) };
@@ -486,6 +500,7 @@
           to: destPath,
           name: d.name,
           resume: d.resume,
+          ...(protocol === "webdav" && direction === "upload" && { etag: dst && d.name === s.name ? etags[dst.path] : "" }),
           protocol,
           ...(isFtp ? { ftp: true, policy: inner ?? "overwrite" } : { policy: inner }),
           ...(skipped > 0 && !batchJob && { skippedByPolicy: skipped }),

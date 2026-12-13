@@ -3315,6 +3315,20 @@ async fn remote_find(c: &str, dir: &str, query: &str) -> CmdResult<Vec<String>> 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_available_excludes_reserved_blocks() {
+    let b = in_process(Opts::default()).await;
+    let c = connect_ok(&req(&b)).await;
+    assert_eq!(
+        sftp::sftp_available(app().state(), app().state(), c.clone(), "/".into())
+            .await
+            .unwrap(),
+        Some(80 * 1024)
+    );
+    disconnect(&c).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: DISPLAY"]
 async fn checksum_matches_a_copy_and_catches_a_changed_byte() {
     for b in backends().await {
         let c = connect_ok(&req(&b)).await;

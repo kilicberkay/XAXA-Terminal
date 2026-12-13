@@ -922,6 +922,8 @@ export const api = {
 
   // Local file system (dual-pane file manager)
   fsHome: () => invoke<string>("fs_home"),
+  fsUploadSize: (paths: string[]) => invoke<number>("fs_upload_size", { paths }),
+  sftpAvailable: (connId: string, path: string) => invoke<number | null>("sftp_available", { connId, path }),
   fsList: (path: string) => invoke<FileEntry[]>("fs_list", { path }),
   fsMkdir: (path: string) => invoke<void>("fs_mkdir", { path }),
   fsRename: (from: string, to: string) => invoke<void>("fs_rename", { from, to }),
@@ -1073,17 +1075,17 @@ export const api = {
   webdavConnect: (req: WebDavConnectRequest) => invoke<WebDavConnectResult>("webdav_connect", { req }),
   webdavDisconnect: (connId: string) => invoke<void>("webdav_disconnect", { connId }),
   webdavHome: (connId: string) => invoke<string>("webdav_home", { connId }),
-  webdavList: (connId: string, path: string) => invoke<FileEntry[]>("webdav_list", { connId, path }),
+  webdavList: (connId: string, path: string) => invoke<{ entries: FileEntry[]; available: number | null; used: number | null; etags: Record<string, string> }>("webdav_list", { connId, path }),
   webdavMkdir: (connId: string, path: string) => invoke<void>("webdav_mkdir", { connId, path }),
   webdavDelete: (connId: string, path: string) => invoke<void>("webdav_delete", { connId, path }),
   webdavRename: (connId: string, from: string, to: string) => invoke<void>("webdav_rename", { connId, from, to }),
-  webdavReadText: (connId: string, path: string) => invoke<string>("webdav_read_text", { connId, path }),
-  webdavWriteText: (connId: string, path: string, content: string) =>
-    invoke<void>("webdav_write_text", { connId, path, content }),
+  webdavReadText: (connId: string, path: string) => invoke<[string, string | null]>("webdav_read_text", { connId, path }),
+  webdavWriteText: (connId: string, path: string, content: string, etag?: string) =>
+    invoke<string | null>("webdav_write_text", { connId, path, content, etag }),
   webdavDownload: (connId: string, remotePath: string, localPath: string, transferId: string) =>
     invoke<void>("webdav_download", { connId, remotePath, localPath, transferId }),
-  webdavUpload: (connId: string, localPath: string, remotePath: string, transferId: string) =>
-    invoke<void>("webdav_upload", { connId, localPath, remotePath, transferId }),
+  webdavUpload: (connId: string, localPath: string, remotePath: string, transferId: string, etag?: string) =>
+    invoke<void>("webdav_upload", { connId, localPath, remotePath, transferId, etag }),
 
   // SSH key generator and ssh-copy-id
   sshKeygen: (name: string, passphrase?: string | null, keyType: SshKeyType = "ed25519") =>

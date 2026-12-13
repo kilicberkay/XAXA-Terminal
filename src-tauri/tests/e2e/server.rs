@@ -870,6 +870,9 @@ impl russh_sftp::server::Handler for SftpFs {
         version
             .extensions
             .insert(russh_sftp::extensions::FSYNC.into(), "1".into());
+        version
+            .extensions
+            .insert(russh_sftp::extensions::STATVFS.into(), "2".into());
         Ok(version)
     }
 
@@ -879,6 +882,14 @@ impl russh_sftp::server::Handler for SftpFs {
         request: String,
         _data: Vec<u8>,
     ) -> Result<russh_sftp::protocol::Packet, Self::Error> {
+        if request == russh_sftp::extensions::STATVFS {
+            use russh_sftp::protocol::{ExtendedReply, Packet};
+            let data = [4096u64, 1024, 300, 100, 80, 0, 0, 0, 0, 0, 255]
+                .into_iter()
+                .flat_map(u64::to_be_bytes)
+                .collect();
+            return Ok(Packet::ExtendedReply(ExtendedReply { id, data }));
+        }
         if request != russh_sftp::extensions::FSYNC {
             return Err(StatusCode::OpUnsupported);
         }

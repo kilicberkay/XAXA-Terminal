@@ -256,6 +256,8 @@ const cases: Case[] = [
   ["webdavConnect", [webdavReq], "webdav_connect", { req: webdavReq }],
   ["webdavDisconnect", ["w1"], "webdav_disconnect", { connId: "w1" }],
   ["webdavHome", ["w1"], "webdav_home", { connId: "w1" }],
+  ["fsUploadSize", [["/tmp"]], "fs_upload_size", { paths: ["/tmp"] }],
+  ["sftpAvailable", ["c1", "/"], "sftp_available", { connId: "c1", path: "/" }],
   ["webdavList", ["w1", "/"], "webdav_list", { connId: "w1", path: "/" }],
   ["webdavMkdir", ["w1", "/dir"], "webdav_mkdir", { connId: "w1", path: "/dir" }],
   ["webdavDelete", ["w1", "/dir"], "webdav_delete", { connId: "w1", path: "/dir" }],

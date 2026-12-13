@@ -690,6 +690,23 @@ async fn fill_link_targets(s: &Arc<SftpSession>, list: &mut [FileEntry]) {
 }
 
 #[tauri::command]
+pub async fn sftp_available(
+    ssh: State<'_, SshState>,
+    st: State<'_, SftpState>,
+    conn_id: String,
+    path: String,
+) -> CmdResult<Option<u64>> {
+    let s = session(&ssh, &st, &conn_id).await?;
+    let info = s
+        .fs_info(path)
+        .await
+        .map_err(|e| session_err(&st, &conn_id, &s, e))?;
+    Ok(info
+        .filter(|fs| fs.fragment_size > 0)
+        .and_then(|fs| fs.blocks_avail.checked_mul(fs.fragment_size)))
+}
+
+#[tauri::command]
 pub async fn sftp_list(
     ssh: State<'_, SshState>,
     st: State<'_, SftpState>,

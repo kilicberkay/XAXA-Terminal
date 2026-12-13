@@ -77,7 +77,7 @@ export const canServerCopy = (protocol: FileProtocol): boolean => CAPABILITIES[p
 
 export interface RemoteFsAdapter {
   home(): Promise<string>;
-  list(path: string): Promise<FileEntry[]>;
+  list(path: string, metadata?: (available: number | null, used: number | null, etags: Record<string, string>) => void): Promise<FileEntry[]>;
   mkdir(path: string): Promise<void>;
   remove(path: string, isDir: boolean): Promise<void>;
   rename(from: string, to: string): Promise<void>;
@@ -111,14 +111,27 @@ export function remoteFs(protocol: FileProtocol, connId: string): RemoteFsAdapte
     };
   }
   if (protocol === "webdav") {
+    let lastRead: { path: string; etag: string | null } | undefined;
     return {
       home: () => api.webdavHome(connId),
-      list: (path) => api.webdavList(connId, path),
+      async list(path, metadata) {
+        const { entries, available, used, etags } = await api.webdavList(connId, path);
+        metadata?.(available, used, etags);
+        return entries;
+      },
       mkdir: (path) => api.webdavMkdir(connId, path),
       remove: (path) => api.webdavDelete(connId, path),
       rename: (from, to) => api.webdavRename(connId, from, to),
-      readText: (path) => api.webdavReadText(connId, path),
-      writeText: (path, content) => api.webdavWriteText(connId, path, content),
+      async readText(path) {
+        const [content, etag] = await api.webdavReadText(connId, path);
+        lastRead = { path, etag };
+        return content;
+      },
+      async writeText(path, content, expectedBaseline) {
+        const expected = lastRead?.path !== path ? "" : expectedBaseline === undefined ? undefined : lastRead.etag ?? undefined;
+        const etag = await api.webdavWriteText(connId, path, content, expected);
+        lastRead = { path, etag };
+      },
     };
   }
   return {
