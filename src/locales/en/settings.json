@@ -112,6 +112,8 @@
   "settings.bell.none": "Off",
   "settings.bell.visual": "Visual flash",
   "settings.bell.sound": "Audible tone",
+  "settings.unicodeGraphemes": "Use Unicode grapheme clusters in new terminals (experimental)",
+  "settings.terminalImages": "Show Sixel and iTerm2 images in new terminals",
   "settings.screenReaderMode": "Screen reader mode",
   "settings.screenReaderModeHelp": "Enable xterm.js accessibility tree for screen readers.",
   "settings.macOptionIsMeta": "Use Option as Meta key",

@@ -112,6 +112,8 @@
   "settings.bell.none": "Kapalı",
   "settings.bell.visual": "Görsel parlama",
   "settings.bell.sound": "Sesli uyarı",
+  "settings.unicodeGraphemes": "Yeni terminallerde birleşik Unicode karakterleri kullan (deneysel)",
+  "settings.terminalImages": "Yeni terminallerde Sixel ve iTerm2 görsellerini göster",
   "settings.screenReaderMode": "Ekran okuyucu modu",
   "settings.screenReaderModeHelp": "Ekran okuyucular için xterm.js erişilebilirlik ağacını etkinleştirir.",
   "settings.macOptionIsMeta": "Option tuşunu Meta olarak kullan",

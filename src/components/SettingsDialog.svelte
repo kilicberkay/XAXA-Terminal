@@ -117,7 +117,7 @@
       icon: "terminal",
       label: () => t("settings.terminal"),
       keywords: () =>
-        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.programTabTitle")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} ${t("settings.desktopCaptures")} ${t("settings.captureFolder")} ${t("settings.desktopIdleTimeout")} ${t("settings.desktopIdleAction")} ${t("settings.desktopScrollSpeed")} ${t("settings.desktopInvertScroll")} ${t("settings.desktopGpuVideo")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit rdp vnc screenshot recording capture idle timeout scroll wheel touchpad invert reverse gpu h264 video`,
+        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.programTabTitle")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.terminalImages")} ${t("settings.unicodeGraphemes")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} ${t("settings.desktopCaptures")} ${t("settings.captureFolder")} ${t("settings.desktopIdleTimeout")} ${t("settings.desktopIdleAction")} ${t("settings.desktopScrollSpeed")} ${t("settings.desktopInvertScroll")} ${t("settings.desktopGpuVideo")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit rdp vnc screenshot recording capture idle timeout scroll wheel touchpad invert reverse gpu h264 video`,
     },
     {
       id: "files",
@@ -782,6 +782,14 @@
                 </select>
               </div>
             </div>
+
+            {#each ["unicodeGraphemes", "terminalImages"] as key (key)}
+              <div class="flex items-start justify-between gap-4">
+                <label class="text-sm text-fg" for="st-{key}">{t(`settings.${key}`)}</label>
+                <input id="st-{key}" type="checkbox" class="switch mt-0.5" role="switch"
+                  bind:checked={settings[key as "unicodeGraphemes" | "terminalImages"]} />
+              </div>
+            {/each}
 
             <div class="flex items-start justify-between gap-4">
               <div>

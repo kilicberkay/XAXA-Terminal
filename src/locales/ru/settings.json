@@ -112,6 +112,8 @@
   "settings.bell.none": "Выкл.",
   "settings.bell.visual": "Визуальная вспышка",
   "settings.bell.sound": "Звуковой сигнал",
+  "settings.unicodeGraphemes": "Группировать графемы Unicode в новых терминалах (экспериментально)",
+  "settings.terminalImages": "Показывать изображения Sixel и iTerm2 в новых терминалах",
   "settings.screenReaderMode": "Режим чтения с экрана",
   "settings.screenReaderModeHelp": "Включить дерево доступности xterm.js для программ чтения с экрана.",
   "settings.macOptionIsMeta": "Использовать Option как Meta",

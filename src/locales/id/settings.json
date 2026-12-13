@@ -112,6 +112,8 @@
   "settings.bell.none": "Nonaktif",
   "settings.bell.visual": "Kilatan visual",
   "settings.bell.sound": "Nada suara",
+  "settings.unicodeGraphemes": "Gunakan gugus grafem Unicode di terminal baru (eksperimental)",
+  "settings.terminalImages": "Tampilkan gambar Sixel dan iTerm2 di terminal baru",
   "settings.screenReaderMode": "Mode pembaca layar",
   "settings.screenReaderModeHelp": "Aktifkan pohon aksesibilitas xterm.js untuk pembaca layar.",
   "settings.macOptionIsMeta": "Gunakan Option sebagai Meta",

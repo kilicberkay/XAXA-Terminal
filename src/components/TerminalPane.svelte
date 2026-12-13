@@ -135,6 +135,16 @@
   let sent = { cols: 0, rows: 0 };
   let exitShown = false;
   let disposed = false;
+  let reportPalette = false;
+  function sendPalette() {
+    sendInput(pane, `\x1b[?997;${ui.dark ? 1 : 2}n`, false);
+  }
+
+  $effect(() => {
+    void ui.dark;
+    void settings.terminalScheme;
+    if (reportPalette) untrack(sendPalette);
+  });
   /** The terminal this component opened (pane.termId becomes null first when the pane resets) */
   let openedId: string | null = null;
   /** The open terminal's output handler (attached again if a move to another window fails) */
@@ -711,6 +721,10 @@
       const font = xtermFont();
       await document.fonts.load(`${termFontSize()}px ${font}`).catch(() => {});
       await document.fonts.ready;
+      const [graphemes, images] = await Promise.all([
+        settings.unicodeGraphemes ? import("@xterm/addon-unicode-graphemes").catch(() => null) : null,
+        settings.terminalImages ? import("@xterm/addon-image").catch(() => null) : null,
+      ]);
       if (disposed) return;
 
       // Links open with Ctrl/Cmd+click: a plain click is left for selection and mouse-aware programs.
@@ -737,6 +751,7 @@
       try {
         tTerm.loadAddon(new Unicode11Addon());
         if (tTerm.unicode) tTerm.unicode.activeVersion = "11";
+        if (graphemes) tTerm.loadAddon(new graphemes.UnicodeGraphemesAddon());
       } catch {
         // skip silently in a test stub or unsupported environment
       }
@@ -750,6 +765,12 @@
         results = { index: resultIndex, count: resultCount };
       });
       t.open(host);
+      if (images) {
+        t.loadAddon(new images.ImageAddon({
+          enableSizeReports: false, pixelLimit: 4096 * 4096, storageLimit: 64,
+          sixelSizeLimit: 8 * 1024 * 1024, iipSizeLimit: 8 * 1024 * 1024,
+        }));
+      }
       const mac = isMac();
       t.attachCustomKeyEventHandler((e) => {
         if (e.type === "keydown" && (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey && !e.ctrlKey && !e.altKey))) {
@@ -803,6 +824,22 @@
           const bytes = Array.from(data, (byte) => byte.charCodeAt(0));
           void api.termWriteRaw(pane.termId, bytes).catch(() => {});
         }
+      });
+      for (const final of ["h", "l"]) {
+        t.parser.registerCsiHandler({ prefix: "?", final }, (params) => {
+          if (params.includes(2031)) reportPalette = final === "h";
+          return params.length === 1 && params[0] === 2031;
+        });
+      }
+      t.parser.registerCsiHandler({ prefix: "?", intermediates: "$", final: "p" }, (params) => {
+        if (params.length !== 1 || params[0] !== 2031) return false;
+        sendInput(pane, `\x1b[?2031;${reportPalette ? 1 : 2}$y`, false);
+        return true;
+      });
+      t.parser.registerCsiHandler({ prefix: "?", final: "n" }, (params) => {
+        if (params.length !== 1 || params[0] !== 996) return false;
+        sendPalette();
+        return true;
       });
       // OSC 7 (file://host/path): the file panel follows the remote shell's folder; not for local tabs yet
       // The pane's source can change later (new shell in the same xterm): the condition is checked on every sequence
@@ -1084,6 +1121,7 @@
     const my = ++gen;
     const live = () => !disposed && my === gen;
     closeOpened();
+    reportPalette = false;
     exitShown = false;
     if (again) {
       // The previous program (vim, less, tmux) may have left the alternate screen / mouse / modes on: reset without clearing history

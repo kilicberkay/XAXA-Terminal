@@ -94,7 +94,15 @@ export class Terminal {
   };
   private selectionHandlers: (() => void)[] = [];
   private oscHandlers = new Map<number, (data: string) => boolean>();
+  private csiHandlers = new Map<string, (params: number[]) => boolean>();
+  csi(id: string, ...params: number[]) {
+    return this.csiHandlers.get(id)?.(params);
+  }
   parser = {
+    registerCsiHandler: (id: { prefix?: string; intermediates?: string; final: string }, h: (params: number[]) => boolean) => {
+      this.csiHandlers.set((id.prefix ?? "") + (id.intermediates ?? "") + id.final, h);
+      return disposable;
+    },
     registerOscHandler: (id: number, h: (data: string) => boolean) => {
       this.oscHandlers.set(id, h);
       return disposable;

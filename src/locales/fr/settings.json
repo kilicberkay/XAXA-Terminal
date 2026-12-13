@@ -112,6 +112,8 @@
   "settings.bell.none": "Désactivé",
   "settings.bell.visual": "Flash visuel",
   "settings.bell.sound": "Son audible",
+  "settings.unicodeGraphemes": "Grouper les graphèmes Unicode dans les nouveaux terminaux (expérimental)",
+  "settings.terminalImages": "Afficher les images Sixel et iTerm2 dans les nouveaux terminaux",
   "settings.screenReaderMode": "Mode lecteur d’écran",
   "settings.screenReaderModeHelp": "Active l’arbre d’accessibilité xterm.js pour les lecteurs d’écran.",
   "settings.macOptionIsMeta": "Utiliser Option comme touche Meta",

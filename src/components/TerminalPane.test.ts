@@ -111,6 +111,21 @@ afterEach(async () => {
 });
 
 describe("TerminalPane — input and output", () => {
+  it("2031 yalnız istek üzerine tema değişikliğini bildirir", async () => {
+    settings.theme = "dark";
+    const { term, ipc } = await mountLocal();
+    expect(term.csi("?n", 6)).toBe(false);
+    expect(term.csi("?n", 996)).toBe(true);
+    expect(term.csi("?h", 2031)).toBe(true);
+    expect(term.csi("?$p", 2031)).toBe(true);
+    settings.theme = "light";
+    await flush();
+    term.csi("?l", 2031);
+    settings.theme = "dark";
+    await flush();
+    expect(ipc.argsOf("term_write").map((a) => a.data)).toEqual(["\x1b[?997;1n", "\x1b[?2031;1$y", "\x1b[?997;2n"]);
+  });
+
   it("the terminal stays dark in the light theme too", async () => {
     settings.theme = "light";
     await waitFor(() => expect(ui.dark).toBe(false));

@@ -112,6 +112,8 @@
   "settings.bell.none": "معطّل",
   "settings.bell.visual": "وميض مرئي",
   "settings.bell.sound": "نغمة صوتية",
+  "settings.unicodeGraphemes": "استخدام مجموعات محارف Unicode في الطرفيات الجديدة (تجريبي)",
+  "settings.terminalImages": "عرض صور Sixel وiTerm2 في الطرفيات الجديدة",
   "settings.screenReaderMode": "وضع قارئ الشاشة",
   "settings.screenReaderModeHelp": "تفعيل شجرة إمكانية الوصول في xterm.js لقارئات الشاشة.",
   "settings.macOptionIsMeta": "استخدام Option كمفتاح Meta",

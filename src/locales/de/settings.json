@@ -112,6 +112,8 @@
   "settings.bell.none": "Aus",
   "settings.bell.visual": "Visuelles Blinken",
   "settings.bell.sound": "Signalton",
+  "settings.unicodeGraphemes": "Unicode-Graphemcluster in neuen Terminals verwenden (experimentell)",
+  "settings.terminalImages": "Sixel- und iTerm2-Bilder in neuen Terminals anzeigen",
   "settings.screenReaderMode": "Screenreader-Modus",
   "settings.screenReaderModeHelp": "Aktiviert den xterm.js-Barrierefreiheitsbaum für Screenreader.",
   "settings.macOptionIsMeta": "Option als Meta-Taste verwenden",

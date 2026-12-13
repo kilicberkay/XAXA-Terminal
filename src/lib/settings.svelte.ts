@@ -294,6 +294,8 @@ export interface Settings {
   /** Terminal line height (1.0–2.0) */
   lineHeight: number;
   /** xterm.js screen reader mode */
+  unicodeGraphemes: boolean;
+  terminalImages: boolean;
   screenReaderMode: boolean;
   /** Terminal bell notification: off / visual / audible */
   bellStyle: BellStyle;
@@ -366,6 +368,8 @@ const DEFAULTS: Settings = {
   confirmCloseTab: false,
   macOptionIsMeta: false,
   lineHeight: 1.2,
+  unicodeGraphemes: false,
+  terminalImages: false,
   screenReaderMode: false,
   bellStyle: "none",
   keywordHighlight: false,
@@ -456,6 +460,8 @@ function parseSettings(raw: Partial<Settings>): Settings {
       typeof raw.lineHeight === "number" && Number.isFinite(raw.lineHeight)
         ? Math.min(2, Math.max(1, Math.round(raw.lineHeight * 10) / 10))
         : DEFAULTS.lineHeight,
+    unicodeGraphemes: raw.unicodeGraphemes === true,
+    terminalImages: raw.terminalImages === true,
     screenReaderMode: raw.screenReaderMode === true,
     bellStyle: BELL_STYLES.includes(raw.bellStyle as BellStyle) ? (raw.bellStyle as BellStyle) : "none",
     keywordHighlight: raw.keywordHighlight === true,

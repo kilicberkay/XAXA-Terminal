@@ -112,6 +112,8 @@
   "settings.bell.none": "关闭",
   "settings.bell.visual": "视觉闪烁",
   "settings.bell.sound": "声音提示",
+  "settings.unicodeGraphemes": "在新终端中使用 Unicode 字素簇（实验性）",
+  "settings.terminalImages": "在新终端中显示 Sixel 和 iTerm2 图像",
   "settings.screenReaderMode": "屏幕阅读器模式",
   "settings.screenReaderModeHelp": "为屏幕阅读器启用 xterm.js 无障碍树。",
   "settings.macOptionIsMeta": "将 Option 键用作 Meta 键",
