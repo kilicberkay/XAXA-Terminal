@@ -574,9 +574,11 @@ async fn user_known_hosts_read_only() {
     };
 
     let res = connect(&req(&known)).await;
-    let Ok(ConnectResult::Connected { conn_id, .. }) = res else {
+    let Ok(ConnectResult::Connected { conn_id, kex, .. }) = res else {
         panic!("key in the user file should be trusted: {}", show(&res));
     };
+    // The negotiated key exchange is reported for the post-quantum marker
+    assert_eq!(kex.as_deref(), Some("mlkem768x25519-sha256"));
     disconnect(&conn_id).await;
     assert!(!in_vault(&known), "must not be copied to the vault");
 

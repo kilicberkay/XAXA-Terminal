@@ -87,6 +87,8 @@
   "terminal.nextCommand": "Perintah berikutnya",
   "terminal.copyLastOutput": "Salin keluaran perintah terakhir",
   "terminal.noCommandOutput": "Belum ada perintah selesai yang memiliki keluaran. Fitur ini memerlukan integrasi shell (OSC 133).",
+  "terminal.kexPostQuantum": "Pertukaran kunci pasca-kuantum ({kex})",
+  "terminal.kexClassic": "Pertukaran kunci tanpa perlindungan pasca-kuantum ({kex}): lalu lintas yang direkam hari ini dapat didekripsi oleh komputer kuantum di masa depan. OpenSSH 9.0 atau lebih baru di server memperbaikinya.",
   "terminal.uploadingFile": "Mengunggah {name}…",
   "terminal.uploadingFiles": "Mengunggah {count} berkas…",
   "terminal.uploadedFile": "Diunggah ke {dir}",

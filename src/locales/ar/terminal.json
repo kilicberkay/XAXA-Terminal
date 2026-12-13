@@ -97,6 +97,8 @@
   "terminal.nextCommand": "الأمر التالي",
   "terminal.copyLastOutput": "نسخ مخرجات الأمر الأخير",
   "terminal.noCommandOutput": "لا يوجد بعد أمر منتهٍ له مخرجات. يتطلب ذلك تفعيل تكامل الصدفة (OSC 133).",
+  "terminal.kexPostQuantum": "تبادل مفاتيح ما بعد الكم ({kex})",
+  "terminal.kexClassic": "تبادل مفاتيح بلا حماية ما بعد الكم ({kex}): قد يفك حاسوب كمّي مستقبلًا تشفير حركة المرور المسجلة اليوم. يحل OpenSSH 9.0 أو أحدث على الخادم هذه المشكلة.",
   "terminal.uploadingFile": "جارٍ رفع {name}…",
   "terminal.uploadingFiles": "جارٍ رفع {count} ملفات…",
   "terminal.uploadedFile": "تم الرفع إلى {dir}",

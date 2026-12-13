@@ -89,6 +89,8 @@
   "terminal.nextCommand": "Próximo comando",
   "terminal.copyLastOutput": "Copiar a saída do último comando",
   "terminal.noCommandOutput": "Ainda não há comando concluído com saída. É preciso ativar a integração do shell (OSC 133).",
+  "terminal.kexPostQuantum": "Troca de chaves pós-quântica ({kex})",
+  "terminal.kexClassic": "Troca de chaves sem proteção pós-quântica ({kex}): o tráfego gravado hoje poderia ser decifrado por um futuro computador quântico. OpenSSH 9.0 ou mais recente no servidor resolve isso.",
   "terminal.uploadingFile": "Enviando {name}…",
   "terminal.uploadingFiles": "Enviando {count} arquivos…",
   "terminal.uploadedFile": "Enviado para {dir}",

@@ -444,7 +444,7 @@ export interface HostKeyInfo {
 
 export type ConnectResult =
   /** warnings: X11 problems found while connecting (error keys), omitted when empty */
-  | { status: "connected"; connId: string; warnings?: string[] }
+  | { status: "connected"; connId: string; warnings?: string[]; kex?: string }
   /** hop: which hop presented the key; jumpId: the jump host's profile id (hop "jump") */
   | ({ status: "hostKeyUnknown"; hop: Hop; jumpId?: string } & HostKeyInfo)
   | ({ status: "hostKeyChanged"; previousFingerprint: string; hop: Hop; jumpId?: string } & HostKeyInfo)

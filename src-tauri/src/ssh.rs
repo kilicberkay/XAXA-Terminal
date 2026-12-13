@@ -151,6 +151,9 @@ pub enum ConnectResult {
         /// Problems that did not stop the login (error keys, e.g. a bad X display); shown once per connect.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         warnings: Vec<String>,
+        /// Negotiated key exchange of the target, e.g. `mlkem768x25519-sha256`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        kex: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     HostKeyUnknown {
@@ -570,10 +573,22 @@ pub(crate) struct Client {
     remote_fwd_sem: Arc<tokio::sync::Semaphore>,
     /// Passed to ssh_connect if the key is rejected: (key, previous fingerprint if changed).
     rejected: Arc<Mutex<Option<RejectedKey>>>,
+    /// Name of the negotiated key exchange (shown in the UI with a post-quantum marker).
+    kex: Arc<Mutex<Option<String>>>,
 }
 
 impl client::Handler for Client {
     type Error = russh::Error;
+
+    async fn kex_done(
+        &mut self,
+        _shared_secret: Option<&[u8]>,
+        names: &russh::Names,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        *self.kex.lock().unwrap() = Some(names.kex.as_ref().to_string());
+        Ok(())
+    }
 
     async fn check_server_key(
         &mut self,
@@ -1692,6 +1707,7 @@ impl Hop {
         asker: &mut Asker,
     ) -> Result<SshHandle, Stop> {
         let rejected = Arc::new(Mutex::new(None));
+        let kex = Arc::new(Mutex::new(None));
         let handler = Client {
             app: app.clone(),
             conn_id: conn_id.to_string(),
@@ -1703,6 +1719,7 @@ impl Hop {
             x11: x11.filter(|_| self.label != HOP_JUMP),
             remote_fwd_sem: Arc::new(tokio::sync::Semaphore::new(128)),
             rejected: rejected.clone(),
+            kex: kex.clone(),
         };
         let keepalive_interval = match keepalive_secs {
             Some(0) => None,
@@ -1870,6 +1887,9 @@ impl Hop {
                 jump_id: self.jump_id(),
             }));
         }
+        if self.label != HOP_JUMP {
+            asker.kex = kex.lock().unwrap().take();
+        }
         Ok(handle)
     }
 }
@@ -1898,6 +1918,8 @@ struct Asker {
     reply: Option<Reply>,
     /// Sent with the final `connected` result only, so a retried attempt (host key, 2FA) shows them once.
     warnings: Vec<String>,
+    /// Key exchange of the target hop, set once it authenticated.
+    kex: Option<String>,
 }
 
 impl Asker {
@@ -1952,6 +1974,7 @@ impl Asker {
                 Ok(conn_id) => Ok(ConnectResult::Connected {
                     conn_id,
                     warnings: self.warnings,
+                    kex: self.kex,
                 }),
                 Err(Stop::Result(r)) => Ok(*r),
                 Err(Stop::Fail(e)) => Err(e),
@@ -1970,6 +1993,7 @@ pub async fn ssh_connect(app: AppHandle, req: ConnectRequest) -> CmdResult<Conne
             app: app.clone(),
             reply: Some(reply),
             warnings: Vec::new(),
+            kex: None,
         };
         let result = connect(&app, req, &mut asker).await;
         asker.finish(result);
@@ -3268,15 +3292,18 @@ mod tests {
         let v = serde_json::to_value(ConnectResult::Connected {
             conn_id: "c".into(),
             warnings: Vec::new(),
+            kex: None,
         })
         .unwrap();
         assert_eq!(v, serde_json::json!({"status": "connected", "connId": "c"}));
         let v = serde_json::to_value(ConnectResult::Connected {
             conn_id: "c".into(),
             warnings: vec!["err.x11.badDisplay".into()],
+            kex: Some("mlkem768x25519-sha256".into()),
         })
         .unwrap();
         assert_eq!(v["warnings"], serde_json::json!(["err.x11.badDisplay"]));
+        assert_eq!(v["kex"], "mlkem768x25519-sha256");
         let v = serde_json::to_value(ConnectResult::NeedSecret {
             kind: "password",
             hop: HOP_JUMP,

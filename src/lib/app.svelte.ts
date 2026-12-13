@@ -174,7 +174,12 @@ export interface Connection {
   label: string;
   profileId: string | null;
   status: Status;
+  /** Negotiated SSH key exchange (e.g. mlkem768x25519-sha256) */
+  kex?: string;
 }
+
+/** Hybrid ML-KEM / Streamlined NTRU Prime key exchanges protect recorded traffic against a future quantum computer */
+export const postQuantumKex = (kex: string): boolean => /^(mlkem|sntrup)/.test(kex);
 
 const RECENT_KEY = "xaxa.recent";
 
@@ -2843,11 +2848,13 @@ export async function launchNativeRdp(req: RdpNativeLaunchRequest): Promise<"lau
 const earlySshClosures = new Set<string>();
 
 function registerSsh(connId: string, label: string, profileId: string | null): boolean {
+  const kex = connKex.get(connId);
+  connKex.delete(connId);
   if (earlySshClosures.delete(connId)) {
     connWarnings.delete(connId);
     return false;
   }
-  app.connections[connId] = { label, profileId, status: "connected" };
+  app.connections[connId] = { label, profileId, status: "connected", ...(kex ? { kex } : {}) };
   for (const w of connWarnings.get(connId) ?? []) showWarning(w, label, profileId);
   connWarnings.delete(connId);
   return true;
@@ -2956,6 +2963,8 @@ async function autoReconnectPaneConn(oldConnId: string, profileId: string, lostM
 
 /** Connect warnings wait here until the connection is registered (the label is known then) */
 const connWarnings = new Map<string, string[]>();
+/** Key exchange names wait here the same way */
+const connKex = new Map<string, string>();
 
 const FSI = String.fromCodePoint(0x2068);
 const PDI = String.fromCodePoint(0x2069);
@@ -3098,6 +3107,7 @@ async function connectQuiet(req: ConnectRequest): Promise<{ connId: string } | "
     const res = await api.sshConnect({ ...req, secret: null, saveSecret: false, jumpSecrets: {} });
     if (res.status === "connected") {
       if (res.warnings?.length) connWarnings.set(res.connId, res.warnings);
+      if (res.kex) connKex.set(res.connId, res.kex);
       return { connId: res.connId };
     }
     if (res.status === "needInteractive") api.sshAuthCancel(res.pendingId).catch(() => {});
@@ -3681,6 +3691,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
         case "connected":
           if (saveSecret || saveProxySecret) void loadProfiles(); // so hasSecret/hasProxySecret update
           if (res.warnings?.length) connWarnings.set(res.connId, res.warnings);
+          if (res.kex) connKex.set(res.connId, res.kex);
           return res.connId;
         case "hostKeyUnknown": {
           if (res.hop === "jump" && res.jumpId) jumpId = res.jumpId;

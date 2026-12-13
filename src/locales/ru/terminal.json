@@ -90,6 +90,8 @@
   "terminal.nextCommand": "Следующая команда",
   "terminal.copyLastOutput": "Копировать вывод последней команды",
   "terminal.noCommandOutput": "Пока нет завершённой команды с выводом. Для этого в оболочке нужна интеграция (OSC 133).",
+  "terminal.kexPostQuantum": "Постквантовый обмен ключами ({kex})",
+  "terminal.kexClassic": "Обмен ключами без постквантовой защиты ({kex}): записанный сегодня трафик может быть расшифрован будущим квантовым компьютером. OpenSSH 9.0 или новее на сервере это исправляет.",
   "terminal.uploadingFile": "Загрузка {name}…",
   "terminal.uploadingFiles": "Загрузка файлов ({count})…",
   "terminal.uploadedFile": "Загружено в {dir}",
