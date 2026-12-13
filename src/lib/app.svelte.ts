@@ -84,6 +84,8 @@ export interface Pane {
   termTitle?: string | null;
   /** Name given by the user (pane header) */
   name?: string | null;
+  /** Progress the program reports with OSC 9;4 (1 normal, 2 error, 3 indeterminate, 4 paused); null when cleared */
+  progress?: { state: 1 | 2 | 3 | 4; value: number } | null;
 }
 
 /** Different sources in the same grid: a local shell or another server in any tab */
@@ -1465,6 +1467,11 @@ export function setPaneTitle(tab: Tab, pane: Pane, title: string): void {
   if (tab.focusedPane === pane.id) syncTitle(tab);
 }
 
+/** OSC 9;4 progress of the pane's program (null clears it) */
+export function setPaneProgress(pane: Pane, progress: Pane["progress"]): void {
+  pane.progress = progress;
+}
+
 /** An empty name goes back to the automatic pane label */
 export function renamePane(pane: Pane, name: string): void {
   pane.name = name.trim().slice(0, 200) || null;
@@ -1894,12 +1901,15 @@ export function markExited(p: Pane, code: number | null): void {
   p.termId = null;
   p.exited = true;
   p.exitCode = code;
+  // A program that ends without clearing its progress must not leave the bar on the tab
+  p.progress = null;
 }
 
 function resetPane(p: Pane): void {
   // Recording is stopped when the old shell closes (TerminalPane)
   p.logging = false;
   p.termId = null;
+  p.progress = null;
   p.cwd = null;
   p.exited = false;
   p.exitCode = null;

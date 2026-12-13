@@ -283,6 +283,8 @@ export interface Settings {
   autoDownloadUpdates: boolean;
   /** OS notifications for terminal bell / transfer finished / disconnect while the window is in the background */
   notifyBell: boolean;
+  /** Notifications a program asks for with OSC 9 / OSC 777 (remote text, so off by default) */
+  notifyOsc: boolean;
   notifyTransfer: boolean;
   notifyDisconnect: boolean;
   /** Ask for confirmation before closing a live terminal/SSH tab */
@@ -358,6 +360,7 @@ const DEFAULTS: Settings = {
   startMinimized: false,
   autoDownloadUpdates: false,
   notifyBell: false,
+  notifyOsc: false,
   notifyTransfer: true,
   notifyDisconnect: true,
   confirmCloseTab: false,
@@ -444,6 +447,7 @@ function parseSettings(raw: Partial<Settings>): Settings {
     startMinimized: raw.startMinimized === true,
     autoDownloadUpdates: raw.autoDownloadUpdates === true,
     notifyBell: raw.notifyBell === true,
+    notifyOsc: raw.notifyOsc === true,
     notifyTransfer: typeof raw.notifyTransfer === "boolean" ? raw.notifyTransfer : DEFAULTS.notifyTransfer,
     notifyDisconnect: typeof raw.notifyDisconnect === "boolean" ? raw.notifyDisconnect : DEFAULTS.notifyDisconnect,
     confirmCloseTab: raw.confirmCloseTab === true,

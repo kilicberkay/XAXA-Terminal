@@ -298,6 +298,7 @@
         app.multiExec && tab.panes.slice(0, capacity(tab.layout)).some((p) => p.joined && (!tab.zoomed || p.id === tab.zoomed))}
       {@const color = tabColor(tab)}
       {@const program = focusedPane(tab)?.termTitle}
+      {@const progress = (focusedPane(tab)?.progress ?? tab.panes.find((p) => p.progress)?.progress) || null}
       <div
         data-tab={tab.id}
         data-tab-index={i}
@@ -389,6 +390,23 @@
             {#if st}
               <span class="size-1.5 shrink-0 rounded-full {DOT[st]}" title={t(`tabs.status.${st}`)}></span>
               <span class="sr-only">({t(`tabs.status.${st}`)})</span>
+            {/if}
+            {#if progress}
+              <!-- OSC 9;4 from the program: a thin bar along the bottom of the tab -->
+              <span
+                class="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden"
+                role="progressbar"
+                aria-label={t("tabs.progress")}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progress.state === 3 ? undefined : progress.value}
+                data-progress={progress.state}
+              >
+                <span
+                  class="block h-full {progress.state === 2 ? 'bg-danger-border' : progress.state === 4 ? 'bg-warning' : 'bg-primary-500'} {progress.state === 3 ? 'w-1/3 animate-pulse' : ''}"
+                  style:width={progress.state === 3 ? undefined : `${progress.value}%`}
+                ></span>
+              </span>
             {/if}
           </button>
         {/if}

@@ -125,6 +125,21 @@ describe("TabBar — tabs", () => {
     expect(strip.scrollLeft).toBe(40);
   });
 
+  it("a program's OSC 9;4 progress shows as a bar on its tab; clearing it removes the bar", async () => {
+    render(TabBar);
+    const pane = app.tabs[0].panes[0];
+    pane.progress = { state: 1, value: 40 };
+    await tick();
+    const bar = within(tabGroup("bash")).getByRole("progressbar", { name: "Progress" });
+    expect(bar.getAttribute("aria-valuenow")).toBe("40");
+    pane.progress = { state: 3, value: 0 };
+    await tick();
+    expect(bar.hasAttribute("aria-valuenow")).toBe(false);
+    pane.progress = null;
+    await tick();
+    expect(within(tabGroup("bash")).queryByRole("progressbar")).toBeNull();
+  });
+
   it("updates the tab text when the state changes", async () => {
     render(TabBar);
     app.connections.c1.status = "closed";

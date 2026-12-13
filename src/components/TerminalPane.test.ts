@@ -1090,6 +1090,23 @@ describe("TerminalPane — clipboard", () => {
     ]);
   });
 
+  it("OSC 9;4 sets the pane's progress; other OSC 9 text and OSC 777 go to program notifications", async () => {
+    const notify = await import("../lib/notify");
+    const spy = vi.spyOn(notify, "notifyOsc").mockImplementation(() => {});
+    const { term, pane, tab } = await mountLocal();
+    term.osc(9, "4;1;40");
+    expect(pane.progress).toEqual({ state: 1, value: 40 });
+    term.osc(9, "4;0");
+    expect(pane.progress).toBeNull();
+    term.osc(9, "Build done");
+    term.osc(777, "notify;Agent;needs input; now");
+    term.osc(777, "other;x");
+    expect(spy.mock.calls).toEqual([
+      [tab.id, tab.title, "", "Build done"],
+      [tab.id, tab.title, "Agent", "needs input; now"],
+    ]);
+  });
+
   it("OSC 133 marks: jump between prompts, copy the last output, mark failed commands", async () => {
     const { container, term, pane } = await mountLocal();
     const host = container.querySelector('[role="presentation"]')!;

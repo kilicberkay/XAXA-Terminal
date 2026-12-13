@@ -86,6 +86,23 @@ export function notifyCommandDone(tabId: string, title: string, exitCode: number
   void sendIfBackground(title, msg);
 }
 
+const lastOscAt = new Map<string, number>();
+const OSC_COOLDOWN_MS = 5_000;
+
+/**
+ * A program asked for a notification (OSC 9 / OSC 777). The text comes from the remote side, so the title always
+ * names the tab it came from and a tab can send at most one every 5 s.
+ */
+export function notifyOsc(tabId: string, tabTitle: string, title: string, body: string): void {
+  if (!settings.notifyOsc || inForeground()) return;
+  const now = Date.now();
+  if (now - (lastOscAt.get(tabId) ?? 0) < OSC_COOLDOWN_MS) return;
+  for (const [id, at] of lastOscAt) if (now - at >= OSC_COOLDOWN_MS) lastOscAt.delete(id);
+  lastOscAt.set(tabId, now);
+  const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+  void sendIfBackground(clip(title ? `${tabTitle}: ${title}` : tabTitle, 120), clip(body, 300));
+}
+
 /** Keyword rule matched new output: at most once per 30 s per tab and once per 5 s overall, so a flood of matches can't spam */
 export function notifyKeyword(tabId: string, title: string, body: string): void {
   // Nothing is sent in the foreground: don't start a cooldown that would swallow the next background match

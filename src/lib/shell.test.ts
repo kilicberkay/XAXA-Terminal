@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { cdLine, extractRemotePath, OSC7_HOOK, parseOsc7, unsafeForTerminal } from "./shell";
+import { cdLine, extractRemotePath, OSC7_HOOK, parseOsc7, parseOscProgress, unsafeForTerminal } from "./shell";
+
+describe("parseOscProgress (OSC 9;4)", () => {
+  it("reads state and percent, clears on 0 and ignores other OSC 9 text", () => {
+    expect(parseOscProgress("4;1;42")).toEqual({ state: 1, value: 42 });
+    expect(parseOscProgress("4;2;250")).toEqual({ state: 2, value: 100 });
+    expect(parseOscProgress("4;3")).toEqual({ state: 3, value: 0 });
+    expect(parseOscProgress("4;0;0")).toBeNull();
+    expect(parseOscProgress("4;5;10")).toBeUndefined();
+    expect(parseOscProgress("Build finished")).toBeUndefined();
+    expect(parseOscProgress("4;1;1e9")).toBeUndefined();
+  });
+});
 
 describe("parseOsc7", () => {
   it("basic paths, percent-encoding and invalid input", () => {

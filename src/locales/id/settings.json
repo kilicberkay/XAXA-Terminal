@@ -105,6 +105,8 @@
   "settings.notifyTransferHelp": "Beri tahu saat transfer berkas selesai di latar belakang.",
   "settings.notifyBell": "Bel terminal",
   "settings.notifyBellHelp": "Beri tahu saat bel terminal berbunyi di latar belakang.",
+  "settings.notifyOsc": "Notifikasi dari program",
+  "settings.notifyOscHelp": "Tampilkan notifikasi saat program di tab latar belakang memintanya (OSC 9 / OSC 777), misalnya agen AI yang menunggu masukan. Teksnya berasal dari server; judulnya menyebut nama tab.",
   "settings.lineHeight": "Tinggi baris",
   "settings.bellStyle": "Bel terminal",
   "settings.bell.none": "Nonaktif",

@@ -105,6 +105,8 @@
   "settings.notifyTransferHelp": "Notifie lorsqu’un transfert se termine en arrière-plan.",
   "settings.notifyBell": "Cloche du terminal",
   "settings.notifyBellHelp": "Notifie lors des signaux de cloche en arrière-plan.",
+  "settings.notifyOsc": "Notifications des programmes",
+  "settings.notifyOscHelp": "Afficher une notification quand un programme d'un onglet en arrière-plan en demande une (OSC 9 / OSC 777), par exemple un agent d'IA qui attend une saisie. Le texte vient du serveur ; le titre indique l'onglet.",
   "settings.lineHeight": "Hauteur de ligne",
   "settings.bellStyle": "Cloche du terminal",
   "settings.bell.none": "Désactivé",

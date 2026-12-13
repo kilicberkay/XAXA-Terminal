@@ -43,7 +43,7 @@
   import { ExpectRunner } from "../lib/expect";
   import { openExternal } from "../lib/externalEdits.svelte";
   import { compileRules, highlightTerminal, paletteColors } from "../lib/keywordHighlight";
-  import { notifyBell, notifyCommandDone, notifyKeyword } from "../lib/notify";
+  import { notifyBell, notifyCommandDone, notifyKeyword, notifyOsc } from "../lib/notify";
   import { enqueue, transfers } from "../lib/transfers.svelte";
   import {
     app,
@@ -73,6 +73,7 @@
     setPaneCwd,
     setPaneLogPath,
     setPaneTerm,
+    setPaneProgress,
     setPaneTitle,
     setTabBell,
     splitPane,
@@ -95,7 +96,7 @@
     zoomFont,
     type OverwritePolicy,
   } from "../lib/settings.svelte";
-  import { extractRemotePath, parseOsc7 } from "../lib/shell";
+  import { extractRemotePath, parseOsc7, parseOscProgress } from "../lib/shell";
   import { schemeBackground, terminalTheme } from "../lib/terminalTheme";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
   import { isRtl, t, t as tr } from "../lib/i18n.svelte";
@@ -809,6 +810,19 @@
         if (!isSsh) return true;
         const cwd = parseOsc7(data);
         if (cwd && cwd !== pane.cwd) setPaneCwd(pane, cwd);
+        return true;
+      });
+      // OSC 9 (ConEmu / Windows Terminal): "4;state;percent" is progress shown on the tab, other text a notification.
+      // OSC 777 (urxvt): "notify;title;body". Notifications are off unless enabled in settings.
+      t.parser.registerOscHandler(9, (data) => {
+        const progress = parseOscProgress(data);
+        if (progress !== undefined) setPaneProgress(pane, progress);
+        else if (data && !/^\d+;/.test(data)) notifyOsc(tab.id, tab.title, "", data);
+        return true;
+      });
+      t.parser.registerOscHandler(777, (data) => {
+        const [kind, title = "", ...body] = data.split(";");
+        if (kind === "notify") notifyOsc(tab.id, tab.title, title, body.join(";"));
         return true;
       });
       // OSC 0/2 (window title): names the tab unless the user renamed it

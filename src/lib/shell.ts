@@ -12,6 +12,18 @@ export function parseOsc7(data: string): string | null {
 }
 
 /**
+ * OSC 9;4 progress (ConEmu, Windows Terminal): "4;state;percent". State 0 clears it (null); 1 normal, 2 error,
+ * 3 indeterminate, 4 paused; the percent is clamped to 0-100. undefined when the data is not a progress report.
+ */
+export function parseOscProgress(data: string): { state: 1 | 2 | 3 | 4; value: number } | null | undefined {
+  const m = /^4;([0-4])(?:;(\d{1,3}))?$/.exec(data);
+  if (!m) return undefined;
+  const state = Number(m[1]);
+  if (state === 0) return null;
+  return { state: state as 1 | 2 | 3 | 4, value: Math.min(100, Number(m[2] ?? 0)) };
+}
+
+/**
  * One line that adds OSC 7 reporting to the shell (sent only when the user asks).
  * Leading space: with HISTCONTROL=ignorespace/ignoreboth it stays out of bash history.
  * zsh: precmd hook (add-zsh-hook already prevents duplicates). bash: prepended to PROMPT_COMMAND;

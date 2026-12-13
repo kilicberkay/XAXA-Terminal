@@ -105,6 +105,8 @@
   "settings.notifyTransferHelp": "窗口在后台时文件传输完成时通知。",
   "settings.notifyBell": "终端响铃",
   "settings.notifyBellHelp": "窗口在后台时发生终端响铃时通知。",
+  "settings.notifyOsc": "来自程序的通知",
+  "settings.notifyOscHelp": "当后台标签页中的程序请求通知时显示通知 (OSC 9 / OSC 777)，例如等待输入的 AI 代理。文本来自服务器；标题注明标签页。",
   "settings.lineHeight": "行高",
   "settings.bellStyle": "终端响铃",
   "settings.bell.none": "关闭",
