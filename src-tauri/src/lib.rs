@@ -14,7 +14,7 @@ mod net;
 mod profiles;
 mod rdp;
 mod rdp_audio;
-#[cfg(has_freerdp3)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod rdp_freerdp;
 mod rdp_native;
 mod s3;
@@ -843,11 +843,14 @@ pub fn run() {
             webdav::webdav_download,
             webdav::webdav_upload,
             vnc::vnc_connect,
+            vnc::vnc_trust_cert,
             vnc::vnc_disconnect,
             vnc::vnc_pointer,
             vnc::vnc_key,
             vnc::vnc_clipboard,
+            vnc::vnc_resize,
             vnc::vnc_request_refresh,
+            vnc::vnc_set_clipboard,
             vnc::vnc_set_view_only,
             vnc::vnc_set_quality,
             vnc::vnc_attach,
@@ -877,6 +880,7 @@ pub fn run() {
             rdp::desktop_record_write,
             rdp::desktop_record_close,
             rdp::desktop_list_monitors,
+            rdp::desktop_fullscreen_monitor,
             rdp::desktop_open_monitor_window,
             rdp::desktop_close_monitor_windows,
             rdp::desktop_set_keyboard_grab,
@@ -1062,6 +1066,8 @@ mod tests {
             "rdp_type_stored_secret",
             "rdp_lock_and_disconnect",
             "rdp_set_view_only",
+            "vnc_trust_cert",
+            "vnc_set_clipboard",
             "vnc_set_view_only",
             "unknown",
         ] {

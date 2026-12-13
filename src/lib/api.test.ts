@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { Channel } from "@tauri-apps/api/core";
-import { api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onRdpClosed, onRdpMonitorsClosed, onSshClosed, onSshWarning, onTermExit, onTransferProgress,
+import { api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onRdpClosed, onRdpNativeFailed, onRdpMonitorsClosed, onSshClosed, onSshWarning, onTermExit, onTransferProgress,
   onTransferScan, onVaultLocked, onVncClipboard, onVncClosed, onVncStats, profileInput, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type RdpConnectRequest, type RdpMonitorInput, type RdpNativeLaunchRequest, type S3ConnectRequest, type Snippet, type VncConnectRequest, type WebDavConnectRequest } from "./api";
 import { ipc } from "./test-utils";
 
@@ -92,7 +92,7 @@ const profile: ProfileInput = { id: "", name: "n", group: null, host: "h", port:
 const snippets: Snippet[] = [{ id: "1", name: "a", command: "ls", execute: true }];
 const spec: ForwardSpec = { kind: "local", bindHost: "127.0.0.1", bindPort: 8080, destHost: "db.example", destPort: 5432 };
 const rdpMonitors: RdpMonitorInput[] = [{ left: 0, top: 0, width: 1920, height: 1080, isPrimary: true, scaleFactor: 100 }];
-const monitorWinOpts = { connId: "r1", monitorIndex: 1, x: 1920, y: 0, width: 1920, height: 1080, offsetX: 1920, offsetY: 0, viewW: 1920, viewH: 1080, protected: true };
+const monitorWinOpts = { connId: "r1", monitorIndex: 1, x: 1920, y: 0, width: 1920, height: 1080, offsetX: 1920, offsetY: 0, viewW: 1920, viewH: 1080, protected: true, keyboardGrab: true, unicodeInput: false, viewOnly: false };
 
 type Case = [keyof typeof api, unknown[], string, Record<string, unknown> | ArrayBuffer];
 // [function, arguments, Rust command, expected camelCase arguments]
@@ -280,8 +280,11 @@ const cases: Case[] = [
   ["vncDisconnect", ["v1"], "vnc_disconnect", { connId: "v1" }],
   ["vncPointer", ["v1", 100, 200, 1], "vnc_pointer", { connId: "v1", x: 100, y: 200, buttons: 1 }],
   ["vncKey", ["v1", 0xff0d, true], "vnc_key", { connId: "v1", keysym: 0xff0d, down: true }],
+  ["vncTrustCert", ["test", 5900, "fp"], "vnc_trust_cert", { host: "test", port: 5900, fingerprint: "fp" }],
   ["vncClipboard", ["v1", "hello"], "vnc_clipboard", { connId: "v1", text: "hello" }],
+  ["vncResize", ["v1", 800, 600], "vnc_resize", { connId: "v1", width: 800, height: 600 }],
   ["vncRequestRefresh", ["v1", true], "vnc_request_refresh", { connId: "v1", full: true }],
+  ["vncSetClipboard", ["v1", false], "vnc_set_clipboard", { connId: "v1", enabled: false }],
   ["vncSetViewOnly", ["v1", true], "vnc_set_view_only", { connId: "v1", viewOnly: true }],
   ["vncSetQuality", ["v1", "lossless"], "vnc_set_quality", { connId: "v1", quality: "lossless" }],
   ["vncSetQuality", ["v1", null], "vnc_set_quality", { connId: "v1", quality: null }],
@@ -308,6 +311,7 @@ const cases: Case[] = [
   ["rdpRemoveMirror", ["r1", "m1"], "rdp_remove_mirror", { connId: "r1", mirrorId: "m1" }],
   ["rdpRepaintMirror", ["r1", "m1"], "rdp_repaint_mirror", { connId: "r1", mirrorId: "m1" }],
   ["desktopListMonitors", [], "desktop_list_monitors", {}],
+  ["desktopFullscreenMonitor", [1], "desktop_fullscreen_monitor", { monitorIndex: 1 }],
   ["desktopOpenMonitorWindow", [monitorWinOpts], "desktop_open_monitor_window", monitorWinOpts],
   ["desktopCloseMonitorWindows", ["r1"], "desktop_close_monitor_windows", { connId: "r1" }],
   ["desktopSetKeyboardGrab", [true], "desktop_set_keyboard_grab", { grab: true }],
@@ -461,7 +465,8 @@ describe("events", () => {
     ["ftp-closed", onFtpClosed, { connId: "c1", reason: "err.sftp.timeout" }],
     ["vnc-clipboard", onVncClipboard, { connId: "v1", text: "copied" }],
     ["vnc-closed", onVncClosed, { connId: "v1", reason: "EOF" }],
-    ["vnc-stats", onVncStats, { connId: "v1", fps: 30, wireBytesPerSec: 1000, encoding: "Tight", quality: "high" }],
+    ["vnc-stats", onVncStats, { canResize:true, connId: "v1", fps: 30, wireBytesPerSec: 1000, encoding: "Tight", quality: "high" }],
+    ["rdp-native-failed", onRdpNativeFailed, 7],
     ["rdp-closed", onRdpClosed, { connId: "r1", reason: "EOF" }],
     ["rdp-monitors-closed", onRdpMonitorsClosed, { connId: "r1" }],
     ["transfer-progress", onTransferProgress, { transferId: "x", done: 1, total: 2, current: "/a" }],

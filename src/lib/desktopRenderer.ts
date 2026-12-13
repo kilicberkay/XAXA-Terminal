@@ -338,7 +338,8 @@ export class DesktopCanvasRenderer {
   putImage(x: number, y: number, image: ImageBitmap): void {
     if (this.disposed || image.width <= 0 || image.height <= 0) return;
     if (this.gl && this.texture) {
-      if (this.width === 0 || this.height === 0) return;
+      if (!this.width || !this.height) this.resize(this.canvas.width, this.canvas.height);
+      if (!this.width || !this.height) return;
       const gl = this.gl;
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.texture);
@@ -747,53 +748,101 @@ export class DesktopCanvasRenderer {
 /** Frames waiting behind a JPEG decode before the queue gives up and asks for a full repaint. */
 export const MAX_PENDING_FRAMES = 256;
 
-/**
- * Applies frames in arrival order even when some decode asynchronously (JPEG tiles): those decode in
- * parallel, and every later frame waits until the earlier ones are drawn.
- * `decodeAsync` returns null for frames it does not handle; they go to `apply` directly.
- * If decoding falls behind by more than `maxPending` frames, the waiting pixel frames are dropped
- * (resize frames are kept) and `onOverflow` asks the server for a full repaint.
- */
+type Draw = (() => void) & { close?: () => void };
+
+/** Yalnız JPEG asenkron çözülür. Kopyalama komutları dahil tüm çizimler geliş sırasını korur. */
 export function orderedFrames(
   apply: (data: Uint8Array) => void,
-  decodeAsync: (data: Uint8Array) => Promise<() => void> | null,
-  onOverflow: () => void = () => {},
+  decodeAsync: (data: Uint8Array) => Promise<Draw> | null,
+  recover: (reason: "overflow" | "decode" | "draw") => void = () => {},
   maxPending = MAX_PENDING_FRAMES,
-): (data: Uint8Array) => void {
-  type Entry = { data: Uint8Array; draw: Promise<(() => void) | null> | null };
-  let queue: Entry[] = [];
-  let draining = false;
-  const drain = async (): Promise<void> => {
-    if (draining) return;
-    draining = true;
-    while (queue.length > 0) {
-      const head = queue[0];
-      if (head.draw === null) {
-        queue.shift();
-        apply(head.data);
-        continue;
+  maxBytes = 64 * 1024 * 1024,
+) {
+  type Entry = { data: Uint8Array; started?: boolean; draw?: Draw | null };
+  const queue: Entry[] = [];
+  let bytes = 0;
+  let running = 0;
+  let received = 0;
+  let applied = 0;
+  let dropped = 0;
+  let disposed = false;
+
+  function paint(data: Uint8Array, draw?: Draw | null): void {
+    try {
+      if (draw) draw();
+      else if (draw === null) {
+        dropped++;
+        return recover("decode");
       }
-      const draw = await head.draw;
-      // Beklerken kuyruk taşıp boşaltıldıysa bu kare artık geçersiz
-      if (queue[0] !== head) continue;
-      queue.shift();
-      draw?.();
+      else apply(data);
+      applied++;
+    } catch {
+      dropped++;
+      recover("draw");
+    } finally {
+      draw?.close?.();
     }
-    draining = false;
-  };
-  return (data) => {
-    const pending = decodeAsync(data);
-    if (pending === null && queue.length === 0) {
-      apply(data);
+  }
+
+  function pump(): void {
+    while (queue.length) {
+      const head = queue[0];
+      if (head.data[0] === 8 && head.draw === undefined) break;
+      queue.shift();
+      bytes -= head.data.byteLength;
+      paint(head.data, head.draw);
+    }
+    for (const entry of queue.slice(0, 4)) {
+      if (running >= 4) break;
+      if (entry.started || entry.data[0] !== 8) continue;
+      entry.started = true;
+      running++;
+      void decode(entry);
+    }
+  }
+
+  async function decode(entry: Entry): Promise<void> {
+    let draw: Draw | null = null;
+    try {
+      draw = await decodeAsync(entry.data);
+    } catch {
+      // null, bu karenin sırası geldiğinde kayıpsız yenileme ister.
+    } finally {
+      running--;
+    }
+    if (queue.includes(entry)) entry.draw = draw;
+    else draw?.close?.();
+    pump();
+  }
+
+  function clear(): void {
+    for (const entry of queue) entry.draw?.close?.();
+    queue.length = 0;
+    bytes = 0;
+  }
+
+  function receive(data: Uint8Array): void {
+    if (disposed) return;
+    received++;
+    if (!queue.length && data[0] !== 8) return paint(data);
+    queue.push({ data });
+    bytes += data.byteLength;
+    if (queue.length > maxPending || bytes > maxBytes) {
+      const resize = queue.reverse().find(entry => entry.data[0] === 3);
+      dropped += queue.length - (resize ? 1 : 0);
+      clear();
+      if (resize) paint(resize.data);
+      recover("overflow");
       return;
     }
-    queue.push({ data, draw: pending === null ? null : pending.catch(() => null) });
-    if (queue.length > maxPending) {
-      queue = queue.filter((e) => e.draw === null && e.data[0] === 3);
-      onOverflow();
-    }
-    void drain();
+    pump();
+  }
+  receive.stats = () => ({ received, applied, dropped, bytes, pending: queue.length });
+  receive.dispose = () => {
+    disposed = true;
+    clear();
   };
+  return receive;
 }
 
 /**
@@ -816,6 +865,14 @@ export class FrameTiming {
   private lastFrame = 0;
   private lastInterval = -1;
   private pendingInput = 0;
+  private samples: number[] = [];
+  private nextSample = 0;
+
+  percentiles(): number[] {
+    const sorted = this.samples.slice().sort((a, b) => a - b);
+    if (!sorted.length) return [];
+    return [0.5, 0.95, 0.99].map(p => Math.round(sorted[Math.ceil(p * sorted.length) - 1]));
+  }
   jitterMs = 0;
   latencyMs = 0;
 
@@ -832,6 +889,8 @@ export class FrameTiming {
     this.lastFrame = now;
     if (this.pendingInput > 0) {
       const sample = now - this.pendingInput;
+      this.samples[this.nextSample] = sample;
+      this.nextSample = (this.nextSample + 1) % 256;
       this.latencyMs = this.latencyMs === 0 ? sample : this.latencyMs + (sample - this.latencyMs) / 8;
       this.pendingInput = 0;
     }
@@ -841,6 +900,7 @@ export class FrameTiming {
     this.lastFrame = 0;
     this.lastInterval = -1;
     this.pendingInput = 0;
+    this.samples.length = this.nextSample = 0;
     this.jitterMs = 0;
     this.latencyMs = 0;
   }

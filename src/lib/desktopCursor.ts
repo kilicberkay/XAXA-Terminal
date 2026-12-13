@@ -73,29 +73,8 @@ export function rgbaBase64ToCssCursor(
     return null;
   }
 
-  if (typeof document === "undefined") {
-    return null;
-  }
-
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return null;
-  }
-
-  const imageData = ctx.createImageData(width, height);
-  imageData.data.set(bytes);
-  ctx.putImageData(imageData, 0, 0);
-
-  const dataUrl = canvas.toDataURL("image/png");
-  if (!dataUrl) {
-    return null;
-  }
-
-  const css = `url(${dataUrl}) ${hx} ${hy}, auto`;
-
+  const css = rgbaToCssCursor(width, height, hx, hy, bytes);
+  if (!css) return null;
   if (cursorCache.size >= MAX_CURSOR_CACHE_SIZE) {
     const oldestKey = cursorCache.keys().next().value;
     if (oldestKey !== undefined) {
@@ -127,4 +106,31 @@ export function cursorEventToCss(ev: RdpCursorEvent): string {
     );
   }
   return "default";
+}
+
+export function rgbaToCssCursor(width: number, height: number, hx: number, hy: number, bytes: Uint8Array): string | null {
+  if (!width || !height || width > MAX_CURSOR_DIMENSION || height > MAX_CURSOR_DIMENSION ||
+      hx >= width || hy >= height || bytes.length !== width * height * 4) return null;
+  if (typeof document === "undefined") {
+    return null;
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    return null;
+  }
+
+  const imageData = ctx.createImageData(width, height);
+  imageData.data.set(bytes);
+  ctx.putImageData(imageData, 0, 0);
+
+  const dataUrl = canvas.toDataURL("image/png");
+  if (!dataUrl) {
+    return null;
+  }
+
+  return `url(${dataUrl}) ${hx} ${hy}, auto`;
 }

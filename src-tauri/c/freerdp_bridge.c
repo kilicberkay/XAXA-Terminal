@@ -42,10 +42,158 @@
 #include <freerdp/update.h>
 
 #ifdef XAXA_HAS_AVCODEC
+#include <dlfcn.h>
+#include <pthread.h>
 #include <libavcodec/avcodec.h>
 #include <libavutil/frame.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/mem.h>
+#include <libavutil/opt.h>
+
+/*
+ * libavcodec is loaded at runtime (dlopen), never linked: its file name changes with every FFmpeg
+ * major version (.so.60 on Ubuntu 24.04, .so.63 on Arch), and a hard link would keep the whole bridge
+ * from loading. Struct layouts are only stable within one major version, so fields beyond the
+ * long-stable AVFrame/AVPacket prefix are touched only when the loaded major matches the headers
+ * (same_abi); otherwise options go through av_opt_set and decoding stays in software.
+ */
+typedef struct {
+    int loaded;
+    int same_abi;
+    unsigned (*avcodec_version)(void);
+    unsigned (*avutil_version)(void);
+    const AVCodec* (*avcodec_find_decoder)(enum AVCodecID);
+    AVCodecContext* (*avcodec_alloc_context3)(const AVCodec*);
+    int (*avcodec_open2)(AVCodecContext*, const AVCodec*, AVDictionary**);
+    void (*avcodec_free_context)(AVCodecContext**);
+    int (*avcodec_send_packet)(AVCodecContext*, const AVPacket*);
+    int (*avcodec_receive_frame)(AVCodecContext*, AVFrame*);
+    enum AVPixelFormat (*avcodec_default_get_format)(struct AVCodecContext*, const enum AVPixelFormat*);
+    const AVCodecHWConfig* (*avcodec_get_hw_config)(const AVCodec*, int);
+    AVPacket* (*av_packet_alloc)(void);
+    void (*av_packet_free)(AVPacket**);
+    void (*av_packet_unref)(AVPacket*);
+    int (*av_new_packet)(AVPacket*, int);
+    AVFrame* (*av_frame_alloc)(void);
+    void (*av_frame_free)(AVFrame**);
+    void (*av_frame_unref)(AVFrame*);
+    void* (*av_malloc)(size_t);
+    void* (*av_mallocz)(size_t);
+    void (*av_free)(void*);
+    AVBufferRef* (*av_buffer_ref)(const AVBufferRef*);
+    void (*av_buffer_unref)(AVBufferRef**);
+    int (*av_hwdevice_ctx_create)(AVBufferRef**, enum AVHWDeviceType, const char*, AVDictionary*, int);
+    int (*av_hwframe_transfer_data)(AVFrame*, const AVFrame*, int);
+    int (*av_opt_set)(void*, const char*, const char*, int);
+    int (*av_opt_set_int)(void*, const char*, int64_t, int);
+} XaxaAv;
+
+static XaxaAv g_av;
+
+static void* xaxa_av_open(void) {
+    char name[96];
+    /* The major version the headers describe first, then newer and older ones. */
+    int majors[16];
+    int n = 0;
+    majors[n++] = LIBAVCODEC_VERSION_MAJOR;
+    for (int m = 64; m >= 58; --m) {
+        if (m != LIBAVCODEC_VERSION_MAJOR) majors[n++] = m;
+    }
+    for (int i = 0; i < n; ++i) {
+#ifdef __APPLE__
+        static const char* dirs[] = {"", "/opt/homebrew/lib/", "/usr/local/lib/"};
+        for (size_t d = 0; d < sizeof(dirs) / sizeof(dirs[0]); ++d) {
+            snprintf(name, sizeof(name), "%slibavcodec.%d.dylib", dirs[d], majors[i]);
+            void* h = dlopen(name, RTLD_NOW | RTLD_LOCAL);
+            if (h) return h;
+        }
+#else
+        snprintf(name, sizeof(name), "libavcodec.so.%d", majors[i]);
+        void* h = dlopen(name, RTLD_NOW | RTLD_LOCAL);
+        if (h) return h;
+#endif
+    }
+    return NULL;
+}
+
+/* Loads libavcodec once; 0 when it is missing or lacks a needed function (FreeRDP then decodes H.264 itself). */
+static void xaxa_av_init(void) {
+    void* h = xaxa_av_open();
+    if (!h) return;
+    int ok = 1;
+    /* dlsym on the libavcodec handle also finds the libavutil functions it depends on. */
+#define XAXA_AV_SYM(name) \
+    do { \
+        *(void**)(&g_av.name) = dlsym(h, #name); \
+        if (!g_av.name) ok = 0; \
+    } while (0)
+    XAXA_AV_SYM(avcodec_version);
+    XAXA_AV_SYM(avutil_version);
+    XAXA_AV_SYM(avcodec_find_decoder);
+    XAXA_AV_SYM(avcodec_alloc_context3);
+    XAXA_AV_SYM(avcodec_open2);
+    XAXA_AV_SYM(avcodec_free_context);
+    XAXA_AV_SYM(avcodec_send_packet);
+    XAXA_AV_SYM(avcodec_receive_frame);
+    XAXA_AV_SYM(avcodec_default_get_format);
+    XAXA_AV_SYM(avcodec_get_hw_config);
+    XAXA_AV_SYM(av_packet_alloc);
+    XAXA_AV_SYM(av_packet_free);
+    XAXA_AV_SYM(av_packet_unref);
+    XAXA_AV_SYM(av_new_packet);
+    XAXA_AV_SYM(av_frame_alloc);
+    XAXA_AV_SYM(av_frame_free);
+    XAXA_AV_SYM(av_frame_unref);
+    XAXA_AV_SYM(av_malloc);
+    XAXA_AV_SYM(av_mallocz);
+    XAXA_AV_SYM(av_free);
+    XAXA_AV_SYM(av_buffer_ref);
+    XAXA_AV_SYM(av_buffer_unref);
+    XAXA_AV_SYM(av_hwdevice_ctx_create);
+    XAXA_AV_SYM(av_hwframe_transfer_data);
+    XAXA_AV_SYM(av_opt_set);
+    XAXA_AV_SYM(av_opt_set_int);
+#undef XAXA_AV_SYM
+    if (!ok) {
+        dlclose(h);
+        memset(&g_av, 0, sizeof(g_av));
+        return;
+    }
+    g_av.same_abi = (int)(g_av.avcodec_version() >> 16) == LIBAVCODEC_VERSION_MAJOR &&
+                    (int)(g_av.avutil_version() >> 16) == LIBAVUTIL_VERSION_MAJOR;
+    g_av.loaded = 1;
+}
+
+static int xaxa_av_load(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    return pthread_once(&once, xaxa_av_init) == 0 && g_av.loaded;
+}
+
+/* Every FFmpeg call below goes through the loaded table. */
+#define avcodec_find_decoder g_av.avcodec_find_decoder
+#define avcodec_alloc_context3 g_av.avcodec_alloc_context3
+#define avcodec_open2 g_av.avcodec_open2
+#define avcodec_free_context g_av.avcodec_free_context
+#define avcodec_send_packet g_av.avcodec_send_packet
+#define avcodec_receive_frame g_av.avcodec_receive_frame
+#define avcodec_default_get_format g_av.avcodec_default_get_format
+#define avcodec_get_hw_config g_av.avcodec_get_hw_config
+#define av_packet_alloc g_av.av_packet_alloc
+#define av_packet_free g_av.av_packet_free
+#define av_packet_unref g_av.av_packet_unref
+#define av_new_packet g_av.av_new_packet
+#define av_frame_alloc g_av.av_frame_alloc
+#define av_frame_free g_av.av_frame_free
+#define av_frame_unref g_av.av_frame_unref
+#define av_malloc g_av.av_malloc
+#define av_mallocz g_av.av_mallocz
+#define av_free g_av.av_free
+#define av_buffer_ref g_av.av_buffer_ref
+#define av_buffer_unref g_av.av_buffer_unref
+#define av_hwdevice_ctx_create g_av.av_hwdevice_ctx_create
+#define av_hwframe_transfer_data g_av.av_hwframe_transfer_data
+#define av_opt_set g_av.av_opt_set
+#define av_opt_set_int g_av.av_opt_set_int
 #endif
 
 #define XAXA_CTX_MAGIC      0x58415841u
@@ -79,6 +227,7 @@ typedef struct XaxaCmd {
             uint16_t x;
             uint16_t y;
             uint8_t buttons;
+            uint8_t pure_move;
             int16_t wheel_delta;
             int16_t wheel_x;
         } pointer;
@@ -132,7 +281,8 @@ typedef struct {
     enum AVPixelFormat hw_pix_fmt;
     AVFrame* hw_frame;
     AVFrame* sw_frame;
-    AVFrame* yuv_frame; /* Final YUV420P view (either sw_frame directly or deinterleaved NV12) */
+    AVFrame* yuv_frame;
+    AVFrame* normalized; /* Ödünç alınan görünüm, sonraki decode işlemine kadar geçerli. */
     uint8_t* nv12_u;
     uint8_t* nv12_v;
     size_t nv12_c_cap;
@@ -185,6 +335,10 @@ typedef struct {
     uint8_t clipboard_enabled;
     uint8_t clip_use_long_format_names;
     uint8_t pending_clip_kind;
+    uint8_t clip_inflight;
+    uint8_t discard_clip;
+    uint8_t queued_clip_kind;
+    uint32_t queued_clip_fmt;
     char* local_clip_utf8;
     size_t local_clip_len;
 
@@ -230,6 +384,11 @@ typedef struct {
     HANDLE wakeup_event;
     atomic_int stop_requested;
     CRITICAL_SECTION cmd_lock;
+    atomic_int queue_failed;
+    uint8_t queued_buttons;
+    uint64_t pressed_unicode[1024];
+    size_t cmd_count;
+    size_t cmd_bytes;
     XaxaCmd* cmd_head;
     XaxaCmd* cmd_tail;
 } XaxaRdpContext;
@@ -307,6 +466,24 @@ static void free_cmd(XaxaCmd* cmd) {
     free(cmd);
 }
 
+int32_t xaxa_freerdp_pending_commands(XaxaRdpSession* sess) {
+    if (!sess || !sess->instance || !sess->instance->context) return -1;
+    XaxaRdpContext* xctx = (XaxaRdpContext*)sess->instance->context;
+    EnterCriticalSection(&xctx->cmd_lock);
+    int32_t count = atomic_load(&xctx->queue_failed) ? -1 : (int32_t)xctx->cmd_count;
+    LeaveCriticalSection(&xctx->cmd_lock);
+    return count;
+}
+
+static XaxaCmd* new_cmd(XaxaRdpSession* sess) {
+    XaxaCmd* cmd = (XaxaCmd*)calloc(1, sizeof(XaxaCmd));
+    if (!cmd && sess && sess->instance && sess->instance->context) {
+        XaxaRdpContext* xctx = (XaxaRdpContext*)sess->instance->context;
+        atomic_store(&xctx->queue_failed, 1);
+    }
+    return cmd;
+}
+
 static void enqueue_cmd(XaxaRdpSession* sess, XaxaCmd* cmd) {
     if (!sess || !sess->instance || !sess->instance->context || !cmd) {
         free_cmd(cmd);
@@ -316,15 +493,17 @@ static void enqueue_cmd(XaxaRdpSession* sess, XaxaCmd* cmd) {
     cmd->next = NULL;
 
     EnterCriticalSection(&xctx->cmd_lock);
-    /* Coalesce consecutive pure pointer-move events (same buttons, zero wheel). */
-    if (cmd->kind == CMD_POINTER &&
-        cmd->u.pointer.wheel_delta == 0 &&
-        cmd->u.pointer.wheel_x == 0 &&
-        xctx->cmd_tail &&
-        xctx->cmd_tail->kind == CMD_POINTER &&
-        xctx->cmd_tail->u.pointer.wheel_delta == 0 &&
-        xctx->cmd_tail->u.pointer.wheel_x == 0 &&
-        xctx->cmd_tail->u.pointer.buttons == cmd->u.pointer.buttons) {
+    /* Basma ve bırakma konumlarını izleyen hareketlerle birleştirme. */
+    if (cmd->kind == CMD_POINTER) {
+        cmd->u.pointer.pure_move = cmd->u.pointer.buttons == xctx->queued_buttons &&
+            cmd->u.pointer.wheel_delta == 0 && cmd->u.pointer.wheel_x == 0;
+        xctx->queued_buttons = cmd->u.pointer.buttons;
+    } else if (cmd->kind == CMD_RELEASE_ALL) {
+        xctx->queued_buttons = 0;
+    }
+    if (cmd->kind == CMD_POINTER && cmd->u.pointer.pure_move &&
+        xctx->cmd_tail && xctx->cmd_tail->kind == CMD_POINTER &&
+        xctx->cmd_tail->u.pointer.pure_move) {
         xctx->cmd_tail->u.pointer.x = cmd->u.pointer.x;
         xctx->cmd_tail->u.pointer.y = cmd->u.pointer.y;
         LeaveCriticalSection(&xctx->cmd_lock);
@@ -342,6 +521,16 @@ static void enqueue_cmd(XaxaRdpSession* sess, XaxaCmd* cmd) {
         return;
     }
 
+    size_t bytes = cmd->kind == CMD_CLIPBOARD_SEND ? cmd->u.clip.len : 0;
+    if (xctx->cmd_count >= 2048 || bytes > 8u * 1024u * 1024u - xctx->cmd_bytes) {
+        atomic_store(&xctx->queue_failed, 1);
+        LeaveCriticalSection(&xctx->cmd_lock);
+        free_cmd(cmd);
+        (void)SetEvent(xctx->wakeup_event);
+        return;
+    }
+    xctx->cmd_count++;
+    xctx->cmd_bytes += bytes;
     if (xctx->cmd_tail) {
         xctx->cmd_tail->next = cmd;
     } else {
@@ -692,6 +881,10 @@ static BOOL xaxa_end_paint(rdpContext* context) {
 
     if (gdi && gdi->primary && gdi->primary->hdc && gdi->primary->hdc->hwnd) {
         HGDI_WND hwnd = gdi->primary->hdc->hwnd;
+        if (!xctx->stats_codec[0] &&
+            (hwnd->ninvalid > 0 || (hwnd->invalid && !hwnd->invalid->null))) {
+            xctx->stats_frames++;
+        }
         if (xctx->callbacks.on_paint_batch && gdi->primary_buffer) {
             XaxaRdpDirtyRect batch[64];
             size_t count = 0;
@@ -774,6 +967,8 @@ static void notify_capabilities(XaxaRdpContext* xctx) {
     }
 }
 
+static void send_or_queue_monitors(XaxaRdpContext* xctx, DISPLAY_CONTROL_MONITOR_LAYOUT* layouts, uint32_t count);
+
 static UINT xaxa_disp_caps(
     DispClientContext* disp,
     UINT32 max_num_monitors,
@@ -790,11 +985,10 @@ static UINT xaxa_disp_caps(
 
     if (xctx->pending_monitors && xctx->pending_monitor_count > 0 && disp->SendMonitorLayout) {
         UINT32 count = xctx->pending_monitor_count;
-        if (count > xctx->disp_max_monitors) count = xctx->disp_max_monitors;
-        (void)disp->SendMonitorLayout(disp, count, xctx->pending_monitors);
-        free(xctx->pending_monitors);
+        DISPLAY_CONTROL_MONITOR_LAYOUT* pending = xctx->pending_monitors;
         xctx->pending_monitors = NULL;
         xctx->pending_monitor_count = 0;
+        send_or_queue_monitors(xctx, pending, count);
     }
     return CHANNEL_RC_OK;
 }
@@ -879,6 +1073,21 @@ static UINT xaxa_clip_monitor_ready(
     return xaxa_clip_send_format_list(clip, has_text);
 }
 
+static UINT request_clip_format(CliprdrClientContext* clip, uint32_t fmt) {
+    XaxaRdpContext* xctx = (XaxaRdpContext*)clip->custom;
+    CLIPRDR_FORMAT_DATA_REQUEST req = { 0 };
+    req.common.msgType = CB_FORMAT_DATA_REQUEST;
+    req.requestedFormatId = fmt;
+    UINT rc = clip->ClientFormatDataRequest(clip, &req);
+    if (rc != CHANNEL_RC_OK) {
+        EnterCriticalSection(&xctx->clip_lock);
+        xctx->clip_inflight = 0;
+        xctx->queued_clip_fmt = 0;
+        LeaveCriticalSection(&xctx->clip_lock);
+    }
+    return rc;
+}
+
 static UINT xaxa_clip_server_format_list(
     CliprdrClientContext* clip,
     const CLIPRDR_FORMAT_LIST* formatList
@@ -930,15 +1139,22 @@ static UINT xaxa_clip_server_format_list(
         }
     }
 
-    if (req_fmt != 0 && clip->ClientFormatDataRequest) {
+    if (!clip->ClientFormatDataRequest) return CHANNEL_RC_OK;
+    /* Yanıtta biçim kimliği yok. Önceki yanıtı tüketmeden yeni isteği gönderme. */
+    EnterCriticalSection(&xctx->clip_lock);
+    if (!xctx->clipboard_enabled) req_fmt = 0;
+    if (xctx->clip_inflight) {
+        xctx->discard_clip = 1;
+        xctx->queued_clip_fmt = req_fmt;
+        xctx->queued_clip_kind = req_kind;
+        req_fmt = 0;
+    } else if (req_fmt) {
+        xctx->clip_inflight = 1;
+        xctx->discard_clip = 0;
         xctx->pending_clip_kind = req_kind;
-        CLIPRDR_FORMAT_DATA_REQUEST req;
-        memset(&req, 0, sizeof(req));
-        req.common.msgType = CB_FORMAT_DATA_REQUEST;
-        req.requestedFormatId = req_fmt;
-        return clip->ClientFormatDataRequest(clip, &req);
     }
-    return CHANNEL_RC_OK;
+    LeaveCriticalSection(&xctx->clip_lock);
+    return req_fmt ? request_clip_format(clip, req_fmt) : CHANNEL_RC_OK;
 }
 
 static UINT xaxa_clip_server_format_list_response(
@@ -1001,18 +1217,21 @@ static UINT xaxa_clip_server_format_data_response(
 ) {
     if (!clip || !clip->custom || !response) return CHANNEL_RC_OK;
     XaxaRdpContext* xctx = (XaxaRdpContext*)clip->custom;
-    if ((response->common.msgFlags & CB_RESPONSE_FAIL) != 0) return CHANNEL_RC_OK;
-    if (!response->requestedFormatData || response->common.dataLen < 2) return CHANNEL_RC_OK;
-
     EnterCriticalSection(&xctx->clip_lock);
-    uint8_t enabled = xctx->clipboard_enabled;
+    uint8_t deliver = xctx->clip_inflight && xctx->clipboard_enabled && !xctx->discard_clip;
+    uint8_t kind = xctx->pending_clip_kind;
+    uint32_t next = xctx->clipboard_enabled ? xctx->queued_clip_fmt : 0;
+    xctx->clip_inflight = next != 0;
+    xctx->pending_clip_kind = xctx->queued_clip_kind;
+    xctx->queued_clip_fmt = 0;
+    xctx->discard_clip = 0;
     LeaveCriticalSection(&xctx->clip_lock);
-    if (!enabled) return CHANNEL_RC_OK;
+    if (next) return request_clip_format(clip, next);
+    if (!deliver || (response->common.msgFlags & CB_RESPONSE_FAIL) != 0 ||
+        !response->requestedFormatData || response->common.dataLen < 2) return CHANNEL_RC_OK;
 
-    if (xctx->pending_clip_kind == XAXA_CLIP_KIND_PNG ||
-        xctx->pending_clip_kind == XAXA_CLIP_KIND_DIB) {
-        uint8_t is_png = (xctx->pending_clip_kind == XAXA_CLIP_KIND_PNG) ? 1u : 0u;
-        xctx->pending_clip_kind = XAXA_CLIP_KIND_TEXT;
+    if (kind == XAXA_CLIP_KIND_PNG || kind == XAXA_CLIP_KIND_DIB) {
+        uint8_t is_png = kind == XAXA_CLIP_KIND_PNG;
         if (xctx->callbacks.on_clipboard_image) {
             xctx->callbacks.on_clipboard_image(
                 xctx->callbacks.userdata,
@@ -1024,6 +1243,7 @@ static UINT xaxa_clip_server_format_data_response(
         return CHANNEL_RC_OK;
     }
 
+    if (response->common.dataLen > 16u * 1024u * 1024u || response->common.dataLen % sizeof(WCHAR)) return CHANNEL_RC_OK;
     size_t wlen = response->common.dataLen / sizeof(WCHAR);
     /* Trim trailing NULs */
     const WCHAR* wptr = (const WCHAR*)response->requestedFormatData;
@@ -1037,6 +1257,11 @@ static UINT xaxa_clip_server_format_data_response(
 
     /* Record as latest clipboard content so focus re-sync doesn't bounce it back */
     EnterCriticalSection(&xctx->clip_lock);
+    if (!xctx->clipboard_enabled) {
+        LeaveCriticalSection(&xctx->clip_lock);
+        free(utf8);
+        return CHANNEL_RC_OK;
+    }
     free(xctx->local_clip_utf8);
     xctx->local_clip_utf8 = (char*)malloc(utf8_len + 1u);
     if (xctx->local_clip_utf8) {
@@ -1176,17 +1401,22 @@ static void try_attach_hw_decoder(const AVCodec* codec, AVCodecContext* c, XaxaH
     d->hw_failed = 1;
 }
 
+/* Slice threading keeps 0-frame decode latency (never frame-thread). AVOptions work on any FFmpeg major. */
+static void set_low_latency_options(AVCodecContext* c) {
+    av_opt_set(c, "flags", "+low_delay", 0);
+    av_opt_set(c, "thread_type", "slice", 0);
+    av_opt_set_int(c, "threads", 4, 0);
+}
+
 static int ensure_h264_decoder(XaxaH264Dec* d, AVPacket** pkt_slot) {
     if (!d->ctx) {
         const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_H264);
         if (!codec) return 0;
         AVCodecContext* c = avcodec_alloc_context3(codec);
         if (!c) return 0;
-        c->flags |= AV_CODEC_FLAG_LOW_DELAY;
-        /* Slice threading keeps 0-frame decode latency (never frame-thread). */
-        c->thread_type = FF_THREAD_SLICE;
-        c->thread_count = 4;
-        try_attach_hw_decoder(codec, c, d);
+        set_low_latency_options(c);
+        /* Donanım çözücü alanları yalnız aynı ABI'de güvenle yazılabilir */
+        if (g_av.same_abi) try_attach_hw_decoder(codec, c, d);
         if (avcodec_open2(c, codec, NULL) < 0) {
             avcodec_free_context(&c);
             if (d->hw_dev) av_buffer_unref(&d->hw_dev);
@@ -1196,9 +1426,7 @@ static int ensure_h264_decoder(XaxaH264Dec* d, AVPacket** pkt_slot) {
             /* Retry pure software decode cleanly */
             c = avcodec_alloc_context3(codec);
             if (!c) return 0;
-            c->flags |= AV_CODEC_FLAG_LOW_DELAY;
-            c->thread_type = FF_THREAD_SLICE;
-            c->thread_count = 4;
+            set_low_latency_options(c);
             if (avcodec_open2(c, codec, NULL) < 0) {
                 avcodec_free_context(&c);
                 return 0;
@@ -1227,14 +1455,18 @@ static int ensure_h264_decoder(XaxaH264Dec* d, AVPacket** pkt_slot) {
 
 /* Converts an NV12 AVFrame (from VA-API/NVDEC hw transfer) into a YUV420P view in d->yuv_frame. */
 static AVFrame* normalize_frame_to_yuv420p(XaxaH264Dec* d, AVFrame* src) {
+    if (!src || src->width <= 0 || src->height <= 0 || !src->data[0] || !src->data[1] ||
+        src->linesize[0] < src->width) return NULL;
+    size_t cw = ((size_t)src->width + 1) / 2;
+    size_t ch = ((size_t)src->height + 1) / 2;
     if (src->format == AV_PIX_FMT_YUV420P || src->format == AV_PIX_FMT_YUVJ420P) {
+        if (!src->data[2] || src->linesize[1] < (int)cw || src->linesize[2] < (int)cw) return NULL;
         return src;
     }
-    if (src->format != AV_PIX_FMT_NV12 || src->width <= 0 || src->height <= 0) {
+    if (src->format != AV_PIX_FMT_NV12 || src->linesize[1] < 0 || (size_t)src->linesize[1] < 2 * cw) {
         return NULL;
     }
-    size_t cw = (size_t)(src->width >> 1);
-    size_t ch = (size_t)(src->height >> 1);
+    if (cw > SIZE_MAX / ch) return NULL;
     size_t c_bytes = cw * ch;
     if (c_bytes == 0) return NULL;
     if (d->nv12_c_cap < c_bytes) {
@@ -1279,7 +1511,7 @@ static AVFrame* decode_h264_stream(
     uint32_t len,
     uint8_t* out_hw_used
 ) {
-    if (!data || len == 0) return NULL;
+    if (!data || len == 0 || len > INT_MAX) return NULL;
     if (!ensure_h264_decoder(d, pkt_slot)) return NULL;
 
     AVPacket* pkt = *pkt_slot;
@@ -1291,6 +1523,7 @@ static AVFrame* decode_h264_stream(
     av_packet_unref(pkt);
     if (ret < 0) return NULL;
 
+    d->normalized = NULL;
     ret = avcodec_receive_frame(d->ctx, d->hw_frame);
     if (ret < 0) return NULL;
 
@@ -1306,11 +1539,12 @@ static AVFrame* decode_h264_stream(
         *out_hw_used = 0;
     }
 
-    return normalize_frame_to_yuv420p(d, cpu_frame);
+    d->normalized = normalize_frame_to_yuv420p(d, cpu_frame);
+    return d->normalized;
 }
 
 static int ensure_yuv444_planes(XaxaYuvSurface* ys, uint32_t w, uint32_t h) {
-    if (w == 0 || h == 0) return 0;
+    if (w == 0 || h == 0 || w > UINT16_MAX || h > UINT16_MAX) return 0;
     if (ys->yuv444_w == w && ys->yuv444_h == h && ys->yuv444[0]) return 1;
 
     uint32_t stride = (w + 31u) & ~31u;
@@ -1334,27 +1568,24 @@ static int ensure_yuv444_planes(XaxaYuvSurface* ys, uint32_t w, uint32_t h) {
     memset(ys->yuv444[2], 128, plane_bytes);
     ys->yuv444_w = w;
     ys->yuv444_h = h;
-    region16_clear(&ys->yuv_dirty);
     return 1;
 }
 
 /* Flushes any pending GDI dirty rects on gsurf (from ClearCodec / CacheToSurface / SolidFill)
  * directly to primary_buffer and WebGL2 BEFORE an immediate GPU YUV or SurfaceToSurface op,
  * preserving strict MS-RDPEGFX command ordering within a frame. */
-static void flush_pending_gdi_surface(XaxaRdpContext* xctx, gdiGfxSurface* gsurf) {
-    if (!xctx || !gsurf || !gsurf->data || !gsurf->outputMapped || gsurf->windowMapped) return;
-    if (region16_is_empty(&gsurf->invalidRegion)) return;
+static int flush_pending_gdi_surface(XaxaRdpContext* xctx, gdiGfxSurface* gsurf) {
+    if (!xctx || !gsurf || !gsurf->data || !gsurf->outputMapped || gsurf->windowMapped) return 0;
+    if (region16_is_empty(&gsurf->invalidRegion)) return 1;
     rdpGdi* gdi = xctx->context.gdi;
     if (!gdi || !gdi->primary_buffer || gdi->width <= 0 || gdi->height <= 0) {
-        region16_clear(&gsurf->invalidRegion);
-        return;
+        return 0;
     }
 
     UINT32 nrects = 0;
     const RECTANGLE_16* rects = region16_rects(&gsurf->invalidRegion, &nrects);
     if (!rects || nrects == 0) {
-        region16_clear(&gsurf->invalidRegion);
-        return;
+        return 0;
     }
 
     uint32_t max_w = gsurf->mappedWidth < gsurf->width ? gsurf->mappedWidth : gsurf->width;
@@ -1380,7 +1611,7 @@ static void flush_pending_gdi_surface(XaxaRdpContext* xctx, gdiGfxSurface* gsurf
         if (oy + h > (uint32_t)gdi->height) h = (uint32_t)gdi->height - oy;
         if (w == 0 || h == 0) continue;
 
-        (void)freerdp_image_copy(
+        if (!freerdp_image_copy(
             gdi->primary_buffer,
             gdi->dstFormat,
             gdi->stride,
@@ -1395,7 +1626,7 @@ static void flush_pending_gdi_surface(XaxaRdpContext* xctx, gdiGfxSurface* gsurf
             y0,
             &gdi->palette,
             FREERDP_FLIP_NONE
-        );
+        )) return 0;
 
         if (xctx->callbacks.on_paint_batch) {
             batch[count].x = (uint16_t)ox;
@@ -1426,81 +1657,59 @@ static void flush_pending_gdi_surface(XaxaRdpContext* xctx, gdiGfxSurface* gsurf
         );
     }
     region16_clear(&gsurf->invalidRegion);
+    return 1;
 }
 
 /* Flushes ALL exact H.264-written pixel rects in ys->yuv_dirty into gsurf->data and clears
  * ys->yuv_dirty. Because only pixels actually written by YUV are copied, non-H264 pixels
  * (ClearCodec / CacheToSurface / SolidFill) in gsurf->data are NEVER overwritten. */
-static void flush_yuv_all_to_gsurf(XaxaYuvSurface* ys, gdiGfxSurface* gsurf) {
-    if (!ys || !gsurf || !gsurf->data || region16_is_empty(&ys->yuv_dirty)) return;
-    if (!ys->has_yuv444 && !ys->has_yuv420) {
-        region16_clear(&ys->yuv_dirty);
-        return;
-    }
-
+static int flush_yuv_all_to_gsurf(XaxaYuvSurface* ys, gdiGfxSurface* gsurf) {
+    if (!ys || region16_is_empty(&ys->yuv_dirty)) return 1;
+    if (!gsurf || !gsurf->data || gsurf->scanline < (size_t)gsurf->width * 4) return 0;
     primitives_t* prim = primitives_get();
-    if (!prim) return;
+    if (!prim) return 0;
 
     UINT32 nrects = 0;
     const RECTANGLE_16* rects = region16_rects(&ys->yuv_dirty, &nrects);
+    if (!rects || !nrects) return 0;
     for (UINT32 i = 0; i < nrects; ++i) {
-        uint32_t x0 = rects[i].left;
-        uint32_t y0 = rects[i].top;
-        uint32_t x1 = rects[i].right;
-        uint32_t y1 = rects[i].bottom;
-        if (x1 > gsurf->width) x1 = gsurf->width;
-        if (y1 > gsurf->height) y1 = gsurf->height;
-        if (x1 <= x0 || y1 <= y0) continue;
-
-        if (ys->has_yuv444 && ys->yuv444[0] && prim->YUV444ToRGB_8u_P3AC4R) {
-            if (x1 > ys->yuv444_w) x1 = ys->yuv444_w;
-            if (y1 > ys->yuv444_h) y1 = ys->yuv444_h;
-            if (x1 > x0 && y1 > y0) {
-                const BYTE* pSrc[3] = {
-                    ys->yuv444[0] + (size_t)y0 * ys->yuv444_stride[0] + x0,
-                    ys->yuv444[1] + (size_t)y0 * ys->yuv444_stride[1] + x0,
-                    ys->yuv444[2] + (size_t)y0 * ys->yuv444_stride[2] + x0,
-                };
-                const UINT32 srcStep[3] = {
-                    ys->yuv444_stride[0],
-                    ys->yuv444_stride[1],
-                    ys->yuv444_stride[2],
-                };
-                BYTE* dst = gsurf->data + (size_t)y0 * gsurf->scanline + (size_t)x0 * 4u;
-                prim_size_t roi = { x1 - x0, y1 - y0 };
-                (void)prim->YUV444ToRGB_8u_P3AC4R(pSrc, srcStep, dst, gsurf->scanline, gsurf->format, &roi);
+        const RECTANGLE_16 r = rects[i];
+        if (r.right > gsurf->width || r.bottom > gsurf->height ||
+            r.right <= r.left || r.bottom <= r.top) return 0;
+        const BYTE* src[3];
+        UINT32 step[3];
+        BYTE* dst = gsurf->data + (size_t)r.top * gsurf->scanline + (size_t)r.left * 4;
+        prim_size_t roi = { r.right - r.left, r.bottom - r.top };
+        if (ys->has_yuv444) {
+            if (!prim->YUV444ToRGB_8u_P3AC4R || r.right > ys->yuv444_w ||
+                r.bottom > ys->yuv444_h) return 0;
+            for (int p = 0; p < 3; ++p) {
+                step[p] = ys->yuv444_stride[p];
+                if (!ys->yuv444[p] || step[p] < r.right) return 0;
+                src[p] = ys->yuv444[p] + (size_t)r.top * step[p] + r.left;
             }
-        } else if (ys->has_yuv420 && prim->YUV420ToRGB_8u_P3AC4R) {
-            AVFrame* f = ys->dec_main.using_hw ? ys->dec_main.yuv_frame : ys->dec_main.hw_frame;
-            if (f && f->format == AV_PIX_FMT_YUV420P && f->data[0]) {
-                if (x1 > (uint32_t)f->width) x1 = (uint32_t)f->width;
-                if (y1 > (uint32_t)f->height) y1 = (uint32_t)f->height;
-                uint32_t ex0 = x0 & ~1u;
-                uint32_t ey0 = y0 & ~1u;
-                uint32_t w = (x1 > ex0) ? ((x1 - ex0) & ~1u) : 0u;
-                uint32_t h = (y1 > ey0) ? ((y1 - ey0) & ~1u) : 0u;
-                if (w > 0 && h > 0) {
-                    const BYTE* pSrc[3] = {
-                        f->data[0] + (size_t)ey0 * (size_t)f->linesize[0] + ex0,
-                        f->data[1] + (size_t)(ey0 >> 1) * (size_t)f->linesize[1] + (ex0 >> 1),
-                        f->data[2] + (size_t)(ey0 >> 1) * (size_t)f->linesize[2] + (ex0 >> 1),
-                    };
-                    const UINT32 srcStep[3] = {
-                        (UINT32)f->linesize[0],
-                        (UINT32)f->linesize[1],
-                        (UINT32)f->linesize[2],
-                    };
-                    BYTE* dst = gsurf->data + (size_t)ey0 * gsurf->scanline + (size_t)ex0 * 4u;
-                    prim_size_t roi = { w, h };
-                    (void)prim->YUV420ToRGB_8u_P3AC4R(pSrc, srcStep, dst, gsurf->scanline, gsurf->format, &roi);
-                }
+            if (prim->YUV444ToRGB_8u_P3AC4R(src, step, dst, gsurf->scanline, gsurf->format, &roi)
+                != PRIMITIVES_SUCCESS) return 0;
+        } else {
+            const AVFrame* f = ys->dec_main.normalized;
+            if (!ys->has_yuv420 || !prim->YUV420ToRGB_8u_P3AC4R || !f ||
+                r.right > f->width || r.bottom > f->height ||
+                ((r.left | r.top | r.right | r.bottom) & 1u)) return 0;
+            for (int p = 0; p < 3; ++p) {
+                int shift = p == 0 ? 0 : 1;
+                if (!f->data[p] || f->linesize[p] < (r.right >> shift)) return 0;
+                step[p] = (UINT32)f->linesize[p];
+                src[p] = f->data[p] + (size_t)(r.top >> shift) * step[p] + (r.left >> shift);
             }
+            if (prim->YUV420ToRGB_8u_P3AC4R(src, step, dst, gsurf->scanline, gsurf->format, &roi)
+                != PRIMITIVES_SUCCESS) return 0;
         }
     }
     region16_clear(&ys->yuv_dirty);
+    return 1;
 }
 
-static void flush_yuv_rect_to_gsurf(
+static int flush_yuv_rect_to_gsurf(
     XaxaYuvSurface* ys,
     gdiGfxSurface* gsurf,
     uint32_t x0,
@@ -1508,31 +1717,33 @@ static void flush_yuv_rect_to_gsurf(
     uint32_t x1,
     uint32_t y1
 ) {
-    if (!ys || !gsurf || !gsurf->data || region16_is_empty(&ys->yuv_dirty)) return;
+    if (!ys || region16_is_empty(&ys->yuv_dirty)) return 1;
+    if (!gsurf || !gsurf->data) return 0;
     if (x1 > gsurf->width) x1 = gsurf->width;
     if (y1 > gsurf->height) y1 = gsurf->height;
-    if (x1 <= x0 || y1 <= y0) return;
+    if (x1 <= x0 || y1 <= y0) return 1;
 
     RECTANGLE_16 query = { (UINT16)x0, (UINT16)y0, (UINT16)x1, (UINT16)y1 };
-    if (!region16_intersects_rect(&ys->yuv_dirty, &query)) return;
-    flush_yuv_all_to_gsurf(ys, gsurf);
+    if (!region16_intersects_rect(&ys->yuv_dirty, &query)) return 1;
+    return flush_yuv_all_to_gsurf(ys, gsurf);
 }
 
-static void mark_meta_dirty(XaxaYuvSurface* ys, const gdiGfxSurface* gsurf, const RDPGFX_H264_METABLOCK* meta) {
-    if (!ys || !gsurf) return;
+static int mark_meta_dirty(XaxaYuvSurface* ys, const gdiGfxSurface* gsurf, const RDPGFX_H264_METABLOCK* meta) {
+    if (!ys || !gsurf) return 1;
     if (meta && meta->numRegionRects > 0 && meta->regionRects) {
         for (uint32_t i = 0; i < meta->numRegionRects; ++i) {
             RECTANGLE_16 r = meta->regionRects[i];
             if (r.right > gsurf->width) r.right = (UINT16)gsurf->width;
             if (r.bottom > gsurf->height) r.bottom = (UINT16)gsurf->height;
             if (r.right > r.left && r.bottom > r.top) {
-                (void)region16_union_rect(&ys->yuv_dirty, &ys->yuv_dirty, &r);
+                if (!region16_union_rect(&ys->yuv_dirty, &ys->yuv_dirty, &r)) return 0;
             }
         }
     } else if (gsurf->width > 0 && gsurf->height > 0) {
         RECTANGLE_16 full = { 0, 0, (UINT16)gsurf->width, (UINT16)gsurf->height };
-        (void)region16_union_rect(&ys->yuv_dirty, &ys->yuv_dirty, &full);
+        return region16_union_rect(&ys->yuv_dirty, &ys->yuv_dirty, &full);
     }
+    return 1;
 }
 
 /* Emits exact pixel bounds: uses 1.5 B/px YUV420 when all 4 rect coordinates are even, and
@@ -1662,14 +1873,14 @@ static void emit_yuv444_rects_for_surface(
     }
 }
 
-static void combine_avc444_rects(
+static int combine_avc444_rects(
     primitives_t* prim,
     avc444_frame_type ftype,
     const AVFrame* f,
     XaxaYuvSurface* ys,
     const RDPGFX_H264_METABLOCK* meta
 ) {
-    if (!prim || !prim->YUV420CombineToYUV444 || !f || !ys || !ys->yuv444[0]) return;
+    if (!prim || !prim->YUV420CombineToYUV444 || !f || !ys || !ys->yuv444[0]) return 0;
     const BYTE* pSrc[3] = { f->data[0], f->data[1], f->data[2] };
     const UINT32 srcStep[3] = { (UINT32)f->linesize[0], (UINT32)f->linesize[1], (UINT32)f->linesize[2] };
     BYTE* pDst[3] = { ys->yuv444[0], ys->yuv444[1], ys->yuv444[2] };
@@ -1677,7 +1888,7 @@ static void combine_avc444_rects(
 
     uint32_t max_w = (uint32_t)f->width < ys->yuv444_w ? (uint32_t)f->width : ys->yuv444_w;
     uint32_t max_h = (uint32_t)f->height < ys->yuv444_h ? (uint32_t)f->height : ys->yuv444_h;
-    if (max_w == 0 || max_h == 0) return;
+    if (max_w == 0 || max_h == 0) return 0;
 
     RECTANGLE_16 fallback = { 0, 0, (UINT16)max_w, (UINT16)max_h };
     const RECTANGLE_16* rects = (meta && meta->numRegionRects > 0 && meta->regionRects)
@@ -1687,11 +1898,11 @@ static void combine_avc444_rects(
 
     for (uint32_t i = 0; i < count; ++i) {
         RECTANGLE_16 roi = rects[i];
-        if (roi.right > max_w) roi.right = (UINT16)max_w;
-        if (roi.bottom > max_h) roi.bottom = (UINT16)max_h;
+        if (roi.right > max_w || roi.bottom > max_h) return 0;
         if (roi.right <= roi.left || roi.bottom <= roi.top) continue;
-        (void)prim->YUV420CombineToYUV444(ftype, pSrc, srcStep, max_w, max_h, pDst, dstStep, &roi);
+        if (prim->YUV420CombineToYUV444(ftype, pSrc, srcStep, max_w, max_h, pDst, dstStep, &roi) != PRIMITIVES_SUCCESS) return 0;
     }
+    return 1;
 }
 
 static UINT xaxa_gfx_surface_command(
@@ -1721,30 +1932,33 @@ static UINT xaxa_gfx_surface_command(
                     const RDPGFX_AVC420_BITMAP_STREAM* bs =
                         (const RDPGFX_AVC420_BITMAP_STREAM*)cmd->extra;
                     copy_cstr(xctx->stats_codec, sizeof(xctx->stats_codec), "AVC420");
+                    uint8_t has_odd = 0;
+                    if (bs->meta.numRegionRects > 0 && bs->meta.regionRects) {
+                        for (uint32_t i = 0; i < bs->meta.numRegionRects; ++i) {
+                            const RECTANGLE_16* r = &bs->meta.regionRects[i];
+                            if (((r->left | r->top | r->right | r->bottom) & 1u) != 0u) {
+                                has_odd = 1;
+                                break;
+                            }
+                        }
+                    } else if (((gsurf->mappedWidth | gsurf->mappedHeight) & 1u) != 0u) {
+                        has_odd = 1;
+                    }
+                    if (ys->has_yuv444 != has_odd && !flush_yuv_all_to_gsurf(ys, gsurf))
+                        return ERROR_INTERNAL_ERROR;
                     AVFrame* fm = decode_h264_stream(&ys->dec_main, &ys->pkt, bs->data, bs->length, &hw_used);
                     if (fm) {
                         xctx->stats_hw_decode = hw_used;
                         ys->has_yuv420 = 1;
-                        uint8_t has_odd = 0;
-                        if (bs->meta.numRegionRects > 0 && bs->meta.regionRects) {
-                            for (uint32_t i = 0; i < bs->meta.numRegionRects; ++i) {
-                                const RECTANGLE_16* r = &bs->meta.regionRects[i];
-                                if (((r->left | r->top | r->right | r->bottom) & 1u) != 0u) {
-                                    has_odd = 1;
-                                    break;
-                                }
-                            }
-                        } else if (((gsurf->mappedWidth | gsurf->mappedHeight) & 1u) != 0u) {
-                            has_odd = 1;
-                        }
-                        if (has_odd && ensure_yuv444_planes(ys, (uint32_t)fm->width, (uint32_t)fm->height)) {
-                            combine_avc444_rects(primitives_get(), AVC444_LUMA, fm, ys, &bs->meta);
+                        if (has_odd) {
+                            if (!ensure_yuv444_planes(ys, (uint32_t)fm->width, (uint32_t)fm->height)) return ERROR_INTERNAL_ERROR;
+                            if (!combine_avc444_rects(primitives_get(), AVC444_LUMA, fm, ys, &bs->meta)) return ERROR_INTERNAL_ERROR;
                             ys->has_yuv444 = 1;
-                        } else if (!has_odd) {
+                        } else {
                             ys->has_yuv444 = 0;
                         }
-                        flush_pending_gdi_surface(xctx, gsurf);
-                        mark_meta_dirty(ys, gsurf, &bs->meta);
+                        if (!flush_pending_gdi_surface(xctx, gsurf)) return ERROR_INTERNAL_ERROR;
+                        if (!mark_meta_dirty(ys, gsurf, &bs->meta)) return ERROR_INTERNAL_ERROR;
                         emit_yuv420_exact_rects(xctx, gsurf, fm, ys, &bs->meta);
                         return CHANNEL_RC_OK;
                     }
@@ -1762,6 +1976,7 @@ static UINT xaxa_gfx_surface_command(
                     AVFrame* fm = NULL;
                     AVFrame* fa = NULL;
 
+                    if (!ys->has_yuv444 && !flush_yuv_all_to_gsurf(ys, gsurf)) return ERROR_INTERNAL_ERROR;
                     if (bs->LC == 0 || bs->LC == 1) {
                         fm = decode_h264_stream(
                             &ys->dec_main,
@@ -1773,10 +1988,9 @@ static UINT xaxa_gfx_surface_command(
                         if (fm) {
                             xctx->stats_hw_decode = hw_used;
                             ys->has_yuv420 = 1;
-                            if (ensure_yuv444_planes(ys, (uint32_t)fm->width, (uint32_t)fm->height)) {
-                                combine_avc444_rects(prim, AVC444_LUMA, fm, ys, &bs->bitstream[0].meta);
-                                ys->has_yuv444 = 1;
-                            }
+                            if (!ensure_yuv444_planes(ys, (uint32_t)fm->width, (uint32_t)fm->height)) return ERROR_INTERNAL_ERROR;
+                            if (!combine_avc444_rects(prim, AVC444_LUMA, fm, ys, &bs->bitstream[0].meta)) return ERROR_INTERNAL_ERROR;
+                            ys->has_yuv444 = 1;
                         }
                     }
 
@@ -1792,33 +2006,33 @@ static UINT xaxa_gfx_surface_command(
                             &aux_hw
                         );
                         if (fa && ys->yuv444[0]) {
-                            combine_avc444_rects(prim, chroma_type, fa, ys, &aux->meta);
+                            if (!combine_avc444_rects(prim, chroma_type, fa, ys, &aux->meta)) return ERROR_INTERNAL_ERROR;
                             ys->has_yuv444 = 1;
                         }
                     }
 
                     if (bs->LC == 1 && fm) {
                         /* Pure motion / video frame: send 1.5 B/px YUV420 for even rects, exact YUV444 for odd rects. */
-                        flush_pending_gdi_surface(xctx, gsurf);
-                        mark_meta_dirty(ys, gsurf, &bs->bitstream[0].meta);
+                        if (!flush_pending_gdi_surface(xctx, gsurf)) return ERROR_INTERNAL_ERROR;
+                        if (!mark_meta_dirty(ys, gsurf, &bs->bitstream[0].meta)) return ERROR_INTERNAL_ERROR;
                         emit_yuv420_exact_rects(xctx, gsurf, fm, ys, &bs->bitstream[0].meta);
                         return CHANNEL_RC_OK;
                     }
                     if (bs->LC == 0 && fm && fa && ys->has_yuv444) {
                         /* Crisp 4:4:4 frame: send 3 B/px YUV444 directly to GPU! */
-                        flush_pending_gdi_surface(xctx, gsurf);
-                        mark_meta_dirty(ys, gsurf, &bs->bitstream[0].meta);
+                        if (!flush_pending_gdi_surface(xctx, gsurf)) return ERROR_INTERNAL_ERROR;
+                        if (!mark_meta_dirty(ys, gsurf, &bs->bitstream[0].meta)) return ERROR_INTERNAL_ERROR;
                         emit_yuv444_rects_for_surface(xctx, gsurf, ys, &bs->bitstream[0].meta);
                         if (bs->bitstream[1].meta.numRegionRects > 0) {
-                            mark_meta_dirty(ys, gsurf, &bs->bitstream[1].meta);
+                            if (!mark_meta_dirty(ys, gsurf, &bs->bitstream[1].meta)) return ERROR_INTERNAL_ERROR;
                             emit_yuv444_rects_for_surface(xctx, gsurf, ys, &bs->bitstream[1].meta);
                         }
                         return CHANNEL_RC_OK;
                     }
                     if (bs->LC == 2 && fa && ys->has_yuv444) {
                         /* Chroma refinement pass: sharpen text to 4:4:4 on GPU! */
-                        flush_pending_gdi_surface(xctx, gsurf);
-                        mark_meta_dirty(ys, gsurf, &bs->bitstream[0].meta);
+                        if (!flush_pending_gdi_surface(xctx, gsurf)) return ERROR_INTERNAL_ERROR;
+                        if (!mark_meta_dirty(ys, gsurf, &bs->bitstream[0].meta)) return ERROR_INTERNAL_ERROR;
                         emit_yuv444_rects_for_surface(xctx, gsurf, ys, &bs->bitstream[0].meta);
                         return CHANNEL_RC_OK;
                     }
@@ -1833,7 +2047,7 @@ static UINT xaxa_gfx_surface_command(
         XaxaYuvSurface* ys = yuv_surface_find(xctx, (uint16_t)cmd->surfaceId);
         gdiGfxSurface* gsurf = (gdiGfxSurface*)gfx->GetSurfaceData(gfx, (UINT16)cmd->surfaceId);
         if (ys && gsurf) {
-            flush_yuv_rect_to_gsurf(ys, gsurf, cmd->left, cmd->top, cmd->right, cmd->bottom);
+            if (!flush_yuv_rect_to_gsurf(ys, gsurf, cmd->left, cmd->top, cmd->right, cmd->bottom)) return ERROR_INTERNAL_ERROR;
         }
     }
 
@@ -1895,10 +2109,10 @@ static UINT xaxa_gfx_surface_to_surface(
             if (w > 0 && h > 0) {
                 /* Flush any deferred GDI rects (ClearCodec/CacheToSurface/SolidFill) to GPU
                  * BEFORE scrolling the GPU texture, preserving exact command order. */
-                flush_pending_gdi_surface(xctx, gsurf);
+                if (!flush_pending_gdi_surface(xctx, gsurf)) return ERROR_INTERNAL_ERROR;
                 /* Keep gsurf->data synchronized for any future SurfaceToCache on the scrolled region. */
-                flush_yuv_rect_to_gsurf(ys, gsurf, sx, sy, sx + w, sy + h);
-                flush_yuv_rect_to_gsurf(ys, gsurf, dx, dy, dx + w, dy + h);
+                if (!flush_yuv_rect_to_gsurf(ys, gsurf, sx, sy, sx + w, sy + h)) return ERROR_INTERNAL_ERROR;
+                if (!flush_yuv_rect_to_gsurf(ys, gsurf, dx, dy, dx + w, dy + h)) return ERROR_INTERNAL_ERROR;
                 if (gsurf->data &&
                     sx + w <= gsurf->width && sy + h <= gsurf->height &&
                     dx + w <= gsurf->width && dy + h <= gsurf->height) {
@@ -1949,7 +2163,7 @@ static UINT xaxa_gfx_surface_to_surface(
         XaxaYuvSurface* ys_src = yuv_surface_find(xctx, s2s->surfaceIdSrc);
         gdiGfxSurface* gsurf_src = (gdiGfxSurface*)gfx->GetSurfaceData(gfx, s2s->surfaceIdSrc);
         if (ys_src && gsurf_src) {
-            flush_yuv_rect_to_gsurf(ys_src, gsurf_src, s2s->rectSrc.left, s2s->rectSrc.top, s2s->rectSrc.right, s2s->rectSrc.bottom);
+            if (!flush_yuv_rect_to_gsurf(ys_src, gsurf_src, s2s->rectSrc.left, s2s->rectSrc.top, s2s->rectSrc.right, s2s->rectSrc.bottom)) return ERROR_INTERNAL_ERROR;
         }
         XaxaYuvSurface* ys_dst = yuv_surface_find(xctx, s2s->surfaceIdDest);
         gdiGfxSurface* gsurf_dst = (gdiGfxSurface*)gfx->GetSurfaceData(gfx, s2s->surfaceIdDest);
@@ -1963,7 +2177,7 @@ static UINT xaxa_gfx_surface_to_surface(
             for (UINT16 i = 0; i < s2s->destPtsCount && w > 0 && h > 0; ++i) {
                 uint32_t dx = s2s->destPts[i].x;
                 uint32_t dy = s2s->destPts[i].y;
-                flush_yuv_rect_to_gsurf(ys_dst, gsurf_dst, dx, dy, dx + w, dy + h);
+                if (!flush_yuv_rect_to_gsurf(ys_dst, gsurf_dst, dx, dy, dx + w, dy + h)) return ERROR_INTERNAL_ERROR;
             }
         }
     }
@@ -1986,7 +2200,7 @@ static UINT xaxa_gfx_surface_to_cache(
             XaxaYuvSurface* ys = yuv_surface_find(xctx, s2c->surfaceId);
             gdiGfxSurface* gsurf = (gdiGfxSurface*)gfx->GetSurfaceData(gfx, s2c->surfaceId);
             if (ys && gsurf) {
-                flush_yuv_rect_to_gsurf(ys, gsurf, s2c->rectSrc.left, s2c->rectSrc.top, s2c->rectSrc.right, s2c->rectSrc.bottom);
+                if (!flush_yuv_rect_to_gsurf(ys, gsurf, s2c->rectSrc.left, s2c->rectSrc.top, s2c->rectSrc.right, s2c->rectSrc.bottom)) return ERROR_INTERNAL_ERROR;
             }
             if (xctx->orig_gfx_surface_to_cache) {
                 return xctx->orig_gfx_surface_to_cache(gfx, s2c);
@@ -2012,7 +2226,7 @@ static UINT xaxa_gfx_cache_to_surface(
                 for (UINT16 i = 0; i < c2s->destPtsCount; ++i) {
                     uint32_t dx = c2s->destPts[i].x;
                     uint32_t dy = c2s->destPts[i].y;
-                    flush_yuv_rect_to_gsurf(ys, gsurf, dx, dy, dx + entry->width, dy + entry->height);
+                    if (!flush_yuv_rect_to_gsurf(ys, gsurf, dx, dy, dx + entry->width, dy + entry->height)) return ERROR_INTERNAL_ERROR;
                 }
             }
             if (xctx->orig_gfx_cache_to_surface) {
@@ -2036,7 +2250,7 @@ static UINT xaxa_gfx_solid_fill(
             gdiGfxSurface* gsurf = (gdiGfxSurface*)gfx->GetSurfaceData(gfx, sf->surfaceId);
             if (ys && gsurf && sf->fillRects) {
                 for (UINT16 i = 0; i < sf->fillRectCount; ++i) {
-                    flush_yuv_rect_to_gsurf(ys, gsurf, sf->fillRects[i].left, sf->fillRects[i].top, sf->fillRects[i].right, sf->fillRects[i].bottom);
+                    if (!flush_yuv_rect_to_gsurf(ys, gsurf, sf->fillRects[i].left, sf->fillRects[i].top, sf->fillRects[i].right, sf->fillRects[i].bottom)) return ERROR_INTERNAL_ERROR;
                 }
             }
             if (xctx->orig_gfx_solid_fill) {
@@ -2087,10 +2301,10 @@ static UINT xaxa_gfx_reset_graphics(
 /* Converts pending YUV-dirty rects into gsurf->data and blits gsurf->data into
  * gdi->primary_buffer ONLY on rare RepaintFull (tab attach / pop-out) or MP4 Snapshot ticks,
  * preserving ClearCodec / CacheToSurface / SolidFill pixels cleanly. */
-static void sync_yuv_surfaces_to_gdi(XaxaRdpContext* xctx) {
-    if (!xctx || !xctx->gfx || !xctx->context.gdi || !xctx->context.gdi->primary_buffer) return;
+static int sync_yuv_surfaces_to_gdi(XaxaRdpContext* xctx) {
+    if (!xctx || !xctx->gfx || !xctx->context.gdi || !xctx->context.gdi->primary_buffer) return 1;
     rdpGdi* gdi = xctx->context.gdi;
-    if (gdi->width <= 0 || gdi->height <= 0) return;
+    if (gdi->width <= 0 || gdi->height <= 0) return 1;
 
     for (int i = 0; i < XAXA_MAX_YUV_SURFS; ++i) {
         XaxaYuvSurface* ys = &xctx->yuv_surfs[i];
@@ -2098,7 +2312,7 @@ static void sync_yuv_surfaces_to_gdi(XaxaRdpContext* xctx) {
         gdiGfxSurface* gsurf = (gdiGfxSurface*)xctx->gfx->GetSurfaceData(xctx->gfx, ys->surface_id);
         if (!gsurf || !gsurf->data || !gsurf->outputMapped || gsurf->windowMapped) continue;
 
-        flush_yuv_all_to_gsurf(ys, gsurf);
+        if (!flush_yuv_all_to_gsurf(ys, gsurf)) return 0;
 
         uint32_t ox = gsurf->outputOriginX;
         uint32_t oy = gsurf->outputOriginY;
@@ -2111,7 +2325,7 @@ static void sync_yuv_surfaces_to_gdi(XaxaRdpContext* xctx) {
         if (h > gsurf->height) h = gsurf->height;
         if (w == 0 || h == 0) continue;
 
-        (void)freerdp_image_copy(
+        if (!freerdp_image_copy(
             gdi->primary_buffer,
             gdi->dstFormat,
             gdi->stride,
@@ -2126,8 +2340,9 @@ static void sync_yuv_surfaces_to_gdi(XaxaRdpContext* xctx) {
             0,
             &gdi->palette,
             FREERDP_FLIP_NONE
-        );
+        )) return 0;
     }
+    return 1;
 }
 #endif
 
@@ -2143,6 +2358,8 @@ static void xaxa_on_channel_connected(void* context, const ChannelConnectedEvent
             RdpgfxClientContext* gfx = (RdpgfxClientContext*)e->pInterface;
             if (gdi_graphics_pipeline_init(rctx->gdi, gfx)) {
 #ifdef XAXA_HAS_AVCODEC
+                /* libavcodec yoksa H.264'ü FreeRDP kendisi çözer (RGB yolu) */
+                if (xaxa_av_load()) {
                 xctx->gfx = gfx;
                 xctx->orig_gfx_surface_command = gfx->SurfaceCommand;
                 xctx->orig_gfx_delete_surface = gfx->DeleteSurface;
@@ -2160,6 +2377,7 @@ static void xaxa_on_channel_connected(void* context, const ChannelConnectedEvent
                 gfx->CacheToSurface = xaxa_gfx_cache_to_surface;
                 gfx->SolidFill = xaxa_gfx_solid_fill;
                 gfx->EndFrame = xaxa_gfx_end_frame;
+                }
 #endif
             }
         }
@@ -2214,8 +2432,12 @@ static void xaxa_on_channel_disconnected(void* context, const ChannelDisconnecte
         }
     } else if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) == 0) {
         if (xctx->cliprdr == (CliprdrClientContext*)e->pInterface) {
+            EnterCriticalSection(&xctx->clip_lock);
+            xctx->clip_inflight = 0;
+            xctx->queued_clip_fmt = 0;
             xctx->cliprdr = NULL;
             xctx->clip_ready = 0;
+            LeaveCriticalSection(&xctx->clip_lock);
             notify_capabilities(xctx);
         }
     }
@@ -2422,7 +2644,10 @@ static void exec_pointer(XaxaRdpContext* xctx, const XaxaCmd* cmd) {
 
 static void exec_key(XaxaRdpContext* xctx, uint8_t scancode, uint8_t extended, uint8_t down) {
     rdpInput* input = xctx->context.input;
-    if (!input) return;
+    if (!input) {
+        atomic_store(&xctx->queue_failed, 1);
+        return;
+    }
 
     uint32_t idx = (extended ? 256u : 0u) | (uint32_t)scancode;
     uint32_t word = idx >> 6;
@@ -2434,7 +2659,8 @@ static void exec_key(XaxaRdpContext* xctx, uint8_t scancode, uint8_t extended, u
     }
 
     UINT32 rdp_sc = MAKE_RDP_SCANCODE(scancode, extended != 0);
-    (void)freerdp_input_send_keyboard_event_ex(input, down ? TRUE : FALSE, FALSE, rdp_sc);
+    if (!freerdp_input_send_keyboard_event_ex(input, down ? TRUE : FALSE, FALSE, rdp_sc))
+        atomic_store(&xctx->queue_failed, 1);
 }
 
 static void exec_release_all(XaxaRdpContext* xctx) {
@@ -2456,6 +2682,17 @@ static void exec_release_all(XaxaRdpContext* xctx) {
         }
     }
 
+    for (uint32_t word = 0; word < 1024; word++) {
+        uint64_t mask = xctx->pressed_unicode[word];
+        if (mask == 0) continue;
+        xctx->pressed_unicode[word] = 0;
+        for (uint32_t bit = 0; bit < 64; bit++) {
+            if ((mask & (1ULL << bit)) &&
+                !freerdp_input_send_unicode_keyboard_event(input, KBD_FLAGS_RELEASE, (UINT16)(word * 64 + bit)))
+                atomic_store(&xctx->queue_failed, 1);
+        }
+    }
+
     if (xctx->mouse_buttons != 0) {
         uint16_t x = xctx->mouse_x;
         uint16_t y = xctx->mouse_y;
@@ -2468,6 +2705,8 @@ static void exec_release_all(XaxaRdpContext* xctx) {
     }
 }
 
+static void exec_resize(XaxaRdpContext* xctx, uint32_t width, uint32_t height, uint32_t scale_factor);
+
 static void send_or_queue_monitors(
     XaxaRdpContext* xctx,
     DISPLAY_CONTROL_MONITOR_LAYOUT* layouts,
@@ -2479,7 +2718,25 @@ static void send_or_queue_monitors(
     }
     if (xctx->disp && xctx->disp_ready && xctx->disp->SendMonitorLayout) {
         uint32_t max_m = xctx->disp_max_monitors > 0 ? xctx->disp_max_monitors : 1u;
-        if (count > max_m) count = max_m;
+        if (count > max_m) {
+            int64_t left = 0, top = 0, right = 0, bottom = 0;
+            uint32_t scale = 100;
+            for (size_t i = 0; i < count; ++i) {
+                const DISPLAY_CONTROL_MONITOR_LAYOUT* m = &layouts[i];
+                int64_t r = (int64_t)m->Left + m->Width;
+                int64_t b = (int64_t)m->Top + m->Height;
+                if (m->Left < left) left = m->Left;
+                if (m->Top < top) top = m->Top;
+                if (r > right) right = r;
+                if (b > bottom) bottom = b;
+                if (m->Flags & DISPLAY_CONTROL_MONITOR_PRIMARY) scale = m->DesktopScaleFactor;
+            }
+            free(layouts);
+            if (right - left <= DISPLAY_CONTROL_MAX_MONITOR_WIDTH &&
+                bottom - top <= DISPLAY_CONTROL_MAX_MONITOR_HEIGHT)
+                exec_resize(xctx, (uint32_t)(right - left), (uint32_t)(bottom - top), scale);
+            return;
+        }
         (void)xctx->disp->SendMonitorLayout(xctx->disp, count, layouts);
         free(layouts);
     } else {
@@ -2495,7 +2752,7 @@ static void exec_resize(XaxaRdpContext* xctx, uint32_t width, uint32_t height, u
     if (!layout) return;
 
     uint32_t w = clamp_even_dim(width);
-    uint32_t h = clamp_even_dim(height);
+    uint32_t h = height < 200 ? 200 : (height > 8192 ? 8192 : height);
     layout->Flags = DISPLAY_CONTROL_MONITOR_PRIMARY;
     layout->Left = 0;
     layout->Top = 0;
@@ -2518,7 +2775,7 @@ static void exec_resize(XaxaRdpContext* xctx, uint32_t width, uint32_t height, u
 
 static void exec_set_monitors(XaxaRdpContext* xctx, const XaxaRdpMonitor* items, size_t count) {
     if (!items || count == 0) return;
-    if (count > 16) count = 16;
+    if (count > 16) return;
 
     size_t primary_idx = 0;
     for (size_t i = 0; i < count; ++i) {
@@ -2530,35 +2787,13 @@ static void exec_set_monitors(XaxaRdpContext* xctx, const XaxaRdpMonitor* items,
     int32_t origin_x = items[primary_idx].left;
     int32_t origin_y = items[primary_idx].top;
 
-    /* If server only supports 1 monitor (or count == 1), compute bounding span layout */
-    uint32_t max_m = (xctx->disp_ready && xctx->disp_max_monitors > 0) ? xctx->disp_max_monitors : 16u;
-    if (count > max_m && max_m == 1u) {
-        int64_t min_x = items[0].left, min_y = items[0].top;
-        int64_t max_x = (int64_t)items[0].left + items[0].width;
-        int64_t max_y = (int64_t)items[0].top + items[0].height;
-        for (size_t i = 1; i < count; ++i) {
-            int64_t l = items[i].left;
-            int64_t t = items[i].top;
-            int64_t r = l + items[i].width;
-            int64_t b = t + items[i].height;
-            if (l < min_x) min_x = l;
-            if (t < min_y) min_y = t;
-            if (r > max_x) max_x = r;
-            if (b > max_y) max_y = b;
-        }
-        uint32_t span_w = (uint32_t)(max_x - min_x);
-        uint32_t span_h = (uint32_t)(max_y - min_y);
-        exec_resize(xctx, span_w, span_h, items[primary_idx].scale_factor);
-        return;
-    }
-
     DISPLAY_CONTROL_MONITOR_LAYOUT* layouts =
         (DISPLAY_CONTROL_MONITOR_LAYOUT*)calloc(count, sizeof(DISPLAY_CONTROL_MONITOR_LAYOUT));
     if (!layouts) return;
 
     for (size_t i = 0; i < count; ++i) {
         uint32_t w = clamp_even_dim(items[i].width);
-        uint32_t h = clamp_even_dim(items[i].height);
+        uint32_t h = items[i].height < 200 ? 200 : (items[i].height > 8192 ? 8192 : items[i].height);
         layouts[i].Flags = (i == primary_idx) ? DISPLAY_CONTROL_MONITOR_PRIMARY : 0u;
         layouts[i].Left = (i == primary_idx) ? 0 : (items[i].left - origin_x);
         layouts[i].Top = (i == primary_idx) ? 0 : (items[i].top - origin_y);
@@ -2584,9 +2819,19 @@ static void exec_set_monitors(XaxaRdpContext* xctx, const XaxaRdpMonitor* items,
 static void drain_commands(XaxaRdpContext* xctx) {
     EnterCriticalSection(&xctx->cmd_lock);
     XaxaCmd* head = xctx->cmd_head;
-    xctx->cmd_head = NULL;
-    xctx->cmd_tail = NULL;
+    XaxaCmd* tail = NULL;
+    size_t count = 0, bytes = 0;
+    while (xctx->cmd_head && count < 64) {
+        tail = xctx->cmd_head;
+        if (tail->kind == CMD_CLIPBOARD_SEND) bytes += tail->u.clip.len;
+        xctx->cmd_head = tail->next;
+        count++;
+    }
+    if (tail) tail->next = NULL;
+    if (!xctx->cmd_head) xctx->cmd_tail = NULL;
+    else (void)SetEvent(xctx->wakeup_event);
     LeaveCriticalSection(&xctx->cmd_lock);
+    if (!head) return;
 
     while (head) {
         XaxaCmd* cmd = head;
@@ -2599,16 +2844,17 @@ static void drain_commands(XaxaRdpContext* xctx) {
             case CMD_KEY:
                 exec_key(xctx, cmd->u.key.scancode, cmd->u.key.extended, cmd->u.key.down);
                 break;
-            case CMD_UNICODE:
-                if (xctx->context.input) {
-                    UINT16 flags = cmd->u.unicode.down ? 0u : KBD_FLAGS_RELEASE;
-                    (void)freerdp_input_send_unicode_keyboard_event(
-                        xctx->context.input,
-                        flags,
-                        cmd->u.unicode.code_unit
-                    );
-                }
+            case CMD_UNICODE: {
+                uint16_t unit = cmd->u.unicode.code_unit;
+                uint64_t bit = 1ULL << (unit % 64u);
+                if (cmd->u.unicode.down) xctx->pressed_unicode[unit / 64u] |= bit;
+                else xctx->pressed_unicode[unit / 64u] &= ~bit;
+                UINT16 flags = cmd->u.unicode.down ? 0u : KBD_FLAGS_RELEASE;
+                if (!xctx->context.input ||
+                    !freerdp_input_send_unicode_keyboard_event(xctx->context.input, flags, unit))
+                    atomic_store(&xctx->queue_failed, 1);
                 break;
+            }
             case CMD_SYNC_LOCKS:
                 if (xctx->context.input) {
                     UINT32 flags = 0;
@@ -2644,6 +2890,8 @@ static void drain_commands(XaxaRdpContext* xctx) {
                 EnterCriticalSection(&xctx->clip_lock);
                 xctx->clipboard_enabled = cmd->u.flag.enabled;
                 if (!xctx->clipboard_enabled) {
+                    xctx->discard_clip = 1;
+                    xctx->queued_clip_fmt = 0;
                     free(xctx->local_clip_utf8);
                     xctx->local_clip_utf8 = NULL;
                     xctx->local_clip_len = 0;
@@ -2655,7 +2903,10 @@ static void drain_commands(XaxaRdpContext* xctx) {
                     xctx->context.gdi->primary_buffer &&
                     xctx->context.gdi->width > 0 && xctx->context.gdi->height > 0) {
 #ifdef XAXA_HAS_AVCODEC
-                    sync_yuv_surfaces_to_gdi(xctx);
+                    if (!sync_yuv_surfaces_to_gdi(xctx)) {
+                        atomic_store(&xctx->queue_failed, 2);
+                        break;
+                    }
 #endif
                     xctx->callbacks.on_repaint(
                         xctx->callbacks.userdata,
@@ -2672,7 +2923,10 @@ static void drain_commands(XaxaRdpContext* xctx) {
                     xctx->context.gdi->primary_buffer &&
                     xctx->context.gdi->width > 0 && xctx->context.gdi->height > 0) {
 #ifdef XAXA_HAS_AVCODEC
-                    sync_yuv_surfaces_to_gdi(xctx);
+                    if (!sync_yuv_surfaces_to_gdi(xctx)) {
+                        atomic_store(&xctx->queue_failed, 2);
+                        break;
+                    }
 #endif
                     xctx->callbacks.on_snapshot(
                         xctx->callbacks.userdata,
@@ -2686,6 +2940,11 @@ static void drain_commands(XaxaRdpContext* xctx) {
         }
         free_cmd(cmd);
     }
+    /* İşlenen komutları ancak gönderimden sonra düş. */
+    EnterCriticalSection(&xctx->cmd_lock);
+    xctx->cmd_count -= count;
+    xctx->cmd_bytes -= bytes;
+    LeaveCriticalSection(&xctx->cmd_lock);
 }
 
 /* ---------- Auth Error Classification ---------- */
@@ -2779,6 +3038,7 @@ XaxaRdpSession* xaxa_freerdp_new(const XaxaRdpConfig* cfg, const XaxaRdpCallback
     xctx->disp_max_monitors = 1;
     atomic_init(&xctx->audio_muted, 0);
     atomic_init(&xctx->stop_requested, 0);
+    atomic_init(&xctx->queue_failed, 0);
     InitializeCriticalSection(&xctx->cmd_lock);
     InitializeCriticalSection(&xctx->clip_lock);
     InitializeCriticalSection(&xctx->rdpsnd_lock);
@@ -2813,6 +3073,7 @@ XaxaRdpSession* xaxa_freerdp_new(const XaxaRdpConfig* cfg, const XaxaRdpCallback
     /* MS-RDPEGFX (H.264 / AVC444 / Progressive) — Remmina parity! */
     ok &= freerdp_settings_set_bool(s, FreeRDP_SupportDynamicChannels, TRUE);
     ok &= freerdp_settings_set_bool(s, FreeRDP_SupportGraphicsPipeline, TRUE);
+    ok &= freerdp_settings_set_bool(s, FreeRDP_NSCodec, TRUE);
     ok &= freerdp_settings_set_bool(s, FreeRDP_GfxH264, TRUE);
     ok &= freerdp_settings_set_bool(s, FreeRDP_GfxProgressive, TRUE);
     ok &= freerdp_settings_set_bool(s, FreeRDP_GfxProgressiveV2, TRUE);
@@ -2904,7 +3165,7 @@ XaxaRdpSession* xaxa_freerdp_new(const XaxaRdpConfig* cfg, const XaxaRdpCallback
     /* TLS/NLA security + SHA-256 fingerprint callbacks */
     ok &= freerdp_settings_set_bool(s, FreeRDP_NlaSecurity, TRUE);
     ok &= freerdp_settings_set_bool(s, FreeRDP_TlsSecurity, TRUE);
-    ok &= freerdp_settings_set_bool(s, FreeRDP_RdpSecurity, TRUE);
+    ok &= freerdp_settings_set_bool(s, FreeRDP_RdpSecurity, FALSE);
     ok &= freerdp_settings_set_bool(s, FreeRDP_IgnoreCertificate, FALSE);
     ok &= freerdp_settings_set_bool(s, FreeRDP_AutoAcceptCertificate, FALSE);
     ok &= freerdp_settings_set_bool(s, FreeRDP_CertificateCallbackPreferPEM, FALSE);
@@ -2976,7 +3237,7 @@ void xaxa_freerdp_run_loop(
     XaxaRdpContext* xctx = (XaxaRdpContext*)context;
     HANDLE handles[MAXIMUM_WAIT_OBJECTS];
 
-    while (!atomic_load(&xctx->stop_requested) && !freerdp_shall_disconnect_context(context)) {
+    while (!atomic_load(&xctx->stop_requested) && !atomic_load(&xctx->queue_failed) && !freerdp_shall_disconnect_context(context)) {
         drain_commands(xctx);
 
         handles[0] = xctx->wakeup_event;
@@ -2999,7 +3260,10 @@ void xaxa_freerdp_run_loop(
         maybe_emit_stats(xctx);
     }
 
-    if (!atomic_load(&xctx->stop_requested)) {
+    if (atomic_load(&xctx->queue_failed)) {
+        if (out_error_code) *out_error_code = 1;
+        copy_cstr(out_error_msg, out_error_msg_cap, atomic_load(&xctx->queue_failed) == 2 ? "err.rdp.closed" : "err.desktop.busy");
+    } else if (!atomic_load(&xctx->stop_requested)) {
         UINT32 err = freerdp_get_last_error(context);
         if (out_error_code) *out_error_code = err;
         if (out_error_msg && out_error_msg_cap > 0 && err != FREERDP_ERROR_SUCCESS) {
@@ -3037,7 +3301,7 @@ void xaxa_freerdp_send_pointer(
     int16_t wheel_delta,
     int16_t wheel_x
 ) {
-    XaxaCmd* cmd = (XaxaCmd*)calloc(1, sizeof(XaxaCmd));
+    XaxaCmd* cmd = new_cmd(sess);
     if (!cmd) return;
     cmd->kind = CMD_POINTER;
     cmd->u.pointer.x = x;
@@ -3049,7 +3313,7 @@ void xaxa_freerdp_send_pointer(
 }
 
 void xaxa_freerdp_send_key(XaxaRdpSession* sess, uint8_t scancode, uint8_t extended, uint8_t down) {
-    XaxaCmd* cmd = (XaxaCmd*)calloc(1, sizeof(XaxaCmd));
+    XaxaCmd* cmd = new_cmd(sess);
     if (!cmd) return;
     cmd->kind = CMD_KEY;
     cmd->u.key.scancode = scancode;
@@ -3059,7 +3323,7 @@ void xaxa_freerdp_send_key(XaxaRdpSession* sess, uint8_t scancode, uint8_t exten
 }
 
 void xaxa_freerdp_send_unicode(XaxaRdpSession* sess, uint16_t code_unit, uint8_t down) {
-    XaxaCmd* cmd = (XaxaCmd*)calloc(1, sizeof(XaxaCmd));
+    XaxaCmd* cmd = new_cmd(sess);
     if (!cmd) return;
     cmd->kind = CMD_UNICODE;
     cmd->u.unicode.code_unit = code_unit;
@@ -3073,7 +3337,7 @@ void xaxa_freerdp_sync_locks(
     uint8_t num_lock,
     uint8_t caps_lock
 ) {
-    XaxaCmd* cmd = (XaxaCmd*)calloc(1, sizeof(XaxaCmd));
+    XaxaCmd* cmd = new_cmd(sess);
     if (!cmd) return;
     cmd->kind = CMD_SYNC_LOCKS;
     cmd->u.locks.scroll_lock = scroll_lock;
@@ -3083,7 +3347,7 @@ void xaxa_freerdp_sync_locks(
 }
 
 void xaxa_freerdp_release_all(XaxaRdpSession* sess) {
-    XaxaCmd* cmd = (XaxaCmd*)calloc(1, sizeof(XaxaCmd));
+    XaxaCmd* cmd = new_cmd(sess);
     if (!cmd) return;
     cmd->kind = CMD_RELEASE_ALL;
     enqueue_cmd(sess, cmd);
@@ -3095,7 +3359,7 @@ void xaxa_freerdp_resize(
     uint32_t height,
     uint32_t scale_factor
 ) {
-    XaxaCmd* cmd = (XaxaCmd*)calloc(1, sizeof(XaxaCmd));
+    XaxaCmd* cmd = new_cmd(sess);
     if (!cmd) return;
     cmd->kind = CMD_RESIZE;
     cmd->u.resize.width = width;
@@ -3109,8 +3373,8 @@ void xaxa_freerdp_set_monitors(
     const XaxaRdpMonitor* monitors,
     size_t count
 ) {
-    if (!monitors || count == 0) return;
-    XaxaCmd* cmd = (XaxaCmd*)calloc(1, sizeof(XaxaCmd));
+    if (!monitors || count == 0 || count > 16) return;
+    XaxaCmd* cmd = new_cmd(sess);
     if (!cmd) return;
     XaxaRdpMonitor* copy = (XaxaRdpMonitor*)malloc(count * sizeof(XaxaRdpMonitor));
     if (!copy) {
@@ -3125,8 +3389,12 @@ void xaxa_freerdp_set_monitors(
 }
 
 void xaxa_freerdp_clipboard_send(XaxaRdpSession* sess, const char* utf8, size_t len) {
-    XaxaCmd* cmd = (XaxaCmd*)calloc(1, sizeof(XaxaCmd));
+    XaxaCmd* cmd = new_cmd(sess);
     if (!cmd) return;
+    if (len > 8u * 1024u * 1024u || (!utf8 && len > 0)) {
+        free(cmd);
+        return;
+    }
     char* copy = (char*)malloc(len + 1u);
     if (!copy) {
         free(cmd);
@@ -3143,7 +3411,7 @@ void xaxa_freerdp_clipboard_send(XaxaRdpSession* sess, const char* utf8, size_t 
 }
 
 void xaxa_freerdp_set_clipboard_enabled(XaxaRdpSession* sess, uint8_t enabled) {
-    XaxaCmd* cmd = (XaxaCmd*)calloc(1, sizeof(XaxaCmd));
+    XaxaCmd* cmd = new_cmd(sess);
     if (!cmd) return;
     cmd->kind = CMD_SET_CLIPBOARD_ENABLED;
     cmd->u.flag.enabled = enabled ? 1 : 0;
@@ -3157,7 +3425,7 @@ void xaxa_freerdp_set_audio_muted(XaxaRdpSession* sess, uint8_t muted) {
 }
 
 void xaxa_freerdp_request_repaint(XaxaRdpSession* sess, uint64_t tag) {
-    XaxaCmd* cmd = (XaxaCmd*)calloc(1, sizeof(XaxaCmd));
+    XaxaCmd* cmd = new_cmd(sess);
     if (!cmd) return;
     cmd->kind = CMD_REPAINT_FULL;
     cmd->u.repaint.tag = tag;
@@ -3165,7 +3433,7 @@ void xaxa_freerdp_request_repaint(XaxaRdpSession* sess, uint64_t tag) {
 }
 
 void xaxa_freerdp_request_snapshot(XaxaRdpSession* sess) {
-    XaxaCmd* cmd = (XaxaCmd*)calloc(1, sizeof(XaxaCmd));
+    XaxaCmd* cmd = new_cmd(sess);
     if (!cmd) return;
     cmd->kind = CMD_RECORD_SNAPSHOT;
     enqueue_cmd(sess, cmd);

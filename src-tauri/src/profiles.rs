@@ -200,6 +200,8 @@ pub struct ProfileInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rdp_view_only: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vnc_tls: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rdp_engine: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rdp_audio: Option<bool>,
@@ -940,6 +942,7 @@ mod tests {
             rdp_auto_reconnect: None,
             rdp_multi_monitor: None,
             rdp_view_only: None,
+            vnc_tls: None,
             rdp_engine: None,
             rdp_audio: None,
             rdp_microphone: None,
@@ -1961,6 +1964,7 @@ mod tests {
         p.rdp_auto_reconnect = Some(true);
         p.rdp_multi_monitor = Some(true);
         p.rdp_view_only = Some(false);
+        p.vnc_tls = Some(true);
         p.rdp_engine = Some("  freerdp  ".into());
         p.rdp_audio = Some(true);
         p.rdp_microphone = Some(true);
@@ -1982,6 +1986,7 @@ mod tests {
         assert_eq!(v["rdpAutoReconnect"], true);
         assert_eq!(v["rdpMultiMonitor"], true);
         assert_eq!(v["rdpViewOnly"], false);
+        assert_eq!(v["vncTls"], true);
         assert_eq!(v["rdpEngine"], "freerdp");
         assert_eq!(v["rdpAudio"], true);
         assert_eq!(v["rdpMicrophone"], true);

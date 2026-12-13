@@ -18,7 +18,14 @@ export function windowLabel(): string {
 /** This window holds moved tabs: no sidebar, home screen, session restore or quit handling */
 export const tabWindow = isTabWindowLabel(windowLabel());
 
+export interface MonitorInputMode {
+  keyboardGrab: boolean;
+  unicodeInput: boolean;
+  viewOnly: boolean;
+}
+
 export interface RdpMonitorParams {
+  input: MonitorInputMode;
   connId: string;
   idx: number;
   ox: number;
@@ -53,7 +60,12 @@ export function parseRdpMonitorParams(search?: string): RdpMonitorParams | null 
     ) {
       return null;
     }
-    return { connId, idx, ox: Math.trunc(ox), oy: Math.trunc(oy), vw: Math.trunc(vw), vh: Math.trunc(vh) };
+    const input = {
+      keyboardGrab: params.get("grab") === "true",
+      unicodeInput: params.get("unicode") === "true",
+      viewOnly: params.get("viewOnly") !== "false",
+    };
+    return { connId, idx, input, ox: Math.trunc(ox), oy: Math.trunc(oy), vw: Math.trunc(vw), vh: Math.trunc(vh) };
   } catch {
     return null;
   }

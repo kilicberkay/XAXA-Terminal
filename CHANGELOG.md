@@ -4,8 +4,16 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.18]
+
+- **RDP ve VNC** oturumlarında yoğun trafikte tuş bırakma, sürükleme, pano, yeniden bağlanma ve kayıt kapatma hataları düzeltildi. Kasa kilitlendiğinde uzak görüntü, giriş ve pano aktarımı durur.
+- **VNC** profillerine isteğe bağlı VeNCrypt X.509 desteği eklendi. İstemci artık sunucunun imlecini ve desteklenen tek ekranlı oturumlarda çözünürlük değişimini işler. Tight akışında gereksiz tam ekran yenilemeleri azaltıldı.
+- **RDP** için Linux DEB ve RPM paketlerine FreeRDP 3 köprüsü eklendi. Köprü yüklenemezse sekme IronRDP ile açılır. Çoklu monitör yerleşimi, donanım destekli görüntü çözme ve salt izleme modunda aygıt yönlendirmesi düzeltildi.
+- **Oturum bilgileri** görüntü kuyruğunu, düşen iletileri ve girdiden ilk çizime kadar geçen sürenin yüzdeliklerini gösterir.
+
 - **Desktop keyboard**: Alt+Tab, Super and other system shortcuts now reach the remote desktop right after entering fullscreen (the remote screen gets focus; before, it needed a click first). Shortcuts are captured in windowed mode too, and in multi-monitor windows. Fullscreen now uses the app window, so Escape and the F key no longer leave fullscreen and reach the remote instead. One desktop tab can no longer release another tab's capture, and a failed capture is reported once.
 - **Desktop keyboard**: Ctrl+Alt+Home works again in the real app (it releases the keyboard and, in fullscreen, focuses the toolbar).
+- **RDP**: fixes torn, partly stale screens under heavy screen activity (0.9.17 regression with the built-in engine): once a frame has to be dropped, the stream now skips frames until it catches up and then repaints the whole screen, instead of letting new frames in so the repaint never came.
 - **RDP**: a held key (e.g. Alt in Alt+Tab) no longer sends a release on every auto-repeat with the built-in engine; key releases are no longer dropped when the input queue is full (no stuck keys); with the "Auto" keyboard layout, the layout is now picked from the system language instead of the server default, so Turkish and AltGr characters come out right.
 
 ## [0.9.17]

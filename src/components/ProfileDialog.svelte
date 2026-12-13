@@ -188,6 +188,7 @@
     rdpAutoReconnect: src?.rdpAutoReconnect ?? false,
     rdpMultiMonitor: src?.rdpMultiMonitor ?? false,
     rdpViewOnly: src?.rdpViewOnly ?? false,
+    vncTls: src?.vncTls ?? false,
     wolMac: src?.wolMac ?? "",
     expectRules: (src?.expectRules ?? []).map((r): ExpectRule => ({ pattern: r.pattern, send: r.send, once: r.once })),
     tags: [...(src?.tags ?? [])],
@@ -248,6 +249,7 @@
         f.rdpAutoReconnect ||
         f.rdpMultiMonitor ||
         f.rdpViewOnly ||
+        f.vncTls ||
         !!f.wolMac.trim(),
     ),
   );
@@ -799,7 +801,7 @@
               ...(f.rdpViewOnly ? { rdpViewOnly: true } : {}),
               ...(f.wolMac.trim() ? { wolMac: f.wolMac.trim() } : {}),
             };
-            if (!isRdp) return common;
+            if (!isRdp) return f.vncTls ? { ...common, vncTls: true } : common;
             const dims = resolvedRdpDimensions();
             const scale = Number(f.rdpScaleFactor);
             const layout = Number(f.rdpKeyboardLayout);
@@ -976,7 +978,7 @@
 
 <Modal
   bind:open
-  title={t(init ? "profile.editTitle" : "profile.newTitle")}
+  title={init ? t("profile.editTitle") : t("profile.newTitle", { protocol: f.protocol.toUpperCase() })}
   width="max-w-lg"
   onBeforeClose={handleBeforeClose}
   onclose={() => {
@@ -1055,7 +1057,7 @@
           {/each}
         </optgroup>
       </select>
-      {#if f.protocol === "ftp" || f.protocol === "telnet" || f.protocol === "webdav" || (isVnc && !f.jump)}
+      {#if f.protocol === "ftp" || f.protocol === "telnet" || f.protocol === "webdav" || (isVnc && !f.jump && !f.vncTls)}
         <p class="mt-1 flex items-center gap-1.5 text-xs text-warning" role="status">
           <Icon name="alert" size={13} class="shrink-0" />
           <span>{t("profile.unencryptedWarning")}</span>
@@ -1338,6 +1340,12 @@
               <label class="check">
                 <input type="checkbox" bind:checked={f.rdpMultiMonitor} />
                 {t("profile.rdpMultiMonitor")}
+              </label>
+            {/if}
+            {#if isVnc}
+              <label class="check">
+                <input type="checkbox" bind:checked={f.vncTls} />
+                {t("profile.vncTls")}
               </label>
             {/if}
             <label class="check">

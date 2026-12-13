@@ -120,7 +120,7 @@ impl SvcEncode for RawSvcBytes {}
 /// `WaveInfo + Wave` (`SNDC_WAVE`) and `Wave2` (`SNDC_WAVE2`).
 #[derive(Debug)]
 pub struct XaxaRdpsndSvc {
-    tx: mpsc::UnboundedSender<AudioChunk>,
+    tx: mpsc::Sender<AudioChunk>,
     server_formats: Vec<AudioFormatEntry>,
     pending_wave: Option<PendingWave>,
     volume: [u16; 2],
@@ -129,7 +129,7 @@ pub struct XaxaRdpsndSvc {
 impl XaxaRdpsndSvc {
     pub const CHANNEL_NAME: ChannelName = ChannelName::from_static(b"rdpsnd\0\0");
 
-    pub fn new(tx: mpsc::UnboundedSender<AudioChunk>) -> Self {
+    pub fn new(tx: mpsc::Sender<AudioChunk>) -> Self {
         Self {
             tx,
             server_formats: Vec::new(),
@@ -157,7 +157,7 @@ impl XaxaRdpsndSvc {
                 sample.copy_from_slice(&((value * gain / 65535) as i16).to_le_bytes());
             }
         }
-        let _ = self.tx.send(AudioChunk {
+        let _ = self.tx.try_send(AudioChunk {
             sample_rate,
             channels,
             bits_per_sample,
@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn formats_negotiates_pcm_and_sends_quality_mode_for_v6_plus() {
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(16);
         let mut svc = XaxaRdpsndSvc::new(tx);
 
         // Index 0: unsupported codec (ADPCM tag 0x0002) with extra bytes
@@ -544,7 +544,7 @@ mod tests {
 
     #[test]
     fn filtered_formats_and_stereo_volume() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(16);
         let mut svc = XaxaRdpsndSvc::new(tx);
         svc.process(&build_server_formats_pdu(
             8,
@@ -563,7 +563,7 @@ mod tests {
 
     #[test]
     fn formats_v5_omits_quality_mode() {
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(16);
         let mut svc = XaxaRdpsndSvc::new(tx);
 
         let pdu = build_server_formats_pdu(5, &[make_pcm_format(44_100, 2, 16)]);
@@ -574,7 +574,7 @@ mod tests {
 
     #[test]
     fn training_echoes_timestamp_and_pack_size() {
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(16);
         let mut svc = XaxaRdpsndSvc::new(tx);
 
         // Training PDU with 1024-byte pack size
@@ -593,7 +593,7 @@ mod tests {
 
     #[test]
     fn wave_info_plus_wave_reconstructs_pcm_and_confirms() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(16);
         let mut svc = XaxaRdpsndSvc::new(tx);
 
         let formats = vec![
@@ -641,7 +641,7 @@ mod tests {
 
     #[test]
     fn wave2_decodes_pcm_and_confirms() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(16);
         let mut svc = XaxaRdpsndSvc::new(tx);
 
         let formats = vec![make_pcm_format(22_050, 1, 16)];
@@ -681,7 +681,7 @@ mod tests {
 
     #[test]
     fn volume_pitch_close_and_cryptkey_do_not_break_subsequent_audio() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(16);
         let mut svc = XaxaRdpsndSvc::new(tx);
 
         let _ = svc

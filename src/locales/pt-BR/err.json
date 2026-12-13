@@ -164,6 +164,7 @@
   "err.stats.failed": "Não foi possível ler as informações do servidor",
   "err.stats.unsupported": "O servidor não oferece suporte a estatísticas do sistema",
   "err.stats.timeout": "Tempo esgotado ao obter informações do servidor",
+  "err.desktop.busy": "A fila da área de trabalho remota está cheia, tente novamente em breve",
   "err.term.busy": "A fila de gravação do terminal está cheia; tente novamente em instantes",
   "err.term.closed": "O terminal está fechado",
   "err.term.lock": "O bloqueio do terminal está corrompido",
@@ -244,6 +245,8 @@
   "err.rdp.connect": "Falha na conexão RDP: {error}",
   "err.rdp.handshake": "Falha no handshake RDP: {error}",
   "err.rdp.notFound": "Conexão RDP não encontrada",
+  "err.rdp.typingLimit": "Digite até 32.768 caracteres por vez. Use a área de transferência para textos maiores",
+  "err.rdp.monitorLayout": "Não foi possível aplicar a disposição de monitores selecionada",
   "err.rdp.timeout": "Tempo limite da conexão RDP esgotado",
   "err.vnc.closed": "Conexão VNC encerrada",
   "err.vnc.connect": "Falha na conexão VNC: {error}",
@@ -256,6 +259,7 @@
   "err.rdp.viewOnly": "Entrada desativada no modo de visualização",
   "err.rdp.recordFailed": "Não foi possível finalizar a gravação. Confira o arquivo e o espaço livre.",
   "err.desktop.keyboardGrab": "Não foi possível capturar os atalhos do sistema; Alt+Tab e teclas semelhantes ficam neste computador.",
+  "err.rdp.clipboardLimit": "A área de transferência RDP aceita até 8 MiB",
   "err.vnc.clipboardLimit": "A área de transferência VNC aceita até 2 MiB",
   "err.vnc.clipboardEncoding": "Texto incompatível com Latin-1. Tente enviar como digitação."
 }

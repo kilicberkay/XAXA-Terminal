@@ -96,7 +96,7 @@ export interface RectTile {
 }
 
 export type VncFrame =
-  | { op: 1; x: number; y: number; w: number; h: number; rgba: Uint8Array }
+  | { op: 1 | 9; x: number; y: number; w: number; h: number; rgba: Uint8Array }
   | { op: 2; dstX: number; dstY: number; w: number; h: number; srcX: number; srcY: number }
   | { op: 3; w: number; h: number }
   | { op: 4; sampleRate: number; channels: number; bitsPerSample: number; pcm: Uint8Array }
@@ -121,7 +121,7 @@ export function decodeVncFrame(data: Uint8Array): VncFrame | null {
   if (data.byteLength < 1) return null;
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const op = view.getUint8(0);
-  if (op === 1) {
+  if (op === 1 || op === 9) {
     if (data.byteLength < 9) return null;
     const x = view.getUint16(1, true);
     const y = view.getUint16(3, true);
@@ -129,7 +129,7 @@ export function decodeVncFrame(data: Uint8Array): VncFrame | null {
     const h = view.getUint16(7, true);
     const expected = w * h * 4;
     if (data.byteLength < 9 + expected) return null;
-    return { op: 1, x, y, w, h, rgba: data.subarray(9, 9 + expected) };
+    return { op, x, y, w, h, rgba: data.subarray(9, 9 + expected) };
   }
   if (op === 2) {
     if (data.byteLength < 13) return null;

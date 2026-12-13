@@ -1,0 +1,16 @@
+{
+  "bundle": {
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/lib/xaxa-terminal/libxaxa_freerdp.so": "target/release/libxaxa_freerdp.so"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/lib/xaxa-terminal/libxaxa_freerdp.so": "target/release/libxaxa_freerdp.so"
+        }
+      }
+    }
+  }
+}

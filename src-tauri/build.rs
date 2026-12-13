@@ -1,97 +1,54 @@
 fn main() {
-    println!("cargo::rustc-check-cfg=cfg(has_freerdp3)");
-
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    probe_freerdp3();
+    build_freerdp_bridge();
 
     tauri_build::build()
 }
 
+/// Builds the FreeRDP 3 bridge into OUT_DIR when FreeRDP 3 development files are installed, so
+/// debug builds (`tauri dev`, tests) use it. It is optional: the app loads it at runtime and falls back
+/// to IronRDP without it. Release packages build it separately with c/build-bridge.sh.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn probe_freerdp3() {
+fn build_freerdp_bridge() {
+    use std::path::PathBuf;
+    use std::process::Command;
+
     println!("cargo:rerun-if-changed=c/freerdp_bridge.c");
     println!("cargo:rerun-if-changed=c/freerdp_bridge.h");
+    println!("cargo:rerun-if-changed=c/build-bridge.sh");
     println!("cargo:rerun-if-env-changed=XAXA_DISABLE_FREERDP3");
-
-    if std::env::var_os("XAXA_DISABLE_FREERDP3").is_some() {
-        return;
-    }
-
-    let Ok(freerdp) = pkg_config::Config::new()
-        .atleast_version("3.0")
-        .cargo_metadata(false)
-        .probe("freerdp3")
-    else {
-        return;
-    };
-    let Ok(client) = pkg_config::Config::new()
-        .atleast_version("3.0")
-        .cargo_metadata(false)
-        .probe("freerdp-client3")
-    else {
-        return;
-    };
-    let Ok(winpr) = pkg_config::Config::new()
-        .atleast_version("3.0")
-        .cargo_metadata(false)
-        .probe("winpr3")
-    else {
-        return;
-    };
-
-    let mut build = cc::Build::new();
-    build
-        .file("c/freerdp_bridge.c")
-        .include("c")
-        .std("c11")
-        .define("_POSIX_C_SOURCE", "200809L")
-        .flag_if_supported("-Wall")
-        .flag_if_supported("-Wextra")
-        .flag_if_supported("-Wno-deprecated-declarations")
-        .warnings(true);
-
-    for inc in freerdp
-        .include_paths
-        .iter()
-        .chain(client.include_paths.iter())
-        .chain(winpr.include_paths.iter())
+    // Cross builds (e.g. x86_64 macOS on an arm64 runner) would get a bridge for the wrong CPU.
+    if std::env::var_os("XAXA_DISABLE_FREERDP3").is_some()
+        || std::env::var("TARGET").ok() != std::env::var("HOST").ok()
     {
-        build.include(inc);
+        return;
     }
-
-    // Optional direct libavcodec H.264 -> YUV420/YUV444 GPU shader fast-path.
-    let avcodec = pkg_config::Config::new()
-        .cargo_metadata(false)
-        .probe("libavcodec")
-        .ok();
-    let avutil = pkg_config::Config::new()
-        .cargo_metadata(false)
-        .probe("libavutil")
-        .ok();
-    let has_avcodec = avcodec.is_some() && avutil.is_some();
-    if let (Some(ac), Some(au)) = (&avcodec, &avutil) {
-        build.define("XAXA_HAS_AVCODEC", "1");
-        for inc in ac.include_paths.iter().chain(au.include_paths.iter()) {
-            build.include(inc);
-        }
+    let has_freerdp = Command::new("pkg-config")
+        .args([
+            "--atleast-version=3.0",
+            "freerdp3",
+            "freerdp-client3",
+            "winpr3",
+        ])
+        .status()
+        .is_ok_and(|s| s.success());
+    if !has_freerdp {
+        return;
     }
-
-    build.compile("xaxa_freerdp_bridge");
-
-    // Emit shared library link flags AFTER the static bridge archive so GNU ld resolves symbols.
-    let _ = pkg_config::Config::new()
-        .atleast_version("3.0")
-        .probe("freerdp-client3");
-    let _ = pkg_config::Config::new()
-        .atleast_version("3.0")
-        .probe("freerdp3");
-    let _ = pkg_config::Config::new()
-        .atleast_version("3.0")
-        .probe("winpr3");
-    if has_avcodec {
-        let _ = pkg_config::Config::new().probe("libavcodec");
-        let _ = pkg_config::Config::new().probe("libavutil");
+    let name = if cfg!(target_os = "macos") {
+        "libxaxa_freerdp.dylib"
+    } else {
+        "libxaxa_freerdp.so"
+    };
+    let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join(name);
+    let status = Command::new("sh")
+        .arg("c/build-bridge.sh")
+        .arg(&out)
+        .status();
+    if status.is_ok_and(|s| s.success()) {
+        // Debug builds also look here (see rdp_freerdp::bridge_candidates).
+        println!("cargo:rustc-env=XAXA_DEV_FREERDP_BRIDGE={}", out.display());
+    } else {
+        println!("cargo:warning=FreeRDP 3 bridge could not be built; RDP will use IronRDP");
     }
-
-    println!("cargo:rustc-cfg=has_freerdp3");
 }

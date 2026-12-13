@@ -164,6 +164,7 @@
   "err.stats.failed": "Tidak dapat membaca info server",
   "err.stats.unsupported": "Server tidak mendukung statistik sistem",
   "err.stats.timeout": "Info server habis waktu",
+  "err.desktop.busy": "Antrean desktop jarak jauh penuh, coba lagi sebentar lagi",
   "err.term.busy": "Antrean tulis terminal penuh; coba lagi sebentar lagi",
   "err.term.closed": "Terminal ditutup",
   "err.term.lock": "Kunci terminal rusak",
@@ -244,6 +245,8 @@
   "err.rdp.connect": "Koneksi RDP gagal: {error}",
   "err.rdp.handshake": "Handshake RDP gagal: {error}",
   "err.rdp.notFound": "Koneksi RDP tidak ditemukan",
+  "err.rdp.typingLimit": "Maksimal 32.768 karakter sekali ketik. Gunakan papan klip untuk teks lebih panjang",
+  "err.rdp.monitorLayout": "Tata letak monitor yang dipilih tidak dapat diterapkan",
   "err.rdp.timeout": "Waktu koneksi RDP habis",
   "err.vnc.closed": "Koneksi VNC ditutup",
   "err.vnc.connect": "Koneksi VNC gagal: {error}",
@@ -256,6 +259,7 @@
   "err.rdp.viewOnly": "Input dinonaktifkan dalam mode hanya lihat",
   "err.rdp.recordFailed": "Rekaman gagal diselesaikan. Periksa berkas dan ruang kosong.",
   "err.desktop.keyboardGrab": "Pintasan sistem tidak dapat ditangkap; Alt+Tab dan tombol serupa tetap di komputer ini.",
+  "err.rdp.clipboardLimit": "Papan klip RDP dibatasi hingga 8 MiB",
   "err.vnc.clipboardLimit": "Papan klip VNC dibatasi hingga 2 MiB",
   "err.vnc.clipboardEncoding": "Teks ini tidak dapat dikirim sebagai Latin-1. Coba ketik isi papan klip."
 }

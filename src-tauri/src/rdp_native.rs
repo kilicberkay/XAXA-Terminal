@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -284,6 +284,7 @@ async fn cleanup_jump(app: &AppHandle, jump_cleanup: Option<JumpCleanup>) {
 #[tauri::command]
 pub async fn rdp_native_launch(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     _ssh: State<'_, SshState>,
     mut req: RdpNativeLaunchRequest,
 ) -> CmdResult<RdpNativeLaunchResult> {
@@ -497,10 +498,16 @@ pub async fn rdp_native_launch(
         tokio::spawn(async move {
             let finished = child.wait().await;
             cleanup_jump(&app_wait, jump_cleanup).await;
-            if finished.is_ok_and(|status| status.success())
-                && let Some((pid, password)) = pending_secret
-            {
-                ssh::save_secret(Some(pid), Some(password)).await;
+            match finished {
+                Ok(status) if status.success() => {
+                    if let Some((pid, password)) = pending_secret {
+                        ssh::save_secret(Some(pid), Some(password)).await;
+                    }
+                }
+                other => {
+                    let code = other.ok().and_then(|status| status.code());
+                    let _ = app_wait.emit_to(window.label(), "rdp-native-failed", code);
+                }
             }
         });
         return Ok(RdpNativeLaunchResult::Launched { binary });

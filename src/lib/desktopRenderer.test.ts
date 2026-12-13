@@ -202,6 +202,16 @@ describe("DesktopCanvasRenderer", () => {
   }
 
   describe("WebGL2 mode", () => {
+    it("ilk görüntü JPEG olduğunda dokuyu tuval boyutuyla kurar", () => {
+      const gl = createMockWebGL2();
+      const { canvas } = createMockCanvas(gl);
+      canvas.width = 1024;
+      canvas.height = 768;
+      const renderer = new DesktopCanvasRenderer(canvas);
+      renderer.putImage(0, 0, { width: 32, height: 32 } as ImageBitmap);
+      expect(gl.texSubImage2D).toHaveBeenCalledOnce();
+    });
+
     it("initializes WebGL2 with zero-copy swapchain, shaders, program, and texture", () => {
       const gl = createMockWebGL2();
       const { canvas, getContext } = createMockCanvas(gl);
@@ -510,6 +520,52 @@ describe("DesktopCanvasRenderer", () => {
 });
 
 describe("orderedFrames", () => {
+  it("işlenen, bekleyen ve kuyruktan düşen iletileri ayrı sayar", () => {
+    const receive = orderedFrames(vi.fn(), () => new Promise(() => {}), vi.fn(), 2);
+    receive(new Uint8Array([1]));
+    receive(new Uint8Array([8]));
+    expect(receive.stats()).toEqual({ received: 2, applied: 1, dropped: 0, pending: 1, bytes: 1 });
+    receive(new Uint8Array([3]));
+    receive(new Uint8Array([1]));
+    expect(receive.stats()).toEqual({ received: 4, applied: 2, dropped: 2, pending: 0, bytes: 0 });
+  });
+
+  it("eski oturumdan kalan bitmapleri çizmeden kapatır ve çözme sayısını sınırlar", async () => {
+    const draw = Object.assign(vi.fn(), { close: vi.fn() });
+    const decode = vi.fn(async () => draw);
+    const receive = orderedFrames(vi.fn(), decode);
+    for (let i = 0; i < 100; i++) receive(Uint8Array.of(8, i));
+    expect(decode).toHaveBeenCalledTimes(4);
+    receive.dispose();
+    await vi.waitFor(() => expect(draw.close).toHaveBeenCalledTimes(4));
+    expect(draw).not.toHaveBeenCalled();
+  });
+
+  it("çizim ve çözümleme hatalarından sonra akış devam eder", async () => {
+    const recover = vi.fn();
+    const apply = vi.fn();
+    const receive = orderedFrames(apply, async d => {
+      if (d[1] === 1) throw new Error("çözme");
+      return () => { throw new Error("çizim"); };
+    }, recover);
+    receive(Uint8Array.of(8, 1));
+    receive(Uint8Array.of(8, 2));
+    receive(Uint8Array.of(1, 3));
+    await vi.waitFor(() => expect(apply).toHaveBeenCalledOnce());
+    expect(recover).toHaveBeenCalledTimes(2);
+  });
+
+  it("bekleyen pikseller bayt sınırını aşınca boyutu korur", () => {
+    const apply = vi.fn();
+    const recover = vi.fn();
+    const receive = orderedFrames(apply, () => new Promise(() => {}), recover, 256, 8);
+    receive(Uint8Array.of(8, 0));
+    receive(Uint8Array.of(3, 1));
+    receive(new Uint8Array(6));
+    expect(recover).toHaveBeenCalledOnce();
+    expect(apply).toHaveBeenCalledWith(Uint8Array.of(3, 1));
+  });
+
   it("JPEG çözülürken sonraki kareleri bekletir ve sırayı korur", async () => {
     const applied: string[] = [];
     const resolvers: Array<() => void> = [];
@@ -593,6 +649,17 @@ describe("scaleForPixelRatio", () => {
 });
 
 describe("FrameTiming", () => {
+  it("son 256 ölçümün yüzdeliklerini verir ve oturum bitince siler", () => {
+    const t = new FrameTiming();
+    for (let i = 1; i <= 300; i++) {
+      t.input(i * 500);
+      t.frame(i * 501);
+    }
+    expect(t.percentiles()).toEqual([172, 288, 298]);
+    t.reset();
+    expect(t.percentiles()).toEqual([]);
+  });
+
   it("düzenli karelerde titreşim sıfır kalır, düzensizde artar", () => {
     const t = new FrameTiming();
     for (let i = 0; i < 10; i += 1) t.frame(1000 + i * 16);

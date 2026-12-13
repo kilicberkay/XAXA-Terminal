@@ -209,3 +209,12 @@ export function guessRdpKeyboardLayout(languages: readonly string[] = navigator.
   }
   return 0;
 }
+
+export function isLocalShortcut(e: KeyboardEvent): boolean {
+  if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "Tab") return true;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    const k = e.key.toLowerCase();
+    if (k === "w" || k === "t" || k === "n" || k === "r" || k === "q" || k === "tab") return true;
+  }
+  return false;
+}

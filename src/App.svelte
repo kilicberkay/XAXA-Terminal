@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { version } from "../package.json";
   import type { UnlistenFn } from "@tauri-apps/api/event";
-  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onSshClosed, onSshWarning, onTermExit, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
+  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onRdpNativeFailed, onSshClosed, onSshWarning, onTermExit, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
   import {
     activeTab,
     app,
@@ -157,6 +157,7 @@
       onFtpClosed(handleFtpClosed),
       onVncClosed((e) => handleDesktopClosed("vnc", e)),
       onRdpClosed((e) => handleDesktopClosed("rdp", e)),
+      onRdpNativeFailed((code) => toast(t("desktop.nativeExit", { code: code ?? "–" }), "error")),
       onVaultLocked(vaultLocked),
       onVaultSynced(() => {
         if (!locked && !tabWindow) void reloadVaultData();
@@ -222,7 +223,6 @@
   const ACTIVITY_KEY = "xaxa.lastActivity";
   let lastShared = 0;
   function touch(): void {
-    if (rdpMonitorParams) return;
     lastActivity = Date.now();
     if (lastActivity - lastShared < 10_000) return;
     lastShared = lastActivity;
@@ -232,8 +232,8 @@
   // In the capture phase: takes only app shortcuts before xterm sees them.
   // Plain Ctrl+letter is left to the terminal (Ctrl+B / Ctrl+K only outside the terminal).
   function onKey(e: KeyboardEvent): void {
-    if (rdpMonitorParams) return;
     touch();
+    if (rdpMonitorParams) return;
     // Keys that confirm or edit an IME composition (CJK input) are not shortcuts
     if (locked || e.isComposing) return;
     const desktopCapture = e.target instanceof Element ? e.target.closest("[data-desktop-capture]") : null;

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { emit } from "@tauri-apps/api/event";
 import DesktopMonitorWindow from "./DesktopMonitorWindow.svelte";
 import { clearMocks, expectAccessibleNames, mockApi } from "./test-utils";
 
@@ -275,7 +276,30 @@ describe("DesktopMonitorWindow", () => {
     ]);
   });
 
-  it("exits multi-monitor cleanly via desktop_close_monitor_windows on F11 and Ctrl+Alt+Home", async () => {
+  it("ikincil ekran kasa kilidinde görüntüyü kapatır", async () => {
+    mockApi();
+    const { container } = render(DesktopMonitorWindow, { connId: "r", idx: 1, ox: 0, oy: 0, vw: 800, vh: 600 });
+    await emit("vault-locked");
+    await waitFor(() => expect(closeSpy).toHaveBeenCalledOnce());
+    expect(container.querySelector("canvas")?.hidden).toBe(true);
+  });
+
+  it("ikincil pencere ana pencerenin Unicode, izleme ve yakalama kiplerini uygular", async () => {
+    const m = mockApi();
+    const input = { keyboardGrab: false, unicodeInput: true, viewOnly: false };
+    const { container } = render(DesktopMonitorWindow, { connId: "r", idx: 1, ox: 0, oy: 0, vw: 800, vh: 600, input });
+    const canvas = container.querySelector("canvas")!;
+    expect(canvas.hasAttribute("data-desktop-capture")).toBe(false);
+    await fireEvent.keyDown(canvas, { key: "ğ", code: "BracketLeft" });
+    await fireEvent.keyUp(canvas, { key: "ğ", code: "BracketLeft" });
+    expect(m.argsOf("rdp_unicode_key").map(e => e.down)).toEqual([true, false]);
+    await emit("rdp-monitor-input", { ...input, connId: "r", viewOnly: true });
+    await fireEvent.keyDown(canvas, { key: "b", code: "KeyB" });
+    expect(m.argsOf("rdp_unicode_key")).toHaveLength(2);
+    expect(m.argsOf("rdp_key")).toEqual([]);
+  });
+
+  it("F11 ekranları kapatır, Ctrl+Alt+Home yalnız klavyeyi bırakır", async () => {
     const m = mockApi({
       rdp_add_mirror: () => undefined,
       rdp_remove_mirror: () => undefined,
@@ -307,16 +331,17 @@ describe("DesktopMonitorWindow", () => {
     expect(m.argsOf("desktop_close_monitor_windows")).toEqual([{ connId: "rdp-9" }]);
     expect(closeSpy).toHaveBeenCalledTimes(1);
 
-    // Ctrl+Alt+Home also triggers desktop_close_monitor_windows + window.close without forwarding Home
+    // Ctrl+Alt+Home uzak oturuma gitmeden odağı araç çubuğuna taşır.
     await fireEvent.keyDown(canvas, { key: "Home", code: "Home", ctrlKey: true, altKey: true });
-    expect(m.argsOf("desktop_close_monitor_windows")).toEqual([{ connId: "rdp-9" }, { connId: "rdp-9" }]);
-    expect(closeSpy).toHaveBeenCalledTimes(2);
+    expect(m.argsOf("desktop_close_monitor_windows")).toEqual([{ connId: "rdp-9" }]);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close" }));
     expect(m.argsOf("rdp_key")).toHaveLength(2);
 
     // Close button in the hover pill also exits multi-monitor
     await fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    expect(m.argsOf("desktop_close_monitor_windows")).toHaveLength(3);
-    expect(closeSpy).toHaveBeenCalledTimes(3);
+    expect(m.argsOf("desktop_close_monitor_windows")).toHaveLength(2);
+    expect(closeSpy).toHaveBeenCalledTimes(2);
   });
 
   it("renders accessible monitor pill and passes accessible name checks", () => {
