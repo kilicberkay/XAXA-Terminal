@@ -84,7 +84,7 @@
   const POPOVER_WIDTH: Record<PopoverKind, number> = {
     resolution: 240,
     scale: 256,
-    stats: 240,
+    stats: 288,
   };
   const MAX_RECONNECT_ATTEMPTS = 6;
   const WS_MAX_RETRIES = 8;
@@ -3145,7 +3145,7 @@
   {#if openPopover === "stats" && connected}
     <div
       data-desktop-popover
-      class="absolute z-40 max-h-[calc(100%-46px)] w-60 overflow-y-auto rounded-lg border border-line bg-raised p-2.5 text-xs shadow-pop"
+      class="absolute z-40 max-h-[calc(100%-46px)] w-72 overflow-y-auto rounded-lg border border-line bg-raised p-2.5 text-xs shadow-pop"
       style="top: {popoverAnchor.top}px; left: {popoverAnchor.left}px"
     >
       <div class="mb-2 flex items-center gap-1.5 font-medium text-fg">
@@ -3154,48 +3154,48 @@
       </div>
       <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[11px]">
         <dt class="text-muted">{t("desktop.statsDuration")}</dt>
-        <dd class="text-end font-mono text-fg" dir="ltr">{formatDuration(durationSecs)}</dd>
+        <dd class="whitespace-nowrap text-end font-mono text-fg" dir="ltr">{formatDuration(durationSecs)}</dd>
 
         <dt class="text-muted">{t("desktop.statsFps")}</dt>
-        <dd class="text-end font-mono text-fg" dir="ltr">{fps}</dd>
+        <dd class="whitespace-nowrap text-end font-mono text-fg" dir="ltr">{fps}</dd>
 
         <dt class="text-muted">{t("desktop.statsBandwidth")}</dt>
-        <dd class="text-end font-mono text-fg" dir="ltr">{formatBandwidth(bytesPerSec)} · IPC</dd>
+        <dd class="whitespace-nowrap text-end font-mono text-fg" dir="ltr">{formatBandwidth(bytesPerSec)} · IPC</dd>
         {#if latencyMs > 0 || jitterMs > 0}
           <dt class="text-muted">{t("desktop.statsLatency")}</dt>
-          <dd class="text-end font-mono text-fg" dir="ltr">{latencyMs} ms · ±{jitterMs} ms</dd>
+          <dd class="whitespace-nowrap text-end font-mono text-fg" dir="ltr">{latencyMs} ms · ±{jitterMs} ms</dd>
         {/if}
         {#if latencyPercentiles.length}
           <dt class="text-muted" dir="ltr">P50 / P95 / P99</dt>
-          <dd class="text-end font-mono text-fg" dir="ltr">{latencyPercentiles.join(" / ")} ms</dd>
+          <dd class="whitespace-nowrap text-end font-mono text-fg" dir="ltr">{latencyPercentiles.join(" / ")} ms</dd>
         {/if}
         {#if queueStats}
-          <dt class="col-span-2 text-muted">{t("desktop.statsPackets")}</dt>
-          <dd class="col-span-2 text-end font-mono text-fg" dir="ltr">{queueStats.received} / {queueStats.applied} / {queueStats.dropped}</dd>
+          <dt class="text-muted">{t("desktop.statsPackets")}</dt>
+          <dd class="whitespace-nowrap text-end font-mono text-fg" dir="ltr">{queueStats.received} / {queueStats.applied} / {queueStats.dropped}</dd>
           <dt class="text-muted">{t("desktop.statsQueue")}</dt>
-          <dd class="text-end font-mono text-fg" dir="ltr">{queueStats.pending} · {Math.ceil(queueStats.bytes / 1024)} KiB</dd>
+          <dd class="whitespace-nowrap text-end font-mono text-fg" dir="ltr">{queueStats.pending} · {Math.ceil(queueStats.bytes / 1024)} KiB</dd>
         {/if}
         {#if streamDrops > 0}
           <dt class="text-muted">{t("desktop.statsStreamDrops")}</dt>
-          <dd class="text-end font-mono text-fg" dir="ltr">{streamDrops}</dd>
+          <dd class="whitespace-nowrap text-end font-mono text-fg" dir="ltr">{streamDrops}</dd>
         {/if}
         {#if hasBackendStats}
           <dt class="text-muted">{isRdp ? "GFX" : "RFB"}</dt>
-          <dd class="text-end font-mono text-fg" dir="ltr">{serverFps} FPS · {isRdp && codecName === "GDI" && !gfxBytesPerSec ? "—" : formatBandwidth(gfxBytesPerSec)}</dd>
+          <dd class="whitespace-nowrap text-end font-mono text-fg" dir="ltr">{serverFps} FPS · {isRdp && codecName === "GDI" && !gfxBytesPerSec ? "—" : formatBandwidth(gfxBytesPerSec)}</dd>
         {/if}
         {#if engine}
           <dt class="text-muted">{t("profile.rdpEngine")}</dt>
-          <dd class="text-end font-mono text-fg">{engine}</dd>
+          <dd class="whitespace-nowrap text-end font-mono text-fg">{engine}</dd>
         {/if}
 
         <dt class="text-muted">{t("desktop.statsResolution")}</dt>
-        <dd class="text-end font-mono text-fg" dir="ltr">
+        <dd class="whitespace-nowrap text-end font-mono text-fg" dir="ltr">
           {fbWidth}×{fbHeight}{#if isRdp} @ {dpiScale}%{/if}
         </dd>
 
         {#if isRdp}
           <dt class="text-muted">{t("desktop.statsQuality")}</dt>
-          <dd class="text-end font-mono text-fg">
+          <dd class="whitespace-nowrap text-end font-mono text-fg">
             {tab.rdpReq?.quality ?? profile?.rdpQuality ?? "balanced"}{codecName ? ` · ${codecName}${hwDecode ? " (HW)" : ""}` : ""}
           </dd>
         {:else}
@@ -3221,8 +3221,8 @@
           <dt class="text-muted">{t("desktop.statsChannels")}</dt>
           <dd class="flex flex-wrap justify-end gap-1 font-mono text-[10px]">
             {#if isRdp}
-              <span class="badge">DISP {dispReady ? "✓" : "–"}</span>
-              <span class="badge">CLIPRDR {cliprdrReady ? "✓" : "–"}</span>
+              <span class="badge whitespace-nowrap">DISP {dispReady ? "✓" : "–"}</span>
+              <span class="badge whitespace-nowrap">CLIPRDR {cliprdrReady ? "✓" : "–"}</span>
             {/if}
             {#if jumpProfileId}
               <span class="badge">SSH</span>
