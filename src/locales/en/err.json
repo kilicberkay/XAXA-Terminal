@@ -164,6 +164,7 @@
   "err.stats.failed": "Couldn't read server info",
   "err.stats.unsupported": "The server does not support system statistics",
   "err.stats.timeout": "Server info timed out",
+  "err.desktop.busy": "Remote desktop queue is full, try again shortly",
   "err.term.busy": "Terminal write queue is full; try again in a moment",
   "err.term.closed": "Terminal is closed",
   "err.term.lock": "Terminal lock is corrupted",
@@ -244,6 +245,8 @@
   "err.rdp.connect": "RDP connection failed: {error}",
   "err.rdp.handshake": "RDP handshake failed: {error}",
   "err.rdp.notFound": "RDP connection not found",
+  "err.rdp.typingLimit": "Typing is limited to 32,768 characters at once. Use the clipboard for longer text",
+  "err.rdp.monitorLayout": "Could not apply the selected monitor layout",
   "err.rdp.timeout": "RDP connection timed out",
   "err.vnc.closed": "VNC connection closed",
   "err.vnc.connect": "VNC connection failed: {error}",
@@ -255,6 +258,8 @@
   "err.webdav.notFound": "WebDAV connection not found",
   "err.rdp.viewOnly": "Input is disabled in view-only mode",
   "err.rdp.recordFailed": "Recording could not be finalized. Check the file and available space.",
+  "err.desktop.keyboardGrab": "Could not capture system shortcuts; Alt+Tab and similar keys stay on this computer.",
+  "err.rdp.clipboardLimit": "The RDP clipboard is limited to 8 MiB",
   "err.vnc.clipboardLimit": "The VNC clipboard is limited to 2 MiB",
   "err.vnc.clipboardEncoding": "This text cannot be sent as Latin-1. Try typing the clipboard."
 }

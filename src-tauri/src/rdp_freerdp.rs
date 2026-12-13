@@ -1,6 +1,6 @@
 //! Embedded `libfreerdp3` (MS-RDPEGFX H.264/AVC444 + native RDPSND/AUDIN/RDPDR) backend
-//! for in-tab RDP sessions on Linux hosts where `libfreerdp3` is installed at build time.
-#![cfg(has_freerdp3)]
+//! for in-tab RDP sessions. The C bridge (c/freerdp_bridge.c, built as its own shared library) is
+//! loaded at runtime, so the same package works with and without FreeRDP 3 installed.
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -175,49 +175,123 @@ impl Default for XaxaRdpConnectOut {
     }
 }
 
-unsafe extern "C" {
-    fn xaxa_freerdp_new(
-        cfg: *const XaxaRdpConfig,
-        cbs: *const XaxaRdpCallbacks,
-    ) -> *mut XaxaRdpSession;
+/// Bridge library file name, looked up next to the binary and in `../lib/xaxa-terminal/`.
+#[cfg(target_os = "macos")]
+const BRIDGE_FILE: &str = "libxaxa_freerdp.dylib";
+#[cfg(not(target_os = "macos"))]
+const BRIDGE_FILE: &str = "libxaxa_freerdp.so";
+
+/// Declares the bridge functions once: a table filled from the loaded library and same-named
+/// wrappers, so call sites read like ordinary FFI calls.
+macro_rules! bridge_api {
+    ($(fn $name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)?;)*) => {
+        struct Bridge {
+            $($name: unsafe extern "C" fn($($ty),*) $(-> $ret)?,)*
+            _lib: libloading::Library,
+        }
+
+        impl Bridge {
+            /// # Safety
+            /// The library must be a FreeRDP bridge built from c/freerdp_bridge.c (same signatures).
+            unsafe fn from_library(lib: libloading::Library) -> Result<Self, libloading::Error> {
+                unsafe {
+                    Ok(Self {
+                        $($name: *lib.get(concat!(stringify!($name), "\0").as_bytes())?,)*
+                        _lib: lib,
+                    })
+                }
+            }
+        }
+
+        $(
+            #[allow(clippy::too_many_arguments)]
+            unsafe fn $name($($arg: $ty),*) $(-> $ret)? {
+                unsafe { (loaded_bridge().$name)($($arg),*) }
+            }
+        )*
+    };
+}
+
+bridge_api! {
+    fn xaxa_freerdp_new(cfg: *const XaxaRdpConfig, cbs: *const XaxaRdpCallbacks) -> *mut XaxaRdpSession;
     fn xaxa_freerdp_connect(sess: *mut XaxaRdpSession, out: *mut XaxaRdpConnectOut) -> i32;
-    fn xaxa_freerdp_run_loop(
-        sess: *mut XaxaRdpSession,
-        out_error_code: *mut u32,
-        out_error_msg: *mut c_char,
-        out_error_msg_cap: usize,
-    );
+    fn xaxa_freerdp_run_loop(sess: *mut XaxaRdpSession, out_error_code: *mut u32, out_error_msg: *mut c_char, out_error_msg_cap: usize);
     fn xaxa_freerdp_request_stop(sess: *mut XaxaRdpSession);
     fn xaxa_freerdp_free(sess: *mut XaxaRdpSession);
-
-    fn xaxa_freerdp_send_pointer(
-        sess: *mut XaxaRdpSession,
-        x: u16,
-        y: u16,
-        buttons: u8,
-        wheel_delta: i16,
-        wheel_x: i16,
-    );
+    fn xaxa_freerdp_pending_commands(sess: *mut XaxaRdpSession) -> i32;
+    fn xaxa_freerdp_send_pointer(sess: *mut XaxaRdpSession, x: u16, y: u16, buttons: u8, wheel_delta: i16, wheel_x: i16);
     fn xaxa_freerdp_send_key(sess: *mut XaxaRdpSession, scancode: u8, extended: u8, down: u8);
     fn xaxa_freerdp_send_unicode(sess: *mut XaxaRdpSession, code_unit: u16, down: u8);
-    fn xaxa_freerdp_sync_locks(
-        sess: *mut XaxaRdpSession,
-        scroll_lock: u8,
-        num_lock: u8,
-        caps_lock: u8,
-    );
+    fn xaxa_freerdp_sync_locks(sess: *mut XaxaRdpSession, scroll_lock: u8, num_lock: u8, caps_lock: u8);
     fn xaxa_freerdp_release_all(sess: *mut XaxaRdpSession);
     fn xaxa_freerdp_resize(sess: *mut XaxaRdpSession, width: u32, height: u32, scale_factor: u32);
-    fn xaxa_freerdp_set_monitors(
-        sess: *mut XaxaRdpSession,
-        monitors: *const XaxaRdpMonitor,
-        count: usize,
-    );
+    fn xaxa_freerdp_set_monitors(sess: *mut XaxaRdpSession, monitors: *const XaxaRdpMonitor, count: usize);
     fn xaxa_freerdp_clipboard_send(sess: *mut XaxaRdpSession, utf8: *const c_char, len: usize);
     fn xaxa_freerdp_set_clipboard_enabled(sess: *mut XaxaRdpSession, enabled: u8);
     fn xaxa_freerdp_set_audio_muted(sess: *mut XaxaRdpSession, muted: u8);
     fn xaxa_freerdp_request_repaint(sess: *mut XaxaRdpSession, tag: u64);
     fn xaxa_freerdp_request_snapshot(sess: *mut XaxaRdpSession);
+}
+
+static BRIDGE: std::sync::OnceLock<Option<Bridge>> = std::sync::OnceLock::new();
+
+fn bridge_candidates() -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    if let Some(path) = std::env::var_os("XAXA_FREERDP_BRIDGE") {
+        return vec![path.into()];
+    }
+    #[cfg(debug_assertions)]
+    if let Some(path) = option_env!("XAXA_DEV_FREERDP_BRIDGE") {
+        out.push(path.into());
+    }
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|p| p.to_path_buf()))
+    {
+        out.push(dir.join(BRIDGE_FILE));
+        out.push(dir.join("../lib/xaxa-terminal").join(BRIDGE_FILE));
+        #[cfg(target_os = "macos")]
+        out.push(dir.join("../Frameworks").join(BRIDGE_FILE));
+    }
+    out
+}
+
+/// Loads the FreeRDP 3 bridge once. `false` when the bridge or FreeRDP 3 itself is not installed:
+/// RDP then uses the built-in IronRDP engine.
+pub(crate) fn available() -> bool {
+    BRIDGE
+        .get_or_init(|| {
+            if std::env::var_os("XAXA_DISABLE_FREERDP3").is_some() {
+                return None;
+            }
+            let mut last_error = None;
+            for path in bridge_candidates() {
+                if !path.is_file() {
+                    continue;
+                }
+                // SAFETY: only our own bridge file names next to the app binary (or the path the
+                // user set in XAXA_FREERDP_BRIDGE) are loaded; its initialisers only set up FreeRDP.
+                match unsafe { libloading::Library::new(&path) }
+                    .and_then(|lib| unsafe { Bridge::from_library(lib) })
+                {
+                    Ok(bridge) => return Some(bridge),
+                    Err(e) => last_error = Some(format!("{}: {e}", path.display())),
+                }
+            }
+            if let Some(e) = last_error {
+                // Most often FreeRDP 3 is not installed (libfreerdp3.so.3 missing)
+                eprintln!("FreeRDP 3 bridge not loaded, using IronRDP: {e}");
+            }
+            None
+        })
+        .is_some()
+}
+
+fn loaded_bridge() -> &'static Bridge {
+    BRIDGE
+        .get()
+        .and_then(Option::as_ref)
+        .expect("FreeRDP bridge used before available() returned true")
 }
 
 // ---------- Callback State & Zero-Shadow Batch Packing ----------
@@ -233,9 +307,11 @@ struct CallbackState {
     caps: StdMutex<(bool, bool)>,
     local_clipboard_text: StdMutex<Option<String>>,
     clipboard_enabled: AtomicBool,
+    clipboard_epoch: Arc<AtomicU64>,
     next_repaint_tag: AtomicU64,
     pending_repaints: StdMutex<HashMap<u64, Option<String>>>,
     recorder_target: StdMutex<Option<crate::rdp::RecordingSender>>,
+    record_dirty: AtomicBool,
 }
 
 /// Packs one or more strided RGBX dirty rects from `fb_base` into a single binary packet.
@@ -338,6 +414,7 @@ unsafe extern "C" fn cb_on_paint_batch(
         let Some(frame) = pack_batch_frame(fb_base, stride as usize, slice) else {
             return;
         };
+        cb.record_dirty.store(true, Ordering::Release);
         let _ = broadcast_frame(&cb.ws_tx, &cb.on_frame, &cb.mirrors, frame);
     }));
 }
@@ -429,6 +506,7 @@ unsafe extern "C" fn cb_on_yuv420_rect(
         ) else {
             return;
         };
+        cb.record_dirty.store(true, Ordering::Release);
         let _ = broadcast_frame(&cb.ws_tx, &cb.on_frame, &cb.mirrors, frame);
     }));
 }
@@ -467,6 +545,7 @@ unsafe extern "C" fn cb_on_yuv444_rect(
         ) else {
             return;
         };
+        cb.record_dirty.store(true, Ordering::Release);
         let _ = broadcast_frame(&cb.ws_tx, &cb.on_frame, &cb.mirrors, frame);
     }));
 }
@@ -493,6 +572,7 @@ unsafe extern "C" fn cb_on_copy_rect(
         frame.extend_from_slice(&h.to_le_bytes());
         frame.extend_from_slice(&src_x.to_le_bytes());
         frame.extend_from_slice(&src_y.to_le_bytes());
+        cb.record_dirty.store(true, Ordering::Release);
         let _ = broadcast_frame(&cb.ws_tx, &cb.on_frame, &cb.mirrors, frame);
     }));
 }
@@ -517,13 +597,15 @@ unsafe extern "C" fn cb_on_repaint(
             .remove(&tag)
             .flatten();
 
+        if !crate::vault::is_unlocked() {
+            return;
+        }
         let full = [XaxaRdpDirtyRect {
             x: 0,
             y: 0,
             w: width,
             h: height,
         }];
-        let full_frame = pack_batch_frame(fb_base, stride as usize, &full);
 
         if let Some(mid) = mirror_id {
             if let Some(sink) = cb
@@ -535,13 +617,26 @@ unsafe extern "C" fn cb_on_repaint(
                 let _ = sink
                     .ch
                     .send(InvokeResponseBody::Raw(encode_resize_frame(width, height)));
-                if let Some(frame) = full_frame {
+                let target = if let Some(region) = sink.region {
+                    let Some(rect) = region.clipped(width, height) else {
+                        return;
+                    };
+                    [XaxaRdpDirtyRect {
+                        x: rect.left,
+                        y: rect.top,
+                        w: rect.right - rect.left + 1,
+                        h: rect.bottom - rect.top + 1,
+                    }]
+                } else {
+                    full
+                };
+                if let Some(frame) = pack_batch_frame(fb_base, stride as usize, &target) {
                     let _ = sink.ch.send(InvokeResponseBody::Raw(frame));
                 }
             }
         } else {
             let _ = send_primary_frame(&cb.ws_tx, &cb.on_frame, encode_resize_frame(width, height));
-            if let Some(frame) = full_frame {
+            if let Some(frame) = pack_batch_frame(fb_base, stride as usize, &full) {
                 let _ = send_primary_frame(&cb.ws_tx, &cb.on_frame, frame);
             }
             let (dc, cl) = *cb.caps.lock().unwrap_or_else(|e| e.into_inner());
@@ -574,6 +669,7 @@ unsafe extern "C" fn cb_on_snapshot(
             return;
         };
         let Ok(slot) = target.try_reserve() else {
+            cb.record_dirty.store(true, Ordering::Release);
             return;
         };
         let row_bytes = usize::from(width) * 4;
@@ -587,7 +683,7 @@ unsafe extern "C" fn cb_on_snapshot(
                 unsafe { std::slice::from_raw_parts(fb_base.add(row * stride_usize), row_bytes) };
             buf.extend_from_slice(src);
         }
-        slot.send((width, height, buf));
+        slot.send(Some((width, height, buf)));
     }));
 }
 
@@ -600,6 +696,7 @@ unsafe extern "C" fn cb_on_resize(userdata: *mut c_void, width: u16, height: u16
         if let Ok(mut sz) = cb.fb_size.lock() {
             *sz = (width, height);
         }
+        cb.record_dirty.store(true, Ordering::Release);
         let _ = broadcast_frame(
             &cb.ws_tx,
             &cb.on_frame,
@@ -667,9 +764,10 @@ unsafe extern "C" fn cb_on_clipboard_text(userdata: *mut c_void, utf8: *const c_
             return;
         }
         let cb = unsafe { &*(userdata as *const CallbackState) };
-        if !cb.clipboard_enabled.load(Ordering::Relaxed) {
+        if !crate::vault::is_unlocked() || !cb.clipboard_enabled.load(Ordering::Acquire) {
             return;
         }
+        cb.clipboard_epoch.fetch_add(1, Ordering::AcqRel);
         let bytes = unsafe { std::slice::from_raw_parts(utf8 as *const u8, len) };
         let text = String::from_utf8_lossy(bytes).into_owned();
         if let Ok(mut slot) = cb.local_clipboard_text.lock() {
@@ -788,9 +886,13 @@ unsafe extern "C" fn cb_on_clipboard_image(
             return;
         }
         let cb = unsafe { &*(userdata as *const CallbackState) };
-        if !cb.clipboard_enabled.load(Ordering::Relaxed) {
+        if !crate::vault::is_unlocked() || !cb.clipboard_enabled.load(Ordering::Acquire) {
             return;
         }
+        let epoch = cb.clipboard_epoch.clone();
+        let version = epoch.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+        let app = cb.app.clone();
+        let id = cb.conn_id.clone();
         let raw = unsafe { std::slice::from_raw_parts(data, len) }.to_vec();
         cb.rt.spawn_blocking(move || {
             let png = if is_png != 0 {
@@ -798,7 +900,17 @@ unsafe extern "C" fn cb_on_clipboard_image(
             } else {
                 dib_to_png(&raw)
             };
-            if let Some(bytes) = png {
+            if let Some(bytes) = png
+                && app
+                    .state::<RdpManager>()
+                    .sessions
+                    .lock()
+                    .unwrap()
+                    .get(&id)
+                    .is_some_and(|s| s.clipboard && !s.view_only)
+                && epoch.load(Ordering::Acquire) == version
+                && crate::vault::is_unlocked()
+            {
                 let _ = os_clipboard_write_png(&bytes);
             }
         });
@@ -1004,6 +1116,7 @@ fn send_input_to_freerdp(sess: *mut XaxaRdpSession, input: RdpInput) {
                 u8::from(caps_lock),
             );
         },
+        RdpInput::Fence(_) => unreachable!(),
         RdpInput::ReleaseAll => unsafe {
             xaxa_freerdp_release_all(sess);
         },
@@ -1109,9 +1222,11 @@ pub(crate) async fn connect_embedded(
         caps: StdMutex::new((false, false)),
         local_clipboard_text: StdMutex::new(None),
         clipboard_enabled: AtomicBool::new(clipboard && !view_only),
+        clipboard_epoch: Arc::default(),
         next_repaint_tag: AtomicU64::new(1),
         pending_repaints: StdMutex::new(HashMap::new()),
         recorder_target: StdMutex::new(None),
+        record_dirty: AtomicBool::new(true),
     });
 
     let c_host = CString::new(connect_host.as_str()).map_err(|_| "err.profile.host".to_string())?;
@@ -1131,6 +1246,7 @@ pub(crate) async fn connect_embedded(
     let kbd = keyboard_layout.unwrap_or(0);
     let audio_on = audio.unwrap_or(true);
     let mic_on = microphone.unwrap_or(false);
+    let redirects_devices = mic_on || c_share.is_some();
     let ptr_on = enable_server_pointer.unwrap_or(true);
 
     let hs_res = tokio::task::spawn_blocking(move || {
@@ -1233,7 +1349,7 @@ pub(crate) async fn connect_embedded(
     }
 
     let (input_tx, mut input_rx) = mpsc::channel::<RdpInput>(INPUT_QUEUE_CAP);
-    let (control_tx, mut control_rx) = mpsc::unbounded_channel::<RdpControl>();
+    let (control_tx, mut control_rx) = mpsc::channel::<RdpControl>(32);
     let (loop_done_tx, mut loop_done_rx) = oneshot::channel::<Option<String>>();
 
     let thread_name = format!("xaxa-rdp-{}", &conn_id[..conn_id.len().min(8)]);
@@ -1294,7 +1410,7 @@ pub(crate) async fn connect_embedded(
         let mut record_tick = tokio::time::interval(Duration::from_millis(66));
         record_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
-        let reason: Option<String> = loop {
+        let reason: Option<String> = 'session: loop {
             tokio::select! {
                 done = &mut loop_done_rx => {
                     break done.ok().flatten();
@@ -1303,10 +1419,30 @@ pub(crate) async fn connect_embedded(
                     let Some(inp) = maybe_input else {
                         break None;
                     };
-                    send_input_to_freerdp(handle.raw(), inp);
+                    let target = if matches!(inp, RdpInput::Fence(_)) { 0 } else { 512 };
+                    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+                    loop {
+                        let pending = unsafe { xaxa_freerdp_pending_commands(handle.raw()) };
+                        if pending < 0 || tokio::time::Instant::now() >= deadline {
+                            break 'session Some("err.desktop.busy".into());
+                        }
+                        if pending <= target { break; }
+                        tokio::time::sleep(Duration::from_millis(2)).await;
+                    }
+                    if let RdpInput::Fence(tx) = inp {
+                        let _ = tx.send(());
+                    } else {
+                        send_input_to_freerdp(handle.raw(), inp);
+                    }
                 }
-                _ = record_tick.tick(), if recorder.is_some() => unsafe {
-                    xaxa_freerdp_request_snapshot(handle.raw());
+                _ = record_tick.tick(), if recorder.is_some() => {
+                    if !RdpRecorder::check(&mut recorder, &task_app, &task_conn_id) {
+                        *task_cb.recorder_target.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    } else if task_cb.record_dirty.swap(false, Ordering::AcqRel) {
+                        unsafe { xaxa_freerdp_request_snapshot(handle.raw()); }
+                    } else if let Some(rec) = recorder.as_ref() {
+                        let _ = rec.frame_tx.try_send(None);
+                    }
                 },
                 Some(ctrl) = control_rx.recv() => {
                     match ctrl {
@@ -1375,7 +1511,8 @@ pub(crate) async fn connect_embedded(
                             }
                         }
                         RdpControl::SetClipboard(enabled) => {
-                            task_cb.clipboard_enabled.store(enabled, Ordering::Relaxed);
+                            task_cb.clipboard_epoch.fetch_add(1, Ordering::AcqRel);
+                            task_cb.clipboard_enabled.store(enabled, Ordering::Release);
                             if !enabled {
                                 *task_cb.local_clipboard_text.lock().unwrap_or_else(|e| e.into_inner()) = None;
                             }
@@ -1388,6 +1525,7 @@ pub(crate) async fn connect_embedded(
                         },
                         RdpControl::StartRecord { path, reply } => {
                             let (rw, rh) = *task_cb.fb_size.lock().unwrap_or_else(|e| e.into_inner());
+                            task_cb.record_dirty.store(true, Ordering::Release);
                             let result = RdpRecorder::begin(&mut recorder, &path, rw, rh);
                             if let Some(rec) = recorder.as_ref() {
                                 *task_cb.recorder_target.lock().unwrap_or_else(|e| e.into_inner()) = Some(rec.frame_tx.clone());
@@ -1414,6 +1552,8 @@ pub(crate) async fn connect_embedded(
             }
         };
 
+        task_cb.clipboard_enabled.store(false, Ordering::Release);
+        task_cb.clipboard_epoch.fetch_add(1, Ordering::AcqRel);
         *task_cb
             .recorder_target
             .lock()
@@ -1447,6 +1587,8 @@ pub(crate) async fn connect_embedded(
 
     let handle = RdpSessionHandle {
         input_tx,
+        releases: Default::default(),
+        redirects_devices,
         control_tx,
         on_frame: on_frame_shared,
         ws_tx: ws_tx_shared,
@@ -1579,6 +1721,15 @@ mod tests {
 
     #[test]
     fn c_bridge_session_new_configure_and_free_roundtrip() {
+        // Köprü yalnız FreeRDP 3 geliştirme dosyaları olan makinede derlenir
+        if !available() {
+            assert!(
+                std::env::var_os("XAXA_REQUIRE_FREERDP3").is_none(),
+                "FreeRDP köprüsü yüklenemedi"
+            );
+            eprintln!("FreeRDP 3 köprüsü yok, test atlandı");
+            return;
+        }
         let host = CString::new("127.0.0.1").unwrap();
         let user = CString::new("testuser").unwrap();
         let pass = CString::new("testpass").unwrap();
@@ -1623,6 +1774,13 @@ mod tests {
         let sess = unsafe { xaxa_freerdp_new(&cfg, &cbs) };
         assert!(!sess.is_null(), "xaxa_freerdp_new returned NULL");
         unsafe {
+            xaxa_freerdp_send_pointer(sess, 10, 10, 1, 0, 0);
+            xaxa_freerdp_send_pointer(sess, 100, 100, 1, 0, 0);
+            xaxa_freerdp_send_pointer(sess, 110, 110, 1, 0, 0);
+            assert_eq!(xaxa_freerdp_pending_commands(sess), 2);
+            xaxa_freerdp_send_pointer(sess, 120, 120, 0, 0, 0);
+            xaxa_freerdp_send_pointer(sess, 130, 130, 0, 0, 0);
+            assert_eq!(xaxa_freerdp_pending_commands(sess), 4);
             xaxa_freerdp_send_pointer(sess, 100, 200, 1, 120, 0);
             xaxa_freerdp_send_pointer(sess, 105, 205, 1, 0, 0);
             xaxa_freerdp_send_key(sess, 0x1E, 0, 1);

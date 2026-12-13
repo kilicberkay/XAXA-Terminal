@@ -164,6 +164,7 @@
   "err.stats.failed": "Serverinformationen konnten nicht gelesen werden",
   "err.stats.unsupported": "Der Server unterstützt keine Systemstatistik",
   "err.stats.timeout": "Zeitüberschreitung bei den Serverinformationen",
+  "err.desktop.busy": "Die Remotedesktop-Warteschlange ist voll. Versuchen Sie es gleich erneut",
   "err.term.busy": "Terminal-Schreibwarteschlange ist voll; versuchen Sie es gleich erneut",
   "err.term.closed": "Das Terminal ist geschlossen",
   "err.term.lock": "Terminal-Sperre beschädigt",
@@ -244,6 +245,8 @@
   "err.rdp.connect": "RDP-Verbindung fehlgeschlagen: {error}",
   "err.rdp.handshake": "RDP-Handshake fehlgeschlagen: {error}",
   "err.rdp.notFound": "RDP-Verbindung nicht gefunden",
+  "err.rdp.typingLimit": "Höchstens 32.768 Zeichen pro Eingabe. Verwenden Sie für längere Texte die Zwischenablage",
+  "err.rdp.monitorLayout": "Die ausgewählte Monitoranordnung konnte nicht angewendet werden",
   "err.rdp.timeout": "Zeitüberschreitung bei der RDP-Verbindung",
   "err.vnc.closed": "VNC-Verbindung geschlossen",
   "err.vnc.connect": "VNC-Verbindung fehlgeschlagen: {error}",
@@ -255,6 +258,8 @@
   "err.webdav.notFound": "WebDAV-Verbindung nicht gefunden",
   "err.rdp.viewOnly": "Im Anzeigemodus sind Eingaben gesperrt",
   "err.rdp.recordFailed": "Aufnahme fehlgeschlagen. Datei und freien Speicher prüfen.",
+  "err.desktop.keyboardGrab": "Systemkürzel konnten nicht erfasst werden; Alt+Tab und ähnliche Tasten bleiben auf diesem Computer.",
+  "err.rdp.clipboardLimit": "RDP-Zwischenablage auf 8 MiB begrenzt",
   "err.vnc.clipboardLimit": "VNC-Zwischenablage auf 2 MiB begrenzt",
   "err.vnc.clipboardEncoding": "Kein Latin-1-Text. Versuchen Sie die Tastatureingabe."
 }

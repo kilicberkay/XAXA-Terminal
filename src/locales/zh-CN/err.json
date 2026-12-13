@@ -164,6 +164,7 @@
   "err.stats.failed": "无法读取服务器信息",
   "err.stats.unsupported": "服务器不支持系统统计信息",
   "err.stats.timeout": "获取服务器信息超时",
+  "err.desktop.busy": "远程桌面队列已满，请稍后重试",
   "err.term.busy": "终端写入队列已满；请稍后重试",
   "err.term.closed": "终端已关闭",
   "err.term.lock": "终端锁已损坏",
@@ -244,6 +245,8 @@
   "err.rdp.connect": "RDP 连接失败：{error}",
   "err.rdp.handshake": "RDP 握手失败：{error}",
   "err.rdp.notFound": "未找到 RDP 连接",
+  "err.rdp.typingLimit": "一次最多输入 32,768 个字符。较长的文本请使用剪贴板",
+  "err.rdp.monitorLayout": "无法应用选定的显示器布局",
   "err.rdp.timeout": "RDP 连接超时",
   "err.vnc.closed": "VNC 连接已关闭",
   "err.vnc.connect": "VNC 连接失败：{error}",
@@ -255,6 +258,8 @@
   "err.webdav.notFound": "未找到 WebDAV 连接",
   "err.rdp.viewOnly": "仅查看模式禁止输入",
   "err.rdp.recordFailed": "无法完成录像，请检查文件和可用空间。",
+  "err.desktop.keyboardGrab": "无法捕获系统快捷键；Alt+Tab 等按键仍由本机处理。",
+  "err.rdp.clipboardLimit": "RDP 剪贴板上限为 8 MiB",
   "err.vnc.clipboardLimit": "VNC 剪贴板上限为 2 MiB",
   "err.vnc.clipboardEncoding": "无法用 Latin-1 发送此文本。请尝试键入剪贴板内容。"
 }

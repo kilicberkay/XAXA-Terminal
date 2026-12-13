@@ -40,6 +40,10 @@ pub fn is_unlocked() -> bool {
     UNLOCKED.load(Ordering::SeqCst)
 }
 
+pub(crate) fn desktop_visible() -> bool {
+    is_unlocked() || (cfg!(test) && GLOBAL.get().is_none())
+}
+
 const VAULT_MAGIC: &[u8; 8] = b"XAXAVLT\0";
 const EXPORT_MAGIC: &[u8; 8] = b"XAXAEXP\0";
 const HISTORY_MAGIC: &[u8; 8] = b"XAXAHST\0";
@@ -1390,6 +1394,10 @@ pub fn vault_location_set(dir: Option<String>) -> CmdResult<VaultLocation> {
 fn locked() -> CmdResult<()> {
     let app = &global()?.app;
     app.state::<crate::ssh::SshState>().forget_session_keys();
+    crate::rdp::RdpManager::lock_desktops(app);
+    if let Some(vnc) = app.try_state::<crate::vnc::VncManager>() {
+        vnc.lock_desktops();
+    }
     app.emit("vault-locked", ()).map_err(|e| e.to_string())
 }
 

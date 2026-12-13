@@ -164,6 +164,7 @@
   "err.stats.failed": "تعذّرت قراءة معلومات الخادم",
   "err.stats.unsupported": "الخادم لا يدعم إحصاءات النظام",
   "err.stats.timeout": "انتهت مهلة معلومات الخادم",
+  "err.desktop.busy": "قائمة انتظار سطح المكتب البعيد ممتلئة، حاول لاحقًا",
   "err.term.busy": "قائمة انتظار الكتابة في الطرفية ممتلئة؛ حاول مرة أخرى بعد لحظة",
   "err.term.closed": "الطرفية مغلقة",
   "err.term.lock": "قفل الطرفية تالف",
@@ -244,6 +245,8 @@
   "err.rdp.connect": "فشل اتصال RDP: {error}",
   "err.rdp.handshake": "فشلت مصافحة RDP: {error}",
   "err.rdp.notFound": "لم يتم العثور على اتصال RDP",
+  "err.rdp.typingLimit": "الحد الأقصى للكتابة 32768 حرفًا. استخدم الحافظة للنصوص الأطول",
+  "err.rdp.monitorLayout": "تعذر تطبيق تخطيط الشاشات المحدد",
   "err.rdp.timeout": "انتهت مهلة اتصال RDP",
   "err.vnc.closed": "أُغلق اتصال VNC",
   "err.vnc.connect": "فشل اتصال VNC: {error}",
@@ -255,6 +258,8 @@
   "err.webdav.notFound": "لم يتم العثور على اتصال WebDAV",
   "err.rdp.viewOnly": "الإدخال معطل في وضع العرض فقط",
   "err.rdp.recordFailed": "تعذر إنهاء التسجيل. تحقق من الملف والمساحة المتاحة.",
+  "err.desktop.keyboardGrab": "تعذر التقاط اختصارات النظام؛ يبقى Alt+Tab والمفاتيح المشابهة على هذا الكمبيوتر.",
+  "err.rdp.clipboardLimit": "حد حافظة RDP هو 8 MiB",
   "err.vnc.clipboardLimit": "حد حافظة VNC هو 2 MiB",
   "err.vnc.clipboardEncoding": "لا يمكن إرسال النص بترميز Latin-1. جرّب كتابة محتوى الحافظة."
 }

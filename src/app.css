@@ -829,12 +829,6 @@
   }
 }
 
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: 220ms;
-  animation-timing-function: var(--ease-smooth);
-}
-
 html.theme-transition,
 html.theme-transition *,
 html.theme-transition *::before,
@@ -848,10 +842,6 @@ html.theme-transition *::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  ::view-transition-old(root),
-  ::view-transition-new(root) {
-    animation-duration: 0ms !important;
-  }
   *,
   *::before,
   *::after,

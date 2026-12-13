@@ -61,6 +61,7 @@ fn profile(name: &str) -> ProfileInput {
         rdp_auto_reconnect: None,
         rdp_multi_monitor: None,
         rdp_view_only: None,
+        vnc_tls: None,
         rdp_engine: None,
         rdp_audio: None,
         rdp_microphone: None,

@@ -118,6 +118,7 @@ export interface Profile {
   rdpAutoReconnect?: boolean | null;
   rdpMultiMonitor?: boolean | null;
   rdpViewOnly?: boolean | null;
+  vncTls?: boolean | null;
   rdpEngine?: "embedded" | "freerdp" | null;
   rdpAudio?: boolean | null;
   rdpMicrophone?: boolean | null;
@@ -244,6 +245,7 @@ export interface WebDavConnectRequest {
 export type WebDavConnectResult = S3ConnectResult;
 
 export interface VncConnectRequest {
+  tls?: boolean;
   host: string;
   port: number;
   profileId: string | null;
@@ -254,6 +256,7 @@ export interface VncConnectRequest {
 }
 
 export type VncConnectResult =
+  | ({ status: "certUntrusted" } & TlsCertInfo)
   | { status: "connected"; connId: string; width: number; height: number; name: string }
   | { status: "needSecret" }
   | { status: "authFailed"; message: string };
@@ -548,6 +551,8 @@ export const onVncClipboard = (cb: (e: VncClipboardEvent) => void): Promise<Unli
   listen<VncClipboardEvent>("vnc-clipboard", (e) => cb(e.payload));
 export const onVncClosed = (cb: (e: VncClosedEvent) => void): Promise<UnlistenFn> =>
   listen<VncClosedEvent>("vnc-closed", (e) => cb(e.payload));
+export const onRdpNativeFailed = (cb: (code: number | null) => void): Promise<UnlistenFn> =>
+  listen<number | null>("rdp-native-failed", (e) => cb(e.payload));
 export const onRdpClosed = (cb: (e: RdpClosedEvent) => void): Promise<UnlistenFn> =>
   listen<RdpClosedEvent>("rdp-closed", (e) => cb(e.payload));
 export const onRdpCapabilities = (cb: (e: RdpCapabilitiesEvent) => void): Promise<UnlistenFn> =>
@@ -565,6 +570,7 @@ export interface RdpStatsEvent {
 }
 /** About once a second from a VNC session: updates a second, wire rate, last encoding and quality tier */
 export interface VncStatsEvent {
+  canResize: boolean;
   connId: string;
   fps: number;
   wireBytesPerSec: number;
@@ -1084,7 +1090,10 @@ export const api = {
   vncPointer: (connId: string, x: number, y: number, buttons: number) =>
     invoke<void>("vnc_pointer", { connId, x, y, buttons }),
   vncKey: (connId: string, keysym: number, down: boolean) => invoke<void>("vnc_key", { connId, keysym, down }),
+  vncSetClipboard: (connId: string, enabled: boolean) => invoke<void>("vnc_set_clipboard", { connId, enabled }),
+  vncTrustCert: (host: string, port: number, fingerprint: string) => invoke<void>("vnc_trust_cert", { host, port, fingerprint }),
   vncClipboard: (connId: string, text: string) => invoke<void>("vnc_clipboard", { connId, text }),
+  vncResize: (connId: string, width: number, height: number) => invoke<void>("vnc_resize", { connId, width, height }),
   vncRequestRefresh: (connId: string, full: boolean) => invoke<void>("vnc_request_refresh", { connId, full }),
   vncSetViewOnly: (connId: string, viewOnly: boolean) => invoke<void>("vnc_set_view_only", { connId, viewOnly }),
   /** Fixes the VNC image quality; null follows the link speed again */
@@ -1135,6 +1144,7 @@ export const api = {
   rdpRemoveMirror: (connId: string, mirrorId: string) => invoke<void>("rdp_remove_mirror", { connId, mirrorId }),
   rdpRepaintMirror: (connId: string, mirrorId: string) => invoke<void>("rdp_repaint_mirror", { connId, mirrorId }),
   desktopListMonitors: () => invoke<MonitorInfo[]>("desktop_list_monitors"),
+  desktopFullscreenMonitor: (monitorIndex: number) => invoke<void>("desktop_fullscreen_monitor", { monitorIndex }),
   desktopOpenMonitorWindow: (opts: {
     connId: string;
     monitorIndex: number;
@@ -1147,6 +1157,9 @@ export const api = {
     viewW: number;
     viewH: number;
     protected: boolean;
+    keyboardGrab: boolean;
+    unicodeInput: boolean;
+    viewOnly: boolean;
   }) => invoke<string>("desktop_open_monitor_window", opts),
   desktopCloseMonitorWindows: (connId: string) => invoke<void>("desktop_close_monitor_windows", { connId }),
   desktopSetKeyboardGrab: (grab: boolean) => invoke<void>("desktop_set_keyboard_grab", { grab }),
@@ -1182,3 +1195,22 @@ export const api = {
   /** Stops watching and deletes the temp file */
   externalEditStop: (editId: string) => invoke<void>("external_edit_stop", { editId }),
 };
+
+export function grabDesktopKeyboard(onFailure: (e: unknown) => void): () => void {
+  const kb = (navigator as { keyboard?: { lock: (keys: string[]) => Promise<void>; unlock: () => void } }).keyboard;
+  let active = true;
+  void api.desktopSetKeyboardGrab(true).catch(async (e) => {
+    if (!active) return;
+    try {
+      if (!kb?.lock) throw e;
+      await kb.lock(["AltLeft", "AltRight", "Tab", "MetaLeft", "MetaRight", "Escape", "F4"]);
+    } catch {
+      if (active) onFailure(e);
+    }
+  });
+  return () => {
+    active = false;
+    void api.desktopSetKeyboardGrab(false).catch(() => {});
+    kb?.unlock?.();
+  };
+}

@@ -164,6 +164,7 @@
   "err.stats.failed": "Impossible de lire les informations du serveur",
   "err.stats.unsupported": "Le serveur ne prend pas en charge les statistiques système",
   "err.stats.timeout": "Délai dépassé pour les informations du serveur",
+  "err.desktop.busy": "La file du bureau à distance est pleine, réessayez dans un instant",
   "err.term.busy": "La file d’écriture du terminal est pleine ; réessayez dans un instant",
   "err.term.closed": "Le terminal est fermé",
   "err.term.lock": "Le verrou du terminal est corrompu",
@@ -244,6 +245,8 @@
   "err.rdp.connect": "Échec de la connexion RDP : {error}",
   "err.rdp.handshake": "Échec de la négociation RDP : {error}",
   "err.rdp.notFound": "Connexion RDP introuvable",
+  "err.rdp.typingLimit": "La saisie est limitée à 32 768 caractères. Utilisez le presse-papiers pour les textes plus longs",
+  "err.rdp.monitorLayout": "Impossible d’appliquer la disposition des écrans sélectionnée",
   "err.rdp.timeout": "Délai de connexion RDP dépassé",
   "err.vnc.closed": "Connexion VNC fermée",
   "err.vnc.connect": "Échec de la connexion VNC : {error}",
@@ -255,6 +258,8 @@
   "err.webdav.notFound": "Connexion WebDAV introuvable",
   "err.rdp.viewOnly": "Saisie désactivée en lecture seule",
   "err.rdp.recordFailed": "Échec de la finalisation. Vérifiez le fichier et l’espace libre.",
+  "err.desktop.keyboardGrab": "Impossible de capturer les raccourcis système ; Alt+Tab et les touches similaires restent sur cet ordinateur.",
+  "err.rdp.clipboardLimit": "Presse-papiers RDP limité à 8 Mio",
   "err.vnc.clipboardLimit": "Presse-papiers VNC limité à 2 Mio",
   "err.vnc.clipboardEncoding": "Texte incompatible avec Latin-1. Essayez la saisie au clavier."
 }

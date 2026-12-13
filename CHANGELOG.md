@@ -2,6 +2,22 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [Unreleased]
+
+## [0.9.18]
+
+- **RDP and VNC**: fixes dropped key releases, drags, clipboard, reconnects and recording shutdown under heavy traffic. Locking the vault now stops remote display, input and clipboard transfer.
+- **VNC**: optional VeNCrypt X.509 support in profiles. The client now handles the server-side cursor and, on supported single-screen sessions, resolution changes. Fewer needless full-screen refreshes in Tight streams.
+- **RDP**: the Linux DEB and RPM packages ship a FreeRDP 3 bridge; when it cannot be loaded the tab opens with IronRDP. Fixes multi-monitor layout, hardware decoding and device redirection in view-only mode. Monitor windows now receive only their own area for H.264 (YUV) and batched frames too.
+- **Session info** shows the display queue, dropped messages and percentiles of the time from input to the first painted frame.
+- **Remote desktop**: background RDP/VNC tabs no longer upload frames to the GPU or decode JPEG tiles; the screen is repainted once when the tab (or the desktop wall) shows it again. Native RDP audio keeps at most 250 ms queued, so latency cannot build up.
+- **Theme**: switching between light and dark no longer crashes the window on WebKitGTK 2.54 with `WEBKIT_DISABLE_DMABUF_RENDERER=1` (common on NVIDIA and in VMs); the switch uses a CSS transition instead of the View Transitions API.
+
+- **Desktop keyboard**: Alt+Tab, Super and other system shortcuts now reach the remote desktop right after entering fullscreen (the remote screen gets focus; before, it needed a click first). Shortcuts are captured in windowed mode too, and in multi-monitor windows. Fullscreen now uses the app window, so Escape and the F key no longer leave fullscreen and reach the remote instead. One desktop tab can no longer release another tab's capture, and a failed capture is reported once.
+- **Desktop keyboard**: Ctrl+Alt+Home works again in the real app (it releases the keyboard and, in fullscreen, focuses the toolbar).
+- **RDP**: fixes torn, partly stale screens under heavy screen activity (0.9.17 regression with the built-in engine): once a frame has to be dropped, the stream now skips frames until it catches up and then repaints the whole screen, instead of letting new frames in so the repaint never came.
+- **RDP**: a held key (e.g. Alt in Alt+Tab) no longer sends a release on every auto-repeat with the built-in engine; key releases are no longer dropped when the input queue is full (no stuck keys); with the "Auto" keyboard layout, the layout is now picked from the system language instead of the server default, so Turkish and AltGr characters come out right.
+
 ## [0.9.17]
 
 Remote desktop reliability and VNC performance: VNC Tight (with JPEG) and ZRLE encodings, automatic VNC image quality, UTF-8 VNC clipboard, a self-healing RDP frame stream, smoother touchpad scrolling and more session stats. Existing profiles and vaults load unchanged.

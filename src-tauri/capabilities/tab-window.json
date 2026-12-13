@@ -5,6 +5,7 @@
   "windows": ["tab-*"],
   "permissions": [
     "core:default",
+    "core:window:allow-set-fullscreen",
     "dialog:allow-open",
     "dialog:allow-save",
     "dialog:allow-message",

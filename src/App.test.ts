@@ -42,7 +42,7 @@ const unlisten = vi.hoisted(() => ({ count: 0 }));
 vi.mock("./lib/api", async (orig) => {
   const m = await orig<typeof import("./lib/api")>();
   const on = () => vi.fn(async () => () => void unlisten.count++);
-  return { ...m, onTermExit: on(), onSshClosed: on(), onSshWarning: on(), onFtpClosed: on(), onVncClosed: on(), onRdpClosed: on(), onVaultLocked: on() };
+  return { ...m, onTermExit: on(), onSshClosed: on(), onSshWarning: on(), onFtpClosed: on(), onVncClosed: on(), onRdpClosed: on(), onRdpNativeFailed: on(), onVaultLocked: on() };
 });
 
 import * as apiMod from "./lib/api";
@@ -102,9 +102,11 @@ describe("App", () => {
     expect(appMod.handleDesktopClosed).toHaveBeenLastCalledWith("vnc", closed);
     vi.mocked(apiMod.onRdpClosed).mock.calls[0]![0](closed);
     expect(appMod.handleDesktopClosed).toHaveBeenLastCalledWith("rdp", closed);
+    vi.mocked(apiMod.onRdpNativeFailed).mock.calls[0]![0](7);
+    expect(toasts.some(item => item.message.includes("FreeRDP") && item.message.includes("7"))).toBe(true);
     unlisten.count = 0;
     unmount();
-    expect(unlisten.count).toBe(7);
+    expect(unlisten.count).toBe(8);
   });
 
   it("if the component unmounts before listeners are set up, late-resolving listeners are cleaned up at once", async () => {
@@ -127,7 +129,7 @@ describe("App", () => {
     await flush();
     unlisten.count = 0;
     unmount();
-    expect(unlisten.count).toBe(6);
+    expect(unlisten.count).toBe(7);
     errSpy.mockRestore();
   });
 

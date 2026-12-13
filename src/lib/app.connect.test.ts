@@ -238,6 +238,18 @@ describe("connected", () => {
     expect(tab.connId).toBe("ftp1");
   });
 
+  it("VNC sertifikasını yalnız onaydan sonra kaydeder ve TLS ile yeniden dener", async () => {
+    const info = { host: "vnc.example.com", port: 5900, fingerprint: Array(32).fill("AB").join(":"), reason: "unknownCa", previous: "" };
+    const results = [{ status: "certUntrusted", ...info }, { status: "connected", connId: "v1", width: 800, height: 600, name: "vnc" }];
+    a.io.handlers.vnc_connect = () => results.shift();
+    a.io.handlers.vnc_trust_cert = () => null;
+    const opened = a.openProfile({ ...jump, protocol: "vnc", vncTls: true, host: info.host, port: info.port });
+    await reply({ type: "tlsCert", info }, true);
+    await opened;
+    expect(a.io.of("vnc_trust_cert")).toEqual([{ host: info.host, port: info.port, fingerprint: info.fingerprint }]);
+    expect(a.io.of("vnc_connect")).toMatchObject([{req:{ tls: true }}, {req:{ tls: true }}]);
+  });
+
   it("an untrusted RDP certificate is pinned only after the fingerprint prompt, then the connect is retried", async () => {
     const fp = Array(32).fill("AB").join(":");
     const old = Array(32).fill("CD").join(":");
@@ -881,6 +893,16 @@ describe("own-connection tabs (S3, WebDAV, VNC, RDP)", () => {
 
 describe("remote desktop close events", () => {
   const desk = { status: "connected", width: 800, height: 600, name: "desk" };
+
+  it.each(["vnc", "rdp"] as const)("%s bağlantı sonucu gelmeden kapanırsa kapalı kalır", async kind => {
+    a.io.handlers[kind + "_connect"] = () => {
+      a.handleDesktopClosed(kind, { connId: "erken", reason: "err.sftp.timeout" });
+      return { ...desk, connId: "erken" };
+    };
+    await a.openProfile({ ...jump, protocol: kind, port: kind === "vnc" ? 5900 : 3389 });
+    expect(a.tabStatus(a.app.tabs[0]!)).toBe("closed");
+    expect(a.app.tabs[0]!.lastError).toBe("The remote command timed out.");
+  });
 
   it.each(["vnc", "rdp"] as const)("%s: only its own tabs close; a reason is shown, a clean close and stale events are not", async (kind) => {
     const results = [{ ...desk, connId: "x1" }, { ...desk, connId: "x2" }];

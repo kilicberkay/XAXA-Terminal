@@ -173,6 +173,7 @@ void xaxa_freerdp_request_stop(XaxaRdpSession* sess);
 void xaxa_freerdp_free(XaxaRdpSession* sess);
 
 /* Thread-safe command enqueue APIs (executed on the FreeRDP session thread). */
+int32_t xaxa_freerdp_pending_commands(XaxaRdpSession* sess);
 void xaxa_freerdp_send_pointer(
     XaxaRdpSession* sess,
     uint16_t x,

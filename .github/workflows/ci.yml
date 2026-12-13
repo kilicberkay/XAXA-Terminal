@@ -89,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
+        os: [ubuntu-22.04, ubuntu-24.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -105,6 +105,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev xvfb socat
+
+      - name: FreeRDP 3 ve FFmpeg
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo apt-get install -y --no-install-recommends freerdp3-dev libavcodec-dev
+          echo 'XAXA_REQUIRE_FREERDP3=1' >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
@@ -137,7 +143,7 @@ jobs:
 
       # Linux: reuse the already built test binary to run the protocol lab + in-process E2E
       - name: Start protocol lab
-        if: runner.os == 'Linux'
+        if: matrix.os == 'ubuntu-22.04'
         env:
           XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
         run: |
@@ -145,17 +151,17 @@ jobs:
           src-tauri/tests/docker/lab.sh env | grep -v '^#' | sed 's/^export //' >> "$GITHUB_ENV"
 
       - name: cargo test (e2e, Linux + protocol lab)
-        if: runner.os == 'Linux'
+        if: matrix.os == 'ubuntu-22.04'
         run: xvfb-run -a --server-args="-screen 0 1280x1024x24 -noreset" src-tauri/tests/docker/lab.sh e2e
 
       - name: Lab logs
-        if: runner.os == 'Linux' && failure()
+        if: matrix.os == 'ubuntu-22.04' && failure()
         env:
           XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
         run: docker compose -f src-tauri/tests/docker/compose.yml logs
 
       - name: Stop protocol lab
-        if: runner.os == 'Linux' && always()
+        if: matrix.os == 'ubuntu-22.04' && always()
         env:
           XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
         run: src-tauri/tests/docker/lab.sh down

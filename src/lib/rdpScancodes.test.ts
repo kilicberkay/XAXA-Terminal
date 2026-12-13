@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   codeToRdpScancode,
+  guessRdpKeyboardLayout,
   RDP_ALT_F4,
   RDP_ALT_TAB,
   RDP_CTRL_ALT_DEL,
@@ -101,5 +102,19 @@ describe("rdpScancodes", () => {
       { scancode: 0x3e, extended: false },
     ]);
     expect(RDP_PRINT_SCREEN).toEqual([{ scancode: 0x37, extended: true }]);
+  });
+});
+
+describe("guessRdpKeyboardLayout", () => {
+  it("sistem dilinden Windows klavye düzenini seçer", () => {
+    expect(guessRdpKeyboardLayout(["tr-TR"])).toBe(0x041f);
+    expect(guessRdpKeyboardLayout(["pt-br"])).toBe(0x0416);
+    expect(guessRdpKeyboardLayout(["pt-PT"])).toBe(0x0816);
+    expect(guessRdpKeyboardLayout(["en-GB", "tr"])).toBe(0x0809);
+    expect(guessRdpKeyboardLayout(["xx", "de-AT"])).toBe(0x0407);
+  });
+  it("bilinmeyen dilde sunucu varsayılanına bırakır", () => {
+    expect(guessRdpKeyboardLayout(["xx-YY"])).toBe(0);
+    expect(guessRdpKeyboardLayout([])).toBe(0);
   });
 });

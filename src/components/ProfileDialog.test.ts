@@ -1329,6 +1329,7 @@ describe("ProfileDialog — RDP settings & .rdp import/export", () => {
     render(ProfileDialog, { profile: null, onclose: vi.fn() });
 
     await fireEvent.change(screen.getByLabelText("Protocol"), { target: { value: "vnc" } });
+    expect(screen.getByRole("dialog", { name: "New VNC session" })).toBeTruthy();
     expect(field("Port").value).toBe("5900");
 
     // RDP-only controls are hidden for VNC
@@ -1344,6 +1345,7 @@ describe("ProfileDialog — RDP settings & .rdp import/export", () => {
     // Shared desktop settings are visible for VNC
     await type("Name", "LinuxDesk");
     await type("Host", "10.0.0.8");
+    await fireEvent.click(screen.getByRole("checkbox", { name: /VeNCrypt/ }));
     await fireEvent.click(screen.getByRole("checkbox", { name: "Auto-reconnect on drop" }));
     await fireEvent.click(screen.getByRole("checkbox", { name: "Start in view-only mode" }));
     await type("Wake-on-LAN MAC", "aa-bb-cc-dd-ee-ff");
@@ -1361,6 +1363,7 @@ describe("ProfileDialog — RDP settings & .rdp import/export", () => {
       port: 5900,
       rdpAutoReconnect: true,
       rdpViewOnly: true,
+      vncTls: true,
       wolMac: "aa-bb-cc-dd-ee-ff",
     });
   });

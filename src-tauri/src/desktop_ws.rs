@@ -27,12 +27,15 @@ const QUEUE_BYTES: usize = 96 * 1024 * 1024;
 type Packet = (Vec<u8>, tokio::sync::OwnedSemaphorePermit);
 pub(crate) type StreamRoute = Arc<Mutex<Option<FrameSender>>>;
 
-/// Frames dropped while the queue was full. Once the queue drains, the last dropped resize is sent
-/// and the whole screen is repainted, so the picture is whole again without closing the stream.
+/// Frames dropped while the queue was full. After the first drop every frame is dropped until the
+/// queue drains (so it drains even while the screen keeps changing, and nothing is drawn against a
+/// resize the client has not seen); then the last dropped resize is sent and the whole screen is
+/// repainted, so the picture is whole again without closing the stream.
 #[derive(Default)]
 pub(crate) struct Shed {
     dirty: AtomicBool,
     resize: Mutex<Option<Vec<u8>>>,
+    wakeup: tokio::sync::Notify,
 }
 
 impl Shed {
@@ -40,7 +43,13 @@ impl Shed {
         if frame.first() == Some(&3) {
             *self.resize.lock().unwrap() = Some(frame);
         }
-        self.dirty.store(true, Ordering::Release);
+        if !self.dirty.swap(true, Ordering::AcqRel) {
+            self.wakeup.notify_one();
+        }
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty.load(Ordering::Acquire)
     }
 
     /// `None` when nothing was dropped; otherwise the resize frame to send before repainting, if any.
@@ -76,10 +85,21 @@ impl FrameSender {
         if self.tx.is_closed() {
             return Err(frame);
         }
-        let permit = u32::try_from(frame.capacity())
-            .ok()
-            .and_then(|len| self.budget.clone().try_acquire_many_owned(len).ok());
-        let Some(permit) = permit else {
+        if self.shed.is_dirty() {
+            self.shed.drop_frame(frame);
+            return Ok(());
+        }
+        // Büyük yenileme tek başına ilerler. Önündeki boyut bildirimi bütçeyi tüketmemeli.
+        let charge = match frame.first() {
+            Some(3) if frame.capacity() <= 16 => 0,
+            Some(1) => frame.capacity().min(QUEUE_BYTES),
+            _ if frame.capacity() <= QUEUE_BYTES => frame.capacity(),
+            _ => {
+                self.shed.drop_frame(frame);
+                return Ok(());
+            }
+        };
+        let Ok(permit) = self.budget.clone().try_acquire_many_owned(charge as u32) else {
             self.shed.drop_frame(frame);
             return Ok(());
         };
@@ -374,6 +394,41 @@ async fn write_frame<W: AsyncWriteExt + Unpin>(writer: &mut W, payload: &[u8]) -
     )
 }
 
+// Gönderilen son satırın son dokuz baytını sonraki başlık için kullan, piksel kopyalama.
+async fn write_rect<W: AsyncWriteExt + Unpin>(
+    writer: &mut W,
+    frame: &mut [u8],
+    limit: usize,
+) -> bool {
+    let Some(header) = frame.get(..9) else {
+        return false;
+    };
+    let mut header = <[u8; 9]>::try_from(header).unwrap();
+    let y = u16::from_le_bytes([header[3], header[4]]);
+    let stride = usize::from(u16::from_le_bytes([header[5], header[6]])) * 4;
+    let h = usize::from(u16::from_le_bytes([header[7], header[8]]));
+    if stride == 0
+        || h == 0
+        || usize::from(y) + h > 65536
+        || stride.checked_mul(h) != Some(frame.len() - 9)
+    {
+        return false;
+    }
+    let rows = (limit / stride).max(1);
+    for row in (0..h).step_by(rows) {
+        let count = rows.min(h - row);
+        header[3..5].copy_from_slice(&(y + row as u16).to_le_bytes());
+        header[7..9].copy_from_slice(&(count as u16).to_le_bytes());
+        let start = row * stride;
+        let part = &mut frame[start..start + 9 + count * stride];
+        part[..9].copy_from_slice(&header);
+        if !write_frame(writer, part).await {
+            return false;
+        }
+    }
+    true
+}
+
 async fn run_server(
     listener: TcpListener,
     expected_token: String,
@@ -412,12 +467,26 @@ async fn run_server(
         loop {
             tokio::select! {
                 maybe_frame = rx.recv() => {
-                    let Some((payload, permit)) = maybe_frame else { break };
-                    if rx.is_closed() || !write_frame(&mut writer, &payload).await {
-                        break;
-                    }
+                    let Some((mut payload, permit)) = maybe_frame else { break };
+                    if rx.is_closed() { break; }
+                    let sent = if payload.first() == Some(&1) && payload.len() > QUEUE_BYTES {
+                        write_rect(&mut writer, &mut payload, 4 * 1024 * 1024).await
+                    } else {
+                        write_frame(&mut writer, &payload).await
+                    };
+                    if !sent { break; }
                     drop(permit);
-                    if rx.is_empty() && let Some(resize) = shed.take() {
+                }
+                _ = shed.wakeup.notified(), if rx.is_empty() => {
+                    let resize = {
+                        let _guard = route.lock().unwrap();
+                        if !rx.is_empty() {
+                            shed.wakeup.notify_one();
+                            continue;
+                        }
+                        shed.take()
+                    };
+                    if let Some(resize) = resize {
                         if let Some(resize) = resize && !write_frame(&mut writer, &resize).await {
                             break;
                         }
@@ -448,6 +517,44 @@ async fn run_server(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn oversized_update_wakes_idle_stream_and_repaint_is_not_starved() {
+        let (tx, mut rx) = FrameSender::channel(4);
+        let mut batch = Vec::with_capacity(QUEUE_BYTES + 1);
+        batch.push(5);
+        tx.try_send(batch).unwrap();
+        assert!(rx.is_empty());
+        tokio::time::timeout(Duration::from_secs(1), tx.shed.wakeup.notified())
+            .await
+            .unwrap();
+        assert_eq!(tx.shed.take(), Some(None));
+        tx.try_send(vec![3, 1, 2, 3, 4]).unwrap();
+        let mut repaint = Vec::with_capacity(QUEUE_BYTES + 1);
+        repaint.push(1);
+        tx.try_send(repaint).unwrap();
+        assert_eq!(rx.try_recv().unwrap().0[0], 3);
+        assert_eq!(rx.try_recv().unwrap().0[0], 1);
+        tx.try_send(vec![1, 7]).unwrap();
+        assert_eq!(rx.try_recv().unwrap().0, [1, 7]);
+    }
+
+    #[tokio::test]
+    async fn large_rect_is_sent_as_contiguous_rows() {
+        let mut frame = crate::vnc::new_rect_frame(11, 22, 2, 3, 24);
+        for (i, byte) in frame[9..].iter_mut().enumerate() {
+            *byte = i as u8;
+        }
+        let (mut writer, mut reader) = tokio::io::duplex(128);
+        assert!(write_rect(&mut writer, &mut frame, 16).await);
+        let mut data = Vec::new();
+        drop(writer);
+        reader.read_to_end(&mut data).await.unwrap();
+        assert_eq!(&data[..11], &[0x82, 25, 1, 11, 0, 22, 0, 2, 0, 2, 0]);
+        assert_eq!(&data[11..27], &(0..16).collect::<Vec<u8>>());
+        assert_eq!(&data[27..38], &[0x82, 17, 1, 11, 0, 24, 0, 2, 0, 1, 0]);
+        assert_eq!(&data[38..], &(16..24).collect::<Vec<u8>>());
+    }
+
     #[test]
     fn full_queue_drops_frames_and_keeps_the_last_resize() {
         let (tx, mut rx) = FrameSender::channel(1);
@@ -458,8 +565,12 @@ mod tests {
         assert!(tx.try_send(vec![3, 9, 9]).is_ok());
         assert!(tx.try_send(vec![1, 2]).is_ok());
         assert_eq!(rx.try_recv().unwrap().0, vec![1, 0]);
+        // Kuyrukta yer açılsa da tam yenilemeye kadar kare girmez (kuyruk boşalabilsin)
+        assert!(tx.try_send(vec![1, 6]).is_ok());
         assert!(rx.try_recv().is_err());
         assert_eq!(tx.shed.take(), Some(Some(vec![3, 9, 9])));
+        assert!(tx.try_send(vec![1, 7]).is_ok());
+        assert_eq!(rx.try_recv().unwrap().0, vec![1, 7]);
         assert_eq!(tx.shed.take(), None);
         assert!(tx.try_send(vec![1, 3]).is_ok());
         assert!(tx.try_send(vec![1, 4]).is_ok());

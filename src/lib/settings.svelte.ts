@@ -539,15 +539,7 @@ function applyTheme(animate = false): void {
     commit();
     return;
   }
-  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
-  if (typeof doc.startViewTransition === "function") {
-    try {
-      doc.startViewTransition(commit);
-      return;
-    } catch {
-      // Fallback to CSS property transition if View Transitions fail
-    }
-  }
+  // View Transitions değil: WebKitGTK 2.54 DMABUF kapalıyken (NVIDIA, VM) startViewTransition'da web sürecini çökertir.
   const root = document.documentElement;
   root.classList.add("theme-transition");
   commit();

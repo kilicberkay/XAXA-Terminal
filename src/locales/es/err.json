@@ -164,6 +164,7 @@
   "err.stats.failed": "No se pudo leer la información del servidor",
   "err.stats.unsupported": "El servidor no admite estadísticas del sistema",
   "err.stats.timeout": "Se agotó el tiempo de la información del servidor",
+  "err.desktop.busy": "La cola del escritorio remoto está llena, inténtalo de nuevo en un momento",
   "err.term.busy": "La cola de escritura de la terminal está llena; inténtalo de nuevo en un momento",
   "err.term.closed": "El terminal está cerrado",
   "err.term.lock": "El bloqueo del terminal está dañado",
@@ -244,6 +245,8 @@
   "err.rdp.connect": "Error de conexión RDP: {error}",
   "err.rdp.handshake": "Error en la negociación RDP: {error}",
   "err.rdp.notFound": "Conexión RDP no encontrada",
+  "err.rdp.typingLimit": "Puedes escribir hasta 32 768 caracteres a la vez. Usa el portapapeles para textos más largos",
+  "err.rdp.monitorLayout": "No se pudo aplicar la disposición de monitores seleccionada",
   "err.rdp.timeout": "Se agotó el tiempo de espera de la conexión RDP",
   "err.vnc.closed": "Conexión VNC cerrada",
   "err.vnc.connect": "Error de conexión VNC: {error}",
@@ -255,6 +258,8 @@
   "err.webdav.notFound": "Conexión WebDAV no encontrada",
   "err.rdp.viewOnly": "Entrada desactivada en modo de solo lectura",
   "err.rdp.recordFailed": "No se pudo finalizar la grabación. Comprueba el archivo y el espacio libre.",
+  "err.desktop.keyboardGrab": "No se pudieron capturar los atajos del sistema; Alt+Tab y teclas similares se quedan en este equipo.",
+  "err.rdp.clipboardLimit": "El portapapeles RDP admite hasta 8 MiB",
   "err.vnc.clipboardLimit": "El portapapeles VNC admite hasta 2 MiB",
   "err.vnc.clipboardEncoding": "El texto no admite Latin-1. Prueba a escribir el portapapeles."
 }

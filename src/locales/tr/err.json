@@ -164,6 +164,7 @@
   "err.stats.failed": "Sunucu bilgisi okunamadı",
   "err.stats.unsupported": "Sunucu sistem istatistiklerini desteklemiyor",
   "err.stats.timeout": "Sunucu bilgisi zaman aşımına uğradı",
+  "err.desktop.busy": "Uzak masaüstü kuyruğu dolu, biraz sonra tekrar dene",
   "err.term.busy": "Terminal yazma kuyruğu dolu; biraz sonra tekrar dene",
   "err.term.closed": "Terminal kapalı",
   "err.term.lock": "Terminal kilidi bozuk",
@@ -244,6 +245,8 @@
   "err.rdp.connect": "RDP bağlantısı kurulamadı: {error}",
   "err.rdp.handshake": "RDP el sıkışması başarısız: {error}",
   "err.rdp.notFound": "RDP bağlantısı bulunamadı",
+  "err.rdp.typingLimit": "Tek seferde en fazla 32.768 karakter yazılabilir. Daha uzun metinler için panoyu kullan",
+  "err.rdp.monitorLayout": "Seçilen ekran düzeni uygulanamadı",
   "err.rdp.timeout": "RDP bağlantısı zaman aşımına uğradı",
   "err.vnc.closed": "VNC bağlantısı kapandı",
   "err.vnc.connect": "VNC bağlantısı kurulamadı: {error}",
@@ -255,6 +258,8 @@
   "err.webdav.notFound": "WebDAV bağlantısı bulunamadı",
   "err.rdp.viewOnly": "Salt izleme açıkken girdi gönderilemez",
   "err.rdp.recordFailed": "Video kaydı tamamlanamadı. Dosyayı ve boş alanı kontrol edin.",
+  "err.desktop.keyboardGrab": "Sistem kısayolları yakalanamadı; Alt+Tab gibi tuşlar bu bilgisayarda kalır.",
+  "err.rdp.clipboardLimit": "RDP panosu 8 MiB ile sınırlı",
   "err.vnc.clipboardLimit": "VNC panosu 2 MiB ile sınırlı",
   "err.vnc.clipboardEncoding": "Bu metin Latin-1 ile gönderilemiyor. Panoyu tuşlamayı deneyin."
 }

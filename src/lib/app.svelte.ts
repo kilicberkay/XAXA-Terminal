@@ -50,6 +50,7 @@ import { dropConnTransfers, holdTransfers, pauseConnTransfers, rebindConnTransfe
 import { externalEdits } from "./externalEdits.svelte";
 import { commitSettingsChange, flushHistory, historyLocked, historyVaultOpened, record, recordSnippetChanges, resetHistory } from "./history.svelte";
 import { bracketHost, formatProfileTarget, isFileProtocol, parseQuickConnectUri } from "./protocols";
+import { guessRdpKeyboardLayout } from "./rdpScancodes";
 
 export type TabKind = "local" | "ssh" | "sftp" | "ftp" | "s3" | "webdav" | "telnet" | "forwards" | "serial" | "vnc" | "rdp";
 export type Status = "connecting" | "connected" | "closed";
@@ -733,6 +734,7 @@ export function openProfile(
   }
   if (proto === "vnc") {
     const vncReq: VncConnectRequest = {
+      ...(p.vncTls ? { tls: true } : {}),
       host: p.host,
       port: p.port,
       profileId: p.id,
@@ -1394,9 +1396,9 @@ export async function adoptTab({ tab: src, connections }: MovedTab): Promise<(sc
     }
     try {
       if (tab.kind === "rdp") {
-        await api.rdpAttach(connId, (data) => pushVncFrame(tab.id, data));
+        await api.rdpAttach(connId, desktopChannel(tab.id));
       } else {
-        await api.vncAttach(connId, (data) => pushVncFrame(tab.id, data));
+        await api.vncAttach(connId, desktopChannel(tab.id));
       }
     } catch {
       if (app.connections[connId]) app.connections[connId].status = "closed";
@@ -2515,23 +2517,25 @@ function ensureRdpCapsListener(): Promise<unknown> {
 }
 
 type VncFrameHandler = (data: Uint8Array) => void;
-const vncFrameSinks = new Map<string, { sink: VncFrameHandler | null; queue: Uint8Array[]; bytes: number; refresh: boolean }>();
+const vncFrameSinks = new Map<string, { token?: symbol; sink: VncFrameHandler | null; queue: Uint8Array[]; bytes: number; refresh: boolean }>();
 
-function pushVncFrame(tabId: string, data: Uint8Array): void {
-  let entry = vncFrameSinks.get(tabId);
-  if (!entry) {
-    entry = { sink: null, queue: [], bytes: 0, refresh: false };
-    vncFrameSinks.set(tabId, entry);
-  }
-  if (entry.sink) {
-    entry.sink(data);
-  } else if (!entry.refresh && entry.queue.length < 256 && entry.bytes + data.byteLength <= 64 * 1024 * 1024) {
-    entry.bytes += data.byteLength;
-    entry.queue.push(data);
-  } else {
-    entry.refresh = true;
-    entry.queue.length = 0;
-  }
+function desktopChannel(tabId: string): VncFrameHandler {
+  const token = Symbol();
+  vncFrameSinks.set(tabId, { token, sink: vncFrameSinks.get(tabId)?.sink ?? null, queue: [], bytes: 0, refresh: false });
+  return (data) => {
+    // Eski bağlantının gecikmiş paketleri yeni tuvale ulaşmamalı.
+    const entry = vncFrameSinks.get(tabId);
+    if (entry?.token !== token) return;
+    if (entry.sink) {
+      entry.sink(data);
+    } else if (!entry.refresh && entry.queue.length < 256 && entry.bytes + data.byteLength <= 64 * 1024 * 1024) {
+      entry.bytes += data.byteLength;
+      entry.queue.push(data);
+    } else {
+      entry.refresh = true;
+      entry.queue.length = 0;
+    }
+  };
 }
 
 /** Subscribes DesktopTab to binary framebuffer frames for this tab and replays any early buffered frames */
@@ -2555,7 +2559,10 @@ export function attachDesktopFrameSink(tabId: string, sink: VncFrameHandler): ()
   }
   return () => {
     const cur = vncFrameSinks.get(tabId);
-    if (cur && cur.sink === sink) cur.sink = null;
+    if (cur && cur.sink === sink) {
+      cur.sink = null;
+      if (app.vault === "locked") cur.refresh = true;
+    }
   };
 }
 
@@ -2580,19 +2587,38 @@ export async function reattachDesktopTab(tab: Tab): Promise<void> {
   const connId = tab.connId;
   try {
     if (tab.kind === "rdp") {
-      await api.rdpAttach(connId, (data) => pushVncFrame(tab.id, data));
+      await api.rdpAttach(connId, desktopChannel(tab.id));
     } else {
-      await api.vncAttach(connId, (data) => pushVncFrame(tab.id, data));
+      await api.vncAttach(connId, desktopChannel(tab.id));
     }
   } catch {
     if (app.connections[connId]) app.connections[connId].status = "closed";
   }
 }
 
+// Bağlantı yanıtıyla kapanış olayı farklı kanallardan gelebilir.
+const earlyDesktopCloses = {
+  rdp: new Map<string, VncClosedEvent>(),
+  vnc: new Map<string, VncClosedEvent>(),
+};
+
+function finishDesktopConnect(kind: "vnc" | "rdp", connId: string | null): void {
+  const pending = earlyDesktopCloses[kind];
+  const closed = connId && pending.get(connId);
+  if (connId) pending.delete(connId);
+  if (!app.tabs.some(tab => tab.kind === kind && tab.connecting)) pending.clear();
+  if (closed && app.connections[closed.connId]) handleDesktopClosed(kind, closed);
+}
+
 /** vnc-closed / rdp-closed; a null reason is a clean close (no error shown) */
 export function handleDesktopClosed(kind: "vnc" | "rdp", { connId, reason }: VncClosedEvent): void {
   if (kind === "rdp") rdpCapsCache.delete(connId);
-  if (!app.tabs.some((tab) => tab.kind === kind && tab.connId === connId)) return;
+  if (!app.tabs.some((tab) => tab.kind === kind && tab.connId === connId)) {
+    if (app.tabs.some(tab => tab.kind === kind && tab.connecting)) {
+      earlyDesktopCloses[kind].set(connId, { connId, reason });
+    }
+    return;
+  }
   const connection = app.connections[connId];
   if (connection?.status !== "connected") return;
   connection.status = "closed";
@@ -2609,21 +2635,20 @@ export async function connectVncTab(tab: Tab): Promise<void> {
   let saveSecret = base.saveSecret;
   let connId: string | null = null;
   let meta: { width: number; height: number; name: string; viewOnly?: boolean } | null = null;
-  const existingSink = vncFrameSinks.get(tab.id);
-  if (existingSink) {
-    existingSink.queue.length = 0;
-    existingSink.bytes = 0;
-    existingSink.refresh = false;
-  }
   try {
     for (;;) {
       try {
-        const res = await api.vncConnect({ ...base, secret, saveSecret }, (frame) => pushVncFrame(tab.id, frame));
+        const res = await api.vncConnect({ ...base, secret, saveSecret }, desktopChannel(tab.id));
         if (res.status === "connected") {
           connId = res.connId;
           meta = { width: res.width, height: res.height, name: res.name, viewOnly: base.viewOnly };
           if (saveSecret) void loadProfiles();
           break;
+        }
+        if (res.status === "certUntrusted") {
+          if (!(await ask<boolean>({ type: "tlsCert", info: res }, tab.id))) break;
+          await api.vncTrustCert(res.host, res.port, res.fingerprint);
+          continue;
         }
         const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null);
         if (!a) {
@@ -2647,6 +2672,7 @@ export async function connectVncTab(tab: Tab): Promise<void> {
     tab.vncReq = { ...base, secret: null, saveSecret: false };
     tab.vncMeta = meta;
   });
+  finishDesktopConnect("vnc", connId);
 }
 
 /** Sets up an RDP remote desktop connection (first connection or reconnect) */
@@ -2659,16 +2685,13 @@ export async function connectRdpTab(tab: Tab): Promise<void> {
   let saveSecret = base.saveSecret;
   let connId: string | null = null;
   let meta: { width: number; height: number; name: string; viewOnly?: boolean } | null = null;
-  const existingSink = vncFrameSinks.get(tab.id);
-  if (existingSink) {
-    existingSink.queue.length = 0;
-    existingSink.bytes = 0;
-    existingSink.refresh = false;
-  }
   try {
     for (;;) {
       try {
-        const res = await api.rdpConnect({ ...base, secret, saveSecret }, (frame) => pushVncFrame(tab.id, frame));
+        const res = await api.rdpConnect(
+          { ...base, keyboardLayout: base.keyboardLayout || guessRdpKeyboardLayout() || undefined, secret, saveSecret },
+          desktopChannel(tab.id),
+        );
         if (res.status === "connected") {
           connId = res.connId;
           meta = { width: res.width, height: res.height, name: res.name, viewOnly: base.viewOnly };
@@ -2706,6 +2729,7 @@ export async function connectRdpTab(tab: Tab): Promise<void> {
     tab.rdpReq = { ...base, secret: null, saveSecret: false };
     tab.vncMeta = meta;
   });
+  finishDesktopConnect("rdp", connId);
 }
 
 /** Launches an RDP session in native FreeRDP 3, prompting for a password via the vault flow if needed */

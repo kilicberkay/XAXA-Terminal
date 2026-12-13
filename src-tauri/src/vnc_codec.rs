@@ -401,8 +401,20 @@ fn ext_request() -> Vec<u8> {
     ext_message(EXT_REQUEST | EXT_TEXT, &[])
 }
 
+pub(crate) fn is_ext_provide(message: &[u8]) -> bool {
+    message.get(8..12) == Some((EXT_PROVIDE | EXT_TEXT).to_be_bytes().as_slice())
+}
+
+pub(crate) fn ext_text_fits(text: &str) -> bool {
+    text.len() < MAX_CUT_TEXT_LEN
+        && text.len() + text.matches('\n').count() - text.matches("\r\n").count() < MAX_CUT_TEXT_LEN
+}
+
 /// Text goes out as zlib-compressed, NUL-terminated UTF-8 with CRLF line ends.
 pub(crate) fn ext_provide(text: &str) -> io::Result<Vec<u8>> {
+    if !ext_text_fits(text) {
+        return Err(invalid("err.vnc.clipboardLimit"));
+    }
     let crlf = text.replace("\r\n", "\n").replace('\n', "\r\n");
     let mut body = Vec::with_capacity(crlf.len() + 5);
     body.extend_from_slice(&(crlf.len() as u32 + 1).to_be_bytes());
@@ -683,6 +695,7 @@ mod tests {
         };
         // Gönderdiğimiz provide iletisini sunucu gibi çözeriz: UTF-8 ve satır sonları korunur
         let len = i32::from_be_bytes(provide[4..8].try_into().unwrap()).unsigned_abs() as usize;
+        assert!(is_ext_provide(&provide));
         assert_eq!(provide.len(), 8 + len);
         assert_eq!(
             handle_ext_clip(&provide[8..], None).unwrap(),

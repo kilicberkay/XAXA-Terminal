@@ -1,17 +1,20 @@
 <script lang="ts">
   import { tick, onMount } from "svelte";
-  import { emit, type UnlistenFn } from "@tauri-apps/api/event";
-  import { api, onRdpClosed, onRdpCursor } from "../lib/api";
+  import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
+  import type { MonitorInputMode } from "../lib/windowRole";
+  import { errorText, toast } from "../lib/toast.svelte";
+  import { api, grabDesktopKeyboard, onRdpClosed, onRdpCursor, onVaultLocked } from "../lib/api";
   import { cursorEventToCss } from "../lib/desktopCursor";
   import { DesktopCanvasRenderer } from "../lib/desktopRenderer";
   import { t } from "../lib/i18n.svelte";
-  import { codeToRdpScancode, type RdpScancode } from "../lib/rdpScancodes";
+  import { codeToRdpScancode, isLocalShortcut, type RdpScancode } from "../lib/rdpScancodes";
   import { settings } from "../lib/settings.svelte";
   import { decodeVncFrame, mapCanvasPoint, rdpWheelEvents, WheelAccumulator, yuvPlanesToRgba } from "../lib/vncKeys";
   import Icon from "./Icon.svelte";
 
   let {
     connId,
+    input = { keyboardGrab: true, unicodeInput: false, viewOnly: false },
     idx,
     ox,
     oy,
@@ -19,6 +22,7 @@
     vh,
   }: {
     connId: string;
+    input?: MonitorInputMode;
     idx: number;
     ox: number;
     oy: number;
@@ -37,7 +41,16 @@
   let pillHideTimer: ReturnType<typeof setTimeout> | null = null;
 
   const mirrorId = $derived(`mon-${idx}-${Math.random().toString(36).slice(2, 8)}`);
-  const heldKeys = new Map<string, RdpScancode>();
+  const heldKeys = new Map<string, RdpScancode | string>();
+  let closeButton: HTMLButtonElement | undefined = $state();
+  let focused = $state(false);
+  let mode = $state<MonitorInputMode>();
+  const controls = $derived(mode ?? input);
+
+  $effect(() => {
+    if (!focused || closed || controls.viewOnly || !controls.keyboardGrab) return;
+    return grabDesktopKeyboard((e) => toast(errorText(e), "error"));
+  });
 
   const canvasStyle = $derived.by(() => {
     const parts = [`cursor: ${cursorCss}`];
@@ -184,7 +197,7 @@
 
   function applyFrame(data: Uint8Array): void {
     const frame = decodeVncFrame(data);
-    if (!frame || !canvasEl) return;
+    if (closed || !frame || !canvasEl) return;
     if (frame.op === 2) checkCopySource(frame.srcX, frame.srcY, frame.w, frame.h);
 
     const r = getGpuRenderer();
@@ -310,7 +323,7 @@
   }
 
   function sendPointer(clientX: number, clientY: number, buttons: number, wheelDelta = 0, wheelX = 0): void {
-    if (closed) return;
+    if (closed || controls.viewOnly) return;
     reportActivity();
     dragPoint = buttons ? { x: clientX, y: clientY } : null;
     const { x, y } = toVirtualPoint(clientX, clientY);
@@ -372,44 +385,37 @@
     }
   }
 
-  function releaseHeldKeys(): void {
-    for (const sc of heldKeys.values()) {
-      api.rdpKey(connId, sc.scancode, sc.extended, false).catch(() => {});
-    }
-    heldKeys.clear();
+  function sendKey(key: RdpScancode | string, down: boolean): void {
+    const sent = typeof key === "string"
+      ? api.rdpUnicodeKey(connId, key, down)
+      : api.rdpKey(connId, key.scancode, key.extended, down);
+    void sent.catch(() => {});
   }
 
-  function isExitShortcut(e: KeyboardEvent): boolean {
-    if (e.key === "F11") return true;
-    return e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && (e.key === "Home" || e.key === "Escape");
+  function releaseHeldKeys(): void {
+    for (const key of heldKeys.values()) sendKey(key, false);
+    heldKeys.clear();
   }
 
   function onKeyDown(e: KeyboardEvent): void {
     reportActivity();
-    if (closed) return;
-    if (isExitShortcut(e)) {
-      e.preventDefault();
-      e.stopPropagation();
-      releaseHeldKeys();
-      closeMonitor();
-      return;
-    }
-    const sc = codeToRdpScancode(e.code);
-    if (!sc) return;
+    if (closed || controls.viewOnly || (!controls.keyboardGrab && isLocalShortcut(e))) return;
+    const unicode = controls.unicodeInput && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey;
+    const key = heldKeys.get(e.code) ?? (unicode ? e.key : codeToRdpScancode(e.code));
+    if (!key) return;
     e.preventDefault();
     e.stopPropagation();
-    heldKeys.set(e.code, sc);
-    api.rdpKey(connId, sc.scancode, sc.extended, true).catch(() => {});
+    heldKeys.set(e.code, key);
+    sendKey(key, true);
   }
 
   function onKeyUp(e: KeyboardEvent): void {
-    if (closed) return;
-    const sc = codeToRdpScancode(e.code);
-    if (!sc) return;
+    const key = heldKeys.get(e.code);
+    if (closed || !key) return;
     e.preventDefault();
     e.stopPropagation();
     heldKeys.delete(e.code);
-    api.rdpKey(connId, sc.scancode, sc.extended, false).catch(() => {});
+    sendKey(key, false);
   }
 
   function closeMonitor(): void {
@@ -457,6 +463,19 @@
     canvas?.addEventListener("webglcontextrestored", restore);
 
     for (const p of [
+      onVaultLocked(() => {
+        closed = true;
+        cancelPendingMove();
+        window.close();
+      }),
+      listen<MonitorInputMode & { connId: string }>("rdp-monitor-input", e => {
+        if (e.payload.connId !== connId) return;
+        if (e.payload.viewOnly) {
+          releaseHeldKeys();
+          releasePointer();
+        }
+        mode = e.payload;
+      }),
       onRdpClosed((e) => {
         if (e.connId !== connId) return;
         closed = true;
@@ -479,11 +498,16 @@
 
     const noContext = (e: MouseEvent) => e.preventDefault();
     const onGlobalKey = (e: KeyboardEvent) => {
-      if (isExitShortcut(e)) {
+      const ctrlAlt = e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey;
+      if (e.key === "F11" || (ctrlAlt && (e.key === "Escape" || e.key === "Home"))) {
         e.preventDefault();
         e.stopPropagation();
         releaseHeldKeys();
-        closeMonitor();
+        releasePointer();
+        if (e.key === "Home") {
+          showPill();
+          closeButton?.focus();
+        } else closeMonitor();
       }
     };
     addEventListener("contextmenu", noContext);
@@ -531,7 +555,8 @@
     <canvas
       bind:this={canvasEl}
       tabindex="0"
-      data-desktop-capture
+      hidden={closed}
+      data-desktop-capture={controls.keyboardGrab && !controls.viewOnly ? "" : undefined}
       aria-label={t("desktop.monitorWindowTitle", { num: idx + 1 })}
       class="block outline-none focus-visible:ring-1 focus-visible:ring-primary-500"
       style={canvasStyle}
@@ -541,7 +566,12 @@
       onwheel={onWheel}
       onkeydown={onKeyDown}
       onkeyup={onKeyUp}
-      onblur={() => { releasePointer(); releaseHeldKeys(); }}
+      onfocus={() => (focused = true)}
+      onblur={() => {
+        focused = false;
+        releasePointer();
+        releaseHeldKeys();
+      }}
     ></canvas>
   {/key}
 
@@ -567,8 +597,9 @@
     <Icon name="monitor" size={13} class="text-white/75" />
     <span class="font-medium">{t("desktop.monitorWindowTitle", { num: idx + 1 })}</span>
     <span class="font-mono text-[11px] text-white/60" dir="ltr">{vw}×{vh}</span>
-    <span class="hidden text-[11px] text-white/50 sm:inline">· F11 / Ctrl+Alt+Home</span>
+    <span class="hidden text-[11px] text-white/50 sm:inline">· F11 / {t("desktop.releaseHint")}</span>
     <button
+      bind:this={closeButton}
       type="button"
       class="ml-1 inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-white/25"
       aria-label={t("common.close")}
