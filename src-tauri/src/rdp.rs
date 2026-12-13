@@ -340,6 +340,8 @@ pub(crate) enum RdpControl {
     ClipboardSyncIfChanged(String),
     SetClipboard(bool),
     SetAudioMuted(bool),
+    /// Only the FreeRDP 3 engine reads it (not built on Windows).
+    #[cfg_attr(windows, allow(dead_code))]
     SetOutputVisible(bool),
     StartRecord {
         path: String,
