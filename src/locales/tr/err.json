@@ -121,6 +121,7 @@
   "err.snippet.invalidId": "Geçersiz komut kimliği",
   "err.snippet.max": "En fazla {max} komut kaydedilebilir",
   "err.snippet.name": "Komut adı 1-60 karakter olmalı",
+  "err.ssh.hostCertificate": "SSH sunucu sertifikası doğrulanamadı. Sunucu adını, geçerlilik süresini ve güvenilen sertifika yetkilisini kontrol edin.",
   "err.ssh.aborted": "Bağlantı denemesi yarıda kesildi",
   "err.ssh.agentConnect": "SSH agent'a bağlanılamadı: {error}",
   "err.ssh.agentError": "SSH agent hatası: {error}",

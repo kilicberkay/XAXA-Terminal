@@ -121,6 +121,7 @@
   "err.snippet.invalidId": "命令 ID 无效",
   "err.snippet.max": "最多只能保存 {max} 条命令",
   "err.snippet.name": "命令名称必须为 1–60 个字符",
+  "err.ssh.hostCertificate": "SSH 主机证书验证失败。请检查主机名、有效期和受信任的证书颁发机构。",
   "err.ssh.aborted": "连接尝试已被中断",
   "err.ssh.agentConnect": "无法连接到 SSH 代理：{error}",
   "err.ssh.agentError": "SSH 代理错误：{error}",

@@ -121,6 +121,7 @@
   "err.snippet.invalidId": "ID perintah tidak valid",
   "err.snippet.max": "Maksimal {max} perintah yang dapat disimpan",
   "err.snippet.name": "Nama perintah harus 1–60 karakter",
+  "err.ssh.hostCertificate": "Verifikasi sertifikat host SSH gagal. Periksa nama host, masa berlaku, dan otoritas tepercaya.",
   "err.ssh.aborted": "Upaya koneksi terhenti",
   "err.ssh.agentConnect": "Tidak dapat terhubung ke agen SSH: {error}",
   "err.ssh.agentError": "Kesalahan agen SSH: {error}",

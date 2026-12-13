@@ -402,23 +402,71 @@ fn stored_keys(text: &str, host: &str, port: u16) -> Vec<PublicKey> {
         .collect()
 }
 
-/// Keys revoked with `@revoked` in the text for this host:port.
-fn revoked_keys(text: &str, host: &str, port: u16) -> Vec<PublicKey> {
+fn marked_keys(text: &str, marker: &str, host: &str, port: u16) -> Vec<PublicKey> {
     let pattern = host_pattern(host, port);
     text.lines()
-        .filter_map(|l| {
-            let mut f = l.split_whitespace();
-            if f.next()? != "@revoked" {
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            if fields.next()? != marker {
                 return None;
             }
-            let hosts = f.next()?;
-            if !hosts.split(',').any(|h| host_token_matches(h, &pattern)) {
+            let mut matched = false;
+            for entry in fields.next()?.split(',') {
+                let token = entry.strip_prefix('!').unwrap_or(entry);
+                let hit = if token.starts_with('|') {
+                    matches_hashed_host(token, &pattern)
+                } else {
+                    crate::sshconfig::glob(&token.to_ascii_lowercase(), &pattern)
+                };
+                if hit && entry.starts_with('!') {
+                    return None;
+                }
+                matched |= hit;
+            }
+            if !matched {
                 return None;
             }
-            let (algo, b64) = (f.next()?, f.next()?);
-            PublicKey::from_openssh(&format!("{algo} {b64}")).ok()
+            PublicKey::from_openssh(&format!("{} {}", fields.next()?, fields.next()?)).ok()
         })
         .collect()
+}
+
+fn revoked_keys(text: &str, host: &str, port: u16) -> Vec<PublicKey> {
+    marked_keys(text, "@revoked", host, port)
+}
+
+impl KnownHosts {
+    fn authorities(&self, host: &str, port: u16) -> Vec<PublicKey> {
+        [&self.vault, &self.user]
+            .into_iter()
+            .flat_map(|text| marked_keys(text, "@cert-authority", host, port))
+            .collect()
+    }
+
+    fn trusts_certificate(&self, host: &str, port: u16, cert: &Certificate) -> bool {
+        if !cert.cert_type().is_host()
+            || !cert.critical_options().is_empty()
+            || !cert
+                .valid_principals()
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(host))
+        {
+            return false;
+        }
+        for text in [&self.vault, &self.user] {
+            if revoked_keys(text, host, port).iter().any(|key| {
+                key.key_data() == cert.public_key() || key.key_data() == cert.signature_key()
+            }) {
+                return false;
+            }
+        }
+        let fingerprints: Vec<_> = self
+            .authorities(host, port)
+            .iter()
+            .map(|key| key.fingerprint(HashAlg::Sha256))
+            .collect();
+        cert.validate(&fingerprints).is_ok()
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -555,7 +603,10 @@ fn fingerprint(key: &PublicKey) -> String {
 
 // ---------- client handler ----------
 
-type RejectedKey = (PublicKey, Option<String>);
+enum RejectedKey {
+    Plain(PublicKey, Option<String>),
+    Certificate,
+}
 
 pub(crate) struct Client {
     app: AppHandle,
@@ -594,8 +645,15 @@ impl client::Handler for Client {
         &mut self,
         key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
-        let key = key.public_key();
         let kh = &self.known_hosts;
+        if let Some(cert) = key.certificate() {
+            let trusted = kh.trusts_certificate(&self.host, self.port, cert);
+            if !trusted {
+                *self.rejected.lock().unwrap() = Some(RejectedKey::Certificate);
+            }
+            return Ok(trusted);
+        }
+        let key = key.public_key();
         let status = session_host_status(
             &kh.vault,
             &kh.user,
@@ -609,7 +667,7 @@ impl client::Handler for Client {
             HostStatus::Unknown => None,
             HostStatus::Changed(prev) => Some(prev),
         };
-        *self.rejected.lock().unwrap() = Some((key, previous));
+        *self.rejected.lock().unwrap() = Some(RejectedKey::Plain(key, previous));
         Ok(false)
     }
 
@@ -1750,6 +1808,9 @@ impl Hop {
         if !known_algos.is_empty() {
             preferred.key = std::borrow::Cow::Owned(host_key_order(known_algos, &preferred.key));
         }
+        if !known_hosts.authorities(&self.host, self.port).is_empty() {
+            preferred.host_key_certificates = preferred.key.clone();
+        }
         if compression {
             preferred.compression = std::borrow::Cow::Borrowed(&[
                 russh::compression::ZLIB_LEGACY,
@@ -1845,8 +1906,10 @@ impl Hop {
             Err(_) => return Err("err.ssh.timeout".into()),
             Ok(Ok(h)) => h,
             Ok(Err(e)) => {
-                let Some((key, previous)) = rejected.lock().unwrap().take() else {
-                    return Err(self.proxy_failure(e, proxy_password.is_some()));
+                let (key, previous) = match rejected.lock().unwrap().take() {
+                    Some(RejectedKey::Plain(key, previous)) => (key, previous),
+                    Some(RejectedKey::Certificate) => return Err("err.ssh.hostCertificate".into()),
+                    None => return Err(self.proxy_failure(e, proxy_password.is_some())),
                 };
                 let (host, port) = (self.host.clone(), self.port);
                 let (algorithm, fingerprint) =
@@ -3637,6 +3700,46 @@ mod tests {
             json(hop(None).proxy_failure(PROXY_AUTH.into(), false)),
             "err.ssh.proxyAuth"
         );
+    }
+
+    #[test]
+    fn host_certificate_validation() {
+        use russh::keys::{
+            Algorithm,
+            ssh_key::certificate::{Builder, CertType},
+        };
+        let generate = || PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+        let ca = generate();
+        let key = generate();
+        let signed = |issuer: &PrivateKey, kind, end| {
+            let mut builder =
+                Builder::new(vec![1; 32], key.public_key().key_data().clone(), 0, end).unwrap();
+            builder.cert_type(kind).unwrap();
+            builder.valid_principal("srv.example").unwrap();
+            builder.sign(issuer).unwrap()
+        };
+        let authority = ca.public_key().to_openssh().unwrap();
+        let mut kh = KnownHosts {
+            vault: "".into(),
+            session: "".into(),
+            user: format!("@cert-authority *.example,!excluded.example {authority}\n").into(),
+        };
+        let cert = signed(&ca, CertType::Host, u64::MAX);
+        assert!(kh.trusts_certificate("SRV.example", 22, &cert));
+        assert!(kh.authorities("excluded.example", 22).is_empty());
+        assert!(!kh.trusts_certificate("other.example", 22, &cert));
+        assert!(!kh.trusts_certificate("srv.example", 2222, &cert));
+        for invalid in [
+            signed(&ca, CertType::User, u64::MAX),
+            signed(&ca, CertType::Host, 1),
+            signed(&generate(), CertType::Host, u64::MAX),
+        ] {
+            assert!(!kh.trusts_certificate("srv.example", 22, &invalid));
+        }
+        for revoked in [authority, key.public_key().to_openssh().unwrap()] {
+            kh.vault = format!("@revoked *.example {revoked}").into();
+            assert!(!kh.trusts_certificate("srv.example", 22, &cert));
+        }
     }
 
     #[test]

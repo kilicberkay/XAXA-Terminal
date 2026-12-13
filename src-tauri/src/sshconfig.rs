@@ -641,7 +641,7 @@ fn wildcard(pattern: &str, text: &str) -> bool {
 }
 
 /// `*` and `?` wildcards, case-sensitive.
-fn glob(pattern: &str, text: &str) -> bool {
+pub(crate) fn glob(pattern: &str, text: &str) -> bool {
     let p: Vec<char> = pattern.chars().collect();
     let s: Vec<char> = text.chars().collect();
     let (mut i, mut j, mut star, mut mark) = (0, 0, None, 0);

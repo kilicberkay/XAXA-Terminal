@@ -121,6 +121,7 @@
   "err.snippet.invalidId": "Ungültige Befehls-ID",
   "err.snippet.max": "Es können höchstens {max} Befehle gespeichert werden",
   "err.snippet.name": "Der Befehlsname muss 1–60 Zeichen lang sein",
+  "err.ssh.hostCertificate": "SSH-Hostzertifikat ungültig. Hostnamen, Gültigkeitsdauer und Zertifizierungsstelle prüfen.",
   "err.ssh.aborted": "Der Verbindungsversuch wurde unterbrochen",
   "err.ssh.agentConnect": "Verbindung zum SSH-Agenten fehlgeschlagen: {error}",
   "err.ssh.agentError": "SSH-Agent-Fehler: {error}",

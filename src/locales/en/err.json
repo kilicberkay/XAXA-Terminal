@@ -121,6 +121,7 @@
   "err.snippet.invalidId": "Invalid command ID",
   "err.snippet.max": "At most {max} commands can be saved",
   "err.snippet.name": "Command name must be 1–60 characters",
+  "err.ssh.hostCertificate": "SSH host certificate verification failed. Check the host name, validity period and trusted authority.",
   "err.ssh.aborted": "The connection attempt was interrupted",
   "err.ssh.agentConnect": "Couldn't connect to the SSH agent: {error}",
   "err.ssh.agentError": "SSH agent error: {error}",

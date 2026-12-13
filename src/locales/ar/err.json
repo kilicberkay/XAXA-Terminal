@@ -121,6 +121,7 @@
   "err.snippet.invalidId": "معرّف الأمر غير صالح",
   "err.snippet.max": "يمكن حفظ {max} أمرًا كحد أقصى",
   "err.snippet.name": "يجب أن يتكون اسم الأمر من 1 إلى 60 حرفًا",
+  "err.ssh.hostCertificate": "فشل التحقق من شهادة خادم SSH. تحقق من اسم الخادم وفترة الصلاحية والجهة الموثوقة.",
   "err.ssh.aborted": "تمت مقاطعة محاولة الاتصال",
   "err.ssh.agentConnect": "تعذّر الاتصال بوكيل SSH: {error}",
   "err.ssh.agentError": "خطأ في وكيل SSH: {error}",

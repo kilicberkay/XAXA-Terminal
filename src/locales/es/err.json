@@ -121,6 +121,7 @@
   "err.snippet.invalidId": "ID de comando no válido",
   "err.snippet.max": "Se pueden guardar como máximo {max} comandos",
   "err.snippet.name": "El nombre del comando debe tener entre 1 y 60 caracteres",
+  "err.ssh.hostCertificate": "No se pudo verificar el certificado SSH. Comprueba el nombre del servidor, la vigencia y la autoridad de confianza.",
   "err.ssh.aborted": "Se interrumpió el intento de conexión",
   "err.ssh.agentConnect": "No se pudo conectar con el agente SSH: {error}",
   "err.ssh.agentError": "Error del agente SSH: {error}",

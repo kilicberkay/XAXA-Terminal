@@ -31,6 +31,7 @@ pub const DENIED: &str = "denied";
 
 #[derive(Clone, Default)]
 pub struct Opts {
+    pub host_ca: Option<PrivateKey>,
     pub user: String,
     pub password: String,
     pub user_key: Option<PublicKey>,
@@ -200,7 +201,17 @@ impl TestServer {
         ] {
             methods.push(m);
         }
+        let mut certificates = Vec::new();
+        if let Some(ca) = &opts.host_ca {
+            use russh::keys::ssh_key::certificate::{Builder, CertType};
+            let mut builder =
+                Builder::new(vec![2; 32], host_key.key_data().clone(), 0, u64::MAX).unwrap();
+            builder.cert_type(CertType::Host).unwrap();
+            builder.valid_principal("127.0.0.1").unwrap();
+            certificates.push(builder.sign(ca).unwrap());
+        }
         let config = Arc::new(server::Config {
+            certificates,
             keys: vec![key],
             methods,
             auth_rejection_time: std::time::Duration::ZERO,
