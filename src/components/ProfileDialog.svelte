@@ -52,6 +52,7 @@
 
   const init = untrack(() => profile);
   const src = untrack(() => profile ?? draft);
+  const initialLine = src?.telnet?.rfc2217 ?? src?.serial;
   let open = $state(true);
   let busy = $state(false);
   let tried = $state(false);
@@ -165,13 +166,14 @@
     ftpActive: src?.ftpActive ?? false,
     ftpLatin1: src?.ftpLatin1 ?? false,
     autoLog: src?.autoLog ?? false,
+    rfc2217: !!src?.telnet?.rfc2217,
     telnetType: src?.telnet?.ttype ?? "",
     telnetUser: src?.telnet?.user ?? "",
-    serialBaud: src?.serial?.baud ?? 115200,
-    serialDataBits: src?.serial?.dataBits ?? SERIAL_DEFAULTS.dataBits,
-    serialParity: (src?.serial?.parity ?? SERIAL_DEFAULTS.parity) as SerialParity,
-    serialStopBits: src?.serial?.stopBits ?? SERIAL_DEFAULTS.stopBits,
-    serialFlowControl: (src?.serial?.flowControl ?? SERIAL_DEFAULTS.flowControl) as SerialFlowControl,
+    serialBaud: initialLine?.baud ?? 115200,
+    serialDataBits: initialLine?.dataBits ?? SERIAL_DEFAULTS.dataBits,
+    serialParity: (initialLine?.parity ?? SERIAL_DEFAULTS.parity) as SerialParity,
+    serialStopBits: initialLine?.stopBits ?? SERIAL_DEFAULTS.stopBits,
+    serialFlowControl: (initialLine?.flowControl ?? SERIAL_DEFAULTS.flowControl) as SerialFlowControl,
     s3Endpoint: src?.s3?.endpoint ?? (src?.protocol === "s3" ? (src.host ?? "") : ""),
     awsProfile: src?.s3?.credentialsProfile ?? "",
     s3Region: src?.s3?.region ?? "us-east-1",
@@ -820,6 +822,13 @@
           s3Host = s3EndpointTrim.replace(/^https?:\/\//i, "").split("/")[0] || s3EndpointTrim;
         }
       }
+      const line = {
+        baud: Math.max(1, Math.trunc(Number(f.serialBaud) || 115200)),
+        dataBits: f.serialDataBits,
+        parity: f.serialParity,
+        stopBits: f.serialStopBits,
+        flowControl: f.serialFlowControl,
+      };
       const saved = await api.profileSave(
         {
           id: f.id,
@@ -832,19 +841,12 @@
           auth: isSsh ? f.auth : "password",
           keyPath: isSsh && f.auth === "key" ? f.keyPath.trim() || (pendingImportPath ?? null) : null,
           certPath: isSsh && f.auth === "key" ? f.certPath.trim() || null : null,
-          ...(f.protocol === "telnet" && (f.telnetType.trim() || f.telnetUser.trim())
-            ? { telnet: { ttype: f.telnetType.trim(), user: f.telnetUser.trim() } } : {}),
-          ...(isSerial
-            ? {
-                serial: {
-                  baud: Math.max(1, Math.trunc(Number(f.serialBaud) || 115200)),
-                  dataBits: f.serialDataBits,
-                  parity: f.serialParity,
-                  stopBits: f.serialStopBits,
-                  flowControl: f.serialFlowControl,
-                },
-              }
-            : {}),
+          ...(f.protocol === "telnet" && (f.telnetType.trim() || f.telnetUser.trim() || f.rfc2217)
+            ? { telnet: {
+                ttype: f.telnetType.trim(), user: f.telnetUser.trim(),
+                ...(f.rfc2217 ? { rfc2217: line } : {}),
+              } } : {}),
+          ...(isSerial ? { serial: line } : {}),
           ...(isS3
             ? {
                 s3: {
@@ -1195,8 +1197,9 @@
           <label class="label" for="pf-env-user">{t("profile.username")} (NEW-ENVIRON USER)</label>
           <input id="pf-env-user" class="field" maxlength="64" autocomplete="off" bind:value={f.telnetUser} />
         </div>
+        <label class="check col-span-6"><input type="checkbox" bind:checked={f.rfc2217} /> RFC 2217</label>
       {/if}
-      {#if isSerial}
+      {#if isSerial || (f.protocol === "telnet" && f.rfc2217)}
         <div class="col-span-2">
           <label class="label" for="pf-baud">{t("sidebar.serialBaud")}</label>
           <input id="pf-baud" class="field font-mono" dir="ltr" type="number" min="1" list="pf-bauds" bind:value={f.serialBaud} />
@@ -1230,7 +1233,8 @@
             </select>
           </div>
         </div>
-      {:else}
+      {/if}
+      {#if !isSerial}
         <div class="col-span-2">
           <label class="label" for="pf-port">{t("profile.port")}</label>
           <input

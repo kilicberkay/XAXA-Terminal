@@ -105,6 +105,7 @@
   "err.profile.username": "Nama pengguna harus 1–64 karakter",
   "err.serial.invalidBaud": "Baud rate tidak valid.",
   "err.serial.invalidPort": "Port serial tidak valid.",
+  "err.serial.rfc2217": "Server tidak mengonfirmasi pengaturan RFC 2217.",
   "err.serial.invalidSettings": "Pengaturan jalur serial tidak valid.",
   "err.serial.list": "Port serial tidak dapat didaftar: {error}",
   "err.serial.open": "Port serial tidak dapat dibuka: {error}",

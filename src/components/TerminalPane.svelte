@@ -688,10 +688,14 @@
     if (serial || telnet) {
       const children = [control(telnet ? "BRK" : "BREAK (250 ms)", "break")];
       if (telnet) children.push(control("AYT", "ayt"), control("IP", "ip"));
-      if (serial) {
+      const remoteId = ownSource?.kind === "telnet" ? ownSource.profileId : tab.telnet?.profileId;
+      const line = telnet ? app.profiles.find((p) => p.id === remoteId)?.telnet?.rfc2217 : tab.serial;
+      if (serial || (telnet && line)) {
         children.push(control("DTR ↑", { dtr: true }), control("DTR ↓", { dtr: false }));
-        if (tab.serial?.flowControl !== "hardware")
+        if (line?.flowControl !== "hardware")
           children.push(control("RTS ↑", { rts: true }), control("RTS ↓", { rts: false }));
+      }
+      if (serial) {
         children.push(
           { label: t("termMenu.reopen"), icon: autoReopen ? "check" : "refresh", sep: true, run: () => { autoReopen = !autoReopen; retryingSerial = false; } },
           { label: t("termMenu.hex"), icon: serialHex ? "check" : "terminal", run: () => (serialHex = !serialHex) },

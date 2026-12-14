@@ -107,7 +107,7 @@ export interface Profile {
   notes?: string;
   /** Serial port settings when protocol is "serial" */
   serial?: SerialProfileConfig | null;
-  telnet?: { ttype: string; user: string } | null;
+  telnet?: { ttype: string; user: string; rfc2217?: SerialProfileConfig } | null;
   /** S3 / S3-compatible settings when protocol is "s3" */
   s3?: S3Config | null;
   /** WebDAV base path when protocol is "webdav" or "webdavs" */

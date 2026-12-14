@@ -105,6 +105,7 @@
   "err.profile.username": "Username must be 1–64 characters",
   "err.serial.invalidBaud": "Invalid baud rate.",
   "err.serial.invalidPort": "Invalid serial port.",
+  "err.serial.rfc2217": "The server did not confirm the RFC 2217 settings.",
   "err.serial.invalidSettings": "Invalid serial line settings.",
   "err.serial.list": "Serial ports could not be listed: {error}",
   "err.serial.open": "Serial port could not be opened: {error}",
