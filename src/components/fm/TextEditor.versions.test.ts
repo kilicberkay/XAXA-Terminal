@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FileVersionInput, Profile } from "../../lib/api";
 import { app } from "../../lib/app.svelte";
+import { recordFileEdit } from "../../lib/fileEdits";
 import { history, resetHistory } from "../../lib/history.svelte";
 import { settings } from "../../lib/settings.svelte";
 import { toasts } from "../../lib/toast.svelte";
@@ -313,5 +314,16 @@ describe("pre-write read edge cases", () => {
     finish();
     await flush();
     expect(puts(ipc)).toMatchObject([{ before: "a=1\n", after: "a=2\n" }]);
+  });
+
+  it("closing the editor ends its session: the server text it saved over is not kept in memory", async () => {
+    const { ipc, rerender } = await setup(ftp);
+    await editTo("a=2\n");
+    await save(ftp);
+    const sessionId = puts(ipc)[0].sessionId;
+    await rerender({ open: false });
+    // A save reported for the ended session starts from its own before, not the one the editor kept
+    await recordFileEdit({ sessionId, protocol: "ftp", profileId: "p1", host: HOST, path: PATH, before: "x\n", after: "y\n", sudo: false });
+    expect(puts(ipc).at(-1)).toMatchObject({ before: "x\n", after: "y\n" });
   });
 });

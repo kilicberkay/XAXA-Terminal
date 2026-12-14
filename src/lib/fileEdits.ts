@@ -116,7 +116,9 @@ export async function restoreFile(
 ): Promise<boolean> {
   const rfs = remoteFs(v.protocol, connId);
   const unreadable = seen.state === "unreadable";
-  if (v.sudo || !checksBaseline(v.protocol)) {
+  // SFTP has no "create only if still missing" write: a file recreated meanwhile is caught by reading first, like FTP
+  const readFirst = v.sudo || !checksBaseline(v.protocol) || (v.protocol === "sftp" && seen.state === "missing");
+  if (readFirst) {
     // An unreadable file cannot be compared: the user confirmed replacing it as it is
     if (!unreadable) {
       const now = await readCurrent(rfs, v.path).catch((err: unknown) => {

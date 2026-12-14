@@ -4,7 +4,9 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { version } from "../../package.json";
+import type { FileVersionMeta } from "../lib/api";
 import { app } from "../lib/app.svelte";
+import { canRestore, history } from "../lib/history.svelte";
 import { loadLocale } from "../lib/i18n.svelte";
 import { settings, TERMINAL_SCHEMES, type Settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
@@ -699,6 +701,21 @@ describe("SettingsDialog", () => {
     expect(toasts.at(-1)).toMatchObject({ kind: "success", message: "File versions cleared" });
     expect(document.getElementById("st-versions-stats")?.textContent).toBe("No versions kept");
     expect(btn("Clear versions…").disabled).toBe(true);
+  });
+
+  it("Files: clearing versions also takes Restore off the history entries that pointed to them", async () => {
+    mockApi({ versions_list: () => [{ id: "v1", beforeBytes: 10, afterBytes: 0 }], versions_clear: () => {} });
+    history.versions = { v1: { id: "v1" } as FileVersionMeta };
+    const edit = { id: "e1", at: 1, type: "file.edit" as const, label: "a.conf", restore: { kind: "fileVersion" as const, versionId: "v1" } };
+    expect(canRestore(edit, [edit])).toBe(true);
+    render(SettingsDialog);
+    await openCat("Files & Transfers");
+    await flush();
+    await fireEvent.click(btn("Clear versions…"));
+    await tick();
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Clear file versions" })).getByRole("button", { name: "Clear" }));
+    await flush();
+    expect(canRestore(edit, [edit])).toBe(false);
   });
 
   it("Files: a failed clear shows the error and keeps the count", async () => {
