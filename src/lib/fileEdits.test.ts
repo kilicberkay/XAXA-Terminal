@@ -226,11 +226,12 @@ describe("profileConnection", () => {
 });
 
 describe("restoreFile", () => {
-  const version = (extra: Partial<FileVersion> = {}): FileVersion & { protocol: "sftp" | "ftp" | "s3" | "webdav" } => ({
+  type Proto = "sftp" | "ftp" | "s3" | "webdav";
+  const version = ({ protocol = "ftp", ...extra }: Partial<Omit<FileVersion, "protocol">> & { protocol?: Proto } = {}): FileVersion & { protocol: Proto } => ({
     id: "v1",
     sessionId: "s1",
     profileId: "p1",
-    protocol: "ftp",
+    protocol,
     host: HOST,
     path: PATH,
     before: "port=1\r\n",
@@ -245,7 +246,6 @@ describe("restoreFile", () => {
     added: 1,
     removed: 1,
     ...extra,
-    protocol: (extra.protocol ?? "ftp") as "sftp" | "ftp" | "s3" | "webdav",
   });
   const entry = (): import("./history.svelte").HistoryEvent => ({
     id: "e1",
