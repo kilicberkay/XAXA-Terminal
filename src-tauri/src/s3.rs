@@ -804,16 +804,39 @@ fn result_field(xml: &str, field: &str) -> CmdResult<String> {
     let mut reader = Reader::from_str(xml);
     let mut value = String::new();
     let mut inside = false;
+    let mut depth = 0usize;
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) => inside = e.local_name().as_ref() == field,
+            Ok(Event::Start(e)) => {
+                if inside {
+                    break;
+                }
+                if depth == 1 && e.local_name().as_ref() == field {
+                    if !value.is_empty() {
+                        break;
+                    }
+                    inside = true;
+                }
+                depth += 1;
+            }
+            Ok(Event::Empty(e)) if inside || (depth == 1 && e.local_name().as_ref() == field) => {
+                break;
+            }
             Ok(Event::Text(e)) if inside => value.push_str(&e.xml10_content()),
             Ok(Event::GeneralRef(e)) if inside => push_xml_ref(&mut value, &e),
-            Ok(Event::End(_)) if inside && !value.trim().is_empty() => return Ok(value),
-            Ok(Event::Eof) | Err(_) => return Err("err.fs.invalidPath".into()),
+            Ok(Event::End(_)) => {
+                if inside && value.trim().is_empty() {
+                    break;
+                }
+                inside = false;
+                depth = depth.saturating_sub(1);
+            }
+            Ok(Event::Eof) if depth == 0 && !value.is_empty() => return Ok(value),
+            Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
     }
+    Err("err.fs.invalidPath".into())
 }
 
 async fn s3_xml(resp: reqwest::Response, root: &str) -> CmdResult<String> {
@@ -1875,6 +1898,18 @@ mod tests {
         );
         assert!(check_s3_result(StatusCode::OK, "<CopyObjectResult>", "CopyObjectResult").is_err());
         for root in ["CopyObjectResult", "CompleteMultipartUploadResult"] {
+            for body in [
+                "",
+                "<ETag></ETag>başka",
+                "<Other><ETag>ok</ETag></Other>",
+                "<ETag>ok</ETag><ETag>iki</ETag>",
+            ] {
+                assert!(
+                    check_s3_result(StatusCode::OK, &format!("<{root}>{body}</{root}>"), root)
+                        .is_err(),
+                    "{body}"
+                );
+            }
             assert!(check_s3_result(StatusCode::OK, &format!("<{root}/>"), root).is_err());
             assert!(
                 check_s3_result(
