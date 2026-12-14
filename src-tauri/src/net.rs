@@ -62,8 +62,8 @@ async fn connect_addrs(addrs: Vec<SocketAddr>) -> io::Result<TcpStream> {
     }
 }
 
-/// A one-request-per-connection HTTP server for tests of the HTTP protocols (S3, WebDAV): `respond` gets the
-/// request head (request line and headers) and returns the status code and body. Returns the base URL.
+/// S3 ve WebDAV testlerinde bağlantı başına bir istek alır. Yanıt öncesi Content-Length ile
+/// belirtilen gövdeyi de okur, aksi halde okunmamış veri bağlantının sıfırlanmasına yol açar.
 #[cfg(test)]
 pub(crate) async fn http_stub<F>(respond: F) -> String
 where
@@ -79,10 +79,31 @@ where
             tokio::spawn(async move {
                 let mut head = Vec::new();
                 let mut buf = [0u8; 4096];
-                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                let start = loop {
+                    if let Some(end) = head.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break end + 4;
+                    }
+                    if head.len() >= 64 * 1024 {
+                        return;
+                    }
                     match sock.read(&mut buf).await {
                         Ok(0) | Err(_) => return,
                         Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                };
+                let length = String::from_utf8_lossy(&head[..start])
+                    .lines()
+                    .filter_map(|line| line.split_once(':'))
+                    .find(|(key, _)| key.eq_ignore_ascii_case("content-length"))
+                    .map_or(0, |(_, value)| value.trim().parse::<usize>().unwrap());
+                if length > 16 * 1024 * 1024 {
+                    return;
+                }
+                let read = head.len();
+                if read < start + length {
+                    head.resize(start + length, 0);
+                    if sock.read_exact(&mut head[read..]).await.is_err() {
+                        return;
                     }
                 }
                 let (status, body) = respond(&String::from_utf8_lossy(&head));

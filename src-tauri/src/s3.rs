@@ -1932,7 +1932,19 @@ mod tests {
             assert!(request.starts_with("POST "));
             assert!(request.contains("content-md5:"));
             assert!(request.contains("x-amz-security-token: temporary"));
-            match count.fetch_add(1, Ordering::SeqCst) {
+            let attempt = count.fetch_add(1, Ordering::SeqCst);
+            let (_, body) = request.split_once("\r\n\r\n").unwrap();
+            assert!(body.ends_with("</Delete>"));
+            assert_eq!(
+                body.matches("<Object>").count(),
+                if attempt < 3 { 1000 } else { 1 }
+            );
+            assert!(body.contains(if attempt < 3 {
+                "a&amp;999"
+            } else {
+                "a&amp;1000"
+            }));
+            match attempt {
                 0 => (429, String::new()),
                 1 => (503, String::new()),
                 _ => (200, "<DeleteResult/>".into()),
