@@ -1,6 +1,9 @@
 {
   "externalEdit.uploaded": "{name} auf den Server hochgeladen",
+  "externalEdit.conflict": "{name} wurde auf dem Server geändert, Ihre Änderung wurde nicht hochgeladen. Prüfen Sie die Unterschiede vor dem Speichern.",
   "externalEdit.error": "Fehler bei der externen Bearbeitung",
   "externalEdit.openFailed": "Im externen Editor konnte nicht geöffnet werden: {error}",
-  "externalEdit.stopFailed": "Beenden nicht möglich: {error}"
+  "externalEdit.stopFailed": "Beenden nicht möglich: {error}",
+  "externalEdit.blocked": "{name} wurde auf dem Server geändert. Automatisches Hochladen gestoppt: Serverkopie überschreiben oder Bearbeitung beenden.",
+  "externalEdit.overwriteFailed": "Überschreiben fehlgeschlagen: {error}"
 }

@@ -783,7 +783,7 @@ export interface ServerStats {
   ports?: { port: number; bind: string; process: string | null }[];
 }
 
-export type ExternalEditStatus = "opened" | "draft" | "offline" | "uploading" | "uploaded" | "error" | "closed";
+export type ExternalEditStatus = "opened" | "draft" | "offline" | "uploading" | "uploaded" | "conflict" | "blocked" | "error" | "closed";
 
 export interface ExternalEditPreview {
   baseline: string;
@@ -792,12 +792,22 @@ export interface ExternalEditPreview {
   issue: string | null;
 }
 
+/** A text save that can be kept as a file version: the server content before and after it (each ≤ 5 MiB, no NUL) */
+export interface ExternalEditCapture {
+  before: string;
+  after: string;
+}
+
 export interface ExternalEditEvent {
   editId: string;
   connId: string;
   remotePath: string;
   status: ExternalEditStatus;
   message: string | null;
+  /** Only on "uploaded"; null for binary or oversized files */
+  capture: ExternalEditCapture | null;
+  /** "uploaded" without a capture because a side is over the 5 MiB version limit (not binary) */
+  tooLarge: boolean;
 }
 
 /** The vault was locked (manually, on timeout or from another window) */
@@ -1299,6 +1309,8 @@ export const api = {
     invoke<string>("external_edit_open", { connId, remotePath, editor, ...(review && { review }) }),
   externalEditPreview: (editId: string) => invoke<ExternalEditPreview>("external_edit_preview", { editId }),
   externalEditSaveReview: (editId: string, draft: string) => invoke<void>("external_edit_save_review", { editId, draft }),
+  /** A blocked auto edit (server copy changed, no text to diff): uploads the local copy anyway and resumes auto upload */
+  externalEditOverwrite: (editId: string) => invoke<void>("external_edit_overwrite", { editId }),
   /** Stops watching and deletes the temp file */
   externalEditStop: (editId: string) => invoke<void>("external_edit_stop", { editId }),
 };

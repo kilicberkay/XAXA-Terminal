@@ -1,6 +1,9 @@
 {
   "externalEdit.uploaded": "{name} enviado ao servidor",
+  "externalEdit.conflict": "{name} mudou no servidor, então sua edição não foi enviada. Revise as diferenças antes de salvar.",
   "externalEdit.error": "erro na edição externa",
   "externalEdit.openFailed": "Não foi possível abrir no editor externo: {error}",
-  "externalEdit.stopFailed": "Não foi possível parar: {error}"
+  "externalEdit.stopFailed": "Não foi possível parar: {error}",
+  "externalEdit.blocked": "{name} mudou no servidor. O envio automático foi interrompido: sobrescreva a cópia do servidor ou pare de editar.",
+  "externalEdit.overwriteFailed": "Não foi possível sobrescrever: {error}"
 }

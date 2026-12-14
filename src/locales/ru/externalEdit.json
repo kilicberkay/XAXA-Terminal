@@ -1,6 +1,9 @@
 {
   "externalEdit.uploaded": "{name} загружен на сервер",
+  "externalEdit.conflict": "{name} изменён на сервере, поэтому ваша правка не загружена. Проверьте различия перед сохранением.",
   "externalEdit.error": "ошибка внешнего редактирования",
   "externalEdit.openFailed": "Не удалось открыть во внешнем редакторе: {error}",
-  "externalEdit.stopFailed": "Не удалось остановить: {error}"
+  "externalEdit.stopFailed": "Не удалось остановить: {error}",
+  "externalEdit.blocked": "{name} изменён на сервере. Автозагрузка остановлена: перезапишите копию на сервере или прекратите редактирование.",
+  "externalEdit.overwriteFailed": "Не удалось перезаписать: {error}"
 }

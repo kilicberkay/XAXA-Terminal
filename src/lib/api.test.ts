@@ -356,6 +356,7 @@ const cases: Case[] = [
   ["externalEditOpen", ["c1", "/f", null, true], "external_edit_open", { connId: "c1", remotePath: "/f", editor: null, review: true }],
   ["externalEditPreview", ["e1"], "external_edit_preview", { editId: "e1" }],
   ["externalEditSaveReview", ["e1", "draft"], "external_edit_save_review", { editId: "e1", draft: "draft" }],
+  ["externalEditOverwrite", ["e1"], "external_edit_overwrite", { editId: "e1" }],
   ["externalEditStop", ["e1"], "external_edit_stop", { editId: "e1" }],
 ];
 

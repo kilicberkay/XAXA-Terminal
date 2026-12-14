@@ -1,8 +1,10 @@
 // Remote files open in an external editor: status comes from the external-edit event; removed from the list on "closed".
-import { api, onExternalEdit, type ExternalEditStatus } from "./api";
+import { api, onExternalEdit, type ExternalEditEvent, type ExternalEditStatus } from "./api";
 import { settings } from "./settings.svelte";
 import { t } from "./i18n.svelte";
 import { errorText, toast } from "./toast.svelte";
+import { app, connTarget } from "./app.svelte";
+import { endFileEdit, recordFileEdit, recordTooLargeEdit } from "./fileEdits";
 
 export interface ExternalEdit {
   editId: string;
@@ -15,6 +17,8 @@ export interface ExternalEdit {
   savedAt: number | null;
   review?: true;
   offline?: true;
+  /** The server copy changed, nothing was uploaded: the list opens the review once and clears this */
+  conflict?: true;
 }
 
 export const externalEdits = $state<ExternalEdit[]>([]);
@@ -25,6 +29,7 @@ const recentlyClosed = new Set<string>();
 const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1) || p;
 
 function markClosed(editId: string): void {
+  endFileEdit(editId);
   recentlyClosed.add(editId);
   if (recentlyClosed.size > MAX_CLOSED) {
     const oldest = recentlyClosed.values().next().value;
@@ -35,6 +40,17 @@ function markClosed(editId: string): void {
 function remove(editId: string): void {
   const i = externalEdits.findIndex((x) => x.editId === editId);
   if (i >= 0) externalEdits.splice(i, 1);
+}
+
+/** An uploaded save becomes the session's file version (raw server texts, as the backend read and wrote them) */
+function keepVersion(e: ExternalEditEvent): void {
+  const file = { sessionId: e.editId, host: connTarget(e.connId), path: e.remotePath };
+  const c = e.capture;
+  if (typeof c?.before === "string" && typeof c.after === "string") {
+    const profileId = app.connections[e.connId]?.profileId ?? null;
+    void recordFileEdit({ ...file, protocol: "sftp", profileId, before: c.before, after: c.after, sudo: false });
+  } else if (e.tooLarge) void recordTooLargeEdit(file);
+  // Binary: not kept and not recorded
 }
 
 function listen(): Promise<unknown> {
@@ -50,16 +66,24 @@ function listen(): Promise<unknown> {
       externalEdits.push({ ...e, status: e.status, name: nameOf(e.remotePath), savedAt: null });
       x = externalEdits[externalEdits.length - 1];
     }
+    const wasBlocked = x.status === "blocked";
     x.status = e.status;
     // On reconnect the backend moves the edit to the new connection and sends "draft".
     x.connId = e.connId;
-    if (e.status === "draft" || e.status === "offline") x.review = true;
+    if (e.status === "draft" || e.status === "offline" || e.status === "conflict") x.review = true;
     if (e.status === "offline") x.offline = true;
     else delete x.offline;
     x.message = e.message === null ? null : errorText(e.message);
     if (e.status === "uploaded") {
       x.savedAt = Date.now();
       toast(t("externalEdit.uploaded", { name: x.name }), "success", 2000);
+      keepVersion(e);
+    } else if (e.status === "conflict") {
+      x.conflict = true;
+      toast(t("externalEdit.conflict", { name: x.name }), "info", 6000);
+    } else if (e.status === "blocked") {
+      // Re-sent after a failed overwrite: one toast per block
+      if (!wasBlocked) toast(t("externalEdit.blocked", { name: x.name }), "info", 8000);
     } else if (e.status === "error") {
       toast(t("session.labeledError", { label: x.name, error: x.message ?? t("externalEdit.error") }), "error");
     }
@@ -87,6 +111,15 @@ export async function openExternal(connId: string, remotePath: string, review?: 
     }
   } catch (e) {
     toast(t("externalEdit.openFailed", { error: errorText(e) }), "error");
+  }
+}
+
+/** A blocked edit: the user confirmed replacing the changed server copy; auto upload resumes. Never throws. */
+export async function overwriteExternal(editId: string): Promise<void> {
+  try {
+    await api.externalEditOverwrite(editId);
+  } catch (e) {
+    toast(t("externalEdit.overwriteFailed", { error: errorText(e) }), "error");
   }
 }
 

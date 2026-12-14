@@ -1,6 +1,9 @@
 {
   "externalEdit.uploaded": "{name} 已上传到服务器",
+  "externalEdit.conflict": "{name} 已在服务器上被修改，因此你的编辑未上传。请在保存前查看差异。",
   "externalEdit.error": "外部编辑错误",
   "externalEdit.openFailed": "无法在外部编辑器中打开：{error}",
-  "externalEdit.stopFailed": "无法停止：{error}"
+  "externalEdit.stopFailed": "无法停止：{error}",
+  "externalEdit.blocked": "{name} 已在服务器上更改。自动上传已停止：请覆盖服务器副本或停止编辑。",
+  "externalEdit.overwriteFailed": "无法覆盖：{error}"
 }

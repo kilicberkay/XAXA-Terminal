@@ -1,6 +1,9 @@
 {
   "externalEdit.uploaded": "{name} uploaded to the server",
+  "externalEdit.conflict": "{name} changed on the server, so your edit was not uploaded. Review the differences before saving.",
   "externalEdit.error": "external editing error",
   "externalEdit.openFailed": "Couldn't open in external editor: {error}",
-  "externalEdit.stopFailed": "Couldn't stop: {error}"
+  "externalEdit.stopFailed": "Couldn't stop: {error}",
+  "externalEdit.blocked": "{name} changed on the server. Automatic upload stopped: overwrite the server copy or stop editing.",
+  "externalEdit.overwriteFailed": "Couldn't overwrite: {error}"
 }

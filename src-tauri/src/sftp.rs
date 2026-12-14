@@ -1795,13 +1795,16 @@ pub(crate) async fn write_file(s: &SftpSession, path: String, data: &[u8]) -> Cm
     write_via_temp(s, &path, &mut &data[..], None, None).await
 }
 
+/// Streams at most `limit` bytes to `path`. With a baseline (a canonical path), the target must still hold it right
+/// before the final rename, otherwise nothing is replaced and the error is `err.editor.conflict`.
 pub(crate) async fn write_stream<R: AsyncRead + Unpin>(
     s: &SftpSession,
     path: &str,
     src: &mut R,
     limit: u64,
+    baseline: Option<Baseline<'_>>,
 ) -> CmdResult<()> {
-    write_via_temp(s, path, src, None, Some(limit)).await
+    write_via_temp(s, path, src, baseline.map(|b| (path, b)), Some(limit)).await
 }
 
 pub(crate) async fn write_reviewed_text(
@@ -1815,10 +1818,60 @@ pub(crate) async fn write_reviewed_text(
         s,
         path,
         &mut draft.as_bytes(),
-        Some((target, baseline)),
+        Some((target, Baseline::Text(baseline))),
         None,
     )
     .await
+}
+
+/// What a write's target must still hold right before it is replaced.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Baseline<'a> {
+    /// The exact text (built-in editor, review save, external edit of a text file within the version limit)
+    Text(&'a str),
+    /// Size and FNV-1a hash of the bytes (external edit of a binary or large file)
+    Hash { len: u64, hash: u64 },
+}
+
+pub(crate) const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+
+pub(crate) fn fnv(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Size and FNV-1a hash of a remote file; at most `cap + 1` bytes are read (a bigger file differs anyway).
+pub(crate) async fn fingerprint(s: &SftpSession, path: &str, cap: u64) -> CmdResult<(u64, u64)> {
+    let mut file = s
+        .open(path)
+        .await
+        .map_err(sftp_err)?
+        .take(cap.saturating_add(1));
+    let (mut len, mut hash) = (0u64, FNV_OFFSET);
+    let mut buf = vec![0; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).await.map_err(io_err)?;
+        if n == 0 {
+            return Ok((len, hash));
+        }
+        hash = fnv(hash, &buf[..n]);
+        len += n as u64;
+    }
+}
+
+/// Whether `target` still holds the baseline. A text baseline is not held by a file that is no longer text or too big.
+async fn holds(s: &SftpSession, target: &str, baseline: Baseline<'_>) -> CmdResult<bool> {
+    match baseline {
+        Baseline::Text(text) => match read_text(s, target).await {
+            Ok(now) => Ok(now == text),
+            Err(e) if e == "err.sftp.notText" || e == "err.sftp.tooBig" => Ok(false),
+            Err(e) => Err(e),
+        },
+        Baseline::Hash { len, hash } => Ok(fingerprint(s, target, len).await? == (len, hash)),
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1929,7 +1982,7 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
     s: &SftpSession,
     path: &str,
     src: &mut R,
-    expected: Option<(&str, &str)>,
+    expected: Option<(&str, Baseline<'_>)>,
     limit: Option<u64>,
 ) -> CmdResult<()> {
     let (target, meta) = write_target(s, path, false).await?;
@@ -1998,9 +2051,10 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
                 )
                 .await;
         }
+        // Checked right before the rename: a change made while the temp file was written is not overwritten
         if let Some((_, baseline)) = expected
             && (s.canonicalize(path).await.map_err(sftp_err)? != target
-                || read_text(s, &target).await? != baseline)
+                || !holds(s, &target, baseline).await?)
         {
             return Err("err.editor.conflict".into());
         }
@@ -5089,6 +5143,269 @@ mod tests {
                 ("/d/a".into(), Some(42), Some(1001)),
                 ("/d/b".into(), Some(42), Some(1002)),
             ]
+        );
+    }
+
+    /// In-memory SFTP server with file contents (no extensions: renames go through plain RENAME). `race` is written to
+    /// its path when the first WRITE reaches another file: a client changing the target while a temp file uploads.
+    struct MemSftp {
+        files: Arc<Mutex<std::collections::BTreeMap<String, Vec<u8>>>>,
+        race: Option<(String, Vec<u8>)>,
+    }
+
+    impl russh_sftp::server::Handler for MemSftp {
+        type Error = StatusCode;
+
+        fn unimplemented(&self) -> StatusCode {
+            StatusCode::OpUnsupported
+        }
+
+        async fn open(
+            &mut self,
+            id: u32,
+            path: String,
+            flags: OpenFlags,
+            _: FileAttributes,
+        ) -> Result<russh_sftp::protocol::Handle, StatusCode> {
+            let mut files = self.files.lock().unwrap();
+            if flags.contains(OpenFlags::CREATE) {
+                if flags.contains(OpenFlags::EXCLUDE) && files.contains_key(&path) {
+                    return Err(StatusCode::Failure);
+                }
+                files.entry(path.clone()).or_default();
+            } else if !files.contains_key(&path) {
+                return Err(StatusCode::NoSuchFile);
+            }
+            Ok(russh_sftp::protocol::Handle {
+                id,
+                handle: path.into(),
+            })
+        }
+
+        async fn close(
+            &mut self,
+            id: u32,
+            _: russh_sftp::protocol::SftpHandle,
+        ) -> Result<Status, StatusCode> {
+            Ok(ok_status(id))
+        }
+
+        async fn read(
+            &mut self,
+            id: u32,
+            handle: russh_sftp::protocol::SftpHandle,
+            offset: u64,
+            len: u32,
+        ) -> Result<russh_sftp::protocol::Data, StatusCode> {
+            let path = String::from_utf8_lossy(handle.as_ref()).into_owned();
+            let files = self.files.lock().unwrap();
+            let data = files.get(&path).ok_or(StatusCode::NoSuchFile)?;
+            let start = (offset as usize).min(data.len());
+            if start == data.len() {
+                return Err(StatusCode::Eof);
+            }
+            let end = (start + len as usize).min(data.len());
+            Ok(russh_sftp::protocol::Data {
+                id,
+                data: data[start..end].to_vec(),
+            })
+        }
+
+        async fn write(
+            &mut self,
+            id: u32,
+            handle: russh_sftp::protocol::SftpHandle,
+            offset: u64,
+            data: Vec<u8>,
+        ) -> Result<Status, StatusCode> {
+            let path = String::from_utf8_lossy(handle.as_ref()).into_owned();
+            let mut files = self.files.lock().unwrap();
+            if self.race.as_ref().is_some_and(|(p, _)| *p != path)
+                && let Some((p, theirs)) = self.race.take()
+            {
+                files.insert(p, theirs);
+            }
+            let file = files.get_mut(&path).ok_or(StatusCode::NoSuchFile)?;
+            let end = offset as usize + data.len();
+            if file.len() < end {
+                file.resize(end, 0);
+            }
+            file[offset as usize..end].copy_from_slice(&data);
+            Ok(ok_status(id))
+        }
+
+        async fn stat(
+            &mut self,
+            id: u32,
+            path: String,
+        ) -> Result<russh_sftp::protocol::Attrs, StatusCode> {
+            let files = self.files.lock().unwrap();
+            let data = files.get(&path).ok_or(StatusCode::NoSuchFile)?;
+            Ok(russh_sftp::protocol::Attrs {
+                id,
+                attrs: FileAttributes {
+                    size: Some(data.len() as u64),
+                    permissions: Some(0o100644),
+                    ..Default::default()
+                },
+            })
+        }
+
+        async fn lstat(
+            &mut self,
+            id: u32,
+            path: String,
+        ) -> Result<russh_sftp::protocol::Attrs, StatusCode> {
+            self.stat(id, path).await
+        }
+
+        async fn setstat(
+            &mut self,
+            id: u32,
+            _: String,
+            _: FileAttributes,
+        ) -> Result<Status, StatusCode> {
+            Ok(ok_status(id))
+        }
+
+        async fn realpath(
+            &mut self,
+            id: u32,
+            path: String,
+        ) -> Result<russh_sftp::protocol::Name, StatusCode> {
+            Ok(russh_sftp::protocol::Name {
+                id,
+                files: vec![russh_sftp::protocol::File::dummy(path)],
+            })
+        }
+
+        async fn rename(
+            &mut self,
+            id: u32,
+            from: String,
+            to: String,
+        ) -> Result<Status, StatusCode> {
+            let mut files = self.files.lock().unwrap();
+            let data = files.remove(&from).ok_or(StatusCode::NoSuchFile)?;
+            files.insert(to, data);
+            Ok(ok_status(id))
+        }
+
+        async fn remove(&mut self, id: u32, path: String) -> Result<Status, StatusCode> {
+            self.files.lock().unwrap().remove(&path);
+            Ok(ok_status(id))
+        }
+    }
+
+    type MemFiles = Arc<Mutex<std::collections::BTreeMap<String, Vec<u8>>>>;
+
+    async fn mem_session(
+        files: &[(&str, &[u8])],
+        race: Option<(&str, &[u8])>,
+    ) -> (SftpSession, MemFiles) {
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let fs: MemFiles = Arc::new(Mutex::new(
+            files
+                .iter()
+                .map(|(p, d)| (p.to_string(), d.to_vec()))
+                .collect(),
+        ));
+        russh_sftp::server::run(
+            server,
+            MemSftp {
+                files: fs.clone(),
+                race: race.map(|(p, d)| (p.to_string(), d.to_vec())),
+            },
+        )
+        .await;
+        (SftpSession::new(client).await.unwrap(), fs)
+    }
+
+    fn hash_of(data: &[u8]) -> Baseline<'static> {
+        Baseline::Hash {
+            len: data.len() as u64,
+            hash: fnv(FNV_OFFSET, data),
+        }
+    }
+
+    /// The baseline is compared right before the rename, after the temp file is written: a change made by another
+    /// client during the upload is never overwritten, whatever the baseline kind.
+    #[tokio::test]
+    async fn checked_write_catches_a_change_made_during_the_upload() {
+        let base: &[u8] = b"port=1\r\n";
+        for baseline in [Baseline::Text("port=1\r\n"), hash_of(base)] {
+            let (s, fs) =
+                mem_session(&[("/srv/a.conf", base)], Some(("/srv/a.conf", b"theirs"))).await;
+            let r = write_stream(&s, "/srv/a.conf", &mut &b"mine"[..], 100, Some(baseline)).await;
+            assert_eq!(r, Err("err.editor.conflict".into()), "{baseline:?}");
+            let files = fs.lock().unwrap();
+            assert_eq!(
+                files.get("/srv/a.conf").map(Vec::as_slice),
+                Some(&b"theirs"[..])
+            );
+            assert_eq!(
+                files.len(),
+                1,
+                "the temp file is removed: {:?}",
+                files.keys()
+            );
+        }
+        // Unchanged server copy: replaced.
+        for baseline in [Baseline::Text("port=1\r\n"), hash_of(base)] {
+            let (s, fs) = mem_session(&[("/srv/a.conf", base)], None).await;
+            write_stream(&s, "/srv/a.conf", &mut &b"mine"[..], 100, Some(baseline))
+                .await
+                .unwrap();
+            let files = fs.lock().unwrap();
+            assert_eq!(
+                files.get("/srv/a.conf").map(Vec::as_slice),
+                Some(&b"mine"[..])
+            );
+            assert_eq!(files.len(), 1);
+        }
+        // Without a baseline (forced overwrite) the race is not checked.
+        let (s, fs) = mem_session(&[("/srv/a.conf", base)], Some(("/srv/a.conf", b"theirs"))).await;
+        write_stream(&s, "/srv/a.conf", &mut &b"mine"[..], 100, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            fs.lock().unwrap().get("/srv/a.conf").map(Vec::as_slice),
+            Some(&b"mine"[..])
+        );
+    }
+
+    /// A text baseline is not held by a server file that became binary or too large: a conflict, not a read error.
+    #[tokio::test]
+    async fn a_text_baseline_is_not_held_by_binary_or_oversized_content() {
+        let big = vec![b'a'; TEXT_LIMIT as usize + 1];
+        for theirs in [&b"\xff\xfe"[..], &big] {
+            let (s, fs) =
+                mem_session(&[("/srv/a.txt", b"text")], Some(("/srv/a.txt", theirs))).await;
+            let r = write_stream(
+                &s,
+                "/srv/a.txt",
+                &mut &b"mine"[..],
+                100,
+                Some(Baseline::Text("text")),
+            )
+            .await;
+            assert_eq!(r, Err("err.editor.conflict".into()));
+            assert_eq!(fs.lock().unwrap()["/srv/a.txt"].len(), theirs.len());
+        }
+        // A file that disappeared is an error of its own.
+        let (s, _) = mem_session(&[("/srv/a.txt", b"text")], None).await;
+        let r = holds(&s, "/srv/missing", Baseline::Text("text")).await;
+        assert!(r.is_err());
+        assert_eq!(
+            holds(&s, "/srv/a.txt", Baseline::Text("text")).await,
+            Ok(true)
+        );
+        assert_eq!(holds(&s, "/srv/a.txt", hash_of(b"text")).await, Ok(true));
+        assert_eq!(holds(&s, "/srv/a.txt", hash_of(b"texT")).await, Ok(false));
+        assert_eq!(
+            fingerprint(&s, "/srv/a.txt", 2).await.map(|f| f.0),
+            Ok(3),
+            "reads at most cap + 1 bytes"
         );
     }
 

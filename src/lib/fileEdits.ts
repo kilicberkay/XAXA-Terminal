@@ -61,6 +61,19 @@ async function store(edit: FileEdit): Promise<void> {
   enter(sessionId, host, path, v ? { restore: { kind: "fileVersion", versionId: v.id } } : big ? { tooLarge: true } : {});
 }
 
+/** A save whose texts are not kept (an external save over the version size limit): its entry says why. Never throws. */
+export function recordTooLargeEdit(edit: Pick<FileEdit, "sessionId" | "host" | "path">): Promise<void> {
+  queue = queue.then(() => {
+    if (!entered.has(edit.sessionId) && app.vault === "unlocked") enter(edit.sessionId, edit.host, edit.path, { tooLarge: true });
+  });
+  return queue;
+}
+
+/** The editor session ended: its first before is no longer needed (its entry stays recorded) */
+export function endFileEdit(sessionId: string): void {
+  firstBefore.delete(sessionId);
+}
+
 versionHooks.stored = (v) => {
   history.versions[v.id] = v;
   if (!entered.has(v.sessionId)) enter(v.sessionId, v.host, v.path, { restore: { kind: "fileVersion", versionId: v.id } });

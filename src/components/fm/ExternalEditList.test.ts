@@ -235,4 +235,106 @@ describe("ExternalEditList", () => {
     await flush();
     expect(ipc.argsOf("external_edit_stop")).toEqual([{ editId: "r1" }]);
   });
+
+  describe("auto upload conflict", () => {
+    const preview = () => ({ baseline: "port=1\n", remote: "port=9\n", draft: "port=2\n", issue: null });
+
+    it("opens the review once with the server copy, the draft and the conflict warning", async () => {
+      const ipc = mockApi({ external_edit_preview: preview });
+      add({ editId: "a1", name: "app.conf", review: true, status: "conflict", conflict: true });
+      render(ExternalEditList, { connId: "c1" });
+      await flush();
+
+      expect(ipc.argsOf("external_edit_preview")).toEqual([{ editId: "a1" }]);
+      const dialog = screen.getByRole("dialog");
+      expect(dialog.textContent).toContain("The server file changed. Your local draft is still available.");
+      expect(screen.getByRole("region", { name: "Server version" }).textContent).toContain("port=9");
+      expect(screen.getByRole("region", { name: "Local draft" }).textContent).toContain("port=2");
+      // The server copy differs from the baseline: saving stays disabled, as in any review conflict
+      expect((screen.getByRole("button", { name: "Save to server" }) as HTMLButtonElement).disabled).toBe(true);
+      expect(externalEdits[0].conflict).toBeUndefined();
+      expect(screen.getByText("Changed on the server, not uploaded")).toBeTruthy();
+
+      // Closed by the user: it does not open again by itself
+      await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await flush();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(ipc.argsOf("external_edit_preview")).toHaveLength(1);
+      expect(screen.getByRole("button", { name: "Review changes" })).toBeTruthy();
+    });
+
+    it("another connection's list does not open it", async () => {
+      const ipc = mockApi({ external_edit_preview: preview });
+      add({ editId: "a1", name: "app.conf", review: true, status: "conflict", conflict: true });
+      render(ExternalEditList, { connId: "c2" });
+      await flush();
+      expect(ipc.called("external_edit_preview")).toBe(false);
+      expect(externalEdits[0].conflict).toBe(true);
+    });
+  });
+
+  describe("blocked auto upload (binary or large file changed on the server)", () => {
+    const overwriteBtn = () => screen.getByRole("button", { name: "Overwrite the server copy of data.bin" });
+
+    it("shows the status with Overwrite server and Stop editing instead of Stop", () => {
+      add({ editId: "b1", name: "data.bin", status: "blocked" });
+      render(ExternalEditList, { connId: "c1" });
+      const row = screen.getByText("data.bin").closest("li")!;
+      expect(row.textContent?.replace(/\s+/g, " ").trim()).toBe("data.bin Changed on the server, uploads stopped Overwrite server Stop editing");
+      expect(screen.getByText("Changed on the server, uploads stopped").className).toContain("text-danger");
+      expect(screen.queryByRole("button", { name: "Review changes" })).toBeNull();
+      expectAccessibleNames(document.body);
+    });
+
+    it("Overwrite server asks first; Cancel uploads nothing", async () => {
+      const ipc = mockApi({ external_edit_overwrite: () => null });
+      add({ editId: "b1", name: "data.bin", status: "blocked" });
+      render(ExternalEditList, { connId: "c1" });
+      await fireEvent.click(overwriteBtn());
+      const dlg = screen.getByRole("dialog", { name: "Overwrite server" });
+      expect(dlg.textContent).toContain("Replace it with your local copy?");
+      expect(dlg.textContent).toContain("/srv/data.bin");
+      await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await flush();
+      expect(ipc.called("external_edit_overwrite")).toBe(false);
+    });
+
+    it("confirmed: external_edit_overwrite is called once", async () => {
+      const ipc = mockApi({ external_edit_overwrite: () => null });
+      add({ editId: "b1", name: "data.bin", status: "blocked" });
+      render(ExternalEditList, { connId: "c1" });
+      await fireEvent.click(overwriteBtn());
+      const dlg = screen.getByRole("dialog", { name: "Overwrite server" });
+      const confirm = [...dlg.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Overwrite server")!;
+      await fireEvent.click(confirm);
+      await flush();
+      expect(ipc.argsOf("external_edit_overwrite")).toEqual([{ editId: "b1" }]);
+    });
+
+    it("a failed overwrite is reported", async () => {
+      mockApi({
+        external_edit_overwrite: () => {
+          throw "err.ssh.closed";
+        },
+      });
+      add({ editId: "b1", name: "data.bin", status: "blocked" });
+      render(ExternalEditList, { connId: "c1" });
+      await fireEvent.click(overwriteBtn());
+      const dlg = screen.getByRole("dialog", { name: "Overwrite server" });
+      await fireEvent.click([...dlg.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Overwrite server")!);
+      await flush();
+      expect(toasts.at(-1)?.kind).toBe("error");
+      expect(toasts.at(-1)?.message).toMatch(/^Couldn't overwrite: /);
+    });
+
+    it("Stop editing stops at once (the local copy is the user's, nothing to discard on the server)", async () => {
+      const ipc = mockApi({ external_edit_stop: () => null });
+      add({ editId: "b1", name: "data.bin", status: "blocked" });
+      render(ExternalEditList, { connId: "c1" });
+      await fireEvent.click(screen.getByRole("button", { name: "Stop watching data.bin" }));
+      await flush();
+      expect(ipc.argsOf("external_edit_stop")).toEqual([{ editId: "b1" }]);
+      expect(externalEdits).toEqual([]);
+    });
+  });
 });
