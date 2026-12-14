@@ -516,14 +516,29 @@ impl server::Handler for Conn {
             });
             return Ok(());
         }
-        if cfg!(not(unix)) {
-            return session.channel_failure(channel);
-        }
+        #[cfg(windows)]
+        let shell = {
+            if !cmd.starts_with("test -f ") {
+                return session.channel_failure(channel);
+            }
+            let bash = crate::local::local_shells()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|shell| shell.name == "Git Bash")
+                .expect("Windows sağlama toplamı testi Git Bash gerektirir");
+            let mut process = std::process::Command::new(bash.path);
+            process.args(["--noprofile", "--norc"]);
+            process
+        };
+        #[cfg(not(windows))]
+        let shell = std::process::Command::new("sh");
         session.channel_success(channel)?;
         let root = self.root.clone();
         tokio::spawn(async move {
             let out = tokio::task::spawn_blocking(move || {
-                std::process::Command::new("sh")
+                let mut process = shell;
+                process
                     .arg("-c")
                     .arg(cmd)
                     .env("HOME", &root)

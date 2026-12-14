@@ -3395,9 +3395,33 @@ async fn sftp_remote_copy_between_servers() {
 /// The path the remote shell sees: on the in-process server the SFTP root is the real dir `<root>`; on the external server it is the same path.
 fn exec_path(b: &Backend, p: &str) -> String {
     match &b.server {
-        Some(srv) => format!("{}{p}", srv.root.to_string_lossy().trim_end_matches('/')),
+        Some(srv) => format!("{}{p}", shell_root(&srv.root.to_string_lossy())),
         None => p.into(),
     }
+}
+
+// Git Bash, Windows sürücülerini /c, /d gibi dizinlerle gösterir.
+fn shell_root(root: &str) -> String {
+    let path = root.strip_prefix(r"\\?\").unwrap_or(root);
+    if let [drive, b':', b'\\' | b'/', ..] = path.as_bytes()
+        && drive.is_ascii_alphabetic()
+    {
+        return format!(
+            "/{}/{}",
+            char::from(drive.to_ascii_lowercase()),
+            path[3..].replace('\\', "/")
+        )
+        .trim_end_matches('/')
+        .to_owned();
+    }
+    root.trim_end_matches('/').into()
+}
+
+#[test]
+fn shell_root_maps_windows_temp_paths() {
+    assert_eq!(shell_root(r"D:\a\temp dir"), "/d/a/temp dir");
+    assert_eq!(shell_root(r"\\?\C:\Temp"), "/c/Temp");
+    assert_eq!(shell_root("/tmp/a/"), "/tmp/a");
 }
 
 #[cfg(unix)]
