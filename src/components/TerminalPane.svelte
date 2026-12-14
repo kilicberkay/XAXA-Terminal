@@ -1091,7 +1091,7 @@
   }
 
   // ---- Shell integration command marks (OSC 133) ----
-  type CommandMarks = { prompt: IMarker; output?: IMarker; end?: IMarker };
+  type CommandMarks = { prompt: IMarker; output?: IMarker; end?: IMarker; startX?: number; endX?: number };
   /** Commands in the normal buffer, oldest first; a mark trimmed out of the scrollback drops its command */
   let commands: CommandMarks[] = [];
   const MAX_COMMANDS = 2000;
@@ -1112,9 +1112,12 @@
       if (commands.length > MAX_COMMANDS) commands.shift()?.prompt.dispose();
       if (kind === "A") return;
     }
-    if (kind === "C") last.output = m;
-    else if (!last.end) {
+    if (kind === "C") {
+      last.output = m;
+      last.startX = t.buffer.normal.cursorX;
+    } else if (!last.end) {
       last.end = m;
+      last.endX = t.buffer.normal.cursorX;
       if (code && /^\d+$/.test(code) && Number(code) !== 0) {
         t.registerDecoration({ marker: last.prompt, x: 0, width: 1, height: 1 })?.onRender((el) => {
           el.classList.add("cmd-failed");
@@ -1139,9 +1142,13 @@
 
   /** Output of the last finished command (between its C and D marks) */
   function lastOutput(t: Terminal): string | null {
-    const cmd = [...commands].reverse().find((c) => c.output && c.end && c.end.line > c.output.line);
+    const cmd = [...commands].reverse().find((c) => c.output && c.end && (c.end.line > c.output.line ||
+      (c.end.line === c.output.line && (c.endX ?? 0) > (c.startX ?? 0))));
     if (!cmd?.output || !cmd.end) return null;
     const b = t.buffer.normal;
+    if (cmd.output.line === cmd.end.line) {
+      return b.getLine(cmd.output.line)?.translateToString(true, cmd.startX, cmd.endX) ?? null;
+    }
     let text = "";
     for (let i = cmd.output.line; i < cmd.end.line; i++) {
       const line = b.getLine(i);

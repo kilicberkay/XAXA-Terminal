@@ -48,7 +48,10 @@ export class Terminal {
       getLine: (i: number) =>
         lines[i] && {
           isWrapped: !!lines[i].wrapped,
-          translateToString: (trim = false) => (trim ? lines[i].text.trimEnd() : lines[i].text),
+          translateToString: (trim = false, start = 0, end?: number) => {
+            const text = lines[i].text.slice(start, end);
+            return trim ? text.trimEnd() : text;
+          },
         },
     };
     return { normal, active: normal };

@@ -393,6 +393,7 @@
       class="switch mt-0.5"
       role="switch"
       aria-describedby="st-{key}-help"
+      disabled={key === "restoreScrollback" && !settings.restoreTabs}
       bind:checked={settings[key]}
     />
   </div>

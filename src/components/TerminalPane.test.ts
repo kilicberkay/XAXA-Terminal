@@ -1138,6 +1138,18 @@ describe("TerminalPane — clipboard", () => {
     ]);
   });
 
+  it("OSC 133 satır sonu olmayan çıktıya sonraki istemi eklemez", async () => {
+    const { container, term } = await mountLocal();
+    term.lines.push({ text: "" });
+    term.osc(133, "C");
+    term.lines.at(-1)!.text = "son";
+    term.osc(133, "D;0");
+    term.lines.at(-1)!.text += "$ ";
+    await fireEvent.contextMenu(container.querySelector('[role="presentation"]')!);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Copy last command output" }));
+    expect(clipboard.writeText).toHaveBeenCalledWith("son");
+  });
+
   it("OSC 133 marks: jump between prompts, copy the last output, mark failed commands", async () => {
     const { container, term, pane } = await mountLocal();
     const host = container.querySelector('[role="presentation"]')!;

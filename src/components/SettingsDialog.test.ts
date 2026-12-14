@@ -47,6 +47,14 @@ beforeEach(() => {
 afterEach(() => clearMocks());
 
 describe("SettingsDialog", () => {
+  it("sekme geri yükleme kapalıyken çıktı seçeneği devre dışı kalır", async () => {
+    settings.restoreTabs = false;
+    render(SettingsDialog);
+    expect(sw("Restore previous terminal output").disabled).toBe(true);
+    await fireEvent.click(sw("Restore tabs"));
+    expect(sw("Restore previous terminal output").disabled).toBe(false);
+  });
+
   it("language picker: system language (en) and languages with a dictionary; the choice updates the setting and html lang", async () => {
     render(SettingsDialog);
     const select = screen.getByLabelText("Language") as HTMLSelectElement;

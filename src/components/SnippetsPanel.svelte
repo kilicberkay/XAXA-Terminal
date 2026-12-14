@@ -20,6 +20,10 @@
   const chosen = $derived(targets.filter((target) => selected.includes(target.id)));
   $effect(() => {
     if (app.vault !== "unlocked") composing = false;
+    if (composing && selected.length !== chosen.length) {
+      selected = [];
+      toast(t("terminal.connectionLost"), "error");
+    }
     if (!composing) {
       draft = "";
       selected = [];
@@ -440,7 +444,7 @@
   {#snippet footer()}
     <button type="button" class="btn" onclick={() => (composing = false)}>{t("common.cancel")}</button>
     <button type="button" class="btn btn-primary" disabled={!draft.trim() || !chosen.length} onclick={() => {
-      if (sendDraft(chosen.map((target) => target.id), draft, execute)) composing = false;
+      if (sendDraft(selected, draft, execute)) composing = false;
     }}>{t("snippets.sendDraft", { count: chosen.length })}</button>
   {/snippet}
 </Modal>
