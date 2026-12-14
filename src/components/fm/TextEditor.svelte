@@ -3,7 +3,7 @@
   import { api } from "../../lib/api";
   import { app, connTarget, strandedEditors, unsavedEditors, type StrandedEditor } from "../../lib/app.svelte";
   import { openExternal } from "../../lib/externalEdits.svelte";
-  import { recordFileEdit } from "../../lib/fileEdits";
+  import { endFileEdit, recordFileEdit } from "../../lib/fileEdits";
   import { t } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
@@ -193,6 +193,7 @@
   onDestroy(() => {
     destroyed = true;
     loadSeq++;
+    endFileEdit(sessionId);
     // The file panel unmounts when the connection drops: keep unsaved text instead of discarding it silently.
     // A closed tab or pane removes its connection first: its text was given up after the close confirmation.
     if (open && dirty && !loading && !loadError && scope && app.connections[connId]?.status === "closed") {
@@ -214,6 +215,8 @@
         loadSeq++;
         dialog.close();
       }
+      // The session ended: its first server text is not kept in memory any longer
+      endFileEdit(sessionId);
       text = "";
       original = "";
       confirmClose = false;

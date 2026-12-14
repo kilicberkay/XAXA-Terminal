@@ -5,6 +5,7 @@
   import { version } from "../../package.json";
   import { api } from "../lib/api";
   import { app, syncTitle } from "../lib/app.svelte";
+  import { history } from "../lib/history.svelte";
   import { AVAILABLE, locale, t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
   import { detectLocale, LOCALES } from "../lib/locales";
@@ -282,6 +283,8 @@
     clearVersionsOpen = false;
     try {
       await clearVersions();
+      // History rows that pointed to them lose Restore and line stats now, not on the next history load
+      history.versions = {};
       toast(t("settings.versionsCleared"), "success");
     } catch (e) {
       toast(errorText(e), "error");

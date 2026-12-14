@@ -27,10 +27,13 @@ export const externalEdits = $state<ExternalEdit[]>([]);
 let listening: Promise<unknown> | null = null;
 const MAX_CLOSED = 200;
 const recentlyClosed = new Set<string>();
+/** Edits opened from this window: events reach every window, only the opener keeps their versions and history entry */
+const owned = new Set<string>();
 
 const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1) || p;
 
 function markClosed(editId: string): void {
+  owned.delete(editId);
   endFileEdit(editId);
   recentlyClosed.add(editId);
   if (recentlyClosed.size > MAX_CLOSED) {
@@ -46,6 +49,7 @@ function remove(editId: string): void {
 
 /** An uploaded save becomes the session's file version (raw server texts, as the backend read and wrote them) */
 function keepVersion(e: ExternalEditEvent): void {
+  if (!owned.has(e.editId)) return;
   const file = { sessionId: e.editId, host: connTarget(e.connId), path: e.remotePath };
   const c = e.capture;
   if (typeof c?.before === "string" && typeof c.after === "string") {
@@ -104,6 +108,7 @@ export async function openExternal(connId: string, remotePath: string, review?: 
     const editor = settings.externalEditor || null;
     const editId = await api.externalEditOpen(connId, remotePath, editor, review);
     if (recentlyClosed.delete(editId)) return;
+    owned.add(editId);
     const active = externalEdits.find((x) => x.editId === editId);
     if (active) {
       if (review) active.review = true;
