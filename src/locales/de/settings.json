@@ -36,6 +36,11 @@
   "settings.systemDefault": "Systemstandard",
   "settings.browse": "Durchsuchen",
   "settings.externalEditorHelp": "Befehl oder Pfad zum Öffnen von Remote-Dateien. Leer verwendet den Systemstandard. Z. B.: code",
+  "settings.remoteOpenWith": "Remote-Dateien öffnen mit",
+  "settings.remoteOpenWithHelp": "Gilt für Doppelklick und Eingabetaste. Externes Bearbeiten ist über SFTP verfügbar; andere Protokolle öffnen im integrierten Editor.",
+  "settings.openWith.internal": "Integrierter Editor",
+  "settings.openWith.external": "Externer Editor",
+  "settings.openWith.ask": "Jedes Mal fragen",
   "settings.pickEditor": "Externen Editor auswählen",
   "settings.security": "Sicherheit und Datenschutz",
   "settings.updates": "Updates",
@@ -190,5 +195,18 @@
   "settings.desktopGpuVideo": "GPU-Videodekodierung (experimentell, FreeRDP)",
   "settings.desktopGpuVideoHelp": "Dekodiert H.264 auf der GPU: entlastet die CPU, aber schnelles Scrollen kann Textreste hinterlassen. Gilt für neue Verbindungen.",
   "settings.desktopIdleLock": "Remote-Bildschirm sperren (Win+L)",
-  "settings.desktopIdleDisconnect": "Sitzung trennen"
+  "settings.desktopIdleDisconnect": "Sitzung trennen",
+  "settings.fileVersions": "Dateiversionen",
+  "settings.keepFileVersions": "Dateiversionen aufbewahren",
+  "settings.keepFileVersionsHelp": "Im integrierten oder externen Editor gespeicherte entfernte Dateien behalten ihren vorherigen Inhalt, sodass die Änderung im Verlauf rückgängig gemacht werden kann. Verschlüsselt, nur auf diesem Gerät, 30 Tage lang. Beim Ausschalten bleiben vorhandene Versionen erhalten.",
+  "settings.fileVersionsCount": {
+    "one": "{count} Version, {size}",
+    "other": "{count} Versionen, {size}"
+  },
+  "settings.fileVersionsNone": "Keine Versionen aufbewahrt",
+  "settings.clearVersions": "Versionen löschen…",
+  "settings.clearVersionsTitle": "Dateiversionen löschen",
+  "settings.clearVersionsBody": "Löscht alle aufbewahrten Dateiversionen. Bisherige Änderungen können dann nicht mehr im Verlauf rückgängig gemacht werden. Das kann nicht rückgängig gemacht werden.",
+  "settings.clearVersionsConfirm": "Löschen",
+  "settings.versionsCleared": "Dateiversionen gelöscht"
 }

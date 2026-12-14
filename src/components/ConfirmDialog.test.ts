@@ -27,4 +27,14 @@ describe("ConfirmDialog", () => {
     expect(onclose).toHaveBeenCalledTimes(1);
     expect(onconfirm).toHaveBeenCalledTimes(1);
   });
+
+  it("the confirm button is a danger button unless variant is primary", () => {
+    render(ConfirmDialog, { open: true, title: "Delete", action: "Delete it", onconfirm: () => {}, children });
+    expect(screen.getByRole("button", { name: "Delete it" }).className).toContain("btn-danger");
+    document.body.innerHTML = "";
+    render(ConfirmDialog, { open: true, title: "Restore", action: "Restore it", variant: "primary", onconfirm: () => {}, children });
+    const btn = screen.getByRole("button", { name: "Restore it" });
+    expect(btn.className).toContain("btn-primary");
+    expect(btn.className).not.toContain("btn-danger");
+  });
 });

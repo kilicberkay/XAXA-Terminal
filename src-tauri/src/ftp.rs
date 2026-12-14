@@ -4323,14 +4323,31 @@ mod tests {
         let (read, mut write) = control.into_split();
         let mut lines = tokio::io::BufReader::new(read).lines();
         let (mut pasv, mut port, mut seen) = (None, None, Vec::new());
+        // A refused passive port is bound without listening, so it stays taken: a dropped listener's port is free again
+        // and a test running in parallel can listen on it before the client connects (the client then sends LIST).
+        let mut refused = Vec::new();
         write.write_all(b"220 ready\r\n").await.unwrap();
         while let Ok(Some(line)) = lines.next_line().await {
             let answer = if line == "PASV" || line == "EPSV" {
-                let l = tokio::net::TcpListener::bind((control_ip, 0))
-                    .await
+                let p = if data.passive_refused {
+                    let s = match control_ip {
+                        std::net::IpAddr::V4(_) => tokio::net::TcpSocket::new_v4(),
+                        std::net::IpAddr::V6(_) => tokio::net::TcpSocket::new_v6(),
+                    }
                     .unwrap();
-                let p = l.local_addr().unwrap().port();
-                (pasv, port) = (if data.passive_refused { None } else { Some(l) }, None);
+                    s.bind((control_ip, 0).into()).unwrap();
+                    let p = s.local_addr().unwrap().port();
+                    refused.push(s);
+                    (pasv, port) = (None, None);
+                    p
+                } else {
+                    let l = tokio::net::TcpListener::bind((control_ip, 0))
+                        .await
+                        .unwrap();
+                    let p = l.local_addr().unwrap().port();
+                    (pasv, port) = (Some(l), None);
+                    p
+                };
                 if line == "PASV" {
                     format!(
                         "227 Entering Passive Mode (127,0,0,1,{},{})",

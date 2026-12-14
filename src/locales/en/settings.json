@@ -36,6 +36,11 @@
   "settings.systemDefault": "System default",
   "settings.browse": "Browse",
   "settings.externalEditorHelp": "Command or path used to open remote files. Empty uses the system default. E.g.: code",
+  "settings.remoteOpenWith": "Open remote files with",
+  "settings.remoteOpenWithHelp": "Used for double-click and Enter. External editing is available over SFTP; other protocols open in the built-in editor.",
+  "settings.openWith.internal": "Built-in editor",
+  "settings.openWith.external": "External editor",
+  "settings.openWith.ask": "Ask every time",
   "settings.pickEditor": "Choose external editor",
   "settings.security": "Security and privacy",
   "settings.updates": "Updates",
@@ -190,5 +195,18 @@
   "settings.desktopGpuVideo": "GPU video decoding (experimental, FreeRDP)",
   "settings.desktopGpuVideoHelp": "Decodes H.264 on the GPU: lighter on the CPU, but fast scrolling may leave stale text. Applies to new connections.",
   "settings.desktopIdleLock": "Lock remote screen (Win+L)",
-  "settings.desktopIdleDisconnect": "Disconnect session"
+  "settings.desktopIdleDisconnect": "Disconnect session",
+  "settings.fileVersions": "File versions",
+  "settings.keepFileVersions": "Keep file versions",
+  "settings.keepFileVersionsHelp": "Remote files saved in the built-in or external editor keep their earlier content, so the edit can be undone from History. Encrypted, on this device only, for 30 days. Turning this off keeps existing versions.",
+  "settings.fileVersionsCount": {
+    "one": "{count} version, {size}",
+    "other": "{count} versions, {size}"
+  },
+  "settings.fileVersionsNone": "No versions kept",
+  "settings.clearVersions": "Clear versions…",
+  "settings.clearVersionsTitle": "Clear file versions",
+  "settings.clearVersionsBody": "Deletes every kept file version. Edits made so far can no longer be undone from History. This can't be undone.",
+  "settings.clearVersionsConfirm": "Clear",
+  "settings.versionsCleared": "File versions cleared"
 }

@@ -2,19 +2,22 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
 use tokio::sync::Mutex as AsyncMutex;
 
-use crate::sftp::{self, SftpState, io_err, sftp_err};
+use crate::sftp::{self, Baseline, FNV_OFFSET, SftpState, fnv, io_err, sftp_err};
 use crate::ssh::SshState;
 use crate::types::CmdResult;
+use crate::vault::versions::VERSIONS_MAX_SIDE_BYTES;
 
 const SIZE_LIMIT: u64 = 100 * 1024 * 1024;
 const TOO_BIG: &str = "err.editor.tooBig";
@@ -29,8 +32,53 @@ enum Status {
     Offline,
     Uploading,
     Uploaded,
+    /// Auto mode: the server copy changed since the download/last upload, nothing was uploaded and the edit moved to review.
+    Conflict,
+    /// Auto mode: like Conflict for a binary or large file (no text to review): uploads stop until the user overwrites
+    /// the server copy (`external_edit_overwrite`) or stops editing.
+    Blocked,
     Error,
     Closed,
+}
+
+/// A save of a text file, kept as a file version: both sides UTF-8 without NUL and within the version size limit.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+struct Capture {
+    before: String,
+    after: String,
+}
+
+impl Capture {
+    fn of(before: &str, after: &str) -> Option<Self> {
+        let text = |t: &str| t.len() <= VERSIONS_MAX_SIDE_BYTES && !t.contains('\0');
+        (text(before) && text(after)).then(|| Capture {
+            before: before.to_owned(),
+            after: after.to_owned(),
+        })
+    }
+}
+
+/// What an upload leaves for the file versions: the texts, or why there are none (too large; otherwise binary).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Saved {
+    capture: Option<Capture>,
+    too_large: bool,
+}
+
+impl Saved {
+    /// The server held `before` and now holds `after`.
+    fn of(before: &Content, after: &Content) -> Self {
+        let capture = before
+            .text
+            .as_deref()
+            .zip(after.text.as_deref())
+            .and_then(|(b, a)| Capture::of(b, a));
+        let max = VERSIONS_MAX_SIDE_BYTES as u64;
+        Saved {
+            too_large: capture.is_none() && (before.len > max || after.len > max),
+            capture,
+        }
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -41,6 +89,10 @@ struct ExternalEditEvent<'a> {
     remote_path: &'a str,
     status: Status,
     message: Option<String>,
+    /// Only on `uploaded`, when the save can be kept as a file version
+    capture: Option<&'a Capture>,
+    /// `uploaded` without a capture because a side is over the version size limit (not binary)
+    too_large: bool,
 }
 
 struct EditInfo {
@@ -56,6 +108,16 @@ impl EditInfo {
     }
 
     fn emit<R: Runtime>(&self, app: &AppHandle<R>, status: Status, message: Option<String>) {
+        self.emit_saved(app, status, message, None);
+    }
+
+    fn emit_saved<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        status: Status,
+        message: Option<String>,
+        saved: Option<&Saved>,
+    ) {
         let conn_id = self.conn();
         let ev = ExternalEditEvent {
             edit_id: &self.edit_id,
@@ -63,6 +125,8 @@ impl EditInfo {
             remote_path: &self.remote_path,
             status,
             message,
+            capture: saved.and_then(|s| s.capture.as_ref()),
+            too_large: saved.is_some_and(|s| s.too_large),
         };
         let _ = app.emit("external-edit", ev);
     }
@@ -73,6 +137,17 @@ struct Edit {
     dir: PathBuf,
     stop: Arc<AtomicBool>,
     review: Option<Arc<AsyncMutex<Review>>>,
+    auto: Arc<Auto>,
+}
+
+/// Auto upload state. Memory only: the plaintext stays nowhere on disk but the 0600 temp copy.
+#[derive(Default)]
+struct Auto {
+    local: PathBuf,
+    /// What the server holds since the download / last upload
+    baseline: AsyncMutex<Content>,
+    /// The server copy changed and there is no text to review: nothing is uploaded until the user overwrites
+    blocked: AtomicBool,
 }
 
 struct Review {
@@ -276,30 +351,28 @@ pub async fn external_edit_open(
     let local = dir.join(&local_name);
     let prepared = async {
         make_dir(&dir).await?;
-        let review = if let Some(target) = target {
+        let (review, baseline) = if let Some(target) = target {
             let baseline = sftp::read_text(&s, &target).await?;
             download(baseline.as_bytes(), &local).await?;
-            Some(Arc::new(AsyncMutex::new(Review {
+            let review = Review {
                 local: local.clone(),
                 target,
                 baseline,
-            })))
+            };
+            (Some(Arc::new(AsyncMutex::new(review))), Content::default())
         } else {
-            download(
-                s.open(&remote_path)
-                    .await
-                    .map_err(|e| sftp::session_err(&st, &conn_id, &s, e))?,
-                &local,
-            )
-            .await?;
-            None
+            let file = s
+                .open(&remote_path)
+                .await
+                .map_err(|e| sftp::session_err(&st, &conn_id, &s, e))?;
+            (None, download(file, &local).await?)
         };
         let first = stamp(&local).await;
         launch(editor.as_deref(), &local)?;
-        Ok::<_, String>((first, review))
+        Ok::<_, String>((first, review, baseline))
     }
     .await;
-    let (first, review_state) = match prepared {
+    let (first, review_state, baseline) = match prepared {
         Ok(f) => f,
         Err(e) => {
             remove_dir(&dir);
@@ -313,23 +386,31 @@ pub async fn external_edit_open(
         remote_path,
     });
     let stop = Arc::new(AtomicBool::new(false));
+    let auto = Arc::new(Auto {
+        local: local.clone(),
+        baseline: AsyncMutex::new(baseline),
+        blocked: AtomicBool::new(false),
+    });
     let edit = Edit {
         info: info.clone(),
         dir,
         stop: stop.clone(),
         review: review_state,
+        auto: auto.clone(),
     };
     edits.edits.lock().unwrap().insert(edit_id.clone(), edit);
     let emit = {
         let (app, info) = (app.clone(), info.clone());
-        move |status, message| info.emit(&app, status, message)
+        move |status, message, saved: Option<Saved>| {
+            info.emit_saved(&app, status, message, saved.as_ref())
+        }
     };
-    let (up_app, up_info, up_local) = (app.clone(), info.clone(), local.clone());
+    let (up_app, up_info, up_auto) = (app.clone(), info.clone(), auto.clone());
     let reupload = move || {
-        let (app, info, local) = (up_app.clone(), up_info.clone(), up_local.clone());
-        async move { upload(&app, &info, &local).await }
+        let (app, info, auto) = (up_app.clone(), up_info.clone(), up_auto.clone());
+        async move { upload(&app, &info, &auto).await }
     };
-    tokio::spawn(watch(local, first, stop, emit, reupload, review));
+    tokio::spawn(watch(local, first, stop, emit, reupload, review, auto));
     info.emit(&app, Status::Opened, None);
 
     // If the connection closed meanwhile, drop_conn has not seen this entry.
@@ -470,9 +551,62 @@ pub async fn external_edit_save_review(
     .await;
     sftp::evict_if_dead(&st, &conn_id, &r).await;
     r?;
+    let saved = Saved {
+        capture: Capture::of(&review.baseline, &draft),
+        // Both sides are within sftp::TEXT_LIMIT, the version size limit
+        too_large: false,
+    };
     review.baseline = draft;
-    info.emit(&app, Status::Uploaded, None);
+    info.emit_saved(&app, Status::Uploaded, None, Some(&saved));
     Ok(())
+}
+
+/// A blocked auto edit (`Status::Blocked`): the user confirmed replacing the changed server copy with the local copy.
+/// Auto upload resumes with this upload as the baseline.
+#[tauri::command]
+pub async fn external_edit_overwrite(
+    app: AppHandle,
+    ssh: State<'_, SshState>,
+    st: State<'_, SftpState>,
+    edits: State<'_, EditState>,
+    edit_id: String,
+) -> CmdResult<()> {
+    tokio::task::spawn_blocking(|| crate::vault::read(|_| Ok(())))
+        .await
+        .map_err(|e| e.to_string())??;
+    let (info, stop, auto) = {
+        let active = edits.edits.lock().unwrap();
+        let edit = active.get(&edit_id).ok_or("err.editor.reviewMissing")?;
+        (edit.info.clone(), edit.stop.clone(), edit.auto.clone())
+    };
+    let mut baseline = auto.baseline.lock().await;
+    if stop.load(Ordering::Relaxed) || !auto.blocked.load(Ordering::Relaxed) {
+        return Err("err.editor.reviewMissing".into());
+    }
+    info.emit(&app, Status::Uploading, None);
+    let conn_id = info.conn();
+    let r = async {
+        let s = sftp::session(&ssh, &st, &conn_id).await?;
+        let r = forced_upload(&mut baseline, &auto.local, async |src| {
+            sftp::write_stream(&s, &info.remote_path, src, SIZE_LIMIT, None).await
+        })
+        .await;
+        sftp::evict_if_dead(&st, &conn_id, &r).await;
+        r
+    }
+    .await;
+    match r {
+        Ok(saved) => {
+            auto.blocked.store(false, Ordering::Relaxed);
+            info.emit_saved(&app, Status::Uploaded, None, Some(&saved));
+            Ok(())
+        }
+        Err(e) => {
+            // Still blocked: the list keeps offering Overwrite / Stop
+            info.emit(&app, Status::Blocked, None);
+            Err(e)
+        }
+    }
 }
 
 /// Creates the folder and its parents accessible to the user only (unix: 0700).
@@ -485,59 +619,224 @@ async fn make_dir(dir: &Path) -> CmdResult<()> {
 }
 
 /// The local copy is newly created (an existing file is not overwritten; unix: 0600), at most SIZE_LIMIT bytes.
-async fn download(src: impl AsyncRead + Unpin, local: &Path) -> CmdResult<()> {
+/// Returns what was downloaded: the auto mode's first baseline.
+async fn download(src: impl AsyncRead + Unpin, local: &Path) -> CmdResult<Content> {
     let mut opts = tokio::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
     opts.mode(0o600);
     let mut dst = opts.open(local).await.map_err(io_err)?;
-    let n = tokio::io::copy(&mut src.take(SIZE_LIMIT + 1), &mut dst)
-        .await
-        .map_err(io_err)?;
+    let mut src = Hashing::new(src.take(SIZE_LIMIT + 1), true);
+    let n = tokio::io::copy(&mut src, &mut dst).await.map_err(io_err)?;
     if n > SIZE_LIMIT {
         return Err(TOO_BIG.into());
     }
     dst.flush().await.map_err(io_err)?;
-    dst.sync_all().await.map_err(io_err)
+    dst.sync_all().await.map_err(io_err)?;
+    Ok(src.content())
 }
 
-// shortcut: if someone else changed the remote file meanwhile, saving overwrites it;
-// if needed, compare the remote mtime at download time before uploading.
-async fn upload(app: &AppHandle, info: &EditInfo, local: &Path) -> CmdResult<()> {
-    let mut file = tokio::fs::File::open(local).await.map_err(io_err)?;
-    let meta = file.metadata().await.map_err(io_err)?;
-    if meta.len() > SIZE_LIMIT {
+/// What a file held: size and FNV-1a hash (the conflict check), plus the text itself when it is UTF-8 within the
+/// version size limit (file versions, the review baseline after a conflict). Memory only.
+#[derive(Default, Debug, PartialEq, Eq)]
+struct Content {
+    len: u64,
+    hash: u64,
+    text: Option<String>,
+}
+
+impl Content {
+    /// What the write path compares right before replacing the server copy: the text if kept, else size and hash.
+    fn baseline(&self) -> Baseline<'_> {
+        match &self.text {
+            Some(text) => Baseline::Text(text),
+            None => Baseline::Hash {
+                len: self.len,
+                hash: self.hash,
+            },
+        }
+    }
+}
+
+/// Hashes what is read through it and, up to the version limit, keeps it: the baseline is exactly the bytes that were
+/// downloaded or uploaded, even if the editor rewrites the local file meanwhile.
+struct Hashing<R> {
+    inner: R,
+    len: u64,
+    hash: u64,
+    kept: Option<Vec<u8>>,
+}
+
+impl<R> Hashing<R> {
+    fn new(inner: R, keep: bool) -> Self {
+        Hashing {
+            inner,
+            len: 0,
+            hash: FNV_OFFSET,
+            kept: keep.then(Vec::new),
+        }
+    }
+
+    fn content(self) -> Content {
+        Content {
+            len: self.len,
+            hash: self.hash,
+            text: self.kept.and_then(|b| String::from_utf8(b).ok()),
+        }
+    }
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for Hashing<R> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        let start = buf.filled().len();
+        let poll = Pin::new(&mut this.inner).poll_read(cx, buf);
+        if let Poll::Ready(Ok(())) = poll {
+            let new = &buf.filled()[start..];
+            this.hash = fnv(this.hash, new);
+            this.len += new.len() as u64;
+            if this.len > VERSIONS_MAX_SIDE_BYTES as u64 {
+                this.kept = None;
+            } else if let Some(kept) = &mut this.kept {
+                kept.extend_from_slice(new);
+            }
+        }
+        poll
+    }
+}
+
+enum Upload {
+    Done(Saved),
+    /// The server copy changed; the edit is now a review edit
+    Conflict,
+    /// The server copy changed and there is no text to review: auto upload stopped (`Auto::blocked`)
+    Blocked,
+}
+
+const CONFLICT: &str = "err.editor.conflict";
+
+/// Opens the local copy for upload, refusing one over the size limit.
+async fn open_local(local: &Path) -> CmdResult<tokio::fs::File> {
+    let file = tokio::fs::File::open(local).await.map_err(io_err)?;
+    if file.metadata().await.map_err(io_err)?.len() > SIZE_LIMIT {
         return Err(TOO_BIG.into());
     }
+    Ok(file)
+}
+
+/// Auto mode: uploads `local` only while the server still holds `baseline`, which then becomes what was uploaded. A
+/// changed server copy is not touched: before the upload starts its size (`size`) and, up to the version limit, its
+/// hash (`remote`) are compared (no wasted upload), and the write path compares again right before the temp file
+/// replaces it (`write` gets the baseline for that). A larger file is read in full only by that last check, not twice.
+async fn checked_upload(
+    baseline: &mut Content,
+    local: &Path,
+    size: impl AsyncFnOnce() -> CmdResult<u64>,
+    remote: impl AsyncFnOnce() -> CmdResult<(u64, u64)>,
+    write: impl AsyncFnOnce(&mut Hashing<tokio::fs::File>, Baseline<'_>) -> CmdResult<()>,
+) -> CmdResult<Upload> {
+    let file = open_local(local).await?;
+    if size().await? != baseline.len
+        || (baseline.len <= VERSIONS_MAX_SIDE_BYTES as u64
+            && remote().await? != (baseline.len, baseline.hash))
+    {
+        return Ok(Upload::Conflict);
+    }
+    let mut src = Hashing::new(file, true);
+    match write(&mut src, baseline.baseline()).await {
+        Err(e) if e == CONFLICT => return Ok(Upload::Conflict),
+        r => r?,
+    }
+    let uploaded = src.content();
+    let saved = Saved::of(baseline, &uploaded);
+    *baseline = uploaded;
+    Ok(Upload::Done(saved))
+}
+
+/// Uploads `local` whatever the server holds (the user confirmed); the baseline becomes what was uploaded.
+async fn forced_upload(
+    baseline: &mut Content,
+    local: &Path,
+    write: impl AsyncFnOnce(&mut Hashing<tokio::fs::File>) -> CmdResult<()>,
+) -> CmdResult<Saved> {
+    let mut src = Hashing::new(open_local(local).await?, true);
+    write(&mut src).await?;
+    let uploaded = src.content();
+    // The replaced server text is unknown: no capture
+    let saved = Saved::of(&Content::default(), &uploaded);
+    *baseline = uploaded;
+    Ok(saved)
+}
+
+/// After a conflict the auto edit becomes a review edit: nothing is uploaded until the user saves it from the diff,
+/// and like any review edit it survives a reconnect. False if the edit is gone or has no text baseline to diff.
+fn to_review(state: &EditState, info: &EditInfo, local: &Path, baseline: Option<String>) -> bool {
+    let Some(baseline) = baseline else {
+        return false;
+    };
+    let mut edits = state.edits.lock().unwrap();
+    let Some(edit) = edits.get_mut(&info.edit_id) else {
+        return false;
+    };
+    edit.review.get_or_insert_with(|| {
+        Arc::new(AsyncMutex::new(Review {
+            local: local.to_path_buf(),
+            target: info.remote_path.clone(),
+            baseline,
+        }))
+    });
+    true
+}
+
+async fn upload(app: &AppHandle, info: &EditInfo, auto: &Auto) -> CmdResult<Upload> {
     let (ssh, st, conn_id) = (
         app.state::<SshState>(),
         app.state::<SftpState>(),
         info.conn(),
     );
     let s = sftp::session(&ssh, &st, &conn_id).await?;
-    // If the stream reaches the size limit before the target changes, check whether there is extra data.
-    let r = sftp::write_stream(&s, &info.remote_path, &mut file, SIZE_LIMIT).await;
+    let path = info.remote_path.as_str();
+    let mut baseline = auto.baseline.lock().await;
+    let r = checked_upload(
+        &mut baseline,
+        &auto.local,
+        async || Ok(s.metadata(path).await.map_err(sftp_err)?.len()),
+        async || sftp::fingerprint(&s, path, SIZE_LIMIT).await,
+        // If the stream reaches the size limit before the target changes, check whether there is extra data.
+        async |src, base| sftp::write_stream(&s, path, src, SIZE_LIMIT, Some(base)).await,
+    )
+    .await;
     sftp::evict_if_dead(&st, &conn_id, &r).await;
-    r
+    match r? {
+        Upload::Conflict
+            if !to_review(
+                &app.state::<EditState>(),
+                info,
+                &auto.local,
+                baseline.text.clone(),
+            ) =>
+        {
+            // Binary or too large to diff: no more uploads until the user overwrites or stops (not one error per save).
+            auto.blocked.store(true, Ordering::Relaxed);
+            Ok(Upload::Blocked)
+        }
+        done => Ok(done),
+    }
 }
 
 type Stamp = (SystemTime, u64, u64);
 
 async fn hash_file(p: &Path) -> Option<u64> {
-    let mut file = tokio::fs::File::open(p).await.ok()?;
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut buf = [0u8; 16 * 1024];
-    loop {
-        let n = file.read(&mut buf).await.ok()?;
-        if n == 0 {
-            break;
-        }
-        for &b in &buf[..n] {
-            hash ^= u64::from(b);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    }
-    Some(hash)
+    let file = tokio::fs::File::open(p).await.ok()?;
+    let mut src = Hashing::new(file, false);
+    tokio::io::copy(&mut src, &mut tokio::io::sink())
+        .await
+        .ok()?;
+    Some(src.hash)
 }
 
 /// A file over the limit will never be uploaded, so it is not read in full and hashed.
@@ -575,13 +874,14 @@ async fn check_stamp(p: &Path, last: Option<Stamp>) -> Option<Stamp> {
 }
 
 /// (mtime, size) is polled every second; once a change stays stable for SETTLE, the file is uploaded back.
-async fn watch<F: Future<Output = CmdResult<()>>>(
+async fn watch<F: Future<Output = CmdResult<Upload>>>(
     local: PathBuf,
     mut last: Option<Stamp>,
     stop: Arc<AtomicBool>,
-    emit: impl Fn(Status, Option<String>),
+    emit: impl Fn(Status, Option<String>, Option<Saved>),
     upload: impl Fn() -> F,
-    review: bool,
+    mut review: bool,
+    auto: Arc<Auto>,
 ) {
     'poll: loop {
         tokio::time::sleep(POLL).await;
@@ -609,19 +909,29 @@ async fn watch<F: Future<Output = CmdResult<()>>>(
         // Even on error the same version is not retried; it uploads when the user saves again.
         last = Some(cur);
         if review {
-            emit(Status::Draft, None);
+            emit(Status::Draft, None, None);
             continue;
         }
-        emit(Status::Uploading, None);
+        // Blocked: saves wait for the user's Overwrite (which sends the latest local copy) or Stop
+        if auto.blocked.load(Ordering::Relaxed) {
+            continue;
+        }
+        emit(Status::Uploading, None, None);
         let r = upload().await;
         if stop.load(Ordering::Relaxed) {
             return;
         }
         match r {
-            Ok(()) => emit(Status::Uploaded, None),
+            Ok(Upload::Done(saved)) => emit(Status::Uploaded, None, Some(saved)),
+            Ok(Upload::Conflict) => {
+                review = true;
+                emit(Status::Conflict, None, None);
+            }
+            Ok(Upload::Blocked) => emit(Status::Blocked, None, None),
             Err(e) => emit(
                 Status::Error,
                 Some(crate::err!("err.editor.upload", error = e)),
+                None,
             ),
         }
     }
@@ -1023,19 +1333,39 @@ mod tests {
             remote_path: "/a",
             status: Status::Uploaded,
             message: None,
+            capture: None,
+            too_large: true,
         };
         let v = serde_json::to_value(ev).unwrap();
         assert_eq!(
             v,
-            serde_json::json!({"editId": "e", "connId": "c", "remotePath": "/a", "status": "uploaded", "message": null})
+            serde_json::json!({"editId": "e", "connId": "c", "remotePath": "/a", "status": "uploaded", "message": null, "capture": null, "tooLarge": true})
         );
         crate::types::api_ts::assert_matches("ExternalEditEvent", &v);
+        let capture = Capture::of("old\n", "new\n").unwrap();
+        let ev = ExternalEditEvent {
+            edit_id: "e",
+            conn_id: "c",
+            remote_path: "/a",
+            status: Status::Uploaded,
+            message: None,
+            capture: Some(&capture),
+            too_large: false,
+        };
+        let v = serde_json::to_value(ev).unwrap();
+        assert_eq!(
+            v["capture"],
+            serde_json::json!({"before": "old\n", "after": "new\n"})
+        );
+        crate::types::api_ts::assert_matches("ExternalEditCapture", &v["capture"]);
         let all = [
             Status::Opened,
             Status::Draft,
             Status::Offline,
             Status::Uploading,
             Status::Uploaded,
+            Status::Conflict,
+            Status::Blocked,
             Status::Error,
             Status::Closed,
         ];
@@ -1091,6 +1421,487 @@ mod tests {
         assert_eq!(download(src, &local).await, Err(TOO_BIG.into()));
     }
 
+    // ---------- auto upload: conflict check and version capture ----------
+
+    async fn content_of(bytes: &[u8], keep: bool) -> Content {
+        let mut src = Hashing::new(bytes, keep);
+        tokio::io::copy(&mut src, &mut tokio::io::sink())
+            .await
+            .unwrap();
+        src.content()
+    }
+
+    /// A fake server file and its write count: `remote` hashes it, `write` replaces it with the uploaded stream.
+    type Server = Mutex<(Vec<u8>, usize)>;
+
+    async fn fingerprint_of(data: &[u8]) -> (u64, u64) {
+        let c = content_of(data, false).await;
+        (c.len, c.hash)
+    }
+
+    /// Like sftp::holds: the server copy still matches the baseline the write path got.
+    async fn holds(data: &[u8], base: Baseline<'_>) -> bool {
+        match base {
+            Baseline::Text(text) => data == text.as_bytes(),
+            Baseline::Hash { len, hash } => fingerprint_of(data).await == (len, hash),
+        }
+    }
+
+    async fn upload_to(server: &Server, baseline: &mut Content, local: &Path) -> CmdResult<Upload> {
+        upload_racing(server, baseline, local, None).await
+    }
+
+    /// `race`: what another client writes to the server while the temp file is uploaded (after the first check).
+    async fn upload_racing(
+        server: &Server,
+        baseline: &mut Content,
+        local: &Path,
+        race: Option<&[u8]>,
+    ) -> CmdResult<Upload> {
+        checked_upload(
+            baseline,
+            local,
+            async || Ok(server.lock().unwrap().0.len() as u64),
+            async || {
+                let data = server.lock().unwrap().0.clone();
+                Ok(fingerprint_of(&data).await)
+            },
+            async |src, base| {
+                let mut buf = Vec::new();
+                src.read_to_end(&mut buf).await.map_err(io_err)?;
+                if let Some(theirs) = race {
+                    server.lock().unwrap().0 = theirs.to_vec();
+                }
+                // The write path's check right before the rename
+                let now = server.lock().unwrap().0.clone();
+                if !holds(&now, base).await {
+                    return Err(CONFLICT.into());
+                }
+                let mut server = server.lock().unwrap();
+                server.0 = buf;
+                server.1 += 1;
+                Ok(())
+            },
+        )
+        .await
+    }
+
+    fn done_saved(r: CmdResult<Upload>) -> Saved {
+        match r {
+            Ok(Upload::Done(saved)) => saved,
+            Ok(Upload::Conflict) => panic!("unexpected conflict"),
+            Ok(Upload::Blocked) => panic!("unexpected block"),
+            Err(e) => panic!("unexpected error {e}"),
+        }
+    }
+
+    fn done(r: CmdResult<Upload>) -> Option<Capture> {
+        done_saved(r).capture
+    }
+
+    fn capture(before: &str, after: &str) -> Option<Capture> {
+        Some(Capture {
+            before: before.into(),
+            after: after.into(),
+        })
+    }
+
+    #[tokio::test]
+    async fn download_returns_the_baseline() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("a.conf");
+        let base = download(&b"key = 1\r\n"[..], &local).await.unwrap();
+        assert_eq!(base.text.as_deref(), Some("key = 1\r\n"));
+        assert_eq!(base.len, 9);
+        assert_eq!(Some(base.hash), hash_file(&local).await);
+        // Not UTF-8: only the size and hash are kept.
+        let bin = download(&b"\x00\xff"[..], &dir.path().join("b"))
+            .await
+            .unwrap();
+        assert_eq!((bin.len, bin.text), (2, None));
+    }
+
+    #[tokio::test]
+    async fn hashing_keeps_text_up_to_the_version_limit() {
+        let exact = vec![b'a'; VERSIONS_MAX_SIDE_BYTES];
+        let c = content_of(&exact, true).await;
+        assert_eq!(c.text.map(|t| t.len()), Some(VERSIONS_MAX_SIDE_BYTES));
+        let over = vec![b'a'; VERSIONS_MAX_SIDE_BYTES + 1];
+        let c = content_of(&over, true).await;
+        assert_eq!((c.len, c.text), (over.len() as u64, None));
+        // Same hash as the watcher's file hash, whether or not the text is kept.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("f"), &over).unwrap();
+        assert_eq!(Some(c.hash), hash_file(&dir.path().join("f")).await);
+        assert_eq!(content_of(&over, false).await.hash, c.hash);
+        assert_ne!(
+            content_of(b"ab", false).await.hash,
+            content_of(b"ba", false).await.hash
+        );
+    }
+
+    #[test]
+    fn capture_only_for_text_within_the_limit() {
+        let max = "a".repeat(VERSIONS_MAX_SIDE_BYTES);
+        let over = "a".repeat(VERSIONS_MAX_SIDE_BYTES + 1);
+        assert!(Capture::of(&max, "").is_some() && Capture::of("", &max).is_some());
+        assert_eq!(Capture::of(&over, "x"), None);
+        assert_eq!(Capture::of("x", &over), None);
+        assert_eq!(Capture::of("a\0b", "x"), None);
+        assert_eq!(Capture::of("x", "a\0b"), None);
+        assert_eq!(Capture::of("", ""), capture("", ""));
+    }
+
+    #[tokio::test]
+    async fn auto_upload_only_while_the_server_holds_the_baseline() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("a.txt");
+        let server: Server = Mutex::new((b"base\n".to_vec(), 0));
+        let mut baseline = content_of(b"base\n", true).await;
+
+        // Server unchanged: uploaded, the baseline becomes the uploaded content.
+        std::fs::write(&local, "v1\n").unwrap();
+        let r = upload_to(&server, &mut baseline, &local).await;
+        assert_eq!(done(r), capture("base\n", "v1\n"));
+        assert_eq!(*server.lock().unwrap(), (b"v1\n".to_vec(), 1));
+        assert_eq!(baseline, content_of(b"v1\n", true).await);
+
+        // Repeated saves of the same session: each capture starts where the previous upload ended.
+        std::fs::write(&local, "v2\n").unwrap();
+        let r = upload_to(&server, &mut baseline, &local).await;
+        assert_eq!(done(r), capture("v1\n", "v2\n"));
+        assert_eq!(server.lock().unwrap().1, 2);
+
+        // Someone else changes the server copy: nothing is uploaded, the baseline stays.
+        server.lock().unwrap().0 = b"theirs\n".to_vec();
+        std::fs::write(&local, "v3\n").unwrap();
+        let r = upload_to(&server, &mut baseline, &local).await;
+        assert!(matches!(r, Ok(Upload::Conflict)));
+        assert_eq!(*server.lock().unwrap(), (b"theirs\n".to_vec(), 2));
+        assert_eq!(baseline.text.as_deref(), Some("v2\n"));
+        // The next save conflicts again: the check never resets on its own.
+        let r = upload_to(&server, &mut baseline, &local).await;
+        assert!(matches!(r, Ok(Upload::Conflict)));
+        // A server file of the same size with other bytes is a conflict too.
+        server.lock().unwrap().0 = b"v9\n".to_vec();
+        let r = upload_to(&server, &mut baseline, &local).await;
+        assert!(matches!(r, Ok(Upload::Conflict)));
+        // Back to the baseline (e.g. reverted): uploads again.
+        server.lock().unwrap().0 = b"v2\n".to_vec();
+        let r = upload_to(&server, &mut baseline, &local).await;
+        assert_eq!(done(r), capture("v2\n", "v3\n"));
+    }
+
+    #[tokio::test]
+    async fn a_changed_server_copy_is_caught_before_the_upload_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("a.txt");
+        std::fs::write(&local, "mine\n").unwrap();
+        let mut baseline = content_of(b"base\n", true).await;
+        let theirs = fingerprint_of(b"theirs\n").await;
+        let mut started = false;
+        let r = checked_upload(
+            &mut baseline,
+            &local,
+            async || Ok(theirs.0),
+            async || Ok(theirs),
+            async |_, _| {
+                started = true;
+                Ok(())
+            },
+        )
+        .await;
+        assert!(matches!(r, Ok(Upload::Conflict)));
+        assert!(!started, "nothing may be sent to a changed server copy");
+        assert_eq!(baseline.text.as_deref(), Some("base\n"));
+    }
+
+    /// Up to the version limit the server copy is hashed before the upload (a conflict sends nothing); a larger one is
+    /// only stat'ed before and read once, by the write path's check before the rename. Either way a change is caught.
+    #[tokio::test]
+    async fn only_files_up_to_the_version_limit_are_read_in_full_before_the_upload() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("a.bin");
+        std::fs::write(&local, "mine").unwrap();
+        let small = b"base\n".to_vec();
+        let big = vec![b'a'; VERSIONS_MAX_SIDE_BYTES + 1];
+        for base in [small, big] {
+            let pre_read = base.len() <= VERSIONS_MAX_SIDE_BYTES;
+            // Another client changed one byte: same size, other content
+            let mut theirs = base.clone();
+            theirs[0] = b'z';
+            for (server, changed) in [(&theirs, true), (&base, false)] {
+                let (reads, writes) = (
+                    std::sync::atomic::AtomicUsize::new(0),
+                    std::sync::atomic::AtomicUsize::new(0),
+                );
+                let mut baseline = content_of(&base, true).await;
+                let r = checked_upload(
+                    &mut baseline,
+                    &local,
+                    async || Ok(server.len() as u64),
+                    async || {
+                        reads.fetch_add(1, Ordering::Relaxed);
+                        Ok(fingerprint_of(server).await)
+                    },
+                    async |src, b| {
+                        writes.fetch_add(1, Ordering::Relaxed);
+                        tokio::io::copy(src, &mut tokio::io::sink())
+                            .await
+                            .map_err(io_err)?;
+                        if holds(server, b).await {
+                            Ok(())
+                        } else {
+                            Err(CONFLICT.into())
+                        }
+                    },
+                )
+                .await;
+                let reads = reads.load(Ordering::Relaxed);
+                let writes = writes.load(Ordering::Relaxed);
+                assert_eq!(
+                    reads,
+                    usize::from(pre_read),
+                    "pre-read of {} bytes",
+                    base.len()
+                );
+                assert_eq!(matches!(r, Ok(Upload::Conflict)), changed);
+                // A small changed file is caught before anything is sent
+                assert_eq!(writes, usize::from(!(changed && pre_read)));
+            }
+            // A different size is a conflict before the server file is read or anything is sent
+            let mut baseline = content_of(&base, true).await;
+            let r = checked_upload(
+                &mut baseline,
+                &local,
+                async || Ok(base.len() as u64 + 1),
+                async || panic!("server read"),
+                async |_, _| panic!("server write"),
+            )
+            .await;
+            assert!(matches!(r, Ok(Upload::Conflict)));
+        }
+    }
+
+    #[tokio::test]
+    async fn auto_upload_of_large_and_binary_files_checks_the_hash_without_capture() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("big.log");
+        // Over the version limit: only the size and hash are kept, the conflict check still works.
+        let big = vec![b'a'; VERSIONS_MAX_SIDE_BYTES + 10];
+        let mut edited = big.clone();
+        *edited.last_mut().unwrap() = b'b';
+        let server: Server = Mutex::new((big.clone(), 0));
+        let mut baseline = content_of(&big, true).await;
+        assert_eq!(baseline.text, None);
+        std::fs::write(&local, &edited).unwrap();
+        assert_eq!(done(upload_to(&server, &mut baseline, &local).await), None);
+        assert_eq!(server.lock().unwrap().0, edited);
+        assert_eq!(
+            (baseline.len, baseline.text.is_none()),
+            (edited.len() as u64, true)
+        );
+        // One byte changed on the server, same size: conflict.
+        server.lock().unwrap().0[0] = b'z';
+        std::fs::write(&local, &big).unwrap();
+        let r = upload_to(&server, &mut baseline, &local).await;
+        assert!(matches!(r, Ok(Upload::Conflict)));
+        assert_eq!(server.lock().unwrap().1, 1);
+
+        // Binary (NUL) or non-UTF-8 content on either side: uploaded, no version.
+        let cases: [(&[u8], &[u8]); 4] = [
+            (b"a\0b", b"a\0c"),
+            (b"text", b"a\0c"),
+            (b"\xff\xfe", b"text"),
+            (b"text", b"\xff"),
+        ];
+        for (before, after) in cases {
+            let server: Server = Mutex::new((before.to_vec(), 0));
+            let mut baseline = content_of(before, true).await;
+            std::fs::write(&local, after).unwrap();
+            assert_eq!(done(upload_to(&server, &mut baseline, &local).await), None);
+            assert_eq!(server.lock().unwrap().0, after);
+        }
+        // Binary after a binary upload, back to text: before is binary, still no version.
+        let server: Server = Mutex::new((b"a\0".to_vec(), 0));
+        let mut baseline = content_of(b"a\0", true).await;
+        std::fs::write(&local, "plain").unwrap();
+        assert_eq!(done(upload_to(&server, &mut baseline, &local).await), None);
+        std::fs::write(&local, "plain 2").unwrap();
+        let r = upload_to(&server, &mut baseline, &local).await;
+        assert_eq!(done(r), capture("plain", "plain 2"));
+    }
+
+    #[tokio::test]
+    async fn auto_upload_failures_keep_the_baseline() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("a.txt");
+        std::fs::write(&local, "draft").unwrap();
+        let mut baseline = content_of(b"base", true).await;
+        let before = content_of(b"base", true).await;
+        let writes = std::sync::atomic::AtomicUsize::new(0);
+
+        // The server copy can't be read (deleted, no permission): no write, error reported.
+        let r = checked_upload(
+            &mut baseline,
+            &local,
+            async || Err("err.fs.notFound".to_string()),
+            async || panic!("server read"),
+            async |_, _| {
+                writes.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            },
+        )
+        .await;
+        assert_eq!(r.err(), Some("err.fs.notFound".into()));
+        assert_eq!(writes.load(Ordering::Relaxed), 0);
+        assert_eq!(baseline, before);
+
+        // The write fails (the server keeps its copy): the baseline is unchanged.
+        let r = checked_upload(
+            &mut baseline,
+            &local,
+            async || Ok(4),
+            async || Ok(fingerprint_of(b"base").await),
+            async |_, _| Err("err.sftp.write".to_string()),
+        )
+        .await;
+        assert_eq!(r.err(), Some("err.sftp.write".into()));
+        assert_eq!(baseline, before);
+
+        // A local copy over the size limit is refused before the server is read.
+        std::fs::File::options()
+            .write(true)
+            .open(&local)
+            .unwrap()
+            .set_len(SIZE_LIMIT + 1)
+            .unwrap();
+        let r = checked_upload(
+            &mut baseline,
+            &local,
+            async || panic!("server stat"),
+            async || panic!("server read"),
+            async |_, _| panic!("server write"),
+        )
+        .await;
+        assert_eq!(r.err(), Some(TOO_BIG.into()));
+        // A missing local copy fails too.
+        let r = checked_upload(
+            &mut baseline,
+            &dir.path().join("missing"),
+            async || panic!("server stat"),
+            async || panic!("server read"),
+            async |_, _| panic!("server write"),
+        )
+        .await;
+        assert!(r.is_err());
+        assert_eq!(baseline, before);
+    }
+
+    #[tokio::test]
+    async fn a_change_during_the_upload_is_caught_right_before_the_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("a.txt");
+        std::fs::write(&local, "mine\r\n").unwrap();
+        // Text baseline (compared as text) and binary / large baselines (compared by size + hash).
+        let big = vec![b'a'; VERSIONS_MAX_SIDE_BYTES + 1];
+        let bases: [&[u8]; 3] = [b"base\r\n", b"bin\0ary", &big];
+        for base in bases {
+            let server: Server = Mutex::new((base.to_vec(), 0));
+            let mut baseline = content_of(base, true).await;
+            let before = content_of(base, true).await;
+            // The first check passes; another client writes while the temp file uploads: the rename never happens.
+            let r = upload_racing(&server, &mut baseline, &local, Some(b"theirs")).await;
+            assert!(matches!(r, Ok(Upload::Conflict)));
+            assert_eq!(*server.lock().unwrap(), (b"theirs".to_vec(), 0));
+            assert_eq!(baseline, before, "the baseline stays what the server held");
+        }
+        // The same race with the original bytes written back is no conflict.
+        let server: Server = Mutex::new((b"base".to_vec(), 0));
+        let mut baseline = content_of(b"base", true).await;
+        let r = upload_racing(&server, &mut baseline, &local, Some(b"base")).await;
+        assert_eq!(done(r), capture("base", "mine\r\n"));
+    }
+
+    #[test]
+    fn the_write_path_compares_text_when_kept_else_size_and_hash() {
+        let text = Content {
+            len: 3,
+            hash: 7,
+            text: Some("a\r\n".into()),
+        };
+        assert!(matches!(text.baseline(), Baseline::Text("a\r\n")));
+        let bin = Content {
+            len: 3,
+            hash: 7,
+            text: None,
+        };
+        assert!(matches!(bin.baseline(), Baseline::Hash { len: 3, hash: 7 }));
+    }
+
+    #[tokio::test]
+    async fn saved_says_too_large_only_when_a_side_is_over_the_version_limit() {
+        let small = content_of(b"a", true).await;
+        let bin = content_of(b"\xff\0", true).await;
+        let big = content_of(&vec![b'a'; VERSIONS_MAX_SIDE_BYTES + 1], true).await;
+        let exact = content_of(&vec![b'a'; VERSIONS_MAX_SIDE_BYTES], true).await;
+        assert_eq!(Saved::of(&small, &small).capture, capture("a", "a"));
+        assert!(
+            !Saved::of(&small, &exact).too_large && Saved::of(&small, &exact).capture.is_some()
+        );
+        for (b, a) in [(&small, &big), (&big, &small), (&big, &bin), (&bin, &big)] {
+            assert_eq!(
+                Saved::of(b, a),
+                Saved {
+                    capture: None,
+                    too_large: true
+                }
+            );
+        }
+        // Binary within the limit: nothing kept, and not "too large"
+        assert_eq!(Saved::of(&small, &bin), Saved::default());
+        assert_eq!(Saved::of(&bin, &small), Saved::default());
+    }
+
+    #[tokio::test]
+    async fn forced_upload_replaces_whatever_the_server_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("a.bin");
+        std::fs::write(&local, b"mine\0").unwrap();
+        let mut baseline = content_of(b"old\0", true).await;
+        let written = Mutex::new(Vec::new());
+        let saved = forced_upload(&mut baseline, &local, async |src| {
+            let mut buf = Vec::new();
+            src.read_to_end(&mut buf).await.map_err(io_err)?;
+            *written.lock().unwrap() = buf;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(*written.lock().unwrap(), b"mine\0");
+        // The replaced server copy is unknown: no version
+        assert_eq!(saved, Saved::default());
+        assert_eq!(baseline, content_of(b"mine\0", true).await);
+        // A failed write keeps the baseline
+        let r = forced_upload(
+            &mut baseline,
+            &local,
+            async |_| Err("err.sftp.write".into()),
+        )
+        .await;
+        assert_eq!(r, Err("err.sftp.write".into()));
+        assert_eq!(baseline, content_of(b"mine\0", true).await);
+        // Too large locally: refused before writing
+        std::fs::File::options()
+            .write(true)
+            .open(&local)
+            .unwrap()
+            .set_len(SIZE_LIMIT + 1)
+            .unwrap();
+        let r = forced_upload(&mut baseline, &local, async |_| panic!("server write")).await;
+        assert_eq!(r, Err(TOO_BIG.into()));
+    }
+
     #[test]
     fn edit_dirs_and_cleanup() {
         let root = tempfile::tempdir().unwrap();
@@ -1126,6 +1937,7 @@ mod tests {
             dir: dir.clone(),
             stop: stop.clone(),
             review: None,
+            auto: Arc::default(),
         };
         app.state::<EditState>()
             .edits
@@ -1233,6 +2045,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn conflict_moves_the_edit_to_review_which_survives_a_reconnect() {
+        use crate::term::testing::*;
+        let root = tempfile::tempdir().unwrap();
+        let app = mock_app_at(root.path());
+        app.manage(EditState::default());
+        let events = collect(&app, "external-edit");
+        let (id, dir, stop) = add_edit(&app, "A");
+        let state = app.state::<EditState>();
+        let info = state.edits.lock().unwrap()[&id].info.clone();
+        let local = dir.join("file.txt");
+
+        // No text baseline (binary or too large): stays an auto edit.
+        assert!(!to_review(&state, &info, &local, None));
+        assert!(state.edits.lock().unwrap()[&id].review.is_none());
+
+        assert!(to_review(&state, &info, &local, Some("base\n".into())));
+        let review = state.edits.lock().unwrap()[&id].review.clone().unwrap();
+        {
+            let review = review.lock().await;
+            assert_eq!(
+                (
+                    review.baseline.as_str(),
+                    review.target.as_str(),
+                    &review.local
+                ),
+                ("base\n", info.remote_path.as_str(), &local)
+            );
+        }
+        // A second conflict keeps the first review state.
+        assert!(to_review(&state, &info, &local, Some("other".into())));
+        let again = state.edits.lock().unwrap()[&id].review.clone().unwrap();
+        assert!(Arc::ptr_eq(&review, &again));
+
+        // The connection drops: the review edit and its draft stay (offline), and move to the new connection.
+        drop_conn(app.handle(), &state, "A");
+        assert!(!stop.load(Ordering::Relaxed) && local.exists());
+        assert_eq!(
+            wait_event(&app, &events, "editId", &id)["status"],
+            "offline"
+        );
+        rebind_conn(app.handle(), &state, "A", "B");
+        wait_until(&app, "draft on the new connection", || {
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| e["status"] == "draft" && e["connId"] == "B")
+        });
+
+        // An edit stopped meanwhile can't become a review edit.
+        external_edit_stop(app.handle().clone(), app.state(), id.clone())
+            .await
+            .unwrap();
+        assert!(!to_review(&state, &info, &local, Some("base\n".into())));
+    }
+
+    #[tokio::test]
     async fn future_mtime_does_not_rehash_every_poll() {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("a.txt");
@@ -1267,7 +2136,7 @@ mod tests {
             local.to_path_buf(),
             first,
             stop.clone(),
-            move |s, m| l.lock().unwrap().push((s, m)),
+            move |s, m, _| l.lock().unwrap().push((s, m)),
             move || {
                 let (u, path) = (u.clone(), path.clone());
                 async move {
@@ -1276,11 +2145,12 @@ mod tests {
                     if text.starts_with("fail") {
                         Err("no connection".to_string())
                     } else {
-                        Ok(())
+                        Ok(Upload::Done(Saved::default()))
                     }
                 }
             },
             false,
+            Arc::default(),
         ));
         (log, uploads, task)
     }
@@ -1402,12 +2272,13 @@ mod tests {
             f.clone(),
             first,
             stop.clone(),
-            move |s, m| l.lock().unwrap().push((s, m)),
+            move |s, m, _| l.lock().unwrap().push((s, m)),
             || async {
                 tokio::time::sleep(Duration::from_secs(10)).await;
-                Ok(())
+                Ok(Upload::Done(Saved::default()))
             },
             false,
+            Arc::default(),
         ));
         std::fs::write(&f, "v22").unwrap();
         tokio::time::sleep(Duration::from_secs(3)).await;
@@ -1419,6 +2290,119 @@ mod tests {
             .unwrap();
         // No "uploaded" is emitted for a closed edit.
         assert_eq!(log.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn watcher_reports_captures_and_switches_to_review_on_conflict() {
+        type Events = Arc<Mutex<Vec<(Status, Option<Capture>)>>>;
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.txt");
+        std::fs::write(&f, "v1").unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let log: Events = Arc::default();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (l, c) = (log.clone(), calls.clone());
+        let first = stamp(&f).await;
+        let task = tokio::spawn(watch(
+            f.clone(),
+            first,
+            stop.clone(),
+            move |s, _, saved: Option<Saved>| {
+                l.lock().unwrap().push((s, saved.and_then(|x| x.capture)))
+            },
+            move || {
+                let n = c.fetch_add(1, Ordering::Relaxed);
+                async move {
+                    Ok(match n {
+                        0 => Upload::Done(Saved {
+                            capture: capture("v1", "v2"),
+                            too_large: false,
+                        }),
+                        _ => Upload::Conflict,
+                    })
+                }
+            },
+            false,
+            Arc::default(),
+        ));
+        let t0 = tokio::time::Instant::now();
+        use Status::*;
+        std::fs::write(&f, "v2").unwrap();
+        at(1700, t0).await;
+        assert_eq!(
+            *log.lock().unwrap(),
+            [(Uploading, None), (Uploaded, capture("v1", "v2"))]
+        );
+        std::fs::write(&f, "v3").unwrap();
+        at(3200, t0).await; // seen at 2500, settled at 3000
+        assert_eq!(
+            log.lock().unwrap()[2..],
+            [(Uploading, None), (Conflict, None)]
+        );
+        // After the conflict the edit is a review edit: later saves are drafts, never uploads.
+        std::fs::write(&f, "v4").unwrap();
+        at(4700, t0).await; // seen at 4000, settled at 4500
+        assert_eq!(log.lock().unwrap()[4..], [(Draft, None)]);
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        stop.store(true, Ordering::Relaxed);
+        tokio::time::timeout(POLL * 2, task).await.unwrap().unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn watcher_stops_uploading_when_blocked_until_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.bin");
+        std::fs::write(&f, "v1").unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let log: Log = Arc::default();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let auto: Arc<Auto> = Arc::default();
+        let (l, c, a) = (log.clone(), calls.clone(), auto.clone());
+        let first = stamp(&f).await;
+        let task = tokio::spawn(watch(
+            f.clone(),
+            first,
+            stop.clone(),
+            move |s, m, _| l.lock().unwrap().push((s, m)),
+            move || {
+                let n = c.fetch_add(1, Ordering::Relaxed);
+                let a = a.clone();
+                async move {
+                    Ok(if n == 0 {
+                        // Like upload(): a conflict without a text baseline blocks the edit
+                        a.blocked.store(true, Ordering::Relaxed);
+                        Upload::Blocked
+                    } else {
+                        Upload::Done(Saved::default())
+                    })
+                }
+            },
+            false,
+            auto.clone(),
+        ));
+        let t0 = tokio::time::Instant::now();
+        use Status::*;
+        std::fs::write(&f, "v2").unwrap();
+        at(1700, t0).await;
+        assert_eq!(*log.lock().unwrap(), [(Uploading, None), (Blocked, None)]);
+        // Later saves neither upload nor repeat an error.
+        std::fs::write(&f, "v3").unwrap();
+        at(3200, t0).await;
+        std::fs::write(&f, "v44").unwrap();
+        at(4700, t0).await;
+        assert_eq!(log.lock().unwrap().len(), 2);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        // Overwrite (external_edit_overwrite) clears the block: the next save uploads again.
+        auto.blocked.store(false, Ordering::Relaxed);
+        std::fs::write(&f, "v555").unwrap();
+        at(6200, t0).await;
+        assert_eq!(
+            log.lock().unwrap()[2..],
+            [(Uploading, None), (Uploaded, None)]
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        stop.store(true, Ordering::Relaxed);
+        tokio::time::timeout(POLL * 2, task).await.unwrap().unwrap();
     }
 
     #[tokio::test(start_paused = true)]

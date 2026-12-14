@@ -52,6 +52,7 @@ import { settings } from "./settings.svelte";
 import { dropConnTransfers, holdTransfers, pauseConnTransfers, pendingTransfers, readPending, rebindConnTransfers, restoreTransfer, transfers } from "./transfers.svelte";
 import { externalEdits } from "./externalEdits.svelte";
 import { commitSettingsChange, flushHistory, historyLocked, historyVaultOpened, record, recordSnippetChanges, resetHistory } from "./history.svelte";
+import { resetVersions, versionsLocked, versionsVaultOpened } from "./versions.svelte";
 import { bracketHost, formatProfileTarget, isFileProtocol, parseQuickConnectUri } from "./protocols";
 import { guessRdpKeyboardLayout } from "./rdpScancodes";
 
@@ -405,8 +406,16 @@ export async function vaultOpened(): Promise<void> {
   const vault = api.vaultStatus().catch(() => null);
   vault.then(
     // No status in the answer (e.g. a mocked IPC) counts as unknown, like an error
-    (s) => gen === vaultGen && historyVaultOpened(s?.id ?? null),
-    () => gen === vaultGen && historyVaultOpened(null),
+    (s) => {
+      if (gen !== vaultGen) return;
+      historyVaultOpened(s?.id ?? null);
+      versionsVaultOpened(s?.id ?? null);
+    },
+    () => {
+      if (gen !== vaultGen) return;
+      historyVaultOpened(null);
+      versionsVaultOpened(null);
+    },
   );
   const [profilesOk] = await Promise.all([loadProfiles(), loadSnippets()]);
   if (gen !== vaultGen || app.vault !== "unlocked") return;
@@ -470,6 +479,7 @@ export function vaultLocked(): void {
   app.profilesStatus = "loading";
   app.snippets = [];
   historyLocked();
+  versionsLocked();
   lockedEditor = app.editor;
   app.editor = null;
   app.settingsOpen = false;
@@ -504,6 +514,7 @@ export async function resetVault(): Promise<void> {
   writeStore(RECENT_KEY, null);
   closedTabs.length = 0;
   resetHistory();
+  resetVersions();
   app.settingsOpen = false;
   app.editor = null;
   lockedEditor = null;
@@ -868,6 +879,25 @@ export function openProfile(
   if (live) addTab({ kind, title, req, connId: live, ...(fmPaths ? { fmPaths } : {}) });
   else return connectTab(addTab({ kind, title, req, ...(fmPaths ? { fmPaths } : {}) }));
   return Promise.resolve();
+}
+
+/** The profile's open connection, else one from a new file manager tab (the usual sign-in prompts); null on error or cancel */
+export async function profileConnection(profileId: string): Promise<string | null> {
+  const live = liveConn(profileId);
+  if (live) return live;
+  const p = app.profiles.find((x) => x.id === profileId);
+  if (!p) return null;
+  await openProfile(p, "sftp");
+  return liveConn(profileId);
+}
+
+/** Where a file manager connection points (user@host:port) for file versions; its label if neither a tab nor a profile has it */
+export function connTarget(connId: string): string {
+  const tab = app.tabs.find((t) => t.connId === connId);
+  if (tab) return paneTarget(tab);
+  const p = app.profiles.find((x) => x.id === app.connections[connId]?.profileId);
+  if (p) return `${p.username}@${p.host}:${p.port}`;
+  return app.connections[connId]?.label || connId;
 }
 
 /** A hand-typed target's saved profile: matching protocol (match), same host in any case, same port if one was typed */

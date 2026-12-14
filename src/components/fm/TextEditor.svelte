@@ -1,13 +1,15 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from "svelte";
   import { api } from "../../lib/api";
-  import { app, strandedEditors, unsavedEditors, type StrandedEditor } from "../../lib/app.svelte";
+  import { app, connTarget, strandedEditors, unsavedEditors, type StrandedEditor } from "../../lib/app.svelte";
   import { openExternal } from "../../lib/externalEdits.svelte";
+  import { endFileEdit, recordFileEdit } from "../../lib/fileEdits";
   import { t } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
-  import { fileCapabilities, remoteFs, type FileProtocol } from "./capabilities";
+  import { checksBaseline, fileCapabilities, isUnreadable, readCurrent, remoteFs, type FileProtocol } from "./capabilities";
   import { highlightLines, languageOf, type Lang } from "./highlight";
+  import { detectEol, restoreEol, toLf } from "./util";
 
   let {
     open = $bindable(false),
@@ -37,11 +39,16 @@
   let backdropDown = false;
   let textarea: HTMLTextAreaElement | undefined = $state();
   let findInput: HTMLInputElement | undefined = $state();
+  // text: what is edited (LF, no BOM). original: the exact server text, the conflict baseline for saves.
   let text = $state("");
   let original = $state("");
+  const format = $derived(detectEol(original));
+  const clean = $derived(toLf(original));
   let loading = $state(false);
   let saving = $state(false);
   let confirmClose = $state(false);
+  /** Unsaved changes when "Open in external editor" was pressed: save / discard / cancel before switching */
+  let confirmSwitch = $state(false);
   let saveConflict = $state(false);
   let sudoPrompt = $state(false);
   let sudoPassword = $state("");
@@ -50,6 +57,10 @@
   const caps = $derived(fileCapabilities(protocol));
   const rfs = $derived(remoteFs(protocol, connId));
   let wordWrap = $state(false);
+  /** File version session: one per open → close (recordFileEdit keeps the server text before its first write) */
+  let sessionId = "";
+  /** The sudo prompt came from an Overwrite: the sudo save does not check for outside changes either */
+  let sudoForce = false;
   let cursorLine = $state(1);
   let cursorCol = $state(1);
   let findOpen = $state(false);
@@ -62,7 +73,7 @@
     return n;
   }
 
-  const dirty = $derived(text !== original);
+  const dirty = $derived(text !== clean);
   // Close and quit confirmations count connections with unsaved editors
   $effect(() => {
     if (!open || !dirty) return;
@@ -182,6 +193,7 @@
   onDestroy(() => {
     destroyed = true;
     loadSeq++;
+    endFileEdit(sessionId);
     // The file panel unmounts when the connection drops: keep unsaved text instead of discarding it silently.
     // A closed tab or pane removes its connection first: its text was given up after the close confirmation.
     if (open && dirty && !loading && !loadError && scope && app.connections[connId]?.status === "closed") {
@@ -195,6 +207,7 @@
     if (open) {
       if (!dialog.open) {
         dialog.showModal();
+        sessionId = crypto.randomUUID();
         void load();
       }
     } else {
@@ -202,9 +215,12 @@
         loadSeq++;
         dialog.close();
       }
+      // The session ended: its first server text is not kept in memory any longer
+      endFileEdit(sessionId);
       text = "";
       original = "";
       confirmClose = false;
+      confirmSwitch = false;
       saveConflict = false;
       sudoPrompt = false;
       sudoPassword = "";
@@ -233,6 +249,7 @@
     loading = true;
     saving = false;
     confirmClose = false;
+    confirmSwitch = false;
     saveConflict = false;
     sudoPrompt = false;
     sudoPassword = "";
@@ -256,7 +273,8 @@
     try {
       const content = await rfs.readText(path);
       if (destroyed || seq !== loadSeq) return;
-      text = original = content;
+      original = content;
+      text = toLf(content);
       await tick();
       if (!destroyed && seq === loadSeq && textarea) {
         textarea.setSelectionRange(0, 0);
@@ -287,6 +305,34 @@
     return key === "err.fs.denied" || /permission denied/i.test(raw);
   }
 
+  /**
+   * The server text a write replaces. SFTP and WebDAV check the baseline while writing, so it is `original`; FTP, S3,
+   * sudo and Overwrite read the file first. undefined: it differs from `original`, a conflict (nothing is written).
+   */
+  async function serverBefore(force: boolean, sudo: boolean): Promise<string | undefined> {
+    if (!force && !sudo && checksBaseline(protocol)) return original;
+    let now: string | null;
+    try {
+      now = await readCurrent(rfs, path);
+    } catch (e) {
+      // Binary or too large now: changed. An Overwrite stops here too: the text it would replace cannot be kept.
+      if (!force && isUnreadable(e)) return undefined;
+      throw e;
+    }
+    if (!force && now !== original) return undefined;
+    // A missing file is created
+    return now ?? "";
+  }
+
+  /**
+   * Taken when a save starts; called after a successful write to keep the session's version. Also when the editor
+   * closed during the write: the server changed all the same.
+   */
+  function versionOf(sudo: boolean) {
+    const file = { sessionId, protocol, path, profileId: app.connections[connId]?.profileId ?? null, host: connTarget(connId), sudo };
+    return (before: string, after: string): void => void recordFileEdit({ ...file, before, after });
+  }
+
   async function save(force = false): Promise<boolean> {
     if (!dirty || saving || loading || loadError) return false;
     const seq = loadSeq;
@@ -294,9 +340,18 @@
     saveConflict = false;
     sudoPrompt = false;
     sudoError = null;
-    const content = text;
+    const content = restoreEol(text, format);
+    const keepVersion = versionOf(false);
     try {
+      const before = await serverBefore(force, false);
+      if (destroyed || seq !== loadSeq) return false;
+      if (before === undefined) {
+        confirmClose = false;
+        saveConflict = true;
+        return false;
+      }
       await rfs.writeText(path, content, force ? null : original);
+      keepVersion(before, content);
       if (destroyed || seq !== loadSeq) return false;
       original = content;
       confirmClose = false;
@@ -310,6 +365,7 @@
         saveConflict = true;
       } else if (protocol === "sftp" && isPermissionError(e)) {
         confirmClose = false;
+        sudoForce = force;
         sudoPrompt = true;
         sudoError = null;
       } else {
@@ -327,10 +383,21 @@
     const seq = loadSeq;
     saving = true;
     sudoError = null;
-    const content = text;
+    const content = restoreEol(text, format);
     const pw = sudoPassword || null;
+    const keepVersion = versionOf(true);
     try {
+      const before = await serverBefore(sudoForce, true);
+      if (destroyed || seq !== loadSeq) return false;
+      if (before === undefined) {
+        sudoPrompt = false;
+        sudoPassword = "";
+        confirmClose = false;
+        saveConflict = true;
+        return false;
+      }
       await api.sftpWriteTextSudo(connId, path, content, pw);
+      keepVersion(before, content);
       if (destroyed || seq !== loadSeq) return false;
       original = content;
       sudoPrompt = false;
@@ -357,8 +424,22 @@
   }
 
   function requestClose() {
+    confirmSwitch = false;
     if (dirty) confirmClose = true;
     else open = false;
+  }
+
+  /** The toolbar's "Open in external editor": unsaved changes are never dropped without asking */
+  function requestSwitch() {
+    confirmClose = false;
+    if (dirty && !loading && !loadError) confirmSwitch = true;
+    else handleOpenExternal();
+  }
+
+  async function saveAndSwitch() {
+    if (await save()) handleOpenExternal();
+    // Not saved (conflict, sudo prompt, error): that banner takes over, the editor stays
+    else confirmSwitch = false;
   }
 
   function openFind() {
@@ -483,6 +564,12 @@
         <Icon name="save" size={14} /> {t("fmEditor.save")}
       </button>
     {/if}
+    <!-- A load error shows the same action in the body -->
+    {#if caps.canExternalEdit && !loadError}
+      <button type="button" class="btn btn-sm" title={t("fmEditor.switchExternalTitle")} onclick={requestSwitch}>
+        <Icon name="file" size={14} /> <span class="max-sm:sr-only">{t("fmMenu.openExternal")}</span>
+      </button>
+    {/if}
     <button type="button" class="btn-icon" aria-label={t("fmEditor.close")} title={t("fmEditor.closeTitle")} onclick={requestClose}>
       <Icon name="x" />
     </button>
@@ -490,7 +577,7 @@
 
   {#if saveConflict}
     <div class="flex flex-wrap items-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-sm text-warn-fg" role="alert">
-      <span class="flex-1">{t("fmEditor.conflict")}</span>
+      <span class="min-w-48 flex-1">{t("fmEditor.conflict")}</span>
       <button type="button" class="btn btn-ghost btn-sm" onclick={() => (saveConflict = false)}>{t("common.cancel")}</button>
       <button type="button" class="btn btn-sm" onclick={() => void load()}>{t("fmEditor.reload")}</button>
       <button type="button" class="btn btn-danger btn-sm" onclick={() => void save(true)}>{t("fmEditor.overwrite")}</button>
@@ -503,7 +590,7 @@
       role="alert"
       onsubmit={(e) => void saveWithSudo(e)}
     >
-      <span class="flex-1">
+      <span class="min-w-48 flex-1">
         {sudoError ?? t("fmEditor.sudoPrompt")}
       </span>
       <input
@@ -534,10 +621,19 @@
 
   {#if confirmClose}
     <div class="flex flex-wrap items-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-sm text-warn-fg" role="alert">
-      <span class="flex-1">{t("fmEditor.unsavedChanges")}</span>
+      <span class="min-w-48 flex-1">{t("fmEditor.unsavedChanges")}</span>
       <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmClose = false)}>{t("common.cancel")}</button>
       <button type="button" class="btn btn-danger btn-sm" onclick={() => (open = false)}>{t("fmEditor.closeWithoutSaving")}</button>
       <button type="button" class="btn btn-primary btn-sm" onclick={async () => (await save()) && (open = false)}>{t("fmEditor.saveAndClose")}</button>
+    </div>
+  {/if}
+
+  {#if confirmSwitch}
+    <div class="flex flex-wrap items-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-sm text-warn-fg" role="alert">
+      <span class="min-w-48 flex-1">{t("fmEditor.switchUnsaved")}</span>
+      <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmSwitch = false)}>{t("common.cancel")}</button>
+      <button type="button" class="btn btn-danger btn-sm" onclick={handleOpenExternal}>{t("fmEditor.discardAndSwitch")}</button>
+      <button type="button" class="btn btn-primary btn-sm" disabled={saving} onclick={() => void saveAndSwitch()}>{t("fmEditor.saveAndSwitch")}</button>
     </div>
   {/if}
 

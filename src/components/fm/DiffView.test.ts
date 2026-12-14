@@ -1,0 +1,155 @@
+import { fireEvent, render, screen } from "@testing-library/svelte";
+import { describe, expect, it } from "vitest";
+import { expectAccessibleNames } from "../test-utils";
+import DiffView from "./DiffView.svelte";
+
+const text = (n: number, edit: Record<number, string> = {}) =>
+  Array.from({ length: n }, (_, i) => (edit[i] ?? `line ${i + 1}`) + "\n").join("");
+
+function setup(before: string, after: string) {
+  return render(DiffView, { before, after, beforeLabel: "Server version", afterLabel: "Local draft" });
+}
+
+const pane = (name: string) => screen.getByRole("region", { name }).querySelector("div.overflow-auto") as HTMLElement;
+/** Visible rows of a pane: "12 + text" style, collapsed regions as their label */
+const rows = (name: string) =>
+  [...pane(name).children].map((el) =>
+    [...el.children].length ? [...el.children].map((c) => c.textContent).join("|") : (el.textContent ?? "").trim(),
+  );
+
+describe("DiffView", () => {
+  it("shows a summary, changed lines with markers and collapsed unchanged regions", () => {
+    setup(text(20), text(20, { 9: "changed" }));
+    expect(screen.getByRole("status").textContent).toBe("Lines added: 1, removed: 1");
+    expect(rows("Server version")).toEqual([
+      "6 unchanged lines",
+      "7||line 7",
+      "8||line 8",
+      "9||line 9",
+      "10|−|line 10",
+      "11||line 11",
+      "12||line 12",
+      "13||line 13",
+      "7 unchanged lines",
+    ]);
+    expect(rows("Local draft")).toEqual([
+      "6 unchanged lines",
+      "7||line 7",
+      "8||line 8",
+      "9||line 9",
+      "10|+|changed",
+      "11||line 11",
+      "12||line 12",
+      "13||line 13",
+      "7 unchanged lines",
+    ]);
+    const removed = [...pane("Server version").children][4];
+    const added = [...pane("Local draft").children][4];
+    expect(removed.className).toContain("bg-danger/10");
+    expect(added.className).toContain("bg-success/10");
+    expectAccessibleNames(document.body);
+  });
+
+  it("a collapsed region is a button that expands it on both sides", async () => {
+    setup(text(20), text(20, { 9: "changed" }));
+    const buttons = screen.getAllByRole("button", { name: /unchanged lines/ });
+    // Only the old side has the buttons; the mirrored labels on the new side are hidden from assistive tech
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual(["6 unchanged lines", "7 unchanged lines"]);
+    expect(pane("Local draft").firstElementChild?.getAttribute("aria-hidden")).toBe("true");
+    await fireEvent.click(buttons[0]);
+    expect(rows("Server version").slice(0, 7)).toEqual([
+      "1||line 1",
+      "2||line 2",
+      "3||line 3",
+      "4||line 4",
+      "5||line 5",
+      "6||line 6",
+      "7||line 7",
+    ]);
+    expect(rows("Local draft")[0]).toBe("1||line 1");
+    expect(rows("Server version").at(-1)).toBe("7 unchanged lines");
+  });
+
+  it("an insertion leaves an empty placeholder row on the old side so rows stay aligned", () => {
+    setup("a\nb\n", "a\nnew\nb\n");
+    expect(screen.getByRole("status").textContent).toBe("Lines added: 1, removed: 0");
+    expect(rows("Server version")).toEqual(["1||a", "", "2||b"]);
+    expect(rows("Local draft")).toEqual(["1||a", "2|+|new", "3||b"]);
+  });
+
+  it("identical texts: zero counts and one collapsed region", () => {
+    setup("a\nb\n", "a\nb\n");
+    expect(screen.getByRole("status").textContent).toBe("Lines added: 0, removed: 0");
+    expect(rows("Server version")).toEqual(["2 unchanged lines"]);
+  });
+
+  it("empty texts render no rows", () => {
+    setup("", "");
+    expect(rows("Server version")).toEqual([]);
+  });
+
+  it("CRLF and BOM differences alone are not shown as changes: the summary says only line endings differ", () => {
+    setup("\uFEFFa\r\nb\r\n", "a\nb\n");
+    expect(screen.getByRole("status").textContent).toBe("Only line endings differ");
+    expect(rows("Server version")).toEqual(["2 unchanged lines"]);
+  });
+
+  it("a BOM-only difference says so", () => {
+    setup("\uFEFFa\nb\n", "a\nb\n");
+    expect(screen.getByRole("status").textContent).toBe("Only the byte order mark (BOM) differs");
+  });
+
+  it("a real change next to an EOL change shows the line counts", () => {
+    setup("a\r\nb\r\n", "a\nc\n");
+    expect(screen.getByRole("status").textContent).toBe("Lines added: 1, removed: 1");
+  });
+
+  it("marks a changed last line without a trailing newline", () => {
+    setup("a\nb\n", "a\nb");
+    expect(rows("Local draft")).toEqual(["1||a", "2|+|b|No newline at end of file"]);
+    expect(rows("Server version")).toEqual(["1||a", "2|−|b"]);
+  });
+
+  it("no final-newline note when neither side ends with one (e.g. a snippet)", () => {
+    setup("a\nb", "a\nc");
+    expect(rows("Server version")).toEqual(["1||a", "2|−|b"]);
+    expect(rows("Local draft")).toEqual(["1||a", "2|+|c"]);
+  });
+
+  it("collapsed-region labels follow their own text direction (UI text inside the LTR code pane)", () => {
+    setup(text(20), text(20, { 9: "changed" }));
+    const gaps = [...document.querySelectorAll("button, div[aria-hidden='true']")].filter((el) => el.textContent?.includes("unchanged"));
+    expect(gaps.length).toBeGreaterThan(0);
+    for (const el of gaps) expect(el.getAttribute("dir")).toBe("auto");
+  });
+
+  it("RTL lines get dir=auto inside LTR, keyboard-focusable panes", () => {
+    setup("שלום\n", "مرحبا\n");
+    const line = [...pane("Local draft").querySelectorAll("span[dir]")].map((s) => [s.getAttribute("dir"), s.textContent]);
+    expect(line).toEqual([["auto", "مرحبا"]]);
+    for (const name of ["Server version", "Local draft"]) {
+      expect(pane(name).getAttribute("dir")).toBe("ltr");
+      expect(pane(name).tabIndex).toBe(0);
+    }
+  });
+
+  it("scrolling one pane scrolls the other", async () => {
+    setup(text(50), text(50, { 0: "x", 49: "y" }));
+    const left = pane("Server version");
+    left.scrollTop = 80;
+    left.scrollLeft = 12;
+    await fireEvent.scroll(left);
+    expect(pane("Local draft").scrollTop).toBe(80);
+    expect(pane("Local draft").scrollLeft).toBe(12);
+  });
+
+  it("too many changes: a notice and the full texts", () => {
+    const before = Array.from({ length: 12_000 }, (_, i) => `a${i}`).join("\n");
+    const after = Array.from({ length: 12_000 }, (_, i) => `b${i}`).join("\n");
+    setup(before, after);
+    expect(screen.getByRole("status").textContent).toBe("Too many changes to display");
+    const pres = [...document.querySelectorAll("pre")];
+    expect(pres.map((p) => p.textContent?.length)).toEqual([before.length, after.length]);
+    expect(pres.every((p) => p.tabIndex === 0)).toBe(true);
+  });
+});

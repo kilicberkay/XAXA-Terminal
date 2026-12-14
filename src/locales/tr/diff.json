@@ -1,0 +1,12 @@
+{
+  "diff.summary": "Eklenen satır: {added}, silinen: {removed}",
+  "diff.unchanged": {
+    "one": "{count} değişmemiş satır",
+    "other": "{count} değişmemiş satır"
+  },
+  "diff.expand": "Değişmemiş satırları göster",
+  "diff.tooLarge": "Gösterilemeyecek kadar çok değişiklik var",
+  "diff.noEol": "Dosya sonunda yeni satır yok",
+  "diff.eolOnly": "Yalnızca satır sonları farklı",
+  "diff.bomOnly": "Yalnızca bayt sırası işareti (BOM) farklı"
+}

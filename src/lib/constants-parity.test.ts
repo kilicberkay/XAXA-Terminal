@@ -9,6 +9,8 @@ const sources = import.meta.glob<string>(
     "../../src-tauri/src/profiles.rs",
     "../../src-tauri/src/keygen.rs",
     "./history.svelte.ts",
+    "./versions.svelte.ts",
+    "../../src-tauri/src/vault/versions.rs",
     "../components/ProfileDialog.svelte",
     "../components/KeygenPanel.svelte",
   ],
@@ -46,6 +48,12 @@ describe("Rust and TypeScript limits match", () => {
     );
     const [base, shift] = numbers(VAULT, /const HISTORY_MAX_EVENT_BYTES: usize = ([\d_]+) << ([\d_]+);/);
     expect(number("./history.svelte.ts", /const MAX_EVENT_BYTES = ([\d_]+);/)).toBeLessThan(base * 2 ** shift);
+  });
+
+  it("file version size limit per side", () => {
+    const [base, shift] = numbers("../../src-tauri/src/vault/versions.rs", /const VERSIONS_MAX_SIDE_BYTES: usize = ([\d_]+) << ([\d_]+);/);
+    const [mib] = numbers("./versions.svelte.ts", /const VERSION_MAX_BYTES = ([\d_]+) \* 1024 \* 1024;/);
+    expect(mib * 1024 * 1024).toBe(base * 2 ** shift);
   });
 
   it("profile form field lengths", () => {

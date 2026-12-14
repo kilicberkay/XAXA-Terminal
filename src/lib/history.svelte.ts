@@ -1,10 +1,11 @@
 // Local activity history: events are queued, then appended to the encrypted history.xaxa (vault key) in batches.
 // Never recorded: terminal input, values typed into snippet {{variables}}, passwords or other secrets.
 import { untrack } from "svelte";
-import { api, profileInput, type ProfileInput, type Snippet } from "./api";
+import { api, profileInput, type FileVersionMeta, type ProfileInput, type Snippet } from "./api";
 import { app, loadProfiles, reopenTab, saveSnippets, type ClosedTab } from "./app.svelte";
 import { applySettings, settings, settingsSource, type Settings } from "./settings.svelte";
 import { toastHooks } from "./toast.svelte";
+import { dropKeptVersions } from "./versions.svelte";
 
 export type HistoryType =
   | "conn.open"
@@ -22,6 +23,7 @@ export type HistoryType =
   | "snippet.run"
   | "transfer.done"
   | "transfer.fail"
+  | "file.edit"
   | "settings.change"
   | "settings.import"
   | "vault.import"
@@ -39,7 +41,8 @@ export type Restore =
   | { kind: "snippetEdit"; before: Snippet }
   | { kind: "settings"; before: Settings }
   | { kind: "tab"; snapshot: ClosedTab }
-  | { kind: "groups"; moves: { id: string; group: string | null }[] };
+  | { kind: "groups"; moves: { id: string; group: string | null }[] }
+  | { kind: "fileVersion"; versionId: string };
 
 export interface HistoryEvent {
   id: string;
@@ -53,9 +56,11 @@ export interface HistoryEvent {
   /** history.restore: the restored event's id */
   ref?: string;
   restore?: Restore;
+  /** file.edit: the file was over the version size limit, so no version was kept */
+  tooLarge?: boolean;
 }
 
-type Extra = Pick<HistoryEvent, "target" | "count" | "ref" | "restore">;
+type Extra = Pick<HistoryEvent, "target" | "count" | "ref" | "restore" | "tooLarge">;
 
 export const FLUSH_MS = 2000;
 const BATCH = 100;
@@ -63,10 +68,18 @@ const MAX_LABEL = 300;
 /** Keeps an event under the backend's 16 KiB (UTF-8 bytes) limit: a bigger restore payload is dropped */
 const MAX_EVENT_BYTES = 15000;
 /** Settings that change too often to be worth a history entry */
-const QUIET_SETTINGS = ["sidePanelWidth", "fontSize", "checklist"] as const;
+export const QUIET_SETTINGS = ["sidePanelWidth", "fontSize", "checklist"] as const;
 
-/** events: oldest first; loaded once the panel has read the file. trash: ids of deleted profiles still restorable. */
-export const history = $state({ events: [] as HistoryEvent[], loaded: false, trash: [] as string[] });
+/**
+ * events: oldest first; loaded once the panel has read the file. trash: ids of deleted profiles still restorable.
+ * versions: the kept file versions by id (line stats, and whether a fileVersion restore is still possible).
+ */
+export const history = $state({
+  events: [] as HistoryEvent[],
+  loaded: false,
+  trash: [] as string[],
+  versions: {} as Record<string, FileVersionMeta>,
+});
 let queue: HistoryEvent[] = [];
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** Flushes run one after another: two overlapping ones would send the same batch twice */
@@ -124,6 +137,7 @@ export function historyLocked(): void {
   history.events = [];
   history.loaded = false;
   history.trash = [];
+  history.versions = {};
 }
 
 /** A vault was opened: events kept from a lock are written if it is the vault they belong to, else dropped */
@@ -145,18 +159,28 @@ const isEvent = (v: unknown): v is HistoryEvent => {
 /** Reads the history file (when the panel opens); events not written yet are kept */
 export async function loadHistory(): Promise<void> {
   // The trash keeps fewer and shorter than the history: a profile event is restorable only while its entry is there
-  const [got, trash] = await Promise.all([api.historyGet(), api.profileTrashIds()]);
+  const [got, trash, versions] = await Promise.all([
+    api.historyGet(),
+    api.profileTrashIds(),
+    // Without the list file edits only lose their Restore and line stats
+    api.versionsList().catch((e: unknown): FileVersionMeta[] => {
+      console.warn("file versions not listed", e);
+      return [];
+    }),
+  ]);
   const saved = got.filter(isEvent);
   history.trash = trash;
+  history.versions = Object.fromEntries(versions.map((v) => [v.id, v]));
   const ids = new Set(saved.map((e) => e.id));
   history.events = [...saved, ...queue.filter((e) => !ids.has(e.id))];
   history.loaded = true;
 }
 
-/** Deletes the history file and the deleted-profiles trash */
+/** Deletes the history file, the file versions and the deleted-profiles trash */
 export async function clearHistory(): Promise<void> {
   queue = [];
   kept = null;
+  dropKeptVersions();
   if (timer) clearTimeout(timer);
   timer = null;
   await flushing;
@@ -164,6 +188,7 @@ export async function clearHistory(): Promise<void> {
   await api.trashEmpty();
   history.events = [];
   history.trash = [];
+  history.versions = {};
 }
 
 /** Vault reset: nothing stays in memory */
@@ -176,6 +201,7 @@ export function resetHistory(): void {
   history.events = [];
   history.loaded = false;
   history.trash = [];
+  history.versions = {};
 }
 
 export const isRestored = (e: HistoryEvent, all: HistoryEvent[]): boolean =>
@@ -190,13 +216,15 @@ export function canRestore(e: HistoryEvent, all: HistoryEvent[]): boolean {
   if (r.kind === "profile") return !hasProfile(r.id) && history.trash.includes(r.id);
   if (r.kind === "profileEdit") return hasProfile(r.before.id);
   if (r.kind === "groups") return r.moves.some((m) => hasProfile(m.id));
+  if (r.kind === "fileVersion") return !!history.versions[r.versionId];
   return true;
 }
 
 /** Undoes the event; errors are thrown to the caller. The restore is logged as its own event. */
 export async function restore(e: HistoryEvent): Promise<void> {
   const r = e.restore;
-  if (!r || !canRestore(e, history.events)) return;
+  // A file version is restored by FileRestoreDialog: it writes against the server text the user reviewed
+  if (!r || r.kind === "fileVersion" || !canRestore(e, history.events)) return;
   if (r.kind === "profile") {
     await api.profileRestore(r.id);
     // A jump host in the trash comes back with it

@@ -4,7 +4,9 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { version } from "../../package.json";
+import type { FileVersionMeta } from "../lib/api";
 import { app } from "../lib/app.svelte";
+import { canRestore, history } from "../lib/history.svelte";
 import { loadLocale } from "../lib/i18n.svelte";
 import { settings, TERMINAL_SCHEMES, type Settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
@@ -270,6 +272,25 @@ describe("SettingsDialog", () => {
     expect(sw("Confirm before transferring").checked).toBe(true);
     await fireEvent.click(sw("Confirm before transferring"));
     expect(settings.confirmTransfer).toBe(false);
+  });
+
+  it("Files: 'Open remote files with' sits with the external editor and changes the setting", async () => {
+    render(SettingsDialog);
+    await openCat("Files & Transfers");
+    const files = screen.getByRole("region", { name: "Files" });
+    const sel = within(files).getByLabelText("Open remote files with") as HTMLSelectElement;
+    expect(sel.value).toBe("internal");
+    expect([...sel.options].map((o) => [o.value, o.textContent])).toEqual([
+      ["internal", "Built-in editor"],
+      ["external", "External editor"],
+      ["ask", "Ask every time"],
+    ]);
+    expect(document.getElementById(sel.getAttribute("aria-describedby")!)?.textContent).toContain("SFTP");
+    await fireEvent.change(sel, { target: { value: "ask" } });
+    expect(settings.remoteOpenWith).toBe("ask");
+    await fireEvent.change(sel, { target: { value: "external" } });
+    expect(settings.remoteOpenWith).toBe("external");
+    settings.remoteOpenWith = "internal";
   });
 
   it("Terminal: the 'Right-click pastes' switch changes the setting", async () => {
@@ -634,6 +655,84 @@ describe("SettingsDialog", () => {
     await tick();
     expect(settings.fontSize).toBe(13);
     expect(toasts.at(-1)?.message).toBe("Settings reset to defaults");
+  });
+
+  it("Files: keep file versions switch; Clear versions shows count and size, asks first, then deletes", async () => {
+    let list = [
+      { id: "1", beforeBytes: 1024 * 1024, afterBytes: 512 * 1024 },
+      { id: "2", beforeBytes: 0, afterBytes: 512 * 1024 },
+    ];
+    const io = mockApi({
+      versions_list: () => list,
+      versions_clear: () => {
+        list = [];
+      },
+    });
+    render(SettingsDialog);
+    await openCat("Files & Transfers");
+    await flush();
+    expect(sw("Keep file versions").checked).toBe(true);
+    await fireEvent.click(sw("Keep file versions"));
+    expect(settings.keepFileVersions).toBe(false);
+    // Turning it off deletes nothing
+    expect(io.called("versions_clear")).toBe(false);
+    await fireEvent.click(sw("Keep file versions"));
+    expect(settings.keepFileVersions).toBe(true);
+
+    expect(document.getElementById("st-versions-stats")?.textContent).toBe("2 versions, 2.0 MiB");
+    const clear = btn("Clear versions…");
+    expect(clear.getAttribute("aria-describedby")).toBe("st-versions-stats");
+    await fireEvent.click(clear);
+    await tick();
+    let dlg = screen.getByRole("dialog", { name: "Clear file versions" });
+    expect(document.getElementById(dlg.getAttribute("aria-describedby") ?? "")?.textContent).toContain("2 versions, 2.0 MiB");
+    // Focus starts on Cancel; Cancel deletes nothing
+    expect(within(dlg).getByRole("button", { name: "Cancel" }).hasAttribute("autofocus")).toBe(true);
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Cancel" }));
+    await tick();
+    expect(io.called("versions_clear")).toBe(false);
+
+    await fireEvent.click(btn("Clear versions…"));
+    await tick();
+    dlg = screen.getByRole("dialog", { name: "Clear file versions" });
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Clear" }));
+    await flush();
+    expect(io.argsOf("versions_clear")).toHaveLength(1);
+    expect(toasts.at(-1)).toMatchObject({ kind: "success", message: "File versions cleared" });
+    expect(document.getElementById("st-versions-stats")?.textContent).toBe("No versions kept");
+    expect(btn("Clear versions…").disabled).toBe(true);
+  });
+
+  it("Files: clearing versions also takes Restore off the history entries that pointed to them", async () => {
+    mockApi({ versions_list: () => [{ id: "v1", beforeBytes: 10, afterBytes: 0 }], versions_clear: () => {} });
+    history.versions = { v1: { id: "v1" } as FileVersionMeta };
+    const edit = { id: "e1", at: 1, type: "file.edit" as const, label: "a.conf", restore: { kind: "fileVersion" as const, versionId: "v1" } };
+    expect(canRestore(edit, [edit])).toBe(true);
+    render(SettingsDialog);
+    await openCat("Files & Transfers");
+    await flush();
+    await fireEvent.click(btn("Clear versions…"));
+    await tick();
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Clear file versions" })).getByRole("button", { name: "Clear" }));
+    await flush();
+    expect(canRestore(edit, [edit])).toBe(false);
+  });
+
+  it("Files: a failed clear shows the error and keeps the count", async () => {
+    mockApi({
+      versions_list: () => [{ id: "1", beforeBytes: 10, afterBytes: 0 }],
+      versions_clear: () => Promise.reject("err.vault.locked"),
+    });
+    render(SettingsDialog);
+    await openCat("Files & Transfers");
+    await flush();
+    expect(document.getElementById("st-versions-stats")?.textContent).toBe("1 version, 10 B");
+    await fireEvent.click(btn("Clear versions…"));
+    await tick();
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Clear file versions" })).getByRole("button", { name: "Clear" }));
+    await flush();
+    expect(toasts.at(-1)?.kind).toBe("error");
+    expect(document.getElementById("st-versions-stats")?.textContent).toBe("1 version, 10 B");
   });
 
   it("accessibility: controls in every category have names", async () => {

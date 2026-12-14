@@ -36,6 +36,11 @@
   "settings.systemDefault": "系统默认",
   "settings.browse": "浏览",
   "settings.externalEditorHelp": "用于打开远程文件的命令或路径。留空则使用系统默认。例如：code",
+  "settings.remoteOpenWith": "远程文件打开方式",
+  "settings.remoteOpenWithHelp": "用于双击和按 Enter。外部编辑仅支持 SFTP；其他协议在内置编辑器中打开。",
+  "settings.openWith.internal": "内置编辑器",
+  "settings.openWith.external": "外部编辑器",
+  "settings.openWith.ask": "每次询问",
   "settings.pickEditor": "选择外部编辑器",
   "settings.security": "安全与隐私",
   "settings.updates": "更新",
@@ -190,5 +195,17 @@
   "settings.desktopGpuVideo": "GPU 视频解码（实验性，FreeRDP）",
   "settings.desktopGpuVideoHelp": "在 GPU 上解码 H.264：CPU 占用更低，但快速滚动时可能残留旧文字。对新连接生效。",
   "settings.desktopIdleLock": "锁定远程屏幕 (Win+L)",
-  "settings.desktopIdleDisconnect": "断开会话"
+  "settings.desktopIdleDisconnect": "断开会话",
+  "settings.fileVersions": "文件版本",
+  "settings.keepFileVersions": "保留文件版本",
+  "settings.keepFileVersionsHelp": "在内置或外部编辑器中保存的远程文件会保留之前的内容，以便从历史记录中撤销修改。已加密，仅保存在此设备上，保留 30 天。关闭此选项不会删除已有版本。",
+  "settings.fileVersionsCount": {
+    "other": "{count} 个版本，{size}"
+  },
+  "settings.fileVersionsNone": "没有保留的版本",
+  "settings.clearVersions": "清除版本…",
+  "settings.clearVersionsTitle": "清除文件版本",
+  "settings.clearVersionsBody": "删除所有保留的文件版本。此前的修改将无法再从历史记录中撤销。此操作无法撤销。",
+  "settings.clearVersionsConfirm": "清除",
+  "settings.versionsCleared": "文件版本已清除"
 }

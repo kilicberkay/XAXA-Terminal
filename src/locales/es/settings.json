@@ -36,6 +36,11 @@
   "settings.systemDefault": "Predeterminado del sistema",
   "settings.browse": "Examinar",
   "settings.externalEditorHelp": "Comando o ruta usados para abrir archivos remotos. Si está vacío, se usa el predeterminado del sistema. P. ej.: code",
+  "settings.remoteOpenWith": "Abrir archivos remotos con",
+  "settings.remoteOpenWithHelp": "Se usa al hacer doble clic y con Intro. La edición externa está disponible por SFTP; los demás protocolos abren en el editor integrado.",
+  "settings.openWith.internal": "Editor integrado",
+  "settings.openWith.external": "Editor externo",
+  "settings.openWith.ask": "Preguntar siempre",
   "settings.pickEditor": "Elegir editor externo",
   "settings.security": "Seguridad y privacidad",
   "settings.updates": "Actualizaciones",
@@ -190,5 +195,19 @@
   "settings.desktopGpuVideo": "Decodificación de vídeo por GPU (experimental, FreeRDP)",
   "settings.desktopGpuVideoHelp": "Decodifica H.264 en la GPU: menos carga de CPU, pero el desplazamiento rápido puede dejar texto antiguo. Se aplica a nuevas conexiones.",
   "settings.desktopIdleLock": "Bloquear pantalla remota (Win+L)",
-  "settings.desktopIdleDisconnect": "Desconectar sesión"
+  "settings.desktopIdleDisconnect": "Desconectar sesión",
+  "settings.fileVersions": "Versiones de archivos",
+  "settings.keepFileVersions": "Guardar versiones de archivos",
+  "settings.keepFileVersionsHelp": "Los archivos remotos guardados en el editor integrado o externo conservan su contenido anterior, para poder deshacer la edición desde el Historial. Cifradas, solo en este dispositivo, durante 30 días. Al desactivarlo se conservan las versiones existentes.",
+  "settings.fileVersionsCount": {
+    "one": "{count} versión, {size}",
+    "many": "{count} de versiones, {size}",
+    "other": "{count} versiones, {size}"
+  },
+  "settings.fileVersionsNone": "No hay versiones guardadas",
+  "settings.clearVersions": "Borrar versiones…",
+  "settings.clearVersionsTitle": "Borrar versiones de archivos",
+  "settings.clearVersionsBody": "Elimina todas las versiones de archivos guardadas. Las ediciones hechas hasta ahora ya no se podrán deshacer desde el Historial. No se puede deshacer.",
+  "settings.clearVersionsConfirm": "Borrar",
+  "settings.versionsCleared": "Versiones de archivos borradas"
 }

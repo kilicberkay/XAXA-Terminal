@@ -1,0 +1,11 @@
+{
+  "diff.summary": "新增行：{added}，删除行：{removed}",
+  "diff.unchanged": {
+    "other": "{count} 行未更改"
+  },
+  "diff.expand": "显示未更改的行",
+  "diff.tooLarge": "更改过多，无法显示",
+  "diff.noEol": "文件末尾没有换行符",
+  "diff.eolOnly": "仅行尾不同",
+  "diff.bomOnly": "仅字节顺序标记（BOM）不同"
+}

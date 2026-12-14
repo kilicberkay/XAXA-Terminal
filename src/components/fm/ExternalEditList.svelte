@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { externalEdits, stopExternal, type ExternalEdit } from "../../lib/externalEdits.svelte";
+  import { untrack } from "svelte";
+  import { externalEdits, overwriteExternal, stopExternal, type ExternalEdit } from "../../lib/externalEdits.svelte";
   import { api, type ExternalEditPreview } from "../../lib/api";
   import { app } from "../../lib/app.svelte";
   import { locale, t } from "../../lib/i18n.svelte";
@@ -7,7 +8,7 @@
   import Icon from "../Icon.svelte";
   import ConfirmDialog from "../ConfirmDialog.svelte";
   import Modal from "../Modal.svelte";
-  import { reviewLines } from "./util";
+  import DiffView from "./DiffView.svelte";
 
   let { connId }: { connId?: string } = $props();
 
@@ -20,43 +21,27 @@
   let error = $state<string | null>(null);
   let discard = $state<ExternalEdit | null>(null);
   let discardOpen = $state(false);
+  let overwrite = $state<ExternalEdit | null>(null);
+  let overwriteOpen = $state(false);
   let request = 0;
-  let leftPane: HTMLElement | undefined = $state();
-  let rightPane: HTMLElement | undefined = $state();
-  let syncingScroll = false;
   const conflict = $derived(preview !== null && preview.remote !== null && preview.remote !== preview.baseline);
   const noChanges = $derived(preview !== null && !conflict && !preview.issue && preview.remote != null && preview.draft === preview.baseline);
   const canSave = $derived(!busy && !conflict && preview?.remote != null && preview.draft !== preview.baseline);
-  const comparison = $derived(preview && reviewLines(preview.remote ?? preview.baseline, preview.draft));
-
-  function syncScroll(side: "left" | "right", el: HTMLElement) {
-    if (syncingScroll) return;
-    const other = side === "left" ? rightPane : leftPane;
-    if (!other) return;
-    syncingScroll = true;
-    other.scrollTop = el.scrollTop;
-    other.scrollLeft = el.scrollLeft;
-    queueMicrotask(() => {
-      syncingScroll = false;
-    });
-  }
-
-  function bindPane(side: "left" | "right") {
-    return (el: HTMLElement) => {
-      if (side === "left") leftPane = el;
-      else rightPane = el;
-      return () => {
-        if (side === "left" && leftPane === el) leftPane = undefined;
-        if (side === "right" && rightPane === el) rightPane = undefined;
-      };
-    };
-  }
 
   $effect(() => {
     if (app.vault === "locked") {
       if (open) closeReview();
       if (discardOpen) discardOpen = false;
+      if (overwriteOpen) overwriteOpen = false;
     }
+  });
+
+  // An auto upload found the server copy changed: the edit is now a review edit, show its diff once
+  $effect(() => {
+    const x = list.find((e) => e.conflict);
+    if (!x || open || app.vault === "locked") return;
+    delete x.conflict;
+    untrack(() => void loadReview(x));
   });
 
   function closeReview() {
@@ -115,6 +100,8 @@
 
   function statusText(x: ExternalEdit): string {
     if (x.offline) return t("fmEditor.reviewOffline");
+    if (x.status === "conflict") return t("fmEditor.extConflict");
+    if (x.status === "blocked") return t("fmEditor.extBlocked");
     if (x.status === "draft") return t("fmEditor.reviewPending");
     if (x.status === "uploading") return t("fmEditor.extUploading");
     if (x.status === "error") return t("fmEditor.extError", { error: x.message ?? t("fmEditor.extUnknown") });
@@ -138,7 +125,7 @@
             <Icon name="edit" size={14} class="shrink-0 text-muted" />
             <span class="min-w-0 flex-1 truncate text-fg-2" dir="auto" title={x.remotePath}>{x.name}</span>
             <span
-              class="max-w-[50%] shrink-0 truncate {x.status === 'error'
+              class="max-w-[50%] shrink-0 truncate {x.status === 'error' || x.status === 'conflict' || x.status === 'blocked'
                 ? 'text-danger'
                 : x.status === 'uploaded'
                   ? 'text-success'
@@ -153,6 +140,18 @@
               <button type="button" class="btn btn-ghost btn-xs" onclick={() => void loadReview(x)}>
                 {t("fmEditor.reviewInspect")}
               </button>
+            {:else if x.status === "blocked"}
+              <button
+                type="button"
+                class="btn btn-danger-outline btn-xs"
+                aria-label={t("fmEditor.extOverwriteLabel", { name: x.name })}
+                onclick={() => {
+                  overwrite = x;
+                  overwriteOpen = true;
+                }}
+              >
+                {t("fmEditor.extOverwrite")}
+              </button>
             {/if}
             <button
               type="button"
@@ -161,7 +160,7 @@
               title={x.review ? t("fmEditor.reviewDiscardTitle") : t("fmEditor.extStopTitle")}
               onclick={() => stop(x)}
             >
-              {t(x.review ? "fmEditor.reviewDiscard" : "fmEditor.extStop")}
+              {t(x.review ? "fmEditor.reviewDiscard" : x.status === "blocked" ? "fmEditor.extStopEditing" : "fmEditor.extStop")}
             </button>
           </div>
         </li>
@@ -169,35 +168,6 @@
     </ul>
   </section>
 {/if}
-
-{#snippet textPane(side: "left" | "right", title: string, text: string, lines: { text: string; changed: boolean }[] | undefined, added: boolean)}
-  <section aria-label={title} class="min-w-0 overflow-hidden rounded-lg border border-line bg-page">
-    <h3 class="border-b border-line bg-surface px-3 py-2 text-xs font-medium text-fg-2">{title}</h3>
-    {#if lines}
-      <div
-        class="max-h-[45vh] overflow-auto py-2 font-mono text-xs"
-        dir="ltr"
-        {@attach bindPane(side)}
-        onscroll={(e) => syncScroll(side, e.currentTarget)}
-      >
-        {#each lines as line, i (i)}
-          <div class="flex min-w-max {line.changed ? (added ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger') : ''}">
-            <span aria-hidden="true" class="w-10 shrink-0 select-none pe-2 text-end tabular-nums text-muted">{i + 1}</span>
-            <span class="w-4 shrink-0 select-none">{line.changed ? (added ? '+' : '−') : ''}</span>
-            <span class="whitespace-pre pe-3">{line.text || ' '}</span>
-          </div>
-        {/each}
-      </div>
-    {:else}
-      <pre
-        dir="ltr"
-        class="max-h-[45vh] overflow-auto p-3 text-xs"
-        {@attach bindPane(side)}
-        onscroll={(e) => syncScroll(side, e.currentTarget)}
-      >{text}</pre>
-    {/if}
-  </section>
-{/snippet}
 
 <Modal bind:open title={t("fmEditor.reviewTitle")} width="max-w-5xl" onclose={closeReview}>
   {#if selected}
@@ -209,15 +179,12 @@
     </p>
   {/if}
   {#if preview}
-    {#if !comparison}
-      <p class="mb-3 rounded-lg border border-warn-line bg-warn-soft p-3 text-sm text-warn-fg">
-        {t("fmEditor.reviewTooLarge")}
-      </p>
-    {/if}
-    <div class="grid gap-3 md:grid-cols-2">
-      {@render textPane("left", t(preview.remote === null ? "fmEditor.reviewBaseline" : "fmEditor.reviewRemote"), preview.remote ?? preview.baseline, comparison?.oldLines, false)}
-      {@render textPane("right", t("fmEditor.reviewDraft"), preview.draft, comparison?.newLines, true)}
-    </div>
+    <DiffView
+      before={preview.remote ?? preview.baseline}
+      after={preview.draft}
+      beforeLabel={t(preview.remote === null ? "fmEditor.reviewBaseline" : "fmEditor.reviewRemote")}
+      afterLabel={t("fmEditor.reviewDraft")}
+    />
     {#if conflict}
       <details class="mt-3">
         <summary class="cursor-pointer text-sm text-fg-2">{t("fmEditor.reviewBaseline")}</summary>
@@ -251,4 +218,18 @@
 >
   <p>{t("fmEditor.reviewDiscardConfirm")}</p>
   {#if discard}<p dir="auto" class="mt-2 break-all font-mono text-xs text-muted">{discard.remotePath}</p>{/if}
+</ConfirmDialog>
+
+<ConfirmDialog
+  bind:open={overwriteOpen}
+  title={t("fmEditor.extOverwrite")}
+  action={t("fmEditor.extOverwrite")}
+  onconfirm={() => {
+    if (overwrite) void overwriteExternal(overwrite.editId);
+    overwriteOpen = false;
+  }}
+  onclose={() => (overwrite = null)}
+>
+  <p>{t("fmEditor.extOverwriteConfirm")}</p>
+  {#if overwrite}<p dir="auto" class="mt-2 break-all font-mono text-xs text-muted">{overwrite.remotePath}</p>{/if}
 </ConfirmDialog>

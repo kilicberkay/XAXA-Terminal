@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { Channel } from "@tauri-apps/api/core";
 import { api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onRdpClosed, onRdpNativeFailed, onRdpMonitorsClosed, onSshClosed, onSshWarning, onTermExit, onTransferProgress,
-  onTransferScan, onVaultLocked, onVncClipboard, onVncClosed, onVncStats, profileInput, type ConnectRequest, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type RdpConnectRequest, type RdpMonitorInput, type RdpNativeLaunchRequest, type S3ConnectRequest, type Snippet, type VncConnectRequest, type WebDavConnectRequest } from "./api";
+  onTransferScan, onVaultLocked, onVncClipboard, onVncClosed, onVncStats, profileInput, type ConnectRequest, type FileVersionInput, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type RdpConnectRequest, type RdpMonitorInput, type RdpNativeLaunchRequest, type S3ConnectRequest, type Snippet, type VncConnectRequest, type WebDavConnectRequest } from "./api";
 import { ipc } from "./test-utils";
 
 let io: ReturnType<typeof ipc>;
@@ -96,6 +96,10 @@ const monitorWinOpts = { connId: "r1", monitorIndex: 1, x: 1920, y: 0, width: 19
 
 type Case = [keyof typeof api, unknown[], string, Record<string, unknown> | ArrayBuffer];
 // [function, arguments, Rust command, expected camelCase arguments]
+const versionInput: FileVersionInput = {
+  sessionId: "s1", profileId: null, protocol: "sftp", host: "user@192.0.2.10:22", path: "/etc/app.conf",
+  before: "a", after: "b", sudo: false, eol: "lf", bom: false,
+};
 const imageBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer;
 const cases: Case[] = [
   ["vaultStatus", [], "vault_status", {}],
@@ -129,6 +133,11 @@ const cases: Case[] = [
   ["historyGet", [], "history_get", {}],
   ["historyAppend", [[{ id: "e1" }]], "history_append", { events: [{ id: "e1" }] }],
   ["historyClear", [], "history_clear", {}],
+  ["versionsPut", [versionInput], "versions_put", { version: versionInput }],
+  ["versionsGet", ["v1"], "versions_get", { id: "v1" }],
+  ["versionsList", [], "versions_list", {}],
+  ["versionsDelete", ["v1"], "versions_delete", { id: "v1" }],
+  ["versionsClear", [], "versions_clear", {}],
   ["secretSet", ["p1", "s"], "secret_set", { profileId: "p1", secret: "s" }],
   ["secretClear", ["p1"], "secret_clear", { profileId: "p1" }],
   ["secretSetSshKey", ["p1", "pem"], "secret_set_ssh_key", { profileId: "p1", keyPem: "pem" }],
@@ -347,6 +356,7 @@ const cases: Case[] = [
   ["externalEditOpen", ["c1", "/f", null, true], "external_edit_open", { connId: "c1", remotePath: "/f", editor: null, review: true }],
   ["externalEditPreview", ["e1"], "external_edit_preview", { editId: "e1" }],
   ["externalEditSaveReview", ["e1", "draft"], "external_edit_save_review", { editId: "e1", draft: "draft" }],
+  ["externalEditOverwrite", ["e1"], "external_edit_overwrite", { editId: "e1" }],
   ["externalEditStop", ["e1"], "external_edit_stop", { editId: "e1" }],
 ];
 

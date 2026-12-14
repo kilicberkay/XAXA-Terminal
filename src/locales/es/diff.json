@@ -1,0 +1,13 @@
+{
+  "diff.summary": "Líneas añadidas: {added}, eliminadas: {removed}",
+  "diff.unchanged": {
+    "one": "{count} línea sin cambios",
+    "many": "{count} de líneas sin cambios",
+    "other": "{count} líneas sin cambios"
+  },
+  "diff.expand": "Mostrar líneas sin cambios",
+  "diff.tooLarge": "Demasiados cambios para mostrarlos",
+  "diff.noEol": "Sin salto de línea al final del archivo",
+  "diff.eolOnly": "Solo cambian los finales de línea",
+  "diff.bomOnly": "Solo cambia la marca de orden de bytes (BOM)"
+}

@@ -67,6 +67,7 @@ const CAPABILITIES: Record<FileProtocol, FileProtocolCapabilities> = {
   },
 };
 
+export const isFileProtocol = (p: string): p is FileProtocol => Object.hasOwn(CAPABILITIES, p);
 export const fileCapabilities = (protocol: FileProtocol): FileProtocolCapabilities => CAPABILITIES[protocol];
 export const canChmod = (protocol: FileProtocol): boolean => CAPABILITIES[protocol].canChmod;
 export const canRemoteFind = (protocol: FileProtocol): boolean => CAPABILITIES[protocol].canRemoteFind;
@@ -155,4 +156,32 @@ export function remoteFs(protocol: FileProtocol, connId: string): RemoteFsAdapte
     writeText: (path, content, expectedBaseline) => api.sftpWriteText(connId, path, content, expectedBaseline ?? undefined),
     readBytes: (path) => api.sftpReadBytes(connId, path),
   };
+}
+
+/** writeText checks the expected baseline itself (SFTP, WebDAV); FTP and S3 writes are read and compared first */
+export const checksBaseline = (protocol: FileProtocol): boolean => protocol === "sftp" || protocol === "webdav";
+
+const errKey = (e: unknown): string => (typeof e === "string" ? e : e instanceof Error ? e.message : String(e)).split("|", 1)[0];
+
+/** The write found the file changed since the expected baseline */
+export const isConflict = (e: unknown): boolean => errKey(e) === "err.editor.conflict";
+
+/** A text read failed because the file is binary or over the text limit (every protocol's key) */
+export const isUnreadable = (e: unknown): boolean =>
+  ["err.sftp.notText", "err.sftp.tooBig", "err.fs.tooBig", "err.fs.notUtf8"].includes(errKey(e));
+
+/** The file's text on the server now; null when it does not exist (checked by listing its folder: no protocol shares a "not found" key) */
+export async function readCurrent(rfs: RemoteFsAdapter, path: string): Promise<string | null> {
+  try {
+    return await rfs.readText(path);
+  } catch (e) {
+    const i = path.lastIndexOf("/");
+    const name = path.slice(i + 1);
+    const exists = await rfs.list(i > 0 ? path.slice(0, i) : "/").then(
+      (entries) => entries.some((x) => x.name === name),
+      () => true,
+    );
+    if (exists) throw e;
+    return null;
+  }
 }

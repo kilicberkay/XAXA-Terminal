@@ -6,6 +6,7 @@
   import { errorText, toast } from "../lib/toast.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
+  import RestoreDialog from "./RestoreDialog.svelte";
 
   const FILTERS = ["all", "conn", "hosts", "snippets", "files", "settings", "tabs", "alerts"] as const;
   type Filter = (typeof FILTERS)[number];
@@ -37,6 +38,7 @@
       return { filter: "hosts", icon: "server" };
     if (type.startsWith("snippet.")) return { filter: "snippets", icon: "terminal" };
     if (type.startsWith("transfer.")) return { filter: "files", icon: type === "transfer.fail" ? "alert" : "check" };
+    if (type === "file.edit") return { filter: "files", icon: "edit" };
     if (type.startsWith("settings.") || type === "vault.export" || type === "vault.lock") return { filter: "settings", icon: "settings" };
     if (type === "tab.close") return { filter: "tabs", icon: "x" };
     if (type === "alert") return { filter: "alerts", icon: "alert" };
@@ -51,6 +53,9 @@
   let loadError = $state("");
   let confirmClear = $state(false);
   let busy = $state(false);
+  /** The event whose Restore was clicked, waiting for confirmation */
+  let pending = $state<HistoryEvent | null>(null);
+  let confirmRestore = $state(false);
   let now = $state(Date.now());
 
   onMount(() => {
@@ -104,6 +109,22 @@
     if (Math.abs(s) < 3600) return rtf.format(Math.round(s / 60), "minute");
     if (Math.abs(s) < 86400) return rtf.format(Math.round(s / 3600), "hour");
     return rtf.format(Math.round(s / 86400), "day");
+  }
+
+  /** Line stats of a file edit (or file restore) while its version is kept */
+  const fileStats = (e: HistoryEvent) => (e.restore?.kind === "fileVersion" ? history.versions[e.restore.versionId] : undefined);
+
+  function askRestore(e: HistoryEvent): void {
+    pending = e;
+    confirmRestore = true;
+  }
+
+  /** Taking the event first: a second click before the dialog closes finds none */
+  function confirmPending(): void {
+    const e = pending;
+    pending = null;
+    confirmRestore = false;
+    if (e) void doRestore(e);
   }
 
   async function doRestore(e: HistoryEvent): Promise<void> {
@@ -197,11 +218,23 @@
           <ul>
             {#each d.events as e (e.id)}
               {@const k = kindOf(e.type)}
+              {@const stats = fileStats(e)}
               <li class="flex items-start gap-2 rounded-md px-2 py-1.5 hover:bg-wash">
                 <Icon name={k.icon} size={13} class="mt-0.5 shrink-0 {e.type === 'alert' || e.type === 'transfer.fail' ? 'text-danger' : 'text-muted'}" />
                 <div class="min-w-0 flex-1">
                   <p class="break-words text-fg">{text(e)}</p>
                   {#if e.target}<p class="truncate font-mono text-[11px] text-muted" dir="ltr" title={e.target}>{e.target}</p>{/if}
+                  {#if stats}
+                    <!-- 0/0: only line endings or the BOM changed; "+0 −0 lines" says nothing -->
+                    {#if stats.added || stats.removed}
+                      <p class="text-[11px] text-muted tabular-nums">{t("history.lines", { added: stats.added, removed: stats.removed })}</p>
+                    {/if}
+                  {:else if e.restore?.kind === "fileVersion"}
+                    <!-- Also said here: the disabled Restore's tooltip is not reachable by keyboard -->
+                    <p class="text-[11px] text-muted">{t("history.versionGone")}</p>
+                  {:else if e.tooLarge}
+                    <p class="text-[11px] text-muted">{t("history.versionTooLarge")}</p>
+                  {/if}
                   <time class="text-[11px] text-muted" datetime={new Date(e.at).toISOString()} title={fmtDate(e.at, { dateStyle: "medium", timeStyle: "medium" })}
                     >{ago(e.at)}</time
                   >
@@ -213,9 +246,11 @@
                     type="button"
                     class="btn btn-xs shrink-0"
                     disabled={busy || !canRestore(e, history.events)}
-                    title={canRestore(e, history.events) ? undefined : t("history.restoreUnavailable")}
+                    title={canRestore(e, history.events)
+                      ? undefined
+                      : t(e.restore.kind === "fileVersion" ? "history.versionGone" : "history.restoreUnavailable")}
                     aria-label={t("history.restoreFor", { name: text(e) })}
-                    onclick={() => doRestore(e)}>{t("history.restore")}</button
+                    onclick={() => askRestore(e)}>{t("history.restore")}</button
                   >
                 {/if}
               </li>
@@ -233,6 +268,8 @@
     {/if}
   </div>
 </div>
+
+<RestoreDialog bind:open={confirmRestore} event={pending} onconfirm={confirmPending} onclose={() => (pending = null)} />
 
 <ConfirmDialog bind:open={confirmClear} title={t("history.clearTitle")} action={t("history.clearConfirm")} onconfirm={doClear}>
   <p class="text-fg-2">{t("history.clearBody")}</p>

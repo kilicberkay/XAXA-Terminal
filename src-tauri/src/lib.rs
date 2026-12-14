@@ -743,6 +743,11 @@ pub fn run() {
             vault::history_get,
             vault::history_append,
             vault::history_clear,
+            vault::versions::versions_put,
+            vault::versions::versions_get,
+            vault::versions::versions_list,
+            vault::versions::versions_delete,
+            vault::versions::versions_clear,
             profiles::secret_set,
             profiles::secret_clear,
             secrets::secret_set_ssh_key,
@@ -925,6 +930,7 @@ pub fn run() {
             external_edit::external_edit_stop,
             external_edit::external_edit_preview,
             external_edit::external_edit_save_review,
+            external_edit::external_edit_overwrite,
         ]))
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
@@ -1086,6 +1092,11 @@ mod tests {
             "history_get",
             "history_append",
             "history_clear",
+            "versions_put",
+            "versions_get",
+            "versions_list",
+            "versions_delete",
+            "versions_clear",
             "profile_restore",
             "trash_empty",
             "launch_take",

@@ -145,6 +145,126 @@ describe("TextEditor", () => {
     });
   });
 
+  // A textarea's value is always LF (HTML spec); these edits start from that value like typing does.
+  describe("line endings and BOM", () => {
+    async function typeAppend(extra: string) {
+      await edit(area().value + extra);
+    }
+    async function saveWith(raw: string, change: (value: string) => string, handlers: Record<string, Handler> = {}) {
+      const r = await setup({ sftp_read_text: () => raw, ...handlers });
+      await edit(change(area().value));
+      await fireEvent.click(saveBtn());
+      await flush();
+      return r;
+    }
+
+    it("an LF file is written back with LF", async () => {
+      const { ipc } = await saveWith("a\nb\n", (v) => v + "c\n");
+      expect(ipc.argsOf("sftp_write_text")).toEqual([{ connId: "c1", path: PATH, content: "a\nb\nc\n", expectedBaseline: "a\nb\n" }]);
+    });
+
+    it("an edited CRLF file keeps CRLF; the baseline is the exact server text", async () => {
+      const { ipc } = await setup({ sftp_read_text: () => "a\r\nb\r\n" });
+      expect(area().value).toBe("a\nb\n");
+      expect(dirtyMark()).toBeNull();
+      await typeAppend("c\n");
+      await fireEvent.click(saveBtn());
+      await flush();
+      expect(ipc.argsOf("sftp_write_text")).toEqual([
+        { connId: "c1", path: PATH, content: "a\r\nb\r\nc\r\n", expectedBaseline: "a\r\nb\r\n" },
+      ]);
+      expect(dirtyMark()).toBeNull();
+      // The next save's baseline is what was written
+      await typeAppend("d");
+      await fireEvent.click(saveBtn());
+      await flush();
+      expect(ipc.argsOf("sftp_write_text")[1]).toMatchObject({ content: "a\r\nb\r\nc\r\nd", expectedBaseline: "a\r\nb\r\nc\r\n" });
+    });
+
+    it("a mixed file is written with its dominant ending", async () => {
+      const { ipc } = await setup({ sftp_read_text: () => "a\r\nb\r\nc\n" });
+      expect(dirtyMark()).toBeNull();
+      await typeAppend("d\n");
+      await fireEvent.click(saveBtn());
+      await flush();
+      expect(ipc.argsOf("sftp_write_text")[0]).toMatchObject({ content: "a\r\nb\r\nc\r\nd\r\n", expectedBaseline: "a\r\nb\r\nc\n" });
+    });
+
+    it("BOM + CRLF: edited without the BOM, written back with both", async () => {
+      const { ipc } = await setup({ sftp_read_text: () => "\uFEFFa=1\r\nb=2\r\n" });
+      expect(area().value).toBe("a=1\nb=2\n");
+      expect(screen.getByText("Ln 1, Col 1")).toBeTruthy();
+      await edit("a=3\nb=2\n");
+      await fireEvent.click(saveBtn());
+      await flush();
+      expect(ipc.argsOf("sftp_write_text")[0]).toMatchObject({
+        content: "\uFEFFa=3\r\nb=2\r\n",
+        expectedBaseline: "\uFEFFa=1\r\nb=2\r\n",
+      });
+    });
+
+    it("no trailing newline stays without one", async () => {
+      const { ipc } = await saveWith("a\r\nb", (v) => v.replace("b", "B"));
+      expect(ipc.argsOf("sftp_write_text")[0]).toMatchObject({ content: "a\r\nB", expectedBaseline: "a\r\nb" });
+    });
+
+    it("an unchanged file is not dirty, and a one-character edit changes only that byte", async () => {
+      const raw = "\uFEFFx\r\ny\r\n\r\nz";
+      const { ipc } = await setup({ sftp_read_text: () => raw });
+      expect(saveBtn().disabled).toBe(true);
+      await edit(area().value + "!");
+      await edit(area().value.slice(0, -1));
+      expect(dirtyMark()).toBeNull();
+      expect(saveBtn().disabled).toBe(true);
+      await edit(area().value.replace("y", "Y"));
+      await fireEvent.click(saveBtn());
+      await flush();
+      expect(ipc.argsOf("sftp_write_text")[0]).toMatchObject({ content: raw.replace("y", "Y"), expectedBaseline: raw });
+    });
+
+    it("a conflict passes the original bytes as baseline; Overwrite keeps CRLF", async () => {
+      const { ipc } = await saveWith("a\r\nb\r\n", (v) => v + "c\n", {
+        sftp_write_text: (args) => {
+          if (args.expectedBaseline !== undefined) throw "err.editor.conflict";
+        },
+      });
+      expect(screen.getByRole("alert").textContent).toContain("changed on the server");
+      await fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
+      await flush();
+      expect(ipc.argsOf("sftp_write_text")).toEqual([
+        { connId: "c1", path: PATH, content: "a\r\nb\r\nc\r\n", expectedBaseline: "a\r\nb\r\n" },
+        { connId: "c1", path: PATH, content: "a\r\nb\r\nc\r\n" },
+      ]);
+    });
+
+    it("the sudo save writes the original EOL and BOM too", async () => {
+      const { ipc } = await saveWith("\uFEFFa\r\n", (v) => v + "b\n", {
+        sftp_write_text: () => {
+          throw "err.fs.denied";
+        },
+        sftp_write_text_sudo: () => null,
+      });
+      await fireEvent.click(screen.getByRole("button", { name: "Save with sudo" }));
+      await flush();
+      expect(ipc.argsOf("sftp_write_text_sudo")).toEqual([
+        { connId: "c1", path: PATH, content: "\uFEFFa\r\nb\r\n", password: null },
+      ]);
+      expect(dirtyMark()).toBeNull();
+    });
+
+    it("WebDAV: the CRLF baseline matches the read, so no extra read or false conflict", async () => {
+      const ipc = mockApi({ webdav_read_text: () => ["a\r\nb\r\n", "etag-1"], webdav_write_text: () => "etag-2" });
+      render(TextEditor, { open: true, connId: "c1", protocol: "webdav", path: PATH });
+      await flush();
+      await typeAppend("c\n");
+      await fireEvent.click(saveBtn());
+      await flush();
+      expect(ipc.argsOf("webdav_read_text")).toHaveLength(1);
+      expect(ipc.argsOf("webdav_write_text")).toEqual([{ connId: "c1", path: PATH, content: "a\r\nb\r\nc\r\n", etag: "etag-1" }]);
+      expect(toasts.map((t) => t.message)).toEqual(["Saved"]);
+    });
+  });
+
   it("a save that finishes after another file was opened does not touch the new file", async () => {
     let resolveWrite!: () => void;
     const { rerender } = await setup({ sftp_write_text: () => new Promise<void>((r) => (resolveWrite = r)) });
@@ -436,5 +556,152 @@ describe("TextEditor", () => {
     await flush();
     // A recoverable error keeps the window open; others close it with a toast
     expect(dialog().open).toBe(err.startsWith("err.sftp.tooBig"));
+  });
+});
+
+describe("TextEditor: switching to the external editor", () => {
+  const switchBtn = () => screen.queryByRole("button", { name: "Open in external editor" }) as HTMLButtonElement | null;
+  const prompt = () => screen.queryByText("You have unsaved changes. Save them before opening the file in the external editor?");
+
+  async function open(handlers: Record<string, Handler> = {}) {
+    const onOpenExternal = vi.fn();
+    const ipc = mockApi({ sftp_read_text: () => "a=1\n", sftp_write_text: () => null, ...handlers });
+    render(TextEditor, { open: true, connId: "c1", path: PATH, onOpenExternal });
+    await flush();
+    return { ipc, onOpenExternal };
+  }
+
+  it.each([
+    ["sftp", true],
+    ["ftp", false],
+    ["s3", false],
+    ["webdav", false],
+  ] as const)("%s: the toolbar button is there only where external editing is supported", async (protocol, shown) => {
+    mockApi({ sftp_read_text: () => "x", ftp_read_text: () => "x", s3_read_text: () => "x", webdav_read_text: () => ["x", null] });
+    render(TextEditor, { open: true, connId: "c1", path: PATH, protocol });
+    await flush();
+    expect(!!switchBtn()).toBe(shown);
+  });
+
+  it("is visible while the file loads", async () => {
+    mockApi({ sftp_read_text: () => new Promise(() => {}) });
+    render(TextEditor, { open: true, connId: "c1", path: PATH });
+    await flush();
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(switchBtn()).toBeTruthy();
+  });
+
+  it("clean: switches at once, the built-in editor closes", async () => {
+    const { ipc, onOpenExternal } = await open();
+    await fireEvent.click(switchBtn()!);
+    await flush();
+    expect(onOpenExternal).toHaveBeenCalledOnce();
+    expect(dialog().open).toBe(false);
+    expect(prompt()).toBeNull();
+    expect(ipc.called("sftp_write_text")).toBe(false);
+  });
+
+  it("clean, without a parent handler: opens the external editor itself", async () => {
+    const ipc = mockApi({ sftp_read_text: () => "a=1\n", external_edit_open: () => "e1" });
+    render(TextEditor, { open: true, connId: "c1", path: PATH });
+    await flush();
+    await fireEvent.click(switchBtn()!);
+    await flush();
+    expect(ipc.argsOf("external_edit_open")).toEqual([{ connId: "c1", remotePath: PATH, editor: null }]);
+    expect(dialog().open).toBe(false);
+  });
+
+  it("dirty: asks first; nothing is switched, saved or dropped yet", async () => {
+    const { ipc, onOpenExternal } = await open();
+    await edit("a=2\n");
+    await fireEvent.click(switchBtn()!);
+    await flush();
+    expect(prompt()).toBeTruthy();
+    expect(onOpenExternal).not.toHaveBeenCalled();
+    expect(dialog().open).toBe(true);
+    expect(area().value).toBe("a=2\n");
+    expect(ipc.called("sftp_write_text")).toBe(false);
+  });
+
+  it("dirty → Cancel: stays in the built-in editor with the changes", async () => {
+    const { ipc, onOpenExternal } = await open();
+    await edit("a=2\n");
+    await fireEvent.click(switchBtn()!);
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await flush();
+    expect(prompt()).toBeNull();
+    expect(dialog().open).toBe(true);
+    expect(area().value).toBe("a=2\n");
+    expect(dirtyMark()).toBeTruthy();
+    expect(onOpenExternal).not.toHaveBeenCalled();
+    expect(ipc.called("sftp_write_text")).toBe(false);
+  });
+
+  it("dirty → Discard and switch: switches without writing", async () => {
+    const { ipc, onOpenExternal } = await open();
+    await edit("a=2\n");
+    await fireEvent.click(switchBtn()!);
+    await fireEvent.click(screen.getByRole("button", { name: "Discard and switch" }));
+    await flush();
+    expect(onOpenExternal).toHaveBeenCalledOnce();
+    expect(dialog().open).toBe(false);
+    expect(ipc.called("sftp_write_text")).toBe(false);
+    expect(unsavedEditors).toEqual([]);
+  });
+
+  it("dirty → Save and switch: saves, then switches", async () => {
+    const { ipc, onOpenExternal } = await open();
+    await edit("a=2\n");
+    await fireEvent.click(switchBtn()!);
+    await fireEvent.click(screen.getByRole("button", { name: "Save and switch" }));
+    await flush();
+    expect(ipc.argsOf("sftp_write_text")).toEqual([{ connId: "c1", path: PATH, content: "a=2\n", expectedBaseline: "a=1\n" }]);
+    expect(onOpenExternal).toHaveBeenCalledOnce();
+    expect(dialog().open).toBe(false);
+  });
+
+  it("dirty → Save and switch hits a conflict: no switch, the conflict banner takes over, the changes stay", async () => {
+    const { onOpenExternal } = await open({
+      sftp_write_text: () => {
+        throw "err.editor.conflict";
+      },
+    });
+    await edit("a=2\n");
+    await fireEvent.click(switchBtn()!);
+    await fireEvent.click(screen.getByRole("button", { name: "Save and switch" }));
+    await flush();
+    expect(onOpenExternal).not.toHaveBeenCalled();
+    expect(dialog().open).toBe(true);
+    expect(prompt()).toBeNull();
+    expect(screen.getByText("This file changed on the server since you opened it. Reload or overwrite?")).toBeTruthy();
+    expect(area().value).toBe("a=2\n");
+  });
+
+  it("dirty → Save and switch fails: no switch, the error is shown, the changes stay", async () => {
+    const { onOpenExternal } = await open({
+      sftp_write_text: () => {
+        throw "disk full";
+      },
+    });
+    await edit("a=2\n");
+    await fireEvent.click(switchBtn()!);
+    await fireEvent.click(screen.getByRole("button", { name: "Save and switch" }));
+    await flush();
+    expect(onOpenExternal).not.toHaveBeenCalled();
+    expect(dialog().open).toBe(true);
+    expect(toasts.map((t) => t.message)).toContain("disk full");
+    expect(area().value).toBe("a=2\n");
+  });
+
+  it("the close prompt and the switch prompt replace each other", async () => {
+    await open();
+    await edit("a=2\n");
+    await fireEvent.click(switchBtn()!);
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(prompt()).toBeNull();
+    expect(screen.getByText("You have unsaved changes.")).toBeTruthy();
+    await fireEvent.click(switchBtn()!);
+    expect(prompt()).toBeTruthy();
+    expect(screen.queryByText("You have unsaved changes.")).toBeNull();
   });
 });

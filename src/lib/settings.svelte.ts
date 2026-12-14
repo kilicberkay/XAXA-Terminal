@@ -17,6 +17,9 @@ export const DESKTOP_SCROLL_SPEEDS = [0.25, 0.5, 1, 1.5, 2, 3];
 /** If an item with the same name exists at the target: ask, overwrite, overwrite if the source is newer, resume, write with a new name, skip */
 export type OverwritePolicy = "ask" | "overwrite" | "newer" | "resume" | "rename" | "skip";
 export const OVERWRITE_POLICIES: OverwritePolicy[] = ["ask", "overwrite", "newer", "resume", "rename", "skip"];
+/** What double-click / Enter on a remote file opens it with */
+export type RemoteOpenWith = "internal" | "external" | "ask";
+export const REMOTE_OPEN_WITH: RemoteOpenWith[] = ["internal", "external", "ask"];
 export const MAX_LIMIT_KBPS = 1_000_000;
 export const FONT_MIN = 10;
 export const FONT_MAX = 36;
@@ -238,6 +241,8 @@ export interface Settings {
   sidePanelWidth: number;
   /** Local editor command/path that opens remote files; system default if empty */
   externalEditor: string;
+  /** Double-click / Enter on a remote text file: built-in editor, external editor (where the protocol supports it) or ask */
+  remoteOpenWith: RemoteOpenWith;
   /** Lock the vault after inactivity (minutes); 0 = never */
   autoLockMinutes: number;
   /** Hide the window from screenshots/recording (Windows, macOS) */
@@ -263,6 +268,8 @@ export interface Settings {
   overwritePolicy: OverwritePolicy;
   /** Show a confirmation dialog before transfer buttons and drag-and-drop actions */
   confirmTransfer: boolean;
+  /** Keep versions of remote files saved from the editors (off stops recording; kept versions stay) */
+  keepFileVersions: boolean;
   /** Right click in the terminal: true = paste like PuTTY, false = menu */
   rightClickPaste: boolean;
   /** Custom terminal font family (default Geist Mono if empty) */
@@ -341,6 +348,7 @@ const DEFAULTS: Settings = {
   shortcuts: {},
   sidePanelWidth: 300,
   externalEditor: "",
+  remoteOpenWith: "internal",
   autoLockMinutes: 15,
   contentProtection: false,
   closeToTray: true,
@@ -355,6 +363,7 @@ const DEFAULTS: Settings = {
   preserveLinks: false,
   overwritePolicy: "ask",
   confirmTransfer: true,
+  keepFileVersions: true,
   rightClickPaste: false,
   fontFamily: "",
   x11Display: "",
@@ -409,7 +418,7 @@ function load(): Settings {
 }
 
 /** Validates every field (stored record, imported file); anything missing or invalid gets its default */
-function parseSettings(raw: Partial<Settings>): Settings {
+export function parseSettings(raw: Partial<Settings>): Settings {
   const checklist: Partial<Settings["checklist"]> = raw.checklist && typeof raw.checklist === "object" ? raw.checklist : {};
   return {
     theme: raw.theme === "light" || raw.theme === "dark" ? raw.theme : "system",
@@ -422,6 +431,7 @@ function parseSettings(raw: Partial<Settings>): Settings {
     shortcuts: cleanShortcuts(raw.shortcuts),
     sidePanelWidth: clamp(raw.sidePanelWidth, 220, 4000, DEFAULTS.sidePanelWidth),
     externalEditor: cleanEditor(raw.externalEditor),
+    remoteOpenWith: REMOTE_OPEN_WITH.includes(raw.remoteOpenWith as RemoteOpenWith) ? (raw.remoteOpenWith as RemoteOpenWith) : "internal",
     autoLockMinutes: AUTO_LOCK_OPTIONS.includes(raw.autoLockMinutes as number)
       ? (raw.autoLockMinutes as number)
       : DEFAULTS.autoLockMinutes,
@@ -440,6 +450,7 @@ function parseSettings(raw: Partial<Settings>): Settings {
       ? (raw.overwritePolicy as OverwritePolicy)
       : "ask",
     confirmTransfer: typeof raw.confirmTransfer === "boolean" ? raw.confirmTransfer : DEFAULTS.confirmTransfer,
+    keepFileVersions: typeof raw.keepFileVersions === "boolean" ? raw.keepFileVersions : DEFAULTS.keepFileVersions,
     rightClickPaste: raw.rightClickPaste === true,
     fontFamily: typeof raw.fontFamily === "string" ? raw.fontFamily.trim().slice(0, 120) : "",
     x11Display: typeof raw.x11Display === "string" ? raw.x11Display.trim().slice(0, 255) : "",

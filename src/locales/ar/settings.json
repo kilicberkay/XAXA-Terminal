@@ -36,6 +36,11 @@
   "settings.systemDefault": "افتراضي النظام",
   "settings.browse": "استعراض",
   "settings.externalEditorHelp": "الأمر أو المسار المستخدم لفتح الملفات البعيدة. إذا تُرك فارغًا يُستخدم افتراضي النظام. مثال: code",
+  "settings.remoteOpenWith": "فتح الملفات البعيدة باستخدام",
+  "settings.remoteOpenWithHelp": "يُستخدم للنقر المزدوج ومفتاح Enter. التحرير الخارجي متاح عبر SFTP؛ تُفتح البروتوكولات الأخرى في المحرر المدمج.",
+  "settings.openWith.internal": "المحرر المدمج",
+  "settings.openWith.external": "المحرر الخارجي",
+  "settings.openWith.ask": "السؤال في كل مرة",
   "settings.pickEditor": "اختر المحرر الخارجي",
   "settings.security": "الأمان والخصوصية",
   "settings.updates": "التحديثات",
@@ -190,5 +195,22 @@
   "settings.desktopGpuVideo": "فك ترميز الفيديو عبر GPU (تجريبي، FreeRDP)",
   "settings.desktopGpuVideoHelp": "يفك ترميز H.264 على GPU: حمل أقل على المعالج، لكن التمرير السريع قد يترك نصًا قديمًا. يُطبَّق على الاتصالات الجديدة.",
   "settings.desktopIdleLock": "قفل الشاشة البعيدة (Win+L)",
-  "settings.desktopIdleDisconnect": "قطع الجلسة"
+  "settings.desktopIdleDisconnect": "قطع الجلسة",
+  "settings.fileVersions": "إصدارات الملفات",
+  "settings.keepFileVersions": "الاحتفاظ بإصدارات الملفات",
+  "settings.keepFileVersionsHelp": "تحتفظ الملفات البعيدة المحفوظة في المحرر المدمج أو الخارجي بمحتواها السابق، ليمكن التراجع عن التعديل من السجل. مشفّرة، على هذا الجهاز فقط، لمدة 30 يومًا. إيقاف الخيار لا يحذف الإصدارات الموجودة.",
+  "settings.fileVersionsCount": {
+    "zero": "لا إصدارات، {size}",
+    "one": "إصدار واحد، {size}",
+    "two": "إصداران، {size}",
+    "few": "{count} إصدارات، {size}",
+    "many": "{count} إصدارًا، {size}",
+    "other": "{count} إصدار، {size}"
+  },
+  "settings.fileVersionsNone": "لا توجد إصدارات محفوظة",
+  "settings.clearVersions": "مسح الإصدارات…",
+  "settings.clearVersionsTitle": "مسح إصدارات الملفات",
+  "settings.clearVersionsBody": "يحذف كل إصدارات الملفات المحفوظة. لن يعود بالإمكان التراجع عن التعديلات السابقة من السجل. لا يمكن التراجع عن ذلك.",
+  "settings.clearVersionsConfirm": "مسح",
+  "settings.versionsCleared": "تم مسح إصدارات الملفات"
 }

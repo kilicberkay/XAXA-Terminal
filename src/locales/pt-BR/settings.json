@@ -36,6 +36,11 @@
   "settings.systemDefault": "Padrão do sistema",
   "settings.browse": "Procurar",
   "settings.externalEditorHelp": "Comando ou caminho usado para abrir arquivos remotos. Vazio usa o padrão do sistema. Ex.: code",
+  "settings.remoteOpenWith": "Abrir arquivos remotos com",
+  "settings.remoteOpenWithHelp": "Vale para clique duplo e Enter. A edição externa está disponível via SFTP; os outros protocolos abrem no editor integrado.",
+  "settings.openWith.internal": "Editor integrado",
+  "settings.openWith.external": "Editor externo",
+  "settings.openWith.ask": "Perguntar sempre",
   "settings.pickEditor": "Escolher editor externo",
   "settings.security": "Segurança e privacidade",
   "settings.updates": "Atualizações",
@@ -190,5 +195,19 @@
   "settings.desktopGpuVideo": "Decodificação de vídeo na GPU (experimental, FreeRDP)",
   "settings.desktopGpuVideoHelp": "Decodifica H.264 na GPU: usa menos CPU, mas a rolagem rápida pode deixar texto antigo. Vale para novas conexões.",
   "settings.desktopIdleLock": "Bloquear tela remota (Win+L)",
-  "settings.desktopIdleDisconnect": "Desconectar sessão"
+  "settings.desktopIdleDisconnect": "Desconectar sessão",
+  "settings.fileVersions": "Versões de arquivos",
+  "settings.keepFileVersions": "Guardar versões de arquivos",
+  "settings.keepFileVersionsHelp": "Arquivos remotos salvos no editor integrado ou externo mantêm o conteúdo anterior, para que a edição possa ser desfeita pelo Histórico. Criptografadas, somente neste dispositivo, por 30 dias. Desativar mantém as versões existentes.",
+  "settings.fileVersionsCount": {
+    "one": "{count} versão, {size}",
+    "many": "{count} de versões, {size}",
+    "other": "{count} versões, {size}"
+  },
+  "settings.fileVersionsNone": "Nenhuma versão guardada",
+  "settings.clearVersions": "Limpar versões…",
+  "settings.clearVersionsTitle": "Limpar versões de arquivos",
+  "settings.clearVersionsBody": "Exclui todas as versões de arquivos guardadas. As edições feitas até agora não poderão mais ser desfeitas pelo Histórico. Isso não pode ser desfeito.",
+  "settings.clearVersionsConfirm": "Limpar",
+  "settings.versionsCleared": "Versões de arquivos limpas"
 }

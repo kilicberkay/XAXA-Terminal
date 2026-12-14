@@ -1,6 +1,10 @@
 {
   "externalEdit.uploaded": "تم رفع {name} إلى الخادم",
+  "externalEdit.conflict": "تغيّر {name} على الخادم، فلم يُرفع تعديلك. راجع الفروق قبل الحفظ.",
   "externalEdit.error": "خطأ في التحرير الخارجي",
   "externalEdit.openFailed": "تعذّر الفتح في المحرر الخارجي: {error}",
-  "externalEdit.stopFailed": "تعذّر الإيقاف: {error}"
+  "externalEdit.stopFailed": "تعذّر الإيقاف: {error}",
+  "externalEdit.blocked": "تغيّر {name} على الخادم. توقف الرفع التلقائي: اكتب فوق نسخة الخادم أو أوقف التحرير.",
+  "externalEdit.overwriteFailed": "تعذّرت الكتابة فوق الملف: {error}",
+  "externalEdit.unavailable": "التحرير الخارجي غير متاح بعد لـ {protocol}؛ فُتح الملف في المحرر المدمج."
 }
