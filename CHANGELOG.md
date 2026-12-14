@@ -17,9 +17,24 @@ All notable changes to XAXA Terminal are documented in this file.
 
 - Sunucu istatistiklerinde dinlenen portların `-L` düğmesi, 1024 altındaki bir portu (ör. 80, 443) yerelde dinleme izni yoksa port + 8000 üzerinde açar (80 → 8080, 443 → 8443). Düğme kullanılan yerel adresi gösterir. Port kullanımda gibi diğer hatalar eskisi gibi bildirilir.
 
+### Dosya sürümleri
+
+- Yerleşik veya harici düzenleyicide kaydedilen uzak dosyaların önceki içeriği saklanır. Her düzenleme oturumu Geçmiş’te “Dosya düzenlendi” kaydı olarak, eklenen ve silinen satır sayısıyla görünür.
+- Geri yükle, sunucudaki güncel dosyayı geri dönülecek sürümle yan yana karşılaştırır. Dosya sonradan başka biri tarafından değiştirildiyse, silindiyse, ikili dosyaya dönüştüyse, oturum başka bir sunucuyu gösteriyorsa veya yalnızca satır sonları farklıysa bu belirtilir. Geri yükleme de Geçmiş’e eklenir ve geri alınabilir.
+- Sürümler kasa anahtarıyla şifreli olarak yalnızca bu cihazda 30 gün saklanır. Ayarlar → Dosyalar ve Aktarımlar → Dosya sürümleri bölümünden kapatılabilir veya temizlenebilir.
+
+### Geçmiş
+
+- Geçmiş’teki her geri yükleme (sekme, ayar, oturum, oturum düzenlemesi, kod parçası, grup) önce neyin değişeceğini gösterip onay ister. Parola ve anahtar değerleri gösterilmez.
+- Farklar yan yana gösterilir ve 500 satır sınırı kaldırıldı. Değişmemiş satırlar daraltılır.
+
 ### Dosya yöneticisi
 
 - Bir klasörü Enter ile açtıktan hemen sonra filtrelemek için yazılan harfler artık kaybolmaz. Yazılan metin yeni klasör yüklenince ona uygulanır.
+- Yerleşik düzenleyici artık CRLF satır sonlarını ve BOM’u korur. Önceden her kayıt dosyayı LF’ye çeviriyordu.
+- FTP, S3 ve sudo ile kaydetmeden önce dosyanın sunucuda değişip değişmediği denetlenir. Değiştiyse iptal, yeniden yükleme veya üzerine yazma seçilebilir.
+- Harici düzenleyiciyle (SFTP) düzenlenen dosya sunucuda değiştiyse artık sessizce üzerine yazılmaz. Otomatik yükleme durur ve farklar incelemeye açılır. İkili dosyalarda üzerine yazmak veya düzenlemeyi bitirmek seçilebilir.
+- Yeni “Uzak dosyalar için düzenleyici” ayarı çift tıklama ve Enter’ın dosyayı yerleşik düzenleyicide mi, harici düzenleyicide mi açacağını belirler ya da her seferinde sorar. Yerleşik düzenleyicideki “Harici düzenleyicide aç” düğmesi kaydedilmemiş değişiklikleri sorar.
 
 ## [0.9.20]
 

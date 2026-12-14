@@ -62,6 +62,26 @@ built with Tauri 2 (Rust) and Svelte 5.
   </tr>
   <tr>
     <td width="50%" valign="top">
+      <a href="docs/screenshots/file-history-dark.png"><img alt="History panel listing File edited entries for remote files with their paths, added and removed line counts and Restore buttons, next to the dual-pane file manager" src="docs/screenshots/file-history-dark.png"></a>
+      <p align="center"><b>File version history</b> for remote edits</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/file-restore-dark.png"><img alt="Restore dialog comparing the current nginx.conf on the server with the version to restore side by side, with removed and added lines highlighted" src="docs/screenshots/file-restore-dark.png"></a>
+      <p align="center"><b>Restore with a diff</b> of the current file</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/external-edit-conflict-dark.png"><img alt="Remote file changes dialog warning that the server file changed, comparing the server version with the local draft from the external editor" src="docs/screenshots/external-edit-conflict-dark.png"></a>
+      <p align="center"><b>External editor</b> stops before overwriting server changes</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/settings-file-versions-dark.png"><img alt="Files and Transfers settings with the Open remote files with choice and the File versions section with the keep switch and Clear versions button" src="docs/screenshots/settings-file-versions-dark.png"></a>
+      <p align="center"><b>Editor choice</b> and file version settings</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
       <a href="docs/screenshots/vault-locked-dark.png"><img alt="Lock screen asking for the master password" src="docs/screenshots/vault-locked-dark.png"></a>
       <p align="center"><b>Encrypted vault</b> with auto-lock</p>
     </td>
@@ -102,6 +122,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 - Standalone FTP, FTPS and FTPES, S3 / S3-compatible (AWS, MinIO, …) and WebDAV / WebDAVS connections.
 - Resumable transfer queue with parallel and speed limits, conflict rules and automatic retry of temporary errors; interrupted transfers are offered again on restart, SFTP / FTP transfers can be verified with **SHA-256**, and large SFTP uploads can use up to four channels.
 - Folder follow (OSC 7), external editor round-trip, built-in text editor, remote find, archive / extract and recursive `chmod` / `chown`.
+- **File version history**: remote files saved in the built-in or external editor keep their previous content (encrypted, on this device only), so an edit can be reviewed as a side-by-side diff and restored from History.
 
 ### Connections
 
@@ -135,6 +156,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 - **Sessions**: groups and nested groups (`Staging/DB`), multi-select move and delete, sorting by name or recent use, quick connect (`host`, `host:port`, or an `ssh -p … -i … user@host` command), and tab restore on startup (can be turned off), optionally with the previous terminal output encrypted locally.
 - **Command palette**: `Ctrl+K` / `Ctrl+Shift+P` for sessions, tabs, terminal actions and transfers.
 - **Snippets**: reusable commands stored in the encrypted vault; run or paste them with one click, or send a command draft to selected tabs or to tabs by profile tag.
+- **History**: a searchable activity log of connections, sessions, snippets, file edits, settings and tabs. Every restore first shows what will change (side-by-side diffs for files and snippets; passwords and keys are never shown) and asks for confirmation.
 - **Themes and languages**: dark, light or follow the system; six terminal color schemes; English, Turkish, German, French, Spanish, Portuguese (BR), Russian, Indonesian, Simplified Chinese and Arabic (RTL).
 
 #### SSH
@@ -155,12 +177,14 @@ built with Tauri 2 (Rust) and Svelte 5.
 - **Layouts**: side panel next to the shell, or a local ↔ remote dual-pane file manager with folder comparison, synchronized browsing and bookmarks.
 - **Sync preview**: compare folders including subfolders and copy local → remote or remote → local; deleting extra items on an SFTP target needs a separate confirmation.
 - **Folder follow (OSC 7)**: the panel follows the terminal's working directory, and you can `cd` the terminal from the file tree.
-- **External editor round-trip**: open remote files in your local editor; saved changes are detected and uploaded back, with an optional diff review.
-- **Remote tools**: remote find, archive and extract, server-to-server copy, recursive `chmod` / `chown`, a syntax-highlighted text editor (with **Save with sudo** for files you cannot write), and local file operations (create, rename, cut / copy / paste, delete to Recycle Bin / Trash).
+- **External editor round-trip**: open remote files in your local editor; saved changes are detected and uploaded back, with an optional diff review. If the file changed on the server in the meantime, the upload stops and the changes open for review instead of overwriting the server copy.
+- **Editor choice**: "Open remote files with" picks the built-in editor, the external editor (SFTP) or asks every time on double-click and Enter; the built-in editor can hand a file over to the external editor and asks about unsaved changes first.
+- **Remote tools**: remote find, archive and extract, server-to-server copy, recursive `chmod` / `chown`, a syntax-highlighted text editor (with **Save with sudo** for files you cannot write; CRLF line endings and the BOM are preserved, and FTP, S3 and sudo saves check first whether the file changed on the server), and local file operations (create, rename, cut / copy / paste, delete to Recycle Bin / Trash).
 - **Transfer queue**: resumable uploads and downloads (SFTP and FTP), per-connection parallel limits, speed limits, overwrite / newer-only / rename / resume / skip rules, automatic retry of temporary server errors, plain-language error explanations with per-file failure lists, and drag-and-drop. On Windows, remote files can be dragged straight to Explorer or the desktop. Interrupted transfers of saved profiles are queued again on restart after confirmation (uploads start over; the delete step of a move is not restored).
 - **Integrity checks**: compare SHA-256 checksums after SFTP and FTP / FTPS transfers. The SFTP server needs `sha256sum` or `shasum`; the FTP server needs the `HASH` command with SHA-256.
 - **Large SFTP uploads**: SSH profiles can use one, two or four SFTP channels for single files of 64 MiB or more (default one; resumed files continue on one channel). SFTP calls `fsync` before replacing a file when the server supports it, and compatibility mode uses smaller packets and one channel. Safe relative symbolic links can be preserved in local and SFTP copies.
 - **S3 and WebDAV**: S3 retries temporary errors, deletes in batches and uploads and copies large files in parts; saved HTTPS profiles can use local AWS credentials after confirmation. WebDAV checks ETags and transfers modification times where the server supports it, uploads large new files to Nextcloud in chunks, and does not overwrite a target that appeared during a move. SFTP and WebDAV show free space.
+- **File version history**: every built-in or external editor session on a remote file becomes a "File edited" entry in History with its added / removed line counts. Restore compares the current server file with the version side by side and warns when the file was changed by someone else, deleted, became binary, the profile now points to a different server, or only the line endings differ; a restore can itself be undone. Versions are encrypted with the vault key, kept on this device only for 30 days and can be turned off or cleared in Settings → Files & Transfers.
 - **Limit notices**: the S3 listing limit, truncated remote find results and SFTP file names that cannot be decoded are reported.
 
 #### Networking and monitoring
