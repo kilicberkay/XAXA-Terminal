@@ -68,6 +68,10 @@
   "fm.deleteCount": {
     "other": "{count} öğeyi sil"
   },
+  "fm.mirror": "Eşitleme önizlemesi",
+  "fm.mirrorDelete": "Hedefteki fazla öğeleri sil",
+  "fm.mirrorRescan": "Aktarımlar bittikten ve çakışmalar çözüldükten sonra yenile.",
+  "fm.mirrorChanged": "Liste değişti. Önizlemeyi yenile.",
   "fm.compare": "Klasörleri karşılaştır",
   "fm.sync": "Eşzamanlı gezinme",
   "fm.syncStopped": "Karşılık gelen klasör açılamadığı için eşzamanlı gezinme kapatıldı.",

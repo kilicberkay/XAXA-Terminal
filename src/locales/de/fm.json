@@ -71,6 +71,10 @@
     "one": "{count} Element löschen",
     "other": "{count} Elemente löschen"
   },
+  "fm.mirror": "Abgleich prüfen",
+  "fm.mirrorDelete": "Zusätzliche Zieleinträge löschen",
+  "fm.mirrorRescan": "Nach Übertragung und Konfliktlösung neu prüfen.",
+  "fm.mirrorChanged": "Liste geändert. Vorschau aktualisieren.",
   "fm.compare": "Ordner vergleichen",
   "fm.sync": "Synchronisiertes Navigieren",
   "fm.syncStopped": "Die Navigation wurde angehalten, weil der entsprechende Ordner nicht geöffnet werden konnte.",

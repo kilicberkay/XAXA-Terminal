@@ -68,6 +68,10 @@
   "fm.deleteCount": {
     "other": "Hapus {count} item"
   },
+  "fm.mirror": "Pratinjau sinkronisasi",
+  "fm.mirrorDelete": "Hapus item tambahan di tujuan",
+  "fm.mirrorRescan": "Segarkan setelah transfer selesai dan konflik diatasi.",
+  "fm.mirrorChanged": "Daftar berubah. Segarkan pratinjau.",
   "fm.compare": "Bandingkan folder",
   "fm.sync": "Penelusuran tersinkron",
   "fm.syncStopped": "Penelusuran tersinkron dihentikan karena folder yang sesuai tidak dapat dibuka.",

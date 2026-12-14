@@ -74,6 +74,10 @@
     "many": "Excluir {count} de itens",
     "other": "Excluir {count} itens"
   },
+  "fm.mirror": "Prévia da sincronização",
+  "fm.mirrorDelete": "Excluir itens extras no destino",
+  "fm.mirrorRescan": "Atualize após concluir transferências e resolver conflitos.",
+  "fm.mirrorChanged": "A lista mudou. Atualize a prévia.",
   "fm.compare": "Comparar pastas",
   "fm.sync": "Navegação sincronizada",
   "fm.syncStopped": "A navegação sincronizada foi desativada porque a pasta correspondente não pôde ser aberta.",

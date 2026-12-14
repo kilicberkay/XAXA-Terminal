@@ -71,6 +71,10 @@
     "one": "Delete {count} item",
     "other": "Delete {count} items"
   },
+  "fm.mirror": "Sync preview",
+  "fm.mirrorDelete": "Delete extra items at destination",
+  "fm.mirrorRescan": "Refresh after transfers finish and conflicts are resolved.",
+  "fm.mirrorChanged": "The listing changed. Refresh the preview.",
   "fm.compare": "Compare folders",
   "fm.sync": "Synchronized browsing",
   "fm.syncStopped": "Synchronized browsing stopped because the matching folder could not be opened.",

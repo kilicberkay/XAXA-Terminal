@@ -7,7 +7,7 @@ import { app } from "../lib/app.svelte";
 import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import { transferLog, transfers, type Transfer } from "../lib/transfers.svelte";
-import FileManager from "./FileManager.svelte";
+import FileManager, { mirrorPlan } from "./FileManager.svelte";
 import { decide, uniqueName } from "./fm/util";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
 
@@ -1418,5 +1418,27 @@ describe("FileManager: keyboard, clipboard, compare and OS drops", () => {
     expect(ipc.argsOf("sftp_remove")).toEqual([{ connId: "c1", path: "/srv/sub/b.txt", recursive: false }]);
     expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c1", from: "/srv/b.txt", to: "/srv/sub/b.txt" }]);
     expect(within(pane("Remote")).getByText("Moved 1 item to /srv/sub")).toBeTruthy();
+  });
+});
+
+describe("Eşitleme önizlemesi", () => {
+  const item = (name: string, kind: FileEntry["kind"] = "file", size = 1): FileEntry =>
+    ({ name, kind, path: "/" + name, size, mtime: 0, perms: null });
+  it("alt klasörleri eşleştirir ve fazla klasörü çocuklarından sonra listeler", async () => {
+    const plan = await mirrorPlan("/l", "/r", true, "size",
+      async (path) => path === "/l" ? [item("d", "dir"), item("link", "symlink")] : [item("a")],
+      async (path) => path === "/r" ? [item("d", "dir"), item("extra", "dir")] : [item("a", "file", 2)], () => false);
+    expect(plan.map((row) => [row.action, row.to])).toEqual([
+      ["copy", "/r/d/a"], ["delete", "/r/extra/a"], ["delete", "/r/extra"], ["skip", "/r/link"],
+    ]);
+  });
+  it("sunucunun sağladığı yola güvenmez ve belirsiz adları reddeder", async () => {
+    for (const entries of [[item("..")], [item("a/b")], [item("a"), item("a")]]) {
+      await expect(mirrorPlan("/l", "/r", false, "time", async () => [], async () => entries, () => false))
+        .rejects.toBe("err.fs.invalidPath");
+    }
+    const [row] = await mirrorPlan("/l", "/r", false, "time", async () => [],
+      async () => [{ ...item("x"), path: "/outside" }], () => false);
+    expect([row.from, row.to]).toEqual(["/r/x", "/l/x"]);
   });
 });

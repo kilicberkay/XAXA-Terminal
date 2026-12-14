@@ -68,6 +68,10 @@
   "fm.deleteCount": {
     "other": "删除 {count} 个项目"
   },
+  "fm.mirror": "同步预览",
+  "fm.mirrorDelete": "删除目标中多余的项目",
+  "fm.mirrorRescan": "传输完成并解决冲突后请刷新。",
+  "fm.mirrorChanged": "列表已更改，请刷新预览。",
   "fm.compare": "比较文件夹",
   "fm.sync": "同步浏览",
   "fm.syncStopped": "无法打开对应的文件夹，已停止同步浏览。",

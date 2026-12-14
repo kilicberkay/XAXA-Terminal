@@ -76,6 +76,10 @@
     "many": "Eliminar {count} de elementos",
     "other": "Eliminar {count} elementos"
   },
+  "fm.mirror": "Vista previa de sincronización",
+  "fm.mirrorDelete": "Eliminar elementos sobrantes del destino",
+  "fm.mirrorRescan": "Actualiza al terminar las transferencias y resolver los conflictos.",
+  "fm.mirrorChanged": "La lista cambió. Actualiza la vista previa.",
   "fm.compare": "Comparar carpetas",
   "fm.sync": "Navegación sincronizada",
   "fm.syncStopped": "La navegación sincronizada se detuvo porque no se pudo abrir la carpeta correspondiente.",

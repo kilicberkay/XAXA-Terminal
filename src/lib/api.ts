@@ -940,7 +940,7 @@ export const api = {
   fsHome: () => invoke<string>("fs_home"),
   fsUploadSize: (paths: string[]) => invoke<number>("fs_upload_size", { paths }),
   sftpAvailable: (connId: string, path: string) => invoke<number | null>("sftp_available", { connId, path }),
-  fsList: (path: string) => invoke<FileEntry[]>("fs_list", { path }),
+  fsList: (path: string, strict = false) => invoke<FileEntry[]>("fs_list", { path, ...(strict && { strict }) }),
   fsMkdir: (path: string) => invoke<void>("fs_mkdir", { path }),
   fsRename: (from: string, to: string) => invoke<void>("fs_rename", { from, to }),
   fsRemove: (path: string, recursive: boolean) => invoke<void>("fs_remove", { path, recursive }),

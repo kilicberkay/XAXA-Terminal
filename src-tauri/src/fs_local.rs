@@ -33,7 +33,12 @@ fn list_drives() -> Vec<FileEntry> {
         .collect()
 }
 
+#[cfg(test)]
 pub fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
+    list_directory(path, false)
+}
+
+fn list_directory(path: String, strict: bool) -> CmdResult<Vec<FileEntry>> {
     #[cfg(windows)]
     if path.is_empty() || path == "/" {
         return Ok(list_drives());
@@ -44,11 +49,16 @@ pub fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
     }
     let read = std::fs::read_dir(dir).map_err(|e| crate::err!("err.fs.readDir", error = e))?;
 
+    let mut incomplete = false;
     let mut entries: Vec<FileEntry> = read
-        .filter_map(Result::ok)
-        .filter_map(|e| {
+        .filter_map(|entry| {
+            let e = entry.inspect_err(|_| incomplete = true).ok()?;
             // DirEntry::metadata does not follow links; unreadable entries are skipped.
-            let meta = e.metadata().ok()?;
+            if strict && e.file_name().to_str().is_none() {
+                incomplete = true;
+                return None;
+            }
+            let meta = e.metadata().inspect_err(|_| incomplete = true).ok()?;
             let ft = meta.file_type();
             let kind = if ft.is_symlink() {
                 EntryKind::Symlink
@@ -90,6 +100,9 @@ pub fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
             })
         })
         .collect();
+    if strict && incomplete {
+        return Err("err.fs.invalidPath".into());
+    }
     // Names that differ only in case also sort stably, independent of read_dir order.
     crate::types::sort_entries(&mut entries);
     Ok(entries)
@@ -560,8 +573,8 @@ pub mod cmd {
     }
 
     #[tauri::command]
-    pub async fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
-        blocking(move || super::fs_list(path)).await
+    pub async fn fs_list(path: String, strict: Option<bool>) -> CmdResult<Vec<FileEntry>> {
+        blocking(move || super::list_directory(path, strict.unwrap_or(false))).await
     }
 
     #[tauri::command]
@@ -632,7 +645,9 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let sub = d.path().join("sub");
         cmd::fs_mkdir(sub.display().to_string()).await.unwrap();
-        let list = cmd::fs_list(d.path().display().to_string()).await.unwrap();
+        let list = cmd::fs_list(d.path().display().to_string(), None)
+            .await
+            .unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].name, "sub");
         std::fs::write(sub.join("a"), b"abc").unwrap();

@@ -76,6 +76,10 @@
     "many": "Supprimer {count} d’éléments",
     "other": "Supprimer {count} éléments"
   },
+  "fm.mirror": "Aperçu de synchronisation",
+  "fm.mirrorDelete": "Supprimer les éléments en trop à destination",
+  "fm.mirrorRescan": "Actualisez après les transferts et la résolution des conflits.",
+  "fm.mirrorChanged": "La liste a changé. Actualisez l’aperçu.",
   "fm.compare": "Comparer les dossiers",
   "fm.sync": "Navigation synchronisée",
   "fm.syncStopped": "La navigation synchronisée a été arrêtée car le dossier correspondant est inaccessible.",
