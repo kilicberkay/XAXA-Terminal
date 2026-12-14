@@ -67,6 +67,12 @@ describe("external edit capture", () => {
     ]);
   });
 
+  it("an edit opened in another window (events reach every window): its opener keeps the version, not this window", async () => {
+    await up("a\n", "b\n", { editId: "other-window" });
+    expect(puts()).toEqual([]);
+    expect(await historyEvents()).toEqual([]);
+  });
+
   it("a new session after stopping gets its own version and history entry", async () => {
     await up("a\n", "b\n");
     await ev({ status: "closed", capture: undefined });

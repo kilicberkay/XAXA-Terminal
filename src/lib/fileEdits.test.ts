@@ -341,9 +341,18 @@ describe("restoreFile", () => {
   });
 
   it("missing: recreated without a baseline; the new version's before is empty", async () => {
+    a.io.handlers.sftp_read_text = () => Promise.reject("err.fs.notFound");
+    a.io.handlers.sftp_list = () => [];
     expect(await f.restoreFile(entry(), version({ protocol: "sftp" }), "c1", { current: null, state: "missing" })).toBe(true);
     expect(a.io.of("sftp_write_text")[0]).toEqual({ connId: "c1", path: PATH, content: "port=1\r\n" });
     expect(puts()[0]).toMatchObject({ before: "", after: "port=1\r\n" });
+  });
+
+  it("SFTP missing: a file recreated by someone else while the user reviewed is not overwritten", async () => {
+    a.io.handlers.sftp_read_text = () => "theirs\n";
+    expect(await f.restoreFile(entry(), version({ protocol: "sftp" }), "c1", { current: null, state: "missing" })).toBe(false);
+    expect(a.io.of("sftp_write_text")).toEqual([]);
+    expect(restores()).toEqual([]);
   });
 
   it("unreadable (binary or too large): replaced without a check, no version (its text is unknown), the entry cannot be undone", async () => {

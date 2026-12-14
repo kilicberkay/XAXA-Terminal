@@ -80,7 +80,7 @@
     "one": "{count} oturum {name} grubuna geri taşınır",
     "other": "{count} oturum {name} grubuna geri taşınır"
   },
-  "history.sum.tab": "“{name}” sekmesi yeniden açılır. Tekrar oturum açmanız istenebilir.",
+  "history.sum.tab": "“{name}” sekmesi yeniden açılır. Yeniden kimlik doğrulaman istenebilir.",
   "history.sum.profile": "Silinen “{name}” oturumu kayıtlı parolaları ve anahtarlarıyla geri gelir.",
   "history.sum.noChanges": "Mevcut durumdan farklı bir şey yok.",
   "history.changed": "değişti",
@@ -99,7 +99,7 @@
   "history.file.noConnection": "Sunucuya bağlanılamadı. Bu sürümü yine de yerel dosya olarak kaydedebilir veya kopyalayabilirsin.",
   "history.file.readFailed": "Mevcut dosya okunamadı: {error}",
   "history.file.refreshed": "Sen incelerken dosya değişti. Karşılaştırma güncellendi; kontrol edip yeniden onayla.",
-  "history.file.changed": "Senin düzenlemenden sonra başka biri değiştirmiş; o değişiklikler de geri alınacak.",
+  "history.file.changed": "Dosya, düzenlemenden sonra başka biri tarafından değiştirilmiş; bu değişiklikler de geri alınacak.",
   "history.file.missing": "Dosya artık yok. Yeniden oluşturulsun mu?",
   "history.file.unreadable": "Dosya artık ikili (binary) ya da karşılaştırılamayacak kadar büyük. Geri yükleme dosyanın tamamını değiştirir.",
   "history.file.inPlace": "Bağlantı koparsa dosya yarım kalabilir.",

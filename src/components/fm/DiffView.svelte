@@ -99,13 +99,14 @@
         {#each items as item, r (r)}
           {#if item.gap}
             {#if added}
-              <div aria-hidden="true" class="h-6 bg-surface px-2 leading-6 text-muted">
+              <div aria-hidden="true" dir="auto" class="h-6 bg-surface px-2 font-sans leading-6 text-muted">
                 {t("diff.unchanged", { count: item.count })}
               </div>
             {:else}
               <button
                 type="button"
-                class="block h-6 w-full bg-surface px-2 text-start leading-6 text-muted hover:text-fg-2"
+                dir="auto"
+                class="block h-6 w-full bg-surface px-2 text-start font-sans leading-6 text-muted hover:text-fg-2"
                 title={t("diff.expand")}
                 onclick={() => expanded.push(item.old)}
               >
@@ -123,7 +124,8 @@
                 <span aria-hidden="true" class="w-10 shrink-0 select-none pe-2 text-end tabular-nums text-muted">{n + 1}</span>
                 <span class="w-4 shrink-0 select-none">{item.changed ? (added ? "+" : "−") : ""}</span>
                 <span dir="auto" class="whitespace-pre pe-3">{lines[n] || " "}</span>
-                {#if item.changed && noEol && n === lines.length - 1}
+                <!-- Only when the sides differ in it: two texts without a final newline (a snippet) need no note -->
+                {#if item.changed && noEol && diff.oldNoEol !== diff.newNoEol && n === lines.length - 1}
                   <span class="pe-3 text-muted">{t("diff.noEol")}</span>
                 {/if}
               </div>

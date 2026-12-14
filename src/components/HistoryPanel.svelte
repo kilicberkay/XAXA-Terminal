@@ -225,7 +225,13 @@
                   <p class="break-words text-fg">{text(e)}</p>
                   {#if e.target}<p class="truncate font-mono text-[11px] text-muted" dir="ltr" title={e.target}>{e.target}</p>{/if}
                   {#if stats}
-                    <p class="text-[11px] text-muted tabular-nums">{t("history.lines", { added: stats.added, removed: stats.removed })}</p>
+                    <!-- 0/0: only line endings or the BOM changed; "+0 −0 lines" says nothing -->
+                    {#if stats.added || stats.removed}
+                      <p class="text-[11px] text-muted tabular-nums">{t("history.lines", { added: stats.added, removed: stats.removed })}</p>
+                    {/if}
+                  {:else if e.restore?.kind === "fileVersion"}
+                    <!-- Also said here: the disabled Restore's tooltip is not reachable by keyboard -->
+                    <p class="text-[11px] text-muted">{t("history.versionGone")}</p>
                   {:else if e.tooLarge}
                     <p class="text-[11px] text-muted">{t("history.versionTooLarge")}</p>
                   {/if}

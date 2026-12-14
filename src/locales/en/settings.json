@@ -198,7 +198,7 @@
   "settings.desktopIdleDisconnect": "Disconnect session",
   "settings.fileVersions": "File versions",
   "settings.keepFileVersions": "Keep file versions",
-  "settings.keepFileVersionsHelp": "Remote files saved in the built-in editor keep their earlier content, so the edit can be undone from History. Encrypted, on this device only, for 30 days. Turning this off keeps existing versions.",
+  "settings.keepFileVersionsHelp": "Remote files saved in the built-in or external editor keep their earlier content, so the edit can be undone from History. Encrypted, on this device only, for 30 days. Turning this off keeps existing versions.",
   "settings.fileVersionsCount": {
     "one": "{count} version, {size}",
     "other": "{count} versions, {size}"

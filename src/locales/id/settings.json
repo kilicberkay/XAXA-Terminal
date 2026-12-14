@@ -198,7 +198,7 @@
   "settings.desktopIdleDisconnect": "Putuskan sesi",
   "settings.fileVersions": "Versi berkas",
   "settings.keepFileVersions": "Simpan versi berkas",
-  "settings.keepFileVersionsHelp": "Berkas jarak jauh yang disimpan di editor bawaan menyimpan isi sebelumnya, sehingga suntingan dapat dibatalkan dari Riwayat. Terenkripsi, hanya di perangkat ini, selama 30 hari. Menonaktifkannya tidak menghapus versi yang ada.",
+  "settings.keepFileVersionsHelp": "Berkas jarak jauh yang disimpan di editor bawaan atau eksternal menyimpan isi sebelumnya, sehingga suntingan dapat dibatalkan dari Riwayat. Terenkripsi, hanya di perangkat ini, selama 30 hari. Menonaktifkannya tidak menghapus versi yang ada.",
   "settings.fileVersionsCount": {
     "other": "{count} versi, {size}"
   },

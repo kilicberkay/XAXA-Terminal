@@ -198,7 +198,7 @@
   "settings.desktopIdleDisconnect": "Déconnecter la session",
   "settings.fileVersions": "Versions de fichiers",
   "settings.keepFileVersions": "Conserver les versions de fichiers",
-  "settings.keepFileVersionsHelp": "Les fichiers distants enregistrés dans l’éditeur intégré gardent leur contenu précédent, afin de pouvoir annuler la modification depuis l’Historique. Chiffrées, sur cet appareil uniquement, pendant 30 jours. Désactiver l’option conserve les versions existantes.",
+  "settings.keepFileVersionsHelp": "Les fichiers distants enregistrés dans l’éditeur intégré ou externe gardent leur contenu précédent, afin de pouvoir annuler la modification depuis l’Historique. Chiffrées, sur cet appareil uniquement, pendant 30 jours. Désactiver l’option conserve les versions existantes.",
   "settings.fileVersionsCount": {
     "one": "{count} version, {size}",
     "many": "{count} de versions, {size}",
