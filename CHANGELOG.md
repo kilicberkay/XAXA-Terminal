@@ -17,6 +17,10 @@ All notable changes to XAXA Terminal are documented in this file.
 
 - Sunucu istatistiklerinde dinlenen portların `-L` düğmesi, 1024 altındaki bir portu (ör. 80, 443) yerelde dinleme izni yoksa port + 8000 üzerinde açar (80 → 8080, 443 → 8443). Düğme kullanılan yerel adresi gösterir. Port kullanımda gibi diğer hatalar eskisi gibi bildirilir.
 
+### Dosya yöneticisi
+
+- Bir klasörü Enter ile açtıktan hemen sonra filtrelemek için yazılan harfler artık kaybolmaz. Yazılan metin yeni klasör yüklenince ona uygulanır.
+
 ## [0.9.20]
 
 ### Dosya aktarımı
