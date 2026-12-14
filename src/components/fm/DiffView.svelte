@@ -13,6 +13,11 @@
   type Item = { gap: false; old: number | null; new: number | null; changed: boolean } | { gap: true; old: number; count: number };
 
   const diff = $derived(diffLines(toLf(before), toLf(after)));
+  const noBom = (s: string): string => (s.charCodeAt(0) === 0xfeff ? s.slice(1) : s);
+  // The same lines, different bytes: say what differs instead of a bare "0 added, 0 removed"
+  const formatOnly = $derived(
+    diff.tooLarge || diff.added || diff.removed || before === after ? null : noBom(before) === noBom(after) ? "diff.bomOnly" : "diff.eolOnly",
+  );
   // Expanded unchanged regions, keyed by their first old line
   let expanded = $state<number[]>([]);
   // shortcut: an expanded region renders every line (no virtualization); fine for review-sized files, virtualize if huge expands lag.
@@ -133,6 +138,8 @@
 <div>
   {#if diff.tooLarge}
     <p role="status" class="mb-3 rounded-lg border border-warn-line bg-warn-soft p-3 text-sm text-warn-fg">{t("diff.tooLarge")}</p>
+  {:else if formatOnly}
+    <p role="status" class="mb-2 text-xs text-muted">{t(formatOnly)}</p>
   {:else}
     <p role="status" class="mb-2 text-xs text-muted">{t("diff.summary", { added: diff.added, removed: diff.removed })}</p>
   {/if}

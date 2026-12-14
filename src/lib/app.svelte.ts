@@ -881,6 +881,25 @@ export function openProfile(
   return Promise.resolve();
 }
 
+/** The profile's open connection, else one from a new file manager tab (the usual sign-in prompts); null on error or cancel */
+export async function profileConnection(profileId: string): Promise<string | null> {
+  const live = liveConn(profileId);
+  if (live) return live;
+  const p = app.profiles.find((x) => x.id === profileId);
+  if (!p) return null;
+  await openProfile(p, "sftp");
+  return liveConn(profileId);
+}
+
+/** Where a file manager connection points (user@host:port) for file versions; its label if neither a tab nor a profile has it */
+export function connTarget(connId: string): string {
+  const tab = app.tabs.find((t) => t.connId === connId);
+  if (tab) return paneTarget(tab);
+  const p = app.profiles.find((x) => x.id === app.connections[connId]?.profileId);
+  if (p) return `${p.username}@${p.host}:${p.port}`;
+  return app.connections[connId]?.label || connId;
+}
+
 /** A hand-typed target's saved profile: matching protocol (match), same host in any case, same port if one was typed */
 function findSaved(target: { host: string; port: number; portGiven: boolean }, match: (p: Profile) => boolean): Profile | undefined {
   const h = target.host.toLowerCase();

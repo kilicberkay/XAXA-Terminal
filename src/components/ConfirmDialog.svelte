@@ -10,6 +10,7 @@
     action,
     icon,
     variant = "danger",
+    width,
     onconfirm,
     onclose,
     children,
@@ -21,6 +22,8 @@
     icon?: IconName;
     /** "primary": a non-destructive confirmation (e.g. a restore) */
     variant?: "danger" | "primary";
+    /** Modal width class (e.g. for a diff); Modal's default otherwise */
+    width?: string;
     onconfirm: () => void;
     onclose?: () => void;
     children: Snippet;
@@ -30,7 +33,7 @@
 </script>
 
 <!-- Confirmation: the body describes the dialog and focus starts on Cancel, the safe choice -->
-<Modal bind:open {title} describedby="{uid}-body" {onclose}>
+<Modal bind:open {title} {width} describedby="{uid}-body" {onclose}>
   <div id="{uid}-body">{@render children()}</div>
   {#snippet footer()}
     <!-- svelte-ignore a11y_autofocus -->

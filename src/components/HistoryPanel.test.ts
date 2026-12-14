@@ -26,7 +26,6 @@ import { app } from "../lib/app.svelte";
 import { resetHistory, restore, type HistoryEvent } from "../lib/history.svelte";
 import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
-import { createRawSnippet } from "svelte";
 import HistoryPanel from "./HistoryPanel.svelte";
 import RestoreDialog from "./RestoreDialog.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
@@ -43,7 +42,7 @@ const ev = (type: HistoryEvent["type"], label: string, extra: Partial<HistoryEve
 });
 
 async function setup(events: HistoryEvent[], handlers: Record<string, Handler> = {}) {
-  const m = mockApi({ history_get: () => events, profile_trash_ids: () => ["p1", "p2", "p3"], ...handlers });
+  const m = mockApi({ history_get: () => events, profile_trash_ids: () => ["p1", "p2", "p3"], versions_list: () => [], ...handlers });
   const r = render(HistoryPanel);
   await flush();
   return { m, ...r };
@@ -418,13 +417,14 @@ describe("HistoryPanel restore confirmation", () => {
     expect(dialog()!.textContent).toContain("Nothing differs from the current state.");
   });
 
-  it("a diff snippet replaces the plain before/after blocks of a snippet restore", () => {
+  it("a snippet restore shows a line diff of the command (current → restored)", () => {
     app.snippets = [{ id: "s1", name: "Uptime", command: "uptime -p", execute: true }];
     const event = ev("snippet.edit", "Uptime", { restore: { kind: "snippetEdit", before: { id: "s1", name: "Uptime", command: "uptime", execute: true } } });
-    const diff = createRawSnippet((cur: () => string, next: () => string) => ({ render: () => `<p>diff: ${cur()} | ${next()}</p>` }));
-    render(RestoreDialog, { open: true, event, onconfirm: () => {}, diff });
-    expect(screen.getByText("diff: uptime -p | uptime")).toBeTruthy();
-    expect(screen.queryByText("Current")).toBeNull();
+    render(RestoreDialog, { open: true, event, onconfirm: () => {} });
+    const dlg = screen.getByRole("dialog", { name: "Restore this change?" });
+    expect(within(dlg).getByText("Lines added: 1, removed: 1")).toBeTruthy();
+    expect(within(dlg).getByRole("region", { name: "Current" }).textContent).toContain("uptime -p");
+    expect(within(dlg).getByRole("region", { name: "After restore" }).textContent).toContain("uptime");
   });
 });
 

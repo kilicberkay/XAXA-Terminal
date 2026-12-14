@@ -6,5 +6,7 @@
   },
   "diff.expand": "Unveränderte Zeilen anzeigen",
   "diff.tooLarge": "Zu viele Änderungen für die Anzeige",
-  "diff.noEol": "Kein Zeilenumbruch am Dateiende"
+  "diff.noEol": "Kein Zeilenumbruch am Dateiende",
+  "diff.eolOnly": "Nur die Zeilenenden unterscheiden sich",
+  "diff.bomOnly": "Nur die Bytereihenfolge-Markierung (BOM) unterscheidet sich"
 }

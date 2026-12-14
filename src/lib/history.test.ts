@@ -38,6 +38,7 @@ beforeEach(async () => {
   vi.useFakeTimers();
   a = await loadApp();
   h = await import("./history.svelte");
+  a.io.handlers.versions_list = () => [];
   a.app.vault = "unlocked";
   a.flushSync();
   await vi.advanceTimersByTimeAsync(h.FLUSH_MS); // the settings baseline settles
@@ -75,7 +76,7 @@ describe("queue", () => {
     h.record("conn.open", "web");
     expect(h.history.events).toHaveLength(1);
     a.vaultLocked();
-    expect(h.history).toEqual({ events: [], loaded: false, trash: [] });
+    expect(h.history).toEqual({ events: [], loaded: false, trash: [], versions: {} });
     h.record("conn.open", "web");
     await flushTimers();
     expect(a.io.of("history_append")).toEqual([]);

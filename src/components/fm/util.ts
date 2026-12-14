@@ -35,6 +35,13 @@ export const toLf = (raw: string): string => (raw.charCodeAt(0) === 0xfeff ? raw
 export const restoreEol = (text: string, { eol, bom }: TextFormat): string =>
   (bom ? "\uFEFF" : "") + (eol === "\n" ? text : text.replace(/\n/g, eol));
 
+/** Line endings kept with a file version: "mixed" when more than one kind is used (a lone CR counts as another kind) */
+export function eolKind(raw: string): "lf" | "crlf" | "mixed" {
+  const crlf = raw.match(/\r\n/g)?.length ?? 0;
+  if (crlf && crlf === raw.match(/\r\n|\r|\n/g)?.length) return "crlf";
+  return crlf || raw.includes("\r") ? "mixed" : "lf";
+}
+
 /** Is it a Windows path? (C:\…, C:/…, \\server\share) Remote paths are always POSIX. */
 export const isWinPath = (p: string): boolean => /^[A-Za-z]:/.test(p) || p.startsWith("\\\\");
 

@@ -1,25 +1,24 @@
 <script lang="ts">
-  import type { Snippet as Slot } from "svelte";
   import { profileInput } from "../lib/api";
   import { app } from "../lib/app.svelte";
   import { QUIET_SETTINGS, type HistoryEvent } from "../lib/history.svelte";
   import { has, t } from "../lib/i18n.svelte";
   import { parseSettings, settings } from "../lib/settings.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
+  import FileRestoreDialog from "./FileRestoreDialog.svelte";
+  import DiffView from "./fm/DiffView.svelte";
 
   let {
     open = $bindable(false),
     event,
     onconfirm,
     onclose,
-    diff,
   }: {
     open?: boolean;
     event: HistoryEvent | null;
+    /** Not called for a file version: FileRestoreDialog restores it (it writes against the server text shown) */
     onconfirm: () => void;
     onclose?: () => void;
-    /** Text diff of a snippet (current → restored); a plain before/after block without it */
-    diff?: Slot<[current: string, restored: string]>;
   } = $props();
 
   /** A changed field; without from/to its values are not shown */
@@ -58,7 +57,7 @@
 
   const body = $derived.by(() => {
     const r = event?.restore;
-    if (!r) return null;
+    if (!r || r.kind === "fileVersion") return null;
     if (r.kind === "settings") {
       const now = $state.snapshot(settings);
       const keep = Object.fromEntries(QUIET_SETTINGS.map((k) => [k, now[k]]));
@@ -91,7 +90,18 @@
   });
 </script>
 
-<ConfirmDialog bind:open title={t("history.confirmTitle")} action={t("history.restore")} variant="primary" {onconfirm} {onclose}>
+{#if event?.restore?.kind === "fileVersion"}
+  <FileRestoreDialog bind:open {event} {onclose} />
+{:else}
+<ConfirmDialog
+  bind:open
+  title={t("history.confirmTitle")}
+  action={t("history.restore")}
+  variant="primary"
+  width={body?.current !== undefined && body.restored !== undefined && body.current !== body.restored ? "max-w-3xl" : undefined}
+  {onconfirm}
+  {onclose}
+>
   {#if body}
     <div class="space-y-2 text-fg-2">
       {#if body.text}<p dir="auto">{body.text}</p>{/if}
@@ -116,13 +126,9 @@
         {/if}
       {/if}
       {#if body.restored !== undefined && body.current !== body.restored}
-        {#if diff}
-          {@render diff(body.current ?? "", body.restored)}
+        {#if body.current !== undefined}
+          <DiffView before={body.current} after={body.restored} beforeLabel={t("history.current")} afterLabel={t("history.afterRestore")} />
         {:else}
-          {#if body.current !== undefined}
-            <p class="text-xs font-medium text-fg">{t("history.current")}</p>
-            <pre class="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md border border-line bg-page p-2 font-mono text-xs" dir="ltr">{body.current}</pre>
-          {/if}
           <p class="text-xs font-medium text-fg">{t("history.afterRestore")}</p>
           <pre class="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md border border-line bg-page p-2 font-mono text-xs" dir="ltr">{body.restored}</pre>
         {/if}
@@ -130,3 +136,4 @@
     </div>
   {/if}
 </ConfirmDialog>
+{/if}

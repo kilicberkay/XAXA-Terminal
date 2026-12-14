@@ -6,5 +6,7 @@
   },
   "diff.expand": "Show unchanged lines",
   "diff.tooLarge": "Too many changes to display",
-  "diff.noEol": "No newline at end of file"
+  "diff.noEol": "No newline at end of file",
+  "diff.eolOnly": "Only line endings differ",
+  "diff.bomOnly": "Only the byte order mark (BOM) differs"
 }

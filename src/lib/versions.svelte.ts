@@ -14,8 +14,12 @@ let lockedVault: string | null = null;
 /** Saves not written because the vault locked, one per editor session (its first before) */
 let kept: { vault: string; saves: FileVersionInput[] } | null = null;
 
+/** stored: a save kept over a lock was written after the unlock (its history entry is recorded then) */
+export const versionHooks: { stored?: (version: FileVersionMeta) => void } = {};
+
 const encoder = new TextEncoder();
-const tooBig = (text: string): boolean => encoder.encode(text).length > VERSION_MAX_BYTES;
+/** Over VERSION_MAX_BYTES: such a side is never kept */
+export const tooBig = (text: string): boolean => encoder.encode(text).length > VERSION_MAX_BYTES;
 const isLocked = (e: unknown): boolean => String(e) === "err.vault.locked";
 
 function keep(save: FileVersionInput, vault: string): void {
@@ -50,7 +54,8 @@ export async function recordVersion(save: FileVersionInput): Promise<FileVersion
 async function writeKept(vault: string, saves: FileVersionInput[]): Promise<void> {
   for (const [i, save] of saves.entries()) {
     try {
-      await api.versionsPut(save);
+      const stored = await api.versionsPut(save);
+      versionHooks.stored?.(stored);
     } catch (e) {
       if (isLocked(e)) {
         for (const rest of saves.slice(i)) keep(rest, vault);

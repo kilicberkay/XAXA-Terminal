@@ -6,5 +6,7 @@
   },
   "diff.expand": "Değişmemiş satırları göster",
   "diff.tooLarge": "Gösterilemeyecek kadar çok değişiklik var",
-  "diff.noEol": "Dosya sonunda yeni satır yok"
+  "diff.noEol": "Dosya sonunda yeni satır yok",
+  "diff.eolOnly": "Yalnızca satır sonları farklı",
+  "diff.bomOnly": "Yalnızca bayt sırası işareti (BOM) farklı"
 }

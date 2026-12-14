@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from "svelte";
   import { api } from "../../lib/api";
-  import { app, strandedEditors, unsavedEditors, type StrandedEditor } from "../../lib/app.svelte";
+  import { app, connTarget, strandedEditors, unsavedEditors, type StrandedEditor } from "../../lib/app.svelte";
   import { openExternal } from "../../lib/externalEdits.svelte";
+  import { recordFileEdit } from "../../lib/fileEdits";
   import { t } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
   import Icon from "../Icon.svelte";
-  import { fileCapabilities, remoteFs, type FileProtocol } from "./capabilities";
+  import { checksBaseline, fileCapabilities, isUnreadable, readCurrent, remoteFs, type FileProtocol } from "./capabilities";
   import { highlightLines, languageOf, type Lang } from "./highlight";
   import { detectEol, restoreEol, toLf } from "./util";
 
@@ -54,6 +55,10 @@
   const caps = $derived(fileCapabilities(protocol));
   const rfs = $derived(remoteFs(protocol, connId));
   let wordWrap = $state(false);
+  /** File version session: one per open → close (recordFileEdit keeps the server text before its first write) */
+  let sessionId = "";
+  /** The sudo prompt came from an Overwrite: the sudo save does not check for outside changes either */
+  let sudoForce = false;
   let cursorLine = $state(1);
   let cursorCol = $state(1);
   let findOpen = $state(false);
@@ -199,6 +204,7 @@
     if (open) {
       if (!dialog.open) {
         dialog.showModal();
+        sessionId = crypto.randomUUID();
         void load();
       }
     } else {
@@ -292,6 +298,34 @@
     return key === "err.fs.denied" || /permission denied/i.test(raw);
   }
 
+  /**
+   * The server text a write replaces. SFTP and WebDAV check the baseline while writing, so it is `original`; FTP, S3,
+   * sudo and Overwrite read the file first. undefined: it differs from `original`, a conflict (nothing is written).
+   */
+  async function serverBefore(force: boolean, sudo: boolean): Promise<string | undefined> {
+    if (!force && !sudo && checksBaseline(protocol)) return original;
+    let now: string | null;
+    try {
+      now = await readCurrent(rfs, path);
+    } catch (e) {
+      // Binary or too large now: changed. An Overwrite stops here too: the text it would replace cannot be kept.
+      if (!force && isUnreadable(e)) return undefined;
+      throw e;
+    }
+    if (!force && now !== original) return undefined;
+    // A missing file is created
+    return now ?? "";
+  }
+
+  /**
+   * Taken when a save starts; called after a successful write to keep the session's version. Also when the editor
+   * closed during the write: the server changed all the same.
+   */
+  function versionOf(sudo: boolean) {
+    const file = { sessionId, protocol, path, profileId: app.connections[connId]?.profileId ?? null, host: connTarget(connId), sudo };
+    return (before: string, after: string): void => void recordFileEdit({ ...file, before, after });
+  }
+
   async function save(force = false): Promise<boolean> {
     if (!dirty || saving || loading || loadError) return false;
     const seq = loadSeq;
@@ -300,8 +334,17 @@
     sudoPrompt = false;
     sudoError = null;
     const content = restoreEol(text, format);
+    const keepVersion = versionOf(false);
     try {
+      const before = await serverBefore(force, false);
+      if (destroyed || seq !== loadSeq) return false;
+      if (before === undefined) {
+        confirmClose = false;
+        saveConflict = true;
+        return false;
+      }
       await rfs.writeText(path, content, force ? null : original);
+      keepVersion(before, content);
       if (destroyed || seq !== loadSeq) return false;
       original = content;
       confirmClose = false;
@@ -315,6 +358,7 @@
         saveConflict = true;
       } else if (protocol === "sftp" && isPermissionError(e)) {
         confirmClose = false;
+        sudoForce = force;
         sudoPrompt = true;
         sudoError = null;
       } else {
@@ -334,8 +378,19 @@
     sudoError = null;
     const content = restoreEol(text, format);
     const pw = sudoPassword || null;
+    const keepVersion = versionOf(true);
     try {
+      const before = await serverBefore(sudoForce, true);
+      if (destroyed || seq !== loadSeq) return false;
+      if (before === undefined) {
+        sudoPrompt = false;
+        sudoPassword = "";
+        confirmClose = false;
+        saveConflict = true;
+        return false;
+      }
       await api.sftpWriteTextSudo(connId, path, content, pw);
+      keepVersion(before, content);
       if (destroyed || seq !== loadSeq) return false;
       original = content;
       sudoPrompt = false;

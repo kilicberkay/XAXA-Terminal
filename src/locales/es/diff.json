@@ -7,5 +7,7 @@
   },
   "diff.expand": "Mostrar líneas sin cambios",
   "diff.tooLarge": "Demasiados cambios para mostrarlos",
-  "diff.noEol": "Sin salto de línea al final del archivo"
+  "diff.noEol": "Sin salto de línea al final del archivo",
+  "diff.eolOnly": "Solo cambian los finales de línea",
+  "diff.bomOnly": "Solo cambia la marca de orden de bytes (BOM)"
 }

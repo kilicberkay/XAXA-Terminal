@@ -88,9 +88,20 @@ describe("DiffView", () => {
     expect(rows("Server version")).toEqual([]);
   });
 
-  it("CRLF and BOM differences alone are not shown as changes", () => {
-    setup("﻿a\r\nb\r\n", "a\nb\n");
-    expect(screen.getByRole("status").textContent).toBe("Lines added: 0, removed: 0");
+  it("CRLF and BOM differences alone are not shown as changes: the summary says only line endings differ", () => {
+    setup("\uFEFFa\r\nb\r\n", "a\nb\n");
+    expect(screen.getByRole("status").textContent).toBe("Only line endings differ");
+    expect(rows("Server version")).toEqual(["2 unchanged lines"]);
+  });
+
+  it("a BOM-only difference says so", () => {
+    setup("\uFEFFa\nb\n", "a\nb\n");
+    expect(screen.getByRole("status").textContent).toBe("Only the byte order mark (BOM) differs");
+  });
+
+  it("a real change next to an EOL change shows the line counts", () => {
+    setup("a\r\nb\r\n", "a\nc\n");
+    expect(screen.getByRole("status").textContent).toBe("Lines added: 1, removed: 1");
   });
 
   it("marks a changed last line without a trailing newline", () => {
