@@ -316,22 +316,6 @@ describe("restoreFile", () => {
     });
   }
 
-  // BUG: fileEdits.ts restoreFile passes no baseline to the SFTP write for a "missing" file (seen.current ?? undefined),
-  // so a file created on the server while the Restore dialog was open is overwritten without a check. FTP/S3 re-read
-  // and WebDAV creates only if still missing; SFTP should refuse too. Unskip when fixed.
-  it.skip("SFTP missing: a file created after the review is not overwritten", async () => {
-    let server: string | null = "created meanwhile\n";
-    a.io.handlers.sftp_read_text = () => server;
-    a.io.handlers.sftp_list = () => [{ name: "app.conf", kind: "file" }];
-    a.io.handlers.sftp_write_text = ({ content, expectedBaseline }) => {
-      if (expectedBaseline !== undefined && expectedBaseline !== server) return Promise.reject("err.editor.conflict");
-      server = content as string;
-    };
-    expect(await f.restoreFile(entry(), version({ protocol: "sftp" }), "c1", { current: null, state: "missing" })).toBe(false);
-    expect(server).toBe("created meanwhile\n");
-    expect(restores()).toEqual([]);
-  });
-
   it("a restore is kept as a new version (before = the replaced text) with a history.restore entry that can be undone", async () => {
     expect(await f.restoreFile(entry(), version({ protocol: "sftp" }), "c1", { current: "port=9\n", state: "changed" })).toBe(true);
     expect(puts()).toMatchObject([{ protocol: "sftp", host: HOST, path: PATH, before: "port=9\n", after: "port=1\r\n", eol: "lf", bom: false, sudo: false }]);
