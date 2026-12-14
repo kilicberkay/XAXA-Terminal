@@ -16,7 +16,7 @@
   "history.filterAlerts": "Alertas",
   "history.clear": "Limpar histórico…",
   "history.clearTitle": "Limpar histórico",
-  "history.clearBody": "Exclui o histórico de atividades e os perfis excluídos guardados para restauração. Isso não pode ser desfeito.",
+  "history.clearBody": "Exclui o histórico de atividades, as versões de arquivos guardadas e os perfis excluídos guardados para restauração. Isso não pode ser desfeito.",
   "history.clearConfirm": "Limpar",
   "history.cleared": "Histórico limpo",
   "history.loadFailed": "Não foi possível carregar o histórico: {error}",

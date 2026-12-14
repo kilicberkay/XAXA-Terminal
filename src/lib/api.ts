@@ -509,6 +509,42 @@ export interface Snippet {
   execute: boolean;
 }
 
+/** Line endings of a text file; a restore writes the version back with them */
+export type Eol = "lf" | "crlf" | "mixed";
+
+/** One editor save of a remote text file (versions_put): a later save of the same session updates its version */
+export interface FileVersionInput {
+  sessionId: string;
+  profileId: string | null;
+  /** Lowercase protocol id, e.g. "sftp" */
+  protocol: string;
+  /** `user@host:port` */
+  host: string;
+  path: string;
+  before: string;
+  after: string;
+  sudo: boolean;
+  eol: Eol;
+  bom: boolean;
+}
+
+/** A kept file version without its content (versions_list); added/removed are computed by the backend */
+export interface FileVersionMeta extends Omit<FileVersionInput, "before" | "after"> {
+  id: string;
+  /** Unix time in milliseconds */
+  createdAt: number;
+  updatedAt: number;
+  beforeBytes: number;
+  afterBytes: number;
+  added: number;
+  removed: number;
+}
+
+export interface FileVersion extends FileVersionMeta {
+  before: string;
+  after: string;
+}
+
 export interface ShellInfo {
   /** local_open selects by this; the path itself for most shells */
   id: string;
@@ -877,7 +913,15 @@ export const api = {
   scrollbackWrite: (text: string | null) => invoke<void>("scrollback_write", { text }),
   historyGet: () => invoke<unknown[]>("history_get"),
   historyAppend: (events: object[]) => invoke<void>("history_append", { events }),
+  /** Also deletes the file versions */
   historyClear: () => invoke<void>("history_clear"),
+  // File versions (device-local, encrypted with the vault key)
+  versionsPut: (version: FileVersionInput) => invoke<FileVersionMeta>("versions_put", { version }),
+  versionsGet: (id: string) => invoke<FileVersion>("versions_get", { id }),
+  /** Oldest first */
+  versionsList: () => invoke<FileVersionMeta[]>("versions_list"),
+  versionsDelete: (id: string) => invoke<void>("versions_delete", { id }),
+  versionsClear: () => invoke<void>("versions_clear"),
   secretSet: (profileId: string, secret: string) => invoke<void>("secret_set", { profileId, secret }),
   secretClear: (profileId: string) => invoke<void>("secret_clear", { profileId }),
   secretSetSshKey: (profileId: string, keyPem: string) => invoke<void>("secret_set_ssh_key", { profileId, keyPem }),

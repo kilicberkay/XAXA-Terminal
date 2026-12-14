@@ -5,6 +5,7 @@ import { api, profileInput, type ProfileInput, type Snippet } from "./api";
 import { app, loadProfiles, reopenTab, saveSnippets, type ClosedTab } from "./app.svelte";
 import { applySettings, settings, settingsSource, type Settings } from "./settings.svelte";
 import { toastHooks } from "./toast.svelte";
+import { dropKeptVersions } from "./versions.svelte";
 
 export type HistoryType =
   | "conn.open"
@@ -153,10 +154,11 @@ export async function loadHistory(): Promise<void> {
   history.loaded = true;
 }
 
-/** Deletes the history file and the deleted-profiles trash */
+/** Deletes the history file, the file versions and the deleted-profiles trash */
 export async function clearHistory(): Promise<void> {
   queue = [];
   kept = null;
+  dropKeptVersions();
   if (timer) clearTimeout(timer);
   timer = null;
   await flushing;

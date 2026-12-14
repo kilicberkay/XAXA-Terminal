@@ -16,7 +16,7 @@
   "history.filterAlerts": "警报",
   "history.clear": "清除历史记录…",
   "history.clearTitle": "清除历史记录",
-  "history.clearBody": "删除活动历史记录以及为恢复而保留的已删除配置。此操作无法撤销。",
+  "history.clearBody": "删除活动历史记录、保留的文件版本以及为恢复而保留的已删除配置。此操作无法撤销。",
   "history.clearConfirm": "清除",
   "history.cleared": "历史记录已清除",
   "history.loadFailed": "无法加载历史记录：{error}",

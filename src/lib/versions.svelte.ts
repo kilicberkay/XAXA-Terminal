@@ -1,0 +1,101 @@
+// File versions: a remote text file before and after an editor session, kept in the encrypted versions/ store.
+// A save that hits a locked vault waits in memory and is written when the same vault unlocks (like history.svelte.ts).
+import { api, type FileVersionInput, type FileVersionMeta } from "./api";
+import { app } from "./app.svelte";
+import { settings } from "./settings.svelte";
+
+/** Per side (before / after), UTF-8 bytes: VERSIONS_MAX_SIDE_BYTES in vault/versions.rs */
+export const VERSION_MAX_BYTES = 5 * 1024 * 1024;
+
+/** Id of the open vault (VaultStatus.id); null while locked or unknown */
+let vaultId: string | null = null;
+/** The vault open before the current lock: a save that hits the lock belongs to it */
+let lockedVault: string | null = null;
+/** Saves not written because the vault locked, one per editor session (its first before) */
+let kept: { vault: string; saves: FileVersionInput[] } | null = null;
+
+const encoder = new TextEncoder();
+const tooBig = (text: string): boolean => encoder.encode(text).length > VERSION_MAX_BYTES;
+const isLocked = (e: unknown): boolean => String(e) === "err.vault.locked";
+
+function keep(save: FileVersionInput, vault: string): void {
+  if (kept?.vault !== vault) kept = { vault, saves: [] };
+  const i = kept.saves.findIndex((s) => s.sessionId === save.sessionId);
+  // Like the backend: the session's first save stays, a later one only brings its after
+  if (i < 0) kept.saves.push(save);
+  else kept.saves[i] = { ...kept.saves[i], after: save.after, sudo: kept.saves[i].sudo || save.sudo };
+}
+
+/**
+ * Keeps one editor save. Returns the stored version, or null when nothing was stored now: versions turned off, a side
+ * over VERSION_MAX_BYTES, the vault locked (written after the same vault unlocks) or a backend error. Never throws.
+ */
+export async function recordVersion(save: FileVersionInput): Promise<FileVersionMeta | null> {
+  if (!settings.keepFileVersions || tooBig(save.before) || tooBig(save.after)) return null;
+  const vault = vaultId ?? lockedVault;
+  if (app.vault === "unlocked") {
+    try {
+      return await api.versionsPut(save);
+    } catch (e) {
+      if (!isLocked(e)) {
+        console.warn("file version not saved", e);
+        return null;
+      }
+    }
+  }
+  if (vault) keep(save, vault);
+  return null;
+}
+
+async function writeKept(vault: string, saves: FileVersionInput[]): Promise<void> {
+  for (const [i, save] of saves.entries()) {
+    try {
+      await api.versionsPut(save);
+    } catch (e) {
+      if (isLocked(e)) {
+        for (const rest of saves.slice(i)) keep(rest, vault);
+        return;
+      }
+      console.warn("file version not saved", e);
+    }
+  }
+}
+
+/** The vault locked (this window, another one, or the backend) */
+export function versionsLocked(): void {
+  lockedVault = vaultId ?? lockedVault;
+  vaultId = null;
+}
+
+/** A vault was opened: saves kept over a lock are written if it is the vault they belong to, else dropped */
+export function versionsVaultOpened(id: string | null): void {
+  vaultId = id;
+  lockedVault = null;
+  const back = id && kept?.vault === id ? kept.saves : [];
+  kept = null;
+  if (id && back.length) void writeKept(id, back);
+}
+
+/** Vault reset: nothing stays in memory */
+export function resetVersions(): void {
+  kept = null;
+  vaultId = null;
+  lockedVault = null;
+}
+
+/** History cleared (the backend deletes the versions with it): saves waiting for an unlock go too */
+export function dropKeptVersions(): void {
+  kept = null;
+}
+
+/** Number and total size (before + after, bytes) of the kept versions */
+export async function versionStats(): Promise<{ count: number; bytes: number }> {
+  const list = await api.versionsList();
+  return { count: list.length, bytes: list.reduce((sum, v) => sum + v.beforeBytes + v.afterBytes, 0) };
+}
+
+/** Deletes every kept version; errors are thrown to the caller */
+export async function clearVersions(): Promise<void> {
+  kept = null;
+  await api.versionsClear();
+}

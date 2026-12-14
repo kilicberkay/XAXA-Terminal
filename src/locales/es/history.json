@@ -16,7 +16,7 @@
   "history.filterAlerts": "Alertas",
   "history.clear": "Borrar historial…",
   "history.clearTitle": "Borrar historial",
-  "history.clearBody": "Elimina el historial de actividad y los perfiles eliminados que se guardan para restaurarlos. No se puede deshacer.",
+  "history.clearBody": "Elimina el historial de actividad, las versiones de archivos guardadas y los perfiles eliminados que se guardan para restaurarlos. No se puede deshacer.",
   "history.clearConfirm": "Borrar",
   "history.cleared": "Historial borrado",
   "history.loadFailed": "No se pudo cargar el historial: {error}",

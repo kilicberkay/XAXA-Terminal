@@ -263,6 +263,8 @@ export interface Settings {
   overwritePolicy: OverwritePolicy;
   /** Show a confirmation dialog before transfer buttons and drag-and-drop actions */
   confirmTransfer: boolean;
+  /** Keep versions of remote files saved from the editors (off stops recording; kept versions stay) */
+  keepFileVersions: boolean;
   /** Right click in the terminal: true = paste like PuTTY, false = menu */
   rightClickPaste: boolean;
   /** Custom terminal font family (default Geist Mono if empty) */
@@ -355,6 +357,7 @@ const DEFAULTS: Settings = {
   preserveLinks: false,
   overwritePolicy: "ask",
   confirmTransfer: true,
+  keepFileVersions: true,
   rightClickPaste: false,
   fontFamily: "",
   x11Display: "",
@@ -440,6 +443,7 @@ function parseSettings(raw: Partial<Settings>): Settings {
       ? (raw.overwritePolicy as OverwritePolicy)
       : "ask",
     confirmTransfer: typeof raw.confirmTransfer === "boolean" ? raw.confirmTransfer : DEFAULTS.confirmTransfer,
+    keepFileVersions: typeof raw.keepFileVersions === "boolean" ? raw.keepFileVersions : DEFAULTS.keepFileVersions,
     rightClickPaste: raw.rightClickPaste === true,
     fontFamily: typeof raw.fontFamily === "string" ? raw.fontFamily.trim().slice(0, 120) : "",
     x11Display: typeof raw.x11Display === "string" ? raw.x11Display.trim().slice(0, 255) : "",

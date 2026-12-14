@@ -190,5 +190,19 @@
   "settings.desktopGpuVideo": "Décodage vidéo GPU (expérimental, FreeRDP)",
   "settings.desktopGpuVideoHelp": "Décode le H.264 sur le GPU : moins de charge CPU, mais un défilement rapide peut laisser du texte périmé. S'applique aux nouvelles connexions.",
   "settings.desktopIdleLock": "Verrouiller l’écran distant (Win+L)",
-  "settings.desktopIdleDisconnect": "Déconnecter la session"
+  "settings.desktopIdleDisconnect": "Déconnecter la session",
+  "settings.fileVersions": "Versions de fichiers",
+  "settings.keepFileVersions": "Conserver les versions de fichiers",
+  "settings.keepFileVersionsHelp": "Les fichiers distants enregistrés dans l’éditeur intégré gardent leur contenu précédent, afin de pouvoir annuler la modification depuis l’Historique. Chiffrées, sur cet appareil uniquement, pendant 30 jours. Désactiver l’option conserve les versions existantes.",
+  "settings.fileVersionsCount": {
+    "one": "{count} version, {size}",
+    "many": "{count} de versions, {size}",
+    "other": "{count} versions, {size}"
+  },
+  "settings.fileVersionsNone": "Aucune version conservée",
+  "settings.clearVersions": "Effacer les versions…",
+  "settings.clearVersionsTitle": "Effacer les versions de fichiers",
+  "settings.clearVersionsBody": "Supprime toutes les versions de fichiers conservées. Les modifications faites jusqu’ici ne pourront plus être annulées depuis l’Historique. Cette action est irréversible.",
+  "settings.clearVersionsConfirm": "Effacer",
+  "settings.versionsCleared": "Versions de fichiers effacées"
 }

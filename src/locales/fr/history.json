@@ -16,7 +16,7 @@
   "history.filterAlerts": "Alertes",
   "history.clear": "Effacer l’historique…",
   "history.clearTitle": "Effacer l’historique",
-  "history.clearBody": "Supprime l’historique d’activité et les profils supprimés conservés pour être restaurés. Cette action est irréversible.",
+  "history.clearBody": "Supprime l’historique d’activité, les versions de fichiers conservées et les profils supprimés conservés pour être restaurés. Cette action est irréversible.",
   "history.clearConfirm": "Effacer",
   "history.cleared": "Historique effacé",
   "history.loadFailed": "Impossible de charger l’historique : {error}",

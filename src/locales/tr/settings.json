@@ -190,5 +190,18 @@
   "settings.desktopGpuVideo": "GPU ile video kod çözme (deneysel, FreeRDP)",
   "settings.desktopGpuVideoHelp": "H.264 kodunu GPU'da çözer: CPU'yu daha az yorar, ancak hızlı kaydırmada ekranda eski metin izleri kalabilir. Yeni bağlantılarda geçerli olur.",
   "settings.desktopIdleLock": "Uzak ekranı kilitle (Win+L)",
-  "settings.desktopIdleDisconnect": "Bağlantıyı kes"
+  "settings.desktopIdleDisconnect": "Bağlantıyı kes",
+  "settings.fileVersions": "Dosya sürümleri",
+  "settings.keepFileVersions": "Dosya sürümlerini sakla",
+  "settings.keepFileVersionsHelp": "Yerleşik düzenleyicide kaydedilen uzak dosyaların önceki içeriği saklanır; düzenleme Geçmiş'ten geri alınabilir. Şifreli, yalnızca bu cihazda, 30 gün boyunca. Kapatmak mevcut sürümleri silmez.",
+  "settings.fileVersionsCount": {
+    "one": "{count} sürüm, {size}",
+    "other": "{count} sürüm, {size}"
+  },
+  "settings.fileVersionsNone": "Saklanan sürüm yok",
+  "settings.clearVersions": "Sürümleri temizle…",
+  "settings.clearVersionsTitle": "Dosya sürümlerini temizle",
+  "settings.clearVersionsBody": "Saklanan tüm dosya sürümlerini siler. Şimdiye kadarki düzenlemeler artık Geçmiş'ten geri alınamaz. Bu işlem geri alınamaz.",
+  "settings.clearVersionsConfirm": "Temizle",
+  "settings.versionsCleared": "Dosya sürümleri temizlendi"
 }

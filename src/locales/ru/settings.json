@@ -190,5 +190,20 @@
   "settings.desktopGpuVideo": "Декодирование видео на GPU (экспериментально, FreeRDP)",
   "settings.desktopGpuVideoHelp": "Декодирует H.264 на GPU: меньше нагрузка на ЦП, но при быстрой прокрутке может оставаться устаревший текст. Применяется к новым подключениям.",
   "settings.desktopIdleLock": "Заблокировать удалённый экран (Win+L)",
-  "settings.desktopIdleDisconnect": "Отключить сессию"
+  "settings.desktopIdleDisconnect": "Отключить сессию",
+  "settings.fileVersions": "Версии файлов",
+  "settings.keepFileVersions": "Сохранять версии файлов",
+  "settings.keepFileVersionsHelp": "Удалённые файлы, сохранённые во встроенном редакторе, сохраняют прежнее содержимое, чтобы правку можно было отменить из Истории. Зашифрованы, только на этом устройстве, 30 дней. При выключении существующие версии сохраняются.",
+  "settings.fileVersionsCount": {
+    "one": "{count} версия, {size}",
+    "few": "{count} версии, {size}",
+    "many": "{count} версий, {size}",
+    "other": "{count} версии, {size}"
+  },
+  "settings.fileVersionsNone": "Нет сохранённых версий",
+  "settings.clearVersions": "Очистить версии…",
+  "settings.clearVersionsTitle": "Очистить версии файлов",
+  "settings.clearVersionsBody": "Удаляет все сохранённые версии файлов. Сделанные до сих пор правки больше нельзя будет отменить из Истории. Это нельзя отменить.",
+  "settings.clearVersionsConfirm": "Очистить",
+  "settings.versionsCleared": "Версии файлов очищены"
 }

@@ -190,5 +190,17 @@
   "settings.desktopGpuVideo": "GPU 视频解码（实验性，FreeRDP）",
   "settings.desktopGpuVideoHelp": "在 GPU 上解码 H.264：CPU 占用更低，但快速滚动时可能残留旧文字。对新连接生效。",
   "settings.desktopIdleLock": "锁定远程屏幕 (Win+L)",
-  "settings.desktopIdleDisconnect": "断开会话"
+  "settings.desktopIdleDisconnect": "断开会话",
+  "settings.fileVersions": "文件版本",
+  "settings.keepFileVersions": "保留文件版本",
+  "settings.keepFileVersionsHelp": "在内置编辑器中保存的远程文件会保留之前的内容，以便从历史记录中撤销修改。已加密，仅保存在此设备上，保留 30 天。关闭此选项不会删除已有版本。",
+  "settings.fileVersionsCount": {
+    "other": "{count} 个版本，{size}"
+  },
+  "settings.fileVersionsNone": "没有保留的版本",
+  "settings.clearVersions": "清除版本…",
+  "settings.clearVersionsTitle": "清除文件版本",
+  "settings.clearVersionsBody": "删除所有保留的文件版本。此前的修改将无法再从历史记录中撤销。此操作无法撤销。",
+  "settings.clearVersionsConfirm": "清除",
+  "settings.versionsCleared": "文件版本已清除"
 }
