@@ -1438,6 +1438,9 @@ pub fn vault_location_set(dir: Option<String>) -> CmdResult<VaultLocation> {
 fn locked() -> CmdResult<()> {
     let app = &global()?.app;
     app.state::<crate::ssh::SshState>().forget_session_keys();
+    if let Some(terms) = app.try_state::<crate::term::Terminals>() {
+        terms.cancel_transfers();
+    }
     crate::rdp::RdpManager::lock_desktops(app);
     if let Some(vnc) = app.try_state::<crate::vnc::VncManager>() {
         vnc.lock_desktops();

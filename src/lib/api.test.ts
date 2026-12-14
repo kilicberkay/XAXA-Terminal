@@ -143,6 +143,8 @@ const cases: Case[] = [
   ["localShells", [], "local_shells", {}],
   ["termControl", ["t1", { dtr: true }], "term_control", { termId: "t1", control: { dtr: true } }],
   ["termWrite", ["t1", "ls\r"], "term_write", { termId: "t1", data: "ls\r" }],
+  ["termZmodemCancel", ["t1", 2], "term_zmodem_cancel", { termId: "t1", generation: 2 }],
+  ["termZmodem", ["t1", "/tmp/a", true, 2], "term_zmodem", { termId: "t1", path: "/tmp/a", upload: true, generation: 2 }],
   ["termWriteRaw", ["t1", [0x7f, 0xff]], "term_write_raw", { termId: "t1", data: [0x7f, 0xff] }],
   ["termAck", ["t1", 131072], "term_ack", { termId: "t1", bytes: 131072, generation: 0 }],
   ["termAck", ["t1", 131072, 2], "term_ack", { termId: "t1", bytes: 131072, generation: 2 }],

@@ -899,6 +899,9 @@ export const api = {
     invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput), log }),
   termControl: (termId: string, control: TermControl) => invoke<void>("term_control", { termId, control }),
   termWrite: (termId: string, data: string) => invoke<void>("term_write", { termId, data }),
+  termZmodemCancel: (termId: string, generation: number) => invoke<void>("term_zmodem_cancel", { termId, generation }),
+  termZmodem: (termId: string, path: string, upload: boolean, generation: number) =>
+    invoke<void>("term_zmodem", { termId, path, upload, generation }),
   termWriteRaw: (termId: string, data: number[]) => invoke<void>("term_write_raw", { termId, data }),
   /**
    * Flow control: bytes processed by xterm (the local terminal pauses reading at 4 MiB of unacknowledged data).

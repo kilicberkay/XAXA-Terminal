@@ -173,6 +173,7 @@
   "err.stats.timeout": "Délai dépassé pour les informations du serveur",
   "err.desktop.busy": "La file du bureau à distance est pleine, réessayez dans un instant",
   "err.term.busy": "La file d’écriture du terminal est pleine ; réessayez dans un instant",
+  "err.term.zmodem": "Transfert ZMODEM interrompu. Vérifiez la connexion et le fichier.",
   "err.term.closed": "Le terminal est fermé",
   "err.term.lock": "Le verrou du terminal est corrompu",
   "err.term.notFound": "Session de terminal introuvable",

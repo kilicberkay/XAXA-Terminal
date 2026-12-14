@@ -173,6 +173,7 @@
   "err.stats.timeout": "获取服务器信息超时",
   "err.desktop.busy": "远程桌面队列已满，请稍后重试",
   "err.term.busy": "终端写入队列已满；请稍后重试",
+  "err.term.zmodem": "ZMODEM 传输已停止。请检查连接和文件。",
   "err.term.closed": "终端已关闭",
   "err.term.lock": "终端锁已损坏",
   "err.term.notFound": "找不到终端会话",

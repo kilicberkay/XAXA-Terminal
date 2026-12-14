@@ -173,6 +173,7 @@
   "err.stats.timeout": "Tempo esgotado ao obter informações do servidor",
   "err.desktop.busy": "A fila da área de trabalho remota está cheia, tente novamente em breve",
   "err.term.busy": "A fila de gravação do terminal está cheia; tente novamente em instantes",
+  "err.term.zmodem": "Transferência ZMODEM interrompida. Verifique a conexão e o arquivo.",
   "err.term.closed": "O terminal está fechado",
   "err.term.lock": "O bloqueio do terminal está corrompido",
   "err.term.notFound": "Sessão de terminal não encontrada",

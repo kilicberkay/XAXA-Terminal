@@ -1,4 +1,4 @@
-import { ask as askDialog } from "@tauri-apps/plugin-dialog";
+import { ask as askDialog, open as chooseUpload, save as chooseDownload } from "@tauri-apps/plugin-dialog";
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -108,6 +108,51 @@ afterEach(async () => {
   await flush(); // let IPC calls during unmount (unlisten, term_close) finish before the mock is removed
   vi.restoreAllMocks();
   clearMocks();
+});
+
+describe("ZMODEM", () => {
+  beforeEach(() => {
+    app.vault = "unlocked";
+    vi.mocked(chooseUpload).mockReset();
+    vi.mocked(chooseDownload).mockReset();
+  });
+  afterEach(() => { app.vault = "loading"; });
+
+  it("parçalı başlık kullanıcı seçiminden önce dosya açmaz", async () => {
+    const { ipc, outputs } = await mountLocal();
+    const feed = (s: string) => outputs[0].onmessage(new TextEncoder().encode(s).buffer as ArrayBuffer);
+    feed("**\x18B0100000023be51\r");
+    await flush();
+    expect(screen.queryByText("Upload…")).toBeNull();
+    feed("rz **\x18");
+    feed("B0100000023be50\r");
+    await flush();
+    expect(chooseUpload).not.toHaveBeenCalled();
+    expect(ipc.called("term_zmodem")).toBe(false);
+    vi.mocked(chooseUpload).mockResolvedValue("/local/data");
+    await fireEvent.click(screen.getByRole("button", { name: "Upload…" }));
+    await flush();
+    expect(ipc.argsOf("term_zmodem")).toEqual([{termId:"t1",path:"/local/data",upload:true,generation:0}]);
+  });
+
+  it("indirme reddedildiğinde hiçbir yol seçilmez", async () => {
+    const { ipc, outputs } = await mountLocal();
+    outputs[0].onmessage(new TextEncoder().encode("**\x18B00000000000000\r").buffer as ArrayBuffer);
+    await flush();
+    expect(screen.getByText("Download…")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(chooseDownload).not.toHaveBeenCalled();
+    expect(ipc.called("term_zmodem")).toBe(false);
+  });
+
+  it("kasa kilitliyken isteği yok sayar", async () => {
+    const { ipc, outputs } = await mountLocal();
+    app.vault = "locked";
+    outputs[0].onmessage(new TextEncoder().encode("**\x18B00000000000000\r").buffer as ArrayBuffer);
+    await flush();
+    expect(screen.queryByText("Download…")).toBeNull();
+    expect(ipc.called("term_zmodem")).toBe(false);
+  });
 });
 
 describe("TerminalPane — input and output", () => {
@@ -1148,6 +1193,19 @@ describe("TerminalPane — clipboard", () => {
     await fireEvent.contextMenu(container.querySelector('[role="presentation"]')!);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Copy last command output" }));
     expect(clipboard.writeText).toHaveBeenCalledWith("son");
+  });
+
+  it("OSC 133 çok satırlı çıktının sonundaki eksik satırı korur", async () => {
+    const { container, term } = await mountLocal();
+    term.lines.push({ text: "" });
+    term.osc(133, "C");
+    term.lines.at(-1)!.text = "ilk";
+    term.lines.push({ text: "son" });
+    term.osc(133, "D;0");
+    term.lines.at(-1)!.text += "$ ";
+    await fireEvent.contextMenu(container.querySelector('[role="presentation"]')!);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Copy last command output" }));
+    expect(clipboard.writeText).toHaveBeenCalledWith("ilk\nson");
   });
 
   it("OSC 133 marks: jump between prompts, copy the last output, mark failed commands", async () => {

@@ -173,6 +173,7 @@
   "err.stats.timeout": "Server info timed out",
   "err.desktop.busy": "Remote desktop queue is full, try again shortly",
   "err.term.busy": "Terminal write queue is full; try again in a moment",
+  "err.term.zmodem": "ZMODEM transfer stopped. Check the connection and file.",
   "err.term.closed": "Terminal is closed",
   "err.term.lock": "Terminal lock is corrupted",
   "err.term.notFound": "Terminal session not found",

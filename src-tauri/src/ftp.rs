@@ -2032,7 +2032,8 @@ async fn download_from<T: TokioTlsStream + Send>(
     let saved = find_part(
         &st,
         prog.id,
-        resume.on,
+        // Aynı hedef ve zaman damgası başka profildeki dosyanın kaynağını doğrulamaz.
+        false,
         |p| matches!(p, Part::Local { target, .. } if target == local_path),
     );
     let mut offset = match &saved {
@@ -3581,6 +3582,22 @@ mod tests {
         let p: FolderPolicy = serde_json::from_value(serde_json::json!("newer")).unwrap();
         assert_eq!(p, FolderPolicy::Newer);
         assert_eq!(FolderPolicy::default(), FolderPolicy::Overwrite);
+    }
+
+    #[test]
+    fn local_part_belongs_to_one_transfer() {
+        let state = SftpState::default();
+        state.parts.lock().unwrap().insert(
+            "a".into(),
+            Part::Local {
+                target: "target".into(),
+                path: "part".into(),
+                src_mtime: Some(2),
+                src_size: Some(4),
+            },
+        );
+        assert!(find_part(&state, "b", false, |_| true).is_none());
+        assert!(find_part(&state, "a", false, |_| true).is_some());
     }
 
     #[test]

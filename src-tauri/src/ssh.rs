@@ -3031,6 +3031,7 @@ async fn shell_reader(
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
     let queued = Arc::new(AtomicUsize::new(0));
     let sender_queued = queued.clone();
+    let log_output = out.clone();
     let sender = tokio::spawn(async move {
         while let Some(chunk) = rx.recv().await {
             let left = sender_queued.fetch_sub(chunk.len(), Ordering::Relaxed) - chunk.len();
@@ -3055,7 +3056,7 @@ async fn shell_reader(
         if buf.is_empty() {
             return true;
         }
-        crate::session_log::tee(&id, buf);
+        log_output.log(&id, buf);
         let chunk = std::mem::replace(buf, Vec::with_capacity(FLUSH_MAX_BYTES));
         queued.fetch_add(chunk.len(), Ordering::Relaxed);
         tx.send(chunk).is_ok()

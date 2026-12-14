@@ -173,6 +173,7 @@
   "err.stats.timeout": "Zeitüberschreitung bei den Serverinformationen",
   "err.desktop.busy": "Die Remotedesktop-Warteschlange ist voll. Versuchen Sie es gleich erneut",
   "err.term.busy": "Terminal-Schreibwarteschlange ist voll; versuchen Sie es gleich erneut",
+  "err.term.zmodem": "ZMODEM-Übertragung angehalten. Verbindung und Datei prüfen.",
   "err.term.closed": "Das Terminal ist geschlossen",
   "err.term.lock": "Terminal-Sperre beschädigt",
   "err.term.notFound": "Terminalsitzung nicht gefunden",

@@ -31,7 +31,7 @@
 <script lang="ts">
   import { isTauri } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { open as openDialog } from "@tauri-apps/plugin-dialog";
+  import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
   import { onMount, tick, untrack } from "svelte";
   import { Terminal, type IMarker, type ITheme } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
@@ -1149,12 +1149,14 @@
     if (cmd.output.line === cmd.end.line) {
       return b.getLine(cmd.output.line)?.translateToString(true, cmd.startX, cmd.endX) ?? null;
     }
+    // C satır başındaysa D sütununa kadarki kısım da çıktıya aittir.
+    const includeTail = cmd.startX === 0 && !!cmd.endX;
     let text = "";
-    for (let i = cmd.output.line; i < cmd.end.line; i++) {
+    for (let i = cmd.output.line; i < cmd.end.line + Number(includeTail); i++) {
       const line = b.getLine(i);
       if (!line) break;
       if (i > cmd.output.line && !line.isWrapped) text += "\n";
-      text += line.translateToString(true);
+      text += line.translateToString(true, 0, i === cmd.end.line ? cmd.endX : undefined);
     }
     return text.replace(/\s+$/, "");
   }
@@ -1168,8 +1170,53 @@
     navigator.clipboard.writeText(text).catch((e) => toast(t("terminal.copyFailed", { error: errorText(e) }), "error"));
   }
 
+  let offer = $state<{ id: string; upload: boolean } | null>(null);
+  let choosing = $state(false);
+  let transferring = $state<{ id: string; generation: number } | null>(null);
+  let declineButton: HTMLButtonElement | undefined = $state();
+  $effect(() => {
+    if (offer && (app.vault !== "unlocked" || app.activeId !== tab.id || !focused || ended || multi)) clearOffer();
+  });
+
+  function stopTransfer() {
+    if (transferring) void api.termZmodemCancel(transferring.id, transferring.generation).catch((e) => toast(errorText(e), "error"));
+  }
+  let offerTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function clearOffer() {
+    clearTimeout(offerTimer);
+    offer = null;
+  }
+
+  async function acceptTransfer() {
+    if (!offer || transferring) return;
+    const { id, upload } = offer;
+    const generation = ackGen();
+    const valid = () => !disposed && app.vault === "unlocked" && pane.termId === id && !ended &&
+      app.activeId === tab.id && !multi && generation === ackGen();
+    clearOffer();
+    if (!valid()) return;
+    choosing = true;
+    try {
+      const path = upload
+        ? await openDialog({ multiple: false, directory: false, title: "ZMODEM · " + t("fm.upload") })
+        : await saveDialog({ title: "ZMODEM · " + t("fm.download") });
+      if (!path || typeof path !== "string" || !valid()) return;
+      transferring = { id, generation };
+      await api.termZmodem(id, path, upload, generation);
+      if (valid()) toast(t("history.ev.transfer.done", { name: path.split(/[\\/]/).pop() ?? "" }), "success");
+    } catch (e) {
+      if (valid()) toast(errorText(e), "error");
+    } finally {
+      transferring = null;
+      choosing = false;
+      if (valid() && focused) term?.focus();
+    }
+  }
+
   /** When the pane closes or a new shell opens, the old one closes; recording stops too (a no-op in the backend without one) */
   function closeOpened(): void {
+    clearOffer();
     if (!openedId) return;
     // The pane moved to another window: the session lives on there
     if (movedTerms.delete(openedId)) {
@@ -1218,8 +1265,49 @@
     const expectDecoder = expectRunner ? new TextDecoder() : null;
     // Flow control: bytes processed by xterm are reported to the backend in chunks (term_ack)
     let processed = 0;
+    // Başlık iki okuma arasına bölünebilir. Büyük terminal çıktısını metne çevirmeden tara.
+    let prefix = "";
+    let ignoredUntil = 0;
+    const detect = (b: Uint8Array) => {
+      if (!id || !live() || choosing || offer || Date.now() < ignoredUntil ||
+          app.vault !== "unlocked" || app.activeId !== tab.id || !focused || multi ||
+          (!isSsh && (ownSource?.kind ?? tab.kind) !== "local")) {
+        prefix = "";
+        return;
+      }
+      for (let i = 0; i < b.length; i++) {
+        if (!prefix) {
+          i = b.indexOf(42, i);
+          if (i < 0) return;
+        }
+        const ch = String.fromCharCode(b[i]);
+        if (prefix.length < 4 ? ch !== "**\x18B"[prefix.length] : !/[0-9a-f]/i.test(ch)) {
+          prefix = ch === "*" ? (prefix.endsWith("*") ? "**" : "*") : "";
+          continue;
+        }
+        prefix += ch;
+        if (prefix.length !== 18) continue;
+        const hex = prefix.slice(4);
+        prefix = "";
+        if (!/^0[01]/.test(hex)) continue;
+        let crc = 0;
+        for (let j = 0; j < hex.length; j += 2) {
+          crc ^= parseInt(hex.slice(j, j + 2), 16) << 8;
+          for (let k = 0; k < 8; k++) crc = ((crc << 1) ^ (crc & 0x8000 ? 0x1021 : 0)) & 0xffff;
+        }
+        if (crc) continue;
+        offer = { id, upload: hex.startsWith("01") };
+        ignoredUntil = Date.now() + 30000;
+        offerTimer = setTimeout(clearOffer, 30000);
+        if (!document.querySelector("dialog[open]") && host?.contains(document.activeElement)) {
+          void tick().then(() => declineButton?.focus());
+        }
+        return;
+      }
+    };
     const write = (b: Uint8Array) => {
-      if (expectRunner && expectDecoder && id && live()) {
+      detect(b);
+      if (!offer && !transferring && expectRunner && expectDecoder && id && live()) {
         const text = expectDecoder.decode(b, { stream: true });
         for (const reply of expectRunner.feed(text)) {
           api.termWrite(id, reply).catch(() => {});
@@ -1639,6 +1727,19 @@
       <button type="button" class="btn-icon size-6" aria-label={t("terminal.closeSearch")} title={t("terminal.closeSearchTitle")} onclick={closeSearch}>
         <Icon name="x" size={14} />
       </button>
+    </div>
+  {/if}
+
+  {#if offer && !ended && app.vault === "unlocked" && !multi}
+    <div class="absolute inset-x-3 bottom-6 z-20 flex flex-wrap items-center gap-2 rounded-lg border border-warning-border bg-raised p-2 text-sm text-fg shadow-lg">
+      <span role="status">ZMODEM · {offer.upload ? t("fm.upload") : t("fm.download")} · <bdi>{ownSource?.title ?? tab.title}</bdi></span>
+      <button bind:this={declineButton} type="button" class="btn btn-sm" onclick={() => { clearOffer(); term?.focus(); }}>{t("common.cancel")}</button>
+      <button type="button" class="btn btn-primary btn-sm" onclick={acceptTransfer}>{offer.upload ? t("fm.upload") : t("fm.download")}…</button>
+    </div>
+  {:else if transferring && transferring.id === pane.termId && !ended}
+    <div class="absolute bottom-6 end-3 z-20 flex items-center gap-2 rounded-lg bg-raised p-2 text-sm text-fg">
+      <span role="status">ZMODEM…</span>
+      <button type="button" class="btn btn-sm" onclick={stopTransfer}>{t("common.cancel")}</button>
     </div>
   {/if}
 

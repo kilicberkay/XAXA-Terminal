@@ -173,6 +173,7 @@
   "err.stats.timeout": "Se agotó el tiempo de la información del servidor",
   "err.desktop.busy": "La cola del escritorio remoto está llena, inténtalo de nuevo en un momento",
   "err.term.busy": "La cola de escritura de la terminal está llena; inténtalo de nuevo en un momento",
+  "err.term.zmodem": "Transferencia ZMODEM interrumpida. Comprueba la conexión y el archivo.",
   "err.term.closed": "El terminal está cerrado",
   "err.term.lock": "El bloqueo del terminal está dañado",
   "err.term.notFound": "Sesión de terminal no encontrada",

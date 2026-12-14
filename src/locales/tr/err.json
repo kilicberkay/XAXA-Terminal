@@ -173,6 +173,7 @@
   "err.stats.timeout": "Sunucu bilgisi zaman aşımına uğradı",
   "err.desktop.busy": "Uzak masaüstü kuyruğu dolu, biraz sonra tekrar dene",
   "err.term.busy": "Terminal yazma kuyruğu dolu; biraz sonra tekrar dene",
+  "err.term.zmodem": "ZMODEM aktarımı durdu. Bağlantıyı ve dosyayı kontrol edin.",
   "err.term.closed": "Terminal kapalı",
   "err.term.lock": "Terminal kilidi bozuk",
   "err.term.notFound": "Terminal oturumu bulunamadı",

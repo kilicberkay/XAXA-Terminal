@@ -19,6 +19,8 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ### Terminal ve bağlantılar
 
+- Yerel ve SSH terminallerinde ZMODEM isteği algılanır. Aktarım için düğmeye basıp tek dosya seçmeniz gerekir. CRC-16 kullanılır, 4 GiB altındaki dosyalar desteklenir. İndirme mevcut dosyayı değiştirmez.
+
 - OSC 133 kullanan kabuklarda `Ctrl+Shift+Up` ve `Ctrl+Shift+Down` komutlar arasında geçiş yapar. Son komutun çıktısı kopyalanabilir ve başarısız komutlar işaretlenir.
 - Sekmeler OSC 9;4 ilerlemesini gösterir. OSC 9 ve 777 bildirimleri, Unicode grafemleri, Sixel ve iTerm2 görüntüleri isteğe bağlıdır. Mod 2031 destekleyen uygulamalar tema değişimini alabilir.
 - Komut taslağını seçili sekmelere veya profil etiketine göre gönderebilirsiniz. Kaydırma geçmişi isteğe bağlı olarak yerelde şifreli saklanır.

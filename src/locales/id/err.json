@@ -173,6 +173,7 @@
   "err.stats.timeout": "Info server habis waktu",
   "err.desktop.busy": "Antrean desktop jarak jauh penuh, coba lagi sebentar lagi",
   "err.term.busy": "Antrean tulis terminal penuh; coba lagi sebentar lagi",
+  "err.term.zmodem": "Transfer ZMODEM terhenti. Periksa koneksi dan berkas.",
   "err.term.closed": "Terminal ditutup",
   "err.term.lock": "Kunci terminal rusak",
   "err.term.notFound": "Sesi terminal tidak ditemukan",
