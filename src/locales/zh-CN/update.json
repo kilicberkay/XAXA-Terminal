@@ -20,6 +20,7 @@
   "update.downloading": "正在下载…",
   "update.downloadingPercent": "正在下载：{percent}",
   "update.installed": "更新已安装。重新启动即可生效。",
+  "update.newerAfterRestart": "另有更新的版本（v{version}）可用，将在重新启动后提供。",
   "update.close": "关闭",
   "update.restart": "重新启动",
   "update.install": "下载并安装",

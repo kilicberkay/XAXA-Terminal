@@ -21,6 +21,7 @@
   "update.downloading": "Wird heruntergeladen …",
   "update.downloadingPercent": "Download: {percent}",
   "update.installed": "Update installiert. Starten Sie neu, um es anzuwenden.",
+  "update.newerAfterRestart": "Eine neuere Version (v{version}) ist ebenfalls verfügbar; sie wird nach dem Neustart angeboten.",
   "update.close": "Schließen",
   "update.restart": "Neu starten",
   "update.install": "Herunterladen und installieren",

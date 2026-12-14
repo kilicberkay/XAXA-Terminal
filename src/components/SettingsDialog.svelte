@@ -346,7 +346,13 @@
     updateResult = "";
     try {
       const u = await checkNow();
-      updateResult = u ? t("settings.updateAvailable", { version: u.version }) : t("settings.upToDate");
+      updateResult = !u
+        ? t("settings.upToDate")
+        : updates.phase !== "installed"
+          ? t("settings.updateAvailable", { version: u.version })
+          : updates.newer
+            ? `${t("update.installed")} ${t("update.newerAfterRestart", { version: updates.newer })}`
+            : t("update.installed");
       if (u) updates.dialogOpen = true;
     } catch (e) {
       toast(t("settings.updateCheckFailed", { error: errorText(e) }), "error");
