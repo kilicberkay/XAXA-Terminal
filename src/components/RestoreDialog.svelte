@@ -93,47 +93,47 @@
 {#if event?.restore?.kind === "fileVersion"}
   <FileRestoreDialog bind:open {event} {onclose} />
 {:else}
-<ConfirmDialog
-  bind:open
-  title={t("history.confirmTitle")}
-  action={t("history.restore")}
-  variant="primary"
-  width={body?.current !== undefined && body.restored !== undefined && body.current !== body.restored ? "max-w-3xl" : undefined}
-  {onconfirm}
-  {onclose}
->
-  {#if body}
-    <div class="space-y-2 text-fg-2">
-      {#if body.text}<p dir="auto">{body.text}</p>{/if}
-      {#if body.target}<p class="font-mono text-xs" dir="ltr">{body.target}</p>{/if}
-      {#each body.lines ?? [] as line (line)}<p dir="auto">{line}</p>{/each}
-      {#if body.rows}
-        {#if body.rows.length}
-          <ul class="space-y-1 text-xs">
-            {#each body.rows as row (row.key)}
-              <li>
-                <span class="font-medium text-fg">{row.label}</span>:
-                {#if row.from === undefined}
-                  <span class="text-muted">{t("history.changed")}</span>
-                {:else}
-                  <span dir="auto">{row.from}</span> → <span dir="auto">{row.to}</span>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-        {:else if body.restored === undefined || body.current === body.restored}
-          <p class="text-xs text-muted">{t("history.sum.noChanges")}</p>
+  <ConfirmDialog
+    bind:open
+    title={t("history.confirmTitle")}
+    action={t("history.restore")}
+    variant="primary"
+    width={body?.current !== undefined && body.restored !== undefined && body.current !== body.restored ? "max-w-3xl" : undefined}
+    {onconfirm}
+    {onclose}
+  >
+    {#if body}
+      <div class="space-y-2 text-fg-2">
+        {#if body.text}<p dir="auto">{body.text}</p>{/if}
+        {#if body.target}<p class="font-mono text-xs" dir="ltr">{body.target}</p>{/if}
+        {#each body.lines ?? [] as line (line)}<p dir="auto">{line}</p>{/each}
+        {#if body.rows}
+          {#if body.rows.length}
+            <ul class="space-y-1 text-xs">
+              {#each body.rows as row (row.key)}
+                <li>
+                  <span class="font-medium text-fg">{row.label}</span>:
+                  {#if row.from === undefined}
+                    <span class="text-muted">{t("history.changed")}</span>
+                  {:else}
+                    <span dir="auto">{row.from}</span> → <span dir="auto">{row.to}</span>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {:else if body.restored === undefined || body.current === body.restored}
+            <p class="text-xs text-muted">{t("history.sum.noChanges")}</p>
+          {/if}
         {/if}
-      {/if}
-      {#if body.restored !== undefined && body.current !== body.restored}
-        {#if body.current !== undefined}
-          <DiffView before={body.current} after={body.restored} beforeLabel={t("history.current")} afterLabel={t("history.afterRestore")} />
-        {:else}
-          <p class="text-xs font-medium text-fg">{t("history.afterRestore")}</p>
-          <pre class="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md border border-line bg-page p-2 font-mono text-xs" dir="ltr">{body.restored}</pre>
+        {#if body.restored !== undefined && body.current !== body.restored}
+          {#if body.current !== undefined}
+            <DiffView before={body.current} after={body.restored} beforeLabel={t("history.current")} afterLabel={t("history.afterRestore")} />
+          {:else}
+            <p class="text-xs font-medium text-fg">{t("history.afterRestore")}</p>
+            <pre class="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md border border-line bg-page p-2 font-mono text-xs" dir="ltr">{body.restored}</pre>
+          {/if}
         {/if}
-      {/if}
-    </div>
-  {/if}
-</ConfirmDialog>
+      </div>
+    {/if}
+  </ConfirmDialog>
 {/if}
