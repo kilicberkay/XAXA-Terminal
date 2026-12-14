@@ -775,6 +775,19 @@ fn scrollback_is_encrypted_and_requires_unlock() {
 }
 
 #[test]
+fn corrupt_scrollback_does_not_partially_change_password() {
+    let t = temp();
+    let mut v = vault_in(&t);
+    v.create(PW).unwrap();
+    let before = fs::read(v.path()).unwrap();
+    fs::write(v.scrollback_path(), b"invalid").unwrap();
+    assert!(v.change_password(PW, "new-password-123").is_err());
+    assert_eq!(fs::read(v.path()).unwrap(), before);
+    v.lock();
+    v.unlock(PW).unwrap();
+}
+
+#[test]
 fn history_follows_password_change_and_reset() {
     let t = temp();
     let mut v = vault_in(&t);

@@ -1194,15 +1194,15 @@ impl Vault {
             u.data = data;
         }
         self.fails = 0;
-        if let Some(text) = scrollback
-            && self.scrollback_write(Some(text)).is_err()
-        {
-            remove_if_exists(&self.scrollback_path())?;
-        }
         // Do not leave a backup that opens with the old password: it may have been changed because it leaked.
         if let Err(e) = write_atomic(&self.backup_path(), &bytes) {
             let _ = remove_if_exists(&self.backup_path());
             eprintln!("Could not update the backup vault: {e}");
+        }
+        if let Some(text) = scrollback
+            && self.scrollback_write(Some(text)).is_err()
+        {
+            remove_if_exists(&self.scrollback_path())?;
         }
         Ok(())
     }
