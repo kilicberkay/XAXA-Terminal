@@ -43,15 +43,42 @@ fn profile(name: &str) -> ProfileInput {
         proxy: None,
         proxy_command: None,
         compression: false,
+        conservative_sftp: false,
+        sftp_lanes: None,
         ftp_active: false,
+        ftp_latin1: false,
         auto_log: false,
         tags: Vec::new(),
         notes: String::new(),
         serial: None,
+        telnet: None,
         expect_rules: Vec::new(),
         s3: None,
         webdav_path: None,
         rdp_domain: None,
+        rdp_width: None,
+        rdp_height: None,
+        rdp_scale_factor: None,
+        rdp_quality: None,
+        rdp_security: None,
+        rdp_legacy_tls: None,
+        rdp_gateway: None,
+        rdp_printers: None,
+        rdp_smartcards: None,
+        rdp_admin_session: None,
+        rdp_start_program: None,
+        rdp_load_balance_info: None,
+        rdp_clipboard: None,
+        rdp_keyboard_layout: None,
+        rdp_auto_reconnect: None,
+        rdp_multi_monitor: None,
+        rdp_view_only: None,
+        vnc_tls: None,
+        rdp_engine: None,
+        rdp_audio: None,
+        rdp_microphone: None,
+        rdp_shared_folder: None,
+        wol_mac: None,
     }
 }
 
@@ -725,6 +752,40 @@ fn history_cap_drops_oldest_and_strips_old_restores() {
     cap_history(&mut events, now);
     assert!(events[0].get("restore").is_none());
     assert_eq!(events[1]["restore"], restore);
+}
+
+#[test]
+fn scrollback_is_encrypted_and_requires_unlock() {
+    let t = temp();
+    let mut v = vault_in(&t);
+    v.create(PW).unwrap();
+    v.scrollback_write(Some("terminal output".into())).unwrap();
+    let raw = fs::read(v.scrollback_path()).unwrap();
+    assert!(!String::from_utf8_lossy(&raw).contains("terminal output"));
+    v.lock();
+    assert_eq!(v.scrollback_read().unwrap_err(), LOCKED);
+    assert_eq!(v.scrollback_write(None).unwrap_err(), LOCKED);
+    v.unlock(PW).unwrap();
+    v.change_password(PW, "new-password-123").unwrap();
+    assert_eq!(
+        v.scrollback_read().unwrap().as_deref(),
+        Some("terminal output")
+    );
+    v.scrollback_write(None).unwrap();
+    assert_eq!(v.scrollback_read().unwrap(), None);
+}
+
+#[test]
+fn corrupt_scrollback_does_not_partially_change_password() {
+    let t = temp();
+    let mut v = vault_in(&t);
+    v.create(PW).unwrap();
+    let before = fs::read(v.path()).unwrap();
+    fs::write(v.scrollback_path(), b"invalid").unwrap();
+    assert!(v.change_password(PW, "new-password-123").is_err());
+    assert_eq!(fs::read(v.path()).unwrap(), before);
+    v.lock();
+    v.unlock(PW).unwrap();
 }
 
 #[test]
@@ -1976,4 +2037,14 @@ fn known_hosts_remove_locked_and_persisted() {
         LOCKED
     );
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn keyring_entry_is_separate_for_other_identifiers() {
+    // Kurulu uygulamanın kayıtlı anahtarı değişmez; yalıtılmış geliştirme kopyası ayrı kayıt kullanır
+    assert_eq!(keychain::service_for("com.xaxa.terminal"), "xaxa-terminal");
+    assert_eq!(
+        keychain::service_for("com.xaxa.terminal.dev"),
+        "xaxa-terminal (com.xaxa.terminal.dev)"
+    );
 }

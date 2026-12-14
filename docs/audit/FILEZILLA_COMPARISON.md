@@ -4,10 +4,13 @@ Details and raw data: [`benchmarks/findings/04-transfer.md`](../../benchmarks/fi
 
 ## Why FileZilla was not measured automatically
 
+> **Update (December 2026):** FileZilla 3.70.0-beta1 moved its SFTP engine from the PuTTY-based `fzsftp` to its own `fzssh` library, and 3.72 sizes the read queue dynamically ([FileZilla Pro version history](https://filezillapro.com/filezilla-pro-version-history/)). The `fzsftp` / psftp / 32 KiB statements below describe FileZilla before 3.70 and need a new measurement before they are used again.
+
+
 FileZilla 3.72.1 is installed on the machine. However:
 
 - Its UI cannot be scripted reliably under Wayland.
-- The SFTP component `fzsftp` cannot be run on its own from the command line.
+- The SFTP engine (`fzssh` since 3.70) cannot be run on its own from the command line.
 
 So **no FileZilla number was measured or estimated.** Procedure for a manual measurement: [`benchmarks/filezilla/PROCEDURE.md`](../../benchmarks/filezilla/PROCEDURE.md). The procedure uses:
 

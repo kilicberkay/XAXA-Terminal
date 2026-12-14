@@ -5,6 +5,7 @@ import {
   announceVaultUnlocked,
   api,
   onQuitRequested,
+  onRdpCapabilities,
   SERIAL_DATA_BITS,
   SERIAL_DEFAULTS,
   SERIAL_FLOW_CONTROLS,
@@ -19,10 +20,13 @@ import {
   type Hop,
   type InteractivePrompt,
   type LaunchRequest,
+  type MonitorInfo,
   type Profile,
   type ProfileColor,
   type Protocol,
   type RdpConnectRequest,
+  type RdpMonitorInput,
+  type RdpNativeLaunchRequest,
   type S3ConnectRequest,
   type SerialSettings,
   type SerialTarget,
@@ -31,6 +35,7 @@ import {
   type Snippet,
   type SshClosedEvent,
   type SshWarningEvent,
+  type SignRequest,
   type TermExitEvent,
   type TermOutput,
   type TlsCertInfo,
@@ -44,10 +49,11 @@ import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippet
 import { t as tr } from "./i18n.svelte";
 import { dismiss, errorText, toast, toasts } from "./toast.svelte";
 import { settings } from "./settings.svelte";
-import { dropConnTransfers, holdTransfers, pauseConnTransfers, rebindConnTransfers, transfers } from "./transfers.svelte";
+import { dropConnTransfers, holdTransfers, pauseConnTransfers, pendingTransfers, readPending, rebindConnTransfers, restoreTransfer, transfers } from "./transfers.svelte";
 import { externalEdits } from "./externalEdits.svelte";
 import { commitSettingsChange, flushHistory, historyLocked, historyVaultOpened, record, recordSnippetChanges, resetHistory } from "./history.svelte";
 import { bracketHost, formatProfileTarget, isFileProtocol, parseQuickConnectUri } from "./protocols";
+import { guessRdpKeyboardLayout } from "./rdpScancodes";
 
 export type TabKind = "local" | "ssh" | "sftp" | "ftp" | "s3" | "webdav" | "telnet" | "forwards" | "serial" | "vnc" | "rdp";
 export type Status = "connecting" | "connected" | "closed";
@@ -79,6 +85,8 @@ export interface Pane {
   termTitle?: string | null;
   /** Name given by the user (pane header) */
   name?: string | null;
+  /** Progress the program reports with OSC 9;4 (1 normal, 2 error, 3 indeterminate, 4 paused); null when cleared */
+  progress?: { state: 1 | 2 | 3 | 4; value: number } | null;
 }
 
 /** Different sources in the same grid: a local shell or another server in any tab */
@@ -136,6 +144,8 @@ export interface Tab {
   vncReq?: VncConnectRequest | null;
   /** RDP reconnect request; secret is always null */
   rdpReq?: RdpConnectRequest | null;
+  /** RDP: the session was started with the local monitor layout (servers without Display Control keep it) */
+  rdpConnectMonitors?: boolean;
   /** VNC/RDP desktop metadata returned on connect */
   vncMeta?: { width: number; height: number; name: string; viewOnly?: boolean } | null;
   /** Pane shown alone temporarily (Ctrl+Shift+Z) */
@@ -165,7 +175,12 @@ export interface Connection {
   label: string;
   profileId: string | null;
   status: Status;
+  /** Negotiated SSH key exchange (e.g. mlkem768x25519-sha256) */
+  kex?: string;
 }
+
+/** Hybrid ML-KEM / Streamlined NTRU Prime key exchanges protect recorded traffic against a future quantum computer */
+export const postQuantumKex = (kex: string): boolean => /^(mlkem|sntrup)/.test(kex);
 
 const RECENT_KEY = "xaxa.recent";
 
@@ -287,8 +302,13 @@ export const paneActions = new Map<
   {
     clear(): void;
     reset(): void;
+    /** Scrolls to the previous (-1) or next (1) shell prompt (OSC 133); false without command marks */
+    jumpCommand(dir: -1 | 1): boolean;
+    copyLastOutput(): void;
+    hasCommands(): boolean;
     /** Terminal text so far (after the output xterm still has queued), replayed when the pane moves to another window */
     text(): Promise<string>;
+    recentText?(): string;
     /** Takes the terminal's output back after a failed move to another window */
     reattach(): Promise<void>;
   }
@@ -382,7 +402,8 @@ export async function vaultOpened(): Promise<void> {
   focusBeforeLock = null;
   if (el instanceof HTMLElement) void tick().then(() => el.isConnected && el.focus());
   // Which vault is open: history kept over a lock from elsewhere is written only to the same one
-  api.vaultStatus().then(
+  const vault = api.vaultStatus().catch(() => null);
+  vault.then(
     // No status in the answer (e.g. a mocked IPC) counts as unknown, like an error
     (s) => gen === vaultGen && historyVaultOpened(s?.id ?? null),
     () => gen === vaultGen && historyVaultOpened(null),
@@ -391,7 +412,9 @@ export async function vaultOpened(): Promise<void> {
   if (gen !== vaultGen || app.vault !== "unlocked") return;
   // A tab window only holds tabs moved into it: it neither restores nor saves the session
   if (profilesOk && !tabWindow) {
-    void restoreSession();
+    void Promise.all([restoreSession(), vault]).then(([, status]) => {
+      if (status?.id && gen === vaultGen && session.restored) return restoreQueue(status.id, gen);
+    }).catch((e) => toast(errorText(e), "error"));
     void drainLaunchRequests();
   }
 }
@@ -405,6 +428,7 @@ export async function reloadVaultData(): Promise<void> {
 /** Before this window does something that may lock the vault: pending deletes run, history is written */
 export async function settleBeforeLock(): Promise<void> {
   await Promise.all([...beforeLock].map((f) => f()));
+  await saveScrollback().catch((e) => toast(errorText(e), "error"));
   await flushHistory();
 }
 
@@ -438,6 +462,7 @@ export function vaultLocked(): void {
   vaultGen++;
   focusBeforeLock = document.activeElement;
   app.vault = "locked";
+  previousOutput.clear();
   holdTransfers(true);
   remember.lockedInSession = true;
   // Don't keep vault contents in UI memory while locked either; reloaded on unlock
@@ -467,6 +492,9 @@ const vaultClosed = (): boolean => app.vault === "locked" || app.vault === "setu
  */
 export async function resetVault(): Promise<void> {
   await api.vaultReset();
+  if (queueKey) writeStore(queueKey, null);
+  queueKey = null;
+  deferredTransfers = [];
   for (const id of [...app.order]) closeTab(id, false);
   setRememberFlag(false);
   vaultGen++;
@@ -672,6 +700,8 @@ const profileReq = (p: Profile): ConnectRequest => ({
   ...(p.forwardX11 && p.forwardX11Trusted ? { forwardX11Trusted: true } : {}),
   ...(p.forwardX11 && settings.x11Display ? { x11Display: settings.x11Display } : {}),
   ...(p.keepaliveSecs != null ? { keepaliveSecs: p.keepaliveSecs } : {}),
+  ...(p.sftpLanes ? { sftpLanes: p.sftpLanes } : {}),
+  ...(p.conservativeSftp ? { conservativeSftp: true } : {}),
   ...(p.compression ? { compression: true } : {}),
   ...(p.certPath ? { certPath: p.certPath } : {}),
   ...(p.proxy ? { proxy: p.proxy } : {}),
@@ -700,6 +730,7 @@ export function openProfile(
       secret: null,
       saveSecret: false,
       ...(p.ftpActive ? { ftpActive: true } : {}),
+      ...(p.ftpLatin1 ? { ftpLatin1: true } : {}),
     };
     return connectFtpTab(addTab({ kind: "ftp", title: p.name, ftpReq, ...(fmPaths ? { fmPaths } : {}) }));
   }
@@ -710,6 +741,7 @@ export function openProfile(
       bucket: p.s3?.bucket ?? null,
       pathStyle: !!p.s3?.pathStyle,
       accessKey: p.username,
+      credentialsProfile: p.s3?.credentialsProfile,
       profileId: p.id,
       secret: null,
       saveSecret: false,
@@ -731,27 +763,82 @@ export function openProfile(
   }
   if (proto === "vnc") {
     const vncReq: VncConnectRequest = {
+      ...(p.vncTls ? { tls: true } : {}),
       host: p.host,
       port: p.port,
       profileId: p.id,
       secret: null,
       saveSecret: false,
       jumpProfileId: p.jumpProfileId ?? null,
+      viewOnly: p.rdpViewOnly ?? undefined,
     };
     return connectVncTab(addTab({ kind: "vnc", title: p.name, vncReq }));
   }
   if (proto === "rdp") {
-    const rdpReq: RdpConnectRequest = {
-      host: p.host,
-      port: p.port,
-      username: p.username,
-      domain: p.rdpDomain ?? null,
-      profileId: p.id,
-      secret: null,
-      saveSecret: false,
-      jumpProfileId: p.jumpProfileId ?? null,
+    // FreeRDP 3 options, the same for the embedded and the native engine (IronRDP ignores them)
+    const advanced = {
+      gateway: p.rdpGateway ?? undefined,
+      printers: p.rdpPrinters ?? undefined,
+      smartcards: p.rdpSmartcards ?? undefined,
+      adminSession: p.rdpAdminSession ?? undefined,
+      startProgram: p.rdpStartProgram ?? undefined,
+      loadBalanceInfo: p.rdpLoadBalanceInfo ?? undefined,
     };
-    return connectRdpTab(addTab({ kind: "rdp", title: p.name, rdpReq }));
+    const openEmbedded = () => {
+      const rdpReq: RdpConnectRequest = {
+        host: p.host,
+        port: p.port,
+        username: p.username,
+        domain: p.rdpDomain ?? null,
+        width: p.rdpWidth ?? undefined,
+        height: p.rdpHeight ?? undefined,
+        scaleFactor: p.rdpScaleFactor ?? undefined,
+        quality: p.rdpQuality ?? undefined,
+        security: p.rdpSecurity ?? undefined,
+        legacyTls: p.rdpLegacyTls ?? undefined,
+        ...advanced,
+        clipboard: p.rdpClipboard ?? undefined,
+        audio: p.rdpAudio ?? undefined,
+        microphone: p.rdpMicrophone ?? undefined,
+        sharedFolder: p.rdpSharedFolder ?? undefined,
+        keyboardLayout: p.rdpKeyboardLayout ?? undefined,
+        viewOnly: p.rdpViewOnly ?? undefined,
+        profileId: p.id,
+        secret: null,
+        saveSecret: false,
+        jumpProfileId: p.jumpProfileId ?? null,
+      };
+      return connectRdpTab(addTab({ kind: "rdp", title: p.name, rdpReq }));
+    };
+    if (p.rdpEngine === "freerdp" && !p.rdpViewOnly && !p.rdpKeyboardLayout) {
+      return (async () => {
+        const outcome = await launchNativeRdp({
+          host: p.host,
+          port: p.port,
+          username: p.username,
+          domain: p.rdpDomain ?? undefined,
+          profileId: p.id,
+          jumpProfileId: p.jumpProfileId ?? undefined,
+          title: p.name,
+          width: p.rdpWidth ?? undefined,
+          height: p.rdpHeight ?? undefined,
+          scaleFactor: p.rdpScaleFactor ?? undefined,
+          quality: p.rdpQuality ?? undefined,
+          clipboard: p.rdpClipboard ?? undefined,
+          audio: p.rdpAudio ?? undefined,
+          microphone: p.rdpMicrophone ?? undefined,
+          multiMonitor: p.rdpMultiMonitor ?? undefined,
+          autoReconnect: p.rdpAutoReconnect ?? undefined,
+          sharedFolder: p.rdpSharedFolder ?? undefined,
+          security: p.rdpSecurity ?? undefined,
+          legacyTls: p.rdpLegacyTls ?? undefined,
+          ...advanced,
+        });
+        if (outcome === "launched" || outcome === "cancelled") return;
+        await openEmbedded();
+      })();
+    }
+    return openEmbedded();
   }
   if (proto === "telnet") {
     addTab({ kind: "telnet", title: p.name, telnet: { host: p.host, port: p.port, profileId: p.id } });
@@ -1114,6 +1201,7 @@ export async function requestQuit(): Promise<void> {
     const work = pendingWork(null) + others.reduce((n, w) => n + w.work, 0);
     if (!(await confirmLive(live, work, api.appShow))) return;
     await Promise.all([...beforeQuit].map((f) => f()));
+    await saveScrollback();
     flushSession(); // the debounced save may not have run yet
     commitSettingsChange();
     await flushHistory();
@@ -1155,6 +1243,7 @@ export function closeTab(id: string, remember = true): void {
     if (desktop) vncFrameSinks.delete(tab.id);
     if (tab.connId) {
       const connId = tab.connId;
+      if (tab.kind === "rdp") rdpCapsCache.delete(connId);
       if (app.connections[connId]?.status === "connected") record("conn.close", tab.title, { target: paneTarget(tab) });
       delete app.connections[connId];
       const disconnect = OWN_CONN_DISCONNECT[tab.kind];
@@ -1201,7 +1290,7 @@ export type Scrollback = Record<string, string>;
  * being set up or reconnected, or transfers and edits on it would split one connection's state over two windows.
  */
 export function moveBlocker(tab: Tab): string | null {
-  if (!hasTerminal(tab.kind)) return "tabs.moveUnsupported";
+  if (!hasTerminal(tab.kind) && tab.kind !== "rdp" && tab.kind !== "vnc") return "tabs.moveUnsupported";
   const conns = new Set(tabConns(tab).filter((c): c is string => !!c));
   const alone = connsClosedWith([tab]);
   if ([...conns].some((c) => !alone.has(c))) return "tabs.moveShared";
@@ -1251,6 +1340,8 @@ export function releaseMovedTab(id: string): void {
   leavingTabs.delete(id);
   const tab = app.tabs.find((t) => t.id === id);
   if (!tab) return;
+  if (tab.kind === "vnc" || tab.kind === "rdp") vncFrameSinks.delete(tab.id);
+  if (tab.kind === "rdp" && tab.connId) rdpCapsCache.delete(tab.connId);
   for (const p of tab.panes) if (p.termId) movedTerms.add(p.termId);
   for (const c of tabConns(tab)) {
     if (!c) continue;
@@ -1339,6 +1430,25 @@ export async function adoptTab({ tab: src, connections }: MovedTab): Promise<(sc
       }
     }),
   );
+  if ((tab.kind === "rdp" || tab.kind === "vnc") && tab.connId) {
+    const connId = tab.connId;
+    if (!app.connections[connId]) {
+      app.connections[connId] = {
+        label: tab.title,
+        profileId: tabReq(tab)?.profileId ?? null,
+        status: "connected",
+      };
+    }
+    try {
+      if (tab.kind === "rdp") {
+        await api.rdpAttach(connId, desktopChannel(tab.id));
+      } else {
+        await api.vncAttach(connId, desktopChannel(tab.id));
+      }
+    } catch {
+      if (app.connections[connId]) app.connections[connId].status = "closed";
+    }
+  }
   return (scrollback) => {
     if (scrollback) for (const [old, out] of outputs) out.snapshot(scrollback[old] ?? "");
     else {
@@ -1375,6 +1485,11 @@ export function syncTitle(tab: Tab): void {
 export function setPaneTitle(tab: Tab, pane: Pane, title: string): void {
   pane.termTitle = title.trim().slice(0, 200) || null;
   if (tab.focusedPane === pane.id) syncTitle(tab);
+}
+
+/** OSC 9;4 progress of the pane's program (null clears it) */
+export function setPaneProgress(pane: Pane, progress: Pane["progress"]): void {
+  pane.progress = progress;
 }
 
 /** An empty name goes back to the automatic pane label */
@@ -1424,6 +1539,22 @@ export function setTabBell(tab: Tab, on: boolean): void {
   tab.bell = on;
 }
 
+// Desktop tab state changes go through here: a component mutating its `tab` prop in place
+// triggers Svelte's ownership_invalid_mutation warning.
+export function setDesktopViewOnly(tab: Tab, viewOnly: boolean): void {
+  if (tab.rdpReq) tab.rdpReq.viewOnly = viewOnly;
+  if (tab.vncReq) tab.vncReq.viewOnly = viewOnly;
+  if (tab.vncMeta) tab.vncMeta = { ...tab.vncMeta, viewOnly };
+}
+
+export function setDesktopSize(tab: Tab, width: number, height: number): void {
+  if (tab.vncMeta) tab.vncMeta = { ...tab.vncMeta, width, height };
+}
+
+export function setRdpClipboard(tab: Tab, on: boolean): void {
+  if (tab.rdpReq) tab.rdpReq.clipboard = on;
+}
+
 /** What reopens a tab: its source and name (no secrets: req/ftpReq/s3Req/webdavReq never hold one) */
 type LaunchParams = Pick<Tab, "kind" | "title" | "shell" | "req" | "offerSave" | "serial" | "telnet" | "ftpReq" | "s3Req" | "webdavReq" | "vncReq" | "rdpReq">;
 
@@ -1448,9 +1579,18 @@ function relaunch(src: LaunchParams): Tab | undefined {
   return app.tabs.length > before ? app.tabs[app.tabs.length - 1] : undefined;
 }
 
-/** A serial device opens in one tab only, so serial tabs are not duplicated */
+/**
+ * A serial device opens in one tab only, so serial tabs are not duplicated. A connected SSH tab opens its copy as a
+ * new shell channel on the same connection: no new login or 2FA prompt (the shared connection closes with its last tab).
+ */
 export function duplicateTab(tab: Tab): void {
-  if (tab.kind !== "serial") relaunch({ ...tab, title: tab.autoTitle ?? tab.title });
+  if (tab.kind === "serial") return;
+  const title = tab.autoTitle ?? tab.title;
+  if (tab.kind === "ssh" && tab.connId && app.connections[tab.connId]?.status === "connected") {
+    addTab({ kind: "ssh", title, req: tab.req && { ...tab.req }, connId: tab.connId, offerSave: tab.offerSave });
+    return;
+  }
+  relaunch({ ...tab, title });
 }
 
 // ---- Reopening closed tabs ----
@@ -1781,12 +1921,15 @@ export function markExited(p: Pane, code: number | null): void {
   p.termId = null;
   p.exited = true;
   p.exitCode = code;
+  // A program that ends without clearing its progress must not leave the bar on the tab
+  p.progress = null;
 }
 
 function resetPane(p: Pane): void {
   // Recording is stopped when the old shell closes (TerminalPane)
   p.logging = false;
   p.termId = null;
+  p.progress = null;
   p.cwd = null;
   p.exited = false;
   p.exitCode = null;
@@ -1994,6 +2137,30 @@ function writeAll(targets: Pane[], data: string): void {
     // A write error usually means the terminal just closed; the term-exit event updates the UI
     if (p.termId && !p.connecting) api.termWrite(p.termId, data).catch(() => {});
   }
+}
+
+export function draftTargets() {
+  const visible = new Set(visiblePanes());
+  return app.tabs.flatMap((tab) => {
+    const pane = focusedPane(tab);
+    if (!pane?.termId || pane.connecting || pane.exited || !visible.has(pane)) return [];
+    const source = pane.source;
+    const profile = source
+      ? source.kind === "local" ? null : app.profiles.find((p) => p.id === source.profileId)
+      : tabProfile(tab);
+    return [{
+      pane, id: pane.termId, title: pane.source?.title ?? tab.title,
+      tags: profile?.tags ?? [], prod: isProdPane(tab, pane),
+    }];
+  });
+}
+
+export function sendDraft(ids: string[], command: string, execute: boolean): boolean {
+  if (!command.trim() || /[\x00-\x1f\x7f]/.test(command)) return false;
+  const targets = draftTargets().filter((target) => ids.includes(target.id));
+  if (!targets.length || targets.length !== ids.length) return false;
+  writeAll(targets.map((target) => target.pane), command + (execute ? "\r" : ""));
+  return true;
 }
 
 export function sendInput(pane: Pane, data: string, broadcast = true): void {
@@ -2345,7 +2512,9 @@ export async function connectS3Tab(tab: Tab): Promise<void> {
   try {
     for (;;) {
       try {
+        if (base.credentialsProfile && !await askDialog(tr("profile.awsConfirm", { name: base.credentialsProfile, endpoint: base.endpoint }), { kind: "warning" })) break;
         const res = await api.s3Connect({ ...base, secret, saveSecret });
+        if (base.credentialsProfile && res.status !== "connected") throw "err.s3.credentials";
         if (res.status === "connected") {
           connId = res.connId;
           if (saveSecret) void loadProfiles();
@@ -2410,42 +2579,134 @@ export async function connectWebDavTab(tab: Tab): Promise<void> {
   adoptOwnConn(tab, "webdav", connId, base.profileId, () => (tab.webdavReq = { ...base, secret: null, saveSecret: false }));
 }
 
-// ---- VNC Remote Desktop ----
-type VncFrameHandler = (data: Uint8Array) => void;
-const vncFrameSinks = new Map<string, { sink: VncFrameHandler | null; queue: Uint8Array[] }>();
+// ---- VNC / RDP Remote Desktop ----
+export interface RdpCapabilities {
+  displayControl: boolean;
+  clipboard: boolean;
+}
+const rdpCapsCache = new Map<string, RdpCapabilities>();
+let rdpCapsListening: Promise<unknown> | null = null;
 
-function pushVncFrame(tabId: string, data: Uint8Array): void {
-  let entry = vncFrameSinks.get(tabId);
-  if (!entry) {
-    entry = { sink: null, queue: [] };
-    vncFrameSinks.set(tabId, entry);
-  }
-  if (entry.sink) {
-    entry.sink(data);
-  } else if (entry.queue.length < 256) {
-    entry.queue.push(data);
-  }
+export function setRdpCapabilities(connId: string, caps: RdpCapabilities): void {
+  rdpCapsCache.set(connId, caps);
+}
+
+export function getRdpCapabilities(connId: string): RdpCapabilities | undefined {
+  return rdpCapsCache.get(connId);
+}
+
+function ensureRdpCapsListener(): Promise<unknown> {
+  rdpCapsListening ??= onRdpCapabilities((e) => {
+    setRdpCapabilities(e.connId, { displayControl: e.displayControl, clipboard: e.clipboard });
+  }).catch(() => {
+    rdpCapsListening = null;
+  });
+  return rdpCapsListening;
+}
+
+type VncFrameHandler = (data: Uint8Array) => void;
+const vncFrameSinks = new Map<string, { token?: symbol; sink: VncFrameHandler | null; queue: Uint8Array[]; bytes: number; refresh: boolean }>();
+
+function desktopChannel(tabId: string): VncFrameHandler {
+  const token = Symbol();
+  vncFrameSinks.set(tabId, { token, sink: vncFrameSinks.get(tabId)?.sink ?? null, queue: [], bytes: 0, refresh: false });
+  return (data) => {
+    // Eski bağlantının gecikmiş paketleri yeni tuvale ulaşmamalı.
+    const entry = vncFrameSinks.get(tabId);
+    if (entry?.token !== token) return;
+    if (entry.sink) {
+      entry.sink(data);
+    } else if (!entry.refresh && entry.queue.length < 256 && entry.bytes + data.byteLength <= 64 * 1024 * 1024) {
+      entry.bytes += data.byteLength;
+      entry.queue.push(data);
+    } else {
+      entry.refresh = true;
+      entry.queue.length = 0;
+    }
+  };
 }
 
 /** Subscribes DesktopTab to binary framebuffer frames for this tab and replays any early buffered frames */
 export function attachDesktopFrameSink(tabId: string, sink: VncFrameHandler): () => void {
   let entry = vncFrameSinks.get(tabId);
   if (!entry) {
-    entry = { sink, queue: [] };
+    entry = { sink, queue: [], bytes: 0, refresh: false };
     vncFrameSinks.set(tabId, entry);
   } else {
     entry.sink = sink;
     for (const frame of entry.queue.splice(0)) sink(frame);
+    entry.bytes = 0;
+    if (entry.refresh) {
+      entry.refresh = false;
+      const tab = app.tabs.find((item) => item.id === tabId);
+      if (tab?.connId) {
+        const refresh = tab.kind === "rdp" ? api.rdpRepaint(tab.connId) : api.vncRequestRefresh(tab.connId, true);
+        void refresh.catch((e) => toast(errorText(e), "error"));
+      }
+    }
   }
   return () => {
     const cur = vncFrameSinks.get(tabId);
-    if (cur && cur.sink === sink) cur.sink = null;
+    if (cur && cur.sink === sink) {
+      cur.sink = null;
+      if (app.vault === "locked") cur.refresh = true;
+    }
   };
+}
+
+/** Disconnects the active RDP or VNC session cleanly without closing the tab */
+export async function disconnectDesktopTab(tab: Tab): Promise<void> {
+  if (tab.kind !== "rdp" && tab.kind !== "vnc") return;
+  const connId = tab.connId;
+  vncFrameSinks.delete(tab.id);
+  tab.connId = null;
+  tab.connecting = false;
+  tab.lastError = null;
+  if (!connId) return;
+  if (tab.kind === "rdp") rdpCapsCache.delete(connId);
+  if (app.connections[connId]?.status === "connected") record("conn.close", tab.title, { target: paneTarget(tab) });
+  delete app.connections[connId];
+  await (tab.kind === "rdp" ? api.rdpDisconnect(connId) : api.vncDisconnect(connId)).catch(() => {});
+}
+
+/** Reattaches a desktop tab's framebuffer channel to this window after a failed move */
+export async function reattachDesktopTab(tab: Tab): Promise<void> {
+  if ((tab.kind !== "rdp" && tab.kind !== "vnc") || !tab.connId) return;
+  const connId = tab.connId;
+  try {
+    if (tab.kind === "rdp") {
+      await api.rdpAttach(connId, desktopChannel(tab.id));
+    } else {
+      await api.vncAttach(connId, desktopChannel(tab.id));
+    }
+  } catch {
+    if (app.connections[connId]) app.connections[connId].status = "closed";
+  }
+}
+
+// Bağlantı yanıtıyla kapanış olayı farklı kanallardan gelebilir.
+const earlyDesktopCloses = {
+  rdp: new Map<string, VncClosedEvent>(),
+  vnc: new Map<string, VncClosedEvent>(),
+};
+
+function finishDesktopConnect(kind: "vnc" | "rdp", connId: string | null): void {
+  const pending = earlyDesktopCloses[kind];
+  const closed = connId && pending.get(connId);
+  if (connId) pending.delete(connId);
+  if (!app.tabs.some(tab => tab.kind === kind && tab.connecting)) pending.clear();
+  if (closed && app.connections[closed.connId]) handleDesktopClosed(kind, closed);
 }
 
 /** vnc-closed / rdp-closed; a null reason is a clean close (no error shown) */
 export function handleDesktopClosed(kind: "vnc" | "rdp", { connId, reason }: VncClosedEvent): void {
-  if (!app.tabs.some((tab) => tab.kind === kind && tab.connId === connId)) return;
+  if (kind === "rdp") rdpCapsCache.delete(connId);
+  if (!app.tabs.some((tab) => tab.kind === kind && tab.connId === connId)) {
+    if (app.tabs.some(tab => tab.kind === kind && tab.connecting)) {
+      earlyDesktopCloses[kind].set(connId, { connId, reason });
+    }
+    return;
+  }
   const connection = app.connections[connId];
   if (connection?.status !== "connected") return;
   connection.status = "closed";
@@ -2462,17 +2723,20 @@ export async function connectVncTab(tab: Tab): Promise<void> {
   let saveSecret = base.saveSecret;
   let connId: string | null = null;
   let meta: { width: number; height: number; name: string; viewOnly?: boolean } | null = null;
-  const existingSink = vncFrameSinks.get(tab.id);
-  if (existingSink) existingSink.queue.length = 0;
   try {
     for (;;) {
       try {
-        const res = await api.vncConnect({ ...base, secret, saveSecret }, (frame) => pushVncFrame(tab.id, frame));
+        const res = await api.vncConnect({ ...base, secret, saveSecret }, desktopChannel(tab.id));
         if (res.status === "connected") {
           connId = res.connId;
           meta = { width: res.width, height: res.height, name: res.name, viewOnly: base.viewOnly };
           if (saveSecret) void loadProfiles();
           break;
+        }
+        if (res.status === "certUntrusted") {
+          if (!(await ask<boolean>({ type: "tlsCert", info: res }, tab.id))) break;
+          await api.vncTrustCert(res.host, res.port, res.fingerprint);
+          continue;
         }
         const a = await askTargetSecret(tab, base.profileId, res.status === "authFailed" ? errorText(res.message) : null);
         if (!a) {
@@ -2496,26 +2760,56 @@ export async function connectVncTab(tab: Tab): Promise<void> {
     tab.vncReq = { ...base, secret: null, saveSecret: false };
     tab.vncMeta = meta;
   });
+  finishDesktopConnect("vnc", connId);
+}
+
+/** Local monitors as an RDP layout; without a flagged primary the first one is primary */
+export function rdpMonitorInputs(chosen: MonitorInfo[]): RdpMonitorInput[] {
+  const hasPrimary = chosen.some((m) => m.isPrimary);
+  return chosen.map((m, i) => ({
+    left: m.x,
+    top: m.y,
+    width: m.width,
+    height: m.height,
+    isPrimary: hasPrimary ? m.isPrimary : i === 0,
+    scaleFactor: Math.round((m.scaleFactor || 1) * 100),
+  }));
 }
 
 /** Sets up an RDP remote desktop connection (first connection or reconnect) */
 export async function connectRdpTab(tab: Tab): Promise<void> {
   if (!tab.rdpReq || tab.connecting) return;
   tab.connecting = true;
+  await ensureRdpCapsListener();
   const base = tab.rdpReq;
   let secret: string | null = base.secret ?? null;
   let saveSecret = base.saveSecret;
   let connId: string | null = null;
   let meta: { width: number; height: number; name: string; viewOnly?: boolean } | null = null;
-  const existingSink = vncFrameSinks.get(tab.id);
-  if (existingSink) existingSink.queue.length = 0;
   try {
+    // DesktopTab enters multi-monitor right after connect in this case: start the session with that layout
+    let monitors: RdpMonitorInput[] | undefined;
+    if (app.activeId === tab.id && app.profiles.find((p) => p.id === base.profileId)?.rdpMultiMonitor) {
+      const list = await api.desktopListMonitors().catch((): MonitorInfo[] => []);
+      if (list.length > 1) monitors = rdpMonitorInputs(list);
+    }
     for (;;) {
       try {
-        const res = await api.rdpConnect({ ...base, secret, saveSecret }, (frame) => pushVncFrame(tab.id, frame));
+        const res = await api.rdpConnect(
+          {
+            ...base,
+            keyboardLayout: base.keyboardLayout || guessRdpKeyboardLayout() || undefined,
+            gpuVideo: settings.desktopGpuVideo,
+            ...(monitors ? { monitors } : {}),
+            secret,
+            saveSecret,
+          },
+          desktopChannel(tab.id),
+        );
         if (res.status === "connected") {
           connId = res.connId;
           meta = { width: res.width, height: res.height, name: res.name, viewOnly: base.viewOnly };
+          tab.rdpConnectMonitors = !!monitors;
           if (saveSecret) void loadProfiles();
           break;
         }
@@ -2550,17 +2844,58 @@ export async function connectRdpTab(tab: Tab): Promise<void> {
     tab.rdpReq = { ...base, secret: null, saveSecret: false };
     tab.vncMeta = meta;
   });
+  finishDesktopConnect("rdp", connId);
+}
+
+/** Launches an RDP session in native FreeRDP 3, prompting for a password via the vault flow if needed */
+export async function launchNativeRdp(req: RdpNativeLaunchRequest): Promise<"launched" | "cancelled" | "unavailable"> {
+  const hostPort = req.port === 3389 ? req.host : `${bracketHost(req.host)}:${req.port}`;
+  const label = req.title || (req.username ? `${req.username}@${hostPort}` : hostPort);
+  let cur = req;
+  let savedSecret = false;
+  try {
+    for (;;) {
+      const res = await api.rdpNativeLaunch(cur);
+      if (res.status === "needSecret") {
+        const ans = await ask<SecretAnswer>({
+          type: "secret",
+          kind: "password",
+          hop: "target",
+          target: label,
+          error: null,
+          canSave: !!req.profileId,
+        });
+        if (!ans) return "cancelled";
+        savedSecret = ans.save;
+        cur = { ...req, secret: ans.secret, saveSecret: ans.save };
+        continue;
+      }
+      if (res.status === "launched") {
+        if (savedSecret) void loadProfiles();
+        const bin = res.binary.split(/[\\/]/).pop() || res.binary;
+        toast(tr("desktop.nativeLaunched", { bin }), "success");
+        return "launched";
+      }
+      toast(tr("desktop.nativeUnavailable"), "info");
+      return "unavailable";
+    }
+  } catch (e) {
+    toast(tr("session.labeledError", { label, error: errorText(e) }), "error");
+    return "cancelled";
+  }
 }
 
 // The event may arrive before the IPC response that returns the connection.
 const earlySshClosures = new Set<string>();
 
 function registerSsh(connId: string, label: string, profileId: string | null): boolean {
+  const kex = connKex.get(connId);
+  connKex.delete(connId);
   if (earlySshClosures.delete(connId)) {
     connWarnings.delete(connId);
     return false;
   }
-  app.connections[connId] = { label, profileId, status: "connected" };
+  app.connections[connId] = { label, profileId, status: "connected", ...(kex ? { kex } : {}) };
   for (const w of connWarnings.get(connId) ?? []) showWarning(w, label, profileId);
   connWarnings.delete(connId);
   return true;
@@ -2574,7 +2909,11 @@ function attachConn(tab: Tab, connId: string, profileId: string | null): boolean
   for (const p of tab.panes) if (!p.source) resetPane(p);
   // Tabs sharing this connection (e.g. the same profile's SFTP tab) and panes using it as their own source move to the new connection too
   for (const t of app.tabs) {
-    if (old && t !== tab && t.connId === old) t.connId = connId;
+    if (old && t !== tab && t.connId === old) {
+      t.connId = connId;
+      // A duplicated SSH tab on the same connection opens its shells on the new one
+      for (const p of t.panes) if (!p.source) resetPane(p);
+    }
     for (const p of t.panes)
       if (old && p.source?.kind === "ssh" && p.source.connId === old) {
         p.source.connId = connId;
@@ -2665,6 +3004,8 @@ async function autoReconnectPaneConn(oldConnId: string, profileId: string, lostM
 
 /** Connect warnings wait here until the connection is registered (the label is known then) */
 const connWarnings = new Map<string, string[]>();
+/** Key exchange names wait here the same way */
+const connKex = new Map<string, string>();
 
 const FSI = String.fromCodePoint(0x2068);
 const PDI = String.fromCodePoint(0x2069);
@@ -2679,6 +3020,14 @@ function showWarning(key: string, label: string | undefined, profileId: string |
     15000,
     edit && { label: tr("profile.editTitle"), run: () => (app.editor = { profile: edit }) },
   );
+}
+
+export async function handleSshSign(e: SignRequest): Promise<void> {
+  let allow = false;
+  if (app.vault === "unlocked" && app.connections[e.connId]) {
+    allow = await askDialog(tr("profile.signConfirm", { host: e.host, key: e.fingerprint }), { kind: "warning" }).catch(() => false);
+  }
+  await api.sshSignReply(e.id, allow && app.vault === "unlocked" && !!app.connections[e.connId]).catch(() => {});
 }
 
 export function handleSshWarning(e: SshWarningEvent): void {
@@ -2807,6 +3156,7 @@ async function connectQuiet(req: ConnectRequest): Promise<{ connId: string } | "
     const res = await api.sshConnect({ ...req, secret: null, saveSecret: false, jumpSecrets: {} });
     if (res.status === "connected") {
       if (res.warnings?.length) connWarnings.set(res.connId, res.warnings);
+      if (res.kex) connKex.set(res.connId, res.kex);
       return { connId: res.connId };
     }
     if (res.status === "needInteractive") api.sshAuthCancel(res.pendingId).catch(() => {});
@@ -2939,6 +3289,64 @@ export function openSearch(pane: Pane): void {
 
 // ---- Restoring tabs ----
 
+let queueKey = $state<string | null>(null);
+let restoringQueue = false;
+
+let deferredTransfers: ReturnType<typeof readPending> = [];
+
+$effect.root(() => {
+  $effect(() => {
+    if (!queueKey || app.vault !== "unlocked" || tabWindow || app.profilesStatus !== "ready") return;
+    const items = pendingTransfers((id) => app.connections[id]?.profileId ?? undefined);
+    items.push(...deferredTransfers);
+    writeStore(queueKey, items.length ? JSON.stringify(items) : null);
+  });
+});
+
+async function restoreQueue(vault: string, gen: number) {
+  const key = "xaxa.pending." + vault;
+  if (queueKey === key || restoringQueue) return;
+  restoringQueue = true;
+  try {
+    const saved = readPending(readStore(key));
+    deferredTransfers = [];
+    const active = () => gen === vaultGen && app.vault === "unlocked";
+    if (!saved.length || !await askDialog(tr("transferQueue.restore", { n: saved.length }), { kind: "warning" })) {
+      if (active()) queueKey = key;
+      return;
+    }
+    const tried = new Set<string>();
+    async function connection(identity: string, protocol: string) {
+      const p = app.profiles.find((profile) => profile.id === identity);
+      if (!p || !active()) return null;
+      const proto = p.protocol ?? "ssh";
+      if (proto !== "ssh" && !isFileProtocol(proto)) return null;
+      const expected = proto === "ssh" ? "sftp" : proto.startsWith("ftp") ? "ftp" : proto.startsWith("webdav") ? "webdav" : "s3";
+      if (protocol !== expected) return null;
+      if (!liveConn(p.id) && !tried.has(identity)) {
+        tried.add(identity);
+        await openProfile(p, "sftp");
+      }
+      return active() ? liveConn(p.id) : null;
+    }
+    for (const item of saved) {
+      if (!active()) return;
+      const id = await connection(item.profile, item.protocol);
+      if (!id) {
+        deferredTransfers.push(item);
+        continue;
+      }
+      const dst = item.direction === "remote" && item.target ? await connection(item.target, "sftp") : null;
+      if (!active()) return;
+      if (item.direction === "remote" && !dst) deferredTransfers.push(item);
+      else restoreTransfer(item, id, dst ?? undefined);
+    }
+    if (active()) queueKey = key;
+  } finally {
+    restoringQueue = false;
+  }
+}
+
 const SESSION_KEY = "xaxa.session";
 
 /** Only the profile id and local shell path are stored: no host, user name or secrets */
@@ -2987,13 +3395,14 @@ let restoreStarted = false;
 /** A restore interrupted by a lock continues from this record (opened tabs are not duplicated) */
 let restoreNext = 0;
 
-function snapshot(): SavedSession {
+function snapshot(panes?: string[][]): SavedSession {
   const out: SavedSession = { tabs: [], active: -1 };
   for (const id of app.order) {
     const t = app.tabs.find((x) => x.id === id);
     if (!t) continue;
     const profileId = tabReq(t)?.profileId ?? null;
     if ((t.kind === "ssh" || t.kind === "sftp" || ownsConn(t.kind)) && !profileId) continue; // quick connection
+    panes?.push(t.panes.map((p) => p.id));
     if (id === app.activeId) out.active = out.tabs.length;
     out.tabs.push({
       kind: t.kind,
@@ -3018,6 +3427,44 @@ function snapshot(): SavedSession {
   }
   return out;
 }
+
+const previousOutput = new Map<string, string>();
+export function takePreviousOutput(id: string) {
+  const text = previousOutput.get(id);
+  previousOutput.delete(id);
+  return text;
+}
+
+async function saveScrollback() {
+  if (tabWindow || app.vault !== "unlocked" || !settings.restoreTabs || !settings.restoreScrollback) return;
+  const gen = vaultGen;
+  const panes: string[][] = [];
+  const layout = JSON.stringify(snapshot(panes));
+  const output: string[][] = [];
+  let remaining = 1024 * 1024;
+  for (const group of panes) {
+    const lines: string[] = [];
+    for (const id of group) {
+      const text = remaining ? paneActions.get(id)?.recentText?.() : "";
+      if (gen !== vaultGen) return;
+      const tail = text?.slice(-Math.min(remaining, 65536)) ?? "";
+      remaining -= tail.length;
+      lines.push(tail);
+    }
+    output.push(lines);
+  }
+  if (layout === JSON.stringify(snapshot())) await api.scrollbackWrite(JSON.stringify({ layout, output }));
+}
+
+$effect.root(() => {
+  let enabled = false;
+  $effect(() => {
+    if (tabWindow || app.vault !== "unlocked") return;
+    const next = settings.restoreTabs && settings.restoreScrollback;
+    if (enabled && !next) void api.scrollbackWrite(null).catch((e) => toast(errorText(e), "error"));
+    enabled = next;
+  });
+});
 
 let pendingSave: string | null = null;
 function flushSession(): void {
@@ -3097,7 +3544,7 @@ function restoreSources(tab: Tab, raw: unknown, sshLater: [Pane, Profile][]): vo
 /** Opens a saved session's tabs in order (used by both startup restore and named workspaces). Returns true if locked mid-open. */
 async function openSavedTabs(
   saved: SavedSession,
-  opts?: { startAt?: number; onStep?: (next: number) => void },
+  opts?: { startAt?: number; onStep?: (next: number) => void; output?: string[][] },
 ): Promise<boolean> {
   await shellsLoaded;
   let activeId: string | null = null;
@@ -3157,6 +3604,11 @@ async function openSavedTabs(
       const names: unknown = s.paneNames;
       if (Array.isArray(names)) tab.panes.forEach((p, k) => typeof names[k] === "string" && renamePane(p, names[k]));
     }
+    const lines = opts?.output?.[i];
+    if (Array.isArray(lines)) tab.panes.forEach((p, k) => {
+      const text = lines[k];
+      if (typeof text === "string" && text) previousOutput.set(p.id, text.slice(-65536).replace(/[\x00-\x09\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, ""));
+    });
     if (typeof s.color === "string" && Object.hasOwn(COLOR_CLASS, s.color)) tab.color = s.color;
     if (typeof s.sidePanel === "boolean") tab.sidePanel = s.sidePanel;
     if (typeof s.title === "string") renameTab(tab.id, s.title.slice(0, 200));
@@ -3185,7 +3637,17 @@ async function restoreSession(): Promise<void> {
     await shellsLoaded;
     const saved = settings.restoreTabs ? loadSession() : null;
     if (!saved) return;
+    let output: string[][] | undefined;
+    if (settings.restoreScrollback) {
+      try {
+        const data = JSON.parse(await api.scrollbackRead() ?? "null");
+        if (data?.layout === JSON.stringify(saved) && Array.isArray(data.output)) output = data.output;
+      } catch (e) {
+        toast(errorText(e), "error");
+      }
+    }
     lockedMidRestore = await openSavedTabs(saved, {
+      output,
       startAt: restoreNext,
       onStep: (n) => (restoreNext = n),
     });
@@ -3390,6 +3852,7 @@ export async function connectSsh(base: ConnectRequest, target: string, owner?: s
         case "connected":
           if (saveSecret || saveProxySecret) void loadProfiles(); // so hasSecret/hasProxySecret update
           if (res.warnings?.length) connWarnings.set(res.connId, res.warnings);
+          if (res.kex) connKex.set(res.connId, res.kex);
           return res.connId;
         case "hostKeyUnknown": {
           if (res.hop === "jump" && res.jumpId) jumpId = res.jumpId;

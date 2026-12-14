@@ -31,6 +31,7 @@ pub const DENIED: &str = "denied";
 
 #[derive(Clone, Default)]
 pub struct Opts {
+    pub host_ca: Option<PrivateKey>,
     pub user: String,
     pub password: String,
     pub user_key: Option<PublicKey>,
@@ -200,7 +201,17 @@ impl TestServer {
         ] {
             methods.push(m);
         }
+        let mut certificates = Vec::new();
+        if let Some(ca) = &opts.host_ca {
+            use russh::keys::ssh_key::certificate::{Builder, CertType};
+            let mut builder =
+                Builder::new(vec![2; 32], host_key.key_data().clone(), 0, u64::MAX).unwrap();
+            builder.cert_type(CertType::Host).unwrap();
+            builder.valid_principal("127.0.0.1").unwrap();
+            certificates.push(builder.sign(ca).unwrap());
+        }
         let config = Arc::new(server::Config {
+            certificates,
             keys: vec![key],
             methods,
             auth_rejection_time: std::time::Duration::ZERO,
@@ -505,14 +516,36 @@ impl server::Handler for Conn {
             });
             return Ok(());
         }
-        if cfg!(not(unix)) {
+        // run_ssh_exec komutu sh -c ile sarar. Windows test sunucusu yalnız sağlama toplamına izin verir.
+        let checksum = cmd.contains("sha256sum -- ");
+        if (cfg!(windows) && !checksum) || (checksum && !cmd.starts_with("sh -c 'test -f ")) {
             return session.channel_failure(channel);
         }
+        let cmd = if checksum {
+            format!("PATH=/usr/bin:/bin:$PATH; {cmd}")
+        } else {
+            cmd
+        };
+        #[cfg(windows)]
+        let shell = {
+            let bash = crate::local::local_shells()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|shell| shell.name == "Git Bash")
+                .expect("Windows sağlama toplamı testi Git Bash gerektirir");
+            let mut process = std::process::Command::new(bash.path);
+            process.args(["--noprofile", "--norc"]);
+            process
+        };
+        #[cfg(not(windows))]
+        let shell = std::process::Command::new("sh");
         session.channel_success(channel)?;
         let root = self.root.clone();
         tokio::spawn(async move {
             let out = tokio::task::spawn_blocking(move || {
-                std::process::Command::new("sh")
+                let mut process = shell;
+                process
                     .arg("-c")
                     .arg(cmd)
                     .env("HOME", &root)
@@ -736,6 +769,9 @@ async fn fake_shell(mut ch: Channel<Msg>, sizes: Sizes) {
 
 /// SFTP on the real file system. The client sees the root as `/` (POSIX paths on Windows too);
 /// `..` cannot escape the root. Like SFTPv3, rename does not overwrite an existing target (same as OpenSSH).
+/// fsync@openssh.com requests the in-process server answered (e2e tests run one at a time).
+pub(crate) static FSYNCS: AtomicU64 = AtomicU64::new(0);
+
 struct SftpFs {
     root: PathBuf,
     canon_root: PathBuf,
@@ -852,7 +888,35 @@ impl russh_sftp::server::Handler for SftpFs {
         _version: u32,
         _ext: HashMap<String, String>,
     ) -> Result<Version, Self::Error> {
-        Ok(Version::new())
+        let mut version = Version::new();
+        version
+            .extensions
+            .insert(russh_sftp::extensions::FSYNC.into(), "1".into());
+        version
+            .extensions
+            .insert(russh_sftp::extensions::STATVFS.into(), "2".into());
+        Ok(version)
+    }
+
+    async fn extended(
+        &mut self,
+        id: u32,
+        request: String,
+        _data: Vec<u8>,
+    ) -> Result<russh_sftp::protocol::Packet, Self::Error> {
+        if request == russh_sftp::extensions::STATVFS {
+            use russh_sftp::protocol::{ExtendedReply, Packet};
+            let data = [4096u64, 1024, 300, 100, 80, 0, 0, 0, 0, 0, 255]
+                .into_iter()
+                .flat_map(u64::to_be_bytes)
+                .collect();
+            return Ok(Packet::ExtendedReply(ExtendedReply { id, data }));
+        }
+        if request != russh_sftp::extensions::FSYNC {
+            return Err(StatusCode::OpUnsupported);
+        }
+        FSYNCS.fetch_add(1, Ordering::SeqCst);
+        Ok(russh_sftp::protocol::Packet::Status(ok(id)))
     }
 
     async fn realpath(&mut self, id: u32, path: SftpString) -> Result<Name, Self::Error> {

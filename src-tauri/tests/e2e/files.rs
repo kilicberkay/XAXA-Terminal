@@ -1566,6 +1566,32 @@ async fn assert_progress(events: &Mutex<Vec<Value>>, id: &str, len: u64) {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_striped_roundtrip() {
+    let data = pattern(64 * 1024 * 1024 + 123, 127);
+    let local = local_temp().join("striped");
+    std::fs::write(&local, &data).unwrap();
+    for channels in [None, Some(1)] {
+        let b = in_process(server::Opts {
+            sftp_channels: channels,
+            ..Default::default()
+        })
+        .await;
+        let mut request = req(&b);
+        request["sftpLanes"] = 4.into();
+        let c = connect_ok(&request).await;
+        assert_eq!(app().state::<SshState>().sftp_lanes(&c), 4);
+        Sftp(c.clone())
+            .upload(&local, "/striped", "striped-upload")
+            .await
+            .unwrap();
+        assert!(std::fs::read(b.server.as_ref().unwrap().root.join("striped")).unwrap() == data);
+        assert_eq!(sftp::upload_sessions(&app().state(), &c), 0);
+        disconnect(&c).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn sftp_large_file_progress() {
     let (listener, events) = collect("transfer-progress").await;
     const LEN: usize = 20 * 1024 * 1024;
@@ -2097,6 +2123,43 @@ async fn sftp_chmod_and_modes() {
     }
 }
 
+/// A name that is not valid UTF-8 reaches the client lossily decoded and cannot be addressed: recursive chmod and
+/// delete handle everything else and then report how many entries they left. In-process server only (the OpenSSH
+/// image has no such fixture).
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_recursive_ops_report_unreadable_names() {
+    use std::os::unix::ffi::OsStrExt;
+    for b in backends().await {
+        let Some(srv) = &b.server else { continue };
+        let tree = srv.root.join("e2e-latin1");
+        std::fs::create_dir_all(tree.join("sub")).unwrap();
+        std::fs::write(tree.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt")), "x").unwrap();
+        std::fs::write(tree.join("sub/plain.txt"), "x").unwrap();
+        let c = connect_ok(&req(&b)).await;
+        let s = Sftp(c.clone());
+        let dir = format!("{}/e2e-latin1", s.home().await.trim_end_matches('/'));
+        let chmod = sftp::sftp_chmod(
+            app().state(),
+            app().state(),
+            c.clone(),
+            dir.clone(),
+            0o700,
+            Some(true),
+        )
+        .await;
+        assert!(chmod.unwrap_err().starts_with("err.fs.unreadableNames|"));
+        let removed = s.remove(&dir, true).await;
+        assert!(removed.unwrap_err().starts_with("err.fs.unreadableNames|"));
+        // Everything addressable is gone; only the folder holding the unreadable name is left
+        assert!(!tree.join("sub").exists());
+        assert_eq!(std::fs::read_dir(&tree).unwrap().count(), 1);
+        std::fs::remove_dir_all(&tree).unwrap();
+        disconnect(&c).await;
+    }
+}
+
 /// `e2e-links`: `sub/`, `normal.txt`, `dir-link → dir`, `file-link → file`, `dangling → missing`.
 /// The Dockerfile creates it in the OpenSSH container; for the in-process server it is created here.
 #[cfg(unix)]
@@ -2118,6 +2181,61 @@ async fn sftp_symlinks() {
         }
         let c = connect_ok(&req(&b)).await;
         let s = Sftp(c.clone());
+        if b.server.is_none() {
+            let source = local_temp();
+            std::fs::write(source.join("origin"), "dokunma").unwrap();
+            symlink("origin", source.join("alias")).unwrap();
+            let dir = s.temp_dir().await;
+            let remote = format!("{dir}/source");
+            let mirror = format!("{dir}/mirror");
+            let local = local_temp().join("back");
+            sftp::sftp_upload(
+                app().clone(),
+                app().state(),
+                app().state(),
+                c.clone(),
+                source.display().to_string(),
+                remote.clone(),
+                "links-up".into(),
+                false,
+                None,
+                Some(true),
+            )
+            .await
+            .unwrap();
+            sftp::sftp_remote_copy(
+                app().clone(),
+                app().state(),
+                app().state(),
+                c.clone(),
+                remote,
+                c.clone(),
+                mirror.clone(),
+                "links-copy".into(),
+                false,
+                Some(true),
+            )
+            .await
+            .unwrap();
+            sftp::sftp_download(
+                app().clone(),
+                app().state(),
+                app().state(),
+                c.clone(),
+                mirror,
+                local.display().to_string(),
+                "links-down".into(),
+                false,
+                None,
+                Some(true),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                std::fs::read_link(local.join("alias")).unwrap(),
+                std::path::Path::new("origin")
+            );
+        }
         let links = format!("{}/e2e-links", s.home().await.trim_end_matches('/'));
         let kinds: Vec<_> = s
             .list(&links)
@@ -2135,6 +2253,20 @@ async fn sftp_symlinks() {
         ]
         .map(|(n, k)| (n.to_string(), k));
         assert_eq!(kinds, expected, "{}", b.name);
+
+        if let Some(srv) = &b.server {
+            let upload = local_temp();
+            std::fs::write(upload.join("file-link"), "değişti").unwrap();
+            for id in ["tek", "çok"] {
+                let result = s.upload(&upload, &links, id).await;
+                assert_eq!(
+                    std::fs::read_to_string(srv.root.join("target.txt")).unwrap(),
+                    "target"
+                );
+                assert!(result.unwrap_err().contains("err.fs.special"));
+                std::fs::write(upload.join("normal.txt"), "hello\n").unwrap();
+            }
+        }
 
         // A folder download does not follow the links inside it; they are reported as skipped.
         let dest = local_temp().join("links");
@@ -3065,6 +3197,7 @@ async fn remote_copy(
         dst.into(),
         id.into(),
         resume,
+        None,
     )
     .await
 }
@@ -3171,10 +3304,16 @@ async fn sftp_upload_sets_attrs_even_when_combined_setstat_is_rejected() {
         )
         .unwrap();
         let c = connect_ok(&req(&backend)).await;
+        let fsyncs = server::FSYNCS.load(std::sync::atomic::Ordering::SeqCst);
         Sftp(c.clone())
             .upload(&local, "/target.txt", &format!("e2e-setstat-{reject}"))
             .await
             .unwrap();
+        // The uploaded part is fsynced before it replaces the target.
+        assert_eq!(
+            server::FSYNCS.load(std::sync::atomic::Ordering::SeqCst),
+            fsyncs + 1
+        );
         let meta = std::fs::metadata(root.join("target.txt")).unwrap();
         assert_eq!(
             std::fs::read_to_string(root.join("target.txt")).unwrap(),
@@ -3254,17 +3393,105 @@ async fn sftp_remote_copy_between_servers() {
 }
 
 /// The path the remote shell sees: on the in-process server the SFTP root is the real dir `<root>`; on the external server it is the same path.
-#[cfg(unix)]
 fn exec_path(b: &Backend, p: &str) -> String {
     match &b.server {
-        Some(srv) => format!("{}{p}", srv.root.to_string_lossy().trim_end_matches('/')),
+        Some(srv) => format!("{}{p}", shell_root(&srv.root.to_string_lossy())),
         None => p.into(),
     }
 }
 
+// Git Bash, Windows sürücülerini /c, /d gibi dizinlerle gösterir.
+fn shell_root(root: &str) -> String {
+    let path = root.strip_prefix(r"\\?\").unwrap_or(root);
+    if let [drive, b':', b'\\' | b'/', ..] = path.as_bytes()
+        && drive.is_ascii_alphabetic()
+    {
+        return format!(
+            "/{}/{}",
+            char::from(drive.to_ascii_lowercase()),
+            path[3..].replace('\\', "/")
+        )
+        .trim_end_matches('/')
+        .to_owned();
+    }
+    root.trim_end_matches('/').into()
+}
+
+#[test]
+fn shell_root_maps_windows_temp_paths() {
+    assert_eq!(shell_root(r"D:\a\temp dir"), "/d/a/temp dir");
+    assert_eq!(shell_root(r"\\?\C:\Temp"), "/c/Temp");
+    assert_eq!(shell_root("/tmp/a/"), "/tmp/a");
+}
+
 #[cfg(unix)]
 async fn remote_find(c: &str, dir: &str, query: &str) -> CmdResult<Vec<String>> {
-    sftp::ssh_remote_find(app().state(), c.into(), dir.into(), query.into()).await
+    sftp::ssh_remote_find(app().state(), c.into(), dir.into(), query.into())
+        .await
+        .map(|r| r.paths)
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_available_excludes_reserved_blocks() {
+    let b = in_process(Opts::default()).await;
+    let c = connect_ok(&req(&b)).await;
+    assert_eq!(
+        sftp::sftp_available(app().state(), app().state(), c.clone(), "/".into())
+            .await
+            .unwrap(),
+        Some(80 * 1024)
+    );
+    disconnect(&c).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: DISPLAY"]
+async fn checksum_matches_a_copy_and_catches_a_changed_byte() {
+    for b in backends().await {
+        let c = connect_ok(&req(&b)).await;
+        let s = Sftp(c.clone());
+        let base = s.temp_dir().await;
+        let body = "x".repeat(300_000);
+        s.write(&format!("{base}/a b.bin"), &body).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("a b.bin");
+        std::fs::write(&local, &body).unwrap();
+        let sum = |remote: String| {
+            sftp::ssh_checksum(
+                app().state(),
+                c.clone(),
+                remote,
+                local.to_string_lossy().into_owned(),
+            )
+        };
+        let r = sum(exec_path(&b, &format!("{base}/a b.bin")))
+            .await
+            .unwrap();
+        assert_eq!(r.remote, r.local, "{}", b.name);
+        assert_eq!(r.local.len(), 64);
+        // One changed byte on the local copy
+        let mut changed = body.clone().into_bytes();
+        changed[150_000] = b'y';
+        std::fs::write(&local, &changed).unwrap();
+        let r = sum(exec_path(&b, &format!("{base}/a b.bin")))
+            .await
+            .unwrap();
+        assert_ne!(r.remote, r.local, "{}", b.name);
+        // The path is quoted, never run by the shell
+        assert!(
+            sum(exec_path(&b, &format!("{base}/$(touch pwned)")))
+                .await
+                .is_err()
+        );
+        assert!(!s.names(&base).await.contains(&"pwned".into()));
+        assert_eq!(
+            sum("relative".into()).await,
+            Err("err.fs.invalidPath".into())
+        );
+        disconnect(&c).await;
+    }
 }
 
 #[cfg(unix)]

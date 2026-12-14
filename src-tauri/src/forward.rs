@@ -2,6 +2,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -39,6 +40,47 @@ pub struct ActiveForward {
     id: String,
     conn_id: String,
     spec: ForwardSpec,
+    traffic: Traffic,
+}
+
+#[derive(Default, Clone)]
+pub(crate) struct Traffic(Arc<[AtomicU64; 2]>);
+
+impl Serialize for Traffic {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0
+            .each_ref()
+            .map(|counter| counter.load(Ordering::Relaxed))
+            .serialize(serializer)
+    }
+}
+
+async fn pump(
+    mut reader: impl AsyncRead + Unpin,
+    mut writer: impl AsyncWrite + Unpin,
+    counter: &AtomicU64,
+) -> io::Result<()> {
+    let mut buffer = vec![0u8; 16384];
+    loop {
+        let count = reader.read(&mut buffer).await?;
+        if count == 0 {
+            return writer.shutdown().await;
+        }
+        writer.write_all(&buffer[..count]).await?;
+        counter.fetch_add(count as u64, Ordering::Relaxed);
+        writer.flush().await?;
+    }
+}
+
+pub(crate) async fn relay(
+    local: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    remote: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    traffic: &Traffic,
+) -> io::Result<()> {
+    let (lr, lw) = tokio::io::split(local);
+    let (rr, rw) = tokio::io::split(remote);
+    tokio::try_join!(pump(lr, rw, &traffic.0[0]), pump(rr, lw, &traffic.0[1]))?;
+    Ok(())
 }
 
 enum EntryKind {
@@ -58,7 +100,8 @@ struct Entry {
 }
 
 type RemoteKey = (String, String, u32);
-type RemoteTarget = (String, u16, tokio::sync::watch::Sender<bool>);
+type RemoteTarget = (String, u16, tokio::sync::watch::Sender<bool>, Traffic);
+type RemoteRoute = (String, u16, tokio::sync::watch::Receiver<bool>, Traffic);
 
 #[derive(Default)]
 pub struct ForwardState {
@@ -115,14 +158,15 @@ impl ForwardState {
         conn_id: &str,
         connected_address: &str,
         connected_port: u32,
-    ) -> Option<(String, u16, tokio::sync::watch::Receiver<bool>)> {
+    ) -> Option<RemoteRoute> {
         let targets = self.remote_targets.lock().unwrap();
-        if let Some((host, port, cancel)) = targets.get(&(
+        if let Some((host, port, cancel, traffic)) = targets.get(&(
             conn_id.to_string(),
             connected_address.to_string(),
             connected_port,
         )) {
-            return (!*cancel.borrow()).then(|| (host.clone(), *port, cancel.subscribe()));
+            return (!*cancel.borrow())
+                .then(|| (host.clone(), *port, cancel.subscribe(), traffic.clone()));
         }
         // If the address spelling differs (e.g. "" / "0.0.0.0") it matches only when the port belongs to a single forward;
         // with two -R on the same port at different addresses, traffic is not routed to an arbitrary target.
@@ -130,8 +174,8 @@ impl ForwardState {
             .iter()
             .filter(|((cid, _, port), _)| cid == conn_id && *port == connected_port);
         match (same_port.next(), same_port.next()) {
-            (Some((_, (host, port, cancel))), None) if !*cancel.borrow() => {
-                Some((host.clone(), *port, cancel.subscribe()))
+            (Some((_, (host, port, cancel, traffic))), None) if !*cancel.borrow() => {
+                Some((host.clone(), *port, cancel.subscribe(), traffic.clone()))
             }
             _ => None,
         }
@@ -143,7 +187,7 @@ impl ForwardState {
         conn_id: &str,
         connected_address: &str,
         connected_port: u32,
-    ) -> Option<(String, u16, tokio::sync::watch::Receiver<bool>)> {
+    ) -> Option<RemoteRoute> {
         loop {
             if let Some(found) = self.lookup_remote(conn_id, connected_address, connected_port) {
                 return Some(found);
@@ -178,7 +222,7 @@ struct ForwardClosed<'a> {
 pub fn drop_conn(app: &AppHandle, state: &ForwardState, conn_id: &str) {
     {
         let mut targets = state.remote_targets.lock().unwrap();
-        targets.retain(|(cid, _, _), (_, _, cancel)| {
+        targets.retain(|(cid, _, _), (_, _, cancel, _)| {
             if cid == conn_id {
                 cancel.send_replace(true);
                 false
@@ -257,6 +301,7 @@ async fn start_remote_forward(
     (dest_host, dest_port): (String, u16),
     requested_port: u32,
 ) -> CmdResult<String> {
+    let traffic = Traffic::default();
     let (cancel_tx, _) = tokio::sync::watch::channel(false);
     if requested_port > 0 {
         let mut targets = fwd_state.remote_targets.lock().unwrap();
@@ -267,7 +312,15 @@ async fn start_remote_forward(
                 addr = format!("{}:{}", spec.bind_host, requested_port)
             ));
         }
-        targets.insert(key, (dest_host.clone(), dest_port, cancel_tx.clone()));
+        targets.insert(
+            key,
+            (
+                dest_host.clone(),
+                dest_port,
+                cancel_tx.clone(),
+                traffic.clone(),
+            ),
+        );
     }
     // Drops the requested-port reservation when the request fails.
     let release = || {
@@ -326,7 +379,7 @@ async fn start_remote_forward(
             }
             let key = (conn_id.clone(), spec.bind_host.clone(), actual_port);
             if let std::collections::hash_map::Entry::Vacant(e) = targets.entry(key) {
-                e.insert((dest_host, dest_port, cancel_tx));
+                e.insert((dest_host, dest_port, cancel_tx, traffic.clone()));
                 false
             } else {
                 true
@@ -349,6 +402,7 @@ async fn start_remote_forward(
         id.clone(),
         Entry {
             info: ActiveForward {
+                traffic,
                 id: id.clone(),
                 conn_id: conn_id.clone(),
                 spec,
@@ -435,13 +489,15 @@ pub async fn forward_start(
         })?;
 
     let id = uuid::Uuid::new_v4().to_string();
+    let traffic = Traffic::default();
     let handle_check = handle.clone();
     {
         let mut map = fwd_state.inner.lock().unwrap();
         let task = {
+            let traffic = traffic.clone();
             let (app, id) = (app.clone(), id.clone());
             tokio::spawn(async move {
-                let error = run_listener(listener, handle, dest).await;
+                let error = run_listener(listener, handle, dest, traffic).await;
                 // If the entry still exists (not stopped), report that it closed.
                 if app
                     .state::<ForwardState>()
@@ -465,6 +521,7 @@ pub async fn forward_start(
             id.clone(),
             Entry {
                 info: ActiveForward {
+                    traffic,
                     id: id.clone(),
                     conn_id: conn_id.clone(),
                     spec,
@@ -494,6 +551,7 @@ async fn run_listener(
     listener: TcpListener,
     handle: Arc<SshHandle>,
     dest: Option<(String, u16)>,
+    traffic: Traffic,
 ) -> String {
     const MAX_FORWARD_CONNS: usize = 128;
     let sem = Arc::new(tokio::sync::Semaphore::new(MAX_FORWARD_CONNS));
@@ -508,11 +566,12 @@ async fn run_listener(
             r = listener.accept() => match r {
                 Ok((sock, peer)) => {
                     let (handle, dest) = (handle.clone(), dest.clone());
+                    let traffic=traffic.clone();
                     conns.spawn(async move {
                         let _permit = permit;
                         let _ = match dest {
-                            Some((host, port)) => serve_local(sock, peer, &handle, host, port).await,
-                            None => serve_socks(sock, peer, &handle).await,
+                            Some((host, port)) => serve_local(sock, peer, &handle, host, port,&traffic).await,
+                            None => serve_socks(sock, peer, &handle,&traffic).await,
                         };
                     });
                 }
@@ -561,11 +620,10 @@ async fn serve_local(
     handle: &SshHandle,
     host: String,
     port: u16,
+    traffic: &Traffic,
 ) -> io::Result<()> {
     let mut ch = open_direct(handle, host, port, peer).await?;
-    tokio::io::copy_bidirectional(&mut sock, &mut ch)
-        .await
-        .map(|_| ())
+    relay(&mut sock, &mut ch, traffic).await
 }
 
 // ---------- SOCKS5 (RFC 1928): unauthenticated CONNECT only ----------
@@ -652,16 +710,89 @@ async fn socks_handshake_timed<S: AsyncRead + AsyncWrite + Unpin>(
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "SOCKS5 handshake timeout"))?
 }
 
-async fn serve_socks(mut sock: TcpStream, peer: SocketAddr, handle: &SshHandle) -> io::Result<()> {
-    let Ok((host, port)) = socks_handshake_timed(&mut sock).await? else {
-        return Ok(());
+async fn http_connect(s: &mut (impl AsyncRead + Unpin)) -> io::Result<(String, u16)> {
+    let invalid = || io::Error::from(io::ErrorKind::InvalidData);
+    let mut header = Vec::new();
+    while !header.ends_with(b"\r\n\r\n") {
+        if header.len() >= 8192 {
+            return Err(invalid());
+        }
+        header.push(s.read_u8().await?);
+    }
+    let text = std::str::from_utf8(&header).map_err(|_| invalid())?;
+    let mut lines = text.split("\r\n");
+    let mut words = lines.next().ok_or_else(invalid)?.split(' ');
+    if words.next() != Some("CONNECT") {
+        return Err(invalid());
+    }
+    let authority = words.next().ok_or_else(invalid)?;
+    if !matches!(words.next(), Some("HTTP/1.0" | "HTTP/1.1")) || words.next().is_some() {
+        return Err(invalid());
+    }
+    for line in lines.filter(|s| !s.is_empty()) {
+        let (name, value) = line.split_once(':').ok_or_else(invalid)?;
+        if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || name.is_empty()
+            || name.eq_ignore_ascii_case("Transfer-Encoding")
+            || (name.eq_ignore_ascii_case("Content-Length") && value.trim() != "0")
+            || value.contains(['\n', '\r', '\0'])
+        {
+            return Err(invalid());
+        }
+    }
+    let (host, port) = authority.rsplit_once(':').ok_or_else(invalid)?;
+    let host = if let Some(addr) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        addr.parse::<Ipv6Addr>().map_err(|_| invalid())?.to_string()
+    } else if ssh::valid_host(host) && !host.contains(':') {
+        host.to_owned()
+    } else {
+        return Err(invalid());
+    };
+    let port = port
+        .parse::<u16>()
+        .ok()
+        .filter(|p| *p != 0)
+        .ok_or_else(invalid)?;
+    Ok((host, port))
+}
+
+async fn serve_socks(
+    mut sock: TcpStream,
+    peer: SocketAddr,
+    handle: &SshHandle,
+    traffic: &Traffic,
+) -> io::Result<()> {
+    let mut first = [0];
+    let http = tokio::time::timeout(SOCKS_HANDSHAKE_TIMEOUT, sock.peek(&mut first)).await?? == 1
+        && first[0] == b'C';
+    let (host, port) = if http {
+        match tokio::time::timeout(SOCKS_HANDSHAKE_TIMEOUT, http_connect(&mut sock)).await {
+            Ok(Ok(dest)) => dest,
+            _ => {
+                return sock
+                    .write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+                    .await;
+            }
+        }
+    } else {
+        let Ok(dest) = socks_handshake_timed(&mut sock).await? else {
+            return Ok(());
+        };
+        dest
     };
     match open_direct(handle, host, port, peer).await {
         Ok(mut ch) => {
-            socks_reply(&mut sock, 0).await?;
-            tokio::io::copy_bidirectional(&mut sock, &mut ch)
+            if http {
+                sock.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                    .await?;
+            } else {
+                socks_reply(&mut sock, 0).await?;
+            }
+            relay(&mut sock, &mut ch, traffic).await
+        }
+        Err(_) if http => {
+            sock.write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
                 .await
-                .map(|_| ())
         }
         Err(_) => socks_reply(&mut sock, REP_GENERAL_FAILURE).await,
     }
@@ -708,7 +839,7 @@ pub async fn forward_stop(fwd_state: State<'_, ForwardState>, forward_id: String
             }
             {
                 let targets = fwd_state.remote_targets.lock().unwrap();
-                let Some((_, _, cancel)) = targets.get(&remote.key) else {
+                let Some((_, _, cancel, _)) = targets.get(&remote.key) else {
                     return Ok(());
                 };
                 cancel.send_replace(true);
@@ -740,11 +871,59 @@ mod tests {
     async fn run(input: &[u8]) -> (io::Result<Result<(String, u16), u8>>, Vec<u8>) {
         let (mut client, mut server) = tokio::io::duplex(1024);
         client.write_all(input).await.unwrap();
+        client.shutdown().await.unwrap();
         let r = socks_handshake(&mut server).await;
         drop(server);
         let mut out = Vec::new();
         client.read_to_end(&mut out).await.unwrap();
         (r, out)
+    }
+
+    #[tokio::test]
+    async fn connect_preserves_payload_and_rejects_invalid_authorities() {
+        let mut stream = &b"CONNECT [::1]:443 HTTP/1.1\r\nHost: [::1]:443\r\n\r\nabc"[..];
+        assert_eq!(
+            http_connect(&mut stream).await.unwrap(),
+            ("::1".into(), 443)
+        );
+        assert_eq!(stream, b"abc");
+        for addr in ["user@host:80", "host:0", "host", "host:65536", "[abc]:443"] {
+            let request = format!("CONNECT {addr} HTTP/1.1\r\n\r\n");
+            assert!(http_connect(&mut request.as_bytes()).await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn live_traffic() {
+        let (mut a, mut l) = tokio::io::duplex(64);
+        let (mut b, mut r) = tokio::io::duplex(64);
+        let traffic = Traffic::default();
+        let probe = traffic.clone();
+        let task = tokio::spawn(async move { relay(&mut l, &mut r, &traffic).await });
+        a.write_all(b"abc").await.unwrap();
+        b.read_exact(&mut [0; 3]).await.unwrap();
+        b.write_all(b"de").await.unwrap();
+        a.read_exact(&mut [0; 2]).await.unwrap();
+        assert_eq!(
+            serde_json::to_value(probe).unwrap(),
+            serde_json::json!([3, 2])
+        );
+        drop((a, b));
+        task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn random_inputs_socks5() {
+        for bytes in crate::tests::random_inputs(b"\x05\x01\x00\x05\x01\x00\x03\x06a.test\x00\x16")
+        {
+            let (result, reply) = run(&bytes).await;
+            assert!(reply.len() <= 12);
+            if let Ok(Ok((host, port))) = result {
+                assert!(!host.is_empty() && host.len() <= 255);
+                assert_ne!(port, 0);
+                assert_eq!(reply, [5, 0]);
+            }
+        }
     }
 
     #[tokio::test]
@@ -833,7 +1012,7 @@ mod tests {
         let add = |addr: &str, dest: &str| {
             st.remote_targets.lock().unwrap().insert(
                 ("c".into(), addr.into(), 80),
-                (dest.into(), 8080, tx.clone()),
+                (dest.into(), 8080, tx.clone(), Traffic::default()),
             );
         };
         add("127.0.0.1", "a");

@@ -2,11 +2,11 @@
   import { onMount } from "svelte";
   import { api, onForwardClosed, profileInput, type ActiveForward, type ForwardKind, type ForwardSpec } from "../lib/api";
   import { app, loadProfiles } from "../lib/app.svelte";
-  import { t } from "../lib/i18n.svelte";
+  import { locale, t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
   import { record } from "../lib/history.svelte";
-  import { isLoopback, parsePort } from "./fm/util";
+  import { formatSize, isLoopback, parsePort } from "./fm/util";
   import Icon from "./Icon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
 
@@ -195,6 +195,16 @@
     void load();
     let unlisten: (() => void) | undefined;
     let destroyed = false;
+    let refreshing = false;
+    const timer = setInterval(async () => {
+      if (refreshing || !forwards.length || document.hidden) return;
+      refreshing = true;
+      try {
+        await load();
+      } finally {
+        refreshing = false;
+      }
+    }, 2000);
     onForwardClosed((ev) => {
       remember(forwards.find((f) => f.id === ev.forwardId));
       if (ev.error) toast(t("forwards.closed", { error: errorText(ev.error) }), "error");
@@ -204,6 +214,7 @@
       (e) => console.error("forward-closed listener failed:", e),
     );
     return () => {
+      clearInterval(timer);
       destroyed = true;
       request++;
       unlisten?.();
@@ -409,13 +420,18 @@
                 </td>
                 <td class="font-mono text-xs">
                   <div class="flex max-w-52 items-center">
-                    <Icon name="arrow-right" size={12} class="me-1.5 shrink-0 text-muted rtl:-scale-x-100" /><span class="truncate select-text" dir="ltr" title={f.spec.kind === "dynamic" ? "SOCKS5" : addr(f.spec.destHost ?? "", f.spec.destPort)}>
+                    <Icon name="arrow-right" size={12} class="me-1.5 shrink-0 text-muted rtl:-scale-x-100" /><span class="truncate select-text" dir="ltr" title={f.spec.kind === "dynamic" ? "SOCKS5 / HTTP CONNECT" : addr(f.spec.destHost ?? "", f.spec.destPort)}>
                       {f.spec.kind === "dynamic" ? "SOCKS5" : addr(f.spec.destHost ?? "", f.spec.destPort)}
                     </span>
                   </div>
                 </td>
                 <td class="text-subtle">
                   <div class="max-w-48 truncate" title={labelOf(f.connId)}>{labelOf(f.connId)}</div>
+                  {#if f.traffic}
+                    <div class="text-xs tabular-nums" dir="ltr">
+                      ↑ {formatSize(f.traffic[0], locale())} · ↓ {formatSize(f.traffic[1], locale())}
+                    </div>
+                  {/if}
                 </td>
                 <td class="pe-4 text-end">
                   <button

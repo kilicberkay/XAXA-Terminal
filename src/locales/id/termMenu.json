@@ -1,4 +1,8 @@
 {
+  "termMenu.serial": "Port serial",
+  "termMenu.reopen": "Buka kembali port yang sama saat terputus",
+  "termMenu.hex": "Tampilan heksadesimal",
+  "termMenu.echo": "Gema lokal",
   "termMenu.copy": "Salin",
   "termMenu.paste": "Tempel",
   "termMenu.selectAll": "Pilih semua",

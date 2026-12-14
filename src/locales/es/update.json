@@ -22,6 +22,7 @@
   "update.downloading": "Descargando…",
   "update.downloadingPercent": "Descargando: {percent}",
   "update.installed": "Actualización instalada. Reinicia para aplicarla.",
+  "update.newerAfterRestart": "También hay una versión más reciente (v{version}); se ofrecerá después de reiniciar.",
   "update.close": "Cerrar",
   "update.restart": "Reiniciar",
   "update.install": "Descargar e instalar",

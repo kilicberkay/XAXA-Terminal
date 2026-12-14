@@ -47,6 +47,8 @@
   "sidebar.serialParity": "Eşlik",
   "sidebar.serialParity_none": "Yok",
   "sidebar.serialParity_odd": "Tek",
+  "sidebar.serialParity_mark": "Mark (1)",
+  "sidebar.serialParity_space": "Space (0)",
   "sidebar.serialParity_even": "Çift",
   "sidebar.serialStopBits": "Dur bitleri",
   "sidebar.serialFlow": "Akış denetimi",

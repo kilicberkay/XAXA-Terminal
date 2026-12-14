@@ -10,6 +10,10 @@ export type Osc52Mode = "off" | "write" | "readwrite";
 export const OSC52_MODES: Osc52Mode[] = ["off", "write", "readwrite"];
 export type BellStyle = "none" | "visual" | "sound";
 export const BELL_STYLES: BellStyle[] = ["none", "visual", "sound"];
+export type DesktopIdleAction = "lock" | "disconnect";
+export const DESKTOP_IDLE_OPTIONS = [0, 5, 10, 15, 30, 60];
+/** Wheel and touchpad scroll speed in RDP/VNC (multiplier) */
+export const DESKTOP_SCROLL_SPEEDS = [0.25, 0.5, 1, 1.5, 2, 3];
 /** If an item with the same name exists at the target: ask, overwrite, overwrite if the source is newer, resume, write with a new name, skip */
 export type OverwritePolicy = "ask" | "overwrite" | "newer" | "resume" | "rename" | "skip";
 export const OVERWRITE_POLICIES: OverwritePolicy[] = ["ask", "overwrite", "newer", "resume", "rename", "skip"];
@@ -62,6 +66,9 @@ export const SHORTCUTS = {
   fontSmaller: "Ctrl+-",
   fontReset: "Ctrl+0",
   shortcutList: "Ctrl+Shift+H",
+  // OSC 133 prompts; only shells with shell integration send the marks
+  prevCommand: "Ctrl+Shift+ArrowUp",
+  nextCommand: "Ctrl+Shift+ArrowDown",
 } as const;
 export type ShortcutId = keyof typeof SHORTCUTS;
 /** Translation keys of the shortcut names */
@@ -89,6 +96,8 @@ export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
   fontSmaller: "settings.shortcutFontSmaller",
   fontReset: "settings.shortcutFontReset",
   shortcutList: "settings.shortcutList",
+  prevCommand: "terminal.prevCommand",
+  nextCommand: "terminal.nextCommand",
 };
 export const SHORTCUT_IDS = Object.keys(SHORTCUTS) as ShortcutId[];
 /** Fixed shortcuts by action (in-terminal, Ctrl+K, tab numbers, pane focus) */
@@ -237,6 +246,7 @@ export interface Settings {
   closeToTray: boolean;
   /** Restore the last open tabs (local shells, SSH profiles, panes) when the vault unlocks */
   restoreTabs: boolean;
+  restoreScrollback: boolean;
   /** Reconnect SSH automatically after an unexpected disconnect (only those that connect without prompts) */
   autoReconnect: boolean;
   /** Check GitHub for signed updates on startup; null = user hasn't chosen yet (asked during setup) */
@@ -249,6 +259,7 @@ export interface Settings {
   limitDownKBps: number;
   limitUpKBps: number;
   /** Default behavior if an item with the same name exists at the target */
+  preserveLinks: boolean;
   overwritePolicy: OverwritePolicy;
   /** Show a confirmation dialog before transfer buttons and drag-and-drop actions */
   confirmTransfer: boolean;
@@ -274,6 +285,8 @@ export interface Settings {
   autoDownloadUpdates: boolean;
   /** OS notifications for terminal bell / transfer finished / disconnect while the window is in the background */
   notifyBell: boolean;
+  /** Notifications a program asks for with OSC 9 / OSC 777 (remote text, so off by default) */
+  notifyOsc: boolean;
   notifyTransfer: boolean;
   notifyDisconnect: boolean;
   /** Ask for confirmation before closing a live terminal/SSH tab */
@@ -283,6 +296,8 @@ export interface Settings {
   /** Terminal line height (1.0–2.0) */
   lineHeight: number;
   /** xterm.js screen reader mode */
+  unicodeGraphemes: boolean;
+  terminalImages: boolean;
   screenReaderMode: boolean;
   /** Terminal bell notification: off / visual / audible */
   bellStyle: BellStyle;
@@ -292,6 +307,18 @@ export interface Settings {
   highlightRules: HighlightRule[];
   /** Folder of automatic session logs (profiles with "Log sessions automatically"); empty = app data logs/sessions */
   autoLogDir: string;
+  /** Folder for automatic RDP/VNC screenshots and video recordings; empty = OS Pictures / Videos folder */
+  desktopCaptureDir: string;
+  /** Lock or disconnect idle RDP/VNC sessions after inactivity (minutes); 0 = off */
+  desktopIdleTimeoutMin: number;
+  /** Action taken when an RDP/VNC session hits the idle timeout */
+  desktopIdleAction: DesktopIdleAction;
+  /** Wheel and touchpad scroll speed in RDP/VNC (one of DESKTOP_SCROLL_SPEEDS) */
+  desktopScrollSpeed: number;
+  /** Reverse the wheel and touchpad scroll direction sent to RDP/VNC */
+  desktopInvertScroll: boolean;
+  /** Experimental: decode RDP H.264 on the GPU (faster, may leave artifacts); off = FreeRDP's own composition */
+  desktopGpuVideo: boolean;
   /** Automatic logs: ANSI sequences stripped (plain text) instead of raw output */
   autoLogPlain: boolean;
   /** Automatic plain logs: [YYYY-MM-DD HH:MM:SS] before each line */
@@ -318,12 +345,14 @@ const DEFAULTS: Settings = {
   contentProtection: false,
   closeToTray: true,
   restoreTabs: true,
+  restoreScrollback: false,
   autoReconnect: true,
   checkUpdates: null,
   language: "system",
   transferParallel: 2,
   limitDownKBps: 0,
   limitUpKBps: 0,
+  preserveLinks: false,
   overwritePolicy: "ask",
   confirmTransfer: true,
   rightClickPaste: false,
@@ -337,16 +366,25 @@ const DEFAULTS: Settings = {
   startMinimized: false,
   autoDownloadUpdates: false,
   notifyBell: false,
+  notifyOsc: false,
   notifyTransfer: true,
   notifyDisconnect: true,
   confirmCloseTab: false,
   macOptionIsMeta: false,
   lineHeight: 1.2,
+  unicodeGraphemes: false,
+  terminalImages: false,
   screenReaderMode: false,
   bellStyle: "none",
   keywordHighlight: false,
   highlightRules: defaultRules(),
   autoLogDir: "",
+  desktopCaptureDir: "",
+  desktopIdleTimeoutMin: 0,
+  desktopIdleAction: "lock",
+  desktopScrollSpeed: 1,
+  desktopInvertScroll: false,
+  desktopGpuVideo: false,
   autoLogPlain: true,
   autoLogTimestamps: true,
   checklist: { palette: false, theme: false, hidden: false },
@@ -389,6 +427,7 @@ function parseSettings(raw: Partial<Settings>): Settings {
       : DEFAULTS.autoLockMinutes,
     contentProtection: raw.contentProtection === true,
     closeToTray: typeof raw.closeToTray === "boolean" ? raw.closeToTray : DEFAULTS.closeToTray,
+    restoreScrollback: raw.restoreScrollback === true,
     restoreTabs: typeof raw.restoreTabs === "boolean" ? raw.restoreTabs : DEFAULTS.restoreTabs,
     autoReconnect: typeof raw.autoReconnect === "boolean" ? raw.autoReconnect : DEFAULTS.autoReconnect,
     checkUpdates: typeof raw.checkUpdates === "boolean" ? raw.checkUpdates : null,
@@ -396,6 +435,7 @@ function parseSettings(raw: Partial<Settings>): Settings {
     transferParallel: clamp(raw.transferParallel, 1, 10, DEFAULTS.transferParallel),
     limitDownKBps: clamp(raw.limitDownKBps, 0, MAX_LIMIT_KBPS, 0),
     limitUpKBps: clamp(raw.limitUpKBps, 0, MAX_LIMIT_KBPS, 0),
+    preserveLinks: raw.preserveLinks === true,
     overwritePolicy: OVERWRITE_POLICIES.includes(raw.overwritePolicy as OverwritePolicy)
       ? (raw.overwritePolicy as OverwritePolicy)
       : "ask",
@@ -417,6 +457,7 @@ function parseSettings(raw: Partial<Settings>): Settings {
     startMinimized: raw.startMinimized === true,
     autoDownloadUpdates: raw.autoDownloadUpdates === true,
     notifyBell: raw.notifyBell === true,
+    notifyOsc: raw.notifyOsc === true,
     notifyTransfer: typeof raw.notifyTransfer === "boolean" ? raw.notifyTransfer : DEFAULTS.notifyTransfer,
     notifyDisconnect: typeof raw.notifyDisconnect === "boolean" ? raw.notifyDisconnect : DEFAULTS.notifyDisconnect,
     confirmCloseTab: raw.confirmCloseTab === true,
@@ -425,11 +466,23 @@ function parseSettings(raw: Partial<Settings>): Settings {
       typeof raw.lineHeight === "number" && Number.isFinite(raw.lineHeight)
         ? Math.min(2, Math.max(1, Math.round(raw.lineHeight * 10) / 10))
         : DEFAULTS.lineHeight,
+    unicodeGraphemes: raw.unicodeGraphemes === true,
+    terminalImages: raw.terminalImages === true,
     screenReaderMode: raw.screenReaderMode === true,
     bellStyle: BELL_STYLES.includes(raw.bellStyle as BellStyle) ? (raw.bellStyle as BellStyle) : "none",
     keywordHighlight: raw.keywordHighlight === true,
     highlightRules: cleanRules(raw.highlightRules),
     autoLogDir: typeof raw.autoLogDir === "string" ? raw.autoLogDir.slice(0, 1024) : "",
+    desktopCaptureDir: typeof raw.desktopCaptureDir === "string" ? raw.desktopCaptureDir.slice(0, 1024) : "",
+    desktopIdleTimeoutMin: DESKTOP_IDLE_OPTIONS.includes(raw.desktopIdleTimeoutMin as number)
+      ? (raw.desktopIdleTimeoutMin as number)
+      : DEFAULTS.desktopIdleTimeoutMin,
+    desktopIdleAction: raw.desktopIdleAction === "disconnect" ? "disconnect" : "lock",
+    desktopScrollSpeed: DESKTOP_SCROLL_SPEEDS.includes(raw.desktopScrollSpeed as number)
+      ? (raw.desktopScrollSpeed as number)
+      : DEFAULTS.desktopScrollSpeed,
+    desktopInvertScroll: raw.desktopInvertScroll === true,
+    desktopGpuVideo: raw.desktopGpuVideo === true,
     autoLogPlain: typeof raw.autoLogPlain === "boolean" ? raw.autoLogPlain : DEFAULTS.autoLogPlain,
     autoLogTimestamps: typeof raw.autoLogTimestamps === "boolean" ? raw.autoLogTimestamps : DEFAULTS.autoLogTimestamps,
     checklist: {
@@ -469,7 +522,7 @@ export function importSettings(text: string): boolean {
 export const settingsSource = { imported: false, remote: false };
 
 /** Settings that run programs, write files, reach the clipboard or the network: a file never changes them */
-const KEPT_ON_IMPORT = ["externalEditor", "defaultShell", "autoLogDir", "osc52Clipboard", "x11Display", "checkUpdates"] as const;
+const KEPT_ON_IMPORT = ["externalEditor", "defaultShell", "autoLogDir", "desktopCaptureDir", "osc52Clipboard", "x11Display", "checkUpdates"] as const;
 
 /** An imported file keeps the sensitive settings and may only make screen protection and auto-lock stricter */
 export function guardImport(current: Settings, next: Settings): Settings {
@@ -497,6 +550,11 @@ export function resetSettings(): void {
 }
 
 export const settings = $state<Settings>(load());
+
+/** RDP/VNC wheel multiplier: the speed setting, negative when the scroll direction is inverted. */
+export function desktopWheelSpeed(): number {
+  return settings.desktopInvertScroll ? -settings.desktopScrollSpeed : settings.desktopScrollSpeed;
+}
 /** Active theme (the OS preference if System is selected) */
 export const ui = $state({ dark: false });
 
@@ -515,15 +573,7 @@ function applyTheme(animate = false): void {
     commit();
     return;
   }
-  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
-  if (typeof doc.startViewTransition === "function") {
-    try {
-      doc.startViewTransition(commit);
-      return;
-    } catch {
-      // Fallback to CSS property transition if View Transitions fail
-    }
-  }
+  // View Transitions değil: WebKitGTK 2.54 DMABUF kapalıyken (NVIDIA, VM) startViewTransition'da web sürecini çökertir.
   const root = document.documentElement;
   root.classList.add("theme-transition");
   commit();

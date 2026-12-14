@@ -295,6 +295,8 @@ pub struct FtpConnectRequest {
     /// Always active mode (profile setting); otherwise the faster mode is picked automatically (see probe).
     #[serde(default)]
     pub ftp_active: bool,
+    #[serde(default)]
+    pub ftp_latin1: bool,
 }
 
 impl Drop for FtpConnectRequest {
@@ -311,6 +313,7 @@ enum FtpStream {
 /// A logged-in control connection and the listing command, shared by all sessions of the connection so a
 /// fallback learned on one is kept by the others and after a reconnect.
 struct FtpSession {
+    hash: bool,
     stream: FtpStream,
     listing: Arc<StdMutex<Listing>>,
     /// PASV, or EPSV when the server is reached over IPv6 (see negotiate).
@@ -436,6 +439,7 @@ struct FtpConnection {
 }
 
 struct FtpParams {
+    latin1: bool,
     /// Name or IP (without brackets): looked up for connecting and the TLS server name.
     host: String,
     port: u16,
@@ -2028,7 +2032,8 @@ async fn download_from<T: TokioTlsStream + Send>(
     let saved = find_part(
         &st,
         prog.id,
-        resume.on,
+        // Aynı hedef ve zaman damgası başka profildeki dosyanın kaynağını doğrulamaz.
+        false,
         |p| matches!(p, Part::Local { target, .. } if target == local_path),
     );
     let mut offset = match &saved {
@@ -2849,10 +2854,34 @@ fn optional<T: Default>(result: FtpResult<T>) -> FtpResult<T> {
     }
 }
 
+#[derive(Debug)]
+struct Latin1;
+
+impl suppaftp::Encoding for Latin1 {
+    fn decode(&self, bytes: &[u8]) -> String {
+        bytes.iter().copied().map(char::from).collect()
+    }
+
+    fn encode(&self, text: &str) -> std::io::Result<Vec<u8>> {
+        text.chars()
+            .map(|c| u8::try_from(c).map_err(|_| std::io::ErrorKind::InvalidInput.into()))
+            .collect()
+    }
+}
+
+#[test]
+fn latin1_roundtrip() {
+    use suppaftp::Encoding;
+    let bytes: Vec<u8> = (0..=255).collect();
+    assert_eq!(Latin1.encode(&Latin1.decode(&bytes)).unwrap(), bytes);
+    assert!(Latin1.encode("ş").is_err());
+}
+
 /// Reads FEAT after login and picks the listing command and the passive mode (EPSV on IPv6), which it sets.
 async fn negotiate<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
-) -> FtpResult<(Arc<StdMutex<Listing>>, Mode)> {
+    latin1: bool,
+) -> FtpResult<(Arc<StdMutex<Listing>>, Mode, bool)> {
     // PASV carries an IPv4 address only; RFC 2428 servers may refuse it on IPv6.
     let passive = if stream
         .get_ref()
@@ -2873,7 +2902,11 @@ async fn negotiate<T: TokioTlsStream + Send>(
     let has = |name: &str| features.keys().any(|k| k.eq_ignore_ascii_case(name));
     if has("UTF8") {
         // Some servers (IIS) keep the ANSI code page until asked. The reply does not matter: others answer 202 "always on".
-        optional(stream.opts("UTF8", Some("ON")).await)?;
+        optional(
+            stream
+                .opts("UTF8", Some(if latin1 { "OFF" } else { "ON" }))
+                .await,
+        )?;
     }
     // RFC 3659 advertises MLSD under the MLST feature; some servers list MLSD too.
     let listing = if has("MLST") || has("MLSD") {
@@ -2881,7 +2914,7 @@ async fn negotiate<T: TokioTlsStream + Send>(
     } else {
         Listing::ListAll
     };
-    Ok((Arc::new(StdMutex::new(listing)), passive))
+    Ok((Arc::new(StdMutex::new(listing)), passive, has("HASH")))
 }
 
 /// Logs in with the stored details (main connection and transfer connection take the same path).
@@ -2901,6 +2934,9 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     .passive_stream_builder(passive_builder(&params.mode))
                     // Mode::Active only to set the accept timeout; negotiate() sets the passive mode.
                     .active_mode(DATA_CONNECT_TIMEOUT);
+                if params.latin1 {
+                    stream.set_encoding(Latin1).await;
+                }
                 stream
                     .login(params.username.as_str(), params.password.as_str())
                     .await
@@ -2911,10 +2947,13 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     .map_err(ftp_err)?;
                 // The control connection's IP instead of the IP in the PASV reply: NAT/multi-homed servers report a wrong address
                 stream.set_passive_nat_workaround(true);
-                let (listing, passive) = negotiate(&mut stream).await.map_err(ftp_err)?;
+                let (listing, passive, hash) = negotiate(&mut stream, params.latin1)
+                    .await
+                    .map_err(ftp_err)?;
                 Ok::<FtpSession, String>(FtpSession {
                     stream: FtpStream::Plain(stream),
                     listing,
+                    hash,
                     passive,
                     active: false,
                 })
@@ -2932,6 +2971,9 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     cert_untrusted_err(params, &rejected)
                         .unwrap_or_else(|| ftp_secure_err(e, accepted.load(Ordering::Relaxed)))
                 })?;
+                if params.latin1 {
+                    stream.set_encoding(Latin1).await;
+                }
                 stream
                     .login(params.username.as_str(), params.password.as_str())
                     .await
@@ -2941,10 +2983,13 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     .await
                     .map_err(ftp_err)?;
                 stream.set_passive_nat_workaround(true);
-                let (listing, passive) = negotiate(&mut stream).await.map_err(ftp_err)?;
+                let (listing, passive, hash) = negotiate(&mut stream, params.latin1)
+                    .await
+                    .map_err(ftp_err)?;
                 Ok(FtpSession {
                     stream: FtpStream::Tls(stream),
                     listing,
+                    hash,
                     passive,
                     active: false,
                 })
@@ -2963,6 +3008,9 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                 })?
                 .passive_stream_builder(passive_builder(&params.mode))
                 .active_mode(DATA_CONNECT_TIMEOUT);
+                if params.latin1 {
+                    stream.set_encoding(Latin1).await;
+                }
                 stream
                     .login(params.username.as_str(), params.password.as_str())
                     .await
@@ -2983,10 +3031,13 @@ async fn open_session(params: &FtpParams) -> CmdResult<FtpSession> {
                     .await
                     .map_err(ftp_err)?;
                 stream.set_passive_nat_workaround(true);
-                let (listing, passive) = negotiate(&mut stream).await.map_err(ftp_err)?;
+                let (listing, passive, hash) = negotiate(&mut stream, params.latin1)
+                    .await
+                    .map_err(ftp_err)?;
                 Ok(FtpSession {
                     stream: FtpStream::Tls(stream),
                     listing,
+                    hash,
                     passive,
                     active: false,
                 })
@@ -3045,6 +3096,7 @@ pub async fn ftp_connect(
         _ => cert_pin(cert_pin_key(&host, req.port)).await,
     };
     let params = FtpParams {
+        latin1: req.ftp_latin1,
         mode: Arc::new(DataMode::new(addr, req.ftp_active, state.servers.clone())),
         host: host.trim_matches(['[', ']']).to_string(),
         port: req.port,
@@ -3119,6 +3171,63 @@ pub async fn ftp_home(state: State<'_, FtpState>, conn_id: String) -> CmdResult<
             }
         })
         .await
+}
+
+async fn ftp_sha256<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    path: &str,
+) -> CmdResult<String> {
+    validate_ftp_arg(path, "err.fs.invalidPath")?;
+    match stream.opts("HASH", Some("SHA-256")).await {
+        Err(FtpError::UnexpectedResponse(r)) if r.status != Status::NotAvailable => {
+            return Err("err.fs.checksumUnsupported".into());
+        }
+        result => result.map_err(ftp_err)?,
+    }
+    let response = stream
+        .custom_command(format!("HASH {path}"), &[Status::File])
+        .await
+        .map_err(ftp_err)?;
+    let body = String::from_utf8_lossy(&response.body);
+    let mut fields = body.split_whitespace();
+    let unsupported = || "err.fs.checksumUnsupported".to_string();
+    if fields.next() != Some("213") {
+        return Err(unsupported());
+    }
+    let mut hash = fields.next().ok_or_else(unsupported)?;
+    if hash.eq_ignore_ascii_case("SHA-256") {
+        hash = fields.next().ok_or_else(unsupported)?;
+        if hash
+            .strip_prefix("0-")
+            .is_some_and(|end| end.parse::<u64>().is_ok())
+        {
+            hash = fields.next().ok_or_else(unsupported)?;
+        }
+    }
+    crate::sftp::parse_sha256_line(hash).ok_or_else(unsupported)
+}
+
+#[tauri::command]
+pub async fn ftp_checksum(
+    state: State<'_, FtpState>,
+    conn_id: String,
+    remote_path: String,
+    local_path: String,
+) -> CmdResult<crate::sftp::ChecksumResult> {
+    validate_ftp_arg(&remote_path, "err.fs.invalidPath")?;
+    let remote = state.command(&conn_id, || {
+        async |session, _| {
+            if !session.hash {
+                return Err("err.fs.checksumUnsupported".into());
+            }
+            match &mut session.stream {
+                FtpStream::Plain(s) => ftp_sha256(s, &remote_path).await,
+                FtpStream::Tls(s) => ftp_sha256(s, &remote_path).await,
+            }
+        }
+    });
+    let (remote, local) = tokio::try_join!(remote, crate::sftp::local_sha256(local_path.into()))?;
+    Ok(crate::sftp::ChecksumResult { remote, local })
 }
 
 #[tauri::command]
@@ -3473,6 +3582,22 @@ mod tests {
         let p: FolderPolicy = serde_json::from_value(serde_json::json!("newer")).unwrap();
         assert_eq!(p, FolderPolicy::Newer);
         assert_eq!(FolderPolicy::default(), FolderPolicy::Overwrite);
+    }
+
+    #[test]
+    fn local_part_belongs_to_one_transfer() {
+        let state = SftpState::default();
+        state.parts.lock().unwrap().insert(
+            "a".into(),
+            Part::Local {
+                target: "target".into(),
+                path: "part".into(),
+                src_mtime: Some(2),
+                src_size: Some(4),
+            },
+        );
+        assert!(find_part(&state, "b", false, |_| true).is_none());
+        assert!(find_part(&state, "a", false, |_| true).is_some());
     }
 
     #[test]
@@ -4501,6 +4626,7 @@ mod tests {
     fn test_params(addr: String, protocol: Protocol, mode: Arc<DataMode>) -> FtpParams {
         let addr: std::net::SocketAddr = addr.parse().unwrap();
         FtpParams {
+            latin1: false,
             host: addr.ip().to_string(),
             port: addr.port(),
             protocol,
@@ -4681,6 +4807,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ftp_hash_uses_sha256_and_rejects_other_algorithms() {
+        let (addr, _server) = fake_server(|cmd| match cmd {
+            "FEAT" => ("211-Features:\r\n HASH SHA-256;SHA-1*;\r\n211 End", vec![]),
+            "OPTS HASH SHA-256" => ("200 SHA-256", vec![]),
+            "HASH /a b" => ("213 SHA-256 0-3 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad /a b", vec![]),
+            "HASH /other" => ("213 SHA-1 0-3 abc /other", vec![]),
+            _ => ("501 no", vec![]),
+        }).await;
+        let mut stream = AsyncFtpStream::connect(&addr).await.unwrap();
+        assert!(negotiate(&mut stream, false).await.unwrap().2);
+        assert_eq!(
+            ftp_sha256(&mut stream, "/a b").await.unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            ftp_sha256(&mut stream, "/other").await.unwrap_err(),
+            "err.fs.checksumUnsupported"
+        );
+        assert_eq!(
+            ftp_sha256(&mut stream, "/a\r\nNOOP").await.unwrap_err(),
+            "err.fs.invalidPath"
+        );
+    }
+
+    #[tokio::test]
     async fn negotiate_ignores_refusals_but_not_a_closing_server() {
         let (addr, _server) = fake_server(|cmd| match cmd {
             "FEAT" => (
@@ -4691,17 +4842,17 @@ mod tests {
         })
         .await;
         let mut stream = AsyncFtpStream::connect(&addr).await.unwrap();
-        let (listing, _) = negotiate(&mut stream).await.unwrap();
+        let (listing, _, _) = negotiate(&mut stream, false).await.unwrap();
         assert_eq!(*listing.lock().unwrap(), Listing::Mlsd);
 
         let (addr, _server) = fake_server(|_| ("500 unknown command", vec![])).await;
         let mut stream = AsyncFtpStream::connect(&addr).await.unwrap();
-        let (listing, _) = negotiate(&mut stream).await.unwrap();
+        let (listing, _, _) = negotiate(&mut stream, false).await.unwrap();
         assert_eq!(*listing.lock().unwrap(), Listing::ListAll);
 
         let (addr, _server) = fake_server(|_| ("421 too many connections", vec![])).await;
         let mut stream = AsyncFtpStream::connect(&addr).await.unwrap();
-        assert!(negotiate(&mut stream).await.is_err());
+        assert!(negotiate(&mut stream, false).await.is_err());
     }
 
     #[test]
@@ -4757,6 +4908,118 @@ mod tests {
         assert!(
             ftp_secure_err(FtpError::UnexpectedResponse(refused), true).starts_with("err.ftp.tls|")
         );
+    }
+
+    /// Control-connection certificate of the FTPS data-connection test (self-signed, `ftp.example.com`).
+    const CONTROL_CERT: &str = "-----BEGIN CERTIFICATE-----
+MIIBhjCCASygAwIBAgIUYhPd2dNJnybP7g6cayUFLCZVOF4wCgYIKoZIzj0EAwIw
+GjEYMBYGA1UEAwwPZnRwLmV4YW1wbGUuY29tMCAXDTI2MTIxMzE4MDI0NloYDzIx
+MjYxMTE5MTgwMjQ2WjAaMRgwFgYDVQQDDA9mdHAuZXhhbXBsZS5jb20wWTATBgcq
+hkjOPQIBBggqhkjOPQMBBwNCAAQQa8KPT3JoBpP9aCaEXGxA11udhLtTlwSAfpbs
+mpVvBolxcC5rVN4kKp21NbE7affVIixslTnyCEA7AdrwlLCwo04wTDAdBgNVHQ4E
+FgQUOwvubwXwOVYBJ4ehBm0nwKaAr3QwDwYDVR0TAQH/BAUwAwEB/zAaBgNVHREE
+EzARgg9mdHAuZXhhbXBsZS5jb20wCgYIKoZIzj0EAwIDSAAwRQIgbo8lr4OZKs1w
+7YBaKu9ZO9b0FNUL6fvex0Y282CS7gkCIQDO/5/Z6xB5Q2COC/3f98soatqB4hdg
+4dHqhAtar34VDA==
+-----END CERTIFICATE-----";
+    const CONTROL_KEY: &str = "-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg7CNIWyMMPBwqPUfL
+skFoH26v0JI9PPF+Uln5vGPYyDGhRANCAAQQa8KPT3JoBpP9aCaEXGxA11udhLtT
+lwSAfpbsmpVvBolxcC5rVN4kKp21NbE7affVIixslTnyCEA7AdrwlLCw
+-----END PRIVATE KEY-----";
+
+    /// A TLS server presenting CONTROL_CERT, and its fingerprint.
+    fn control_acceptor() -> (tokio_rustls::TlsAcceptor, String) {
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+        let cert = CertificateDer::from_pem_slice(CONTROL_CERT.as_bytes()).unwrap();
+        let fingerprint = cert_fingerprint(&cert);
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert],
+                PrivateKeyDer::from_pem_slice(CONTROL_KEY.as_bytes()).unwrap(),
+            )
+            .unwrap();
+        (
+            tokio_rustls::TlsAcceptor::from(Arc::new(config)),
+            fingerprint,
+        )
+    }
+
+    /// Implicit-FTPS server whose control connection presents CONTROL_CERT and whose data connections use `data`
+    /// (a separate TLS server: always a full handshake, nothing to resume).
+    async fn ftps_server(data: tokio_rustls::TlsAcceptor) -> (String, String) {
+        use tokio::io::AsyncBufReadExt;
+        let (control, fingerprint) = control_acceptor();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let (read, mut write) = tokio::io::split(control.accept(tcp).await.unwrap());
+            let mut lines = tokio::io::BufReader::new(read).lines();
+            let mut pasv = None;
+            write.write_all(b"220 ready\r\n").await.unwrap();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let answer = match line.split(' ').next().unwrap_or_default() {
+                    "USER" => "331 password please".to_string(),
+                    "PASS" => "230 logged in".to_string(),
+                    "PBSZ" | "PROT" | "TYPE" => "200 ok".to_string(),
+                    "PASV" => {
+                        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                        let p = l.local_addr().unwrap().port();
+                        pasv = Some(l);
+                        format!(
+                            "227 Entering Passive Mode (127,0,0,1,{},{})",
+                            p >> 8,
+                            p & 0xff
+                        )
+                    }
+                    "LIST" => {
+                        write.write_all(b"150 here\r\n").await.unwrap();
+                        let (tcp, _) = pasv.take().unwrap().accept().await.unwrap();
+                        if let Ok(mut tls) = data.accept(tcp).await {
+                            let _ = tls.write_all(format!("{FILE_LINE}\r\n").as_bytes()).await;
+                            let _ = tls.shutdown().await;
+                        }
+                        "226 done".to_string()
+                    }
+                    _ => "500 unknown".to_string(),
+                };
+                if write
+                    .write_all(format!("{answer}\r\n").as_bytes())
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        (addr, fingerprint)
+    }
+
+    /// WinSCP 6.7.2 fixed data connections that accepted any certificate after a full TLS handshake. Here the data
+    /// connection goes through the same verifier as the control connection: the pinned control certificate does
+    /// not let a different data certificate through.
+    #[tokio::test]
+    async fn ftps_data_connection_verifies_its_own_certificate() {
+        let list = async |data| {
+            let (addr, control_fp) = ftps_server(data).await;
+            let mode = data_mode(false);
+            let mut params = test_params(addr, Protocol::Ftps, mode.clone());
+            params.cert_pin = Some(control_fp);
+            let mut session = open_session(&params).await.unwrap();
+            list_in_mode(&mut session, &mode).await
+        };
+        // Same certificate on the data connection: the listing arrives.
+        assert_eq!(list(control_acceptor().0).await, Ok(1));
+        // A different, untrusted certificate: refused.
+        let err = list(crate::rdp::tls_fixture().0).await.unwrap_err();
+        assert!(err.contains("UnknownIssuer"), "{err}");
     }
 
     #[test]

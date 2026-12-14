@@ -153,7 +153,8 @@ jobs:
             args: ''
           - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-            args: ''
+            # deb/rpm ship the FreeRDP 3 bridge (loaded at runtime; without FreeRDP 3 RDP uses IronRDP)
+            args: --config src-tauri/tauri.freerdp.conf.json
           - platform: macos-latest
             target: aarch64-apple-darwin
             args: --target aarch64-apple-darwin
@@ -190,6 +191,19 @@ jobs:
 
       - run: npm ci
 
+      # Ubuntu 22.04 has no FreeRDP 3: the bridge is built in a 24.04 container and only links
+      # libfreerdp3/libwinpr3 (libavcodec is loaded at runtime), so the app itself keeps the 22.04 baseline.
+      - name: Build FreeRDP 3 bridge
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p src-tauri/target/release
+          docker run --rm -v "$PWD/src-tauri:/w" -w /w ubuntu:24.04 bash -euc '
+            apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gcc libc6-dev pkg-config freerdp3-dev libavcodec-dev
+            sh c/build-bridge.sh target/release/libxaxa_freerdp.so
+            chown '"$(id -u):$(id -g)"' target/release/libxaxa_freerdp.so'
+          readelf -d src-tauri/target/release/libxaxa_freerdp.so | grep NEEDED
+
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -211,6 +225,16 @@ jobs:
           uploadUpdaterJson: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}
+
+      - name: Verify the FreeRDP bridge is packaged
+        if: runner.os == 'Linux'
+        run: |
+          target=src-tauri/target/release
+          bridge=usr/lib/xaxa-terminal/libxaxa_freerdp.so
+          dpkg-deb -x "$target"/bundle/deb/*.deb "$RUNNER_TEMP/deb"
+          cmp "$target/libxaxa_freerdp.so" "$RUNNER_TEMP/deb/$bridge"
+          sudo apt-get install -y rpm2cpio cpio
+          rpm2cpio "$target"/bundle/rpm/*.rpm | cpio -i --to-stdout "./$bridge" | cmp "$target/libxaxa_freerdp.so" -
 
       - name: Verify Windows installer
         if: runner.os == 'Windows'

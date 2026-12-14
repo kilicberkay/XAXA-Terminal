@@ -1282,6 +1282,18 @@ describe("broadcast input", () => {
   }
   const writes = () => a.io.of("term_write").map((x) => [x.termId, x.data]);
 
+  it("taslak yalnız seçilen odaklara gider ve eski oturum kimliklerini reddeder", async () => {
+    threePanes();
+    a.broadcastAll();
+    expect(a.draftTargets().map((t) => t.id)).toEqual(["t2", "t3"]);
+    expect(a.sendDraft(["t2", "eski"], "pwd", true)).toBe(false);
+    expect(a.sendDraft(["t3"], "pwd\n", false)).toBe(false);
+    expect(a.sendDraft(["t3"], "pwd", false)).toBe(true);
+    expect(a.sendDraft(["t2"], "ls", true)).toBe(true);
+    await settle();
+    expect(writes()).toEqual([["t3", "pwd"], ["t2", "ls\r"]]);
+  });
+
   it("while off writes only to that pane", async () => {
     const [p1] = threePanes();
     a.sendInput(p1, "ls\r");

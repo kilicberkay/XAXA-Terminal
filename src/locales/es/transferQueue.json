@@ -1,4 +1,5 @@
 {
+  "transferQueue.restore": "Transferencias pendientes ({n}). ¿Reconectar perfiles y restaurarlas en pausa? Revisa las rutas antes de reanudar. Las subidas empezarán de nuevo.",
   "transferQueue.status.paused": "En pausa",
   "transferQueue.pause": "Pausar",
   "transferQueue.pauseLabel": "Pausar la transferencia de {name}",

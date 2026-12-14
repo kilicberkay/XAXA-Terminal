@@ -17,7 +17,7 @@ vi.hoisted(() => {
 });
 
 import type { Snippet } from "../lib/api";
-import { app, beforeLock } from "../lib/app.svelte";
+import { app, beforeLock, openLocal, setPaneTerm } from "../lib/app.svelte";
 import { toasts } from "../lib/toast.svelte";
 import SnippetsPanel from "./SnippetsPanel.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
@@ -47,6 +47,28 @@ describe("SnippetsPanel", () => {
   afterEach(() => {
     clearMocks();
     vi.restoreAllMocks();
+  });
+
+  it("bir hedef kopunca diğerine taslağı kendiliğinden göndermez", async () => {
+    const { m } = setup();
+    app.vault = "unlocked";
+    app.tabs = [];
+    for (const id of ["t1", "t2"]) {
+      openLocal(null);
+      setPaneTerm(app.tabs.at(-1)!.panes[0], id);
+    }
+    await fireEvent.click(screen.getByRole("button", { name: "Compose" }));
+    const modal = within(dialog("Compose"));
+    await fireEvent.input(modal.getByLabelText("Command"), { target: { value: "pwd" } });
+    const boxes = modal.getAllByRole("checkbox");
+    await fireEvent.click(boxes[0]);
+    await fireEvent.click(boxes[1]);
+    app.tabs[0].panes[0].exited = true;
+    await tick();
+    const send = modal.getByRole("button", { name: /Send/ }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    expect(m.argsOf("term_write")).toEqual([]);
+    app.tabs = [];
   });
 
   it("a vault lock closes the form and drops the typed command", async () => {

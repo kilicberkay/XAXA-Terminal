@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "rdp-monitor",
+  "description": "Secondary monitor companion windows for multi-monitor RDP sessions: core IPC only for receiving mirrored frames and sending pointer/keyboard input",
+  "windows": ["rdp-mon-*"],
+  "permissions": ["core:default"]
+}

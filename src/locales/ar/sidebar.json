@@ -38,6 +38,8 @@
   "sidebar.serialParity": "التماثل",
   "sidebar.serialParity_none": "بدون",
   "sidebar.serialParity_odd": "فردي",
+  "sidebar.serialParity_mark": "Mark (1)",
+  "sidebar.serialParity_space": "Space (0)",
   "sidebar.serialParity_even": "زوجي",
   "sidebar.serialStopBits": "بتات التوقف",
   "sidebar.serialFlow": "التحكم في التدفق",

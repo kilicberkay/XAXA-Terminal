@@ -33,7 +33,12 @@ fn list_drives() -> Vec<FileEntry> {
         .collect()
 }
 
+#[cfg(test)]
 pub fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
+    list_directory(path, false)
+}
+
+fn list_directory(path: String, strict: bool) -> CmdResult<Vec<FileEntry>> {
     #[cfg(windows)]
     if path.is_empty() || path == "/" {
         return Ok(list_drives());
@@ -44,11 +49,16 @@ pub fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
     }
     let read = std::fs::read_dir(dir).map_err(|e| crate::err!("err.fs.readDir", error = e))?;
 
+    let mut incomplete = false;
     let mut entries: Vec<FileEntry> = read
-        .filter_map(Result::ok)
-        .filter_map(|e| {
+        .filter_map(|entry| {
+            let e = entry.inspect_err(|_| incomplete = true).ok()?;
             // DirEntry::metadata does not follow links; unreadable entries are skipped.
-            let meta = e.metadata().ok()?;
+            if strict && e.file_name().to_str().is_none() {
+                incomplete = true;
+                return None;
+            }
+            let meta = e.metadata().inspect_err(|_| incomplete = true).ok()?;
             let ft = meta.file_type();
             let kind = if ft.is_symlink() {
                 EntryKind::Symlink
@@ -90,6 +100,9 @@ pub fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
             })
         })
         .collect();
+    if strict && incomplete {
+        return Err("err.fs.invalidPath".into());
+    }
     // Names that differ only in case also sort stably, independent of read_dir order.
     crate::types::sort_entries(&mut entries);
     Ok(entries)
@@ -298,14 +311,24 @@ fn trash_command(paths: &[&Path]) -> std::process::Command {
 }
 
 /// Copies a file or folder; never overwrites anything existing at the target. Inner symlinks are skipped.
+#[cfg(test)]
 pub fn fs_copy(from: String, to: String) -> CmdResult<()> {
+    copy_item(from, to, false)
+}
+
+fn copy_item(from: String, to: String, preserve: bool) -> CmdResult<()> {
     let src = require_abs(&from)?;
     let dst = require_abs(&to)?;
     if is_root(src) || is_root(dst) || is_inside(dst, src) {
         return Err("err.fs.invalidPath".into());
     }
-    let meta = std::fs::metadata(src).map_err(|e| crate::err!("err.fs.read", error = e))?;
-    copy_tree(src, dst, &meta).map_err(|e| crate::err!("err.fs.write", error = e))
+    let meta = if preserve {
+        std::fs::symlink_metadata(src)
+    } else {
+        std::fs::metadata(src)
+    }
+    .map_err(|e| crate::err!("err.fs.read", error = e))?;
+    copy_tree(src, dst, &meta, preserve).map_err(|e| crate::err!("err.fs.write", error = e))
 }
 
 /// `dst` (not created yet) is `src` or lies under it, also through symlinks or another letter case:
@@ -323,14 +346,61 @@ fn is_inside(dst: &Path, src: &Path) -> bool {
     }
 }
 
-fn copy_tree(src: &Path, dst: &Path, meta: &std::fs::Metadata) -> std::io::Result<()> {
+pub(crate) fn safe_link(target: &str) -> bool {
+    !target.is_empty()
+        && !target.contains(['�', ':', '\\'])
+        && target
+            .split('/')
+            .all(|part| part == "." || crate::sftp::safe_name(part))
+}
+
+pub(crate) fn create_link(target: &str, dst: &Path) -> std::io::Result<()> {
+    if !safe_link(target) {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let mut resolved = dst
+        .parent()
+        .ok_or(std::io::ErrorKind::InvalidInput)?
+        .to_path_buf();
+    for component in target.split('/') {
+        resolved.push(component);
+        match resolved.symlink_metadata() {
+            Ok(meta) if meta.is_symlink() => return Err(std::io::ErrorKind::InvalidInput.into()),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, dst)
+    }
+    #[cfg(windows)]
+    {
+        if resolved.is_dir() {
+            std::os::windows::fs::symlink_dir(target, dst)
+        } else {
+            std::os::windows::fs::symlink_file(target, dst)
+        }
+    }
+}
+
+fn copy_tree(
+    src: &Path,
+    dst: &Path,
+    meta: &std::fs::Metadata,
+    preserve: bool,
+) -> std::io::Result<()> {
+    if preserve && meta.is_symlink() {
+        let link = std::fs::read_link(src)?;
+        return create_link(link.to_str().ok_or(std::io::ErrorKind::InvalidInput)?, dst);
+    }
     if meta.is_dir() {
         std::fs::create_dir(dst)?;
         for e in std::fs::read_dir(src)? {
             let e = e?;
             let m = e.metadata()?;
-            if !m.file_type().is_symlink() {
-                copy_tree(&e.path(), &dst.join(e.file_name()), &m)?;
+            if preserve || !m.file_type().is_symlink() {
+                copy_tree(&e.path(), &dst.join(e.file_name()), &m, preserve)?;
             }
         }
     } else if meta.is_file() {
@@ -528,8 +598,40 @@ pub mod cmd {
     }
 
     #[tauri::command]
-    pub async fn fs_list(path: String) -> CmdResult<Vec<FileEntry>> {
-        blocking(move || super::fs_list(path)).await
+    pub async fn fs_upload_size(paths: Vec<String>) -> CmdResult<u64> {
+        blocking(move || {
+            use crate::sftp::{MAX_RECURSIVE_ENTRIES, io_err, too_many};
+            let mut stack = Vec::new();
+            for path in paths {
+                stack.push(super::require_abs(&path)?.to_owned());
+            }
+            let mut count = stack.len();
+            let mut total = 0u64;
+            while let Some(path) = stack.pop() {
+                if count > MAX_RECURSIVE_ENTRIES {
+                    return Err(too_many());
+                }
+                let meta = std::fs::symlink_metadata(&path).map_err(io_err)?;
+                if meta.is_file() {
+                    total = total.saturating_add(meta.len());
+                } else if meta.is_dir() {
+                    for child in std::fs::read_dir(path).map_err(io_err)? {
+                        count += 1;
+                        if count > MAX_RECURSIVE_ENTRIES {
+                            return Err(too_many());
+                        }
+                        stack.push(child.map_err(io_err)?.path());
+                    }
+                }
+            }
+            Ok(total)
+        })
+        .await
+    }
+
+    #[tauri::command]
+    pub async fn fs_list(path: String, strict: Option<bool>) -> CmdResult<Vec<FileEntry>> {
+        blocking(move || super::list_directory(path, strict.unwrap_or(false))).await
     }
 
     #[tauri::command]
@@ -553,8 +655,8 @@ pub mod cmd {
     }
 
     #[tauri::command]
-    pub async fn fs_copy(from: String, to: String) -> CmdResult<()> {
-        blocking(move || super::fs_copy(from, to)).await
+    pub async fn fs_copy(from: String, to: String, preserve_links: Option<bool>) -> CmdResult<()> {
+        blocking(move || super::copy_item(from, to, preserve_links.unwrap_or(false))).await
     }
 
     #[tauri::command]
@@ -600,9 +702,19 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let sub = d.path().join("sub");
         cmd::fs_mkdir(sub.display().to_string()).await.unwrap();
-        let list = cmd::fs_list(d.path().display().to_string()).await.unwrap();
+        let list = cmd::fs_list(d.path().display().to_string(), None)
+            .await
+            .unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].name, "sub");
+        std::fs::write(sub.join("a"), b"abc").unwrap();
+        std::fs::write(d.path().join("b"), b"xy").unwrap();
+        assert_eq!(
+            cmd::fs_upload_size(vec![d.path().display().to_string()])
+                .await
+                .unwrap(),
+            5
+        );
         assert_eq!(
             cmd::fs_read_text("relative".into()).await,
             Err("err.fs.absolute".into())
@@ -1140,4 +1252,21 @@ mod tests {
             Err("err.fs.invalidPath".into())
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn preserves_only_safe_links() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("source");
+    let dst = d.path().join("dest");
+    std::fs::create_dir(&src).unwrap();
+    std::fs::write(src.join("a"), "ok").unwrap();
+    std::os::unix::fs::symlink("a", src.join("b")).unwrap();
+    copy_item(src.display().to_string(), dst.display().to_string(), true).unwrap();
+    assert_eq!(std::fs::read_link(dst.join("b")).unwrap(), Path::new("a"));
+    for invalid in ["../escape", "/root", "a/../b", "C:/path", "b", "a\\b"] {
+        assert!(create_link(invalid, &dst.join("blocked")).is_err());
+    }
+    assert!(create_link("a", &dst.join("a")).is_err());
 }

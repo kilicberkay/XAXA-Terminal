@@ -296,7 +296,7 @@
     sudoError = null;
     const content = text;
     try {
-      await rfs.writeText(path, content, force ? undefined : original);
+      await rfs.writeText(path, content, force ? null : original);
       if (destroyed || seq !== loadSeq) return false;
       original = content;
       confirmClose = false;

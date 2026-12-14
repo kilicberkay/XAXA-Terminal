@@ -1,6 +1,31 @@
 //! Serializable types shared by several modules (mirrors src/lib/api.ts).
 use serde::Serialize;
 
+/// A new directory only the current user can read (fails instead of reusing an existing one); removed on drop,
+/// so also on early returns and panics.
+pub(crate) struct TempDir(pub(crate) std::path::PathBuf);
+
+impl TempDir {
+    pub(crate) fn new() -> std::io::Result<Self> {
+        let mut rnd = [0u8; 8];
+        chacha20poly1305::aead::common::getrandom::fill(&mut rnd).map_err(std::io::Error::other)?;
+        let name: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
+        let dir = std::env::temp_dir().join(format!("xaxa-{name}"));
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(&dir)?;
+        #[cfg(not(unix))]
+        std::fs::create_dir(&dir)?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum EntryKind {

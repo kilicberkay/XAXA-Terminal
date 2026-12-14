@@ -1,4 +1,5 @@
 // Module ownership: term.rs and types.rs are the shared contract; commands are registered only in this file.
+pub mod desktop_ws;
 mod drag_out;
 mod external_edit;
 mod forward;
@@ -12,6 +13,10 @@ mod local;
 mod net;
 mod profiles;
 mod rdp;
+mod rdp_audio;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod rdp_freerdp;
+mod rdp_native;
 mod s3;
 mod scp;
 mod secrets;
@@ -28,6 +33,7 @@ mod totp;
 mod types;
 mod vault;
 mod vnc;
+mod vnc_codec;
 mod webdav;
 mod x11;
 
@@ -494,6 +500,8 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "webdav_disconnect",
     "vnc_disconnect",
     "rdp_disconnect",
+    "desktop_close_monitor_windows",
+    "desktop_set_keyboard_grab",
     "ssh_auth_cancel",
     "session_log_stop",
     "forward_stop",
@@ -623,6 +631,14 @@ pub fn run() {
             {
                 startup_trace::log(format_args!("main focused={focused}"));
             }
+            // A closed monitor window cannot remove its frame mirror itself.
+            if let WindowEvent::Destroyed = event
+                && window.label().starts_with("rdp-mon-")
+            {
+                window
+                    .state::<rdp::RdpManager>()
+                    .drop_window_mirrors(window.label());
+            }
             // Told even when the tab window's page crashed and could not say goodbye itself.
             if let WindowEvent::Destroyed = event
                 && is_tab_window(window.label())
@@ -685,8 +701,11 @@ pub fn run() {
             tab_window_open,
             tab_window_close,
             launch::launch_take,
+            term::term_control,
             term::term_write,
             term::term_write_raw,
+            term::zmodem::term_zmodem,
+            term::zmodem::term_zmodem_cancel,
             term::term_ack,
             term::term_resize,
             term::term_attach,
@@ -719,6 +738,8 @@ pub fn run() {
             profiles::profile_restore,
             profiles::trash_empty,
             profiles::profile_trash_ids,
+            vault::scrollback_read,
+            vault::scrollback_write,
             vault::history_get,
             vault::history_append,
             vault::history_clear,
@@ -735,6 +756,7 @@ pub fn run() {
             profiles::totp_code,
             fs_local::fs_home,
             fs_local::cmd::fs_list,
+            fs_local::cmd::fs_upload_size,
             fs_local::cmd::fs_mkdir,
             fs_local::cmd::fs_rename,
             fs_local::cmd::fs_remove,
@@ -752,6 +774,7 @@ pub fn run() {
             ssh::ssh_probe,
             ssh::ssh_auth_respond,
             ssh::ssh_auth_cancel,
+            ssh::ssh_sign_reply,
             session_log::session_log_start,
             session_log::session_log_stop,
             session_log::session_log_path,
@@ -761,6 +784,7 @@ pub fn run() {
             ssh::ssh_open_shell,
             sftp::sftp_home,
             sftp::sftp_list,
+            sftp::sftp_available,
             sftp::sftp_stat,
             sftp::sftp_mkdir,
             sftp::sftp_rename,
@@ -781,6 +805,7 @@ pub fn run() {
             sftp::sftp_upload,
             sftp::sftp_remote_copy,
             sftp::ssh_remote_find,
+            sftp::ssh_checksum,
             sftp::ssh_remote_archive,
             sftp::ssh_remote_extract,
             sftp::transfer_cancel,
@@ -793,6 +818,7 @@ pub fn run() {
             ftp::ftp_disconnect,
             ftp::ftp_home,
             ftp::ftp_list,
+            ftp::ftp_checksum,
             ftp::ftp_mkdir,
             ftp::ftp_rename,
             ftp::ftp_remove,
@@ -827,18 +853,62 @@ pub fn run() {
             webdav::webdav_download,
             webdav::webdav_upload,
             vnc::vnc_connect,
+            vnc::vnc_trust_cert,
             vnc::vnc_disconnect,
             vnc::vnc_pointer,
             vnc::vnc_key,
             vnc::vnc_clipboard,
+            vnc::vnc_resize,
             vnc::vnc_request_refresh,
+            vnc::vnc_set_clipboard,
             vnc::vnc_set_view_only,
+            vnc::vnc_set_quality,
+            vnc::vnc_attach,
             rdp::rdp_connect,
             rdp::rdp_trust_cert,
             rdp::rdp_disconnect,
             rdp::rdp_pointer,
             rdp::rdp_key,
+            rdp::rdp_unicode_key,
+            rdp::rdp_type_text,
+            rdp::rdp_sync_locks,
+            rdp::rdp_release_all,
             rdp::rdp_set_view_only,
+            rdp::rdp_resize,
+            rdp::rdp_set_monitors,
+            rdp::rdp_clipboard_send,
+            rdp::rdp_set_clipboard,
+            rdp::rdp_set_audio_muted,
+            rdp::rdp_attach,
+            rdp::rdp_ws_attach,
+            rdp::rdp_repaint,
+            rdp::rdp_set_output_visible,
+            rdp::rdp_embedded_engine,
+            rdp::rdp_add_mirror,
+            rdp::rdp_remove_mirror,
+            rdp::rdp_repaint_mirror,
+            rdp::desktop_record_open,
+            rdp::desktop_record_write,
+            rdp::desktop_record_close,
+            rdp::desktop_list_monitors,
+            rdp::desktop_fullscreen_monitor,
+            rdp::desktop_open_monitor_window,
+            rdp::desktop_close_monitor_windows,
+            rdp::desktop_set_keyboard_grab,
+            rdp::rdp_type_stored_secret,
+            rdp::rdp_lock_and_disconnect,
+            rdp::desktop_clipboard_read,
+            rdp::desktop_clipboard_write,
+            rdp::desktop_clipboard_write_png,
+            rdp::desktop_default_capture_dir,
+            rdp::desktop_resolve_capture_path,
+            rdp::desktop_save_bytes,
+            rdp::rdp_sync_os_clipboard,
+            rdp::rdp_record_start,
+            rdp::rdp_record_stop,
+            rdp::wol_wake,
+            rdp_native::rdp_native_available,
+            rdp_native::rdp_native_launch,
             forward::forward_start,
             forward::forward_stop,
             forward::forward_list,
@@ -887,6 +957,24 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Geçerli örneğin başını, ortasını veya sonunu bozarak aynı girdileri her koşuda üretir.
+    pub(crate) fn random_inputs(sample: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
+        use rand::{Rng, RngExt, SeedableRng, rngs::StdRng};
+        let mut rng = StdRng::seed_from_u64(0x5841_5841);
+        (0..512).map(move |i| {
+            let start = rng.random_range(0..=sample.len());
+            let mut input = sample[..start].to_vec();
+            if i % 3 != 0 {
+                let len = rng.random_range(1..=128);
+                input.resize(start + len, 0);
+                rng.fill_bytes(&mut input[start..]);
+                let end = rng.random_range(start..=sample.len());
+                input.extend_from_slice(&sample[end..]);
+            }
+            input
+        })
+    }
 
     #[test]
     fn tab_windows_close_only_themselves_and_main_closes_tab_windows() {
@@ -962,6 +1050,7 @@ mod tests {
             "ftp_disconnect",
             "vnc_disconnect",
             "rdp_disconnect",
+            "desktop_set_keyboard_grab",
             "set_quit_confirm",
             "app_quit",
             "app_show",
@@ -976,6 +1065,7 @@ mod tests {
             "local_open",
             "term_write",
             "term_write_raw",
+            "term_zmodem",
             "ssh_connect",
             "ssh_keygen",
             "ssh_copy_id",
@@ -1003,7 +1093,11 @@ mod tests {
             "rdp_trust_cert",
             "rdp_pointer",
             "rdp_key",
+            "rdp_type_stored_secret",
+            "rdp_lock_and_disconnect",
             "rdp_set_view_only",
+            "vnc_trust_cert",
+            "vnc_set_clipboard",
             "vnc_set_view_only",
             "unknown",
         ] {

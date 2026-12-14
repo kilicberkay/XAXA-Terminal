@@ -3,6 +3,8 @@
 
   const KEY_TYPES: { value: SshKeyType; label: string; file: string }[] = [
     { value: "ed25519", label: "Ed25519", file: "id_xaxa_ed25519" },
+    { value: "ed25519-sk", label: "FIDO2 Ed25519", file: "id_ed25519_sk" },
+    { value: "ecdsa-sk", label: "FIDO2 ECDSA", file: "id_ecdsa_sk" },
     { value: "rsa-3072", label: "RSA 3072", file: "id_rsa" },
     { value: "rsa-4096", label: "RSA 4096", file: "id_rsa" },
     { value: "ecdsa-p256", label: "ECDSA P-256", file: "id_ecdsa" },
@@ -51,7 +53,7 @@
     form.busy = true;
     try {
       form.generated = await api.sshKeygen(form.keyName.trim(), form.keyPass || null, form.keyType);
-      onkey(form.generated.privatePath);
+      if (!form.keyType.endsWith("-sk")) onkey(form.generated.privatePath);
       form.keyPass = "";
       form.open = false;
       toast(t("profile.keyCreated"), "success");
@@ -69,7 +71,7 @@
 
 {#if form.open}
   <div class="mt-2 space-y-2 rounded-lg border border-line bg-wash p-3">
-    <p class="help mt-0">{t("profile.generateHelp")}</p>
+    <p class="help mt-0">{t(form.keyType.endsWith("-sk") ? "profile.fidoHelp" : "profile.generateHelp")}</p>
     <div>
       <label class="label" for="pf-keytype">{t("profile.keyType")}</label>
       <select
@@ -114,6 +116,10 @@
     </div>
     <p class="font-mono break-all text-fg-2 select-text" dir="ltr">{form.generated.publicKey}</p>
     <p class="font-mono text-muted" dir="ltr">{form.generated.fingerprint}</p>
+    {#if form.generated.publicKey.startsWith("sk-")}
+      <p class="help">{t("profile.fidoHelp")}</p>
+      <p class="font-mono break-all select-text" dir="ltr">{form.generated.privatePath}</p>
+    {/if}
     <p class="help">{t("profile.publicKeyHelp")}</p>
   </div>
 {/if}

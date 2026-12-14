@@ -13,6 +13,7 @@
   "tabs.forwards": "端口转发",
   "tabs.broadcasting": "多窗格同步输入已启用",
   "tabs.activity": "新活动",
+  "tabs.progress": "进度",
   "tabs.confirmCloseTitle": "关闭活动会话？",
   "tabs.confirmCloseBody": "仍有正在运行的终端或 SSH 会话。仍要关闭吗？",
   "tabs.allTabs": "所有标签页",

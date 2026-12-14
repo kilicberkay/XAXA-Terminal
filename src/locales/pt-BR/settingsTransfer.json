@@ -5,6 +5,7 @@
   "settingsTransfer.limitDown": "Limite de download (KiB/s)",
   "settingsTransfer.limitUp": "Limite de upload (KiB/s)",
   "settingsTransfer.limitHelp": "0 = ilimitado. O limite é compartilhado por todas as transferências e aplicado na hora.",
+  "settingsTransfer.preserveLinks": "Preservar links simbólicos relativos seguros localmente e via SFTP",
   "settingsTransfer.overwrite": "Se o destino já existir",
   "settingsTransfer.policy.ask": "Perguntar",
   "settingsTransfer.policy.overwrite": "Sobrescrever",

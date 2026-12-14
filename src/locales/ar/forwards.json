@@ -12,7 +12,7 @@
   "forwards.kindLocal": "محلي (-L)",
   "forwards.kindDynamic": "SOCKS ديناميكي (-D)",
   "forwards.localHelp": "يوجّه منفذًا على هذا الحاسوب إلى عنوان وجهة عبر خادم SSH (مثلًا للوصول إلى قاعدة بيانات بعيدة محليًا).",
-  "forwards.dynamicHelp": "يفتح وكيل SOCKS5 محليًا؛ تخرج حركة المرور من المتصفحات والتطبيقات عبر خادم SSH.",
+  "forwards.dynamicHelp": "يفتح وكيل SOCKS5 / HTTP CONNECT محليًا؛ تخرج حركة المرور من المتصفحات والتطبيقات عبر خادم SSH.",
   "forwards.bindHost": "عنوان الاستماع",
   "forwards.bindPort": "المنفذ المحلي",
   "forwards.destHost": "عنوان الوجهة",

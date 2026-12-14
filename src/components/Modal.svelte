@@ -61,7 +61,7 @@
   aria-label={title}
   aria-labelledby="{uid}-title"
   aria-describedby={describedby}
-  class="modal m-auto w-[calc(100%-2rem)] {width} overflow-hidden rounded-xl border border-line bg-surface p-0 text-fg backdrop:bg-black/40 backdrop:backdrop-blur-[2px] dark:backdrop:bg-black/60"
+  class="modal m-auto w-[calc(100%-2rem)] {width} overflow-hidden whitespace-normal rounded-xl border border-line bg-surface p-0 text-fg backdrop:bg-black/40 backdrop:backdrop-blur-[2px] dark:backdrop:bg-black/60"
   onpointerdown={(e) => (backdropDown = e.target === dialog)}
   onclick={(e) => {
     if (backdropDown && e.target === dialog) requestClose();

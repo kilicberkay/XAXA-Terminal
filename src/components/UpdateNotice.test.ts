@@ -76,6 +76,7 @@ describe("UpdateNotice", () => {
     updates.checking = false;
     updates.phase = "idle";
     updates.progress = null;
+    updates.newer = null;
     updates.dialogOpen = false;
     updates.managed = false;
     updates.packaged = false;
@@ -241,6 +242,33 @@ describe("UpdateNotice", () => {
     for (const sel of ["img", "script", "b", "a"]) expect(dialog()!.querySelector(sel)).toBeNull();
   });
 
+  it("Markdown release notes lose their markup", async () => {
+    await openWith({ body: "### File transfer\n- **Resume** uploads\n- See [docs](https://example.com/very/long/path)" });
+    expect(dialog()!.querySelector("pre")!.textContent).toBe("File transfer\n• Resume uploads\n• See docs");
+  });
+
+  it("follows a replaced update: version and notes change in the open dialog", async () => {
+    await openWith();
+    updates.available = fakeUpdate({ version: "1.3.0", body: "- Newer fixes" }).u;
+    await tick();
+    expect(dialog()!.open).toBe(true);
+    expect(within(dialog()!).getByText("v1.3.0")).toBeTruthy();
+    expect(dialog()!.querySelector("pre")!.textContent).toBe("• Newer fixes");
+  });
+
+  it("installed with a newer release out: says it is offered after the restart", async () => {
+    await openWith();
+    updates.phase = "installed";
+    await tick();
+    const status = within(dialog()!).getByRole("status");
+    expect(status.textContent?.trim()).toBe("Update installed. Restart to apply it.");
+    updates.newer = "10.0.0";
+    await tick();
+    expect(status.textContent?.trim()).toBe(
+      "Update installed. Restart to apply it. A newer version (v10.0.0) is also available; it will be offered after the restart.",
+    );
+  });
+
   it("the restart warning shows the number of open connections", async () => {
     app.connections = {
       a: { label: "web", profileId: null, status: "connected" },
@@ -273,8 +301,8 @@ describe("UpdateNotice", () => {
     ctl.emit({ event: "Started", data: { contentLength: 1000 } });
     ctl.emit({ event: "Progress", data: { chunkLength: 250 } });
     await tick();
-    const bar = d.getByRole("progressbar", { name: "Download progress" }) as HTMLProgressElement;
-    expect(bar.value).toBe(0.25);
+    const bar = d.getByRole("progressbar", { name: "Download progress" });
+    expect(bar.getAttribute("aria-valuenow")).toBe("25");
     expect(d.getByRole("status").textContent?.trim()).toBe("Downloading: 25%");
 
     ctl.emit({ event: "Progress", data: { chunkLength: 755 } });
@@ -300,7 +328,7 @@ describe("UpdateNotice", () => {
     ctl.emit({ event: "Progress", data: { chunkLength: 500 } });
     await tick();
     expect(screen.getByRole("status").textContent?.trim()).toBe("Downloading…");
-    expect(screen.getByRole("progressbar").hasAttribute("value")).toBe(false);
+    expect(screen.getByRole("progressbar").hasAttribute("aria-valuenow")).toBe(false);
   });
 
   it("reports a download/install error and allows retrying", async () => {

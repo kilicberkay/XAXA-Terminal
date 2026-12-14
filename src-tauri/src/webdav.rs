@@ -32,6 +32,9 @@ const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
   <d:prop>
     <d:resourcetype/>
     <d:getcontentlength/>
+    <d:quota-available-bytes/>
+    <d:quota-used-bytes/>
+    <d:getetag/>
     <d:getlastmodified/>
   </d:prop>
 </d:propfind>"#;
@@ -226,14 +229,25 @@ fn href_to_virtual_path(href: &str, base_path: &str) -> Option<String> {
     }
 }
 
+#[derive(Default, Serialize)]
+pub struct DavListing {
+    entries: Vec<FileEntry>,
+    available: Option<u64>,
+    used: Option<u64>,
+    etags: HashMap<String, String>,
+}
+
 pub(crate) fn parse_propfind_xml(
     xml: &str,
     base_path: &str,
     requested_dir: &str,
-) -> CmdResult<Vec<FileEntry>> {
+) -> CmdResult<DavListing> {
     let req_norm = normalize_virtual_path(requested_dir)?;
     let mut reader = Reader::from_str(xml);
-    let mut entries = Vec::new();
+    let mut result = DavListing::default();
+    let mut available = String::new();
+    let mut used = String::new();
+    let mut etag = String::new();
 
     let mut in_response = false;
     let mut in_resourcetype = false;
@@ -253,6 +267,9 @@ pub(crate) fn parse_propfind_xml(
                         in_response = true;
                         in_resourcetype = false;
                         cur_href.clear();
+                        available.clear();
+                        used.clear();
+                        etag.clear();
                         cur_is_dir = false;
                         cur_size.clear();
                         cur_mtime.clear();
@@ -285,8 +302,12 @@ pub(crate) fn parse_propfind_xml(
                         let href_trimmed = cur_href.trim();
                         if !href_trimmed.is_empty()
                             && let Some(vpath) = href_to_virtual_path(href_trimmed, base_path)
-                            && vpath != req_norm
                         {
+                            if vpath == req_norm {
+                                result.available = available.trim().parse().ok();
+                                result.used = used.trim().parse().ok();
+                                continue;
+                            }
                             let name = vpath
                                 .trim_end_matches('/')
                                 .rsplit('/')
@@ -294,7 +315,10 @@ pub(crate) fn parse_propfind_xml(
                                 .unwrap_or("")
                                 .to_string();
                             if !name.is_empty() {
-                                entries.push(FileEntry {
+                                if !etag.trim().is_empty() {
+                                    result.etags.insert(vpath.clone(), etag.trim().to_string());
+                                }
+                                result.entries.push(FileEntry {
                                     name,
                                     path: vpath,
                                     kind: if cur_is_dir {
@@ -327,6 +351,9 @@ pub(crate) fn parse_propfind_xml(
             Ok(Event::Text(e)) if in_response => {
                 let text = e.xml10_content();
                 match field.as_str() {
+                    "quota-available-bytes" => available.push_str(&text),
+                    "quota-used-bytes" => used.push_str(&text),
+                    "getetag" => etag.push_str(&text),
                     "href" => cur_href.push_str(&text),
                     "getcontentlength" => cur_size.push_str(&text),
                     "getlastmodified" => cur_mtime.push_str(&text),
@@ -334,6 +361,7 @@ pub(crate) fn parse_propfind_xml(
                 }
             }
             Ok(Event::GeneralRef(e)) if in_response => match field.as_str() {
+                "getetag" => push_xml_ref(&mut etag, &e),
                 "href" => push_xml_ref(&mut cur_href, &e),
                 "getcontentlength" => push_xml_ref(&mut cur_size, &e),
                 "getlastmodified" => push_xml_ref(&mut cur_mtime, &e),
@@ -345,8 +373,8 @@ pub(crate) fn parse_propfind_xml(
         }
     }
 
-    sort_entries(&mut entries);
-    Ok(entries)
+    sort_entries(&mut result.entries);
+    Ok(result)
 }
 
 // ---------- HTTP execution ----------
@@ -507,7 +535,7 @@ pub async fn webdav_list(
     state: State<'_, WebDavManager>,
     conn_id: String,
     path: String,
-) -> CmdResult<Vec<FileEntry>> {
+) -> CmdResult<DavListing> {
     let conn = state.get(&conn_id)?;
     let url = conn.url_for(&path, true)?;
     let mut headers = conn.base_headers()?;
@@ -592,30 +620,67 @@ pub async fn webdav_rename(
     from: String,
     to: String,
 ) -> CmdResult<()> {
-    let conn = state.get(&conn_id)?;
-    let from_url = conn.url_for(&from, false)?;
-    let to_url = conn.url_for(&to, false)?;
-    let mut headers = conn.base_headers()?;
-    headers.insert(
-        HeaderName::from_static("destination"),
-        HeaderValue::from_str(to_url.as_str()).map_err(|e| e.to_string())?,
-    );
-    headers.insert(
-        HeaderName::from_static("overwrite"),
-        HeaderValue::from_static("T"),
-    );
+    state.get(&conn_id)?.move_to(&from, &to).await
+}
 
-    let mv = Method::from_bytes(b"MOVE").expect("valid HTTP method");
-    let resp = conn
-        .client
-        .request(mv, from_url)
-        .headers(headers)
-        .send()
-        .await
-        .map_err(|e| format!("WebDAV rename failed: {e}"))?;
-    let status = resp.status();
-    if !status.is_success() {
-        return Err(format_status_error("MOVE", status));
+impl WebDavConnection {
+    /// MOVE with `Overwrite: F`: the file manager resolves name conflicts itself before it renames, so an entry
+    /// that appeared at the target after the listing is reported instead of silently replaced (a folder target
+    /// would lose its whole tree).
+    async fn move_to(&self, from: &str, to: &str) -> CmdResult<()> {
+        let from_url = self.url_for(from, false)?;
+        let to_url = self.url_for(to, false)?;
+        let mut headers = self.base_headers()?;
+        headers.insert(
+            HeaderName::from_static("destination"),
+            HeaderValue::from_str(to_url.as_str()).map_err(|e| e.to_string())?,
+        );
+        headers.insert(
+            HeaderName::from_static("overwrite"),
+            HeaderValue::from_static("F"),
+        );
+
+        let mv = Method::from_bytes(b"MOVE").expect("valid HTTP method");
+        let resp = self
+            .client
+            .request(mv, from_url)
+            .headers(headers)
+            .send()
+            .await
+            .map_err(|e| format!("WebDAV rename failed: {e}"))?;
+        match resp.status() {
+            StatusCode::PRECONDITION_FAILED => Err("err.fs.exists".into()),
+            status if status.is_success() => Ok(()),
+            status => Err(format_status_error("MOVE", status)),
+        }
+    }
+}
+
+fn response_etag(resp: &reqwest::Response) -> Option<String> {
+    resp.headers()
+        .get(reqwest::header::ETAG)?
+        .to_str()
+        .ok()
+        .map(str::to_owned)
+}
+
+fn condition(headers: &mut HeaderMap, etag: Option<&str>) -> CmdResult<()> {
+    use reqwest::header::{IF_MATCH, IF_NONE_MATCH};
+    match etag {
+        None => (),
+        Some("") => {
+            headers.insert(IF_NONE_MATCH, HeaderValue::from_static("*"));
+        }
+        Some(tag) => {
+            let quoted = tag.strip_prefix('"').and_then(|s| s.strip_suffix('"'));
+            if !quoted.is_some_and(|s| s.bytes().all(|b| b == b'!' || (0x23..=0x7e).contains(&b))) {
+                return Err("err.editor.conflict".into());
+            }
+            headers.insert(
+                IF_MATCH,
+                HeaderValue::from_str(tag).map_err(|_| "err.editor.conflict")?,
+            );
+        }
     }
     Ok(())
 }
@@ -625,7 +690,7 @@ pub async fn webdav_read_text(
     state: State<'_, WebDavManager>,
     conn_id: String,
     path: String,
-) -> CmdResult<String> {
+) -> CmdResult<(String, Option<String>)> {
     let conn = state.get(&conn_id)?;
     let url = conn.url_for(&path, false)?;
     let headers = conn.base_headers()?;
@@ -640,7 +705,8 @@ pub async fn webdav_read_text(
     if !status.is_success() {
         return Err(format_status_error("GET", status));
     }
-    read_capped_text(resp, "WebDAV").await
+    let etag = response_etag(&resp);
+    Ok((read_capped_text(resp, "WebDAV").await?, etag))
 }
 
 #[tauri::command]
@@ -649,10 +715,12 @@ pub async fn webdav_write_text(
     conn_id: String,
     path: String,
     content: String,
-) -> CmdResult<()> {
+    etag: Option<String>,
+) -> CmdResult<Option<String>> {
     let conn = state.get(&conn_id)?;
     let url = conn.url_for(&path, false)?;
-    let headers = conn.base_headers()?;
+    let mut headers = conn.base_headers()?;
+    condition(&mut headers, etag.as_deref())?;
     let resp = conn
         .client
         .request(Method::PUT, url)
@@ -662,10 +730,13 @@ pub async fn webdav_write_text(
         .await
         .map_err(|e| format!("WebDAV write failed: {e}"))?;
     let status = resp.status();
+    if status == StatusCode::PRECONDITION_FAILED {
+        return Err("err.editor.conflict".into());
+    }
     if !status.is_success() {
         return Err(format_status_error("PUT", status));
     }
-    Ok(())
+    Ok(response_etag(&resp))
 }
 
 #[tauri::command]
@@ -709,21 +780,137 @@ pub async fn webdav_download(
     .await
 }
 
+const DAV_CHUNK: u64 = 10 * 1024 * 1024;
+
+fn upload_collection(destination: &Url) -> Option<Url> {
+    let (prefix, rest) = destination.path().split_once("/remote.php/dav/files/")?;
+    let (user, file) = rest.split_once('/')?;
+    if user.is_empty() || file.is_empty() {
+        return None;
+    }
+    let mut url = destination.clone();
+    url.set_path(&format!(
+        "{prefix}/remote.php/dav/uploads/{user}/xaxa-{}",
+        Uuid::new_v4()
+    ));
+    Some(url)
+}
+
+struct DavUpload {
+    conn: Arc<WebDavConnection>,
+    collection: Option<Url>,
+}
+
+impl Drop for DavUpload {
+    fn drop(&mut self) {
+        if let Some(url) = self.collection.take()
+            && let Ok(headers) = self.conn.base_headers()
+        {
+            let request = self.conn.client.delete(url).headers(headers);
+            tokio::spawn(async move {
+                let _ = request.send().await;
+            });
+        }
+    }
+}
+
+async fn chunk_upload(
+    conn: Arc<WebDavConnection>,
+    collection: Url,
+    destination: &Url,
+    mut file: tokio::fs::File,
+    total: u64,
+    mtime: Option<&HeaderValue>,
+    progress: impl Fn(u64),
+) -> CmdResult<()> {
+    use tokio::io::AsyncReadExt;
+    let mut headers = conn.base_headers()?;
+    headers.insert(
+        "destination",
+        HeaderValue::from_str(destination.as_str()).map_err(|e| e.to_string())?,
+    );
+    headers.insert("oc-total-length", total.into());
+    let response = conn
+        .client
+        .request(Method::from_bytes(b"MKCOL").unwrap(), collection.clone())
+        .headers(headers.clone())
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if response.status() != StatusCode::CREATED {
+        return Err(format_status_error("MKCOL", response.status()));
+    }
+    let mut pending = DavUpload {
+        conn: conn.clone(),
+        collection: Some(collection.clone()),
+    };
+    let part = |name: &str| {
+        let mut url = collection.clone();
+        url.path_segments_mut().expect("HTTP").push(name);
+        url
+    };
+    let mut done = 0;
+    for number in 1..=total.div_ceil(DAV_CHUNK) {
+        let size = (total - done).min(DAV_CHUNK);
+        let mut data = vec![0; size as usize];
+        file.read_exact(&mut data)
+            .await
+            .map_err(|e| e.to_string())?;
+        let response = conn
+            .client
+            .put(part(&format!("{number:05}")))
+            .headers(headers.clone())
+            .body(data)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !response.status().is_success() {
+            return Err(format_status_error("PUT", response.status()));
+        }
+        done += size;
+        if done < total {
+            progress(done);
+        }
+    }
+    headers.insert("overwrite", HeaderValue::from_static("F"));
+    if let Some(time) = mtime {
+        headers.insert("x-oc-mtime", time.clone());
+    }
+    let response = conn
+        .client
+        .request(Method::from_bytes(b"MOVE").unwrap(), part(".file"))
+        .headers(headers)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    match response.status() {
+        StatusCode::PRECONDITION_FAILED => Err("err.fs.exists".into()),
+        StatusCode::CREATED | StatusCode::NO_CONTENT | StatusCode::OK => {
+            pending.collection = None;
+            progress(total);
+            Ok(())
+        }
+        status => Err(format_status_error("MOVE", status)),
+    }
+}
+
 #[tauri::command]
 pub async fn webdav_upload(
     app: AppHandle,
     state: State<'_, WebDavManager>,
-    transfers: State<'_, SftpState>,
     conn_id: String,
     local_path: String,
     remote_path: String,
     transfer_id: String,
+    etag: Option<String>,
 ) -> CmdResult<()> {
     let local = require_absolute(&local_path)?;
     let conn = state.get(&conn_id)?;
     let url = conn.url_for(&remote_path, false)?;
     let mut headers = conn.base_headers()?;
+    condition(&mut headers, etag.as_deref())?;
 
+    let transfers = app.state::<SftpState>();
     run_cancellable(&transfers, &transfer_id, async {
         let file = tokio::fs::File::open(&local)
             .await
@@ -732,6 +919,14 @@ pub async fn webdav_upload(
             .metadata()
             .await
             .map_err(|e| format!("Failed to stat local file: {e}"))?;
+        if !meta.is_file() {
+            return Err("err.fs.invalidPath".into());
+        }
+        if let Ok(modified) = meta.modified()
+            && let Ok(time) = modified.duration_since(std::time::UNIX_EPOCH)
+        {
+            headers.insert("x-oc-mtime", time.as_secs().into());
+        }
         let total = meta.len();
         let current = local
             .file_name()
@@ -746,6 +941,23 @@ pub async fn webdav_upload(
 
         emit_progress(&app, &transfer_id, 0, total, &current);
 
+        // MOVE koşulları kaynağa uygulanır. Mevcut hedefin ETag denetimi için PUT kullan.
+        if etag.as_deref() == Some("")
+            && total > DAV_CHUNK
+            && total.div_ceil(DAV_CHUNK) <= 10000
+            && let Some(collection) = upload_collection(&url)
+        {
+            return chunk_upload(
+                conn.clone(),
+                collection,
+                &url,
+                file,
+                total,
+                headers.get("x-oc-mtime"),
+                |done| emit_progress(&app, &transfer_id, done, total, &current),
+            )
+            .await;
+        }
         let resp = conn
             .client
             .request(Method::PUT, url)
@@ -755,6 +967,9 @@ pub async fn webdav_upload(
             .await
             .map_err(|e| format!("WebDAV upload failed: {e}"))?;
         let status = resp.status();
+        if status == StatusCode::PRECONDITION_FAILED {
+            return Err("err.fs.exists".into());
+        }
         if !status.is_success() {
             return Err(format_status_error("PUT", status));
         }
@@ -767,6 +982,105 @@ pub async fn webdav_upload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn nextcloud_chunks_keep_destination_and_refuse_overwrite() {
+        install_rustls_provider();
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let log = seen.clone();
+        let base = crate::net::http_stub(move |head| {
+            log.lock().unwrap().push(head.to_ascii_lowercase());
+            (201, String::new())
+        })
+        .await;
+        let conn = Arc::new(WebDavConnection {
+            client: Client::new(),
+            origin: Url::parse(&base).unwrap(),
+            base_path: String::new(),
+            auth_header: None,
+        });
+        assert!(upload_collection(&conn.origin).is_none());
+        let dest = conn
+            .url_for("/cloud/remote.php/dav/files/a b/dir/test", false)
+            .unwrap();
+        let collection = upload_collection(&dest).unwrap();
+        assert!(
+            collection
+                .path()
+                .starts_with("/cloud/remote.php/dav/uploads/a%20b/xaxa-")
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test");
+        std::fs::write(&path, b"test").unwrap();
+        let file = tokio::fs::File::open(path).await.unwrap();
+        chunk_upload(conn, collection, &dest, file, 4, None, |n| assert_eq!(n, 4))
+            .await
+            .unwrap();
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[0].starts_with("mkcol "));
+        assert!(requests[1].contains("/00001 http"));
+        assert!(requests[2].contains("/.file http") && requests[2].contains("overwrite: f"));
+        assert!(requests.iter().all(
+            |r| r.contains(&format!("destination: {dest}")) && r.contains("oc-total-length: 4")
+        ));
+    }
+
+    async fn move_against(status: u16) -> (CmdResult<()>, String) {
+        install_rustls_provider();
+        let seen = Arc::new(StdMutex::new(String::new()));
+        let log = seen.clone();
+        let base = crate::net::http_stub(move |head| {
+            *log.lock().unwrap() = head.to_ascii_lowercase();
+            (status, String::new())
+        })
+        .await;
+        let conn = WebDavConnection {
+            client: Client::new(),
+            origin: Url::parse(&base).unwrap(),
+            base_path: String::new(),
+            auth_header: None,
+        };
+        let res = conn.move_to("/docs/a", "/docs/b").await;
+        let head = seen.lock().unwrap().clone();
+        (res, head)
+    }
+
+    #[tokio::test]
+    async fn move_never_overwrites_and_reports_an_existing_target() {
+        let (res, head) = move_against(412).await;
+        assert!(head.starts_with("move /docs/a "), "{head}");
+        assert!(head.contains("overwrite: f\r\n"), "{head}");
+        assert!(head.contains("destination: http://127.0.0.1:"), "{head}");
+        assert_eq!(res.unwrap_err(), "err.fs.exists");
+        assert!(move_against(201).await.0.is_ok());
+        assert!(move_against(500).await.0.unwrap_err().contains("HTTP 500"));
+    }
+
+    #[test]
+    fn dav_write_preconditions() {
+        let mut headers = HeaderMap::new();
+        condition(&mut headers, Some("")).unwrap();
+        assert_eq!(headers["if-none-match"], "*");
+        let mut headers = HeaderMap::new();
+        condition(&mut headers, Some("\"abc\"")).unwrap();
+        assert_eq!(headers["if-match"], "\"abc\"");
+        for bad in ["*", "W/\"abc\"", "\"a\", \"b\"", "\"a\r\nb\""] {
+            assert!(condition(&mut headers, Some(bad)).is_err());
+        }
+    }
+
+    #[test]
+    fn propfind_quota_and_etags() {
+        let xml = r#"<multistatus>
+        <response><href>/</href><quota-available-bytes>0</quota-available-bytes><quota-used-bytes>1024</quota-used-bytes></response>
+        <response><href>/a</href><getetag>&quot;abc&quot;</getetag><quota-available-bytes>9999</quota-available-bytes></response>
+        </multistatus>"#;
+        let result = parse_propfind_xml(xml, "", "/").unwrap();
+        assert_eq!(result.available, Some(0));
+        assert_eq!(result.used, Some(1024));
+        assert_eq!(result.etags["/a"], "\"abc\"");
+    }
 
     #[test]
     fn propfind_parses_nextcloud_lowercase_d_prefix() {
@@ -802,7 +1116,9 @@ mod tests {
   </d:response>
 </d:multistatus>"#;
 
-        let entries = parse_propfind_xml(xml, "/remote.php/dav/files/alice", "/Docs").unwrap();
+        let entries = parse_propfind_xml(xml, "/remote.php/dav/files/alice", "/Docs")
+            .unwrap()
+            .entries;
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].name, "Sub Folder");
         assert_eq!(entries[0].path, "/Docs/Sub Folder");
@@ -830,7 +1146,7 @@ mod tests {
   </D:response>
 </D:multistatus>"#;
 
-        let entries = parse_propfind_xml(xml_upper, "", "/").unwrap();
+        let entries = parse_propfind_xml(xml_upper, "", "/").unwrap().entries;
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "notes.txt");
         assert_eq!(entries[0].path, "/notes.txt");
@@ -848,7 +1164,9 @@ mod tests {
   </response>
 </multistatus>"#;
 
-        let entries2 = parse_propfind_xml(xml_unprefixed, "/dav", "/").unwrap();
+        let entries2 = parse_propfind_xml(xml_unprefixed, "/dav", "/")
+            .unwrap()
+            .entries;
         assert_eq!(entries2.len(), 1);
         assert_eq!(entries2[0].name, "photos");
         assert_eq!(entries2[0].path, "/photos");

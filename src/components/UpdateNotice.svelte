@@ -4,7 +4,7 @@
   import { api } from "../lib/api";
   import { settings } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
-  import { autoCheck, downloadAndInstall, releaseUrl, restart, startAutoChecks, updates } from "../lib/updates.svelte";
+  import { autoCheck, downloadAndInstall, plainNotes, releaseUrl, restart, startAutoChecks, updates } from "../lib/updates.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -41,7 +41,7 @@
 {#if unlocked && settings.checkUpdates === null && (!updates.managed || updates.packaged)}
   <!-- Existing users are asked once; no request is sent until they answer -->
   <div
-    class="toast fixed end-4 bottom-10 z-50 w-80 max-w-[calc(100vw-2rem)] text-xs"
+    class="toast fixed end-4 bottom-10 z-50 w-80 max-w-[calc(100vw-2rem)] text-xs whitespace-normal"
     role="region"
     aria-labelledby="upd-consent-title"
   >
@@ -75,7 +75,8 @@
           <span class="label">{t("update.releaseNotes")}</span>
           <!-- Plain text: Svelte escapes it, HTML is not interpreted -->
           <pre
-            class="max-h-60 overflow-auto rounded-lg border border-line bg-wash p-3 font-sans text-xs leading-5 whitespace-pre-wrap text-fg-2">{u.body.trim()}</pre>
+            dir="auto"
+            class="max-h-60 overflow-auto rounded-lg border border-line bg-wash p-3 font-sans text-xs leading-5 break-words whitespace-pre-wrap text-fg-2">{plainNotes(u.body.trim())}</pre>
         </div>
       {/if}
       <p class="flex items-start gap-2 rounded-lg bg-accent-soft px-3 py-2 text-xs text-fg-2">
@@ -88,7 +89,19 @@
       </p>
       {#if updates.phase === "downloading"}
         <div class="space-y-1">
-          <progress class="w-full" max="1" value={updates.progress ?? undefined} aria-label={t("update.progress")}></progress>
+          <div
+            class="h-1 overflow-hidden rounded-full bg-line"
+            role="progressbar"
+            aria-label={t("update.progress")}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={updates.progress === null ? undefined : Math.round(updates.progress * 100)}
+          >
+            <div
+              class="h-full bg-primary-500 {updates.progress === null ? 'w-1/3 animate-pulse' : 'transition-[width]'}"
+              style:inline-size={updates.progress === null ? undefined : `${updates.progress * 100}%`}
+            ></div>
+          </div>
           <p class="text-xs text-muted" role="status">
             {updates.progress === null
               ? t("update.downloading")
@@ -98,7 +111,9 @@
       {:else if updates.phase === "ready"}
         <p class="text-xs text-success" role="status">{t("update.ready")}</p>
       {:else if updates.phase === "installed"}
-        <p class="text-xs text-success" role="status">{t("update.installed")}</p>
+        <p class="text-xs text-success" role="status">
+          {t("update.installed")}{#if updates.newer}{" "}{t("update.newerAfterRestart", { version: updates.newer })}{/if}
+        </p>
       {/if}
     </div>
     {#snippet footer()}

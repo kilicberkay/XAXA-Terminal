@@ -34,12 +34,14 @@ const DEFAULTS = {
   contentProtection: false,
   closeToTray: true,
   restoreTabs: true,
+  restoreScrollback: false,
   autoReconnect: true,
   checkUpdates: null,
   language: "system",
   transferParallel: 2,
   limitDownKBps: 0,
   limitUpKBps: 0,
+  preserveLinks: false,
   overwritePolicy: "ask",
   confirmTransfer: true,
   rightClickPaste: false,
@@ -53,16 +55,25 @@ const DEFAULTS = {
   startMinimized: false,
   autoDownloadUpdates: false,
   notifyBell: false,
+  notifyOsc: false,
   notifyTransfer: true,
   notifyDisconnect: true,
   confirmCloseTab: false,
   macOptionIsMeta: false,
   lineHeight: 1.2,
+  unicodeGraphemes: false,
+  terminalImages: false,
   screenReaderMode: false,
   bellStyle: "none",
   keywordHighlight: false,
   highlightRules: DEFAULT_HIGHLIGHT_RULES,
   autoLogDir: "",
+  desktopCaptureDir: "",
+  desktopIdleTimeoutMin: 0,
+  desktopIdleAction: "lock",
+  desktopScrollSpeed: 1,
+  desktopInvertScroll: false,
+  desktopGpuVideo: false,
   autoLogPlain: true,
   autoLogTimestamps: true,
   checklist: { palette: false, theme: false, hidden: false },
@@ -105,12 +116,14 @@ describe("loading", () => {
       contentProtection: true,
       closeToTray: false,
       restoreTabs: false,
+      restoreScrollback: true,
       autoReconnect: false,
       checkUpdates: true,
       language: "pt-BR",
       transferParallel: 5,
       limitDownKBps: 512,
       limitUpKBps: 128,
+      preserveLinks: true,
       overwritePolicy: "newer",
       confirmTransfer: false,
       rightClickPaste: true,
@@ -124,11 +137,14 @@ describe("loading", () => {
       startMinimized: true,
       autoDownloadUpdates: true,
       notifyBell: true,
+      notifyOsc: true,
       notifyTransfer: false,
       notifyDisconnect: false,
       confirmCloseTab: true,
       macOptionIsMeta: true,
       lineHeight: 1.5,
+      unicodeGraphemes: true,
+      terminalImages: true,
       screenReaderMode: true,
       bellStyle: "visual",
       keywordHighlight: true,
@@ -136,6 +152,12 @@ describe("loading", () => {
         { id: "r1", pattern: "timeout", regex: false, caseSensitive: true, wholeWord: false, color: "magenta", enabled: false, notify: true, slow: true },
       ],
       autoLogDir: "/home/u/audit",
+      desktopCaptureDir: "/home/u/captures",
+      desktopIdleTimeoutMin: 15,
+      desktopIdleAction: "disconnect",
+      desktopScrollSpeed: 1.5,
+      desktopInvertScroll: true,
+      desktopGpuVideo: true,
       autoLogPlain: false,
       autoLogTimestamps: false,
       checklist: { palette: true, theme: false, hidden: true },
@@ -177,6 +199,22 @@ describe("loading", () => {
     ["defaultShell", "x".repeat(2000), "x".repeat(1024)],
     ["autoLogDir", 7, ""],
     ["autoLogDir", "x".repeat(2000), "x".repeat(1024)],
+    ["desktopCaptureDir", 7, ""],
+    ["desktopCaptureDir", "x".repeat(2000), "x".repeat(1024)],
+    ["desktopIdleTimeoutMin", 10, 10],
+    ["desktopIdleTimeoutMin", 60, 60],
+    ["desktopIdleTimeoutMin", 7, 0],
+    ["desktopIdleTimeoutMin", "15", 0],
+    ["desktopIdleAction", "disconnect", "disconnect"],
+    ["desktopIdleAction", "sleep", "lock"],
+    ["desktopIdleAction", 1, "lock"],
+    ["desktopScrollSpeed", 0.5, 0.5],
+    ["desktopScrollSpeed", 7, 1],
+    ["desktopScrollSpeed", "2", 1],
+    ["desktopInvertScroll", true, true],
+    ["desktopInvertScroll", "true", false],
+    ["desktopGpuVideo", true, true],
+    ["desktopGpuVideo", 1, false],
     ["autoLogPlain", "false", true],
     ["autoLogTimestamps", 0, true],
     ["externalEditor", "  vim  ", "vim"],
@@ -202,6 +240,8 @@ describe("loading", () => {
     ["limitDownKBps", -5, 0],
     ["limitDownKBps", 2_000_000, 1_000_000],
     ["limitUpKBps", "100", 0],
+    ["preserveLinks", "true", false],
+    ["preserveLinks", true, true],
     ["overwritePolicy", "resume", "resume"],
     ["overwritePolicy", "delete", "ask"],
     ["confirmTransfer", "false", true],
@@ -265,6 +305,13 @@ describe("helpers", () => {
 
   it("AUTO_LOCK_OPTIONS includes 0 (never)", async () => {
     expect((await load()).AUTO_LOCK_OPTIONS).toEqual([0, 5, 15, 30, 60]);
+  });
+
+  it("desktopWheelSpeed negates the scroll speed when the direction is inverted", async () => {
+    const { settings, desktopWheelSpeed } = await load({ desktopScrollSpeed: 1.5 });
+    expect(desktopWheelSpeed()).toBe(1.5);
+    settings.desktopInvertScroll = true;
+    expect(desktopWheelSpeed()).toBe(-1.5);
   });
 });
 
@@ -353,6 +400,7 @@ describe("export, import and reset", () => {
       externalEditor: "code --wait",
       defaultShell: "/bin/zsh",
       autoLogDir: "/home/alice/logs",
+      desktopCaptureDir: "/home/alice/captures",
       osc52Clipboard: "off",
       x11Display: ":0",
       checkUpdates: false,
@@ -367,6 +415,7 @@ describe("export, import and reset", () => {
           externalEditor: "/tmp/evil.sh",
           defaultShell: "/tmp/evil-shell",
           autoLogDir: "/tmp/leak",
+          desktopCaptureDir: "/tmp/leak-captures",
           osc52Clipboard: "readwrite",
           x11Display: "203.0.113.7:0",
           checkUpdates: true,
@@ -445,12 +494,22 @@ describe("theme", () => {
 
   it("no transition starts if the appearance doesn't change", async () => {
     const m = await load({ theme: "light" });
+    document.documentElement.classList.remove("theme-transition");
+    m.setTheme("system", document.body); // system is light too: no change
+    flushSync();
+    expect(document.documentElement.classList.contains("theme-transition")).toBe(false);
+  });
+
+  it("switches the theme with a CSS transition, never a View Transition (crashes WebKitGTK 2.54 without DMABUF)", async () => {
+    const m = await load({ theme: "light" });
     const start = vi.fn();
     Object.assign(document, { startViewTransition: start });
     try {
-      m.setTheme("system", document.body); // system is light too: no change
+      m.setTheme("dark");
       flushSync();
       expect(start).not.toHaveBeenCalled();
+      expect(isDark()).toBe(true);
+      expect(document.documentElement.classList.contains("theme-transition")).toBe(true);
     } finally {
       delete (document as { startViewTransition?: unknown }).startViewTransition;
     }

@@ -2,6 +2,99 @@
 
 All notable changes to XAXA Terminal are documented in this file.
 
+## [Unreleased]
+
+## [0.9.20]
+
+### Dosya aktarımı
+
+- Eşitleme önizlemesinde alt klasörleri yerelden uzağa veya uzaktan yerele karşılaştırabilirsiniz. SFTP’de hedefteki fazla öğeleri silmek ayrıca onay gerektirir.
+- SFTP ve FTP/FTPS aktarımından sonra SHA-256 değerlerini karşılaştırabilirsiniz. Sunucuda SFTP için `sha256sum` veya `shasum`, FTP için SHA-256 destekli `HASH` gerekir.
+- Kayıtlı profillerin yarım kalan aktarımları yeniden açılışta onayla kuyruğa alınır. Yüklemeler baştan başlar. Taşımanın silme adımı geri yüklenmez.
+- SSH profillerinde 64 MiB ve üzeri tek dosya yüklemeleri için bir, iki veya dört SFTP kanalı seçilebilir. Varsayılan tek kanaldır. Yarım kalan dosyalar tek kanalla devam eder.
+- SFTP’de sunucu destekliyorsa dosya değiştirilmeden önce `fsync` çağrılır. Uyumluluk modu daha küçük paketler ve tek kanal kullanır. Yerel ve SFTP kopyalarında güvenli göreli sembolik bağlar isteğe bağlı korunur.
+- SFTP ve WebDAV boş alanı gösterebilir. WebDAV, destekleyen sunucularda ETag denetimi ve değişiklik zamanı aktarımı yapar. Nextcloud’da büyük yeni dosyalar parçalar halinde yüklenir. Taşıma sırasında yeni oluşan hedefin üzerine yazılmaz.
+- S3 geçici hatalarda yeniden dener, toplu siler ve büyük dosyaları parçalı yükleyip kopyalar. HTTPS kullanan kayıtlı profillerde yerel AWS kimlik bilgileri onayla kullanılabilir.
+- S3 liste sınırı, uzak aramada kesilen sonuçlar ve SFTP’de işlenemeyen dosya adları bildirilir. FTP profillerinde Latin-1 seçilebilir.
+
+### Terminal ve bağlantılar
+
+- Yerel ve SSH terminallerinde ZMODEM isteği algılanır. Aktarım için düğmeye basıp tek dosya seçmeniz gerekir. CRC-16 kullanılır, 4 GiB altındaki dosyalar desteklenir. İndirme mevcut dosyayı değiştirmez.
+
+- OSC 133 kullanan kabuklarda `Ctrl+Shift+Up` ve `Ctrl+Shift+Down` komutlar arasında geçiş yapar. Son komutun çıktısı kopyalanabilir ve başarısız komutlar işaretlenir.
+- Sekmeler OSC 9;4 ilerlemesini gösterir. OSC 9 ve 777 bildirimleri, Unicode grafemleri, Sixel ve iTerm2 görüntüleri isteğe bağlıdır. Mod 2031 destekleyen uygulamalar tema değişimini alabilir.
+- Komut taslağını seçili sekmelere veya profil etiketine göre gönderebilirsiniz. Kaydırma geçmişi isteğe bağlı olarak yerelde şifreli saklanır.
+- SSH sekmesi aynı bağlantıda çoğaltılabilir. Sunucu sertifikaları `known_hosts` yetkililerine göre doğrulanır. Anahtar değişim yöntemi araç çubuğunda görünür. Yönlendirilen SSH ajanında her imza için onay gerekir.
+- OpenSSH ile yerel FIDO2 anahtarları üretilebilir. Bağlantıda kullanmak için anahtarı SSH ajanına yükleyin.
+- Tünellerde canlı trafik sayaçları bulunur. Dinamik yönlendirme SOCKS5 ve HTTP CONNECT kabul eder.
+- Seri bağlantılarda özel baud, Linux by-id yolları, yeniden bağlanma, onaltılık görünüm, satır sonu seçimi, yerel yankı ve hat denetimleri eklendi. Linux ve Windows’ta Mark/Space paritesi seçilebilir.
+- Telnet profillerinde TTYPE, NEW-ENVIRON USER ve RFC 2217 ayarlanabilir. AYT, IP ve BRK komutlarına terminal menüsünden erişilir.
+
+## [0.9.19]
+
+- **VNC**: with a lossy (JPEG) quality, the screen is refreshed once losslessly after 1.5 s without changes, so text is sharp again. A blinking text cursor does not count as a change.
+- **RDP multi-monitor**: a remote window can now be dragged from one monitor to another; before, the pointer stopped at the edge of the monitor where the drag started. With monitors of different scaling the pointer may drift during the drag and snaps back on release.
+- **RDP**: FreeRDP composes the screen again by default, to stop stale or overlapping text after fast scrolling. GPU H.264 decoding is now an experimental setting (Settings, Terminal, Remote desktop).
+- **RDP**: a session that no tab, wall preview, recording or monitor window shows asks the server to stop sending frames, which saves bandwidth and CPU.
+- **Remote desktop**: new setting to invert the scroll direction in RDP and VNC.
+- **RDP profiles**: choose the security protocol (automatic, NLA only or TLS only; `.rdp` files map `enablecredsspsupport:i:0` to TLS) and allow legacy TLS for Windows 7 / Server 2008 hosts with the FreeRDP 3 engine.
+- **RDP profiles**: RD Gateway (signs in with the session credentials; its certificate must be trusted by the system, and it cannot be combined with a jump host or the IronRDP engine), printer and smart card redirection, admin (console) session, start program and load balance info for the FreeRDP 3 engines, also read from and written to `.rdp` files.
+- **RDP multi-monitor**: with the FreeRDP 3 engine, a multi-monitor profile now starts the session with the full monitor layout instead of resizing after connect, so servers without Display Control (Windows 7, some xrdp) also get one window per monitor. Importing a `.rdp` file that sets a gateway, start program, admin session or device redirection shows a reminder to review them.
+
+## [0.9.18]
+
+- **RDP and VNC**: fixes dropped key releases, drags, clipboard, reconnects and recording shutdown under heavy traffic. Locking the vault now stops remote display, input and clipboard transfer.
+- **VNC**: optional VeNCrypt X.509 support in profiles. The client now handles the server-side cursor and, on supported single-screen sessions, resolution changes. Fewer needless full-screen refreshes in Tight streams.
+- **RDP**: the Linux DEB and RPM packages ship a FreeRDP 3 bridge; when it cannot be loaded the tab opens with IronRDP. Fixes multi-monitor layout, hardware decoding and device redirection in view-only mode. Monitor windows now receive only their own area for H.264 (YUV) and batched frames too.
+- **Session info** shows the display queue, dropped messages and percentiles of the time from input to the first painted frame.
+- **Remote desktop**: background RDP/VNC tabs no longer upload frames to the GPU or decode JPEG tiles; the screen is repainted once when the tab (or the desktop wall) shows it again. Native RDP audio keeps at most 250 ms queued, so latency cannot build up.
+- **Theme**: switching between light and dark no longer crashes the window on WebKitGTK 2.54 with `WEBKIT_DISABLE_DMABUF_RENDERER=1` (common on NVIDIA and in VMs); the switch uses a CSS transition instead of the View Transitions API.
+
+- **Desktop keyboard**: Alt+Tab, Super and other system shortcuts now reach the remote desktop right after entering fullscreen (the remote screen gets focus; before, it needed a click first). Shortcuts are captured in windowed mode too, and in multi-monitor windows. Fullscreen now uses the app window, so Escape and the F key no longer leave fullscreen and reach the remote instead. One desktop tab can no longer release another tab's capture, and a failed capture is reported once.
+- **Desktop keyboard**: Ctrl+Alt+Home works again in the real app (it releases the keyboard and, in fullscreen, focuses the toolbar).
+- **RDP**: fixes torn, partly stale screens under heavy screen activity (0.9.17 regression with the built-in engine): once a frame has to be dropped, the stream now skips frames until it catches up and then repaints the whole screen, instead of letting new frames in so the repaint never came.
+- **RDP**: a held key (e.g. Alt in Alt+Tab) no longer sends a release on every auto-repeat with the built-in engine; key releases are no longer dropped when the input queue is full (no stuck keys); with the "Auto" keyboard layout, the layout is now picked from the system language instead of the server default, so Turkish and AltGr characters come out right.
+
+## [0.9.17]
+
+Remote desktop reliability and VNC performance: VNC Tight (with JPEG) and ZRLE encodings, automatic VNC image quality, UTF-8 VNC clipboard, a self-healing RDP frame stream, smoother touchpad scrolling and more session stats. Existing profiles and vaults load unchanged.
+
+- **VNC**:
+  - Tight (JPEG, palette, gradient, fill) and ZRLE encodings use far less bandwidth than Zlib/Raw. JPEG tiles are decoded by the WebView off the main thread and drawn in arrival order.
+  - Image quality follows the measured link speed (lossless, high, low bandwidth) and can be fixed per session from the session info popover.
+  - The clipboard is sent as UTF-8 when the server supports the extended clipboard (for example TigerVNC), so non-Latin text arrives intact in both directions.
+  - Session info shows server updates per second, wire bandwidth, encoding and quality.
+- **RDP**:
+  - A full frame queue no longer closes the loopback stream: frames are dropped and the whole screen is repainted once the queue drains. If the stream does close, it reconnects with backoff.
+  - Monitor windows receive only their own area of the remote desktop, and their resources are released when the window closes.
+  - The DPI scale follows the window to a monitor with another scale factor.
+  - View-only is enforced for input, recording errors are reported, and the embedded-engine fallback is explained.
+- **Input**: touchpad scrolling accumulates small movements instead of sending a full wheel notch each time; a new **Scroll speed (RDP/VNC)** setting.
+- **Stats & fullscreen**: latency, jitter and stream reconnects in session info. The fullscreen toolbar shows FPS and latency, has a shortcut-capture toggle, and `Ctrl+Alt+Home` moves keyboard focus to it.
+- **Recording**: browser recordings are written to disk while recording instead of being held in memory.
+- **Development**: `npm run dev:isolated` runs a separate dev app (own identifier, port and keychain entry) next to the installed app.
+
+## [0.9.16]
+
+Major Remote Desktop (RDP & VNC) upgrade: embedded 60 FPS hardware-accelerated `libfreerdp3` H.264/AVC444 engine with native audio, multi-monitor span, bidirectional text & image clipboard, dynamic resolution, WebGL2 GPU YUV rendering, screen recording and screenshot annotation, and full UI/UX polish. Existing profiles and vaults load unchanged.
+
+- **High-performance embedded RDP engine (`libfreerdp3` + WebGL2 GPU YUV)**:
+  - In-tab RDP sessions automatically use embedded `libfreerdp3` when installed (Linux/macOS, with automatic pure-Rust `ironrdp` fallback on Windows or when `libfreerdp3` is absent).
+  - Supports MS-RDPEGFX `AVC444v2` / `AVC444` / `AVC420` H.264 decoding via `libavcodec` (with optional VA-API / CUDA / VDPAU / VideoToolbox / D3D11VA hardware decode and automatic CPU fallback) rendered directly to WebGL2 via GPU YUV420/YUV444 FBO shaders and zero-copy vectored localhost WebSocket streaming.
+  - Pixel-exact `REGION16` dirty-surface synchronization keeps `SurfaceToCache`, `CacheToSurface`, `SolidFill`, `ClearCodec`, and GPU `SurfaceToSurface` scrolling artifact-free and strictly ordered.
+  - Real wire network bandwidth, server frame rate, active codec, and hardware-decode status are shown in the session info popover.
+- **Audio & microphone**:
+  - Native Windows 11 / Server RDP audio playback (`rdpsnd` SVC & `AUDIO_PLAYBACK_DVC` DVC) and optional microphone redirection (`audin`) with zero-click per-tab mute/unmute.
+- **Multi-monitor & dynamic resolution**:
+  - Automatic display resize (`DISP` dynamic resolution) matches the tab or fullscreen viewport, with HiDPI scaling presets and smart zoom/pan.
+  - Span RDP sessions across multiple real local monitors (secondary monitor windows use GPU UV cropping with matched monitor geometry and clean exit).
+- **Clipboard, files & input**:
+  - Bidirectional text and image (`PNG` / Windows `CF_DIB`) clipboard sync (`CLIPRDR`), plus shared folder mapping (`RDPDR`) and `.rdp` file import/export.
+  - Fullscreen keyboard capture grabs `Alt+Tab`, `Win+L`, and system shortcuts cleanly (with `Ctrl+Alt+Home` release hint), plus server cursor shapes (`rdpPointer`), Shift+Right-Click lock sync, and extended special-key menu.
+- **Capture, recording & UI/UX**:
+  - Configurable default media save directory in Settings (with OS Videos default) and clickable save toast to open captures immediately.
+  - Built-in MP4 screen recording (`ffmpeg`), screenshot annotation overlay, multi-session Desktop Wall overview, pop-out & dock-back tab controls, and full localization across all 10 languages.
+
 ## [0.9.15]
 
 New protocols and remote AI agent support: S3, WebDAV/WebDAVS, VNC and RDP sessions (VNC and RDP optionally through an SSH jump host), pasting clipboard images into SSH sessions, custom SSH ProxyCommand, private keys stored in the vault, container and service tabs in server stats, and many transfer and UI fixes. Existing profiles and vaults load unchanged.

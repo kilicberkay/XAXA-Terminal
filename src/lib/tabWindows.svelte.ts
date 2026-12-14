@@ -21,6 +21,7 @@ import {
   packTab,
   leavingTabs,
   paneActions,
+  reattachDesktopTab,
   releaseMovedTab,
   tabScrollback,
   type MovedTab,
@@ -149,7 +150,10 @@ export async function moveTabToWindow(tab: Tab, to?: string): Promise<void> {
 
 /** Output of the tab's terminals comes back to this window (a move that did not complete) */
 async function reclaim(tab: Tab): Promise<void> {
-  await Promise.allSettled(tab.panes.map((p) => paneActions.get(p.id)?.reattach()));
+  await Promise.allSettled([
+    ...tab.panes.map((p) => paneActions.get(p.id)?.reattach()),
+    reattachDesktopTab(tab),
+  ]);
 }
 
 /** A receiver claims an offered tab: handed over with its text, or refused if this window gave up on the move */
@@ -180,10 +184,19 @@ async function closeTabWindow(): Promise<void> {
   closing = true;
   const terms = app.tabs.flatMap((t) => t.panes.map((p) => p.termId)).filter((id): id is string => !!id);
   const ftp = app.tabs.filter((t) => t.kind === "ftp" && t.connId).map((t) => t.connId!);
-  const ssh = Object.keys(app.connections).filter((c) => !ftp.includes(c));
+  const vnc = app.tabs.filter((t) => t.kind === "vnc" && t.connId).map((t) => t.connId!);
+  const rdp = app.tabs.filter((t) => t.kind === "rdp" && t.connId).map((t) => t.connId!);
+  const owned = new Set([...ftp, ...vnc, ...rdp]);
+  const ssh = Object.keys(app.connections).filter((c) => !owned.has(c));
   closeAllTabs();
   // Awaited here: the webview is gone right after, and a session nobody shows must not keep running
-  await Promise.allSettled([...terms.map(api.termClose), ...ssh.map(api.sshDisconnect), ...ftp.map(api.ftpDisconnect)]);
+  await Promise.allSettled([
+    ...terms.map(api.termClose),
+    ...ssh.map(api.sshDisconnect),
+    ...ftp.map(api.ftpDisconnect),
+    ...vnc.map(api.vncDisconnect),
+    ...rdp.map(api.rdpDisconnect),
+  ]);
   await emitTo(MAIN_WINDOW, STATE, { label, closed: true } satisfies WindowState).catch(() => {});
   await api.tabWindowClose();
 }

@@ -537,6 +537,30 @@ async fn agent_auth() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: DISPLAY"]
+async fn host_certificate_connects_only_with_matching_ca() {
+    use russh::keys::{Algorithm, PrivateKey};
+    let ca = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    let b = in_process(Opts {
+        host_ca: Some(ca.clone()),
+        ..Default::default()
+    })
+    .await;
+    let pattern = host_pattern(&b.host, b.port);
+    let authority = ca.public_key().to_openssh().unwrap();
+    let entry = format!("@cert-authority {pattern} {authority}\n");
+    edit_known_hosts(|t| format!("{entry}{t}"));
+    let Ok(ConnectResult::Connected { conn_id, .. }) = connect(&req(&b)).await else {
+        panic!("Geçerli sertifika kabul edilmedi");
+    };
+    disconnect(&conn_id).await;
+    let revoked = format!("@revoked {pattern} {authority}\n");
+    edit_known_hosts(|t| format!("{revoked}{t}"));
+    assert!(matches!(connect(&req(&b)).await, Err(e) if e == "err.ssh.hostCertificate"));
+    edit_known_hosts(|t| t.replace(&entry, "").replace(&revoked, ""));
+}
+
 /// The user's ~/.ssh/known_hosts is read-only: a key there is trusted, a stale key gives a
 /// "changed" warning, confirmations go to the vault and the file is left untouched.
 #[tokio::test(flavor = "multi_thread")]
@@ -574,9 +598,11 @@ async fn user_known_hosts_read_only() {
     };
 
     let res = connect(&req(&known)).await;
-    let Ok(ConnectResult::Connected { conn_id, .. }) = res else {
+    let Ok(ConnectResult::Connected { conn_id, kex, .. }) = res else {
         panic!("key in the user file should be trusted: {}", show(&res));
     };
+    // The negotiated key exchange is reported for the post-quantum marker
+    assert_eq!(kex.as_deref(), Some("mlkem768x25519-sha256"));
     disconnect(&conn_id).await;
     assert!(!in_vault(&known), "must not be copied to the vault");
 

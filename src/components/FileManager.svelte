@@ -28,13 +28,63 @@
     return result;
   }
 
-  import { canResume, decide, type Decision, type Source } from "./fm/util";
+  import { canResume, decide, type Decision, type Source, isSafeName, isWinPath, joinPath, caseInsensitiveLocal } from "./fm/util";
+
+  type MirrorRow = { action: "mkdir" | "copy" | "delete" | "skip"; from: string; to: string; src?: FileEntry; dst?: FileEntry; etag?: string };
+  type Listing = (path: string, metadata?: (free: number | null, used: number | null, tags: Record<string, string>) => void) => Promise<FileEntry[]>;
+
+  export async function mirrorPlan(local: string, remote: string, upload: boolean, mode: CompareMode,
+    readLocal: Listing, readRemote: Listing, cancelled: () => boolean): Promise<MirrorRow[]> {
+    const rows: MirrorRow[] = [];
+    const fold = (name: string) => caseInsensitiveLocal(local) ? name.normalize().toLowerCase() : name;
+    const index = (items: FileEntry[]) => {
+      const entries = new Map<string, FileEntry>();
+      for (const entry of items) {
+        const name = entry.name;
+        const key = fold(name);
+        if (!isSafeName(name) || name.includes("�") || entries.has(key) ||
+          (isWinPath(local) && (/[<>:"|?*]|[. ]$/.test(name) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name))))
+          throw "err.fs.invalidPath";
+        entries.set(key, entry);
+      }
+      return entries;
+    };
+    const source = upload ? readLocal : readRemote;
+    const target = upload ? readRemote : readLocal;
+    async function walk(from: string, to: string, hasSource: boolean, hasTarget: boolean, depth: number) {
+      if (cancelled() || depth > 100 || rows.length > 50000) throw "err.fs.invalidPath";
+      const src = index(hasSource ? await source(from) : []);
+      let etags: Record<string, string> = {};
+      const dst = index(hasTarget ? await target(to, (_, __, tags) => { etags = tags; }) : []);
+      const changed = differences([...src.values()], [...dst.values()], mode, fold);
+      for (const key of [...new Set([...src.keys(), ...dst.keys()])].sort()) {
+        if (cancelled() || rows.length >= 50000) throw "err.fs.invalidPath";
+        const a = src.get(key), b = dst.get(key);
+        const left = joinPath(from, (a ?? b)!.name), right = joinPath(to, (b ?? a)!.name);
+        const row = { from: left, to: right, src: a, dst: b };
+        if ((a && b && a.kind !== b.kind) || [a,b].some((e) => e && e.kind !== "file" && e.kind !== "dir")) {
+          rows.push({ ...row, action: "skip" });
+          continue;
+        }
+        if ((a ?? b)!.kind === "dir") {
+          if (!b) rows.push({ ...row, action: "mkdir" });
+          await walk(left, right, !!a, !!b, depth+1);
+        } else if (a && changed.has(a.name)) {
+          rows.push({ ...row, action: "copy", etag: b ? etags[b.path] : "" });
+        }
+        if (!a) rows.push({ ...row, action: "delete" });
+      }
+    }
+    if (!local || !remote) throw "err.fs.invalidPath";
+    await walk(upload ? local : remote, upload ? remote : local, true, true, 0);
+    return rows;
+  }
 </script>
 
 <script lang="ts">
   import { isTauri } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { open as openDialog } from "@tauri-apps/plugin-dialog";
+  import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, onMount, untrack } from "svelte";
   import { api, onDragOutFetch, type FolderPolicy } from "../lib/api";
   import { app, readStore, writeStore } from "../lib/app.svelte";
@@ -43,12 +93,12 @@
   import { settings } from "../lib/settings.svelte";
 
   import { errorText, toast, UNDO_MS } from "../lib/toast.svelte";
-  import { enqueue, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
+  import { enqueue, mirrorBlocked, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
   import ExternalEditList from "./fm/ExternalEditList.svelte";
   import FilePane from "./fm/FilePane.svelte";
   import TransferList from "./fm/TransferList.svelte";
   import { fileCapabilities, remoteFs, type FileProtocol } from "./fm/capabilities";
-  import { baseName, caseInsensitiveLocal, formatSize, isSafeName, isWinPath, joinPath, parentPath, relativeParts } from "./fm/util";
+  import { baseName, formatSize, parentPath, relativeParts } from "./fm/util";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -413,16 +463,30 @@
     // Windows/macOS file names are case-insensitive: "Config.yml" collides with "config.yml" in a local target folder
     const fold = direction === "download" && caseInsensitiveLocal(targetDir) ? (name: string) => name.toLowerCase() : (name: string) => name;
     let existing: Map<string, FileEntry>;
+    let available: number | null = null;
+    let etags: Record<string, string> = {};
     try {
       const list =
         direction === "upload"
-          ? await rfs.list(targetDir)
+          ? await rfs.list(targetDir, (free, _, tags) => { available = free; etags = tags; })
           : await api.fsList(targetDir);
       existing = new Map(list.map((e) => [fold(e.name), e]));
     } catch (e) {
       return toast(`${targetDir}: ${errorText(e)}`, "error");
     }
-    if (direction === "upload") sources = await withLocalMeta(sources);
+    if (direction === "upload") {
+      sources = await withLocalMeta(sources);
+      if (protocol === "sftp") available = await api.sftpAvailable(connId, targetDir).catch(() => null);
+      if (available != null && !destroyed) {
+        const total = sources.some((s) => s.kind === "dir" || s.size == null)
+          ? await api.fsUploadSize(sources.map((s) => s.path))
+          : sources.reduce((sum, s) => sum + (s.size ?? 0), 0);
+        if (total > available && !destroyed) {
+          const message = t("fm.lowSpace", { size: formatSize(total, locale()), free: formatSize(available, locale()) });
+          if (!await ask(message, { title: t("fm.confirmUploadTitle"), kind: "warning" })) return;
+        }
+      }
+    }
     // Renamed items count as taken too, so two "a (1).txt" in one transfer do not collide
     const taken = new Set(existing.keys());
     const isTaken = { has: (name: string) => taken.has(fold(name)) };
@@ -486,6 +550,7 @@
           to: destPath,
           name: d.name,
           resume: d.resume,
+          ...(protocol === "webdav" && direction === "upload" && { etag: dst && d.name === s.name ? etags[dst.path] : "" }),
           protocol,
           ...(isFtp ? { ftp: true, policy: inner ?? "overwrite" } : { policy: inner }),
           ...(skipped > 0 && !batchJob && { skippedByPolicy: skipped }),
@@ -783,6 +848,83 @@
     if (!items.length) return toast(t("fm.noDifferences"));
     requestTransfer(fromLocal ? "upload" : "download", items);
   }
+  let mirrorOpen = $state(false);
+  let mirrorBusy = $state(false);
+  let mirrorUpload = $state(true);
+  let mirrorDelete = $state(false);
+  let mirrorRows = $state.raw<MirrorRow[]>([]);
+  let mirrorError = $state("");
+  let mirrorGeneration = 0;
+  const copyRows = $derived(mirrorRows.filter((r) => r.action === "copy" || r.action === "mkdir"));
+  const extraRows = $derived(mirrorRows.filter((r) => r.action === "delete"));
+  const canDelete = $derived(protocol === "sftp" && !mirrorRows.some((r) => r.action === "skip") &&
+    !copyRows.length && extraRows.length > 0 && !mirrorBlocked(connId));
+  const scan = (generation: number) => mirrorPlan(localPath, remotePath, mirrorUpload, compareBy,
+    (path) => api.fsList(path, true), rfs.list, () => destroyed || !mirrorOpen || generation !== mirrorGeneration);
+
+  async function previewMirror(upload: boolean) {
+    const generation = ++mirrorGeneration;
+    mirrorOpen = true;
+    mirrorUpload = upload;
+    mirrorDelete = false;
+    mirrorRows = [];
+    mirrorBusy = true;
+    mirrorError = "";
+    try {
+      const result = await scan(generation);
+      if (generation === mirrorGeneration) mirrorRows = result;
+    } catch (e) {
+      if (generation === mirrorGeneration) mirrorError = errorText(e);
+    } finally {
+      if (generation === mirrorGeneration) mirrorBusy = false;
+    }
+  }
+
+  async function applyMirror() {
+    const generation = mirrorGeneration;
+    const remove = mirrorDelete && canDelete;
+    if (mirrorBusy || (!remove && !copyRows.length)) return;
+    mirrorBusy = true;
+    try {
+      if (remove && !await ask(t("fm.deleteWarning") + "\n" + extraRows.length, { title: t("fm.deleteTitle"), kind: "warning" })) return;
+      if (mirrorUpload && !remove) {
+        const bytes = copyRows.reduce((sum, r) => sum + (r.action === "copy" ? r.src!.size : 0), 0);
+        const free = protocol === "sftp" ? await api.sftpAvailable(connId, remotePath).catch(() => null) : null;
+        if (free != null && bytes > free && !await ask(t("fm.lowSpace", { size: formatSize(bytes, locale()), free: formatSize(free, locale()) }), { kind: "warning" })) return;
+      }
+      if (JSON.stringify(await scan(generation)) !== JSON.stringify(mirrorRows) || (remove && !canDelete)) {
+        mirrorError = t("fm.mirrorChanged");
+        return;
+      }
+      const destination = mirrorUpload ? remotePane : localPane;
+      const refresh = () => { if (!destroyed) destination?.refreshAfterTransfer(); };
+      for (const row of remove ? extraRows : copyRows) {
+        if (destroyed || generation !== mirrorGeneration || !mirrorOpen) return;
+        if (remove) {
+          if (!canDelete) {
+            mirrorError = t("fm.mirrorChanged");
+            refresh();
+            return;
+          }
+          if (mirrorUpload) await rfs.remove(row.to, false);
+          else await api.fsRemove(row.to, false);
+        } else if (row.action === "mkdir") {
+          if (mirrorUpload) await rfs.mkdir(row.to);
+          else await api.fsMkdir(row.to);
+        } else {
+          enqueue({ connId, protocol, direction: mirrorUpload ? "upload" : "download", from: row.from,
+            to: row.to, name: baseName(row.to), ftp: isFtp, ...(mirrorUpload && protocol === "webdav" && { etag: row.etag }) }, refresh);
+        }
+      }
+      refresh();
+      mirrorOpen = false;
+    } catch (e) {
+      mirrorError = errorText(e);
+    } finally {
+      mirrorBusy = false;
+    }
+  }
+
 </script>
 
 <svelte:window onkeydown={onWindowKey} />
@@ -854,6 +996,7 @@
             {t("fm.compareByTime")}
           </button>
         </div>
+        <button type="button" class="btn btn-xs" disabled={!localPath || !remotePath} onclick={() => previewMirror(activeSide === "local")}>{t("fm.mirror")}</button>
         <button type="button" class="btn btn-xs" onclick={selectDifferences}>{t("fm.selectDifferences")}</button>
         <button type="button" class="btn btn-xs" title={t("fm.copyDifferencesTitle")} onclick={copyDifferences}>
           {t(activeSide === "local" ? "fm.copyDifferencesToRemote" : "fm.copyDifferencesToLocal")}
@@ -1127,5 +1270,40 @@
   {#snippet footer()}
     <button type="button" class="btn" onclick={() => (addBookmarkOpen = false)}>{t("common.cancel")}</button>
     <button type="submit" form="fm-bookmark-form" class="btn btn-primary">{t("fm.bookmarkSave")}</button>
+  {/snippet}
+</Modal>
+
+<Modal bind:open={mirrorOpen} title={t("fm.mirror")} width="max-w-3xl" onBeforeClose={() => !mirrorBusy || !mirrorRows.length}>
+  <div class="flex flex-wrap gap-2">
+    {#each [true,false] as upload}
+      <button type="button" class="btn btn-sm" disabled={mirrorBusy} aria-pressed={mirrorUpload === upload}
+        onclick={() => previewMirror(upload)}>{t(upload ? "fm.copyDifferencesToRemote" : "fm.copyDifferencesToLocal")}</button>
+    {/each}
+    <button type="button" class="btn btn-sm" disabled={mirrorBusy} onclick={() => previewMirror(mirrorUpload)}>{t("fm.refresh")}</button>
+  </div>
+  <p class="my-2 break-all font-mono text-xs" dir="ltr">{mirrorUpload ? localPath : remotePath} → {mirrorUpload ? remotePath : localPath}</p>
+  {#if mirrorBusy}<p role="status">{t("common.loading")}</p>{/if}
+  {#if mirrorError}<p role="alert" class="field-error">{mirrorError}</p>
+  {:else if !mirrorBusy && !mirrorRows.length}<p>{t("fm.noDifferences")}</p>{/if}
+  <ul class="max-h-72 overflow-y-auto text-xs">
+    {#each mirrorRows as row}
+      <li class="flex items-baseline gap-3 border-b border-line py-1">
+        <span class="shrink-0 font-medium" class:text-warning={row.action === "delete" && mirrorDelete || row.action === "copy" && !!row.dst}>
+          {t(row.action === "mkdir" ? "fm.newFolder" : row.action === "copy" ? row.dst ? "fm.overwrite" : mirrorUpload ? "fm.upload" : "fm.download" :
+            row.action === "delete" && mirrorDelete ? "fm.deletePermanent" : "fm.skip")}
+        </span>
+        <bdi class="break-all font-mono">{row.to}</bdi>
+      </li>
+    {/each}
+  </ul>
+  {#if extraRows.length && protocol === "sftp"}
+    <label class="check mt-3"><input type="checkbox" disabled={!canDelete || mirrorBusy} bind:checked={mirrorDelete} />
+      {t("fm.mirrorDelete")} ({extraRows.length})</label>
+    {#if !canDelete}<p class="help">{t("fm.mirrorRescan")}</p>{/if}
+  {/if}
+  {#snippet footer()}
+    <button type="button" class="btn" disabled={mirrorBusy && !!mirrorRows.length} onclick={() => (mirrorOpen = false)}>{t("common.cancel")}</button>
+    <button type="button" class="btn btn-primary" disabled={mirrorBusy || !!mirrorError || (!copyRows.length && !(canDelete && mirrorDelete))}
+      onclick={applyMirror}>{mirrorDelete && canDelete ? t("fm.deletePermanent") : t(mirrorUpload ? "fm.upload" : "fm.download")} ({mirrorDelete && canDelete ? extraRows.length : copyRows.length})</button>
   {/snippet}
 </Modal>

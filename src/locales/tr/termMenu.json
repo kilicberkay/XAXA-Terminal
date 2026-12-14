@@ -1,4 +1,8 @@
 {
+  "termMenu.serial": "Seri port",
+  "termMenu.reopen": "Kopunca aynı portu yeniden aç",
+  "termMenu.hex": "Onaltılık görünüm",
+  "termMenu.echo": "Yerel yankı",
   "termMenu.copy": "Kopyala",
   "termMenu.paste": "Yapıştır",
   "termMenu.selectAll": "Tümünü seç",

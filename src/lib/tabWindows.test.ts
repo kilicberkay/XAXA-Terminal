@@ -92,6 +92,9 @@ describe("hand-off", () => {
     a.paneActions.set(paneId, {
       clear() {},
       reset() {},
+      jumpCommand: () => false,
+      copyLastOutput() {},
+      hasCommands: () => false,
       text: async () => text,
       reattach: async () => void reattached.push(paneId),
     });
@@ -171,6 +174,9 @@ describe("hand-off", () => {
     a.paneActions.set(tab.panes[0].id, {
       clear() {},
       reset() {},
+      jumpCommand: () => false,
+      copyLastOutput() {},
+      hasCommands: () => false,
       text: () => new Promise((r) => (release = r)),
       reattach: async () => {},
     });

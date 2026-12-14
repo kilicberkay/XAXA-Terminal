@@ -48,6 +48,8 @@
   "sidebar.serialParity": "Parity",
   "sidebar.serialParity_none": "None",
   "sidebar.serialParity_odd": "Odd",
+  "sidebar.serialParity_mark": "Mark (1)",
+  "sidebar.serialParity_space": "Space (0)",
   "sidebar.serialParity_even": "Even",
   "sidebar.serialStopBits": "Stop bits",
   "sidebar.serialFlow": "Flow control",

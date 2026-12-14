@@ -47,6 +47,35 @@ async function unlock(profiles: Profile[] = []) {
   await settle();
 }
 
+it("yalnız aynı kasanın onaylanan aktarımını yeni bağlantıda duraklatır", async () => {
+  const queue = await import("./transfers.svelte");
+  a.io.handlers.vault_status = () => ({ id: "vault1", unlocked: true, exists: true });
+  a.io.handlers["plugin:dialog|message"] = () => "Yes";
+  a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "new" });
+  const item = { profile: "p", protocol: "sftp", direction: "download", from: "/remote/a", to: "/local/a" };
+  localStorage.setItem("xaxa.pending.vault1", JSON.stringify([item]));
+  localStorage.setItem("xaxa.pending.vault2", JSON.stringify([item, item]));
+  await unlock([prof("p")]);
+  await persist();
+  expect(queue.transfers).toMatchObject([{ connId: "new", status: "paused", resume: true }]);
+  expect(a.io.of("sftp_download")).toEqual([]);
+  expect(JSON.parse(localStorage.getItem("xaxa.pending.vault2")!)).toHaveLength(2);
+  await queue.cancelTransfer(queue.transfers[0].id);
+  await persist();
+  expect(localStorage.getItem("xaxa.pending.vault1")).toBeNull();
+});
+
+it("önceki çıktı oturum düzeni eşleşince kontrol karakterlerinden arındırılır", async () => {
+  const layout = { tabs: [{ kind: "local", shell: null, panes: 1 }], active: 0 };
+  localStorage.setItem(SESSION, JSON.stringify(layout));
+  a.settings.restoreScrollback = true;
+  a.io.handlers.scrollback_read = () => JSON.stringify({ layout: JSON.stringify(layout), output: [["a\x1b]52;c;data\x07"]] });
+  await unlock();
+  const id = tab().panes[0].id;
+  expect(a.takePreviousOutput(id)).toBe("a]52;c;data");
+  expect(a.takePreviousOutput(id)).toBeUndefined();
+});
+
 describe("session record (xaxa.session)", () => {
   it("not written until restore finishes (an empty list must not overwrite the previous session)", async () => {
     localStorage.setItem(SESSION, JSON.stringify({ tabs: [], active: -1, isaret: 1 }));
@@ -396,7 +425,8 @@ describe("restore", () => {
     for (const [record, expected] of [
       [{ ...line }, line],
       [{}, defaults],
-      [{ dataBits: 9, parity: "mark", stopBits: "2", flowControl: null }, defaults],
+      [{ parity: "mark" }, { ...defaults, parity: "mark" }],
+      [{ dataBits: 9, parity: "other", stopBits: "2", flowControl: null }, defaults],
       [{ dataBits: 5, flowControl: "software" }, { ...defaults, dataBits: 5, flowControl: "software" }],
     ] as const) {
       await disposeApp(a);
@@ -547,6 +577,38 @@ describe("automatic reconnect", () => {
     return t;
   }
   const attempts = () => a.io.of("ssh_connect").length - 1;
+
+  it("a duplicated SSH tab shares the connection: no new login, and both reopen their shells after a reconnect", async () => {
+    const t = await connectedTab(() => ({ status: "connected", connId: "c2" }));
+    a.duplicateTab(t);
+    const copy = tab();
+    expect(copy).not.toBe(t);
+    expect(copy).toMatchObject({ kind: "ssh", connId: "c1" });
+    expect(attempts()).toBe(0);
+    a.setPaneTerm(copy.panes[0], "t9");
+    // Reconnecting the original moves the copy to the new connection with a fresh shell
+    a.handleSshClosed({ connId: "c1", reason: "Connection reset" });
+    a.reconnectTab(t);
+    await settle();
+    expect([t.connId, copy.connId]).toEqual(["c2", "c2"]);
+    expect(copy.panes[0].termId).toBeNull();
+    // The shared connection closes with its last tab
+    a.closeTab(t.id);
+    await settle();
+    expect(a.io.of("ssh_disconnect")).toEqual([]);
+    a.closeTab(copy.id);
+    await settle();
+    expect(a.io.of("ssh_disconnect").map((x) => x.connId)).toEqual(["c2"]);
+  });
+
+  it("a duplicate of an SSH tab without a live connection logs in again", async () => {
+    const t = await connectedTab(() => ({ status: "connected", connId: "c2" }));
+    a.handleSshClosed({ connId: "c1", reason: "Connection reset" });
+    a.duplicateTab(t);
+    await settle();
+    expect(attempts()).toBeGreaterThanOrEqual(1);
+    expect(tab().connId).toBe("c2");
+  });
 
   it("tries 6 times at 2/5/10/20/30/30 s intervals, then gives up", async () => {
     vi.setSystemTime(0);

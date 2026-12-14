@@ -1,4 +1,8 @@
 {
+  "termMenu.serial": "المنفذ التسلسلي",
+  "termMenu.reopen": "إعادة فتح المنفذ نفسه عند الانقطاع",
+  "termMenu.hex": "عرض سداسي عشري",
+  "termMenu.echo": "صدى محلي",
   "termMenu.copy": "نسخ",
   "termMenu.paste": "لصق",
   "termMenu.selectAll": "تحديد الكل",

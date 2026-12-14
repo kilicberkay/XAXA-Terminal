@@ -32,6 +32,15 @@ fn make_dataset(data: &Path) {
     ] {
         std::fs::write(data.join(name), pattern(len, len as u32)).unwrap();
     }
+    if env_or("XAXA_BENCH_CASES", "")
+        .split(',')
+        .any(|case| case == "rand-1G")
+    {
+        let mut file = std::fs::File::create(data.join("rand-1G")).unwrap();
+        for seed in 0..1024 {
+            file.write_all(&pattern(MIB, seed)).unwrap();
+        }
+    }
     let small = data.join("small1000");
     std::fs::create_dir_all(&small).unwrap();
     for i in 0..1000 {
@@ -204,6 +213,9 @@ async fn bench_sftp_transfer() {
     for rtt in env_or("XAXA_BENCH_RTT_MS", "0,20").split(',') {
         let rtt: u64 = rtt.parse().unwrap();
         let mut r = key_req(&b, &b.key, None);
+        let lanes = env_or("XAXA_BENCH_LANES", "1").parse::<u8>().unwrap();
+        assert!(matches!(lanes, 1 | 2 | 4));
+        r["sftpLanes"] = lanes.into();
         let _proxy = if rtt > 0 {
             let (port, set) = delay_proxy(server.addr, Duration::from_millis(rtt / 2)).await;
             forget_port(port);
@@ -249,7 +261,7 @@ async fn bench_sftp_transfer() {
                         failures += 1;
                     }
                     let line = serde_json::json!({
-                        "tool": label, "case": case, "dir": dir, "rtt_ms": rtt, "rep": rep,
+                        "tool": label, "lanes": lanes, "case": case, "dir": dir, "rtt_ms": rtt, "rep": rep,
                         "server_nodelay": server_nodelay,
                         "bytes": size, "files": want.len(), "secs": secs, "cpu_secs": cpu,
                         "mib_s": size as f64 / 1048576.0 / secs, "ok": res.is_ok(), "sha256_ok": sha_ok,
@@ -264,4 +276,32 @@ async fn bench_sftp_transfer() {
         disconnect(&c).await;
     }
     assert_eq!(failures, 0, "failed or corrupted transfers");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "benchmark: 1 GiB"]
+async fn bench_checksum() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample");
+    let mut file = std::fs::File::create(&path).unwrap();
+    for seed in 0..1024 {
+        file.write_all(&pattern(1024 * 1024, seed)).unwrap();
+    }
+    drop(file);
+    let start = Instant::now();
+    let local = crate::sftp::local_sha256(path.clone()).await.unwrap();
+    let local_time = start.elapsed();
+    let start = Instant::now();
+    let reference = std::process::Command::new("sha256sum")
+        .arg(&path)
+        .output()
+        .unwrap();
+    let reference_time = start.elapsed();
+    assert!(reference.status.success());
+    assert_eq!(
+        Some(local),
+        crate::sftp::parse_sha256_line(std::str::from_utf8(&reference.stdout).unwrap())
+    );
+    eprintln!("1 GiB sha2 {local_time:?}, sha256sum {reference_time:?}");
 }

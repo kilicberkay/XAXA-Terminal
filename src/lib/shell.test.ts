@@ -1,7 +1,37 @@
 import { describe, expect, it } from "vitest";
-import { cdLine, extractRemotePath, OSC7_HOOK, parseOsc7, unsafeForTerminal } from "./shell";
+import { cdLine, extractRemotePath, OSC7_HOOK, parseOsc7, parseOscProgress, unsafeForTerminal } from "./shell";
+
+describe("parseOscProgress (OSC 9;4)", () => {
+  it("reads state and percent, clears on 0 and ignores other OSC 9 text", () => {
+    expect(parseOscProgress("4;1;42")).toEqual({ state: 1, value: 42 });
+    expect(parseOscProgress("4;2;250")).toEqual({ state: 2, value: 100 });
+    expect(parseOscProgress("4;3")).toEqual({ state: 3, value: 0 });
+    expect(parseOscProgress("4;0;0")).toBeNull();
+    expect(parseOscProgress("4;5;10")).toBeUndefined();
+    expect(parseOscProgress("Build finished")).toBeUndefined();
+    expect(parseOscProgress("4;1;1e9")).toBeUndefined();
+  });
+});
 
 describe("parseOsc7", () => {
+  it("sabit tohumlu rastgele girdilerde yalnızca sınırlı mutlak yollar üretir", () => {
+    let seed = 0x58415841;
+    const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+    const alphabet = "/%ABCDEF0123456789%üç \n\0";
+    for (let i = 0; i < 512; i++) {
+      let data = ["file://h/", "file://", ""][i % 3];
+      const length = next() >>> 24;
+      for (let j = 0; j < length; j++) data += alphabet[next() % alphabet.length];
+      const path = parseOsc7(data);
+      if (path !== null) {
+        expect(path.startsWith("/")).toBe(true);
+        expect(path.length).toBeLessThanOrEqual(data.length - "file://".length);
+      } else {
+        expect(data).not.toMatch(/^file:\/\/[^/]*\//);
+      }
+    }
+  });
+
   it("basic paths, percent-encoding and invalid input", () => {
     expect(parseOsc7("file://web1/var/www/htdocs")).toBe("/var/www/htdocs");
     expect(parseOsc7("file:///tmp")).toBe("/tmp");

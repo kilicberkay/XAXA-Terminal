@@ -23,6 +23,8 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.includes("@xterm/addon-image/")) return "terminal-images";
+          if (id.includes("@xterm/addon-unicode-graphemes/")) return "terminal-graphemes";
           if (id.includes("node_modules/@xterm/")) return "xterm";
           if (id.includes("/src/components/fm/TextEditor") || id.includes("/src/components/fm/highlight"))
             return "text-editor";

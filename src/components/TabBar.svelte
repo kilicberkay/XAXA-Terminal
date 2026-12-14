@@ -24,6 +24,7 @@
     tabColor,
     tabStatus,
     type Tab,
+    type TabKind,
   } from "../lib/app.svelte";
   import { PROFILE_COLORS } from "../lib/api";
   import { isRtl, t } from "../lib/i18n.svelte";
@@ -41,8 +42,9 @@
   const DRAG_THRESHOLD = 4;
   /** A tab dropped this far below the tab bar (or outside the window) moves to a new window */
   const DETACH_DISTANCE = 120;
-  /** Another window can take it: a terminal tab, and not the only tab of a tab window */
-  const detachable = (tab: Tab): boolean => hasTerminal(tab.kind) && (!tabWindow || app.order.length > 1);
+  const movable = (kind: TabKind): boolean => hasTerminal(kind) || kind === "rdp" || kind === "vnc";
+  /** Another window can take it: a terminal or desktop tab, and not the only tab of a tab window */
+  const detachable = (tab: Tab): boolean => movable(tab.kind) && (!tabWindow || app.order.length > 1);
   let press: { x: number; y: number; from: number; pointer: number } | null = null;
   let dragging = $state(false);
   let dropAt = $state(-1);
@@ -169,7 +171,7 @@
     if (tab.kind !== "forwards" && tab.kind !== "serial")
       items.push({ label: t("tabMenu.duplicate"), icon: "copy", run: () => duplicateTab(tab) });
     if (detachable(tab)) items.push({ label: t("tabMenu.moveToWindow"), icon: "maximize", run: () => void moveTabToWindow(tab) });
-    if (tabWindow && hasTerminal(tab.kind))
+    if (tabWindow && movable(tab.kind))
       items.push({ label: t("tabMenu.moveToMain"), icon: "monitor", run: () => void moveTabToWindow(tab, MAIN_WINDOW) });
     // A live session offers no plain Reconnect; SSH can still be forced onto a new connection
     const reconnect = reconnectState(tab);
@@ -296,6 +298,7 @@
         app.multiExec && tab.panes.slice(0, capacity(tab.layout)).some((p) => p.joined && (!tab.zoomed || p.id === tab.zoomed))}
       {@const color = tabColor(tab)}
       {@const program = focusedPane(tab)?.termTitle}
+      {@const progress = (focusedPane(tab)?.progress ?? tab.panes.find((p) => p.progress)?.progress) || null}
       <div
         data-tab={tab.id}
         data-tab-index={i}
@@ -387,6 +390,23 @@
             {#if st}
               <span class="size-1.5 shrink-0 rounded-full {DOT[st]}" title={t(`tabs.status.${st}`)}></span>
               <span class="sr-only">({t(`tabs.status.${st}`)})</span>
+            {/if}
+            {#if progress}
+              <!-- OSC 9;4 from the program: a thin bar along the bottom of the tab -->
+              <span
+                class="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden"
+                role="progressbar"
+                aria-label={t("tabs.progress")}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progress.state === 3 ? undefined : progress.value}
+                data-progress={progress.state}
+              >
+                <span
+                  class="block h-full {progress.state === 2 ? 'bg-danger-border' : progress.state === 4 ? 'bg-warning' : 'bg-primary-500'} {progress.state === 3 ? 'w-1/3 animate-pulse' : ''}"
+                  style:width={progress.state === 3 ? undefined : `${progress.value}%`}
+                ></span>
+              </span>
             {/if}
           </button>
         {/if}

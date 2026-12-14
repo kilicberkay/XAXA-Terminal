@@ -18,6 +18,9 @@ SSH measurements were taken with an exact copy of the `ssh.rs` path (`benchmarks
 
 ## Web research (agent 11)
 
+> **Update (December 2026):** FileZilla 3.70.0-beta1 moved its SFTP engine from the PuTTY-based `fzsftp` to its own `fzssh` library, and 3.72 sizes the read queue dynamically ([FileZilla Pro version history](https://filezillapro.com/filezilla-pro-version-history/)). The `fzsftp` / psftp / 32 KiB statements below describe FileZilla before 3.70 and need a new measurement before they are used again.
+
+
 Method: web reading only (WebFetch/WebSearch). No local measurement. Quotes from source code passed through the summary of WebFetch's small model, so they are "summaries", not "verbatim quotes"; critical numbers (OpenSSH, PuTTY, Alacritty, xterm.js, kitty) were pulled from the raw file.
 
 Classes: **[2]** official documentation/source code, **[3]** third-party benchmark/forum measurement, **[4]** architectural inference, **[5]** could not be verified.

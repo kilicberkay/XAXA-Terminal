@@ -31,19 +31,19 @@
 <script lang="ts">
   import { isTauri } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { open as openDialog } from "@tauri-apps/plugin-dialog";
+  import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
   import { onMount, tick, untrack } from "svelte";
-  import { Terminal, type ITheme } from "@xterm/xterm";
+  import { Terminal, type IMarker, type ITheme } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
   import { SearchAddon, type ISearchOptions } from "@xterm/addon-search";
   import { WebglAddon } from "@xterm/addon-webgl";
   import { WebLinksAddon } from "@xterm/addon-web-links";
   import { Unicode11Addon } from "@xterm/addon-unicode11";
-  import { api, onSessionLogError, type FileEntry, type FolderPolicy } from "../lib/api";
+  import { api, onSessionLogError, type FileEntry, type FolderPolicy, type TermControl } from "../lib/api";
   import { ExpectRunner } from "../lib/expect";
   import { openExternal } from "../lib/externalEdits.svelte";
   import { compileRules, highlightTerminal, paletteColors } from "../lib/keywordHighlight";
-  import { notifyBell, notifyCommandDone, notifyKeyword } from "../lib/notify";
+  import { notifyBell, notifyCommandDone, notifyKeyword, notifyOsc } from "../lib/notify";
   import { enqueue, transfers } from "../lib/transfers.svelte";
   import {
     app,
@@ -66,6 +66,7 @@
     renamePane,
     requestClosePane,
     restartPane,
+    takePreviousOutput,
     runStartupCommand,
     sendInput,
     sessionLogFailed,
@@ -73,6 +74,7 @@
     setPaneCwd,
     setPaneLogPath,
     setPaneTerm,
+    setPaneProgress,
     setPaneTitle,
     setTabBell,
     splitPane,
@@ -95,7 +97,7 @@
     zoomFont,
     type OverwritePolicy,
   } from "../lib/settings.svelte";
-  import { extractRemotePath, parseOsc7 } from "../lib/shell";
+  import { extractRemotePath, parseOsc7, parseOscProgress } from "../lib/shell";
   import { schemeBackground, terminalTheme } from "../lib/terminalTheme";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
   import { isRtl, t, t as tr } from "../lib/i18n.svelte";
@@ -134,6 +136,16 @@
   let sent = { cols: 0, rows: 0 };
   let exitShown = false;
   let disposed = false;
+  let reportPalette = false;
+  function sendPalette() {
+    sendInput(pane, `\x1b[?997;${ui.dark ? 1 : 2}n`, false);
+  }
+
+  $effect(() => {
+    void ui.dark;
+    void settings.terminalScheme;
+    if (reportPalette) untrack(sendPalette);
+  });
   /** The terminal this component opened (pane.termId becomes null first when the pane resets) */
   let openedId: string | null = null;
   /** The open terminal's output handler (attached again if a move to another window fails) */
@@ -153,6 +165,22 @@
   const status = $derived(tabStatus(tab));
   /** The pane uses the tab's source (shell, connection, serial port); with its own source the tab's connection state does not matter */
   const ownSource = $derived(pane.source ?? null);
+  const serial = $derived(!ownSource && tab.kind === "serial");
+  let autoReopen = $state(false);
+  let serialHex = $state(false);
+  let localEcho = $state(false);
+  let lineEnd = $state<"CR" | "LF" | "CRLF">("CR");
+  let retryingSerial = false;
+  $effect(() => {
+    if (!serial || !autoReopen || !pane.exited || pane.connecting) return;
+    const timer = setTimeout(() => {
+      if (!disposed && pane.exited && autoReopen) {
+        retryingSerial = true;
+        restartPane(tab, pane);
+      }
+    }, 2000);
+    return () => clearTimeout(timer);
+  });
   const isSsh = $derived(ownSource ? ownSource.kind === "ssh" : tab.kind === "ssh");
   const lost = $derived(
     ownSource
@@ -651,6 +679,33 @@
       { label: t("termMenu.paste"), icon: "import", run: () => void paste() },
       { label: t("termMenu.selectAll"), icon: "check", run: () => term?.selectAll() },
     );
+    const telnet = ownSource ? ownSource.kind === "telnet" : tab.kind === "telnet";
+    const id = pane.termId;
+    const control = (label: string, command: TermControl): MenuItem => ({
+      label, icon: "terminal", disabled: !id,
+      run: () => { if (id) void api.termControl(id, command).catch((e) => toast(errorText(e), "error")); },
+    });
+    if (serial || telnet) {
+      const children = [control(telnet ? "BRK" : "BREAK (250 ms)", "break")];
+      if (telnet) children.push(control("AYT", "ayt"), control("IP", "ip"));
+      const remoteId = ownSource?.kind === "telnet" ? ownSource.profileId : tab.telnet?.profileId;
+      const line = telnet ? app.profiles.find((p) => p.id === remoteId)?.telnet?.rfc2217 : tab.serial;
+      if (serial || (telnet && line)) {
+        children.push(control("DTR ↑", { dtr: true }), control("DTR ↓", { dtr: false }));
+        if (line?.flowControl !== "hardware")
+          children.push(control("RTS ↑", { rts: true }), control("RTS ↓", { rts: false }));
+      }
+      if (serial) {
+        children.push(
+          { label: t("termMenu.reopen"), icon: autoReopen ? "check" : "refresh", sep: true, run: () => { autoReopen = !autoReopen; retryingSerial = false; } },
+          { label: t("termMenu.hex"), icon: serialHex ? "check" : "terminal", run: () => (serialHex = !serialHex) },
+          { label: t("termMenu.echo"), icon: localEcho ? "check" : "terminal", run: () => (localEcho = !localEcho) },
+        );
+        for (const value of ["CR", "LF", "CRLF"] as const)
+          children.push({ label: `Enter → ${value}`, icon: "terminal", checked: lineEnd === value, run: () => (lineEnd = value) });
+      }
+      items.push({ label: telnet ? "Telnet" : t("termMenu.serial"), icon: "terminal", sep: true, children });
+    }
     const liveSsh = paneConnId(tab, pane);
     const selectedPath = hasSel && liveSsh ? extractRemotePath(term!.getSelection(), pane.cwd ?? null) : null;
     if (liveSsh && selectedPath) {
@@ -659,6 +714,12 @@
         { label: t("fmMenu.download"), icon: "download", run: () => void downloadSelectedPath(liveSsh, selectedPath) },
       );
     }
+    if (commands.length)
+      items.push(
+        { label: keyHint(t("terminal.prevCommand"), shortcut("prevCommand")), icon: "chevron-up", sep: true, run: () => jumpCommand(-1) },
+        { label: keyHint(t("terminal.nextCommand"), shortcut("nextCommand")), icon: "chevron-down", run: () => jumpCommand(1) },
+        { label: t("terminal.copyLastOutput"), icon: "copy", run: copyLastOutput },
+      );
     items.push(
       { label: t("termMenu.find"), icon: "search", sep: true, run: () => openSearch(pane) },
       { label: t("termMenu.clear"), icon: "trash", run: () => term?.clear() },
@@ -704,6 +765,10 @@
       const font = xtermFont();
       await document.fonts.load(`${termFontSize()}px ${font}`).catch(() => {});
       await document.fonts.ready;
+      const [graphemes, images] = await Promise.all([
+        settings.unicodeGraphemes ? import("@xterm/addon-unicode-graphemes").catch(() => null) : null,
+        settings.terminalImages ? import("@xterm/addon-image").catch(() => null) : null,
+      ]);
       if (disposed) return;
 
       // Links open with Ctrl/Cmd+click: a plain click is left for selection and mouse-aware programs.
@@ -730,6 +795,7 @@
       try {
         tTerm.loadAddon(new Unicode11Addon());
         if (tTerm.unicode) tTerm.unicode.activeVersion = "11";
+        if (graphemes) tTerm.loadAddon(new graphemes.UnicodeGraphemesAddon());
       } catch {
         // skip silently in a test stub or unsupported environment
       }
@@ -743,6 +809,12 @@
         results = { index: resultIndex, count: resultCount };
       });
       t.open(host);
+      if (images) {
+        t.loadAddon(new images.ImageAddon({
+          enableSizeReports: false, pixelLimit: 4096 * 4096, storageLimit: 64,
+          sixelSizeLimit: 8 * 1024 * 1024, iipSizeLimit: 8 * 1024 * 1024,
+        }));
+      }
       const mac = isMac();
       t.attachCustomKeyEventHandler((e) => {
         if (e.type === "keydown" && (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey && !e.ctrlKey && !e.altKey))) {
@@ -787,6 +859,10 @@
       let userInput = false;
       core?.onUserInput?.(() => { userInput = true; });
       t.onData((data) => {
+        if (serial && userInput) {
+          if (data === "\r") data = lineEnd === "LF" ? "\n" : lineEnd === "CRLF" ? "\r\n" : "\r";
+          if (localEcho && !data.includes("\x1b")) t.write(data.replace(/[^\r\n\t\x20-\x7e\u00a0-\uffff]/g, ""));
+        }
         const broadcast = userInput && !pasteHereOnly;
         userInput = false;
         if (!disposed) sendInput(pane, data, broadcast);
@@ -797,12 +873,41 @@
           void api.termWriteRaw(pane.termId, bytes).catch(() => {});
         }
       });
+      for (const final of ["h", "l"]) {
+        t.parser.registerCsiHandler({ prefix: "?", final }, (params) => {
+          if (params.includes(2031)) reportPalette = final === "h";
+          return params.length === 1 && params[0] === 2031;
+        });
+      }
+      t.parser.registerCsiHandler({ prefix: "?", intermediates: "$", final: "p" }, (params) => {
+        if (params.length !== 1 || params[0] !== 2031) return false;
+        sendInput(pane, `\x1b[?2031;${reportPalette ? 1 : 2}$y`, false);
+        return true;
+      });
+      t.parser.registerCsiHandler({ prefix: "?", final: "n" }, (params) => {
+        if (params.length !== 1 || params[0] !== 996) return false;
+        sendPalette();
+        return true;
+      });
       // OSC 7 (file://host/path): the file panel follows the remote shell's folder; not for local tabs yet
       // The pane's source can change later (new shell in the same xterm): the condition is checked on every sequence
       t.parser.registerOscHandler(7, (data) => {
         if (!isSsh) return true;
         const cwd = parseOsc7(data);
         if (cwd && cwd !== pane.cwd) setPaneCwd(pane, cwd);
+        return true;
+      });
+      // OSC 9 (ConEmu / Windows Terminal): "4;state;percent" is progress shown on the tab, other text a notification.
+      // OSC 777 (urxvt): "notify;title;body". Notifications are off unless enabled in settings.
+      t.parser.registerOscHandler(9, (data) => {
+        const progress = parseOscProgress(data);
+        if (progress !== undefined) setPaneProgress(pane, progress);
+        else if (data && !/^\d+;/.test(data)) notifyOsc(tab.id, tab.title, "", data);
+        return true;
+      });
+      t.parser.registerOscHandler(777, (data) => {
+        const [kind, title = "", ...body] = data.split(";");
+        if (kind === "notify") notifyOsc(tab.id, tab.title, title, body.join(";"));
         return true;
       });
       // OSC 0/2 (window title): names the tab unless the user renamed it
@@ -853,11 +958,13 @@
         }
         return true;
       });
-      // OSC 133 (FinalTerm / shell integration): notify in the background when a long (≥ 10 s) command finishes
+      // OSC 133 (FinalTerm / shell integration): command marks for jumping between prompts and copying the last
+      // output, a gutter mark on failed commands, and a notification in the background when a long (≥ 10 s) command finishes
       let cmdStart: number | null = null;
       t.parser.registerOscHandler(133, (data) => {
         const parts = data.split(";");
         const marker = parts[0];
+        markCommand(t, marker, parts[1]);
         if (marker === "C") {
           cmdStart = Date.now();
         } else if (marker === "D") {
@@ -913,7 +1020,11 @@
       paneActions.set(pane.id, {
         clear: () => t.clear(),
         reset: () => t.reset(),
+        jumpCommand,
+        copyLastOutput,
+        hasCommands: () => commands.length > 0,
         // After the output already handed to xterm is processed
+        recentText: () => bufferText(t, 65536),
         text: () => new Promise((resolve) => t.write("", () => resolve(bufferText(t)))),
         reattach: async () => {
           if (!openedId || !output) return;
@@ -956,10 +1067,19 @@
    * Plain text of the normal screen buffer up to the cursor, with the cursor column restored, so the shell prompt
    * continues where it was. A full-screen program (alternate screen) redraws itself on the next resize or key.
    */
-  function bufferText(t: Terminal): string {
+  function bufferText(t: Terminal, limit?: number): string {
     const b = t.buffer.normal;
     const onNormal = t.buffer.active.type === "normal";
     const last = onNormal ? b.baseY + b.cursorY : b.length - 1;
+    if (limit) {
+      let tail = "";
+      for (let i = last; i >= 0 && tail.length < limit; i--) {
+        const line = b.getLine(i);
+        if (!line) break;
+        tail = (i && !line.isWrapped ? "\r\n" : "") + line.translateToString(true) + tail;
+      }
+      return tail.slice(-limit);
+    }
     let text = "";
     for (let i = 0; i <= last; i++) {
       const line = b.getLine(i);
@@ -970,8 +1090,133 @@
     return onNormal ? `${text}\x1b[${b.cursorX + 1}G` : `${text}\r\n`;
   }
 
+  // ---- Shell integration command marks (OSC 133) ----
+  type CommandMarks = { prompt: IMarker; output?: IMarker; end?: IMarker; startX?: number; endX?: number };
+  /** Commands in the normal buffer, oldest first; a mark trimmed out of the scrollback drops its command */
+  let commands: CommandMarks[] = [];
+  const MAX_COMMANDS = 2000;
+
+  function markCommand(t: Terminal, kind: string | undefined, code: string | undefined): void {
+    // A full-screen program's marks would point into the alternate buffer
+    if (t.buffer.active.type !== "normal") return;
+    if (kind !== "A" && kind !== "C" && kind !== "D") return;
+    const m = t.registerMarker(0);
+    if (!m) return;
+    let last = commands.at(-1);
+    // A prompt starts a command; shells that send only C/D start one at the output
+    if (kind === "A" || !last || (kind === "C" && last.output)) {
+      last = { prompt: m };
+      const cmd = last;
+      m.onDispose(() => (commands = commands.filter((c) => c !== cmd)));
+      commands.push(cmd);
+      if (commands.length > MAX_COMMANDS) commands.shift()?.prompt.dispose();
+      if (kind === "A") return;
+    }
+    if (kind === "C") {
+      last.output = m;
+      last.startX = t.buffer.normal.cursorX;
+    } else if (!last.end) {
+      last.end = m;
+      last.endX = t.buffer.normal.cursorX;
+      if (code && /^\d+$/.test(code) && Number(code) !== 0) {
+        t.registerDecoration({ marker: last.prompt, x: 0, width: 1, height: 1 })?.onRender((el) => {
+          el.classList.add("cmd-failed");
+          el.title = tr("terminal.commandFailed", { code: Number(code) });
+        });
+      }
+    }
+  }
+
+  /** Scrolls to the previous (-1) or next (1) prompt; false when the shell sent no command marks */
+  function jumpCommand(dir: -1 | 1): boolean {
+    const t = term;
+    if (!t || t.buffer.active.type !== "normal") return false;
+    const lines = commands.map((c) => c.prompt.line).filter((l) => l >= 0);
+    if (!lines.length) return false;
+    const top = t.buffer.active.viewportY;
+    const target = dir < 0 ? lines.filter((l) => l < top).at(-1) : lines.find((l) => l > top);
+    if (target !== undefined) t.scrollToLine(target);
+    else if (dir > 0) t.scrollToBottom();
+    return true;
+  }
+
+  /** Output of the last finished command (between its C and D marks) */
+  function lastOutput(t: Terminal): string | null {
+    const cmd = [...commands].reverse().find((c) => c.output && c.end && (c.end.line > c.output.line ||
+      (c.end.line === c.output.line && (c.endX ?? 0) > (c.startX ?? 0))));
+    if (!cmd?.output || !cmd.end) return null;
+    const b = t.buffer.normal;
+    if (cmd.output.line === cmd.end.line) {
+      return b.getLine(cmd.output.line)?.translateToString(true, cmd.startX, cmd.endX) ?? null;
+    }
+    // C satır başındaysa D sütununa kadarki kısım da çıktıya aittir.
+    const includeTail = cmd.startX === 0 && !!cmd.endX;
+    let text = "";
+    for (let i = cmd.output.line; i < cmd.end.line + Number(includeTail); i++) {
+      const line = b.getLine(i);
+      if (!line) break;
+      if (i > cmd.output.line && !line.isWrapped) text += "\n";
+      text += line.translateToString(true, 0, i === cmd.end.line ? cmd.endX : undefined);
+    }
+    return text.replace(/\s+$/, "");
+  }
+
+  function copyLastOutput(): void {
+    const text = term ? lastOutput(term) : null;
+    if (!text) {
+      toast(t("terminal.noCommandOutput"), "info");
+      return;
+    }
+    navigator.clipboard.writeText(text).catch((e) => toast(t("terminal.copyFailed", { error: errorText(e) }), "error"));
+  }
+
+  let offer = $state<{ id: string; upload: boolean } | null>(null);
+  let choosing = $state(false);
+  let transferring = $state<{ id: string; generation: number } | null>(null);
+  let declineButton: HTMLButtonElement | undefined = $state();
+  $effect(() => {
+    if (offer && (app.vault !== "unlocked" || app.activeId !== tab.id || !focused || ended || multi)) clearOffer();
+  });
+
+  function stopTransfer() {
+    if (transferring) void api.termZmodemCancel(transferring.id, transferring.generation).catch((e) => toast(errorText(e), "error"));
+  }
+  let offerTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function clearOffer() {
+    clearTimeout(offerTimer);
+    offer = null;
+  }
+
+  async function acceptTransfer() {
+    if (!offer || transferring) return;
+    const { id, upload } = offer;
+    const generation = ackGen();
+    const valid = () => !disposed && app.vault === "unlocked" && pane.termId === id && !ended &&
+      app.activeId === tab.id && !multi && generation === ackGen();
+    clearOffer();
+    if (!valid()) return;
+    choosing = true;
+    try {
+      const path = upload
+        ? await openDialog({ multiple: false, directory: false, title: "ZMODEM · " + t("fm.upload") })
+        : await saveDialog({ title: "ZMODEM · " + t("fm.download") });
+      if (!path || typeof path !== "string" || !valid()) return;
+      transferring = { id, generation };
+      await api.termZmodem(id, path, upload, generation);
+      if (valid()) toast(t("history.ev.transfer.done", { name: path.split(/[\\/]/).pop() ?? "" }), "success");
+    } catch (e) {
+      if (valid()) toast(errorText(e), "error");
+    } finally {
+      transferring = null;
+      choosing = false;
+      if (valid() && focused) term?.focus();
+    }
+  }
+
   /** When the pane closes or a new shell opens, the old one closes; recording stops too (a no-op in the backend without one) */
   function closeOpened(): void {
+    clearOffer();
     if (!openedId) return;
     // The pane moved to another window: the session lives on there
     if (movedTerms.delete(openedId)) {
@@ -988,8 +1233,11 @@
     const my = ++gen;
     const live = () => !disposed && my === gen;
     closeOpened();
+    reportPalette = false;
     exitShown = false;
-    if (again) {
+    const previous = !again && takePreviousOutput(pane.id);
+    if (previous) t.write(`${previous}\r\n── ${tr("terminal.restarted")} ──\r\n`);
+    if (again && !retryingSerial) {
       // The previous program (vim, less, tmux) may have left the alternate screen / mouse / modes on: reset without clearing history
       const note = tr(isSsh ? "terminal.reconnected" : "terminal.restarted");
       t.write(`\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[!p\r\n\x1b[2m── ${note} ──\x1b[0m\r\n`);
@@ -1017,14 +1265,56 @@
     const expectDecoder = expectRunner ? new TextDecoder() : null;
     // Flow control: bytes processed by xterm are reported to the backend in chunks (term_ack)
     let processed = 0;
+    // Başlık iki okuma arasına bölünebilir. Büyük terminal çıktısını metne çevirmeden tara.
+    let prefix = "";
+    let ignoredUntil = 0;
+    const detect = (b: Uint8Array) => {
+      if (!id || !live() || choosing || offer || Date.now() < ignoredUntil ||
+          app.vault !== "unlocked" || app.activeId !== tab.id || !focused || multi ||
+          (!isSsh && (ownSource?.kind ?? tab.kind) !== "local")) {
+        prefix = "";
+        return;
+      }
+      for (let i = 0; i < b.length; i++) {
+        if (!prefix) {
+          i = b.indexOf(42, i);
+          if (i < 0) return;
+        }
+        const ch = String.fromCharCode(b[i]);
+        if (prefix.length < 4 ? ch !== "**\x18B"[prefix.length] : !/[0-9a-f]/i.test(ch)) {
+          prefix = ch === "*" ? (prefix.endsWith("*") ? "**" : "*") : "";
+          continue;
+        }
+        prefix += ch;
+        if (prefix.length !== 18) continue;
+        const hex = prefix.slice(4);
+        prefix = "";
+        if (!/^0[01]/.test(hex)) continue;
+        let crc = 0;
+        for (let j = 0; j < hex.length; j += 2) {
+          crc ^= parseInt(hex.slice(j, j + 2), 16) << 8;
+          for (let k = 0; k < 8; k++) crc = ((crc << 1) ^ (crc & 0x8000 ? 0x1021 : 0)) & 0xffff;
+        }
+        if (crc) continue;
+        offer = { id, upload: hex.startsWith("01") };
+        ignoredUntil = Date.now() + 30000;
+        offerTimer = setTimeout(clearOffer, 30000);
+        if (!document.querySelector("dialog[open]") && host?.contains(document.activeElement)) {
+          void tick().then(() => declineButton?.focus());
+        }
+        return;
+      }
+    };
     const write = (b: Uint8Array) => {
-      if (expectRunner && expectDecoder && id && live()) {
+      detect(b);
+      if (!offer && !transferring && expectRunner && expectDecoder && id && live()) {
         const text = expectDecoder.decode(b, { stream: true });
         for (const reply of expectRunner.feed(text)) {
           api.termWrite(id, reply).catch(() => {});
         }
       }
-      t.write(b, () => {
+      const display = serial && serialHex ? Array.from(b, (byte) => byte.toString(16).padStart(2, "0") + " ").join("") : b;
+      t.write(display, () => {
         processed += b.length;
         if (processed >= ACK_STEP && id && live()) {
           api.termAck(id, processed, ackGen()).catch(() => {});
@@ -1069,7 +1359,8 @@
           : src?.kind === "ssh"
             ? await api.sshOpenShell(src.connId, size.cols, size.rows, out, log)
             : telnet
-              ? await api.telnetOpen(telnet.host, telnet.port, size.cols, size.rows, out, log)
+              ? await api.telnetOpen(telnet.host, telnet.port, size.cols, size.rows, out, log,
+                  app.profiles.find((p) => p.id === telnet.profileId && p.protocol === "telnet" && p.host === telnet.host && p.port === telnet.port)?.telnet)
               : tab.kind === "ssh"
                 ? await api.sshOpenShell(tab.connId!, size.cols, size.rows, out, log)
                 : tab.kind === "serial" && tab.serial
@@ -1078,6 +1369,10 @@
       if (!live()) {
         api.termClose(id).catch(() => {});
         return;
+      }
+      if (retryingSerial) {
+        t.write(`\r\n[${tr("terminal.reconnected")}]\r\n`);
+        retryingSerial = false;
       }
       openedId = id;
       setPaneTerm(pane, id, !!log);
@@ -1093,7 +1388,7 @@
       refit(); // in case the size changed while opening
     } catch (e) {
       if (!live()) return;
-      t.write(`\x1b[31m${errorText(e)}\x1b[0m\r\n`);
+      if (!retryingSerial) t.write(`\x1b[31m${errorText(e)}\x1b[0m\r\n`);
       markExited(pane, null);
     }
   }
@@ -1240,9 +1535,9 @@
   });
 
   $effect(() => {
-    if (term && pane.exited && !exitShown) {
+    if (term && pane.exited && !exitShown && !retryingSerial) {
       exitShown = true;
-      term.write(`\r\n\x1b[2m[${t("terminal.exited", { code: pane.exitCode ?? "?" })}]\x1b[0m\r\n`);
+      term.write(`\r\n\x1b[2m[${serial && autoReopen ? t("terminal.reconnecting") : t("terminal.exited", { code: pane.exitCode ?? "?" })}]\x1b[0m\r\n`);
     }
   });
 
@@ -1432,6 +1727,19 @@
       <button type="button" class="btn-icon size-6" aria-label={t("terminal.closeSearch")} title={t("terminal.closeSearchTitle")} onclick={closeSearch}>
         <Icon name="x" size={14} />
       </button>
+    </div>
+  {/if}
+
+  {#if offer && !ended && app.vault === "unlocked" && !multi}
+    <div class="absolute inset-x-3 bottom-6 z-20 flex flex-wrap items-center gap-2 rounded-lg border border-warning-border bg-raised p-2 text-sm text-fg shadow-lg">
+      <span role="status">ZMODEM · {offer.upload ? t("fm.upload") : t("fm.download")} · <bdi>{ownSource?.title ?? tab.title}</bdi></span>
+      <button bind:this={declineButton} type="button" class="btn btn-sm" onclick={() => { clearOffer(); term?.focus(); }}>{t("common.cancel")}</button>
+      <button type="button" class="btn btn-primary btn-sm" onclick={acceptTransfer}>{offer.upload ? t("fm.upload") : t("fm.download")}…</button>
+    </div>
+  {:else if transferring && transferring.id === pane.termId && !ended}
+    <div class="absolute bottom-6 end-3 z-20 flex items-center gap-2 rounded-lg bg-raised p-2 text-sm text-fg">
+      <span role="status">ZMODEM…</span>
+      <button type="button" class="btn btn-sm" onclick={stopTransfer}>{t("common.cancel")}</button>
     </div>
   {/if}
 

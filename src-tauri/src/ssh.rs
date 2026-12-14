@@ -120,6 +120,10 @@ pub struct ConnectRequest {
     #[serde(default)]
     compression: bool,
     #[serde(default)]
+    conservative_sftp: bool,
+    #[serde(default)]
+    sftp_lanes: Option<u8>,
+    #[serde(default)]
     cert_path: Option<String>,
     #[serde(default)]
     proxy: Option<ProxyConfig>,
@@ -151,6 +155,9 @@ pub enum ConnectResult {
         /// Problems that did not stop the login (error keys, e.g. a bad X display); shown once per connect.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         warnings: Vec<String>,
+        /// Negotiated key exchange of the target, e.g. `mlkem768x25519-sha256`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        kex: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     HostKeyUnknown {
@@ -216,6 +223,8 @@ pub(crate) type SshHandle = client::Handle<Client>;
 
 /// Registered connection: other modules only use the target session.
 struct Conn {
+    conservative_sftp: bool,
+    sftp_lanes: usize,
     target: Arc<SshHandle>,
     /// Jump hosts from outermost to innermost (closed in reverse order).
     jumps: Vec<Arc<SshHandle>>,
@@ -249,9 +258,26 @@ pub struct SshState {
     pending_seq: AtomicU64,
     /// Interactive logins waiting for the user's answer: wait id → channel to the flow.
     auth_waiters: Mutex<HashMap<String, AuthWaiter>>,
+    sign_request: Mutex<Option<(String, oneshot::Sender<bool>)>>,
 }
 
 impl SshState {
+    pub(crate) fn sftp_lanes(&self, id: &str) -> usize {
+        self.conns
+            .lock()
+            .unwrap()
+            .get(id)
+            .map_or(1, |c| c.sftp_lanes)
+    }
+
+    pub(crate) fn conservative_sftp(&self, id: &str) -> bool {
+        self.conns
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_some_and(|c| c.conservative_sftp)
+    }
+
     pub(crate) fn handle(&self, conn_id: &str) -> CmdResult<Arc<SshHandle>> {
         self.conns
             .lock()
@@ -399,23 +425,71 @@ fn stored_keys(text: &str, host: &str, port: u16) -> Vec<PublicKey> {
         .collect()
 }
 
-/// Keys revoked with `@revoked` in the text for this host:port.
-fn revoked_keys(text: &str, host: &str, port: u16) -> Vec<PublicKey> {
+fn marked_keys(text: &str, marker: &str, host: &str, port: u16) -> Vec<PublicKey> {
     let pattern = host_pattern(host, port);
     text.lines()
-        .filter_map(|l| {
-            let mut f = l.split_whitespace();
-            if f.next()? != "@revoked" {
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            if fields.next()? != marker {
                 return None;
             }
-            let hosts = f.next()?;
-            if !hosts.split(',').any(|h| host_token_matches(h, &pattern)) {
+            let mut matched = false;
+            for entry in fields.next()?.split(',') {
+                let token = entry.strip_prefix('!').unwrap_or(entry);
+                let hit = if token.starts_with('|') {
+                    matches_hashed_host(token, &pattern)
+                } else {
+                    crate::sshconfig::glob(&token.to_ascii_lowercase(), &pattern)
+                };
+                if hit && entry.starts_with('!') {
+                    return None;
+                }
+                matched |= hit;
+            }
+            if !matched {
                 return None;
             }
-            let (algo, b64) = (f.next()?, f.next()?);
-            PublicKey::from_openssh(&format!("{algo} {b64}")).ok()
+            PublicKey::from_openssh(&format!("{} {}", fields.next()?, fields.next()?)).ok()
         })
         .collect()
+}
+
+fn revoked_keys(text: &str, host: &str, port: u16) -> Vec<PublicKey> {
+    marked_keys(text, "@revoked", host, port)
+}
+
+impl KnownHosts {
+    fn authorities(&self, host: &str, port: u16) -> Vec<PublicKey> {
+        [&self.vault, &self.user]
+            .into_iter()
+            .flat_map(|text| marked_keys(text, "@cert-authority", host, port))
+            .collect()
+    }
+
+    fn trusts_certificate(&self, host: &str, port: u16, cert: &Certificate) -> bool {
+        if !cert.cert_type().is_host()
+            || !cert.critical_options().is_empty()
+            || !cert
+                .valid_principals()
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(host))
+        {
+            return false;
+        }
+        for text in [&self.vault, &self.user] {
+            if revoked_keys(text, host, port).iter().any(|key| {
+                key.key_data() == cert.public_key() || key.key_data() == cert.signature_key()
+            }) {
+                return false;
+            }
+        }
+        let fingerprints: Vec<_> = self
+            .authorities(host, port)
+            .iter()
+            .map(|key| key.fingerprint(HashAlg::Sha256))
+            .collect();
+        cert.validate(&fingerprints).is_ok()
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -552,7 +626,10 @@ fn fingerprint(key: &PublicKey) -> String {
 
 // ---------- client handler ----------
 
-type RejectedKey = (PublicKey, Option<String>);
+enum RejectedKey {
+    Plain(PublicKey, Option<String>),
+    Certificate,
+}
 
 pub(crate) struct Client {
     app: AppHandle,
@@ -570,17 +647,36 @@ pub(crate) struct Client {
     remote_fwd_sem: Arc<tokio::sync::Semaphore>,
     /// Passed to ssh_connect if the key is rejected: (key, previous fingerprint if changed).
     rejected: Arc<Mutex<Option<RejectedKey>>>,
+    /// Name of the negotiated key exchange (shown in the UI with a post-quantum marker).
+    kex: Arc<Mutex<Option<String>>>,
 }
 
 impl client::Handler for Client {
     type Error = russh::Error;
 
+    async fn kex_done(
+        &mut self,
+        _shared_secret: Option<&[u8]>,
+        names: &russh::Names,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        *self.kex.lock().unwrap() = Some(names.kex.as_ref().to_string());
+        Ok(())
+    }
+
     async fn check_server_key(
         &mut self,
         key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
-        let key = key.public_key();
         let kh = &self.known_hosts;
+        if let Some(cert) = key.certificate() {
+            let trusted = kh.trusts_certificate(&self.host, self.port, cert);
+            if !trusted {
+                *self.rejected.lock().unwrap() = Some(RejectedKey::Certificate);
+            }
+            return Ok(trusted);
+        }
+        let key = key.public_key();
         let status = session_host_status(
             &kh.vault,
             &kh.user,
@@ -594,7 +690,7 @@ impl client::Handler for Client {
             HostStatus::Unknown => None,
             HostStatus::Changed(prev) => Some(prev),
         };
-        *self.rejected.lock().unwrap() = Some((key, previous));
+        *self.rejected.lock().unwrap() = Some(RejectedKey::Plain(key, previous));
         Ok(false)
     }
 
@@ -629,7 +725,7 @@ impl client::Handler for Client {
                 .state::<forward::ForwardState>()
                 .lookup_remote_wait(&conn_id, &connected_address, connected_port)
                 .await;
-            let Some((dest_host, dest_port, mut cancel)) = target else {
+            let Some((dest_host, dest_port, mut cancel, traffic)) = target else {
                 reply
                     .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
                     .await;
@@ -653,7 +749,7 @@ impl client::Handler for Client {
                     tokio::select! {
                         biased;
                         _ = cancel.wait_for(|closed| *closed) => {}
-                        _ = tokio::io::copy_bidirectional(&mut sock, &mut ch) => {}
+                        _ = forward::relay(&mut sock, &mut ch, &traffic) => {}
                     }
                 }
                 _ => {
@@ -684,6 +780,9 @@ impl client::Handler for Client {
                 .await;
             return Ok(());
         };
+        let app = self.app.clone();
+        let conn_id = self.conn_id.clone();
+        let host = format!("{}:{}", self.host, self.port);
         tokio::spawn(async move {
             let _permit = permit;
             let agent_stream = tokio::time::timeout(Duration::from_secs(5), open_agent_stream())
@@ -696,7 +795,7 @@ impl client::Handler for Client {
             };
             reply.accept().await;
             let mut ch = channel.into_stream();
-            let _ = tokio::io::copy_bidirectional(&mut agent, &mut ch).await;
+            let _ = forward_agent_frames(&app, &conn_id, &host, &mut agent, &mut ch).await;
         });
         Ok(())
     }
@@ -752,6 +851,112 @@ impl client::Handler for Client {
             tokio::spawn(conn.disconnect());
         }
         result
+    }
+}
+
+#[tauri::command]
+pub fn ssh_sign_reply(state: State<'_, SshState>, id: String, allow: bool) {
+    let mut pending = state.sign_request.lock().unwrap();
+    if pending.as_ref().is_some_and(|(key, _)| *key == id)
+        && let Some((_, sender)) = pending.take()
+    {
+        let _ = sender.send(allow);
+    }
+}
+
+async fn approve_signature(app: &AppHandle, conn: &str, host: &str, fingerprint: &str) -> bool {
+    let state = app.state::<SshState>();
+    let id = uuid::Uuid::new_v4().to_string();
+    let (tx, rx) = oneshot::channel();
+    {
+        let mut pending = state.sign_request.lock().unwrap();
+        if pending.is_some() {
+            return false;
+        }
+        *pending = Some((id.clone(), tx));
+    }
+    let event = serde_json::json!({"id":id, "connId":conn, "host":host, "fingerprint":fingerprint});
+    let approved = app.emit("ssh-sign", event).is_ok()
+        && matches!(
+            tokio::time::timeout(Duration::from_secs(60), rx).await,
+            Ok(Ok(true))
+        );
+    ssh_sign_reply(state, id, false);
+    approved
+}
+
+async fn agent_frame(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> std::io::Result<Vec<u8>> {
+    let size = stream.read_u32().await?;
+    if !(1..=262144).contains(&size) {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let mut data = vec![0; size as usize];
+    stream.read_exact(&mut data).await?;
+    Ok(data)
+}
+
+fn agent_string(data: &mut &[u8]) -> Option<Vec<u8>> {
+    let size = u32::from_be_bytes(data.get(..4)?.try_into().ok()?) as usize;
+    let (field, rest) = data.get(4..)?.split_at_checked(size)?;
+    *data = rest;
+    Some(field.to_vec())
+}
+
+fn signing_key(mut body: &[u8]) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let key = agent_string(&mut body)?;
+    if key.is_empty() || agent_string(&mut body)?.is_empty() || body.len() != 4 {
+        return None;
+    }
+    Some(format!(
+        "SHA256:{}",
+        base64::engine::general_purpose::STANDARD_NO_PAD.encode(Sha256::digest(key))
+    ))
+}
+
+async fn forward_agent_frames(
+    app: &AppHandle,
+    conn: &str,
+    host: &str,
+    agent: &mut (impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin),
+    channel: &mut (impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin),
+) -> std::io::Result<()> {
+    loop {
+        let request = agent_frame(channel).await?;
+        let mut body = &request[1..];
+        let allowed = match request[0] {
+            11 => body.is_empty(),
+            13 => match signing_key(body) {
+                Some(key) => approve_signature(app, conn, host, &key).await,
+                None => false,
+            },
+            27 => agent_string(&mut body).as_deref() == Some(b"session-bind@openssh.com"),
+            _ => false,
+        };
+        if !allowed || !crate::vault::is_unlocked() || app.state::<SshState>().handle(conn).is_err()
+        {
+            channel.write_all(&[0, 0, 0, 1, 5]).await?;
+            continue;
+        }
+        agent.write_u32(request.len() as u32).await?;
+        agent.write_all(&request).await?;
+        agent.flush().await?;
+        let response = agent_frame(agent).await?;
+        channel.write_u32(response.len() as u32).await?;
+        channel.write_all(&response).await?;
+        channel.flush().await?;
+    }
+}
+
+#[tokio::test]
+async fn agent_rejects_invalid_lengths_and_truncated_signatures() {
+    for n in [0_u32, 262145, u32::MAX] {
+        assert!(agent_frame(&mut &n.to_be_bytes()[..]).await.is_err());
+    }
+    let body = b"\0\0\0\x01k\0\0\0\x01d\0\0\0\0";
+    assert!(signing_key(body).unwrap().starts_with("SHA256:"));
+    for n in 0..body.len() {
+        assert!(signing_key(&body[..n]).is_none());
     }
 }
 
@@ -1689,9 +1894,11 @@ impl Hop {
         x11: Option<Arc<x11::X11>>,
         keepalive_secs: Option<u16>,
         compression: bool,
+        conservative_sftp: bool,
         asker: &mut Asker,
     ) -> Result<SshHandle, Stop> {
         let rejected = Arc::new(Mutex::new(None));
+        let kex = Arc::new(Mutex::new(None));
         let handler = Client {
             app: app.clone(),
             conn_id: conn_id.to_string(),
@@ -1703,6 +1910,7 @@ impl Hop {
             x11: x11.filter(|_| self.label != HOP_JUMP),
             remote_fwd_sem: Arc::new(tokio::sync::Semaphore::new(128)),
             rejected: rejected.clone(),
+            kex: kex.clone(),
         };
         let keepalive_interval = match keepalive_secs {
             Some(0) => None,
@@ -1733,6 +1941,9 @@ impl Hop {
         if !known_algos.is_empty() {
             preferred.key = std::borrow::Cow::Owned(host_key_order(known_algos, &preferred.key));
         }
+        if !known_hosts.authorities(&self.host, self.port).is_empty() {
+            preferred.host_key_certificates = preferred.key.clone();
+        }
         if compression {
             preferred.compression = std::borrow::Cow::Borrowed(&[
                 russh::compression::ZLIB_LEGACY,
@@ -1742,7 +1953,7 @@ impl Hop {
         }
         let config = Arc::new(client::Config {
             // Room for 64 SFTP reads on long links (sftp::read_depth): 100 MiB down at 20 ms RTT 229 -> 346 MiB/s.
-            window_size: 32 * 1024 * 1024,
+            window_size: if conservative_sftp { 2 } else { 32 } * 1024 * 1024,
             // The jump session carries the inner session's packets; they are split at the default 32 KiB limit. Measured,
             // 256 KiB sped up ProxyJump transfers by ~55%, 64 KiB made no difference (benchmarks/findings/03-ssh.md).
             // russh only writes a log line above 65535; the app has no logger.
@@ -1828,8 +2039,10 @@ impl Hop {
             Err(_) => return Err("err.ssh.timeout".into()),
             Ok(Ok(h)) => h,
             Ok(Err(e)) => {
-                let Some((key, previous)) = rejected.lock().unwrap().take() else {
-                    return Err(self.proxy_failure(e, proxy_password.is_some()));
+                let (key, previous) = match rejected.lock().unwrap().take() {
+                    Some(RejectedKey::Plain(key, previous)) => (key, previous),
+                    Some(RejectedKey::Certificate) => return Err("err.ssh.hostCertificate".into()),
+                    None => return Err(self.proxy_failure(e, proxy_password.is_some())),
                 };
                 let (host, port) = (self.host.clone(), self.port);
                 let (algorithm, fingerprint) =
@@ -1870,6 +2083,9 @@ impl Hop {
                 jump_id: self.jump_id(),
             }));
         }
+        if self.label != HOP_JUMP {
+            asker.kex = kex.lock().unwrap().take();
+        }
         Ok(handle)
     }
 }
@@ -1898,6 +2114,8 @@ struct Asker {
     reply: Option<Reply>,
     /// Sent with the final `connected` result only, so a retried attempt (host key, 2FA) shows them once.
     warnings: Vec<String>,
+    /// Key exchange of the target hop, set once it authenticated.
+    kex: Option<String>,
 }
 
 impl Asker {
@@ -1952,6 +2170,7 @@ impl Asker {
                 Ok(conn_id) => Ok(ConnectResult::Connected {
                     conn_id,
                     warnings: self.warnings,
+                    kex: self.kex,
                 }),
                 Err(Stop::Result(r)) => Ok(*r),
                 Err(Stop::Fail(e)) => Err(e),
@@ -1970,6 +2189,7 @@ pub async fn ssh_connect(app: AppHandle, req: ConnectRequest) -> CmdResult<Conne
             app: app.clone(),
             reply: Some(reply),
             warnings: Vec::new(),
+            kex: None,
         };
         let result = connect(&app, req, &mut asker).await;
         asker.finish(result);
@@ -2093,6 +2313,7 @@ async fn connect(
                 None,
                 keepalive_secs,
                 compression,
+                false,
                 asker,
             )
             .await
@@ -2119,6 +2340,7 @@ async fn connect(
             x11.clone(),
             keepalive_secs,
             compression,
+            req.conservative_sftp,
             asker,
         )
         .await
@@ -2152,6 +2374,11 @@ async fn connect(
     app.state::<SshState>().conns.lock().unwrap().insert(
         conn_id.clone(),
         Conn {
+            conservative_sftp: req.conservative_sftp,
+            sftp_lanes: match req.sftp_lanes {
+                Some(n @ (2 | 4)) if !req.conservative_sftp => usize::from(n),
+                _ => 1,
+            },
             target: handle,
             jumps: jump_handles,
             forward_agent,
@@ -2628,6 +2855,8 @@ pub(crate) async fn open_direct_tcpip_via_jump(
         x11_display: None,
         keepalive_secs: profile.keepalive_secs,
         compression: profile.compression,
+        conservative_sftp: profile.conservative_sftp,
+        sftp_lanes: profile.sftp_lanes,
         cert_path: profile.cert_path,
         proxy: profile.proxy,
         proxy_command: profile.proxy_command,
@@ -2802,6 +3031,7 @@ async fn shell_reader(
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
     let queued = Arc::new(AtomicUsize::new(0));
     let sender_queued = queued.clone();
+    let log_output = out.clone();
     let sender = tokio::spawn(async move {
         while let Some(chunk) = rx.recv().await {
             let left = sender_queued.fetch_sub(chunk.len(), Ordering::Relaxed) - chunk.len();
@@ -2826,7 +3056,7 @@ async fn shell_reader(
         if buf.is_empty() {
             return true;
         }
-        crate::session_log::tee(&id, buf);
+        log_output.log(&id, buf);
         let chunk = std::mem::replace(buf, Vec::with_capacity(FLUSH_MAX_BYTES));
         queued.fetch_add(chunk.len(), Ordering::Relaxed);
         tx.send(chunk).is_ok()
@@ -3268,15 +3498,18 @@ mod tests {
         let v = serde_json::to_value(ConnectResult::Connected {
             conn_id: "c".into(),
             warnings: Vec::new(),
+            kex: None,
         })
         .unwrap();
         assert_eq!(v, serde_json::json!({"status": "connected", "connId": "c"}));
         let v = serde_json::to_value(ConnectResult::Connected {
             conn_id: "c".into(),
             warnings: vec!["err.x11.badDisplay".into()],
+            kex: Some("mlkem768x25519-sha256".into()),
         })
         .unwrap();
         assert_eq!(v["warnings"], serde_json::json!(["err.x11.badDisplay"]));
+        assert_eq!(v["kex"], "mlkem768x25519-sha256");
         let v = serde_json::to_value(ConnectResult::NeedSecret {
             kind: "password",
             hop: HOP_JUMP,
@@ -3610,6 +3843,46 @@ mod tests {
             json(hop(None).proxy_failure(PROXY_AUTH.into(), false)),
             "err.ssh.proxyAuth"
         );
+    }
+
+    #[test]
+    fn host_certificate_validation() {
+        use russh::keys::{
+            Algorithm,
+            ssh_key::certificate::{Builder, CertType},
+        };
+        let generate = || PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+        let ca = generate();
+        let key = generate();
+        let signed = |issuer: &PrivateKey, kind, end| {
+            let mut builder =
+                Builder::new(vec![1; 32], key.public_key().key_data().clone(), 0, end).unwrap();
+            builder.cert_type(kind).unwrap();
+            builder.valid_principal("srv.example").unwrap();
+            builder.sign(issuer).unwrap()
+        };
+        let authority = ca.public_key().to_openssh().unwrap();
+        let mut kh = KnownHosts {
+            vault: "".into(),
+            session: "".into(),
+            user: format!("@cert-authority *.example,!excluded.example {authority}\n").into(),
+        };
+        let cert = signed(&ca, CertType::Host, u64::MAX);
+        assert!(kh.trusts_certificate("SRV.example", 22, &cert));
+        assert!(kh.authorities("excluded.example", 22).is_empty());
+        assert!(!kh.trusts_certificate("other.example", 22, &cert));
+        assert!(!kh.trusts_certificate("srv.example", 2222, &cert));
+        for invalid in [
+            signed(&ca, CertType::User, u64::MAX),
+            signed(&ca, CertType::Host, 1),
+            signed(&generate(), CertType::Host, u64::MAX),
+        ] {
+            assert!(!kh.trusts_certificate("srv.example", 22, &invalid));
+        }
+        for revoked in [authority, key.public_key().to_openssh().unwrap()] {
+            kh.vault = format!("@revoked *.example {revoked}").into();
+            assert!(!kh.trusts_certificate("srv.example", 22, &cert));
+        }
     }
 
     #[test]

@@ -23,6 +23,7 @@
   "update.downloading": "Загрузка…",
   "update.downloadingPercent": "Загрузка: {percent}",
   "update.installed": "Обновление установлено. Перезапустите приложение, чтобы применить его.",
+  "update.newerAfterRestart": "Доступна и более новая версия (v{version}); она будет предложена после перезапуска.",
   "update.close": "Закрыть",
   "update.restart": "Перезапустить",
   "update.install": "Скачать и установить",

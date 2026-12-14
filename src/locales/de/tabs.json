@@ -13,6 +13,7 @@
   "tabs.forwards": "Portweiterleitung",
   "tabs.broadcasting": "Mehrfachausführung aktiv",
   "tabs.activity": "Neue Aktivität",
+  "tabs.progress": "Fortschritt",
   "tabs.confirmCloseTitle": "Aktive Sitzung schließen?",
   "tabs.confirmCloseBody": "Eine aktive Terminal- oder SSH-Sitzung läuft noch. Trotzdem schließen?",
   "tabs.allTabs": "Alle Tabs",

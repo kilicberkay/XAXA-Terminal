@@ -4,6 +4,7 @@
   import {
     app,
     capacity,
+    postQuantumKex,
     cdFocusedPane,
     closeHiddenPanes,
     connectTab,
@@ -82,6 +83,7 @@
   }
 
   const status = $derived(tabStatus(tab));
+  const kex = $derived(tab.kind === "ssh" && tab.connId ? app.connections[tab.connId]?.kex : undefined);
   const focused = $derived(focusedPane(tab));
 
   // The file panel, stats and SSH buttons follow the focused pane's connection. When focus moves to a local pane
@@ -277,6 +279,14 @@
       <span class="toolbar-sep" aria-hidden="true"></span>
     {/if}
     <span class="min-w-0 flex-1 truncate px-1 font-mono text-xs text-muted" title={target} dir="auto">{target}</span>
+    {#if kex && status === "connected"}
+      {@const pq = postQuantumKex(kex)}
+      {@const kexText = t(pq ? "terminal.kexPostQuantum" : "terminal.kexClassic", { kex })}
+      <span class="shrink-0 {pq ? 'text-muted' : 'text-warning'}" title={kexText} data-kex={pq ? "pq" : "classic"}>
+        <Icon name={pq ? "shield" : "shield-alert"} size={13} />
+        <span class="sr-only">{kexText}</span>
+      </span>
+    {/if}
     {#if tab.offerSave && status === "connected"}
       <div class="flex shrink-0 items-center gap-1 rounded-lg border border-line bg-wash py-0.5 ps-2 pe-0.5" role="status">
         <button type="button" class="btn btn-primary btn-xs" onclick={() => saveTabAsProfile(tab)}>

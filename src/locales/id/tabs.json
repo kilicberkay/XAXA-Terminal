@@ -13,6 +13,7 @@
   "tabs.forwards": "Penerusan port",
   "tabs.broadcasting": "Multi-eksekusi aktif",
   "tabs.activity": "Aktivitas baru",
+  "tabs.progress": "Kemajuan",
   "tabs.confirmCloseTitle": "Tutup sesi aktif?",
   "tabs.confirmCloseBody": "Sesi terminal atau SSH masih berjalan. Tetap tutup?",
   "tabs.allTabs": "Semua tab",

@@ -1,4 +1,7 @@
 {
+  "snippets.compose": "Compose",
+  "snippets.targets": "Focused pane in each tab",
+  "snippets.sendDraft": "Send ({count})",
   "snippets.new": "New snippet",
   "snippets.saved": "Saved snippets",
   "snippets.noEnterTitle": "{command}\n(Enter is not sent)",

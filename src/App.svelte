@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { version } from "../package.json";
   import type { UnlistenFn } from "@tauri-apps/api/event";
-  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onSshClosed, onSshWarning, onTermExit, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
+  import { api, onFtpClosed, onLaunchRequest, onRdpClosed, onRdpNativeFailed, onSshClosed, onSshSign, onSshWarning, onTermExit, onVaultLocked, onVaultSynced, onVncClosed } from "./lib/api";
   import {
     activeTab,
     app,
@@ -22,6 +22,7 @@
     handleFtpClosed,
     handleSshClosed,
     handleSshWarning,
+    handleSshSign,
     handleTermExit,
     initVault,
     liveConnections,
@@ -31,6 +32,7 @@
     moveActiveTab,
     readStore,
     openLocal,
+    paneActions,
     paneConnId,
     reloadVaultData,
     reopenClosedTab,
@@ -47,7 +49,7 @@
   } from "./lib/app.svelte";
   import { getProtocolMeta } from "./lib/protocols";
   import { linkWindows } from "./lib/tabWindows.svelte";
-  import { tabWindow } from "./lib/windowRole";
+  import { parseRdpMonitorParams, tabWindow } from "./lib/windowRole";
   import { isRtl, t } from "./lib/i18n.svelte";
   import { comboOf, isMac, settings, shortcut, SHORTCUT_IDS, zoomFont, type ShortcutId } from "./lib/settings.svelte";
   import { errorText, toast } from "./lib/toast.svelte";
@@ -60,6 +62,7 @@
   import SnippetsPanel from "./components/SnippetsPanel.svelte";
   import TransferList from "./components/fm/TransferList.svelte";
   import ConnectDialogs from "./components/ConnectDialogs.svelte";
+  import DesktopMonitorWindow from "./components/DesktopMonitorWindow.svelte";
   import DesktopTab from "./components/DesktopTab.svelte";
   import FileManager from "./components/FileManager.svelte";
   import ExternalEditList from "./components/fm/ExternalEditList.svelte";
@@ -75,6 +78,7 @@
   import TerminalTab from "./components/TerminalTab.svelte";
   import Toasts from "./components/Toasts.svelte";
 
+  const rdpMonitorParams = parseRdpMonitorParams();
   const locked = $derived(app.vault !== "unlocked");
   let paletteOpen = $state(false);
   let paletteMode = $state<"commands" | "shortcuts">("commands");
@@ -91,7 +95,7 @@
   // After an update: the release notes saved with the download, once, after the first unlock
   let whatsNew = $state("");
   $effect(() => {
-    if (locked || tabWindow) return;
+    if (rdpMonitorParams || locked || tabWindow) return;
     const notes = takeWhatsNew(version);
     if (notes) {
       whatsNew = notes;
@@ -143,6 +147,7 @@
 
   // Profiles and snippets load when the vault unlocks (initVault → vaultOpened)
   onMount(() => {
+    if (rdpMonitorParams) return;
     void initVault();
     void loadShells();
     let disposed = false;
@@ -151,9 +156,11 @@
       onTermExit(handleTermExit),
       onSshClosed(handleSshClosed),
       onSshWarning(handleSshWarning),
+      onSshSign(handleSshSign),
       onFtpClosed(handleFtpClosed),
       onVncClosed((e) => handleDesktopClosed("vnc", e)),
       onRdpClosed((e) => handleDesktopClosed("rdp", e)),
+      onRdpNativeFailed((code) => toast(t("desktop.nativeExit", { code: code ?? "–" }), "error")),
       onVaultLocked(vaultLocked),
       onVaultSynced(() => {
         if (!locked && !tabWindow) void reloadVaultData();
@@ -192,6 +199,7 @@
   });
 
   $effect(() => {
+    if (rdpMonitorParams) return;
     const on = settings.contentProtection;
     api.setContentProtection(on).catch((e) => {
       if (on) toast(t("app.contentProtectionFailed", { error: errorText(e) }), "error");
@@ -199,7 +207,7 @@
   });
 
   $effect(() => {
-    if (tabWindow) return; // tray and startup settings belong to the main window
+    if (rdpMonitorParams || tabWindow) return; // tray and startup settings belong to the main window
     const enabled = settings.closeToTray;
     api.setCloseToTray(enabled, t("settings.trayShow"), t("settings.trayQuit")).catch((e) => {
       if (enabled) toast(t("settings.trayFailed", { error: errorText(e) }), "error");
@@ -207,7 +215,7 @@
   });
 
   $effect(() => {
-    if (!tabWindow) api.setStartMinimized(settings.startMinimized).catch(() => {});
+    if (!rdpMonitorParams && !tabWindow) api.setStartMinimized(settings.startMinimized).catch(() => {});
   });
 
   // Larger than background timer throttling (WebViews may delay hidden-window timers to once a minute)
@@ -228,17 +236,12 @@
   // Plain Ctrl+letter is left to the terminal (Ctrl+B / Ctrl+K only outside the terminal).
   function onKey(e: KeyboardEvent): void {
     touch();
+    if (rdpMonitorParams) return;
     // Keys that confirm or edit an IME composition (CJK input) are not shortcuts
     if (locked || e.isComposing) return;
     const desktopCapture = e.target instanceof Element ? e.target.closest("[data-desktop-capture]") : null;
-    if (desktopCapture) {
-      if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && e.key === "Home") {
-        (desktopCapture as HTMLElement).blur();
-        e.preventDefault();
-        e.stopPropagation();
-      }
-      return;
-    }
+    // Remote screens handle every key themselves, Ctrl+Alt+Home (release) included
+    if (desktopCapture) return;
     const inTerminal = e.target instanceof Element && !!e.target.closest(".xterm");
     const tab = activeTab();
 
@@ -297,7 +300,11 @@
       // Only Ctrl+Shift+Z stays redo inside editable text fields
       const inEditable = e.target instanceof Element && !!e.target.closest("input, textarea, [contenteditable]");
       if (id === "zoomPane" && combo === "Ctrl+Shift+Z" && !inTerminal && inEditable) return blockBrowserKeys(e, inTerminal);
-      runShortcut(id);
+      // Without shell integration marks the keys stay the terminal program's
+      if (id === "prevCommand" || id === "nextCommand") {
+        const pane = tab && focusedPane(tab);
+        if (!pane || !paneActions.get(pane.id)?.jumpCommand(id === "prevCommand" ? -1 : 1)) return;
+      } else runShortcut(id);
     } else if (/^Ctrl\+[1-9]$/.test(combo) && !shellKey) switchTab(combo);
     else return blockBrowserKeys(e, inTerminal);
     e.preventDefault();
@@ -323,6 +330,7 @@
     else if (id === "moveTabLeft" || id === "moveTabRight") moveActiveTab(id === "moveTabLeft" ? -1 : 1);
     else if (id === "toggleRecording") tab && pane && toggleRecording(tab, pane);
     else if (id === "toggleBroadcast") setMultiExec(!app.multiExec);
+    else if (id === "prevCommand" || id === "nextCommand") pane && paneActions.get(pane.id)?.jumpCommand(id === "prevCommand" ? -1 : 1);
     else if (id === "toggleSidebar") app.sidebarOpen = !app.sidebarOpen;
     else if (id === "togglePanels") {
       if (tab?.kind === "ssh") tab.sidePanel = !tab.sidePanel;
@@ -355,6 +363,7 @@
    * (cut/copy/paste). Places with their own menu (terminal, file list, sessions) already block it.
    */
   function nativeMenu(e: MouseEvent): void {
+    if (rdpMonitorParams) return;
     const el = e.target as HTMLElement | null;
     const editable = el?.closest("input, textarea, [contenteditable='true']") && !el.closest(".xterm");
     if (!editable) e.preventDefault();
@@ -363,6 +372,9 @@
 
 <svelte:window oncontextmenu={nativeMenu} onkeydowncapture={onKey} onmousedowncapture={touch} onwheelcapture={touch} ontouchstartcapture={touch} />
 
+{#if rdpMonitorParams}
+  <DesktopMonitorWindow {...rdpMonitorParams} />
+{:else}
 <!-- While locked the app is not unmounted (terminals and sessions keep running), only hidden and made inert -->
 <div class="flex h-screen flex-col bg-page text-fg {locked ? 'invisible' : ''}" inert={locked}>
   <div class="relative flex min-h-0 flex-1">
@@ -564,3 +576,4 @@
 <ConnectDialogs />
 <Toasts />
 {#if locked}<LockScreen />{/if}
+{/if}

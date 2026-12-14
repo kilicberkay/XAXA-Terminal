@@ -182,6 +182,26 @@ async fn socks5_edge_cases() {
         )
         .await
         .unwrap();
+        let mut http = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        http.write_all(format!("CONNECT {echo} HTTP/1.1\r\nHost: {echo}\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        let expected = b"HTTP/1.1 200 Connection Established\r\n\r\n";
+        let mut response = [0; 39];
+        tokio::time::timeout(WAIT, http.read_exact(&mut response))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&response, expected);
+        echo_round_trip(&mut http, b"connect").await;
+        let list = serde_json::to_value(forward::forward_list(app().state()).unwrap()).unwrap();
+        let active = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == id)
+            .unwrap();
+        assert_eq!(active["traffic"], json!([7, 7]));
         let ok = [5u8, 0];
 
         let mut domain = vec![9u8];

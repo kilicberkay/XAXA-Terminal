@@ -38,6 +38,8 @@
   "sidebar.serialParity": "校验位",
   "sidebar.serialParity_none": "无",
   "sidebar.serialParity_odd": "奇校验",
+  "sidebar.serialParity_mark": "Mark (1)",
+  "sidebar.serialParity_space": "Space (0)",
   "sidebar.serialParity_even": "偶校验",
   "sidebar.serialStopBits": "停止位",
   "sidebar.serialFlow": "流控制",

@@ -13,6 +13,7 @@
   "tabs.forwards": "Проброс портов",
   "tabs.broadcasting": "Мульти-ввод активен",
   "tabs.activity": "Новая активность",
+  "tabs.progress": "Ход выполнения",
   "tabs.confirmCloseTitle": "Закрыть активную сессию?",
   "tabs.confirmCloseBody": "Активная сессия терминала или SSH ещё работает. Всё равно закрыть?",
   "tabs.allTabs": "Все вкладки",

@@ -12,7 +12,7 @@
   "forwards.kindLocal": "本地 (-L)",
   "forwards.kindDynamic": "动态 SOCKS (-D)",
   "forwards.localHelp": "通过 SSH 服务器，将本机的一个端口转发到目标地址（例如在本地访问远程数据库）。",
-  "forwards.dynamicHelp": "开启本地 SOCKS5 代理；浏览器和应用的流量将通过 SSH 服务器转出。",
+  "forwards.dynamicHelp": "开启本地 SOCKS5 / HTTP CONNECT 代理；浏览器和应用的流量将通过 SSH 服务器转出。",
   "forwards.bindHost": "监听地址",
   "forwards.bindPort": "本地端口",
   "forwards.destHost": "目标地址",

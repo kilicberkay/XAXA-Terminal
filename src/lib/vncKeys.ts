@@ -51,10 +51,11 @@ export function keyEventToKeysym(e: Pick<KeyboardEvent, "key" | "code" | "locati
   const special = SPECIAL_KEYSYMS[e.key];
   if (special !== undefined) return special;
 
-  if (e.key.length === 1) {
+  if (e.key.length === 1 || (e.key.length === 2 && e.key.codePointAt(0)! > 0xffff)) {
     const cp = e.key.codePointAt(0)!;
     if (cp >= 0x20 && cp <= 0x7e) return cp;
     if (cp >= 0xa0 && cp <= 0xff) return cp;
+    if (cp >= 0xd800 && cp <= 0xdfff) return null;
     if (cp > 0xff) return 0x01000000 | cp;
   }
   return null;
@@ -86,17 +87,76 @@ export function mapCanvasPoint(
   };
 }
 
+export interface DesktopSlice {
+  ox: number;
+  oy: number;
+  vw: number;
+  vh: number;
+}
+
+/**
+ * Maps a pointer on a canvas that shows one slice (monitor) of a larger remote desktop.
+ * While a button is held the OS keeps sending moves to the window where the drag started, even
+ * over the next monitor's window, so a drag is clamped to the whole desktop instead of the slice:
+ * that lets a remote window be dragged from one monitor to another.
+ */
+export function mapSlicePoint(
+  clientX: number,
+  clientY: number,
+  rect: Pick<DOMRect, "left" | "top" | "width" | "height">,
+  slice: DesktopSlice,
+  desktopW: number,
+  desktopH: number,
+  dragging: boolean,
+): { x: number; y: number } {
+  if (!dragging || slice.vw <= 0 || slice.vh <= 0 || rect.width <= 0 || rect.height <= 0) {
+    const local = mapCanvasPoint(clientX, clientY, rect, slice.vw, slice.vh);
+    return { x: slice.ox + local.x, y: slice.oy + local.y };
+  }
+  // shortcut: outside the slice this uses the source window's scale, so with mixed-DPI monitors the
+  // point drifts until the button is released; map through each window's screen rect if that bites.
+  const x = slice.ox + Math.round(((clientX - rect.left) / rect.width) * slice.vw);
+  const y = slice.oy + Math.round(((clientY - rect.top) / rect.height) * slice.vh);
+  const maxX = Math.max(slice.ox + slice.vw, desktopW) - 1;
+  const maxY = Math.max(slice.oy + slice.vh, desktopH) - 1;
+  return { x: Math.max(0, Math.min(maxX, x)), y: Math.max(0, Math.min(maxY, y)) };
+}
+
+export interface RectTile {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rgba: Uint8Array;
+}
+
 export type VncFrame =
-  | { op: 1; x: number; y: number; w: number; h: number; rgba: Uint8Array }
+  | { op: 1 | 9; x: number; y: number; w: number; h: number; rgba: Uint8Array }
   | { op: 2; dstX: number; dstY: number; w: number; h: number; srcX: number; srcY: number }
-  | { op: 3; w: number; h: number };
+  | { op: 3; w: number; h: number }
+  | { op: 4; sampleRate: number; channels: number; bitsPerSample: number; pcm: Uint8Array }
+  | { op: 5; rects: RectTile[] }
+  /** Tight JPEG tile, decoded by the browser */
+  | { op: 8; x: number; y: number; w: number; h: number; jpeg: Uint8Array }
+  | {
+      op: 6 | 7;
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      yPlane: Uint8Array;
+      uPlane: Uint8Array;
+      vPlane: Uint8Array;
+      chromaW: number;
+      chromaH: number;
+    };
 
 /** Decodes a little-endian binary VNC frame from the backend Channel<ArrayBuffer>. */
 export function decodeVncFrame(data: Uint8Array): VncFrame | null {
   if (data.byteLength < 1) return null;
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const op = view.getUint8(0);
-  if (op === 1) {
+  if (op === 1 || op === 9) {
     if (data.byteLength < 9) return null;
     const x = view.getUint16(1, true);
     const y = view.getUint16(3, true);
@@ -104,7 +164,7 @@ export function decodeVncFrame(data: Uint8Array): VncFrame | null {
     const h = view.getUint16(7, true);
     const expected = w * h * 4;
     if (data.byteLength < 9 + expected) return null;
-    return { op: 1, x, y, w, h, rgba: data.subarray(9, 9 + expected) };
+    return { op, x, y, w, h, rgba: data.subarray(9, 9 + expected) };
   }
   if (op === 2) {
     if (data.byteLength < 13) return null;
@@ -126,5 +186,176 @@ export function decodeVncFrame(data: Uint8Array): VncFrame | null {
       h: view.getUint16(3, true),
     };
   }
+  if (op === 4) {
+    if (data.byteLength < 8) return null;
+    return {
+      op: 4,
+      channels: view.getUint8(1),
+      bitsPerSample: view.getUint8(2),
+      sampleRate: view.getUint32(4, true),
+      pcm: data.subarray(8),
+    };
+  }
+  if (op === 5) {
+    if (data.byteLength < 3) return null;
+    const count = view.getUint16(1, true);
+    const rects: RectTile[] = [];
+    let offset = 3;
+    for (let i = 0; i < count; i += 1) {
+      if (offset + 8 > data.byteLength) return null;
+      const x = view.getUint16(offset, true);
+      const y = view.getUint16(offset + 2, true);
+      const w = view.getUint16(offset + 4, true);
+      const h = view.getUint16(offset + 6, true);
+      offset += 8;
+      const byteLen = w * h * 4;
+      if (offset + byteLen > data.byteLength) return null;
+      if (w > 0 && h > 0) {
+        rects.push({ x, y, w, h, rgba: data.subarray(offset, offset + byteLen) });
+      }
+      offset += byteLen;
+    }
+    return { op: 5, rects };
+  }
+  if (op === 8) {
+    if (data.byteLength < 10) return null;
+    return {
+      op: 8,
+      x: view.getUint16(1, true),
+      y: view.getUint16(3, true),
+      w: view.getUint16(5, true),
+      h: view.getUint16(7, true),
+      jpeg: data.subarray(9),
+    };
+  }
+  if (op === 6 || op === 7) {
+    if (data.byteLength < 9) return null;
+    const x = view.getUint16(1, true);
+    const y = view.getUint16(3, true);
+    const w = view.getUint16(5, true);
+    const h = view.getUint16(7, true);
+    if (op === 6 && ((w | h) & 1)) return null;
+    const chromaW = op === 6 ? w >> 1 : w;
+    const chromaH = op === 6 ? h >> 1 : h;
+    const yLen = w * h;
+    const cLen = chromaW * chromaH;
+    if (yLen === 0 || cLen === 0 || data.byteLength < 9 + yLen + cLen * 2) return null;
+    return {
+      op,
+      x,
+      y,
+      w,
+      h,
+      yPlane: data.subarray(9, 9 + yLen),
+      uPlane: data.subarray(9 + yLen, 9 + yLen + cLen),
+      vPlane: data.subarray(9 + yLen + cLen, 9 + yLen + cLen * 2),
+      chromaW,
+      chromaH,
+    };
+  }
   return null;
+}
+
+/** CPU BT.601 full-range YUV420/YUV444 -> RGBA fallback (only used on Canvas 2D surfaces). */
+export function yuvPlanesToRgba(
+  w: number,
+  h: number,
+  yPlane: Uint8Array,
+  uPlane: Uint8Array,
+  vPlane: Uint8Array,
+  chromaW: number,
+  chromaH: number,
+  reuse?: Uint8Array,
+): Uint8Array {
+  const size = w * h * 4;
+  const out = reuse?.length === size ? reuse : new Uint8Array(size);
+  const subX = chromaW < w ? 1 : 0;
+  const subY = chromaH < h ? 1 : 0;
+  let dst = 0;
+  for (let py = 0; py < h; py += 1) {
+    const yRow = py * w;
+    const cRow = (py >> subY) * chromaW;
+    for (let px = 0; px < w; px += 1) {
+      const y = yPlane[yRow + px];
+      const ci = cRow + (px >> subX);
+      const cb = uPlane[ci] - 128;
+      const cr = vPlane[ci] - 128;
+      let r = (y + ((359 * cr) >> 8)) | 0;
+      let g = (y - ((88 * cb + 183 * cr) >> 8)) | 0;
+      let b = (y + ((454 * cb) >> 8)) | 0;
+      if (r < 0) r = 0;
+      else if (r > 255) r = 255;
+      if (g < 0) g = 0;
+      else if (g > 255) g = 255;
+      if (b < 0) b = 0;
+      else if (b > 255) b = 255;
+      out[dst] = r;
+      out[dst + 1] = g;
+      out[dst + 2] = b;
+      out[dst + 3] = 255;
+      dst += 4;
+    }
+  }
+  return out;
+}
+
+const WHEEL_LINE_PX = 19;
+const WHEEL_PAGE_PX = 400;
+/** Pixels of one mouse-wheel notch (Chromium); WebKit reports 40–53 px per notch. */
+const WHEEL_NOTCH_PX = 100;
+/** A single event this large is a mouse notch, not a touchpad sliver. */
+const WHEEL_DISCRETE_PX = 30;
+
+/**
+ * Turns wheel events into whole steps: touchpad slivers add up instead of each sending a full notch,
+ * and a mouse notch stays one notch. `step` is the step size in notches (1 for VNC buttons; smaller
+ * for RDP, which takes fractions of a notch).
+ */
+export class WheelAccumulator {
+  private acc = { x: 0, y: 0 };
+
+  take(dx: number, dy: number, deltaMode: number, speed: number, step: number): { x: number; y: number } {
+    const out = { x: 0, y: 0 };
+    for (const [axis, delta] of [
+      ["x", dx],
+      ["y", dy],
+    ] as const) {
+      const px = deltaMode === 1 ? delta * WHEEL_LINE_PX : deltaMode === 2 ? delta * WHEEL_PAGE_PX : delta;
+      let notches = px / WHEEL_NOTCH_PX;
+      if (Math.abs(px) >= WHEEL_DISCRETE_PX && Math.abs(notches) < 1) notches = Math.sign(px);
+      notches *= speed;
+      // Yön değişince eski artık atılır
+      if (notches !== 0 && Math.sign(notches) !== Math.sign(this.acc[axis])) this.acc[axis] = 0;
+      this.acc[axis] += notches;
+      const steps = Math.trunc(this.acc[axis] / step + 1e-9 * Math.sign(this.acc[axis])) || 0;
+      this.acc[axis] -= steps * step;
+      out[axis] = steps;
+    }
+    return out;
+  }
+
+  reset(): void {
+    this.acc = { x: 0, y: 0 };
+  }
+}
+
+/** RDP takes fractions of a notch (120 units each): quarter-notch steps keep touchpads smooth. */
+const RDP_WHEEL_STEP = 0.25;
+/** One RDP pointer event carries at most 255 rotation units. */
+const RDP_WHEEL_MAX = 240;
+
+/** Wheel event → RDP pointer events as [vertical, horizontal] units (up and right positive). */
+export function rdpWheelEvents(wheel: WheelAccumulator, e: WheelEvent, speed: number): Array<[number, number]> {
+  const steps = wheel.take(e.deltaX, e.deltaY, e.deltaMode, speed, RDP_WHEEL_STEP);
+  let y = (0 - steps.y) * RDP_WHEEL_STEP * 120;
+  let x = steps.x * RDP_WHEEL_STEP * 120;
+  const out: Array<[number, number]> = [];
+  while (x !== 0 || y !== 0) {
+    const vy = Math.max(-RDP_WHEEL_MAX, Math.min(RDP_WHEEL_MAX, y));
+    const vx = Math.max(-RDP_WHEEL_MAX, Math.min(RDP_WHEEL_MAX, x));
+    out.push([vy, vx]);
+    y -= vy;
+    x -= vx;
+  }
+  return out;
 }

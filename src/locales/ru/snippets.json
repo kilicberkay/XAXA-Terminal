@@ -1,4 +1,7 @@
 {
+  "snippets.compose": "Черновик",
+  "snippets.targets": "Активная панель каждой вкладки",
+  "snippets.sendDraft": "Отправить ({count})",
   "snippets.new": "Новая команда",
   "snippets.saved": "Сохранённые команды",
   "snippets.noEnterTitle": "{command}\n(Enter не отправляется)",

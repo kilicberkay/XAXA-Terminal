@@ -7,20 +7,39 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use base64::Engine as _;
+use ironrdp::cliprdr::backend::CliprdrBackend;
+use ironrdp::cliprdr::pdu::{
+    ClipboardFormat, ClipboardFormatId, ClipboardGeneralCapabilityFlags, FileContentsRequest,
+    FileContentsResponse, FormatDataRequest, FormatDataResponse, LockDataId,
+    OwnedFormatDataResponse,
+};
+use ironrdp::cliprdr::{CliprdrClient, CliprdrSvcMessages};
 use ironrdp::connector::{
     self, BitmapConfig, ClientConnector, ConnectionResult, ConnectorErrorKind, Credentials,
     DesktopSize, ServerName, connection_activation::ConnectionActivationState,
 };
-use ironrdp::core::WriteBuf;
+use ironrdp::core::{WriteBuf, impl_as_any};
+use ironrdp::displaycontrol::client::DisplayControlClient;
+use ironrdp::displaycontrol::pdu::{
+    DeviceScaleFactor, DisplayControlMonitorLayout, DisplayControlPdu, MonitorLayoutEntry,
+    MonitorOrientation,
+};
+use ironrdp::dvc::{DrdynvcClient, encode_dvc_messages};
 use ironrdp::graphics::image_processing::PixelFormat;
-use ironrdp::input::{Database, MouseButton, MousePosition, Operation, Scancode, WheelRotations};
+use ironrdp::graphics::pointer::DecodedPointer;
+use ironrdp::input::{
+    Database, MouseButton, MousePosition, Operation, Scancode, WheelRotations, synchronize_event,
+};
 use ironrdp::pdu::gcc::KeyboardType;
 use ironrdp::pdu::geometry::InclusiveRectangle;
+use ironrdp::pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags};
 use ironrdp::pdu::rdp::capability_sets::{MajorPlatformType, client_codecs_capabilities};
 use ironrdp::pdu::rdp::client_info::{PerformanceFlags, TimezoneInfo};
 use ironrdp::session::fast_path::ProcessorBuilder as FastPathProcessorBuilder;
 use ironrdp::session::image::DecodedImage;
 use ironrdp::session::{ActiveStage, ActiveStageOutput};
+use ironrdp::svc::{ChannelFlags, SvcProcessorMessages};
 use ironrdp_tokio::{FramedWrite as _, TokioFramed};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -31,15 +50,20 @@ use tokio::task::JoinHandle;
 use tokio_rustls::client::TlsStream;
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::desktop_ws::{DesktopWsEndpoint, DesktopWsServer};
 use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
+use crate::rdp_audio::{AudioChunk, XaxaRdpsndSvc};
 use crate::ssh::{self, SshState};
 use crate::tls::RejectedCert;
 use crate::types::CmdResult;
 use crate::vnc::{RECT_HEADER_LEN, encode_resize_frame, new_rect_frame, set_opaque};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
-const INPUT_QUEUE_CAP: usize = 256;
+pub(crate) const INPUT_QUEUE_CAP: usize = 256;
+const CF_UNICODETEXT: ClipboardFormatId = ClipboardFormatId(13);
+
+pub(crate) const OP_AUDIO: u8 = 4;
 
 const DEFAULT_WIDTH: u16 = 1280;
 const DEFAULT_HEIGHT: u16 = 720;
@@ -129,6 +153,49 @@ pub struct RdpConnectRequest {
     pub jump_profile_id: Option<String>,
     #[serde(default)]
     pub view_only: bool,
+    #[serde(default)]
+    pub scale_factor: Option<u32>,
+    #[serde(default)]
+    pub quality: Option<String>,
+    #[serde(default)]
+    pub clipboard: Option<bool>,
+    #[serde(default)]
+    pub audio: Option<bool>,
+    #[serde(default)]
+    pub microphone: Option<bool>,
+    #[serde(default)]
+    pub shared_folder: Option<String>,
+    #[serde(default)]
+    pub keyboard_layout: Option<u32>,
+    #[serde(default)]
+    pub enable_server_pointer: Option<bool>,
+    /// FreeRDP 3 engine: decode H.264 into YUV planes for the WebGL renderer (off: FreeRDP composes RGB).
+    #[serde(default)]
+    pub gpu_video: Option<bool>,
+    /// "auto" (NLA or TLS, the server picks), "nla" or "tls"; anything else is "auto".
+    #[serde(default)]
+    pub security: Option<String>,
+    /// Accept the weak TLS old servers (Windows 7 / Server 2008) offer.
+    #[serde(default)]
+    pub legacy_tls: Option<bool>,
+    /// FreeRDP 3 engine: RD Gateway "host[:port]" (port 443 by default).
+    #[serde(default)]
+    pub gateway: Option<String>,
+    #[serde(default)]
+    pub printers: Option<bool>,
+    #[serde(default)]
+    pub smartcards: Option<bool>,
+    /// Admin (console) session.
+    #[serde(default)]
+    pub admin_session: Option<bool>,
+    /// Program started instead of the desktop (alternate shell).
+    #[serde(default)]
+    pub start_program: Option<String>,
+    #[serde(default)]
+    pub load_balance_info: Option<String>,
+    /// FreeRDP 3 engine: monitor layout sent at connect (TS_UD_CS_MONITOR); Display Control still applies it later.
+    #[serde(default)]
+    pub monitors: Option<Vec<RdpMonitorInput>>,
 }
 
 impl Drop for RdpConnectRequest {
@@ -164,75 +231,648 @@ pub enum RdpConnectResult {
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-struct RdpClosedEvent<'a> {
-    conn_id: &'a str,
-    reason: Option<String>,
+pub(crate) struct RdpClosedEvent<'a> {
+    pub(crate) conn_id: &'a str,
+    pub(crate) reason: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy)]
-enum RdpInput {
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct RdpMonitorsClosedEvent<'a> {
+    conn_id: &'a str,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RdpCapabilitiesEvent<'a> {
+    pub(crate) conn_id: &'a str,
+    pub(crate) display_control: bool,
+    pub(crate) clipboard: bool,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RdpClipboardEvent<'a> {
+    pub(crate) conn_id: &'a str,
+    pub(crate) text: String,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RdpCursorEvent<'a> {
+    pub(crate) conn_id: &'a str,
+    pub(crate) kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) width: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) height: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) hotspot_x: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) hotspot_y: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) rgba_base64: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RdpMonitorInput {
+    pub left: i32,
+    pub top: i32,
+    pub width: u32,
+    pub height: u32,
+    pub is_primary: bool,
+    #[serde(default)]
+    pub scale_factor: Option<u32>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorInfo {
+    pub index: usize,
+    pub name: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f64,
+    pub is_primary: bool,
+}
+
+#[derive(Debug)]
+pub(crate) enum RdpInput {
     Pointer {
         x: u16,
         y: u16,
         buttons: u8,
         wheel_delta: i16,
+        wheel_x: i16,
     },
     Key {
         scancode: u8,
         extended: bool,
         down: bool,
     },
+    UnicodeKey {
+        ch: char,
+        down: bool,
+    },
+    TypeText(String),
+    Fence(tokio::sync::oneshot::Sender<()>),
+    SyncLocks {
+        scroll_lock: bool,
+        num_lock: bool,
+        caps_lock: bool,
+    },
+    ReleaseAll,
 }
 
-struct RdpSessionHandle {
-    input_tx: mpsc::Sender<RdpInput>,
-    view_only: bool,
-    session_task: JoinHandle<()>,
-    owned_ssh_conn_id: Option<String>,
+type RecordReply = tokio::sync::oneshot::Sender<CmdResult<()>>;
+
+pub(crate) enum RdpControl {
+    Resize {
+        width: u32,
+        height: u32,
+        scale_factor: Option<u32>,
+    },
+    SetMonitors(Vec<RdpMonitorInput>),
+    ClipboardSend(String),
+    ClipboardSyncIfChanged(String),
+    SetClipboard(bool),
+    SetAudioMuted(bool),
+    /// Only the FreeRDP 3 engine reads it (not built on Windows).
+    #[cfg_attr(windows, allow(dead_code))]
+    SetOutputVisible(bool),
+    StartRecord {
+        path: String,
+        reply: RecordReply,
+    },
+    StopRecord(RecordReply),
+    RepaintFull {
+        mirror_id: Option<String>,
+    },
+}
+
+const CLIPBOARD_LIMIT: usize = 8 * 1024 * 1024;
+
+enum ClipEvent {
+    Ready,
+    RequestFormatList,
+    RemoteCopy,
+    FormatDataRequest(FormatDataRequest),
+    FormatDataResponse { is_error: bool, data: Vec<u8> },
+}
+
+#[derive(Debug)]
+struct XaxaCliprdrBackend {
+    tx: mpsc::Sender<ClipEvent>,
+}
+
+impl XaxaCliprdrBackend {
+    fn new(tx: mpsc::Sender<ClipEvent>) -> Self {
+        Self { tx }
+    }
+}
+
+impl_as_any!(XaxaCliprdrBackend);
+
+impl CliprdrBackend for XaxaCliprdrBackend {
+    fn temporary_directory(&self) -> &str {
+        ""
+    }
+
+    fn client_capabilities(&self) -> ClipboardGeneralCapabilityFlags {
+        ClipboardGeneralCapabilityFlags::empty()
+    }
+
+    fn on_ready(&mut self) {
+        let _ = self.tx.try_send(ClipEvent::Ready);
+    }
+
+    fn on_request_format_list(&mut self) {
+        let _ = self.tx.try_send(ClipEvent::RequestFormatList);
+    }
+
+    fn on_process_negotiated_capabilities(
+        &mut self,
+        _capabilities: ClipboardGeneralCapabilityFlags,
+    ) {
+    }
+
+    fn on_remote_copy(&mut self, available_formats: &[ClipboardFormat]) {
+        if available_formats.iter().any(|f| f.id == CF_UNICODETEXT) {
+            let _ = self.tx.try_send(ClipEvent::RemoteCopy);
+        }
+    }
+
+    fn on_format_data_request(&mut self, request: FormatDataRequest) {
+        let _ = self.tx.try_send(ClipEvent::FormatDataRequest(request));
+    }
+
+    fn on_format_data_response(&mut self, response: FormatDataResponse<'_>) {
+        if let Ok(slot) = self.tx.try_reserve() {
+            let is_error = response.is_error() || response.data().len() > CLIPBOARD_LIMIT * 2;
+            slot.send(ClipEvent::FormatDataResponse {
+                is_error,
+                data: if is_error {
+                    Vec::new()
+                } else {
+                    response.data().to_vec()
+                },
+            });
+        }
+    }
+
+    fn on_file_contents_request(&mut self, _request: FileContentsRequest) {}
+
+    fn on_file_contents_response(&mut self, _response: FileContentsResponse<'_>) {}
+
+    fn on_lock(&mut self, _data_id: LockDataId) {}
+
+    fn on_unlock(&mut self, _data_id: LockDataId) {}
+}
+
+#[derive(Hash, Eq, PartialEq)]
+pub(crate) enum HeldInput {
+    Pointer,
+    Scan(u8, bool),
+    Unicode(char),
+}
+
+pub(crate) fn queue_error<T>(err: mpsc::error::TrySendError<T>, closed: &str) -> String {
+    match err {
+        mpsc::error::TrySendError::Full(_) => "err.desktop.busy".into(),
+        mpsc::error::TrySendError::Closed(_) => closed.into(),
+    }
+}
+
+// Basma kabul edildiğinde bırakma için de yer ayır. Sonradan bekleyen görevler sırayı bozabilir.
+pub(crate) fn send_paired<T, K: Eq + std::hash::Hash>(
+    tx: &mpsc::Sender<T>,
+    held: &mut HashMap<K, mpsc::OwnedPermit<T>>,
+    action: Option<(K, bool)>,
+    input: T,
+    closed: &str,
+) -> CmdResult<()> {
+    if tx.is_closed() {
+        return Err(closed.into());
+    }
+    if let Some((key, false)) = &action
+        && let Some(slot) = held.remove(key)
+    {
+        slot.send(input);
+        return Ok(());
+    }
+    let slot = tx.try_reserve().map_err(|e| queue_error(e, closed))?;
+    if let Some((key, true)) = action
+        && let std::collections::hash_map::Entry::Vacant(entry) = held.entry(key)
+    {
+        entry.insert(
+            tx.clone()
+                .try_reserve_owned()
+                .map_err(|e| queue_error(e, closed))?,
+        );
+    }
+    slot.send(input);
+    Ok(())
+}
+
+pub(crate) struct RdpSessionHandle {
+    pub(crate) releases: HashMap<HeldInput, mpsc::OwnedPermit<RdpInput>>,
+    pub(crate) redirects_devices: bool,
+    pub(crate) input_tx: mpsc::Sender<RdpInput>,
+    pub(crate) control_tx: mpsc::Sender<RdpControl>,
+    pub(crate) on_frame: Arc<StdMutex<Channel<InvokeResponseBody>>>,
+    pub(crate) ws_tx: crate::desktop_ws::StreamRoute,
+    pub(crate) ws_server: Arc<StdMutex<Option<DesktopWsServer>>>,
+    pub(crate) mirrors: MirrorMap,
+    pub(crate) view_only: bool,
+    pub(crate) clipboard: bool,
+    pub(crate) session_task: JoinHandle<()>,
+    pub(crate) owned_ssh_conn_id: Option<String>,
 }
 
 #[derive(Default)]
 pub struct RdpManager {
-    sessions: StdMutex<HashMap<String, RdpSessionHandle>>,
+    pub(crate) sessions: StdMutex<HashMap<String, RdpSessionHandle>>,
 }
 
 impl RdpManager {
-    pub fn drop_all<R: tauri::Runtime>(app: &AppHandle<R>) {
-        if let Some(mgr) = app.try_state::<RdpManager>() {
-            let drained: Vec<RdpSessionHandle> = mgr
-                .sessions
+    /// Stops sending frames to the mirrors of a destroyed window.
+    pub(crate) fn drop_window_mirrors(&self, label: &str) {
+        for s in self.sessions.lock().unwrap().values() {
+            s.mirrors
                 .lock()
                 .unwrap()
-                .drain()
-                .map(|(_, s)| s)
-                .collect();
-            for s in drained {
+                .retain(|_, sink| sink.window.as_deref() != Some(label));
+        }
+    }
+
+    pub(crate) fn lock_desktops(app: &AppHandle) {
+        let captures = std::mem::take(&mut *CAPTURE_FILES.lock().unwrap());
+        for (_, file) in captures {
+            tauri::async_runtime::spawn(async move {
+                let mut file = file.lock().await;
+                let _ = file.flush().await;
+                let _ = file.sync_all().await;
+            });
+        }
+        let Some(mgr) = app.try_state::<RdpManager>() else {
+            return;
+        };
+        let ids: Vec<_> = mgr.sessions.lock().unwrap().keys().cloned().collect();
+        for id in ids {
+            let _ = mgr.send_input(&id, RdpInput::ReleaseAll);
+            let _ = mgr.send_control(&id, RdpControl::SetClipboard(false));
+            close_monitor_windows_for(app, &id);
+        }
+    }
+
+    pub fn drop_all<R: tauri::Runtime>(app: &AppHandle<R>) {
+        if let Some(mgr) = app.try_state::<RdpManager>() {
+            let drained: Vec<(String, RdpSessionHandle)> =
+                mgr.sessions.lock().unwrap().drain().collect();
+            for (conn_id, s) in drained {
+                if let Some(srv) = s.ws_server.lock().unwrap().take() {
+                    srv.stop();
+                }
+                *s.ws_tx.lock().unwrap() = None;
                 s.session_task.abort();
+                close_monitor_windows_for(app, &conn_id);
             }
         }
     }
 
-    fn take(&self, conn_id: &str) -> Option<RdpSessionHandle> {
+    pub(crate) fn take(&self, conn_id: &str) -> Option<RdpSessionHandle> {
         self.sessions.lock().unwrap().remove(conn_id)
     }
 
     fn send_input(&self, conn_id: &str, input: RdpInput) -> CmdResult<()> {
-        let (tx, view_only) = {
-            let map = self.sessions.lock().unwrap();
-            let s = map.get(conn_id).ok_or("err.rdp.notFound")?;
-            (s.input_tx.clone(), s.view_only)
+        let mut map = self.sessions.lock().unwrap();
+        let s = map.get_mut(conn_id).ok_or("err.rdp.notFound")?;
+        let key = match input {
+            RdpInput::ReleaseAll => {
+                s.releases.clear();
+                None
+            }
+            _ if s.view_only => return Ok(()),
+            RdpInput::TypeText(text) => {
+                // Tüm parçalar için yer yoksa metnin başını dahi gönderme.
+                let count = text
+                    .chars()
+                    .take(INPUT_QUEUE_CAP * 128 + 1)
+                    .count()
+                    .div_ceil(128);
+                if count > INPUT_QUEUE_CAP {
+                    return Err("err.rdp.typingLimit".into());
+                }
+                let slots = s
+                    .input_tx
+                    .try_reserve_many(count)
+                    .map_err(|e| queue_error(e, "err.rdp.closed"))?;
+                let mut chars = text.chars();
+                for slot in slots {
+                    slot.send(RdpInput::TypeText(chars.by_ref().take(128).collect()));
+                }
+                return Ok(());
+            }
+            RdpInput::Key {
+                scancode, extended, ..
+            } => Some(HeldInput::Scan(scancode, extended)),
+            RdpInput::UnicodeKey { ch, .. } => Some(HeldInput::Unicode(ch)),
+            RdpInput::Pointer { .. } => Some(HeldInput::Pointer),
+            _ => None,
         };
-        if view_only {
-            return Ok(());
-        }
-        tx.try_send(input).map_err(|_| "err.rdp.closed".into())
+        let action = key.map(|k| (k, !is_release(&input)));
+        send_paired(
+            &s.input_tx,
+            &mut s.releases,
+            action,
+            input,
+            "err.rdp.closed",
+        )
+    }
+
+    fn send_control(&self, conn_id: &str, ctrl: RdpControl) -> CmdResult<()> {
+        let mut map = self.sessions.lock().unwrap();
+        let s = map.get_mut(conn_id).ok_or("err.rdp.notFound")?;
+        let slot = s
+            .control_tx
+            .try_reserve()
+            .map_err(|e| queue_error(e, "err.rdp.closed"))?;
+        let ctrl = match ctrl {
+            RdpControl::ClipboardSend(_) | RdpControl::ClipboardSyncIfChanged(_) if s.view_only => {
+                return Err("err.rdp.viewOnly".into());
+            }
+            RdpControl::ClipboardSend(ref text) | RdpControl::ClipboardSyncIfChanged(ref text)
+                if text.len() > CLIPBOARD_LIMIT =>
+            {
+                return Err("err.rdp.clipboardLimit".into());
+            }
+            RdpControl::SetClipboard(enabled) => {
+                s.clipboard = enabled;
+                RdpControl::SetClipboard(enabled && !s.view_only)
+            }
+            _ => ctrl,
+        };
+        slot.send(ctrl);
+        Ok(())
     }
 
     fn set_view_only(&self, conn_id: &str, view_only: bool) -> CmdResult<()> {
         let mut map = self.sessions.lock().unwrap();
-        map.get_mut(conn_id).ok_or("err.rdp.notFound")?.view_only = view_only;
+        let s = map.get_mut(conn_id).ok_or("err.rdp.notFound")?;
+        if view_only && s.redirects_devices {
+            return Err("desktop.redirectReconnect".into());
+        }
+        if s.view_only != view_only {
+            if view_only && !s.releases.is_empty() {
+                s.releases.clear();
+                s.input_tx
+                    .try_send(RdpInput::ReleaseAll)
+                    .map_err(|e| queue_error(e, "err.rdp.closed"))?;
+            }
+            s.control_tx
+                .try_send(RdpControl::SetClipboard(s.clipboard && !view_only))
+                .map_err(|e| queue_error(e, "err.rdp.closed"))?;
+            s.view_only = view_only;
+        }
         Ok(())
     }
+}
+
+fn monitor_window_prefix(conn_id: &str) -> String {
+    let sanitized: String = conn_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(8)
+        .collect();
+    format!("rdp-mon-{sanitized}-")
+}
+
+pub(crate) fn close_monitor_windows_for<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    conn_id: &str,
+) -> bool {
+    let prefix = monitor_window_prefix(conn_id);
+    let mut closed_any = false;
+    for (label, win) in app.webview_windows() {
+        if label.starts_with(&prefix) {
+            let _ = win.destroy();
+            closed_any = true;
+        }
+    }
+    if closed_any {
+        let _ = app.emit("rdp-monitors-closed", RdpMonitorsClosedEvent { conn_id });
+    }
+    closed_any
+}
+
+// ---------- Clipboard UTF-16LE, Monitor Layout, Quality Presets & WoL Helpers ----------
+
+pub(crate) fn encode_utf16le_nul(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity((text.len() + 1) * 2);
+    for unit in text.encode_utf16() {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+pub(crate) fn decode_utf16le_nul(bytes: &[u8]) -> String {
+    let mut units = Vec::with_capacity(bytes.len() / 2);
+    for chunk in bytes.as_chunks::<2>().0 {
+        let u = u16::from_le_bytes(*chunk);
+        if u == 0 {
+            break;
+        }
+        units.push(u);
+    }
+    String::from_utf16_lossy(&units)
+}
+
+/// FreeRDP 3 only options of a connect request, validated. View-only sessions redirect no devices.
+fn freerdp_extras(
+    req: &mut RdpConnectRequest,
+    jump: bool,
+    view_only: bool,
+) -> CmdResult<FreeRdpExtras> {
+    let gateway = match optional_text(req.gateway.take(), 260, true)? {
+        Some(gw) => Some(
+            parse_gateway(&gw)
+                .map(|(h, p)| (h.to_string(), p))
+                .ok_or("err.profile.host")?,
+        ),
+        None => None,
+    };
+    if gateway.is_some() && jump {
+        return Err("err.rdp.gatewayJump".into());
+    }
+    Ok(FreeRdpExtras {
+        gateway,
+        printers: req.printers.unwrap_or(false) && !view_only,
+        smartcards: req.smartcards.unwrap_or(false) && !view_only,
+        admin_session: req.admin_session.unwrap_or(false),
+        start_program: optional_text(req.start_program.take(), 512, false)?,
+        load_balance_info: optional_text(req.load_balance_info.take(), 512, false)?,
+        monitors: connect_monitors(req.monitors.take()),
+    })
+}
+
+/// A layout the bridge cannot send would fail the whole connect: start single-monitor instead.
+fn connect_monitors(monitors: Option<Vec<RdpMonitorInput>>) -> Vec<RdpMonitorInput> {
+    monitors
+        .filter(|m| m.len() >= 2 && build_monitor_layout(m).is_ok())
+        .unwrap_or_default()
+}
+
+pub(crate) fn build_monitor_layout(
+    monitors: &[RdpMonitorInput],
+) -> Result<DisplayControlMonitorLayout, String> {
+    if monitors.is_empty() {
+        return Err("at least one monitor is required".to_string());
+    }
+    if monitors.len() > 16
+        || monitors
+            .iter()
+            .any(|m| !(200..=8192).contains(&m.width) || !(200..=8192).contains(&m.height))
+    {
+        return Err("err.rdp.monitorLayout".into());
+    }
+    let primary_idx = monitors.iter().position(|m| m.is_primary).unwrap_or(0);
+    let origin_x = monitors[primary_idx].left;
+    let origin_y = monitors[primary_idx].top;
+
+    let mut entries = Vec::with_capacity(monitors.len());
+    for (idx, m) in monitors.iter().enumerate() {
+        let (w, h) = MonitorLayoutEntry::adjust_display_size(m.width, m.height);
+        let orientation = if w >= h {
+            MonitorOrientation::Landscape
+        } else {
+            MonitorOrientation::Portrait
+        };
+        let mut entry = if idx == primary_idx {
+            MonitorLayoutEntry::new_primary(w, h).map_err(|e| e.to_string())?
+        } else {
+            let rel_left = m
+                .left
+                .checked_sub(origin_x)
+                .ok_or("err.rdp.monitorLayout")?;
+            let rel_top = m.top.checked_sub(origin_y).ok_or("err.rdp.monitorLayout")?;
+            MonitorLayoutEntry::new_secondary(w, h)
+                .map_err(|e| e.to_string())?
+                .with_position(rel_left, rel_top)
+                .map_err(|e| e.to_string())?
+        }
+        .with_orientation(orientation);
+
+        if let Some(sf) = m.scale_factor
+            && (100..=500).contains(&sf)
+        {
+            entry = entry
+                .with_desktop_scale_factor(sf)
+                .map_err(|e| e.to_string())?
+                .with_device_scale_factor(DeviceScaleFactor::Scale100Percent);
+        }
+        entries.push(entry);
+    }
+
+    DisplayControlMonitorLayout::new(&entries).map_err(|e| e.to_string())
+}
+
+pub(crate) fn build_span_monitor_layout(
+    monitors: &[RdpMonitorInput],
+) -> Result<DisplayControlMonitorLayout, String> {
+    if monitors.is_empty() {
+        return Err("at least one monitor is required".to_string());
+    }
+    let mut min_x = i64::MAX;
+    let mut min_y = i64::MAX;
+    let mut max_x = i64::MIN;
+    let mut max_y = i64::MIN;
+    for m in monitors {
+        let left = i64::from(m.left);
+        let top = i64::from(m.top);
+        let right = left.saturating_add(i64::from(m.width));
+        let bottom = top.saturating_add(i64::from(m.height));
+        min_x = min_x.min(left);
+        min_y = min_y.min(top);
+        max_x = max_x.max(right);
+        max_y = max_y.max(bottom);
+    }
+    if max_x - min_x > 8192 || max_y - min_y > 8192 {
+        return Err("err.rdp.monitorLayout".into());
+    }
+    let total_w = (max_x - min_x).clamp(200, i64::from(u32::MAX)) as u32;
+    let total_h = (max_y - min_y).clamp(200, i64::from(u32::MAX)) as u32;
+    let (adj_w, adj_h) = MonitorLayoutEntry::adjust_display_size(total_w, total_h);
+    let primary_idx = monitors.iter().position(|m| m.is_primary).unwrap_or(0);
+    let primary_scale_factor = monitors[primary_idx]
+        .scale_factor
+        .filter(|sf| (100..=500).contains(sf));
+    DisplayControlMonitorLayout::new_single_primary_monitor(
+        adj_w,
+        adj_h,
+        primary_scale_factor,
+        None,
+    )
+    .map_err(|e| e.to_string())
+}
+
+pub(crate) fn quality_preset_config(quality: Option<&str>) -> (u32, bool, PerformanceFlags) {
+    match quality {
+        Some("lan") => (
+            32,
+            false,
+            PerformanceFlags::ENABLE_FONT_SMOOTHING | PerformanceFlags::ENABLE_DESKTOP_COMPOSITION,
+        ),
+        Some("low") => (
+            16,
+            true,
+            PerformanceFlags::DISABLE_WALLPAPER
+                | PerformanceFlags::DISABLE_FULLWINDOWDRAG
+                | PerformanceFlags::DISABLE_MENUANIMATIONS
+                | PerformanceFlags::DISABLE_THEMING
+                | PerformanceFlags::DISABLE_CURSOR_SHADOW,
+        ),
+        _ => (
+            32,
+            true,
+            PerformanceFlags::ENABLE_FONT_SMOOTHING | PerformanceFlags::ENABLE_DESKTOP_COMPOSITION,
+        ),
+    }
+}
+
+pub(crate) fn parse_wol_mac(mac: &str) -> Result<[u8; 6], String> {
+    let trimmed = mac.trim();
+    let sep = if trimmed.contains(':') {
+        ':'
+    } else if trimmed.contains('-') {
+        '-'
+    } else {
+        return Err("err.wol.invalidMac".to_string());
+    };
+    let parts: Vec<&str> = trimmed.split(sep).collect();
+    if parts.len() != 6 {
+        return Err("err.wol.invalidMac".to_string());
+    }
+    let mut out = [0u8; 6];
+    for (i, part) in parts.iter().enumerate() {
+        if part.len() != 2 {
+            return Err("err.wol.invalidMac".to_string());
+        }
+        out[i] = u8::from_str_radix(part, 16).map_err(|_| "err.wol.invalidMac".to_string())?;
+    }
+    Ok(out)
+}
+
+pub(crate) fn build_wol_magic_packet(mac: &[u8; 6]) -> [u8; 102] {
+    let mut packet = [0u8; 102];
+    packet[..6].fill(0xFF);
+    for chunk in packet[6..].as_chunks_mut::<6>().0 {
+        chunk.copy_from_slice(mac);
+    }
+    packet
 }
 
 // ---------- Dimension Clamping & Binary Frame Encoding ----------
@@ -294,35 +934,122 @@ pub(crate) fn encode_dirty_rect_frame(
     Some(frame)
 }
 
+/// Encodes a raw PCM audio chunk into the binary `on_frame` channel format:
+/// `[OP_AUDIO (4u8), channels: u8, bits_per_sample: u8, 0u8, sample_rate: u32le, ...pcm]`.
+pub(crate) fn encode_audio_frame(
+    sample_rate: u32,
+    channels: u8,
+    bits_per_sample: u8,
+    pcm: &[u8],
+) -> Vec<u8> {
+    let mut frame = Vec::with_capacity(8 + pcm.len());
+    frame.push(OP_AUDIO);
+    frame.push(channels);
+    frame.push(bits_per_sample);
+    frame.push(0u8);
+    frame.extend_from_slice(&sample_rate.to_le_bytes());
+    frame.extend_from_slice(pcm);
+    frame
+}
+
 // ---------- IronRDP Configuration & Input Translation ----------
 
-fn build_config(
+struct BuildConfigOpts<'a> {
     username: String,
     password: String,
     domain: Option<String>,
     width: u16,
     height: u16,
-) -> connector::Config {
+    scale_factor: Option<u32>,
+    quality: Option<&'a str>,
+    audio: Option<bool>,
+    keyboard_layout: Option<u32>,
+    enable_server_pointer: Option<bool>,
+    security: Option<&'a str>,
+}
+
+/// RD Gateway "host[:port]" as (host, port); port 443 by default. None when the value is not valid.
+/// An IPv6 literal without a port is taken as the host (several colons).
+pub(crate) fn parse_gateway(gateway: &str) -> Option<(&str, u16)> {
+    let gateway = gateway.trim();
+    let parse_port = |p: &str| p.parse().ok().filter(|p: &u16| *p != 0);
+    let (host, port) = if let Some(rest) = gateway.strip_prefix('[') {
+        // "[v6]" or "[v6]:port"
+        match rest.split_once(']')? {
+            (host, "") => (host, 443),
+            (host, port) => (host, parse_port(port.strip_prefix(':')?)?),
+        }
+    } else {
+        match gateway.split_once(':') {
+            Some((host, port)) if !port.contains(':') => (host, parse_port(port)?),
+            _ => (gateway, 443),
+        }
+    };
+    (gateway.chars().count() <= 260 && ssh::valid_host(host)).then_some((host, port))
+}
+
+/// Optional profile text (gateway account, start program, load balance info): trimmed, empty is None,
+/// at most `max` characters, no control characters. `no_comma`: it goes into xfreerdp's comma-separated /gateway.
+pub(crate) fn optional_text(
+    value: Option<String>,
+    max: usize,
+    no_comma: bool,
+) -> CmdResult<Option<String>> {
+    let value = value
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(String::from);
+    if value.as_deref().is_some_and(|v| {
+        v.chars().count() > max || v.chars().any(|c| c.is_control() || (no_comma && c == ','))
+    }) {
+        return Err("err.profile.host".into());
+    }
+    Ok(value)
+}
+
+/// Security protocols to offer as (TLS, NLA). Plain RDP security is never offered.
+pub(crate) fn security_protocols(security: Option<&str>) -> (bool, bool) {
+    match security.map(str::trim) {
+        Some("nla") => (false, true),
+        Some("tls") => (true, false),
+        _ => (true, true),
+    }
+}
+
+fn build_config(opts: BuildConfigOpts<'_>) -> connector::Config {
+    // Enables RemoteFX by default (the only accelerated codec ironrdp-session 0.7 FastPath decodes;
+    // NsCodec is intentionally omitted because FastPath does not implement an NsCodec decoder).
     let codecs = client_codecs_capabilities(&[])
         .unwrap_or_else(|_| ironrdp::pdu::rdp::capability_sets::BitmapCodecs(Vec::new()));
+    let (color_depth, lossy_compression, performance_flags) = quality_preset_config(opts.quality);
+    let desktop_scale_factor = opts.scale_factor.unwrap_or(100).clamp(100, 500);
+    let enable_server_pointer = opts.enable_server_pointer.unwrap_or(true);
+    let (enable_tls, enable_credssp) = security_protocols(opts.security);
 
     connector::Config {
-        desktop_size: DesktopSize { width, height },
-        desktop_scale_factor: 100,
-        enable_tls: true,
-        enable_credssp: true,
-        credentials: Credentials::UsernamePassword { username, password },
-        domain,
+        desktop_size: DesktopSize {
+            width: opts.width,
+            height: opts.height,
+        },
+        desktop_scale_factor,
+        enable_tls,
+        enable_credssp,
+        credentials: Credentials::UsernamePassword {
+            username: opts.username,
+            password: opts.password,
+        },
+        domain: opts.domain,
         client_build: 0,
         client_name: "xaxa-terminal".to_owned(),
         keyboard_type: KeyboardType::IbmEnhanced,
         keyboard_subtype: 0,
         keyboard_functional_keys_count: 12,
-        keyboard_layout: 0,
+        keyboard_layout: opts.keyboard_layout.unwrap_or(0),
         ime_file_name: String::new(),
         bitmap: Some(BitmapConfig {
-            lossy_compression: true,
-            color_depth: 32,
+            lossy_compression,
+            color_depth,
             codecs,
         }),
         dig_product_id: String::new(),
@@ -336,11 +1063,11 @@ fn build_config(
         hardware_id: None,
         request_data: None,
         autologon: true,
-        enable_audio_playback: false,
-        performance_flags: PerformanceFlags::default(),
+        enable_audio_playback: opts.audio.unwrap_or(true),
+        performance_flags,
         license_cache: None,
         timezone_info: TimezoneInfo::default(),
-        enable_server_pointer: false,
+        enable_server_pointer,
         pointer_software_rendering: false,
     }
 }
@@ -353,7 +1080,7 @@ fn tls_server_name(host: &str) -> &str {
 
 /// Vault key of a pinned RDP certificate: the FTPS key with an `rdp:` prefix, so an RDP and an FTPS server
 /// on the same host:port never share a pin.
-fn rdp_cert_pin_key(host: &str, port: u16) -> String {
+pub(crate) fn rdp_cert_pin_key(host: &str, port: u16) -> String {
     format!("rdp:{}", crate::tls::cert_pin_key(host, port))
 }
 
@@ -406,6 +1133,38 @@ where
     Ok(Ok((tls, key)))
 }
 
+fn is_release(input: &RdpInput) -> bool {
+    matches!(
+        input,
+        RdpInput::Key { down: false, .. }
+            | RdpInput::UnicodeKey { down: false, .. }
+            | RdpInput::Pointer { buttons: 0, .. }
+            | RdpInput::ReleaseAll
+    )
+}
+
+/// Auto-repeat of a key that is already down, as a plain key-down event. The input database would
+/// send release + press instead, and a released Alt closes the remote Alt+Tab switcher.
+fn key_repeat_event(db: &Database, input: &RdpInput) -> Option<FastPathInputEvent> {
+    let RdpInput::Key {
+        scancode,
+        extended,
+        down: true,
+    } = *input
+    else {
+        return None;
+    };
+    if !db.is_key_pressed(Scancode::from_u8(extended, scancode)) {
+        return None;
+    }
+    let flags = if extended {
+        KeyboardFlags::EXTENDED
+    } else {
+        KeyboardFlags::empty()
+    };
+    Some(FastPathInputEvent::KeyboardEvent(flags, scancode))
+}
+
 /// Translates an `RdpInput` into `ironrdp::input::Operation`s using DOM `MouseEvent.buttons` bitmask:
 /// - bit 0 (`0x01`): Left
 /// - bit 1 (`0x02`): Right
@@ -419,8 +1178,9 @@ fn input_to_operations(db: &Database, input: RdpInput) -> Vec<Operation> {
             y,
             buttons,
             wheel_delta,
+            wheel_x,
         } => {
-            let mut ops = Vec::with_capacity(7);
+            let mut ops = Vec::with_capacity(8);
             ops.push(Operation::MouseMove(MousePosition { x, y }));
 
             const BUTTON_BITS: [(u8, MouseButton); 5] = [
@@ -445,6 +1205,12 @@ fn input_to_operations(db: &Database, input: RdpInput) -> Vec<Operation> {
                     rotation_units: wheel_delta,
                 }));
             }
+            if wheel_x != 0 {
+                ops.push(Operation::WheelRotations(WheelRotations {
+                    is_vertical: false,
+                    rotation_units: wheel_x,
+                }));
+            }
             ops
         }
         RdpInput::Key {
@@ -459,6 +1225,37 @@ fn input_to_operations(db: &Database, input: RdpInput) -> Vec<Operation> {
                 vec![Operation::KeyReleased(sc)]
             }
         }
+        RdpInput::UnicodeKey { ch, down } => {
+            if down {
+                vec![Operation::UnicodeKeyPressed(ch)]
+            } else {
+                vec![Operation::UnicodeKeyReleased(ch)]
+            }
+        }
+        RdpInput::TypeText(text) => {
+            let mut ops = Vec::with_capacity(text.len() * 2);
+            for ch in text.chars() {
+                match ch {
+                    '\r' => {}
+                    '\n' => {
+                        let enter = Scancode::from_u8(false, 0x1C);
+                        ops.push(Operation::KeyPressed(enter));
+                        ops.push(Operation::KeyReleased(enter));
+                    }
+                    '\t' => {
+                        let tab = Scancode::from_u8(false, 0x0F);
+                        ops.push(Operation::KeyPressed(tab));
+                        ops.push(Operation::KeyReleased(tab));
+                    }
+                    c => {
+                        ops.push(Operation::UnicodeKeyPressed(c));
+                        ops.push(Operation::UnicodeKeyReleased(c));
+                    }
+                }
+            }
+            ops
+        }
+        RdpInput::SyncLocks { .. } | RdpInput::ReleaseAll | RdpInput::Fence(_) => Vec::new(),
     }
 }
 
@@ -480,18 +1277,50 @@ fn is_auth_error(err: &connector::ConnectorError) -> bool {
     )
 }
 
+fn caps_max_num_monitors(caps: &ironrdp::displaycontrol::pdu::DisplayControlCapabilities) -> u32 {
+    let mut buf = WriteBuf::new();
+    if ironrdp::core::encode_buf(caps, &mut buf).is_ok() && buf.filled().len() >= 4 {
+        u32::from_le_bytes([
+            buf.filled()[0],
+            buf.filled()[1],
+            buf.filled()[2],
+            buf.filled()[3],
+        ])
+    } else {
+        1
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn perform_rdp_handshake<S>(
     stream: S,
     client_addr: SocketAddr,
     host: &str,
     pin: Option<String>,
     config: connector::Config,
+    dc_ready_tx: mpsc::Sender<u32>,
+    clip_tx: mpsc::Sender<ClipEvent>,
+    audio_tx: mpsc::Sender<AudioChunk>,
 ) -> Result<RdpHandshakeOutcome<S>, String>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let mut framed = TokioFramed::new(SyncStream::new(stream));
-    let mut connector = ClientConnector::new(config, client_addr);
+    let drdynvc =
+        DrdynvcClient::new().with_dynamic_channel(DisplayControlClient::new(move |caps| {
+            let max_monitors = caps_max_num_monitors(&caps);
+            let _ = dc_ready_tx.try_send(max_monitors);
+            Ok(Vec::new())
+        }));
+    let enable_audio = config.enable_audio_playback;
+    let mut connector = ClientConnector::new(config, client_addr)
+        .with_static_channel(drdynvc)
+        .with_static_channel(CliprdrClient::new(Box::new(XaxaCliprdrBackend::new(
+            clip_tx,
+        ))));
+    if enable_audio {
+        connector = connector.with_static_channel(XaxaRdpsndSvc::new(audio_tx));
+    }
 
     let should_upgrade = ironrdp_tokio::connect_begin(&mut framed, &mut connector)
         .await
@@ -528,16 +1357,310 @@ where
     }
 }
 
+pub(crate) fn send_primary_frame(
+    ws_tx: &crate::desktop_ws::StreamRoute,
+    on_frame: &Arc<StdMutex<Channel<InvokeResponseBody>>>,
+    frame: Vec<u8>,
+) -> bool {
+    if !crate::vault::desktop_visible() {
+        return true;
+    }
+    let frame = {
+        let mut active = ws_tx.lock().unwrap();
+        if let Some(tx) = active.as_ref() {
+            match tx.try_send(frame) {
+                Ok(()) => return true,
+                Err(frame) => {
+                    // İstemci gitti: kareler IPC'den akar, sunucu tam ekranı yeniler.
+                    *active = None;
+                    frame
+                }
+            }
+        } else {
+            frame
+        }
+    };
+    on_frame
+        .lock()
+        .unwrap()
+        .send(InvokeResponseBody::Raw(frame))
+        .is_ok()
+}
+
+/// Area of the remote desktop a monitor window shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct FrameRegion {
+    pub(crate) x: u32,
+    pub(crate) y: u32,
+    pub(crate) w: u32,
+    pub(crate) h: u32,
+}
+
+impl FrameRegion {
+    pub(crate) fn clipped(self, width: u16, height: u16) -> Option<InclusiveRectangle> {
+        let right = self.x.saturating_add(self.w).min(u32::from(width));
+        let bottom = self.y.saturating_add(self.h).min(u32::from(height));
+        if right <= self.x || bottom <= self.y {
+            return None;
+        }
+        Some(InclusiveRectangle {
+            left: self.x as u16,
+            top: self.y as u16,
+            right: (right - 1) as u16,
+            bottom: (bottom - 1) as u16,
+        })
+    }
+
+    fn frame(self, frame: &[u8]) -> Option<Vec<u8>> {
+        let &op = frame.first()?;
+        if !matches!(op, 1 | 5 | 6 | 7) || frame.len() < RECT_HEADER_LEN {
+            return frame_hits_region(frame, &self).then(|| frame.to_vec());
+        }
+        let (count, mut data) = if op == 5 {
+            (le16(frame, 1)?, &frame[3..])
+        } else {
+            (1, &frame[1..])
+        };
+        let mut result = if op == 5 { vec![5, 0, 0] } else { vec![op] };
+        let mut kept = 0u16;
+        for _ in 0..count {
+            let x = le16(data, 0)?;
+            let y = le16(data, 2)?;
+            let w = le16(data, 4)?;
+            let h = le16(data, 6)?;
+            let yuv = matches!(op, 6 | 7);
+            let step = if op == 6 { 2 } else { 1 };
+            if w % step != 0 || h % step != 0 {
+                return None;
+            }
+            let area = (w as usize).checked_mul(h as usize)?;
+            let bytes = match op {
+                6 => area.checked_add(area / 2)?,
+                7 => area.checked_mul(3)?,
+                _ => area.checked_mul(4)?,
+            };
+            let (pixels, rest) = data.get(8..)?.split_at_checked(bytes)?;
+            data = rest;
+            if !self.hits(x, y, w, h) {
+                continue;
+            }
+            // 4:2:0 renk örnekleri 2×2 pikseli paylaşır. Kesimi dışa doğru hizala.
+            let left = self.x.saturating_sub(x) / step * step;
+            let top = self.y.saturating_sub(y) / step * step;
+            let right = (self.x.saturating_add(self.w) - x).min(w).div_ceil(step) * step;
+            let bottom = (self.y.saturating_add(self.h) - y).min(h).div_ceil(step) * step;
+            for v in [x + left, y + top, right - left, bottom - top] {
+                result.extend_from_slice(&u16::try_from(v).ok()?.to_le_bytes());
+            }
+            kept += 1;
+            if (right - left, bottom - top) == (w, h) {
+                result.extend_from_slice(pixels);
+                continue;
+            }
+            let mut offset = 0;
+            for plane in 0..if yuv { 3 } else { 1 } {
+                let div = if plane == 0 { 1 } else { step };
+                let bpp = if yuv { 1 } else { 4 };
+                let stride = (w / div) as usize * bpp;
+                let start = (left / div) as usize * bpp;
+                let end = (right / div) as usize * bpp;
+                result.reserve((end - start) * ((bottom - top) / div) as usize);
+                for row in top / div..bottom / div {
+                    let base = offset + row as usize * stride;
+                    result.extend_from_slice(&pixels[base + start..base + end]);
+                }
+                offset += stride * (h / div) as usize;
+            }
+        }
+        if op == 5 {
+            result[1..3].copy_from_slice(&kept.to_le_bytes());
+        }
+        (kept != 0 && data.is_empty()).then_some(result)
+    }
+
+    fn hits(&self, x: u32, y: u32, w: u32, h: u32) -> bool {
+        self.w > 0
+            && self.h > 0
+            && w > 0
+            && h > 0
+            && x < self.x.saturating_add(self.w)
+            && self.x < x.saturating_add(w)
+            && y < self.y.saturating_add(self.h)
+            && self.y < y.saturating_add(h)
+    }
+}
+
+pub(crate) struct MirrorSink {
+    pub(crate) ch: Channel<InvokeResponseBody>,
+    /// `None`: the window gets every frame.
+    pub(crate) region: Option<FrameRegion>,
+    /// Label of the window that shows it: a closed window cannot unregister its mirror itself.
+    pub(crate) window: Option<String>,
+}
+
+pub(crate) type MirrorMap = Arc<StdMutex<HashMap<String, MirrorSink>>>;
+
+fn le16(frame: &[u8], at: usize) -> Option<u32> {
+    frame
+        .get(at..at + 2)
+        .map(|b| u32::from(u16::from_le_bytes([b[0], b[1]])))
+}
+
+/// Whether a binary frame changes pixels inside `region`. Frames without pixels
+/// (resize, audio, unknown) always pass; a copy passes when its destination is inside,
+/// and the window asks for a repaint itself when the source lies outside.
+pub(crate) fn frame_hits_region(frame: &[u8], region: &FrameRegion) -> bool {
+    let rect = |at: usize| -> Option<(u32, u32, u32, u32)> {
+        Some((
+            le16(frame, at)?,
+            le16(frame, at + 2)?,
+            le16(frame, at + 4)?,
+            le16(frame, at + 6)?,
+        ))
+    };
+    match frame.first() {
+        Some(1 | 2 | 6 | 7) => rect(1).is_none_or(|(x, y, w, h)| region.hits(x, y, w, h)),
+        Some(5) => {
+            let Some(count) = le16(frame, 1) else {
+                return true;
+            };
+            let mut at = 3usize;
+            for _ in 0..count {
+                let Some((x, y, w, h)) = rect(at) else {
+                    return true;
+                };
+                if region.hits(x, y, w, h) {
+                    return true;
+                }
+                at += 8 + (w as usize) * (h as usize) * 4;
+            }
+            false
+        }
+        _ => true,
+    }
+}
+
+pub(crate) fn broadcast_frame(
+    ws_tx: &crate::desktop_ws::StreamRoute,
+    on_frame: &Arc<StdMutex<Channel<InvokeResponseBody>>>,
+    mirrors: &MirrorMap,
+    frame: Vec<u8>,
+) -> bool {
+    if !crate::vault::desktop_visible() {
+        return true;
+    }
+    {
+        let mirror_map = mirrors.lock().unwrap();
+        // Her pencere yalnız kendi bölgesine düşen kareyi alır: gereksiz kopya ve GPU yüklemesi olmaz.
+        for sink in mirror_map.values() {
+            if let Some(packet) = sink
+                .region
+                .map_or_else(|| Some(frame.clone()), |r| r.frame(&frame))
+            {
+                let _ = sink.ch.send(InvokeResponseBody::Raw(packet));
+            }
+        }
+    }
+    send_primary_frame(ws_tx, on_frame, frame)
+}
+
+fn repaint_primary(
+    ws_tx: &crate::desktop_ws::StreamRoute,
+    on_frame: &Arc<StdMutex<Channel<InvokeResponseBody>>>,
+    image: &DecodedImage,
+) {
+    let w = image.width();
+    let h = image.height();
+    let _ = send_primary_frame(ws_tx, on_frame, encode_resize_frame(w, h));
+    if w > 0 && h > 0 {
+        let full = InclusiveRectangle {
+            left: 0,
+            top: 0,
+            right: w - 1,
+            bottom: h - 1,
+        };
+        if let Some(frame) = encode_dirty_rect_frame(image.data(), w, h, &full) {
+            let _ = send_primary_frame(ws_tx, on_frame, frame);
+        }
+    }
+}
+
+fn repaint_channel(sink: &MirrorSink, image: &DecodedImage) {
+    let w = image.width();
+    let h = image.height();
+    let _ = sink
+        .ch
+        .send(InvokeResponseBody::Raw(encode_resize_frame(w, h)));
+    let region = sink.region.unwrap_or(FrameRegion {
+        x: 0,
+        y: 0,
+        w: w.into(),
+        h: h.into(),
+    });
+    if let Some(rect) = region.clipped(w, h)
+        && let Some(frame) = encode_dirty_rect_frame(image.data(), w, h, &rect)
+    {
+        let _ = sink.ch.send(InvokeResponseBody::Raw(frame));
+    }
+}
+
+enum PendingCursor {
+    Default,
+    Hidden,
+    Bitmap(Arc<DecodedPointer>),
+}
+
+fn emit_cursor_event(app: &AppHandle, conn_id: &str, cursor: PendingCursor) {
+    let evt = match cursor {
+        PendingCursor::Default => RdpCursorEvent {
+            conn_id,
+            kind: "default",
+            width: None,
+            height: None,
+            hotspot_x: None,
+            hotspot_y: None,
+            rgba_base64: None,
+        },
+        PendingCursor::Hidden => RdpCursorEvent {
+            conn_id,
+            kind: "hidden",
+            width: None,
+            height: None,
+            hotspot_x: None,
+            hotspot_y: None,
+            rgba_base64: None,
+        },
+        PendingCursor::Bitmap(ptr) => RdpCursorEvent {
+            conn_id,
+            kind: "bitmap",
+            width: Some(ptr.width),
+            height: Some(ptr.height),
+            hotspot_x: Some(ptr.hotspot_x),
+            hotspot_y: Some(ptr.hotspot_y),
+            rgba_base64: Some(base64::engine::general_purpose::STANDARD.encode(&ptr.bitmap_data)),
+        },
+    };
+    let _ = app.emit("rdp-cursor", evt);
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn handle_stage_outputs<S>(
     outputs: Vec<ActiveStageOutput>,
+    record_dirty: &mut bool,
     framed: &mut TokioFramed<S>,
     active_stage: &mut ActiveStage,
     image: &mut DecodedImage,
-    on_frame: &Channel<InvokeResponseBody>,
+    ws_tx: &crate::desktop_ws::StreamRoute,
+    on_frame: &Arc<StdMutex<Channel<InvokeResponseBody>>>,
+    mirrors: &MirrorMap,
+    app: &AppHandle,
+    conn_id: &str,
 ) -> Result<Option<String>, String>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
 {
+    let mut pending_cursor: Option<PendingCursor> = None;
+
     for out in outputs {
         match out {
             ActiveStageOutput::ResponseFrame(frame) => {
@@ -546,9 +1669,10 @@ where
                 }
             }
             ActiveStageOutput::GraphicsUpdate(region) => {
+                *record_dirty = true;
                 if let Some(frame) =
                     encode_dirty_rect_frame(image.data(), image.width(), image.height(), &region)
-                    && on_frame.send(InvokeResponseBody::Raw(frame)).is_err()
+                    && !broadcast_frame(ws_tx, on_frame, mirrors, frame)
                 {
                     return Ok(Some("frame channel closed".to_string()));
                 }
@@ -557,11 +1681,17 @@ where
                 return Ok(Some(reason.description()));
             }
             ActiveStageOutput::DeactivateAll(mut cas) => {
+                *record_dirty = true;
                 let mut buf = WriteBuf::new();
+                let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
                 loop {
-                    ironrdp_tokio::single_sequence_step(framed, &mut *cas, &mut buf)
-                        .await
-                        .map_err(|e| e.to_string())?;
+                    tokio::time::timeout_at(
+                        deadline,
+                        ironrdp_tokio::single_sequence_step(framed, &mut *cas, &mut buf),
+                    )
+                    .await
+                    .map_err(|_| "err.rdp.timeout")?
+                    .map_err(|e| e.to_string())?;
                     if let ConnectionActivationState::Finalized {
                         io_channel_id,
                         user_channel_id,
@@ -590,38 +1720,241 @@ where
                             );
                             let resize =
                                 encode_resize_frame(desktop_size.width, desktop_size.height);
-                            if on_frame.send(InvokeResponseBody::Raw(resize)).is_err() {
-                                return Ok(Some("frame channel closed".to_string()));
-                            }
+                            let _ = broadcast_frame(ws_tx, on_frame, mirrors, resize);
                         }
                         break;
                     }
                 }
             }
-            ActiveStageOutput::PointerDefault
-            | ActiveStageOutput::PointerHidden
-            | ActiveStageOutput::PointerPosition { .. }
-            | ActiveStageOutput::PointerBitmap(_) => {}
+            ActiveStageOutput::PointerDefault => {
+                pending_cursor = Some(PendingCursor::Default);
+            }
+            ActiveStageOutput::PointerHidden => {
+                pending_cursor = Some(PendingCursor::Hidden);
+            }
+            ActiveStageOutput::PointerBitmap(ptr) => {
+                pending_cursor = Some(PendingCursor::Bitmap(ptr));
+            }
+            ActiveStageOutput::PointerPosition { .. } => {}
         }
     }
+
+    if let Some(cursor) = pending_cursor {
+        emit_cursor_event(app, conn_id, cursor);
+    }
+
     Ok(None)
 }
 
-fn spawn_session<S>(
-    app: AppHandle,
-    conn_id: String,
-    connection_result: ConnectionResult,
-    mut framed: TokioFramed<S>,
-    view_only: bool,
-    owned_ssh_conn_id: Option<String>,
-    on_frame: Channel<InvokeResponseBody>,
-) -> RdpSessionHandle
+async fn send_cliprdr_messages<S>(
+    active_stage: &mut ActiveStage,
+    framed: &mut TokioFramed<S>,
+    msgs: CliprdrSvcMessages<ironrdp::cliprdr::Client>,
+) -> Result<(), String>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
 {
+    let frame = active_stage
+        .process_svc_processor_messages(msgs)
+        .map_err(|e| e.to_string())?;
+    if !frame.is_empty() {
+        framed.write_all(&frame).await.map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+async fn apply_display_control<S>(
+    active_stage: &mut ActiveStage,
+    framed: &mut TokioFramed<S>,
+    cmd: RdpControl,
+    max_num_monitors: u32,
+) -> Result<(), String>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
+{
+    match cmd {
+        RdpControl::Resize {
+            width,
+            height,
+            scale_factor,
+        } => {
+            let (w, h) = MonitorLayoutEntry::adjust_display_size(width, height);
+            let sf = scale_factor.filter(|s| (100..=500).contains(s));
+            if let Some(res) = active_stage.encode_resize(w, h, sf, None) {
+                let frame = res.map_err(|e| e.to_string())?;
+                if !frame.is_empty() {
+                    framed.write_all(&frame).await.map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        RdpControl::SetMonitors(monitors) => {
+            // Prefer true multi-monitor layout whenever the server's DisplayControlCapabilities
+            // allows it (max_num_monitors >= selected count); otherwise fall back to Span mode.
+            let layout_res = if monitors.len() > 1 && max_num_monitors < monitors.len() as u32 {
+                build_span_monitor_layout(&monitors)
+            } else {
+                build_monitor_layout(&monitors)
+            };
+            if let Ok(layout) = layout_res
+                && let Some(channel_id) = active_stage
+                    .get_dvc::<DisplayControlClient>()
+                    .and_then(|dvc| dvc.channel_id())
+            {
+                let pdu: DisplayControlPdu = layout.into();
+                if let Ok(svc_msgs) =
+                    encode_dvc_messages(channel_id, vec![Box::new(pdu)], ChannelFlags::empty())
+                {
+                    let frame = active_stage
+                        .process_svc_processor_messages(SvcProcessorMessages::<DrdynvcClient>::new(
+                            svc_msgs,
+                        ))
+                        .map_err(|e| e.to_string())?;
+                    if !frame.is_empty() {
+                        framed.write_all(&frame).await.map_err(|e| e.to_string())?;
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+struct SpawnSessionArgs<S> {
+    app: AppHandle,
+    conn_id: String,
+    connection_result: ConnectionResult,
+    framed: TokioFramed<S>,
+    view_only: bool,
+    clipboard_enabled: bool,
+    owned_ssh_conn_id: Option<String>,
+    on_frame: Channel<InvokeResponseBody>,
+    dc_ready_rx: mpsc::Receiver<u32>,
+    clip_rx: mpsc::Receiver<ClipEvent>,
+    audio_rx: mpsc::Receiver<AudioChunk>,
+}
+
+fn db_mouse_buttons_mask(db: &Database) -> u8 {
+    let mut mask = 0u8;
+    if db.is_mouse_button_pressed(MouseButton::Left) {
+        mask |= 0x01;
+    }
+    if db.is_mouse_button_pressed(MouseButton::Right) {
+        mask |= 0x02;
+    }
+    if db.is_mouse_button_pressed(MouseButton::Middle) {
+        mask |= 0x04;
+    }
+    if db.is_mouse_button_pressed(MouseButton::X1) {
+        mask |= 0x08;
+    }
+    if db.is_mouse_button_pressed(MouseButton::X2) {
+        mask |= 0x10;
+    }
+    mask
+}
+
+/// Coalesces consecutive move-only `RdpInput::Pointer` events queued in `rx` when button state
+/// and wheel deltas haven't changed, returning the latest move plus any trailing non-move input
+/// that terminated the drain so high-DPI mouse moves never starve `read_pdu()`.
+fn coalesce_pointer_moves(
+    first: RdpInput,
+    current_buttons: u8,
+    rx: &mut mpsc::Receiver<RdpInput>,
+) -> (RdpInput, Option<RdpInput>) {
+    let RdpInput::Pointer {
+        mut x,
+        mut y,
+        buttons,
+        wheel_delta: 0,
+        wheel_x: 0,
+    } = first
+    else {
+        return (first, None);
+    };
+    if (buttons & 0x1f) != current_buttons {
+        return (
+            RdpInput::Pointer {
+                x,
+                y,
+                buttons,
+                wheel_delta: 0,
+                wheel_x: 0,
+            },
+            None,
+        );
+    }
+    while let Ok(next) = rx.try_recv() {
+        match next {
+            RdpInput::Pointer {
+                x: nx,
+                y: ny,
+                buttons: nb,
+                wheel_delta: 0,
+                wheel_x: 0,
+            } if (nb & 0x1f) == current_buttons => {
+                x = nx;
+                y = ny;
+            }
+            other => {
+                return (
+                    RdpInput::Pointer {
+                        x,
+                        y,
+                        buttons,
+                        wheel_delta: 0,
+                        wheel_x: 0,
+                    },
+                    Some(other),
+                );
+            }
+        }
+    }
+    (
+        RdpInput::Pointer {
+            x,
+            y,
+            buttons,
+            wheel_delta: 0,
+            wheel_x: 0,
+        },
+        None,
+    )
+}
+
+fn spawn_session<S>(args: SpawnSessionArgs<S>) -> RdpSessionHandle
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
+{
+    let SpawnSessionArgs {
+        app,
+        conn_id,
+        connection_result,
+        mut framed,
+        view_only,
+        mut clipboard_enabled,
+        owned_ssh_conn_id,
+        on_frame,
+        mut dc_ready_rx,
+        mut clip_rx,
+        mut audio_rx,
+    } = args;
+
+    let clipboard = clipboard_enabled;
+    clipboard_enabled &= !view_only;
     let (input_tx, mut input_rx) = mpsc::channel::<RdpInput>(INPUT_QUEUE_CAP);
+    let (control_tx, mut control_rx) = mpsc::channel::<RdpControl>(32);
+    let on_frame_shared = Arc::new(StdMutex::new(on_frame));
+    let ws_tx_shared: crate::desktop_ws::StreamRoute = Arc::new(StdMutex::new(None));
+    let ws_server_shared: Arc<StdMutex<Option<DesktopWsServer>>> = Arc::new(StdMutex::new(None));
+    let mirrors_shared: MirrorMap = Arc::new(StdMutex::new(HashMap::new()));
+
     let task_conn_id = conn_id.clone();
     let task_app = app.clone();
+    let task_on_frame = on_frame_shared.clone();
+    let task_ws_tx = ws_tx_shared.clone();
+    let task_ws_server = ws_server_shared.clone();
+    let task_mirrors = mirrors_shared.clone();
 
     let session_task = tokio::spawn(async move {
         let mut image = DecodedImage::new(
@@ -631,8 +1964,22 @@ where
         );
         let mut active_stage = ActiveStage::new(connection_result);
         let mut input_db = Database::new();
+        let mut display_control_ready = false;
+        let mut max_num_monitors: u32 = 1;
+        let mut pending_display_cmd: Option<RdpControl> = None;
+        let mut clipboard_ready = false;
+        let mut local_clipboard_text: Option<String> = None;
+        let mut recorder: Option<RdpRecorder> = None;
+        let mut record_dirty = true;
+        let mut record_tick = tokio::time::interval(Duration::from_millis(66));
+        record_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut audio_muted = false;
+        #[cfg(target_os = "linux")]
+        let mut native_audio: Option<NativeAudioPlayer> = None;
+        #[cfg(target_os = "linux")]
+        let mut native_audio_failed = false;
 
-        let reason: Option<String> = loop {
+        let reason: Option<String> = 'session: loop {
             tokio::select! {
                 pdu_res = framed.read_pdu() => {
                     let (action, payload) = match pdu_res {
@@ -648,10 +1995,15 @@ where
                     };
                     match handle_stage_outputs(
                         outputs,
+                        &mut record_dirty,
                         &mut framed,
                         &mut active_stage,
                         &mut image,
-                        &on_frame,
+                        &task_ws_tx,
+                        &task_on_frame,
+                        &task_mirrors,
+                        &task_app,
+                        &task_conn_id,
                     ).await {
                         Ok(Some(stop_reason)) => break Some(stop_reason),
                         Ok(None) => {}
@@ -662,32 +2014,291 @@ where
                     let Some(inp) = maybe_input else {
                         break None;
                     };
-                    let ops = input_to_operations(&input_db, inp);
-                    let events = input_db.apply(ops);
-                    if events.is_empty() {
+                    let (first, trailing) =
+                        coalesce_pointer_moves(inp, db_mouse_buttons_mask(&input_db), &mut input_rx);
+                    let mut events = Vec::new();
+                    let mut fence = None;
+                    for item in std::iter::once(first).chain(trailing) {
+                        match item {
+                            RdpInput::Fence(tx) => fence = Some(tx),
+                            RdpInput::SyncLocks { scroll_lock, num_lock, caps_lock } => {
+                                events.push(synchronize_event(scroll_lock, num_lock, caps_lock, false));
+                            }
+                            RdpInput::ReleaseAll => {
+                                events.extend(input_db.release_all());
+                            }
+                            other => {
+                                if let Some(repeat) = key_repeat_event(&input_db, &other) {
+                                    events.push(repeat);
+                                    continue;
+                                }
+                                let ops = input_to_operations(&input_db, other);
+                                events.extend(input_db.apply(ops));
+                            }
+                        }
+                    }
+                    // FastPath olay sayısı tek bayta sığmalı.
+                    for batch in events.chunks(usize::from(u8::MAX)) {
+                        let outputs = match active_stage.process_fastpath_input(&mut image, batch) {
+                            Ok(o) => o,
+                            Err(e) => break 'session Some(e.to_string()),
+                        };
+                        match handle_stage_outputs(
+                            outputs,
+                            &mut record_dirty,
+                            &mut framed,
+                            &mut active_stage,
+                            &mut image,
+                            &task_ws_tx,
+                            &task_on_frame,
+                            &task_mirrors,
+                            &task_app,
+                            &task_conn_id,
+                        ).await {
+                            Ok(Some(stop_reason)) => break 'session Some(stop_reason),
+                            Ok(None) => {}
+                            Err(e) => break 'session Some(e),
+                        }
+                    }
+                    if let Some(tx) = fence {
+                        let _ = tx.send(());
+                    }
+                }
+                Some(server_max_monitors) = dc_ready_rx.recv() => {
+                    display_control_ready = true;
+                    max_num_monitors = server_max_monitors.max(1);
+                    let _ = task_app.emit(
+                        "rdp-capabilities",
+                        RdpCapabilitiesEvent {
+                            conn_id: &task_conn_id,
+                            display_control: display_control_ready,
+                            clipboard: clipboard_ready,
+                        },
+                    );
+                    if let Some(pending) = pending_display_cmd.take()
+                        && let Err(e) =
+                            apply_display_control(&mut active_stage, &mut framed, pending, max_num_monitors).await
+                    {
+                        break Some(e);
+                    }
+                }
+                Some(clip_evt) = clip_rx.recv() => {
+                    match clip_evt {
+                        ClipEvent::Ready => {
+                            clipboard_ready = true;
+                            let _ = task_app.emit(
+                                "rdp-capabilities",
+                                RdpCapabilitiesEvent {
+                                    conn_id: &task_conn_id,
+                                    display_control: display_control_ready,
+                                    clipboard: clipboard_ready,
+                                },
+                            );
+                        }
+                        ClipEvent::RequestFormatList => {
+                            let msgs = active_stage
+                                .get_svc_processor::<CliprdrClient>()
+                                .and_then(|c| c.initiate_copy(&[]).ok());
+                            if let Some(msgs) = msgs
+                                && let Err(e) = send_cliprdr_messages(&mut active_stage, &mut framed, msgs).await
+                            {
+                                break Some(e);
+                            }
+                        }
+                        ClipEvent::RemoteCopy => {
+                            if clipboard_enabled && crate::vault::is_unlocked() {
+                                let msgs = active_stage
+                                    .get_svc_processor::<CliprdrClient>()
+                                    .and_then(|c| c.initiate_paste(CF_UNICODETEXT).ok());
+                                if let Some(msgs) = msgs
+                                    && let Err(e) = send_cliprdr_messages(&mut active_stage, &mut framed, msgs).await
+                                {
+                                    break Some(e);
+                                }
+                            }
+                        }
+                        ClipEvent::FormatDataRequest(req) => {
+                            let resp = if crate::vault::is_unlocked() && req.format == CF_UNICODETEXT
+                                && let Some(ref text) = local_clipboard_text
+                            {
+                                let data = encode_utf16le_nul(text);
+                                if !clipboard_enabled {
+                                    local_clipboard_text = None;
+                                }
+                                OwnedFormatDataResponse::new_data(data)
+                            } else {
+                                OwnedFormatDataResponse::new_error()
+                            };
+                            let msgs = active_stage
+                                .get_svc_processor::<CliprdrClient>()
+                                .and_then(|c| c.submit_format_data(resp).ok());
+                            if let Some(msgs) = msgs
+                                && let Err(e) = send_cliprdr_messages(&mut active_stage, &mut framed, msgs).await
+                            {
+                                break Some(e);
+                            }
+                        }
+                        ClipEvent::FormatDataResponse { is_error, data } => {
+                            if !is_error && clipboard_enabled && crate::vault::is_unlocked() {
+                                let text = decode_utf16le_nul(&data);
+                                local_clipboard_text = Some(text.clone());
+                                let _ = task_app.emit(
+                                    "rdp-clipboard",
+                                    RdpClipboardEvent {
+                                        conn_id: &task_conn_id,
+                                        text,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
+                Some(AudioChunk { sample_rate, channels, bits_per_sample, pcm }) = audio_rx.recv() => {
+                    if audio_muted || pcm.is_empty() || !crate::vault::is_unlocked() {
                         continue;
                     }
-                    let outputs = match active_stage.process_fastpath_input(&mut image, &events) {
-                        Ok(o) => o,
-                        Err(e) => break Some(e.to_string()),
+                    #[cfg(target_os = "linux")]
+                    let pcm = {
+                        if let Some(ref player) = native_audio
+                            && (player.sample_rate != sample_rate || player.channels != channels)
+                        {
+                            if let Some(old) = native_audio.take() {
+                                tokio::task::spawn_blocking(move || old.stop());
+                            }
+                            native_audio_failed = false;
+                        }
+                        if native_audio.is_none() && !native_audio_failed {
+                            match NativeAudioPlayer::start(sample_rate, channels) {
+                                Some(player) => native_audio = Some(player),
+                                None => native_audio_failed = true,
+                            }
+                        }
+                        if let Some(ref player) = native_audio {
+                            match player.try_send(pcm) {
+                                Ok(()) => continue,
+                                Err(returned_pcm) => {
+                                    if let Some(dead) = native_audio.take() {
+                                        tokio::task::spawn_blocking(move || dead.stop());
+                                    }
+                                    native_audio_failed = true;
+                                    returned_pcm
+                                }
+                            }
+                        } else {
+                            pcm
+                        }
                     };
-                    match handle_stage_outputs(
-                        outputs,
-                        &mut framed,
-                        &mut active_stage,
-                        &mut image,
-                        &on_frame,
-                    ).await {
-                        Ok(Some(stop_reason)) => break Some(stop_reason),
-                        Ok(None) => {}
-                        Err(e) => break Some(e),
+                    let frame = encode_audio_frame(sample_rate, channels, bits_per_sample, &pcm);
+                    let _ = task_on_frame.lock().unwrap().send(InvokeResponseBody::Raw(frame));
+                }
+                _ = record_tick.tick(), if recorder.is_some() => {
+                    if RdpRecorder::check(&mut recorder, &task_app, &task_conn_id)
+                        && let Some(rec) = recorder.as_ref()
+                        && let Ok(slot) = rec.frame_tx.try_reserve()
+                    {
+                        slot.send(record_dirty.then(|| (image.width(), image.height(), image.data().to_vec())));
+                        record_dirty = false;
+                    }
+                }
+                Some(ctrl) = control_rx.recv() => {
+                    match ctrl {
+                        cmd @ (RdpControl::Resize { .. } | RdpControl::SetMonitors(_)) => {
+                            if !display_control_ready {
+                                pending_display_cmd = Some(cmd);
+                            } else if let Err(e) =
+                                apply_display_control(&mut active_stage, &mut framed, cmd, max_num_monitors).await
+                            {
+                                break Some(e);
+                            }
+                        }
+                        RdpControl::ClipboardSend(text) => {
+                            if clipboard_ready {
+                                local_clipboard_text = Some(text);
+                                let msgs = active_stage
+                                    .get_svc_processor::<CliprdrClient>()
+                                    .and_then(|c| {
+                                        c.initiate_copy(&[ClipboardFormat::new(CF_UNICODETEXT)])
+                                            .ok()
+                                    });
+                                if let Some(msgs) = msgs
+                                    && let Err(e) = send_cliprdr_messages(&mut active_stage, &mut framed, msgs).await
+                                {
+                                    break Some(e);
+                                }
+                            }
+                        }
+                        RdpControl::ClipboardSyncIfChanged(text) => {
+                            if clipboard_enabled
+                                && !text.is_empty()
+                                && local_clipboard_text.as_deref() != Some(text.as_str())
+                            {
+                                local_clipboard_text = Some(text);
+                                let msgs = active_stage
+                                    .get_svc_processor::<CliprdrClient>()
+                                    .and_then(|c| {
+                                        c.initiate_copy(&[ClipboardFormat::new(CF_UNICODETEXT)])
+                                            .ok()
+                                    });
+                                if let Some(msgs) = msgs
+                                    && let Err(e) = send_cliprdr_messages(&mut active_stage, &mut framed, msgs).await
+                                {
+                                    break Some(e);
+                                }
+                            }
+                        }
+                        RdpControl::SetClipboard(enabled) => {
+                            clipboard_enabled = enabled;
+                            if !enabled { local_clipboard_text = None; }
+                        }
+                        RdpControl::SetAudioMuted(muted) => {
+                            audio_muted = muted;
+                        }
+                        // shortcut: IronRDP keeps receiving updates for hidden tabs, send the Suppress Output PDU here if its CPU use matters
+                        RdpControl::SetOutputVisible(_) => {}
+                        RdpControl::StartRecord { path, reply } => {
+                            record_dirty = true;
+                            let result = RdpRecorder::begin(&mut recorder, &path, image.width(), image.height());
+                            let _ = reply.send(result);
+                        }
+                        RdpControl::StopRecord(reply) => RdpRecorder::finish(recorder.take(), reply),
+                        RdpControl::RepaintFull { mirror_id } => {
+                            if !crate::vault::is_unlocked() { continue; }
+                            if let Some(mid) = mirror_id {
+                                if let Some(sink) = task_mirrors.lock().unwrap().get(&mid) {
+                                    repaint_channel(sink, &image);
+                                }
+                            } else {
+                                repaint_primary(&task_ws_tx, &task_on_frame, &image);
+                                let _ = task_app.emit(
+                                    "rdp-capabilities",
+                                    RdpCapabilitiesEvent {
+                                        conn_id: &task_conn_id,
+                                        display_control: display_control_ready,
+                                        clipboard: clipboard_ready,
+                                    },
+                                );
+                            }
+                        }
                     }
                 }
             }
         };
 
+        if let Some(rec) = recorder.take() {
+            tokio::task::spawn_blocking(move || rec.stop());
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(player) = native_audio.take() {
+            tokio::task::spawn_blocking(move || player.stop());
+        }
+        if let Some(srv) = task_ws_server.lock().unwrap().take() {
+            srv.stop();
+        }
+        *task_ws_tx.lock().unwrap() = None;
+
         // Clean up session if it wasn't already removed by rdp_disconnect
         let removed = task_app.state::<RdpManager>().take(&task_conn_id);
+        close_monitor_windows_for(&task_app, &task_conn_id);
         if let Some(session) = removed {
             if let Some(ssh_cid) = session.owned_ssh_conn_id {
                 let _ = ssh::ssh_disconnect(task_app.clone(), ssh_cid).await;
@@ -704,7 +2315,15 @@ where
 
     RdpSessionHandle {
         input_tx,
+        releases: Default::default(),
+        redirects_devices: false,
+        control_tx,
+        on_frame: on_frame_shared,
+        ws_tx: ws_tx_shared,
+        ws_server: ws_server_shared,
+        mirrors: mirrors_shared,
         view_only,
+        clipboard,
         session_task,
         owned_ssh_conn_id,
     }
@@ -726,19 +2345,50 @@ async fn resolve_secret(
     (stored, false)
 }
 
-struct ConnectOpts {
-    host: String,
-    port: u16,
-    username: String,
-    domain: Option<String>,
-    width: u16,
-    height: u16,
-    password: Zeroizing<String>,
-    typed_secret: bool,
-    save_secret: bool,
-    profile_id: Option<String>,
-    view_only: bool,
-    owned_ssh_conn_id: Option<String>,
+/// FreeRDP 3 engine only; IronRDP ignores them (the profile dialog says so).
+#[derive(Default)]
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) struct FreeRdpExtras {
+    /// (host, port)
+    pub(crate) gateway: Option<(String, u16)>,
+    pub(crate) printers: bool,
+    pub(crate) smartcards: bool,
+    pub(crate) admin_session: bool,
+    pub(crate) start_program: Option<String>,
+    pub(crate) load_balance_info: Option<String>,
+    pub(crate) monitors: Vec<RdpMonitorInput>,
+}
+
+pub(crate) struct ConnectOpts {
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) username: String,
+    pub(crate) domain: Option<String>,
+    pub(crate) width: u16,
+    pub(crate) height: u16,
+    pub(crate) scale_factor: Option<u32>,
+    pub(crate) quality: Option<String>,
+    pub(crate) clipboard: bool,
+    pub(crate) audio: Option<bool>,
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) microphone: Option<bool>,
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) shared_folder: Option<String>,
+    pub(crate) keyboard_layout: Option<u32>,
+    pub(crate) enable_server_pointer: Option<bool>,
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) gpu_video: bool,
+    pub(crate) security: Option<String>,
+    // shortcut: IronRDP ignores it (rustls has no TLS 1.0/1.1), add a fallback if old servers must work there
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) legacy_tls: bool,
+    pub(crate) extras: FreeRdpExtras,
+    pub(crate) password: Zeroizing<String>,
+    pub(crate) typed_secret: bool,
+    pub(crate) save_secret: bool,
+    pub(crate) profile_id: Option<String>,
+    pub(crate) view_only: bool,
+    pub(crate) owned_ssh_conn_id: Option<String>,
 }
 
 async fn finish_connect<S>(
@@ -759,6 +2409,18 @@ where
         domain,
         width,
         height,
+        scale_factor,
+        quality,
+        clipboard,
+        audio,
+        microphone: _,
+        shared_folder: _,
+        keyboard_layout,
+        enable_server_pointer,
+        gpu_video: _,
+        security,
+        legacy_tls: _,
+        extras: _,
         password,
         typed_secret,
         save_secret,
@@ -767,9 +2429,25 @@ where
         owned_ssh_conn_id,
     } = opts;
 
-    let config = build_config(username, (*password).clone(), domain, width, height);
+    let config = build_config(BuildConfigOpts {
+        username,
+        password: (*password).clone(),
+        domain,
+        width,
+        height,
+        scale_factor,
+        quality: quality.as_deref(),
+        audio,
+        keyboard_layout,
+        enable_server_pointer,
+        security: security.as_deref(),
+    });
     let pin = crate::tls::cert_pin(rdp_cert_pin_key(&host, port)).await;
     let previous = pin.clone().unwrap_or_default();
+
+    let (dc_ready_tx, dc_ready_rx) = mpsc::channel::<u32>(4);
+    let (clip_tx, clip_rx) = mpsc::channel::<ClipEvent>(8);
+    let (audio_tx, audio_rx) = mpsc::channel::<AudioChunk>(16);
 
     // `ironrdp_tokio::connect_finalize` is not `Send` (it holds `&mut dyn AsyncNetworkClient`),
     // so the handshake runs on a blocking thread instead of inside this `Send` command future.
@@ -778,7 +2456,16 @@ where
     let handshake = tokio::task::spawn_blocking(move || {
         rt.block_on(tokio::time::timeout(
             HANDSHAKE_TIMEOUT,
-            perform_rdp_handshake(stream, client_addr, &host_for_hs, pin, config),
+            perform_rdp_handshake(
+                stream,
+                client_addr,
+                &host_for_hs,
+                pin,
+                config,
+                dc_ready_tx,
+                clip_tx,
+                audio_tx,
+            ),
         ))
     })
     .await;
@@ -800,15 +2487,19 @@ where
             let conn_id = uuid::Uuid::new_v4().to_string();
             // Spawn under the lock: a session that ends at once must find its entry to clean up.
             let mut sessions = state.sessions.lock().unwrap();
-            let handle = spawn_session(
-                app.clone(),
-                conn_id.clone(),
-                *connection_result,
-                *framed,
+            let handle = spawn_session(SpawnSessionArgs {
+                app: app.clone(),
+                conn_id: conn_id.clone(),
+                connection_result: *connection_result,
+                framed: *framed,
                 view_only,
+                clipboard_enabled: clipboard,
                 owned_ssh_conn_id,
                 on_frame,
-            );
+                dc_ready_rx,
+                clip_rx,
+                audio_rx,
+            });
             sessions.insert(conn_id.clone(), handle);
             return Ok(RdpConnectResult::Connected {
                 conn_id,
@@ -882,6 +2573,18 @@ pub async fn rdp_connect(
     let provided_secret = req.secret.take().map(Zeroizing::new);
     let save_secret = req.save_secret;
     let view_only = req.view_only;
+    let scale_factor = req.scale_factor;
+    let quality = req.quality.take();
+    let clipboard = req.clipboard.unwrap_or(true);
+    let audio = req.audio;
+    let microphone = req.microphone.filter(|_| !view_only);
+    let shared_folder = req.shared_folder.take().filter(|_| !view_only);
+    let keyboard_layout = req.keyboard_layout;
+    let enable_server_pointer = req.enable_server_pointer;
+    let gpu_video = req.gpu_video.unwrap_or(false);
+    let security = req.security.take();
+    let legacy_tls = req.legacy_tls.unwrap_or(false);
+    let extras = freerdp_extras(&mut req, jump_profile_id.is_some(), view_only)?;
 
     let (secret, typed_secret) =
         resolve_secret(&profile_id, &host, port, &username, provided_secret).await;
@@ -889,15 +2592,25 @@ pub async fn rdp_connect(
         return Ok(RdpConnectResult::NeedSecret);
     };
 
-    let fallback_addr = SocketAddr::from(([127, 0, 0, 1], 0));
-
-    let mut opts = ConnectOpts {
+    let opts = ConnectOpts {
         host,
         port,
         username,
         domain,
         width,
         height,
+        scale_factor,
+        quality,
+        clipboard,
+        audio,
+        microphone,
+        shared_folder,
+        keyboard_layout,
+        enable_server_pointer,
+        gpu_video,
+        security,
+        legacy_tls,
+        extras,
         password,
         typed_secret,
         save_secret,
@@ -905,22 +2618,44 @@ pub async fn rdp_connect(
         view_only,
         owned_ssh_conn_id: None,
     };
-    if let Some(jump_id) = jump_profile_id {
-        let (stream, ssh_conn_id) =
-            ssh::open_direct_tcpip_via_jump(&app, &ssh, &jump_id, &opts.host, port).await?;
-        opts.owned_ssh_conn_id = Some(ssh_conn_id);
-        finish_connect(&app, &state, stream, fallback_addr, opts, on_frame).await
-    } else {
-        let tcp = match tokio::time::timeout(CONNECT_TIMEOUT, crate::net::connect(&opts.host, port))
-            .await
-        {
-            Ok(Ok(s)) => s,
-            Ok(Err(e)) => return Err(crate::err!("err.rdp.connect", error = e)),
-            Err(_) => return Err("err.rdp.timeout".into()),
-        };
-        let _ = tcp.set_nodelay(true);
-        let client_addr = tcp.local_addr().unwrap_or(fallback_addr);
-        finish_connect(&app, &state, tcp, client_addr, opts, on_frame).await
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if crate::rdp_freerdp::available() {
+        return crate::rdp_freerdp::connect_embedded(
+            &app,
+            &state,
+            &ssh,
+            opts,
+            jump_profile_id,
+            on_frame,
+        )
+        .await;
+    }
+    {
+        // IronRDP cannot tunnel through an RD Gateway: connecting straight to the host would bypass it.
+        if opts.extras.gateway.is_some() {
+            return Err("err.rdp.gatewayIron".into());
+        }
+        let fallback_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+        let mut opts = opts;
+        if let Some(jump_id) = jump_profile_id {
+            let (stream, ssh_conn_id) =
+                ssh::open_direct_tcpip_via_jump(&app, &ssh, &jump_id, &opts.host, port).await?;
+            opts.owned_ssh_conn_id = Some(ssh_conn_id);
+            finish_connect(&app, &state, stream, fallback_addr, opts, on_frame).await
+        } else {
+            let tcp =
+                match tokio::time::timeout(CONNECT_TIMEOUT, crate::net::connect(&opts.host, port))
+                    .await
+                {
+                    Ok(Ok(s)) => s,
+                    Ok(Err(e)) => return Err(crate::err!("err.rdp.connect", error = e)),
+                    Err(_) => return Err("err.rdp.timeout".into()),
+                };
+            let _ = tcp.set_nodelay(true);
+            let client_addr = tcp.local_addr().unwrap_or(fallback_addr);
+            finish_connect(&app, &state, tcp, client_addr, opts, on_frame).await
+        }
     }
 }
 
@@ -946,7 +2681,12 @@ pub async fn rdp_disconnect(
     state: State<'_, RdpManager>,
     conn_id: String,
 ) -> CmdResult<()> {
+    close_monitor_windows_for(&app, &conn_id);
     if let Some(session) = state.take(&conn_id) {
+        if let Some(srv) = session.ws_server.lock().unwrap().take() {
+            srv.stop();
+        }
+        *session.ws_tx.lock().unwrap() = None;
         session.session_task.abort();
         if let Some(ssh_cid) = session.owned_ssh_conn_id {
             let _ = ssh::ssh_disconnect(app.clone(), ssh_cid).await;
@@ -980,6 +2720,7 @@ pub fn rdp_pointer(
     y: u16,
     buttons: u8,
     wheel_delta: i16,
+    wheel_x: Option<i16>,
 ) -> CmdResult<()> {
     state.send_input(
         &conn_id,
@@ -988,6 +2729,7 @@ pub fn rdp_pointer(
             y,
             buttons,
             wheel_delta,
+            wheel_x: wheel_x.unwrap_or(0),
         },
     )
 }
@@ -1010,34 +2752,1540 @@ pub fn rdp_key(
     )
 }
 
+#[tauri::command]
+pub fn rdp_unicode_key(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    ch: String,
+    down: bool,
+) -> CmdResult<()> {
+    let Some(c) = ch.chars().next() else {
+        return Ok(());
+    };
+    state.send_input(&conn_id, RdpInput::UnicodeKey { ch: c, down })
+}
+
+#[tauri::command]
+pub fn rdp_type_text(state: State<'_, RdpManager>, conn_id: String, text: String) -> CmdResult<()> {
+    if text.is_empty() {
+        return Ok(());
+    }
+    state.send_input(&conn_id, RdpInput::TypeText(text))
+}
+
+/// Resolves the stored RDP password inside Rust and types it directly into the session
+/// without ever exposing the secret to JavaScript or the clipboard.
+#[tauri::command]
+pub async fn rdp_type_stored_secret(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    profile_id: Option<String>,
+    host: String,
+    port: u16,
+    username: String,
+) -> CmdResult<bool> {
+    let Some(secret) = ssh::stored_secret(&profile_id, Protocol::Rdp, &host, port, &username).await
+    else {
+        return Ok(false);
+    };
+    if secret.is_empty() {
+        return Ok(false);
+    }
+    state.send_input(&conn_id, RdpInput::TypeText(secret.to_string()))?;
+    Ok(true)
+}
+
+/// Win+L scancode sequence: MetaLeft (0x5b, extended) down, KeyL (0x26) down, KeyL up, MetaLeft up.
+fn send_lock_workstation_keys(
+    mgr: &RdpManager,
+    conn_id: &str,
+) -> CmdResult<tokio::sync::oneshot::Receiver<()>> {
+    const LOCK_KEYS: [(u8, bool, bool); 4] = [
+        (0x5b, true, true),
+        (0x26, false, true),
+        (0x26, false, false),
+        (0x5b, true, false),
+    ];
+    let sessions = mgr.sessions.lock().unwrap();
+    let session = sessions.get(conn_id).ok_or("err.rdp.notFound")?;
+    if session.view_only {
+        return Err("err.rdp.viewOnly".into());
+    }
+    // Kuyruk doluyken yalnızca Win tuşunun basılı kalmasını önle.
+    let mut slots = session
+        .input_tx
+        .try_reserve_many(LOCK_KEYS.len() + 1)
+        .map_err(|e| queue_error(e, "err.rdp.closed"))?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    for ((scancode, extended, down), slot) in LOCK_KEYS.into_iter().zip(&mut slots) {
+        slot.send(RdpInput::Key {
+            scancode,
+            extended,
+            down,
+        });
+    }
+    slots.next().unwrap().send(RdpInput::Fence(tx));
+    Ok(rx)
+}
+
+/// Gönderim onayı, uzak sistemin kilitlendiğini kanıtlamaz.
+#[tauri::command]
+pub async fn rdp_lock_and_disconnect(
+    app: AppHandle,
+    state: State<'_, RdpManager>,
+    conn_id: String,
+) -> CmdResult<()> {
+    let sent = send_lock_workstation_keys(&state, &conn_id)?;
+    tokio::time::timeout(Duration::from_secs(5), sent)
+        .await
+        .map_err(|_| "err.rdp.timeout")?
+        .map_err(|_| "err.rdp.closed")?;
+    rdp_disconnect(app, state, conn_id).await
+}
+
+#[tauri::command]
+pub fn rdp_sync_locks(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    scroll_lock: bool,
+    num_lock: bool,
+    caps_lock: bool,
+) -> CmdResult<()> {
+    state.send_input(
+        &conn_id,
+        RdpInput::SyncLocks {
+            scroll_lock,
+            num_lock,
+            caps_lock,
+        },
+    )
+}
+
+#[tauri::command]
+pub fn rdp_release_all(state: State<'_, RdpManager>, conn_id: String) -> CmdResult<()> {
+    state.send_input(&conn_id, RdpInput::ReleaseAll)
+}
+
+#[tauri::command]
+pub fn rdp_resize(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    width: u32,
+    height: u32,
+    scale_factor: Option<u32>,
+) -> CmdResult<()> {
+    state.send_control(
+        &conn_id,
+        RdpControl::Resize {
+            width,
+            height,
+            scale_factor,
+        },
+    )
+}
+
+#[tauri::command]
+pub fn rdp_set_monitors(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    monitors: Vec<RdpMonitorInput>,
+) -> CmdResult<()> {
+    // Validate up front so invalid layouts report an error synchronously.
+    let _ = build_monitor_layout(&monitors)?;
+    state.send_control(&conn_id, RdpControl::SetMonitors(monitors))
+}
+
+#[tauri::command]
+pub fn rdp_clipboard_send(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    text: String,
+) -> CmdResult<()> {
+    state.send_control(&conn_id, RdpControl::ClipboardSend(text))
+}
+
+#[tauri::command]
+pub fn rdp_set_clipboard(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    enabled: bool,
+) -> CmdResult<()> {
+    state.send_control(&conn_id, RdpControl::SetClipboard(enabled))
+}
+
+#[tauri::command]
+pub fn rdp_set_audio_muted(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    muted: bool,
+) -> CmdResult<()> {
+    state.send_control(&conn_id, RdpControl::SetAudioMuted(muted))
+}
+
+#[tauri::command]
+pub fn rdp_attach(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    on_frame: Channel<InvokeResponseBody>,
+) -> CmdResult<()> {
+    let tx = {
+        let map = state.sessions.lock().unwrap();
+        let s = map.get(&conn_id).ok_or("err.rdp.notFound")?;
+        let slot = s
+            .control_tx
+            .clone()
+            .try_reserve_owned()
+            .map_err(|e| queue_error(e, "err.rdp.closed"))?;
+        *s.on_frame.lock().unwrap() = on_frame;
+        slot
+    };
+    tx.send(RdpControl::RepaintFull { mirror_id: None });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn rdp_embedded_engine() -> &'static str {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let freerdp = crate::rdp_freerdp::available();
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let freerdp = false;
+    if freerdp { "FreeRDP 3" } else { "IronRDP" }
+}
+
+#[tauri::command]
+pub fn rdp_repaint(state: State<'_, RdpManager>, conn_id: String) -> CmdResult<()> {
+    state.send_control(&conn_id, RdpControl::RepaintFull { mirror_id: None })
+}
+
+/// Hidden tab: asks the server to stop (or resume) sending screen updates (Suppress Output PDU).
+#[tauri::command]
+pub fn rdp_set_output_visible(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    visible: bool,
+) -> CmdResult<()> {
+    state.send_control(&conn_id, RdpControl::SetOutputVisible(visible))
+}
+
+#[tauri::command]
+pub async fn rdp_ws_attach(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+) -> CmdResult<DesktopWsEndpoint> {
+    let (existing, ws_tx, ws_server, control_tx) = {
+        let map = state.sessions.lock().unwrap();
+        let s = map.get(&conn_id).ok_or("err.rdp.notFound")?;
+        let existing = s
+            .ws_server
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(DesktopWsServer::endpoint);
+        (
+            existing,
+            s.ws_tx.clone(),
+            s.ws_server.clone(),
+            s.control_tx.clone(),
+        )
+    };
+
+    let endpoint = if let Some(ep) = existing {
+        ep
+    } else {
+        let repaint_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let server = DesktopWsServer::start(ws_tx, move || {
+            if !repaint_pending.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                let tx = control_tx.clone();
+                let pending = repaint_pending.clone();
+                tokio::spawn(async move {
+                    if let Ok(slot) = tx.reserve().await {
+                        pending.store(false, std::sync::atomic::Ordering::Release);
+                        slot.send(RdpControl::RepaintFull { mirror_id: None });
+                    }
+                });
+            }
+        })
+        .await?;
+        let ep = server.endpoint();
+        let mut srv_guard = ws_server.lock().unwrap();
+        if let Some(ref existing_srv) = *srv_guard {
+            server.stop();
+            existing_srv.endpoint()
+        } else {
+            *srv_guard = Some(server);
+            ep
+        }
+    };
+
+    Ok(endpoint)
+}
+
+#[tauri::command]
+pub fn rdp_add_mirror(
+    window: tauri::WebviewWindow,
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    mirror_id: String,
+    region: Option<FrameRegion>,
+    on_frame: Channel<InvokeResponseBody>,
+) -> CmdResult<()> {
+    let region = region.filter(|r| r.w > 0 && r.h > 0);
+    let tx = {
+        let map = state.sessions.lock().unwrap();
+        let s = map.get(&conn_id).ok_or("err.rdp.notFound")?;
+        let slot = s
+            .control_tx
+            .clone()
+            .try_reserve_owned()
+            .map_err(|e| queue_error(e, "err.rdp.closed"))?;
+        s.mirrors.lock().unwrap().insert(
+            mirror_id.clone(),
+            MirrorSink {
+                ch: on_frame,
+                region,
+                window: Some(window.label().to_string()),
+            },
+        );
+        slot
+    };
+    tx.send(RdpControl::RepaintFull {
+        mirror_id: Some(mirror_id),
+    });
+    Ok(())
+}
+
+/// Repaints one monitor window, e.g. after a copy whose source it never received.
+#[tauri::command]
+pub fn rdp_repaint_mirror(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    mirror_id: String,
+) -> CmdResult<()> {
+    state.send_control(
+        &conn_id,
+        RdpControl::RepaintFull {
+            mirror_id: Some(mirror_id),
+        },
+    )
+}
+
+#[tauri::command]
+pub fn rdp_remove_mirror(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    mirror_id: String,
+) -> CmdResult<()> {
+    let map = state.sessions.lock().unwrap();
+    if let Some(s) = map.get(&conn_id) {
+        s.mirrors.lock().unwrap().remove(&mirror_id);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn desktop_list_monitors(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> CmdResult<Vec<MonitorInfo>> {
+    let monitors = app.available_monitors().map_err(|e| e.to_string())?;
+    // On Wayland `primary_monitor()` is often `None`; using the monitor that currently hosts
+    // this Xaxa window guarantees companion windows always open on the *other* monitor(s).
+    let primary = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let primary_key = primary.as_ref().map(|m| {
+        (
+            m.position().x,
+            m.position().y,
+            m.size().width,
+            m.size().height,
+        )
+    });
+
+    Ok(monitors
+        .into_iter()
+        .enumerate()
+        .map(|(index, m)| {
+            let pos = m.position();
+            let size = m.size();
+            let key = (pos.x, pos.y, size.width, size.height);
+            let is_primary = primary_key.is_some_and(|pk| pk == key);
+            let name = m
+                .name()
+                .cloned()
+                .unwrap_or_else(|| format!("Display {}", index + 1));
+            MonitorInfo {
+                index,
+                name,
+                x: pos.x,
+                y: pos.y,
+                width: size.width,
+                height: size.height,
+                scale_factor: m.scale_factor(),
+                is_primary,
+            }
+        })
+        .collect())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn desktop_open_monitor_window(
+    app: AppHandle,
+    conn_id: String,
+    monitor_index: usize,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    offset_x: i32,
+    offset_y: i32,
+    view_w: u32,
+    view_h: u32,
+    protected: bool,
+    keyboard_grab: bool,
+    unicode_input: bool,
+    view_only: bool,
+) -> CmdResult<String> {
+    if width == 0 || height == 0 || monitor_index > i32::MAX as usize {
+        return Err("err.rdp.monitorLayout".into());
+    }
+    let label = format!("{}{monitor_index}", monitor_window_prefix(&conn_id));
+    if let Some(existing) = app.get_webview_window(&label) {
+        let _ = existing.destroy();
+    }
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("rdpMonitor", "1")
+        .append_pair("grab", &keyboard_grab.to_string())
+        .append_pair("unicode", &unicode_input.to_string())
+        .append_pair("viewOnly", &view_only.to_string())
+        .append_pair("connId", &conn_id)
+        .append_pair("idx", &monitor_index.to_string())
+        .append_pair("ox", &offset_x.to_string())
+        .append_pair("oy", &offset_y.to_string())
+        .append_pair("vw", &view_w.to_string())
+        .append_pair("vh", &view_h.to_string())
+        .finish();
+    let url = format!("index.html?{query}");
+    let builder =
+        tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App(url.into()))
+            .title(format!("XAXA RDP Display {}", monitor_index + 1))
+            .decorations(false)
+            .content_protected(protected);
+    #[cfg(windows)]
+    let builder = match app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .and_then(|w| w.additional_browser_args.clone())
+    {
+        Some(args) => builder.additional_browser_args(&args),
+        None => builder,
+    };
+    let win = builder.build().map_err(|e| e.to_string())?;
+    if !crate::vault::is_unlocked() {
+        let _ = win.destroy();
+        return Err("err.vault.locked".into());
+    }
+    if let Err(e) = fullscreen_monitor(&win, monitor_index, x, y).await {
+        let _ = win.destroy();
+        return Err(e);
+    }
+    Ok(label)
+}
+
+#[tauri::command]
+pub async fn desktop_fullscreen_monitor(
+    window: tauri::WebviewWindow,
+    monitor_index: usize,
+) -> CmdResult<()> {
+    let list = window.available_monitors().map_err(|e| e.to_string())?;
+    let pos = list
+        .get(monitor_index)
+        .ok_or("err.rdp.monitorLayout")?
+        .position();
+    fullscreen_monitor(&window, monitor_index, pos.x, pos.y).await
+}
+
+async fn fullscreen_monitor(
+    win: &tauri::WebviewWindow,
+    monitor_index: usize,
+    x: i32,
+    y: i32,
+) -> CmdResult<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let target = win.clone();
+        win.run_on_main_thread(move || {
+            use gtk::prelude::{GtkWindowExt as _, MonitorExt as _, WidgetExt};
+            let Ok(gtk_win) = target.gtk_window() else {
+                return;
+            };
+            let Some(screen) = WidgetExt::screen(&gtk_win) else {
+                return;
+            };
+            let display = screen.display();
+            let index = (0..display.n_monitors())
+                .find(|&i| {
+                    display.monitor(i).is_some_and(|m| {
+                        let geom = m.geometry();
+                        geom.x() == x && geom.y() == y
+                    })
+                })
+                .unwrap_or(monitor_index as i32);
+            if index >= 0 && index < display.n_monitors() {
+                gtk_win.fullscreen_on_monitor(&screen, index);
+                let _ = tx.send(());
+            }
+        })
+        .map_err(|e| e.to_string())?;
+        rx.await.map_err(|_| "err.rdp.monitorLayout".into())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = monitor_index;
+        win.set_position(tauri::PhysicalPosition::new(x, y))
+            .map_err(|e| e.to_string())?;
+        win.set_fullscreen(true).map_err(|e| e.to_string())
+    }
+}
+
+#[tauri::command]
+pub fn desktop_close_monitor_windows(app: AppHandle, conn_id: String) -> CmdResult<()> {
+    if !close_monitor_windows_for(&app, &conn_id) {
+        let _ = app.emit(
+            "rdp-monitors-closed",
+            RdpMonitorsClosedEvent { conn_id: &conn_id },
+        );
+    }
+    Ok(())
+}
+
+/// Grabs or releases the keyboard seat on Linux (GTK3/Wayland `zwp_keyboard_shortcuts_inhibit_v1`)
+/// so host shortcuts such as Alt+Tab and Super/Win are forwarded to the remote desktop.
+#[tauri::command]
+pub async fn desktop_set_keyboard_grab(window: tauri::WebviewWindow, grab: bool) -> CmdResult<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let win = window.clone();
+        window
+            .run_on_main_thread(move || {
+                use gdk::prelude::SeatExt as _;
+                use gtk::prelude::WidgetExt;
+                let mut ok = !grab;
+                if let Ok(gtk_win) = win.gtk_window() {
+                    let display = WidgetExt::display(&gtk_win);
+                    if let Some(seat) = display.default_seat() {
+                        if grab {
+                            ok = WidgetExt::window(&gtk_win).is_some_and(|gdk_win| {
+                                seat.grab(
+                                    &gdk_win,
+                                    gdk::SeatCapabilities::KEYBOARD,
+                                    true,
+                                    None,
+                                    None,
+                                    None,
+                                ) == gdk::GrabStatus::Success
+                            });
+                        } else {
+                            seat.ungrab();
+                        }
+                    }
+                }
+                let _ = tx.send(ok);
+            })
+            .map_err(|e| e.to_string())?;
+        // Kısayollar yerelde kalır: kullanıcıya bir kez söylenir
+        match rx.await {
+            Ok(true) => Ok(()),
+            _ => Err("err.desktop.keyboardGrab".into()),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        if grab {
+            Err("err.desktop.keyboardGrab".into())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[tauri::command]
+pub fn wol_wake(mac: String, broadcast: Option<String>, port: Option<u16>) -> CmdResult<()> {
+    let mac_bytes = parse_wol_mac(&mac)?;
+    let packet = build_wol_magic_packet(&mac_bytes);
+    let bcast = broadcast
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("255.255.255.255");
+    let port = port.unwrap_or(9);
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
+    socket.set_broadcast(true).map_err(|e| e.to_string())?;
+    socket
+        .send_to(&packet, (bcast, port))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ---------- Native OS Clipboard Bridge (bypasses WebKitGTK permission denials) ----------
+
+#[cfg(target_os = "linux")]
+fn run_read_cmd(cmd: &str, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new(cmd).args(args).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn run_write_cmd(cmd: &str, args: &[&str], text: &str) -> bool {
+    use std::io::Write as _;
+    let Ok(mut child) = std::process::Command::new(cmd)
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(text.as_bytes());
+    }
+    child.wait().is_ok_and(|s| s.success())
+}
+
+pub(crate) fn os_clipboard_read() -> Result<String, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        if has_wayland
+            && let Some(text) = run_read_cmd(
+                "wl-paste",
+                &["--no-newline", "--type", "text/plain;charset=utf-8"],
+            )
+            .or_else(|| run_read_cmd("wl-paste", &["--no-newline", "--type", "text/plain"]))
+            .or_else(|| run_read_cmd("wl-paste", &["--no-newline", "--type", "UTF8_STRING"]))
+        {
+            return Ok(text);
+        }
+        if let Some(text) = run_read_cmd("xclip", &["-selection", "clipboard", "-o"])
+            .or_else(|| run_read_cmd("xsel", &["--clipboard", "--output"]))
+        {
+            return Ok(text);
+        }
+        Ok(String::new())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("pbpaste")
+            .output()
+            .map_err(|e| e.to_string())?;
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", "Get-Clipboard -Raw"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| e.to_string())?;
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        Err("unsupported platform".into())
+    }
+}
+
+pub(crate) fn os_clipboard_write(text: &str) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        if has_wayland && run_write_cmd("wl-copy", &["--type", "text/plain;charset=utf-8"], text) {
+            return Ok(());
+        }
+        if run_write_cmd("xclip", &["-selection", "clipboard", "-i"], text)
+            || run_write_cmd("xsel", &["--clipboard", "--input"], text)
+        {
+            return Ok(());
+        }
+        Err("clipboard helper not available".into())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::io::Write as _;
+        let mut child = std::process::Command::new("pbcopy")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(text.as_bytes())
+                .map_err(|e| e.to_string())?;
+        }
+        let _ = child.wait();
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        use std::io::Write as _;
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut child = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "Set-Clipboard -Value ([Console]::In.ReadToEnd())",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(text.as_bytes())
+                .map_err(|e| e.to_string())?;
+        }
+        let _ = child.wait();
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let _ = text;
+        Err("unsupported platform".into())
+    }
+}
+
+#[tauri::command]
+pub async fn desktop_clipboard_read() -> CmdResult<String> {
+    tokio::task::spawn_blocking(os_clipboard_read)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn desktop_clipboard_write(text: String) -> CmdResult<()> {
+    tokio::task::spawn_blocking(move || os_clipboard_write(&text))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn rdp_sync_os_clipboard(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+) -> CmdResult<bool> {
+    {
+        let sessions = state.sessions.lock().unwrap();
+        let s = sessions.get(&conn_id).ok_or("err.rdp.notFound")?;
+        if s.view_only || !s.clipboard {
+            return Ok(false);
+        }
+    }
+    let text = tokio::task::spawn_blocking(os_clipboard_read)
+        .await
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    if text.is_empty() {
+        return Ok(false);
+    }
+    state.send_control(&conn_id, RdpControl::ClipboardSyncIfChanged(text))?;
+    Ok(true)
+}
+
+#[cfg(target_os = "linux")]
+struct NativeAudioPlayer {
+    sample_rate: u32,
+    channels: u8,
+    tx: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+    /// Oynatıcıya yazılmayı bekleyen PCM baytı; sınır web oynatıcısıyla aynı 250 ms.
+    queued: Arc<std::sync::atomic::AtomicUsize>,
+    max_queued: usize,
+}
+
+#[cfg(target_os = "linux")]
+impl NativeAudioPlayer {
+    fn start(sample_rate: u32, channels: u8) -> Option<Self> {
+        use std::io::Write as _;
+        let rate_str = sample_rate.to_string();
+        let ch_str = channels.to_string();
+        let rate_arg = format!("--rate={rate_str}");
+        let ch_arg = format!("--channels={ch_str}");
+        let mut child = std::process::Command::new("pw-cat")
+            .args([
+                "--playback",
+                "--raw",
+                "--rate",
+                &rate_str,
+                "--channels",
+                &ch_str,
+                "--format",
+                "s16",
+                "--latency",
+                "40ms",
+                "-",
+            ])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .or_else(|_| {
+                std::process::Command::new("paplay")
+                    .args([
+                        "--raw",
+                        &rate_arg,
+                        &ch_arg,
+                        "--format=s16le",
+                        "--latency-msec=40",
+                    ])
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+            })
+            .ok()?;
+
+        let mut stdin = child.stdin.take()?;
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
+        let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let worker_queued = queued.clone();
+        let worker = std::thread::spawn(move || {
+            while let Ok(pcm) = rx.recv() {
+                let ok = stdin.write_all(&pcm).is_ok();
+                worker_queued.fetch_sub(pcm.len(), std::sync::atomic::Ordering::AcqRel);
+                if !ok {
+                    break;
+                }
+            }
+            drop(stdin);
+            let _ = child.kill();
+            let _ = child.wait();
+        });
+        Some(Self {
+            sample_rate,
+            channels,
+            tx: Some(tx),
+            worker: Some(worker),
+            queued,
+            max_queued: native_audio_budget(sample_rate, channels),
+        })
+    }
+
+    /// Kuyruk 250 ms'yi aşarsa parça düşer: gecikme birikmez.
+    fn try_send(&self, pcm: Vec<u8>) -> Result<(), Vec<u8>> {
+        use std::sync::atomic::Ordering;
+        let Some(ref tx) = self.tx else {
+            return Err(pcm);
+        };
+        let len = pcm.len();
+        if self.queued.fetch_add(len, Ordering::AcqRel) + len > self.max_queued {
+            self.queued.fetch_sub(len, Ordering::AcqRel);
+            return Ok(());
+        }
+        match tx.try_send(pcm) {
+            Ok(()) => Ok(()),
+            Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                self.queued.fetch_sub(len, Ordering::AcqRel);
+                Ok(())
+            }
+            Err(std::sync::mpsc::TrySendError::Disconnected(pcm)) => {
+                self.queued.fetch_sub(len, Ordering::AcqRel);
+                Err(pcm)
+            }
+        }
+    }
+
+    pub(crate) fn stop(mut self) {
+        drop(self.tx.take());
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+/// 16 bit PCM'de 250 ms'lik bayt sayısı.
+#[cfg(target_os = "linux")]
+fn native_audio_budget(sample_rate: u32, channels: u8) -> usize {
+    sample_rate as usize * channels as usize * 2 / 4
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for NativeAudioPlayer {
+    fn drop(&mut self) {
+        drop(self.tx.take());
+    }
+}
+
+// Değişmeyen kareyi tekrar göndermek yerine kodlayıcı son görüntüyü kullanır.
+type RecordingFrame = Option<(u16, u16, Vec<u8>)>;
+pub(crate) type RecordingSender = mpsc::Sender<RecordingFrame>;
+
+pub(crate) struct RdpRecorder {
+    pub(crate) frame_tx: RecordingSender,
+    worker: std::thread::JoinHandle<bool>,
+}
+
+// Çözünürlük değiştiğinde ilk tuval ölçüsünü ve görüntü oranını koru.
+fn fit_recording_frame(
+    data: &[u8],
+    w: usize,
+    h: usize,
+    width: usize,
+    height: usize,
+    out: &mut Vec<u8>,
+) {
+    let draw_w = width.min((height * w / h).max(1));
+    let draw_h = height.min((width * h / w).max(1));
+    let left = (width - draw_w) / 2;
+    let top = (height - draw_h) / 2;
+    out.resize(width * height * 4, 0);
+    out.fill(0);
+    for y in 0..draw_h {
+        let src = (y * h / draw_h) * w;
+        let dst = (top + y) * width + left;
+        for x in 0..draw_w {
+            let from = 4 * (src + x * w / draw_w);
+            let to = 4 * (dst + x);
+            out[to..to + 4].copy_from_slice(&data[from..from + 4]);
+        }
+    }
+}
+
+impl RdpRecorder {
+    pub(crate) fn check(slot: &mut Option<Self>, app: &AppHandle, conn_id: &str) -> bool {
+        let Some(rec) = slot.as_ref() else {
+            return false;
+        };
+        if !rec.frame_tx.is_closed() && crate::vault::is_unlocked() {
+            return true;
+        }
+        if let Some(rec) = slot.take() {
+            tokio::task::spawn_blocking(move || rec.stop());
+            let _ = app.emit("rdp-record-failed", conn_id);
+        }
+        false
+    }
+
+    pub(crate) fn begin(
+        slot: &mut Option<Self>,
+        path: &str,
+        width: u16,
+        height: u16,
+    ) -> CmdResult<()> {
+        if slot.is_some() || !crate::vault::is_unlocked() {
+            return Err("err.rdp.recordFailed".into());
+        }
+        *slot = Some(Self::start(path, width, height).map_err(|_| "err.rdp.recordFailed")?);
+        Ok(())
+    }
+
+    pub(crate) fn finish(recorder: Option<Self>, reply: RecordReply) {
+        tokio::task::spawn_blocking(move || {
+            let result = if recorder.is_some_and(Self::stop) {
+                Ok(())
+            } else {
+                Err("err.rdp.recordFailed".into())
+            };
+            let _ = reply.send(result);
+        });
+    }
+
+    pub(crate) fn start(path: &str, width: u16, height: u16) -> Result<Self, String> {
+        use std::io::Write as _;
+        if width == 0 || height == 0 {
+            return Err("invalid video dimensions".into());
+        }
+        let size_arg = format!("{width}x{height}");
+        let mut cmd = std::process::Command::new("ffmpeg");
+        cmd.args([
+            "-n",
+            "-loglevel",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pixel_format",
+            "rgb0",
+            "-video_size",
+            &size_arg,
+            "-framerate",
+            "15",
+            "-use_wallclock_as_timestamps",
+            "1",
+            "-i",
+            "pipe:0",
+            "-vf",
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            path,
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let mut child = cmd.spawn().map_err(|e| format!("ffmpeg: {e}"))?;
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "ffmpeg stdin unavailable".to_string())?;
+        let (frame_tx, mut frame_rx) = mpsc::channel::<RecordingFrame>(2);
+        let worker = std::thread::spawn(move || {
+            let mut wrote = false;
+            let mut failed = false;
+            let mut last = Vec::new();
+            while let Some(update) = frame_rx.blocking_recv() {
+                let Some((w, h, frame)) = update else {
+                    if !last.is_empty() && stdin.write_all(&last).is_err() {
+                        failed = true;
+                        break;
+                    }
+                    continue;
+                };
+                if w == 0 || h == 0 || frame.len() != usize::from(w) * usize::from(h) * 4 {
+                    failed = true;
+                    break;
+                }
+                last = if (w, h) == (width, height) {
+                    frame
+                } else {
+                    fit_recording_frame(
+                        &frame,
+                        w.into(),
+                        h.into(),
+                        width.into(),
+                        height.into(),
+                        &mut last,
+                    );
+                    last
+                };
+                if stdin.write_all(&last).is_err() {
+                    failed = true;
+                    break;
+                }
+                wrote = true;
+            }
+            drop(stdin);
+            child.wait().is_ok_and(|s| s.success()) && wrote && !failed
+        });
+        Ok(Self { frame_tx, worker })
+    }
+
+    pub(crate) fn stop(self) -> bool {
+        drop(self.frame_tx);
+        self.worker.join().unwrap_or(false)
+    }
+}
+
+fn ffmpeg_available() -> bool {
+    let mut cmd = std::process::Command::new("ffmpeg");
+    cmd.args(["-hide_banner", "-encoders"])
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.output().is_ok_and(|out| {
+        out.status.success()
+            && String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .any(|line| line.split_whitespace().nth(1) == Some("libx264"))
+    })
+}
+
+#[tauri::command]
+pub async fn rdp_record_start(
+    state: State<'_, RdpManager>,
+    conn_id: String,
+    path: String,
+) -> CmdResult<()> {
+    let trimmed = path.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("err.common.invalidPath".into());
+    }
+    let has_ffmpeg = tokio::task::spawn_blocking(ffmpeg_available)
+        .await
+        .unwrap_or(false);
+    if !has_ffmpeg {
+        return Err("desktop.recordUnsupported".into());
+    }
+    if !std::path::Path::new(&trimmed).is_absolute() || !trimmed.to_lowercase().ends_with(".mp4") {
+        return Err("err.common.invalidPath".into());
+    }
+    let (reply, result) = tokio::sync::oneshot::channel();
+    state.send_control(
+        &conn_id,
+        RdpControl::StartRecord {
+            path: trimmed,
+            reply,
+        },
+    )?;
+    result.await.map_err(|_| "err.rdp.closed")?
+}
+
+#[tauri::command]
+pub async fn rdp_record_stop(state: State<'_, RdpManager>, conn_id: String) -> CmdResult<()> {
+    let (reply, result) = tokio::sync::oneshot::channel();
+    state.send_control(&conn_id, RdpControl::StopRecord(reply))?;
+    result.await.map_err(|_| "err.rdp.closed")?
+}
+
+pub(crate) fn sanitize_capture_filename(filename: &str) -> Result<String, String> {
+    let normalized = filename.replace('\\', "/");
+    let safe = std::path::Path::new(&normalized)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "." && *s != ".." && !s.contains('\0'))
+        .ok_or_else(|| "invalid capture filename".to_string())?;
+    Ok(safe.to_string())
+}
+
+#[tauri::command]
+pub fn desktop_default_capture_dir(app: AppHandle) -> CmdResult<String> {
+    let base = app
+        .path()
+        .video_dir()
+        .or_else(|_| app.path().home_dir())
+        .map_err(|e| e.to_string())?;
+    Ok(base.join("XAXA Terminal").to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn desktop_resolve_capture_path(
+    app: AppHandle,
+    kind: String,
+    filename: String,
+    custom_dir: Option<String>,
+) -> CmdResult<String> {
+    let safe_name = sanitize_capture_filename(&filename)?;
+    let dir = if let Some(d) = custom_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        std::path::PathBuf::from(d)
+    } else if kind == "screenshot" {
+        app.path()
+            .picture_dir()
+            .or_else(|_| app.path().home_dir())
+            .map_err(|e| e.to_string())?
+            .join("XAXA Terminal")
+    } else {
+        app.path()
+            .video_dir()
+            .or_else(|_| app.path().home_dir())
+            .map_err(|e| e.to_string())?
+            .join("XAXA Terminal")
+    };
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(dir.join(safe_name).to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn desktop_save_bytes(path: String, data_base64: String) -> CmdResult<()> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data_base64.as_bytes())
+        .map_err(|e| e.to_string())?;
+    tokio::fs::write(&path, bytes)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+type CaptureFile = Arc<tokio::sync::Mutex<tokio::fs::File>>;
+
+/// Browser (MediaRecorder) recordings written to disk chunk by chunk, keyed by an opaque id.
+static CAPTURE_FILES: std::sync::LazyLock<StdMutex<HashMap<String, CaptureFile>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn capture_file(id: &str) -> CmdResult<CaptureFile> {
+    CAPTURE_FILES
+        .lock()
+        .unwrap()
+        .get(id)
+        .cloned()
+        .ok_or_else(|| "err.rdp.recordFailed".into())
+}
+
+/// Opens a new `.webm`/`.mp4` file for a browser recording; never overwrites an existing file.
+#[tauri::command]
+pub async fn desktop_record_open(path: String) -> CmdResult<String> {
+    let path = std::path::PathBuf::from(path.trim());
+    let ext_ok = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("webm") || e.eq_ignore_ascii_case("mp4"));
+    if !path.is_absolute() || !ext_ok {
+        return Err("err.common.invalidPath".into());
+    }
+    let file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .await
+        .map_err(|_| "err.rdp.recordFailed")?;
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let mut files = CAPTURE_FILES.lock().unwrap();
+    if !crate::vault::desktop_visible() {
+        return Err("err.vault.locked".into());
+    }
+    files.insert(id.clone(), Arc::new(tokio::sync::Mutex::new(file)));
+    Ok(id)
+}
+
+/// Appends one recorder chunk (raw IPC body) to the file named by the `x-record-id` header.
+#[tauri::command]
+pub async fn desktop_record_write(request: tauri::ipc::Request<'_>) -> CmdResult<()> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("err.rdp.recordFailed".into());
+    };
+    if data.len() > 32 * 1024 * 1024 {
+        return Err("err.rdp.recordFailed".into());
+    }
+    let id = request
+        .headers()
+        .get("x-record-id")
+        .and_then(|v| v.to_str().ok())
+        .ok_or("err.rdp.recordFailed")?;
+    let file = capture_file(id)?;
+    file.lock()
+        .await
+        .write_all(data)
+        .await
+        .map_err(|_| "err.rdp.recordFailed".into())
+}
+
+/// Flushes and closes a browser recording; the file stays on disk even if the flush fails.
+#[tauri::command]
+pub async fn desktop_record_close(id: String) -> CmdResult<()> {
+    let file = capture_file(&id)?;
+    CAPTURE_FILES.lock().unwrap().remove(&id);
+    let mut f = file.lock().await;
+    f.flush().await.map_err(|_| "err.rdp.recordFailed")?;
+    f.sync_all()
+        .await
+        .map_err(|_| "err.rdp.recordFailed".into())
+}
+
+pub(crate) fn os_clipboard_write_png(bytes: &[u8]) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::Write as _;
+        let try_cmd = |cmd: &str, args: &[&str]| -> bool {
+            let Ok(mut child) = std::process::Command::new(cmd)
+                .args(args)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+            else {
+                return false;
+            };
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(bytes);
+            }
+            child.wait().is_ok_and(|s| s.success())
+        };
+        let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        if has_wayland && try_cmd("wl-copy", &["--type", "image/png"]) {
+            return Ok(());
+        }
+        if try_cmd(
+            "xclip",
+            &["-selection", "clipboard", "-t", "image/png", "-i"],
+        ) {
+            return Ok(());
+        }
+        Err("clipboard image helper not available".into())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = bytes;
+        Err("use browser clipboard".into())
+    }
+}
+
+#[tauri::command]
+pub async fn desktop_clipboard_write_png(data_base64: String) -> CmdResult<()> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data_base64.as_bytes())
+        .map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || os_clipboard_write_png(&bytes))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+pub(crate) use tests::tls_fixture;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::vnc::{OP_RECT, OP_RESIZE};
 
     #[tokio::test]
+    async fn browser_recording_opens_only_new_video_files() {
+        let dir = std::env::temp_dir().join(format!("xaxa-rec-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok = dir.join("a.webm").to_string_lossy().into_owned();
+        assert!(desktop_record_open("rel.webm".into()).await.is_err());
+        assert!(
+            desktop_record_open(dir.join("a.txt").to_string_lossy().into_owned())
+                .await
+                .is_err()
+        );
+        let id = desktop_record_open(ok.clone()).await.unwrap();
+        // Var olan dosyanın üzerine yazılmaz
+        assert!(desktop_record_open(ok.clone()).await.is_err());
+        capture_file(&id)
+            .unwrap()
+            .lock()
+            .await
+            .write_all(b"chunk")
+            .await
+            .unwrap();
+        desktop_record_close(id.clone()).await.unwrap();
+        assert!(desktop_record_close(id).await.is_err());
+        assert_eq!(std::fs::read(&ok).unwrap(), b"chunk");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn mirror_region_filters_pixel_frames() {
+        let r = FrameRegion {
+            x: 1920,
+            y: 0,
+            w: 1280,
+            h: 720,
+        };
+        let rect = |op: u8, x: u16, y: u16, w: u16, h: u16| {
+            let mut f = vec![op];
+            for v in [x, y, w, h] {
+                f.extend_from_slice(&v.to_le_bytes());
+            }
+            f
+        };
+        let mut source = rect(1, 1919, 3, 2, 2);
+        source.extend(0..16);
+        let cropped = r.frame(&source).unwrap();
+        assert_eq!(cropped[..9], rect(1, 1920, 3, 1, 2));
+        assert_eq!(cropped[9..], [4, 5, 6, 7, 12, 13, 14, 15]);
+        assert!(r.clipped(1920, 1080).is_none());
+        assert_eq!(r.clipped(3200, 1080).unwrap().left, 1920);
+        // Tek dikdörtgen ve YUV: alan içi/dışı, kenara değen
+        assert!(!frame_hits_region(&rect(OP_RECT, 0, 0, 100, 100), &r));
+        assert!(frame_hits_region(&rect(OP_RECT, 1900, 10, 30, 10), &r));
+        assert!(!frame_hits_region(&rect(OP_RECT, 1820, 10, 100, 10), &r));
+        assert!(!frame_hits_region(&rect(6, 1920, 720, 10, 10), &r));
+        assert!(frame_hits_region(&rect(7, 3199, 719, 1, 1), &r));
+        // Kopya hedefe göre süzülür
+        assert!(frame_hits_region(&rect(2, 2000, 0, 10, 10), &r));
+        assert!(!frame_hits_region(&rect(2, 0, 0, 10, 10), &r));
+        // Toplu kare: piksellerin ardındaki ikinci döşeme alana düşer
+        let mut batch = vec![5u8, 2, 0];
+        batch.extend_from_slice(&rect(0, 0, 0, 1, 1)[1..]);
+        batch.extend_from_slice(&[0; 4]);
+        batch.extend_from_slice(&rect(0, 2000, 5, 1, 1)[1..]);
+        batch.extend_from_slice(&[0; 4]);
+        assert!(frame_hits_region(&batch, &r));
+        let part = r.frame(&batch).unwrap();
+        assert_eq!(&part[..3], &[5, 1, 0]);
+        assert_eq!(part[3..], batch[15..]);
+        let mut yuv = rect(6, 1918, 0, 4, 2);
+        yuv.extend(0..12);
+        let part = r.frame(&yuv).unwrap();
+        assert_eq!(part[..9], rect(6, 1920, 0, 2, 2));
+        assert_eq!(part[9..], [2, 3, 6, 7, 9, 11]);
+        yuv[0] = 7;
+        yuv.extend(12..24);
+        let part = r.frame(&yuv).unwrap();
+        assert_eq!(part[..9], rect(7, 1920, 0, 2, 2));
+        assert_eq!(part[9..], [2, 3, 6, 7, 10, 11, 14, 15, 18, 19, 22, 23]);
+        batch[1] = 1;
+        assert!(!frame_hits_region(&batch, &r));
+        // Piksel taşımayan ya da kısa kareler her pencereye gider
+        assert!(frame_hits_region(&[OP_RESIZE, 0, 4, 0, 3], &r));
+        assert!(frame_hits_region(&[OP_RECT, 1], &r));
+    }
+
+    #[test]
+    fn recorder_validates_ffmpeg_exit_and_handles_resize() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.mp4");
+        let path = path.to_str().unwrap();
+        let rec = RdpRecorder::start(path, 64, 48).unwrap();
+        rec.frame_tx
+            .blocking_send(Some((64, 48, vec![0; 64 * 48 * 4])))
+            .unwrap();
+        rec.frame_tx
+            .blocking_send(Some((48, 64, vec![255; 48 * 64 * 4])))
+            .unwrap();
+        rec.frame_tx.blocking_send(None).unwrap();
+        assert!(rec.stop());
+        let video = std::fs::read(path).unwrap();
+        assert!(video.windows(4).any(|w| w == b"moov"));
+        let duplicate = RdpRecorder::start(path, 64, 48).unwrap();
+        let _ = duplicate
+            .frame_tx
+            .blocking_send(Some((64, 48, vec![0; 64 * 48 * 4])));
+        for _ in 0..100 {
+            if duplicate.frame_tx.is_closed() {
+                break;
+            }
+            let _ = duplicate.frame_tx.try_send(None);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(duplicate.frame_tx.is_closed());
+        assert!(!duplicate.stop());
+        assert_eq!(std::fs::read(path).unwrap(), video);
+    }
+
+    #[test]
+    fn recording_keeps_aspect_ratio_and_clears_old_pixels() {
+        let mut out = vec![255; 4 * 4 * 4];
+        fit_recording_frame(&[1, 2, 3, 0, 4, 5, 6, 0], 2, 1, 4, 4, &mut out);
+        assert_eq!(&out[..16], &[0; 16]);
+        assert_eq!(
+            &out[16..32],
+            &[1, 2, 3, 0, 1, 2, 3, 0, 4, 5, 6, 0, 4, 5, 6, 0]
+        );
+        assert_eq!(&out[48..], &[0; 16]);
+    }
+
+    #[tokio::test]
     async fn view_only_drops_input() {
         let mgr = RdpManager::default();
         let (input_tx, mut rx) = mpsc::channel(8);
+        let (control_tx, _ctrl_rx) = mpsc::channel(32);
         mgr.sessions.lock().unwrap().insert(
             "r1".into(),
             RdpSessionHandle {
                 input_tx,
+                releases: Default::default(),
+                redirects_devices: false,
+                control_tx,
+                on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
+                ws_tx: Arc::new(StdMutex::new(None)),
+                ws_server: Arc::new(StdMutex::new(None)),
+                mirrors: Arc::new(StdMutex::new(HashMap::new())),
                 view_only: false,
+                clipboard: true,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
             },
         );
-        let key = RdpInput::Key {
+        assert_eq!(
+            mgr.send_control(
+                "r1",
+                RdpControl::ClipboardSend("a".repeat(CLIPBOARD_LIMIT + 1))
+            )
+            .unwrap_err(),
+            "err.rdp.clipboardLimit"
+        );
+        let key = || RdpInput::Key {
             scancode: 0x1e,
             extended: false,
             down: true,
         };
-        mgr.send_input("r1", key).unwrap();
+        mgr.send_input("r1", key()).unwrap();
         assert!(rx.try_recv().is_ok());
 
+        let pointer = |buttons| RdpInput::Pointer {
+            x: 2,
+            y: 3,
+            buttons,
+            wheel_delta: 0,
+            wheel_x: 0,
+        };
+        mgr.send_input("r1", pointer(1)).unwrap();
+        for _ in 0..5 {
+            mgr.send_input("r1", pointer(1)).unwrap();
+        }
+        assert!(mgr.send_input("r1", pointer(1)).is_err());
+        mgr.send_input("r1", pointer(0)).unwrap();
+        mgr.send_input(
+            "r1",
+            RdpInput::Key {
+                scancode: 0x1e,
+                extended: false,
+                down: false,
+            },
+        )
+        .unwrap();
+        for _ in 0..6 {
+            assert!(matches!(
+                rx.try_recv(),
+                Ok(RdpInput::Pointer { buttons: 1, .. })
+            ));
+        }
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(RdpInput::Pointer { buttons: 0, .. })
+        ));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(RdpInput::Key { down: false, .. })
+        ));
+        mgr.send_input("r1", key()).unwrap();
+        assert!(rx.try_recv().is_ok());
+        mgr.sessions
+            .lock()
+            .unwrap()
+            .get_mut("r1")
+            .unwrap()
+            .redirects_devices = true;
+        assert_eq!(
+            mgr.set_view_only("r1", true),
+            Err("desktop.redirectReconnect".into())
+        );
+        mgr.sessions
+            .lock()
+            .unwrap()
+            .get_mut("r1")
+            .unwrap()
+            .redirects_devices = false;
         mgr.set_view_only("r1", true).unwrap();
-        mgr.send_input("r1", key).unwrap();
+        assert!(matches!(rx.try_recv(), Ok(RdpInput::ReleaseAll)));
+        assert!(
+            mgr.send_control("r1", RdpControl::ClipboardSyncIfChanged("test".into()))
+                .is_err()
+        );
+        assert!(
+            mgr.send_control("r1", RdpControl::ClipboardSend("test".into()))
+                .is_err()
+        );
+        mgr.send_input("r1", key()).unwrap();
         mgr.send_input(
             "r1",
             RdpInput::Pointer {
@@ -1045,13 +4293,18 @@ mod tests {
                 y: 2,
                 buttons: 1,
                 wheel_delta: 0,
+                wheel_x: 0,
             },
         )
         .unwrap();
         assert!(rx.try_recv().is_err());
 
+        // ReleaseAll is allowed even while view_only is enabled so no keys stay stuck.
+        mgr.send_input("r1", RdpInput::ReleaseAll).unwrap();
+        assert!(rx.try_recv().is_ok());
+
         mgr.set_view_only("r1", false).unwrap();
-        mgr.send_input("r1", key).unwrap();
+        mgr.send_input("r1", key()).unwrap();
         assert!(rx.try_recv().is_ok());
         assert_eq!(
             mgr.set_view_only("missing", true),
@@ -1113,6 +4366,63 @@ mod tests {
     }
 
     #[test]
+    fn parse_gateway_splits_port_and_rejects_bad_hosts() {
+        assert_eq!(
+            parse_gateway("gw.example.com"),
+            Some(("gw.example.com", 443))
+        );
+        assert_eq!(
+            parse_gateway(" gw.example.com:8443 "),
+            Some(("gw.example.com", 8443))
+        );
+        assert_eq!(parse_gateway("2001:db8::1"), Some(("2001:db8::1", 443)));
+        assert_eq!(
+            parse_gateway("[2001:db8::1]:8443"),
+            Some(("2001:db8::1", 8443))
+        );
+        assert_eq!(parse_gateway("[2001:db8::1]"), Some(("2001:db8::1", 443)));
+        for bad in [
+            "",
+            ":443",
+            "gw.example.com:0",
+            "gw.example.com:",
+            "gw,u:x",
+            "gw.exa\u{1}mple.com",
+            "[2001:db8::1]8443",
+            "[2001:db8::1:443",
+        ] {
+            assert_eq!(parse_gateway(bad), None, "{bad:?}");
+        }
+        assert_eq!(parse_gateway(&"a".repeat(261)), None);
+    }
+
+    #[test]
+    fn optional_text_trims_caps_and_rejects_control_chars() {
+        assert_eq!(optional_text(None, 8, false), Ok(None));
+        assert_eq!(optional_text(Some("  ".into()), 8, false), Ok(None));
+        assert_eq!(
+            optional_text(Some(" a,b ".into()), 8, false),
+            Ok(Some("a,b".into()))
+        );
+        assert!(optional_text(Some("a,b".into()), 8, true).is_err());
+        assert!(optional_text(Some("a\tb".into()), 8, false).is_err());
+        assert!(optional_text(Some("ğ".repeat(9)), 8, false).is_err());
+        assert_eq!(
+            optional_text(Some("ğ".repeat(8)), 8, false),
+            Ok(Some("ğ".repeat(8)))
+        );
+    }
+
+    #[test]
+    fn security_protocols_never_drop_both_and_default_to_negotiation() {
+        assert_eq!(security_protocols(None), (true, true));
+        assert_eq!(security_protocols(Some("auto")), (true, true));
+        assert_eq!(security_protocols(Some("rdp")), (true, true));
+        assert_eq!(security_protocols(Some(" nla ")), (false, true));
+        assert_eq!(security_protocols(Some("tls")), (true, false));
+    }
+
+    #[test]
     fn request_result_json_shape_and_dimension_clamping() {
         // Dimension clamping & defaults
         assert_eq!(clamp_desktop_size(None, None), (1280, 720));
@@ -1132,9 +4442,33 @@ mod tests {
             "secret": "p@ss",
             "saveSecret": true,
             "jumpProfileId": "22222222-2222-4222-8222-222222222222",
-            "viewOnly": true
+            "viewOnly": true,
+            "gpuVideo": true,
+            "security": "tls",
+            "legacyTls": true,
+            "gateway": "gw.example.com:8443",
+            "printers": true,
+            "smartcards": true,
+            "adminSession": true,
+            "startProgram": "notepad.exe",
+            "loadBalanceInfo": "tsv://MS Terminal Services Plugin.1.Pool",
+            "monitors": [{ "left": -1920, "top": 0, "width": 1920, "height": 1080, "isPrimary": false }]
         }))
         .unwrap();
+        assert_eq!(req.gateway.as_deref(), Some("gw.example.com:8443"));
+        assert_eq!(
+            (req.printers, req.smartcards, req.admin_session),
+            (Some(true), Some(true), Some(true))
+        );
+        assert_eq!(req.start_program.as_deref(), Some("notepad.exe"));
+        assert_eq!(
+            req.load_balance_info.as_deref(),
+            Some("tsv://MS Terminal Services Plugin.1.Pool")
+        );
+        assert_eq!(req.monitors.as_ref().map(|m| m[0].left), Some(-1920));
+        assert_eq!(req.gpu_video, Some(true));
+        assert_eq!(req.security.as_deref(), Some("tls"));
+        assert_eq!(req.legacy_tls, Some(true));
         assert_eq!(req.host, "win.example.com");
         assert_eq!(req.port, 3389);
         assert_eq!(req.username, "Administrator");
@@ -1165,6 +4499,11 @@ mod tests {
         assert_eq!(min.height, None);
         assert!(!min.save_secret);
         assert!(!min.view_only);
+        assert_eq!(min.gpu_video, None);
+        assert_eq!(min.security, None);
+        assert_eq!(min.legacy_tls, None);
+        assert_eq!(min.gateway, None);
+        assert!(min.monitors.is_none());
 
         // RdpConnectResult tagged camelCase serialization
         let connected = serde_json::to_value(RdpConnectResult::Connected {
@@ -1199,6 +4538,66 @@ mod tests {
     }
 
     #[test]
+    fn freerdp_extras_validates_and_drops_devices_in_view_only() {
+        let req = || -> RdpConnectRequest {
+            serde_json::from_value(serde_json::json!({
+                "host": "192.0.2.20",
+                "port": 3389,
+                "username": "admin",
+                "saveSecret": false,
+                "gateway": " gw.example.com:8443 ",
+                "printers": true,
+                "smartcards": true,
+                "adminSession": true,
+                "startProgram": " notepad.exe ",
+            }))
+            .unwrap()
+        };
+        let ex = freerdp_extras(&mut req(), false, false).unwrap();
+        assert_eq!(ex.gateway, Some(("gw.example.com".into(), 8443)));
+        assert!(ex.printers && ex.smartcards && ex.admin_session);
+        assert_eq!(ex.start_program.as_deref(), Some("notepad.exe"));
+        let ex = freerdp_extras(&mut req(), false, true).unwrap();
+        assert!(!ex.printers && !ex.smartcards);
+        assert_eq!(
+            freerdp_extras(&mut req(), true, false).err().as_deref(),
+            Some("err.rdp.gatewayJump")
+        );
+        let mut bad = req();
+        bad.gateway = Some("gw,x".into());
+        assert_eq!(
+            freerdp_extras(&mut bad, false, false).err().as_deref(),
+            Some("err.profile.host")
+        );
+    }
+
+    #[test]
+    fn connect_monitors_drops_layouts_the_bridge_cannot_send() {
+        let mon = |left: i32, width: u32| RdpMonitorInput {
+            left,
+            top: 0,
+            width,
+            height: 1080,
+            is_primary: left == 0,
+            scale_factor: None,
+        };
+        assert_eq!(connect_monitors(None).len(), 0);
+        assert_eq!(connect_monitors(Some(vec![mon(0, 1920)])).len(), 0);
+        assert_eq!(
+            connect_monitors(Some(vec![mon(0, 1920), mon(1920, 1920)])).len(),
+            2
+        );
+        assert_eq!(
+            connect_monitors(Some((0..17).map(|i| mon(i * 1920, 1920)).collect())).len(),
+            0
+        );
+        assert_eq!(
+            connect_monitors(Some(vec![mon(0, 1920), mon(1920, 100)])).len(),
+            0
+        );
+    }
+
+    #[test]
     fn tls_server_name_strips_ipv6_brackets() {
         assert_eq!(tls_server_name("win.example.com"), "win.example.com");
         assert_eq!(tls_server_name("192.0.2.10"), "192.0.2.10");
@@ -1229,8 +4628,7 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
     /// The uncompressed EC point in TEST_CERT's subjectPublicKeyInfo.
     const TEST_PUBLIC_KEY: &str = "045a3d229cc2eda77fd91569ec12d8f9d64908330997935c1cb0452009d550cedc4f43d6a267e9b0425ad93fc8768562b707bc1016013d1097c3dbc388aa911efe";
 
-    /// Runs the client TLS upgrade against an in-memory TLS server (any byte stream, like the SSH tunnel).
-    async fn upgrade_with_pin(pin: Option<&str>) -> Result<Result<Vec<u8>, RejectedCert>, String> {
+    pub(crate) fn tls_fixture() -> (tokio_rustls::TlsAcceptor, &'static str) {
         use rustls::pki_types::pem::PemObject;
         use rustls::pki_types::{CertificateDer, PrivateKeyDer};
         #[allow(deprecated)]
@@ -1244,8 +4642,13 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
                 PrivateKeyDer::from_pem_slice(TEST_KEY.as_bytes()).unwrap(),
             )
             .unwrap();
+        (tokio_rustls::TlsAcceptor::from(Arc::new(config)), TEST_FP)
+    }
+
+    /// Runs the client TLS upgrade against an in-memory TLS server (any byte stream, like the SSH tunnel).
+    async fn upgrade_with_pin(pin: Option<&str>) -> Result<Result<Vec<u8>, RejectedCert>, String> {
         let (client, server) = tokio::io::duplex(16 * 1024);
-        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+        let (acceptor, _) = tls_fixture();
         let server = tokio::spawn(async move { acceptor.accept(server).await.map(|_tls| ()) });
         let result = tls_upgrade(client, "rdp.example.com", pin.map(String::from))
             .await
@@ -1305,6 +4708,597 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
             v,
             serde_json::json!({"status": "certUntrusted", "host": "rdp.example.com", "port": 3389,
                 "fingerprint": "NEW", "reason": "expired", "previous": "OLD"})
+        );
+    }
+
+    #[test]
+    fn build_monitor_layout_normalizes_primary_and_adjusts_sizes() {
+        assert!(build_monitor_layout(&[]).is_err());
+
+        let monitors = vec![
+            RdpMonitorInput {
+                left: 1920,
+                top: 100,
+                width: 2561, // odd width gets adjusted to 2560
+                height: 1440,
+                is_primary: true,
+                scale_factor: Some(150),
+            },
+            RdpMonitorInput {
+                left: 0,
+                top: 100,
+                width: 1920,
+                height: 1080,
+                is_primary: false,
+                scale_factor: Some(100),
+            },
+        ];
+        assert!(build_monitor_layout(&vec![monitors[0].clone(); 17]).is_err());
+        let mut far = monitors.clone();
+        far[0].left = 8000;
+        assert!(build_span_monitor_layout(&far).is_err());
+        let layout = build_monitor_layout(&monitors).unwrap();
+        assert_eq!(layout.monitors().len(), 2);
+
+        let primary = &layout.monitors()[0];
+        assert!(primary.is_primary());
+        assert_eq!(primary.position(), Some((0, 0)));
+        assert_eq!(primary.dimensions(), (2560, 1440));
+
+        let secondary = &layout.monitors()[1];
+        assert!(!secondary.is_primary());
+        assert_eq!(secondary.position(), Some((-1920, 0)));
+        assert_eq!(secondary.dimensions(), (1920, 1080));
+    }
+
+    #[test]
+    fn build_span_monitor_layout_combines_bounding_box_into_single_primary() {
+        assert!(build_span_monitor_layout(&[]).is_err());
+
+        let monitors = vec![
+            RdpMonitorInput {
+                left: 0,
+                top: 0,
+                width: 1920,
+                height: 1080,
+                is_primary: true,
+                scale_factor: Some(125),
+            },
+            RdpMonitorInput {
+                left: 1920,
+                top: -200,
+                width: 2561, // odd width -> total 4481 gets adjusted to even 4480
+                height: 1440,
+                is_primary: false,
+                scale_factor: Some(100),
+            },
+        ];
+        let layout = build_span_monitor_layout(&monitors).unwrap();
+        assert_eq!(layout.monitors().len(), 1);
+        let span = &layout.monitors()[0];
+        assert!(span.is_primary());
+        // min_x=0, max_x=4481 -> 4480; min_y=-200, max_y=1240 -> 1440
+        assert_eq!(span.dimensions(), (4480, 1440));
+    }
+
+    #[test]
+    fn sanitize_capture_filename_strips_traversal_and_separators() {
+        assert_eq!(
+            sanitize_capture_filename("winbox-123.png").unwrap(),
+            "winbox-123.png"
+        );
+        assert_eq!(
+            sanitize_capture_filename("../../etc/passwd").unwrap(),
+            "passwd"
+        );
+        assert_eq!(
+            sanitize_capture_filename("..\\..\\evil.mp4").unwrap(),
+            "evil.mp4"
+        );
+        assert!(sanitize_capture_filename("").is_err());
+        assert!(sanitize_capture_filename("..").is_err());
+        assert!(sanitize_capture_filename("a/b/..").is_err());
+        assert!(sanitize_capture_filename("/").is_err());
+        assert!(sanitize_capture_filename("bad\0name.png").is_err());
+    }
+
+    #[test]
+    fn quality_preset_config_values() {
+        let expected_smooth =
+            PerformanceFlags::ENABLE_FONT_SMOOTHING | PerformanceFlags::ENABLE_DESKTOP_COMPOSITION;
+
+        let (bpp, lossy, flags) = quality_preset_config(Some("lan"));
+        assert_eq!(bpp, 32);
+        assert!(!lossy);
+        assert_eq!(flags, expected_smooth);
+        assert!(!flags.contains(PerformanceFlags::DISABLE_FULLWINDOWDRAG));
+        assert!(!flags.contains(PerformanceFlags::DISABLE_MENUANIMATIONS));
+
+        let (bpp, lossy, flags) = quality_preset_config(Some("balanced"));
+        assert_eq!(bpp, 32);
+        assert!(lossy);
+        assert_eq!(flags, expected_smooth);
+        assert!(!flags.contains(PerformanceFlags::DISABLE_FULLWINDOWDRAG));
+        assert!(!flags.contains(PerformanceFlags::DISABLE_MENUANIMATIONS));
+
+        let (bpp, lossy, flags) = quality_preset_config(None);
+        assert_eq!(bpp, 32);
+        assert!(lossy);
+        assert_eq!(flags, expected_smooth);
+        assert!(!flags.contains(PerformanceFlags::DISABLE_FULLWINDOWDRAG));
+        assert!(!flags.contains(PerformanceFlags::DISABLE_MENUANIMATIONS));
+
+        let (bpp, lossy, flags) = quality_preset_config(Some("low"));
+        assert_eq!(bpp, 16);
+        assert!(lossy);
+        assert!(flags.contains(PerformanceFlags::DISABLE_WALLPAPER));
+        assert!(flags.contains(PerformanceFlags::DISABLE_FULLWINDOWDRAG));
+        assert!(flags.contains(PerformanceFlags::DISABLE_MENUANIMATIONS));
+        assert!(flags.contains(PerformanceFlags::DISABLE_THEMING));
+        assert!(flags.contains(PerformanceFlags::DISABLE_CURSOR_SHADOW));
+    }
+
+    #[test]
+    fn coalesce_pointer_moves_drains_moves_and_preserves_clicks() {
+        let (tx, mut rx) = mpsc::channel(16);
+        let mv = |x, y, buttons| RdpInput::Pointer {
+            x,
+            y,
+            buttons,
+            wheel_delta: 0,
+            wheel_x: 0,
+        };
+        tx.try_send(mv(20, 25, 0)).unwrap();
+        tx.try_send(mv(30, 35, 0)).unwrap();
+        tx.try_send(mv(40, 45, 1)).unwrap(); // button press stops drain
+
+        let (first, trailing) = coalesce_pointer_moves(mv(10, 15, 0), 0, &mut rx);
+        assert!(matches!(
+            first,
+            RdpInput::Pointer {
+                x: 30,
+                y: 35,
+                buttons: 0,
+                wheel_delta: 0,
+                wheel_x: 0
+            }
+        ));
+        assert!(matches!(
+            trailing,
+            Some(RdpInput::Pointer {
+                x: 40,
+                y: 45,
+                buttons: 1,
+                wheel_delta: 0,
+                wheel_x: 0
+            })
+        ));
+
+        // Button change on first event is not coalesced with subsequent moves
+        tx.try_send(mv(50, 55, 1)).unwrap();
+        let (first, trailing) = coalesce_pointer_moves(mv(40, 45, 1), 0, &mut rx);
+        assert!(matches!(
+            first,
+            RdpInput::Pointer {
+                x: 40,
+                y: 45,
+                buttons: 1,
+                ..
+            }
+        ));
+        assert!(trailing.is_none());
+    }
+
+    #[test]
+    fn engine_matches_runtime() {
+        if std::env::var_os("XAXA_DISABLE_FREERDP3").is_some() {
+            assert_eq!(rdp_embedded_engine(), "IronRDP");
+        } else if std::env::var_os("XAXA_REQUIRE_FREERDP3").is_some() {
+            assert_eq!(rdp_embedded_engine(), "FreeRDP 3");
+        } else {
+            assert!(matches!(rdp_embedded_engine(), "FreeRDP 3" | "IronRDP"));
+        }
+    }
+
+    #[test]
+    fn clipboard_utf16le_roundtrip() {
+        for text in ["", "Hello, world!", "Türkçe şğüöçıİ 🚀", "line1\r\nline2"] {
+            let encoded = encode_utf16le_nul(text);
+            assert!(encoded.ends_with(&[0, 0]));
+            assert_eq!(decode_utf16le_nul(&encoded), text);
+        }
+        // Stops at first NUL terminator
+        let mut with_garbage = encode_utf16le_nul("abc");
+        with_garbage.extend_from_slice(&encode_utf16le_nul("ignored"));
+        assert_eq!(decode_utf16le_nul(&with_garbage), "abc");
+    }
+
+    #[test]
+    fn wol_parse_mac_and_magic_packet() {
+        let m1 = parse_wol_mac("AA:BB:CC:DD:EE:FF").unwrap();
+        let m2 = parse_wol_mac("aa-bb-cc-dd-ee-ff").unwrap();
+        assert_eq!(m1, [0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF]);
+        assert_eq!(m1, m2);
+
+        for bad in [
+            "",
+            "AABBCCDDEEFF",
+            "AA:BB:CC:DD:EE",
+            "AA:BB:CC:DD:EE:GG",
+            "AA:BB-CC:DD:EE:FF",
+            "AA:B:CC:DD:EE:FF",
+        ] {
+            assert!(parse_wol_mac(bad).is_err(), "{bad}");
+        }
+
+        let pkt = build_wol_magic_packet(&m1);
+        assert_eq!(pkt.len(), 102);
+        assert_eq!(&pkt[..6], &[0xFF; 6]);
+        for i in 0..16 {
+            assert_eq!(&pkt[6 + i * 6..6 + (i + 1) * 6], &m1);
+        }
+    }
+
+    #[test]
+    fn key_and_pointer_releases_use_reserved_slots() {
+        let key = |down| RdpInput::Key {
+            scancode: 0x1E,
+            extended: false,
+            down,
+        };
+        assert!(is_release(&key(false)));
+        assert!(is_release(&RdpInput::Pointer {
+            x: 1,
+            y: 2,
+            buttons: 0,
+            wheel_delta: 0,
+            wheel_x: 0
+        }));
+        assert!(is_release(&RdpInput::ReleaseAll));
+        assert!(is_release(&RdpInput::UnicodeKey {
+            ch: 'a',
+            down: false
+        }));
+        assert!(!is_release(&key(true)));
+        assert!(!is_release(&RdpInput::TypeText("x".into())));
+    }
+
+    #[test]
+    fn held_key_repeat_is_a_plain_press_without_release() {
+        let mut db = Database::new();
+        let alt = || RdpInput::Key {
+            scancode: 0x38,
+            extended: false,
+            down: true,
+        };
+        // İlk basış veritabanından geçer
+        assert!(key_repeat_event(&db, &alt()).is_none());
+        let first = db.apply(input_to_operations(&db, alt()));
+        assert_eq!(first.len(), 1);
+        // Tekrar: araya bırakma girmeden yalnız basış
+        let repeat = key_repeat_event(&db, &alt()).expect("repeat");
+        assert!(matches!(
+            repeat,
+            FastPathInputEvent::KeyboardEvent(flags, 0x38) if flags.is_empty()
+        ));
+        let right_alt = || RdpInput::Key {
+            scancode: 0x38,
+            extended: true,
+            down: true,
+        };
+        assert!(key_repeat_event(&db, &right_alt()).is_none());
+        db.apply(input_to_operations(&db, right_alt()));
+        assert!(matches!(
+            key_repeat_event(&db, &right_alt()),
+            Some(FastPathInputEvent::KeyboardEvent(flags, 0x38)) if flags == KeyboardFlags::EXTENDED
+        ));
+        // Bırakma tekrar sayılmaz
+        let up = RdpInput::Key {
+            scancode: 0x38,
+            extended: false,
+            down: false,
+        };
+        assert!(key_repeat_event(&db, &up).is_none());
+    }
+
+    #[test]
+    fn pointer_horizontal_wheel_and_type_text_operations() {
+        let db = Database::new();
+        let ops = input_to_operations(
+            &db,
+            RdpInput::Pointer {
+                x: 10,
+                y: 20,
+                buttons: 0,
+                wheel_delta: 120,
+                wheel_x: -120,
+            },
+        );
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Operation::WheelRotations(WheelRotations {
+                is_vertical: true,
+                rotation_units: 120
+            })
+        )));
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Operation::WheelRotations(WheelRotations {
+                is_vertical: false,
+                rotation_units: -120
+            })
+        )));
+
+        let typed = input_to_operations(&db, RdpInput::TypeText("A\r\n\t".to_string()));
+        assert_eq!(typed.len(), 6);
+        assert!(matches!(typed[0], Operation::UnicodeKeyPressed('A')));
+        assert!(matches!(typed[1], Operation::UnicodeKeyReleased('A')));
+        assert!(matches!(
+            typed[2],
+            Operation::KeyPressed(sc) if sc == Scancode::from_u8(false, 0x1C)
+        ));
+        assert!(matches!(
+            typed[3],
+            Operation::KeyReleased(sc) if sc == Scancode::from_u8(false, 0x1C)
+        ));
+        assert!(matches!(
+            typed[4],
+            Operation::KeyPressed(sc) if sc == Scancode::from_u8(false, 0x0F)
+        ));
+        assert!(matches!(
+            typed[5],
+            Operation::KeyReleased(sc) if sc == Scancode::from_u8(false, 0x0F)
+        ));
+    }
+
+    #[test]
+    fn rdp_event_payload_json_shapes() {
+        let monitors_closed =
+            serde_json::to_value(RdpMonitorsClosedEvent { conn_id: "c-42" }).unwrap();
+        assert_eq!(monitors_closed, serde_json::json!({ "connId": "c-42" }));
+
+        let caps = serde_json::to_value(RdpCapabilitiesEvent {
+            conn_id: "c-42",
+            display_control: true,
+            clipboard: false,
+        })
+        .unwrap();
+        assert_eq!(
+            caps,
+            serde_json::json!({
+                "connId": "c-42",
+                "displayControl": true,
+                "clipboard": false
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn destroyed_window_mirrors_are_dropped() {
+        let mgr = RdpManager::default();
+        let (input_tx, _rx) = mpsc::channel(8);
+        let (control_tx, _ctrl_rx) = mpsc::channel(32);
+        let sink = |window: &str| MirrorSink {
+            ch: Channel::new(|_| Ok(())),
+            region: None,
+            window: Some(window.into()),
+        };
+        let mirrors: MirrorMap = Arc::new(StdMutex::new(HashMap::from([
+            ("a".to_string(), sink("rdp-mon-r1-0")),
+            ("b".to_string(), sink("rdp-mon-r1-1")),
+        ])));
+        mgr.sessions.lock().unwrap().insert(
+            "r1".into(),
+            RdpSessionHandle {
+                input_tx,
+                releases: Default::default(),
+                redirects_devices: false,
+                control_tx,
+                on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
+                ws_tx: Arc::new(StdMutex::new(None)),
+                ws_server: Arc::new(StdMutex::new(None)),
+                mirrors: mirrors.clone(),
+                view_only: false,
+                clipboard: true,
+                session_task: tokio::spawn(async {}),
+                owned_ssh_conn_id: None,
+            },
+        );
+        mgr.drop_window_mirrors("rdp-mon-r1-0");
+        let left: Vec<String> = mirrors.lock().unwrap().keys().cloned().collect();
+        assert_eq!(left, vec!["b".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn lock_workstation_sends_win_l_scancode_sequence() {
+        let mgr = RdpManager::default();
+        let (input_tx, mut rx) = mpsc::channel(8);
+        let (control_tx, _ctrl_rx) = mpsc::channel(32);
+        mgr.sessions.lock().unwrap().insert(
+            "r1".into(),
+            RdpSessionHandle {
+                input_tx,
+                releases: Default::default(),
+                redirects_devices: false,
+                control_tx,
+                on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
+                ws_tx: Arc::new(StdMutex::new(None)),
+                ws_server: Arc::new(StdMutex::new(None)),
+                mirrors: Arc::new(StdMutex::new(HashMap::new())),
+                view_only: false,
+                clipboard: true,
+                session_task: tokio::spawn(async {}),
+                owned_ssh_conn_id: None,
+            },
+        );
+        mgr.set_view_only("r1", true).unwrap();
+        assert_eq!(
+            send_lock_workstation_keys(&mgr, "r1").unwrap_err(),
+            "err.rdp.viewOnly"
+        );
+        mgr.set_view_only("r1", false).unwrap();
+        for _ in 0..5 {
+            mgr.send_input("r1", RdpInput::ReleaseAll).unwrap();
+        }
+        assert!(send_lock_workstation_keys(&mgr, "r1").is_err());
+        assert_eq!(rx.len(), 5);
+        for _ in 0..5 {
+            assert!(matches!(rx.try_recv(), Ok(RdpInput::ReleaseAll)));
+        }
+        mgr.send_input("r1", RdpInput::TypeText("😀".repeat(129)))
+            .unwrap();
+        for n in [128, 1] {
+            assert!(matches!(rx.try_recv(), Ok(RdpInput::TypeText(t)) if t == "😀".repeat(n)));
+        }
+        assert!(
+            mgr.send_input("r1", RdpInput::TypeText("a".repeat(32769)))
+                .is_err()
+        );
+        assert!(rx.is_empty());
+        let mut sent = send_lock_workstation_keys(&mgr, "r1").unwrap();
+        let mut got = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            if let RdpInput::Key {
+                scancode,
+                extended,
+                down,
+            } = ev
+            {
+                got.push((scancode, extended, down));
+            } else if let RdpInput::Fence(tx) = ev {
+                assert_eq!(got.len(), 4);
+                assert!(sent.try_recv().is_err());
+                tx.send(()).unwrap();
+            }
+        }
+        sent.await.unwrap();
+        assert_eq!(
+            got,
+            vec![
+                (0x5b, true, true),
+                (0x26, false, true),
+                (0x26, false, false),
+                (0x5b, true, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn audio_frame_encoding_header_and_pcm() {
+        let pcm = [0x01u8, 0x02, 0xFE, 0xFF, 0x10, 0x20, 0x30, 0x40];
+        let frame = encode_audio_frame(44_100, 2, 16, &pcm);
+        assert_eq!(frame.len(), 8 + pcm.len());
+        assert_eq!(frame[0], OP_AUDIO);
+        assert_eq!(frame[0], 4);
+        assert_eq!(frame[1], 2);
+        assert_eq!(frame[2], 16);
+        assert_eq!(frame[3], 0);
+        assert_eq!(
+            u32::from_le_bytes([frame[4], frame[5], frame[6], frame[7]]),
+            44_100
+        );
+        assert_eq!(&frame[8..], &pcm);
+
+        // Empty PCM still produces a valid 8-byte header
+        let empty = encode_audio_frame(48_000, 1, 16, &[]);
+        assert_eq!(empty.len(), 8);
+        assert_eq!(empty[0], OP_AUDIO);
+        assert_eq!(empty[1], 1);
+        assert_eq!(empty[2], 16);
+        assert_eq!(empty[3], 0);
+        assert_eq!(
+            u32::from_le_bytes([empty[4], empty[5], empty[6], empty[7]]),
+            48_000
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_audio_queue_is_bounded_by_duration() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(64);
+        let player = NativeAudioPlayer {
+            sample_rate: 48_000,
+            channels: 2,
+            tx: Some(tx),
+            worker: None,
+            queued: Arc::default(),
+            max_queued: native_audio_budget(48_000, 2),
+        };
+        assert_eq!(player.max_queued, 48_000);
+        // 100 ms'lik parçalar: ilk ikisi sığar, üçüncüsü 250 ms'yi aşar ve düşer
+        for _ in 0..3 {
+            assert!(player.try_send(vec![0; 19_200]).is_ok());
+        }
+        assert_eq!(rx.try_iter().count(), 2);
+        drop(rx);
+        player.queued.store(0, std::sync::atomic::Ordering::Release);
+        assert!(player.try_send(vec![0; 4]).is_err());
+    }
+
+    #[test]
+    fn broadcast_frame_routes_to_ws_tx_and_falls_back_when_closed() {
+        let primary_frames = Arc::new(StdMutex::new(Vec::<Vec<u8>>::new()));
+        let primary_clone = primary_frames.clone();
+        let on_frame = Arc::new(StdMutex::new(Channel::new(move |body| {
+            if let InvokeResponseBody::Raw(bytes) = body {
+                primary_clone.lock().unwrap().push(bytes);
+            }
+            Ok(())
+        })));
+
+        let mirror_frames = Arc::new(StdMutex::new(Vec::<Vec<u8>>::new()));
+        let mirror_clone = mirror_frames.clone();
+        let mut mirror_map = HashMap::new();
+        mirror_map.insert(
+            "m1".to_string(),
+            MirrorSink {
+                ch: Channel::new(move |body| {
+                    if let InvokeResponseBody::Raw(bytes) = body {
+                        mirror_clone.lock().unwrap().push(bytes);
+                    }
+                    Ok(())
+                }),
+                region: None,
+                window: None,
+            },
+        );
+        let mirrors = Arc::new(StdMutex::new(mirror_map));
+
+        let (tx, mut rx) = crate::desktop_ws::FrameSender::channel(4);
+        let ws_tx = Arc::new(StdMutex::new(Some(tx)));
+
+        // While WS is active: goes to ws_tx + mirrors, NOT to on_frame
+        assert!(broadcast_frame(&ws_tx, &on_frame, &mirrors, vec![1, 2, 3]));
+        assert_eq!(rx.try_recv().unwrap().0, vec![1, 2, 3]);
+        assert!(primary_frames.lock().unwrap().is_empty());
+        assert_eq!(*mirror_frames.lock().unwrap(), vec![vec![1, 2, 3]]);
+
+        // Dolu kuyruk akışı kapatmaz: kare düşer, IPC'ye gitmez
+        let (full_tx, _full_rx) = crate::desktop_ws::FrameSender::channel(1);
+        full_tx.try_send(vec![1]).unwrap();
+        let full = Arc::new(StdMutex::new(Some(full_tx)));
+        let fallback_frames = Arc::new(StdMutex::new(0));
+        let counter = fallback_frames.clone();
+        let fallback = Channel::new(move |_| {
+            *counter.lock().unwrap() += 1;
+            Ok(())
+        });
+        assert!(send_primary_frame(
+            &full,
+            &Arc::new(StdMutex::new(fallback)),
+            vec![3]
+        ));
+        assert!(full.lock().unwrap().is_some());
+        assert_eq!(*fallback_frames.lock().unwrap(), 0);
+
+        // Drop WS receiver -> next broadcast clears ws_tx and falls back to on_frame
+        drop(rx);
+        assert!(broadcast_frame(&ws_tx, &on_frame, &mirrors, vec![4, 5]));
+        assert!(ws_tx.lock().unwrap().is_none());
+        assert_eq!(*primary_frames.lock().unwrap(), vec![vec![4, 5]]);
+        assert_eq!(
+            *mirror_frames.lock().unwrap(),
+            vec![vec![1, 2, 3], vec![4, 5]]
         );
     }
 }

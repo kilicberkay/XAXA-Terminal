@@ -5,6 +5,7 @@
   "settingsTransfer.limitDown": "Batas unduh (KiB/s)",
   "settingsTransfer.limitUp": "Batas unggah (KiB/s)",
   "settingsTransfer.limitHelp": "0 = tanpa batas. Batas berlaku bersama untuk semua transfer dan langsung diterapkan.",
+  "settingsTransfer.preserveLinks": "Pertahankan tautan simbolis relatif yang aman secara lokal dan melalui SFTP",
   "settingsTransfer.overwrite": "Jika target sudah ada",
   "settingsTransfer.policy.ask": "Tanya",
   "settingsTransfer.policy.overwrite": "Timpa",

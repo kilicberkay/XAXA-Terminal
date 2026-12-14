@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { activeTab, app, beforeLock, beforeQuit, saveSnippets, tabProfile } from "../lib/app.svelte";
+  import { activeTab, app, beforeLock, beforeQuit, draftTargets, sendDraft, saveSnippets, tabProfile } from "../lib/app.svelte";
   import { NAME_MAX, rankSnippetsForProfile, snippetError, type Snippet } from "../lib/snippets";
   import { fold } from "../lib/fold";
   import { t } from "../lib/i18n.svelte";
@@ -10,6 +10,26 @@
   let {
     onRun,
   }: { onRun: (command: string, execute: boolean, name: string, opts?: { broadcast?: boolean }) => unknown } = $props();
+
+  let composing = $state(false);
+  let draft = $state("");
+  let selected = $state<string[]>([]);
+  let execute = $state(false);
+  const targets = $derived(composing ? draftTargets() : []);
+  const tags = $derived([...new Set(targets.flatMap((target) => target.tags))]);
+  const chosen = $derived(targets.filter((target) => selected.includes(target.id)));
+  $effect(() => {
+    if (app.vault !== "unlocked") composing = false;
+    if (composing && selected.length !== chosen.length) {
+      selected = [];
+      toast(t("terminal.connectionLost"), "error");
+    }
+    if (!composing) {
+      draft = "";
+      selected = [];
+      execute = false;
+    }
+  });
 
   const uid = $props.id();
   /** Deleted snippets stay hidden until the Undo toast expires */
@@ -198,7 +218,10 @@
 <svelte:window onkeydown={undoKey} />
 
 <div bind:this={undoScope} class="text-sm">
-  <div class="flex items-center justify-end px-2 py-0.5">
+  <div class="flex flex-wrap items-center justify-end px-2 py-0.5">
+    <button type="button" class="btn btn-ghost btn-xs" onclick={() => (composing = true)}>
+      <Icon name="broadcast" size={13} /> {t("snippets.compose")}
+    </button>
     <button type="button" class="btn btn-ghost btn-xs" onclick={() => edit()}>
       <Icon name="plus" size={13} /> {t("snippets.new")}
     </button>
@@ -390,5 +413,38 @@
   {#snippet footer()}
     <button type="button" class="btn" onclick={() => beforeClose() && (formOpen = false)}>{t("common.cancel")}</button>
     <button type="submit" form="{uid}-form" class="btn btn-primary" disabled={busy}>{t("common.save")}</button>
+  {/snippet}
+</Modal>
+
+<Modal bind:open={composing} title={t("snippets.compose")} width="max-w-lg">
+  <label class="label" for="{uid}-draft">{t("snippets.command")}</label>
+  <input id="{uid}-draft" class="field font-mono" dir="ltr" autocomplete="off" spellcheck="false" bind:value={draft} />
+  <fieldset class="my-3">
+    <legend class="label">{t("snippets.targets")}</legend>
+    {#if tags.length}
+      <div class="mb-2 flex flex-wrap items-center gap-1">
+        <span class="text-xs">{t("profile.tags")}</span>
+        {#each tags as tag}
+          <button type="button" class="btn btn-xs" onclick={() => {
+            selected = targets.filter((target) => !target.prod && target.tags.includes(tag)).map((target) => target.id);
+          }}>{tag}</button>
+        {/each}
+      </div>
+    {/if}
+    <div class="max-h-52 overflow-y-auto">
+      {#each targets as target, index (target.id)}
+        <label class="check" class:text-warning={target.prod}>
+          <input type="checkbox" value={target.id} bind:group={selected} />
+          <bdi>{index + 1}. {target.title} {target.prod ? "[PROD]" : ""}</bdi>
+        </label>
+      {/each}
+    </div>
+  </fieldset>
+  <label class="check"><input type="checkbox" bind:checked={execute} />{t("snippets.executeOnEnter")}</label>
+  {#snippet footer()}
+    <button type="button" class="btn" onclick={() => (composing = false)}>{t("common.cancel")}</button>
+    <button type="button" class="btn btn-primary" disabled={!draft.trim() || !chosen.length} onclick={() => {
+      if (sendDraft(selected, draft, execute)) composing = false;
+    }}>{t("snippets.sendDraft", { count: chosen.length })}</button>
   {/snippet}
 </Modal>

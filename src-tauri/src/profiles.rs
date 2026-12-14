@@ -31,6 +31,8 @@ pub enum Protocol {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct S3Config {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credentials_profile: Option<String>,
     pub endpoint: String,
     pub region: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -154,9 +156,15 @@ pub struct ProfileInput {
     /// SSH compression (-C)
     #[serde(default)]
     pub compression: bool,
+    #[serde(default)]
+    pub conservative_sftp: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sftp_lanes: Option<u8>,
     /// FTP: start in active mode (PORT). Off: passive, switching to active only if the data connection fails.
     #[serde(default)]
     pub ftp_active: bool,
+    #[serde(default)]
+    pub ftp_latin1: bool,
     /// Record every terminal session of this profile to the log folder (SSH, Telnet; off by default)
     #[serde(default)]
     pub auto_log: bool,
@@ -169,6 +177,8 @@ pub struct ProfileInput {
     /// Serial port line settings (used when `protocol == Protocol::Serial`)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serial: Option<SerialProfileConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telnet: Option<crate::telnet::TelnetOptions>,
     /// Auto-respond (Expect) triggers run on terminal output (at most 10 rules)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expect_rules: Vec<ExpectRule>,
@@ -181,6 +191,57 @@ pub struct ProfileInput {
     /// Optional Windows/AD domain for RDP (used when `protocol == Protocol::Rdp`)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rdp_domain: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_width: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_height: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_scale_factor: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_quality: Option<String>,
+    /// "auto" (NLA or TLS, the server picks), "nla" or "tls"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_security: Option<String>,
+    /// Weak TLS for old servers (Windows 7 / Server 2008)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_legacy_tls: Option<bool>,
+    /// FreeRDP 3 engine: RD Gateway "host[:port]"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_gateway: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_printers: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_smartcards: Option<bool>,
+    /// Admin (console) session
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_admin_session: Option<bool>,
+    /// Program started instead of the desktop (alternate shell)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_start_program: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_load_balance_info: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_clipboard: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_keyboard_layout: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_auto_reconnect: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_multi_monitor: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_view_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vnc_tls: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_engine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_audio: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_microphone: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rdp_shared_folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wol_mac: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -233,6 +294,12 @@ pub(crate) fn validate_with_embedded_key(
     p: &mut ProfileInput,
     has_embedded_key: bool,
 ) -> CmdResult<()> {
+    if !matches!(p.sftp_lanes, None | Some(1 | 2 | 4)) {
+        return Err("err.profile.sftpLanes".into());
+    }
+    if let Some(options) = &p.telnet {
+        options.validate()?;
+    }
     let has_ctrl = |s: &str| s.chars().any(char::is_control);
     let len = |s: &str| s.chars().count();
     let trimmed = |s: &Option<String>| {
@@ -252,6 +319,11 @@ pub(crate) fn validate_with_embedded_key(
     p.proxy_command = trimmed(&p.proxy_command);
     p.webdav_path = trimmed(&p.webdav_path);
     p.rdp_domain = trimmed(&p.rdp_domain);
+    p.rdp_quality = trimmed(&p.rdp_quality);
+    p.rdp_security = trimmed(&p.rdp_security);
+    p.rdp_engine = trimmed(&p.rdp_engine);
+    p.rdp_shared_folder = trimmed(&p.rdp_shared_folder);
+    p.wol_mac = trimmed(&p.wol_mac);
 
     if p.id.is_empty() {
         p.id = uuid::Uuid::new_v4().to_string();
@@ -299,6 +371,15 @@ pub(crate) fn validate_with_embedded_key(
         if !matches!(parsed.scheme(), "http" | "https") {
             return Err("err.profile.host".into());
         }
+        cfg.credentials_profile = trimmed(&cfg.credentials_profile);
+        if let Some(name) = &cfg.credentials_profile
+            && (name.len() > 128
+                || name.contains(['[', ']'])
+                || has_ctrl(name)
+                || parsed.scheme() != "https")
+        {
+            return Err("err.s3.credentials".into());
+        }
         let endpoint_host = parsed.host_str().ok_or("err.profile.host")?;
         if len(&cfg.region) > 64
             || cfg
@@ -341,6 +422,41 @@ pub(crate) fn validate_with_embedded_key(
     if p.rdp_domain
         .as_deref()
         .is_some_and(|d| len(d) > 128 || has_ctrl(d))
+    {
+        return Err("err.profile.host".into());
+    }
+    p.rdp_gateway = crate::rdp::optional_text(p.rdp_gateway.take(), 260, true)?;
+    p.rdp_start_program = crate::rdp::optional_text(p.rdp_start_program.take(), 512, false)?;
+    p.rdp_load_balance_info =
+        crate::rdp::optional_text(p.rdp_load_balance_info.take(), 512, false)?;
+    if p.rdp_gateway
+        .as_deref()
+        .is_some_and(|gw| crate::rdp::parse_gateway(gw).is_none())
+    {
+        return Err("err.profile.host".into());
+    }
+    if p.rdp_gateway.is_some() && p.jump_profile_id.is_some() {
+        return Err("err.rdp.gatewayJump".into());
+    }
+    if p.rdp_width.is_some_and(|w| !(200..=8192).contains(&w))
+        || p.rdp_height.is_some_and(|h| !(200..=8192).contains(&h))
+        || p.rdp_scale_factor
+            .is_some_and(|sf| !(100..=500).contains(&sf))
+        || p.rdp_quality
+            .as_deref()
+            .is_some_and(|q| !matches!(q, "lan" | "balanced" | "low"))
+        || p.rdp_security
+            .as_deref()
+            .is_some_and(|sec| !matches!(sec, "auto" | "nla" | "tls"))
+        || p.rdp_engine
+            .as_deref()
+            .is_some_and(|e| !matches!(e, "embedded" | "freerdp"))
+        || p.rdp_shared_folder
+            .as_deref()
+            .is_some_and(|f| len(f) > 1024 || has_ctrl(f))
+        || p.wol_mac
+            .as_deref()
+            .is_some_and(|mac| crate::rdp::parse_wol_mac(mac).is_err())
     {
         return Err("err.profile.host".into());
     }
@@ -871,15 +987,42 @@ mod tests {
             proxy: None,
             proxy_command: None,
             compression: false,
+            conservative_sftp: false,
+            sftp_lanes: None,
             ftp_active: false,
+            ftp_latin1: false,
             auto_log: false,
             tags: Vec::new(),
             notes: String::new(),
             serial: None,
+            telnet: None,
             expect_rules: Vec::new(),
             s3: None,
             webdav_path: None,
             rdp_domain: None,
+            rdp_width: None,
+            rdp_height: None,
+            rdp_scale_factor: None,
+            rdp_quality: None,
+            rdp_security: None,
+            rdp_legacy_tls: None,
+            rdp_gateway: None,
+            rdp_printers: None,
+            rdp_smartcards: None,
+            rdp_admin_session: None,
+            rdp_start_program: None,
+            rdp_load_balance_info: None,
+            rdp_clipboard: None,
+            rdp_keyboard_layout: None,
+            rdp_auto_reconnect: None,
+            rdp_multi_monitor: None,
+            rdp_view_only: None,
+            vnc_tls: None,
+            rdp_engine: None,
+            rdp_audio: None,
+            rdp_microphone: None,
+            rdp_shared_folder: None,
+            wol_mac: None,
         }
     }
 
@@ -1119,11 +1262,13 @@ mod tests {
             "certPath",
             "color",
             "compression",
+            "conservativeSftp",
             "favorite",
             "forwardAgent",
             "forwardX11",
             "forwardX11Trusted",
             "ftpActive",
+            "ftpLatin1",
             "group",
             "hasSecret",
             "host",
@@ -1671,6 +1816,7 @@ mod tests {
         p.port = 0;
         p.username = "AKIAIOSFODNN7EXAMPLE".into();
         p.s3 = Some(S3Config {
+            credentials_profile: None,
             endpoint: "  https://s3.eu-central-1.amazonaws.com/  ".into(),
             region: "  ".into(),
             bucket: Some("  my-bucket  ".into()),
@@ -1700,6 +1846,7 @@ mod tests {
         let mut bad_scheme = input();
         bad_scheme.protocol = Protocol::S3;
         bad_scheme.s3 = Some(S3Config {
+            credentials_profile: None,
             endpoint: "ftp://s3.example.com".into(),
             region: "us-east-1".into(),
             bucket: None,
@@ -1711,6 +1858,7 @@ mod tests {
         let mut bad_bucket = input();
         bad_bucket.protocol = Protocol::S3;
         bad_bucket.s3 = Some(S3Config {
+            credentials_profile: None,
             endpoint: "http://127.0.0.1:9000".into(),
             region: "us-east-1".into(),
             bucket: Some("bad/bucket".into()),
@@ -1880,5 +2028,153 @@ mod tests {
             check_jump(&[rdp], &other).unwrap_err(),
             "err.profile.jumpNotFound"
         );
+    }
+
+    #[test]
+    fn validate_rdp_pro_profile_fields() {
+        let mut p = input();
+        p.protocol = Protocol::Rdp;
+        p.port = 3389;
+        p.rdp_width = Some(1920);
+        p.rdp_height = Some(1080);
+        p.rdp_scale_factor = Some(150);
+        p.rdp_quality = Some("  lan  ".into());
+        p.rdp_security = Some("  tls  ".into());
+        p.rdp_legacy_tls = Some(true);
+        p.rdp_clipboard = Some(true);
+        p.rdp_keyboard_layout = Some(0x0409);
+        p.rdp_auto_reconnect = Some(true);
+        p.rdp_multi_monitor = Some(true);
+        p.rdp_view_only = Some(false);
+        p.vnc_tls = Some(true);
+        p.rdp_engine = Some("  freerdp  ".into());
+        p.rdp_audio = Some(true);
+        p.rdp_microphone = Some(true);
+        p.rdp_shared_folder = Some("  /home/user/share  ".into());
+        p.wol_mac = Some("  AA:BB:CC:DD:EE:FF  ".into());
+        validate(&mut p).unwrap();
+        assert_eq!(p.rdp_quality.as_deref(), Some("lan"));
+        assert_eq!(p.rdp_engine.as_deref(), Some("freerdp"));
+        assert_eq!(p.rdp_shared_folder.as_deref(), Some("/home/user/share"));
+        assert_eq!(p.wol_mac.as_deref(), Some("AA:BB:CC:DD:EE:FF"));
+
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["rdpWidth"], 1920);
+        assert_eq!(v["rdpHeight"], 1080);
+        assert_eq!(v["rdpScaleFactor"], 150);
+        assert_eq!(v["rdpQuality"], "lan");
+        assert_eq!(v["rdpSecurity"], "tls");
+        assert_eq!(v["rdpLegacyTls"], true);
+        assert_eq!(v["rdpClipboard"], true);
+        assert_eq!(v["rdpKeyboardLayout"], 0x0409);
+        assert_eq!(v["rdpAutoReconnect"], true);
+        assert_eq!(v["rdpMultiMonitor"], true);
+        assert_eq!(v["rdpViewOnly"], false);
+        assert_eq!(v["vncTls"], true);
+        assert_eq!(v["rdpEngine"], "freerdp");
+        assert_eq!(v["rdpAudio"], true);
+        assert_eq!(v["rdpMicrophone"], true);
+        assert_eq!(v["rdpSharedFolder"], "/home/user/share");
+        assert_eq!(v["wolMac"], "AA:BB:CC:DD:EE:FF");
+
+        let back: ProfileInput = serde_json::from_value(v).unwrap();
+        assert_eq!(back.rdp_width, Some(1920));
+        assert_eq!(back.rdp_quality.as_deref(), Some("lan"));
+        assert_eq!(back.rdp_engine.as_deref(), Some("freerdp"));
+        assert_eq!(back.rdp_audio, Some(true));
+        assert_eq!(back.rdp_microphone, Some(true));
+        assert_eq!(back.rdp_shared_folder.as_deref(), Some("/home/user/share"));
+        assert_eq!(back.wol_mac.as_deref(), Some("AA:BB:CC:DD:EE:FF"));
+
+        // Invalid values rejected
+        let mut bad_q = p.clone();
+        bad_q.rdp_quality = Some("ultra".into());
+        assert_eq!(validate(&mut bad_q).unwrap_err(), "err.profile.host");
+
+        // Plain RDP security is not offered
+        let mut bad_sec = p.clone();
+        bad_sec.rdp_security = Some("rdp".into());
+        assert_eq!(validate(&mut bad_sec).unwrap_err(), "err.profile.host");
+
+        // RD Gateway and the other FreeRDP 3 options
+        let mut adv = p.clone();
+        adv.rdp_gateway = Some("  gw.example.com:8443  ".into());
+        adv.rdp_printers = Some(true);
+        adv.rdp_smartcards = Some(true);
+        adv.rdp_admin_session = Some(true);
+        adv.rdp_start_program = Some(" C:\\Tools\\app.exe /x ".into());
+        adv.rdp_load_balance_info = Some("tsv://MS Terminal Services Plugin.1.Pool".into());
+        validate(&mut adv).unwrap();
+        assert_eq!(adv.rdp_gateway.as_deref(), Some("gw.example.com:8443"));
+        assert_eq!(
+            adv.rdp_start_program.as_deref(),
+            Some("C:\\Tools\\app.exe /x")
+        );
+        let v = serde_json::to_value(&adv).unwrap();
+        assert_eq!(v["rdpGateway"], "gw.example.com:8443");
+        assert_eq!(v["rdpPrinters"], true);
+        assert_eq!(v["rdpSmartcards"], true);
+        assert_eq!(v["rdpAdminSession"], true);
+        assert_eq!(
+            v["rdpLoadBalanceInfo"],
+            "tsv://MS Terminal Services Plugin.1.Pool"
+        );
+        for gw in [
+            "gw.exa\nmple.com",
+            "gw.example.com:0",
+            "gw.example.com:x",
+            "gw,p:x.example.com",
+            "gw.example.com:99999",
+        ] {
+            let mut bad = p.clone();
+            bad.rdp_gateway = Some(gw.into());
+            assert_eq!(
+                validate(&mut bad).unwrap_err(),
+                "err.profile.host",
+                "{gw:?}"
+            );
+        }
+        let mut bad_gw_len = p.clone();
+        bad_gw_len.rdp_gateway = Some("a".repeat(261));
+        assert_eq!(validate(&mut bad_gw_len).unwrap_err(), "err.profile.host");
+        let mut bad_shell = p.clone();
+        bad_shell.rdp_start_program = Some("a".repeat(513));
+        assert_eq!(validate(&mut bad_shell).unwrap_err(), "err.profile.host");
+        let mut bad_lb = p.clone();
+        bad_lb.rdp_load_balance_info = Some("pool\u{7}".into());
+        assert_eq!(validate(&mut bad_lb).unwrap_err(), "err.profile.host");
+        let mut gw_jump = adv.clone();
+        gw_jump.jump_profile_id = Some("22222222-2222-4222-8222-222222222222".into());
+        assert_eq!(validate(&mut gw_jump).unwrap_err(), "err.rdp.gatewayJump");
+
+        let mut bad_eng = p.clone();
+        bad_eng.rdp_engine = Some("mstsc".into());
+        assert_eq!(validate(&mut bad_eng).unwrap_err(), "err.profile.host");
+
+        let mut bad_folder_ctrl = p.clone();
+        bad_folder_ctrl.rdp_shared_folder = Some("/tmp/bad\npath".into());
+        assert_eq!(
+            validate(&mut bad_folder_ctrl).unwrap_err(),
+            "err.profile.host"
+        );
+
+        let mut bad_folder_len = p.clone();
+        bad_folder_len.rdp_shared_folder = Some("a".repeat(1025));
+        assert_eq!(
+            validate(&mut bad_folder_len).unwrap_err(),
+            "err.profile.host"
+        );
+
+        let mut bad_sf = p.clone();
+        bad_sf.rdp_scale_factor = Some(50);
+        assert_eq!(validate(&mut bad_sf).unwrap_err(), "err.profile.host");
+
+        let mut bad_w = p.clone();
+        bad_w.rdp_width = Some(100);
+        assert_eq!(validate(&mut bad_w).unwrap_err(), "err.profile.host");
+
+        let mut bad_mac = p.clone();
+        bad_mac.wol_mac = Some("not-a-mac".into());
+        assert_eq!(validate(&mut bad_mac).unwrap_err(), "err.profile.host");
     }
 }

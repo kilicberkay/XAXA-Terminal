@@ -45,6 +45,40 @@ const progress = (transferId: string, done: number, total: number, current = "")
   io.emit("transfer-progress", { transferId, done, total, current });
 
 describe("queue", () => {
+  it("hedef bağlantıda duraklayan veya tekrar denenecek uzak kopya ayna silmesini engeller", () => {
+    const job = m.enqueue({ ...up("a"), direction: "remote", dstConnId: "c2" }, undefined, true);
+    expect(m.mirrorBlocked("c2")).toBe(true);
+    job.status = "error";
+    job.retryAt = Date.now() + 500;
+    expect(m.mirrorBlocked("c2")).toBe(true);
+    job.retryAt = null;
+    expect(m.mirrorBlocked("c2")).toBe(false);
+  });
+
+  it("geri yüklenen FTP indirmesinde başka bir oturumun parçasını kullanmaz", () => {
+    m.restoreTransfer({ profile: "p1", protocol: "ftp", direction: "download", from: "/r/b", to: "/l/b" }, "new");
+    expect(byName("b")).toMatchObject({ status: "paused", resume: false });
+  });
+
+  it("kuyruğu bağlantı kimliği olmadan saklar ve yeni bağlantıda duraklatılmış olarak açar", async () => {
+    m.enqueue(up("a"), undefined, true);
+    m.enqueue({ ...up("b"), direction: "download", from: "/remote/b", to: "/local/b" }, undefined, true);
+    m.enqueue(up("guest", "temp"), undefined, true);
+    const raw = JSON.stringify(m.pendingTransfers((id) => id === "c1" ? "profile" : undefined));
+    expect(raw).not.toContain("c1");
+    expect(raw).not.toContain("guest");
+    m.transfers.splice(0);
+    for (const item of m.readPending(raw)) m.restoreTransfer(item, "new");
+    expect(m.transfers).toMatchObject([
+      { connId: "new", name: "a", status: "paused", resume: false },
+      { connId: "new", name: "b", status: "paused", resume: true },
+    ]);
+    expect(m.readPending(raw.replace("/local/a", "/x/../unsafe"))).toHaveLength(1);
+    expect(m.readPending("broken")).toEqual([]);
+    await settle();
+    expect(io.of("sftp_upload")).toEqual([]);
+  });
+
   it("upload and download start with the right command and arguments", async () => {
     m.enqueue(up("a.txt"));
     m.enqueue({ connId: "c2", direction: "download", from: "/remote/b", to: "/local/b", name: "b" });

@@ -1,4 +1,5 @@
 {
+  "transferQueue.restore": "有 {n} 项传输未完成。是否重新连接已保存的配置并以暂停状态恢复？继续前请检查路径。上传将从头开始。",
   "transferQueue.status.paused": "已暂停",
   "transferQueue.pause": "暂停",
   "transferQueue.pauseLabel": "暂停 {name} 的传输",

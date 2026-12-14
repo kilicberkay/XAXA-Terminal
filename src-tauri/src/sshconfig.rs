@@ -641,7 +641,7 @@ fn wildcard(pattern: &str, text: &str) -> bool {
 }
 
 /// `*` and `?` wildcards, case-sensitive.
-fn glob(pattern: &str, text: &str) -> bool {
+pub(crate) fn glob(pattern: &str, text: &str) -> bool {
     let p: Vec<char> = pattern.chars().collect();
     let s: Vec<char> = text.chars().collect();
     let (mut i, mut j, mut star, mut mark) = (0, 0, None, 0);
@@ -667,6 +667,17 @@ fn glob(pattern: &str, text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn random_inputs_ssh_config() {
+        let sample = b"web *.local !bad\nHostName %h.test\nLocalForward 8080 [::1]:80";
+        for bytes in crate::tests::random_inputs(sample) {
+            let text = format!("Host {}", String::from_utf8_lossy(&bytes));
+            let hosts = parse_config(&text, Path::new("/test"), None);
+            assert!(hosts.len() <= MAX_ALIASES);
+            assert!(hosts.iter().all(|h| h.tunnels.len() <= MAX_TUNNELS));
+        }
+    }
 
     const FIXTURE: &str = r#"
 # global

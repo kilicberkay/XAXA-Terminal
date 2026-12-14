@@ -21,7 +21,7 @@
   import { isRtl, locale, t } from "../../lib/i18n.svelte";
   import { settings } from "../../lib/settings.svelte";
   import { copyText, errorText, toast } from "../../lib/toast.svelte";
-  import { enqueue } from "../../lib/transfers.svelte";
+  import { compareChecksum, enqueue } from "../../lib/transfers.svelte";
   import Icon from "../Icon.svelte";
   import ConfirmDialog from "../ConfirmDialog.svelte";
   import DragChip from "../DragChip.svelte";
@@ -354,6 +354,8 @@
     if (!(await navigate(p, { initial: true, quiet: true }))) await goHome();
   }
 
+  let available = $state<number | null>(null);
+  let used = $state<number | null>(null);
   const list = (p: string) => (remote ? rfs.list(p) : api.fsList(p));
 
   async function goHome() {
@@ -385,8 +387,17 @@
     const seq = ++reqSeq;
     loading = true;
     try {
-      const result = await list(p);
+      const quota = (free: number | null, consumed: number | null) => {
+        if (seq !== reqSeq) return;
+        available = free;
+        used = consumed;
+      };
+      quota(null, null);
+      const result = remote ? await rfs.list(p, quota) : await api.fsList(p);
       if (seq !== reqSeq) return false;
+      if (remote && protocol === "sftp") {
+        void api.sftpAvailable(connId, p).then((free) => quota(free, null)).catch(() => {});
+      }
       const changed = p !== path;
       if (changed && path && !opts.history) {
         back = [...back.slice(1 - HISTORY_MAX), path];
@@ -908,6 +919,8 @@
           items.push({ label: t("fmEditor.reviewOpen"), icon: "eye", run: () => openExternal(connId, one.path, true) });
         }
       }
+      if ((protocol === "sftp" || protocol === "ftp") && one?.kind === "file")
+        items.push({ label: t("fm.checksum"), icon: "check", run: () => void compareChecksum(isFtp ? "ftp" : "sftp", connId, one.path) });
       if (oncd && (one?.kind === "dir" || !sel.length))
         items.push({ label: t("fmMenu.cdHere"), icon: "terminal", run: () => oncd(one?.path ?? path) });
       if (sel.length && ontransfer) items.push({ label: t("fmMenu.download"), icon: "download", run: () => ontransfer(sel) });
@@ -1183,6 +1196,10 @@
       if (destroyed) return;
       const to = joinPath(dir, name);
       try {
+        if (replace && settings.preserveLinks && (it.kind === "symlink" || replace.kind === "symlink")) {
+          toast(t("dnd.moveExists", { name }), "error");
+          continue;
+        }
         // sftpRemoteCopy writes atomically over an existing file; only pre-remove when replacing a directory/mismatch or local copy
         if (replace && !(remote && replace.kind === "file" && it.kind === "file")) await removeOne(replace);
         if (remote) {
@@ -1192,7 +1209,7 @@
           });
           continue;
         }
-        await api.fsCopy(it.path, to);
+        await api.fsCopy(it.path, to, settings.preserveLinks);
       } catch (err) {
         if (!destroyed) toast(`${it.name}: ${errorText(err)}`, "error");
       }
@@ -1924,6 +1941,12 @@
     <span class="min-w-0 truncate" aria-live="polite">
       {t("fm.itemCount", { count: view.length })}{#if selection.length}{` · ${t("fm.selectedCount", { count: selection.length })}`}{#if hasSelectedFile}{" · "}<bdi dir="ltr">{formatSize(selectedSize, locale())}</bdi>{/if}{/if}
     </span>
+    {#if available != null || used != null}
+      <span class="ms-auto truncate">
+        {#if available != null}{t("fm.spaceFree", { size: formatSize(available, locale()) })}{/if}
+        {#if used != null}{available != null ? " · " : ""}{t("fm.spaceUsed", { size: formatSize(used, locale()) })}{/if}
+      </span>
+    {/if}
     <span class="sr-only" role="status">{announce}</span>
     {#each archiving as job (job.id)}
       <span class="ms-auto inline-flex min-w-0 shrink items-center gap-1 text-fg-2" role="status">

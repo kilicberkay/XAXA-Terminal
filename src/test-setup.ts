@@ -7,3 +7,10 @@ if (!window.matchMedia)
     ({ media: query, matches: false, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
 // Locales load lazily: component tests start once the English dictionary is ready
 await (await import("./lib/i18n.svelte")).ready;
+
+// A Tauri plugin command without its capability permission fails in the real app, not in mocked IPC
+const { afterEach, expect } = await import("vitest");
+const { takePluginPermissionErrors } = await import("./components/test-utils");
+afterEach(() => {
+  expect(takePluginPermissionErrors()).toEqual([]);
+});

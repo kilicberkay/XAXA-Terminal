@@ -75,6 +75,10 @@
   --color-raised: var(--raised);
 }
 
+@utility shadow-pop {
+  box-shadow: var(--shadow-pop);
+}
+
 @layer base {
   :root {
     color-scheme: light;
@@ -825,12 +829,6 @@
   }
 }
 
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: 220ms;
-  animation-timing-function: var(--ease-smooth);
-}
-
 html.theme-transition,
 html.theme-transition *,
 html.theme-transition *::before,
@@ -844,10 +842,6 @@ html.theme-transition *::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  ::view-transition-old(root),
-  ::view-transition-new(root) {
-    animation-duration: 0ms !important;
-  }
   *,
   *::before,
   *::after,
@@ -862,4 +856,10 @@ html.theme-transition *::after {
 /* xterm.css paints the viewport #000; make the padding and scrollbar match the terminal background (it stayed black in the light theme) */
 .xterm .xterm-viewport {
   background-color: var(--term-bg);
+}
+
+/* OSC 133: a failed command's prompt line gets a mark on its first cell (xterm decoration element) */
+.xterm .cmd-failed {
+  box-shadow: inset 2px 0 0 var(--danger-border);
+  pointer-events: none;
 }

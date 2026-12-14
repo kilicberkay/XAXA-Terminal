@@ -1,4 +1,5 @@
 {
+  "transferQueue.restore": "Transferências pendentes ({n}). Reconectar os perfis e restaurar em pausa? Confira os caminhos antes de retomar. Os envios recomeçam do zero.",
   "transferQueue.status.paused": "Pausado",
   "transferQueue.pause": "Pausar",
   "transferQueue.pauseLabel": "Pausar transferência de {name}",

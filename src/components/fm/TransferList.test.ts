@@ -51,6 +51,18 @@ afterEach(() => {
 });
 
 describe("TransferList", () => {
+  it.each(["upload", "download"] as const)("%s sonrasında doğru yerel ve uzak dosyayı karşılaştırır", async (direction) => {
+    const ipc = mockApi({ ssh_checksum: () => ({ remote: "a", local: "b" }) });
+    const remotePath = "/remote/a";
+    const localPath = "/local/b";
+    const [from, to] = direction === "upload" ? [localPath, remotePath] : [remotePath, localPath];
+    add({ id: "1", name: "a", status: "done", direction, from, to });
+    render(TransferList, { connId: "c1" });
+    await fireEvent.contextMenu(rows()[0]);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Compare SHA-256" }));
+    expect(ipc.argsOf("ssh_checksum")).toEqual([{ connId: "c1", remotePath, localPath }]);
+  });
+
   it("shows the number of files found while scanning a folder", async () => {
     mockApi({ sftp_upload: () => new Promise(() => {}) });
     const { id } = enqueue({ connId: "c1", direction: "upload", from: "/local/folder", to: "/remote/folder", name: "folder" });

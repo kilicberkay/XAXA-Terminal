@@ -20,6 +20,7 @@
   "update.downloading": "Mengunduh…",
   "update.downloadingPercent": "Mengunduh: {percent}",
   "update.installed": "Pembaruan terpasang. Mulai ulang untuk menerapkannya.",
+  "update.newerAfterRestart": "Versi yang lebih baru (v{version}) juga tersedia; versi ini akan ditawarkan setelah mulai ulang.",
   "update.close": "Tutup",
   "update.restart": "Mulai ulang",
   "update.install": "Unduh dan pasang",

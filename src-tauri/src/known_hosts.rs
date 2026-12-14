@@ -137,6 +137,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn random_inputs_known_hosts() {
+        for bytes in crate::tests::random_inputs(format!("a,b {ED}\n|1|salt|hash {ED}").as_bytes())
+        {
+            let text = String::from_utf8_lossy(&bytes);
+            let hosts = list_known_hosts(&text);
+            let names: usize = text.lines().map(|line| line.split(',').count()).sum();
+            assert!(hosts.len() <= names);
+            for h in hosts {
+                let kept = remove_known_host(&text, &h.host, &h.fingerprint).unwrap();
+                assert!(kept.len() <= text.len() + 1);
+                assert!(!list_known_hosts(&kept).contains(&h));
+            }
+        }
+    }
+
+    #[test]
     fn parse_list() {
         assert!(fp().starts_with("SHA256:"));
         let text = format!(

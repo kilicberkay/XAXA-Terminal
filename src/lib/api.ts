@@ -2,9 +2,12 @@
 // Rust uses serde `rename_all = "camelCase"`; Tauri command arguments are sent in camelCase too.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { RdpCursorEvent } from "./desktopCursor";
+export type { RdpCursorEvent };
 
 export type Protocol = "ssh" | "ftp" | "ftps" | "ftpes" | "telnet" | "serial" | "s3" | "webdav" | "webdavs" | "vnc" | "rdp";
 export interface S3Config {
+  credentialsProfile?: string | null;
   endpoint: string;
   region: string;
   bucket?: string | null;
@@ -18,7 +21,8 @@ export interface ProxyConfig {
   username?: string | null;
 }
 export type AuthMethod = "password" | "key" | "agent";
-export type SerialParity = "none" | "odd" | "even";
+export type TermControl = { dtr: boolean } | { rts: boolean } | "break" | "ip" | "ayt";
+export type SerialParity = "none" | "odd" | "even" | "mark" | "space";
 export type SerialFlowControl = "none" | "software" | "hardware";
 /** Serial line settings (serial.rs SerialSettings); the defaults are 8N1 without flow control */
 export interface SerialSettings {
@@ -33,7 +37,7 @@ export type SerialTarget = { port: string; baud: number; profileId?: string } & 
 export type SerialProfileConfig = { baud: number } & SerialSettings;
 export const SERIAL_DEFAULTS: SerialSettings = { dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" };
 export const SERIAL_DATA_BITS = [5, 6, 7, 8];
-export const SERIAL_PARITIES: SerialParity[] = ["none", "odd", "even"];
+export const SERIAL_PARITIES: SerialParity[] = ["none", "odd", "even", "mark", "space"];
 export const SERIAL_STOP_BITS = [1, 2];
 export const SERIAL_FLOW_CONTROLS: SerialFlowControl[] = ["none", "software", "hardware"];
 export type ProfileColor = "red" | "amber" | "green" | "blue" | "purple";
@@ -91,8 +95,11 @@ export interface Profile {
   proxyCommand?: string | null;
   /** SSH compression (-C) */
   compression?: boolean;
+  conservativeSftp?: boolean;
+  sftpLanes?: 1 | 2 | 4;
   /** FTP: always active mode (otherwise the faster of passive and active is picked after connecting) */
   ftpActive?: boolean;
+  ftpLatin1?: boolean;
   /** SSH/Telnet: record every terminal session to the log folder (Settings) */
   autoLog?: boolean;
   /** Free-form labels for search and the `tag:` filter (at most 20, each at most 32 characters, no commas) */
@@ -101,12 +108,42 @@ export interface Profile {
   notes?: string;
   /** Serial port settings when protocol is "serial" */
   serial?: SerialProfileConfig | null;
+  telnet?: { ttype: string; user: string; rfc2217?: SerialProfileConfig } | null;
   /** S3 / S3-compatible settings when protocol is "s3" */
   s3?: S3Config | null;
   /** WebDAV base path when protocol is "webdav" or "webdavs" */
   webdavPath?: string | null;
   /** RDP optional Windows domain when protocol is "rdp" */
   rdpDomain?: string | null;
+  rdpWidth?: number | null;
+  rdpHeight?: number | null;
+  rdpScaleFactor?: number | null;
+  rdpQuality?: "lan" | "balanced" | "low" | null;
+  /** "auto": NLA or TLS, whichever the server picks */
+  rdpSecurity?: "auto" | "nla" | "tls" | null;
+  /** Weak TLS for old servers (Windows 7 / Server 2008) */
+  rdpLegacyTls?: boolean | null;
+  /** FreeRDP 3 engine: RD Gateway "host[:port]" */
+  rdpGateway?: string | null;
+  /** Empty: the session account */
+  rdpPrinters?: boolean | null;
+  rdpSmartcards?: boolean | null;
+  /** Admin (console) session */
+  rdpAdminSession?: boolean | null;
+  /** Program started instead of the desktop (alternate shell) */
+  rdpStartProgram?: string | null;
+  rdpLoadBalanceInfo?: string | null;
+  rdpClipboard?: boolean | null;
+  rdpKeyboardLayout?: number | null;
+  rdpAutoReconnect?: boolean | null;
+  rdpMultiMonitor?: boolean | null;
+  rdpViewOnly?: boolean | null;
+  vncTls?: boolean | null;
+  rdpEngine?: "embedded" | "freerdp" | null;
+  rdpAudio?: boolean | null;
+  rdpMicrophone?: boolean | null;
+  rdpSharedFolder?: string | null;
+  wolMac?: string | null;
   /** Auto-respond (Expect) rules run on terminal output */
   expectRules?: ExpectRule[];
   /** Whether a password/passphrase is saved in the vault (the value itself never reaches the frontend) */
@@ -181,6 +218,8 @@ export interface ConnectRequest {
   saveProxySecret?: boolean;
   /** SSH compression (-C) */
   compression?: boolean;
+  conservativeSftp?: boolean;
+  sftpLanes?: 1 | 2 | 4;
 }
 
 /** Rule applied to a file that already exists at the target in an FTP folder transfer */
@@ -196,9 +235,11 @@ export interface FtpConnectRequest {
   saveSecret: boolean;
   /** Start in active mode (profile setting) */
   ftpActive?: boolean;
+  ftpLatin1?: boolean;
 }
 
 export interface S3ConnectRequest {
+  credentialsProfile?: string | null;
   endpoint: string;
   region: string;
   bucket?: string | null;
@@ -228,6 +269,7 @@ export interface WebDavConnectRequest {
 export type WebDavConnectResult = S3ConnectResult;
 
 export interface VncConnectRequest {
+  tls?: boolean;
   host: string;
   port: number;
   profileId: string | null;
@@ -238,6 +280,7 @@ export interface VncConnectRequest {
 }
 
 export type VncConnectResult =
+  | ({ status: "certUntrusted" } & TlsCertInfo)
   | { status: "connected"; connId: string; width: number; height: number; name: string }
   | { status: "needSecret" }
   | { status: "authFailed"; message: string };
@@ -260,11 +303,71 @@ export interface RdpConnectRequest {
   domain?: string | null;
   width?: number;
   height?: number;
+  scaleFactor?: number;
+  quality?: "lan" | "balanced" | "low";
+  clipboard?: boolean;
+  audio?: boolean;
+  microphone?: boolean;
+  sharedFolder?: string;
+  keyboardLayout?: number;
+  enableServerPointer?: boolean;
+  /** FreeRDP 3 engine: H.264 as YUV planes to the WebGL renderer (default off: FreeRDP composes RGB) */
+  gpuVideo?: boolean | null;
+  security?: "auto" | "nla" | "tls";
+  legacyTls?: boolean;
+  gateway?: string;
+  printers?: boolean;
+  smartcards?: boolean;
+  adminSession?: boolean;
+  startProgram?: string;
+  loadBalanceInfo?: string;
+  /** FreeRDP 3 engine: monitor layout sent at connect (TS_UD_CS_MONITOR) */
+  monitors?: RdpMonitorInput[];
   profileId: string | null;
   secret: string | null;
   saveSecret: boolean;
   jumpProfileId?: string | null;
   viewOnly?: boolean;
+}
+
+export interface RdpMonitorInput {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  isPrimary: boolean;
+  scaleFactor?: number;
+}
+
+export interface MonitorInfo {
+  index: number;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  scaleFactor: number;
+  isPrimary: boolean;
+}
+
+export interface DesktopWsEndpoint {
+  port: number;
+  token: string;
+}
+
+export interface RdpCapabilitiesEvent {
+  connId: string;
+  displayControl: boolean;
+  clipboard: boolean;
+}
+
+export interface RdpMonitorsClosedEvent {
+  connId: string;
+}
+
+export interface RdpClipboardEvent {
+  connId: string;
+  text: string;
 }
 
 export type RdpConnectResult =
@@ -273,6 +376,42 @@ export type RdpConnectResult =
   | { status: "authFailed"; message: string }
   /** Certificate refused by verification and not the pinned one */
   | ({ status: "certUntrusted" } & TlsCertInfo);
+
+export interface RdpNativeLaunchRequest {
+  host: string;
+  port: number;
+  username: string;
+  domain?: string | null;
+  profileId?: string | null;
+  secret?: string | null;
+  saveSecret?: boolean;
+  jumpProfileId?: string | null;
+  title?: string | null;
+  width?: number;
+  height?: number;
+  scaleFactor?: number;
+  quality?: "lan" | "balanced" | "low";
+  clipboard?: boolean;
+  audio?: boolean;
+  microphone?: boolean;
+  multiMonitor?: boolean;
+  fullscreen?: boolean;
+  autoReconnect?: boolean;
+  sharedFolder?: string | null;
+  security?: "auto" | "nla" | "tls";
+  legacyTls?: boolean;
+  gateway?: string;
+  printers?: boolean;
+  smartcards?: boolean;
+  adminSession?: boolean;
+  startProgram?: string;
+  loadBalanceInfo?: string;
+}
+
+export type RdpNativeLaunchResult =
+  | { status: "launched"; binary: string }
+  | { status: "needSecret" }
+  | { status: "unavailable" };
 
 /** FTPS/FTPES (err.ftp.certUntrusted) or RDP (certUntrusted result) certificate that failed verification */
 export interface TlsCertInfo {
@@ -315,7 +454,7 @@ export interface HostKeyInfo {
 
 export type ConnectResult =
   /** warnings: X11 problems found while connecting (error keys), omitted when empty */
-  | { status: "connected"; connId: string; warnings?: string[] }
+  | { status: "connected"; connId: string; warnings?: string[]; kex?: string }
   /** hop: which hop presented the key; jumpId: the jump host's profile id (hop "jump") */
   | ({ status: "hostKeyUnknown"; hop: Hop; jumpId?: string } & HostKeyInfo)
   | ({ status: "hostKeyChanged"; previousFingerprint: string; hop: Hop; jumpId?: string } & HostKeyInfo)
@@ -409,6 +548,7 @@ export interface ForwardSpec {
 }
 
 export interface ActiveForward {
+  traffic?: [number, number];
   id: string;
   connId: string;
   spec: ForwardSpec;
@@ -443,6 +583,9 @@ export const onTermExit = (cb: (e: TermExitEvent) => void): Promise<UnlistenFn> 
   listen<TermExitEvent>("term-exit", (e) => cb(e.payload));
 export const onSshClosed = (cb: (e: SshClosedEvent) => void): Promise<UnlistenFn> =>
   listen<SshClosedEvent>("ssh-closed", (e) => cb(e.payload));
+export interface SignRequest { id: string; connId: string; host: string; fingerprint: string }
+export const onSshSign = (cb: (e: SignRequest) => void): Promise<UnlistenFn> =>
+  listen<SignRequest>("ssh-sign", (e) => cb(e.payload));
 export interface SshWarningEvent {
   connId: string;
   /** Error key (translated with errorText) */
@@ -456,8 +599,38 @@ export const onVncClipboard = (cb: (e: VncClipboardEvent) => void): Promise<Unli
   listen<VncClipboardEvent>("vnc-clipboard", (e) => cb(e.payload));
 export const onVncClosed = (cb: (e: VncClosedEvent) => void): Promise<UnlistenFn> =>
   listen<VncClosedEvent>("vnc-closed", (e) => cb(e.payload));
+export const onRdpNativeFailed = (cb: (code: number | null) => void): Promise<UnlistenFn> =>
+  listen<number | null>("rdp-native-failed", (e) => cb(e.payload));
 export const onRdpClosed = (cb: (e: RdpClosedEvent) => void): Promise<UnlistenFn> =>
   listen<RdpClosedEvent>("rdp-closed", (e) => cb(e.payload));
+export const onRdpCapabilities = (cb: (e: RdpCapabilitiesEvent) => void): Promise<UnlistenFn> =>
+  listen<RdpCapabilitiesEvent>("rdp-capabilities", (e) => cb(e.payload));
+export const onRdpMonitorsClosed = (cb: (e: RdpMonitorsClosedEvent) => void): Promise<UnlistenFn> =>
+  listen<RdpMonitorsClosedEvent>("rdp-monitors-closed", (e) => cb(e.payload));
+export const onRdpClipboard = (cb: (e: RdpClipboardEvent) => void): Promise<UnlistenFn> =>
+  listen<RdpClipboardEvent>("rdp-clipboard", (e) => cb(e.payload));
+export interface RdpStatsEvent {
+  connId: string;
+  fps: number;
+  wireBytesPerSec: number;
+  codec: string;
+  hwDecode: boolean;
+}
+/** About once a second from a VNC session: updates a second, wire rate, last encoding and quality tier */
+export interface VncStatsEvent {
+  canResize: boolean;
+  connId: string;
+  fps: number;
+  wireBytesPerSec: number;
+  encoding: string;
+  quality: "lossless" | "high" | "low";
+}
+export const onVncStats = (cb: (e: VncStatsEvent) => void): Promise<UnlistenFn> =>
+  listen<VncStatsEvent>("vnc-stats", (e) => cb(e.payload));
+export const onRdpCursor = (cb: (e: RdpCursorEvent) => void): Promise<UnlistenFn> =>
+  listen<RdpCursorEvent>("rdp-cursor", (e) => cb(e.payload));
+export const onRdpStats = (cb: (e: RdpStatsEvent) => void): Promise<UnlistenFn> =>
+  listen<RdpStatsEvent>("rdp-stats", (e) => cb(e.payload));
 export const onTransferProgress = (cb: (e: TransferProgressEvent) => void): Promise<UnlistenFn> =>
   listen<TransferProgressEvent>("transfer-progress", (e) => cb(e.payload));
 /** Number of files found while scanning a folder transfer (the total isn't known yet) */
@@ -542,7 +715,7 @@ export interface ImportResult {
   skipped: string[];
 }
 
-export type SshKeyType = "ed25519" | "rsa-3072" | "rsa-4096" | "ecdsa-p256" | "ecdsa-p384" | "ecdsa-p521";
+export type SshKeyType = "ed25519" | "ed25519-sk" | "ecdsa-sk" | "rsa-3072" | "rsa-4096" | "ecdsa-p256" | "ecdsa-p384" | "ecdsa-p521";
 
 export interface GeneratedKey {
   privatePath: string;
@@ -700,6 +873,8 @@ export const api = {
   trashEmpty: () => invoke<void>("trash_empty"),
 
   // Local activity history (encrypted with the vault key)
+  scrollbackRead: () => invoke<string | null>("scrollback_read"),
+  scrollbackWrite: (text: string | null) => invoke<void>("scrollback_write", { text }),
   historyGet: () => invoke<unknown[]>("history_get"),
   historyAppend: (events: object[]) => invoke<void>("history_append", { events }),
   historyClear: () => invoke<void>("history_clear"),
@@ -722,7 +897,11 @@ export const api = {
     invoke<string>("local_open", { shell, cwd, cols, rows, onData: outputChannel(onOutput) }),
   sshOpenShell: (connId: string, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
     invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput), log }),
+  termControl: (termId: string, control: TermControl) => invoke<void>("term_control", { termId, control }),
   termWrite: (termId: string, data: string) => invoke<void>("term_write", { termId, data }),
+  termZmodemCancel: (termId: string, generation: number) => invoke<void>("term_zmodem_cancel", { termId, generation }),
+  termZmodem: (termId: string, path: string, upload: boolean, generation: number) =>
+    invoke<void>("term_zmodem", { termId, path, upload, generation }),
   termWriteRaw: (termId: string, data: number[]) => invoke<void>("term_write_raw", { termId, data }),
   /**
    * Flow control: bytes processed by xterm (the local terminal pauses reading at 4 MiB of unacknowledged data).
@@ -747,6 +926,7 @@ export const api = {
   /** needInteractive answers; the result is a ConnectResult again (connected, new question, authFailed …) */
   sshAuthRespond: (pendingId: string, responses: string[]) =>
     invoke<ConnectResult>("ssh_auth_respond", { pendingId, responses }),
+  sshSignReply: (id: string, allow: boolean) => invoke<void>("ssh_sign_reply", { id, allow }),
   sshAuthCancel: (pendingId: string) => invoke<void>("ssh_auth_cancel", { pendingId }),
 
   knownHostsList: () => invoke<KnownHost[]>("known_hosts_list"),
@@ -763,14 +943,16 @@ export const api = {
 
   // Local file system (dual-pane file manager)
   fsHome: () => invoke<string>("fs_home"),
-  fsList: (path: string) => invoke<FileEntry[]>("fs_list", { path }),
+  fsUploadSize: (paths: string[]) => invoke<number>("fs_upload_size", { paths }),
+  sftpAvailable: (connId: string, path: string) => invoke<number | null>("sftp_available", { connId, path }),
+  fsList: (path: string, strict = false) => invoke<FileEntry[]>("fs_list", { path, ...(strict && { strict }) }),
   fsMkdir: (path: string) => invoke<void>("fs_mkdir", { path }),
   fsRename: (from: string, to: string) => invoke<void>("fs_rename", { from, to }),
   fsRemove: (path: string, recursive: boolean) => invoke<void>("fs_remove", { path, recursive }),
   /** Recycle Bin / Trash; does not fall back to permanent deletion on failure */
   fsTrash: (paths: string[]) => invoke<void>("fs_trash", { paths }),
   /** Does not overwrite what exists at the target */
-  fsCopy: (from: string, to: string) => invoke<void>("fs_copy", { from, to }),
+  fsCopy: (from: string, to: string, preserveLinks = false) => invoke<void>("fs_copy", { from, to, ...(preserveLinks && { preserveLinks }) }),
   fsReadText: (path: string) => invoke<string>("fs_read_text", { path }),
   /** Image preview: base64 of a local file up to 5 MiB (like sftpReadBytes) */
   fsReadBytes: (path: string) => invoke<string>("fs_read_bytes", { path }),
@@ -808,10 +990,10 @@ export const api = {
   /** File or folder (recursive). Progress: transfer-progress event */
   /** resume: continues if the partial file (`.part`) is smaller than the source; the partial file is kept on error/pause */
   /** policy: rule for same-named files inside when the folder lands on an existing folder */
-  sftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, resume = false, policy?: FolderPolicy) =>
-    invoke<void>("sftp_download", { connId, remotePath, localPath, transferId, resume, policy }),
-  sftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, resume = false, policy?: FolderPolicy) =>
-    invoke<void>("sftp_upload", { connId, localPath, remotePath, transferId, resume, policy }),
+  sftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, resume = false, policy?: FolderPolicy, preserveLinks = false) =>
+    invoke<void>("sftp_download", { connId, remotePath, localPath, transferId, resume, policy, ...(preserveLinks && { preserveLinks }) }),
+  sftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, resume = false, policy?: FolderPolicy, preserveLinks = false) =>
+    invoke<void>("sftp_upload", { connId, localPath, remotePath, transferId, resume, policy, ...(preserveLinks && { preserveLinks }) }),
   /** Server-to-server (Remote A -> Remote B) streaming copy through memory without writing to the local disk */
   sftpRemoteCopy: (
     srcConnId: string,
@@ -820,7 +1002,8 @@ export const api = {
     dstPath: string,
     transferId: string,
     resume = false,
-  ) => invoke<void>("sftp_remote_copy", { srcConnId, srcPath, dstConnId, dstPath, transferId, resume }),
+    preserveLinks = false,
+  ) => invoke<void>("sftp_remote_copy", { srcConnId, srcPath, dstConnId, dstPath, transferId, resume, ...(preserveLinks && { preserveLinks }) }),
   /** Stops and deletes the partial file; the transfer returns with "err.sftp.cancelled" */
   sftpDragPrepare: (id: string, names: string[]) => invoke<string>("sftp_drag_prepare", { id, names }),
   sftpDragStart: (id: string, names: string[]) => invoke<void>("sftp_drag_start", { id, names }),
@@ -914,17 +1097,17 @@ export const api = {
   webdavConnect: (req: WebDavConnectRequest) => invoke<WebDavConnectResult>("webdav_connect", { req }),
   webdavDisconnect: (connId: string) => invoke<void>("webdav_disconnect", { connId }),
   webdavHome: (connId: string) => invoke<string>("webdav_home", { connId }),
-  webdavList: (connId: string, path: string) => invoke<FileEntry[]>("webdav_list", { connId, path }),
+  webdavList: (connId: string, path: string) => invoke<{ entries: FileEntry[]; available: number | null; used: number | null; etags: Record<string, string> }>("webdav_list", { connId, path }),
   webdavMkdir: (connId: string, path: string) => invoke<void>("webdav_mkdir", { connId, path }),
   webdavDelete: (connId: string, path: string) => invoke<void>("webdav_delete", { connId, path }),
   webdavRename: (connId: string, from: string, to: string) => invoke<void>("webdav_rename", { connId, from, to }),
-  webdavReadText: (connId: string, path: string) => invoke<string>("webdav_read_text", { connId, path }),
-  webdavWriteText: (connId: string, path: string, content: string) =>
-    invoke<void>("webdav_write_text", { connId, path, content }),
+  webdavReadText: (connId: string, path: string) => invoke<[string, string | null]>("webdav_read_text", { connId, path }),
+  webdavWriteText: (connId: string, path: string, content: string, etag?: string) =>
+    invoke<string | null>("webdav_write_text", { connId, path, content, etag }),
   webdavDownload: (connId: string, remotePath: string, localPath: string, transferId: string) =>
     invoke<void>("webdav_download", { connId, remotePath, localPath, transferId }),
-  webdavUpload: (connId: string, localPath: string, remotePath: string, transferId: string) =>
-    invoke<void>("webdav_upload", { connId, localPath, remotePath, transferId }),
+  webdavUpload: (connId: string, localPath: string, remotePath: string, transferId: string, etag?: string) =>
+    invoke<void>("webdav_upload", { connId, localPath, remotePath, transferId, etag }),
 
   // SSH key generator and ssh-copy-id
   sshKeygen: (name: string, passphrase?: string | null, keyType: SshKeyType = "ed25519") =>
@@ -935,8 +1118,8 @@ export const api = {
   serialPorts: () => invoke<string[]>("serial_ports"),
   serialOpen: ({ port, baud, profileId: _profileId, ...settings }: SerialTarget, onOutput: (data: Uint8Array) => void, log?: AutoLog) =>
     invoke<string>("serial_open", { port, baud, settings, onData: outputChannel(onOutput), ...(log ? { log } : {}) }),
-  telnetOpen: (host: string, port: number, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
-    invoke<string>("telnet_open", { host, port, cols, rows, onData: outputChannel(onOutput), log }),
+  telnetOpen: (host: string, port: number, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog, options?: Profile["telnet"]) =>
+    invoke<string>("telnet_open", { host, port, screen: { cols, rows, options }, onData: outputChannel(onOutput), log }),
 
   // External URL opener (http/https only)
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
@@ -946,8 +1129,12 @@ export const api = {
 
   // SFTP image preview, remote search and archiving
   sftpReadBytes: (connId: string, path: string) => invoke<string>("sftp_read_bytes", { connId, path }),
+  sshChecksum: (connId: string, remotePath: string, localPath: string) =>
+    invoke<{ remote: string; local: string }>("ssh_checksum", { connId, remotePath, localPath }),
+  ftpChecksum: (connId: string, remotePath: string, localPath: string) =>
+    invoke<{ remote: string; local: string }>("ftp_checksum", { connId, remotePath, localPath }),
   sshRemoteFind: (connId: string, dir: string, query: string) =>
-    invoke<string[]>("ssh_remote_find", { connId, dir, query }),
+    invoke<{ paths: string[]; truncated: boolean }>("ssh_remote_find", { connId, dir, query }),
   sshRemoteArchive: (connId: string, dir: string, names: string[], archiveName: string) =>
     invoke<void>("ssh_remote_archive", { connId, dir, names, archiveName }),
   sshRemoteExtract: (connId: string, archivePath: string, destDir: string) =>
@@ -965,9 +1152,17 @@ export const api = {
   vncPointer: (connId: string, x: number, y: number, buttons: number) =>
     invoke<void>("vnc_pointer", { connId, x, y, buttons }),
   vncKey: (connId: string, keysym: number, down: boolean) => invoke<void>("vnc_key", { connId, keysym, down }),
+  vncSetClipboard: (connId: string, enabled: boolean) => invoke<void>("vnc_set_clipboard", { connId, enabled }),
+  vncTrustCert: (host: string, port: number, fingerprint: string) => invoke<void>("vnc_trust_cert", { host, port, fingerprint }),
   vncClipboard: (connId: string, text: string) => invoke<void>("vnc_clipboard", { connId, text }),
+  vncResize: (connId: string, width: number, height: number) => invoke<void>("vnc_resize", { connId, width, height }),
   vncRequestRefresh: (connId: string, full: boolean) => invoke<void>("vnc_request_refresh", { connId, full }),
   vncSetViewOnly: (connId: string, viewOnly: boolean) => invoke<void>("vnc_set_view_only", { connId, viewOnly }),
+  /** Fixes the VNC image quality; null follows the link speed again */
+  vncSetQuality: (connId: string, quality: VncStatsEvent["quality"] | null) =>
+    invoke<void>("vnc_set_quality", { connId, quality }),
+  vncAttach: (connId: string, onFrame: (data: Uint8Array) => void) =>
+    invoke<void>("vnc_attach", { connId, onFrame: outputChannel(onFrame) }),
 
   // RDP remote desktop
   rdpConnect: (req: RdpConnectRequest, onFrame: (data: Uint8Array) => void) =>
@@ -975,11 +1170,84 @@ export const api = {
   rdpTrustCert: (host: string, port: number, fingerprint: string) =>
     invoke<void>("rdp_trust_cert", { host, port, fingerprint }),
   rdpDisconnect: (connId: string) => invoke<void>("rdp_disconnect", { connId }),
-  rdpPointer: (connId: string, x: number, y: number, buttons: number, wheelDelta: number) =>
-    invoke<void>("rdp_pointer", { connId, x, y, buttons, wheelDelta }),
+  rdpPointer: (connId: string, x: number, y: number, buttons: number, wheelDelta: number, wheelX?: number) =>
+    invoke<void>("rdp_pointer", { connId, x, y, buttons, wheelDelta, ...(wheelX ? { wheelX } : {}) }),
   rdpKey: (connId: string, scancode: number, extended: boolean, down: boolean) =>
     invoke<void>("rdp_key", { connId, scancode, extended, down }),
+  rdpUnicodeKey: (connId: string, ch: string, down: boolean) =>
+    invoke<void>("rdp_unicode_key", { connId, ch, down }),
+  rdpTypeText: (connId: string, text: string) => invoke<void>("rdp_type_text", { connId, text }),
+  rdpTypeStoredSecret: (connId: string, profileId: string | null, host: string, port: number, username: string) =>
+    invoke<boolean>("rdp_type_stored_secret", { connId, profileId, host, port, username }),
+  rdpLockAndDisconnect: (connId: string) => invoke<void>("rdp_lock_and_disconnect", { connId }),
+  rdpSyncLocks: (connId: string, scrollLock: boolean, numLock: boolean, capsLock: boolean) =>
+    invoke<void>("rdp_sync_locks", { connId, scrollLock, numLock, capsLock }),
+  rdpReleaseAll: (connId: string) => invoke<void>("rdp_release_all", { connId }),
+  rdpResize: (connId: string, width: number, height: number, scaleFactor?: number) =>
+    invoke<void>("rdp_resize", { connId, width, height, ...(scaleFactor !== undefined ? { scaleFactor } : {}) }),
+  rdpSetMonitors: (connId: string, monitors: RdpMonitorInput[]) =>
+    invoke<void>("rdp_set_monitors", { connId, monitors }),
+  rdpClipboardSend: (connId: string, text: string) => invoke<void>("rdp_clipboard_send", { connId, text }),
+  rdpSetClipboard: (connId: string, enabled: boolean) => invoke<void>("rdp_set_clipboard", { connId, enabled }),
+  rdpSetAudioMuted: (connId: string, muted: boolean) => invoke<void>("rdp_set_audio_muted", { connId, muted }),
   rdpSetViewOnly: (connId: string, viewOnly: boolean) => invoke<void>("rdp_set_view_only", { connId, viewOnly }),
+  rdpAttach: (connId: string, onFrame: (data: Uint8Array) => void) =>
+    invoke<void>("rdp_attach", { connId, onFrame: outputChannel(onFrame) }),
+  rdpRepaint: (connId: string) => invoke<void>("rdp_repaint", { connId }),
+  rdpSetOutputVisible: (connId: string, visible: boolean) => invoke<void>("rdp_set_output_visible", { connId, visible }),
+  rdpEmbeddedEngine: () => invoke<"FreeRDP 3" | "IronRDP">("rdp_embedded_engine"),
+  rdpWsAttach: (connId: string) => invoke<DesktopWsEndpoint>("rdp_ws_attach", { connId }),
+  rdpAddMirror: (
+    connId: string,
+    mirrorId: string,
+    onFrame: (data: Uint8Array) => void,
+    region?: { x: number; y: number; w: number; h: number },
+  ) =>
+    invoke<void>("rdp_add_mirror", { connId, mirrorId, ...(region ? { region } : {}), onFrame: outputChannel(onFrame) }),
+  rdpRemoveMirror: (connId: string, mirrorId: string) => invoke<void>("rdp_remove_mirror", { connId, mirrorId }),
+  rdpRepaintMirror: (connId: string, mirrorId: string) => invoke<void>("rdp_repaint_mirror", { connId, mirrorId }),
+  desktopListMonitors: () => invoke<MonitorInfo[]>("desktop_list_monitors"),
+  desktopFullscreenMonitor: (monitorIndex: number) => invoke<void>("desktop_fullscreen_monitor", { monitorIndex }),
+  desktopOpenMonitorWindow: (opts: {
+    connId: string;
+    monitorIndex: number;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    offsetX: number;
+    offsetY: number;
+    viewW: number;
+    viewH: number;
+    protected: boolean;
+    keyboardGrab: boolean;
+    unicodeInput: boolean;
+    viewOnly: boolean;
+  }) => invoke<string>("desktop_open_monitor_window", opts),
+  desktopCloseMonitorWindows: (connId: string) => invoke<void>("desktop_close_monitor_windows", { connId }),
+  desktopSetKeyboardGrab: (grab: boolean) => invoke<void>("desktop_set_keyboard_grab", { grab }),
+  desktopClipboardRead: () => invoke<string>("desktop_clipboard_read"),
+  desktopClipboardWrite: (text: string) => invoke<void>("desktop_clipboard_write", { text }),
+  desktopClipboardWritePng: (dataBase64: string) => invoke<void>("desktop_clipboard_write_png", { dataBase64 }),
+  desktopDefaultCaptureDir: () => invoke<string>("desktop_default_capture_dir"),
+  desktopResolveCapturePath: (kind: "screenshot" | "recording", filename: string, customDir?: string) =>
+    invoke<string>("desktop_resolve_capture_path", { kind, filename, ...(customDir ? { customDir } : {}) }),
+  desktopSaveBytes: (path: string, dataBase64: string) => invoke<void>("desktop_save_bytes", { path, dataBase64 }),
+  desktopRecordOpen: (path: string) => invoke<string>("desktop_record_open", { path }),
+  desktopRecordWrite: (id: string, chunk: ArrayBuffer) =>
+    invoke<void>("desktop_record_write", chunk, { headers: { "x-record-id": id } }),
+  desktopRecordClose: (id: string) => invoke<void>("desktop_record_close", { id }),
+  rdpSyncOsClipboard: (connId: string) => invoke<boolean>("rdp_sync_os_clipboard", { connId }),
+  rdpRecordStart: (connId: string, path: string) => invoke<void>("rdp_record_start", { connId, path }),
+  rdpRecordStop: (connId: string) => invoke<void>("rdp_record_stop", { connId }),
+  wolWake: (mac: string, broadcast?: string, port?: number) =>
+    invoke<void>("wol_wake", {
+      mac,
+      ...(broadcast !== undefined ? { broadcast } : {}),
+      ...(port !== undefined ? { port } : {}),
+    }),
+  rdpNativeAvailable: () => invoke<string | null>("rdp_native_available"),
+  rdpNativeLaunch: (req: RdpNativeLaunchRequest) => invoke<RdpNativeLaunchResult>("rdp_native_launch", { req }),
 
   /** Downloads a remote file to a temp folder and opens it in the local editor; uploads back on every save. editor null = system default */
   externalEditLocal: (path: string, editor: string | null) => invoke<void>("external_edit_local", { path, editor }),
@@ -990,3 +1258,22 @@ export const api = {
   /** Stops watching and deletes the temp file */
   externalEditStop: (editId: string) => invoke<void>("external_edit_stop", { editId }),
 };
+
+export function grabDesktopKeyboard(onFailure: (e: unknown) => void): () => void {
+  const kb = (navigator as { keyboard?: { lock: (keys: string[]) => Promise<void>; unlock: () => void } }).keyboard;
+  let active = true;
+  void api.desktopSetKeyboardGrab(true).catch(async (e) => {
+    if (!active) return;
+    try {
+      if (!kb?.lock) throw e;
+      await kb.lock(["AltLeft", "AltRight", "Tab", "MetaLeft", "MetaRight", "Escape", "F4"]);
+    } catch {
+      if (active) onFailure(e);
+    }
+  });
+  return () => {
+    active = false;
+    void api.desktopSetKeyboardGrab(false).catch(() => {});
+    kb?.unlock?.();
+  };
+}

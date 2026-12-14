@@ -52,7 +52,7 @@ built with Tauri 2 (Rust) and Svelte 5.
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/port-forwards-dark.png"><img alt="Port forwarding view with local, dynamic SOCKS5 and remote tunnels" src="docs/screenshots/port-forwards-dark.png"></a>
+      <a href="docs/screenshots/port-forwards-dark.png"><img alt="Port forwarding view with local, dynamic SOCKS5 and remote tunnels and their traffic counters" src="docs/screenshots/port-forwards-dark.png"></a>
       <p align="center"><b>Port forwarding</b>: <code>-L</code>, <code>-R</code> and SOCKS5 <code>-D</code></p>
     </td>
     <td width="50%" valign="top">
@@ -71,9 +71,13 @@ built with Tauri 2 (Rust) and Svelte 5.
     </td>
   </tr>
   <tr>
-    <td colspan="2" align="center" valign="top">
-      <a href="docs/screenshots/remote-desktop-dark.png"><img alt="VNC remote desktop tab connected through the bastion-eu SSH jump host, with Fit scaling, view-only and special-key controls" src="docs/screenshots/remote-desktop-dark.png" width="50%"></a>
-      <p align="center"><b>Remote desktop</b> (VNC / RDP) through an SSH jump host</p>
+    <td width="50%" align="center" valign="top">
+      <a href="docs/screenshots/remote-desktop-dark.png"><img alt="Linux desktop connected over TigerVNC, with the session info popover showing Tight encoding, image quality and queue counters" src="docs/screenshots/remote-desktop-dark.png"></a>
+      <p align="center"><b>VNC</b> · live session stats</p>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <a href="docs/screenshots/rdp-session-dark.png"><img alt="New RDP session dialog with resolution, DPI scale, engine, quality and security settings, and the More options section with RD Gateway, start program and admin session" src="docs/screenshots/rdp-session-dark.png"></a>
+      <p align="center"><b>RDP</b> · display and session settings</p>
     </td>
   </tr>
 </table>
@@ -90,18 +94,19 @@ built with Tauri 2 (Rust) and Svelte 5.
 - Automatic per-profile session logs with optional timestamps.
 - **Images for AI agents over SSH**: paste a clipboard image into an SSH pane and it is uploaded to the server's `/tmp`, with its path pasted for the agent to open; the files are removed when the connection closes.
 - **Keyword highlighting** (off by default): color words or regex matches in the output, with optional notifications when a background tab matches.
+- **Shell integration and ZMODEM**: jump between commands with `Ctrl+Shift+Up` / `Ctrl+Shift+Down` (OSC 133), see progress (OSC 9;4) on tabs, and send or receive single files with ZMODEM in local and SSH terminals.
 
 ### Files
 
-- SFTP side panel next to the shell (with automatic **SCP fallback** for devices without an SFTP subsystem), or a full local ↔ remote dual-pane file manager with folder comparison, synchronized browsing and bookmarks.
+- SFTP side panel next to the shell (with automatic **SCP fallback** for devices without an SFTP subsystem), or a full local ↔ remote dual-pane file manager with folder comparison, a **sync preview**, synchronized browsing and bookmarks.
 - Standalone FTP, FTPS and FTPES, S3 / S3-compatible (AWS, MinIO, …) and WebDAV / WebDAVS connections.
-- Resumable transfer queue with parallel and speed limits, conflict rules and automatic retry of temporary errors.
+- Resumable transfer queue with parallel and speed limits, conflict rules and automatic retry of temporary errors; interrupted transfers are offered again on restart, SFTP / FTP transfers can be verified with **SHA-256**, and large SFTP uploads can use up to four channels.
 - Folder follow (OSC 7), external editor round-trip, built-in text editor, remote find, archive / extract and recursive `chmod` / `chown`.
 
 ### Connections
 
 - Password, private key, OpenSSH certificates, SSH agent (including FIDO2 / YubiKey hardware keys via `ssh-agent`) and keyboard-interactive / 2FA, with optional TOTP autofill.
-- ProxyJump chains, custom ProxyCommand (`cloudflared`, AWS SSM, `nc`), HTTP CONNECT and SOCKS5 proxies, local / remote / dynamic port forwarding.
+- ProxyJump chains, custom ProxyCommand (`cloudflared`, AWS SSM, `nc`), HTTP CONNECT and SOCKS5 proxies, local / remote / dynamic (SOCKS5 and HTTP CONNECT) port forwarding with live traffic counters.
 - X11 forwarding (`-X` / `-Y`); on Windows with an X server such as VcXsrv or X410.
 - Strict `known_hosts` verification with a built-in Known Hosts manager.
 - Session groups (nested), favorites, color tags, reusable SSH identity presets, tag-aware snippet ranking, quick connect (`user@host:port`, `ssh …`, `vnc://`, `rdp://`, `s3://`, `webdav://`), CLI arguments (`--profile`, `--sftp`, `--local`, `ssh user@host`) and OS protocol handlers (`ssh://`, `sftp://`, `telnet://`; `ftp://`, `ftps://` and `ftpes://` links are accepted as arguments), tab restore.
@@ -110,6 +115,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 ### Remote desktop
 
 - **VNC and RDP** tabs, directly or through an SSH jump host, with Fit / 1:1 scaling, view-only mode, special keys, screenshots and fullscreen.
+- **RDP across monitors**: one window per local monitor; remote windows can be dragged from one monitor to another.
 
 <details>
 <summary><b>Full feature reference</b></summary>
@@ -119,44 +125,58 @@ built with Tauri 2 (Rust) and Svelte 5.
 - **Tabs and split panes**: drag-to-reorder tabs, grid and main + stack layouts up to 3×3, per-pane local shells or SSH profiles, zoom a pane, move focus with the keyboard.
 - **Multi-exec**: broadcast input to the selected panes; hidden panes never receive broadcast input.
 - **Local shells**: any shell listed in `/etc/shells` (`zsh`, `bash`, `fish`, …) on Linux and macOS, or PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and WSL distributions on Windows, with a configurable default shell. On Windows, the installer ships Microsoft's ConPTY so mouse input reaches TUI apps (vim, tmux, htop).
-- **Serial and Telnet**: serial ports with data bits, parity, stop bits and flow control; Telnet sessions as terminal tabs.
+- **Serial and Telnet**: serial ports with custom baud rates, data bits, parity (Mark / Space on Linux and Windows), stop bits, flow control, Linux `by-id` paths, reconnect, hex view, line ending choice, local echo and line controls; Telnet sessions as terminal tabs with TTYPE, NEW-ENVIRON USER and RFC 2217 options, and AYT, IP and BRK in the terminal menu.
+- **Shell integration (OSC 133)**: `Ctrl+Shift+Up` / `Ctrl+Shift+Down` jump between commands, the last command's output can be copied, and failed commands are marked.
+- **Terminal extras**: tabs show OSC 9;4 progress; OSC 9 / OSC 777 notifications, Unicode grapheme clusters and Sixel / iTerm2 images are opt-in; apps that support mode 2031 are told when the theme changes.
+- **ZMODEM**: local and SSH terminals detect ZMODEM requests; press the button and pick a single file. CRC-16, files under 4 GiB; a download never replaces an existing file.
 - **Session logs**: record any session by hand (plain text or raw ANSI), or turn on automatic logging per SSH / Telnet profile: every connection is written to its own `<session name>_<date>_<time>.log` in a configurable folder, with an optional `[YYYY-MM-DD HH:MM:SS]` prefix per line.
 - **Keyword highlighting** (off by default): rules of words or regexes color matches in terminal output, with defaults for errors, warnings and success. A rule can also send a desktop notification when new output matches in a background tab. Copied text, logs and recordings stay unchanged.
 - **Clipboard**: optional Windows-style `Ctrl+C` / `Ctrl+V` (on by default on Windows), copy on select, middle-click paste, multi-line paste confirmation (skipped when the program uses bracketed paste), opt-in OSC 52 clipboard access for remote tmux / vim, and pasting clipboard images into SSH panes as uploaded files for AI agents on the server.
-- **Sessions**: groups and nested groups (`Staging/DB`), multi-select move and delete, sorting by name or recent use, quick connect (`host`, `host:port`, or an `ssh -p … -i … user@host` command), and tab restore on startup (can be turned off).
+- **Sessions**: groups and nested groups (`Staging/DB`), multi-select move and delete, sorting by name or recent use, quick connect (`host`, `host:port`, or an `ssh -p … -i … user@host` command), and tab restore on startup (can be turned off), optionally with the previous terminal output encrypted locally.
 - **Command palette**: `Ctrl+K` / `Ctrl+Shift+P` for sessions, tabs, terminal actions and transfers.
-- **Snippets**: reusable commands stored in the encrypted vault; run or paste them with one click.
+- **Snippets**: reusable commands stored in the encrypted vault; run or paste them with one click, or send a command draft to selected tabs or to tabs by profile tag.
 - **Themes and languages**: dark, light or follow the system; six terminal color schemes; English, Turkish, German, French, Spanish, Portuguese (BR), Russian, Indonesian, Simplified Chinese and Arabic (RTL).
 
 #### SSH
 
 - **Authentication**: password, private key (with passphrase; read from a file or optionally stored encrypted in the vault), OpenSSH user certificates, SSH agent, and keyboard-interactive / 2FA prompts, with optional TOTP (RFC 6238) autofill per profile.
 - **ProxyJump and proxies**: jump / bastion hosts with per-hop authentication and host key verification, a custom ProxyCommand per profile (`%h`, `%p`, `%r`), HTTP CONNECT and SOCKS5 proxies (optional username and password).
-- **Host keys**: strict `known_hosts` validation with SHA-256 fingerprints, key-change warnings, `@revoked` enforcement and a Known Hosts manager.
+- **Host keys**: strict `known_hosts` validation with SHA-256 fingerprints, key-change warnings, `@revoked` enforcement, host certificates checked against `@cert-authority` entries and a Known Hosts manager. The toolbar shows the key exchange algorithm and whether it is post-quantum.
 - **Import**: `~/.ssh/config` (including `Include`, port forwards and ProxyCommand), FileZilla (`sitemanager.xml`), MobaXterm (`.mxtsessions` / `MobaXterm.ini`, read automatically on Windows), PuTTY / KiTTY (`.reg` export) and WinSCP (`WinSCP.ini`). FileZilla and MobaXterm FTP sites and MobaXterm Telnet sessions are imported too.
 - **X11 forwarding**: per-profile `-X` (untrusted cookie from `xauth`) or `-Y` (trusted), also through ProxyJump; the server only gets a random fake cookie. Windows has no built-in X server: install one such as VcXsrv or X410 (configurable X11 display, default `127.0.0.1:0.0`); trusted mode is preselected there because those servers usually ship without `xauth`. On Linux, X servers listening only on the abstract socket (such as WSLg) are reached too.
-- **Keys**: generate Ed25519, RSA or ECDSA keys in the app and install the public key on a server (`ssh-copy-id`).
-- **Per-profile options**: agent forwarding, compression, keep-alive, auto-reconnect, startup commands, auto-start tunnels, color tags and favorites.
+- **Keys**: generate Ed25519, RSA or ECDSA keys in the app and install the public key on a server (`ssh-copy-id`). FIDO2 keys can be generated through OpenSSH; load them into the SSH agent to connect.
+- **Duplicate tab**: an SSH tab can be duplicated over the same connection.
+- **Per-profile options**: agent forwarding (every signature request needs confirmation), compression, keep-alive, auto-reconnect, startup commands, auto-start tunnels, color tags and favorites.
 - **Dual-stack connect**: SSH, proxy, Telnet and FTP connections use Happy Eyeballs (RFC 8305), so a host with a broken IPv6 route falls back to IPv4 quickly.
 
 #### SFTP, FTP, S3, WebDAV and file manager
 
-- **Protocols**: SFTP over SSH, plus standalone FTP / FTPS / FTPES (passive or active mode chosen per server, or active mode forced per profile; parallel transfers over pooled connections), S3 / S3-compatible storage (custom endpoint and region, optional bucket, path-style addressing for MinIO and self-hosted servers) and WebDAV / WebDAVS (optional base path).
+- **Protocols**: SFTP over SSH, plus standalone FTP / FTPS / FTPES (passive or active mode chosen per server, or active mode forced per profile; parallel transfers over pooled connections), S3 / S3-compatible storage (custom endpoint and region, optional bucket, path-style addressing for MinIO and self-hosted servers) and WebDAV / WebDAVS (optional base path). FTP profiles can use Latin-1 file names.
 - **Layouts**: side panel next to the shell, or a local ↔ remote dual-pane file manager with folder comparison, synchronized browsing and bookmarks.
+- **Sync preview**: compare folders including subfolders and copy local → remote or remote → local; deleting extra items on an SFTP target needs a separate confirmation.
 - **Folder follow (OSC 7)**: the panel follows the terminal's working directory, and you can `cd` the terminal from the file tree.
 - **External editor round-trip**: open remote files in your local editor; saved changes are detected and uploaded back, with an optional diff review.
 - **Remote tools**: remote find, archive and extract, server-to-server copy, recursive `chmod` / `chown`, a syntax-highlighted text editor (with **Save with sudo** for files you cannot write), and local file operations (create, rename, cut / copy / paste, delete to Recycle Bin / Trash).
-- **Transfer queue**: resumable uploads and downloads (SFTP and FTP), per-connection parallel limits, speed limits, overwrite / newer-only / rename / resume / skip rules, automatic retry of temporary server errors, plain-language error explanations with per-file failure lists, and drag-and-drop. On Windows, remote files can be dragged straight to Explorer or the desktop.
+- **Transfer queue**: resumable uploads and downloads (SFTP and FTP), per-connection parallel limits, speed limits, overwrite / newer-only / rename / resume / skip rules, automatic retry of temporary server errors, plain-language error explanations with per-file failure lists, and drag-and-drop. On Windows, remote files can be dragged straight to Explorer or the desktop. Interrupted transfers of saved profiles are queued again on restart after confirmation (uploads start over; the delete step of a move is not restored).
+- **Integrity checks**: compare SHA-256 checksums after SFTP and FTP / FTPS transfers. The SFTP server needs `sha256sum` or `shasum`; the FTP server needs the `HASH` command with SHA-256.
+- **Large SFTP uploads**: SSH profiles can use one, two or four SFTP channels for single files of 64 MiB or more (default one; resumed files continue on one channel). SFTP calls `fsync` before replacing a file when the server supports it, and compatibility mode uses smaller packets and one channel. Safe relative symbolic links can be preserved in local and SFTP copies.
+- **S3 and WebDAV**: S3 retries temporary errors, deletes in batches and uploads and copies large files in parts; saved HTTPS profiles can use local AWS credentials after confirmation. WebDAV checks ETags and transfers modification times where the server supports it, uploads large new files to Nextcloud in chunks, and does not overwrite a target that appeared during a move. SFTP and WebDAV show free space.
+- **Limit notices**: the S3 listing limit, truncated remote find results and SFTP file names that cannot be decoded are reported.
 
 #### Networking and monitoring
 
-- **Port forwarding**: local (`-L`), remote (`-R`) and dynamic SOCKS5 (`-D`) tunnels from a dedicated view; tunnels can be saved to a profile and started automatically.
+- **Port forwarding**: local (`-L`), remote (`-R`) and dynamic (`-D`, SOCKS5 and HTTP CONNECT) tunnels from a dedicated view with live traffic counters; tunnels can be saved to a profile and started automatically.
 - **Server stats**: a status bar with CPU, load, memory, network throughput, uptime, logged-in users, disk usage and listening TCP ports with **one-click `-L` port forwarding** for connected Linux servers, plus Containers (Docker / Podman) and Services (systemd) tabs with one-click shell and log commands.
 
 #### Remote desktop
 
-- **VNC**: RFB 3.8 with password authentication; send the local clipboard and refresh the screen from the toolbar.
-- **RDP**: TLS with Network Level Authentication and an optional Windows domain; untrusted certificates are pinned by SHA-256 fingerprint after you confirm them, like FTPS.
+- **VNC**: Tight, JPEG and ZRLE encodings. With a lossy quality the screen is refreshed losslessly once it stops changing, so text stays sharp. When the server advertises single-screen resizing, pick the resolution from the toolbar. Receiving the remote clipboard is a setting; sending local text is a separate toolbar action.
+- **Securing VNC**: turn on *Require TLS* in the profile (VeNCrypt 0.2, X509Vnc or X509None) or use an SSH jump host. Classic VNC password authentication does not encrypt the screen traffic. On first connect, verify the server's SHA-256 fingerprint through an independent channel. When TLS is required or a certificate was pinned before, the app never falls back to plain text.
+- **RDP**: the Linux DEB, RPM and Arch packages use FreeRDP 3 when a compatible version is installed and fall back to IronRDP when the bridge cannot be loaded. Session info shows the active engine. Microphone and folder redirection need FreeRDP; view-only mode redirects neither.
+- **RDP profiles (FreeRDP 3)**: security protocol (automatic, NLA only, TLS only), legacy TLS for Windows 7 / Server 2008, RD Gateway (signs in with the session credentials), printer and smart card redirection, admin (console) session, start program and load balance info. These options are also read from and written to `.rdp` files; importing one that sets a gateway, start program or device redirection shows a reminder to review it.
+- **Multi-monitor RDP**: the session starts with the local monitor layout, so servers without Display Control (Windows 7, some xrdp setups) also get one window per monitor. A session that no tab, preview, recording or monitor window shows asks the server to pause frames.
+- **Remote desktop settings**: invert scroll direction, and experimental GPU H.264 decoding for FreeRDP (off by default; FreeRDP's own compositor is the stable path).
+- **Session info** shows P50, P95 and P99 of the time from input to the next painted frame over the last 256 samples; it is not a network round-trip measurement. Received, applied and dropped counts refer to display queue messages, and one frame can span several messages.
 - **SSH jump host**: VNC and RDP connections can be tunnelled through a saved SSH profile in memory, without opening a local port.
 - **Toolbar**: Fit / 1:1 scaling, view-only mode (enforced in the backend), special keys (Ctrl+Alt+Del, Super / Win), screenshot to PNG and fullscreen. `Ctrl+Alt+Home` releases the keyboard.
 
@@ -262,6 +282,7 @@ You can move it to a folder of your choice (for example a synced directory you c
 | `Ctrl+Alt+Arrow` | Move focus between panes |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / paste in the terminal |
 | `Ctrl+Shift+F` | Search in the terminal |
+| `Ctrl+Shift+Up` / `Ctrl+Shift+Down` | Jump to the previous / next command (shells with OSC 133 marks) |
 | `Ctrl+B` | Toggle the sidebar (outside the terminal) |
 | `Ctrl+Shift+B` | Toggle the SFTP side panel on SSH tabs; the sidebar on other tabs |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Bigger / smaller / reset terminal font |

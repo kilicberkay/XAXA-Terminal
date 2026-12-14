@@ -1,5 +1,6 @@
 // SFTP/FTP transfer queue: at most settings.transferParallel transfers run at once per connection;
 // progress comes from the transfer-progress event.
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { canPause } from "../components/fm/capabilities";
@@ -11,6 +12,20 @@ import { notifyTransfer } from "./notify";
 import { settings } from "./settings.svelte";
 import { errorText, dismiss, toast, toasts } from "./toast.svelte";
 import { classify, failedItems, kindTitle, RETRY_DELAYS, type ErrorKind, type FailedItem } from "./transferErrors";
+
+export async function compareChecksum(protocol: "ftp" | "sftp", connId: string, remotePath: string, localPath?: string): Promise<void> {
+  try {
+    const local = localPath ?? await openDialog({ title: tr("fm.checksum"), multiple: false, directory: false });
+    if (!local) return;
+    toast(tr("fm.checksumRunning", { name: remotePath }));
+    const checksum = protocol === "ftp" ? api.ftpChecksum : api.sshChecksum;
+    const result = await checksum(connId, remotePath, local);
+    const match = result.remote === result.local;
+    toast(tr(match ? "fm.checksumMatch" : "fm.checksumMismatch", { name: remotePath }), match ? "success" : "error");
+  } catch (err) {
+    toast(`${remotePath}: ${errorText(err)}`, "error");
+  }
+}
 
 export type TransferStatus = "queued" | "running" | "paused" | "done" | "error" | "cancelled";
 export type TransferDirection = "upload" | "download" | "remote";
@@ -40,6 +55,8 @@ export interface Transfer {
   /** FTP transfer: one transfer per connection */
   ftp?: boolean;
   /** Remote file protocol for this transfer (defaults to "ftp" if ftp is true, else "sftp") */
+  etag?: string;
+  preserveLinks?: boolean;
   protocol?: "sftp" | "ftp" | "s3" | "webdav";
   /** Rule applied to existing files inside a folder transfer onto an existing folder */
   policy?: FtpConflict;
@@ -61,6 +78,53 @@ export interface Transfer {
   retried?: number;
   /** Parent folder transfer id when created by retryFailedItems */
   parentId?: string;
+}
+
+type PendingTransfer = Pick<Transfer, "direction" | "from" | "to" | "policy" | "etag" | "preserveLinks"> & {
+  profile: string;
+  target?: string;
+  protocol: NonNullable<Transfer["protocol"]>;
+};
+
+export function pendingTransfers(profileFor: (conn: string) => string | undefined): PendingTransfer[] {
+  const saved: PendingTransfer[] = [];
+  for (const t of transfers) {
+    if (t.status !== "queued" && t.status !== "paused" && t.status !== "running" && t.retryAt === null) continue;
+    const profile = profileFor(t.connId);
+    const target = t.dstConnId ? profileFor(t.dstConnId) : undefined;
+    if (!profile || (t.direction === "remote" && !target)) continue;
+    const { direction, from, to, policy, etag, preserveLinks } = t;
+    saved.push({ profile, target, direction, from, to, policy, etag, preserveLinks, protocol: t.protocol ?? (t.ftp ? "ftp" : "sftp") });
+  }
+  return saved;
+}
+
+export function readPending(raw: string | null): PendingTransfer[] {
+  if (!raw) return [];
+  try {
+    const rows = JSON.parse(raw);
+    if (!Array.isArray(rows)) return [];
+    const path = (v: unknown) => typeof v === "string" && /^(?:\/|[a-z]:[\\/]|\\\\)/i.test(v)
+      && !/[\0\r\n]/.test(v) && !v.split(/[\\/]/).includes("..");
+    return rows.filter((x) => x && typeof x.profile === "string" && path(x.from) && path(x.to)
+      && ["ftp", "sftp", "webdav", "s3"].includes(x.protocol)
+      && (x.direction === "upload" || x.direction === "download"
+        || (x.direction === "remote" && x.protocol === "sftp" && typeof x.target === "string"))
+      && (x.policy === undefined || ["overwrite", "skip", "newer"].includes(x.policy))
+      && (x.preserveLinks === undefined || typeof x.preserveLinks === "boolean")
+      && (x.etag === undefined || typeof x.etag === "string"));
+  } catch {
+    return [];
+  }
+}
+
+export function restoreTransfer(item: PendingTransfer, connId: string, dstConnId?: string) {
+  const { direction, from, to, protocol, policy, etag, preserveLinks } = item;
+  if (direction === "remote" && !dstConnId) return;
+  const name = to.split(/[\\/]/).pop() || to;
+  // Yeniden başlatmada kaynak silme işlemi tekrarlanmaz. Kullanıcı yolları gözden geçirip aktarımı sürdürür.
+  enqueue({ connId, dstConnId, direction, from, to, name, protocol, policy, etag, preserveLinks: preserveLinks === true, ftp: protocol === "ftp",
+    resume: direction === "download" && protocol === "sftp" }, undefined, true);
 }
 
 /** Rust ends a paused transfer with this error: not counted as a failure */
@@ -207,7 +271,7 @@ function listenProgress(): Promise<unknown> {
 }
 
 export function enqueue(
-  t: Pick<Transfer, "connId" | "dstConnId" | "direction" | "from" | "to" | "name" | "ftp" | "protocol" | "policy" | "skippedByPolicy" | "parentId"> & { resume?: boolean },
+  t: Pick<Transfer, "connId" | "dstConnId" | "direction" | "from" | "to" | "name" | "ftp" | "protocol" | "etag" | "preserveLinks" | "policy" | "skippedByPolicy" | "parentId"> & { resume?: boolean },
   onDone?: () => void,
   held = false,
 ): Transfer {
@@ -215,7 +279,7 @@ export function enqueue(
   if (!held) markBatch(t.dstConnId && t.dstConnId !== t.connId ? [t.connId, t.dstConnId] : [t.connId]);
   const id = crypto.randomUUID();
   const index = transfers.length;
-  transfers.push({ resume: false, ...t, id, status: held ? "paused" : "queued", done: 0, total: 0, current: "", error: null, startedAt: 0, resumedDone: 0, rate: 0, attempt: 0, retryAt: null });
+  transfers.push({ resume: false, ...t, preserveLinks: t.preserveLinks ?? settings.preserveLinks, id, status: held ? "paused" : "queued", done: 0, total: 0, current: "", error: null, startedAt: 0, resumedDone: 0, rate: 0, attempt: 0, retryAt: null });
   if (onDone) onFinish.set(id, onDone);
   pump();
   return transfers[index];
@@ -229,6 +293,13 @@ const destKey = (t: Transfer): string =>
 
 /** Whether the transfer uses this connection as source or target */
 const usesConn = (t: Transfer, connId: string): boolean => t.connId === connId || t.dstConnId === connId;
+
+export function mirrorBlocked(connId: string): boolean {
+  return transfers.some((job) =>
+    (usesConn(job, connId) || job.direction === "download") &&
+    (job.status === "running" || job.status === "queued" || job.status === "paused" || job.retryAt !== null));
+}
+
 
 // The backend rejects transfer commands while the vault is locked; the queue waits so it doesn't fail
 let held = false;
@@ -291,14 +362,14 @@ async function run(t: Transfer): Promise<void> {
       if (t.direction === "upload") await api.s3Upload(t.connId, t.from, t.to, t.id);
       else await api.s3Download(t.connId, t.from, t.to, t.id);
     } else if (proto === "webdav") {
-      if (t.direction === "upload") await api.webdavUpload(t.connId, t.from, t.to, t.id);
+      if (t.direction === "upload") await api.webdavUpload(t.connId, t.from, t.to, t.id, t.etag);
       else await api.webdavDownload(t.connId, t.from, t.to, t.id);
-    } else if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id, t.resume, t.policy);
+    } else if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id, t.resume, t.policy, t.preserveLinks);
     else if (t.direction === "remote") {
       // A remote copy without a target connection must not fall back to a download
       if (!t.dstConnId) throw new Error("dstConnId missing");
-      await api.sftpRemoteCopy(t.connId, t.from, t.dstConnId, t.to, t.id, t.resume);
-    } else await api.sftpDownload(t.connId, t.from, t.to, t.id, t.resume, t.policy);
+      await api.sftpRemoteCopy(t.connId, t.from, t.dstConnId, t.to, t.id, t.resume, t.preserveLinks);
+    } else await api.sftpDownload(t.connId, t.from, t.to, t.id, t.resume, t.policy, t.preserveLinks);
     t.status = "done";
     if (t.total) t.done = t.total;
     notifyTransfer(t.name, tr("settings.notifyTransfer"));
@@ -475,7 +546,7 @@ export function retryFailedItems(id: string, rels?: string[]): void {
   const onDone = onFinish.get(t.id);
   for (const { rel } of picked) {
     const { connId, dstConnId, direction, ftp, protocol, policy } = t;
-    enqueue({ connId, dstConnId, direction, ftp, protocol, policy, from: below(t.from, rel), to: below(t.to, rel), name: rel, parentId: t.id }, onDone);
+    enqueue({ connId, dstConnId, direction, ftp, protocol, policy, from: below(t.from, rel), to: below(t.to, rel), name: rel, preserveLinks: t.preserveLinks, parentId: t.id }, onDone);
   }
   t.retried = (t.retried ?? 0) + picked.length;
   const left = items.filter((i) => !picked.includes(i));

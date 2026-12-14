@@ -519,6 +519,7 @@ fn local_open_sync<R: Runtime>(
     let out = app.state::<Terminals>().output(&id, on_data);
 
     let log_id = id.clone();
+    let log_output = out.clone();
     let reader_handle = handle.clone();
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     // PTY reads are mostly line-sized; they are merged on a separate thread so each one is not a separate IPC message.
@@ -531,7 +532,7 @@ fn local_open_sync<R: Runtime>(
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     // Written once the entry is read: if the process exits while waiting on flow control, finished closes the entry, so the queued tail is not lost.
-                    crate::session_log::tee(&log_id, &buf[..n]);
+                    log_output.log(&log_id, &buf[..n]);
                     if chunk_tx.send(buf[..n].to_vec()).is_err() {
                         break;
                     }

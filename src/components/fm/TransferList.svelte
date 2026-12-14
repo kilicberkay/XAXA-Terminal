@@ -24,6 +24,7 @@
     canPauseTransfer,
     cancelTransfer,
     clearTransfers,
+    compareChecksum,
     isAutoPaused,
     moveTransfer,
     pauseAll,
@@ -416,6 +417,11 @@
       if (x.error) items.push({ label: t("fmTransfers.copyError"), icon: "copy", sep: true, run: () => void copy(errorText(x.error ?? "")) });
       items.push({ label: t("fmTransfers.copySource"), icon: "copy", sep: !x.error, run: () => void copy(x.from) });
       items.push({ label: t("fmTransfers.copyTarget"), icon: "copy", run: () => void copy(x.to) });
+      const protocol = x.protocol ?? (x.ftp ? "ftp" : "sftp");
+      if (x.status === "done" && x.direction !== "remote" && (protocol === "sftp" || protocol === "ftp") && x.files === undefined) {
+        const [remote, local] = x.direction === "upload" ? [x.to, x.from] : [x.from, x.to];
+        items.push({ label: t("fm.checksum"), icon: "check", run: () => void compareChecksum(protocol, x.connId, remote, local) });
+      }
       if (canReveal(x)) items.push({ label: t("fmTransfers.reveal"), icon: "folder", run: () => reveal(x) });
     }
     const removable = sel.filter(isFinished);

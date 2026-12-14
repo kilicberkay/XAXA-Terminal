@@ -238,6 +238,18 @@ describe("connected", () => {
     expect(tab.connId).toBe("ftp1");
   });
 
+  it("VNC sertifikasını yalnız onaydan sonra kaydeder ve TLS ile yeniden dener", async () => {
+    const info = { host: "vnc.example.com", port: 5900, fingerprint: Array(32).fill("AB").join(":"), reason: "unknownCa", previous: "" };
+    const results = [{ status: "certUntrusted", ...info }, { status: "connected", connId: "v1", width: 800, height: 600, name: "vnc" }];
+    a.io.handlers.vnc_connect = () => results.shift();
+    a.io.handlers.vnc_trust_cert = () => null;
+    const opened = a.openProfile({ ...jump, protocol: "vnc", vncTls: true, host: info.host, port: info.port });
+    await reply({ type: "tlsCert", info }, true);
+    await opened;
+    expect(a.io.of("vnc_trust_cert")).toEqual([{ host: info.host, port: info.port, fingerprint: info.fingerprint }]);
+    expect(a.io.of("vnc_connect")).toMatchObject([{req:{ tls: true }}, {req:{ tls: true }}]);
+  });
+
   it("an untrusted RDP certificate is pinned only after the fingerprint prompt, then the connect is retried", async () => {
     const fp = Array(32).fill("AB").join(":");
     const old = Array(32).fill("CD").join(":");
@@ -272,6 +284,68 @@ describe("connected", () => {
     expect(a.io.of("rdp_trust_cert")).toHaveLength(1);
     expect(a.io.of("rdp_connect")).toHaveLength(3);
     expect(tab.connId).toBe("r1");
+  });
+
+  it("RDP profiles pass the FreeRDP 3 options to both engines and the monitor layout at connect", async () => {
+    const advanced = {
+      rdpGateway: "gw.example.com:8443",
+      rdpPrinters: true,
+      rdpSmartcards: true,
+      rdpAdminSession: true,
+      rdpStartProgram: "notepad.exe",
+      rdpLoadBalanceInfo: "tsv://MS Terminal Services Plugin.1.Pool",
+    };
+    const sent = {
+      gateway: "gw.example.com:8443",
+      printers: true,
+      smartcards: true,
+      adminSession: true,
+      startProgram: "notepad.exe",
+      loadBalanceInfo: "tsv://MS Terminal Services Plugin.1.Pool",
+    };
+    const rdp: Profile = { ...jump, id: "r", protocol: "rdp", host: "192.0.2.30", port: 3389, rdpMultiMonitor: true, ...advanced };
+    a.app.profiles = [rdp];
+    a.io.handlers.desktop_list_monitors = () => [
+      { index: 0, name: "A", x: -1920, y: 0, width: 1920, height: 1080, scaleFactor: 1, isPrimary: false },
+      { index: 1, name: "B", x: 0, y: 0, width: 2560, height: 1440, scaleFactor: 1.5, isPrimary: true },
+    ];
+    a.io.handlers.rdp_connect = () => ({ status: "connected", connId: "r1", width: 4480, height: 1440, name: "rdp" });
+    await a.openProfile(rdp);
+    const req = a.io.of("rdp_connect")[0]!.req as Record<string, unknown>;
+    expect(req).toMatchObject(sent);
+    expect(req.monitors).toEqual([
+      { left: -1920, top: 0, width: 1920, height: 1080, isPrimary: false, scaleFactor: 100 },
+      { left: 0, top: 0, width: 2560, height: 1440, isPrimary: true, scaleFactor: 150 },
+    ]);
+    // Asked again at every connect, never kept in the tab's request
+    expect(a.app.tabs[0]!.rdpReq).not.toHaveProperty("monitors");
+    expect(a.app.tabs[0]!.rdpConnectMonitors).toBe(true);
+
+    // A tab reconnecting in the background does not take the layout (it would not open monitor windows)
+    const bg = a.app.tabs[0]!;
+    a.app.activeId = "other";
+    await a.connectRdpTab(bg);
+    expect(a.io.of("rdp_connect").at(-1)!.req).not.toHaveProperty("monitors");
+    expect(bg.rdpConnectMonitors).toBe(false);
+    a.app.activeId = bg.id;
+
+    // A single monitor sends no layout
+    a.io.handlers.desktop_list_monitors = () => [{ index: 0, name: "A", x: 0, y: 0, width: 1920, height: 1080, scaleFactor: 1, isPrimary: true }];
+    await a.openProfile(rdp);
+    expect(a.io.of("rdp_connect")).toHaveLength(3);
+    expect(a.io.of("rdp_connect")[2]!.req).not.toHaveProperty("monitors");
+
+    a.io.handlers.rdp_native_launch = () => ({ status: "launched", binary: "/usr/bin/xfreerdp3" });
+    await a.openProfile({ ...rdp, rdpEngine: "freerdp" });
+    expect(a.io.of("rdp_native_launch")[0]!.req).toMatchObject(sent);
+  });
+
+  it("rdpMonitorInputs makes the first monitor primary when none is flagged", () => {
+    const mon = (x: number) => ({ index: x, name: "M", x, y: 0, width: 1280, height: 1024, scaleFactor: 0, isPrimary: false });
+    expect(a.rdpMonitorInputs([mon(0), mon(1280)]).map((m) => [m.isPrimary, m.scaleFactor])).toEqual([
+      [true, 100],
+      [false, 100],
+    ]);
   });
 
   it("an FTP disconnect pauses the queue and Reconnect moves it to the new connection", async () => {
@@ -881,6 +955,16 @@ describe("own-connection tabs (S3, WebDAV, VNC, RDP)", () => {
 
 describe("remote desktop close events", () => {
   const desk = { status: "connected", width: 800, height: 600, name: "desk" };
+
+  it.each(["vnc", "rdp"] as const)("%s bağlantı sonucu gelmeden kapanırsa kapalı kalır", async kind => {
+    a.io.handlers[kind + "_connect"] = () => {
+      a.handleDesktopClosed(kind, { connId: "erken", reason: "err.sftp.timeout" });
+      return { ...desk, connId: "erken" };
+    };
+    await a.openProfile({ ...jump, protocol: kind, port: kind === "vnc" ? 5900 : 3389 });
+    expect(a.tabStatus(a.app.tabs[0]!)).toBe("closed");
+    expect(a.app.tabs[0]!.lastError).toBe("The remote command timed out.");
+  });
 
   it.each(["vnc", "rdp"] as const)("%s: only its own tabs close; a reason is shown, a clean close and stale events are not", async (kind) => {
     const results = [{ ...desk, connId: "x1" }, { ...desk, connId: "x2" }];

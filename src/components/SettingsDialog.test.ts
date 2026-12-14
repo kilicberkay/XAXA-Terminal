@@ -39,6 +39,8 @@ beforeEach(() => {
   updates.available = null;
   updates.checking = false;
   updates.dialogOpen = false;
+  updates.phase = "idle";
+  updates.newer = null;
   toasts.length = 0;
   vi.mocked(check).mockReset();
   vi.mocked(openFile).mockReset();
@@ -47,6 +49,14 @@ beforeEach(() => {
 afterEach(() => clearMocks());
 
 describe("SettingsDialog", () => {
+  it("sekme geri yükleme kapalıyken çıktı seçeneği devre dışı kalır", async () => {
+    settings.restoreTabs = false;
+    render(SettingsDialog);
+    expect(sw("Restore previous terminal output").disabled).toBe(true);
+    await fireEvent.click(sw("Restore tabs"));
+    expect(sw("Restore previous terminal output").disabled).toBe(false);
+  });
+
   it("language picker: system language (en) and languages with a dictionary; the choice updates the setting and html lang", async () => {
     render(SettingsDialog);
     const select = screen.getByLabelText("Language") as HTMLSelectElement;
@@ -108,6 +118,7 @@ describe("SettingsDialog", () => {
 
   it.each([
     ["General", "Restore tabs", "restoreTabs"],
+    ["General", "Restore previous terminal output", "restoreScrollback"],
     ["General", "Reconnect when dropped", "autoReconnect"],
     ["Terminal", "Blinking cursor", "cursorBlink"],
     ["Terminal", "Copy on select", "copyOnSelect"],
@@ -397,6 +408,7 @@ describe("SettingsDialog", () => {
     const group = screen.getByRole("region", { name: "Sessions" });
     expect(within(group).getAllByRole("switch").map((s) => s.getAttribute("aria-describedby"))).toEqual([
       "st-restoreTabs-help",
+      "st-restoreScrollback-help",
       "st-autoReconnect-help",
       "st-confirmCloseTab-help",
     ]);
@@ -659,6 +671,20 @@ describe("SettingsDialog — updates", () => {
     await flush();
     expect(status().textContent).toContain("New version available: v9.9.9");
     expect(updates.dialogOpen).toBe(true);
+  });
+
+  it("update awaiting restart: a newer release is not shown as the available one", async () => {
+    updates.available = { version: "9.9.9" } as Update;
+    updates.phase = "installed";
+    vi.mocked(check).mockResolvedValueOnce({ version: "10.0.0" } as Update);
+    render(SettingsDialog);
+    await openCat("About & Updates");
+    await fireEvent.click(btn("Check now"));
+    await flush();
+    expect(status().textContent).toContain(
+      "Update installed. Restart to apply it. A newer version (v10.0.0) is also available; it will be offered after the restart.",
+    );
+    expect(status().textContent).not.toContain("New version available");
   });
 
   it("error: shows a toast and clears the previous result text", async () => {
