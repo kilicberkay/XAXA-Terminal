@@ -900,3 +900,60 @@ fn portable_mode_keeps_versions_in_the_data_folder() {
     assert_eq!(v.versions_dir(), t.0.join("data").join("versions"));
     assert!(t.0.join("data/versions").join(INDEX).exists());
 }
+
+#[test]
+fn eviction_counts_a_session_from_its_last_save() {
+    let t = temp();
+    let v = created(&t);
+    // VERSIONS_MAX_PER_FILE sessions on one file; the first one is saved again last
+    let mut all = Vec::new();
+    for i in 0..VERSIONS_MAX_PER_FILE as u64 {
+        all.push(
+            v.versions_put(input(&format!("s{i}"), "/same", "b", "a"), NOW + i)
+                .unwrap()
+                .id,
+        );
+    }
+    v.versions_put(input("s0", "/same", "a", "c"), NOW + 100)
+        .unwrap();
+    // One more session: the oldest by last save (s1) goes, not s0
+    let extra = v
+        .versions_put(input("new", "/same", "c", "d"), NOW + 101)
+        .unwrap();
+    let kept = ids(&v, NOW + 101);
+    assert_eq!(kept.len(), VERSIONS_MAX_PER_FILE);
+    assert!(kept.contains(&all[0]));
+    assert!(!kept.contains(&all[1]));
+    assert_eq!(kept.last(), Some(&extra.id));
+    assert_eq!(texts(&v, &all[0], NOW + 101), ("b".into(), "c".into()));
+}
+
+#[test]
+fn debug_output_never_shows_file_contents() {
+    let t = temp();
+    let v = created(&t);
+    let m = v
+        .versions_put(
+            input(
+                "s1",
+                "/etc/app.env",
+                "API_KEY=fake-before\n",
+                "API_KEY=fake-after\n",
+            ),
+            NOW,
+        )
+        .unwrap();
+    let got = v.versions_get(&m.id, NOW).unwrap();
+    let shown = format!("{got:?} {got:#?}");
+    assert!(shown.contains("/etc/app.env"), "{shown}");
+    assert!(
+        !shown.contains("fake-before") && !shown.contains("fake-after"),
+        "{shown}"
+    );
+    // Neither the index nor a blob holds the texts in the clear
+    for entry in fs::read_dir(v.versions_dir()).unwrap().flatten() {
+        let bytes = fs::read(entry.path()).unwrap();
+        assert!(!bytes.windows(11).any(|w| w == b"fake-before"));
+        assert!(!bytes.windows(10).any(|w| w == b"fake-after"));
+    }
+}

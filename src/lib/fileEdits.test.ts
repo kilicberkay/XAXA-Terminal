@@ -279,6 +279,59 @@ describe("restoreFile", () => {
     expect(puts()).toEqual([]);
   });
 
+  it("WebDAV: a fresh read's ETag guards the write; a change since the review writes nothing", async () => {
+    let server = "port=3\n";
+    a.io.handlers.webdav_read_text = () => [server, "e7"];
+    a.io.handlers.webdav_write_text = () => "e8";
+    expect(await f.restoreFile(entry(), version({ protocol: "webdav" }), "c1", { current: "port=2\r\n", state: "same" })).toBe(false);
+    expect(a.io.of("webdav_write_text")).toEqual([]);
+    expect(restores()).toEqual([]);
+    expect(puts()).toEqual([]);
+    server = "port=2\r\n";
+    expect(await f.restoreFile(entry(), version({ protocol: "webdav" }), "c1", { current: "port=2\r\n", state: "same" })).toBe(true);
+    expect(a.io.of("webdav_write_text")).toEqual([{ connId: "c1", path: PATH, content: "port=1\r\n", etag: "e7" }]);
+    expect(restores()).toHaveLength(1);
+  });
+
+  it("WebDAV: the server's ETag conflict while writing writes nothing", async () => {
+    a.io.handlers.webdav_read_text = () => ["port=2\r\n", "e7"];
+    a.io.handlers.webdav_write_text = () => Promise.reject("err.editor.conflict");
+    expect(await f.restoreFile(entry(), version({ protocol: "webdav" }), "c1", { current: "port=2\r\n", state: "same" })).toBe(false);
+    expect(restores()).toEqual([]);
+    expect(puts()).toEqual([]);
+  });
+
+  it("WebDAV missing: created only if it is still missing (empty ETag expectation)", async () => {
+    a.io.handlers.webdav_write_text = () => "e1";
+    expect(await f.restoreFile(entry(), version({ protocol: "webdav" }), "c1", { current: null, state: "missing" })).toBe(true);
+    expect(a.io.of("webdav_write_text")).toEqual([{ connId: "c1", path: PATH, content: "port=1\r\n", etag: "" }]);
+    expect(puts()[0]).toMatchObject({ before: "", after: "port=1\r\n", protocol: "webdav" });
+  });
+
+  for (const protocol of ["ftp", "s3"] as const) {
+    it(`${protocol.toUpperCase()} missing: a file created after the review is a change, nothing written`, async () => {
+      a.io.handlers[`${protocol}_read_text`] = () => "created meanwhile\n";
+      expect(await f.restoreFile(entry(), version({ protocol }), "c1", { current: null, state: "missing" })).toBe(false);
+      expect(a.io.of(`${protocol}_write_text`)).toEqual([]);
+    });
+  }
+
+  // BUG: fileEdits.ts restoreFile passes no baseline to the SFTP write for a "missing" file (seen.current ?? undefined),
+  // so a file created on the server while the Restore dialog was open is overwritten without a check. FTP/S3 re-read
+  // and WebDAV creates only if still missing; SFTP should refuse too. Unskip when fixed.
+  it.skip("SFTP missing: a file created after the review is not overwritten", async () => {
+    let server: string | null = "created meanwhile\n";
+    a.io.handlers.sftp_read_text = () => server;
+    a.io.handlers.sftp_list = () => [{ name: "app.conf", kind: "file" }];
+    a.io.handlers.sftp_write_text = ({ content, expectedBaseline }) => {
+      if (expectedBaseline !== undefined && expectedBaseline !== server) return Promise.reject("err.editor.conflict");
+      server = content as string;
+    };
+    expect(await f.restoreFile(entry(), version({ protocol: "sftp" }), "c1", { current: null, state: "missing" })).toBe(false);
+    expect(server).toBe("created meanwhile\n");
+    expect(restores()).toEqual([]);
+  });
+
   it("a restore is kept as a new version (before = the replaced text) with a history.restore entry that can be undone", async () => {
     expect(await f.restoreFile(entry(), version({ protocol: "sftp" }), "c1", { current: "port=9\n", state: "changed" })).toBe(true);
     expect(puts()).toMatchObject([{ protocol: "sftp", host: HOST, path: PATH, before: "port=9\n", after: "port=1\r\n", eol: "lf", bom: false, sudo: false }]);
