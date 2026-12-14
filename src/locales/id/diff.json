@@ -1,0 +1,9 @@
+{
+  "diff.summary": "Baris ditambahkan: {added}, dihapus: {removed}",
+  "diff.unchanged": {
+    "other": "{count} baris tidak berubah"
+  },
+  "diff.expand": "Tampilkan baris yang tidak berubah",
+  "diff.tooLarge": "Terlalu banyak perubahan untuk ditampilkan",
+  "diff.noEol": "Tidak ada baris baru di akhir file"
+}

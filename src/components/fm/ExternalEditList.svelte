@@ -7,7 +7,7 @@
   import Icon from "../Icon.svelte";
   import ConfirmDialog from "../ConfirmDialog.svelte";
   import Modal from "../Modal.svelte";
-  import { reviewLines } from "./util";
+  import DiffView from "./DiffView.svelte";
 
   let { connId }: { connId?: string } = $props();
 
@@ -21,36 +21,9 @@
   let discard = $state<ExternalEdit | null>(null);
   let discardOpen = $state(false);
   let request = 0;
-  let leftPane: HTMLElement | undefined = $state();
-  let rightPane: HTMLElement | undefined = $state();
-  let syncingScroll = false;
   const conflict = $derived(preview !== null && preview.remote !== null && preview.remote !== preview.baseline);
   const noChanges = $derived(preview !== null && !conflict && !preview.issue && preview.remote != null && preview.draft === preview.baseline);
   const canSave = $derived(!busy && !conflict && preview?.remote != null && preview.draft !== preview.baseline);
-  const comparison = $derived(preview && reviewLines(preview.remote ?? preview.baseline, preview.draft));
-
-  function syncScroll(side: "left" | "right", el: HTMLElement) {
-    if (syncingScroll) return;
-    const other = side === "left" ? rightPane : leftPane;
-    if (!other) return;
-    syncingScroll = true;
-    other.scrollTop = el.scrollTop;
-    other.scrollLeft = el.scrollLeft;
-    queueMicrotask(() => {
-      syncingScroll = false;
-    });
-  }
-
-  function bindPane(side: "left" | "right") {
-    return (el: HTMLElement) => {
-      if (side === "left") leftPane = el;
-      else rightPane = el;
-      return () => {
-        if (side === "left" && leftPane === el) leftPane = undefined;
-        if (side === "right" && rightPane === el) rightPane = undefined;
-      };
-    };
-  }
 
   $effect(() => {
     if (app.vault === "locked") {
@@ -170,35 +143,6 @@
   </section>
 {/if}
 
-{#snippet textPane(side: "left" | "right", title: string, text: string, lines: { text: string; changed: boolean }[] | undefined, added: boolean)}
-  <section aria-label={title} class="min-w-0 overflow-hidden rounded-lg border border-line bg-page">
-    <h3 class="border-b border-line bg-surface px-3 py-2 text-xs font-medium text-fg-2">{title}</h3>
-    {#if lines}
-      <div
-        class="max-h-[45vh] overflow-auto py-2 font-mono text-xs"
-        dir="ltr"
-        {@attach bindPane(side)}
-        onscroll={(e) => syncScroll(side, e.currentTarget)}
-      >
-        {#each lines as line, i (i)}
-          <div class="flex min-w-max {line.changed ? (added ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger') : ''}">
-            <span aria-hidden="true" class="w-10 shrink-0 select-none pe-2 text-end tabular-nums text-muted">{i + 1}</span>
-            <span class="w-4 shrink-0 select-none">{line.changed ? (added ? '+' : '−') : ''}</span>
-            <span class="whitespace-pre pe-3">{line.text || ' '}</span>
-          </div>
-        {/each}
-      </div>
-    {:else}
-      <pre
-        dir="ltr"
-        class="max-h-[45vh] overflow-auto p-3 text-xs"
-        {@attach bindPane(side)}
-        onscroll={(e) => syncScroll(side, e.currentTarget)}
-      >{text}</pre>
-    {/if}
-  </section>
-{/snippet}
-
 <Modal bind:open title={t("fmEditor.reviewTitle")} width="max-w-5xl" onclose={closeReview}>
   {#if selected}
     <p dir="auto" class="mb-3 break-all font-mono text-xs text-muted">{selected.remotePath}</p>
@@ -209,15 +153,12 @@
     </p>
   {/if}
   {#if preview}
-    {#if !comparison}
-      <p class="mb-3 rounded-lg border border-warn-line bg-warn-soft p-3 text-sm text-warn-fg">
-        {t("fmEditor.reviewTooLarge")}
-      </p>
-    {/if}
-    <div class="grid gap-3 md:grid-cols-2">
-      {@render textPane("left", t(preview.remote === null ? "fmEditor.reviewBaseline" : "fmEditor.reviewRemote"), preview.remote ?? preview.baseline, comparison?.oldLines, false)}
-      {@render textPane("right", t("fmEditor.reviewDraft"), preview.draft, comparison?.newLines, true)}
-    </div>
+    <DiffView
+      before={preview.remote ?? preview.baseline}
+      after={preview.draft}
+      beforeLabel={t(preview.remote === null ? "fmEditor.reviewBaseline" : "fmEditor.reviewRemote")}
+      afterLabel={t("fmEditor.reviewDraft")}
+    />
     {#if conflict}
       <details class="mt-3">
         <summary class="cursor-pointer text-sm text-fg-2">{t("fmEditor.reviewBaseline")}</summary>

@@ -8,6 +8,7 @@
   import Icon from "../Icon.svelte";
   import { fileCapabilities, remoteFs, type FileProtocol } from "./capabilities";
   import { highlightLines, languageOf, type Lang } from "./highlight";
+  import { detectEol, restoreEol, toLf } from "./util";
 
   let {
     open = $bindable(false),
@@ -37,8 +38,11 @@
   let backdropDown = false;
   let textarea: HTMLTextAreaElement | undefined = $state();
   let findInput: HTMLInputElement | undefined = $state();
+  // text: what is edited (LF, no BOM). original: the exact server text, the conflict baseline for saves.
   let text = $state("");
   let original = $state("");
+  const format = $derived(detectEol(original));
+  const clean = $derived(toLf(original));
   let loading = $state(false);
   let saving = $state(false);
   let confirmClose = $state(false);
@@ -62,7 +66,7 @@
     return n;
   }
 
-  const dirty = $derived(text !== original);
+  const dirty = $derived(text !== clean);
   // Close and quit confirmations count connections with unsaved editors
   $effect(() => {
     if (!open || !dirty) return;
@@ -256,7 +260,8 @@
     try {
       const content = await rfs.readText(path);
       if (destroyed || seq !== loadSeq) return;
-      text = original = content;
+      original = content;
+      text = toLf(content);
       await tick();
       if (!destroyed && seq === loadSeq && textarea) {
         textarea.setSelectionRange(0, 0);
@@ -294,7 +299,7 @@
     saveConflict = false;
     sudoPrompt = false;
     sudoError = null;
-    const content = text;
+    const content = restoreEol(text, format);
     try {
       await rfs.writeText(path, content, force ? null : original);
       if (destroyed || seq !== loadSeq) return false;
@@ -327,7 +332,7 @@
     const seq = loadSeq;
     saving = true;
     sudoError = null;
-    const content = text;
+    const content = restoreEol(text, format);
     const pw = sudoPassword || null;
     try {
       await api.sftpWriteTextSudo(connId, path, content, pw);

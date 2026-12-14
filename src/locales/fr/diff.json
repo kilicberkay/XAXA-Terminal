@@ -1,0 +1,11 @@
+{
+  "diff.summary": "Lignes ajoutées : {added}, supprimées : {removed}",
+  "diff.unchanged": {
+    "one": "{count} ligne inchangée",
+    "many": "{count} de lignes inchangées",
+    "other": "{count} lignes inchangées"
+  },
+  "diff.expand": "Afficher les lignes inchangées",
+  "diff.tooLarge": "Trop de modifications pour les afficher",
+  "diff.noEol": "Pas de saut de ligne en fin de fichier"
+}

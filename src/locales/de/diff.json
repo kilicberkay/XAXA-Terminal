@@ -1,0 +1,10 @@
+{
+  "diff.summary": "Zeilen hinzugefügt: {added}, entfernt: {removed}",
+  "diff.unchanged": {
+    "one": "{count} unveränderte Zeile",
+    "other": "{count} unveränderte Zeilen"
+  },
+  "diff.expand": "Unveränderte Zeilen anzeigen",
+  "diff.tooLarge": "Zu viele Änderungen für die Anzeige",
+  "diff.noEol": "Kein Zeilenumbruch am Dateiende"
+}
