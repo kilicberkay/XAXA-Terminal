@@ -516,11 +516,18 @@ impl server::Handler for Conn {
             });
             return Ok(());
         }
+        // run_ssh_exec komutu sh -c ile sarar. Windows test sunucusu yalnız sağlama toplamına izin verir.
+        let checksum = cmd.contains("sha256sum -- ");
+        if (cfg!(windows) && !checksum) || (checksum && !cmd.starts_with("sh -c 'test -f ")) {
+            return session.channel_failure(channel);
+        }
+        let cmd = if checksum {
+            format!("PATH=/usr/bin:/bin:$PATH; {cmd}")
+        } else {
+            cmd
+        };
         #[cfg(windows)]
         let shell = {
-            if !cmd.starts_with("test -f ") {
-                return session.channel_failure(channel);
-            }
             let bash = crate::local::local_shells()
                 .await
                 .unwrap()
