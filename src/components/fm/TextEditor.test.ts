@@ -558,3 +558,150 @@ describe("TextEditor", () => {
     expect(dialog().open).toBe(err.startsWith("err.sftp.tooBig"));
   });
 });
+
+describe("TextEditor: switching to the external editor", () => {
+  const switchBtn = () => screen.queryByRole("button", { name: "Open in external editor" }) as HTMLButtonElement | null;
+  const prompt = () => screen.queryByText("You have unsaved changes. Save them before opening the file in the external editor?");
+
+  async function open(handlers: Record<string, Handler> = {}) {
+    const onOpenExternal = vi.fn();
+    const ipc = mockApi({ sftp_read_text: () => "a=1\n", sftp_write_text: () => null, ...handlers });
+    render(TextEditor, { open: true, connId: "c1", path: PATH, onOpenExternal });
+    await flush();
+    return { ipc, onOpenExternal };
+  }
+
+  it.each([
+    ["sftp", true],
+    ["ftp", false],
+    ["s3", false],
+    ["webdav", false],
+  ] as const)("%s: the toolbar button is there only where external editing is supported", async (protocol, shown) => {
+    mockApi({ sftp_read_text: () => "x", ftp_read_text: () => "x", s3_read_text: () => "x", webdav_read_text: () => ["x", null] });
+    render(TextEditor, { open: true, connId: "c1", path: PATH, protocol });
+    await flush();
+    expect(!!switchBtn()).toBe(shown);
+  });
+
+  it("is visible while the file loads", async () => {
+    mockApi({ sftp_read_text: () => new Promise(() => {}) });
+    render(TextEditor, { open: true, connId: "c1", path: PATH });
+    await flush();
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(switchBtn()).toBeTruthy();
+  });
+
+  it("clean: switches at once, the built-in editor closes", async () => {
+    const { ipc, onOpenExternal } = await open();
+    await fireEvent.click(switchBtn()!);
+    await flush();
+    expect(onOpenExternal).toHaveBeenCalledOnce();
+    expect(dialog().open).toBe(false);
+    expect(prompt()).toBeNull();
+    expect(ipc.called("sftp_write_text")).toBe(false);
+  });
+
+  it("clean, without a parent handler: opens the external editor itself", async () => {
+    const ipc = mockApi({ sftp_read_text: () => "a=1\n", external_edit_open: () => "e1" });
+    render(TextEditor, { open: true, connId: "c1", path: PATH });
+    await flush();
+    await fireEvent.click(switchBtn()!);
+    await flush();
+    expect(ipc.argsOf("external_edit_open")).toEqual([{ connId: "c1", remotePath: PATH, editor: null }]);
+    expect(dialog().open).toBe(false);
+  });
+
+  it("dirty: asks first; nothing is switched, saved or dropped yet", async () => {
+    const { ipc, onOpenExternal } = await open();
+    await edit("a=2\n");
+    await fireEvent.click(switchBtn()!);
+    await flush();
+    expect(prompt()).toBeTruthy();
+    expect(onOpenExternal).not.toHaveBeenCalled();
+    expect(dialog().open).toBe(true);
+    expect(area().value).toBe("a=2\n");
+    expect(ipc.called("sftp_write_text")).toBe(false);
+  });
+
+  it("dirty → Cancel: stays in the built-in editor with the changes", async () => {
+    const { ipc, onOpenExternal } = await open();
+    await edit("a=2\n");
+    await fireEvent.click(switchBtn()!);
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await flush();
+    expect(prompt()).toBeNull();
+    expect(dialog().open).toBe(true);
+    expect(area().value).toBe("a=2\n");
+    expect(dirtyMark()).toBeTruthy();
+    expect(onOpenExternal).not.toHaveBeenCalled();
+    expect(ipc.called("sftp_write_text")).toBe(false);
+  });
+
+  it("dirty → Discard and switch: switches without writing", async () => {
+    const { ipc, onOpenExternal } = await open();
+    await edit("a=2\n");
+    await fireEvent.click(switchBtn()!);
+    await fireEvent.click(screen.getByRole("button", { name: "Discard and switch" }));
+    await flush();
+    expect(onOpenExternal).toHaveBeenCalledOnce();
+    expect(dialog().open).toBe(false);
+    expect(ipc.called("sftp_write_text")).toBe(false);
+    expect(unsavedEditors).toEqual([]);
+  });
+
+  it("dirty → Save and switch: saves, then switches", async () => {
+    const { ipc, onOpenExternal } = await open();
+    await edit("a=2\n");
+    await fireEvent.click(switchBtn()!);
+    await fireEvent.click(screen.getByRole("button", { name: "Save and switch" }));
+    await flush();
+    expect(ipc.argsOf("sftp_write_text")).toEqual([{ connId: "c1", path: PATH, content: "a=2\n", expectedBaseline: "a=1\n" }]);
+    expect(onOpenExternal).toHaveBeenCalledOnce();
+    expect(dialog().open).toBe(false);
+  });
+
+  it("dirty → Save and switch hits a conflict: no switch, the conflict banner takes over, the changes stay", async () => {
+    const { onOpenExternal } = await open({
+      sftp_write_text: () => {
+        throw "err.editor.conflict";
+      },
+    });
+    await edit("a=2\n");
+    await fireEvent.click(switchBtn()!);
+    await fireEvent.click(screen.getByRole("button", { name: "Save and switch" }));
+    await flush();
+    expect(onOpenExternal).not.toHaveBeenCalled();
+    expect(dialog().open).toBe(true);
+    expect(prompt()).toBeNull();
+    expect(screen.getByText("This file changed on the server since you opened it. Reload or overwrite?")).toBeTruthy();
+    expect(area().value).toBe("a=2\n");
+  });
+
+  it("dirty → Save and switch fails: no switch, the error is shown, the changes stay", async () => {
+    const { onOpenExternal } = await open({
+      sftp_write_text: () => {
+        throw "disk full";
+      },
+    });
+    await edit("a=2\n");
+    await fireEvent.click(switchBtn()!);
+    await fireEvent.click(screen.getByRole("button", { name: "Save and switch" }));
+    await flush();
+    expect(onOpenExternal).not.toHaveBeenCalled();
+    expect(dialog().open).toBe(true);
+    expect(toasts.map((t) => t.message)).toContain("disk full");
+    expect(area().value).toBe("a=2\n");
+  });
+
+  it("the close prompt and the switch prompt replace each other", async () => {
+    await open();
+    await edit("a=2\n");
+    await fireEvent.click(switchBtn()!);
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(prompt()).toBeNull();
+    expect(screen.getByText("You have unsaved changes.")).toBeTruthy();
+    await fireEvent.click(switchBtn()!);
+    expect(prompt()).toBeTruthy();
+    expect(screen.queryByText("You have unsaved changes.")).toBeNull();
+  });
+});

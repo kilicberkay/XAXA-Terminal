@@ -47,6 +47,8 @@
   let loading = $state(false);
   let saving = $state(false);
   let confirmClose = $state(false);
+  /** Unsaved changes when "Open in external editor" was pressed: save / discard / cancel before switching */
+  let confirmSwitch = $state(false);
   let saveConflict = $state(false);
   let sudoPrompt = $state(false);
   let sudoPassword = $state("");
@@ -215,6 +217,7 @@
       text = "";
       original = "";
       confirmClose = false;
+      confirmSwitch = false;
       saveConflict = false;
       sudoPrompt = false;
       sudoPassword = "";
@@ -243,6 +246,7 @@
     loading = true;
     saving = false;
     confirmClose = false;
+    confirmSwitch = false;
     saveConflict = false;
     sudoPrompt = false;
     sudoPassword = "";
@@ -417,8 +421,22 @@
   }
 
   function requestClose() {
+    confirmSwitch = false;
     if (dirty) confirmClose = true;
     else open = false;
+  }
+
+  /** The toolbar's "Open in external editor": unsaved changes are never dropped without asking */
+  function requestSwitch() {
+    confirmClose = false;
+    if (dirty && !loading && !loadError) confirmSwitch = true;
+    else handleOpenExternal();
+  }
+
+  async function saveAndSwitch() {
+    if (await save()) handleOpenExternal();
+    // Not saved (conflict, sudo prompt, error): that banner takes over, the editor stays
+    else confirmSwitch = false;
   }
 
   function openFind() {
@@ -543,6 +561,12 @@
         <Icon name="save" size={14} /> {t("fmEditor.save")}
       </button>
     {/if}
+    <!-- A load error shows the same action in the body -->
+    {#if caps.canExternalEdit && !loadError}
+      <button type="button" class="btn btn-sm" title={t("fmEditor.switchExternalTitle")} onclick={requestSwitch}>
+        <Icon name="file" size={14} /> {t("fmMenu.openExternal")}
+      </button>
+    {/if}
     <button type="button" class="btn-icon" aria-label={t("fmEditor.close")} title={t("fmEditor.closeTitle")} onclick={requestClose}>
       <Icon name="x" />
     </button>
@@ -598,6 +622,15 @@
       <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmClose = false)}>{t("common.cancel")}</button>
       <button type="button" class="btn btn-danger btn-sm" onclick={() => (open = false)}>{t("fmEditor.closeWithoutSaving")}</button>
       <button type="button" class="btn btn-primary btn-sm" onclick={async () => (await save()) && (open = false)}>{t("fmEditor.saveAndClose")}</button>
+    </div>
+  {/if}
+
+  {#if confirmSwitch}
+    <div class="flex flex-wrap items-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-sm text-warn-fg" role="alert">
+      <span class="flex-1">{t("fmEditor.switchUnsaved")}</span>
+      <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmSwitch = false)}>{t("common.cancel")}</button>
+      <button type="button" class="btn btn-danger btn-sm" onclick={handleOpenExternal}>{t("fmEditor.discardAndSwitch")}</button>
+      <button type="button" class="btn btn-primary btn-sm" disabled={saving} onclick={() => void saveAndSwitch()}>{t("fmEditor.saveAndSwitch")}</button>
     </div>
   {/if}
 

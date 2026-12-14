@@ -120,6 +120,57 @@ describe("events", () => {
     expect(m.externalEdits[0].message).toBeNull();
   });
 
+  it("conflict: the edit becomes a review edit flagged to open its diff, with an info toast; later drafts keep review", async () => {
+    await ev({ status: "uploading" });
+    await ev({ status: "conflict" });
+    expect(m.externalEdits[0]).toMatchObject({ status: "conflict", review: true, conflict: true, savedAt: null });
+    expect(toasts.at(-1)).toMatchObject({
+      kind: "info",
+      message: "nginx.conf changed on the server, so your edit was not uploaded. Review the differences before saving.",
+    });
+    await ev({ status: "draft" });
+    expect(m.externalEdits[0]).toMatchObject({ status: "draft", review: true });
+  });
+
+  it("a conflict records no file version or history entry", async () => {
+    await ev({ status: "conflict" });
+    expect(io.of("versions_put")).toEqual([]);
+    expect(io.of("history_append")).toEqual([]);
+  });
+
+  it("blocked: stays an auto edit with one info toast, also when re-sent after a failed overwrite; an upload clears it", async () => {
+    await ev({ status: "uploading" });
+    await ev({ status: "blocked" });
+    expect(m.externalEdits[0]).toMatchObject({ status: "blocked", savedAt: null });
+    expect(m.externalEdits[0].review).toBeUndefined();
+    expect(m.externalEdits[0].conflict).toBeUndefined();
+    const blockedToast = "nginx.conf changed on the server. Automatic upload stopped: overwrite the server copy or stop editing.";
+    expect(toasts.map((t) => t.message)).toEqual([blockedToast]);
+    expect(toasts.at(-1)!.kind).toBe("info");
+    await ev({ status: "blocked" });
+    expect(toasts.map((t) => t.message)).toEqual([blockedToast]);
+    // Overwrite: uploading → uploaded
+    await ev({ status: "uploading" });
+    await ev({ status: "uploaded" });
+    expect(m.externalEdits[0].status).toBe("uploaded");
+    // Blocked again later: told again
+    toasts.splice(0);
+    await ev({ status: "blocked" });
+    expect(toasts.map((t) => t.message)).toEqual([blockedToast]);
+  });
+
+  it("overwriteExternal calls external_edit_overwrite; a failure is a toast, never a throw", async () => {
+    io.handlers.external_edit_overwrite = () => null;
+    await m.overwriteExternal("e1");
+    expect(io.of("external_edit_overwrite")).toEqual([{ editId: "e1" }]);
+    io.handlers.external_edit_overwrite = () => {
+      throw "err.editor.reviewMissing";
+    };
+    await expect(m.overwriteExternal("e1")).resolves.toBeUndefined();
+    expect(toasts.at(-1)).toMatchObject({ kind: "error" });
+    expect(toasts.at(-1)!.message).toMatch(/^Couldn't overwrite: /);
+  });
+
   it("closed removes the record from the list; no effect for an unknown id", async () => {
     await ev({ editId: "missing", status: "closed" });
     expect(m.externalEdits).toHaveLength(1);

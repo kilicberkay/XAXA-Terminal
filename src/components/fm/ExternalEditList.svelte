@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { externalEdits, stopExternal, type ExternalEdit } from "../../lib/externalEdits.svelte";
+  import { untrack } from "svelte";
+  import { externalEdits, overwriteExternal, stopExternal, type ExternalEdit } from "../../lib/externalEdits.svelte";
   import { api, type ExternalEditPreview } from "../../lib/api";
   import { app } from "../../lib/app.svelte";
   import { locale, t } from "../../lib/i18n.svelte";
@@ -20,6 +21,8 @@
   let error = $state<string | null>(null);
   let discard = $state<ExternalEdit | null>(null);
   let discardOpen = $state(false);
+  let overwrite = $state<ExternalEdit | null>(null);
+  let overwriteOpen = $state(false);
   let request = 0;
   const conflict = $derived(preview !== null && preview.remote !== null && preview.remote !== preview.baseline);
   const noChanges = $derived(preview !== null && !conflict && !preview.issue && preview.remote != null && preview.draft === preview.baseline);
@@ -29,7 +32,16 @@
     if (app.vault === "locked") {
       if (open) closeReview();
       if (discardOpen) discardOpen = false;
+      if (overwriteOpen) overwriteOpen = false;
     }
+  });
+
+  // An auto upload found the server copy changed: the edit is now a review edit, show its diff once
+  $effect(() => {
+    const x = list.find((e) => e.conflict);
+    if (!x || open || app.vault === "locked") return;
+    delete x.conflict;
+    untrack(() => void loadReview(x));
   });
 
   function closeReview() {
@@ -88,6 +100,8 @@
 
   function statusText(x: ExternalEdit): string {
     if (x.offline) return t("fmEditor.reviewOffline");
+    if (x.status === "conflict") return t("fmEditor.extConflict");
+    if (x.status === "blocked") return t("fmEditor.extBlocked");
     if (x.status === "draft") return t("fmEditor.reviewPending");
     if (x.status === "uploading") return t("fmEditor.extUploading");
     if (x.status === "error") return t("fmEditor.extError", { error: x.message ?? t("fmEditor.extUnknown") });
@@ -111,7 +125,7 @@
             <Icon name="edit" size={14} class="shrink-0 text-muted" />
             <span class="min-w-0 flex-1 truncate text-fg-2" dir="auto" title={x.remotePath}>{x.name}</span>
             <span
-              class="max-w-[50%] shrink-0 truncate {x.status === 'error'
+              class="max-w-[50%] shrink-0 truncate {x.status === 'error' || x.status === 'conflict' || x.status === 'blocked'
                 ? 'text-danger'
                 : x.status === 'uploaded'
                   ? 'text-success'
@@ -126,6 +140,18 @@
               <button type="button" class="btn btn-ghost btn-xs" onclick={() => void loadReview(x)}>
                 {t("fmEditor.reviewInspect")}
               </button>
+            {:else if x.status === "blocked"}
+              <button
+                type="button"
+                class="btn btn-danger-outline btn-xs"
+                aria-label={t("fmEditor.extOverwriteLabel", { name: x.name })}
+                onclick={() => {
+                  overwrite = x;
+                  overwriteOpen = true;
+                }}
+              >
+                {t("fmEditor.extOverwrite")}
+              </button>
             {/if}
             <button
               type="button"
@@ -134,7 +160,7 @@
               title={x.review ? t("fmEditor.reviewDiscardTitle") : t("fmEditor.extStopTitle")}
               onclick={() => stop(x)}
             >
-              {t(x.review ? "fmEditor.reviewDiscard" : "fmEditor.extStop")}
+              {t(x.review ? "fmEditor.reviewDiscard" : x.status === "blocked" ? "fmEditor.extStopEditing" : "fmEditor.extStop")}
             </button>
           </div>
         </li>
@@ -192,4 +218,18 @@
 >
   <p>{t("fmEditor.reviewDiscardConfirm")}</p>
   {#if discard}<p dir="auto" class="mt-2 break-all font-mono text-xs text-muted">{discard.remotePath}</p>{/if}
+</ConfirmDialog>
+
+<ConfirmDialog
+  bind:open={overwriteOpen}
+  title={t("fmEditor.extOverwrite")}
+  action={t("fmEditor.extOverwrite")}
+  onconfirm={() => {
+    if (overwrite) void overwriteExternal(overwrite.editId);
+    overwriteOpen = false;
+  }}
+  onclose={() => (overwrite = null)}
+>
+  <p>{t("fmEditor.extOverwriteConfirm")}</p>
+  {#if overwrite}<p dir="auto" class="mt-2 break-all font-mono text-xs text-muted">{overwrite.remotePath}</p>{/if}
 </ConfirmDialog>

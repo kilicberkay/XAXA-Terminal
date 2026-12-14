@@ -930,6 +930,7 @@ pub fn run() {
             external_edit::external_edit_stop,
             external_edit::external_edit_preview,
             external_edit::external_edit_save_review,
+            external_edit::external_edit_overwrite,
         ]))
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

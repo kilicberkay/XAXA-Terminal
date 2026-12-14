@@ -272,6 +272,25 @@ describe("SettingsDialog", () => {
     expect(settings.confirmTransfer).toBe(false);
   });
 
+  it("Files: 'Open remote files with' sits with the external editor and changes the setting", async () => {
+    render(SettingsDialog);
+    await openCat("Files & Transfers");
+    const files = screen.getByRole("region", { name: "Files" });
+    const sel = within(files).getByLabelText("Open remote files with") as HTMLSelectElement;
+    expect(sel.value).toBe("internal");
+    expect([...sel.options].map((o) => [o.value, o.textContent])).toEqual([
+      ["internal", "Built-in editor"],
+      ["external", "External editor"],
+      ["ask", "Ask every time"],
+    ]);
+    expect(document.getElementById(sel.getAttribute("aria-describedby")!)?.textContent).toContain("SFTP");
+    await fireEvent.change(sel, { target: { value: "ask" } });
+    expect(settings.remoteOpenWith).toBe("ask");
+    await fireEvent.change(sel, { target: { value: "external" } });
+    expect(settings.remoteOpenWith).toBe("external");
+    settings.remoteOpenWith = "internal";
+  });
+
   it("Terminal: the 'Right-click pastes' switch changes the setting", async () => {
     render(SettingsDialog);
     await openCat("Terminal");

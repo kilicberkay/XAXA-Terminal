@@ -17,6 +17,9 @@ export const DESKTOP_SCROLL_SPEEDS = [0.25, 0.5, 1, 1.5, 2, 3];
 /** If an item with the same name exists at the target: ask, overwrite, overwrite if the source is newer, resume, write with a new name, skip */
 export type OverwritePolicy = "ask" | "overwrite" | "newer" | "resume" | "rename" | "skip";
 export const OVERWRITE_POLICIES: OverwritePolicy[] = ["ask", "overwrite", "newer", "resume", "rename", "skip"];
+/** What double-click / Enter on a remote file opens it with */
+export type RemoteOpenWith = "internal" | "external" | "ask";
+export const REMOTE_OPEN_WITH: RemoteOpenWith[] = ["internal", "external", "ask"];
 export const MAX_LIMIT_KBPS = 1_000_000;
 export const FONT_MIN = 10;
 export const FONT_MAX = 36;
@@ -238,6 +241,8 @@ export interface Settings {
   sidePanelWidth: number;
   /** Local editor command/path that opens remote files; system default if empty */
   externalEditor: string;
+  /** Double-click / Enter on a remote text file: built-in editor, external editor (where the protocol supports it) or ask */
+  remoteOpenWith: RemoteOpenWith;
   /** Lock the vault after inactivity (minutes); 0 = never */
   autoLockMinutes: number;
   /** Hide the window from screenshots/recording (Windows, macOS) */
@@ -343,6 +348,7 @@ const DEFAULTS: Settings = {
   shortcuts: {},
   sidePanelWidth: 300,
   externalEditor: "",
+  remoteOpenWith: "internal",
   autoLockMinutes: 15,
   contentProtection: false,
   closeToTray: true,
@@ -425,6 +431,7 @@ export function parseSettings(raw: Partial<Settings>): Settings {
     shortcuts: cleanShortcuts(raw.shortcuts),
     sidePanelWidth: clamp(raw.sidePanelWidth, 220, 4000, DEFAULTS.sidePanelWidth),
     externalEditor: cleanEditor(raw.externalEditor),
+    remoteOpenWith: REMOTE_OPEN_WITH.includes(raw.remoteOpenWith as RemoteOpenWith) ? (raw.remoteOpenWith as RemoteOpenWith) : "internal",
     autoLockMinutes: AUTO_LOCK_OPTIONS.includes(raw.autoLockMinutes as number)
       ? (raw.autoLockMinutes as number)
       : DEFAULTS.autoLockMinutes,

@@ -2635,13 +2635,13 @@ async fn sftp_editor_stream_preserves_target_when_limit_exceeded() {
         s.write(&target, "old").await.unwrap();
 
         assert_eq!(
-            sftp::write_stream(&session, &target, &mut &b"extra"[..], 4).await,
+            sftp::write_stream(&session, &target, &mut &b"extra"[..], 4, None).await,
             Err("err.editor.tooBig".into())
         );
         assert_eq!(s.read(&target).await.unwrap(), "old");
         assert!(no_temp_files(&s.names(&base).await));
 
-        sftp::write_stream(&session, &target, &mut &b"new!"[..], 4)
+        sftp::write_stream(&session, &target, &mut &b"new!"[..], 4, None)
             .await
             .unwrap();
         assert_eq!(s.read(&target).await.unwrap(), "new!");
