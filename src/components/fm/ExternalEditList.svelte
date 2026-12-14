@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { externalEdits, stopExternal, type ExternalEdit } from "../../lib/externalEdits.svelte";
   import { api, type ExternalEditPreview } from "../../lib/api";
   import { app } from "../../lib/app.svelte";
@@ -30,6 +31,14 @@
       if (open) closeReview();
       if (discardOpen) discardOpen = false;
     }
+  });
+
+  // An auto upload found the server copy changed: the edit is now a review edit, show its diff once
+  $effect(() => {
+    const x = list.find((e) => e.conflict);
+    if (!x || open || app.vault === "locked") return;
+    delete x.conflict;
+    untrack(() => void loadReview(x));
   });
 
   function closeReview() {
@@ -88,6 +97,7 @@
 
   function statusText(x: ExternalEdit): string {
     if (x.offline) return t("fmEditor.reviewOffline");
+    if (x.status === "conflict") return t("fmEditor.extConflict");
     if (x.status === "draft") return t("fmEditor.reviewPending");
     if (x.status === "uploading") return t("fmEditor.extUploading");
     if (x.status === "error") return t("fmEditor.extError", { error: x.message ?? t("fmEditor.extUnknown") });
@@ -111,7 +121,7 @@
             <Icon name="edit" size={14} class="shrink-0 text-muted" />
             <span class="min-w-0 flex-1 truncate text-fg-2" dir="auto" title={x.remotePath}>{x.name}</span>
             <span
-              class="max-w-[50%] shrink-0 truncate {x.status === 'error'
+              class="max-w-[50%] shrink-0 truncate {x.status === 'error' || x.status === 'conflict'
                 ? 'text-danger'
                 : x.status === 'uploaded'
                   ? 'text-success'

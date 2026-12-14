@@ -783,7 +783,7 @@ export interface ServerStats {
   ports?: { port: number; bind: string; process: string | null }[];
 }
 
-export type ExternalEditStatus = "opened" | "draft" | "offline" | "uploading" | "uploaded" | "error" | "closed";
+export type ExternalEditStatus = "opened" | "draft" | "offline" | "uploading" | "uploaded" | "conflict" | "error" | "closed";
 
 export interface ExternalEditPreview {
   baseline: string;
@@ -792,12 +792,20 @@ export interface ExternalEditPreview {
   issue: string | null;
 }
 
+/** A text save that can be kept as a file version: the server content before and after it (each ≤ 5 MiB, no NUL) */
+export interface ExternalEditCapture {
+  before: string;
+  after: string;
+}
+
 export interface ExternalEditEvent {
   editId: string;
   connId: string;
   remotePath: string;
   status: ExternalEditStatus;
   message: string | null;
+  /** Only on "uploaded"; null for binary or oversized files */
+  capture: ExternalEditCapture | null;
 }
 
 /** The vault was locked (manually, on timeout or from another window) */

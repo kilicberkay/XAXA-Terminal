@@ -24,6 +24,7 @@
   "fmEditor.modified": "Modifié",
   "fmEditor.extUploading": "Envoi…",
   "fmEditor.extError": "Erreur : {error}",
+  "fmEditor.extConflict": "Modifié sur le serveur, non envoyé",
   "fmEditor.extUnknown": "inconnue",
   "fmEditor.extSavedAt": "Enregistré {time}",
   "fmEditor.extOpened": "Ouvert",

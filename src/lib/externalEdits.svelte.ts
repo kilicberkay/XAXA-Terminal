@@ -3,6 +3,7 @@ import { api, onExternalEdit, type ExternalEditStatus } from "./api";
 import { settings } from "./settings.svelte";
 import { t } from "./i18n.svelte";
 import { errorText, toast } from "./toast.svelte";
+import { endFileEdit, recordFileEdit } from "./fileEdits";
 
 export interface ExternalEdit {
   editId: string;
@@ -15,6 +16,8 @@ export interface ExternalEdit {
   savedAt: number | null;
   review?: true;
   offline?: true;
+  /** The server copy changed, nothing was uploaded: the list opens the review once and clears this */
+  conflict?: true;
 }
 
 export const externalEdits = $state<ExternalEdit[]>([]);
@@ -25,6 +28,7 @@ const recentlyClosed = new Set<string>();
 const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1) || p;
 
 function markClosed(editId: string): void {
+  endFileEdit(editId);
   recentlyClosed.add(editId);
   if (recentlyClosed.size > MAX_CLOSED) {
     const oldest = recentlyClosed.values().next().value;
@@ -53,13 +57,17 @@ function listen(): Promise<unknown> {
     x.status = e.status;
     // On reconnect the backend moves the edit to the new connection and sends "draft".
     x.connId = e.connId;
-    if (e.status === "draft" || e.status === "offline") x.review = true;
+    if (e.status === "draft" || e.status === "offline" || e.status === "conflict") x.review = true;
     if (e.status === "offline") x.offline = true;
     else delete x.offline;
     x.message = e.message === null ? null : errorText(e.message);
     if (e.status === "uploaded") {
       x.savedAt = Date.now();
       toast(t("externalEdit.uploaded", { name: x.name }), "success", 2000);
+      void recordFileEdit({ sessionId: e.editId, connId: e.connId, path: e.remotePath, capture: e.capture });
+    } else if (e.status === "conflict") {
+      x.conflict = true;
+      toast(t("externalEdit.conflict", { name: x.name }), "info", 6000);
     } else if (e.status === "error") {
       toast(t("session.labeledError", { label: x.name, error: x.message ?? t("externalEdit.error") }), "error");
     }

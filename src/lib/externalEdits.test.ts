@@ -120,6 +120,24 @@ describe("events", () => {
     expect(m.externalEdits[0].message).toBeNull();
   });
 
+  it("conflict: the edit becomes a review edit flagged to open its diff, with an info toast; later drafts keep review", async () => {
+    await ev({ status: "uploading" });
+    await ev({ status: "conflict" });
+    expect(m.externalEdits[0]).toMatchObject({ status: "conflict", review: true, conflict: true, savedAt: null });
+    expect(toasts.at(-1)).toMatchObject({
+      kind: "info",
+      message: "nginx.conf changed on the server, so your edit was not uploaded. Review the differences before saving.",
+    });
+    await ev({ status: "draft" });
+    expect(m.externalEdits[0]).toMatchObject({ status: "draft", review: true });
+  });
+
+  it("a conflict records no file version or history entry", async () => {
+    await ev({ status: "conflict" });
+    expect(io.of("versions_put")).toEqual([]);
+    expect(io.of("history_append")).toEqual([]);
+  });
+
   it("closed removes the record from the list; no effect for an unknown id", async () => {
     await ev({ editId: "missing", status: "closed" });
     expect(m.externalEdits).toHaveLength(1);

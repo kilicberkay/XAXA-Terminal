@@ -20,6 +20,7 @@
   "fmEditor.modified": "Diubah",
   "fmEditor.extUploading": "Mengunggah…",
   "fmEditor.extError": "Kesalahan: {error}",
+  "fmEditor.extConflict": "Berubah di server, tidak diunggah",
   "fmEditor.extUnknown": "tidak diketahui",
   "fmEditor.extSavedAt": "Disimpan {time}",
   "fmEditor.extOpened": "Dibuka",

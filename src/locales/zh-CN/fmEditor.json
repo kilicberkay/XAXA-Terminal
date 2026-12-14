@@ -20,6 +20,7 @@
   "fmEditor.modified": "已修改",
   "fmEditor.extUploading": "正在上传…",
   "fmEditor.extError": "错误：{error}",
+  "fmEditor.extConflict": "服务器上已更改，未上传",
   "fmEditor.extUnknown": "未知",
   "fmEditor.extSavedAt": "保存于 {time}",
   "fmEditor.extOpened": "已打开",

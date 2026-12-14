@@ -30,6 +30,7 @@
   "fmEditor.modified": "معدَّل",
   "fmEditor.extUploading": "جارٍ الرفع…",
   "fmEditor.extError": "خطأ: {error}",
+  "fmEditor.extConflict": "تغيّر على الخادم، لم يُرفع",
   "fmEditor.extUnknown": "غير معروف",
   "fmEditor.extSavedAt": "تم الحفظ {time}",
   "fmEditor.extOpened": "تم الفتح",

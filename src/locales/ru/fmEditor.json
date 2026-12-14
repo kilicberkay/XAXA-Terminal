@@ -26,6 +26,7 @@
   "fmEditor.modified": "Изменено",
   "fmEditor.extUploading": "Загрузка…",
   "fmEditor.extError": "Ошибка: {error}",
+  "fmEditor.extConflict": "Изменён на сервере, не загружен",
   "fmEditor.extUnknown": "неизвестно",
   "fmEditor.extSavedAt": "Сохранено {time}",
   "fmEditor.extOpened": "Открыто",

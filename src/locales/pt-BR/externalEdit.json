@@ -1,5 +1,6 @@
 {
   "externalEdit.uploaded": "{name} enviado ao servidor",
+  "externalEdit.conflict": "{name} mudou no servidor, então sua edição não foi enviada. Revise as diferenças antes de salvar.",
   "externalEdit.error": "erro na edição externa",
   "externalEdit.openFailed": "Não foi possível abrir no editor externo: {error}",
   "externalEdit.stopFailed": "Não foi possível parar: {error}"

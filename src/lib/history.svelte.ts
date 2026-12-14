@@ -23,6 +23,7 @@ export type HistoryType =
   | "snippet.run"
   | "transfer.done"
   | "transfer.fail"
+  | "file.edit"
   | "settings.change"
   | "settings.import"
   | "vault.import"

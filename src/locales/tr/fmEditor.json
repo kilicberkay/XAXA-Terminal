@@ -20,6 +20,7 @@
   "fmEditor.modified": "Değiştirildi",
   "fmEditor.extUploading": "Yükleniyor…",
   "fmEditor.extError": "Hata: {error}",
+  "fmEditor.extConflict": "Sunucuda değişti, yüklenmedi",
   "fmEditor.extUnknown": "bilinmiyor",
   "fmEditor.extSavedAt": "Kaydedildi {time}",
   "fmEditor.extOpened": "Açıldı",

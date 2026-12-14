@@ -1,5 +1,6 @@
 {
   "externalEdit.uploaded": "تم رفع {name} إلى الخادم",
+  "externalEdit.conflict": "تغيّر {name} على الخادم، فلم يُرفع تعديلك. راجع الفروق قبل الحفظ.",
   "externalEdit.error": "خطأ في التحرير الخارجي",
   "externalEdit.openFailed": "تعذّر الفتح في المحرر الخارجي: {error}",
   "externalEdit.stopFailed": "تعذّر الإيقاف: {error}"

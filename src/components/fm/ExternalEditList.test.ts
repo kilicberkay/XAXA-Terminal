@@ -235,4 +235,41 @@ describe("ExternalEditList", () => {
     await flush();
     expect(ipc.argsOf("external_edit_stop")).toEqual([{ editId: "r1" }]);
   });
+
+  describe("auto upload conflict", () => {
+    const preview = () => ({ baseline: "port=1\n", remote: "port=9\n", draft: "port=2\n", issue: null });
+
+    it("opens the review once with the server copy, the draft and the conflict warning", async () => {
+      const ipc = mockApi({ external_edit_preview: preview });
+      add({ editId: "a1", name: "app.conf", review: true, status: "conflict", conflict: true });
+      render(ExternalEditList, { connId: "c1" });
+      await flush();
+
+      expect(ipc.argsOf("external_edit_preview")).toEqual([{ editId: "a1" }]);
+      const dialog = screen.getByRole("dialog");
+      expect(dialog.textContent).toContain("The server file changed. Your local draft is still available.");
+      expect(screen.getByRole("region", { name: "Server version" }).textContent).toContain("port=9");
+      expect(screen.getByRole("region", { name: "Local draft" }).textContent).toContain("port=2");
+      // The server copy differs from the baseline: saving stays disabled, as in any review conflict
+      expect((screen.getByRole("button", { name: "Save to server" }) as HTMLButtonElement).disabled).toBe(true);
+      expect(externalEdits[0].conflict).toBeUndefined();
+      expect(screen.getByText("Changed on the server, not uploaded")).toBeTruthy();
+
+      // Closed by the user: it does not open again by itself
+      await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await flush();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(ipc.argsOf("external_edit_preview")).toHaveLength(1);
+      expect(screen.getByRole("button", { name: "Review changes" })).toBeTruthy();
+    });
+
+    it("another connection's list does not open it", async () => {
+      const ipc = mockApi({ external_edit_preview: preview });
+      add({ editId: "a1", name: "app.conf", review: true, status: "conflict", conflict: true });
+      render(ExternalEditList, { connId: "c2" });
+      await flush();
+      expect(ipc.called("external_edit_preview")).toBe(false);
+      expect(externalEdits[0].conflict).toBe(true);
+    });
+  });
 });

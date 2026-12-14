@@ -1,5 +1,6 @@
 {
   "externalEdit.uploaded": "{name} sunucuya yüklendi",
+  "externalEdit.conflict": "{name} sunucuda değişti, düzenlemen yüklenmedi. Kaydetmeden önce farkları incele.",
   "externalEdit.error": "harici düzenleme hatası",
   "externalEdit.openFailed": "Harici düzenleyicide açılamadı: {error}",
   "externalEdit.stopFailed": "Durdurulamadı: {error}"
