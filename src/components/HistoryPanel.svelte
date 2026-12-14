@@ -38,6 +38,7 @@
       return { filter: "hosts", icon: "server" };
     if (type.startsWith("snippet.")) return { filter: "snippets", icon: "terminal" };
     if (type.startsWith("transfer.")) return { filter: "files", icon: type === "transfer.fail" ? "alert" : "check" };
+    if (type === "file.edit") return { filter: "files", icon: "edit" };
     if (type.startsWith("settings.") || type === "vault.export" || type === "vault.lock") return { filter: "settings", icon: "settings" };
     if (type === "tab.close") return { filter: "tabs", icon: "x" };
     if (type === "alert") return { filter: "alerts", icon: "alert" };
@@ -109,6 +110,9 @@
     if (Math.abs(s) < 86400) return rtf.format(Math.round(s / 3600), "hour");
     return rtf.format(Math.round(s / 86400), "day");
   }
+
+  /** Line stats of a file edit (or file restore) while its version is kept */
+  const fileStats = (e: HistoryEvent) => (e.restore?.kind === "fileVersion" ? history.versions[e.restore.versionId] : undefined);
 
   function askRestore(e: HistoryEvent): void {
     pending = e;
@@ -214,11 +218,17 @@
           <ul>
             {#each d.events as e (e.id)}
               {@const k = kindOf(e.type)}
+              {@const stats = fileStats(e)}
               <li class="flex items-start gap-2 rounded-md px-2 py-1.5 hover:bg-wash">
                 <Icon name={k.icon} size={13} class="mt-0.5 shrink-0 {e.type === 'alert' || e.type === 'transfer.fail' ? 'text-danger' : 'text-muted'}" />
                 <div class="min-w-0 flex-1">
                   <p class="break-words text-fg">{text(e)}</p>
                   {#if e.target}<p class="truncate font-mono text-[11px] text-muted" dir="ltr" title={e.target}>{e.target}</p>{/if}
+                  {#if stats}
+                    <p class="text-[11px] text-muted tabular-nums">{t("history.lines", { added: stats.added, removed: stats.removed })}</p>
+                  {:else if e.tooLarge}
+                    <p class="text-[11px] text-muted">{t("history.versionTooLarge")}</p>
+                  {/if}
                   <time class="text-[11px] text-muted" datetime={new Date(e.at).toISOString()} title={fmtDate(e.at, { dateStyle: "medium", timeStyle: "medium" })}
                     >{ago(e.at)}</time
                   >
@@ -230,7 +240,9 @@
                     type="button"
                     class="btn btn-xs shrink-0"
                     disabled={busy || !canRestore(e, history.events)}
-                    title={canRestore(e, history.events) ? undefined : t("history.restoreUnavailable")}
+                    title={canRestore(e, history.events)
+                      ? undefined
+                      : t(e.restore.kind === "fileVersion" ? "history.versionGone" : "history.restoreUnavailable")}
                     aria-label={t("history.restoreFor", { name: text(e) })}
                     onclick={() => askRestore(e)}>{t("history.restore")}</button
                   >

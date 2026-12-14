@@ -5,5 +5,7 @@
   },
   "diff.expand": "Tampilkan baris yang tidak berubah",
   "diff.tooLarge": "Terlalu banyak perubahan untuk ditampilkan",
-  "diff.noEol": "Tidak ada baris baru di akhir file"
+  "diff.noEol": "Tidak ada baris baru di akhir file",
+  "diff.eolOnly": "Hanya akhir baris yang berbeda",
+  "diff.bomOnly": "Hanya penanda urutan byte (BOM) yang berbeda"
 }
