@@ -1615,7 +1615,7 @@ pub async fn sftp_write_text(
     }
     let s = session(&ssh, &st, &conn_id).await?;
     let res = if let Some(ref baseline) = expected_baseline {
-        let (target, _) = write_target(&s, &path).await?;
+        let (target, _) = write_target(&s, &path, false).await?;
         write_reviewed_text(&s, &path, &target, baseline, &content).await
     } else {
         write_file(&s, path, content.as_bytes()).await
@@ -1831,12 +1831,27 @@ struct TargetMeta {
 
 /// Write target: the file a symlink points to, plus permissions and owner if it exists (folders are rejected).
 /// Only a NoSuchFile error counts as "new file"; permission/timeout errors are not swallowed.
-async fn write_target(s: &SftpSession, path: &str) -> CmdResult<(String, TargetMeta)> {
-    match s.metadata(path).await {
+async fn write_target(
+    s: &SftpSession,
+    path: &str,
+    folder: bool,
+) -> CmdResult<(String, TargetMeta)> {
+    // Klasör aktarımında hedef ağacının dışına çıkan bağları izleme.
+    let attrs = if folder {
+        s.symlink_metadata(path).await
+    } else {
+        s.metadata(path).await
+    };
+    match attrs {
+        Ok(m) if folder && m.is_symlink() => Err(SPECIAL_ENTRY.into()),
         // Moving over a folder, the backup step would rename the folder to a hidden name.
         Ok(m) if m.is_dir() => Err(crate::err!("err.fs.targetIsDir", path = path)),
         Ok(m) => Ok((
-            s.canonicalize(path).await.map_err(sftp_err)?,
+            if folder {
+                path.to_owned()
+            } else {
+                s.canonicalize(path).await.map_err(sftp_err)?
+            },
             TargetMeta {
                 existed: true,
                 perms: m.permissions.map(|p| p & 0o7777),
@@ -1917,7 +1932,7 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
     expected: Option<(&str, &str)>,
     limit: Option<u64>,
 ) -> CmdResult<()> {
-    let (target, meta) = write_target(s, path).await?;
+    let (target, meta) = write_target(s, path, false).await?;
     if expected.is_some_and(|(original_target, _)| original_target != target) {
         return Err("err.editor.conflict".into());
     }
@@ -3056,7 +3071,7 @@ pub async fn sftp_upload(
             let current = lp.to_string_lossy();
             prog.check()?;
             let opened: CmdResult<_> = async {
-                let (target, meta) = write_target(&s, rp).await?;
+                let (target, meta) = write_target(&s, rp, folder).await?;
                 let src = tokio::fs::File::open(lp).await.map_err(entry_io_err)?;
                 Ok((target, meta, src))
             }
@@ -3235,7 +3250,7 @@ async fn put_small_files(
             let transfers = app.state::<SftpState>();
             let limit = &transfers.up_limit;
             let current = src.name();
-            let (target, mut meta) = write_target(&s, &rp).await?;
+            let (target, mut meta) = write_target(&s, &rp, true).await?;
             let (src_mtime, src_perms) = src.meta().await;
             if meta.perms.is_none() {
                 meta.perms = src_perms;
@@ -3565,7 +3580,7 @@ pub async fn sftp_remote_copy(
         for (sp, dp, size) in seq_files {
             prog.check()?;
             let opened: CmdResult<_> = async {
-                let (target, meta) = write_target(&dst_s, dp).await?;
+                let (target, meta) = write_target(&dst_s, dp, folder).await?;
                 let src_file = src_s.open(sp).await.map_err(|e| session_err(st, &src_conn_id, &src_s, e))?;
                 Ok((target, meta, src_file))
             }

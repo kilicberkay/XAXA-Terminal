@@ -93,7 +93,7 @@
   import { settings } from "../lib/settings.svelte";
 
   import { errorText, toast, UNDO_MS } from "../lib/toast.svelte";
-  import { enqueue, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
+  import { enqueue, mirrorBlocked, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
   import ExternalEditList from "./fm/ExternalEditList.svelte";
   import FilePane from "./fm/FilePane.svelte";
   import TransferList from "./fm/TransferList.svelte";
@@ -858,8 +858,7 @@
   const copyRows = $derived(mirrorRows.filter((r) => r.action === "copy" || r.action === "mkdir"));
   const extraRows = $derived(mirrorRows.filter((r) => r.action === "delete"));
   const canDelete = $derived(protocol === "sftp" && !mirrorRows.some((r) => r.action === "skip") &&
-    !copyRows.length && extraRows.length > 0 && !transfers.some((job) =>
-      ["running", "queued", "paused"].includes(job.status) && (job.connId === connId || job.direction === "download")));
+    !copyRows.length && extraRows.length > 0 && !mirrorBlocked(connId));
   const scan = (generation: number) => mirrorPlan(localPath, remotePath, mirrorUpload, compareBy,
     (path) => api.fsList(path, true), rfs.list, () => destroyed || !mirrorOpen || generation !== mirrorGeneration);
 
@@ -902,6 +901,11 @@
       for (const row of remove ? extraRows : copyRows) {
         if (destroyed || generation !== mirrorGeneration || !mirrorOpen) return;
         if (remove) {
+          if (!canDelete) {
+            mirrorError = t("fm.mirrorChanged");
+            refresh();
+            return;
+          }
           if (mirrorUpload) await rfs.remove(row.to, false);
           else await api.fsRemove(row.to, false);
         } else if (row.action === "mkdir") {

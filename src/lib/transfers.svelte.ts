@@ -124,7 +124,7 @@ export function restoreTransfer(item: PendingTransfer, connId: string, dstConnId
   const name = to.split(/[\\/]/).pop() || to;
   // Yeniden başlatmada kaynak silme işlemi tekrarlanmaz. Kullanıcı yolları gözden geçirip aktarımı sürdürür.
   enqueue({ connId, dstConnId, direction, from, to, name, protocol, policy, etag, preserveLinks: preserveLinks === true, ftp: protocol === "ftp",
-    resume: direction === "download" && (protocol === "sftp" || protocol === "ftp") }, undefined, true);
+    resume: direction === "download" && protocol === "sftp" }, undefined, true);
 }
 
 /** Rust ends a paused transfer with this error: not counted as a failure */
@@ -293,6 +293,13 @@ const destKey = (t: Transfer): string =>
 
 /** Whether the transfer uses this connection as source or target */
 const usesConn = (t: Transfer, connId: string): boolean => t.connId === connId || t.dstConnId === connId;
+
+export function mirrorBlocked(connId: string): boolean {
+  return transfers.some((job) =>
+    (usesConn(job, connId) || job.direction === "download") &&
+    (job.status === "running" || job.status === "queued" || job.status === "paused" || job.retryAt !== null));
+}
+
 
 // The backend rejects transfer commands while the vault is locked; the queue waits so it doesn't fail
 let held = false;

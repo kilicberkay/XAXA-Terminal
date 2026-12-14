@@ -2254,6 +2254,20 @@ async fn sftp_symlinks() {
         .map(|(n, k)| (n.to_string(), k));
         assert_eq!(kinds, expected, "{}", b.name);
 
+        if let Some(srv) = &b.server {
+            let upload = local_temp();
+            std::fs::write(upload.join("file-link"), "değişti").unwrap();
+            for id in ["tek", "çok"] {
+                let result = s.upload(&upload, &links, id).await;
+                assert_eq!(
+                    std::fs::read_to_string(srv.root.join("target.txt")).unwrap(),
+                    "target"
+                );
+                assert!(result.unwrap_err().contains("err.fs.special"));
+                std::fs::write(upload.join("normal.txt"), "hello\n").unwrap();
+            }
+        }
+
         // A folder download does not follow the links inside it; they are reported as skipped.
         let dest = local_temp().join("links");
         let e = s
