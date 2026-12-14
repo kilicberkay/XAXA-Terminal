@@ -59,6 +59,7 @@
   "profile.favorite": "Épingler aux favoris",
   "profile.generateHelp": "Crée une paire de clés dans ~/.ssh et la sélectionne pour cette session.",
   "profile.generateKey": "Nouvelle clé",
+  "profile.fidoHelp": "Touchez la clé FIDO2, chargez-la avec ssh-add puis choisissez l’agent SSH.",
   "profile.keyCreated": "Paire de clés créée dans ~/.ssh",
   "profile.keyName": "Nom du fichier",
   "profile.keyType": "Type de clé",

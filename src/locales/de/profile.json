@@ -59,6 +59,7 @@
   "profile.favorite": "An Favoriten anheften",
   "profile.generateHelp": "Erstellt in ~/.ssh ein Schlüsselpaar und wählt es für diese Sitzung aus.",
   "profile.generateKey": "Neuer Schlüssel",
+  "profile.fidoHelp": "FIDO2-Schlüssel berühren und mit ssh-add zum SSH-Agenten hinzufügen.",
   "profile.keyCreated": "Schlüsselpaar in ~/.ssh erstellt",
   "profile.keyName": "Dateiname",
   "profile.keyType": "Schlüsseltyp",

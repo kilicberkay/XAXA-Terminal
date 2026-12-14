@@ -59,6 +59,7 @@
   "profile.favorite": "Закрепить в избранном",
   "profile.generateHelp": "Создаёт пару ключей в ~/.ssh и выбирает её для этого сеанса.",
   "profile.generateKey": "Новый ключ",
+  "profile.fidoHelp": "Коснитесь ключа FIDO2, добавьте его через ssh-add и выберите агент SSH.",
   "profile.keyCreated": "Пара ключей создана в ~/.ssh",
   "profile.keyName": "Имя файла",
   "profile.keyType": "Тип ключа",

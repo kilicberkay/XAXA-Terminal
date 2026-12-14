@@ -59,6 +59,7 @@
   "profile.favorite": "تثبيت في المفضلة",
   "profile.generateHelp": "ينشئ زوج مفاتيح في ~/.ssh ويحدده لهذه الجلسة.",
   "profile.generateKey": "مفتاح جديد",
+  "profile.fidoHelp": "المس مفتاح FIDO2 ثم أضفه إلى وكيل SSH باستخدام ssh-add.",
   "profile.keyCreated": "تم إنشاء زوج المفاتيح في ~/.ssh",
   "profile.keyName": "اسم الملف",
   "profile.keyType": "نوع المفتاح",

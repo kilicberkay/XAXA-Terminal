@@ -65,6 +65,7 @@
   "err.history.invalid": "Geçersiz geçmiş kaydı",
   "err.keygen.copyFailed": "Açık anahtar sunucuya eklenemedi: {error}",
   "err.keygen.exists": "~/.ssh içinde bu adda bir anahtar zaten var.",
+  "err.keygen.fido": "FIDO2 anahtarı oluşturulamadı. OpenSSH kurulumunu ve cihazı kontrol et.",
   "err.keygen.failed": "Anahtar oluşturulamadı: {error}",
   "err.keygen.invalidName": "Geçersiz anahtar adı. Harf, rakam, nokta, tire veya alt çizgi kullan.",
   "err.keygen.invalidPubKey": "Seçilen dosya geçerli bir açık anahtar değil.",

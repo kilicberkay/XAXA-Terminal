@@ -713,7 +713,7 @@ export interface ImportResult {
   skipped: string[];
 }
 
-export type SshKeyType = "ed25519" | "rsa-3072" | "rsa-4096" | "ecdsa-p256" | "ecdsa-p384" | "ecdsa-p521";
+export type SshKeyType = "ed25519" | "ed25519-sk" | "ecdsa-sk" | "rsa-3072" | "rsa-4096" | "ecdsa-p256" | "ecdsa-p384" | "ecdsa-p521";
 
 export interface GeneratedKey {
   privatePath: string;

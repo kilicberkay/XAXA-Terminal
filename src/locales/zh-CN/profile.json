@@ -59,6 +59,7 @@
   "profile.favorite": "固定到收藏",
   "profile.generateHelp": "在 ~/.ssh 中创建密钥对，并为此会话选用。",
   "profile.generateKey": "新建密钥",
+  "profile.fidoHelp": "触碰 FIDO2 密钥，使用 ssh-add 加载它，然后选择 SSH 代理认证。",
   "profile.keyCreated": "密钥对已创建于 ~/.ssh",
   "profile.keyName": "文件名",
   "profile.keyType": "密钥类型",

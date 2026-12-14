@@ -59,6 +59,7 @@
   "profile.favorite": "Sematkan ke favorit",
   "profile.generateHelp": "Membuat pasangan kunci di ~/.ssh dan memilihnya untuk sesi ini.",
   "profile.generateKey": "Kunci baru",
+  "profile.fidoHelp": "Sentuh kunci FIDO2, muat dengan ssh-add lalu pilih agen SSH.",
   "profile.keyCreated": "Pasangan kunci dibuat di ~/.ssh",
   "profile.keyName": "Nama berkas",
   "profile.keyType": "Jenis kunci",

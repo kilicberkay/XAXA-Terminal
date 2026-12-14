@@ -65,6 +65,7 @@
   "err.history.invalid": "Invalid history entry",
   "err.keygen.copyFailed": "Could not install the public key: {error}",
   "err.keygen.exists": "A key with this name already exists in ~/.ssh.",
+  "err.keygen.fido": "FIDO2 key generation failed. Check OpenSSH and your device.",
   "err.keygen.failed": "Key could not be created: {error}",
   "err.keygen.invalidName": "Invalid key name. Use letters, digits, dot, dash or underscore.",
   "err.keygen.invalidPubKey": "The selected file is not a valid public key.",

@@ -65,6 +65,7 @@
   "err.history.invalid": "Ungültiger Verlaufseintrag",
   "err.keygen.copyFailed": "Der öffentliche Schlüssel konnte nicht installiert werden: {error}",
   "err.keygen.exists": "Im Ordner ~/.ssh existiert bereits ein Schlüssel mit diesem Namen.",
+  "err.keygen.fido": "FIDO2 fehlgeschlagen. OpenSSH und Gerät prüfen.",
   "err.keygen.failed": "Der Schlüssel konnte nicht erstellt werden: {error}",
   "err.keygen.invalidName": "Ungültiger Schlüsselname. Verwende Buchstaben, Ziffern, Punkt, Bindestrich oder Unterstrich.",
   "err.keygen.invalidPubKey": "Die ausgewählte Datei ist kein gültiger öffentlicher Schlüssel.",

@@ -65,6 +65,7 @@
   "err.history.invalid": "Entrada de histórico inválida",
   "err.keygen.copyFailed": "Não foi possível instalar a chave pública: {error}",
   "err.keygen.exists": "Já existe uma chave com este nome em ~/.ssh.",
+  "err.keygen.fido": "Falha no FIDO2. Verifique o OpenSSH e o dispositivo.",
   "err.keygen.failed": "Não foi possível criar a chave: {error}",
   "err.keygen.invalidName": "Nome de chave inválido. Use letras, dígitos, ponto, hífen ou sublinhado.",
   "err.keygen.invalidPubKey": "O arquivo selecionado não é uma chave pública válida.",

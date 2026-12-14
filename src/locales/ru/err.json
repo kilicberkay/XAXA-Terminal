@@ -65,6 +65,7 @@
   "err.history.invalid": "Недопустимая запись истории",
   "err.keygen.copyFailed": "Не удалось установить открытый ключ: {error}",
   "err.keygen.exists": "Ключ с таким именем уже существует в ~/.ssh.",
+  "err.keygen.fido": "Ошибка FIDO2. Проверьте OpenSSH и устройство.",
   "err.keygen.failed": "Не удалось создать ключ: {error}",
   "err.keygen.invalidName": "Недопустимое имя ключа. Используйте буквы, цифры, точку, дефис или подчёркивание.",
   "err.keygen.invalidPubKey": "Выбранный файл не является допустимым открытым ключом.",

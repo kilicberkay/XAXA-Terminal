@@ -44,6 +44,7 @@
   "profile.publicKeyWarning": "Bu bir açık anahtar (.pub) gibi görünüyor. Özel anahtar dosyasını seç.",
   "profile.clearSecretConfirm": "Kayıtlı parola silinsin mi?",
   "profile.saveAndConnect": "Kaydet ve Bağlan",
+  "profile.fidoHelp": "FIDO2 anahtarına dokun. Oluşan dosyayı ssh-add ile yükleyip SSH agent kimlik doğrulamasını seç.",
   "profile.keyCreated": "Anahtar çifti ~/.ssh içinde oluşturuldu",
   "profile.publicKeyCopied": "Açık anahtar kopyalandı",
   "profile.startupTooLong": "Başlangıç komutu en fazla {max} karakter olabilir",

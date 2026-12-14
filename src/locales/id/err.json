@@ -65,6 +65,7 @@
   "err.history.invalid": "Entri riwayat tidak valid",
   "err.keygen.copyFailed": "Kunci publik tidak dapat dipasang: {error}",
   "err.keygen.exists": "Kunci dengan nama ini sudah ada di ~/.ssh.",
+  "err.keygen.fido": "FIDO2 gagal. Periksa OpenSSH dan perangkat.",
   "err.keygen.failed": "Kunci tidak dapat dibuat: {error}",
   "err.keygen.invalidName": "Nama kunci tidak valid. Gunakan huruf, angka, titik, tanda hubung, atau garis bawah.",
   "err.keygen.invalidPubKey": "Berkas yang dipilih bukan kunci publik yang valid.",

@@ -413,7 +413,7 @@ fn run(program: &OsStr, args: &[&OsStr], timeout: Duration) -> Result<Option<Coo
 fn untrusted_cookie(xauth: &OsStr, display: &str, timeout: Duration) -> Result<Cookie, String> {
     let fail = |e: String| crate::err!("err.x11.untrusted", error = e);
     let missing = || "err.x11.xauthMissing".to_string();
-    let dir = TempDir::new().map_err(|e| fail(e.to_string()))?;
+    let dir = crate::types::TempDir::new().map_err(|e| fail(e.to_string()))?;
     let file = dir.0.join("xauthfile");
     let (f, d) = (file.as_os_str(), OsStr::new(display));
     let secs = UNTRUSTED_TIMEOUT_SECS.to_string();
@@ -431,31 +431,6 @@ fn untrusted_cookie(xauth: &OsStr, display: &str, timeout: Duration) -> Result<C
         .map_err(fail)?
         .ok_or_else(missing)?;
     parse_xauth_list(&out).ok_or_else(|| fail("no cookie generated".into()))
-}
-
-/// A new directory only the current user can read (fails instead of reusing an existing one); removed on drop,
-/// so also on early returns and panics.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> std::io::Result<Self> {
-        let mut rnd = [0u8; 8];
-        getrandom::fill(&mut rnd).map_err(std::io::Error::other)?;
-        let name: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
-        let dir = std::env::temp_dir().join(format!("xaxa-x11-{name}"));
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
-            .create(&dir)?;
-        #[cfg(not(unix))]
-        std::fs::create_dir(&dir)?;
-        Ok(Self(dir))
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 /// First MIT-MAGIC-COOKIE-1 entry of `xauth list` output (`<display>  MIT-MAGIC-COOKIE-1  <hex>` per line).

@@ -44,6 +44,7 @@
   "profile.publicKeyWarning": "This looks like a public key (.pub). Select the private key file instead.",
   "profile.clearSecretConfirm": "Delete saved password?",
   "profile.saveAndConnect": "Save & Connect",
+  "profile.fidoHelp": "Touch the FIDO2 key, then load it with ssh-add and select SSH agent authentication.",
   "profile.keyCreated": "Key pair created in ~/.ssh",
   "profile.publicKeyCopied": "Public key copied",
   "profile.startupTooLong": "The startup command can be at most {max} characters",
