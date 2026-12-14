@@ -947,7 +947,7 @@ export const api = {
   /** Recycle Bin / Trash; does not fall back to permanent deletion on failure */
   fsTrash: (paths: string[]) => invoke<void>("fs_trash", { paths }),
   /** Does not overwrite what exists at the target */
-  fsCopy: (from: string, to: string) => invoke<void>("fs_copy", { from, to }),
+  fsCopy: (from: string, to: string, preserveLinks = false) => invoke<void>("fs_copy", { from, to, ...(preserveLinks && { preserveLinks }) }),
   fsReadText: (path: string) => invoke<string>("fs_read_text", { path }),
   /** Image preview: base64 of a local file up to 5 MiB (like sftpReadBytes) */
   fsReadBytes: (path: string) => invoke<string>("fs_read_bytes", { path }),
@@ -985,10 +985,10 @@ export const api = {
   /** File or folder (recursive). Progress: transfer-progress event */
   /** resume: continues if the partial file (`.part`) is smaller than the source; the partial file is kept on error/pause */
   /** policy: rule for same-named files inside when the folder lands on an existing folder */
-  sftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, resume = false, policy?: FolderPolicy) =>
-    invoke<void>("sftp_download", { connId, remotePath, localPath, transferId, resume, policy }),
-  sftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, resume = false, policy?: FolderPolicy) =>
-    invoke<void>("sftp_upload", { connId, localPath, remotePath, transferId, resume, policy }),
+  sftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, resume = false, policy?: FolderPolicy, preserveLinks = false) =>
+    invoke<void>("sftp_download", { connId, remotePath, localPath, transferId, resume, policy, ...(preserveLinks && { preserveLinks }) }),
+  sftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, resume = false, policy?: FolderPolicy, preserveLinks = false) =>
+    invoke<void>("sftp_upload", { connId, localPath, remotePath, transferId, resume, policy, ...(preserveLinks && { preserveLinks }) }),
   /** Server-to-server (Remote A -> Remote B) streaming copy through memory without writing to the local disk */
   sftpRemoteCopy: (
     srcConnId: string,
@@ -997,7 +997,8 @@ export const api = {
     dstPath: string,
     transferId: string,
     resume = false,
-  ) => invoke<void>("sftp_remote_copy", { srcConnId, srcPath, dstConnId, dstPath, transferId, resume }),
+    preserveLinks = false,
+  ) => invoke<void>("sftp_remote_copy", { srcConnId, srcPath, dstConnId, dstPath, transferId, resume, ...(preserveLinks && { preserveLinks }) }),
   /** Stops and deletes the partial file; the transfer returns with "err.sftp.cancelled" */
   sftpDragPrepare: (id: string, names: string[]) => invoke<string>("sftp_drag_prepare", { id, names }),
   sftpDragStart: (id: string, names: string[]) => invoke<void>("sftp_drag_start", { id, names }),

@@ -56,6 +56,7 @@ export interface Transfer {
   ftp?: boolean;
   /** Remote file protocol for this transfer (defaults to "ftp" if ftp is true, else "sftp") */
   etag?: string;
+  preserveLinks?: boolean;
   protocol?: "sftp" | "ftp" | "s3" | "webdav";
   /** Rule applied to existing files inside a folder transfer onto an existing folder */
   policy?: FtpConflict;
@@ -79,7 +80,7 @@ export interface Transfer {
   parentId?: string;
 }
 
-type PendingTransfer = Pick<Transfer, "direction" | "from" | "to" | "policy" | "etag"> & {
+type PendingTransfer = Pick<Transfer, "direction" | "from" | "to" | "policy" | "etag" | "preserveLinks"> & {
   profile: string;
   target?: string;
   protocol: NonNullable<Transfer["protocol"]>;
@@ -92,8 +93,8 @@ export function pendingTransfers(profileFor: (conn: string) => string | undefine
     const profile = profileFor(t.connId);
     const target = t.dstConnId ? profileFor(t.dstConnId) : undefined;
     if (!profile || (t.direction === "remote" && !target)) continue;
-    const { direction, from, to, policy, etag } = t;
-    saved.push({ profile, target, direction, from, to, policy, etag, protocol: t.protocol ?? (t.ftp ? "ftp" : "sftp") });
+    const { direction, from, to, policy, etag, preserveLinks } = t;
+    saved.push({ profile, target, direction, from, to, policy, etag, preserveLinks, protocol: t.protocol ?? (t.ftp ? "ftp" : "sftp") });
   }
   return saved;
 }
@@ -110,6 +111,7 @@ export function readPending(raw: string | null): PendingTransfer[] {
       && (x.direction === "upload" || x.direction === "download"
         || (x.direction === "remote" && x.protocol === "sftp" && typeof x.target === "string"))
       && (x.policy === undefined || ["overwrite", "skip", "newer"].includes(x.policy))
+      && (x.preserveLinks === undefined || typeof x.preserveLinks === "boolean")
       && (x.etag === undefined || typeof x.etag === "string"));
   } catch {
     return [];
@@ -117,11 +119,11 @@ export function readPending(raw: string | null): PendingTransfer[] {
 }
 
 export function restoreTransfer(item: PendingTransfer, connId: string, dstConnId?: string) {
-  const { direction, from, to, protocol, policy, etag } = item;
+  const { direction, from, to, protocol, policy, etag, preserveLinks } = item;
   if (direction === "remote" && !dstConnId) return;
   const name = to.split(/[\\/]/).pop() || to;
   // Yeniden başlatmada kaynak silme işlemi tekrarlanmaz. Kullanıcı yolları gözden geçirip aktarımı sürdürür.
-  enqueue({ connId, dstConnId, direction, from, to, name, protocol, policy, etag, ftp: protocol === "ftp",
+  enqueue({ connId, dstConnId, direction, from, to, name, protocol, policy, etag, preserveLinks: preserveLinks === true, ftp: protocol === "ftp",
     resume: direction === "download" && (protocol === "sftp" || protocol === "ftp") }, undefined, true);
 }
 
@@ -269,7 +271,7 @@ function listenProgress(): Promise<unknown> {
 }
 
 export function enqueue(
-  t: Pick<Transfer, "connId" | "dstConnId" | "direction" | "from" | "to" | "name" | "ftp" | "protocol" | "etag" | "policy" | "skippedByPolicy" | "parentId"> & { resume?: boolean },
+  t: Pick<Transfer, "connId" | "dstConnId" | "direction" | "from" | "to" | "name" | "ftp" | "protocol" | "etag" | "preserveLinks" | "policy" | "skippedByPolicy" | "parentId"> & { resume?: boolean },
   onDone?: () => void,
   held = false,
 ): Transfer {
@@ -277,7 +279,7 @@ export function enqueue(
   if (!held) markBatch(t.dstConnId && t.dstConnId !== t.connId ? [t.connId, t.dstConnId] : [t.connId]);
   const id = crypto.randomUUID();
   const index = transfers.length;
-  transfers.push({ resume: false, ...t, id, status: held ? "paused" : "queued", done: 0, total: 0, current: "", error: null, startedAt: 0, resumedDone: 0, rate: 0, attempt: 0, retryAt: null });
+  transfers.push({ resume: false, ...t, preserveLinks: t.preserveLinks ?? settings.preserveLinks, id, status: held ? "paused" : "queued", done: 0, total: 0, current: "", error: null, startedAt: 0, resumedDone: 0, rate: 0, attempt: 0, retryAt: null });
   if (onDone) onFinish.set(id, onDone);
   pump();
   return transfers[index];
@@ -355,12 +357,12 @@ async function run(t: Transfer): Promise<void> {
     } else if (proto === "webdav") {
       if (t.direction === "upload") await api.webdavUpload(t.connId, t.from, t.to, t.id, t.etag);
       else await api.webdavDownload(t.connId, t.from, t.to, t.id);
-    } else if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id, t.resume, t.policy);
+    } else if (t.direction === "upload") await api.sftpUpload(t.connId, t.from, t.to, t.id, t.resume, t.policy, t.preserveLinks);
     else if (t.direction === "remote") {
       // A remote copy without a target connection must not fall back to a download
       if (!t.dstConnId) throw new Error("dstConnId missing");
-      await api.sftpRemoteCopy(t.connId, t.from, t.dstConnId, t.to, t.id, t.resume);
-    } else await api.sftpDownload(t.connId, t.from, t.to, t.id, t.resume, t.policy);
+      await api.sftpRemoteCopy(t.connId, t.from, t.dstConnId, t.to, t.id, t.resume, t.preserveLinks);
+    } else await api.sftpDownload(t.connId, t.from, t.to, t.id, t.resume, t.policy, t.preserveLinks);
     t.status = "done";
     if (t.total) t.done = t.total;
     notifyTransfer(t.name, tr("settings.notifyTransfer"));
@@ -537,7 +539,7 @@ export function retryFailedItems(id: string, rels?: string[]): void {
   const onDone = onFinish.get(t.id);
   for (const { rel } of picked) {
     const { connId, dstConnId, direction, ftp, protocol, policy } = t;
-    enqueue({ connId, dstConnId, direction, ftp, protocol, policy, from: below(t.from, rel), to: below(t.to, rel), name: rel, parentId: t.id }, onDone);
+    enqueue({ connId, dstConnId, direction, ftp, protocol, policy, from: below(t.from, rel), to: below(t.to, rel), name: rel, preserveLinks: t.preserveLinks, parentId: t.id }, onDone);
   }
   t.retried = (t.retried ?? 0) + picked.length;
   const left = items.filter((i) => !picked.includes(i));

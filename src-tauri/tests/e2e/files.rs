@@ -3102,6 +3102,7 @@ async fn remote_copy(
         dst.into(),
         id.into(),
         resume,
+        None,
     )
     .await
 }

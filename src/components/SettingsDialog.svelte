@@ -1037,6 +1037,10 @@
                 />
               </div>
             </div>
+            <label class="check">
+              <input type="checkbox" bind:checked={settings.preserveLinks} />
+              {t("settingsTransfer.preserveLinks")}
+            </label>
             <p id="st-limit-help" class="help -mt-2">{t("settingsTransfer.limitHelp")}</p>
             <div>
               <label class="label" for="st-overwrite">{t("settingsTransfer.overwrite")}</label>

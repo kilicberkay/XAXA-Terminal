@@ -1196,6 +1196,10 @@
       if (destroyed) return;
       const to = joinPath(dir, name);
       try {
+        if (replace && settings.preserveLinks && (it.kind === "symlink" || replace.kind === "symlink")) {
+          toast(t("dnd.moveExists", { name }), "error");
+          continue;
+        }
         // sftpRemoteCopy writes atomically over an existing file; only pre-remove when replacing a directory/mismatch or local copy
         if (replace && !(remote && replace.kind === "file" && it.kind === "file")) await removeOne(replace);
         if (remote) {
@@ -1205,7 +1209,7 @@
           });
           continue;
         }
-        await api.fsCopy(it.path, to);
+        await api.fsCopy(it.path, to, settings.preserveLinks);
       } catch (err) {
         if (!destroyed) toast(`${it.name}: ${errorText(err)}`, "error");
       }

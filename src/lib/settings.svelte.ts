@@ -259,6 +259,7 @@ export interface Settings {
   limitDownKBps: number;
   limitUpKBps: number;
   /** Default behavior if an item with the same name exists at the target */
+  preserveLinks: boolean;
   overwritePolicy: OverwritePolicy;
   /** Show a confirmation dialog before transfer buttons and drag-and-drop actions */
   confirmTransfer: boolean;
@@ -351,6 +352,7 @@ const DEFAULTS: Settings = {
   transferParallel: 2,
   limitDownKBps: 0,
   limitUpKBps: 0,
+  preserveLinks: false,
   overwritePolicy: "ask",
   confirmTransfer: true,
   rightClickPaste: false,
@@ -433,6 +435,7 @@ function parseSettings(raw: Partial<Settings>): Settings {
     transferParallel: clamp(raw.transferParallel, 1, 10, DEFAULTS.transferParallel),
     limitDownKBps: clamp(raw.limitDownKBps, 0, MAX_LIMIT_KBPS, 0),
     limitUpKBps: clamp(raw.limitUpKBps, 0, MAX_LIMIT_KBPS, 0),
+    preserveLinks: raw.preserveLinks === true,
     overwritePolicy: OVERWRITE_POLICIES.includes(raw.overwritePolicy as OverwritePolicy)
       ? (raw.overwritePolicy as OverwritePolicy)
       : "ask",
