@@ -144,9 +144,19 @@ mod tests {
     async fn all_refused_returns_the_last_error() {
         // Bound without listening: a connection is refused, and the port stays taken. A dropped listener's port is
         // free again, and a test running in parallel can listen on it before the connections below are made.
-        let socket = tokio::net::TcpSocket::new_v4().unwrap();
-        socket.bind(addr("127.0.0.1:0")).unwrap();
-        let closed = socket.local_addr().unwrap();
+        // macOS answers a bound but not listening port with no reply (the connect times out), so it keeps the
+        // dropped listener there.
+        #[cfg(not(target_os = "macos"))]
+        let (closed, _socket) = {
+            let socket = tokio::net::TcpSocket::new_v4().unwrap();
+            socket.bind(addr("127.0.0.1:0")).unwrap();
+            (socket.local_addr().unwrap(), socket)
+        };
+        #[cfg(target_os = "macos")]
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
         let e = connect_addrs(vec![closed, closed]).await.unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::ConnectionRefused);
         assert_eq!(
