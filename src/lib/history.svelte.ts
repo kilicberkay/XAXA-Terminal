@@ -63,7 +63,7 @@ const MAX_LABEL = 300;
 /** Keeps an event under the backend's 16 KiB (UTF-8 bytes) limit: a bigger restore payload is dropped */
 const MAX_EVENT_BYTES = 15000;
 /** Settings that change too often to be worth a history entry */
-const QUIET_SETTINGS = ["sidePanelWidth", "fontSize", "checklist"] as const;
+export const QUIET_SETTINGS = ["sidePanelWidth", "fontSize", "checklist"] as const;
 
 /** events: oldest first; loaded once the panel has read the file. trash: ids of deleted profiles still restorable. */
 export const history = $state({ events: [] as HistoryEvent[], loaded: false, trash: [] as string[] });

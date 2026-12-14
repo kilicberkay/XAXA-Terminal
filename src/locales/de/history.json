@@ -71,5 +71,23 @@
   "history.ev.vault.lock": "Tresor gesperrt",
   "history.ev.history.restore": "Wiederhergestellt: {name}",
   "history.ev.alert": "{name}",
-  "history.restoreUnavailable": "Diese Änderung lässt sich nicht mehr wiederherstellen: Das Element wurde seitdem geändert, wiederhergestellt oder endgültig gelöscht."
+  "history.restoreUnavailable": "Diese Änderung lässt sich nicht mehr wiederherstellen: Das Element wurde seitdem geändert, wiederhergestellt oder endgültig gelöscht.",
+  "history.confirmTitle": "Diese Änderung wiederherstellen?",
+  "history.sum.settings": "Diese Einstellungen erhalten wieder ihre früheren Werte:",
+  "history.sum.profileEdit": "Die Sitzung „{name}“ erhält wieder ihre früheren Einstellungen. Gespeicherte Passwörter und Schlüssel bleiben unverändert.",
+  "history.sum.snippet": "Das gelöschte Snippet „{name}“ wird wiederhergestellt:",
+  "history.sum.snippetEdit": "Das Snippet „{name}“ kehrt zu seiner früheren Version zurück:",
+  "history.sum.groups": {
+    "one": "{count} Sitzung wird zurück nach {name} verschoben",
+    "other": "{count} Sitzungen werden zurück nach {name} verschoben"
+  },
+  "history.sum.tab": "Der Tab „{name}“ wird wieder geöffnet. Eventuell müssen Sie sich erneut anmelden.",
+  "history.sum.profile": "Die gelöschte Sitzung „{name}“ wird mit ihren gespeicherten Passwörtern und Schlüsseln wiederhergestellt.",
+  "history.sum.noChanges": "Es gibt keine Unterschiede zum aktuellen Zustand.",
+  "history.changed": "geändert",
+  "history.on": "Ein",
+  "history.off": "Aus",
+  "history.emptyValue": "(leer)",
+  "history.current": "Aktuell",
+  "history.afterRestore": "Nach der Wiederherstellung"
 }

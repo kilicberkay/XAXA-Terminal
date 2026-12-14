@@ -77,5 +77,24 @@
   "history.ev.vault.lock": "Bóveda bloqueada",
   "history.ev.history.restore": "Restaurado: {name}",
   "history.ev.alert": "{name}",
-  "history.restoreUnavailable": "Este cambio ya no se puede restaurar: el elemento se ha modificado, restaurado o eliminado definitivamente desde entonces."
+  "history.restoreUnavailable": "Este cambio ya no se puede restaurar: el elemento se ha modificado, restaurado o eliminado definitivamente desde entonces.",
+  "history.confirmTitle": "¿Restaurar este cambio?",
+  "history.sum.settings": "Estos ajustes vuelven a sus valores anteriores:",
+  "history.sum.profileEdit": "La sesión «{name}» vuelve a su configuración anterior. Las contraseñas y claves guardadas no cambian.",
+  "history.sum.snippet": "El fragmento eliminado «{name}» vuelve:",
+  "history.sum.snippetEdit": "El fragmento «{name}» vuelve a su versión anterior:",
+  "history.sum.groups": {
+    "one": "{count} sesión vuelve a {name}",
+    "many": "{count} sesiones vuelven a {name}",
+    "other": "{count} sesiones vuelven a {name}"
+  },
+  "history.sum.tab": "La pestaña «{name}» se vuelve a abrir. Puede que tengas que iniciar sesión de nuevo.",
+  "history.sum.profile": "La sesión eliminada «{name}» vuelve con sus contraseñas y claves guardadas.",
+  "history.sum.noChanges": "No hay diferencias con el estado actual.",
+  "history.changed": "modificado",
+  "history.on": "Activado",
+  "history.off": "Desactivado",
+  "history.emptyValue": "(vacío)",
+  "history.current": "Actual",
+  "history.afterRestore": "Tras restaurar"
 }

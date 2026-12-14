@@ -409,7 +409,7 @@ function load(): Settings {
 }
 
 /** Validates every field (stored record, imported file); anything missing or invalid gets its default */
-function parseSettings(raw: Partial<Settings>): Settings {
+export function parseSettings(raw: Partial<Settings>): Settings {
   const checklist: Partial<Settings["checklist"]> = raw.checklist && typeof raw.checklist === "object" ? raw.checklist : {};
   return {
     theme: raw.theme === "light" || raw.theme === "dark" ? raw.theme : "system",

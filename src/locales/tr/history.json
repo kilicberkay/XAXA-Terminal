@@ -70,5 +70,23 @@
   "history.ev.vault.lock": "Kasa kilitlendi",
   "history.ev.history.restore": "Geri yüklendi: {name}",
   "history.ev.alert": "{name}",
-  "history.restoreUnavailable": "Bu değişiklik artık geri alınamaz: öğe o zamandan beri değiştirildi, geri yüklendi veya kalıcı olarak silindi."
+  "history.restoreUnavailable": "Bu değişiklik artık geri alınamaz: öğe o zamandan beri değiştirildi, geri yüklendi veya kalıcı olarak silindi.",
+  "history.confirmTitle": "Bu değişiklik geri alınsın mı?",
+  "history.sum.settings": "Bu ayarlar önceki değerlerine döner:",
+  "history.sum.profileEdit": "“{name}” oturumu önceki ayarlarına döner. Kayıtlı parolalar ve anahtarlar olduğu gibi kalır.",
+  "history.sum.snippet": "Silinen “{name}” kod parçası geri gelir:",
+  "history.sum.snippetEdit": "“{name}” kod parçası önceki sürümüne döner:",
+  "history.sum.groups": {
+    "one": "{count} oturum {name} grubuna geri taşınır",
+    "other": "{count} oturum {name} grubuna geri taşınır"
+  },
+  "history.sum.tab": "“{name}” sekmesi yeniden açılır. Tekrar oturum açmanız istenebilir.",
+  "history.sum.profile": "Silinen “{name}” oturumu kayıtlı parolaları ve anahtarlarıyla geri gelir.",
+  "history.sum.noChanges": "Mevcut durumdan farklı bir şey yok.",
+  "history.changed": "değişti",
+  "history.on": "Açık",
+  "history.off": "Kapalı",
+  "history.emptyValue": "(boş)",
+  "history.current": "Mevcut",
+  "history.afterRestore": "Geri yüklemeden sonra"
 }

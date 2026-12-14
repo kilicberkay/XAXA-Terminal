@@ -6,6 +6,7 @@
   import { errorText, toast } from "../lib/toast.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
+  import RestoreDialog from "./RestoreDialog.svelte";
 
   const FILTERS = ["all", "conn", "hosts", "snippets", "files", "settings", "tabs", "alerts"] as const;
   type Filter = (typeof FILTERS)[number];
@@ -51,6 +52,9 @@
   let loadError = $state("");
   let confirmClear = $state(false);
   let busy = $state(false);
+  /** The event whose Restore was clicked, waiting for confirmation */
+  let pending = $state<HistoryEvent | null>(null);
+  let confirmRestore = $state(false);
   let now = $state(Date.now());
 
   onMount(() => {
@@ -104,6 +108,19 @@
     if (Math.abs(s) < 3600) return rtf.format(Math.round(s / 60), "minute");
     if (Math.abs(s) < 86400) return rtf.format(Math.round(s / 3600), "hour");
     return rtf.format(Math.round(s / 86400), "day");
+  }
+
+  function askRestore(e: HistoryEvent): void {
+    pending = e;
+    confirmRestore = true;
+  }
+
+  /** Taking the event first: a second click before the dialog closes finds none */
+  function confirmPending(): void {
+    const e = pending;
+    pending = null;
+    confirmRestore = false;
+    if (e) void doRestore(e);
   }
 
   async function doRestore(e: HistoryEvent): Promise<void> {
@@ -215,7 +232,7 @@
                     disabled={busy || !canRestore(e, history.events)}
                     title={canRestore(e, history.events) ? undefined : t("history.restoreUnavailable")}
                     aria-label={t("history.restoreFor", { name: text(e) })}
-                    onclick={() => doRestore(e)}>{t("history.restore")}</button
+                    onclick={() => askRestore(e)}>{t("history.restore")}</button
                   >
                 {/if}
               </li>
@@ -233,6 +250,8 @@
     {/if}
   </div>
 </div>
+
+<RestoreDialog bind:open={confirmRestore} event={pending} onconfirm={confirmPending} onclose={() => (pending = null)} />
 
 <ConfirmDialog bind:open={confirmClear} title={t("history.clearTitle")} action={t("history.clearConfirm")} onconfirm={doClear}>
   <p class="text-fg-2">{t("history.clearBody")}</p>

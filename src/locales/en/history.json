@@ -71,5 +71,23 @@
   "history.ev.vault.lock": "Vault locked",
   "history.ev.history.restore": "Restored: {name}",
   "history.ev.alert": "{name}",
-  "history.restoreUnavailable": "This change can't be restored anymore: the item was changed, restored or deleted for good since."
+  "history.restoreUnavailable": "This change can't be restored anymore: the item was changed, restored or deleted for good since.",
+  "history.confirmTitle": "Restore this change?",
+  "history.sum.settings": "These settings go back to their earlier values:",
+  "history.sum.profileEdit": "The session “{name}” goes back to its earlier settings. Saved passwords and keys stay as they are.",
+  "history.sum.snippet": "The deleted snippet “{name}” comes back:",
+  "history.sum.snippetEdit": "The snippet “{name}” goes back to its earlier version:",
+  "history.sum.groups": {
+    "one": "{count} session moves back to {name}",
+    "other": "{count} sessions move back to {name}"
+  },
+  "history.sum.tab": "The tab “{name}” reopens. You may be asked to sign in again.",
+  "history.sum.profile": "The deleted session “{name}” comes back with its saved passwords and keys.",
+  "history.sum.noChanges": "Nothing differs from the current state.",
+  "history.changed": "changed",
+  "history.on": "On",
+  "history.off": "Off",
+  "history.emptyValue": "(empty)",
+  "history.current": "Current",
+  "history.afterRestore": "After restore"
 }
