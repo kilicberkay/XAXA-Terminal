@@ -2,39 +2,38 @@
 import type { FileEntry } from "../../lib/api";
 import type { OverwritePolicy } from "../../lib/settings.svelte";
 
-/** Marks changed lines in small texts, accounting for shifts after insertions/deletions. */
-export function reviewLines(before: string, after: string) {
-  const left = before.split("\n");
-  const right = after.split("\n");
-  // ponytail: show large texts side by side. Limit: 500 lines per column. Upgrade: use a memory-bounded diff if large files need highlighting too.
-  if (left.length > 500 || right.length > 500) return null;
-  const width = right.length + 1;
-  const matches = new Uint16Array((left.length + 1) * width);
-  for (let i = left.length - 1; i >= 0; i--) {
-    for (let j = right.length - 1; j >= 0; j--) {
-      const cell = i * width + j;
-      matches[cell] = left[i] === right[j]
-        ? 1 + matches[cell + width + 1]
-        : Math.max(matches[cell + width], matches[cell + 1]);
+export type Eol = "\n" | "\r\n" | "\r";
+export type TextFormat = { eol: Eol; bom: boolean };
+
+/**
+ * Line ending and UTF-8 BOM of text as read from the server. Mixed endings: the most frequent one wins (ties: LF,
+ * then CRLF), and a saved file gets that ending on every line; keeping per-line endings through textarea edits is not
+ * worth the complexity. Text without line breaks counts as LF.
+ */
+export function detectEol(raw: string): TextFormat {
+  let lf = 0;
+  let crlf = 0;
+  let cr = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw.charCodeAt(i);
+    if (c === 10) lf++;
+    else if (c === 13) {
+      if (raw.charCodeAt(i + 1) === 10) {
+        crlf++;
+        i++;
+      } else cr++;
     }
   }
-  const oldLines = left.map((text) => ({ text, changed: true }));
-  const newLines = right.map((text) => ({ text, changed: true }));
-  let i = 0;
-  let j = 0;
-  while (i < left.length && j < right.length) {
-    const cell = i * width + j;
-    if (left[i] === right[j]) {
-      oldLines[i++].changed = false;
-      newLines[j++].changed = false;
-    } else if (matches[cell + width] >= matches[cell + 1]) {
-      i++;
-    } else {
-      j++;
-    }
-  }
-  return { oldLines, newLines };
+  const eol: Eol = crlf > lf && crlf >= cr ? "\r\n" : cr > lf && cr > crlf ? "\r" : "\n";
+  return { eol, bom: raw.charCodeAt(0) === 0xfeff };
 }
+
+/** Editing and diff form: no BOM, LF only (what a textarea's value gives back anyway). */
+export const toLf = (raw: string): string => (raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw).replace(/\r\n?/g, "\n");
+
+/** Back to the file's original form: its line ending and BOM. */
+export const restoreEol = (text: string, { eol, bom }: TextFormat): string =>
+  (bom ? "\uFEFF" : "") + (eol === "\n" ? text : text.replace(/\n/g, eol));
 
 /** Is it a Windows path? (C:\…, C:/…, \\server\share) Remote paths are always POSIX. */
 export const isWinPath = (p: string): boolean => /^[A-Za-z]:/.test(p) || p.startsWith("\\\\");

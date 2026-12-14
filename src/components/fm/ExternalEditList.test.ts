@@ -146,6 +146,21 @@ describe("ExternalEditList", () => {
     const saveBtn = () => screen.getByRole("button", { name: "Save to server" }) as HTMLButtonElement;
     const changed = { baseline: "a=1", remote: "a=1", draft: "a=2", issue: null };
 
+    it("the review shows a line diff of the server version against the draft", async () => {
+      mockApi({ external_edit_preview: () => ({ ...changed, remote: "a=1\nb=1\n", draft: "a=2\nb=1\n" }) });
+      await openReview();
+      expect(screen.getByRole("status").textContent).toBe("Lines added: 1, removed: 1");
+      const pane = (name: string) => screen.getByRole("region", { name }).querySelector("div.overflow-auto") as HTMLElement;
+      expect(pane("Server version").textContent?.replace(/\s+/g, " ").trim()).toBe("1 − a=1 2 b=1");
+      expect(pane("Local draft").textContent?.replace(/\s+/g, " ").trim()).toBe("1 + a=2 2 b=1");
+    });
+
+    it("without a server copy the original version is the left side", async () => {
+      mockApi({ external_edit_preview: () => ({ ...changed, remote: null }) });
+      await openReview();
+      expect(screen.getByRole("region", { name: "Original version" })).toBeTruthy();
+    });
+
     it("a successful save sends the draft and closes the modal", async () => {
       const ipc = mockApi({ external_edit_preview: () => changed, external_edit_save_review: () => null });
       await openReview();

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   baseName,
+  detectEol,
+  restoreEol,
+  toLf,
   extOf,
   nameMatcher,
   crumbStart,
@@ -11,19 +14,45 @@ import {
   parentPath,
   parseOctal,
   parsePort,
-  reviewLines,
   rwx,
   toOctal,
   usagePct,
 } from "./util";
 
 describe("fm/util", () => {
-  it("line diff does not mark lines kept after insertions", () => {
-    const diff = reviewLines("a\nb\nremoved\nc\n", "a\nadded\nb\nc\n");
-    expect(diff).not.toBeNull();
-    expect(diff!.oldLines.filter((line) => line.changed).map((line) => line.text)).toEqual(["removed"]);
-    expect(diff!.newLines.filter((line) => line.changed).map((line) => line.text)).toEqual(["added"]);
-    expect(reviewLines("\n".repeat(500), "")).toBeNull();
+  it("detectEol: LF, CRLF, CR, BOM and no line break", () => {
+    expect(detectEol("a\nb\n")).toEqual({ eol: "\n", bom: false });
+    expect(detectEol("a\r\nb\r\n")).toEqual({ eol: "\r\n", bom: false });
+    expect(detectEol("a\rb\r")).toEqual({ eol: "\r", bom: false });
+    expect(detectEol("\uFEFFa\r\nb")).toEqual({ eol: "\r\n", bom: true });
+    expect(detectEol("single line")).toEqual({ eol: "\n", bom: false });
+    expect(detectEol("")).toEqual({ eol: "\n", bom: false });
+    // A BOM is only a BOM at the start
+    expect(detectEol("a\uFEFF\n").bom).toBe(false);
+  });
+
+  it("detectEol: mixed endings use the most frequent one, ties go to LF", () => {
+    expect(detectEol("a\r\nb\r\nc\nd").eol).toBe("\r\n");
+    expect(detectEol("a\nb\nc\r\nd").eol).toBe("\n");
+    expect(detectEol("a\nb\r\n").eol).toBe("\n");
+    expect(detectEol("a\rb\rc\r\n").eol).toBe("\r");
+  });
+
+  it("toLf drops the BOM and normalizes CRLF and CR like a textarea", () => {
+    expect(toLf("\uFEFFa\r\nb\rc\nd")).toBe("a\nb\nc\nd");
+    expect(toLf("plain\n")).toBe("plain\n");
+    const area = document.createElement("textarea");
+    area.value = "a\r\nb\rc";
+    expect(toLf("a\r\nb\rc")).toBe(area.value);
+  });
+
+  it("restoreEol round-trips LF, CRLF, CR, BOM and a missing trailing newline", () => {
+    for (const raw of ["a\nb\n", "a\r\nb\r\n", "a\rb", "\uFEFFa\r\nb", "\uFEFF", "", "x\r\ny"]) {
+      expect(restoreEol(toLf(raw), detectEol(raw))).toBe(raw);
+    }
+    // Mixed: every line gets the dominant ending
+    const mixed = "a\r\nb\r\nc\n";
+    expect(restoreEol(toLf(mixed), detectEol(mixed))).toBe("a\r\nb\r\nc\r\n");
   });
 
   it("POSIX paths", () => {
