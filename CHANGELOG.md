@@ -4,6 +4,19 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.21]
+
+### Güncellemeler
+
+- Bir güncelleme indirilirken, indirildikten sonra veya kurulduktan sonra yapılan denetim artık sunucuya da sorar. Sonradan yayımlanan sürüm yeniden başlatmadan bulunur.
+- İndirilmiş ama kurulmamış paketin yerini daha yeni sürüm alır. Arka planda indirme açıksa yeni sürüm indirilir. Süren indirme kesilmez, denetim indirme bitince yapılır.
+- Güncelleme kurulduktan sonra daha yeni bir sürüm çıktıysa pencere ve Ayarlar bu sürümün yeniden başlattıktan sonra sunulacağını belirtir.
+- Güncelleme penceresindeki metin pencere kenarından taşmaz, alt satıra geçer. Sürüm notları Markdown işaretleri olmadan gösterilir ve uzun bağlantılar bölünür. İndirme çubuğu temaya uyar.
+
+### Bağlantılar
+
+- Sunucu istatistiklerinde dinlenen portların `-L` düğmesi, 1024 altındaki bir portu (ör. 80, 443) yerelde dinleme izni yoksa port + 8000 üzerinde açar (80 → 8080, 443 → 8443). Düğme kullanılan yerel adresi gösterir. Port kullanımda gibi diğer hatalar eskisi gibi bildirilir.
+
 ## [0.9.20]
 
 ### Dosya aktarımı
