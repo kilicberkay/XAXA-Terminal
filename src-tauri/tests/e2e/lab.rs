@@ -184,9 +184,20 @@ async fn lab_telnet_login_and_command() {
         return;
     };
     let (channel, out) = collected();
-    let id = telnet::telnet_open(app().clone(), host, port, 80, 24, channel, None)
-        .await
-        .unwrap();
+    let id = telnet::telnet_open(
+        app().clone(),
+        host,
+        port,
+        telnet::TelnetScreen {
+            cols: 80,
+            rows: 24,
+            options: None,
+        },
+        channel,
+        None,
+    )
+    .await
+    .unwrap();
     let sh = Shell { id, out };
     sh.wait_for(b"login: ").await;
     sh.write(&format!("{USER}\r"));

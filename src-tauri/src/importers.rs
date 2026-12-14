@@ -1698,6 +1698,30 @@ fn reg_dword(val: &str) -> Option<u32> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn random_inputs_importers() {
+        let samples = [
+            "<Server><Host>a.test</Host><Port>22</Port><Protocol>1</Protocol></Server>",
+            "[Bookmarks]\nweb=#109#0%192.0.2.1%22%root#MobaFont\n",
+            "[Sessions\\a]\nHostName=a.test\nPortNumber=22",
+            "[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\a]\n\"HostName\"=\"a.test\"",
+        ];
+        for sample in samples {
+            for bytes in crate::tests::random_inputs(sample.as_bytes()) {
+                let text = String::from_utf8_lossy(&bytes);
+                for result in [
+                    parse_filezilla_xml(&text),
+                    parse_mobaxterm(&text, None),
+                    parse_winscp_ini(&text),
+                    parse_putty_reg(&text),
+                ] {
+                    assert!(result.hosts.len() <= MAX_HOSTS);
+                    assert!(result.skipped.len() <= MAX_HOSTS);
+                }
+            }
+        }
+    }
+
     fn encrypt_moba(master: &str, plain: &str) -> String {
         let digest = Sha512::digest(master.as_bytes());
         let cipher = Aes256::new_from_slice(&digest[..32]).unwrap();

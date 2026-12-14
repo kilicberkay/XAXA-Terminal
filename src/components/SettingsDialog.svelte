@@ -55,8 +55,8 @@
   const THEMES: Theme[] = ["light", "dark", "system"];
   const CURSORS: CursorStyle[] = ["block", "bar", "underline"];
   const SWITCHES = ["cursorBlink", "copyOnSelect", "ctrlCopyPaste"] as const;
-  const SESSION_SWITCHES = ["restoreTabs", "autoReconnect", "confirmCloseTab"] as const;
-  const NOTIFY_SWITCHES = ["notifyDisconnect", "notifyTransfer", "notifyBell"] as const;
+  const SESSION_SWITCHES = ["restoreTabs", "restoreScrollback", "autoReconnect", "confirmCloseTab"] as const;
+  const NOTIFY_SWITCHES = ["notifyDisconnect", "notifyTransfer", "notifyBell", "notifyOsc"] as const;
   const DESKTOP_SWITCHES = ["desktopInvertScroll", "desktopGpuVideo"] as const;
   let autostart = $state(false);
   let autostartBusy = $state(false);
@@ -110,14 +110,14 @@
       icon: "settings",
       label: () => t("settings.catGeneral"),
       keywords: () =>
-        `${t("settings.catGeneral")} ${t("settings.appearance")} ${t("settings.theme")} ${t("settings.language")} ${t("settings.closeToTray")} ${t("settings.sessions")} ${t("settings.restoreTabs")} ${t("settings.autoReconnect")} ${t("settings.confirmCloseTab")} ${t("settings.x11Display")} ${t("settings.autostart")} ${t("settings.startMinimized")} ${t("settings.notifications")} ${t("settings.notifyDisconnect")} ${t("settings.notifyTransfer")} ${t("settings.notifyBell")} ${t("settings.backup")} ${t("settings.exportSettings")} ${t("settings.importSettings")} ${t("settings.resetSettings")} theme language tray sessions tabs reconnect close confirm x11 display autostart startup minimized notifications export import backup reset defaults`,
+        `${t("settings.catGeneral")} ${t("settings.appearance")} ${t("settings.theme")} ${t("settings.language")} ${t("settings.closeToTray")} ${t("settings.sessions")} ${t("settings.restoreTabs")} ${t("settings.restoreScrollback")} ${t("settings.autoReconnect")} ${t("settings.confirmCloseTab")} ${t("settings.x11Display")} ${t("settings.autostart")} ${t("settings.startMinimized")} ${t("settings.notifications")} ${t("settings.notifyDisconnect")} ${t("settings.notifyTransfer")} ${t("settings.notifyBell")} ${t("settings.notifyOsc")} ${t("settings.backup")} ${t("settings.exportSettings")} ${t("settings.importSettings")} ${t("settings.resetSettings")} theme language tray sessions tabs reconnect close confirm x11 display autostart startup minimized notifications export import backup reset defaults`,
     },
     {
       id: "terminal",
       icon: "terminal",
       label: () => t("settings.terminal"),
       keywords: () =>
-        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.programTabTitle")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} ${t("settings.desktopCaptures")} ${t("settings.captureFolder")} ${t("settings.desktopIdleTimeout")} ${t("settings.desktopIdleAction")} ${t("settings.desktopScrollSpeed")} ${t("settings.desktopInvertScroll")} ${t("settings.desktopGpuVideo")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit rdp vnc screenshot recording capture idle timeout scroll wheel touchpad invert reverse gpu h264 video`,
+        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.programTabTitle")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.terminalImages")} ${t("settings.unicodeGraphemes")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} ${t("settings.desktopCaptures")} ${t("settings.captureFolder")} ${t("settings.desktopIdleTimeout")} ${t("settings.desktopIdleAction")} ${t("settings.desktopScrollSpeed")} ${t("settings.desktopInvertScroll")} ${t("settings.desktopGpuVideo")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit rdp vnc screenshot recording capture idle timeout scroll wheel touchpad invert reverse gpu h264 video`,
     },
     {
       id: "files",
@@ -393,6 +393,7 @@
       class="switch mt-0.5"
       role="switch"
       aria-describedby="st-{key}-help"
+      disabled={key === "restoreScrollback" && !settings.restoreTabs}
       bind:checked={settings[key]}
     />
   </div>
@@ -783,6 +784,14 @@
               </div>
             </div>
 
+            {#each ["unicodeGraphemes", "terminalImages"] as key (key)}
+              <div class="flex items-start justify-between gap-4">
+                <label class="text-sm text-fg" for="st-{key}">{t(`settings.${key}`)}</label>
+                <input id="st-{key}" type="checkbox" class="switch mt-0.5" role="switch"
+                  bind:checked={settings[key as "unicodeGraphemes" | "terminalImages"]} />
+              </div>
+            {/each}
+
             <div class="flex items-start justify-between gap-4">
               <div>
                 <label class="text-sm text-fg" for="st-screenReader">{t("settings.screenReaderMode")}</label>
@@ -1029,6 +1038,10 @@
                 />
               </div>
             </div>
+            <label class="check">
+              <input type="checkbox" bind:checked={settings.preserveLinks} />
+              {t("settingsTransfer.preserveLinks")}
+            </label>
             <p id="st-limit-help" class="help -mt-2">{t("settingsTransfer.limitHelp")}</p>
             <div>
               <label class="label" for="st-overwrite">{t("settingsTransfer.overwrite")}</label>

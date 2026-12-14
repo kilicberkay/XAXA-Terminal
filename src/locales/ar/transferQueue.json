@@ -1,4 +1,5 @@
 {
+  "transferQueue.restore": "عمليات نقل غير مكتملة ({n}). هل تريد إعادة الاتصال واستعادتها متوقفة مؤقتًا؟ تحقق من المسارات قبل المتابعة. يبدأ الرفع من جديد.",
   "transferQueue.status.paused": "متوقف مؤقتًا",
   "transferQueue.pause": "إيقاف مؤقت",
   "transferQueue.pauseLabel": "إيقاف نقل {name} مؤقتًا",

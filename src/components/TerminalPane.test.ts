@@ -1,4 +1,4 @@
-import { ask as askDialog } from "@tauri-apps/plugin-dialog";
+import { ask as askDialog, open as chooseUpload, save as chooseDownload } from "@tauri-apps/plugin-dialog";
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -110,7 +110,67 @@ afterEach(async () => {
   clearMocks();
 });
 
+describe("ZMODEM", () => {
+  beforeEach(() => {
+    app.vault = "unlocked";
+    vi.mocked(chooseUpload).mockReset();
+    vi.mocked(chooseDownload).mockReset();
+  });
+  afterEach(() => { app.vault = "loading"; });
+
+  it("parçalı başlık kullanıcı seçiminden önce dosya açmaz", async () => {
+    const { ipc, outputs } = await mountLocal();
+    const feed = (s: string) => outputs[0].onmessage(new TextEncoder().encode(s).buffer as ArrayBuffer);
+    feed("**\x18B0100000023be51\r");
+    await flush();
+    expect(screen.queryByText("Upload…")).toBeNull();
+    feed("rz **\x18");
+    feed("B0100000023be50\r");
+    await flush();
+    expect(chooseUpload).not.toHaveBeenCalled();
+    expect(ipc.called("term_zmodem")).toBe(false);
+    vi.mocked(chooseUpload).mockResolvedValue("/local/data");
+    await fireEvent.click(screen.getByRole("button", { name: "Upload…" }));
+    await flush();
+    expect(ipc.argsOf("term_zmodem")).toEqual([{termId:"t1",path:"/local/data",upload:true,generation:0}]);
+  });
+
+  it("indirme reddedildiğinde hiçbir yol seçilmez", async () => {
+    const { ipc, outputs } = await mountLocal();
+    outputs[0].onmessage(new TextEncoder().encode("**\x18B00000000000000\r").buffer as ArrayBuffer);
+    await flush();
+    expect(screen.getByText("Download…")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(chooseDownload).not.toHaveBeenCalled();
+    expect(ipc.called("term_zmodem")).toBe(false);
+  });
+
+  it("kasa kilitliyken isteği yok sayar", async () => {
+    const { ipc, outputs } = await mountLocal();
+    app.vault = "locked";
+    outputs[0].onmessage(new TextEncoder().encode("**\x18B00000000000000\r").buffer as ArrayBuffer);
+    await flush();
+    expect(screen.queryByText("Download…")).toBeNull();
+    expect(ipc.called("term_zmodem")).toBe(false);
+  });
+});
+
 describe("TerminalPane — input and output", () => {
+  it("2031 yalnız istek üzerine tema değişikliğini bildirir", async () => {
+    settings.theme = "dark";
+    const { term, ipc } = await mountLocal();
+    expect(term.csi("?n", 6)).toBe(false);
+    expect(term.csi("?n", 996)).toBe(true);
+    expect(term.csi("?h", 2031)).toBe(true);
+    expect(term.csi("?$p", 2031)).toBe(true);
+    settings.theme = "light";
+    await flush();
+    term.csi("?l", 2031);
+    settings.theme = "dark";
+    await flush();
+    expect(ipc.argsOf("term_write").map((a) => a.data)).toEqual(["\x1b[?997;1n", "\x1b[?2031;1$y", "\x1b[?997;2n"]);
+  });
+
   it("the terminal stays dark in the light theme too", async () => {
     settings.theme = "light";
     await waitFor(() => expect(ui.dark).toBe(false));
@@ -351,6 +411,22 @@ describe("TerminalPane — input and output", () => {
     const settings = { dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" };
     expect(ipc.argsOf("serial_open")).toEqual([{ port: "/dev/ttyUSB0", baud: 9600, settings, onData: expect.anything() }]);
     expect(tab.panes[0].termId).toBe("ser1");
+  });
+
+  it("seri port kopunca yalnız açıkça etkinleştirilmişse aynı yolu yeniden açar", async () => {
+    const ipc = mockApi({ serial_open: () => "ser1" });
+    openSerial("/dev/serial/by-id/device", 9600);
+    const tab = app.tabs.at(-1)!;
+    const { container } = render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    await fireEvent.contextMenu(container.querySelector('[role="presentation"]')!);
+    await fireEvent.click(screen.getByText("Serial port"));
+    await fireEvent.click(screen.getByText("Reopen the same port on disconnect"));
+    vi.useFakeTimers();
+    handleTermExit({ termId: "ser1", code: null });
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(ipc.argsOf("serial_open").map((a) => a.port)).toEqual(["/dev/serial/by-id/device", "/dev/serial/by-id/device"]);
+    vi.useRealTimers();
   });
 
   it("a serial port tab sends its line settings and keeps them on restart", async () => {
@@ -1088,6 +1164,96 @@ describe("TerminalPane — clipboard", () => {
       { termId: "t1", data: "abc" },
       { termId: "t1", data: "x\ry" },
     ]);
+  });
+
+  it("OSC 9;4 sets the pane's progress; other OSC 9 text and OSC 777 go to program notifications", async () => {
+    const notify = await import("../lib/notify");
+    const spy = vi.spyOn(notify, "notifyOsc").mockImplementation(() => {});
+    const { term, pane, tab } = await mountLocal();
+    term.osc(9, "4;1;40");
+    expect(pane.progress).toEqual({ state: 1, value: 40 });
+    term.osc(9, "4;0");
+    expect(pane.progress).toBeNull();
+    term.osc(9, "Build done");
+    term.osc(777, "notify;Agent;needs input; now");
+    term.osc(777, "other;x");
+    expect(spy.mock.calls).toEqual([
+      [tab.id, tab.title, "", "Build done"],
+      [tab.id, tab.title, "Agent", "needs input; now"],
+    ]);
+  });
+
+  it("OSC 133 satır sonu olmayan çıktıya sonraki istemi eklemez", async () => {
+    const { container, term } = await mountLocal();
+    term.lines.push({ text: "" });
+    term.osc(133, "C");
+    term.lines.at(-1)!.text = "son";
+    term.osc(133, "D;0");
+    term.lines.at(-1)!.text += "$ ";
+    await fireEvent.contextMenu(container.querySelector('[role="presentation"]')!);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Copy last command output" }));
+    expect(clipboard.writeText).toHaveBeenCalledWith("son");
+  });
+
+  it("OSC 133 çok satırlı çıktının sonundaki eksik satırı korur", async () => {
+    const { container, term } = await mountLocal();
+    term.lines.push({ text: "" });
+    term.osc(133, "C");
+    term.lines.at(-1)!.text = "ilk";
+    term.lines.push({ text: "son" });
+    term.osc(133, "D;0");
+    term.lines.at(-1)!.text += "$ ";
+    await fireEvent.contextMenu(container.querySelector('[role="presentation"]')!);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Copy last command output" }));
+    expect(clipboard.writeText).toHaveBeenCalledWith("ilk\nson");
+  });
+
+  it("OSC 133 marks: jump between prompts, copy the last output, mark failed commands", async () => {
+    const { container, term, pane } = await mountLocal();
+    const host = container.querySelector('[role="presentation"]')!;
+    const labels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
+    // Without marks the menu has no command items and the shortcut keys stay the program's
+    await fireEvent.contextMenu(host);
+    expect(labels()).not.toContain("Copy last command output");
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(paneActions.get(pane.id)?.jumpCommand(-1)).toBe(false);
+
+    // The cursor is on the last line; Enter moves it to a new line before the shell sends C
+    const line = (text: string) => term.lines.push({ text });
+    line("$ ls");
+    term.osc(133, "A");
+    line("a.txt");
+    term.osc(133, "C");
+    line("b.txt");
+    line("$ false");
+    term.osc(133, "D;0");
+    term.osc(133, "A");
+    line("$ ");
+    term.osc(133, "C");
+    term.osc(133, "D;1");
+    term.osc(133, "A");
+    // The failed command's prompt line gets the gutter mark; a successful one does not
+    expect(term.decorations.map((d) => d.marker.line)).toEqual([3]);
+    expect(term.markers.map((m) => m.line)).toEqual([0, 1, 3, 3, 4, 4, 4]);
+    expect(term.decorations[0].elements[0].classList.contains("cmd-failed")).toBe(true);
+
+    term.viewportY = 4;
+    expect(paneActions.get(pane.id)?.jumpCommand(-1)).toBe(true);
+    expect(term.viewportY).toBe(3);
+    expect(paneActions.get(pane.id)?.jumpCommand(-1)).toBe(true);
+    expect(term.viewportY).toBe(0);
+    expect(paneActions.get(pane.id)?.jumpCommand(1)).toBe(true);
+    expect(term.viewportY).toBe(3);
+
+    await fireEvent.contextMenu(host);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Copy last command output" }));
+    // The last finished command with output is "ls" (the failed one printed nothing between C and D)
+    expect(clipboard.writeText).toHaveBeenCalledWith("a.txt\nb.txt");
+
+    // A full-screen program's sequences leave the marks alone
+    term.bufferType = "alternate";
+    term.osc(133, "A");
+    expect(term.markers).toHaveLength(7);
   });
 
   it("right-click opens the menu; Copy appears with a selection; items work", async () => {

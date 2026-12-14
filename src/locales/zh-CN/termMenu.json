@@ -1,4 +1,8 @@
 {
+  "termMenu.serial": "串口",
+  "termMenu.reopen": "断开后重新打开同一端口",
+  "termMenu.hex": "十六进制视图",
+  "termMenu.echo": "本地回显",
   "termMenu.copy": "复制",
   "termMenu.paste": "粘贴",
   "termMenu.selectAll": "全选",

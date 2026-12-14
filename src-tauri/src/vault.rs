@@ -46,6 +46,7 @@ pub(crate) fn desktop_visible() -> bool {
 
 const VAULT_MAGIC: &[u8; 8] = b"XAXAVLT\0";
 const EXPORT_MAGIC: &[u8; 8] = b"XAXAEXP\0";
+const SCROLLBACK_MAGIC: &[u8; 8] = b"XAXASCR\0";
 const HISTORY_MAGIC: &[u8; 8] = b"XAXAHST\0";
 const HISTORY_BAD: &str = "err.history.invalid";
 const HISTORY_MAX_BATCH: usize = 100;
@@ -803,6 +804,42 @@ impl Vault {
             is_custom: self.vault_dir != self.config_dir,
         }
     }
+    fn scrollback_path(&self) -> PathBuf {
+        self.config_dir.join("scrollback.xaxa")
+    }
+
+    fn scrollback_read(&self) -> CmdResult<Option<String>> {
+        let sealer = &self.open.as_ref().ok_or(LOCKED)?.sealer;
+        let bytes = match read_vault_file(&self.scrollback_path()) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(crate::err!("err.fs.read", error = e)),
+        };
+        let (_, buf) = decrypt(
+            SCROLLBACK_MAGIC,
+            &bytes,
+            |_, _| Ok(sealer.key.clone()),
+            UNKNOWN_FORMAT,
+        )
+        .map_err(|(err, _)| err)?;
+        serde_json::from_slice(&buf)
+            .map(Some)
+            .map_err(|_| UNKNOWN_FORMAT.into())
+    }
+
+    fn scrollback_write(&self, text: Option<String>) -> CmdResult<()> {
+        let sealer = &self.open.as_ref().ok_or(LOCKED)?.sealer;
+        let Some(text) = text else {
+            return remove_if_exists(&self.scrollback_path());
+        };
+        if text.len() > 8 * 1024 * 1024 {
+            return Err("err.fs.tooBig".into());
+        }
+        let bytes = sealer.seal(SCROLLBACK_MAGIC, &text)?;
+        ensure_private_dir(&self.config_dir)?;
+        write_atomic(&self.scrollback_path(), &bytes)
+    }
+
     fn history_path(&self) -> PathBuf {
         self.config_dir.join("history.xaxa")
     }
@@ -1136,6 +1173,7 @@ impl Vault {
         let data = self.with_external_changes()?;
         // Read before anything is written: a history that cannot be read now fails the change instead of being dropped.
         let history = self.history_read(&self.open.as_ref().ok_or(LOCKED)?.sealer)?;
+        let scrollback = self.scrollback_read()?;
         let sealer = Sealer::new(next, self.kdf)?;
         let bytes = sealer.seal(VAULT_MAGIC, &data)?;
         ensure_private_dir(&self.config_dir)?;
@@ -1160,6 +1198,11 @@ impl Vault {
         if let Err(e) = write_atomic(&self.backup_path(), &bytes) {
             let _ = remove_if_exists(&self.backup_path());
             eprintln!("Could not update the backup vault: {e}");
+        }
+        if let Some(text) = scrollback
+            && self.scrollback_write(Some(text)).is_err()
+        {
+            remove_if_exists(&self.scrollback_path())?;
         }
         Ok(())
     }
@@ -1187,6 +1230,7 @@ impl Vault {
             self.legacy_profiles(),
             self.legacy_known_hosts(),
             self.history_path(),
+            self.scrollback_path(),
         ] {
             remove_if_exists(&p)?;
         }
@@ -1394,6 +1438,9 @@ pub fn vault_location_set(dir: Option<String>) -> CmdResult<VaultLocation> {
 fn locked() -> CmdResult<()> {
     let app = &global()?.app;
     app.state::<crate::ssh::SshState>().forget_session_keys();
+    if let Some(terms) = app.try_state::<crate::term::Terminals>() {
+        terms.cancel_transfers();
+    }
     crate::rdp::RdpManager::lock_desktops(app);
     if let Some(vnc) = app.try_state::<crate::vnc::VncManager>() {
         vnc.lock_desktops();
@@ -1744,6 +1791,20 @@ pub async fn vault_export(
     })
     .await
     .map_err(|e| crate::err!("err.vault.write", error = e))?
+}
+
+#[tauri::command]
+pub async fn scrollback_read() -> CmdResult<Option<String>> {
+    tokio::task::spawn_blocking(|| vault()?.scrollback_read())
+        .await
+        .map_err(|e| crate::err!("err.vault.read", error = e))?
+}
+
+#[tauri::command]
+pub async fn scrollback_write(text: Option<String>) -> CmdResult<()> {
+    tokio::task::spawn_blocking(move || vault()?.scrollback_write(text))
+        .await
+        .map_err(|e| crate::err!("err.vault.write", error = e))?
 }
 
 #[tauri::command]

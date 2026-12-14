@@ -1,4 +1,7 @@
 {
+  "snippets.compose": "Rascunho",
+  "snippets.targets": "Painel ativo de cada aba",
+  "snippets.sendDraft": "Enviar ({count})",
   "snippets.new": "Novo comando",
   "snippets.saved": "Comandos salvos",
   "snippets.noEnterTitle": "{command}\n(Enter não é enviado)",

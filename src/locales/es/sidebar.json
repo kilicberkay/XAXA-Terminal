@@ -38,6 +38,8 @@
   "sidebar.serialParity": "Paridad",
   "sidebar.serialParity_none": "Ninguna",
   "sidebar.serialParity_odd": "Impar",
+  "sidebar.serialParity_mark": "Mark (1)",
+  "sidebar.serialParity_space": "Space (0)",
   "sidebar.serialParity_even": "Par",
   "sidebar.serialStopBits": "Bits de parada",
   "sidebar.serialFlow": "Control de flujo",

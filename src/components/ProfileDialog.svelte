@@ -27,7 +27,7 @@
   import { app, COLOR_CLASS, dropLockedEditor, keepEditorForm, loadProfiles, openProfile } from "../lib/app.svelte";
   import { parsePort } from "./fm/util";
   import { isRtl, t } from "../lib/i18n.svelte";
-  import { onWindows } from "../lib/settings.svelte";
+  import { onWindows, isMac } from "../lib/settings.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
   import { parseRdpFile, serializeRdpFile } from "../lib/rdpFile";
   import { record } from "../lib/history.svelte";
@@ -52,6 +52,7 @@
 
   const init = untrack(() => profile);
   const src = untrack(() => profile ?? draft);
+  const initialLine = src?.telnet?.rfc2217 ?? src?.serial;
   let open = $state(true);
   let busy = $state(false);
   let tried = $state(false);
@@ -160,15 +161,22 @@
     forwardX11Trusted: src?.forwardX11Trusted ?? false,
     // type="number" binding yields number | null; keeping it as text would crash .trim()
     keepaliveSecs: (src?.keepaliveSecs ?? null) as number | null,
+    sftpLanes: src?.sftpLanes ?? 1,
+    conservativeSftp: src?.conservativeSftp ?? false,
     compression: src?.compression ?? false,
     ftpActive: src?.ftpActive ?? false,
+    ftpLatin1: src?.ftpLatin1 ?? false,
     autoLog: src?.autoLog ?? false,
-    serialBaud: src?.serial?.baud ?? 115200,
-    serialDataBits: src?.serial?.dataBits ?? SERIAL_DEFAULTS.dataBits,
-    serialParity: (src?.serial?.parity ?? SERIAL_DEFAULTS.parity) as SerialParity,
-    serialStopBits: src?.serial?.stopBits ?? SERIAL_DEFAULTS.stopBits,
-    serialFlowControl: (src?.serial?.flowControl ?? SERIAL_DEFAULTS.flowControl) as SerialFlowControl,
+    rfc2217: !!src?.telnet?.rfc2217,
+    telnetType: src?.telnet?.ttype ?? "",
+    telnetUser: src?.telnet?.user ?? "",
+    serialBaud: initialLine?.baud ?? 115200,
+    serialDataBits: initialLine?.dataBits ?? SERIAL_DEFAULTS.dataBits,
+    serialParity: (initialLine?.parity ?? SERIAL_DEFAULTS.parity) as SerialParity,
+    serialStopBits: initialLine?.stopBits ?? SERIAL_DEFAULTS.stopBits,
+    serialFlowControl: (initialLine?.flowControl ?? SERIAL_DEFAULTS.flowControl) as SerialFlowControl,
     s3Endpoint: src?.s3?.endpoint ?? (src?.protocol === "s3" ? (src.host ?? "") : ""),
+    awsProfile: src?.s3?.credentialsProfile ?? "",
     s3Region: src?.s3?.region ?? "us-east-1",
     s3Bucket: src?.s3?.bucket ?? "",
     s3PathStyle: src?.s3?.pathStyle ?? false,
@@ -233,8 +241,11 @@
           f.forwardAgent ||
           f.forwardX11 ||
           f.keepaliveSecs != null ||
+          f.sftpLanes > 1 ||
+          f.conservativeSftp ||
           f.compression ||
           f.ftpActive ||
+          f.ftpLatin1 ||
           f.autoLog ||
           f.expectRules.length > 0 ||
           f.proxyKind ||
@@ -320,7 +331,7 @@
     void api.rdpNativeAvailable().then((path) => (nativeAvailable = !!path)).catch(() => {});
   });
   const isDesktop = $derived(isVnc || isRdp);
-  const canSaveSecret = $derived(isFileProto || isDesktop || (isSsh && f.auth !== "agent"));
+  const canSaveSecret = $derived((isFileProto && !(isS3 && f.awsProfile.trim())) || isDesktop || (isSsh && f.auth !== "agent"));
   // A proxy password needs a proxy username (HTTP Basic / RFC 1929)
   const hasProxyUser = $derived(isSsh && !!f.proxyKind && !!f.proxyUsername.trim());
 
@@ -813,6 +824,13 @@
           s3Host = s3EndpointTrim.replace(/^https?:\/\//i, "").split("/")[0] || s3EndpointTrim;
         }
       }
+      const line = {
+        baud: Math.max(1, Math.trunc(Number(f.serialBaud) || 115200)),
+        dataBits: f.serialDataBits,
+        parity: f.serialParity,
+        stopBits: f.serialStopBits,
+        flowControl: f.serialFlowControl,
+      };
       const saved = await api.profileSave(
         {
           id: f.id,
@@ -825,21 +843,17 @@
           auth: isSsh ? f.auth : "password",
           keyPath: isSsh && f.auth === "key" ? f.keyPath.trim() || (pendingImportPath ?? null) : null,
           certPath: isSsh && f.auth === "key" ? f.certPath.trim() || null : null,
-          ...(isSerial
-            ? {
-                serial: {
-                  baud: Math.max(1, Math.trunc(Number(f.serialBaud) || 115200)),
-                  dataBits: f.serialDataBits,
-                  parity: f.serialParity,
-                  stopBits: f.serialStopBits,
-                  flowControl: f.serialFlowControl,
-                },
-              }
-            : {}),
+          ...(f.protocol === "telnet" && (f.telnetType.trim() || f.telnetUser.trim() || f.rfc2217)
+            ? { telnet: {
+                ttype: f.telnetType.trim(), user: f.telnetUser.trim(),
+                ...(f.rfc2217 ? { rfc2217: line } : {}),
+              } } : {}),
+          ...(isSerial ? { serial: line } : {}),
           ...(isS3
             ? {
                 s3: {
                   endpoint: s3EndpointTrim,
+                  ...(f.awsProfile.trim() ? { credentialsProfile: f.awsProfile.trim() } : {}),
                   region: f.s3Region.trim() || "us-east-1",
                   bucket: f.s3Bucket.trim() || null,
                   pathStyle: f.s3PathStyle,
@@ -899,8 +913,11 @@
           forwardX11: isSsh ? f.forwardX11 : false,
           forwardX11Trusted: isSsh && f.forwardX11 ? f.forwardX11Trusted : false,
           keepaliveSecs: isSsh ? f.keepaliveSecs : null,
+          ...(isSsh && !f.conservativeSftp && f.sftpLanes > 1 ? { sftpLanes: f.sftpLanes } : {}),
+          ...(isSsh && f.conservativeSftp ? { conservativeSftp: true } : {}),
           compression: isSsh ? f.compression : false,
           ftpActive: isFtp && f.ftpActive,
+          ...(isFtp && f.ftpLatin1 ? { ftpLatin1: true } : {}),
           autoLog: !isFileProto && !isDesktop && f.autoLog,
           tags: f.tags,
           notes: f.notes.trimEnd(),
@@ -1142,6 +1159,10 @@
         {#if err("host")}<p id="pf-host-err" class="field-error" role="alert">{err("host")}</p>{/if}
       </div>
       <div class="col-span-3">
+        <label class="label" for="pf-aws-profile">{t("profile.awsProfile")}</label>
+        <input id="pf-aws-profile" class="field font-mono" dir="ltr" bind:value={f.awsProfile} maxlength="128" placeholder={t("profile.optional")} spellcheck="false" />
+      </div>
+      <div class="col-span-3">
         <label class="label" for="pf-s3-region">{t("profile.s3Region")}</label>
         <input id="pf-s3-region" class="field font-mono" dir="ltr" bind:value={f.s3Region} placeholder="us-east-1" spellcheck="false" />
       </div>
@@ -1170,10 +1191,24 @@
         />
         {#if err("host")}<p id="pf-host-err" class="field-error" role="alert">{err("host")}</p>{/if}
       </div>
-      {#if isSerial}
+      {#if f.protocol === "telnet"}
+        <div class="col-span-2">
+          <label class="label" for="pf-ttype">TTYPE</label>
+          <input id="pf-ttype" class="field" dir="ltr" maxlength="40" placeholder="xterm-256color" bind:value={f.telnetType} />
+        </div>
+        <div class="col-span-2">
+          <label class="label" for="pf-env-user">{t("profile.username")} (NEW-ENVIRON USER)</label>
+          <input id="pf-env-user" class="field" maxlength="64" autocomplete="off" bind:value={f.telnetUser} />
+        </div>
+        <label class="check col-span-6"><input type="checkbox" bind:checked={f.rfc2217} /> RFC 2217</label>
+      {/if}
+      {#if isSerial || (f.protocol === "telnet" && f.rfc2217)}
         <div class="col-span-2">
           <label class="label" for="pf-baud">{t("sidebar.serialBaud")}</label>
-          <input id="pf-baud" class="field font-mono" dir="ltr" type="number" min="1" bind:value={f.serialBaud} />
+          <input id="pf-baud" class="field font-mono" dir="ltr" type="number" min="1" list="pf-bauds" bind:value={f.serialBaud} />
+          <datalist id="pf-bauds">
+            {#each [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600, 1000000, 1500000, 2000000, 3000000] as b (b)}<option value={b}></option>{/each}
+          </datalist>
         </div>
         <div class="col-span-6 grid grid-cols-4 gap-2">
           <div>
@@ -1185,7 +1220,7 @@
           <div>
             <label class="label" for="pf-s-parity">{t("sidebar.serialParity")}</label>
             <select id="pf-s-parity" class="field" bind:value={f.serialParity}>
-              {#each SERIAL_PARITIES as p (p)}<option value={p}>{p}</option>{/each}
+              {#each SERIAL_PARITIES.filter((p) => !isMac() || (p !== "mark" && p !== "space")) as p (p)}<option value={p}>{p}</option>{/each}
             </select>
           </div>
           <div>
@@ -1201,7 +1236,8 @@
             </select>
           </div>
         </div>
-      {:else}
+      {/if}
+      {#if !isSerial}
         <div class="col-span-2">
           <label class="label" for="pf-port">{t("profile.port")}</label>
           <input
@@ -1251,6 +1287,7 @@
         <label class="label" for="pf-user">{t(isS3 ? "profile.s3AccessKey" : "profile.username")}</label>
         <input
           id="pf-user"
+          disabled={isS3 && !!f.awsProfile.trim()}
           class="field font-mono"
           dir="ltr"
           bind:value={f.username}
@@ -2075,6 +2112,18 @@
               <input type="checkbox" bind:checked={f.compression} />
               {t("profile.compression")}
             </label>
+            <label class="check">
+              <input type="checkbox" bind:checked={f.conservativeSftp} />
+              {t("profile.conservativeSftp")}
+            </label>
+            {#if !f.conservativeSftp}
+              <div>
+                <label class="label" for="pf-lanes">{t("profile.sftpLanes")}</label>
+                <select class="field" id="pf-lanes" bind:value={f.sftpLanes}>
+                  {#each [1,2,4] as n}<option value={n}>{n}</option>{/each}
+                </select>
+              </div>
+            {/if}
             <fieldset class="col-span-2 min-w-0">
               <legend class="sr-only">{t("profile.forwardX11")}</legend>
               <label class="check">
@@ -2195,6 +2244,10 @@
               {t("profile.ftpActive")}
             </label>
             <p id="pf-ftp-active-help" class="help">{t("profile.ftpActiveHelp")}</p>
+            <label class="check">
+              <input type="checkbox" bind:checked={f.ftpLatin1} />
+              {t("profile.ftpLatin1")}
+            </label>
           </div>
         {/if}
       </div>

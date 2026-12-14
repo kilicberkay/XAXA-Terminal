@@ -66,6 +66,9 @@ export const SHORTCUTS = {
   fontSmaller: "Ctrl+-",
   fontReset: "Ctrl+0",
   shortcutList: "Ctrl+Shift+H",
+  // OSC 133 prompts; only shells with shell integration send the marks
+  prevCommand: "Ctrl+Shift+ArrowUp",
+  nextCommand: "Ctrl+Shift+ArrowDown",
 } as const;
 export type ShortcutId = keyof typeof SHORTCUTS;
 /** Translation keys of the shortcut names */
@@ -93,6 +96,8 @@ export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
   fontSmaller: "settings.shortcutFontSmaller",
   fontReset: "settings.shortcutFontReset",
   shortcutList: "settings.shortcutList",
+  prevCommand: "terminal.prevCommand",
+  nextCommand: "terminal.nextCommand",
 };
 export const SHORTCUT_IDS = Object.keys(SHORTCUTS) as ShortcutId[];
 /** Fixed shortcuts by action (in-terminal, Ctrl+K, tab numbers, pane focus) */
@@ -241,6 +246,7 @@ export interface Settings {
   closeToTray: boolean;
   /** Restore the last open tabs (local shells, SSH profiles, panes) when the vault unlocks */
   restoreTabs: boolean;
+  restoreScrollback: boolean;
   /** Reconnect SSH automatically after an unexpected disconnect (only those that connect without prompts) */
   autoReconnect: boolean;
   /** Check GitHub for signed updates on startup; null = user hasn't chosen yet (asked during setup) */
@@ -253,6 +259,7 @@ export interface Settings {
   limitDownKBps: number;
   limitUpKBps: number;
   /** Default behavior if an item with the same name exists at the target */
+  preserveLinks: boolean;
   overwritePolicy: OverwritePolicy;
   /** Show a confirmation dialog before transfer buttons and drag-and-drop actions */
   confirmTransfer: boolean;
@@ -278,6 +285,8 @@ export interface Settings {
   autoDownloadUpdates: boolean;
   /** OS notifications for terminal bell / transfer finished / disconnect while the window is in the background */
   notifyBell: boolean;
+  /** Notifications a program asks for with OSC 9 / OSC 777 (remote text, so off by default) */
+  notifyOsc: boolean;
   notifyTransfer: boolean;
   notifyDisconnect: boolean;
   /** Ask for confirmation before closing a live terminal/SSH tab */
@@ -287,6 +296,8 @@ export interface Settings {
   /** Terminal line height (1.0–2.0) */
   lineHeight: number;
   /** xterm.js screen reader mode */
+  unicodeGraphemes: boolean;
+  terminalImages: boolean;
   screenReaderMode: boolean;
   /** Terminal bell notification: off / visual / audible */
   bellStyle: BellStyle;
@@ -334,12 +345,14 @@ const DEFAULTS: Settings = {
   contentProtection: false,
   closeToTray: true,
   restoreTabs: true,
+  restoreScrollback: false,
   autoReconnect: true,
   checkUpdates: null,
   language: "system",
   transferParallel: 2,
   limitDownKBps: 0,
   limitUpKBps: 0,
+  preserveLinks: false,
   overwritePolicy: "ask",
   confirmTransfer: true,
   rightClickPaste: false,
@@ -353,11 +366,14 @@ const DEFAULTS: Settings = {
   startMinimized: false,
   autoDownloadUpdates: false,
   notifyBell: false,
+  notifyOsc: false,
   notifyTransfer: true,
   notifyDisconnect: true,
   confirmCloseTab: false,
   macOptionIsMeta: false,
   lineHeight: 1.2,
+  unicodeGraphemes: false,
+  terminalImages: false,
   screenReaderMode: false,
   bellStyle: "none",
   keywordHighlight: false,
@@ -411,6 +427,7 @@ function parseSettings(raw: Partial<Settings>): Settings {
       : DEFAULTS.autoLockMinutes,
     contentProtection: raw.contentProtection === true,
     closeToTray: typeof raw.closeToTray === "boolean" ? raw.closeToTray : DEFAULTS.closeToTray,
+    restoreScrollback: raw.restoreScrollback === true,
     restoreTabs: typeof raw.restoreTabs === "boolean" ? raw.restoreTabs : DEFAULTS.restoreTabs,
     autoReconnect: typeof raw.autoReconnect === "boolean" ? raw.autoReconnect : DEFAULTS.autoReconnect,
     checkUpdates: typeof raw.checkUpdates === "boolean" ? raw.checkUpdates : null,
@@ -418,6 +435,7 @@ function parseSettings(raw: Partial<Settings>): Settings {
     transferParallel: clamp(raw.transferParallel, 1, 10, DEFAULTS.transferParallel),
     limitDownKBps: clamp(raw.limitDownKBps, 0, MAX_LIMIT_KBPS, 0),
     limitUpKBps: clamp(raw.limitUpKBps, 0, MAX_LIMIT_KBPS, 0),
+    preserveLinks: raw.preserveLinks === true,
     overwritePolicy: OVERWRITE_POLICIES.includes(raw.overwritePolicy as OverwritePolicy)
       ? (raw.overwritePolicy as OverwritePolicy)
       : "ask",
@@ -439,6 +457,7 @@ function parseSettings(raw: Partial<Settings>): Settings {
     startMinimized: raw.startMinimized === true,
     autoDownloadUpdates: raw.autoDownloadUpdates === true,
     notifyBell: raw.notifyBell === true,
+    notifyOsc: raw.notifyOsc === true,
     notifyTransfer: typeof raw.notifyTransfer === "boolean" ? raw.notifyTransfer : DEFAULTS.notifyTransfer,
     notifyDisconnect: typeof raw.notifyDisconnect === "boolean" ? raw.notifyDisconnect : DEFAULTS.notifyDisconnect,
     confirmCloseTab: raw.confirmCloseTab === true,
@@ -447,6 +466,8 @@ function parseSettings(raw: Partial<Settings>): Settings {
       typeof raw.lineHeight === "number" && Number.isFinite(raw.lineHeight)
         ? Math.min(2, Math.max(1, Math.round(raw.lineHeight * 10) / 10))
         : DEFAULTS.lineHeight,
+    unicodeGraphemes: raw.unicodeGraphemes === true,
+    terminalImages: raw.terminalImages === true,
     screenReaderMode: raw.screenReaderMode === true,
     bellStyle: BELL_STYLES.includes(raw.bellStyle as BellStyle) ? (raw.bellStyle as BellStyle) : "none",
     keywordHighlight: raw.keywordHighlight === true,

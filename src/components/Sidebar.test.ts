@@ -692,9 +692,19 @@ describe("Sidebar — favorites, color and serial port", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Serial port…" }));
     await flush();
     expect((screen.getByLabelText("Device") as HTMLInputElement).value).toBe("/dev/ttyACM0");
-    await fireEvent.change(screen.getByLabelText("Baud rate"), { target: { value: "9600" } });
+    await fireEvent.input(screen.getByLabelText("Baud rate"), { target: { value: "9600" } });
     await fireEvent.click(screen.getByRole("button", { name: "Open" }));
     expect(app.tabs.at(-1)?.serial).toEqual({ port: "/dev/ttyACM0", baud: 9600, dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" });
+  });
+
+  it("the serial port dialog accepts a custom baud rate", async () => {
+    ipc = mockApi({ serial_ports: () => ["/dev/ttyUSB0"], profiles_list: () => saved });
+    render(Sidebar);
+    await fireEvent.click(screen.getByRole("button", { name: "Serial port…" }));
+    await flush();
+    await fireEvent.input(screen.getByLabelText("Baud rate"), { target: { value: "250000" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(app.tabs.at(-1)?.serial?.baud).toBe(250000);
   });
 
   it("the serial port dialog opens a tab with the chosen line settings", async () => {

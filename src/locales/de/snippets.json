@@ -1,4 +1,7 @@
 {
+  "snippets.compose": "Entwurf",
+  "snippets.targets": "Fokussierter Bereich je Tab",
+  "snippets.sendDraft": "Senden ({count})",
   "snippets.new": "Neues Snippet",
   "snippets.saved": "Gespeicherte Snippets",
   "snippets.noEnterTitle": "{command}\n(Eingabetaste wird nicht gesendet)",

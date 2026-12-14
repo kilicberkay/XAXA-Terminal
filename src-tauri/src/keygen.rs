@@ -35,6 +35,10 @@ pub struct GeneratedKey {
 pub enum KeyType {
     #[serde(rename = "ed25519")]
     Ed25519,
+    #[serde(rename = "ed25519-sk")]
+    Ed25519Sk,
+    #[serde(rename = "ecdsa-sk")]
+    EcdsaSk,
     #[serde(rename = "rsa-3072")]
     Rsa3072,
     #[serde(rename = "rsa-4096")]
@@ -171,6 +175,53 @@ pub async fn ssh_keygen(
     .map_err(|e| crate::err!("err.keygen.failed", error = e))?
 }
 
+fn hardware_key(algorithm: &str, expected: &str) -> CmdResult<PrivateKey> {
+    use std::process::{Command, Stdio};
+    let error = "err.keygen.fido";
+    let dir = crate::types::TempDir::new().map_err(|_| error)?;
+    let path = dir.0.join("key");
+    #[cfg(windows)]
+    let binary = PathBuf::from(std::env::var_os("SystemRoot").ok_or(error)?)
+        .join("System32/OpenSSH/ssh-keygen.exe");
+    #[cfg(not(windows))]
+    let binary = "/usr/bin/ssh-keygen";
+    let mut command = Command::new(binary);
+    command
+        .args(["-q", "-t", algorithm, "-N", "", "-C", "", "-f"])
+        .arg(&path)
+        .env_remove("SSH_SK_PROVIDER")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command.spawn().map_err(|_| error)?;
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return Err(error.into()),
+            Ok(None) if start.elapsed() < Duration::from_secs(90) => {
+                std::thread::sleep(Duration::from_millis(50))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error.into());
+            }
+        }
+    }
+    let bytes = Zeroizing::new(crate::types::read_capped(&path, 65536).map_err(|_| error)?);
+    let key = PrivateKey::from_openssh(&*bytes).map_err(|_| error)?;
+    if key.algorithm().as_str() != expected {
+        return Err(error.into());
+    }
+    Ok(key)
+}
+
 fn new_private_key(key_type: KeyType) -> CmdResult<PrivateKey> {
     let mut seed = Zeroizing::new([0u8; 32]);
     OsRng
@@ -179,6 +230,8 @@ fn new_private_key(key_type: KeyType) -> CmdResult<PrivateKey> {
     // RSA/ECDSA generation needs an infallible RNG: a ChaCha CSPRNG seeded from the OS
     let rng = || StdRng::from_seed(*seed);
     let key = match key_type {
+        KeyType::Ed25519Sk => return hardware_key("ed25519-sk", "sk-ssh-ed25519@openssh.com"),
+        KeyType::EcdsaSk => return hardware_key("ecdsa-sk", "sk-ecdsa-sha2-nistp256@openssh.com"),
         KeyType::Ed25519 => return Ok(Ed25519Keypair::from_seed(&seed).into()),
         KeyType::Rsa3072 => RsaKeypair::random(&mut rng(), 3072).map(PrivateKey::from),
         KeyType::Rsa4096 => RsaKeypair::random(&mut rng(), 4096).map(PrivateKey::from),
@@ -508,6 +561,8 @@ mod tests {
     fn key_type_uses_frontend_names() {
         for (json, key_type) in [
             ("\"ed25519\"", KeyType::Ed25519),
+            ("\"ed25519-sk\"", KeyType::Ed25519Sk),
+            ("\"ecdsa-sk\"", KeyType::EcdsaSk),
             ("\"rsa-3072\"", KeyType::Rsa3072),
             ("\"rsa-4096\"", KeyType::Rsa4096),
             ("\"ecdsa-p256\"", KeyType::EcdsaP256),

@@ -84,14 +84,33 @@ describe("file protocol capabilities", () => {
     ]);
   });
 
+  it("WebDAV ETag eksikse yeni kayıttan önce içeriği yeniden karşılaştırır", async () => {
+    const fs = remoteFs("webdav", "w1");
+    io.handlers.webdav_read_text = () => ["ilk", null];
+    io.handlers.webdav_write_text = () => null;
+    await fs.readText("/a");
+    io.handlers.webdav_read_text = () => ["başka", '"v2"'];
+    await expect(fs.writeText("/a", "son", "ilk")).rejects.toBe("err.editor.conflict");
+    expect(io.calls.some((call) => call.cmd === "webdav_write_text")).toBe(false);
+  });
+
+  it("WebDAV daha önce okunmuş bir yolda da yeni dosya oluştururken ezmeyi engeller", async () => {
+    const fs = remoteFs("webdav", "w1");
+    io.handlers.webdav_read_text = () => ["ilk", '"v1"'];
+    io.handlers.webdav_write_text = () => null;
+    await fs.readText("/a");
+    await fs.writeText("/a", "");
+    expect(io.calls.at(-1)?.args).toMatchObject({ etag: "" });
+  });
+
   it("routes webdav adapter calls to webdav_* IPC commands", async () => {
     const fs = remoteFs("webdav", "w1");
     io.handlers.webdav_home = () => "/";
-    io.handlers.webdav_list = () => [];
+    io.handlers.webdav_list = () => ({ entries: [], available: null, used: null, etags: {} });
     io.handlers.webdav_mkdir = () => undefined;
     io.handlers.webdav_delete = () => undefined;
     io.handlers.webdav_rename = () => undefined;
-    io.handlers.webdav_read_text = () => "hello";
+    io.handlers.webdav_read_text = () => ["hello", '"v1"'];
     io.handlers.webdav_write_text = () => undefined;
 
     await fs.home();
@@ -100,7 +119,7 @@ describe("file protocol capabilities", () => {
     await fs.remove("/docs/dir", true);
     await fs.rename("/docs/a", "/docs/b");
     expect(await fs.readText("/docs/b")).toBe("hello");
-    await fs.writeText("/docs/b", "updated");
+    await fs.writeText("/docs/b", "updated", "hello");
 
     expect(io.calls).toEqual([
       { cmd: "webdav_home", args: { connId: "w1" } },
@@ -109,7 +128,7 @@ describe("file protocol capabilities", () => {
       { cmd: "webdav_delete", args: { connId: "w1", path: "/docs/dir" } },
       { cmd: "webdav_rename", args: { connId: "w1", from: "/docs/a", to: "/docs/b" } },
       { cmd: "webdav_read_text", args: { connId: "w1", path: "/docs/b" } },
-      { cmd: "webdav_write_text", args: { connId: "w1", path: "/docs/b", content: "updated" } },
+      { cmd: "webdav_write_text", args: { connId: "w1", path: "/docs/b", content: "updated", etag: '"v1"'  } },
     ]);
   });
 });

@@ -47,6 +47,14 @@ beforeEach(() => {
 afterEach(() => clearMocks());
 
 describe("SettingsDialog", () => {
+  it("sekme geri yükleme kapalıyken çıktı seçeneği devre dışı kalır", async () => {
+    settings.restoreTabs = false;
+    render(SettingsDialog);
+    expect(sw("Restore previous terminal output").disabled).toBe(true);
+    await fireEvent.click(sw("Restore tabs"));
+    expect(sw("Restore previous terminal output").disabled).toBe(false);
+  });
+
   it("language picker: system language (en) and languages with a dictionary; the choice updates the setting and html lang", async () => {
     render(SettingsDialog);
     const select = screen.getByLabelText("Language") as HTMLSelectElement;
@@ -108,6 +116,7 @@ describe("SettingsDialog", () => {
 
   it.each([
     ["General", "Restore tabs", "restoreTabs"],
+    ["General", "Restore previous terminal output", "restoreScrollback"],
     ["General", "Reconnect when dropped", "autoReconnect"],
     ["Terminal", "Blinking cursor", "cursorBlink"],
     ["Terminal", "Copy on select", "copyOnSelect"],
@@ -397,6 +406,7 @@ describe("SettingsDialog", () => {
     const group = screen.getByRole("region", { name: "Sessions" });
     expect(within(group).getAllByRole("switch").map((s) => s.getAttribute("aria-describedby"))).toEqual([
       "st-restoreTabs-help",
+      "st-restoreScrollback-help",
       "st-autoReconnect-help",
       "st-confirmCloseTab-help",
     ]);

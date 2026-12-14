@@ -701,8 +701,11 @@ pub fn run() {
             tab_window_open,
             tab_window_close,
             launch::launch_take,
+            term::term_control,
             term::term_write,
             term::term_write_raw,
+            term::zmodem::term_zmodem,
+            term::zmodem::term_zmodem_cancel,
             term::term_ack,
             term::term_resize,
             term::term_attach,
@@ -735,6 +738,8 @@ pub fn run() {
             profiles::profile_restore,
             profiles::trash_empty,
             profiles::profile_trash_ids,
+            vault::scrollback_read,
+            vault::scrollback_write,
             vault::history_get,
             vault::history_append,
             vault::history_clear,
@@ -751,6 +756,7 @@ pub fn run() {
             profiles::totp_code,
             fs_local::fs_home,
             fs_local::cmd::fs_list,
+            fs_local::cmd::fs_upload_size,
             fs_local::cmd::fs_mkdir,
             fs_local::cmd::fs_rename,
             fs_local::cmd::fs_remove,
@@ -768,6 +774,7 @@ pub fn run() {
             ssh::ssh_probe,
             ssh::ssh_auth_respond,
             ssh::ssh_auth_cancel,
+            ssh::ssh_sign_reply,
             session_log::session_log_start,
             session_log::session_log_stop,
             session_log::session_log_path,
@@ -777,6 +784,7 @@ pub fn run() {
             ssh::ssh_open_shell,
             sftp::sftp_home,
             sftp::sftp_list,
+            sftp::sftp_available,
             sftp::sftp_stat,
             sftp::sftp_mkdir,
             sftp::sftp_rename,
@@ -797,6 +805,7 @@ pub fn run() {
             sftp::sftp_upload,
             sftp::sftp_remote_copy,
             sftp::ssh_remote_find,
+            sftp::ssh_checksum,
             sftp::ssh_remote_archive,
             sftp::ssh_remote_extract,
             sftp::transfer_cancel,
@@ -809,6 +818,7 @@ pub fn run() {
             ftp::ftp_disconnect,
             ftp::ftp_home,
             ftp::ftp_list,
+            ftp::ftp_checksum,
             ftp::ftp_mkdir,
             ftp::ftp_rename,
             ftp::ftp_remove,
@@ -948,6 +958,24 @@ pub fn run() {
 mod tests {
     use super::*;
 
+    /// Geçerli örneğin başını, ortasını veya sonunu bozarak aynı girdileri her koşuda üretir.
+    pub(crate) fn random_inputs(sample: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
+        use rand::{Rng, RngExt, SeedableRng, rngs::StdRng};
+        let mut rng = StdRng::seed_from_u64(0x5841_5841);
+        (0..512).map(move |i| {
+            let start = rng.random_range(0..=sample.len());
+            let mut input = sample[..start].to_vec();
+            if i % 3 != 0 {
+                let len = rng.random_range(1..=128);
+                input.resize(start + len, 0);
+                rng.fill_bytes(&mut input[start..]);
+                let end = rng.random_range(start..=sample.len());
+                input.extend_from_slice(&sample[end..]);
+            }
+            input
+        })
+    }
+
     #[test]
     fn tab_windows_close_only_themselves_and_main_closes_tab_windows() {
         for tab in ["tab-1", "tab-12"] {
@@ -1037,6 +1065,7 @@ mod tests {
             "local_open",
             "term_write",
             "term_write_raw",
+            "term_zmodem",
             "ssh_connect",
             "ssh_keygen",
             "ssh_copy_id",

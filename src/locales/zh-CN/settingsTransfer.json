@@ -5,6 +5,7 @@
   "settingsTransfer.limitDown": "下载限速 (KiB/s)",
   "settingsTransfer.limitUp": "上传限速 (KiB/s)",
   "settingsTransfer.limitHelp": "0 = 不限速。限速由所有传输共享，并立即生效。",
+  "settingsTransfer.preserveLinks": "在本地和 SFTP 复制时保留安全的相对符号链接",
   "settingsTransfer.overwrite": "目标已存在时",
   "settingsTransfer.policy.ask": "询问",
   "settingsTransfer.policy.overwrite": "覆盖",

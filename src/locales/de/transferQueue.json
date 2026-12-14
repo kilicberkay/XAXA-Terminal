@@ -1,4 +1,5 @@
 {
+  "transferQueue.restore": "Unfertige Übertragungen ({n}). Gespeicherte Profile verbinden und Übertragungen pausiert wiederherstellen? Vor dem Fortsetzen Pfade prüfen. Uploads beginnen von vorn.",
   "transferQueue.status.paused": "Pausiert",
   "transferQueue.pause": "Pausieren",
   "transferQueue.pauseLabel": "Übertragung von {name} pausieren",

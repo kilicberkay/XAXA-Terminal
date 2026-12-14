@@ -1,4 +1,8 @@
 {
+  "termMenu.serial": "Porta serial",
+  "termMenu.reopen": "Reabrir a mesma porta ao desconectar",
+  "termMenu.hex": "Exibição hexadecimal",
+  "termMenu.echo": "Eco local",
   "termMenu.copy": "Copiar",
   "termMenu.paste": "Colar",
   "termMenu.selectAll": "Selecionar tudo",

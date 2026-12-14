@@ -43,6 +43,22 @@ describe("notification permission", () => {
 });
 
 describe("notification filters", () => {
+  it("program notifications (OSC 9/777) are off by default, name their tab and are rate limited per tab", async () => {
+    n.granted.mockResolvedValue(true);
+    const { settings } = await import("./settings.svelte");
+    m.notifyOsc("t1", "web-01", "", "ignored while off");
+    await settle();
+    expect(n.send).not.toHaveBeenCalled();
+    settings.notifyOsc = true;
+    m.notifyOsc("t1", "web-01", "Claude", "waiting for input");
+    m.notifyOsc("t1", "web-01", "", "too soon");
+    m.notifyOsc("t2", "db-01", "", "x".repeat(500));
+    await settle();
+    expect(n.send.mock.calls.map((c) => c[0].title)).toEqual(["web-01: Claude", "db-01"]);
+    expect(n.send.mock.calls[0][0].body).toBe("waiting for input");
+    expect(n.send.mock.calls[1][0].body).toHaveLength(300);
+  });
+
   it("no notification while the vault is locked, and no permission prompt either", async () => {
     const { app } = await import("./app.svelte");
     app.vault = "locked";

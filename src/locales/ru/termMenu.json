@@ -1,4 +1,8 @@
 {
+  "termMenu.serial": "Последовательный порт",
+  "termMenu.reopen": "Открывать тот же порт при обрыве",
+  "termMenu.hex": "Шестнадцатеричный вид",
+  "termMenu.echo": "Локальное эхо",
   "termMenu.copy": "Копировать",
   "termMenu.paste": "Вставить",
   "termMenu.selectAll": "Выделить всё",

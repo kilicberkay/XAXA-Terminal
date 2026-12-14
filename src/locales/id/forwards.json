@@ -12,7 +12,7 @@
   "forwards.kindLocal": "Lokal (-L)",
   "forwards.kindDynamic": "SOCKS dinamis (-D)",
   "forwards.localHelp": "Meneruskan port di komputer ini ke alamat tujuan melalui server SSH (mis. mengakses basis data jarak jauh secara lokal).",
-  "forwards.dynamicHelp": "Membuka proxy SOCKS5 lokal; lalu lintas dari peramban dan aplikasi keluar melalui server SSH.",
+  "forwards.dynamicHelp": "Membuka proxy SOCKS5 / HTTP CONNECT lokal; lalu lintas dari peramban dan aplikasi keluar melalui server SSH.",
   "forwards.bindHost": "Alamat yang didengarkan",
   "forwards.bindPort": "Port lokal",
   "forwards.destHost": "Alamat tujuan",

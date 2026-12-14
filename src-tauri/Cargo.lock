@@ -8465,7 +8465,7 @@ dependencies = [
 
 [[package]]
 name = "xaxa-terminal"
-version = "0.9.19"
+version = "0.9.20"
 dependencies = [
  "aes 0.9.4",
  "argon2",
@@ -8481,7 +8481,9 @@ dependencies = [
  "ironrdp",
  "ironrdp-tokio",
  "keyring",
+ "libc",
  "libloading",
+ "md-5",
  "portable-pty",
  "quick-xml",
  "rand 0.10.4",

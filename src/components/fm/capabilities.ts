@@ -77,12 +77,12 @@ export const canServerCopy = (protocol: FileProtocol): boolean => CAPABILITIES[p
 
 export interface RemoteFsAdapter {
   home(): Promise<string>;
-  list(path: string): Promise<FileEntry[]>;
+  list(path: string, metadata?: (available: number | null, used: number | null, etags: Record<string, string>) => void): Promise<FileEntry[]>;
   mkdir(path: string): Promise<void>;
   remove(path: string, isDir: boolean): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   readText(path: string): Promise<string>;
-  writeText(path: string, content: string, expectedBaseline?: string): Promise<void>;
+  writeText(path: string, content: string, expectedBaseline?: string | null): Promise<void>;
   readBytes?(path: string): Promise<string>;
 }
 
@@ -111,14 +111,38 @@ export function remoteFs(protocol: FileProtocol, connId: string): RemoteFsAdapte
     };
   }
   if (protocol === "webdav") {
+    let lastRead: { path: string; content: string; etag: string | null } | undefined;
     return {
       home: () => api.webdavHome(connId),
-      list: (path) => api.webdavList(connId, path),
+      async list(path, metadata) {
+        const { entries, available, used, etags } = await api.webdavList(connId, path);
+        metadata?.(available, used, etags);
+        return entries;
+      },
       mkdir: (path) => api.webdavMkdir(connId, path),
       remove: (path) => api.webdavDelete(connId, path),
       rename: (from, to) => api.webdavRename(connId, from, to),
-      readText: (path) => api.webdavReadText(connId, path),
-      writeText: (path, content) => api.webdavWriteText(connId, path, content),
+      async readText(path) {
+        const [content, etag] = await api.webdavReadText(connId, path);
+        lastRead = { path, content, etag };
+        return content;
+      },
+      async writeText(path, content, expectedBaseline) {
+        let expected: string | undefined;
+        if (expectedBaseline === undefined) {
+          expected = "";
+        } else if (expectedBaseline === null) {
+          expected = undefined;
+        } else if (lastRead?.path === path && lastRead.content === expectedBaseline && lastRead.etag) {
+          expected = lastRead.etag;
+        } else {
+          const [current, tag] = await api.webdavReadText(connId, path);
+          if (current !== expectedBaseline) throw "err.editor.conflict";
+          expected = tag ?? undefined;
+        }
+        const etag = await api.webdavWriteText(connId, path, content, expected);
+        lastRead = { path, content, etag };
+      },
     };
   }
   return {
@@ -128,7 +152,7 @@ export function remoteFs(protocol: FileProtocol, connId: string): RemoteFsAdapte
     remove: (path, isDir) => api.sftpRemove(connId, path, isDir),
     rename: (from, to) => api.sftpRename(connId, from, to),
     readText: (path) => api.sftpReadText(connId, path),
-    writeText: (path, content, expectedBaseline) => api.sftpWriteText(connId, path, content, expectedBaseline),
+    writeText: (path, content, expectedBaseline) => api.sftpWriteText(connId, path, content, expectedBaseline ?? undefined),
     readBytes: (path) => api.sftpReadBytes(connId, path),
   };
 }

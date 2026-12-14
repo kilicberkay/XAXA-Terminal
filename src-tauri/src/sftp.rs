@@ -299,24 +299,37 @@ pub(crate) async fn session(
     res
 }
 
+fn session_config(conservative: bool, elapsed: Duration) -> russh_sftp::client::Config {
+    if conservative {
+        return russh_sftp::client::Config {
+            max_packet_len: 32768,
+            max_write_packet_len: 32768,
+            max_concurrent_reads: 1,
+            max_concurrent_writes: 1,
+            request_timeout_secs: 300,
+        };
+    }
+    russh_sftp::client::Config {
+        max_packet_len: 262_144,
+        max_write_packet_len: 262_144,
+        max_concurrent_reads: read_depth(elapsed),
+        // Upload in-flight data is capped by the server's channel window (2 MiB on OpenSSH/russh), so
+        // more writes barely help on latency and double the delayed-ACK stalls on servers that send
+        // small replies under Nagle (13-transfer-tuning-sftp.md).
+        max_concurrent_writes: 8,
+        // A reply can queue behind all reads in flight (32 x 256 KiB = 8 MiB per transfer): 60 s failed
+        // a 4 MiB download below ~1 Mbit/s. Dead links are detected by the SSH keepalive instead.
+        request_timeout_secs: 300,
+    }
+}
+
 /// Opens a new SFTP channel and session on the connection.
 async fn open_session(ssh: &SshState, conn_id: &str) -> CmdResult<Arc<SftpSession>> {
     let started = Instant::now();
     let ch = ssh::open_sftp_channel(ssh, conn_id).await?;
     let s = SftpSession::new_with_config(
         ch.into_stream(),
-        russh_sftp::client::Config {
-            max_packet_len: 262_144,
-            max_write_packet_len: 262_144,
-            max_concurrent_reads: read_depth(started.elapsed()),
-            // Upload in-flight data is capped by the server's channel window (2 MiB on OpenSSH/russh), so
-            // more writes barely help on latency and double the delayed-ACK stalls on servers that send
-            // small replies under Nagle (13-transfer-tuning-sftp.md).
-            max_concurrent_writes: 8,
-            // A reply can queue behind all reads in flight (32 x 256 KiB = 8 MiB per transfer): 60 s failed
-            // a 4 MiB download below ~1 Mbit/s. Dead links are detected by the SSH keepalive instead.
-            request_timeout_secs: 300,
-        },
+        session_config(ssh.conservative_sftp(conn_id), started.elapsed()),
     )
     .await
     .map_err(|e| crate::err!("err.sftp.start", error = e))?;
@@ -361,7 +374,8 @@ async fn upload_session<'a>(
         Ok(()) => return slot(main.clone()),
         Err(busy) => busy,
     };
-    if busy < UPLOAD_CHANNELS
+    if !ssh.conservative_sftp(conn_id)
+        && busy < UPLOAD_CHANNELS
         && let Ok(extra) = open_session(ssh, conn_id).await
     {
         let mut uploads = st.uploads.lock().unwrap();
@@ -627,7 +641,11 @@ async fn create_remote_dirs<S>(s: &SftpSession, plan: &mut Plan<S, String>) -> C
         }
         if let Err(e) = s.create_dir(d.as_str()).await {
             // An already existing folder is fine.
-            if !s.metadata(d.as_str()).await.is_ok_and(|m| m.is_dir()) {
+            if !s
+                .symlink_metadata(d.as_str())
+                .await
+                .is_ok_and(|m| m.is_dir())
+            {
                 let e = sftp_err(e);
                 if i == 0 || !skippable(&e) {
                     return Err(e);
@@ -637,6 +655,8 @@ async fn create_remote_dirs<S>(s: &SftpSession, plan: &mut Plan<S, String>) -> C
             }
         }
     }
+    plan.links
+        .retain(|(_, dst)| !failed.iter().any(|f| dst.starts_with(f)));
     plan.files
         .retain(|(_, dst, _)| !failed.iter().any(|f| dst.starts_with(f)));
     Ok(())
@@ -687,6 +707,23 @@ async fn fill_link_targets(s: &Arc<SftpSession>, list: &mut [FileEntry]) {
     for (i, target) in run_bounded(jobs).await.unwrap_or_default() {
         list[i].target = target;
     }
+}
+
+#[tauri::command]
+pub async fn sftp_available(
+    ssh: State<'_, SshState>,
+    st: State<'_, SftpState>,
+    conn_id: String,
+    path: String,
+) -> CmdResult<Option<u64>> {
+    let s = session(&ssh, &st, &conn_id).await?;
+    let info = s
+        .fs_info(path)
+        .await
+        .map_err(|e| session_err(&st, &conn_id, &s, e))?;
+    Ok(info
+        .filter(|fs| fs.fragment_size > 0)
+        .and_then(|fs| fs.blocks_avail.checked_mul(fs.fragment_size)))
 }
 
 #[tauri::command]
@@ -810,6 +847,7 @@ pub async fn sftp_remove(
     // children before parents.
     let mut levels = vec![vec![path]];
     let mut touched = 0usize;
+    let mut unreadable = 0usize;
     loop {
         let entries = list_level(&s, levels.last().unwrap(), None)
             .await
@@ -817,8 +855,9 @@ pub async fn sftp_remove(
         let mut found = Vec::new();
         for (dir, e) in entries {
             let name = e.file_name();
-            // Non-UTF-8 (lossily decoded) names must not abort the delete.
+            // A non-UTF-8 (lossily decoded) name cannot be addressed: it is counted and reported at the end.
             if !remote_name_ok(&name) {
+                unreadable += 1;
                 continue;
             }
             touched += 1;
@@ -852,7 +891,7 @@ pub async fn sftp_remove(
         levels.push(next);
     }
     for level in levels.into_iter().rev() {
-        run_bounded(
+        let removed = run_bounded(
             level
                 .into_iter()
                 .map(|d| {
@@ -861,10 +900,22 @@ pub async fn sftp_remove(
                 })
                 .collect(),
         )
-        .await
-        .map_err(err)?;
+        .await;
+        // The folders holding an unreadable name cannot be emptied: remove the rest and report the names.
+        if unreadable == 0 {
+            removed.map_err(err)?;
+        }
     }
-    Ok(())
+    unreadable_names(unreadable)
+}
+
+/// Recursive delete and chmod skip entries whose names are not valid UTF-8 (russh-sftp decodes them lossily, so
+/// the path cannot be sent back); the operation must not look complete when it left them alone.
+fn unreadable_names(count: usize) -> CmdResult<()> {
+    if count == 0 {
+        return Ok(());
+    }
+    Err(crate::err!("err.fs.unreadableNames", count = count))
 }
 
 /// Runs `jobs` with at most `FOLDER_WORKERS` in flight and returns their results in completion order. The first error
@@ -978,6 +1029,7 @@ async fn apply_metadata_recursive(
     });
     let mut levels = vec![vec![path]];
     let mut touched = 1usize;
+    let mut unreadable = 0usize;
     loop {
         let entries = list_level(s, levels.last().unwrap(), open.clone())
             .await
@@ -986,6 +1038,7 @@ async fn apply_metadata_recursive(
         for (dir, e) in entries {
             let name = e.file_name();
             if !remote_name_ok(&name) {
+                unreadable += 1;
                 continue;
             }
             touched += 1;
@@ -1032,7 +1085,7 @@ async fn apply_metadata_recursive(
         .await
         .map_err(err)?;
     }
-    Ok(())
+    unreadable_names(unreadable)
 }
 
 #[tauri::command]
@@ -1282,7 +1335,7 @@ pub async fn ssh_remote_find(
     conn_id: String,
     dir: String,
     query: String,
-) -> CmdResult<Vec<String>> {
+) -> CmdResult<RemoteFindResult> {
     let dir = dir.trim();
     let query = query.trim();
     if !remote_abs(dir) {
@@ -1300,20 +1353,111 @@ pub async fn ssh_remote_find(
         .collect();
     let pattern = format!("*{escaped_query}*");
     let cmd = format!(
-        "find {} -maxdepth 5 -iname {} 2>/dev/null | head -n 100",
+        "find {} -maxdepth 5 -iname {} 2>/dev/null | head -n {}",
         shell_quote(dir),
-        shell_quote(&pattern)
+        shell_quote(&pattern),
+        REMOTE_FIND_LIMIT + 1
     );
     let (stdout, _, _) =
         run_ssh_exec(&ssh, &conn_id, &cmd, Duration::from_secs(20), 256 * 1024).await?;
-    let text = String::from_utf8_lossy(&stdout);
-    Ok(text
+    Ok(remote_find_result(&String::from_utf8_lossy(&stdout)))
+}
+
+/// SHA-256 of a remote file and of a local one, for "Compare checksum" after a transfer.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct ChecksumResult {
+    pub remote: String,
+    pub local: String,
+}
+
+#[tauri::command]
+pub async fn ssh_checksum(
+    ssh: State<'_, SshState>,
+    conn_id: String,
+    remote_path: String,
+    local_path: String,
+) -> CmdResult<ChecksumResult> {
+    if !remote_abs(&remote_path) {
+        return Err("err.fs.invalidPath".into());
+    }
+    let local = local_sha256(PathBuf::from(local_path));
+    let q = shell_quote(&remote_path);
+    // GNU/BusyBox coreutils first, then Perl's shasum (macOS, BSD); 127 when neither exists
+    let cmd = format!(
+        "test -f {q} || exit 1; if command -v sha256sum >/dev/null 2>&1; then sha256sum -- {q}; \
+         elif command -v shasum >/dev/null 2>&1; then shasum -a 256 -- {q}; else exit 127; fi"
+    );
+    let remote = async {
+        // Hashing reads the whole file on the server: allow minutes for large ones
+        let (stdout, stderr, code) =
+            run_ssh_exec(&ssh, &conn_id, &cmd, Duration::from_secs(900), 4096).await?;
+        if code == Some(127) {
+            return Err(crate::err!("err.fs.checksumUnsupported"));
+        }
+        check_exec_status(code, &stderr)?;
+        parse_sha256_line(&String::from_utf8_lossy(&stdout))
+            .ok_or_else(|| crate::err!("err.fs.checksumUnsupported"))
+    };
+    let (remote, local) = tokio::join!(remote, local);
+    Ok(ChecksumResult {
+        remote: remote?,
+        local: local?,
+    })
+}
+
+pub(crate) async fn local_sha256(path: PathBuf) -> CmdResult<String> {
+    if !path.is_absolute() {
+        return Err("err.fs.invalidPath".into());
+    }
+    use sha2::{Digest, Sha256};
+    tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+        if !std::fs::metadata(&path).map_err(io_err)?.is_file() {
+            return Err("err.fs.invalidPath".into());
+        }
+        let mut file = std::fs::File::open(&path).map_err(io_err)?;
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = file.read(&mut buf).map_err(io_err)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        Ok(crate::s3::hex_lower(&hasher.finalize()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The hash from a `sha256sum`/`shasum` line: GNU prefixes it with `\` when the name needed escaping.
+pub(crate) fn parse_sha256_line(out: &str) -> Option<String> {
+    let first = out.split_whitespace().next()?;
+    let hash = first.strip_prefix('\\').unwrap_or(first);
+    (hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| hash.to_ascii_lowercase())
+}
+
+const REMOTE_FIND_LIMIT: usize = 100;
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct RemoteFindResult {
+    pub paths: Vec<String>,
+    /// More matches exist than `paths` holds: one line past the limit is requested so the UI can say so.
+    pub truncated: bool,
+}
+
+fn remote_find_result(stdout: &str) -> RemoteFindResult {
+    let mut paths: Vec<String> = stdout
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
-        .take(100)
         .map(ToString::to_string)
-        .collect())
+        .collect();
+    let truncated = paths.len() > REMOTE_FIND_LIMIT;
+    paths.truncate(REMOTE_FIND_LIMIT);
+    RemoteFindResult { paths, truncated }
 }
 
 #[tauri::command]
@@ -1471,7 +1615,7 @@ pub async fn sftp_write_text(
     }
     let s = session(&ssh, &st, &conn_id).await?;
     let res = if let Some(ref baseline) = expected_baseline {
-        let (target, _) = write_target(&s, &path).await?;
+        let (target, _) = write_target(&s, &path, false).await?;
         write_reviewed_text(&s, &path, &target, baseline, &content).await
     } else {
         write_file(&s, path, content.as_bytes()).await
@@ -1687,12 +1831,27 @@ struct TargetMeta {
 
 /// Write target: the file a symlink points to, plus permissions and owner if it exists (folders are rejected).
 /// Only a NoSuchFile error counts as "new file"; permission/timeout errors are not swallowed.
-async fn write_target(s: &SftpSession, path: &str) -> CmdResult<(String, TargetMeta)> {
-    match s.metadata(path).await {
+async fn write_target(
+    s: &SftpSession,
+    path: &str,
+    folder: bool,
+) -> CmdResult<(String, TargetMeta)> {
+    // Klasör aktarımında hedef ağacının dışına çıkan bağları izleme.
+    let attrs = if folder {
+        s.symlink_metadata(path).await
+    } else {
+        s.metadata(path).await
+    };
+    match attrs {
+        Ok(m) if folder && m.is_symlink() => Err(SPECIAL_ENTRY.into()),
         // Moving over a folder, the backup step would rename the folder to a hidden name.
         Ok(m) if m.is_dir() => Err(crate::err!("err.fs.targetIsDir", path = path)),
         Ok(m) => Ok((
-            s.canonicalize(path).await.map_err(sftp_err)?,
+            if folder {
+                path.to_owned()
+            } else {
+                s.canonicalize(path).await.map_err(sftp_err)?
+            },
             TargetMeta {
                 existed: true,
                 perms: m.permissions.map(|p| p & 0o7777),
@@ -1773,7 +1932,7 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
     expected: Option<(&str, &str)>,
     limit: Option<u64>,
 ) -> CmdResult<()> {
-    let (target, meta) = write_target(s, path).await?;
+    let (target, meta) = write_target(s, path, false).await?;
     if expected.is_some_and(|(original_target, _)| original_target != target) {
         return Err("err.editor.conflict".into());
     }
@@ -2141,6 +2300,7 @@ async fn finish_part<W: AsyncWrite + Unpin>(dst: &mut W, part_valid: &mut bool) 
 struct Plan<S, D> {
     dirs: Vec<D>,
     files: Vec<(S, D, u64)>,
+    links: Vec<(String, D)>,
     skipped: Vec<(String, String)>,
 }
 
@@ -2202,6 +2362,7 @@ pub(crate) async fn run_cancellable(
 
 /// Lists the download source: a folder is walked level by level, a single file becomes a one-entry plan.
 /// Returns the plan and whether the source is a folder.
+#[allow(clippy::too_many_arguments)]
 async fn plan_download(
     s: &Arc<SftpSession>,
     st: &SftpState,
@@ -2210,9 +2371,23 @@ async fn plan_download(
     remote_path: &str,
     local: &Path,
     policy: Option<FolderPolicy>,
+    preserve_links: bool,
 ) -> CmdResult<(Plan<String, PathBuf>, bool)> {
     // A selected item that is a symlink is followed; links inside folders are skipped and reported.
     let mut plan: Plan<String, PathBuf> = Plan::default();
+    if preserve_links
+        && s.symlink_metadata(remote_path)
+            .await
+            .map_err(sftp_err)?
+            .file_type()
+            == FileType::Symlink
+    {
+        plan.links.push((
+            s.read_link(remote_path).await.map_err(sftp_err)?,
+            local.to_path_buf(),
+        ));
+        return Ok((plan, false));
+    }
     let meta = s
         .metadata(remote_path)
         .await
@@ -2271,6 +2446,9 @@ async fn plan_download(
                     match e.file_type() {
                         ft if ft.is_dir() => dirs.push((rp, lp, e.metadata())),
                         FileType::File => files.push((rp, lp, e.metadata())),
+                        FileType::Symlink if preserve_links => plan
+                            .links
+                            .push((s.read_link(rp).await.map_err(sftp_err)?, lp)),
                         _ => plan.skipped.push((rp, SPECIAL_ENTRY.into())),
                     }
                 }
@@ -2377,6 +2555,8 @@ async fn create_local_dirs(plan: &mut Plan<String, PathBuf>, local: &Path) -> Cm
             },
         }
     }
+    plan.links
+        .retain(|(_, lp)| !failed.iter().any(|f| lp.starts_with(f)));
     plan.files
         .retain(|(_, lp, _)| !failed.iter().any(|f| lp.starts_with(f)));
     Ok(())
@@ -2516,7 +2696,9 @@ pub async fn sftp_download(
     transfer_id: String,
     resume: bool,
     policy: Option<FolderPolicy>,
+    preserve_links: Option<bool>,
 ) -> CmdResult<()> {
+    let preserve_links = preserve_links.unwrap_or(false);
     let local = require_absolute(&local_path)?;
 
     // The cancel flag is registered before planning so a cancel during a large folder listing is not lost.
@@ -2528,7 +2710,7 @@ pub async fn sftp_download(
     let r = run_transfer(st, id, |state| async move {
         let s = match session(&ssh, st, conn).await {
             Ok(s) => s,
-            Err(e) if e.starts_with("err.sftp.subsystem") => {
+            Err(e) if !preserve_links && e.starts_with("err.sftp.subsystem") => {
                 return crate::scp::download(&ssh, conn, &remote_path, &local).await;
             }
             Err(e) => return Err(e),
@@ -2543,7 +2725,7 @@ pub async fn sftp_download(
             last: Instant::now(),
         };
         let (mut plan, folder) =
-            plan_download(&s, st, conn, &mut prog, &remote_path, &local, policy).await?;
+            plan_download(&s, st, conn, &mut prog, &remote_path, &local, policy,preserve_links).await?;
         create_local_dirs(&mut plan, &local).await?;
         prog.total = plan.total();
         if folder {
@@ -2711,6 +2893,7 @@ pub async fn sftp_download(
             st.persist_parts();
             cleanup_part(&ssh, st, stale, None).await;
         }
+        for (target,dst) in &plan.links {prog.check()?; crate::fs_local::create_link(target,dst).map_err(io_err)?;}
         prog.emit(plan.files.last().map_or("", |f| f.0.as_str()));
         skipped_result(&plan.skipped, &[&remote_path, &local.display().to_string()])
     })
@@ -2732,7 +2915,9 @@ pub async fn sftp_upload(
     transfer_id: String,
     resume: bool,
     policy: Option<FolderPolicy>,
+    preserve_links: Option<bool>,
 ) -> CmdResult<()> {
+    let preserve_links = preserve_links.unwrap_or(false);
     let local = require_absolute(&local_path)?;
 
     let id = transfer_id.as_str();
@@ -2743,7 +2928,7 @@ pub async fn sftp_upload(
     let r = run_transfer(st, id, |state| async move {
         let s = match session(&ssh, st, conn).await {
             Ok(s) => s,
-            Err(e) if e.starts_with("err.sftp.subsystem") => {
+            Err(e) if !preserve_links && e.starts_with("err.sftp.subsystem") => {
                 return crate::scp::upload(&ssh, conn, &local, &remote_path).await;
             }
             Err(e) => return Err(e),
@@ -2758,8 +2943,10 @@ pub async fn sftp_upload(
             last: Instant::now(),
         };
         let mut plan: Plan<PathBuf, String> = Plan::default();
-        let meta = tokio::fs::metadata(&local).await.map_err(io_err)?;
-        if meta.is_dir() {
+        let meta = if preserve_links {tokio::fs::symlink_metadata(&local).await} else {tokio::fs::metadata(&local).await}.map_err(io_err)?;
+        if meta.is_symlink() {
+            plan.links.push((local_link(&local).await?,remote_path.clone()));
+        } else if meta.is_dir() {
             let mut stack = vec![(local.clone(), remote_path.clone())];
             let policy = policy.filter(|p| *p != FolderPolicy::Overwrite);
             let mut touched = 0usize;
@@ -2823,6 +3010,8 @@ pub async fn sftp_upload(
                             continue;
                         }
                         plan.files.push((e.path(), join(&rdir, &name), m.len()));
+                    } else if preserve_links && ft.is_symlink() {
+                        plan.links.push((local_link(&e.path()).await?,join(&rdir,&name)));
                     } else {
                         plan.skipped.push((e.path().display().to_string(), SPECIAL_ENTRY.into()));
                     }
@@ -2866,12 +3055,23 @@ pub async fn sftp_upload(
         } else {
             None
         };
+        let mut lanes = Vec::new();
+        if !folder && !resume && prog.total >= 64 * 1024 * 1024 && !ssh.conservative_sftp(conn)
+            && let Some(primary)=&slot {
+            for _ in 1..ssh.sftp_lanes(conn) {
+                let lane=upload_session(&ssh,st,conn,&s).await;
+                if Arc::ptr_eq(&primary.s,&lane.s) || lanes.iter().any(|other: &UploadSlot<'_>| Arc::ptr_eq(&other.s,&lane.s)) {
+                    break;
+                }
+                lanes.push(lane);
+            }
+        }
         let s = slot.as_ref().map_or_else(|| s.clone(), |u| u.s.clone());
         for (lp, rp, size) in seq_files {
             let current = lp.to_string_lossy();
             prog.check()?;
             let opened: CmdResult<_> = async {
-                let (target, meta) = write_target(&s, rp).await?;
+                let (target, meta) = write_target(&s, rp, folder).await?;
                 let src = tokio::fs::File::open(lp).await.map_err(entry_io_err)?;
                 Ok((target, meta, src))
             }
@@ -2928,7 +3128,7 @@ pub async fn sftp_upload(
                 prog.emit(&current);
                 continue;
             }
-            let r = upload_file(&s, &target, meta, &mut src, *size, local_mtime, kept_mtime, resume, &mut prog, &current, &mut kept).await;
+            let r = upload_file(&s, &lanes, &target, meta, &mut src, *size, local_mtime, kept_mtime, resume, &mut prog, &current, &mut kept).await;
             // A file of a folder that cannot be written at the target is skipped; its part is of no use.
             if folder
                 && let Err(e) = &r
@@ -2963,6 +3163,7 @@ pub async fn sftp_upload(
             st.persist_parts();
             cleanup_part(&ssh, st, stale, None).await;
         }
+        remote_links(&s,&plan.links,&prog).await?;
         prog.emit(plan.files.last().map_or("", |f| f.1.as_str()));
         skipped_result(&plan.skipped, &[&local.display().to_string(), &remote_path])
     })
@@ -3049,7 +3250,7 @@ async fn put_small_files(
             let transfers = app.state::<SftpState>();
             let limit = &transfers.up_limit;
             let current = src.name();
-            let (target, mut meta) = write_target(&s, &rp).await?;
+            let (target, mut meta) = write_target(&s, &rp, true).await?;
             let (src_mtime, src_perms) = src.meta().await;
             if meta.perms.is_none() {
                 meta.perms = src_perms;
@@ -3152,13 +3353,71 @@ async fn put_small_files(
     first_err.map_or(Ok(()), Err)
 }
 
+async fn local_link(path: &Path) -> CmdResult<String> {
+    let target = tokio::fs::read_link(path).await.map_err(io_err)?;
+    let text = target.to_str().ok_or("err.fs.notUtf8")?;
+    Ok(if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text.into()
+    })
+}
+
+async fn remote_links(
+    s: &SftpSession,
+    links: &[(String, String)],
+    prog: &Progress<'_>,
+) -> CmdResult<()> {
+    for (target, dst) in links {
+        prog.check()?;
+        if !crate::fs_local::safe_link(target) {
+            return Err("err.fs.invalidPath".into());
+        }
+        let mut base = dst
+            .rsplit_once('/')
+            .ok_or("err.fs.invalidPath")?
+            .0
+            .to_owned();
+        for component in target.split('/') {
+            base = join(&base, component);
+            match s.symlink_metadata(base.as_str()).await {
+                Ok(m) if m.file_type() == FileType::Symlink => {
+                    return Err("err.fs.invalidPath".into());
+                }
+                Err(SftpError::Status(e)) if e.status_code == StatusCode::NoSuchFile => break,
+                Err(e) => return Err(sftp_err(e)),
+                _ => {}
+            }
+        }
+        s.symlink(target.as_str(), dst.as_str())
+            .await
+            .map_err(sftp_err)?;
+    }
+    Ok(())
+}
+
 async fn plan_remote_copy(
     src_s: &Arc<SftpSession>,
     src_root: &str,
     dst_root: &str,
+    preserve_links: bool,
 ) -> CmdResult<Plan<String, String>> {
     let mut plan = Plan::default();
     // A selected root that is a symlink is followed (same as download); links inside folders are skipped.
+    if preserve_links
+        && src_s
+            .symlink_metadata(src_root)
+            .await
+            .map_err(sftp_err)?
+            .file_type()
+            == FileType::Symlink
+    {
+        plan.links.push((
+            src_s.read_link(src_root).await.map_err(sftp_err)?,
+            dst_root.to_string(),
+        ));
+        return Ok(plan);
+    }
     let meta = src_s.metadata(src_root).await.map_err(sftp_err)?;
     if meta.file_type() == FileType::Other && meta.permissions.is_some() {
         return Err("err.fs.invalidPath".into());
@@ -3213,6 +3472,9 @@ async fn plan_remote_copy(
                 match e.file_type() {
                     ft if ft.is_dir() => dirs.push((sp, dp, e.metadata().len())),
                     FileType::File => plan.files.push((sp, dp, e.metadata().len())),
+                    FileType::Symlink if preserve_links => plan
+                        .links
+                        .push((src_s.read_link(sp).await.map_err(sftp_err)?, dp)),
                     _ => plan.skipped.push((sp, SPECIAL_ENTRY.into())),
                 }
             }
@@ -3255,7 +3517,9 @@ pub async fn sftp_remote_copy(
     dst_path: String,
     transfer_id: String,
     resume: bool,
+    preserve_links: Option<bool>,
 ) -> CmdResult<()> {
+    let preserve_links = preserve_links.unwrap_or(false);
     if !remote_abs(&src_path) || !remote_abs(&dst_path) {
         return Err("err.fs.invalidPath".into());
     }
@@ -3273,7 +3537,7 @@ pub async fn sftp_remote_copy(
         if src_conn_id == dst_conn_id && is_self_copy(&src_s, &src_path, &dst_path).await {
             return Err("err.fs.invalidPath".into());
         }
-        let mut plan = plan_remote_copy(&src_s, &src_path, &dst_path).await?;
+        let mut plan = plan_remote_copy(&src_s, &src_path, &dst_path,preserve_links).await?;
         let folder = !plan.dirs.is_empty();
         create_remote_dirs(&dst_s, &mut plan).await?;
         let mut prog = Progress {
@@ -3316,7 +3580,7 @@ pub async fn sftp_remote_copy(
         for (sp, dp, size) in seq_files {
             prog.check()?;
             let opened: CmdResult<_> = async {
-                let (target, meta) = write_target(&dst_s, dp).await?;
+                let (target, meta) = write_target(&dst_s, dp, folder).await?;
                 let src_file = src_s.open(sp).await.map_err(|e| session_err(st, &src_conn_id, &src_s, e))?;
                 Ok((target, meta, src_file))
             }
@@ -3364,7 +3628,7 @@ pub async fn sftp_remote_copy(
                 prog.emit(sp);
                 continue;
             }
-            let r = upload_file(&dst_s, &target, meta, &mut src_file, *size, src_mtime, kept_mtime, resume, &mut prog, sp, &mut kept).await;
+            let r = upload_file(&dst_s, &[], &target, meta, &mut src_file, *size, src_mtime, kept_mtime, resume, &mut prog, sp, &mut kept).await;
             // A file of a folder that cannot be written at the target is skipped; its part is of no use.
             if folder
                 && let Err(e) = &r
@@ -3399,6 +3663,7 @@ pub async fn sftp_remote_copy(
             st.persist_parts();
             cleanup_part(&ssh, st, stale, None).await;
         }
+        remote_links(&dst_s,&plan.links,&prog).await?;
         prog.emit(plan.files.last().map_or("", |f| f.1.as_str()));
         skipped_result(&plan.skipped, &[&src_path, &dst_path])
     })
@@ -3525,10 +3790,57 @@ async fn completed_contents_match(
     Ok(equal)
 }
 
+async fn striped_upload(
+    src: &mut (impl AsyncRead + Unpin),
+    primary: &mut russh_sftp::client::fs::File,
+    lanes: &[UploadSlot<'_>],
+    part: &str,
+    size: u64,
+    prog: &mut Progress<'_>,
+    current: &str,
+) -> CmdResult<()> {
+    let mut extra = Vec::new();
+    for lane in lanes {
+        if let Ok(file) = lane.s.open_with_flags(part, OpenFlags::WRITE).await {
+            extra.push(file);
+        }
+    }
+    let mut buffer = vec![0; CHUNK * (1 + extra.len())];
+    let mut offset = 0;
+    while offset < size {
+        prog.check()?;
+        let n = (size - offset).min(buffer.len() as u64) as usize;
+        src.read_exact(&mut buffer[..n]).await.map_err(io_err)?;
+        for block in buffer[..n].chunks(prog.limit.chunk()) {
+            prog.limit.take(block.len(), &prog.state).await?;
+        }
+        let writers = std::iter::once(&mut *primary).chain(extra.iter_mut());
+        let tasks = writers.zip(buffer[..n].chunks(CHUNK)).enumerate().map(
+            |(i, (file, bytes))| async move {
+                file.seek(std::io::SeekFrom::Start(offset + (i * CHUNK) as u64))
+                    .await
+                    .map_err(io_err)?;
+                file.write_all(bytes).await.map_err(io_err)
+            },
+        );
+        futures_util::future::try_join_all(tasks).await?;
+        offset += n as u64;
+        prog.add(n, current)?;
+    }
+    if src.read(&mut [0]).await.map_err(io_err)? != 0 {
+        return Err("err.fs.invalidPath".into());
+    }
+    for file in &mut extra {
+        file.shutdown().await.map_err(io_err)?;
+    }
+    Ok(())
+}
+
 /// The remote file is written to a temp part; the existing target stays in place until the final replace.
 #[allow(clippy::too_many_arguments)]
 async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
     s: &SftpSession,
+    lanes: &[UploadSlot<'_>],
     target: &str,
     meta: TargetMeta,
     src: &mut S,
@@ -3629,7 +3941,17 @@ async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
                 .await
                 .map_err(io_err)?;
             prog.done += offset;
-            pump(src, &mut f, prog, current, &mut part_valid).await
+            if lanes.is_empty() || existed || resume {
+                pump(src, &mut f, prog, current, &mut part_valid).await?;
+            } else {
+                // Parçanın uzunluğu yazılmamış aralıkları da kapsayabilir.
+                part_valid = false;
+                striped_upload(src, &mut f, lanes, &part, size, prog, current).await?;
+                part_valid = true;
+            }
+            // fsync@openssh.com before the part replaces the target, like the local sync_all of a download; a
+            // no-op on servers without the extension.
+            f.flush().await.map_err(io_err)
         }
         .await;
         finish_part(&mut f, &mut part_valid).await?;
@@ -3953,6 +4275,41 @@ pub(crate) fn active_transfers(st: &SftpState) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sha256_line_is_read_from_gnu_bsd_and_escaped_output() {
+        let h = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        assert_eq!(
+            parse_sha256_line(&format!("{h}  /srv/a.txt\n")).as_deref(),
+            Some(h)
+        );
+        assert_eq!(
+            parse_sha256_line(&format!("\\{h}  /srv/a\\nb\n")).as_deref(),
+            Some(h)
+        );
+        assert_eq!(parse_sha256_line(&h.to_uppercase()).as_deref(), Some(h));
+        assert_eq!(parse_sha256_line("sha256sum: /x: No such file"), None);
+        assert_eq!(parse_sha256_line(""), None);
+    }
+
+    #[test]
+    fn remote_find_reports_results_past_the_limit() {
+        let lines: String = (0..=super::REMOTE_FIND_LIMIT)
+            .map(|i| format!("/srv/f{i}\n"))
+            .collect();
+        let res = super::remote_find_result(&lines);
+        assert!(res.truncated);
+        assert_eq!(res.paths.len(), super::REMOTE_FIND_LIMIT);
+        assert_eq!(res.paths.last().unwrap(), "/srv/f99");
+        let res = super::remote_find_result("/srv/a\n\n  /srv/b  \n");
+        assert_eq!(
+            res,
+            super::RemoteFindResult {
+                paths: vec!["/srv/a".into(), "/srv/b".into()],
+                truncated: false
+            }
+        );
+    }
+
     #[test]
     fn scan_progress_sends_paths_only_when_planned() {
         let scan = |paths| {
@@ -4446,6 +4803,17 @@ mod tests {
     }
 
     #[test]
+    fn compatibility_limits_packets_and_pipeline() {
+        let c = session_config(true, Duration::from_secs(1));
+        assert_eq!((c.max_packet_len, c.max_write_packet_len), (32768, 32768));
+        assert_eq!((c.max_concurrent_reads, c.max_concurrent_writes), (1, 1));
+        assert_eq!(
+            session_config(false, Duration::ZERO).max_concurrent_reads,
+            32
+        );
+    }
+
+    #[test]
     fn read_depth_grows_on_long_links() {
         assert_eq!(read_depth(Duration::ZERO), 32);
         assert_eq!(read_depth(Duration::from_millis(29)), 32);
@@ -4658,7 +5026,7 @@ mod tests {
             ("/src/sub/b.txt", 0o100644, 1000, 1000),
         ])
         .await;
-        let plan = plan_remote_copy(&s, "/src", "/dst").await.unwrap();
+        let plan = plan_remote_copy(&s, "/src", "/dst", false).await.unwrap();
         let files: Vec<&str> = plan.files.iter().map(|f| f.0.as_str()).collect();
         assert_eq!(files, ["/src/a.txt", "/src/sub/b.txt"]);
         let mut skipped = plan.skipped.clone();

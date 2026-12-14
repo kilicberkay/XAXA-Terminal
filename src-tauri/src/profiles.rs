@@ -31,6 +31,8 @@ pub enum Protocol {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct S3Config {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credentials_profile: Option<String>,
     pub endpoint: String,
     pub region: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -154,9 +156,15 @@ pub struct ProfileInput {
     /// SSH compression (-C)
     #[serde(default)]
     pub compression: bool,
+    #[serde(default)]
+    pub conservative_sftp: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sftp_lanes: Option<u8>,
     /// FTP: start in active mode (PORT). Off: passive, switching to active only if the data connection fails.
     #[serde(default)]
     pub ftp_active: bool,
+    #[serde(default)]
+    pub ftp_latin1: bool,
     /// Record every terminal session of this profile to the log folder (SSH, Telnet; off by default)
     #[serde(default)]
     pub auto_log: bool,
@@ -169,6 +177,8 @@ pub struct ProfileInput {
     /// Serial port line settings (used when `protocol == Protocol::Serial`)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serial: Option<SerialProfileConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telnet: Option<crate::telnet::TelnetOptions>,
     /// Auto-respond (Expect) triggers run on terminal output (at most 10 rules)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expect_rules: Vec<ExpectRule>,
@@ -284,6 +294,12 @@ pub(crate) fn validate_with_embedded_key(
     p: &mut ProfileInput,
     has_embedded_key: bool,
 ) -> CmdResult<()> {
+    if !matches!(p.sftp_lanes, None | Some(1 | 2 | 4)) {
+        return Err("err.profile.sftpLanes".into());
+    }
+    if let Some(options) = &p.telnet {
+        options.validate()?;
+    }
     let has_ctrl = |s: &str| s.chars().any(char::is_control);
     let len = |s: &str| s.chars().count();
     let trimmed = |s: &Option<String>| {
@@ -354,6 +370,15 @@ pub(crate) fn validate_with_embedded_key(
         let parsed = url::Url::parse(&cfg.endpoint).map_err(|_| "err.profile.host")?;
         if !matches!(parsed.scheme(), "http" | "https") {
             return Err("err.profile.host".into());
+        }
+        cfg.credentials_profile = trimmed(&cfg.credentials_profile);
+        if let Some(name) = &cfg.credentials_profile
+            && (name.len() > 128
+                || name.contains(['[', ']'])
+                || has_ctrl(name)
+                || parsed.scheme() != "https")
+        {
+            return Err("err.s3.credentials".into());
         }
         let endpoint_host = parsed.host_str().ok_or("err.profile.host")?;
         if len(&cfg.region) > 64
@@ -962,11 +987,15 @@ mod tests {
             proxy: None,
             proxy_command: None,
             compression: false,
+            conservative_sftp: false,
+            sftp_lanes: None,
             ftp_active: false,
+            ftp_latin1: false,
             auto_log: false,
             tags: Vec::new(),
             notes: String::new(),
             serial: None,
+            telnet: None,
             expect_rules: Vec::new(),
             s3: None,
             webdav_path: None,
@@ -1233,11 +1262,13 @@ mod tests {
             "certPath",
             "color",
             "compression",
+            "conservativeSftp",
             "favorite",
             "forwardAgent",
             "forwardX11",
             "forwardX11Trusted",
             "ftpActive",
+            "ftpLatin1",
             "group",
             "hasSecret",
             "host",
@@ -1785,6 +1816,7 @@ mod tests {
         p.port = 0;
         p.username = "AKIAIOSFODNN7EXAMPLE".into();
         p.s3 = Some(S3Config {
+            credentials_profile: None,
             endpoint: "  https://s3.eu-central-1.amazonaws.com/  ".into(),
             region: "  ".into(),
             bucket: Some("  my-bucket  ".into()),
@@ -1814,6 +1846,7 @@ mod tests {
         let mut bad_scheme = input();
         bad_scheme.protocol = Protocol::S3;
         bad_scheme.s3 = Some(S3Config {
+            credentials_profile: None,
             endpoint: "ftp://s3.example.com".into(),
             region: "us-east-1".into(),
             bucket: None,
@@ -1825,6 +1858,7 @@ mod tests {
         let mut bad_bucket = input();
         bad_bucket.protocol = Protocol::S3;
         bad_bucket.s3 = Some(S3Config {
+            credentials_profile: None,
             endpoint: "http://127.0.0.1:9000".into(),
             region: "us-east-1".into(),
             bucket: Some("bad/bucket".into()),

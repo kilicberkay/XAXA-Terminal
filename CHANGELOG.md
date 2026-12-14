@@ -4,6 +4,32 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.20]
+
+### Dosya aktarımı
+
+- Eşitleme önizlemesinde alt klasörleri yerelden uzağa veya uzaktan yerele karşılaştırabilirsiniz. SFTP’de hedefteki fazla öğeleri silmek ayrıca onay gerektirir.
+- SFTP ve FTP/FTPS aktarımından sonra SHA-256 değerlerini karşılaştırabilirsiniz. Sunucuda SFTP için `sha256sum` veya `shasum`, FTP için SHA-256 destekli `HASH` gerekir.
+- Kayıtlı profillerin yarım kalan aktarımları yeniden açılışta onayla kuyruğa alınır. Yüklemeler baştan başlar. Taşımanın silme adımı geri yüklenmez.
+- SSH profillerinde 64 MiB ve üzeri tek dosya yüklemeleri için bir, iki veya dört SFTP kanalı seçilebilir. Varsayılan tek kanaldır. Yarım kalan dosyalar tek kanalla devam eder.
+- SFTP’de sunucu destekliyorsa dosya değiştirilmeden önce `fsync` çağrılır. Uyumluluk modu daha küçük paketler ve tek kanal kullanır. Yerel ve SFTP kopyalarında güvenli göreli sembolik bağlar isteğe bağlı korunur.
+- SFTP ve WebDAV boş alanı gösterebilir. WebDAV, destekleyen sunucularda ETag denetimi ve değişiklik zamanı aktarımı yapar. Nextcloud’da büyük yeni dosyalar parçalar halinde yüklenir. Taşıma sırasında yeni oluşan hedefin üzerine yazılmaz.
+- S3 geçici hatalarda yeniden dener, toplu siler ve büyük dosyaları parçalı yükleyip kopyalar. HTTPS kullanan kayıtlı profillerde yerel AWS kimlik bilgileri onayla kullanılabilir.
+- S3 liste sınırı, uzak aramada kesilen sonuçlar ve SFTP’de işlenemeyen dosya adları bildirilir. FTP profillerinde Latin-1 seçilebilir.
+
+### Terminal ve bağlantılar
+
+- Yerel ve SSH terminallerinde ZMODEM isteği algılanır. Aktarım için düğmeye basıp tek dosya seçmeniz gerekir. CRC-16 kullanılır, 4 GiB altındaki dosyalar desteklenir. İndirme mevcut dosyayı değiştirmez.
+
+- OSC 133 kullanan kabuklarda `Ctrl+Shift+Up` ve `Ctrl+Shift+Down` komutlar arasında geçiş yapar. Son komutun çıktısı kopyalanabilir ve başarısız komutlar işaretlenir.
+- Sekmeler OSC 9;4 ilerlemesini gösterir. OSC 9 ve 777 bildirimleri, Unicode grafemleri, Sixel ve iTerm2 görüntüleri isteğe bağlıdır. Mod 2031 destekleyen uygulamalar tema değişimini alabilir.
+- Komut taslağını seçili sekmelere veya profil etiketine göre gönderebilirsiniz. Kaydırma geçmişi isteğe bağlı olarak yerelde şifreli saklanır.
+- SSH sekmesi aynı bağlantıda çoğaltılabilir. Sunucu sertifikaları `known_hosts` yetkililerine göre doğrulanır. Anahtar değişim yöntemi araç çubuğunda görünür. Yönlendirilen SSH ajanında her imza için onay gerekir.
+- OpenSSH ile yerel FIDO2 anahtarları üretilebilir. Bağlantıda kullanmak için anahtarı SSH ajanına yükleyin.
+- Tünellerde canlı trafik sayaçları bulunur. Dinamik yönlendirme SOCKS5 ve HTTP CONNECT kabul eder.
+- Seri bağlantılarda özel baud, Linux by-id yolları, yeniden bağlanma, onaltılık görünüm, satır sonu seçimi, yerel yankı ve hat denetimleri eklendi. Linux ve Windows’ta Mark/Space paritesi seçilebilir.
+- Telnet profillerinde TTYPE, NEW-ENVIRON USER ve RFC 2217 ayarlanabilir. AYT, IP ve BRK komutlarına terminal menüsünden erişilir.
+
 ## [0.9.19]
 
 - **VNC**: with a lossy (JPEG) quality, the screen is refreshed once losslessly after 1.5 s without changes, so text is sharp again. A blinking text cursor does not count as a change.

@@ -469,6 +469,28 @@ describe("TerminalTab — session end and reconnect", () => {
     expect(tab.panes[0].termId).toBe("t3");
   });
 
+  it("the toolbar marks the connection's key exchange: post-quantum quietly, classic with a warning", async () => {
+    for (const [kex, mark] of [["mlkem768x25519-sha256", "pq"], ["curve25519-sha256", "classic"]] as const) {
+      mockApi({
+        ssh_connect: () => ({ status: "connected", connId: "c1", kex }),
+        ssh_open_shell: () => "s1",
+        ssh_stats: () => Promise.reject("unsupported"),
+      });
+      quickConnect("root@server.example");
+      const tab = app.tabs.at(-1)!;
+      tab.sidePanel = false;
+      const { container, unmount } = render(TerminalTab, { tab });
+      await flush();
+      const el = container.querySelector("[data-kex]")!;
+      expect(el.getAttribute("data-kex")).toBe(mark);
+      expect(el.textContent).toContain(kex);
+      unmount();
+      await flush();
+      app.tabs = [];
+      app.order = [];
+    }
+  });
+
   it("SSH: shows a wait state while connecting; after auto-reconnect the shell opens on the new connection", async () => {
     let n = 0;
     let resolveFirst!: (v: unknown) => void;

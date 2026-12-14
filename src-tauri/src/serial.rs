@@ -28,7 +28,18 @@ pub async fn serial_ports() -> CmdResult<Vec<String>> {
             .into_iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
+        #[cfg(target_os = "linux")]
+        if let Ok(entries) = std::fs::read_dir("/dev/serial/by-id") {
+            for entry in entries.flatten() {
+                if let Ok(target) = entry.path().canonicalize()
+                    && list.iter().any(|port| std::path::Path::new(port) == target)
+                {
+                    list.push(entry.path().to_string_lossy().into_owned());
+                }
+            }
+        }
         list.sort();
+        list.dedup();
         Ok(list)
     })
     .await
@@ -38,11 +49,31 @@ pub async fn serial_ports() -> CmdResult<Vec<String>> {
 /// Like LocalTerm, writes go to a separate thread over a bounded channel: commands and close
 /// never wait while writing to a stuck port.
 struct SerialTerm {
+    control: Mutex<Option<SerialPort>>,
     write_tx: Mutex<Option<SyncSender<Vec<u8>>>>,
     closed: Arc<AtomicBool>,
 }
 
 impl TermHandle for SerialTerm {
+    fn control(&self, control: term::TermControl) -> CmdResult<()> {
+        use term::TermControl;
+        let guard = self.control.try_lock().map_err(|_| "err.term.busy")?;
+        let port = guard.as_ref().ok_or("err.term.closed")?;
+        if self.closed.load(Ordering::SeqCst) {
+            return Err("err.term.closed".into());
+        }
+        let result = match control {
+            TermControl::Dtr(on) => port.set_dtr(on),
+            TermControl::Rts(on) => port.set_rts(on),
+            TermControl::Break => port.set_break(true).and_then(|()| {
+                std::thread::sleep(Duration::from_millis(250));
+                port.set_break(false)
+            }),
+            _ => return Err("err.serial.invalidSettings".into()),
+        };
+        result.map_err(|e| e.to_string())
+    }
+
     fn write(&self, data: &[u8]) -> CmdResult<()> {
         let tx = self.write_tx.lock().map_err(|_| "err.term.lock")?;
         if self.closed.load(Ordering::SeqCst) {
@@ -77,6 +108,8 @@ pub enum Parity {
     None,
     Odd,
     Even,
+    Mark,
+    Space,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +149,7 @@ struct PortConfig {
     baud: u32,
     char_size: CharSize,
     parity: serial2::Parity,
+    fixed_parity: bool,
     stop_bits: StopBits,
     flow_control: serial2::FlowControl,
 }
@@ -126,6 +160,22 @@ impl PortConfig {
         s.set_baud_rate(self.baud)?;
         s.set_char_size(self.char_size);
         s.set_parity(self.parity);
+        #[cfg(target_os = "linux")]
+        {
+            let flags = &mut s.as_termios_mut().c_cflag;
+            *flags &= !libc::CMSPAR;
+            if self.fixed_parity {
+                *flags |= libc::CMSPAR;
+            }
+        }
+        #[cfg(windows)]
+        if self.fixed_parity {
+            s.as_raw_dbc_mut().Parity = if self.parity == serial2::Parity::Odd {
+                3
+            } else {
+                4
+            };
+        }
         s.set_stop_bits(self.stop_bits);
         s.set_flow_control(self.flow_control);
         Ok(s)
@@ -156,10 +206,14 @@ fn validate_open_args(
         2 => StopBits::Two,
         _ => return Err("err.serial.invalidSettings".into()),
     };
+    let fixed_parity = matches!(settings.parity, Parity::Mark | Parity::Space);
+    if fixed_parity && !cfg!(any(target_os = "linux", windows)) {
+        return Err("err.serial.invalidSettings".into());
+    }
     let parity = match settings.parity {
         Parity::None => serial2::Parity::None,
-        Parity::Odd => serial2::Parity::Odd,
-        Parity::Even => serial2::Parity::Even,
+        Parity::Odd | Parity::Mark => serial2::Parity::Odd,
+        Parity::Even | Parity::Space => serial2::Parity::Even,
     };
     let flow_control = match settings.flow_control {
         FlowControl::None => serial2::FlowControl::None,
@@ -170,6 +224,7 @@ fn validate_open_args(
         baud,
         char_size,
         parity,
+        fixed_parity,
         stop_bits,
         flow_control,
     };
@@ -253,11 +308,15 @@ pub async fn serial_open<R: Runtime>(
 
     let (write_tx, write_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1024);
     let closed = Arc::new(AtomicBool::new(false));
+    let control = writer
+        .try_clone()
+        .map_err(|e| crate::err!("err.serial.open", error = e))?;
     let writer_closed = closed.clone();
     std::thread::spawn(move || write_queued(write_rx, &writer_closed, |data| writer.write(data)));
 
     let id = Terminals::new_id();
     let handle = Arc::new(SerialTerm {
+        control: Mutex::new(Some(control)),
         write_tx: Mutex::new(Some(write_tx)),
         closed: closed.clone(),
     });
@@ -310,6 +369,22 @@ mod tests {
     };
 
     #[test]
+    #[cfg(target_os = "linux")]
+    fn fixed_parity_sets_and_clears_cmspar() {
+        let (port, _peer) = SerialPort::pair().unwrap();
+        let mut line = port.get_configuration().unwrap();
+        for parity in [Parity::Mark, Parity::Space, Parity::Even] {
+            let (_, config) =
+                validate_open_args("/dev/test", 9600, SerialSettings { parity, ..DEFAULTS })
+                    .unwrap();
+            line = config.apply(line).unwrap();
+            let flags = line.as_termios().c_cflag;
+            assert_eq!(flags & libc::CMSPAR != 0, parity != Parity::Even);
+            assert_eq!(flags & libc::PARODD != 0, parity == Parity::Mark);
+        }
+    }
+
+    #[test]
     fn validate_open_args_checks_port_and_baud() {
         let err = |port, baud| validate_open_args(port, baud, DEFAULTS).unwrap_err();
         assert_eq!(err("", 115200), "err.serial.invalidPort");
@@ -324,6 +399,7 @@ mod tests {
                 baud: 115200,
                 char_size: CharSize::Bits8,
                 parity: serial2::Parity::None,
+                fixed_parity: false,
                 stop_bits: StopBits::One,
                 flow_control: serial2::FlowControl::None,
             }
@@ -394,7 +470,11 @@ mod tests {
                 ..DEFAULTS
             }
         );
-        assert!(parse(json!({ "parity": "mark" })).is_err());
+        assert_eq!(
+            parse(json!({ "parity": "mark" })).unwrap().parity,
+            Parity::Mark
+        );
+        assert!(parse(json!({ "parity": "other" })).is_err());
         assert!(parse(json!({ "flowControl": "xon/xoff" })).is_err());
         assert!(parse(json!({ "dataBits": 256 })).is_err());
 
@@ -402,7 +482,13 @@ mod tests {
         let names = |v: Vec<serde_json::Value>| -> Vec<String> {
             v.iter().map(|x| x.as_str().unwrap().to_string()).collect()
         };
-        let parities = [Parity::None, Parity::Odd, Parity::Even];
+        let parities = [
+            Parity::None,
+            Parity::Odd,
+            Parity::Even,
+            Parity::Mark,
+            Parity::Space,
+        ];
         assert_eq!(
             names(parities.iter().map(|p| json!(p)).collect()),
             crate::types::api_ts::union("SerialParity")
@@ -421,6 +507,7 @@ mod tests {
     #[test]
     fn closed_serial_term_rejects_write_and_allows_resize() {
         let term = SerialTerm {
+            control: Mutex::new(None),
             write_tx: Mutex::new(None),
             closed: Arc::new(AtomicBool::new(false)),
         };
@@ -435,6 +522,7 @@ mod tests {
         // The writer never reads (stuck port): a full queue returns an error, close runs without waiting.
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let term = SerialTerm {
+            control: Mutex::new(None),
             write_tx: Mutex::new(Some(tx)),
             closed: Arc::new(AtomicBool::new(false)),
         };
@@ -449,6 +537,7 @@ mod tests {
     fn close_discards_pending_serial_writes() {
         let (tx, rx) = std::sync::mpsc::sync_channel(2);
         let term = SerialTerm {
+            control: Mutex::new(None),
             write_tx: Mutex::new(Some(tx)),
             closed: Arc::new(AtomicBool::new(false)),
         };

@@ -1,4 +1,8 @@
 {
+  "termMenu.serial": "Serial port",
+  "termMenu.reopen": "Reopen the same port on disconnect",
+  "termMenu.hex": "Hex view",
+  "termMenu.echo": "Local echo",
   "termMenu.copy": "Copy",
   "termMenu.paste": "Paste",
   "termMenu.selectAll": "Select all",

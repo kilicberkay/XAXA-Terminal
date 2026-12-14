@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::StreamExt;
 use hmac::{Hmac, KeyInit, Mac};
 use quick_xml::Reader;
@@ -14,7 +15,7 @@ use reqwest::{Body, Client, Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, State};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use url::Url;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
@@ -38,6 +39,7 @@ pub struct S3ConnectRequest {
     pub endpoint: String,
     pub region: String,
     pub access_key: String,
+    pub credentials_profile: Option<String>,
     #[serde(default)]
     pub bucket: Option<String>,
     #[serde(default)]
@@ -75,6 +77,7 @@ struct S3ConfigInternal {
     region: String,
     access_key: String,
     secret_key: Zeroizing<String>,
+    session_token: Option<Zeroizing<String>>,
     bucket: Option<String>,
     path_style: bool,
 }
@@ -113,7 +116,7 @@ pub(crate) fn install_rustls_provider() {
 
 // ---------- AWS Signature Version 4 ----------
 
-fn hex_lower(bytes: &[u8]) -> String {
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for &b in bytes {
         use std::fmt::Write;
@@ -395,6 +398,53 @@ fn require_bucket_path(path: &str) -> CmdResult<(String, String)> {
 
 fn normalize_endpoint(raw: &str) -> String {
     raw.trim().trim_end_matches('/').to_ascii_lowercase()
+}
+
+#[derive(Default)]
+struct AwsCredentials {
+    access: String,
+    secret: String,
+    token: String,
+}
+
+impl Drop for AwsCredentials {
+    fn drop(&mut self) {
+        self.access.zeroize();
+        self.secret.zeroize();
+        self.token.zeroize();
+    }
+}
+
+fn parse_credentials(text: &str, name: &str) -> CmdResult<AwsCredentials> {
+    let mut result = AwsCredentials::default();
+    let mut selected = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            if selected {
+                break;
+            }
+            selected = line
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .map(str::trim)
+                == Some(name);
+        } else if selected && let Some((key, value)) = line.split_once('=') {
+            let slot = match key.trim() {
+                "aws_access_key_id" => &mut result.access,
+                "aws_secret_access_key" => &mut result.secret,
+                "aws_session_token" => &mut result.token,
+                _ => continue,
+            };
+            if !slot.is_empty() || value.trim().chars().any(char::is_control) {
+                return Err("err.s3.credentials".into());
+            }
+            slot.push_str(value.trim());
+        }
+    }
+    if result.access.is_empty() || result.secret.is_empty() {
+        return Err("err.s3.credentials".into());
+    }
+    Ok(result)
 }
 
 async fn stored_s3_secret(
@@ -705,19 +755,113 @@ pub(crate) fn parse_list_objects_v2_xml(
     Ok(page)
 }
 
+const PART_SIZE: u64 = 64 * 1024 * 1024;
+
+struct UploadFile<'a> {
+    file: tokio::fs::File,
+    app: &'a AppHandle,
+    id: &'a str,
+    name: &'a str,
+    total: u64,
+}
+
+enum PartSource<'a> {
+    File(UploadFile<'a>),
+    Copy { source: &'a str, etag: &'a str },
+}
+
+struct PendingUpload {
+    conn: Arc<S3Connection>,
+    bucket: String,
+    key: String,
+    id: String,
+}
+
+impl Drop for PendingUpload {
+    fn drop(&mut self) {
+        if self.id.is_empty() {
+            return;
+        }
+        let conn = self.conn.clone();
+        let (bucket, key, id) = (self.bucket.clone(), self.key.clone(), self.id.clone());
+        // İptalde aktarım geleceği düşer. Temizleme isteği ondan bağımsız tamamlanır.
+        tokio::spawn(async move {
+            let _ = conn
+                .send_bytes(
+                    Method::DELETE,
+                    Some(&bucket),
+                    &key,
+                    &[("uploadId", &id)],
+                    &[],
+                    vec![],
+                )
+                .await;
+        });
+    }
+}
+
+fn result_field(xml: &str, field: &str) -> CmdResult<String> {
+    let mut reader = Reader::from_str(xml);
+    let mut value = String::new();
+    let mut inside = false;
+    let mut depth = 0usize;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                if inside {
+                    break;
+                }
+                if depth == 1 && e.local_name().as_ref() == field {
+                    if !value.is_empty() {
+                        break;
+                    }
+                    inside = true;
+                }
+                depth += 1;
+            }
+            Ok(Event::Empty(e)) if inside || (depth == 1 && e.local_name().as_ref() == field) => {
+                break;
+            }
+            Ok(Event::Text(e)) if inside => value.push_str(&e.xml10_content()),
+            Ok(Event::GeneralRef(e)) if inside => push_xml_ref(&mut value, &e),
+            Ok(Event::End(_)) => {
+                if inside && value.trim().is_empty() {
+                    break;
+                }
+                inside = false;
+                depth = depth.saturating_sub(1);
+            }
+            Ok(Event::Eof) if depth == 0 && !value.is_empty() => return Ok(value),
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    Err("err.fs.invalidPath".into())
+}
+
+async fn s3_xml(resp: reqwest::Response, root: &str) -> CmdResult<String> {
+    let status = resp.status();
+    let xml = read_capped_text(resp, "S3").await?;
+    check_s3_result(status, &xml, root)?;
+    Ok(xml)
+}
+
 // ---------- Signed HTTP execution ----------
 
 impl S3Connection {
-    async fn send_bytes(
+    fn signed_request(
         &self,
         method: Method,
         bucket: Option<&str>,
         key: &str,
         query: &[(&str, &str)],
         extra_headers: &[(&str, &str)],
-        body: Vec<u8>,
-    ) -> CmdResult<reqwest::Response> {
-        let payload_hash = sha256_hex(&body);
+        payload_hash: &str,
+    ) -> CmdResult<reqwest::RequestBuilder> {
+        let mut extra_headers = extra_headers.to_vec();
+        if let Some(token) = &self.cfg.session_token {
+            extra_headers.push(("x-amz-security-token", token.as_str()));
+        }
         let (url, host_header, canonical_uri) =
             build_request_target(&self.cfg, bucket, key, query)?;
         let now_secs = SystemTime::now()
@@ -730,8 +874,8 @@ impl S3Connection {
             canonical_uri: &canonical_uri,
             query_params: query,
             host_header: &host_header,
-            extra_headers,
-            payload_hash: &payload_hash,
+            extra_headers: &extra_headers,
+            payload_hash,
             access_key: &self.cfg.access_key,
             secret_key: &self.cfg.secret_key,
             region: &self.cfg.region,
@@ -758,84 +902,235 @@ impl S3Connection {
         );
         for (k, v) in extra_headers {
             let name = HeaderName::from_bytes(k.as_bytes()).map_err(|e| e.to_string())?;
-            let val = HeaderValue::from_str(v).map_err(|e| e.to_string())?;
+            let mut val = HeaderValue::from_str(v).map_err(|e| e.to_string())?;
+            if k == "x-amz-security-token" {
+                val.set_sensitive(true);
+            }
             headers.insert(name, val);
         }
 
-        self.client
-            .request(method, url)
-            .headers(headers)
-            .body(body)
+        Ok(self.client.request(method, url).headers(headers))
+    }
+
+    async fn send_bytes(
+        &self,
+        method: Method,
+        bucket: Option<&str>,
+        key: &str,
+        query: &[(&str, &str)],
+        extra_headers: &[(&str, &str)],
+        body: Vec<u8>,
+    ) -> CmdResult<reqwest::Response> {
+        let hash = sha256_hex(&body);
+        let request = self
+            .signed_request(method, bucket, key, query, extra_headers, &hash)?
+            .body(body);
+        for delay in [100, 200, 400] {
+            let response = request
+                .try_clone()
+                .ok_or("err.fs.invalidPath")?
+                .send()
+                .await
+                .map_err(|e| e.without_url().to_string())?;
+            if !matches!(response.status().as_u16(), 429 | 503) {
+                return Ok(response);
+            }
+            drop(response);
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+        }
+        request
             .send()
             .await
-            .map_err(|e| format!("S3 request failed: {e}"))
+            .map_err(|e| e.without_url().to_string())
     }
 
     async fn send_stream(
         &self,
-        method: Method,
         bucket: &str,
         key: &str,
-        content_length: u64,
-        body: Body,
+        query: &[(&str, &str)],
+        upload: &mut UploadFile<'_>,
+        offset: u64,
+        length: u64,
     ) -> CmdResult<reqwest::Response> {
-        let (url, host_header, canonical_uri) =
-            build_request_target(&self.cfg, Some(bucket), key, &[])?;
-        let now_secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let (amz_date, date_stamp) = unix_secs_to_amz_date(now_secs);
-        let sig = sign_v4(&SigV4Request {
-            method: method.as_str(),
-            canonical_uri: &canonical_uri,
-            query_params: &[],
-            host_header: &host_header,
-            extra_headers: &[],
-            payload_hash: UNSIGNED_PAYLOAD,
-            access_key: &self.cfg.access_key,
-            secret_key: &self.cfg.secret_key,
-            region: &self.cfg.region,
-            amz_date: &amz_date,
-            date_stamp: &date_stamp,
-        });
+        let mut delay = 100;
+        loop {
+            upload
+                .file
+                .seek(std::io::SeekFrom::Start(offset))
+                .await
+                .map_err(crate::sftp::io_err)?;
+            let file = upload.file.try_clone().await.map_err(crate::sftp::io_err)?;
+            let body = progress_range(
+                upload.app,
+                upload.id,
+                upload.name,
+                file.take(length),
+                upload.total,
+                offset,
+            );
+            let response = self
+                .signed_request(Method::PUT, Some(bucket), key, query, &[], UNSIGNED_PAYLOAD)?
+                .header(CONTENT_LENGTH, length)
+                .body(body)
+                .send()
+                .await
+                .map_err(|e| e.without_url().to_string())?;
+            if !matches!(response.status().as_u16(), 429 | 503) || delay > 400 {
+                return Ok(response);
+            }
+            drop(response);
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            delay *= 2;
+        }
+    }
 
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            HOST,
-            HeaderValue::from_str(&host_header).map_err(|e| e.to_string())?,
-        );
-        headers.insert(
-            HeaderName::from_static("x-amz-date"),
-            HeaderValue::from_str(&sig.amz_date).map_err(|e| e.to_string())?,
-        );
-        headers.insert(
-            HeaderName::from_static("x-amz-content-sha256"),
-            HeaderValue::from_static(UNSIGNED_PAYLOAD),
-        );
-        headers.insert(
-            AUTHORIZATION,
-            HeaderValue::from_str(&sig.authorization).map_err(|e| e.to_string())?,
-        );
-        headers.insert(
-            CONTENT_LENGTH,
-            HeaderValue::from_str(&content_length.to_string()).map_err(|e| e.to_string())?,
-        );
+    async fn multipart(
+        self: &Arc<Self>,
+        bucket: &str,
+        key: &str,
+        total: u64,
+        mut source: PartSource<'_>,
+    ) -> CmdResult<()> {
+        let size = PART_SIZE.max(total.div_ceil(10_000));
+        if size > 5 * 1024 * 1024 * 1024 || total == 0 {
+            return Err("err.fs.tooBig".into());
+        }
+        let start = self
+            .send_bytes(
+                Method::POST,
+                Some(bucket),
+                key,
+                &[("uploads", "")],
+                &[],
+                vec![],
+            )
+            .await?;
+        let xml = s3_xml(start, "InitiateMultipartUploadResult").await?;
+        let mut pending = PendingUpload {
+            conn: self.clone(),
+            bucket: bucket.into(),
+            key: key.into(),
+            id: result_field(&xml, "UploadId")?,
+        };
+        let mut manifest = String::from("<CompleteMultipartUpload>");
+        for index in 0..total.div_ceil(size) {
+            let offset = index * size;
+            let len = size.min(total - offset);
+            let number = (index + 1).to_string();
+            let query = [
+                ("partNumber", number.as_str()),
+                ("uploadId", pending.id.as_str()),
+            ];
+            let tag = match &mut source {
+                PartSource::File(upload) => {
+                    let resp = self
+                        .send_stream(bucket, key, &query, upload, offset, len)
+                        .await?;
+                    if !resp.status().is_success() {
+                        return Err(format_http_error(
+                            resp.status(),
+                            &resp.text().await.unwrap_or_default(),
+                        ));
+                    }
+                    resp.headers()
+                        .get(reqwest::header::ETAG)
+                        .and_then(|v| v.to_str().ok())
+                        .filter(|s| !s.is_empty())
+                        .ok_or("err.fs.invalidPath")?
+                        .to_owned()
+                }
+                PartSource::Copy { source, etag } => {
+                    let range = format!("bytes={offset}-{}", offset + len - 1);
+                    let headers = [
+                        ("x-amz-copy-source", *source),
+                        ("x-amz-copy-source-if-match", *etag),
+                        ("x-amz-copy-source-range", &range),
+                    ];
+                    let resp = self
+                        .send_bytes(Method::PUT, Some(bucket), key, &query, &headers, vec![])
+                        .await?;
+                    result_field(&s3_xml(resp, "CopyPartResult").await?, "ETag")?
+                }
+            };
+            manifest.push_str(&format!(
+                "<Part><PartNumber>{number}</PartNumber><ETag>{}</ETag></Part>",
+                quick_xml::escape::escape(tag)
+            ));
+        }
+        manifest.push_str("</CompleteMultipartUpload>");
+        let resp = self
+            .send_bytes(
+                Method::POST,
+                Some(bucket),
+                key,
+                &[("uploadId", &pending.id)],
+                &[("content-type", "application/xml")],
+                manifest.into_bytes(),
+            )
+            .await?;
+        s3_xml(resp, "CompleteMultipartUploadResult").await?;
+        pending.id.clear();
+        Ok(())
+    }
 
-        self.client
-            .request(method, url)
-            .headers(headers)
-            .body(body)
-            .send()
-            .await
-            .map_err(|e| format!("S3 upload failed: {e}"))
+    async fn delete_many(&self, bucket: &str, keys: &[String]) -> CmdResult<()> {
+        for group in keys.chunks(1000) {
+            let mut xml =
+                String::from("<Delete xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">");
+            for key in group {
+                xml.push_str("<Object><Key>");
+                xml.push_str(&quick_xml::escape::escape(key).replace('\r', "&#13;"));
+                xml.push_str("</Key></Object>");
+            }
+            xml.push_str("<Quiet>true</Quiet></Delete>");
+            use md5::Digest as _;
+            let digest = STANDARD.encode(md5::Md5::digest(xml.as_bytes()));
+            let response = self
+                .send_bytes(
+                    Method::POST,
+                    Some(bucket),
+                    "",
+                    &[("delete", "")],
+                    &[
+                        ("content-md5", &digest),
+                        ("content-type", "application/xml"),
+                    ],
+                    xml.into_bytes(),
+                )
+                .await?;
+            let status = response.status();
+            if matches!(status.as_u16(), 405 | 501) {
+                for key in group {
+                    self.delete_object(bucket, key).await?;
+                }
+                continue;
+            }
+            let body = response.text().await.map_err(|e| e.to_string())?;
+            check_s3_result(status, &body, "DeleteResult")?;
+        }
+        Ok(())
     }
 
     async fn list_all_keys(&self, bucket: &str, prefix: &str) -> CmdResult<Vec<String>> {
-        let mut keys = Vec::new();
+        Ok(self.list_objects(bucket, prefix, false).await?.raw_keys)
+    }
+
+    /// Pages through ListObjectsV2. Past `MAX_LIST_PAGES` it fails instead of returning part of the folder, so
+    /// a listing never looks complete and a folder delete or move never runs on a partial key list.
+    async fn list_objects(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        delimiter: bool,
+    ) -> CmdResult<ListObjectsPage> {
+        let mut all = ListObjectsPage::default();
         let mut token: Option<String> = None;
         for _ in 0..MAX_LIST_PAGES {
             let mut query: Vec<(&str, &str)> = vec![("list-type", "2")];
+            if delimiter {
+                query.push(("delimiter", "/"));
+            }
             if !prefix.is_empty() {
                 query.push(("prefix", prefix));
             }
@@ -851,18 +1146,23 @@ impl S3Connection {
                 return Err(format_http_error(status, &text));
             }
             let page = parse_list_objects_v2_xml(&text, bucket, prefix)?;
-            keys.extend(page.raw_keys);
-            if page.is_truncated && page.next_continuation_token.is_some() {
-                token = page.next_continuation_token;
-            } else {
-                break;
+            if page.raw_keys.iter().any(|key| !key.starts_with(prefix))
+                || (page.is_truncated && page.next_continuation_token.is_none())
+            {
+                return Err("err.fs.invalidPath".into());
+            }
+            all.entries.extend(page.entries);
+            all.raw_keys.extend(page.raw_keys);
+            match page.next_continuation_token {
+                Some(t) if page.is_truncated => token = Some(t),
+                _ => return Ok(all),
             }
         }
-        Ok(keys)
+        Err(crate::sftp::too_many())
     }
 
     async fn copy_object(
-        &self,
+        self: &Arc<Self>,
         src_bucket: &str,
         src_key: &str,
         dst_bucket: &str,
@@ -873,22 +1173,52 @@ impl S3Connection {
             aws_uri_encode(src_bucket, true),
             aws_uri_encode(src_key, false)
         );
+        let head = self
+            .send_bytes(Method::HEAD, Some(src_bucket), src_key, &[], &[], vec![])
+            .await?;
+        if !head.status().is_success() {
+            return Err(format_http_error(head.status(), ""));
+        }
+        let length = head
+            .headers()
+            .get(CONTENT_LENGTH)
+            .and_then(|h| h.to_str().ok())
+            .and_then(|h| h.parse::<u64>().ok())
+            .ok_or("err.fs.invalidPath")?;
+        let etag = head
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|h| h.to_str().ok())
+            .ok_or("err.fs.invalidPath")?;
+        if length > 5_000_000_000 {
+            return self
+                .multipart(
+                    dst_bucket,
+                    dst_key,
+                    length,
+                    PartSource::Copy {
+                        source: &copy_source,
+                        etag,
+                    },
+                )
+                .await;
+        }
         let resp = self
             .send_bytes(
                 Method::PUT,
                 Some(dst_bucket),
                 dst_key,
                 &[],
-                &[("x-amz-copy-source", &copy_source)],
+                &[
+                    ("x-amz-copy-source", &copy_source),
+                    ("x-amz-copy-source-if-match", etag),
+                ],
                 Vec::new(),
             )
             .await?;
         let status = resp.status();
-        if !status.is_success() {
-            let text = resp.text().await.unwrap_or_default();
-            return Err(format_http_error(status, &text));
-        }
-        Ok(())
+        let text = resp.text().await.map_err(|e| e.to_string())?;
+        check_s3_result(status, &text, "CopyObjectResult")
     }
 
     async fn delete_object(&self, bucket: &str, key: &str) -> CmdResult<()> {
@@ -904,6 +1234,44 @@ impl S3Connection {
     }
 }
 
+fn check_s3_result(status: StatusCode, xml: &str, root: &str) -> CmdResult<()> {
+    let mut reader = Reader::from_str(xml);
+    let mut found = false;
+    let mut depth = 0;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(ref e) | Event::Empty(ref e)) if e.local_name().as_ref() == "Error" => {
+                break;
+            }
+            Ok(Event::Start(e)) => {
+                if depth == 0 {
+                    if found || e.local_name().as_ref() != root {
+                        break;
+                    }
+                    found = true;
+                }
+                depth += 1;
+            }
+            Ok(Event::Empty(e)) if depth == 0 => {
+                if found || e.local_name().as_ref() != root {
+                    break;
+                }
+                found = true;
+            }
+            Ok(Event::End(_)) => depth -= 1,
+            Ok(Event::Eof) if found && depth == 0 && status.is_success() => {
+                if matches!(root, "CopyObjectResult" | "CompleteMultipartUploadResult") {
+                    result_field(xml, "ETag")?;
+                }
+                return Ok(());
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    Err(format_http_error(status, xml))
+}
+
 fn format_http_error(status: StatusCode, body: &str) -> String {
     if let Some(msg) = extract_s3_error_message(body) {
         format!("S3 error ({}): {msg}", status.as_u16())
@@ -916,6 +1284,7 @@ fn format_http_error(status: StatusCode, body: &str) -> String {
 
 #[tauri::command]
 pub async fn s3_connect(
+    app: AppHandle,
     state: State<'_, S3Manager>,
     req: S3ConnectRequest,
 ) -> CmdResult<S3ConnectResult> {
@@ -935,7 +1304,7 @@ pub async fn s3_connect(
             r.to_string()
         }
     };
-    let access_key = req.access_key.trim().to_string();
+    let mut access_key = req.access_key.trim().to_string();
     let bucket = req
         .bucket
         .as_deref()
@@ -943,7 +1312,43 @@ pub async fn s3_connect(
         .filter(|b| !b.is_empty())
         .map(String::from);
 
-    let secret_key = if let Some(ref s) = req.secret
+    let mut session_token = None;
+    let secret_key = if let Some(name) = req.credentials_profile.clone() {
+        if endpoint.scheme() != "https" || name.is_empty() {
+            return Err("err.s3.credentials".into());
+        }
+        let id = req.profile_id.clone().ok_or("err.s3.credentials")?;
+        let endpoint = endpoint_str.to_owned();
+        let mut credentials = tokio::task::spawn_blocking(move || {
+            let profile = crate::profiles::get(&id)?;
+            let cfg = profile.s3.ok_or("err.s3.credentials")?;
+            if profile.protocol != Protocol::S3
+                || cfg.endpoint != endpoint
+                || cfg.credentials_profile.as_ref() != Some(&name)
+            {
+                return Err(crate::err!("err.s3.credentials"));
+            }
+            let path = app
+                .path()
+                .home_dir()
+                .map_err(|_| "err.s3.credentials")?
+                .join(".aws/credentials");
+            let bytes = Zeroizing::new(
+                crate::types::read_capped(&path, 1024 * 1024).map_err(|_| "err.s3.credentials")?,
+            );
+            parse_credentials(
+                std::str::from_utf8(&bytes).map_err(|_| "err.s3.credentials")?,
+                &name,
+            )
+        })
+        .await
+        .map_err(|_| "err.s3.credentials")??;
+        access_key = std::mem::take(&mut credentials.access);
+        if !credentials.token.is_empty() {
+            session_token = Some(Zeroizing::new(std::mem::take(&mut credentials.token)));
+        }
+        Zeroizing::new(std::mem::take(&mut credentials.secret))
+    } else if let Some(ref s) = req.secret
         && !s.is_empty()
     {
         Zeroizing::new(s.clone())
@@ -957,6 +1362,7 @@ pub async fn s3_connect(
     };
 
     let client = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(CONNECT_TIMEOUT)
         .build()
         .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
@@ -968,6 +1374,7 @@ pub async fn s3_connect(
             region,
             access_key,
             secret_key,
+            session_token,
             bucket: bucket.clone(),
             path_style: req.path_style,
         },
@@ -1005,6 +1412,7 @@ pub async fn s3_connect(
     }
 
     if req.save_secret
+        && req.credentials_profile.is_none()
         && let (Some(id), Some(secret)) = (req.profile_id.clone(), req.secret.clone())
         && !secret.is_empty()
     {
@@ -1071,32 +1479,7 @@ pub async fn s3_list(
         format!("{}/", key.trim_end_matches('/'))
     };
 
-    let mut entries = Vec::new();
-    let mut token: Option<String> = None;
-    for _ in 0..MAX_LIST_PAGES {
-        let mut query: Vec<(&str, &str)> = vec![("list-type", "2"), ("delimiter", "/")];
-        if !prefix.is_empty() {
-            query.push(("prefix", &prefix));
-        }
-        if let Some(ref t) = token {
-            query.push(("continuation-token", t.as_str()));
-        }
-        let resp = conn
-            .send_bytes(Method::GET, Some(&bucket), "", &query, &[], Vec::new())
-            .await?;
-        let status = resp.status();
-        let text = resp.text().await.map_err(|e| e.to_string())?;
-        if !status.is_success() {
-            return Err(format_http_error(status, &text));
-        }
-        let page = parse_list_objects_v2_xml(&text, &bucket, &prefix)?;
-        entries.extend(page.entries);
-        if page.is_truncated && page.next_continuation_token.is_some() {
-            token = page.next_continuation_token;
-        } else {
-            break;
-        }
-    }
+    let mut entries = conn.list_objects(&bucket, &prefix, true).await?.entries;
     sort_entries(&mut entries);
     Ok(entries)
 }
@@ -1159,10 +1542,7 @@ pub async fn s3_delete(
     if !keys.iter().any(|k| k == &prefix) {
         keys.push(prefix);
     }
-    for k in keys {
-        conn.delete_object(&bucket, &k).await?;
-    }
-    Ok(())
+    conn.delete_many(&bucket, &keys).await
 }
 
 #[tauri::command]
@@ -1187,14 +1567,18 @@ pub async fn s3_rename(
     let dst_prefix = format!("{}/", dst_key.trim_end_matches('/'));
     let folder_keys = conn.list_all_keys(&src_bucket, &src_prefix).await?;
     if !folder_keys.is_empty() {
-        for k in folder_keys {
+        if src_bucket == dst_bucket
+            && (dst_prefix.starts_with(&src_prefix) || src_prefix.starts_with(&dst_prefix))
+        {
+            return Err("err.fs.invalidPath".into());
+        }
+        for k in &folder_keys {
             let suffix = k.strip_prefix(&src_prefix).unwrap_or("");
             let new_key = format!("{dst_prefix}{suffix}");
-            conn.copy_object(&src_bucket, &k, &dst_bucket, &new_key)
+            conn.copy_object(&src_bucket, k, &dst_bucket, &new_key)
                 .await?;
-            conn.delete_object(&src_bucket, &k).await?;
         }
-        return Ok(());
+        return conn.delete_many(&src_bucket, &folder_keys).await;
     }
 
     conn.copy_object(&src_bucket, &src_key, &dst_bucket, &dst_key)
@@ -1350,11 +1734,22 @@ pub(crate) fn progress_body(
     file: tokio::fs::File,
     total: u64,
 ) -> Body {
+    progress_range(app, transfer_id, current, file, total, 0)
+}
+
+fn progress_range(
+    app: &AppHandle,
+    transfer_id: &str,
+    current: &str,
+    file: impl tokio::io::AsyncRead + Unpin + Send + 'static,
+    total: u64,
+    offset: u64,
+) -> Body {
     let app_clone = app.clone();
     let tid = transfer_id.to_string();
     let cur = current.to_string();
     let stream = futures_util::stream::try_unfold(
-        (file, 0u64, Instant::now()),
+        (file, offset, Instant::now()),
         move |(mut f, mut sent, mut last_emit)| {
             let app_c = app_clone.clone();
             let tid_c = tid.clone();
@@ -1449,19 +1844,27 @@ pub async fn s3_upload(
 
         emit_progress(&app, &transfer_id, 0, total, &current);
 
-        let resp = conn
-            .send_stream(
-                Method::PUT,
-                &bucket,
-                &key,
-                total,
-                progress_body(&app, &transfer_id, &current, file, total),
-            )
-            .await?;
-        let status = resp.status();
-        if !status.is_success() {
-            let text = resp.text().await.unwrap_or_default();
-            return Err(format_http_error(status, &text));
+        let mut upload = UploadFile {
+            file,
+            app: &app,
+            id: &transfer_id,
+            name: &current,
+            total,
+        };
+        if total > PART_SIZE {
+            conn.multipart(&bucket, &key, total, PartSource::File(upload))
+                .await?;
+        } else {
+            let resp = conn
+                .send_stream(&bucket, &key, &[], &mut upload, 0, total)
+                .await?;
+            let status = resp.status();
+            if !status.is_success() {
+                return Err(format_http_error(
+                    status,
+                    &resp.text().await.unwrap_or_default(),
+                ));
+            }
         }
         emit_progress(&app, &transfer_id, total, total, &current);
         Ok(())
@@ -1472,6 +1875,92 @@ pub async fn s3_upload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aws_credentials_do_not_mix_profiles() {
+        let txt = "[a]\naws_access_key_id=first\n[b]\naws_access_key_id=second\naws_secret_access_key=test\naws_session_token=temp==\n[c]\naws_session_token=other";
+        assert!(parse_credentials(txt, "a").is_err());
+        assert!(parse_credentials(txt, "unknown").is_err());
+        let credentials = parse_credentials(txt, "b").unwrap();
+        assert_eq!(credentials.access, "second");
+        assert_eq!(credentials.token, "temp==");
+    }
+
+    #[test]
+    fn s3_success_status_does_not_hide_embedded_errors() {
+        assert!(
+            check_s3_result(
+                StatusCode::OK,
+                "<DeleteResult><Error><Code>Denied</Code></Error></DeleteResult>",
+                "DeleteResult"
+            )
+            .is_err()
+        );
+        assert!(check_s3_result(StatusCode::OK, "<CopyObjectResult>", "CopyObjectResult").is_err());
+        for root in ["CopyObjectResult", "CompleteMultipartUploadResult"] {
+            for body in [
+                "",
+                "<ETag></ETag>başka",
+                "<Other><ETag>ok</ETag></Other>",
+                "<ETag>ok</ETag><ETag>iki</ETag>",
+            ] {
+                assert!(
+                    check_s3_result(StatusCode::OK, &format!("<{root}>{body}</{root}>"), root)
+                        .is_err(),
+                    "{body}"
+                );
+            }
+            assert!(check_s3_result(StatusCode::OK, &format!("<{root}/>"), root).is_err());
+            assert!(
+                check_s3_result(
+                    StatusCode::OK,
+                    &format!("<{root}><ETag>ok</ETag></{root}>"),
+                    root
+                )
+                .is_ok()
+            );
+        }
+        assert!(check_s3_result(StatusCode::OK, "<DeleteResult/>", "DeleteResult").is_ok());
+    }
+
+    #[tokio::test]
+    async fn s3_throttle_and_delete_batches() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let hits = Arc::new(AtomicUsize::new(0));
+        let count = hits.clone();
+        let url = crate::net::http_stub(move |request| {
+            assert!(request.starts_with("POST "));
+            assert!(request.contains("content-md5:"));
+            assert!(request.contains("x-amz-security-token: temporary"));
+            let attempt = count.fetch_add(1, Ordering::SeqCst);
+            let (_, body) = request.split_once("\r\n\r\n").unwrap();
+            assert!(body.ends_with("</Delete>"));
+            assert_eq!(
+                body.matches("<Object>").count(),
+                if attempt < 3 { 1000 } else { 1 }
+            );
+            assert!(body.contains(if attempt < 3 {
+                "a&amp;999"
+            } else {
+                "a&amp;1000"
+            }));
+            match attempt {
+                0 => (429, String::new()),
+                1 => (503, String::new()),
+                _ => (200, "<DeleteResult/>".into()),
+            }
+        })
+        .await;
+        let mut conn = stub_connection(&url);
+        conn.cfg.session_token = Some(Zeroizing::new("temporary".into()));
+        conn.delete_many(
+            "bucket",
+            &(0..1001).map(|n| format!("a&{n}")).collect::<Vec<_>>(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 4);
+    }
 
     #[test]
     fn sigv4_matches_aws_official_test_vector() {
@@ -1530,6 +2019,63 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .filter(|n| n.ends_with(".part"))
             .collect()
+    }
+
+    fn stub_connection(base: &str) -> S3Connection {
+        install_rustls_provider();
+        S3Connection {
+            client: Client::new(),
+            cfg: S3ConfigInternal {
+                endpoint: Url::parse(base).unwrap(),
+                region: "us-east-1".into(),
+                access_key: "AKIDEXAMPLE".into(),
+                secret_key: Zeroizing::new("secret".into()),
+                session_token: None,
+                bucket: None,
+                path_style: true,
+            },
+        }
+    }
+
+    fn list_page(key: &str, truncated: bool) -> String {
+        format!(
+            "<ListBucketResult><IsTruncated>{truncated}</IsTruncated><NextContinuationToken>t</NextContinuationToken>\
+             <Contents><Key>{key}</Key><Size>1</Size></Contents></ListBucketResult>"
+        )
+    }
+
+    #[tokio::test]
+    async fn listing_fails_past_the_page_limit_instead_of_returning_part_of_it() {
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        let base = crate::net::http_stub(move |_| {
+            let n = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            (200, list_page(&format!("dir/k{n}"), true))
+        })
+        .await;
+        let conn = stub_connection(&base);
+        let err = conn.list_all_keys("b", "dir/").await.unwrap_err();
+        assert!(err.contains("err.ftp.tooManyEntries"), "{err}");
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            MAX_LIST_PAGES
+        );
+        let err = conn.list_objects("b", "dir/", true).await.unwrap_err();
+        assert!(err.contains("err.ftp.tooManyEntries"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn listing_follows_continuation_tokens_to_the_last_page() {
+        let base = crate::net::http_stub(|head| {
+            let last = head.contains("continuation-token=t");
+            (200, list_page(if last { "dir/b" } else { "dir/a" }, !last))
+        })
+        .await;
+        let keys = stub_connection(&base)
+            .list_all_keys("b", "dir/")
+            .await
+            .unwrap();
+        assert_eq!(keys, ["dir/a", "dir/b"]);
     }
 
     #[tokio::test]
@@ -1719,5 +2265,74 @@ mod tests {
             fail,
             serde_json::json!({ "status": "authFailed", "message": "bad key" })
         );
+    }
+
+    #[tokio::test]
+    async fn multipart_copy_completes_or_aborts_on_embedded_error() {
+        const PART: u64 = 64 * 1024 * 1024;
+        for fail in [false, true] {
+            let requests = Arc::new(StdMutex::new(Vec::new()));
+            let log = requests.clone();
+            let aborted = Arc::new(tokio::sync::Notify::new());
+            let signal = aborted.clone();
+            let base = crate::net::http_stub(move |request| {
+                log.lock().unwrap().push(request.to_owned());
+                let body = if request.starts_with("POST /bucket/key?uploads=") {
+                    "<InitiateMultipartUploadResult><UploadId>a+b</UploadId></InitiateMultipartUploadResult>"
+                } else if request.starts_with("PUT /bucket/key?partNumber=1&") {
+                    "<CopyPartResult><ETag>\"one\"</ETag></CopyPartResult>"
+                } else if request.starts_with("PUT /bucket/key?partNumber=2&") {
+                    "<CopyPartResult><ETag>\"two\"</ETag></CopyPartResult>"
+                } else if request.starts_with("POST /bucket/key?uploadId=") {
+                    if fail {
+                        "<Error><Code>InvalidPart</Code><Message>bad part</Message></Error>"
+                    } else {
+                        "<CompleteMultipartUploadResult><ETag>\"final\"</ETag></CompleteMultipartUploadResult>"
+                    }
+                } else if request.starts_with("DELETE /bucket/key?uploadId=") {
+                    signal.notify_one();
+                    return (204, String::new());
+                } else {
+                    return (400, String::new());
+                };
+                (200, body.into())
+            })
+            .await;
+            let result = Arc::new(stub_connection(&base))
+                .multipart(
+                    "bucket",
+                    "key",
+                    PART + 1,
+                    PartSource::Copy {
+                        source: "/src/obj",
+                        etag: "\"src\"",
+                    },
+                )
+                .await;
+            if fail {
+                assert!(result.unwrap_err().contains("bad part"));
+                tokio::time::timeout(Duration::from_secs(2), aborted.notified())
+                    .await
+                    .unwrap();
+            } else {
+                result.unwrap();
+            }
+            let requests = requests.lock().unwrap();
+            assert_eq!(requests.len(), if fail { 5 } else { 4 });
+            assert!(requests[0].starts_with("POST /bucket/key?uploads= "));
+            for (i, range) in [(1, "0-67108863"), (2, "67108864-67108864")] {
+                let request = &requests[i];
+                assert!(
+                    request.starts_with(&format!("PUT /bucket/key?partNumber={i}&uploadId=a%2Bb "))
+                );
+                assert!(request.contains("x-amz-copy-source: /src/obj\r\n"));
+                assert!(request.contains("x-amz-copy-source-if-match: \"src\"\r\n"));
+                assert!(request.contains(&format!("x-amz-copy-source-range: bytes={range}\r\n")));
+            }
+            assert!(requests[3].starts_with("POST /bucket/key?uploadId=a%2Bb "));
+            if fail {
+                assert!(requests[4].starts_with("DELETE /bucket/key?uploadId=a%2Bb "));
+            }
+        }
     }
 }

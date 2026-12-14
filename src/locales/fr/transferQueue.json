@@ -1,4 +1,5 @@
 {
+  "transferQueue.restore": "Transferts inachevés ({n}). Reconnecter les profils enregistrés et restaurer les transferts en pause ? Vérifiez les chemins avant de reprendre. Les envois repartent de zéro.",
   "transferQueue.status.paused": "En pause",
   "transferQueue.pause": "Suspendre",
   "transferQueue.pauseLabel": "Suspendre le transfert de {name}",

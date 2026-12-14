@@ -1,4 +1,5 @@
 {
+  "transferQueue.restore": "Unfinished transfers ({n}). Reconnect saved profiles and restore these transfers paused? Review paths before resuming. Uploads restart from the beginning.",
   "transferQueue.status.paused": "Paused",
   "transferQueue.pause": "Pause",
   "transferQueue.pauseLabel": "Pause transfer of {name}",

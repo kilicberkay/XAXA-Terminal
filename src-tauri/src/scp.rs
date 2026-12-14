@@ -318,6 +318,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn random_inputs_scp_header() {
+        for bytes in crate::tests::random_inputs(b"C0644 18446744073709551615 a b.txt") {
+            let line = String::from_utf8_lossy(&bytes);
+            if let Ok((_, _, name)) = parse_scp_header(&line) {
+                assert!(line.ends_with(&name));
+                assert!(!matches!(name.as_str(), "" | "." | ".."));
+                assert!(!name.contains(['/', '\\']));
+                assert!(!name.chars().any(char::is_control));
+            }
+        }
+    }
+
+    #[test]
     fn shell_quote_escapes_single_quotes_and_rejects_control_chars() {
         assert_eq!(
             shell_quote_path("/var/www/my file.txt").unwrap(),

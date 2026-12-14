@@ -583,6 +583,7 @@ async fn transfer_throughput() {
                     secret: Some("bench-password".into()),
                     save_secret: false,
                     ftp_active: false,
+                    ftp_latin1: false,
                 },
             )
             .await

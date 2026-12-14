@@ -30,21 +30,56 @@ export class Terminal {
   modes = { bracketedPasteMode: false, mouseTrackingMode: "none" };
   /** Normal screen buffer lines; the cursor sits at the end of the last one */
   lines: { text: string; wrapped?: boolean }[] = [];
+  /** Top line of the viewport (scrollToLine) */
+  viewportY = 0;
+  /** Buffer shown: "alternate" for a full-screen program */
+  bufferType = "normal";
+  markers: { line: number; isDisposed: boolean; onDispose: (h: () => void) => typeof disposable }[] = [];
+  decorations: { marker: { line: number }; options: Record<string, unknown>; elements: HTMLElement[] }[] = [];
   get buffer() {
     const lines = this.lines;
     const normal = {
-      type: "normal",
+      type: this.bufferType,
       length: lines.length,
+      viewportY: this.viewportY,
       baseY: 0,
       cursorY: lines.length - 1,
       cursorX: lines.at(-1)?.text.length ?? 0,
       getLine: (i: number) =>
         lines[i] && {
           isWrapped: !!lines[i].wrapped,
-          translateToString: (trim = false) => (trim ? lines[i].text.trimEnd() : lines[i].text),
+          translateToString: (trim = false, start = 0, end?: number) => {
+            const text = lines[i].text.slice(start, end);
+            return trim ? text.trimEnd() : text;
+          },
         },
     };
     return { normal, active: normal };
+  }
+  /** A marker on the cursor line (the last line) */
+  registerMarker(offset = 0) {
+    const marker = { line: this.lines.length - 1 + offset, isDisposed: false, onDispose: () => disposable };
+    this.markers.push(marker);
+    return marker;
+  }
+  registerDecoration(options: { marker: { line: number } }) {
+    const deco = { marker: options.marker, options, elements: [] as HTMLElement[] };
+    this.decorations.push(deco);
+    return {
+      onRender: (h: (el: HTMLElement) => void) => {
+        const el = document.createElement("div");
+        deco.elements.push(el);
+        h(el);
+        return disposable;
+      },
+      dispose: () => {},
+    };
+  }
+  scrollToLine(line: number): void {
+    this.viewportY = line;
+  }
+  scrollToBottom(): void {
+    this.viewportY = Math.max(0, this.lines.length - this.rows);
   }
   /** Last pressCtrlShift event */
   lastKey?: KeyboardEvent;
@@ -62,7 +97,15 @@ export class Terminal {
   };
   private selectionHandlers: (() => void)[] = [];
   private oscHandlers = new Map<number, (data: string) => boolean>();
+  private csiHandlers = new Map<string, (params: number[]) => boolean>();
+  csi(id: string, ...params: number[]) {
+    return this.csiHandlers.get(id)?.(params);
+  }
   parser = {
+    registerCsiHandler: (id: { prefix?: string; intermediates?: string; final: string }, h: (params: number[]) => boolean) => {
+      this.csiHandlers.set((id.prefix ?? "") + (id.intermediates ?? "") + id.final, h);
+      return disposable;
+    },
     registerOscHandler: (id: number, h: (data: string) => boolean) => {
       this.oscHandlers.set(id, h);
       return disposable;

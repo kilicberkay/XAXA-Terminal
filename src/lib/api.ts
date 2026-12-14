@@ -7,6 +7,7 @@ export type { RdpCursorEvent };
 
 export type Protocol = "ssh" | "ftp" | "ftps" | "ftpes" | "telnet" | "serial" | "s3" | "webdav" | "webdavs" | "vnc" | "rdp";
 export interface S3Config {
+  credentialsProfile?: string | null;
   endpoint: string;
   region: string;
   bucket?: string | null;
@@ -20,7 +21,8 @@ export interface ProxyConfig {
   username?: string | null;
 }
 export type AuthMethod = "password" | "key" | "agent";
-export type SerialParity = "none" | "odd" | "even";
+export type TermControl = { dtr: boolean } | { rts: boolean } | "break" | "ip" | "ayt";
+export type SerialParity = "none" | "odd" | "even" | "mark" | "space";
 export type SerialFlowControl = "none" | "software" | "hardware";
 /** Serial line settings (serial.rs SerialSettings); the defaults are 8N1 without flow control */
 export interface SerialSettings {
@@ -35,7 +37,7 @@ export type SerialTarget = { port: string; baud: number; profileId?: string } & 
 export type SerialProfileConfig = { baud: number } & SerialSettings;
 export const SERIAL_DEFAULTS: SerialSettings = { dataBits: 8, parity: "none", stopBits: 1, flowControl: "none" };
 export const SERIAL_DATA_BITS = [5, 6, 7, 8];
-export const SERIAL_PARITIES: SerialParity[] = ["none", "odd", "even"];
+export const SERIAL_PARITIES: SerialParity[] = ["none", "odd", "even", "mark", "space"];
 export const SERIAL_STOP_BITS = [1, 2];
 export const SERIAL_FLOW_CONTROLS: SerialFlowControl[] = ["none", "software", "hardware"];
 export type ProfileColor = "red" | "amber" | "green" | "blue" | "purple";
@@ -93,8 +95,11 @@ export interface Profile {
   proxyCommand?: string | null;
   /** SSH compression (-C) */
   compression?: boolean;
+  conservativeSftp?: boolean;
+  sftpLanes?: 1 | 2 | 4;
   /** FTP: always active mode (otherwise the faster of passive and active is picked after connecting) */
   ftpActive?: boolean;
+  ftpLatin1?: boolean;
   /** SSH/Telnet: record every terminal session to the log folder (Settings) */
   autoLog?: boolean;
   /** Free-form labels for search and the `tag:` filter (at most 20, each at most 32 characters, no commas) */
@@ -103,6 +108,7 @@ export interface Profile {
   notes?: string;
   /** Serial port settings when protocol is "serial" */
   serial?: SerialProfileConfig | null;
+  telnet?: { ttype: string; user: string; rfc2217?: SerialProfileConfig } | null;
   /** S3 / S3-compatible settings when protocol is "s3" */
   s3?: S3Config | null;
   /** WebDAV base path when protocol is "webdav" or "webdavs" */
@@ -212,6 +218,8 @@ export interface ConnectRequest {
   saveProxySecret?: boolean;
   /** SSH compression (-C) */
   compression?: boolean;
+  conservativeSftp?: boolean;
+  sftpLanes?: 1 | 2 | 4;
 }
 
 /** Rule applied to a file that already exists at the target in an FTP folder transfer */
@@ -227,9 +235,11 @@ export interface FtpConnectRequest {
   saveSecret: boolean;
   /** Start in active mode (profile setting) */
   ftpActive?: boolean;
+  ftpLatin1?: boolean;
 }
 
 export interface S3ConnectRequest {
+  credentialsProfile?: string | null;
   endpoint: string;
   region: string;
   bucket?: string | null;
@@ -444,7 +454,7 @@ export interface HostKeyInfo {
 
 export type ConnectResult =
   /** warnings: X11 problems found while connecting (error keys), omitted when empty */
-  | { status: "connected"; connId: string; warnings?: string[] }
+  | { status: "connected"; connId: string; warnings?: string[]; kex?: string }
   /** hop: which hop presented the key; jumpId: the jump host's profile id (hop "jump") */
   | ({ status: "hostKeyUnknown"; hop: Hop; jumpId?: string } & HostKeyInfo)
   | ({ status: "hostKeyChanged"; previousFingerprint: string; hop: Hop; jumpId?: string } & HostKeyInfo)
@@ -538,6 +548,7 @@ export interface ForwardSpec {
 }
 
 export interface ActiveForward {
+  traffic?: [number, number];
   id: string;
   connId: string;
   spec: ForwardSpec;
@@ -572,6 +583,9 @@ export const onTermExit = (cb: (e: TermExitEvent) => void): Promise<UnlistenFn> 
   listen<TermExitEvent>("term-exit", (e) => cb(e.payload));
 export const onSshClosed = (cb: (e: SshClosedEvent) => void): Promise<UnlistenFn> =>
   listen<SshClosedEvent>("ssh-closed", (e) => cb(e.payload));
+export interface SignRequest { id: string; connId: string; host: string; fingerprint: string }
+export const onSshSign = (cb: (e: SignRequest) => void): Promise<UnlistenFn> =>
+  listen<SignRequest>("ssh-sign", (e) => cb(e.payload));
 export interface SshWarningEvent {
   connId: string;
   /** Error key (translated with errorText) */
@@ -701,7 +715,7 @@ export interface ImportResult {
   skipped: string[];
 }
 
-export type SshKeyType = "ed25519" | "rsa-3072" | "rsa-4096" | "ecdsa-p256" | "ecdsa-p384" | "ecdsa-p521";
+export type SshKeyType = "ed25519" | "ed25519-sk" | "ecdsa-sk" | "rsa-3072" | "rsa-4096" | "ecdsa-p256" | "ecdsa-p384" | "ecdsa-p521";
 
 export interface GeneratedKey {
   privatePath: string;
@@ -859,6 +873,8 @@ export const api = {
   trashEmpty: () => invoke<void>("trash_empty"),
 
   // Local activity history (encrypted with the vault key)
+  scrollbackRead: () => invoke<string | null>("scrollback_read"),
+  scrollbackWrite: (text: string | null) => invoke<void>("scrollback_write", { text }),
   historyGet: () => invoke<unknown[]>("history_get"),
   historyAppend: (events: object[]) => invoke<void>("history_append", { events }),
   historyClear: () => invoke<void>("history_clear"),
@@ -881,7 +897,11 @@ export const api = {
     invoke<string>("local_open", { shell, cwd, cols, rows, onData: outputChannel(onOutput) }),
   sshOpenShell: (connId: string, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
     invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput), log }),
+  termControl: (termId: string, control: TermControl) => invoke<void>("term_control", { termId, control }),
   termWrite: (termId: string, data: string) => invoke<void>("term_write", { termId, data }),
+  termZmodemCancel: (termId: string, generation: number) => invoke<void>("term_zmodem_cancel", { termId, generation }),
+  termZmodem: (termId: string, path: string, upload: boolean, generation: number) =>
+    invoke<void>("term_zmodem", { termId, path, upload, generation }),
   termWriteRaw: (termId: string, data: number[]) => invoke<void>("term_write_raw", { termId, data }),
   /**
    * Flow control: bytes processed by xterm (the local terminal pauses reading at 4 MiB of unacknowledged data).
@@ -906,6 +926,7 @@ export const api = {
   /** needInteractive answers; the result is a ConnectResult again (connected, new question, authFailed …) */
   sshAuthRespond: (pendingId: string, responses: string[]) =>
     invoke<ConnectResult>("ssh_auth_respond", { pendingId, responses }),
+  sshSignReply: (id: string, allow: boolean) => invoke<void>("ssh_sign_reply", { id, allow }),
   sshAuthCancel: (pendingId: string) => invoke<void>("ssh_auth_cancel", { pendingId }),
 
   knownHostsList: () => invoke<KnownHost[]>("known_hosts_list"),
@@ -922,14 +943,16 @@ export const api = {
 
   // Local file system (dual-pane file manager)
   fsHome: () => invoke<string>("fs_home"),
-  fsList: (path: string) => invoke<FileEntry[]>("fs_list", { path }),
+  fsUploadSize: (paths: string[]) => invoke<number>("fs_upload_size", { paths }),
+  sftpAvailable: (connId: string, path: string) => invoke<number | null>("sftp_available", { connId, path }),
+  fsList: (path: string, strict = false) => invoke<FileEntry[]>("fs_list", { path, ...(strict && { strict }) }),
   fsMkdir: (path: string) => invoke<void>("fs_mkdir", { path }),
   fsRename: (from: string, to: string) => invoke<void>("fs_rename", { from, to }),
   fsRemove: (path: string, recursive: boolean) => invoke<void>("fs_remove", { path, recursive }),
   /** Recycle Bin / Trash; does not fall back to permanent deletion on failure */
   fsTrash: (paths: string[]) => invoke<void>("fs_trash", { paths }),
   /** Does not overwrite what exists at the target */
-  fsCopy: (from: string, to: string) => invoke<void>("fs_copy", { from, to }),
+  fsCopy: (from: string, to: string, preserveLinks = false) => invoke<void>("fs_copy", { from, to, ...(preserveLinks && { preserveLinks }) }),
   fsReadText: (path: string) => invoke<string>("fs_read_text", { path }),
   /** Image preview: base64 of a local file up to 5 MiB (like sftpReadBytes) */
   fsReadBytes: (path: string) => invoke<string>("fs_read_bytes", { path }),
@@ -967,10 +990,10 @@ export const api = {
   /** File or folder (recursive). Progress: transfer-progress event */
   /** resume: continues if the partial file (`.part`) is smaller than the source; the partial file is kept on error/pause */
   /** policy: rule for same-named files inside when the folder lands on an existing folder */
-  sftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, resume = false, policy?: FolderPolicy) =>
-    invoke<void>("sftp_download", { connId, remotePath, localPath, transferId, resume, policy }),
-  sftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, resume = false, policy?: FolderPolicy) =>
-    invoke<void>("sftp_upload", { connId, localPath, remotePath, transferId, resume, policy }),
+  sftpDownload: (connId: string, remotePath: string, localPath: string, transferId: string, resume = false, policy?: FolderPolicy, preserveLinks = false) =>
+    invoke<void>("sftp_download", { connId, remotePath, localPath, transferId, resume, policy, ...(preserveLinks && { preserveLinks }) }),
+  sftpUpload: (connId: string, localPath: string, remotePath: string, transferId: string, resume = false, policy?: FolderPolicy, preserveLinks = false) =>
+    invoke<void>("sftp_upload", { connId, localPath, remotePath, transferId, resume, policy, ...(preserveLinks && { preserveLinks }) }),
   /** Server-to-server (Remote A -> Remote B) streaming copy through memory without writing to the local disk */
   sftpRemoteCopy: (
     srcConnId: string,
@@ -979,7 +1002,8 @@ export const api = {
     dstPath: string,
     transferId: string,
     resume = false,
-  ) => invoke<void>("sftp_remote_copy", { srcConnId, srcPath, dstConnId, dstPath, transferId, resume }),
+    preserveLinks = false,
+  ) => invoke<void>("sftp_remote_copy", { srcConnId, srcPath, dstConnId, dstPath, transferId, resume, ...(preserveLinks && { preserveLinks }) }),
   /** Stops and deletes the partial file; the transfer returns with "err.sftp.cancelled" */
   sftpDragPrepare: (id: string, names: string[]) => invoke<string>("sftp_drag_prepare", { id, names }),
   sftpDragStart: (id: string, names: string[]) => invoke<void>("sftp_drag_start", { id, names }),
@@ -1073,17 +1097,17 @@ export const api = {
   webdavConnect: (req: WebDavConnectRequest) => invoke<WebDavConnectResult>("webdav_connect", { req }),
   webdavDisconnect: (connId: string) => invoke<void>("webdav_disconnect", { connId }),
   webdavHome: (connId: string) => invoke<string>("webdav_home", { connId }),
-  webdavList: (connId: string, path: string) => invoke<FileEntry[]>("webdav_list", { connId, path }),
+  webdavList: (connId: string, path: string) => invoke<{ entries: FileEntry[]; available: number | null; used: number | null; etags: Record<string, string> }>("webdav_list", { connId, path }),
   webdavMkdir: (connId: string, path: string) => invoke<void>("webdav_mkdir", { connId, path }),
   webdavDelete: (connId: string, path: string) => invoke<void>("webdav_delete", { connId, path }),
   webdavRename: (connId: string, from: string, to: string) => invoke<void>("webdav_rename", { connId, from, to }),
-  webdavReadText: (connId: string, path: string) => invoke<string>("webdav_read_text", { connId, path }),
-  webdavWriteText: (connId: string, path: string, content: string) =>
-    invoke<void>("webdav_write_text", { connId, path, content }),
+  webdavReadText: (connId: string, path: string) => invoke<[string, string | null]>("webdav_read_text", { connId, path }),
+  webdavWriteText: (connId: string, path: string, content: string, etag?: string) =>
+    invoke<string | null>("webdav_write_text", { connId, path, content, etag }),
   webdavDownload: (connId: string, remotePath: string, localPath: string, transferId: string) =>
     invoke<void>("webdav_download", { connId, remotePath, localPath, transferId }),
-  webdavUpload: (connId: string, localPath: string, remotePath: string, transferId: string) =>
-    invoke<void>("webdav_upload", { connId, localPath, remotePath, transferId }),
+  webdavUpload: (connId: string, localPath: string, remotePath: string, transferId: string, etag?: string) =>
+    invoke<void>("webdav_upload", { connId, localPath, remotePath, transferId, etag }),
 
   // SSH key generator and ssh-copy-id
   sshKeygen: (name: string, passphrase?: string | null, keyType: SshKeyType = "ed25519") =>
@@ -1094,8 +1118,8 @@ export const api = {
   serialPorts: () => invoke<string[]>("serial_ports"),
   serialOpen: ({ port, baud, profileId: _profileId, ...settings }: SerialTarget, onOutput: (data: Uint8Array) => void, log?: AutoLog) =>
     invoke<string>("serial_open", { port, baud, settings, onData: outputChannel(onOutput), ...(log ? { log } : {}) }),
-  telnetOpen: (host: string, port: number, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
-    invoke<string>("telnet_open", { host, port, cols, rows, onData: outputChannel(onOutput), log }),
+  telnetOpen: (host: string, port: number, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog, options?: Profile["telnet"]) =>
+    invoke<string>("telnet_open", { host, port, screen: { cols, rows, options }, onData: outputChannel(onOutput), log }),
 
   // External URL opener (http/https only)
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
@@ -1105,8 +1129,12 @@ export const api = {
 
   // SFTP image preview, remote search and archiving
   sftpReadBytes: (connId: string, path: string) => invoke<string>("sftp_read_bytes", { connId, path }),
+  sshChecksum: (connId: string, remotePath: string, localPath: string) =>
+    invoke<{ remote: string; local: string }>("ssh_checksum", { connId, remotePath, localPath }),
+  ftpChecksum: (connId: string, remotePath: string, localPath: string) =>
+    invoke<{ remote: string; local: string }>("ftp_checksum", { connId, remotePath, localPath }),
   sshRemoteFind: (connId: string, dir: string, query: string) =>
-    invoke<string[]>("ssh_remote_find", { connId, dir, query }),
+    invoke<{ paths: string[]; truncated: boolean }>("ssh_remote_find", { connId, dir, query }),
   sshRemoteArchive: (connId: string, dir: string, names: string[], archiveName: string) =>
     invoke<void>("ssh_remote_archive", { connId, dir, names, archiveName }),
   sshRemoteExtract: (connId: string, archivePath: string, destDir: string) =>

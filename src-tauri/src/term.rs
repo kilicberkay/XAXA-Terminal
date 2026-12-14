@@ -11,8 +11,22 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::types::CmdResult;
+pub mod zmodem;
+
+#[derive(serde::Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub enum TermControl {
+    Dtr(bool),
+    Rts(bool),
+    Break,
+    Ayt,
+    Ip,
+}
 
 pub trait TermHandle: Send + Sync {
+    fn control(&self, _: TermControl) -> CmdResult<()> {
+        Err("err.serial.invalidSettings".into())
+    }
     fn write(&self, data: &[u8]) -> CmdResult<()>;
     fn resize(&self, cols: u16, rows: u16) -> CmdResult<()>;
     /// Terminates the process/channel; calling it again must be harmless.
@@ -28,11 +42,27 @@ pub struct Terminals {
 
 /// Where a terminal's output goes. `term_attach` swaps the channel, so a tab moved to another window keeps
 /// its live session: the reader never sees the change.
-pub struct Output(Mutex<Channel>);
+pub struct Output(Mutex<Channel>, Mutex<Option<zmodem::Capture>>);
 
 impl Output {
+    pub fn log(&self, id: &str, bytes: &[u8]) {
+        if self.1.lock().unwrap().is_none() {
+            crate::session_log::tee(id, bytes);
+        }
+    }
+
+    fn cancel_transfer(&self) {
+        if let Some(active) = self.1.lock().unwrap().as_mut() {
+            active.cancel();
+        }
+    }
+
     /// false: the receiving webview is gone (the reader then ends the session).
     pub fn send(&self, chunk: Vec<u8>) -> bool {
+        if let Some(capture) = self.1.lock().unwrap().as_mut() {
+            capture.feed(chunk);
+            return true;
+        }
         self.0
             .lock()
             .unwrap()
@@ -141,7 +171,7 @@ impl Terminals {
 
     /// Registers the terminal's output channel; the reader sends through the returned handle.
     pub fn output(&self, id: &str, channel: Channel) -> Arc<Output> {
-        let out = Arc::new(Output(Mutex::new(channel)));
+        let out = Arc::new(Output(Mutex::new(channel), Mutex::new(None)));
         self.outputs
             .lock()
             .unwrap()
@@ -160,6 +190,10 @@ impl Terminals {
             .get(id)
             .cloned()
             .ok_or_else(|| "err.term.notFound".to_string())?;
+        let capture = out.1.lock().unwrap();
+        if capture.is_some() {
+            return Err("err.term.busy".into());
+        }
         // The old channel drops here: its webview gets the end-of-stream message and frees the callback.
         drop(std::mem::replace(&mut *out.0.lock().unwrap(), channel));
         let f = self.flow(id);
@@ -192,16 +226,39 @@ impl Terminals {
             .ok_or_else(|| "err.term.notFound".to_string())
     }
 
+    fn input(&self, id: &str, data: &[u8]) -> CmdResult<()> {
+        if let Some(out) = self.outputs.lock().unwrap().get(id)
+            && let Some(capture) = out.1.lock().unwrap().as_mut()
+        {
+            if data == [3] {
+                capture.cancel();
+                return Ok(());
+            }
+            return Err("err.term.busy".into());
+        }
+        self.get(id)?.write(data)
+    }
+
     fn remove(&self, id: &str) -> Option<Arc<dyn TermHandle>> {
-        self.outputs.lock().unwrap().remove(id);
+        if let Some(out) = self.outputs.lock().unwrap().remove(id) {
+            out.cancel_transfer();
+        }
         if let Some(f) = self.flows.lock().unwrap().remove(id) {
             f.close();
         }
         self.inner.lock().unwrap().remove(id)
     }
 
+    pub fn cancel_transfers(&self) {
+        for out in self.outputs.lock().unwrap().values() {
+            out.cancel_transfer();
+        }
+    }
+
     pub fn close_all(&self) {
-        self.outputs.lock().unwrap().clear();
+        for (_, out) in self.outputs.lock().unwrap().drain() {
+            out.cancel_transfer();
+        }
         for (_, f) in self.flows.lock().unwrap().drain() {
             f.close();
         }
@@ -279,11 +336,23 @@ pub fn finished<R: Runtime>(app: &AppHandle<R>, id: &str, code: Option<i32>) {
     let _ = app.emit("term-exit", TermExit { term_id: id, code });
 }
 
+#[tauri::command]
+pub async fn term_control(
+    terms: State<'_, Terminals>,
+    term_id: String,
+    control: TermControl,
+) -> CmdResult<()> {
+    let term = terms.get(&term_id)?;
+    tokio::task::spawn_blocking(move || term.control(control))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 // Write commands are sync: they run on the main thread in arrival order. With `async` each key runs on a separate
 // worker and consecutive keys can swap ("e2e" → "ee2"). All `write` impls use `try_send` and never block.
 #[tauri::command]
 pub fn term_write(terms: State<'_, Terminals>, term_id: String, data: String) -> CmdResult<()> {
-    terms.get(&term_id)?.write(data.as_bytes())
+    terms.input(&term_id, data.as_bytes())
 }
 
 #[tauri::command]
@@ -292,7 +361,7 @@ pub fn term_write_raw(
     term_id: String,
     data: Vec<u8>,
 ) -> CmdResult<()> {
-    terms.get(&term_id)?.write(&data)
+    terms.input(&term_id, &data)
 }
 
 /// Bytes processed by xterm (flow control) in the window of attachment `generation` (0 until the tab first moves).
@@ -644,6 +713,40 @@ mod tests {
             Ok(())
         });
         (ch, got)
+    }
+
+    #[tokio::test]
+    async fn zmodem_cancel_does_not_interrupt_the_shell() {
+        let app = mock_app();
+        let (id, fake) = register(&app);
+        let terms = app.state::<Terminals>();
+        let (channel, _) = sink();
+        let out = terms.output(&id, channel);
+        terms.flow(&id);
+        zmodem::term_zmodem_cancel(app.state(), id.clone(), 0);
+        assert!(fake.written.lock().unwrap().is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("receive");
+        let transfer = zmodem::term_zmodem(app.state(), id.clone(), path.clone(), false, 0);
+        let cancel = async {
+            while fake.written.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            assert!(terms.input(&id, b"a").is_err());
+            zmodem::term_zmodem_cancel(app.state(), id.clone(), 1);
+            assert!(terms.input(&id, b"b").is_err());
+            terms.cancel_transfers();
+        };
+        let (result, _) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(transfer, cancel)
+        })
+        .await
+        .unwrap();
+        assert!(result.is_err());
+        assert!(!path.exists());
+        assert!(out.1.lock().unwrap().is_none());
+        terms.input(&id, b"ok").unwrap();
+        assert!(fake.written.lock().unwrap().ends_with(b"ok"));
     }
 
     #[test]

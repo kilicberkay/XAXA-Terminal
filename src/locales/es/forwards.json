@@ -12,7 +12,7 @@
   "forwards.kindLocal": "Local (-L)",
   "forwards.kindDynamic": "SOCKS dinámico (-D)",
   "forwards.localHelp": "Redirige un puerto de este equipo a una dirección de destino a través del servidor SSH (p. ej., acceder localmente a una base de datos remota).",
-  "forwards.dynamicHelp": "Abre un proxy SOCKS5 local; el tráfico de navegadores y aplicaciones sale a través del servidor SSH.",
+  "forwards.dynamicHelp": "Abre un proxy SOCKS5 / HTTP CONNECT local; el tráfico de navegadores y aplicaciones sale a través del servidor SSH.",
   "forwards.bindHost": "Dirección de escucha",
   "forwards.bindPort": "Puerto local",
   "forwards.destHost": "Dirección de destino",

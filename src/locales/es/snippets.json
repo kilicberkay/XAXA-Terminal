@@ -1,4 +1,7 @@
 {
+  "snippets.compose": "Borrador",
+  "snippets.targets": "Panel activo de cada pestaña",
+  "snippets.sendDraft": "Enviar ({count})",
   "snippets.new": "Nuevo fragmento",
   "snippets.saved": "Fragmentos guardados",
   "snippets.noEnterTitle": "{command}\n(No se envía Intro)",

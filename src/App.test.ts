@@ -38,11 +38,12 @@ vi.mock("./lib/app.svelte", async (orig) => {
 });
 
 // Tracks event listeners being set up and removed.
+const removeSign = vi.hoisted(() => vi.fn());
 const unlisten = vi.hoisted(() => ({ count: 0 }));
 vi.mock("./lib/api", async (orig) => {
   const m = await orig<typeof import("./lib/api")>();
   const on = () => vi.fn(async () => () => void unlisten.count++);
-  return { ...m, onTermExit: on(), onSshClosed: on(), onSshWarning: on(), onFtpClosed: on(), onVncClosed: on(), onRdpClosed: on(), onRdpNativeFailed: on(), onVaultLocked: on() };
+  return { ...m, onTermExit: on(), onSshClosed: on(), onSshWarning: on(), onSshSign: vi.fn(async () => removeSign), onFtpClosed: on(), onVncClosed: on(), onRdpClosed: on(), onRdpNativeFailed: on(), onVaultLocked: on() };
 });
 
 import * as apiMod from "./lib/api";
@@ -94,6 +95,7 @@ describe("App", () => {
     expect(appMod.loadShells).toHaveBeenCalledOnce();
     expect(apiMod.onTermExit).toHaveBeenCalledWith(appMod.handleTermExit);
     expect(apiMod.onSshClosed).toHaveBeenCalledWith(appMod.handleSshClosed);
+    expect(apiMod.onSshSign).toHaveBeenCalledWith(appMod.handleSshSign);
     expect(apiMod.onSshWarning).toHaveBeenCalledWith(appMod.handleSshWarning);
     expect(apiMod.onFtpClosed).toHaveBeenCalledWith(appMod.handleFtpClosed);
     expect(apiMod.onVaultLocked).toHaveBeenCalledWith(appMod.vaultLocked);
@@ -104,8 +106,10 @@ describe("App", () => {
     expect(appMod.handleDesktopClosed).toHaveBeenLastCalledWith("rdp", closed);
     vi.mocked(apiMod.onRdpNativeFailed).mock.calls[0]![0](7);
     expect(toasts.some(item => item.message.includes("FreeRDP") && item.message.includes("7"))).toBe(true);
+    removeSign.mockClear();
     unlisten.count = 0;
     unmount();
+    expect(removeSign).toHaveBeenCalledTimes(1);
     expect(unlisten.count).toBe(8);
   });
 
@@ -127,8 +131,10 @@ describe("App", () => {
     vi.mocked(apiMod.onSshClosed).mockRejectedValueOnce(new Error("listen failed"));
     const { unmount } = render(App);
     await flush();
+    removeSign.mockClear();
     unlisten.count = 0;
     unmount();
+    expect(removeSign).toHaveBeenCalledTimes(1);
     expect(unlisten.count).toBe(7);
     errSpy.mockRestore();
   });

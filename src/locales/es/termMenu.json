@@ -1,4 +1,8 @@
 {
+  "termMenu.serial": "Puerto serie",
+  "termMenu.reopen": "Reabrir el mismo puerto al desconectar",
+  "termMenu.hex": "Vista hexadecimal",
+  "termMenu.echo": "Eco local",
   "termMenu.copy": "Copiar",
   "termMenu.paste": "Pegar",
   "termMenu.selectAll": "Seleccionar todo",

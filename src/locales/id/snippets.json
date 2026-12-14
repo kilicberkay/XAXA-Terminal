@@ -1,4 +1,7 @@
 {
+  "snippets.compose": "Draf",
+  "snippets.targets": "Panel aktif tiap tab",
+  "snippets.sendDraft": "Kirim ({count})",
   "snippets.new": "Snippet baru",
   "snippets.saved": "Snippet tersimpan",
   "snippets.noEnterTitle": "{command}\n(Enter tidak dikirim)",

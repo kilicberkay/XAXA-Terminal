@@ -5,6 +5,7 @@
   "settingsTransfer.limitDown": "حد التنزيل (KiB/ث)",
   "settingsTransfer.limitUp": "حد الرفع (KiB/ث)",
   "settingsTransfer.limitHelp": "0 = بلا حد. الحد مشترك بين كل عمليات النقل ويُطبَّق فورًا.",
+  "settingsTransfer.preserveLinks": "الحفاظ على الروابط النسبية الآمنة محليًا وفي SFTP",
   "settingsTransfer.overwrite": "إذا كان الهدف موجودًا",
   "settingsTransfer.policy.ask": "اسأل",
   "settingsTransfer.policy.overwrite": "استبدال",
