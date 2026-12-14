@@ -181,6 +181,7 @@ describe("restore states", () => {
     expect(within(dlg).getByRole("region", { name: "After restore" }).textContent).toContain("port=1");
     expect(dlg.textContent).not.toContain("Changed by someone else");
     expect(dlg.textContent).not.toContain("incomplete");
+    expect(within(dlg).queryByRole("region", { name: "Version content" })).toBeNull();
     expect(document.activeElement?.textContent).toBe("Cancel");
     expectAccessibleNames(dlg);
     await confirm();
@@ -355,6 +356,7 @@ describe("restore flow", () => {
     const { ipc } = await setup({ handlers: { ssh_connect: () => Promise.reject("err.ssh.auth") } });
     await openRestore();
     expect(dialog().textContent).toContain("Couldn't connect to the server.");
+    expect(within(dialog()).getByRole("region", { name: "Version content" }).textContent).toBe("port=1\n");
     expect(confirmBtn().disabled).toBe(true);
     expect(within(dialog()).getByRole("button", { name: "Copy content" })).toBeTruthy();
     expect(writes(ipc)).toEqual([]);
@@ -370,6 +372,11 @@ describe("restore flow", () => {
     expect(dialog().textContent).toContain("The saved session for this file no longer exists");
     expect(confirmBtn().disabled).toBe(true);
     expect(ipc.called("sftp_read_text")).toBe(false);
+    const preview = within(dialog()).getByRole("region", { name: "Version content" });
+    expect(preview.textContent).toBe("﻿port=1\r\n");
+    expect(preview.getAttribute("dir")).toBe("auto");
+    expect(preview.tabIndex).toBe(0);
+    expectAccessibleNames(dialog());
     await fireEvent.click(within(dialog()).getByRole("button", { name: "Copy content" }));
     await flush();
     expect(writeText).toHaveBeenCalledWith("﻿port=1\r\n");
@@ -378,6 +385,35 @@ describe("restore flow", () => {
     expect(ipc.argsOf("fs_write_text")).toEqual([{ path: "/home/user/app.conf", content: "﻿port=1\r\n" }]);
     expect(toasts.map((t) => t.message)).toEqual(["Content copied", "Version saved as a local file"]);
     expect(writes(ipc)).toEqual([]);
+  });
+
+  it("the profile now points to another server: blocked before reading or writing; the content is shown and can be copied", async () => {
+    app.profiles = [{ ...profile, host: "198.51.100.20" }];
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const { ipc } = await setup();
+    await openRestore();
+    expect(within(dialog()).getByRole("alert").textContent).toBe(
+      "This session now points to a different server (deploy@198.51.100.20:22). Restore was blocked to avoid writing to the wrong server. You can still save this version as a local file or copy it.",
+    );
+    expect(confirmBtn().disabled).toBe(true);
+    expect(ipc.called("sftp_read_text")).toBe(false);
+    expect(within(dialog()).getByRole("region", { name: "Version content" }).textContent).toBe("port=1\n");
+    await fireEvent.click(within(dialog()).getByRole("button", { name: "Copy content" }));
+    await flush();
+    expect(writeText).toHaveBeenCalledWith("port=1\n");
+    expect(writes(ipc)).toEqual([]);
+  });
+
+  it("another user or port counts as another server; the connection's own tab decides over the profile", async () => {
+    const req = { ...profile, profileId: "p1", secret: null, saveSecret: false, username: "root" };
+    const base = { shell: null, connecting: false, panes: [], layout: { cols: 1, rows: 1 }, focusedPane: "", sidePanel: true, follow: true };
+    app.tabs.push({ ...base, id: "t1", kind: "sftp", title: "SFTP: web", connId: "c1", req, offerSave: false, reconnect: null });
+    const { ipc } = await setup();
+    await openRestore();
+    expect(dialog().textContent).toContain("different server (root@192.0.2.10:22)");
+    expect(confirmBtn().disabled).toBe(true);
+    expect(ipc.called("sftp_read_text")).toBe(false);
   });
 
   it("a quick-connect version (no profile) cannot be restored on the server either", async () => {

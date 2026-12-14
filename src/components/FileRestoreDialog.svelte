@@ -2,7 +2,7 @@
   import { save as saveDialog } from "@tauri-apps/plugin-dialog";
   import { untrack } from "svelte";
   import { api, type FileVersion } from "../lib/api";
-  import { app, profileConnection } from "../lib/app.svelte";
+  import { app, connTarget, profileConnection } from "../lib/app.svelte";
   import { readFileState, restoreFile, writesInPlace, type FileSeen } from "../lib/fileEdits";
   import type { HistoryEvent } from "../lib/history.svelte";
   import { t } from "../lib/i18n.svelte";
@@ -69,6 +69,12 @@
         blocked = t("history.file.noConnection");
         return;
       }
+      // The profile was edited after the save: writing through it would put the version on another server
+      const target = connTarget(c);
+      if (target !== v.host) {
+        blocked = t("history.file.otherServer", { target });
+        return;
+      }
       connId = c;
       seen = await readFileState(server, c);
     } catch (err) {
@@ -129,6 +135,17 @@
       <p role="status" class="text-xs text-muted">{t("history.file.loading")}</p>
     {:else if blocked}
       <p role="alert" class={warn}>{blocked}</p>
+      {#if version}
+        <!-- What "Copy content" / "Save as local file…" keep, since there is no diff to show it -->
+        <p id="{uid}-content" class="pt-1 text-xs text-muted">{t("history.file.content")}</p>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <pre
+          tabindex="0"
+          role="region"
+          aria-labelledby="{uid}-content"
+          class="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-md border border-line bg-page p-2 font-mono text-xs text-fg"
+          dir="auto">{version.before}</pre>
+      {/if}
     {:else if seen && version}
       {#if refreshed}<p role="alert" class={warn}>{t("history.file.refreshed")}</p>{/if}
       {#if seen.state === "changed"}
