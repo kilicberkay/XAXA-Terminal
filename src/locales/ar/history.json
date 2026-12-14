@@ -16,7 +16,7 @@
   "history.filterAlerts": "التنبيهات",
   "history.clear": "مسح السجل…",
   "history.clearTitle": "مسح السجل",
-  "history.clearBody": "يحذف سجل النشاط والجلسات المحذوفة المحفوظة للاستعادة. لا يمكن التراجع عن ذلك.",
+  "history.clearBody": "يحذف سجل النشاط وإصدارات الملفات المحفوظة والجلسات المحذوفة المحفوظة للاستعادة. لا يمكن التراجع عن ذلك.",
   "history.clearConfirm": "مسح",
   "history.cleared": "تم مسح السجل",
   "history.loadFailed": "تعذّر تحميل السجل: {error}",

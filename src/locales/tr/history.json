@@ -16,7 +16,7 @@
   "history.filterAlerts": "Uyarılar",
   "history.clear": "Geçmişi temizle…",
   "history.clearTitle": "Geçmişi temizle",
-  "history.clearBody": "Etkinlik geçmişini ve geri yüklemek için saklanan silinmiş oturumları siler. Bu işlem geri alınamaz.",
+  "history.clearBody": "Etkinlik geçmişini, saklanan dosya sürümlerini ve geri yüklemek için saklanan silinmiş oturumları siler. Bu işlem geri alınamaz.",
   "history.clearConfirm": "Temizle",
   "history.cleared": "Geçmiş temizlendi",
   "history.loadFailed": "Geçmiş yüklenemedi: {error}",

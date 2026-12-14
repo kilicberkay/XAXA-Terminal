@@ -5,7 +5,7 @@
   import { version } from "../../package.json";
   import { api } from "../lib/api";
   import { app, syncTitle } from "../lib/app.svelte";
-  import { AVAILABLE, t } from "../lib/i18n.svelte";
+  import { AVAILABLE, locale, t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
   import { detectLocale, LOCALES } from "../lib/locales";
   import {
@@ -43,6 +43,8 @@
   } from "../lib/settings.svelte";
   import { errorText, toast, UNDO_MS } from "../lib/toast.svelte";
   import { checkNow, updates } from "../lib/updates.svelte";
+  import { clearVersions, versionStats } from "../lib/versions.svelte";
+  import { formatSize } from "./fm/util";
   import HighlightSettings from "./HighlightSettings.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
@@ -124,7 +126,7 @@
       icon: "folder",
       label: () => t("settings.catFiles"),
       keywords: () =>
-        `${t("settings.catFiles")} ${t("settings.files")} ${t("settings.externalEditor")} ${t("settingsTransfer.title")} ${t("settingsTransfer.parallel")} ${t("settingsTransfer.limitDown")} ${t("settingsTransfer.limitUp")} ${t("settingsTransfer.overwrite")} ${t("settingsTransfer.confirmTransfer")} editor transfer speed download upload overwrite`,
+        `${t("settings.catFiles")} ${t("settings.files")} ${t("settings.externalEditor")} ${t("settings.fileVersions")} ${t("settings.keepFileVersions")} ${t("settings.clearVersions")} ${t("settingsTransfer.title")} ${t("settingsTransfer.parallel")} ${t("settingsTransfer.limitDown")} ${t("settingsTransfer.limitUp")} ${t("settingsTransfer.overwrite")} ${t("settingsTransfer.confirmTransfer")} editor versions history undo transfer speed download upload overwrite`,
     },
     {
       id: "security",
@@ -254,6 +256,36 @@
     const n = input.valueAsNumber;
     if (Number.isFinite(n)) settings.lineHeight = Math.min(2, Math.max(1, Math.round(n * 10) / 10));
     if (writeBack) input.value = String(settings.lineHeight);
+  }
+
+  // ---- File versions: count and size while Files is open, Clear asks first ----
+  let versionInfo = $state<{ count: number; bytes: number } | null>(null);
+  let clearVersionsOpen = $state(false);
+  const versionsText = $derived(
+    !versionInfo
+      ? ""
+      : versionInfo.count
+        ? t("settings.fileVersionsCount", { count: versionInfo.count, size: formatSize(versionInfo.bytes, locale()) })
+        : t("settings.fileVersionsNone"),
+  );
+
+  async function refreshVersions(): Promise<void> {
+    versionInfo = await versionStats().catch(() => null);
+  }
+
+  $effect(() => {
+    if (app.settingsOpen && active === "files") void refreshVersions();
+  });
+
+  async function confirmClearVersions(): Promise<void> {
+    clearVersionsOpen = false;
+    try {
+      await clearVersions();
+      toast(t("settings.versionsCleared"), "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+    await refreshVersions();
   }
 
   // ---- Settings file / reset ----
@@ -995,6 +1027,36 @@
             </div>
           </section>
 
+          <section class="space-y-3 py-5" aria-labelledby="st-h-versions">
+            <h3 id="st-h-versions" class="text-sm font-semibold text-fg-strong">{t("settings.fileVersions")}</h3>
+            <div class="flex items-start justify-between gap-4">
+              <div>
+                <label class="text-sm text-fg" for="st-keepFileVersions">{t("settings.keepFileVersions")}</label>
+                <p id="st-keepFileVersions-help" class="help">{t("settings.keepFileVersionsHelp")}</p>
+              </div>
+              <input
+                id="st-keepFileVersions"
+                type="checkbox"
+                class="switch mt-0.5"
+                role="switch"
+                aria-describedby="st-keepFileVersions-help"
+                bind:checked={settings.keepFileVersions}
+              />
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <p id="st-versions-stats" class="help" aria-live="polite">{versionsText}</p>
+              <button
+                type="button"
+                class="btn btn-danger-outline btn-sm ms-auto"
+                aria-describedby="st-versions-stats"
+                disabled={versionInfo?.count === 0}
+                onclick={() => (clearVersionsOpen = true)}
+              >
+                <Icon name="trash" size={13} />{t("settings.clearVersions")}
+              </button>
+            </div>
+          </section>
+
           <section class="space-y-4 pt-5" aria-labelledby="st-h-xfer">
             <h3 id="st-h-xfer" class="text-sm font-semibold text-fg-strong">{t("settingsTransfer.title")}</h3>
             <div class="grid grid-cols-3 gap-3">
@@ -1254,4 +1316,15 @@
   }}
 >
   <p class="text-fg-2">{t("settings.resetConfirm")}</p>
+</ConfirmDialog>
+
+<ConfirmDialog
+  bind:open={clearVersionsOpen}
+  title={t("settings.clearVersionsTitle")}
+  action={t("settings.clearVersionsConfirm")}
+  icon="trash"
+  onconfirm={confirmClearVersions}
+>
+  <p class="text-fg-2">{t("settings.clearVersionsBody")}</p>
+  {#if versionsText}<p class="mt-2 text-fg-2">{versionsText}</p>{/if}
 </ConfirmDialog>

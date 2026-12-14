@@ -52,6 +52,7 @@ import { settings } from "./settings.svelte";
 import { dropConnTransfers, holdTransfers, pauseConnTransfers, pendingTransfers, readPending, rebindConnTransfers, restoreTransfer, transfers } from "./transfers.svelte";
 import { externalEdits } from "./externalEdits.svelte";
 import { commitSettingsChange, flushHistory, historyLocked, historyVaultOpened, record, recordSnippetChanges, resetHistory } from "./history.svelte";
+import { resetVersions, versionsLocked, versionsVaultOpened } from "./versions.svelte";
 import { bracketHost, formatProfileTarget, isFileProtocol, parseQuickConnectUri } from "./protocols";
 import { guessRdpKeyboardLayout } from "./rdpScancodes";
 
@@ -405,8 +406,16 @@ export async function vaultOpened(): Promise<void> {
   const vault = api.vaultStatus().catch(() => null);
   vault.then(
     // No status in the answer (e.g. a mocked IPC) counts as unknown, like an error
-    (s) => gen === vaultGen && historyVaultOpened(s?.id ?? null),
-    () => gen === vaultGen && historyVaultOpened(null),
+    (s) => {
+      if (gen !== vaultGen) return;
+      historyVaultOpened(s?.id ?? null);
+      versionsVaultOpened(s?.id ?? null);
+    },
+    () => {
+      if (gen !== vaultGen) return;
+      historyVaultOpened(null);
+      versionsVaultOpened(null);
+    },
   );
   const [profilesOk] = await Promise.all([loadProfiles(), loadSnippets()]);
   if (gen !== vaultGen || app.vault !== "unlocked") return;
@@ -470,6 +479,7 @@ export function vaultLocked(): void {
   app.profilesStatus = "loading";
   app.snippets = [];
   historyLocked();
+  versionsLocked();
   lockedEditor = app.editor;
   app.editor = null;
   app.settingsOpen = false;
@@ -504,6 +514,7 @@ export async function resetVault(): Promise<void> {
   writeStore(RECENT_KEY, null);
   closedTabs.length = 0;
   resetHistory();
+  resetVersions();
   app.settingsOpen = false;
   app.editor = null;
   lockedEditor = null;

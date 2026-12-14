@@ -190,5 +190,17 @@
   "settings.desktopGpuVideo": "Dekode video GPU (eksperimental, FreeRDP)",
   "settings.desktopGpuVideoHelp": "Mendekode H.264 di GPU: lebih ringan untuk CPU, tetapi gulir cepat dapat meninggalkan teks lama. Berlaku untuk koneksi baru.",
   "settings.desktopIdleLock": "Kunci layar jarak jauh (Win+L)",
-  "settings.desktopIdleDisconnect": "Putuskan sesi"
+  "settings.desktopIdleDisconnect": "Putuskan sesi",
+  "settings.fileVersions": "Versi berkas",
+  "settings.keepFileVersions": "Simpan versi berkas",
+  "settings.keepFileVersionsHelp": "Berkas jarak jauh yang disimpan di editor bawaan menyimpan isi sebelumnya, sehingga suntingan dapat dibatalkan dari Riwayat. Terenkripsi, hanya di perangkat ini, selama 30 hari. Menonaktifkannya tidak menghapus versi yang ada.",
+  "settings.fileVersionsCount": {
+    "other": "{count} versi, {size}"
+  },
+  "settings.fileVersionsNone": "Tidak ada versi yang disimpan",
+  "settings.clearVersions": "Hapus versi…",
+  "settings.clearVersionsTitle": "Hapus versi berkas",
+  "settings.clearVersionsBody": "Menghapus semua versi berkas yang disimpan. Suntingan yang dibuat sejauh ini tidak dapat lagi dibatalkan dari Riwayat. Tindakan ini tidak dapat dibatalkan.",
+  "settings.clearVersionsConfirm": "Hapus",
+  "settings.versionsCleared": "Versi berkas dihapus"
 }

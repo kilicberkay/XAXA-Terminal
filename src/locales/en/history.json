@@ -16,7 +16,7 @@
   "history.filterAlerts": "Alerts",
   "history.clear": "Clear history…",
   "history.clearTitle": "Clear history",
-  "history.clearBody": "Deletes the activity history and the deleted sessions kept for restoring. This can't be undone.",
+  "history.clearBody": "Deletes the activity history, the kept file versions and the deleted sessions kept for restoring. This can't be undone.",
   "history.clearConfirm": "Clear",
   "history.cleared": "History cleared",
   "history.loadFailed": "Couldn't load the history: {error}",

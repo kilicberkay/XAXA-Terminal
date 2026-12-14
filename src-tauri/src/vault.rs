@@ -7,6 +7,7 @@
 //! While locked, the key and plaintext are not kept in memory (zeroized on release).
 //! The local activity history (`<app_config_dir>/history.xaxa`) uses the same format and the vault key, with its own magic;
 //! it stays next to the app config (not in a synced vault folder) and never goes into exports.
+//! File versions (`versions/`, see versions.rs) follow the same rules.
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
@@ -436,8 +437,21 @@ fn ensure_private_dir(dir: &Path) -> CmdResult<()> {
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: how many more atomic writes succeed before one fails (None: all succeed).
+    static WRITES_LEFT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
 /// Atomic write: 0600 temp file in the same folder, fsync, then rename.
 fn write_atomic(path: &Path, bytes: &[u8]) -> CmdResult<()> {
+    #[cfg(test)]
+    if let Some(left) = WRITES_LEFT.get() {
+        if left == 0 {
+            return Err("err.fs.writePath|injected".into());
+        }
+        WRITES_LEFT.set(Some(left - 1));
+    }
     let dir = path.parent().ok_or("err.fs.invalidPath")?;
     let name = path
         .file_name()
@@ -1175,10 +1189,22 @@ impl Vault {
         let history = self.history_read(&self.open.as_ref().ok_or(LOCKED)?.sealer)?;
         let scrollback = self.scrollback_read()?;
         let sealer = Sealer::new(next, self.kdf)?;
-        let bytes = sealer.seal(VAULT_MAGIC, &data)?;
-        ensure_private_dir(&self.config_dir)?;
-        write_atomic(&self.path(), &bytes)?;
+        // File versions are re-sealed into a staging folder before the vault changes key (see versions.rs).
+        self.versions_stage_reseal(&self.open.as_ref().ok_or(LOCKED)?.sealer, &sealer)?;
+        let written = sealer.seal(VAULT_MAGIC, &data).and_then(|bytes| {
+            ensure_private_dir(&self.config_dir)?;
+            write_atomic(&self.path(), &bytes)?;
+            Ok(bytes)
+        });
+        let bytes = match written {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                self.versions_discard_reseal();
+                return Err(e);
+            }
+        };
         self.last_stamp = self.disk_stamp();
+        self.versions_commit_reseal(&sealer);
         // History is re-sealed with the new key; if that fails it is dropped (the old key must not open it).
         let resealed = if history.is_empty() {
             remove_if_exists(&self.history_path())
@@ -1234,7 +1260,7 @@ impl Vault {
         ] {
             remove_if_exists(&p)?;
         }
-        Ok(())
+        self.versions_remove_all()
     }
 
     /// Writes an export file: the vault without its trash, plus the app settings (`settings`, optional).
@@ -1322,9 +1348,11 @@ impl Vault {
         self.history_write(&u.sealer, &all)
     }
 
+    /// File versions go with the history (they are the history of file edits).
     fn history_clear(&self) -> CmdResult<()> {
         self.open.as_ref().ok_or(LOCKED)?;
-        remove_if_exists(&self.history_path())
+        remove_if_exists(&self.history_path())?;
+        self.versions_remove_all()
     }
 }
 
@@ -1864,6 +1892,8 @@ pub fn set_content_protection(window: tauri::WebviewWindow, enabled: bool) -> Cm
         .set_content_protected(enabled)
         .map_err(|e| e.to_string())
 }
+
+pub(crate) mod versions;
 
 #[cfg(test)]
 mod tests;

@@ -636,6 +636,69 @@ describe("SettingsDialog", () => {
     expect(toasts.at(-1)?.message).toBe("Settings reset to defaults");
   });
 
+  it("Files: keep file versions switch; Clear versions shows count and size, asks first, then deletes", async () => {
+    let list = [
+      { id: "1", beforeBytes: 1024 * 1024, afterBytes: 512 * 1024 },
+      { id: "2", beforeBytes: 0, afterBytes: 512 * 1024 },
+    ];
+    const io = mockApi({
+      versions_list: () => list,
+      versions_clear: () => {
+        list = [];
+      },
+    });
+    render(SettingsDialog);
+    await openCat("Files & Transfers");
+    await flush();
+    expect(sw("Keep file versions").checked).toBe(true);
+    await fireEvent.click(sw("Keep file versions"));
+    expect(settings.keepFileVersions).toBe(false);
+    // Turning it off deletes nothing
+    expect(io.called("versions_clear")).toBe(false);
+    await fireEvent.click(sw("Keep file versions"));
+    expect(settings.keepFileVersions).toBe(true);
+
+    expect(document.getElementById("st-versions-stats")?.textContent).toBe("2 versions, 2.0 MiB");
+    const clear = btn("Clear versions…");
+    expect(clear.getAttribute("aria-describedby")).toBe("st-versions-stats");
+    await fireEvent.click(clear);
+    await tick();
+    let dlg = screen.getByRole("dialog", { name: "Clear file versions" });
+    expect(document.getElementById(dlg.getAttribute("aria-describedby") ?? "")?.textContent).toContain("2 versions, 2.0 MiB");
+    // Focus starts on Cancel; Cancel deletes nothing
+    expect(within(dlg).getByRole("button", { name: "Cancel" }).hasAttribute("autofocus")).toBe(true);
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Cancel" }));
+    await tick();
+    expect(io.called("versions_clear")).toBe(false);
+
+    await fireEvent.click(btn("Clear versions…"));
+    await tick();
+    dlg = screen.getByRole("dialog", { name: "Clear file versions" });
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Clear" }));
+    await flush();
+    expect(io.argsOf("versions_clear")).toHaveLength(1);
+    expect(toasts.at(-1)).toMatchObject({ kind: "success", message: "File versions cleared" });
+    expect(document.getElementById("st-versions-stats")?.textContent).toBe("No versions kept");
+    expect(btn("Clear versions…").disabled).toBe(true);
+  });
+
+  it("Files: a failed clear shows the error and keeps the count", async () => {
+    mockApi({
+      versions_list: () => [{ id: "1", beforeBytes: 10, afterBytes: 0 }],
+      versions_clear: () => Promise.reject("err.vault.locked"),
+    });
+    render(SettingsDialog);
+    await openCat("Files & Transfers");
+    await flush();
+    expect(document.getElementById("st-versions-stats")?.textContent).toBe("1 version, 10 B");
+    await fireEvent.click(btn("Clear versions…"));
+    await tick();
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Clear file versions" })).getByRole("button", { name: "Clear" }));
+    await flush();
+    expect(toasts.at(-1)?.kind).toBe("error");
+    expect(document.getElementById("st-versions-stats")?.textContent).toBe("1 version, 10 B");
+  });
+
   it("accessibility: controls in every category have names", async () => {
     render(SettingsDialog);
     for (const cat of ["General", "Terminal", "Files & Transfers", "Security & Vault", "Shortcuts", "About & Updates"]) {

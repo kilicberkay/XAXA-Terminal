@@ -16,7 +16,7 @@
   "history.filterAlerts": "Peringatan",
   "history.clear": "Hapus riwayat…",
   "history.clearTitle": "Hapus riwayat",
-  "history.clearBody": "Menghapus riwayat aktivitas dan profil terhapus yang disimpan untuk dipulihkan. Tindakan ini tidak dapat dibatalkan.",
+  "history.clearBody": "Menghapus riwayat aktivitas, versi berkas yang disimpan, dan profil terhapus yang disimpan untuk dipulihkan. Tindakan ini tidak dapat dibatalkan.",
   "history.clearConfirm": "Hapus",
   "history.cleared": "Riwayat dihapus",
   "history.loadFailed": "Tidak dapat memuat riwayat: {error}",
