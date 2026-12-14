@@ -274,3 +274,31 @@ async fn bench_sftp_transfer() {
     }
     assert_eq!(failures, 0, "failed or corrupted transfers");
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "benchmark: 1 GiB"]
+async fn bench_checksum() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample");
+    let mut file = std::fs::File::create(&path).unwrap();
+    for seed in 0..1024 {
+        file.write_all(&pattern(1024 * 1024, seed)).unwrap();
+    }
+    drop(file);
+    let start = Instant::now();
+    let local = crate::sftp::local_sha256(path.clone()).await.unwrap();
+    let local_time = start.elapsed();
+    let start = Instant::now();
+    let reference = std::process::Command::new("sha256sum")
+        .arg(&path)
+        .output()
+        .unwrap();
+    let reference_time = start.elapsed();
+    assert!(reference.status.success());
+    assert_eq!(
+        Some(local),
+        crate::sftp::parse_sha256_line(std::str::from_utf8(&reference.stdout).unwrap())
+    );
+    eprintln!("1 GiB sha2 {local_time:?}, sha256sum {reference_time:?}");
+}
