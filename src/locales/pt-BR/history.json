@@ -77,5 +77,24 @@
   "history.ev.vault.lock": "Cofre bloqueado",
   "history.ev.history.restore": "Restaurado: {name}",
   "history.ev.alert": "{name}",
-  "history.restoreUnavailable": "Esta alteração não pode mais ser restaurada: o item foi alterado, restaurado ou excluído definitivamente desde então."
+  "history.restoreUnavailable": "Esta alteração não pode mais ser restaurada: o item foi alterado, restaurado ou excluído definitivamente desde então.",
+  "history.confirmTitle": "Restaurar esta alteração?",
+  "history.sum.settings": "Estas configurações voltam aos valores anteriores:",
+  "history.sum.profileEdit": "A sessão “{name}” volta às configurações anteriores. Senhas e chaves salvas continuam como estão.",
+  "history.sum.snippet": "O snippet excluído “{name}” volta:",
+  "history.sum.snippetEdit": "O snippet “{name}” volta à versão anterior:",
+  "history.sum.groups": {
+    "one": "{count} sessão volta para {name}",
+    "many": "{count} sessões voltam para {name}",
+    "other": "{count} sessões voltam para {name}"
+  },
+  "history.sum.tab": "A aba “{name}” será reaberta. Talvez seja preciso entrar novamente.",
+  "history.sum.profile": "A sessão excluída “{name}” volta com as senhas e chaves salvas.",
+  "history.sum.noChanges": "Nada difere do estado atual.",
+  "history.changed": "alterado",
+  "history.on": "Ativado",
+  "history.off": "Desativado",
+  "history.emptyValue": "(vazio)",
+  "history.current": "Atual",
+  "history.afterRestore": "Após restaurar"
 }

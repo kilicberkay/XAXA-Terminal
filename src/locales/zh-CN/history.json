@@ -65,5 +65,22 @@
   "history.ev.vault.lock": "保险库已锁定",
   "history.ev.history.restore": "已恢复：{name}",
   "history.ev.alert": "{name}",
-  "history.restoreUnavailable": "此更改已无法恢复：该项目此后已被修改、恢复或永久删除。"
+  "history.restoreUnavailable": "此更改已无法恢复：该项目此后已被修改、恢复或永久删除。",
+  "history.confirmTitle": "恢复此更改？",
+  "history.sum.settings": "以下设置将恢复为之前的值：",
+  "history.sum.profileEdit": "配置“{name}”将恢复为之前的设置。已保存的密码和密钥保持不变。",
+  "history.sum.snippet": "已删除的代码片段“{name}”将被恢复：",
+  "history.sum.snippetEdit": "代码片段“{name}”将恢复为之前的版本：",
+  "history.sum.groups": {
+    "other": "{count} 个配置将移回 {name}"
+  },
+  "history.sum.tab": "标签页“{name}”将重新打开。可能需要重新登录。",
+  "history.sum.profile": "已删除的配置“{name}”将连同已保存的密码和密钥一起恢复。",
+  "history.sum.noChanges": "与当前状态没有差异。",
+  "history.changed": "已更改",
+  "history.on": "开",
+  "history.off": "关",
+  "history.emptyValue": "（空）",
+  "history.current": "当前",
+  "history.afterRestore": "恢复后"
 }

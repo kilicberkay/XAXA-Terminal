@@ -15,10 +15,20 @@ vi.hoisted(() => {
   })) as typeof window.matchMedia;
 });
 
+// restore() keeps its behavior; the spy counts how often the panel runs it
+vi.mock("../lib/history.svelte", async (orig) => {
+  const m = await orig<typeof import("../lib/history.svelte")>();
+  return { ...m, restore: vi.fn(m.restore) };
+});
+
+import type { Profile } from "../lib/api";
 import { app } from "../lib/app.svelte";
-import { resetHistory, type HistoryEvent } from "../lib/history.svelte";
+import { resetHistory, restore, type HistoryEvent } from "../lib/history.svelte";
+import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
+import { createRawSnippet } from "svelte";
 import HistoryPanel from "./HistoryPanel.svelte";
+import RestoreDialog from "./RestoreDialog.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
 
 const DAY = 86_400_000;
@@ -37,6 +47,13 @@ async function setup(events: HistoryEvent[], handlers: Record<string, Handler> =
   const r = render(HistoryPanel);
   await flush();
   return { m, ...r };
+}
+
+/** Clicks Restore on a row and confirms in the dialog */
+async function restoreRow(name: string) {
+  await fireEvent.click(screen.getByRole("button", { name }));
+  await fireEvent.click(within(screen.getByRole("dialog", { name: "Restore this change?" })).getByRole("button", { name: "Restore" }));
+  await flush();
 }
 
 const rows = () => screen.queryAllByRole("listitem").map((li) => li.querySelector("p")?.textContent);
@@ -98,8 +115,7 @@ describe("HistoryPanel", () => {
     expect(screen.queryByRole("button", { name: "Restore: Session deleted: old" })).toBeNull();
     expect(screen.getAllByText("Restored")).toHaveLength(1);
 
-    await fireEvent.click(screen.getByRole("button", { name: "Restore: Session deleted: db" }));
-    await flush();
+    await restoreRow("Restore: Session deleted: db");
     expect(m.argsOf("profile_restore")).toEqual([{ id: "p1" }]);
     expect(screen.queryByRole("button", { name: "Restore: Session deleted: db" })).toBeNull();
     expect(screen.getAllByText("Restored")).toHaveLength(2);
@@ -109,8 +125,7 @@ describe("HistoryPanel", () => {
     await setup([ev("profile.delete", "db", { restore: { kind: "profile", id: "p1" } })], {
       profile_restore: () => Promise.reject("err.profile.exists"),
     });
-    await fireEvent.click(screen.getByRole("button", { name: "Restore: Session deleted: db" }));
-    await flush();
+    await restoreRow("Restore: Session deleted: db");
     expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "A session with this ID already exists" });
   });
 
@@ -141,3 +156,275 @@ describe("HistoryPanel", () => {
     expect(screen.getByRole("alert").textContent).toContain("Couldn't load the history");
   });
 });
+
+const prof = (id: string, extra: Partial<Profile> = {}): Profile => ({
+  id,
+  name: id,
+  group: null,
+  host: "192.0.2.11",
+  port: 22,
+  username: "admin",
+  auth: "password",
+  keyPath: null,
+  jumpProfileId: null,
+  hasSecret: false,
+  ...extra,
+});
+
+const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+const dialog = () => screen.queryByRole("dialog", { name: "Restore this change?" });
+const changeRows = () => within(dialog()!).queryAllByRole("listitem").map((li) => norm(li.textContent));
+
+interface Case {
+  /** The row's Restore button */
+  button: string;
+  events: () => HistoryEvent[];
+  /** Texts the dialog shows */
+  shows: string[];
+  /** Exact list of changed fields, if the kind has one */
+  rows?: string[];
+  /** Texts that must never appear anywhere */
+  hides?: string[];
+  /** The restore's effect happened */
+  done: (m: ReturnType<typeof mockApi>) => void;
+  notDone: (m: ReturnType<typeof mockApi>) => void;
+}
+
+const SECRET_VALUES = ["cur-fake-pw", "old-fake-pw", "fake-token-1", "hunter2-fake", "JBSWY3DPEHPK3PXP", "-----BEGIN OPENSSH PRIVATE KEY-----"];
+let tabsBefore = 0;
+
+const CASES: Record<string, Case> = {
+  profile: {
+    button: "Restore: Session deleted: db",
+    events: () => [ev("profile.delete", "db", { target: "192.0.2.20:22", restore: { kind: "profile", id: "p1" } })],
+    shows: ["The deleted session “db” comes back with its saved passwords and keys.", "192.0.2.20:22"],
+    done: (m) => expect(m.argsOf("profile_restore")).toEqual([{ id: "p1" }]),
+    notDone: (m) => expect(m.called("profile_restore")).toBe(false),
+  },
+  profileEdit: {
+    button: "Restore: Session edited: web",
+    events: () => {
+      const cur = prof("p1", {
+        name: "web",
+        hasSecret: true,
+        hasTotp: true,
+        hasEmbeddedKey: true,
+        expectRules: [{ pattern: "assword:", send: "cur-fake-pw", once: true }],
+      });
+      app.profiles = [cur];
+      const { hasSecret: _, hasTotp: __, hasEmbeddedKey: ___, ...input } = cur;
+      // An old or tampered entry carrying secret values: they are listed as changed, never shown
+      const before = {
+        ...input,
+        host: "192.0.2.10",
+        expectRules: [{ pattern: "assword:", send: "old-fake-pw", once: true }],
+        startupCommand: "export TOKEN=fake-token-1",
+        secret: "hunter2-fake",
+        totpSecret: "JBSWY3DPEHPK3PXP",
+        embeddedKey: "-----BEGIN OPENSSH PRIVATE KEY-----",
+      } as unknown as import("../lib/api").ProfileInput;
+      return [ev("profile.edit", "web", { restore: { kind: "profileEdit", before } })];
+    },
+    shows: ["The session “web” goes back to its earlier settings. Saved passwords and keys stay as they are."],
+    rows: [
+      "Host: 192.0.2.11 → 192.0.2.10",
+      "Expect / Auto-respond: changed",
+      "Startup command: changed",
+      "secret: changed",
+      "Two-factor (TOTP) secret: changed",
+      "embeddedKey: changed",
+    ],
+    hides: SECRET_VALUES,
+    done: (m) => expect(m.argsOf("profile_save")).toMatchObject([{ profile: { id: "p1", host: "192.0.2.10" } }]),
+    notDone: (m) => expect(m.called("profile_save")).toBe(false),
+  },
+  snippet: {
+    button: "Restore: Snippet deleted: Disk",
+    events: () => {
+      app.snippets = [];
+      return [ev("snippet.delete", "Disk", { restore: { kind: "snippet", snippet: { id: "s2", name: "Disk", command: "df -h", execute: true } } })];
+    },
+    shows: ["The deleted snippet “Disk” comes back:", "After restore", "df -h"],
+    rows: [],
+    hides: ["Current"],
+    done: (m) => expect(m.argsOf("snippets_set")).toEqual([{ snippets: [{ id: "s2", name: "Disk", command: "df -h", execute: true }] }]),
+    notDone: (m) => expect(m.called("snippets_set")).toBe(false),
+  },
+  snippetEdit: {
+    button: "Restore: Snippet edited: Uptime",
+    events: () => {
+      app.snippets = [{ id: "s1", name: "Uptime", command: "uptime -p", execute: true }];
+      return [ev("snippet.edit", "Uptime", { restore: { kind: "snippetEdit", before: { id: "s1", name: "Uptime", command: "uptime", execute: false } } })];
+    },
+    shows: ["The snippet “Uptime” goes back to its earlier version:", "Current", "uptime -p", "After restore", "uptime"],
+    rows: ["Run with Enter: On → Off"],
+    done: (m) => expect(m.argsOf("snippets_set")).toEqual([{ snippets: [{ id: "s1", name: "Uptime", command: "uptime", execute: false }] }]),
+    notDone: (m) => expect(m.called("snippets_set")).toBe(false),
+  },
+  settings: {
+    button: "Restore: 2 settings changed",
+    events: () => {
+      Object.assign(settings, { theme: "dark", cursorBlink: true, fontSize: 14 });
+      const before = { ...JSON.parse(JSON.stringify(settings)), theme: "light", cursorBlink: false, fontSize: 20 };
+      return [ev("settings.change", "", { target: "theme, cursorBlink", count: 2, restore: { kind: "settings", before } })];
+    },
+    shows: ["These settings go back to their earlier values:"],
+    // fontSize differs too, but a restore keeps it (quiet setting): not listed
+    rows: ["Theme: dark → light", "Blinking cursor: On → Off"],
+    done: () => expect([settings.theme, settings.cursorBlink, settings.fontSize]).toEqual(["light", false, 14]),
+    notDone: () => expect([settings.theme, settings.cursorBlink]).toEqual(["dark", true]),
+  },
+  tab: {
+    button: "Restore: Tab closed: bash",
+    events: () => {
+      tabsBefore = app.tabs.length;
+      const snapshot = { kind: "local", title: "bash", shell: "/bin/bash", req: null, offerSave: false, renamed: false, color: null };
+      return [
+        ev("tab.close", "bash", {
+          target: "/bin/bash",
+          restore: { kind: "tab", snapshot: snapshot as unknown as import("../lib/app.svelte").ClosedTab },
+        }),
+      ];
+    },
+    shows: ["The tab “bash” reopens. You may be asked to sign in again.", "/bin/bash"],
+    done: () => expect(app.tabs.slice(tabsBefore)).toMatchObject([{ kind: "local", title: "bash" }]),
+    notDone: () => expect(app.tabs.length).toBe(tabsBefore),
+  },
+  groups: {
+    button: "Restore: 2 sessions moved to Prod",
+    events: () => {
+      app.profiles = [prof("p1", { group: "Prod" }), prof("p2", { group: "Prod" })];
+      // p9 is gone: not counted
+      const moves = [
+        { id: "p1", group: "Staging" },
+        { id: "p2", group: "Staging" },
+        { id: "p9", group: null },
+      ];
+      return [ev("group.move", "Prod", { count: 2, restore: { kind: "groups", moves } })];
+    },
+    shows: ["2 sessions move back to Staging"],
+    hides: ["no group"],
+    done: (m) => expect(m.argsOf("profile_save").map((a) => (a.profile as Profile).group)).toEqual(["Staging", "Staging"]),
+    notDone: (m) => expect(m.called("profile_save")).toBe(false),
+  },
+};
+
+describe("HistoryPanel restore confirmation", () => {
+  let saved: string;
+  beforeEach(() => {
+    toasts.length = 0;
+    app.vault = "unlocked";
+    app.profiles = [];
+    app.snippets = [];
+    resetHistory();
+    vi.mocked(restore).mockClear();
+    saved = JSON.stringify(settings);
+  });
+  afterEach(() => {
+    Object.assign(settings, JSON.parse(saved));
+    clearMocks();
+  });
+
+  const handlers = { profile_restore: () => ({}), profiles_list: () => app.profiles, profile_save: (a: Record<string, unknown>) => a.profile };
+
+  it.each(Object.keys(CASES))("%s: summary; Cancel and Escape restore nothing; Restore runs it exactly once", async (kind) => {
+    const c = CASES[kind];
+    const { m } = await setup(c.events(), handlers);
+    const open = () => fireEvent.click(screen.getByRole("button", { name: c.button }));
+
+    await open();
+    const dlg = dialog()!;
+    expect(dlg).toBeTruthy();
+    const text = norm(dlg.textContent);
+    for (const s of c.shows) expect(text).toContain(norm(s));
+    if (c.rows) expect(changeRows()).toEqual(c.rows);
+    for (const s of c.hides ?? []) expect(text).not.toContain(s);
+    for (const s of c.hides ?? []) expect(document.body.innerHTML).not.toContain(s);
+    expectAccessibleNames(dlg);
+
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Cancel" }));
+    await flush();
+    expect(dialog()).toBeNull();
+    expect(restore).not.toHaveBeenCalled();
+    c.notDone(m);
+
+    await open();
+    await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await flush();
+    expect(dialog()).toBeNull();
+    expect(restore).not.toHaveBeenCalled();
+    c.notDone(m);
+
+    await open();
+    await fireEvent.click(within(dialog()!).getByRole("button", { name: "Restore" }));
+    await flush();
+    expect(dialog()).toBeNull();
+    expect(restore).toHaveBeenCalledTimes(1);
+    c.done(m);
+    // Done once: the row now says Restored instead of a button (a snippet edit's restore is a new, restorable edit)
+    expect(screen.getAllByText("Restored")).toHaveLength(1);
+    expect(screen.queryAllByRole("button", { name: c.button })).toHaveLength(kind === "snippetEdit" ? 1 : 0);
+  });
+
+  it("focus starts on Cancel; Tab goes Close → Cancel → Restore; the confirm button is not a danger button", async () => {
+    await setup(CASES.profile.events(), handlers);
+    await fireEvent.click(screen.getByRole("button", { name: CASES.profile.button }));
+    await flush();
+    const dlg = dialog()!;
+    const cancel = within(dlg).getByRole("button", { name: "Cancel" });
+    expect(cancel.hasAttribute("autofocus")).toBe(true);
+    expect(document.activeElement).toBe(cancel);
+    const buttons = within(dlg).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent?.trim() || b.getAttribute("aria-label"))).toEqual(["Close", "Cancel", "Restore"]);
+    expect(dlg.querySelectorAll("[tabindex]:not([tabindex='-1']):not([tabindex='0'])")).toHaveLength(0);
+    const confirm = within(dlg).getByRole("button", { name: "Restore" });
+    expect(confirm.classList.contains("btn-primary")).toBe(true);
+    expect(confirm.classList.contains("btn-danger")).toBe(false);
+    expect(document.getElementById(dlg.getAttribute("aria-describedby") ?? "")?.textContent).toContain("“db”");
+  });
+
+  it("a double click on Restore restores once", async () => {
+    const { m } = await setup(CASES.profile.events(), handlers);
+    await fireEvent.click(screen.getByRole("button", { name: CASES.profile.button }));
+    const confirm = within(dialog()!).getByRole("button", { name: "Restore" });
+    confirm.click();
+    confirm.click();
+    await flush();
+    expect(restore).toHaveBeenCalledTimes(1);
+    expect(m.argsOf("profile_restore")).toHaveLength(1);
+  });
+
+  it("an entry restored before has no Restore button", async () => {
+    const done = ev("snippet.delete", "Disk", { restore: { kind: "snippet", snippet: { id: "s2", name: "Disk", command: "df -h", execute: true } } });
+    await setup([done, ev("history.restore", "Disk", { ref: done.id })]);
+    expect(screen.queryByRole("button", { name: "Restore: Snippet deleted: Disk" })).toBeNull();
+    expect(screen.getByText("Restored")).toBeTruthy();
+  });
+
+  it("a failed restore after confirming shows the error and the entry stays restorable", async () => {
+    await setup(CASES.profile.events(), { profile_restore: () => Promise.reject("err.profile.exists") });
+    await restoreRow(CASES.profile.button);
+    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "A session with this ID already exists" });
+    expect(screen.getByRole("button", { name: CASES.profile.button })).toBeTruthy();
+    expect(restore).toHaveBeenCalledTimes(1);
+  });
+
+  it("a profile edit with nothing left to undo says so", async () => {
+    app.profiles = [prof("p1", { name: "web", hasSecret: true })];
+    const { hasSecret: _, ...before } = app.profiles[0];
+    await setup([ev("profile.edit", "web", { restore: { kind: "profileEdit", before: { ...before } } })], handlers);
+    await fireEvent.click(screen.getByRole("button", { name: "Restore: Session edited: web" }));
+    expect(changeRows()).toEqual([]);
+    expect(dialog()!.textContent).toContain("Nothing differs from the current state.");
+  });
+
+  it("a diff snippet replaces the plain before/after blocks of a snippet restore", () => {
+    app.snippets = [{ id: "s1", name: "Uptime", command: "uptime -p", execute: true }];
+    const event = ev("snippet.edit", "Uptime", { restore: { kind: "snippetEdit", before: { id: "s1", name: "Uptime", command: "uptime", execute: true } } });
+    const diff = createRawSnippet((cur: () => string, next: () => string) => ({ render: () => `<p>diff: ${cur()} | ${next()}</p>` }));
+    render(RestoreDialog, { open: true, event, onconfirm: () => {}, diff });
+    expect(screen.getByText("diff: uptime -p | uptime")).toBeTruthy();
+    expect(screen.queryByText("Current")).toBeNull();
+  });
+});
+

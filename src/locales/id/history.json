@@ -65,5 +65,22 @@
   "history.ev.vault.lock": "Brankas dikunci",
   "history.ev.history.restore": "Dipulihkan: {name}",
   "history.ev.alert": "{name}",
-  "history.restoreUnavailable": "Perubahan ini tidak dapat dipulihkan lagi: item telah diubah, dipulihkan, atau dihapus permanen sejak itu."
+  "history.restoreUnavailable": "Perubahan ini tidak dapat dipulihkan lagi: item telah diubah, dipulihkan, atau dihapus permanen sejak itu.",
+  "history.confirmTitle": "Pulihkan perubahan ini?",
+  "history.sum.settings": "Pengaturan ini kembali ke nilai sebelumnya:",
+  "history.sum.profileEdit": "Sesi “{name}” kembali ke pengaturan sebelumnya. Kata sandi dan kunci yang tersimpan tetap seperti semula.",
+  "history.sum.snippet": "Snippet “{name}” yang dihapus dikembalikan:",
+  "history.sum.snippetEdit": "Snippet “{name}” kembali ke versi sebelumnya:",
+  "history.sum.groups": {
+    "other": "{count} sesi dipindahkan kembali ke {name}"
+  },
+  "history.sum.tab": "Tab “{name}” dibuka kembali. Anda mungkin diminta masuk lagi.",
+  "history.sum.profile": "Sesi “{name}” yang dihapus dikembalikan beserta kata sandi dan kunci yang tersimpan.",
+  "history.sum.noChanges": "Tidak ada perbedaan dengan keadaan saat ini.",
+  "history.changed": "diubah",
+  "history.on": "Aktif",
+  "history.off": "Nonaktif",
+  "history.emptyValue": "(kosong)",
+  "history.current": "Saat ini",
+  "history.afterRestore": "Setelah dipulihkan"
 }

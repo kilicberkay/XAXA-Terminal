@@ -95,5 +95,27 @@
   "history.ev.vault.lock": "تم قفل الخزنة",
   "history.ev.history.restore": "تمت الاستعادة: {name}",
   "history.ev.alert": "{name}",
-  "history.restoreUnavailable": "لم يعد بالإمكان استعادة هذا التغيير: تم تعديل العنصر أو استعادته أو حذفه نهائيًا منذ ذلك الحين."
+  "history.restoreUnavailable": "لم يعد بالإمكان استعادة هذا التغيير: تم تعديل العنصر أو استعادته أو حذفه نهائيًا منذ ذلك الحين.",
+  "history.confirmTitle": "استعادة هذا التغيير؟",
+  "history.sum.settings": "ستعود هذه الإعدادات إلى قيمها السابقة:",
+  "history.sum.profileEdit": "ستعود الجلسة «{name}» إلى إعداداتها السابقة. تبقى كلمات المرور والمفاتيح المحفوظة كما هي.",
+  "history.sum.snippet": "ستتم استعادة المقتطف المحذوف «{name}»:",
+  "history.sum.snippetEdit": "سيعود المقتطف «{name}» إلى نسخته السابقة:",
+  "history.sum.groups": {
+    "zero": "ستعود {count} جلسة إلى {name}",
+    "one": "ستعود جلسة واحدة ({count}) إلى {name}",
+    "two": "ستعود جلستان ({count}) إلى {name}",
+    "few": "ستعود {count} جلسات إلى {name}",
+    "many": "ستعود {count} جلسة إلى {name}",
+    "other": "ستعود {count} جلسة إلى {name}"
+  },
+  "history.sum.tab": "سيُعاد فتح علامة التبويب «{name}». قد يُطلب منك تسجيل الدخول مجددًا.",
+  "history.sum.profile": "ستتم استعادة الجلسة المحذوفة «{name}» مع كلمات المرور والمفاتيح المحفوظة.",
+  "history.sum.noChanges": "لا يوجد اختلاف عن الحالة الحالية.",
+  "history.changed": "تغيّر",
+  "history.on": "تشغيل",
+  "history.off": "إيقاف",
+  "history.emptyValue": "(فارغ)",
+  "history.current": "الحالي",
+  "history.afterRestore": "بعد الاستعادة"
 }

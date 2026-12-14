@@ -77,5 +77,24 @@
   "history.ev.vault.lock": "Coffre verrouillé",
   "history.ev.history.restore": "Restauré : {name}",
   "history.ev.alert": "{name}",
-  "history.restoreUnavailable": "Cette modification ne peut plus être restaurée : l'élément a depuis été modifié, restauré ou supprimé définitivement."
+  "history.restoreUnavailable": "Cette modification ne peut plus être restaurée : l'élément a depuis été modifié, restauré ou supprimé définitivement.",
+  "history.confirmTitle": "Restaurer cette modification ?",
+  "history.sum.settings": "Ces paramètres reprennent leurs valeurs précédentes :",
+  "history.sum.profileEdit": "La session « {name} » reprend ses paramètres précédents. Les mots de passe et clés enregistrés ne changent pas.",
+  "history.sum.snippet": "L’extrait supprimé « {name} » est rétabli :",
+  "history.sum.snippetEdit": "L’extrait « {name} » revient à sa version précédente :",
+  "history.sum.groups": {
+    "one": "{count} session revient dans {name}",
+    "many": "{count} sessions reviennent dans {name}",
+    "other": "{count} sessions reviennent dans {name}"
+  },
+  "history.sum.tab": "L’onglet « {name} » est rouvert. Il faudra peut-être vous reconnecter.",
+  "history.sum.profile": "La session supprimée « {name} » est rétablie avec ses mots de passe et clés enregistrés.",
+  "history.sum.noChanges": "Aucune différence avec l’état actuel.",
+  "history.changed": "modifié",
+  "history.on": "Activé",
+  "history.off": "Désactivé",
+  "history.emptyValue": "(vide)",
+  "history.current": "Actuel",
+  "history.afterRestore": "Après restauration"
 }
