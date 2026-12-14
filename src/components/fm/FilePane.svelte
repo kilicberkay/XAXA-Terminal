@@ -386,6 +386,9 @@
   ): Promise<boolean> {
     const seq = ++reqSeq;
     loading = true;
+    // Cleared now, not when the listing arrives: text typed while it loads filters the new folder
+    const typed = filter;
+    if (p !== path) filter = "";
     try {
       const quota = (free: number | null, consumed: number | null) => {
         if (seq !== reqSeq) return;
@@ -409,7 +412,6 @@
       pathInput = p;
       error = null;
       if (changed) {
-        filter = "";
         renaming = null;
         selected.clear();
         cursor = anchor = -1;
@@ -422,6 +424,7 @@
       return true;
     } catch (e) {
       if (seq !== reqSeq) return false;
+      if (!filter) filter = typed;
       if (opts.quiet) return false;
       const msg = errorText(e);
       // Shown in the pane on a first load / refresh error, or if no folder has loaded yet
@@ -491,6 +494,8 @@
       selectOnly(next);
     } else if (e.key === "Enter" && view.length) {
       e.preventDefault();
+      // The previous folder is still listed while the next one loads
+      if (loading) return;
       const target = view[cursor >= 0 && cursor < view.length ? cursor : 0];
       if (!target) return;
       if (target.kind === "dir" || target.kind === "symlink") {
@@ -500,7 +505,7 @@
       } else {
         void openEntry(target);
       }
-    } else if (e.key === "Backspace" && !filter && up !== null) {
+    } else if (e.key === "Backspace" && !filter && up !== null && !loading) {
       e.preventDefault();
       const ok = await navigate(up);
       if (ok && !destroyed) filterInputEl?.focus();
