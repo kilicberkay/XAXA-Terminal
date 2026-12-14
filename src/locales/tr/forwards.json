@@ -12,7 +12,7 @@
   "forwards.kindLocal": "Yerel (-L)",
   "forwards.kindDynamic": "Dinamik SOCKS (-D)",
   "forwards.localHelp": "Bu bilgisayardaki bir portu SSH sunucusu üzerinden hedef adrese iletir (ör. uzak veritabanına yerelden erişim).",
-  "forwards.dynamicHelp": "Yerel bir SOCKS5 proxy açar; tarayıcı ve uygulamaların trafiği SSH sunucusu üzerinden çıkar.",
+  "forwards.dynamicHelp": "Yerel bir SOCKS5 / HTTP CONNECT proxy açar; tarayıcı ve uygulamaların trafiği SSH sunucusu üzerinden çıkar.",
   "forwards.bindHost": "Dinlenecek adres",
   "forwards.bindPort": "Yerel port",
   "forwards.destHost": "Hedef adres",

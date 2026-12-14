@@ -546,6 +546,7 @@ export interface ForwardSpec {
 }
 
 export interface ActiveForward {
+  traffic?: [number, number];
   id: string;
   connId: string;
   spec: ForwardSpec;

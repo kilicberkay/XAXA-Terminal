@@ -714,7 +714,7 @@ impl client::Handler for Client {
                 .state::<forward::ForwardState>()
                 .lookup_remote_wait(&conn_id, &connected_address, connected_port)
                 .await;
-            let Some((dest_host, dest_port, mut cancel)) = target else {
+            let Some((dest_host, dest_port, mut cancel, traffic)) = target else {
                 reply
                     .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
                     .await;
@@ -738,7 +738,7 @@ impl client::Handler for Client {
                     tokio::select! {
                         biased;
                         _ = cancel.wait_for(|closed| *closed) => {}
-                        _ = tokio::io::copy_bidirectional(&mut sock, &mut ch) => {}
+                        _ = forward::relay(&mut sock, &mut ch, &traffic) => {}
                     }
                 }
                 _ => {
