@@ -729,16 +729,21 @@ async fn open_local(local: &Path) -> CmdResult<tokio::fs::File> {
 }
 
 /// Auto mode: uploads `local` only while the server still holds `baseline`, which then becomes what was uploaded. A
-/// changed server copy is not touched: it is compared before the upload starts (no wasted upload) and again by the
-/// write path right before the temp file replaces it (`write` gets the baseline for that).
+/// changed server copy is not touched: before the upload starts its size (`size`) and, up to the version limit, its
+/// hash (`remote`) are compared (no wasted upload), and the write path compares again right before the temp file
+/// replaces it (`write` gets the baseline for that). A larger file is read in full only by that last check, not twice.
 async fn checked_upload(
     baseline: &mut Content,
     local: &Path,
+    size: impl AsyncFnOnce() -> CmdResult<u64>,
     remote: impl AsyncFnOnce() -> CmdResult<(u64, u64)>,
     write: impl AsyncFnOnce(&mut Hashing<tokio::fs::File>, Baseline<'_>) -> CmdResult<()>,
 ) -> CmdResult<Upload> {
     let file = open_local(local).await?;
-    if remote().await? != (baseline.len, baseline.hash) {
+    if size().await? != baseline.len
+        || (baseline.len <= VERSIONS_MAX_SIDE_BYTES as u64
+            && remote().await? != (baseline.len, baseline.hash))
+    {
         return Ok(Upload::Conflict);
     }
     let mut src = Hashing::new(file, true);
@@ -799,6 +804,7 @@ async fn upload(app: &AppHandle, info: &EditInfo, auto: &Auto) -> CmdResult<Uplo
     let r = checked_upload(
         &mut baseline,
         &auto.local,
+        async || Ok(s.metadata(path).await.map_err(sftp_err)?.len()),
         async || sftp::fingerprint(&s, path, SIZE_LIMIT).await,
         // If the stream reaches the size limit before the target changes, check whether there is extra data.
         async |src, base| sftp::write_stream(&s, path, src, SIZE_LIMIT, Some(base)).await,
@@ -1455,6 +1461,7 @@ mod tests {
         checked_upload(
             baseline,
             local,
+            async || Ok(server.lock().unwrap().0.len() as u64),
             async || {
                 let data = server.lock().unwrap().0.clone();
                 Ok(fingerprint_of(&data).await)
@@ -1596,6 +1603,7 @@ mod tests {
         let r = checked_upload(
             &mut baseline,
             &local,
+            async || Ok(theirs.0),
             async || Ok(theirs),
             async |_, _| {
                 started = true;
@@ -1606,6 +1614,73 @@ mod tests {
         assert!(matches!(r, Ok(Upload::Conflict)));
         assert!(!started, "nothing may be sent to a changed server copy");
         assert_eq!(baseline.text.as_deref(), Some("base\n"));
+    }
+
+    /// Up to the version limit the server copy is hashed before the upload (a conflict sends nothing); a larger one is
+    /// only stat'ed before and read once, by the write path's check before the rename. Either way a change is caught.
+    #[tokio::test]
+    async fn only_files_up_to_the_version_limit_are_read_in_full_before_the_upload() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("a.bin");
+        std::fs::write(&local, "mine").unwrap();
+        let small = b"base\n".to_vec();
+        let big = vec![b'a'; VERSIONS_MAX_SIDE_BYTES + 1];
+        for base in [small, big] {
+            let pre_read = base.len() <= VERSIONS_MAX_SIDE_BYTES;
+            // Another client changed one byte: same size, other content
+            let mut theirs = base.clone();
+            theirs[0] = b'z';
+            for (server, changed) in [(&theirs, true), (&base, false)] {
+                let (reads, writes) = (
+                    std::sync::atomic::AtomicUsize::new(0),
+                    std::sync::atomic::AtomicUsize::new(0),
+                );
+                let mut baseline = content_of(&base, true).await;
+                let r = checked_upload(
+                    &mut baseline,
+                    &local,
+                    async || Ok(server.len() as u64),
+                    async || {
+                        reads.fetch_add(1, Ordering::Relaxed);
+                        Ok(fingerprint_of(server).await)
+                    },
+                    async |src, b| {
+                        writes.fetch_add(1, Ordering::Relaxed);
+                        tokio::io::copy(src, &mut tokio::io::sink())
+                            .await
+                            .map_err(io_err)?;
+                        if holds(server, b).await {
+                            Ok(())
+                        } else {
+                            Err(CONFLICT.into())
+                        }
+                    },
+                )
+                .await;
+                let reads = reads.load(Ordering::Relaxed);
+                let writes = writes.load(Ordering::Relaxed);
+                assert_eq!(
+                    reads,
+                    usize::from(pre_read),
+                    "pre-read of {} bytes",
+                    base.len()
+                );
+                assert_eq!(matches!(r, Ok(Upload::Conflict)), changed);
+                // A small changed file is caught before anything is sent
+                assert_eq!(writes, usize::from(!(changed && pre_read)));
+            }
+            // A different size is a conflict before the server file is read or anything is sent
+            let mut baseline = content_of(&base, true).await;
+            let r = checked_upload(
+                &mut baseline,
+                &local,
+                async || Ok(base.len() as u64 + 1),
+                async || panic!("server read"),
+                async |_, _| panic!("server write"),
+            )
+            .await;
+            assert!(matches!(r, Ok(Upload::Conflict)));
+        }
     }
 
     #[tokio::test]
@@ -1671,6 +1746,7 @@ mod tests {
             &mut baseline,
             &local,
             async || Err("err.fs.notFound".to_string()),
+            async || panic!("server read"),
             async |_, _| {
                 writes.fetch_add(1, Ordering::Relaxed);
                 Ok(())
@@ -1685,6 +1761,7 @@ mod tests {
         let r = checked_upload(
             &mut baseline,
             &local,
+            async || Ok(4),
             async || Ok(fingerprint_of(b"base").await),
             async |_, _| Err("err.sftp.write".to_string()),
         )
@@ -1702,6 +1779,7 @@ mod tests {
         let r = checked_upload(
             &mut baseline,
             &local,
+            async || panic!("server stat"),
             async || panic!("server read"),
             async |_, _| panic!("server write"),
         )
@@ -1711,6 +1789,7 @@ mod tests {
         let r = checked_upload(
             &mut baseline,
             &dir.path().join("missing"),
+            async || panic!("server stat"),
             async || panic!("server read"),
             async |_, _| panic!("server write"),
         )

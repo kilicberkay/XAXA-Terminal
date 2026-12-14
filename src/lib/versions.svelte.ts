@@ -30,14 +30,32 @@ function keep(save: FileVersionInput, vault: string): void {
   else kept.saves[i] = { ...kept.saves[i], after: save.after, sudo: kept.saves[i].sudo || save.sudo };
 }
 
+/** versions_put calls (saves and kept saves) run one after another: an older save of a session never lands last */
+let queue: Promise<unknown> = Promise.resolve();
+function serial<T>(task: () => Promise<T>): Promise<T> {
+  const run = queue.then(task);
+  queue = run.catch(() => {});
+  return run;
+}
+
 /**
  * Keeps one editor save. Returns the stored version, or null when nothing was stored now: versions turned off, a side
  * over VERSION_MAX_BYTES, the vault locked (written after the same vault unlocks) or a backend error. Never throws.
  */
-export async function recordVersion(save: FileVersionInput): Promise<FileVersionMeta | null> {
-  if (!settings.keepFileVersions || tooBig(save.before) || tooBig(save.after)) return null;
+export function recordVersion(save: FileVersionInput): Promise<FileVersionMeta | null> {
+  if (!settings.keepFileVersions || tooBig(save.before) || tooBig(save.after)) return Promise.resolve(null);
+  return serial(() => put(save));
+}
+
+async function put(save: FileVersionInput): Promise<FileVersionMeta | null> {
   const vault = vaultId ?? lockedVault;
   if (app.vault === "unlocked") {
+    // The session's save kept over the lock is older: this one replaces it (its first before stays), so it is not written after
+    const i = kept?.saves.findIndex((s) => s.sessionId === save.sessionId) ?? -1;
+    if (kept && i >= 0) {
+      const [old] = kept.saves.splice(i, 1);
+      save = { ...save, before: old.before, sudo: old.sudo || save.sudo };
+    }
     try {
       return await api.versionsPut(save);
     } catch (e) {
@@ -51,7 +69,11 @@ export async function recordVersion(save: FileVersionInput): Promise<FileVersion
   return null;
 }
 
-async function writeKept(vault: string, saves: FileVersionInput[]): Promise<void> {
+/** Writes the saves kept for this vault (still kept when the queue gets to them) */
+async function writeKept(vault: string): Promise<void> {
+  if (kept?.vault !== vault) return;
+  const saves = kept.saves;
+  kept = null;
   for (const [i, save] of saves.entries()) {
     try {
       const stored = await api.versionsPut(save);
@@ -76,9 +98,8 @@ export function versionsLocked(): void {
 export function versionsVaultOpened(id: string | null): void {
   vaultId = id;
   lockedVault = null;
-  const back = id && kept?.vault === id ? kept.saves : [];
-  kept = null;
-  if (id && back.length) void writeKept(id, back);
+  if (!id || kept?.vault !== id) kept = null;
+  else void serial(() => writeKept(id));
 }
 
 /** Vault reset: nothing stays in memory */

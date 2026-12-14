@@ -142,10 +142,11 @@ mod tests {
 
     #[tokio::test]
     async fn all_refused_returns_the_last_error() {
-        let closed = {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            l.local_addr().unwrap()
-        };
+        // Bound without listening: a connection is refused, and the port stays taken. A dropped listener's port is
+        // free again, and a test running in parallel can listen on it before the connections below are made.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind(addr("127.0.0.1:0")).unwrap();
+        let closed = socket.local_addr().unwrap();
         let e = connect_addrs(vec![closed, closed]).await.unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::ConnectionRefused);
         assert_eq!(

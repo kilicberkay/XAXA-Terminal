@@ -91,6 +91,7 @@
   "history.file.loading": "正在连接并读取当前文件…",
   "history.file.noProfile": "此文件对应的已保存配置已不存在，因此无法在服务器上恢复。你仍可将此版本另存为本地文件或复制其内容。",
   "history.file.noConnection": "无法连接到服务器。你仍可将此版本另存为本地文件或复制其内容。",
+  "history.file.otherServer": "此会话现在指向另一台服务器（{target}）。为避免写入错误的服务器，已阻止恢复。你仍可将此版本另存为本地文件或复制其内容。",
   "history.file.readFailed": "无法读取当前文件：{error}",
   "history.file.refreshed": "你查看期间文件发生了变化。比较已更新，请检查后再次确认。",
   "history.file.changed": "在你编辑之后已被他人更改；这些更改也会被撤销。",
@@ -99,6 +100,7 @@
   "history.file.inPlace": "如果连接中断，文件可能会不完整。",
   "history.file.sudoPassword": "sudo 密码（如需要）",
   "history.file.copy": "复制内容",
+  "history.file.content": "版本内容",
   "history.file.copied": "内容已复制",
   "history.file.saveLocal": "另存为本地文件…",
   "history.file.savedLocal": "版本已另存为本地文件"

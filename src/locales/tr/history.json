@@ -97,6 +97,7 @@
   "history.file.loading": "Bağlanılıyor ve mevcut dosya okunuyor…",
   "history.file.noProfile": "Bu dosyanın kayıtlı oturumu artık yok, bu yüzden sunucuda geri yüklenemez. Bu sürümü yine de yerel dosya olarak kaydedebilir veya kopyalayabilirsin.",
   "history.file.noConnection": "Sunucuya bağlanılamadı. Bu sürümü yine de yerel dosya olarak kaydedebilir veya kopyalayabilirsin.",
+  "history.file.otherServer": "Bu oturum artık farklı bir sunucuyu gösteriyor ({target}). Yanlış sunucuya yazmamak için geri yükleme engellendi. Bu sürümü yine de yerel dosya olarak kaydedebilir veya kopyalayabilirsin.",
   "history.file.readFailed": "Mevcut dosya okunamadı: {error}",
   "history.file.refreshed": "Sen incelerken dosya değişti. Karşılaştırma güncellendi; kontrol edip yeniden onayla.",
   "history.file.changed": "Dosya, düzenlemenden sonra başka biri tarafından değiştirilmiş; bu değişiklikler de geri alınacak.",
@@ -105,6 +106,7 @@
   "history.file.inPlace": "Bağlantı koparsa dosya yarım kalabilir.",
   "history.file.sudoPassword": "sudo parolası (gerekirse)",
   "history.file.copy": "İçeriği kopyala",
+  "history.file.content": "Sürüm içeriği",
   "history.file.copied": "İçerik kopyalandı",
   "history.file.saveLocal": "Yerel dosya olarak kaydet…",
   "history.file.savedLocal": "Sürüm yerel dosya olarak kaydedildi"

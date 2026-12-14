@@ -98,6 +98,7 @@
   "history.file.loading": "Connecting and reading the current file…",
   "history.file.noProfile": "The saved session for this file no longer exists, so it can't be restored on the server. You can still save this version as a local file or copy it.",
   "history.file.noConnection": "Couldn't connect to the server. You can still save this version as a local file or copy it.",
+  "history.file.otherServer": "This session now points to a different server ({target}). Restore was blocked to avoid writing to the wrong server. You can still save this version as a local file or copy it.",
   "history.file.readFailed": "Couldn't read the current file: {error}",
   "history.file.refreshed": "The file changed while you were reviewing. The comparison is updated; check it and confirm again.",
   "history.file.changed": "Changed by someone else after your edit; those changes will be undone too.",
@@ -106,6 +107,7 @@
   "history.file.inPlace": "If the connection drops, the file may be left incomplete.",
   "history.file.sudoPassword": "sudo password (if needed)",
   "history.file.copy": "Copy content",
+  "history.file.content": "Version content",
   "history.file.copied": "Content copied",
   "history.file.saveLocal": "Save as local file…",
   "history.file.savedLocal": "Version saved as a local file"

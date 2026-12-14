@@ -98,6 +98,7 @@
   "history.file.loading": "Verbindung wird hergestellt und aktuelle Datei gelesen…",
   "history.file.noProfile": "Das gespeicherte Profil für diese Datei existiert nicht mehr, daher kann sie auf dem Server nicht wiederhergestellt werden. Sie können diese Version weiterhin als lokale Datei speichern oder kopieren.",
   "history.file.noConnection": "Keine Verbindung zum Server möglich. Sie können diese Version weiterhin als lokale Datei speichern oder kopieren.",
+  "history.file.otherServer": "Diese Sitzung verweist jetzt auf einen anderen Server ({target}). Die Wiederherstellung wurde blockiert, damit nicht auf den falschen Server geschrieben wird. Sie können diese Version weiterhin als lokale Datei speichern oder kopieren.",
   "history.file.readFailed": "Die aktuelle Datei konnte nicht gelesen werden: {error}",
   "history.file.refreshed": "Die Datei hat sich während Ihrer Prüfung geändert. Der Vergleich wurde aktualisiert; prüfen Sie ihn und bestätigen Sie erneut.",
   "history.file.changed": "Nach Ihrer Bearbeitung von jemand anderem geändert; diese Änderungen werden ebenfalls rückgängig gemacht.",
@@ -106,6 +107,7 @@
   "history.file.inPlace": "Bricht die Verbindung ab, kann die Datei unvollständig bleiben.",
   "history.file.sudoPassword": "sudo-Passwort (falls nötig)",
   "history.file.copy": "Inhalt kopieren",
+  "history.file.content": "Inhalt der Version",
   "history.file.copied": "Inhalt kopiert",
   "history.file.saveLocal": "Als lokale Datei speichern…",
   "history.file.savedLocal": "Version als lokale Datei gespeichert"

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import type { FileVersionInput } from "./api";
-import { disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
+import { deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
 
 let a: AppCtx;
 let v: typeof import("./versions.svelte");
@@ -156,6 +156,43 @@ describe("saves over a vault lock", () => {
     a.vaultLocked();
     await open("vault-a");
     expect(puts()).toHaveLength(2);
+  });
+
+  it("a save right after unlocking is stored after the session's kept save, never overtaken by it", async () => {
+    a.vaultLocked();
+    await v.recordVersion(save("s1", "v0", "v1"));
+    // The backend applies each put when it answers; the kept save answers slowly
+    const stored = new Map<string, string>();
+    const slow = deferred<void>();
+    let n = 0;
+    a.io.handlers.versions_put = async ({ version }) => {
+      const input = version as FileVersionInput;
+      if (++n === 1) await slow.promise;
+      stored.set(input.sessionId, input.after);
+      return { ...input, id: "v-1" };
+    };
+    await open("vault-a");
+    const later = v.recordVersion(save("s1", "v0", "v2"));
+    await settle();
+    expect(puts().map((p) => p.after)).toEqual(["v1"]);
+    slow.resolve();
+    await later;
+    expect(puts().map((p) => p.after)).toEqual(["v1", "v2"]);
+    expect(stored.get("s1")).toBe("v2");
+  });
+
+  it("a save before the unlocked vault is known replaces the session's kept save (its first before and sudo stay)", async () => {
+    a.vaultLocked();
+    await v.recordVersion(save("s1", "v0", "v1", { sudo: true }));
+    await v.recordVersion(save("s2", "b0", "b1", { path: "/srv/b" }));
+    const status = deferred<unknown>();
+    a.io.handlers.vault_status = () => status.promise;
+    const opening = a.vaultOpened();
+    await v.recordVersion(save("s1", "v1", "v2"));
+    status.resolve({ exists: true, unlocked: true, legacyProfiles: false, id: "vault-a" });
+    await opening;
+    await settle();
+    expect(puts()).toEqual([save("s1", "v0", "v2", { sudo: true }), save("s2", "b0", "b1", { path: "/srv/b" })]);
   });
 
   it("a vault reset drops them", async () => {

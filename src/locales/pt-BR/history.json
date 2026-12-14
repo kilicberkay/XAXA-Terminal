@@ -105,6 +105,7 @@
   "history.file.loading": "Conectando e lendo o arquivo atual…",
   "history.file.noProfile": "O perfil salvo deste arquivo não existe mais, então ele não pode ser restaurado no servidor. Você ainda pode salvar esta versão como arquivo local ou copiá-la.",
   "history.file.noConnection": "Não foi possível conectar ao servidor. Você ainda pode salvar esta versão como arquivo local ou copiá-la.",
+  "history.file.otherServer": "Esta sessão agora aponta para outro servidor ({target}). A restauração foi bloqueada para não gravar no servidor errado. Você ainda pode salvar esta versão como arquivo local ou copiá-la.",
   "history.file.readFailed": "Não foi possível ler o arquivo atual: {error}",
   "history.file.refreshed": "O arquivo mudou enquanto você revisava. A comparação foi atualizada; confira e confirme novamente.",
   "history.file.changed": "Alterado por outra pessoa depois da sua edição; essas alterações também serão desfeitas.",
@@ -113,6 +114,7 @@
   "history.file.inPlace": "Se a conexão cair, o arquivo pode ficar incompleto.",
   "history.file.sudoPassword": "Senha do sudo (se necessário)",
   "history.file.copy": "Copiar conteúdo",
+  "history.file.content": "Conteúdo da versão",
   "history.file.copied": "Conteúdo copiado",
   "history.file.saveLocal": "Salvar como arquivo local…",
   "history.file.savedLocal": "Versão salva como arquivo local"
