@@ -67,5 +67,15 @@
   "fmEditor.keptUnsaved": "Connection lost while editing {path}. Your unsaved changes are kept and the editor reopens after reconnecting.",
   "fmEditor.sudoPrompt": "Permission denied. Save with sudo?",
   "fmEditor.sudoPasswordPlaceholder": "sudo password (optional)",
-  "fmEditor.saveWithSudo": "Save with sudo"
+  "fmEditor.saveWithSudo": "Save with sudo",
+  "fmEditor.switchExternalTitle": "Close the built-in editor and open this file in the external editor",
+  "fmEditor.switchUnsaved": "You have unsaved changes. Save them before opening the file in the external editor?",
+  "fmEditor.saveAndSwitch": "Save and switch",
+  "fmEditor.discardAndSwitch": "Discard and switch",
+  "fmEditor.openWithTitle": "Open with",
+  "fmEditor.openWithBuiltin": "Built-in editor",
+  "fmEditor.openWithExternal": "External editor",
+  "fmEditor.openWithUnsupported": "External editing isn't available for {protocol} yet.",
+  "fmEditor.openWithRemember": "Remember my choice",
+  "fmEditor.openWithRememberHelp": "You can change it later in Settings → Files & Transfers."
 }

@@ -5,5 +5,6 @@
   "externalEdit.openFailed": "تعذّر الفتح في المحرر الخارجي: {error}",
   "externalEdit.stopFailed": "تعذّر الإيقاف: {error}",
   "externalEdit.blocked": "تغيّر {name} على الخادم. توقف الرفع التلقائي: اكتب فوق نسخة الخادم أو أوقف التحرير.",
-  "externalEdit.overwriteFailed": "تعذّرت الكتابة فوق الملف: {error}"
+  "externalEdit.overwriteFailed": "تعذّرت الكتابة فوق الملف: {error}",
+  "externalEdit.unavailable": "التحرير الخارجي غير متاح بعد لـ {protocol}؛ فُتح الملف في المحرر المدمج."
 }

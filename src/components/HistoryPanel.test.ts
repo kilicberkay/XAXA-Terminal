@@ -273,6 +273,19 @@ const CASES: Record<string, Case> = {
     done: () => expect([settings.theme, settings.cursorBlink, settings.fontSize]).toEqual(["light", false, 14]),
     notDone: () => expect([settings.theme, settings.cursorBlink]).toEqual(["dark", true]),
   },
+  settingsOpenWith: {
+    button: "Restore: 1 setting changed",
+    events: () => {
+      settings.remoteOpenWith = "external";
+      const before = { ...JSON.parse(JSON.stringify(settings)), remoteOpenWith: "ask" };
+      return [ev("settings.change", "", { target: "remoteOpenWith", count: 1, restore: { kind: "settings", before } })];
+    },
+    shows: ["These settings go back to their earlier values:"],
+    // Label and values are the ones Settings shows
+    rows: ["Open remote files with: External editor → Ask every time"],
+    done: () => expect(settings.remoteOpenWith).toBe("ask"),
+    notDone: () => expect(settings.remoteOpenWith).toBe("external"),
+  },
   tab: {
     button: "Restore: Tab closed: bash",
     events: () => {

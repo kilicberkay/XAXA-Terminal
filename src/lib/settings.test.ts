@@ -30,6 +30,7 @@ const DEFAULTS = {
   shortcuts: {},
   sidePanelWidth: 300,
   externalEditor: "",
+  remoteOpenWith: "internal",
   autoLockMinutes: 15,
   contentProtection: false,
   closeToTray: true,
@@ -113,6 +114,7 @@ describe("loading", () => {
       shortcuts: { newTab: "Ctrl+Shift+N", fontBigger: "Ctrl+F5" },
       sidePanelWidth: 500,
       externalEditor: "code --wait",
+      remoteOpenWith: "ask",
       autoLockMinutes: 0,
       contentProtection: true,
       closeToTray: false,
@@ -250,6 +252,12 @@ describe("loading", () => {
     ["keepFileVersions", "false", true],
     ["keepFileVersions", 0, true],
     ["keepFileVersions", false, false],
+    ["remoteOpenWith", "external", "external"],
+    ["remoteOpenWith", "ask", "ask"],
+    ["remoteOpenWith", "internal", "internal"],
+    ["remoteOpenWith", "vim", "internal"],
+    ["remoteOpenWith", true, "internal"],
+    ["remoteOpenWith", null, "internal"],
     ["rightClickPaste", "true", false],
     ["programTabTitle", "true", false],
     ["ctrlCopyPaste", "yes", false],
@@ -442,6 +450,27 @@ describe("export, import and reset", () => {
     // Restoring a change from History is not an import: everything applies
     m.applySettings({ externalEditor: "vim", autoLockMinutes: 0, contentProtection: false });
     expect(m.settings).toMatchObject({ externalEditor: "vim", autoLockMinutes: 0, contentProtection: false });
+  });
+
+  it("remoteOpenWith is exported and imported like other settings (not kept on import)", async () => {
+    const m = await load({ remoteOpenWith: "external" });
+    const file = m.exportSettings();
+    expect(JSON.parse(file).settings.remoteOpenWith).toBe("external");
+    m.settings.remoteOpenWith = "internal";
+    expect(m.importSettings(file)).toBe(true);
+    expect(m.settings.remoteOpenWith).toBe("external");
+    const other = (v: unknown) => JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings: { remoteOpenWith: v } });
+    expect(m.importSettings(other("ask"))).toBe(true);
+    expect(m.settings.remoteOpenWith).toBe("ask");
+    // Invalid in a file: the default
+    expect(m.importSettings(other("launch"))).toBe(true);
+    expect(m.settings.remoteOpenWith).toBe("internal");
+    // Missing in a file: the current value stays
+    m.settings.remoteOpenWith = "external";
+    expect(m.importSettings(JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings: { fontSize: 15 } }))).toBe(true);
+    expect(m.settings.remoteOpenWith).toBe("external");
+    m.resetSettings();
+    expect(m.settings.remoteOpenWith).toBe("internal");
   });
 
   it("reset restores every default", async () => {

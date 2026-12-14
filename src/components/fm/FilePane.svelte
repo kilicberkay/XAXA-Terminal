@@ -17,7 +17,7 @@
   import { onDestroy, tick, untrack, type Snippet } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { api, type FileEntry } from "../../lib/api";
-  import { openExternal } from "../../lib/externalEdits.svelte";
+  import { noteExternalUnavailable, openExternal } from "../../lib/externalEdits.svelte";
   import { isRtl, locale, t } from "../../lib/i18n.svelte";
   import { settings } from "../../lib/settings.svelte";
   import { copyText, errorText, toast } from "../../lib/toast.svelte";
@@ -31,6 +31,7 @@
   import ContextMenu, { type MenuItem } from "../ContextMenu.svelte";
   import RemoteFind from "./RemoteFind.svelte";
   import TextEditor from "./TextEditor.svelte";
+  import OpenWithDialog from "./OpenWithDialog.svelte";
   import { fileCapabilities, remoteFs, type FileProtocol } from "./capabilities";
   import { caseInsensitiveLocal, crumbStart, decide, extOf, formatSize, isWinPath, joinPath, nameMatcher, parentPath, rwx, type Decision } from "./util";
   import type { OverwritePolicy } from "../../lib/settings.svelte";
@@ -559,7 +560,7 @@
     if (e.kind === "dir") return void navigate(e.path);
     if (e.kind === "symlink" && (await navigate(e.path, { quiet: true }))) return;
     if (remote && caps.canReadBytes && imageMime(e.name)) void openPreview(e);
-    else if (remote) openEditor(e);
+    else if (remote) openRemote(e);
     else if (!remote && e.kind === "file") {
       api.externalEditLocal(e.path, settings.externalEditor || null).catch((err) => toast(errorText(err), "error"));
     }
@@ -1361,6 +1362,29 @@
     editOpen = true;
   }
 
+  // Double-click / Enter on a remote file: the remoteOpenWith setting picks the editor
+  let openWith = $state<FileEntry | null>(null);
+  let openWithOpen = $state(false);
+  function openRemote(e: FileEntry) {
+    const how = settings.remoteOpenWith;
+    if (how === "ask") {
+      openWith = e;
+      openWithOpen = true;
+    } else if (how === "external" && caps.canExternalEdit) void openExternal(connId, e.path);
+    else {
+      if (how === "external") noteExternalUnavailable(connId, protocol);
+      openEditor(e);
+    }
+  }
+  function chooseOpenWith(how: "internal" | "external", remember: boolean) {
+    const e = openWith;
+    openWith = null;
+    if (!e) return;
+    if (remember) settings.remoteOpenWith = how;
+    if (how === "external" && caps.canExternalEdit) void openExternal(connId, e.path);
+    else openEditor(e);
+  }
+
   // --- Drag and drop (with pointer events) ---
   // No HTML5 DnD: Tauri's file drop support disables it on Windows (WebView2).
   // Dropping on the other pane: an "fmdrop" event is sent to the target pane, which calls its own ondropfrom.
@@ -2093,6 +2117,7 @@
   </Modal>
 {/if}
 {#if remote}
+  <OpenWithDialog bind:open={openWithOpen} name={openWith?.name ?? ""} {protocol} canExternal={caps.canExternalEdit} onchoose={chooseOpenWith} />
   <TextEditor
     bind:open={editOpen}
     {connId}

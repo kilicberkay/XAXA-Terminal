@@ -5,5 +5,6 @@
   "externalEdit.openFailed": "Harici düzenleyicide açılamadı: {error}",
   "externalEdit.stopFailed": "Durdurulamadı: {error}",
   "externalEdit.blocked": "{name} sunucuda değişti. Otomatik yükleme durdu: sunucudaki kopyanın üzerine yazın veya düzenlemeyi bitirin.",
-  "externalEdit.overwriteFailed": "Üzerine yazılamadı: {error}"
+  "externalEdit.overwriteFailed": "Üzerine yazılamadı: {error}",
+  "externalEdit.unavailable": "{protocol} için harici düzenleme henüz kullanılamıyor; dosya yerleşik düzenleyicide açıldı."
 }

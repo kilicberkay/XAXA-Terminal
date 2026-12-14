@@ -69,5 +69,15 @@
   "fmEditor.keptUnsaved": "Connexion perdue pendant la modification de {path}. Vos modifications non enregistrées sont conservées et l'éditeur se rouvrira après la reconnexion.",
   "fmEditor.sudoPrompt": "Permission refusée. Enregistrer avec sudo ?",
   "fmEditor.sudoPasswordPlaceholder": "Mot de passe sudo (facultatif)",
-  "fmEditor.saveWithSudo": "Enregistrer avec sudo"
+  "fmEditor.saveWithSudo": "Enregistrer avec sudo",
+  "fmEditor.switchExternalTitle": "Fermer l'éditeur intégré et ouvrir ce fichier dans l'éditeur externe",
+  "fmEditor.switchUnsaved": "Des modifications ne sont pas enregistrées. Les enregistrer avant d'ouvrir le fichier dans l'éditeur externe ?",
+  "fmEditor.saveAndSwitch": "Enregistrer et basculer",
+  "fmEditor.discardAndSwitch": "Abandonner et basculer",
+  "fmEditor.openWithTitle": "Ouvrir avec",
+  "fmEditor.openWithBuiltin": "Éditeur intégré",
+  "fmEditor.openWithExternal": "Éditeur externe",
+  "fmEditor.openWithUnsupported": "L'édition externe n'est pas encore disponible pour {protocol}.",
+  "fmEditor.openWithRemember": "Mémoriser mon choix",
+  "fmEditor.openWithRememberHelp": "Vous pourrez le modifier dans Paramètres → Fichiers et transferts."
 }

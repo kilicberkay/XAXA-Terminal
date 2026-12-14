@@ -65,5 +65,15 @@
   "fmEditor.keptUnsaved": "{path} düzenlenirken bağlantı koptu. Kaydedilmemiş değişikliklerin saklandı; yeniden bağlanınca düzenleyici tekrar açılır.",
   "fmEditor.sudoPrompt": "İzin reddedildi. sudo ile kaydedilsin mi?",
   "fmEditor.sudoPasswordPlaceholder": "sudo parolası (isteğe bağlı)",
-  "fmEditor.saveWithSudo": "sudo ile kaydet"
+  "fmEditor.saveWithSudo": "sudo ile kaydet",
+  "fmEditor.switchExternalTitle": "Yerleşik düzenleyiciyi kapat ve bu dosyayı harici düzenleyicide aç",
+  "fmEditor.switchUnsaved": "Kaydedilmemiş değişiklikler var. Dosyayı harici düzenleyicide açmadan önce kaydedilsin mi?",
+  "fmEditor.saveAndSwitch": "Kaydet ve geç",
+  "fmEditor.discardAndSwitch": "Vazgeç ve geç",
+  "fmEditor.openWithTitle": "Şununla aç",
+  "fmEditor.openWithBuiltin": "Yerleşik düzenleyici",
+  "fmEditor.openWithExternal": "Harici düzenleyici",
+  "fmEditor.openWithUnsupported": "{protocol} için harici düzenleme henüz kullanılamıyor.",
+  "fmEditor.openWithRemember": "Seçimimi hatırla",
+  "fmEditor.openWithRememberHelp": "Daha sonra Ayarlar → Dosyalar ve Aktarımlar bölümünden değiştirebilirsiniz."
 }

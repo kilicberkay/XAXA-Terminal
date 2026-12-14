@@ -5,5 +5,6 @@
   "externalEdit.openFailed": "Não foi possível abrir no editor externo: {error}",
   "externalEdit.stopFailed": "Não foi possível parar: {error}",
   "externalEdit.blocked": "{name} mudou no servidor. O envio automático foi interrompido: sobrescreva a cópia do servidor ou pare de editar.",
-  "externalEdit.overwriteFailed": "Não foi possível sobrescrever: {error}"
+  "externalEdit.overwriteFailed": "Não foi possível sobrescrever: {error}",
+  "externalEdit.unavailable": "A edição externa ainda não está disponível para {protocol}; aberto no editor integrado."
 }

@@ -75,5 +75,15 @@
   "fmEditor.keptUnsaved": "انقطع الاتصال أثناء تحرير {path}. تم الاحتفاظ بتغييراتك غير المحفوظة وسيُعاد فتح المحرر بعد إعادة الاتصال.",
   "fmEditor.sudoPrompt": "تم رفض الإذن. هل تريد الحفظ باستخدام sudo؟",
   "fmEditor.sudoPasswordPlaceholder": "كلمة مرور sudo (اختياري)",
-  "fmEditor.saveWithSudo": "الحفظ باستخدام sudo"
+  "fmEditor.saveWithSudo": "الحفظ باستخدام sudo",
+  "fmEditor.switchExternalTitle": "إغلاق المحرر المدمج وفتح هذا الملف في المحرر الخارجي",
+  "fmEditor.switchUnsaved": "لديك تغييرات غير محفوظة. هل تريد حفظها قبل فتح الملف في المحرر الخارجي؟",
+  "fmEditor.saveAndSwitch": "حفظ والتبديل",
+  "fmEditor.discardAndSwitch": "تجاهل والتبديل",
+  "fmEditor.openWithTitle": "فتح باستخدام",
+  "fmEditor.openWithBuiltin": "المحرر المدمج",
+  "fmEditor.openWithExternal": "المحرر الخارجي",
+  "fmEditor.openWithUnsupported": "التحرير الخارجي غير متاح بعد لـ {protocol}.",
+  "fmEditor.openWithRemember": "تذكّر اختياري",
+  "fmEditor.openWithRememberHelp": "يمكنك تغييره لاحقًا من الإعدادات ← الملفات والنقل."
 }

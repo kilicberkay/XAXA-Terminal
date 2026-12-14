@@ -5,5 +5,6 @@
   "externalEdit.openFailed": "Couldn't open in external editor: {error}",
   "externalEdit.stopFailed": "Couldn't stop: {error}",
   "externalEdit.blocked": "{name} changed on the server. Automatic upload stopped: overwrite the server copy or stop editing.",
-  "externalEdit.overwriteFailed": "Couldn't overwrite: {error}"
+  "externalEdit.overwriteFailed": "Couldn't overwrite: {error}",
+  "externalEdit.unavailable": "External editing isn't available for {protocol} yet; opened in the built-in editor."
 }

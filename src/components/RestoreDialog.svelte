@@ -34,6 +34,8 @@
 
   /** Fields whose label key is not `prefix.key` */
   const LABELS: Record<string, string> = { expectRules: "profile.expectTitle", execute: "snippets.executeOnEnter" };
+  /** Fields whose values have labels: `<prefix>.<value>` */
+  const VALUES: Record<string, string> = { remoteOpenWith: "settings.openWith" };
 
   /** Values that mean "not set" compare equal */
   const norm = (v: unknown): unknown => (v === undefined || v === "" || v === false || (Array.isArray(v) && !v.length) ? null : v);
@@ -51,7 +53,8 @@
         const key = LABELS[k] ?? `${prefix}.${k}`;
         const label = has(key) ? t(key) : k;
         if ((hide && HIDDEN.test(k)) || !scalar(norm(a[k])) || !scalar(norm(b[k]))) return { key: k, label };
-        return { key: k, label, from: fmt(a[k]), to: fmt(b[k]) };
+        const value = (v: unknown): string => (VALUES[k] && has(`${VALUES[k]}.${v}`) ? t(`${VALUES[k]}.${v}`) : fmt(v));
+        return { key: k, label, from: value(a[k]), to: value(b[k]) };
       });
   }
 

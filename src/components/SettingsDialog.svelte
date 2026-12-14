@@ -26,6 +26,7 @@
     MAX_EDITOR_LEN,
     MAX_LIMIT_KBPS,
     OVERWRITE_POLICIES,
+    REMOTE_OPEN_WITH,
     resetSettings,
     setTheme,
     settings,
@@ -126,7 +127,7 @@
       icon: "folder",
       label: () => t("settings.catFiles"),
       keywords: () =>
-        `${t("settings.catFiles")} ${t("settings.files")} ${t("settings.externalEditor")} ${t("settings.fileVersions")} ${t("settings.keepFileVersions")} ${t("settings.clearVersions")} ${t("settingsTransfer.title")} ${t("settingsTransfer.parallel")} ${t("settingsTransfer.limitDown")} ${t("settingsTransfer.limitUp")} ${t("settingsTransfer.overwrite")} ${t("settingsTransfer.confirmTransfer")} editor versions history undo transfer speed download upload overwrite`,
+        `${t("settings.catFiles")} ${t("settings.files")} ${t("settings.externalEditor")} ${t("settings.remoteOpenWith")} ${t("settings.fileVersions")} ${t("settings.keepFileVersions")} ${t("settings.clearVersions")} ${t("settingsTransfer.title")} ${t("settingsTransfer.parallel")} ${t("settingsTransfer.limitDown")} ${t("settingsTransfer.limitUp")} ${t("settingsTransfer.overwrite")} ${t("settingsTransfer.confirmTransfer")} editor versions history undo transfer speed download upload overwrite`,
     },
     {
       id: "security",
@@ -1024,6 +1025,15 @@
                 <button type="button" class="btn shrink-0" onclick={browseEditor}>{t("settings.browse")}</button>
               </div>
               <p id="st-editor-help" class="help">{t("settings.externalEditorHelp")}</p>
+            </div>
+            <div>
+              <label class="label" for="st-openWith">{t("settings.remoteOpenWith")}</label>
+              <select id="st-openWith" class="field w-72 max-w-full" aria-describedby="st-openWith-help" bind:value={settings.remoteOpenWith}>
+                {#each REMOTE_OPEN_WITH as w (w)}
+                  <option value={w}>{t(`settings.openWith.${w}`)}</option>
+                {/each}
+              </select>
+              <p id="st-openWith-help" class="help">{t("settings.remoteOpenWithHelp")}</p>
             </div>
           </section>
 

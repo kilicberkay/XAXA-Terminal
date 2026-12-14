@@ -69,5 +69,15 @@
   "fmEditor.keptUnsaved": "Se perdió la conexión mientras editabas {path}. Tus cambios sin guardar se conservan y el editor se volverá a abrir al reconectar.",
   "fmEditor.sudoPrompt": "Permiso denegado. ¿Guardar con sudo?",
   "fmEditor.sudoPasswordPlaceholder": "Contraseña de sudo (opcional)",
-  "fmEditor.saveWithSudo": "Guardar con sudo"
+  "fmEditor.saveWithSudo": "Guardar con sudo",
+  "fmEditor.switchExternalTitle": "Cerrar el editor integrado y abrir este archivo en el editor externo",
+  "fmEditor.switchUnsaved": "Hay cambios sin guardar. ¿Guardarlos antes de abrir el archivo en el editor externo?",
+  "fmEditor.saveAndSwitch": "Guardar y cambiar",
+  "fmEditor.discardAndSwitch": "Descartar y cambiar",
+  "fmEditor.openWithTitle": "Abrir con",
+  "fmEditor.openWithBuiltin": "Editor integrado",
+  "fmEditor.openWithExternal": "Editor externo",
+  "fmEditor.openWithUnsupported": "La edición externa aún no está disponible para {protocol}.",
+  "fmEditor.openWithRemember": "Recordar mi elección",
+  "fmEditor.openWithRememberHelp": "Puedes cambiarlo más tarde en Ajustes → Archivos y transferencias."
 }

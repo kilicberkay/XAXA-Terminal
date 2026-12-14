@@ -65,5 +65,15 @@
   "fmEditor.keptUnsaved": "编辑 {path} 时连接已断开。未保存的更改已保留，重新连接后编辑器会重新打开。",
   "fmEditor.sudoPrompt": "权限被拒绝。是否使用 sudo 保存？",
   "fmEditor.sudoPasswordPlaceholder": "sudo 密码（可选）",
-  "fmEditor.saveWithSudo": "使用 sudo 保存"
+  "fmEditor.saveWithSudo": "使用 sudo 保存",
+  "fmEditor.switchExternalTitle": "关闭内置编辑器并在外部编辑器中打开此文件",
+  "fmEditor.switchUnsaved": "有未保存的更改。在外部编辑器中打开文件前先保存吗？",
+  "fmEditor.saveAndSwitch": "保存并切换",
+  "fmEditor.discardAndSwitch": "放弃并切换",
+  "fmEditor.openWithTitle": "打开方式",
+  "fmEditor.openWithBuiltin": "内置编辑器",
+  "fmEditor.openWithExternal": "外部编辑器",
+  "fmEditor.openWithUnsupported": "{protocol} 暂不支持外部编辑。",
+  "fmEditor.openWithRemember": "记住我的选择",
+  "fmEditor.openWithRememberHelp": "之后可在 设置 → 文件与传输 中更改。"
 }

@@ -71,5 +71,15 @@
   "fmEditor.keptUnsaved": "Соединение потеряно во время редактирования {path}. Несохранённые изменения сохранены; редактор откроется снова после переподключения.",
   "fmEditor.sudoPrompt": "Отказано в доступе. Сохранить через sudo?",
   "fmEditor.sudoPasswordPlaceholder": "Пароль sudo (необязательно)",
-  "fmEditor.saveWithSudo": "Сохранить через sudo"
+  "fmEditor.saveWithSudo": "Сохранить через sudo",
+  "fmEditor.switchExternalTitle": "Закрыть встроенный редактор и открыть этот файл во внешнем редакторе",
+  "fmEditor.switchUnsaved": "Есть несохранённые изменения. Сохранить их перед открытием файла во внешнем редакторе?",
+  "fmEditor.saveAndSwitch": "Сохранить и переключиться",
+  "fmEditor.discardAndSwitch": "Отменить и переключиться",
+  "fmEditor.openWithTitle": "Открыть в",
+  "fmEditor.openWithBuiltin": "Встроенный редактор",
+  "fmEditor.openWithExternal": "Внешний редактор",
+  "fmEditor.openWithUnsupported": "Внешнее редактирование для {protocol} пока недоступно.",
+  "fmEditor.openWithRemember": "Запомнить выбор",
+  "fmEditor.openWithRememberHelp": "Это можно изменить позже в разделе Настройки → Файлы и передача."
 }

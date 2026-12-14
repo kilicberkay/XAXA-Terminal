@@ -5,5 +5,6 @@
   "externalEdit.openFailed": "Не удалось открыть во внешнем редакторе: {error}",
   "externalEdit.stopFailed": "Не удалось остановить: {error}",
   "externalEdit.blocked": "{name} изменён на сервере. Автозагрузка остановлена: перезапишите копию на сервере или прекратите редактирование.",
-  "externalEdit.overwriteFailed": "Не удалось перезаписать: {error}"
+  "externalEdit.overwriteFailed": "Не удалось перезаписать: {error}",
+  "externalEdit.unavailable": "Внешнее редактирование для {protocol} пока недоступно; файл открыт во встроенном редакторе."
 }

@@ -67,5 +67,15 @@
   "fmEditor.keptUnsaved": "Verbindung beim Bearbeiten von {path} verloren. Ihre ungespeicherten Änderungen bleiben erhalten; der Editor öffnet sich nach dem erneuten Verbinden wieder.",
   "fmEditor.sudoPrompt": "Zugriff verweigert. Mit sudo speichern?",
   "fmEditor.sudoPasswordPlaceholder": "sudo-Passwort (optional)",
-  "fmEditor.saveWithSudo": "Mit sudo speichern"
+  "fmEditor.saveWithSudo": "Mit sudo speichern",
+  "fmEditor.switchExternalTitle": "Integrierten Editor schließen und diese Datei im externen Editor öffnen",
+  "fmEditor.switchUnsaved": "Es gibt ungespeicherte Änderungen. Vor dem Öffnen im externen Editor speichern?",
+  "fmEditor.saveAndSwitch": "Speichern und wechseln",
+  "fmEditor.discardAndSwitch": "Verwerfen und wechseln",
+  "fmEditor.openWithTitle": "Öffnen mit",
+  "fmEditor.openWithBuiltin": "Integrierter Editor",
+  "fmEditor.openWithExternal": "Externer Editor",
+  "fmEditor.openWithUnsupported": "Externes Bearbeiten ist für {protocol} noch nicht verfügbar.",
+  "fmEditor.openWithRemember": "Auswahl merken",
+  "fmEditor.openWithRememberHelp": "Sie können das später unter Einstellungen → Dateien & Übertragungen ändern."
 }
