@@ -4,6 +4,7 @@
 //! `xauth generate … untrusted` (X SECURITY extension), so remote apps cannot read other windows or keystrokes.
 use std::collections::HashSet;
 use std::ffi::OsStr;
+#[cfg(unix)]
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

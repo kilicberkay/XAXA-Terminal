@@ -3393,7 +3393,6 @@ async fn sftp_remote_copy_between_servers() {
 }
 
 /// The path the remote shell sees: on the in-process server the SFTP root is the real dir `<root>`; on the external server it is the same path.
-#[cfg(unix)]
 fn exec_path(b: &Backend, p: &str) -> String {
     match &b.server {
         Some(srv) => format!("{}{p}", srv.root.to_string_lossy().trim_end_matches('/')),
