@@ -32,6 +32,12 @@ fn listed(id: &str) -> bool {
         .any(|f| serde_json::to_value(f).unwrap()["id"] == id)
 }
 
+fn traffic(id: &str) -> Value {
+    let list = serde_json::to_value(forward::forward_list(app().state()).unwrap()).unwrap();
+    let active = list.as_array().unwrap().iter().find(|f| f["id"] == id);
+    active.unwrap()["traffic"].clone()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn forward_bind_errors_and_port_reuse() {
@@ -194,14 +200,11 @@ async fn socks5_edge_cases() {
             .unwrap();
         assert_eq!(&response, expected);
         echo_round_trip(&mut http, b"connect").await;
-        let list = serde_json::to_value(forward::forward_list(app().state()).unwrap()).unwrap();
-        let active = list
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|f| f["id"] == id)
-            .unwrap();
-        assert_eq!(active["traffic"], json!([7, 7]));
+        // The relay bumps a counter after the write, so the echo can arrive before the count does.
+        wait_until("tunnel traffic counters reach [7, 7]", || {
+            traffic(&id) == json!([7, 7])
+        })
+        .await;
         let ok = [5u8, 0];
 
         let mut domain = vec![9u8];
