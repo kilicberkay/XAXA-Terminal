@@ -564,7 +564,7 @@
     <!-- A load error shows the same action in the body -->
     {#if caps.canExternalEdit && !loadError}
       <button type="button" class="btn btn-sm" title={t("fmEditor.switchExternalTitle")} onclick={requestSwitch}>
-        <Icon name="file" size={14} /> {t("fmMenu.openExternal")}
+        <Icon name="file" size={14} /> <span class="max-sm:sr-only">{t("fmMenu.openExternal")}</span>
       </button>
     {/if}
     <button type="button" class="btn-icon" aria-label={t("fmEditor.close")} title={t("fmEditor.closeTitle")} onclick={requestClose}>
@@ -574,7 +574,7 @@
 
   {#if saveConflict}
     <div class="flex flex-wrap items-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-sm text-warn-fg" role="alert">
-      <span class="flex-1">{t("fmEditor.conflict")}</span>
+      <span class="min-w-48 flex-1">{t("fmEditor.conflict")}</span>
       <button type="button" class="btn btn-ghost btn-sm" onclick={() => (saveConflict = false)}>{t("common.cancel")}</button>
       <button type="button" class="btn btn-sm" onclick={() => void load()}>{t("fmEditor.reload")}</button>
       <button type="button" class="btn btn-danger btn-sm" onclick={() => void save(true)}>{t("fmEditor.overwrite")}</button>
@@ -587,7 +587,7 @@
       role="alert"
       onsubmit={(e) => void saveWithSudo(e)}
     >
-      <span class="flex-1">
+      <span class="min-w-48 flex-1">
         {sudoError ?? t("fmEditor.sudoPrompt")}
       </span>
       <input
@@ -618,7 +618,7 @@
 
   {#if confirmClose}
     <div class="flex flex-wrap items-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-sm text-warn-fg" role="alert">
-      <span class="flex-1">{t("fmEditor.unsavedChanges")}</span>
+      <span class="min-w-48 flex-1">{t("fmEditor.unsavedChanges")}</span>
       <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmClose = false)}>{t("common.cancel")}</button>
       <button type="button" class="btn btn-danger btn-sm" onclick={() => (open = false)}>{t("fmEditor.closeWithoutSaving")}</button>
       <button type="button" class="btn btn-primary btn-sm" onclick={async () => (await save()) && (open = false)}>{t("fmEditor.saveAndClose")}</button>
@@ -627,7 +627,7 @@
 
   {#if confirmSwitch}
     <div class="flex flex-wrap items-center gap-2 border-b border-warn-line bg-warn-soft px-4 py-2 text-sm text-warn-fg" role="alert">
-      <span class="flex-1">{t("fmEditor.switchUnsaved")}</span>
+      <span class="min-w-48 flex-1">{t("fmEditor.switchUnsaved")}</span>
       <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmSwitch = false)}>{t("common.cancel")}</button>
       <button type="button" class="btn btn-danger btn-sm" onclick={handleOpenExternal}>{t("fmEditor.discardAndSwitch")}</button>
       <button type="button" class="btn btn-primary btn-sm" disabled={saving} onclick={() => void saveAndSwitch()}>{t("fmEditor.saveAndSwitch")}</button>

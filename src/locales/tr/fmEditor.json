@@ -33,7 +33,7 @@
   "fmEditor.extBlocked": "Sunucuda değişti, yükleme durdu",
   "fmEditor.extOverwrite": "Sunucudakinin üzerine yaz",
   "fmEditor.extOverwriteLabel": "{name} dosyasının sunucudaki kopyasının üzerine yaz",
-  "fmEditor.extOverwriteConfirm": "Sunucudaki kopya, siz açtıktan sonra değişti. Yerel kopyanızla değiştirilsin mi? Sunucuda yapılan değişiklikler kaybolur.",
+  "fmEditor.extOverwriteConfirm": "Sunucudaki kopya, sen açtıktan sonra değişti. Yerel kopyanla değiştirilsin mi? Sunucuda yapılan değişiklikler kaybolur.",
   "fmEditor.extStopEditing": "Düzenlemeyi bitir",
   "fmEditor.reviewOpen": "İnceleyerek düzenle",
   "fmEditor.reviewInspect": "Değişiklikleri incele",
@@ -69,11 +69,11 @@
   "fmEditor.switchExternalTitle": "Yerleşik düzenleyiciyi kapat ve bu dosyayı harici düzenleyicide aç",
   "fmEditor.switchUnsaved": "Kaydedilmemiş değişiklikler var. Dosyayı harici düzenleyicide açmadan önce kaydedilsin mi?",
   "fmEditor.saveAndSwitch": "Kaydet ve geç",
-  "fmEditor.discardAndSwitch": "Vazgeç ve geç",
+  "fmEditor.discardAndSwitch": "Kaydetmeden geç",
   "fmEditor.openWithTitle": "Şununla aç",
   "fmEditor.openWithBuiltin": "Yerleşik düzenleyici",
   "fmEditor.openWithExternal": "Harici düzenleyici",
   "fmEditor.openWithUnsupported": "{protocol} için harici düzenleme henüz kullanılamıyor.",
   "fmEditor.openWithRemember": "Seçimimi hatırla",
-  "fmEditor.openWithRememberHelp": "Daha sonra Ayarlar → Dosyalar ve Aktarımlar bölümünden değiştirebilirsiniz."
+  "fmEditor.openWithRememberHelp": "Daha sonra Ayarlar → Dosyalar ve Aktarımlar bölümünden değiştirebilirsin."
 }

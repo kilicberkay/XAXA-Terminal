@@ -36,7 +36,7 @@
   "settings.systemDefault": "Sistem varsayılanı",
   "settings.browse": "Gözat",
   "settings.externalEditorHelp": "Uzak dosyaları açan komut veya yol. Boşsa sistem varsayılanı. ör. code",
-  "settings.remoteOpenWith": "Uzak dosyaları şununla aç",
+  "settings.remoteOpenWith": "Uzak dosyalar için düzenleyici",
   "settings.remoteOpenWithHelp": "Çift tıklama ve Enter için geçerlidir. Harici düzenleme SFTP üzerinden kullanılabilir; diğer protokoller yerleşik düzenleyicide açılır.",
   "settings.openWith.internal": "Yerleşik düzenleyici",
   "settings.openWith.external": "Harici düzenleyici",
@@ -198,7 +198,7 @@
   "settings.desktopIdleDisconnect": "Bağlantıyı kes",
   "settings.fileVersions": "Dosya sürümleri",
   "settings.keepFileVersions": "Dosya sürümlerini sakla",
-  "settings.keepFileVersionsHelp": "Yerleşik düzenleyicide kaydedilen uzak dosyaların önceki içeriği saklanır; düzenleme Geçmiş'ten geri alınabilir. Şifreli, yalnızca bu cihazda, 30 gün boyunca. Kapatmak mevcut sürümleri silmez.",
+  "settings.keepFileVersionsHelp": "Yerleşik veya harici düzenleyicide kaydedilen uzak dosyaların önceki içeriği saklanır; düzenleme Geçmiş'ten geri alınabilir. Şifreli, yalnızca bu cihazda, 30 gün boyunca. Kapatmak mevcut sürümleri silmez.",
   "settings.fileVersionsCount": {
     "one": "{count} sürüm, {size}",
     "other": "{count} sürüm, {size}"

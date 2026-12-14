@@ -198,7 +198,7 @@
   "settings.desktopIdleDisconnect": "断开会话",
   "settings.fileVersions": "文件版本",
   "settings.keepFileVersions": "保留文件版本",
-  "settings.keepFileVersionsHelp": "在内置编辑器中保存的远程文件会保留之前的内容，以便从历史记录中撤销修改。已加密，仅保存在此设备上，保留 30 天。关闭此选项不会删除已有版本。",
+  "settings.keepFileVersionsHelp": "在内置或外部编辑器中保存的远程文件会保留之前的内容，以便从历史记录中撤销修改。已加密，仅保存在此设备上，保留 30 天。关闭此选项不会删除已有版本。",
   "settings.fileVersionsCount": {
     "other": "{count} 个版本，{size}"
   },
