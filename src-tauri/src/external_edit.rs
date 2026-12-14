@@ -1586,6 +1586,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_changed_server_copy_is_caught_before_the_upload_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("a.txt");
+        std::fs::write(&local, "mine\n").unwrap();
+        let mut baseline = content_of(b"base\n", true).await;
+        let theirs = fingerprint_of(b"theirs\n").await;
+        let mut started = false;
+        let r = checked_upload(
+            &mut baseline,
+            &local,
+            async || Ok(theirs),
+            async |_, _| {
+                started = true;
+                Ok(())
+            },
+        )
+        .await;
+        assert!(matches!(r, Ok(Upload::Conflict)));
+        assert!(!started, "nothing may be sent to a changed server copy");
+        assert_eq!(baseline.text.as_deref(), Some("base\n"));
+    }
+
+    #[tokio::test]
     async fn auto_upload_of_large_and_binary_files_checks_the_hash_without_capture() {
         let dir = tempfile::tempdir().unwrap();
         let local = dir.path().join("big.log");

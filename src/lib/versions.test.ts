@@ -127,6 +127,37 @@ describe("saves over a vault lock", () => {
     expect(puts()).toEqual([]);
   });
 
+  it("locked again while the kept saves are written: the rest waits for the next unlock of the same vault", async () => {
+    a.vaultLocked();
+    await v.recordVersion(save("s1", "a0", "a1"));
+    await v.recordVersion(save("s2", "b0", "b1", { path: "/srv/b" }));
+    await v.recordVersion(save("s3", "c0", "c1", { path: "/srv/c" }));
+    let n = 0;
+    a.io.handlers.versions_put = ({ version }) => (++n === 2 ? Promise.reject("err.vault.locked") : { ...(version as object), id: `v-${n}` });
+    await open("vault-a");
+    expect(puts().map((p) => p.sessionId)).toEqual(["s1", "s2"]);
+    a.vaultLocked();
+    await open("vault-a");
+    // s2 is retried with its texts, s3 follows; s1 is not written twice
+    expect(puts().map((p) => p.sessionId)).toEqual(["s1", "s2", "s2", "s3"]);
+    expect(puts()[2]).toEqual(save("s2", "b0", "b1", { path: "/srv/b" }));
+  });
+
+  it("a kept save the backend rejects (not locked) is reported and skipped; the others are still written", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    a.vaultLocked();
+    await v.recordVersion(save("s1", "a0", "a1"));
+    await v.recordVersion(save("s2", "b0", "b1", { path: "/srv/b" }));
+    let n = 0;
+    a.io.handlers.versions_put = ({ version }) => (++n === 1 ? Promise.reject("err.versions.invalid") : { ...(version as object), id: `v-${n}` });
+    await open("vault-a");
+    expect(puts().map((p) => p.sessionId)).toEqual(["s1", "s2"]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    a.vaultLocked();
+    await open("vault-a");
+    expect(puts()).toHaveLength(2);
+  });
+
   it("a vault reset drops them", async () => {
     a.vaultLocked();
     await v.recordVersion(save("s1", "v0", "v1"));

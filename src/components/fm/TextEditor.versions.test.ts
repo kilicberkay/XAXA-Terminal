@@ -229,6 +229,30 @@ describe.each(PROTOCOLS)("$name", (p) => {
     expect(puts(ipc)).toEqual([{ sessionId: expect.any(String), ...version("a=9\n", "a=2\n") }]);
     expect(fileEvents()).toHaveLength(1);
   });
+
+  it("CRLF + BOM, conflict, then Overwrite: written with CRLF and BOM; the version keeps the fresh raw server text", async () => {
+    const { ipc, server } = await setup(p, "﻿a=1\r\nb=1\r\n");
+    await editTo("a=2\nb=1\n");
+    server.text = "﻿a=9\r\nb=1\r\n";
+    await save(p);
+    expect(conflictShown()).toBe(true);
+    expect(puts(ipc)).toEqual([]);
+    await click("Overwrite");
+    if (p.sudo) await click("Save with sudo");
+    expect(server.text).toBe("﻿a=2\r\nb=1\r\n");
+    expect(puts(ipc)).toEqual([
+      { sessionId: expect.any(String), ...version("﻿a=9\r\nb=1\r\n", "﻿a=2\r\nb=1\r\n"), eol: "crlf", bom: true },
+    ]);
+    // A later save in the same session keeps the before of its first save
+    await editTo("a=3\nb=1\n");
+    await save(p);
+    expect(server.text).toBe("﻿a=3\r\nb=1\r\n");
+    expect(puts(ipc).map((v) => [v.before, v.after])).toEqual([
+      ["﻿a=9\r\nb=1\r\n", "﻿a=2\r\nb=1\r\n"],
+      ["﻿a=9\r\nb=1\r\n", "﻿a=3\r\nb=1\r\n"],
+    ]);
+    expect(fileEvents()).toHaveLength(1);
+  });
 });
 
 describe("pre-write read edge cases", () => {
