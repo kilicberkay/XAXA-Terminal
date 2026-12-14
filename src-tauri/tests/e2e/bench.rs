@@ -32,6 +32,15 @@ fn make_dataset(data: &Path) {
     ] {
         std::fs::write(data.join(name), pattern(len, len as u32)).unwrap();
     }
+    if env_or("XAXA_BENCH_CASES", "")
+        .split(',')
+        .any(|case| case == "rand-1G")
+    {
+        let mut file = std::fs::File::create(data.join("rand-1G")).unwrap();
+        for seed in 0..1024 {
+            file.write_all(&pattern(MIB, seed)).unwrap();
+        }
+    }
     let small = data.join("small1000");
     std::fs::create_dir_all(&small).unwrap();
     for i in 0..1000 {

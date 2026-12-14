@@ -3004,6 +3004,17 @@ pub async fn sftp_upload(
         } else {
             None
         };
+        let mut lanes = Vec::new();
+        if !folder && !resume && prog.total >= 64 * 1024 * 1024 && !ssh.conservative_sftp(conn)
+            && let Some(primary)=&slot {
+            for _ in 1..upload_lanes() {
+                let lane=upload_session(&ssh,st,conn,&s).await;
+                if Arc::ptr_eq(&primary.s,&lane.s) || lanes.iter().any(|other: &UploadSlot<'_>| Arc::ptr_eq(&other.s,&lane.s)) {
+                    break;
+                }
+                lanes.push(lane);
+            }
+        }
         let s = slot.as_ref().map_or_else(|| s.clone(), |u| u.s.clone());
         for (lp, rp, size) in seq_files {
             let current = lp.to_string_lossy();
@@ -3066,7 +3077,7 @@ pub async fn sftp_upload(
                 prog.emit(&current);
                 continue;
             }
-            let r = upload_file(&s, &target, meta, &mut src, *size, local_mtime, kept_mtime, resume, &mut prog, &current, &mut kept).await;
+            let r = upload_file(&s, &lanes, &target, meta, &mut src, *size, local_mtime, kept_mtime, resume, &mut prog, &current, &mut kept).await;
             // A file of a folder that cannot be written at the target is skipped; its part is of no use.
             if folder
                 && let Err(e) = &r
@@ -3502,7 +3513,7 @@ pub async fn sftp_remote_copy(
                 prog.emit(sp);
                 continue;
             }
-            let r = upload_file(&dst_s, &target, meta, &mut src_file, *size, src_mtime, kept_mtime, resume, &mut prog, sp, &mut kept).await;
+            let r = upload_file(&dst_s, &[], &target, meta, &mut src_file, *size, src_mtime, kept_mtime, resume, &mut prog, sp, &mut kept).await;
             // A file of a folder that cannot be written at the target is skipped; its part is of no use.
             if folder
                 && let Err(e) = &r
@@ -3663,10 +3674,65 @@ async fn completed_contents_match(
     Ok(equal)
 }
 
+fn upload_lanes() -> usize {
+    #[cfg(test)]
+    if let Ok(n) = std::env::var("XAXA_BENCH_LANES") {
+        return n.parse::<usize>().unwrap().clamp(1, UPLOAD_CHANNELS);
+    }
+    1
+}
+
+async fn striped_upload(
+    src: &mut (impl AsyncRead + Unpin),
+    primary: &mut russh_sftp::client::fs::File,
+    lanes: &[UploadSlot<'_>],
+    part: &str,
+    size: u64,
+    prog: &mut Progress<'_>,
+    current: &str,
+) -> CmdResult<()> {
+    let mut extra = Vec::new();
+    for lane in lanes {
+        if let Ok(file) = lane.s.open_with_flags(part, OpenFlags::WRITE).await {
+            extra.push(file);
+        }
+    }
+    let mut buffer = vec![0; CHUNK * (1 + extra.len())];
+    let mut offset = 0;
+    while offset < size {
+        prog.check()?;
+        let n = (size - offset).min(buffer.len() as u64) as usize;
+        src.read_exact(&mut buffer[..n]).await.map_err(io_err)?;
+        for block in buffer[..n].chunks(prog.limit.chunk()) {
+            prog.limit.take(block.len(), &prog.state).await?;
+        }
+        let writers = std::iter::once(&mut *primary).chain(extra.iter_mut());
+        let tasks = writers.zip(buffer[..n].chunks(CHUNK)).enumerate().map(
+            |(i, (file, bytes))| async move {
+                file.seek(std::io::SeekFrom::Start(offset + (i * CHUNK) as u64))
+                    .await
+                    .map_err(io_err)?;
+                file.write_all(bytes).await.map_err(io_err)
+            },
+        );
+        futures_util::future::try_join_all(tasks).await?;
+        offset += n as u64;
+        prog.add(n, current)?;
+    }
+    if src.read(&mut [0]).await.map_err(io_err)? != 0 {
+        return Err("err.fs.invalidPath".into());
+    }
+    for file in &mut extra {
+        file.shutdown().await.map_err(io_err)?;
+    }
+    Ok(())
+}
+
 /// The remote file is written to a temp part; the existing target stays in place until the final replace.
 #[allow(clippy::too_many_arguments)]
 async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
     s: &SftpSession,
+    lanes: &[UploadSlot<'_>],
     target: &str,
     meta: TargetMeta,
     src: &mut S,
@@ -3767,7 +3833,14 @@ async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
                 .await
                 .map_err(io_err)?;
             prog.done += offset;
-            pump(src, &mut f, prog, current, &mut part_valid).await?;
+            if lanes.is_empty() || existed || resume {
+                pump(src, &mut f, prog, current, &mut part_valid).await?;
+            } else {
+                // Parçanın uzunluğu yazılmamış aralıkları da kapsayabilir.
+                part_valid = false;
+                striped_upload(src, &mut f, lanes, &part, size, prog, current).await?;
+                part_valid = true;
+            }
             // fsync@openssh.com before the part replaces the target, like the local sync_all of a download; a
             // no-op on servers without the extension.
             f.flush().await.map_err(io_err)
