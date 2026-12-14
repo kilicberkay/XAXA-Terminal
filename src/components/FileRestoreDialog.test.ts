@@ -139,11 +139,19 @@ describe("history row", () => {
     expectAccessibleNames(container);
   });
 
+  it("a version that changed only line endings or the BOM shows no “+0 −0 lines”", async () => {
+    await setup({ v: version({ added: 0, removed: 0 }) });
+    expect(screen.getByText("File edited: app.conf")).toBeTruthy();
+    expect(screen.queryByText(/lines$/)).toBeNull();
+  });
+
   it("an evicted version: Restore disabled with “Version no longer kept”, no stats", async () => {
     const { ipc } = await setup({ handlers: { versions_list: () => [] } });
     const btn = screen.getByRole("button", { name: ROW }) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
     expect(btn.title).toBe("Version no longer kept");
+    // Also as text: a disabled button's tooltip is not reachable by keyboard
+    expect(screen.getByText("Version no longer kept")).toBeTruthy();
     expect(screen.queryByText("+3 −1 lines")).toBeNull();
     expect(ipc.called("versions_get")).toBe(false);
   });

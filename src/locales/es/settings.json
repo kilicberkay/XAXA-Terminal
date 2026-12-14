@@ -198,7 +198,7 @@
   "settings.desktopIdleDisconnect": "Desconectar sesión",
   "settings.fileVersions": "Versiones de archivos",
   "settings.keepFileVersions": "Guardar versiones de archivos",
-  "settings.keepFileVersionsHelp": "Los archivos remotos guardados en el editor integrado conservan su contenido anterior, para poder deshacer la edición desde el Historial. Cifradas, solo en este dispositivo, durante 30 días. Al desactivarlo se conservan las versiones existentes.",
+  "settings.keepFileVersionsHelp": "Los archivos remotos guardados en el editor integrado o externo conservan su contenido anterior, para poder deshacer la edición desde el Historial. Cifradas, solo en este dispositivo, durante 30 días. Al desactivarlo se conservan las versiones existentes.",
   "settings.fileVersionsCount": {
     "one": "{count} versión, {size}",
     "many": "{count} de versiones, {size}",

@@ -32,10 +32,44 @@
   // Never shown, even if an old entry holds them: vault secrets and free text that often carries one
   const HIDDEN = /secret|passw|passphrase|totp|token|embeddedKey|expectRules|startupCommand|proxyCommand/i;
 
-  /** Fields whose label key is not `prefix.key` */
-  const LABELS: Record<string, string> = { expectRules: "profile.expectTitle", execute: "snippets.executeOnEnter" };
-  /** Fields whose values have labels: `<prefix>.<value>` */
-  const VALUES: Record<string, string> = { remoteOpenWith: "settings.openWith" };
+  /** Fields whose label key is not `prefix.key` (the label of the form control that sets them) */
+  const LABELS: Record<string, string> = {
+    expectRules: "profile.expectTitle",
+    execute: "snippets.executeOnEnter",
+    jumpProfileId: "profile.jump",
+    keyPath: "profile.keyFile",
+    rdpWidth: "profile.rdpResolution",
+    rdpHeight: "profile.rdpResolution",
+    rdpScaleFactor: "profile.rdpDpi",
+    serial: "termMenu.serial",
+    telnet: "profile.protocolTelnet",
+    autoLockMinutes: "security.autoLock",
+    autoLogDir: "settings.logFolder",
+    autoLogPlain: "terminal.logPlain",
+    autoLogTimestamps: "settings.logTimestamps",
+    confirmTransfer: "settingsTransfer.confirmTransfer",
+    contentProtection: "security.contentProtection",
+    desktopCaptureDir: "settings.desktopCaptures",
+    desktopIdleTimeoutMin: "settings.desktopIdleTimeout",
+    highlightRules: "highlight.title",
+    keywordHighlight: "highlight.enable",
+    limitDownKBps: "settingsTransfer.limitDown",
+    limitUpKBps: "settingsTransfer.limitUp",
+    overwritePolicy: "settingsTransfer.overwrite",
+    preserveLinks: "settingsTransfer.preserveLinks",
+    rightClickPaste: "settingsTransfer.rightClickPaste",
+    transferParallel: "settingsTransfer.parallel",
+  };
+  /** Fields whose values have labels: the key of a value's label */
+  const VALUES: Record<string, (v: string) => string> = {
+    remoteOpenWith: (v) => `settings.openWith.${v}`,
+    theme: (v) => `settings.theme.${v}`,
+    cursorStyle: (v) => `settings.cursor.${v}`,
+    terminalScheme: (v) => `settings.scheme.${v}`,
+    bellStyle: (v) => `settings.bell.${v}`,
+    overwritePolicy: (v) => `settingsTransfer.policy.${v}`,
+    auth: (v) => `profile.auth${v.charAt(0).toUpperCase()}${v.slice(1)}`,
+  };
 
   /** Values that mean "not set" compare equal */
   const norm = (v: unknown): unknown => (v === undefined || v === "" || v === false || (Array.isArray(v) && !v.length) ? null : v);
@@ -53,7 +87,13 @@
         const key = LABELS[k] ?? `${prefix}.${k}`;
         const label = has(key) ? t(key) : k;
         if ((hide && HIDDEN.test(k)) || !scalar(norm(a[k])) || !scalar(norm(b[k]))) return { key: k, label };
-        const value = (v: unknown): string => (VALUES[k] && has(`${VALUES[k]}.${v}`) ? t(`${VALUES[k]}.${v}`) : fmt(v));
+        const value = (v: unknown): string => {
+          // An unset flag next to a set one is off, not empty
+          if (v === undefined && typeof (a[k] ?? b[k]) === "boolean") return t("history.off");
+          if (k === "jumpProfileId" && typeof v === "string") return app.profiles.find((p) => p.id === v)?.name ?? v;
+          const key = typeof v === "string" && VALUES[k]?.(v);
+          return key && has(key) ? t(key) : fmt(v);
+        };
         return { key: k, label, from: value(a[k]), to: value(b[k]) };
       });
   }
@@ -108,7 +148,7 @@
     {#if body}
       <div class="space-y-2 text-fg-2">
         {#if body.text}<p dir="auto">{body.text}</p>{/if}
-        {#if body.target}<p class="font-mono text-xs" dir="ltr">{body.target}</p>{/if}
+        {#if body.target}<p class="break-all font-mono text-xs" dir="ltr">{body.target}</p>{/if}
         {#each body.lines ?? [] as line (line)}<p dir="auto">{line}</p>{/each}
         {#if body.rows}
           {#if body.rows.length}
@@ -119,7 +159,10 @@
                   {#if row.from === undefined}
                     <span class="text-muted">{t("history.changed")}</span>
                   {:else}
-                    <span dir="auto">{row.from}</span> → <span dir="auto">{row.to}</span>
+                    <span dir="auto">{row.from}</span>
+                    <!-- Points from the old value to the new one in either reading direction -->
+                    <span class="inline-block rtl:-scale-x-100">→</span>
+                    <span dir="auto">{row.to}</span>
                   {/if}
                 </li>
               {/each}

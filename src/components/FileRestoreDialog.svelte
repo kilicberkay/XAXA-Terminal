@@ -124,7 +124,7 @@
 >
   <div id="{uid}-body" class="space-y-2 text-fg-2">
     <p dir="auto">{t("history.sum.file", { name: event?.label ?? "" })}</p>
-    {#if event?.target}<p class="font-mono text-xs" dir="ltr">{event.target}</p>{/if}
+    {#if event?.target}<p class="break-all font-mono text-xs" dir="ltr">{event.target}</p>{/if}
     {#if loading}
       <p role="status" class="text-xs text-muted">{t("history.file.loading")}</p>
     {:else if blocked}
@@ -152,13 +152,16 @@
     {/if}
   </div>
   {#snippet footer()}
-    <!-- svelte-ignore a11y_autofocus -->
-    <button type="button" class="btn" autofocus onclick={() => (open = false)}>{t("common.cancel")}</button>
+    <!-- Keeping the version without restoring it: set apart from the Cancel / Restore decision -->
     {#if version}
       {@const v = version}
-      <button type="button" class="btn" onclick={() => void copyText(v.before, t("history.file.copied"))}>{t("history.file.copy")}</button>
-      <button type="button" class="btn" onclick={() => void saveLocal(v)}>{t("history.file.saveLocal")}</button>
+      <div class="me-auto flex flex-wrap gap-2">
+        <button type="button" class="btn" onclick={() => void copyText(v.before, t("history.file.copied"))}>{t("history.file.copy")}</button>
+        <button type="button" class="btn" onclick={() => void saveLocal(v)}>{t("history.file.saveLocal")}</button>
+      </div>
     {/if}
+    <!-- svelte-ignore a11y_autofocus -->
+    <button type="button" class="btn" autofocus onclick={() => (open = false)}>{t("common.cancel")}</button>
     <button type="button" class="btn btn-primary" disabled={!seen || loading || busy} onclick={() => void confirm()}>{t("history.restore")}</button>
   {/snippet}
 </Modal>

@@ -269,7 +269,7 @@ const CASES: Record<string, Case> = {
     },
     shows: ["These settings go back to their earlier values:"],
     // fontSize differs too, but a restore keeps it (quiet setting): not listed
-    rows: ["Theme: dark → light", "Blinking cursor: On → Off"],
+    rows: ["Theme: Dark → Light", "Blinking cursor: On → Off"],
     done: () => expect([settings.theme, settings.cursorBlink, settings.fontSize]).toEqual(["light", false, 14]),
     notDone: () => expect([settings.theme, settings.cursorBlink]).toEqual(["dark", true]),
   },
@@ -428,6 +428,23 @@ describe("HistoryPanel restore confirmation", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Restore: Session edited: web" }));
     expect(changeRows()).toEqual([]);
     expect(dialog()!.textContent).toContain("Nothing differs from the current state.");
+  });
+
+  it("labels fields and values like their forms: option names, the jump host's name, an unset flag as Off", () => {
+    app.profiles = [prof("p0", { name: "bastion" }), prof("p1", { name: "web", auth: "key", favorite: true })];
+    const { hasSecret: _, ...cur } = app.profiles[1];
+    const before = { ...cur, auth: "password", jumpProfileId: "p0", favorite: undefined } as import("../lib/api").ProfileInput;
+    render(RestoreDialog, { open: true, event: ev("profile.edit", "web", { restore: { kind: "profileEdit", before } }), onconfirm: () => {} });
+    expect(changeRows()).toEqual(["Authentication: Private key → Password", "Jump host (ProxyJump): (empty) → bastion", "Pin to favorites: On → Off"]);
+    // The arrow is mirrored in RTL so it still points from the old value to the new one
+    expect(dialog()!.querySelectorAll("li span.rtl\\:-scale-x-100")).toHaveLength(3);
+  });
+
+  it("settings rows use the setting's label and its option names, not keys and raw values", () => {
+    Object.assign(settings, { theme: "dark", overwritePolicy: "ask", limitDownKBps: 0 });
+    const before = { ...JSON.parse(JSON.stringify(settings)), theme: "light", overwritePolicy: "skip", limitDownKBps: 100 };
+    render(RestoreDialog, { open: true, event: ev("settings.change", "", { restore: { kind: "settings", before } }), onconfirm: () => {} });
+    expect(changeRows().sort()).toEqual(["Download limit (KiB/s): 0 → 100", "If the target already exists: Ask → Skip", "Theme: Dark → Light"]);
   });
 
   it("a snippet restore shows a line diff of the command (current → restored)", () => {

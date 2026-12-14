@@ -110,6 +110,19 @@ describe("DiffView", () => {
     expect(rows("Server version")).toEqual(["1||a", "2|−|b"]);
   });
 
+  it("no final-newline note when neither side ends with one (e.g. a snippet)", () => {
+    setup("a\nb", "a\nc");
+    expect(rows("Server version")).toEqual(["1||a", "2|−|b"]);
+    expect(rows("Local draft")).toEqual(["1||a", "2|+|c"]);
+  });
+
+  it("collapsed-region labels follow their own text direction (UI text inside the LTR code pane)", () => {
+    setup(text(20), text(20, { 9: "changed" }));
+    const gaps = [...document.querySelectorAll("button, div[aria-hidden='true']")].filter((el) => el.textContent?.includes("unchanged"));
+    expect(gaps.length).toBeGreaterThan(0);
+    for (const el of gaps) expect(el.getAttribute("dir")).toBe("auto");
+  });
+
   it("RTL lines get dir=auto inside LTR, keyboard-focusable panes", () => {
     setup("שלום\n", "مرحبا\n");
     const line = [...pane("Local draft").querySelectorAll("span[dir]")].map((s) => [s.getAttribute("dir"), s.textContent]);
