@@ -396,10 +396,13 @@ describe("FilePane: navigation", () => {
     await fireEvent.keyDown(pathBox(), { key: "Enter" });
     await fireEvent.dblClick(row("docs"));
     await flush();
+    const box = screen.getByRole("textbox", { name: "Filter by file name" }) as HTMLInputElement;
+    await fireEvent.input(box, { target: { value: "read" } });
     pending["/slow"]([ent("/slow", "old", "file")]);
     await flush();
     expect(pathBox().value).toBe("/home/u/docs");
     expect(names()).toEqual(["readme.md"]);
+    expect(box.value).toBe("read");
   });
 
   it("a symlink to a folder is entered, otherwise it opens in the editor", async () => {
@@ -524,6 +527,28 @@ describe("FilePane: hidden files and filter", () => {
     await fireEvent.dblClick(row("docs"));
     await flush();
     expect(box.value).toBe("");
+  });
+
+  it("text typed in the filter while the next folder loads is kept and applied to it; Enter waits for the listing", async () => {
+    tree["/home/u/docs"].push(ent("/home/u/docs", "notes.txt", "file"));
+    let release!: () => void;
+    const { ipc } = await remote(
+      {},
+      { sftp_list: (a) => (a.path === "/home/u/docs" ? new Promise((r) => (release = () => r(lister(tree)(a)))) : lister(tree)(a)) },
+    );
+    const box = screen.getByRole("textbox", { name: "Filter by file name" }) as HTMLInputElement;
+    await fireEvent.input(box, { target: { value: "do" } });
+    await fireEvent.keyDown(box, { key: "Enter" });
+    expect(box.value).toBe("");
+    await fireEvent.input(box, { target: { value: "r" } });
+    // The old folder is still shown: Enter must not open one of its items
+    await fireEvent.keyDown(box, { key: "Enter" });
+    expect(listCalls(ipc)).toEqual(["/home/u", "/home/u/docs"]);
+    release();
+    await flush();
+    expect(pathBox().value).toBe("/home/u/docs");
+    expect(box.value).toBe("r");
+    expect(names()).toEqual(["readme.md"]);
   });
 });
 
