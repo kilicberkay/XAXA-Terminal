@@ -33,6 +33,15 @@ function keepNotes(u: Update): void {
   }
 }
 
+/** The kept notes belong to a downloaded update that is being replaced by a newer one */
+function dropNotes(): void {
+  try {
+    localStorage.removeItem(NOTES_KEY);
+  } catch {
+    // restricted storage: nothing was kept either
+  }
+}
+
 /** Release notes (Markdown) as plain text: headings, bullets, bold and links lose their markup */
 export function plainNotes(md: string): string {
   return md
@@ -65,6 +74,8 @@ export const updates = $state({
   phase: "idle" as UpdatePhase,
   /** 0..1; null if the size is unknown */
   progress: null as number | null,
+  /** Newer version found while `available` awaits a restart; it is offered after the restart */
+  newer: null as string | null,
   dialogOpen: false,
   /** No in-app install: portable mode, a package manager (Arch) or a .deb/.rpm */
   managed: false,
@@ -83,29 +94,27 @@ const checksOff = api.updatesManagedExternally().then(
 );
 
 let inflight: Promise<Update | null> | null = null;
+/** A check was asked for during a download: it runs once the download ends */
+let recheck = false;
+
+const drop = (u: Update): void => void u.close?.().catch(() => {});
 
 /** Queries latest.json on GitHub; null if there is no new version. Throws on error. */
 export async function checkNow(): Promise<Update | null> {
   if (inflight) return inflight;
   if (updates.checking) return null;
-  // Don't replace an update that is downloaded/downloading with one that isn't
-  if (updates.phase !== "idle") return updates.available;
+  // A running download is not interrupted
+  if (updates.phase === "downloading") {
+    recheck = true;
+    return updates.available;
+  }
   let run: Promise<Update | null> | null = null;
   run = (async () => {
     try {
       if (await checksOff) throw new Error(t("update.managed"));
       updates.checking = true;
       try {
-        const next = await check({ timeout: 30_000 });
-        const old = updates.available as Update | null;
-        // If a download started during the check, keep the current update and drop the new one
-        if (updates.phase !== "idle") {
-          if (next && next !== old) void next.close?.().catch(() => {});
-          return old;
-        }
-        if (old && old !== next) void old.close?.().catch(() => {});
-        updates.available = next;
-        return updates.available;
+        return adopt(await check({ timeout: 30_000 }));
       } finally {
         updates.checking = false;
       }
@@ -115,6 +124,48 @@ export async function checkNow(): Promise<Update | null> {
   })();
   inflight = run;
   return run;
+}
+
+/** Applies a check result to the current phase; returns the update to show */
+function adopt(next: Update | null): Update | null {
+  const old = updates.available as Update | null;
+  if (updates.phase === "idle") {
+    if (old && old !== next) drop(old);
+    updates.available = next;
+    return updates.available;
+  }
+  // Nothing newer than the downloaded/installed update: keep it
+  if (!next || next.version === old?.version) {
+    if (next && next !== old) drop(next);
+    return old;
+  }
+  if (updates.phase === "downloading") {
+    // Started during the check: looked at again once it ends
+    recheck = true;
+    drop(next);
+    return old;
+  }
+  if (updates.phase === "installed") {
+    // Can't install over an update awaiting restart: the new version is offered after the restart
+    updates.newer = next.version;
+    drop(next);
+    return old;
+  }
+  // ready: the downloaded package is outdated, replace it
+  if (old) drop(old);
+  dropNotes();
+  updates.available = next;
+  updates.phase = "idle";
+  updates.progress = null;
+  if (settings.autoDownloadUpdates) void downloadInBackground();
+  return updates.available;
+}
+
+/** Runs the check asked for during a download */
+function afterDownload(): void {
+  if (!recheck) return;
+  recheck = false;
+  checkNow().catch((e) => console.debug("update check failed:", errorText(e)));
 }
 
 /** Automatic check: only if allowed; errors like no network / dev build are skipped silently */
@@ -154,6 +205,8 @@ export async function downloadInBackground(): Promise<void> {
     updates.phase = "idle";
     updates.progress = null;
     console.debug("background update download failed:", errorText(e));
+  } finally {
+    afterDownload();
   }
 }
 
@@ -193,6 +246,8 @@ export async function downloadAndInstall(): Promise<void> {
     updates.phase = alreadyDownloaded ? "ready" : "idle";
     updates.progress = null;
     toast(t("update.installFailed", { error: errorText(e) }), "error");
+  } finally {
+    afterDownload();
   }
 }
 

@@ -39,6 +39,8 @@ beforeEach(() => {
   updates.available = null;
   updates.checking = false;
   updates.dialogOpen = false;
+  updates.phase = "idle";
+  updates.newer = null;
   toasts.length = 0;
   vi.mocked(check).mockReset();
   vi.mocked(openFile).mockReset();
@@ -669,6 +671,20 @@ describe("SettingsDialog — updates", () => {
     await flush();
     expect(status().textContent).toContain("New version available: v9.9.9");
     expect(updates.dialogOpen).toBe(true);
+  });
+
+  it("update awaiting restart: a newer release is not shown as the available one", async () => {
+    updates.available = { version: "9.9.9" } as Update;
+    updates.phase = "installed";
+    vi.mocked(check).mockResolvedValueOnce({ version: "10.0.0" } as Update);
+    render(SettingsDialog);
+    await openCat("About & Updates");
+    await fireEvent.click(btn("Check now"));
+    await flush();
+    expect(status().textContent).toContain(
+      "Update installed. Restart to apply it. A newer version (v10.0.0) is also available; it will be offered after the restart.",
+    );
+    expect(status().textContent).not.toContain("New version available");
   });
 
   it("error: shows a toast and clears the previous result text", async () => {

@@ -25,6 +25,7 @@
   "update.downloading": "جارٍ التنزيل…",
   "update.downloadingPercent": "جارٍ التنزيل: {percent}",
   "update.installed": "تم تثبيت التحديث. أعد التشغيل لتطبيقه.",
+  "update.newerAfterRestart": "يتوفر أيضًا إصدار أحدث (v{version})، وسيُعرض بعد إعادة التشغيل.",
   "update.close": "إغلاق",
   "update.restart": "إعادة التشغيل",
   "update.install": "تنزيل وتثبيت",

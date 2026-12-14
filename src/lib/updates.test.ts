@@ -137,15 +137,72 @@ describe("checkNow", () => {
     expect(await p).toBe(next);
     expect(close).toHaveBeenCalledOnce();
   });
-  it.each(["downloading", "ready", "installed"] as const)("in phase %s the downloaded update is neither closed nor replaced", async (phase) => {
+  it("while downloading, the download is not interrupted; the check runs once it ends", async () => {
     const close = vi.fn().mockResolvedValue(undefined);
-    const cur = handle("2.0.0", close);
+    const d = deferred<void>();
+    const cur = Object.assign(handle("2.0.0", close), { download: vi.fn(() => d.promise) });
     m.updates.available = cur;
-    m.updates.phase = phase;
+    const dl = m.downloadInBackground();
+    expect(m.updates.phase).toBe("downloading");
     expect(await m.checkNow()).toBe(cur);
     expect(h.check).not.toHaveBeenCalled();
+    d.resolve();
+    await dl;
+    await settle();
+    expect(h.check).toHaveBeenCalledOnce();
     expect(close).not.toHaveBeenCalled();
-    expect(m.updates.phase).toBe(phase);
+    expect(m.updates.phase).toBe("ready");
+  });
+
+  it("ready: the same version keeps the downloaded update, the duplicate is closed", async () => {
+    const close = vi.fn().mockResolvedValue(undefined);
+    const cur = handle("2.0.0", close);
+    const dupClose = vi.fn().mockResolvedValue(undefined);
+    h.check.mockResolvedValue(handle("2.0.0", dupClose));
+    m.updates.available = cur;
+    m.updates.phase = "ready";
+    expect(await m.checkNow()).toBe(cur);
+    expect(close).not.toHaveBeenCalled();
+    expect(dupClose).toHaveBeenCalledOnce();
+    expect(m.updates.phase).toBe("ready");
+  });
+
+  it.each([false, true])("ready: a newer version replaces the downloaded one (auto download %s)", async (auto) => {
+    settings.autoDownloadUpdates = auto;
+    const close = vi.fn().mockResolvedValue(undefined);
+    m.updates.available = handle("2.0.0", close);
+    m.updates.phase = "ready";
+    m.updates.progress = 1;
+    localStorage.setItem("xaxa.whatsNew", JSON.stringify({ version: "2.0.0", notes: "old notes" }));
+    const download = vi.fn().mockResolvedValue(undefined);
+    const next = Object.assign(handle("3.0.0", vi.fn()), { download, body: "new notes" });
+    h.check.mockResolvedValue(next);
+    expect(await m.checkNow()).toBe(next);
+    expect(close).toHaveBeenCalledOnce();
+    expect(m.updates.available).toBe(next);
+    expect(m.takeWhatsNew("2.0.0")).toBeNull();
+    if (auto) {
+      expect(download).toHaveBeenCalledOnce();
+      await settle();
+      expect(m.updates.phase).toBe("ready");
+      expect(m.takeWhatsNew("3.0.0")).toBe("new notes");
+    } else {
+      expect(download).not.toHaveBeenCalled();
+      expect(m.updates).toMatchObject({ phase: "idle", progress: null });
+    }
+  });
+
+  it("installed: a newer version is remembered for after the restart, the installed one is kept", async () => {
+    const close = vi.fn().mockResolvedValue(undefined);
+    const cur = handle("2.0.0", close);
+    const nextClose = vi.fn().mockResolvedValue(undefined);
+    h.check.mockResolvedValue(handle("3.0.0", nextClose));
+    m.updates.available = cur;
+    m.updates.phase = "installed";
+    expect(await m.checkNow()).toBe(cur);
+    expect(m.updates).toMatchObject({ phase: "installed", newer: "3.0.0" });
+    expect(close).not.toHaveBeenCalled();
+    expect(nextClose).toHaveBeenCalledOnce();
   });
 
   it("if a download starts during the check, the current update is kept and the new result closed", async () => {

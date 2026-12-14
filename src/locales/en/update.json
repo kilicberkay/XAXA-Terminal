@@ -21,6 +21,7 @@
   "update.downloading": "Downloading…",
   "update.downloadingPercent": "Downloading: {percent}",
   "update.installed": "Update installed. Restart to apply it.",
+  "update.newerAfterRestart": "A newer version (v{version}) is also available; it will be offered after the restart.",
   "update.close": "Close",
   "update.restart": "Restart",
   "update.install": "Download and install",

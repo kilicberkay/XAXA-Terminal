@@ -20,6 +20,7 @@
   "update.downloading": "İndiriliyor…",
   "update.downloadingPercent": "İndiriliyor: {percent}",
   "update.installed": "Güncelleme kuruldu. Etkinleşmesi için yeniden başlat.",
+  "update.newerAfterRestart": "Daha yeni bir sürüm (v{version}) de var; yeniden başlattıktan sonra sunulacak.",
   "update.close": "Kapat",
   "update.restart": "Yeniden başlat",
   "update.install": "İndir ve yükle",
