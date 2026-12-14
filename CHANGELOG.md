@@ -11,6 +11,7 @@ All notable changes to XAXA Terminal are documented in this file.
 - Eşitleme önizlemesinde alt klasörleri yerelden uzağa veya uzaktan yerele karşılaştırabilirsiniz. SFTP’de hedefteki fazla öğeleri silmek ayrıca onay gerektirir.
 - SFTP ve FTP/FTPS aktarımından sonra SHA-256 değerlerini karşılaştırabilirsiniz. Sunucuda SFTP için `sha256sum` veya `shasum`, FTP için SHA-256 destekli `HASH` gerekir.
 - Kayıtlı profillerin yarım kalan aktarımları yeniden açılışta onayla kuyruğa alınır. Yüklemeler baştan başlar. Taşımanın silme adımı geri yüklenmez.
+- SSH profillerinde 64 MiB ve üzeri tek dosya yüklemeleri için bir, iki veya dört SFTP kanalı seçilebilir. Varsayılan tek kanaldır. Yarım kalan dosyalar tek kanalla devam eder.
 - SFTP’de sunucu destekliyorsa dosya değiştirilmeden önce `fsync` çağrılır. Uyumluluk modu daha küçük paketler ve tek kanal kullanır. Yerel ve SFTP kopyalarında güvenli göreli sembolik bağlar isteğe bağlı korunur.
 - SFTP ve WebDAV boş alanı gösterebilir. WebDAV, destekleyen sunucularda ETag denetimi ve değişiklik zamanı aktarımı yapar. Nextcloud’da büyük yeni dosyalar parçalar halinde yüklenir. Taşıma sırasında yeni oluşan hedefin üzerine yazılmaz.
 - S3 geçici hatalarda yeniden dener, toplu siler ve büyük dosyaları parçalı yükleyip kopyalar. HTTPS kullanan kayıtlı profillerde yerel AWS kimlik bilgileri onayla kullanılabilir.

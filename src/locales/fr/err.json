@@ -106,6 +106,7 @@
   "err.profile.username": "Le nom d’utilisateur doit comporter de 1 à 64 caractères",
   "err.serial.invalidBaud": "Débit en bauds invalide.",
   "err.serial.invalidPort": "Port série invalide.",
+  "err.profile.sftpLanes": "Canaux d’envoi SFTP (1, 2, 4)",
   "err.serial.rfc2217": "Le serveur n’a pas confirmé les paramètres RFC 2217.",
   "err.serial.invalidSettings": "Paramètres de ligne série non valides.",
   "err.serial.list": "Impossible de lister les ports série : {error}",

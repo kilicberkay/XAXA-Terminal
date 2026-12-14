@@ -80,6 +80,7 @@
   "profile.tunnelsHelp": "SSH 终端连接时自动启动。-L：经服务器将本地端口转发到目标；-R：将服务器端口转发到本机上的目标；-D：SOCKS5 代理。",
   "profile.signConfirm": "允许使用密钥 {key} 签署来自 {host} 的这次请求吗？",
   "profile.forwardAgent": "转发 SSH 代理 (-A)",
+  "profile.sftpLanes": "SFTP 上传通道 (≥ 64 MiB)",
   "profile.conservativeSftp": "SFTP 兼容模式",
   "profile.compression": "压缩 (-C)",
   "profile.ftpLatin1": "字符编码 (Latin-1)",

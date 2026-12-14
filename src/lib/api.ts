@@ -96,6 +96,7 @@ export interface Profile {
   /** SSH compression (-C) */
   compression?: boolean;
   conservativeSftp?: boolean;
+  sftpLanes?: 1 | 2 | 4;
   /** FTP: always active mode (otherwise the faster of passive and active is picked after connecting) */
   ftpActive?: boolean;
   ftpLatin1?: boolean;
@@ -218,6 +219,7 @@ export interface ConnectRequest {
   /** SSH compression (-C) */
   compression?: boolean;
   conservativeSftp?: boolean;
+  sftpLanes?: 1 | 2 | 4;
 }
 
 /** Rule applied to a file that already exists at the target in an FTP folder transfer */

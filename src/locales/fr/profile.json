@@ -80,6 +80,7 @@
   "profile.tunnelsHelp": "Démarrés automatiquement lorsque le terminal SSH se connecte. -L : port local vers une cible via le serveur ; -R : port du serveur vers une cible sur cet ordinateur ; -D : proxy SOCKS5.",
   "profile.signConfirm": "Autoriser cette demande de signature de {host} avec la clé {key} ?",
   "profile.forwardAgent": "Transférer l’agent SSH (-A)",
+  "profile.sftpLanes": "Canaux d’envoi SFTP (≥ 64 MiB)",
   "profile.conservativeSftp": "Mode de compatibilité SFTP",
   "profile.compression": "Compression (-C)",
   "profile.ftpLatin1": "Encodage (Latin-1)",

@@ -106,6 +106,7 @@
   "err.profile.username": "يجب أن يتكون اسم المستخدم من 1 إلى 64 حرفًا",
   "err.serial.invalidBaud": "معدل الباود غير صالح.",
   "err.serial.invalidPort": "المنفذ التسلسلي غير صالح.",
+  "err.profile.sftpLanes": "قنوات رفع SFTP (1, 2, 4)",
   "err.serial.rfc2217": "لم يؤكد الخادم إعدادات RFC 2217.",
   "err.serial.invalidSettings": "إعدادات الخط التسلسلي غير صالحة.",
   "err.serial.list": "تعذّر سرد المنافذ التسلسلية: {error}",

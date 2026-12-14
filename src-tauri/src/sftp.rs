@@ -3043,7 +3043,7 @@ pub async fn sftp_upload(
         let mut lanes = Vec::new();
         if !folder && !resume && prog.total >= 64 * 1024 * 1024 && !ssh.conservative_sftp(conn)
             && let Some(primary)=&slot {
-            for _ in 1..upload_lanes() {
+            for _ in 1..ssh.sftp_lanes(conn) {
                 let lane=upload_session(&ssh,st,conn,&s).await;
                 if Arc::ptr_eq(&primary.s,&lane.s) || lanes.iter().any(|other: &UploadSlot<'_>| Arc::ptr_eq(&other.s,&lane.s)) {
                     break;
@@ -3773,14 +3773,6 @@ async fn completed_contents_match(
     let equal = source.read(&mut [0]).await.map_err(io_err)? == 0;
     prog.check()?;
     Ok(equal)
-}
-
-fn upload_lanes() -> usize {
-    #[cfg(test)]
-    if let Ok(n) = std::env::var("XAXA_BENCH_LANES") {
-        return n.parse::<usize>().unwrap().clamp(1, UPLOAD_CHANNELS);
-    }
-    1
 }
 
 async fn striped_upload(

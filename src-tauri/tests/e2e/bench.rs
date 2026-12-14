@@ -213,6 +213,9 @@ async fn bench_sftp_transfer() {
     for rtt in env_or("XAXA_BENCH_RTT_MS", "0,20").split(',') {
         let rtt: u64 = rtt.parse().unwrap();
         let mut r = key_req(&b, &b.key, None);
+        let lanes = env_or("XAXA_BENCH_LANES", "1").parse::<u8>().unwrap();
+        assert!(matches!(lanes, 1 | 2 | 4));
+        r["sftpLanes"] = lanes.into();
         let _proxy = if rtt > 0 {
             let (port, set) = delay_proxy(server.addr, Duration::from_millis(rtt / 2)).await;
             forget_port(port);
@@ -258,7 +261,7 @@ async fn bench_sftp_transfer() {
                         failures += 1;
                     }
                     let line = serde_json::json!({
-                        "tool": label, "case": case, "dir": dir, "rtt_ms": rtt, "rep": rep,
+                        "tool": label, "lanes": lanes, "case": case, "dir": dir, "rtt_ms": rtt, "rep": rep,
                         "server_nodelay": server_nodelay,
                         "bytes": size, "files": want.len(), "secs": secs, "cpu_secs": cpu,
                         "mib_s": size as f64 / 1048576.0 / secs, "ok": res.is_ok(), "sha256_ok": sha_ok,

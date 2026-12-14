@@ -161,6 +161,7 @@
     forwardX11Trusted: src?.forwardX11Trusted ?? false,
     // type="number" binding yields number | null; keeping it as text would crash .trim()
     keepaliveSecs: (src?.keepaliveSecs ?? null) as number | null,
+    sftpLanes: src?.sftpLanes ?? 1,
     conservativeSftp: src?.conservativeSftp ?? false,
     compression: src?.compression ?? false,
     ftpActive: src?.ftpActive ?? false,
@@ -240,6 +241,7 @@
           f.forwardAgent ||
           f.forwardX11 ||
           f.keepaliveSecs != null ||
+          f.sftpLanes > 1 ||
           f.conservativeSftp ||
           f.compression ||
           f.ftpActive ||
@@ -911,6 +913,7 @@
           forwardX11: isSsh ? f.forwardX11 : false,
           forwardX11Trusted: isSsh && f.forwardX11 ? f.forwardX11Trusted : false,
           keepaliveSecs: isSsh ? f.keepaliveSecs : null,
+          ...(isSsh && !f.conservativeSftp && f.sftpLanes > 1 ? { sftpLanes: f.sftpLanes } : {}),
           ...(isSsh && f.conservativeSftp ? { conservativeSftp: true } : {}),
           compression: isSsh ? f.compression : false,
           ftpActive: isFtp && f.ftpActive,
@@ -2113,6 +2116,14 @@
               <input type="checkbox" bind:checked={f.conservativeSftp} />
               {t("profile.conservativeSftp")}
             </label>
+            {#if !f.conservativeSftp}
+              <div>
+                <label class="label" for="pf-lanes">{t("profile.sftpLanes")}</label>
+                <select class="field" id="pf-lanes" bind:value={f.sftpLanes}>
+                  {#each [1,2,4] as n}<option value={n}>{n}</option>{/each}
+                </select>
+              </div>
+            {/if}
             <fieldset class="col-span-2 min-w-0">
               <legend class="sr-only">{t("profile.forwardX11")}</legend>
               <label class="check">

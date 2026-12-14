@@ -122,6 +122,8 @@ pub struct ConnectRequest {
     #[serde(default)]
     conservative_sftp: bool,
     #[serde(default)]
+    sftp_lanes: Option<u8>,
+    #[serde(default)]
     cert_path: Option<String>,
     #[serde(default)]
     proxy: Option<ProxyConfig>,
@@ -222,6 +224,7 @@ pub(crate) type SshHandle = client::Handle<Client>;
 /// Registered connection: other modules only use the target session.
 struct Conn {
     conservative_sftp: bool,
+    sftp_lanes: usize,
     target: Arc<SshHandle>,
     /// Jump hosts from outermost to innermost (closed in reverse order).
     jumps: Vec<Arc<SshHandle>>,
@@ -259,6 +262,14 @@ pub struct SshState {
 }
 
 impl SshState {
+    pub(crate) fn sftp_lanes(&self, id: &str) -> usize {
+        self.conns
+            .lock()
+            .unwrap()
+            .get(id)
+            .map_or(1, |c| c.sftp_lanes)
+    }
+
     pub(crate) fn conservative_sftp(&self, id: &str) -> bool {
         self.conns
             .lock()
@@ -2364,6 +2375,10 @@ async fn connect(
         conn_id.clone(),
         Conn {
             conservative_sftp: req.conservative_sftp,
+            sftp_lanes: match req.sftp_lanes {
+                Some(n @ (2 | 4)) if !req.conservative_sftp => usize::from(n),
+                _ => 1,
+            },
             target: handle,
             jumps: jump_handles,
             forward_agent,
@@ -2841,6 +2856,7 @@ pub(crate) async fn open_direct_tcpip_via_jump(
         keepalive_secs: profile.keepalive_secs,
         compression: profile.compression,
         conservative_sftp: profile.conservative_sftp,
+        sftp_lanes: profile.sftp_lanes,
         cert_path: profile.cert_path,
         proxy: profile.proxy,
         proxy_command: profile.proxy_command,

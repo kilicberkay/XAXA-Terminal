@@ -106,6 +106,7 @@
   "err.profile.username": "Kullanıcı adı 1-64 karakter olmalı",
   "err.serial.invalidBaud": "Geçersiz baud hızı.",
   "err.serial.invalidPort": "Geçersiz seri port.",
+  "err.profile.sftpLanes": "SFTP yükleme kanalları (1, 2, 4)",
   "err.serial.rfc2217": "Sunucu RFC 2217 ayarlarını doğrulamadı.",
   "err.serial.invalidSettings": "Geçersiz seri hat ayarları.",
   "err.serial.list": "Seri portlar listelenemedi: {error}",

@@ -1566,6 +1566,32 @@ async fn assert_progress(events: &Mutex<Vec<Value>>, id: &str, len: u64) {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_striped_roundtrip() {
+    let data = pattern(64 * 1024 * 1024 + 123, 127);
+    let local = local_temp().join("striped");
+    std::fs::write(&local, &data).unwrap();
+    for channels in [None, Some(1)] {
+        let b = in_process(server::Opts {
+            sftp_channels: channels,
+            ..Default::default()
+        })
+        .await;
+        let mut request = req(&b);
+        request["sftpLanes"] = 4.into();
+        let c = connect_ok(&request).await;
+        assert_eq!(app().state::<SshState>().sftp_lanes(&c), 4);
+        Sftp(c.clone())
+            .upload(&local, "/striped", "striped-upload")
+            .await
+            .unwrap();
+        assert!(std::fs::read(b.server.as_ref().unwrap().root.join("striped")).unwrap() == data);
+        assert_eq!(sftp::upload_sessions(&app().state(), &c), 0);
+        disconnect(&c).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn sftp_large_file_progress() {
     let (listener, events) = collect("transfer-progress").await;
     const LEN: usize = 20 * 1024 * 1024;
@@ -2155,6 +2181,61 @@ async fn sftp_symlinks() {
         }
         let c = connect_ok(&req(&b)).await;
         let s = Sftp(c.clone());
+        if b.server.is_none() {
+            let source = local_temp();
+            std::fs::write(source.join("origin"), "dokunma").unwrap();
+            symlink("origin", source.join("alias")).unwrap();
+            let dir = s.temp_dir().await;
+            let remote = format!("{dir}/source");
+            let mirror = format!("{dir}/mirror");
+            let local = local_temp().join("back");
+            sftp::sftp_upload(
+                app().clone(),
+                app().state(),
+                app().state(),
+                c.clone(),
+                source.display().to_string(),
+                remote.clone(),
+                "links-up".into(),
+                false,
+                None,
+                Some(true),
+            )
+            .await
+            .unwrap();
+            sftp::sftp_remote_copy(
+                app().clone(),
+                app().state(),
+                app().state(),
+                c.clone(),
+                remote,
+                c.clone(),
+                mirror.clone(),
+                "links-copy".into(),
+                false,
+                Some(true),
+            )
+            .await
+            .unwrap();
+            sftp::sftp_download(
+                app().clone(),
+                app().state(),
+                app().state(),
+                c.clone(),
+                mirror,
+                local.display().to_string(),
+                "links-down".into(),
+                false,
+                None,
+                Some(true),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                std::fs::read_link(local.join("alias")).unwrap(),
+                std::path::Path::new("origin")
+            );
+        }
         let links = format!("{}/e2e-links", s.home().await.trim_end_matches('/'));
         let kinds: Vec<_> = s
             .list(&links)

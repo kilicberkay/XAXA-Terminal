@@ -158,6 +158,8 @@ pub struct ProfileInput {
     pub compression: bool,
     #[serde(default)]
     pub conservative_sftp: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sftp_lanes: Option<u8>,
     /// FTP: start in active mode (PORT). Off: passive, switching to active only if the data connection fails.
     #[serde(default)]
     pub ftp_active: bool,
@@ -292,6 +294,9 @@ pub(crate) fn validate_with_embedded_key(
     p: &mut ProfileInput,
     has_embedded_key: bool,
 ) -> CmdResult<()> {
+    if !matches!(p.sftp_lanes, None | Some(1 | 2 | 4)) {
+        return Err("err.profile.sftpLanes".into());
+    }
     if let Some(options) = &p.telnet {
         options.validate()?;
     }
@@ -983,6 +988,7 @@ mod tests {
             proxy_command: None,
             compression: false,
             conservative_sftp: false,
+            sftp_lanes: None,
             ftp_active: false,
             ftp_latin1: false,
             auto_log: false,

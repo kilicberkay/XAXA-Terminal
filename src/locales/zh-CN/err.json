@@ -106,6 +106,7 @@
   "err.profile.username": "用户名必须为 1–64 个字符",
   "err.serial.invalidBaud": "波特率无效。",
   "err.serial.invalidPort": "串口无效。",
+  "err.profile.sftpLanes": "SFTP 上传通道 (1, 2, 4)",
   "err.serial.rfc2217": "服务器未确认 RFC 2217 设置。",
   "err.serial.invalidSettings": "串口线路参数无效。",
   "err.serial.list": "无法列出串口：{error}",
