@@ -82,7 +82,7 @@ export interface RemoteFsAdapter {
   remove(path: string, isDir: boolean): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   readText(path: string): Promise<string>;
-  writeText(path: string, content: string, expectedBaseline?: string): Promise<void>;
+  writeText(path: string, content: string, expectedBaseline?: string | null): Promise<void>;
   readBytes?(path: string): Promise<string>;
 }
 
@@ -111,7 +111,7 @@ export function remoteFs(protocol: FileProtocol, connId: string): RemoteFsAdapte
     };
   }
   if (protocol === "webdav") {
-    let lastRead: { path: string; etag: string | null } | undefined;
+    let lastRead: { path: string; content: string; etag: string | null } | undefined;
     return {
       home: () => api.webdavHome(connId),
       async list(path, metadata) {
@@ -124,13 +124,24 @@ export function remoteFs(protocol: FileProtocol, connId: string): RemoteFsAdapte
       rename: (from, to) => api.webdavRename(connId, from, to),
       async readText(path) {
         const [content, etag] = await api.webdavReadText(connId, path);
-        lastRead = { path, etag };
+        lastRead = { path, content, etag };
         return content;
       },
       async writeText(path, content, expectedBaseline) {
-        const expected = lastRead?.path !== path ? "" : expectedBaseline === undefined ? undefined : lastRead.etag ?? undefined;
+        let expected: string | undefined;
+        if (expectedBaseline === undefined) {
+          expected = "";
+        } else if (expectedBaseline === null) {
+          expected = undefined;
+        } else if (lastRead?.path === path && lastRead.content === expectedBaseline && lastRead.etag) {
+          expected = lastRead.etag;
+        } else {
+          const [current, tag] = await api.webdavReadText(connId, path);
+          if (current !== expectedBaseline) throw "err.editor.conflict";
+          expected = tag ?? undefined;
+        }
         const etag = await api.webdavWriteText(connId, path, content, expected);
-        lastRead = { path, etag };
+        lastRead = { path, content, etag };
       },
     };
   }
@@ -141,7 +152,7 @@ export function remoteFs(protocol: FileProtocol, connId: string): RemoteFsAdapte
     remove: (path, isDir) => api.sftpRemove(connId, path, isDir),
     rename: (from, to) => api.sftpRename(connId, from, to),
     readText: (path) => api.sftpReadText(connId, path),
-    writeText: (path, content, expectedBaseline) => api.sftpWriteText(connId, path, content, expectedBaseline),
+    writeText: (path, content, expectedBaseline) => api.sftpWriteText(connId, path, content, expectedBaseline ?? undefined),
     readBytes: (path) => api.sftpReadBytes(connId, path),
   };
 }

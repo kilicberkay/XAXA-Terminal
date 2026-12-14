@@ -1236,7 +1236,12 @@ fn check_s3_result(status: StatusCode, xml: &str, root: &str) -> CmdResult<()> {
                 found = true;
             }
             Ok(Event::End(_)) => depth -= 1,
-            Ok(Event::Eof) if found && depth == 0 && status.is_success() => return Ok(()),
+            Ok(Event::Eof) if found && depth == 0 && status.is_success() => {
+                if matches!(root, "CopyObjectResult" | "CompleteMultipartUploadResult") {
+                    result_field(xml, "ETag")?;
+                }
+                return Ok(());
+            }
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
@@ -1869,6 +1874,17 @@ mod tests {
             .is_err()
         );
         assert!(check_s3_result(StatusCode::OK, "<CopyObjectResult>", "CopyObjectResult").is_err());
+        for root in ["CopyObjectResult", "CompleteMultipartUploadResult"] {
+            assert!(check_s3_result(StatusCode::OK, &format!("<{root}/>"), root).is_err());
+            assert!(
+                check_s3_result(
+                    StatusCode::OK,
+                    &format!("<{root}><ETag>ok</ETag></{root}>"),
+                    root
+                )
+                .is_ok()
+            );
+        }
         assert!(check_s3_result(StatusCode::OK, "<DeleteResult/>", "DeleteResult").is_ok());
     }
 

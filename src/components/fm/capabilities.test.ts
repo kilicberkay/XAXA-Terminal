@@ -84,6 +84,25 @@ describe("file protocol capabilities", () => {
     ]);
   });
 
+  it("WebDAV ETag eksikse yeni kayıttan önce içeriği yeniden karşılaştırır", async () => {
+    const fs = remoteFs("webdav", "w1");
+    io.handlers.webdav_read_text = () => ["ilk", null];
+    io.handlers.webdav_write_text = () => null;
+    await fs.readText("/a");
+    io.handlers.webdav_read_text = () => ["başka", '"v2"'];
+    await expect(fs.writeText("/a", "son", "ilk")).rejects.toBe("err.editor.conflict");
+    expect(io.calls.some((call) => call.cmd === "webdav_write_text")).toBe(false);
+  });
+
+  it("WebDAV daha önce okunmuş bir yolda da yeni dosya oluştururken ezmeyi engeller", async () => {
+    const fs = remoteFs("webdav", "w1");
+    io.handlers.webdav_read_text = () => ["ilk", '"v1"'];
+    io.handlers.webdav_write_text = () => null;
+    await fs.readText("/a");
+    await fs.writeText("/a", "");
+    expect(io.calls.at(-1)?.args).toMatchObject({ etag: "" });
+  });
+
   it("routes webdav adapter calls to webdav_* IPC commands", async () => {
     const fs = remoteFs("webdav", "w1");
     io.handlers.webdav_home = () => "/";
