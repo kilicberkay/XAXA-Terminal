@@ -585,13 +585,11 @@ mod tests {
             let list = (0..count)
                 .map(|i| {
                     let d = first.add(i).read_unaligned();
-                    let len = d.cFileName.iter().position(|&c| c == 0).unwrap();
+                    // A copy: the struct is packed.
+                    let name = d.cFileName;
+                    let len = name.iter().position(|&c| c == 0).unwrap();
                     let size = (u64::from(d.nFileSizeHigh) << 32) | u64::from(d.nFileSizeLow);
-                    (
-                        String::from_utf16(&d.cFileName[..len]).unwrap(),
-                        d.dwFlags,
-                        size,
-                    )
+                    (String::from_utf16(&name[..len]).unwrap(), d.dwFlags, size)
                 })
                 .collect();
             let _ = GlobalUnlock(global);
