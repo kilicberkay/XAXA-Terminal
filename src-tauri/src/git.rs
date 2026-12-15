@@ -176,6 +176,16 @@ fn parse_head(root: String, head: &str) -> GitHead {
     GitHead { root, branch, sha }
 }
 
+/// The path the host reads for a folder reported by a shell (`distro`: its WSL distro, already validated), or None
+/// when it is not a plain absolute local path (same rules as `git_head`: no UNC, device, relative or `..` paths).
+pub fn host_path(path: &str, distro: Option<&str>) -> Option<PathBuf> {
+    let ns = Ns {
+        distro,
+        windows: cfg!(windows),
+    };
+    ns.parse(path).map(|l| ns.host(&l))
+}
+
 /// `distro`: the WSL distro the path belongs to; an undetected distro gives None.
 #[tauri::command]
 pub async fn git_head(path: String, distro: Option<String>) -> CmdResult<Option<GitHead>> {

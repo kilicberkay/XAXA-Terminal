@@ -328,6 +328,27 @@ pub async fn local_shells() -> CmdResult<Vec<ShellInfo>> {
         .map_err(|e| e.to_string())
 }
 
+/// This machine's name, to tell a local shell's OSC 7 report from one sent by ssh run inside the pane ("" if unknown).
+/// Windows: COMPUTERNAME, the NetBIOS name (the DNS host name cut to 15 characters).
+#[tauri::command]
+pub async fn local_hostname() -> CmdResult<String> {
+    tokio::task::spawn_blocking(|| {
+        let name = if cfg!(windows) {
+            std::env::var("COMPUTERNAME").ok()
+        } else if cfg!(target_os = "linux") {
+            std::fs::read_to_string("/proc/sys/kernel/hostname").ok()
+        } else {
+            std::process::Command::new("hostname")
+                .output()
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+        };
+        name.unwrap_or_default().trim().to_owned()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 struct LocalTerm {
     /// Released when the child process exits (on Windows this closes ConPTY and gives the reader EOF).
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
@@ -418,18 +439,26 @@ fn kill_program() -> &'static str {
         .unwrap_or("kill")
 }
 
-/// Shell arguments and process folder. A WSL folder is a Linux path: wsl.exe gets it with --cd
-/// and the Windows process starts in the home folder.
-fn start_args(shell: &ShellInfo, cwd: Option<String>) -> CmdResult<(Vec<String>, Option<String>)> {
-    match (shell.id.strip_prefix("wsl:"), cwd) {
-        (Some(distro), Some(c)) => {
-            if !c.starts_with('/') || c.chars().any(char::is_control) {
-                return Err("err.local.cwd".into());
-            }
-            Ok((wsl_args(distro, &c), None))
-        }
-        (_, c) => Ok((shell.args.clone(), c)),
-    }
+/// Shell arguments and process folder (None: home). The folder comes from terminal output (a restored OSC 7 report),
+/// so it must be a plain absolute local path (no UNC or device path: opening one leaks NTLM credentials) and an
+/// existing folder. A WSL folder is a Linux path: wsl.exe gets it with --cd (a missing one would leave the shell in `/`
+/// with exit code 0, so it is checked here through the Windows path) and the Windows process starts in the home folder.
+fn start_args(
+    shell: &ShellInfo,
+    cwd: Option<String>,
+    is_dir: impl Fn(&Path) -> bool,
+) -> CmdResult<(Vec<String>, Option<PathBuf>)> {
+    let Some(c) = cwd else {
+        return Ok((shell.args.clone(), None));
+    };
+    let distro = shell.id.strip_prefix("wsl:");
+    let dir = crate::git::host_path(&c, distro)
+        .filter(|d| is_dir(d))
+        .ok_or("err.local.cwd")?;
+    Ok(match distro {
+        Some(d) => (wsl_args(d, &c), None),
+        None => (shell.args.clone(), Some(dir)),
+    })
 }
 
 /// bash: report the folder as OSC 7 (file://host/path) before every prompt, in the same format as the opt-in hook in
@@ -442,15 +471,22 @@ const BASH_OSC7: &str = r#"__xaxa_s=$?; __xaxa_osc7(){ local r=${__xaxa_s-$?} p=
 /// cmd.exe: OSC 9;9 (Windows Terminal's folder report) with the current folder, then the default `$P$G` prompt.
 const CMD_PROMPT: &str = r"$e]9;9;$P$e\$P$G";
 
+/// Fedora/RHEL /etc/bashrc adds this window title hook (its text verbatim) only when PROMPT_COMMAND is empty, so the
+/// injected hook would switch it off; Linux bash then gets it from here. Distros that set the title in PS1 (Debian,
+/// Ubuntu) print theirs right after it, so theirs still wins.
+const BASH_TITLE: &str =
+    r#"printf "\033]0;%s@%s:%s\007" "${USER}" "${HOSTNAME%%.*}" "${PWD/#$HOME/\~}""#;
+
 /// Environment that makes the shell report its folder at every prompt, without touching user files. `parent` reads the
 /// environment the shell would inherit. A ~/.bashrc that assigns PROMPT_COMMAND (instead of extending it) drops the hook.
 fn cwd_report_env(
     shell: &ShellInfo,
     parent: impl Fn(&str) -> Option<String>,
 ) -> Vec<(&'static str, String)> {
-    let prompt_command = || match parent("PROMPT_COMMAND") {
+    let prompt_command = |linux: bool| match parent("PROMPT_COMMAND") {
         Some(p) if p.contains("__xaxa_osc7") => p,
         Some(p) if !p.trim().is_empty() => format!("{BASH_OSC7}\n{p}"),
+        _ if linux => format!("{BASH_OSC7}\n{BASH_TITLE}"),
         _ => BASH_OSC7.into(),
     };
     // wsl.exe passes Windows variables listed in WSLENV (`:`-separated, case-sensitive names) into the distro;
@@ -466,10 +502,11 @@ fn cwd_report_env(
             Some(w) if !w.is_empty() => format!("{w}:PROMPT_COMMAND/u"),
             _ => "PROMPT_COMMAND/u".into(),
         };
-        return vec![("PROMPT_COMMAND", prompt_command()), ("WSLENV", wslenv)];
+        return vec![("PROMPT_COMMAND", prompt_command(true)), ("WSLENV", wslenv)];
     }
     match shell.name.as_str() {
-        "bash" | "Git Bash" => vec![("PROMPT_COMMAND", prompt_command())],
+        "bash" => vec![("PROMPT_COMMAND", prompt_command(cfg!(target_os = "linux")))],
+        "Git Bash" => vec![("PROMPT_COMMAND", prompt_command(false))],
         n if n.eq_ignore_ascii_case("cmd") && parent("PROMPT").is_none() => {
             vec![("PROMPT", CMD_PROMPT.into())]
         }
@@ -486,13 +523,10 @@ pub async fn local_open<R: Runtime>(
     cols: u16,
     rows: u16,
     on_data: Channel,
-    cwd_report: Option<bool>,
 ) -> CmdResult<String> {
-    tokio::task::spawn_blocking(move || {
-        local_open_sync(app, shell, cwd, cols, rows, on_data, cwd_report)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || local_open_sync(app, shell, cwd, cols, rows, on_data))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 fn local_open_sync<R: Runtime>(
@@ -502,8 +536,6 @@ fn local_open_sync<R: Runtime>(
     cols: u16,
     rows: u16,
     on_data: Channel,
-    // Folder reporting through the environment (cwd_report_env); on unless false
-    cwd_report: Option<bool>,
 ) -> CmdResult<String> {
     // The webview can only run one of the detected shells (by its id); arguments come from detection.
     let shell = match shell {
@@ -523,9 +555,9 @@ fn local_open_sync<R: Runtime>(
             .next()
             .ok_or("err.local.noShell")?,
     };
-    let (args, cwd) = start_args(&shell, cwd)?;
+    let (args, cwd) = start_args(&shell, cwd, Path::is_dir)?;
     let cwd = match cwd {
-        Some(c) => PathBuf::from(c),
+        Some(c) => c,
         None => app
             .path()
             .home_dir()
@@ -552,11 +584,10 @@ fn local_open_sync<R: Runtime>(
     cmd.cwd(&cwd);
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
-    if cwd_report.unwrap_or(true) {
-        let parent = |k: &str| cmd.get_env(k)?.to_str().map(str::to_owned);
-        for (k, v) in cwd_report_env(&shell, parent) {
-            cmd.env(k, v);
-        }
+    // Folder reporting through the environment
+    let parent = |k: &str| cmd.get_env(k)?.to_str().map(str::to_owned);
+    for (k, v) in cwd_report_env(&shell, parent) {
+        cmd.env(k, v);
     }
 
     let mut child = pair
@@ -730,8 +761,17 @@ mod tests {
         };
         let bash = shell("/usr/bin/bash", "bash");
         let hook = || vec![("PROMPT_COMMAND", BASH_OSC7.to_string())];
+        // Linux bash (WSL too) without an inherited PROMPT_COMMAND keeps the Fedora/RHEL window title.
+        let titled = || vec![("PROMPT_COMMAND", format!("{BASH_OSC7}\n{BASH_TITLE}"))];
+        let linux = || {
+            if cfg!(target_os = "linux") {
+                titled()
+            } else {
+                hook()
+            }
+        };
 
-        assert_eq!(cwd_report_env(&bash, none), hook());
+        assert_eq!(cwd_report_env(&bash, none), linux());
         assert_eq!(
             cwd_report_env(&shell(r"C:\Git\bin\bash.exe", "Git Bash"), none),
             hook()
@@ -743,7 +783,7 @@ mod tests {
         );
         assert_eq!(
             cwd_report_env(&bash, env(&[("PROMPT_COMMAND", " ")])),
-            hook()
+            linux()
         );
         let nested = format!("{BASH_OSC7}\nhistory -a");
         assert_eq!(
@@ -770,7 +810,7 @@ mod tests {
         };
         let distro = shell("wsl:Ubuntu", "Ubuntu");
         let with_wslenv = |w: &str| {
-            let mut e = hook();
+            let mut e = titled();
             e.push(("WSLENV", w.to_string()));
             e
         };
@@ -827,6 +867,32 @@ mod tests {
             dir.path().display()
         );
         assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+
+        // The Fedora title: short host name, home folder as ~.
+        let out = std::process::Command::new(bash)
+            .args(["--norc", "--noprofile", "-c"])
+            .arg(r#"cd "$1" || exit; eval "$PROMPT_COMMAND""#)
+            .arg("bash")
+            .arg(&sub)
+            .env("PROMPT_COMMAND", BASH_TITLE)
+            .env("USER", "deploy")
+            .env("HOSTNAME", "host.example")
+            .env("HOME", dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "\x1b]0;deploy@host:~/a b%c\u{1b}\u{fc}\x07"
+        );
+    }
+
+    #[tokio::test]
+    async fn local_hostname_is_one_trimmed_name() {
+        let name = local_hostname().await.unwrap();
+        assert!(
+            !name.is_empty() && !name.contains(char::is_whitespace),
+            "{name:?}"
+        );
     }
 
     #[test]
@@ -837,8 +903,15 @@ mod tests {
             path: r"C:\Windows\System32\wsl.exe".into(),
             args: wsl_args("Ubuntu 24.04", "~"),
         };
+        let checked = std::cell::RefCell::new(Vec::new());
+        let exists = |p: &Path| {
+            let p = p.display().to_string();
+            let found = !p.ends_with("gone");
+            checked.borrow_mut().push(p);
+            found
+        };
         assert_eq!(
-            start_args(&wsl, None),
+            start_args(&wsl, None, exists),
             Ok((
                 vec![
                     "-d".into(),
@@ -849,22 +922,62 @@ mod tests {
                 None
             ))
         );
-        let (args, cwd) = start_args(&wsl, Some("/home/deploy/my app".into())).unwrap();
+        let (args, cwd) = start_args(&wsl, Some("/home/deploy/my app".into()), exists).unwrap();
         assert_eq!(args, ["-d", "Ubuntu 24.04", "--cd", "/home/deploy/my app"]);
         assert_eq!(cwd, None);
-        for bad in ["home/deploy", r"C:\src", "~", "/home/a\nb", "/x\u{0}"] {
+        // The Linux folder is checked through its Windows path: wsl.exe --cd into a missing one still starts (in `/`).
+        start_args(&wsl, Some("/mnt/c/src".into()), exists).unwrap();
+        assert_eq!(
+            *checked.borrow(),
+            [
+                r"\\wsl.localhost\Ubuntu 24.04\home\deploy\my app",
+                r"C:\src"
+            ]
+        );
+        for bad in [
+            "home/deploy",
+            r"C:\src",
+            "~",
+            "/home/a\nb",
+            "/x\u{0}",
+            "/home/deploy/gone",
+            "//host/share",
+            "/home/../etc",
+        ] {
             assert_eq!(
-                start_args(&wsl, Some(bad.into())),
+                start_args(&wsl, Some(bad.into()), exists),
                 Err("err.local.cwd".into()),
                 "{bad:?}"
             );
         }
-        // Other shells keep their arguments and get the folder as the process folder.
+        // Other shells keep their arguments and get the folder as the process folder; network and device paths are
+        // never touched (opening one leaks NTLM credentials), even if the frontend let one through.
         let bash = shell_info(Path::new("/usr/bin/bash"));
+        let (dir, host) = if cfg!(windows) {
+            ("C:/srv", r"C:\srv")
+        } else {
+            ("/srv/", "/srv")
+        };
         assert_eq!(
-            start_args(&bash, Some("/srv".into())),
-            Ok((Vec::new(), Some("/srv".into())))
+            start_args(&bash, Some(dir.into()), exists),
+            Ok((Vec::new(), Some(host.into())))
         );
+        checked.borrow_mut().clear();
+        for bad in [
+            r"\\host\share",
+            "//host/share",
+            r"\\?\C:\x",
+            r"\\.\pipe\x",
+            "srv",
+            "/srv/gone",
+        ] {
+            assert_eq!(
+                start_args(&bash, Some(bad.into()), exists),
+                Err("err.local.cwd".into()),
+                "{bad:?}"
+            );
+        }
+        assert!(checked.borrow().iter().all(|p| p.ends_with("gone")));
     }
 
     #[test]
@@ -1144,7 +1257,6 @@ mod tests {
                 cols,
                 rows,
                 on_data,
-                None,
             )?;
             Ok((id, out))
         }
@@ -1235,7 +1347,6 @@ mod tests {
                 80,
                 24,
                 on_data,
-                None,
             )
             .unwrap();
             *id_slot.lock().unwrap() = id.clone();
@@ -1324,7 +1435,6 @@ mod tests {
                     80,
                     24,
                     on_data(),
-                    None,
                 )
             };
             // Only detected shells: a program not in the list, a relative name or a non-shell path is rejected.
