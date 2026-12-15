@@ -329,9 +329,14 @@
     return b?.getLine(b.baseY + b.cursorY)?.translateToString(true, 0, b.cursorX) ?? "";
   }
 
-  /** A paste from the OS clipboard goes into the clipboard history, unless the line asks for a password or similar */
+  /**
+   * A paste from the OS clipboard goes into the clipboard history, unless the line asks for a password or similar.
+   * The prompt is read now; the recording (and its concealed-clipboard check) runs after the paste was sent.
+   */
   function notePaste(text: string): void {
-    if (!PASSWORD_PROMPT.test(cursorLine())) recordPaste(text, paneTarget(tab, pane));
+    if (PASSWORD_PROMPT.test(cursorLine())) return;
+    const target = paneTarget(tab, pane);
+    setTimeout(() => recordPaste(text, target), 0);
   }
 
   let pendingPaste = $state<string | null>(null);

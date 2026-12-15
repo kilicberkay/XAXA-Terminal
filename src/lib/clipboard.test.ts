@@ -160,6 +160,13 @@ describe("recording", () => {
     c.recordPaste("unchecked one");
     await settle();
     c.recordPaste("ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123");
+    // Turned off or locked: the backend is not asked, so no helper process is spawned
+    a.settings.clipboardHistory = false;
+    c.recordPaste("make off");
+    a.settings.clipboardHistory = true;
+    a.app.vault = "locked";
+    c.recordPaste("make locked");
+    a.app.vault = "unlocked";
     await flush();
     expect(added()).toMatchObject([{ text: "make test", source: "paste" }]);
     // A secret-looking paste does not even ask the backend

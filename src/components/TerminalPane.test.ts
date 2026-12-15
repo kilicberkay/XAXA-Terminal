@@ -1001,6 +1001,24 @@ describe("TerminalPane — clipboard", () => {
       await flushClipboard();
       expect(ipc.argsOf("clipboard_concealed")).toHaveLength(1);
       expect(recorded(ipc)).toMatchObject([{ text: "make build", source: "paste" }]);
+      // The concealed check runs only after the text was sent to the terminal
+      const cmds = ipc.calls.map((c) => c.cmd).filter((c) => c === "term_write" || c === "clipboard_concealed");
+      expect(cmds).toEqual(["term_write", "term_write", "clipboard_concealed"]);
+    });
+
+    it("with clipboard history off a paste asks nothing of the backend", async () => {
+      settings.confirmMultilinePaste = false;
+      settings.clipboardHistory = false;
+      try {
+        const { ipc, term } = await mountLocal({ clipboard_concealed: () => false });
+        clipboard.readText.mockResolvedValue("make build");
+        term.pressCtrlShift("KeyV");
+        await flush();
+        expect(ipc.argsOf("term_write")).toHaveLength(1);
+        expect(ipc.called("clipboard_concealed")).toBe(false);
+      } finally {
+        settings.clipboardHistory = true;
+      }
     });
 
     it("paneActions.paste goes through the multi-line confirmation and is not recorded again", async () => {

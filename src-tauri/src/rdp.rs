@@ -3509,13 +3509,36 @@ pub(crate) fn os_clipboard_concealed() -> Result<bool, String> {
     }
 }
 
+/// Which helper may read the clipboard's type list without disturbing the user. On Wayland, wl-paste needs the
+/// data-control protocol to read without focus; GNOME (Mutter) lacks it, so wl-paste would briefly map a surface and
+/// steal focus on every paste. There the check is unavailable (None): the caller fails closed.
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq)]
+enum TypesHelper {
+    WlPaste,
+    Xclip,
+}
+
+#[cfg(target_os = "linux")]
+fn types_helper(wayland_display: Option<&str>, desktop: Option<&str>) -> Option<TypesHelper> {
+    if wayland_display.is_none_or(str::is_empty) {
+        return Some(TypesHelper::Xclip);
+    }
+    // shortcut: GNOME is the known compositor without data-control; others are trusted until reported otherwise
+    let gnome = desktop.is_some_and(|d| d.split(':').any(|x| x.eq_ignore_ascii_case("gnome")));
+    (!gnome).then_some(TypesHelper::WlPaste)
+}
+
 #[cfg(target_os = "linux")]
 fn os_clipboard_types() -> Option<String> {
-    let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
-    has_wayland
-        .then(|| run_read_cmd("wl-paste", &["--list-types"]))
-        .flatten()
-        .or_else(|| run_read_cmd("xclip", &["-selection", "clipboard", "-t", "TARGETS", "-o"]))
+    let wayland = std::env::var("WAYLAND_DISPLAY").ok();
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
+    match types_helper(wayland.as_deref(), desktop.as_deref())? {
+        TypesHelper::WlPaste => run_read_cmd("wl-paste", &["--list-types"]),
+        TypesHelper::Xclip => {
+            run_read_cmd("xclip", &["-selection", "clipboard", "-t", "TARGETS", "-o"])
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -4117,6 +4140,23 @@ pub(crate) use tests::tls_fixture;
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn concealed_check_helper_follows_the_session() {
+        use super::{TypesHelper::*, types_helper};
+        // X11 (or no Wayland display): xclip, no focus needed
+        assert_eq!(types_helper(None, Some("GNOME")), Some(Xclip));
+        assert_eq!(types_helper(Some(""), Some("KDE")), Some(Xclip));
+        // Wayland with data-control: wl-paste
+        assert_eq!(types_helper(Some("wayland-0"), Some("KDE")), Some(WlPaste));
+        assert_eq!(types_helper(Some("wayland-1"), Some("sway")), Some(WlPaste));
+        assert_eq!(types_helper(Some("wayland-0"), None), Some(WlPaste));
+        // GNOME on Wayland: nothing is spawned, the check is unavailable
+        assert_eq!(types_helper(Some("wayland-0"), Some("GNOME")), None);
+        assert_eq!(types_helper(Some("wayland-0"), Some("ubuntu:GNOME")), None);
+        assert_eq!(types_helper(Some("wayland-0"), Some("pop:gnome")), None);
+    }
+
     use super::*;
     use crate::vnc::{OP_RECT, OP_RESIZE};
 
