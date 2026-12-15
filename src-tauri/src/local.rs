@@ -869,7 +869,11 @@ mod tests {
         );
         assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
 
-        // The Fedora title: short host name, home folder as ~.
+        // The Fedora title: short host name, home folder as ~. Linux only (where it is used): macOS bash 3.2 keeps the
+        // backslash of `\~` in a substitution.
+        if !cfg!(target_os = "linux") {
+            return;
+        }
         let out = std::process::Command::new(bash)
             .args(["--norc", "--noprofile", "-c"])
             .arg(r#"cd "$1" || exit; eval "$PROMPT_COMMAND""#)
