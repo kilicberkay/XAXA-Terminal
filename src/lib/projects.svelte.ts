@@ -1,6 +1,6 @@
 // Projects view: panes grouped by the git repository (or plain folder) their local shell is in
 import { createSubscriber } from "svelte/reactivity";
-import { api, type GitHead } from "./api";
+import { api, type GitChangeSummary, type GitHead } from "./api";
 import { isLocalPane, paneShell, paneTarget, type Pane, type Tab } from "./app.svelte";
 import { isPlainWsl, windowsCwd } from "./shell";
 
@@ -15,6 +15,8 @@ const heads = new Map<string, { head: GitHead; n: number }>(); // repository roo
 const lastAt = new Map<string, number>(); // root (or a folder not resolved yet) → last lookup
 const latest = new Map<string, number>(); // folder → its newest lookup in flight (older answers are dropped)
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
+const changes = new Map<string, GitChangeSummary | null>(); // repository root → uncommitted changes (null: unknown)
+const changesBusy = new Set<string>(); // roots whose changes are being read (a slow repository is not asked twice)
 const version = $state({ n: 0 });
 let seq = 0;
 /** Whether the Projects view is shown; when it is shown again every folder it reads is looked up once more */
@@ -99,9 +101,30 @@ function lookup(cwd: string, distro: string | null): void {
     if (latest.get(k) !== n) return;
     latest.delete(k);
     store(k, distro, head, n);
+    if (head) readChanges(head.root, distro);
   };
   // A background lookup: a folder that cannot be read groups as a plain folder
   api.gitHead(cwd, distro).then(done, () => done(null));
+}
+
+/** Uncommitted changes, read with every HEAD lookup (so as often, and only while the view is shown) */
+function readChanges(root: string, distro: string | null): void {
+  const rk = key(root, distro);
+  if (changesBusy.has(rk)) return;
+  changesBusy.add(rk);
+  const done = (c: GitChangeSummary | null | undefined): void => {
+    changesBusy.delete(rk);
+    const o = changes.get(rk);
+    put(changes, rk, c ?? null);
+    if (JSON.stringify(o ?? null) !== JSON.stringify(c ?? null)) version.n++;
+  };
+  api.gitChangeSummary(root, distro).then(done, () => done(null));
+}
+
+/** Uncommitted changes of a repository root as last read; null while unknown or unreadable. Reactive like folderHead. */
+export function repoChanges(root: string, distro: string | null): GitChangeSummary | null {
+  void version.n;
+  return changes.get(key(root, distro)) ?? null;
 }
 
 /**
@@ -127,7 +150,7 @@ export function refreshHead(cwd: string, distro: string | null): void {
 /** Tests: forget every lookup */
 export function resetHeads(): void {
   for (const t of timers.values()) clearTimeout(t);
-  for (const m of [roots, heads, lastAt, latest, timers]) m.clear();
+  for (const m of [roots, heads, lastAt, latest, timers, changes, changesBusy]) m.clear();
   shownAt = -Infinity;
 }
 

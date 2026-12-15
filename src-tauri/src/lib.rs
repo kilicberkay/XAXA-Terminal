@@ -715,6 +715,7 @@ pub fn run() {
             local::local_open,
             local::local_hostname,
             git::git_head,
+            git::git_change_summary,
             serial::serial_ports,
             serial::serial_open,
             telnet::telnet_open,

@@ -7,6 +7,7 @@
   import { folderHead, groupProjects, shellDistro, type Project } from "../lib/projects.svelte";
   import { keyHint, keyLabel, shortcut } from "../lib/settings.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import GitChangesBadge from "./GitChangesBadge.svelte";
   import Icon from "./Icon.svelte";
   import StatusDot from "./StatusDot.svelte";
 
@@ -243,6 +244,7 @@
           {#if info.behind}<span class="ms-0.5 shrink-0" aria-hidden="true">↓{info.behind}</span>{/if}
           <span class="sr-only">{info.label}</span>
         </span>
+        <GitChangesBadge root={g.cwd!} distro={shellDistro(g.shell ?? null)} />
       {/if}
       {#if muted}
         <span class="shrink-0 text-muted" title={t("sidebar.muted")}>

@@ -1,0 +1,7 @@
+{
+  "git.fileCount": {
+    "one": "{count} Datei",
+    "other": "{count} Dateien"
+  },
+  "git.changesLabel": "Nicht committete Änderungen – Dateien: {files}, Zeilen hinzugefügt: {insertions}, entfernt: {deletions}"
+}

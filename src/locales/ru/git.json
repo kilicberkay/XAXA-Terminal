@@ -1,0 +1,9 @@
+{
+  "git.fileCount": {
+    "one": "{count} файл",
+    "few": "{count} файла",
+    "many": "{count} файлов",
+    "other": "{count} файла"
+  },
+  "git.changesLabel": "Незафиксированные изменения — файлов: {files}, строк добавлено: {insertions}, удалено: {deletions}"
+}

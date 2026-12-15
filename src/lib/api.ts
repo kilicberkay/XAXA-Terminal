@@ -593,6 +593,19 @@ export interface GitHead {
   behind: number | null;
 }
 
+/** git_change_summary result: uncommitted changes against HEAD */
+export interface GitChangeSummary {
+  root: string;
+  /** Tracked files changed against HEAD, staged or not */
+  files: number;
+  untracked: number;
+  /** Lines added and removed in tracked files (0 before the first commit) */
+  insertions: number;
+  deletions: number;
+  /** The root is a linked worktree (git worktree add), not the main one */
+  worktree: boolean;
+}
+
 export interface ShellInfo {
   /** local_open selects by this; the path itself for most shells */
   id: string;
@@ -1048,6 +1061,9 @@ export const api = {
    * distro: the WSL distro of a Linux path (an undetected one gives null).
    */
   gitHead: (path: string, distro: string | null) => invoke<GitHead | null>("git_head", { path, distro }),
+  /** Uncommitted changes of the repository holding a folder (null outside one); runs git with repository commands off */
+  gitChangeSummary: (path: string, distro: string | null) =>
+    invoke<GitChangeSummary | null>("git_change_summary", { path, distro }),
   sshOpenShell: (connId: string, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
     invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput), log }),
   termControl: (termId: string, control: TermControl) => invoke<void>("term_control", { termId, control }),

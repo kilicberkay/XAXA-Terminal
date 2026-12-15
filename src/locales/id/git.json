@@ -1,0 +1,6 @@
+{
+  "git.fileCount": {
+    "other": "{count} file"
+  },
+  "git.changesLabel": "Perubahan belum di-commit — file: {files}, baris ditambahkan: {insertions}, dihapus: {deletions}"
+}

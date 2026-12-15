@@ -1,0 +1,7 @@
+{
+  "git.fileCount": {
+    "one": "{count} file",
+    "other": "{count} files"
+  },
+  "git.changesLabel": "Uncommitted changes — files: {files}, lines added: {insertions}, removed: {deletions}"
+}

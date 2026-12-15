@@ -1,0 +1,11 @@
+{
+  "git.fileCount": {
+    "zero": "لا ملفات",
+    "one": "ملف واحد",
+    "two": "ملفان",
+    "few": "{count} ملفات",
+    "many": "{count} ملفًا",
+    "other": "{count} ملف"
+  },
+  "git.changesLabel": "تغييرات غير مُودَعة — الملفات: {files}، الأسطر المضافة: {insertions}، المحذوفة: {deletions}"
+}

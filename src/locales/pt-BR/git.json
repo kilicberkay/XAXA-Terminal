@@ -1,0 +1,8 @@
+{
+  "git.fileCount": {
+    "one": "{count} arquivo",
+    "many": "{count} de arquivos",
+    "other": "{count} arquivos"
+  },
+  "git.changesLabel": "Alterações não confirmadas — arquivos: {files}, linhas adicionadas: {insertions}, removidas: {deletions}"
+}

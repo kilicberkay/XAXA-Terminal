@@ -1,0 +1,7 @@
+{
+  "git.fileCount": {
+    "one": "{count} dosya",
+    "other": "{count} dosya"
+  },
+  "git.changesLabel": "İşlenmemiş değişiklikler — dosya: {files}, eklenen satır: {insertions}, silinen: {deletions}"
+}

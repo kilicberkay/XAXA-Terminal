@@ -1,0 +1,6 @@
+{
+  "git.fileCount": {
+    "other": "{count} 个文件"
+  },
+  "git.changesLabel": "未提交的更改 — 文件：{files}，新增行：{insertions}，删除行：{deletions}"
+}
