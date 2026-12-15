@@ -5,7 +5,7 @@ import { stubMatchMedia } from "./test-utils";
 
 stubMatchMedia();
 const { api } = await import("./api");
-const { folderHead, groupProjects, refreshHead, resetHeads, CACHE_MAX, HEAD_DEBOUNCE_MS } = await import("./projects.svelte");
+const { folderHead, groupProjects, refreshHead, resetHeads, CACHE_MAX, HEAD_DEBOUNCE_MS, HEAD_POLL_MS } = await import("./projects.svelte");
 type Pane = import("./app.svelte").Pane;
 type Tab = import("./app.svelte").Tab;
 type GitHead = import("./api").GitHead;
@@ -138,6 +138,25 @@ describe("git HEAD cache", () => {
     expect(gitHead).toHaveBeenCalledTimes(2);
     await flush();
     expect(folderHead("/home/user/app", null)?.branch).toBe("feature/x");
+  });
+
+  it("while shown, a branch switched without a prompt (an agent ran git) shows up within HEAD_POLL_MS", async () => {
+    heads["/home/user/app"] = { root: "/home/user/app", branch: "main", sha: null, ahead: null, behind: null };
+    const branches: (string | undefined)[] = [];
+    const app = tab("app", [pane({ localCwd: "/home/user/app" })]);
+    views.push(
+      $effect.root(() => {
+        $effect(() => void branches.push(groupProjects([app]).projects[0]?.branch));
+      }),
+    );
+    flushSync();
+    await flush();
+    flushSync();
+    heads["/home/user/app"] = { ...heads["/home/user/app"]!, branch: "release/0.9.24" };
+    await vi.advanceTimersByTimeAsync(HEAD_POLL_MS);
+    await flush();
+    flushSync();
+    expect(branches.at(-1)).toBe("release/0.9.24");
   });
 
   it("a refresh that changes only ahead/behind re-runs the reader", async () => {

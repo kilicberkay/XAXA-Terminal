@@ -20,10 +20,20 @@ let seq = 0;
 /** Whether the Projects view is shown; when it is shown again every folder it reads is looked up once more */
 let watched = false;
 let shownAt = -Infinity;
-const watch = createSubscriber(() => {
+/** While the view is shown and the window focused, its folders are looked up again this often: a branch switched by another program (an agent, an editor) sends no prompt */
+export const HEAD_POLL_MS = 5000;
+const watch = createSubscriber((update) => {
   watched = true;
   shownAt = Date.now();
-  return () => void (watched = false);
+  const poll = setInterval(() => {
+    if (typeof document !== "undefined" && !document.hasFocus()) return;
+    shownAt = Date.now();
+    update();
+  }, HEAD_POLL_MS);
+  return () => {
+    watched = false;
+    clearInterval(poll);
+  };
 });
 
 /** Map.set that keeps at most CACHE_MAX entries; shortcut: recency is by write, not read; key by read if views grow past it */
