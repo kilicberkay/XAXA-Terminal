@@ -22,5 +22,18 @@
   "git.kind.deleted": "محذوف",
   "git.kind.renamed": "معاد تسميته",
   "git.kind.untracked": "غير متتبَّع",
-  "git.kind.conflict": "تعارض"
+  "git.kind.conflict": "تعارض",
+  "git.newWorktree": "شجرة عمل جديدة…",
+  "git.newWorktreeTitle": "شجرة عمل جديدة",
+  "git.branchName": "فرع جديد",
+  "git.base": "البدء من",
+  "git.worktreeWhere": "يُنشأ في المجلد {folder} بجوار المستودع ويُفتح في علامة تبويب جديدة.",
+  "git.worktrees": "أشجار العمل الموجودة",
+  "git.create": "إنشاء",
+  "git.removeWorktree": "إزالة شجرة العمل…",
+  "git.notClean": "به تغييرات",
+  "git.removeTitle": "إزالة شجرة العمل؟",
+  "git.removeBody": "يُحذف المجلد {name} مع ملفاته المتجاهَلة (مخرجات البناء، الاعتماديات). يُحتفظ بالفرع. يرفض git إن وُجدت تغييرات غير مُودَعة.",
+  "git.remove": "إزالة",
+  "git.removed": "أُزيلت شجرة العمل"
 }

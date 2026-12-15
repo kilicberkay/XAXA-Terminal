@@ -377,6 +377,8 @@ pub async fn git_head(path: String, distro: Option<String>) -> CmdResult<Option<
 // reference-transaction), clean/smudge/process filters, external diff and textconv, a pager, submodule recursion.
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// worktree add checks out a whole tree
+const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 /// status and numstat output; a larger listing is refused
 const LIST_OUT_MAX: u64 = 8 << 20;
 /// Output of the other commands (config, worktree list/add/remove)
@@ -389,6 +391,7 @@ const DIFF_SIDE_MAX: u64 = 1 << 20;
 const ERR_KEEP: u64 = 4096;
 /// Filter drivers a repository may define before it is refused (each costs eight arguments)
 const FILTERS_MAX: usize = 32;
+const WORKTREES_MAX: usize = 256;
 const GUARD_ARGS: [&str; 8] = [
     "--no-pager",
     "--no-optional-locks",
@@ -589,6 +592,82 @@ fn parse_numstat(out: &[u8]) -> Option<(u64, u64)> {
         sum = (sum.0.saturating_add(num(a)?), sum.1.saturating_add(num(d)?));
     }
     Some(sum)
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitWorktree {
+    /// As git prints it (forward slashes on Windows); the first one is the main worktree
+    pub path: String,
+    pub branch: Option<String>,
+    /// Short commit id (7)
+    pub sha: Option<String>,
+    pub locked: bool,
+}
+
+/// `worktree list --porcelain -z`: records of `key value` fields, each record ended by an empty field.
+fn parse_worktrees(out: &[u8]) -> Option<Vec<GitWorktree>> {
+    let text = String::from_utf8_lossy(out);
+    let mut list = Vec::new();
+    for rec in text.split("\0\0").filter(|r| !r.is_empty()) {
+        let mut wt = GitWorktree {
+            path: String::new(),
+            branch: None,
+            sha: None,
+            locked: false,
+        };
+        for field in rec.split('\0') {
+            let (k, v) = field.split_once(' ').unwrap_or((field, ""));
+            match k {
+                "worktree" => wt.path = v.to_owned(),
+                "HEAD" => wt.sha = v.get(..7).map(String::from),
+                "branch" => wt.branch = Some(v.strip_prefix("refs/heads/").unwrap_or(v).to_owned()),
+                "locked" => wt.locked = true,
+                _ => {}
+            }
+        }
+        if wt.path.is_empty() {
+            return None;
+        }
+        list.push(wt);
+    }
+    list.truncate(WORKTREES_MAX);
+    Some(list)
+}
+
+/// A ref name git accepts (`git check-ref-format` rules) that is also one plain argv element (no leading '-').
+fn valid_ref(name: &str) -> bool {
+    name.len() <= 200
+        && name != "@"
+        && !name.starts_with('-')
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && !name.contains("@{")
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, ' ' | '~' | '^' | ':' | '?' | '*' | '[' | '\\'))
+        && name
+            .split('/')
+            .all(|p| !p.is_empty() && !p.starts_with('.') && !p.ends_with(".lock"))
+}
+
+/// A new branch name: a valid ref that is not `HEAD`.
+fn valid_branch(name: &str) -> bool {
+    valid_ref(name) && name != "HEAD"
+}
+
+/// The worktree folder of a branch: `feat/login` → `feat-login`; only letters, digits, `-`, `_` and `.` stay.
+fn branch_slug(branch: &str) -> String {
+    branch
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect()
 }
 
 /// A repository found from a caller's folder (validated as in `git_head`) and how git runs in it.
@@ -871,6 +950,80 @@ pub async fn git_file_diff(
             (diff.before, diff.after) = (None, None);
         }
         Ok(diff)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn git_worktrees(path: String, distro: Option<String>) -> CmdResult<Vec<GitWorktree>> {
+    blocking(move || {
+        let repo = Repo::find(&path, distro).ok_or("err.git.noRepo")?;
+        let args = ["worktree", "list", "--porcelain", "-z"];
+        let ran = run_git(repo.git(&[], &args), READ_TIMEOUT, SMALL_OUT_MAX)?;
+        if !ran.ok || ran.over {
+            return Err(ran.error());
+        }
+        parse_worktrees(&ran.out).ok_or_else(|| "err.git.output".into())
+    })
+    .await
+}
+
+/// Creates branch `branch` (from `base`, else HEAD) in a new worktree `<parent>/<repo>-worktrees/<branch-slug>`;
+/// returns its folder in the caller's namespace.
+#[tauri::command]
+pub async fn git_worktree_add(
+    path: String,
+    distro: Option<String>,
+    branch: String,
+    base: Option<String>,
+) -> CmdResult<String> {
+    blocking(move || {
+        if !valid_branch(&branch) || base.as_deref().is_some_and(|b| !valid_ref(b)) {
+            return Err("err.git.branchName".into());
+        }
+        let repo = Repo::find(&path, distro).ok_or("err.git.noRepo")?;
+        let ns = repo.ns();
+        let mut dir = repo.loc.clone();
+        let name = dir.parts.pop().ok_or("err.git.noParent")?;
+        dir.parts.push(format!("{name}-worktrees"));
+        // A link (or a file) there could send the checkout anywhere
+        let parent_ok = std::fs::symlink_metadata(ns.host(&dir)).map_or(true, |m| m.is_dir());
+        dir.parts.push(branch_slug(&branch));
+        let target = ns.display(&dir);
+        if !parent_ok || std::fs::symlink_metadata(ns.host(&dir)).is_ok() {
+            return Err(crate::err!("err.git.worktreeExists", path = target));
+        }
+        let mut args = vec!["worktree", "add", "-b", &branch, &target];
+        args.extend(base.as_deref());
+        let ran = run_git(
+            repo.git(&repo.filter_guards()?, &args),
+            WRITE_TIMEOUT,
+            SMALL_OUT_MAX,
+        )?;
+        if !ran.ok {
+            return Err(ran.error());
+        }
+        Ok(target)
+    })
+    .await
+}
+
+/// Removes the linked worktree whose root is `path`. Never forced: git refuses one with changes or untracked
+/// files, or a locked one; its ignored files are deleted with it. The branch stays.
+#[tauri::command]
+pub async fn git_worktree_remove(path: String, distro: Option<String>) -> CmdResult<()> {
+    blocking(move || {
+        let repo = Repo::find(&path, distro).ok_or("err.git.noRepo")?;
+        if !repo.linked() || repo.ns().parse(&path).as_ref() != Some(&repo.loc) {
+            return Err("err.git.notWorktree".into());
+        }
+        let args = ["worktree", "remove", repo.root.as_str()];
+        let ran = run_git(
+            repo.git(&repo.filter_guards()?, &args),
+            WRITE_TIMEOUT,
+            SMALL_OUT_MAX,
+        )?;
+        if ran.ok { Ok(()) } else { Err(ran.error()) }
     })
     .await
 }
@@ -1372,6 +1525,50 @@ u UU N... 100644 100644 100644 100644 e1 e2 e3 both.txt\0\
     }
 
     #[test]
+    fn worktree_parsing() {
+        let out = b"worktree /r\0HEAD 0123456789abcdef0123456789abcdef01234567\0branch refs/heads/main\0\0\
+worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detached\0locked why\0\0";
+        assert_eq!(
+            parse_worktrees(out),
+            Some(vec![
+                GitWorktree {
+                    path: "/r".into(),
+                    branch: Some("main".into()),
+                    sha: Some("0123456".into()),
+                    locked: false,
+                },
+                GitWorktree {
+                    path: "/r-worktrees/x y".into(),
+                    branch: None,
+                    sha: Some("89abcde".into()),
+                    locked: true,
+                },
+            ])
+        );
+        assert_eq!(parse_worktrees(b""), Some(vec![]));
+        assert_eq!(parse_worktrees(b"HEAD 0123456\0\0"), None);
+    }
+
+    #[test]
+    fn branch_names() {
+        for ok in ["main", "feat/x", "fix-1.2", "user/ünï", "a_b", "v1@2"] {
+            assert!(valid_branch(ok), "{ok:?}");
+        }
+        let long = "a".repeat(201);
+        for bad in [
+            "", "-x", "/x", "x/", "x.", "a..b", "a@{b", "@", "HEAD", "a b", "a~1", "a^", "a:b",
+            "a?", "a*", "a[", r"a\b", "a\u{7f}b", "a\nb", ".x", "a/.x", "a.lock", "a.lock/b",
+            "a//b", &long,
+        ] {
+            assert!(!valid_branch(bad), "{bad:?}");
+        }
+        // A base may be HEAD, never an option
+        assert!(valid_ref("HEAD") && !valid_ref("--force"));
+        assert_eq!(branch_slug("feat/login"), "feat-login");
+        assert_eq!(branch_slug("ünï/a!b.c"), "ünï-a-b.c");
+    }
+
+    #[test]
     fn changes_json() {
         let v = serde_json::to_value(GitChangeSummary {
             root: "/r".into(),
@@ -1416,6 +1613,14 @@ u UU N... 100644 100644 100644 100644 e1 e2 e3 both.txt\0\
                 .map(|s| serde_json::json!(s))
                 .collect::<Vec<_>>()
         );
+        let v = serde_json::to_value(GitWorktree {
+            path: "/r".into(),
+            branch: None,
+            sha: None,
+            locked: false,
+        })
+        .unwrap();
+        crate::types::api_ts::assert_matches("GitWorktree", &v);
     }
 
     #[tokio::test]
@@ -1558,6 +1763,85 @@ u UU N... 100644 100644 100644 100644 e1 e2 e3 both.txt\0\
         );
     }
 
+    #[tokio::test]
+    async fn worktrees_add_list_remove() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path();
+        if !git(tmp, &["--version"]) {
+            eprintln!("git not available: skipped");
+            return;
+        }
+        let s = |p: &Path| p.display().to_string();
+        let repo = tmp.join("repo");
+        assert!(git(tmp, &["init", "-q", "-b", "main", "repo"]));
+        write(&repo.join("a.txt"), "a\n");
+        assert!(git(&repo, &["add", "."]));
+        assert!(git(&repo, &["commit", "-q", "-m", "c1"]));
+        let add = |branch: &str, base: Option<&str>| {
+            git_worktree_add(s(&repo), None, branch.into(), base.map(String::from))
+        };
+        let wt = add("feat/x", Some("main")).await.unwrap();
+        assert_eq!(wt, s(&tmp.join("repo-worktrees").join("feat-x")));
+        assert!(Path::new(&wt).join("a.txt").is_file());
+        // Its own project: another root, its own branch
+        let head = git_head(wt.clone(), None).await.unwrap().unwrap();
+        assert_eq!(
+            (head.root.as_str(), head.branch.as_deref()),
+            (wt.as_str(), Some("feat/x"))
+        );
+        let list = git_worktrees(s(&repo), None).await.unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].branch.as_deref(), Some("main"));
+        assert_eq!(list[1].branch.as_deref(), Some("feat/x"));
+        assert!(list[1].path.ends_with("repo-worktrees/feat-x"));
+        let linked = git_change_summary(wt.clone(), None).await.unwrap().unwrap();
+        assert!(linked.worktree);
+
+        // The folder is taken; names git would refuse or read as options
+        assert_eq!(
+            add("feat-x", None).await,
+            Err(crate::err!("err.git.worktreeExists", path = wt))
+        );
+        for (branch, base) in [
+            ("", None),
+            ("-b", None),
+            ("a..b", None),
+            ("HEAD", None),
+            ("ok", Some("--orphan")),
+        ] {
+            assert_eq!(
+                add(branch, base).await,
+                Err("err.git.branchName".into()),
+                "{branch:?}"
+            );
+        }
+        // A link in place of the worktrees folder
+        #[cfg(unix)]
+        {
+            let other = tmp.join("other");
+            assert!(git(tmp, &["init", "-q", "-b", "main", "other"]));
+            assert!(git(&other, &["commit", "-q", "--allow-empty", "-m", "c1"]));
+            std::os::unix::fs::symlink(tmp.join("elsewhere"), tmp.join("other-worktrees")).unwrap();
+            let r = git_worktree_add(s(&other), None, "x".into(), None).await;
+            assert!(r.is_err_and(|e| e.starts_with("err.git.worktreeExists")));
+        }
+
+        // Only a linked worktree, by its root
+        let not_wt = Err("err.git.notWorktree".into());
+        assert_eq!(git_worktree_remove(s(&repo), None).await, not_wt);
+        assert_eq!(git_worktree_remove(format!("{wt}/sub"), None).await, not_wt);
+        // Untracked files: git refuses (never --force)
+        write(&Path::new(&wt).join("u.txt"), "u\n");
+        let e = git_worktree_remove(wt.clone(), None).await.unwrap_err();
+        assert!(e.starts_with("err.git.failed|"), "{e}");
+        assert!(Path::new(&wt).join("u.txt").exists());
+        fs::remove_file(Path::new(&wt).join("u.txt")).unwrap();
+        git_worktree_remove(wt.clone(), None).await.unwrap();
+        assert!(!Path::new(&wt).exists());
+        // The branch stays
+        assert!(git(&repo, &["rev-parse", "--verify", "-q", "feat/x"]));
+    }
+
     /// A repository that configures commands for every way git could run one here: filters (through an
     /// included file), fsmonitor, hooks, external diff, textconv and a pager.
     #[cfg(unix)]
@@ -1618,6 +1902,11 @@ u UU N... 100644 100644 100644 100644 e1 e2 e3 both.txt\0\
             .await
             .unwrap();
         assert_eq!(d.after.as_deref(), Some("one\ntwo\n"));
+        git_worktrees(s(&repo), None).await.unwrap();
+        let wt = git_worktree_add(s(&repo), None, "x".into(), None)
+            .await
+            .unwrap();
+        git_worktree_remove(wt, None).await.unwrap();
         let ran: Vec<_> = fs::read_dir(tmp)
             .unwrap()
             .filter_map(|e| e.ok()?.file_name().into_string().ok())

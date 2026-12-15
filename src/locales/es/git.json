@@ -19,5 +19,18 @@
   "git.kind.deleted": "Eliminado",
   "git.kind.renamed": "Renombrado",
   "git.kind.untracked": "Sin seguimiento",
-  "git.kind.conflict": "Conflicto"
+  "git.kind.conflict": "Conflicto",
+  "git.newWorktree": "Nuevo árbol de trabajo…",
+  "git.newWorktreeTitle": "Nuevo árbol de trabajo",
+  "git.branchName": "Rama nueva",
+  "git.base": "Partir de",
+  "git.worktreeWhere": "Se crea en la carpeta {folder} junto al repositorio y se abre en una pestaña nueva.",
+  "git.worktrees": "Árboles de trabajo existentes",
+  "git.create": "Crear",
+  "git.removeWorktree": "Quitar árbol de trabajo…",
+  "git.notClean": "tiene cambios",
+  "git.removeTitle": "¿Quitar el árbol de trabajo?",
+  "git.removeBody": "Se elimina la carpeta {name} con sus archivos ignorados (compilaciones, dependencias). La rama se conserva. git se niega si hay cambios sin confirmar.",
+  "git.remove": "Quitar",
+  "git.removed": "Árbol de trabajo quitado"
 }

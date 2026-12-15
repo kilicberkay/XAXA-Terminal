@@ -631,6 +631,15 @@ export interface GitFileDiff {
   tooLarge: boolean;
 }
 
+export interface GitWorktree {
+  /** As git prints it; the first one is the main worktree */
+  path: string;
+  branch: string | null;
+  /** Short commit id (7) */
+  sha: string | null;
+  locked: boolean;
+}
+
 export interface ShellInfo {
   /** local_open selects by this; the path itself for most shells */
   id: string;
@@ -1093,6 +1102,12 @@ export const api = {
   /** file, orig: paths as gitChangedFiles lists them */
   gitFileDiff: (path: string, distro: string | null, file: string, orig: string | null) =>
     invoke<GitFileDiff>("git_file_diff", { path, distro, file, orig }),
+  gitWorktrees: (path: string, distro: string | null) => invoke<GitWorktree[]>("git_worktrees", { path, distro }),
+  /** New branch in a new worktree next to the repository (<repo>-worktrees/<branch>); its folder */
+  gitWorktreeAdd: (path: string, distro: string | null, branch: string, base: string | null) =>
+    invoke<string>("git_worktree_add", { path, distro, branch, base }),
+  /** Removes a clean linked worktree (never forced); the branch stays */
+  gitWorktreeRemove: (path: string, distro: string | null) => invoke<void>("git_worktree_remove", { path, distro }),
   sshOpenShell: (connId: string, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
     invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput), log }),
   termControl: (termId: string, control: TermControl) => invoke<void>("term_control", { termId, control }),
