@@ -36,11 +36,14 @@ const KINDS: Record<string, ErrorKind> = {
   "err.sftp.quota": "quota",
   "err.sftp.readOnly": "readOnly",
   "err.ftp.busy": "busy",
+  // The server's per-user/address login limit: a transfer session may get a place once another one ends
+  "err.ftp.tooManyConnections": "busy",
   "err.ftp.serverError": "server",
   "err.ftp.closedByServer": "closed",
   "err.ftp.dataFailed": "connection",
   "err.ftp.dataUnreachable": "connection",
   "err.ftp.connectionLost": "connection",
+  // FTP's "connection closed" (FTP_CLOSED in ftp.rs), not a missing file: that is err.ftp.unavailable
   "err.ftp.notFound": "connection",
   "err.sftp.timeout": "connection",
   "err.ftp.notLoggedIn": "auth",
@@ -61,6 +64,9 @@ export const RETRY_DELAYS: Partial<Record<ErrorKind, number[]>> = {
   server: [2_000, 8_000, 30_000],
   // A 421 also closes the session: the close event pauses the job until the connection is back
   closed: [2_000, 8_000, 30_000],
+  // An FTP transfer session that drops emits no close event (browsing goes on): retried, resuming its kept part. If
+  // the whole connection dropped, its close event pauses the job waiting for the retry instead
+  connection: [2_000, 8_000, 30_000],
   space: [30_000],
   locked: [2_000, 8_000],
 };

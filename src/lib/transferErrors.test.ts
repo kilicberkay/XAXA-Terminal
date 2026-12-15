@@ -21,6 +21,7 @@ describe("classify", () => {
     ['err.sftp.quota|{"reply":"quota"}', "quota"],
     ['err.sftp.readOnly|{"reply":"read-only"}', "readOnly"],
     [reply("err.ftp.busy", 421), "busy"],
+    ['err.ftp.tooManyConnections|{"error":"421 Too many users"}', "busy"],
     [reply("err.ftp.serverError", 451), "server"],
     ['err.ftp.error|{"error":"odd","code":450}', "server"],
     ['err.ftp.error|{"error":"odd","code":500}', "unknown"],
@@ -71,6 +72,10 @@ describe("classify", () => {
     expect(of('err.sftp.skipped|{"count":1}').actions).toEqual(["retry", "copy"]);
     expect(of(reply("err.ftp.notLoggedIn", 530))).toEqual({ transient: false, actions: ["retry", "copy"] });
     expect(of(reply("err.ftp.closedByServer", 421))).toEqual({ transient: true, actions: ["retry", "copy"] });
+    // A dropped transfer session (no close event) resumes on its own; so does a refused extra login
+    expect(of('err.ftp.connectionLost|{"error":"reset"}')).toEqual({ transient: true, actions: ["retry", "copy"] });
+    expect(of("err.sftp.timeout").transient).toBe(true);
+    expect(of('err.ftp.tooManyConnections|{"error":"x"}').transient).toBe(true);
     expect(of(reply("err.ftp.nameRefused", 553))).toEqual({ transient: false, actions: ["retry", "reveal", "copy"] });
     // Retrying an unsafe name would overwrite the sibling it collides with
     expect(of('err.fs.unsafeName|{"name":"readme"}')).toEqual({ transient: false, actions: ["reveal", "copy"] });
