@@ -32,7 +32,7 @@ import { flushSync } from "svelte";
 import type { AgentState, BlockedKind } from "../lib/agentStatus";
 import { app, otherWindows, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
 import { isRtl, loadLocale } from "../lib/i18n.svelte";
-import { resetHeads } from "../lib/projects.svelte";
+import { resetHeads, resetProjectColors } from "../lib/projects.svelte";
 import { settings } from "../lib/settings.svelte";
 import Sidebar from "./Sidebar.svelte";
 
@@ -76,6 +76,7 @@ function setTabs(...tabs: Tab[]): void {
 beforeEach(() => {
   localStorage.clear();
   resetHeads();
+  resetProjectColors();
   jumpToPane.mockClear();
   focusNextAgent.mockClear();
   movePaneToTab.mockClear();
@@ -343,7 +344,7 @@ describe("Tab tree", () => {
     const menu = screen.getByRole("menu");
     within(menu).getByRole("menuitem", { name: "Show" });
     await fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Mute notifications" }));
-    expect(app.tabs[0].muted).toBe(true);
+    expect(app.tabs[0].panes[0].muted).toBe(true);
     within(header).getByText("Notifications muted");
     await fireEvent.keyDown(header, { key: "F10", shiftKey: true });
     const item = within(screen.getByRole("menu")).getByRole("menuitemcheckbox", { name: "Mute notifications" });
@@ -431,7 +432,7 @@ describe("Projects", () => {
     // No key hint: the New tab shortcut opens the default shell in the default folder
     expect(within(menu).getByRole("menuitem", { name: "New tab in this folder" }).textContent?.trim()).toBe("New tab in this folder");
     await fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Mute notifications" }));
-    expect(app.tabs.map((t) => !!t.muted)).toEqual([true, true]);
+    expect(app.tabs.map((t) => !!t.panes[0].muted)).toEqual([true, true]);
     await fireEvent.keyDown(header, { key: "ContextMenu" });
     await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New tab in this folder/ }));
     const opened = app.tabs.at(-1)!;
@@ -521,7 +522,7 @@ describe("Projects as workspaces", () => {
     mockApi({ profiles_list: () => [], ssh_config_hosts: () => [], term_write: (a) => void writes.push(a) });
     await show(tab("app", [pane({ localCwd: "/w/app" })]));
     await fireEvent.contextMenu(header("app"));
-    expect(menuItems()).toEqual(["New tab in this folder", "Start Claude Code", "Show", "Mute notifications"]);
+    expect(menuItems()).toEqual(["New tab in this folder", "Start Claude Code", "Show", "Mute notifications", "Color label"]);
     await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Start Claude Code" }));
     const opened = app.tabs[0].panes[1];
     expect(opened.localCwd).toBe("/w/app");
@@ -705,6 +706,100 @@ describe("Projects as workspaces", () => {
       await down(row);
       await move(row, 280, 40);
       expect(chip()).toBeUndefined();
+    });
+  });
+
+  describe("Identity, per-pane mute and B8 enhancements", () => {
+    it("waiting rows show project name instead of shell tab title", () => {
+      vi.spyOn(Date, "now").mockReturnValue(60_000);
+      try {
+        const p = agent("blocked", "claude-code");
+        p.localCwd = "/home/user/xaxa-terminal";
+        p.agent!.since = 0;
+        setTabs(tab("zsh", [p]));
+        render(Sidebar);
+        expect(waitingBox().textContent).toContain("Claude Code · xaxa-terminal");
+      } finally {
+        vi.mocked(Date.now).mockRestore();
+      }
+    });
+
+    it("muting a pane row mutes only that pane, not sibling panes in the same tab", async () => {
+      const p1 = agent("working", "claude-code");
+      const p2 = agent("working", "codex");
+      setTabs(tab("dev", [p1, p2]));
+      render(Sidebar);
+      const rows = [...tree().querySelectorAll<HTMLElement>("[data-row]")];
+      await fireEvent.contextMenu(rows[0]);
+      await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitemcheckbox", { name: "Mute notifications" }));
+      expect(app.tabs[0].panes[0].muted).toBe(true);
+      expect(app.tabs[0].panes[1].muted).toBeFalsy();
+      expect(app.tabs[0].muted).toBeFalsy();
+      expect(rows[0].querySelector("[data-pane-muted]")).not.toBeNull();
+      expect(rows[1].querySelector("[data-pane-muted]")).toBeNull();
+    });
+
+    it("project color can be assigned via project context menu and persists to localStorage", async () => {
+      setTabs(tab("zsh", [pane({ localCwd: "/w/xaxa" })]));
+      render(Sidebar);
+      const headerEl = tree().querySelector<HTMLElement>("[data-header]")!;
+      await fireEvent.contextMenu(headerEl);
+      const colorItem = within(screen.getByRole("menu")).getByRole("menuitem", { name: "Color label" });
+      await fireEvent.click(colorItem);
+      const menus = screen.getAllByRole("menu");
+      await fireEvent.click(within(menus.at(-1)!).getByRole("menuitemradio", { name: "Purple" }));
+      expect(headerEl.querySelector("[data-project-color='purple']")).not.toBeNull();
+      expect(JSON.parse(localStorage.getItem("xaxa.projectColors")!)).toEqual({ "\n/w/xaxa": "purple" });
+    });
+
+    it("shows unread dot, live elapsed time on active/waiting rows, and progress bar on working rows", () => {
+      vi.useFakeTimers({ now: 120_000 });
+      try {
+        const working = agent("working", "claude-code");
+        working.agent!.since = 75_000; // 45s ago
+        working.unread = true;
+        const blocked = agent("blocked", "codex");
+        blocked.agent!.since = 0; // 2m ago
+        setTabs(tab("dev", [working, blocked]));
+        render(Sidebar);
+        const rows = [...tree().querySelectorAll<HTMLElement>("[data-row]")];
+        expect(rows[0].querySelector("[data-unread-dot]")).not.toBeNull();
+        expect(rows[1].querySelector("[data-unread-dot]")).toBeNull();
+        expect(rows[0].querySelector("[data-elapsed]")?.textContent).toBe("· 45s");
+        expect(rows[1].querySelector("[data-elapsed]")?.textContent).toBe("· 2m");
+        expect(rows[0].querySelector("[data-agent-progress]")).not.toBeNull();
+        expect(rows[1].querySelector("[data-agent-progress]")).toBeNull();
+        // Progress bar respects reduced motion setting (animateStatus = false)
+        settings.animateStatus = false;
+        flushSync();
+        expect(rows[0].querySelector(".agent-progress-move")).toBeNull();
+      } finally {
+        settings.animateStatus = true;
+        vi.useRealTimers();
+      }
+    });
+
+    it("status filter chips filter by working, blocked, and error states and toggle off", async () => {
+      setTabs(
+        tab("a", [agent("working", "claude-code")]),
+        tab("b", [agent("blocked", "codex")]),
+        tab("c", [agent("error", "npm")]),
+      );
+      render(Sidebar);
+      const chip = (state: string) => document.querySelector<HTMLButtonElement>(`[data-status-filter="${state}"]`)!;
+      const headers = () => [...tree().querySelectorAll("[data-header]")].map((h) => h.getAttribute("data-header"));
+      expect(headers()).toEqual(["tab:a", "tab:b", "tab:c"]);
+      await fireEvent.click(chip("working"));
+      expect(chip("working").getAttribute("aria-pressed")).toBe("true");
+      expect(headers()).toEqual(["tab:a"]);
+      await fireEvent.click(chip("blocked"));
+      expect(chip("blocked").getAttribute("aria-pressed")).toBe("true");
+      expect(headers()).toEqual(["tab:b"]);
+      await fireEvent.click(chip("error"));
+      expect(headers()).toEqual(["tab:c"]);
+      await fireEvent.click(chip("error"));
+      expect(chip("error").getAttribute("aria-pressed")).toBe("false");
+      expect(headers()).toEqual(["tab:a", "tab:b", "tab:c"]);
     });
   });
 });

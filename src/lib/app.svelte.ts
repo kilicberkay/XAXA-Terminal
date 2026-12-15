@@ -108,6 +108,10 @@ export interface Pane {
   agent?: PaneAgent | null;
   /** Claude Code ran in this local pane when the session was saved: the pane menu offers to resume it (never run by itself) */
   resumeAgent?: "claude-code" | null;
+  /** Agent notifications are off for this pane (Projects view menu); saved with the session */
+  muted?: boolean;
+  /** Pane had agent activity/completion while not focused; cleared when focused (not saved) */
+  unread?: boolean;
 }
 
 /** Different sources in the same grid: a local shell or another server in any tab */
@@ -1752,6 +1756,14 @@ export function setTabBell(tab: Tab, on: boolean): void {
   tab.bell = on;
 }
 
+/** Mute or unmute notifications for a single pane (saved with the session) */
+export function setPaneMuted(pane: Pane, muted: boolean): void {
+  pane.muted = muted ? true : undefined;
+}
+
+/** Whether notifications are muted for this pane (either per-pane or legacy tab-level mute) */
+export const isPaneMuted = (tab: Tab, pane?: Pane): boolean => !!(pane?.muted || tab.muted);
+
 // Desktop tab state changes go through here: a component mutating its `tab` prop in place
 // triggers Svelte's ownership_invalid_mutation warning.
 export function setDesktopViewOnly(tab: Tab, viewOnly: boolean): void {
@@ -2080,6 +2092,7 @@ export function resizePanes(tab: Tab, axis: "cols" | "rows", index: number, delt
 // State changes live here so components don't mutate props directly
 export const focusPane = (tab: Tab, pane: Pane): void => {
   tab.focusedPane = pane.id;
+  if (pane.unread) pane.unread = false;
   syncTitle(tab);
 };
 /**
@@ -2143,6 +2156,7 @@ export function jumpBack(): boolean {
 export function revealPane(tab: Tab, pane: Pane): void {
   app.activeId = tab.id;
   showPane(tab, pane);
+  if (pane.unread) pane.unread = false;
   app.focusSeq++;
 }
 /** vertical: one row up/down in the grid (skips by the column count); in the main-pane layout it walks in order */
@@ -2154,6 +2168,7 @@ export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): vo
   const i = tab.panes.findIndex((p) => p.id === tab.focusedPane);
   const next = i < 0 ? 0 : (((i + step) % n) + n) % n;
   tab.focusedPane = tab.panes[next].id;
+  if (tab.panes[next].unread) tab.panes[next].unread = false;
   syncTitle(tab);
 }
 const earlyTermExits = new Map<string, number | null>();
@@ -2257,6 +2272,14 @@ function setAgent(pane: Pane, next: PaneAgent | null): boolean {
     a.state === b.state && a.app === b.app && a.kind === b.kind && a.msg === b.msg && a.source === b.source;
   if (prev === next || (prev && next && same(prev, next))) return false;
   pane.agent = prev && next && prev.state === next.state ? { ...next, since: prev.since } : next;
+  if (next && next.state !== "idle" && next.state !== prev?.state) {
+    const cur = activeTab();
+    const focused =
+      cur?.panes.some((p) => p.id === pane.id) &&
+      cur.focusedPane === pane.id &&
+      (typeof document === "undefined" || document.hasFocus());
+    if (!focused) pane.unread = true;
+  }
   return true;
 }
 
@@ -3852,6 +3875,8 @@ interface SavedTab {
   cwds?: (string | null)[];
   /** Local panes with a folder where Claude Code ran (in order; null: none); only this marker, no agent state or text */
   resume?: ("claude-code" | null)[];
+  /** Per-pane muted flags (in order; stored only when at least one pane is muted) */
+  muted?: boolean[];
 }
 type SavedSource = { kind: "local"; shell: string | null } | { kind: "ssh" | "telnet"; profileId: string };
 
@@ -3904,6 +3929,7 @@ function snapshot(panes?: string[][]): SavedSession {
       ...(t.panes.some((p) => p.name) ? { paneNames: t.panes.map((p) => p.name ?? null) } : {}),
       ...(cwds.some((c) => c) ? { cwds } : {}),
       ...(resume.some((r) => r) ? { resume } : {}),
+      ...(t.panes.some((p) => p.muted) ? { muted: t.panes.map((p) => !!p.muted) } : {}),
     });
   }
   return out;
@@ -3958,6 +3984,8 @@ $effect.root(() => {
   $effect(() => {
     const t = activeTab();
     if (t?.bell) t.bell = false;
+    const p = t ? focusedPane(t) : undefined;
+    if (p?.unread) p.unread = false;
   });
   // The sidebar's visibility and view survive a restart (tab windows have no sidebar)
   $effect(() => {
@@ -4107,6 +4135,8 @@ async function openSavedTabs(
         });
       const names: unknown = s.paneNames;
       if (Array.isArray(names)) tab.panes.forEach((p, k) => typeof names[k] === "string" && renamePane(p, names[k]));
+      const muted: unknown = s.muted;
+      if (Array.isArray(muted)) tab.panes.forEach((p, k) => { if (muted[k] === true) p.muted = true; });
     }
     const lines = opts?.output?.[i];
     if (Array.isArray(lines)) tab.panes.forEach((p, k) => {

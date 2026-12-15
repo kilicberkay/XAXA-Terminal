@@ -1223,3 +1223,46 @@ describe("split of a local pane", () => {
     expect(local.panes.at(-1)!.localCwd ?? null).toBeNull();
   });
 });
+
+describe("per-pane mute persistence and unread tracking", () => {
+  it("per-pane mute state is persisted in session storage and restored on restart", async () => {
+    await unlock();
+    a.settings.restoreTabs = true;
+    a.openLocal(null);
+    const t = tab();
+    a.splitPane(t, "row");
+    a.setPaneMuted(t.panes[0], true);
+    a.setPaneMuted(t.panes[1], false);
+    await persist(600);
+    const snapshot = saved();
+    expect(snapshot.tabs[0].muted).toEqual([true, false]);
+    // Simulate app restart by reloading the module with the saved session
+    await disposeApp(a);
+    localStorage.setItem(SESSION, JSON.stringify(snapshot));
+    a = await loadApp();
+    a.settings.restoreTabs = true;
+    await unlock();
+    expect(a.app.tabs[0].panes.map((p) => !!p.muted)).toEqual([true, false]);
+  });
+
+  it("marks unfocused panes unread on agent activity/completion and clears unread when focused", async () => {
+    await unlock();
+    a.openLocal(null);
+    const first = tab();
+    a.openLocal(null);
+    tab();
+    // Active tab is `second`; `first` is unfocused
+    a.applyStatusReport(first.panes[0], { id: "", state: "done", app: "claude-code" });
+    expect(first.panes[0].unread).toBe(true);
+    // Focusing `first` clears unread
+    a.jumpToPane(first, first.panes[0]);
+    expect(first.panes[0].unread).toBe(false);
+    // Focusing another pane in the same tab marks the unfocused sibling unread when its agent reports
+    const sibling = a.splitPane(first, "row")!;
+    a.focusPane(first, first.panes[0]);
+    a.applyStatusReport(sibling, { id: "", state: "blocked", app: "codex" });
+    expect(sibling.unread).toBe(true);
+    a.focusPane(first, sibling);
+    expect(sibling.unread).toBe(false);
+  });
+});

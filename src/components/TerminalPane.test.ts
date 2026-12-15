@@ -1264,8 +1264,8 @@ describe("TerminalPane — clipboard", () => {
     term.osc(777, "notify;Agent;needs input; now");
     term.osc(777, "other;x");
     expect(spy.mock.calls).toEqual([
-      [tab.id, tab.title, "", "Build done"],
-      [tab.id, tab.title, "Agent", "needs input; now"],
+      [tab.id, tab.title, "", "Build done", pane.id],
+      [tab.id, tab.title, "Agent", "needs input; now", pane.id],
     ]);
   });
 

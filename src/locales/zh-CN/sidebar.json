@@ -181,5 +181,7 @@
   "sidebar.dropBeside": "放在此终端旁边",
   "sidebar.dropBelow": "放在此终端下方",
   "sidebar.dropToProject": "移到 {name}",
-  "sidebar.dropNewTab": "移到新标签页"
+  "sidebar.dropNewTab": "移到新标签页",
+  "sidebar.unread": "未读活动",
+  "sidebar.filterStatus": "按状态筛选"
 }

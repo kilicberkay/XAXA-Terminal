@@ -197,5 +197,7 @@
   "sidebar.dropBeside": "Junto a esta terminal",
   "sidebar.dropBelow": "Debajo de esta terminal",
   "sidebar.dropToProject": "A {name}",
-  "sidebar.dropNewTab": "A una pestaña nueva"
+  "sidebar.dropNewTab": "A una pestaña nueva",
+  "sidebar.unread": "Actividad sin leer",
+  "sidebar.filterStatus": "Filtrar por estado"
 }

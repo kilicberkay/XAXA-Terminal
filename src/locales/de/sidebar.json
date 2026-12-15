@@ -189,5 +189,7 @@
   "sidebar.dropBeside": "Neben dieses Terminal",
   "sidebar.dropBelow": "Unter dieses Terminal",
   "sidebar.dropToProject": "Nach {name}",
-  "sidebar.dropNewTab": "In einen neuen Tab"
+  "sidebar.dropNewTab": "In einen neuen Tab",
+  "sidebar.unread": "Ungelesene Aktivität",
+  "sidebar.filterStatus": "Nach Status filtern"
 }

@@ -197,5 +197,7 @@
   "sidebar.dropBeside": "À côté de ce terminal",
   "sidebar.dropBelow": "Sous ce terminal",
   "sidebar.dropToProject": "Vers {name}",
-  "sidebar.dropNewTab": "Vers un nouvel onglet"
+  "sidebar.dropNewTab": "Vers un nouvel onglet",
+  "sidebar.unread": "Activité non lue",
+  "sidebar.filterStatus": "Filtrer par état"
 }
