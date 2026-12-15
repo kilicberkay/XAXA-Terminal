@@ -25,7 +25,7 @@
     type SerialParity,
     type TotpCode,
   } from "../lib/api";
-  import { app, COLOR_CLASS, dropLockedEditor, keepEditorForm, loadProfiles, openProfile } from "../lib/app.svelte";
+  import { app, COLOR_CLASS, dropLockedEditor, keepEditorForm, loadProfiles, openProfile, profileTarget } from "../lib/app.svelte";
   import { creds, identityOf, inherited, inheritsLogin, usesLogin } from "../lib/credentials.svelte";
   import { parsePort } from "./fm/util";
   import { isRtl, t } from "../lib/i18n.svelte";
@@ -1731,7 +1731,7 @@
         <select id="pf-jump" class="field" bind:value={f.jump} aria-describedby="pf-jump-help">
           <option value="">{inheritedJump ? t("profile.fromGroup", { value: inheritedJump.name }) : t("profile.jumpNone")}</option>
           {#each jumpOptions as p (p.id)}
-            <option value={p.id}>{p.name} ({p.username}@{p.host})</option>
+            <option value={p.id}>{p.name} ({profileTarget(p)})</option>
           {/each}
         </select>
         <p id="pf-jump-help" class="help">

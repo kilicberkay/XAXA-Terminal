@@ -17,5 +17,6 @@
     "one": "Aplicar al {count} conflicto restante de esta transferencia",
     "many": "Aplicar a los {count} de conflictos restantes de esta transferencia",
     "other": "Aplicar a los {count} conflictos restantes de esta transferencia"
-  }
+  },
+  "overwrite.closeSkipsAll": "Cerrar este cuadro omite este elemento y todos los conflictos restantes."
 }

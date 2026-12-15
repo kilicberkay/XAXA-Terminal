@@ -21,8 +21,8 @@
   "status.transfersLeft": "{time} left",
   "status.transfersFailed": "Failed or incomplete: {count}",
   "status.speedLimit": "Speed limit",
-  "status.speedLimitOn": "Speed limit on — click to transfer at full speed",
-  "status.speedLimitPaused": "Speed limit paused — click to apply it again",
+  "status.speedLimitOn": "Speed limit on — click to transfer at full speed until the app restarts",
+  "status.speedLimitPaused": "Speed limit paused until the app restarts — click to apply it again",
   "status.broadcastTabs": {
     "one": "in {count} tab",
     "other": "in {count} tabs"

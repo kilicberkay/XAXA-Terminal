@@ -21,8 +21,8 @@
   "status.transfersLeft": "noch {time}",
   "status.transfersFailed": "Fehlgeschlagen oder unvollständig: {count}",
   "status.speedLimit": "Geschwindigkeitslimit",
-  "status.speedLimitOn": "Geschwindigkeitslimit aktiv – klicken, um mit voller Geschwindigkeit zu übertragen",
-  "status.speedLimitPaused": "Geschwindigkeitslimit pausiert – klicken, um es wieder anzuwenden",
+  "status.speedLimitOn": "Geschwindigkeitslimit aktiv – klicken, um bis zum Neustart der App mit voller Geschwindigkeit zu übertragen",
+  "status.speedLimitPaused": "Geschwindigkeitslimit bis zum Neustart der App pausiert – klicken, um es wieder anzuwenden",
   "status.broadcastTabs": {
     "one": "in {count} Tab",
     "other": "in {count} Tabs"

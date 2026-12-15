@@ -29,8 +29,8 @@
   "status.transfersLeft": "متبقٍ {time}",
   "status.transfersFailed": "فشلت أو غير مكتملة: {count}",
   "status.speedLimit": "حد السرعة",
-  "status.speedLimitOn": "حد السرعة مفعّل — انقر للنقل بالسرعة الكاملة",
-  "status.speedLimitPaused": "حد السرعة متوقف مؤقتًا — انقر لتطبيقه مجددًا",
+  "status.speedLimitOn": "حد السرعة مفعّل — انقر للنقل بالسرعة الكاملة حتى إعادة تشغيل التطبيق",
+  "status.speedLimitPaused": "حد السرعة متوقف مؤقتًا حتى إعادة تشغيل التطبيق — انقر لتطبيقه مجددًا",
   "status.broadcastTabs": {
     "zero": "في {count} تبويب",
     "one": "في تبويب واحد",

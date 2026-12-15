@@ -2086,6 +2086,8 @@ mod tests {
         // Changed, or now binary / too large: nothing is written
         for r in [
             Ok(("v2", None)),
+            // A weak ETag (WebDAV sends no If-Match for it) does not stand in for the comparison
+            Ok(("v2", Some("W/\"t1\""))),
             Err("err.sftp.notText".into()),
             Err("err.sftp.tooBig".into()),
         ] {
