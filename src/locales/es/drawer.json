@@ -9,5 +9,16 @@
   "drawer.disconnect": "Desconectar",
   "drawer.disconnectFor": "Desconectar {name}",
   "drawer.disconnectConfirm": "Desconectar",
-  "drawer.viewReleaseNotes": "Ver notas de la versión"
+  "drawer.viewReleaseNotes": "Ver notas de la versión",
+  "drawer.cockpitTitle": "Panel de agentes",
+  "drawer.cockpitOpen": "Panel de agentes",
+  "drawer.cockpitEmpty": "No hay agentes activos",
+  "drawer.cockpitEmptyHint": "Inicia Claude Code o Codex en un terminal para ver agentes aquí.",
+  "drawer.cockpitPeek": "Ver salida",
+  "drawer.cockpitHint": "j/k navegar · Espacio ver · Enter ir · Esc cerrar",
+  "drawer.peekTitle": "Vista previa: {name}",
+  "drawer.peekClose": "Cerrar vista previa",
+  "drawer.peekEmpty": "Sin salida de terminal todavía",
+  "drawer.peekHint": "Espacio / Esc cerrar · Enter ir",
+  "drawer.peekJump": "Ir al terminal"
 }

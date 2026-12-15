@@ -9,6 +9,8 @@
     app,
     COLOR_CLASS,
     focusNextAgent,
+    focusOtherWaitingWindow,
+    isLocalPane,
     isPaneMuted,
     jumpToPane,
     movablePane,
@@ -25,7 +27,9 @@
     type Tab,
   } from "../lib/app.svelte";
   import { fold } from "../lib/fold";
+  import { openDrawer } from "../lib/drawer.svelte";
   import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
+  import { openLocalPort, panePorts, projectPorts, setPortTermIds } from "../lib/ports.svelte";
   import {
     folderHead,
     groupProjects,
@@ -54,6 +58,7 @@
   } from "../lib/projectPins.svelte";
   import { getRecipe } from "../lib/projectRecipes.svelte";
   import { keyHint, keyLabel, settings, shortcut } from "../lib/settings.svelte";
+  import AgentPeek from "./AgentPeek.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import DragChip from "./DragChip.svelte";
   import GitChangesBadge from "./GitChangesBadge.svelte";
@@ -80,6 +85,7 @@
   let statusFilter = $state<"working" | "blocked" | "error" | null>(null);
   let collapsed = $state<Record<string, true>>(loadCollapsed());
   let menu = $state<{ x: number; y: number; items: MenuItem[]; trigger: HTMLElement | null } | null>(null);
+  let peek = $state<{ tab: Tab; pane: Pane; anchor: DOMRect | null; trigger: HTMLElement | null } | null>(null);
   let root = $state<HTMLElement>();
   const tabs = $derived(app.order.map((id) => app.tabs.find((x) => x.id === id)).filter((x): x is Tab => !!x));
   // Live 1s ticker while any agent is working or waiting; 30s otherwise for "2 min ago"
@@ -111,6 +117,23 @@
   ];
   const hasFilter = $derived(!!filter.trim() || statusFilter !== null);
 
+  $effect(() => {
+    setPortTermIds(tabs.flatMap((tab) => tab.panes.filter((p) => isLocalPane(tab, p) && p.termId && !p.exited).map((p) => p.termId!)));
+  });
+
+  function togglePeek(tab: Tab, pane: Pane, trigger: HTMLElement | null): void {
+    if (peek?.pane.id === pane.id) {
+      closePeek();
+      return;
+    }
+    peek = { tab, pane, anchor: trigger?.getBoundingClientRect() ?? null, trigger };
+  }
+
+  function closePeek(): void {
+    const trigger = peek?.trigger ?? null;
+    peek = null;
+    if (trigger?.isConnected) trigger.focus();
+  }
   // Longest waiting first
   const waiting = $derived(
     tabs
@@ -398,6 +421,11 @@
   }
 
   function rowKey(e: KeyboardEvent & { currentTarget: HTMLElement }, g: Project, tab: Tab, pane: Pane): void {
+    if (e.key === " ") {
+      e.preventDefault();
+      togglePeek(tab, pane, e.currentTarget);
+      return;
+    }
     if (moveFocus(e)) return;
     if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
       e.preventDefault();
@@ -511,6 +539,7 @@
   {@const projColor = projectColor(g.key)}
   {@const mixed = g.cwd ? mixedTabs(whole(g), grouped.projects) : []}
   {@const pinIdx = g.cwd ? pinnedIndex(g.cwd, shellDistro(g.shell ?? null)) : -1}
+  {@const gPorts = !expanded && !narrow ? projectPorts(g.rows) : []}
   <div class={g.worktreeOf ? "ms-3 border-s border-line ps-1" : ""} data-worktree-child={g.worktreeOf ? "true" : undefined}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
@@ -587,6 +616,22 @@
         </span>
       {/if}
     </button>
+    {#if gPorts.length}
+      <span class="flex shrink-0 items-center gap-0.5 pe-1">
+        {#each gPorts.slice(0, 2) as port (port)}
+          <button
+            type="button"
+            class="rounded bg-wash px-1 font-mono text-[11px] leading-4 text-link tabular-nums hover:underline focus-visible:-outline-offset-2"
+            title={t("sidebar.openPort", { port })}
+            aria-label={t("sidebar.openPort", { port })}
+            data-port-chip={port}
+            onclick={() => openLocalPort(port)}
+          >
+            :{port}
+          </button>
+        {/each}
+      </span>
+    {/if}
     {#if g.cwd}
       <!-- Shown on hover and focus like the connection rows' actions; the background matches the hovered row -->
       <div
@@ -637,6 +682,7 @@
               ? t("sidebar.tabMeta", { title: tab.title })
               : null}
         {@const rowMuted = isPaneMuted(tab, pane)}
+        {@const rowPorts = !narrow ? panePorts(pane.termId) : []}
         <li class="flex items-center gap-1 rounded-md hover:bg-wash {app.activeId === tab.id && tab.focusedPane === pane.id ? 'bg-wash' : ''}">
           <!-- A click shows only this terminal; dragged, it moves (shell running) to a pane, project or new tab -->
           <button
@@ -757,6 +803,22 @@
               </button>
             </div>
           {/if}
+          {#if rowPorts.length}
+            <span class="flex shrink-0 items-center gap-0.5 pe-1">
+              {#each rowPorts.slice(0, 2) as port (port)}
+                <button
+                  type="button"
+                  class="rounded bg-wash px-1 font-mono text-[11px] leading-4 text-link tabular-nums hover:underline focus-visible:-outline-offset-2"
+                  title={t("sidebar.openPort", { port })}
+                  aria-label={t("sidebar.openPort", { port })}
+                  data-port-chip={port}
+                  onclick={() => openLocalPort(port)}
+                >
+                  :{port}
+                </button>
+              {/each}
+            </span>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -820,17 +882,29 @@
 
 <div bind:this={root} class="flex min-h-0 flex-1 flex-col">
   <div class="border-b border-line p-1.5">
-    <div class="relative">
-      <Icon name="search" size={13} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
-      <input
-        id="projects-filter"
-        class="field field-sm ps-7"
-        type="search"
-        placeholder={t("sidebar.filter")}
-        aria-label={t("sidebar.filterProjects")}
-        title={t("sidebar.filterProjects")}
-        bind:value={filter}
-      />
+    <div class="flex items-center gap-1">
+      <div class="relative min-w-0 flex-1">
+        <Icon name="search" size={13} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
+        <input
+          id="projects-filter"
+          class="field field-sm ps-7"
+          type="search"
+          placeholder={t("sidebar.filter")}
+          aria-label={t("sidebar.filterProjects")}
+          title={t("sidebar.filterProjects")}
+          bind:value={filter}
+        />
+      </div>
+      <button
+        type="button"
+        class="btn-icon size-7 shrink-0"
+        aria-label={t("drawer.cockpitOpen")}
+        title={t("drawer.cockpitOpen")}
+        data-drawer-toggle="agents"
+        onclick={(e) => openDrawer("agents", e.currentTarget)}
+      >
+        <Icon name="activity" size={14} />
+      </button>
     </div>
     <div class="mt-1.5 flex flex-wrap items-center gap-1" role="group" aria-label={t("sidebar.filterStatus")}>
       {#each FILTER_CHIPS as chip (chip.state)}
@@ -870,7 +944,14 @@
               title={pane.agent?.msg}
               data-row
               onclick={() => jumpToPane(tab, pane)}
-              onkeydown={moveFocus}
+              onkeydown={(e) => {
+                if (e.key === " ") {
+                  e.preventDefault();
+                  togglePeek(tab, pane, e.currentTarget);
+                  return;
+                }
+                moveFocus(e);
+              }}
             >
               <StatusDot state="blocked" kind={pane.agent?.kind} animate={false} />
               <span class="min-w-0 flex-1 truncate text-start">
@@ -889,13 +970,13 @@
         <p class="px-1.5 text-xs text-muted">{t("sidebar.waitingMore", { count: waiting.length - WAITING_MAX })}</p>
       {/if}
       {#if elsewhere}
-        <!-- Jumps here first if this window has a waiting agent, else says which window (focusNextAgent) -->
+        <!-- Focuses and unminimizes the tab window holding a waiting agent -->
         <button
           type="button"
           class="flex h-6 w-full items-center rounded-md px-1.5 text-start text-xs text-muted hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
-          title={t("status.nextWaiting")}
+          title={t("sidebar.focusOtherWindow")}
           data-row
-          onclick={() => focusNextAgent("blocked")}
+          onclick={() => focusOtherWaitingWindow()}
           onkeydown={moveFocus}
         >
           <span class="truncate">{t("sidebar.waitingElsewhere", { count: elsewhere })}</span>
@@ -1004,6 +1085,20 @@
 
 <GitDialogs />
 <ProjectRecipeDialogs />
+
+{#if peek}
+  <AgentPeek
+    tab={peek.tab}
+    pane={peek.pane}
+    anchor={peek.anchor}
+    onclose={closePeek}
+    onjump={() => {
+      const target = peek;
+      peek = null;
+      if (target) jumpToPane(target.tab, target.pane, true);
+    }}
+  />
+{/if}
 
 {#if menu}
   <ContextMenu

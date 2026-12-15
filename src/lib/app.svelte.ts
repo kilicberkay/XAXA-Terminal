@@ -345,6 +345,8 @@ export const paneActions = new Map<
     /** Terminal text so far (after the output xterm still has queued), replayed when the pane moves to another window */
     text(): Promise<string>;
     recentText?(): string;
+    /** Last N non-empty lines from the active xterm buffer (normal or alternate screen), for live peek */
+    tailLines?(count?: number): string[];
     /** Pastes text as a user paste would (multi-line and risky-paste confirmations, escape sequences removed) */
     paste?(text: string): void;
     /** Takes the terminal's output back after a failed move to another window */
@@ -1288,6 +1290,30 @@ export const otherWindows = new SvelteMap<string, { live: boolean; work: number;
 /** Agents waiting in the open tab windows (counted in the main window's Projects badge) */
 export const otherWaiting = (): number => [...otherWindows.values()].reduce((n, w) => n + w.waiting, 0);
 
+/** Registered by tabWindows.svelte.ts so focusing another window also jumps to its waiting agent pane */
+let notifyOtherWindowFocus: ((label: string) => void) | null = null;
+export const setOtherWindowFocusHook = (fn: ((label: string) => void) | null): void => {
+  notifyOtherWindowFocus = fn;
+};
+let lastFocusedOtherWindow: string | null = null;
+
+/**
+ * Unminimizes and focuses the next other window that has a waiting (blocked) agent.
+ * Cycles through windows when more than one has waiting agents. Returns false if none.
+ */
+export function focusOtherWaitingWindow(): boolean {
+  const labels = [...otherWindows.entries()].filter(([, w]) => w.waiting > 0).map(([l]) => l);
+  if (!labels.length) return false;
+  const prev = lastFocusedOtherWindow ? labels.indexOf(lastFocusedOtherWindow) : -1;
+  const target = labels[(prev + 1) % labels.length];
+  lastFocusedOtherWindow = target;
+  api.tabWindowFocus(target).then(
+    () => notifyOtherWindowFocus?.(target),
+    () => toast(tr("session.agentWaitingElsewhere")),
+  );
+  return true;
+}
+
 /** What closing this window would end: live sessions and pending work (transfers, edits) */
 export const closeCost = (): { live: boolean; work: number } => ({ live: hasLiveTabs(app.tabs), work: pendingWork(null) });
 
@@ -2155,8 +2181,7 @@ export function focusNextAgent(state: AgentState): boolean {
     jumpToPane(tab, pane);
     return true;
   }
-  // shortcut: no permission to raise another window, so the user is told where it waits; add window focus if one is granted
-  if (state === "blocked" && otherWaiting()) toast(tr("session.agentWaitingElsewhere"));
+  if (state === "blocked" && otherWaiting()) return focusOtherWaitingWindow();
   return false;
 }
 

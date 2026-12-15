@@ -230,5 +230,7 @@
   "sidebar.restoreRecipeConfirmTitle": "Restaurer la recette : {name}",
   "sidebar.restoreRecipeConfirmBody": "Cette recette exécutera les commandes suivantes à l’ouverture des volets :",
   "sidebar.restoreRecipeLayoutOnly": "Ouvrir la disposition seule",
-  "sidebar.restoreRecipeRun": "Restaurer et exécuter"
+  "sidebar.restoreRecipeRun": "Restaurer et exécuter",
+  "sidebar.focusOtherWindow": "Afficher la fenêtre avec l’agent en attente",
+  "sidebar.openPort": "Ouvrir http://localhost:{port}"
 }

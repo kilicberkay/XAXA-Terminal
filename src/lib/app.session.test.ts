@@ -1090,13 +1090,25 @@ describe("agent status (session only)", () => {
     expect([a.app.activeId, second.focusedPane]).toEqual([second.id, second.panes[1].id]);
   });
 
-  it("no waiting agent here but one in another window: a toast says so instead of doing nothing", async () => {
+  it("no waiting agent here but one in another window: focuses that window (and falls back to toast on error)", async () => {
     await unlock();
     a.openLocal(null);
     expect(a.focusNextAgent("blocked")).toBe(false);
     expect(a.toasts).toEqual([]);
+    const focused: string[] = [];
+    a.io.handlers.tab_window_focus = (args) => {
+      focused.push(String(args.label));
+      return null;
+    };
     a.otherWindows.set("tab-1", { live: true, work: 0, waiting: 1 });
-    expect(a.focusNextAgent("blocked")).toBe(false);
+    expect(a.focusNextAgent("blocked")).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(focused).toEqual(["tab-1"]);
+    expect(a.toasts).toEqual([]);
+    // On failure, falls back to toast
+    a.io.handlers.tab_window_focus = () => Promise.reject(new Error("no window"));
+    expect(a.focusNextAgent("blocked")).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
     expect(a.toasts.map((x) => x.message)).toEqual(["An agent is waiting for you in another window"]);
   });
 

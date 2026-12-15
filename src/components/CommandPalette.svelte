@@ -539,6 +539,14 @@
         run: () => openDrawer("connections"),
       },
       {
+        id: "action:agent-cockpit",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("drawer.cockpitOpen"),
+        icon: "activity",
+        run: () => openDrawer("agents"),
+      },
+      {
         id: "action:toggle-sidebar",
         category: "action",
         categoryLabel: actionCat,

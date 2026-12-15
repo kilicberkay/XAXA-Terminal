@@ -222,5 +222,7 @@
   "sidebar.restoreRecipeConfirmTitle": "Rezept wiederherstellen: {name}",
   "sidebar.restoreRecipeConfirmBody": "Dieses Rezept führt beim Öffnen der Bereiche folgende Befehle aus:",
   "sidebar.restoreRecipeLayoutOnly": "Nur Layout öffnen",
-  "sidebar.restoreRecipeRun": "Wiederherstellen & ausführen"
+  "sidebar.restoreRecipeRun": "Wiederherstellen & ausführen",
+  "sidebar.focusOtherWindow": "Fenster mit wartendem Agenten fokussieren",
+  "sidebar.openPort": "http://localhost:{port} öffnen"
 }

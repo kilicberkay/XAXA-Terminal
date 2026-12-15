@@ -214,5 +214,7 @@
   "sidebar.restoreRecipeConfirmTitle": "Pulihkan resep: {name}",
   "sidebar.restoreRecipeConfirmBody": "Resep ini akan menjalankan perintah berikut saat panel dibuka:",
   "sidebar.restoreRecipeLayoutOnly": "Buka tata letak saja",
-  "sidebar.restoreRecipeRun": "Pulihkan & jalankan"
+  "sidebar.restoreRecipeRun": "Pulihkan & jalankan",
+  "sidebar.focusOtherWindow": "Fokus ke jendela dengan agen yang menunggu",
+  "sidebar.openPort": "Buka http://localhost:{port}"
 }

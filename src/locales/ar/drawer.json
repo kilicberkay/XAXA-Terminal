@@ -9,5 +9,16 @@
   "drawer.disconnect": "قطع الاتصال",
   "drawer.disconnectFor": "قطع الاتصال بـ {name}",
   "drawer.disconnectConfirm": "قطع الاتصال",
-  "drawer.viewReleaseNotes": "عرض ملاحظات الإصدار"
+  "drawer.viewReleaseNotes": "عرض ملاحظات الإصدار",
+  "drawer.cockpitTitle": "لوحة تحكم الوكلاء",
+  "drawer.cockpitOpen": "لوحة تحكم الوكلاء",
+  "drawer.cockpitEmpty": "لا يوجد وكلاء نشطون",
+  "drawer.cockpitEmptyHint": "شغّل Claude Code أو Codex في طرفية لعرض الوكلاء هنا.",
+  "drawer.cockpitPeek": "معاينة المخرجات",
+  "drawer.cockpitHint": "j/k تنقل · مسافة معاينة · Enter انتقال · Esc إغلاق",
+  "drawer.peekTitle": "معاينة: {name}",
+  "drawer.peekClose": "إغلاق المعاينة",
+  "drawer.peekEmpty": "لا توجد مخرجات طرفية بعد",
+  "drawer.peekHint": "مسافة / Esc إغلاق · Enter انتقال",
+  "drawer.peekJump": "الانتقال إلى الطرفية"
 }

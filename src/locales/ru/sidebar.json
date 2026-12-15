@@ -241,5 +241,7 @@
   "sidebar.restoreRecipeConfirmTitle": "Восстановить рецепт: {name}",
   "sidebar.restoreRecipeConfirmBody": "Этот рецепт выполнит следующие команды при открытии панелей:",
   "sidebar.restoreRecipeLayoutOnly": "Открыть только раскладку",
-  "sidebar.restoreRecipeRun": "Восстановить и выполнить"
+  "sidebar.restoreRecipeRun": "Восстановить и выполнить",
+  "sidebar.focusOtherWindow": "Переключиться на окно с ожидающим агентом",
+  "sidebar.openPort": "Открыть http://localhost:{port}"
 }

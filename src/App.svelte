@@ -63,6 +63,7 @@
   import { plainNotes, releaseUrl, takeWhatsNew } from "./lib/updates.svelte";
   import { jumpToPinnedProject } from "./lib/projectPins.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
+  import AgentCockpit from "./components/AgentCockpit.svelte";
   import Drawer from "./components/Drawer.svelte";
   import HistoryPanel from "./components/HistoryPanel.svelte";
   import ClipboardPanel from "./components/ClipboardPanel.svelte";
@@ -156,6 +157,7 @@
     clipboard: "status.clipboard",
     transfers: "status.transfers",
     connections: "status.openConnections",
+    agents: "drawer.cockpitTitle",
     whatsnew: "drawer.whatsNew",
   } as const;
   const transferConns = $derived([...new Set(transfers.map((x) => x.connId))]);
@@ -597,6 +599,8 @@
                 <li class="p-2 text-muted">{t("drawer.noConnections")}</li>
               {/each}
             </ul>
+          {:else if drawer.open === "agents"}
+            <AgentCockpit onclose={() => closeDrawer()} />
           {:else}
             <!-- Plain text: Svelte escapes it, HTML is not interpreted -->
             <pre class="p-3 font-sans text-xs leading-5 whitespace-pre-wrap text-fg-2 select-text">{plainNotes(whatsNew)}</pre>

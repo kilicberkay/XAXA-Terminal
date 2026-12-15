@@ -19,20 +19,23 @@ vi.hoisted(() => {
 // Activating a pane lives in app.svelte (focusNextAgent's tests cover it)
 const jumpToPane = vi.hoisted(() => vi.fn());
 const focusNextAgent = vi.hoisted(() => vi.fn(() => false));
+const focusOtherWaitingWindow = vi.hoisted(() => vi.fn(() => true));
 // Moving a live shell is app.svelte's (its tests cover the output takeover); here: what is moved where
 const movePaneToTab = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("../lib/app.svelte", async (orig) => ({
   ...(await orig<typeof import("../lib/app.svelte")>()),
   jumpToPane,
   focusNextAgent,
+  focusOtherWaitingWindow,
   movePaneToTab,
 }));
 
 import { flushSync } from "svelte";
 import { handleAgentStateChange, resetAgentReviews } from "../lib/agentReview.svelte";
 import type { AgentState, BlockedKind } from "../lib/agentStatus";
-import { app, notifyPaneReady, otherWindows, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
+import { app, notifyPaneReady, otherWindows, paneActions, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
 import { isRtl, loadLocale } from "../lib/i18n.svelte";
+import { resetPorts } from "../lib/ports.svelte";
 import { resetHeads, resetProjectColors } from "../lib/projects.svelte";
 import { resetProjectPins } from "../lib/projectPins.svelte";
 import { resetProjectRecipes } from "../lib/projectRecipes.svelte";
@@ -82,8 +85,11 @@ beforeEach(() => {
   resetProjectColors();
   resetProjectPins();
   resetProjectRecipes();
+  resetPorts();
+  paneActions.clear();
   jumpToPane.mockClear();
   focusNextAgent.mockClear();
+  focusOtherWaitingWindow.mockClear();
   movePaneToTab.mockClear();
   otherWindows.clear();
   mockApi({ profiles_list: () => [], ssh_config_hosts: () => [] });
@@ -193,12 +199,60 @@ describe("Waiting for you", () => {
     }
   });
 
-  it("+N in other windows goes to the next waiting agent (which tells where it waits)", async () => {
+  it("+N in other windows focuses the tab window holding a waiting agent", async () => {
     otherWindows.set("tab-2", { live: true, work: 0, waiting: 2 });
     render(Sidebar);
     expect(waitingBox().textContent).toContain("Waiting for you · 2");
     await fireEvent.click(within(waitingBox()).getByRole("button", { name: "+2 in other windows" }));
-    expect(focusNextAgent).toHaveBeenCalledWith("blocked");
+    expect(focusOtherWaitingWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it("Space on a waiting agent row opens live peek without jumping, and Space again closes it", async () => {
+    const p = agent("blocked", "claude-code");
+    const t = tab("repo", [p]);
+    paneActions.set(p.id, {
+      clear: vi.fn(),
+      reset: vi.fn(),
+      jumpCommand: vi.fn(() => false),
+      copyLastOutput: vi.fn(),
+      hasCommands: vi.fn(() => false),
+      text: vi.fn(async () => ""),
+      reattach: vi.fn(async () => {}),
+      tailLines: () => ["Running build...", "Allow shell command? [y/n]"],
+    });
+    setTabs(t);
+    render(Sidebar);
+    const btn = within(waitingBox()).getByRole("button");
+    btn.focus();
+    await fireEvent.keyDown(btn, { key: " " });
+    expect(jumpToPane).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Peek: Claude Code" })).toBeTruthy();
+    expect(screen.getByText(/Allow shell command\? \[y\/n\]/)).toBeTruthy();
+    await fireEvent.keyDown(window, { key: " " });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("displays listening localhost port chip on a project and opens http://localhost:<port> on click", async () => {
+    const opened: string[] = [];
+    mockApi({
+      profiles_list: () => [],
+      ssh_config_hosts: () => [],
+      git_head: () => ({ root: "/work/web", branch: "main", sha: "1234567", ahead: 0, behind: 0 }),
+      local_listening_ports: () => ({ "term-web": [3000] }),
+      open_external_url: (a) => {
+        opened.push(String(a.url));
+        return null;
+      },
+    });
+    const p = pane({ termId: "term-web", localCwd: "/work/web" });
+    setTabs(tab("web", [p]));
+    render(Sidebar);
+    await new Promise((r) => setTimeout(r, 0));
+    flushSync();
+    const chip = screen.getByRole("button", { name: "Open http://localhost:3000" });
+    expect(chip.textContent?.trim()).toBe(":3000");
+    await fireEvent.click(chip);
+    expect(opened).toEqual(["http://localhost:3000"]);
   });
 
   it("hidden without waiting agents; a click opens the pane", async () => {

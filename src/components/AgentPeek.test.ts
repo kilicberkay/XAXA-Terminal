@@ -1,0 +1,82 @@
+import { fireEvent, render, screen } from "@testing-library/svelte";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { paneActions, type Pane, type Tab } from "../lib/app.svelte";
+import AgentPeek from "./AgentPeek.svelte";
+
+afterEach(() => {
+  paneActions.clear();
+});
+
+function makeTabAndPane(): { tab: Tab; pane: Pane } {
+  const pane: Pane = {
+    id: "p1",
+    termId: "t1",
+    key: 1,
+    exited: false,
+    exitCode: null,
+    joined: false,
+    cwd: null,
+    logging: false,
+    searchSeq: 0,
+    agent: { app: "claude-code", state: "blocked", kind: "permission", msg: "Allow edit?", since: Date.now() - 30_000, source: "osc7501" },
+  };
+  const tab: Tab = {
+    id: "tab1",
+    kind: "local",
+    title: "repo",
+    shell: null,
+    req: null,
+    connId: null,
+    connecting: false,
+    panes: [pane],
+    layout: { cols: 1, rows: 1 },
+    focusedPane: pane.id,
+    sidePanel: true,
+    follow: true,
+    offerSave: false,
+    reconnect: null,
+  };
+  return { tab, pane };
+}
+
+describe("AgentPeek", () => {
+  it("renders the last 15 non-empty lines from the pane buffer", () => {
+    const { tab, pane } = makeTabAndPane();
+    paneActions.set(pane.id, {
+      clear: vi.fn(),
+      reset: vi.fn(),
+      jumpCommand: vi.fn(() => false),
+      copyLastOutput: vi.fn(),
+      hasCommands: vi.fn(() => false),
+      text: vi.fn(async () => ""),
+      reattach: vi.fn(async () => {}),
+      tailLines: () => ["line A", "line B", "Allow tool? [y/n]"],
+    });
+
+    render(AgentPeek, { props: { tab, pane, onclose: vi.fn(), onjump: vi.fn() } });
+    expect(screen.getByRole("dialog", { name: "Peek: Claude Code" })).toBeTruthy();
+    expect(screen.getByText(/Allow tool\? \[y\/n\]/)).toBeTruthy();
+  });
+
+  it("closes on Space or Escape and jumps on Enter", async () => {
+    const { tab, pane } = makeTabAndPane();
+    const onclose = vi.fn();
+    const onjump = vi.fn();
+    render(AgentPeek, { props: { tab, pane, onclose, onjump } });
+
+    await fireEvent.keyDown(window, { key: " " });
+    expect(onclose).toHaveBeenCalledTimes(1);
+
+    await fireEvent.keyDown(window, { key: "Escape" });
+    expect(onclose).toHaveBeenCalledTimes(2);
+
+    await fireEvent.keyDown(window, { key: "Enter" });
+    expect(onjump).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows empty placeholder when no terminal output is available", () => {
+    const { tab, pane } = makeTabAndPane();
+    render(AgentPeek, { props: { tab, pane, onclose: vi.fn(), onjump: vi.fn() } });
+    expect(screen.getByText("No terminal output yet")).toBeTruthy();
+  });
+});

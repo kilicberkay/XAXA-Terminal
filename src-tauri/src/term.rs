@@ -31,6 +31,10 @@ pub trait TermHandle: Send + Sync {
     fn resize(&self, cols: u16, rows: u16) -> CmdResult<()>;
     /// Terminates the process/channel; calling it again must be harmless.
     fn close(&self);
+    /// Local shell PID while the process is alive; None for non-local or already-exited terminals.
+    fn pid(&self) -> Option<u32> {
+        None
+    }
 }
 
 #[derive(Default)]
@@ -210,6 +214,11 @@ impl Terminals {
 
     pub fn contains(&self, id: &str) -> bool {
         self.inner.lock().unwrap().contains_key(id)
+    }
+
+    pub fn pid(&self, id: &str) -> Option<u32> {
+        let handle = self.inner.lock().unwrap().get(id).cloned()?;
+        handle.pid()
     }
 
     #[cfg(test)]

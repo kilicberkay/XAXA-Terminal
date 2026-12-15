@@ -16,6 +16,7 @@ import {
   closeAllTabs,
   closeCost,
   confirmCloseTabs,
+  focusNextAgent,
   initVault,
   moveBlocker,
   otherWindows,
@@ -24,6 +25,7 @@ import {
   paneActions,
   reattachDesktopTab,
   releaseMovedTab,
+  setOtherWindowFocusHook,
   tabScrollback,
   type MovedTab,
   type Scrollback,
@@ -45,6 +47,8 @@ const STATE = "tab-window-state";
 const MAIN_READY = "main-window-ready";
 /** Backend → main window: a tab window is gone (payload: its label) */
 const DESTROYED = "tab-window-destroyed";
+/** Main window → tab window: user clicked "+N in other windows" to jump to a waiting agent there */
+const FOCUS_WAITING = "tab-window-focus-waiting";
 const TIMEOUT_MS = 30_000;
 /** How long the sender waits for xterm to process queued output before sending the text it has */
 const TEXT_WAIT_MS = 5000;
@@ -241,6 +245,9 @@ export function linkWindows(): () => void {
     }),
   ];
   if (!tabWindow) {
+    setOtherWindowFocusHook((target) => {
+      emitTo(target, FOCUS_WAITING, { to: target }).catch(() => {});
+    });
     subs.push(
       listen<WindowState>(STATE, ({ payload: s }) => {
         if (s.closed) otherWindows.delete(s.label);
@@ -257,6 +264,9 @@ export function linkWindows(): () => void {
       getCurrentWindow().onCloseRequested(async (e) => {
         e.preventDefault();
         if (await confirmCloseTabs(app.tabs)) await closeTabWindow();
+      }),
+      listen<{ to?: string }>(FOCUS_WAITING, ({ payload }) => {
+        if (!payload?.to || payload.to === label) focusNextAgent("blocked");
       }),
     );
     const report = (): WindowState => ({ label, ...closeCost(), waiting: countAgents(app.tabs).blocked });
@@ -291,6 +301,7 @@ export function linkWindows(): () => void {
     );
   return () => {
     disposed = true;
+    if (!tabWindow) setOtherWindowFocusHook(null);
     stopRoot();
     offs.forEach((u) => u());
   };

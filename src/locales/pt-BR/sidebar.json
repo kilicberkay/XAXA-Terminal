@@ -230,5 +230,7 @@
   "sidebar.restoreRecipeConfirmTitle": "Restaurar receita: {name}",
   "sidebar.restoreRecipeConfirmBody": "Esta receita executará os seguintes comandos ao abrir os painéis:",
   "sidebar.restoreRecipeLayoutOnly": "Abrir somente layout",
-  "sidebar.restoreRecipeRun": "Restaurar e executar"
+  "sidebar.restoreRecipeRun": "Restaurar e executar",
+  "sidebar.focusOtherWindow": "Focar janela com agente aguardando",
+  "sidebar.openPort": "Abrir http://localhost:{port}"
 }

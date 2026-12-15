@@ -214,5 +214,7 @@
   "sidebar.restoreRecipeConfirmTitle": "恢复方案：{name}",
   "sidebar.restoreRecipeConfirmBody": "打开窗格时，此方案将运行以下命令：",
   "sidebar.restoreRecipeLayoutOnly": "仅打开布局",
-  "sidebar.restoreRecipeRun": "恢复并运行"
+  "sidebar.restoreRecipeRun": "恢复并运行",
+  "sidebar.focusOtherWindow": "切换到有等待中代理的窗口",
+  "sidebar.openPort": "打开 http://localhost:{port}"
 }

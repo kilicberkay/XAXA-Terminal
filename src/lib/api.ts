@@ -1045,6 +1045,8 @@ export const api = {
   tabWindowOpen: (contentProtected: boolean) => invoke<string>("tab_window_open", { protected: contentProtected }),
   /** Closes this tab window; the main window may pass the label of a tab window that never loaded */
   tabWindowClose: (label?: string) => invoke<void>("tab_window_close", { label: label ?? null }),
+  /** Unminimizes and focuses one of this app's own windows (main or tab-<n>) */
+  tabWindowFocus: (label: string) => invoke<void>("tab_window_focus", { label }),
 
   // Profiles and secrets (in the vault)
   profilesList: () => invoke<Profile[]>("profiles_list"),
@@ -1108,6 +1110,8 @@ export const api = {
     invoke<string>("local_open", { shell, cwd, cols, rows, onData: outputChannel(onOutput) }),
   /** This machine's name ("" if unknown): OSC 7 from another host is ssh run inside a local pane */
   localHostname: () => invoke<string>("local_hostname"),
+  /** Listening localhost TCP ports owned by each local terminal's shell or descendants */
+  localListeningPorts: (termIds: string[]) => invoke<Record<string, number[]>>("local_listening_ports", { termIds }),
   /**
    * Git repository containing a local folder (absolute path; UNC paths give null).
    * distro: the WSL distro of a Linux path (an undetected one gives null).

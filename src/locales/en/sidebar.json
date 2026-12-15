@@ -222,5 +222,7 @@
   "sidebar.restoreRecipeConfirmTitle": "Restore recipe: {name}",
   "sidebar.restoreRecipeConfirmBody": "This recipe will run the following commands when the panes open:",
   "sidebar.restoreRecipeLayoutOnly": "Open layout only",
-  "sidebar.restoreRecipeRun": "Restore & run"
+  "sidebar.restoreRecipeRun": "Restore & run",
+  "sidebar.focusOtherWindow": "Focus window with waiting agent",
+  "sidebar.openPort": "Open http://localhost:{port}"
 }

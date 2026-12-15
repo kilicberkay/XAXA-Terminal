@@ -249,5 +249,7 @@
   "sidebar.restoreRecipeConfirmTitle": "استعادة الوصفة: {name}",
   "sidebar.restoreRecipeConfirmBody": "ستقوم هذه الوصفة بتشغيل الأوامر التالية عند فتح الأجزاء:",
   "sidebar.restoreRecipeLayoutOnly": "فتح التخطيط فقط",
-  "sidebar.restoreRecipeRun": "استعادة وتشغيل"
+  "sidebar.restoreRecipeRun": "استعادة وتشغيل",
+  "sidebar.focusOtherWindow": "التركيز على النافذة التي تحتوي على وكيل منتظر",
+  "sidebar.openPort": "فتح http://localhost:{port}"
 }

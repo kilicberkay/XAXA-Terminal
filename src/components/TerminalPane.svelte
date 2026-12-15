@@ -1167,6 +1167,7 @@
         hasCommands: () => commands.length > 0,
         // After the output already handed to xterm is processed
         recentText: () => bufferText(t, 65536),
+        tailLines: (count = 15) => activeTailLines(t, count),
         text: () => new Promise((resolve) => t.write("", () => resolve(bufferText(t)))),
         reattach: async () => {
           if (!openedId || !output) return;
@@ -1231,6 +1232,20 @@
       text += line.translateToString(true);
     }
     return onNormal ? `${text}\x1b[${b.cursorX + 1}G` : `${text}\r\n`;
+  }
+
+  /** Last `count` non-empty lines from the active screen buffer (works for both normal and alternate-screen TUI agents) */
+  function activeTailLines(t: Terminal, count: number): string[] {
+    const b = t.buffer.active;
+    const last = b.type === "normal" ? b.baseY + b.cursorY : b.length - 1;
+    const out: string[] = [];
+    for (let i = last; i >= 0 && out.length < count; i--) {
+      const line = b.getLine(i);
+      if (!line) break;
+      const text = line.translateToString(true);
+      if (text.trim().length > 0) out.push(text);
+    }
+    return out.reverse();
   }
 
   // ---- Shell integration command marks (OSC 133) ----

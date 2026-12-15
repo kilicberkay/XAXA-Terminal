@@ -214,5 +214,7 @@
   "sidebar.restoreRecipeConfirmTitle": "Tarifi geri yükle: {name}",
   "sidebar.restoreRecipeConfirmBody": "Bu tarif bölmeler açıldığında aşağıdaki komutları çalıştıracak:",
   "sidebar.restoreRecipeLayoutOnly": "Yalnızca düzeni aç",
-  "sidebar.restoreRecipeRun": "Geri yükle ve çalıştır"
+  "sidebar.restoreRecipeRun": "Geri yükle ve çalıştır",
+  "sidebar.focusOtherWindow": "Bekleyen ajanın olduğu pencereye odaklan",
+  "sidebar.openPort": "http://localhost:{port} adresini aç"
 }

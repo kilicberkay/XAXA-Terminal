@@ -209,6 +209,7 @@ describe("StatusBar", () => {
       "Claude Code · web Waiting · 10s",
       "Claude Code · api Working · 5m",
       "Codex · api Done · 1m",
+      "Agent Cockpit",
       "Show projects",
     ]);
     await fireEvent.click(items[2]);
