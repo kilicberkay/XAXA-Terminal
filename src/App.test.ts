@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushSync } from "svelte";
 import { clearMocks, flush, mockApi } from "./components/test-utils";
 
 // jsdom does not provide matchMedia; settings.svelte calls it while the module loads
@@ -183,6 +184,18 @@ describe("App", () => {
     expect(region()).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
     expect(region()?.textContent).toBe("claude, api-gateway: Needs approval. An agent, db-01: Waiting");
+    // The same message again is read again: the region empties, then gets the text on the next tick
+    const el = region()!;
+    p2.agent = null;
+    p1.agent = { app: "claude", state: "working", since: 0, source: "osc7501" };
+    await vi.advanceTimersByTimeAsync(0);
+    p1.agent = { app: "claude", state: "blocked", kind: "permission", since: 0, source: "osc7501" };
+    await vi.advanceTimersByTimeAsync(0);
+    vi.advanceTimersByTime(3000);
+    flushSync();
+    expect(el.textContent).toBe("");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(el.textContent).toBe("claude, api-gateway: Needs approval");
   });
 
   it("the WebView context menu opens only in text fields", async () => {
