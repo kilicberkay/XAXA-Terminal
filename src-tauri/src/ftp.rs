@@ -952,6 +952,10 @@ async fn remove_partial<'a>(
     lease: &mut Option<Lease<'a>>,
     path: &str,
 ) {
+    // The upload overwrote a file the server already had: it is never deleted (see upload_to).
+    if path.is_empty() {
+        return;
+    }
     let removed = ftp_step(&connection.closed, async {
         if lease.is_none() {
             *lease = connection.take(&connection.closed, true).await?;
@@ -2132,6 +2136,12 @@ async fn download_from<T: TokioTlsStream + Send>(
             prog.add(n as u64, current);
         }
         ftp_step(closed, async { file.flush().await.map_err(io_err) }).await?;
+        // The source's time, as SFTP keeps it: otherwise the "newer" rule sees every downloaded file as changed.
+        let file = file.into_std().await;
+        if let Some(secs) = src_mtime {
+            let _ = file.set_modified(UNIX_EPOCH + Duration::from_secs(u64::from(secs)));
+        }
+        let file = tokio::fs::File::from_std(file);
         // On disk before the rename makes it the real file: a crash must not leave a renamed, empty file.
         ftp_step(closed, async { file.sync_all().await.map_err(io_err) }).await?;
         Ok::<_, String>(written)
@@ -2176,6 +2186,9 @@ async fn download_from<T: TokioTlsStream + Send>(
 /// Uploads straight to the target. A kept partial upload of the same source (same size and mtime) is continued with
 /// APPE from the size the server has; if the server refuses APPE, the file starts over. While the transfer runs,
 /// `resume.partial` holds the target: it exists (created or truncated) and is incomplete until the server confirms it.
+/// The part's `path` is what a failed upload may delete: the target if this upload created it, else empty (`existed`:
+/// servers that store uploads under a temporary name still have the original intact, see remove_partial).
+#[allow(clippy::too_many_arguments)]
 async fn upload_to<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     closed: &watch::Sender<bool>,
@@ -2183,6 +2196,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
     resume: &Resume<'_>,
     local_path: &Path,
     remote_path: &str,
+    existed: bool,
 ) -> CmdResult<()> {
     let mut file = tokio::fs::File::open(local_path).await.map_err(io_err)?;
     let meta = file.metadata().await.map_err(io_err)?;
@@ -2192,11 +2206,17 @@ async fn upload_to<T: TokioTlsStream + Send>(
     let st = prog.app.state::<SftpState>();
     let same_target = |p: &Part| matches!(p, Part::Remote { conn_id, target, .. } if conn_id == resume.conn_id && target == remote_path);
     let mut offset = 0;
+    let mut path = if existed {
+        String::new()
+    } else {
+        remote_path.to_string()
+    };
     if resume.on
         && src_mtime.is_some()
         && let Some((
             _,
             Part::Remote {
+                path: owned,
                 src_mtime: m,
                 src_size: s,
                 ..
@@ -2205,6 +2225,8 @@ async fn upload_to<T: TokioTlsStream + Send>(
         && m == src_mtime
         && s == Some(size)
     {
+        // Continued: whether the file is the upload's own carries over.
+        path = owned;
         offset = ftp_step(closed, remote_size(stream, remote_path))
             .await?
             .filter(|n| *n <= size)
@@ -2229,7 +2251,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
     *resume.partial.lock().unwrap() = Some(Part::Remote {
         conn_id: resume.conn_id.to_string(),
         target: remote_path.to_string(),
-        path: remote_path.to_string(),
+        path,
         src_mtime,
         src_size: Some(size),
     });
@@ -2674,7 +2696,25 @@ async fn upload<T: TokioTlsStream + Send>(
     let meta = tokio::fs::metadata(local_root).await.map_err(io_err)?;
     if meta.is_file() {
         prog.set_total(meta.len());
-        return upload_to(stream, closed, prog, resume, local_root, remote_root).await;
+        // Only a 550 "no such file" means it is not there; if SIZE is unsupported or refused it counts as existing.
+        let existed = ftp_step(closed, async {
+            match stream.size(remote_root).await.map_err(ftp_err) {
+                Err(e) if e.starts_with("err.ftp.unavailable") => Ok(false),
+                Err(e) if ends_session(&e) => Err(e),
+                _ => Ok(true),
+            }
+        })
+        .await?;
+        return upload_to(
+            stream,
+            closed,
+            prog,
+            resume,
+            local_root,
+            remote_root,
+            existed,
+        )
+        .await;
     }
     if !meta.is_dir() {
         return Err("err.fs.invalidPath".into());
@@ -2804,25 +2844,28 @@ async fn upload<T: TokioTlsStream + Send>(
             prog.add(f.size, &f.name);
             continue;
         }
-        match upload_to(stream, closed, prog, resume, &f.local, &f.remote).await {
+        // Case-insensitive servers (IIS) may hold the target under another case: treat that as existing too.
+        let existed = listed[f.parent]
+            .as_ref()
+            .is_some_and(|m| m.keys().any(|k| k.eq_ignore_ascii_case(&f.name)));
+        match upload_to(stream, closed, prog, resume, &f.local, &f.remote, existed).await {
             Err(e) if refused(&e) => {
                 // A file the server had before is never deleted after its reply: servers that store uploads under a
                 // temporary name still have it intact. Only a file this upload created (or resumed) is of no use.
-                let part = resume.partial.lock().unwrap().take();
-                // Case-insensitive servers (IIS) may hold the target under another case: treat that as existing too.
-                let created = resumed
-                    || (existing.is_none()
-                        && !listed[f.parent]
-                            .as_ref()
-                            .is_some_and(|m| m.keys().any(|k| k.eq_ignore_ascii_case(&f.name))));
+                let part = resume
+                    .partial
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .filter(|p| matches!(p, Part::Remote { path, .. } if !path.is_empty()));
                 if !file_refused(&e) {
                     // Space, quota, login...: every other file would fail the same way. An own file is left to
                     // the job, which deletes it (see FtpState::transfer).
-                    *resume.partial.lock().unwrap() = part.filter(|_| created);
+                    *resume.partial.lock().unwrap() = part;
                     return Err(e);
                 }
                 let mut e = e;
-                if let Some(Part::Remote { path, .. }) = part.as_ref().filter(|_| created) {
+                if let Some(Part::Remote { path, .. }) = part.as_ref() {
                     match ftp_step(closed, async { stream.rm(path).await.map_err(ftp_err) }).await {
                         Ok(()) => {}
                         // The connection dropped: the job keeps the file as a part, to resume or discard later.
@@ -3439,8 +3482,8 @@ pub async fn ftp_upload(
     }
     let policy = policy.unwrap_or_default();
     // Never leave a truncated file under the real name, where "skip"/"newer" would keep it: it is kept only while
-    // the transfer can resume it (paused or cut off), and deleted when that transfer is discarded. If it replaced
-    // an existing file (overwrite), the original is already gone and the partial copy is still worse than none.
+    // the transfer can resume it (paused or cut off), and deleted when that transfer is discarded. A file the server
+    // already had (overwrite) is never deleted: servers that store uploads under a temporary name keep the original.
     let partial = StdMutex::new(None);
     let resume = Resume {
         on: resume,
@@ -4029,6 +4072,114 @@ mod tests {
         assert_eq!(stores.len(), 2, "one file per upload: {seen:?}");
         assert!(stores[0].starts_with("STOR /up/") && stores[1].starts_with("STOR /new/"));
         assert!(!seen.iter().any(|c| c.starts_with("DELE ")), "{seen:?}");
+    }
+
+    /// A failed upload over a file the server already had leaves the job nothing to delete (servers that store
+    /// uploads under a temporary name still have the original); a file the upload created is the job's to delete.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib refused_upload -- --ignored"]
+    async fn refused_upload_never_owns_an_existing_file() {
+        const NO_SPACE: &str =
+            r#"err.ftp.noSpace|{"code":"452","reply":"452 Insufficient storage space."}"#;
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("a.txt");
+        std::fs::write(&local, b"hello").unwrap();
+        let (addr, server) = fake_server(logged_in(|cmd| match cmd {
+            "SIZE /old.txt" => ("213 12", vec![]),
+            "SIZE /new.txt" => ("550 No such file.", vec![]),
+            c if c.starts_with("STOR ") => ("150|452 Insufficient storage space.", vec![]),
+            _ => ("500 unknown", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let prog = Progress::new(bench::app(), "owned-upload");
+        let partial = StdMutex::new(None);
+        let resume = Resume {
+            on: false,
+            conn_id: "c",
+            partial: &partial,
+        };
+        let closed = watch::channel(false).0;
+        let listing = session.listing.clone();
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        let mut upload_to = async |target: &str| {
+            let result = upload(
+                s,
+                &listing,
+                &closed,
+                &prog,
+                &resume,
+                &local,
+                target,
+                FolderPolicy::Overwrite,
+            )
+            .await;
+            (result, partial.lock().unwrap().take())
+        };
+        let (existing, existing_part) = upload_to("/old.txt").await;
+        let (created, created_part) = upload_to("/new.txt").await;
+        drop(session);
+        let seen = server.await.unwrap();
+
+        assert_eq!(existing, Err(NO_SPACE.into()));
+        assert!(
+            matches!(&existing_part, Some(Part::Remote { target, path, .. }) if target == "/old.txt" && path.is_empty()),
+            "a file the server had is never the job's to delete"
+        );
+        assert_eq!(created, Err(NO_SPACE.into()));
+        assert!(
+            matches!(&created_part, Some(Part::Remote { path, .. }) if path == "/new.txt"),
+            "a created file goes to the job"
+        );
+        assert!(!seen.iter().any(|c| c.starts_with("DELE ")), "{seen:?}");
+    }
+
+    /// A downloaded file gets the source's modification time, so the "newer" rule does not fetch it again.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib download_keeps -- --ignored"]
+    async fn download_keeps_the_source_mtime() {
+        const MTIME: i64 = 1_704_164_645;
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("f.txt");
+        let (addr, _server) = fake_server(logged_in(|cmd| match cmd {
+            "RETR /f.txt" => ("150", vec!["hello"]),
+            _ => ("500 unknown", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let prog = Progress::new(bench::app(), "mtime-download");
+        let partial = StdMutex::new(None);
+        let resume = Resume {
+            on: false,
+            conn_id: "c",
+            partial: &partial,
+        };
+        let closed = watch::channel(false).0;
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        download_from(
+            s,
+            &closed,
+            &prog,
+            &resume,
+            "/f.txt",
+            &local,
+            Some(7),
+            Some(MTIME),
+        )
+        .await
+        .unwrap();
+        let meta = std::fs::metadata(&local).unwrap();
+        assert_eq!(local_mtime(&meta), Some(MTIME));
     }
 
     #[test]
