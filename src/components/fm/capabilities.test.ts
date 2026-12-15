@@ -28,6 +28,7 @@ describe("file protocol capabilities", () => {
       canResume: true,
       canPause: true,
       canServerCopy: true,
+      canFolderTransfer: true,
       canExternalEdit: true,
       canReadBytes: true,
       hasOwner: true,
@@ -39,6 +40,7 @@ describe("file protocol capabilities", () => {
     expect(fileCapabilities("ftp").canResume).toBe(false);
     expect(canPause("ftp")).toBe(true);
     expect(canServerCopy("ftp")).toBe(false);
+    expect(fileCapabilities("ftp").canFolderTransfer).toBe(true);
 
     for (const proto of ["s3", "webdav"] as const) {
       expect(canChmod(proto)).toBe(false);
@@ -49,6 +51,8 @@ describe("file protocol capabilities", () => {
       // No ranged resume: a pause flag would be ignored and the transfer would run to completion
       expect(canPause(proto)).toBe(false);
       expect(canServerCopy(proto)).toBe(false);
+      // Their transfer commands move single files only
+      expect(fileCapabilities(proto).canFolderTransfer).toBe(false);
       expect(fileCapabilities(proto).canExternalEdit).toBe(false);
       expect(fileCapabilities(proto).canReadBytes).toBe(false);
       expect(fileCapabilities(proto).hasOwner).toBe(false);

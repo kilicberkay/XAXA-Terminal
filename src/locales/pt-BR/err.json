@@ -41,6 +41,7 @@
   "err.fs.read": "Não foi possível ler o arquivo: {error}",
   "err.fs.readDir": "Não foi possível ler a pasta: {error}",
   "err.fs.targetIsDir": "O destino é uma pasta: {path}",
+  "err.fs.folderTransfer": "Pastas não podem ser transferidas por este protocolo",
   "err.fs.tooBig": "O arquivo é grande demais",
   "err.fs.notImage": "Só é possível colar imagens PNG, JPEG, GIF e WebP",
   "err.fs.unsafeName": "Nome de arquivo inseguro: {name}",

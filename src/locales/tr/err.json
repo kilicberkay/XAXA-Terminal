@@ -41,6 +41,7 @@
   "err.fs.read": "Dosya okunamadı: {error}",
   "err.fs.readDir": "Klasör okunamadı: {error}",
   "err.fs.targetIsDir": "Hedef bir klasör: {path}",
+  "err.fs.folderTransfer": "Klasörler bu protokolle aktarılamaz",
   "err.fs.tooBig": "Dosya çok büyük",
   "err.fs.notImage": "Yalnızca PNG, JPEG, GIF ve WebP görselleri yapıştırılabilir",
   "err.fs.unsafeName": "Güvensiz dosya adı: {name}",

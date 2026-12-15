@@ -41,6 +41,7 @@
   "err.fs.read": "Не удалось прочитать файл: {error}",
   "err.fs.readDir": "Не удалось прочитать папку: {error}",
   "err.fs.targetIsDir": "Целевой объект — папка: {path}",
+  "err.fs.folderTransfer": "Папки нельзя передавать по этому протоколу",
   "err.fs.tooBig": "Файл слишком большой",
   "err.fs.notImage": "Можно вставлять только изображения PNG, JPEG, GIF и WebP",
   "err.fs.unsafeName": "Небезопасное имя файла: {name}",

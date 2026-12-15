@@ -358,7 +358,7 @@ describe("restoreFile", () => {
   });
 
   it("a file that became unreadable after the review is a change: nothing written", async () => {
-    a.io.handlers.s3_read_text = () => Promise.reject("err.fs.tooBig");
+    a.io.handlers.s3_read_text = () => Promise.reject("err.sftp.tooBig");
     a.io.handlers.s3_list = () => [{ name: "app.conf", kind: "file" }];
     expect(await f.restoreFile(entry(), version({ protocol: "s3" }), "c1", { current: "port=2\r\n", state: "same" })).toBe(false);
     expect(a.io.of("s3_write_text")).toEqual([]);

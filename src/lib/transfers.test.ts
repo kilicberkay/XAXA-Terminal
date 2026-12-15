@@ -612,6 +612,25 @@ describe("resilience and connection close", () => {
     expect(m.transfers.some((t) => m.isAutoPaused(t.id))).toBe(false);
   });
 
+  it("a disconnect stops a running S3/WebDAV transfer (they ignore a pause) and restarts it after the reconnect", async () => {
+    io.handlers.transfer_cancel = () => undefined;
+    io.handlers.transfer_rebind_conn = () => undefined;
+    let fail: (e: string) => void = () => {};
+    io.handlers.webdav_upload = () => new Promise((_, reject) => (fail = reject));
+    m.enqueue({ ...up("a"), protocol: "webdav" });
+    await settle();
+    m.pauseConnTransfers("c1");
+    expect(io.of("transfer_pause")).toEqual([]);
+    expect(io.of("transfer_cancel")).toEqual([{ transferId: byName("a").id }]);
+    fail("err.sftp.cancelled");
+    await settle();
+    expect(byName("a").status).toBe("paused");
+    expect(m.isAutoPaused(byName("a").id)).toBe(true);
+    m.rebindConnTransfers("c1", "c2");
+    await settle();
+    expect(io.of("webdav_upload").at(-1)).toMatchObject({ connId: "c2" });
+  });
+
   it("a transfer that failed just before its connection's close event resumes after the reconnect", async () => {
     io.handlers.transfer_rebind_conn = () => undefined;
     m.enqueue(up("a"));

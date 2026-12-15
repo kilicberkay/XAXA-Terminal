@@ -20,7 +20,7 @@ use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::s3::{
     aws_uri_encode, clean_virtual_path, download_to_file, install_rustls_provider,
-    parse_iso8601_mtime, progress_body, push_xml_ref, read_capped_text,
+    open_upload_file, parse_iso8601_mtime, progress_body, push_xml_ref, read_capped_text,
 };
 use crate::sftp::{SftpState, emit_progress, require_absolute, run_cancellable};
 use crate::types::{
@@ -394,6 +394,47 @@ impl WebDavConnection {
     fn url_for(&self, rel_path: &str, trailing_slash: bool) -> CmdResult<Url> {
         join_webdav_url(&self.origin, &self.base_path, rel_path, trailing_slash)
     }
+
+    /// Whether `path` is a collection (PROPFIND Depth: 0)
+    async fn is_collection(&self, path: &str) -> CmdResult<bool> {
+        let path = path.trim_end_matches('/');
+        if path.is_empty() {
+            return Ok(true);
+        }
+        let mut headers = self.base_headers()?;
+        headers.insert(
+            HeaderName::from_static("depth"),
+            HeaderValue::from_static("0"),
+        );
+        headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/xml; charset=utf-8"),
+        );
+        let propfind = Method::from_bytes(b"PROPFIND").expect("valid HTTP method");
+        let resp = self
+            .client
+            .request(propfind, self.url_for(path, false)?)
+            .headers(headers)
+            .body(PROPFIND_BODY)
+            .send()
+            .await
+            .map_err(|e| format!("WebDAV download failed: {e}"))?;
+        // A redirect to "dir/" (which the client follows as a GET) marks a collection too
+        if resp.url().path().ends_with('/') {
+            return Ok(true);
+        }
+        let status = resp.status();
+        let text = resp.text().await.map_err(|e| e.to_string())?;
+        if !status.is_success() {
+            return Err(format_status_error("PROPFIND", status));
+        }
+        // Listed from its parent, the target is the one entry of a Depth: 0 answer
+        let parent = path
+            .rsplit_once('/')
+            .map_or("/", |(p, _)| if p.is_empty() { "/" } else { p });
+        let listing = parse_propfind_xml(&text, &self.base_path, parent)?;
+        Ok(listing.entries.iter().any(|e| e.kind == EntryKind::Dir))
+    }
 }
 
 fn format_status_error(op: &str, status: StatusCode) -> String {
@@ -754,6 +795,10 @@ pub async fn webdav_download(
     let url = conn.url_for(&remote_path, false)?;
     let headers = conn.base_headers()?;
     run_cancellable(&transfers, &transfer_id, async {
+        // A GET on a collection may answer 200 with an HTML index page: it would be saved as the "file"
+        if conn.is_collection(&remote_path).await? {
+            return Err("err.fs.folderTransfer".into());
+        }
         let resp = conn
             .client
             .request(Method::GET, url)
@@ -912,16 +957,7 @@ pub async fn webdav_upload(
 
     let transfers = app.state::<SftpState>();
     run_cancellable(&transfers, &transfer_id, async {
-        let file = tokio::fs::File::open(&local)
-            .await
-            .map_err(|e| format!("Failed to open local file: {e}"))?;
-        let meta = file
-            .metadata()
-            .await
-            .map_err(|e| format!("Failed to stat local file: {e}"))?;
-        if !meta.is_file() {
-            return Err("err.fs.invalidPath".into());
-        }
+        let (file, meta) = open_upload_file(&local).await?;
         if let Ok(modified) = meta.modified()
             && let Ok(time) = modified.duration_since(std::time::UNIX_EPOCH)
         {
@@ -1044,6 +1080,35 @@ mod tests {
         let res = conn.move_to("/docs/a", "/docs/b").await;
         let head = seen.lock().unwrap().clone();
         (res, head)
+    }
+
+    #[tokio::test]
+    async fn a_download_source_that_is_a_collection_is_detected() {
+        install_rustls_provider();
+        let base = crate::net::http_stub(|head| {
+            let dir = head.starts_with("PROPFIND /docs/sub ");
+            let (href, kind) = if dir {
+                ("/docs/sub/", "<d:collection/>")
+            } else {
+                ("/docs/a.txt", "")
+            };
+            (
+                207,
+                format!(
+                    r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>{href}</d:href><d:propstat><d:prop><d:resourcetype>{kind}</d:resourcetype></d:prop></d:propstat></d:response></d:multistatus>"#
+                ),
+            )
+        })
+        .await;
+        let conn = WebDavConnection {
+            client: Client::new(),
+            origin: Url::parse(&base).unwrap(),
+            base_path: String::new(),
+            auth_header: None,
+        };
+        assert!(conn.is_collection("/docs/sub").await.unwrap());
+        assert!(!conn.is_collection("/docs/a.txt").await.unwrap());
+        assert!(conn.is_collection("/").await.unwrap());
     }
 
     #[tokio::test]

@@ -305,7 +305,7 @@
   const crumbFrom = $derived(crumbFold.start);
   // The rarely used toolbar actions move into a "…" menu only when the full row of 28px icons does not fit
   // Move to… is in the toolbar of the local pane only: one more remote icon would push New folder into "…" at the default size
-  const barIcons = $derived(3 + (remote && caps.canRemoteFind ? 1 : 0) + 2 + (remote ? 0 : 1) + (onupload ? 2 : 0) + (remote && ontransfer ? 1 : 0));
+  const barIcons = $derived(3 + (remote && caps.canRemoteFind ? 1 : 0) + 2 + (remote ? 0 : 1) + (onupload ? (caps.canFolderTransfer ? 2 : 1) : 0) + (remote && ontransfer ? 1 : 0));
   const wideBar = $derived(paneWidth === 0 || paneWidth >= barIcons * 1.75 * rem + 1.5 * rem);
 
   $effect(() => {
@@ -998,7 +998,7 @@
     if (selection.length) items.push({ label: t("dnd.moveTo"), icon: "folder", run: () => openMove(selection) });
     if (onupload) {
       items.push({ label: t("fm.uploadFile"), icon: "upload", run: () => onupload(false) });
-      items.push({ label: t("fm.uploadFolder"), icon: "folder", run: () => onupload(true) });
+      if (caps.canFolderTransfer) items.push({ label: t("fm.uploadFolder"), icon: "folder", run: () => onupload(true) });
     }
     menu = { x: isRtl() ? r.right : r.left, y: r.bottom + 2, items };
   }
@@ -1756,9 +1756,11 @@
         <button type="button" class="btn-icon" aria-label={t("fm.uploadFile")} title={t("fm.uploadFile")} onclick={() => onupload(false)}>
           <Icon name="upload" />
         </button>
-        <button type="button" class="btn-icon" aria-label={t("fm.uploadFolder")} title={t("fm.uploadFolder")} onclick={() => onupload(true)}>
-          <Icon name="folder" />
-        </button>
+        {#if caps.canFolderTransfer}
+          <button type="button" class="btn-icon" aria-label={t("fm.uploadFolder")} title={t("fm.uploadFolder")} onclick={() => onupload(true)}>
+            <Icon name="folder" />
+          </button>
+        {/if}
       {/if}
     {:else}
       <button type="button" class="btn-icon" aria-label={t("sidebar.more")} title={t("sidebar.more")} aria-haspopup="menu" onclick={openMoreMenu}>

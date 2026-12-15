@@ -148,6 +148,9 @@
   "fm.quickTooLarge": "此文件过大，无法快速查看（上限 {size}）。",
   "fm.quickLabel": "{name} 的内容",
   "fm.ftpCopyUnsupported": "FTP 服务器无法复制文件。请粘贴到本地窗格以下载。",
+  "fm.foldersSkipped": {
+    "other": "已跳过 {count} 个文件夹：此协议只能传输文件。"
+  },
   "fm.selectPattern": "按模式选择…",
   "fm.selectPatternLabel": "模式",
   "fm.selectPatternHelp": "* 匹配任意字符，? 匹配单个字符，例如 *.log",

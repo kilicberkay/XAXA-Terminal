@@ -156,6 +156,10 @@
   "fm.quickTooLarge": "This file is too large for a quick look (limit {size}).",
   "fm.quickLabel": "Contents of {name}",
   "fm.ftpCopyUnsupported": "FTP servers can't copy files. Paste into the local pane to download instead.",
+  "fm.foldersSkipped": {
+    "one": "{count} folder was skipped: this protocol transfers files only.",
+    "other": "{count} folders were skipped: this protocol transfers files only."
+  },
   "fm.selectPattern": "Select by pattern…",
   "fm.selectPatternLabel": "Pattern",
   "fm.selectPatternHelp": "* matches any characters and ? one character, e.g. *.log",

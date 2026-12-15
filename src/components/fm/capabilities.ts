@@ -11,6 +11,8 @@ export interface FileProtocolCapabilities {
   /** A running transfer can stop and later continue from its partial file */
   canPause: boolean;
   canServerCopy: boolean;
+  /** Folders can be uploaded and downloaded (S3/WebDAV transfers move single files only) */
+  canFolderTransfer: boolean;
   canExternalEdit: boolean;
   canReadBytes: boolean;
   hasOwner: boolean;
@@ -25,6 +27,7 @@ const CAPABILITIES: Record<FileProtocol, FileProtocolCapabilities> = {
     canResume: true,
     canPause: true,
     canServerCopy: true,
+    canFolderTransfer: true,
     canExternalEdit: true,
     canReadBytes: true,
     hasOwner: true,
@@ -37,6 +40,7 @@ const CAPABILITIES: Record<FileProtocol, FileProtocolCapabilities> = {
     canResume: false,
     canPause: true,
     canServerCopy: false,
+    canFolderTransfer: true,
     canExternalEdit: false,
     canReadBytes: true,
     hasOwner: false,
@@ -49,6 +53,7 @@ const CAPABILITIES: Record<FileProtocol, FileProtocolCapabilities> = {
     canResume: false,
     canPause: false,
     canServerCopy: false,
+    canFolderTransfer: false,
     canExternalEdit: false,
     canReadBytes: false,
     hasOwner: false,
@@ -61,6 +66,7 @@ const CAPABILITIES: Record<FileProtocol, FileProtocolCapabilities> = {
     canResume: false,
     canPause: false,
     canServerCopy: false,
+    canFolderTransfer: false,
     canExternalEdit: false,
     canReadBytes: false,
     hasOwner: false,
@@ -166,9 +172,8 @@ const errKey = (e: unknown): string => (typeof e === "string" ? e : e instanceof
 /** The write found the file changed since the expected baseline */
 export const isConflict = (e: unknown): boolean => errKey(e) === "err.editor.conflict";
 
-/** A text read failed because the file is binary or over the text limit (every protocol's key) */
-export const isUnreadable = (e: unknown): boolean =>
-  ["err.sftp.notText", "err.sftp.tooBig", "err.fs.tooBig", "err.fs.notUtf8"].includes(errKey(e));
+/** A text read failed because the file is binary or over the text limit (every protocol returns these keys) */
+export const isUnreadable = (e: unknown): boolean => ["err.sftp.notText", "err.sftp.tooBig"].includes(errKey(e));
 
 /** The file's text on the server now; null when it does not exist (checked by listing its folder: no protocol shares a "not found" key) */
 export async function readCurrent(rfs: RemoteFsAdapter, path: string): Promise<string | null> {

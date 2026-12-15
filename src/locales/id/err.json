@@ -41,6 +41,7 @@
   "err.fs.read": "Tidak dapat membaca berkas: {error}",
   "err.fs.readDir": "Tidak dapat membaca folder: {error}",
   "err.fs.targetIsDir": "Targetnya adalah folder: {path}",
+  "err.fs.folderTransfer": "Folder tidak dapat ditransfer melalui protokol ini",
   "err.fs.tooBig": "Berkas terlalu besar",
   "err.fs.notImage": "Hanya gambar PNG, JPEG, GIF, dan WebP yang dapat ditempelkan",
   "err.fs.unsafeName": "Nama berkas tidak aman: {name}",

@@ -156,6 +156,10 @@
   "fm.quickTooLarge": "Diese Datei ist für die Schnellansicht zu groß (Limit {size}).",
   "fm.quickLabel": "Inhalt von {name}",
   "fm.ftpCopyUnsupported": "FTP-Server können keine Dateien kopieren. Fügen Sie stattdessen im lokalen Bereich ein, um herunterzuladen.",
+  "fm.foldersSkipped": {
+    "one": "{count} Ordner wurde übersprungen: Dieses Protokoll überträgt nur Dateien.",
+    "other": "{count} Ordner wurden übersprungen: Dieses Protokoll überträgt nur Dateien."
+  },
   "fm.selectPattern": "Nach Muster auswählen …",
   "fm.selectPatternLabel": "Muster",
   "fm.selectPatternHelp": "* steht für beliebig viele Zeichen, ? für genau ein Zeichen, z. B. *.log",

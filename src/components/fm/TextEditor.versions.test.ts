@@ -275,7 +275,7 @@ describe("pre-write read edge cases", () => {
     const { ipc } = await setup(s3);
     await editTo("a=2\n");
     ipc.handlers.s3_read_text = () => {
-      throw "err.fs.notUtf8";
+      throw "err.sftp.notText";
     };
     await save(s3);
     expect(conflictShown()).toBe(true);

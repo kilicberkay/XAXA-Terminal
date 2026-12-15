@@ -229,13 +229,6 @@
     }
   });
 
-  function isRecoverableReadError(e: unknown): boolean {
-    const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
-    // Local, SFTP and FTP reads return the same err.sftp.* keys (fs_local.rs, sftp.rs, ftp.rs)
-    const key = raw.split("|", 1)[0];
-    return key === "err.sftp.notText" || key === "err.sftp.tooBig";
-  }
-
   function updateCursor() {
     if (!textarea) return;
     const pos = textarea.selectionStart ?? 0;
@@ -283,7 +276,7 @@
       }
     } catch (e) {
       if (destroyed || seq !== loadSeq) return;
-      if (isRecoverableReadError(e)) {
+      if (isUnreadable(e)) {
         loadError = errorText(e);
       } else {
         toast(errorText(e), "error");

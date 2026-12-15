@@ -166,6 +166,11 @@
   "fm.quickTooLarge": "Este archivo es demasiado grande para la vista rápida (límite {size}).",
   "fm.quickLabel": "Contenido de {name}",
   "fm.ftpCopyUnsupported": "Los servidores FTP no pueden copiar archivos. Pega en el panel local para descargarlos.",
+  "fm.foldersSkipped": {
+    "one": "Se omitió {count} carpeta: este protocolo solo transfiere archivos.",
+    "many": "Se omitieron {count} de carpetas: este protocolo solo transfiere archivos.",
+    "other": "Se omitieron {count} carpetas: este protocolo solo transfiere archivos."
+  },
   "fm.selectPattern": "Seleccionar por patrón…",
   "fm.selectPatternLabel": "Patrón",
   "fm.selectPatternHelp": "* coincide con cualquier secuencia de caracteres y ? con un solo carácter, p. ej. *.log",
