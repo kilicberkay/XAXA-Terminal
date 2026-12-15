@@ -23,6 +23,7 @@
     openSearch,
     openWorkspace,
     paneActions,
+    profileTarget,
     quickConnect,
     reconnectState,
     reconnectTab,
@@ -42,7 +43,7 @@
   import { version } from "../../package.json";
   import { api } from "../lib/api";
   import { openDrawer } from "../lib/drawer.svelte";
-  import { formatProfileTarget, getProtocolMeta, parseQuickConnectUri, tabKindIcon } from "../lib/protocols";
+  import { getProtocolMeta, parseQuickConnectUri, tabKindIcon } from "../lib/protocols";
   import { errorText, toast, UNDO_MS } from "../lib/toast.svelte";
   import { bugReportUrl } from "../lib/updates.svelte";
   import { moveTabToWindow } from "../lib/tabWindows.svelte";
@@ -187,7 +188,7 @@
         category: "profile",
         categoryLabel: profileCat,
         label: p.name,
-        detail: formatProfileTarget(p),
+        detail: profileTarget(p),
         icon: meta.icon,
         shortcut: meta.canSftp ? t("palette.shiftSftp") : undefined,
         run: (shift) => {

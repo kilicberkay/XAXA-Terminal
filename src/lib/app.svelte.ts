@@ -699,7 +699,8 @@ export function openRdp(req: RdpConnectRequest, title?: string): Promise<void> {
   return connectRdpTab(addTab({ kind: "rdp", title: label, rdpReq: req, offerSave: !req.profileId }));
 }
 
-export const profileTarget = formatProfileTarget;
+/** user@host as the connection uses it: the linked identity's or inherited group-default username */
+export const profileTarget = (p: Profile): string => formatProfileTarget(resolveProfile(p));
 
 /** Also for panes and automatic reconnects: the linked identity and group defaults apply to every SSH connect */
 function profileReq(raw: Profile): ConnectRequest {
@@ -907,7 +908,7 @@ export function connTarget(connId: string): string {
   const tab = app.tabs.find((t) => t.connId === connId);
   if (tab) return paneTarget(tab);
   const p = app.profiles.find((x) => x.id === app.connections[connId]?.profileId);
-  if (p) return `${p.username}@${p.host}:${p.port}`;
+  if (p) return `${resolveProfile(p).username}@${p.host}:${p.port}`;
   return app.connections[connId]?.label || connId;
 }
 
