@@ -137,5 +137,9 @@
   "sidebar.actions": "Aktionen…",
   "sidebar.searchHint": "Nach Name, Benutzer, Host, Gruppe oder Tag filtern",
   "sidebar.loadFailed": "Gespeicherte Sitzungen konnten nicht geladen werden.",
-  "sidebar.rowHelpSerial": "{name} — Doppelklick oder Enter: Serial-Terminal"
+  "sidebar.rowHelpSerial": "{name} — Doppelklick oder Enter: Serial-Terminal",
+  "sidebar.groupDefaults": "Gruppenstandards…",
+  "sidebar.groupDefaultsTitle": "Standards für {name}",
+  "sidebar.groupDefaultsHelp": "Sitzungen in dieser Gruppe und ihren Untergruppen verwenden diese Werte, wenn das Feld leer bleibt.",
+  "sidebar.groupDefaultsSaved": "Standards für {name} gespeichert"
 }

@@ -44,6 +44,7 @@ import {
   type WebDavConnectRequest,
 } from "./api";
 import { tabWindow } from "./windowRole";
+import { resolveProfile, setCredentials } from "./credentials.svelte";
 import { cdLine, OSC7_HOOK, unsafeForTerminal } from "./shell";
 import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
 import { t as tr } from "./i18n.svelte";
@@ -476,6 +477,7 @@ export function vaultLocked(): void {
   remember.lockedInSession = true;
   // Don't keep vault contents in UI memory while locked either; reloaded on unlock
   app.profiles = [];
+  setCredentials(null);
   app.profilesStatus = "loading";
   app.snippets = [];
   historyLocked();
@@ -509,6 +511,7 @@ export async function resetVault(): Promise<void> {
   setRememberFlag(false);
   vaultGen++;
   app.profiles = [];
+  setCredentials(null);
   app.snippets = [];
   app.recent = [];
   writeStore(RECENT_KEY, null);
@@ -565,14 +568,16 @@ export async function saveSnippets(next: Snippet[]): Promise<boolean> {
 export async function loadProfiles(): Promise<boolean> {
   const gen = vaultGen;
   try {
-    const profiles = await api.profilesList();
+    const [profiles, credentials] = await Promise.all([api.profilesList(), api.credentialsList()]);
     if (gen !== vaultGen) return false;
     app.profiles = profiles;
+    setCredentials(credentials);
     app.profilesStatus = "ready";
     return true;
   } catch (e) {
     if (gen !== vaultGen) return false;
     app.profiles = [];
+    setCredentials(null);
     app.profilesStatus = "error";
     toast(tr("session.profilesLoadFailed", { error: errorText(e) }), "error");
     return false;
@@ -696,28 +701,32 @@ export function openRdp(req: RdpConnectRequest, title?: string): Promise<void> {
 
 export const profileTarget = formatProfileTarget;
 
-const profileReq = (p: Profile): ConnectRequest => ({
-  host: p.host,
-  port: p.port,
-  username: p.username,
-  auth: p.auth,
-  keyPath: p.keyPath,
-  profileId: p.id,
-  secret: null,
-  saveSecret: false,
-  jumpProfileId: p.jumpProfileId,
-  ...(p.forwardAgent ? { forwardAgent: true } : {}),
-  ...(p.forwardX11 ? { forwardX11: true } : {}),
-  ...(p.forwardX11 && p.forwardX11Trusted ? { forwardX11Trusted: true } : {}),
-  ...(p.forwardX11 && settings.x11Display ? { x11Display: settings.x11Display } : {}),
-  ...(p.keepaliveSecs != null ? { keepaliveSecs: p.keepaliveSecs } : {}),
-  ...(p.sftpLanes ? { sftpLanes: p.sftpLanes } : {}),
-  ...(p.conservativeSftp ? { conservativeSftp: true } : {}),
-  ...(p.compression ? { compression: true } : {}),
-  ...(p.certPath ? { certPath: p.certPath } : {}),
-  ...(p.proxy ? { proxy: p.proxy } : {}),
-  ...(p.proxyCommand ? { proxyCommand: p.proxyCommand } : {}),
-});
+/** Also for panes and automatic reconnects: the linked identity and group defaults apply to every SSH connect */
+function profileReq(raw: Profile): ConnectRequest {
+  const p = resolveProfile(raw);
+  return {
+    host: p.host,
+    port: p.port,
+    username: p.username,
+    auth: p.auth,
+    keyPath: p.keyPath,
+    profileId: p.id,
+    secret: null,
+    saveSecret: false,
+    jumpProfileId: p.jumpProfileId,
+    ...(p.forwardAgent ? { forwardAgent: true } : {}),
+    ...(p.forwardX11 ? { forwardX11: true } : {}),
+    ...(p.forwardX11 && p.forwardX11Trusted ? { forwardX11Trusted: true } : {}),
+    ...(p.forwardX11 && settings.x11Display ? { x11Display: settings.x11Display } : {}),
+    ...(p.keepaliveSecs != null ? { keepaliveSecs: p.keepaliveSecs } : {}),
+    ...(p.sftpLanes ? { sftpLanes: p.sftpLanes } : {}),
+    ...(p.conservativeSftp ? { conservativeSftp: true } : {}),
+    ...(p.compression ? { compression: true } : {}),
+    ...(p.certPath ? { certPath: p.certPath } : {}),
+    ...(p.proxy ? { proxy: p.proxy } : {}),
+    ...(p.proxyCommand ? { proxyCommand: p.proxyCommand } : {}),
+  };
+}
 
 /** The profile's open connection (if any); SFTP tabs and panes use it without re-authenticating */
 const liveConn = (profileId: string): string | null =>
@@ -730,6 +739,8 @@ export function openProfile(
   fmPaths?: { local?: string; remote?: string },
 ): Promise<void> {
   touchRecent(p.id);
+  // A linked identity and the group defaults are applied now, so their latest values are used
+  p = resolveProfile(p);
   const proto = p.protocol ?? "ssh";
   if (proto === "ftp" || proto === "ftps" || proto === "ftpes") {
     const ftpReq: FtpConnectRequest = {

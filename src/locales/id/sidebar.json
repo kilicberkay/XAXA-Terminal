@@ -130,5 +130,9 @@
   "sidebar.actions": "Tindakan…",
   "sidebar.searchHint": "Filter menurut nama, pengguna, host, grup, atau tag",
   "sidebar.loadFailed": "Sesi tersimpan tidak dapat dimuat.",
-  "sidebar.rowHelpSerial": "{name} — klik ganda atau Enter: terminal Serial"
+  "sidebar.rowHelpSerial": "{name} — klik ganda atau Enter: terminal Serial",
+  "sidebar.groupDefaults": "Bawaan grup…",
+  "sidebar.groupDefaultsTitle": "Bawaan untuk {name}",
+  "sidebar.groupDefaultsHelp": "Sesi di grup ini dan subgrupnya memakai nilai ini jika kolomnya dibiarkan kosong.",
+  "sidebar.groupDefaultsSaved": "Bawaan untuk {name} disimpan"
 }

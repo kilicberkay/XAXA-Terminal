@@ -144,5 +144,9 @@
   "sidebar.actions": "Ações…",
   "sidebar.searchHint": "Filtrar por nome, usuário, host, grupo ou tag",
   "sidebar.loadFailed": "Não foi possível carregar as sessões salvas.",
-  "sidebar.rowHelpSerial": "{name} — clique duplo ou Enter: terminal Serial"
+  "sidebar.rowHelpSerial": "{name} — clique duplo ou Enter: terminal Serial",
+  "sidebar.groupDefaults": "Padrões do grupo…",
+  "sidebar.groupDefaultsTitle": "Padrões de {name}",
+  "sidebar.groupDefaultsHelp": "As sessões deste grupo e dos subgrupos usam estes valores quando o campo fica vazio.",
+  "sidebar.groupDefaultsSaved": "Padrões de {name} salvos"
 }

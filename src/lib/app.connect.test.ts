@@ -1030,3 +1030,47 @@ describe("remote desktop close events", () => {
     expect(notified).toHaveBeenCalledOnce();
   });
 });
+
+describe("linked identities and group defaults", () => {
+  const ident = { id: "i1", name: "ops", username: "ops", auth: "key" as const, keyPath: "/home/test/.ssh/ops", certPath: null };
+  const loadCreds = async (groupDefaults: Record<string, object>) => {
+    a.io.handlers.profiles_list = () => [jump];
+    a.io.handlers.credentials_list = () => ({ identities: [ident], groupDefaults });
+    await a.loadProfiles();
+  };
+
+  it("openProfile connects with the linked identity's login and the group's jump host and keepalive", async () => {
+    await loadCreds({ prod: { jumpProfileId: "j", keepaliveSecs: 60 }, "prod/db": { identityId: "i1" } });
+    script([connected, { status: "connected", connId: "c2" }]);
+    await a.openProfile({ ...jump, id: "p1", name: "web", group: "prod", username: "stale", auth: "password", keyPath: null, identityId: "i1" });
+    // Nested group: the identity comes from "prod/db", the jump host and keepalive from "prod"
+    await a.openProfile({ ...jump, id: "p2", name: "db", group: "prod / db", username: "", auth: "password", keyPath: null });
+    expect(reqs()).toMatchObject([
+      { profileId: "p1", username: "ops", auth: "key", keyPath: "/home/test/.ssh/ops", jumpProfileId: "j", keepaliveSecs: 60 },
+      { profileId: "p2", username: "ops", auth: "key", keyPath: "/home/test/.ssh/ops", jumpProfileId: "j", keepaliveSecs: 60 },
+    ]);
+  });
+
+  it("own values win; a missing identity leaves the copied login; FTP stays anonymous", async () => {
+    const { resolveProfile } = await import("./credentials.svelte");
+    await loadCreds({ prod: { username: "deploy", jumpProfileId: "j", keepaliveSecs: 60 } });
+    const p = { ...jump, id: "p1", group: "prod", username: "alice", keepaliveSecs: 0, jumpProfileId: null };
+    expect(resolveProfile(p)).toMatchObject({ username: "alice", keepaliveSecs: 0, jumpProfileId: "j" });
+    expect(resolveProfile({ ...p, username: "" }).username).toBe("deploy");
+    expect(resolveProfile({ ...p, identityId: "gone" }).username).toBe("alice");
+    expect(resolveProfile({ ...p, protocol: "ftp", username: "" }).username).toBe("");
+    // The jump host never jumps through itself
+    expect(resolveProfile({ ...jump, group: "prod" }).jumpProfileId).toBeNull();
+    expect(resolveProfile({ ...p, group: "staging", username: "" }).username).toBe("");
+  });
+
+  it("locking clears the identities and group defaults", async () => {
+    const { creds } = await import("./credentials.svelte");
+    await loadCreds({ prod: { username: "deploy" } });
+    expect(creds.identities).toHaveLength(1);
+    a.app.vault = "unlocked";
+    a.vaultLocked();
+    expect(creds.identities).toEqual([]);
+    expect(creds.groupDefaults).toEqual({});
+  });
+});

@@ -12,11 +12,10 @@ use crate::vault::{self, Payload, Secret};
 /// Maximum size of a vault-embedded SSH private key (64 KiB).
 pub const MAX_SSH_KEY_BYTES: usize = 64 * 1024;
 
+/// The password a connection of the profile uses (its identity's, see profiles::secret_of).
 pub fn get(profile_id: &str) -> CmdResult<Option<Zeroizing<String>>> {
     vault::read(|d| {
-        Ok(d.secrets
-            .get(profile_id)
-            .map(|s| Zeroizing::new(s.0.clone())))
+        Ok(crate::profiles::secret_of(d, profile_id).map(|s| Zeroizing::new(s.0.clone())))
     })
 }
 
@@ -25,9 +24,18 @@ pub fn set(profile_id: &str, secret: &str) -> CmdResult<()> {
 }
 
 /// Only for an existing profile; overwrites the previous value.
+/// A profile that uses an identity saves the identity's password (all its profiles get it).
 fn insert(d: &mut Payload, profile_id: &str, secret: &str) -> CmdResult<()> {
-    if !d.profiles.iter().any(|p| p.id == profile_id) {
-        return Err("err.profile.notFound".into());
+    let p = d
+        .profiles
+        .iter()
+        .find(|p| p.id == profile_id)
+        .ok_or("err.profile.notFound")?;
+    if let Some(id) = crate::profiles::identity_of(d, p).map(|i| i.id.clone()) {
+        d.identity_secrets
+            .insert(id.clone(), Secret(secret.to_string()));
+        crate::profiles::sync_identity(d, &id);
+        return Ok(());
     }
     d.secrets
         .insert(profile_id.to_string(), Secret(secret.to_string()));
@@ -178,6 +186,35 @@ mod tests {
         assert_eq!(d.secrets.len(), 1);
         assert_eq!(d.secrets[&p.id].0, "two");
         assert!(insert(&mut d, "", "x").is_err());
+    }
+
+    #[test]
+    fn insert_for_a_linked_profile_saves_the_identity_password() {
+        let mut d = Payload::empty();
+        d.identities.push(crate::profiles::Identity {
+            id: "6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9a11".into(),
+            name: "ops".into(),
+            username: "ops".into(),
+            auth: crate::profiles::AuthMethod::Password,
+            key_path: None,
+            cert_path: None,
+        });
+        let linked: crate::profiles::ProfileInput = serde_json::from_value(serde_json::json!({
+            "id": "6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9a10", "name": "A", "group": null, "host": "h",
+            "port": 22, "username": "ops", "auth": "password", "keyPath": null,
+            "identityId": "6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9a11"
+        }))
+        .unwrap();
+        let mut other = linked.clone();
+        other.id = "6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9a12".into();
+        d.profiles.extend([linked.clone(), other.clone()]);
+        insert(&mut d, &linked.id, "new").unwrap();
+        // Every profile linked to the identity uses (and carries a copy of) the new password
+        assert_eq!(d.identity_secrets[&d.identities[0].id].0, "new");
+        for id in [&linked.id, &other.id] {
+            assert_eq!(crate::profiles::secret_of(&d, id).unwrap().0, "new");
+            assert_eq!(d.secrets[id].0, "new");
+        }
     }
 
     fn ed25519_pem(seed: u8, passphrase: Option<&str>) -> String {

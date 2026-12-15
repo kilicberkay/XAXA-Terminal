@@ -151,5 +151,9 @@
   "sidebar.actions": "Действия…",
   "sidebar.searchHint": "Фильтр по имени, пользователю, хосту, группе или тегу",
   "sidebar.loadFailed": "Не удалось загрузить сохранённые сеансы.",
-  "sidebar.rowHelpSerial": "{name} — двойной щелчок или Enter: терминал Serial"
+  "sidebar.rowHelpSerial": "{name} — двойной щелчок или Enter: терминал Serial",
+  "sidebar.groupDefaults": "Значения по умолчанию для группы…",
+  "sidebar.groupDefaultsTitle": "Значения по умолчанию: {name}",
+  "sidebar.groupDefaultsHelp": "Сеансы этой группы и её подгрупп используют эти значения, если поле оставлено пустым.",
+  "sidebar.groupDefaultsSaved": "Значения по умолчанию для {name} сохранены"
 }

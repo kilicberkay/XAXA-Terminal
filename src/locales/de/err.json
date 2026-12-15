@@ -279,5 +279,6 @@
   "err.vnc.clipboardLimit": "VNC-Zwischenablage auf 2 MiB begrenzt",
   "err.vnc.clipboardEncoding": "Kein Latin-1-Text. Versuchen Sie die Tastatureingabe.",
   "err.scp.error": "SCP-Fehler: {error}",
-  "err.http.connection": "Die Verbindung zum Server ist fehlgeschlagen oder wurde unterbrochen: {error}"
+  "err.http.connection": "Die Verbindung zum Server ist fehlgeschlagen oder wurde unterbrochen: {error}",
+  "err.profile.maxTransfers": "Gleichzeitige Übertragungen müssen zwischen 1 und 10 liegen"
 }

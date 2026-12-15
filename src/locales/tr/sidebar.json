@@ -130,5 +130,9 @@
   "sidebar.actions": "İşlemler…",
   "sidebar.searchHint": "Ad, kullanıcı, sunucu, grup veya etikete göre filtrele",
   "sidebar.loadFailed": "Kayıtlı oturumlar yüklenemedi.",
-  "sidebar.rowHelpSerial": "{name} — çift tıkla veya Enter: Seri port terminali"
+  "sidebar.rowHelpSerial": "{name} — çift tıkla veya Enter: Seri port terminali",
+  "sidebar.groupDefaults": "Grup varsayılanları…",
+  "sidebar.groupDefaultsTitle": "{name} varsayılanları",
+  "sidebar.groupDefaultsHelp": "Bu gruptaki ve alt gruplarındaki oturumlar, alan boş bırakıldığında bu değerleri kullanır.",
+  "sidebar.groupDefaultsSaved": "{name} varsayılanları kaydedildi"
 }
