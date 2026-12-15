@@ -1295,6 +1295,7 @@
       <input type="checkbox" bind:checked={ow.all} />
       {ow.remaining > 0 ? t("overwrite.applyRemaining", { count: ow.remaining }) : t("fm.overwriteApplyAll")}
     </label>
+    {#if ow.remaining > 0}<p class="help mt-1">{t("overwrite.closeSkipsAll")}</p>{/if}
   {/if}
   {#snippet footer()}
     <!-- svelte-ignore a11y_autofocus -->

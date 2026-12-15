@@ -698,6 +698,7 @@ describe("FileManager: overwrite prompt", () => {
     const { ipc } = await setup({}, { sftp_upload: () => new Promise(() => {}) });
     await dragTo("Local", ["a.txt", "c.txt", "proj"], "Remote");
     expect(ow().textContent).toContain("a.txt");
+    expect(ow().textContent).toContain("Closing this dialog skips this item and every remaining conflict.");
     await fireEvent.click(within(ow()).getByRole("button", { name: "Close" }));
     await flush();
     expect(screen.queryByRole("dialog", { name: "File already exists" })).toBeNull();
@@ -710,8 +711,9 @@ describe("FileManager: overwrite prompt", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Skip" }));
     await flush();
     expect(ow().textContent).toContain("c.txt");
-    // The last conflict of the batch: no count
+    // The last conflict of the batch: no count, and closing skips only this one
     expect(screen.getByRole("checkbox", { name: "Apply to remaining conflicts" })).toBeTruthy();
+    expect(ow().textContent).not.toContain("Closing this dialog");
     await fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
     await flush();
     expect(xfer(ipc, "sftp_upload").map((a) => a.remotePath)).toEqual(["/srv/c.txt"]);

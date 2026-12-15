@@ -17,5 +17,6 @@
     "one": "Aplicar ao {count} conflito restante desta transferência",
     "many": "Aplicar aos {count} de conflitos restantes desta transferência",
     "other": "Aplicar aos {count} conflitos restantes desta transferência"
-  }
+  },
+  "overwrite.closeSkipsAll": "Fechar esta janela ignora este item e todos os conflitos restantes."
 }

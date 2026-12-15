@@ -109,11 +109,11 @@ describe("StatusBar", () => {
     await tick();
     const btn = screen.getByRole("button", { name: "Speed limit" });
     expect(btn.getAttribute("aria-pressed")).toBe("true");
-    expect(btn.title).toBe("Speed limit on — click to transfer at full speed");
+    expect(btn.title).toBe("Speed limit on — click to transfer at full speed until the app restarts");
     await fireEvent.click(btn);
     expect(speedLimit.paused).toBe(true);
     expect(btn.getAttribute("aria-pressed")).toBe("false");
-    expect(btn.title).toBe("Speed limit paused — click to apply it again");
+    expect(btn.title).toBe("Speed limit paused until the app restarts — click to apply it again");
     expect(settings.limitUpKBps).toBe(50);
     await fireEvent.click(btn);
     expect(speedLimit.paused).toBe(false);

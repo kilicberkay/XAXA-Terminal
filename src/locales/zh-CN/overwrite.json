@@ -15,5 +15,6 @@
   "overwrite.badgeSmaller": "较小",
   "overwrite.applyRemaining": {
     "other": "应用于本次传输中其余 {count} 个冲突"
-  }
+  },
+  "overwrite.closeSkipsAll": "关闭此对话框将跳过此项及其余所有冲突。"
 }
