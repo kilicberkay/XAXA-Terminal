@@ -85,7 +85,8 @@ describe("connected", () => {
     a.handleFtpClosed(closed);
     expect(tab.connId).toBe("ftp2");
     expect(a.tabStatus(tab)).toBe("connected");
-    expect(a.toasts).toHaveLength(1);
+    // The reconnect that worked took back the "connection lost" toast
+    expect(a.toasts).toHaveLength(0);
   });
 
   it("a dropped or failed FTP connection keeps its error on the tab until it connects again", async () => {
@@ -118,6 +119,21 @@ describe("connected", () => {
     script([{ status: "connected", connId: "c2" }]);
     await a.connectTab(tab);
     expect(tab.lastError).toBeNull();
+  });
+
+  it("a dropped FTP connection is recorded in History and shares the connection-lost toast with SSH drops", async () => {
+    a.app.vault = "unlocked";
+    a.settings.autoReconnect = false;
+    script([connected]);
+    await a.openProfile(jump);
+    a.io.handlers.ftp_connect = () => "ftp1";
+    await a.openProfile({ ...jump, id: "p2", name: "files", protocol: "ftp", port: 21 });
+    a.handleFtpClosed({ connId: "ftp1", reason: "err.sftp.timeout" });
+    a.handleSshClosed({ connId: "c1", reason: "EOF" });
+    expect(a.toasts.map((t) => t.message)).toEqual(["2 connections lost: files, bastion"]);
+    await (await import("./history.svelte")).flushHistory();
+    const lost = a.io.of("history_append").flatMap((x) => (x.events as { type: string }[]).filter((e) => e.type === "conn.lost"));
+    expect(lost).toHaveLength(2);
   });
 
   it("a tab that never connected is not remembered as closed or recorded", async () => {
@@ -185,6 +201,19 @@ describe("connected", () => {
     vi.advanceTimersByTime(14_900);
     expect(warns()).toHaveLength(2);
     vi.advanceTimersByTime(200);
+    expect(warns()).toHaveLength(0);
+  });
+
+  it("a profile's connect warning is shown once per app session, not again on every reconnect", async () => {
+    const warnings = ['err.x11.badDisplay|{"display":"x"}'];
+    script([{ ...connected, warnings }]);
+    await a.openProfile(jump);
+    const warns = () => a.toasts.filter((t) => t.message.includes("X11 forwarding"));
+    expect(warns()).toHaveLength(1);
+    vi.advanceTimersByTime(15_100);
+    script([{ ...connected, connId: "c2", warnings }]);
+    await a.connectTab(a.app.tabs[0]!);
+    expect(a.app.tabs[0]!.connId).toBe("c2");
     expect(warns()).toHaveLength(0);
   });
 
@@ -986,12 +1015,14 @@ describe("remote desktop close events", () => {
     a.reconnectTab(tab);
     await settle();
     expect(tab.connId).toBe("x2");
+    // The reconnect that worked took back the error toast
+    expect(a.toasts).toEqual([]);
     own({ connId: "x1", reason: "err.sftp.timeout" });
     expect(a.tabStatus(tab)).toBe("connected");
 
     own({ connId: "x2", reason: null });
     expect(a.tabStatus(tab)).toBe("closed");
     expect(tab.lastError).toBeNull();
-    expect(a.toasts).toHaveLength(1);
+    expect(a.toasts).toEqual([]);
   });
 });

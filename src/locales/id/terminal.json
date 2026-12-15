@@ -109,5 +109,11 @@
   "terminal.riskyPasteBody": {
     "other": "Multi-eksekusi aktif: perintah sudo / rm -rf ini akan dikirim ke {count} terminal."
   },
-  "terminal.pasteOneLineNote": "Tanpa jeda baris, baris-baris digabung dengan spasi menjadi satu perintah; tidak ada yang berjalan sampai Anda menekan Enter."
+  "terminal.pasteOneLineNote": "Tanpa jeda baris, baris-baris digabung dengan spasi menjadi satu perintah; tidak ada yang berjalan sampai Anda menekan Enter.",
+  "terminal.commandDoneMany": {
+    "other": "Perintah selesai di {count} tab"
+  },
+  "terminal.bellMany": {
+    "other": "Bel di {count} tab"
+  }
 }

@@ -19,5 +19,9 @@
   "session.logStartFailed": "Não foi possível iniciar a gravação: {error}",
   "session.jumpHost": "host de salto",
   "session.labeledError": "{label}: {error}",
-  "session.tunnelFailed": "Não foi possível iniciar o túnel salvo na porta {port}: {error}"
+  "session.tunnelFailed": "Não foi possível iniciar o túnel salvo na porta {port}: {error}",
+  "session.connectionsLost": {
+    "other": "{count} conexões perdidas"
+  },
+  "session.tunnelsFailed": "Não foi possível iniciar os túneis salvos nas portas {ports}: {error}"
 }

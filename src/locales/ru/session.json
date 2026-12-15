@@ -19,5 +19,9 @@
   "session.logStartFailed": "Не удалось начать запись: {error}",
   "session.jumpHost": "промежуточный хост",
   "session.labeledError": "{label}: {error}",
-  "session.tunnelFailed": "Не удалось запустить сохранённый туннель на порту {port}: {error}"
+  "session.tunnelFailed": "Не удалось запустить сохранённый туннель на порту {port}: {error}",
+  "session.connectionsLost": {
+    "other": "Потеряно соединений: {count}"
+  },
+  "session.tunnelsFailed": "Не удалось запустить сохранённые туннели на портах {ports}: {error}"
 }

@@ -109,5 +109,11 @@
   "terminal.riskyPasteBody": {
     "other": "多终端同步已开启：此 sudo / rm -rf 命令将发送到 {count} 个终端。"
   },
-  "terminal.pasteOneLineNote": "去掉换行后，各行会用空格合并为一条命令；按 Enter 之前不会执行任何内容。"
+  "terminal.pasteOneLineNote": "去掉换行后，各行会用空格合并为一条命令；按 Enter 之前不会执行任何内容。",
+  "terminal.commandDoneMany": {
+    "other": "{count} 个标签页中的命令已完成"
+  },
+  "terminal.bellMany": {
+    "other": "{count} 个标签页响铃"
+  }
 }

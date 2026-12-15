@@ -1,5 +1,6 @@
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { app } from "./app.svelte";
+import { t as tr } from "./i18n.svelte";
 import { settings } from "./settings.svelte";
 
 const lastBellAt = new Map<string, number>();
@@ -53,6 +54,33 @@ async function sendIfBackground(title: string, body: string): Promise<void> {
   }
 }
 
+interface Note {
+  title: string;
+  body: string;
+}
+const BURST_MS = 3_000;
+const BURST_MAX_MS = 15_000;
+const bursts = new Map<string, { notes: Note[]; start: number; timer?: ReturnType<typeof setTimeout> }>();
+
+/**
+ * Notifications of one kind less than 3 s apart (a network drop, a command broadcast to every tab) go out as one when
+ * the burst ends, 15 s after its start at the latest; a lone one keeps its own title and body.
+ */
+function sendBurst(kind: string, note: Note, many: (count: number) => string): void {
+  const now = Date.now();
+  let b = bursts.get(kind);
+  if (!b) bursts.set(kind, (b = { notes: [], start: now }));
+  const burst = b;
+  burst.notes.push(note);
+  clearTimeout(burst.timer);
+  burst.timer = setTimeout(() => {
+    bursts.delete(kind);
+    const { notes } = burst;
+    const out = notes.length === 1 ? notes[0] : { title: many(notes.length), body: notes.map((n) => n.title).join(", ") };
+    void sendIfBackground(out.title, out.body);
+  }, Math.min(BURST_MS, burst.start + BURST_MAX_MS - now));
+}
+
 export function notifyBell(tabId: string, title: string, body: string): void {
   if (!settings.notifyBell) return;
   const now = Date.now();
@@ -61,7 +89,7 @@ export function notifyBell(tabId: string, title: string, body: string): void {
   // Don't let records of closed tabs pile up: expired ones are dropped
   for (const [id, at] of lastBellAt) if (now - at >= BELL_COOLDOWN_MS) lastBellAt.delete(id);
   lastBellAt.set(tabId, now);
-  void sendIfBackground(title, body);
+  sendBurst("bell", { title, body }, (count) => tr("terminal.bellMany", { count }));
 }
 
 export function notifyTransfer(title: string, body: string): void {
@@ -71,7 +99,7 @@ export function notifyTransfer(title: string, body: string): void {
 
 export function notifyDisconnect(title: string, body: string): void {
   if (!settings.notifyDisconnect) return;
-  void sendIfBackground(title, body);
+  sendBurst("disconnect", { title, body }, (count) => tr("session.connectionsLost", { count }));
 }
 
 export function notifyCommandDone(tabId: string, title: string, exitCode: number | null, body: string): void {
@@ -83,7 +111,7 @@ export function notifyCommandDone(tabId: string, title: string, exitCode: number
   for (const [id, at] of lastCmdAt) if (now - at >= CMD_COOLDOWN_MS) lastCmdAt.delete(id);
   lastCmdAt.set(tabId, now);
   const msg = exitCode !== null && exitCode !== 0 && !body.includes(String(exitCode)) ? `${body} (${exitCode})` : body;
-  void sendIfBackground(title, msg);
+  sendBurst("command", { title, body: msg }, (count) => tr("terminal.commandDoneMany", { count }));
 }
 
 const lastOscAt = new Map<string, number>();
