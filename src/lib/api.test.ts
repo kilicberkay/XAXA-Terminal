@@ -220,6 +220,7 @@ const cases: Case[] = [
   ["sftpDragPrepare", ["batch", ["file"]], "sftp_drag_prepare", { id: "batch", names: ["file"] }],
   ["sftpDragStart", ["batch", ["file"]], "sftp_drag_start", { id: "batch", names: ["file"] }],
   ["dragOutStart", ["batch", ["file"]], "drag_out_start", { id: "batch", names: ["file"] }],
+  ["dragOutReady", ["batch", [{ path: ["file"], dir: false, size: 3 }]], "drag_out_ready", { id: "batch", entries: [{ path: ["file"], dir: false, size: 3 }] }],
   ["dragOutDone", ["batch", true], "drag_out_done", { id: "batch", ok: true }],
   ["transferCancel", ["tr"], "transfer_cancel", { transferId: "tr" }],
   ["transferPause", ["tr"], "transfer_pause", { transferId: "tr" }],

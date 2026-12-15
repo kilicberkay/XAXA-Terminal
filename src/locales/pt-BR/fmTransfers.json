@@ -23,6 +23,12 @@
   "fmTransfers.log": "Registro de transferências",
   "fmTransfers.noLog": "Ainda não há transferências registradas nesta sessão.",
   "fmTransfers.overallProgress": "Progresso geral da transferência",
+  "fmTransfers.doneOf": "{done}/{total} concluídas",
+  "fmTransfers.moreRows": {
+    "one": "Mais {n} transferência oculta: use o filtro ou a pesquisa",
+    "many": "Mais {n} de transferências ocultas: use o filtro ou a pesquisa",
+    "other": "Mais {n} transferências ocultas: use o filtro ou a pesquisa"
+  },
   "fmTransfers.files": {
     "one": "{count} arquivo",
     "many": "{count} de arquivos",

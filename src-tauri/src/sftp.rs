@@ -2150,6 +2150,7 @@ pub(crate) fn emit_progress(
     total: u64,
     current: &str,
 ) {
+    crate::drag_out::progressed();
     let _ = app.emit(
         "transfer-progress",
         TransferProgress {
@@ -2668,6 +2669,7 @@ async fn get_small_files(
                 return Ok(());
             }
             let part = lp.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()));
+            crate::drag_out::writing(&lp, &part);
             let r = async {
                 let mut src = s.open(rp.as_str()).await.map_err(sftp_err)?;
                 let remote_meta = src.metadata().await.ok();
@@ -2836,6 +2838,7 @@ pub async fn sftp_download(
                     )
                 }
             };
+            crate::drag_out::writing(lp, &part);
             let mut owned = existed;
             let mut part_valid = true;
             let mut part_mtime = None;
@@ -4617,7 +4620,7 @@ mod tests {
             run_cancellable(
                 &st,
                 "t1",
-                crate::s3::download_to_file(body, 100, &local, "S3", |_, _| {}),
+                crate::s3::download_to_file(body, 100, &local, &Limiter::default(), |_, _| {}),
             ),
         )
         .await

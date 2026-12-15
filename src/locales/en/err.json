@@ -278,5 +278,6 @@
   "err.rdp.clipboardLimit": "The RDP clipboard is limited to 8 MiB",
   "err.vnc.clipboardLimit": "The VNC clipboard is limited to 2 MiB",
   "err.vnc.clipboardEncoding": "This text cannot be sent as Latin-1. Try typing the clipboard.",
-  "err.scp.error": "SCP error: {error}"
+  "err.scp.error": "SCP error: {error}",
+  "err.http.connection": "The connection to the server failed or was interrupted: {error}"
 }

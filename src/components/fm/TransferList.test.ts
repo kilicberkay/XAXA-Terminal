@@ -109,7 +109,9 @@ describe("TransferList", () => {
     add({ id: "3", name: "c", status: "done" });
     render(TransferList, { connId: "c1" });
     const bars = screen.getAllByRole("progressbar");
+    // The overall bar shows while expanded too
     expect(bars.map((b) => [b.getAttribute("aria-label"), b.getAttribute("aria-valuenow")])).toEqual([
+      ["Overall transfer progress", "25"],
       ["a progress", "25"],
       ["b progress", "0"],
     ]);
@@ -280,9 +282,9 @@ describe("TransferList", () => {
     expect(transfers.map((t) => t.status)).toEqual(["running", "queued", "paused"]);
   });
 
-  it("the collapse/expand button hides the list and reports its state", async () => {
+  it("the collapse/expand button hides the list, reports its state and keeps it per connection", async () => {
     add({ id: "1", name: "a", status: "running" });
-    render(TransferList, { connId: "c1" });
+    const { unmount } = render(TransferList, { connId: "c1" });
     const toggle = screen.getByRole("button", { name: "Hide transfers" });
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     await fireEvent.click(toggle);
@@ -290,6 +292,16 @@ describe("TransferList", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(toggle.getAttribute("aria-label")).toBe("Show transfers");
     expect(screen.getByText("1 in progress")).toBeTruthy();
+    // A remount (switching tabs) keeps it collapsed; another connection's list is not affected
+    unmount();
+    add({ id: "2", name: "b", status: "running", connId: "c2" });
+    render(TransferList, { connId: "c1" });
+    render(TransferList, { connId: "c2" });
+    expect(screen.getAllByRole("button", { name: /^(Show|Hide) transfers$/ }).map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Show transfers",
+      "Hide transfers",
+    ]);
+    await fireEvent.click(screen.getByRole("button", { name: "Show transfers" }));
   });
 
   it("after pause/resume, speed and ETA use only the bytes above resumedDone", () => {
@@ -333,6 +345,7 @@ describe("TransferList", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Hide transfers" }));
     const bar = screen.getByRole("progressbar", { name: "Overall transfer progress" });
     expect(bar.getAttribute("aria-valuenow")).toBe("25");
+    await fireEvent.click(screen.getByRole("button", { name: "Show transfers" }));
   });
 
   it("filter strip: counts, muted empty segments, arrow/Home/End keys, kept per connection", async () => {
@@ -601,6 +614,7 @@ describe("TransferList", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Hide transfers" }));
     const bar = screen.getByRole("progressbar", { name: "Overall transfer progress" });
     expect(bar.firstElementChild!.className).toContain("bg-warning");
+    await fireEvent.click(screen.getByRole("button", { name: "Show transfers" }));
     unmount();
     transfers.splice(0);
     add({ id: "3", name: "c", status: "done" });
@@ -686,6 +700,29 @@ describe("TransferList", () => {
     expect(rows().map(isSelected)).toEqual([true, true, true]);
     await fireEvent.contextMenu(rows()[0]);
     expect(menuItems()).toContain("Remove (3)");
+  });
+
+  it("renders at most 300 rows with a 'more' row; arrows stop at the last one and Ctrl+A still selects all", async () => {
+    for (let i = 0; i < 305; i++) add({ id: `${i}`, name: `f${i}.bin`, status: "done" });
+    render(TransferList, { connId: "c1" });
+    const items = rows();
+    expect(items).toHaveLength(301);
+    expect(items[300].textContent?.trim()).toBe("5 more transfers not shown — use the filter or search");
+    items[299].focus();
+    await fireEvent.keyDown(items[299], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[299]);
+    await fireEvent.keyDown(items[0], { key: "a", ctrlKey: true });
+    await fireEvent.contextMenu(items[0]);
+    expect(menuItems()).toContain("Remove (305)");
+  });
+
+  it("the header counts done jobs out of all while busy", () => {
+    add({ id: "1", name: "a", status: "running", done: 1, total: 10 });
+    add({ id: "2", name: "b", status: "queued" });
+    add({ id: "3", name: "c", status: "done" });
+    add({ id: "4", name: "d", status: "cancelled" });
+    render(TransferList, { connId: "c1" });
+    expect(screen.getByText("1/3 done")).toBeTruthy();
   });
 
   it("a visible 'Clear finished' button shows only when something finished and nothing is busy", async () => {

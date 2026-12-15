@@ -267,6 +267,7 @@ pub async fn download(
     r.send_ack().await?;
 
     let tmp_path = part_path(local_path)?;
+    crate::drag_out::writing(local_path, &tmp_path);
     // create_new without an explicit mode: the final file keeps the umask default permissions as before.
     let mut file = tokio::fs::OpenOptions::new()
         .write(true)

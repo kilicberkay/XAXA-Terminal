@@ -2100,6 +2100,7 @@ async fn download_from<T: TokioTlsStream + Send>(
     // A fixed-length name: appending to a long file name could exceed the file system's name limit.
     let part_path = part_path
         .unwrap_or_else(|| local_path.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4())));
+    crate::drag_out::writing(local_path, &part_path);
     *resume.partial.lock().unwrap() = Some(Part::Local {
         target: local_path.to_path_buf(),
         path: part_path.clone(),

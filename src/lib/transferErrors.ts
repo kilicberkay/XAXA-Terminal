@@ -46,6 +46,8 @@ const KINDS: Record<string, ErrorKind> = {
   // FTP's "connection closed" (FTP_CLOSED in ftp.rs), not a missing file: that is err.ftp.unavailable
   "err.ftp.notFound": "connection",
   "err.sftp.timeout": "connection",
+  // S3/WebDAV transport failures (connect, reset, a stalled server)
+  "err.http.connection": "connection",
   "err.ftp.notLoggedIn": "auth",
   "err.ftp.cannotResume": "resume",
   "err.ftp.resumeMismatch": "resume",
@@ -150,7 +152,7 @@ export function errorReport(t: Transfer): string {
     `Direction: ${t.direction}`,
     `From: ${t.from}`,
     `To: ${t.to}`,
-    `Protocol: ${t.ftp ? "ftp" : "sftp"}`,
+    `Protocol: ${t.protocol ?? (t.ftp ? "ftp" : "sftp")}`,
     `Status: ${t.status}`,
     `Bytes: ${t.done} / ${t.total}`,
     `Started: ${time(t.startedAt)}`,

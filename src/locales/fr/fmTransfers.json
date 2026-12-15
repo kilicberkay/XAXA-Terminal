@@ -25,6 +25,12 @@
   "fmTransfers.log": "Journal des transferts",
   "fmTransfers.noLog": "Aucun transfert enregistré dans cette session.",
   "fmTransfers.overallProgress": "Progression globale du transfert",
+  "fmTransfers.doneOf": "{done}/{total} terminés",
+  "fmTransfers.moreRows": {
+    "one": "{n} autre transfert masqué : utilisez le filtre ou la recherche",
+    "many": "{n} d’autres transferts masqués : utilisez le filtre ou la recherche",
+    "other": "{n} autres transferts masqués : utilisez le filtre ou la recherche"
+  },
   "fmTransfers.files": {
     "one": "{count} fichier",
     "many": "{count} de fichiers",

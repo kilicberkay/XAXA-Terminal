@@ -23,6 +23,11 @@
   "fmTransfers.log": "Übertragungsprotokoll",
   "fmTransfers.noLog": "In dieser Sitzung gibt es noch keine Übertragungen.",
   "fmTransfers.overallProgress": "Gesamtfortschritt der Übertragung",
+  "fmTransfers.doneOf": "{done}/{total} fertig",
+  "fmTransfers.moreRows": {
+    "one": "{n} weitere Übertragung ausgeblendet – Filter oder Suche verwenden",
+    "other": "{n} weitere Übertragungen ausgeblendet – Filter oder Suche verwenden"
+  },
   "fmTransfers.files": {
     "one": "{count} Datei",
     "other": "{count} Dateien"

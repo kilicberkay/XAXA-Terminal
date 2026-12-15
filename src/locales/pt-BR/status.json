@@ -22,6 +22,9 @@
   "status.transfersDone": "{pct} concluído",
   "status.transfersLeft": "faltam {time}",
   "status.transfersFailed": "Com falha ou incompletas: {count}",
+  "status.speedLimit": "Limite de velocidade",
+  "status.speedLimitOn": "Limite de velocidade ativo: clique para transferir na velocidade máxima",
+  "status.speedLimitPaused": "Limite de velocidade pausado: clique para aplicá-lo novamente",
   "status.broadcastTabs": {
     "one": "em {count} aba",
     "many": "em {count} de abas",

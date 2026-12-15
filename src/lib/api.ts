@@ -679,9 +679,12 @@ export interface TransferScanEvent {
 }
 export const onTransferScan = (cb: (e: TransferScanEvent) => void): Promise<UnlistenFn> =>
   listen<TransferScanEvent>("transfer-scan", (e) => cb(e.payload));
-/** Windows: a drop target asks for the dragged items (drag id); answer with api.dragOutDone */
+/** Windows: a drop target asks for the dragged items (drag id); answer with api.dragOutReady, then api.dragOutDone */
 export const onDragOutFetch = (cb: (id: string) => void): Promise<UnlistenFn> =>
   listen<string>("drag-out-fetch", (e) => cb(e.payload));
+
+/** A dropped item: names from the selected item down to it; size only when known (unix seconds for mtime) */
+export type DragOutEntry = { path: string[]; dir: boolean; size?: number; mtime?: number | null };
 
 /** Rule for same-named files inside when transferring a folder onto an existing folder */
 export type FolderPolicy = FtpConflict;
@@ -1065,7 +1068,10 @@ export const api = {
   sftpDragStart: (id: string, names: string[]) => invoke<void>("sftp_drag_start", { id, names }),
   /** Windows: starts the drag at once; true once the drop target took the items and will ask for them (onDragOutFetch) */
   dragOutStart: (id: string, names: string[]) => invoke<boolean>("drag_out_start", { id, names }),
-  /** Answers onDragOutFetch: the items are in the drag cache (ok) or their download failed */
+  /** Answers onDragOutFetch with every dropped item (each folder before its contents), before they download into
+   * the drag cache; false if the drop has ended and nothing should download */
+  dragOutReady: (id: string, entries: DragOutEntry[]) => invoke<boolean>("drag_out_ready", { id, entries }),
+  /** Every download of the drop ended: all done (ok), or one failed or was cancelled (also fails a pending fetch) */
   dragOutDone: (id: string, ok: boolean) => invoke<void>("drag_out_done", { id, ok }),
   transferCancel: (transferId: string) => invoke<void>("transfer_cancel", { transferId }),
   /** Stops, keeps the partial file for resuming; the transfer returns with "err.transfer.paused" */

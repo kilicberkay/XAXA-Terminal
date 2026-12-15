@@ -23,6 +23,10 @@
   "fmTransfers.log": "传输日志",
   "fmTransfers.noLog": "此会话中尚无传输记录。",
   "fmTransfers.overallProgress": "总体传输进度",
+  "fmTransfers.doneOf": "已完成 {done}/{total}",
+  "fmTransfers.moreRows": {
+    "other": "另有 {n} 个传输未显示，请使用筛选或搜索"
+  },
   "fmTransfers.files": {
     "other": "{count} 个文件"
   },

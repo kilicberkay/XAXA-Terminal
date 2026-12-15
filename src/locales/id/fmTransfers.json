@@ -23,6 +23,10 @@
   "fmTransfers.log": "Log transfer",
   "fmTransfers.noLog": "Belum ada catatan transfer dalam sesi ini.",
   "fmTransfers.overallProgress": "Kemajuan transfer keseluruhan",
+  "fmTransfers.doneOf": "{done}/{total} selesai",
+  "fmTransfers.moreRows": {
+    "other": "{n} transfer lainnya tidak ditampilkan — gunakan filter atau pencarian"
+  },
   "fmTransfers.files": {
     "other": "{count} file"
   },

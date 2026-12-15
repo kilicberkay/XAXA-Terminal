@@ -50,6 +50,14 @@
   "history.ev.snippet.run": "Snippet ausgeführt: {name}",
   "history.ev.transfer.done": "Übertragung abgeschlossen: {name}",
   "history.ev.transfer.fail": "Übertragung fehlgeschlagen: {name}",
+  "history.ev.transfer.doneMany": {
+    "one": "{count} Übertragung abgeschlossen",
+    "other": "{count} Übertragungen abgeschlossen"
+  },
+  "history.ev.transfer.failMany": {
+    "one": "{count} Übertragung fehlgeschlagen",
+    "other": "{count} Übertragungen fehlgeschlagen"
+  },
   "history.ev.settings.change": {
     "one": "{count} Einstellung geändert",
     "other": "{count} Einstellungen geändert"

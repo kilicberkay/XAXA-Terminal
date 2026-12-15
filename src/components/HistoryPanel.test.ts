@@ -80,6 +80,15 @@ describe("HistoryPanel", () => {
     expectAccessibleNames(container);
   });
 
+  it("a transfer batch shows its count; a single transfer shows its name", async () => {
+    await setup([
+      ev("transfer.done", "a.bin", { at: now - 3 }),
+      ev("transfer.done", "c.bin", { at: now - 2, count: 3 }),
+      ev("transfer.fail", "d.bin", { at: now - 1, count: 2 }),
+    ]);
+    expect(rows()).toEqual(["2 transfers failed", "3 transfers finished", "Transfer finished: a.bin"]);
+  });
+
   it("type filter, date range and search filter the list", async () => {
     await setup([
       ev("conn.open", "web"),
