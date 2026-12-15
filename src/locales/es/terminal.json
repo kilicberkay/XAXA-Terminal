@@ -119,5 +119,9 @@
   },
   "terminal.bellMany": {
     "other": "Campana en {count} pestañas"
+  },
+  "terminal.silenceBody": "Sin salida durante {seconds} s",
+  "terminal.watchMany": {
+    "other": "{count} pestañas requieren atención"
   }
 }

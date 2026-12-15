@@ -10,5 +10,9 @@
   "tabMenu.restart": "Перезапустить",
   "tabMenu.colorDefault": "Как в профиле",
   "tabMenu.moveToWindow": "Переместить в новое окно",
-  "tabMenu.moveToMain": "Переместить в главное окно"
+  "tabMenu.moveToMain": "Переместить в главное окно",
+  "tabMenu.notify": "Уведомить меня",
+  "tabMenu.notifyActivity": "При новом выводе",
+  "tabMenu.notifySilence": "Когда вывод прекратится (30 с)",
+  "tabMenu.notifyCommand": "Когда команда завершится"
 }

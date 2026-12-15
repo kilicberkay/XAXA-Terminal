@@ -112,6 +112,8 @@
   "settings.notifyTransferHelp": "Notifie lorsqu’un transfert se termine en arrière-plan.",
   "settings.notifyBell": "Cloche du terminal",
   "settings.notifyBellHelp": "Notifie lors des signaux de cloche en arrière-plan.",
+  "settings.bellFlash": "Faire clignoter la barre des tâches",
+  "settings.bellFlashHelp": "Fait clignoter le bouton de la barre des tâches quand la cloche du terminal sonne alors que la fenêtre est en arrière-plan. Un onglet qui sonne plus de 5 fois en 2 s est rendu muet jusqu’à 10 s de calme.",
   "settings.notifyOsc": "Notifications des programmes",
   "settings.notifyOscHelp": "Afficher une notification quand un programme d'un onglet en arrière-plan en demande une (OSC 9 / OSC 777), par exemple un agent d'IA qui attend une saisie. Le texte vient du serveur ; le titre indique l'onglet.",
   "settings.lineHeight": "Hauteur de ligne",

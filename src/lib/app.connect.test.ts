@@ -1001,6 +1001,7 @@ describe("remote desktop close events", () => {
     a.io.handlers[`${kind}_disconnect`] = () => null;
     await a.openProfile({ ...jump, protocol: kind, port: kind === "vnc" ? 5900 : 3389 });
     const tab = a.app.tabs[0]!;
+    const notified = vi.spyOn(await import("./notify"), "notifyDisconnect").mockImplementation(() => {});
     const own = (e: { connId: string; reason: string | null }) => a.handleDesktopClosed(kind, e);
     const other = (e: { connId: string; reason: string | null }) => a.handleDesktopClosed(kind === "vnc" ? "rdp" : "vnc", e);
 
@@ -1011,6 +1012,8 @@ describe("remote desktop close events", () => {
     expect(a.tabStatus(tab)).toBe("closed");
     expect(tab.lastError).toBe("The remote command timed out.");
     expect(a.toasts.map((t) => t.message)).toEqual(["bastion: The remote command timed out."]);
+    // Like SSH and FTP drops: an OS notification (burst-aggregated in notify.ts)
+    expect(notified.mock.calls).toEqual([["bastion", "bastion: The remote command timed out."]]);
 
     a.reconnectTab(tab);
     await settle();
@@ -1024,5 +1027,6 @@ describe("remote desktop close events", () => {
     expect(a.tabStatus(tab)).toBe("closed");
     expect(tab.lastError).toBeNull();
     expect(a.toasts).toEqual([]);
+    expect(notified).toHaveBeenCalledOnce();
   });
 });

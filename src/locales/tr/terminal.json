@@ -115,5 +115,9 @@
   },
   "terminal.bellMany": {
     "other": "{count} sekmede zil çaldı"
+  },
+  "terminal.silenceBody": "{seconds} sn boyunca çıktı yok",
+  "terminal.watchMany": {
+    "other": "{count} sekme ilgi bekliyor"
   }
 }

@@ -131,6 +131,8 @@
   "profile.forwardX11TrustedHelpWin": "Windows'taki X sunucularının çoğu yalnızca güvenilen modda çalışır. Uzak X uygulamaları diğer X pencerelerini ve paylaşılan panoyu görebilir.",
   "profile.autoLog": "Oturumları otomatik kaydet",
   "profile.autoLogHelp": "Bu oturumun her bağlantısı, günlük klasöründe yeni bir dosyaya kaydedilir (Ayarlar › Terminal). Günlükler hassas çıktılar içerebilir ve şifrelenmeden saklanır.",
+  "profile.followCwd": "Terminal klasörünü otomatik izle",
+  "profile.followCwdHelp": "Bağlandıktan sonra kabuğa klasörünü bildiren tek satırlık bir komut yazar (OSC 7); dosya paneli onu izler. bash, zsh ve fish için; normal kabuğu olmayan cihazlarda kapalı bırakın.",
   "profile.tags": "Etiketler",
   "profile.tagsPlaceholder": "web, prod",
   "profile.tagsHelp": "Enter veya virgül etiket ekler; tag:ad ile ara.",

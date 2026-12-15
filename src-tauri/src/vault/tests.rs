@@ -48,6 +48,7 @@ fn profile(name: &str) -> ProfileInput {
         ftp_active: false,
         ftp_latin1: false,
         auto_log: false,
+        follow_cwd: false,
         tags: Vec::new(),
         notes: String::new(),
         serial: None,

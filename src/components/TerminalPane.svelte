@@ -43,10 +43,11 @@
   import { ExpectRunner } from "../lib/expect";
   import { openExternal } from "../lib/externalEdits.svelte";
   import { compileRules, highlightTerminal, paletteColors } from "../lib/keywordHighlight";
-  import { notifyBell, notifyCommandDone, notifyKeyword, notifyOsc } from "../lib/notify";
+  import { bellAudible, flashOnBell, notifyBell, notifyCommandDone, notifyKeyword, notifyOsc, watchCommandMark, watchOutput } from "../lib/notify";
   import { enqueue, transfers } from "../lib/transfers.svelte";
   import {
     app,
+    autoCwdReport,
     autoLogFor,
     cancelReconnect,
     capacity,
@@ -965,13 +966,14 @@
         const parts = data.split(";");
         const marker = parts[0];
         markCommand(t, marker, parts[1]);
+        const rawCode = parts[1];
+        const parsed = marker === "D" && rawCode !== undefined && /^\d+$/.test(rawCode) ? Number(rawCode) : null;
+        const exitCode = parsed !== null && Number.isFinite(parsed) ? parsed : null;
+        const watched = watchCommandMark(tab, marker, exitCode);
         if (marker === "C") {
           cmdStart = Date.now();
         } else if (marker === "D") {
-          if (cmdStart !== null && Date.now() - cmdStart >= 10_000) {
-            const rawCode = parts[1];
-            const parsed = rawCode !== undefined && /^\d+$/.test(rawCode) ? Number(rawCode) : null;
-            const exitCode = parsed !== null && Number.isFinite(parsed) ? parsed : null;
+          if (!watched && cmdStart !== null && Date.now() - cmdStart >= 10_000) {
             if (!document.hasFocus() || app.activeId !== tab.id) {
               if (app.activeId !== tab.id) setTabBell(tab, true);
               const body =
@@ -1002,13 +1004,15 @@
       t.onLineFeed?.(updateScrolled);
       t.onBell?.(() => {
         if (app.activeId !== tab.id) setTabBell(tab, true);
+        notifyBell(tab.id, tab.title, bellBody);
+        if (!bellAudible(tab.id)) return;
+        flashOnBell();
         if (settings.bellStyle === "visual" && host) {
           host.classList.add("ring-2", "ring-primary-500/70", "ring-inset");
           setTimeout(() => host?.classList.remove("ring-2", "ring-primary-500/70", "ring-inset"), 180);
         } else if (settings.bellStyle === "sound" && typeof AudioContext !== "undefined") {
           playBellSound();
         }
-        notifyBell(tab.id, tab.title, bellBody);
       });
       term = t;
       if (host.offsetWidth && host.offsetHeight) fit.fit();
@@ -1306,6 +1310,7 @@
       }
     };
     const write = (b: Uint8Array) => {
+      watchOutput(tab);
       detect(b);
       if (!offer && !transferring && expectRunner && expectDecoder && id && live()) {
         const text = expectDecoder.decode(b, { stream: true });
@@ -1383,6 +1388,7 @@
       const buffered = earlyOut;
       earlyOut = null;
       for (const chunk of buffered) write(chunk);
+      autoCwdReport(tab, pane, id);
       if (!src && tab.kind === "ssh") runStartupCommand(tab, id);
       sent = size;
       refit(); // in case the size changed while opening

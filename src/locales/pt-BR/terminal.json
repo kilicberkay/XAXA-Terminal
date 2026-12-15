@@ -119,5 +119,9 @@
   },
   "terminal.bellMany": {
     "other": "Campainha em {count} abas"
+  },
+  "terminal.silenceBody": "Sem saída há {seconds} s",
+  "terminal.watchMany": {
+    "other": "{count} abas precisam de atenção"
   }
 }

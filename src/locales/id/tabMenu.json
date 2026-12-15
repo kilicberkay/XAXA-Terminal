@@ -10,5 +10,9 @@
   "tabMenu.restart": "Mulai ulang",
   "tabMenu.colorDefault": "Bawaan profil",
   "tabMenu.moveToWindow": "Pindahkan ke jendela baru",
-  "tabMenu.moveToMain": "Pindahkan ke jendela utama"
+  "tabMenu.moveToMain": "Pindahkan ke jendela utama",
+  "tabMenu.notify": "Beri tahu saya",
+  "tabMenu.notifyActivity": "Saat ada keluaran baru",
+  "tabMenu.notifySilence": "Saat keluaran berhenti (30 dtk)",
+  "tabMenu.notifyCommand": "Saat perintah selesai"
 }

@@ -30,6 +30,7 @@
   import { isRtl, t } from "../lib/i18n.svelte";
   import DragChip from "./DragChip.svelte";
   import { tabKindIcon } from "../lib/protocols";
+  import { toggleWatch, watching, type WatchKind } from "../lib/notify";
   import { keyHint, shortcut } from "../lib/settings.svelte";
   import { moveTabToWindow } from "../lib/tabWindows.svelte";
   import { MAIN_WINDOW, tabWindow } from "../lib/windowRole";
@@ -179,6 +180,25 @@
       const terminalOnly = tab.kind === "local" || tab.kind === "telnet" || tab.kind === "serial";
       const label = terminalOnly ? "tabMenu.restart" : reconnect === "force" ? "tabMenu.reconnectForce" : "tabMenu.reconnect";
       items.push({ label: t(label), icon: "refresh", run: () => reconnectTab(tab) });
+    }
+    if (hasTerminal(tab.kind)) {
+      const watch = (kind: WatchKind, label: string, icon: MenuItem["icon"]): MenuItem => ({
+        label: t(label),
+        icon,
+        toggle: true,
+        checked: watching(tab.id, kind),
+        run: () => toggleWatch(tab.id, kind),
+      });
+      items.push({
+        label: t("tabMenu.notify"),
+        icon: "activity",
+        sep: true,
+        children: [
+          watch("activity", "tabMenu.notifyActivity", "activity"),
+          watch("silence", "tabMenu.notifySilence", "clock"),
+          watch("command", "tabMenu.notifyCommand", "list-checks"),
+        ],
+      });
     }
     if (tab.kind !== "forwards") {
       const current = tab.color ?? null;

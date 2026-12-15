@@ -10,5 +10,9 @@
   "tabMenu.restart": "重新启动",
   "tabMenu.colorDefault": "使用配置默认值",
   "tabMenu.moveToWindow": "移到新窗口",
-  "tabMenu.moveToMain": "移到主窗口"
+  "tabMenu.moveToMain": "移到主窗口",
+  "tabMenu.notify": "通知我",
+  "tabMenu.notifyActivity": "有新输出时",
+  "tabMenu.notifySilence": "输出停止时（30 秒）",
+  "tabMenu.notifyCommand": "命令完成时"
 }

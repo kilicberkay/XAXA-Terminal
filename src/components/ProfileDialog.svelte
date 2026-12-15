@@ -167,6 +167,7 @@
     ftpActive: src?.ftpActive ?? false,
     ftpLatin1: src?.ftpLatin1 ?? false,
     autoLog: src?.autoLog ?? false,
+    followCwd: src?.followCwd ?? false,
     rfc2217: !!src?.telnet?.rfc2217,
     telnetType: src?.telnet?.ttype ?? "",
     telnetUser: src?.telnet?.user ?? "",
@@ -247,6 +248,7 @@
           f.ftpActive ||
           f.ftpLatin1 ||
           f.autoLog ||
+          f.followCwd ||
           f.expectRules.length > 0 ||
           f.proxyKind ||
           f.proxyCommand
@@ -919,6 +921,7 @@
           ftpActive: isFtp && f.ftpActive,
           ...(isFtp && f.ftpLatin1 ? { ftpLatin1: true } : {}),
           autoLog: !isFileProto && !isDesktop && f.autoLog,
+          followCwd: isSsh && f.followCwd,
           tags: f.tags,
           notes: f.notes.trimEnd(),
           tunnels: isSsh
@@ -1956,6 +1959,15 @@
             </label>
             <p id="pf-auto-log-help" class="help">{t("profile.autoLogHelp")}</p>
           </div>
+          {#if isSsh}
+            <div>
+              <label class="check">
+                <input type="checkbox" bind:checked={f.followCwd} aria-describedby="pf-follow-cwd-help" />
+                {t("profile.followCwd")}
+              </label>
+              <p id="pf-follow-cwd-help" class="help">{t("profile.followCwdHelp")}</p>
+            </div>
+          {/if}
           <div class="space-y-2">
             <div class="flex items-center justify-between">
               <span class="label mb-0">{t("profile.expectTitle")}</span>

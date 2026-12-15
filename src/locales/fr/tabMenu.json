@@ -10,5 +10,9 @@
   "tabMenu.restart": "Redémarrer",
   "tabMenu.colorDefault": "Celle du profil",
   "tabMenu.moveToWindow": "Déplacer vers une nouvelle fenêtre",
-  "tabMenu.moveToMain": "Déplacer vers la fenêtre principale"
+  "tabMenu.moveToMain": "Déplacer vers la fenêtre principale",
+  "tabMenu.notify": "M’avertir",
+  "tabMenu.notifyActivity": "À chaque nouvelle sortie",
+  "tabMenu.notifySilence": "Quand la sortie s’arrête (30 s)",
+  "tabMenu.notifyCommand": "Quand la commande se termine"
 }

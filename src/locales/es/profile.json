@@ -131,6 +131,8 @@
   "profile.forwardX11TrustedHelpWin": "La mayoría de los servidores X de Windows solo funcionan en modo de confianza. Las aplicaciones X remotas pueden ver otras ventanas X y el portapapeles compartido.",
   "profile.autoLog": "Registrar sesiones automáticamente",
   "profile.autoLogHelp": "Cada conexión de esta sesión se guarda en un archivo nuevo en la carpeta de registros (Ajustes › Terminal). Los registros pueden contener salida confidencial y se guardan sin cifrar.",
+  "profile.followCwd": "Seguir la carpeta del terminal automáticamente",
+  "profile.followCwdHelp": "Tras conectar, escribe en el shell un comando de una línea que informa de su carpeta (OSC 7), para que el panel de archivos la siga. Para bash, zsh y fish; déjelo desactivado en dispositivos sin un shell normal.",
   "profile.tags": "Etiquetas",
   "profile.tagsPlaceholder": "web, prod",
   "profile.tagsHelp": "Intro o coma añade una etiqueta; busca con tag:nombre.",

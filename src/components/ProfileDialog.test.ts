@@ -234,6 +234,7 @@ describe("ProfileDialog — new session", () => {
           compression: false,
           ftpActive: false,
           autoLog: false,
+          followCwd: false,
           tags: [],
           notes: "",
           tunnels: [],
@@ -281,6 +282,7 @@ describe("ProfileDialog — new session", () => {
       compression: false,
       ftpActive: false,
       autoLog: false,
+      followCwd: false,
       tags: [],
       notes: "",
       tunnels: [],
@@ -521,6 +523,26 @@ describe("ProfileDialog — new session", () => {
     expect(box.closest("details")?.open).toBe(true);
   });
 
+  it("follow the terminal folder: SSH only, saved and shown again when editing", async () => {
+    const LABEL = "Follow the terminal folder automatically";
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    expect(field(LABEL).checked).toBe(false);
+    expect(document.getElementById("pf-follow-cwd-help")?.textContent).toMatch(/OSC 7/);
+    await fireEvent.click(field(LABEL));
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ protocol: "ssh", followCwd: true });
+
+    clearMocks();
+    mockApi({ profiles_list: () => [] });
+    render(ProfileDialog, { profile: prof({ id: "s1", followCwd: true }), onclose: vi.fn() });
+    const box = screen.getAllByLabelText(LABEL).at(-1) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    expect(box.closest("details")?.open).toBe(true);
+    await fireEvent.change(screen.getAllByLabelText("Protocol").at(-1)!, { target: { value: "telnet" } });
+    expect(screen.queryByLabelText(LABEL)).toBeNull();
+  });
+
   it("expect / auto-respond rules: translated heading, every field named by its rule", async () => {
     render(ProfileDialog, { profile: prof({ id: "s1", expectRules: [{ pattern: "Password:", send: "x", once: true }] }), onclose: vi.fn() });
     expect(screen.getByText("Expect / Auto-respond")).toBeTruthy();
@@ -724,6 +746,7 @@ describe("ProfileDialog — editing", () => {
           compression: false,
           ftpActive: false,
           autoLog: false,
+          followCwd: false,
           tags: [],
           notes: "",
           tunnels: [],
