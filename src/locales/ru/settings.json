@@ -108,7 +108,7 @@
   "settings.notifications": "Уведомления рабочего стола",
   "settings.notifyDisconnect": "Разрыв SSH-соединения",
   "settings.notifyDisconnectHelp": "Уведомлять при обрыве SSH в фоновом режиме.",
-  "settings.notifyTransfer": "Передача SFTP завершена",
+  "settings.notifyTransfer": "Передача файлов завершена",
   "settings.notifyTransferHelp": "Уведомлять по завершении передачи файла в фоне.",
   "settings.notifyBell": "Сигнал терминала",
   "settings.notifyBellHelp": "Уведомлять о сигнале терминала в фоновом режиме.",

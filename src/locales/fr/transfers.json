@@ -3,6 +3,9 @@
   "transfers.failedMany": {
     "other": "Transferts en échec : {count}"
   },
+  "transfers.doneMany": {
+    "other": "Transferts terminés : {count}"
+  },
   "transfers.failedNotify": "Ouvrez la liste des transferts pour plus de détails.",
   "transfers.kind.permission.title": "Accès refusé",
   "transfers.kind.permission.hint": "Vérifiez les autorisations du dossier sur le serveur ou contactez son administrateur.",

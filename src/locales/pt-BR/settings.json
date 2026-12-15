@@ -108,7 +108,7 @@
   "settings.notifications": "Notificações da área de trabalho",
   "settings.notifyDisconnect": "Desconexão SSH",
   "settings.notifyDisconnectHelp": "Notifica quando uma conexão SSH cai em segundo plano.",
-  "settings.notifyTransfer": "Transferência SFTP concluída",
+  "settings.notifyTransfer": "Transferência de arquivos concluída",
   "settings.notifyTransferHelp": "Notifica quando uma transferência termina em segundo plano.",
   "settings.notifyBell": "Sino do terminal",
   "settings.notifyBellHelp": "Notifica eventos de sino do terminal em segundo plano.",

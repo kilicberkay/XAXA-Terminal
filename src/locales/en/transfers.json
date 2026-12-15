@@ -3,6 +3,9 @@
   "transfers.failedMany": {
     "other": "{count} transfers failed"
   },
+  "transfers.doneMany": {
+    "other": "{count} transfers completed"
+  },
   "transfers.failedNotify": "Open the transfer list for details.",
   "transfers.kind.permission.title": "Permission denied",
   "transfers.kind.permission.hint": "Check the folder's permissions on the server or ask its administrator.",

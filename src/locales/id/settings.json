@@ -108,7 +108,7 @@
   "settings.notifications": "Notifikasi desktop",
   "settings.notifyDisconnect": "Pemutusan SSH",
   "settings.notifyDisconnectHelp": "Beri tahu saat koneksi SSH terputus di latar belakang.",
-  "settings.notifyTransfer": "Transfer SFTP selesai",
+  "settings.notifyTransfer": "Transfer file selesai",
   "settings.notifyTransferHelp": "Beri tahu saat transfer berkas selesai di latar belakang.",
   "settings.notifyBell": "Bel terminal",
   "settings.notifyBellHelp": "Beri tahu saat bel terminal berbunyi di latar belakang.",

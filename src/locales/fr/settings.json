@@ -108,7 +108,7 @@
   "settings.notifications": "Notifications de bureau",
   "settings.notifyDisconnect": "Déconnexion SSH",
   "settings.notifyDisconnectHelp": "Notifie en cas de perte de connexion SSH en arrière-plan.",
-  "settings.notifyTransfer": "Transfert SFTP terminé",
+  "settings.notifyTransfer": "Transfert de fichiers terminé",
   "settings.notifyTransferHelp": "Notifie lorsqu’un transfert se termine en arrière-plan.",
   "settings.notifyBell": "Cloche du terminal",
   "settings.notifyBellHelp": "Notifie lors des signaux de cloche en arrière-plan.",

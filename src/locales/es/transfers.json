@@ -3,6 +3,9 @@
   "transfers.failedMany": {
     "other": "Transferencias fallidas: {count}"
   },
+  "transfers.doneMany": {
+    "other": "Transferencias completadas: {count}"
+  },
   "transfers.failedNotify": "Abre la lista de transferencias para ver los detalles.",
   "transfers.kind.permission.title": "Permiso denegado",
   "transfers.kind.permission.hint": "Revisa los permisos de la carpeta en el servidor o consulta a su administrador.",

@@ -3,6 +3,9 @@
   "transfers.failedMany": {
     "other": "{count} aktarım başarısız oldu"
   },
+  "transfers.doneMany": {
+    "other": "{count} aktarım tamamlandı"
+  },
   "transfers.failedNotify": "Ayrıntılar için aktarım listesini aç.",
   "transfers.kind.permission.title": "Erişim reddedildi",
   "transfers.kind.permission.hint": "Sunucudaki klasör izinlerini kontrol et ya da sunucu yöneticisine sor.",

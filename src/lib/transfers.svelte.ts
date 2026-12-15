@@ -212,10 +212,20 @@ function markBatch(conns: string[]): void {
   }
 }
 
+/** Successful transfers since the queue was last idle: they share one OS notification */
+let doneCount = 0;
+let doneName = "";
+
 let parallel = settings.transferParallel;
 let limits = "0/0"; // Rust starts unlimited: on startup sent only if a limit is saved
 
 $effect.root(() => {
+  // One success notification per batch: sent once nothing is queued, running or waiting for an automatic retry
+  $effect(() => {
+    if (transfers.some((t) => t.status === "queued" || t.status === "running" || t.retryAt !== null) || !doneCount) return;
+    notifyTransfer(doneCount === 1 ? doneName : tr("transfers.doneMany", { count: doneCount }), tr("settings.notifyTransfer"));
+    doneCount = 0;
+  });
   // When parallelism grows, waiting ones start at once (not on the first run: enqueueing already starts them)
   $effect(() => {
     const n = settings.transferParallel;
@@ -372,7 +382,8 @@ async function run(t: Transfer): Promise<void> {
     } else await api.sftpDownload(t.connId, t.from, t.to, t.id, t.resume, t.policy, t.preserveLinks);
     t.status = "done";
     if (t.total) t.done = t.total;
-    notifyTransfer(t.name, tr("settings.notifyTransfer"));
+    doneCount++;
+    doneName = t.name;
   } catch (e) {
     if (cancelRequested.has(t.id)) {
       if (pauseRequested.has(t.id) || e === PAUSED) discard(t.id);
@@ -420,9 +431,9 @@ function scheduleRetry(t: Transfer, delay: number): void {
   }, delay));
 }
 
-/** Failures within this window share one toast */
+/** Failures less than this apart share one toast; each failure extends the window */
 const FAIL_BURST_MS = 3_000;
-let burst: { count: number; until: number; message: string } | null = null;
+let burst: { count: number; until: number; message: string; timer?: ReturnType<typeof setTimeout> } | null = null;
 
 /** One toast per burst of failures (updated as more fail) and one OS notification when the burst ends */
 function reportFailure(t: Transfer): void {
@@ -430,20 +441,21 @@ function reportFailure(t: Transfer): void {
   const kind = classify(t.error ?? "").kind;
   // An unknown error has no better title than its own text
   const reason = kind === "unknown" ? errorText(t.error) : kindTitle(kind);
-  const single = `${t.name}: ${reason}`;
   if (burst && now < burst.until) {
     burst.count++;
     const old = toasts.find((x) => x.kind === "error" && x.message === burst!.message);
     if (old) dismiss(old.id);
     burst.message = tr("transfers.failedMany", { count: burst.count });
-  } else {
-    const b = (burst = { count: 1, until: now + FAIL_BURST_MS, message: single });
-    setTimeout(() => {
-      notifyTransfer(b.count === 1 ? t.name : b.message, b.count === 1 ? reason : tr("transfers.failedNotify"));
-      if (burst === b) burst = null;
-    }, FAIL_BURST_MS);
-  }
-  toast(burst.message, "error");
+  } else burst = { count: 1, until: 0, message: `${t.name}: ${reason}` };
+  const b = burst;
+  b.until = now + FAIL_BURST_MS;
+  // The notification waits for the burst's real end so it carries the final count
+  clearTimeout(b.timer);
+  b.timer = setTimeout(() => {
+    notifyTransfer(b.count === 1 ? t.name : b.message, b.count === 1 ? reason : tr("transfers.failedNotify"));
+    if (burst === b) burst = null;
+  }, FAIL_BURST_MS);
+  toast(b.message, "error");
 }
 
 export async function cancelTransfer(id: string): Promise<void> {

@@ -939,7 +939,7 @@ describe("failures", () => {
     }
   });
 
-  it("failures within 3 s share one toast and one OS notification; a later one gets its own", async () => {
+  it("failures less than 3 s apart share one toast and one OS notification; a later one gets its own", async () => {
     vi.useFakeTimers();
     try {
       (await import("./app.svelte")).app.vault = "unlocked";
@@ -951,12 +951,20 @@ describe("failures", () => {
       jobs.get(byName("a").id)!.reject("err.fs.denied");
       await settle();
       expect(transferToasts()).toEqual(["a: Permission denied"]);
-      vi.advanceTimersByTime(1_000);
+      vi.advanceTimersByTime(2_500);
       jobs.get(byName("b").id)!.reject("boom");
+      await settle();
+      // Each failure extends the window: c is 5 s after a but 2.5 s after b
+      vi.advanceTimersByTime(2_500);
+      await settle(200);
+      expect(notification.send).not.toHaveBeenCalled();
       jobs.get(byName("c").id)!.reject("err.fs.notFound");
       await settle();
       expect(transferToasts()).toEqual(["3 transfers failed"]);
-      vi.advanceTimersByTime(2_000);
+      vi.advanceTimersByTime(2_999);
+      await settle(200);
+      expect(notification.send).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
       await settle(200);
       expect(notification.send).toHaveBeenCalledOnce();
       expect(notification.send).toHaveBeenCalledWith({ title: "3 transfers failed", body: "Open the transfer list for details." });
@@ -969,6 +977,29 @@ describe("failures", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("successes share one OS notification sent when the queue goes idle", async () => {
+    (await import("./app.svelte")).app.vault = "unlocked";
+    settings.notifyTransfer = true;
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    notification.send.mockReset();
+    for (const n of ["a", "b", "c"]) m.enqueue(up(n, n));
+    await settle();
+    jobs.get(byName("a").id)!.resolve();
+    jobs.get(byName("b").id)!.resolve();
+    await settle(200);
+    expect(notification.send).not.toHaveBeenCalled();
+    jobs.get(byName("c").id)!.resolve();
+    await settle(200);
+    expect(notification.send).toHaveBeenCalledOnce();
+    expect(notification.send).toHaveBeenCalledWith({ title: "3 transfers completed", body: "File transfer finished" });
+    m.enqueue(up("d"));
+    await settle();
+    jobs.get(byName("d").id)!.resolve();
+    await settle(200);
+    expect(notification.send).toHaveBeenCalledTimes(2);
+    expect(notification.send).toHaveBeenLastCalledWith({ title: "d", body: "File transfer finished" });
   });
 });
 

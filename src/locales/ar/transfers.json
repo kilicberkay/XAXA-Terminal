@@ -3,6 +3,9 @@
   "transfers.failedMany": {
     "other": "عمليات النقل الفاشلة: {count}"
   },
+  "transfers.doneMany": {
+    "other": "عمليات النقل المكتملة: {count}"
+  },
   "transfers.failedNotify": "افتح قائمة النقل لعرض التفاصيل.",
   "transfers.kind.permission.title": "تم رفض الإذن",
   "transfers.kind.permission.hint": "تحقق من أذونات المجلد على الخادم أو اسأل مسؤوله.",
