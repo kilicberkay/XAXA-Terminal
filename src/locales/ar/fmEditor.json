@@ -83,7 +83,6 @@
   "fmEditor.openWithTitle": "فتح باستخدام",
   "fmEditor.openWithBuiltin": "المحرر المدمج",
   "fmEditor.openWithExternal": "المحرر الخارجي",
-  "fmEditor.openWithUnsupported": "التحرير الخارجي غير متاح بعد لـ {protocol}.",
   "fmEditor.openWithRemember": "تذكّر اختياري",
   "fmEditor.openWithRememberHelp": "يمكنك تغييره لاحقًا من الإعدادات ← الملفات والنقل."
 }

@@ -77,7 +77,6 @@
   "fmEditor.openWithTitle": "Ouvrir avec",
   "fmEditor.openWithBuiltin": "Éditeur intégré",
   "fmEditor.openWithExternal": "Éditeur externe",
-  "fmEditor.openWithUnsupported": "L'édition externe n'est pas encore disponible pour {protocol}.",
   "fmEditor.openWithRemember": "Mémoriser mon choix",
   "fmEditor.openWithRememberHelp": "Vous pourrez le modifier dans Paramètres → Fichiers et transferts."
 }
