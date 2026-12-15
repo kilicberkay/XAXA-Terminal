@@ -54,6 +54,14 @@ fn shells(fresh: bool) -> (Vec<ShellInfo>, bool) {
     (detected, true)
 }
 
+/// Whether `name` is a detected WSL distro (cached detection: no wsl.exe run on every call).
+pub(crate) fn is_wsl_distro(name: &str) -> bool {
+    shells(false)
+        .0
+        .iter()
+        .any(|s| s.id.strip_prefix("wsl:") == Some(name))
+}
+
 /// A shell missing from the cache (e.g. WSL distros whose `wsl -l` timed out at login) gets one fresh detection
 /// before it is rejected, so a restored WSL tab does not fail for the whole run.
 fn find_shell(
@@ -187,16 +195,20 @@ fn windows_shells(env: &WinEnv) -> Vec<ShellInfo> {
         }
         let path = wsl.display().to_string();
         for name in env.wsl_distros {
-            // Distro name as a separate argument: names with spaces or special characters do not break the command line
             shells.push(ShellInfo {
                 id: format!("wsl:{name}"),
                 name: name.clone(),
                 path: path.clone(),
-                args: vec!["-d".into(), name.clone(), "--cd".into(), "~".into()],
+                args: wsl_args(name, "~"),
             });
         }
     }
     shells
+}
+
+/// Distro name and folder as separate arguments: names with spaces or special characters do not break the command line.
+fn wsl_args(distro: &str, cwd: &str) -> Vec<String> {
+    vec!["-d".into(), distro.into(), "--cd".into(), cwd.into()]
 }
 
 /// The first pwsh.exe in PATH; otherwise the install locations Windows Terminal also checks (highest version in Program Files, scoop, dotnet tool).
@@ -406,6 +418,20 @@ fn kill_program() -> &'static str {
         .unwrap_or("kill")
 }
 
+/// Shell arguments and process folder. A WSL folder is a Linux path: wsl.exe gets it with --cd
+/// and the Windows process starts in the home folder.
+fn start_args(shell: &ShellInfo, cwd: Option<String>) -> CmdResult<(Vec<String>, Option<String>)> {
+    match (shell.id.strip_prefix("wsl:"), cwd) {
+        (Some(distro), Some(c)) => {
+            if !c.starts_with('/') || c.chars().any(char::is_control) {
+                return Err("err.local.cwd".into());
+            }
+            Ok((wsl_args(distro, &c), None))
+        }
+        (_, c) => Ok((shell.args.clone(), c)),
+    }
+}
+
 #[tauri::command]
 pub async fn local_open<R: Runtime>(
     app: AppHandle<R>,
@@ -446,6 +472,7 @@ fn local_open_sync<R: Runtime>(
             .next()
             .ok_or("err.local.noShell")?,
     };
+    let (args, cwd) = start_args(&shell, cwd)?;
     let cwd = match cwd {
         Some(c) => PathBuf::from(c),
         None => app
@@ -467,7 +494,7 @@ fn local_open_sync<R: Runtime>(
         .map_err(|e| crate::err!("err.local.open", error = e))?;
 
     let mut cmd = CommandBuilder::new(&shell.path);
-    cmd.args(&shell.args);
+    cmd.args(&args);
     if cfg!(unix) && matches!(shell.name.as_str(), "bash" | "zsh" | "fish") {
         cmd.arg("-l");
     }
@@ -625,6 +652,44 @@ mod tests {
         assert_eq!(refreshed, 1);
         // Still unknown after the refresh: rejected.
         assert!(find_shell("wsl:Gone", vec![cmd.clone()], || vec![cmd.clone()]).is_none());
+    }
+
+    #[test]
+    fn wsl_start_folder() {
+        let wsl = ShellInfo {
+            id: "wsl:Ubuntu 24.04".into(),
+            name: "Ubuntu 24.04".into(),
+            path: r"C:\Windows\System32\wsl.exe".into(),
+            args: wsl_args("Ubuntu 24.04", "~"),
+        };
+        assert_eq!(
+            start_args(&wsl, None),
+            Ok((
+                vec![
+                    "-d".into(),
+                    "Ubuntu 24.04".into(),
+                    "--cd".into(),
+                    "~".into()
+                ],
+                None
+            ))
+        );
+        let (args, cwd) = start_args(&wsl, Some("/home/deploy/my app".into())).unwrap();
+        assert_eq!(args, ["-d", "Ubuntu 24.04", "--cd", "/home/deploy/my app"]);
+        assert_eq!(cwd, None);
+        for bad in ["home/deploy", r"C:\src", "~", "/home/a\nb", "/x\u{0}"] {
+            assert_eq!(
+                start_args(&wsl, Some(bad.into())),
+                Err("err.local.cwd".into()),
+                "{bad:?}"
+            );
+        }
+        // Other shells keep their arguments and get the folder as the process folder.
+        let bash = shell_info(Path::new("/usr/bin/bash"));
+        assert_eq!(
+            start_args(&bash, Some("/srv".into())),
+            Ok((Vec::new(), Some("/srv".into())))
+        );
     }
 
     #[test]
