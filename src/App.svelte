@@ -61,6 +61,7 @@
   import { closeDrawer, drawer, openDrawer, toggleDrawer } from "./lib/drawer.svelte";
   import { transfers } from "./lib/transfers.svelte";
   import { plainNotes, releaseUrl, takeWhatsNew } from "./lib/updates.svelte";
+  import { jumpToPinnedProject } from "./lib/projectPins.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
   import Drawer from "./components/Drawer.svelte";
   import HistoryPanel from "./components/HistoryPanel.svelte";
@@ -73,10 +74,12 @@
   import FileManager from "./components/FileManager.svelte";
   import ExternalEditList from "./components/fm/ExternalEditList.svelte";
   import ForwardsView from "./components/ForwardsView.svelte";
+  import GitDialogs from "./components/GitDialogs.svelte";
   import Home from "./components/Home.svelte";
   import Icon from "./components/Icon.svelte";
   import LockScreen from "./components/LockScreen.svelte";
   import ProfileDialog from "./components/ProfileDialog.svelte";
+  import ProjectRecipeDialogs from "./components/ProjectRecipeDialogs.svelte";
   import SettingsDialog from "./components/SettingsDialog.svelte";
   import SshConfigImport from "./components/SshConfigImport.svelte";
   import KnownHostsDialog from "./components/security/KnownHostsDialog.svelte";
@@ -351,7 +354,10 @@
         if (!pane || !paneActions.get(pane.id)?.jumpCommand(id === "prevCommand" ? -1 : 1)) return;
       } else runShortcut(id);
     } else if (/^Ctrl\+[1-9]$/.test(combo) && !shellKey) switchTab(combo);
-    else return blockBrowserKeys(e, inTerminal);
+    else if (/^Alt\+[1-9]$/.test(combo)) {
+      const inEditable = !inTerminal && e.target instanceof Element && !!e.target.closest("input, textarea, [contenteditable]");
+      if (inEditable || !jumpToPinnedProject(Number(combo.slice(-1)))) return blockBrowserKeys(e, inTerminal);
+    } else return blockBrowserKeys(e, inTerminal);
     e.preventDefault();
     e.stopPropagation();
   }
@@ -627,6 +633,8 @@
 <SshConfigImport bind:open={app.sshImportOpen} onImported={loadProfiles} />
 <KnownHostsDialog bind:open={app.knownHostsOpen} />
 <ConnectDialogs />
+<GitDialogs />
+<ProjectRecipeDialogs />
 <Toasts />
 <div class="sr-only" role="status">{agentNews}</div>
 {#if locked}<LockScreen />{/if}

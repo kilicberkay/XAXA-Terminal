@@ -223,5 +223,6 @@
   "settings.notifyAgentDoneHelp": "后台的 AI 代理（Claude Code、Codex…）完成或因错误停止时发送通知。只显示程序和标签页名称。",
   "settings.shortcutNextWaitingAgent": "下一个等待中的代理",
   "settings.shortcutAgentJumpBack": "从代理跳回",
-  "settings.shortcutShowProjects": "显示项目"
+  "settings.shortcutShowProjects": "显示项目",
+  "settings.shortcutSwitchPinnedProject": "跳转到固定项目 1–9"
 }

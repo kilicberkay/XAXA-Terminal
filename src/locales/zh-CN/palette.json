@@ -36,5 +36,13 @@
   "palette.workspaceTabs": {
     "other": "{count} 个标签页"
   },
-  "palette.quickConnect": "快速连接：{target}"
+  "palette.quickConnect": "快速连接：{target}",
+  "palette.projects": "项目",
+  "palette.projectShow": "{name}：显示项目",
+  "palette.projectNewTerminal": "{name}：新建终端",
+  "palette.projectStartClaude": "{name}：启动 Claude Code",
+  "palette.projectStartCodex": "{name}：启动 Codex",
+  "palette.projectGitChanges": "{name}：查看 git 更改",
+  "palette.projectNewWorktree": "{name}：新建 worktree",
+  "palette.projectRestoreRecipe": "{name}：恢复方案"
 }

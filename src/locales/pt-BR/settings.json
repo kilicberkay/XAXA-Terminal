@@ -225,5 +225,6 @@
   "settings.notifyAgentDoneHelp": "Notificar quando um agente de IA (Claude Code, Codex…) em segundo plano terminar ou parar com um erro. Só os nomes do programa e da aba são mostrados.",
   "settings.shortcutNextWaitingAgent": "Próximo agente esperando",
   "settings.shortcutAgentJumpBack": "Voltar do agente",
-  "settings.shortcutShowProjects": "Mostrar projetos"
+  "settings.shortcutShowProjects": "Mostrar projetos",
+  "settings.shortcutSwitchPinnedProject": "Ir para o projeto fixado 1–9"
 }

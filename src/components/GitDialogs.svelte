@@ -21,6 +21,19 @@
     agentPane?: { paneId: string; termId: string | null; label: string } | null;
   }
   const shown = $state<{ kind: "changes" | "worktree" | "remove" | null; repo: Repo | null }>({ kind: null, repo: null });
+  let nextHostId = 1;
+  const hostState = $state<{ active: number }>({ active: 0 });
+  const mountedHosts: number[] = [];
+
+  /** Opens the read-only git changes dialog for a repository */
+  export function openGitChanges(repo: { root: string; distro: string | null; shell: string | null; name: string; branch: string }): void {
+    Object.assign(shown, { kind: "changes", repo });
+  }
+
+  /** Opens the new worktree dialog for a repository */
+  export function openGitWorktree(repo: { root: string; distro: string | null; shell: string | null; name: string; branch: string }): void {
+    Object.assign(shown, { kind: "worktree", repo });
+  }
 
   /** Opens the read-only git changes dialog (optionally linked to an agent pane for sending review notes) */
   export function openChangesDialog(target: ChangesTarget): void {
@@ -58,6 +71,7 @@
 </script>
 
 <script lang="ts">
+  import { onMount } from "svelte";
   import { api } from "../lib/api";
   import { app, closePane, paneLabel } from "../lib/app.svelte";
   import { worktreePanes, type ProjectRow } from "../lib/projects.svelte";
@@ -67,6 +81,18 @@
   import GitWorktreeDialog from "./GitWorktreeDialog.svelte";
 
   const OPEN_PANES_LIST_MAX = 5;
+
+  const hostId = nextHostId++;
+  onMount(() => {
+    mountedHosts.push(hostId);
+    hostState.active = mountedHosts[0];
+    return () => {
+      const idx = mountedHosts.indexOf(hostId);
+      if (idx >= 0) mountedHosts.splice(idx, 1);
+      hostState.active = mountedHosts[0] ?? 0;
+    };
+  });
+  const isActiveHost = $derived(hostState.active === hostId);
   const close = (): void => void Object.assign(shown, { kind: null, repo: null });
 
   async function remove(repo: Repo, openPanes: ProjectRow[]): Promise<void> {
@@ -87,7 +113,7 @@
   }
 </script>
 
-{#if shown.repo}
+{#if isActiveHost && shown.repo}
   {@const repo = shown.repo}
   {#if shown.kind === "changes"}
     <GitChangesDialog root={repo.root} distro={repo.distro} name={repo.name} agentPane={repo.agentPane ?? null} onclose={close} />

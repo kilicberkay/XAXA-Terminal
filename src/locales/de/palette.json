@@ -37,5 +37,13 @@
     "one": "{count} Tab",
     "other": "{count} Tabs"
   },
-  "palette.quickConnect": "Schnellverbindung: {target}"
+  "palette.quickConnect": "Schnellverbindung: {target}",
+  "palette.projects": "Projekte",
+  "palette.projectShow": "{name}: Projekt anzeigen",
+  "palette.projectNewTerminal": "{name}: Neues Terminal",
+  "palette.projectStartClaude": "{name}: Claude Code starten",
+  "palette.projectStartCodex": "{name}: Codex starten",
+  "palette.projectGitChanges": "{name}: Git-Änderungen anzeigen",
+  "palette.projectNewWorktree": "{name}: Neuer Worktree",
+  "palette.projectRestoreRecipe": "{name}: Rezept wiederherstellen"
 }

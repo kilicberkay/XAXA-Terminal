@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { agentReview } from "../lib/agentReview.svelte";
   import type { AgentState, PaneAgent } from "../lib/agentStatus";
   import { agentName as appName, rollUp } from "../lib/agentStatus";
@@ -31,6 +32,7 @@
     mixedTabs,
     paneContextName,
     projectColor,
+    projectKey,
     projectTab,
     resumeClaude,
     separateTab,
@@ -38,6 +40,19 @@
     shellDistro,
     type Project,
   } from "../lib/projects.svelte";
+  import {
+    isPinned,
+    movePinnedProject,
+    pickAndOpenProjectFolder,
+    pinnedIndex,
+    pinnedProjects,
+    recentProjects,
+    recordRecentProject,
+    removeRecentProject,
+    togglePinProject,
+    type PinnedProject,
+  } from "../lib/projectPins.svelte";
+  import { getRecipe } from "../lib/projectRecipes.svelte";
   import { keyHint, keyLabel, settings, shortcut } from "../lib/settings.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import DragChip from "./DragChip.svelte";
@@ -45,6 +60,7 @@
   import GitDialogs, { gitMenu, openChangesDialog } from "./GitDialogs.svelte";
   import Icon from "./Icon.svelte";
   import { capturePointer } from "./pointerDrag";
+  import ProjectRecipeDialogs, { recipeMenu, requestRestoreRecipe } from "./ProjectRecipeDialogs.svelte";
   import StatusDot from "./StatusDot.svelte";
 
   /** narrow: the second line (status and message), the tab names and the branch are hidden */
@@ -133,6 +149,69 @@
   const projects = $derived(filtered(grouped.projects));
   const other = $derived(filtered(grouped.other));
 
+  // Automatically record open local projects in the recent projects list once per session appearance
+  const recordedRecent = new Set<string>();
+  $effect(() => {
+    const open = grouped.projects;
+    untrack(() => {
+      for (const g of open) {
+        if (!g.cwd || recordedRecent.has(g.key)) continue;
+        recordedRecent.add(g.key);
+        recordRecentProject({ path: g.cwd, name: g.name, distro: shellDistro(g.shell ?? null), shell: g.shell ?? null });
+      }
+    });
+  });
+
+  const openProjectKeys = $derived(new Set(grouped.projects.map((p) => p.key)));
+  const matchesEntry = (entry: PinnedProject): boolean => {
+    const q = fold(filter.trim());
+    return !q || fold(`${entry.name} ${entry.path}`).includes(q);
+  };
+  const inactivePinned = $derived(
+    pinnedProjects().filter((p) => !openProjectKeys.has(projectKey(p.path, p.distro ?? null)) && matchesEntry(p)),
+  );
+  const inactiveRecent = $derived(
+    recentProjects().filter(
+      (p) => !openProjectKeys.has(projectKey(p.path, p.distro ?? null)) && !isPinned(p.path, p.distro ?? null) && matchesEntry(p),
+    ),
+  );
+  const isEmptyState = $derived(grouped.projects.length === 0 && grouped.other.length === 0 && !filter.trim());
+
+  function openInactiveProject(entry: PinnedProject): void {
+    openLocalIn(entry.shell ?? (entry.distro ? `wsl:${entry.distro}` : null), entry.path);
+  }
+
+  function inactiveProjectMenu(entry: PinnedProject, kind: "pinned" | "recent"): MenuItem[] {
+    const distro = entry.distro ?? shellDistro(entry.shell ?? null);
+    const idx = pinnedIndex(entry.path, distro);
+    const pinned = idx >= 0;
+    const recipe = getRecipe(entry.path, distro);
+    const shell = entry.shell ?? (distro ? `wsl:${distro}` : null);
+    return [
+      { label: t("sidebar.openTerminalHere"), icon: "terminal", run: () => openInactiveProject(entry) },
+      { label: t("sidebar.startClaude"), icon: "zap", run: () => openTerminalIn(undefined, shell, entry.path, { command: "claude" }) },
+      { label: t("sidebar.startCodex"), icon: "zap", run: () => openTerminalIn(undefined, shell, entry.path, { command: "codex" }) },
+      ...(recipe
+        ? [{ label: t("sidebar.restoreRecipe"), icon: "play", sep: true, run: () => requestRestoreRecipe(recipe) } satisfies MenuItem]
+        : []),
+      {
+        label: pinned ? t("sidebar.unpinProject") : t("sidebar.pinProject"),
+        icon: "pin",
+        sep: !recipe,
+        run: () => togglePinProject({ path: entry.path, name: entry.name, distro, shell }),
+      },
+      ...(pinned && idx > 0
+        ? [{ label: t("sidebar.movePinUp"), icon: "arrow-up", run: () => movePinnedProject(entry.path, distro, -1) } satisfies MenuItem]
+        : []),
+      ...(pinned && idx < pinnedProjects().length - 1
+        ? [{ label: t("sidebar.movePinDown"), icon: "arrow-down", run: () => movePinnedProject(entry.path, distro, 1) } satisfies MenuItem]
+        : []),
+      ...(kind === "recent"
+        ? [{ label: t("sidebar.removeRecent"), icon: "trash", danger: true, run: () => removeRecentProject(entry.path, distro) } satisfies MenuItem]
+        : []),
+    ];
+  }
+
   function loadCollapsed(): Record<string, true> {
     try {
       const keys: unknown = JSON.parse(readStore(COLLAPSED_KEY) ?? "[]");
@@ -184,11 +263,15 @@
   function projectMenu(g: Project): MenuItem[] {
     const muted = g.rows.every((r) => isPaneMuted(r.tab, r.pane));
     const currentColor = projectColor(g.key) ?? null;
+    const distro = shellDistro(g.shell ?? null);
+    const pinIdx = g.cwd ? pinnedIndex(g.cwd, distro) : -1;
+    const pinned = pinIdx >= 0;
     return [
       ...(g.cwd
         ? [
             { label: t("sidebar.newTabHere"), icon: "plus", run: () => openLocalIn(g.shell ?? null, g.cwd!) } satisfies MenuItem,
             { label: t("sidebar.startClaude"), icon: "zap", run: () => newTerminal(g, { command: "claude" }) } satisfies MenuItem,
+            { label: t("sidebar.startCodex"), icon: "zap", run: () => newTerminal(g, { command: "codex" }) } satisfies MenuItem,
           ]
         : []),
       { label: t("sidebar.show"), icon: "eye", run: () => show(g) },
@@ -221,8 +304,21 @@
                 })),
               ],
             } satisfies MenuItem,
+            {
+              label: pinned ? t("sidebar.unpinProject") : t("sidebar.pinProject"),
+              icon: "pin",
+              sep: true,
+              run: () => togglePinProject({ path: g.cwd!, name: g.name, distro, shell: g.shell ?? null }),
+            } satisfies MenuItem,
+            ...(pinned && pinIdx > 0
+              ? [{ label: t("sidebar.movePinUp"), icon: "arrow-up", run: () => movePinnedProject(g.cwd!, distro, -1) } satisfies MenuItem]
+              : []),
+            ...(pinned && pinIdx < pinnedProjects().length - 1
+              ? [{ label: t("sidebar.movePinDown"), icon: "arrow-down", run: () => movePinnedProject(g.cwd!, distro, 1) } satisfies MenuItem]
+              : []),
           ]
         : []),
+      ...recipeMenu(g),
       ...gitMenu(g),
     ];
   }
@@ -267,7 +363,7 @@
 
   /** Arrow keys, Home and End move between every row of the view (Tab still reaches each one) */
   function moveFocus(e: KeyboardEvent): boolean {
-    const rows = [...(root?.querySelectorAll<HTMLElement>("[data-row], [data-header]") ?? [])];
+    const rows = [...(root?.querySelectorAll<HTMLElement>("[data-row], [data-header], [data-inactive-project]") ?? [])];
     const i = rows.indexOf(e.currentTarget as HTMLElement);
     const next =
       e.key === "ArrowDown" ? rows[i + 1] : e.key === "ArrowUp" ? rows[i - 1] : e.key === "Home" ? rows[0] : e.key === "End" ? rows.at(-1) : undefined;
@@ -414,6 +510,7 @@
   {@const muted = g.rows.every((r) => isPaneMuted(r.tab, r.pane))}
   {@const projColor = projectColor(g.key)}
   {@const mixed = g.cwd ? mixedTabs(whole(g), grouped.projects) : []}
+  {@const pinIdx = g.cwd ? pinnedIndex(g.cwd, shellDistro(g.shell ?? null)) : -1}
   <div class={g.worktreeOf ? "ms-3 border-s border-line ps-1" : ""} data-worktree-child={g.worktreeOf ? "true" : undefined}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
@@ -472,6 +569,15 @@
         <span class="shrink-0 text-muted" title={t("sidebar.muted")}>
           <Icon name="volume-x" size={12} />
           <span class="sr-only">{t("sidebar.muted")}</span>
+        </span>
+      {/if}
+      {#if pinIdx >= 0 && !narrow}
+        <span class="shrink-0 text-muted" title={pinIdx < 9 ? keyHint(t("sidebar.pinnedProject"), `Alt+${pinIdx + 1}`) : t("sidebar.pinnedProject")}>
+          {#if pinIdx < 9}
+            <kbd class="kbd text-[10px]">{keyLabel(`Alt+${pinIdx + 1}`)}</kbd>
+          {:else}
+            <Icon name="pin" size={11} />
+          {/if}
         </span>
       {/if}
       {#if !expanded}
@@ -658,6 +764,60 @@
   </div>
 {/snippet}
 
+{#snippet inactiveRow(entry: PinnedProject, kind: "pinned" | "recent")}
+  {@const distro = entry.distro ?? shellDistro(entry.shell ?? null)}
+  {@const pinIdx = kind === "pinned" ? pinnedIndex(entry.path, distro) : -1}
+  {@const recipe = getRecipe(entry.path, distro)}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="group relative flex h-7 items-center rounded-md opacity-70 transition-opacity hover:bg-wash hover:opacity-100"
+    oncontextmenu={(e) => {
+      e.preventDefault();
+      openMenu(inactiveProjectMenu(entry, kind), e.clientX, e.clientY);
+    }}
+  >
+    <span class="flex size-6 shrink-0 items-center justify-center text-muted" aria-hidden="true">
+      <Icon name={kind === "pinned" ? "pin" : "clock"} size={12} />
+    </span>
+    <button
+      type="button"
+      class="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pe-1.5 text-start focus-visible:-outline-offset-2"
+      title={entry.path}
+      data-inactive-project={projectKey(entry.path, distro)}
+      data-project-kind={kind}
+      onclick={() => openInactiveProject(entry)}
+      onkeydown={(e) => {
+        if (moveFocus(e)) return;
+        if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+          e.preventDefault();
+          menuAt(inactiveProjectMenu(entry, kind), e.currentTarget);
+        }
+      }}
+    >
+      <span class="min-w-0 flex-1 truncate text-[13px] font-medium text-fg-2">{entry.name}</span>
+      {#if pinIdx >= 0 && pinIdx < 9 && !narrow}
+        <kbd class="kbd shrink-0 text-[10px]">{keyLabel(`Alt+${pinIdx + 1}`)}</kbd>
+      {/if}
+    </button>
+    {#if recipe}
+      <div
+        class="pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md ps-4 opacity-0 transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))]"
+      >
+        <button
+          type="button"
+          class="btn-icon"
+          aria-label={t("sidebar.restoreRecipeFor", { name: entry.name })}
+          title={t("sidebar.restoreRecipeFor", { name: entry.name })}
+          data-restore-recipe
+          onclick={() => requestRestoreRecipe(recipe)}
+        >
+          <Icon name="play" size={13} />
+        </button>
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
 <div bind:this={root} class="flex min-h-0 flex-1 flex-col">
   <div class="border-b border-line p-1.5">
     <div class="relative">
@@ -746,7 +906,7 @@
 
   <div class="min-h-0 flex-1 overflow-y-auto p-1.5 text-sm">
 
-    {#if !hasAgents}
+    {#if !isEmptyState && !hasAgents}
       <div class="mb-2 flex gap-2 px-1.5 py-1">
         <Icon name="activity" size={14} class="mt-0.5 shrink-0 text-muted" />
         <div class="min-w-0">
@@ -757,24 +917,73 @@
     {/if}
 
     <nav aria-label={t("sidebar.tabList")}>
-      {#each projects as g (g.key)}
-        {@render group(g)}
-      {/each}
-      {#if other.length}
-        <h2 class="eyebrow mb-0.5 mt-2 flex items-center gap-2 px-1.5 text-muted">
-          {t("sidebar.other")}<span class="h-px flex-1 bg-line" aria-hidden="true"></span>
-        </h2>
-        {#each other as g (g.key)}
+      {#if isEmptyState}
+        <div class="flex flex-col gap-3 px-2 py-4" data-projects-empty>
+          <div class="flex flex-col items-center gap-2 text-center">
+            <Icon name="folder" size={24} class="text-muted" />
+            <p class="text-[13px] font-medium text-fg">{t("sidebar.noProjectsOpen")}</p>
+            <p class="text-xs text-muted">{t("sidebar.noProjectsHint")}</p>
+            <button
+              type="button"
+              class="btn btn-primary btn-sm mt-1"
+              data-open-folder
+              onclick={() => void pickAndOpenProjectFolder(t("sidebar.openFolder"))}
+            >
+              <Icon name="folder-plus" size={14} />{t("sidebar.openFolder")}
+            </button>
+          </div>
+
+          {#if inactivePinned.length}
+            <section aria-label={t("sidebar.pinnedProjects")}>
+              <h2 class="eyebrow mb-1 px-1.5 text-muted">{t("sidebar.pinnedProjects")}</h2>
+              {#each inactivePinned as entry (projectKey(entry.path, entry.distro ?? null))}
+                {@render inactiveRow(entry, "pinned")}
+              {/each}
+            </section>
+          {/if}
+
+          {#if inactiveRecent.length}
+            <section aria-label={t("sidebar.recentProjects")}>
+              <h2 class="eyebrow mb-1 px-1.5 text-muted">{t("sidebar.recentProjects")}</h2>
+              {#each inactiveRecent as entry (projectKey(entry.path, entry.distro ?? null))}
+                {@render inactiveRow(entry, "recent")}
+              {/each}
+            </section>
+          {/if}
+        </div>
+      {:else}
+        {#each projects as g (g.key)}
           {@render group(g)}
         {/each}
-      {/if}
-      {#if hasFilter && !projects.length && !other.length}
-        <p class="empty">{t("sidebar.noTabMatch")}</p>
-      {/if}
-      {#if grouped.unknownCwd && !hasFilter}
-        <p class="mt-2 flex gap-1.5 px-1.5 text-xs text-muted">
-          <Icon name="info" size={12} class="mt-0.5 shrink-0" />{t("sidebar.cwdHint")}
-        </p>
+        {#if inactivePinned.length}
+          {#each inactivePinned as entry (projectKey(entry.path, entry.distro ?? null))}
+            {@render inactiveRow(entry, "pinned")}
+          {/each}
+        {/if}
+        {#if other.length}
+          <h2 class="eyebrow mb-0.5 mt-2 flex items-center gap-2 px-1.5 text-muted">
+            {t("sidebar.other")}<span class="h-px flex-1 bg-line" aria-hidden="true"></span>
+          </h2>
+          {#each other as g (g.key)}
+            {@render group(g)}
+          {/each}
+        {/if}
+        {#if inactiveRecent.length}
+          <h2 class="eyebrow mb-0.5 mt-2 flex items-center gap-2 px-1.5 text-muted">
+            {t("sidebar.recentProjects")}<span class="h-px flex-1 bg-line" aria-hidden="true"></span>
+          </h2>
+          {#each inactiveRecent as entry (projectKey(entry.path, entry.distro ?? null))}
+            {@render inactiveRow(entry, "recent")}
+          {/each}
+        {/if}
+        {#if hasFilter && !projects.length && !other.length && !inactivePinned.length && !inactiveRecent.length}
+          <p class="empty">{t("sidebar.noTabMatch")}</p>
+        {/if}
+        {#if grouped.unknownCwd && !hasFilter}
+          <p class="mt-2 flex gap-1.5 px-1.5 text-xs text-muted">
+            <Icon name="info" size={12} class="mt-0.5 shrink-0" />{t("sidebar.cwdHint")}
+          </p>
+        {/if}
       {/if}
     </nav>
   </div>
@@ -794,6 +1003,7 @@
 {/if}
 
 <GitDialogs />
+<ProjectRecipeDialogs />
 
 {#if menu}
   <ContextMenu

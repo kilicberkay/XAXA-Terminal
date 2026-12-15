@@ -18,13 +18,16 @@
     LAYOUTS,
     canJumpBack,
     jumpBack,
+    jumpToPane,
     showProjects,
     lockVault,
     moveActiveTab,
     openForwards,
     openLocal,
+    openLocalIn,
     openProfile,
     openSearch,
+    openTerminalIn,
     openWorkspace,
     paneActions,
     profileTarget,
@@ -43,6 +46,7 @@
     toggleSidePanel,
     toggleZoom,
     workspaces,
+    type Tab,
   } from "../lib/app.svelte";
   import { version } from "../../package.json";
   import { countAgents } from "../lib/agentStatus";
@@ -69,6 +73,11 @@
     type ShortcutId,
   } from "../lib/settings.svelte";
   import { clearFinished, retryFailed, transfers, type TransferStatus } from "../lib/transfers.svelte";
+  import { folderHead, groupProjects, projectKey, projectTab, shellDistro, type Project } from "../lib/projects.svelte";
+  import { pinnedIndex, pinnedProjects } from "../lib/projectPins.svelte";
+  import { getRecipe } from "../lib/projectRecipes.svelte";
+  import { openGitChanges, openGitWorktree } from "./GitDialogs.svelte";
+  import { requestRestoreRecipe } from "./ProjectRecipeDialogs.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import { layoutLabel } from "./LayoutPicker.svelte";
 
@@ -84,7 +93,7 @@
     onshortcut?: (id: ShortcutId) => void;
   } = $props();
 
-  type Category = "tab" | "profile" | "snippet" | "action" | "shortcut";
+  type Category = "tab" | "project" | "profile" | "snippet" | "action" | "shortcut";
 
   interface PaletteItem {
     id: string;
@@ -156,6 +165,7 @@
       ),
       // Ranges: the first combo of each kind with its last digit / every arrow
       item("switch-tab", t("settings.shortcutSwitchTab"), fixedKeys(FIXED_KEYS.switchTab.slice(0, 2)).replaceAll("1", "1…9")),
+      item("switch-pinned-project", t("settings.shortcutSwitchPinnedProject"), keyLabel("Alt+1").replace("1", "1…9")),
       item("focus-pane", t("settings.shortcutFocusPane"), keyLabel(FIXED_KEYS.focusPane[0]).replace("ArrowUp", "←↑→↓")),
       item("copy-paste", t("settings.shortcutCopyPaste"), fixedKeys(FIXED_KEYS.copyPaste)),
       item("search", t("settings.shortcutSearch"), fixedKeys(FIXED_KEYS.search)),
@@ -183,6 +193,135 @@
           app.activeId = tab.id;
         },
       });
+    }
+
+    const projectCat = t("palette.projects");
+    const orderedTabs = app.order.map((id) => app.tabs.find((x) => x.id === id)).filter((x): x is Tab => !!x);
+    const { projects: openProjects } = groupProjects(orderedTabs);
+    const seenProjectKeys = new Set<string>();
+    const projectEntries: {
+      key: string;
+      name: string;
+      path: string;
+      distro: string | null;
+      shell: string | null;
+      branch?: string;
+      openProject?: Project;
+    }[] = [];
+    for (const p of openProjects) {
+      if (!p.cwd) continue;
+      seenProjectKeys.add(p.key);
+      const distro = shellDistro(p.shell ?? null);
+      projectEntries.push({
+        key: p.key,
+        name: p.name,
+        path: p.cwd,
+        distro,
+        shell: p.shell ?? null,
+        branch: p.branch,
+        openProject: p,
+      });
+    }
+    for (const pin of pinnedProjects()) {
+      const distro = pin.distro ?? shellDistro(pin.shell ?? null);
+      const k = projectKey(pin.path, distro);
+      if (seenProjectKeys.has(k)) continue;
+      seenProjectKeys.add(k);
+      const head = folderHead(pin.path, distro);
+      projectEntries.push({
+        key: k,
+        name: pin.name,
+        path: pin.path,
+        distro,
+        shell: pin.shell ?? (distro ? `wsl:${distro}` : null),
+        branch: head?.branch ?? head?.sha ?? undefined,
+      });
+    }
+    for (const p of projectEntries) {
+      const pinIdx = pinnedIndex(p.path, p.distro);
+      const pTab = p.openProject ? projectTab(p.openProject) : undefined;
+      items.push(
+        {
+          id: `project:show:${p.key}`,
+          category: "project",
+          categoryLabel: projectCat,
+          label: t("palette.projectShow", { name: p.name }),
+          detail: p.path,
+          icon: "folder",
+          shortcut: pinIdx >= 0 && pinIdx < 9 ? `Alt+${pinIdx + 1}` : undefined,
+          run: () => {
+            if (p.openProject && p.openProject.rows.length > 0) {
+              const targetTab = pTab ?? p.openProject.rows[0].tab;
+              const rows = p.openProject.rows.filter((r) => r.tab === targetTab);
+              jumpToPane(targetTab, (rows.find((r) => r.pane.id === targetTab.focusedPane) ?? rows[0]).pane, false);
+            } else {
+              openLocalIn(p.shell, p.path);
+            }
+          },
+        },
+        {
+          id: `project:new-terminal:${p.key}`,
+          category: "project",
+          categoryLabel: projectCat,
+          label: t("palette.projectNewTerminal", { name: p.name }),
+          detail: p.path,
+          icon: "terminal",
+          run: () => openTerminalIn(pTab, p.shell, p.path),
+        },
+        {
+          id: `project:claude:${p.key}`,
+          category: "project",
+          categoryLabel: projectCat,
+          label: t("palette.projectStartClaude", { name: p.name }),
+          detail: p.path,
+          icon: "zap",
+          run: () => openTerminalIn(pTab, p.shell, p.path, { command: "claude" }),
+        },
+        {
+          id: `project:codex:${p.key}`,
+          category: "project",
+          categoryLabel: projectCat,
+          label: t("palette.projectStartCodex", { name: p.name }),
+          detail: p.path,
+          icon: "zap",
+          run: () => openTerminalIn(pTab, p.shell, p.path, { command: "codex" }),
+        },
+      );
+      if (p.branch) {
+        const repo = { root: p.path, distro: p.distro, shell: p.shell, name: p.name, branch: p.branch };
+        items.push(
+          {
+            id: `project:git-changes:${p.key}`,
+            category: "project",
+            categoryLabel: projectCat,
+            label: t("palette.projectGitChanges", { name: p.name }),
+            detail: p.branch,
+            icon: "code",
+            run: () => openGitChanges(repo),
+          },
+          {
+            id: `project:git-worktree:${p.key}`,
+            category: "project",
+            categoryLabel: projectCat,
+            label: t("palette.projectNewWorktree", { name: p.name }),
+            detail: p.branch,
+            icon: "git-branch",
+            run: () => openGitWorktree(repo),
+          },
+        );
+      }
+      const recipe = getRecipe(p.path, p.distro);
+      if (recipe) {
+        items.push({
+          id: `project:restore-recipe:${p.key}`,
+          category: "project",
+          categoryLabel: projectCat,
+          label: t("palette.projectRestoreRecipe", { name: p.name }),
+          detail: recipe.name,
+          icon: "play",
+          run: () => requestRestoreRecipe(recipe),
+        });
+      }
     }
 
     const profileCat = t("palette.profiles");
@@ -783,9 +922,19 @@
   const filtered = $derived.by(() => {
     const q = query.trim();
     if (!q) return allItems;
+    if (mode === "commands" && /^project:/i.test(q)) {
+      const rest = q.slice("project:".length).trim();
+      const projItems = allItems.filter((item) => item.category === "project");
+      if (!rest) return projItems;
+      return projItems
+        .map((item) => ({ item, score: fuzzyScore(rest, `${item.label} ${item.detail ?? ""}`) }))
+        .filter((x) => x.score >= 0)
+        .sort((a, b) => b.score - a.score)
+        .map((x) => x.item);
+    }
     const matches = allItems
       .map((item) => {
-        const hay = `${item.label} ${item.detail ?? ""} ${item.categoryLabel}`;
+        const hay = `${item.label} ${item.detail ?? ""} ${item.categoryLabel}${item.category === "project" ? " project:" : ""}`;
         return { item, score: fuzzyScore(q, hay) };
       })
       .filter((x) => x.score >= 0)

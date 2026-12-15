@@ -26,6 +26,7 @@ vi.mock("./lib/app.svelte", async (orig) => {
     loadShells: vi.fn(async () => {}),
     cycleTab: vi.fn(),
     openLocal: vi.fn(),
+    openLocalIn: vi.fn(),
     closeTab: vi.fn(),
     closePane: vi.fn(),
     requestClosePane: vi.fn(async () => {}),
@@ -767,5 +768,47 @@ describe("App", () => {
     await flush();
     expect(document.querySelector('[role="combobox"]')).toBeNull();
     xterm.remove();
+  });
+
+  it("Alt+1..9 jumps to pinned projects, ignores inputs, and passes through when fewer than N are pinned", async () => {
+    const { pinProject, resetProjectPins } = await import("./lib/projectPins.svelte");
+    localStorage.clear();
+    resetProjectPins();
+    pinProject({ path: "/work/pin-one", name: "pin-one" });
+
+    render(App);
+    await flush();
+
+    // Fewer than N pinned: Alt+2 passes through without preventing default
+    expect(key({ key: "2", code: "Digit2", altKey: true }).defaultPrevented).toBe(false);
+    expect(appMod.openLocalIn).not.toHaveBeenCalled();
+
+    // Typing inside a normal input: Alt+1 passes through
+    const input = document.body.appendChild(document.createElement("input"));
+    try {
+      expect(key({ key: "1", code: "Digit1", altKey: true }, input).defaultPrevented).toBe(false);
+      expect(appMod.openLocalIn).not.toHaveBeenCalled();
+    } finally {
+      input.remove();
+    }
+
+    // Outside inputs (and inside .xterm): Alt+1 jumps to pinned project #1
+    expect(key({ key: "1", code: "Digit1", altKey: true }).defaultPrevented).toBe(true);
+    expect(appMod.openLocalIn).toHaveBeenCalledWith(null, "/work/pin-one");
+
+    const xterm = document.createElement("div");
+    xterm.className = "xterm";
+    const inner = document.createElement("textarea");
+    xterm.append(inner);
+    document.body.append(xterm);
+    try {
+      vi.mocked(appMod.openLocalIn).mockClear();
+      expect(key({ key: "1", code: "Digit1", altKey: true }, inner).defaultPrevented).toBe(true);
+      expect(appMod.openLocalIn).toHaveBeenCalledWith(null, "/work/pin-one");
+    } finally {
+      xterm.remove();
+      localStorage.clear();
+      resetProjectPins();
+    }
   });
 });

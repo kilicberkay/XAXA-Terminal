@@ -41,5 +41,13 @@
     "many": "{count} تبويبًا",
     "other": "{count} تبويب"
   },
-  "palette.quickConnect": "اتصال سريع: {target}"
+  "palette.quickConnect": "اتصال سريع: {target}",
+  "palette.projects": "المشاريع",
+  "palette.projectShow": "{name}: إظهار المشروع",
+  "palette.projectNewTerminal": "{name}: طرفية جديدة",
+  "palette.projectStartClaude": "{name}: تشغيل Claude Code",
+  "palette.projectStartCodex": "{name}: تشغيل Codex",
+  "palette.projectGitChanges": "{name}: عرض تغييرات git",
+  "palette.projectNewWorktree": "{name}: worktree جديد",
+  "palette.projectRestoreRecipe": "{name}: استعادة الوصفة"
 }
