@@ -2022,6 +2022,13 @@ async fn real_dir<T: TokioTlsStream + Send>(
     Ok(Some(resolved))
 }
 
+/// Whether a link to the folder `real` (PWD after CWD to `link`) is walked: each target once, never the download's
+/// folder or one above it, and not when PWD names the link itself. A server that does not resolve links there
+/// (ProFTPD shows the path as entered) would otherwise walk `loop -> .` deeper and deeper.
+fn follows(real: &str, link: &str, root_real: &str, followed: &mut HashSet<String>) -> bool {
+    real != link && !within(root_real, real) && followed.insert(real.to_owned())
+}
+
 /// `path` is `dir` or lies under it.
 fn within(path: &str, dir: &str) -> bool {
     path == dir
@@ -2179,8 +2186,9 @@ async fn download_from<T: TokioTlsStream + Send>(
                 if offset > 0 && Some(written) != size {
                     return Err(crate::err!("err.ftp.resumeMismatch"));
                 }
-                // A data connection cut off early can still end with 226: retried, resuming the part.
-                if let Some(size) = size.filter(|size| *size != written) {
+                // A data connection cut off early can still end with 226: retried, resuming the part. More than the
+                // listed size is fine: a file still growing (a log) or a listing that got the size wrong.
+                if let Some(size) = size.filter(|size| written < *size) {
                     return Err(crate::err!(
                         "err.ftp.dataFailed",
                         reply = format!("{written} / {size} B")
@@ -2400,7 +2408,14 @@ async fn download_queue<T: TokioTlsStream + Send>(
         )
         .await
         {
-            Err(e) if refused(&e) => files.skipped.lock().unwrap().push((f.remote.clone(), e)),
+            Err(e) if refused(&e) => {
+                // A part kept for a resume would be left behind: the next file takes its place (like download_more)
+                let part = resume.partial.lock().unwrap().take();
+                if let Some(Part::Local { path, .. }) = part {
+                    let _ = tokio::fs::remove_file(path).await;
+                }
+                files.skipped.lock().unwrap().push((f.remote.clone(), e))
+            }
             result => result?,
         }
     }
@@ -2585,7 +2600,7 @@ async fn download<T: TokioTlsStream + Send>(
                 // resolves it with CWD, or SIZE for a file. A link to a folder already walked, or to one holding the
                 // download (it would loop), is skipped like one that leads nowhere.
                 EntryKind::Symlink => match real_dir(stream, closed, &item.remote, true).await? {
-                    Some(real) if !within(&root_real, &real) && followed.insert(real.clone()) => {
+                    Some(real) if follows(&real, &item.remote, &root_real, &mut followed) => {
                         dirs.push(item)
                     }
                     Some(_) => skipped.push((item.remote, crate::sftp::SPECIAL_ENTRY.into())),
@@ -4265,6 +4280,7 @@ mod tests {
             "RETR /short.txt" => ("150", vec!["hel"]),
             "REST 5" => ("350 ok", vec![]),
             "RETR /f.txt" => ("150", vec![""]),
+            "RETR /app.log" => ("150", vec!["grown"]),
             _ => ("500 unknown", vec![]),
         }))
         .await;
@@ -4322,6 +4338,16 @@ mod tests {
             .unwrap();
         assert_eq!(std::fs::read(&local).unwrap(), b"hel\r\n\r\n");
         assert!(!st.parts.lock().unwrap().contains_key("size-check-download"));
+        // More than the listed size (a log still growing, a wrong listing) is a complete download
+        let resume = Resume {
+            on: false,
+            ..resume
+        };
+        let log = dir.path().join("app.log");
+        download_from(s, &closed, &prog, &resume, "/app.log", &log, Some(3), None)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&log).unwrap(), b"grown\r\n");
         drop(session);
         let seen = server.await.unwrap();
         assert!(seen.iter().any(|c| c == "REST 5"), "{seen:?}");
@@ -4452,6 +4478,109 @@ mod tests {
                 .all(|i| i["error"] == crate::sftp::SPECIAL_ENTRY),
             "{items:?}"
         );
+    }
+
+    /// A folder file cut short is skipped (reported) and its part deleted: the next file would take its place for a
+    /// resume and leave it behind in the user's folder.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib skipped_folder_file -- --ignored"]
+    async fn skipped_folder_file_leaves_no_part() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("site");
+        let cwd = Arc::new(StdMutex::new("/"));
+        let at = cwd.clone();
+        let (addr, server) = fake_server(logged_in(move |cmd| {
+            let mut cwd = at.lock().unwrap();
+            match cmd {
+                "PWD" => (
+                    if *cwd == "/site" {
+                        "257 \"/site\""
+                    } else {
+                        "257 \"/\""
+                    },
+                    vec![],
+                ),
+                "CWD /site" => {
+                    *cwd = "/site";
+                    ("250 ok", vec![])
+                }
+                "CWD /" => {
+                    *cwd = "/";
+                    ("250 ok", vec![])
+                }
+                "LIST -a /site" => (
+                    "150",
+                    vec![
+                        "-rw-r--r--    1 alice users       9 Jan 15 10:30 a.txt",
+                        "-rw-r--r--    1 alice users       7 Jan 15 10:30 b.txt",
+                    ],
+                ),
+                "RETR /site/a.txt" => ("150", vec!["cut"]),
+                "RETR /site/b.txt" => ("150", vec!["hello"]),
+                _ => ("550 unknown", vec![]),
+            }
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let prog = Progress::new(bench::app(), "skipped-part");
+        let partial = StdMutex::new(None);
+        let resume = Resume {
+            on: false,
+            conn_id: "c",
+            partial: &partial,
+        };
+        let closed = watch::channel(false).0;
+        let listing = session.listing.clone();
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        let result = download(
+            s,
+            &listing,
+            &closed,
+            &prog,
+            &resume,
+            "/site",
+            &local,
+            FolderPolicy::Overwrite,
+            None,
+        )
+        .await;
+        drop(session);
+        let seen = server.await.unwrap();
+        assert!(
+            result.is_err_and(|e| e.starts_with("err.ftp.skipped")),
+            "{seen:?}"
+        );
+        let mut names: Vec<_> = std::fs::read_dir(&local)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["b.txt"]);
+        assert!(partial.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn folder_links_are_walked_once_and_only_when_resolved() {
+        let mut followed = HashSet::from(["/site".to_owned()]);
+        // PWD names the target: walked once
+        assert!(follows("/data", "/site/data", "/site", &mut followed));
+        assert!(!follows("/data", "/site/other", "/site", &mut followed));
+        // The download's folder or one above it would loop
+        assert!(!follows("/site", "/site/loop", "/site", &mut followed));
+        assert!(!follows("/", "/site/up", "/site", &mut followed));
+        // PWD repeats the link's own path (not resolved): `loop -> .` would go deeper forever
+        assert!(!follows("/site/loop", "/site/loop", "/site", &mut followed));
+        assert!(!follows(
+            "/site/loop/loop",
+            "/site/loop/loop",
+            "/site",
+            &mut followed
+        ));
     }
 
     #[test]
