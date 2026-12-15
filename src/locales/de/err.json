@@ -277,5 +277,6 @@
   "err.desktop.keyboardGrab": "Systemkürzel konnten nicht erfasst werden; Alt+Tab und ähnliche Tasten bleiben auf diesem Computer.",
   "err.rdp.clipboardLimit": "RDP-Zwischenablage auf 8 MiB begrenzt",
   "err.vnc.clipboardLimit": "VNC-Zwischenablage auf 2 MiB begrenzt",
-  "err.vnc.clipboardEncoding": "Kein Latin-1-Text. Versuchen Sie die Tastatureingabe."
+  "err.vnc.clipboardEncoding": "Kein Latin-1-Text. Versuchen Sie die Tastatureingabe.",
+  "err.scp.error": "SCP-Fehler: {error}"
 }

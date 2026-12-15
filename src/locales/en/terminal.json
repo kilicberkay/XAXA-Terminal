@@ -111,5 +111,11 @@
     "one": "Multi-exec is on: this sudo / rm -rf command goes to {count} terminal.",
     "other": "Multi-exec is on: this sudo / rm -rf command goes to {count} terminals."
   },
-  "terminal.pasteOneLineNote": "Without line breaks the lines are joined with spaces into one command; nothing runs until you press Enter."
+  "terminal.pasteOneLineNote": "Without line breaks the lines are joined with spaces into one command; nothing runs until you press Enter.",
+  "terminal.commandDoneMany": {
+    "other": "Command finished in {count} tabs"
+  },
+  "terminal.bellMany": {
+    "other": "Bell in {count} tabs"
+  }
 }

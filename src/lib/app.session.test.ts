@@ -652,6 +652,32 @@ describe("automatic reconnect", () => {
     expect(lost()).toHaveLength(1);
   });
 
+  it("drops less than 3 s apart share one error toast; a reconnect that works takes its connection out", async () => {
+    const errors = () => a.toasts.filter((x) => x.kind === "error").map((x) => x.message);
+    for (const [id, connId] of [["p1", "c1"], ["p2", "c2"], ["p3", "c3"]]) {
+      a.io.handlers.ssh_connect = () => ({ status: "connected", connId });
+      await a.openProfile(prof(id), "ssh");
+    }
+    // Only p1 comes back
+    a.io.handlers.ssh_connect = (x) =>
+      (x.req as { profileId: string }).profileId === "p1" ? { status: "connected", connId: "c9" } : Promise.reject("network error");
+    a.handleSshClosed({ connId: "c1", reason: "EOF" });
+    a.handleSshClosed({ connId: "c2", reason: "EOF" });
+    expect(errors()).toEqual(["2 connections lost: server-p1, server-p2"]);
+    // Each drop extends the burst: c3 is 1.5 s after c2
+    await vi.advanceTimersByTimeAsync(1500);
+    a.handleSshClosed({ connId: "c3", reason: "EOF" });
+    expect(errors()).toEqual(["3 connections lost: server-p1, server-p2, server-p3"]);
+    await vi.advanceTimersByTimeAsync(2000);
+    await settle();
+    expect(a.app.tabs[0].connId).toBe("c9");
+    expect(errors()).toEqual(["2 connections lost: server-p2, server-p3"]);
+    // A drop after the burst gets its own toast
+    await vi.advanceTimersByTimeAsync(5000);
+    a.handleSshClosed({ connId: "c9", reason: "EOF" });
+    expect(errors()).toEqual(["2 connections lost: server-p2, server-p3", "server-p1: connection lost (EOF)"]);
+  });
+
   it("attempts are dialog-free: no secrets are sent", async () => {
     await connectedTab();
     a.handleSshClosed({ connId: "c1", reason: "EOF" });

@@ -101,17 +101,17 @@ afterEach(() => {
 describe("StatusBar", () => {
   it("counts only connected SSH sessions and updates live", async () => {
     render(StatusBar);
-    expect(screen.getByTitle("Open SSH connections").textContent?.trim()).toBe("0 connections");
+    expect(screen.getByTitle("Open connections").textContent?.trim()).toBe("0 connections");
     app.connections = {
       a: { label: "a", profileId: null, status: "connected" },
       b: { label: "b", profileId: null, status: "connected" },
       c: { label: "c", profileId: null, status: "closed" },
     };
     await tick();
-    expect(screen.getByTitle("Open SSH connections").textContent?.trim()).toBe("2 connections");
+    expect(screen.getByTitle("Open connections").textContent?.trim()).toBe("2 connections");
     app.connections.a.status = "closed";
     await tick();
-    expect(screen.getByTitle("Open SSH connections").textContent?.trim()).toBe("1 connection");
+    expect(screen.getByTitle("Open connections").textContent?.trim()).toBe("1 connection");
   });
 
   it("counts live FTP, Serial, and Telnet sessions alongside SSH", async () => {
@@ -127,7 +127,7 @@ describe("StatusBar", () => {
       { ...tab("t-tel-closed", [pane({ exited: true })]), kind: "telnet", telnet: { host: "old", port: 23 } },
     ];
     await tick();
-    expect(screen.getByTitle("Open SSH connections").textContent?.trim()).toBe("4 connections");
+    expect(screen.getByTitle("Open connections").textContent?.trim()).toBe("4 connections");
   });
 
   it("shows no notice while multi-exec is off", () => {

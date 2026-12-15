@@ -111,5 +111,11 @@
     "one": "Multi-Exec ist aktiv: Dieser sudo-/rm -rf-Befehl geht an {count} Terminal.",
     "other": "Multi-Exec ist aktiv: Dieser sudo-/rm -rf-Befehl geht an {count} Terminals."
   },
-  "terminal.pasteOneLineNote": "Ohne Zeilenumbrüche werden die Zeilen mit Leerzeichen zu einem Befehl verbunden; nichts läuft, bevor Sie Enter drücken."
+  "terminal.pasteOneLineNote": "Ohne Zeilenumbrüche werden die Zeilen mit Leerzeichen zu einem Befehl verbunden; nichts läuft, bevor Sie Enter drücken.",
+  "terminal.commandDoneMany": {
+    "other": "Befehl in {count} Tabs abgeschlossen"
+  },
+  "terminal.bellMany": {
+    "other": "Terminalglocke in {count} Tabs"
+  }
 }

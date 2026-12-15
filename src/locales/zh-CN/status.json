@@ -1,5 +1,5 @@
 {
-  "status.openConnections": "已打开的 SSH 连接",
+  "status.openConnections": "已打开的连接",
   "status.connections": {
     "other": "{count} 个连接"
   },

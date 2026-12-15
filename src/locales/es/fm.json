@@ -165,7 +165,7 @@
   "fm.differentLabel": "Diferente del otro lado",
   "fm.quickTooLarge": "Este archivo es demasiado grande para la vista rápida (límite {size}).",
   "fm.quickLabel": "Contenido de {name}",
-  "fm.ftpCopyUnsupported": "Los servidores FTP no pueden copiar archivos. Pega en el panel local para descargarlos.",
+  "fm.ftpCopyUnsupported": "Este servidor no puede copiar archivos. Pega en el panel local para descargarlos.",
   "fm.foldersSkipped": {
     "one": "Se omitió {count} carpeta: este protocolo solo transfiere archivos.",
     "many": "Se omitieron {count} de carpetas: este protocolo solo transfiere archivos.",

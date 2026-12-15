@@ -93,17 +93,70 @@ describe("notification filters", () => {
     n.granted.mockResolvedValue(true);
     const { settings } = await import("./settings.svelte");
     settings.notifyBell = true;
-    const now = vi.spyOn(Date, "now").mockReturnValue(100_000);
-    m.notifyBell("t1", "1", "");
-    m.notifyBell("t1", "2", "");
-    m.notifyBell("t2", "3", "");
-    now.mockReturnValue(104_999);
-    m.notifyBell("t1", "4", "");
-    now.mockReturnValue(105_000);
-    m.notifyBell("t1", "5", "");
-    await settle();
-    expect(n.send.mock.calls.map((c) => c[0].title)).toEqual(["1", "3", "5"]);
-    now.mockRestore();
+    vi.useFakeTimers({ now: 100_000 });
+    try {
+      m.notifyBell("t1", "1", "");
+      m.notifyBell("t1", "2", "");
+      vi.advanceTimersByTime(3_000);
+      m.notifyBell("t2", "3", "");
+      vi.advanceTimersByTime(1_999);
+      m.notifyBell("t1", "4", "");
+      vi.advanceTimersByTime(3_001);
+      m.notifyBell("t1", "5", "");
+      vi.advanceTimersByTime(3_000);
+      await settle();
+      expect(n.send.mock.calls.map((c) => c[0].title)).toEqual(["1", "3", "5"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("disconnects, finished commands and bells less than 3 s apart go out as one notification per kind", async () => {
+    n.granted.mockResolvedValue(true);
+    const { settings } = await import("./settings.svelte");
+    settings.notifyBell = true;
+    vi.useFakeTimers({ now: 100_000 });
+    try {
+      m.notifyDisconnect("web-01", "web-01: connection lost");
+      vi.advanceTimersByTime(2_000);
+      m.notifyDisconnect("db-01", "db-01: connection lost");
+      // The burst is extended by each event: nothing yet 3 s after the first one
+      vi.advanceTimersByTime(2_000);
+      await settle();
+      expect(n.send).not.toHaveBeenCalled();
+      for (const tab of ["a", "b", "c"]) m.notifyCommandDone(tab, tab, 0, "Command finished");
+      m.notifyBell("a", "a", "Bell");
+      vi.advanceTimersByTime(3_000);
+      await settle();
+      expect(n.send.mock.calls.map((c) => c[0])).toEqual([
+        { title: "2 connections lost", body: "web-01, db-01" },
+        { title: "Command finished in 3 tabs", body: "a, b, c" },
+        { title: "a", body: "Bell" },
+      ]);
+      // A lone one keeps its own text, exit code included
+      m.notifyCommandDone("d", "d", 2, "Command failed");
+      vi.advanceTimersByTime(3_000);
+      await settle();
+      expect(n.send).toHaveBeenLastCalledWith({ title: "d", body: "Command failed (2)" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a burst that never pauses is still sent 15 s after its start", async () => {
+    n.granted.mockResolvedValue(true);
+    vi.useFakeTimers({ now: 100_000 });
+    try {
+      for (let i = 0; i < 10; i++) {
+        m.notifyDisconnect(`h${i}`, "lost");
+        vi.advanceTimersByTime(2_000);
+      }
+      await settle();
+      expect(n.send).toHaveBeenCalledOnce();
+      expect(n.send.mock.calls[0][0].title).toBe("8 connections lost");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keyword matches: a flood sends one notification; 30 s per tab and 5 s across tabs", async () => {

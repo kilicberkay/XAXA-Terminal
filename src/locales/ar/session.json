@@ -19,5 +19,9 @@
   "session.logStartFailed": "تعذّر بدء التسجيل: {error}",
   "session.jumpHost": "خادم وسيط",
   "session.labeledError": "{label}: {error}",
-  "session.tunnelFailed": "تعذّر بدء النفق المحفوظ على المنفذ {port}: {error}"
+  "session.tunnelFailed": "تعذّر بدء النفق المحفوظ على المنفذ {port}: {error}",
+  "session.connectionsLost": {
+    "other": "الاتصالات المنقطعة: {count}"
+  },
+  "session.tunnelsFailed": "تعذّر بدء الأنفاق المحفوظة على المنافذ {ports}: {error}"
 }

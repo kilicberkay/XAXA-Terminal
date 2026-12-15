@@ -12,9 +12,9 @@
   "update.currentVersion": "当前版本",
   "update.releaseDate": "发布日期",
   "update.releaseNotes": "发行说明",
-  "update.restartWarning": "安装后应用会重新启动，已打开的 SSH 会话将被关闭。安装前会验证软件包签名。",
+  "update.restartWarning": "安装后应用会重新启动，已打开的会话将被关闭。安装前会验证软件包签名。",
   "update.restartWarningLive": {
-    "other": "安装后应用会重新启动，已打开的 SSH 会话将被关闭（当前有 {count} 个连接处于打开状态）。安装前会验证软件包签名。"
+    "other": "安装后应用会重新启动，已打开的会话将被关闭（当前有 {count} 个连接处于打开状态）。安装前会验证软件包签名。"
   },
   "update.progress": "下载进度",
   "update.downloading": "正在下载…",

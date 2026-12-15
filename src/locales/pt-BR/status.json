@@ -1,5 +1,5 @@
 {
-  "status.openConnections": "Conexões SSH abertas",
+  "status.openConnections": "Conexões abertas",
   "status.connections": {
     "one": "{count} conexão",
     "many": "{count} de conexões",

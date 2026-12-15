@@ -12,11 +12,11 @@
   "update.currentVersion": "Versión actual",
   "update.releaseDate": "Fecha de lanzamiento",
   "update.releaseNotes": "Notas de la versión",
-  "update.restartWarning": "Tras la instalación, la aplicación se reinicia y las sesiones SSH abiertas se cierran. La firma del paquete se verifica antes de instalar.",
+  "update.restartWarning": "Tras la instalación, la aplicación se reinicia y las sesiones abiertas se cierran. La firma del paquete se verifica antes de instalar.",
   "update.restartWarningLive": {
-    "one": "Tras la instalación, la aplicación se reinicia y las sesiones SSH abiertas se cierran (hay {count} conexión abierta ahora). La firma del paquete se verifica antes de instalar.",
-    "many": "Tras la instalación, la aplicación se reinicia y las sesiones SSH abiertas se cierran (hay {count} conexiones abiertas ahora). La firma del paquete se verifica antes de instalar.",
-    "other": "Tras la instalación, la aplicación se reinicia y las sesiones SSH abiertas se cierran (hay {count} conexiones abiertas ahora). La firma del paquete se verifica antes de instalar."
+    "one": "Tras la instalación, la aplicación se reinicia y las sesiones abiertas se cierran (hay {count} conexión abierta ahora). La firma del paquete se verifica antes de instalar.",
+    "many": "Tras la instalación, la aplicación se reinicia y las sesiones abiertas se cierran (hay {count} conexiones abiertas ahora). La firma del paquete se verifica antes de instalar.",
+    "other": "Tras la instalación, la aplicación se reinicia y las sesiones abiertas se cierran (hay {count} conexiones abiertas ahora). La firma del paquete se verifica antes de instalar."
   },
   "update.progress": "Progreso de la descarga",
   "update.downloading": "Descargando…",

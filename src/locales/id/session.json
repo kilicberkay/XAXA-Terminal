@@ -19,5 +19,9 @@
   "session.logStartFailed": "Tidak dapat memulai perekaman: {error}",
   "session.jumpHost": "host lompat",
   "session.labeledError": "{label}: {error}",
-  "session.tunnelFailed": "Terowongan tersimpan di port {port} tidak dapat dimulai: {error}"
+  "session.tunnelFailed": "Terowongan tersimpan di port {port} tidak dapat dimulai: {error}",
+  "session.connectionsLost": {
+    "other": "{count} koneksi terputus"
+  },
+  "session.tunnelsFailed": "Terowongan tersimpan di port {ports} tidak dapat dimulai: {error}"
 }

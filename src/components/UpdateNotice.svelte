@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { app, liveConnections } from "../lib/app.svelte";
+  import { app, liveSessions } from "../lib/app.svelte";
   import { fmtDate as fmt, fmtNumber, t } from "../lib/i18n.svelte";
   import { api } from "../lib/api";
   import { settings } from "../lib/settings.svelte";
@@ -10,7 +10,7 @@
 
   const unlocked = $derived(app.vault === "unlocked");
   const u = $derived(updates.available);
-  const live = $derived(liveConnections().length);
+  const live = $derived(liveSessions().length);
 
   $effect(() => {
     if (unlocked) startAutoChecks();

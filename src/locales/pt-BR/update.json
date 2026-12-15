@@ -12,11 +12,11 @@
   "update.currentVersion": "Versão atual",
   "update.releaseDate": "Data de lançamento",
   "update.releaseNotes": "Notas da versão",
-  "update.restartWarning": "Após a instalação, o aplicativo é reiniciado e as sessões SSH abertas são encerradas. A assinatura do pacote é verificada antes da instalação.",
+  "update.restartWarning": "Após a instalação, o aplicativo é reiniciado e as sessões abertas são encerradas. A assinatura do pacote é verificada antes da instalação.",
   "update.restartWarningLive": {
-    "one": "Após a instalação, o aplicativo é reiniciado e as sessões SSH abertas são encerradas ({count} conexão aberta agora). A assinatura do pacote é verificada antes da instalação.",
-    "many": "Após a instalação, o aplicativo é reiniciado e as sessões SSH abertas são encerradas ({count} conexões abertas agora). A assinatura do pacote é verificada antes da instalação.",
-    "other": "Após a instalação, o aplicativo é reiniciado e as sessões SSH abertas são encerradas ({count} conexões abertas agora). A assinatura do pacote é verificada antes da instalação."
+    "one": "Após a instalação, o aplicativo é reiniciado e as sessões abertas são encerradas ({count} conexão aberta agora). A assinatura do pacote é verificada antes da instalação.",
+    "many": "Após a instalação, o aplicativo é reiniciado e as sessões abertas são encerradas ({count} conexões abertas agora). A assinatura do pacote é verificada antes da instalação.",
+    "other": "Após a instalação, o aplicativo é reiniciado e as sessões abertas são encerradas ({count} conexões abertas agora). A assinatura do pacote é verificada antes da instalação."
   },
   "update.progress": "Progresso do download",
   "update.downloading": "Baixando…",

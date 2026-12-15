@@ -5,7 +5,7 @@
   "palette.noResults": "没有匹配的命令",
   "palette.tabs": "打开的标签页",
   "palette.activeTab": "当前",
-  "palette.profiles": "SSH 会话",
+  "palette.profiles": "会话",
   "palette.shiftSftp": "Shift+↵ SFTP",
   "palette.snippets": "命令片段",
   "palette.actions": "操作",

@@ -1,5 +1,5 @@
 {
-  "status.openConnections": "اتصالات SSH المفتوحة",
+  "status.openConnections": "الاتصالات المفتوحة",
   "status.connections": {
     "zero": "{count} اتصالًا",
     "one": "{count} اتصال",

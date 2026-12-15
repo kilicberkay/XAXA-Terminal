@@ -12,10 +12,10 @@
   "update.currentVersion": "Current version",
   "update.releaseDate": "Release date",
   "update.releaseNotes": "Release notes",
-  "update.restartWarning": "After installation the app restarts and open SSH sessions are closed. The package signature is verified before installation.",
+  "update.restartWarning": "After installation the app restarts and open sessions are closed. The package signature is verified before installation.",
   "update.restartWarningLive": {
-    "one": "After installation the app restarts and open SSH sessions are closed ({count} connection open now). The package signature is verified before installation.",
-    "other": "After installation the app restarts and open SSH sessions are closed ({count} connections open now). The package signature is verified before installation."
+    "one": "After installation the app restarts and open sessions are closed ({count} connection open now). The package signature is verified before installation.",
+    "other": "After installation the app restarts and open sessions are closed ({count} connections open now). The package signature is verified before installation."
   },
   "update.progress": "Download progress",
   "update.downloading": "Downloading…",

@@ -19,5 +19,9 @@
   "session.logStartFailed": "Kayıt başlatılamadı: {error}",
   "session.jumpHost": "atlama sunucusu",
   "session.labeledError": "{label}: {error}",
-  "session.tunnelFailed": "{port} portundaki kayıtlı tünel başlatılamadı: {error}"
+  "session.tunnelFailed": "{port} portundaki kayıtlı tünel başlatılamadı: {error}",
+  "session.connectionsLost": {
+    "other": "{count} bağlantı koptu"
+  },
+  "session.tunnelsFailed": "{ports} portlarındaki kayıtlı tüneller başlatılamadı: {error}"
 }

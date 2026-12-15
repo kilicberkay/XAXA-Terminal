@@ -1265,6 +1265,7 @@ export function closeTab(id: string, remember = true): void {
   if (leavingTabs.has(id)) return;
   const tab = removeTab(id);
   if (!tab) return;
+  tabErrorToasts.delete(id);
   if (remember) rememberClosed(tab);
   if (remember && (tabReq(tab) || tab.telnet || tab.serial))
     record("tab.close", tab.title, { target: paneTarget(tab), restore: { kind: "tab", snapshot: closedSnapshot(tab) } });
@@ -2256,12 +2257,19 @@ export function runStartupCommand(tab: Tab, termId: string): void {
 }
 
 /** Starts the profile's saved tunnels on a new connection (the backend stops them all when the connection closes) */
-function startSavedTunnels(tab: Tab, connId: string): void {
+async function startSavedTunnels(tab: Tab, connId: string): Promise<void> {
   if (tab.kind !== "ssh") return;
-  for (const spec of tabProfile(tab)?.tunnels ?? [])
-    api.forwardStart(connId, spec).catch((e) =>
-      toast(tr("session.tunnelFailed", { port: spec.bindPort, error: errorText(e) }), "error"),
-    );
+  const specs = tabProfile(tab)?.tunnels ?? [];
+  const results = await Promise.allSettled(specs.map((spec) => api.forwardStart(connId, spec)));
+  // One toast for all the tunnels that failed on this connect, with the first error
+  const ports = specs.filter((_, i) => results[i].status === "rejected").map((spec) => spec.bindPort);
+  const first = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (!first) return;
+  const error = errorText(first.reason);
+  toast(
+    ports.length === 1 ? tr("session.tunnelFailed", { port: ports[0], error }) : tr("session.tunnelsFailed", { ports: ports.join(", "), error }),
+    "error",
+  );
 }
 
 // ---- Connections ----
@@ -2439,7 +2447,16 @@ export function handleFtpClosed({ connId, reason }: FtpClosedEvent): void {
   for (const tab of app.tabs) if (tab.connId === connId) tab.lastError = errorText(reason);
   // Like SSH: the queue is kept (paused) and moves to the new connection on reconnect instead of failing item by item.
   pauseConnTransfers(connId);
-  toast(tr("session.labeledError", { label: connection.label, error: errorText(reason) }), "error");
+  const message = tr("session.labeledError", { label: connection.label, error: errorText(reason) });
+  record("conn.lost", connection.label, { target: errorText(reason) });
+  reportLost(connection.label, message);
+  for (const tab of app.tabs) if (tab.connId === connId) noteTabError(tab.id, message);
+}
+
+/** Error toasts of own-connection tabs (FTP drop, failed (re)connects): a connect that works takes them back */
+const tabErrorToasts = new Map<string, Set<string>>();
+function noteTabError(tabId: string, message: string): void {
+  tabErrorToasts.set(tabId, (tabErrorToasts.get(tabId) ?? new Set()).add(message));
 }
 
 /** The target password dialog of an own-connection tab (FTP, S3, WebDAV, VNC, RDP); saving needs a profile */
@@ -2461,6 +2478,8 @@ function adoptOwnConn(tab: Tab, kind: OwnConnKind, connId: string | null, profil
   }
   const old = tab.connId;
   tab.lastError = null;
+  for (const message of tabErrorToasts.get(tab.id) ?? []) dropLostToast(message);
+  tabErrorToasts.delete(tab.id);
   setup();
   tab.connId = connId;
   app.connections[connId] = { label: tab.title, profileId, status: "connected" };
@@ -2519,7 +2538,9 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
           continue;
         }
         tab.lastError = errorText(e);
-        toast(tr("session.labeledError", { label: tab.title, error: tab.lastError }), "error");
+        const message = tr("session.labeledError", { label: tab.title, error: tab.lastError });
+        toast(message, "error");
+        noteTabError(tab.id, message);
         connId = null;
         break;
       }
@@ -2559,7 +2580,9 @@ export async function connectS3Tab(tab: Tab): Promise<void> {
         saveSecret = a.save;
       } catch (e) {
         tab.lastError = errorText(e);
-        toast(tr("session.labeledError", { label: tab.title, error: tab.lastError }), "error");
+        const message = tr("session.labeledError", { label: tab.title, error: tab.lastError });
+        toast(message, "error");
+        noteTabError(tab.id, message);
         connId = null;
         break;
       }
@@ -2597,7 +2620,9 @@ export async function connectWebDavTab(tab: Tab): Promise<void> {
         saveSecret = a.save;
       } catch (e) {
         tab.lastError = errorText(e);
-        toast(tr("session.labeledError", { label: tab.title, error: tab.lastError }), "error");
+        const message = tr("session.labeledError", { label: tab.title, error: tab.lastError });
+        toast(message, "error");
+        noteTabError(tab.id, message);
         connId = null;
         break;
       }
@@ -2741,7 +2766,10 @@ export function handleDesktopClosed(kind: "vnc" | "rdp", { connId, reason }: Vnc
   if (connection?.status !== "connected") return;
   connection.status = "closed";
   for (const tab of app.tabs) if (tab.connId === connId) tab.lastError = reason ? errorText(reason) : null;
-  if (reason) toast(tr("session.labeledError", { label: connection.label, error: errorText(reason) }), "error");
+  if (!reason) return;
+  const message = tr("session.labeledError", { label: connection.label, error: errorText(reason) });
+  toast(message, "error");
+  for (const tab of app.tabs) if (tab.connId === connId) noteTabError(tab.id, message);
 }
 
 /** Sets up a VNC remote desktop connection (first connection or reconnect) */
@@ -2777,7 +2805,9 @@ export async function connectVncTab(tab: Tab): Promise<void> {
         saveSecret = a.save;
       } catch (e) {
         tab.lastError = errorText(e);
-        toast(tr("session.labeledError", { label: tab.title, error: tab.lastError }), "error");
+        const message = tr("session.labeledError", { label: tab.title, error: tab.lastError });
+        toast(message, "error");
+        noteTabError(tab.id, message);
         connId = null;
         break;
       }
@@ -2861,7 +2891,9 @@ export async function connectRdpTab(tab: Tab): Promise<void> {
         saveSecret = a.save;
       } catch (e) {
         tab.lastError = errorText(e);
-        toast(tr("session.labeledError", { label: tab.title, error: tab.lastError }), "error");
+        const message = tr("session.labeledError", { label: tab.title, error: tab.lastError });
+        toast(message, "error");
+        noteTabError(tab.id, message);
         connId = null;
         break;
       }
@@ -2926,7 +2958,13 @@ function registerSsh(connId: string, label: string, profileId: string | null): b
     return false;
   }
   app.connections[connId] = { label, profileId, status: "connected", ...(kex ? { kex } : {}) };
-  for (const w of connWarnings.get(connId) ?? []) showWarning(w, label, profileId);
+  for (const w of connWarnings.get(connId) ?? []) {
+    // The same profile reconnecting doesn't repeat a warning already shown this session
+    const seen = `${profileId ?? label}|${w}`;
+    if (shownWarnings.has(seen)) continue;
+    shownWarnings.add(seen);
+    showWarning(w, label, profileId);
+  }
   connWarnings.delete(connId);
   return true;
 }
@@ -2956,7 +2994,7 @@ function attachConn(tab: Tab, connId: string, profileId: string | null): boolean
     rebindConn(old, connId);
     releaseConn(old);
   }
-  startSavedTunnels(tab, connId);
+  void startSavedTunnels(tab, connId);
   return true;
 }
 
@@ -3034,6 +3072,8 @@ async function autoReconnectPaneConn(oldConnId: string, profileId: string, lostM
 
 /** Connect warnings wait here until the connection is registered (the label is known then) */
 const connWarnings = new Map<string, string[]>();
+/** Connect warnings already shown, by profile (or label) and warning */
+const shownWarnings = new Set<string>();
 /** Key exchange names wait here the same way */
 const connKex = new Map<string, string>();
 
@@ -3084,8 +3124,7 @@ export function handleSshClosed(e: SshClosedEvent): void {
     ? tr("session.connectionLostReason", { label: c.label, reason: errorText(e.reason) })
     : tr("session.connectionLost", { label: c.label });
   if (e.reason) record("conn.lost", c.label, { target: errorText(e.reason) });
-  toast(lostMsg, "error");
-  notifyDisconnect(c.label, lostMsg);
+  reportLost(c.label, lostMsg);
   // reason null: the user closed it; ones we closed ourselves (releaseConn) are already removed from connections
   if (e.reason === null || !settings.autoReconnect) return;
   // A single tab re-establishes the connection (SSH first, else SFTP); attachConn moves the sharing tabs too
@@ -3101,8 +3140,54 @@ export function handleSshClosed(e: SshClosedEvent): void {
   }
 }
 
+/** Losses of one burst (a network drop) and the toast they share */
+interface LostGroup {
+  lost: { label: string; message: string }[];
+  shown: string;
+  until: number;
+}
+const LOST_BURST_MS = 3_000;
+let lostGroups: LostGroup[] = [];
+
+const shownToast = (g: LostGroup) => toasts.find((x) => x.kind === "error" && x.message === g.shown);
+const lostText = (g: LostGroup) =>
+  g.lost.length === 1
+    ? g.lost[0].message
+    : tr("session.labeledError", {
+        label: tr("session.connectionsLost", { count: g.lost.length }),
+        error: g.lost.map((l) => l.label).join(", "),
+      });
+
+/**
+ * A lost connection: losses less than 3 s apart share one error toast ("N connections lost: a, b") and one OS
+ * notification. The toast text changes in place, so History keeps one alert per burst (plus its conn.lost records).
+ */
+function reportLost(label: string, message: string): void {
+  notifyDisconnect(label, message);
+  const now = Date.now();
+  lostGroups = lostGroups.filter((g) => shownToast(g));
+  const g = lostGroups.at(-1);
+  const x = g && now < g.until ? shownToast(g) : undefined;
+  if (g && x) {
+    g.lost.push({ label, message });
+    g.until = now + LOST_BURST_MS;
+    x.message = g.shown = lostText(g);
+  } else {
+    lostGroups.push({ lost: [{ label, message }], shown: message, until: now + LOST_BURST_MS });
+    toast(message, "error");
+  }
+}
+
 /** A reconnect that worked takes back its "connection lost" error (errors stay until dismissed) */
 function dropLostToast(message: string): void {
+  const g = lostGroups.find((g) => g.lost.some((l) => l.message === message));
+  if (g && g.lost.length > 1) {
+    g.lost.splice(g.lost.findIndex((l) => l.message === message), 1);
+    const x = shownToast(g);
+    if (x) x.message = g.shown = lostText(g);
+    return;
+  }
+  if (g) lostGroups = lostGroups.filter((other) => other !== g);
   for (const x of toasts.filter((x) => x.kind === "error" && x.message === message)) dismiss(x.id);
 }
 

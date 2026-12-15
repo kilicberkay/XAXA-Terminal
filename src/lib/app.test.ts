@@ -2436,28 +2436,31 @@ describe("connection lifecycle", () => {
 });
 
 describe("saved tunnels", () => {
-  it("the profile's tunnels start when an SSH tab connects; not in an SFTP tab; an error is reported", async () => {
+  it("the profile's tunnels start when an SSH tab connects; not in an SFTP tab; failures share one toast", async () => {
     const tunnels = [
       { kind: "local" as const, bindHost: "127.0.0.1", bindPort: 8080, destHost: "db.example", destPort: 5432 },
       { kind: "remote" as const, bindHost: "127.0.0.1", bindPort: 9000, destHost: "localhost", destPort: 3000 },
+      { kind: "local" as const, bindHost: "127.0.0.1", bindPort: 9001, destHost: "localhost", destPort: 3001 },
     ];
     const p = prof("p1", { tunnels });
     a.app.profiles = [p];
     a.io.handlers.forward_start = (x) => {
-      if ((x.spec as { bindPort: number }).bindPort === 9000) throw "err.forward.inUse";
+      if ((x.spec as { bindPort: number }).bindPort >= 9000) throw "Address in use";
       return "f1";
     };
     await sshTab(p, "c1");
     await settle();
     expect(a.io.of("forward_start")).toEqual(tunnels.map((spec) => ({ connId: "c1", spec })));
-    expect(lastToast()?.message).toContain("9000");
+    expect(a.toasts.filter((t) => t.kind === "error").map((t) => t.message)).toEqual([
+      "Saved tunnels on ports 9000, 9001 could not start: Address in use",
+    ]);
 
     a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
     const p2 = prof("p2", { tunnels });
     a.app.profiles = [p, p2];
     await a.openProfile(p2, "sftp");
     await settle();
-    expect(a.io.of("forward_start")).toHaveLength(2);
+    expect(a.io.of("forward_start")).toHaveLength(3);
   });
 });
 
