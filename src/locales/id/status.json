@@ -63,5 +63,7 @@
     "other": "{count} selesai"
   },
   "status.nextDone": "Ke agen selesai berikutnya",
-  "status.agentList": "Semua agen"
+  "status.agentList": "Semua agen",
+  "status.notices": "Notifikasi agen terbaru",
+  "status.noticesClear": "Hapus notifikasi"
 }

@@ -83,5 +83,7 @@
     "other": "منتهٍ: {count}"
   },
   "status.nextDone": "الانتقال إلى الوكيل المنتهي التالي",
-  "status.agentList": "كل الوكلاء"
+  "status.agentList": "كل الوكلاء",
+  "status.notices": "إشعارات الوكلاء الأخيرة",
+  "status.noticesClear": "مسح الإشعارات"
 }

@@ -75,5 +75,7 @@
     "other": "{count} concluídos"
   },
   "status.nextDone": "Ir para o próximo agente concluído",
-  "status.agentList": "Todos os agentes"
+  "status.agentList": "Todos os agentes",
+  "status.notices": "Notificações recentes de agentes",
+  "status.noticesClear": "Limpar notificações"
 }

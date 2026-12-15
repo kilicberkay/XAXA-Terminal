@@ -68,5 +68,7 @@
     "other": "{count} done"
   },
   "status.nextDone": "Go to the next finished agent",
-  "status.agentList": "All agents"
+  "status.agentList": "All agents",
+  "status.notices": "Recent agent notifications",
+  "status.noticesClear": "Clear notifications"
 }

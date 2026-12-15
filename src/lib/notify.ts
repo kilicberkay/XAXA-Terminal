@@ -1,4 +1,5 @@
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
+import { SvelteMap } from "svelte/reactivity";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { agentName, type AgentState } from "./agentStatus";
 import { app, setTabBell, type Pane, type Tab } from "./app.svelte";
@@ -286,6 +287,20 @@ const AGENT_DEDUPE_MS = 5_000;
 const agentTabAt = new Map<string, number>();
 const agentNotified = (tabId: string, now: number): boolean => now - (agentTabAt.get(tabId) ?? -Infinity) < AGENT_DEDUPE_MS;
 
+/** An agent notification as listed in the status bar: names only, like the notification itself */
+export interface AgentNotice {
+  tabId: string;
+  paneId: string;
+  app: string;
+  tab: string;
+  state: AgentState;
+  at: number;
+}
+export const NOTICES_MAX = 50;
+/** This window's recent agent notifications, oldest first; in memory only (gone with the window, never saved) */
+export const agentNotices = new SvelteMap<number, AgentNotice>();
+let noticeSeq = 0;
+
 /** What each notified state says, alone and in a burst; working and idle never notify */
 const AGENT_TEXT: Partial<Record<AgentState, [one: string, many: string]>> = {
   blocked: ["terminal.agentWaiting", "terminal.agentWaitingMany"],
@@ -310,6 +325,8 @@ export function notifyAgent(tab: Tab, pane: Pane, kind: AgentState): void {
   lastAgentAt.set(pane.id, now);
   agentTabAt.set(tab.id, now);
   const name = agentName(pane.agent?.app ?? null) ?? tr("terminal.agentUnknown");
+  agentNotices.set(++noticeSeq, { tabId: tab.id, paneId: pane.id, app: name, tab: tab.title, state: kind, at: now });
+  if (agentNotices.size > NOTICES_MAX) agentNotices.delete(agentNotices.keys().next().value!);
   // A pane closed or answered within the burst wait is no longer news
   const live = () => app.tabs.find((t) => t.id === tab.id)?.panes.find((p) => p.id === pane.id)?.agent?.state === kind;
   sendBurst(`agent:${kind}`, { title: tab.title, body: tr(text[0], { app: name, tab: tab.title }), live }, (count) =>

@@ -29,6 +29,7 @@
   import UpdateNotice from "./UpdateNotice.svelte";
   import { tabWindow } from "../lib/windowRole";
   import { agentName, countAgents } from "../lib/agentStatus";
+  import { agentNotices } from "../lib/notify";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import StatusDot from "./StatusDot.svelte";
 
@@ -55,10 +56,10 @@
     return { target: toolbar ? null : paneTarget(tab, pane), recording: !!pane?.logging };
   });
   /** The open popup menu and the button that opened it (focus returns there) */
-  let menu = $state<{ x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
-  function openMenu(el: HTMLElement, items: MenuItem[]): void {
+  let menu = $state<{ kind: "agents" | "notices"; x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
+  function openMenu(kind: "agents" | "notices", el: HTMLElement, items: MenuItem[]): void {
     const r = el.getBoundingClientRect();
-    menu = { x: isRtl() ? r.right : r.left, y: r.top, items, opener: el };
+    menu = { kind, x: isRtl() ? r.right : r.left, y: r.top, items, opener: el };
   }
   const SWATCH = { blocked: "bg-primary-strong", error: "bg-danger-border", working: "bg-info-border", done: "bg-success-border" };
   /** Every agent here, most urgent state first (as the counters), each state after a separator; then the Projects view */
@@ -81,6 +82,27 @@
         });
     items.push({ label: t("settings.shortcutShowProjects"), icon: "folder", sep: true, run: showProjects });
     return items;
+  }
+  /** Recent agent notifications, newest first; one whose pane is gone (closed or moved) can no longer be opened */
+  function noticeItems(): MenuItem[] {
+    const now = Date.now();
+    return [
+      ...[...agentNotices.values()].reverse().map((n): MenuItem => {
+        const tab = app.tabs.find((x) => x.id === n.tabId);
+        const pane = tab?.panes.find((p) => p.id === n.paneId);
+        return {
+          label: `${n.app} · ${n.tab}`,
+          icon: "activity",
+          swatch: SWATCH[n.state as keyof typeof SWATCH],
+          hint: `${t(`status.agent.${n.state}`)} · ${eta(Math.max(0, now - n.at) / 1000)}`,
+          disabled: !pane,
+          run: () => {
+            if (tab && pane) jumpToPane(tab, pane);
+          },
+        };
+      }),
+      { label: t("status.noticesClear"), icon: "trash", sep: true, run: () => agentNotices.clear() },
+    ];
   }
   const zoomPct = $derived(fmtNumber(termFontSize() / settings.fontSize, { style: "percent", maximumFractionDigits: 0 }));
 
@@ -146,11 +168,25 @@
       class="flex h-6 min-w-6 shrink-0 items-center gap-1.5 rounded px-1 tabular-nums hover:bg-wash hover:text-fg"
       aria-label={`${text} · ${t("status.agentList")}`}
       aria-haspopup="menu"
-      aria-expanded={!!menu}
+      aria-expanded={menu?.kind === "agents"}
       title={t("status.agentList")}
-      onclick={(e) => openMenu(e.currentTarget, agentItems())}
+      onclick={(e) => openMenu("agents", e.currentTarget, agentItems())}
     >
       {@render counter("working", text)}
+    </button>
+  {/if}
+  {#if agentNotices.size}
+    {@const text = `${t("status.notices")} (${fmtNumber(agentNotices.size)})`}
+    <button
+      type="button"
+      class="btn-icon size-6 shrink-0"
+      aria-label={text}
+      aria-haspopup="menu"
+      aria-expanded={menu?.kind === "notices"}
+      title={text}
+      onclick={(e) => openMenu("notices", e.currentTarget, noticeItems())}
+    >
+      <Icon name="activity" size={14} />
     </button>
   {/if}
   {#if agents.error}

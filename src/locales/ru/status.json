@@ -87,5 +87,7 @@
     "other": "{count} завершили"
   },
   "status.nextDone": "К следующему завершившему агенту",
-  "status.agentList": "Все агенты"
+  "status.agentList": "Все агенты",
+  "status.notices": "Недавние уведомления агентов",
+  "status.noticesClear": "Очистить уведомления"
 }

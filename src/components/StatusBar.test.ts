@@ -221,6 +221,33 @@ describe("StatusBar", () => {
     vi.mocked(Date.now).mockRestore();
   });
 
+  it("recent agent notifications: newest first, a gone pane cannot be opened, Clear empties the list", async () => {
+    const { agentNotices } = await import("../lib/notify");
+    vi.spyOn(Date, "now").mockReturnValue(600_000);
+    const live = pane({});
+    app.tabs = [tab("api", [live])];
+    agentNotices.set(1, { tabId: "gone", paneId: "x", app: "Codex", tab: "old", state: "error", at: 0 });
+    agentNotices.set(2, { tabId: "api", paneId: live.id, app: "Claude Code", tab: "api", state: "done", at: 540_000 });
+    render(StatusBar);
+    const button = screen.getByRole("button", { name: "Recent agent notifications (2)" });
+    expect(button.getAttribute("aria-haspopup")).toBe("menu");
+    await fireEvent.click(button);
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
+    expect(items.map((i) => [i.textContent?.replace(/\s+/g, " ").trim(), (i as HTMLButtonElement).disabled])).toEqual([
+      ["Claude Code · api Done · 1m", false],
+      ["Codex · old Error · 10m", true],
+      ["Clear notifications", false],
+    ]);
+    await fireEvent.click(items[0]);
+    expect(jumpToPane).toHaveBeenLastCalledWith(app.tabs[0], live);
+    await fireEvent.click(button);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Clear notifications" }));
+    expect(agentNotices.size).toBe(0);
+    await tick();
+    expect(screen.queryByRole("button", { name: /Recent agent notifications/ })).toBeNull();
+    vi.mocked(Date.now).mockRestore();
+  });
+
   it("with motion turned off in settings the working dot is still", async () => {
     settings.animateStatus = false;
     try {

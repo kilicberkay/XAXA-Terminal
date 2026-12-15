@@ -458,6 +458,31 @@ describe("agent notifications", () => {
     }
   });
 
+  it("each notification is listed (names only, never the message), the last NOTICES_MAX of them", async () => {
+    vi.useFakeTimers({ now: 100_000 });
+    try {
+      m.agentNotices.clear();
+      const { tab, pane } = agentTab("api-gateway", "claude-code", "rm -rf /srv/data?");
+      vi.mocked(document.hasFocus).mockReturnValue(true);
+      m.notifyAgent(tab, pane, "blocked"); // in the foreground nothing is sent or listed
+      vi.mocked(document.hasFocus).mockReturnValue(false);
+      m.notifyAgent(tab, pane, "blocked");
+      expect([...m.agentNotices.values()]).toEqual([
+        { tabId: tab.id, paneId: pane.id, app: "Claude Code", tab: "api-gateway", state: "blocked", at: 100_000 },
+      ]);
+      expect(JSON.stringify([...m.agentNotices.values()])).not.toContain("rm -rf");
+      for (let i = 0; i < m.NOTICES_MAX + 5; i++) {
+        vi.advanceTimersByTime(5_000);
+        m.notifyAgent(tab, pane, "blocked");
+      }
+      expect(m.agentNotices.size).toBe(m.NOTICES_MAX);
+      expect([...m.agentNotices.values()][0].at).toBe(100_000 + 6 * 5_000);
+    } finally {
+      m.agentNotices.clear();
+      vi.useRealTimers();
+    }
+  });
+
   it("a muted tab does not notify: agent, bell, OSC 9/777 and the taskbar flash are all silent", async () => {
     vi.useFakeTimers({ now: 100_000 });
     try {

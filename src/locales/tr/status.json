@@ -63,5 +63,7 @@
     "other": "{count} bitti"
   },
   "status.nextDone": "Sıradaki bitene git",
-  "status.agentList": "Tüm agent'lar"
+  "status.agentList": "Tüm agent'lar",
+  "status.notices": "Son agent bildirimleri",
+  "status.noticesClear": "Bildirimleri temizle"
 }
