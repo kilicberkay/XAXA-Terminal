@@ -2171,7 +2171,7 @@ function resetPane(p: Pane): void {
   p.termId = null;
   p.progress = null;
   p.cwd = null;
-  p.localCwd = null;
+  // localCwd stays: the new shell opens in the last folder (falls back to home if it is gone)
   p.remoteHost = null;
   p.exited = false;
   p.exitCode = null;
