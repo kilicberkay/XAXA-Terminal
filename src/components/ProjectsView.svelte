@@ -1,10 +1,13 @@
 <script lang="ts">
   import type { AgentState, PaneAgent } from "../lib/agentStatus";
   import { agentName as appName, rollUp } from "../lib/agentStatus";
+  import { PROFILE_COLORS } from "../lib/api";
   import {
     activeTab,
     app,
+    COLOR_CLASS,
     focusNextAgent,
+    isPaneMuted,
     jumpToPane,
     movablePane,
     movePaneToTab,
@@ -13,15 +16,27 @@
     otherWaiting,
     paneLabel,
     readStore,
+    setPaneMuted,
     writeStore,
     type Pane,
     type PaneDrop,
     type Tab,
   } from "../lib/app.svelte";
   import { fold } from "../lib/fold";
-  import { isRtl, locale, t } from "../lib/i18n.svelte";
-  import { folderHead, groupProjects, mixedTabs, projectTab, separateTab, shellDistro, type Project } from "../lib/projects.svelte";
-  import { keyHint, keyLabel, shortcut } from "../lib/settings.svelte";
+  import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
+  import {
+    folderHead,
+    groupProjects,
+    mixedTabs,
+    paneContextName,
+    projectColor,
+    projectTab,
+    separateTab,
+    setProjectColor,
+    shellDistro,
+    type Project,
+  } from "../lib/projects.svelte";
+  import { keyHint, keyLabel, settings, shortcut } from "../lib/settings.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import DragChip from "./DragChip.svelte";
   import GitChangesBadge from "./GitChangesBadge.svelte";
@@ -44,13 +59,16 @@
   };
 
   let filter = $state("");
+  let statusFilter = $state<"working" | "blocked" | "error" | null>(null);
   let collapsed = $state<Record<string, true>>(loadCollapsed());
   let menu = $state<{ x: number; y: number; items: MenuItem[]; trigger: HTMLElement | null } | null>(null);
   let root = $state<HTMLElement>();
-  // One ticker for every "2 min ago"
+  const tabs = $derived(app.order.map((id) => app.tabs.find((x) => x.id === id)).filter((x): x is Tab => !!x));
+  // Live 1s ticker while any agent is working or waiting; 30s otherwise for "2 min ago"
   let now = $state(Date.now());
+  const hasLiveTimer = $derived(tabs.some((tab) => tab.panes.some((p) => p.agent?.state === "working" || p.agent?.state === "blocked")));
   $effect(() => {
-    const tick = setInterval(() => (now = Date.now()), 30_000);
+    const tick = setInterval(() => (now = Date.now()), hasLiveTimer ? 1_000 : 30_000);
     return () => clearInterval(tick);
   });
   const rtf = $derived(new Intl.RelativeTimeFormat(locale(), { numeric: "auto" }));
@@ -61,8 +79,20 @@
     if (Math.abs(s) < 86400) return rtf.format(Math.round(s / 3600), "hour");
     return rtf.format(Math.round(s / 86400), "day");
   }
+  const unit = (n: number, u: "second" | "minute" | "hour") => fmtNumber(n, { style: "unit", unit: u, unitDisplay: "narrow" });
+  function elapsed(since: number): string {
+    const s = Math.max(0, Math.floor((now - since) / 1000));
+    if (s < 60) return unit(s, "second");
+    if (s < 3600) return unit(Math.floor(s / 60), "minute");
+    return unit(Math.floor(s / 3600), "hour");
+  }
+  const FILTER_CHIPS = [
+    { state: "working" as const, dot: "bg-info-border" },
+    { state: "blocked" as const, dot: "bg-primary-strong" },
+    { state: "error" as const, dot: "bg-danger-border" },
+  ];
+  const hasFilter = $derived(!!filter.trim() || statusFilter !== null);
 
-  const tabs = $derived(app.order.map((id) => app.tabs.find((x) => x.id === id)).filter((x): x is Tab => !!x));
   // Longest waiting first
   const waiting = $derived(
     tabs
@@ -84,10 +114,13 @@
   /** A filter keeps projects whose name or branch matches, else the panes of matching tabs and the matching agents */
   function filtered(list: Project[]): Project[] {
     const q = fold(filter.trim());
-    if (!q) return list;
+    const sf = statusFilter;
+    if (!q && !sf) return list;
     return list.flatMap((g) => {
-      if (fold(`${g.name} ${g.branch ?? ""}`).includes(q)) return [g];
-      const rows = g.rows.filter(
+      const statusRows = sf ? g.rows.filter(({ pane }) => pane.agent?.state === sf) : g.rows;
+      if (!statusRows.length) return [];
+      if (!q || fold(`${g.name} ${g.branch ?? ""}`).includes(q)) return [{ ...g, rows: statusRows }];
+      const rows = statusRows.filter(
         ({ tab, pane }) =>
           fold(tab.title).includes(q) ||
           (pane.agent && fold(`${agentName(tab, pane)} ${statusText(pane.agent)} ${t(`status.agent.${pane.agent.state}`)}`).includes(q)),
@@ -147,8 +180,8 @@
   }
 
   function projectMenu(g: Project): MenuItem[] {
-    const groupTabs = [...new Set(g.rows.map((r) => r.tab))];
-    const muted = groupTabs.every((tab) => tab.muted);
+    const muted = g.rows.every((r) => isPaneMuted(r.tab, r.pane));
+    const currentColor = projectColor(g.key) ?? null;
     return [
       ...(g.cwd
         ? [
@@ -162,8 +195,32 @@
         icon: "volume-x",
         checked: muted,
         toggle: true,
-        run: () => groupTabs.forEach((tab) => (tab.muted = !muted)),
+        run: () => {
+          for (const { tab, pane } of g.rows) {
+            if (muted && tab.muted) tab.muted = false;
+            setPaneMuted(pane, !muted);
+          }
+        },
       },
+      ...(g.cwd
+        ? [
+            {
+              label: t("profile.color"),
+              icon: "palette",
+              sep: true,
+              children: [
+                { label: t("tabMenu.colorDefault"), icon: "x", checked: currentColor === null, run: () => setProjectColor(g.key, null) },
+                ...PROFILE_COLORS.map((c): MenuItem => ({
+                  label: t(`profile.color_${c}`),
+                  icon: "dot",
+                  swatch: COLOR_CLASS[c],
+                  checked: currentColor === c,
+                  run: () => setProjectColor(g.key, c),
+                })),
+              ],
+            } satisfies MenuItem,
+          ]
+        : []),
       ...gitMenu(g),
     ];
   }
@@ -171,6 +228,7 @@
   function tabMenu(g: Project, tab: Tab, pane: Pane): MenuItem[] {
     const movable = movablePane(tab, pane);
     const mixed = movable && !!g.cwd && mixedTabs(whole(g), grouped.projects).includes(tab);
+    const muted = isPaneMuted(tab, pane);
     return [
       { label: t("sidebar.show"), icon: "eye", run: () => jumpToPane(tab, pane) },
       { label: t("sidebar.showOnly"), icon: "maximize", run: () => jumpToPane(tab, pane, true) },
@@ -183,9 +241,12 @@
       {
         label: t("sidebar.muteAgent"),
         icon: "volume-x",
-        checked: !!tab.muted,
+        checked: muted,
         toggle: true,
-        run: () => (tab.muted = !tab.muted),
+        run: () => {
+          if (muted && tab.muted) tab.muted = false;
+          setPaneMuted(pane, !muted);
+        },
       },
     ];
   }
@@ -220,7 +281,7 @@
       menuAt(projectMenu(g), e.currentTarget);
     } else if (!expandable) {
       return;
-    } else if (e.key === back && expanded && !filter.trim()) {
+    } else if (e.key === back && expanded && !hasFilter) {
       e.preventDefault();
       setCollapsed(g.key, true);
     } else if (e.key === forward && !expanded) {
@@ -342,10 +403,11 @@
   {@const agents = g.rows.filter((r) => r.pane.agent)}
   <!-- Every terminal has a row: a group unfolds when it has an agent or more than one pane -->
   {@const expandable = agents.length > 0 || g.rows.length > 1}
-  {@const expanded = expandable && (!!filter.trim() || !collapsed[g.key])}
+  {@const expanded = expandable && (hasFilter || !collapsed[g.key])}
   {@const rolled = !expanded || agents.length > 1 ? rollUp(g.rows.map((r) => r.pane.agent?.state)) : null}
   {@const names = agents.map(({ tab, pane }) => agentName(tab, pane))}
-  {@const muted = g.rows.every((r) => r.tab.muted)}
+  {@const muted = g.rows.every((r) => isPaneMuted(r.tab, r.pane))}
+  {@const projColor = projectColor(g.key)}
   {@const mixed = g.cwd ? mixedTabs(whole(g), grouped.projects) : []}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
@@ -377,8 +439,13 @@
     >
       {#if rolled}
         <StatusDot state={rolled} animate={false} />
+      {:else if projColor}
+        <span class="size-2 shrink-0 rounded-full {COLOR_CLASS[projColor]}" data-project-color={projColor} aria-hidden="true"></span>
       {:else}
         <span class="size-2.5 shrink-0" aria-hidden="true"></span>
+      {/if}
+      {#if rolled && projColor}
+        <span class="size-1.5 shrink-0 rounded-full {COLOR_CLASS[projColor]}" data-project-color={projColor} aria-hidden="true"></span>
       {/if}
       <!-- The name has priority: the branch chip truncates first -->
       <span class="truncate text-[13px] font-medium text-fg {g.branch && !narrow ? 'max-w-[65%] shrink-0' : 'shrink'}">
@@ -456,11 +523,12 @@
             : !narrow && tab.title !== g.name
               ? t("sidebar.tabMeta", { title: tab.title })
               : null}
+        {@const rowMuted = isPaneMuted(tab, pane)}
         <li>
           <!-- A click shows only this terminal; dragged, it moves (shell running) to a pane, project or new tab -->
           <button
             type="button"
-            class="flex w-full min-w-0 items-start gap-1.5 rounded-md py-0.5 pe-2 ps-6 text-start hover:bg-wash focus-visible:-outline-offset-2 {app.activeId ===
+            class="relative flex w-full min-w-0 items-start gap-1.5 rounded-md py-0.5 pe-2 ps-6 text-start hover:bg-wash focus-visible:-outline-offset-2 {app.activeId ===
               tab.id && tab.focusedPane === pane.id
               ? 'bg-wash'
               : ''}"
@@ -480,16 +548,28 @@
                 <StatusDot state={agent.state} kind={agent.kind} source={agent.source} />
               </span>
               <span class="min-w-0 flex-1">
-                <span class="flex items-baseline gap-1.5">
+                <span class="flex items-center gap-1.5">
                   <span class="truncate text-[13px] leading-5 text-fg {meta ? 'max-w-[60%] shrink-0' : 'min-w-0 flex-1'}">{names[i]}</span>
                   {#if meta}
                     <span class="min-w-0 truncate text-[11px] text-muted">{meta}</span>
+                  {/if}
+                  {#if pane.unread}
+                    <span class="ms-auto size-1.5 shrink-0 rounded-full bg-primary-500" data-unread-dot title={t("sidebar.unread")}></span>
+                    <span class="sr-only">{t("sidebar.unread")}</span>
+                  {/if}
+                  {#if rowMuted && !muted}
+                    <span class="shrink-0 text-muted {pane.unread ? '' : 'ms-auto'}" data-pane-muted title={t("sidebar.muted")}>
+                      <Icon name="volume-x" size={11} />
+                      <span class="sr-only">{t("sidebar.muted")}</span>
+                    </span>
                   {/if}
                 </span>
                 {#if !narrow}
                   <span class="block truncate text-[11px] leading-4">
                     <span class={TEXT[agent.state]} aria-hidden="true">{statusText(agent)}</span>
-                    {#if agent.state === "done" || agent.state === "error"}
+                    {#if agent.state === "working" || agent.state === "blocked"}
+                      <span class="text-muted tabular-nums" data-elapsed>· {elapsed(agent.since)}</span>
+                    {:else if agent.state === "done" || agent.state === "error"}
                       <span class="text-muted">· {ago(agent.since)}</span>
                     {/if}
                     {#if agent.msg}
@@ -498,11 +578,29 @@
                   </span>
                 {/if}
               </span>
+              {#if agent.state === "working"}
+                <span
+                  class="pointer-events-none absolute inset-x-6 bottom-0 h-0.5 overflow-hidden rounded-full bg-info-border/15"
+                  role="progressbar"
+                  aria-label={t("status.agent.working")}
+                  data-agent-progress
+                >
+                  <span
+                    class="block h-full rounded-full bg-info-border/70 {settings.animateStatus ? 'agent-progress-move w-1/3' : 'w-full opacity-50'}"
+                  ></span>
+                </span>
+              {/if}
             {:else}
               <span class="flex h-5 shrink-0 items-center text-muted" data-plain-row>
                 <Icon name="terminal" size={12} />
               </span>
               <span class="min-w-0 flex-1 truncate text-[13px] leading-5 text-fg">{paneLabel(tab, pane)}</span>
+              {#if rowMuted && !muted}
+                <span class="flex h-5 shrink-0 items-center text-muted" data-pane-muted title={t("sidebar.muted")}>
+                  <Icon name="volume-x" size={11} />
+                  <span class="sr-only">{t("sidebar.muted")}</span>
+                </span>
+              {/if}
             {/if}
           </button>
         </li>
@@ -524,6 +622,23 @@
         title={t("sidebar.filterProjects")}
         bind:value={filter}
       />
+    </div>
+    <div class="mt-1.5 flex flex-wrap items-center gap-1" role="group" aria-label={t("sidebar.filterStatus")}>
+      {#each FILTER_CHIPS as chip (chip.state)}
+        {@const active = statusFilter === chip.state}
+        <button
+          type="button"
+          class="inline-flex h-5 items-center gap-1 rounded-full border px-2 text-[11px] transition-colors {active
+            ? 'border-primary-500/40 bg-accent-soft font-medium text-fg'
+            : 'border-line bg-transparent text-muted hover:bg-wash hover:text-fg'}"
+          aria-pressed={active}
+          data-status-filter={chip.state}
+          onclick={() => (statusFilter = active ? null : chip.state)}
+        >
+          <span class="size-1.5 shrink-0 rounded-full {chip.dot}" aria-hidden="true"></span>
+          <span>{t(`status.agent.${chip.state}`)}</span>
+        </button>
+      {/each}
     </div>
   </div>
 
@@ -551,7 +666,7 @@
               <StatusDot state="blocked" kind={pane.agent?.kind} animate={false} />
               <span class="min-w-0 flex-1 truncate text-start">
                 {agentName(tab, pane)}
-                <span class="text-muted">· {tab.title}</span>
+                <span class="text-muted">· {paneContextName(tab, pane)}</span>
               </span>
               {#if pane.agent?.kind}
                 <span class="shrink-0 text-xs text-muted" aria-hidden="true">{t(`sidebar.reason.${pane.agent.kind}`)}</span>
@@ -604,10 +719,10 @@
           {@render group(g)}
         {/each}
       {/if}
-      {#if filter.trim() && !projects.length && !other.length}
+      {#if hasFilter && !projects.length && !other.length}
         <p class="empty">{t("sidebar.noTabMatch")}</p>
       {/if}
-      {#if grouped.unknownCwd && !filter.trim()}
+      {#if grouped.unknownCwd && !hasFilter}
         <p class="mt-2 flex gap-1.5 px-1.5 text-xs text-muted">
           <Icon name="info" size={12} class="mt-0.5 shrink-0" />{t("sidebar.cwdHint")}
         </p>
@@ -642,3 +757,24 @@
     }}
   />
 {/if}
+
+<style>
+  .agent-progress-move {
+    animation: agent-indeterminate 1.6s ease-in-out infinite;
+  }
+  @keyframes agent-indeterminate {
+    0% {
+      transform: translateX(-100%);
+    }
+    100% {
+      transform: translateX(300%);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .agent-progress-move {
+      animation: none;
+      width: 100%;
+      opacity: 0.5;
+    }
+  }
+</style>

@@ -248,6 +248,50 @@ describe("StatusBar", () => {
     vi.mocked(Date.now).mockRestore();
   });
 
+  it("agent list popover is openable when only waiting, done, or error agents exist and shows project names", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(300_000);
+    const agent = (state: "blocked" | "error" | "done", app: string | null, since: number) => ({ app, state, since, source: "osc7501" as const });
+    const p1 = pane({ localCwd: "/home/user/xaxa-terminal", agent: agent("blocked", "claude-code", 240_000) });
+    const p2 = pane({ localCwd: "/home/user/backend", agent: agent("done", "codex", 180_000) });
+    const t1 = tab("zsh", [p1]);
+    t1.kind = "local";
+    const t2 = tab("bash", [p2]);
+    t2.kind = "local";
+    app.tabs = [t1, t2];
+    app.order = ["zsh", "bash"];
+    render(StatusBar);
+    const trigger = screen.getByRole("button", { name: "All agents" });
+    expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
+    await fireEvent.click(trigger);
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
+    expect(items.map((i) => i.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+      "Claude Code · xaxa-terminal Waiting · 1m",
+      "Codex · backend Done · 2m",
+      "Show projects",
+    ]);
+    await fireEvent.click(items[0]);
+    expect(jumpToPane).toHaveBeenLastCalledWith(t1, p1);
+    vi.mocked(Date.now).mockRestore();
+  });
+
+  it("notification history dynamically finds a pane that moved to another tab", async () => {
+    const { agentNotices } = await import("../lib/notify");
+    vi.spyOn(Date, "now").mockReturnValue(600_000);
+    const moved = pane({});
+    const newTab = tab("new-tab", [moved]);
+    app.tabs = [newTab];
+    // History entry still holds the old tabId from before the pane moved
+    agentNotices.set(1, { tabId: "old-tab", paneId: moved.id, app: "Claude Code", tab: "xaxa-terminal", state: "done", at: 540_000 });
+    render(StatusBar);
+    await fireEvent.click(screen.getByRole("button", { name: "Recent agent notifications (1)" }));
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
+    expect((items[0] as HTMLButtonElement).disabled).toBe(false);
+    await fireEvent.click(items[0]);
+    expect(jumpToPane).toHaveBeenLastCalledWith(newTab, moved);
+    agentNotices.clear();
+    vi.mocked(Date.now).mockRestore();
+  });
+
   it("with motion turned off in settings the working dot is still", async () => {
     settings.animateStatus = false;
     try {

@@ -109,7 +109,7 @@
     type OverwritePolicy,
   } from "../lib/settings.svelte";
   import { extractRemotePath, isLocalHost, isPlainWsl, localCwd, osc7Host, parseOsc7, parseOsc99, parseOscProgress, windowsCwd } from "../lib/shell";
-  import { loadLocalHost, localHost, refreshHead, resumeClaude, setCwdHost, setCwdState, shellDistro } from "../lib/projects.svelte";
+  import { loadLocalHost, localHost, paneContextName, refreshHead, resumeClaude, setCwdHost, setCwdState, shellDistro } from "../lib/projects.svelte";
   import { schemeBackground, terminalTheme } from "../lib/terminalTheme";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
   import { isRtl, t, t as tr } from "../lib/i18n.svelte";
@@ -1012,12 +1012,12 @@
         // paths); ignore 9;9 once the shell reports OSC 7 if that turns up.
         else if (dir !== undefined) {
           if (tracksCwd && isWindows && shellDistro(shellId) === null) reportLocalCwd(dir);
-        } else if (data && !/^\d+;/.test(data)) notifyOsc(tab.id, tab.title, "", data);
+        } else if (data && !/^\d+;/.test(data)) notifyOsc(tab.id, paneContextName(tab, pane), "", data, pane.id);
         return true;
       });
       t.parser.registerOscHandler(777, (data) => {
         const [kind, title = "", ...body] = data.split(";");
-        if (kind === "notify") notifyOsc(tab.id, tab.title, title, body.join(";"));
+        if (kind === "notify") notifyOsc(tab.id, paneContextName(tab, pane), title, body.join(";"), pane.id);
         return true;
       });
       // OSC 7501 (Program Status Protocol): agents such as Claude Code and Codex report idle/working/blocked/done/error.
@@ -1111,7 +1111,7 @@
                 exitCode !== null && exitCode !== 0
                   ? tr("terminal.commandFailed", { code: exitCode })
                   : tr("terminal.commandDone");
-              notifyCommandDone(tab.id, tab.title, exitCode, body);
+              notifyCommandDone(tab.id, paneContextName(tab, pane), exitCode, body);
             }
           }
           cmdStart = null;
@@ -1135,9 +1135,9 @@
       t.onLineFeed?.(updateScrolled);
       t.onBell?.(() => {
         if (app.activeId !== tab.id) setTabBell(tab, true);
-        notifyBell(tab.id, tab.title, bellBody);
+        notifyBell(tab.id, paneContextName(tab, pane), bellBody, pane.id);
         if (!bellAudible(tab.id)) return;
-        flashOnBell(tab.id);
+        flashOnBell(tab.id, pane.id);
         if (settings.bellStyle === "visual" && host) {
           host.classList.add("ring-2", "ring-primary-500/70", "ring-inset");
           setTimeout(() => host?.classList.remove("ring-2", "ring-primary-500/70", "ring-inset"), 180);

@@ -574,6 +574,25 @@ describe("TabBar — overflow and rename request", () => {
     expect(input.value).toBe("web-1");
     expect(app.renameId).toBeNull();
   });
+
+  it("local tab in a project displays project name and project color accent, while respecting manual rename", async () => {
+    const { setProjectColor, resetProjectColors, resetHeads } = await import("../lib/projects.svelte");
+    localStorage.clear();
+    resetHeads();
+    resetProjectColors();
+    app.tabs[0].panes[0].localCwd = "/home/user/xaxa-terminal";
+    setProjectColor("\n/home/user/xaxa-terminal", "blue");
+    render(TabBar);
+    await flush();
+    const group = tabGroup("xaxa-terminal");
+    expect(group.querySelector("[data-tab-color='blue']")).not.toBeNull();
+    // Manual rename takes precedence over project name
+    app.tabs[0].title = "Custom Name";
+    app.tabs[0].renamed = true;
+    await flush();
+    expect(tabGroup("Custom Name")).not.toBeNull();
+    setProjectColor("\n/home/user/xaxa-terminal", null);
+  });
 });
 
 describe("TabBar — accessibility", () => {

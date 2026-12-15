@@ -181,5 +181,7 @@
   "sidebar.dropBeside": "Bu terminalin yanına",
   "sidebar.dropBelow": "Bu terminalin altına",
   "sidebar.dropToProject": "{name} projesine",
-  "sidebar.dropNewTab": "Yeni bir sekmeye"
+  "sidebar.dropNewTab": "Yeni bir sekmeye",
+  "sidebar.unread": "Okunmamış etkinlik",
+  "sidebar.filterStatus": "Duruma göre filtrele"
 }

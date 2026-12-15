@@ -1,7 +1,9 @@
 // Projects view: panes grouped by the git repository (or plain folder) their local shell is in
 import { createSubscriber } from "svelte/reactivity";
-import { api, type GitChangeSummary, type GitHead } from "./api";
-import { isLocalPane, movePaneToTab, paneShell, paneTarget, type Pane, type Tab } from "./app.svelte";
+import { api, PROFILE_COLORS, type GitChangeSummary, type GitHead, type ProfileColor } from "./api";
+import { focusedPane, isLocalPane, movePaneToTab, paneShell, paneTarget, readStore, writeStore, type Pane, type Tab } from "./app.svelte";
+import { registerRootLookup } from "./projectContext";
+import { settings } from "./settings.svelte";
 import { isPlainWsl, windowsCwd } from "./shell";
 import { errorText, toast } from "./toast.svelte";
 
@@ -153,6 +155,80 @@ export function resetHeads(): void {
   for (const t of timers.values()) clearTimeout(t);
   for (const m of [roots, heads, lastAt, latest, timers, changes, changesBusy]) m.clear();
   shownAt = -Infinity;
+}
+
+registerRootLookup((cwd, distro) => folderHead(cwd, distro)?.root ?? null);
+
+// ---- Project identity & persisted project colors ----
+
+const PROJECT_COLORS_KEY = "xaxa.projectColors";
+const VALID_COLORS = new Set<string>(PROFILE_COLORS);
+
+function loadProjectColors(): Record<string, ProfileColor> {
+  try {
+    const raw: unknown = JSON.parse(readStore(PROJECT_COLORS_KEY) ?? "{}");
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const out: Record<string, ProfileColor> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v === "string" && VALID_COLORS.has(v)) out[k] = v as ProfileColor;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+let projectColors = $state<Record<string, ProfileColor>>(loadProjectColors());
+
+/** Persisted accent color assigned to a project key; undefined if default */
+export function projectColor(projectKey: string | null | undefined): ProfileColor | undefined {
+  return projectKey ? projectColors[projectKey] : undefined;
+}
+
+/** Assign or clear (null) a subtle accent color for a project, persisted in localStorage */
+export function setProjectColor(projectKey: string, color: ProfileColor | null): void {
+  if (!projectKey || projectKey.startsWith("tab:")) return;
+  if (color) projectColors[projectKey] = color;
+  else delete projectColors[projectKey];
+  const entries = Object.entries(projectColors).slice(-CACHE_MAX);
+  writeStore(PROJECT_COLORS_KEY, entries.length ? JSON.stringify(Object.fromEntries(entries)) : null);
+}
+
+/** Tests: reload project colors from storage */
+export function resetProjectColors(): void {
+  projectColors = loadProjectColors();
+}
+
+/**
+ * Project identity (stable key, display name, root folder) for a local pane, using its cached git root
+ * or localCwd. Reactive to git root resolution. Returns null for remote panes or panes without a folder.
+ */
+export function paneProject(tab: Tab, pane: Pane | undefined): { key: string; name: string; cwd: string } | null {
+  if (!pane || !isLocalPane(tab, pane) || !pane.localCwd || pane.remoteHost) return null;
+  const shell = paneShell(tab, pane);
+  if (isPlainWsl(shell)) return null;
+  const distro = shellDistro(shell);
+  const head = folderHead(pane.localCwd, distro);
+  const dir = head?.root ?? pane.localCwd;
+  return { key: key(dir, distro), name: parts(dir).at(-1) ?? dir, cwd: dir };
+}
+
+/** Display context name for a pane: its project name when it belongs to a project, otherwise the tab title */
+export function paneContextName(tab: Tab, pane: Pane | undefined): string {
+  return paneProject(tab, pane)?.name ?? tab.title;
+}
+
+/** Display title for a tab: respects manual rename and programTabTitle, otherwise uses its project name when in a project */
+export function tabDisplayTitle(tab: Tab): string {
+  if (tab.renamed) return tab.title;
+  const pane = focusedPane(tab) ?? tab.panes[0];
+  if (settings.programTabTitle && pane?.termTitle) return tab.title;
+  return paneProject(tab, pane)?.name ?? tab.title;
+}
+
+/** Accent color of the tab's active project (if any) */
+export function tabProjectColor(tab: Tab): ProfileColor | undefined {
+  return projectColor(paneProject(tab, focusedPane(tab) ?? tab.panes[0])?.key);
 }
 
 let hostName = "";

@@ -30,6 +30,7 @@
   import { tabWindow } from "../lib/windowRole";
   import { agentName, countAgents } from "../lib/agentStatus";
   import { agentNotices } from "../lib/notify";
+  import { paneContextName } from "../lib/projects.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import StatusDot from "./StatusDot.svelte";
 
@@ -45,6 +46,7 @@
   const agents = $derived(countAgents(app.tabs));
   // As the sidebar's Projects badge: waiting agents in tab windows count too
   const waiting = $derived(agents.blocked + otherWaiting());
+  const hasAnyAgent = $derived(agents.blocked + agents.working + agents.error + agents.done + agents.idle > 0);
   const scope = $derived(app.multiExec ? broadcastScope() : null);
   /** The active tab's focused session: where it runs and whether it is recorded */
   const session = $derived.by(() => {
@@ -61,7 +63,7 @@
     const r = el.getBoundingClientRect();
     menu = { kind, x: isRtl() ? r.right : r.left, y: r.top, items, opener: el };
   }
-  const SWATCH = { blocked: "bg-primary-strong", error: "bg-danger-border", working: "bg-info-border", done: "bg-success-border" };
+  const SWATCH = { blocked: "bg-primary-strong", error: "bg-danger-border", working: "bg-info-border", done: "bg-success-border", idle: "bg-muted" };
   /** Every agent here, most urgent state first (as the counters), each state after a separator; then the Projects view */
   function agentItems(): MenuItem[] {
     const rows = app.order.flatMap((id) => {
@@ -70,10 +72,10 @@
     });
     const now = Date.now();
     const items: MenuItem[] = [];
-    for (const state of ["blocked", "error", "working", "done"] as const)
+    for (const state of ["blocked", "error", "working", "done", "idle"] as const)
       for (const [i, { tab, pane }] of rows.filter((r) => r.pane.agent?.state === state).entries())
         items.push({
-          label: `${agentName(pane.agent!.app) ?? paneLabel(tab, pane)} · ${tab.title}`,
+          label: `${agentName(pane.agent!.app) ?? paneLabel(tab, pane)} · ${paneContextName(tab, pane)}`,
           icon: "activity",
           swatch: SWATCH[state],
           hint: `${t(`status.agent.${state}`)} · ${eta(Math.max(0, now - pane.agent!.since) / 1000)}`,
@@ -83,21 +85,31 @@
     items.push({ label: t("settings.shortcutShowProjects"), icon: "folder", sep: true, run: showProjects });
     return items;
   }
-  /** Recent agent notifications, newest first; one whose pane is gone (closed or moved) can no longer be opened */
+  /** Recent agent notifications, newest first; dynamically locates moved panes by paneId across all tabs */
   function noticeItems(): MenuItem[] {
     const now = Date.now();
     return [
       ...[...agentNotices.values()].reverse().map((n): MenuItem => {
-        const tab = app.tabs.find((x) => x.id === n.tabId);
-        const pane = tab?.panes.find((p) => p.id === n.paneId);
+        let targetTab = app.tabs.find((x) => x.id === n.tabId);
+        let targetPane = targetTab?.panes.find((p) => p.id === n.paneId);
+        if (!targetPane) {
+          for (const t of app.tabs) {
+            const p = t.panes.find((x) => x.id === n.paneId);
+            if (p) {
+              targetTab = t;
+              targetPane = p;
+              break;
+            }
+          }
+        }
         return {
           label: `${n.app} · ${n.tab}`,
           icon: "activity",
           swatch: SWATCH[n.state as keyof typeof SWATCH],
           hint: `${t(`status.agent.${n.state}`)} · ${eta(Math.max(0, now - n.at) / 1000)}`,
-          disabled: !pane,
+          disabled: !targetPane,
           run: () => {
-            if (tab && pane) jumpToPane(tab, pane);
+            if (targetTab && targetPane) jumpToPane(targetTab, targetPane);
           },
         };
       }),
@@ -194,6 +206,20 @@
   {/if}
   {#if agents.done}
     {@render jump("done", t("status.agentsDone", { count: agents.done }), t("status.nextDone"))}
+  {/if}
+  {#if hasAnyAgent && !agents.working}
+    <button
+      type="button"
+      class="btn-icon size-6 shrink-0"
+      aria-label={t("status.agentList")}
+      aria-haspopup="menu"
+      aria-expanded={menu?.kind === "agents"}
+      title={t("status.agentList")}
+      data-agent-list-trigger
+      onclick={(e) => openMenu("agents", e.currentTarget, agentItems())}
+    >
+      <Icon name="chevron-up" size={14} />
+    </button>
   {/if}
 
   {#if moving || failed}

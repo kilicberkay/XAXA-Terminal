@@ -2,8 +2,9 @@ import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import { SvelteMap } from "svelte/reactivity";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { agentName, type AgentState } from "./agentStatus";
-import { app, setTabBell, type Pane, type Tab } from "./app.svelte";
+import { app, isLocalPane, paneShell, setTabBell, type Pane, type Tab } from "./app.svelte";
 import { t as tr } from "./i18n.svelte";
+import { resolveProjectName } from "./projectContext";
 import { settings } from "./settings.svelte";
 
 const lastBellAt = new Map<string, number>();
@@ -87,11 +88,17 @@ function sendBurst(kind: string, note: Note, many: (count: number) => string): v
   }, Math.min(BURST_MS, burst.start + BURST_MAX_MS - now));
 }
 
-/** Notifications of the tab are off (Projects view menu) */
-const tabMuted = (tabId: string): boolean => !!app.tabs.find((t) => t.id === tabId)?.muted;
+/** Notifications of the pane (or whole tab) are off (Projects view menu) */
+const paneMuted = (tabId: string, paneId?: string): boolean => {
+  const tab = app.tabs.find((t) => t.id === tabId);
+  if (!tab) return false;
+  if (tab.muted) return true;
+  if (paneId) return !!tab.panes.find((p) => p.id === paneId)?.muted;
+  return tab.panes.length > 0 && tab.panes.every((p) => p.muted);
+};
 
-export function notifyBell(tabId: string, title: string, body: string): void {
-  if (!settings.notifyBell || tabMuted(tabId)) return;
+export function notifyBell(tabId: string, title: string, body: string, paneId?: string): void {
+  if (!settings.notifyBell || paneMuted(tabId, paneId)) return;
   const now = Date.now();
   if (agentNotified(tabId, now)) return;
   const prev = lastBellAt.get(tabId) ?? 0;
@@ -129,8 +136,8 @@ export function bellAudible(tabId: string): boolean {
 }
 
 /** Flashes the taskbar button when a bell rings while the window is in the background */
-export function flashOnBell(tabId: string): void {
-  if (!settings.bellFlash || app.vault !== "unlocked" || inForeground() || tabMuted(tabId)) return;
+export function flashOnBell(tabId: string, paneId?: string): void {
+  if (!settings.bellFlash || app.vault !== "unlocked" || inForeground() || paneMuted(tabId, paneId)) return;
   try {
     void getCurrentWindow().requestUserAttention(UserAttentionType.Informational).catch(() => {});
   } catch {
@@ -258,8 +265,8 @@ const OSC_COOLDOWN_MS = 5_000;
  * A program asked for a notification (OSC 9 / OSC 777). The text comes from the remote side, so the title always
  * names the tab it came from and a tab can send at most one every 5 s.
  */
-export function notifyOsc(tabId: string, tabTitle: string, title: string, body: string): void {
-  if (!settings.notifyOsc || inForeground() || tabMuted(tabId)) return;
+export function notifyOsc(tabId: string, tabTitle: string, title: string, body: string, paneId?: string): void {
+  if (!settings.notifyOsc || inForeground() || paneMuted(tabId, paneId)) return;
   const now = Date.now();
   if (now - (lastOscAt.get(tabId) ?? 0) < OSC_COOLDOWN_MS || agentNotified(tabId, now)) return;
   for (const [id, at] of lastOscAt) if (now - at >= OSC_COOLDOWN_MS) lastOscAt.delete(id);
@@ -315,21 +322,24 @@ const AGENT_TEXT: Partial<Record<AgentState, [one: string, many: string]>> = {
  */
 export function notifyAgent(tab: Tab, pane: Pane, kind: AgentState): void {
   const text = AGENT_TEXT[kind];
-  const enabled = kind === "blocked" ? settings.notifyAgent : settings.notifyAgentDone;
-  if (!text || !enabled || tab.muted || app.vault !== "unlocked" || inForeground()) return;
+  if (!text || app.vault !== "unlocked") return;
   const now = Date.now();
+  const name = agentName(pane.agent?.app ?? null) ?? tr("terminal.agentUnknown");
+  const context = resolveProjectName(isLocalPane(tab, pane), pane.localCwd, pane.remoteHost, paneShell(tab, pane)) ?? tab.title;
+  // Always record into the in-memory notification history, even when OS notification is suppressed (focused, muted, or disabled)
+  agentNotices.set(++noticeSeq, { tabId: tab.id, paneId: pane.id, app: name, tab: context, state: kind, at: now });
+  if (agentNotices.size > NOTICES_MAX) agentNotices.delete(agentNotices.keys().next().value!);
+  const enabled = kind === "blocked" ? settings.notifyAgent : settings.notifyAgentDone;
+  if (!enabled || pane.muted || tab.muted || inForeground()) return;
   if (now - (lastAgentAt.get(pane.id) ?? -Infinity) < AGENT_COOLDOWN_MS) return;
   const recent = (m: Map<string, number>) => now - (m.get(tab.id) ?? -Infinity) < AGENT_DEDUPE_MS;
   if (recent(lastBellAt) || recent(lastOscAt)) return;
   for (const m of [lastAgentAt, agentTabAt]) for (const [id, at] of m) if (now - at >= AGENT_COOLDOWN_MS) m.delete(id);
   lastAgentAt.set(pane.id, now);
   agentTabAt.set(tab.id, now);
-  const name = agentName(pane.agent?.app ?? null) ?? tr("terminal.agentUnknown");
-  agentNotices.set(++noticeSeq, { tabId: tab.id, paneId: pane.id, app: name, tab: tab.title, state: kind, at: now });
-  if (agentNotices.size > NOTICES_MAX) agentNotices.delete(agentNotices.keys().next().value!);
-  // A pane closed or answered within the burst wait is no longer news
-  const live = () => app.tabs.find((t) => t.id === tab.id)?.panes.find((p) => p.id === pane.id)?.agent?.state === kind;
-  sendBurst(`agent:${kind}`, { title: tab.title, body: tr(text[0], { app: name, tab: tab.title }), live }, (count) =>
+  // A pane closed or answered within the burst wait is no longer news (search all tabs in case the pane moved)
+  const live = () => app.tabs.flatMap((t) => t.panes).find((p) => p.id === pane.id)?.agent?.state === kind;
+  sendBurst(`agent:${kind}`, { title: context, body: tr(text[0], { app: name, tab: context }), live }, (count) =>
     tr(text[1], { count }),
   );
   try {

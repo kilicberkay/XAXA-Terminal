@@ -458,27 +458,90 @@ describe("agent notifications", () => {
     }
   });
 
-  it("each notification is listed (names only, never the message), the last NOTICES_MAX of them", async () => {
+  it("each notification is listed (names only, never the message), even when focused or muted, keeping the last NOTICES_MAX", async () => {
     vi.useFakeTimers({ now: 100_000 });
     try {
       m.agentNotices.clear();
       const { tab, pane } = agentTab("api-gateway", "claude-code", "rm -rf /srv/data?");
       vi.mocked(document.hasFocus).mockReturnValue(true);
-      m.notifyAgent(tab, pane, "blocked"); // in the foreground nothing is sent or listed
-      vi.mocked(document.hasFocus).mockReturnValue(false);
-      m.notifyAgent(tab, pane, "blocked");
+      m.notifyAgent(tab, pane, "blocked"); // in the foreground OS notification is suppressed, but history still records it
+      expect(n.send).not.toHaveBeenCalled();
       expect([...m.agentNotices.values()]).toEqual([
         { tabId: tab.id, paneId: pane.id, app: "Claude Code", tab: "api-gateway", state: "blocked", at: 100_000 },
       ]);
+      // Muted pane also records into history without sending an OS notification
+      pane.muted = true;
+      vi.mocked(document.hasFocus).mockReturnValue(false);
+      vi.advanceTimersByTime(1_000);
+      m.notifyAgent(tab, pane, "done");
+      expect(m.agentNotices.size).toBe(2);
+      expect([...m.agentNotices.values()][1]).toMatchObject({ state: "done", paneId: pane.id });
+      pane.muted = false;
+      vi.advanceTimersByTime(3_000);
+      await settle();
+      expect(n.send).not.toHaveBeenCalled();
       expect(JSON.stringify([...m.agentNotices.values()])).not.toContain("rm -rf");
+      m.agentNotices.clear();
       for (let i = 0; i < m.NOTICES_MAX + 5; i++) {
         vi.advanceTimersByTime(5_000);
         m.notifyAgent(tab, pane, "blocked");
       }
       expect(m.agentNotices.size).toBe(m.NOTICES_MAX);
-      expect([...m.agentNotices.values()][0].at).toBe(100_000 + 6 * 5_000);
+      expect([...m.agentNotices.values()][0].at).toBe(104_000 + 6 * 5_000);
     } finally {
       m.agentNotices.clear();
+      vi.useRealTimers();
+    }
+  });
+
+  it("uses project name in OS notification title, body and history when pane belongs to a project", async () => {
+    vi.useFakeTimers({ now: 100_000 });
+    try {
+      m.agentNotices.clear();
+      a.openLocal(null);
+      const tab = a.app.tabs.at(-1)!;
+      tab.title = "zsh";
+      const pane = tab.panes[0];
+      pane.localCwd = "/home/user/xaxa-terminal";
+      a.applyStatusReport(pane, { id: "", state: "blocked", app: "claude-code" });
+      m.notifyAgent(tab, pane, "blocked");
+      vi.advanceTimersByTime(3_000);
+      await settle();
+      expect(n.send.mock.calls).toEqual([
+        [{ title: "xaxa-terminal", body: "Claude Code is waiting for you · xaxa-terminal" }],
+      ]);
+      expect([...m.agentNotices.values()]).toEqual([
+        { tabId: tab.id, paneId: pane.id, app: "Claude Code", tab: "xaxa-terminal", state: "blocked", at: 100_000 },
+      ]);
+    } finally {
+      m.agentNotices.clear();
+      vi.useRealTimers();
+    }
+  });
+
+  it("muting a single pane silences only that pane, not sibling panes in the same tab", async () => {
+    vi.useFakeTimers({ now: 100_000 });
+    try {
+      settings.bellFlash = true;
+      const { tab, pane: p1 } = agentTab("dev", "claude-code");
+      const p2 = a.splitPane(tab)!;
+      a.applyStatusReport(p2, { id: "", state: "blocked", app: "codex" });
+      a.setPaneMuted(p1, true);
+      m.notifyAgent(tab, p1, "blocked");
+      m.notifyBell(tab.id, tab.title, "Bell 1", p1.id);
+      m.notifyOsc(tab.id, tab.title, "OSC", "Msg 1", p1.id);
+      m.flashOnBell(tab.id, p1.id);
+      vi.advanceTimersByTime(3_000);
+      await settle();
+      expect(n.send).not.toHaveBeenCalled();
+      expect(w.attention).not.toHaveBeenCalled();
+      // Sibling pane is unmuted and notifies normally
+      m.notifyAgent(tab, p2, "blocked");
+      vi.advanceTimersByTime(3_000);
+      await settle();
+      expect(bodies()).toEqual(["Codex is waiting for you · dev"]);
+      expect(w.attention).toHaveBeenCalledOnce();
+    } finally {
       vi.useRealTimers();
     }
   });

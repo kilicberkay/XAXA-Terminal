@@ -32,6 +32,7 @@
   import DragChip from "./DragChip.svelte";
   import { tabKindIcon } from "../lib/protocols";
   import { toggleWatch, watching, type WatchKind } from "../lib/notify";
+  import { tabDisplayTitle, tabProjectColor } from "../lib/projects.svelte";
   import { keyHint, shortcut } from "../lib/settings.svelte";
   import { moveTabToWindow } from "../lib/tabWindows.svelte";
   import { MAIN_WINDOW, tabWindow } from "../lib/windowRole";
@@ -64,7 +65,7 @@
 
   async function startRename(tab: Tab): Promise<void> {
     editingId = tab.id;
-    editTitle = tab.title;
+    editTitle = tab.renamed ? tab.title : tabDisplayTitle(tab);
     await tick();
     editInput?.focus();
     editInput?.select();
@@ -254,7 +255,7 @@
       y: r.bottom,
       opener: el,
       items: ordered.map((tab) => ({
-        label: tab.title,
+        label: tabDisplayTitle(tab),
         icon: tabKindIcon(tab.kind),
         checked: tab.id === app.activeId,
         run: () => (app.activeId = tab.id),
@@ -323,7 +324,8 @@
       {@const agent = agentState && agentState !== "idle" ? tab.panes.find((p) => p.agent?.state === agentState)?.agent : null}
       {@const broadcasting =
         app.multiExec && tab.panes.slice(0, capacity(tab.layout)).some((p) => p.joined && (!tab.zoomed || p.id === tab.zoomed))}
-      {@const color = tabColor(tab)}
+      {@const color = tabColor(tab) ?? tabProjectColor(tab)}
+      {@const title = tabDisplayTitle(tab)}
       {@const program = focusedPane(tab)?.termTitle}
       {@const progress = (focusedPane(tab)?.progress ?? tab.panes.find((p) => p.progress)?.progress) || null}
       <div
@@ -333,7 +335,7 @@
           ? 'bg-surface text-fg-strong'
           : 'text-subtle hover:bg-wash hover:text-fg'} {i === 0 ? 'border-s' : ''}"
         role="group"
-        aria-label={tab.title}
+        aria-label={title}
         onpointerdown={(e) => editingId !== tab.id && onTabPointerDown(e, i)}
       >
         {#if active}<span class="absolute inset-x-0 top-0 h-0.5 bg-primary-500"></span>{/if}
@@ -365,7 +367,7 @@
             type="button"
             class="flex h-full min-w-0 flex-1 items-center gap-2 pe-1 ps-3 focus-visible:-outline-offset-2"
             aria-current={active ? "page" : undefined}
-            title={program && program !== tab.title ? `${tab.title} — ${program}` : tab.title}
+            title={program && program !== title ? `${title} — ${program}` : title}
             onclick={() => {
               if (!suppressClick) {
                 app.activeId = tab.id;
@@ -398,7 +400,7 @@
             onauxclick={(e) => e.button === 1 && void requestClose(tab)}
           >
             <Icon name={tabKindIcon(tab.kind)} size={14} class={active ? "text-link" : "text-muted"} />
-            <span class="truncate {active ? 'font-medium' : ''}">{tab.title}</span>
+            <span class="truncate {active ? 'font-medium' : ''}">{title}</span>
             {#if color}<span class="sr-only">({t(`profile.color_${color}`)})</span>{/if}
             {#if broadcasting}
               <span class="shrink-0 text-warning" data-broadcast-badge title={t("tabs.broadcasting")}>
@@ -443,7 +445,7 @@
           class="btn-icon size-6 {active
             ? 'me-1'
             : 'absolute inset-e-1 top-1/2 -translate-y-1/2 bg-wash opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'}"
-          aria-label={t("tabs.closeTab", { title: tab.title })}
+          aria-label={t("tabs.closeTab", { title })}
           title={keyHint(t("tabs.closeShortcut"), shortcut("closeTab"))}
           onclick={() => void requestClose(tab)}
         >
