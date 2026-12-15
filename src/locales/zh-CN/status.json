@@ -43,7 +43,7 @@
   "status.agent.working": "运行中",
   "status.agent.done": "已完成",
   "status.agent.error": "出错",
-  "status.agent.idle": "空闲",
+  "status.agent.idle": "就绪",
   "status.agentKind.permission": "需要批准",
   "status.agentKind.question": "有问题",
   "status.agentKind.auth": "需要登录",

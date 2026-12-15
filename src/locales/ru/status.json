@@ -55,7 +55,7 @@
   "status.agent.working": "Работает",
   "status.agent.done": "Готово",
   "status.agent.error": "Ошибка",
-  "status.agent.idle": "Простаивает",
+  "status.agent.idle": "Готов",
   "status.agentKind.permission": "Ждёт одобрения",
   "status.agentKind.question": "Есть вопрос",
   "status.agentKind.auth": "Ждёт входа",

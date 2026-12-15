@@ -320,6 +320,58 @@ describe("restore", () => {
     expect(t.panes[2]).toMatchObject({ connecting: false, source: { connId: "c2", profileId: "p1" } });
   });
 
+  it("local panes' folders are stored (never an SSH pane's) and restored; a UNC or relative folder is dropped", async () => {
+    const debian = { id: "wsl:Debian", name: "Debian", path: "wsl.exe", args: [] };
+    a.app.shells = [debian];
+    await unlock([prof("p1")]);
+    a.openLocal(null);
+    a.launchInNewPane(tab(), { kind: "local", shell: debian });
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    await a.launchInNewPane(tab(), { kind: "ssh", profile: prof("p1") });
+    const [native, wsl, ssh] = tab().panes;
+    a.setLocalCwd(native, "C:\\Users\\user\\app", null);
+    a.setLocalCwd(wsl, "/home/user/api", null);
+    a.setPaneCwd(ssh, "/srv/www");
+    ssh.localCwd = "/srv/www"; // not a local pane: never stored
+    await persist();
+    const raw = saved().tabs[0];
+    expect(raw.cwds).toEqual(["C:\\Users\\user\\app", "/home/user/api", null]);
+
+    await disposeApp(a);
+    a = await loadApp();
+    const cwds = ["C:\\Users\\user\\app", "/home/user/api", "/srv/www", "\\\\host\\share"];
+    store([{ ...raw, sources: [...raw.sources, { kind: "ssh", profileId: "missing" }], cwds, panes: 4, layout: { cols: 2, rows: 2 } }]);
+    a.app.shells = [debian];
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    await unlock([prof("p1")]);
+    expect(tab().panes.map((p) => p.localCwd ?? null)).toEqual(["C:\\Users\\user\\app", "/home/user/api", null, null]);
+    await disposeApp(a);
+    a = await loadApp();
+    store([{ kind: "local", shell: null, panes: 2, layout: { cols: 2, rows: 1 }, cwds: ["relative/dir", 7] }]);
+    await unlock();
+    expect(tab().panes.map((p) => p.localCwd ?? null)).toEqual([null, null]);
+  });
+
+  it("no folders without a report; restoreTabs off stores nothing", async () => {
+    await unlock();
+    a.openLocal(null);
+    await persist();
+    expect(saved().tabs[0]).not.toHaveProperty("cwds");
+    a.setLocalCwd(tab().panes[0], "/home/user/app", null);
+    a.settings.restoreTabs = false;
+    await persist();
+    expect(localStorage.getItem(SESSION)).toBeNull();
+  });
+
+  it("New tab in this folder: a local tab with the same shell, opened in the folder", async () => {
+    const debian = { id: "wsl:Debian", name: "Debian", path: "wsl.exe", args: [] };
+    a.app.shells = [debian];
+    await unlock();
+    a.openLocalIn("wsl:Debian", "/home/user/api");
+    expect(tab()).toMatchObject({ kind: "local", shell: "wsl:Debian", title: "Debian" });
+    expect(tab().panes[0].localCwd).toBe("/home/user/api");
+  });
+
   it("a Telnet pane source is stored by profile and restored from it; a non-Telnet or missing profile falls back", async () => {
     const tel: Profile = { ...prof("t1"), protocol: "telnet", port: 23 };
     await unlock([tel, prof("p1")]);
@@ -910,36 +962,31 @@ describe("agent status (session only)", () => {
     expect(localStorage.getItem(SESSION)).not.toMatch(/agent|codex|working/);
   });
 
-  it("done/error turn idle after 1 s on screen in the focused window; a long command's result goes away", async () => {
+  it("done/error stay while the pane is on screen; only input (markAgentSeen) or a new report ends them", async () => {
     await unlock();
     a.openLocal(null);
-    const other = tab();
-    a.openLocal(null);
     const pane = tab().panes[0];
-    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
-    dispatchEvent(new Event("blur"));
-    a.applyStatusReport(pane, report("done"));
-    a.applyStatusReport(other.panes[0], report("error"));
-    await persist(5000);
-    expect(pane.agent?.state).toBe("done");
-    focus.mockReturnValue(true);
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
     dispatchEvent(new Event("focus"));
-    await persist(999);
+    a.applyStatusReport(pane, report("done"));
+    await persist(60_000);
     expect(pane.agent?.state).toBe("done");
-    await persist(1);
+    a.markAgentSeen(pane);
     expect(pane.agent).toMatchObject({ state: "idle", app: "claude" });
-    // Not on screen: the other tab keeps its error until it is shown
-    expect(other.panes[0].agent?.state).toBe("error");
-    a.app.activeId = other.id;
-    await persist(1000);
-    expect(other.panes[0].agent?.state).toBe("idle");
-    a.app.activeId = tab().id;
+    // A new report replaces done without input
+    a.applyStatusReport(pane, report("error"));
+    a.applyStatusReport(pane, report("working"));
+    expect(pane.agent?.state).toBe("working");
+    // Input while working changes nothing
+    a.markAgentSeen(pane);
+    expect(pane.agent?.state).toBe("working");
     a.setCommandResult(pane, 0); // the program still reports its status: no command result
-    expect(pane.agent?.state).toBe("idle");
+    expect(pane.agent?.state).toBe("working");
     a.applyStatusReport(pane, { id: "", state: "clear", app: null });
-    a.setCommandResult(pane, 0);
-    expect(pane.agent).toMatchObject({ state: "done", source: "command" });
-    await persist(1000);
+    a.setCommandResult(pane, 1);
+    await persist(60_000);
+    expect(pane.agent).toMatchObject({ state: "error", source: "command" });
+    a.markAgentSeen(pane);
     expect(pane.agent).toBeNull();
   });
 

@@ -43,7 +43,7 @@
   "status.agent.working": "Çalışıyor",
   "status.agent.done": "Bitti",
   "status.agent.error": "Hata",
-  "status.agent.idle": "Boşta",
+  "status.agent.idle": "Hazır",
   "status.agentKind.permission": "Onay bekliyor",
   "status.agentKind.question": "Soru soruyor",
   "status.agentKind.auth": "Giriş bekliyor",

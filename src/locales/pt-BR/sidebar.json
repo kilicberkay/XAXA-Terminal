@@ -156,8 +156,8 @@
     "other": "Projetos, {count} aguardando"
   },
   "sidebar.filter": "Filtrar",
-  "sidebar.filterProjects": "Filtrar por aba, agente ou status",
-  "sidebar.tabList": "Abas e agentes",
+  "sidebar.filterProjects": "Filtrar por projeto, aba, agente ou status",
+  "sidebar.tabList": "Projetos e agentes",
   "sidebar.waitingForYou": "Esperando você · {count}",
   "sidebar.waitingMore": "+{count} a mais",
   "sidebar.waitingElsewhere": "+{count} em outras janelas",
@@ -179,5 +179,11 @@
   "sidebar.noTabMatch": "Nenhuma aba correspondente.",
   "sidebar.show": "Mostrar",
   "sidebar.muteAgent": "Silenciar notificações do agente",
-  "sidebar.muted": "Notificações do agente silenciadas"
+  "sidebar.muted": "Notificações do agente silenciadas",
+  "sidebar.newTabHere": "Nova aba nesta pasta",
+  "sidebar.other": "Outros",
+  "sidebar.tabMeta": "Aba: {title}",
+  "sidebar.onBranch": "No branch {name}",
+  "sidebar.detachedAt": "HEAD desanexado em {name}",
+  "sidebar.cwdHint": "Terminais locais são agrupados por pasta quando o shell a informa (integração do shell)."
 }

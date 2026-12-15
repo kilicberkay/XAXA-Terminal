@@ -50,6 +50,7 @@
     writeStore,
     type LiveSession,
   } from "./lib/app.svelte";
+  import { agentName } from "./lib/agentStatus";
   import { getProtocolMeta } from "./lib/protocols";
   import { linkWindows } from "./lib/tabWindows.svelte";
   import { parseRdpMonitorParams, tabWindow } from "./lib/windowRole";
@@ -108,7 +109,7 @@
         untrack(() =>
           agentPending.push(
             t("terminal.agentAnnounce", {
-              app: agent.app ?? t("terminal.agentUnknown"),
+              app: agentName(agent.app) ?? t("terminal.agentUnknown"),
               tab: tab.title,
               state: t(agent.kind ? `status.agentKind.${agent.kind}` : "status.agent.blocked"),
             }),

@@ -63,7 +63,7 @@
   "status.agent.working": "يعمل",
   "status.agent.done": "انتهى",
   "status.agent.error": "خطأ",
-  "status.agent.idle": "خامل",
+  "status.agent.idle": "جاهز",
   "status.agentKind.permission": "يحتاج موافقة",
   "status.agentKind.question": "لديه سؤال",
   "status.agentKind.auth": "يحتاج دخولًا",

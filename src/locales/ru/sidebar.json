@@ -166,8 +166,8 @@
     "other": "Проекты, {count} ждут"
   },
   "sidebar.filter": "Фильтр",
-  "sidebar.filterProjects": "Фильтр по вкладке, агенту или статусу",
-  "sidebar.tabList": "Вкладки и агенты",
+  "sidebar.filterProjects": "Фильтр по проекту, вкладке, агенту или статусу",
+  "sidebar.tabList": "Проекты и агенты",
   "sidebar.waitingForYou": "Ждут вас · {count}",
   "sidebar.waitingMore": "ещё {count}",
   "sidebar.waitingElsewhere": "ещё {count} в других окнах",
@@ -191,5 +191,11 @@
   "sidebar.noTabMatch": "Нет подходящих вкладок.",
   "sidebar.show": "Показать",
   "sidebar.muteAgent": "Отключить уведомления агента",
-  "sidebar.muted": "Уведомления агента отключены"
+  "sidebar.muted": "Уведомления агента отключены",
+  "sidebar.newTabHere": "Новая вкладка в этой папке",
+  "sidebar.other": "Другое",
+  "sidebar.tabMeta": "Вкладка: {title}",
+  "sidebar.onBranch": "Ветка {name}",
+  "sidebar.detachedAt": "Отсоединённый HEAD на {name}",
+  "sidebar.cwdHint": "Локальные терминалы группируются по папкам, когда оболочка сообщает свою папку (интеграция оболочки)."
 }

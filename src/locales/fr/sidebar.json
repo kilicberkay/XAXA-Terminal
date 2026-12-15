@@ -156,8 +156,8 @@
     "other": "Projets, {count} en attente"
   },
   "sidebar.filter": "Filtrer",
-  "sidebar.filterProjects": "Filtrer par onglet, agent ou état",
-  "sidebar.tabList": "Onglets et agents",
+  "sidebar.filterProjects": "Filtrer par projet, onglet, agent ou état",
+  "sidebar.tabList": "Projets et agents",
   "sidebar.waitingForYou": "Vous attendent · {count}",
   "sidebar.waitingMore": "+{count} autres",
   "sidebar.waitingElsewhere": "+{count} dans d'autres fenêtres",
@@ -179,5 +179,11 @@
   "sidebar.noTabMatch": "Aucun onglet correspondant.",
   "sidebar.show": "Afficher",
   "sidebar.muteAgent": "Couper les notifications d'agent",
-  "sidebar.muted": "Notifications d'agent coupées"
+  "sidebar.muted": "Notifications d'agent coupées",
+  "sidebar.newTabHere": "Nouvel onglet dans ce dossier",
+  "sidebar.other": "Autres",
+  "sidebar.tabMeta": "Onglet : {title}",
+  "sidebar.onBranch": "Sur la branche {name}",
+  "sidebar.detachedAt": "HEAD détaché sur {name}",
+  "sidebar.cwdHint": "Les terminaux locaux sont regroupés par dossier dès que le shell le signale (intégration du shell)."
 }

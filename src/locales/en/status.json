@@ -47,7 +47,7 @@
   "status.agent.working": "Working",
   "status.agent.done": "Done",
   "status.agent.error": "Error",
-  "status.agent.idle": "Idle",
+  "status.agent.idle": "Ready",
   "status.agentKind.permission": "Needs approval",
   "status.agentKind.question": "Has a question",
   "status.agentKind.auth": "Needs sign-in",

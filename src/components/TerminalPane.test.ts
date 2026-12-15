@@ -1535,6 +1535,21 @@ describe("TerminalPane — font size and pane actions", () => {
 });
 
 describe("TerminalPane — agent status (OSC 7501)", () => {
+  it("done stays on screen until the user types or pastes into the pane; terminal replies do not end it", async () => {
+    const { pane, term } = await mountLocal();
+    term.osc(7501, "state=done:app=claude-code");
+    expect(term.osc(7501, "?")).toBe(true); // the query reply is sent by the app
+    term.reply("\x1b[?1;2c"); // DA1 reply
+    term.reply("\x1b[I"); // focus report
+    await flush();
+    expect(pane.agent?.state).toBe("done");
+    term.type("y");
+    expect(pane.agent).toMatchObject({ state: "idle", app: "claude-code" });
+    term.osc(7501, "state=error:app=claude-code");
+    term.paste("retry");
+    expect(pane.agent?.state).toBe("idle");
+  });
+
   it("answers the feature query before xterm's DA1 reply to the CSI c that follows it", async () => {
     const { term, ipc } = await mountLocal();
     expect(term.osc(7501, "?")).toBe(true);
@@ -1622,10 +1637,54 @@ describe("TerminalPane — OSC 7 folder reporting", () => {
     }
   });
 
-  it("OSC 7 is ignored in a local tab (no folder following)", async () => {
+  it("a local shell's OSC 7 sets its local folder (not the file panel's); another host is ssh inside the pane", async () => {
     const { pane, term } = await mountLocal();
-    expect(term.osc(7, "file://localhost/tmp")).toBe(true);
+    expect(term.osc(7, "file://devbox/home/user/My%20App")).toBe(true);
     expect(pane.cwd).toBeNull();
+    expect(pane.localCwd).toBe("/home/user/My App");
+    expect(pane.remoteHost ?? null).toBeNull();
+    term.osc(7, "file://web-01.example.com/var/www");
+    expect(pane).toMatchObject({ localCwd: "/home/user/My App", remoteHost: "web-01.example.com" });
+    term.osc(7, "file://DEVBOX/home/user");
+    expect(pane).toMatchObject({ localCwd: "/home/user", remoteHost: null });
+    // UNC and device paths are never taken as a folder
+    term.osc(7, "file:////server/share");
+    term.osc(7, "file://devbox//server/share");
+    expect(pane.localCwd).toBe("/home/user");
+    term.osc(7, "file://devbox/C:/Users/user");
+    expect(pane.localCwd).toBe("C:/Users/user");
+  });
+
+  it("OSC 9;9 sets a local folder, quoted or not; UNC is ignored; it is never a notification", async () => {
+    const notify = await import("../lib/notify");
+    const spy = vi.spyOn(notify, "notifyOsc").mockImplementation(() => {});
+    const { pane, term } = await mountLocal();
+    expect(term.osc(9, '9;"C:\\Users\\user\\app"')).toBe(true);
+    expect(pane.localCwd).toBe("C:\\Users\\user\\app");
+    term.osc(9, "9;D:\\src");
+    expect(pane.localCwd).toBe("D:\\src");
+    for (const bad of ["9;\\\\server\\share", '9;"\\\\?\\C:\\x"', "9;relative", "9;"]) term.osc(9, bad);
+    expect(pane.localCwd).toBe("D:\\src");
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("an SSH pane ignores OSC 9;9 and keeps OSC 7 for the file panel only", async () => {
+    const { tab, term } = await mountSsh(() => undefined);
+    term.osc(9, "9;/srv");
+    term.osc(7, "file://web-01/srv");
+    expect(tab.panes[0]).toMatchObject({ cwd: "/srv" });
+    expect(tab.panes[0].localCwd ?? null).toBeNull();
+  });
+
+  it("a local shell opens in its restored folder; a folder that is gone falls back to home", async () => {
+    openLocal(null);
+    app.tabs.at(-1)!.panes[0].localCwd = "/home/user/app";
+    const ipc = mockApi({ local_open: (a) => (a.cwd ? Promise.reject("err.local.cwd") : "t1") });
+    const tab = app.tabs.at(-1)!;
+    render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    expect(ipc.argsOf("local_open").map((a) => a.cwd)).toEqual(["/home/user/app", null]);
+    expect(tab.panes[0]).toMatchObject({ termId: "t1", exited: false, localCwd: null });
   });
 });
 
