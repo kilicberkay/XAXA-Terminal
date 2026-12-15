@@ -1088,11 +1088,11 @@ describe("panes", () => {
   it("restartPane: a local pane is restarted", () => {
     a.openLocal(null);
     const p = tab().panes[0];
-    Object.assign(p, { termId: "t1", logging: true, cwd: "/x" });
+    Object.assign(p, { termId: "t1", logging: true, cwd: "/x", localCwd: "/home/user/app" });
     a.markExited(p, 130);
     expect(p).toMatchObject({ termId: null, exited: true, exitCode: 130 });
     a.restartPane(tab(), p);
-    expect(p).toMatchObject({ key: 1, termId: null, exited: false, exitCode: null, cwd: null, logging: false });
+    expect(p).toMatchObject({ key: 1, termId: null, exited: false, exitCode: null, cwd: null, logging: false, localCwd: "/home/user/app" });
   });
 
   it("restartPane: a connected SSH pane is restarted, reconnects first if disconnected", async () => {
