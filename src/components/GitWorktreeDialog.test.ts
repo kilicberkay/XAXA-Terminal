@@ -103,6 +103,6 @@ describe("GitWorktreeDialog", () => {
     expect(buildAgentCommand("claude", "", null)).toBe("claude");
     expect(buildAgentCommand("codex", "fix it's bug\nrm -rf /", null)).toBe("codex 'fix it'\\''s bug rm -rf /'");
     expect(buildAgentCommand("claude", "it's ok", "pwsh")).toBe("claude 'it''s ok'");
-    expect(buildAgentCommand("claude", 'say "hi"', "cmd")).toBe('claude "say ""hi"""');
+    expect(buildAgentCommand("claude", 'say "hi" %PATH%', "cmd")).toBe(`claude "say 'hi' %%PATH%%"`);
   });
 });

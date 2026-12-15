@@ -1,5 +1,7 @@
 <script lang="ts" module>
   import type { GitWorktree } from "../lib/api";
+  import { app } from "../lib/app.svelte";
+  import { settings } from "../lib/settings.svelte";
 
   export type WorktreeLaunch = "terminal" | "claude" | "codex";
 
@@ -14,8 +16,9 @@
   /** Quotes a single-line argument safely for the target shell (POSIX single-quotes, PowerShell single-quotes, or cmd double-quotes) */
   function shellQuoteArg(text: string, shell: string | null): string {
     const clean = text.replace(/[\r\n\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
-    const id = (shell ?? "").toLowerCase();
-    if (id.includes("cmd")) return `"${clean.replaceAll('"', '""')}"`;
+    const resolved = shell ?? (settings.defaultShell || app.shells[0]?.id || "");
+    const id = resolved.toLowerCase();
+    if (id.includes("cmd")) return `"${clean.replaceAll('"', "'").replaceAll("%", "%%")}"`;
     if (id.includes("pwsh") || id.includes("powershell")) return `'${clean.replaceAll("'", "''")}'`;
     return `'${clean.replaceAll("'", "'\\''")}'`;
   }
@@ -117,10 +120,10 @@
     </div>
     <fieldset>
       <legend class="label">{t("git.launchInWorktree")}</legend>
-      <div class="grid grid-cols-3 gap-1.5" role="radiogroup">
+      <div class="grid grid-cols-3 gap-1.5">
         {#each LAUNCH_OPTIONS as opt (opt.id)}
           <label
-            class="flex cursor-pointer items-center justify-center rounded-md border px-2 py-1.5 text-xs font-medium transition-colors {launch === opt.id
+            class="flex cursor-pointer items-center justify-center rounded-md border px-2 py-1.5 text-xs font-medium transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[var(--focus-ring)] {launch === opt.id
               ? 'border-primary-500 bg-primary-500/10 text-fg'
               : 'border-line bg-surface text-fg-2 hover:bg-wash'}"
           >

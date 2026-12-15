@@ -43,7 +43,10 @@
   $effect(() => {
     void pane.id;
     refresh();
-    const timer = setInterval(refresh, POLL_MS);
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && !document.hasFocus()) return;
+      refresh();
+    }, POLL_MS);
     return () => clearInterval(timer);
   });
 
@@ -69,11 +72,12 @@
   });
 
   function onKey(e: KeyboardEvent): void {
-    if (e.key === "Escape" || e.key === " ") {
+    const onButton = e.target instanceof Element && !!e.target.closest("button");
+    if (e.key === "Escape" || (e.key === " " && !onButton)) {
       e.preventDefault();
       e.stopPropagation();
       onclose();
-    } else if (e.key === "Enter") {
+    } else if (e.key === "Enter" && !onButton) {
       e.preventDefault();
       e.stopPropagation();
       onjump();
@@ -122,9 +126,9 @@
     </button>
   </header>
 
-  <div class="min-h-0 flex-1 overflow-y-auto bg-canvas p-2.5 font-mono text-xs leading-relaxed text-fg">
+  <div class="min-h-0 flex-1 overflow-y-auto bg-page p-2.5 font-mono text-xs leading-relaxed text-fg">
     {#if lines.length}
-      <pre class="m-0 whitespace-pre-wrap break-words font-mono text-[11.5px] leading-[1.45]" data-peek-output>{lines.join("\n")}</pre>
+      <pre dir="ltr" class="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-[1.45]" data-peek-output>{lines.join("\n")}</pre>
     {:else}
       <p class="py-4 text-center font-sans text-xs text-muted">{t("drawer.peekEmpty")}</p>
     {/if}

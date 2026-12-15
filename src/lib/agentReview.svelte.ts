@@ -93,9 +93,10 @@ export function computeReviewDelta(
 /** Formats a line-level review note to send to an agent's terminal pane (single line, safe against control chars). */
 export function formatAgentFeedback(file: string, line: number, code: string, note: string): string {
   const clean = (s: string) => s.replace(/[\r\n\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  const safeFile = clean(file);
   const snippet = clean(code).slice(0, 120);
   const body = clean(note);
-  const ref = snippet ? `${file}:${line} (\`${snippet}\`)` : `${file}:${line}`;
+  const ref = snippet ? `${safeFile}:${line} (\`${snippet}\`)` : `${safeFile}:${line}`;
   return body ? `Regarding ${ref}: ${body}` : `Please check ${ref}`;
 }
 

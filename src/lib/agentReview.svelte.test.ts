@@ -119,6 +119,12 @@ describe("agentReview lifecycle", () => {
     clearAgentReview(pane.id);
     expect(agentReview(pane.id)).toBeNull();
   });
+
+  it("sanitizes control characters and newlines from hostile filenames in formatAgentFeedback", () => {
+    const out = formatAgentFeedback("evil\r\n\x1b[31mfile.ts", 12, "const x = 1;\n", "check\r\nthis");
+    expect(out).not.toMatch(/[\r\n\u0000-\u001f\u007f]/);
+    expect(out).toContain("evil [31mfile.ts:12");
+  });
 });
 
 describe("prompt-aware command sender", () => {

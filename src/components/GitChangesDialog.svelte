@@ -162,9 +162,11 @@
                 type="button"
                 class="btn-icon shrink-0"
                 aria-label={t("common.cancel")}
-                onclick={() => {
+                onclick={(e) => {
+                  const host = e.currentTarget.closest("dialog");
                   selectedLine = null;
                   feedbackNote = "";
+                  queueMicrotask(() => host?.querySelector<HTMLElement>("[data-diff-line], button")?.focus());
                 }}
               >
                 <Icon name="x" size={14} />

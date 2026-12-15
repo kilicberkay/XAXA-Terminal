@@ -57,6 +57,7 @@
 
   // No focus trap: the drawer is docked next to a live terminal, Tab and clicks must reach it
   onMount(() => {
+    if (body?.contains(document.activeElement)) return;
     const first =
       body?.querySelector<HTMLElement>("input, select, textarea") ??
       body?.querySelector<HTMLElement>('button, a[href], [tabindex]:not([tabindex="-1"])');

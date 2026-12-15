@@ -92,7 +92,10 @@
   let now = $state(Date.now());
   const hasLiveTimer = $derived(tabs.some((tab) => tab.panes.some((p) => p.agent?.state === "working" || p.agent?.state === "blocked")));
   $effect(() => {
-    const tick = setInterval(() => (now = Date.now()), hasLiveTimer ? 1_000 : 30_000);
+    const tick = setInterval(() => {
+      if (typeof document !== "undefined" && !document.hasFocus()) return;
+      now = Date.now();
+    }, hasLiveTimer ? 1_000 : 30_000);
     return () => clearInterval(tick);
   });
   const rtf = $derived(new Intl.RelativeTimeFormat(locale(), { numeric: "auto" }));
@@ -187,6 +190,7 @@
 
   const openProjectKeys = $derived(new Set(grouped.projects.map((p) => p.key)));
   const matchesEntry = (entry: PinnedProject): boolean => {
+    if (statusFilter !== null) return false;
     const q = fold(filter.trim());
     return !q || fold(`${entry.name} ${entry.path}`).includes(q);
   };
@@ -543,7 +547,7 @@
   <div class={g.worktreeOf ? "ms-3 border-s border-line ps-1" : ""} data-worktree-child={g.worktreeOf ? "true" : undefined}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="group relative flex h-7 items-center rounded-md hover:bg-wash {drag?.drop?.kind === 'project' && drag.drop.g.key === g.key
+    class="group relative flex h-7 items-center overflow-hidden rounded-md hover:bg-wash {drag?.drop?.kind === 'project' && drag.drop.g.key === g.key
       ? 'ring-2 ring-primary-500 ring-inset'
       : ''}"
     oncontextmenu={(e) => {
@@ -580,7 +584,7 @@
         <span class="size-1.5 shrink-0 rounded-full {COLOR_CLASS[projColor]}" data-project-color={projColor} aria-hidden="true"></span>
       {/if}
       <!-- The name has priority: the branch chip truncates first -->
-      <span class="truncate text-[13px] font-medium text-fg {g.branch && !narrow ? 'max-w-[65%] shrink-0' : 'shrink'}">
+      <span class="min-w-0 truncate text-[13px] font-medium text-fg {g.branch && !narrow ? 'max-w-[65%] shrink' : 'shrink'}">
         {#if g.parent}<span class="font-normal text-muted">{g.parent}/</span>{/if}{g.name}
       </span>
       {#if g.branch && !narrow}
@@ -603,7 +607,7 @@
       {#if pinIdx >= 0 && !narrow}
         <span class="shrink-0 text-muted" title={pinIdx < 9 ? keyHint(t("sidebar.pinnedProject"), `Alt+${pinIdx + 1}`) : t("sidebar.pinnedProject")}>
           {#if pinIdx < 9}
-            <kbd class="kbd text-[10px]">{keyLabel(`Alt+${pinIdx + 1}`)}</kbd>
+            <kbd class="kbd">{keyLabel(`Alt+${pinIdx + 1}`)}</kbd>
           {:else}
             <Icon name="pin" size={11} />
           {/if}
@@ -621,6 +625,7 @@
         {#each gPorts.slice(0, 2) as port (port)}
           <button
             type="button"
+            dir="ltr"
             class="rounded bg-wash px-1 font-mono text-[11px] leading-4 text-link tabular-nums hover:underline focus-visible:-outline-offset-2"
             title={t("sidebar.openPort", { port })}
             aria-label={t("sidebar.openPort", { port })}
@@ -633,9 +638,11 @@
       </span>
     {/if}
     {#if g.cwd}
-      <!-- Shown on hover and focus like the connection rows' actions; the background matches the hovered row -->
+      <!-- Shown on hover and focus like the connection rows' actions; inline when port chips are present so it never blocks clicking them -->
       <div
-        class="pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md ps-6 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1.5rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)] bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))]"
+        class={gPorts.length
+          ? "flex shrink-0 items-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+          : "pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md ps-6 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1.5rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)] bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))]"}
       >
         <!-- Dragged onto a pane, it opens the terminal there -->
         <button
@@ -683,11 +690,11 @@
               : null}
         {@const rowMuted = isPaneMuted(tab, pane)}
         {@const rowPorts = !narrow ? panePorts(pane.termId) : []}
-        <li class="flex items-center gap-1 rounded-md hover:bg-wash {app.activeId === tab.id && tab.focusedPane === pane.id ? 'bg-wash' : ''}">
+        <li class="flex items-center gap-1 overflow-hidden rounded-md hover:bg-wash {app.activeId === tab.id && tab.focusedPane === pane.id ? 'bg-wash' : ''}">
           <!-- A click shows only this terminal; dragged, it moves (shell running) to a pane, project or new tab -->
           <button
             type="button"
-            class="relative flex min-w-0 flex-1 items-start gap-1.5 rounded-md py-0.5 pe-2 ps-6 text-start focus-visible:-outline-offset-2 {app.activeId === tab.id && tab.focusedPane === pane.id ? 'bg-wash' : ''}"
+            class="relative flex min-w-0 flex-1 items-start gap-1.5 rounded-md py-0.5 pe-2 ps-6 text-start focus-visible:-outline-offset-2"
             title={paneLabel(tab, pane)}
             data-row
             data-group={g.key}
@@ -782,7 +789,7 @@
               >
                 {#if review.insertions || review.deletions}
                   <span class="text-success">+{review.insertions}</span>
-                  <span class="ms-0.5 text-danger">-{review.deletions}</span>
+                  <span class="ms-0.5 text-danger">−{review.deletions}</span>
                 {:else}
                   <span class="text-muted">{t("git.fileCount", { count: review.files })}</span>
                 {/if}
@@ -804,10 +811,12 @@
             </div>
           {/if}
           {#if rowPorts.length}
+            {@const portLimit = (!agent && pane.resumeAgent === "claude-code") || review ? 1 : 2}
             <span class="flex shrink-0 items-center gap-0.5 pe-1">
-              {#each rowPorts.slice(0, 2) as port (port)}
+              {#each rowPorts.slice(0, portLimit) as port (port)}
                 <button
                   type="button"
+                  dir="ltr"
                   class="rounded bg-wash px-1 font-mono text-[11px] leading-4 text-link tabular-nums hover:underline focus-visible:-outline-offset-2"
                   title={t("sidebar.openPort", { port })}
                   aria-label={t("sidebar.openPort", { port })}
@@ -858,12 +867,12 @@
     >
       <span class="min-w-0 flex-1 truncate text-[13px] font-medium text-fg-2">{entry.name}</span>
       {#if pinIdx >= 0 && pinIdx < 9 && !narrow}
-        <kbd class="kbd shrink-0 text-[10px]">{keyLabel(`Alt+${pinIdx + 1}`)}</kbd>
+        <kbd class="kbd shrink-0">{keyLabel(`Alt+${pinIdx + 1}`)}</kbd>
       {/if}
     </button>
     {#if recipe}
       <div
-        class="pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md ps-4 opacity-0 transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))]"
+        class="pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md ps-4 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1rem),transparent)] bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))]"
       >
         <button
           type="button"

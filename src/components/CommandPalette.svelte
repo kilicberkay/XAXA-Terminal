@@ -1155,7 +1155,7 @@
                 <div class="truncate font-medium">{item.label}</div>
                 {#if item.detail}
                   <!-- Hosts and commands read left to right; other details follow their own text -->
-                  {@const code = item.category === "profile" || item.category === "snippet"}
+                  {@const code = item.category === "profile" || item.category === "snippet" || item.category === "project"}
                   <div class="truncate text-xs text-muted {code ? 'font-mono' : ''}" dir={code ? "ltr" : "auto"}>{item.detail}</div>
                 {/if}
               </div>

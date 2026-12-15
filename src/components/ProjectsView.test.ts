@@ -647,7 +647,7 @@ describe("Projects as workspaces", () => {
     t.zoomed = t.panes[1].id;
     await show(t);
     const rows = [...tree().querySelectorAll<HTMLElement>("[data-row]")];
-    expect(rows.map((r) => r.classList.contains("bg-wash"))).toEqual([false, true]);
+    expect(rows.map((r) => r.closest("li")!.classList.contains("bg-wash"))).toEqual([false, true]);
   });
 
   describe("drag and drop", () => {
@@ -932,7 +932,7 @@ describe("Projects as workspaces", () => {
     const reviewWrap = tree().querySelector<HTMLElement>("[data-agent-review]")!;
     expect(reviewWrap).toBeTruthy();
     expect(reviewWrap.textContent).toContain("+42");
-    expect(reviewWrap.textContent).toContain("-7");
+    expect(reviewWrap.textContent).toContain("−7");
     const reviewBtn = tree().querySelector<HTMLButtonElement>("[data-review-changes]")!;
     await fireEvent.click(reviewBtn);
     await settle();

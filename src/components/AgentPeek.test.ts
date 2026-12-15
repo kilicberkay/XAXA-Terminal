@@ -79,4 +79,19 @@ describe("AgentPeek", () => {
     render(AgentPeek, { props: { tab, pane, onclose: vi.fn(), onjump: vi.fn() } });
     expect(screen.getByText("No terminal output yet")).toBeTruthy();
   });
+
+  it("does not hijack Enter or Space when focus is on a button inside the peek popover", async () => {
+    const { tab, pane } = makeTabAndPane();
+    const onclose = vi.fn();
+    const onjump = vi.fn();
+    render(AgentPeek, { props: { tab, pane, onclose, onjump } });
+    const closeBtn = screen.getByRole("button", { name: "Close peek" });
+    closeBtn.focus();
+    await fireEvent.keyDown(closeBtn, { key: "Enter" });
+    expect(onjump).not.toHaveBeenCalled();
+    const jumpBtn = screen.getByRole("button", { name: "Jump to terminal" });
+    jumpBtn.focus();
+    await fireEvent.keyDown(jumpBtn, { key: " " });
+    expect(onclose).not.toHaveBeenCalled();
+  });
 });

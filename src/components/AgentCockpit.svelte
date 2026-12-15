@@ -226,8 +226,8 @@
           <button
             type="button"
             tabindex="-1"
-            class="btn-icon mt-0.5 size-6 shrink-0 opacity-0 group-hover:opacity-100 {selected ? 'opacity-100' : ''}"
-            aria-label={t("drawer.cockpitPeek")}
+            aria-hidden="true"
+            class="btn-icon mt-0.5 size-6 shrink-0 {selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}"
             title={t("drawer.cockpitPeek")}
             onclick={(e) => {
               e.stopPropagation();
