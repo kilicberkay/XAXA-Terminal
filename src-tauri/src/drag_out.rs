@@ -223,12 +223,17 @@ fn items(dir: &Path, entries: Vec<Entry>) -> CmdResult<Vec<Item>> {
         return Err(too_many());
     }
     let mut items = Vec::with_capacity(entries.len());
+    let mut seen = std::collections::HashSet::new();
     for entry in entries {
         // The download skips names the local file system cannot hold, and so does the drop.
         if entry.path.is_empty() || !entry.path.iter().all(|name| safe_name(name)) {
             continue;
         }
         let rel = entry.path.join(r"\");
+        // Windows names ignore case: a second `A.txt`/`a.txt` would read the first one's file (the download skips it)
+        if !seen.insert(rel.to_lowercase()) {
+            continue;
+        }
         if rel.encode_utf16().count() >= MAX_PATH {
             return Err(crate::err!("err.drag.longPath", path = rel));
         }
@@ -443,6 +448,8 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert!(got.is_empty());
+        let got = items(dir, vec![file(&["Read.me"], 1), file(&["READ.ME"], 2)]).unwrap();
+        assert_eq!(got.iter().map(|i| i.size).collect::<Vec<_>>(), [Some(1)]);
         let long = "a".repeat(200);
         let Err(err) = items(dir, vec![file(&[&long, &"b".repeat(70)], 1)]) else {
             panic!("a 271-character path was accepted");
