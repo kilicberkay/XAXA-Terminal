@@ -895,6 +895,26 @@ describe("FTP", () => {
     await progress(t.id, 600, 1000);
     expect(t).toMatchObject({ done: 600, resumedDone: 300 });
   });
+
+  it("a dropped FTP transfer session is retried after 2 s from its kept part, without an error toast", async () => {
+    vi.useFakeTimers();
+    try {
+      m.enqueue(ftpUp("a"));
+      await settle();
+      const t = byName("a");
+      jobs.get(t.id)!.reject('err.ftp.connectionLost|{"error":"reset"}');
+      await settle();
+      expect(t).toMatchObject({ status: "error", attempt: 0, retryAt: Date.now() + 2_000 });
+      expect(toasts.filter((x) => x.kind === "error")).toEqual([]);
+      vi.advanceTimersByTime(2_000);
+      await settle();
+      expect(t).toMatchObject({ status: "running", attempt: 1 });
+      expect(io.of("ftp_upload")).toHaveLength(2);
+      expect(io.of("ftp_upload")[1]).toMatchObject({ transferId: t.id, resume: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("failures", () => {
