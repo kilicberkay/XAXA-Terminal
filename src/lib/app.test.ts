@@ -1399,6 +1399,7 @@ describe("Projects view: show only, move panes between tabs, new terminal in a f
     const p = t.panes[1];
     expect([p.localCwd, p.source ?? null, t.focusedPane, t.zoomed]).toEqual(["/w/app", null, p.id, null]);
     a.setPaneTerm(p, "new-1");
+    a.notifyPaneReady(p, "prompt");
     a.setPaneTerm(p, "new-2"); // a restart does not run it again
     expect(a.io.of("term_write")).toEqual([{ termId: "new-1", data: "claude\r" }]);
     // Another shell than the tab's: the pane gets its own

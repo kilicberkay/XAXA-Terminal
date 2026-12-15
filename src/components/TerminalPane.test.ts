@@ -1343,7 +1343,7 @@ describe("TerminalPane — clipboard", () => {
   });
 
   it("a pane restored where Claude Code ran offers to resume it; the command runs only on that choice", async () => {
-    const { ipc, container, pane } = await mountLocal();
+    const { ipc, container, pane, term } = await mountLocal();
     const host = container.querySelector('[role="presentation"]')!;
     const offered = async () => {
       await fireEvent.contextMenu(host);
@@ -1359,6 +1359,10 @@ describe("TerminalPane — clipboard", () => {
     pane.agent = null;
     expect(ipc.argsOf("term_write")).toEqual([]);
     await fireEvent.click((await offered())!);
+    await flush();
+    // Waits until the shell reports prompt readiness (OSC 133;A) before sending
+    expect(ipc.argsOf("term_write")).toEqual([]);
+    term.osc(133, "A");
     await flush();
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "claude --continue\r" }]);
     expect(pane.resumeAgent).toBeNull();

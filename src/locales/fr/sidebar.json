@@ -199,5 +199,6 @@
   "sidebar.dropToProject": "Vers {name}",
   "sidebar.dropNewTab": "Vers un nouvel onglet",
   "sidebar.unread": "Activité non lue",
-  "sidebar.filterStatus": "Filtrer par état"
+  "sidebar.filterStatus": "Filtrer par état",
+  "sidebar.resumeClaude": "Reprendre"
 }

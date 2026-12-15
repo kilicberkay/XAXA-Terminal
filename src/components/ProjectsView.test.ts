@@ -29,8 +29,9 @@ vi.mock("../lib/app.svelte", async (orig) => ({
 }));
 
 import { flushSync } from "svelte";
+import { handleAgentStateChange, resetAgentReviews } from "../lib/agentReview.svelte";
 import type { AgentState, BlockedKind } from "../lib/agentStatus";
-import { app, otherWindows, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
+import { app, notifyPaneReady, otherWindows, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
 import { isRtl, loadLocale } from "../lib/i18n.svelte";
 import { resetHeads, resetProjectColors } from "../lib/projects.svelte";
 import { settings } from "../lib/settings.svelte";
@@ -529,6 +530,9 @@ describe("Projects as workspaces", () => {
     expect(writes).toEqual([]);
     setPaneTerm(opened, "term-9");
     await settle();
+    expect(writes).toEqual([]);
+    notifyPaneReady(opened, "prompt");
+    await settle();
     expect(writes).toEqual([{ termId: "term-9", data: "claude\r" }]);
   });
 
@@ -801,5 +805,71 @@ describe("Projects as workspaces", () => {
       expect(chip("error").getAttribute("aria-pressed")).toBe("false");
       expect(headers()).toEqual(["tab:a", "tab:b", "tab:c"]);
     });
+  });
+
+  it("surfaces an inline Resume button on restored Claude rows and sends claude --continue when ready", async () => {
+    const writes: unknown[] = [];
+    mockApi({ profiles_list: () => [], ssh_config_hosts: () => [], term_write: (a) => void writes.push(a) });
+    const p = pane({ localCwd: "/w/app", termId: "t-resume", resumeAgent: "claude-code" });
+    notifyPaneReady(p, "prompt");
+    await show(tab("app", [p]));
+    const btn = tree().querySelector<HTMLButtonElement>("[data-resume-claude]")!;
+    expect(btn).toBeTruthy();
+    expect(btn.textContent?.trim()).toBe("Resume");
+    await fireEvent.click(btn);
+    await settle();
+    expect(writes).toEqual([{ termId: "t-resume", data: "claude --continue\r" }]);
+    expect(app.tabs[0].panes[0].resumeAgent).toBeNull();
+  });
+
+  it("nests linked git worktrees visually indented under their open parent main repository", async () => {
+    mockApi({
+      profiles_list: () => [],
+      ssh_config_hosts: () => [],
+      git_head: (a) =>
+        a.path === "/w/app-worktrees/task-1"
+          ? { root: "/w/app-worktrees/task-1", branch: "agent/task-1", sha: null, ahead: null, behind: null, worktreeOf: "/w/app" }
+          : { root: "/w/app", branch: "main", sha: null, ahead: null, behind: null, worktreeOf: null },
+    });
+    await show(tab("wt", [pane({ localCwd: "/w/app-worktrees/task-1" })]), tab("main", [pane({ localCwd: "/w/app" })]));
+    await settle();
+    const headers = [...tree().querySelectorAll<HTMLElement>("[data-header]")];
+    // Main repo comes first, linked worktree is ordered directly beneath it and indented
+    expect(headers.map((h) => h.dataset.header)).toEqual(["\n/w/app", "\n/w/app-worktrees/task-1"]);
+    const nested = tree().querySelectorAll<HTMLElement>('[data-worktree-child="true"]');
+    expect(nested).toHaveLength(1);
+    expect(nested[0].querySelector("[data-header]")?.getAttribute("data-header")).toBe("\n/w/app-worktrees/task-1");
+  });
+
+  it("displays agent change delta badge and Review button that opens GitChangesDialog for that agent", async () => {
+    resetAgentReviews();
+    let snapCall = 0;
+    mockApi({
+      profiles_list: () => [],
+      ssh_config_hosts: () => [],
+      git_head: () => ({ root: "/w/app", branch: "main", sha: null, ahead: null, behind: null, worktreeOf: null }),
+      git_snapshot: () =>
+        ++snapCall === 1
+          ? { root: "/w/app", head: "a".repeat(40), files: [], untracked: [] }
+          : { root: "/w/app", head: "a".repeat(40), files: [{ path: "a.ts", insertions: 42, deletions: 7 }], untracked: [] },
+      git_changed_files: () => ({ root: "/w/app", files: [{ path: "a.ts", orig: null, kind: "modified" }], truncated: false }),
+      git_file_diff: () => ({ before: "old\n", after: "new\n", binary: false, tooLarge: false }),
+    });
+    const p = pane({ localCwd: "/w/app", termId: "t-agent", agent: { app: "claude-code", state: "done", since: Date.now(), source: "osc7501" } });
+    await show(tab("app", [p]));
+    handleAgentStateChange(p, null, "working");
+    await settle();
+    handleAgentStateChange(p, "working", "done");
+    await settle();
+
+    const reviewWrap = tree().querySelector<HTMLElement>("[data-agent-review]")!;
+    expect(reviewWrap).toBeTruthy();
+    expect(reviewWrap.textContent).toContain("+42");
+    expect(reviewWrap.textContent).toContain("-7");
+    const reviewBtn = tree().querySelector<HTMLButtonElement>("[data-review-changes]")!;
+    await fireEvent.click(reviewBtn);
+    await settle();
+    screen.getByRole("dialog", { name: "Changes in app" });
+    resetAgentReviews();
   });
 });

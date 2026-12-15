@@ -721,6 +721,8 @@ pub fn run() {
             git::git_worktrees,
             git::git_worktree_add,
             git::git_worktree_remove,
+            git::git_snapshot,
+            git::git_diff_stat,
             serial::serial_ports,
             serial::serial_open,
             telnet::telnet_open,

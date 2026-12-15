@@ -199,5 +199,6 @@
   "sidebar.dropToProject": "Para {name}",
   "sidebar.dropNewTab": "Para uma nova aba",
   "sidebar.unread": "Atividade não lida",
-  "sidebar.filterStatus": "Filtrar por status"
+  "sidebar.filterStatus": "Filtrar por status",
+  "sidebar.resumeClaude": "Retomar"
 }

@@ -183,5 +183,6 @@
   "sidebar.dropToProject": "Ke {name}",
   "sidebar.dropNewTab": "Ke tab baru",
   "sidebar.unread": "Aktivitas belum dibaca",
-  "sidebar.filterStatus": "Filter berdasarkan status"
+  "sidebar.filterStatus": "Filter berdasarkan status",
+  "sidebar.resumeClaude": "Lanjutkan"
 }

@@ -183,5 +183,6 @@
   "sidebar.dropToProject": "移到 {name}",
   "sidebar.dropNewTab": "移到新标签页",
   "sidebar.unread": "未读活动",
-  "sidebar.filterStatus": "按状态筛选"
+  "sidebar.filterStatus": "按状态筛选",
+  "sidebar.resumeClaude": "继续"
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { agentReview } from "../lib/agentReview.svelte";
   import type { AgentState, PaneAgent } from "../lib/agentStatus";
   import { agentName as appName, rollUp } from "../lib/agentStatus";
   import { PROFILE_COLORS } from "../lib/api";
@@ -31,6 +32,7 @@
     paneContextName,
     projectColor,
     projectTab,
+    resumeClaude,
     separateTab,
     setProjectColor,
     shellDistro,
@@ -40,7 +42,7 @@
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import DragChip from "./DragChip.svelte";
   import GitChangesBadge from "./GitChangesBadge.svelte";
-  import GitDialogs, { gitMenu } from "./GitDialogs.svelte";
+  import GitDialogs, { gitMenu, openChangesDialog } from "./GitDialogs.svelte";
   import Icon from "./Icon.svelte";
   import { capturePointer } from "./pointerDrag";
   import StatusDot from "./StatusDot.svelte";
@@ -232,6 +234,9 @@
     return [
       { label: t("sidebar.show"), icon: "eye", run: () => jumpToPane(tab, pane) },
       { label: t("sidebar.showOnly"), icon: "maximize", run: () => jumpToPane(tab, pane, true) },
+      ...(!pane.agent && pane.resumeAgent === "claude-code"
+        ? [{ label: t("termMenu.resumeClaude"), icon: "refresh", run: () => { jumpToPane(tab, pane, true); resumeClaude(pane); } } satisfies MenuItem]
+        : []),
       ...(mixed
         ? [{ label: t("sidebar.moveToProjectTab"), icon: "folder", run: () => void movePaneToTab(pane, tab, projectTab(whole(g)) ?? null) } satisfies MenuItem]
         : []),
@@ -401,14 +406,15 @@
 
 {#snippet group(g: Project)}
   {@const agents = g.rows.filter((r) => r.pane.agent)}
-  <!-- Every terminal has a row: a group unfolds when it has an agent or more than one pane -->
-  {@const expandable = agents.length > 0 || g.rows.length > 1}
+  <!-- Every terminal has a row: a group unfolds when it has an agent, a resumable agent, or more than one pane -->
+  {@const expandable = agents.length > 0 || g.rows.length > 1 || g.rows.some((r) => !!r.pane.resumeAgent)}
   {@const expanded = expandable && (hasFilter || !collapsed[g.key])}
   {@const rolled = !expanded || agents.length > 1 ? rollUp(g.rows.map((r) => r.pane.agent?.state)) : null}
   {@const names = agents.map(({ tab, pane }) => agentName(tab, pane))}
   {@const muted = g.rows.every((r) => isPaneMuted(r.tab, r.pane))}
   {@const projColor = projectColor(g.key)}
   {@const mixed = g.cwd ? mixedTabs(whole(g), grouped.projects) : []}
+  <div class={g.worktreeOf ? "ms-3 border-s border-line ps-1" : ""} data-worktree-child={g.worktreeOf ? "true" : undefined}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="group relative flex h-7 items-center rounded-md hover:bg-wash {drag?.drop?.kind === 'project' && drag.drop.g.key === g.key
@@ -514,6 +520,7 @@
       {#each g.rows as row (row.pane.id)}
         {@const { tab, pane } = row}
         {@const agent = pane.agent}
+        {@const review = agent ? agentReview(pane.id) : null}
         {@const i = agents.indexOf(row)}
         <!-- Two agents of the same name are told apart by their pane (also when narrow), others by their tab -->
         {@const meta = !agent
@@ -524,14 +531,11 @@
               ? t("sidebar.tabMeta", { title: tab.title })
               : null}
         {@const rowMuted = isPaneMuted(tab, pane)}
-        <li>
+        <li class="flex items-center gap-1 rounded-md hover:bg-wash {app.activeId === tab.id && tab.focusedPane === pane.id ? 'bg-wash' : ''}">
           <!-- A click shows only this terminal; dragged, it moves (shell running) to a pane, project or new tab -->
           <button
             type="button"
-            class="relative flex w-full min-w-0 items-start gap-1.5 rounded-md py-0.5 pe-2 ps-6 text-start hover:bg-wash focus-visible:-outline-offset-2 {app.activeId ===
-              tab.id && tab.focusedPane === pane.id
-              ? 'bg-wash'
-              : ''}"
+            class="relative flex min-w-0 flex-1 items-start gap-1.5 rounded-md py-0.5 pe-2 ps-6 text-start focus-visible:-outline-offset-2 {app.activeId === tab.id && tab.focusedPane === pane.id ? 'bg-wash' : ''}"
             title={paneLabel(tab, pane)}
             data-row
             data-group={g.key}
@@ -603,10 +607,55 @@
               {/if}
             {/if}
           </button>
+          {#if !agent && pane.resumeAgent === "claude-code" && !narrow}
+            <button
+              type="button"
+              class="me-1 inline-flex shrink-0 items-center gap-1 rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-fg-2 hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
+              title={t("termMenu.resumeClaude")}
+              data-resume-claude
+              onclick={() => {
+                jumpToPane(tab, pane, true);
+                resumeClaude(pane);
+              }}
+            >
+              <Icon name="play" size={10} />
+              <span>{t("sidebar.resumeClaude")}</span>
+            </button>
+          {:else if review && !narrow}
+            <div class="me-1 flex shrink-0 items-center gap-1" data-agent-review>
+              <span
+                dir="ltr"
+                class="font-mono text-[11px] tabular-nums"
+                title={t("git.reviewDeltaTitle", { files: review.files, insertions: review.insertions, deletions: review.deletions })}
+              >
+                {#if review.insertions || review.deletions}
+                  <span class="text-success">+{review.insertions}</span>
+                  <span class="ms-0.5 text-danger">-{review.deletions}</span>
+                {:else}
+                  <span class="text-muted">{t("git.fileCount", { count: review.files })}</span>
+                {/if}
+              </span>
+              <button
+                type="button"
+                class="inline-flex items-center rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-fg-2 hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
+                data-review-changes
+                onclick={() =>
+                  openChangesDialog({
+                    root: review.root,
+                    distro: review.distro,
+                    name: g.name,
+                    agentPane: { paneId: pane.id, termId: pane.termId ?? null, label: names[i] },
+                  })}
+              >
+                {t("git.review")}
+              </button>
+            </div>
+          {/if}
         </li>
       {/each}
     </ul>
   {/if}
+  </div>
 {/snippet}
 
 <div bind:this={root} class="flex min-h-0 flex-1 flex-col">

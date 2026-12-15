@@ -3,6 +3,14 @@
   import { t } from "../lib/i18n.svelte";
   import { repoChanges, shellDistro, type Project } from "../lib/projects.svelte";
 
+  export interface ChangesTarget {
+    root: string;
+    distro: string | null;
+    name: string;
+    /** Optional agent pane to send review notes to */
+    agentPane?: { paneId: string; termId: string | null; label: string } | null;
+  }
+
   interface Repo {
     root: string;
     distro: string | null;
@@ -10,8 +18,17 @@
     name: string;
     /** Checked-out branch, or the short id of a detached HEAD */
     branch: string;
+    agentPane?: { paneId: string; termId: string | null; label: string } | null;
   }
   const shown = $state<{ kind: "changes" | "worktree" | "remove" | null; repo: Repo | null }>({ kind: null, repo: null });
+
+  /** Opens the read-only git changes dialog (optionally linked to an agent pane for sending review notes) */
+  export function openChangesDialog(target: ChangesTarget): void {
+    Object.assign(shown, {
+      kind: "changes",
+      repo: { root: target.root, distro: target.distro, shell: null, name: target.name, branch: "", agentPane: target.agentPane ?? null },
+    });
+  }
 
   /** The git items of a project's menu; none outside a repository */
   export function gitMenu(g: Project): MenuItem[] {
@@ -42,15 +59,25 @@
 
 <script lang="ts">
   import { api } from "../lib/api";
+  import { app, closePane, paneLabel } from "../lib/app.svelte";
+  import { worktreePanes, type ProjectRow } from "../lib/projects.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import GitChangesDialog from "./GitChangesDialog.svelte";
   import GitWorktreeDialog from "./GitWorktreeDialog.svelte";
 
+  const OPEN_PANES_LIST_MAX = 5;
   const close = (): void => void Object.assign(shown, { kind: null, repo: null });
 
-  async function remove(repo: Repo): Promise<void> {
+  async function remove(repo: Repo, openPanes: ProjectRow[]): Promise<void> {
     close();
+    if (openPanes.length) {
+      const termIds = openPanes.map(({ pane }) => pane.termId).filter((id): id is string => !!id);
+      for (const { tab, pane } of openPanes) {
+        if (app.tabs.includes(tab) && tab.panes.includes(pane)) closePane(tab, pane.id);
+      }
+      if (termIds.length) await Promise.allSettled(termIds.map((id) => api.termClose(id)));
+    }
     try {
       await api.gitWorktreeRemove(repo.root, repo.distro);
       toast(t("git.removed"), "success");
@@ -63,13 +90,34 @@
 {#if shown.repo}
   {@const repo = shown.repo}
   {#if shown.kind === "changes"}
-    <GitChangesDialog root={repo.root} distro={repo.distro} name={repo.name} onclose={close} />
+    <GitChangesDialog root={repo.root} distro={repo.distro} name={repo.name} agentPane={repo.agentPane ?? null} onclose={close} />
   {:else if shown.kind === "worktree"}
     <GitWorktreeDialog root={repo.root} distro={repo.distro} shell={repo.shell} name={repo.name} base={repo.branch} onclose={close} />
   {:else if shown.kind === "remove"}
-    <ConfirmDialog open title={t("git.removeTitle")} action={t("git.remove")} icon="trash" onconfirm={() => void remove(repo)} onclose={close}>
+    {@const openPanes = worktreePanes(repo.root, repo.distro, app.tabs)}
+    <ConfirmDialog
+      open
+      title={t("git.removeTitle")}
+      action={openPanes.length ? t("git.closeAndRemove") : t("git.remove")}
+      icon="trash"
+      onconfirm={() => void remove(repo, openPanes)}
+      onclose={close}
+    >
       <p>{t("git.removeBody", { name: repo.name })}</p>
       <p class="mt-2 break-all font-mono text-xs text-muted" dir="ltr">{repo.root}</p>
+      {#if openPanes.length}
+        <div class="mt-3 rounded-lg border border-warn-line bg-warn-soft p-2.5 text-xs text-warn-fg" role="status">
+          <p class="font-medium">{t("git.removeOpenTerminals", { count: openPanes.length })}</p>
+          <ul class="mt-1 list-disc space-y-0.5 ps-4">
+            {#each openPanes.slice(0, OPEN_PANES_LIST_MAX) as { tab, pane } (pane.id)}
+              <li class="truncate">{paneLabel(tab, pane)}</li>
+            {/each}
+          </ul>
+          {#if openPanes.length > OPEN_PANES_LIST_MAX}
+            <p class="mt-1 opacity-80">{t("git.removeOpenMore", { count: openPanes.length - OPEN_PANES_LIST_MAX })}</p>
+          {/if}
+        </div>
+      {/if}
     </ConfirmDialog>
   {/if}
 {/if}

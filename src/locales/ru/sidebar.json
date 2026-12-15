@@ -210,5 +210,6 @@
   "sidebar.dropToProject": "В {name}",
   "sidebar.dropNewTab": "В новую вкладку",
   "sidebar.unread": "Непрочитанная активность",
-  "sidebar.filterStatus": "Фильтр по статусу"
+  "sidebar.filterStatus": "Фильтр по статусу",
+  "sidebar.resumeClaude": "Продолжить"
 }

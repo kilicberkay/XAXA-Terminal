@@ -30,5 +30,23 @@
   "git.removeTitle": "移除工作树？",
   "git.removeBody": "将删除文件夹 {name} 及其中被忽略的文件（构建产物、依赖）。分支会保留。如有未提交的更改，git 会拒绝。",
   "git.remove": "移除",
-  "git.removed": "已移除工作树"
+  "git.removed": "已移除工作树",
+  "git.closeAndRemove": "关闭终端并移除",
+  "git.removeOpenTerminals": {
+    "other": "此工作树中有 {count} 个打开的终端将被关闭："
+  },
+  "git.removeOpenMore": "另有 {count} 个",
+  "git.launchInWorktree": "启动",
+  "git.launchTerminal": "普通终端",
+  "git.launchClaude": "Claude Code",
+  "git.launchCodex": "Codex",
+  "git.initialPrompt": "初始提示词（可选）",
+  "git.initialPromptPlaceholder": "描述要交给代理的任务…",
+  "git.review": "审查",
+  "git.reviewDeltaTitle": "代理更改 — 文件：{files}，新增行：{insertions}，删除行：{deletions}",
+  "git.selectLineHint": "点击差异中的任意行以向 {agent} 发送备注。",
+  "git.sendToAgentLabel": "给代理的备注",
+  "git.sendToAgentPlaceholder": "为 {agent} 添加备注…",
+  "git.sendToAgent": "发送",
+  "git.sentToAgent": "已发送给 {agent}"
 }

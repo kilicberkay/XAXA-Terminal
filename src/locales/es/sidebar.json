@@ -199,5 +199,6 @@
   "sidebar.dropToProject": "A {name}",
   "sidebar.dropNewTab": "A una pestaña nueva",
   "sidebar.unread": "Actividad sin leer",
-  "sidebar.filterStatus": "Filtrar por estado"
+  "sidebar.filterStatus": "Filtrar por estado",
+  "sidebar.resumeClaude": "Reanudar"
 }

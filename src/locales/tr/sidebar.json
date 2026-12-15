@@ -183,5 +183,6 @@
   "sidebar.dropToProject": "{name} projesine",
   "sidebar.dropNewTab": "Yeni bir sekmeye",
   "sidebar.unread": "Okunmamış etkinlik",
-  "sidebar.filterStatus": "Duruma göre filtrele"
+  "sidebar.filterStatus": "Duruma göre filtrele",
+  "sidebar.resumeClaude": "Sürdür"
 }

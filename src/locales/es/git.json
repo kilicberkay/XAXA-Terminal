@@ -32,5 +32,25 @@
   "git.removeTitle": "¿Quitar el árbol de trabajo?",
   "git.removeBody": "Se elimina la carpeta {name} con sus archivos ignorados (compilaciones, dependencias). La rama se conserva. git se niega si hay cambios sin confirmar.",
   "git.remove": "Quitar",
-  "git.removed": "Árbol de trabajo quitado"
+  "git.removed": "Árbol de trabajo quitado",
+  "git.closeAndRemove": "Cerrar terminales y eliminar",
+  "git.removeOpenTerminals": {
+    "one": "{count} terminal abierto está dentro de este worktree y se cerrará:",
+    "many": "{count} terminales abiertos están dentro de este worktree y se cerrarán:",
+    "other": "{count} terminales abiertos están dentro de este worktree y se cerrarán:"
+  },
+  "git.removeOpenMore": "+{count} más",
+  "git.launchInWorktree": "Iniciar",
+  "git.launchTerminal": "Terminal simple",
+  "git.launchClaude": "Claude Code",
+  "git.launchCodex": "Codex",
+  "git.initialPrompt": "Instrucción inicial (opcional)",
+  "git.initialPromptPlaceholder": "Describe la tarea para el agente…",
+  "git.review": "Revisar",
+  "git.reviewDeltaTitle": "Cambios del agente — archivos: {files}, líneas añadidas: {insertions}, eliminadas: {deletions}",
+  "git.selectLineHint": "Haz clic en cualquier línea del diff para enviar una nota a {agent}.",
+  "git.sendToAgentLabel": "Nota para el agente",
+  "git.sendToAgentPlaceholder": "Añadir una nota para {agent}…",
+  "git.sendToAgent": "Enviar",
+  "git.sentToAgent": "Enviado a {agent}"
 }

@@ -591,6 +591,24 @@ export interface GitHead {
   ahead: number | null;
   /** Commits on the upstream but not on the branch, as of the last fetch; null when unknown */
   behind: number | null;
+  /** Main repository folder when this is a linked worktree (git worktree add); null otherwise */
+  worktreeOf?: string | null;
+}
+
+export interface GitFileStat {
+  /** Relative to the root, `/`-separated */
+  path: string;
+  insertions: number;
+  deletions: number;
+}
+
+/** Read-only in-memory snapshot of a repository's state (HEAD + per-file diff stats + untracked files) */
+export interface GitSnapshot {
+  root: string;
+  /** Full HEAD commit hash (40/64 hex chars); null on an unborn branch */
+  head: string | null;
+  files: GitFileStat[];
+  untracked: string[];
 }
 
 /** git_change_summary result: uncommitted changes against HEAD */
@@ -1108,6 +1126,9 @@ export const api = {
     invoke<string>("git_worktree_add", { path, distro, branch, base }),
   /** Removes a clean linked worktree (never forced); the branch stays */
   gitWorktreeRemove: (path: string, distro: string | null) => invoke<void>("git_worktree_remove", { path, distro }),
+  gitSnapshot: (path: string, distro: string | null) => invoke<GitSnapshot | null>("git_snapshot", { path, distro }),
+  gitDiffStat: (path: string, distro: string | null, base: string) =>
+    invoke<GitFileStat[] | null>("git_diff_stat", { path, distro, base }),
   sshOpenShell: (connId: string, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
     invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput), log }),
   termControl: (termId: string, control: TermControl) => invoke<void>("term_control", { termId, control }),

@@ -191,5 +191,6 @@
   "sidebar.dropToProject": "Into {name}",
   "sidebar.dropNewTab": "Into a new tab",
   "sidebar.unread": "Unread activity",
-  "sidebar.filterStatus": "Filter by status"
+  "sidebar.filterStatus": "Filter by status",
+  "sidebar.resumeClaude": "Resume"
 }

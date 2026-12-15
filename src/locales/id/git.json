@@ -30,5 +30,23 @@
   "git.removeTitle": "Hapus worktree?",
   "git.removeBody": "Folder {name} dihapus beserta file yang diabaikan (hasil build, dependensi). Branch tetap disimpan. git menolak jika ada perubahan yang belum di-commit.",
   "git.remove": "Hapus",
-  "git.removed": "Worktree dihapus"
+  "git.removed": "Worktree dihapus",
+  "git.closeAndRemove": "Tutup terminal dan hapus",
+  "git.removeOpenTerminals": {
+    "other": "{count} terminal terbuka berada di dalam worktree ini dan akan ditutup:"
+  },
+  "git.removeOpenMore": "+{count} lainnya",
+  "git.launchInWorktree": "Jalankan",
+  "git.launchTerminal": "Terminal biasa",
+  "git.launchClaude": "Claude Code",
+  "git.launchCodex": "Codex",
+  "git.initialPrompt": "Prompt awal (opsional)",
+  "git.initialPromptPlaceholder": "Jelaskan tugas untuk agen…",
+  "git.review": "Tinjau",
+  "git.reviewDeltaTitle": "Perubahan agen — berkas: {files}, baris ditambahkan: {insertions}, dihapus: {deletions}",
+  "git.selectLineHint": "Klik baris mana saja pada diff untuk mengirim catatan ke {agent}.",
+  "git.sendToAgentLabel": "Catatan untuk agen",
+  "git.sendToAgentPlaceholder": "Tambahkan catatan untuk {agent}…",
+  "git.sendToAgent": "Kirim",
+  "git.sentToAgent": "Terkirim ke {agent}"
 }

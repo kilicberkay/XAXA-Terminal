@@ -218,5 +218,6 @@
   "sidebar.dropToProject": "إلى {name}",
   "sidebar.dropNewTab": "إلى علامة تبويب جديدة",
   "sidebar.unread": "نشاط غير مقروء",
-  "sidebar.filterStatus": "تصفية حسب الحالة"
+  "sidebar.filterStatus": "تصفية حسب الحالة",
+  "sidebar.resumeClaude": "استئناف"
 }
