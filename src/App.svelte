@@ -91,7 +91,6 @@
   });
 
   // Screen readers hear only agents that start waiting; transitions less than 3 s apart are read as one message
-  const BLOCKED_TEXT = { permission: "terminal.agentBlockedPermission", question: "terminal.agentBlockedQuestion", auth: "terminal.agentBlockedAuth" };
   let agentNews = $state("");
   let agentPending: string[] = [];
   let agentTimer: ReturnType<typeof setTimeout> | undefined;
@@ -110,7 +109,7 @@
             t("terminal.agentAnnounce", {
               app: agent.app ?? t("terminal.agentUnknown"),
               tab: tab.title,
-              state: t(agent.kind ? BLOCKED_TEXT[agent.kind] : "terminal.agentBlocked"),
+              state: t(agent.kind ? `status.agentKind.${agent.kind}` : "status.agent.blocked"),
             }),
           ),
         );

@@ -140,9 +140,5 @@
   "terminal.agentWaitingMany": {
     "other": "الوكلاء الذين ينتظرونك: {count}"
   },
-  "terminal.agentAnnounce": "{app}، {tab}: {state}",
-  "terminal.agentBlocked": "ينتظرك",
-  "terminal.agentBlockedPermission": "ينتظر الموافقة",
-  "terminal.agentBlockedQuestion": "ينتظر إجابة",
-  "terminal.agentBlockedAuth": "ينتظر تسجيل الدخول"
+  "terminal.agentAnnounce": "{app}، {tab}: {state}"
 }

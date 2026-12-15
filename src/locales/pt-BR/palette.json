@@ -38,6 +38,5 @@
     "many": "{count} de abas",
     "other": "{count} abas"
   },
-  "palette.quickConnect": "Conexão rápida: {target}",
-  "palette.nextAgentError": "Próximo agente com erro"
+  "palette.quickConnect": "Conexão rápida: {target}"
 }

@@ -36,6 +36,5 @@
   "palette.workspaceTabs": {
     "other": "{count} tab"
   },
-  "palette.quickConnect": "Sambung cepat: {target}",
-  "palette.nextAgentError": "Agen bermasalah berikutnya"
+  "palette.quickConnect": "Sambung cepat: {target}"
 }

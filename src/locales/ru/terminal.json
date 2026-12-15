@@ -131,9 +131,5 @@
   "terminal.agentWaitingMany": {
     "other": "Агентов ждут вас: {count}"
   },
-  "terminal.agentAnnounce": "{app}, {tab}: {state}",
-  "terminal.agentBlocked": "ждёт вас",
-  "terminal.agentBlockedPermission": "ждёт подтверждения",
-  "terminal.agentBlockedQuestion": "ждёт ответа",
-  "terminal.agentBlockedAuth": "ждёт входа"
+  "terminal.agentAnnounce": "{app}, {tab}: {state}"
 }

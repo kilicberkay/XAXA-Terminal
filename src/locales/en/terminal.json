@@ -127,9 +127,5 @@
   "terminal.agentWaitingMany": {
     "other": "Agents waiting for you: {count}"
   },
-  "terminal.agentAnnounce": "{app}, {tab}: {state}",
-  "terminal.agentBlocked": "waiting for you",
-  "terminal.agentBlockedPermission": "waiting for approval",
-  "terminal.agentBlockedQuestion": "waiting for an answer",
-  "terminal.agentBlockedAuth": "waiting for sign-in"
+  "terminal.agentAnnounce": "{app}, {tab}: {state}"
 }

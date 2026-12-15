@@ -125,9 +125,5 @@
   "terminal.agentWaitingMany": {
     "other": "Seni bekleyen agent sayısı: {count}"
   },
-  "terminal.agentAnnounce": "{app}, {tab}: {state}",
-  "terminal.agentBlocked": "seni bekliyor",
-  "terminal.agentBlockedPermission": "onay bekliyor",
-  "terminal.agentBlockedQuestion": "yanıt bekliyor",
-  "terminal.agentBlockedAuth": "giriş bekliyor"
+  "terminal.agentAnnounce": "{app}, {tab}: {state}"
 }

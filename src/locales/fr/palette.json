@@ -38,6 +38,5 @@
     "many": "{count} d'onglets",
     "other": "{count} onglets"
   },
-  "palette.quickConnect": "Connexion rapide : {target}",
-  "palette.nextAgentError": "Agent en erreur suivant"
+  "palette.quickConnect": "Connexion rapide : {target}"
 }

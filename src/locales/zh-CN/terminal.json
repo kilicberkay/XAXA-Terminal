@@ -125,9 +125,5 @@
   "terminal.agentWaitingMany": {
     "other": "等你的代理：{count}"
   },
-  "terminal.agentAnnounce": "{app}，{tab}：{state}",
-  "terminal.agentBlocked": "在等你",
-  "terminal.agentBlockedPermission": "等待批准",
-  "terminal.agentBlockedQuestion": "等待回答",
-  "terminal.agentBlockedAuth": "等待登录"
+  "terminal.agentAnnounce": "{app}，{tab}：{state}"
 }

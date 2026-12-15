@@ -37,6 +37,5 @@
     "one": "{count} tab",
     "other": "{count} tabs"
   },
-  "palette.quickConnect": "Quick connect: {target}",
-  "palette.nextAgentError": "Next agent with an error"
+  "palette.quickConnect": "Quick connect: {target}"
 }

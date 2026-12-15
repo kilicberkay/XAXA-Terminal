@@ -36,6 +36,5 @@
   "palette.workspaceTabs": {
     "other": "{count} sekme"
   },
-  "palette.quickConnect": "Hızlı bağlan: {target}",
-  "palette.nextAgentError": "Hata veren sonraki agent"
+  "palette.quickConnect": "Hızlı bağlan: {target}"
 }

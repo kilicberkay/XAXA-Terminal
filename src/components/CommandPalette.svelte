@@ -446,7 +446,7 @@
         id: "action:next-agent-error",
         category: "action",
         categoryLabel: actionCat,
-        label: t("palette.nextAgentError"),
+        label: t("status.nextError"),
         icon: "alert",
         run: () => focusNextAgent("error"),
       });
