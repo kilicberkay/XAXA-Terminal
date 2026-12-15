@@ -352,18 +352,20 @@ export function holdTransfers(on: boolean): void {
 /** Connections a transfer loads: its source, and the target too for a server-to-server copy */
 const connsOf = (t: Transfer): string[] => (t.dstConnId && t.dstConnId !== t.connId ? [t.connId, t.dstConnId] : [t.connId]);
 
+/** Transfers (and FTP folder download sessions) a connection may run at once: its profile's maxTransfers, else the setting */
+const connLimit = (c: string): number =>
+  app.profiles.find((p) => p.id === app.connections[c]?.profileId)?.maxTransfers || settings.transferParallel;
+
 function pump(): void {
   if (held) return;
   // Each connection runs up to transferParallel transfers (or its profile's maxTransfers), so one busy server does
   // not stall the others
   const running = new Map<string, number>();
   const count = (t: Transfer) => connsOf(t).forEach((c) => running.set(c, (running.get(c) ?? 0) + 1));
-  const limit = (c: string): number =>
-    app.profiles.find((p) => p.id === app.connections[c]?.profileId)?.maxTransfers || settings.transferParallel;
   transfers.filter((t) => t.status === "running").forEach(count);
   for (const t of transfers) {
     if (t.status !== "queued") continue;
-    if (connsOf(t).some((c) => (running.get(c) ?? 0) >= limit(c))) continue;
+    if (connsOf(t).some((c) => (running.get(c) ?? 0) >= connLimit(c))) continue;
     // Two transfers must not write the same target file at once
     if (transfers.some((other) => other.status === "running" &&
       destKey(other) === destKey(t))) continue;
@@ -399,7 +401,7 @@ async function run(t: Transfer): Promise<void> {
     if (proto === "ftp") {
       const policy = t.policy ?? "overwrite";
       if (t.direction === "upload") await api.ftpUpload(t.connId, t.from, t.to, t.id, policy, t.resume);
-      else await api.ftpDownload(t.connId, t.from, t.to, t.id, policy, t.resume, settings.transferParallel);
+      else await api.ftpDownload(t.connId, t.from, t.to, t.id, policy, t.resume, connLimit(t.connId));
     } else if (proto === "s3") {
       if (t.direction === "upload") await api.s3Upload(t.connId, t.from, t.to, t.id);
       else await api.s3Download(t.connId, t.from, t.to, t.id);

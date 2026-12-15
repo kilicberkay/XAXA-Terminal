@@ -824,6 +824,17 @@ describe("FTP", () => {
     expect(byName("c").status).toBe("running");
   });
 
+  it("a folder download uses at most the profile's maxTransfers sessions", async () => {
+    const { app } = await import("./app.svelte");
+    const base = { name: "srv", group: null, host: "192.0.2.10", port: 21, username: "u", auth: "password" as const, keyPath: null, jumpProfileId: null, hasSecret: false };
+    app.profiles = [{ ...base, id: "p1", protocol: "ftp", maxTransfers: 1 }];
+    app.connections = { f1: { label: "a", profileId: "p1", status: "connected" } };
+    settings.transferParallel = 4;
+    m.enqueue({ connId: "f1", direction: "download", from: "/remote/dir", to: "/local/dir", name: "dir", ftp: true });
+    await settle();
+    expect(io.of("ftp_download")[0]).toMatchObject({ parallel: 1 });
+  });
+
   it("cancel sends ftp_transfer_cancel, pause sends ftp_transfer_pause; paused and failed ones resume from their part", async () => {
     m.enqueue(ftpUp("a"));
     m.enqueue(ftpUp("b"));
