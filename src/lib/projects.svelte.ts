@@ -149,6 +149,11 @@ export const setCwdHost = (pane: Pane, host: string | null): void => {
   if ((pane.cwdHost ?? null) !== host) pane.cwdHost = host;
 };
 
+/** See Pane.cwdState */
+export const setCwdState = (pane: Pane, state: "reported" | "unsure" | null): void => {
+  if ((pane.cwdState ?? null) !== state) pane.cwdState = state;
+};
+
 export interface ProjectRow {
   tab: Tab;
   pane: Pane;
@@ -185,7 +190,9 @@ export function groupProjects(tabs: Tab[]): { projects: Project[]; other: Projec
     for (const pane of tab.panes) {
       const local = isLocalPane(tab, pane);
       const shell = local ? paneShell(tab, pane) : null;
-      if (local && pane.localCwd && !pane.remoteHost && !isPlainWsl(shell)) {
+      // The folder a pane was opened in counts until a line is submitted in a shell that never reported one: it may
+      // have run cd since, so the pane goes to Other (with the shell integration hint) rather than show a stale project
+      if (local && pane.localCwd && pane.cwdState !== "unsure" && !pane.remoteHost && !isPlainWsl(shell)) {
         const distro = shellDistro(shell);
         const head = folderHead(pane.localCwd, distro);
         const dir = head?.root ?? pane.localCwd;

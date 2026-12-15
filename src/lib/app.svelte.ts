@@ -80,6 +80,12 @@ export interface Pane {
   remoteHost?: string | null;
   /** OSC 7 host a WSL shell reported first, taken as its distro's own name (not saved; reset when a new shell opens) */
   cwdHost?: string | null;
+  /**
+   * Whether localCwd is still the shell's folder (not saved; reset when a new shell opens): "reported" the shell reports
+   * its folder; "unsure" a line was submitted in a shell that never reported (zsh, pwsh: it may have run cd); null it
+   * has just opened there
+   */
+  cwdState?: "reported" | "unsure" | null;
   /** Whether output is being recorded to a file */
   logging: boolean;
   /** The recording's file (shown in the badge tooltip) */
