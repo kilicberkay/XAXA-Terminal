@@ -7,6 +7,7 @@
     broadcastNone,
     broadcastScope,
     focusedPane,
+    focusNextAgent,
     liveSessions,
     lockVault,
     paneTarget,
@@ -23,6 +24,8 @@
   import Icon from "./Icon.svelte";
   import UpdateNotice from "./UpdateNotice.svelte";
   import { tabWindow } from "../lib/windowRole";
+  import { countAgents } from "../lib/agentStatus";
+  import StatusDot from "./StatusDot.svelte";
 
   const live = $derived(liveSessions().length);
   const openUrl = (url: string) => api.openExternalUrl(url).catch((e) => toast(errorText(e), "error"));
@@ -33,6 +36,7 @@
     "data-drawer-toggle": id,
     onclick: (e: MouseEvent) => toggleDrawer(id, e.currentTarget as Element),
   });
+  const agents = $derived(countAgents(app.tabs));
   const scope = $derived(app.multiExec ? broadcastScope() : null);
   /** The active tab's focused session: where it runs and whether it is recorded */
   const session = $derived.by(() => {
@@ -80,6 +84,41 @@
     <Icon name="plug" size={13} class={live ? "text-success" : ""} />
     {t("status.connections", { count: live })}
   </button>
+
+  <!-- Agent counters: static dots (motion stays in the tabs and sidebar); waiting and error jump to the next one -->
+  {#snippet counter(state: "blocked" | "working" | "error", text: string)}
+    <StatusDot {state} animate={false} title={text} />
+    <span aria-hidden="true">{text}</span>
+  {/snippet}
+  {#if agents.blocked}
+    {@const text = t("status.agentsWaiting", { count: agents.blocked })}
+    <button
+      type="button"
+      class="flex h-6 min-w-6 shrink-0 items-center gap-1.5 rounded px-1 tabular-nums hover:bg-wash hover:text-fg"
+      aria-label={`${text} · ${t("status.nextWaiting")}`}
+      title={t("status.nextWaiting")}
+      onclick={() => focusNextAgent("blocked")}
+    >
+      {@render counter("blocked", text)}
+    </button>
+  {/if}
+  {#if agents.working}
+    <span class="flex shrink-0 items-center gap-1.5 px-1 tabular-nums">
+      {@render counter("working", t("status.agentsWorking", { count: agents.working }))}
+    </span>
+  {/if}
+  {#if agents.error}
+    {@const text = t("status.agentsError", { count: agents.error })}
+    <button
+      type="button"
+      class="flex h-6 min-w-6 shrink-0 items-center gap-1.5 rounded px-1 tabular-nums hover:bg-wash hover:text-fg"
+      aria-label={`${text} · ${t("status.nextError")}`}
+      title={t("status.nextError")}
+      onclick={() => focusNextAgent("error")}
+    >
+      {@render counter("error", text)}
+    </button>
+  {/if}
 
   {#if moving || failed}
     <button

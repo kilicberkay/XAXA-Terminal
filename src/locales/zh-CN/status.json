@@ -38,5 +38,28 @@
   "status.multiExecOffShort": "关闭",
   "status.broadcastAllShort": "全部",
   "status.broadcastNoneShort": "无",
-  "status.clipboard": "剪贴板历史"
+  "status.clipboard": "剪贴板历史",
+  "status.agent.blocked": "等待中",
+  "status.agent.working": "运行中",
+  "status.agent.done": "已完成",
+  "status.agent.error": "出错",
+  "status.agent.idle": "空闲",
+  "status.agentKind.permission": "需要批准",
+  "status.agentKind.question": "有问题",
+  "status.agentKind.auth": "需要登录",
+  "status.agentSource.bell": "来自响铃",
+  "status.agentSource.osc9": "来自 OSC 9",
+  "status.agentSource.osc777": "来自 OSC 777",
+  "status.agentSource.command": "长命令",
+  "status.agentsWaiting": {
+    "other": "{count} 个等待中"
+  },
+  "status.agentsWorking": {
+    "other": "{count} 个运行中"
+  },
+  "status.agentsError": {
+    "other": "{count} 个出错"
+  },
+  "status.nextWaiting": "转到下一个等待中的智能体",
+  "status.nextError": "转到下一个出错的智能体"
 }

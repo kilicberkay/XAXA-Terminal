@@ -58,5 +58,28 @@
   "status.multiExecOffShort": "إيقاف",
   "status.broadcastAllShort": "الكل",
   "status.broadcastNoneShort": "لا شيء",
-  "status.clipboard": "سجل الحافظة"
+  "status.clipboard": "سجل الحافظة",
+  "status.agent.blocked": "بانتظارك",
+  "status.agent.working": "يعمل",
+  "status.agent.done": "انتهى",
+  "status.agent.error": "خطأ",
+  "status.agent.idle": "خامل",
+  "status.agentKind.permission": "يحتاج موافقة",
+  "status.agentKind.question": "لديه سؤال",
+  "status.agentKind.auth": "يحتاج دخولًا",
+  "status.agentSource.bell": "من الجرس",
+  "status.agentSource.osc9": "من OSC 9",
+  "status.agentSource.osc777": "من OSC 777",
+  "status.agentSource.command": "أمر طويل",
+  "status.agentsWaiting": {
+    "other": "بانتظارك: {count}"
+  },
+  "status.agentsWorking": {
+    "other": "يعمل: {count}"
+  },
+  "status.agentsError": {
+    "other": "أخطاء: {count}"
+  },
+  "status.nextWaiting": "الانتقال إلى الوكيل المنتظر التالي",
+  "status.nextError": "الانتقال إلى الوكيل التالي ذي الخطأ"
 }

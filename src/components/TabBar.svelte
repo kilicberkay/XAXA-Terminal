@@ -27,6 +27,7 @@
     type TabKind,
   } from "../lib/app.svelte";
   import { PROFILE_COLORS } from "../lib/api";
+  import { tabAgentState } from "../lib/agentStatus";
   import { isRtl, t } from "../lib/i18n.svelte";
   import DragChip from "./DragChip.svelte";
   import { tabKindIcon } from "../lib/protocols";
@@ -36,6 +37,7 @@
   import { MAIN_WINDOW, tabWindow } from "../lib/windowRole";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import Icon from "./Icon.svelte";
+  import StatusDot from "./StatusDot.svelte";
 
   const DOT = { connecting: "bg-warning-border animate-pulse", connected: "bg-success-border", closed: "bg-muted" };
 
@@ -314,6 +316,8 @@
     {#each ordered as tab, i (tab.id)}
       {@const active = tab.id === app.activeId}
       {@const st = tabStatus(tab)}
+      {@const agentState = tabAgentState(tab)}
+      {@const agent = agentState && agentState !== "idle" ? tab.panes.find((p) => p.agent?.state === agentState)?.agent : null}
       {@const broadcasting =
         app.multiExec && tab.panes.slice(0, capacity(tab.layout)).some((p) => p.joined && (!tab.zoomed || p.id === tab.zoomed))}
       {@const color = tabColor(tab)}
@@ -399,15 +403,15 @@
               </span>
               <span class="sr-only">({t("tabs.broadcasting")})</span>
             {/if}
-            {#if tab.bell && !active}
-              <span
-                class="size-1.5 shrink-0 animate-pulse rounded-full bg-primary-500"
-                data-bell-dot
-                title={t("tabs.activity")}
-              ></span>
+            <!-- The most urgent agent's dot replaces the bell and connection dots; idle shows none -->
+            {#if agent}
+              <StatusDot state={agent.state} size={8} source={agent.source} kind={agent.kind} />
+            {:else if tab.bell && !active}
+              <!-- Steady: a pulse means only an agent waiting for input -->
+              <span class="size-1.5 shrink-0 rounded-full bg-primary-500" data-bell-dot title={t("tabs.activity")}></span>
               <span class="sr-only">({t("tabs.activity")})</span>
             {/if}
-            {#if st}
+            {#if st && !agent}
               <span class="size-1.5 shrink-0 rounded-full {DOT[st]}" title={t(`tabs.status.${st}`)}></span>
               <span class="sr-only">({t(`tabs.status.${st}`)})</span>
             {/if}
