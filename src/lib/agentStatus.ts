@@ -23,6 +23,11 @@ export interface PaneAgent {
   source: AgentSource;
 }
 
+const AGENT_NAMES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex" };
+
+/** Display name for an OSC 7501 app id (known agents get their product name); null if not reported */
+export const agentName = (app: string | null): string | null => (app ? (Object.hasOwn(AGENT_NAMES, app) ? AGENT_NAMES[app] : app) : null);
+
 /** Roll-up priority, most urgent first */
 export const STATE_PRIORITY: readonly AgentState[] = ["blocked", "error", "working", "done", "idle"];
 
@@ -147,7 +152,7 @@ export function applyReport(records: StatusRecords, r: StatusReport): void {
   if (records.size > MAX_RECORDS) records.delete(records.keys().next().value!);
 }
 
-/** Records in one of the given states become idle (a new prompt ends work; a seen result is no longer news) */
+/** Records in one of the given states become idle (a new prompt ends work; an answered result is no longer news) */
 export function idleRecords(records: StatusRecords, states: readonly AgentState[]): void {
   for (const [id, r] of records) if ((states as string[]).includes(r.state)) records.set(id, { id, state: "idle", app: r.app });
 }

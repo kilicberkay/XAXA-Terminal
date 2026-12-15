@@ -46,7 +46,7 @@ import {
 } from "./api";
 import { tabWindow } from "./windowRole";
 import { resolveProfile, setCredentials } from "./credentials.svelte";
-import { cdLine, OSC7_HOOK, unsafeForTerminal } from "./shell";
+import { cdLine, localCwd, OSC7_HOOK, unsafeForTerminal } from "./shell";
 import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
 import { t as tr } from "./i18n.svelte";
 import { dismiss, errorText, toast, toasts } from "./toast.svelte";
@@ -74,6 +74,10 @@ export interface Pane {
   joined: boolean;
   /** Folder the shell reported via OSC 7 (SSH only); null if not received yet */
   cwd: string | null;
+  /** Folder a local shell reported (OSC 7 or 9;9) or the one it is opened in (session restore, "New tab in this folder") */
+  localCwd?: string | null;
+  /** Host of an OSC 7 from another machine (ssh run inside a local pane): the pane is grouped under that host */
+  remoteHost?: string | null;
   /** Whether output is being recorded to a file */
   logging: boolean;
   /** The recording's file (shown in the badge tooltip) */
@@ -691,6 +695,20 @@ const resolveShell = (shell: ShellInfo | null): ShellInfo | null =>
 export function openLocal(shell: ShellInfo | null): void {
   const s = resolveShell(shell);
   addTab({ kind: "local", title: s?.name ?? tr("session.localTitle"), shell: s?.id ?? null });
+}
+
+/** A shell by its stored id (or a path from older records); an unknown one is tried by its path */
+const shellById = (id: string | null): ShellInfo | null =>
+  id
+    ? (app.shells.find((x) => x.id === id) ??
+      app.shells.find((x) => x.path === id && !x.args.length) ?? { id, name: id.split(/[\\/]/).pop() || id, path: id, args: [] })
+    : null;
+
+/** "New tab in this folder": a local tab with the given shell (a WSL distro too) opened in the folder */
+export function openLocalIn(shell: string | null, cwd: string): void {
+  openLocal(shellById(shell));
+  const pane = activeTab()?.panes[0];
+  if (pane) pane.localCwd = cwd;
 }
 
 /** Serial port terminal (a device can open in one tab only; a second open errors in the backend) */
@@ -2010,6 +2028,20 @@ export const dismissSaveOffer = (tab: Tab): void => {
 export const setPaneCwd = (pane: Pane, cwd: string): void => {
   pane.cwd = cwd;
 };
+/** A local shell's report; writes only on a change (shells report at every prompt). cwd null keeps the last folder */
+export function setLocalCwd(pane: Pane, cwd: string | null, remoteHost: string | null): void {
+  if (cwd !== null && pane.localCwd !== cwd) pane.localCwd = cwd;
+  if ((pane.remoteHost ?? null) !== remoteHost) pane.remoteHost = remoteHost;
+}
+/** The pane's folder could not be opened (gone, or not valid for its shell) */
+export const forgetLocalCwd = (pane: Pane): void => {
+  pane.localCwd = null;
+};
+/** Whether the pane runs a local shell (its own source, else the tab's) */
+export const isLocalPane = (tab: Tab, pane: Pane): boolean => (pane.source ? pane.source.kind === "local" : tab.kind === "local");
+/** The local shell id a pane runs; null for the default shell or a pane that is not local */
+export const paneShell = (tab: Tab, pane: Pane): string | null =>
+  pane.source ? (pane.source.kind === "local" ? pane.source.shell : null) : tab.kind === "local" ? tab.shell : null;
 export function toggleFollow(tab: Tab): void {
   tab.follow = !tab.follow;
   writeStore(FOLLOW_KEY, tab.follow ? "1" : "0"); // new tabs use the last choice
@@ -2084,9 +2116,13 @@ export function endAgentWork(pane: Pane): void {
   syncAgent(pane);
 }
 
-/** The user has seen the pane: done and error become idle; a long command's result goes away */
+/**
+ * The user typed or pasted into the pane: done and error become idle; a long command's result goes away.
+ * Only input counts (looking at the pane does not), so a finished agent stays visible until answered.
+ */
 export function markAgentSeen(pane: Pane): void {
-  if (pane.agent?.source === "command") pane.agent = null;
+  if (pane.agent?.state !== "done" && pane.agent?.state !== "error") return;
+  if (pane.agent.source === "command") pane.agent = null;
   const records = agentRecords.get(pane.id);
   if (!records) return;
   idleRecords(records, ["done", "error"]);
@@ -2108,6 +2144,8 @@ function resetPane(p: Pane): void {
   p.termId = null;
   p.progress = null;
   p.cwd = null;
+  p.localCwd = null;
+  p.remoteHost = null;
   p.exited = false;
   p.exitCode = null;
   p.key++;
@@ -3637,6 +3675,8 @@ interface SavedTab {
   color?: ProfileColor;
   /** Pane names given by the user (in order; null: automatic) */
   paneNames?: (string | null)[];
+  /** Local panes' last folders (in order; null: unknown or not a local pane); never a remote path */
+  cwds?: (string | null)[];
 }
 type SavedSource = { kind: "local"; shell: string | null } | { kind: "ssh" | "telnet"; profileId: string };
 
@@ -3650,16 +3690,6 @@ interface SavedSession {
   tabs: SavedTab[];
   active: number;
 }
-
-/** Whether this window is focused and visible (the agent "seen" rule) */
-const windowFocused = (): boolean => document.hasFocus() && document.visibilityState === "visible";
-const win = $state({ focused: windowFocused() });
-const trackFocus = (): void => {
-  win.focused = windowFocused();
-};
-addEventListener("focus", trackFocus);
-addEventListener("blur", trackFocus);
-document.addEventListener("visibilitychange", trackFocus);
 
 /** Nothing is written until restore finishes (an empty initial list must not overwrite the previous session) */
 const session = $state({ restored: false });
@@ -3676,6 +3706,7 @@ function snapshot(panes?: string[][]): SavedSession {
     if ((t.kind === "ssh" || t.kind === "sftp" || ownsConn(t.kind)) && !profileId) continue; // quick connection
     panes?.push(t.panes.map((p) => p.id));
     if (id === app.activeId) out.active = out.tabs.length;
+    const cwds = t.panes.map((p) => (isLocalPane(t, p) && p.localCwd) || null);
     out.tabs.push({
       kind: t.kind,
       shell: t.kind === "local" ? t.shell : null,
@@ -3695,6 +3726,7 @@ function snapshot(panes?: string[][]): SavedSession {
       ...(t.renamed ? { title: t.title } : {}),
       ...(t.color ? { color: t.color } : {}),
       ...(t.panes.some((p) => p.name) ? { paneNames: t.panes.map((p) => p.name ?? null) } : {}),
+      ...(cwds.some((c) => c) ? { cwds } : {}),
     });
   }
   return out;
@@ -3755,15 +3787,6 @@ $effect.root(() => {
     if (tabWindow) return;
     writeStore(SIDEBAR_OPEN_KEY, app.sidebarOpen ? "1" : "0");
     writeStore(SIDEBAR_VIEW_KEY, app.sidebarView);
-  });
-  // A finished agent's result counts as seen once its pane has been on screen in the focused window for 1 s
-  $effect(() => {
-    const t = activeTab();
-    if (!t || !win.focused || app.vault !== "unlocked") return;
-    const seen = shownPanes(t).filter((p) => p.agent?.state === "done" || p.agent?.state === "error");
-    if (!seen.length) return;
-    const timer = setTimeout(() => seen.forEach(markAgentSeen), 1000);
-    return () => clearTimeout(timer);
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
@@ -3844,9 +3867,7 @@ async function openSavedTabs(
     if (!s || typeof s !== "object") continue;
     let pending: Promise<void> = Promise.resolve();
     if (s.kind === "local") {
-      const id = typeof s.shell === "string" && s.shell ? s.shell : null;
-      const known = id ? app.shells.find((x) => x.id === id) ?? app.shells.find((x) => x.path === id && !x.args.length) : null;
-      openLocal(id ? (known ?? { id, name: id.split(/[\\/]/).pop() || id, path: id, args: [] }) : null);
+      openLocal(shellById(typeof s.shell === "string" && s.shell ? s.shell : null));
     } else if (s.kind === "forwards") {
       openForwards();
     } else if (s.kind === "serial") {
@@ -3888,6 +3909,13 @@ async function openSavedTabs(
         tab.zoomed = tab.panes[s.zoomed].id;
       }
       restoreSources(tab, s.sources, sshLater);
+      // The record comes from outside like the sources: only a plain local folder, and only for a local shell
+      const cwds: unknown = s.cwds;
+      if (Array.isArray(cwds))
+        tab.panes.forEach((p, k) => {
+          const c = typeof cwds[k] === "string" ? localCwd(cwds[k]) : null;
+          if (c && !p.connecting && isLocalPane(tab, p)) p.localCwd = c;
+        });
       const names: unknown = s.paneNames;
       if (Array.isArray(names)) tab.panes.forEach((p, k) => typeof names[k] === "string" && renamePane(p, names[k]));
     }

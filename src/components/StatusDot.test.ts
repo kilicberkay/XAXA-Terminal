@@ -31,7 +31,7 @@ describe("StatusDot", () => {
     ["done", 10, "circle", "Done"],
     ["error", 10, "rect", "Error"],
     ["error", 8, "path", "Error"],
-    ["idle", 10, "circle", "Idle"],
+    ["idle", 10, "circle", "Ready"],
   ] as const)("%s at %ipx draws %s with a screen reader label", (state, size, tags, label) => {
     const { container } = render(StatusDot, { state, size });
     const svg = container.querySelector("svg")!;

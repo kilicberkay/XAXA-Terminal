@@ -149,8 +149,8 @@
     "other": "Projects, {count} waiting"
   },
   "sidebar.filter": "Filter",
-  "sidebar.filterProjects": "Filter by tab, agent or status",
-  "sidebar.tabList": "Tabs and agents",
+  "sidebar.filterProjects": "Filter by project, tab, agent or status",
+  "sidebar.tabList": "Projects and agents",
   "sidebar.waitingForYou": "Waiting for you · {count}",
   "sidebar.waitingMore": "+{count} more",
   "sidebar.waitingElsewhere": "+{count} in other windows",
@@ -170,5 +170,11 @@
   "sidebar.noTabMatch": "No matching tabs.",
   "sidebar.show": "Show",
   "sidebar.muteAgent": "Mute agent notifications",
-  "sidebar.muted": "Agent notifications muted"
+  "sidebar.muted": "Agent notifications muted",
+  "sidebar.newTabHere": "New tab in this folder",
+  "sidebar.other": "Other",
+  "sidebar.tabMeta": "Tab: {title}",
+  "sidebar.onBranch": "On branch {name}",
+  "sidebar.detachedAt": "Detached HEAD at {name}",
+  "sidebar.cwdHint": "Local terminals are grouped by folder once the shell reports it (shell integration)."
 }

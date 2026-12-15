@@ -11,6 +11,32 @@ export function parseOsc7(data: string): string | null {
   }
 }
 
+/** OSC 7 host part, lowercased ("" for `file:///path`); null if not a file URL */
+export const osc7Host = (data: string): string | null => /^file:\/\/([^/]*)\//.exec(data)?.[1].toLowerCase() ?? null;
+
+/** OSC 9;9 (ConEmu / Windows Terminal working directory): `9;"C:\path"` or unquoted; undefined when not 9;9 */
+export function parseOsc99(data: string): string | undefined {
+  const m = /^9;(.*)$/s.exec(data);
+  return m ? m[1].replace(/^"(.*)"$/s, "$1") : undefined;
+}
+
+/**
+ * A local folder reported by a shell, or null. The text is untrusted: a UNC or device path (`\\host\share`,
+ * `//host/share`, `\\?\…`) is never used (opening one leaks NTLM credentials), nor a relative path or control
+ * characters. `/C:/x` (OSC 7 from a Windows shell) becomes `C:/x`.
+ */
+export function localCwd(path: string): string | null {
+  const p = /^\/[A-Za-z]:[\\/]/.test(path) ? path.slice(1) : path;
+  if (p.length > 4096 || /^[\\/]{2}/.test(p) || /[\x00-\x1f\x7f]/.test(p)) return null;
+  return /^(?:[A-Za-z]:[\\/]|\/)/.test(p) ? p : null;
+}
+
+/** Git Bash `/c/x` → `C:\x`: the folder a native Windows shell process starts in */
+export function windowsCwd(path: string): string {
+  const m = /^\/([A-Za-z])(\/.*)?$/.exec(path);
+  return m ? `${m[1].toUpperCase()}:${(m[2] ?? "/").replaceAll("/", "\\")}` : path;
+}
+
 /**
  * OSC 9;4 progress (ConEmu, Windows Terminal): "4;state;percent". State 0 clears it (null); 1 normal, 2 error,
  * 3 indeterminate, 4 paused; the percent is clamped to 0-100. undefined when the data is not a progress report.

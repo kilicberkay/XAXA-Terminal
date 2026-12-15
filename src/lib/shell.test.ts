@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cdLine, extractRemotePath, OSC7_HOOK, parseOsc7, parseOscProgress, unsafeForTerminal } from "./shell";
+import { cdLine, extractRemotePath, localCwd, OSC7_HOOK, osc7Host, parseOsc7, parseOsc99, parseOscProgress, unsafeForTerminal, windowsCwd } from "./shell";
 
 describe("parseOscProgress (OSC 9;4)", () => {
   it("reads state and percent, clears on 0 and ignores other OSC 9 text", () => {
@@ -157,5 +157,36 @@ describe("extractRemotePath", () => {
     expect(extractRemotePath("line1\nline2", "/srv")).toBeNull();
     expect(extractRemotePath("plainword", "/srv")).toBeNull();
     expect(extractRemotePath("/", "/srv")).toBeNull();
+  });
+});
+
+describe("local folder reports", () => {
+  it("osc7Host: the lowercased host, empty for file:///", () => {
+    expect(osc7Host("file://DevBox/home/user")).toBe("devbox");
+    expect(osc7Host("file:///home/user")).toBe("");
+    expect(osc7Host("http://devbox/x")).toBeNull();
+  });
+
+  it("parseOsc99: 9;9 quoted or not; other OSC 9 is not a folder", () => {
+    expect(parseOsc99('9;"C:\\Users\\user"')).toBe("C:\\Users\\user");
+    expect(parseOsc99("9;/home/user")).toBe("/home/user");
+    expect(parseOsc99("4;1;40")).toBeUndefined();
+    expect(parseOsc99("Build done")).toBeUndefined();
+  });
+
+  it("localCwd: absolute local paths only; never UNC, device, relative or control characters", () => {
+    expect(localCwd("/home/user")).toBe("/home/user");
+    expect(localCwd("C:\\src")).toBe("C:\\src");
+    expect(localCwd("/C:/src")).toBe("C:/src");
+    expect(localCwd("/c/src")).toBe("/c/src");
+    for (const bad of ["\\\\server\\share", "//server/share", "\\\\?\\C:\\x", "\\\\wsl.localhost\\Ubuntu\\home", "src", "C:src", "", "/tmp/a\nb"])
+      expect(localCwd(bad), bad).toBeNull();
+  });
+
+  it("windowsCwd: Git Bash drive paths become Windows paths", () => {
+    expect(windowsCwd("/c/Users/user")).toBe("C:\\Users\\user");
+    expect(windowsCwd("/d")).toBe("D:\\");
+    expect(windowsCwd("/home/user")).toBe("/home/user");
+    expect(windowsCwd("C:\\x")).toBe("C:\\x");
   });
 });

@@ -142,8 +142,8 @@
     "other": "项目，{count} 个等待中"
   },
   "sidebar.filter": "筛选",
-  "sidebar.filterProjects": "按标签页、代理或状态筛选",
-  "sidebar.tabList": "标签页和代理",
+  "sidebar.filterProjects": "按项目、标签页、代理或状态筛选",
+  "sidebar.tabList": "项目和代理",
   "sidebar.waitingForYou": "等待你处理 · {count}",
   "sidebar.waitingMore": "还有 {count} 个",
   "sidebar.waitingElsewhere": "其他窗口中还有 {count} 个",
@@ -161,5 +161,11 @@
   "sidebar.noTabMatch": "没有匹配的标签页。",
   "sidebar.show": "显示",
   "sidebar.muteAgent": "静音代理通知",
-  "sidebar.muted": "代理通知已静音"
+  "sidebar.muted": "代理通知已静音",
+  "sidebar.newTabHere": "在此文件夹中新建标签页",
+  "sidebar.other": "其他",
+  "sidebar.tabMeta": "标签页：{title}",
+  "sidebar.onBranch": "位于分支 {name}",
+  "sidebar.detachedAt": "分离的 HEAD 位于 {name}",
+  "sidebar.cwdHint": "shell 报告其文件夹后（shell 集成），本地终端将按文件夹分组。"
 }

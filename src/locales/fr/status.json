@@ -51,7 +51,7 @@
   "status.agent.working": "En cours",
   "status.agent.done": "Terminé",
   "status.agent.error": "Erreur",
-  "status.agent.idle": "Inactif",
+  "status.agent.idle": "Prêt",
   "status.agentKind.permission": "Attend accord",
   "status.agentKind.question": "A une question",
   "status.agentKind.auth": "Attend connexion",

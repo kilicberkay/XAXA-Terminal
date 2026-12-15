@@ -1,6 +1,6 @@
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
-import type { AgentState } from "./agentStatus";
+import { agentName, type AgentState } from "./agentStatus";
 import { app, setTabBell, type Pane, type Tab } from "./app.svelte";
 import { t as tr } from "./i18n.svelte";
 import { settings } from "./settings.svelte";
@@ -293,7 +293,7 @@ export function notifyAgent(tab: Tab, pane: Pane, kind: AgentState): void {
   for (const m of [lastAgentAt, agentTabAt]) for (const [id, at] of m) if (now - at >= AGENT_COOLDOWN_MS) m.delete(id);
   lastAgentAt.set(pane.id, now);
   agentTabAt.set(tab.id, now);
-  const name = pane.agent?.app ?? tr("terminal.agentUnknown");
+  const name = agentName(pane.agent?.app ?? null) ?? tr("terminal.agentUnknown");
   sendBurst("agent", { title: tab.title, body: tr("terminal.agentWaiting", { app: name, tab: tab.title }) }, (count) =>
     tr("terminal.agentWaitingMany", { count }),
   );

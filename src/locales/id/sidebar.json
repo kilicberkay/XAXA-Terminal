@@ -142,8 +142,8 @@
     "other": "Proyek, {count} menunggu"
   },
   "sidebar.filter": "Saring",
-  "sidebar.filterProjects": "Saring menurut tab, agen, atau status",
-  "sidebar.tabList": "Tab dan agen",
+  "sidebar.filterProjects": "Saring menurut proyek, tab, agen, atau status",
+  "sidebar.tabList": "Proyek dan agen",
   "sidebar.waitingForYou": "Menunggu Anda · {count}",
   "sidebar.waitingMore": "+{count} lagi",
   "sidebar.waitingElsewhere": "+{count} di jendela lain",
@@ -161,5 +161,11 @@
   "sidebar.noTabMatch": "Tidak ada tab yang cocok.",
   "sidebar.show": "Tampilkan",
   "sidebar.muteAgent": "Bisukan notifikasi agen",
-  "sidebar.muted": "Notifikasi agen dibisukan"
+  "sidebar.muted": "Notifikasi agen dibisukan",
+  "sidebar.newTabHere": "Tab baru di folder ini",
+  "sidebar.other": "Lainnya",
+  "sidebar.tabMeta": "Tab: {title}",
+  "sidebar.onBranch": "Di branch {name}",
+  "sidebar.detachedAt": "HEAD terlepas di {name}",
+  "sidebar.cwdHint": "Terminal lokal dikelompokkan per folder setelah shell melaporkannya (integrasi shell)."
 }
