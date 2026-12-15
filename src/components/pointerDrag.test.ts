@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { capturePointer } from "./pointerDrag";
 
-function start(el: HTMLElement, onMove: (ev: PointerEvent) => void, onEnd: () => void): void {
+function start(el: HTMLElement, onMove: (ev: PointerEvent) => void, onEnd: (ev: Event) => void): void {
   el.addEventListener("pointerdown", (e) => capturePointer(e as PointerEvent, onMove, onEnd), { once: true });
   el.dispatchEvent(new Event("pointerdown"));
 }
@@ -19,6 +19,7 @@ describe("capturePointer", () => {
     expect(onMove).toHaveBeenCalledOnce();
     el.dispatchEvent(new Event(end));
     expect(onEnd).toHaveBeenCalledOnce();
+    expect(onEnd.mock.calls[0][0].type).toBe(end);
 
     // Listeners are gone: later events do nothing
     el.dispatchEvent(new Event("pointermove"));
