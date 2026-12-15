@@ -54,6 +54,18 @@
   "history.ev.snippet.run": "Сниппет запущен: {name}",
   "history.ev.transfer.done": "Передача завершена: {name}",
   "history.ev.transfer.fail": "Ошибка передачи: {name}",
+  "history.ev.transfer.doneMany": {
+    "one": "Завершена {count} передача",
+    "few": "Завершены {count} передачи",
+    "many": "Завершено {count} передач",
+    "other": "Завершено {count} передачи"
+  },
+  "history.ev.transfer.failMany": {
+    "one": "Не удалась {count} передача",
+    "few": "Не удались {count} передачи",
+    "many": "Не удалось {count} передач",
+    "other": "Не удалось {count} передачи"
+  },
   "history.ev.settings.change": {
     "one": "Изменена {count} настройка",
     "few": "Изменены {count} настройки",

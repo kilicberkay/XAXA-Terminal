@@ -2,6 +2,10 @@
   type Filter = "all" | "active" | "queued" | "failed" | "done";
   /** The list filter of each connection, kept while the app runs */
   const filters = $state<Record<string, Filter>>({});
+  /** Whether each connection's list is collapsed, kept across remounts */
+  const collapsedBy = $state<Record<string, boolean>>({});
+  /** Rows rendered at most; the rest stay reachable through the filter, search and Ctrl+A */
+  const MAX_ROWS = 300;
 </script>
 
 <script lang="ts">
@@ -29,6 +33,7 @@
     moveTransfer,
     pauseAll,
     pauseTransfer,
+    protocolOf,
     removeTransfers,
     restartTransfer,
     resumeAll,
@@ -92,7 +97,10 @@
     );
   });
 
-  let collapsed = $state(false);
+  const shown = $derived(view.length > MAX_ROWS ? view.slice(0, MAX_ROWS) : view);
+  const collapsed = $derived(collapsedBy[connId] ?? false);
+  /** Overall "done / all" jobs of this connection (cancelled ones left out) */
+  const jobsN = $derived(sum.done + busy + sum.paused + failedN);
   let listHeight = $state(180);
   const clampHeight = (h: number) => Math.round(Math.max(110, Math.min(Math.max(220, window.innerHeight * 0.5), h)));
   function startResize(e: PointerEvent): void {
@@ -354,7 +362,7 @@
   }
 
   function focusRow(i: number): void {
-    const x = view[Math.max(0, Math.min(i, view.length - 1))];
+    const x = shown[Math.max(0, Math.min(i, shown.length - 1))];
     if (!x) return;
     cursorId = x.id;
     grid?.querySelector<HTMLElement>(`[data-id="${CSS.escape(x.id)}"]`)?.focus();
@@ -436,7 +444,7 @@
       if (x.error) items.push({ label: t("fmTransfers.copyError"), icon: "copy", sep: true, run: () => void copy(errorText(x.error ?? "")) });
       items.push({ label: t("fmTransfers.copySource"), icon: "copy", sep: !x.error, run: () => void copy(x.from) });
       items.push({ label: t("fmTransfers.copyTarget"), icon: "copy", run: () => void copy(x.to) });
-      const protocol = x.protocol ?? (x.ftp ? "ftp" : "sftp");
+      const protocol = protocolOf(x);
       if (x.status === "done" && x.direction !== "remote" && (protocol === "sftp" || protocol === "ftp") && x.files === undefined) {
         const [remote, local] = x.direction === "upload" ? [x.to, x.from] : [x.from, x.to];
         items.push({ label: t("fm.checksum"), icon: "check", run: () => void compareChecksum(protocol, x.connId, remote, local) });
@@ -571,13 +579,14 @@
         aria-controls="{uid}-list"
         aria-label={t(collapsed ? "fmTransfers.show" : "fmTransfers.hide")}
         title={t(collapsed ? "fmTransfers.show" : "fmTransfers.hide")}
-        onclick={() => (collapsed = !collapsed)}
+        onclick={() => (collapsedBy[connId] = !collapsed)}
       >
         <Icon name={collapsed ? "chevron-right" : "chevron-down"} size={14} class="rtl:-scale-x-100" />
       </button>
       <h3 class="eyebrow min-w-0 shrink-0">{t("fmTransfers.title")}</h3>
       {#if busy}
         <span class="badge">{t("fmTransfers.active", { count: busy })}</span>
+        <span class="shrink-0 tabular-nums text-muted">{t("fmTransfers.doneOf", { done: fmtNumber(sum.done), total: fmtNumber(jobsN) })}</span>
         <span class="hidden shrink-0 tabular-nums text-muted @min-[28rem]:inline">{aggregate}</span>
       {:else if userPaused}
         <span class="badge"><Icon name="pause" size={12} />{t("transferQueue.status.paused")}</span>
@@ -672,7 +681,7 @@
         </button>
       </div>
     </div>
-    {#if collapsed && (busy || failedN)}
+    {#if busy || failedN}
       {@const tone = !failedN ? "bg-primary-500" : allFailed ? "bg-danger-border" : "bg-warning-border"}
       {#if busy}
         <div
@@ -718,7 +727,7 @@
         class="overflow-auto border-t border-hairline"
         style:max-height="{listHeight}px"
       >
-        {#each view as x, i (x.id)}
+        {#each shown as x, i (x.id)}
           {@const pct = x.total ? Math.min(100, Math.round((x.done / x.total) * 100)) : x.status === "done" ? 100 : 0}
           {@const st = stateOf(x)}
           {@const tab = x.id === focusId ? 0 : -1}
@@ -991,6 +1000,9 @@
             </div>
           </div>
         {/each}
+        {#if view.length > shown.length}
+          <div role="listitem" class="px-2 py-1.5 text-muted">{t("fmTransfers.moreRows", { count: view.length - shown.length, n: fmtNumber(view.length - shown.length) })}</div>
+        {/if}
       </div>
     {/if}
   </section>

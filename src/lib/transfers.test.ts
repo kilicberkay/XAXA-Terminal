@@ -307,6 +307,19 @@ describe("parallelism and speed limit (settings)", () => {
     expect(io.of("transfer_set_limits").at(-1)).toEqual({ downloadBps: 102400, uploadBps: 2048 });
   });
 
+  it("the status bar toggle pauses the limits (sends unlimited) and restores them without touching the settings", async () => {
+    settings.limitDownKBps = 100;
+    settings.limitUpKBps = 2;
+    await settle();
+    m.speedLimit.paused = true;
+    await settle();
+    expect(io.of("transfer_set_limits").at(-1)).toEqual({ downloadBps: 0, uploadBps: 0 });
+    expect([settings.limitDownKBps, settings.limitUpKBps]).toEqual([100, 2]);
+    m.speedLimit.paused = false;
+    await settle();
+    expect(io.of("transfer_set_limits").at(-1)).toEqual({ downloadBps: 102400, uploadBps: 2048 });
+  });
+
   it("a saved limit is applied on startup", async () => {
     localStorage.setItem("xaxa.settings", JSON.stringify({ limitUpKBps: 10 }));
     vi.resetModules();
@@ -827,6 +840,20 @@ describe("FTP", () => {
     expect(io.of("transfer_discard")).toEqual([]);
   });
 
+  it("protocol 'ftp' without the ftp flag still pauses and cancels with ftp commands", async () => {
+    m.enqueue({ ...up("a", "f1"), protocol: "ftp" });
+    m.enqueue({ ...up("b", "f1"), protocol: "ftp" });
+    await settle();
+    const [a, b] = [byName("a"), byName("b")];
+    expect(io.of("ftp_upload")).toHaveLength(2);
+    await m.pauseTransfer(a.id);
+    await m.cancelTransfer(b.id);
+    expect(io.of("ftp_transfer_pause")).toEqual([{ transferId: a.id }]);
+    expect(io.of("ftp_transfer_cancel")).toEqual([{ transferId: b.id }]);
+    expect(io.of("transfer_pause")).toEqual([]);
+    expect(io.of("transfer_cancel")).toEqual([]);
+  });
+
   it("a resumed FTP transfer counts speed/ETA from the offset its first progress event reports", async () => {
     m.enqueue(ftpUp("a"));
     await settle();
@@ -1019,6 +1046,36 @@ describe("failures", () => {
     await settle(200);
     expect(notification.send).toHaveBeenCalledTimes(2);
     expect(notification.send).toHaveBeenLastCalledWith({ title: "d", body: "File transfer finished" });
+  });
+});
+
+describe("activity history", () => {
+  it("one entry per batch with a count; a lone transfer keeps its own name", async () => {
+    (await import("./app.svelte")).app.vault = "unlocked";
+    const { history } = await import("./history.svelte");
+    history.loaded = true;
+    history.events.splice(0);
+    const events = () =>
+      history.events.filter((e) => e.type.startsWith("transfer.")).map(({ type, label, target, count }) => ({ type, label, target, count }));
+    for (const n of ["a", "b", "c"]) m.enqueue(up(n));
+    await settle();
+    jobs.get(byName("a").id)!.resolve();
+    jobs.get(byName("b").id)!.resolve();
+    await settle();
+    expect(events()).toEqual([]);
+    jobs.get(byName("c").id)!.resolve();
+    await settle();
+    expect(events()).toEqual([{ type: "transfer.done", label: "c", target: "↑", count: 3 }]);
+    m.enqueue(up("d"));
+    m.enqueue(up("e"));
+    await settle();
+    jobs.get(byName("d").id)!.resolve();
+    jobs.get(byName("e").id)!.reject("boom");
+    await settle();
+    expect(events().slice(1)).toEqual([
+      { type: "transfer.done", label: "d", target: "↑", count: undefined },
+      { type: "transfer.fail", label: "e", target: "↑", count: undefined },
+    ]);
   });
 });
 

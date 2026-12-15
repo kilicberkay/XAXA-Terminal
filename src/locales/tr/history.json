@@ -49,6 +49,12 @@
   "history.ev.snippet.run": "Komut çalıştırıldı: {name}",
   "history.ev.transfer.done": "Aktarım tamamlandı: {name}",
   "history.ev.transfer.fail": "Aktarım başarısız: {name}",
+  "history.ev.transfer.doneMany": {
+    "other": "{count} aktarım tamamlandı"
+  },
+  "history.ev.transfer.failMany": {
+    "other": "{count} aktarım başarısız oldu"
+  },
   "history.ev.settings.change": {
     "one": "{count} ayar değişti",
     "other": "{count} ayar değişti"

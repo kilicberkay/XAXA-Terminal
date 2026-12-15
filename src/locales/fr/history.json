@@ -52,6 +52,16 @@
   "history.ev.snippet.run": "Extrait exécuté : {name}",
   "history.ev.transfer.done": "Transfert terminé : {name}",
   "history.ev.transfer.fail": "Échec du transfert : {name}",
+  "history.ev.transfer.doneMany": {
+    "one": "{count} transfert terminé",
+    "many": "{count} de transferts terminés",
+    "other": "{count} transferts terminés"
+  },
+  "history.ev.transfer.failMany": {
+    "one": "{count} transfert échoué",
+    "many": "{count} de transferts échoués",
+    "other": "{count} transferts échoués"
+  },
   "history.ev.settings.change": {
     "one": "{count} paramètre modifié",
     "many": "{count} de paramètres modifiés",

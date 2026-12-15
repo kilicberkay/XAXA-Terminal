@@ -23,6 +23,11 @@
   "fmTransfers.log": "Transfer log",
   "fmTransfers.noLog": "There are no transfer records in this session yet.",
   "fmTransfers.overallProgress": "Overall transfer progress",
+  "fmTransfers.doneOf": "{done}/{total} done",
+  "fmTransfers.moreRows": {
+    "one": "{n} more transfer not shown — use the filter or search",
+    "other": "{n} more transfers not shown — use the filter or search"
+  },
   "fmTransfers.files": {
     "one": "{count} file",
     "other": "{count} files"

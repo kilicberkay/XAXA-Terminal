@@ -48,6 +48,12 @@
   "history.ev.snippet.run": "Snippet dijalankan: {name}",
   "history.ev.transfer.done": "Transfer selesai: {name}",
   "history.ev.transfer.fail": "Transfer gagal: {name}",
+  "history.ev.transfer.doneMany": {
+    "other": "{count} transfer selesai"
+  },
+  "history.ev.transfer.failMany": {
+    "other": "{count} transfer gagal"
+  },
   "history.ev.settings.change": {
     "other": "{count} pengaturan diubah"
   },

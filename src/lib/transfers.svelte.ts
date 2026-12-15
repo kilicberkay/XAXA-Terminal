@@ -54,9 +54,9 @@ export interface Transfer {
   resume: boolean;
   /** FTP transfer: one transfer per connection */
   ftp?: boolean;
-  /** Remote file protocol for this transfer (defaults to "ftp" if ftp is true, else "sftp") */
   etag?: string;
   preserveLinks?: boolean;
+  /** Remote file protocol for this transfer: read it through protocolOf */
   protocol?: "sftp" | "ftp" | "s3" | "webdav";
   /** Rule applied to existing files inside a folder transfer onto an existing folder */
   policy?: FtpConflict;
@@ -80,6 +80,10 @@ export interface Transfer {
   parentId?: string;
 }
 
+/** The transfer's protocol: an explicit protocol wins, a bare ftp flag (older callers) means FTP, else SFTP */
+export const protocolOf = (t: Pick<Transfer, "ftp" | "protocol">): NonNullable<Transfer["protocol"]> =>
+  t.protocol ?? (t.ftp ? "ftp" : "sftp");
+
 type PendingTransfer = Pick<Transfer, "direction" | "from" | "to" | "policy" | "etag" | "preserveLinks"> & {
   profile: string;
   target?: string;
@@ -94,7 +98,7 @@ export function pendingTransfers(profileFor: (conn: string) => string | undefine
     const target = t.dstConnId ? profileFor(t.dstConnId) : undefined;
     if (!profile || (t.direction === "remote" && !target)) continue;
     const { direction, from, to, policy, etag, preserveLinks } = t;
-    saved.push({ profile, target, direction, from, to, policy, etag, preserveLinks, protocol: t.protocol ?? (t.ftp ? "ftp" : "sftp") });
+    saved.push({ profile, target, direction, from, to, policy, etag, preserveLinks, protocol: protocolOf(t) });
   }
   return saved;
 }
@@ -154,7 +158,10 @@ function record(t: Transfer) {
   transferLog.unshift({ connId, dstConnId, direction, name, from, to, status, error, startedAt, finishedAt, done, resumedDone, total, files, paths, skippedByPolicy, at: finishedAt });
   if (status === "done" || status === "error") {
     const arrow = direction === "upload" ? "↑" : direction === "download" ? "↓" : "⇄";
-    recordHistory(status === "done" ? "transfer.done" : "transfer.fail", name, { target: `${arrow} ${connLabel(connId) ?? ""}`.trim() });
+    const b = historyBatch[status === "done" ? "done" : "fail"];
+    b.count++;
+    b.name = name;
+    b.targets.add(`${arrow} ${connLabel(connId) ?? ""}`.trim());
   }
   // Failures outlive successes: the oldest completed entry (never the one just added) is dropped first
   while (transferLog.length > 100) {
@@ -220,6 +227,16 @@ function markBatch(conns: string[]): void {
 /** Successful transfers since the queue was last idle: they share one OS notification */
 let doneCount = 0;
 let doneName = "";
+/** Finished and failed transfers since the queue was last idle: one activity history entry per kind and batch */
+const historyBatch = {
+  done: { count: 0, name: "", targets: new Set<string>() },
+  fail: { count: 0, name: "", targets: new Set<string>() },
+};
+
+/** Status bar quick toggle: paused sends "unlimited" to the backend while the saved limits stay in the settings */
+// shortcut: not persisted, a restart applies the saved limits again; move into Settings if users want it kept
+export const speedLimit = $state({ paused: false });
+const wantedLimits = () => (speedLimit.paused ? "0/0" : `${settings.limitDownKBps * 1024}/${settings.limitUpKBps * 1024}`);
 
 let parallel = settings.transferParallel;
 let limits = "0/0"; // Rust starts unlimited: on startup sent only if a limit is saved
@@ -227,7 +244,14 @@ let limits = "0/0"; // Rust starts unlimited: on startup sent only if a limit is
 $effect.root(() => {
   // One success notification per batch: sent once nothing is queued, running or waiting for an automatic retry
   $effect(() => {
-    if (transfers.some((t) => t.status === "queued" || t.status === "running" || t.retryAt !== null) || !doneCount) return;
+    if (transfers.some((t) => t.status === "queued" || t.status === "running" || t.retryAt !== null)) return;
+    for (const [kind, b] of Object.entries(historyBatch)) {
+      if (!b.count) continue;
+      // A single file keeps its own name; a batch is counted
+      recordHistory(`transfer.${kind as keyof typeof historyBatch}`, b.name, { target: [...b.targets].join(", "), ...(b.count > 1 && { count: b.count }) });
+      Object.assign(b, { count: 0, name: "", targets: new Set() });
+    }
+    if (!doneCount) return;
     notifyTransfer(doneCount === 1 ? doneName : tr("transfers.doneMany", { count: doneCount }), tr("settings.notifyTransfer"));
     doneCount = 0;
   });
@@ -239,13 +263,12 @@ $effect.root(() => {
   });
   // The speed limit is shared by all transfers; applied to running ones immediately too
   $effect(() => {
-    const down = settings.limitDownKBps * 1024;
-    const up = settings.limitUpKBps * 1024;
-    const next = `${down}/${up}`;
+    const next = wantedLimits();
     if (next === limits) return;
+    const [down, up] = next.split("/").map(Number);
     api.transferSetLimits(down, up).then(
       () => {
-        if (`${settings.limitDownKBps * 1024}/${settings.limitUpKBps * 1024}` === next) limits = next;
+        if (wantedLimits() === next) limits = next;
       },
       (e) => console.error("failed to apply speed limit:", e),
     );
@@ -354,7 +377,8 @@ async function run(t: Transfer): Promise<void> {
   t.rate = 0;
   t.retryAt = null;
   samples.delete(t.id);
-  if (t.ftp) startPending.add(t.id);
+  const proto = protocolOf(t);
+  if (proto === "ftp") startPending.add(t.id);
   t.error = null;
   failedAt.delete(t.id);
   try {
@@ -368,7 +392,6 @@ async function run(t: Transfer): Promise<void> {
       t.resume = true;
       return;
     }
-    const proto = t.protocol ?? (t.ftp ? "ftp" : "sftp");
     if (proto === "ftp") {
       const policy = t.policy ?? "overwrite";
       if (t.direction === "upload") await api.ftpUpload(t.connId, t.from, t.to, t.id, policy, t.resume);
@@ -486,7 +509,7 @@ export async function cancelTransfer(id: string): Promise<void> {
 }
 
 /** Whether the user can pause this transfer: S3/WebDAV cannot resume, so they only offer cancel */
-export const canPauseTransfer = (t: Transfer): boolean => canPause(t.protocol ?? (t.ftp ? "ftp" : "sftp"));
+export const canPauseTransfer = (t: Transfer): boolean => canPause(protocolOf(t));
 
 /** Stops a running transfer keeping its partial file; a waiting one leaves the queue but stays in the list */
 export async function pauseTransfer(id: string): Promise<void> {
@@ -503,7 +526,7 @@ export async function pauseTransfer(id: string): Promise<void> {
   if (t?.status !== "running") return;
   pauseRequested.add(id);
   try {
-    await (t.ftp ? api.ftpTransferPause(id) : api.transferPause(id));
+    await (protocolOf(t) === "ftp" ? api.ftpTransferPause(id) : api.transferPause(id));
   } catch (e) {
     pauseRequested.delete(id);
     toast(tr("transferQueue.pauseFailed", { error: errorText(e) }), "error");
@@ -619,7 +642,7 @@ export function moveTransfer(id: string, delta: -1 | 1): void {
 const discard = (id: string): void => void api.transferDiscard(id).catch(() => {});
 
 /** Stops a running transfer and deletes its partial file */
-const stop = (t: Transfer): Promise<void> => (t.ftp ? api.ftpTransferCancel(t.id) : api.transferCancel(t.id));
+const stop = (t: Transfer): Promise<void> => (protocolOf(t) === "ftp" ? api.ftpTransferCancel(t.id) : api.transferCancel(t.id));
 
 const CLEARED: Record<"done" | "failed" | "finished", TransferStatus[]> = {
   done: ["done"],
@@ -716,7 +739,7 @@ export function pauseConnTransfers(connId: string): void {
       // Leave the status to run()'s catch block: avoids a double-start race and sets resume = true.
       pauseRequested.add(t.id);
       // S3/WebDAV only honour a cancel: stopped, they start over after the reconnect
-      const halt = !canPauseTransfer(t) ? stop(t) : t.ftp ? api.ftpTransferPause(t.id) : api.transferPause(t.id);
+      const halt = !canPauseTransfer(t) ? stop(t) : protocolOf(t) === "ftp" ? api.ftpTransferPause(t.id) : api.transferPause(t.id);
       void halt.catch(() => {});
     }
   }
