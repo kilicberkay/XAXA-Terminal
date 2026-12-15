@@ -267,6 +267,16 @@ describe("hand-off", () => {
     expect(a.otherWaiting()).toBe(0);
   });
 
+  it("on start the main window asks tab windows for their state (a reloaded page knows none)", async () => {
+    unlink();
+    const { listen } = await import("@tauri-apps/api/event");
+    const hello = vi.fn();
+    await listen("main-window-ready", hello);
+    unlink = tw.linkWindows();
+    await settle();
+    expect(hello).toHaveBeenCalledOnce();
+  });
+
   it("a crashed tab window no longer counts when quitting", async () => {
     await a.io.emit("tab-window-state", { label: "tab-1", live: true, work: 0 });
     expect(a.otherWindows.has("tab-1")).toBe(true);

@@ -61,7 +61,12 @@
   }
 
   const tabs = $derived(app.order.map((id) => app.tabs.find((x) => x.id === id)).filter((x): x is Tab => !!x));
-  const waiting = $derived(tabs.flatMap((tab) => tab.panes.filter((p) => p.agent?.state === "blocked").map((pane) => ({ tab, pane }))));
+  // Longest waiting first
+  const waiting = $derived(
+    tabs
+      .flatMap((tab) => tab.panes.filter((p) => p.agent?.state === "blocked").map((pane) => ({ tab, pane, since: pane.agent!.since })))
+      .sort((x, y) => x.since - y.since),
+  );
   const elsewhere = $derived(otherWaiting());
   const hasAgents = $derived(tabs.some((tab) => tab.panes.some((p) => p.agent)) || elsewhere > 0);
   const nextKey = $derived(shortcut("nextWaitingAgent"));
@@ -529,7 +534,7 @@
         {/if}
       </div>
       <ul>
-        {#each waiting.slice(0, WAITING_MAX) as { tab, pane } (pane.id)}
+        {#each waiting.slice(0, WAITING_MAX) as { tab, pane, since } (pane.id)}
           <li>
             <button
               type="button"
@@ -547,6 +552,7 @@
               {#if pane.agent?.kind}
                 <span class="shrink-0 text-xs text-muted" aria-hidden="true">{t(`sidebar.reason.${pane.agent.kind}`)}</span>
               {/if}
+              <span class="shrink-0 text-xs text-muted">{ago(since)}</span>
             </button>
           </li>
         {/each}

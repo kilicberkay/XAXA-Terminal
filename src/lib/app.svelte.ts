@@ -80,6 +80,12 @@ export interface Pane {
   remoteHost?: string | null;
   /** OSC 7 host a WSL shell reported first, taken as its distro's own name (not saved; reset when a new shell opens) */
   cwdHost?: string | null;
+  /**
+   * Whether localCwd is still the shell's folder (not saved; reset when a new shell opens): "reported" the shell reports
+   * its folder; "unsure" a line was submitted in a shell that never reported (zsh, pwsh: it may have run cd); null it
+   * has just opened there
+   */
+  cwdState?: "reported" | "unsure" | null;
   /** Whether output is being recorded to a file */
   logging: boolean;
   /** The recording's file (shown in the badge tooltip) */
@@ -100,6 +106,8 @@ export interface Pane {
   progress?: { state: 1 | 2 | 3 | 4; value: number } | null;
   /** AI agent status (OSC 7501 or fallback signals); never saved with the session */
   agent?: PaneAgent | null;
+  /** Claude Code ran in this local pane when the session was saved: the pane menu offers to resume it (never run by itself) */
+  resumeAgent?: "claude-code" | null;
 }
 
 /** Different sources in the same grid: a local shell or another server in any tab */
@@ -2284,7 +2292,7 @@ export function markAgentSeen(pane: Pane): void {
   if (pane.agent.source === "command") pane.agent = null;
   const records = agentRecords.get(pane.id);
   if (!records) return;
-  idleRecords(records, ["done", "error"]);
+  idleRecords(records, ["done", "error"], true);
   syncAgent(pane);
 }
 
@@ -3842,6 +3850,8 @@ interface SavedTab {
   paneNames?: (string | null)[];
   /** Local panes' last folders (in order; null: unknown or not a local pane); never a remote path */
   cwds?: (string | null)[];
+  /** Local panes with a folder where Claude Code ran (in order; null: none); only this marker, no agent state or text */
+  resume?: ("claude-code" | null)[];
 }
 type SavedSource = { kind: "local"; shell: string | null } | { kind: "ssh" | "telnet"; profileId: string };
 
@@ -3872,6 +3882,7 @@ function snapshot(panes?: string[][]): SavedSession {
     panes?.push(t.panes.map((p) => p.id));
     if (id === app.activeId) out.active = out.tabs.length;
     const cwds = t.panes.map((p) => (isLocalPane(t, p) && p.localCwd) || null);
+    const resume = t.panes.map((p, k) => (cwds[k] && (p.agent?.app === "claude-code" || p.resumeAgent) ? "claude-code" : null));
     out.tabs.push({
       kind: t.kind,
       shell: t.kind === "local" ? t.shell : null,
@@ -3892,6 +3903,7 @@ function snapshot(panes?: string[][]): SavedSession {
       ...(t.color ? { color: t.color } : {}),
       ...(t.panes.some((p) => p.name) ? { paneNames: t.panes.map((p) => p.name ?? null) } : {}),
       ...(cwds.some((c) => c) ? { cwds } : {}),
+      ...(resume.some((r) => r) ? { resume } : {}),
     });
   }
   return out;
@@ -3954,15 +3966,22 @@ $effect.root(() => {
     writeStore(SIDEBAR_VIEW_KEY, app.sidebarView);
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let last = "";
   $effect(() => {
-    clearTimeout(timer);
     if (!settings.restoreTabs) {
+      clearTimeout(timer);
       pendingSave = null;
+      last = "";
       writeStore(SESSION_KEY, null);
       return;
     }
     if (!session.restored) return;
-    pendingSave = JSON.stringify(snapshot());
+    // Agent states change often and re-run this (the resume marker reads them): only a change of the record is written
+    const next = JSON.stringify(snapshot());
+    if (next === last) return;
+    last = next;
+    clearTimeout(timer);
+    pendingSave = next;
     timer = setTimeout(flushSession, 500);
   });
 });
@@ -4080,6 +4099,11 @@ async function openSavedTabs(
         tab.panes.forEach((p, k) => {
           const c = typeof cwds[k] === "string" ? localCwd(cwds[k]) : null;
           if (c && !p.connecting && isLocalPane(tab, p)) p.localCwd = c;
+        });
+      const resume: unknown = s.resume;
+      if (Array.isArray(resume))
+        tab.panes.forEach((p, k) => {
+          if (resume[k] === "claude-code" && p.localCwd) p.resumeAgent = "claude-code";
         });
       const names: unknown = s.paneNames;
       if (Array.isArray(names)) tab.panes.forEach((p, k) => typeof names[k] === "string" && renamePane(p, names[k]));

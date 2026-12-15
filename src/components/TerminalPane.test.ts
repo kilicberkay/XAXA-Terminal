@@ -1342,6 +1342,29 @@ describe("TerminalPane — clipboard", () => {
     expect(term.markers).toHaveLength(7);
   });
 
+  it("a pane restored where Claude Code ran offers to resume it; the command runs only on that choice", async () => {
+    const { ipc, container, pane } = await mountLocal();
+    const host = container.querySelector('[role="presentation"]')!;
+    const offered = async () => {
+      await fireEvent.contextMenu(host);
+      const item = screen.queryByRole("menuitem", { name: "Resume Claude Code" });
+      if (!item) await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+      return item;
+    };
+    expect(await offered()).toBeNull();
+    pane.resumeAgent = "claude-code";
+    // Not while a program reports its status in the pane: the line would go to it
+    pane.agent = { app: "claude-code", state: "idle", since: 0, source: "osc7501" };
+    expect(await offered()).toBeNull();
+    pane.agent = null;
+    expect(ipc.argsOf("term_write")).toEqual([]);
+    await fireEvent.click((await offered())!);
+    await flush();
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "claude --continue\r" }]);
+    expect(pane.resumeAgent).toBeNull();
+    expect(await offered()).toBeNull();
+  });
+
   it("right-click opens the menu; Copy appears with a selection; items work", async () => {
     clipboard.readText.mockResolvedValue("pwd");
     const { ipc, container, term } = await mountLocal();
@@ -1743,6 +1766,40 @@ describe("TerminalPane — OSC 7 folder reporting", () => {
     term.type("ssh web-01\r");
     term.osc(7, "file://web-01/srv");
     expect(pane).toMatchObject({ remoteHost: "web-01", cwdHost: null });
+  });
+
+  it("a shell that never reported its folder is unsure of it once a line is submitted; a report or new shell settles it", async () => {
+    const { tab, pane, term } = await mountLocalShell("zsh", "/home/user/app");
+    expect(pane.cwdState ?? null).toBeNull();
+    term.type("cd ~/other-repo\r");
+    expect(pane).toMatchObject({ localCwd: "/home/user/app", cwdState: "unsure" });
+    term.osc(7, "file://devbox/home/user/other-repo");
+    expect(pane).toMatchObject({ localCwd: "/home/user/other-repo", cwdState: "reported" });
+    term.type("cd /tmp\r");
+    expect(pane.cwdState).toBe("reported");
+    restartPane(tab, pane);
+    await flush();
+    expect(pane.cwdState).toBeNull();
+  });
+
+  it("ssh that reported its folder and exited: the next local prompt without a report from it clears the host", async () => {
+    const { pane, term } = await mountLocal();
+    term.type("ssh web-01\r");
+    term.osc(133, "A");
+    term.osc(7, "file://web-01/srv");
+    expect(pane.remoteHost).toBe("web-01");
+    // The host reports at every prompt (before or after its 133;A)
+    term.type("ls\r");
+    term.osc(7, "file://web-01/srv");
+    term.osc(133, "A");
+    expect(pane.remoteHost).toBe("web-01");
+    term.type("ls\r");
+    term.osc(133, "A");
+    term.osc(7, "file://web-01/srv");
+    expect(pane.remoteHost).toBe("web-01");
+    term.type("exit\r");
+    term.osc(133, "A");
+    expect(pane.remoteHost ?? null).toBeNull();
   });
 
   it("plain wsl.exe (distro unknown) ignores folder reports and never opens in a saved folder", async () => {

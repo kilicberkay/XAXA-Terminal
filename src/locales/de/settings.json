@@ -220,6 +220,8 @@
   "settings.animateStatusHelp": "Der Punkt eines Agenten, der auf dich wartet, pulsiert, der eines arbeitenden dreht sich. Reduzierte Bewegung im System schaltet dies ebenfalls ab.",
   "settings.notifyAgent": "Agent wartet auf dich",
   "settings.notifyAgentHelp": "Benachrichtigen, wenn ein KI-Agent (Claude Code, Codex…) im Hintergrund auf deine Freigabe oder Antwort wartet. Es werden nur Programm- und Tabname angezeigt.",
+  "settings.notifyAgentDone": "Agent ist fertig",
+  "settings.notifyAgentDoneHelp": "Benachrichtigen, wenn ein KI-Agent (Claude Code, Codex…) im Hintergrund fertig ist oder mit einem Fehler stoppt. Es werden nur Programm- und Tabname angezeigt.",
   "settings.shortcutNextWaitingAgent": "Nächster wartender Agent",
   "settings.shortcutAgentJumpBack": "Vom Agenten zurückspringen",
   "settings.shortcutShowProjects": "Projekte anzeigen"

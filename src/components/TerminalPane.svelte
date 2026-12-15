@@ -109,7 +109,7 @@
     type OverwritePolicy,
   } from "../lib/settings.svelte";
   import { extractRemotePath, isLocalHost, isPlainWsl, localCwd, osc7Host, parseOsc7, parseOsc99, parseOscProgress, windowsCwd } from "../lib/shell";
-  import { loadLocalHost, localHost, refreshHead, setCwdHost, shellDistro } from "../lib/projects.svelte";
+  import { loadLocalHost, localHost, refreshHead, resumeClaude, setCwdHost, setCwdState, shellDistro } from "../lib/projects.svelte";
   import { schemeBackground, terminalTheme } from "../lib/terminalTheme";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
   import { isRtl, t, t as tr } from "../lib/i18n.svelte";
@@ -199,13 +199,13 @@
   const shellId = $derived(paneShell(tab, pane));
   /** Local folder reports apply: a local shell whose folders can be read here (not plain wsl.exe: distro unknown) */
   const tracksCwd = $derived(isLocal && !isPlainWsl(shellId));
-  /** This shell reports its folder (OSC 7 / 9;9): that report refreshes the git HEAD, not OSC 133;A as well */
-  let folderReports = false;
   /** The user submitted a line in this shell: a later OSC 7 may come from ssh run inside it */
   let submitted = false;
+  /** A line was submitted while the pane is grouped under an ssh host and no OSC 7 from it has come since */
+  let awaitingRemote = false;
   /** A local folder report; HEAD is read again (branch switch), a folder in another repository is looked up anew */
   function reportLocalCwd(path: string): void {
-    folderReports = true;
+    setCwdState(pane, "reported");
     const dir = localCwd(path);
     setLocalCwd(pane, dir, null);
     if (dir) refreshHead(dir, shellDistro(shellId));
@@ -814,6 +814,9 @@
       });
     if (tab.panes.length > 1)
       items.push({ label: t(tab.zoomed ? "terminal.restorePane" : "terminal.zoomPane"), icon: "maximize", run: () => toggleZoom(tab) });
+    // Restored where Claude Code ran; not while a program reports its status here (the line would go to it)
+    if (pane.resumeAgent && pane.termId && isLocal && !pane.agent)
+      items.push({ label: t("termMenu.resumeClaude"), icon: "refresh", sep: true, run: () => resumeClaude(pane) });
     menu = { x, y, items };
   }
 
@@ -949,7 +952,12 @@
         const broadcast = userInput && !pasteHereOnly;
         // Only what the user typed or pasted answers a finished agent; terminal replies, mouse reports and wheel scrolls do not
         const seen = userInput && !wheelInput && !MOUSE_REPORT.test(data);
-        if (userInput && data.includes("\r")) submitted = true;
+        if (userInput && data.includes("\r")) {
+          submitted = true;
+          awaitingRemote = !!pane.remoteHost;
+          // A shell that does not report its folder may have changed it (see groupProjects)
+          if (tracksCwd && !pane.cwdState) setCwdState(pane, "unsure");
+        }
         userInput = false;
         if (!disposed) sendInput(pane, data, broadcast, seen);
       });
@@ -986,7 +994,10 @@
         } else if (tracksCwd) {
           const host = osc7Host(data) ?? "";
           if (osc7Local(host)) reportLocalCwd(cwd);
-          else setLocalCwd(pane, null, host);
+          else {
+            awaitingRemote = false;
+            setLocalCwd(pane, null, host);
+          }
         }
         return true;
       });
@@ -1082,7 +1093,11 @@
         // A new prompt: the program that was working or waiting is gone
         if (marker === "A") {
           endAgentWork(pane);
-          if (tracksCwd && !folderReports && pane.localCwd && !pane.remoteHost) refreshHead(pane.localCwd, shellDistro(shellId));
+          // A host that reports its folder does so at every prompt: a prompt after a submitted line without one is the
+          // local shell again (ssh exited). shortcut: a host that sends OSC 7 after its 133;A is cleared and set again.
+          if (awaitingRemote && tracksCwd) setLocalCwd(pane, null, null);
+          awaitingRemote = false;
+          if (tracksCwd && !pane.cwdState && pane.localCwd && !pane.remoteHost) refreshHead(pane.localCwd, shellDistro(shellId));
         }
         if (marker === "C") {
           cmdStart = Date.now();
@@ -1473,8 +1488,9 @@
       return;
     }
     setCwdHost(pane, null);
+    setCwdState(pane, null);
     submitted = false;
-    folderReports = false;
+    awaitingRemote = false;
     const src = pane.source;
     // Local shells on Windows run in ConPTY, which adds empty rows when the window grows instead of pulling scrollback back.
     // The bundled conpty.dll reflows, so a build >= 21376 keeps xterm's reflow on. SSH/serial/telnet are not ConPTY.

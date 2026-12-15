@@ -8,5 +8,6 @@
   "termMenu.selectAll": "Tout sélectionner",
   "termMenu.find": "Rechercher…",
   "termMenu.clear": "Effacer",
-  "termMenu.reset": "Réinitialiser le terminal"
+  "termMenu.reset": "Réinitialiser le terminal",
+  "termMenu.resumeClaude": "Reprendre Claude Code"
 }

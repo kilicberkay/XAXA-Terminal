@@ -8,5 +8,6 @@
   "termMenu.selectAll": "تحديد الكل",
   "termMenu.find": "بحث…",
   "termMenu.clear": "مسح",
-  "termMenu.reset": "إعادة تعيين الطرفية"
+  "termMenu.reset": "إعادة تعيين الطرفية",
+  "termMenu.resumeClaude": "استئناف Claude Code"
 }

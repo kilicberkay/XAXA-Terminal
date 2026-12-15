@@ -137,8 +137,8 @@ export function parseProgramStatus(data: string): StatusReport | "query" | null 
   return report;
 }
 
-/** A terminal's records by id */
-export type StatusRecords = Map<string, StatusReport>;
+/** A terminal's records by id; `seen`: the done/error report the user answered by typing (see applyReport) */
+export type StatusRecords = Map<string, StatusReport & { seen?: StatusReport }>;
 
 /** Each report replaces its record; clear removes the record and its children (every record without an id) */
 export function applyReport(records: StatusRecords, r: StatusReport): void {
@@ -147,14 +147,21 @@ export function applyReport(records: StatusRecords, r: StatusReport): void {
     for (const id of [...records.keys()]) if (id === r.id || id.startsWith(`${r.id}/`)) records.delete(id);
     return;
   }
+  // Programs repeat their last report: the result the user already answered must not come back with a new time
+  const seen = records.get(r.id)?.seen;
+  if (seen && seen.state === r.state && seen.kind === r.kind && seen.msg === r.msg) return;
   records.delete(r.id);
   records.set(r.id, r);
   if (records.size > MAX_RECORDS) for (const id of records.keys()) if (id) return void records.delete(id);
 }
 
-/** Records in one of the given states become idle (a new prompt ends work; an answered result is no longer news) */
-export function idleRecords(records: StatusRecords, states: readonly AgentState[]): void {
-  for (const [id, r] of records) if ((states as string[]).includes(r.state)) records.set(id, { id, state: "idle", app: r.app });
+/**
+ * Records in one of the given states become idle (a new prompt ends work; an answered result is no longer news).
+ * `seen`: the user answered them; the same report again is ignored until a different one replaces the record.
+ */
+export function idleRecords(records: StatusRecords, states: readonly AgentState[], seen = false): void {
+  for (const [id, r] of records)
+    if ((states as string[]).includes(r.state)) records.set(id, { id, state: "idle", app: r.app, ...(seen ? { seen: r } : {}) });
 }
 
 /** The pane-level agent: the most urgent record (the newest on a tie), its app taken from the nearest ancestor if missing */

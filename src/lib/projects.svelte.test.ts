@@ -276,6 +276,16 @@ describe("groupProjects", () => {
     expect(gitHead).not.toHaveBeenCalled();
   });
 
+  it("the folder a pane opened in counts until a line goes to a shell that never reported one (zsh, pwsh)", () => {
+    const opened = pane({ localCwd: "/home/user/app" });
+    const reporting = pane({ localCwd: "/home/user/app", cwdState: "reported" });
+    const unsure = pane({ localCwd: "/home/user/app", cwdState: "unsure" });
+    const { projects, other, unknownCwd } = groupProjects([tab("zsh", [opened, reporting, unsure])]);
+    expect(projects.map((p) => [p.key, p.rows.map((r) => r.pane)])).toEqual([["\n/home/user/app", [opened, reporting]]]);
+    expect(other.map((p) => [p.key, p.rows.map((r) => r.pane)])).toEqual([["tab:zsh", [unsure]]]);
+    expect(unknownCwd).toBe(true);
+  });
+
   it("Other: SSH panes by host, ssh inside a local pane by the reported host, unknown folders by tab", () => {
     const req = { host: "192.0.2.10", port: 22, username: "deploy", auth: "agent", keyPath: null, profileId: null, secret: null, saveSecret: false, jumpProfileId: null } as Tab["req"];
     const ssh = tab("web", [pane(), pane({ localCwd: "/home/user/app" })], { kind: "ssh", req });

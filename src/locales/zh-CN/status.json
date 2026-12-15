@@ -58,5 +58,12 @@
     "other": "{count} 个出错"
   },
   "status.nextWaiting": "转到下一个等待中的智能体",
-  "status.nextError": "转到下一个出错的智能体"
+  "status.nextError": "转到下一个出错的智能体",
+  "status.agentsDone": {
+    "other": "{count} 个已完成"
+  },
+  "status.nextDone": "转到下一个已完成的智能体",
+  "status.agentList": "所有智能体",
+  "status.notices": "最近的智能体通知",
+  "status.noticesClear": "清除通知"
 }

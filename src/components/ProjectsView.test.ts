@@ -154,18 +154,37 @@ describe("Waiting for you", () => {
       tab("c", [agent("blocked", "claude", { kind: "auth" }), agent("blocked")]),
     );
     otherWindows.set("tab-2", { live: true, work: 0, waiting: 1 });
+    vi.spyOn(Date, "now").mockReturnValue(0); // they started waiting just now
     render(Sidebar);
     const box = waitingBox();
     expect(box.textContent).toContain("Waiting for you · 6");
     const rows = within(box).getAllByRole("button");
     expect(rows.map((r) => r.textContent?.replace(/\s+/g, " ").trim())).toEqual([
-      "Waiting · Needs approval claude · a approval",
-      "Waiting · Has a question Codex · a question",
-      "Waiting b #1 · b",
+      "Waiting · Needs approval claude · a approval now",
+      "Waiting · Has a question Codex · a question now",
+      "Waiting b #1 · b now",
       "+1 in other windows",
     ]);
+    vi.mocked(Date.now).mockRestore();
     within(box).getByText("+2 more");
     within(box).getByText("Ctrl+Shift+A");
+  });
+
+  it("the longest waiting comes first, with how long it has waited", () => {
+    vi.useFakeTimers({ now: 10 * 60_000 });
+    try {
+      const recent = pane({ agent: { app: "codex", state: "blocked", since: 9 * 60_000, source: "osc7501" } });
+      const old = pane({ agent: { app: "claude", state: "blocked", since: 3 * 60_000, source: "osc7501" } });
+      setTabs(tab("a", [recent]), tab("b", [old]));
+      render(Sidebar);
+      const rows = within(waitingBox()).getAllByRole("button");
+      expect(rows.map((r) => r.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+        "Waiting claude · b 7 minutes ago",
+        "Waiting Codex · a 1 minute ago",
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("+N in other windows goes to the next waiting agent (which tells where it waits)", async () => {
