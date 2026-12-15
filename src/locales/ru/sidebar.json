@@ -208,5 +208,6 @@
   "sidebar.dropBeside": "Рядом с этим терминалом",
   "sidebar.dropBelow": "Под этим терминалом",
   "sidebar.dropToProject": "В {name}",
-  "sidebar.dropNewTab": "В новую вкладку"
+  "sidebar.dropNewTab": "В новую вкладку",
+  "sidebar.resumeClaude": "Продолжить"
 }

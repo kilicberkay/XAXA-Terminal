@@ -162,6 +162,8 @@ const cases: Case[] = [
   ["gitWorktrees", ["/r", null], "git_worktrees", { path: "/r", distro: null }],
   ["gitWorktreeAdd", ["/r", null, "feat/x", "main"], "git_worktree_add", { path: "/r", distro: null, branch: "feat/x", base: "main" }],
   ["gitWorktreeRemove", ["/r-worktrees/feat-x", null], "git_worktree_remove", { path: "/r-worktrees/feat-x", distro: null }],
+  ["gitSnapshot", ["/r", null], "git_snapshot", { path: "/r", distro: null }],
+  ["gitDiffStat", ["/r", "Ubuntu", "a".repeat(40)], "git_diff_stat", { path: "/r", distro: "Ubuntu", base: "a".repeat(40) }],
   ["termControl", ["t1", { dtr: true }], "term_control", { termId: "t1", control: { dtr: true } }],
   ["termWrite", ["t1", "ls\r"], "term_write", { termId: "t1", data: "ls\r" }],
   ["termZmodemCancel", ["t1", 2], "term_zmodem_cancel", { termId: "t1", generation: 2 }],

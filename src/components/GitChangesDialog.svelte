@@ -1,13 +1,28 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { formatAgentFeedback } from "../lib/agentReview.svelte";
   import { api, type GitChange, type GitChangedFiles, type GitChangeKind, type GitFileDiff } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
-  import { errorText } from "../lib/toast.svelte";
+  import { errorText, toast } from "../lib/toast.svelte";
   import DiffView from "./fm/DiffView.svelte";
+  import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
   /** Read-only: the repository's uncommitted files and the diff of the selected one against HEAD */
-  let { root, distro, name, onclose }: { root: string; distro: string | null; name: string; onclose: () => void } = $props();
+  let {
+    root,
+    distro,
+    name,
+    agentPane = null,
+    onclose,
+  }: {
+    root: string;
+    distro: string | null;
+    name: string;
+    /** When opened from an agent review, lets the user click a diff line and send a note to that agent */
+    agentPane?: { paneId: string; termId: string | null; label: string } | null;
+    onclose: () => void;
+  } = $props();
 
   const LETTER: Record<GitChangeKind, string> = { modified: "M", added: "A", deleted: "D", renamed: "R", untracked: "U", conflict: "C" };
   const COLOR: Record<GitChangeKind, string> = {
@@ -26,6 +41,9 @@
   let selected = $state<string | null>(null);
   let diff = $state<GitFileDiff | null>(null);
   let diffError = $state("");
+  let selectedLine = $state<{ side: "left" | "right"; line: number; text: string } | null>(null);
+  let feedbackNote = $state("");
+  let sending = $state(false);
   let gen = 0;
 
   onMount(() => {
@@ -41,6 +59,8 @@
   async function select(f: GitChange): Promise<void> {
     const g = ++gen;
     selected = f.path;
+    selectedLine = null;
+    feedbackNote = "";
     diff = null;
     diffError = "";
     try {
@@ -48,6 +68,23 @@
       if (g === gen) diff = d;
     } catch (e) {
       if (g === gen) diffError = errorText(e);
+    }
+  }
+
+  async function sendToAgent(e: SubmitEvent): Promise<void> {
+    e.preventDefault();
+    if (!agentPane?.termId || !selected || !selectedLine || sending) return;
+    sending = true;
+    try {
+      const msg = formatAgentFeedback(selected, selectedLine.line, selectedLine.text, feedbackNote);
+      await api.termWrite(agentPane.termId, `${msg}\r`);
+      toast(t("git.sentToAgent", { agent: agentPane.label }), "success");
+      selectedLine = null;
+      feedbackNote = "";
+    } catch (err) {
+      toast(errorText(err), "error");
+    } finally {
+      sending = false;
     }
   }
 </script>
@@ -93,7 +130,49 @@
         {:else if diff.tooLarge}
           <p role="status" class={note}>{t("git.tooLarge")}</p>
         {:else}
-          <DiffView before={diff.before ?? ""} after={diff.after ?? ""} beforeLabel="HEAD" afterLabel={t("git.workingTree")} />
+          <DiffView
+            before={diff.before ?? ""}
+            after={diff.after ?? ""}
+            beforeLabel="HEAD"
+            afterLabel={t("git.workingTree")}
+            selectedLine={agentPane?.termId ? selectedLine : null}
+            onSelectLine={agentPane?.termId ? (sel) => (selectedLine = sel) : undefined}
+          />
+          {#if agentPane?.termId && selected && selectedLine}
+            <form
+              class="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface p-2"
+              onsubmit={sendToAgent}
+              data-send-to-agent
+            >
+              <span dir="ltr" class="max-w-xs truncate rounded bg-wash px-1.5 py-0.5 font-mono text-xs text-fg-2" title={`${selected}:${selectedLine.line}`}>
+                {selected}:{selectedLine.line}
+              </span>
+              <input
+                type="text"
+                class="field field-sm min-w-0 flex-1"
+                bind:value={feedbackNote}
+                placeholder={t("git.sendToAgentPlaceholder", { agent: agentPane.label })}
+                aria-label={t("git.sendToAgentLabel")}
+                autocomplete="off"
+              />
+              <button type="submit" class="btn btn-primary btn-sm shrink-0" disabled={sending}>
+                {t("git.sendToAgent")}
+              </button>
+              <button
+                type="button"
+                class="btn-icon shrink-0"
+                aria-label={t("common.cancel")}
+                onclick={() => {
+                  selectedLine = null;
+                  feedbackNote = "";
+                }}
+              >
+                <Icon name="x" size={14} />
+              </button>
+            </form>
+          {:else if agentPane?.termId}
+            <p class="mt-2 text-xs text-muted">{t("git.selectLineHint", { agent: agentPane.label })}</p>
+          {/if}
         {/if}
       </div>
     </div>

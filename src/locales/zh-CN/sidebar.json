@@ -181,5 +181,6 @@
   "sidebar.dropBeside": "放在此终端旁边",
   "sidebar.dropBelow": "放在此终端下方",
   "sidebar.dropToProject": "移到 {name}",
-  "sidebar.dropNewTab": "移到新标签页"
+  "sidebar.dropNewTab": "移到新标签页",
+  "sidebar.resumeClaude": "继续"
 }

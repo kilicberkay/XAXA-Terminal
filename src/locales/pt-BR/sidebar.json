@@ -197,5 +197,6 @@
   "sidebar.dropBeside": "Ao lado deste terminal",
   "sidebar.dropBelow": "Abaixo deste terminal",
   "sidebar.dropToProject": "Para {name}",
-  "sidebar.dropNewTab": "Para uma nova aba"
+  "sidebar.dropNewTab": "Para uma nova aba",
+  "sidebar.resumeClaude": "Retomar"
 }

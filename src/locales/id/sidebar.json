@@ -181,5 +181,6 @@
   "sidebar.dropBeside": "Di samping terminal ini",
   "sidebar.dropBelow": "Di bawah terminal ini",
   "sidebar.dropToProject": "Ke {name}",
-  "sidebar.dropNewTab": "Ke tab baru"
+  "sidebar.dropNewTab": "Ke tab baru",
+  "sidebar.resumeClaude": "Lanjutkan"
 }

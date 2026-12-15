@@ -78,4 +78,37 @@ describe("GitChangesDialog", () => {
     await settle();
     expect(screen.getByRole("alert").textContent).toBe("Not in a git repository");
   });
+
+  it("allows clicking a diff line to select it and sending a review note to the agent pane", async () => {
+    const ipc = mockApi({
+      git_changed_files: () => ({ root: "/r", files: [FILES[0]], truncated: false }),
+      git_file_diff: () => DIFFS["src/a.ts"],
+      term_write: () => null,
+    });
+    render(GitChangesDialog, {
+      root: "/r",
+      distro: null,
+      name: "app",
+      agentPane: { paneId: "p1", termId: "agent-term-1", label: "Claude Code" },
+      onclose: () => {},
+    });
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "Changes in app" });
+    await within(dialog).findByText("Click any line in the diff to send a note to Claude Code.");
+
+    const lineBtn = dialog.querySelector<HTMLButtonElement>('[data-diff-line="right:2"]')!;
+    expect(lineBtn).toBeTruthy();
+    await fireEvent.click(lineBtn);
+    await settle();
+
+    within(dialog).getByText("src/a.ts:2");
+    const noteInput = within(dialog).getByRole<HTMLInputElement>("textbox", { name: "Note for agent" });
+    await fireEvent.input(noteInput, { target: { value: "keep lowercase" } });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    await settle();
+
+    expect(ipc.argsOf("term_write")).toEqual([
+      { termId: "agent-term-1", data: "Regarding src/a.ts:2 (`TWO`): keep lowercase\r" },
+    ]);
+  });
 });

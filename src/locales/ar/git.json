@@ -35,5 +35,28 @@
   "git.removeTitle": "إزالة شجرة العمل؟",
   "git.removeBody": "يُحذف المجلد {name} مع ملفاته المتجاهَلة (مخرجات البناء، الاعتماديات). يُحتفظ بالفرع. يرفض git إن وُجدت تغييرات غير مُودَعة.",
   "git.remove": "إزالة",
-  "git.removed": "أُزيلت شجرة العمل"
+  "git.removed": "أُزيلت شجرة العمل",
+  "git.closeAndRemove": "إغلاق الطرفيات والإزالة",
+  "git.removeOpenTerminals": {
+    "zero": "لا توجد طرفيات مفتوحة داخل شجرة العمل هذه.",
+    "one": "طرفية مفتوحة واحدة داخل شجرة العمل هذه وسيتم إغلاقها:",
+    "two": "طرفيتان مفتوحتان داخل شجرة العمل هذه وسيتم إغلاقهما:",
+    "few": "{count} طرفيات مفتوحة داخل شجرة العمل هذه وسيتم إغلاقها:",
+    "many": "{count} طرفية مفتوحة داخل شجرة العمل هذه وسيتم إغلاقها:",
+    "other": "{count} طرفية مفتوحة داخل شجرة العمل هذه وسيتم إغلاقها:"
+  },
+  "git.removeOpenMore": "+{count} المزيد",
+  "git.launchInWorktree": "تشغيل",
+  "git.launchTerminal": "طرفية عادية",
+  "git.launchClaude": "Claude Code",
+  "git.launchCodex": "Codex",
+  "git.initialPrompt": "المطالبة الأولية (اختياري)",
+  "git.initialPromptPlaceholder": "صف المهمة للوكيل…",
+  "git.review": "مراجعة",
+  "git.reviewDeltaTitle": "تغييرات الوكيل — الملفات: {files}، الأسطر المضافة: {insertions}، المحذوفة: {deletions}",
+  "git.selectLineHint": "انقر على أي سطر في المقارنة لإرسال ملاحظة إلى {agent}.",
+  "git.sendToAgentLabel": "ملاحظة للوكيل",
+  "git.sendToAgentPlaceholder": "أضف ملاحظة إلى {agent}…",
+  "git.sendToAgent": "إرسال",
+  "git.sentToAgent": "تم الإرسال إلى {agent}"
 }

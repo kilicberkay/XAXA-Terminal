@@ -216,5 +216,6 @@
   "sidebar.dropBeside": "بجانب هذه الطرفية",
   "sidebar.dropBelow": "أسفل هذه الطرفية",
   "sidebar.dropToProject": "إلى {name}",
-  "sidebar.dropNewTab": "إلى علامة تبويب جديدة"
+  "sidebar.dropNewTab": "إلى علامة تبويب جديدة",
+  "sidebar.resumeClaude": "استئناف"
 }

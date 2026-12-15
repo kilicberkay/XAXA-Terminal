@@ -189,5 +189,6 @@
   "sidebar.dropBeside": "Beside this terminal",
   "sidebar.dropBelow": "Below this terminal",
   "sidebar.dropToProject": "Into {name}",
-  "sidebar.dropNewTab": "Into a new tab"
+  "sidebar.dropNewTab": "Into a new tab",
+  "sidebar.resumeClaude": "Resume"
 }

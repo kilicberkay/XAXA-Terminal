@@ -33,5 +33,26 @@
   "git.removeTitle": "Удалить рабочее дерево?",
   "git.removeBody": "Папка {name} удаляется вместе с игнорируемыми файлами (результаты сборки, зависимости). Ветка сохраняется. git откажется, если есть незафиксированные изменения.",
   "git.remove": "Удалить",
-  "git.removed": "Рабочее дерево удалено"
+  "git.removed": "Рабочее дерево удалено",
+  "git.closeAndRemove": "Закрыть терминалы и удалить",
+  "git.removeOpenTerminals": {
+    "one": "{count} открытый терминал находится в этом worktree и будет закрыт:",
+    "few": "{count} открытых терминала находятся в этом worktree и будут закрыты:",
+    "many": "{count} открытых терминалов находятся в этом worktree и будут закрыты:",
+    "other": "{count} открытых терминалов находятся в этом worktree и будут закрыты:"
+  },
+  "git.removeOpenMore": "и ещё {count}",
+  "git.launchInWorktree": "Запустить",
+  "git.launchTerminal": "Обычный терминал",
+  "git.launchClaude": "Claude Code",
+  "git.launchCodex": "Codex",
+  "git.initialPrompt": "Начальный запрос (необязательно)",
+  "git.initialPromptPlaceholder": "Опишите задачу для агента…",
+  "git.review": "Обзор",
+  "git.reviewDeltaTitle": "Изменения агента — файлов: {files}, добавлено строк: {insertions}, удалено: {deletions}",
+  "git.selectLineHint": "Нажмите на любую строку в diff, чтобы отправить заметку агенту {agent}.",
+  "git.sendToAgentLabel": "Заметка для агента",
+  "git.sendToAgentPlaceholder": "Добавить заметку для {agent}…",
+  "git.sendToAgent": "Отправить",
+  "git.sentToAgent": "Отправлено агенту {agent}"
 }

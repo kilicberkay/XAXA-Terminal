@@ -31,5 +31,24 @@
   "git.removeTitle": "Worktree entfernen?",
   "git.removeBody": "Der Ordner {name} wird mit seinen ignorierten Dateien (Build-Ausgaben, Abhängigkeiten) gelöscht. Der Branch bleibt erhalten. Bei nicht committeten Änderungen lehnt git ab.",
   "git.remove": "Entfernen",
-  "git.removed": "Worktree entfernt"
+  "git.removed": "Worktree entfernt",
+  "git.closeAndRemove": "Terminals schließen und entfernen",
+  "git.removeOpenTerminals": {
+    "one": "{count} offenes Terminal befindet sich in diesem Worktree und wird geschlossen:",
+    "other": "{count} offene Terminals befinden sich in diesem Worktree und werden geschlossen:"
+  },
+  "git.removeOpenMore": "+{count} weitere",
+  "git.launchInWorktree": "Starten",
+  "git.launchTerminal": "Einfaches Terminal",
+  "git.launchClaude": "Claude Code",
+  "git.launchCodex": "Codex",
+  "git.initialPrompt": "Erste Eingabe (optional)",
+  "git.initialPromptPlaceholder": "Aufgabe für den Agenten beschreiben…",
+  "git.review": "Prüfen",
+  "git.reviewDeltaTitle": "Änderungen des Agenten — Dateien: {files}, hinzugefügt: {insertions}, entfernt: {deletions}",
+  "git.selectLineHint": "Klicke auf eine Zeile im Diff, um eine Notiz an {agent} zu senden.",
+  "git.sendToAgentLabel": "Notiz für Agent",
+  "git.sendToAgentPlaceholder": "Notiz für {agent} hinzufügen…",
+  "git.sendToAgent": "Senden",
+  "git.sentToAgent": "An {agent} gesendet"
 }

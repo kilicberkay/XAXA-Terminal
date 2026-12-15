@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/svelte";
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { GitChangeSummary } from "../lib/api";
+import { app, openLocalIn } from "../lib/app.svelte";
 import { folderHead, resetHeads, type Project } from "../lib/projects.svelte";
 import { toasts } from "../lib/toast.svelte";
 import GitDialogs, { gitMenu } from "./GitDialogs.svelte";
@@ -39,9 +40,12 @@ beforeEach(() => {
     git_changed_files: () => ({ root: "/r", files: [], truncated: false }),
     git_worktrees: () => [],
     git_worktree_remove: () => null,
+    term_close: () => null,
   });
 });
 afterEach(() => {
+  app.tabs.splice(0);
+  app.order.splice(0);
   clearMocks();
   toasts.splice(0);
 });
@@ -85,5 +89,31 @@ describe("project git menu", () => {
     expect(ipc.argsOf("git_worktree_remove")).toEqual([{ path: "/r", distro: null }]);
     expect(toasts.map((t) => t.message)).toEqual(["Worktree removed"]);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("warns about open terminals inside the worktree and closes them cleanly before removing", async () => {
+    await known(summary({ worktree: true }));
+    openLocalIn(null, "/r/sub");
+    const wtTab = app.tabs.at(-1)!;
+    wtTab.panes[0].termId = "term-wt-1";
+    openLocalIn(null, "/other");
+    const otherTab = app.tabs.at(-1)!;
+    otherTab.panes[0].termId = "term-other";
+
+    render(GitDialogs);
+    const [, , remove] = gitMenu(project({ name: "feat-x", cwd: "/r" }));
+    remove.run!();
+    await settle();
+
+    screen.getByRole("dialog", { name: "Remove worktree?" });
+    screen.getByText(/1 open terminal is inside this worktree and will be closed/);
+    const btn = screen.getByRole("button", { name: "Close terminals and remove" });
+    await fireEvent.click(btn);
+    await settle();
+
+    expect(ipc.argsOf("term_close")).toEqual([{ termId: "term-wt-1" }]);
+    expect(ipc.argsOf("git_worktree_remove")).toEqual([{ path: "/r", distro: null }]);
+    expect(app.tabs.map((t) => t.id)).toEqual([otherTab.id]);
+    expect(toasts.map((t) => t.message)).toEqual(["Worktree removed"]);
   });
 });

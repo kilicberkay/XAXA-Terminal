@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { app } from "../lib/app.svelte";
-import GitWorktreeDialog from "./GitWorktreeDialog.svelte";
+import { app, notifyPaneReady, setPaneTerm } from "../lib/app.svelte";
+import GitWorktreeDialog, { buildAgentCommand, suggestBranchName } from "./GitWorktreeDialog.svelte";
 import { clearMocks, expectAccessibleNames, mockApi } from "./test-utils";
 
 const settle = async () => {
@@ -13,11 +13,11 @@ const settle = async () => {
 afterEach(() => clearMocks());
 
 describe("GitWorktreeDialog", () => {
-  it("creates the branch in a worktree from the current branch and opens a tab there; git's refusal shows at the field", async () => {
+  it("auto-suggests a clean branch name, creates the worktree, and shows git refusals at the field", async () => {
     const ipc = mockApi({
       git_worktrees: () => [
         { path: "/r", branch: "main", sha: "0123456", locked: false },
-        { path: "/r-worktrees/old", branch: "old", sha: "89abcde", locked: false },
+        { path: "/r-worktrees/old", branch: "agent/task-1", sha: "89abcde", locked: false },
       ],
       git_worktree_add: (a) => {
         if (a.branch === "a..b") throw "err.git.branchName";
@@ -28,13 +28,18 @@ describe("GitWorktreeDialog", () => {
     render(GitWorktreeDialog, { root: "/r", distro: null, shell: null, name: "r", base: "main", onclose });
     await settle();
     const dialog = screen.getByRole("dialog", { name: "New worktree" });
-    const branch = within(dialog).getByRole("textbox", { name: "New branch" });
+    const branch = within(dialog).getByRole<HTMLInputElement>("textbox", { name: "New branch" });
+    expect(branch.value).toBe("agent/task-2");
     expect(within(dialog).getByRole<HTMLInputElement>("textbox", { name: "Start from" }).value).toBe("main");
     within(dialog).getByText("Created in the r-worktrees folder next to the repository and opened in a new tab.");
     within(dialog).getByText("/r-worktrees/old");
     const create = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Create" });
-    expect(create.disabled).toBe(true);
+    expect(create.disabled).toBe(false);
     expectAccessibleNames(document.body);
+
+    // Clearing the branch disables Create
+    await fireEvent.input(branch, { target: { value: "   " } });
+    expect(create.disabled).toBe(true);
 
     await fireEvent.input(branch, { target: { value: "a..b" } });
     await fireEvent.click(create);
@@ -61,5 +66,43 @@ describe("GitWorktreeDialog", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await settle();
     expect(ipc.argsOf("git_worktree_add")).toEqual([{ path: "/r", distro: "Ubuntu", branch: "x", base: null }]);
+  });
+
+  it("launches Claude Code or Codex with an optional initial prompt once the shell reports ready", async () => {
+    const ipc = mockApi({
+      git_worktrees: () => [],
+      git_worktree_add: () => "/r-worktrees/agent-task-1",
+      term_write: () => null,
+    });
+    const onclose = vi.fn();
+    render(GitWorktreeDialog, { root: "/r", distro: null, shell: null, name: "r", base: "main", onclose });
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "New worktree" });
+    await fireEvent.click(within(dialog).getByLabelText("Claude Code"));
+    const promptInput = within(dialog).getByRole<HTMLInputElement>("textbox", { name: "Initial prompt (optional)" });
+    await fireEvent.input(promptInput, { target: { value: "Fix the auth bug" } });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await settle();
+    const pane = app.tabs.at(-1)!.panes[0];
+    expect(pane.localCwd).toBe("/r-worktrees/agent-task-1");
+    setPaneTerm(pane, "wt-term-1");
+    expect(ipc.argsOf("term_write")).toEqual([]);
+    notifyPaneReady(pane, "prompt");
+    await settle();
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "wt-term-1", data: "claude 'Fix the auth bug'\r" }]);
+  });
+
+  it("suggestBranchName skips used branches and buildAgentCommand quotes prompts safely per shell", () => {
+    expect(
+      suggestBranchName([
+        { path: "/r", branch: "agent/task-1", sha: null, locked: false },
+        { path: "/r2", branch: "agent/task-2", sha: null, locked: false },
+      ]),
+    ).toBe("agent/task-3");
+    expect(buildAgentCommand("terminal", "ignored", null)).toBeUndefined();
+    expect(buildAgentCommand("claude", "", null)).toBe("claude");
+    expect(buildAgentCommand("codex", "fix it's bug\nrm -rf /", null)).toBe("codex 'fix it'\\''s bug rm -rf /'");
+    expect(buildAgentCommand("claude", "it's ok", "pwsh")).toBe("claude 'it''s ok'");
+    expect(buildAgentCommand("claude", 'say "hi"', "cmd")).toBe('claude "say ""hi"""');
   });
 });

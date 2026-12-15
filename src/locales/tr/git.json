@@ -31,5 +31,24 @@
   "git.removeTitle": "Çalışma ağacı kaldırılsın mı?",
   "git.removeBody": "{name} klasörü yok sayılan dosyalarıyla (derleme çıktısı, bağımlılıklar) birlikte silinir. Dal korunur. İşlenmemiş değişiklik varsa git reddeder.",
   "git.remove": "Kaldır",
-  "git.removed": "Çalışma ağacı kaldırıldı"
+  "git.removed": "Çalışma ağacı kaldırıldı",
+  "git.closeAndRemove": "Terminalleri kapat ve kaldır",
+  "git.removeOpenTerminals": {
+    "one": "Bu worktree içinde {count} açık terminal var ve kapatılacak:",
+    "other": "Bu worktree içinde {count} açık terminal var ve kapatılacak:"
+  },
+  "git.removeOpenMore": "+{count} daha",
+  "git.launchInWorktree": "Başlat",
+  "git.launchTerminal": "Düz terminal",
+  "git.launchClaude": "Claude Code",
+  "git.launchCodex": "Codex",
+  "git.initialPrompt": "İlk istem (isteğe bağlı)",
+  "git.initialPromptPlaceholder": "Ajan için görevi açıklayın…",
+  "git.review": "İncele",
+  "git.reviewDeltaTitle": "Ajan değişiklikleri — dosya: {files}, eklenen satır: {insertions}, silinen: {deletions}",
+  "git.selectLineHint": "{agent} için not göndermek üzere farktaki herhangi bir satıra tıklayın.",
+  "git.sendToAgentLabel": "Ajan için not",
+  "git.sendToAgentPlaceholder": "{agent} için not ekleyin…",
+  "git.sendToAgent": "Gönder",
+  "git.sentToAgent": "{agent} hedefine gönderildi"
 }

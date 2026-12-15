@@ -31,5 +31,24 @@
   "git.removeTitle": "Remove worktree?",
   "git.removeBody": "The folder {name} is deleted, with its ignored files (build output, dependencies). The branch is kept. git refuses if there are uncommitted changes.",
   "git.remove": "Remove",
-  "git.removed": "Worktree removed"
+  "git.removed": "Worktree removed",
+  "git.closeAndRemove": "Close terminals and remove",
+  "git.removeOpenTerminals": {
+    "one": "{count} open terminal is inside this worktree and will be closed:",
+    "other": "{count} open terminals are inside this worktree and will be closed:"
+  },
+  "git.removeOpenMore": "+{count} more",
+  "git.launchInWorktree": "Launch",
+  "git.launchTerminal": "Plain terminal",
+  "git.launchClaude": "Claude Code",
+  "git.launchCodex": "Codex",
+  "git.initialPrompt": "Initial prompt (optional)",
+  "git.initialPromptPlaceholder": "Describe the task for the agent…",
+  "git.review": "Review",
+  "git.reviewDeltaTitle": "Agent changes — files: {files}, lines added: {insertions}, removed: {deletions}",
+  "git.selectLineHint": "Click any line in the diff to send a note to {agent}.",
+  "git.sendToAgentLabel": "Note for agent",
+  "git.sendToAgentPlaceholder": "Add a note for {agent}…",
+  "git.sendToAgent": "Send",
+  "git.sentToAgent": "Sent to {agent}"
 }

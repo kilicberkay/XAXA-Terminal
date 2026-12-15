@@ -1,7 +1,7 @@
 // Projects view: panes grouped by the git repository (or plain folder) their local shell is in
 import { createSubscriber } from "svelte/reactivity";
 import { api, type GitChangeSummary, type GitHead } from "./api";
-import { isLocalPane, movePaneToTab, paneShell, paneTarget, type Pane, type Tab } from "./app.svelte";
+import { isLocalPane, movePaneToTab, paneShell, paneTarget, queuePaneCommand, type Pane, type Tab } from "./app.svelte";
 import { isPlainWsl, windowsCwd } from "./shell";
 import { errorText, toast } from "./toast.svelte";
 
@@ -73,7 +73,13 @@ function store(k: string, distro: string | null, head: GitHead | null, n: number
     if (!old || old.n < n) {
       const o = old?.head;
       put(heads, rk, { head, n });
-      changed ||= !o || o.branch !== head.branch || o.sha !== head.sha || o.ahead !== head.ahead || o.behind !== head.behind;
+      changed ||=
+        !o ||
+        o.branch !== head.branch ||
+        o.sha !== head.sha ||
+        o.ahead !== head.ahead ||
+        o.behind !== head.behind ||
+        (o.worktreeOf ?? null) !== (head.worktreeOf ?? null);
     }
   }
   if (changed) version.n++;
@@ -173,12 +179,35 @@ export const setCwdHost = (pane: Pane, host: string | null): void => {
   if ((pane.cwdHost ?? null) !== host) pane.cwdHost = host;
 };
 
-/** "Resume Claude Code" (pane menu): continues the last conversation in the pane's folder, only when the user asks */
+/** "Resume Claude Code": continues the last conversation in the pane's folder once the shell is ready */
 export function resumeClaude(pane: Pane): void {
-  const id = pane.termId;
-  if (!id) return;
+  if (!pane.termId && !pane.resumeAgent) return;
   pane.resumeAgent = null;
-  api.termWrite(id, "claude --continue\r").catch((e) => toast(errorText(e), "error"));
+  queuePaneCommand(pane, "claude --continue", (e) => toast(errorText(e), "error"));
+}
+
+/** True when `cwd` is equal to or nested inside `root` within the same path namespace */
+function isPathInside(cwd: string, root: string, distro: string | null): boolean {
+  const nRoot = norm(root, distro);
+  const nCwd = norm(cwd, distro);
+  if (nCwd === nRoot) return true;
+  const sep = distro === null && onWindows() ? "\\" : "/";
+  const prefix = nRoot.endsWith(sep) ? nRoot : `${nRoot}${sep}`;
+  return nCwd.startsWith(prefix);
+}
+
+/** Open local panes whose `localCwd` is inside the given worktree root */
+export function worktreePanes(root: string, distro: string | null, tabs: Tab[]): ProjectRow[] {
+  const out: ProjectRow[] = [];
+  for (const tab of tabs) {
+    for (const pane of tab.panes) {
+      if (!isLocalPane(tab, pane) || pane.remoteHost || !pane.localCwd) continue;
+      const shell = paneShell(tab, pane);
+      if (isPlainWsl(shell) || shellDistro(shell) !== distro) continue;
+      if (isPathInside(pane.localCwd, root, distro)) out.push({ tab, pane });
+    }
+  }
+  return out;
 }
 
 /** See Pane.cwdState */
@@ -203,6 +232,8 @@ export interface Project {
   /** Folder and local shell for "New tab in this folder"; Other groups have none */
   cwd?: string;
   shell?: string | null;
+  /** Parent main repository's Project.key when this project is a linked worktree of another open project */
+  worktreeOf?: string;
   rows: ProjectRow[];
 }
 
@@ -247,7 +278,28 @@ export function groupProjects(tabs: Tab[]): { projects: Project[]; other: Projec
         p.rows.push({ tab, pane });
       }
     }
-  const list = [...projects.values()];
+  // Detect linked worktrees whose parent main repository is also open, and nest them directly under their parent
+  const childrenByParent = new Map<string, Project[]>();
+  for (const p of projects.values()) {
+    if (!p.cwd) continue;
+    const distro = shellDistro(p.shell ?? null);
+    const parentRoot = heads.get(key(p.cwd, distro))?.head.worktreeOf;
+    if (!parentRoot) continue;
+    const parentKey = key(parentRoot, distro);
+    if (parentKey !== p.key && projects.has(parentKey)) {
+      p.worktreeOf = parentKey;
+      const kids = childrenByParent.get(parentKey);
+      if (kids) kids.push(p);
+      else childrenByParent.set(parentKey, [p]);
+    }
+  }
+  const list: Project[] = [];
+  for (const p of projects.values()) {
+    if (p.worktreeOf) continue;
+    list.push(p);
+    const kids = childrenByParent.get(p.key);
+    if (kids) list.push(...kids);
+  }
   // Same name: as many parent folders as it takes to tell them apart
   const byName = new Map<string, Project[]>();
   for (const p of list) byName.set(p.name, [...(byName.get(p.name) ?? []), p]);

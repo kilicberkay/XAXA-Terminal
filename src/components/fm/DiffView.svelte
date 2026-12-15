@@ -3,12 +3,28 @@
   import { diffLines } from "./diff";
   import { toLf } from "./util";
 
+  export interface SelectedDiffLine {
+    side: "left" | "right";
+    /** 1-based line number */
+    line: number;
+    text: string;
+  }
+
   let {
     before,
     after,
     beforeLabel,
     afterLabel,
-  }: { before: string; after: string; beforeLabel: string; afterLabel: string } = $props();
+    selectedLine = null,
+    onSelectLine,
+  }: {
+    before: string;
+    after: string;
+    beforeLabel: string;
+    afterLabel: string;
+    selectedLine?: SelectedDiffLine | null;
+    onSelectLine?: (sel: SelectedDiffLine) => void;
+  } = $props();
 
   type Item = { gap: false; old: number | null; new: number | null; changed: boolean } | { gap: true; old: number; count: number };
 
@@ -118,17 +134,43 @@
             {#if n === null}
               <div class="h-5 bg-surface/60"></div>
             {:else}
-              <div
-                class="flex h-5 min-w-max {item.changed ? (added ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger') : ''}"
-              >
-                <span aria-hidden="true" class="w-10 shrink-0 select-none pe-2 text-end tabular-nums text-muted">{n + 1}</span>
-                <span class="w-4 shrink-0 select-none">{item.changed ? (added ? "+" : "−") : ""}</span>
-                <span dir="auto" class="whitespace-pre pe-3">{lines[n] || " "}</span>
-                <!-- Only when the sides differ in it: two texts without a final newline (a snippet) need no note -->
-                {#if item.changed && noEol && diff.oldNoEol !== diff.newNoEol && n === lines.length - 1}
-                  <span class="pe-3 text-muted">{t("diff.noEol")}</span>
-                {/if}
-              </div>
+              {@const isSelected = selectedLine?.side === side && selectedLine.line === n + 1}
+              {@const lineClass = `flex h-5 min-w-max ${
+                isSelected
+                  ? "bg-primary-500/15 ring-1 ring-inset ring-primary-500"
+                  : item.changed
+                    ? added
+                      ? "bg-success/10 text-success"
+                      : "bg-danger/10 text-danger"
+                    : ""
+              }`}
+              {#if onSelectLine}
+                <button
+                  type="button"
+                  class="{lineClass} w-full cursor-pointer text-start hover:bg-wash focus-visible:-outline-offset-2"
+                  aria-pressed={isSelected}
+                  data-diff-line="{side}:{n + 1}"
+                  onclick={() => onSelectLine({ side, line: n + 1, text: lines[n] ?? "" })}
+                >
+                  <span aria-hidden="true" class="w-10 shrink-0 select-none pe-2 text-end tabular-nums text-muted">{n + 1}</span>
+                  <span class="w-4 shrink-0 select-none">{item.changed ? (added ? "+" : "−") : ""}</span>
+                  <span dir="auto" class="whitespace-pre pe-3">{lines[n] || " "}</span>
+                  <!-- Only when the sides differ in it: two texts without a final newline (a snippet) need no note -->
+                  {#if item.changed && noEol && diff.oldNoEol !== diff.newNoEol && n === lines.length - 1}
+                    <span class="pe-3 text-muted">{t("diff.noEol")}</span>
+                  {/if}
+                </button>
+              {:else}
+                <div class={lineClass}>
+                  <span aria-hidden="true" class="w-10 shrink-0 select-none pe-2 text-end tabular-nums text-muted">{n + 1}</span>
+                  <span class="w-4 shrink-0 select-none">{item.changed ? (added ? "+" : "−") : ""}</span>
+                  <span dir="auto" class="whitespace-pre pe-3">{lines[n] || " "}</span>
+                  <!-- Only when the sides differ in it: two texts without a final newline (a snippet) need no note -->
+                  {#if item.changed && noEol && diff.oldNoEol !== diff.newNoEol && n === lines.length - 1}
+                    <span class="pe-3 text-muted">{t("diff.noEol")}</span>
+                  {/if}
+                </div>
+              {/if}
             {/if}
           {/if}
         {/each}

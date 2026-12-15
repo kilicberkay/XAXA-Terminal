@@ -1329,6 +1329,7 @@ export function closeTab(id: string, remember = true): void {
   if (leavingTabs.has(id)) return;
   const tab = removeTab(id);
   if (!tab) return;
+  for (const p of tab.panes) cancelPaneCommand(p.id);
   tabErrorToasts.delete(id);
   if (remember) rememberClosed(tab);
   if (remember && (tabReq(tab) || tab.telnet || tab.serial))
@@ -1668,7 +1669,7 @@ export function openTerminalIn(
     openLocalIn(shell, cwd);
     pane = activeTab()?.panes[0];
   }
-  if (pane && command) paneCommands.set(pane.id, command);
+  if (pane && command) queuePaneCommand(pane, command);
 }
 
 /** An empty name gives the tab its automatic name back (the program's title or the name it was opened with) */
@@ -2033,6 +2034,7 @@ export async function requestClosePane(tab: Tab, paneId: string): Promise<void> 
 
 export function closePane(tab: Tab, paneId: string): void {
   if (tab.panes.length <= 1) return closeTab(tab.id);
+  cancelPaneCommand(paneId);
   app.focusSeq++;
   const conn = paneConn(tab.panes.find((p) => p.id === paneId));
   tab.panes = tab.panes.filter((p) => p.id !== paneId);
@@ -2157,19 +2159,89 @@ export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): vo
   syncTitle(tab);
 }
 const earlyTermExits = new Map<string, number | null>();
+/** Fallback wait (ms) before writing a queued command if the shell sends neither OSC 133;A nor initial output */
+export const COMMAND_READY_FALLBACK_MS = 1200;
+/** Short settle delay (ms) after first non-prompt output so a prompt/OSC 133;A right after a banner can land first */
+export const COMMAND_OUTPUT_SETTLE_MS = 150;
+
+interface PendingCommand {
+  command: string;
+  termId: string | null;
+  timer: ReturnType<typeof setTimeout> | null;
+  onError?: (err: unknown) => void;
+}
+/** Pane id → a command waiting for the shell's first prompt (OSC 133;A) or initial output before being written */
+const pendingCommands = new Map<string, PendingCommand>();
+/** Panes whose shell has already signalled prompt readiness or initial output */
+const paneShellReady = new Set<string>();
+
+function flushPaneCommand(paneId: string): void {
+  const entry = pendingCommands.get(paneId);
+  if (!entry || !entry.termId) return;
+  if (entry.timer !== null) clearTimeout(entry.timer);
+  pendingCommands.delete(paneId);
+  api.termWrite(entry.termId, `${entry.command}\r`).catch((e) => entry.onError?.(e));
+}
+
+function schedulePaneCommand(paneId: string, delayMs: number): void {
+  const entry = pendingCommands.get(paneId);
+  if (!entry || !entry.termId) return;
+  if (entry.timer !== null) clearTimeout(entry.timer);
+  entry.timer = setTimeout(() => flushPaneCommand(paneId), delayMs);
+}
+
 /**
- * Pane id → a command typed into its shell once it opens (openTerminalIn); the terminal holds it until the shell reads it.
- * shortcut: written at open, not at the first prompt (OSC 133;A); wait for the prompt if a shell drops typed-ahead input.
+ * Queues a command to be written to the pane's shell once it reports prompt readiness (OSC 133;A) or initial output,
+ * with a short fallback timeout. If the shell is already ready, writes immediately.
  */
-const paneCommands = new Map<string, string>();
+export function queuePaneCommand(pane: Pane, command: string, onError?: (err: unknown) => void): void {
+  const termId = pane.termId ?? null;
+  if (termId && paneShellReady.has(pane.id)) {
+    api.termWrite(termId, `${command}\r`).catch((e) => onError?.(e));
+    return;
+  }
+  const prev = pendingCommands.get(pane.id);
+  if (prev?.timer != null) clearTimeout(prev.timer);
+  pendingCommands.set(pane.id, { command, termId, timer: null, onError });
+  if (termId) schedulePaneCommand(pane.id, COMMAND_READY_FALLBACK_MS);
+}
+
+/** Signals that a pane's shell reached a prompt (OSC 133;A) or emitted initial output, flushing any queued command. */
+export function notifyPaneReady(pane: Pane, kind: "prompt" | "output" = "prompt"): void {
+  if (kind === "prompt") {
+    paneShellReady.add(pane.id);
+    const entry = pendingCommands.get(pane.id);
+    if (entry) {
+      if (!entry.termId && pane.termId) entry.termId = pane.termId;
+      if (entry.termId) flushPaneCommand(pane.id);
+    }
+    return;
+  }
+  if (paneShellReady.has(pane.id)) return;
+  paneShellReady.add(pane.id);
+  const entry = pendingCommands.get(pane.id);
+  if (entry) {
+    if (!entry.termId && pane.termId) entry.termId = pane.termId;
+    if (entry.termId) schedulePaneCommand(pane.id, COMMAND_OUTPUT_SETTLE_MS);
+  }
+}
+
+/** Cancels any queued command and clears readiness state for a closed/reset pane. */
+export function cancelPaneCommand(paneId: string): void {
+  const entry = pendingCommands.get(paneId);
+  if (entry?.timer != null) clearTimeout(entry.timer);
+  pendingCommands.delete(paneId);
+  paneShellReady.delete(paneId);
+}
 
 /** autoLogging: the backend already records this shell (the profile's "Log sessions automatically") */
 export const setPaneTerm = (pane: Pane, termId: string, autoLogging = false): void => {
   pane.termId = termId;
-  const command = paneCommands.get(pane.id);
-  if (command !== undefined) {
-    paneCommands.delete(pane.id);
-    api.termWrite(termId, `${command}\r`).catch(() => {});
+  const entry = pendingCommands.get(pane.id);
+  if (entry) {
+    entry.termId = termId;
+    if (paneShellReady.has(pane.id)) flushPaneCommand(pane.id);
+    else schedulePaneCommand(pane.id, COMMAND_READY_FALLBACK_MS);
   }
   if (autoLogging) Object.assign(pane, { logging: true, logPath: null, logId: null });
   if (earlyTermExits.has(termId)) {
@@ -2238,6 +2310,7 @@ export function cdFocusedPane(tab: Tab, path: string): void {
 }
 
 export function markExited(p: Pane, code: number | null): void {
+  cancelPaneCommand(p.id);
   p.termId = null;
   p.exited = true;
   p.exitCode = code;
@@ -2249,6 +2322,21 @@ export function markExited(p: Pane, code: number | null): void {
 // ---- Agent status: OSC 7501 records per pane, not reactive and never saved; pane.agent is derived from them ----
 
 const agentRecords = new Map<string, StatusRecords>();
+type AgentTransitionHook = (pane: Pane, prev: AgentState | null, next: AgentState | null) => void;
+const agentTransitionHooks = new Set<AgentTransitionHook>();
+const agentForgetHooks = new Set<(paneId: string) => void>();
+
+/** Subscribes to pane agent state transitions (e.g. for read-only review snapshots) */
+export function onAgentTransition(fn: AgentTransitionHook): () => void {
+  agentTransitionHooks.add(fn);
+  return () => agentTransitionHooks.delete(fn);
+}
+
+/** Subscribes to pane agent cleanup when a pane's terminal is disposed */
+export function onAgentForget(fn: (paneId: string) => void): () => void {
+  agentForgetHooks.add(fn);
+  return () => agentForgetHooks.delete(fn);
+}
 
 /** Writes pane.agent only when what is shown changes: programs repeat the same report many times a second */
 function setAgent(pane: Pane, next: PaneAgent | null): boolean {
@@ -2257,6 +2345,11 @@ function setAgent(pane: Pane, next: PaneAgent | null): boolean {
     a.state === b.state && a.app === b.app && a.kind === b.kind && a.msg === b.msg && a.source === b.source;
   if (prev === next || (prev && next && same(prev, next))) return false;
   pane.agent = prev && next && prev.state === next.state ? { ...next, since: prev.since } : next;
+  const prevState = prev?.state ?? null;
+  const nextState = pane.agent?.state ?? null;
+  if (prevState !== nextState) {
+    for (const fn of agentTransitionHooks) fn(pane, prevState, nextState);
+  }
   return true;
 }
 
@@ -2303,9 +2396,13 @@ export function setCommandResult(pane: Pane, exitCode: number | null): void {
 }
 
 /** The pane's terminal is gone */
-export const forgetAgent = (paneId: string): void => void agentRecords.delete(paneId);
+export const forgetAgent = (paneId: string): void => {
+  agentRecords.delete(paneId);
+  for (const fn of agentForgetHooks) fn(paneId);
+};
 
 function resetPane(p: Pane): void {
+  cancelPaneCommand(p.id);
   // Recording is stopped when the old shell closes (TerminalPane)
   p.logging = false;
   p.termId = null;

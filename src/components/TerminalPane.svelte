@@ -83,6 +83,7 @@
     setLocalCwd,
     setPaneCwd,
     setPaneLogPath,
+    notifyPaneReady,
     setPaneTerm,
     setPaneProgress,
     setPaneTitle,
@@ -1092,6 +1093,7 @@
         const watched = watchCommandMark(tab, marker, exitCode);
         // A new prompt: the program that was working or waiting is gone
         if (marker === "A") {
+          notifyPaneReady(pane, "prompt");
           endAgentWork(pane);
           // A host that reports its folder does so at every prompt: a prompt after a submitted line without one is the
           // local shell again (ssh exited). shortcut: a host that sends OSC 7 after its 133;A is cleared and set again.
@@ -1447,6 +1449,7 @@
       }
     };
     const write = (b: Uint8Array) => {
+      if (b.length > 0 && id && live()) notifyPaneReady(pane, "output");
       watchOutput(tab);
       detect(b);
       if (!offer && !transferring && expectRunner && expectDecoder && id && live()) {
@@ -1484,6 +1487,7 @@
       sent = { cols: 0, rows: 0 }; // the backend gets this window's size
       refit();
       submitted = true; // a running shell is past its first prompt
+      notifyPaneReady(pane, "prompt");
       if (tracksCwd) void loadLocalHost();
       return;
     }
