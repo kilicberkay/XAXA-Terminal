@@ -4,7 +4,9 @@
 //! On Linux this reads `/proc` directly (zero external binaries spawned).
 //! On other platforms it returns an empty map gracefully.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+#[cfg(target_os = "linux")]
+use std::collections::BTreeSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use tauri::State;
 
@@ -14,6 +16,7 @@ use crate::types::CmdResult;
 /// Maximum number of terminal IDs accepted per call (keeps work bounded).
 const MAX_TERM_IDS: usize = 64;
 /// Maximum number of descendant PIDs walked per terminal (guards against runaway process trees).
+#[cfg(target_os = "linux")]
 const MAX_DESCENDANTS: usize = 512;
 
 /// Returns listening localhost TCP ports for each requested local terminal (and its descendants).
@@ -172,6 +175,7 @@ fn collect_pid_listening_ports(
 
 /// Parses `/proc/net/tcp` or `/proc/net/tcp6` and inserts `(socket_inode -> port)` for
 /// sockets in LISTEN state (`0A`) bound to localhost or wildcard (`0.0.0.0`, `127.*`, `::`, `::1`).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn parse_proc_net_tcp(content: &str, ipv6: bool, out: &mut HashMap<u64, u16>) {
     for line in content.lines().skip(1) {
         let mut fields = line.split_whitespace();
@@ -213,6 +217,7 @@ pub(crate) fn parse_proc_net_tcp(content: &str, ipv6: bool, out: &mut HashMap<u6
 }
 
 /// True if the hex address from `/proc/net/tcp{,6}` is a loopback or wildcard bind address.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn is_local_bind_addr(ip_hex: &str, ipv6: bool) -> bool {
     if !ipv6 {
         // 8 hex chars representing a 32-bit little-endian (on LE) or big-endian IPv4 address.
