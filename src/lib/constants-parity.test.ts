@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { MIN_PASSWORD } from "./password";
 import { NAME_MAX } from "./snippets";
+import { HEAD_DEBOUNCE_MS } from "./projects.svelte";
 
 const sources = import.meta.glob<string>(
   [
@@ -12,6 +13,7 @@ const sources = import.meta.glob<string>(
     "./versions.svelte.ts",
     "./clipboard.svelte.ts",
     "../../src-tauri/src/vault/versions.rs",
+    "../../src-tauri/src/git.rs",
     "../components/ProfileDialog.svelte",
     "../components/KeygenPanel.svelte",
   ],
@@ -62,6 +64,10 @@ describe("Rust and TypeScript limits match", () => {
     const [base, shift] = numbers("../../src-tauri/src/vault/versions.rs", /const VERSIONS_MAX_SIDE_BYTES: usize = ([\d_]+) << ([\d_]+);/);
     const [mib] = numbers("./versions.svelte.ts", /const VERSION_MAX_BYTES = ([\d_]+) \* 1024 \* 1024;/);
     expect(mib * 1024 * 1024).toBe(base * 2 ** shift);
+  });
+
+  it("ahead/behind counts are cached for less than the wait between two lookups of a repository", () => {
+    expect(number("../../src-tauri/src/git.rs", /const COUNT_TTL: Duration = Duration::from_millis\(([\d_]+)\);/)).toBeLessThan(HEAD_DEBOUNCE_MS);
   });
 
   it("profile form field lengths", () => {

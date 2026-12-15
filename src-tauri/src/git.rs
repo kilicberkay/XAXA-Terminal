@@ -205,7 +205,10 @@ type CountKey = (Option<String>, String, String);
 
 const COUNT_TIMEOUT: Duration = Duration::from_secs(2);
 const COUNT_OUT_MAX: u64 = 256;
-const COUNT_TTL: Duration = Duration::from_secs(10);
+/// Shorter than the frontend's per-repository wait between lookups (HEAD_DEBOUNCE_MS, 1.5 s), so every lookup it
+/// makes after a commit, fetch or push counts again; the cache only merges lookups of several panes and windows.
+/// shortcut: a lookup within 1 s of another one gets its counts; key on the HEAD and upstream commits if that shows.
+const COUNT_TTL: Duration = Duration::from_millis(1000);
 const COUNT_CACHE_MAX: usize = 256;
 const COUNT_ENV: [(&str, &str); 5] = [
     ("GIT_OPTIONAL_LOCKS", "0"),
@@ -644,16 +647,11 @@ mod tests {
         let mut cache = CountCache(Vec::new());
         assert_eq!(cache.get(&key("/a"), t0), None);
         cache.put(key("/a"), Some((1, 2)), t0);
-        cache.put(key("/b"), None, t0 + Duration::from_secs(5));
-        assert_eq!(
-            cache.get(&key("/a"), t0 + Duration::from_secs(9)),
-            Some(Some((1, 2)))
-        );
+        let half = COUNT_TTL / 2;
+        cache.put(key("/b"), None, t0 + half);
+        assert_eq!(cache.get(&key("/a"), t0 + half), Some(Some((1, 2))));
         // A cached failure is a hit too.
-        assert_eq!(
-            cache.get(&key("/b"), t0 + Duration::from_secs(9)),
-            Some(None)
-        );
+        assert_eq!(cache.get(&key("/b"), t0 + COUNT_TTL), Some(None));
         // Same root, other distro or branch: a miss.
         assert_eq!(
             cache.get(&(Some("Ubuntu".into()), "/a".into(), "main".into()), t0),
@@ -662,6 +660,10 @@ mod tests {
         assert_eq!(cache.get(&(None, "/a".into(), "dev".into()), t0), None);
         assert_eq!(cache.get(&key("/a"), t0 + COUNT_TTL), None);
         assert_eq!(cache.0.len(), 1, "expired entries are dropped");
+        // The next lookup the frontend makes for the repository (1.5 s later at the soonest) counts again: a
+        // commit, fetch or push made in between shows.
+        cache.put(key("/c"), Some((1, 0)), t0);
+        assert_eq!(cache.get(&key("/c"), t0 + Duration::from_millis(1500)), None);
         for i in 0..COUNT_CACHE_MAX + 10 {
             cache.put(key(&i.to_string()), None, t0 + COUNT_TTL);
         }
