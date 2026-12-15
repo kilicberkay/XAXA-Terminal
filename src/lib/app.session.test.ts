@@ -1144,3 +1144,26 @@ describe("agent status (session only)", () => {
   });
 });
 
+describe("split of a local pane", () => {
+  it("opens the new pane in the source pane's folder with the same shell; unknown folder keeps the old behavior", async () => {
+    await unlock();
+    a.openLocal(null);
+    const local = tab();
+    a.splitPane(local, "row");
+    expect(local.panes[1].localCwd ?? null).toBeNull();
+    local.panes[1].localCwd = "/home/alice/project";
+    a.splitPane(local, "col");
+    expect(local.panes[2]).toMatchObject({ localCwd: "/home/alice/project" });
+    expect(local.panes[2].source ?? null).toBeNull();
+    // A pane with its own local shell passes on that shell
+    const own = { kind: "local" as const, shell: "wsl-ubuntu", title: "Ubuntu" };
+    a.splitPane(local, "row", { source: own });
+    local.panes[3].localCwd = "/srv/app";
+    a.splitPane(local, "row");
+    expect(local.panes[4]).toMatchObject({ localCwd: "/srv/app", source: own });
+    expect(local.panes[4].source).not.toBe(local.panes[3].source);
+    // An explicit source (launch in new pane) is not changed
+    a.splitPane(local, "row", { source: { kind: "local", shell: null, title: "Local" } });
+    expect(local.panes.at(-1)!.localCwd ?? null).toBeNull();
+  });
+});

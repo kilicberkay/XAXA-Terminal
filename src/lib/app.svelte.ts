@@ -1810,6 +1810,10 @@ export function splitPane(tab: Tab, orientation?: "row" | "col", init: Partial<P
   if (tab.kind !== "local" && tab.kind !== "ssh") return;
   const n = tab.panes.length;
   if (n >= MAX_PANES) return void toast(tr("session.maxPanes", { max: MAX_PANES }));
+  // A plain split of a local pane opens in its folder with its shell
+  const from = focusedPane(tab);
+  if (!init.source && !init.connecting && from?.localCwd && isLocalPane(tab, from))
+    init = { ...(from.source ? { source: $state.snapshot(from.source) } : {}), localCwd: from.localCwd, ...init };
   if (!canSplit(tab, !!init.source || !!init.connecting)) return;
   const l = tab.layout;
   const at = Math.min(n, capacity(l));
