@@ -281,5 +281,7 @@
   "err.vnc.clipboardEncoding": "Texte incompatible avec Latin-1. Essayez la saisie au clavier.",
   "err.scp.error": "Erreur SCP : {error}",
   "err.http.connection": "La connexion au serveur a échoué ou a été interrompue : {error}",
-  "err.profile.maxTransfers": "Les transferts simultanés doivent être compris entre 1 et 10"
+  "err.profile.maxTransfers": "Les transferts simultanés doivent être compris entre 1 et 10",
+  "err.clipboard.invalid": "Entrée d’historique du presse-papiers invalide",
+  "err.clipboard.pinLimit": "Vous pouvez épingler jusqu’à 50 entrées (2 Mio au total). Désépinglez-en une d’abord."
 }

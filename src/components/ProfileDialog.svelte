@@ -31,6 +31,7 @@
   import { isRtl, t } from "../lib/i18n.svelte";
   import { onWindows, isMac, settings } from "../lib/settings.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
+  import { clearClipboardLater } from "../lib/clipboard.svelte";
   import { parseRdpFile, serializeRdpFile } from "../lib/rdpFile";
   import { record } from "../lib/history.svelte";
   import GroupPicker from "./GroupPicker.svelte";
@@ -1083,8 +1084,10 @@
     }
   }
 
-  function copyTotp(): void {
-    if (totp) void copyText(totp.code, t("profile.totpCopied"));
+  /** Not kept in the clipboard history; cleared from the clipboard after 30 s if it is still there */
+  async function copyTotp(): Promise<void> {
+    const code = totp?.code;
+    if (code && (await copyText(code, t("profile.totpCopied")))) clearClipboardLater(code);
   }
 
   async function clearSecret(): Promise<void> {

@@ -53,12 +53,13 @@
   import { isRtl, t } from "./lib/i18n.svelte";
   import { comboOf, isMac, settings, shortcut, SHORTCUT_IDS, zoomFont, type ShortcutId } from "./lib/settings.svelte";
   import { errorText, toast } from "./lib/toast.svelte";
-  import { closeDrawer, drawer, openDrawer } from "./lib/drawer.svelte";
+  import { closeDrawer, drawer, openDrawer, toggleDrawer } from "./lib/drawer.svelte";
   import { transfers } from "./lib/transfers.svelte";
   import { plainNotes, releaseUrl, takeWhatsNew } from "./lib/updates.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
   import Drawer from "./components/Drawer.svelte";
   import HistoryPanel from "./components/HistoryPanel.svelte";
+  import ClipboardPanel from "./components/ClipboardPanel.svelte";
   import SnippetsPanel from "./components/SnippetsPanel.svelte";
   import TransferList from "./components/fm/TransferList.svelte";
   import ConnectDialogs from "./components/ConnectDialogs.svelte";
@@ -106,6 +107,7 @@
   const DRAWER_TITLE = {
     snippets: "status.snippets",
     history: "status.history",
+    clipboard: "status.clipboard",
     transfers: "status.transfers",
     connections: "status.openConnections",
     whatsnew: "drawer.whatsNew",
@@ -340,6 +342,7 @@
     else if (id === "fontBigger") zoomFont(1);
     else if (id === "fontSmaller") zoomFont(-1);
     else if (id === "fontReset") zoomFont(0);
+    else if (id === "clipboardHistory") toggleDrawer("clipboard");
   }
 
   /**
@@ -492,6 +495,8 @@
             />
           {:else if drawer.open === "history"}
             <HistoryPanel />
+          {:else if drawer.open === "clipboard"}
+            <ClipboardPanel />
           {:else if drawer.open === "transfers"}
             {#each transferConns as connId (connId)}
               <h3 class="px-3 pt-2 text-xs font-medium text-fg-2" dir="auto">{app.connections[connId]?.label ?? connId}</h3>

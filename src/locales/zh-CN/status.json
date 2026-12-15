@@ -37,5 +37,6 @@
   "status.multiExecOff": "关闭多终端同步",
   "status.multiExecOffShort": "关闭",
   "status.broadcastAllShort": "全部",
-  "status.broadcastNoneShort": "无"
+  "status.broadcastNoneShort": "无",
+  "status.clipboard": "剪贴板历史"
 }

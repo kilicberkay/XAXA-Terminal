@@ -210,5 +210,10 @@
   "settings.clearVersionsTitle": "Dosya sürümlerini temizle",
   "settings.clearVersionsBody": "Saklanan tüm dosya sürümlerini siler. Şimdiye kadarki düzenlemeler artık Geçmiş'ten geri alınamaz. Bu işlem geri alınamaz.",
   "settings.clearVersionsConfirm": "Temizle",
-  "settings.versionsCleared": "Dosya sürümleri temizlendi"
+  "settings.versionsCleared": "Dosya sürümleri temizlendi",
+  "settings.clipboardHistory": "Pano geçmişi",
+  "settings.clipboardHistoryKeep": "Pano geçmişini sakla",
+  "settings.clipboardHistoryHelp": "xaxa'da kopyalanan veya yapıştırılan metinler bu cihazda şifreli olarak saklanır: en fazla 200 girdi 30 gün boyunca, sabitlenenler siz kaldırana kadar. Parolalar, anahtarlar, belirteçler ve tek kullanımlık kodlar kaydedilmez; hiçbir şey eşitlenmez veya dışa aktarılmaz. Kapatmak kaydedilen girdileri silmez.",
+  "settings.clearClipboard": "Pano geçmişini temizle…",
+  "settings.shortcutClipboardHistory": "Pano geçmişi"
 }

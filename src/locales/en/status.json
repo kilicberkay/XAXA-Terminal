@@ -41,5 +41,6 @@
   "status.multiExecOff": "Turn off multi-exec",
   "status.multiExecOffShort": "Turn off",
   "status.broadcastAllShort": "All",
-  "status.broadcastNoneShort": "None"
+  "status.broadcastNoneShort": "None",
+  "status.clipboard": "Clipboard history"
 }

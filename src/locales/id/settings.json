@@ -209,5 +209,10 @@
   "settings.clearVersionsTitle": "Hapus versi berkas",
   "settings.clearVersionsBody": "Menghapus semua versi berkas yang disimpan. Suntingan yang dibuat sejauh ini tidak dapat lagi dibatalkan dari Riwayat. Tindakan ini tidak dapat dibatalkan.",
   "settings.clearVersionsConfirm": "Hapus",
-  "settings.versionsCleared": "Versi berkas dihapus"
+  "settings.versionsCleared": "Versi berkas dihapus",
+  "settings.clipboardHistory": "Riwayat papan klip",
+  "settings.clipboardHistoryKeep": "Simpan riwayat papan klip",
+  "settings.clipboardHistoryHelp": "Teks yang disalin atau ditempel di xaxa disimpan terenkripsi di perangkat ini: hingga 200 entri selama 30 hari, entri yang disematkan sampai Anda menghapusnya. Kata sandi, kunci, token, dan kode sekali pakai tidak disimpan; tidak ada yang disinkronkan atau diekspor. Menonaktifkannya tetap menyimpan entri yang ada.",
+  "settings.clearClipboard": "Hapus riwayat papan klip…",
+  "settings.shortcutClipboardHistory": "Riwayat papan klip"
 }

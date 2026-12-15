@@ -45,5 +45,6 @@
   "status.multiExecOff": "Desativar a multiexecução",
   "status.multiExecOffShort": "Desativar",
   "status.broadcastAllShort": "Todos",
-  "status.broadcastNoneShort": "Nenhum"
+  "status.broadcastNoneShort": "Nenhum",
+  "status.clipboard": "Histórico da área de transferência"
 }

@@ -1,3 +1,4 @@
+import type { ClipSource } from "./api";
 import { t, translateError } from "./i18n.svelte";
 
 export type ToastKind = "info" | "success" | "error";
@@ -19,8 +20,14 @@ interface TimerEntry {
 }
 
 let next = 1;
-/** onError sees every new error toast (History keeps them as alerts) */
-export const toastHooks: { onError: ((message: string) => void) | null } = { onError: null };
+/**
+ * onError sees every new error toast (History keeps them as alerts); onCopy sees text copied with a source (the
+ * clipboard history, set by clipboard.svelte.ts)
+ */
+export const toastHooks: {
+  onError: ((message: string) => void) | null;
+  onCopy: ((text: string, source: ClipSource, target?: string) => void) | null;
+} = { onError: null, onCopy: null };
 export const toasts = $state<Toast[]>([]);
 const timers = new Map<number, TimerEntry>();
 /** How long an Undo toast waits before its change sticks */
@@ -108,10 +115,14 @@ export function toastFailures(failures: string[], total: number): void {
   if (failures.length) toast(failuresText(failures, total), "error");
 }
 
-/** Copies text to the clipboard and reports the outcome in a toast; true when it was copied */
-export async function copyText(text: string, okMsg: string): Promise<boolean> {
+/**
+ * Copies text to the clipboard and reports the outcome in a toast; true when it was copied.
+ * source: kept in the clipboard history (left out for secrets such as TOTP codes); target: where it came from.
+ */
+export async function copyText(text: string, okMsg: string, source?: ClipSource, target?: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
+    if (source) toastHooks.onCopy?.(text, source, target);
     toast(okMsg, "success");
     return true;
   } catch {

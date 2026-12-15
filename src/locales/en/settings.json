@@ -210,5 +210,10 @@
   "settings.clearVersionsTitle": "Clear file versions",
   "settings.clearVersionsBody": "Deletes every kept file version. Edits made so far can no longer be undone from History. This can't be undone.",
   "settings.clearVersionsConfirm": "Clear",
-  "settings.versionsCleared": "File versions cleared"
+  "settings.versionsCleared": "File versions cleared",
+  "settings.clipboardHistory": "Clipboard history",
+  "settings.clipboardHistoryKeep": "Keep clipboard history",
+  "settings.clipboardHistoryHelp": "Text copied or pasted in xaxa is kept encrypted on this device: up to 200 entries for 30 days, pinned ones until you remove them. Passwords, keys, tokens and one-time codes are left out; nothing is synced or exported. Turning it off keeps the saved entries.",
+  "settings.clearClipboard": "Clear clipboard history…",
+  "settings.shortcutClipboardHistory": "Clipboard history"
 }

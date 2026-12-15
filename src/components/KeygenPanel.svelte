@@ -65,7 +65,7 @@
   }
 
   function copyPublicKey(): void {
-    if (form.generated) void copyText(form.generated.publicKey, t("profile.publicKeyCopied"));
+    if (form.generated) void copyText(form.generated.publicKey, t("profile.publicKeyCopied"), "app");
   }
 </script>
 

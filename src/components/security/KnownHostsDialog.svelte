@@ -121,7 +121,7 @@
                     class="btn-icon"
                     aria-label={t("security.khCopyLabel", { host: hostName(h.host) })}
                     title={t("security.khCopy")}
-                    onclick={() => copyText(h.fingerprint, t("security.khCopied"))}
+                    onclick={() => copyText(h.fingerprint, t("security.khCopied"), "app", hostName(h.host))}
                   >
                     <Icon name="copy" size={14} />
                   </button>

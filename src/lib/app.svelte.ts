@@ -54,6 +54,7 @@ import { dropConnTransfers, holdTransfers, pauseConnTransfers, pendingTransfers,
 import { externalEdits } from "./externalEdits.svelte";
 import { commitSettingsChange, flushHistory, historyLocked, historyVaultOpened, record, recordSnippetChanges, resetHistory } from "./history.svelte";
 import { resetVersions, versionsLocked, versionsVaultOpened } from "./versions.svelte";
+import { clipboardLocked, flushClipboard } from "./clipboard.svelte";
 import { bracketHost, formatProfileTarget, isFileProtocol, parseQuickConnectUri } from "./protocols";
 import { guessRdpKeyboardLayout } from "./rdpScancodes";
 
@@ -311,6 +312,8 @@ export const paneActions = new Map<
     /** Terminal text so far (after the output xterm still has queued), replayed when the pane moves to another window */
     text(): Promise<string>;
     recentText?(): string;
+    /** Pastes text as a user paste would (multi-line and risky-paste confirmations, escape sequences removed) */
+    paste?(text: string): void;
     /** Takes the terminal's output back after a failed move to another window */
     reattach(): Promise<void>;
   }
@@ -439,7 +442,7 @@ export async function reloadVaultData(): Promise<void> {
 export async function settleBeforeLock(): Promise<void> {
   await Promise.all([...beforeLock].map((f) => f()));
   await saveScrollback().catch((e) => toast(errorText(e), "error"));
-  await flushHistory();
+  await Promise.all([flushHistory(), flushClipboard()]);
 }
 
 export function lockVault(): void {
@@ -482,6 +485,7 @@ export function vaultLocked(): void {
   app.snippets = [];
   historyLocked();
   versionsLocked();
+  clipboardLocked();
   lockedEditor = app.editor;
   app.editor = null;
   app.settingsOpen = false;
@@ -518,6 +522,7 @@ export async function resetVault(): Promise<void> {
   closedTabs.length = 0;
   resetHistory();
   resetVersions();
+  clipboardLocked();
   app.settingsOpen = false;
   app.editor = null;
   lockedEditor = null;
@@ -1246,7 +1251,7 @@ export async function requestQuit(): Promise<void> {
     await saveScrollback();
     flushSession(); // the debounced save may not have run yet
     commitSettingsChange();
-    await flushHistory();
+    await Promise.all([flushHistory(), flushClipboard()]);
     await api.appQuit();
   } catch (e) {
     toast(errorText(e), "error");

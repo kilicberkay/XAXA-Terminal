@@ -126,6 +126,7 @@ describe("SettingsDialog", () => {
     ["Terminal", "Copy on select", "copyOnSelect"],
     ["Terminal", "Confirm multi-line paste", "confirmMultilinePaste"],
     ["Security & Vault", "Screen capture protection", "contentProtection"],
+    ["Security & Vault", "Keep clipboard history", "clipboardHistory"],
   ] as const)("switch '%s' → '%s' shows the initial value and toggles it (%s)", async (cat, name, key) => {
     for (const start of [true, false]) {
       settings[key] = start;
@@ -584,6 +585,7 @@ describe("SettingsDialog", () => {
     ["keychain", "Security & Vault"],
     ["remember on this device", "Security & Vault"],
     ["vault folder", "Security & Vault"],
+    ["clipboard history", "Security & Vault"],
     ["confirm before closing", "General"],
     ["download updates", "About & Updates"],
     ["transfer finished", "General"],
@@ -657,6 +659,23 @@ describe("SettingsDialog", () => {
     await tick();
     expect(settings.fontSize).toBe(13);
     expect(toasts.at(-1)?.message).toBe("Settings reset to defaults");
+  });
+
+  it("Security: turning clipboard history off deletes nothing; Clear clipboard history asks first, pinned only when ticked", async () => {
+    const io = mockApi({ clipboard_edit: () => [] });
+    render(SettingsDialog);
+    await openCat("Security & Vault");
+    await fireEvent.click(sw("Keep clipboard history"));
+    expect(settings.clipboardHistory).toBe(false);
+    expect(io.called("clipboard_edit")).toBe(false);
+    await fireEvent.click(btn("Clear clipboard history…"));
+    await tick();
+    const dlg = screen.getByRole("dialog", { name: "Clear clipboard history" });
+    await fireEvent.click(within(dlg).getByRole("checkbox", { name: "Also delete pinned entries" }));
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Clear" }));
+    await flush();
+    expect(io.argsOf("clipboard_edit")).toEqual([{ edit: { clear: true, clearPinned: true } }]);
+    expect(toasts.map((t) => t.message)).toContain("Clipboard history cleared");
   });
 
   it("Files: keep file versions switch; Clear versions shows count and size, asks first, then deletes", async () => {

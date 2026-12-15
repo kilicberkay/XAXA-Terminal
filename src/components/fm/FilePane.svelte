@@ -971,7 +971,7 @@
       label: t("fmMenu.copyPath"),
       icon: "copy",
       sep: items.length > 0,
-      run: () => copyText(sel.length ? sel.map((e) => e.path).join("\n") : path, t("fm.pathCopied")),
+      run: () => copyText(sel.length ? sel.map((e) => e.path).join("\n") : path, t("fm.pathCopied"), "app"),
     });
     if (path) {
       items.push({ label: t("fmMenu.newFile"), icon: "file", run: () => openPrompt("mkfile") });

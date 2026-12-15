@@ -281,5 +281,7 @@
   "err.vnc.clipboardEncoding": "无法用 Latin-1 发送此文本。请尝试键入剪贴板内容。",
   "err.scp.error": "SCP 错误：{error}",
   "err.http.connection": "与服务器的连接失败或中断：{error}",
-  "err.profile.maxTransfers": "同时传输数必须在 1 到 10 之间"
+  "err.profile.maxTransfers": "同时传输数必须在 1 到 10 之间",
+  "err.clipboard.invalid": "剪贴板历史条目无效",
+  "err.clipboard.pinLimit": "最多可固定 50 个条目（总计 2 MiB）。请先取消固定一个。"
 }

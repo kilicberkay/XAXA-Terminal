@@ -3469,6 +3469,125 @@ pub(crate) fn os_clipboard_write(text: &str) -> Result<(), String> {
     }
 }
 
+/// Clipboard types password managers add to mark text that clipboard histories must not keep.
+const CONCEALED_TYPES: [&str; 3] = [
+    "x-kde-passwordManagerHint",
+    "org.nspasteboard.ConcealedType",
+    "org.nspasteboard.TransientType",
+];
+
+/// Whether the OS clipboard is marked as concealed by a password manager. Only the type list is read, never the
+/// text. Err when the check cannot run: the caller then treats the clipboard as concealed.
+pub(crate) fn os_clipboard_concealed() -> Result<bool, String> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let types = os_clipboard_types().ok_or("clipboard types not available")?;
+        Ok(types.lines().any(|l| CONCEALED_TYPES.contains(&l.trim())))
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::DataExchange::{
+            IsClipboardFormatAvailable, RegisterClipboardFormatW,
+        };
+        let _ = CONCEALED_TYPES;
+        // SAFETY: plain Win32 calls with a static, null-terminated UTF-16 name.
+        let format = unsafe {
+            RegisterClipboardFormatW(windows::core::w!(
+                "ExcludeClipboardContentFromMonitorProcessing"
+            ))
+        };
+        if format == 0 {
+            return Err("clipboard format not registered".into());
+        }
+        // SAFETY: the format id comes from RegisterClipboardFormatW.
+        Ok(unsafe { IsClipboardFormatAvailable(format) }.is_ok())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let _ = CONCEALED_TYPES;
+        Err("unsupported platform".into())
+    }
+}
+
+/// Which helper may read the clipboard's type list without disturbing the user. On Wayland, wl-paste needs the
+/// data-control protocol to read without focus; GNOME (Mutter) lacks it, so wl-paste would briefly map a surface and
+/// steal focus on every paste. There the check is unavailable (None): the caller fails closed.
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq)]
+enum TypesHelper {
+    WlPaste,
+    Xclip,
+}
+
+#[cfg(target_os = "linux")]
+fn types_helper(wayland_display: Option<&str>, desktop: Option<&str>) -> Option<TypesHelper> {
+    if wayland_display.is_none_or(str::is_empty) {
+        return Some(TypesHelper::Xclip);
+    }
+    // shortcut: GNOME is the known compositor without data-control; others are trusted until reported otherwise
+    let gnome = desktop.is_some_and(|d| d.split(':').any(|x| x.eq_ignore_ascii_case("gnome")));
+    (!gnome).then_some(TypesHelper::WlPaste)
+}
+
+#[cfg(target_os = "linux")]
+fn os_clipboard_types() -> Option<String> {
+    let wayland = std::env::var("WAYLAND_DISPLAY").ok();
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
+    match types_helper(wayland.as_deref(), desktop.as_deref())? {
+        TypesHelper::WlPaste => run_types_cmd("wl-paste", &["--list-types"]),
+        TypesHelper::Xclip => {
+            run_types_cmd("xclip", &["-selection", "clipboard", "-t", "TARGETS", "-o"])
+        }
+    }
+}
+
+/// Runs a clipboard type-list helper; None when it fails or is still running after 3 s (a clipboard owner that
+/// does not answer would otherwise hang it, and a thread with it, on every paste). Then it is killed.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn run_types_cmd(cmd: &str, args: &[&str]) -> Option<String> {
+    use std::io::Read as _;
+    use std::process::Stdio;
+    let mut child = std::process::Command::new(cmd)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    // A type list is far below the pipe buffer, so the helper never blocks on a full pipe before it exits.
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    let mut out = String::new();
+    child.stdout.take()?.read_to_string(&mut out).ok()?;
+    status.success().then_some(out)
+}
+
+#[cfg(target_os = "macos")]
+fn os_clipboard_types() -> Option<String> {
+    const JXA: &str = "ObjC.import('AppKit'); const t = $.NSPasteboard.generalPasteboard.types; \
+        const out = []; for (let i = 0; i < t.count; i++) out.push(ObjC.unwrap(t.objectAtIndex(i))); out.join('\\n')";
+    run_types_cmd("osascript", &["-l", "JavaScript", "-e", JXA])
+}
+
+#[tauri::command]
+pub async fn clipboard_concealed() -> CmdResult<bool> {
+    tokio::task::spawn_blocking(os_clipboard_concealed)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn desktop_clipboard_read() -> CmdResult<String> {
     tokio::task::spawn_blocking(os_clipboard_read)
@@ -4048,6 +4167,36 @@ pub(crate) use tests::tls_fixture;
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn concealed_check_helper_follows_the_session() {
+        use super::{TypesHelper::*, types_helper};
+        // X11 (or no Wayland display): xclip, no focus needed
+        assert_eq!(types_helper(None, Some("GNOME")), Some(Xclip));
+        assert_eq!(types_helper(Some(""), Some("KDE")), Some(Xclip));
+        // Wayland with data-control: wl-paste
+        assert_eq!(types_helper(Some("wayland-0"), Some("KDE")), Some(WlPaste));
+        assert_eq!(types_helper(Some("wayland-1"), Some("sway")), Some(WlPaste));
+        assert_eq!(types_helper(Some("wayland-0"), None), Some(WlPaste));
+        // GNOME on Wayland: nothing is spawned, the check is unavailable
+        assert_eq!(types_helper(Some("wayland-0"), Some("GNOME")), None);
+        assert_eq!(types_helper(Some("wayland-0"), Some("ubuntu:GNOME")), None);
+        assert_eq!(types_helper(Some("wayland-0"), Some("pop:gnome")), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_hung_types_helper_is_killed() {
+        assert_eq!(
+            super::run_types_cmd("printf", &["a\nb"]).as_deref(),
+            Some("a\nb")
+        );
+        assert_eq!(super::run_types_cmd("false", &[]), None);
+        let start = std::time::Instant::now();
+        assert_eq!(super::run_types_cmd("sleep", &["30"]), None);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    }
+
     use super::*;
     use crate::vnc::{OP_RECT, OP_RESIZE};
 

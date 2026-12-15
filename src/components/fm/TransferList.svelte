@@ -334,7 +334,7 @@
   const cancelAll = (xs: Transfer[]) => xs.forEach((y) => void cancelTransfer(y.id));
   const canRetryGroup = (items: FailedItem[]) => classify(items[0]?.error ?? "").actions.includes("retry");
 
-  const copy = (text: string) => copyText(text, t("fmTransfers.copied"));
+  const copy = (text: string) => copyText(text, t("fmTransfers.copied"), "app");
 
   /** "Show in folder" opens the destination; a server-to-server copy's one may be on another connection's file manager */
   const canReveal = (x: Transfer) => !!onreveal && (x.direction !== "remote" || x.dstConnId === connId);

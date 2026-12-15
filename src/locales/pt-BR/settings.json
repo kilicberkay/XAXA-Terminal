@@ -211,5 +211,10 @@
   "settings.clearVersionsTitle": "Limpar versões de arquivos",
   "settings.clearVersionsBody": "Exclui todas as versões de arquivos guardadas. As edições feitas até agora não poderão mais ser desfeitas pelo Histórico. Isso não pode ser desfeito.",
   "settings.clearVersionsConfirm": "Limpar",
-  "settings.versionsCleared": "Versões de arquivos limpas"
+  "settings.versionsCleared": "Versões de arquivos limpas",
+  "settings.clipboardHistory": "Histórico da área de transferência",
+  "settings.clipboardHistoryKeep": "Manter histórico da área de transferência",
+  "settings.clipboardHistoryHelp": "O texto copiado ou colado no xaxa fica guardado criptografado neste dispositivo: até 200 entradas por 30 dias, as fixadas até você removê-las. Senhas, chaves, tokens e códigos de uso único ficam de fora; nada é sincronizado nem exportado. Desativar mantém as entradas salvas.",
+  "settings.clearClipboard": "Limpar histórico da área de transferência…",
+  "settings.shortcutClipboardHistory": "Histórico da área de transferência"
 }

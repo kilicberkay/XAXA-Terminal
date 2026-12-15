@@ -350,6 +350,15 @@
         run: () => openDrawer("history"),
       },
       {
+        id: "action:clipboard",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("status.clipboard"),
+        icon: "clipboard",
+        shortcut: shortcut("clipboardHistory"),
+        run: () => openDrawer("clipboard"),
+      },
+      {
         id: "action:transfers",
         category: "action",
         categoryLabel: actionCat,

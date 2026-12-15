@@ -45,5 +45,6 @@
   "status.multiExecOff": "Désactiver la multi-exécution",
   "status.multiExecOffShort": "Désactiver",
   "status.broadcastAllShort": "Tous",
-  "status.broadcastNoneShort": "Aucun"
+  "status.broadcastNoneShort": "Aucun",
+  "status.clipboard": "Historique du presse-papiers"
 }

@@ -49,5 +49,6 @@
   "status.multiExecOff": "Выключить мультивыполнение",
   "status.multiExecOffShort": "Выключить",
   "status.broadcastAllShort": "Все",
-  "status.broadcastNoneShort": "Ни одного"
+  "status.broadcastNoneShort": "Ни одного",
+  "status.clipboard": "История буфера обмена"
 }

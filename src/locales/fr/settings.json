@@ -211,5 +211,10 @@
   "settings.clearVersionsTitle": "Effacer les versions de fichiers",
   "settings.clearVersionsBody": "Supprime toutes les versions de fichiers conservées. Les modifications faites jusqu’ici ne pourront plus être annulées depuis l’Historique. Cette action est irréversible.",
   "settings.clearVersionsConfirm": "Effacer",
-  "settings.versionsCleared": "Versions de fichiers effacées"
+  "settings.versionsCleared": "Versions de fichiers effacées",
+  "settings.clipboardHistory": "Historique du presse-papiers",
+  "settings.clipboardHistoryKeep": "Conserver l’historique du presse-papiers",
+  "settings.clipboardHistoryHelp": "Le texte copié ou collé dans xaxa est conservé chiffré sur cet appareil : jusqu’à 200 entrées pendant 30 jours, les épinglées jusqu’à ce que vous les retiriez. Les mots de passe, clés, jetons et codes à usage unique sont exclus ; rien n’est synchronisé ni exporté. Le désactiver conserve les entrées enregistrées.",
+  "settings.clearClipboard": "Effacer l’historique du presse-papiers…",
+  "settings.shortcutClipboardHistory": "Historique du presse-papiers"
 }

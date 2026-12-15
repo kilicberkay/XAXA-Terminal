@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile } from "../lib/api";
 import { app } from "../lib/app.svelte";
 import { toasts } from "../lib/toast.svelte";
+import { flushClipboard, TOTP_CLEAR_MS } from "../lib/clipboard.svelte";
 import ProfileDialog from "./ProfileDialog.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "./test-utils";
 
@@ -1096,6 +1097,27 @@ describe("ProfileDialog — TOTP secret", () => {
     expect(writeText).toHaveBeenCalledExactlyOnceWith("287082");
     Reflect.deleteProperty(navigator, "clipboard");
     expectAccessibleNames(document.body);
+  });
+
+  it("a copied code stays out of the clipboard history and is cleared after 30 s", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    api = mockApi({ totp_code: () => ({ code: "287082", remainingSecs: 17 }), clipboard_add: () => [] });
+    app.vault = "unlocked";
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      render(ProfileDialog, { profile: configured, onclose: vi.fn() });
+      await flush();
+      await fireEvent.click(btn("Copy code"));
+      await flush();
+      expect(writeText).toHaveBeenCalledExactlyOnceWith("287082");
+      expect(timers.mock.calls.some((c) => c[1] === TOTP_CLEAR_MS)).toBe(true);
+      await flushClipboard();
+      expect(api.called("clipboard_add")).toBe(false);
+    } finally {
+      app.vault = "loading";
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
   });
 
   it("2-step remove calls totp_clear, removes the badge and the code", async () => {

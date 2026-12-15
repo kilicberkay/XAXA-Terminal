@@ -19,6 +19,8 @@ vi.hoisted(() => {
 import type { Snippet } from "../lib/api";
 import { app, beforeLock, openLocal, setPaneTerm } from "../lib/app.svelte";
 import { toasts } from "../lib/toast.svelte";
+import { drawer } from "../lib/drawer.svelte";
+import { clipboardLocked, flushClipboard } from "../lib/clipboard.svelte";
 import SnippetsPanel from "./SnippetsPanel.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
 
@@ -47,6 +49,33 @@ describe("SnippetsPanel", () => {
   afterEach(() => {
     clearMocks();
     vi.restoreAllMocks();
+  });
+
+  it("clipboard history's Save as snippet opens the new snippet form with the text, once", async () => {
+    drawer.snippetDraft = "systemctl status nginx";
+    setup();
+    await tick();
+    expect(dialog("New snippet")).toBeTruthy();
+    expect(input("Command").value).toBe("systemctl status nginx");
+    expect(input("Name").value).toBe("");
+    expect(drawer.snippetDraft).toBeNull();
+  });
+
+  it("copying a snippet is kept in the clipboard history with its name", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    clipboardLocked();
+    app.vault = "unlocked";
+    try {
+      const { m } = setup({ clipboard_add: () => [] });
+      await fireEvent.click(screen.getByRole("button", { name: "Copy command: Disk" }));
+      await flushClipboard();
+      expect(m.argsOf("clipboard_add")).toEqual([{ entries: [expect.objectContaining({ text: "df -h", source: "app", target: "Disk" })] }]);
+    } finally {
+      clipboardLocked();
+      app.vault = "loading";
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
   });
 
   it("bir hedef kopunca diğerine taslağı kendiliğinden göndermez", async () => {

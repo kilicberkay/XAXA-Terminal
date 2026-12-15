@@ -409,7 +409,7 @@
                       class="btn-icon size-5"
                       aria-label={t("forwards.copyAddress", { addr: localAddr })}
                       title={t("forwards.copy")}
-                      onclick={() => copyText(localAddr, t("forwards.copied", { addr: localAddr }))}
+                      onclick={() => copyText(localAddr, t("forwards.copied", { addr: localAddr }), "app")}
                     >
                       <Icon name="copy" size={12} />
                     </button>

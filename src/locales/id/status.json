@@ -37,5 +37,6 @@
   "status.multiExecOff": "Matikan multi-eksekusi",
   "status.multiExecOffShort": "Matikan",
   "status.broadcastAllShort": "Semua",
-  "status.broadcastNoneShort": "Tidak ada"
+  "status.broadcastNoneShort": "Tidak ada",
+  "status.clipboard": "Riwayat papan klip"
 }

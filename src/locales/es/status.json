@@ -45,5 +45,6 @@
   "status.multiExecOff": "Desactivar la multiejecución",
   "status.multiExecOffShort": "Desactivar",
   "status.broadcastAllShort": "Todos",
-  "status.broadcastNoneShort": "Ninguno"
+  "status.broadcastNoneShort": "Ninguno",
+  "status.clipboard": "Historial del portapapeles"
 }
