@@ -25,7 +25,7 @@
   "fmTransfers.overallProgress": "Genel aktarım ilerlemesi",
   "fmTransfers.doneOf": "{done}/{total} tamamlandı",
   "fmTransfers.moreRows": {
-    "other": "{n} aktarım daha gösterilmiyor — filtreyi veya aramayı kullanın"
+    "other": "{n} aktarım daha gösterilmiyor — filtreyi veya aramayı kullan"
   },
   "fmTransfers.files": {
     "other": "{count} dosya"
