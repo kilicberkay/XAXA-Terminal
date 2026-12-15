@@ -19,10 +19,11 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::s3::{
-    aws_uri_encode, clean_virtual_path, download_to_file, install_rustls_provider,
-    open_upload_file, parse_iso8601_mtime, progress_body, push_xml_ref, read_capped_text,
+    aws_uri_encode, clean_virtual_path, download_to_file, idle_timeout, install_rustls_provider,
+    net_err, open_upload_file, parse_iso8601_mtime, progress_body, push_xml_ref, read_capped_text,
+    status_err,
 };
-use crate::sftp::{SftpState, emit_progress, require_absolute, run_cancellable};
+use crate::sftp::{Limiter, RUN, SftpState, emit_progress, require_absolute, run_cancellable};
 use crate::types::{
     CmdResult, EntryKind, FileEntry, days_from_civil, percent_decode, sort_entries,
 };
@@ -418,13 +419,13 @@ impl WebDavConnection {
             .body(PROPFIND_BODY)
             .send()
             .await
-            .map_err(|e| format!("WebDAV download failed: {e}"))?;
+            .map_err(net_err)?;
         // A redirect to "dir/" (which the client follows as a GET) marks a collection too
         if resp.url().path().ends_with('/') {
             return Ok(true);
         }
         let status = resp.status();
-        let text = resp.text().await.map_err(|e| e.to_string())?;
+        let text = resp.text().await.map_err(net_err)?;
         if !status.is_success() {
             return Err(format_status_error("PROPFIND", status));
         }
@@ -438,7 +439,8 @@ impl WebDavConnection {
 }
 
 fn format_status_error(op: &str, status: StatusCode) -> String {
-    format!("WebDAV {op} failed: HTTP {}", status.as_u16())
+    status_err(status, None)
+        .unwrap_or_else(|| format!("WebDAV {op} failed: HTTP {}", status.as_u16()))
 }
 
 // ---------- Tauri Commands ----------
@@ -535,7 +537,7 @@ pub async fn webdav_connect(
         .body(PROPFIND_BODY)
         .send()
         .await
-        .map_err(|e| format!("WebDAV connection failed: {e}"))?;
+        .map_err(net_err)?;
 
     let status = resp.status();
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
@@ -597,10 +599,10 @@ pub async fn webdav_list(
         .body(PROPFIND_BODY)
         .send()
         .await
-        .map_err(|e| format!("WebDAV list failed: {e}"))?;
+        .map_err(net_err)?;
 
     let status = resp.status();
-    let text = resp.text().await.map_err(|e| e.to_string())?;
+    let text = resp.text().await.map_err(net_err)?;
     if !status.is_success() && status != StatusCode::MULTI_STATUS {
         return Err(format_status_error("PROPFIND", status));
     }
@@ -623,7 +625,7 @@ pub async fn webdav_mkdir(
         .headers(headers)
         .send()
         .await
-        .map_err(|e| format!("WebDAV mkdir failed: {e}"))?;
+        .map_err(net_err)?;
     let status = resp.status();
     if !status.is_success() {
         return Err(format_status_error("MKCOL", status));
@@ -646,7 +648,7 @@ pub async fn webdav_delete(
         .headers(headers)
         .send()
         .await
-        .map_err(|e| format!("WebDAV delete failed: {e}"))?;
+        .map_err(net_err)?;
     let status = resp.status();
     if !status.is_success() && status != StatusCode::NOT_FOUND {
         return Err(format_status_error("DELETE", status));
@@ -688,7 +690,7 @@ impl WebDavConnection {
             .headers(headers)
             .send()
             .await
-            .map_err(|e| format!("WebDAV rename failed: {e}"))?;
+            .map_err(net_err)?;
         match resp.status() {
             StatusCode::PRECONDITION_FAILED => Err("err.fs.exists".into()),
             status if status.is_success() => Ok(()),
@@ -741,7 +743,7 @@ pub async fn webdav_read_text(
         .headers(headers)
         .send()
         .await
-        .map_err(|e| format!("WebDAV read failed: {e}"))?;
+        .map_err(net_err)?;
     let status = resp.status();
     if !status.is_success() {
         return Err(format_status_error("GET", status));
@@ -769,7 +771,7 @@ pub async fn webdav_write_text(
         .body(content.into_bytes())
         .send()
         .await
-        .map_err(|e| format!("WebDAV write failed: {e}"))?;
+        .map_err(net_err)?;
     let status = resp.status();
     if status == StatusCode::PRECONDITION_FAILED {
         return Err("err.editor.conflict".into());
@@ -796,16 +798,17 @@ pub async fn webdav_download(
     let headers = conn.base_headers()?;
     run_cancellable(&transfers, &transfer_id, async {
         // A GET on a collection may answer 200 with an HTML index page: it would be saved as the "file"
-        if conn.is_collection(&remote_path).await? {
+        if idle_timeout(conn.is_collection(&remote_path)).await?? {
             return Err("err.fs.folderTransfer".into());
         }
-        let resp = conn
-            .client
-            .request(Method::GET, url)
-            .headers(headers)
-            .send()
-            .await
-            .map_err(|e| format!("WebDAV download failed: {e}"))?;
+        let resp = idle_timeout(
+            conn.client
+                .request(Method::GET, url)
+                .headers(headers)
+                .send(),
+        )
+        .await?
+        .map_err(net_err)?;
         let status = resp.status();
         if !status.is_success() {
             return Err(format_status_error("GET", status));
@@ -817,7 +820,7 @@ pub async fn webdav_download(
             resp.bytes_stream(),
             total,
             &local,
-            "WebDAV",
+            &transfers.down_limit,
             |done, total| emit_progress(&app, &transfer_id, done, total, current),
         )
         .await
@@ -859,6 +862,7 @@ impl Drop for DavUpload {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn chunk_upload(
     conn: Arc<WebDavConnection>,
     collection: Url,
@@ -866,6 +870,7 @@ async fn chunk_upload(
     mut file: tokio::fs::File,
     total: u64,
     mtime: Option<&HeaderValue>,
+    limit: &Limiter,
     progress: impl Fn(u64),
 ) -> CmdResult<()> {
     use tokio::io::AsyncReadExt;
@@ -881,7 +886,7 @@ async fn chunk_upload(
         .headers(headers.clone())
         .send()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(net_err)?;
     if response.status() != StatusCode::CREATED {
         return Err(format_status_error("MKCOL", response.status()));
     }
@@ -900,7 +905,11 @@ async fn chunk_upload(
         let mut data = vec![0; size as usize];
         file.read_exact(&mut data)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(crate::sftp::io_err)?;
+        // The global speed limit, a chunk at a time; cancel drops this future.
+        limit
+            .take(size as usize, &std::sync::atomic::AtomicU8::new(RUN))
+            .await?;
         let response = conn
             .client
             .put(part(&format!("{number:05}")))
@@ -908,7 +917,7 @@ async fn chunk_upload(
             .body(data)
             .send()
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(net_err)?;
         if !response.status().is_success() {
             return Err(format_status_error("PUT", response.status()));
         }
@@ -927,7 +936,7 @@ async fn chunk_upload(
         .headers(headers)
         .send()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(net_err)?;
     match response.status() {
         StatusCode::PRECONDITION_FAILED => Err("err.fs.exists".into()),
         StatusCode::CREATED | StatusCode::NO_CONTENT | StatusCode::OK => {
@@ -990,6 +999,7 @@ pub async fn webdav_upload(
                 file,
                 total,
                 headers.get("x-oc-mtime"),
+                &transfers.up_limit,
                 |done| emit_progress(&app, &transfer_id, done, total, &current),
             )
             .await;
@@ -1001,7 +1011,7 @@ pub async fn webdav_upload(
             .body(progress_body(&app, &transfer_id, &current, file, total))
             .send()
             .await
-            .map_err(|e| format!("WebDAV upload failed: {e}"))?;
+            .map_err(net_err)?;
         let status = resp.status();
         if status == StatusCode::PRECONDITION_FAILED {
             return Err("err.fs.exists".into());
@@ -1049,9 +1059,18 @@ mod tests {
         let path = dir.path().join("test");
         std::fs::write(&path, b"test").unwrap();
         let file = tokio::fs::File::open(path).await.unwrap();
-        chunk_upload(conn, collection, &dest, file, 4, None, |n| assert_eq!(n, 4))
-            .await
-            .unwrap();
+        chunk_upload(
+            conn,
+            collection,
+            &dest,
+            file,
+            4,
+            None,
+            &Limiter::default(),
+            |n| assert_eq!(n, 4),
+        )
+        .await
+        .unwrap();
         let requests = seen.lock().unwrap();
         assert_eq!(requests.len(), 3);
         assert!(requests[0].starts_with("mkcol "));
@@ -1119,7 +1138,14 @@ mod tests {
         assert!(head.contains("destination: http://127.0.0.1:"), "{head}");
         assert_eq!(res.unwrap_err(), "err.fs.exists");
         assert!(move_against(201).await.0.is_ok());
-        assert!(move_against(500).await.0.unwrap_err().contains("HTTP 500"));
+        assert!(
+            move_against(500)
+                .await
+                .0
+                .unwrap_err()
+                .starts_with("err.ftp.serverError|")
+        );
+        assert!(move_against(418).await.0.unwrap_err().contains("HTTP 418"));
     }
 
     #[test]

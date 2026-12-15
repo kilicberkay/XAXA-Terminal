@@ -33,6 +33,7 @@ describe("classify", () => {
     ['err.ftp.connectionLost|{"error":"reset"}', "connection"],
     ["err.ftp.notFound", "connection"],
     ["err.sftp.timeout", "connection"],
+    ['err.http.connection|{"error":"timed out"}', "connection"],
     [reply("err.ftp.notLoggedIn", 530), "auth"],
     [reply("err.ftp.cannotResume", 554), "resume"],
     ['err.fs.locked|{"error":"in use"}', "locked"],

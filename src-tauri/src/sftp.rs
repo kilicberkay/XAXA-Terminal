@@ -4617,7 +4617,7 @@ mod tests {
             run_cancellable(
                 &st,
                 "t1",
-                crate::s3::download_to_file(body, 100, &local, "S3", |_, _| {}),
+                crate::s3::download_to_file(body, 100, &local, &Limiter::default(), |_, _| {}),
             ),
         )
         .await

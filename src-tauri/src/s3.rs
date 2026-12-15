@@ -2,6 +2,7 @@
 //! Uses pure-Rust AWS Signature Version 4 (`AWS4-HMAC-SHA256`) over `reqwest` + `rustls`.
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::AtomicU8;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -23,7 +24,9 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::secrets;
-use crate::sftp::{SftpState, TEXT_LIMIT, emit_progress, require_absolute, run_cancellable};
+use crate::sftp::{
+    Limiter, RUN, SftpState, TEXT_LIMIT, emit_progress, require_absolute, run_cancellable,
+};
 use crate::types::{CmdResult, EntryKind, FileEntry, civil, days_from_civil, sort_entries};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -931,17 +934,14 @@ impl S3Connection {
                 .ok_or("err.fs.invalidPath")?
                 .send()
                 .await
-                .map_err(|e| e.without_url().to_string())?;
+                .map_err(net_err)?;
             if !matches!(response.status().as_u16(), 429 | 503) {
                 return Ok(response);
             }
             drop(response);
             tokio::time::sleep(Duration::from_millis(delay)).await;
         }
-        request
-            .send()
-            .await
-            .map_err(|e| e.without_url().to_string())
+        request.send().await.map_err(net_err)
     }
 
     async fn send_stream(
@@ -975,7 +975,7 @@ impl S3Connection {
                 .body(body)
                 .send()
                 .await
-                .map_err(|e| e.without_url().to_string())?;
+                .map_err(net_err)?;
             if !matches!(response.status().as_u16(), 429 | 503) || delay > 400 {
                 return Ok(response);
             }
@@ -1106,7 +1106,7 @@ impl S3Connection {
                 }
                 continue;
             }
-            let body = response.text().await.map_err(|e| e.to_string())?;
+            let body = response.text().await.map_err(net_err)?;
             check_s3_result(status, &body, "DeleteResult")?;
         }
         Ok(())
@@ -1141,7 +1141,7 @@ impl S3Connection {
                 .send_bytes(Method::GET, Some(bucket), "", &query, &[], Vec::new())
                 .await?;
             let status = resp.status();
-            let text = resp.text().await.map_err(|e| e.to_string())?;
+            let text = resp.text().await.map_err(net_err)?;
             if !status.is_success() {
                 return Err(format_http_error(status, &text));
             }
@@ -1217,7 +1217,7 @@ impl S3Connection {
             )
             .await?;
         let status = resp.status();
-        let text = resp.text().await.map_err(|e| e.to_string())?;
+        let text = resp.text().await.map_err(net_err)?;
         check_s3_result(status, &text, "CopyObjectResult")
     }
 
@@ -1273,11 +1273,58 @@ fn check_s3_result(status: StatusCode, xml: &str, root: &str) -> CmdResult<()> {
 }
 
 fn format_http_error(status: StatusCode, body: &str) -> String {
-    if let Some(msg) = extract_s3_error_message(body) {
-        format!("S3 error ({}): {msg}", status.as_u16())
-    } else {
-        format!("S3 error: HTTP {}", status.as_u16())
+    let msg = extract_s3_error_message(body);
+    status_err(status, msg.as_deref()).unwrap_or_else(|| match msg {
+        Some(msg) => format!("S3 error ({}): {msg}", status.as_u16()),
+        None => format!("S3 error: HTTP {}", status.as_u16()),
+    })
+}
+
+/// HTTP statuses under the keys FTP/SFTP transfers use, so the transfer list can name and retry them; the reply
+/// keeps the status and the server's message. Other statuses: None.
+pub(crate) fn status_err(status: StatusCode, msg: Option<&str>) -> Option<String> {
+    let code = status.as_u16();
+    let reply = match msg.or(status.canonical_reason()) {
+        Some(msg) => format!("{code} {msg}"),
+        None => code.to_string(),
+    };
+    Some(match code {
+        401 | 403 => crate::err!("err.ftp.denied", reply = reply),
+        404 | 410 => crate::err!("err.ftp.unavailable", reply = reply),
+        423 => crate::err!("err.fs.locked", error = reply),
+        429 | 503 => crate::err!("err.ftp.busy", reply = reply),
+        507 => crate::err!("err.ftp.noSpace", reply = reply),
+        500..=599 => crate::err!("err.ftp.serverError", reply = reply),
+        _ => return None,
+    })
+}
+
+/// A transport failure (connect, timeout, reset) as a connection error, with the causes reqwest's message omits.
+pub(crate) fn net_err(e: reqwest::Error) -> String {
+    if e.is_builder() {
+        return e.to_string();
     }
+    conn_err(&e.without_url())
+}
+
+fn conn_err(e: &dyn std::error::Error) -> String {
+    let mut msg = e.to_string();
+    let mut cause = e.source();
+    while let Some(c) = cause {
+        msg = format!("{msg}: {c}");
+        cause = c.source();
+    }
+    crate::err!("err.http.connection", error = msg)
+}
+
+/// A server or proxy that stops answering would hold a transfer slot forever. Not the client's read_timeout:
+/// reqwest counts that from the request start to the response headers, which would cut off long uploads.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+pub(crate) async fn idle_timeout<T>(fut: impl Future<Output = T>) -> CmdResult<T> {
+    tokio::time::timeout(IDLE_TIMEOUT, fut)
+        .await
+        .map_err(|_| crate::err!("err.http.connection", error = "timed out"))
 }
 
 // ---------- Tauri Commands ----------
@@ -1466,7 +1513,7 @@ pub async fn s3_list(
             .send_bytes(Method::GET, None, "", &[], &[], Vec::new())
             .await?;
         let status = resp.status();
-        let text = resp.text().await.map_err(|e| e.to_string())?;
+        let text = resp.text().await.map_err(net_err)?;
         if !status.is_success() {
             return Err(format_http_error(status, &text));
         }
@@ -1649,11 +1696,8 @@ pub(crate) async fn open_upload_file(
     }
     let file = tokio::fs::File::open(local)
         .await
-        .map_err(|e| format!("Failed to open local file: {e}"))?;
-    let meta = file
-        .metadata()
-        .await
-        .map_err(|e| format!("Failed to stat local file: {e}"))?;
+        .map_err(crate::sftp::io_err)?;
+    let meta = file.metadata().await.map_err(crate::sftp::io_err)?;
     if !meta.is_file() {
         return Err("err.fs.invalidPath".into());
     }
@@ -1680,11 +1724,11 @@ pub(crate) async fn read_capped_text(resp: reqwest::Response, proto: &str) -> Cm
 /// Writes a download body into a part file next to `local` and renames it over `local` when complete: a failed
 /// transfer leaves an existing file untouched and removes the part. Reports `(done, total)` progress at most every
 /// `PROGRESS_INTERVAL`.
-pub(crate) async fn download_to_file<B: AsRef<[u8]>, E: std::fmt::Display>(
+pub(crate) async fn download_to_file<B: AsRef<[u8]>, E: Into<Box<dyn std::error::Error>>>(
     mut body: impl futures_util::Stream<Item = Result<B, E>> + Unpin,
     total: u64,
     local: &Path,
-    proto: &str,
+    limit: &Limiter,
     progress: impl Fn(u64, u64),
 ) -> CmdResult<()> {
     if let Some(parent) = local.parent()
@@ -1692,7 +1736,7 @@ pub(crate) async fn download_to_file<B: AsRef<[u8]>, E: std::fmt::Display>(
     {
         tokio::fs::create_dir_all(parent)
             .await
-            .map_err(|e| format!("Failed to create directory: {e}"))?;
+            .map_err(crate::sftp::io_err)?;
     }
 
     // A fixed-length name: appending to a long file name could exceed the file system's name limit.
@@ -1701,34 +1745,30 @@ pub(crate) async fn download_to_file<B: AsRef<[u8]>, E: std::fmt::Display>(
     let result = async {
         let mut file = tokio::fs::File::create_new(&part)
             .await
-            .map_err(|e| format!("Failed to create local file: {e}"))?;
+            .map_err(crate::sftp::io_err)?;
         progress(0, total);
         let mut done: u64 = 0;
         let mut last_emit = Instant::now();
-        while let Some(chunk) = body.next().await {
-            let chunk = chunk.map_err(|e| format!("{proto} download failed: {e}"))?;
+        while let Some(chunk) = idle_timeout(body.next()).await? {
+            let chunk = chunk.map_err(|e| conn_err(&*e.into()))?;
             let chunk = chunk.as_ref();
-            file.write_all(chunk)
-                .await
-                .map_err(|e| format!("Failed to write local file: {e}"))?;
+            file.write_all(chunk).await.map_err(crate::sftp::io_err)?;
+            // The global speed limit is shared with SFTP/FTP; cancel comes through the dropped future.
+            limit.take(chunk.len(), &AtomicU8::new(RUN)).await?;
             done += chunk.len() as u64;
             if last_emit.elapsed() >= PROGRESS_INTERVAL {
                 progress(done, total.max(done));
                 last_emit = Instant::now();
             }
         }
-        file.flush()
-            .await
-            .map_err(|e| format!("Failed to flush local file: {e}"))?;
+        file.flush().await.map_err(crate::sftp::io_err)?;
         // On disk before the rename makes it the real file: a crash must not leave a renamed, empty file.
-        file.sync_all()
-            .await
-            .map_err(|e| format!("Failed to flush local file: {e}"))?;
+        file.sync_all().await.map_err(crate::sftp::io_err)?;
         // Closed first: Windows cannot rename an open file.
         drop(file);
         tokio::fs::rename(&part, local)
             .await
-            .map_err(|e| format!("Failed to write local file: {e}"))?;
+            .map_err(crate::sftp::io_err)?;
         Ok::<_, String>(done)
     }
     .await;
@@ -1775,11 +1815,17 @@ fn progress_range(
             let tid_c = tid.clone();
             let cur_c = cur.clone();
             async move {
-                let mut buf = vec![0u8; TRANSFER_CHUNK];
+                let limit = &app_c.state::<SftpState>().up_limit;
+                let mut buf = vec![0u8; TRANSFER_CHUNK.min(limit.chunk())];
                 let n = f.read(&mut buf).await?;
                 if n == 0 {
                     return Ok::<_, std::io::Error>(None);
                 }
+                // The global speed limit is shared with SFTP/FTP; cancel drops the request and this body.
+                limit
+                    .take(n, &AtomicU8::new(RUN))
+                    .await
+                    .map_err(std::io::Error::other)?;
                 buf.truncate(n);
                 sent += n as u64;
                 if last_emit.elapsed() >= PROGRESS_INTERVAL {
@@ -1811,9 +1857,9 @@ pub async fn s3_download(
     }
 
     run_cancellable(&transfers, &transfer_id, async {
-        let resp = conn
-            .send_bytes(Method::GET, Some(&bucket), &key, &[], &[], Vec::new())
-            .await?;
+        let resp =
+            idle_timeout(conn.send_bytes(Method::GET, Some(&bucket), &key, &[], &[], Vec::new()))
+                .await??;
         let status = resp.status();
         if !status.is_success() {
             let text = resp.text().await.unwrap_or_default();
@@ -1822,9 +1868,13 @@ pub async fn s3_download(
 
         let total = resp.content_length().unwrap_or(0);
         let current = key.rsplit('/').next().unwrap_or(&key);
-        download_to_file(resp.bytes_stream(), total, &local, "S3", |done, total| {
-            emit_progress(&app, &transfer_id, done, total, current)
-        })
+        download_to_file(
+            resp.bytes_stream(),
+            total,
+            &local,
+            &transfers.down_limit,
+            |done, total| emit_progress(&app, &transfer_id, done, total, current),
+        )
         .await
     })
     .await
@@ -2114,7 +2164,7 @@ mod tests {
             futures_util::stream::iter(chunks),
             11,
             &local,
-            "S3",
+            &Limiter::default(),
             |done, total| *last.lock().unwrap() = (done, total),
         )
         .await
@@ -2134,12 +2184,12 @@ mod tests {
             futures_util::stream::iter(chunks),
             100,
             &local,
-            "S3",
+            &Limiter::default(),
             |_, _| {},
         )
         .await
         .unwrap_err();
-        assert_eq!(err, "S3 download failed: reset");
+        assert_eq!(err, crate::err!("err.http.connection", error = "reset"));
         assert_eq!(std::fs::read(&local).unwrap(), b"old content");
         assert!(part_files(dir.path()).is_empty());
     }
@@ -2151,7 +2201,8 @@ mod tests {
         std::fs::write(&local, b"old content").unwrap();
         let first: Vec<Result<&[u8], String>> = vec![Ok(b"partial")];
         let body = futures_util::stream::iter(first).chain(futures_util::stream::pending());
-        let mut download = Box::pin(download_to_file(body, 100, &local, "S3", |_, _| {}));
+        let limit = Limiter::default();
+        let mut download = Box::pin(download_to_file(body, 100, &local, &limit, |_, _| {}));
         // Run the download until its part exists, then drop it mid-transfer.
         while part_files(dir.path()).is_empty() {
             tokio::select! {
@@ -2162,6 +2213,59 @@ mod tests {
         drop(download);
         assert_eq!(std::fs::read(&local).unwrap(), b"old content");
         assert!(part_files(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn http_statuses_get_the_transfer_error_keys() {
+        let key = |code: u16, msg| {
+            let e = status_err(StatusCode::from_u16(code).unwrap(), msg);
+            e.map(|e| e.split('|').next().unwrap().to_string())
+        };
+        assert_eq!(key(401, None).as_deref(), Some("err.ftp.denied"));
+        assert_eq!(
+            key(403, Some("Access Denied")).as_deref(),
+            Some("err.ftp.denied")
+        );
+        assert_eq!(key(404, None).as_deref(), Some("err.ftp.unavailable"));
+        assert_eq!(key(423, None).as_deref(), Some("err.fs.locked"));
+        assert_eq!(key(429, None).as_deref(), Some("err.ftp.busy"));
+        assert_eq!(key(503, None).as_deref(), Some("err.ftp.busy"));
+        assert_eq!(key(500, None).as_deref(), Some("err.ftp.serverError"));
+        assert_eq!(key(507, None).as_deref(), Some("err.ftp.noSpace"));
+        assert_eq!(key(400, None), None);
+        assert_eq!(key(412, None), None);
+        // The server's message, or the status's reason, stays in the reply
+        assert_eq!(
+            status_err(StatusCode::FORBIDDEN, Some("Access Denied")),
+            Some(crate::err!("err.ftp.denied", reply = "403 Access Denied"))
+        );
+        assert_eq!(
+            status_err(StatusCode::NOT_FOUND, None),
+            Some(crate::err!("err.ftp.unavailable", reply = "404 Not Found"))
+        );
+        assert_eq!(
+            format_http_error(StatusCode::BAD_REQUEST, ""),
+            "S3 error: HTTP 400"
+        );
+    }
+
+    #[tokio::test]
+    async fn unreachable_server_is_a_connection_error() {
+        install_rustls_provider();
+        // A port nothing listens on: the connect fails at once
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let e = Client::new()
+            .get(format!("http://127.0.0.1:{port}/"))
+            .send()
+            .await
+            .unwrap_err();
+        let msg = net_err(e);
+        assert!(msg.starts_with("err.http.connection|"), "{msg}");
+        assert!(!msg.contains("127.0.0.1"), "the URL is dropped: {msg}");
     }
 
     #[test]
