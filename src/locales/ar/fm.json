@@ -80,6 +80,15 @@
     "many": "… و{count} عنصرًا آخر",
     "other": "… و{count} عنصر آخر"
   },
+  "fm.itemsFailed": {
+    "other": "فشل {count} من أصل {total}: {error}"
+  },
+  "fm.moveSourceKeptMany": {
+    "other": "لم تتم إزالة المصادر ({count}): لم يتم نقل بعض العناصر (راجع عمليات النقل)."
+  },
+  "fm.mirrorDeleteCount": {
+    "other": "العناصر التي ستُحذف نهائيًا من الوجهة: {count}."
+  },
   "fm.deleteCount": {
     "zero": "حذف {count} عنصر",
     "one": "حذف {count} عنصر",

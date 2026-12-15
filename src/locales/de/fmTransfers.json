@@ -13,6 +13,10 @@
     "other": "{count} aktiv"
   },
   "fmTransfers.clearFinished": "Abgeschlossene entfernen",
+  "fmTransfers.cancelAll": "Alle abbrechen",
+  "fmTransfers.cancelAllConfirm": {
+    "other": "Abzubrechende unvollständige Übertragungen: {count}. Teilweise übertragene Dateien werden gelöscht."
+  },
   "fmTransfers.progressLabel": "Fortschritt von {name}",
   "fmTransfers.cancelLabel": "Übertragung von {name} abbrechen",
   "fmTransfers.cancel": "Abbrechen",

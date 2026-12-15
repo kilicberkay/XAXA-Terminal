@@ -679,6 +679,16 @@ describe("FileManager: overwrite prompt", () => {
     expect(xfer(ipc, "sftp_upload").map((a) => a.remotePath)).toEqual(["/srv/a.txt", "/srv/c.txt"]);
   });
 
+  it("closing the question skips this and every remaining conflict of the batch", async () => {
+    const { ipc } = await setup({}, { sftp_upload: () => new Promise(() => {}) });
+    await dragTo("Local", ["a.txt", "c.txt", "proj"], "Remote");
+    expect(ow().textContent).toContain("a.txt");
+    await fireEvent.click(within(ow()).getByRole("button", { name: "Close" }));
+    await flush();
+    expect(screen.queryByRole("dialog", { name: "File already exists" })).toBeNull();
+    expect(xfer(ipc, "sftp_upload").map((a) => a.remotePath)).toEqual(["/srv/proj"]);
+  });
+
   it("without the checkbox the second conflict is asked too", async () => {
     const { ipc } = await setup();
     await dragTo("Local", ["a.txt", "c.txt"], "Remote");
@@ -1297,6 +1307,61 @@ describe("FileManager: keyboard, clipboard, compare and OS drops", () => {
     await flush();
     expect(ipc.called("sftp_download")).toBe(true);
     expect(ipc.called("sftp_remove")).toBe(false);
+  });
+
+  it("moved sources that cannot be removed share one toast", async () => {
+    settings.confirmTransfer = false;
+    const { ipc } = await setup({}, { sftp_remove: () => Promise.reject("busy") });
+    await fireEvent.click(rowIn("Remote", "b.txt"));
+    await fireEvent.click(rowIn("Remote", "d.txt"), { ctrlKey: true });
+    await fireEvent.keyDown(gridOf("Remote"), { key: "F6", shiftKey: true });
+    await flush();
+    expect(ipc.argsOf("sftp_remove").map((a) => a.path)).toEqual(["/srv/b.txt", "/srv/d.txt"]);
+    expect(toasts.map((x) => x.message)).toEqual(["2 of 2 items failed: b.txt: busy"]);
+  });
+
+  it("several moved folders with skipped entries share one 'not removed' toast", async () => {
+    settings.confirmTransfer = false;
+    const skipped = `err.sftp.skipped|${JSON.stringify({ count: 1, names: "link", items: JSON.stringify([{ rel: "x/link", error: "err.sftp.notRegular" }]) })}`;
+    await setup({}, { sftp_download: () => Promise.reject(skipped), sftp_remove: () => {} });
+    await fireEvent.click(rowIn("Remote", "b.txt"));
+    await fireEvent.click(rowIn("Remote", "d.txt"), { ctrlKey: true });
+    await fireEvent.keyDown(gridOf("Remote"), { key: "F6", shiftKey: true });
+    await flush();
+    expect(toasts.filter((x) => x.kind === "info").map((x) => x.message))
+      .toEqual(["2 sources were not removed: some items were not moved (see Transfers)."]);
+  });
+
+  it("a queued file carries its known size for the overall progress; a folder's stays unknown", async () => {
+    settings.confirmTransfer = false;
+    local["/home/me"][0] = { ...ent("/home/me/a.txt"), size: 1234 };
+    await setup({}, { sftp_upload: () => new Promise(() => {}) });
+    await fireEvent.click(rowIn("Local", "a.txt"));
+    await fireEvent.click(rowIn("Local", "proj"), { ctrlKey: true });
+    await fireEvent.keyDown(gridOf("Local"), { key: "F6" });
+    await flush();
+    expect(Object.fromEntries(transfers.map((x) => [x.name, x.total]))).toEqual({ "a.txt": 1234, proj: 0 });
+  });
+
+  it("the mirror's delete confirmation counts and lists the items to delete", async () => {
+    local["/home/me"] = [];
+    const { ipc } = await setup({}, { sftp_remove: () => {} });
+    await fireEvent.click(screen.getByRole("button", { name: "Compare folders" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Sync preview" }));
+    await flush();
+    const mirror = screen.getByRole("dialog", { name: "Sync preview" });
+    await fireEvent.click(within(mirror).getByRole("button", { name: "Copy differences to remote" }));
+    await flush();
+    await fireEvent.click(within(mirror).getByRole("checkbox", { name: /Delete extra items at destination/ }));
+    await fireEvent.click(within(mirror).getByRole("button", { name: "Delete permanently (2)" }));
+    await flush();
+    const dlg = screen.getByRole("dialog", { name: "Confirm deletion" });
+    expect(dlg.textContent).toContain("Items to permanently delete at the destination: 2. This cannot be undone.");
+    expect(within(dlg).getAllByRole("listitem").map((li) => li.textContent?.trim())).toEqual(["/srv/b.txt", "/srv/d.txt"]);
+    expect(ipc.called("sftp_remove")).toBe(false);
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Delete permanently" }));
+    await flush();
+    expect(ipc.argsOf("sftp_remove").map((a) => a.path)).toEqual(["/srv/b.txt", "/srv/d.txt"]);
   });
 
   it("a moved folder with skipped entries (links, special files) keeps its source and says so", async () => {

@@ -13,6 +13,10 @@
     "other": "Активно: {count}"
   },
   "fmTransfers.clearFinished": "Очистить завершённые",
+  "fmTransfers.cancelAll": "Отменить все",
+  "fmTransfers.cancelAllConfirm": {
+    "other": "Незавершённых передач к отмене: {count}. Частично переданные файлы будут удалены."
+  },
   "fmTransfers.progressLabel": "Ход передачи {name}",
   "fmTransfers.cancelLabel": "Отменить передачу {name}",
   "fmTransfers.cancel": "Отмена",

@@ -65,6 +65,15 @@
   "fm.andMore": {
     "other": "… dan {count} item lainnya"
   },
+  "fm.itemsFailed": {
+    "other": "{count} dari {total} item gagal: {error}"
+  },
+  "fm.moveSourceKeptMany": {
+    "other": "{count} sumber tidak dihapus: beberapa item tidak dipindahkan (lihat Transfer)."
+  },
+  "fm.mirrorDeleteCount": {
+    "other": "Item yang akan dihapus permanen di tujuan: {count}."
+  },
   "fm.deleteCount": {
     "other": "Hapus {count} item"
   },

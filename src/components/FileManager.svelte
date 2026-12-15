@@ -92,7 +92,7 @@
   import Rich from "./Rich.svelte";
   import { settings } from "../lib/settings.svelte";
 
-  import { errorText, toast, UNDO_MS } from "../lib/toast.svelte";
+  import { errorText, failuresText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
   import { enqueue, mirrorBlocked, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
   import ExternalEditList from "./fm/ExternalEditList.svelte";
   import FilePane from "./fm/FilePane.svelte";
@@ -100,6 +100,7 @@
   import { fileCapabilities, remoteFs, type FileProtocol } from "./fm/capabilities";
   import { baseName, formatSize, parentPath, relativeParts } from "./fm/util";
   import Icon from "./Icon.svelte";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import Modal from "./Modal.svelte";
 
   let {
@@ -422,6 +423,13 @@
     return out;
   }
 
+  /** Closing the question (Esc, X) skips this and every remaining conflict of the batch instead of asking item by item */
+  function skipAllConflicts() {
+    if (!ow) return;
+    ow.all = true;
+    answer("skip");
+  }
+
   function answer(policy: Exclude<OverwritePolicy, "ask">) {
     const cur = ow;
     ow = null;
@@ -560,6 +568,8 @@
           to: destPath,
           name: d.name,
           resume: d.resume,
+          // The known size counts toward overall progress while the job waits; a folder's stays unknown
+          ...(s.kind === "file" && s.size != null && { total: s.size }),
           ...(protocol === "webdav" && direction === "upload" && { etag: dst && d.name === s.name ? etags[dst.path] : "" }),
           protocol,
           ...(isFtp ? { ftp: true, policy: inner ?? "overwrite" } : { policy: inner }),
@@ -572,7 +582,9 @@
           // Skipped or failed entries (links, special files, no access): the source stays, said once
           else if (move && job.status === "error" && job.retryAt === null && !keptShown) {
             keptShown = true;
-            toast(t("fm.moveSourceKept", { name: s.name }), "info");
+            const b = moveBurstNow();
+            b.kept.push(s.name);
+            showMoveBurst(b, "info", b.kept.length === 1 ? t("fm.moveSourceKept", { name: s.name }) : t("fm.moveSourceKeptMany", { count: b.kept.length }));
           }
         },
         held,
@@ -582,14 +594,37 @@
     if (skipped > 0 && !batchJob && !held) toast(t("fmTransfers.skipped", { count: skipped }), "info");
   }
 
+  /** A move's jobs end one by one: their source results within this window share one toast per kind */
+  const MOVE_BURST_MS = 3_000;
+  type MoveBurst = { until: number; tried: number; failed: string[]; kept: string[]; shown: Partial<Record<"error" | "info", string>> };
+  let moveBurst: MoveBurst = { until: 0, tried: 0, failed: [], kept: [], shown: {} };
+  function moveBurstNow(): MoveBurst {
+    const now = Date.now();
+    if (now >= moveBurst.until) moveBurst = { until: 0, tried: 0, failed: [], kept: [], shown: {} };
+    moveBurst.until = now + MOVE_BURST_MS;
+    return moveBurst;
+  }
+  /** The burst's toast of this kind is rewritten in place, so History keeps one alert instead of one per item */
+  function showMoveBurst(b: MoveBurst, kind: "error" | "info", text: string) {
+    const old = toasts.find((x) => x.kind === kind && x.message === b.shown[kind]);
+    b.shown[kind] = text;
+    if (old) old.message = text;
+    else toast(text, kind);
+  }
+
   /** Deletes a moved item's source (the local one after an upload, the remote one after a download) */
   async function removeSource(direction: TransferDirection, s: Source) {
     const dir = s.kind === "dir";
+    const b = moveBurstNow();
+    b.tried++;
     try {
       if (direction === "upload") await api.fsRemove(s.path, dir);
       else await rfs.remove(s.path, dir);
     } catch (e) {
-      if (!destroyed) toast(`${s.name}: ${errorText(e)}`, "error");
+      if (!destroyed) {
+        b.failed.push(`${s.name}: ${errorText(e)}`);
+        showMoveBurst(b, "error", failuresText(b.failed, b.tried));
+      }
     }
     if (!destroyed) (direction === "upload" ? localPane : remotePane)?.refreshAfterTransfer();
   }
@@ -890,13 +925,28 @@
     }
   }
 
+  let mirrorDeleteOpen = $state(false);
+  let mirrorDeleteAnswer: ((ok: boolean) => void) | null = null;
+  /** Asks before the mirror deletes the extra items at the destination, listing them */
+  const confirmMirrorDelete = () =>
+    new Promise<boolean>((resolve) => {
+      mirrorDeleteAnswer = resolve;
+      mirrorDeleteOpen = true;
+    });
+  function answerMirrorDelete(ok: boolean) {
+    const resolve = mirrorDeleteAnswer;
+    mirrorDeleteAnswer = null;
+    mirrorDeleteOpen = false;
+    resolve?.(ok);
+  }
+
   async function applyMirror() {
     const generation = mirrorGeneration;
     const remove = mirrorDelete && canDelete;
     if (mirrorBusy || (!remove && !copyRows.length)) return;
     mirrorBusy = true;
     try {
-      if (remove && !await ask(t("fm.deleteWarning") + "\n" + extraRows.length, { title: t("fm.deleteTitle"), kind: "warning" })) return;
+      if (remove && !await confirmMirrorDelete()) return;
       if (mirrorUpload && !remove) {
         const bytes = copyRows.reduce((sum, r) => sum + (r.action === "copy" ? r.src!.size : 0), 0);
         const free = protocol === "sftp" ? await api.sftpAvailable(connId, remotePath).catch(() => null) : null;
@@ -923,7 +973,8 @@
           else await api.fsMkdir(row.to);
         } else {
           enqueue({ connId, protocol, direction: mirrorUpload ? "upload" : "download", from: row.from,
-            to: row.to, name: baseName(row.to), ftp: isFtp, ...(mirrorUpload && protocol === "webdav" && { etag: row.etag }) }, refresh);
+            to: row.to, name: baseName(row.to), ftp: isFtp, ...(row.src?.kind === "file" && { total: row.src.size }),
+            ...(mirrorUpload && protocol === "webdav" && { etag: row.etag }) }, refresh);
         }
       }
       refresh();
@@ -1182,7 +1233,7 @@
   {/snippet}
 </Modal>
 
-<Modal bind:open={owOpen} title={t("fm.overwriteTitle")} onclose={() => ow && answer("skip")}>
+<Modal bind:open={owOpen} title={t("fm.overwriteTitle")} onclose={skipAllConflicts}>
   {#if ow}
     {#snippet info(e: Source)}
       {#if e.kind === "dir"}
@@ -1317,3 +1368,19 @@
       onclick={applyMirror}>{mirrorDelete && canDelete ? t("fm.deletePermanent") : t(mirrorUpload ? "fm.upload" : "fm.download")} ({mirrorDelete && canDelete ? extraRows.length : copyRows.length})</button>
   {/snippet}
 </Modal>
+
+<ConfirmDialog bind:open={mirrorDeleteOpen} title={t("fm.deleteTitle")} action={t("fm.deletePermanent")} icon="trash"
+  onconfirm={() => answerMirrorDelete(true)} onclose={() => answerMirrorDelete(false)}>
+  <p class="mb-3 text-fg-2">{t("fm.mirrorDeleteCount", { count: extraRows.length })} {t("fm.cannotUndo")}</p>
+  <ul class="max-h-48 space-y-0.5 overflow-auto rounded-lg border border-line bg-wash p-2 font-mono text-xs text-fg-2">
+    {#each extraRows.slice(0, 50) as row (row.to)}
+      <li class="flex items-center gap-1.5">
+        <Icon name={row.dst?.kind === "dir" ? "folder" : "file"} size={12} class="shrink-0 text-muted" />
+        <span class="min-w-0 flex-1 truncate" dir="ltr" title={row.to}>{row.to}</span>
+      </li>
+    {/each}
+    {#if extraRows.length > 50}
+      <li class="text-muted">{t("fm.andMore", { count: extraRows.length - 50 })}</li>
+    {/if}
+  </ul>
+</ConfirmDialog>

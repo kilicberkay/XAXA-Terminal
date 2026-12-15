@@ -13,6 +13,10 @@
     "other": "{count} in progress"
   },
   "fmTransfers.clearFinished": "Clear finished",
+  "fmTransfers.cancelAll": "Cancel all",
+  "fmTransfers.cancelAllConfirm": {
+    "other": "Unfinished transfers to cancel: {count}. Partly transferred files will be deleted."
+  },
   "fmTransfers.progressLabel": "{name} progress",
   "fmTransfers.cancelLabel": "Cancel transfer of {name}",
   "fmTransfers.cancel": "Cancel",

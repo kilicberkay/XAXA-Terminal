@@ -13,6 +13,10 @@
     "other": "{count} 个进行中"
   },
   "fmTransfers.clearFinished": "清除已完成",
+  "fmTransfers.cancelAll": "全部取消",
+  "fmTransfers.cancelAllConfirm": {
+    "other": "将取消 {count} 个未完成的传输。已部分传输的文件将被删除。"
+  },
   "fmTransfers.progressLabel": "{name} 的进度",
   "fmTransfers.cancelLabel": "取消 {name} 的传输",
   "fmTransfers.cancel": "取消",

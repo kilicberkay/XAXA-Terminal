@@ -65,6 +65,15 @@
   "fm.andMore": {
     "other": "… ve {count} öğe daha"
   },
+  "fm.itemsFailed": {
+    "other": "{total} öğeden {count} tanesi başarısız: {error}"
+  },
+  "fm.moveSourceKeptMany": {
+    "other": "{count} kaynak silinmedi: bazı öğeler taşınamadı (Aktarımlar'a bak)."
+  },
+  "fm.mirrorDeleteCount": {
+    "other": "Hedefte kalıcı olarak silinecek öğe sayısı: {count}."
+  },
   "fm.deleteCount": {
     "other": "{count} öğeyi sil"
   },

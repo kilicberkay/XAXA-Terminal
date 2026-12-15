@@ -65,6 +65,15 @@
   "fm.andMore": {
     "other": "… 以及另外 {count} 个项目"
   },
+  "fm.itemsFailed": {
+    "other": "{total} 个项目中有 {count} 个失败：{error}"
+  },
+  "fm.moveSourceKeptMany": {
+    "other": "未删除 {count} 个源项目：部分项目未能移动（见“传输”）。"
+  },
+  "fm.mirrorDeleteCount": {
+    "other": "将在目标位置永久删除的项目：{count} 个。"
+  },
   "fm.deleteCount": {
     "other": "删除 {count} 个项目"
   },

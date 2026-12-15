@@ -71,6 +71,15 @@
     "many": "… et {count} d’autres éléments",
     "other": "… et {count} autres éléments"
   },
+  "fm.itemsFailed": {
+    "other": "{count} éléments sur {total} ont échoué : {error}"
+  },
+  "fm.moveSourceKeptMany": {
+    "other": "{count} sources n’ont pas été supprimées : certains éléments n’ont pas été déplacés (voir Transferts)."
+  },
+  "fm.mirrorDeleteCount": {
+    "other": "Éléments à supprimer définitivement dans la destination : {count}."
+  },
   "fm.deleteCount": {
     "one": "Supprimer {count} élément",
     "many": "Supprimer {count} d’éléments",

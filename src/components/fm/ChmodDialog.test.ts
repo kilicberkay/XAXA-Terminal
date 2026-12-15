@@ -116,6 +116,17 @@ describe("ChmodDialog", () => {
     expect(ondone).toHaveBeenCalledTimes(1);
   });
 
+  it("several failures share one toast that counts them", async () => {
+    setup([entry("a", 0o755), entry("b", 0o600), entry("c", 0o644)], {
+      sftp_chmod: ({ path }: Record<string, unknown>) => {
+        if (path !== "/srv/b") throw "permission denied";
+      },
+    });
+    await fireEvent.click(applyBtn());
+    await flush();
+    expect(toasts.map((t) => t.message)).toEqual(["2 of 3 items failed: a: permission denied"]);
+  });
+
   it("Cancel closes without a call", async () => {
     const { ipc, ondone } = setup([entry("a", 0o755)]);
     await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
