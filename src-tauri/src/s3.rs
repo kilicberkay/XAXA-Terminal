@@ -1328,6 +1328,13 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 #[cfg(test)]
 const IDLE_TIMEOUT: Duration = Duration::from_millis(300);
 
+/// After an upload's last byte: the server may store or move the whole file before it answers (a proxy buffering the
+/// body, a large WebDAV PUT), so the stall guard waits this long for the response.
+#[cfg(not(test))]
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(600);
+#[cfg(test)]
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(1);
+
 pub(crate) async fn idle_timeout<T>(fut: impl Future<Output = T>) -> CmdResult<T> {
     tokio::time::timeout(IDLE_TIMEOUT, fut)
         .await
@@ -1335,7 +1342,8 @@ pub(crate) async fn idle_timeout<T>(fut: impl Future<Output = T>) -> CmdResult<T
 }
 
 /// Upload stall guard: the body stamps the clock on every chunk the connection takes; `watch` fails the request
-/// once neither a chunk nor the response came for IDLE_TIMEOUT (the server stopped reading or never answers).
+/// once neither a chunk nor the response came for IDLE_TIMEOUT (the server stopped reading), or no response came
+/// RESPONSE_TIMEOUT after the body ended (it never answers).
 #[derive(Clone)]
 pub(crate) struct Watchdog(Arc<StdMutex<Instant>>);
 
@@ -1348,10 +1356,17 @@ impl Watchdog {
     where
         S: futures_util::TryStream<Ok = Vec<u8>, Error = std::io::Error> + Send + 'static,
     {
-        let clock = self.0.clone();
-        Body::wrap_stream(futures_util::TryStreamExt::inspect_ok(stream, move |_| {
-            *clock.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
-        }))
+        let (clock, end) = (self.0.clone(), self.0.clone());
+        let stamp =
+            |clock: &StdMutex<Instant>, at| *clock.lock().unwrap_or_else(|e| e.into_inner()) = at;
+        let chunks = futures_util::TryStreamExt::into_stream(
+            futures_util::TryStreamExt::inspect_ok(stream, move |_| stamp(&clock, Instant::now())),
+        );
+        let sent = futures_util::stream::poll_fn(move |_| {
+            stamp(&end, Instant::now() + (RESPONSE_TIMEOUT - IDLE_TIMEOUT));
+            std::task::Poll::Ready(None)
+        });
+        Body::wrap_stream(futures_util::StreamExt::chain(chunks, sent))
     }
 
     pub(crate) async fn watch<T>(&self, fut: impl Future<Output = T>) -> CmdResult<T> {
@@ -2374,6 +2389,29 @@ mod tests {
         let request = Client::new().put(&url).body(dog.body(trickle));
         let resp = dog.watch(request.send()).await.unwrap().unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+
+        // Takes longer than IDLE_TIMEOUT to store the whole body before it answers (within RESPONSE_TIMEOUT)
+        let busy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", busy.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut sock, _) = busy.accept().await.unwrap();
+            let mut seen = Vec::new();
+            let mut buf = vec![0; 64 * 1024];
+            while !seen.ends_with(b"0\r\n\r\n") {
+                let n = sock.read(&mut buf).await.unwrap();
+                assert!(n > 0);
+                seen.extend_from_slice(&buf[..n]);
+            }
+            tokio::time::sleep(IDLE_TIMEOUT * 2).await;
+            sock.write_all(b"HTTP/1.1 201 Created\r\ncontent-length: 0\r\n\r\n")
+                .await
+                .unwrap();
+        });
+        let dog = Watchdog::new();
+        let small = futures_util::stream::iter([Ok(b"data".to_vec())]);
+        let request = Client::new().put(&url).body(dog.body(small));
+        let resp = dog.watch(request.send()).await.unwrap().unwrap();
+        assert_eq!(resp.status(), StatusCode::CREATED);
     }
 
     #[test]
