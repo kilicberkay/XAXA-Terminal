@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import {
     api,
     PROFILE_COLORS,
@@ -28,6 +28,7 @@
     forgetRecent,
     launchInNewPane,
     loadProfiles,
+    otherWaiting,
     openLocal,
     openProfile,
     openSerial,
@@ -37,6 +38,7 @@
     setMultiExec,
     writeStore,
   } from "../lib/app.svelte";
+  import { countAgents } from "../lib/agentStatus";
   import { fold } from "../lib/fold";
   import { isRtl, locale, t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
@@ -51,6 +53,7 @@
   import Icon from "./Icon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Modal from "./Modal.svelte";
+  import ProjectsView from "./ProjectsView.svelte";
   import SshConfigImport from "./SshConfigImport.svelte";
 
   const COLLAPSED_KEY = "xaxa.sidebarCollapsed";
@@ -93,6 +96,13 @@
   let sortBy = $state<"name" | "recent">(readStore(SORT_KEY) === "recent" ? "recent" : "name");
 
   const searching = $derived(search.trim().length > 0);
+  const narrow = $derived(width < 220);
+  const VIEWS = [
+    { id: "connections", label: "sidebar.connections", icon: "server" },
+    { id: "projects", label: "sidebar.projects", icon: "folder" },
+  ] as const;
+  /** Agents waiting here and in the tab windows (badge on the Projects segment) */
+  const waitingCount = $derived(countAgents(app.tabs).blocked + otherWaiting());
 
   function setSort(next: "name" | "recent"): void {
     sortBy = next;
@@ -1052,8 +1062,55 @@
   style="width: {width}px"
   aria-label={t("sidebar.sessions")}
 >
-  <div class="flex h-10 shrink-0 items-center gap-0.5 border-b border-line pe-1.5 ps-3">
-    <h2 class="eyebrow flex-1">{t("sidebar.sessions")}</h2>
+  <div class="flex h-10 shrink-0 items-center border-b border-line px-1.5">
+    <!-- svelte-ignore a11y_interactive_supports_focus -->
+    <div
+      class="segmented w-full"
+      role="radiogroup"
+      aria-label={t("sidebar.view")}
+      onkeydown={(e) => {
+        if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+        e.preventDefault();
+        const group = e.currentTarget;
+        app.sidebarView = app.sidebarView === "projects" ? "connections" : "projects";
+        void tick().then(() => group.querySelector<HTMLElement>('[aria-checked="true"]')?.focus());
+      }}
+    >
+      {#each VIEWS as v (v.id)}
+        {@const checked = app.sidebarView === v.id}
+        {@const label = v.id === "projects" && waitingCount ? t("sidebar.projectsWaiting", { count: waitingCount }) : t(v.label)}
+        <button
+          type="button"
+          class="segment min-w-0 {narrow ? 'px-1' : 'px-2'}"
+          role="radio"
+          aria-checked={checked}
+          aria-label={narrow || label !== t(v.label) ? label : undefined}
+          title={narrow ? label : undefined}
+          tabindex={checked ? 0 : -1}
+          onclick={() => (app.sidebarView = v.id)}
+        >
+          {#if narrow}<Icon name={v.icon} size={14} />{:else}<span class="truncate">{t(v.label)}</span>{/if}
+          {#if v.id === "projects" && waitingCount}
+            <span
+              class="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary-700 px-1 text-[10px] font-medium text-on-accent tabular-nums"
+              aria-hidden="true"
+              data-waiting-badge>{waitingCount}</span
+            >
+          {/if}
+        </button>
+      {/each}
+    </div>
+  </div>
+
+  {#if app.sidebarView === "projects"}
+    <ProjectsView {narrow} />
+  {:else}
+  <div class="space-y-1.5 border-b border-line p-1.5">
+    <div class="flex items-center gap-0.5">
+    <div class="relative min-w-0 flex-1">
+      <Icon name="search" size={13} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
+      <input class="field field-sm ps-7" type="search" placeholder={t("sidebar.search")} title={t("sidebar.searchHint")} aria-label={t("sidebar.searchSessions")} bind:value={search} />
+    </div>
     <!-- A single button that toggles between the two modes, to save space in the narrow sidebar -->
     <button
       type="button"
@@ -1082,12 +1139,6 @@
     >
       <Icon name="plus" />
     </button>
-  </div>
-
-  <div class="space-y-1.5 border-b border-line p-1.5">
-    <div class="relative">
-      <Icon name="search" size={13} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
-      <input class="field field-sm ps-7" type="search" placeholder={t("sidebar.search")} title={t("sidebar.searchHint")} aria-label={t("sidebar.searchSessions")} bind:value={search} />
     </div>
     <form onsubmit={submitQuick}>
       <div class="relative">
@@ -1466,6 +1517,7 @@
     {/if}
   </div>
   </div>
+  {/if}
 
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
   <div

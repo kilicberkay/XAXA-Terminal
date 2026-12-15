@@ -134,5 +134,32 @@
   "sidebar.groupDefaults": "Bawaan grup…",
   "sidebar.groupDefaultsTitle": "Bawaan untuk {name}",
   "sidebar.groupDefaultsHelp": "Sesi di grup ini dan subgrupnya memakai nilai ini jika kolomnya dibiarkan kosong.",
-  "sidebar.groupDefaultsSaved": "Bawaan untuk {name} disimpan"
+  "sidebar.groupDefaultsSaved": "Bawaan untuk {name} disimpan",
+  "sidebar.view": "Tampilan bilah samping",
+  "sidebar.connections": "Koneksi",
+  "sidebar.projects": "Proyek",
+  "sidebar.projectsWaiting": {
+    "other": "Proyek, {count} menunggu"
+  },
+  "sidebar.filter": "Saring",
+  "sidebar.filterProjects": "Saring menurut tab, agen, atau status",
+  "sidebar.tabList": "Tab dan agen",
+  "sidebar.waitingForYou": "Menunggu Anda · {count}",
+  "sidebar.waitingMore": "+{count} lagi",
+  "sidebar.waitingElsewhere": "+{count} di jendela lain",
+  "sidebar.reason.permission": "izin",
+  "sidebar.reason.question": "pertanyaan",
+  "sidebar.reason.auth": "masuk",
+  "sidebar.plainTerminals": {
+    "other": "+{count} terminal"
+  },
+  "sidebar.paneCount": {
+    "other": "{count} panel"
+  },
+  "sidebar.noAgents": "Tidak ada agen terdeteksi",
+  "sidebar.noAgentsHint": "Claude Code 2.1.295+ muncul di sini secara otomatis; Codex melaporkan statusnya sendiri.",
+  "sidebar.noTabMatch": "Tidak ada tab yang cocok.",
+  "sidebar.show": "Tampilkan",
+  "sidebar.muteAgent": "Bisukan notifikasi agen",
+  "sidebar.muted": "Notifikasi agen dibisukan"
 }

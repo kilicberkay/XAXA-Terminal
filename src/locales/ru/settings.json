@@ -223,5 +223,6 @@
   "settings.notifyAgent": "Агент ждёт вас",
   "settings.notifyAgentHelp": "Уведомлять, когда ИИ-агент (Claude Code, Codex…) в фоне начинает ждать вашего подтверждения или ответа. Показываются только имена программы и вкладки.",
   "settings.shortcutNextWaitingAgent": "Следующий ожидающий агент",
-  "settings.shortcutAgentJumpBack": "Вернуться от агента"
+  "settings.shortcutAgentJumpBack": "Вернуться от агента",
+  "settings.shortcutShowProjects": "Показать проекты"
 }

@@ -221,5 +221,6 @@
   "settings.notifyAgent": "Agent waiting for you",
   "settings.notifyAgentHelp": "Notify when an AI agent (Claude Code, Codex…) in the background starts waiting for your approval or answer. Only the program and tab names are shown.",
   "settings.shortcutNextWaitingAgent": "Next waiting agent",
-  "settings.shortcutAgentJumpBack": "Jump back from agent"
+  "settings.shortcutAgentJumpBack": "Jump back from agent",
+  "settings.shortcutShowProjects": "Show projects"
 }

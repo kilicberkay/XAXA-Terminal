@@ -169,5 +169,32 @@
   "sidebar.groupDefaults": "الإعدادات الافتراضية للمجموعة…",
   "sidebar.groupDefaultsTitle": "الإعدادات الافتراضية لـ {name}",
   "sidebar.groupDefaultsHelp": "تستخدم الجلسات في هذه المجموعة ومجموعاتها الفرعية هذه القيم عندما يُترك الحقل فارغًا.",
-  "sidebar.groupDefaultsSaved": "تم حفظ الإعدادات الافتراضية لـ {name}"
+  "sidebar.groupDefaultsSaved": "تم حفظ الإعدادات الافتراضية لـ {name}",
+  "sidebar.view": "عرض الشريط الجانبي",
+  "sidebar.connections": "الاتصالات",
+  "sidebar.projects": "المشاريع",
+  "sidebar.projectsWaiting": {
+    "other": "المشاريع، بانتظارك: {count}"
+  },
+  "sidebar.filter": "تصفية",
+  "sidebar.filterProjects": "التصفية حسب علامة التبويب أو الوكيل أو الحالة",
+  "sidebar.tabList": "علامات التبويب والوكلاء",
+  "sidebar.waitingForYou": "بانتظارك · {count}",
+  "sidebar.waitingMore": "+{count} أخرى",
+  "sidebar.waitingElsewhere": "+{count} في نوافذ أخرى",
+  "sidebar.reason.permission": "موافقة",
+  "sidebar.reason.question": "سؤال",
+  "sidebar.reason.auth": "دخول",
+  "sidebar.plainTerminals": {
+    "other": "طرفيات أخرى: {count}"
+  },
+  "sidebar.paneCount": {
+    "other": "الأجزاء: {count}"
+  },
+  "sidebar.noAgents": "لم يُكتشف أي وكيل",
+  "sidebar.noAgentsHint": "يظهر Claude Code 2.1.295+ هنا تلقائيًا؛ ويُبلغ Codex عن حالته بنفسه.",
+  "sidebar.noTabMatch": "لا توجد علامات تبويب مطابقة.",
+  "sidebar.show": "إظهار",
+  "sidebar.muteAgent": "كتم إشعارات الوكيل",
+  "sidebar.muted": "إشعارات الوكيل مكتومة"
 }

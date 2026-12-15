@@ -220,5 +220,6 @@
   "settings.notifyAgent": "代理在等你",
   "settings.notifyAgentHelp": "后台的 AI 代理（Claude Code、Codex…）开始等待你的批准或回答时发送通知。只显示程序和标签页名称。",
   "settings.shortcutNextWaitingAgent": "下一个等待中的代理",
-  "settings.shortcutAgentJumpBack": "从代理跳回"
+  "settings.shortcutAgentJumpBack": "从代理跳回",
+  "settings.shortcutShowProjects": "显示项目"
 }

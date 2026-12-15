@@ -155,5 +155,41 @@
   "sidebar.groupDefaults": "Значения по умолчанию для группы…",
   "sidebar.groupDefaultsTitle": "Значения по умолчанию: {name}",
   "sidebar.groupDefaultsHelp": "Сеансы этой группы и её подгрупп используют эти значения, если поле оставлено пустым.",
-  "sidebar.groupDefaultsSaved": "Значения по умолчанию для {name} сохранены"
+  "sidebar.groupDefaultsSaved": "Значения по умолчанию для {name} сохранены",
+  "sidebar.view": "Вид боковой панели",
+  "sidebar.connections": "Подключения",
+  "sidebar.projects": "Проекты",
+  "sidebar.projectsWaiting": {
+    "one": "Проекты, {count} ждёт",
+    "few": "Проекты, {count} ждут",
+    "many": "Проекты, {count} ждут",
+    "other": "Проекты, {count} ждут"
+  },
+  "sidebar.filter": "Фильтр",
+  "sidebar.filterProjects": "Фильтр по вкладке, агенту или статусу",
+  "sidebar.tabList": "Вкладки и агенты",
+  "sidebar.waitingForYou": "Ждут вас · {count}",
+  "sidebar.waitingMore": "ещё {count}",
+  "sidebar.waitingElsewhere": "ещё {count} в других окнах",
+  "sidebar.reason.permission": "одобрение",
+  "sidebar.reason.question": "вопрос",
+  "sidebar.reason.auth": "вход",
+  "sidebar.plainTerminals": {
+    "one": "+{count} терминал",
+    "few": "+{count} терминала",
+    "many": "+{count} терминалов",
+    "other": "+{count} терминала"
+  },
+  "sidebar.paneCount": {
+    "one": "{count} панель",
+    "few": "{count} панели",
+    "many": "{count} панелей",
+    "other": "{count} панели"
+  },
+  "sidebar.noAgents": "Агенты не обнаружены",
+  "sidebar.noAgentsHint": "Claude Code 2.1.295+ появляется здесь автоматически; Codex сам сообщает свой статус.",
+  "sidebar.noTabMatch": "Нет подходящих вкладок.",
+  "sidebar.show": "Показать",
+  "sidebar.muteAgent": "Отключить уведомления агента",
+  "sidebar.muted": "Уведомления агента отключены"
 }

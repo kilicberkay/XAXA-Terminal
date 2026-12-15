@@ -148,5 +148,36 @@
   "sidebar.groupDefaults": "Valores predeterminados del grupo…",
   "sidebar.groupDefaultsTitle": "Valores predeterminados de {name}",
   "sidebar.groupDefaultsHelp": "Las sesiones de este grupo y sus subgrupos usan estos valores cuando dejan el campo vacío.",
-  "sidebar.groupDefaultsSaved": "Valores predeterminados de {name} guardados"
+  "sidebar.groupDefaultsSaved": "Valores predeterminados de {name} guardados",
+  "sidebar.view": "Vista de la barra lateral",
+  "sidebar.connections": "Conexiones",
+  "sidebar.projects": "Proyectos",
+  "sidebar.projectsWaiting": {
+    "other": "Proyectos, {count} esperando"
+  },
+  "sidebar.filter": "Filtrar",
+  "sidebar.filterProjects": "Filtrar por pestaña, agente o estado",
+  "sidebar.tabList": "Pestañas y agentes",
+  "sidebar.waitingForYou": "Te esperan · {count}",
+  "sidebar.waitingMore": "+{count} más",
+  "sidebar.waitingElsewhere": "+{count} en otras ventanas",
+  "sidebar.reason.permission": "aprobación",
+  "sidebar.reason.question": "pregunta",
+  "sidebar.reason.auth": "sesión",
+  "sidebar.plainTerminals": {
+    "one": "+{count} terminal",
+    "many": "+{count} de terminales",
+    "other": "+{count} terminales"
+  },
+  "sidebar.paneCount": {
+    "one": "{count} panel",
+    "many": "{count} de paneles",
+    "other": "{count} paneles"
+  },
+  "sidebar.noAgents": "No se detectaron agentes",
+  "sidebar.noAgentsHint": "Claude Code 2.1.295+ aparece aquí automáticamente; Codex informa su estado por sí mismo.",
+  "sidebar.noTabMatch": "No hay pestañas coincidentes.",
+  "sidebar.show": "Mostrar",
+  "sidebar.muteAgent": "Silenciar notificaciones del agente",
+  "sidebar.muted": "Notificaciones del agente silenciadas"
 }

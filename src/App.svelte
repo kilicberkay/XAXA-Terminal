@@ -27,6 +27,7 @@
     handleTermExit,
     initVault,
     jumpBack,
+    showProjects,
     liveConnections,
     liveSessions,
     loadShells,
@@ -380,6 +381,7 @@
     else if (id === "clipboardHistory") toggleDrawer("clipboard");
     else if (id === "nextWaitingAgent") focusNextAgent("blocked");
     else if (id === "agentJumpBack") jumpBack();
+    else if (id === "showProjects") showProjects();
   }
 
   /**
