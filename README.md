@@ -115,6 +115,8 @@ built with Tauri 2 (Rust) and Svelte 5.
 - **Images for AI agents over SSH**: paste a clipboard image into an SSH pane and it is uploaded to the server's `/tmp`, with its path pasted for the agent to open; the files are removed when the connection closes.
 - **Keyword highlighting** (off by default): color words or regex matches in the output, with optional notifications when a background tab matches.
 - **Shell integration and ZMODEM**: jump between commands with `Ctrl+Shift+Up` / `Ctrl+Shift+Down` (OSC 133), see progress (OSC 9;4) on tabs, and send or receive single files with ZMODEM in local and SSH terminals.
+- **AI agent status**: Claude Code, Codex and other agents show whether they are working, waiting for you, done or failed on their tab and in the status bar, with a notification when one waits; `Ctrl+Shift+A` jumps to the next waiting agent.
+- **Projects view**: the sidebar groups open terminals by git repository or folder, with branch, ahead / behind counts and waiting agents; local panes reopen in their last folder.
 
 ### Files
 
@@ -148,12 +150,14 @@ built with Tauri 2 (Rust) and Svelte 5.
 - **Local shells**: any shell listed in `/etc/shells` (`zsh`, `bash`, `fish`, …) on Linux and macOS, or PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and WSL distributions on Windows, with a configurable default shell. On Windows, the installer ships Microsoft's ConPTY so mouse input reaches TUI apps (vim, tmux, htop).
 - **Serial and Telnet**: serial ports with custom baud rates, data bits, parity (Mark / Space on Linux and Windows), stop bits, flow control, Linux `by-id` paths, reconnect, hex view, line ending choice, local echo and line controls; Telnet sessions as terminal tabs with TTYPE, NEW-ENVIRON USER and RFC 2217 options, and AYT, IP and BRK in the terminal menu.
 - **Shell integration (OSC 133)**: `Ctrl+Shift+Up` / `Ctrl+Shift+Down` jump between commands, the last command's output can be copied, and failed commands are marked.
+- **Agent status (OSC 7501)**: AI agents (Claude Code 2.1.295+, Codex) report working, waiting, done, error or ready. Tabs show the most urgent state as a dot; the status bar counts waiting, working and failed agents, and its counters jump to them. `Ctrl+Shift+A` goes to the next waiting agent and `Ctrl+Shift+Backspace` jumps back. Commands of 10 s or more in shells with OSC 133 marks end as done or error too. Done and error stay until you type in that pane.
+- **Projects view**: a **Connections | Projects** switch in the sidebar. Projects groups local panes by git repository or folder, with the branch and commits ahead ↑ / behind ↓ the upstream (from the last fetch, read without hooks or fetching), and lists SSH, Telnet and serial tabs under Other. A "Waiting for you" section and a badge show waiting agents, also from other windows. Projects can open a new tab in their folder with the same shell, and their tabs can be muted.
 - **Terminal extras**: tabs show OSC 9;4 progress; OSC 9 / OSC 777 notifications, Unicode grapheme clusters and Sixel / iTerm2 images are opt-in; apps that support mode 2031 are told when the theme changes.
 - **ZMODEM**: local and SSH terminals detect ZMODEM requests; press the button and pick a single file. CRC-16, files under 4 GiB; a download never replaces an existing file.
 - **Session logs**: record any session by hand (plain text or raw ANSI), or turn on automatic logging per SSH / Telnet profile: every connection is written to its own `<session name>_<date>_<time>.log` in a configurable folder, with an optional `[YYYY-MM-DD HH:MM:SS]` prefix per line.
 - **Keyword highlighting** (off by default): rules of words or regexes color matches in terminal output, with defaults for errors, warnings and success. A rule can also send a desktop notification when new output matches in a background tab. Copied text, logs and recordings stay unchanged.
 - **Clipboard**: optional Windows-style `Ctrl+C` / `Ctrl+V` (on by default on Windows), copy on select, middle-click paste, multi-line paste confirmation (skipped when the program uses bracketed paste), opt-in OSC 52 clipboard access for remote tmux / vim, and pasting clipboard images into SSH panes as uploaded files for AI agents on the server.
-- **Sessions**: groups and nested groups (`Staging/DB`), multi-select move and delete, sorting by name or recent use, quick connect (`host`, `host:port`, or an `ssh -p … -i … user@host` command), and tab restore on startup (can be turned off), optionally with the previous terminal output encrypted locally.
+- **Sessions**: groups and nested groups (`Staging/DB`), multi-select move and delete, sorting by name or recent use, quick connect (`host`, `host:port`, or an `ssh -p … -i … user@host` command), and tab restore on startup (can be turned off), optionally with the previous terminal output encrypted locally. Local panes reopen in their last folder (including WSL) and new split panes open in the same folder: bash, Git Bash, WSL and Command Prompt report their folder without startup file edits, and zsh, fish and PowerShell when configured to send OSC 7.
 - **Identities and group defaults**: save a login (username, auth method, key, certificate, optional password) once as an identity and link it from many sessions; editing it updates them all, and unlinking or deleting it leaves a copy in each session. Groups can set a default username, identity, jump host and keep-alive that sessions with an empty field inherit (the login only for SSH and RDP).
 - **Command palette**: `Ctrl+K` / `Ctrl+Shift+P` for sessions, tabs, terminal actions and transfers.
 - **Snippets**: reusable commands stored in the encrypted vault; run or paste them with one click, or send a command draft to selected tabs or to tabs by profile tag.
@@ -219,7 +223,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 #### Desktop integration
 
 - Autostart at login, start minimized to the tray, close to tray, window-state persistence.
-- Native notifications for the terminal bell, finished transfers, disconnects, and commands of 10 s or more finishing in background tabs (when the shell emits OSC 133 marks); bursts are sent as one notification. A tab's **Notify me** menu watches it for new output, 30 s of silence or the end of a command, and the taskbar can flash on the bell.
+- Native notifications for the terminal bell, finished transfers, disconnects, AI agents in background tabs that start waiting for you, and commands of 10 s or more finishing in background tabs (when the shell emits OSC 133 marks); bursts are sent as one notification. A tab's **Notify me** menu watches it for new output, 30 s of silence or the end of a command, and the taskbar can flash on the bell. Notifications can be muted per tab from the Projects view.
 - Optional, signed in-app updates (see [Security model](#security-model)).
 - Screenshot protection: hides window contents from screen capture on Windows and macOS.
 
@@ -320,6 +324,8 @@ You can move it to a folder of your choice (for example a synced directory you c
 | `Ctrl+Alt+Shift+V` | Clipboard history (also inside the terminal) |
 | `Ctrl+Shift+F` | Search in the terminal |
 | `Ctrl+Shift+Up` / `Ctrl+Shift+Down` | Jump to the previous / next command (shells with OSC 133 marks) |
+| `Ctrl+Shift+A` | Go to the next agent waiting for you |
+| `Ctrl+Shift+Backspace` | Jump back from the agent |
 | `Ctrl+B` | Toggle the sidebar (outside the terminal) |
 | `Ctrl+Shift+B` | Toggle the SFTP side panel on SSH tabs; the sidebar on other tabs |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Bigger / smaller / reset terminal font |
