@@ -42,6 +42,7 @@
     type Transfer,
     type TransferLogEntry,
   } from "../../lib/transfers.svelte";
+  import ConfirmDialog from "../ConfirmDialog.svelte";
   import ContextMenu, { type MenuItem } from "../ContextMenu.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
@@ -282,8 +283,19 @@
     return eta !== null ? `${progress} · ${formatEta(eta)}` : progress;
   }
 
-  /** 1-based place among the waiting transfers of its connection (start order) */
-  const queuePos = (x: Transfer) => transfers.filter((y) => y.connId === x.connId && y.status === "queued").indexOf(x) + 1;
+  /** 1-based place of each waiting transfer among the waiting ones using its connection (start order, as moveTransfer
+   * steps: a server-to-server copy also waits in its target connection's line) */
+  const queuePositions = $derived.by(() => {
+    const ahead = new Map<string, number>();
+    const pos = new Map<string, number>();
+    for (const y of transfers) {
+      if (y.status !== "queued") continue;
+      pos.set(y.id, (ahead.get(y.connId) ?? 0) + 1);
+      for (const c of new Set([y.connId, y.dstConnId])) if (c) ahead.set(c, (ahead.get(c) ?? 0) + 1);
+    }
+    return pos;
+  });
+  const queuePos = (x: Transfer) => queuePositions.get(x.id) ?? 0;
 
   /** A planned path relative to the transferred folder (paths are remote: the source of a download, the target of an upload) */
   function relative(x: Transfer, path: string): string {
@@ -309,6 +321,9 @@
   const pausable = (x: Transfer) => canPauseTransfer(x) && (x.status === "running" || x.status === "queued" || waiting(x));
   const anyPausable = $derived(list.some(pausable));
   const isActive = (x: Transfer) => x.status === "running" || x.status === "queued" || x.status === "paused" || waiting(x);
+  const activeN = $derived(list.filter(isActive).length);
+  let cancelAllOpen = $state(false);
+  const cancelAll = (xs: Transfer[]) => xs.forEach((y) => void cancelTransfer(y.id));
   const canRetryGroup = (items: FailedItem[]) => classify(items[0]?.error ?? "").actions.includes("retry");
 
   const copy = (text: string) => copyText(text, t("fmTransfers.copied"));
@@ -379,6 +394,10 @@
       e.preventDefault();
       remove(targets(x));
       void tick().then(() => focusRow(i));
+    } else if (e.key.toLowerCase() === "a" && (e.ctrlKey || e.metaKey) && !e.altKey) {
+      e.preventDefault();
+      selected.clear();
+      for (const y of view) selected.add(y.id);
     } else if (e.key.toLowerCase() === "r" && !mod) {
       e.preventDefault();
       for (const y of targets(x)) retry(y);
@@ -433,7 +452,7 @@
         icon: "x",
         danger: true,
         sep: !removable.length,
-        run: () => cancellable.forEach((y) => void cancelTransfer(y.id)),
+        run: () => cancelAll(cancellable),
       });
     menu = { x: px, y: py, items };
   }
@@ -605,6 +624,29 @@
             onclick={() => resumeAll(connId)}
           >
             <Icon name="play" size={14} />
+          </button>
+        {/if}
+        {#if finished && !busy}
+          <button
+            type="button"
+            class="btn btn-ghost btn-xs"
+            aria-label={t("fmTransfers.clearFinished")}
+            title={t("fmTransfers.clearFinished")}
+            onclick={() => clearTransfers(connId, "finished")}
+          >
+            <Icon name="trash" size={12} />
+            <span class="hidden @min-[28rem]:inline">{t("fmTransfers.clearFinished")}</span>
+          </button>
+        {/if}
+        {#if activeN}
+          <button
+            type="button"
+            class="btn-icon size-6"
+            aria-label={t("fmTransfers.cancelAll")}
+            title={t("fmTransfers.cancelAll")}
+            onclick={() => (cancelAllOpen = true)}
+          >
+            <Icon name="x" size={14} />
           </button>
         {/if}
         {#if log.length}
@@ -957,6 +999,19 @@
 {#if menu}
   <ContextMenu x={menu.x} y={menu.y} items={menu.items} onclose={() => (menu = null)} />
 {/if}
+
+<ConfirmDialog
+  bind:open={cancelAllOpen}
+  title={t("fmTransfers.cancelAll")}
+  action={t("fmTransfers.cancelAll")}
+  icon="x"
+  onconfirm={() => {
+    cancelAllOpen = false;
+    cancelAll(list.filter(isActive));
+  }}
+>
+  <p class="text-fg-2">{t("fmTransfers.cancelAllConfirm", { count: fmtNumber(activeN) })}</p>
+</ConfirmDialog>
 
 <Modal bind:open={logOpen} title={t("fmTransfers.log")} width="max-w-lg">
   {#if log.length}

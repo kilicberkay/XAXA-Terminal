@@ -1170,6 +1170,41 @@ describe("queue management", () => {
     expect(m.transferSummary("c1").pct).toBe(0);
   });
 
+  it("a queued job's size given at enqueue counts toward pct before it starts; progress events replace it", async () => {
+    settings.transferParallel = 1;
+    m.enqueue({ ...up("a"), total: 100 });
+    m.enqueue({ ...up("b"), total: 900 });
+    await settle();
+    expect(byName("b")).toMatchObject({ status: "queued", done: 0, total: 900 });
+    await progress(byName("a").id, 100, 100);
+    expect(m.transferSummary("c1").pct).toBeCloseTo(10);
+    await progress(byName("a").id, 60, 120);
+    expect(byName("a").total).toBe(120);
+  });
+
+  it("a full log drops its oldest completed entries first, so failures are kept", async () => {
+    const entry = (name: string, status: "done" | "error") =>
+      ({ connId: "c1", direction: "upload", name, from: "/l", to: "/r", status, error: status === "error" ? "x" : null,
+        startedAt: 0, done: 0, resumedDone: 0, total: 0, at: 0 }) as const;
+    const finish = async (name: string) => {
+      m.enqueue(up(name));
+      await settle();
+      jobs.get(byName(name).id)!.resolve();
+      await settle();
+    };
+    m.transferLog.push(...Array.from({ length: 99 }, (_, i) => entry(`ok${i}`, "done")), entry("oldFail", "error"));
+    await finish("new");
+    expect(m.transferLog).toHaveLength(100);
+    expect(m.transferLog[0].name).toBe("new");
+    expect(m.transferLog.at(-1)!.name).toBe("oldFail");
+    expect(m.transferLog.some((e) => e.name === "ok98")).toBe(false);
+    // Only failures left: the oldest one goes, never the entry just added
+    m.transferLog.splice(0, 100, ...Array.from({ length: 100 }, (_, i) => entry(`f${i}`, "error")));
+    await finish("new2");
+    expect(m.transferLog).toHaveLength(100);
+    expect([m.transferLog[0].name, m.transferLog.at(-1)!.name]).toEqual(["new2", "f98"]);
+  });
+
   it("removeTransfers skips active ones; clearTransfers picks done or failed", async () => {
     for (const n of ["ok", "bad", "run"]) m.enqueue(up(n, n));
     await settle();

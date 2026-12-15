@@ -13,6 +13,10 @@
     "other": "{count} devam eden"
   },
   "fmTransfers.clearFinished": "Bitenleri temizle",
+  "fmTransfers.cancelAll": "Tümünü iptal et",
+  "fmTransfers.cancelAllConfirm": {
+    "other": "İptal edilecek tamamlanmamış aktarım sayısı: {count}. Kısmen aktarılmış dosyalar silinecek."
+  },
   "fmTransfers.progressLabel": "{name} ilerleme",
   "fmTransfers.cancelLabel": "{name} aktarımını iptal et",
   "fmTransfers.cancel": "İptal",

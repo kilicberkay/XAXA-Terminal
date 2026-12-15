@@ -15,6 +15,10 @@
     "other": "{count} actifs"
   },
   "fmTransfers.clearFinished": "Effacer les terminés",
+  "fmTransfers.cancelAll": "Tout annuler",
+  "fmTransfers.cancelAllConfirm": {
+    "other": "Transferts inachevés à annuler : {count}. Les fichiers partiellement transférés seront supprimés."
+  },
   "fmTransfers.progressLabel": "Progression de {name}",
   "fmTransfers.cancelLabel": "Annuler le transfert de {name}",
   "fmTransfers.cancel": "Annuler",

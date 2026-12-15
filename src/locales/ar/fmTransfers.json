@@ -18,6 +18,10 @@
     "other": "{count} نشطة"
   },
   "fmTransfers.clearFinished": "مسح المكتملة",
+  "fmTransfers.cancelAll": "إلغاء الكل",
+  "fmTransfers.cancelAllConfirm": {
+    "other": "عمليات النقل غير المكتملة التي ستُلغى: {count}. ستُحذف الملفات المنقولة جزئيًا."
+  },
   "fmTransfers.progressLabel": "تقدم {name}",
   "fmTransfers.cancelLabel": "إلغاء نقل {name}",
   "fmTransfers.cancel": "إلغاء",

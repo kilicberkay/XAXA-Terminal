@@ -660,6 +660,58 @@ describe("TransferList", () => {
     }
   });
 
+  it("'Cancel all' in the header asks first, then cancels every unfinished transfer (also S3/WebDAV ones)", async () => {
+    const ipc = mockApi();
+    add({ id: "s", name: "a", status: "running", protocol: "s3", total: 10, done: 1 });
+    add({ id: "q", name: "b", status: "queued", protocol: "webdav" });
+    add({ id: "p", name: "c", status: "paused" });
+    add({ id: "d", name: "d", status: "done" });
+    render(TransferList, { connId: "c1" });
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel all" }));
+    const dlg = screen.getByRole("dialog", { name: "Cancel all" });
+    expect(dlg.textContent).toContain("Unfinished transfers to cancel: 3.");
+    expect(transfers.map((t) => t.status)).toEqual(["running", "queued", "paused", "done"]);
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Cancel all" }));
+    await vi.waitFor(() => expect(ipc.argsOf("transfer_cancel")).toEqual([{ transferId: "s" }]));
+    expect(transfers.map((t) => t.status)).toEqual(["running", "cancelled", "cancelled", "done"]);
+    expect((dlg as HTMLDialogElement).open).toBe(false);
+  });
+
+  it("Ctrl+A on a row selects every listed transfer", async () => {
+    add({ id: "a", name: "a.bin", status: "done" });
+    add({ id: "b", name: "b.bin", status: "error", error: "boom" });
+    add({ id: "c", name: "c.bin", status: "cancelled" });
+    render(TransferList, { connId: "c1" });
+    await fireEvent.keyDown(rows()[1], { key: "a", ctrlKey: true });
+    expect(rows().map(isSelected)).toEqual([true, true, true]);
+    await fireEvent.contextMenu(rows()[0]);
+    expect(menuItems()).toContain("Remove (3)");
+  });
+
+  it("a visible 'Clear finished' button shows only when something finished and nothing is busy", async () => {
+    add({ id: "r", name: "a", status: "running" });
+    add({ id: "d", name: "b", status: "done" });
+    add({ id: "e", name: "c", status: "error", error: "x" });
+    render(TransferList, { connId: "c1" });
+    const clear = () => screen.queryByRole("button", { name: "Clear finished" });
+    expect(clear()).toBeNull();
+    transfers[0].status = "paused";
+    await tick();
+    await fireEvent.click(clear()!);
+    expect(transfers.map((t) => t.id)).toEqual(["r"]);
+    expect(clear()).toBeNull();
+  });
+
+  it("queue positions follow moveTransfer's order: a server-to-server copy also waits in its target's line", async () => {
+    add({ id: "x", name: "copy.bin", status: "queued", connId: "c2", dstConnId: "c1", direction: "remote" });
+    add({ id: "q1", name: "a", status: "queued" });
+    add({ id: "q2", name: "b", status: "queued" });
+    render(TransferList, { connId: "c1" });
+    expect(rows().map((r) => within(r).queryByText(/^Queued · #\d$/)?.textContent)).toEqual(["Queued · #1", "Queued · #2", "Queued · #3"]);
+    await fireEvent.click(screen.getByRole("button", { name: "Move b up in the queue" }));
+    expect(transfers.map((t) => t.id)).toEqual(["x", "q2", "q1"]);
+  });
+
   it("lists server-to-server copies of the target connection too", () => {
     add({ id: "r", name: "copy.bin", status: "running", connId: "c2", dstConnId: "c1", direction: "remote" });
     render(TransferList, { connId: "c1" });

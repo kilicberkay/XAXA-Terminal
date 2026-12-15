@@ -13,6 +13,10 @@
     "other": "{count} aktif"
   },
   "fmTransfers.clearFinished": "Bersihkan yang selesai",
+  "fmTransfers.cancelAll": "Batalkan semua",
+  "fmTransfers.cancelAllConfirm": {
+    "other": "Transfer belum selesai yang akan dibatalkan: {count}. File yang baru sebagian ditransfer akan dihapus."
+  },
   "fmTransfers.progressLabel": "Progres {name}",
   "fmTransfers.cancelLabel": "Batalkan transfer {name}",
   "fmTransfers.cancel": "Batal",

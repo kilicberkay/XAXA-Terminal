@@ -156,7 +156,12 @@ function record(t: Transfer) {
     const arrow = direction === "upload" ? "↑" : direction === "download" ? "↓" : "⇄";
     recordHistory(status === "done" ? "transfer.done" : "transfer.fail", name, { target: `${arrow} ${connLabel(connId) ?? ""}`.trim() });
   }
-  if (transferLog.length > 100) transferLog.length = 100;
+  // Failures outlive successes: the oldest completed entry (never the one just added) is dropped first
+  while (transferLog.length > 100) {
+    let i = transferLog.length - 1;
+    while (i > 0 && transferLog[i].status !== "done") i--;
+    transferLog.splice(i > 0 ? i : 100, 1);
+  }
   try {
     localStorage.setItem(LOG_KEY, JSON.stringify(transferLog));
   } catch {
@@ -281,7 +286,7 @@ function listenProgress(): Promise<unknown> {
 }
 
 export function enqueue(
-  t: Pick<Transfer, "connId" | "dstConnId" | "direction" | "from" | "to" | "name" | "ftp" | "protocol" | "etag" | "preserveLinks" | "policy" | "skippedByPolicy" | "parentId"> & { resume?: boolean },
+  t: Pick<Transfer, "connId" | "dstConnId" | "direction" | "from" | "to" | "name" | "ftp" | "protocol" | "etag" | "preserveLinks" | "policy" | "skippedByPolicy" | "parentId"> & { resume?: boolean; total?: number },
   onDone?: () => void,
   held = false,
 ): Transfer {
@@ -289,7 +294,7 @@ export function enqueue(
   if (!held) markBatch(t.dstConnId && t.dstConnId !== t.connId ? [t.connId, t.dstConnId] : [t.connId]);
   const id = crypto.randomUUID();
   const index = transfers.length;
-  transfers.push({ resume: false, ...t, preserveLinks: t.preserveLinks ?? settings.preserveLinks, id, status: held ? "paused" : "queued", done: 0, total: 0, current: "", error: null, startedAt: 0, resumedDone: 0, rate: 0, attempt: 0, retryAt: null });
+  transfers.push({ resume: false, ...t, preserveLinks: t.preserveLinks ?? settings.preserveLinks, id, status: held ? "paused" : "queued", done: 0, total: t.total ?? 0, current: "", error: null, startedAt: 0, resumedDone: 0, rate: 0, attempt: 0, retryAt: null });
   if (onDone) onFinish.set(id, onDone);
   pump();
   return transfers[index];
