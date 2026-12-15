@@ -57,7 +57,10 @@
     endAgentWork,
     focusPane,
     forgetAgent,
+    forgetLocalCwd,
+    isLocalPane,
     joinedCount,
+    markAgentSeen,
     markExited,
     movedTerms,
     openInPane,
@@ -66,6 +69,7 @@
     paneColor,
     paneConnId,
     paneLabel,
+    paneShell,
     paneTarget,
     RECONNECT_TRIES,
     reconnectNow,
@@ -77,6 +81,7 @@
     sendInput,
     sessionLogFailed,
     setJoined,
+    setLocalCwd,
     setPaneCwd,
     setPaneLogPath,
     setPaneTerm,
@@ -104,7 +109,8 @@
     zoomFont,
     type OverwritePolicy,
   } from "../lib/settings.svelte";
-  import { extractRemotePath, parseOsc7, parseOscProgress } from "../lib/shell";
+  import { extractRemotePath, localCwd, osc7Host, parseOsc7, parseOsc99, parseOscProgress, windowsCwd } from "../lib/shell";
+  import { refreshHead, shellDistro } from "../lib/projects.svelte";
   import { schemeBackground, terminalTheme } from "../lib/terminalTheme";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
   import { isRtl, t, t as tr } from "../lib/i18n.svelte";
@@ -190,6 +196,15 @@
     return () => clearTimeout(timer);
   });
   const isSsh = $derived(ownSource ? ownSource.kind === "ssh" : tab.kind === "ssh");
+  const isLocal = $derived(isLocalPane(tab, pane));
+  /** OSC 7 host of the shell's first folder report: a report from another host is ssh run inside the pane */
+  let firstHost: string | null = null;
+  /** A local folder report (OSC 7 from the first host, OSC 9;9); a folder in another repository is looked up again */
+  function reportLocalCwd(path: string): void {
+    const dir = localCwd(path);
+    setLocalCwd(pane, dir, null);
+    if (dir) refreshHead(dir, shellDistro(paneShell(tab, pane)));
+  }
   const lost = $derived(
     ownSource
       ? ownSource.kind === "ssh" && app.connections[ownSource.connId]?.status !== "connected"
@@ -578,6 +593,7 @@
     }
     if (!isSsh && ctrlV) {
       // No text (an image, say): ^V goes through as without the setting, so an AI agent reads the clipboard itself
+      markAgentSeen(pane);
       sendInput(pane, "\x16");
       term?.focus();
       return;
@@ -902,6 +918,8 @@
           if (localEcho && !data.includes("\x1b")) t.write(data.replace(/[^\r\n\t\x20-\x7e\u00a0-\uffff]/g, ""));
         }
         const broadcast = userInput && !pasteHereOnly;
+        // Only what the user typed or pasted here answers a finished agent; terminal replies do not
+        if (userInput) markAgentSeen(pane);
         userInput = false;
         if (!disposed) sendInput(pane, data, broadcast);
       });
@@ -927,20 +945,32 @@
         sendPalette();
         return true;
       });
-      // OSC 7 (file://host/path): the file panel follows the remote shell's folder; not for local tabs yet
-      // The pane's source can change later (new shell in the same xterm): the condition is checked on every sequence
+      // OSC 7 (file://host/path): the file panel follows the remote shell's folder; a local shell's folder groups
+      // the pane in the Projects view. The pane's source can change later (new shell in the same xterm): the
+      // condition is checked on every sequence.
       t.parser.registerOscHandler(7, (data) => {
-        if (!isSsh) return true;
         const cwd = parseOsc7(data);
-        if (cwd && cwd !== pane.cwd) setPaneCwd(pane, cwd);
+        if (!cwd) return true;
+        if (isSsh) {
+          if (cwd !== pane.cwd) setPaneCwd(pane, cwd);
+        } else if (isLocal) {
+          const host = osc7Host(data) ?? "";
+          firstHost ??= host;
+          if (host === firstHost) reportLocalCwd(cwd);
+          else setLocalCwd(pane, null, host);
+        }
         return true;
       });
       // OSC 9 (ConEmu / Windows Terminal): "4;state;percent" is progress shown on the tab, other text a notification.
       // OSC 777 (urxvt): "notify;title;body". Notifications are off unless enabled in settings.
       t.parser.registerOscHandler(9, (data) => {
         const progress = parseOscProgress(data);
+        const dir = parseOsc99(data);
         if (progress !== undefined) setPaneProgress(pane, progress);
-        else if (data && !/^\d+;/.test(data)) notifyOsc(tab.id, tab.title, "", data);
+        // shortcut: 9;9 has no host, so one from a server reached with ssh would count as local; only Windows shells send it
+        else if (dir !== undefined) {
+          if (isLocal) reportLocalCwd(dir);
+        } else if (data && !/^\d+;/.test(data)) notifyOsc(tab.id, tab.title, "", data);
         return true;
       });
       t.parser.registerOscHandler(777, (data) => {
@@ -1019,7 +1049,10 @@
         const exitCode = parsed !== null && Number.isFinite(parsed) ? parsed : null;
         const watched = watchCommandMark(tab, marker, exitCode);
         // A new prompt: the program that was working or waiting is gone
-        if (marker === "A") endAgentWork(pane);
+        if (marker === "A") {
+          endAgentWork(pane);
+          if (isLocal && pane.localCwd && !pane.remoteHost) refreshHead(pane.localCwd, shellDistro(paneShell(tab, pane)));
+        }
         if (marker === "C") {
           cmdStart = Date.now();
         } else if (marker === "D") {
@@ -1406,6 +1439,7 @@
       refit();
       return;
     }
+    firstHost = null;
     const src = pane.source;
     // Local shells on Windows run in ConPTY, which adds empty rows when the window grows instead of pulling scrollback back.
     // The bundled conpty.dll reflows, so a build >= 21376 keeps xterm's reflow on. SSH/serial/telnet are not ConPTY.
@@ -1415,10 +1449,22 @@
     const log = autoLogFor(tab, pane);
     // A Telnet pane source, else the Telnet tab's target
     const telnet = src?.kind === "telnet" ? src : !src && tab.kind === "telnet" ? tab.telnet : null;
+    /** In the restored or requested folder; a folder that is gone (or not valid for this shell) falls back to home */
+    const openLocalShell = async (shell: string | null): Promise<string> => {
+      const dir = pane.localCwd;
+      if (dir) {
+        try {
+          return await api.localOpen(shell, isWindows && !shellDistro(shell) ? windowsCwd(dir) : dir, size.cols, size.rows, out);
+        } catch {
+          forgetLocalCwd(pane);
+        }
+      }
+      return api.localOpen(shell, null, size.cols, size.rows, out);
+    };
     try {
       id =
         src?.kind === "local"
-          ? await api.localOpen(src.shell, null, size.cols, size.rows, out)
+          ? await openLocalShell(src.shell)
           : src?.kind === "ssh"
             ? await api.sshOpenShell(src.connId, size.cols, size.rows, out, log)
             : telnet
@@ -1428,7 +1474,7 @@
                 ? await api.sshOpenShell(tab.connId!, size.cols, size.rows, out, log)
                 : tab.kind === "serial" && tab.serial
                   ? await api.serialOpen(tab.serial, out, log)
-                  : await api.localOpen(tab.shell, null, size.cols, size.rows, out);
+                  : await openLocalShell(tab.shell);
       if (!live()) {
         api.termClose(id).catch(() => {});
         return;

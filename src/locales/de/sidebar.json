@@ -149,8 +149,8 @@
     "other": "Projekte, {count} wartet"
   },
   "sidebar.filter": "Filtern",
-  "sidebar.filterProjects": "Nach Tab, Agent oder Status filtern",
-  "sidebar.tabList": "Tabs und Agenten",
+  "sidebar.filterProjects": "Nach Projekt, Tab, Agent oder Status filtern",
+  "sidebar.tabList": "Projekte und Agenten",
   "sidebar.waitingForYou": "Wartet auf dich · {count}",
   "sidebar.waitingMore": "+{count} weitere",
   "sidebar.waitingElsewhere": "+{count} in anderen Fenstern",
@@ -170,5 +170,11 @@
   "sidebar.noTabMatch": "Keine passenden Tabs.",
   "sidebar.show": "Anzeigen",
   "sidebar.muteAgent": "Agent-Benachrichtigungen stummschalten",
-  "sidebar.muted": "Agent-Benachrichtigungen stumm"
+  "sidebar.muted": "Agent-Benachrichtigungen stumm",
+  "sidebar.newTabHere": "Neuer Tab in diesem Ordner",
+  "sidebar.other": "Andere",
+  "sidebar.tabMeta": "Tab: {title}",
+  "sidebar.onBranch": "Branch {name}",
+  "sidebar.detachedAt": "Losgelöster HEAD bei {name}",
+  "sidebar.cwdHint": "Lokale Terminals werden nach Ordner gruppiert, sobald die Shell ihn meldet (Shell-Integration)."
 }

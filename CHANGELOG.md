@@ -6,126 +6,126 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [0.9.22]
 
-### Bildirimler
+### Notifications
 
-- Arka planda biten aktarımlar artık dosya başına bildirim göndermez. Kuyruk boşalınca tek bildirim gelir: tek aktarımda dosya adı, fazlasında “N aktarım tamamlandı”. Art arda gelen hatalar tek uyarıda ve tek bildirimde toplanır. Geçmiş’e her toplu iş için tek kayıt eklenir.
-- Birkaç saniye içinde art arda gelen bağlantı kopması, komut bitti ve zil bildirimleri tek bildirimde birleşir (“3 bağlantı koptu”, “3 sekmede komut tamamlandı”, “3 sekmede zil çaldı”).
-- Aynı anda kopan bağlantılar tek hata uyarısında listelenir. Yeniden bağlanan bağlantı listeden çıkar. Bağlantı yeniden kurulunca FTP, S3, WebDAV, RDP ve VNC hata uyarıları kapanır.
-- FTP, RDP ve VNC bağlantılarının kopması da SSH gibi masaüstü bildirimi gönderir. X11 uyarısı her yeniden bağlanmada değil, uygulama açıkken profil başına bir kez gösterilir. Başlatılamayan kayıtlı tüneller tek uyarıda toplanır.
-- Durum çubuğu, bağlantı paneli, komut paleti, bildirim ayarları ve güncelleme uyarısı artık yalnızca SSH’den söz etmez; güncelleme uyarısı tüm açık bağlantıları sayar. SCP hataları “SFTP hatası” yerine “SCP hatası” olarak gösterilir.
+- Transfers that finish in the background no longer send one notification per file. A single notification arrives when the queue empties: the file name for one transfer, "N transfers completed" for more. Errors that come one after another are collected into one toast and one notification. History gets one entry per batch.
+- Connection lost, command finished and bell notifications that arrive within a few seconds of each other are merged into one notification ("3 connections lost", "Command finished in 3 tabs", "Bell in 3 tabs").
+- Connections that drop at the same time are listed in one error toast. A connection that reconnects is removed from the list. FTP, S3, WebDAV, RDP and VNC error toasts close once the connection is re-established.
+- Dropped FTP, RDP and VNC connections now send a desktop notification too, like SSH. The X11 warning is shown once per profile while the app is open, not on every reconnect. Saved tunnels that fail to start are collected into one warning.
+- The status bar, connections panel, command palette, notification settings and update warning no longer refer only to SSH; the update warning counts all open connections. SCP errors are shown as "SCP error" instead of "SFTP error".
 
 ### Terminal
 
-- Sekme menüsündeki yeni “Bana bildir” alt menüsü yeni çıktı gelince, çıktı 30 sn durunca veya komut bitince bildirir. Seçimler yalnızca o oturum için geçerlidir ve kaydedilmez. Komutun bitişi OSC 133 destekleyen kabuklarda kesin olarak, diğerlerinde çıktının durmasıyla algılanır.
-- 2 sn içinde 5 kereden fazla çalan zil, sekme 10 sn sessiz kalana kadar susturulur. Yeni “Zil çalınca görev çubuğunu yanıp söndür” ayarı pencere arka plandayken görev çubuğu düğmesini yanıp söndürür.
-- SSH profillerinde yeni “Terminal klasörünü otomatik izle” seçeneği bağlandıktan sonra kabuğa klasörünü bildiren tek satırlık bir komut yazar (OSC 7), dosya paneli de klasörü izler. bash, zsh ve fish desteklenir; komut `set -u` altında hata vermez.
+- The new "Notify me" submenu in the tab menu notifies when new output arrives, when output stops for 30 s, or when the command finishes. The choices apply only to that session and are not saved. The end of a command is detected exactly in shells that support OSC 133, and by output stopping in others.
+- A bell that rings more than 5 times within 2 s is muted until the tab has been quiet for 10 s. The new "Flash taskbar on bell" setting flashes the taskbar button while the window is in the background.
+- The new "Follow the terminal folder automatically" option in SSH profiles types a one-line command into the shell after connecting that makes it report its folder (OSC 7), and the file panel follows that folder. bash, zsh and fish are supported; the command does not fail under `set -u`.
 
-### Dosya aktarımı
+### File transfer
 
-- Veri kaybı düzeltmesi: WebDAV’da bir klasörü taşımak klasörü tek dosya gibi indirip ardından sunucudaki klasörü silebiliyordu. S3 ve WebDAV klasör aktaramadığı için klasörler artık tek uyarıyla atlanır ve “Klasör yükle” bu protokollerde gizlenir.
-- Veri kaybı düzeltmesi: Var olan bir dosyanın üzerine FTP yüklemesi iptal edilir veya başarısız olursa sunucudaki dosya artık silinmez. Yüklemeleri geçici adla saklayan sunucularda özgün dosya korunur.
-- FTP’de kopan aktarım oturumları otomatik olarak yeniden denenir ve kaldığı yerden sürer. “Çok fazla bağlantı” yanıtı da yeniden denenir. İndirilen dosyalar sunucudaki değiştirilme zamanını korur, böylece “daha yeniyse” kuralı her şeyi yeniden indirmez.
-- FTP’de listelenen boyuttan az veri gelirse indirme başarısız sayılır, yeniden denenir ve kaldığı yerden sürer; büyüyen dosyalar (ör. günlükler) etkilenmez. Klasör indirmede sembolik bağlar atlanmak yerine izlenir; döngü oluşturan veya kırık bağlar atlanıp bildirilir.
-- FTP’de sunucu MDTM desteklemese de boyutu bilinen indirmeler duraklatılıp sürdürülebilir. Boyutu bilinmeyen dosyada duraklatma reddedilir ve indirme sürer; önceden duraklamış görünüp baştan başlıyordu.
-- S3 ve WebDAV hataları FTP/SFTP ile aynı açıklamaları kullanır (erişim reddedildi, bulunamadı, kilitli, sunucu meşgul, yer yok). Geçici hatalar ve bağlantı kopmaları otomatik olarak yeniden denenir. 60 sn boyunca veri akmayan indirme ve yüklemeler kesilip yeniden denenir; gövdesi gönderilmiş bir yükleme için sunucunun yanıtı 10 dakikaya kadar beklenir. Aktarım hız sınırları artık S3 ve WebDAV’da da uygulanır.
-- Zayıf ETag (`W/"…"`) bildiren WebDAV sunucularında kaydetme ve üzerine yazan yüklemeler artık her seferinde çakışma hatası vermez.
-- Bağlantı koptuğunda süren S3 ve WebDAV aktarımları duraklatılır ve yeniden bağlanınca baştan başlar. Bu protokollerde “Kaldığı yerden sürdür” kuralı seçiliyse uygulama sessizce üzerine yazmak yerine sorar.
+- Data loss fix: moving a folder over WebDAV could download the folder as a single file and then delete the folder on the server. Because S3 and WebDAV cannot transfer folders, folders are now skipped with one warning and "Upload folder" is hidden for these protocols.
+- Data loss fix: if an FTP upload over an existing file is cancelled or fails, the file on the server is no longer deleted. On servers that store uploads under a temporary name, the original file is kept.
+- Dropped FTP transfer sessions are retried automatically and resume where they left off. "Too many connections" replies are retried too. Downloaded files keep the server's modification time, so the "if newer" rule no longer downloads everything again.
+- Over FTP, a download that receives less data than the listed size counts as failed, is retried and resumes where it left off; growing files (e.g. logs) are not affected. Folder downloads follow symbolic links instead of skipping them; links that form a loop or are broken are skipped and reported.
+- Over FTP, downloads of known size can be paused and resumed even if the server does not support MDTM. For a file of unknown size, pausing is refused and the download continues; before, it looked paused but started over.
+- S3 and WebDAV errors use the same descriptions as FTP/SFTP (access denied, not found, locked, server busy, no space). Transient errors and dropped connections are retried automatically. Downloads and uploads with no data flowing for 60 s are aborted and retried; for an upload whose body has been sent, the server's response is awaited for up to 10 minutes. Transfer speed limits now apply to S3 and WebDAV too.
+- On WebDAV servers that report weak ETags (`W/"…"`), saving and overwriting uploads no longer fail with a conflict error every time.
+- S3 and WebDAV transfers running when the connection drops are paused and start over after reconnecting. If the "Resume" rule is selected for these protocols, the app asks instead of silently overwriting.
 
-### Aktarım listesi
+### Transfer list
 
-- Başlıkta onaylı “Tümünü iptal et” ve iş bitince “Bitenleri temizle” düğmeleri bulunur. Bir satırda `Ctrl+A` listelenen tüm aktarımları seçer.
-- Genel ilerleme çubuğu liste açıkken de görünür ve başlıkta “x/N tamamlandı” sayacı gösterilir. Sırada bekleyen dosyaların bilinen boyutları genel ilerlemeye baştan katılır.
-- Liste en fazla 300 satır gösterir; kalanlar için filtre veya arama önerilir. Aktarım kaydı kırpılırken önce eski tamamlanmış işler silinir, hatalar korunur.
-- Hız sınırı kayıtlıysa durum çubuğundaki düğme sınırı uygulama yeniden başlatılana kadar duraklatır. Kayıtlı değerler değişmez.
-- Profillerde eşzamanlı aktarım sayısı (1–10) sunucu başına ayarlanabilir; FTP klasör indirmeleri de bu sınıra uyar. Boş bırakılırsa uygulama ayarı kullanılır.
+- The header has a "Cancel all" button with confirmation and, once the work is done, a "Clear finished" button. `Ctrl+A` on a row selects all listed transfers.
+- The overall progress bar is visible while the list is open too, and the header shows an "x/N completed" counter. Known sizes of queued files count toward overall progress from the start.
+- The list shows at most 300 rows; for the rest, a filter or search is suggested. When the transfer log is trimmed, old completed jobs are removed first and errors are kept.
+- When a speed limit is saved, the status bar button pauses the limit until the app restarts. Saved values do not change.
+- The number of concurrent transfers (1–10) can be set per server in profiles; FTP folder downloads respect this limit too. If left empty, the app setting is used.
 
-### Dosya yöneticisi
+### File manager
 
-- Toplu silme, taşıma, kopyalama ve izin/sahip değiştirme hataları tek uyarıda toplanır (“M öğeden N tanesi başarısız”). Birden fazla öğe sorunsuz işlenince kısa bir başarı mesajı gösterilir.
-- Yeni çakışma kuralları: “Boyut farklıysa üzerine yaz” ve “Boyut farklı veya kaynak daha yeniyse üzerine yaz”. Boyutu veya tarihi bilinmeyen dosya farklı ya da daha yeni sayılmaz. İndirmeler ve yüklemeler için ayrı varsayılan kural seçilebilir; eski ayar ikisine de aktarılır.
-- Çakışma sorusunu `Esc` veya X ile kapatmak bu öğeyi ve kalan tüm çakışmaları atlar; başka çakışma varsa pencere bunu belirtir.
-- Eşitleme önizlemesinde “Hariç tut” alanı adlara veya `*`/`?` kalıplarına göre öğeleri atlar. Hariç tutulan öğeler ne kopyalanır ne silinir. Hedefte silinecek öğeler artık uygulama içi pencerede sayı ve ilk 50 yolla listelenir.
-- Yerel panelde kopyalama ve taşıma “Kopyalanıyor… n/m” ilerlemesi ve Durdur düğmesiyle gösterilir.
-- Windows’ta uzak dosyalar Gezgin’e sürüklendiğinde iki kez kopyalanmaz. Gezgin dosya listesini hemen alır ve dosyaları indirilirken okur. Kuyruğun yeniden deneme, sürdürme ve hız sınırı özellikleri korunur. Gezgin’de iptal edilen, duraklatılan veya bağlantısı kopan bir bırakma Gezgin’i bekletmeden sonlanır ve kalan indirmeler durdurulur.
-- Harici düzenleyici artık FTP/FTPS, WebDAV ve S3’te de kullanılabilir (UTF-8 metin, en fazla 5 MiB). Yüklemeden önce dosyanın sunucuda değişip değişmediği denetlenir; değiştiyse farklar incelemeye açılır. İkili ve büyük dosyalar yalnızca SFTP’de harici düzenlenebilir.
+- Errors from bulk delete, move, copy and permission/owner changes are collected into one toast ("N of M items failed"). When more than one item is processed without problems, a short success message is shown.
+- New conflict rules: "Overwrite if size differs" and "Overwrite if size differs or source is newer". A file whose size or date is unknown does not count as different or newer. Separate default rules can be chosen for downloads and uploads; the old setting is carried over to both.
+- Closing the conflict prompt with `Esc` or X skips this item and all remaining conflicts; the dialog says so when there are other conflicts.
+- In the sync preview, the "Exclude" field skips items by name or by `*`/`?` patterns. Excluded items are neither copied nor deleted. Items to be deleted on the target are now listed in an in-app dialog with their count and the first 50 paths.
+- Copying and moving in the local panel show "Copying… n/m" progress and a Stop button.
+- On Windows, remote files dragged to Explorer are no longer copied twice. Explorer gets the file list at once and reads the files while they are downloaded. The queue's retry, resume and speed limit features are kept. A drop that is cancelled in Explorer, paused or loses its connection ends without keeping Explorer waiting, and the remaining downloads are stopped.
+- The external editor can now be used over FTP/FTPS, WebDAV and S3 too (UTF-8 text, at most 5 MiB). Before uploading, the app checks whether the file changed on the server; if it did, the differences open for review. Binary and large files can be edited externally only over SFTP.
 
-### Oturumlar ve kimlikler
+### Sessions and identities
 
-- Kullanıcı adı, kimlik doğrulama yöntemi, anahtar ve parola bir kimlik olarak kasada saklanıp oturumlara bağlanabilir. Kimliği düzenlemek bağlı tüm oturumları günceller. “Bağlantıyı kaldır” oturumda bir kopya bırakır. Silinen kimliğin bilgileri onu kullanan oturumlara kopyalanır, böylece oturum bilgisi kaybolmaz.
-- Gruplar için varsayılan kullanıcı adı, kimlik, atlama sunucusu ve KeepAlive aralığı tanımlanabilir (grup menüsü → “Grup varsayılanları…”). Boş bırakılan alanlar en yakın gruptan alınır ve profil penceresinde yer tutucu olarak gösterilir. Kullanıcı adı ve kimlik yalnızca SSH ve RDP oturumlarına devredilir; FTP ve WebDAV’da boş kullanıcı adı anonim girişi ifade etmeye devam eder. Oturum listesi, komut paleti, “ssh komutunu kopyala” ve atlama sunucusu seçimi devralınan kullanıcı adını gösterir. Bir grup kaldırıldığında oturumları gruptan aldıkları değerleri korur.
+- Username, authentication method, key and password can be stored in the vault as an identity and linked to sessions. Editing an identity updates all linked sessions. "Unlink" leaves a copy in the session. When an identity is deleted, its details are copied to the sessions that use it, so no session loses its details.
+- Groups can define a default username, identity, jump host and KeepAlive interval (group menu → "Group defaults…"). Fields left empty are taken from the nearest group and shown as placeholders in the profile dialog. Username and identity are inherited only by SSH and RDP sessions; in FTP and WebDAV an empty username still means anonymous login. The session list, command palette, "Copy ssh command" and the jump host picker show the inherited username. When a group is removed, its sessions keep the values they took from the group.
 
-### Pano geçmişi
+### Clipboard history
 
-- xaxa’da kopyalanan veya yapıştırılan metinler kasa anahtarıyla şifreli olarak yalnızca bu cihazda saklanır ve hiçbir zaman eşitlenmez veya dışa aktarılmaz. Panel durum çubuğundan, komut paletinden veya `Ctrl+Alt+Shift+V` ile açılır. Arama, kaynağa göre süzme, yeniden kopyalama, terminale yapıştırma, komut olarak kaydetme ve sabitleme sunar.
-- En fazla 200 girdi 30 gün, 50 sabitlenmiş girdi süresiz saklanır. Ayarlar → Güvenlik ve Kasa bölümünden kapatılabilir veya temizlenebilir.
-- Parolalar, özel anahtarlar, belirteçler, tek kullanımlık kodlar, komut içindeki kimlik bilgileri, parola istemine yapıştırılan metinler ve parola yöneticilerinin gizli işaretlediği pano içerikleri kaydedilmez. GNOME Wayland’de bu denetim yapılamadığı için başka uygulamalardan yapıştırılan metinler kaydedilmez; uygulama içi kopyalar kaydedilir.
+- Text copied or pasted in xaxa is stored encrypted with the vault key, only on this device, and is never synced or exported. The panel opens from the status bar, the command palette or with `Ctrl+Alt+Shift+V`. It offers search, filtering by source, copying again, pasting into the terminal, saving as a command and pinning.
+- Up to 200 entries are kept for 30 days, and up to 50 pinned entries indefinitely. It can be turned off or cleared in Settings → Security & Vault.
+- Passwords, private keys, tokens, one-time codes, credentials inside commands, text pasted at password prompts and clipboard content that password managers mark as secret are not saved. On GNOME Wayland this check is not possible, so text pasted from other apps is not saved; copies made inside the app are.
 
-### Güvenlik
+### Security
 
-- Profil düzenleyicide kopyalanan TOTP kodu, pano hâlâ aynı kodu tutuyorsa 30 sn sonra panodan silinir.
-- Güvenilmeyen bir dosyadan içe aktarılan grup varsayılanları bu kasadaki bir kimliği kullanamaz. İçe aktarılan sunucular yerel kimlik bilgilerini alamaz.
+- A TOTP code copied in the profile editor is cleared from the clipboard after 30 s if the clipboard still holds the same code.
+- Group defaults imported from an untrusted file cannot use an identity in this vault. Imported servers cannot pick up local credentials.
 
-### Uyumluluk
+### Compatibility
 
-- Kasa daha eski bir sürümle açılıp kaydedilirse hiçbir oturuma bağlı olmayan kimlikler, grup varsayılanları ve kullanıcı adını yalnızca gruptan alan oturumların oturum bilgileri kaybolur. Kimliğe bağlı oturumlar bilgilerin bir kopyasını tuttuğundan eski sürümde de bağlanır, yalnızca bağlantı kaybolur.
+- If the vault is opened and saved with an older version, identities not linked to any session, group defaults, and the session details of sessions that take their username only from a group are lost. Sessions linked to an identity keep a copy of its details, so they still connect in the older version; only the link is lost.
 
 ## [0.9.21]
 
-### Güncellemeler
+### Updates
 
-- Bir güncelleme indirilirken, indirildikten sonra veya kurulduktan sonra yapılan denetim artık sunucuya da sorar. Sonradan yayımlanan sürüm yeniden başlatmadan bulunur.
-- İndirilmiş ama kurulmamış paketin yerini daha yeni sürüm alır. Arka planda indirme açıksa yeni sürüm indirilir. Süren indirme kesilmez, denetim indirme bitince yapılır.
-- Güncelleme kurulduktan sonra daha yeni bir sürüm çıktıysa pencere ve Ayarlar bu sürümün yeniden başlattıktan sonra sunulacağını belirtir.
-- Güncelleme penceresindeki metin pencere kenarından taşmaz, alt satıra geçer. Sürüm notları Markdown işaretleri olmadan gösterilir ve uzun bağlantılar bölünür. İndirme çubuğu temaya uyar.
+- A check made while an update is downloading, after it has been downloaded or after it has been installed now also asks the server. A version published later is found without restarting.
+- A downloaded but not yet installed package is replaced by a newer version. If background downloading is on, the new version is downloaded. A download in progress is not interrupted; the check runs when the download finishes.
+- If a newer version came out after an update was installed, the dialog and Settings say that this version will be offered after restarting.
+- Text in the update dialog wraps instead of running past the dialog edge. Release notes are shown without Markdown markup and long links are broken. The download bar follows the theme.
 
-### Bağlantılar
+### Connections
 
-- Sunucu istatistiklerinde dinlenen portların `-L` düğmesi, 1024 altındaki bir portu (ör. 80, 443) yerelde dinleme izni yoksa port + 8000 üzerinde açar (80 → 8080, 443 → 8443). Düğme kullanılan yerel adresi gösterir. Port kullanımda gibi diğer hatalar eskisi gibi bildirilir.
+- In server stats, the `-L` button of listening ports opens a port below 1024 (e.g. 80, 443) on port + 8000 when there is no permission to listen on it locally (80 → 8080, 443 → 8443). The button shows the local address used. Other errors, such as port in use, are reported as before.
 
-### Dosya sürümleri
+### File versions
 
-- Yerleşik veya harici düzenleyicide kaydedilen uzak dosyaların önceki içeriği saklanır. Her düzenleme oturumu Geçmiş’te “Dosya düzenlendi” kaydı olarak, eklenen ve silinen satır sayısıyla görünür.
-- Geri yükle, sunucudaki güncel dosyayı geri dönülecek sürümle yan yana karşılaştırır. Dosya sonradan başka biri tarafından değiştirildiyse, silindiyse, ikili dosyaya dönüştüyse, oturum başka bir sunucuyu gösteriyorsa veya yalnızca satır sonları farklıysa bu belirtilir. Geri yükleme de Geçmiş’e eklenir ve geri alınabilir.
-- Sürümler kasa anahtarıyla şifreli olarak yalnızca bu cihazda 30 gün saklanır. Ayarlar → Dosyalar ve Aktarımlar → Dosya sürümleri bölümünden kapatılabilir veya temizlenebilir.
+- The previous content of remote files saved in the built-in or external editor is kept. Each editing session appears in History as a "File edited" entry with the number of added and removed lines.
+- Restore compares the current file on the server side by side with the version to go back to. It says so if the file has since been changed by someone else, deleted or turned into a binary file, if the session points to another server, or if only line endings differ. Restores are added to History too and can be undone.
+- Versions are stored encrypted with the vault key, only on this device, for 30 days. They can be turned off or cleared in Settings → Files & Transfers → File versions.
 
-### Geçmiş
+### History
 
-- Geçmiş’teki her geri yükleme (sekme, ayar, oturum, oturum düzenlemesi, kod parçası, grup) önce neyin değişeceğini gösterip onay ister. Parola ve anahtar değerleri gösterilmez.
-- Farklar yan yana gösterilir ve 500 satır sınırı kaldırıldı. Değişmemiş satırlar daraltılır.
+- Every restore in History (tab, setting, session, session edit, snippet, group) first shows what will change and asks for confirmation. Password and key values are not shown.
+- Differences are shown side by side, and the 500-line limit was removed. Unchanged lines are collapsed.
 
-### Dosya yöneticisi
+### File manager
 
-- Bir klasörü Enter ile açtıktan hemen sonra filtrelemek için yazılan harfler artık kaybolmaz. Yazılan metin yeni klasör yüklenince ona uygulanır.
-- Yerleşik düzenleyici artık CRLF satır sonlarını ve BOM’u korur. Önceden her kayıt dosyayı LF’ye çeviriyordu.
-- FTP, S3 ve sudo ile kaydetmeden önce dosyanın sunucuda değişip değişmediği denetlenir. Değiştiyse iptal, yeniden yükleme veya üzerine yazma seçilebilir.
-- Harici düzenleyiciyle (SFTP) düzenlenen dosya sunucuda değiştiyse artık sessizce üzerine yazılmaz. Otomatik yükleme durur ve farklar incelemeye açılır. İkili dosyalarda üzerine yazmak veya düzenlemeyi bitirmek seçilebilir.
-- Yeni “Uzak dosyalar için düzenleyici” ayarı çift tıklama ve Enter’ın dosyayı yerleşik düzenleyicide mi, harici düzenleyicide mi açacağını belirler ya da her seferinde sorar. Yerleşik düzenleyicideki “Harici düzenleyicide aç” düğmesi kaydedilmemiş değişiklikleri sorar.
+- Letters typed to filter right after opening a folder with Enter are no longer lost. The typed text is applied to the new folder once it has loaded.
+- The built-in editor now keeps CRLF line endings and the BOM. Before, every save converted the file to LF.
+- Before saving over FTP, S3 and with sudo, the app checks whether the file changed on the server. If it did, you can cancel, reload or overwrite.
+- A file edited in the external editor (SFTP) that changed on the server is no longer silently overwritten. Automatic upload stops and the differences open for review. For binary files you can choose to overwrite or to finish editing.
+- The new "Open remote files with" setting decides whether double-click and Enter open the file in the built-in or the external editor, or ask every time. The "Open in external editor" button in the built-in editor asks about unsaved changes.
 
 ## [0.9.20]
 
-### Dosya aktarımı
+### File transfer
 
-- Eşitleme önizlemesinde alt klasörleri yerelden uzağa veya uzaktan yerele karşılaştırabilirsiniz. SFTP’de hedefteki fazla öğeleri silmek ayrıca onay gerektirir.
-- SFTP ve FTP/FTPS aktarımından sonra SHA-256 değerlerini karşılaştırabilirsiniz. Sunucuda SFTP için `sha256sum` veya `shasum`, FTP için SHA-256 destekli `HASH` gerekir.
-- Kayıtlı profillerin yarım kalan aktarımları yeniden açılışta onayla kuyruğa alınır. Yüklemeler baştan başlar. Taşımanın silme adımı geri yüklenmez.
-- SSH profillerinde 64 MiB ve üzeri tek dosya yüklemeleri için bir, iki veya dört SFTP kanalı seçilebilir. Varsayılan tek kanaldır. Yarım kalan dosyalar tek kanalla devam eder.
-- SFTP’de sunucu destekliyorsa dosya değiştirilmeden önce `fsync` çağrılır. Uyumluluk modu daha küçük paketler ve tek kanal kullanır. Yerel ve SFTP kopyalarında güvenli göreli sembolik bağlar isteğe bağlı korunur.
-- SFTP ve WebDAV boş alanı gösterebilir. WebDAV, destekleyen sunucularda ETag denetimi ve değişiklik zamanı aktarımı yapar. Nextcloud’da büyük yeni dosyalar parçalar halinde yüklenir. Taşıma sırasında yeni oluşan hedefin üzerine yazılmaz.
-- S3 geçici hatalarda yeniden dener, toplu siler ve büyük dosyaları parçalı yükleyip kopyalar. HTTPS kullanan kayıtlı profillerde yerel AWS kimlik bilgileri onayla kullanılabilir.
-- S3 liste sınırı, uzak aramada kesilen sonuçlar ve SFTP’de işlenemeyen dosya adları bildirilir. FTP profillerinde Latin-1 seçilebilir.
+- In the sync preview you can compare subfolders from local to remote or from remote to local. Over SFTP, deleting extra items on the target needs a separate confirmation.
+- After SFTP and FTP/FTPS transfers you can compare SHA-256 values. The server needs `sha256sum` or `shasum` for SFTP, and `HASH` with SHA-256 support for FTP.
+- Unfinished transfers of saved profiles are queued again on the next launch after confirmation. Uploads start over. The delete step of a move is not restored.
+- In SSH profiles, one, two or four SFTP channels can be chosen for single-file uploads of 64 MiB and larger. The default is one channel. Unfinished files continue with one channel.
+- Over SFTP, `fsync` is called before a file is replaced if the server supports it. Compatibility mode uses smaller packets and one channel. Local and SFTP copies can optionally keep safe relative symbolic links.
+- SFTP and WebDAV can show free space. WebDAV checks ETags and transfers modification times on servers that support it. On Nextcloud, large new files are uploaded in chunks. A target created during a move is not overwritten.
+- S3 retries on transient errors, deletes in bulk, and uploads and copies large files in parts. Saved profiles that use HTTPS can use local AWS credentials after confirmation.
+- The S3 listing limit, remote search results that were cut off and file names that SFTP cannot handle are reported. FTP profiles can select Latin-1.
 
-### Terminal ve bağlantılar
+### Terminal and connections
 
-- Yerel ve SSH terminallerinde ZMODEM isteği algılanır. Aktarım için düğmeye basıp tek dosya seçmeniz gerekir. CRC-16 kullanılır, 4 GiB altındaki dosyalar desteklenir. İndirme mevcut dosyayı değiştirmez.
+- ZMODEM requests are detected in local and SSH terminals. To transfer, press the button and choose a single file. CRC-16 is used and files under 4 GiB are supported. A download does not replace an existing file.
 
-- OSC 133 kullanan kabuklarda `Ctrl+Shift+Up` ve `Ctrl+Shift+Down` komutlar arasında geçiş yapar. Son komutun çıktısı kopyalanabilir ve başarısız komutlar işaretlenir.
-- Sekmeler OSC 9;4 ilerlemesini gösterir. OSC 9 ve 777 bildirimleri, Unicode grafemleri, Sixel ve iTerm2 görüntüleri isteğe bağlıdır. Mod 2031 destekleyen uygulamalar tema değişimini alabilir.
-- Komut taslağını seçili sekmelere veya profil etiketine göre gönderebilirsiniz. Kaydırma geçmişi isteğe bağlı olarak yerelde şifreli saklanır.
-- SSH sekmesi aynı bağlantıda çoğaltılabilir. Sunucu sertifikaları `known_hosts` yetkililerine göre doğrulanır. Anahtar değişim yöntemi araç çubuğunda görünür. Yönlendirilen SSH ajanında her imza için onay gerekir.
-- OpenSSH ile yerel FIDO2 anahtarları üretilebilir. Bağlantıda kullanmak için anahtarı SSH ajanına yükleyin.
-- Tünellerde canlı trafik sayaçları bulunur. Dinamik yönlendirme SOCKS5 ve HTTP CONNECT kabul eder.
-- Seri bağlantılarda özel baud, Linux by-id yolları, yeniden bağlanma, onaltılık görünüm, satır sonu seçimi, yerel yankı ve hat denetimleri eklendi. Linux ve Windows’ta Mark/Space paritesi seçilebilir.
-- Telnet profillerinde TTYPE, NEW-ENVIRON USER ve RFC 2217 ayarlanabilir. AYT, IP ve BRK komutlarına terminal menüsünden erişilir.
+- In shells that use OSC 133, `Ctrl+Shift+Up` and `Ctrl+Shift+Down` move between commands. The output of the last command can be copied, and failed commands are marked.
+- Tabs show OSC 9;4 progress. OSC 9 and 777 notifications, Unicode graphemes, Sixel and iTerm2 images are optional. Apps that support mode 2031 can receive theme changes.
+- A command draft can be sent to selected tabs or by profile tag. Scrollback can optionally be stored locally, encrypted.
+- An SSH tab can be duplicated on the same connection. Server certificates are verified against `known_hosts` authorities. The key exchange method is shown in the toolbar. A forwarded SSH agent needs confirmation for every signature.
+- Local FIDO2 keys can be generated with OpenSSH. To use one for connecting, load the key into the SSH agent.
+- Tunnels have live traffic counters. Dynamic forwarding accepts SOCKS5 and HTTP CONNECT.
+- Serial connections gain custom baud rates, Linux by-id paths, reconnecting, a hex view, line ending choice, local echo and line controls. Mark/Space parity can be selected on Linux and Windows.
+- Telnet profiles can set TTYPE, NEW-ENVIRON USER and RFC 2217. AYT, IP and BRK commands are available from the terminal menu.
 
 ## [0.9.19]
 

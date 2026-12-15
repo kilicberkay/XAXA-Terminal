@@ -43,7 +43,7 @@
   "status.agent.working": "Bekerja",
   "status.agent.done": "Selesai",
   "status.agent.error": "Galat",
-  "status.agent.idle": "Siaga",
+  "status.agent.idle": "Siap",
   "status.agentKind.permission": "Perlu izin",
   "status.agentKind.question": "Ada pertanyaan",
   "status.agentKind.auth": "Perlu masuk",

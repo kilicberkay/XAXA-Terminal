@@ -51,7 +51,7 @@
   "status.agent.working": "Trabajando",
   "status.agent.done": "Terminado",
   "status.agent.error": "Error",
-  "status.agent.idle": "Inactivo",
+  "status.agent.idle": "Listo",
   "status.agentKind.permission": "Pide aprobación",
   "status.agentKind.question": "Tiene una duda",
   "status.agentKind.auth": "Pide sesión",

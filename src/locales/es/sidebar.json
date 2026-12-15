@@ -156,8 +156,8 @@
     "other": "Proyectos, {count} esperando"
   },
   "sidebar.filter": "Filtrar",
-  "sidebar.filterProjects": "Filtrar por pestaña, agente o estado",
-  "sidebar.tabList": "Pestañas y agentes",
+  "sidebar.filterProjects": "Filtrar por proyecto, pestaña, agente o estado",
+  "sidebar.tabList": "Proyectos y agentes",
   "sidebar.waitingForYou": "Te esperan · {count}",
   "sidebar.waitingMore": "+{count} más",
   "sidebar.waitingElsewhere": "+{count} en otras ventanas",
@@ -179,5 +179,11 @@
   "sidebar.noTabMatch": "No hay pestañas coincidentes.",
   "sidebar.show": "Mostrar",
   "sidebar.muteAgent": "Silenciar notificaciones del agente",
-  "sidebar.muted": "Notificaciones del agente silenciadas"
+  "sidebar.muted": "Notificaciones del agente silenciadas",
+  "sidebar.newTabHere": "Nueva pestaña en esta carpeta",
+  "sidebar.other": "Otros",
+  "sidebar.tabMeta": "Pestaña: {title}",
+  "sidebar.onBranch": "En la rama {name}",
+  "sidebar.detachedAt": "HEAD separado en {name}",
+  "sidebar.cwdHint": "Los terminales locales se agrupan por carpeta cuando el shell la informa (integración del shell)."
 }

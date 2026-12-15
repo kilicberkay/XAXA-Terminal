@@ -177,8 +177,8 @@
     "other": "المشاريع، بانتظارك: {count}"
   },
   "sidebar.filter": "تصفية",
-  "sidebar.filterProjects": "التصفية حسب علامة التبويب أو الوكيل أو الحالة",
-  "sidebar.tabList": "علامات التبويب والوكلاء",
+  "sidebar.filterProjects": "التصفية حسب المشروع أو علامة التبويب أو الوكيل أو الحالة",
+  "sidebar.tabList": "المشاريع والوكلاء",
   "sidebar.waitingForYou": "بانتظارك · {count}",
   "sidebar.waitingMore": "+{count} أخرى",
   "sidebar.waitingElsewhere": "+{count} في نوافذ أخرى",
@@ -196,5 +196,11 @@
   "sidebar.noTabMatch": "لا توجد علامات تبويب مطابقة.",
   "sidebar.show": "إظهار",
   "sidebar.muteAgent": "كتم إشعارات الوكيل",
-  "sidebar.muted": "إشعارات الوكيل مكتومة"
+  "sidebar.muted": "إشعارات الوكيل مكتومة",
+  "sidebar.newTabHere": "علامة تبويب جديدة في هذا المجلد",
+  "sidebar.other": "أخرى",
+  "sidebar.tabMeta": "علامة التبويب: {title}",
+  "sidebar.onBranch": "على الفرع {name}",
+  "sidebar.detachedAt": "HEAD منفصل عند {name}",
+  "sidebar.cwdHint": "تُجمَّع الطرفيات المحلية حسب المجلد بمجرد أن تُبلغ الصدفة عنه (تكامل الصدفة)."
 }
