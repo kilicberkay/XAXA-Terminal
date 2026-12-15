@@ -96,6 +96,14 @@ describe("looksSecret", () => {
     ["alice@host:~$ ", false],
     ["password_reset.sh --help", false],
   ])("password prompt %j → %s", (line, prompt) => expect(c.PASSWORD_PROMPT.test(line)).toBe(prompt));
+
+  it("checks a long single-word text in linear time", () => {
+    // The unbounded scheme pattern took over half a second here (several on CI)
+    vi.useRealTimers();
+    const start = performance.now();
+    expect(c.looksSecret("aB3+".repeat(16 * 1024))).toBe(false);
+    expect(performance.now() - start).toBeLessThan(250);
+  });
 });
 
 describe("recording", () => {

@@ -30,9 +30,12 @@ const TOKEN =
   /(?:^|[^A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|xox[a-z]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}|sk-[A-Za-z0-9_-]{20,})/;
 const JWT = /(?:^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/;
 const OTP = /^\s*\d{6,8}\s*$/;
-/** A credential inside a command or config: PASSWORD=…, "api_key": "…", scheme://user:pass@host, Authorization: Bearer … */
+/**
+ * A credential inside a command or config: PASSWORD=…, "api_key": "…", scheme://user:pass@host, Authorization: Bearer ….
+ * The scheme is capped at 32 characters: unbounded, a long single word (a base64 line) backtracked quadratically.
+ */
 const CREDENTIAL =
-  /(?:pass(?:word|wd|phrase)?|secret|token|api_?key|access_?key)(?:_[A-Za-z0-9]+)*["']?\s*[=:]\s*["']?[^\s"'$<{]{6,}|[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/i;
+  /(?:pass(?:word|wd|phrase)?|secret|token|api_?key|access_?key)(?:_[A-Za-z0-9]+)*["']?\s*[=:]\s*["']?[^\s"'$<{]{6,}|[a-z][a-z0-9+.-]{0,31}:\/\/[^\s/:@]+:[^\s/@]+@/i;
 const AUTH_HEADER = /\b(?:Bearer|Basic) (?=\S*\d)[A-Za-z0-9._~+/=-]{12,}/;
 /** URLs, paths and SSH host key fingerprints are left alone however random their parts look */
 const URL_OR_PATH = /^(?:[a-z][a-z0-9+.-]*:\/\/|[~.]?\/|[A-Za-z]:\\|\\\\|SHA256:|MD5:)/i;
