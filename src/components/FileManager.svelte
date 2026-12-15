@@ -578,7 +578,7 @@
           ...(s.kind === "file" && s.size != null && { total: s.size }),
           ...(protocol === "webdav" && direction === "upload" && { etag: dst && d.name === s.name ? etags[dst.path] : "" }),
           protocol,
-          ...(isFtp ? { ftp: true, policy: inner ?? "overwrite" } : { policy: inner }),
+          policy: isFtp ? inner ?? "overwrite" : inner,
           ...(skipped > 0 && !batchJob && { skippedByPolicy: skipped }),
         },
         () => {
@@ -686,7 +686,7 @@
         id,
         items: entries.map((source) => {
           const { path, name } = source;
-          return { source, transfer: enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, protocol, ...(isFtp && { ftp: true }) }) };
+          return { source, transfer: enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, protocol }) };
         }),
       };
     } catch (e) {
@@ -772,7 +772,7 @@
       fetching.push({
         id,
         transfers: entries.map(({ path, name }) =>
-          enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, protocol, ...(isFtp && { ftp: true }) })),
+          enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, protocol })),
       });
     } catch (e) {
       toast(errorText(e), "error");
@@ -1005,7 +1005,7 @@
           else await api.fsMkdir(row.to);
         } else {
           enqueue({ connId, protocol, direction: mirrorUpload ? "upload" : "download", from: row.from,
-            to: row.to, name: baseName(row.to), ftp: isFtp, ...(row.src?.kind === "file" && { total: row.src.size }),
+            to: row.to, name: baseName(row.to), ...(row.src?.kind === "file" && { total: row.src.size }),
             ...(mirrorUpload && protocol === "webdav" && { etag: row.etag }) }, refresh);
         }
       }

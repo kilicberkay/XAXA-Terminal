@@ -152,7 +152,7 @@ export function errorReport(t: Transfer): string {
     `Direction: ${t.direction}`,
     `From: ${t.from}`,
     `To: ${t.to}`,
-    `Protocol: ${t.protocol ?? (t.ftp ? "ftp" : "sftp")}`,
+    `Protocol: ${t.protocol ?? "sftp"}`,
     `Status: ${t.status}`,
     `Bytes: ${t.done} / ${t.total}`,
     `Started: ${time(t.startedAt)}`,

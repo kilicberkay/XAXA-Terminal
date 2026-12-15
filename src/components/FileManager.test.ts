@@ -1241,7 +1241,7 @@ describe("FileManager: FTP", () => {
       { connId: "c1", localPath: "/home/me/a.txt", remotePath: "/srv/a.txt", policy: "overwrite", resume: false },
     ]);
     expect(ipc.called("sftp_upload")).toBe(false);
-    expect(transfers.map((t) => [t.name, t.ftp, t.status])).toEqual([["proj", true, "done"], ["a.txt", true, "done"]]);
+    expect(transfers.map((t) => [t.name, t.protocol, t.status])).toEqual([["proj", "ftp", "done"], ["a.txt", "ftp", "done"]]);
   });
 
   it("the Resume button stays off: FTP does not continue a smaller target it did not write itself", async () => {

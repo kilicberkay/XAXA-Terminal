@@ -53,8 +53,6 @@ export interface Transfer {
   resumedDone: number;
   /** Resume from the partial file on the next run (pause, retry, "Resume" rule) */
   resume: boolean;
-  /** FTP transfer: one transfer per connection */
-  ftp?: boolean;
   etag?: string;
   preserveLinks?: boolean;
   /** Remote file protocol for this transfer: read it through protocolOf */
@@ -81,9 +79,8 @@ export interface Transfer {
   parentId?: string;
 }
 
-/** The transfer's protocol: an explicit protocol wins, a bare ftp flag (older callers) means FTP, else SFTP */
-export const protocolOf = (t: Pick<Transfer, "ftp" | "protocol">): NonNullable<Transfer["protocol"]> =>
-  t.protocol ?? (t.ftp ? "ftp" : "sftp");
+/** The transfer's protocol: SFTP unless set (the terminal's uploads and downloads leave it out) */
+export const protocolOf = (t: Pick<Transfer, "protocol">): NonNullable<Transfer["protocol"]> => t.protocol ?? "sftp";
 
 type PendingTransfer = Pick<Transfer, "direction" | "from" | "to" | "policy" | "etag" | "preserveLinks"> & {
   profile: string;
@@ -128,7 +125,7 @@ export function restoreTransfer(item: PendingTransfer, connId: string, dstConnId
   if (direction === "remote" && !dstConnId) return;
   const name = to.split(/[\\/]/).pop() || to;
   // Yeniden başlatmada kaynak silme işlemi tekrarlanmaz. Kullanıcı yolları gözden geçirip aktarımı sürdürür.
-  enqueue({ connId, dstConnId, direction, from, to, name, protocol, policy, etag, preserveLinks: preserveLinks === true, ftp: protocol === "ftp",
+  enqueue({ connId, dstConnId, direction, from, to, name, protocol, policy, etag, preserveLinks: preserveLinks === true,
     resume: direction === "download" && protocol === "sftp" }, undefined, true);
 }
 
@@ -310,7 +307,7 @@ function listenProgress(): Promise<unknown> {
 }
 
 export function enqueue(
-  t: Pick<Transfer, "connId" | "dstConnId" | "direction" | "from" | "to" | "name" | "ftp" | "protocol" | "etag" | "preserveLinks" | "policy" | "skippedByPolicy" | "parentId"> & { resume?: boolean; total?: number },
+  t: Pick<Transfer, "connId" | "dstConnId" | "direction" | "from" | "to" | "name" | "protocol" | "etag" | "preserveLinks" | "policy" | "skippedByPolicy" | "parentId"> & { resume?: boolean; total?: number },
   onDone?: () => void,
   held = false,
 ): Transfer {
@@ -591,8 +588,8 @@ export function retryFailedItems(id: string, rels?: string[]): void {
   if (!picked.length) return;
   const onDone = onFinish.get(t.id);
   for (const { rel } of picked) {
-    const { connId, dstConnId, direction, ftp, protocol, policy } = t;
-    enqueue({ connId, dstConnId, direction, ftp, protocol, policy, from: below(t.from, rel), to: below(t.to, rel), name: rel, preserveLinks: t.preserveLinks, parentId: t.id }, onDone);
+    const { connId, dstConnId, direction, protocol, policy } = t;
+    enqueue({ connId, dstConnId, direction, protocol, policy, from: below(t.from, rel), to: below(t.to, rel), name: rel, preserveLinks: t.preserveLinks, parentId: t.id }, onDone);
   }
   t.retried = (t.retried ?? 0) + picked.length;
   const left = items.filter((i) => !picked.includes(i));
