@@ -1560,6 +1560,27 @@ describe("Sidebar — group defaults", () => {
     expect((within(dlg).getByLabelText("Username") as HTMLInputElement).value).toBe("dev");
   });
 
+  it("removing a group keeps the login, jump host and keepalive its sessions inherited", async () => {
+    credentials.setCredentials({
+      identities: [{ id: "i1", name: "ops", username: "ops", auth: "password" }],
+      groupDefaults: { Üretim: { identityId: "i1", jumpProfileId: "p4", keepaliveSecs: 60 } },
+    });
+    app.profiles[0].username = "";
+    app.profiles[1].username = "";
+    app.profiles[1].keepaliveSecs = 0;
+    render(Sidebar);
+    await fireEvent.contextMenu(header(/^Üretim/));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Remove group" }));
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Remove group" })).getByRole("button", { name: "Remove group" }));
+    await flush();
+    const saves = ipc.argsOf("profile_save").map((a) => a.profile as Record<string, unknown>);
+    expect(saves.map((p) => [p.id, p.group, p.identityId, p.username, p.jumpProfileId, p.keepaliveSecs])).toEqual([
+      ["p1", null, "i1", "ops", "p4", 60],
+      // Its own keepalive stays
+      ["p2", null, "i1", "ops", "p4", 0],
+    ]);
+  });
+
   it("defaults follow a group rename and go with a group removal; groups without defaults make no call", async () => {
     render(Sidebar);
     await fireEvent.contextMenu(header(/^Dev/));
