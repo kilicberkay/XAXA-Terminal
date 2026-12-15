@@ -279,10 +279,7 @@ pub async fn download(
         let mut remaining = size;
         while remaining > 0 {
             if !r.fill().await? {
-                return Err(crate::err!(
-                    "err.scp.error",
-                    error = "Truncated SCP stream"
-                ));
+                return Err(crate::err!("err.scp.error", error = "Truncated SCP stream"));
             }
             let avail = r.buf.len() - r.pos;
             let take = (avail as u64).min(remaining) as usize;
