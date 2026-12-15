@@ -2482,6 +2482,36 @@ describe("startup command", () => {
   });
 });
 
+describe("sidebar state", () => {
+  it("visibility and view are saved and read back on the next start", async () => {
+    expect(a.app.sidebarOpen).toBe(true);
+    expect(a.app.sidebarView).toBe("connections");
+    a.app.sidebarOpen = false;
+    a.app.sidebarView = "projects";
+    a.flushSync();
+    expect(localStorage.getItem("xaxa.sidebarOpen")).toBe("0");
+    expect(localStorage.getItem("xaxa.sidebarView")).toBe("projects");
+    await disposeApp(a);
+    a = await loadApp();
+    expect(a.app.sidebarOpen).toBe(false);
+    expect(a.app.sidebarView).toBe("projects");
+  });
+
+  it("an unknown stored view falls back to Connections", async () => {
+    localStorage.setItem("xaxa.sidebarView", "spaces");
+    await disposeApp(a);
+    a = await loadApp();
+    expect(a.app.sidebarView).toBe("connections");
+  });
+
+  it("showProjects opens the sidebar on Projects", () => {
+    a.app.sidebarOpen = false;
+    a.showProjects();
+    expect(a.app.sidebarOpen).toBe(true);
+    expect(a.app.sidebarView).toBe("projects");
+  });
+});
+
 describe("tab notify state", () => {
   it("closing a tab drops its watches", async () => {
     const { toggleWatch, watching } = await import("./notify");

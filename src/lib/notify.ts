@@ -285,7 +285,7 @@ const agentNotified = (tabId: string, now: number): boolean => now - (agentTabAt
  * could hold command text and would show on a lock screen. Nothing in the foreground, where the pane or its tab is in view.
  */
 export function notifyAgent(tab: Tab, pane: Pane, kind: AgentState): void {
-  if (kind !== "blocked" || !settings.notifyAgent || app.vault !== "unlocked" || inForeground()) return;
+  if (kind !== "blocked" || tab.muted || !settings.notifyAgent || app.vault !== "unlocked" || inForeground()) return;
   const now = Date.now();
   if (now - (lastAgentAt.get(pane.id) ?? -Infinity) < AGENT_COOLDOWN_MS) return;
   const recent = (m: Map<string, number>) => now - (m.get(tab.id) ?? -Infinity) < AGENT_DEDUPE_MS;

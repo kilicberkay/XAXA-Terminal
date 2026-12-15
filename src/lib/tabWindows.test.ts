@@ -257,6 +257,16 @@ describe("hand-off", () => {
     expect(a.app.tabs[0].panes[0]).toMatchObject({ termId: null, exited: true });
   });
 
+  it("waiting agents reported by tab windows add up until the window closes", async () => {
+    await a.io.emit("tab-window-state", { label: "tab-1", live: true, work: 0, waiting: 2 });
+    await a.io.emit("tab-window-state", { label: "tab-2", live: true, work: 0, waiting: 1 });
+    expect(a.otherWaiting()).toBe(3);
+    await a.io.emit("tab-window-state", { label: "tab-1", closed: true });
+    expect(a.otherWaiting()).toBe(1);
+    await a.io.emit("tab-window-destroyed", "tab-2");
+    expect(a.otherWaiting()).toBe(0);
+  });
+
   it("a crashed tab window no longer counts when quitting", async () => {
     await a.io.emit("tab-window-state", { label: "tab-1", live: true, work: 0 });
     expect(a.otherWindows.has("tab-1")).toBe(true);

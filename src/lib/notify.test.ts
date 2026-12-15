@@ -418,6 +418,21 @@ describe("agent notifications", () => {
     }
   });
 
+  it("a muted tab does not notify", async () => {
+    vi.useFakeTimers({ now: 100_000 });
+    try {
+      const { tab, pane } = agentTab("t1", "web-01");
+      tab.muted = true;
+      m.notifyAgent(tab, pane, "blocked");
+      vi.advanceTimersByTime(3_000);
+      await settle();
+      expect(n.send).not.toHaveBeenCalled();
+      expect(w.attention).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("nothing in the foreground, when turned off or while locked; at most once per 5 s per pane", async () => {
     vi.useFakeTimers({ now: 100_000 });
     try {

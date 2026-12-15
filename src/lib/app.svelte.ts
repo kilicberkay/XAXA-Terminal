@@ -1,4 +1,5 @@
 import { tick } from "svelte";
+import { SvelteMap } from "svelte/reactivity";
 import { ask as askDialog, save } from "@tauri-apps/plugin-dialog";
 import { forgetTab, notifyDisconnect } from "./notify";
 import {
@@ -168,6 +169,8 @@ export interface Tab {
   color?: ProfileColor | null;
   /** SFTP/FTP: why the connection last dropped or failed (shown on the disconnected screen) */
   lastError?: string | null;
+  /** Agent notifications are off for this tab (Projects view menu); not saved */
+  muted?: boolean;
 }
 
 /** Pane grid. main: the first pane fills the whole left column, the others stack on the right (cols = 2) */
@@ -262,6 +265,10 @@ function loadRecent(): string[] {
   }
 }
 
+const SIDEBAR_OPEN_KEY = "xaxa.sidebarOpen";
+const SIDEBAR_VIEW_KEY = "xaxa.sidebarView";
+export type SidebarView = "connections" | "projects";
+
 /** loading: waiting for status; setup: no vault (first run); locked/unlocked */
 export type VaultMode = "loading" | "setup" | "locked" | "unlocked";
 
@@ -283,7 +290,8 @@ export const app = $state({
   activeId: null as string | null,
   connections: {} as Record<string, Connection>,
   multiExec: false,
-  sidebarOpen: true,
+  sidebarOpen: readStore(SIDEBAR_OPEN_KEY) !== "0",
+  sidebarView: (readStore(SIDEBAR_VIEW_KEY) === "projects" ? "projects" : "connections") as SidebarView,
   settingsOpen: false,
   /** Profile editor: if profile is null, a new session (can be prefilled with draft) */
   // tabId: tab that opened the dialog; the dialog closes when that tab closes (SVE-02)
@@ -1230,8 +1238,11 @@ async function confirmLive(hasLive: boolean, work = 0, beforeAsk?: () => Promise
 
 let quitting = false;
 
-/** Main window: open tab windows → what quitting would end there (they report it on every change) */
-export const otherWindows = new Map<string, { live: boolean; work: number }>();
+/** Main window: open tab windows → what quitting would end there and their waiting agents (they report it on every change) */
+export const otherWindows = new SvelteMap<string, { live: boolean; work: number; waiting: number }>();
+
+/** Agents waiting in the open tab windows (counted in the main window's Projects badge) */
+export const otherWaiting = (): number => [...otherWindows.values()].reduce((n, w) => n + w.waiting, 0);
 
 /** What closing this window would end: live sessions and pending work (transfers, edits) */
 export const closeCost = (): { live: boolean; work: number } => ({ live: hasLiveTabs(app.tabs), work: pendingWork(null) });
@@ -1933,6 +1944,13 @@ export function focusNextAgent(state: AgentState): boolean {
   return false;
 }
 
+/** Opens the sidebar on the Projects view and moves focus to its filter */
+export function showProjects(): void {
+  app.sidebarOpen = true;
+  app.sidebarView = "projects";
+  void tick().then(() => document.getElementById("projects-filter")?.focus());
+}
+
 /** Where the last agent jump started; jumping back swaps it with the current place, so a second jump back returns */
 let jumpedFrom: { tabId: string; paneId: string } | null = null;
 
@@ -1951,7 +1969,7 @@ export function jumpBack(): boolean {
 }
 
 /** Activates the tab and focuses the pane, bringing it out of a hidden cell or another pane's zoom */
-function revealPane(tab: Tab, pane: Pane): void {
+export function revealPane(tab: Tab, pane: Pane): void {
   app.activeId = tab.id;
   showPane(tab, pane);
   app.focusSeq++;
@@ -3731,6 +3749,12 @@ $effect.root(() => {
   $effect(() => {
     const t = activeTab();
     if (t?.bell) t.bell = false;
+  });
+  // The sidebar's visibility and view survive a restart (tab windows have no sidebar)
+  $effect(() => {
+    if (tabWindow) return;
+    writeStore(SIDEBAR_OPEN_KEY, app.sidebarOpen ? "1" : "0");
+    writeStore(SIDEBAR_VIEW_KEY, app.sidebarView);
   });
   // A finished agent's result counts as seen once its pane has been on screen in the focused window for 1 s
   $effect(() => {

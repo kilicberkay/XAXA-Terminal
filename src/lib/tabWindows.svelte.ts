@@ -9,6 +9,7 @@
 import { emit, emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, onVaultUnlocked } from "./api";
+import { countAgents } from "./agentStatus";
 import {
   adoptTab,
   app,
@@ -63,7 +64,7 @@ interface Moved {
   /** null: the sender kept the tab (the claim came too late) */
   scrollback: Scrollback | null;
 }
-type WindowState = { label: string; closed: true } | { label: string; closed?: false; live: boolean; work: number };
+type WindowState = { label: string; closed: true } | { label: string; closed?: false; live: boolean; work: number; waiting: number };
 
 const label = windowLabel();
 const readyLabels = new Set<string>();
@@ -241,7 +242,7 @@ export function linkWindows(): () => void {
     subs.push(
       listen<WindowState>(STATE, ({ payload: s }) => {
         if (s.closed) otherWindows.delete(s.label);
-        else otherWindows.set(s.label, { live: s.live, work: s.work });
+        else otherWindows.set(s.label, { live: s.live, work: s.work, waiting: s.waiting ?? 0 });
       }),
       // Also when its webview crashed and could not say so
       listen<string>(DESTROYED, ({ payload }) => void otherWindows.delete(payload)),
@@ -258,7 +259,7 @@ export function linkWindows(): () => void {
     stopRoot = $effect.root(() => {
       let sent = "";
       $effect(() => {
-        const cost = closeCost();
+        const cost = { ...closeCost(), waiting: countAgents(app.tabs).blocked };
         const key = JSON.stringify(cost);
         if (key === sent) return;
         sent = key;
