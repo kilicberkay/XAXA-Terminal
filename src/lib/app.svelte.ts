@@ -2158,7 +2158,7 @@ export function markAgentSeen(pane: Pane): void {
   if (pane.agent.source === "command") pane.agent = null;
   const records = agentRecords.get(pane.id);
   if (!records) return;
-  idleRecords(records, ["done", "error"]);
+  idleRecords(records, ["done", "error"], true);
   syncAgent(pane);
 }
 

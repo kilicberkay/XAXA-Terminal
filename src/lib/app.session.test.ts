@@ -990,6 +990,25 @@ describe("agent status (session only)", () => {
     expect(pane.agent).toBeNull();
   });
 
+  it("a repeat of the result the user answered does not bring it back; a different report does", async () => {
+    await unlock();
+    a.openLocal(null);
+    const pane = tab().panes[0];
+    const done = { id: "", state: "done" as const, app: "claude", msg: "Fixed the tests" };
+    a.applyStatusReport(pane, done);
+    a.markAgentSeen(pane);
+    a.applyStatusReport(pane, { ...done });
+    expect(pane.agent).toMatchObject({ state: "idle", app: "claude" });
+    // Another message is news
+    a.applyStatusReport(pane, { ...done, msg: "Fixed the build" });
+    expect(pane.agent).toMatchObject({ state: "done", msg: "Fixed the build" });
+    a.markAgentSeen(pane);
+    // A new turn ends the answered one: the same result after it is shown again
+    a.applyStatusReport(pane, report("working"));
+    a.applyStatusReport(pane, { ...done, msg: "Fixed the build" });
+    expect(pane.agent?.state).toBe("done");
+  });
+
   it("focusNextAgent walks tabs in bar order and panes in order, wrapping; jump back toggles", async () => {
     await unlock();
     a.openLocal(null);
@@ -1123,8 +1142,9 @@ describe("agent status (session only)", () => {
     const p3 = tab().panes[0];
     for (const [i, p] of [p1, p2, p3].entries()) p.termId = `t${i + 1}`;
     a.app.activeId = first.id;
+    // A new turn each time: a repeat of an answered result alone is ignored
     const finish = () => {
-      for (const p of [p1, p2, p3]) a.applyStatusReport(p, { id: "", state: "done", app: "claude" });
+      for (const p of [p1, p2, p3]) for (const state of ["working", "done"] as const) a.applyStatusReport(p, { id: "", state, app: "claude" });
     };
     finish();
     a.sendInput(p1, "\x1b[?1;2c", false);
