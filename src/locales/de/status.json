@@ -51,9 +51,6 @@
   "status.agentKind.permission": "Braucht Freigabe",
   "status.agentKind.question": "Hat eine Frage",
   "status.agentKind.auth": "Braucht Login",
-  "status.agentSource.bell": "per Glocke",
-  "status.agentSource.osc9": "per OSC 9",
-  "status.agentSource.osc777": "per OSC 777",
   "status.agentSource.command": "langer Befehl",
   "status.agentsWaiting": {
     "other": "{count} wartet"

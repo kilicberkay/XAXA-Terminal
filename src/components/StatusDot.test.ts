@@ -80,7 +80,7 @@ describe("StatusDot", () => {
   it("the tooltip adds why it waits and a fallback source, not OSC 7501", () => {
     const tip = (props: Record<string, unknown>) => render(StatusDot, { state: "blocked", ...props }).container.querySelector("[title]")!.getAttribute("title");
     expect(tip({ kind: "permission", source: "osc7501" })).toBe("Waiting · Needs approval");
-    expect(tip({ source: "bell" })).toBe("Waiting · from the bell");
+    expect(tip({ source: "command" })).toBe("Waiting · long command");
     expect(tip({ title: "2 waiting" })).toBe("2 waiting");
   });
 });

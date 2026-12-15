@@ -55,6 +55,7 @@ describe("OSC 7501 parser", () => {
     });
     expect(parseProgramStatus(`state=done:msg=${b64("ok").replace(/=+$/, "")}`)).toMatchObject({ msg: "ok" });
     expect(parseProgramStatus(`state=done:msg=${b64("a\u202eb\u200bc")}`)).toMatchObject({ msg: "abc" });
+    expect(parseProgramStatus(`state=done:msg=${b64("one\u2028two\u2029three")}`)).toMatchObject({ msg: "one two three" });
     const long = parseProgramStatus(`state=done:msg=${b64("ü".repeat(500))}`) as StatusReport;
     expect(Array.from(long.msg!)).toHaveLength(MSG_MAX);
     expect(long.msg!.endsWith("…")).toBe(true);
@@ -69,6 +70,7 @@ describe("OSC 7501 parser", () => {
     expect(parseProgramStatus(`state=done:title=${b64("\t")}`)).toBeNull();
     expect(parseProgramStatus(`state=done:msg=${"A".repeat(2736)}`)).toBeNull();
     expect(parseProgramStatus(`state=done:app=${"a".repeat(33)}`)).toBeNull();
+    // The spec's 16-byte key limit applies to unknown keys too ("a report that breaks a limit is discarded whole")
     expect(parseProgramStatus(`state=done:abcdefghijklmnopq=1`)).toBeNull();
     expect(parseProgramStatus(`state=done:x=${"A".repeat(4100)}`)).toBeNull();
   });
@@ -106,15 +108,18 @@ describe("OSC 7501 records", () => {
     expect(recordsAgent(undefined)).toBeNull();
   });
 
-  it("a report replaces its record whole; at most 64 records, the least recently updated goes", () => {
+  it("a report replaces its record whole; at most 64 records, the least recently updated child goes, never the root", () => {
     const records: StatusRecords = new Map();
     apply(records, "state=blocked:app=claude:kind=question");
     apply(records, "state=working");
     expect(recordsAgent(records)).toMatchObject({ app: null, state: "working" });
     for (let i = 0; i < 70; i++) apply(records, `state=idle:id=w${i}`);
     expect(records.size).toBe(64);
-    expect(records.has("")).toBe(false);
+    expect(records.has("")).toBe(true);
+    expect(records.has("w6")).toBe(false);
+    expect(records.has("w7")).toBe(true);
     expect(records.has("w69")).toBe(true);
+    expect(recordsAgent(records)).toMatchObject({ state: "working" });
   });
 
   it("idleRecords settles only the given states", () => {

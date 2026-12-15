@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { AgentState, PaneAgent } from "../lib/agentStatus";
   import { agentName as appName, rollUp } from "../lib/agentStatus";
-  import { app, openLocalIn, otherWaiting, paneLabel, readStore, revealPane, writeStore, type Pane, type Tab } from "../lib/app.svelte";
+  import { app, jumpToPane, openLocalIn, otherWaiting, paneLabel, readStore, writeStore, type Pane, type Tab } from "../lib/app.svelte";
   import { fold } from "../lib/fold";
   import { isRtl, locale, t } from "../lib/i18n.svelte";
   import { groupProjects, type Project } from "../lib/projects.svelte";
@@ -86,7 +86,7 @@
     writeStore(COLLAPSED_KEY, JSON.stringify(Object.keys(collapsed).filter((k) => !k.startsWith("tab:")).slice(-200)));
   }
 
-  const show = (g: Project): void => revealPane(g.rows[0].tab, g.rows[0].pane);
+  const show = (g: Project): void => jumpToPane(g.rows[0].tab, g.rows[0].pane);
 
   function projectMenu(g: Project): MenuItem[] {
     const groupTabs = [...new Set(g.rows.map((r) => r.tab))];
@@ -109,7 +109,7 @@
 
   function tabMenu(tab: Tab, pane: Pane): MenuItem[] {
     return [
-      { label: t("sidebar.show"), icon: "eye", run: () => revealPane(tab, pane) },
+      { label: t("sidebar.show"), icon: "eye", run: () => jumpToPane(tab, pane) },
       {
         label: t("sidebar.muteAgent"),
         icon: "volume-x",
@@ -247,7 +247,7 @@
             title={paneLabel(tab, pane)}
             data-row
             data-group={g.key}
-            onclick={() => revealPane(tab, pane)}
+            onclick={() => jumpToPane(tab, pane)}
             onkeydown={(e) => rowKey(e, g, tab, pane)}
             oncontextmenu={(e) => {
               e.preventDefault();
@@ -322,7 +322,7 @@
               class="flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-fg-2 hover:bg-wash focus-visible:-outline-offset-2"
               title={pane.agent?.msg}
               data-row
-              onclick={() => revealPane(tab, pane)}
+              onclick={() => jumpToPane(tab, pane)}
               onkeydown={moveFocus}
             >
               <StatusDot state="blocked" kind={pane.agent?.kind} animate={false} />

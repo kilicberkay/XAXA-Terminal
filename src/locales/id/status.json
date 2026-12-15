@@ -47,9 +47,6 @@
   "status.agentKind.permission": "Perlu izin",
   "status.agentKind.question": "Ada pertanyaan",
   "status.agentKind.auth": "Perlu masuk",
-  "status.agentSource.bell": "dari bel",
-  "status.agentSource.osc9": "dari OSC 9",
-  "status.agentSource.osc777": "dari OSC 777",
   "status.agentSource.command": "perintah lama",
   "status.agentsWaiting": {
     "other": "{count} menunggu"

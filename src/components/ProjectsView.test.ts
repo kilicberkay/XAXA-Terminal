@@ -17,8 +17,8 @@ vi.hoisted(() => {
   })) as typeof window.matchMedia;
 });
 // Activating a pane lives in app.svelte (focusNextAgent's tests cover it)
-const revealPane = vi.hoisted(() => vi.fn());
-vi.mock("../lib/app.svelte", async (orig) => ({ ...(await orig<typeof import("../lib/app.svelte")>()), revealPane }));
+const jumpToPane = vi.hoisted(() => vi.fn());
+vi.mock("../lib/app.svelte", async (orig) => ({ ...(await orig<typeof import("../lib/app.svelte")>()), jumpToPane }));
 
 import { flushSync } from "svelte";
 import type { AgentState, BlockedKind } from "../lib/agentStatus";
@@ -66,7 +66,7 @@ function setTabs(...tabs: Tab[]): void {
 beforeEach(() => {
   localStorage.clear();
   resetHeads();
-  revealPane.mockClear();
+  jumpToPane.mockClear();
   otherWindows.clear();
   mockApi({ profiles_list: () => [], ssh_config_hosts: () => [] });
   Object.assign(app, {
@@ -157,7 +157,7 @@ describe("Waiting for you", () => {
     setTabs(t);
     render(Sidebar);
     await fireEvent.click(within(waitingBox()).getByRole("button"));
-    expect(revealPane).toHaveBeenCalledWith(t, t.panes[1]);
+    expect(jumpToPane).toHaveBeenCalledWith(t, t.panes[1]);
     app.tabs[0].panes[1].agent!.state = "working";
     flushSync();
     expect(screen.queryByRole("region", { name: /^Waiting for you/ })).toBeNull();
@@ -204,9 +204,9 @@ describe("Tab tree", () => {
     setTabs(t);
     render(Sidebar);
     await fireEvent.click(within(tree()).getByRole("button", { name: /^Done claude/ }));
-    expect(revealPane).toHaveBeenLastCalledWith(t, t.panes[1]);
+    expect(jumpToPane).toHaveBeenLastCalledWith(t, t.panes[1]);
     await fireEvent.click(tree().querySelector<HTMLElement>("[data-header]")!);
-    expect(revealPane).toHaveBeenLastCalledWith(t, t.panes[0]);
+    expect(jumpToPane).toHaveBeenLastCalledWith(t, t.panes[0]);
   });
 
   it("arrow keys, Home and End move between rows; ArrowLeft goes back to the tab row", async () => {

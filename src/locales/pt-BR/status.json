@@ -55,9 +55,6 @@
   "status.agentKind.permission": "Pede aprovação",
   "status.agentKind.question": "Tem uma dúvida",
   "status.agentKind.auth": "Pede login",
-  "status.agentSource.bell": "pelo sino",
-  "status.agentSource.osc9": "pelo OSC 9",
-  "status.agentSource.osc777": "pelo OSC 777",
   "status.agentSource.command": "comando longo",
   "status.agentsWaiting": {
     "other": "{count} aguardando"

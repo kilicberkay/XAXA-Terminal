@@ -47,9 +47,6 @@
   "status.agentKind.permission": "需要批准",
   "status.agentKind.question": "有问题",
   "status.agentKind.auth": "需要登录",
-  "status.agentSource.bell": "来自响铃",
-  "status.agentSource.osc9": "来自 OSC 9",
-  "status.agentSource.osc777": "来自 OSC 777",
   "status.agentSource.command": "长命令",
   "status.agentsWaiting": {
     "other": "{count} 个等待中"
