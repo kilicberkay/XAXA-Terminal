@@ -54,7 +54,7 @@ function keepVersion(e: ExternalEditEvent): void {
   const c = e.capture;
   if (typeof c?.before === "string" && typeof c.after === "string") {
     const profileId = app.connections[e.connId]?.profileId ?? null;
-    void recordFileEdit({ ...file, protocol: "sftp", profileId, before: c.before, after: c.after, sudo: false });
+    void recordFileEdit({ ...file, protocol: e.protocol, profileId, before: c.before, after: c.after, sudo: false });
   } else if (e.tooLarge) void recordTooLargeEdit(file);
   // Binary: not kept and not recorded
 }

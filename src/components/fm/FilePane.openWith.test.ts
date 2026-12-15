@@ -1,5 +1,4 @@
-// Double-click / Enter on a file: the remoteOpenWith setting × protocol × file kind, the "Open with" dialog and the
-// one-time notice for protocols without external editing
+// Double-click / Enter on a file: the remoteOpenWith setting × protocol × file kind and the "Open with" dialog
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileEntry } from "../../lib/api";
@@ -53,11 +52,8 @@ function handlers(protocol: FileProtocol): Record<string, Handler> {
 }
 
 const readCmd = (p: FileProtocol) => `${p}_read_text`;
-const NAMES: Record<FileProtocol, string> = { sftp: "SFTP", ftp: "FTP", s3: "S3", webdav: "WebDAV" };
-const unavailable = (p: FileProtocol) => `External editing isn't available for ${NAMES[p]} yet; opened in the built-in editor.`;
-
 let connSeq = 0;
-/** A fresh connection id per render: the unavailable notice is once per connection */
+/** A fresh connection id per render */
 async function pane(protocol: FileProtocol, extra: Record<string, Handler> = {}) {
   const connId = `c${++connSeq}`;
   const ipc = mockApi({ external_edit_open: () => `e${connSeq}`, ...handlers(protocol), ...extra });
@@ -114,7 +110,6 @@ describe("remoteOpenWith: setting × protocol × entry × file kind", () => {
     settings.remoteOpenWith = setting;
     const { ipc, connId } = await pane(protocol);
     await activate(name, entry);
-    const external = protocol === "sftp";
 
     // Images open the preview wherever the protocol can read bytes, whatever the setting
     if (kind === "image" && (protocol === "sftp" || protocol === "ftp")) {
@@ -129,22 +124,22 @@ describe("remoteOpenWith: setting × protocol × entry × file kind", () => {
       expect(editor(name)).toBeNull();
       return;
     }
-    if (setting === "external" && external) {
+    if (setting === "external") {
       expect(ipc.argsOf("external_edit_open")).toEqual([{ connId, remotePath: `${DIR}/${name}`, editor: null }]);
       expect(ipc.called(readCmd(protocol))).toBe(false);
       expect(editor(name)).toBeNull();
       expect(toastMessages()).toEqual([]);
       return;
     }
-    // Built-in editor: the setting, or external on a protocol without external editing (with the notice)
+    // Built-in editor
     expect(editor(name)).toBeTruthy();
     expect(ipc.called("external_edit_open")).toBe(false);
-    expect(toastMessages()).toEqual(setting === "external" ? [unavailable(protocol)] : []);
+    expect(toastMessages()).toEqual([]);
     if (kind === "binary" || kind === "too large") {
-      // The existing load error; SFTP offers the external editor from there
+      // The existing load error; SFTP offers the external editor from there (the others edit text only)
       const dlg = editor(name)!;
       expect(within(dlg).getByRole("alert").textContent).toMatch(kind === "binary" ? /text/i : /large/i);
-      expect(!!within(dlg).queryAllByRole("button", { name: "Open in external editor" }).length).toBe(external);
+      expect(!!within(dlg).queryAllByRole("button", { name: "Open in external editor" }).length).toBe(protocol === "sftp");
     }
   });
 
@@ -183,24 +178,6 @@ describe("remoteOpenWith: setting × protocol × entry × file kind", () => {
     await flush();
     expect(editor("app.conf")).toBeTruthy();
     expect(ipc.called("external_edit_open")).toBe(false);
-  });
-});
-
-describe("unavailable notice", () => {
-  it("is shown once per connection; another connection gets its own", async () => {
-    settings.remoteOpenWith = "external";
-    await pane("ftp");
-    await activate("app.conf", "double-click");
-    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    await flush();
-    await activate("app.conf", "Enter");
-    expect(editor("app.conf")).toBeTruthy();
-    expect(toastMessages()).toEqual([unavailable("ftp")]);
-
-    cleanup();
-    await pane("s3");
-    await activate("app.conf", "double-click");
-    expect(toastMessages()).toEqual([unavailable("ftp"), unavailable("s3")]);
   });
 });
 
@@ -270,21 +247,11 @@ describe("Open with dialog", () => {
     expect(settings.remoteOpenWith).toBe("internal");
   });
 
-  it.each(["ftp", "s3", "webdav"] as FileProtocol[])("%s: External editor is disabled with the reason", async (protocol) => {
-    const { dlg, ipc } = await ask(protocol);
-    const ext = externalBtn(dlg);
-    expect(ext.disabled).toBe(true);
-    const why = document.getElementById(ext.getAttribute("aria-describedby")!)!;
-    expect(why.textContent).toBe(`External editing isn't available for ${NAMES[protocol]} yet.`);
-    await fireEvent.click(ext);
+  it.each(["ftp", "s3", "webdav"] as FileProtocol[])("%s: External editor opens the external editor", async (protocol) => {
+    const { dlg, ipc, connId } = await ask(protocol);
+    expect(externalBtn(dlg).disabled).toBe(false);
+    await fireEvent.click(externalBtn(dlg));
     await flush();
-    expect(askDialog()).toBeTruthy();
-    expect(ipc.called("external_edit_open")).toBe(false);
-    // Built-in still works, and remembering it is allowed
-    await fireEvent.click(within(dlg).getByRole("checkbox"));
-    await fireEvent.click(builtin(dlg));
-    await flush();
-    expect(editor("app.conf")).toBeTruthy();
-    expect(settings.remoteOpenWith).toBe("internal");
+    expect(ipc.argsOf("external_edit_open")).toEqual([{ connId, remotePath: `${DIR}/app.conf`, editor: null }]);
   });
 });

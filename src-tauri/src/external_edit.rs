@@ -14,10 +14,13 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
 use tokio::sync::Mutex as AsyncMutex;
 
+use crate::ftp::FtpState;
+use crate::s3::S3Manager;
 use crate::sftp::{self, Baseline, FNV_OFFSET, SftpState, fnv, io_err, sftp_err};
 use crate::ssh::SshState;
 use crate::types::CmdResult;
 use crate::vault::versions::VERSIONS_MAX_SIDE_BYTES;
+use crate::webdav::WebDavManager;
 
 const SIZE_LIMIT: u64 = 100 * 1024 * 1024;
 const TOO_BIG: &str = "err.editor.tooBig";
@@ -39,6 +42,45 @@ enum Status {
     Blocked,
     Error,
     Closed,
+}
+
+/// Where the edited file lives. SFTP streams any file up to SIZE_LIMIT; FTP, WebDAV and S3 go through the built-in
+/// editor's text commands (UTF-8 text up to sftp::TEXT_LIMIT, see `write_checked`).
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Protocol {
+    Sftp,
+    Ftp,
+    Webdav,
+    S3,
+}
+
+impl Protocol {
+    /// An unknown connection counts as SFTP: sftp::session then reports it.
+    fn of<R: Runtime>(app: &AppHandle<R>, conn_id: &str) -> Self {
+        if app.try_state::<FtpState>().is_some_and(|s| s.has(conn_id)) {
+            Self::Ftp
+        } else if app
+            .try_state::<WebDavManager>()
+            .is_some_and(|s| s.has(conn_id))
+        {
+            Self::Webdav
+        } else if app.try_state::<S3Manager>().is_some_and(|s| s.has(conn_id)) {
+            Self::S3
+        } else {
+            Self::Sftp
+        }
+    }
+
+    /// Why an edit stopped when its connection closed
+    fn closed(self) -> &'static str {
+        match self {
+            Self::Sftp => "err.ssh.closed",
+            Self::Ftp => "err.ftp.notFound",
+            Self::Webdav => "err.webdav.notFound",
+            Self::S3 => "err.s3.notFound",
+        }
+    }
 }
 
 /// A save of a text file, kept as a file version: both sides UTF-8 without NUL and within the version size limit.
@@ -87,6 +129,7 @@ struct ExternalEditEvent<'a> {
     edit_id: &'a str,
     conn_id: &'a str,
     remote_path: &'a str,
+    protocol: Protocol,
     status: Status,
     message: Option<String>,
     /// Only on `uploaded`, when the save can be kept as a file version
@@ -100,6 +143,7 @@ struct EditInfo {
     /// On reconnect a review edit moves to the new connection (`rebind_conn`).
     conn_id: Mutex<String>,
     remote_path: String,
+    protocol: Protocol,
 }
 
 impl EditInfo {
@@ -123,6 +167,7 @@ impl EditInfo {
             edit_id: &self.edit_id,
             conn_id: &conn_id,
             remote_path: &self.remote_path,
+            protocol: self.protocol,
             status,
             message,
             capture: saved.and_then(|s| s.capture.as_ref()),
@@ -234,7 +279,8 @@ pub fn drop_conn<R: Runtime>(app: &AppHandle<R>, state: &EditState, conn_id: &st
         info.emit(app, Status::Offline, None);
     }
     for e in edits {
-        finish(app, e, Some("err.ssh.closed".into()));
+        let closed = e.info.protocol.closed();
+        finish(app, e, Some(closed.into()));
     }
 }
 
@@ -292,12 +338,19 @@ pub async fn external_edit_open(
     };
     // On Linux xdg-open may open .html/.svg in a browser: known text editors are tried first.
     let editor = editor.or_else(|| default_text_editor(std::env::var_os("PATH").as_deref()));
+    let protocol = Protocol::of(&app, &conn_id);
+    let s = match protocol {
+        Protocol::Sftp => Some(sftp::session(&ssh, &st, &conn_id).await?),
+        _ => None,
+    };
     // Different spellings of the same file (`/a//b`, symlink) must not open two separate edits.
-    let s = sftp::session(&ssh, &st, &conn_id).await?;
-    let remote_path = s
-        .canonicalize(&remote_path)
-        .await
-        .map_err(|e| sftp::session_err(&st, &conn_id, &s, e))?;
+    let remote_path = match &s {
+        Some(s) => s
+            .canonicalize(&remote_path)
+            .await
+            .map_err(|e| sftp::session_err(&st, &conn_id, s, e))?,
+        None => remote_path,
+    };
     let name = remote_path.rsplit('/').next().unwrap_or_default();
     if !sftp::safe_name(name) {
         return Err(crate::err!("err.fs.unsafeName", name = name));
@@ -335,15 +388,18 @@ pub async fn external_edit_open(
     }
 
     let target = review.then(|| remote_path.clone());
-    let meta = s
-        .metadata(&remote_path)
-        .await
-        .map_err(|e| sftp::session_err(&st, &conn_id, &s, e))?;
-    if meta.is_dir() {
-        return Err("err.editor.folder".into());
-    }
-    if meta.len() > SIZE_LIMIT {
-        return Err(TOO_BIG.into());
+    // FTP, WebDAV and S3 text reads refuse a file over sftp::TEXT_LIMIT themselves.
+    if let Some(s) = &s {
+        let meta = s
+            .metadata(&remote_path)
+            .await
+            .map_err(|e| sftp::session_err(&st, &conn_id, s, e))?;
+        if meta.is_dir() {
+            return Err("err.editor.folder".into());
+        }
+        if meta.len() > SIZE_LIMIT {
+            return Err(TOO_BIG.into());
+        }
     }
 
     let edit_id = uuid::Uuid::new_v4().to_string();
@@ -352,7 +408,10 @@ pub async fn external_edit_open(
     let prepared = async {
         make_dir(&dir).await?;
         let (review, baseline) = if let Some(target) = target {
-            let baseline = sftp::read_text(&s, &target).await?;
+            let baseline = match &s {
+                Some(s) => sftp::read_text(s, &target).await?,
+                None => read_text(&app, protocol, &conn_id, &target).await?.0,
+            };
             download(baseline.as_bytes(), &local).await?;
             let review = Review {
                 local: local.clone(),
@@ -360,12 +419,15 @@ pub async fn external_edit_open(
                 baseline,
             };
             (Some(Arc::new(AsyncMutex::new(review))), Content::default())
-        } else {
+        } else if let Some(s) = &s {
             let file = s
                 .open(&remote_path)
                 .await
-                .map_err(|e| sftp::session_err(&st, &conn_id, &s, e))?;
+                .map_err(|e| sftp::session_err(&st, &conn_id, s, e))?;
             (None, download(file, &local).await?)
+        } else {
+            let (text, _) = read_text(&app, protocol, &conn_id, &remote_path).await?;
+            (None, download(text.as_bytes(), &local).await?)
         };
         let first = stamp(&local).await;
         launch(editor.as_deref(), &local)?;
@@ -384,6 +446,7 @@ pub async fn external_edit_open(
         edit_id: edit_id.clone(),
         conn_id: Mutex::new(conn_id.clone()),
         remote_path,
+        protocol,
     });
     let stop = Arc::new(AtomicBool::new(false));
     let auto = Arc::new(Auto {
@@ -414,15 +477,19 @@ pub async fn external_edit_open(
     info.emit(&app, Status::Opened, None);
 
     // If the connection closed meanwhile, drop_conn has not seen this entry.
-    if ssh.handle(&conn_id).is_err() {
+    let closed = match protocol {
+        Protocol::Sftp => ssh.handle(&conn_id).is_err(),
+        p => Protocol::of(&app, &conn_id) != p,
+    };
+    if closed {
         if review {
             info.emit(&app, Status::Offline, None);
             return Ok(edit_id);
         }
         if let Some(e) = edits.edits.lock().unwrap().remove(&edit_id) {
-            finish(&app, e, Some("err.ssh.closed".into()));
+            finish(&app, e, Some(protocol.closed().into()));
         }
-        return Err("err.ssh.closed".into());
+        return Err(protocol.closed().into());
     }
     Ok(edit_id)
 }
@@ -483,6 +550,7 @@ async fn draft_text(path: &Path) -> CmdResult<String> {
 
 #[tauri::command]
 pub async fn external_edit_preview(
+    app: AppHandle,
     ssh: State<'_, SshState>,
     st: State<'_, SftpState>,
     edits: State<'_, EditState>,
@@ -499,6 +567,11 @@ pub async fn external_edit_preview(
     let draft = draft_text(&review.local).await?;
     let conn_id = info.conn();
     let remote = async {
+        if info.protocol != Protocol::Sftp {
+            return Ok(read_text(&app, info.protocol, &conn_id, &review.target)
+                .await?
+                .0);
+        }
         let s = sftp::session(&ssh, &st, &conn_id).await?;
         if s.canonicalize(&info.remote_path).await.map_err(sftp_err)? != review.target {
             return Err("err.editor.conflict".into());
@@ -540,17 +613,21 @@ pub async fn external_edit_save_review(
         return Err("err.editor.draftChanged".into());
     }
     let conn_id = info.conn();
-    let s = sftp::session(&ssh, &st, &conn_id).await?;
-    let r = sftp::write_reviewed_text(
-        &s,
-        &info.remote_path,
-        &review.target,
-        &review.baseline,
-        &draft,
-    )
-    .await;
-    sftp::evict_if_dead(&st, &conn_id, &r).await;
-    r?;
+    if info.protocol == Protocol::Sftp {
+        let s = sftp::session(&ssh, &st, &conn_id).await?;
+        let r = sftp::write_reviewed_text(
+            &s,
+            &info.remote_path,
+            &review.target,
+            &review.baseline,
+            &draft,
+        )
+        .await;
+        sftp::evict_if_dead(&st, &conn_id, &r).await;
+        r?;
+    } else {
+        write_text(&app, &info, &review.baseline, &draft).await?;
+    }
     let saved = Saved {
         capture: Capture::of(&review.baseline, &draft),
         // Both sides are within sftp::TEXT_LIMIT, the version size limit
@@ -772,6 +849,120 @@ async fn forced_upload(
     Ok(saved)
 }
 
+/// The built-in editor's text read, with WebDAV's ETag.
+async fn read_text<R: Runtime>(
+    app: &AppHandle<R>,
+    protocol: Protocol,
+    conn_id: &str,
+    path: &str,
+) -> CmdResult<(String, Option<String>)> {
+    let (conn_id, path) = (conn_id.to_owned(), path.to_owned());
+    match protocol {
+        Protocol::Sftp => Ok((
+            sftp::sftp_read_text(app.state(), app.state(), conn_id, path).await?,
+            None,
+        )),
+        Protocol::Ftp => Ok((
+            crate::ftp::ftp_read_text(app.state(), conn_id, path).await?,
+            None,
+        )),
+        Protocol::Webdav => crate::webdav::webdav_read_text(app.state(), conn_id, path).await,
+        Protocol::S3 => Ok((
+            crate::s3::s3_read_text(app.state(), conn_id, path).await?,
+            None,
+        )),
+    }
+}
+
+/// The built-in editor's text write; WebDAV sends `etag` as If-Match.
+async fn put_text<R: Runtime>(
+    app: &AppHandle<R>,
+    protocol: Protocol,
+    conn_id: &str,
+    path: &str,
+    text: &str,
+    etag: Option<String>,
+) -> CmdResult<()> {
+    let (conn_id, path, text) = (conn_id.to_owned(), path.to_owned(), text.to_owned());
+    match protocol {
+        Protocol::Sftp => {
+            sftp::sftp_write_text(app.state(), app.state(), conn_id, path, text, None).await
+        }
+        Protocol::Ftp => crate::ftp::ftp_write_text(app.state(), conn_id, path, text).await,
+        Protocol::Webdav => {
+            crate::webdav::webdav_write_text(app.state(), conn_id, path, text, etag)
+                .await
+                .map(drop)
+        }
+        Protocol::S3 => crate::s3::s3_write_text(app.state(), conn_id, path, text).await,
+    }
+}
+
+/// The server file became binary or too large to read as text
+fn unreadable(e: &str) -> bool {
+    e == "err.sftp.notText" || e == "err.sftp.tooBig"
+}
+
+/// FTP, WebDAV and S3 have no write that checks the server copy itself (SFTP: sftp::Baseline): it is read and compared
+/// with `baseline` right before `write`, which gets the read's ETag (WebDAV then writes only if it is unchanged).
+/// shortcut: FTP and S3 overwrite a change made between that read and the write; use a conditional write once they have one.
+async fn write_checked(
+    read: impl AsyncFnOnce() -> CmdResult<(String, Option<String>)>,
+    baseline: &str,
+    write: impl AsyncFnOnce(Option<String>) -> CmdResult<()>,
+) -> CmdResult<()> {
+    let (current, etag) = match read().await {
+        Err(e) if unreadable(&e) => return Err(CONFLICT.into()),
+        r => r?,
+    };
+    if current != baseline {
+        return Err(CONFLICT.into());
+    }
+    write(etag).await
+}
+
+/// Writes `text` over the edit's server file while it still holds `baseline` (FTP, WebDAV, S3; see `write_checked`).
+async fn write_text<R: Runtime>(
+    app: &AppHandle<R>,
+    info: &EditInfo,
+    baseline: &str,
+    text: &str,
+) -> CmdResult<()> {
+    let (conn_id, path) = (info.conn(), info.remote_path.as_str());
+    write_checked(
+        async || read_text(app, info.protocol, &conn_id, path).await,
+        baseline,
+        async |etag| put_text(app, info.protocol, &conn_id, path, text, etag).await,
+    )
+    .await
+}
+
+/// Auto mode on FTP, WebDAV and S3: the local copy (UTF-8 within sftp::TEXT_LIMIT) is written while the server still
+/// holds the baseline text (`write` gets both), which then becomes what was uploaded.
+async fn text_upload(
+    baseline: &mut Content,
+    local: &Path,
+    write: impl AsyncFnOnce(&str, &str) -> CmdResult<()>,
+) -> CmdResult<Upload> {
+    // Downloaded through a text read: always kept (TEXT_LIMIT is the version limit)
+    let Some(before) = baseline.text.as_deref() else {
+        return Ok(Upload::Conflict);
+    };
+    let text = draft_text(local).await?;
+    match write(before, &text).await {
+        Err(e) if e == CONFLICT => return Ok(Upload::Conflict),
+        r => r?,
+    }
+    let uploaded = Content {
+        len: text.len() as u64,
+        hash: fnv(FNV_OFFSET, text.as_bytes()),
+        text: (text.len() <= VERSIONS_MAX_SIDE_BYTES).then_some(text),
+    };
+    let saved = Saved::of(baseline, &uploaded);
+    *baseline = uploaded;
+    Ok(Upload::Done(saved))
+}
+
 /// After a conflict the auto edit becomes a review edit: nothing is uploaded until the user saves it from the diff,
 /// and like any review edit it survives a reconnect. False if the edit is gone or has no text baseline to diff.
 fn to_review(state: &EditState, info: &EditInfo, local: &Path, baseline: Option<String>) -> bool {
@@ -793,24 +984,32 @@ fn to_review(state: &EditState, info: &EditInfo, local: &Path, baseline: Option<
 }
 
 async fn upload(app: &AppHandle, info: &EditInfo, auto: &Auto) -> CmdResult<Upload> {
-    let (ssh, st, conn_id) = (
-        app.state::<SshState>(),
-        app.state::<SftpState>(),
-        info.conn(),
-    );
-    let s = sftp::session(&ssh, &st, &conn_id).await?;
-    let path = info.remote_path.as_str();
     let mut baseline = auto.baseline.lock().await;
-    let r = checked_upload(
-        &mut baseline,
-        &auto.local,
-        async || Ok(s.metadata(path).await.map_err(sftp_err)?.len()),
-        async || sftp::fingerprint(&s, path, SIZE_LIMIT).await,
-        // If the stream reaches the size limit before the target changes, check whether there is extra data.
-        async |src, base| sftp::write_stream(&s, path, src, SIZE_LIMIT, Some(base)).await,
-    )
-    .await;
-    sftp::evict_if_dead(&st, &conn_id, &r).await;
+    let r = if info.protocol == Protocol::Sftp {
+        let (ssh, st, conn_id) = (
+            app.state::<SshState>(),
+            app.state::<SftpState>(),
+            info.conn(),
+        );
+        let s = sftp::session(&ssh, &st, &conn_id).await?;
+        let path = info.remote_path.as_str();
+        let r = checked_upload(
+            &mut baseline,
+            &auto.local,
+            async || Ok(s.metadata(path).await.map_err(sftp_err)?.len()),
+            async || sftp::fingerprint(&s, path, SIZE_LIMIT).await,
+            // If the stream reaches the size limit before the target changes, check whether there is extra data.
+            async |src, base| sftp::write_stream(&s, path, src, SIZE_LIMIT, Some(base)).await,
+        )
+        .await;
+        sftp::evict_if_dead(&st, &conn_id, &r).await;
+        r
+    } else {
+        text_upload(&mut baseline, &auto.local, async |before, text| {
+            write_text(app, info, before, text).await
+        })
+        .await
+    };
     match r? {
         Upload::Conflict
             if !to_review(
@@ -1331,6 +1530,7 @@ mod tests {
             edit_id: "e",
             conn_id: "c",
             remote_path: "/a",
+            protocol: Protocol::Sftp,
             status: Status::Uploaded,
             message: None,
             capture: None,
@@ -1339,7 +1539,7 @@ mod tests {
         let v = serde_json::to_value(ev).unwrap();
         assert_eq!(
             v,
-            serde_json::json!({"editId": "e", "connId": "c", "remotePath": "/a", "status": "uploaded", "message": null, "capture": null, "tooLarge": true})
+            serde_json::json!({"editId": "e", "connId": "c", "remotePath": "/a", "protocol": "sftp", "status": "uploaded", "message": null, "capture": null, "tooLarge": true})
         );
         crate::types::api_ts::assert_matches("ExternalEditEvent", &v);
         let capture = Capture::of("old\n", "new\n").unwrap();
@@ -1347,6 +1547,7 @@ mod tests {
             edit_id: "e",
             conn_id: "c",
             remote_path: "/a",
+            protocol: Protocol::Sftp,
             status: Status::Uploaded,
             message: None,
             capture: Some(&capture),
@@ -1863,6 +2064,170 @@ mod tests {
         assert_eq!(Saved::of(&bin, &small), Saved::default());
     }
 
+    // ---------- FTP, WebDAV and S3 (text commands) ----------
+
+    #[tokio::test]
+    async fn text_writes_check_the_server_text_first() {
+        fn read(
+            r: CmdResult<(&'static str, Option<&'static str>)>,
+        ) -> impl AsyncFnOnce() -> CmdResult<(String, Option<String>)> {
+            async move || r.map(|(t, e)| (t.to_owned(), e.map(str::to_owned)))
+        }
+        let wrote = Mutex::new(Vec::new());
+        let write = async |etag| {
+            wrote.lock().unwrap().push(etag);
+            Ok(())
+        };
+        // Unchanged: written with the read's ETag (WebDAV If-Match)
+        write_checked(read(Ok(("v1", Some("\"t1\"")))), "v1", write)
+            .await
+            .unwrap();
+        assert_eq!(*wrote.lock().unwrap(), [Some("\"t1\"".to_owned())]);
+        // Changed, or now binary / too large: nothing is written
+        for r in [
+            Ok(("v2", None)),
+            Err("err.sftp.notText".into()),
+            Err("err.sftp.tooBig".into()),
+        ] {
+            assert_eq!(
+                write_checked(read(r), "v1", write).await,
+                Err(CONFLICT.into())
+            );
+        }
+        // Other read errors are not conflicts
+        assert_eq!(
+            write_checked(read(Err("err.ftp.notFound".into())), "v1", write).await,
+            Err("err.ftp.notFound".into())
+        );
+        assert_eq!(wrote.lock().unwrap().len(), 1);
+        // The write's own conflict (WebDAV 412) comes through
+        assert_eq!(
+            write_checked(read(Ok(("v1", None))), "v1", async |_| Err(CONFLICT.into())).await,
+            Err(CONFLICT.into())
+        );
+    }
+
+    #[tokio::test]
+    async fn text_upload_keeps_the_baseline_until_a_write_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("app.conf");
+        let mut baseline = content_of(b"port=80\n", true).await;
+        let server = Mutex::new(String::from("port=80\n"));
+        let upload = async |baseline: &mut Content| {
+            text_upload(baseline, &local, async |before, text| {
+                write_checked(
+                    async || Ok((server.lock().unwrap().clone(), None)),
+                    before,
+                    async |_| {
+                        *server.lock().unwrap() = text.to_owned();
+                        Ok(())
+                    },
+                )
+                .await
+            })
+            .await
+        };
+
+        std::fs::write(&local, "port=8080\n").unwrap();
+        assert_eq!(
+            done(upload(&mut baseline).await),
+            capture("port=80\n", "port=8080\n")
+        );
+        assert_eq!(baseline, content_of(b"port=8080\n", true).await);
+        assert_eq!(*server.lock().unwrap(), "port=8080\n");
+
+        // Not text, or over the text limit: an error, the baseline stays
+        std::fs::write(&local, b"\xff\xfe").unwrap();
+        assert_eq!(
+            upload(&mut baseline).await.err(),
+            Some("err.sftp.notText".into())
+        );
+        std::fs::write(&local, vec![b'a'; sftp::TEXT_LIMIT as usize + 1]).unwrap();
+        assert_eq!(
+            upload(&mut baseline).await.err(),
+            Some("err.sftp.tooBig".into())
+        );
+        assert_eq!(baseline, content_of(b"port=8080\n", true).await);
+
+        // Someone else changed the server copy: a conflict, nothing written
+        *server.lock().unwrap() = "port=9090\n".into();
+        std::fs::write(&local, "port=443\n").unwrap();
+        assert!(matches!(upload(&mut baseline).await, Ok(Upload::Conflict)));
+        assert_eq!(*server.lock().unwrap(), "port=9090\n");
+        assert_eq!(baseline, content_of(b"port=8080\n", true).await);
+    }
+
+    #[tokio::test]
+    async fn webdav_edits_go_through_its_text_commands() {
+        use crate::term::testing::*;
+        crate::s3::install_rustls_provider();
+        let file = Arc::new(Mutex::new(String::from("v1\n")));
+        let server = file.clone();
+        let base = crate::net::http_stub(move |req| {
+            let mut file = server.lock().unwrap();
+            match req.split_once(' ') {
+                Some(("GET", _)) => (200, file.clone()),
+                Some(("PUT", _)) => {
+                    *file = req.split_once("\r\n\r\n").unwrap().1.into();
+                    (201, String::new())
+                }
+                _ => (405, String::new()),
+            }
+        })
+        .await;
+        let root = tempfile::tempdir().unwrap();
+        let app = mock_app_at(root.path());
+        app.manage(WebDavManager::default());
+        app.state::<WebDavManager>().connect_test("w", &base);
+        assert_eq!(Protocol::of(app.handle(), "w"), Protocol::Webdav);
+        assert_eq!(Protocol::of(app.handle(), "gone"), Protocol::Sftp);
+
+        let info = EditInfo {
+            edit_id: "e".into(),
+            conn_id: Mutex::new("w".into()),
+            remote_path: "/docs/notes.txt".into(),
+            protocol: Protocol::Webdav,
+        };
+        let (text, _) = read_text(app.handle(), info.protocol, "w", &info.remote_path)
+            .await
+            .unwrap();
+        assert_eq!(text, "v1\n");
+        write_text(app.handle(), &info, "v1\n", "v2\n")
+            .await
+            .unwrap();
+        assert_eq!(*file.lock().unwrap(), "v2\n");
+        // A stale baseline writes nothing
+        assert_eq!(
+            write_text(app.handle(), &info, "v1\n", "v3\n").await,
+            Err(CONFLICT.into())
+        );
+        assert_eq!(*file.lock().unwrap(), "v2\n");
+    }
+
+    #[test]
+    fn protocols_match_the_frontend_and_close_with_their_own_message() {
+        let all = [
+            Protocol::Sftp,
+            Protocol::Ftp,
+            Protocol::Webdav,
+            Protocol::S3,
+        ];
+        // FileProtocol in src/components/fm/capabilities.ts
+        assert_eq!(
+            serde_json::to_value(all).unwrap(),
+            serde_json::json!(["sftp", "ftp", "webdav", "s3"])
+        );
+        assert_eq!(
+            all.map(Protocol::closed),
+            [
+                "err.ssh.closed",
+                "err.ftp.notFound",
+                "err.webdav.notFound",
+                "err.s3.notFound"
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn forced_upload_replaces_whatever_the_server_holds() {
         let dir = tempfile::tempdir().unwrap();
@@ -1931,6 +2296,7 @@ mod tests {
             edit_id: id.clone(),
             conn_id: Mutex::new(conn.into()),
             remote_path: format!("/srv/{id}"),
+            protocol: Protocol::Sftp,
         });
         let edit = Edit {
             info,

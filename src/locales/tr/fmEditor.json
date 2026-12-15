@@ -73,7 +73,6 @@
   "fmEditor.openWithTitle": "Şununla aç",
   "fmEditor.openWithBuiltin": "Yerleşik düzenleyici",
   "fmEditor.openWithExternal": "Harici düzenleyici",
-  "fmEditor.openWithUnsupported": "{protocol} için harici düzenleme henüz kullanılamıyor.",
   "fmEditor.openWithRemember": "Seçimimi hatırla",
   "fmEditor.openWithRememberHelp": "Daha sonra Ayarlar → Dosyalar ve Aktarımlar bölümünden değiştirebilirsin."
 }

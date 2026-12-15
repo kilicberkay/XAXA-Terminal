@@ -3,6 +3,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { RdpCursorEvent } from "./desktopCursor";
+import type { FileProtocol } from "../components/fm/capabilities";
 export type { RdpCursorEvent };
 
 export type Protocol = "ssh" | "ftp" | "ftps" | "ftpes" | "telnet" | "serial" | "s3" | "webdav" | "webdavs" | "vnc" | "rdp";
@@ -807,6 +808,7 @@ export interface ExternalEditEvent {
   editId: string;
   connId: string;
   remotePath: string;
+  protocol: FileProtocol;
   status: ExternalEditStatus;
   message: string | null;
   /** Only on "uploaded"; null for binary or oversized files */

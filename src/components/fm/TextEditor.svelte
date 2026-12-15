@@ -691,7 +691,8 @@
         <Icon name="alert" size={24} class="text-warning" />
         <p class="text-sm font-medium text-fg-strong">{loadError}</p>
         <div class="flex flex-wrap items-center justify-center gap-2">
-          {#if caps.canExternalEdit}
+          <!-- Only SFTP edits binary or large files externally; the others read text like this editor -->
+          {#if caps.canExternalEdit && protocol === "sftp"}
             <button type="button" class="btn btn-primary btn-sm" onclick={handleOpenExternal}>
               <Icon name="file" size={14} /> {t("fmMenu.openExternal")}
             </button>

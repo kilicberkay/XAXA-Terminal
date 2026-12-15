@@ -2750,6 +2750,7 @@ async fn external_edit_review_preserves_draft_on_conflict() {
         .join("xaxa.conf");
     let preview = || async {
         let snapshot = external_edit::external_edit_preview(
+            app().clone(),
             app().state(),
             app().state(),
             app().state(),
