@@ -1,6 +1,8 @@
 {
   "err.s3.credentials": "Verifique o perfil AWS, as credenciais e o endereço HTTPS.",
   "err.common.port": "A porta deve estar entre 1 e 65535",
+  "err.common.invalidPath": "Caminho de arquivo inválido",
+  "err.wol.invalidMac": "Endereço MAC inválido (formato esperado AA:BB:CC:DD:EE:FF)",
   "err.drag.start": "Não foi possível iniciar o arraste: {error}",
   "err.drag.longPath": "Caminho longo demais para arrastar para o Windows (máx. 259 caracteres): {path}",
   "err.drag.target": "Este destino não aceita arquivos remotos. Solte-os em uma pasta do Explorador de Arquivos ou na área de trabalho.",

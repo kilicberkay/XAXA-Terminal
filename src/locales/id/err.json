@@ -1,6 +1,8 @@
 {
   "err.s3.credentials": "Periksa profil AWS, kredensial, dan alamat HTTPS.",
   "err.common.port": "Port harus antara 1 dan 65535",
+  "err.common.invalidPath": "Path berkas tidak valid",
+  "err.wol.invalidMac": "Alamat MAC tidak valid (format yang diharapkan AA:BB:CC:DD:EE:FF)",
   "err.drag.start": "Tidak dapat mulai menyeret: {error}",
   "err.drag.longPath": "Jalur terlalu panjang untuk diseret ke Windows (maks. 259 karakter): {path}",
   "err.drag.target": "Target ini tidak dapat menerima berkas jarak jauh. Letakkan di folder File Explorer atau di desktop.",

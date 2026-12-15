@@ -1,6 +1,8 @@
 {
   "err.s3.credentials": "请检查 AWS 配置、凭据及 HTTPS 地址。",
   "err.common.port": "端口必须介于 1 到 65535 之间",
+  "err.common.invalidPath": "文件路径无效",
+  "err.wol.invalidMac": "MAC 地址无效（应为 AA:BB:CC:DD:EE:FF 格式）",
   "err.drag.start": "无法开始拖动：{error}",
   "err.drag.longPath": "路径过长，无法拖到 Windows（最多 259 个字符）：{path}",
   "err.drag.target": "此放置目标无法接收远程文件。请将其放到文件资源管理器的文件夹或桌面上。",

@@ -1,6 +1,8 @@
 {
   "err.s3.credentials": "AWS kimlik bilgileri kullanılamadı. Profil adını, erişim bilgilerini ve HTTPS adresini kontrol edin.",
   "err.common.port": "Port 1-65535 arasında olmalı",
+  "err.common.invalidPath": "Geçersiz dosya yolu",
+  "err.wol.invalidMac": "Geçersiz MAC adresi (beklenen biçim AA:BB:CC:DD:EE:FF)",
   "err.drag.start": "Sürükleme başlatılamadı: {error}",
   "err.drag.longPath": "Windows'a sürüklemek için yol çok uzun (en fazla 259 karakter): {path}",
   "err.drag.target": "Bu bırakma hedefi uzak dosyaları alamıyor. Dosyaları bir Dosya Gezgini klasörüne veya masaüstüne bırak.",
