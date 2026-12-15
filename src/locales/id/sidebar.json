@@ -17,6 +17,7 @@
   "sidebar.ungrouped": "Tanpa grup",
   "sidebar.rowHelp": "{name} — klik dua kali atau Enter: terminal SSH",
   "sidebar.sshTerminalFor": "Terminal SSH: {name}",
+  "sidebar.sftpFor": "SFTP: {name}",
   "sidebar.moreFor": "Tindakan lainnya: {name}",
   "sidebar.more": "Tindakan lainnya",
   "sidebar.noMatch": "Tidak ada sesi yang cocok.",

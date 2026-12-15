@@ -17,6 +17,7 @@
   "sidebar.ungrouped": "Sem grupo",
   "sidebar.rowHelp": "{name} — clique duplo ou Enter: terminal SSH",
   "sidebar.sshTerminalFor": "Terminal SSH: {name}",
+  "sidebar.sftpFor": "SFTP: {name}",
   "sidebar.moreFor": "Mais ações: {name}",
   "sidebar.more": "Mais ações",
   "sidebar.noMatch": "Nenhuma sessão correspondente.",

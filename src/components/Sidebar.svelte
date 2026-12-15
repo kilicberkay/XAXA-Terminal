@@ -1404,7 +1404,7 @@
               >
                 <button
                   type="button"
-                  class="btn-icon size-6"
+                  class="btn-icon"
                   aria-label={meta.id === "ssh" ? t("sidebar.sshTerminalFor", { name: p.name }) : `${meta.label}: ${p.name}`}
                   title={meta.id === "ssh" ? t("sidebar.sshTerminal") : meta.label}
                   onclick={() => openProfile(p, "ssh")}
@@ -1412,13 +1412,13 @@
                   <Icon name={meta.id === "ssh" ? "terminal" : meta.icon} size={14} />
                 </button>
                 {#if meta.canSftp}
-                  <button type="button" class="btn-icon size-6" aria-label="SFTP: {p.name}" title="SFTP" onclick={() => openProfile(p, "sftp")}>
+                  <button type="button" class="btn-icon" aria-label={t("sidebar.sftpFor", { name: p.name })} title="SFTP" onclick={() => openProfile(p, "sftp")}>
                     <Icon name="sftp" size={14} />
                   </button>
                 {/if}
                 <button
                   type="button"
-                  class="btn-icon size-6"
+                  class="btn-icon"
                   aria-label={t("sidebar.moreFor", { name: p.name })}
                   aria-haspopup="menu"
                   title={t("sidebar.more")}

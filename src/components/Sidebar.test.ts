@@ -220,6 +220,12 @@ describe("Sidebar — opening sessions", () => {
 
   it("row buttons open SSH and SFTP tabs", async () => {
     render(Sidebar);
+    // Default 28px icon-button size, and the hover-only strip also shows on keyboard focus
+    for (const name of ["SSH terminal: web-1", "SFTP: web-1", "More actions: web-1"]) {
+      const btn = screen.getByRole("button", { name });
+      expect(btn.classList.contains("size-6")).toBe(false);
+      expect(btn.parentElement?.className).toContain("group-focus-within:opacity-100");
+    }
     await fireEvent.click(screen.getByRole("button", { name: "SSH terminal: web-1" }));
     await fireEvent.click(screen.getByRole("button", { name: "SFTP: web-1" }));
     expect(app.tabs.map((t) => [t.kind, t.title])).toEqual([

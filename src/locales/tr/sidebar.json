@@ -17,6 +17,7 @@
   "sidebar.ungrouped": "Grupsuz",
   "sidebar.rowHelp": "{name} — çift tıkla veya Enter: SSH terminali",
   "sidebar.sshTerminalFor": "SSH terminali: {name}",
+  "sidebar.sftpFor": "SFTP: {name}",
   "sidebar.moreFor": "Diğer işlemler: {name}",
   "sidebar.more": "Diğer işlemler",
   "sidebar.noMatch": "Eşleşen oturum yok.",

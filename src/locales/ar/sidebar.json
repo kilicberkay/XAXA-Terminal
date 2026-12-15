@@ -17,6 +17,7 @@
   "sidebar.ungrouped": "بدون مجموعة",
   "sidebar.rowHelp": "{name} — نقر مزدوج أو Enter: طرفية SSH",
   "sidebar.sshTerminalFor": "طرفية SSH: {name}",
+  "sidebar.sftpFor": "SFTP: {name}",
   "sidebar.moreFor": "المزيد من الإجراءات: {name}",
   "sidebar.more": "المزيد من الإجراءات",
   "sidebar.noMatch": "لا توجد جلسات مطابقة.",
