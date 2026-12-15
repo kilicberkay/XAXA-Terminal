@@ -889,3 +889,89 @@ describe("automatic reconnect", () => {
     expect(t.reconnect).toBeNull();
   });
 });
+
+describe("agent status (session only)", () => {
+  const report = (state: "working" | "blocked" | "done" | "error", app = "claude") => ({ id: "", state, app });
+
+  it("is never saved, and a change alone does not schedule a session write", async () => {
+    await unlock();
+    a.openLocal(null);
+    await persist();
+    const before = localStorage.getItem(SESSION);
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    a.applyStatusReport(tab().panes[0], report("blocked"));
+    a.applyStatusReport(tab().panes[0], report("working", "codex"));
+    a.setCommandResult(tab().panes[0], 1);
+    await persist(2000);
+    expect(setItem.mock.calls.filter(([key]) => key === SESSION)).toEqual([]);
+    expect(localStorage.getItem(SESSION)).toBe(before);
+    a.openLocal(null);
+    await persist();
+    expect(localStorage.getItem(SESSION)).not.toMatch(/agent|codex|working/);
+  });
+
+  it("done/error turn idle after 1 s on screen in the focused window; a long command's result goes away", async () => {
+    await unlock();
+    a.openLocal(null);
+    const other = tab();
+    a.openLocal(null);
+    const pane = tab().panes[0];
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    dispatchEvent(new Event("blur"));
+    a.applyStatusReport(pane, report("done"));
+    a.applyStatusReport(other.panes[0], report("error"));
+    await persist(5000);
+    expect(pane.agent?.state).toBe("done");
+    focus.mockReturnValue(true);
+    dispatchEvent(new Event("focus"));
+    await persist(999);
+    expect(pane.agent?.state).toBe("done");
+    await persist(1);
+    expect(pane.agent).toMatchObject({ state: "idle", app: "claude" });
+    // Not on screen: the other tab keeps its error until it is shown
+    expect(other.panes[0].agent?.state).toBe("error");
+    a.app.activeId = other.id;
+    await persist(1000);
+    expect(other.panes[0].agent?.state).toBe("idle");
+    a.app.activeId = tab().id;
+    a.setCommandResult(pane, 0); // the program still reports its status: no command result
+    expect(pane.agent?.state).toBe("idle");
+    a.applyStatusReport(pane, { id: "", state: "clear", app: null });
+    a.setCommandResult(pane, 0);
+    expect(pane.agent).toMatchObject({ state: "done", source: "command" });
+    await persist(1000);
+    expect(pane.agent).toBeNull();
+  });
+
+  it("focusNextAgent walks tabs in bar order and panes in order, wrapping; jump back toggles", async () => {
+    await unlock();
+    a.openLocal(null);
+    const first = tab();
+    a.openLocal(null);
+    const second = tab();
+    a.splitPane(second, "row");
+    a.openLocal(null);
+    const third = tab();
+    a.applyStatusReport(first.panes[0], report("blocked"));
+    a.applyStatusReport(second.panes[1], report("blocked", "codex"));
+    a.applyStatusReport(third.panes[0], report("error"));
+    const at = () => [a.app.activeId, a.activeTab()?.focusedPane];
+    a.app.activeId = third.id;
+    expect(a.canJumpBack()).toBe(false);
+    expect(a.focusNextAgent("blocked")).toBe(true);
+    expect(at()).toEqual([first.id, first.panes[0].id]);
+    expect(a.focusNextAgent("blocked")).toBe(true);
+    expect(at()).toEqual([second.id, second.panes[1].id]);
+    expect(a.focusNextAgent("blocked")).toBe(true);
+    expect(at()).toEqual([first.id, first.panes[0].id]);
+    expect(a.focusNextAgent("done")).toBe(false);
+    expect(a.jumpBack()).toBe(true);
+    expect(at()).toEqual([second.id, second.panes[1].id]);
+    expect(a.jumpBack()).toBe(true);
+    expect(at()).toEqual([first.id, first.panes[0].id]);
+    // The bar order counts, not the creation order
+    a.moveTab(2, 0);
+    expect(a.focusNextAgent("error")).toBe(true);
+    expect(at()).toEqual([third.id, third.panes[0].id]);
+  });
+});

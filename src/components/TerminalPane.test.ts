@@ -1534,6 +1534,71 @@ describe("TerminalPane — font size and pane actions", () => {
   });
 });
 
+describe("TerminalPane — agent status (OSC 7501)", () => {
+  it("answers the feature query before xterm's DA1 reply to the CSI c that follows it", async () => {
+    const { term, ipc } = await mountLocal();
+    expect(term.osc(7501, "?")).toBe(true);
+    term.reply("\x1b[?1;2c"); // xterm answers CSI c while parsing the same chunk
+    expect(ipc.argsOf("term_write").map((a) => a.data)).toEqual(["\x1b]7501;?\x1b\\", "\x1b[?1;2c"]);
+  });
+
+  it("applies reports, writes the pane only on a change and ignores malformed ones", async () => {
+    const notify = await import("../lib/notify");
+    const spy = vi.spyOn(notify, "notifyAgent").mockImplementation(() => {});
+    const { term, pane, tab } = await mountLocal();
+    expect(term.osc(7501, "state=working:app=codex")).toBe(true);
+    expect(pane.agent).toMatchObject({ app: "codex", state: "working", source: "osc7501" });
+    const first = pane.agent;
+    term.osc(7501, "state=working:app=codex");
+    term.osc(7501, "state=sleeping:app=codex");
+    expect(pane.agent).toBe(first);
+    term.osc(7501, "state=blocked:app=codex:kind=permission");
+    term.osc(7501, "state=blocked:app=codex:kind=permission");
+    expect(pane.agent).toMatchObject({ state: "blocked", kind: "permission" });
+    expect(spy.mock.calls).toEqual([[tab, pane, "working"], [tab, pane, "blocked"]]);
+    term.osc(7501, "state=clear");
+    expect(pane.agent).toBeNull();
+  });
+
+  it("a new prompt or the process exit ends working/blocked (idle); done and error stay", async () => {
+    const { term, pane } = await mountLocal();
+    term.osc(7501, "state=blocked:app=claude:kind=question");
+    term.osc(133, "A");
+    expect(pane.agent).toMatchObject({ app: "claude", state: "idle" });
+    term.osc(7501, "state=done:app=claude");
+    term.osc(133, "A");
+    expect(pane.agent?.state).toBe("done");
+    term.osc(7501, "state=working:app=claude");
+    handleTermExit({ termId: "t1", code: 0 });
+    expect(pane.agent?.state).toBe("idle");
+  });
+
+  it("is read in SSH panes too", async () => {
+    const { tab, term } = await mountSsh(() => undefined);
+    term.osc(7501, "state=blocked:app=claude");
+    expect(tab.panes[0].agent?.state).toBe("blocked");
+  });
+
+  it("a shell command of 10 s or more ends as done/error unless a program reports its own status", async () => {
+    const { term, pane } = await mountLocal();
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    const run = (ms: number, code: number) => {
+      term.osc(133, "C");
+      now.mockReturnValue(now() + ms);
+      term.osc(133, `D;${code}`);
+    };
+    run(9_999, 0);
+    expect(pane.agent).toBeUndefined();
+    run(10_000, 2);
+    expect(pane.agent).toMatchObject({ app: null, state: "error", source: "command" });
+    run(12_000, 0);
+    expect(pane.agent).toMatchObject({ state: "done", source: "command" });
+    term.osc(7501, "state=working:app=claude");
+    run(60_000, 1);
+    expect(pane.agent).toMatchObject({ state: "working", source: "osc7501" });
+  });
+});
+
 describe("TerminalPane — OSC 7 folder reporting", () => {
   it("the folder reported by the SSH shell is stored on the pane (percent-decoded)", async () => {
     const { tab, term } = await mountSsh(() => undefined);

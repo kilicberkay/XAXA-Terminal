@@ -57,7 +57,7 @@ import { resetVersions, versionsLocked, versionsVaultOpened } from "./versions.s
 import { clipboardLocked, flushClipboard } from "./clipboard.svelte";
 import { bracketHost, formatProfileTarget, isFileProtocol, parseQuickConnectUri } from "./protocols";
 import { guessRdpKeyboardLayout } from "./rdpScancodes";
-import type { AgentState, PaneAgent } from "./agentStatus";
+import { applyReport, idleRecords, recordsAgent, type AgentState, type PaneAgent, type StatusRecords, type StatusReport } from "./agentStatus";
 
 export type TabKind = "local" | "ssh" | "sftp" | "ftp" | "s3" | "webdav" | "telnet" | "forwards" | "serial" | "vnc" | "rdp";
 export type Status = "connecting" | "connected" | "closed";
@@ -1917,8 +1917,44 @@ export const focusPane = (tab: Tab, pane: Pane): void => {
  * Returns false when there is none.
  */
 export function focusNextAgent(state: AgentState): boolean {
-  void state; // implemented by the agent status logic change
+  const all = app.order.flatMap((id) => {
+    const tab = app.tabs.find((t) => t.id === id);
+    return tab ? tab.panes.map((pane) => ({ tab, pane })) : [];
+  });
+  const cur = activeTab();
+  const start = all.findIndex((x) => x.tab === cur && x.pane.id === cur.focusedPane);
+  for (let k = 1; k <= all.length; k++) {
+    const { tab, pane } = all[(start + k) % all.length];
+    if (pane.agent?.state !== state) continue;
+    if (cur && (cur !== tab || cur.focusedPane !== pane.id)) jumpedFrom = { tabId: cur.id, paneId: cur.focusedPane };
+    revealPane(tab, pane);
+    return true;
+  }
   return false;
+}
+
+/** Where the last agent jump started; jumping back swaps it with the current place, so a second jump back returns */
+let jumpedFrom: { tabId: string; paneId: string } | null = null;
+
+/** Whether a jump back has somewhere to go (read when the palette opens; not reactive) */
+export const canJumpBack = (): boolean =>
+  !!app.tabs.find((t) => t.id === jumpedFrom?.tabId)?.panes.some((p) => p.id === jumpedFrom?.paneId);
+
+export function jumpBack(): boolean {
+  const tab = app.tabs.find((t) => t.id === jumpedFrom?.tabId);
+  const pane = tab?.panes.find((p) => p.id === jumpedFrom?.paneId);
+  const cur = activeTab();
+  if (!tab || !pane) return false;
+  jumpedFrom = cur ? { tabId: cur.id, paneId: cur.focusedPane } : null;
+  revealPane(tab, pane);
+  return true;
+}
+
+/** Activates the tab and focuses the pane, bringing it out of a hidden cell or another pane's zoom */
+function revealPane(tab: Tab, pane: Pane): void {
+  app.activeId = tab.id;
+  showPane(tab, pane);
+  app.focusSeq++;
 }
 /** vertical: one row up/down in the grid (skips by the column count); in the main-pane layout it walks in order */
 export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): void {
@@ -1994,7 +2030,59 @@ export function markExited(p: Pane, code: number | null): void {
   p.exitCode = code;
   // A program that ends without clearing its progress must not leave the bar on the tab
   p.progress = null;
+  endAgentWork(p);
 }
+
+// ---- Agent status: OSC 7501 records per pane, not reactive and never saved; pane.agent is derived from them ----
+
+const agentRecords = new Map<string, StatusRecords>();
+
+/** Writes pane.agent only when what is shown changes: programs repeat the same report many times a second */
+function setAgent(pane: Pane, next: PaneAgent | null): boolean {
+  const prev = pane.agent ?? null;
+  const same = (a: PaneAgent, b: PaneAgent) =>
+    a.state === b.state && a.app === b.app && a.kind === b.kind && a.msg === b.msg && a.source === b.source;
+  if (prev === next || (prev && next && same(prev, next))) return false;
+  pane.agent = prev && next && prev.state === next.state ? { ...next, since: prev.since } : next;
+  return true;
+}
+
+const syncAgent = (pane: Pane): boolean => setAgent(pane, recordsAgent(agentRecords.get(pane.id)));
+
+/** Applies an OSC 7501 report; true if the pane's agent changed */
+export function applyStatusReport(pane: Pane, report: StatusReport): boolean {
+  let records = agentRecords.get(pane.id);
+  if (!records) agentRecords.set(pane.id, (records = new Map()));
+  applyReport(records, report);
+  if (!records.size) agentRecords.delete(pane.id);
+  return syncAgent(pane);
+}
+
+/** A new shell prompt (OSC 133;A) or the process exited: working and blocked end (idle); done and error stay */
+export function endAgentWork(pane: Pane): void {
+  const records = agentRecords.get(pane.id);
+  if (!records) return;
+  idleRecords(records, ["working", "blocked"]);
+  syncAgent(pane);
+}
+
+/** The user has seen the pane: done and error become idle; a long command's result goes away */
+export function markAgentSeen(pane: Pane): void {
+  if (pane.agent?.source === "command") pane.agent = null;
+  const records = agentRecords.get(pane.id);
+  if (!records) return;
+  idleRecords(records, ["done", "error"]);
+  syncAgent(pane);
+}
+
+/** A long shell command (OSC 133) finished; panes whose program reports its own status keep that */
+export function setCommandResult(pane: Pane, exitCode: number | null): void {
+  if (agentRecords.has(pane.id)) return;
+  setAgent(pane, { app: null, state: exitCode ? "error" : "done", since: Date.now(), source: "command" });
+}
+
+/** The pane's terminal is gone */
+export const forgetAgent = (paneId: string): void => void agentRecords.delete(paneId);
 
 function resetPane(p: Pane): void {
   // Recording is stopped when the old shell closes (TerminalPane)
@@ -2157,8 +2245,9 @@ export async function launchInNewPane(tab: Tab, target: LaunchTarget): Promise<v
 
 const allPanes = (): Pane[] => app.tabs.flatMap((t) => t.panes);
 /** Hidden panes don't take part in broadcast input: commands must not reach an invisible terminal unnoticed */
-const visiblePanes = (): Pane[] =>
-  app.tabs.flatMap((t) => t.panes.slice(0, capacity(t.layout)).filter((p) => !t.zoomed || p.id === t.zoomed));
+const visiblePanes = (): Pane[] => app.tabs.flatMap(shownPanes);
+/** Panes drawn in the tab's grid: not in a hidden cell, not behind another pane's zoom */
+const shownPanes = (t: Tab): Pane[] => t.panes.slice(0, capacity(t.layout)).filter((p) => !t.zoomed || p.id === t.zoomed);
 
 export function setMultiExec(on: boolean): void {
   app.multiExec = on;
@@ -3544,6 +3633,16 @@ interface SavedSession {
   active: number;
 }
 
+/** Whether this window is focused and visible (the agent "seen" rule) */
+const windowFocused = (): boolean => document.hasFocus() && document.visibilityState === "visible";
+const win = $state({ focused: windowFocused() });
+const trackFocus = (): void => {
+  win.focused = windowFocused();
+};
+addEventListener("focus", trackFocus);
+addEventListener("blur", trackFocus);
+document.addEventListener("visibilitychange", trackFocus);
+
 /** Nothing is written until restore finishes (an empty initial list must not overwrite the previous session) */
 const session = $state({ restored: false });
 let restoreStarted = false;
@@ -3632,6 +3731,15 @@ $effect.root(() => {
   $effect(() => {
     const t = activeTab();
     if (t?.bell) t.bell = false;
+  });
+  // A finished agent's result counts as seen once its pane has been on screen in the focused window for 1 s
+  $effect(() => {
+    const t = activeTab();
+    if (!t || !win.focused || app.vault !== "unlocked") return;
+    const seen = shownPanes(t).filter((p) => p.agent?.state === "done" || p.agent?.state === "error");
+    if (!seen.length) return;
+    const timer = setTimeout(() => seen.forEach(markAgentSeen), 1000);
+    return () => clearTimeout(timer);
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {

@@ -121,5 +121,15 @@
   "terminal.silenceBody": "No output for {seconds} s",
   "terminal.watchMany": {
     "other": "{count} tabs need attention"
-  }
+  },
+  "terminal.agentUnknown": "An agent",
+  "terminal.agentWaiting": "{app} is waiting for you · {tab}",
+  "terminal.agentWaitingMany": {
+    "other": "Agents waiting for you: {count}"
+  },
+  "terminal.agentAnnounce": "{app}, {tab}: {state}",
+  "terminal.agentBlocked": "waiting for you",
+  "terminal.agentBlockedPermission": "waiting for approval",
+  "terminal.agentBlockedQuestion": "waiting for an answer",
+  "terminal.agentBlockedAuth": "waiting for sign-in"
 }

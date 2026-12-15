@@ -119,5 +119,15 @@
   "terminal.silenceBody": "{seconds} sn boyunca çıktı yok",
   "terminal.watchMany": {
     "other": "{count} sekme ilgi bekliyor"
-  }
+  },
+  "terminal.agentUnknown": "Bir agent",
+  "terminal.agentWaiting": "{app} seni bekliyor · {tab}",
+  "terminal.agentWaitingMany": {
+    "other": "Seni bekleyen agent sayısı: {count}"
+  },
+  "terminal.agentAnnounce": "{app}, {tab}: {state}",
+  "terminal.agentBlocked": "seni bekliyor",
+  "terminal.agentBlockedPermission": "onay bekliyor",
+  "terminal.agentBlockedQuestion": "yanıt bekliyor",
+  "terminal.agentBlockedAuth": "giriş bekliyor"
 }
