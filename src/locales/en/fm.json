@@ -67,6 +67,15 @@
     "one": "… and {count} more item",
     "other": "… and {count} more items"
   },
+  "fm.itemsFailed": {
+    "other": "{count} of {total} items failed: {error}"
+  },
+  "fm.moveSourceKeptMany": {
+    "other": "{count} sources were not removed: some items were not moved (see Transfers)."
+  },
+  "fm.mirrorDeleteCount": {
+    "other": "Items to permanently delete at the destination: {count}."
+  },
   "fm.deleteCount": {
     "one": "Delete {count} item",
     "other": "Delete {count} items"

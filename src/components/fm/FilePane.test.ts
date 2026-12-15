@@ -865,6 +865,19 @@ describe("FilePane: create folder / rename / delete", () => {
     expect(toastMessages()).toEqual(["a.txt: busy"]);
   });
 
+  it("several failed deletes share one toast that counts them", async () => {
+    const { ipc } = await remote({}, { sftp_remove: (a) => { if (a.path !== "/home/u/b.log") throw "busy"; } });
+    await fireEvent.click(row("a.txt"));
+    await fireEvent.click(row("b.log"), { ctrlKey: true });
+    await fireEvent.click(row("link"), { ctrlKey: true });
+    await key("Delete");
+    await fireEvent.click(screen.getByRole("button", { name: "Delete 3 items" }));
+    await flush();
+    expect(ipc.argsOf("sftp_remove")).toHaveLength(3);
+    expect(toastMessages()).toHaveLength(1);
+    expect(toastMessages()[0]).toMatch(/^2 of 3 items failed: (a\.txt|link): busy$/);
+  });
+
   it("once delete is confirmed the modal closes at once and a status indicator shows while deleting in the background", async () => {
     let finish!: () => void;
     const { ipc } = await remote({}, { sftp_remove: () => new Promise<void>((r) => { finish = r; }) });
@@ -1322,6 +1335,17 @@ describe("FilePane: dragging", () => {
     await dragRow("a.txt", (row("docs") as HTMLTableRowElement).cells[0]);
     expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c1", from: "/home/u/a.txt", to: "/home/u/docs/a.txt" }]);
     expect(toastMessages()).toEqual(["b.log already exists in the target folder; skipped."]);
+  });
+
+  it("a move with several failures (name taken, rename error) shows one toast for all of them", async () => {
+    tree["/home/u/docs"].push(ent("/home/u/docs", "b.log", "file", 1));
+    const { ipc } = await remote({}, { sftp_rename: (a) => { if (a.from === "/home/u/a.txt") throw "busy"; } });
+    await fireEvent.click(row("a.txt"));
+    await fireEvent.click(row("b.log"), { ctrlKey: true });
+    await fireEvent.click(row("link"), { ctrlKey: true });
+    await dragRow("a.txt", (row("docs") as HTMLTableRowElement).cells[0]);
+    expect(ipc.argsOf("sftp_rename").map((a) => a.from)).toEqual(["/home/u/a.txt", "/home/u/link"]);
+    expect(toastMessages()).toEqual(["2 of 3 items failed: b.log already exists in the target folder; skipped."]);
   });
 
   it("moving into a local Windows folder skips names that differ only in case", async () => {

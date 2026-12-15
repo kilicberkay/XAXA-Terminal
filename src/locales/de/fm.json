@@ -67,6 +67,15 @@
     "one": "… und {count} weiteres Element",
     "other": "… und {count} weitere Elemente"
   },
+  "fm.itemsFailed": {
+    "other": "{count} von {total} Elementen fehlgeschlagen: {error}"
+  },
+  "fm.moveSourceKeptMany": {
+    "other": "{count} Quellen wurden nicht entfernt: Einige Elemente wurden nicht verschoben (siehe Übertragungen)."
+  },
+  "fm.mirrorDeleteCount": {
+    "other": "Am Ziel endgültig zu löschende Elemente: {count}."
+  },
   "fm.deleteCount": {
     "one": "{count} Element löschen",
     "other": "{count} Elemente löschen"

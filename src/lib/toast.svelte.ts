@@ -99,6 +99,15 @@ export function errorText(e: unknown): string {
   return translateError(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
 }
 
+/** Text of one error toast for a batch of items: a single failure as is, several counted with the first one's text */
+export const failuresText = (failures: string[], total: number): string =>
+  failures.length === 1 ? failures[0] : t("fm.itemsFailed", { count: failures.length, total, error: failures[0] });
+
+/** One error toast (and History alert) for a batch's failures instead of one per item; nothing when none failed */
+export function toastFailures(failures: string[], total: number): void {
+  if (failures.length) toast(failuresText(failures, total), "error");
+}
+
 /** Copies text to the clipboard and reports the outcome in a toast; true when it was copied */
 export async function copyText(text: string, okMsg: string): Promise<boolean> {
   try {

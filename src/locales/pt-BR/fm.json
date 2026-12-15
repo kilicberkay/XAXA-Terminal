@@ -69,6 +69,15 @@
     "many": "… e mais {count} de itens",
     "other": "… e mais {count} itens"
   },
+  "fm.itemsFailed": {
+    "other": "{count} de {total} itens falharam: {error}"
+  },
+  "fm.moveSourceKeptMany": {
+    "other": "{count} origens não foram removidas: alguns itens não foram movidos (veja Transferências)."
+  },
+  "fm.mirrorDeleteCount": {
+    "other": "Itens a excluir permanentemente no destino: {count}."
+  },
   "fm.deleteCount": {
     "one": "Excluir {count} item",
     "many": "Excluir {count} de itens",

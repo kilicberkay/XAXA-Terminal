@@ -2,7 +2,7 @@
   import { onDestroy } from "svelte";
   import { api, type FileEntry } from "../../lib/api";
   import { t } from "../../lib/i18n.svelte";
-  import { errorText, toast } from "../../lib/toast.svelte";
+  import { errorText, toastFailures } from "../../lib/toast.svelte";
   import Modal from "../Modal.svelte";
   import { parseOctal, toOctal } from "./util";
 
@@ -82,6 +82,7 @@
     const ownerChanged = newUid !== null || newGid !== null;
     const applyMode = !ownerChanged || modeChanged;
     open = false;
+    const failed: string[] = [];
     for (const en of targets) {
       try {
         if (applyMode) {
@@ -91,9 +92,10 @@
         if (ownerChanged)
           await api.sftpChown(targetConn, en.path, newUid, newGid, targetRecursive && en.kind === "dir");
       } catch (err) {
-        toast(`${en.name}: ${errorText(err)}`, "error");
+        failed.push(`${en.name}: ${errorText(err)}`);
       }
     }
+    toastFailures(failed, targets.length);
     if (!destroyed) ondone();
   }
 </script>

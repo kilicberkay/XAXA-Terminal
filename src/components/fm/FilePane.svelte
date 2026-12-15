@@ -20,7 +20,7 @@
   import { noteExternalUnavailable, openExternal } from "../../lib/externalEdits.svelte";
   import { isRtl, locale, t } from "../../lib/i18n.svelte";
   import { settings } from "../../lib/settings.svelte";
-  import { copyText, errorText, toast } from "../../lib/toast.svelte";
+  import { copyText, errorText, toast, toastFailures } from "../../lib/toast.svelte";
   import { compareChecksum, enqueue } from "../../lib/transfers.svelte";
   import Icon from "../Icon.svelte";
   import ConfirmDialog from "../ConfirmDialog.svelte";
@@ -1135,8 +1135,8 @@
   type Planned = { it: FileEntry; name: string; replace: FileEntry | null };
 
   /** Target names for a move/copy into a folder: name conflicts go through the overwrite rule or question.
-   * Replacing works for files only (a folder is never merged or deleted by a move). */
-  async function planNames(items: FileEntry[], existing: FileEntry[], fold: (n: string) => string): Promise<Planned[]> {
+   * Replacing works for files only (a folder is never merged or deleted by a move). Conflicts it cannot resolve go to failed. */
+  async function planNames(items: FileEntry[], existing: FileEntry[], fold: (n: string) => string, failed: string[]): Promise<Planned[]> {
     const byName = new Map(existing.map((en) => [fold(en.name), en]));
     const taken = new Set(byName.keys());
     const isTaken = { has: (n: string) => taken.has(fold(n)) };
@@ -1152,7 +1152,7 @@
       let policy = all;
       if (policy === null) {
         if (!onconflict) {
-          toast(t("dnd.moveExists", { name: it.name }), "error");
+          failed.push(t("dnd.moveExists", { name: it.name }));
           continue;
         }
         const remaining = items.slice(i + 1).filter((x) => byName.has(fold(x.name))).length;
@@ -1168,7 +1168,7 @@
         taken.add(fold(d.name));
         out.push({ it, name: d.name, replace: null });
       } else if (it.kind === "dir" || dst.kind === "dir") {
-        toast(t("dnd.moveExists", { name: it.name }), "error");
+        failed.push(t("dnd.moveExists", { name: it.name }));
       } else out.push({ it, name: d.name, replace: dst });
     }
     return out;
@@ -1190,6 +1190,7 @@
       return;
     }
     let plan: Planned[];
+    const failed: string[] = [];
     if (sameDir) {
       const taken = new Set(existing.map((en) => fold(en.name)));
       plan = items.map((it) => {
@@ -1197,13 +1198,13 @@
         taken.add(fold(name));
         return { it, name, replace: null };
       });
-    } else plan = await planNames(items, existing, fold);
+    } else plan = await planNames(items, existing, fold, failed);
     for (const { it, name, replace } of plan) {
       if (destroyed) return;
       const to = joinPath(dir, name);
       try {
         if (replace && settings.preserveLinks && (it.kind === "symlink" || replace.kind === "symlink")) {
-          toast(t("dnd.moveExists", { name }), "error");
+          failed.push(t("dnd.moveExists", { name }));
           continue;
         }
         // sftpRemoteCopy writes atomically over an existing file; only pre-remove when replacing a directory/mismatch or local copy
@@ -1217,10 +1218,12 @@
         }
         await api.fsCopy(it.path, to, settings.preserveLinks);
       } catch (err) {
-        if (!destroyed) toast(`${it.name}: ${errorText(err)}`, "error");
+        failed.push(`${it.name}: ${errorText(err)}`);
       }
     }
-    if (!remote && !destroyed && path === dir) refresh();
+    if (destroyed) return;
+    toastFailures(failed, items.length);
+    if (!remote && path === dir) refresh();
   }
 
   let moveItems: FileEntry[] = [];
@@ -1327,6 +1330,7 @@
       if (!destroyed && path === targetDir) refresh();
       return;
     }
+    const failed: string[] = [];
     for (const [i, en] of targets.entries()) {
       if (deleteCancelled || destroyed) {
         deleteFinished(targets.length - i);
@@ -1337,11 +1341,12 @@
         if (remote) await rfs.remove(en.path, en.kind === "dir");
         else await api.fsRemove(en.path, en.kind === "dir");
       } catch (err) {
-        toast(`${en.name}: ${errorText(err)}`, "error");
+        failed.push(`${en.name}: ${errorText(err)}`);
       } finally {
         deleteFinished(1);
       }
     }
+    toastFailures(failed, targets.length);
     if (!destroyed && path === targetDir) refresh();
   }
 
@@ -1553,7 +1558,8 @@
       return;
     }
     if (destroyed) return;
-    const plan = await planNames(items, existing, fold);
+    const failed: string[] = [];
+    const plan = await planNames(items, existing, fold, failed);
     let moved = 0;
     for (const { it, name, replace } of plan) {
       if (destroyed) return;
@@ -1564,10 +1570,11 @@
         else await api.fsRename(it.path, to);
         moved++;
       } catch (e) {
-        if (!destroyed) toast(`${it.name}: ${errorText(e)}`, "error");
+        failed.push(`${it.name}: ${errorText(e)}`);
       }
     }
     if (destroyed) return;
+    toastFailures(failed, items.length);
     if (moved) announce = t("fm.movedCount", { count: moved, dir });
     refresh();
   }

@@ -71,6 +71,15 @@
     "many": "… и ещё {count} элементов",
     "other": "… и ещё {count} элемента"
   },
+  "fm.itemsFailed": {
+    "other": "Ошибки: {count} из {total} — {error}"
+  },
+  "fm.moveSourceKeptMany": {
+    "other": "Не удалено исходных элементов: {count} — некоторые элементы не были перемещены (см. «Передачи»)."
+  },
+  "fm.mirrorDeleteCount": {
+    "other": "Элементов к безвозвратному удалению в месте назначения: {count}."
+  },
   "fm.deleteCount": {
     "one": "Удалить {count} элемент",
     "few": "Удалить {count} элемента",
