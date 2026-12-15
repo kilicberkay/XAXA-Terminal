@@ -6,7 +6,7 @@ import type { FileEntry } from "../lib/api";
 import { app } from "../lib/app.svelte";
 import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
-import { transferLog, transfers, type Transfer } from "../lib/transfers.svelte";
+import { retryFailedItems, transferLog, transfers, type Transfer } from "../lib/transfers.svelte";
 import FileManager, { mirrorPlan } from "./FileManager.svelte";
 import { decide, uniqueName } from "./fm/util";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
@@ -1438,6 +1438,36 @@ describe("FileManager: keyboard, clipboard, compare and OS drops", () => {
     expect(toasts.map((x) => x.message)).toContain("“b.txt” was not removed: some items were not moved (see Transfers).");
   });
 
+  it("a move whose skipped entries were retried successfully still keeps its source", async () => {
+    settings.confirmTransfer = false;
+    const skipped = `err.sftp.skipped|${JSON.stringify({ count: 1, names: "x", items: JSON.stringify([{ rel: "x", error: "err.fs.denied" }]) })}`;
+    let runs = 0;
+    const { ipc } = await setup({}, { sftp_download: () => (runs++ ? undefined : Promise.reject(skipped)), sftp_remove: () => {} });
+    await fireEvent.click(rowIn("Remote", "b.txt"));
+    await fireEvent.keyDown(gridOf("Remote"), { key: "F6", shiftKey: true });
+    await flush();
+    retryFailedItems(transfers[0].id);
+    await flush();
+    expect(runs).toBe(2);
+    expect(transfers[0]).toMatchObject({ status: "done", retried: 1 });
+    expect(ipc.called("sftp_remove")).toBe(false);
+  });
+
+  it.each(["skip", "newer", "size", "sizeOrNewer", "overwrite"] as const)(
+    "a folder moved onto an existing one under the '%s' rule is deleted only when every file was written",
+    async (rule) => {
+      settings.confirmTransfer = false;
+      settings.overwriteUpload = rule;
+      remote["/srv"].push(ent("/srv/proj", "dir"));
+      const { ipc } = await setup({}, { sftp_upload: () => undefined, fs_remove: () => {} });
+      await fireEvent.click(rowIn("Local", "proj"));
+      await fireEvent.keyDown(gridOf("Local"), { key: "F6", shiftKey: true });
+      await flush();
+      expect(ipc.argsOf("sftp_upload").map((a) => a.policy)).toEqual([rule]);
+      expect(ipc.called("fs_remove")).toBe(rule === "overwrite");
+    },
+  );
+
   it("Ctrl+C in one pane and Ctrl+V in the other transfers after the confirmation", async () => {
     const { ipc } = await setup();
     await fireEvent.click(rowIn("Remote", "d.txt"));
@@ -1606,6 +1636,29 @@ describe("FileManager: S3/WebDAV", () => {
     expect(ipc.called("webdav_download")).toBe(false);
     expect(ipc.called("webdav_delete")).toBe(false);
     expect(toasts.map((x) => x.message)).toEqual(["1 folder was skipped: this protocol transfers files only."]);
+  });
+
+  it("a moved WebDAV file is deleted only after its download succeeded", async () => {
+    settings.confirmTransfer = false;
+    const list = lister(remote);
+    let fail = true;
+    const { ipc } = await setup({ protocol: "webdav" }, {
+      webdav_home: () => "/srv",
+      webdav_list: (a) => ({ entries: list(a), available: null, used: null, etags: {} }),
+      webdav_download: () => (fail ? Promise.reject("err.sftp.error") : undefined),
+      webdav_delete: () => undefined,
+    });
+    await fireEvent.click(rowIn("Remote", "b.txt"));
+    await fireEvent.keyDown(gridOf("Remote"), { key: "F6", shiftKey: true });
+    await flush();
+    expect(ipc.called("webdav_download")).toBe(true);
+    expect(ipc.called("webdav_delete")).toBe(false);
+
+    fail = false;
+    await fireEvent.click(rowIn("Remote", "d.txt"));
+    await fireEvent.keyDown(gridOf("Remote"), { key: "F6", shiftKey: true });
+    await flush();
+    expect(ipc.argsOf("webdav_delete").map((a) => a.path)).toEqual(["/srv/d.txt"]);
   });
 
   it("offers Upload files but not Upload folder", async () => {
