@@ -231,6 +231,7 @@
   "err.ftp.quota": "Sunucudaki depolama kotan aşıldı ({reply})",
   "err.ftp.nameRefused": "Sunucu bu dosyayı oluşturmayı reddetti — klasörde yazma izni yok veya bu ada izin verilmiyor ({reply})",
   "err.ftp.cannotResume": "Sunucu bu aktarımı devam ettiremiyor ({reply})",
+  "err.ftp.cannotPause": "Sunucu bu dosyanın boyutunu bildirmiyor; duraklatılan indirme kaldığı yerden sürdürülemez. Bitmesini bekle ya da iptal et.",
   "err.sftp.noSpace": "Sunucuda disk alanı kalmadı: {reply}",
   "err.sftp.replaceFailed": "Dosya değiştirilemedi ve geri yüklenemedi. Orijinali {backup} olarak duruyor: {error}",
   "err.sftp.quota": "Sunucudaki disk kotan aşıldı: {reply}",

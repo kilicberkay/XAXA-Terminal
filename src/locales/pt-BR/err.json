@@ -231,6 +231,7 @@
   "err.ftp.quota": "Sua cota de armazenamento no servidor foi excedida ({reply})",
   "err.ftp.nameRefused": "O servidor se recusou a criar este arquivo — sem permissão de gravação na pasta ou o nome não é permitido ({reply})",
   "err.ftp.cannotResume": "O servidor não consegue continuar esta transferência ({reply})",
+  "err.ftp.cannotPause": "O servidor não informa o tamanho deste arquivo, então um download pausado não poderia ser retomado. Deixe-o terminar ou cancele-o.",
   "err.sftp.noSpace": "O servidor ficou sem espaço em disco: {reply}",
   "err.sftp.replaceFailed": "Não foi possível substituir nem restaurar o arquivo. O original está em {backup}: {error}",
   "err.sftp.quota": "Sua cota de disco no servidor foi excedida: {reply}",

@@ -231,6 +231,7 @@
   "err.ftp.quota": "Se superó su cuota de almacenamiento en el servidor ({reply})",
   "err.ftp.nameRefused": "El servidor se negó a crear este archivo: no hay permiso de escritura en la carpeta o el nombre no está permitido ({reply})",
   "err.ftp.cannotResume": "El servidor no puede continuar esta transferencia ({reply})",
+  "err.ftp.cannotPause": "El servidor no informa del tamaño de este archivo, así que una descarga en pausa no podría reanudarse. Deja que termine o cancélala.",
   "err.sftp.noSpace": "El servidor se quedó sin espacio en disco: {reply}",
   "err.sftp.replaceFailed": "No se pudo reemplazar ni restaurar el archivo. El original se conserva como {backup}: {error}",
   "err.sftp.quota": "Se superó su cuota de disco en el servidor: {reply}",

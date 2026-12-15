@@ -231,6 +231,7 @@
   "err.ftp.quota": "Ihr Speicherkontingent auf dem Server ist überschritten ({reply})",
   "err.ftp.nameRefused": "Der Server hat das Anlegen dieser Datei abgelehnt — keine Schreibrechte im Ordner oder der Name ist nicht erlaubt ({reply})",
   "err.ftp.cannotResume": "Der Server kann diese Übertragung nicht fortsetzen ({reply})",
+  "err.ftp.cannotPause": "Der Server meldet die Größe dieser Datei nicht, daher könnte ein pausierter Download nicht fortgesetzt werden. Lassen Sie ihn fertig laufen oder brechen Sie ihn ab.",
   "err.sftp.noSpace": "Auf dem Server ist kein Speicherplatz mehr frei: {reply}",
   "err.sftp.replaceFailed": "Die Datei konnte weder ersetzt noch wiederhergestellt werden. Das Original liegt unter {backup}: {error}",
   "err.sftp.quota": "Ihr Speicherkontingent auf dem Server ist überschritten: {reply}",

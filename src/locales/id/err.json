@@ -231,6 +231,7 @@
   "err.ftp.quota": "Kuota penyimpanan Anda di server terlampaui ({reply})",
   "err.ftp.nameRefused": "Server menolak membuat berkas ini — tidak ada izin tulis di folder atau nama tidak diizinkan ({reply})",
   "err.ftp.cannotResume": "Server tidak dapat melanjutkan transfer ini ({reply})",
+  "err.ftp.cannotPause": "Server tidak melaporkan ukuran file ini, sehingga unduhan yang dijeda tidak dapat dilanjutkan. Biarkan selesai atau batalkan.",
   "err.sftp.noSpace": "Ruang disk server sudah habis: {reply}",
   "err.sftp.replaceFailed": "Berkas tidak bisa diganti maupun dipulihkan. Berkas asli disimpan sebagai {backup}: {error}",
   "err.sftp.quota": "Kuota disk Anda di server terlampaui: {reply}",
