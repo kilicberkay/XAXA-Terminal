@@ -321,6 +321,26 @@
         },
       },
       {
+        id: "action:import-ssh",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("sidebar.importSshConfig"),
+        icon: "import",
+        run: () => {
+          app.sshImportOpen = true;
+        },
+      },
+      {
+        id: "action:known-hosts",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("security.khTitle"),
+        icon: "shield",
+        run: () => {
+          app.knownHostsOpen = true;
+        },
+      },
+      {
         id: "action:lock",
         category: "action",
         categoryLabel: actionCat,
@@ -931,7 +951,7 @@
           bind:value={query}
           type="text"
           role="combobox"
-          aria-expanded="true"
+          aria-expanded={filtered.length > 0}
           aria-controls="command-palette-list"
           aria-autocomplete="list"
           aria-activedescendant={filtered[selected] ? `palette-item-${selected}` : undefined}
@@ -953,7 +973,7 @@
         class="min-h-0 flex-1 overflow-y-auto p-1.5"
       >
         {#if filtered.length === 0}
-          <div class="px-3 py-6 text-center text-sm text-muted">
+          <div class="px-3 py-6 text-center text-sm text-muted" role="status">
             {t("palette.noResults")}
           </div>
         {:else}
@@ -984,12 +1004,12 @@
               </div>
               <!-- In the shortcut list every item has the same category: not repeated on each row -->
               {#if mode !== "shortcuts"}
-                <span class="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[10px] text-muted">
+                <span class="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[11px] text-muted">
                   {item.categoryLabel}
                 </span>
               {/if}
               {#if item.shortcut}
-                <kbd class="shrink-0 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                <kbd class="shrink-0 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] text-muted">
                   {item.category === "profile" || mode === "shortcuts" || item.id === "action:find" || item.id === "action:toggle-sidebar"
                     ? item.shortcut
                     : keyLabel(item.shortcut)}

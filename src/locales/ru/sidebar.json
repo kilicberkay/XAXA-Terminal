@@ -17,6 +17,7 @@
   "sidebar.ungrouped": "Без группы",
   "sidebar.rowHelp": "{name} — двойной щелчок или Enter: терминал SSH",
   "sidebar.sshTerminalFor": "Терминал SSH: {name}",
+  "sidebar.sftpFor": "SFTP: {name}",
   "sidebar.moreFor": "Дополнительные действия: {name}",
   "sidebar.more": "Дополнительные действия",
   "sidebar.noMatch": "Нет подходящих сеансов.",

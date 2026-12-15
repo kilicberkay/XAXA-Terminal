@@ -299,6 +299,10 @@ export const app = $state({
   sidebarOpen: readStore(SIDEBAR_OPEN_KEY) !== "0",
   sidebarView: (readStore(SIDEBAR_VIEW_KEY) === "projects" ? "projects" : "connections") as SidebarView,
   settingsOpen: false,
+  /** Opened from the palette too; their dialogs are rendered once in App.svelte */
+  paletteOpen: false,
+  sshImportOpen: false,
+  knownHostsOpen: false,
   /** Profile editor: if profile is null, a new session (can be prefilled with draft) */
   // tabId: tab that opened the dialog; the dialog closes when that tab closes (SVE-02)
   editor: null as {

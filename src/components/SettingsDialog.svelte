@@ -6,7 +6,7 @@
   import { api } from "../lib/api";
   import { app, syncTitle } from "../lib/app.svelte";
   import { history } from "../lib/history.svelte";
-  import { AVAILABLE, locale, t } from "../lib/i18n.svelte";
+  import { AVAILABLE, isRtl, locale, t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
   import { detectLocale, LOCALES } from "../lib/locales";
   import {
@@ -214,9 +214,24 @@
   }
 
   /** Vertical tablist: arrows move between categories (and open them), Home/End to the ends */
+  // Narrow window: the tabs lie on top (matches the @xl container query below); arrows follow the tab direction
+  const NARROW_REM = 36;
+  let layoutEl: HTMLDivElement | undefined = $state();
+  let narrow = $state(false);
+  $effect(() => {
+    const el = layoutEl;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const ro = new ResizeObserver(() => (narrow = el.clientWidth < NARROW_REM * rem));
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
   function tabKey(e: KeyboardEvent, i: number): void {
     const n = visibleCategories.length;
-    const keys: Record<string, number> = { ArrowDown: (i + 1) % n, ArrowUp: (i - 1 + n) % n, Home: 0, End: n - 1 };
+    const nextKey = narrow ? (isRtl() ? "ArrowLeft" : "ArrowRight") : "ArrowDown";
+    const prevKey = narrow ? (isRtl() ? "ArrowRight" : "ArrowLeft") : "ArrowUp";
+    const keys: Record<string, number> = { [nextKey]: (i + 1) % n, [prevKey]: (i - 1 + n) % n, Home: 0, End: n - 1 };
     const next = keys[e.key];
     if (next === undefined) return;
     e.preventDefault();
@@ -451,8 +466,9 @@
   flush={true}
   onclose={() => (filter = "")}
 >
-  <div class="flex h-[min(640px,calc(85vh-3rem-2px))] min-h-0">
-    <aside class="flex w-[210px] shrink-0 flex-col gap-2 border-e border-line bg-wash/40 p-2.5">
+  <div class="@container" bind:this={layoutEl}>
+  <div class="flex h-[min(640px,calc(85vh-3rem-2px))] min-h-0 flex-col @xl:flex-row">
+    <aside class="flex shrink-0 flex-col gap-2 border-b border-line bg-wash/40 p-2.5 @xl:w-[210px] @xl:border-e @xl:border-b-0">
       <div class="relative">
         <Icon name="search" size={14} class="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted" />
         <input
@@ -465,9 +481,9 @@
         />
       </div>
       <div
-        class="flex flex-1 flex-col gap-0.5 overflow-y-auto"
+        class="flex gap-0.5 overflow-x-auto @xl:flex-1 @xl:flex-col @xl:overflow-x-visible @xl:overflow-y-auto"
         role="tablist"
-        aria-orientation="vertical"
+        aria-orientation={narrow ? "horizontal" : "vertical"}
         aria-label={t("settings.title")}
       >
         {#each visibleCategories as cat, i (cat.id)}
@@ -479,7 +495,7 @@
             aria-controls="st-panel"
             tabindex={active === cat.id ? 0 : -1}
             onkeydown={(e) => tabKey(e, i)}
-            class="flex items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs font-medium transition-colors {active === cat.id
+            class="flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs font-medium whitespace-nowrap transition-colors @xl:whitespace-normal {active === cat.id
               ? 'bg-accent-soft text-link'
               : 'text-fg-2 hover:bg-wash hover:text-fg-strong'}"
             title={cat.label()}
@@ -495,13 +511,13 @@
     <div
       bind:this={panel}
       id="st-panel"
-      class="min-w-0 flex-1 overflow-y-auto p-5"
+      class="min-h-0 min-w-0 flex-1 overflow-y-auto p-5"
       role={visibleCategories.length ? "tabpanel" : undefined}
       aria-labelledby={visibleCategories.length ? `st-tab-${active}` : undefined}
       tabindex="-1"
     >
       {#if !visibleCategories.length}
-        <p class="empty">{t("settings.noMatch")}</p>
+        <p class="empty" role="status">{t("settings.noMatch")}</p>
       {:else if active === "general"}
         <div class="divide-y divide-line">
           <section class="space-y-3 pb-5" aria-labelledby="st-h-look">
@@ -1342,6 +1358,7 @@
         </section>
       {/if}
     </div>
+  </div>
   </div>
 </Modal>
 

@@ -46,6 +46,7 @@ let saved: Profile[];
 
 beforeEach(() => {
   localStorage.clear();
+  app.paletteOpen = app.sshImportOpen = app.knownHostsOpen = false;
   saved = structuredClone(PROFILES);
   ipc = mockApi({
     profiles_list: () => saved,
@@ -169,7 +170,7 @@ describe("Sidebar — search", () => {
 
     await fireEvent.input(search, { target: { value: "no-such-thing" } });
     expect(visibleNames()).toEqual([]);
-    expect(screen.getByText("No matching sessions.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent?.trim()).toBe("No matching sessions.");
 
     await fireEvent.input(search, { target: { value: "" } });
     expect(visibleNames()).toHaveLength(4);
@@ -219,6 +220,12 @@ describe("Sidebar — opening sessions", () => {
 
   it("row buttons open SSH and SFTP tabs", async () => {
     render(Sidebar);
+    // Default 28px icon-button size, and the hover-only strip also shows on keyboard focus
+    for (const name of ["SSH terminal: web-1", "SFTP: web-1", "More actions: web-1"]) {
+      const btn = screen.getByRole("button", { name });
+      expect(btn.classList.contains("size-6")).toBe(false);
+      expect(btn.parentElement?.className).toContain("group-focus-within:opacity-100");
+    }
     await fireEvent.click(screen.getByRole("button", { name: "SSH terminal: web-1" }));
     await fireEvent.click(screen.getByRole("button", { name: "SFTP: web-1" }));
     expect(app.tabs.map((t) => [t.kind, t.title])).toEqual([
@@ -533,9 +540,7 @@ describe("Sidebar — top buttons and local shells", () => {
   it("the import button opens the ssh config import dialog", async () => {
     render(Sidebar);
     await fireEvent.click(screen.getByRole("button", { name: "Import from ~/.ssh/config" }));
-    await flush();
-    expect(screen.getByRole("dialog", { name: "Import ~/.ssh/config" })).toBeTruthy();
-    expect(ipc.called("ssh_config_hosts")).toBe(true);
+    expect(app.sshImportOpen).toBe(true);
   });
 
   it("shell list: opens a local terminal with the clicked shell; + uses the default shell", async () => {
@@ -1544,7 +1549,7 @@ describe("Sidebar — keyboard, search and fixes", () => {
     app.profiles = [];
     render(Sidebar);
     await fireEvent.click(within(nav()).getByRole("button", { name: "Import from ~/.ssh/config" }));
-    expect(screen.getByRole("dialog", { name: /ssh/i })).toBeTruthy();
+    expect(app.sshImportOpen).toBe(true);
   });
 });
 

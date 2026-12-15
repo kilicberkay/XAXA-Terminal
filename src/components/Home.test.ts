@@ -39,6 +39,7 @@ let ipc: ReturnType<typeof mockApi>;
 
 beforeEach(() => {
   localStorage.clear();
+  app.paletteOpen = app.sshImportOpen = app.knownHostsOpen = false;
   ipc = mockApi({ ssh_connect: () => new Promise(() => {}) });
   Object.assign(app, {
     profiles: [prof("a", "alpha", "a.example"), prof("b", "beta", "b.example"), prof("c", "gamma", "c.example")],
@@ -140,8 +141,7 @@ describe("Home", () => {
     await fireEvent.click(within(sec).getByRole("button", { name: "New SSH session" }));
     expect(app.editor).toEqual({ profile: null });
     await fireEvent.click(within(sec).getByRole("button", { name: "Import from ~/.ssh/config" }));
-    await flush();
-    expect(screen.getByRole("dialog", { name: "Import ~/.ssh/config" })).toBeTruthy();
+    expect(app.sshImportOpen).toBe(true);
   });
 
   it("recent card shows a non-default port", () => {
@@ -182,23 +182,20 @@ describe("Home", () => {
     });
 
     it("marks the host step done once a profile exists; the palette and theme steps run their action", async () => {
-      const keys: KeyboardEvent[] = [];
-      const onKey = (e: KeyboardEvent) => keys.push(e);
-      addEventListener("keydown", onKey);
       try {
         render(Home);
         const list = within(checklist()!);
         expect(list.getByText(/Add a server/).textContent).toContain("(done)");
         await fireEvent.click(list.getByRole("button", { name: "Open Ctrl+K" }));
         expect(settings.checklist.palette).toBe(true);
-        expect(keys.map((e) => [e.ctrlKey, e.code])).toEqual([[true, "KeyK"]]);
+        expect(app.paletteOpen).toBe(true);
         await fireEvent.click(list.getByRole("button", { name: "Appearance settings" }));
         expect(settings.checklist.theme).toBe(true);
         expect(app.settingsOpen).toBe(true);
         // Every step done: the checklist goes away
         expect(checklist()).toBeNull();
       } finally {
-        removeEventListener("keydown", onKey);
+        app.paletteOpen = false;
       }
     });
 

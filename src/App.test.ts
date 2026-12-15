@@ -68,6 +68,7 @@ let ipc: ReturnType<typeof mockApi>;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  app.paletteOpen = app.sshImportOpen = app.knownHostsOpen = false;
   ipc = mockApi({ set_content_protection: () => null });
   app.vault = "unlocked";
   app.sidebarOpen = true;
@@ -722,6 +723,17 @@ describe("App", () => {
     await flush();
     expect(document.querySelector('[role="combobox"]')).not.toBeNull();
     settings.checklist.palette = false;
+  });
+
+  it("the shared flags open the ssh config import and trusted host keys dialogs", async () => {
+    mockApi({ set_content_protection: () => null, ssh_config_hosts: () => [], known_hosts_list: () => [] });
+    render(App);
+    await flush();
+    app.sshImportOpen = true;
+    app.knownHostsOpen = true;
+    await flush();
+    expect(screen.getByRole("dialog", { name: "Import ~/.ssh/config" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Trusted host keys" })).toBeTruthy();
   });
 
   it("Ctrl+K and Ctrl+Shift+P open and close the command palette; search and keyboard run a command", async () => {

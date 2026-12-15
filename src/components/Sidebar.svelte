@@ -54,7 +54,6 @@
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Modal from "./Modal.svelte";
   import ProjectsView from "./ProjectsView.svelte";
-  import SshConfigImport from "./SshConfigImport.svelte";
 
   const COLLAPSED_KEY = "xaxa.sidebarCollapsed";
   const SHELLS_KEY = "xaxa.shellsOpen";
@@ -92,7 +91,6 @@
   let anchor: HTMLElement | null = null;
   let width = $state(loadWidth());
   let resizing = $state(false);
-  let importOpen = $state(false);
   let sortBy = $state<"name" | "recent">(readStore(SORT_KEY) === "recent" ? "recent" : "name");
 
   const searching = $derived(search.trim().length > 0);
@@ -211,7 +209,6 @@
     defaultsGroup = null;
     bulk = null;
     selectedIds = [];
-    importOpen = false;
   });
 
   const UNGROUPED = "";
@@ -1126,7 +1123,7 @@
       class="btn-icon"
       aria-label={t("sidebar.importSshConfig")}
       title={t("sidebar.importSshConfig")}
-      onclick={() => (importOpen = true)}
+      onclick={() => (app.sshImportOpen = true)}
     >
       <Icon name="import" />
     </button>
@@ -1375,14 +1372,14 @@
                     <span class="block truncate text-[13px] leading-5 text-fg">{p.name}</span>
                     {#if p.protocol && p.protocol !== "ssh"}
                       <span
-                        class="inline-flex shrink-0 items-center rounded bg-wash px-1 text-[10px] leading-4 font-medium uppercase text-muted"
+                        class="inline-flex shrink-0 items-center rounded bg-wash px-1 text-[11px] leading-4 font-medium uppercase text-muted"
                       >
                         {p.protocol}
                       </span>
                     {/if}
                     {#if resolveProfile(p).jumpProfileId}
                       <span
-                        class="inline-flex shrink-0 items-center rounded bg-wash px-1 text-[10px] leading-4 font-medium text-muted"
+                        class="inline-flex shrink-0 items-center rounded bg-wash px-1 text-[11px] leading-4 font-medium text-muted"
                         title={jumpTitle(resolveProfile(p).jumpProfileId ?? "")}
                       >
                         {t("sidebar.jumpBadge")}
@@ -1391,7 +1388,7 @@
                     {#if p.tags?.length}
                       <span class="flex min-w-0 gap-1 overflow-hidden" data-tags>
                         {#each p.tags as tag (tag)}
-                          <span class="max-w-16 shrink-0 truncate rounded bg-wash px-1 text-[10px] leading-4 text-muted">{tag}</span>
+                          <span class="max-w-16 shrink-0 truncate rounded bg-wash px-1 text-[11px] leading-4 text-muted">{tag}</span>
                         {/each}
                       </span>
                     {/if}
@@ -1407,7 +1404,7 @@
               >
                 <button
                   type="button"
-                  class="btn-icon size-6"
+                  class="btn-icon"
                   aria-label={meta.id === "ssh" ? t("sidebar.sshTerminalFor", { name: p.name }) : `${meta.label}: ${p.name}`}
                   title={meta.id === "ssh" ? t("sidebar.sshTerminal") : meta.label}
                   onclick={() => openProfile(p, "ssh")}
@@ -1415,13 +1412,13 @@
                   <Icon name={meta.id === "ssh" ? "terminal" : meta.icon} size={14} />
                 </button>
                 {#if meta.canSftp}
-                  <button type="button" class="btn-icon size-6" aria-label="SFTP: {p.name}" title="SFTP" onclick={() => openProfile(p, "sftp")}>
+                  <button type="button" class="btn-icon" aria-label={t("sidebar.sftpFor", { name: p.name })} title="SFTP" onclick={() => openProfile(p, "sftp")}>
                     <Icon name="sftp" size={14} />
                   </button>
                 {/if}
                 <button
                   type="button"
-                  class="btn-icon size-6"
+                  class="btn-icon"
                   aria-label={t("sidebar.moreFor", { name: p.name })}
                   aria-haspopup="menu"
                   title={t("sidebar.more")}
@@ -1452,11 +1449,11 @@
           {t("common.retry")}
         </button>
       {:else}
-      <p class="empty">
+      <p class="empty" role="status">
         {t(search ? "sidebar.noMatch" : "sidebar.empty")}
       </p>
       {#if !search && !app.profiles.length}
-        <button type="button" class="btn btn-sm mx-auto flex" onclick={() => (importOpen = true)}>
+        <button type="button" class="btn btn-sm mx-auto flex" onclick={() => (app.sshImportOpen = true)}>
           <Icon name="import" size={14} />{t("sidebar.importSshConfig")}
         </button>
       {/if}
@@ -1558,7 +1555,6 @@
   <DragChip x={drag.x} y={drag.y} text={t("dnd.items", { count: drag.list.length })} />
 {/if}
 
-<SshConfigImport bind:open={importOpen} onImported={loadProfiles} />
 
 <Modal bind:open={serialOpen} title={t("sidebar.serialTitle")}>
   <form id="serial-form" class="space-y-3" onsubmit={connectSerial}>

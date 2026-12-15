@@ -18,6 +18,7 @@
     focusAdjacentPane,
     focusedPane,
     focusNextAgent,
+    loadProfiles,
     focusPane,
     handleDesktopClosed,
     handleFtpClosed,
@@ -77,6 +78,8 @@
   import LockScreen from "./components/LockScreen.svelte";
   import ProfileDialog from "./components/ProfileDialog.svelte";
   import SettingsDialog from "./components/SettingsDialog.svelte";
+  import SshConfigImport from "./components/SshConfigImport.svelte";
+  import KnownHostsDialog from "./components/security/KnownHostsDialog.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import StatusBar from "./components/StatusBar.svelte";
   import TabBar from "./components/TabBar.svelte";
@@ -85,11 +88,10 @@
 
   const rdpMonitorParams = parseRdpMonitorParams();
   const locked = $derived(app.vault !== "unlocked");
-  let paletteOpen = $state(false);
   let paletteMode = $state<"commands" | "shortcuts">("commands");
   // The command palette closes on lock (other dialogs are closed in vaultLocked)
   $effect(() => {
-    if (locked) paletteOpen = false;
+    if (locked) app.paletteOpen = app.sshImportOpen = app.knownHostsOpen = false;
   });
 
   // Screen readers hear only agents that start waiting; transitions less than 3 s apart are read as one message
@@ -332,12 +334,12 @@
     const paletteKey = id === "palette" || (combo === "Ctrl+K" && !shellKey);
 
     // While a modal (<dialog open> or alertdialog) is open, shortcuts must not change tabs behind it; only closing the palette and lock work
-    if (dialogOpen && !(paletteOpen && (paletteKey || id === "shortcutList")) && id !== "lock")
+    if (dialogOpen && !(app.paletteOpen && (paletteKey || id === "shortcutList")) && id !== "lock")
       return blockBrowserKeys(e, inTerminal);
 
     if (paletteKey || id === "shortcutList") {
       const mode = paletteKey ? "commands" : "shortcuts";
-      paletteOpen = !(paletteOpen && paletteMode === mode);
+      app.paletteOpen = !(app.paletteOpen && paletteMode === mode);
       paletteMode = mode;
     } else if (id) {
       // Only Ctrl+Shift+Z stays redo inside editable text fields
@@ -620,8 +622,10 @@
     onclose={() => (app.editor = null)}
   />
 {/if}
-<CommandPalette bind:open={paletteOpen} bind:mode={paletteMode} onshortcut={runShortcut} />
+<CommandPalette bind:open={app.paletteOpen} bind:mode={paletteMode} onshortcut={runShortcut} />
 <SettingsDialog />
+<SshConfigImport bind:open={app.sshImportOpen} onImported={loadProfiles} />
+<KnownHostsDialog bind:open={app.knownHostsOpen} />
 <ConnectDialogs />
 <Toasts />
 <div class="sr-only" role="status">{agentNews}</div>
