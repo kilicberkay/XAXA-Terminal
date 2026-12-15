@@ -54,12 +54,13 @@ fn shells(fresh: bool) -> (Vec<ShellInfo>, bool) {
     (detected, true)
 }
 
-/// Whether `name` is a detected WSL distro (cached detection: no wsl.exe run on every call).
-pub(crate) fn is_wsl_distro(name: &str) -> bool {
+/// The wsl.exe of a detected WSL distro `name`, or None (cached detection: no wsl.exe run on every call).
+pub(crate) fn wsl_exe(name: &str) -> Option<String> {
     shells(false)
         .0
-        .iter()
-        .any(|s| s.id.strip_prefix("wsl:") == Some(name))
+        .into_iter()
+        .find(|s| s.id.strip_prefix("wsl:") == Some(name))
+        .map(|s| s.path)
 }
 
 /// A shell missing from the cache (e.g. WSL distros whose `wsl -l` timed out at login) gets one fresh detection

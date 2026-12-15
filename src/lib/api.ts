@@ -587,6 +587,10 @@ export interface GitHead {
   branch: string | null;
   /** Short commit id (7) of a detached HEAD */
   sha: string | null;
+  /** Commits on the branch but not on its upstream, as of the last fetch; null when unknown */
+  ahead: number | null;
+  /** Commits on the upstream but not on the branch, as of the last fetch; null when unknown */
+  behind: number | null;
 }
 
 export interface ShellInfo {
