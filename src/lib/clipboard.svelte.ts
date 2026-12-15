@@ -35,7 +35,7 @@ const OTP = /^\s*\d{6,8}\s*$/;
  * The scheme is capped at 32 characters: unbounded, a long single word (a base64 line) backtracked quadratically.
  */
 const CREDENTIAL =
-  /(?:pass(?:word|wd|phrase)?|secret|token|api_?key|access_?key)(?:_[A-Za-z0-9]+)*["']?\s*[=:]\s*["']?[^\s"'$<{]{6,}|[a-z][a-z0-9+.-]{0,31}:\/\/[^\s/:@]+:[^\s/@]+@/i;
+  /(?:pass(?:word|wd|phrase)?|secret|token|api_?key|access_?key)(?:_[A-Za-z0-9]+)*["']?\s*[=:]\s*["']?[^\s"'$<{]{6,}|\b[a-z][a-z0-9+.-]{0,31}:\/\/[^\s/:@]+:[^\s/@]+@/i;
 const AUTH_HEADER = /\b(?:Bearer|Basic) (?=\S*\d)[A-Za-z0-9._~+/=-]{12,}/;
 /** URLs, paths and SSH host key fingerprints are left alone however random their parts look */
 const URL_OR_PATH = /^(?:[a-z][a-z0-9+.-]*:\/\/|[~.]?\/|[A-Za-z]:\\|\\\\|SHA256:|MD5:)/i;
@@ -79,8 +79,9 @@ const withQueued = (list: ClipEntry[]): ClipEntry[] => queue.reduce(addTo, list)
 
 /** Records copied or pasted text; does nothing while locked, when turned off, or for empty, large or secret-looking text */
 export function recordClip(text: string, source: ClipSource, target?: string): void {
-  if (app.vault !== "unlocked" || !settings.clipboardHistory || !text.trim() || looksSecret(text)) return;
-  if (encoder.encode(text).length > MAX_TEXT_BYTES) return;
+  // The size first: the secret checks scan the whole text
+  if (app.vault !== "unlocked" || !settings.clipboardHistory || !text.trim() || encoder.encode(text).length > MAX_TEXT_BYTES) return;
+  if (looksSecret(text)) return;
   const e: ClipEntry = { id: crypto.randomUUID(), text, at: Date.now(), source, pinned: false };
   if (target) e.target = target.slice(0, MAX_TARGET);
   queue.push(e);
@@ -98,7 +99,8 @@ export function recordClip(text: string, source: ClipSource, target?: string): v
  * marker cannot be checked, nothing is recorded.
  */
 export function recordPaste(text: string, target?: string): void {
-  if (app.vault !== "unlocked" || !settings.clipboardHistory || !text.trim() || looksSecret(text)) return;
+  if (app.vault !== "unlocked" || !settings.clipboardHistory || !text.trim() || encoder.encode(text).length > MAX_TEXT_BYTES) return;
+  if (looksSecret(text)) return;
   api.clipboardConcealed().then(
     (concealed) => {
       if (!concealed) recordClip(text, "paste", target);

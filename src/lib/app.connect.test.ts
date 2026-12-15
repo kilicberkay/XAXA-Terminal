@@ -390,7 +390,7 @@ describe("connected", () => {
     await a.openProfile({ ...jump, protocol: "ftp", port: 21 });
     const tab = a.app.tabs[0]!;
     const { enqueue, transfers } = await import("./transfers.svelte");
-    const file = (name: string) => ({ connId: "ftp1", direction: "upload" as const, from: `/l/${name}`, to: `/r/${name}`, name, ftp: true });
+    const file = (name: string) => ({ connId: "ftp1", direction: "upload" as const, from: `/l/${name}`, to: `/r/${name}`, name, protocol: "ftp" as const });
     const running = enqueue(file("a"));
     const second = enqueue(file("b"));
     const queued = enqueue(file("c"));
@@ -429,7 +429,7 @@ describe("connected", () => {
     await a.openProfile({ ...jump, protocol: "ftp", port: 21 });
     const tab = a.app.tabs[0]!;
     const { enqueue, pauseTransfer } = await import("./transfers.svelte");
-    const t = enqueue({ connId: "ftp1", direction: "upload", from: "/l/a", to: "/r/a", name: "a", ftp: true });
+    const t = enqueue({ connId: "ftp1", direction: "upload", from: "/l/a", to: "/r/a", name: "a", protocol: "ftp" });
     await settle();
     await pauseTransfer(t.id);
     upload.reject("err.transfer.paused");

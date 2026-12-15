@@ -25,9 +25,9 @@ All notable changes to XAXA Terminal are documented in this file.
 - Veri kaybı düzeltmesi: WebDAV’da bir klasörü taşımak klasörü tek dosya gibi indirip ardından sunucudaki klasörü silebiliyordu. S3 ve WebDAV klasör aktaramadığı için klasörler artık tek uyarıyla atlanır ve “Klasör yükle” bu protokollerde gizlenir.
 - Veri kaybı düzeltmesi: Var olan bir dosyanın üzerine FTP yüklemesi iptal edilir veya başarısız olursa sunucudaki dosya artık silinmez. Yüklemeleri geçici adla saklayan sunucularda özgün dosya korunur.
 - FTP’de kopan aktarım oturumları otomatik olarak yeniden denenir ve kaldığı yerden sürer. “Çok fazla bağlantı” yanıtı da yeniden denenir. İndirilen dosyalar sunucudaki değiştirilme zamanını korur, böylece “daha yeniyse” kuralı her şeyi yeniden indirmez.
-- FTP’de boyutu bilinen bir dosya eksik gelirse indirme başarısız sayılır, yeniden denenir ve kaldığı yerden sürer. Klasör indirmede sembolik bağlar atlanmak yerine izlenir; döngü oluşturan veya kırık bağlar atlanıp bildirilir.
+- FTP’de listelenen boyuttan az veri gelirse indirme başarısız sayılır, yeniden denenir ve kaldığı yerden sürer; büyüyen dosyalar (ör. günlükler) etkilenmez. Klasör indirmede sembolik bağlar atlanmak yerine izlenir; döngü oluşturan veya kırık bağlar atlanıp bildirilir.
 - FTP’de sunucu MDTM desteklemese de boyutu bilinen indirmeler duraklatılıp sürdürülebilir. Boyutu bilinmeyen dosyada duraklatma reddedilir ve indirme sürer; önceden duraklamış görünüp baştan başlıyordu.
-- S3 ve WebDAV hataları FTP/SFTP ile aynı açıklamaları kullanır (erişim reddedildi, bulunamadı, kilitli, sunucu meşgul, yer yok). Geçici hatalar ve bağlantı kopmaları otomatik olarak yeniden denenir. 60 sn boyunca veri akmayan indirme ve yüklemeler kesilip yeniden denenir. Aktarım hız sınırları artık S3 ve WebDAV’da da uygulanır.
+- S3 ve WebDAV hataları FTP/SFTP ile aynı açıklamaları kullanır (erişim reddedildi, bulunamadı, kilitli, sunucu meşgul, yer yok). Geçici hatalar ve bağlantı kopmaları otomatik olarak yeniden denenir. 60 sn boyunca veri akmayan indirme ve yüklemeler kesilip yeniden denenir; gövdesi gönderilmiş bir yükleme için sunucunun yanıtı 10 dakikaya kadar beklenir. Aktarım hız sınırları artık S3 ve WebDAV’da da uygulanır.
 - Zayıf ETag (`W/"…"`) bildiren WebDAV sunucularında kaydetme ve üzerine yazan yüklemeler artık her seferinde çakışma hatası vermez.
 - Bağlantı koptuğunda süren S3 ve WebDAV aktarımları duraklatılır ve yeniden bağlanınca baştan başlar. Bu protokollerde “Kaldığı yerden sürdür” kuralı seçiliyse uygulama sessizce üzerine yazmak yerine sorar.
 
@@ -37,7 +37,7 @@ All notable changes to XAXA Terminal are documented in this file.
 - Genel ilerleme çubuğu liste açıkken de görünür ve başlıkta “x/N tamamlandı” sayacı gösterilir. Sırada bekleyen dosyaların bilinen boyutları genel ilerlemeye baştan katılır.
 - Liste en fazla 300 satır gösterir; kalanlar için filtre veya arama önerilir. Aktarım kaydı kırpılırken önce eski tamamlanmış işler silinir, hatalar korunur.
 - Hız sınırı kayıtlıysa durum çubuğundaki düğme sınırı uygulama yeniden başlatılana kadar duraklatır. Kayıtlı değerler değişmez.
-- Profillerde eşzamanlı aktarım sayısı (1–10) sunucu başına ayarlanabilir. Boş bırakılırsa uygulama ayarı kullanılır.
+- Profillerde eşzamanlı aktarım sayısı (1–10) sunucu başına ayarlanabilir; FTP klasör indirmeleri de bu sınıra uyar. Boş bırakılırsa uygulama ayarı kullanılır.
 
 ### Dosya yöneticisi
 
@@ -46,13 +46,13 @@ All notable changes to XAXA Terminal are documented in this file.
 - Çakışma sorusunu `Esc` veya X ile kapatmak bu öğeyi ve kalan tüm çakışmaları atlar; başka çakışma varsa pencere bunu belirtir.
 - Eşitleme önizlemesinde “Hariç tut” alanı adlara veya `*`/`?` kalıplarına göre öğeleri atlar. Hariç tutulan öğeler ne kopyalanır ne silinir. Hedefte silinecek öğeler artık uygulama içi pencerede sayı ve ilk 50 yolla listelenir.
 - Yerel panelde kopyalama ve taşıma “Kopyalanıyor… n/m” ilerlemesi ve Durdur düğmesiyle gösterilir.
-- Windows’ta uzak dosyalar Gezgin’e sürüklendiğinde iki kez kopyalanmaz. Gezgin dosya listesini hemen alır ve dosyaları indirilirken okur. Kuyruğun yeniden deneme, sürdürme ve hız sınırı özellikleri korunur.
+- Windows’ta uzak dosyalar Gezgin’e sürüklendiğinde iki kez kopyalanmaz. Gezgin dosya listesini hemen alır ve dosyaları indirilirken okur. Kuyruğun yeniden deneme, sürdürme ve hız sınırı özellikleri korunur. Gezgin’de iptal edilen, duraklatılan veya bağlantısı kopan bir bırakma Gezgin’i bekletmeden sonlanır ve kalan indirmeler durdurulur.
 - Harici düzenleyici artık FTP/FTPS, WebDAV ve S3’te de kullanılabilir (UTF-8 metin, en fazla 5 MiB). Yüklemeden önce dosyanın sunucuda değişip değişmediği denetlenir; değiştiyse farklar incelemeye açılır. İkili ve büyük dosyalar yalnızca SFTP’de harici düzenlenebilir.
 
 ### Oturumlar ve kimlikler
 
 - Kullanıcı adı, kimlik doğrulama yöntemi, anahtar ve parola bir kimlik olarak kasada saklanıp oturumlara bağlanabilir. Kimliği düzenlemek bağlı tüm oturumları günceller. “Bağlantıyı kaldır” oturumda bir kopya bırakır. Silinen kimliğin bilgileri onu kullanan oturumlara kopyalanır, böylece oturum bilgisi kaybolmaz.
-- Gruplar için varsayılan kullanıcı adı, kimlik, atlama sunucusu ve canlı tutma süresi tanımlanabilir (grup menüsü → “Grup varsayılanları…”). Boş bırakılan alanlar en yakın gruptan alınır ve profil penceresinde yer tutucu olarak gösterilir. Kullanıcı adı ve kimlik yalnızca SSH ve RDP oturumlarına devredilir; FTP ve WebDAV’da boş kullanıcı adı anonim girişi ifade etmeye devam eder. Oturum listesi, komut paleti, “ssh komutunu kopyala” ve atlama sunucusu seçimi devralınan kullanıcı adını gösterir.
+- Gruplar için varsayılan kullanıcı adı, kimlik, atlama sunucusu ve KeepAlive aralığı tanımlanabilir (grup menüsü → “Grup varsayılanları…”). Boş bırakılan alanlar en yakın gruptan alınır ve profil penceresinde yer tutucu olarak gösterilir. Kullanıcı adı ve kimlik yalnızca SSH ve RDP oturumlarına devredilir; FTP ve WebDAV’da boş kullanıcı adı anonim girişi ifade etmeye devam eder. Oturum listesi, komut paleti, “ssh komutunu kopyala” ve atlama sunucusu seçimi devralınan kullanıcı adını gösterir. Bir grup kaldırıldığında oturumları gruptan aldıkları değerleri korur.
 
 ### Pano geçmişi
 

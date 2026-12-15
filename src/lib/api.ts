@@ -716,6 +716,10 @@ export const onTransferScan = (cb: (e: TransferScanEvent) => void): Promise<Unli
 export const onDragOutFetch = (cb: (id: string) => void): Promise<UnlistenFn> =>
   listen<string>("drag-out-fetch", (e) => cb(e.payload));
 
+/** Windows: the drop target let go of a drag (done, or cancelled while its files still download); its cache is gone */
+export const onDragOutEnd = (cb: (id: string) => void): Promise<UnlistenFn> =>
+  listen<string>("drag-out-end", (e) => cb(e.payload));
+
 /** A dropped item: names from the selected item down to it; size only when known (unix seconds for mtime) */
 export type DragOutEntry = { path: string[]; dir: boolean; size?: number; mtime?: number | null };
 

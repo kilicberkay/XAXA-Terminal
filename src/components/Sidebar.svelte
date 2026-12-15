@@ -42,7 +42,7 @@
   import Rich from "./Rich.svelte";
   import { copyText, dismiss, errorText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
   import { record, type HistoryType } from "../lib/history.svelte";
-  import { creds, resolveProfile } from "../lib/credentials.svelte";
+  import { creds, identityOf, resolveProfile } from "../lib/credentials.svelte";
   import { getProtocolMeta, isFileProtocol } from "../lib/protocols";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import DragChip from "./DragChip.svelte";
@@ -358,6 +358,19 @@
     return saved;
   }
 
+  /** Leaving every group: what the profile inherited (login, SSH jump host and keepalive) becomes its own */
+  function ownDefaults(p: Profile): Partial<ProfileInput> {
+    const r = resolveProfile(p);
+    const i = identityOf(p);
+    const ssh = (p.protocol ?? "ssh") === "ssh";
+    return {
+      ...(i && !p.identityId && { identityId: i.id }),
+      ...(r.username !== p.username && { username: r.username }),
+      ...(ssh && r.jumpProfileId !== p.jumpProfileId && { jumpProfileId: r.jumpProfileId }),
+      ...(ssh && r.keepaliveSecs !== p.keepaliveSecs && { keepaliveSecs: r.keepaliveSecs }),
+    };
+  }
+
   async function setGroup(
     list: Profile[],
     group: string | ((p: Profile) => string),
@@ -370,7 +383,7 @@
     const moves = list.filter((p) => (p.group?.trim() || null) !== target(p)).map((p) => ({ id: p.id, group: p.group ?? null }));
     const saved = await saveMany(
       list,
-      (p) => ((p.group?.trim() || null) === target(p) ? null : { group: target(p) }),
+      (p) => ((p.group?.trim() || null) === target(p) ? null : { group: target(p), ...(!target(p) && ownDefaults(p)) }),
       (count) => done ?? t("sidebar.moved", { count }),
     );
     const doneMoves = moves.filter((m) => saved.has(m.id));

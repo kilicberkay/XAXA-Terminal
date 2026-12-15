@@ -89,9 +89,9 @@ impl Batch {
     }
 }
 
-/// Drops that wait for the file manager's listing, by drag id.
-/// Dropping the sender fails the drop.
-static WAITING: LazyLock<Mutex<HashMap<Uuid, mpsc::Sender<Listing>>>> =
+/// Drops not answered yet, by drag id: None until the target asks for the data, then the reply for the file manager's
+/// listing. Removing an entry (dropping its sender) fails the drop.
+static WAITING: LazyLock<Mutex<HashMap<Uuid, Option<mpsc::Sender<Listing>>>>> =
     LazyLock::new(Default::default);
 
 /// Drops whose files are being downloaded, by drag id.
@@ -223,12 +223,17 @@ fn items(dir: &Path, entries: Vec<Entry>) -> CmdResult<Vec<Item>> {
         return Err(too_many());
     }
     let mut items = Vec::with_capacity(entries.len());
+    let mut seen = std::collections::HashSet::new();
     for entry in entries {
         // The download skips names the local file system cannot hold, and so does the drop.
         if entry.path.is_empty() || !entry.path.iter().all(|name| safe_name(name)) {
             continue;
         }
         let rel = entry.path.join(r"\");
+        // Windows names ignore case: a second `A.txt`/`a.txt` would read the first one's file (the download skips it)
+        if !seen.insert(rel.to_lowercase()) {
+            continue;
+        }
         if rel.encode_utf16().count() >= MAX_PATH {
             return Err(crate::err!("err.drag.longPath", path = rel));
         }
@@ -265,16 +270,31 @@ pub async fn drag_out_start(app: AppHandle, id: String, names: Vec<String>) -> C
     let id = parse_id(&id)?;
     let dir = drag_root(&app)?.join(id.to_string());
     let events = app.clone();
-    let fetch = move || {
-        let (tx, rx) = mpsc::channel();
-        WAITING.lock().unwrap().insert(id, tx);
-        if events.emit("drag-out-fetch", id.to_string()).is_err() {
-            WAITING.lock().unwrap().remove(&id);
-            return None;
-        }
-        rx.recv().ok()
+    let fetch = move || ask(id, || events.emit("drag-out-fetch", id.to_string()).is_ok());
+    let ended = app.clone();
+    let end = move || {
+        end_drop(id, &dir);
+        // The file manager stops the downloads still running (Explorer cancelled): their folder is gone
+        let _ = ended.emit("drag-out-end", id.to_string());
     };
-    run_drag(&app, fetch, move || end_drop(id, &dir)).await
+    WAITING.lock().unwrap().insert(id, None);
+    let r = run_drag(&app, fetch, end).await;
+    if r.is_err() {
+        WAITING.lock().unwrap().remove(&id);
+    }
+    r
+}
+
+/// Asks the file manager for the drop's listing (`emit`) and waits for it. None at once if the file manager gave the
+/// drop up before the target asked (closed with it): nobody would ever answer.
+fn ask(id: Uuid, emit: impl FnOnce() -> bool) -> Option<Listing> {
+    let (tx, rx) = mpsc::channel();
+    *WAITING.lock().unwrap().get_mut(&id)? = Some(tx);
+    if !emit() {
+        WAITING.lock().unwrap().remove(&id);
+        return None;
+    }
+    rx.recv().ok()
 }
 
 /// The drop target released the data: reads still waiting fail and the drop's cache folder goes.
@@ -326,7 +346,7 @@ pub async fn drag_out_ready(app: AppHandle, id: String, entries: Vec<Entry>) -> 
         .await
         .map_err(io_err)?;
     let items = items(&dir, entries)?;
-    let Some(reply) = WAITING.lock().unwrap().remove(&id) else {
+    let Some(Some(reply)) = WAITING.lock().unwrap().remove(&id) else {
         return Ok(false);
     };
     let batch = Arc::new(Batch {
@@ -433,6 +453,8 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert!(got.is_empty());
+        let got = items(dir, vec![file(&["Read.me"], 1), file(&["READ.ME"], 2)]).unwrap();
+        assert_eq!(got.iter().map(|i| i.size).collect::<Vec<_>>(), [Some(1)]);
         let long = "a".repeat(200);
         let Err(err) = items(dir, vec![file(&[&long, &"b".repeat(70)], 1)]) else {
             panic!("a 271-character path was accepted");
@@ -542,5 +564,28 @@ pub(crate) mod tests {
         ))));
         assert!(!shell_path_ok(Path::new(r"\\?\UNC\server\share\a.txt")));
         assert!(!shell_path_ok(Path::new(r"\\server\share\a.txt")));
+    }
+
+    #[test]
+    fn a_drop_given_up_before_the_target_asks_fails_at_once() {
+        // The file manager closed between the drop and the target's request: its drag_out_done(false) came first
+        let id = Uuid::new_v4();
+        WAITING.lock().unwrap().insert(id, None);
+        tauri::async_runtime::block_on(drag_out_done(id.to_string(), false)).unwrap();
+        assert!(ask(id, || panic!("nobody would answer")).is_none());
+
+        // No listener: the request fails and the drop is forgotten
+        WAITING.lock().unwrap().insert(id, None);
+        assert!(ask(id, || false).is_none());
+        assert!(!WAITING.lock().unwrap().contains_key(&id));
+
+        // Asked, then given up: the waiting request ends
+        WAITING.lock().unwrap().insert(id, None);
+        let waiting = thread::spawn(move || ask(id, || true));
+        while !matches!(WAITING.lock().unwrap().get(&id), Some(Some(_))) {
+            thread::yield_now();
+        }
+        tauri::async_runtime::block_on(drag_out_done(id.to_string(), false)).unwrap();
+        assert!(waiting.join().unwrap().is_none());
     }
 }
