@@ -109,7 +109,7 @@
     type OverwritePolicy,
   } from "../lib/settings.svelte";
   import { extractRemotePath, isLocalHost, isPlainWsl, localCwd, osc7Host, parseOsc7, parseOsc99, parseOscProgress, windowsCwd } from "../lib/shell";
-  import { loadLocalHost, localHost, refreshHead, setCwdHost, setCwdState, shellDistro } from "../lib/projects.svelte";
+  import { loadLocalHost, localHost, refreshHead, resumeClaude, setCwdHost, setCwdState, shellDistro } from "../lib/projects.svelte";
   import { schemeBackground, terminalTheme } from "../lib/terminalTheme";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
   import { isRtl, t, t as tr } from "../lib/i18n.svelte";
@@ -814,6 +814,9 @@
       });
     if (tab.panes.length > 1)
       items.push({ label: t(tab.zoomed ? "terminal.restorePane" : "terminal.zoomPane"), icon: "maximize", run: () => toggleZoom(tab) });
+    // Restored where Claude Code ran; not while a program reports its status here (the line would go to it)
+    if (pane.resumeAgent && pane.termId && isLocal && !pane.agent)
+      items.push({ label: t("termMenu.resumeClaude"), icon: "refresh", sep: true, run: () => resumeClaude(pane) });
     menu = { x, y, items };
   }
 

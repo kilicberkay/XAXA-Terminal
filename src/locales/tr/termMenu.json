@@ -8,5 +8,6 @@
   "termMenu.selectAll": "Tümünü seç",
   "termMenu.find": "Bul…",
   "termMenu.clear": "Temizle",
-  "termMenu.reset": "Terminali sıfırla"
+  "termMenu.reset": "Terminali sıfırla",
+  "termMenu.resumeClaude": "Claude Code'u sürdür"
 }

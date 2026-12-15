@@ -3,6 +3,7 @@ import { createSubscriber } from "svelte/reactivity";
 import { api, type GitHead } from "./api";
 import { isLocalPane, paneShell, paneTarget, type Pane, type Tab } from "./app.svelte";
 import { isPlainWsl, windowsCwd } from "./shell";
+import { errorText, toast } from "./toast.svelte";
 
 /** A repository is read at most once per window; a later request runs when the window ends */
 export const HEAD_DEBOUNCE_MS = 1500;
@@ -148,6 +149,14 @@ export const localHost = (): string => hostName;
 export const setCwdHost = (pane: Pane, host: string | null): void => {
   if ((pane.cwdHost ?? null) !== host) pane.cwdHost = host;
 };
+
+/** "Resume Claude Code" (pane menu): continues the last conversation in the pane's folder, only when the user asks */
+export function resumeClaude(pane: Pane): void {
+  const id = pane.termId;
+  if (!id) return;
+  pane.resumeAgent = null;
+  api.termWrite(id, "claude --continue\r").catch((e) => toast(errorText(e), "error"));
+}
 
 /** See Pane.cwdState */
 export const setCwdState = (pane: Pane, state: "reported" | "unsure" | null): void => {

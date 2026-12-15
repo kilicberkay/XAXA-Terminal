@@ -1342,6 +1342,29 @@ describe("TerminalPane — clipboard", () => {
     expect(term.markers).toHaveLength(7);
   });
 
+  it("a pane restored where Claude Code ran offers to resume it; the command runs only on that choice", async () => {
+    const { ipc, container, pane } = await mountLocal();
+    const host = container.querySelector('[role="presentation"]')!;
+    const offered = async () => {
+      await fireEvent.contextMenu(host);
+      const item = screen.queryByRole("menuitem", { name: "Resume Claude Code" });
+      if (!item) await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+      return item;
+    };
+    expect(await offered()).toBeNull();
+    pane.resumeAgent = "claude-code";
+    // Not while a program reports its status in the pane: the line would go to it
+    pane.agent = { app: "claude-code", state: "idle", since: 0, source: "osc7501" };
+    expect(await offered()).toBeNull();
+    pane.agent = null;
+    expect(ipc.argsOf("term_write")).toEqual([]);
+    await fireEvent.click((await offered())!);
+    await flush();
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "claude --continue\r" }]);
+    expect(pane.resumeAgent).toBeNull();
+    expect(await offered()).toBeNull();
+  });
+
   it("right-click opens the menu; Copy appears with a selection; items work", async () => {
     clipboard.readText.mockResolvedValue("pwd");
     const { ipc, container, term } = await mountLocal();

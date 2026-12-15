@@ -352,6 +352,42 @@ describe("restore", () => {
     expect(tab().panes.map((p) => p.localCwd ?? null)).toEqual([null, null]);
   });
 
+  it("a local pane with a folder where Claude Code runs is marked for resume (nothing else of the agent), restored as an offer", async () => {
+    await unlock();
+    a.openLocal(null);
+    a.splitPane(tab(), "row");
+    a.splitPane(tab(), "row");
+    const [claude, codex, noFolder] = tab().panes;
+    a.setLocalCwd(claude, "/home/user/app", null);
+    a.setLocalCwd(codex, "/home/user/api", null);
+    await persist();
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    a.applyStatusReport(claude, { id: "", state: "working", app: "claude-code", msg: "Editing main.rs" });
+    a.applyStatusReport(codex, { id: "", state: "working", app: "codex" });
+    a.applyStatusReport(noFolder, { id: "", state: "working", app: "claude-code" });
+    await persist();
+    const raw = saved().tabs[0];
+    expect(raw.resume).toEqual(["claude-code", null, null]);
+    expect(JSON.stringify(raw)).not.toMatch(/working|Editing|codex/);
+    // A state change that keeps the record the same writes nothing
+    setItem.mockClear();
+    a.applyStatusReport(claude, { id: "", state: "blocked", app: "claude-code" });
+    await persist();
+    expect(setItem.mock.calls.filter(([key]) => key === SESSION)).toEqual([]);
+
+    await disposeApp(a);
+    a = await loadApp();
+    store([raw, { ...raw, resume: ["codex", "claude-code"], cwds: [null, "/x"] }]);
+    await unlock();
+    expect(a.app.tabs.map((t) => t.panes.map((p) => p.resumeAgent ?? null))).toEqual([
+      ["claude-code", null, null],
+      [null, "claude-code", null],
+    ]);
+    // Not resumed yet: still offered after the next restart
+    await persist();
+    expect(saved().tabs[0].resume).toEqual(["claude-code", null, null]);
+  });
+
   it("no folders without a report; restoreTabs off stores nothing", async () => {
     await unlock();
     a.openLocal(null);
