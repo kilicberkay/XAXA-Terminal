@@ -19,8 +19,8 @@
   "status.transfersLeft": "{time} kaldı",
   "status.transfersFailed": "{count} başarısız",
   "status.speedLimit": "Hız sınırı",
-  "status.speedLimitOn": "Hız sınırı açık — tam hızda aktarmak için tıklayın",
-  "status.speedLimitPaused": "Hız sınırı duraklatıldı — yeniden uygulamak için tıklayın",
+  "status.speedLimitOn": "Hız sınırı açık — uygulama yeniden başlatılana kadar tam hızda aktarmak için tıklayın",
+  "status.speedLimitPaused": "Hız sınırı, uygulama yeniden başlatılana kadar duraklatıldı — yeniden uygulamak için tıklayın",
   "status.broadcastTabs": {
     "other": "({count} sekmede)"
   },
