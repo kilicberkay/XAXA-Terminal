@@ -62,5 +62,6 @@
   "status.agentsDone": {
     "other": "{count} selesai"
   },
-  "status.nextDone": "Ke agen selesai berikutnya"
+  "status.nextDone": "Ke agen selesai berikutnya",
+  "status.agentList": "Semua agen"
 }

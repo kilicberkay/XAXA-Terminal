@@ -74,5 +74,6 @@
     "many": "{count} de terminados",
     "other": "{count} terminados"
   },
-  "status.nextDone": "Ir al siguiente agente terminado"
+  "status.nextDone": "Ir al siguiente agente terminado",
+  "status.agentList": "Todos los agentes"
 }

@@ -67,5 +67,6 @@
   "status.agentsDone": {
     "other": "{count} done"
   },
-  "status.nextDone": "Go to the next finished agent"
+  "status.nextDone": "Go to the next finished agent",
+  "status.agentList": "All agents"
 }

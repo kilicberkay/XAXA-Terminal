@@ -62,5 +62,6 @@
   "status.agentsDone": {
     "other": "{count} 个已完成"
   },
-  "status.nextDone": "转到下一个已完成的智能体"
+  "status.nextDone": "转到下一个已完成的智能体",
+  "status.agentList": "所有智能体"
 }

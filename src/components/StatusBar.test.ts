@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "./test-utils";
@@ -19,7 +19,9 @@ vi.hoisted(() => {
 
 // The agent navigation itself lives in app.svelte (and has its own tests)
 const focusNextAgent = vi.hoisted(() => vi.fn(() => true));
-vi.mock("../lib/app.svelte", async (orig) => ({ ...(await orig<typeof import("../lib/app.svelte")>()), focusNextAgent }));
+const jumpToPane = vi.hoisted(() => vi.fn());
+const showProjects = vi.hoisted(() => vi.fn());
+vi.mock("../lib/app.svelte", async (orig) => ({ ...(await orig<typeof import("../lib/app.svelte")>()), focusNextAgent, jumpToPane, showProjects }));
 
 import { version } from "../../package.json";
 import { app, otherWindows, type Pane, type Tab } from "../lib/app.svelte";
@@ -167,16 +169,16 @@ describe("StatusBar", () => {
     const waiting = screen.getByRole("button", { name: "2 waiting · Go to the next waiting agent" });
     expect(waiting.querySelector(":scope > [aria-hidden]")!.textContent).toBe("2 waiting");
     expect(screen.getByText("2 working", { selector: "[aria-hidden]" })).not.toBeNull();
-    // Working is information only; done and error at zero show nothing
-    expect(screen.queryByRole("button", { name: /working/ })).toBeNull();
+    // Done and error at zero show nothing
     expect(screen.queryByRole("button", { name: /error/ })).toBeNull();
     expect(document.querySelector('[data-agent-state="done"]')).toBeNull();
     app.tabs[0].panes[2].agent = agent("done");
     await tick();
     await fireEvent.click(screen.getByRole("button", { name: "1 done · Go to the next finished agent" }));
     expect(focusNextAgent).toHaveBeenLastCalledWith("done");
-    // The status bar keeps its dots still
-    expect(document.querySelector(".halo, .spin")).toBeNull();
+    // Only the working dot moves
+    expect(document.querySelectorAll(".spin")).toHaveLength(1);
+    expect(document.querySelector(".halo")).toBeNull();
     await fireEvent.click(waiting);
     expect(focusNextAgent).toHaveBeenLastCalledWith("blocked");
 
@@ -185,6 +187,50 @@ describe("StatusBar", () => {
     await fireEvent.click(screen.getByRole("button", { name: "1 error · Go to the next agent with an error" }));
     expect(focusNextAgent).toHaveBeenLastCalledWith("error");
     expectAccessibleNames(document.querySelector("footer")!);
+  });
+
+  it("working lists every agent by state with its tab and time; a choice opens its pane, the last item Projects", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(300_000);
+    const agent = (state: "blocked" | "working" | "error" | "done", app: string | null, since: number) => ({ app, state, since, source: "osc7501" as const });
+    const done = pane({ agent: agent("done", "codex", 240_000) });
+    app.tabs = [
+      tab("api", [pane({ agent: agent("working", "claude-code", 0) }), done]),
+      tab("web", [pane({ agent: agent("blocked", "claude-code", 290_000) }), pane({})]),
+    ];
+    app.order = ["api", "web"];
+    render(StatusBar);
+    const button = screen.getByRole("button", { name: "1 working · All agents" });
+    expect(button.getAttribute("aria-haspopup")).toBe("menu");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    await fireEvent.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
+    expect(items.map((i) => i.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+      "Claude Code · web Waiting · 10s",
+      "Claude Code · api Working · 5m",
+      "Codex · api Done · 1m",
+      "Show projects",
+    ]);
+    await fireEvent.click(items[2]);
+    expect(jumpToPane).toHaveBeenLastCalledWith(app.tabs[0], done);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(button);
+    await fireEvent.click(button);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Show projects" }));
+    expect(showProjects).toHaveBeenCalledOnce();
+    vi.mocked(Date.now).mockRestore();
+  });
+
+  it("with motion turned off in settings the working dot is still", async () => {
+    settings.animateStatus = false;
+    try {
+      app.tabs = [tab("t1", [pane({ agent: { app: "claude", state: "working", since: 0, source: "osc7501" } })])];
+      render(StatusBar);
+      expect(document.querySelector('[data-agent-state="working"]')).not.toBeNull();
+      expect(document.querySelector(".spin")).toBeNull();
+    } finally {
+      settings.animateStatus = true;
+    }
   });
 
   it("the waiting counter includes agents waiting in tab windows, like the sidebar badge", async () => {

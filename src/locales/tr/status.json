@@ -62,5 +62,6 @@
   "status.agentsDone": {
     "other": "{count} bitti"
   },
-  "status.nextDone": "Sıradaki bitene git"
+  "status.nextDone": "Sıradaki bitene git",
+  "status.agentList": "Tüm agent'lar"
 }

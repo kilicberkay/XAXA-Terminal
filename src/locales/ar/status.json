@@ -82,5 +82,6 @@
   "status.agentsDone": {
     "other": "منتهٍ: {count}"
   },
-  "status.nextDone": "الانتقال إلى الوكيل المنتهي التالي"
+  "status.nextDone": "الانتقال إلى الوكيل المنتهي التالي",
+  "status.agentList": "كل الوكلاء"
 }
