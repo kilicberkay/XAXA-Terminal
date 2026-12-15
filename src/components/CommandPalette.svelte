@@ -951,7 +951,7 @@
           bind:value={query}
           type="text"
           role="combobox"
-          aria-expanded="true"
+          aria-expanded={filtered.length > 0}
           aria-controls="command-palette-list"
           aria-autocomplete="list"
           aria-activedescendant={filtered[selected] ? `palette-item-${selected}` : undefined}
@@ -973,7 +973,7 @@
         class="min-h-0 flex-1 overflow-y-auto p-1.5"
       >
         {#if filtered.length === 0}
-          <div class="px-3 py-6 text-center text-sm text-muted">
+          <div class="px-3 py-6 text-center text-sm text-muted" role="status">
             {t("palette.noResults")}
           </div>
         {:else}

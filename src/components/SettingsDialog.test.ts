@@ -98,7 +98,7 @@ describe("SettingsDialog", () => {
     expect(screen.getByLabelText("Scrollback")).toBeTruthy();
     await fireEvent.input(search, { target: { value: "zzzz-no-match" } });
     await tick();
-    expect(screen.getByText("No settings match your filter.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("No settings match your filter.");
   });
 
   it.each([

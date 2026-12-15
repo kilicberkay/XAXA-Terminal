@@ -501,7 +501,7 @@
       tabindex="-1"
     >
       {#if !visibleCategories.length}
-        <p class="empty">{t("settings.noMatch")}</p>
+        <p class="empty" role="status">{t("settings.noMatch")}</p>
       {:else if active === "general"}
         <div class="divide-y divide-line">
           <section class="space-y-3 pb-5" aria-labelledby="st-h-look">

@@ -71,6 +71,8 @@ describe("CommandPalette", () => {
     await flush();
     expect(queryByRole("option")).toBeNull();
     expect(input.getAttribute("aria-activedescendant")).toBeNull();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect(getByRole("status").textContent?.trim()).toBe("No matching commands");
   });
 
   it("moves between options with arrow keys (ArrowDown/ArrowUp/Home/End)", async () => {

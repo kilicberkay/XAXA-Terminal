@@ -1449,7 +1449,7 @@
           {t("common.retry")}
         </button>
       {:else}
-      <p class="empty">
+      <p class="empty" role="status">
         {t(search ? "sidebar.noMatch" : "sidebar.empty")}
       </p>
       {#if !search && !app.profiles.length}

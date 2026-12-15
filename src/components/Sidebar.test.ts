@@ -170,7 +170,7 @@ describe("Sidebar — search", () => {
 
     await fireEvent.input(search, { target: { value: "no-such-thing" } });
     expect(visibleNames()).toEqual([]);
-    expect(screen.getByText("No matching sessions.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent?.trim()).toBe("No matching sessions.");
 
     await fireEvent.input(search, { target: { value: "" } });
     expect(visibleNames()).toHaveLength(4);
