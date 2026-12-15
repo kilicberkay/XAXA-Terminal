@@ -6,7 +6,7 @@ import type { FileEntry } from "../lib/api";
 import { app } from "../lib/app.svelte";
 import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
-import { transferLog, transfers, type Transfer } from "../lib/transfers.svelte";
+import { pauseTransfer, transferLog, transfers, type Transfer } from "../lib/transfers.svelte";
 import FileManager, { mirrorPlan } from "./FileManager.svelte";
 import { decide, uniqueName } from "./fm/util";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
@@ -305,6 +305,8 @@ describe("FileManager: dual panel", () => {
         drag_out_ready: () => true,
         [`${protocol}_download`]: download,
         drag_out_done: () => undefined,
+        transfer_pause: () => undefined,
+        transfer_discard: () => undefined,
       });
       const mouse = { pointerId: 1, pointerType: "mouse", button: 0, buttons: 1 };
       await fireEvent.pointerDown(rowIn("Remote", row), { ...mouse, clientX: 120, clientY: 90 });
@@ -341,6 +343,18 @@ describe("FileManager: dual panel", () => {
         { path: ["docs", "sub"], dir: true, mtime: null },
         { path: ["docs", "sub", "c.txt"], dir: false, size: 1, mtime: null },
       ]);
+    });
+
+    it("a paused download (by the user or a dropped connection) fails the drop instead of leaving Explorer waiting", async () => {
+      let stop!: (e: unknown) => void;
+      const { ipc, id } = await dragOut("sftp", () => new Promise<void>((_, reject) => { stop = reject; }));
+      const job = transfers.find((t) => t.name === "b.txt")!;
+      await pauseTransfer(job.id);
+      stop("err.transfer.paused");
+      await flush();
+      expect(ipc.argsOf("drag_out_done")).toEqual([{ id, ok: false }]);
+      // Its cache folder goes with the drop: the download does not resume into it
+      expect(job.status).toBe("cancelled");
     });
 
     it("a failed download fails the drop", async () => {

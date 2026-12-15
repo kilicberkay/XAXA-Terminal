@@ -89,9 +89,9 @@ impl Batch {
     }
 }
 
-/// Drops that wait for the file manager's listing, by drag id.
-/// Dropping the sender fails the drop.
-static WAITING: LazyLock<Mutex<HashMap<Uuid, mpsc::Sender<Listing>>>> =
+/// Drops not answered yet, by drag id: None until the target asks for the data, then the reply for the file manager's
+/// listing. Removing an entry (dropping its sender) fails the drop.
+static WAITING: LazyLock<Mutex<HashMap<Uuid, Option<mpsc::Sender<Listing>>>>> =
     LazyLock::new(Default::default);
 
 /// Drops whose files are being downloaded, by drag id.
@@ -265,22 +265,34 @@ pub async fn drag_out_start(app: AppHandle, id: String, names: Vec<String>) -> C
     let id = parse_id(&id)?;
     let dir = drag_root(&app)?.join(id.to_string());
     let events = app.clone();
-    let fetch = move || {
-        let (tx, rx) = mpsc::channel();
-        WAITING.lock().unwrap().insert(id, tx);
-        if events.emit("drag-out-fetch", id.to_string()).is_err() {
-            WAITING.lock().unwrap().remove(&id);
-            return None;
-        }
-        rx.recv().ok()
-    };
+    let fetch = move || ask(id, || events.emit("drag-out-fetch", id.to_string()).is_ok());
     let end = move || {
         WAITING.lock().unwrap().remove(&id);
         finish(id, false);
         batches().remove(&id);
         let _ = std::fs::remove_dir_all(&dir);
     };
-    run_drag(&app, fetch, end).await
+    WAITING.lock().unwrap().insert(id, None);
+    let r = run_drag(&app, fetch, end).await;
+    if r.is_err() {
+        WAITING.lock().unwrap().remove(&id);
+    }
+    r
+}
+
+/// Asks the file manager for the drop's listing (`emit`) and waits for it. None at once if the file manager gave the
+/// drop up before the target asked (closed with it): nobody would ever answer.
+fn ask(id: Uuid, emit: impl FnOnce() -> bool) -> Option<Listing> {
+    let (tx, rx) = mpsc::channel();
+    match WAITING.lock().unwrap().get_mut(&id) {
+        Some(reply) => *reply = Some(tx),
+        None => return None,
+    }
+    if !emit() {
+        WAITING.lock().unwrap().remove(&id);
+        return None;
+    }
+    rx.recv().ok()
 }
 
 #[cfg(windows)]
@@ -324,7 +336,7 @@ pub async fn drag_out_ready(app: AppHandle, id: String, entries: Vec<Entry>) -> 
         .await
         .map_err(io_err)?;
     let items = items(&dir, entries)?;
-    let Some(reply) = WAITING.lock().unwrap().remove(&id) else {
+    let Some(Some(reply)) = WAITING.lock().unwrap().remove(&id) else {
         return Ok(false);
     };
     let batch = Arc::new(Batch {
@@ -517,5 +529,28 @@ pub(crate) mod tests {
         ))));
         assert!(!shell_path_ok(Path::new(r"\\?\UNC\server\share\a.txt")));
         assert!(!shell_path_ok(Path::new(r"\\server\share\a.txt")));
+    }
+
+    #[test]
+    fn a_drop_given_up_before_the_target_asks_fails_at_once() {
+        // The file manager closed between the drop and the target's request: its drag_out_done(false) came first
+        let id = Uuid::new_v4();
+        WAITING.lock().unwrap().insert(id, None);
+        tauri::async_runtime::block_on(drag_out_done(id.to_string(), false)).unwrap();
+        assert!(ask(id, || panic!("nobody would answer")).is_none());
+
+        // No listener: the request fails and the drop is forgotten
+        WAITING.lock().unwrap().insert(id, None);
+        assert!(ask(id, || false).is_none());
+        assert!(!WAITING.lock().unwrap().contains_key(&id));
+
+        // Asked, then given up: the waiting request ends
+        WAITING.lock().unwrap().insert(id, None);
+        let waiting = thread::spawn(move || ask(id, || true));
+        while !matches!(WAITING.lock().unwrap().get(&id), Some(Some(_))) {
+            thread::yield_now();
+        }
+        tauri::async_runtime::block_on(drag_out_done(id.to_string(), false)).unwrap();
+        assert!(waiting.join().unwrap().is_none());
     }
 }

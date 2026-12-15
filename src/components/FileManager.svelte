@@ -99,7 +99,7 @@
   import { settings } from "../lib/settings.svelte";
 
   import { errorText, failuresText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
-  import { enqueue, mirrorBlocked, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
+  import { cancelTransfer, enqueue, mirrorBlocked, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
   import ExternalEditList from "./fm/ExternalEditList.svelte";
   import FilePane from "./fm/FilePane.svelte";
   import TransferList from "./fm/TransferList.svelte";
@@ -780,13 +780,19 @@
     }
   }
 
-  // Explorer reads the files while they download; a failed or cancelled download fails the reads still waiting
-  const failed = (t: Transfer) => t.status === "cancelled" || (t.status === "error" && t.retryAt === null);
+  // Explorer reads the files while they download; a failed, cancelled or paused download (a pause by the user or a
+  // dropped connection would leave Explorer waiting with no way out) fails the reads still waiting
+  const failed = (t: Transfer) => t.status === "cancelled" || t.status === "paused" || (t.status === "error" && t.retryAt === null);
   $effect(() => {
     const ended = fetching.filter((f) => f.transfers.some(failed) || f.transfers.every((t) => t.status === "done"));
     if (!ended.length) return;
     fetching = fetching.filter((f) => !ended.includes(f));
-    for (const f of ended) answerFetch(f.id, !f.transfers.some(failed));
+    for (const f of ended) {
+      const ok = !f.transfers.some(failed);
+      answerFetch(f.id, ok);
+      // The drop's cache folder goes with it: the other downloads would only fill it again
+      if (!ok) for (const t of f.transfers) if (t.status !== "done" && t.status !== "cancelled") void cancelTransfer(t.id);
+    }
   });
 
   onMount(() => {
