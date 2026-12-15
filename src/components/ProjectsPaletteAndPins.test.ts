@@ -22,7 +22,7 @@ vi.hoisted(() => {
   })) as typeof window.matchMedia;
 });
 
-import { app, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
+import { app, notifyPaneReady, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
 import { resetHeads } from "../lib/projects.svelte";
 import { pinProject, pinnedProjects, recordRecentProject, resetProjectPins } from "../lib/projectPins.svelte";
 import { resetProjectRecipes, saveRecipe } from "../lib/projectRecipes.svelte";
@@ -152,6 +152,7 @@ describe("B2: Command Palette project: category", () => {
 
     expect(app.tabs[0].panes).toHaveLength(2);
     setPaneTerm(app.tabs[0].panes[1], "term-codex");
+    notifyPaneReady(app.tabs[0].panes[1], "prompt");
     expect(writes).toEqual([{ termId: "term-codex", data: "codex\r" }]);
   });
 });

@@ -21,7 +21,7 @@ vi.hoisted(() => {
   })) as typeof window.matchMedia;
 });
 
-import { app, setPaneTerm, type Pane, type Tab } from "./app.svelte";
+import { app, notifyPaneReady, setPaneTerm, type Pane, type Tab } from "./app.svelte";
 import { resetHeads, type Project } from "./projects.svelte";
 import {
   applyRecipe,
@@ -149,6 +149,8 @@ describe("projectRecipes", () => {
     expect(app.tabs).toHaveLength(2);
     setPaneTerm(app.tabs[1].panes[0], "term-3");
     setPaneTerm(app.tabs[1].panes[1], "term-4");
+    notifyPaneReady(app.tabs[1].panes[0], "prompt");
+    notifyPaneReady(app.tabs[1].panes[1], "prompt");
     expect(writes).toEqual([
       { termId: "term-3", data: "claude\r" },
       { termId: "term-4", data: "npm run dev\r" },

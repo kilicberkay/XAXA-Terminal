@@ -21,7 +21,7 @@ vi.hoisted(() => {
   })) as typeof window.matchMedia;
 });
 
-import { app, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
+import { app, notifyPaneReady, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
 import { resetHeads, type Project } from "../lib/projects.svelte";
 import { getRecipe, resetProjectRecipes, saveRecipe } from "../lib/projectRecipes.svelte";
 import ProjectRecipeDialogs, { closeRecipeDialogs, openSaveRecipeDialog, requestRestoreRecipe } from "./ProjectRecipeDialogs.svelte";
@@ -165,6 +165,8 @@ describe("ProjectRecipeDialogs", () => {
     expect(app.tabs).toHaveLength(2);
     setPaneTerm(app.tabs[1].panes[0], "t-run-1");
     setPaneTerm(app.tabs[1].panes[1], "t-run-2");
+    notifyPaneReady(app.tabs[1].panes[0], "prompt");
+    notifyPaneReady(app.tabs[1].panes[1], "prompt");
     expect(writes).toEqual([
       { termId: "t-run-1", data: "claude\r" },
       { termId: "t-run-2", data: "npm run dev\r" },

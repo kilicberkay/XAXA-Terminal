@@ -268,6 +268,7 @@ describe("StatusBar", () => {
     expect(items.map((i) => i.textContent?.replace(/\s+/g, " ").trim())).toEqual([
       "Claude Code · xaxa-terminal Waiting · 1m",
       "Codex · backend Done · 2m",
+      "Agent Cockpit",
       "Show projects",
     ]);
     await fireEvent.click(items[0]);

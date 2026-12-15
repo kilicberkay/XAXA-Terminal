@@ -1731,12 +1731,12 @@ export function openProjectLayout(
   const first = tab.panes[0];
   if (first) {
     if (panes[0]?.cwd) first.localCwd = panes[0].cwd;
-    if (panes[0]?.command) paneCommands.set(first.id, panes[0].command);
+    if (panes[0]?.command) queuePaneCommand(first, panes[0].command);
   }
   for (let i = 1; i < count; i++) {
     const spec = panes[i];
     const p = addPane(tab, i, { localCwd: spec?.cwd || cwd });
-    if (spec?.command) paneCommands.set(p.id, spec.command);
+    if (spec?.command) queuePaneCommand(p, spec.command);
   }
   if (first) tab.focusedPane = first.id;
   syncTitle(tab);
