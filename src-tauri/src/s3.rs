@@ -965,6 +965,7 @@ impl S3Connection {
                 .await
                 .map_err(crate::sftp::io_err)?;
             let file = upload.file.try_clone().await.map_err(crate::sftp::io_err)?;
+            let dog = Watchdog::new();
             let body = progress_range(
                 upload.app,
                 upload.id,
@@ -972,14 +973,13 @@ impl S3Connection {
                 file.take(length),
                 upload.total,
                 offset,
+                &dog,
             );
-            let response = self
+            let request = self
                 .signed_request(Method::PUT, Some(bucket), key, query, &[], UNSIGNED_PAYLOAD)?
                 .header(CONTENT_LENGTH, length)
-                .body(body)
-                .send()
-                .await
-                .map_err(net_err)?;
+                .body(body);
+            let response = dog.watch(request.send()).await?.map_err(net_err)?;
             if !matches!(response.status().as_u16(), 429 | 503) || delay > 400 {
                 return Ok(response);
             }
@@ -1323,12 +1323,50 @@ fn conn_err(e: &dyn std::error::Error) -> String {
 
 /// A server or proxy that stops answering would hold a transfer slot forever. Not the client's read_timeout:
 /// reqwest counts that from the request start to the response headers, which would cut off long uploads.
+#[cfg(not(test))]
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(test)]
+const IDLE_TIMEOUT: Duration = Duration::from_millis(300);
 
 pub(crate) async fn idle_timeout<T>(fut: impl Future<Output = T>) -> CmdResult<T> {
     tokio::time::timeout(IDLE_TIMEOUT, fut)
         .await
         .map_err(|_| crate::err!("err.http.connection", error = "timed out"))
+}
+
+/// Upload stall guard: the body stamps the clock on every chunk the connection takes; `watch` fails the request
+/// once neither a chunk nor the response came for IDLE_TIMEOUT (the server stopped reading or never answers).
+#[derive(Clone)]
+pub(crate) struct Watchdog(Arc<StdMutex<Instant>>);
+
+impl Watchdog {
+    pub(crate) fn new() -> Self {
+        Self(Arc::new(StdMutex::new(Instant::now())))
+    }
+
+    pub(crate) fn body<S>(&self, stream: S) -> Body
+    where
+        S: futures_util::TryStream<Ok = Vec<u8>, Error = std::io::Error> + Send + 'static,
+    {
+        let clock = self.0.clone();
+        Body::wrap_stream(futures_util::TryStreamExt::inspect_ok(stream, move |_| {
+            *clock.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        }))
+    }
+
+    pub(crate) async fn watch<T>(&self, fut: impl Future<Output = T>) -> CmdResult<T> {
+        tokio::pin!(fut);
+        loop {
+            let last = *self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let deadline = tokio::time::Instant::from_std(last + IDLE_TIMEOUT);
+            if let Ok(out) = tokio::time::timeout_at(deadline, &mut fut).await {
+                return Ok(out);
+            }
+            if *self.0.lock().unwrap_or_else(|e| e.into_inner()) == last {
+                return Err(crate::err!("err.http.connection", error = "timed out"));
+            }
+        }
+    }
 }
 
 // ---------- Tauri Commands ----------
@@ -1803,8 +1841,9 @@ pub(crate) fn progress_body(
     current: &str,
     file: tokio::fs::File,
     total: u64,
+    dog: &Watchdog,
 ) -> Body {
-    progress_range(app, transfer_id, current, file, total, 0)
+    progress_range(app, transfer_id, current, file, total, 0, dog)
 }
 
 fn progress_range(
@@ -1814,6 +1853,7 @@ fn progress_range(
     file: impl tokio::io::AsyncRead + Unpin + Send + 'static,
     total: u64,
     offset: u64,
+    dog: &Watchdog,
 ) -> Body {
     let app_clone = app.clone();
     let tid = transfer_id.to_string();
@@ -1846,7 +1886,7 @@ fn progress_range(
             }
         },
     );
-    Body::wrap_stream(stream)
+    dog.body(stream)
 }
 
 #[tauri::command]
@@ -2276,6 +2316,64 @@ mod tests {
         let msg = net_err(e);
         assert!(msg.starts_with("err.http.connection|"), "{msg}");
         assert!(!msg.contains("127.0.0.1"), "the URL is dropped: {msg}");
+    }
+
+    #[tokio::test]
+    async fn stalled_upload_is_a_connection_error() {
+        use tokio::io::AsyncReadExt;
+        use tokio::net::TcpListener;
+        install_rustls_provider();
+        let timed_out = Err(crate::err!("err.http.connection", error = "timed out"));
+        // Accepts and never reads: the body stops once the socket buffers are full
+        let deaf = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", deaf.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (_sock, _) = deaf.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let dog = Watchdog::new();
+        let big = futures_util::stream::iter((0..256).map(|_| Ok(vec![0u8; 256 * 1024])));
+        let request = Client::new().put(&url).body(dog.body(big));
+        assert_eq!(dog.watch(request.send()).await.map(|_| ()), timed_out);
+
+        // Reads the whole body and never answers
+        let mute = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", mute.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut sock, _) = mute.accept().await.unwrap();
+            let mut buf = vec![0; 64 * 1024];
+            while sock.read(&mut buf).await.unwrap_or(0) > 0 {}
+        });
+        let dog = Watchdog::new();
+        let small = futures_util::stream::iter([Ok(b"data".to_vec())]);
+        let request = Client::new().put(&url).body(dog.body(small));
+        assert_eq!(dog.watch(request.send()).await.map(|_| ()), timed_out);
+
+        // A body slower than the timeout overall, but never idle that long, completes
+        let slow = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", slow.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut sock, _) = slow.accept().await.unwrap();
+            let mut seen = Vec::new();
+            let mut buf = vec![0; 64 * 1024];
+            while !seen.ends_with(b"0\r\n\r\n") {
+                let n = sock.read(&mut buf).await.unwrap();
+                assert!(n > 0);
+                seen.extend_from_slice(&buf[..n]);
+            }
+            sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")
+                .await
+                .unwrap();
+        });
+        let dog = Watchdog::new();
+        let trickle = futures_util::stream::unfold(0, |i| async move {
+            (i < 6).then_some(())?;
+            tokio::time::sleep(IDLE_TIMEOUT / 3).await;
+            Some((Ok(b"data".to_vec()), i + 1))
+        });
+        let request = Client::new().put(&url).body(dog.body(trickle));
+        let resp = dog.watch(request.send()).await.unwrap().unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
     }
 
     #[test]

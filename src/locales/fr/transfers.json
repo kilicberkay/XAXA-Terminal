@@ -22,7 +22,7 @@
   "transfers.kind.server.title": "Erreur du serveur",
   "transfers.kind.server.hint": "Le serveur signale un problème temporaire ; réessayez dans un instant.",
   "transfers.kind.connection.title": "Problème de connexion",
-  "transfers.kind.connection.hint": "La connexion a été coupée ou a expiré ; vérifiez votre réseau et réessayez.",
+  "transfers.kind.connection.hint": "La connexion a été coupée ou a expiré. Le transfert est relancé automatiquement ; s'il échoue encore, vérifiez votre réseau.",
   "transfers.kind.closed.title": "Le serveur a fermé la connexion",
   "transfers.kind.closed.hint": "Le serveur a mis fin à la session, généralement à cause de sa limite de connexions ou d'un délai d'inactivité. Le transfert sera relancé automatiquement après la reconnexion.",
   "transfers.kind.auth.title": "Non connecté",

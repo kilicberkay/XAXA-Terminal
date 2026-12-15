@@ -231,6 +231,7 @@
   "err.ftp.quota": "Votre quota de stockage sur le serveur est dépassé ({reply})",
   "err.ftp.nameRefused": "Le serveur a refusé de créer ce fichier — pas de droit d'écriture dans le dossier ou nom non autorisé ({reply})",
   "err.ftp.cannotResume": "Le serveur ne peut pas reprendre ce transfert ({reply})",
+  "err.ftp.cannotPause": "Le serveur n'indique pas la taille de ce fichier : un téléchargement mis en pause ne pourrait pas reprendre. Laissez-le se terminer ou annulez-le.",
   "err.sftp.noSpace": "Le serveur n'a plus d'espace disque : {reply}",
   "err.sftp.replaceFailed": "Impossible de remplacer ou de restaurer le fichier. L'original est conservé sous {backup} : {error}",
   "err.sftp.quota": "Votre quota disque sur le serveur est dépassé : {reply}",

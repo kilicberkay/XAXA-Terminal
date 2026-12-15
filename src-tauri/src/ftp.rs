@@ -347,6 +347,8 @@ pub struct FtpState {
     sessions: StdMutex<HashMap<String, Arc<FtpConnection>>>,
     /// What earlier connections learned about a server (`host:port`).
     servers: Servers,
+    /// Running downloads of a file whose size the server does not report: a pause could not keep their part.
+    unresumable: StdMutex<HashSet<String>>,
 }
 
 // shortcut: remembered until the app quits; persist it per profile if users ask.
@@ -994,19 +996,11 @@ impl FtpState {
 }
 
 /// Whether an interrupted transfer's part is kept for resuming: it was paused or cut off (not cancelled or refused),
-/// and the source's size and mtime are known, so resuming can tell whether it is still the same file.
+/// and the source's size is known, so resuming can tell whether it is still the same file and complete. The mtime is
+/// compared too when the server reports one (MDTM).
 fn keep_part(error: &str, part: &Part) -> bool {
-    let (Part::Local {
-        src_mtime,
-        src_size,
-        ..
-    }
-    | Part::Remote {
-        src_mtime,
-        src_size,
-        ..
-    }) = part;
-    (error == PAUSED || interrupted(error)) && src_mtime.is_some() && src_size.is_some()
+    let (Part::Local { src_size, .. } | Part::Remote { src_size, .. }) = part;
+    (error == PAUSED || interrupted(error)) && src_size.is_some()
 }
 
 /// Cut off rather than refused: the session ended, or the data connection failed mid-file (425/426), like an SFTP
@@ -1997,6 +1991,16 @@ async fn remote_is_dir<T: TokioTlsStream + Send>(
     closed: &watch::Sender<bool>,
     path: &str,
 ) -> CmdResult<bool> {
+    Ok(real_dir(stream, closed, path, false).await?.is_some())
+}
+
+/// Some if `path` is a folder (a link to one too); with `real`, its path with links resolved (PWD after CWD).
+async fn real_dir<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    path: &str,
+    real: bool,
+) -> CmdResult<Option<String>> {
     let home = ftp_step(closed, async { stream.pwd().await.map_err(ftp_err) }).await?;
     let is_dir = ftp_step(closed, async {
         match stream.cwd(path).await {
@@ -2006,10 +2010,24 @@ async fn remote_is_dir<T: TokioTlsStream + Send>(
         }
     })
     .await?;
-    if is_dir {
-        ftp_step(closed, async { stream.cwd(&home).await.map_err(ftp_err) }).await?;
+    if !is_dir {
+        return Ok(None);
     }
-    Ok(is_dir)
+    let resolved = if real {
+        ftp_step(closed, async { stream.pwd().await.map_err(ftp_err) }).await?
+    } else {
+        String::new()
+    };
+    ftp_step(closed, async { stream.cwd(&home).await.map_err(ftp_err) }).await?;
+    Ok(Some(resolved))
+}
+
+/// `path` is `dir` or lies under it.
+fn within(path: &str, dir: &str) -> bool {
+    path == dir
+        || path
+            .strip_prefix(dir.trim_end_matches('/'))
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// Resume state of a running transfer.
@@ -2053,12 +2071,7 @@ async fn download_from<T: TokioTlsStream + Send>(
                 src_size: s,
                 ..
             },
-        )) if resume.on
-            && src_mtime.is_some()
-            && *m == src_mtime
-            && size.is_some()
-            && *s == size =>
-        {
+        )) if resume.on && *m == src_mtime && size.is_some() && *s == size => {
             tokio::fs::symlink_metadata(path)
                 .await
                 .ok()
@@ -2165,6 +2178,13 @@ async fn download_from<T: TokioTlsStream + Send>(
                 // A server that ignored REST sent the file from the start: the result would be corrupt.
                 if offset > 0 && Some(written) != size {
                     return Err(crate::err!("err.ftp.resumeMismatch"));
+                }
+                // A data connection cut off early can still end with 226: retried, resuming the part.
+                if let Some(size) = size.filter(|size| *size != written) {
+                    return Err(crate::err!(
+                        "err.ftp.dataFailed",
+                        reply = format!("{written} / {size} B")
+                    ));
                 }
                 tokio::fs::rename(&part_path, local_path)
                     .await
@@ -2463,7 +2483,7 @@ async fn join_all(futures: Vec<impl Future<Output = ()>>) {
     .await;
 }
 
-/// Downloads a file or folder (recursively). Symlinks and special files inside the folder are skipped; names unsafe
+/// Downloads a file or folder (recursively). Symlinks inside the folder are followed, special files are skipped; names unsafe
 /// for a local path are skipped and reported; `policy` is applied to existing files.
 #[allow(clippy::too_many_arguments)]
 async fn download<T: TokioTlsStream + Send>(
@@ -2477,11 +2497,15 @@ async fn download<T: TokioTlsStream + Send>(
     policy: FolderPolicy,
     extra: Option<Extra<'_>>,
 ) -> CmdResult<()> {
-    if !remote_is_dir(stream, closed, remote_root).await? {
+    let Some(root_real) = real_dir(stream, closed, remote_root, true).await? else {
         let size = ftp_step(closed, remote_size(stream, remote_root)).await?;
         let mtime = ftp_step(closed, remote_mtime(stream, remote_root)).await?;
         prog.set_total(size.unwrap_or(0));
-        return download_from(
+        let unresumable = &prog.app.state::<FtpState>().unresumable;
+        if size.is_none() {
+            unresumable.lock().unwrap().insert(prog.id.to_string());
+        }
+        let result = download_from(
             stream,
             closed,
             prog,
@@ -2492,7 +2516,9 @@ async fn download<T: TokioTlsStream + Send>(
             mtime,
         )
         .await;
-    }
+        unresumable.lock().unwrap().remove(prog.id);
+        return result;
+    };
 
     let mut dirs = vec![Item {
         local: local_root.to_path_buf(),
@@ -2508,6 +2534,8 @@ async fn download<T: TokioTlsStream + Send>(
     let mut skipped = Vec::new();
     // Folders that could not be listed are not created locally.
     let mut unlisted = std::collections::HashSet::new();
+    // Real paths of the folders links were followed to: each is walked once, so links cannot loop.
+    let mut followed = HashSet::from([root_real.clone()]);
     let mut touched = 0usize;
     let mut i = 0usize;
     while let Some(dir) = dirs.get(i) {
@@ -2553,7 +2581,28 @@ async fn download<T: TokioTlsStream + Send>(
             match e.kind {
                 EntryKind::Dir => dirs.push(item),
                 EntryKind::File => files.push(item),
-                // A link's target type cannot be known safely via LIST; special files may hang when read.
+                // A link is followed (FTP cannot tell its target safely, nor create one on upload): the server
+                // resolves it with CWD, or SIZE for a file. A link to a folder already walked, or to one holding the
+                // download (it would loop), is skipped like one that leads nowhere.
+                EntryKind::Symlink => match real_dir(stream, closed, &item.remote, true).await? {
+                    Some(real) if !within(&root_real, &real) && followed.insert(real.clone()) => {
+                        dirs.push(item)
+                    }
+                    Some(_) => skipped.push((item.remote, crate::sftp::SPECIAL_ENTRY.into())),
+                    None => match ftp_step(closed, remote_size(stream, &item.remote)).await? {
+                        Some(size) => {
+                            let mtime =
+                                ftp_step(closed, remote_mtime(stream, &item.remote)).await?;
+                            files.push(Item {
+                                size,
+                                mtime,
+                                ..item
+                            })
+                        }
+                        None => skipped.push((item.remote, crate::sftp::SPECIAL_ENTRY.into())),
+                    },
+                },
+                // Special files may hang when read.
                 _ => skipped.push((item.remote, crate::sftp::SPECIAL_ENTRY.into())),
             }
         }
@@ -3519,9 +3568,13 @@ pub async fn ftp_upload(
         .await
 }
 
-/// Pauses a running FTP transfer: the command returns `err.transfer.paused` and its part is kept for resuming.
+/// Pauses a running FTP transfer: the command returns `err.transfer.paused` and its part is kept for resuming. A
+/// download of a file without a known size is not paused (it would start over): it fails with `err.ftp.cannotPause`.
 #[tauri::command]
 pub fn ftp_transfer_pause(state: State<'_, FtpState>, transfer_id: String) -> CmdResult<()> {
+    if state.unresumable.lock().unwrap().contains(&transfer_id) {
+        return Err("err.ftp.cannotPause".into());
+    }
     for connection in state.sessions.lock().unwrap().values() {
         if let Some(job) = connection.jobs.lock().unwrap().get(&transfer_id) {
             connection
@@ -3678,8 +3731,9 @@ mod tests {
         for dropped in [CANCELLED, refused.as_str(), "err.ftp.resumeMismatch"] {
             assert!(!keep_part(dropped, &known), "{dropped}");
         }
-        // Without the source's mtime or size, resuming could not tell a changed file apart.
-        assert!(!keep_part(PAUSED, &part(None, Some(2))));
+        // Without the source's size, resuming could not tell a changed or complete file apart; the size alone
+        // (no MDTM) is enough.
+        assert!(keep_part(PAUSED, &part(None, Some(2))));
         assert!(!keep_part(PAUSED, &part(Some(1), None)));
     }
 
@@ -4197,6 +4251,207 @@ mod tests {
         .unwrap();
         let meta = std::fs::metadata(&local).unwrap();
         assert_eq!(local_mtime(&meta), Some(MTIME));
+    }
+
+    /// A download cut short (fewer bytes than SIZE, still 226) fails as a data connection failure and keeps its
+    /// part; one resumed on a server without MDTM continues it with REST, matched by the size alone.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib download_checks -- --ignored"]
+    async fn download_checks_the_size_and_resumes_without_mdtm() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("f.txt");
+        let (addr, server) = fake_server(logged_in(|cmd| match cmd {
+            "RETR /short.txt" => ("150", vec!["hel"]),
+            "REST 5" => ("350 ok", vec![]),
+            "RETR /f.txt" => ("150", vec![""]),
+            _ => ("500 unknown", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let app = bench::app();
+        let prog = Progress::new(app, "size-check-download");
+        let partial = StdMutex::new(None);
+        let closed = watch::channel(false).0;
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        let resume = Resume {
+            on: false,
+            conn_id: "c",
+            partial: &partial,
+        };
+        let short = download_from(
+            s,
+            &closed,
+            &prog,
+            &resume,
+            "/short.txt",
+            &local,
+            Some(7),
+            None,
+        )
+        .await;
+        assert_eq!(
+            short,
+            Err(crate::err!("err.ftp.dataFailed", reply = "5 / 7 B"))
+        );
+        assert!(!local.exists());
+        // Kept for resuming (no MDTM: the size identifies the source)
+        let part = partial.lock().unwrap().take().unwrap();
+        assert!(keep_part(short.as_ref().unwrap_err(), &part));
+        let Part::Local {
+            path, src_mtime, ..
+        } = &part
+        else {
+            panic!("local part");
+        };
+        assert_eq!(*src_mtime, None);
+        assert_eq!(std::fs::read(path).unwrap(), b"hel\r\n");
+        let st = app.state::<SftpState>();
+        st.parts
+            .lock()
+            .unwrap()
+            .insert("size-check-download".into(), part);
+
+        let resume = Resume { on: true, ..resume };
+        download_from(s, &closed, &prog, &resume, "/f.txt", &local, Some(7), None)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&local).unwrap(), b"hel\r\n\r\n");
+        assert!(!st.parts.lock().unwrap().contains_key("size-check-download"));
+        drop(session);
+        let seen = server.await.unwrap();
+        assert!(seen.iter().any(|c| c == "REST 5"), "{seen:?}");
+    }
+
+    /// A download whose size the server does not report cannot be paused (the part could not be resumed).
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib unsized -- --ignored"]
+    fn unsized_download_refuses_pause() {
+        let state = bench::app().state::<FtpState>();
+        state.unresumable.lock().unwrap().insert("unsized".into());
+        assert_eq!(
+            ftp_transfer_pause(state.clone(), "unsized".into()),
+            Err("err.ftp.cannotPause".into())
+        );
+        state.unresumable.lock().unwrap().remove("unsized");
+        assert_eq!(ftp_transfer_pause(state, "unsized".into()), Ok(()));
+    }
+
+    /// Links in a folder download are followed: to a folder (walked as its own copy), to a file (sized with
+    /// SIZE). One to a folder already walked or holding the download (a loop) or to nothing is skipped and reported.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib folder_download_follows -- --ignored"]
+    async fn folder_download_follows_links() {
+        const DIR_LINES: [&str; 2] = [
+            "-rw-r--r--    1 alice users       7 Jan 15 10:30 a.txt",
+            "lrwxrwxrwx    1 alice users      14 Jan 15 10:30 back -> ../public_html",
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("site");
+        let cwd = Arc::new(StdMutex::new("/"));
+        let at = cwd.clone();
+        let (addr, server) = fake_server(logged_in(move |cmd| {
+            let mut cwd = at.lock().unwrap();
+            let moved = |to| ("250 ok", to);
+            let (reply, to) = match cmd {
+                "PWD" => {
+                    return match *cwd {
+                        "/site" => ("257 \"/site\"", vec![]),
+                        "/site/public_html" => ("257 \"/site/public_html\"", vec![]),
+                        _ => ("257 \"/\"", vec![]),
+                    };
+                }
+                "CWD /" | "CWD /site/up" => moved("/"),
+                "CWD /site" | "CWD /site/loop" => moved("/site"),
+                "CWD /site/www"
+                | "CWD /site/public_html"
+                | "CWD /site/public_html/back"
+                | "CWD /site/www/back" => moved("/site/public_html"),
+                c if c.starts_with("CWD ") => ("550 Not a directory.", *cwd),
+                "LIST -a /site" => {
+                    return (
+                        "150",
+                        vec![
+                            "drwxr-xr-x    2 alice users    4096 Jan 15 10:30 public_html",
+                            "lrwxrwxrwx    1 alice users      11 Jan 15 10:30 www -> public_html",
+                            "lrwxrwxrwx    1 alice users       1 Jan 15 10:30 loop -> .",
+                            "lrwxrwxrwx    1 alice users       2 Jan 15 10:30 up -> ..",
+                            "lrwxrwxrwx    1 alice users       9 Jan 15 10:30 index -> www/a.txt",
+                            "lrwxrwxrwx    1 alice users       4 Jan 15 10:30 gone -> nope",
+                        ],
+                    );
+                }
+                "LIST -a /site/public_html" | "LIST -a /site/www" => {
+                    return ("150", DIR_LINES.to_vec());
+                }
+                "SIZE /site/index" => return ("213 7", vec![]),
+                "MDTM /site/index" => return ("213 20240102030405", vec![]),
+                c if c.starts_with("RETR /site/") => return ("150", vec!["hello"]),
+                _ => return ("550 unknown", vec![]),
+            };
+            *cwd = to;
+            (reply, vec![])
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let prog = Progress::new(bench::app(), "follow-links");
+        let partial = StdMutex::new(None);
+        let resume = Resume {
+            on: false,
+            conn_id: "c",
+            partial: &partial,
+        };
+        let closed = watch::channel(false).0;
+        let listing = session.listing.clone();
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        let result = download(
+            s,
+            &listing,
+            &closed,
+            &prog,
+            &resume,
+            "/site",
+            &local,
+            FolderPolicy::Overwrite,
+            None,
+        )
+        .await;
+        drop(session);
+        let seen = server.await.unwrap();
+
+        for f in ["public_html/a.txt", "www/a.txt", "index"] {
+            assert_eq!(std::fs::read(local.join(f)).unwrap(), b"hello\r\n", "{f}");
+        }
+        assert!(!local.join("loop").exists() && !local.join("up").exists());
+        let e = result.unwrap_err();
+        let (key, params) = e.split_once('|').unwrap();
+        assert_eq!(key, "err.ftp.skipped", "{e}");
+        let params: serde_json::Value = serde_json::from_str(params).unwrap();
+        let items: Vec<serde_json::Value> =
+            serde_json::from_str(params["items"].as_str().unwrap()).unwrap();
+        let mut rels: Vec<_> = items.iter().map(|i| i["rel"].as_str().unwrap()).collect();
+        rels.sort_unstable();
+        assert_eq!(
+            rels,
+            ["gone", "loop", "public_html/back", "up", "www/back"],
+            "{seen:?}"
+        );
+        assert!(
+            items
+                .iter()
+                .all(|i| i["error"] == crate::sftp::SPECIAL_ENTRY),
+            "{items:?}"
+        );
     }
 
     #[test]

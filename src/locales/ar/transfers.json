@@ -22,7 +22,7 @@
   "transfers.kind.server.title": "خطأ في الخادم",
   "transfers.kind.server.hint": "أبلغ الخادم عن مشكلة مؤقتة؛ أعد المحاولة بعد قليل.",
   "transfers.kind.connection.title": "مشكلة في الاتصال",
-  "transfers.kind.connection.hint": "انقطع الاتصال أو انتهت مهلته؛ تحقق من الشبكة وأعد المحاولة.",
+  "transfers.kind.connection.hint": "انقطع الاتصال أو انتهت مهلته. تُعاد محاولة النقل تلقائيًا؛ وإذا استمر الفشل فتحقق من الشبكة.",
   "transfers.kind.closed.title": "أغلق الخادم الاتصال",
   "transfers.kind.closed.hint": "أنهى الخادم الجلسة، غالبًا بسبب حدّ الاتصالات لديه أو انتهاء مهلة الخمول. ستُعاد محاولة النقل تلقائيًا بعد إعادة الاتصال.",
   "transfers.kind.auth.title": "لم يتم تسجيل الدخول",

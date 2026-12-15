@@ -22,7 +22,7 @@
   "transfers.kind.server.title": "Sunucu hatası",
   "transfers.kind.server.hint": "Sunucu geçici bir sorun bildirdi; biraz sonra yeniden dene.",
   "transfers.kind.connection.title": "Bağlantı sorunu",
-  "transfers.kind.connection.hint": "Bağlantı koptu ya da zaman aşımına uğradı; ağını kontrol edip yeniden dene.",
+  "transfers.kind.connection.hint": "Bağlantı koptu ya da zaman aşımına uğradı. Aktarım otomatik olarak yeniden denenir; hata sürerse ağını kontrol et.",
   "transfers.kind.closed.title": "Sunucu bağlantıyı kapattı",
   "transfers.kind.closed.hint": "Sunucu oturumu sonlandırdı; genelde bağlantı sınırı ya da boşta kalma süresi dolduğu için olur. Yeniden bağlanınca aktarım otomatik olarak tekrar denenecek.",
   "transfers.kind.auth.title": "Oturum açılmamış",

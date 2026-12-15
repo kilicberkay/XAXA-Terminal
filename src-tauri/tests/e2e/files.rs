@@ -263,10 +263,12 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
         let _ = send_close.send(event.payload().to_owned());
     });
     // Cancel looks up the id across all connections: parallel tests must not share an id.
-    let id = if end == FtpDownloadEnd::Cancel {
-        "ftp-cancel"
-    } else {
-        "ftp-drop"
+    let id = match end {
+        FtpDownloadEnd::Cancel => "ftp-cancel",
+        // A cut-off download keeps its part under its id: the two must not replace each other's
+        FtpDownloadEnd::Timeout => "ftp-timeout",
+        FtpDownloadEnd::ServerClosed => "ftp-server-closed",
+        _ => "ftp-drop",
     };
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join("target.txt");
@@ -378,6 +380,13 @@ async fn ftp_download_fixture(end: FtpDownloadEnd) {
     );
     app().unlisten(listener);
     assert_eq!(std::fs::read(&dest).unwrap(), b"keep-me");
+    // Cut off (not stopped) with the size known from SIZE: the part is kept for resuming, until discarded
+    if matches!(end, FtpDownloadEnd::Timeout | FtpDownloadEnd::ServerClosed) {
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+        sftp::transfer_discard(app().state(), app().state(), app().state(), id.into())
+            .await
+            .unwrap();
+    }
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     let home = ftp::ftp_home(app().state(), conn.clone()).await;
     if end == FtpDownloadEnd::Disconnect {

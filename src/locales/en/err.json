@@ -231,6 +231,7 @@
   "err.ftp.quota": "Your storage quota on the server is exceeded ({reply})",
   "err.ftp.nameRefused": "The server refused to create this file — no write permission in the folder or the name is not allowed ({reply})",
   "err.ftp.cannotResume": "The server cannot continue this transfer ({reply})",
+  "err.ftp.cannotPause": "The server does not report this file's size, so a paused download could not be resumed. Let it finish or cancel it.",
   "err.sftp.noSpace": "The server has run out of disk space: {reply}",
   "err.sftp.replaceFailed": "Couldn't replace the file or restore it. The original is kept as {backup}: {error}",
   "err.sftp.quota": "Your disk quota on the server is exceeded: {reply}",
