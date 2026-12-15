@@ -24,6 +24,8 @@
   import { keyHint, keyLabel, shortcut } from "../lib/settings.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import DragChip from "./DragChip.svelte";
+  import GitChangesBadge from "./GitChangesBadge.svelte";
+  import GitDialogs, { gitMenu } from "./GitDialogs.svelte";
   import Icon from "./Icon.svelte";
   import { capturePointer } from "./pointerDrag";
   import StatusDot from "./StatusDot.svelte";
@@ -162,6 +164,7 @@
         toggle: true,
         run: () => groupTabs.forEach((tab) => (tab.muted = !muted)),
       },
+      ...gitMenu(g),
     ];
   }
 
@@ -390,6 +393,7 @@
           {#if info.behind}<span class="ms-0.5 shrink-0" aria-hidden="true">↓{info.behind}</span>{/if}
           <span class="sr-only">{info.label}</span>
         </span>
+        <GitChangesBadge root={g.cwd!} distro={shellDistro(g.shell ?? null)} />
       {/if}
       {#if muted}
         <span class="shrink-0 text-muted" title={t("sidebar.muted")}>
@@ -624,6 +628,8 @@
   {/if}
   <DragChip x={drag.x} y={drag.y} text={dragText(drag.src, drag.drop)} live data-drag-chip="" />
 {/if}
+
+<GitDialogs />
 
 {#if menu}
   <ContextMenu

@@ -593,6 +593,53 @@ export interface GitHead {
   behind: number | null;
 }
 
+/** git_change_summary result: uncommitted changes against HEAD */
+export interface GitChangeSummary {
+  root: string;
+  /** Tracked files changed against HEAD, staged or not */
+  files: number;
+  untracked: number;
+  /** Lines added and removed in tracked files (0 before the first commit) */
+  insertions: number;
+  deletions: number;
+  /** The root is a linked worktree (git worktree add), not the main one */
+  worktree: boolean;
+}
+
+export type GitChangeKind = "modified" | "added" | "deleted" | "renamed" | "untracked" | "conflict";
+
+export interface GitChange {
+  /** Relative to the root, `/`-separated */
+  path: string;
+  /** Path in HEAD of a renamed file */
+  orig: string | null;
+  kind: GitChangeKind;
+}
+
+export interface GitChangedFiles {
+  root: string;
+  files: GitChange[];
+  /** More files changed than listed */
+  truncated: boolean;
+}
+
+/** One file in HEAD and in the working tree; texts are null when absent there, binary or too large */
+export interface GitFileDiff {
+  before: string | null;
+  after: string | null;
+  binary: boolean;
+  tooLarge: boolean;
+}
+
+export interface GitWorktree {
+  /** As git prints it; the first one is the main worktree */
+  path: string;
+  branch: string | null;
+  /** Short commit id (7) */
+  sha: string | null;
+  locked: boolean;
+}
+
 export interface ShellInfo {
   /** local_open selects by this; the path itself for most shells */
   id: string;
@@ -1048,6 +1095,19 @@ export const api = {
    * distro: the WSL distro of a Linux path (an undetected one gives null).
    */
   gitHead: (path: string, distro: string | null) => invoke<GitHead | null>("git_head", { path, distro }),
+  /** Uncommitted changes of the repository holding a folder (null outside one); runs git with repository commands off */
+  gitChangeSummary: (path: string, distro: string | null) =>
+    invoke<GitChangeSummary | null>("git_change_summary", { path, distro }),
+  gitChangedFiles: (path: string, distro: string | null) => invoke<GitChangedFiles>("git_changed_files", { path, distro }),
+  /** file, orig: paths as gitChangedFiles lists them */
+  gitFileDiff: (path: string, distro: string | null, file: string, orig: string | null) =>
+    invoke<GitFileDiff>("git_file_diff", { path, distro, file, orig }),
+  gitWorktrees: (path: string, distro: string | null) => invoke<GitWorktree[]>("git_worktrees", { path, distro }),
+  /** New branch in a new worktree next to the repository (<repo>-worktrees/<branch>); its folder */
+  gitWorktreeAdd: (path: string, distro: string | null, branch: string, base: string | null) =>
+    invoke<string>("git_worktree_add", { path, distro, branch, base }),
+  /** Removes a clean linked worktree (never forced); the branch stays */
+  gitWorktreeRemove: (path: string, distro: string | null) => invoke<void>("git_worktree_remove", { path, distro }),
   sshOpenShell: (connId: string, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
     invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput), log }),
   termControl: (termId: string, control: TermControl) => invoke<void>("term_control", { termId, control }),
