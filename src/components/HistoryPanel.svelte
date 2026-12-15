@@ -66,8 +66,9 @@
 
   const startOfDay = (ms: number): number => new Date(ms).setHours(0, 0, 0, 0);
 
+  // A transfer batch (count set) has its own counted text; a single transfer keeps "Transfer finished: name"
   const text = (e: HistoryEvent): string =>
-    t(`history.ev.${e.type}`, { name: e.label || (e.type.startsWith("group.") ? t("history.noGroup") : ""), count: e.count ?? 0 });
+    t(`history.ev.${e.type}${e.count && e.type.startsWith("transfer.") ? "Many" : ""}`, { name: e.label || (e.type.startsWith("group.") ? t("history.noGroup") : ""), count: e.count ?? 0 });
   const restoredIds = $derived(new Set(history.events.flatMap((x) => (x.type === "history.restore" && x.ref ? [x.ref] : []))));
 
   const matches = $derived.by(() => {

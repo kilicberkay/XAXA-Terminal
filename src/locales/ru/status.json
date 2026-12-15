@@ -24,6 +24,9 @@
   "status.transfersDone": "Готово: {pct}",
   "status.transfersLeft": "Осталось: {time}",
   "status.transfersFailed": "С ошибкой или не завершено: {count}",
+  "status.speedLimit": "Ограничение скорости",
+  "status.speedLimitOn": "Ограничение скорости включено — нажмите, чтобы передавать на полной скорости",
+  "status.speedLimitPaused": "Ограничение скорости приостановлено — нажмите, чтобы снова применить его",
   "status.broadcastTabs": {
     "one": "в {count} вкладке",
     "few": "в {count} вкладках",

@@ -48,6 +48,12 @@
   "history.ev.snippet.run": "已运行代码片段：{name}",
   "history.ev.transfer.done": "传输完成：{name}",
   "history.ev.transfer.fail": "传输失败：{name}",
+  "history.ev.transfer.doneMany": {
+    "other": "{count} 个传输已完成"
+  },
+  "history.ev.transfer.failMany": {
+    "other": "{count} 个传输失败"
+  },
   "history.ev.settings.change": {
     "other": "已更改 {count} 项设置"
   },
