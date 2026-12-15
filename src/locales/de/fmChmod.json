@@ -17,5 +17,9 @@
   "fmChmod.groupId": "Gruppen-ID (gid)",
   "fmChmod.ownerFtp": "Über FTP lassen sich Besitzer und Gruppe nicht ändern.",
   "fmChmod.ownerInvalid": "Geben Sie eine Zahl von 0 bis 4294967294 ein oder lassen Sie das Feld leer.",
-  "fmChmod.ownerHelp": "Numerische IDs. Leer lassen, um den aktuellen Besitzer bzw. die Gruppe beizubehalten."
+  "fmChmod.ownerHelp": "Numerische IDs. Leer lassen, um den aktuellen Besitzer bzw. die Gruppe beizubehalten.",
+  "fmChmod.changedCount": {
+    "one": "Berechtigungen für {count} Element geändert",
+    "other": "Berechtigungen für {count} Elemente geändert"
+  }
 }

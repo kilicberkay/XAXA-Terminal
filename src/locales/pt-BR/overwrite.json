@@ -7,6 +7,8 @@
   "overwrite.resume": "Retomar",
   "overwrite.resumeHelp": "Continua uma transferência interrompida quando o destino é menor",
   "overwrite.newer": "Se mais recente",
+  "overwrite.size": "Se o tamanho for diferente",
+  "overwrite.sizeOrNewer": "Se o tamanho for diferente ou mais recente",
   "overwrite.folderMerge": "As pastas são mescladas; sua escolha vale para cada arquivo com o mesmo nome dentro delas.",
   "overwrite.badgeNewer": "Mais recente",
   "overwrite.badgeLarger": "Maior",

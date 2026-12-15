@@ -2201,22 +2201,32 @@ pub enum FolderPolicy {
     Overwrite,
     Skip,
     Newer,
+    /// Overwrite only when both sizes are known and differ.
+    Size,
+    /// Overwrite when the sizes differ or the source is strictly newer.
+    #[serde(rename = "sizeOrNewer")]
+    SizeOrNewer,
 }
 
 impl FolderPolicy {
-    /// `dst`: None if the target does not exist, else its modification time. true: the file is transferred.
+    /// `src`: (modification time, size). `dst`: None if the target does not exist, else its (modification time, size).
+    /// An unknown time or size never counts as newer or different. true: the file is transferred.
     pub(crate) fn writes<T: PartialOrd>(
         self,
-        src_mtime: Option<T>,
-        dst: Option<Option<T>>,
+        src: (Option<T>, Option<u64>),
+        dst: Option<(Option<T>, Option<u64>)>,
     ) -> bool {
-        let Some(dst_mtime) = dst else {
+        let Some(dst) = dst else {
             return true;
         };
+        let newer = matches!((src.0, dst.0), (Some(s), Some(d)) if s > d);
+        let differs = matches!((src.1, dst.1), (Some(s), Some(d)) if s != d);
         match self {
             Self::Overwrite => true,
             Self::Skip => false,
-            Self::Newer => matches!((src_mtime, dst_mtime), (Some(s), Some(d)) if s > d),
+            Self::Newer => newer,
+            Self::Size => differs,
+            Self::SizeOrNewer => differs || newer,
         }
     }
 }
@@ -2531,7 +2541,10 @@ async fn plan_download(
             for (rp, lp, attrs) in files {
                 if let Some(p) = policy.filter(|p| *p != FolderPolicy::Overwrite) {
                     let dst = tokio::fs::metadata(&lp).await.ok();
-                    if !p.writes(attrs.mtime, dst.map(|m| file_mtime_secs(&m))) {
+                    if !p.writes(
+                        (attrs.mtime, attrs.size),
+                        dst.map(|m| (file_mtime_secs(&m), Some(m.len()))),
+                    ) {
                         continue;
                     }
                 }
@@ -3009,9 +3022,9 @@ pub async fn sftp_upload(
                 let read: CmdResult<_> = async {
                     // The target folder is read with one listing (no stat round trip per file); empty only if missing:
                     // any other error must not turn skip/newer into a silent overwrite.
-                    let existing: HashMap<String, Option<u32>> = match policy {
+                    let existing: HashMap<String, (Option<u32>, Option<u64>)> = match policy {
                         Some(_) => match s.read_dir(rdir.as_str()).await {
-                            Ok(rd) => rd.into_iter().map(|e| (e.file_name(), e.metadata().mtime)).collect(),
+                            Ok(rd) => rd.into_iter().map(|e| (e.file_name(), (e.metadata().mtime, e.metadata().size))).collect(),
                             Err(SftpError::Status(e)) if e.status_code == StatusCode::NoSuchFile => HashMap::new(),
                             Err(e) => return Err(session_err(st, conn, &s, e)),
                         },
@@ -3059,7 +3072,7 @@ pub async fn sftp_upload(
                             m => m?,
                         };
                         if let Some(p) = policy
-                            && !p.writes(file_mtime_secs(&m), existing.get(&name).copied())
+                            && !p.writes((file_mtime_secs(&m), Some(m.len())), existing.get(&name).copied())
                         {
                             continue;
                         }
@@ -4686,21 +4699,32 @@ mod tests {
     fn folder_policy_per_file_decision() {
         use FolderPolicy::*;
         // Without a target, every rule writes.
-        for p in [Overwrite, Skip, Newer] {
-            assert!(p.writes(Some(5), None), "{p:?}");
-            assert!(p.writes::<u32>(None, None), "{p:?}");
+        for p in [Overwrite, Skip, Newer, Size, SizeOrNewer] {
+            assert!(p.writes((Some(5), Some(1)), None), "{p:?}");
+            assert!(p.writes::<u32>((None, None), None), "{p:?}");
         }
-        assert!(Overwrite.writes(Some(1), Some(Some(9))));
-        assert!(!Skip.writes(Some(9), Some(Some(1))));
+        let at = |mtime: Option<u32>, size: Option<u64>| (mtime, size);
+        assert!(Overwrite.writes(at(Some(1), Some(3)), Some(at(Some(9), Some(3)))));
+        assert!(!Skip.writes(at(Some(9), Some(1)), Some(at(Some(1), Some(2)))));
         // Only if the source is strictly newer; left untouched if a date is unknown.
-        assert!(Newer.writes(Some(10), Some(Some(9))));
-        assert!(!Newer.writes(Some(9), Some(Some(9))));
-        assert!(!Newer.writes(Some(8), Some(Some(9))));
-        assert!(!Newer.writes(None, Some(Some(9))));
-        assert!(!Newer.writes(Some(10), Some(None)));
+        assert!(Newer.writes(at(Some(10), None), Some(at(Some(9), None))));
+        assert!(!Newer.writes(at(Some(9), Some(1)), Some(at(Some(9), Some(2)))));
+        assert!(!Newer.writes(at(Some(8), None), Some(at(Some(9), None))));
+        assert!(!Newer.writes(at(None, None), Some(at(Some(9), None))));
+        assert!(!Newer.writes(at(Some(10), None), Some(at(None, None))));
+        // Only if both sizes are known and differ, whatever the dates.
+        assert!(Size.writes(at(Some(1), Some(4)), Some(at(Some(9), Some(3)))));
+        assert!(!Size.writes(at(Some(10), Some(3)), Some(at(Some(9), Some(3)))));
+        assert!(!Size.writes(at(None, None), Some(at(None, Some(3)))));
+        assert!(!Size.writes(at(None, Some(3)), Some(at(None, None))));
+        // Either reason is enough; equal sizes and an older or unknown date leave the target.
+        assert!(SizeOrNewer.writes(at(Some(1), Some(4)), Some(at(Some(9), Some(3)))));
+        assert!(SizeOrNewer.writes(at(Some(10), Some(3)), Some(at(Some(9), Some(3)))));
+        assert!(!SizeOrNewer.writes(at(Some(9), Some(3)), Some(at(Some(9), Some(3)))));
+        assert!(!SizeOrNewer.writes(at(None, Some(3)), Some(at(Some(9), Some(3)))));
         let parsed: Vec<FolderPolicy> =
-            serde_json::from_str(r#"["overwrite","skip","newer"]"#).unwrap();
-        assert_eq!(parsed, [Overwrite, Skip, Newer]);
+            serde_json::from_str(r#"["overwrite","skip","newer","size","sizeOrNewer"]"#).unwrap();
+        assert_eq!(parsed, [Overwrite, Skip, Newer, Size, SizeOrNewer]);
         assert!(serde_json::from_str::<FolderPolicy>(r#""ask""#).is_err());
     }
 

@@ -2,7 +2,7 @@
   import { onDestroy } from "svelte";
   import { api, type FileEntry } from "../../lib/api";
   import { t } from "../../lib/i18n.svelte";
-  import { errorText, toastFailures } from "../../lib/toast.svelte";
+  import { errorText, toast, toastFailures } from "../../lib/toast.svelte";
   import Modal from "../Modal.svelte";
   import { parseOctal, toOctal } from "./util";
 
@@ -96,6 +96,8 @@
       }
     }
     toastFailures(failed, targets.length);
+    // A single item needs no toast: the refreshed list shows its new permissions
+    if (!failed.length && targets.length > 1) toast(t("fmChmod.changedCount", { count: targets.length }), "success");
     if (!destroyed) ondone();
   }
 </script>

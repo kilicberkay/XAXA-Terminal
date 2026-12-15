@@ -1140,7 +1140,9 @@
     const byName = new Map(existing.map((en) => [fold(en.name), en]));
     const taken = new Set(byName.keys());
     const isTaken = { has: (n: string) => taken.has(fold(n)) };
-    let all: Exclude<OverwritePolicy, "ask"> | null = settings.overwritePolicy === "ask" ? null : settings.overwritePolicy;
+    // The rule of the target's side: a local copy follows downloads, a copy on the server follows uploads
+    const rule = remote ? settings.overwriteUpload : settings.overwriteDownload;
+    let all: Exclude<OverwritePolicy, "ask"> | null = rule === "ask" ? null : rule;
     const out: Planned[] = [];
     for (const [i, it] of items.entries()) {
       const dst = byName.get(fold(it.name));
@@ -1199,8 +1201,13 @@
         return { it, name, replace: null };
       });
     } else plan = await planNames(items, existing, fold, failed);
-    for (const { it, name, replace } of plan) {
-      if (destroyed) return;
+    opStarted("copy", plan.length);
+    let copied = 0;
+    for (const [i, { it, name, replace }] of plan.entries()) {
+      if (destroyed || ops.copy.cancelled) {
+        opFinished("copy", plan.length - i);
+        break;
+      }
       const to = joinPath(dir, name);
       try {
         if (replace && settings.preserveLinks && (it.kind === "symlink" || replace.kind === "symlink")) {
@@ -1217,12 +1224,17 @@
           continue;
         }
         await api.fsCopy(it.path, to, settings.preserveLinks);
+        copied++;
       } catch (err) {
         failed.push(`${it.name}: ${errorText(err)}`);
+      } finally {
+        opFinished("copy", 1);
       }
     }
     if (destroyed) return;
     toastFailures(failed, items.length);
+    // Server-side copies report in the transfer list; a single local item shows in the refreshed list
+    if (!failed.length && copied > 1) toast(t("fm.copiedCount", { count: copied }), "success");
     if (!remote && path === dir) refresh();
   }
 
@@ -1285,10 +1297,27 @@
   /** Locally the default is the Recycle Bin; Shift+Delete and items that cannot be moved are deleted permanently (remote is always permanent) */
   let deletePermanent = $state(true);
   let trashFailed = $state(false);
-  /** Items queued for deletion and finished so far (all running deletes together); Cancel skips the items not started yet */
-  let deleteTotal = $state(0);
-  let deleteDone = $state(0);
-  let deleteCancelled = false;
+  /** Items queued and finished so far per operation (all running ones of a kind together); Stop skips the items not started yet */
+  type OpKind = "delete" | "copy" | "move";
+  const OP_TEXT = {
+    delete: ["fm.deletingProgress", "fm.deleteStop", "fm.deleteStopTitle"],
+    copy: ["fm.copyingProgress", "fm.copyStop", "fm.copyStopTitle"],
+    move: ["fm.movingProgress", "fm.moveStop", "fm.moveStopTitle"],
+  } as const;
+  const ops = $state<Record<OpKind, { total: number; done: number; cancelled: boolean }>>({
+    delete: { total: 0, done: 0, cancelled: false },
+    copy: { total: 0, done: 0, cancelled: false },
+    move: { total: 0, done: 0, cancelled: false },
+  });
+  function opStarted(kind: OpKind, count: number) {
+    if (!ops[kind].total) ops[kind].cancelled = false;
+    ops[kind].total += count;
+  }
+  function opFinished(kind: OpKind, count: number) {
+    const op = ops[kind];
+    op.done += count;
+    if (op.done >= op.total) op.total = op.done = 0;
+  }
   const deleteHasDir = $derived(deleteTargets.some((e) => e.kind === "dir"));
 
   function askDelete(sel: FileEntry[], permanent = false) {
@@ -1298,19 +1327,13 @@
     deleteOpen = true;
   }
 
-  function deleteFinished(count: number) {
-    deleteDone += count;
-    if (deleteDone >= deleteTotal) deleteTotal = deleteDone = 0;
-  }
-
   async function doDelete() {
     const targets = [...deleteTargets];
     const targetDir = path;
     deleteOpen = false;
     deleteTargets = [];
     if (!targets.length) return;
-    if (!deleteTotal) deleteCancelled = false;
-    deleteTotal += targets.length;
+    opStarted("delete", targets.length);
     if (!deletePermanent) {
       try {
         await api.fsTrash(targets.map((en) => en.path));
@@ -1325,28 +1348,32 @@
           deleteOpen = true;
         }
       } finally {
-        deleteFinished(targets.length);
+        opFinished("delete", targets.length);
       }
       if (!destroyed && path === targetDir) refresh();
       return;
     }
     const failed: string[] = [];
+    let removed = 0;
     for (const [i, en] of targets.entries()) {
-      if (deleteCancelled || destroyed) {
-        deleteFinished(targets.length - i);
+      if (ops.delete.cancelled || destroyed) {
+        opFinished("delete", targets.length - i);
         break;
       }
       try {
         // A symlink is not deleted recursively: only the link is removed
         if (remote) await rfs.remove(en.path, en.kind === "dir");
         else await api.fsRemove(en.path, en.kind === "dir");
+        removed++;
       } catch (err) {
         failed.push(`${en.name}: ${errorText(err)}`);
       } finally {
-        deleteFinished(1);
+        opFinished("delete", 1);
       }
     }
     toastFailures(failed, targets.length);
+    // A single item needs no toast: the refreshed list shows it is gone
+    if (!failed.length && removed > 1) toast(t("fm.deletedCount", { count: removed }), "success");
     if (!destroyed && path === targetDir) refresh();
   }
 
@@ -1560,9 +1587,13 @@
     if (destroyed) return;
     const failed: string[] = [];
     const plan = await planNames(items, existing, fold, failed);
+    opStarted("move", plan.length);
     let moved = 0;
-    for (const { it, name, replace } of plan) {
-      if (destroyed) return;
+    for (const [i, { it, name, replace }] of plan.entries()) {
+      if (destroyed || ops.move.cancelled) {
+        opFinished("move", plan.length - i);
+        break;
+      }
       const to = joinPath(dir, name);
       try {
         if (replace) await removeOne(replace);
@@ -1571,6 +1602,8 @@
         moved++;
       } catch (e) {
         failed.push(`${it.name}: ${errorText(e)}`);
+      } finally {
+        opFinished("move", 1);
       }
     }
     if (destroyed) return;
@@ -1992,21 +2025,18 @@
         <span class="truncate">{job.label}</span>
       </span>
     {/each}
-    {#if deleteTotal > 0}
-      <span class="ms-auto inline-flex shrink-0 items-center gap-1 text-fg-2" role="status">
-        <Icon name="refresh" size={11} class="animate-spin" />
-        {t("fm.deletingProgress", { done: deleteDone, count: deleteTotal })}
-      </span>
-      <button
-        type="button"
-        class="btn-icon size-5 shrink-0"
-        aria-label={t("fm.deleteStop")}
-        title={t("fm.deleteStopTitle")}
-        onclick={() => (deleteCancelled = true)}
-      >
-        <Icon name="x" size={11} />
-      </button>
-    {/if}
+    {#each Object.entries(OP_TEXT) as [kind, [progress, stop, stopTitle]] (kind)}
+      {@const op = ops[kind as OpKind]}
+      {#if op.total > 0}
+        <span class="ms-auto inline-flex shrink-0 items-center gap-1 text-fg-2" role="status">
+          <Icon name="refresh" size={11} class="animate-spin" />
+          {t(progress, { done: op.done, count: op.total })}
+        </span>
+        <button type="button" class="btn-icon size-5 shrink-0" aria-label={t(stop)} title={t(stopTitle)} onclick={() => (op.cancelled = true)}>
+          <Icon name="x" size={11} />
+        </button>
+      {/if}
+    {/each}
   </div>
 </section>
 

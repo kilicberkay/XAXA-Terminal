@@ -263,5 +263,29 @@
   "fm.moveSourceKept": "لم تتم إزالة \"{name}\": لم يتم نقل بعض العناصر (راجع عمليات النقل).",
   "fm.bookmarkThis": "إضافة هذه المجلدات إلى الإشارات المرجعية",
   "fm.bookmarkRemoveCurrent": "إزالة الإشارة المرجعية لهذه المجلدات",
-  "fm.bookmarkRemoved": "أُزيلت الإشارة المرجعية: {name}"
+  "fm.bookmarkRemoved": "أُزيلت الإشارة المرجعية: {name}",
+  "fm.copyingProgress": "جارٍ النسخ… {done}/{count}",
+  "fm.copyStop": "إيقاف النسخ",
+  "fm.copyStopTitle": "التوقف بعد العنصر الجاري نسخه",
+  "fm.movingProgress": "جارٍ النقل… {done}/{count}",
+  "fm.moveStop": "إيقاف النقل",
+  "fm.moveStopTitle": "التوقف بعد العنصر الجاري نقله",
+  "fm.deletedCount": {
+    "zero": "حُذف {count} عنصر",
+    "one": "حُذف {count} عنصر",
+    "two": "حُذف عنصران ({count})",
+    "few": "حُذفت {count} عناصر",
+    "many": "حُذف {count} عنصرًا",
+    "other": "حُذف {count} عنصر"
+  },
+  "fm.copiedCount": {
+    "zero": "نُسخ {count} عنصر",
+    "one": "نُسخ {count} عنصر",
+    "two": "نُسخ عنصران ({count})",
+    "few": "نُسخت {count} عناصر",
+    "many": "نُسخ {count} عنصرًا",
+    "other": "نُسخ {count} عنصر"
+  },
+  "fm.mirrorExclude": "استثناء",
+  "fm.mirrorExcludeHelp": "أسماء يجب تجاهلها، مفصولة بفواصل أو مسافات. يطابق * و ? أي أحرف، ويطابق أي نص آخر جزءًا من الاسم. العناصر المستثناة لا تُنسخ ولا تُحذف."
 }

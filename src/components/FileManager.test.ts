@@ -145,7 +145,7 @@ beforeEach(() => {
 afterEach(() => {
   osDrop.tauri = false;
   osDrop.cb = null;
-  settings.overwritePolicy = "ask";
+  settings.overwriteDownload = settings.overwriteUpload = "ask";
   settings.confirmTransfer = true;
   cleanup();
   clearMocks();
@@ -717,6 +717,30 @@ describe("FileManager: overwrite prompt", () => {
     expect(xfer(ipc, "sftp_upload")[1]).toEqual({ connId: "c1", localPath: "/home/me/proj", remotePath: "/srv/proj", policy: "newer" });
   });
 
+  it.each([
+    ["If size differs", "size"],
+    ["If size differs or newer", "sizeOrNewer"],
+  ])("folder merge: '%s' goes to the backend as the '%s' rule for the files inside", async (button, policy) => {
+    remote["/srv"].push(ent("/srv/proj", "dir"));
+    const { ipc } = await setup();
+    await dragTo("Local", ["proj"], "Remote");
+    await fireEvent.click(screen.getByRole("button", { name: button }));
+    await flush();
+    expect(xfer(ipc, "sftp_upload")).toEqual([{ connId: "c1", localPath: "/home/me/proj", remotePath: "/srv/proj", policy }]);
+  });
+
+  it("downloads and uploads follow their own default rule", async () => {
+    settings.overwriteDownload = "overwrite";
+    settings.overwriteUpload = "skip";
+    local["/home/me"].push(ent("/home/me/b.txt"));
+    const { ipc } = await setup();
+    await dragTo("Remote", ["b.txt"], "Local");
+    await dragTo("Local", ["a.txt"], "Remote");
+    expect(screen.queryByRole("dialog", { name: "File already exists" })).toBeNull();
+    expect(xfer(ipc, "sftp_download").map((a) => a.localPath)).toEqual(["/home/me/b.txt"]);
+    expect(ipc.called("sftp_upload")).toBe(false);
+  });
+
   it("for a folder 'Rename' transfers it under a new name without a file rule; no hint on a file conflict", async () => {
     remote["/srv"].push(ent("/srv/proj", "dir"));
     const { ipc } = await setup();
@@ -732,10 +756,10 @@ describe("FileManager: overwrite prompt", () => {
     await setup();
     await dragTo("Local", ["a.txt"], "Remote");
     const buttons = within(ow()).getAllByRole("button").filter((b) => b.getAttribute("aria-label") !== "Close");
-    expect(buttons.map((b) => b.textContent?.trim())).toEqual(["Skip", "Rename", "Resume", "If newer", "Overwrite"]);
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual(["Skip", "Rename", "Resume", "If newer", "If size differs", "If size differs or newer", "Overwrite"]);
     expect(buttons[0].hasAttribute("autofocus")).toBe(true);
     expect(buttons.filter((b) => b.hasAttribute("autofocus"))).toHaveLength(1);
-    expect(buttons[4].classList.contains("btn-danger")).toBe(true);
+    expect(buttons.at(-1)!.classList.contains("btn-danger")).toBe(true);
   });
 
   it("closing with Esc counts as skip", async () => {
@@ -802,7 +826,7 @@ describe("FileManager: overwrite rule and dialog options", () => {
   };
 
   it("with default rule 'newer' uploads only the newer source without asking", async () => {
-    settings.overwritePolicy = "newer";
+    settings.overwriteDownload = settings.overwriteUpload = "newer";
     const { ipc } = await setup();
     await uploadSel(["a.txt", "c.txt"]);
     expect(screen.queryByRole("dialog", { name: "File already exists" })).toBeNull();
@@ -810,7 +834,7 @@ describe("FileManager: overwrite rule and dialog options", () => {
   });
 
   it("files the rule skips are counted on the batch's first job, before or after it was queued", async () => {
-    settings.overwritePolicy = "newer";
+    settings.overwriteDownload = settings.overwriteUpload = "newer";
     await setup();
     // c.txt (older, skipped) comes first: the count goes with the enqueue
     await uploadSel(["c.txt", "a.txt"]);
@@ -822,7 +846,7 @@ describe("FileManager: overwrite rule and dialog options", () => {
   });
 
   it("a lone skipped file queues nothing", async () => {
-    settings.overwritePolicy = "skip";
+    settings.overwriteDownload = settings.overwriteUpload = "skip";
     const { ipc } = await setup();
     await uploadSel(["a.txt"]);
     expect(transfers).toEqual([]);
@@ -830,7 +854,7 @@ describe("FileManager: overwrite rule and dialog options", () => {
   });
 
   it("default rule 'rename': uploads under a new name", async () => {
-    settings.overwritePolicy = "rename";
+    settings.overwriteDownload = settings.overwriteUpload = "rename";
     const { ipc } = await setup();
     await uploadSel(["a.txt"]);
     expect(xfer(ipc, "sftp_upload").map((a) => a.remotePath)).toEqual(["/srv/a (1).txt"]);
@@ -1193,7 +1217,7 @@ describe("FileManager: FTP", () => {
     setup({ protocol: "ftp" }, { ftp_home: () => "/srv", ftp_list: lister(remote), ...handlers });
 
   it("folders and files go through the queue via ftp_upload; for an existing folder the rule applies to the files inside", async () => {
-    settings.overwritePolicy = "newer";
+    settings.overwriteDownload = settings.overwriteUpload = "newer";
     remote["/srv"].push(ent("/srv/proj", "dir"));
     const { ipc } = await ftpSetup({ ftp_upload: () => undefined });
     await dragTo("Local", ["a.txt", "proj"], "Remote");
@@ -1206,7 +1230,7 @@ describe("FileManager: FTP", () => {
   });
 
   it("the Resume button stays off: FTP does not continue a smaller target it did not write itself", async () => {
-    settings.overwritePolicy = "ask";
+    settings.overwriteDownload = settings.overwriteUpload = "ask";
     local["/home/me"] = [{ ...ent("/home/me/a.txt"), size: 10, mtime: 200 }];
     remote["/srv"].push({ ...ent("/srv/a.txt"), size: 4, mtime: 100 });
     const { ipc } = await ftpSetup({ ftp_upload: () => undefined });
@@ -1218,7 +1242,7 @@ describe("FileManager: FTP", () => {
   });
 
   it("the Resume rule resumes files and the files of an existing folder", async () => {
-    settings.overwritePolicy = "resume";
+    settings.overwriteDownload = settings.overwriteUpload = "resume";
     local["/home/me"] = [{ ...ent("/home/me/a.txt"), size: 10, mtime: 200 }, ent("/home/me/proj", "dir")];
     remote["/srv"].push({ ...ent("/srv/a.txt"), size: 4, mtime: 100 }, ent("/srv/proj", "dir"));
     const { ipc } = await ftpSetup({ ftp_upload: () => undefined });
@@ -1364,6 +1388,30 @@ describe("FileManager: keyboard, clipboard, compare and OS drops", () => {
     expect(ipc.argsOf("sftp_remove").map((a) => a.path)).toEqual(["/srv/b.txt", "/srv/d.txt"]);
   });
 
+  it("the mirror's exclude mask leaves matching items out and is kept for the next preview", async () => {
+    local["/home/me"] = [];
+    const { ipc } = await setup({}, { sftp_remove: () => {} });
+    await fireEvent.click(screen.getByRole("button", { name: "Compare folders" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Sync preview" }));
+    await flush();
+    const mirror = () => screen.getByRole("dialog", { name: "Sync preview" });
+    await fireEvent.click(within(mirror()).getByRole("button", { name: "Copy differences to remote" }));
+    await flush();
+    const mask = () => within(mirror()).getByRole("textbox", { name: "Exclude" }) as HTMLInputElement;
+    await fireEvent.input(mask(), { target: { value: "*.log, b*" } });
+    await fireEvent.change(mask());
+    await flush();
+    await fireEvent.click(within(mirror()).getByRole("checkbox", { name: /Delete extra items at destination \(1\)/ }));
+    await fireEvent.click(within(mirror()).getByRole("button", { name: "Delete permanently (1)" }));
+    await flush();
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Confirm deletion" })).getByRole("button", { name: "Delete permanently" }));
+    await flush();
+    expect(ipc.argsOf("sftp_remove").map((a) => a.path)).toEqual(["/srv/d.txt"]);
+    await fireEvent.click(screen.getByRole("button", { name: "Sync preview" }));
+    await flush();
+    expect(mask().value).toBe("*.log, b*");
+  });
+
   it("a moved folder with skipped entries (links, special files) keeps its source and says so", async () => {
     settings.confirmTransfer = false;
     const skipped = `err.sftp.skipped|${JSON.stringify({ count: 1, names: "link", items: JSON.stringify([{ rel: "b.txt/link", error: "err.sftp.notRegular" }]) })}`;
@@ -1406,7 +1454,7 @@ describe("FileManager: keyboard, clipboard, compare and OS drops", () => {
   });
 
   it("compare by size: Copy differences asks before overwriting a newer target even when the rule is Overwrite", async () => {
-    settings.overwritePolicy = "overwrite";
+    settings.overwriteDownload = settings.overwriteUpload = "overwrite";
     settings.confirmTransfer = false;
     local["/home/me"][0] = { ...ent("/home/me/a.txt"), size: 1, mtime: 1_000_000 };
     remote["/srv"].push({ ...ent("/srv/a.txt"), size: 5, mtime: 2_000_000 });
@@ -1506,6 +1554,13 @@ describe("Eşitleme önizlemesi", () => {
       async () => [{ ...item("x"), path: "/outside" }], () => false);
     expect([row.from, row.to]).toEqual(["/r/x", "/l/x"]);
   });
+  it("excluded names are neither copied nor deleted, and an excluded folder is not entered", async () => {
+    const read = vi.fn(async (path: string) => path === "/l" ? [item("keep"), item("app.log"), item("cache", "dir")] : [item("x")]);
+    const plan = await mirrorPlan("/l", "/r", true, "size", read,
+      async () => [item("old.log"), item("extra")], () => false, "*.log cache");
+    expect(plan.map((row) => [row.action, row.to])).toEqual([["delete", "/r/extra"], ["copy", "/r/keep"]]);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("FileManager: S3/WebDAV", () => {
@@ -1545,7 +1600,7 @@ describe("FileManager: S3/WebDAV", () => {
   });
 
   it("a 'Resume' rule asks instead of silently overwriting: the backend cannot continue a partial file", async () => {
-    settings.overwritePolicy = "resume";
+    settings.overwriteDownload = settings.overwriteUpload = "resume";
     local["/home/me"] = [{ ...ent("/home/me/a.txt"), size: 10, mtime: 200 }];
     remote["/srv"].push({ ...ent("/srv/a.txt"), size: 4, mtime: 100 });
     const { ipc } = await s3Setup();

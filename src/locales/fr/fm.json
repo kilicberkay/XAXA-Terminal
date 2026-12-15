@@ -227,5 +227,23 @@
   "fm.moveSourceKept": "« {name} » n’a pas été supprimé : certains éléments n’ont pas été déplacés (voir Transferts).",
   "fm.bookmarkThis": "Ajouter ces dossiers aux favoris",
   "fm.bookmarkRemoveCurrent": "Retirer le favori de ces dossiers",
-  "fm.bookmarkRemoved": "Favori supprimé : {name}"
+  "fm.bookmarkRemoved": "Favori supprimé : {name}",
+  "fm.copyingProgress": "Copie… {done}/{count}",
+  "fm.copyStop": "Arrêter la copie",
+  "fm.copyStopTitle": "Arrêter après l’élément en cours de copie",
+  "fm.movingProgress": "Déplacement… {done}/{count}",
+  "fm.moveStop": "Arrêter le déplacement",
+  "fm.moveStopTitle": "Arrêter après l’élément en cours de déplacement",
+  "fm.deletedCount": {
+    "one": "{count} élément supprimé",
+    "many": "{count} d’éléments supprimés",
+    "other": "{count} éléments supprimés"
+  },
+  "fm.copiedCount": {
+    "one": "{count} élément copié",
+    "many": "{count} d’éléments copiés",
+    "other": "{count} éléments copiés"
+  },
+  "fm.mirrorExclude": "Exclure",
+  "fm.mirrorExcludeHelp": "Noms à ignorer, séparés par des virgules ou des espaces. * et ? remplacent n’importe quels caractères ; tout autre texte correspond à une partie du nom. Les éléments exclus ne sont ni copiés ni supprimés."
 }

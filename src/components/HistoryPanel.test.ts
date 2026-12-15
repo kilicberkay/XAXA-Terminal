@@ -441,10 +441,10 @@ describe("HistoryPanel restore confirmation", () => {
   });
 
   it("settings rows use the setting's label and its option names, not keys and raw values", () => {
-    Object.assign(settings, { theme: "dark", overwritePolicy: "ask", limitDownKBps: 0 });
-    const before = { ...JSON.parse(JSON.stringify(settings)), theme: "light", overwritePolicy: "skip", limitDownKBps: 100 };
+    Object.assign(settings, { theme: "dark", overwriteUpload: "ask", limitDownKBps: 0 });
+    const before = { ...JSON.parse(JSON.stringify(settings)), theme: "light", overwriteUpload: "sizeOrNewer", limitDownKBps: 100 };
     render(RestoreDialog, { open: true, event: ev("settings.change", "", { restore: { kind: "settings", before } }), onconfirm: () => {} });
-    expect(changeRows().sort()).toEqual(["Download limit (KiB/s): 0 → 100", "If the target already exists: Ask → Skip", "Theme: Dark → Light"]);
+    expect(changeRows().sort()).toEqual(["Download limit (KiB/s): 0 → 100", "Theme: Dark → Light", "Uploads: if the target already exists: Ask → Overwrite if size differs or source is newer"]);
   });
 
   it("a snippet restore shows a line diff of the command (current → restored)", () => {

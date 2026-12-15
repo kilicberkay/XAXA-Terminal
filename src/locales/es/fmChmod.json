@@ -17,5 +17,10 @@
   "fmChmod.groupId": "ID de grupo (gid)",
   "fmChmod.ownerFtp": "FTP no puede cambiar el propietario ni el grupo.",
   "fmChmod.ownerInvalid": "Introduce un número de 0 a 4294967294 o déjalo vacío.",
-  "fmChmod.ownerHelp": "IDs numéricos. Déjalo vacío para conservar el propietario o grupo actual."
+  "fmChmod.ownerHelp": "IDs numéricos. Déjalo vacío para conservar el propietario o grupo actual.",
+  "fmChmod.changedCount": {
+    "one": "Permisos actualizados en {count} elemento",
+    "many": "Permisos actualizados en {count} de elementos",
+    "other": "Permisos actualizados en {count} elementos"
+  }
 }

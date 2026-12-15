@@ -7,6 +7,8 @@
   "overwrite.resume": "Lanjutkan",
   "overwrite.resumeHelp": "Melanjutkan transfer yang terputus jika target lebih kecil",
   "overwrite.newer": "Jika lebih baru",
+  "overwrite.size": "Jika ukuran berbeda",
+  "overwrite.sizeOrNewer": "Jika ukuran berbeda atau lebih baru",
   "overwrite.folderMerge": "Folder digabungkan; pilihan Anda berlaku untuk setiap file bernama sama di dalamnya.",
   "overwrite.badgeNewer": "Lebih baru",
   "overwrite.badgeLarger": "Lebih besar",

@@ -7,6 +7,8 @@
   "overwrite.resume": "Fortsetzen",
   "overwrite.resumeHelp": "Setzt eine abgebrochene Übertragung fort, wenn das Ziel kleiner ist",
   "overwrite.newer": "Wenn neuer",
+  "overwrite.size": "Wenn Größe abweicht",
+  "overwrite.sizeOrNewer": "Wenn Größe abweicht oder neuer",
   "overwrite.folderMerge": "Ordner werden zusammengeführt; Ihre Wahl gilt für jede gleichnamige Datei darin.",
   "overwrite.badgeNewer": "Neuer",
   "overwrite.badgeLarger": "Größer",

@@ -55,7 +55,8 @@
     keywordHighlight: "highlight.enable",
     limitDownKBps: "settingsTransfer.limitDown",
     limitUpKBps: "settingsTransfer.limitUp",
-    overwritePolicy: "settingsTransfer.overwrite",
+    overwriteDownload: "settingsTransfer.overwriteDownload",
+    overwriteUpload: "settingsTransfer.overwriteUpload",
     preserveLinks: "settingsTransfer.preserveLinks",
     rightClickPaste: "settingsTransfer.rightClickPaste",
     transferParallel: "settingsTransfer.parallel",
@@ -67,7 +68,8 @@
     cursorStyle: (v) => `settings.cursor.${v}`,
     terminalScheme: (v) => `settings.scheme.${v}`,
     bellStyle: (v) => `settings.bell.${v}`,
-    overwritePolicy: (v) => `settingsTransfer.policy.${v}`,
+    overwriteDownload: (v) => `settingsTransfer.policy.${v}`,
+    overwriteUpload: (v) => `settingsTransfer.policy.${v}`,
     auth: (v) => `profile.auth${v.charAt(0).toUpperCase()}${v.slice(1)}`,
   };
 

@@ -101,6 +101,14 @@ describe("ChmodDialog", () => {
     ]);
     expect(ondone).toHaveBeenCalledTimes(1);
     expect((document.querySelector("dialog") as HTMLDialogElement).open).toBe(false);
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["success", "Permissions updated for 2 items"]]);
+  });
+
+  it("a single item gets no success toast", async () => {
+    setup([entry("a", 0o755)], { sftp_chmod: () => {} });
+    await fireEvent.click(applyBtn());
+    await flush();
+    expect(toasts).toEqual([]);
   });
 
   it("if one item fails, the others are still applied and the error is reported", async () => {

@@ -17,5 +17,8 @@
   "fmChmod.groupId": "ID grup (gid)",
   "fmChmod.ownerFtp": "FTP tidak dapat mengubah pemilik atau grup.",
   "fmChmod.ownerInvalid": "Masukkan angka dari 0 hingga 4294967294, atau biarkan kosong.",
-  "fmChmod.ownerHelp": "ID numerik. Biarkan kosong untuk mempertahankan pemilik atau grup saat ini."
+  "fmChmod.ownerHelp": "ID numerik. Biarkan kosong untuk mempertahankan pemilik atau grup saat ini.",
+  "fmChmod.changedCount": {
+    "other": "Izin {count} item diperbarui"
+  }
 }

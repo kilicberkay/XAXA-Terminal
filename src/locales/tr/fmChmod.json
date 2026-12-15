@@ -17,5 +17,8 @@
   "fmChmod.groupId": "Grup kimliği (gid)",
   "fmChmod.ownerFtp": "FTP sahibi veya grubu değiştiremez.",
   "fmChmod.ownerInvalid": "0 ile 4294967294 arasında bir sayı gir ya da boş bırak.",
-  "fmChmod.ownerHelp": "Sayısal kimlikler. Mevcut sahibi veya grubu korumak için boş bırak."
+  "fmChmod.ownerHelp": "Sayısal kimlikler. Mevcut sahibi veya grubu korumak için boş bırak.",
+  "fmChmod.changedCount": {
+    "other": "{count} öğenin izinleri güncellendi"
+  }
 }

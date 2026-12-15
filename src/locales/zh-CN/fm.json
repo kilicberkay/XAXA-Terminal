@@ -203,5 +203,19 @@
   "fm.moveSourceKept": "未删除“{name}”：部分项目未能移动（见“传输”）。",
   "fm.bookmarkThis": "为这些文件夹添加书签",
   "fm.bookmarkRemoveCurrent": "移除这些文件夹的书签",
-  "fm.bookmarkRemoved": "已移除书签：{name}"
+  "fm.bookmarkRemoved": "已移除书签：{name}",
+  "fm.copyingProgress": "正在复制… {done}/{count}",
+  "fm.copyStop": "停止复制",
+  "fm.copyStopTitle": "复制完当前项目后停止",
+  "fm.movingProgress": "正在移动… {done}/{count}",
+  "fm.moveStop": "停止移动",
+  "fm.moveStopTitle": "移动完当前项目后停止",
+  "fm.deletedCount": {
+    "other": "已删除 {count} 个项目"
+  },
+  "fm.copiedCount": {
+    "other": "已复制 {count} 个项目"
+  },
+  "fm.mirrorExclude": "排除",
+  "fm.mirrorExcludeHelp": "要跳过的名称，用逗号或空格分隔。* 和 ? 匹配任意字符；其他文本匹配名称的一部分。被排除的项目既不会复制也不会删除。"
 }
