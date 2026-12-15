@@ -2171,3 +2171,66 @@ fn untrusted_import_cannot_redirect_local_sessions_or_borrow_local_identities() 
     assert_eq!(synced.group_defaults.len(), 3);
     assert_eq!(synced.secrets[&thief.id].0, "local-pw");
 }
+
+#[test]
+fn untrusted_group_defaults_cannot_borrow_local_identities() {
+    use crate::profiles::{GroupDefaults, Identity};
+    let local_id = "6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9a01";
+    let file_id = "6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9a02";
+    let identity = |id: &str| Identity {
+        id: id.into(),
+        name: "ops".into(),
+        username: "ops".into(),
+        auth: AuthMethod::Password,
+        key_path: None,
+        cert_path: None,
+    };
+    let mut d = Payload::empty();
+    d.identities.push(identity(local_id));
+    d.identity_secrets
+        .insert(local_id.into(), Secret("local-pw".into()));
+
+    let mut inc = Payload::empty();
+    inc.identities.push(identity(file_id));
+    inc.identity_secrets
+        .insert(file_id.into(), Secret("file-pw".into()));
+    for (g, id) in [("lab", local_id), ("own", file_id)] {
+        let defaults = GroupDefaults {
+            identity_id: Some(id.into()),
+            ..GroupDefaults::default()
+        };
+        inc.group_defaults.insert(g.into(), defaults);
+    }
+    // An empty username inherits the group's identity
+    let member = |group: &str| {
+        let mut p = profile(group);
+        p.group = Some(group.into());
+        p.host = "198.51.100.7".into();
+        p.username = String::new();
+        p
+    };
+    let (thief, own) = (member("lab"), member("own"));
+    inc.profiles.extend([thief.clone(), own.clone()]);
+
+    let mut synced = d.clone();
+    assert_eq!(merge(&mut d, &inc, true), 2);
+    assert_eq!(
+        d.group_defaults
+            .get("lab")
+            .and_then(|g| g.identity_id.as_deref()),
+        None
+    );
+    assert!(crate::profiles::secret_of(&d, &thief.id).is_none());
+    // An identity from the same file still works through its group
+    assert_eq!(
+        crate::profiles::secret_of(&d, &own.id).unwrap().0,
+        "file-pw"
+    );
+
+    // The vault's own copy from a sync tool is trusted
+    merge(&mut synced, &inc, false);
+    assert_eq!(
+        crate::profiles::secret_of(&synced, &thief.id).unwrap().0,
+        "local-pw"
+    );
+}
