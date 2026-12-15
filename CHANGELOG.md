@@ -4,6 +4,43 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.23]
+
+### Agent status
+
+- AI agents running in a terminal (Claude Code 2.1.295+, Codex, or any program that sends OSC 7501) show their state as a dot on the tab: working, waiting for you, done or error. Agents that are ready show in the Projects view. A tab with several panes shows the most urgent one. Commands that run for 10 s or more in shells with OSC 133 marks end as done or error too.
+- Done and error stay until you type or paste into that pane, or the agent reports a new state; automatic terminal replies, mouse reports and scrolling do not clear them.
+- The status bar counts waiting, working and failed agents. The waiting and error counters are buttons that jump to the next such agent; the waiting count includes agents in other windows.
+- `Ctrl+Shift+A` goes to the next waiting agent and `Ctrl+Shift+Backspace` jumps back to where you were; pressing it again returns. Both can be rebound in Settings → Shortcuts and are also in the command palette. If the only waiting agents are in another window, a message says so.
+- A desktop notification ("Claude Code is waiting for you · tab") arrives when an agent in the background starts waiting for approval or an answer. It never includes the agent's message or command text, is not repeated by a bell from the same tab, and can be turned off in Settings → Notifications ("Agent waiting for you"). Screen readers announce agents that start waiting.
+- "Mute notifications" in a tab's Projects menu silences agent, bell and OSC 9 / OSC 777 notifications and the taskbar flash for that tab until the app restarts.
+- The new "Animate status indicators" setting (Appearance, on by default) pulses waiting dots and spins working ones. It has no effect under the system's reduced motion setting.
+- Running local, serial and Telnet tabs no longer show a green connected dot, so it cannot be mistaken for an agent that is done.
+
+### Projects view
+
+- The sidebar has a **Connections | Projects** switch. Projects groups open terminals by git repository, or by folder outside a repository, with the branch (or short commit when detached) and how many commits it is ahead ↑ or behind ↓ its upstream as of the last fetch. SSH, Telnet and serial tabs are listed under **Other**.
+- A "Waiting for you" section at the top lists waiting agents; the Projects switch shows their count as a badge, including other windows. Each agent row shows its status, message and how long ago it finished.
+- The project menu has **New tab in this folder**, which opens the same shell (including the WSL distribution) in the project folder, and Show / Mute for all of the project's tabs.
+- Filter by tab, agent, project, branch or status; full keyboard navigation (arrow keys, Home / End, Shift+F10). The open view and collapsed projects are remembered. "Show projects" is in the command palette and can be given a shortcut.
+
+### Working folder
+
+- Local shells now report their folder without editing any startup files: bash, Git Bash and WSL through a prompt hook, Command Prompt through its prompt (only if you have not set `PROMPT`). zsh, fish and PowerShell are left unchanged. On Fedora and RHEL the window title set by `/etc/bashrc` keeps working.
+- With tab restore on, local panes reopen in their last folder, including WSL panes. If the folder no longer exists, the shell opens in the home folder. Named workspaces keep the folders too. Folders of SSH sessions are never stored.
+- Splitting a local pane opens the new pane in the same folder with the same shell.
+- Restarting an ended local pane reopens it in its last folder, or in the home folder if that folder no longer exists.
+
+### Security
+
+- Folders reported by terminal output are treated as untrusted: network (UNC) paths, device paths, relative paths, `/net` and `/Network` automount folders are ignored, so a crafted report cannot make Windows connect to a remote share and send your credentials. The backend checks folders again before opening a shell in them.
+- A folder report from a remote host (for example after running `ssh` in a local tab) is no longer taken as a local folder or restored. The Command Prompt style folder report is accepted only from native Windows shells.
+- Ahead / behind counts are read without running repository hooks, fsmonitor or a network fetch, even in partial clones that configure their own commands.
+
+### Import
+
+- MobaXterm 25 and later: saved passwords are decrypted again with the master password. On Windows, passwords stored in the registry by an installed MobaXterm are used when a `.mxtsessions` or `MobaXterm.ini` file is picked.
+
 ## [0.9.22]
 
 ### Notifications
