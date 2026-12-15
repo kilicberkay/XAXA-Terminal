@@ -130,8 +130,12 @@ export async function overwriteExternal(editId: string): Promise<void> {
   }
 }
 
-/** Display name of a file protocol (FTP, S3, WebDAV) */
-export const protocolName = (protocol: FileProtocol): string => (protocol === "sftp" ? "SFTP" : getProtocolMeta(protocol).label);
+/** Display name of a file protocol (FTP, S3, WebDAV); with `connId`, its TLS variant (FTPS, FTPES, WebDAVS) */
+export function protocolName(protocol: FileProtocol, connId?: string): string {
+  if (protocol === "sftp") return "SFTP";
+  const tab = connId ? app.tabs.find((x) => x.connId === connId) : undefined;
+  return getProtocolMeta(tab?.ftpReq?.protocol ?? (tab?.webdavReq?.tls ? "webdavs" : protocol)).label;
+}
 
 const unavailableNoted = new Set<string>();
 
@@ -139,7 +143,7 @@ const unavailableNoted = new Set<string>();
 export function noteExternalUnavailable(connId: string, protocol: FileProtocol): void {
   if (unavailableNoted.has(connId)) return;
   unavailableNoted.add(connId);
-  toast(t("externalEdit.unavailable", { protocol: protocolName(protocol) }), "info", 6000);
+  toast(t("externalEdit.unavailable", { protocol: protocolName(protocol, connId) }), "info", 6000);
 }
 
 export async function stopExternal(editId: string): Promise<void> {

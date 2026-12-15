@@ -22,7 +22,7 @@
   "transfers.kind.server.title": "Serverfehler",
   "transfers.kind.server.hint": "Der Server meldet ein vorübergehendes Problem; versuchen Sie es gleich noch einmal.",
   "transfers.kind.connection.title": "Verbindungsproblem",
-  "transfers.kind.connection.hint": "Die Verbindung wurde getrennt oder ist abgelaufen; prüfen Sie Ihr Netzwerk und versuchen Sie es erneut.",
+  "transfers.kind.connection.hint": "Die Verbindung wurde getrennt oder ist abgelaufen. Die Übertragung wird automatisch wiederholt; schlägt sie weiter fehl, prüfen Sie Ihr Netzwerk.",
   "transfers.kind.closed.title": "Server hat die Verbindung getrennt",
   "transfers.kind.closed.hint": "Der Server hat die Sitzung beendet, meist wegen seines Verbindungslimits oder einer Leerlaufzeitüberschreitung. Die Übertragung wird nach dem erneuten Verbinden automatisch wiederholt.",
   "transfers.kind.auth.title": "Nicht angemeldet",
