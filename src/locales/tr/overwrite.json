@@ -15,5 +15,6 @@
   "overwrite.badgeSmaller": "Daha küçük",
   "overwrite.applyRemaining": {
     "other": "Bu aktarımda kalan {count} çakışmaya da uygula"
-  }
+  },
+  "overwrite.closeSkipsAll": "Bu pencereyi kapatmak bu öğeyi ve kalan tüm çakışmaları atlar."
 }
