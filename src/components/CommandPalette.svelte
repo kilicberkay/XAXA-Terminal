@@ -321,6 +321,26 @@
         },
       },
       {
+        id: "action:import-ssh",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("sidebar.importSshConfig"),
+        icon: "import",
+        run: () => {
+          app.sshImportOpen = true;
+        },
+      },
+      {
+        id: "action:known-hosts",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("security.khTitle"),
+        icon: "shield",
+        run: () => {
+          app.knownHostsOpen = true;
+        },
+      },
+      {
         id: "action:lock",
         category: "action",
         categoryLabel: actionCat,

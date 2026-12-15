@@ -54,7 +54,6 @@
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Modal from "./Modal.svelte";
   import ProjectsView from "./ProjectsView.svelte";
-  import SshConfigImport from "./SshConfigImport.svelte";
 
   const COLLAPSED_KEY = "xaxa.sidebarCollapsed";
   const SHELLS_KEY = "xaxa.shellsOpen";
@@ -92,7 +91,6 @@
   let anchor: HTMLElement | null = null;
   let width = $state(loadWidth());
   let resizing = $state(false);
-  let importOpen = $state(false);
   let sortBy = $state<"name" | "recent">(readStore(SORT_KEY) === "recent" ? "recent" : "name");
 
   const searching = $derived(search.trim().length > 0);
@@ -211,7 +209,6 @@
     defaultsGroup = null;
     bulk = null;
     selectedIds = [];
-    importOpen = false;
   });
 
   const UNGROUPED = "";
@@ -1126,7 +1123,7 @@
       class="btn-icon"
       aria-label={t("sidebar.importSshConfig")}
       title={t("sidebar.importSshConfig")}
-      onclick={() => (importOpen = true)}
+      onclick={() => (app.sshImportOpen = true)}
     >
       <Icon name="import" />
     </button>
@@ -1456,7 +1453,7 @@
         {t(search ? "sidebar.noMatch" : "sidebar.empty")}
       </p>
       {#if !search && !app.profiles.length}
-        <button type="button" class="btn btn-sm mx-auto flex" onclick={() => (importOpen = true)}>
+        <button type="button" class="btn btn-sm mx-auto flex" onclick={() => (app.sshImportOpen = true)}>
           <Icon name="import" size={14} />{t("sidebar.importSshConfig")}
         </button>
       {/if}
@@ -1558,7 +1555,6 @@
   <DragChip x={drag.x} y={drag.y} text={t("dnd.items", { count: drag.list.length })} />
 {/if}
 
-<SshConfigImport bind:open={importOpen} onImported={loadProfiles} />
 
 <Modal bind:open={serialOpen} title={t("sidebar.serialTitle")}>
   <form id="serial-form" class="space-y-3" onsubmit={connectSerial}>

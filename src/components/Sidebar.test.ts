@@ -46,6 +46,7 @@ let saved: Profile[];
 
 beforeEach(() => {
   localStorage.clear();
+  app.paletteOpen = app.sshImportOpen = app.knownHostsOpen = false;
   saved = structuredClone(PROFILES);
   ipc = mockApi({
     profiles_list: () => saved,
@@ -533,9 +534,7 @@ describe("Sidebar — top buttons and local shells", () => {
   it("the import button opens the ssh config import dialog", async () => {
     render(Sidebar);
     await fireEvent.click(screen.getByRole("button", { name: "Import from ~/.ssh/config" }));
-    await flush();
-    expect(screen.getByRole("dialog", { name: "Import ~/.ssh/config" })).toBeTruthy();
-    expect(ipc.called("ssh_config_hosts")).toBe(true);
+    expect(app.sshImportOpen).toBe(true);
   });
 
   it("shell list: opens a local terminal with the clicked shell; + uses the default shell", async () => {
@@ -1544,7 +1543,7 @@ describe("Sidebar — keyboard, search and fixes", () => {
     app.profiles = [];
     render(Sidebar);
     await fireEvent.click(within(nav()).getByRole("button", { name: "Import from ~/.ssh/config" }));
-    expect(screen.getByRole("dialog", { name: /ssh/i })).toBeTruthy();
+    expect(app.sshImportOpen).toBe(true);
   });
 });
 

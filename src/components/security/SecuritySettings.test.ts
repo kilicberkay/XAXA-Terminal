@@ -33,6 +33,7 @@ async function submit(dialogName: string, button: string): Promise<void> {
 }
 
 beforeEach(() => {
+  app.paletteOpen = app.sshImportOpen = app.knownHostsOpen = false;
   clearMocks();
   toasts.length = 0;
   dlg.open.mockReset();
@@ -365,12 +366,10 @@ describe("SecuritySettings", () => {
   });
 
   it("Manage… opens the trusted host keys dialog", async () => {
-    const ipc = mockApi({ known_hosts_list: () => [] });
+    mockApi({ known_hosts_list: () => [] });
     render(SecuritySettings);
     await fireEvent.click(screen.getByRole("button", { name: "Manage… Trusted host keys" }));
-    await flush();
-    expect(openDialog("Trusted host keys").open).toBe(true);
-    expect(ipc.called("known_hosts_list")).toBe(true);
+    expect(app.knownHostsOpen).toBe(true);
   });
 
   it("Lock vault now button calls lockVault", async () => {

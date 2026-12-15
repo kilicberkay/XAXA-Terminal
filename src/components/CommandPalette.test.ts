@@ -192,6 +192,29 @@ describe("CommandPalette", () => {
     settings.keywordHighlight = false;
   });
 
+  it("Import SSH config and Trusted host keys actions open their dialogs through shared state", async () => {
+    app.sshImportOpen = app.knownHostsOpen = false;
+    const { getByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    const input = getByRole("combobox");
+    await fireEvent.input(input, { target: { value: "import from" } });
+    await flush();
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(app.sshImportOpen).toBe(true);
+    expect(app.knownHostsOpen).toBe(false);
+  });
+
+  it("Trusted host keys action sets the shared open flag", async () => {
+    app.knownHostsOpen = false;
+    const { getByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    const input = getByRole("combobox");
+    await fireEvent.input(input, { target: { value: "trusted host keys" } });
+    await flush();
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(app.knownHostsOpen).toBe(true);
+  });
+
   it("Escape closes and restores the previous focus", async () => {
     const btn = document.createElement("button");
     document.body.appendChild(btn);
