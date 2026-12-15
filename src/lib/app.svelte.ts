@@ -57,6 +57,7 @@ import { resetVersions, versionsLocked, versionsVaultOpened } from "./versions.s
 import { clipboardLocked, flushClipboard } from "./clipboard.svelte";
 import { bracketHost, formatProfileTarget, isFileProtocol, parseQuickConnectUri } from "./protocols";
 import { guessRdpKeyboardLayout } from "./rdpScancodes";
+import type { AgentState, PaneAgent } from "./agentStatus";
 
 export type TabKind = "local" | "ssh" | "sftp" | "ftp" | "s3" | "webdav" | "telnet" | "forwards" | "serial" | "vnc" | "rdp";
 export type Status = "connecting" | "connected" | "closed";
@@ -90,6 +91,8 @@ export interface Pane {
   name?: string | null;
   /** Progress the program reports with OSC 9;4 (1 normal, 2 error, 3 indeterminate, 4 paused); null when cleared */
   progress?: { state: 1 | 2 | 3 | 4; value: number } | null;
+  /** AI agent status (OSC 7501 or fallback signals); never saved with the session */
+  agent?: PaneAgent | null;
 }
 
 /** Different sources in the same grid: a local shell or another server in any tab */
@@ -1909,6 +1912,14 @@ export const focusPane = (tab: Tab, pane: Pane): void => {
   tab.focusedPane = pane.id;
   syncTitle(tab);
 };
+/**
+ * Activates the next pane (after the focused one, across tabs, wrapping) whose agent is in the given state.
+ * Returns false when there is none.
+ */
+export function focusNextAgent(state: AgentState): boolean {
+  void state; // implemented by the agent status logic change
+  return false;
+}
 /** vertical: one row up/down in the grid (skips by the column count); in the main-pane layout it walks in order */
 export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): void {
   if (tab.zoomed) return;
