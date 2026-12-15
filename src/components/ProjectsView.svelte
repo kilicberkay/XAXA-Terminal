@@ -1,13 +1,31 @@
 <script lang="ts">
   import type { AgentState, PaneAgent } from "../lib/agentStatus";
   import { agentName as appName, rollUp } from "../lib/agentStatus";
-  import { app, focusNextAgent, jumpToPane, openLocalIn, otherWaiting, paneLabel, readStore, writeStore, type Pane, type Tab } from "../lib/app.svelte";
+  import {
+    activeTab,
+    app,
+    focusNextAgent,
+    jumpToPane,
+    movablePane,
+    movePaneToTab,
+    openLocalIn,
+    openTerminalIn,
+    otherWaiting,
+    paneLabel,
+    readStore,
+    writeStore,
+    type Pane,
+    type PaneDrop,
+    type Tab,
+  } from "../lib/app.svelte";
   import { fold } from "../lib/fold";
   import { isRtl, locale, t } from "../lib/i18n.svelte";
-  import { folderHead, groupProjects, shellDistro, type Project } from "../lib/projects.svelte";
+  import { folderHead, groupProjects, mixedTabs, projectTab, separateTab, shellDistro, type Project } from "../lib/projects.svelte";
   import { keyHint, keyLabel, shortcut } from "../lib/settings.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import DragChip from "./DragChip.svelte";
   import Icon from "./Icon.svelte";
+  import { capturePointer } from "./pointerDrag";
   import StatusDot from "./StatusDot.svelte";
 
   /** narrow: the second line (status and message), the tab names and the branch are hidden */
@@ -48,6 +66,9 @@
   const hasAgents = $derived(tabs.some((tab) => tab.panes.some((p) => p.agent)) || elsewhere > 0);
   const nextKey = $derived(shortcut("nextWaitingAgent"));
   const grouped = $derived(groupProjects(tabs));
+  /** Groups by key with every row: a filter shows only some, tab ownership needs them all */
+  const byKey = $derived(new Map([...grouped.projects, ...grouped.other].map((g) => [g.key, g])));
+  const whole = (g: Project): Project => byKey.get(g.key) ?? g;
 
   const agentName = (tab: Tab, pane: Pane): string => appName(pane.agent?.app ?? null) ?? paneLabel(tab, pane);
   const statusText = (a: PaneAgent): string =>
@@ -86,7 +107,23 @@
     writeStore(COLLAPSED_KEY, JSON.stringify(Object.keys(collapsed).filter((k) => !k.startsWith("tab:")).slice(-200)));
   }
 
-  const show = (g: Project): void => jumpToPane(g.rows[0].tab, g.rows[0].pane);
+  /** The project's tab with all its terminals side by side: its own tab, else the first row's; its focused pane if it is the project's */
+  function show(g: Project): void {
+    const all = whole(g);
+    const tab = projectTab(all) ?? g.rows[0].tab;
+    const rows = all.rows.filter((r) => r.tab === tab);
+    jumpToPane(tab, (rows.find((r) => r.pane.id === tab.focusedPane) ?? rows[0]).pane, false);
+  }
+
+  /** A new terminal in the project's folder, in its own tab (else a new tab) or next to a pane it was dropped on */
+  const newTerminal = (g: Project, o: { tab?: Tab; at?: PaneDrop; command?: string } = {}): void =>
+    openTerminalIn(o.tab ?? projectTab(whole(g)), g.shell ?? null, g.cwd!, o);
+
+  /** Each mixed tab of the project: every other project in it moves to its own tab */
+  async function separate(mixed: Tab[]): Promise<void> {
+    const projects = grouped.projects;
+    for (const tab of mixed) await separateTab(tab, projects);
+  }
 
   /** "On branch main · 3 ahead, 19 behind upstream"; the counts come from the cached HEAD of the first pane's folder */
   function branchInfo(g: Project): { label: string; ahead: number; behind: number } {
@@ -107,7 +144,10 @@
     const muted = groupTabs.every((tab) => tab.muted);
     return [
       ...(g.cwd
-        ? [{ label: t("sidebar.newTabHere"), icon: "plus", run: () => openLocalIn(g.shell ?? null, g.cwd!) } satisfies MenuItem]
+        ? [
+            { label: t("sidebar.newTabHere"), icon: "plus", run: () => openLocalIn(g.shell ?? null, g.cwd!) } satisfies MenuItem,
+            { label: t("sidebar.startClaude"), icon: "zap", run: () => newTerminal(g, { command: "claude" }) } satisfies MenuItem,
+          ]
         : []),
       { label: t("sidebar.show"), icon: "eye", run: () => show(g) },
       {
@@ -120,9 +160,18 @@
     ];
   }
 
-  function tabMenu(tab: Tab, pane: Pane): MenuItem[] {
+  function tabMenu(g: Project, tab: Tab, pane: Pane): MenuItem[] {
+    const movable = movablePane(tab, pane);
+    const mixed = movable && !!g.cwd && mixedTabs(whole(g), grouped.projects).includes(tab);
     return [
       { label: t("sidebar.show"), icon: "eye", run: () => jumpToPane(tab, pane) },
+      { label: t("sidebar.showOnly"), icon: "maximize", run: () => jumpToPane(tab, pane, true) },
+      ...(mixed
+        ? [{ label: t("sidebar.moveToProjectTab"), icon: "folder", run: () => void movePaneToTab(pane, tab, projectTab(whole(g)) ?? null) } satisfies MenuItem]
+        : []),
+      ...(movable && tab.panes.length > 1
+        ? [{ label: t("sidebar.moveToNewTab"), icon: "plus", run: () => void movePaneToTab(pane, tab, null) } satisfies MenuItem]
+        : []),
       {
         label: t("sidebar.muteAgent"),
         icon: "volume-x",
@@ -182,32 +231,125 @@
     if (moveFocus(e)) return;
     if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
       e.preventDefault();
-      menuAt(tabMenu(tab, pane), e.currentTarget);
+      menuAt(tabMenu(g, tab, pane), e.currentTarget);
     } else if (e.key === (isRtl() ? "ArrowRight" : "ArrowLeft")) {
       // Back to the project row
       e.preventDefault();
       root?.querySelector<HTMLElement>(`[data-header="${CSS.escape(g.key)}"]`)?.focus();
     }
   }
+
+  // ---- Drag a terminal (or the + of a project) onto a pane, another project or the tab bar ----
+  const DRAG_THRESHOLD = 4;
+  type DragSource = { kind: "pane"; g: Project; tab: Tab; pane: Pane } | { kind: "new"; g: Project };
+  type Drop =
+    | { kind: "pane"; tab: Tab; at: PaneDrop; rect: { left: number; top: number; width: number; height: number } }
+    | { kind: "project"; g: Project }
+    | { kind: "tabs" };
+  let drag = $state.raw<{ src: DragSource; x: number; y: number; drop: Drop | null } | null>(null);
+  /** Bumped by Escape: the drag in progress is dropped */
+  let dragSeq = 0;
+  /** A drag ends with a click on the dragged row or button: that click does nothing */
+  let suppressClick = false;
+
+  function startDrag(e: PointerEvent, src: DragSource): void {
+    if (e.button !== 0) return;
+    const id = ++dragSeq;
+    const from = { x: e.clientX, y: e.clientY };
+    let moved = false;
+    capturePointer(
+      e,
+      (ev) => {
+        if (id !== dragSeq || (!moved && Math.hypot(ev.clientX - from.x, ev.clientY - from.y) < DRAG_THRESHOLD)) return;
+        moved = true;
+        drag = { src, x: ev.clientX, y: ev.clientY, drop: dropAt(ev, src) };
+      },
+      (ev) => {
+        const done = id === dragSeq && ev.type === "pointerup" ? drag : null;
+        if (id === dragSeq) drag = null;
+        if (!moved) return;
+        suppressClick = true;
+        setTimeout(() => (suppressClick = false));
+        if (done?.drop) dropOn(done.src, done.drop);
+      },
+    );
+  }
+
+  /** What is under the pointer: a pane of the shown tab (its end half: beside, bottom half: below), a project, the tab bar */
+  function dropAt(ev: PointerEvent, src: DragSource): Drop | null {
+    const el = document.elementFromPoint?.(ev.clientX, ev.clientY);
+    const paneEl = el?.closest<HTMLElement>("[data-pane]");
+    const tab = activeTab();
+    const target = paneEl && tab?.panes.find((p) => p.id === paneEl.dataset.pane);
+    if (paneEl && tab && target) {
+      if (src.kind === "pane" ? tab.kind !== "local" || target === src.pane : tab.kind !== "local" && tab.kind !== "ssh") return null;
+      const r = paneEl.getBoundingClientRect();
+      const across = (isRtl() ? r.right - ev.clientX : ev.clientX - r.left) / r.width;
+      const dir = across > (ev.clientY - r.top) / r.height ? "row" : "col";
+      const rect =
+        dir === "row"
+          ? { left: isRtl() ? r.left : r.left + r.width / 2, top: r.top, width: r.width / 2, height: r.height }
+          : { left: r.left, top: r.top + r.height / 2, width: r.width, height: r.height / 2 };
+      return { kind: "pane", tab, at: { after: target, dir }, rect };
+    }
+    const header = el?.closest<HTMLElement>("[data-header]");
+    if (header && root?.contains(header)) {
+      const g = byKey.get(header.dataset.header ?? "");
+      return src.kind === "pane" && g?.cwd && g.key !== src.g.key ? { kind: "project", g } : null;
+    }
+    if (el?.closest("[data-tab-bar]")) return src.kind === "new" || src.tab.panes.length > 1 ? { kind: "tabs" } : null;
+    return null;
+  }
+
+  function dropOn(src: DragSource, d: Drop): void {
+    if (src.kind === "new") {
+      if (d.kind === "pane") newTerminal(src.g, { tab: d.tab, at: d.at });
+      else if (d.kind === "tabs") openLocalIn(src.g.shell ?? null, src.g.cwd!);
+      return;
+    }
+    const to = d.kind === "pane" ? d.tab : d.kind === "project" ? (projectTab(whole(d.g)) ?? null) : null;
+    void movePaneToTab(src.pane, src.tab, to, d.kind === "pane" ? d.at : undefined);
+  }
+
+  function dragText(src: DragSource, d: Drop | null): string {
+    if (d?.kind === "pane") return t(d.at.dir === "row" ? "sidebar.dropBeside" : "sidebar.dropBelow");
+    if (d?.kind === "project") return t("sidebar.dropToProject", { name: d.g.name });
+    if (d?.kind === "tabs") return t("sidebar.dropNewTab");
+    return src.kind === "pane" ? paneLabel(src.tab, src.pane) : t("sidebar.newTerminalIn", { name: src.g.name });
+  }
 </script>
+
+<svelte:window
+  onkeydowncapture={(e) => {
+    // Only while dragging: Escape stays the terminal's otherwise
+    if (!drag || e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragSeq++;
+    drag = null;
+  }}
+/>
 
 {#snippet group(g: Project)}
   {@const agents = g.rows.filter((r) => r.pane.agent)}
-  <!-- Only agent rows unfold; a group of plain terminals is its header and count -->
-  {@const expanded = agents.length > 0 && (!!filter.trim() || !collapsed[g.key])}
+  <!-- Every terminal has a row: a group unfolds when it has an agent or more than one pane -->
+  {@const expandable = agents.length > 0 || g.rows.length > 1}
+  {@const expanded = expandable && (!!filter.trim() || !collapsed[g.key])}
   {@const rolled = !expanded || agents.length > 1 ? rollUp(g.rows.map((r) => r.pane.agent?.state)) : null}
   {@const names = agents.map(({ tab, pane }) => agentName(tab, pane))}
-  {@const plain = g.rows.length - agents.length}
   {@const muted = g.rows.every((r) => r.tab.muted)}
+  {@const mixed = g.cwd ? mixedTabs(whole(g), grouped.projects) : []}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="flex h-7 items-center rounded-md hover:bg-wash"
+    class="group relative flex h-7 items-center rounded-md hover:bg-wash {drag?.drop?.kind === 'project' && drag.drop.g.key === g.key
+      ? 'ring-2 ring-primary-500 ring-inset'
+      : ''}"
     oncontextmenu={(e) => {
       e.preventDefault();
       openMenu(projectMenu(g), e.clientX, e.clientY);
     }}
   >
-    {#if agents.length}
+    {#if expandable}
       <!-- The chevron is the mouse's collapse toggle; the keyboard uses the arrow keys on the row -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <span class="flex size-6 shrink-0 cursor-pointer items-center justify-center" onclick={() => setCollapsed(g.key, expanded)}>
@@ -219,11 +361,11 @@
     <button
       type="button"
       class="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pe-1.5 focus-visible:-outline-offset-2"
-      aria-expanded={agents.length ? expanded : undefined}
+      aria-expanded={expandable ? expanded : undefined}
       title={g.cwd}
       data-header={g.key}
       onclick={() => show(g)}
-      onkeydown={(e) => headerKey(e, g, expanded, agents.length > 0)}
+      onkeydown={(e) => headerKey(e, g, expanded, expandable)}
     >
       {#if rolled}
         <StatusDot state={rolled} animate={false} />
@@ -257,19 +399,56 @@
         </span>
       {/if}
     </button>
+    {#if g.cwd}
+      <!-- Shown on hover and focus like the connection rows' actions; the background matches the hovered row -->
+      <div
+        class="pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md ps-6 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1.5rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)] bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))]"
+      >
+        <!-- Dragged onto a pane, it opens the terminal there -->
+        <button
+          type="button"
+          class="btn-icon"
+          aria-label={t("sidebar.newTerminalIn", { name: g.name })}
+          title={t("sidebar.newTerminalIn", { name: g.name })}
+          data-new-terminal
+          onclick={() => !suppressClick && newTerminal(g)}
+          onpointerdown={(e) => startDrag(e, { kind: "new", g })}
+        >
+          <Icon name="plus" size={14} />
+        </button>
+      </div>
+    {/if}
   </div>
+  {#if mixed.length}
+    <p class="flex h-5 min-w-0 items-center gap-1 pe-1.5 ps-6 text-[11px] text-muted" data-mixed>
+      <span class="truncate">{t("sidebar.sharesTab")}</span>
+      <span class="shrink-0" aria-hidden="true">·</span>
+      <button
+        type="button"
+        class="shrink-0 rounded text-link hover:underline"
+        title={t("sidebar.separateTitle")}
+        onclick={() => void separate(mixed)}
+      >
+        {t("sidebar.separate")}
+      </button>
+    </p>
+  {/if}
   {#if expanded}
     <ul class="mb-1">
-      {#each agents as { tab, pane }, i (pane.id)}
-        {@const agent = pane.agent!}
+      {#each g.rows as row (row.pane.id)}
+        {@const { tab, pane } = row}
+        {@const agent = pane.agent}
+        {@const i = agents.indexOf(row)}
         <!-- Two agents of the same name are told apart by their pane (also when narrow), others by their tab -->
-        {@const meta =
-          names.indexOf(names[i]) !== names.lastIndexOf(names[i])
+        {@const meta = !agent
+          ? null
+          : names.indexOf(names[i]) !== names.lastIndexOf(names[i])
             ? paneLabel(tab, pane)
             : !narrow && tab.title !== g.name
               ? t("sidebar.tabMeta", { title: tab.title })
               : null}
         <li>
+          <!-- A click shows only this terminal; dragged, it moves (shell running) to a pane, project or new tab -->
           <button
             type="button"
             class="flex w-full min-w-0 items-start gap-1.5 rounded-md py-0.5 pe-2 ps-6 text-start hover:bg-wash focus-visible:-outline-offset-2 {app.activeId ===
@@ -279,43 +458,46 @@
             title={paneLabel(tab, pane)}
             data-row
             data-group={g.key}
-            onclick={() => jumpToPane(tab, pane)}
+            onclick={() => !suppressClick && jumpToPane(tab, pane, true)}
             onkeydown={(e) => rowKey(e, g, tab, pane)}
+            onpointerdown={(e) => movablePane(tab, pane) && startDrag(e, { kind: "pane", g, tab, pane })}
             oncontextmenu={(e) => {
               e.preventDefault();
-              openMenu(tabMenu(tab, pane), e.clientX, e.clientY);
+              openMenu(tabMenu(g, tab, pane), e.clientX, e.clientY);
             }}
           >
-            <span class="flex h-5 shrink-0 items-center">
-              <StatusDot state={agent.state} kind={agent.kind} source={agent.source} />
-            </span>
-            <span class="min-w-0 flex-1">
-              <span class="flex items-baseline gap-1.5">
-                <span class="truncate text-[13px] leading-5 text-fg {meta ? 'max-w-[60%] shrink-0' : 'min-w-0 flex-1'}">{names[i]}</span>
-                {#if meta}
-                  <span class="min-w-0 truncate text-[11px] text-muted">{meta}</span>
-                {/if}
+            {#if agent}
+              <span class="flex h-5 shrink-0 items-center">
+                <StatusDot state={agent.state} kind={agent.kind} source={agent.source} />
               </span>
-              {#if !narrow}
-                <span class="block truncate text-[11px] leading-4">
-                  <span class={TEXT[agent.state]} aria-hidden="true">{statusText(agent)}</span>
-                  {#if agent.state === "done" || agent.state === "error"}
-                    <span class="text-muted">· {ago(agent.since)}</span>
-                  {/if}
-                  {#if agent.msg}
-                    <span class="text-muted" title={agent.msg}>· {agent.msg}</span>
+              <span class="min-w-0 flex-1">
+                <span class="flex items-baseline gap-1.5">
+                  <span class="truncate text-[13px] leading-5 text-fg {meta ? 'max-w-[60%] shrink-0' : 'min-w-0 flex-1'}">{names[i]}</span>
+                  {#if meta}
+                    <span class="min-w-0 truncate text-[11px] text-muted">{meta}</span>
                   {/if}
                 </span>
-              {/if}
-            </span>
+                {#if !narrow}
+                  <span class="block truncate text-[11px] leading-4">
+                    <span class={TEXT[agent.state]} aria-hidden="true">{statusText(agent)}</span>
+                    {#if agent.state === "done" || agent.state === "error"}
+                      <span class="text-muted">· {ago(agent.since)}</span>
+                    {/if}
+                    {#if agent.msg}
+                      <span class="text-muted" title={agent.msg}>· {agent.msg}</span>
+                    {/if}
+                  </span>
+                {/if}
+              </span>
+            {:else}
+              <span class="flex h-5 shrink-0 items-center text-muted" data-plain-row>
+                <Icon name="terminal" size={12} />
+              </span>
+              <span class="min-w-0 flex-1 truncate text-[13px] leading-5 text-fg">{paneLabel(tab, pane)}</span>
+            {/if}
           </button>
         </li>
       {/each}
-      {#if plain}
-        <li class="flex h-6 items-center gap-1.5 ps-6 text-xs text-muted">
-          <Icon name="terminal" size={12} />{t("sidebar.plainTerminals", { count: plain })}
-        </li>
-      {/if}
     </ul>
   {/if}
 {/snippet}
@@ -423,6 +605,19 @@
     </nav>
   </div>
 </div>
+
+{#if drag}
+  {#if drag.drop?.kind === "pane"}
+    {@const r = drag.drop.rect}
+    <!-- The half of the pane the terminal goes to -->
+    <div
+      class="pointer-events-none fixed z-40 rounded-sm bg-primary-500/15 ring-2 ring-primary-500 ring-inset"
+      style="left: {r.left}px; top: {r.top}px; width: {r.width}px; height: {r.height}px"
+      data-drop-zone={drag.drop.at.dir}
+    ></div>
+  {/if}
+  <DragChip x={drag.x} y={drag.y} text={dragText(drag.src, drag.drop)} live data-drag-chip="" />
+{/if}
 
 {#if menu}
   <ContextMenu

@@ -290,7 +290,8 @@
   <DragChip x={detachAt.x} y={detachAt.y} text={t("tabs.releaseToDetach")} live data-detach-hint="" />
 {/if}
 
-<header class="flex h-10 shrink-0 items-stretch border-b border-line bg-page">
+<!-- data-tab-bar: a terminal dragged from the Projects view and dropped here moves to a new tab -->
+<header data-tab-bar class="flex h-10 shrink-0 items-stretch border-b border-line bg-page">
   <!-- Tab windows have no sidebar -->
   {#if !tabWindow}
     <div class="flex items-center px-1.5">

@@ -164,11 +164,6 @@
   "sidebar.reason.permission": "aprovação",
   "sidebar.reason.question": "pergunta",
   "sidebar.reason.auth": "login",
-  "sidebar.plainTerminals": {
-    "one": "+{count} terminal",
-    "many": "+{count} de terminais",
-    "other": "+{count} terminais"
-  },
   "sidebar.paneCount": {
     "one": "{count} painel",
     "many": "{count} de painéis",
@@ -189,5 +184,17 @@
   "sidebar.ahead": "{count} à frente",
   "sidebar.behind": "{count} atrás",
   "sidebar.upstream": "{counts} do upstream",
-  "sidebar.cwdHint": "Terminais locais são agrupados por pasta quando o shell a informa (integração do shell)."
+  "sidebar.cwdHint": "Terminais locais são agrupados por pasta quando o shell a informa (integração do shell).",
+  "sidebar.showOnly": "Mostrar só este",
+  "sidebar.moveToProjectTab": "Mover para a aba do projeto",
+  "sidebar.moveToNewTab": "Mover para nova aba",
+  "sidebar.newTerminalIn": "Novo terminal em {name}",
+  "sidebar.startClaude": "Iniciar Claude Code",
+  "sidebar.sharesTab": "Divide uma aba com outros projetos",
+  "sidebar.separate": "Separar",
+  "sidebar.separateTitle": "Move os terminais de cada projeto para uma aba própria; os programas em execução continuam rodando",
+  "sidebar.dropBeside": "Ao lado deste terminal",
+  "sidebar.dropBelow": "Abaixo deste terminal",
+  "sidebar.dropToProject": "Para {name}",
+  "sidebar.dropNewTab": "Para uma nova aba"
 }

@@ -1,5 +1,5 @@
 // Sidebar Projects view: segment switch, waiting badge and box, panes grouped by project, filter, keyboard and menu
-import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, expectAccessibleNames, mockApi } from "./test-utils";
 
@@ -19,12 +19,21 @@ vi.hoisted(() => {
 // Activating a pane lives in app.svelte (focusNextAgent's tests cover it)
 const jumpToPane = vi.hoisted(() => vi.fn());
 const focusNextAgent = vi.hoisted(() => vi.fn(() => false));
-vi.mock("../lib/app.svelte", async (orig) => ({ ...(await orig<typeof import("../lib/app.svelte")>()), jumpToPane, focusNextAgent }));
+// Moving a live shell is app.svelte's (its tests cover the output takeover); here: what is moved where
+const movePaneToTab = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("../lib/app.svelte", async (orig) => ({
+  ...(await orig<typeof import("../lib/app.svelte")>()),
+  jumpToPane,
+  focusNextAgent,
+  movePaneToTab,
+}));
 
 import { flushSync } from "svelte";
 import type { AgentState, BlockedKind } from "../lib/agentStatus";
-import { app, otherWindows, type Pane, type Tab } from "../lib/app.svelte";
+import { app, otherWindows, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
+import { isRtl, loadLocale } from "../lib/i18n.svelte";
 import { resetHeads } from "../lib/projects.svelte";
+import { settings } from "../lib/settings.svelte";
 import Sidebar from "./Sidebar.svelte";
 
 let seq = 0;
@@ -69,6 +78,7 @@ beforeEach(() => {
   resetHeads();
   jumpToPane.mockClear();
   focusNextAgent.mockClear();
+  movePaneToTab.mockClear();
   otherWindows.clear();
   mockApi({ profiles_list: () => [], ssh_config_hosts: () => [] });
   Object.assign(app, {
@@ -179,7 +189,7 @@ describe("Waiting for you", () => {
 });
 
 describe("Tab tree", () => {
-  it("tab order, rolled-up state, agent rows and plain panes folded into +N terminals", () => {
+  it("tab order, rolled-up state, agent rows and plain panes as one-line terminal rows in pane order", () => {
     setTabs(
       tab("web", [agent("error", "npm", { msg: "exit 1" })]),
       tab("api", [pane(), agent("working", "codex", { msg: "Editing <b>src</b>" }), agent("idle", "claude"), pane()]),
@@ -190,7 +200,10 @@ describe("Tab tree", () => {
     expect(headers.map((h) => h.getAttribute("data-header"))).toEqual(["tab:api", "tab:web"]);
     expect(headers[0].textContent).toContain("api");
     expect(headers[0].querySelector("[data-agent-state]")?.getAttribute("data-agent-state")).toBe("working");
-    within(tree()).getByText("+2 terminals");
+    const rows = [...tree().querySelectorAll<HTMLElement>('[data-row][data-group="tab:api"]')];
+    const has = (text: string) => expect.stringContaining(text);
+    expect(rows.map((r) => r.textContent)).toEqual([has("api #1"), has("Codex"), has("claude"), has("api #4")]);
+    expect(rows.map((r) => !!r.querySelector("[data-plain-row]"))).toEqual([true, false, false, true]);
     // Untrusted text stays plain text
     expect(within(tree()).getByText("· Editing <b>src</b>").title).toBe("Editing <b>src</b>");
     expect(tree().querySelector("b")).toBeNull();
@@ -237,10 +250,13 @@ describe("Tab tree", () => {
     t.focusedPane = t.panes[0].id;
     setTabs(t);
     render(Sidebar);
+    // A row shows only its terminal; the header the whole tab
     await fireEvent.click(within(tree()).getByRole("button", { name: /^Done claude/ }));
-    expect(jumpToPane).toHaveBeenLastCalledWith(t, t.panes[1]);
+    expect(jumpToPane).toHaveBeenLastCalledWith(t, t.panes[1], true);
+    await fireEvent.click(within(tree()).getByRole("button", { name: "api #1" }));
+    expect(jumpToPane).toHaveBeenLastCalledWith(t, t.panes[0], true);
     await fireEvent.click(tree().querySelector<HTMLElement>("[data-header]")!);
-    expect(jumpToPane).toHaveBeenLastCalledWith(t, t.panes[0]);
+    expect(jumpToPane).toHaveBeenLastCalledWith(t, t.panes[0], false);
   });
 
   it("arrow keys, Home and End move between rows; ArrowLeft goes back to the tab row", async () => {
@@ -279,20 +295,24 @@ describe("Tab tree", () => {
     within(tree()).getByText("No matching tabs.");
   });
 
-  it("without agents: the empty hint and the plain tabs as header rows with their count", async () => {
+  it("without agents: the empty hint; one plain pane is a header row with its count, more unfold into terminal rows", async () => {
     setTabs(tab("bash", [pane()]), tab("pwsh", [pane(), pane()]));
     render(Sidebar);
     expect(screen.getByText("Claude Code and Codex appear here when they run in any terminal.").title).toContain("2.1.295");
     screen.getByText("No agents detected");
     const headers = tree().querySelectorAll<HTMLElement>("[data-header]");
     expect(headers).toHaveLength(2);
-    expect(headers[1].textContent).toContain("2 panes");
-    expect(headers[1].hasAttribute("aria-expanded")).toBe(false);
-    expect(headers[1].previousElementSibling?.querySelector("svg")).toBeNull();
-    expect(within(tree()).queryByText("+2 terminals")).toBeNull();
-    expect(tree().querySelector("ul")).toBeNull();
-    await fireEvent.keyDown(headers[1], { key: "ArrowLeft" });
+    expect(headers[0].textContent).toContain("1 pane");
+    expect(headers[0].hasAttribute("aria-expanded")).toBe(false);
+    expect(headers[0].previousElementSibling?.querySelector("svg")).toBeNull();
+    await fireEvent.keyDown(headers[0], { key: "ArrowLeft" });
     expect(localStorage.getItem("xaxa.projectsCollapsed")).toBeNull();
+    expect(headers[1].getAttribute("aria-expanded")).toBe("true");
+    expect([...tree().querySelectorAll("[data-row]")].map((r) => r.textContent?.trim())).toEqual(["pwsh #1", "pwsh #2"]);
+    await fireEvent.keyDown(headers[1], { key: "ArrowLeft" });
+    expect(headers[1].getAttribute("aria-expanded")).toBe("false");
+    expect(headers[1].textContent).toContain("2 panes");
+    expect(tree().querySelector("[data-row]")).toBeNull();
   });
 
   it("the tab menu shows the tab and mutes its agent notifications", async () => {
@@ -352,8 +372,10 @@ describe("Projects", () => {
     // Rows name the agent and their tab when it differs from the project
     const row = within(tree()).getByRole("button", { name: /Claude Code/ });
     within(row).getByText("Tab: tests");
-    // Only under agent rows: app (app tab); notes and bash are header rows
-    expect(within(tree()).getAllByText("+1 terminal")).toHaveLength(1);
+    // Plain panes are rows too: app (app tab); notes and bash are header rows
+    expect([...tree().querySelectorAll("[data-plain-row]")].map((r) => r.closest("[data-row]")?.textContent?.trim())).toEqual(["app #1"]);
+    // app and notes share the tests tab
+    expect(tree().querySelectorAll("[data-mixed]")).toHaveLength(2);
     within(tree()).getByRole("heading", { name: "Other" });
     within(tree()).getByText(/grouped by folder once the shell reports it/);
   });
@@ -423,5 +445,247 @@ describe("Projects", () => {
     render(Sidebar);
     await fireEvent.contextMenu(tree().querySelector<HTMLElement>("[data-header]")!);
     expect(within(screen.getByRole("menu")).queryByRole("menuitem", { name: /New tab/ })).toBeNull();
+  });
+});
+
+describe("Projects as workspaces", () => {
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    flushSync();
+  };
+  const header = (name: string) => [...tree().querySelectorAll<HTMLElement>("[data-header]")].find((h) => h.textContent?.includes(name))!;
+  const plus = (name: string) => screen.getByRole("button", { name: `New terminal in ${name}` });
+  const menuItems = () => [...screen.getByRole("menu").querySelectorAll("[role^=menuitem]")].map((m) => m.textContent?.trim());
+  /** Plain folders (no repository): app at /w/app, lib at /w/lib */
+  async function show(...tabs: Tab[]) {
+    setTabs(...tabs);
+    app.activeId = tabs[0].id;
+    const r = render(Sidebar);
+    await settle();
+    return r;
+  }
+
+  it("+ opens a terminal in the project's own tab (unzoomed, in its folder); with no tab of its own, a new tab", async () => {
+    const own = tab("app", [pane({ localCwd: "/w/app" }), pane({ localCwd: "/w/app" })]);
+    own.zoomed = own.panes[0].id;
+    const { container } = await show(own, tab("mixed", [pane({ localCwd: "/w/lib" }), pane({ localCwd: "/w/docs" })]));
+    expectAccessibleNames(container);
+    const button = plus("app");
+    expect(button.classList.contains("btn-icon")).toBe(true);
+    // Hidden until the row is hovered or focused
+    expect(button.parentElement?.className).toContain("group-focus-within:opacity-100");
+    await fireEvent.click(button);
+    expect(app.tabs[0].panes).toHaveLength(3);
+    expect(app.tabs[0].panes[2].localCwd).toBe("/w/app");
+    expect(app.tabs[0].zoomed).toBeNull();
+    expect(jumpToPane).not.toHaveBeenCalled(); // openTerminalIn uses app.svelte's own
+    await fireEvent.click(plus("lib"));
+    expect(app.tabs).toHaveLength(3);
+    expect(app.tabs[2].panes[0].localCwd).toBe("/w/lib");
+    expect(app.activeId).toBe(app.tabs[2].id);
+  });
+
+  it("the header shows the project's own tab unzoomed, on its focused pane", async () => {
+    const mixed = tab("mixed", [pane({ localCwd: "/w/app" }), pane({ localCwd: "/w/lib" })]);
+    const own = tab("own", [pane({ localCwd: "/w/app" }), pane({ localCwd: "/w/app" })]);
+    own.focusedPane = own.panes[1].id;
+    await show(mixed, own);
+    await fireEvent.click(header("app"));
+    expect(jumpToPane).toHaveBeenLastCalledWith(app.tabs[1], app.tabs[1].panes[1], false);
+    // lib has no tab of its own: its first row's tab and pane
+    await fireEvent.click(header("lib"));
+    expect(jumpToPane).toHaveBeenLastCalledWith(app.tabs[0], app.tabs[0].panes[1], false);
+  });
+
+  it("Start Claude Code opens a terminal in the project and types claude once its shell is open", async () => {
+    const writes: unknown[] = [];
+    mockApi({ profiles_list: () => [], ssh_config_hosts: () => [], term_write: (a) => void writes.push(a) });
+    await show(tab("app", [pane({ localCwd: "/w/app" })]));
+    await fireEvent.contextMenu(header("app"));
+    expect(menuItems()).toEqual(["New tab in this folder", "Start Claude Code", "Show", "Mute notifications"]);
+    await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Start Claude Code" }));
+    const opened = app.tabs[0].panes[1];
+    expect(opened.localCwd).toBe("/w/app");
+    expect(writes).toEqual([]);
+    setPaneTerm(opened, "term-9");
+    await settle();
+    expect(writes).toEqual([{ termId: "term-9", data: "claude\r" }]);
+  });
+
+  it("a shared tab is said under each of its projects; Separate moves the other projects' panes out", async () => {
+    const mixed = tab("mixed", [pane({ localCwd: "/w/app", termId: "t1" }), pane({ localCwd: "/w/lib", termId: "t2" }), pane()]);
+    await show(mixed, tab("solo", [pane({ localCwd: "/w/docs" })]));
+    const hints = [...tree().querySelectorAll<HTMLElement>("[data-mixed]")];
+    // app and lib; docs has its own tab; the pane in Other does not count
+    expect(hints.map((h) => h.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+      "Shares a tab with other projects · Separate",
+      "Shares a tab with other projects · Separate",
+    ]);
+    await fireEvent.click(within(hints[1]).getByRole("button", { name: "Separate" }));
+    await settle();
+    expect(movePaneToTab).toHaveBeenCalledOnce();
+    expect(movePaneToTab).toHaveBeenCalledWith(app.tabs[0].panes[1], app.tabs[0], null);
+  });
+
+  it("the row menu: Show only this, Move to project tab in a shared tab, Move to new tab; not for a pane that is not running", async () => {
+    const own = tab("own", [pane({ localCwd: "/w/app", termId: "t0" })]);
+    const mixed = tab("mixed", [pane({ localCwd: "/w/app", termId: "t1" }), pane({ localCwd: "/w/lib", termId: "t2" }), pane({ localCwd: "/w/app" })]);
+    await show(own, mixed);
+    const row = (label: string) => within(tree()).getByRole("button", { name: label });
+    await fireEvent.contextMenu(row("mixed #1"));
+    expect(menuItems()).toEqual(["Show", "Show only this", "Move to project tab", "Move to new tab", "Mute notifications"]);
+    await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Move to project tab" }));
+    expect(movePaneToTab).toHaveBeenLastCalledWith(app.tabs[1].panes[0], app.tabs[1], app.tabs[0]);
+    await fireEvent.keyDown(row("mixed #1"), { key: "ContextMenu" });
+    await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Move to new tab" }));
+    expect(movePaneToTab).toHaveBeenLastCalledWith(app.tabs[1].panes[0], app.tabs[1], null);
+    await fireEvent.keyDown(row("mixed #1"), { key: "F10", shiftKey: true });
+    await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Show only this" }));
+    expect(jumpToPane).toHaveBeenLastCalledWith(app.tabs[1], app.tabs[1].panes[0], true);
+    // Its own tab's only pane, and a pane whose shell is not open: nothing to move
+    await fireEvent.contextMenu(row("own #1"));
+    expect(menuItems()).toEqual(["Show", "Show only this", "Mute notifications"]);
+    await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await fireEvent.contextMenu(row("mixed #3"));
+    expect(menuItems()).toEqual(["Show", "Show only this", "Mute notifications"]);
+  });
+
+  it("the zoomed pane's row stays highlighted", async () => {
+    const t = tab("t", [pane({ localCwd: "/w/app" }), pane({ localCwd: "/w/app" })]);
+    t.focusedPane = t.panes[1].id;
+    t.zoomed = t.panes[1].id;
+    await show(t);
+    const rows = [...tree().querySelectorAll<HTMLElement>("[data-row]")];
+    expect(rows.map((r) => r.classList.contains("bg-wash"))).toEqual([false, true]);
+  });
+
+  describe("drag and drop", () => {
+    let target: HTMLElement;
+    let under: Element | null;
+    const rect = { left: 100, top: 0, right: 300, bottom: 100, width: 200, height: 100, x: 100, y: 0 } as DOMRect;
+    beforeEach(() => {
+      target = document.createElement("div");
+      document.body.append(target);
+      target.getBoundingClientRect = () => rect;
+      under = null;
+      document.elementFromPoint = () => under;
+    });
+    afterEach(() => {
+      target.remove();
+      document.querySelector("[data-tab-bar]")?.remove();
+      // @ts-expect-error jsdom has none
+      delete document.elementFromPoint;
+    });
+    const down = (el: HTMLElement) => fireEvent.pointerDown(el, { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+    const move = (el: HTMLElement, x: number, y: number) => fireEvent.pointerMove(el, { clientX: x, clientY: y, pointerId: 1, buttons: 1 });
+    const up = (el: HTMLElement) => fireEvent.pointerUp(el, { pointerId: 1 });
+    const chip = () => document.querySelector("[data-drag-chip]")?.textContent?.trim();
+
+    async function twoTabs() {
+      const from = tab("from", [pane({ localCwd: "/w/app", termId: "t1" }), pane({ localCwd: "/w/app", termId: "t2" })]);
+      const to = tab("to", [pane({ localCwd: "/w/lib", termId: "t3" })]);
+      await show(to, from);
+      target.dataset.pane = app.tabs[0].panes[0].id;
+      return within(tree()).getByRole("button", { name: "from #2" });
+    }
+
+    it("onto the end half of a pane: beside it, highlighted; the click after the drag does nothing", async () => {
+      const row = await twoTabs();
+      await down(row);
+      under = target;
+      await move(row, 12, 11); // under the threshold: still a click
+      expect(chip()).toBeUndefined();
+      await move(row, 280, 40);
+      expect(chip()).toBe("Beside this terminal");
+      const zone = document.querySelector<HTMLElement>("[data-drop-zone]")!;
+      expect(zone.dataset.dropZone).toBe("row");
+      expect([zone.style.left, zone.style.width]).toEqual(["200px", "100px"]);
+      await up(row);
+      await fireEvent.click(row);
+      expect(movePaneToTab).toHaveBeenCalledWith(app.tabs[1].panes[1], app.tabs[1], app.tabs[0], { after: app.tabs[0].panes[0], dir: "row" });
+      // The very objects in app state: the move finds them by identity
+      const [pane, from, to, at] = movePaneToTab.mock.calls[0] as unknown as [Pane, Tab, Tab, { after: Pane }];
+      expect(pane === app.tabs[1].panes[1] && from === app.tabs[1] && to === app.tabs[0] && at.after === app.tabs[0].panes[0]).toBe(true);
+      expect(jumpToPane).not.toHaveBeenCalled();
+      expect(chip()).toBeUndefined();
+    });
+
+    it("the bottom half: below; in RTL the end half is on the left", async () => {
+      const row = await twoTabs();
+      await down(row);
+      under = target;
+      await move(row, 150, 90);
+      expect(chip()).toBe("Below this terminal");
+      expect(document.querySelector<HTMLElement>("[data-drop-zone]")?.style.top).toBe("50px");
+      await up(row);
+      expect(movePaneToTab).toHaveBeenLastCalledWith(app.tabs[1].panes[1], app.tabs[1], app.tabs[0], { after: app.tabs[0].panes[0], dir: "col" });
+      settings.language = "ar";
+      try {
+        await loadLocale("ar");
+        await waitFor(() => expect(isRtl()).toBe(true));
+        await down(row);
+        await move(row, 110, 40);
+        const zone = document.querySelector<HTMLElement>("[data-drop-zone]")!;
+        expect([zone.dataset.dropZone, zone.style.left, zone.style.width]).toEqual(["row", "100px", "100px"]);
+        expect(chip()).toBe("بجانب هذه الطرفية");
+      } finally {
+        await up(row);
+        settings.language = "system";
+      }
+    });
+
+    it("onto another project's header: into its tab; onto the tab bar: a new tab; Escape cancels", async () => {
+      const row = await twoTabs();
+      await down(row);
+      under = header("lib");
+      await move(row, 50, 50);
+      expect(chip()).toBe("Into lib");
+      expect(header("lib").parentElement?.className).toContain("ring-primary-500");
+      await up(row);
+      expect(movePaneToTab).toHaveBeenLastCalledWith(app.tabs[1].panes[1], app.tabs[1], app.tabs[0], undefined);
+      // Its own header is no target
+      await down(row);
+      under = header("app");
+      await move(row, 50, 50);
+      expect(chip()).toBe("from #2");
+      const bar = document.createElement("header");
+      bar.dataset.tabBar = "";
+      document.body.append(bar);
+      under = bar;
+      await move(row, 60, 50);
+      expect(chip()).toBe("Into a new tab");
+      await up(row);
+      expect(movePaneToTab).toHaveBeenLastCalledWith(app.tabs[1].panes[1], app.tabs[1], null, undefined);
+      movePaneToTab.mockClear();
+      await down(row);
+      await move(row, 60, 50);
+      await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+      expect(chip()).toBeUndefined();
+      await move(row, 70, 50);
+      expect(chip()).toBeUndefined();
+      await up(row);
+      await fireEvent.click(row);
+      expect(movePaneToTab).not.toHaveBeenCalled();
+      expect(jumpToPane).not.toHaveBeenCalled();
+    });
+
+    it("dragging + onto a pane opens the project's terminal there; a pane that is not running does not drag", async () => {
+      const row = await twoTabs();
+      const button = plus("app");
+      await down(button);
+      under = target;
+      await move(button, 280, 40);
+      expect(chip()).toBe("Beside this terminal");
+      await up(button);
+      await fireEvent.click(button);
+      expect(app.tabs[0].panes.map((p) => p.localCwd)).toEqual(["/w/lib", "/w/app"]);
+      expect(app.tabs[0].layout).toEqual({ cols: 2, rows: 1 });
+      expect(app.tabs[1].panes).toHaveLength(2);
+      app.tabs[1].panes[1].exited = true;
+      flushSync();
+      await down(row);
+      await move(row, 280, 40);
+      expect(chip()).toBeUndefined();
+    });
   });
 });

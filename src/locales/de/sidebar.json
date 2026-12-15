@@ -157,10 +157,6 @@
   "sidebar.reason.permission": "Freigabe",
   "sidebar.reason.question": "Frage",
   "sidebar.reason.auth": "Login",
-  "sidebar.plainTerminals": {
-    "one": "+{count} Terminal",
-    "other": "+{count} Terminals"
-  },
   "sidebar.paneCount": {
     "one": "{count} Bereich",
     "other": "{count} Bereiche"
@@ -180,5 +176,17 @@
   "sidebar.ahead": "{count} voraus",
   "sidebar.behind": "{count} zurück",
   "sidebar.upstream": "{counts} gegenüber Upstream",
-  "sidebar.cwdHint": "Lokale Terminals werden nach Ordner gruppiert, sobald die Shell ihn meldet (Shell-Integration)."
+  "sidebar.cwdHint": "Lokale Terminals werden nach Ordner gruppiert, sobald die Shell ihn meldet (Shell-Integration).",
+  "sidebar.showOnly": "Nur dieses anzeigen",
+  "sidebar.moveToProjectTab": "In den Projekt-Tab verschieben",
+  "sidebar.moveToNewTab": "In neuen Tab verschieben",
+  "sidebar.newTerminalIn": "Neues Terminal in {name}",
+  "sidebar.startClaude": "Claude Code starten",
+  "sidebar.sharesTab": "Teilt einen Tab mit anderen Projekten",
+  "sidebar.separate": "Trennen",
+  "sidebar.separateTitle": "Verschiebt die Terminals jedes Projekts in einen eigenen Tab; laufende Programme laufen weiter",
+  "sidebar.dropBeside": "Neben dieses Terminal",
+  "sidebar.dropBelow": "Unter dieses Terminal",
+  "sidebar.dropToProject": "Nach {name}",
+  "sidebar.dropNewTab": "In einen neuen Tab"
 }

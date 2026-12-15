@@ -150,9 +150,6 @@
   "sidebar.reason.permission": "izin",
   "sidebar.reason.question": "pertanyaan",
   "sidebar.reason.auth": "masuk",
-  "sidebar.plainTerminals": {
-    "other": "+{count} terminal"
-  },
   "sidebar.paneCount": {
     "other": "{count} panel"
   },
@@ -171,5 +168,17 @@
   "sidebar.ahead": "{count} di depan",
   "sidebar.behind": "{count} di belakang",
   "sidebar.upstream": "{counts} dari upstream",
-  "sidebar.cwdHint": "Terminal lokal dikelompokkan per folder setelah shell melaporkannya (integrasi shell)."
+  "sidebar.cwdHint": "Terminal lokal dikelompokkan per folder setelah shell melaporkannya (integrasi shell).",
+  "sidebar.showOnly": "Tampilkan hanya ini",
+  "sidebar.moveToProjectTab": "Pindahkan ke tab proyek",
+  "sidebar.moveToNewTab": "Pindahkan ke tab baru",
+  "sidebar.newTerminalIn": "Terminal baru di {name}",
+  "sidebar.startClaude": "Mulai Claude Code",
+  "sidebar.sharesTab": "Berbagi tab dengan proyek lain",
+  "sidebar.separate": "Pisahkan",
+  "sidebar.separateTitle": "Memindahkan terminal setiap proyek ke tab sendiri; program yang berjalan tetap berjalan",
+  "sidebar.dropBeside": "Di samping terminal ini",
+  "sidebar.dropBelow": "Di bawah terminal ini",
+  "sidebar.dropToProject": "Ke {name}",
+  "sidebar.dropNewTab": "Ke tab baru"
 }

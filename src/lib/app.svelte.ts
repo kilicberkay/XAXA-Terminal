@@ -1550,6 +1550,115 @@ export async function adoptTab({ tab: src, connections }: MovedTab): Promise<(sc
   };
 }
 
+// ---- Moving panes between tabs of this window (Projects view) ----
+
+/**
+ * Where a dropped pane goes: right after `after`, the grid growing beside it (row) or below it (col).
+ * shortcut: a grid is one ordered list, so in a full 2x2+ grid "below" is the next cell; add cell targets if that confuses.
+ */
+export interface PaneDrop {
+  after: Pane;
+  dir: "row" | "col";
+}
+
+/** A pane that can move to another tab with its shell running: a running local shell */
+export const movablePane = (tab: Tab, pane: Pane): boolean => isLocalPane(tab, pane) && !!pane.termId && !pane.exited;
+
+/** Puts the pane right after `after` in the tab's order */
+function placeAfter(tab: Tab, pane: Pane, after: Pane): void {
+  const i = tab.panes.indexOf(pane);
+  if (i < 0 || !tab.panes.includes(after) || pane === after) return;
+  tab.panes.splice(i, 1);
+  tab.panes.splice(tab.panes.indexOf(after) + 1, 0, pane);
+}
+
+/** Panes whose output is being taken over: a second move of the same pane waits for the first */
+const movingPanes = new Set<string>();
+
+/**
+ * Moves a live pane to another tab of this window (to: null, a new tab) without ending its shell: the destination takes
+ * the terminal over like a tab moved from another window (its text first, then what was printed meanwhile). The grid
+ * grows like a split; the source tab closes with its last pane. Returns the destination tab, undefined if nothing moved.
+ */
+export async function movePaneToTab(pane: Pane, from: Tab, to: Tab | null, at?: PaneDrop): Promise<Tab | undefined> {
+  if (to === from) {
+    if (at) placeAfter(from, pane, at.after);
+    revealPane(from, pane);
+    return from;
+  }
+  if (!movablePane(from, pane) || (to && to.kind !== "local") || movingPanes.has(pane.id)) return;
+  const full = (): boolean => !!to && to.panes.length >= MAX_PANES;
+  if (full()) return void toast(tr("session.maxPanes", { max: MAX_PANES }));
+  const termId = pane.termId!;
+  const out = new AdoptedOutput();
+  movingPanes.add(pane.id);
+  let text: string;
+  try {
+    out.gen = await api.termAttach(termId, out.push);
+    text = (await paneActions.get(pane.id)?.text()) ?? "";
+  } catch {
+    // Ended meanwhile: its exit shows where it is
+    return;
+  } finally {
+    movingPanes.delete(pane.id);
+  }
+  // The pane or the destination went away (or filled up) meanwhile: the pane stays and gets its output back
+  if (!from.panes.includes(pane) || (to && !app.tabs.includes(to)) || full()) {
+    await paneActions.get(pane.id)?.reattach();
+    return;
+  }
+  // A new id, like a tab from another window: the old TerminalPane forgets its own when it goes
+  const moved: Pane = { ...$state.snapshot(pane), id: uid() };
+  // On the tab's shell: a tab with another shell gets it as the pane's own source
+  if (!moved.source && to && to.shell !== from.shell) moved.source = localSource(shellById(from.shell));
+  adopted.set(moved.id, out);
+  out.snapshot(text);
+  movedTerms.add(termId);
+  const records = agentRecords.get(pane.id);
+  if (records) agentRecords.set(moved.id, records);
+  let dest = to;
+  if (!dest) {
+    openLocal(shellById(paneShell(from, pane)));
+    dest = activeTab()!;
+    dest.panes = [moved];
+  } else {
+    const k = at ? dest.panes.indexOf(at.after) : -1;
+    const i = k >= 0 ? k + 1 : Math.min(dest.panes.length, capacity(dest.layout));
+    grow(dest, at?.dir);
+    dest.panes.splice(i, 0, moved);
+  }
+  if (from.panes.length <= 1) closeTab(from.id, false);
+  else closePane(from, pane.id);
+  dest.zoomed = null;
+  revealPane(dest, dest.panes.find((p) => p.id === moved.id)!);
+  return dest;
+}
+
+/**
+ * A new terminal in the folder (Projects view): in the tab while it has room (right after `at`, else like a split),
+ * else in a new tab. command is typed into its shell once it opens.
+ */
+export function openTerminalIn(
+  tab: Tab | undefined,
+  shell: string | null,
+  cwd: string,
+  { at, command }: { at?: PaneDrop; command?: string } = {},
+): void {
+  let pane: Pane | undefined;
+  if (tab && tab.panes.length < MAX_PANES) {
+    const same = tab.kind === "local" && tab.shell === shell;
+    pane = splitPane(tab, at?.dir, { localCwd: cwd, ...(same ? {} : { source: localSource(shellById(shell)) }) });
+  }
+  if (tab && pane) {
+    if (at) placeAfter(tab, pane, at.after);
+    jumpToPane(tab, pane);
+  } else {
+    openLocalIn(shell, cwd);
+    pane = activeTab()?.panes[0];
+  }
+  if (pane && command) paneCommands.set(pane.id, command);
+}
+
 /** An empty name gives the tab its automatic name back (the program's title or the name it was opened with) */
 export function renameTab(id: string, title: string): void {
   const clean = title.trim().slice(0, 200);
@@ -1817,20 +1926,25 @@ export function splitPane(tab: Tab, orientation?: "row" | "col", init: Partial<P
   if (!init.source && !init.connecting && from?.localCwd && isLocalPane(tab, from))
     init = { ...(from.source ? { source: $state.snapshot(from.source) } : {}), localCwd: from.localCwd, ...init };
   if (!canSplit(tab, !!init.source || !!init.connecting)) return;
-  const l = tab.layout;
-  const at = Math.min(n, capacity(l));
-  if (n >= capacity(l)) {
-    const dir = orientation ?? (l.cols === 1 && l.rows > 1 ? "col" : "row");
-    if (dir === "row" && l.rows === 1 && l.cols < MAX_LINE) tab.layout = { cols: l.cols + 1, rows: 1 };
-    else if (dir === "col" && l.cols === 1 && l.rows < MAX_LINE) tab.layout = { cols: 1, rows: l.rows + 1 };
-    else tab.layout = gridFor(n + 1);
-    tab.sizes = null;
-  }
+  const at = Math.min(n, capacity(tab.layout));
+  grow(tab, orientation);
   const p = addPane(tab, at, init);
   tab.focusedPane = p.id;
   tab.zoomed = null;
   syncTitle(tab);
   return p;
+}
+
+/** Makes room for one more pane: a full grid grows in the requested direction; with no room there, moves to a larger grid */
+function grow(tab: Tab, orientation?: "row" | "col"): void {
+  const l = tab.layout;
+  const n = tab.panes.length;
+  if (n < capacity(l)) return;
+  const dir = orientation ?? (l.cols === 1 && l.rows > 1 ? "col" : "row");
+  if (dir === "row" && l.rows === 1 && l.cols < MAX_LINE) tab.layout = { cols: l.cols + 1, rows: 1 };
+  else if (dir === "col" && l.cols === 1 && l.rows < MAX_LINE) tab.layout = { cols: 1, rows: l.rows + 1 };
+  else tab.layout = gridFor(n + 1);
+  tab.sizes = null;
 }
 
 /**
@@ -1978,11 +2092,15 @@ export function focusNextAgent(state: AgentState): boolean {
   return false;
 }
 
-/** Shows the pane like an agent jump: Ctrl+Shift+Backspace returns to where it started */
-export function jumpToPane(tab: Tab, pane: Pane): void {
+/**
+ * Shows the pane like an agent jump: Ctrl+Shift+Backspace returns to where it started. zoom (Projects view): true shows
+ * the pane alone when its tab shows more than one, false shows the whole tab; without it the zoom is left as it is.
+ */
+export function jumpToPane(tab: Tab, pane: Pane, zoom?: boolean): void {
   const cur = activeTab();
   if (cur && (cur !== tab || cur.focusedPane !== pane.id)) jumpedFrom = { tabId: cur.id, paneId: cur.focusedPane };
   revealPane(tab, pane);
+  if (zoom !== undefined) tab.zoomed = zoom && visibleCount(tab) > 1 ? pane.id : null;
 }
 
 /** Opens the sidebar on the Projects view and moves focus to its filter */
@@ -2027,10 +2145,20 @@ export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): vo
   syncTitle(tab);
 }
 const earlyTermExits = new Map<string, number | null>();
+/**
+ * Pane id → a command typed into its shell once it opens (openTerminalIn); the terminal holds it until the shell reads it.
+ * shortcut: written at open, not at the first prompt (OSC 133;A); wait for the prompt if a shell drops typed-ahead input.
+ */
+const paneCommands = new Map<string, string>();
 
 /** autoLogging: the backend already records this shell (the profile's "Log sessions automatically") */
 export const setPaneTerm = (pane: Pane, termId: string, autoLogging = false): void => {
   pane.termId = termId;
+  const command = paneCommands.get(pane.id);
+  if (command !== undefined) {
+    paneCommands.delete(pane.id);
+    api.termWrite(termId, `${command}\r`).catch(() => {});
+  }
   if (autoLogging) Object.assign(pane, { logging: true, logPath: null, logId: null });
   if (earlyTermExits.has(termId)) {
     const code = earlyTermExits.get(termId) ?? null;

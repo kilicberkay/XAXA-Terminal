@@ -174,12 +174,6 @@
   "sidebar.reason.permission": "одобрение",
   "sidebar.reason.question": "вопрос",
   "sidebar.reason.auth": "вход",
-  "sidebar.plainTerminals": {
-    "one": "+{count} терминал",
-    "few": "+{count} терминала",
-    "many": "+{count} терминалов",
-    "other": "+{count} терминала"
-  },
   "sidebar.paneCount": {
     "one": "{count} панель",
     "few": "{count} панели",
@@ -201,5 +195,17 @@
   "sidebar.ahead": "впереди на {count}",
   "sidebar.behind": "позади на {count}",
   "sidebar.upstream": "{counts} относительно upstream",
-  "sidebar.cwdHint": "Локальные терминалы группируются по папкам, когда оболочка сообщает свою папку (интеграция оболочки)."
+  "sidebar.cwdHint": "Локальные терминалы группируются по папкам, когда оболочка сообщает свою папку (интеграция оболочки).",
+  "sidebar.showOnly": "Показать только этот",
+  "sidebar.moveToProjectTab": "Переместить во вкладку проекта",
+  "sidebar.moveToNewTab": "Переместить в новую вкладку",
+  "sidebar.newTerminalIn": "Новый терминал в {name}",
+  "sidebar.startClaude": "Запустить Claude Code",
+  "sidebar.sharesTab": "Делит вкладку с другими проектами",
+  "sidebar.separate": "Разделить",
+  "sidebar.separateTitle": "Переносит терминалы каждого проекта в отдельную вкладку; запущенные программы продолжают работать",
+  "sidebar.dropBeside": "Рядом с этим терминалом",
+  "sidebar.dropBelow": "Под этим терминалом",
+  "sidebar.dropToProject": "В {name}",
+  "sidebar.dropNewTab": "В новую вкладку"
 }

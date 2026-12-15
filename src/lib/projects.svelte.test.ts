@@ -5,7 +5,9 @@ import { stubMatchMedia } from "./test-utils";
 
 stubMatchMedia();
 const { api } = await import("./api");
-const { folderHead, groupProjects, refreshHead, resetHeads, CACHE_MAX, HEAD_DEBOUNCE_MS, HEAD_POLL_MS } = await import("./projects.svelte");
+const { folderHead, groupProjects, mixedTabs, projectTab, refreshHead, resetHeads, separateTab, CACHE_MAX, HEAD_DEBOUNCE_MS, HEAD_POLL_MS } =
+  await import("./projects.svelte");
+const { app, paneActions } = await import("./app.svelte");
 type Pane = import("./app.svelte").Pane;
 type Tab = import("./app.svelte").Tab;
 type GitHead = import("./api").GitHead;
@@ -288,5 +290,67 @@ describe("groupProjects", () => {
     expect(other.every((p) => !p.cwd)).toBe(true);
     expect(unknownCwd).toBe(true);
     expect(gitHead).not.toHaveBeenCalled();
+  });
+});
+
+describe("project tabs", () => {
+  /** Tabs in app state (moves work on its proxies); folders without a repository group as plain folders */
+  function setTabs(...tabs: Tab[]): Tab[] {
+    app.tabs = tabs;
+    app.order = tabs.map((t) => t.id);
+    app.activeId = tabs[0].id;
+    return app.tabs;
+  }
+  afterEach(() => {
+    app.tabs = [];
+    app.order = [];
+    app.activeId = null;
+    paneActions.clear();
+  });
+
+  it("projectTab: a local tab holding only the project's panes, the first row's first; none when every tab is shared", () => {
+    const [mixed, own] = setTabs(
+      tab("mixed", [pane({ localCwd: "/w/app" }), pane({ localCwd: "/w/lib" })]),
+      tab("own", [pane({ localCwd: "/w/app" }), pane({ localCwd: "/w/app" })]),
+      tab("ssh", [pane({ localCwd: "/w/lib", source: { kind: "local", shell: null, title: "bash" } })], { kind: "ssh" }),
+    );
+    const { projects } = groupProjects(app.tabs);
+    const [appP, lib] = projects;
+    expect(projectTab(appP)).toBe(own);
+    // lib is in the mixed tab and in an SSH tab: neither is its own
+    expect(projectTab(lib)).toBeUndefined();
+    expect(mixedTabs(appP, projects)).toEqual([mixed]);
+    expect(mixedTabs(lib, projects)).toEqual([mixed]);
+  });
+
+  it("mixedTabs: panes in Other (folder unknown) do not make a tab mixed", () => {
+    setTabs(tab("t", [pane({ localCwd: "/w/app" }), pane()]));
+    const { projects, other } = groupProjects(app.tabs);
+    expect(other).toHaveLength(1);
+    expect(mixedTabs(projects[0], projects)).toEqual([]);
+    expect(projectTab(projects[0])).toBeUndefined();
+  });
+
+  it("separateTab: the first pane's project stays, the others move with their shells to their own tab or a new one", async () => {
+    const attach = vi.spyOn(api, "termAttach").mockResolvedValue(1);
+    const [mixed, libTab] = setTabs(
+      tab("mixed", [
+        pane({ localCwd: "/w/app", termId: "t1" }),
+        pane({ localCwd: "/w/lib", termId: "t2" }),
+        pane({ localCwd: "/w/docs", termId: "t3" }),
+        pane({ localCwd: "/w/docs", termId: "t4" }),
+      ], { layout: { cols: 4, rows: 1 } }),
+      tab("lib", [pane({ localCwd: "/w/lib", termId: "t5" })]),
+    );
+    for (const p of mixed.panes) paneActions.set(p.id, { text: async () => "" } as never);
+    await separateTab(mixed, groupProjects(app.tabs).projects);
+    expect(attach.mock.calls.map((c) => c[0])).toEqual(["t2", "t3", "t4"]);
+    expect(mixed.panes.map((p) => p.termId)).toEqual(["t1"]);
+    expect(libTab.panes.map((p) => p.termId)).toEqual(["t5", "t2"]);
+    // docs had no tab of its own: both of its panes are in one new tab
+    const docs = app.tabs.at(-1)!;
+    expect(app.tabs).toHaveLength(3);
+    expect(docs.panes.map((p) => p.termId)).toEqual(["t3", "t4"]);
+    expect(groupProjects(app.tabs).projects.flatMap((g) => mixedTabs(g, groupProjects(app.tabs).projects))).toEqual([]);
   });
 });

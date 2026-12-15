@@ -1,7 +1,7 @@
 // Projects view: panes grouped by the git repository (or plain folder) their local shell is in
 import { createSubscriber } from "svelte/reactivity";
 import { api, type GitHead } from "./api";
-import { isLocalPane, paneShell, paneTarget, type Pane, type Tab } from "./app.svelte";
+import { isLocalPane, movePaneToTab, paneShell, paneTarget, type Pane, type Tab } from "./app.svelte";
 import { isPlainWsl, windowsCwd } from "./shell";
 
 /** A repository is read at most once per window; a later request runs when the window ends */
@@ -221,4 +221,32 @@ export function groupProjects(tabs: Tab[]): { projects: Project[]; other: Projec
     }
   }
   return { projects: list, other: [...other.values()], unknownCwd };
+}
+
+/** The project's own tab: a local tab whose panes all belong to it, the first row's tab first */
+export function projectTab(g: Project): Tab | undefined {
+  const mine = new Set(g.rows.map((r) => r.pane));
+  return [...new Set(g.rows.map((r) => r.tab))].find((tab) => tab.kind === "local" && tab.panes.every((p) => mine.has(p)));
+}
+
+/** The project's tabs that also hold panes of other projects (panes in Other do not count) */
+export function mixedTabs(g: Project, projects: Project[]): Tab[] {
+  const others = new Set(projects.filter((q) => q.key !== g.key).flatMap((q) => q.rows.map((r) => r.pane)));
+  return [...new Set(g.rows.map((r) => r.tab))].filter((tab) => tab.panes.some((p) => others.has(p)));
+}
+
+/**
+ * Gives every project in the tab but the one of its first pane its own tab: its panes move (shells keep running) into
+ * the project's own tab, else into a new one. Panes in Other stay.
+ */
+export async function separateTab(tab: Tab, projects: Project[]): Promise<void> {
+  const owner = (p: Pane): Project | undefined => projects.find((g) => g.rows.some((r) => r.pane === p));
+  const keep = tab.panes.map(owner).find((g) => g);
+  for (const g of new Set(tab.panes.map(owner))) {
+    if (!g || g === keep) continue;
+    let dest = projectTab(g) ?? null;
+    for (const { pane } of g.rows.filter((r) => r.tab === tab)) {
+      dest = (await movePaneToTab(pane, tab, dest)) ?? dest;
+    }
+  }
 }

@@ -448,8 +448,10 @@
       {:else}
         {#each tab.panes as pane, i (pane.id)}
           <!-- Panes other than the maximized one, those that do not fit the layout and all panes of a background tab are hidden
-               but not removed: shells keep running. display:none (not visibility) lets xterm pause rendering. -->
+               but not removed: shells keep running. display:none (not visibility) lets xterm pause rendering.
+               data-pane: a drop target for a terminal dragged from the Projects view -->
           <div
+            data-pane={pane.id}
             class="flex min-h-0 min-w-0 {app.activeId !== tab.id || (tab.zoomed && tab.zoomed !== pane.id) || i >= capacity(tab.layout)
               ? 'hidden'
               : ''}"
