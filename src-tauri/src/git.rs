@@ -1333,7 +1333,10 @@ mod tests {
         // The next lookup the frontend makes for the repository (1.5 s later at the soonest) counts again: a
         // commit, fetch or push made in between shows.
         cache.put(key("/c"), Some((1, 0)), t0);
-        assert_eq!(cache.get(&key("/c"), t0 + Duration::from_millis(1500)), None);
+        assert_eq!(
+            cache.get(&key("/c"), t0 + Duration::from_millis(1500)),
+            None
+        );
         for i in 0..COUNT_CACHE_MAX + 10 {
             cache.put(key(&i.to_string()), None, t0 + COUNT_TTL);
         }
