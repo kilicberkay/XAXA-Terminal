@@ -7,5 +7,20 @@
     "many": "{count} ملفًا",
     "other": "{count} ملف"
   },
-  "git.changesLabel": "تغييرات غير مُودَعة — الملفات: {files}، الأسطر المضافة: {insertions}، المحذوفة: {deletions}"
+  "git.changesLabel": "تغييرات غير مُودَعة — الملفات: {files}، الأسطر المضافة: {insertions}، المحذوفة: {deletions}",
+  "git.showChanges": "عرض التغييرات",
+  "git.changesTitle": "التغييرات في {name}",
+  "git.loading": "جارٍ التحميل…",
+  "git.noChanges": "لا توجد تغييرات غير مُودَعة",
+  "git.files": "الملفات المتغيرة",
+  "git.binary": "ملف ثنائي: لا مقارنة بالأسطر",
+  "git.tooLarge": "الملف أكبر من أن يُقارن (أكثر من 1 ميغابايت)",
+  "git.truncated": "تُسرد أول {shown} ملف فقط",
+  "git.workingTree": "دليل العمل",
+  "git.kind.modified": "معدّل",
+  "git.kind.added": "مضاف",
+  "git.kind.deleted": "محذوف",
+  "git.kind.renamed": "معاد تسميته",
+  "git.kind.untracked": "غير متتبَّع",
+  "git.kind.conflict": "تعارض"
 }

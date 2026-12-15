@@ -5,5 +5,20 @@
     "many": "{count} файлов",
     "other": "{count} файла"
   },
-  "git.changesLabel": "Незафиксированные изменения — файлов: {files}, строк добавлено: {insertions}, удалено: {deletions}"
+  "git.changesLabel": "Незафиксированные изменения — файлов: {files}, строк добавлено: {insertions}, удалено: {deletions}",
+  "git.showChanges": "Показать изменения",
+  "git.changesTitle": "Изменения в {name}",
+  "git.loading": "Загрузка…",
+  "git.noChanges": "Нет незафиксированных изменений",
+  "git.files": "Изменённые файлы",
+  "git.binary": "Двоичный файл: построчное сравнение недоступно",
+  "git.tooLarge": "Файл слишком большой для сравнения (больше 1 МБ)",
+  "git.truncated": "Показаны только первые {shown} файлов",
+  "git.workingTree": "Рабочий каталог",
+  "git.kind.modified": "Изменён",
+  "git.kind.added": "Добавлен",
+  "git.kind.deleted": "Удалён",
+  "git.kind.renamed": "Переименован",
+  "git.kind.untracked": "Не отслеживается",
+  "git.kind.conflict": "Конфликт"
 }

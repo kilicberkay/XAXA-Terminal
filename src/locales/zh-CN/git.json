@@ -2,5 +2,20 @@
   "git.fileCount": {
     "other": "{count} 个文件"
   },
-  "git.changesLabel": "未提交的更改 — 文件：{files}，新增行：{insertions}，删除行：{deletions}"
+  "git.changesLabel": "未提交的更改 — 文件：{files}，新增行：{insertions}，删除行：{deletions}",
+  "git.showChanges": "查看更改",
+  "git.changesTitle": "{name} 中的更改",
+  "git.loading": "正在加载…",
+  "git.noChanges": "没有未提交的更改",
+  "git.files": "已更改的文件",
+  "git.binary": "二进制文件：无法逐行比较",
+  "git.tooLarge": "文件过大，无法比较（超过 1 MB）",
+  "git.truncated": "仅列出前 {shown} 个文件",
+  "git.workingTree": "工作区",
+  "git.kind.modified": "已修改",
+  "git.kind.added": "已添加",
+  "git.kind.deleted": "已删除",
+  "git.kind.renamed": "已重命名",
+  "git.kind.untracked": "未跟踪",
+  "git.kind.conflict": "冲突"
 }

@@ -3,5 +3,20 @@
     "one": "{count} file",
     "other": "{count} files"
   },
-  "git.changesLabel": "Uncommitted changes — files: {files}, lines added: {insertions}, removed: {deletions}"
+  "git.changesLabel": "Uncommitted changes — files: {files}, lines added: {insertions}, removed: {deletions}",
+  "git.showChanges": "Show changes",
+  "git.changesTitle": "Changes in {name}",
+  "git.loading": "Loading…",
+  "git.noChanges": "No uncommitted changes",
+  "git.files": "Changed files",
+  "git.binary": "Binary file: no line comparison",
+  "git.tooLarge": "File too large to compare (over 1 MB)",
+  "git.truncated": "Only the first {shown} files are listed",
+  "git.workingTree": "Working tree",
+  "git.kind.modified": "Modified",
+  "git.kind.added": "Added",
+  "git.kind.deleted": "Deleted",
+  "git.kind.renamed": "Renamed",
+  "git.kind.untracked": "Untracked",
+  "git.kind.conflict": "Conflict"
 }

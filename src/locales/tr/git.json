@@ -3,5 +3,20 @@
     "one": "{count} dosya",
     "other": "{count} dosya"
   },
-  "git.changesLabel": "İşlenmemiş değişiklikler — dosya: {files}, eklenen satır: {insertions}, silinen: {deletions}"
+  "git.changesLabel": "İşlenmemiş değişiklikler — dosya: {files}, eklenen satır: {insertions}, silinen: {deletions}",
+  "git.showChanges": "Değişiklikleri göster",
+  "git.changesTitle": "{name} içindeki değişiklikler",
+  "git.loading": "Yükleniyor…",
+  "git.noChanges": "İşlenmemiş değişiklik yok",
+  "git.files": "Değişen dosyalar",
+  "git.binary": "İkili dosya: satır karşılaştırması yok",
+  "git.tooLarge": "Dosya karşılaştırmak için çok büyük (1 MB'tan fazla)",
+  "git.truncated": "Yalnızca ilk {shown} dosya listelendi",
+  "git.workingTree": "Çalışma dizini",
+  "git.kind.modified": "Değiştirildi",
+  "git.kind.added": "Eklendi",
+  "git.kind.deleted": "Silindi",
+  "git.kind.renamed": "Yeniden adlandırıldı",
+  "git.kind.untracked": "İzlenmiyor",
+  "git.kind.conflict": "Çakışma"
 }

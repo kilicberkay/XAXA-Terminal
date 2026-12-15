@@ -381,6 +381,10 @@ const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const LIST_OUT_MAX: u64 = 8 << 20;
 /// Output of the other commands (config, worktree list/add/remove)
 const SMALL_OUT_MAX: u64 = 1 << 20;
+/// Files listed in the changes view
+const FILES_MAX: usize = 2000;
+/// Each side of a file diff
+const DIFF_SIDE_MAX: u64 = 1 << 20;
 /// Bytes of git's error output kept for the message
 const ERR_KEEP: u64 = 4096;
 /// Filter drivers a repository may define before it is refused (each costs eight arguments)
@@ -591,6 +595,7 @@ fn parse_numstat(out: &[u8]) -> Option<(u64, u64)> {
 struct Repo {
     /// In the caller's namespace (a Linux path for WSL); git's `-C`
     root: String,
+    loc: Loc,
     git_dir: PathBuf,
     distro: Option<String>,
     wsl_exe: Option<String>,
@@ -610,10 +615,18 @@ impl Repo {
         let (loc, git_dir) = ns.repo(path)?;
         Some(Repo {
             root: ns.display(&loc),
+            loc,
             git_dir,
             distro,
             wsl_exe,
         })
+    }
+
+    fn ns(&self) -> Ns<'_> {
+        Ns {
+            distro: self.distro.as_deref(),
+            windows: cfg!(windows),
+        }
     }
 
     /// A linked worktree: its git dir (`<common>/worktrees/<name>`) has a `commondir` file; a submodule's has none.
@@ -729,6 +742,135 @@ pub async fn git_change_summary(
             worktree: repo.linked(),
             root: repo.root,
         }))
+    })
+    .await
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitChangedFiles {
+    pub root: String,
+    pub files: Vec<GitChange>,
+    /// More than FILES_MAX changed: the rest is not listed
+    pub truncated: bool,
+}
+
+#[tauri::command]
+pub async fn git_changed_files(path: String, distro: Option<String>) -> CmdResult<GitChangedFiles> {
+    blocking(move || {
+        let repo = Repo::find(&path, distro).ok_or("err.git.noRepo")?;
+        let mut files = repo.status(&repo.filter_guards()?)?;
+        let truncated = files.len() > FILES_MAX;
+        files.truncate(FILES_MAX);
+        Ok(GitChangedFiles {
+            root: repo.root,
+            files,
+            truncated,
+        })
+    })
+    .await
+}
+
+/// One side of a file diff.
+enum Side {
+    Missing,
+    Bytes(Vec<u8>),
+    TooLarge,
+}
+
+/// A working-tree file as git sees it: not through a linked folder, and a link as its target text.
+fn read_worktree(mut path: PathBuf, rel: &str) -> CmdResult<Side> {
+    let parts: Vec<&str> = rel.split('/').collect();
+    for (i, part) in parts.iter().enumerate() {
+        path.push(part);
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            return Ok(Side::Missing);
+        };
+        if meta.file_type().is_symlink() {
+            return Ok(match std::fs::read_link(&path) {
+                Ok(target) if i + 1 == parts.len() => {
+                    Side::Bytes(target.to_string_lossy().into_owned().into_bytes())
+                }
+                _ => Side::Missing,
+            });
+        }
+    }
+    match crate::types::read_bytes_capped(&path, DIFF_SIDE_MAX) {
+        Ok(bytes) => Ok(Side::Bytes(bytes)),
+        Err(crate::types::ReadCappedErr::TooBig) => Ok(Side::TooLarge),
+        Err(crate::types::ReadCappedErr::NotFile) => Ok(Side::Missing),
+        Err(crate::types::ReadCappedErr::Io(e)) => Err(crate::err!("err.fs.read", error = e)),
+    }
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitFileDiff {
+    /// Text in HEAD; null when the file is not in HEAD, or for binary or too large content
+    pub before: Option<String>,
+    /// Text in the working tree; null when it is deleted, or for binary or too large content
+    pub after: Option<String>,
+    pub binary: bool,
+    pub too_large: bool,
+}
+
+/// A file as in HEAD (`orig`: its path there, for a rename) and in the working tree. `file` and `orig` are
+/// relative `/`-separated paths as `git_changed_files` lists them, without `.`, `..` or empty components.
+#[tauri::command]
+pub async fn git_file_diff(
+    path: String,
+    distro: Option<String>,
+    file: String,
+    orig: Option<String>,
+) -> CmdResult<GitFileDiff> {
+    blocking(move || {
+        let repo = Repo::find(&path, distro).ok_or("err.git.noRepo")?;
+        let ns = repo.ns();
+        for rel in std::iter::once(&file).chain(&orig) {
+            let mut loc = repo.loc.clone();
+            if rel.len() > 4096
+                || rel.split('/').any(|p| p.is_empty() || p == ".")
+                || (ns.windows && rel.contains('\\'))
+                || ns.push(&mut loc, rel, false).is_none()
+            {
+                return Err("err.fs.invalidPath".into());
+            }
+        }
+        // cat-file prints the stored blob: no filter or textconv runs
+        let spec = format!("HEAD:{}", orig.as_deref().unwrap_or(&file));
+        let ran = run_git(
+            repo.git(&[], &["cat-file", "blob", &spec]),
+            READ_TIMEOUT,
+            DIFF_SIDE_MAX,
+        )?;
+        let before = match ran {
+            Ran { over: true, .. } => Side::TooLarge,
+            Ran { ok: true, out, .. } => Side::Bytes(out),
+            _ => Side::Missing,
+        };
+        let after = read_worktree(ns.host(&repo.loc), &file)?;
+        let mut diff = GitFileDiff {
+            before: None,
+            after: None,
+            binary: false,
+            too_large: false,
+        };
+        for (side, slot) in [(before, &mut diff.before), (after, &mut diff.after)] {
+            match side {
+                Side::Missing => {}
+                Side::TooLarge => diff.too_large = true,
+                // Binary as git decides it: a NUL byte in the first 8000 bytes; or not UTF-8
+                Side::Bytes(b) if b.iter().take(8000).any(|&c| c == 0) => diff.binary = true,
+                Side::Bytes(b) => match String::from_utf8(b) {
+                    Ok(text) => *slot = Some(text),
+                    Err(_) => diff.binary = true,
+                },
+            }
+        }
+        if diff.binary || diff.too_large {
+            (diff.before, diff.after) = (None, None);
+        }
+        Ok(diff)
     })
     .await
 }
@@ -1241,6 +1383,39 @@ u UU N... 100644 100644 100644 100644 e1 e2 e3 both.txt\0\
         })
         .unwrap();
         crate::types::api_ts::assert_matches("GitChangeSummary", &v);
+        let change = GitChange {
+            path: "a".into(),
+            orig: None,
+            kind: GitChangeKind::Untracked,
+        };
+        crate::types::api_ts::assert_matches("GitChange", &serde_json::to_value(&change).unwrap());
+        let v = serde_json::to_value(GitChangedFiles {
+            root: "/r".into(),
+            files: vec![change],
+            truncated: false,
+        })
+        .unwrap();
+        crate::types::api_ts::assert_matches("GitChangedFiles", &v);
+        assert_eq!(v["files"][0]["kind"], "untracked");
+        let v = serde_json::to_value(GitFileDiff {
+            before: None,
+            after: Some("x".into()),
+            binary: false,
+            too_large: true,
+        })
+        .unwrap();
+        crate::types::api_ts::assert_matches("GitFileDiff", &v);
+        assert_eq!(v["tooLarge"], true);
+        use GitChangeKind::*;
+        let kinds = [Modified, Added, Deleted, Renamed, Untracked, Conflict]
+            .map(|k| serde_json::to_value(k).unwrap());
+        assert_eq!(
+            kinds.to_vec(),
+            crate::types::api_ts::union("GitChangeKind")
+                .iter()
+                .map(|s| serde_json::json!(s))
+                .collect::<Vec<_>>()
+        );
     }
 
     #[tokio::test]
@@ -1291,6 +1466,95 @@ u UU N... 100644 100644 100644 100644 e1 e2 e3 both.txt\0\
         assert_eq!(
             git_change_summary("/home".into(), Some("NoSuchDistro".into())).await,
             Ok(None)
+        );
+
+        let list = git_changed_files(s(&repo), None).await.unwrap();
+        let mut got: Vec<_> = list
+            .files
+            .iter()
+            .map(|c| (c.path.as_str(), c.orig.as_deref(), c.kind))
+            .collect();
+        got.sort_by_key(|c| c.0);
+        assert_eq!(
+            got,
+            [
+                ("a.txt", None, GitChangeKind::Modified),
+                ("bin.dat", None, GitChangeKind::Modified),
+                ("n.txt", None, GitChangeKind::Added),
+                ("new.txt", Some("old.txt"), GitChangeKind::Renamed),
+                ("u.txt", None, GitChangeKind::Untracked),
+            ]
+        );
+        assert!(!list.truncated);
+
+        let diff = |file: &str, orig: Option<&str>| {
+            git_file_diff(s(&repo), None, file.into(), orig.map(String::from))
+        };
+        let text = |d: GitFileDiff| (d.before, d.after, d.binary, d.too_large);
+        let some = |t: &str| Some(t.to_string());
+        assert_eq!(
+            text(diff("a.txt", None).await.unwrap()),
+            (some("one\ntwo\n"), some("one\nTWO\nthree\n"), false, false)
+        );
+        assert_eq!(
+            text(diff("new.txt", Some("old.txt")).await.unwrap()),
+            (some("keep\n"), some("keep\n"), false, false)
+        );
+        assert_eq!(
+            text(diff("u.txt", None).await.unwrap()),
+            (None, some("u\n"), false, false)
+        );
+        assert_eq!(
+            text(diff("bin.dat", None).await.unwrap()),
+            (None, None, true, false)
+        );
+        assert_eq!(
+            text(diff("nope.txt", None).await.unwrap()),
+            (None, None, false, false)
+        );
+        fs::write(repo.join("big.txt"), vec![b'a'; DIFF_SIDE_MAX as usize + 1]).unwrap();
+        assert_eq!(
+            text(diff("big.txt", None).await.unwrap()),
+            (None, None, false, true)
+        );
+        for bad in [
+            "",
+            "../x",
+            "/etc/passwd",
+            "a/./b",
+            "a//b",
+            "a/",
+            "x/../../y",
+        ] {
+            assert_eq!(
+                diff(bad, None).await.map(text),
+                Err("err.fs.invalidPath".into()),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            diff("a.txt", Some("../x")).await.map(text),
+            Err("err.fs.invalidPath".into())
+        );
+
+        // Not read through a linked folder; a link is its target text
+        #[cfg(unix)]
+        {
+            let outside = tmp.join("outside");
+            write(&outside.join("secret.txt"), "secret\n");
+            std::os::unix::fs::symlink(&outside, repo.join("lnk")).unwrap();
+            assert_eq!(
+                text(diff("lnk/secret.txt", None).await.unwrap()),
+                (None, None, false, false)
+            );
+            let target = outside.join("secret.txt");
+            std::os::unix::fs::symlink(&target, repo.join("l2")).unwrap();
+            assert_eq!(diff("l2", None).await.unwrap().after, Some(s(&target)));
+        }
+        assert!(
+            git_changed_files(r"\\host\share".into(), None)
+                .await
+                .is_err()
         );
     }
 
@@ -1349,6 +1613,11 @@ u UU N... 100644 100644 100644 100644 e1 e2 e3 both.txt\0\
 
         let sum = git_change_summary(s(&repo), None).await.unwrap().unwrap();
         assert_eq!((sum.files, sum.insertions), (1, 1));
+        git_changed_files(s(&repo), None).await.unwrap();
+        let d = git_file_diff(s(&repo), None, "a.txt".into(), None)
+            .await
+            .unwrap();
+        assert_eq!(d.after.as_deref(), Some("one\ntwo\n"));
         let ran: Vec<_> = fs::read_dir(tmp)
             .unwrap()
             .filter_map(|e| e.ok()?.file_name().into_string().ok())

@@ -4,5 +4,20 @@
     "many": "{count} de fichiers",
     "other": "{count} fichiers"
   },
-  "git.changesLabel": "Modifications non validées — fichiers : {files}, lignes ajoutées : {insertions}, supprimées : {deletions}"
+  "git.changesLabel": "Modifications non validées — fichiers : {files}, lignes ajoutées : {insertions}, supprimées : {deletions}",
+  "git.showChanges": "Afficher les modifications",
+  "git.changesTitle": "Modifications dans {name}",
+  "git.loading": "Chargement…",
+  "git.noChanges": "Aucune modification non validée",
+  "git.files": "Fichiers modifiés",
+  "git.binary": "Fichier binaire : pas de comparaison ligne à ligne",
+  "git.tooLarge": "Fichier trop volumineux pour être comparé (plus de 1 Mo)",
+  "git.truncated": "Seuls les {shown} premiers fichiers sont listés",
+  "git.workingTree": "Répertoire de travail",
+  "git.kind.modified": "Modifié",
+  "git.kind.added": "Ajouté",
+  "git.kind.deleted": "Supprimé",
+  "git.kind.renamed": "Renommé",
+  "git.kind.untracked": "Non suivi",
+  "git.kind.conflict": "Conflit"
 }

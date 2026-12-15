@@ -71,6 +71,7 @@
   "err.git.filter": "Impossible de désactiver sans risque les filtres de ce dépôt",
   "err.git.tooMany": "Trop de modifications pour les lister",
   "err.git.output": "Sortie inattendue de git",
+  "err.git.noRepo": "Pas dans un dépôt git",
   "err.history.invalid": "Entrée d'historique invalide",
   "err.versions.invalid": "Version de fichier non valide",
   "err.versions.tooBig": "Le fichier est trop volumineux pour en conserver une version (limite de 5 Mio par côté).",

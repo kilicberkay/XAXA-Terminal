@@ -2,5 +2,20 @@
   "git.fileCount": {
     "other": "{count} file"
   },
-  "git.changesLabel": "Perubahan belum di-commit — file: {files}, baris ditambahkan: {insertions}, dihapus: {deletions}"
+  "git.changesLabel": "Perubahan belum di-commit — file: {files}, baris ditambahkan: {insertions}, dihapus: {deletions}",
+  "git.showChanges": "Tampilkan perubahan",
+  "git.changesTitle": "Perubahan di {name}",
+  "git.loading": "Memuat…",
+  "git.noChanges": "Tidak ada perubahan yang belum di-commit",
+  "git.files": "File yang berubah",
+  "git.binary": "File biner: tidak ada perbandingan baris",
+  "git.tooLarge": "File terlalu besar untuk dibandingkan (lebih dari 1 MB)",
+  "git.truncated": "Hanya {shown} file pertama yang ditampilkan",
+  "git.workingTree": "Direktori kerja",
+  "git.kind.modified": "Diubah",
+  "git.kind.added": "Ditambahkan",
+  "git.kind.deleted": "Dihapus",
+  "git.kind.renamed": "Diganti nama",
+  "git.kind.untracked": "Tidak dilacak",
+  "git.kind.conflict": "Konflik"
 }

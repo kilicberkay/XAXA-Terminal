@@ -4,5 +4,20 @@
     "many": "{count} de arquivos",
     "other": "{count} arquivos"
   },
-  "git.changesLabel": "Alterações não confirmadas — arquivos: {files}, linhas adicionadas: {insertions}, removidas: {deletions}"
+  "git.changesLabel": "Alterações não confirmadas — arquivos: {files}, linhas adicionadas: {insertions}, removidas: {deletions}",
+  "git.showChanges": "Mostrar alterações",
+  "git.changesTitle": "Alterações em {name}",
+  "git.loading": "Carregando…",
+  "git.noChanges": "Nenhuma alteração não confirmada",
+  "git.files": "Arquivos alterados",
+  "git.binary": "Arquivo binário: sem comparação por linhas",
+  "git.tooLarge": "Arquivo grande demais para comparar (mais de 1 MB)",
+  "git.truncated": "Apenas os primeiros {shown} arquivos são listados",
+  "git.workingTree": "Diretório de trabalho",
+  "git.kind.modified": "Modificado",
+  "git.kind.added": "Adicionado",
+  "git.kind.deleted": "Excluído",
+  "git.kind.renamed": "Renomeado",
+  "git.kind.untracked": "Não rastreado",
+  "git.kind.conflict": "Conflito"
 }

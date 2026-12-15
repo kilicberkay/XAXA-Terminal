@@ -606,6 +606,31 @@ export interface GitChangeSummary {
   worktree: boolean;
 }
 
+export type GitChangeKind = "modified" | "added" | "deleted" | "renamed" | "untracked" | "conflict";
+
+export interface GitChange {
+  /** Relative to the root, `/`-separated */
+  path: string;
+  /** Path in HEAD of a renamed file */
+  orig: string | null;
+  kind: GitChangeKind;
+}
+
+export interface GitChangedFiles {
+  root: string;
+  files: GitChange[];
+  /** More files changed than listed */
+  truncated: boolean;
+}
+
+/** One file in HEAD and in the working tree; texts are null when absent there, binary or too large */
+export interface GitFileDiff {
+  before: string | null;
+  after: string | null;
+  binary: boolean;
+  tooLarge: boolean;
+}
+
 export interface ShellInfo {
   /** local_open selects by this; the path itself for most shells */
   id: string;
@@ -1064,6 +1089,10 @@ export const api = {
   /** Uncommitted changes of the repository holding a folder (null outside one); runs git with repository commands off */
   gitChangeSummary: (path: string, distro: string | null) =>
     invoke<GitChangeSummary | null>("git_change_summary", { path, distro }),
+  gitChangedFiles: (path: string, distro: string | null) => invoke<GitChangedFiles>("git_changed_files", { path, distro }),
+  /** file, orig: paths as gitChangedFiles lists them */
+  gitFileDiff: (path: string, distro: string | null, file: string, orig: string | null) =>
+    invoke<GitFileDiff>("git_file_diff", { path, distro, file, orig }),
   sshOpenShell: (connId: string, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
     invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput), log }),
   termControl: (termId: string, control: TermControl) => invoke<void>("term_control", { termId, control }),

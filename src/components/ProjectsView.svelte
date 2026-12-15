@@ -8,6 +8,7 @@
   import { keyHint, keyLabel, shortcut } from "../lib/settings.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import GitChangesBadge from "./GitChangesBadge.svelte";
+  import GitDialogs, { gitMenu } from "./GitDialogs.svelte";
   import Icon from "./Icon.svelte";
   import StatusDot from "./StatusDot.svelte";
 
@@ -118,6 +119,7 @@
         toggle: true,
         run: () => groupTabs.forEach((tab) => (tab.muted = !muted)),
       },
+      ...gitMenu(g),
     ];
   }
 
@@ -425,6 +427,8 @@
     </nav>
   </div>
 </div>
+
+<GitDialogs />
 
 {#if menu}
   <ContextMenu

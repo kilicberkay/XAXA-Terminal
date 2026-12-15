@@ -71,6 +71,7 @@
   "err.git.filter": "تعذّر إيقاف إعدادات المرشّحات في هذا المستودع بأمان",
   "err.git.tooMany": "التغييرات أكثر من أن تُسرد",
   "err.git.output": "مخرجات غير متوقعة من git",
+  "err.git.noRepo": "ليس داخل مستودع git",
   "err.history.invalid": "إدخال سجل غير صالح",
   "err.versions.invalid": "إصدار ملف غير صالح",
   "err.versions.tooBig": "الملف أكبر من أن يُحتفظ بإصدار منه (الحد 5 MiB لكل جانب).",

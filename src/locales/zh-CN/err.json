@@ -71,6 +71,7 @@
   "err.git.filter": "无法安全地关闭此仓库的过滤器设置",
   "err.git.tooMany": "更改过多，无法列出",
   "err.git.output": "git 输出异常",
+  "err.git.noRepo": "不在 git 仓库中",
   "err.history.invalid": "无效的历史记录条目",
   "err.versions.invalid": "无效的文件版本",
   "err.versions.tooBig": "文件过大，无法保留版本（每侧上限 5 MiB）。",

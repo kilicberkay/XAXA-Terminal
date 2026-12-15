@@ -1,0 +1,101 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { api, type GitChange, type GitChangedFiles, type GitChangeKind, type GitFileDiff } from "../lib/api";
+  import { t } from "../lib/i18n.svelte";
+  import { errorText } from "../lib/toast.svelte";
+  import DiffView from "./fm/DiffView.svelte";
+  import Modal from "./Modal.svelte";
+
+  /** Read-only: the repository's uncommitted files and the diff of the selected one against HEAD */
+  let { root, distro, name, onclose }: { root: string; distro: string | null; name: string; onclose: () => void } = $props();
+
+  const LETTER: Record<GitChangeKind, string> = { modified: "M", added: "A", deleted: "D", renamed: "R", untracked: "U", conflict: "C" };
+  const COLOR: Record<GitChangeKind, string> = {
+    modified: "text-info",
+    added: "text-success",
+    deleted: "text-danger",
+    renamed: "text-info",
+    untracked: "text-success",
+    conflict: "text-link",
+  };
+  const note = "rounded-lg border border-warn-line bg-warn-soft p-3 text-sm text-warn-fg";
+
+  let list = $state<GitChangedFiles | null>(null);
+  let error = $state("");
+  /** Path of the file whose diff is shown */
+  let selected = $state<string | null>(null);
+  let diff = $state<GitFileDiff | null>(null);
+  let diffError = $state("");
+  let gen = 0;
+
+  onMount(() => {
+    api.gitChangedFiles(root, distro).then(
+      (l) => {
+        list = l;
+        if (l.files[0]) void select(l.files[0]);
+      },
+      (e) => (error = errorText(e)),
+    );
+  });
+
+  async function select(f: GitChange): Promise<void> {
+    const g = ++gen;
+    selected = f.path;
+    diff = null;
+    diffError = "";
+    try {
+      const d = await api.gitFileDiff(root, distro, f.path, f.orig);
+      if (g === gen) diff = d;
+    } catch (e) {
+      if (g === gen) diffError = errorText(e);
+    }
+  }
+</script>
+
+<Modal open title={t("git.changesTitle", { name })} width="max-w-6xl" {onclose}>
+  {#if error}
+    <p role="alert" class={note}>{error}</p>
+  {:else if !list}
+    <p role="status" class="text-xs text-muted">{t("git.loading")}</p>
+  {:else if !list.files.length}
+    <p class="empty">{t("git.noChanges")}</p>
+  {:else}
+    <div class="grid gap-3 md:grid-cols-[minmax(0,16rem)_minmax(0,1fr)]">
+      <div class="min-w-0">
+        <ul class="max-h-[60vh] overflow-auto" aria-label={t("git.files")}>
+          {#each list.files as f (f.path)}
+            <li>
+              <button
+                type="button"
+                class="flex w-full items-center gap-2 rounded-md px-2 py-1 text-start text-xs hover:bg-wash focus-visible:-outline-offset-2 {selected === f.path
+                  ? 'bg-wash'
+                  : ''}"
+                aria-current={selected === f.path ? "true" : undefined}
+                title={f.orig ? `${f.orig} → ${f.path}` : f.path}
+                onclick={() => void select(f)}
+              >
+                <span class="w-3 shrink-0 font-mono {COLOR[f.kind]}" aria-hidden="true">{LETTER[f.kind]}</span>
+                <span dir="ltr" class="min-w-0 flex-1 truncate text-start font-mono text-fg">{f.path}</span>
+                <span class="sr-only">{t(`git.kind.${f.kind}`)}</span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+        {#if list.truncated}<p class="mt-2 text-xs text-muted">{t("git.truncated", { shown: list.files.length })}</p>{/if}
+      </div>
+      <div class="min-w-0">
+        {#if diffError}
+          <p role="alert" class={note}>{diffError}</p>
+        {:else if !diff}
+          <p role="status" class="text-xs text-muted">{t("git.loading")}</p>
+        {:else if diff.binary}
+          <p role="status" class={note}>{t("git.binary")}</p>
+        {:else if diff.tooLarge}
+          <p role="status" class={note}>{t("git.tooLarge")}</p>
+        {:else}
+          <DiffView before={diff.before ?? ""} after={diff.after ?? ""} beforeLabel="HEAD" afterLabel={t("git.workingTree")} />
+        {/if}
+      </div>
+    </div>
+  {/if}
+</Modal>

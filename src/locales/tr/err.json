@@ -71,6 +71,7 @@
   "err.git.filter": "Bu deponun filtre ayarları güvenle kapatılamıyor",
   "err.git.tooMany": "Listelenemeyecek kadar çok değişiklik var",
   "err.git.output": "git'ten beklenmeyen çıktı",
+  "err.git.noRepo": "Bir git deposunda değil",
   "err.history.invalid": "Geçersiz geçmiş kaydı",
   "err.versions.invalid": "Geçersiz dosya sürümü",
   "err.versions.tooBig": "Dosya, sürümü saklanamayacak kadar büyük (her taraf için sınır 5 MiB).",

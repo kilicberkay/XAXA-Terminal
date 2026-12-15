@@ -71,6 +71,7 @@
   "err.git.filter": "Die Filtereinstellungen dieses Repositorys lassen sich nicht sicher abschalten",
   "err.git.tooMany": "Zu viele Änderungen für eine Liste",
   "err.git.output": "Unerwartete Ausgabe von git",
+  "err.git.noRepo": "Nicht in einem Git-Repository",
   "err.history.invalid": "Ungültiger Verlaufseintrag",
   "err.versions.invalid": "Ungültige Dateiversion",
   "err.versions.tooBig": "Die Datei ist zu groß, um eine Version aufzubewahren (Grenze 5 MiB pro Seite).",

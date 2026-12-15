@@ -71,6 +71,7 @@
   "err.git.filter": "This repository's filter settings can't be turned off safely",
   "err.git.tooMany": "Too many changes to list",
   "err.git.output": "Unexpected output from git",
+  "err.git.noRepo": "Not in a git repository",
   "err.history.invalid": "Invalid history entry",
   "err.versions.invalid": "Invalid file version",
   "err.versions.tooBig": "The file is too large to keep a version of (limit 5 MiB per side).",

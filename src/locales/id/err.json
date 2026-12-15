@@ -71,6 +71,7 @@
   "err.git.filter": "Pengaturan filter repositori ini tidak dapat dimatikan dengan aman",
   "err.git.tooMany": "Terlalu banyak perubahan untuk ditampilkan",
   "err.git.output": "Keluaran git tidak terduga",
+  "err.git.noRepo": "Tidak berada di repositori git",
   "err.history.invalid": "Entri riwayat tidak valid",
   "err.versions.invalid": "Versi berkas tidak valid",
   "err.versions.tooBig": "Berkas terlalu besar untuk disimpan versinya (batas 5 MiB per sisi).",

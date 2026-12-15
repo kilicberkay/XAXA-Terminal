@@ -3,5 +3,20 @@
     "one": "{count} Datei",
     "other": "{count} Dateien"
   },
-  "git.changesLabel": "Nicht committete Änderungen – Dateien: {files}, Zeilen hinzugefügt: {insertions}, entfernt: {deletions}"
+  "git.changesLabel": "Nicht committete Änderungen – Dateien: {files}, Zeilen hinzugefügt: {insertions}, entfernt: {deletions}",
+  "git.showChanges": "Änderungen anzeigen",
+  "git.changesTitle": "Änderungen in {name}",
+  "git.loading": "Wird geladen…",
+  "git.noChanges": "Keine nicht committeten Änderungen",
+  "git.files": "Geänderte Dateien",
+  "git.binary": "Binärdatei: kein Zeilenvergleich",
+  "git.tooLarge": "Datei zu groß zum Vergleichen (über 1 MB)",
+  "git.truncated": "Nur die ersten {shown} Dateien werden aufgelistet",
+  "git.workingTree": "Arbeitsverzeichnis",
+  "git.kind.modified": "Geändert",
+  "git.kind.added": "Hinzugefügt",
+  "git.kind.deleted": "Gelöscht",
+  "git.kind.renamed": "Umbenannt",
+  "git.kind.untracked": "Nicht verfolgt",
+  "git.kind.conflict": "Konflikt"
 }
