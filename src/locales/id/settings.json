@@ -214,5 +214,11 @@
   "settings.clipboardHistoryKeep": "Simpan riwayat papan klip",
   "settings.clipboardHistoryHelp": "Teks yang disalin atau ditempel di xaxa disimpan terenkripsi di perangkat ini: hingga 200 entri selama 30 hari, entri yang disematkan sampai Anda menghapusnya. Kata sandi, kunci, token, dan kode sekali pakai tidak disimpan; tidak ada yang disinkronkan atau diekspor. Menonaktifkannya tetap menyimpan entri yang ada.",
   "settings.clearClipboard": "Hapus riwayat papan klip…",
-  "settings.shortcutClipboardHistory": "Riwayat papan klip"
+  "settings.shortcutClipboardHistory": "Riwayat papan klip",
+  "settings.animateStatus": "Animasikan indikator status",
+  "settings.animateStatusHelp": "Titik agen yang menunggu Anda berdenyut dan titik agen yang sedang bekerja berputar. Pengurangan gerakan di sistem juga mematikannya.",
+  "settings.notifyAgent": "Agen menunggu Anda",
+  "settings.notifyAgentHelp": "Beri notifikasi saat agen AI (Claude Code, Codex…) di latar belakang mulai menunggu persetujuan atau jawaban Anda. Hanya nama program dan tab yang ditampilkan.",
+  "settings.shortcutNextWaitingAgent": "Agen menunggu berikutnya",
+  "settings.shortcutAgentJumpBack": "Kembali dari agen"
 }

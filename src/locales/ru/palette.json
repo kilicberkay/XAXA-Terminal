@@ -39,5 +39,6 @@
     "many": "{count} вкладок",
     "other": "{count} вкладки"
   },
-  "palette.quickConnect": "Быстрое подключение: {target}"
+  "palette.quickConnect": "Быстрое подключение: {target}",
+  "palette.nextAgentError": "Следующий агент с ошибкой"
 }

@@ -36,5 +36,6 @@
   "palette.workspaceTabs": {
     "other": "{count} 个标签页"
   },
-  "palette.quickConnect": "快速连接：{target}"
+  "palette.quickConnect": "快速连接：{target}",
+  "palette.nextAgentError": "下一个出错的代理"
 }

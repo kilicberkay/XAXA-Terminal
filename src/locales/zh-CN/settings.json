@@ -214,5 +214,11 @@
   "settings.clipboardHistoryKeep": "保留剪贴板历史",
   "settings.clipboardHistoryHelp": "在 xaxa 中复制或粘贴的文本会加密保存在本设备上：最多 200 条，保留 30 天；已固定的条目会一直保留，直到你移除。密码、密钥、令牌和一次性验证码不会被保存；不会同步或导出任何内容。关闭后已保存的条目仍会保留。",
   "settings.clearClipboard": "清除剪贴板历史…",
-  "settings.shortcutClipboardHistory": "剪贴板历史"
+  "settings.shortcutClipboardHistory": "剪贴板历史",
+  "settings.animateStatus": "状态指示器动画",
+  "settings.animateStatusHelp": "等待你的代理的圆点会闪烁，正在工作的代理的圆点会旋转。系统开启减少动态效果时也会关闭此项。",
+  "settings.notifyAgent": "代理在等你",
+  "settings.notifyAgentHelp": "后台的 AI 代理（Claude Code、Codex…）开始等待你的批准或回答时发送通知。只显示程序和标签页名称。",
+  "settings.shortcutNextWaitingAgent": "下一个等待中的代理",
+  "settings.shortcutAgentJumpBack": "从代理跳回"
 }

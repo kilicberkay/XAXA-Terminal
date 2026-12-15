@@ -78,6 +78,9 @@ export const SHORTCUTS = {
   nextCommand: "Ctrl+Shift+ArrowDown",
   // Three modifiers: Ctrl+Shift+V is the terminal's paste and Ctrl+Alt+V may be taken by the desktop
   clipboardHistory: "Ctrl+Alt+Shift+V",
+  // Agent status: Ctrl+Shift keeps them away from the shell and TUIs (plain Ctrl+A is readline/tmux, Ctrl+Backspace deletes a word)
+  nextWaitingAgent: "Ctrl+Shift+A",
+  agentJumpBack: "Ctrl+Shift+Backspace",
 } as const;
 export type ShortcutId = keyof typeof SHORTCUTS;
 /** Translation keys of the shortcut names */
@@ -108,6 +111,8 @@ export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
   prevCommand: "terminal.prevCommand",
   nextCommand: "terminal.nextCommand",
   clipboardHistory: "settings.shortcutClipboardHistory",
+  nextWaitingAgent: "settings.shortcutNextWaitingAgent",
+  agentJumpBack: "settings.shortcutAgentJumpBack",
 };
 export const SHORTCUT_IDS = Object.keys(SHORTCUTS) as ShortcutId[];
 /** Fixed shortcuts by action (in-terminal, Ctrl+K, tab numbers, pane focus) */

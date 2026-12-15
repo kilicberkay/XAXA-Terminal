@@ -216,5 +216,11 @@
   "settings.clipboardHistoryKeep": "Manter histórico da área de transferência",
   "settings.clipboardHistoryHelp": "O texto copiado ou colado no xaxa fica guardado criptografado neste dispositivo: até 200 entradas por 30 dias, as fixadas até você removê-las. Senhas, chaves, tokens e códigos de uso único ficam de fora; nada é sincronizado nem exportado. Desativar mantém as entradas salvas.",
   "settings.clearClipboard": "Limpar histórico da área de transferência…",
-  "settings.shortcutClipboardHistory": "Histórico da área de transferência"
+  "settings.shortcutClipboardHistory": "Histórico da área de transferência",
+  "settings.animateStatus": "Animar indicadores de status",
+  "settings.animateStatusHelp": "O ponto de um agente que está esperando você pulsa e o de um que está trabalhando gira. A redução de movimento do sistema também desativa isso.",
+  "settings.notifyAgent": "Agente esperando você",
+  "settings.notifyAgentHelp": "Notificar quando um agente de IA (Claude Code, Codex…) em segundo plano começar a esperar sua aprovação ou resposta. Só os nomes do programa e da aba são mostrados.",
+  "settings.shortcutNextWaitingAgent": "Próximo agente esperando",
+  "settings.shortcutAgentJumpBack": "Voltar do agente"
 }

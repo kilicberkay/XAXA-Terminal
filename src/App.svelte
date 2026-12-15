@@ -17,6 +17,7 @@
     drainLaunchRequests,
     focusAdjacentPane,
     focusedPane,
+    focusNextAgent,
     focusPane,
     handleDesktopClosed,
     handleFtpClosed,
@@ -25,6 +26,7 @@
     handleSshSign,
     handleTermExit,
     initVault,
+    jumpBack,
     liveConnections,
     liveSessions,
     loadShells,
@@ -86,6 +88,40 @@
   // The command palette closes on lock (other dialogs are closed in vaultLocked)
   $effect(() => {
     if (locked) paletteOpen = false;
+  });
+
+  // Screen readers hear only agents that start waiting; transitions less than 3 s apart are read as one message
+  const BLOCKED_TEXT = { permission: "terminal.agentBlockedPermission", question: "terminal.agentBlockedQuestion", auth: "terminal.agentBlockedAuth" };
+  let agentNews = $state("");
+  let agentPending: string[] = [];
+  let agentTimer: ReturnType<typeof setTimeout> | undefined;
+  let wasBlocked = new Set<string>();
+  $effect(() => {
+    const blocked = new Set<string>();
+    for (const tab of app.tabs)
+      for (const pane of tab.panes) {
+        const agent = pane.agent;
+        if (agent?.state !== "blocked") continue;
+        blocked.add(pane.id);
+        if (wasBlocked.has(pane.id)) continue;
+        // Untracked: tab titles change often (spinners), only state changes should run this again
+        untrack(() =>
+          agentPending.push(
+            t("terminal.agentAnnounce", {
+              app: agent.app ?? t("terminal.agentUnknown"),
+              tab: tab.title,
+              state: t(agent.kind ? BLOCKED_TEXT[agent.kind] : "terminal.agentBlocked"),
+            }),
+          ),
+        );
+      }
+    wasBlocked = blocked;
+    if (!agentPending.length || agentTimer) return;
+    agentTimer = setTimeout(() => {
+      agentTimer = undefined;
+      if (!locked) agentNews = agentPending.join(". ");
+      agentPending = [];
+    }, 3000);
   });
 
   // The drawer shows vault data (snippets, history, hosts): it closes on lock
@@ -343,6 +379,8 @@
     else if (id === "fontSmaller") zoomFont(-1);
     else if (id === "fontReset") zoomFont(0);
     else if (id === "clipboardHistory") toggleDrawer("clipboard");
+    else if (id === "nextWaitingAgent") focusNextAgent("blocked");
+    else if (id === "agentJumpBack") jumpBack();
   }
 
   /**
@@ -580,5 +618,6 @@
 <SettingsDialog />
 <ConnectDialogs />
 <Toasts />
+<div class="sr-only" role="status">{agentNews}</div>
 {#if locked}<LockScreen />{/if}
 {/if}

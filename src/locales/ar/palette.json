@@ -41,5 +41,6 @@
     "many": "{count} تبويبًا",
     "other": "{count} تبويب"
   },
-  "palette.quickConnect": "اتصال سريع: {target}"
+  "palette.quickConnect": "اتصال سريع: {target}",
+  "palette.nextAgentError": "الوكيل التالي الذي به خطأ"
 }

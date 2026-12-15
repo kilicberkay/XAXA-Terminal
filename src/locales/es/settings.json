@@ -216,5 +216,11 @@
   "settings.clipboardHistoryKeep": "Guardar historial del portapapeles",
   "settings.clipboardHistoryHelp": "El texto copiado o pegado en xaxa se guarda cifrado en este dispositivo: hasta 200 entradas durante 30 días, las fijadas hasta que las quites. Se omiten contraseñas, claves, tokens y códigos de un solo uso; nada se sincroniza ni se exporta. Al desactivarlo se conservan las entradas guardadas.",
   "settings.clearClipboard": "Borrar historial del portapapeles…",
-  "settings.shortcutClipboardHistory": "Historial del portapapeles"
+  "settings.shortcutClipboardHistory": "Historial del portapapeles",
+  "settings.animateStatus": "Animar indicadores de estado",
+  "settings.animateStatusHelp": "El punto de un agente que te espera late y el de uno que trabaja gira. La reducción de movimiento del sistema también lo desactiva.",
+  "settings.notifyAgent": "Agente esperándote",
+  "settings.notifyAgentHelp": "Notificar cuando un agente de IA (Claude Code, Codex…) en segundo plano empieza a esperar tu aprobación o respuesta. Solo se muestran los nombres del programa y de la pestaña.",
+  "settings.shortcutNextWaitingAgent": "Siguiente agente en espera",
+  "settings.shortcutAgentJumpBack": "Volver desde el agente"
 }

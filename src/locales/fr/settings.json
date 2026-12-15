@@ -216,5 +216,11 @@
   "settings.clipboardHistoryKeep": "Conserver l’historique du presse-papiers",
   "settings.clipboardHistoryHelp": "Le texte copié ou collé dans xaxa est conservé chiffré sur cet appareil : jusqu’à 200 entrées pendant 30 jours, les épinglées jusqu’à ce que vous les retiriez. Les mots de passe, clés, jetons et codes à usage unique sont exclus ; rien n’est synchronisé ni exporté. Le désactiver conserve les entrées enregistrées.",
   "settings.clearClipboard": "Effacer l’historique du presse-papiers…",
-  "settings.shortcutClipboardHistory": "Historique du presse-papiers"
+  "settings.shortcutClipboardHistory": "Historique du presse-papiers",
+  "settings.animateStatus": "Animer les indicateurs d'état",
+  "settings.animateStatusHelp": "Le point d'un agent qui vous attend pulse et celui d'un agent au travail tourne. La réduction des animations du système le désactive aussi.",
+  "settings.notifyAgent": "Agent en attente de vous",
+  "settings.notifyAgentHelp": "Notifier quand un agent d'IA (Claude Code, Codex…) en arrière-plan commence à attendre votre approbation ou votre réponse. Seuls les noms du programme et de l'onglet sont affichés.",
+  "settings.shortcutNextWaitingAgent": "Agent en attente suivant",
+  "settings.shortcutAgentJumpBack": "Revenir depuis l'agent"
 }

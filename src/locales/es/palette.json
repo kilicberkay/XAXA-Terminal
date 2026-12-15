@@ -38,5 +38,6 @@
     "many": "{count} de pestañas",
     "other": "{count} pestañas"
   },
-  "palette.quickConnect": "Conexión rápida: {target}"
+  "palette.quickConnect": "Conexión rápida: {target}",
+  "palette.nextAgentError": "Siguiente agente con error"
 }

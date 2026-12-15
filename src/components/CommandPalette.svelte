@@ -12,9 +12,12 @@
     cycleTab,
     deleteWorkspace,
     duplicateTab,
+    focusNextAgent,
     hasTerminal,
     focusedPane,
     LAYOUTS,
+    canJumpBack,
+    jumpBack,
     lockVault,
     moveActiveTab,
     openForwards,
@@ -41,6 +44,7 @@
     workspaces,
   } from "../lib/app.svelte";
   import { version } from "../../package.json";
+  import { countAgents } from "../lib/agentStatus";
   import { api } from "../lib/api";
   import { openDrawer } from "../lib/drawer.svelte";
   import { getProtocolMeta, parseQuickConnectUri, tabKindIcon } from "../lib/protocols";
@@ -425,6 +429,36 @@
         label: t("palette.broadcastNone"),
         icon: "broadcast",
         run: () => broadcastNone(),
+      });
+    const agents = countAgents(app.tabs);
+    if (agents.blocked)
+      items.push({
+        id: "action:next-waiting-agent",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("settings.shortcutNextWaitingAgent"),
+        icon: "arrow-right",
+        shortcut: shortcut("nextWaitingAgent"),
+        run: () => focusNextAgent("blocked"),
+      });
+    if (agents.error)
+      items.push({
+        id: "action:next-agent-error",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("palette.nextAgentError"),
+        icon: "alert",
+        run: () => focusNextAgent("error"),
+      });
+    if (canJumpBack())
+      items.push({
+        id: "action:agent-jump-back",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("settings.shortcutAgentJumpBack"),
+        icon: "arrow-left",
+        shortcut: shortcut("agentJumpBack"),
+        run: () => jumpBack(),
       });
     if (closedTabCount())
       items.push({
