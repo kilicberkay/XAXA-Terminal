@@ -1,15 +1,21 @@
-//! Dragging remote items to Explorer or the desktop on Windows, like WinSCP/FileZilla: the drag starts at once
-//! and the items download only after the drop, when the target asks for them (see `win`).
-//! The file manager downloads them through the normal transfer queue into the drag cache and reports back
-//! with `drag_out_done`. Linux and macOS keep the "hold until downloaded" drag in `sftp.rs`.
+//! Dragging remote items to Explorer or the desktop on Windows: the drag starts at once and nothing downloads
+//! until the drop target asks for the items (see `win`). The file manager then lists them (`drag_out_ready`), which
+//! is all the target needs to start, and downloads them through the normal transfer queue into the drag cache. The
+//! target reads each file while it downloads (`Contents`), so the copy dialog the user sees is the download itself.
+//! Linux and macOS keep the "hold until downloaded" drag in `sftp.rs`.
 
-use crate::sftp::{drag_root, io_err, validate_drag_names};
+use crate::sftp::{
+    MAX_RECURSIVE_ENTRIES, drag_root, io_err, safe_name, too_many, validate_drag_names,
+};
 use crate::types::CmdResult;
+use serde::Deserialize;
 use std::{
     collections::HashMap,
+    fs::File,
+    io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    sync::{LazyLock, Mutex, mpsc},
-    time::SystemTime,
+    sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError, mpsc},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
@@ -20,21 +26,171 @@ mod win;
 /// Windows paths (FILEDESCRIPTORW names, shell item paths) hold at most 259 characters plus the terminator.
 const MAX_PATH: usize = 260;
 
-/// A downloaded item as the drop target sees it.
+/// A dropped item as the drop target sees it.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub struct Item {
     /// Relative path with `\` separators; the target creates it below the drop folder.
     pub rel: String,
+    /// Where the download puts it in the drag cache.
     pub path: PathBuf,
     pub dir: bool,
-    pub size: u64,
+    /// `None` when the listing did not tell (a selected link): the descriptor then leaves it out.
+    pub size: Option<u64>,
     pub modified: Option<SystemTime>,
 }
 
-/// Drops that wait for the file manager's download, by drag id.
+/// The listed items of a drop, with the downloads they are read from.
+pub struct Listing {
+    pub items: Vec<Item>,
+    batch: Arc<Batch>,
+}
+
+impl Listing {
+    /// The contents of file `index`, read while it downloads.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn contents(&self, index: usize) -> Option<Contents> {
+        let item = self.items.get(index).filter(|item| !item.dir)?;
+        Some(Contents {
+            batch: self.batch.clone(),
+            target: item.path.clone(),
+            open: None,
+            pos: 0,
+        })
+    }
+}
+
+/// The downloads of one drop.
+struct Batch {
+    dir: PathBuf,
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct State {
+    /// The temp file each download writes before renaming it to its target, by target.
+    parts: HashMap<PathBuf, PathBuf>,
+    /// `Some(true)` once every download is done, `Some(false)` once one failed or the drop ended.
+    ended: Option<bool>,
+    /// Bumped on every change, so a reader that checked the files does not sleep through one.
+    version: u64,
+}
+
+impl Batch {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn update(&self, f: impl FnOnce(&mut State)) {
+        let mut state = self.lock();
+        f(&mut state);
+        state.version += 1;
+        self.changed.notify_all();
+    }
+}
+
+/// Drops that wait for the file manager's listing, by drag id.
 /// Dropping the sender fails the drop.
-static WAITING: LazyLock<Mutex<HashMap<Uuid, mpsc::Sender<Vec<Item>>>>> =
+static WAITING: LazyLock<Mutex<HashMap<Uuid, mpsc::Sender<Listing>>>> =
     LazyLock::new(Default::default);
+
+/// Drops whose files are being downloaded, by drag id.
+static BATCHES: LazyLock<Mutex<HashMap<Uuid, Arc<Batch>>>> = LazyLock::new(Default::default);
+
+fn batches() -> MutexGuard<'static, HashMap<Uuid, Arc<Batch>>> {
+    BATCHES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Every download calls this when it creates the temp file it renames to `target` once complete.
+pub(crate) fn writing(target: &Path, part: &Path) {
+    for batch in batches().values() {
+        if target.starts_with(&batch.dir) {
+            batch.update(|s| {
+                s.parts.insert(target.to_path_buf(), part.to_path_buf());
+            });
+        }
+    }
+}
+
+/// Every transfer progress event calls this: a file being dropped may have grown.
+pub(crate) fn progressed() {
+    for batch in batches().values() {
+        batch.update(|_| {});
+    }
+}
+
+/// One dropped file as the target reads it: the bytes its download has written so far.
+pub struct Contents {
+    batch: Arc<Batch>,
+    target: PathBuf,
+    /// The file being read (the part, or the finished target) and its path.
+    open: Option<(PathBuf, File)>,
+    pos: u64,
+}
+
+impl Contents {
+    /// Without a notification (a rename between progress events) a reader looks again after this long.
+    const RECHECK: Duration = Duration::from_secs(1);
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn pos(&self) -> u64 {
+        self.pos
+    }
+}
+
+impl Read for Contents {
+    /// Waits until the download has bytes past the read position; `Ok(0)` at the end of the finished file, an
+    /// error once the download failed or was cancelled.
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            if let Some((_, file)) = &mut self.open {
+                let n = file.read(buf)?;
+                if n > 0 {
+                    self.pos += n as u64;
+                    return Ok(n);
+                }
+            }
+            // Taken before looking at the files: a change after this point wakes the wait below.
+            let (version, ended, part) = {
+                let s = self.batch.lock();
+                (s.version, s.ended, s.parts.get(&self.target).cloned())
+            };
+            // The download renames its part to the target only when complete; a retry writes a new part.
+            let source = if self.target.is_file() {
+                Some(self.target.clone())
+            } else {
+                part
+            };
+            if let Some(path) = source {
+                if self.open.as_ref().is_some_and(|(open, _)| *open == path) {
+                    if path == self.target {
+                        return Ok(0);
+                    }
+                } else {
+                    match File::open(&path) {
+                        Ok(mut file) => {
+                            file.seek(SeekFrom::Start(self.pos))?;
+                            self.open = Some((path, file));
+                            continue;
+                        }
+                        // Renamed or removed in between: the state says which.
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+            }
+            match ended {
+                Some(true) => return Err(io::ErrorKind::NotFound.into()),
+                Some(false) => return Err(io::Error::other("download failed or cancelled")),
+                None => {}
+            }
+            let state = self.batch.lock();
+            if state.version == version {
+                drop(self.batch.changed.wait_timeout(state, Self::RECHECK));
+            }
+        }
+    }
+}
 
 fn parse_id(id: &str) -> CmdResult<Uuid> {
     Uuid::parse_str(id).map_err(|_| "err.fs.invalidPath".to_string())
@@ -50,43 +206,56 @@ pub(crate) fn shell_path_ok(path: &Path) -> bool {
         && plain.encode_utf16().count() < MAX_PATH
 }
 
-/// Everything below `dir`, each folder before its contents.
-fn collect(dir: &Path) -> CmdResult<Vec<Item>> {
-    let mut items = Vec::new();
-    walk(dir, None, &mut items)?;
-    Ok(items)
+/// One dropped item as the file manager listed it.
+#[derive(Deserialize)]
+pub struct Entry {
+    /// Names from the selection down to the item.
+    path: Vec<String>,
+    dir: bool,
+    size: Option<u64>,
+    /// Unix seconds.
+    mtime: Option<f64>,
 }
 
-fn walk(dir: &Path, rel: Option<&str>, items: &mut Vec<Item>) -> CmdResult<()> {
-    let mut entries = std::fs::read_dir(dir)
-        .and_then(|list| list.collect::<Result<Vec<_>, _>>())
-        .map_err(io_err)?;
-    entries.sort_by_key(|entry| entry.file_name());
+/// The drop's items below `dir`, in the listing's order (each folder before its contents).
+fn items(dir: &Path, entries: Vec<Entry>) -> CmdResult<Vec<Item>> {
+    if entries.len() > MAX_RECURSIVE_ENTRIES {
+        return Err(too_many());
+    }
+    let mut items = Vec::with_capacity(entries.len());
     for entry in entries {
-        // Downloads only write valid names; anything else is not ours to hand out.
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        let meta = std::fs::symlink_metadata(entry.path()).map_err(io_err)?;
-        if !meta.is_dir() && !meta.is_file() {
+        // The download skips names the local file system cannot hold, and so does the drop.
+        if entry.path.is_empty() || !entry.path.iter().all(|name| safe_name(name)) {
             continue;
         }
-        let rel = rel.map_or(name.clone(), |parent| format!(r"{parent}\{name}"));
+        let rel = entry.path.join(r"\");
         if rel.encode_utf16().count() >= MAX_PATH {
             return Err(crate::err!("err.drag.longPath", path = rel));
         }
         items.push(Item {
-            rel: rel.clone(),
-            path: entry.path(),
-            dir: meta.is_dir(),
-            size: if meta.is_dir() { 0 } else { meta.len() },
-            modified: meta.modified().ok(),
+            rel,
+            path: entry
+                .path
+                .iter()
+                .fold(dir.to_path_buf(), |p, name| p.join(name)),
+            dir: entry.dir,
+            size: entry.size.filter(|_| !entry.dir),
+            modified: entry
+                .mtime
+                .and_then(|t| Duration::try_from_secs_f64(t).ok())
+                .and_then(|t| UNIX_EPOCH.checked_add(t)),
         });
-        if meta.is_dir() {
-            walk(&entry.path(), Some(&rel), items)?;
-        }
     }
-    Ok(())
+    Ok(items)
+}
+
+/// Ends the drop's downloads for its readers: `ok` once all are done; otherwise the reads still waiting fail.
+fn finish(id: Uuid, ok: bool) {
+    if let Some(batch) = batches().get(&id) {
+        batch.update(|s| {
+            s.ended.get_or_insert(ok);
+        });
+    }
 }
 
 /// Starts the drag; `true` once the target has taken the drop and will ask for the data (`drag-out-fetch`).
@@ -107,6 +276,8 @@ pub async fn drag_out_start(app: AppHandle, id: String, names: Vec<String>) -> C
     };
     let end = move || {
         WAITING.lock().unwrap().remove(&id);
+        finish(id, false);
+        batches().remove(&id);
         let _ = std::fs::remove_dir_all(&dir);
     };
     run_drag(&app, fetch, end).await
@@ -115,7 +286,7 @@ pub async fn drag_out_start(app: AppHandle, id: String, names: Vec<String>) -> C
 #[cfg(windows)]
 async fn run_drag(
     app: &AppHandle,
-    fetch: impl Fn() -> Option<Vec<Item>> + Send + Sync + 'static,
+    fetch: impl Fn() -> Option<Listing> + Send + Sync + 'static,
     end: impl FnOnce() + Send + 'static,
 ) -> CmdResult<bool> {
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -137,66 +308,199 @@ async fn run_drag(
 #[cfg(not(windows))]
 async fn run_drag(
     _: &AppHandle,
-    _: impl Fn() -> Option<Vec<Item>>,
+    _: impl Fn() -> Option<Listing>,
     _: impl FnOnce(),
 ) -> CmdResult<bool> {
     Err(crate::err!("err.drag.start", error = "Windows only"))
 }
 
-/// The file manager's answer to `drag-out-fetch`: the items are in the drag cache (`ok`) or the download failed.
+/// The file manager's answer to `drag-out-fetch`: the dropped items, listed before they download into the drag cache
+/// (`sftp_drag_prepare`). `false` if the drop has ended: nothing should download.
 #[tauri::command]
-pub async fn drag_out_done(app: AppHandle, id: String, ok: bool) -> CmdResult<()> {
+pub async fn drag_out_ready(app: AppHandle, id: String, entries: Vec<Entry>) -> CmdResult<bool> {
     let id = parse_id(&id)?;
-    let Some(reply) = WAITING.lock().unwrap().remove(&id) else {
-        return Ok(());
-    };
-    if !ok {
-        return Ok(());
-    }
-    let dir = drag_root(&app)?.join(id.to_string());
-    let items = tokio::task::spawn_blocking(move || collect(&dir))
+    // The same form the downloads get from sftp_drag_prepare, so their targets match the items.
+    let dir = tokio::fs::canonicalize(drag_root(&app)?.join(id.to_string()))
         .await
-        .map_err(|e| e.to_string())??;
-    let _ = reply.send(items);
+        .map_err(io_err)?;
+    let items = items(&dir, entries)?;
+    let Some(reply) = WAITING.lock().unwrap().remove(&id) else {
+        return Ok(false);
+    };
+    let batch = Arc::new(Batch {
+        dir,
+        state: Default::default(),
+        changed: Condvar::new(),
+    });
+    batches().insert(id, batch.clone());
+    Ok(reply.send(Listing { items, batch }).is_ok())
+}
+
+/// Every download of the drop has ended: all done (`ok`), or one failed or was cancelled, which also fails a drop
+/// still waiting for its listing.
+#[tauri::command]
+pub async fn drag_out_done(id: String, ok: bool) -> CmdResult<()> {
+    let id = parse_id(&id)?;
+    if !ok {
+        WAITING.lock().unwrap().remove(&id);
+    }
+    finish(id, ok);
     Ok(())
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use std::{io::Write, thread, time::Instant};
+
+    /// A drop of `entries` below a fresh folder, registered as the real command does.
+    pub(crate) fn listing(entries: Vec<Entry>) -> (tempfile::TempDir, Uuid, Listing) {
+        let dir = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4();
+        let batch = Arc::new(Batch {
+            dir: dir.path().to_path_buf(),
+            state: Default::default(),
+            changed: Condvar::new(),
+        });
+        batches().insert(id, batch.clone());
+        let items = items(dir.path(), entries).unwrap();
+        (dir, id, Listing { items, batch })
+    }
+
+    pub(crate) fn file(path: &[&str], size: u64) -> Entry {
+        Entry {
+            path: path.iter().map(|s| s.to_string()).collect(),
+            dir: false,
+            size: Some(size),
+            mtime: Some(1_700_000_000.0),
+        }
+    }
+
+    pub(crate) fn folder(path: &[&str]) -> Entry {
+        Entry {
+            dir: true,
+            ..file(path, 0)
+        }
+    }
+
+    /// Writes `chunks` into a part file the way a download does, then renames it to `target`.
+    pub(crate) fn download(target: &Path, chunks: &[&[u8]], pause: Duration) {
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let part = target.with_file_name(".xaxa-test.part");
+        let mut out = File::create(&part).unwrap();
+        writing(target, &part);
+        for chunk in chunks {
+            thread::sleep(pause);
+            out.write_all(chunk).unwrap();
+            progressed();
+        }
+        drop(out);
+        std::fs::rename(&part, target).unwrap();
+    }
 
     #[test]
-    fn collect_lists_folders_before_their_contents_with_windows_separators() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("docs/sub")).unwrap();
-        std::fs::write(dir.path().join("docs/sub/a.txt"), "abc").unwrap();
-        std::fs::write(dir.path().join("b.txt"), "b").unwrap();
-        let items = collect(dir.path()).unwrap();
-        let got: Vec<_> = items
+    fn items_keep_the_listing_order_with_windows_separators() {
+        let (dir, _, listing) = listing(vec![
+            folder(&["docs"]),
+            file(&["docs", "a.txt"], 3),
+            file(&["b.txt"], 1),
+        ]);
+        let got: Vec<_> = listing
+            .items
             .iter()
             .map(|i| (i.rel.as_str(), i.dir, i.size))
             .collect();
         assert_eq!(
             got,
             [
-                ("b.txt", false, 1),
-                ("docs", true, 0),
-                (r"docs\sub", true, 0),
-                (r"docs\sub\a.txt", false, 3),
+                ("docs", true, None),
+                (r"docs\a.txt", false, Some(3)),
+                ("b.txt", false, Some(1)),
             ]
         );
-        assert_eq!(items[3].path, dir.path().join("docs/sub/a.txt"));
+        assert_eq!(listing.items[1].path, dir.path().join("docs").join("a.txt"));
+        assert!(listing.contents(0).is_none(), "a folder has no contents");
     }
 
     #[test]
-    fn collect_rejects_relative_paths_windows_cannot_hold() {
-        let dir = tempfile::tempdir().unwrap();
-        let deep = dir.path().join("a".repeat(200)).join("b".repeat(70));
-        std::fs::create_dir_all(&deep).unwrap();
-        let Err(err) = collect(dir.path()) else {
+    fn items_skip_unsafe_names_and_reject_paths_windows_cannot_hold() {
+        let dir = Path::new("/drag");
+        let got = items(
+            dir,
+            vec![file(&["..", "x"], 1), file(&["a/b"], 1), file(&[], 1)],
+        )
+        .unwrap();
+        assert!(got.is_empty());
+        let long = "a".repeat(200);
+        let Err(err) = items(dir, vec![file(&[&long, &"b".repeat(70)], 1)]) else {
             panic!("a 271-character path was accepted");
         };
         assert!(err.starts_with("err.drag.longPath"), "{err}");
+    }
+
+    #[test]
+    fn contents_follow_the_download_until_it_completes() {
+        let (dir, id, listing) = listing(vec![file(&["sub", "a.bin"], 6)]);
+        let target = dir.path().join("sub").join("a.bin");
+        let mut contents = listing.contents(0).unwrap();
+        let writer = {
+            let target = target.clone();
+            thread::spawn(move || download(&target, &[b"abc", b"def"], Duration::from_millis(100)))
+        };
+        let started = Instant::now();
+        let mut got = Vec::new();
+        contents.read_to_end(&mut got).unwrap();
+        writer.join().unwrap();
+        assert_eq!(got, b"abcdef");
+        assert!(
+            started.elapsed() >= Duration::from_millis(200),
+            "read before the bytes were written"
+        );
+        finish(id, true);
+        batches().remove(&id);
+    }
+
+    #[test]
+    fn contents_fail_once_the_downloads_fail_or_skip_the_file() {
+        for ok in [false, true] {
+            let (dir, id, listing) = listing(vec![file(&["a.bin"], 6)]);
+            let target = dir.path().join("a.bin");
+            let part = dir.path().join(".xaxa-test.part");
+            std::fs::write(&part, b"abc").unwrap();
+            writing(&target, &part);
+            let mut contents = listing.contents(0).unwrap();
+            let mut buf = [0; 16];
+            assert_eq!(contents.read(&mut buf).unwrap(), 3);
+            let reader = thread::spawn(move || contents.read(&mut buf));
+            thread::sleep(Duration::from_millis(100));
+            assert!(!reader.is_finished(), "returned before the download moved");
+            std::fs::remove_file(&part).unwrap();
+            finish(id, ok);
+            assert!(reader.join().unwrap().is_err());
+            batches().remove(&id);
+        }
+    }
+
+    #[test]
+    fn contents_resume_from_a_retried_part() {
+        let (dir, id, listing) = listing(vec![file(&["a.bin"], 6)]);
+        let target = dir.path().join("a.bin");
+        let first = dir.path().join(".xaxa-1.part");
+        std::fs::write(&first, b"abc").unwrap();
+        writing(&target, &first);
+        let mut contents = listing.contents(0).unwrap();
+        let mut buf = [0; 16];
+        assert_eq!(contents.read(&mut buf).unwrap(), 3);
+        std::fs::remove_file(&first).unwrap();
+        let second = dir.path().join(".xaxa-2.part");
+        std::fs::write(&second, b"abcdef").unwrap();
+        std::fs::rename(&second, &target).unwrap();
+        progressed();
+        let mut rest = Vec::new();
+        contents.read_to_end(&mut rest).unwrap();
+        assert_eq!(rest, b"def");
+        assert_eq!(contents.pos(), 6);
+        batches().remove(&id);
     }
 
     #[test]
