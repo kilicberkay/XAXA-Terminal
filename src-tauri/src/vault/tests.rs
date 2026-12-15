@@ -2171,3 +2171,224 @@ fn untrusted_import_cannot_redirect_local_sessions_or_borrow_local_identities() 
     assert_eq!(synced.group_defaults.len(), 3);
     assert_eq!(synced.secrets[&thief.id].0, "local-pw");
 }
+
+fn clip(id: &str, text: &str, at: u64) -> ClipEntry {
+    ClipEntry {
+        id: id.into(),
+        text: text.into(),
+        at,
+        source: "terminal".into(),
+        target: None,
+        pinned: false,
+    }
+}
+
+fn clip_texts(entries: &[ClipEntry]) -> Vec<String> {
+    entries.iter().map(|e| e.text.clone()).collect()
+}
+
+fn pin(v: &Vault, id: &str, pinned: bool) -> CmdResult<Vec<ClipEntry>> {
+    v.clipboard_edit(ClipEdit {
+        pin: Some(ClipPin {
+            id: id.into(),
+            pinned,
+        }),
+        ..ClipEdit::default()
+    })
+}
+
+#[test]
+fn clipboard_locked_dedupes_and_keeps_pins() {
+    let t = temp();
+    let mut v = vault_in(&t);
+    assert_eq!(v.clipboard_get().unwrap_err(), LOCKED);
+    assert_eq!(v.clipboard_add(vec![]).unwrap_err(), LOCKED);
+    assert_eq!(v.clipboard_edit(ClipEdit::default()).unwrap_err(), LOCKED);
+    v.create(PW).unwrap();
+    assert!(v.clipboard_get().unwrap().is_empty());
+    let now = now_ms();
+    v.clipboard_add(vec![clip("a", "ls -la", now), clip("b", "df -h", now)])
+        .unwrap();
+    assert_eq!(clip_texts(&v.clipboard_get().unwrap()), ["df -h", "ls -la"]);
+    let raw = fs::read(v.clipboard_path()).unwrap();
+    assert_eq!(&raw[..8], CLIPBOARD_MAGIC);
+    assert!(!String::from_utf8_lossy(&raw).contains("ls -la"));
+
+    // The same text moves to the top with its id and pin, without a duplicate.
+    pin(&v, "a", true).unwrap();
+    let all = v
+        .clipboard_add(vec![ClipEntry {
+            source: "app".into(),
+            ..clip("c", "ls -la", now + 1)
+        }])
+        .unwrap();
+    assert_eq!(clip_texts(&all), ["ls -la", "df -h"]);
+    assert_eq!(all[0].id, "a");
+    assert!(all[0].pinned);
+    assert_eq!(all[0].source, "app");
+    // A new entry never comes in pinned; unpin works.
+    let all = v
+        .clipboard_add(vec![ClipEntry {
+            pinned: true,
+            ..clip("d", "uptime", now)
+        }])
+        .unwrap();
+    assert!(!all[0].pinned);
+    assert!(!pin(&v, "a", false).unwrap()[1].pinned);
+
+    // Invalid entries are skipped alone; an oversized batch is rejected.
+    let all = v
+        .clipboard_add(vec![
+            ClipEntry {
+                source: "nope".into(),
+                ..clip("e", "x", now)
+            },
+            clip("", "y", now),
+            clip("f", "", now),
+            clip("g", "whoami", now),
+        ])
+        .unwrap();
+    assert_eq!(clip_texts(&all), ["whoami", "uptime", "ls -la", "df -h"]);
+    assert_eq!(
+        v.clipboard_add(vec![clip("h", "z", now); CLIPBOARD_MAX_BATCH + 1])
+            .unwrap_err(),
+        CLIPBOARD_BAD
+    );
+
+    // Remove, clear (pinned stay), clear with pinned (file goes).
+    pin(&v, "g", true).unwrap();
+    let all = v
+        .clipboard_edit(ClipEdit {
+            remove: vec!["a".into()],
+            ..ClipEdit::default()
+        })
+        .unwrap();
+    assert_eq!(clip_texts(&all), ["whoami", "uptime", "df -h"]);
+    let all = v
+        .clipboard_edit(ClipEdit {
+            clear: true,
+            ..ClipEdit::default()
+        })
+        .unwrap();
+    assert_eq!(clip_texts(&all), ["whoami"]);
+    v.clipboard_edit(ClipEdit {
+        clear: true,
+        clear_pinned: true,
+        ..ClipEdit::default()
+    })
+    .unwrap();
+    assert!(!v.clipboard_path().exists());
+    v.lock();
+    assert_eq!(v.clipboard_get().unwrap_err(), LOCKED);
+}
+
+#[test]
+fn clipboard_caps() {
+    let now = now_ms();
+    // 200 unpinned and 30 days; pinned stay, old or not.
+    let mut entries: Vec<ClipEntry> = (0..210)
+        .map(|i| clip(&i.to_string(), &format!("cmd {i}"), now))
+        .collect();
+    entries[5].pinned = true;
+    entries[205].pinned = true;
+    entries[205].at = 0;
+    entries[1].at = now - CLIPBOARD_MAX_AGE_MS - 1;
+    cap_clipboard(&mut entries, now);
+    assert_eq!(
+        entries.iter().filter(|e| !e.pinned).count(),
+        CLIPBOARD_MAX_UNPINNED
+    );
+    assert!(entries.iter().all(|e| e.id != "1"));
+    assert!(entries.iter().any(|e| e.id == "205"));
+    assert_eq!(entries.last().unwrap().id, "205");
+
+    // 2 MiB in total: the oldest unpinned go first, the pinned stay.
+    let big = "x".repeat(CLIPBOARD_MAX_TEXT_BYTES);
+    let mut entries: Vec<ClipEntry> = (0..40)
+        .map(|i| {
+            clip(
+                &i.to_string(),
+                &format!("{i}{big}")[..CLIPBOARD_MAX_TEXT_BYTES],
+                now,
+            )
+        })
+        .collect();
+    entries[39].pinned = true;
+    cap_clipboard(&mut entries, now);
+    let total: usize = entries.iter().map(|e| e.text.len()).sum();
+    assert!(total <= CLIPBOARD_MAX_BYTES);
+    assert_eq!(
+        entries.len(),
+        CLIPBOARD_MAX_BYTES / CLIPBOARD_MAX_TEXT_BYTES
+    );
+    assert_eq!(entries.last().unwrap().id, "39");
+    assert_eq!(entries[entries.len() - 2].id, "30");
+
+    // One entry over 64 KiB is skipped; pinning stops at 50.
+    let t = temp();
+    let mut v = vault_in(&t);
+    v.create(PW).unwrap();
+    let all = v
+        .clipboard_add(vec![
+            clip("big", &format!("{big}y"), now),
+            clip("ok", &big, now),
+        ])
+        .unwrap();
+    assert_eq!(all.len(), 1);
+    let many: Vec<ClipEntry> = (0..CLIPBOARD_MAX_PINNED + 1)
+        .map(|i| clip(&format!("p{i}"), &format!("echo {i}"), now))
+        .collect();
+    v.clipboard_add(many).unwrap();
+    for i in 0..CLIPBOARD_MAX_PINNED {
+        pin(&v, &format!("p{i}"), true).unwrap();
+    }
+    assert_eq!(
+        pin(&v, &format!("p{CLIPBOARD_MAX_PINNED}"), true).unwrap_err(),
+        CLIPBOARD_PIN_LIMIT
+    );
+    // Re-pinning a pinned entry is not a new pin.
+    pin(&v, "p0", true).unwrap();
+}
+
+#[test]
+fn clipboard_follows_password_change_and_reset_and_is_not_exported() {
+    let t = temp();
+    let mut v = vault_in(&t);
+    v.create(PW).unwrap();
+    v.clipboard_add(vec![clip("a", "tail -f /var/log/syslog", now_ms())])
+        .unwrap();
+    let old = fs::read(v.clipboard_path()).unwrap();
+    let old_key = v.open.as_ref().unwrap().sealer.key.clone();
+    v.change_password(PW, "new-password-123").unwrap();
+    assert_eq!(
+        clip_texts(&v.clipboard_get().unwrap()),
+        ["tail -f /var/log/syslog"]
+    );
+    let now = fs::read(v.clipboard_path()).unwrap();
+    assert_ne!(now, old);
+    // The old key cannot open the re-sealed file.
+    assert!(decrypt(CLIPBOARD_MAGIC, &now, |_, _| Ok(old_key), UNKNOWN_FORMAT).is_err());
+    let mut fresh = vault_in(&t);
+    fresh.unlock("new-password-123").unwrap();
+    assert_eq!(fresh.clipboard_get().unwrap().len(), 1);
+
+    // Not in an export file.
+    let export = t.0.join("export.xaxa");
+    v.export(export.to_str().unwrap(), PW, None).unwrap();
+    let (_, data) = unseal(
+        EXPORT_MAGIC,
+        &fs::read(&export).unwrap(),
+        PW,
+        WRONG_FILE_PASSWORD,
+    )
+    .unwrap();
+    assert!(!serde_json::to_string(&data).unwrap().contains("tail -f"));
+
+    // A file the key cannot open reads as empty.
+    fs::write(v.clipboard_path(), &old).unwrap();
+    assert!(v.clipboard_get().unwrap().is_empty());
+    v.clipboard_add(vec![clip("b", "uptime", now_ms())])
+        .unwrap();
+    v.reset().unwrap();
+    assert!(!v.clipboard_path().exists());
+}

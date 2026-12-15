@@ -51,7 +51,7 @@
   let copyIconTimer: ReturnType<typeof setTimeout> | undefined;
 
   async function copy(id: number, message: string): Promise<void> {
-    if (!(await copyText(message, t("common.copied")))) return;
+    if (!(await copyText(message, t("common.copied"), "app"))) return;
     copiedId = id;
     clearTimeout(copyIconTimer);
     copyIconTimer = setTimeout(() => (copiedId = null), 1500);

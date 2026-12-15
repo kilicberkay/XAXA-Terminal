@@ -184,6 +184,18 @@
     >
       <Icon name="clock" size={14} />
     </button>
+    <button
+      type="button"
+      class="btn-icon size-6 {drawer.open === 'clipboard' ? 'bg-wash text-fg' : ''}"
+      aria-label={t("status.clipboard")}
+      aria-keyshortcuts={shortcut("clipboardHistory")
+        ? ["Control", "Meta"].map((m) => shortcut("clipboardHistory").replace(/^Ctrl\+/, `${m}+`)).join(" ")
+        : undefined}
+      title={keyHint(t("status.clipboard"), shortcut("clipboardHistory"))}
+      {...toggle("clipboard")}
+    >
+      <Icon name="clipboard" size={14} />
+    </button>
     <span class="mx-1 h-4 w-px bg-line" aria-hidden="true"></span>
     <button
       type="button"

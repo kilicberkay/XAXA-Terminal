@@ -41,5 +41,6 @@
   "status.multiExecOff": "Multi-Exec ausschalten",
   "status.multiExecOffShort": "Ausschalten",
   "status.broadcastAllShort": "Alle",
-  "status.broadcastNoneShort": "Keine"
+  "status.broadcastNoneShort": "Keine",
+  "status.clipboard": "Zwischenablage-Verlauf"
 }

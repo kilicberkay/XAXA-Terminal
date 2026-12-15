@@ -211,5 +211,10 @@
   "settings.clearVersionsTitle": "Borrar versiones de archivos",
   "settings.clearVersionsBody": "Elimina todas las versiones de archivos guardadas. Las ediciones hechas hasta ahora ya no se podrán deshacer desde el Historial. No se puede deshacer.",
   "settings.clearVersionsConfirm": "Borrar",
-  "settings.versionsCleared": "Versiones de archivos borradas"
+  "settings.versionsCleared": "Versiones de archivos borradas",
+  "settings.clipboardHistory": "Historial del portapapeles",
+  "settings.clipboardHistoryKeep": "Guardar historial del portapapeles",
+  "settings.clipboardHistoryHelp": "El texto copiado o pegado en xaxa se guarda cifrado en este dispositivo: hasta 200 entradas durante 30 días, las fijadas hasta que las quites. Se omiten contraseñas, claves, tokens y códigos de un solo uso; nada se sincroniza ni se exporta. Al desactivarlo se conservan las entradas guardadas.",
+  "settings.clearClipboard": "Borrar historial del portapapeles…",
+  "settings.shortcutClipboardHistory": "Historial del portapapeles"
 }

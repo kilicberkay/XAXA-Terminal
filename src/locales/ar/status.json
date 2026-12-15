@@ -57,5 +57,6 @@
   "status.multiExecOff": "إيقاف التنفيذ المتعدد",
   "status.multiExecOffShort": "إيقاف",
   "status.broadcastAllShort": "الكل",
-  "status.broadcastNoneShort": "لا شيء"
+  "status.broadcastNoneShort": "لا شيء",
+  "status.clipboard": "سجل الحافظة"
 }

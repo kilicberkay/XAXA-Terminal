@@ -6,6 +6,7 @@ import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTe
 import type { Profile } from "../lib/api";
 import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
+import { clipboardLocked, flushClipboard } from "../lib/clipboard.svelte";
 import TerminalPane from "./TerminalPane.svelte";
 import { fitSize, resetFakes, resizeCallbacks, terms, WebLinksAddon } from "./terminal-fakes";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
@@ -962,6 +963,60 @@ describe("TerminalPane — clipboard", () => {
     term.selection = "selected text";
     term.pressCtrlShift("KeyC");
     expect(clipboard.writeText).toHaveBeenCalledWith("selected text");
+  });
+
+  describe("clipboard history", () => {
+    beforeEach(() => {
+      clipboardLocked();
+      app.vault = "unlocked";
+    });
+    afterEach(() => {
+      clipboardLocked();
+      app.vault = "loading";
+    });
+    const recorded = (ipc: { argsOf: (cmd: string) => Record<string, unknown>[] }) =>
+      ipc.argsOf("clipboard_add").flatMap((x) => x.entries as { text: string; source: string; target?: string }[]);
+
+    it("a copy is recorded with the pane's target", async () => {
+      const { ipc, term } = await mountLocal({ clipboard_add: () => [] });
+      term.selection = "tail -f /var/log/syslog";
+      term.pressCtrlShift("KeyC");
+      await flush();
+      await flushClipboard();
+      expect(recorded(ipc)).toMatchObject([{ text: "tail -f /var/log/syslog", source: "terminal", target: expect.any(String) }]);
+    });
+
+    it("a paste is recorded, but not at a password prompt", async () => {
+      settings.confirmMultilinePaste = false;
+      const { ipc, term } = await mountLocal({ clipboard_add: () => [], clipboard_concealed: () => false });
+      term.lines = [{ text: "[sudo] password for alice: " }];
+      clipboard.readText.mockResolvedValue("correct horse battery");
+      term.pressCtrlShift("KeyV");
+      await flush();
+      expect(ipc.argsOf("term_write")).toHaveLength(1);
+      term.lines = [{ text: "alice@host:~$ " }];
+      clipboard.readText.mockResolvedValue("make build");
+      term.pressCtrlShift("KeyV");
+      await flush();
+      await flushClipboard();
+      expect(ipc.argsOf("clipboard_concealed")).toHaveLength(1);
+      expect(recorded(ipc)).toMatchObject([{ text: "make build", source: "paste" }]);
+    });
+
+    it("paneActions.paste goes through the multi-line confirmation and is not recorded again", async () => {
+      settings.confirmMultilinePaste = true;
+      const { ipc, pane } = await mountLocal({ clipboard_add: () => [] });
+      paneActions.get(pane.id)!.paste!("echo 1\necho 2\x1b[201~");
+      await flush();
+      expect(screen.getByRole("alertdialog").textContent).toContain("echo 1");
+      expect(ipc.called("term_write")).toBe(false);
+      await fireEvent.click(screen.getByRole("button", { name: "Paste" }));
+      await flush();
+      expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1\recho 2" }]);
+      await flushClipboard();
+      expect(ipc.called("clipboard_concealed")).toBe(false);
+      expect(recorded(ipc)).toEqual([]);
+    });
   });
 
   it("reports a copy error", async () => {

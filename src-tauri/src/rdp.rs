@@ -3469,6 +3469,75 @@ pub(crate) fn os_clipboard_write(text: &str) -> Result<(), String> {
     }
 }
 
+/// Clipboard types password managers add to mark text that clipboard histories must not keep.
+const CONCEALED_TYPES: [&str; 3] = [
+    "x-kde-passwordManagerHint",
+    "org.nspasteboard.ConcealedType",
+    "org.nspasteboard.TransientType",
+];
+
+/// Whether the OS clipboard is marked as concealed by a password manager. Only the type list is read, never the
+/// text. Err when the check cannot run: the caller then treats the clipboard as concealed.
+pub(crate) fn os_clipboard_concealed() -> Result<bool, String> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let types = os_clipboard_types().ok_or("clipboard types not available")?;
+        Ok(types.lines().any(|l| CONCEALED_TYPES.contains(&l.trim())))
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::DataExchange::{
+            IsClipboardFormatAvailable, RegisterClipboardFormatW,
+        };
+        let _ = CONCEALED_TYPES;
+        // SAFETY: plain Win32 calls with a static, null-terminated UTF-16 name.
+        let format = unsafe {
+            RegisterClipboardFormatW(windows::core::w!(
+                "ExcludeClipboardContentFromMonitorProcessing"
+            ))
+        };
+        if format == 0 {
+            return Err("clipboard format not registered".into());
+        }
+        // SAFETY: the format id comes from RegisterClipboardFormatW.
+        Ok(unsafe { IsClipboardFormatAvailable(format) }.is_ok())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let _ = CONCEALED_TYPES;
+        Err("unsupported platform".into())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn os_clipboard_types() -> Option<String> {
+    let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    has_wayland
+        .then(|| run_read_cmd("wl-paste", &["--list-types"]))
+        .flatten()
+        .or_else(|| run_read_cmd("xclip", &["-selection", "clipboard", "-t", "TARGETS", "-o"]))
+}
+
+#[cfg(target_os = "macos")]
+fn os_clipboard_types() -> Option<String> {
+    const JXA: &str = "ObjC.import('AppKit'); const t = $.NSPasteboard.generalPasteboard.types; \
+        const out = []; for (let i = 0; i < t.count; i++) out.push(ObjC.unwrap(t.objectAtIndex(i))); out.join('\\n')";
+    let out = std::process::Command::new("osascript")
+        .args(["-l", "JavaScript", "-e", JXA])
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+#[tauri::command]
+pub async fn clipboard_concealed() -> CmdResult<bool> {
+    tokio::task::spawn_blocking(os_clipboard_concealed)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn desktop_clipboard_read() -> CmdResult<String> {
     tokio::task::spawn_blocking(os_clipboard_read)

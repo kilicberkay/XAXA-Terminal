@@ -6,6 +6,7 @@
   import { endFileEdit, recordFileEdit } from "../../lib/fileEdits";
   import { t } from "../../lib/i18n.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
+  import { recordClip } from "../../lib/clipboard.svelte";
   import Icon from "../Icon.svelte";
   import { checksBaseline, fileCapabilities, isUnreadable, readCurrent, remoteFs, type FileProtocol } from "./capabilities";
   import { highlightLines, languageOf, type Lang } from "./highlight";
@@ -749,6 +750,10 @@
             dir={textDir}
             disabled={loading}
             onkeydown={onTextareaKeydown}
+            oncopy={(e) => {
+              const el = e.currentTarget;
+              recordClip(el.value.slice(el.selectionStart, el.selectionEnd), "editor", path);
+            }}
             oninput={updateCursor}
             onclick={updateCursor}
             onkeyup={updateCursor}

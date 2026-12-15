@@ -214,5 +214,10 @@
   "settings.clearVersionsTitle": "مسح إصدارات الملفات",
   "settings.clearVersionsBody": "يحذف كل إصدارات الملفات المحفوظة. لن يعود بالإمكان التراجع عن التعديلات السابقة من السجل. لا يمكن التراجع عن ذلك.",
   "settings.clearVersionsConfirm": "مسح",
-  "settings.versionsCleared": "تم مسح إصدارات الملفات"
+  "settings.versionsCleared": "تم مسح إصدارات الملفات",
+  "settings.clipboardHistory": "سجل الحافظة",
+  "settings.clipboardHistoryKeep": "الاحتفاظ بسجل الحافظة",
+  "settings.clipboardHistoryHelp": "يُحفظ النص المنسوخ أو الملصوق في xaxa مشفّرًا على هذا الجهاز: حتى 200 إدخال لمدة 30 يومًا، والمثبتة حتى تزيلها. تُستبعد كلمات المرور والمفاتيح والرموز المميزة والرموز لمرة واحدة؛ ولا يُزامَن أو يُصدَّر أي شيء. إيقافه يُبقي الإدخالات المحفوظة.",
+  "settings.clearClipboard": "مسح سجل الحافظة…",
+  "settings.shortcutClipboardHistory": "سجل الحافظة"
 }

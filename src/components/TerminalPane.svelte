@@ -62,6 +62,7 @@
     paneColor,
     paneConnId,
     paneLabel,
+    paneTarget,
     RECONNECT_TRIES,
     reconnectNow,
     renamePane,
@@ -104,6 +105,7 @@
   import { isRtl, t, t as tr } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
+  import { PASSWORD_PROMPT, recordClip, recordPaste } from "../lib/clipboard.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import { baseName, decide, isSafeName, joinPath, parentPath, type Decision, type Source } from "./fm/util";
   import { launchItems } from "./launchItems";
@@ -311,12 +313,30 @@
     }
   }
 
+  /** Copies to the clipboard and keeps the text in the clipboard history (source: terminal or osc52) */
+  function copyOut(text: string, source: "terminal" | "osc52" = "terminal"): Promise<void> {
+    return navigator.clipboard.writeText(text).then(() => recordClip(text, source, paneTarget(tab, pane)));
+  }
+
   function copy(): void {
     const s = term?.getSelection();
-    if (s) navigator.clipboard.writeText(s).catch((e) => toast(t("terminal.copyFailed", { error: errorText(e) }), "error"));
+    if (s) copyOut(s).catch((e) => toast(t("terminal.copyFailed", { error: errorText(e) }), "error"));
+  }
+
+  /** The text before the cursor on its line */
+  function cursorLine(): string {
+    const b = term?.buffer.active;
+    return b?.getLine(b.baseY + b.cursorY)?.translateToString(true, 0, b.cursorX) ?? "";
+  }
+
+  /** A paste from the OS clipboard goes into the clipboard history, unless the line asks for a password or similar */
+  function notePaste(text: string): void {
+    if (!PASSWORD_PROMPT.test(cursorLine())) recordPaste(text, paneTarget(tab, pane));
   }
 
   let pendingPaste = $state<string | null>(null);
+  /** The text waiting for confirmation came from the OS clipboard (recorded when it is pasted) */
+  let pendingRecord = false;
   /** Broadcast paste with a command that can do damage on every joined server */
   let pasteDanger = $state(false);
   const pasteLines = $derived(pendingPaste ? pendingPaste.replace(/\r?\n$/, "").split(/\r?\n/).length : 0);
@@ -455,6 +475,7 @@
   function confirmPaste(oneLine = false): void {
     const text = pendingPaste;
     pendingPaste = null;
+    if (text && pendingRecord) notePaste(text);
     if (text) pasteText(oneLine ? text.replace(/(\r?\n)+$/, "").replace(/\r?\n/g, " ") : text);
     term?.focus();
   }
@@ -494,8 +515,11 @@
     purple: "bg-purple-500",
   } as const;
 
-  /** Returns true if the text was sent for confirmation (multi-line, or a risky command while broadcasting or on a red/prod pane) */
-  function holdMultiline(text: string): boolean {
+  /**
+   * Returns true if the text was sent for confirmation (multi-line, or a risky command while broadcasting or on a red/prod pane).
+   * record: the text came from the OS clipboard and goes into the clipboard history once pasted.
+   */
+  function holdMultiline(text: string, record = true): boolean {
     // With bracketed paste on (bash 5.1+, fish, zsh, vim, Claude Code…) the program gets the text as one block, lines do not run as commands.
     // Broadcast input and red/production panes always confirm risky or multi-line pastes.
     const broadcast = app.multiExec && pane.joined;
@@ -503,6 +527,7 @@
     const ask = settings.confirmMultilinePaste && !(term?.modes.bracketedPasteMode && !broadcast && !isProd) && /\r?\n/.test(text);
     if (!ask && !pasteDanger) return false;
     pendingPaste = text;
+    pendingRecord = record;
     return true;
   }
 
@@ -518,6 +543,7 @@
       return;
     }
     const held = holdMultiline(text);
+    if (!held && text) notePaste(text);
     if (!held && !text.includes("\x1b")) return;
     e.preventDefault();
     e.stopPropagation();
@@ -535,6 +561,7 @@
     }
     if (text) {
       if (holdMultiline(text)) return;
+      notePaste(text);
       pasteText(text);
       term?.focus();
       return;
@@ -953,7 +980,7 @@
           const bytes = new Uint8Array(raw.length);
           for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
           const text = new TextDecoder().decode(bytes);
-          void navigator.clipboard?.writeText(text).catch(() => {});
+          void copyOut(text, "osc52").catch(() => {});
         } catch {
           // invalid base64 is silently ignored
         }
@@ -1026,6 +1053,11 @@
         reset: () => t.reset(),
         jumpCommand,
         copyLastOutput,
+        paste: (text) => {
+          if (holdMultiline(text, false)) return;
+          pasteText(text);
+          t.focus();
+        },
         hasCommands: () => commands.length > 0,
         // After the output already handed to xterm is processed
         recentText: () => bufferText(t, 65536),
@@ -1171,7 +1203,7 @@
       toast(t("terminal.noCommandOutput"), "info");
       return;
     }
-    navigator.clipboard.writeText(text).catch((e) => toast(t("terminal.copyFailed", { error: errorText(e) }), "error"));
+    copyOut(text).catch((e) => toast(t("terminal.copyFailed", { error: errorText(e) }), "error"));
   }
 
   let offer = $state<{ id: string; upload: boolean } | null>(null);

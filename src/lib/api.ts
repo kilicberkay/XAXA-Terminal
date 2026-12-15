@@ -897,6 +897,25 @@ function outputChannel(onOutput: TermOutput): Channel<ArrayBuffer> {
   return ch;
 }
 
+export type ClipSource = "app" | "terminal" | "osc52" | "paste" | "editor" | "desktop";
+export interface ClipEntry {
+  id: string;
+  text: string;
+  /** Unix time in milliseconds */
+  at: number;
+  source: ClipSource;
+  /** Tab, host or file it came from */
+  target?: string;
+  pinned: boolean;
+}
+/** clear: the unpinned entries; with clearPinned the pinned ones too */
+export interface ClipEdit {
+  remove?: string[];
+  pin?: { id: string; pinned: boolean };
+  clear?: boolean;
+  clearPinned?: boolean;
+}
+
 export const api = {
   // Master vault: while locked, every command that needs profiles, passwords, known_hosts or snippets returns a "vault locked" error
   vaultStatus: () => invoke<VaultStatus>("vault_status"),
@@ -972,6 +991,13 @@ export const api = {
   historyAppend: (events: object[]) => invoke<void>("history_append", { events }),
   /** Also deletes the file versions */
   historyClear: () => invoke<void>("history_clear"),
+  // Clipboard history (device-local, encrypted with the vault key); newest first
+  clipboardGet: () => invoke<ClipEntry[]>("clipboard_get"),
+  /** Oldest first; a text already there moves to the top */
+  clipboardAdd: (entries: ClipEntry[]) => invoke<ClipEntry[]>("clipboard_add", { entries }),
+  clipboardEdit: (edit: ClipEdit) => invoke<ClipEntry[]>("clipboard_edit", { edit }),
+  /** Whether a password manager marked the OS clipboard as concealed; rejects when that cannot be checked */
+  clipboardConcealed: () => invoke<boolean>("clipboard_concealed"),
   // File versions (device-local, encrypted with the vault key)
   versionsPut: (version: FileVersionInput) => invoke<FileVersionMeta>("versions_put", { version }),
   versionsGet: (id: string) => invoke<FileVersion>("versions_get", { id }),

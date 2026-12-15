@@ -89,7 +89,7 @@
   }
 
   function copyDraft() {
-    if (preview) void copyText(preview.draft, t("fmEditor.reviewCopied"));
+    if (preview) void copyText(preview.draft, t("fmEditor.reviewCopied"), "app");
   }
 
   function stop(edit: ExternalEdit) {

@@ -50,6 +50,7 @@
   import HighlightSettings from "./HighlightSettings.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
+  import ClipboardClearDialog from "./ClipboardClearDialog.svelte";
   import Modal from "./Modal.svelte";
   import SecuritySettings from "./security/SecuritySettings.svelte";
 
@@ -135,7 +136,7 @@
       icon: "shield",
       label: () => t("settings.catSecurity"),
       keywords: () =>
-        `${t("settings.catSecurity")} ${t("settings.security")} ${t("security.autoLock")} ${t("security.contentProtection")} ${t("security.khTitle")} ${t("security.changeTitle")} ${t("security.exportTitle")} ${t("security.importTitle")} ${t("security.resetTitle")} ${t("security.remember")} ${t("security.vaultLocation")} vault password lock known hosts remember keychain keyring device sync folder location`,
+        `${t("settings.catSecurity")} ${t("settings.security")} ${t("security.autoLock")} ${t("security.contentProtection")} ${t("security.khTitle")} ${t("security.changeTitle")} ${t("security.exportTitle")} ${t("security.importTitle")} ${t("security.resetTitle")} ${t("security.remember")} ${t("security.vaultLocation")} ${t("settings.clipboardHistory")} ${t("settings.clearClipboard")} vault password lock known hosts remember keychain keyring device sync folder location`,
     },
     {
       id: "shortcuts",
@@ -291,6 +292,8 @@
     }
     await refreshVersions();
   }
+
+  let clearClipboardOpen = $state(false);
 
   // ---- Settings file / reset ----
   let resetOpen = $state(false);
@@ -1153,6 +1156,26 @@
           <h3 id="st-h-sec" class="text-sm font-semibold text-fg-strong">{t("settings.security")}</h3>
           <SecuritySettings />
         </section>
+        <section class="mt-5 space-y-3 border-t border-line pt-5" aria-labelledby="st-h-clip">
+          <h3 id="st-h-clip" class="text-sm font-semibold text-fg-strong">{t("settings.clipboardHistory")}</h3>
+          <div class="flex items-start justify-between gap-4">
+            <div>
+              <label class="text-sm text-fg" for="st-clipboardHistory">{t("settings.clipboardHistoryKeep")}</label>
+              <p id="st-clipboardHistory-help" class="help">{t("settings.clipboardHistoryHelp")}</p>
+            </div>
+            <input
+              id="st-clipboardHistory"
+              type="checkbox"
+              class="switch mt-0.5"
+              role="switch"
+              aria-describedby="st-clipboardHistory-help"
+              bind:checked={settings.clipboardHistory}
+            />
+          </div>
+          <button type="button" class="btn btn-danger-outline btn-sm" onclick={() => (clearClipboardOpen = true)}>
+            <Icon name="trash" size={13} />{t("settings.clearClipboard")}
+          </button>
+        </section>
       {:else if active === "shortcuts"}
         <section class="space-y-4" aria-labelledby="st-h-keys">
           <h3 id="st-h-keys" class="text-sm font-semibold text-fg-strong">{t("settings.shortcuts")}</h3>
@@ -1341,3 +1364,5 @@
   <p class="text-fg-2">{t("settings.clearVersionsBody")}</p>
   {#if versionsText}<p class="mt-2 text-fg-2">{versionsText}</p>{/if}
 </ConfirmDialog>
+
+<ClipboardClearDialog bind:open={clearClipboardOpen} />

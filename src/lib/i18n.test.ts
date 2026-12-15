@@ -141,6 +141,16 @@ describe("dictionary integrity", () => {
     expect(copied).toEqual([]);
   });
 
+  // Clipboard history: every string has a real translation
+  const CLIPBOARD_KEYS = /^(clipboard\.|err\.clipboard\.|settings\.(clipboardHistory\w*|clearClipboard|shortcutClipboardHistory)$|status\.clipboard$)/;
+  it.each(Object.keys(dicts).filter((l) => l !== "en"))("%s: clipboard history strings are translated, not copied from en", (l) => {
+    const keys = Object.keys(en).filter((k) => CLIPBOARD_KEYS.test(k));
+    expect(keys.length).toBeGreaterThanOrEqual(45);
+    // Names that read the same in some languages
+    const same = new Set(["clipboard.sourceTerminal", "clipboard.sourceEditor", "clipboard.sourceApp"]);
+    expect(keys.filter((k) => !same.has(k) && JSON.stringify(dicts[l][k]) === JSON.stringify(en[k]))).toEqual([]);
+  });
+
   // A plural object is either count-invariant ("other" only) or has every CLDR category of its locale;
   // every branch keeps the non-count placeholders and tags of en
   it.each(Object.keys(dicts))("%s: plural objects have the locale's CLDR categories", (l) => {

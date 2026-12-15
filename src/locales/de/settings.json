@@ -210,5 +210,10 @@
   "settings.clearVersionsTitle": "Dateiversionen löschen",
   "settings.clearVersionsBody": "Löscht alle aufbewahrten Dateiversionen. Bisherige Änderungen können dann nicht mehr im Verlauf rückgängig gemacht werden. Das kann nicht rückgängig gemacht werden.",
   "settings.clearVersionsConfirm": "Löschen",
-  "settings.versionsCleared": "Dateiversionen gelöscht"
+  "settings.versionsCleared": "Dateiversionen gelöscht",
+  "settings.clipboardHistory": "Zwischenablage-Verlauf",
+  "settings.clipboardHistoryKeep": "Zwischenablage-Verlauf behalten",
+  "settings.clipboardHistoryHelp": "In xaxa kopierter oder eingefügter Text wird verschlüsselt auf diesem Gerät aufbewahrt: bis zu 200 Einträge für 30 Tage, angeheftete, bis du sie entfernst. Passwörter, Schlüssel, Tokens und Einmalcodes werden ausgelassen; nichts wird synchronisiert oder exportiert. Ausschalten behält die gespeicherten Einträge.",
+  "settings.clearClipboard": "Zwischenablage-Verlauf löschen…",
+  "settings.shortcutClipboardHistory": "Zwischenablage-Verlauf"
 }

@@ -359,6 +359,21 @@ describe("StatusBar", () => {
     expect(drawer.open).toBe("connections");
   });
 
+  it("the Clipboard history toggle sits next to History, names its shortcut and opens its drawer view", async () => {
+    render(StatusBar);
+    const history = screen.getByRole("button", { name: "History" });
+    const clip = screen.getByRole("button", { name: "Clipboard history" });
+    expect(history.nextElementSibling).toBe(clip);
+    expect(clip.getAttribute("title")).toBe("Clipboard history (Ctrl+Alt+Shift+V)");
+    expect(clip.getAttribute("aria-keyshortcuts")).toBe("Control+Alt+Shift+V Meta+Alt+Shift+V");
+    expect(clip.getAttribute("aria-controls")).toBe("app-drawer");
+    await fireEvent.click(clip);
+    expect(drawer.open).toBe("clipboard");
+    expect(clip.getAttribute("aria-expanded")).toBe("true");
+    await fireEvent.click(clip);
+    expect(drawer.open).toBeNull();
+  });
+
   it("the transfer summary is a button that opens the transfer list", async () => {
     transfers.push(job({ status: "running", total: 100, done: 50 }));
     render(StatusBar);

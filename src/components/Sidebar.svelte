@@ -482,7 +482,7 @@
       .concat("\n");
   }
 
-  const copy = (text: string) => copyText(text, t("sidebar.copied"));
+  const copy = (text: string, target?: string) => copyText(text, t("sidebar.copied"), "app", target);
 
   const openEach = (list: Profile[]): void => list.forEach((p) => void openProfile(p, "ssh"));
 
@@ -804,7 +804,7 @@
         ]
       : [];
     const sshItems: MenuItem[] = isSshProfile(p)
-      ? [{ icon: "copy", label: t("sidebar.copySshCommand"), run: () => void copy(sshCommand(p)) }]
+      ? [{ icon: "copy", label: t("sidebar.copySshCommand"), run: () => void copy(sshCommand(p), p.name) }]
       : [];
     menu = {
       x,
@@ -818,7 +818,7 @@
         favItem,
         colorItem,
         ...sshItems,
-        { icon: "copy", label: t("sidebar.copyHost"), run: () => void copy(p.host) },
+        { icon: "copy", label: t("sidebar.copyHost"), run: () => void copy(p.host, p.name) },
         ...groupItems,
         { icon: "trash", label: t("common.delete"), danger: true, sep: true, run: () => askDelete([p]) },
       ],

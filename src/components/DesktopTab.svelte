@@ -57,6 +57,7 @@
   import { desktopWheelSpeed, settings } from "../lib/settings.svelte";
   import { moveTabToWindow } from "../lib/tabWindows.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
+  import { recordClip } from "../lib/clipboard.svelte";
   import {
     decodeVncFrame,
     yuvPlanesToRgba,
@@ -1259,12 +1260,13 @@
     const listenClipboard = isRdp ? onRdpClipboard : onVncClipboard;
     track(listenClipboard((e) => {
       if (!e.text || !clipboardSync || !canSendClipboard(e.connId)) return;
+      const written = () => recordClip(e.text, "desktop", tab.title);
       const writeNative = () => {
         if (!disposed && clipboardSync && canSendClipboard(e.connId)) {
-          void api.desktopClipboardWrite(e.text).catch(() => {});
+          void api.desktopClipboardWrite(e.text).then(written, () => {});
         }
       };
-      if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(e.text).catch(writeNative);
+      if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(e.text).then(written, writeNative);
       else writeNative();
     }));
 

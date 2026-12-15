@@ -37,5 +37,6 @@
   "status.multiExecOff": "Çoklu komutu kapat",
   "status.multiExecOffShort": "Kapat",
   "status.broadcastAllShort": "Tümü",
-  "status.broadcastNoneShort": "Hiçbiri"
+  "status.broadcastNoneShort": "Hiçbiri",
+  "status.clipboard": "Pano geçmişi"
 }
