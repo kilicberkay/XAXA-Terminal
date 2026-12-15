@@ -7,6 +7,8 @@
   "overwrite.resume": "Докачать",
   "overwrite.resumeHelp": "Продолжает прерванную передачу, если файл назначения меньше",
   "overwrite.newer": "Если новее",
+  "overwrite.size": "Если размер другой",
+  "overwrite.sizeOrNewer": "Если размер другой или новее",
   "overwrite.folderMerge": "Папки объединяются; ваш выбор применяется к каждому файлу с тем же именем внутри.",
   "overwrite.badgeNewer": "Новее",
   "overwrite.badgeLarger": "Больше",

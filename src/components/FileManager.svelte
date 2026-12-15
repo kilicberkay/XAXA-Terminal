@@ -28,14 +28,19 @@
     return result;
   }
 
-  import { canResume, decide, type Decision, type Source, isSafeName, isWinPath, joinPath, caseInsensitiveLocal } from "./fm/util";
+  import { canResume, decide, type Decision, type Source, isSafeName, isWinPath, joinPath, caseInsensitiveLocal, excludeMatcher } from "./fm/util";
 
   type MirrorRow = { action: "mkdir" | "copy" | "delete" | "skip"; from: string; to: string; src?: FileEntry; dst?: FileEntry; etag?: string };
   type Listing = (path: string, metadata?: (free: number | null, used: number | null, tags: Record<string, string>) => void) => Promise<FileEntry[]>;
 
+  /** Last exclude mask of each connection's sync preview, for this app run only */
+  const mirrorMasks = new Map<string, string>();
+
+  /** exclude: names matching this mask (excludeMatcher) are neither copied nor deleted; an excluded folder is not entered */
   export async function mirrorPlan(local: string, remote: string, upload: boolean, mode: CompareMode,
-    readLocal: Listing, readRemote: Listing, cancelled: () => boolean): Promise<MirrorRow[]> {
+    readLocal: Listing, readRemote: Listing, cancelled: () => boolean, exclude = ""): Promise<MirrorRow[]> {
     const rows: MirrorRow[] = [];
+    const excluded = excludeMatcher(exclude);
     const fold = (name: string) => caseInsensitiveLocal(local) ? name.normalize().toLowerCase() : name;
     const index = (items: FileEntry[]) => {
       const entries = new Map<string, FileEntry>();
@@ -60,6 +65,7 @@
       for (const key of [...new Set([...src.keys(), ...dst.keys()])].sort()) {
         if (cancelled() || rows.length >= 50000) throw "err.fs.invalidPath";
         const a = src.get(key), b = dst.get(key);
+        if (excluded((a ?? b)!.name)) continue;
         const left = joinPath(from, (a ?? b)!.name), right = joinPath(to, (b ?? a)!.name);
         const row = { from: left, to: right, src: a, dst: b };
         if ((a && b && a.kind !== b.kind) || [a,b].some((e) => e && e.kind !== "file" && e.kind !== "dir")) {
@@ -512,7 +518,7 @@
       joinPath(targetDir, baseName(job.to)) === job.to,
     ).map((job) => fold(baseName(job.to))));
     for (const name of reserved) taken.add(name);
-    const rule = settings.overwritePolicy;
+    const rule = direction === "download" ? settings.overwriteDownload : settings.overwriteUpload;
     // S3/WebDAV cannot continue a partial target: a "Resume" rule there asks instead of silently overwriting or skipping
     let all: Exclude<OverwritePolicy, "ask"> | null = rule === "ask" || (rule === "resume" && !caps.canPause) ? null : rule;
     // An "apply to all" answer in this batch also answers the items that must always be asked about
@@ -923,6 +929,7 @@
   let mirrorUpload = $state(true);
   let mirrorDelete = $state(false);
   let mirrorRows = $state.raw<MirrorRow[]>([]);
+  let mirrorExclude = $state(untrack(() => mirrorMasks.get(connId) ?? ""));
   let mirrorError = $state("");
   let mirrorGeneration = 0;
   const copyRows = $derived(mirrorRows.filter((r) => r.action === "copy" || r.action === "mkdir"));
@@ -930,7 +937,7 @@
   const canDelete = $derived(protocol === "sftp" && !mirrorRows.some((r) => r.action === "skip") &&
     !copyRows.length && extraRows.length > 0 && !mirrorBlocked(connId));
   const scan = (generation: number) => mirrorPlan(localPath, remotePath, mirrorUpload, compareBy,
-    (path) => api.fsList(path, true), rfs.list, () => destroyed || !mirrorOpen || generation !== mirrorGeneration);
+    (path) => api.fsList(path, true), rfs.list, () => destroyed || !mirrorOpen || generation !== mirrorGeneration, mirrorExclude);
 
   async function previewMirror(upload: boolean) {
     const generation = ++mirrorGeneration;
@@ -1302,6 +1309,8 @@
       onclick={() => answer("resume")}>{t("overwrite.resume")}</button
     >
     <button type="button" class="btn" onclick={() => answer("newer")}>{t("overwrite.newer")}</button>
+    <button type="button" class="btn" onclick={() => answer("size")}>{t("overwrite.size")}</button>
+    <button type="button" class="btn" onclick={() => answer("sizeOrNewer")}>{t("overwrite.sizeOrNewer")}</button>
     <button type="button" class="btn btn-danger" onclick={() => answer("overwrite")}>{t("fm.overwrite")}</button>
   {/snippet}
 </Modal>
@@ -1367,6 +1376,11 @@
     {/each}
     <button type="button" class="btn btn-sm" disabled={mirrorBusy} onclick={() => previewMirror(mirrorUpload)}>{t("fm.refresh")}</button>
   </div>
+  <label class="label mt-3" for="fm-mirror-exclude">{t("fm.mirrorExclude")}</label>
+  <input id="fm-mirror-exclude" class="field font-mono text-xs" dir="ltr" spellcheck="false" autocomplete="off"
+    placeholder="*.log, node_modules" aria-describedby="fm-mirror-exclude-help" disabled={mirrorBusy} bind:value={mirrorExclude}
+    onchange={() => { mirrorMasks.set(connId, mirrorExclude); void previewMirror(mirrorUpload); }} />
+  <p id="fm-mirror-exclude-help" class="help">{t("fm.mirrorExcludeHelp")}</p>
   <p class="my-2 break-all font-mono text-xs" dir="ltr">{mirrorUpload ? localPath : remotePath} → {mirrorUpload ? remotePath : localPath}</p>
   {#if mirrorBusy}<p role="status">{t("common.loading")}</p>{/if}
   {#if mirrorError}<p role="alert" class="field-error">{mirrorError}</p>

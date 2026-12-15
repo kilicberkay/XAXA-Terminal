@@ -227,5 +227,23 @@
   "fm.moveSourceKept": "“{name}” no se eliminó: algunos elementos no se movieron (consulta Transferencias).",
   "fm.bookmarkThis": "Añadir estas carpetas a marcadores",
   "fm.bookmarkRemoveCurrent": "Quitar el marcador de estas carpetas",
-  "fm.bookmarkRemoved": "Marcador eliminado: {name}"
+  "fm.bookmarkRemoved": "Marcador eliminado: {name}",
+  "fm.copyingProgress": "Copiando… {done}/{count}",
+  "fm.copyStop": "Detener copia",
+  "fm.copyStopTitle": "Detener tras el elemento que se está copiando",
+  "fm.movingProgress": "Moviendo… {done}/{count}",
+  "fm.moveStop": "Detener movimiento",
+  "fm.moveStopTitle": "Detener tras el elemento que se está moviendo",
+  "fm.deletedCount": {
+    "one": "{count} elemento eliminado",
+    "many": "{count} de elementos eliminados",
+    "other": "{count} elementos eliminados"
+  },
+  "fm.copiedCount": {
+    "one": "{count} elemento copiado",
+    "many": "{count} de elementos copiados",
+    "other": "{count} elementos copiados"
+  },
+  "fm.mirrorExclude": "Excluir",
+  "fm.mirrorExcludeHelp": "Nombres que se omiten, separados por comas o espacios. * y ? equivalen a cualquier carácter; el resto del texto coincide con parte del nombre. Los elementos excluidos no se copian ni se eliminan."
 }

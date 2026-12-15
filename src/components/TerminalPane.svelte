@@ -417,7 +417,7 @@
     ).map((job) => baseName(job.to)));
     const taken = new Set([...existing.keys(), ...reserved]);
     // Same-name items follow the file manager's overwrite rule (ask by default) instead of being replaced
-    let all: Exclude<OverwritePolicy, "ask"> | null = settings.overwritePolicy === "ask" ? null : settings.overwritePolicy;
+    let all: Exclude<OverwritePolicy, "ask"> | null = settings.overwriteUpload === "ask" ? null : settings.overwriteUpload;
     const jobs: { from: string; name: string; resume: boolean; policy?: FolderPolicy }[] = [];
     for (const localPath of paths) {
       const name = baseName(localPath);

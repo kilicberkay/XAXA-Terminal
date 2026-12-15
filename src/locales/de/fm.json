@@ -214,5 +214,21 @@
   "fm.moveSourceKept": "„{name}“ wurde nicht entfernt: Einige Elemente wurden nicht verschoben (siehe Übertragungen).",
   "fm.bookmarkThis": "Lesezeichen für diese Ordner",
   "fm.bookmarkRemoveCurrent": "Lesezeichen für diese Ordner entfernen",
-  "fm.bookmarkRemoved": "Lesezeichen entfernt: {name}"
+  "fm.bookmarkRemoved": "Lesezeichen entfernt: {name}",
+  "fm.copyingProgress": "Wird kopiert … {done}/{count}",
+  "fm.copyStop": "Kopieren stoppen",
+  "fm.copyStopTitle": "Nach dem gerade kopierten Element anhalten",
+  "fm.movingProgress": "Wird verschoben … {done}/{count}",
+  "fm.moveStop": "Verschieben stoppen",
+  "fm.moveStopTitle": "Nach dem gerade verschobenen Element anhalten",
+  "fm.deletedCount": {
+    "one": "{count} Element gelöscht",
+    "other": "{count} Elemente gelöscht"
+  },
+  "fm.copiedCount": {
+    "one": "{count} Element kopiert",
+    "other": "{count} Elemente kopiert"
+  },
+  "fm.mirrorExclude": "Ausschließen",
+  "fm.mirrorExcludeHelp": "Auszulassende Namen, durch Kommas oder Leerzeichen getrennt. * und ? stehen für beliebige Zeichen; anderer Text passt auf einen Teil des Namens. Ausgeschlossene Elemente werden weder kopiert noch gelöscht."
 }

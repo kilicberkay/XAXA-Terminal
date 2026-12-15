@@ -2636,7 +2636,10 @@ async fn download<T: TokioTlsStream + Send>(
     for f in &files {
         let write = match tokio::fs::symlink_metadata(&f.local).await {
             Ok(m) if m.is_dir() => false,
-            Ok(m) => policy.writes(f.mtime, Some(local_mtime(&m))),
+            Ok(m) => policy.writes(
+                (f.mtime, Some(f.size)),
+                Some((local_mtime(&m), Some(m.len()))),
+            ),
             Err(_) => true,
         };
         if write {
@@ -2891,7 +2894,7 @@ async fn upload<T: TokioTlsStream + Send>(
         let write = match existing {
             _ if resumed => true,
             Some(e) if e.kind == EntryKind::Dir => false,
-            Some(e) => policy.writes(f.mtime, Some(e.mtime)),
+            Some(e) => policy.writes((f.mtime, Some(f.size)), Some((e.mtime, Some(e.size)))),
             None => true,
         };
         if !write {
@@ -3675,15 +3678,22 @@ mod tests {
     #[test]
     fn conflict_policy_per_file() {
         // FTP passes i64 times; the shared rule is generic over the time type.
-        let t = |v: i64| Some(v);
-        assert!(FolderPolicy::Overwrite.writes(None, Some(t(5))));
-        assert!(!FolderPolicy::Skip.writes(t(9), Some(t(5))));
-        assert!(FolderPolicy::Newer.writes(t(9), Some(t(5))));
-        assert!(!FolderPolicy::Newer.writes(t(5), Some(t(5))));
-        assert!(!FolderPolicy::Newer.writes(None, Some(t(5))));
-        assert!(!FolderPolicy::Newer.writes(t(9), Some(None)));
+        let t = |v: i64, size: u64| (Some(v), Some(size));
+        assert!(FolderPolicy::Overwrite.writes((None, None), Some(t(5, 1))));
+        assert!(!FolderPolicy::Skip.writes(t(9, 1), Some(t(5, 2))));
+        assert!(FolderPolicy::Newer.writes(t(9, 1), Some(t(5, 1))));
+        assert!(!FolderPolicy::Newer.writes(t(5, 1), Some(t(5, 2))));
+        assert!(!FolderPolicy::Newer.writes((None, Some(1)), Some(t(5, 1))));
+        assert!(!FolderPolicy::Newer.writes(t(9, 1), Some((None, Some(1)))));
+        assert!(FolderPolicy::Size.writes(t(1, 2), Some(t(5, 1))));
+        assert!(!FolderPolicy::Size.writes(t(9, 1), Some(t(5, 1))));
+        assert!(FolderPolicy::SizeOrNewer.writes(t(9, 1), Some(t(5, 1))));
+        assert!(FolderPolicy::SizeOrNewer.writes(t(1, 2), Some(t(5, 1))));
+        assert!(!FolderPolicy::SizeOrNewer.writes(t(5, 1), Some(t(5, 1))));
         let p: FolderPolicy = serde_json::from_value(serde_json::json!("newer")).unwrap();
         assert_eq!(p, FolderPolicy::Newer);
+        let p: FolderPolicy = serde_json::from_value(serde_json::json!("sizeOrNewer")).unwrap();
+        assert_eq!(p, FolderPolicy::SizeOrNewer);
         assert_eq!(FolderPolicy::default(), FolderPolicy::Overwrite);
     }
 

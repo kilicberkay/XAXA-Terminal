@@ -5,7 +5,7 @@ import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { canPause } from "../components/fm/capabilities";
 import { caseInsensitiveLocal, isWinPath, joinPath } from "../components/fm/util";
-import { api, onTransferProgress, onTransferScan, type FtpConflict } from "./api";
+import { api, FOLDER_POLICIES, onTransferProgress, onTransferScan, type FtpConflict } from "./api";
 import { app } from "./app.svelte";
 import { t as tr } from "./i18n.svelte";
 import { connLabel, record as recordHistory } from "./history.svelte";
@@ -115,7 +115,7 @@ export function readPending(raw: string | null): PendingTransfer[] {
       && ["ftp", "sftp", "webdav", "s3"].includes(x.protocol)
       && (x.direction === "upload" || x.direction === "download"
         || (x.direction === "remote" && x.protocol === "sftp" && typeof x.target === "string"))
-      && (x.policy === undefined || ["overwrite", "skip", "newer"].includes(x.policy))
+      && (x.policy === undefined || FOLDER_POLICIES.includes(x.policy))
       && (x.preserveLinks === undefined || typeof x.preserveLinks === "boolean")
       && (x.etag === undefined || typeof x.etag === "string"));
   } catch {

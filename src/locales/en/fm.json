@@ -214,5 +214,21 @@
   "fm.moveSourceKept": "“{name}” was not removed: some items were not moved (see Transfers).",
   "fm.bookmarkThis": "Bookmark these folders",
   "fm.bookmarkRemoveCurrent": "Remove the bookmark for these folders",
-  "fm.bookmarkRemoved": "Bookmark removed: {name}"
+  "fm.bookmarkRemoved": "Bookmark removed: {name}",
+  "fm.copyingProgress": "Copying… {done}/{count}",
+  "fm.copyStop": "Stop copying",
+  "fm.copyStopTitle": "Stop after the item being copied now",
+  "fm.movingProgress": "Moving… {done}/{count}",
+  "fm.moveStop": "Stop moving",
+  "fm.moveStopTitle": "Stop after the item being moved now",
+  "fm.deletedCount": {
+    "one": "Deleted {count} item",
+    "other": "Deleted {count} items"
+  },
+  "fm.copiedCount": {
+    "one": "Copied {count} item",
+    "other": "Copied {count} items"
+  },
+  "fm.mirrorExclude": "Exclude",
+  "fm.mirrorExcludeHelp": "Names to leave out, separated by commas or spaces. * and ? match any characters; other text matches part of a name. Excluded items are neither copied nor deleted."
 }

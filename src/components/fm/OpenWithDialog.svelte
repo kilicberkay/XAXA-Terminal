@@ -2,7 +2,6 @@
   import { t } from "../../lib/i18n.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
-  import type { FileProtocol } from "./capabilities";
 
   let {
     open = $bindable(false),
@@ -12,9 +11,6 @@
     open?: boolean;
     /** File name shown in the dialog */
     name: string;
-    /** Unused: every protocol edits externally. FilePane still passes them; drop them with its call site. */
-    protocol?: FileProtocol;
-    canExternal?: boolean;
     /** remember: write the choice to the remoteOpenWith setting */
     onchoose: (how: "internal" | "external", remember: boolean) => void;
   } = $props();

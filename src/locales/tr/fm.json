@@ -203,5 +203,19 @@
   "fm.moveSourceKept": "“{name}” silinmedi: bazı öğeler taşınamadı (Aktarımlar'a bak).",
   "fm.bookmarkThis": "Bu klasörleri yer imlerine ekle",
   "fm.bookmarkRemoveCurrent": "Bu klasörlerin yer imini kaldır",
-  "fm.bookmarkRemoved": "Yer imi kaldırıldı: {name}"
+  "fm.bookmarkRemoved": "Yer imi kaldırıldı: {name}",
+  "fm.copyingProgress": "Kopyalanıyor… {done}/{count}",
+  "fm.copyStop": "Kopyalamayı durdur",
+  "fm.copyStopTitle": "Şu an kopyalanan öğeden sonra durdur",
+  "fm.movingProgress": "Taşınıyor… {done}/{count}",
+  "fm.moveStop": "Taşımayı durdur",
+  "fm.moveStopTitle": "Şu an taşınan öğeden sonra durdur",
+  "fm.deletedCount": {
+    "other": "{count} öğe silindi"
+  },
+  "fm.copiedCount": {
+    "other": "{count} öğe kopyalandı"
+  },
+  "fm.mirrorExclude": "Hariç tut",
+  "fm.mirrorExcludeHelp": "Atlanacak adlar, virgül veya boşlukla ayrılır. * ve ? herhangi bir karakterle eşleşir; diğer metinler adın bir kısmıyla eşleşir. Hariç tutulan öğeler ne kopyalanır ne silinir."
 }

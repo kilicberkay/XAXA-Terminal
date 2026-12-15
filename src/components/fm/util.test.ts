@@ -5,6 +5,8 @@ import {
   restoreEol,
   toLf,
   extOf,
+  decide,
+  excludeMatcher,
   nameMatcher,
   crumbStart,
   formatSize,
@@ -144,10 +146,39 @@ describe("nameMatcher / extOf", () => {
     expect(nameMatcher("  ")("anything")).toBe(true);
   });
 
+  it("exclude mask: patterns separated by commas or spaces; an empty mask excludes nothing", () => {
+    const names = ["app.log", "node_modules", ".git", "src", "Thumbs.db"];
+    expect(names.filter(excludeMatcher("*.log, node_modules .git"))).toEqual(["app.log", "node_modules", ".git"]);
+    expect(names.filter(excludeMatcher("thumbs,,"))).toEqual(["Thumbs.db"]);
+    expect(names.filter(excludeMatcher(" , "))).toEqual([]);
+  });
+
   it("extension: last part, lowercased; none for folders and dotfiles", () => {
     expect(extOf({ name: "a.tar.GZ", kind: "file" })).toBe("gz");
     expect(extOf({ name: ".bashrc", kind: "file" })).toBe("");
     expect(extOf({ name: "v1.2", kind: "dir" })).toBe("");
     expect(extOf({ name: "Makefile", kind: "file" })).toBe("");
+  });
+});
+
+describe("decide: size rules", () => {
+  const dst = { name: "a.txt", path: "/t/a.txt", kind: "file", size: 10, mtime: 100, perms: null } as const;
+  const src = (size: number | undefined, mtime: number | undefined, kind: "file" | "dir" = "file") => ({ name: "a.txt", path: "/s/a.txt", kind, size, mtime });
+  const none = new Set<string>();
+  const write = { action: "write", name: "a.txt", resume: false };
+
+  it("'size' overwrites only when both sizes are known and differ, whatever the dates", () => {
+    expect(decide("size", src(11, 50), dst, none)).toEqual(write);
+    expect(decide("size", src(10, 200), dst, none)).toEqual({ action: "skip" });
+    expect(decide("size", src(undefined, 200), dst, none)).toEqual({ action: "skip" });
+    expect(decide("size", src(0, 200, "dir"), dst, none)).toEqual({ action: "skip" });
+    expect(decide("size", src(3, 200), { ...dst, kind: "dir" }, none)).toEqual({ action: "skip" });
+  });
+
+  it("'sizeOrNewer' overwrites when the sizes differ or the source is strictly newer", () => {
+    expect(decide("sizeOrNewer", src(11, 50), dst, none)).toEqual(write);
+    expect(decide("sizeOrNewer", src(10, 101), dst, none)).toEqual(write);
+    expect(decide("sizeOrNewer", src(10, 100), dst, none)).toEqual({ action: "skip" });
+    expect(decide("sizeOrNewer", src(undefined, undefined), dst, none)).toEqual({ action: "skip" });
   });
 });

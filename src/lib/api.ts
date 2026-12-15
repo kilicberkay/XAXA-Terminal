@@ -256,7 +256,8 @@ export interface ConnectRequest {
 }
 
 /** Rule applied to a file that already exists at the target in an FTP folder transfer */
-export type FtpConflict = "overwrite" | "newer" | "skip";
+export type FtpConflict = "overwrite" | "newer" | "size" | "sizeOrNewer" | "skip";
+export const FOLDER_POLICIES: FtpConflict[] = ["overwrite", "newer", "size", "sizeOrNewer", "skip"];
 
 export interface FtpConnectRequest {
   host: string;

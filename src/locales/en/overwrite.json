@@ -7,6 +7,8 @@
   "overwrite.resume": "Resume",
   "overwrite.resumeHelp": "Continues an interrupted transfer when the target is smaller",
   "overwrite.newer": "If newer",
+  "overwrite.size": "If size differs",
+  "overwrite.sizeOrNewer": "If size differs or newer",
   "overwrite.folderMerge": "Folders are merged; your choice applies to every file with the same name inside.",
   "overwrite.badgeNewer": "Newer",
   "overwrite.badgeLarger": "Larger",

@@ -1625,7 +1625,7 @@ describe("TerminalPane — dropping files onto an SSH terminal", () => {
   afterEach(() => {
     osDrop.tauri = false;
     osDrop.cb = null;
-    settings.overwritePolicy = "ask";
+    settings.overwriteUpload = "ask";
   });
 
   it("asks before replacing a same-name remote file; Skip keeps it, Overwrite replaces it", async () => {
@@ -1645,19 +1645,19 @@ describe("TerminalPane — dropping files onto an SSH terminal", () => {
 
   it("follows the overwrite rule without asking: rename writes under a new name, skip uploads nothing", async () => {
     const { drop, uploads } = await mountDrop();
-    settings.overwritePolicy = "rename";
+    settings.overwriteUpload = "rename";
     await drop(["/home/alice/a.txt"]);
     expect(screen.queryByRole("dialog", { name: "File already exists" })).toBeNull();
     expect(uploads()).toEqual([["/home/alice/a.txt", "/srv/a (1).txt"]]);
 
-    settings.overwritePolicy = "skip";
+    settings.overwriteUpload = "skip";
     await drop(["/home/alice/a.txt"]);
     expect(uploads()).toHaveLength(1);
   });
 
   it("a renamed item reserves its new name: a dropped item with that name is renamed too", async () => {
     const { drop, uploads } = await mountDrop();
-    settings.overwritePolicy = "rename";
+    settings.overwriteUpload = "rename";
     await drop(["/home/alice/a.txt", "/home/alice/a (1).txt"]);
     expect(uploads()).toEqual([
       ["/home/alice/a.txt", "/srv/a (1).txt"],

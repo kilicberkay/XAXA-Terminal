@@ -7,6 +7,8 @@
   "overwrite.resume": "Sürdür",
   "overwrite.resumeHelp": "Hedef daha küçükse yarım kalan aktarımı sürdürür",
   "overwrite.newer": "Daha yeniyse",
+  "overwrite.size": "Boyut farklıysa",
+  "overwrite.sizeOrNewer": "Boyut farklı veya daha yeniyse",
   "overwrite.folderMerge": "Klasörler birleştirilir; seçimin klasördeki aynı adlı her dosyaya uygulanır.",
   "overwrite.badgeNewer": "Daha yeni",
   "overwrite.badgeLarger": "Daha büyük",

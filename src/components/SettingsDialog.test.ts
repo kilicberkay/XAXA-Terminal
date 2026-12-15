@@ -265,11 +265,13 @@ describe("SettingsDialog", () => {
     await fireEvent.change(num("Download limit (KiB/s)"), { target: { value: "512" } });
     await fireEvent.change(num("Upload limit (KiB/s)"), { target: { value: "-3" } });
     expect([settings.limitDownKBps, settings.limitUpKBps]).toEqual([512, 0]);
-    const sel = screen.getByLabelText("If the target already exists") as HTMLSelectElement;
-    expect(sel.value).toBe("ask");
-    await fireEvent.change(sel, { target: { value: "newer" } });
-    expect(settings.overwritePolicy).toBe("newer");
-    expect([...sel.options].map((o) => o.value)).toEqual(["ask", "overwrite", "newer", "resume", "rename", "skip"]);
+    const down = screen.getByLabelText("Downloads: if the target already exists") as HTMLSelectElement;
+    const up = screen.getByLabelText("Uploads: if the target already exists") as HTMLSelectElement;
+    expect([down.value, up.value]).toEqual(["ask", "ask"]);
+    await fireEvent.change(down, { target: { value: "newer" } });
+    await fireEvent.change(up, { target: { value: "size" } });
+    expect([settings.overwriteDownload, settings.overwriteUpload]).toEqual(["newer", "size"]);
+    expect([...up.options].map((o) => o.value)).toEqual(["ask", "overwrite", "newer", "size", "sizeOrNewer", "resume", "rename", "skip"]);
     expect(sw("Confirm before transferring").checked).toBe(true);
     await fireEvent.click(sw("Confirm before transferring"));
     expect(settings.confirmTransfer).toBe(false);

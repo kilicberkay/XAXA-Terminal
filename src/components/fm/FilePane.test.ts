@@ -3,6 +3,7 @@ import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileEntry } from "../../lib/api";
 import { app } from "../../lib/app.svelte";
+import { settings } from "../../lib/settings.svelte";
 import { toasts } from "../../lib/toast.svelte";
 import { transfers } from "../../lib/transfers.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "../test-utils";
@@ -1482,7 +1483,8 @@ describe("FilePane: cut / copy / paste", () => {
     await flush();
     await key("v", { ctrlKey: true });
     await flush();
-    expect(toastMessages()).toEqual(["A folder can't be moved into itself."]);
+    // Two local copies get one short success toast
+    expect(toastMessages()).toEqual(["Copied 2 items", "A folder can't be moved into itself."]);
     await fireEvent.click(screen.getByRole("button", { name: "Up" }));
     await flush();
     await fireEvent.click(row("x.txt"));
@@ -1512,6 +1514,32 @@ describe("FilePane: cut / copy / paste", () => {
     await flush();
     expect(onconflict).toHaveBeenCalledWith(expect.objectContaining({ name: "README" }), expect.objectContaining({ name: "Readme" }), 0);
     expect(ipc.argsOf("fs_copy")).toEqual([{ from: "C:\\h\\README", to: "C:\\h\\d\\README (1)" }]);
+  });
+
+  it("a local paste follows the download rule: 'If size differs' copies only the files whose size changed", async () => {
+    settings.overwriteDownload = "size";
+    settings.overwriteUpload = "overwrite";
+    const local: Record<string, FileEntry[]> = {
+      "/h": [ent("/h", "d", "dir"), ent("/h", "same.txt", "file", 5), ent("/h", "grown.txt", "file", 9)],
+      "/h/d": [ent("/h/d", "same.txt", "file", 5), ent("/h/d", "grown.txt", "file", 7)],
+    };
+    const ipc = mockApi({ fs_home: () => "/h", fs_list: lister(local), fs_copy: () => {}, fs_remove: () => {} });
+    const onconflict = vi.fn();
+    try {
+      render(FilePane, { side: "local", connId: "c1", onconflict });
+      await flush();
+      await fireEvent.click(row("same.txt"));
+      await fireEvent.click(row("grown.txt"), { ctrlKey: true });
+      await key("c", { ctrlKey: true });
+      await fireEvent.dblClick(row("d"));
+      await flush();
+      await key("v", { ctrlKey: true });
+      await flush();
+      expect(onconflict).not.toHaveBeenCalled();
+      expect(ipc.argsOf("fs_copy")).toEqual([{ from: "/h/grown.txt", to: "/h/d/grown.txt" }]);
+    } finally {
+      settings.overwriteDownload = settings.overwriteUpload = "ask";
+    }
   });
 
   it("dragging onto a folder moves in the local pane too", async () => {
@@ -1830,6 +1858,64 @@ describe("FilePane: delete progress, rename errors and archive status", () => {
     await flush();
     expect(ipc.argsOf("sftp_remove")).toHaveLength(1);
     expect(screen.queryByText(/Deleting…/)).toBeNull();
+  });
+
+  it("a permanent delete of several items ends with one success toast; a single item stays silent", async () => {
+    await remote({}, { sftp_remove: () => {} });
+    await fireEvent.click(row("a.txt"));
+    await fireEvent.click(row("b.log"), { ctrlKey: true });
+    await key("Delete");
+    await fireEvent.click(screen.getByRole("button", { name: "Delete 2 items" }));
+    await flush();
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([["success", "Deleted 2 items"]]);
+    toasts.splice(0);
+    await fireEvent.click(row("link"));
+    await key("Delete");
+    await fireEvent.click(screen.getByRole("button", { name: "Delete 1 item" }));
+    await flush();
+    expect(toasts).toEqual([]);
+  });
+
+  it("a failed item in a bulk delete gives only the failure toast", async () => {
+    await remote({}, { sftp_remove: ({ path }: Record<string, unknown>) => {
+      if (path === "/home/u/a.txt") throw "Permission denied";
+    } });
+    await fireEvent.click(row("a.txt"));
+    await fireEvent.click(row("b.log"), { ctrlKey: true });
+    await fireEvent.click(row("link"), { ctrlKey: true });
+    await key("Delete");
+    await fireEvent.click(screen.getByRole("button", { name: "Delete 3 items" }));
+    await flush();
+    expect(toasts.map((t) => t.kind)).toEqual(["error"]);
+  });
+
+  it.each([
+    ["copy", "c", "fs_copy", "Copying… 0/2", "Stop copying"],
+    ["move", "x", "fs_rename", "Moving… 0/2", "Stop moving"],
+  ])("a local %s shows progress; Stop skips the items not started yet", async (_, cut, cmd, progress, stop) => {
+    const local: Record<string, FileEntry[]> = {
+      "/h": [ent("/h", "big", "dir"), ent("/h", "x.txt", "file"), ent("/h", "d", "dir")],
+      "/h/d": [],
+    };
+    let finish!: () => void;
+    const ipc = mockApi({ fs_home: () => "/h", fs_list: lister(local), [cmd]: () => new Promise<void>((r) => (finish = r)) });
+    render(FilePane, { side: "local", connId: "c1" });
+    await flush();
+    await fireEvent.click(row("big"));
+    await fireEvent.click(row("x.txt"), { ctrlKey: true });
+    await key(cut, { ctrlKey: true });
+    await fireEvent.dblClick(row("d"));
+    await flush();
+    await key("v", { ctrlKey: true });
+    await flush();
+    expect(screen.getByText(progress)).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: stop }));
+    finish();
+    await flush();
+    expect(ipc.argsOf(cmd).map((a) => a.from)).toEqual(["/h/big"]);
+    expect(screen.queryByText(progress.slice(0, -4))).toBeNull();
+    // A stopped operation that finished one item needs no success toast
+    expect(toasts).toEqual([]);
   });
 
   it("a rename the server refuses opens the box again with the typed name and the error", async () => {

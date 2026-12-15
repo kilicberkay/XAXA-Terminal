@@ -17,5 +17,8 @@
   "fmChmod.groupId": "组 ID (gid)",
   "fmChmod.ownerFtp": "FTP 无法更改所有者或组。",
   "fmChmod.ownerInvalid": "请输入 0 到 4294967294 之间的数字，或留空。",
-  "fmChmod.ownerHelp": "数字 ID。留空则保留当前所有者或组。"
+  "fmChmod.ownerHelp": "数字 ID。留空则保留当前所有者或组。",
+  "fmChmod.changedCount": {
+    "other": "已更新 {count} 个项目的权限"
+  }
 }

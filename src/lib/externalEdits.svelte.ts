@@ -1,12 +1,10 @@
 // Remote files open in an external editor: status comes from the external-edit event; removed from the list on "closed".
 import { api, onExternalEdit, type ExternalEditEvent, type ExternalEditStatus } from "./api";
-import { getProtocolMeta } from "./protocols";
 import { settings } from "./settings.svelte";
 import { t } from "./i18n.svelte";
 import { errorText, toast } from "./toast.svelte";
 import { app, connTarget } from "./app.svelte";
 import { endFileEdit, recordFileEdit, recordTooLargeEdit } from "./fileEdits";
-import type { FileProtocol } from "../components/fm/capabilities";
 
 export interface ExternalEdit {
   editId: string;
@@ -128,22 +126,6 @@ export async function overwriteExternal(editId: string): Promise<void> {
   } catch (e) {
     toast(t("externalEdit.overwriteFailed", { error: errorText(e) }), "error");
   }
-}
-
-/** Display name of a file protocol (FTP, S3, WebDAV); with `connId`, its TLS variant (FTPS, FTPES, WebDAVS) */
-export function protocolName(protocol: FileProtocol, connId?: string): string {
-  if (protocol === "sftp") return "SFTP";
-  const tab = connId ? app.tabs.find((x) => x.connId === connId) : undefined;
-  return getProtocolMeta(tab?.ftpReq?.protocol ?? (tab?.webdavReq?.tls ? "webdavs" : protocol)).label;
-}
-
-const unavailableNoted = new Set<string>();
-
-/** External editing is not available for this connection's protocol: said once per connection (session) */
-export function noteExternalUnavailable(connId: string, protocol: FileProtocol): void {
-  if (unavailableNoted.has(connId)) return;
-  unavailableNoted.add(connId);
-  toast(t("externalEdit.unavailable", { protocol: protocolName(protocol, connId) }), "info", 6000);
 }
 
 export async function stopExternal(editId: string): Promise<void> {

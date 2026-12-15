@@ -17,5 +17,10 @@
   "fmChmod.groupId": "ID du groupe (gid)",
   "fmChmod.ownerFtp": "FTP ne permet pas de changer le propriétaire ni le groupe.",
   "fmChmod.ownerInvalid": "Saisissez un nombre entre 0 et 4294967294, ou laissez vide.",
-  "fmChmod.ownerHelp": "ID numériques. Laissez vide pour conserver le propriétaire ou le groupe actuel."
+  "fmChmod.ownerHelp": "ID numériques. Laissez vide pour conserver le propriétaire ou le groupe actuel.",
+  "fmChmod.changedCount": {
+    "one": "Permissions mises à jour pour {count} élément",
+    "many": "Permissions mises à jour pour {count} d’éléments",
+    "other": "Permissions mises à jour pour {count} éléments"
+  }
 }
