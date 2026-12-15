@@ -52,6 +52,11 @@ describe("looksSecret", () => {
     ["8-digit code with spaces", " 12345678\n"],
     ["generated password", "kX9#mQ2$vL8@pR4!"],
     ["base64 secret", "dGhpc0lzQVRlc3RTZWNyZXQx9Zq"],
+    ["Google API key", "AIzaSyD-EXAMPLE1234567890abcdefGHIJKLMN"],
+    ["secret in an export", "export AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"],
+    ["password in a config", '"db_password": "hunter2hunter"'],
+    ["URL with a password", "postgres://app:S3cretPass@db.example.com/prod"],
+    ["bearer token", "curl -H 'Authorization: Bearer abcDEF123ghiJKL456'"],
   ])("%s is skipped", (_, text) => expect(c.looksSecret(text)).toBe(true));
 
   it.each([
@@ -74,6 +79,10 @@ describe("looksSecret", () => {
     ["risk word", "task-runner-sk-learn-tutorial"],
     ["Docker image", "ghcr.io/example/app:v1.2.3"],
     ["multi-line script", "cd /var/www\nnpm ci\nnpm run build"],
+    ["SSH fingerprint", "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"],
+    ["secret reference", "token: ${{ secrets.GITHUB_TOKEN }}"],
+    ["option with an equals sign", "git log --author=Alice"],
+    ["sentence starting with Basic", "Basic configuration options"],
   ])("%s is recorded", (_, text) => expect(c.looksSecret(text)).toBe(false));
 
   it.each([
@@ -82,6 +91,8 @@ describe("looksSecret", () => {
     ["Parola: ", true],
     ["Şifre:", true],
     ["Enter PIN for 'token': ", true],
+    ["Password for 'https://alice@git.example.com': ", true],
+    ["Enter passphrase for key 'C:\\Users\\alice/.ssh/id_ed25519': ", true],
     ["alice@host:~$ ", false],
     ["password_reset.sh --help", false],
   ])("password prompt %j → %s", (line, prompt) => expect(c.PASSWORD_PROMPT.test(line)).toBe(prompt));
@@ -99,6 +110,27 @@ describe("recording", () => {
       { text: "ls -la", source: "terminal", target: "alice@192.0.2.10:22", pinned: false },
       { text: "df -h", source: "app" },
     ]);
+  });
+
+  it("a steady stream is written once a batch is full; while writes fail at most 200 entries wait", async () => {
+    for (let i = 0; i < 100; i++) {
+      c.recordClip(`echo ${i}`, "osc52");
+      await vi.advanceTimersByTimeAsync(c.FLUSH_MS / 2);
+    }
+    await settle();
+    expect(added()).toHaveLength(100);
+
+    a.io.calls.length = 0;
+    a.io.handlers.clipboard_add = () => {
+      throw "disk full";
+    };
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (let i = 0; i < 300; i++) c.recordClip(`echo again ${i}`, "osc52");
+    await flush();
+    a.io.calls.length = 0;
+    a.io.handlers.clipboard_add = ({ entries }) => [...(entries as object[])].reverse();
+    await c.flushClipboard();
+    expect(added().map((e) => e.text)).toEqual(Array.from({ length: 200 }, (_, i) => `echo again ${i + 100}`));
   });
 
   it("nothing is recorded while locked, when turned off, or for empty, secret or large text", async () => {

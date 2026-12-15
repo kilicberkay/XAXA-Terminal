@@ -3534,24 +3534,51 @@ fn os_clipboard_types() -> Option<String> {
     let wayland = std::env::var("WAYLAND_DISPLAY").ok();
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
     match types_helper(wayland.as_deref(), desktop.as_deref())? {
-        TypesHelper::WlPaste => run_read_cmd("wl-paste", &["--list-types"]),
+        TypesHelper::WlPaste => run_types_cmd("wl-paste", &["--list-types"]),
         TypesHelper::Xclip => {
-            run_read_cmd("xclip", &["-selection", "clipboard", "-t", "TARGETS", "-o"])
+            run_types_cmd("xclip", &["-selection", "clipboard", "-t", "TARGETS", "-o"])
         }
     }
+}
+
+/// Runs a clipboard type-list helper; None when it fails or is still running after 3 s (a clipboard owner that
+/// does not answer would otherwise hang it, and a thread with it, on every paste). Then it is killed.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn run_types_cmd(cmd: &str, args: &[&str]) -> Option<String> {
+    use std::io::Read as _;
+    use std::process::Stdio;
+    let mut child = std::process::Command::new(cmd)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    // A type list is far below the pipe buffer, so the helper never blocks on a full pipe before it exits.
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    let mut out = String::new();
+    child.stdout.take()?.read_to_string(&mut out).ok()?;
+    status.success().then_some(out)
 }
 
 #[cfg(target_os = "macos")]
 fn os_clipboard_types() -> Option<String> {
     const JXA: &str = "ObjC.import('AppKit'); const t = $.NSPasteboard.generalPasteboard.types; \
         const out = []; for (let i = 0; i < t.count; i++) out.push(ObjC.unwrap(t.objectAtIndex(i))); out.join('\\n')";
-    let out = std::process::Command::new("osascript")
-        .args(["-l", "JavaScript", "-e", JXA])
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    run_types_cmd("osascript", &["-l", "JavaScript", "-e", JXA])
 }
 
 #[tauri::command]
@@ -4155,6 +4182,19 @@ mod tests {
         assert_eq!(types_helper(Some("wayland-0"), Some("GNOME")), None);
         assert_eq!(types_helper(Some("wayland-0"), Some("ubuntu:GNOME")), None);
         assert_eq!(types_helper(Some("wayland-0"), Some("pop:gnome")), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_hung_types_helper_is_killed() {
+        assert_eq!(
+            super::run_types_cmd("printf", &["a\nb"]).as_deref(),
+            Some("a\nb")
+        );
+        assert_eq!(super::run_types_cmd("false", &[]), None);
+        let start = std::time::Instant::now();
+        assert_eq!(super::run_types_cmd("sleep", &["30"]), None);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
     }
 
     use super::*;

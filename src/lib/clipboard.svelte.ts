@@ -12,6 +12,8 @@ const BATCH = 100;
 /** Larger text is skipped silently (same limit as the backend) */
 const MAX_TEXT_BYTES = 64 * 1024;
 const MAX_TARGET = 300;
+/** Unsaved entries kept while writes fail (the backend keeps only this many unpinned ones anyway) */
+const MAX_QUEUE = 200;
 /** How long a copied TOTP code may stay on the clipboard */
 export const TOTP_CLEAR_MS = 30_000;
 
@@ -25,11 +27,15 @@ const encoder = new TextEncoder();
 
 const PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
 const TOKEN =
-  /(?:^|[^A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|xox[abp]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,})/;
+  /(?:^|[^A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|xox[a-z]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}|sk-[A-Za-z0-9_-]{20,})/;
 const JWT = /(?:^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/;
 const OTP = /^\s*\d{6,8}\s*$/;
-/** URLs and paths are left alone however random their parts look */
-const URL_OR_PATH = /^(?:[a-z][a-z0-9+.-]*:\/\/|[~.]?\/|[A-Za-z]:\\|\\\\)/i;
+/** A credential inside a command or config: PASSWORD=…, "api_key": "…", scheme://user:pass@host, Authorization: Bearer … */
+const CREDENTIAL =
+  /(?:pass(?:word|wd|phrase)?|secret|token|api_?key|access_?key)(?:_[A-Za-z0-9]+)*["']?\s*[=:]\s*["']?[^\s"'$<{]{6,}|[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/i;
+const AUTH_HEADER = /\b(?:Bearer|Basic) (?=\S*\d)[A-Za-z0-9._~+/=-]{12,}/;
+/** URLs, paths and SSH host key fingerprints are left alone however random their parts look */
+const URL_OR_PATH = /^(?:[a-z][a-z0-9+.-]*:\/\/|[~.]?\/|[A-Za-z]:\\|\\\\|SHA256:|MD5:)/i;
 
 const kind = (c: string): number => (/[a-z]/.test(c) ? 0 : /[A-Z]/.test(c) ? 1 : /\d/.test(c) ? 2 : 3);
 
@@ -50,13 +56,16 @@ function looksRandom(s: string): boolean {
   return bits >= 3.3 && switches / (s.length - 1) >= 0.35;
 }
 
-/** Text that is not recorded: private keys, known token formats, JWTs, one-time codes and password-like words */
+/** Text that is not recorded: private keys, known token formats, JWTs, one-time codes, credentials and password-like words */
 export function looksSecret(text: string): boolean {
-  return PRIVATE_KEY.test(text) || TOKEN.test(text) || JWT.test(text) || OTP.test(text) || looksRandom(text.trim());
+  return (
+    PRIVATE_KEY.test(text) || TOKEN.test(text) || JWT.test(text) || OTP.test(text) || CREDENTIAL.test(text) || AUTH_HEADER.test(text) ||
+    looksRandom(text.trim())
+  );
 }
 
 /** The terminal's cursor line asks for a password, passphrase, PIN or token: a paste there is not recorded */
-export const PASSWORD_PROMPT = /(password|passphrase|parola|şifre|PIN|token)[^:\n]*:\s*$/i;
+export const PASSWORD_PROMPT = /(password|passphrase|parola|şifre|PIN|token)[^\n]*:\s*$/i;
 
 /** A text already in the list moves to the top with its id and pin */
 function addTo(list: ClipEntry[], e: ClipEntry): ClipEntry[] {
@@ -72,9 +81,13 @@ export function recordClip(text: string, source: ClipSource, target?: string): v
   const e: ClipEntry = { id: crypto.randomUUID(), text, at: Date.now(), source, pinned: false };
   if (target) e.target = target.slice(0, MAX_TARGET);
   queue.push(e);
+  // A new array, not a splice: a write in flight must not drop entries it did not send
+  if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
   if (clips.loaded) clips.entries = addTo(clips.entries, e);
   if (timer) clearTimeout(timer);
-  timer = setTimeout(() => void flushClipboard(), FLUSH_MS);
+  // A full batch is written at once, so a steady stream (OSC 52 from a remote program) cannot keep postponing it
+  if (queue.length >= BATCH) void flushClipboard();
+  else timer = setTimeout(() => void flushClipboard(), FLUSH_MS);
 }
 
 /**
@@ -110,7 +123,7 @@ async function writeQueue(): Promise<void> {
       console.warn("clipboard history not saved", e);
       return;
     }
-    // A lock or reset meanwhile replaced the queue
+    // A lock, a reset or the size cap meanwhile replaced the queue
     if (q !== queue) return;
     q.splice(0, batch.length);
     if (clips.loaded) clips.entries = withQueued(all);
