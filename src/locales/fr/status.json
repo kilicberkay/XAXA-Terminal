@@ -46,5 +46,30 @@
   "status.multiExecOffShort": "Désactiver",
   "status.broadcastAllShort": "Tous",
   "status.broadcastNoneShort": "Aucun",
-  "status.clipboard": "Historique du presse-papiers"
+  "status.clipboard": "Historique du presse-papiers",
+  "status.agent.blocked": "En attente",
+  "status.agent.working": "En cours",
+  "status.agent.done": "Terminé",
+  "status.agent.error": "Erreur",
+  "status.agent.idle": "Inactif",
+  "status.agentKind.permission": "Attend accord",
+  "status.agentKind.question": "A une question",
+  "status.agentKind.auth": "Attend connexion",
+  "status.agentSource.bell": "via la cloche",
+  "status.agentSource.osc9": "via OSC 9",
+  "status.agentSource.osc777": "via OSC 777",
+  "status.agentSource.command": "longue commande",
+  "status.agentsWaiting": {
+    "other": "{count} en attente"
+  },
+  "status.agentsWorking": {
+    "other": "{count} en cours"
+  },
+  "status.agentsError": {
+    "one": "{count} erreur",
+    "many": "{count} d'erreurs",
+    "other": "{count} erreurs"
+  },
+  "status.nextWaiting": "Aller à l'agent en attente suivant",
+  "status.nextError": "Aller à l'agent en erreur suivant"
 }

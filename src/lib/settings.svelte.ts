@@ -261,6 +261,10 @@ export interface Settings {
   restoreScrollback: boolean;
   /** Reconnect SSH automatically after an unexpected disconnect (only those that connect without prompts) */
   autoReconnect: boolean;
+  /** Animate agent status dots (pulse while waiting, spin while working) */
+  animateStatus: boolean;
+  /** OS notification when a background agent starts waiting for input */
+  notifyAgent: boolean;
   /** Check GitHub for signed updates on startup; null = user hasn't chosen yet (asked during setup) */
   checkUpdates: boolean | null;
   /** UI language; "system" = OS language */
@@ -368,6 +372,8 @@ const DEFAULTS: Settings = {
   restoreTabs: true,
   restoreScrollback: false,
   autoReconnect: true,
+  animateStatus: true,
+  notifyAgent: true,
   checkUpdates: null,
   language: "system",
   transferParallel: 2,
@@ -459,6 +465,8 @@ export function parseSettings(raw: Partial<Settings>): Settings {
     restoreScrollback: raw.restoreScrollback === true,
     restoreTabs: typeof raw.restoreTabs === "boolean" ? raw.restoreTabs : DEFAULTS.restoreTabs,
     autoReconnect: typeof raw.autoReconnect === "boolean" ? raw.autoReconnect : DEFAULTS.autoReconnect,
+    animateStatus: typeof raw.animateStatus === "boolean" ? raw.animateStatus : DEFAULTS.animateStatus,
+    notifyAgent: typeof raw.notifyAgent === "boolean" ? raw.notifyAgent : DEFAULTS.notifyAgent,
     checkUpdates: typeof raw.checkUpdates === "boolean" ? raw.checkUpdates : null,
     language: isLocale(raw.language) ? raw.language : "system",
     transferParallel: clamp(raw.transferParallel, 1, 10, DEFAULTS.transferParallel),

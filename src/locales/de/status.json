@@ -42,5 +42,29 @@
   "status.multiExecOffShort": "Ausschalten",
   "status.broadcastAllShort": "Alle",
   "status.broadcastNoneShort": "Keine",
-  "status.clipboard": "Zwischenablage-Verlauf"
+  "status.clipboard": "Zwischenablage-Verlauf",
+  "status.agent.blocked": "Wartet",
+  "status.agent.working": "Arbeitet",
+  "status.agent.done": "Fertig",
+  "status.agent.error": "Fehler",
+  "status.agent.idle": "Bereit",
+  "status.agentKind.permission": "Braucht Freigabe",
+  "status.agentKind.question": "Hat eine Frage",
+  "status.agentKind.auth": "Braucht Login",
+  "status.agentSource.bell": "per Glocke",
+  "status.agentSource.osc9": "per OSC 9",
+  "status.agentSource.osc777": "per OSC 777",
+  "status.agentSource.command": "langer Befehl",
+  "status.agentsWaiting": {
+    "other": "{count} wartet"
+  },
+  "status.agentsWorking": {
+    "other": "{count} arbeitet"
+  },
+  "status.agentsError": {
+    "one": "{count} Fehler",
+    "other": "{count} Fehler"
+  },
+  "status.nextWaiting": "Zum nächsten wartenden Agenten",
+  "status.nextError": "Zum nächsten Agenten mit Fehler"
 }

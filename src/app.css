@@ -58,6 +58,9 @@
   --color-danger-border: var(--danger-border);
   --color-warning-border: var(--warning-border);
   --color-success-border: var(--success-border);
+  --color-info: var(--info);
+  --color-info-border: var(--info-border);
+  --color-primary-strong: var(--primary-strong);
   --color-surface: var(--surface);
   --color-line: var(--line);
   --color-line-2: var(--line-2);
@@ -97,10 +100,12 @@
     --danger: #b91c1c;
     --warning: #684a01;
     --success: #015a3f;
+    --info: #1d4ed8;
     /* Status indicator tones (brand --{status}-border, >= 3:1): dots, bars, rings, invalid borders */
     --danger-border: #dc2626;
     --warning-border: #a87a03;
     --success-border: #05976b;
+    --info-border: #2563eb;
     --surface: var(--color-white);
     /* Menus, toasts, popups: one step lighter than surface in the dark theme */
     --raised: var(--color-white);
@@ -167,9 +172,11 @@
     --danger: #f87171;
     --warning: #facb73;
     --success: #7ce6b9;
+    --info: #93c5fd;
     --danger-border: #ef4444;
     --warning-border: #feba08;
     --success-border: #05dfa0;
+    --info-border: #60a5fa;
     --surface: var(--color-zinc-900);
     /* neutral-850: fixed lightness step page -> surface -> raised */
     --raised: #202027;

@@ -46,5 +46,30 @@
   "status.multiExecOffShort": "Desativar",
   "status.broadcastAllShort": "Todos",
   "status.broadcastNoneShort": "Nenhum",
-  "status.clipboard": "Histórico da área de transferência"
+  "status.clipboard": "Histórico da área de transferência",
+  "status.agent.blocked": "Aguardando",
+  "status.agent.working": "Trabalhando",
+  "status.agent.done": "Concluído",
+  "status.agent.error": "Erro",
+  "status.agent.idle": "Ocioso",
+  "status.agentKind.permission": "Pede aprovação",
+  "status.agentKind.question": "Tem uma dúvida",
+  "status.agentKind.auth": "Pede login",
+  "status.agentSource.bell": "pelo sino",
+  "status.agentSource.osc9": "pelo OSC 9",
+  "status.agentSource.osc777": "pelo OSC 777",
+  "status.agentSource.command": "comando longo",
+  "status.agentsWaiting": {
+    "other": "{count} aguardando"
+  },
+  "status.agentsWorking": {
+    "other": "{count} trabalhando"
+  },
+  "status.agentsError": {
+    "one": "{count} erro",
+    "many": "{count} de erros",
+    "other": "{count} erros"
+  },
+  "status.nextWaiting": "Ir para o próximo agente aguardando",
+  "status.nextError": "Ir para o próximo agente com erro"
 }
