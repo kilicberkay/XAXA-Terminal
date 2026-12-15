@@ -5,6 +5,5 @@
   "externalEdit.openFailed": "No se pudo abrir en el editor externo: {error}",
   "externalEdit.stopFailed": "No se pudo detener: {error}",
   "externalEdit.blocked": "{name} cambió en el servidor. La subida automática se detuvo: sobrescribe la copia del servidor o deja de editar.",
-  "externalEdit.overwriteFailed": "No se pudo sobrescribir: {error}",
-  "externalEdit.unavailable": "La edición externa aún no está disponible para {protocol}; se abrió en el editor integrado."
+  "externalEdit.overwriteFailed": "No se pudo sobrescribir: {error}"
 }

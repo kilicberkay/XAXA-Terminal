@@ -132,7 +132,7 @@ describe("dictionary integrity", () => {
 
   // File versions, restore confirmations and the remote editor choice: every string has a real translation
   const FEATURE_KEYS =
-    /^(diff\.|err\.versions\.|history\.(sum|file)\.|history\.(clearBody|confirmTitle|changed|on|off|emptyValue|current|afterRestore|lines|versionTooLarge|versionGone|ev\.file\.edit)$|externalEdit\.(conflict|blocked|overwriteFailed|unavailable)$|fmEditor\.(ext(Conflict|Blocked|Overwrite|OverwriteLabel|OverwriteConfirm|StopEditing)|switchExternalTitle|switchUnsaved|saveAndSwitch|discardAndSwitch|openWith\w*)$|settings\.(remoteOpenWith\w*|openWith\.\w+|fileVersions\w*|keepFileVersions\w*|clearVersions\w*|versionsCleared)$)/;
+    /^(diff\.|err\.versions\.|history\.(sum|file)\.|history\.(clearBody|confirmTitle|changed|on|off|emptyValue|current|afterRestore|lines|versionTooLarge|versionGone|ev\.file\.edit)$|externalEdit\.(conflict|blocked|overwriteFailed)$|fmEditor\.(ext(Conflict|Blocked|Overwrite|OverwriteLabel|OverwriteConfirm|StopEditing)|switchExternalTitle|switchUnsaved|saveAndSwitch|discardAndSwitch|openWith\w*)$|settings\.(remoteOpenWith\w*|openWith\.\w+|fileVersions\w*|keepFileVersions\w*|clearVersions\w*|versionsCleared)$)/;
   it("the feature's key list matches the dictionary (a renamed key must be renamed here too)", () => {
     expect(Object.keys(en).filter((k) => FEATURE_KEYS.test(k)).length).toBeGreaterThanOrEqual(80);
   });

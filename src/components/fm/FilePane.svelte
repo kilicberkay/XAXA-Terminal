@@ -17,7 +17,7 @@
   import { onDestroy, tick, untrack, type Snippet } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { api, type FileEntry } from "../../lib/api";
-  import { noteExternalUnavailable, openExternal } from "../../lib/externalEdits.svelte";
+  import { openExternal } from "../../lib/externalEdits.svelte";
   import { isRtl, locale, t } from "../../lib/i18n.svelte";
   import { settings } from "../../lib/settings.svelte";
   import { copyText, errorText, toast, toastFailures } from "../../lib/toast.svelte";
@@ -1403,10 +1403,7 @@
       openWith = e;
       openWithOpen = true;
     } else if (how === "external" && caps.canExternalEdit) void openExternal(connId, e.path);
-    else {
-      if (how === "external") noteExternalUnavailable(connId, protocol);
-      openEditor(e);
-    }
+    else openEditor(e);
   }
   function chooseOpenWith(how: "internal" | "external", remember: boolean) {
     const e = openWith;
@@ -2156,7 +2153,7 @@
   </Modal>
 {/if}
 {#if remote}
-  <OpenWithDialog bind:open={openWithOpen} name={openWith?.name ?? ""} {protocol} canExternal={caps.canExternalEdit} onchoose={chooseOpenWith} />
+  <OpenWithDialog bind:open={openWithOpen} name={openWith?.name ?? ""} onchoose={chooseOpenWith} />
   <TextEditor
     bind:open={editOpen}
     {connId}
