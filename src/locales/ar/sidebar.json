@@ -216,5 +216,7 @@
   "sidebar.dropBeside": "بجانب هذه الطرفية",
   "sidebar.dropBelow": "أسفل هذه الطرفية",
   "sidebar.dropToProject": "إلى {name}",
-  "sidebar.dropNewTab": "إلى علامة تبويب جديدة"
+  "sidebar.dropNewTab": "إلى علامة تبويب جديدة",
+  "sidebar.focusOtherWindow": "التركيز على النافذة التي تحتوي على وكيل منتظر",
+  "sidebar.openPort": "فتح http://localhost:{port}"
 }

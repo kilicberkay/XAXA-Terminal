@@ -261,6 +261,15 @@ describe("hand-off", () => {
     await a.io.emit("tab-window-state", { label: "tab-1", live: true, work: 0, waiting: 2 });
     await a.io.emit("tab-window-state", { label: "tab-2", live: true, work: 0, waiting: 1 });
     expect(a.otherWaiting()).toBe(3);
+    const focused: string[] = [];
+    a.io.handlers.tab_window_focus = (args) => {
+      focused.push(String(args.label));
+      return null;
+    };
+    expect(a.focusOtherWaitingWindow()).toBe(true);
+    expect(a.focusOtherWaitingWindow()).toBe(true);
+    await settle();
+    expect(focused).toEqual(["tab-1", "tab-2"]);
     await a.io.emit("tab-window-state", { label: "tab-1", closed: true });
     expect(a.otherWaiting()).toBe(1);
     await a.io.emit("tab-window-destroyed", "tab-2");

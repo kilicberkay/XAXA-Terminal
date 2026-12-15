@@ -80,7 +80,8 @@
           sep: i === 0 && items.length > 0,
           run: () => jumpToPane(tab, pane),
         });
-    items.push({ label: t("settings.shortcutShowProjects"), icon: "folder", sep: true, run: showProjects });
+    items.push({ label: t("drawer.cockpitOpen"), icon: "activity", sep: true, run: () => toggleDrawer("agents") });
+    items.push({ label: t("settings.shortcutShowProjects"), icon: "folder", run: showProjects });
     return items;
   }
   /** Recent agent notifications, newest first; one whose pane is gone (closed or moved) can no longer be opened */
@@ -281,6 +282,15 @@
     {/if}
     <!-- Updates are the main window's (tab windows have no updater permission) -->
     {#if !tabWindow}<UpdateNotice />{/if}
+    <button
+      type="button"
+      class="btn-icon size-6 {drawer.open === 'agents' ? 'bg-wash text-fg' : ''}"
+      aria-label={t("drawer.cockpitOpen")}
+      title={t("drawer.cockpitOpen")}
+      {...toggle("agents")}
+    >
+      <Icon name="activity" size={14} />
+    </button>
     <button
       type="button"
       class="btn-icon size-6 {drawer.open === 'snippets' ? 'bg-wash text-fg' : ''}"

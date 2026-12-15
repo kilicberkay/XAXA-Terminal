@@ -9,5 +9,16 @@
   "drawer.disconnect": "Отключить",
   "drawer.disconnectFor": "Отключить {name}",
   "drawer.disconnectConfirm": "Отключить",
-  "drawer.viewReleaseNotes": "Открыть примечания к выпуску"
+  "drawer.viewReleaseNotes": "Открыть примечания к выпуску",
+  "drawer.cockpitTitle": "Пульт агентов",
+  "drawer.cockpitOpen": "Пульт агентов",
+  "drawer.cockpitEmpty": "Нет активных агентов",
+  "drawer.cockpitEmptyHint": "Запустите Claude Code или Codex в терминале, чтобы увидеть агентов здесь.",
+  "drawer.cockpitPeek": "Предпросмотр вывода",
+  "drawer.cockpitHint": "j/k выбор · Пробел предпросмотр · Enter перейти · Esc закрыть",
+  "drawer.peekTitle": "Просмотр: {name}",
+  "drawer.peekClose": "Закрыть просмотр",
+  "drawer.peekEmpty": "Вывод терминала пока пуст",
+  "drawer.peekHint": "Пробел / Esc закрыть · Enter перейти",
+  "drawer.peekJump": "Перейти к терминалу"
 }

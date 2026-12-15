@@ -181,5 +181,7 @@
   "sidebar.dropBeside": "Di samping terminal ini",
   "sidebar.dropBelow": "Di bawah terminal ini",
   "sidebar.dropToProject": "Ke {name}",
-  "sidebar.dropNewTab": "Ke tab baru"
+  "sidebar.dropNewTab": "Ke tab baru",
+  "sidebar.focusOtherWindow": "Fokus ke jendela dengan agen yang menunggu",
+  "sidebar.openPort": "Buka http://localhost:{port}"
 }

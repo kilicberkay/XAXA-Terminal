@@ -9,5 +9,16 @@
   "drawer.disconnect": "Trennen",
   "drawer.disconnectFor": "{name} trennen",
   "drawer.disconnectConfirm": "Trennen",
-  "drawer.viewReleaseNotes": "Versionshinweise anzeigen"
+  "drawer.viewReleaseNotes": "Versionshinweise anzeigen",
+  "drawer.cockpitTitle": "Agenten-Cockpit",
+  "drawer.cockpitOpen": "Agenten-Cockpit",
+  "drawer.cockpitEmpty": "Keine aktiven Agenten",
+  "drawer.cockpitEmptyHint": "Starte Claude Code oder Codex in einem Terminal, um Agenten hier zu sehen.",
+  "drawer.cockpitPeek": "Ausgabe ansehen",
+  "drawer.cockpitHint": "j/k navigieren · Leertaste ansehen · Enter wechseln · Esc schließen",
+  "drawer.peekTitle": "Vorschau: {name}",
+  "drawer.peekClose": "Vorschau schließen",
+  "drawer.peekEmpty": "Noch keine Terminalausgabe",
+  "drawer.peekHint": "Leertaste / Esc schließen · Enter wechseln",
+  "drawer.peekJump": "Zum Terminal wechseln"
 }

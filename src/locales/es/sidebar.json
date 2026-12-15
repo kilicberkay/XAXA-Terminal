@@ -197,5 +197,7 @@
   "sidebar.dropBeside": "Junto a esta terminal",
   "sidebar.dropBelow": "Debajo de esta terminal",
   "sidebar.dropToProject": "A {name}",
-  "sidebar.dropNewTab": "A una pestaña nueva"
+  "sidebar.dropNewTab": "A una pestaña nueva",
+  "sidebar.focusOtherWindow": "Enfocar ventana con agente en espera",
+  "sidebar.openPort": "Abrir http://localhost:{port}"
 }
