@@ -203,12 +203,6 @@ impl Ns<'_> {
         None
     }
 
-    /// The repository folder holding `path` (searched upwards) and its git dir, as the host reads it.
-    fn repo(&self, path: &str) -> Option<(Loc, PathBuf)> {
-        let (loc, git_dir, _) = self.repo_info(path)?;
-        Some((loc, git_dir))
-    }
-
     fn head(&self, path: &str) -> Option<GitHead> {
         let (loc, git_dir, worktree_of) = self.repo_info(path)?;
         let mut h = parse_head(self.display(&loc), &read_small(&git_dir.join("HEAD"))?);
@@ -754,6 +748,7 @@ struct Repo {
     git_dir: PathBuf,
     distro: Option<String>,
     wsl_exe: Option<String>,
+    worktree_of: Option<String>,
 }
 
 impl Repo {
@@ -767,13 +762,14 @@ impl Repo {
             distro: distro.as_deref(),
             windows: cfg!(windows),
         };
-        let (loc, git_dir) = ns.repo(path)?;
+        let (loc, git_dir, worktree_of) = ns.repo_info(path)?;
         Some(Repo {
             root: ns.display(&loc),
             loc,
             git_dir,
             distro,
             wsl_exe,
+            worktree_of,
         })
     }
 
@@ -789,12 +785,17 @@ impl Repo {
         self.git_dir.join("commondir").is_file()
     }
 
-    /// Guarded git in the root; `guards`: `filter_guards` for commands that read or write working-tree files.
-    fn git(&self, guards: &[String], args: &[&str]) -> Command {
+    /// Guarded git in `dir`; `guards`: `filter_guards` for commands that read or write working-tree files.
+    fn git_in(&self, dir: &str, guards: &[String], args: &[&str]) -> Command {
         let wsl = self.wsl_exe.as_deref().zip(self.distro.as_deref());
-        let mut cmd = base_command(&self.root, wsl);
+        let mut cmd = base_command(dir, wsl);
         cmd.args(GUARD_ARGS).args(guards).args(args);
         cmd
+    }
+
+    /// Guarded git in the root; `guards`: `filter_guards` for commands that read or write working-tree files.
+    fn git(&self, guards: &[String], args: &[&str]) -> Command {
+        self.git_in(&self.root, guards, args)
     }
 
     /// Reading config runs nothing; exit 1 with no output means no filter is configured.
@@ -1202,9 +1203,11 @@ pub async fn git_worktree_remove(path: String, distro: Option<String>) -> CmdRes
         if !repo.linked() || repo.ns().parse(&path).as_ref() != Some(&repo.loc) {
             return Err("err.git.notWorktree".into());
         }
+        // Run from the parent repository so git does not hold a CWD handle on the worktree being deleted (required on Windows).
+        let run_dir = repo.worktree_of.as_deref().unwrap_or(&repo.root);
         let args = ["worktree", "remove", repo.root.as_str()];
         let ran = run_git(
-            repo.git(&repo.filter_guards()?, &args),
+            repo.git_in(run_dir, &repo.filter_guards()?, &args),
             WRITE_TIMEOUT,
             SMALL_OUT_MAX,
         )?;
