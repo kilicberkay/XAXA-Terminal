@@ -123,6 +123,15 @@ export class Terminal {
   attachCustomKeyEventHandler(h: (e: KeyboardEvent) => boolean): void {
     this.keyHandler = h;
   }
+  private wheelHandler?: (e: WheelEvent) => boolean;
+  attachCustomWheelEventHandler(h: (e: WheelEvent) => boolean): void {
+    this.wheelHandler = h;
+  }
+  /** Like real xterm in the alternate screen without mouse tracking: a wheel step becomes a cursor key sent as user input */
+  wheel(deltaY: number): void {
+    if (this.wheelHandler?.(new WheelEvent("wheel", { deltaY })) === false) return;
+    this.type(deltaY < 0 ? "\x1b[A" : "\x1b[B");
+  }
   onData(h: (d: string) => void) {
     this.dataHandlers.push(h);
     return disposable;

@@ -1021,4 +1021,126 @@ describe("agent status (session only)", () => {
     expect(a.focusNextAgent("error")).toBe(true);
     expect(at()).toEqual([third.id, third.panes[0].id]);
   });
+
+  it("jumpToPane (Projects view) shows the pane and records where it came from for jump back", async () => {
+    await unlock();
+    a.openLocal(null);
+    const first = tab();
+    a.openLocal(null);
+    const second = tab();
+    a.splitPane(second, "row");
+    a.jumpToPane(first, first.panes[0]);
+    expect([a.app.activeId, first.focusedPane]).toEqual([first.id, first.panes[0].id]);
+    expect(a.jumpBack()).toBe(true);
+    expect([a.app.activeId, second.focusedPane]).toEqual([second.id, second.panes[1].id]);
+  });
+
+  it("no waiting agent here but one in another window: a toast says so instead of doing nothing", async () => {
+    await unlock();
+    a.openLocal(null);
+    expect(a.focusNextAgent("blocked")).toBe(false);
+    expect(a.toasts).toEqual([]);
+    a.otherWindows.set("tab-1", { live: true, work: 0, waiting: 1 });
+    expect(a.focusNextAgent("blocked")).toBe(false);
+    expect(a.toasts.map((x) => x.message)).toEqual(["An agent is waiting for you in another window"]);
+  });
+
+  it("a new prompt drops the records of an agent that exited without clearing; an unseen done/error stays until input", async () => {
+    await unlock();
+    a.openLocal(null);
+    const pane = tab().panes[0];
+    for (const state of ["idle", "working", "blocked"] as const) {
+      a.applyStatusReport(pane, { id: "", state, app: "claude" });
+      a.endAgentWork(pane);
+      expect(pane.agent).toBeNull();
+    }
+    // Records gone: a long command's result shows again
+    a.setCommandResult(pane, 0);
+    expect(pane.agent).toMatchObject({ state: "done", source: "command" });
+    a.markAgentSeen(pane);
+    for (const state of ["done", "error"] as const) {
+      a.applyStatusReport(pane, { id: "", state, app: "claude" });
+      a.applyStatusReport(pane, { id: "sub", state: "working", app: null });
+      a.endAgentWork(pane);
+      expect(pane.agent?.state).toBe(state);
+      a.markAgentSeen(pane);
+      expect(pane.agent?.state).toBe("idle");
+      a.endAgentWork(pane);
+      expect(pane.agent).toBeNull();
+    }
+  });
+
+  it("a tab moved to another window keeps its agent state, and input and prompts still end it there", async () => {
+    await unlock();
+    a.io.handlers.term_attach = () => 1;
+    const move = async (state: "working" | "blocked" | "done" | "error") => {
+      a.openLocal(null);
+      const src = tab();
+      a.applyStatusReport(src.panes[0], { id: "", state, app: "claude", ...(state === "blocked" ? { kind: "question" as const, msg: "Proceed?" } : {}) });
+      const moved = a.packTab(src);
+      a.closeTab(src.id);
+      a.forgetAgent(src.panes[0].id); // what the old window's TerminalPane does
+      await a.adoptTab(moved);
+      return tab().panes[0];
+    };
+    for (const state of ["working", "blocked"] as const) {
+      const pane = await move(state);
+      expect(pane.agent).toMatchObject({ state, app: "claude", source: "osc7501" });
+      if (state === "blocked") expect(pane.agent).toMatchObject({ kind: "question", msg: "Proceed?" });
+      a.markAgentSeen(pane);
+      expect(pane.agent?.state).toBe(state);
+      a.endAgentWork(pane);
+      expect(pane.agent).toBeNull();
+    }
+    for (const state of ["done", "error"] as const) {
+      const pane = await move(state);
+      expect(pane.agent).toMatchObject({ state, app: "claude" });
+      a.endAgentWork(pane);
+      expect(pane.agent?.state).toBe(state);
+      a.markAgentSeen(pane);
+      expect(pane.agent).toMatchObject({ state: "idle", app: "claude" });
+      // The program's next report replaces the seeded record
+      a.applyStatusReport(pane, { id: "", state: "working", app: "claude" });
+      expect(pane.agent?.state).toBe("working");
+    }
+    // A long command's result is not an OSC 7501 record: input still ends it without one
+    a.openLocal(null);
+    a.setCommandResult(tab().panes[0], 1);
+    const moved = a.packTab(tab());
+    a.closeTab(tab().id);
+    await a.adoptTab(moved);
+    a.markAgentSeen(tab().panes[0]);
+    expect(tab().panes[0].agent).toBeNull();
+  });
+
+  it("typed, pasted or snippet input ends done/error in every pane it reaches; terminal replies do not", async () => {
+    await unlock();
+    a.openLocal(null);
+    const first = tab();
+    a.splitPane(first, "row");
+    const [p1, p2] = first.panes;
+    a.openLocal(null);
+    const p3 = tab().panes[0];
+    for (const [i, p] of [p1, p2, p3].entries()) p.termId = `t${i + 1}`;
+    a.app.activeId = first.id;
+    const finish = () => {
+      for (const p of [p1, p2, p3]) a.applyStatusReport(p, { id: "", state: "done", app: "claude" });
+    };
+    finish();
+    a.sendInput(p1, "\x1b[?1;2c", false);
+    expect([p1, p2, p3].map((p) => p.agent?.state)).toEqual(["done", "done", "done"]);
+    a.setMultiExec(true);
+    for (const p of [p1, p2, p3]) p.joined = true;
+    p3.joined = false;
+    a.sendInput(p1, "y", true, true);
+    expect([p1, p2, p3].map((p) => p.agent?.state)).toEqual(["idle", "idle", "done"]);
+    finish();
+    first.focusedPane = p2.id;
+    await a.runSnippet("uptime", true);
+    expect([p1, p2, p3].map((p) => p.agent?.state)).toEqual(["idle", "idle", "done"]);
+    finish();
+    await a.runSnippet("uptime", true, "", { broadcast: false });
+    expect([p1, p2, p3].map((p) => p.agent?.state)).toEqual(["done", "idle", "done"]);
+  });
 });
+

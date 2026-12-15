@@ -59,6 +59,8 @@ async function sendIfBackground(title: string, body: string): Promise<void> {
 interface Note {
   title: string;
   body: string;
+  /** Whether the note still applies when the burst goes out; dropped if not */
+  live?: () => boolean;
 }
 const BURST_MS = 3_000;
 const BURST_MAX_MS = 15_000;
@@ -77,14 +79,18 @@ function sendBurst(kind: string, note: Note, many: (count: number) => string): v
   clearTimeout(burst.timer);
   burst.timer = setTimeout(() => {
     bursts.delete(kind);
-    const { notes } = burst;
+    const notes = burst.notes.filter((n) => n.live?.() ?? true);
+    if (!notes.length) return;
     const out = notes.length === 1 ? notes[0] : { title: many(notes.length), body: notes.map((n) => n.title).join(", ") };
     void sendIfBackground(out.title, out.body);
   }, Math.min(BURST_MS, burst.start + BURST_MAX_MS - now));
 }
 
+/** Notifications of the tab are off (Projects view menu) */
+const tabMuted = (tabId: string): boolean => !!app.tabs.find((t) => t.id === tabId)?.muted;
+
 export function notifyBell(tabId: string, title: string, body: string): void {
-  if (!settings.notifyBell) return;
+  if (!settings.notifyBell || tabMuted(tabId)) return;
   const now = Date.now();
   if (agentNotified(tabId, now)) return;
   const prev = lastBellAt.get(tabId) ?? 0;
@@ -122,8 +128,8 @@ export function bellAudible(tabId: string): boolean {
 }
 
 /** Flashes the taskbar button when a bell rings while the window is in the background */
-export function flashOnBell(): void {
-  if (!settings.bellFlash || app.vault !== "unlocked" || inForeground()) return;
+export function flashOnBell(tabId: string): void {
+  if (!settings.bellFlash || app.vault !== "unlocked" || inForeground() || tabMuted(tabId)) return;
   try {
     void getCurrentWindow().requestUserAttention(UserAttentionType.Informational).catch(() => {});
   } catch {
@@ -252,7 +258,7 @@ const OSC_COOLDOWN_MS = 5_000;
  * names the tab it came from and a tab can send at most one every 5 s.
  */
 export function notifyOsc(tabId: string, tabTitle: string, title: string, body: string): void {
-  if (!settings.notifyOsc || inForeground()) return;
+  if (!settings.notifyOsc || inForeground() || tabMuted(tabId)) return;
   const now = Date.now();
   if (now - (lastOscAt.get(tabId) ?? 0) < OSC_COOLDOWN_MS || agentNotified(tabId, now)) return;
   for (const [id, at] of lastOscAt) if (now - at >= OSC_COOLDOWN_MS) lastOscAt.delete(id);
@@ -294,7 +300,9 @@ export function notifyAgent(tab: Tab, pane: Pane, kind: AgentState): void {
   lastAgentAt.set(pane.id, now);
   agentTabAt.set(tab.id, now);
   const name = agentName(pane.agent?.app ?? null) ?? tr("terminal.agentUnknown");
-  sendBurst("agent", { title: tab.title, body: tr("terminal.agentWaiting", { app: name, tab: tab.title }) }, (count) =>
+  // A pane closed or answered within the burst wait is no longer news
+  const live = () => app.tabs.find((t) => t.id === tab.id)?.panes.find((p) => p.id === pane.id)?.agent?.state === "blocked";
+  sendBurst("agent", { title: tab.title, body: tr("terminal.agentWaiting", { app: name, tab: tab.title }), live }, (count) =>
     tr("terminal.agentWaitingMany", { count }),
   );
   try {
