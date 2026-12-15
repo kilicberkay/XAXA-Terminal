@@ -2,7 +2,7 @@ import { ask as askDialog, open as chooseUpload, save as chooseDownload } from "
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTermExit, launchInNewPane, openLocal, openProfile, openSerial, paneActions, quickConnect, setMultiExec, splitPane } from "../lib/app.svelte";
+import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTermExit, launchInNewPane, openLocal, openProfile, openSerial, paneActions, quickConnect, restartPane, setMultiExec, splitPane } from "../lib/app.svelte";
 import type { Profile } from "../lib/api";
 import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
@@ -45,6 +45,18 @@ async function advance(ms = 0): Promise<void> {
   for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(0);
 }
 
+/** A local tab with the given shell (optionally in a saved folder) */
+async function mountLocalShell(shell: string, cwd: string | null = null) {
+  const ipc = mockApi({ local_open: () => "t1", local_hostname: () => "devbox" });
+  openLocal({ id: shell, name: shell, path: shell, args: [] });
+  const tab = app.tabs.at(-1)!;
+  const pane = tab.panes[0];
+  pane.localCwd = cwd;
+  render(TerminalPane, { tab, pane });
+  await flush();
+  return { ipc, tab, pane, term: terms[0] };
+}
+
 async function mountLocal(extra: Record<string, Handler> = {}) {
   const outputs: Output[] = [];
   let n = 0;
@@ -53,6 +65,7 @@ async function mountLocal(extra: Record<string, Handler> = {}) {
       outputs.push(a.onData as Output);
       return `t${++n}`;
     },
+    local_hostname: () => "devbox",
     ...extra,
   });
   openLocal(null);
@@ -1656,6 +1669,7 @@ describe("TerminalPane — OSC 7 folder reporting", () => {
   });
 
   it("OSC 9;9 sets a local folder, quoted or not; UNC is ignored; it is never a notification", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
     const notify = await import("../lib/notify");
     const spy = vi.spyOn(notify, "notifyOsc").mockImplementation(() => {});
     const { pane, term } = await mountLocal();
@@ -1666,6 +1680,76 @@ describe("TerminalPane — OSC 7 folder reporting", () => {
     for (const bad of ["9;\\\\server\\share", '9;"\\\\?\\C:\\x"', "9;relative", "9;"]) term.osc(9, bad);
     expect(pane.localCwd).toBe("D:\\src");
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("OSC 9;9 counts only from a native Windows shell: not on Linux/macOS, not from a WSL distro", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64)");
+    const { pane, term } = await mountLocal();
+    term.osc(9, "9;/home/user/app");
+    expect(pane.localCwd ?? null).toBeNull();
+    cleanup();
+    terms.length = 0;
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    const wsl = await mountLocalShell("wsl:Ubuntu");
+    wsl.term.osc(9, "9;/home/user/app");
+    expect(wsl.pane.localCwd ?? null).toBeNull();
+  });
+
+  it("OSC 7 from another host than this machine is ssh, even as the shell's first report", async () => {
+    const { pane, term } = await mountLocal();
+    term.osc(7, "file://web-01.example.com/var/www");
+    expect(pane).toMatchObject({ remoteHost: "web-01.example.com" });
+    expect(pane.localCwd ?? null).toBeNull();
+    // This machine: its name in any case, as FQDN, localhost or empty
+    for (const [host, dir] of [["DEVBOX.example.com", "/a"], ["localhost", "/b"], ["", "/c"]]) {
+      term.osc(7, `file://${host}${dir}`);
+      expect(pane).toMatchObject({ localCwd: dir, remoteHost: null });
+    }
+    // Automount folders that reach other machines are never taken
+    term.osc(7, "file://devbox/net/fileserver/share");
+    term.osc(7, "file://devbox/Network/Servers/nas");
+    expect(pane.localCwd).toBe("/c");
+  });
+
+  it("WSL: a distro renamed in wsl.conf is its first report before a submitted line, kept on the pane", async () => {
+    const { pane, term } = await mountLocalShell("wsl:Ubuntu");
+    term.osc(7, "file://ubuntu-box/home/user");
+    expect(pane).toMatchObject({ localCwd: "/home/user", cwdHost: "ubuntu-box" });
+    term.type("ssh web-01\r");
+    term.osc(7, "file://web-01/srv");
+    expect(pane).toMatchObject({ localCwd: "/home/user", remoteHost: "web-01" });
+    term.osc(7, "file://ubuntu-box/tmp");
+    expect(pane).toMatchObject({ localCwd: "/tmp", remoteHost: null });
+    // A new shell forgets it; a first report after a submitted line is ssh
+    pane.cwdHost = "stale";
+    restartPane(app.tabs.at(-1)!, pane);
+    await flush();
+    expect(pane.cwdHost).toBeNull();
+    term.type("ssh web-01\r");
+    term.osc(7, "file://web-01/srv");
+    expect(pane).toMatchObject({ remoteHost: "web-01", cwdHost: null });
+  });
+
+  it("plain wsl.exe (distro unknown) ignores folder reports and never opens in a saved folder", async () => {
+    const { ipc, pane, term } = await mountLocalShell("C:\\Windows\\System32\\wsl.exe", "/x/proj");
+    expect(ipc.argsOf("local_open").map((a) => a.cwd)).toEqual([null]);
+    term.osc(7, "file://devbox/x/proj");
+    expect(pane.localCwd).toBe("/x/proj");
+    expect(pane.remoteHost ?? null).toBeNull();
+  });
+
+  it("the git HEAD is refreshed once per prompt: by the folder report when there is one, else by OSC 133;A", async () => {
+    const projects = await import("../lib/projects.svelte");
+    const refresh = vi.spyOn(projects, "refreshHead");
+    const { pane, term } = await mountLocal();
+    pane.localCwd = "/home/user/app";
+    term.osc(133, "A");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    term.osc(7, "file://devbox/home/user/app");
+    term.osc(133, "A");
+    term.osc(7, "file://devbox/home/user/app");
+    term.osc(133, "A");
+    expect(refresh).toHaveBeenCalledTimes(3);
   });
 
   it("an SSH pane ignores OSC 9;9 and keeps OSC 7 for the file panel only", async () => {

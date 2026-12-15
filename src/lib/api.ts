@@ -1041,6 +1041,8 @@ export const api = {
   localShells: () => invoke<ShellInfo[]>("local_shells"),
   localOpen: (shell: string | null, cwd: string | null, cols: number, rows: number, onOutput: TermOutput) =>
     invoke<string>("local_open", { shell, cwd, cols, rows, onData: outputChannel(onOutput) }),
+  /** This machine's name ("" if unknown): OSC 7 from another host is ssh run inside a local pane */
+  localHostname: () => invoke<string>("local_hostname"),
   /**
    * Git repository containing a local folder (absolute path; UNC paths give null).
    * distro: the WSL distro of a Linux path (an undetected one gives null).

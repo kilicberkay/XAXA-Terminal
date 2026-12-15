@@ -78,6 +78,8 @@ export interface Pane {
   localCwd?: string | null;
   /** Host of an OSC 7 from another machine (ssh run inside a local pane): the pane is grouped under that host */
   remoteHost?: string | null;
+  /** OSC 7 host a WSL shell reported first, taken as its distro's own name (not saved; reset when a new shell opens) */
+  cwdHost?: string | null;
   /** Whether output is being recorded to a file */
   logging: boolean;
   /** The recording's file (shown in the badge tooltip) */
