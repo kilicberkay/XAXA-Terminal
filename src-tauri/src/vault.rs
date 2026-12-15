@@ -620,6 +620,10 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
         .collect();
     for (group, g) in &incoming.group_defaults {
         let (mut group, mut g) = (group.clone(), g.clone());
+        // Like a profile's link below: an imported group may only use an identity from the same file
+        if sanitize_untrusted && g.identity_id.as_ref().is_some_and(|id| !added.contains(id)) {
+            g.identity_id = None;
+        }
         if d.group_defaults.len() < profiles::MAX_GROUP_DEFAULTS
             && profiles::validate_group_defaults(&mut group, &mut g) == Ok(true)
             && !(sanitize_untrusted

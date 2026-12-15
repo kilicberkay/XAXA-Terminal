@@ -2153,6 +2153,14 @@ fn untrusted_import_cannot_redirect_local_sessions_or_borrow_local_identities() 
     for g in ["prod", "prod/db", "lab"] {
         inc.group_defaults.insert(g.into(), jump.clone());
     }
+    // A new group whose imported sessions would log in with the local identity (its id known from an old export)
+    inc.group_defaults.insert(
+        "borrow".into(),
+        GroupDefaults {
+            identity_id: Some(local_id.into()),
+            ..GroupDefaults::default()
+        },
+    );
     let mut thief = profile("Thief");
     thief.host = "198.51.100.7".into();
     thief.identity_id = Some(local_id.into());
@@ -2160,7 +2168,7 @@ fn untrusted_import_cannot_redirect_local_sessions_or_borrow_local_identities() 
 
     let mut synced = d.clone();
     assert_eq!(merge(&mut d, &inc, true), 1);
-    // Only the group no local session is in gets defaults; the local identity is not linked
+    // Only the group no local session is in gets defaults; the local identity is not linked, by a profile or a group
     assert_eq!(d.group_defaults.keys().collect::<Vec<_>>(), ["lab"]);
     let t = d.profiles.iter().find(|p| p.id == thief.id).unwrap();
     assert_eq!(t.identity_id, None);
@@ -2168,6 +2176,6 @@ fn untrusted_import_cannot_redirect_local_sessions_or_borrow_local_identities() 
 
     // The vault's own copy from a sync tool is trusted
     merge(&mut synced, &inc, false);
-    assert_eq!(synced.group_defaults.len(), 3);
+    assert_eq!(synced.group_defaults.len(), 4);
     assert_eq!(synced.secrets[&thief.id].0, "local-pw");
 }
