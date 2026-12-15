@@ -336,6 +336,10 @@ pub async fn import_mobaxterm(
         .filter(|s| !s.is_empty());
     tokio::task::spawn_blocking(move || {
         let text = match path {
+            // An installed MobaXterm keeps saved passwords in the registry even when sessions are exported to a file
+            Some(p) if master.is_some() => {
+                read_ini_text_capped(&p)? + &mobaxterm_registry_passwords()
+            }
             Some(p) => read_ini_text_capped(&p)?,
             None => match mobaxterm_default_text(master.is_some())? {
                 Some(t) => t,
@@ -388,15 +392,25 @@ fn mobaxterm_default_text(with_passwords: bool) -> CmdResult<Option<String>> {
         },
     };
     if with_passwords {
-        for (sub, section) in [("P", "Passwords"), ("C", "Credentials")] {
-            let key = format!(r"{MOBA_REG_ROOT}\{sub}");
-            if let Some(out) = reg_exe(&["query".as_ref(), key.as_ref()]) {
-                text.push('\n');
-                text.push_str(&reg_query_to_ini(section, &out));
-            }
-        }
+        text.push_str(&mobaxterm_registry_passwords());
     }
     Ok(Some(text))
+}
+
+/// The registry `P` and `C` keys as `[Passwords]` and `[Credentials]` INI sections; empty off Windows.
+fn mobaxterm_registry_passwords() -> String {
+    let mut text = String::new();
+    if !cfg!(windows) {
+        return text;
+    }
+    for (sub, section) in [("P", "Passwords"), ("C", "Credentials")] {
+        let key = format!(r"{MOBA_REG_ROOT}\{sub}");
+        if let Some(out) = reg_exe(&["query".as_ref(), key.as_ref()]) {
+            text.push('\n');
+            text.push_str(&reg_query_to_ini(section, &out));
+        }
+    }
+    text
 }
 
 // An installed MobaXterm may keep its settings in this key instead of the INI (subkeys map to INI sections):
@@ -703,12 +717,22 @@ fn decode_base64_str(s: &str) -> Option<String> {
     String::from_utf8(decode_base64_bytes(s)?).ok()
 }
 
-/// Decrypts a password encrypted with the MobaXterm master password (`SHA-512` → `AES-256-CFB8`, IV = `AES-ECB(key, 0^16)`).
+/// Decrypts a password encrypted with the MobaXterm master password: key = `SHA-512(password)[..32]`, `AES-256-CFB8`.
+/// Before 25.0 the IV is `AES-ECB(key, 0^16)`. Since 25.0 (CVE-2025-0714) the value starts with `_@`, the next 16
+/// characters are the IV and the ciphertext follows from byte 15 of the decoded value. Base64 may use `@`/`_` for `+`/`/`.
 fn decrypt_mobaxterm_master(
     master_password: &str,
     ciphertext_b64: &str,
 ) -> Option<Zeroizing<String>> {
-    let ct = decode_base64_bytes(ciphertext_b64)?;
+    let random_iv = ciphertext_b64
+        .strip_prefix("_@")
+        .and_then(|rest| rest.get(..16))
+        .map(|iv| <[u8; 16]>::try_from(iv.as_bytes()).ok());
+    let decoded = decode_base64_bytes(&ciphertext_b64.replace('@', "+").replace('_', "/"))?;
+    let ct = match random_iv {
+        Some(_) => decoded.get(15..)?,
+        None => &decoded[..],
+    };
     if ct.is_empty() {
         return None;
     }
@@ -716,11 +740,17 @@ fn decrypt_mobaxterm_master(
     let cipher = Aes256::new_from_slice(&digest[..32]).ok();
     digest.as_mut_slice().zeroize();
     let cipher = cipher?;
-    let mut shift = Array::from([0u8; 16]);
-    cipher.encrypt_block(&mut shift);
+    let mut shift = match random_iv {
+        Some(iv) => Array::from(iv?),
+        None => {
+            let mut zero = Array::from([0u8; 16]);
+            cipher.encrypt_block(&mut zero);
+            zero
+        }
+    };
 
     let mut plain = Zeroizing::new(Vec::with_capacity(ct.len()));
-    for &c in &ct {
+    for &c in ct {
         let mut block = shift;
         cipher.encrypt_block(&mut block);
         plain.push(c ^ block[0]);
@@ -2365,6 +2395,19 @@ alice@192.0.2.40={pw}\r\n"
         let plain = decrypt_mobaxterm_master("fake-master-pw", CT).unwrap();
         assert_eq!(plain.as_str(), "Fake-Secret!42");
         assert!(decrypt_mobaxterm_master("wrong-master-pw", CT).is_none());
+        // The same value with MobaXterm's `@`/`_` base64 alphabet
+        let alt = decrypt_mobaxterm_master("fake-master-pw", &CT.replace('+', "@")).unwrap();
+        assert_eq!(alt.as_str(), "Fake-Secret!42");
+    }
+
+    #[test]
+    fn mobaxterm_25_random_iv_values_decrypt() {
+        // Fake vector built with `openssl enc -aes-256-cfb8`: `_@`, a 16-character IV, 2 characters, base64 ciphertext.
+        const CT: &str = "_@Q7fK2mXp9LzR4tWbAAjAzCeyVY47ZBWDauyRQ=";
+        let plain = decrypt_mobaxterm_master("fake-master-pw", CT).unwrap();
+        assert_eq!(plain.as_str(), "Fake-Secret!42");
+        assert!(decrypt_mobaxterm_master("wrong-master-pw", CT).is_none());
+        assert!(decrypt_mobaxterm_master("fake-master-pw", "_@Q7fK2mXp").is_none());
     }
 
     #[test]
