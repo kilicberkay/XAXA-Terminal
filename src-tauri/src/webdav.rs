@@ -738,6 +738,9 @@ fn condition(headers: &mut HeaderMap, etag: Option<&str>) -> CmdResult<()> {
         Some("") => {
             headers.insert(IF_NONE_MATCH, HeaderValue::from_static("*"));
         }
+        // If-Match compares strongly, so a weak tag never matches: the write would always fail. Sent without it, the
+        // caller's own read-and-compare is the check (text writes; a transfer overwrites unguarded).
+        Some(tag) if tag.starts_with("W/") => (),
         Some(tag) => {
             let quoted = tag.strip_prefix('"').and_then(|s| s.strip_suffix('"'));
             if !quoted.is_some_and(|s| s.bytes().all(|b| b == b'!' || (0x23..=0x7e).contains(&b))) {
@@ -1180,7 +1183,11 @@ mod tests {
         let mut headers = HeaderMap::new();
         condition(&mut headers, Some("\"abc\"")).unwrap();
         assert_eq!(headers["if-match"], "\"abc\"");
-        for bad in ["*", "W/\"abc\"", "\"a\", \"b\"", "\"a\r\nb\""] {
+        // A weak tag is not sent: it would never match
+        let mut headers = HeaderMap::new();
+        condition(&mut headers, Some("W/\"abc\"")).unwrap();
+        assert!(headers.is_empty());
+        for bad in ["*", "\"a\", \"b\"", "\"a\r\nb\"", "w/\"abc\""] {
             assert!(condition(&mut headers, Some(bad)).is_err());
         }
     }

@@ -140,7 +140,7 @@ export function remoteFs(protocol: FileProtocol, connId: string): RemoteFsAdapte
           expected = "";
         } else if (expectedBaseline === null) {
           expected = undefined;
-        } else if (lastRead?.path === path && lastRead.content === expectedBaseline && lastRead.etag) {
+        } else if (lastRead?.path === path && lastRead.content === expectedBaseline && lastRead.etag && !lastRead.etag.startsWith("W/")) {
           expected = lastRead.etag;
         } else {
           const [current, tag] = await api.webdavReadText(connId, path);

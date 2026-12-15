@@ -99,6 +99,19 @@ describe("file protocol capabilities", () => {
     expect(io.calls.some((call) => call.cmd === "webdav_write_text")).toBe(false);
   });
 
+  it("WebDAV with a weak ETag compares the content again before saving (If-Match would never match it)", async () => {
+    const fs = remoteFs("webdav", "w1");
+    io.handlers.webdav_read_text = () => ["one", 'W/"v1"'];
+    io.handlers.webdav_write_text = () => null;
+    await fs.readText("/a");
+    io.handlers.webdav_read_text = () => ["other", 'W/"v2"'];
+    await expect(fs.writeText("/a", "two", "one")).rejects.toBe("err.editor.conflict");
+    expect(io.calls.some((call) => call.cmd === "webdav_write_text")).toBe(false);
+    io.handlers.webdav_read_text = () => ["one", 'W/"v1"'];
+    await fs.writeText("/a", "two", "one");
+    expect(io.calls.at(-1)).toMatchObject({ cmd: "webdav_write_text", args: { content: "two", etag: 'W/"v1"' } });
+  });
+
   it("WebDAV daha önce okunmuş bir yolda da yeni dosya oluştururken ezmeyi engeller", async () => {
     const fs = remoteFs("webdav", "w1");
     io.handlers.webdav_read_text = () => ["ilk", '"v1"'];
