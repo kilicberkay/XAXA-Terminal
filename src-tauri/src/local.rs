@@ -432,6 +432,52 @@ fn start_args(shell: &ShellInfo, cwd: Option<String>) -> CmdResult<(Vec<String>,
     }
 }
 
+/// bash: report the folder as OSC 7 (file://host/path) before every prompt, in the same format as the opt-in hook in
+/// src/lib/shell.ts (`%`, space and control characters percent-encoded, other bytes raw UTF-8). Constant text: only
+/// $PWD/$HOSTNAME are read, at prompt time. The exit status is saved before the function is (re)defined and returned
+/// from it, so later PROMPT_COMMAND parts and PS1 still see the user's `$?`. The name matches shell.ts, which then
+/// skips adding a second hook.
+const BASH_OSC7: &str = r#"__xaxa_s=$?; __xaxa_osc7(){ local r=${__xaxa_s-$?} p=$PWD o= c; unset __xaxa_s; while [ -n "$p" ]; do c=${p:0:1}; p=${p:1}; case $c in %|' '|[[:cntrl:]]) printf -v c '%%%02X' "'$c";; esac; o=$o$c; done; printf '\033]7;file://%s%s\007' "$HOSTNAME" "$o"; return $r; }; __xaxa_osc7"#;
+
+/// cmd.exe: OSC 9;9 (Windows Terminal's folder report) with the current folder, then the default `$P$G` prompt.
+const CMD_PROMPT: &str = r"$e]9;9;$P$e\$P$G";
+
+/// Environment that makes the shell report its folder at every prompt, without touching user files. `parent` reads the
+/// environment the shell would inherit. A ~/.bashrc that assigns PROMPT_COMMAND (instead of extending it) drops the hook.
+fn cwd_report_env(
+    shell: &ShellInfo,
+    parent: impl Fn(&str) -> Option<String>,
+) -> Vec<(&'static str, String)> {
+    let prompt_command = || match parent("PROMPT_COMMAND") {
+        Some(p) if p.contains("__xaxa_osc7") => p,
+        Some(p) if !p.trim().is_empty() => format!("{BASH_OSC7}\n{p}"),
+        _ => BASH_OSC7.into(),
+    };
+    // wsl.exe passes Windows variables listed in WSLENV (`:`-separated, case-sensitive names) into the distro;
+    // `/u`: only from Windows into WSL, unchanged (no path translation).
+    if shell.id.starts_with("wsl:") || shell.name.eq_ignore_ascii_case("wsl") {
+        let wslenv = match parent("WSLENV") {
+            Some(w)
+                if w.split(':')
+                    .any(|e| e.split('/').next() == Some("PROMPT_COMMAND")) =>
+            {
+                w
+            }
+            Some(w) if !w.is_empty() => format!("{w}:PROMPT_COMMAND/u"),
+            _ => "PROMPT_COMMAND/u".into(),
+        };
+        return vec![("PROMPT_COMMAND", prompt_command()), ("WSLENV", wslenv)];
+    }
+    match shell.name.as_str() {
+        "bash" | "Git Bash" => vec![("PROMPT_COMMAND", prompt_command())],
+        n if n.eq_ignore_ascii_case("cmd") && parent("PROMPT").is_none() => {
+            vec![("PROMPT", CMD_PROMPT.into())]
+        }
+        // fish 4 reports OSC 7 by itself; zsh and pwsh have no environment-only prompt hook.
+        _ => Vec::new(),
+    }
+}
+
 #[tauri::command]
 pub async fn local_open<R: Runtime>(
     app: AppHandle<R>,
@@ -440,10 +486,13 @@ pub async fn local_open<R: Runtime>(
     cols: u16,
     rows: u16,
     on_data: Channel,
+    cwd_report: Option<bool>,
 ) -> CmdResult<String> {
-    tokio::task::spawn_blocking(move || local_open_sync(app, shell, cwd, cols, rows, on_data))
-        .await
-        .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || {
+        local_open_sync(app, shell, cwd, cols, rows, on_data, cwd_report)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn local_open_sync<R: Runtime>(
@@ -453,6 +502,8 @@ fn local_open_sync<R: Runtime>(
     cols: u16,
     rows: u16,
     on_data: Channel,
+    // Folder reporting through the environment (cwd_report_env); on unless false
+    cwd_report: Option<bool>,
 ) -> CmdResult<String> {
     // The webview can only run one of the detected shells (by its id); arguments come from detection.
     let shell = match shell {
@@ -501,6 +552,12 @@ fn local_open_sync<R: Runtime>(
     cmd.cwd(&cwd);
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
+    if cwd_report.unwrap_or(true) {
+        let parent = |k: &str| cmd.get_env(k)?.to_str().map(str::to_owned);
+        for (k, v) in cwd_report_env(&shell, parent) {
+            cmd.env(k, v);
+        }
+    }
 
     let mut child = pair
         .slave
@@ -652,6 +709,124 @@ mod tests {
         assert_eq!(refreshed, 1);
         // Still unknown after the refresh: rejected.
         assert!(find_shell("wsl:Gone", vec![cmd.clone()], || vec![cmd.clone()]).is_none());
+    }
+
+    #[test]
+    fn cwd_report_env_per_shell() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        let none = env(&[]);
+        let shell = |id: &str, name: &str| ShellInfo {
+            id: id.into(),
+            name: name.into(),
+            path: id.into(),
+            args: Vec::new(),
+        };
+        let bash = shell("/usr/bin/bash", "bash");
+        let hook = || vec![("PROMPT_COMMAND", BASH_OSC7.to_string())];
+
+        assert_eq!(cwd_report_env(&bash, none), hook());
+        assert_eq!(
+            cwd_report_env(&shell(r"C:\Git\bin\bash.exe", "Git Bash"), none),
+            hook()
+        );
+        // An inherited PROMPT_COMMAND runs after the hook; one that already has it is kept as is.
+        assert_eq!(
+            cwd_report_env(&bash, env(&[("PROMPT_COMMAND", "history -a")])),
+            vec![("PROMPT_COMMAND", format!("{BASH_OSC7}\nhistory -a"))]
+        );
+        assert_eq!(
+            cwd_report_env(&bash, env(&[("PROMPT_COMMAND", " ")])),
+            hook()
+        );
+        let nested = format!("{BASH_OSC7}\nhistory -a");
+        assert_eq!(
+            cwd_report_env(&bash, |k: &str| (k == "PROMPT_COMMAND")
+                .then(|| nested.clone())),
+            vec![("PROMPT_COMMAND", nested.clone())]
+        );
+
+        let cmd = shell(r"C:\Windows\System32\cmd.exe", "cmd");
+        assert_eq!(
+            cwd_report_env(&cmd, none),
+            vec![("PROMPT", r"$e]9;9;$P$e\$P$G".to_string())]
+        );
+        // The user's own prompt wins.
+        assert!(cwd_report_env(&cmd, env(&[("PROMPT", "$N$G")])).is_empty());
+
+        let wsl_env = |shell: &ShellInfo, wslenv: Option<&'static str>| {
+            cwd_report_env(shell, move |k: &str| {
+                (k == "WSLENV")
+                    .then_some(wslenv)
+                    .flatten()
+                    .map(String::from)
+            })
+        };
+        let distro = shell("wsl:Ubuntu", "Ubuntu");
+        let with_wslenv = |w: &str| {
+            let mut e = hook();
+            e.push(("WSLENV", w.to_string()));
+            e
+        };
+        assert_eq!(wsl_env(&distro, None), with_wslenv("PROMPT_COMMAND/u"));
+        assert_eq!(wsl_env(&distro, Some("")), with_wslenv("PROMPT_COMMAND/u"));
+        assert_eq!(
+            wsl_env(&distro, Some("GOPATH/l:USERPROFILE/pu")),
+            with_wslenv("GOPATH/l:USERPROFILE/pu:PROMPT_COMMAND/u")
+        );
+        assert_eq!(
+            wsl_env(&distro, Some("PROMPT_COMMAND:FOO")),
+            with_wslenv("PROMPT_COMMAND:FOO")
+        );
+        // Plain wsl.exe (default distro) gets the same.
+        assert_eq!(
+            wsl_env(&shell(r"C:\Windows\System32\wsl.exe", "wsl"), None),
+            with_wslenv("PROMPT_COMMAND/u")
+        );
+
+        for name in ["zsh", "fish", "pwsh", "powershell", "sh", "dash"] {
+            assert!(
+                cwd_report_env(&shell(name, name), none).is_empty(),
+                "{name}"
+            );
+        }
+        // Constant hook text: nothing from the environment or the shell is formatted into it.
+        assert!(!BASH_OSC7.contains('\n'));
+    }
+
+    /// The hook in a real bash: percent-encoding, the user's exit status kept for PS1 and later PROMPT_COMMAND parts.
+    #[cfg(unix)]
+    #[test]
+    fn bash_osc7_hook_output() {
+        let Some(bash) = ["/bin/bash", "/usr/bin/bash"]
+            .into_iter()
+            .find(|p| Path::new(p).is_file())
+        else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("a b%c\u{1b}\u{fc}");
+        std::fs::create_dir(&sub).unwrap();
+        let out = std::process::Command::new(bash)
+            .args(["--norc", "--noprofile", "-c"])
+            .arg(r#"cd "$1" || exit; (exit 7); eval "$PROMPT_COMMAND"; echo " $?""#)
+            .arg("bash")
+            .arg(&sub)
+            .env("PROMPT_COMMAND", BASH_OSC7)
+            .env("HOSTNAME", "host.example")
+            .output()
+            .unwrap();
+        let expected = format!(
+            "\x1b]7;file://host.example{}/a%20b%25c%1B\u{fc}\x07 7\n",
+            dir.path().display()
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
     }
 
     #[test]
@@ -969,6 +1144,7 @@ mod tests {
                 cols,
                 rows,
                 on_data,
+                None,
             )?;
             Ok((id, out))
         }
@@ -1059,6 +1235,7 @@ mod tests {
                 80,
                 24,
                 on_data,
+                None,
             )
             .unwrap();
             *id_slot.lock().unwrap() = id.clone();
@@ -1147,6 +1324,7 @@ mod tests {
                     80,
                     24,
                     on_data(),
+                    None,
                 )
             };
             // Only detected shells: a program not in the list, a relative name or a non-shell path is rejected.
