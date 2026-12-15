@@ -1442,3 +1442,53 @@ describe("Eşitleme önizlemesi", () => {
     expect([row.from, row.to]).toEqual(["/r/x", "/l/x"]);
   });
 });
+
+describe("FileManager: S3/WebDAV", () => {
+  const s3Setup = (props: Record<string, unknown> = {}, handlers: Record<string, Handler> = {}) =>
+    setup({ protocol: "s3", ...props }, { s3_home: () => "/srv", s3_list: lister(remote), s3_upload: () => undefined, ...handlers });
+
+  it("folders are left out with one notice for all of them; the files still go", async () => {
+    local["/home/me"].push(ent("/home/me/docs", "dir"));
+    const { ipc } = await s3Setup();
+    await dragTo("Local", ["a.txt", "proj", "docs"], "Remote");
+    expect(ipc.argsOf("s3_upload").map((a) => a.localPath)).toEqual(["/home/me/a.txt"]);
+    expect(toasts.map((x) => x.message)).toEqual(["2 folders were skipped: this protocol transfers files only."]);
+  });
+
+  it("moving a remote WebDAV folder downloads and deletes nothing", async () => {
+    settings.confirmTransfer = false;
+    remote["/srv"].push(ent("/srv/proj", "dir"));
+    const list = lister(remote);
+    const { ipc } = await setup({ protocol: "webdav" }, {
+      webdav_home: () => "/srv",
+      webdav_list: (a) => ({ entries: list(a), available: null, used: null, etags: {} }),
+      webdav_download: () => undefined,
+      webdav_delete: () => undefined,
+    });
+    await fireEvent.click(rowIn("Remote", "proj"));
+    await fireEvent.keyDown(gridOf("Remote"), { key: "F6", shiftKey: true });
+    await flush();
+    expect(ipc.called("webdav_download")).toBe(false);
+    expect(ipc.called("webdav_delete")).toBe(false);
+    expect(toasts.map((x) => x.message)).toEqual(["1 folder was skipped: this protocol transfers files only."]);
+  });
+
+  it("offers Upload files but not Upload folder", async () => {
+    await s3Setup({ layout: "single" });
+    expect(screen.getByRole("button", { name: "Upload files" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Upload folder" })).toBeNull();
+  });
+
+  it("a 'Resume' rule asks instead of silently overwriting: the backend cannot continue a partial file", async () => {
+    settings.overwritePolicy = "resume";
+    local["/home/me"] = [{ ...ent("/home/me/a.txt"), size: 10, mtime: 200 }];
+    remote["/srv"].push({ ...ent("/srv/a.txt"), size: 4, mtime: 100 });
+    const { ipc } = await s3Setup();
+    await dragTo("Local", ["a.txt"], "Remote");
+    expect(ipc.called("s3_upload")).toBe(false);
+    expect((screen.getByRole("button", { name: "Resume" }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
+    await flush();
+    expect(ipc.argsOf("s3_upload").map((a) => a.remotePath)).toEqual(["/srv/a.txt"]);
+  });
+});

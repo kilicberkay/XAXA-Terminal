@@ -698,7 +698,9 @@ export function pauseConnTransfers(connId: string): void {
       autoPaused.add(t.id);
       // Leave the status to run()'s catch block: avoids a double-start race and sets resume = true.
       pauseRequested.add(t.id);
-      void (t.ftp ? api.ftpTransferPause(t.id) : api.transferPause(t.id)).catch(() => {});
+      // S3/WebDAV only honour a cancel: stopped, they start over after the reconnect
+      const halt = !canPauseTransfer(t) ? stop(t) : t.ftp ? api.ftpTransferPause(t.id) : api.transferPause(t.id);
+      void halt.catch(() => {});
     }
   }
 }

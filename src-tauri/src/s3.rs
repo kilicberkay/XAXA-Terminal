@@ -1640,21 +1640,41 @@ pub async fn s3_write_text(
     Ok(())
 }
 
-/// Reads a text response body of at most `TEXT_LIMIT` bytes.
+/// Opens a local file to upload. S3/WebDAV transfers move single files: a folder gets a clear error.
+pub(crate) async fn open_upload_file(
+    local: &std::path::Path,
+) -> CmdResult<(tokio::fs::File, std::fs::Metadata)> {
+    if tokio::fs::metadata(local).await.is_ok_and(|m| m.is_dir()) {
+        return Err("err.fs.folderTransfer".into());
+    }
+    let file = tokio::fs::File::open(local)
+        .await
+        .map_err(|e| format!("Failed to open local file: {e}"))?;
+    let meta = file
+        .metadata()
+        .await
+        .map_err(|e| format!("Failed to stat local file: {e}"))?;
+    if !meta.is_file() {
+        return Err("err.fs.invalidPath".into());
+    }
+    Ok((file, meta))
+}
+
+/// Reads a text response body of at most `TEXT_LIMIT` bytes, with the same error keys as SFTP/FTP text reads.
 pub(crate) async fn read_capped_text(resp: reqwest::Response, proto: &str) -> CmdResult<String> {
     if resp.content_length().is_some_and(|len| len > TEXT_LIMIT) {
-        return Err("err.fs.tooBig".into());
+        return Err("err.sftp.tooBig".into());
     }
     let mut buf = Vec::new();
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| format!("{proto} read failed: {e}"))?;
         if buf.len().saturating_add(chunk.len()) as u64 > TEXT_LIMIT {
-            return Err("err.fs.tooBig".into());
+            return Err("err.sftp.tooBig".into());
         }
         buf.extend_from_slice(&chunk);
     }
-    String::from_utf8(buf).map_err(|_| "err.fs.notUtf8".into())
+    String::from_utf8(buf).map_err(|_| "err.sftp.notText".into())
 }
 
 /// Writes a download body into a part file next to `local` and renames it over `local` when complete: a failed
@@ -1828,13 +1848,7 @@ pub async fn s3_upload(
     }
 
     run_cancellable(&transfers, &transfer_id, async {
-        let file = tokio::fs::File::open(&local)
-            .await
-            .map_err(|e| format!("Failed to open local file: {e}"))?;
-        let meta = file
-            .metadata()
-            .await
-            .map_err(|e| format!("Failed to stat local file: {e}"))?;
+        let (file, meta) = open_upload_file(&local).await?;
         let total = meta.len();
         let current = local
             .file_name()
@@ -1875,6 +1889,18 @@ pub async fn s3_upload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn uploads_refuse_a_local_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            open_upload_file(dir.path()).await.err().as_deref(),
+            Some("err.fs.folderTransfer")
+        );
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(open_upload_file(&file).await.unwrap().1.len(), 1);
+    }
 
     #[test]
     fn aws_credentials_do_not_mix_profiles() {

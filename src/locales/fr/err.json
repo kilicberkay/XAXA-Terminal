@@ -41,6 +41,7 @@
   "err.fs.read": "Impossible de lire le fichier : {error}",
   "err.fs.readDir": "Impossible de lire le dossier : {error}",
   "err.fs.targetIsDir": "La cible est un dossier : {path}",
+  "err.fs.folderTransfer": "Les dossiers ne peuvent pas être transférés avec ce protocole",
   "err.fs.tooBig": "Le fichier est trop volumineux",
   "err.fs.notImage": "Seules les images PNG, JPEG, GIF et WebP peuvent être collées",
   "err.fs.unsafeName": "Nom de fichier dangereux : {name}",

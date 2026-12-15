@@ -474,8 +474,16 @@
     } catch (e) {
       return toast(`${targetDir}: ${errorText(e)}`, "error");
     }
+    if (direction === "upload") sources = await withLocalMeta(sources);
+    if (!caps.canFolderTransfer) {
+      const folders = sources.filter((s) => s.kind === "dir").length;
+      if (folders) {
+        toast(t("fm.foldersSkipped", { count: folders }), "info");
+        sources = sources.filter((s) => s.kind !== "dir");
+        if (!sources.length) return;
+      }
+    }
     if (direction === "upload") {
-      sources = await withLocalMeta(sources);
       if (protocol === "sftp") available = await api.sftpAvailable(connId, targetDir).catch(() => null);
       if (available != null && !destroyed) {
         const total = sources.some((s) => s.kind === "dir" || s.size == null)
@@ -496,7 +504,9 @@
       joinPath(targetDir, baseName(job.to)) === job.to,
     ).map((job) => fold(baseName(job.to))));
     for (const name of reserved) taken.add(name);
-    let all: Exclude<OverwritePolicy, "ask"> | null = settings.overwritePolicy === "ask" ? null : settings.overwritePolicy;
+    const rule = settings.overwritePolicy;
+    // S3/WebDAV cannot continue a partial target: a "Resume" rule there asks instead of silently overwriting or skipping
+    let all: Exclude<OverwritePolicy, "ask"> | null = rule === "ask" || (rule === "resume" && !caps.canPause) ? null : rule;
     // An "apply to all" answer in this batch also answers the items that must always be asked about
     let answeredAll = false;
     const conflicts = (name: string) => reserved.has(fold(name)) || existing.has(fold(name));

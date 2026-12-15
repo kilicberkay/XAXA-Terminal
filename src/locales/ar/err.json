@@ -41,6 +41,7 @@
   "err.fs.read": "تعذّرت قراءة الملف: {error}",
   "err.fs.readDir": "تعذّرت قراءة المجلد: {error}",
   "err.fs.targetIsDir": "الهدف مجلد: {path}",
+  "err.fs.folderTransfer": "لا يمكن نقل المجلدات عبر هذا البروتوكول",
   "err.fs.tooBig": "الملف كبير جدًا",
   "err.fs.notImage": "يمكن لصق صور PNG وJPEG وGIF وWebP فقط",
   "err.fs.unsafeName": "اسم ملف غير آمن: {name}",

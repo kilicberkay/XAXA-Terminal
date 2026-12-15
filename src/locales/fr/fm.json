@@ -166,6 +166,11 @@
   "fm.quickTooLarge": "Ce fichier est trop volumineux pour un aperçu rapide (limite {size}).",
   "fm.quickLabel": "Contenu de {name}",
   "fm.ftpCopyUnsupported": "Les serveurs FTP ne peuvent pas copier de fichiers. Collez plutôt dans le volet local pour télécharger.",
+  "fm.foldersSkipped": {
+    "one": "{count} dossier a été ignoré : ce protocole ne transfère que des fichiers.",
+    "many": "{count} de dossiers ont été ignorés : ce protocole ne transfère que des fichiers.",
+    "other": "{count} dossiers ont été ignorés : ce protocole ne transfère que des fichiers."
+  },
   "fm.selectPattern": "Sélectionner par motif…",
   "fm.selectPatternLabel": "Motif",
   "fm.selectPatternHelp": "* correspond à n’importe quels caractères et ? à un seul caractère, p. ex. *.log",

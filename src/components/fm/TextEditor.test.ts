@@ -546,6 +546,21 @@ describe("TextEditor", () => {
     expect(dialog().open).toBe(false);
   });
 
+  it.each([
+    ["s3", "err.sftp.notText"],
+    ["webdav", "err.sftp.tooBig"],
+  ] as const)("%s: a binary or too-large file keeps the window open like SFTP (%s)", async (protocol, err) => {
+    mockApi({
+      [`${protocol}_read_text`]: () => {
+        throw err;
+      },
+    });
+    render(TextEditor, { open: true, connId: "c1", path: PATH, protocol });
+    await flush();
+    expect(dialog().open).toBe(true);
+    expect(screen.getByRole("alert")).toBeTruthy();
+  });
+
   it.each(['err.sftp.tooBig|{"max":5}', "err.sftp.notTextX"])("a parameterized key is recoverable, a similar name is not: %s", async (err) => {
     mockApi({
       sftp_read_text: () => {
