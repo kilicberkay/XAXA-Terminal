@@ -59,9 +59,6 @@
   "status.agentKind.permission": "Ждёт одобрения",
   "status.agentKind.question": "Есть вопрос",
   "status.agentKind.auth": "Ждёт входа",
-  "status.agentSource.bell": "по звонку",
-  "status.agentSource.osc9": "по OSC 9",
-  "status.agentSource.osc777": "по OSC 777",
   "status.agentSource.command": "долгая команда",
   "status.agentsWaiting": {
     "one": "{count} ждёт",

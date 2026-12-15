@@ -51,9 +51,6 @@
   "status.agentKind.permission": "Needs approval",
   "status.agentKind.question": "Has a question",
   "status.agentKind.auth": "Needs sign-in",
-  "status.agentSource.bell": "from the bell",
-  "status.agentSource.osc9": "from OSC 9",
-  "status.agentSource.osc777": "from OSC 777",
   "status.agentSource.command": "long command",
   "status.agentsWaiting": {
     "other": "{count} waiting"

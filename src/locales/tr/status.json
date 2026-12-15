@@ -47,9 +47,6 @@
   "status.agentKind.permission": "Onay bekliyor",
   "status.agentKind.question": "Soru soruyor",
   "status.agentKind.auth": "Giriş bekliyor",
-  "status.agentSource.bell": "zil sinyalinden",
-  "status.agentSource.osc9": "OSC 9'dan",
-  "status.agentSource.osc777": "OSC 777'den",
   "status.agentSource.command": "uzun komut",
   "status.agentsWaiting": {
     "other": "{count} bekliyor"

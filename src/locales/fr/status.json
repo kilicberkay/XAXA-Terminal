@@ -55,9 +55,6 @@
   "status.agentKind.permission": "Attend accord",
   "status.agentKind.question": "A une question",
   "status.agentKind.auth": "Attend connexion",
-  "status.agentSource.bell": "via la cloche",
-  "status.agentSource.osc9": "via OSC 9",
-  "status.agentSource.osc777": "via OSC 777",
   "status.agentSource.command": "longue commande",
   "status.agentsWaiting": {
     "other": "{count} en attente"

@@ -55,9 +55,6 @@
   "status.agentKind.permission": "Pide aprobación",
   "status.agentKind.question": "Tiene una duda",
   "status.agentKind.auth": "Pide sesión",
-  "status.agentSource.bell": "por campana",
-  "status.agentSource.osc9": "por OSC 9",
-  "status.agentSource.osc777": "por OSC 777",
   "status.agentSource.command": "comando largo",
   "status.agentsWaiting": {
     "other": "{count} esperando"
