@@ -565,6 +565,33 @@ describe("SettingsDialog", () => {
     expect(document.activeElement).toBe(tabs[0]);
   });
 
+  it("in a narrow window the tabs are horizontal and follow Left/Right", async () => {
+    let cb: ResizeObserverCallback | undefined;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(c: ResizeObserverCallback) { cb = c; }
+      observe(el: Element) { Object.defineProperty(el, "clientWidth", { configurable: true, get: () => 400 }); cb?.([], this as unknown as ResizeObserver); }
+      unobserve() {}
+      disconnect() {}
+    });
+    try {
+      render(SettingsDialog);
+      app.settingsOpen = true;
+      await flush();
+      const list = screen.getByRole("tablist", { name: "Settings" });
+      expect(list.getAttribute("aria-orientation")).toBe("horizontal");
+      const tabs = within(list).getAllByRole("tab");
+      tabs[0].focus();
+      await fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
+      await tick();
+      expect(document.activeElement).toBe(tabs[1]);
+      await fireEvent.keyDown(tabs[1], { key: "ArrowLeft" });
+      await tick();
+      expect(document.activeElement).toBe(tabs[0]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("search highlights the matching setting and Enter moves focus to it", async () => {
     render(SettingsDialog);
     const search = screen.getByRole("searchbox", { name: "Search settings" });
