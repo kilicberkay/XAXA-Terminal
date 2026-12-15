@@ -174,6 +174,15 @@ pub struct Payload {
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub ftp_certs: HashMap<String, String>,
     pub snippets: Vec<Snippet>,
+    /// Saved logins that profiles link by id (see profiles::Identity)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identities: Vec<profiles::Identity>,
+    /// identity id → password/passphrase
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub identity_secrets: HashMap<String, Secret>,
+    /// group path ("a/b") → values its profiles inherit
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub group_defaults: BTreeMap<String, profiles::GroupDefaults>,
     /// Deleted profiles (newest last), restorable until purged
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trash: Vec<TrashedProfile>,
@@ -195,6 +204,9 @@ impl Payload {
             known_hosts: String::new(),
             ftp_certs: HashMap::new(),
             snippets: Vec::new(),
+            identities: Vec::new(),
+            identity_secrets: HashMap::new(),
+            group_defaults: BTreeMap::new(),
             trash: Vec::new(),
             settings: None,
         }
@@ -583,6 +595,41 @@ fn validate_snippets(list: &[Snippet]) -> CmdResult<()> {
 /// If `sanitize_untrusted` is true (import from an exported file), auto-run fields are cleared for safety.
 /// Returns the number of added profiles.
 fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize {
+    // Identities and group defaults are added, never overwritten (like profiles below).
+    let mut added = HashSet::new();
+    for i in &incoming.identities {
+        let mut i = i.clone();
+        if d.identities.len() >= profiles::MAX_IDENTITIES
+            || d.identities.iter().any(|x| x.id == i.id)
+            || profiles::validate_identity(&mut i).is_err()
+        {
+            continue;
+        }
+        if let Some(s) = incoming.identity_secrets.get(&i.id) {
+            d.identity_secrets.insert(i.id.clone(), s.clone());
+        }
+        added.insert(i.id.clone());
+        d.identities.push(i);
+    }
+    // An imported file must not change how this vault's own sessions connect (jump host, login): no defaults for a
+    // group (or a parent of one) they are in.
+    let local_groups: Vec<String> = d
+        .profiles
+        .iter()
+        .filter_map(|p| p.group.as_deref().map(profiles::group_path))
+        .collect();
+    for (group, g) in &incoming.group_defaults {
+        let (mut group, mut g) = (group.clone(), g.clone());
+        if d.group_defaults.len() < profiles::MAX_GROUP_DEFAULTS
+            && profiles::validate_group_defaults(&mut group, &mut g) == Ok(true)
+            && !(sanitize_untrusted
+                && local_groups.iter().any(|l| {
+                    l == &group || l.strip_prefix(&group).is_some_and(|r| r.starts_with('/'))
+                }))
+        {
+            d.group_defaults.entry(group).or_insert(g);
+        }
+    }
     let mut seen: HashSet<String> = d.profiles.iter().map(|p| p.id.clone()).collect();
     let start = d.profiles.len();
     for p in &incoming.profiles {
@@ -631,6 +678,25 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
         if profiles::check_jump(&d.profiles, &d.profiles[i]).is_err() {
             d.profiles[i].jump_profile_id = None;
         }
+    }
+    // A link to an unknown identity is removed (the profile keeps its copied login); kept ones take this vault's login.
+    // An imported profile may only link an identity from the same file: one already here would hand its password to
+    // the imported profile's server.
+    let mut linked = Vec::new();
+    for p in &mut d.profiles[start..] {
+        match p.identity_id.clone() {
+            Some(id)
+                if (!sanitize_untrusted || added.contains(&id))
+                    && d.identities.iter().any(|i| i.id == id) =>
+            {
+                linked.push(id)
+            }
+            Some(_) => p.identity_id = None,
+            None => {}
+        }
+    }
+    for id in linked {
+        profiles::sync_identity(d, &id);
     }
 
     let mut lines: HashSet<String> = d

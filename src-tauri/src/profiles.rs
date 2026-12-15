@@ -242,6 +242,13 @@ pub struct ProfileInput {
     pub rdp_shared_folder: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wol_mac: Option<String>,
+    /// Linked saved identity: its login replaces this profile's when connecting. The login and password are also
+    /// copied into the profile, so an older app version (which drops this link) keeps working.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_id: Option<String>,
+    /// At most this many transfers run at once on this server's connections (1..=10); None = the app setting
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_transfers: Option<u8>,
 }
 
 #[derive(Serialize)]
@@ -257,6 +264,52 @@ pub struct Profile {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     has_embedded_key: bool,
 }
+
+/// A saved login that profiles link by id instead of copying it; its password is `Payload::identity_secrets[id]`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Identity {
+    pub id: String,
+    pub name: String,
+    pub username: String,
+    pub auth: AuthMethod,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cert_path: Option<String>,
+}
+
+/// What the profiles of a group (and its subgroups) use when they leave the field empty; the nearest group wins.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GroupDefaults {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jump_profile_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keepalive_secs: Option<u16>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedIdentity {
+    #[serde(flatten)]
+    identity: Identity,
+    has_secret: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Credentials {
+    identities: Vec<ListedIdentity>,
+    group_defaults: std::collections::BTreeMap<String, GroupDefaults>,
+}
+
+pub(crate) const MAX_IDENTITIES: usize = 500;
+pub(crate) const MAX_GROUP_DEFAULTS: usize = 500;
 
 /// A saved proxy password belongs to this proxy host, port and username (the proxy kind may change).
 pub(crate) fn same_proxy(a: &ProxyConfig, b: &ProxyConfig) -> bool {
@@ -324,6 +377,7 @@ pub(crate) fn validate_with_embedded_key(
     p.rdp_engine = trimmed(&p.rdp_engine);
     p.rdp_shared_folder = trimmed(&p.rdp_shared_folder);
     p.wol_mac = trimmed(&p.wol_mac);
+    p.identity_id = p.identity_id.take().filter(|i| !i.is_empty());
 
     if p.id.is_empty() {
         p.id = uuid::Uuid::new_v4().to_string();
@@ -461,7 +515,9 @@ pub(crate) fn validate_with_embedded_key(
         return Err("err.profile.host".into());
     }
     if p.protocol == Protocol::Ssh {
-        if !(1..=64).contains(&len(&p.username)) || has_ctrl(&p.username) {
+        // May be empty when the group defaults or a linked identity supply it at connect time
+        let min = usize::from(p.group.is_none() && p.identity_id.is_none());
+        if !(min..=64).contains(&len(&p.username)) || has_ctrl(&p.username) {
             return Err("err.profile.username".into());
         }
     } else if p.protocol == Protocol::S3 {
@@ -588,7 +644,200 @@ pub(crate) fn validate_with_embedded_key(
     {
         return Err("err.common.port".into());
     }
+    if p.max_transfers.is_some_and(|n| !(1..=10).contains(&n)) {
+        return Err("err.profile.maxTransfers".into());
+    }
     Ok(())
+}
+
+/// Protocols whose username and password can come from a linked identity.
+fn uses_login(protocol: Protocol) -> bool {
+    matches!(
+        protocol,
+        Protocol::Ssh
+            | Protocol::Ftp
+            | Protocol::Ftps
+            | Protocol::Ftpes
+            | Protocol::WebDav
+            | Protocol::WebDavs
+            | Protocol::Rdp
+    )
+}
+
+/// Protocols whose empty username is inherited from the group (an empty FTP/WebDAV username means anonymous).
+fn inherits_login(protocol: Protocol) -> bool {
+    matches!(protocol, Protocol::Ssh | Protocol::Rdp)
+}
+
+/// A group as the sidebar shows it: "/"-separated parts, trimmed, no empty ones (" a / b/" → "a/b").
+pub(crate) fn group_path(group: &str) -> String {
+    group
+        .split('/')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// The nearest value set on the profile's group or one of its parent groups ("a/b" before "a").
+fn inherited<T>(
+    d: &vault::Payload,
+    group: Option<&str>,
+    pick: impl Fn(&GroupDefaults) -> Option<T>,
+) -> Option<T> {
+    let mut path = group_path(group?);
+    loop {
+        if let Some(v) = d.group_defaults.get(&path).and_then(&pick) {
+            return Some(v);
+        }
+        path.truncate(path.rfind('/')?);
+    }
+}
+
+/// The identity a profile logs in with: its linked one, else (with an empty username) its group's.
+pub(crate) fn identity_of<'a>(d: &'a vault::Payload, p: &ProfileInput) -> Option<&'a Identity> {
+    if !uses_login(p.protocol) {
+        return None;
+    }
+    let id = match &p.identity_id {
+        Some(id) => id.clone(),
+        None if inherits_login(p.protocol) && p.username.trim().is_empty() => {
+            inherited(d, p.group.as_deref(), |g| g.identity_id.clone())?
+        }
+        None => return None,
+    };
+    d.identities.iter().find(|i| i.id == id)
+}
+
+fn copy_login(p: &mut ProfileInput, i: &Identity) {
+    p.username = i.username.clone();
+    if p.protocol == Protocol::Ssh {
+        p.auth = i.auth;
+        p.key_path = i.key_path.clone();
+        p.cert_path = i.cert_path.clone();
+    }
+}
+
+/// The profile as a connection uses it: its identity's login, and empty fields filled from the group defaults.
+fn resolve(d: &vault::Payload, mut p: ProfileInput) -> ProfileInput {
+    let group = p.group.clone();
+    let group = group.as_deref();
+    if let Some(i) = identity_of(d, &p) {
+        copy_login(&mut p, i);
+    } else if inherits_login(p.protocol)
+        && p.username.trim().is_empty()
+        && let Some(u) = inherited(d, group, |g| g.username.clone())
+    {
+        p.username = u;
+    }
+    if p.jump_profile_id.is_none() {
+        // A deleted or non-SSH jump host, or the profile itself, is skipped
+        p.jump_profile_id = inherited(d, group, |g| g.jump_profile_id.clone()).filter(|j| {
+            *j != p.id
+                && d.profiles
+                    .iter()
+                    .any(|o| o.id == *j && o.protocol == Protocol::Ssh)
+        });
+    }
+    if p.keepalive_secs.is_none() {
+        p.keepalive_secs = inherited(d, group, |g| g.keepalive_secs);
+    }
+    p
+}
+
+/// The saved password a connection of profile `id` uses: its identity's if that has one, else its own.
+pub(crate) fn secret_of<'a>(d: &'a vault::Payload, id: &str) -> Option<&'a vault::Secret> {
+    d.profiles
+        .iter()
+        .find(|p| p.id == id)
+        .and_then(|p| identity_of(d, p))
+        .and_then(|i| d.identity_secrets.get(&i.id))
+        .or_else(|| d.secrets.get(id))
+}
+
+/// Copies identity `id`'s login and password into the profiles linked to it: what an older app version, which drops
+/// the link, keeps using. Without a saved identity password the profiles keep their own.
+pub(crate) fn sync_identity(d: &mut vault::Payload, id: &str) {
+    let Some(i) = d.identities.iter().find(|i| i.id == id).cloned() else {
+        return;
+    };
+    let secret = d.identity_secrets.get(id).cloned();
+    for p in d
+        .profiles
+        .iter_mut()
+        .filter(|p| p.identity_id.as_deref() == Some(id))
+    {
+        copy_login(p, &i);
+        if let Some(s) = &secret {
+            d.secrets.insert(p.id.clone(), s.clone());
+        }
+    }
+}
+
+pub(crate) fn validate_identity(i: &mut Identity) -> CmdResult<()> {
+    let bad = |s: &str, max: usize| s.chars().count() > max || s.chars().any(char::is_control);
+    let path = |s: &mut Option<String>| -> CmdResult<()> {
+        *s = s
+            .take()
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty());
+        if s.as_deref().is_some_and(|k| bad(k, 4096) || is_unc_path(k)) {
+            return Err("err.profile.keyPath".into());
+        }
+        Ok(())
+    };
+    i.name = i.name.trim().to_string();
+    i.username = i.username.trim().to_string();
+    if i.id.is_empty() {
+        i.id = uuid::Uuid::new_v4().to_string();
+    } else if uuid::Uuid::parse_str(&i.id).is_err() {
+        return Err("err.profile.invalidId".into());
+    }
+    if i.name.is_empty() || bad(&i.name, 100) {
+        return Err("err.profile.name".into());
+    }
+    if i.username.is_empty() || bad(&i.username, 64) {
+        return Err("err.profile.username".into());
+    }
+    path(&mut i.key_path)?;
+    path(&mut i.cert_path)?;
+    if i.auth != AuthMethod::Key {
+        i.key_path = None;
+        i.cert_path = None;
+    } else if i.key_path.is_none() {
+        return Err("err.profile.keyRequired".into());
+    }
+    Ok(())
+}
+
+/// Normalizes a group path and its defaults; false when nothing is set (the entry is dropped).
+pub(crate) fn validate_group_defaults(
+    group: &mut String,
+    g: &mut GroupDefaults,
+) -> CmdResult<bool> {
+    let bad = |s: &str, max: usize| s.chars().count() > max || s.chars().any(char::is_control);
+    *group = group_path(group);
+    if group.is_empty() || bad(group, 100) {
+        return Err("err.profile.group".into());
+    }
+    let some = |s: &mut Option<String>| {
+        *s = s
+            .take()
+            .map(|x| x.trim().to_string())
+            .filter(|x| !x.is_empty())
+    };
+    some(&mut g.username);
+    some(&mut g.identity_id);
+    some(&mut g.jump_profile_id);
+    if g.username.as_deref().is_some_and(|u| bad(u, 64)) {
+        return Err("err.profile.username".into());
+    }
+    if g.keepalive_secs
+        .is_some_and(|s| s != 0 && !(5..=3600).contains(&s))
+    {
+        return Err("err.common.port".into());
+    }
+    Ok(*g != GroupDefaults::default())
 }
 
 fn sort(profiles: &mut [ProfileInput]) {
@@ -698,8 +947,18 @@ fn list(d: &vault::Payload) -> Vec<Profile> {
 }
 
 /// `profile` must already be validated (see validate).
-fn save(d: &mut vault::Payload, profile: ProfileInput) -> CmdResult<Profile> {
+fn save(d: &mut vault::Payload, mut profile: ProfileInput) -> CmdResult<Profile> {
     check_jump(&d.profiles, &profile)?;
+    // A link to a deleted identity (undo, restore from trash) or on a protocol without a login is dropped: the profile
+    // keeps the copied login.
+    if !uses_login(profile.protocol)
+        || profile
+            .identity_id
+            .as_ref()
+            .is_some_and(|id| !d.identities.iter().any(|i| &i.id == id))
+    {
+        profile.identity_id = None;
+    }
     match d.profiles.iter_mut().find(|p| p.id == profile.id) {
         Some(existing) => {
             // A removed or changed proxy drops its saved password (it must not go to another proxy).
@@ -715,7 +974,67 @@ fn save(d: &mut vault::Payload, profile: ProfileInput) -> CmdResult<Profile> {
         }
         None => d.profiles.push(profile.clone()),
     }
+    if let Some(id) = profile.identity_id.clone() {
+        sync_identity(d, &id);
+        profile = d
+            .profiles
+            .iter()
+            .find(|p| p.id == profile.id)
+            .cloned()
+            .unwrap_or(profile);
+    }
     Ok(listed(d, profile))
+}
+
+/// Deletes an identity; the profiles using it (linked, or through a group) keep its login and password as their own.
+fn delete_identity(d: &mut vault::Payload, id: &str) {
+    let Some(i) = d.identities.iter().find(|i| i.id == id).cloned() else {
+        return;
+    };
+    let users: Vec<String> = d
+        .profiles
+        .iter()
+        .filter(|p| identity_of(d, p).is_some_and(|x| x.id == id))
+        .map(|p| p.id.clone())
+        .collect();
+    let secret = d.identity_secrets.remove(id);
+    for p in d.profiles.iter_mut().filter(|p| users.contains(&p.id)) {
+        copy_login(p, &i);
+        p.identity_id = None;
+        if let Some(s) = &secret {
+            d.secrets.insert(p.id.clone(), s.clone());
+        }
+    }
+    for g in d.group_defaults.values_mut() {
+        if g.identity_id.as_deref() == Some(id) {
+            g.identity_id = None;
+        }
+    }
+    d.group_defaults
+        .retain(|_, g| *g != GroupDefaults::default());
+    d.identities.retain(|x| x.id != id);
+}
+
+/// Moves the defaults of group `from` and its subgroups to `to` (rename), or drops them (`to` empty: group removed).
+/// A group that already has defaults keeps them.
+fn move_group_defaults(d: &mut vault::Payload, from: &str, to: &str) {
+    let under = |k: &str| k == from || k.strip_prefix(from).is_some_and(|r| r.starts_with('/'));
+    let keys: Vec<String> = d
+        .group_defaults
+        .keys()
+        .filter(|k| under(k))
+        .cloned()
+        .collect();
+    for k in keys {
+        let Some(g) = d.group_defaults.remove(&k) else {
+            continue;
+        };
+        if !to.is_empty() {
+            d.group_defaults
+                .entry(format!("{to}{}", &k[from.len()..]))
+                .or_insert(g);
+        }
+    }
 }
 
 fn delete(d: &mut vault::Payload, id: &str) -> CmdResult<()> {
@@ -947,14 +1266,135 @@ pub fn secret_clear(profile_id: String) -> CmdResult<()> {
     secrets::clear(&profile_id)
 }
 
-/// For ssh.rs: returns the vault profile by id (to resolve the jump host).
+/// For connections: the vault profile by id as it connects (linked identity and group defaults applied).
 pub fn get(id: &str) -> CmdResult<ProfileInput> {
     vault::read(|d| {
         d.profiles
             .iter()
             .find(|p| p.id == id)
             .cloned()
+            .map(|p| resolve(d, p))
             .ok_or_else(|| "err.profile.notFound".into())
+    })
+}
+
+fn listed_identity(d: &vault::Payload, identity: Identity) -> ListedIdentity {
+    let has_secret = d.identity_secrets.contains_key(&identity.id);
+    ListedIdentity {
+        identity,
+        has_secret,
+    }
+}
+
+/// Saved identities (no passwords) and group defaults.
+#[tauri::command(async)]
+pub fn credentials_list() -> CmdResult<Credentials> {
+    vault::read(|d| {
+        Ok(Credentials {
+            identities: d
+                .identities
+                .iter()
+                .map(|i| listed_identity(d, i.clone()))
+                .collect(),
+            group_defaults: d.group_defaults.clone(),
+        })
+    })
+}
+
+/// Creates (empty id) or updates an identity and the profiles linked to it. `secret`: None keeps the saved password,
+/// an empty one deletes it (and its copies in the linked profiles).
+#[tauri::command(async)]
+pub fn identity_save(mut identity: Identity, secret: Option<String>) -> CmdResult<ListedIdentity> {
+    let secret = secret.map(Zeroizing::new);
+    validate_identity(&mut identity)?;
+    vault::update(|d| save_identity(d, identity, secret.as_deref().map(String::as_str)))
+}
+
+/// `identity` must already be validated (see validate_identity).
+fn save_identity(
+    d: &mut vault::Payload,
+    identity: Identity,
+    secret: Option<&str>,
+) -> CmdResult<ListedIdentity> {
+    let full = d.identities.len() >= MAX_IDENTITIES;
+    match d.identities.iter_mut().find(|i| i.id == identity.id) {
+        Some(existing) => *existing = identity.clone(),
+        None if full => return Err("err.fs.tooBig".into()),
+        None => d.identities.push(identity.clone()),
+    }
+    match secret {
+        Some("") => {
+            d.identity_secrets.remove(&identity.id);
+            for p in &d.profiles {
+                if p.identity_id.as_deref() == Some(identity.id.as_str()) {
+                    d.secrets.remove(&p.id);
+                }
+            }
+        }
+        Some(s) => {
+            d.identity_secrets
+                .insert(identity.id.clone(), vault::Secret(s.to_string()));
+        }
+        None => {}
+    }
+    sync_identity(d, &identity.id);
+    Ok(listed_identity(d, identity))
+}
+
+#[tauri::command(async)]
+pub fn identity_delete(id: String) -> CmdResult<()> {
+    vault::update(|d| {
+        delete_identity(d, &id);
+        Ok(())
+    })
+}
+
+/// Sets a group's defaults (all empty: removes them). A linked identity and jump host must exist.
+#[tauri::command(async)]
+pub fn group_defaults_set(mut group: String, mut defaults: GroupDefaults) -> CmdResult<()> {
+    let keep = validate_group_defaults(&mut group, &mut defaults)?;
+    vault::update(|d| set_group_defaults(d, group, defaults, keep))
+}
+
+fn set_group_defaults(
+    d: &mut vault::Payload,
+    group: String,
+    defaults: GroupDefaults,
+    keep: bool,
+) -> CmdResult<()> {
+    if defaults
+        .identity_id
+        .as_ref()
+        .is_some_and(|id| !d.identities.iter().any(|i| &i.id == id))
+    {
+        return Err("err.profile.notFound".into());
+    }
+    if defaults.jump_profile_id.as_ref().is_some_and(|id| {
+        !d.profiles
+            .iter()
+            .any(|p| &p.id == id && p.protocol == Protocol::Ssh)
+    }) {
+        return Err("err.profile.jumpNotFound".into());
+    }
+    if !keep {
+        d.group_defaults.remove(&group);
+    } else if d.group_defaults.contains_key(&group) || d.group_defaults.len() < MAX_GROUP_DEFAULTS {
+        d.group_defaults.insert(group, defaults);
+    } else {
+        return Err("err.fs.tooBig".into());
+    }
+    Ok(())
+}
+
+/// After a group rename (`to` = new path) or removal (`to` empty).
+#[tauri::command(async)]
+pub fn group_defaults_move(from: String, to: String) -> CmdResult<()> {
+    if to.chars().count() > 100 || to.chars().any(char::is_control) {
+        return Err("err.profile.group".into());
+    }
+    vault::update(|d| {
+        move_group_defaults(d, &from, &to);
+        Ok(())
     })
 }
 
@@ -1023,6 +1463,8 @@ mod tests {
             rdp_microphone: None,
             rdp_shared_folder: None,
             wol_mac: None,
+            identity_id: None,
+            max_transfers: None,
         }
     }
 
@@ -2176,5 +2618,369 @@ mod tests {
         let mut bad_mac = p.clone();
         bad_mac.wol_mac = Some("not-a-mac".into());
         assert_eq!(validate(&mut bad_mac).unwrap_err(), "err.profile.host");
+    }
+
+    fn identity(name: &str, username: &str) -> Identity {
+        let mut i = Identity {
+            id: String::new(),
+            name: name.into(),
+            username: username.into(),
+            auth: AuthMethod::Key,
+            key_path: Some("/home/test/.ssh/id_ed25519".into()),
+            cert_path: None,
+        };
+        validate_identity(&mut i).unwrap();
+        i
+    }
+
+    fn in_group(name: &str, group: &str, username: &str) -> ProfileInput {
+        let mut p = input();
+        p.name = name.into();
+        p.group = Some(group.into());
+        p.username = username.into();
+        validate(&mut p).unwrap();
+        p
+    }
+
+    #[test]
+    fn old_vault_json_round_trips_unchanged() {
+        // A vault written before identities, group defaults and per-server transfer limits existed
+        let old = serde_json::json!({
+            "version": 1,
+            "profiles": [{
+                "id": "6f1c2d3e-0000-4000-8000-000000000001", "name": "web", "group": "prod", "host": "192.0.2.10",
+                "port": 22, "username": "deploy", "auth": "key", "keyPath": "/home/test/.ssh/id_ed25519",
+            }],
+            "secrets": { "6f1c2d3e-0000-4000-8000-000000000001": "pw" },
+            "knownHosts": "",
+            "snippets": [],
+        });
+        let d: vault::Payload = serde_json::from_value(old).unwrap();
+        assert!(
+            d.identities.is_empty() && d.identity_secrets.is_empty() && d.group_defaults.is_empty()
+        );
+        let p = &d.profiles[0];
+        assert_eq!((p.identity_id.as_deref(), p.max_transfers), (None, None));
+        // Writing it back adds none of the new keys
+        let back = serde_json::to_value(&d).unwrap();
+        for k in ["identities", "identitySecrets", "groupDefaults"] {
+            assert!(back.get(k).is_none(), "{k}");
+        }
+        for k in ["identityId", "maxTransfers"] {
+            assert!(back["profiles"][0].get(k).is_none(), "{k}");
+        }
+        assert_eq!(back["profiles"][0]["username"], "deploy");
+        assert_eq!(
+            back["secrets"]["6f1c2d3e-0000-4000-8000-000000000001"],
+            "pw"
+        );
+    }
+
+    #[test]
+    fn new_fields_round_trip() {
+        let mut d = vault::Payload::empty();
+        let i = identity("ops", "ops");
+        save_identity(&mut d, i.clone(), Some("s3cret")).unwrap();
+        let mut p = valid("web");
+        p.identity_id = Some(i.id.clone());
+        p.max_transfers = Some(3);
+        save(&mut d, p).unwrap();
+        d.group_defaults.insert(
+            "prod/db".into(),
+            GroupDefaults {
+                username: Some("dba".into()),
+                keepalive_secs: Some(15),
+                ..GroupDefaults::default()
+            },
+        );
+        let json = serde_json::to_string(&d).unwrap();
+        let back: vault::Payload = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.identities, d.identities);
+        assert_eq!(back.identity_secrets[&i.id].0, "s3cret");
+        assert_eq!(back.group_defaults, d.group_defaults);
+        assert_eq!(back.profiles[0].identity_id, Some(i.id.clone()));
+        assert_eq!(back.profiles[0].max_transfers, Some(3));
+    }
+
+    #[test]
+    fn linked_identity_resolves_and_is_copied_for_older_versions() {
+        let mut d = vault::Payload::empty();
+        let i = identity("ops", "ops");
+        save_identity(&mut d, i.clone(), Some("one")).unwrap();
+        let mut p = valid("web");
+        p.username = "stale".into();
+        p.identity_id = Some(i.id.clone());
+        let saved = save(&mut d, p.clone()).unwrap();
+        // The stored profile carries the identity's login and password (an older app reads these)
+        assert_eq!(saved.profile.username, "ops");
+        assert_eq!(saved.profile.auth, AuthMethod::Key);
+        assert_eq!(d.secrets[&p.id].0, "one");
+        assert_eq!(secret_of(&d, &p.id).unwrap().0, "one");
+
+        // Editing the identity updates every linked profile
+        let mut edited = i.clone();
+        edited.username = "admin".into();
+        edited.auth = AuthMethod::Password;
+        validate_identity(&mut edited).unwrap();
+        save_identity(&mut d, edited, Some("two")).unwrap();
+        let r = resolve(&d, d.profiles[0].clone());
+        assert_eq!(
+            (r.username.as_str(), r.auth, r.key_path),
+            ("admin", AuthMethod::Password, None)
+        );
+        assert_eq!(d.profiles[0].username, "admin");
+        assert_eq!(secret_of(&d, &p.id).unwrap().0, "two");
+        assert_eq!(d.secrets[&p.id].0, "two");
+
+        // A newly linked profile gets the identity password
+        let mut other = valid("db");
+        other.identity_id = Some(i.id.clone());
+        save(&mut d, other.clone()).unwrap();
+        assert_eq!(d.secrets[&other.id].0, "two");
+
+        // Clearing the identity password clears its copies too
+        let mut same = d.identities[0].clone();
+        validate_identity(&mut same).unwrap();
+        save_identity(&mut d, same, Some("")).unwrap();
+        assert!(secret_of(&d, &p.id).is_none());
+        assert!(d.secrets.is_empty());
+
+        // Unlink: the profile keeps the copied login
+        let mut unlinked = d.profiles.iter().find(|x| x.id == p.id).unwrap().clone();
+        unlinked.identity_id = None;
+        save(&mut d, unlinked).unwrap();
+        let r = resolve(
+            &d,
+            d.profiles.iter().find(|x| x.id == p.id).unwrap().clone(),
+        );
+        assert_eq!((r.identity_id, r.username.as_str()), (None, "admin"));
+    }
+
+    #[test]
+    fn dangling_or_unsupported_identity_link_is_dropped() {
+        let mut d = vault::Payload::empty();
+        let mut p = valid("web");
+        p.identity_id = Some("6f1c2d3e-0000-4000-8000-00000000dead".into());
+        assert_eq!(save(&mut d, p).unwrap().profile.identity_id, None);
+        assert_eq!(d.profiles[0].username, "root");
+
+        let i = identity("ops", "ops");
+        save_identity(&mut d, i.clone(), Some("pw")).unwrap();
+        let mut vnc = valid("desk");
+        vnc.protocol = Protocol::Vnc;
+        vnc.username = String::new();
+        vnc.identity_id = Some(i.id.clone());
+        validate(&mut vnc).unwrap();
+        save(&mut d, vnc.clone()).unwrap();
+        // A VNC password is never replaced by an identity's
+        assert!(d.profiles.iter().all(|x| x.identity_id.is_none()));
+        assert!(secret_of(&d, &vnc.id).is_none());
+    }
+
+    #[test]
+    fn group_defaults_are_inherited_by_empty_fields() {
+        let mut d = vault::Payload::empty();
+        let jump = valid("bastion");
+        save(&mut d, jump.clone()).unwrap();
+        set_group_defaults(
+            &mut d,
+            "prod".into(),
+            GroupDefaults {
+                username: Some("deploy".into()),
+                jump_profile_id: Some(jump.id.clone()),
+                keepalive_secs: Some(60),
+                ..GroupDefaults::default()
+            },
+            true,
+        )
+        .unwrap();
+        set_group_defaults(
+            &mut d,
+            "prod/db".into(),
+            GroupDefaults {
+                username: Some("dba".into()),
+                ..GroupDefaults::default()
+            },
+            true,
+        )
+        .unwrap();
+
+        // Nested: the nearest group wins per field, the parent fills the rest
+        let db = in_group("db1", "prod / db", "");
+        let r = resolve(&d, db.clone());
+        assert_eq!(r.username, "dba");
+        assert_eq!(r.jump_profile_id.as_deref(), Some(jump.id.as_str()));
+        assert_eq!(r.keepalive_secs, Some(60));
+
+        // Own values win
+        let mut own = in_group("web", "prod", "alice");
+        own.keepalive_secs = Some(0);
+        let r = resolve(&d, own);
+        assert_eq!((r.username.as_str(), r.keepalive_secs), ("alice", Some(0)));
+
+        // An FTP profile with an empty username stays anonymous; other groups inherit nothing
+        let mut ftp = in_group("files", "prod", "");
+        ftp.protocol = Protocol::Ftp;
+        assert_eq!(resolve(&d, ftp).username, "");
+        assert_eq!(resolve(&d, in_group("x", "staging", "")).username, "");
+
+        // The jump host never jumps through itself, nor through a deleted profile
+        let mut b = jump.clone();
+        b.group = Some("prod".into());
+        assert_eq!(resolve(&d, b).jump_profile_id, None);
+        d.profiles.retain(|p| p.id != jump.id);
+        assert_eq!(resolve(&d, db).jump_profile_id, None);
+
+        // Unknown identities and jump hosts are rejected when set; empty defaults are removed
+        let mut bad = GroupDefaults {
+            identity_id: Some("missing".into()),
+            ..GroupDefaults::default()
+        };
+        assert!(set_group_defaults(&mut d, "prod".into(), bad.clone(), true).is_err());
+        bad.identity_id = None;
+        let mut g = String::from(" prod ");
+        assert!(!validate_group_defaults(&mut g, &mut bad).unwrap());
+        assert_eq!(g, "prod");
+        set_group_defaults(&mut d, g, bad, false).unwrap();
+        assert!(!d.group_defaults.contains_key("prod"));
+    }
+
+    #[test]
+    fn group_identity_supplies_login_and_password() {
+        let mut d = vault::Payload::empty();
+        let i = identity("ops", "ops");
+        save_identity(&mut d, i.clone(), Some("pw")).unwrap();
+        set_group_defaults(
+            &mut d,
+            "prod".into(),
+            GroupDefaults {
+                identity_id: Some(i.id.clone()),
+                username: Some("ignored".into()),
+                ..GroupDefaults::default()
+            },
+            true,
+        )
+        .unwrap();
+        let p = in_group("web", "prod/web", "");
+        save(&mut d, p.clone()).unwrap();
+        let r = resolve(&d, p.clone());
+        assert_eq!((r.username.as_str(), r.auth), ("ops", AuthMethod::Key));
+        assert_eq!(secret_of(&d, &p.id).unwrap().0, "pw");
+        // A profile with its own username keeps its own login and password
+        let own = in_group("db", "prod", "alice");
+        save(&mut d, own.clone()).unwrap();
+        d.secrets
+            .insert(own.id.clone(), vault::Secret("own".into()));
+        assert_eq!(resolve(&d, own.clone()).username, "alice");
+        assert_eq!(secret_of(&d, &own.id).unwrap().0, "own");
+    }
+
+    #[test]
+    fn deleting_an_identity_turns_links_into_copies() {
+        let mut d = vault::Payload::empty();
+        let i = identity("ops", "ops");
+        save_identity(&mut d, i.clone(), Some("pw")).unwrap();
+        let mut linked = valid("web");
+        linked.identity_id = Some(i.id.clone());
+        save(&mut d, linked.clone()).unwrap();
+        set_group_defaults(
+            &mut d,
+            "prod".into(),
+            GroupDefaults {
+                identity_id: Some(i.id.clone()),
+                ..GroupDefaults::default()
+            },
+            true,
+        )
+        .unwrap();
+        let inheriting = in_group("db", "prod", "");
+        save(&mut d, inheriting.clone()).unwrap();
+        let untouched = valid("other");
+        save(&mut d, untouched.clone()).unwrap();
+
+        delete_identity(&mut d, &i.id);
+        assert!(
+            d.identities.is_empty() && d.identity_secrets.is_empty() && d.group_defaults.is_empty()
+        );
+        for id in [&linked.id, &inheriting.id] {
+            let p = d.profiles.iter().find(|p| &p.id == id).unwrap();
+            assert_eq!(
+                (p.identity_id.as_deref(), p.username.as_str()),
+                (None, "ops")
+            );
+            assert_eq!(p.key_path, i.key_path);
+            assert_eq!(secret_of(&d, id).unwrap().0, "pw");
+        }
+        assert_eq!(
+            d.profiles
+                .iter()
+                .find(|p| p.id == untouched.id)
+                .unwrap()
+                .username,
+            "root"
+        );
+        assert!(!d.secrets.contains_key(&untouched.id));
+    }
+
+    #[test]
+    fn group_defaults_follow_a_rename_and_go_with_a_removal() {
+        let mut d = vault::Payload::empty();
+        for g in ["prod", "prod/db", "production", "test"] {
+            d.group_defaults.insert(
+                g.into(),
+                GroupDefaults {
+                    username: Some(g.into()),
+                    ..GroupDefaults::default()
+                },
+            );
+        }
+        move_group_defaults(&mut d, "prod", "test");
+        let keys: Vec<_> = d.group_defaults.keys().cloned().collect();
+        assert_eq!(keys, ["production", "test", "test/db"]);
+        // The existing "test" defaults are kept
+        assert_eq!(d.group_defaults["test"].username.as_deref(), Some("test"));
+        assert_eq!(
+            d.group_defaults["test/db"].username.as_deref(),
+            Some("prod/db")
+        );
+        move_group_defaults(&mut d, "test", "");
+        assert_eq!(d.group_defaults.keys().collect::<Vec<_>>(), ["production"]);
+    }
+
+    #[test]
+    fn identity_and_profile_validation() {
+        let mut i = identity("ops", "ops");
+        i.key_path = None;
+        assert_eq!(
+            validate_identity(&mut i).unwrap_err(),
+            "err.profile.keyRequired"
+        );
+        i.auth = AuthMethod::Agent;
+        i.cert_path = Some("/c".into());
+        validate_identity(&mut i).unwrap();
+        assert_eq!(i.cert_path, None);
+        i.username = " ".into();
+        assert_eq!(
+            validate_identity(&mut i).unwrap_err(),
+            "err.profile.username"
+        );
+        i.username = "ops".into();
+        i.id = "not-a-uuid".into();
+        assert_eq!(
+            validate_identity(&mut i).unwrap_err(),
+            "err.profile.invalidId"
+        );
+
+        // An SSH profile may leave the username to its group or identity
+        let mut p = input();
+        p.username = String::new();
+        p.group = None;
+        assert_eq!(validate(&mut p).unwrap_err(), "err.profile.username");
+        p.group = Some("prod".into());
+        validate(&mut p).unwrap();
+        p.max_transfers = Some(11);
+        assert_eq!(validate(&mut p).unwrap_err(), "err.profile.maxTransfers");
+        p.max_transfers = Some(10);
+        validate(&mut p).unwrap();
     }
 }
