@@ -108,7 +108,7 @@
   "settings.notifications": "Desktop-Benachrichtigungen",
   "settings.notifyDisconnect": "SSH-Verbindungsabbruch",
   "settings.notifyDisconnectHelp": "Benachrichtigt bei Verbindungsabbruch im Hintergrund.",
-  "settings.notifyTransfer": "SFTP-Übertragung abgeschlossen",
+  "settings.notifyTransfer": "Dateiübertragung abgeschlossen",
   "settings.notifyTransferHelp": "Benachrichtigt nach Abschluss einer Dateiübertragung im Hintergrund.",
   "settings.notifyBell": "Terminal-Glocke",
   "settings.notifyBellHelp": "Benachrichtigt bei Terminal-Glockensignalen im Hintergrund.",

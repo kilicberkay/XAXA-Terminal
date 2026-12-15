@@ -3,6 +3,9 @@
   "transfers.failedMany": {
     "other": "{count} transfer gagal"
   },
+  "transfers.doneMany": {
+    "other": "{count} transfer selesai"
+  },
   "transfers.failedNotify": "Buka daftar transfer untuk detailnya.",
   "transfers.kind.permission.title": "Akses ditolak",
   "transfers.kind.permission.hint": "Periksa izin folder di server atau hubungi administratornya.",

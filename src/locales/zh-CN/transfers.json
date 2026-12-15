@@ -3,6 +3,9 @@
   "transfers.failedMany": {
     "other": "{count} 个传输失败"
   },
+  "transfers.doneMany": {
+    "other": "{count} 个传输已完成"
+  },
   "transfers.failedNotify": "打开传输列表查看详情。",
   "transfers.kind.permission.title": "权限被拒绝",
   "transfers.kind.permission.hint": "请检查服务器上该文件夹的权限，或联系其管理员。",

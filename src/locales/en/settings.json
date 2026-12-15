@@ -108,7 +108,7 @@
   "settings.notifications": "Desktop notifications",
   "settings.notifyDisconnect": "SSH disconnection",
   "settings.notifyDisconnectHelp": "Notify when an SSH connection drops while the window is in the background.",
-  "settings.notifyTransfer": "SFTP transfer finished",
+  "settings.notifyTransfer": "File transfer finished",
   "settings.notifyTransferHelp": "Notify when a file transfer completes while the window is in the background.",
   "settings.notifyBell": "Terminal bell",
   "settings.notifyBellHelp": "Notify on terminal bell events while the window is in the background.",

@@ -3,6 +3,9 @@
   "transfers.failedMany": {
     "other": "Неудачных передач: {count}"
   },
+  "transfers.doneMany": {
+    "other": "Завершённых передач: {count}"
+  },
   "transfers.failedNotify": "Подробности — в списке передач.",
   "transfers.kind.permission.title": "Доступ запрещён",
   "transfers.kind.permission.hint": "Проверьте права на папку на сервере или обратитесь к администратору.",

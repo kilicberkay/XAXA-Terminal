@@ -212,10 +212,20 @@ function markBatch(conns: string[]): void {
   }
 }
 
+/** Successful transfers since the queue was last idle: they share one OS notification */
+let doneCount = 0;
+let doneName = "";
+
 let parallel = settings.transferParallel;
 let limits = "0/0"; // Rust starts unlimited: on startup sent only if a limit is saved
 
 $effect.root(() => {
+  // One success notification per batch: sent once nothing is queued, running or waiting for an automatic retry
+  $effect(() => {
+    if (transfers.some((t) => t.status === "queued" || t.status === "running" || t.retryAt !== null) || !doneCount) return;
+    notifyTransfer(doneCount === 1 ? doneName : tr("transfers.doneMany", { count: doneCount }), tr("settings.notifyTransfer"));
+    doneCount = 0;
+  });
   // When parallelism grows, waiting ones start at once (not on the first run: enqueueing already starts them)
   $effect(() => {
     const n = settings.transferParallel;
@@ -372,7 +382,8 @@ async function run(t: Transfer): Promise<void> {
     } else await api.sftpDownload(t.connId, t.from, t.to, t.id, t.resume, t.policy, t.preserveLinks);
     t.status = "done";
     if (t.total) t.done = t.total;
-    notifyTransfer(t.name, tr("settings.notifyTransfer"));
+    doneCount++;
+    doneName = t.name;
   } catch (e) {
     if (cancelRequested.has(t.id)) {
       if (pauseRequested.has(t.id) || e === PAUSED) discard(t.id);

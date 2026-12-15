@@ -108,7 +108,7 @@
   "settings.notifications": "Masaüstü bildirimleri",
   "settings.notifyDisconnect": "SSH bağlantı kopması",
   "settings.notifyDisconnectHelp": "Pencere arka plandayken SSH bağlantısı koptuğunda bildirir.",
-  "settings.notifyTransfer": "Dosya aktarımları",
+  "settings.notifyTransfer": "Dosya aktarımı tamamlandı",
   "settings.notifyTransferHelp": "Pencere arka plandayken dosya aktarımı tamamlandığında veya başarısız olduğunda bildirir.",
   "settings.notifyBell": "Terminal zili",
   "settings.notifyBellHelp": "Pencere arka plandayken terminal zil olaylarında bildirir.",

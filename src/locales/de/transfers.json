@@ -3,6 +3,9 @@
   "transfers.failedMany": {
     "other": "Fehlgeschlagene Übertragungen: {count}"
   },
+  "transfers.doneMany": {
+    "other": "Abgeschlossene Übertragungen: {count}"
+  },
   "transfers.failedNotify": "Details finden Sie in der Übertragungsliste.",
   "transfers.kind.permission.title": "Zugriff verweigert",
   "transfers.kind.permission.hint": "Prüfen Sie die Ordnerberechtigungen auf dem Server oder wenden Sie sich an den Administrator.",
