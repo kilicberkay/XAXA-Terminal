@@ -140,6 +140,26 @@ describe("git HEAD cache", () => {
     expect(folderHead("/home/user/app", null)?.branch).toBe("feature/x");
   });
 
+  it("a refresh that changes only ahead/behind re-runs the reader", async () => {
+    show();
+    heads["/home/user/app"] = { root: "/home/user/app", branch: "main", sha: null, ahead: 0, behind: 0 };
+    const seen: (number | null | undefined)[] = [];
+    views.push(
+      $effect.root(() => {
+        $effect(() => void seen.push(folderHead("/home/user/app", null)?.ahead));
+      }),
+    );
+    flushSync();
+    await flush();
+    flushSync();
+    heads["/home/user/app"] = { ...heads["/home/user/app"]!, ahead: 2, behind: 1 };
+    await vi.advanceTimersByTimeAsync(HEAD_DEBOUNCE_MS);
+    refreshHead("/home/user/app", null);
+    await flush();
+    flushSync();
+    expect(seen).toEqual([undefined, 0, 2]);
+  });
+
   it("an older answer arriving last is dropped", async () => {
     show();
     const answers: ((h: GitHead) => void)[] = [];
