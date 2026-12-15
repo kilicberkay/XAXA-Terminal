@@ -92,7 +92,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, onMount, untrack } from "svelte";
-  import { api, onDragOutFetch, type DragOutEntry, type FolderPolicy } from "../lib/api";
+  import { api, onDragOutEnd, onDragOutFetch, type DragOutEntry, type FolderPolicy } from "../lib/api";
   import { app, readStore, writeStore } from "../lib/app.svelte";
   import { fmtDate, locale, t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
@@ -791,21 +791,35 @@
       const ok = !f.transfers.some(failed);
       answerFetch(f.id, ok);
       // The drop's cache folder goes with it: the other downloads would only fill it again
-      if (!ok) for (const t of f.transfers) if (t.status !== "done" && t.status !== "cancelled") void cancelTransfer(t.id);
+      if (!ok) stopDownloads(f.transfers);
     }
   });
 
+  const stopDownloads = (list: Transfer[]) => {
+    for (const t of list) if (t.status !== "done" && t.status !== "cancelled") void cancelTransfer(t.id);
+  };
+
+  /** The drop target let go of the drop (Explorer cancelled the copy): its downloads have nowhere to go */
+  function endDrop(id: string) {
+    dropped.delete(id);
+    const f = fetching.find((x) => x.id === id);
+    if (!f) return;
+    fetching = fetching.filter((x) => x !== f);
+    stopDownloads(f.transfers);
+  }
+
   onMount(() => {
     if (!virtualDrag) return;
-    let unlisten: (() => void) | undefined;
+    const unlisten: (() => void)[] = [];
     let gone = false;
-    onDragOutFetch((id) => void fetchDropped(id)).then(
-      (fn) => (gone ? fn() : (unlisten = fn)),
-      (e) => console.error("Failed to listen for drag-out-fetch:", e),
-    );
+    for (const listening of [onDragOutFetch((id) => void fetchDropped(id)), onDragOutEnd(endDrop)])
+      listening.then(
+        (fn) => (gone ? fn() : unlisten.push(fn)),
+        (e) => console.error("Failed to listen for drag-out events:", e),
+      );
     return () => {
       gone = true;
-      unlisten?.();
+      for (const fn of unlisten) fn();
       // Explorer would otherwise wait for these forever
       for (const id of dropped.keys()) answerFetch(id, false);
       for (const f of fetching) answerFetch(f.id, false);

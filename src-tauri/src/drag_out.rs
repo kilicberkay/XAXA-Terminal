@@ -266,11 +266,14 @@ pub async fn drag_out_start(app: AppHandle, id: String, names: Vec<String>) -> C
     let dir = drag_root(&app)?.join(id.to_string());
     let events = app.clone();
     let fetch = move || ask(id, || events.emit("drag-out-fetch", id.to_string()).is_ok());
+    let ended = app.clone();
     let end = move || {
         WAITING.lock().unwrap().remove(&id);
         finish(id, false);
         batches().remove(&id);
         let _ = std::fs::remove_dir_all(&dir);
+        // The file manager stops the downloads still running (Explorer cancelled): their folder is gone
+        let _ = ended.emit("drag-out-end", id.to_string());
     };
     WAITING.lock().unwrap().insert(id, None);
     let r = run_drag(&app, fetch, end).await;
@@ -284,10 +287,7 @@ pub async fn drag_out_start(app: AppHandle, id: String, names: Vec<String>) -> C
 /// drop up before the target asked (closed with it): nobody would ever answer.
 fn ask(id: Uuid, emit: impl FnOnce() -> bool) -> Option<Listing> {
     let (tx, rx) = mpsc::channel();
-    match WAITING.lock().unwrap().get_mut(&id) {
-        Some(reply) => *reply = Some(tx),
-        None => return None,
-    }
+    *WAITING.lock().unwrap().get_mut(&id)? = Some(tx);
     if !emit() {
         WAITING.lock().unwrap().remove(&id);
         return None;

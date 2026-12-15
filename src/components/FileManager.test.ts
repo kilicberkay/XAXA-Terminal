@@ -357,6 +357,15 @@ describe("FileManager: dual panel", () => {
       expect(job.status).toBe("cancelled");
     });
 
+    it("a drop Explorer lets go of (copy cancelled) stops its downloads", async () => {
+      const { ipc, id } = await dragOut("sftp", () => new Promise<void>(() => {}));
+      const job = transfers.find((t) => t.name === "b.txt")!;
+      expect(job.status).toBe("running");
+      await emit("drag-out-end", id);
+      await flush();
+      expect(ipc.argsOf("transfer_cancel")).toEqual([{ transferId: job.id }]);
+    });
+
     it("a failed download fails the drop", async () => {
       const { ipc, id } = await dragOut("sftp", () => { throw "err.sftp.cancelled"; });
       expect(ipc.argsOf("drag_out_done")).toEqual([{ id, ok: false }]);
