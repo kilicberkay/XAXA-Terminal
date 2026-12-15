@@ -166,15 +166,19 @@
     "other": "{count} panes"
   },
   "sidebar.noAgents": "No agents detected",
-  "sidebar.noAgentsHint": "Claude Code 2.1.295+ shows up here automatically; Codex reports its status natively.",
+  "sidebar.noAgentsHint": "Claude Code and Codex appear here when they run in any terminal.",
+  "sidebar.noAgentsVersions": "Claude Code 2.1.295+ shows up here automatically; Codex reports its status natively.",
   "sidebar.noTabMatch": "No matching tabs.",
   "sidebar.show": "Show",
-  "sidebar.muteAgent": "Mute agent notifications",
-  "sidebar.muted": "Agent notifications muted",
+  "sidebar.muteAgent": "Mute notifications",
+  "sidebar.muted": "Notifications muted",
   "sidebar.newTabHere": "New tab in this folder",
   "sidebar.other": "Other",
   "sidebar.tabMeta": "Tab: {title}",
   "sidebar.onBranch": "On branch {name}",
   "sidebar.detachedAt": "Detached HEAD at {name}",
+  "sidebar.ahead": "{count} ahead",
+  "sidebar.behind": "{count} behind",
+  "sidebar.upstream": "{counts} upstream",
   "sidebar.cwdHint": "Local terminals are grouped by folder once the shell reports it (shell integration)."
 }

@@ -22,7 +22,7 @@ const focusNextAgent = vi.hoisted(() => vi.fn(() => true));
 vi.mock("../lib/app.svelte", async (orig) => ({ ...(await orig<typeof import("../lib/app.svelte")>()), focusNextAgent }));
 
 import { version } from "../../package.json";
-import { app, type Pane, type Tab } from "../lib/app.svelte";
+import { app, otherWindows, type Pane, type Tab } from "../lib/app.svelte";
 import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { transfers, type Transfer } from "../lib/transfers.svelte";
 import { drawer } from "../lib/drawer.svelte";
@@ -181,6 +181,21 @@ describe("StatusBar", () => {
     await fireEvent.click(screen.getByRole("button", { name: "1 error · Go to the next agent with an error" }));
     expect(focusNextAgent).toHaveBeenLastCalledWith("error");
     expectAccessibleNames(document.querySelector("footer")!);
+  });
+
+  it("the waiting counter includes agents waiting in tab windows, like the sidebar badge", async () => {
+    otherWindows.set("tab-1", { live: true, work: 0, waiting: 2 });
+    try {
+      app.tabs = [tab("t1", [pane({ agent: { app: "claude", state: "blocked", since: 0, source: "osc7501" } })])];
+      render(StatusBar);
+      await fireEvent.click(screen.getByRole("button", { name: "3 waiting · Go to the next waiting agent" }));
+      expect(focusNextAgent).toHaveBeenLastCalledWith("blocked");
+      app.tabs = [];
+      await tick();
+      screen.getByRole("button", { name: "2 waiting · Go to the next waiting agent" });
+    } finally {
+      otherWindows.clear();
+    }
   });
 
   it("shows no notice while multi-exec is off", () => {
