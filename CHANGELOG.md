@@ -4,6 +4,71 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.22]
+
+### Bildirimler
+
+- Arka planda biten aktarımlar artık dosya başına bildirim göndermez. Kuyruk boşalınca tek bildirim gelir: tek aktarımda dosya adı, fazlasında “N aktarım tamamlandı”. Art arda gelen hatalar tek uyarıda ve tek bildirimde toplanır. Geçmiş’e her toplu iş için tek kayıt eklenir.
+- Birkaç saniye içinde art arda gelen bağlantı kopması, komut bitti ve zil bildirimleri tek bildirimde birleşir (“3 bağlantı koptu”, “3 sekmede komut tamamlandı”, “3 sekmede zil çaldı”).
+- Aynı anda kopan bağlantılar tek hata uyarısında listelenir. Yeniden bağlanan bağlantı listeden çıkar. Bağlantı yeniden kurulunca FTP, S3, WebDAV, RDP ve VNC hata uyarıları kapanır.
+- FTP, RDP ve VNC bağlantılarının kopması da SSH gibi masaüstü bildirimi gönderir. X11 uyarısı her yeniden bağlanmada değil, uygulama açıkken profil başına bir kez gösterilir. Başlatılamayan kayıtlı tüneller tek uyarıda toplanır.
+- Durum çubuğu, bağlantı paneli, komut paleti, bildirim ayarları ve güncelleme uyarısı artık yalnızca SSH’den söz etmez; güncelleme uyarısı tüm açık bağlantıları sayar. SCP hataları “SFTP hatası” yerine “SCP hatası” olarak gösterilir.
+
+### Terminal
+
+- Sekme menüsündeki yeni “Bana bildir” alt menüsü yeni çıktı gelince, çıktı 30 sn durunca veya komut bitince bildirir. Seçimler yalnızca o oturum için geçerlidir ve kaydedilmez. Komutun bitişi OSC 133 destekleyen kabuklarda kesin olarak, diğerlerinde çıktının durmasıyla algılanır.
+- 2 sn içinde 5 kereden fazla çalan zil, sekme 10 sn sessiz kalana kadar susturulur. Yeni “Zil çalınca görev çubuğunu yanıp söndür” ayarı pencere arka plandayken görev çubuğu düğmesini yanıp söndürür.
+- SSH profillerinde yeni “Terminal klasörünü otomatik izle” seçeneği bağlandıktan sonra kabuğa klasörünü bildiren tek satırlık bir komut yazar (OSC 7), dosya paneli de klasörü izler. bash, zsh ve fish desteklenir; komut `set -u` altında hata vermez.
+
+### Dosya aktarımı
+
+- Veri kaybı düzeltmesi: WebDAV’da bir klasörü taşımak klasörü tek dosya gibi indirip ardından sunucudaki klasörü silebiliyordu. S3 ve WebDAV klasör aktaramadığı için klasörler artık tek uyarıyla atlanır ve “Klasör yükle” bu protokollerde gizlenir.
+- Veri kaybı düzeltmesi: Var olan bir dosyanın üzerine FTP yüklemesi iptal edilir veya başarısız olursa sunucudaki dosya artık silinmez. Yüklemeleri geçici adla saklayan sunucularda özgün dosya korunur.
+- FTP’de kopan aktarım oturumları otomatik olarak yeniden denenir ve kaldığı yerden sürer. “Çok fazla bağlantı” yanıtı da yeniden denenir. İndirilen dosyalar sunucudaki değiştirilme zamanını korur, böylece “daha yeniyse” kuralı her şeyi yeniden indirmez.
+- FTP’de listelenen boyuttan az veri gelirse indirme başarısız sayılır, yeniden denenir ve kaldığı yerden sürer; büyüyen dosyalar (ör. günlükler) etkilenmez. Klasör indirmede sembolik bağlar atlanmak yerine izlenir; döngü oluşturan veya kırık bağlar atlanıp bildirilir.
+- FTP’de sunucu MDTM desteklemese de boyutu bilinen indirmeler duraklatılıp sürdürülebilir. Boyutu bilinmeyen dosyada duraklatma reddedilir ve indirme sürer; önceden duraklamış görünüp baştan başlıyordu.
+- S3 ve WebDAV hataları FTP/SFTP ile aynı açıklamaları kullanır (erişim reddedildi, bulunamadı, kilitli, sunucu meşgul, yer yok). Geçici hatalar ve bağlantı kopmaları otomatik olarak yeniden denenir. 60 sn boyunca veri akmayan indirme ve yüklemeler kesilip yeniden denenir; gövdesi gönderilmiş bir yükleme için sunucunun yanıtı 10 dakikaya kadar beklenir. Aktarım hız sınırları artık S3 ve WebDAV’da da uygulanır.
+- Zayıf ETag (`W/"…"`) bildiren WebDAV sunucularında kaydetme ve üzerine yazan yüklemeler artık her seferinde çakışma hatası vermez.
+- Bağlantı koptuğunda süren S3 ve WebDAV aktarımları duraklatılır ve yeniden bağlanınca baştan başlar. Bu protokollerde “Kaldığı yerden sürdür” kuralı seçiliyse uygulama sessizce üzerine yazmak yerine sorar.
+
+### Aktarım listesi
+
+- Başlıkta onaylı “Tümünü iptal et” ve iş bitince “Bitenleri temizle” düğmeleri bulunur. Bir satırda `Ctrl+A` listelenen tüm aktarımları seçer.
+- Genel ilerleme çubuğu liste açıkken de görünür ve başlıkta “x/N tamamlandı” sayacı gösterilir. Sırada bekleyen dosyaların bilinen boyutları genel ilerlemeye baştan katılır.
+- Liste en fazla 300 satır gösterir; kalanlar için filtre veya arama önerilir. Aktarım kaydı kırpılırken önce eski tamamlanmış işler silinir, hatalar korunur.
+- Hız sınırı kayıtlıysa durum çubuğundaki düğme sınırı uygulama yeniden başlatılana kadar duraklatır. Kayıtlı değerler değişmez.
+- Profillerde eşzamanlı aktarım sayısı (1–10) sunucu başına ayarlanabilir; FTP klasör indirmeleri de bu sınıra uyar. Boş bırakılırsa uygulama ayarı kullanılır.
+
+### Dosya yöneticisi
+
+- Toplu silme, taşıma, kopyalama ve izin/sahip değiştirme hataları tek uyarıda toplanır (“M öğeden N tanesi başarısız”). Birden fazla öğe sorunsuz işlenince kısa bir başarı mesajı gösterilir.
+- Yeni çakışma kuralları: “Boyut farklıysa üzerine yaz” ve “Boyut farklı veya kaynak daha yeniyse üzerine yaz”. Boyutu veya tarihi bilinmeyen dosya farklı ya da daha yeni sayılmaz. İndirmeler ve yüklemeler için ayrı varsayılan kural seçilebilir; eski ayar ikisine de aktarılır.
+- Çakışma sorusunu `Esc` veya X ile kapatmak bu öğeyi ve kalan tüm çakışmaları atlar; başka çakışma varsa pencere bunu belirtir.
+- Eşitleme önizlemesinde “Hariç tut” alanı adlara veya `*`/`?` kalıplarına göre öğeleri atlar. Hariç tutulan öğeler ne kopyalanır ne silinir. Hedefte silinecek öğeler artık uygulama içi pencerede sayı ve ilk 50 yolla listelenir.
+- Yerel panelde kopyalama ve taşıma “Kopyalanıyor… n/m” ilerlemesi ve Durdur düğmesiyle gösterilir.
+- Windows’ta uzak dosyalar Gezgin’e sürüklendiğinde iki kez kopyalanmaz. Gezgin dosya listesini hemen alır ve dosyaları indirilirken okur. Kuyruğun yeniden deneme, sürdürme ve hız sınırı özellikleri korunur. Gezgin’de iptal edilen, duraklatılan veya bağlantısı kopan bir bırakma Gezgin’i bekletmeden sonlanır ve kalan indirmeler durdurulur.
+- Harici düzenleyici artık FTP/FTPS, WebDAV ve S3’te de kullanılabilir (UTF-8 metin, en fazla 5 MiB). Yüklemeden önce dosyanın sunucuda değişip değişmediği denetlenir; değiştiyse farklar incelemeye açılır. İkili ve büyük dosyalar yalnızca SFTP’de harici düzenlenebilir.
+
+### Oturumlar ve kimlikler
+
+- Kullanıcı adı, kimlik doğrulama yöntemi, anahtar ve parola bir kimlik olarak kasada saklanıp oturumlara bağlanabilir. Kimliği düzenlemek bağlı tüm oturumları günceller. “Bağlantıyı kaldır” oturumda bir kopya bırakır. Silinen kimliğin bilgileri onu kullanan oturumlara kopyalanır, böylece oturum bilgisi kaybolmaz.
+- Gruplar için varsayılan kullanıcı adı, kimlik, atlama sunucusu ve KeepAlive aralığı tanımlanabilir (grup menüsü → “Grup varsayılanları…”). Boş bırakılan alanlar en yakın gruptan alınır ve profil penceresinde yer tutucu olarak gösterilir. Kullanıcı adı ve kimlik yalnızca SSH ve RDP oturumlarına devredilir; FTP ve WebDAV’da boş kullanıcı adı anonim girişi ifade etmeye devam eder. Oturum listesi, komut paleti, “ssh komutunu kopyala” ve atlama sunucusu seçimi devralınan kullanıcı adını gösterir. Bir grup kaldırıldığında oturumları gruptan aldıkları değerleri korur.
+
+### Pano geçmişi
+
+- xaxa’da kopyalanan veya yapıştırılan metinler kasa anahtarıyla şifreli olarak yalnızca bu cihazda saklanır ve hiçbir zaman eşitlenmez veya dışa aktarılmaz. Panel durum çubuğundan, komut paletinden veya `Ctrl+Alt+Shift+V` ile açılır. Arama, kaynağa göre süzme, yeniden kopyalama, terminale yapıştırma, komut olarak kaydetme ve sabitleme sunar.
+- En fazla 200 girdi 30 gün, 50 sabitlenmiş girdi süresiz saklanır. Ayarlar → Güvenlik ve Kasa bölümünden kapatılabilir veya temizlenebilir.
+- Parolalar, özel anahtarlar, belirteçler, tek kullanımlık kodlar, komut içindeki kimlik bilgileri, parola istemine yapıştırılan metinler ve parola yöneticilerinin gizli işaretlediği pano içerikleri kaydedilmez. GNOME Wayland’de bu denetim yapılamadığı için başka uygulamalardan yapıştırılan metinler kaydedilmez; uygulama içi kopyalar kaydedilir.
+
+### Güvenlik
+
+- Profil düzenleyicide kopyalanan TOTP kodu, pano hâlâ aynı kodu tutuyorsa 30 sn sonra panodan silinir.
+- Güvenilmeyen bir dosyadan içe aktarılan grup varsayılanları bu kasadaki bir kimliği kullanamaz. İçe aktarılan sunucular yerel kimlik bilgilerini alamaz.
+
+### Uyumluluk
+
+- Kasa daha eski bir sürümle açılıp kaydedilirse hiçbir oturuma bağlı olmayan kimlikler, grup varsayılanları ve kullanıcı adını yalnızca gruptan alan oturumların oturum bilgileri kaybolur. Kimliğe bağlı oturumlar bilgilerin bir kopyasını tuttuğundan eski sürümde de bağlanır, yalnızca bağlantı kaybolur.
+
 ## [0.9.21]
 
 ### Güncellemeler
