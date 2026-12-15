@@ -312,6 +312,7 @@ pub(super) fn app() -> &'static AppHandle {
                 .any_thread()
                 .manage(FtpState::default())
                 .manage(SftpState::default())
+                .manage(crate::external_edit::EditState::default())
                 .build(ctx)
                 .expect("could not build the Tauri app (no display?)");
             crate::vault::init(app.handle()).unwrap();

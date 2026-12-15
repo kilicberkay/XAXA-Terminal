@@ -105,6 +105,25 @@ impl WebDavManager {
             .cloned()
             .ok_or_else(|| "err.webdav.notFound".into())
     }
+
+    pub(crate) fn has(&self, conn_id: &str) -> bool {
+        self.get(conn_id).is_ok()
+    }
+
+    /// Registers an unauthenticated connection to a test server.
+    #[cfg(test)]
+    pub(crate) fn connect_test(&self, conn_id: &str, base: &str) {
+        let conn = WebDavConnection {
+            client: Client::new(),
+            origin: Url::parse(base).unwrap(),
+            base_path: String::new(),
+            auth_header: None,
+        };
+        self.sessions
+            .lock()
+            .unwrap()
+            .insert(conn_id.into(), Arc::new(conn));
+    }
 }
 
 // ---------- URL / Path / Date helpers ----------
@@ -560,8 +579,13 @@ pub async fn webdav_connect(
 }
 
 #[tauri::command]
-pub async fn webdav_disconnect(state: State<'_, WebDavManager>, conn_id: String) -> CmdResult<()> {
+pub async fn webdav_disconnect(
+    app: AppHandle,
+    state: State<'_, WebDavManager>,
+    conn_id: String,
+) -> CmdResult<()> {
     state.sessions.lock().unwrap().remove(&conn_id);
+    crate::external_edit::drop_conn(&app, &app.state(), &conn_id);
     Ok(())
 }
 

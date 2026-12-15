@@ -15,6 +15,7 @@ const ev = async (e: Partial<ExternalEditEvent>) => {
     editId: "e1",
     connId: "c1",
     remotePath: PATH,
+    protocol: "sftp",
     status: "uploaded",
     message: null,
     capture: null,
@@ -65,6 +66,11 @@ describe("external edit capture", () => {
     expect(await historyEvents()).toMatchObject([
       { type: "file.edit", label: "app.conf", target: `deploy@192.0.2.10:${PATH}`, restore: { kind: "fileVersion", versionId: "v-1" } },
     ]);
+  });
+
+  it("an FTP, WebDAV or S3 save is kept under its own protocol (restore writes through that protocol)", async () => {
+    await up("a\n", "b\n", { protocol: "webdav" });
+    expect(puts()).toMatchObject([{ protocol: "webdav", before: "a\n", after: "b\n" }]);
   });
 
   it("an edit opened in another window (events reach every window): its opener keeps the version, not this window", async () => {

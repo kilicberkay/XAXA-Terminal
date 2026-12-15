@@ -41,6 +41,8 @@ describe("file protocol capabilities", () => {
     expect(canPause("ftp")).toBe(true);
     expect(canServerCopy("ftp")).toBe(false);
     expect(fileCapabilities("ftp").canFolderTransfer).toBe(true);
+    // FTP, S3 and WebDAV edit through the built-in editor's text commands
+    for (const proto of ["ftp", "s3", "webdav"] as const) expect(fileCapabilities(proto).canExternalEdit).toBe(true);
 
     for (const proto of ["s3", "webdav"] as const) {
       expect(canChmod(proto)).toBe(false);
@@ -53,7 +55,6 @@ describe("file protocol capabilities", () => {
       expect(canServerCopy(proto)).toBe(false);
       // Their transfer commands move single files only
       expect(fileCapabilities(proto).canFolderTransfer).toBe(false);
-      expect(fileCapabilities(proto).canExternalEdit).toBe(false);
       expect(fileCapabilities(proto).canReadBytes).toBe(false);
       expect(fileCapabilities(proto).hasOwner).toBe(false);
     }

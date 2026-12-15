@@ -107,6 +107,10 @@ impl S3Manager {
             .cloned()
             .ok_or_else(|| "err.s3.notFound".into())
     }
+
+    pub(crate) fn has(&self, conn_id: &str) -> bool {
+        self.get(conn_id).is_ok()
+    }
 }
 
 pub(crate) fn install_rustls_provider() {
@@ -1425,8 +1429,13 @@ pub async fn s3_connect(
 }
 
 #[tauri::command]
-pub async fn s3_disconnect(state: State<'_, S3Manager>, conn_id: String) -> CmdResult<()> {
+pub async fn s3_disconnect(
+    app: AppHandle,
+    state: State<'_, S3Manager>,
+    conn_id: String,
+) -> CmdResult<()> {
     state.sessions.lock().unwrap().remove(&conn_id);
+    crate::external_edit::drop_conn(&app, &app.state(), &conn_id);
     Ok(())
 }
 
