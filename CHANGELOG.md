@@ -29,6 +29,7 @@ All notable changes to XAXA Terminal are documented in this file.
 - Local shells now report their folder without editing any startup files: bash, Git Bash and WSL through a prompt hook, Command Prompt through its prompt (only if you have not set `PROMPT`). zsh, fish and PowerShell are left unchanged. On Fedora and RHEL the window title set by `/etc/bashrc` keeps working.
 - With tab restore on, local panes reopen in their last folder, including WSL panes. If the folder no longer exists, the shell opens in the home folder. Named workspaces keep the folders too. Folders of SSH sessions are never stored.
 - Splitting a local pane opens the new pane in the same folder with the same shell.
+- Restarting an ended local pane reopens it in its last folder, or in the home folder if that folder no longer exists.
 
 ### Security
 
