@@ -199,9 +199,11 @@ export function groupProjects(tabs: Tab[]): { projects: Project[]; other: Projec
     for (const pane of tab.panes) {
       const local = isLocalPane(tab, pane);
       const shell = local ? paneShell(tab, pane) : null;
-      // The folder a pane was opened in counts until a line is submitted in a shell that never reported one: it may
-      // have run cd since, so the pane goes to Other (with the shell integration hint) rather than show a stale project
-      if (local && pane.localCwd && pane.cwdState !== "unsure" && !pane.remoteHost && !isPlainWsl(shell)) {
+      // A shell that never reported its folder (zsh, pwsh) stays in the folder it opened in: moving it to Other at the
+      // first line would take every agent started there out of its project. It may have run cd since, so the shell
+      // integration hint shows. shortcut: read the shell's own folder (/proc/<pid>/cwd, libproc) if this misleads
+      if (pane.cwdState === "unsure" && local && !pane.remoteHost) unknownCwd = true;
+      if (local && pane.localCwd && !pane.remoteHost && !isPlainWsl(shell)) {
         const distro = shellDistro(shell);
         const head = folderHead(pane.localCwd, distro);
         const dir = head?.root ?? pane.localCwd;

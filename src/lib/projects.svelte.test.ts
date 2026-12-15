@@ -276,13 +276,14 @@ describe("groupProjects", () => {
     expect(gitHead).not.toHaveBeenCalled();
   });
 
-  it("the folder a pane opened in counts until a line goes to a shell that never reported one (zsh, pwsh)", () => {
+  it("a shell that never reported its folder (zsh, pwsh) stays in the folder it opened in, with the hint once a line went", () => {
     const opened = pane({ localCwd: "/home/user/app" });
     const reporting = pane({ localCwd: "/home/user/app", cwdState: "reported" });
+    expect(groupProjects([tab("zsh", [opened, reporting])]).unknownCwd).toBe(false);
     const unsure = pane({ localCwd: "/home/user/app", cwdState: "unsure" });
     const { projects, other, unknownCwd } = groupProjects([tab("zsh", [opened, reporting, unsure])]);
-    expect(projects.map((p) => [p.key, p.rows.map((r) => r.pane)])).toEqual([["\n/home/user/app", [opened, reporting]]]);
-    expect(other.map((p) => [p.key, p.rows.map((r) => r.pane)])).toEqual([["tab:zsh", [unsure]]]);
+    expect(projects.map((p) => [p.key, p.rows.map((r) => r.pane)])).toEqual([["\n/home/user/app", [opened, reporting, unsure]]]);
+    expect(other).toEqual([]);
     expect(unknownCwd).toBe(true);
   });
 
