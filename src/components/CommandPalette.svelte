@@ -1004,12 +1004,12 @@
               </div>
               <!-- In the shortcut list every item has the same category: not repeated on each row -->
               {#if mode !== "shortcuts"}
-                <span class="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[10px] text-muted">
+                <span class="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[11px] text-muted">
                   {item.categoryLabel}
                 </span>
               {/if}
               {#if item.shortcut}
-                <kbd class="shrink-0 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                <kbd class="shrink-0 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] text-muted">
                   {item.category === "profile" || mode === "shortcuts" || item.id === "action:find" || item.id === "action:toggle-sidebar"
                     ? item.shortcut
                     : keyLabel(item.shortcut)}

@@ -1372,14 +1372,14 @@
                     <span class="block truncate text-[13px] leading-5 text-fg">{p.name}</span>
                     {#if p.protocol && p.protocol !== "ssh"}
                       <span
-                        class="inline-flex shrink-0 items-center rounded bg-wash px-1 text-[10px] leading-4 font-medium uppercase text-muted"
+                        class="inline-flex shrink-0 items-center rounded bg-wash px-1 text-[11px] leading-4 font-medium uppercase text-muted"
                       >
                         {p.protocol}
                       </span>
                     {/if}
                     {#if resolveProfile(p).jumpProfileId}
                       <span
-                        class="inline-flex shrink-0 items-center rounded bg-wash px-1 text-[10px] leading-4 font-medium text-muted"
+                        class="inline-flex shrink-0 items-center rounded bg-wash px-1 text-[11px] leading-4 font-medium text-muted"
                         title={jumpTitle(resolveProfile(p).jumpProfileId ?? "")}
                       >
                         {t("sidebar.jumpBadge")}
@@ -1388,7 +1388,7 @@
                     {#if p.tags?.length}
                       <span class="flex min-w-0 gap-1 overflow-hidden" data-tags>
                         {#each p.tags as tag (tag)}
-                          <span class="max-w-16 shrink-0 truncate rounded bg-wash px-1 text-[10px] leading-4 text-muted">{tag}</span>
+                          <span class="max-w-16 shrink-0 truncate rounded bg-wash px-1 text-[11px] leading-4 text-muted">{tag}</span>
                         {/each}
                       </span>
                     {/if}

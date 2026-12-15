@@ -143,7 +143,7 @@
                 >
                   <Icon name={protocolIcon(p.protocol)} size={14} class="shrink-0 text-muted" />
                   <span class="min-w-0 flex-1 truncate text-fg">{p.name}</span>
-                  <span class="shrink-0 rounded border border-line px-1 font-mono text-[10px] leading-4 text-muted uppercase" dir="ltr"
+                  <span class="shrink-0 rounded border border-line px-1 font-mono text-[11px] leading-4 text-muted uppercase" dir="ltr"
                     >{p.protocol ?? "ssh"}</span
                   >
                   <span class="max-w-[50%] shrink-[2] truncate font-mono text-xs text-muted" dir="ltr">{profileTarget(p)}</span>
