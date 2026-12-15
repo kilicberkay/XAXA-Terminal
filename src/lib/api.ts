@@ -579,6 +579,16 @@ export interface FileVersion extends FileVersionMeta {
   after: string;
 }
 
+/** git_head result: read from .git, never by running git */
+export interface GitHead {
+  /** Repository folder, in the caller's namespace (a Linux path for WSL) */
+  root: string;
+  /** Checked-out branch; null when HEAD is detached */
+  branch: string | null;
+  /** Short commit id (7) of a detached HEAD */
+  sha: string | null;
+}
+
 export interface ShellInfo {
   /** local_open selects by this; the path itself for most shells */
   id: string;
@@ -1027,6 +1037,11 @@ export const api = {
   localShells: () => invoke<ShellInfo[]>("local_shells"),
   localOpen: (shell: string | null, cwd: string | null, cols: number, rows: number, onOutput: TermOutput) =>
     invoke<string>("local_open", { shell, cwd, cols, rows, onData: outputChannel(onOutput) }),
+  /**
+   * Git repository containing a local folder (absolute path; UNC paths give null).
+   * distro: the WSL distro of a Linux path (an undetected one gives null).
+   */
+  gitHead: (path: string, distro: string | null) => invoke<GitHead | null>("git_head", { path, distro }),
   sshOpenShell: (connId: string, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
     invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput), log }),
   termControl: (termId: string, control: TermControl) => invoke<void>("term_control", { termId, control }),

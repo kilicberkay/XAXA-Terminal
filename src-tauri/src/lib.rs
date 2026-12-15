@@ -5,6 +5,7 @@ mod external_edit;
 mod forward;
 mod fs_local;
 mod ftp;
+mod git;
 mod importers;
 mod keygen;
 mod known_hosts;
@@ -712,6 +713,7 @@ pub fn run() {
             term::term_close,
             local::local_shells,
             local::local_open,
+            git::git_head,
             serial::serial_ports,
             serial::serial_open,
             telnet::telnet_open,
