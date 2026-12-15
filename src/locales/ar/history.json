@@ -58,6 +58,22 @@
   "history.ev.snippet.run": "تم تشغيل مقتطف: {name}",
   "history.ev.transfer.done": "اكتمل النقل: {name}",
   "history.ev.transfer.fail": "فشل النقل: {name}",
+  "history.ev.transfer.doneMany": {
+    "zero": "اكتملت {count} عملية نقل",
+    "one": "اكتملت عملية نقل واحدة ({count})",
+    "two": "اكتملت عمليتا نقل ({count})",
+    "few": "اكتملت {count} عمليات نقل",
+    "many": "اكتملت {count} عملية نقل",
+    "other": "اكتملت {count} عملية نقل"
+  },
+  "history.ev.transfer.failMany": {
+    "zero": "فشلت {count} عملية نقل",
+    "one": "فشلت عملية نقل واحدة ({count})",
+    "two": "فشلت عمليتا نقل ({count})",
+    "few": "فشلت {count} عمليات نقل",
+    "many": "فشلت {count} عملية نقل",
+    "other": "فشلت {count} عملية نقل"
+  },
   "history.ev.settings.change": {
     "zero": "تم تغيير {count} إعداد",
     "one": "تم تغيير إعداد واحد ({count})",

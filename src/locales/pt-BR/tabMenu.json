@@ -10,5 +10,9 @@
   "tabMenu.restart": "Reiniciar",
   "tabMenu.colorDefault": "Padrão do perfil",
   "tabMenu.moveToWindow": "Mover para nova janela",
-  "tabMenu.moveToMain": "Mover para a janela principal"
+  "tabMenu.moveToMain": "Mover para a janela principal",
+  "tabMenu.notify": "Notificar-me",
+  "tabMenu.notifyActivity": "Com nova saída",
+  "tabMenu.notifySilence": "Quando a saída parar (30 s)",
+  "tabMenu.notifyCommand": "Quando o comando terminar"
 }

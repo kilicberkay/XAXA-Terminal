@@ -73,7 +73,6 @@
   "fmEditor.openWithTitle": "Buka dengan",
   "fmEditor.openWithBuiltin": "Editor bawaan",
   "fmEditor.openWithExternal": "Editor eksternal",
-  "fmEditor.openWithUnsupported": "Penyuntingan eksternal belum tersedia untuk {protocol}.",
   "fmEditor.openWithRemember": "Ingat pilihan saya",
   "fmEditor.openWithRememberHelp": "Anda dapat mengubahnya nanti di Pengaturan → Berkas & Transfer."
 }

@@ -119,5 +119,9 @@
   },
   "terminal.bellMany": {
     "other": "Sonnerie dans {count} onglets"
+  },
+  "terminal.silenceBody": "Aucune sortie depuis {seconds} s",
+  "terminal.watchMany": {
+    "other": "{count} onglets demandent votre attention"
   }
 }

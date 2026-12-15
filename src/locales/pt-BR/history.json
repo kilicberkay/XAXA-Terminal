@@ -52,6 +52,16 @@
   "history.ev.snippet.run": "Snippet executado: {name}",
   "history.ev.transfer.done": "Transferência concluída: {name}",
   "history.ev.transfer.fail": "Falha na transferência: {name}",
+  "history.ev.transfer.doneMany": {
+    "one": "{count} transferência concluída",
+    "many": "{count} de transferências concluídas",
+    "other": "{count} transferências concluídas"
+  },
+  "history.ev.transfer.failMany": {
+    "one": "{count} transferência falhou",
+    "many": "{count} de transferências falharam",
+    "other": "{count} transferências falharam"
+  },
   "history.ev.settings.change": {
     "one": "{count} configuração alterada",
     "many": "{count} de configurações alteradas",

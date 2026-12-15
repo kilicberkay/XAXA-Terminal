@@ -99,6 +99,27 @@ afterEach(() => {
 });
 
 describe("StatusBar", () => {
+  it("the speed limit toggle shows only with a saved limit and pauses it without losing the values", async () => {
+    const { speedLimit } = await import("../lib/transfers.svelte");
+    settings.limitDownKBps = 0;
+    settings.limitUpKBps = 0;
+    render(StatusBar);
+    expect(screen.queryByRole("button", { name: "Speed limit" })).toBeNull();
+    settings.limitUpKBps = 50;
+    await tick();
+    const btn = screen.getByRole("button", { name: "Speed limit" });
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
+    expect(btn.title).toBe("Speed limit on — click to transfer at full speed");
+    await fireEvent.click(btn);
+    expect(speedLimit.paused).toBe(true);
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    expect(btn.title).toBe("Speed limit paused — click to apply it again");
+    expect(settings.limitUpKBps).toBe(50);
+    await fireEvent.click(btn);
+    expect(speedLimit.paused).toBe(false);
+    settings.limitUpKBps = 0;
+  });
+
   it("counts only connected SSH sessions and updates live", async () => {
     render(StatusBar);
     expect(screen.getByTitle("Open connections").textContent?.trim()).toBe("0 connections");

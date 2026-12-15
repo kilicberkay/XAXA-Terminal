@@ -877,6 +877,7 @@ describe("Sidebar — multi-select and grouping", () => {
       "Select all",
       "Set color for all",
       "New session in this group",
+      "Group defaults…",
       "New group…",
       "Collapse all",
       "Rename group",
@@ -1515,5 +1516,68 @@ describe("Sidebar — keyboard, search and fixes", () => {
     render(Sidebar);
     await fireEvent.click(within(nav()).getByRole("button", { name: "Import from ~/.ssh/config" }));
     expect(screen.getByRole("dialog", { name: /ssh/i })).toBeTruthy();
+  });
+});
+
+describe("Sidebar — group defaults", () => {
+  const header = (name: RegExp) => within(nav()).getByRole("button", { name });
+  let credentials: typeof import("../lib/credentials.svelte");
+  beforeEach(async () => {
+    credentials = await import("../lib/credentials.svelte");
+    credentials.setCredentials({
+      identities: [{ id: "i1", name: "ops", username: "ops", auth: "password" }],
+      groupDefaults: { Dev: { username: "dev" } },
+    });
+  });
+  afterEach(() => credentials.setCredentials(null));
+
+  it("the group menu edits the defaults of that group", async () => {
+    render(Sidebar);
+    await fireEvent.contextMenu(header(/^Üretim/));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Group defaults…" }));
+    const dlg = screen.getByRole("dialog", { name: "Defaults for Üretim" });
+    await fireEvent.change(within(dlg).getByLabelText("Identity"), { target: { value: "i1" } });
+    expect((within(dlg).getByLabelText("Username") as HTMLInputElement).disabled).toBe(true);
+    await fireEvent.change(within(dlg).getByLabelText("Jump host (ProxyJump)"), { target: { value: "p4" } });
+    await fireEvent.input(within(dlg).getByLabelText(/KeepAlive/), { target: { value: "3" } });
+    expect(within(dlg).getByRole("alert").textContent).toBe("Enter 0 or a whole number between 5 and 3600.");
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    expect(ipc.called("group_defaults_set")).toBe(false);
+    await fireEvent.input(within(dlg).getByLabelText(/KeepAlive/), { target: { value: "60" } });
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    await flush();
+    expect(ipc.argsOf("group_defaults_set")).toEqual([
+      { group: "Üretim", defaults: { username: null, identityId: "i1", jumpProfileId: "p4", keepaliveSecs: 60 } },
+    ]);
+    expect(toasts.map((t) => t.message)).toEqual(["Defaults saved for Üretim"]);
+  });
+
+  it("an existing group's defaults prefill the dialog", async () => {
+    render(Sidebar);
+    await fireEvent.contextMenu(header(/^Dev/));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Group defaults…" }));
+    const dlg = screen.getByRole("dialog", { name: "Defaults for Dev" });
+    expect((within(dlg).getByLabelText("Username") as HTMLInputElement).value).toBe("dev");
+  });
+
+  it("defaults follow a group rename and go with a group removal; groups without defaults make no call", async () => {
+    render(Sidebar);
+    await fireEvent.contextMenu(header(/^Dev/));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Rename group" }));
+    const dlg = screen.getByRole("dialog", { name: "Rename group" });
+    await fireEvent.input(within(dlg).getByLabelText("Group name"), { target: { value: "Test" } });
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    await flush();
+    expect(ipc.argsOf("group_defaults_move")).toEqual([{ from: "Dev", to: "Test" }]);
+
+    credentials.setCredentials({ identities: [], groupDefaults: { Üretim: { username: "deploy" } } });
+    await fireEvent.contextMenu(header(/^Üretim/));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Remove group" }));
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Remove group" })).getByRole("button", { name: "Remove group" }));
+    await flush();
+    expect(ipc.argsOf("group_defaults_move")).toEqual([
+      { from: "Dev", to: "Test" },
+      { from: "Üretim", to: "" },
+    ]);
   });
 });

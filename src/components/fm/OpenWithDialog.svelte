@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { protocolName } from "../../lib/externalEdits.svelte";
   import { t } from "../../lib/i18n.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
@@ -8,16 +7,14 @@
   let {
     open = $bindable(false),
     name,
-    protocol,
-    canExternal,
     onchoose,
   }: {
     open?: boolean;
     /** File name shown in the dialog */
     name: string;
-    protocol: FileProtocol;
-    /** The protocol supports external editing; otherwise that choice is disabled with the reason */
-    canExternal: boolean;
+    /** Unused: every protocol edits externally. FilePane still passes them; drop them with its call site. */
+    protocol?: FileProtocol;
+    canExternal?: boolean;
     /** remember: write the choice to the remoteOpenWith setting */
     onchoose: (how: "internal" | "external", remember: boolean) => void;
   } = $props();
@@ -30,7 +27,6 @@
   });
 
   function choose(how: "internal" | "external"): void {
-    if (how === "external" && !canExternal) return;
     open = false;
     onchoose(how, remember);
   }
@@ -54,18 +50,9 @@
       <button type="button" class="btn btn-primary justify-start" autofocus onclick={() => choose("internal")}>
         <Icon name="edit" size={14} />{t("fmEditor.openWithBuiltin")}
       </button>
-      <button
-        type="button"
-        class="btn justify-start"
-        disabled={!canExternal}
-        aria-describedby={canExternal ? undefined : `${uid}-why`}
-        onclick={() => choose("external")}
-      >
+      <button type="button" class="btn justify-start" onclick={() => choose("external")}>
         <Icon name="file" size={14} />{t("fmEditor.openWithExternal")}
       </button>
-      {#if !canExternal}
-        <p id="{uid}-why" class="help">{t("fmEditor.openWithUnsupported", { protocol: protocolName(protocol) })}</p>
-      {/if}
     </div>
     <label class="flex items-center gap-2 text-sm text-fg">
       <input type="checkbox" bind:checked={remember} aria-describedby="{uid}-remember" />

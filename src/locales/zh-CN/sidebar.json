@@ -130,5 +130,9 @@
   "sidebar.actions": "操作…",
   "sidebar.searchHint": "按名称、用户、主机、分组或标签筛选",
   "sidebar.loadFailed": "无法加载已保存的会话。",
-  "sidebar.rowHelpSerial": "{name} — 双击或按 Enter：串口终端"
+  "sidebar.rowHelpSerial": "{name} — 双击或按 Enter：串口终端",
+  "sidebar.groupDefaults": "分组默认值…",
+  "sidebar.groupDefaultsTitle": "{name} 的默认值",
+  "sidebar.groupDefaultsHelp": "此分组及其子分组中的会话在字段留空时使用这些值。",
+  "sidebar.groupDefaultsSaved": "已保存 {name} 的默认值"
 }

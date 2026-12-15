@@ -144,5 +144,9 @@
   "sidebar.actions": "Acciones…",
   "sidebar.searchHint": "Filtrar por nombre, usuario, host, grupo o etiqueta",
   "sidebar.loadFailed": "No se pudieron cargar las sesiones guardadas.",
-  "sidebar.rowHelpSerial": "{name} — doble clic o Enter: terminal Serial"
+  "sidebar.rowHelpSerial": "{name} — doble clic o Enter: terminal Serial",
+  "sidebar.groupDefaults": "Valores predeterminados del grupo…",
+  "sidebar.groupDefaultsTitle": "Valores predeterminados de {name}",
+  "sidebar.groupDefaultsHelp": "Las sesiones de este grupo y sus subgrupos usan estos valores cuando dejan el campo vacío.",
+  "sidebar.groupDefaultsSaved": "Valores predeterminados de {name} guardados"
 }

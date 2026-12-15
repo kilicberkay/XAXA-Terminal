@@ -41,6 +41,8 @@ describe("file protocol capabilities", () => {
     expect(canPause("ftp")).toBe(true);
     expect(canServerCopy("ftp")).toBe(false);
     expect(fileCapabilities("ftp").canFolderTransfer).toBe(true);
+    // FTP, S3 and WebDAV edit through the built-in editor's text commands
+    for (const proto of ["ftp", "s3", "webdav"] as const) expect(fileCapabilities(proto).canExternalEdit).toBe(true);
 
     for (const proto of ["s3", "webdav"] as const) {
       expect(canChmod(proto)).toBe(false);
@@ -53,7 +55,6 @@ describe("file protocol capabilities", () => {
       expect(canServerCopy(proto)).toBe(false);
       // Their transfer commands move single files only
       expect(fileCapabilities(proto).canFolderTransfer).toBe(false);
-      expect(fileCapabilities(proto).canExternalEdit).toBe(false);
       expect(fileCapabilities(proto).canReadBytes).toBe(false);
       expect(fileCapabilities(proto).hasOwner).toBe(false);
     }
@@ -96,6 +97,19 @@ describe("file protocol capabilities", () => {
     io.handlers.webdav_read_text = () => ["başka", '"v2"'];
     await expect(fs.writeText("/a", "son", "ilk")).rejects.toBe("err.editor.conflict");
     expect(io.calls.some((call) => call.cmd === "webdav_write_text")).toBe(false);
+  });
+
+  it("WebDAV with a weak ETag compares the content again before saving (If-Match would never match it)", async () => {
+    const fs = remoteFs("webdav", "w1");
+    io.handlers.webdav_read_text = () => ["one", 'W/"v1"'];
+    io.handlers.webdav_write_text = () => null;
+    await fs.readText("/a");
+    io.handlers.webdav_read_text = () => ["other", 'W/"v2"'];
+    await expect(fs.writeText("/a", "two", "one")).rejects.toBe("err.editor.conflict");
+    expect(io.calls.some((call) => call.cmd === "webdav_write_text")).toBe(false);
+    io.handlers.webdav_read_text = () => ["one", 'W/"v1"'];
+    await fs.writeText("/a", "two", "one");
+    expect(io.calls.at(-1)).toMatchObject({ cmd: "webdav_write_text", args: { content: "two", etag: 'W/"v1"' } });
   });
 
   it("WebDAV daha önce okunmuş bir yolda da yeni dosya oluştururken ezmeyi engeller", async () => {

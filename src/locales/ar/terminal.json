@@ -130,5 +130,9 @@
   },
   "terminal.bellMany": {
     "other": "رنين الجرس في علامات التبويب: {count}"
+  },
+  "terminal.silenceBody": "لا مخرجات منذ {seconds} ث",
+  "terminal.watchMany": {
+    "other": "علامات تبويب تحتاج إلى انتباه: {count}"
   }
 }

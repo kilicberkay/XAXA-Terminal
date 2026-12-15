@@ -278,5 +278,7 @@
   "err.rdp.clipboardLimit": "Буфер обмена RDP ограничен 8 МиБ",
   "err.vnc.clipboardLimit": "Буфер обмена VNC ограничен 2 МиБ",
   "err.vnc.clipboardEncoding": "Текст нельзя передать в Latin-1. Попробуйте ввод с клавиатуры.",
-  "err.scp.error": "Ошибка SCP: {error}"
+  "err.scp.error": "Ошибка SCP: {error}",
+  "err.http.connection": "Не удалось подключиться к серверу или соединение прервалось: {error}",
+  "err.profile.maxTransfers": "Число одновременных передач должно быть от 1 до 10"
 }

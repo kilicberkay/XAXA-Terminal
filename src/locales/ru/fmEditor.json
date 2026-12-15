@@ -79,7 +79,6 @@
   "fmEditor.openWithTitle": "Открыть в",
   "fmEditor.openWithBuiltin": "Встроенный редактор",
   "fmEditor.openWithExternal": "Внешний редактор",
-  "fmEditor.openWithUnsupported": "Внешнее редактирование для {protocol} пока недоступно.",
   "fmEditor.openWithRemember": "Запомнить выбор",
   "fmEditor.openWithRememberHelp": "Это можно изменить позже в разделе Настройки → Файлы и передача."
 }

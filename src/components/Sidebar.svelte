@@ -42,9 +42,11 @@
   import Rich from "./Rich.svelte";
   import { copyText, dismiss, errorText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
   import { record, type HistoryType } from "../lib/history.svelte";
+  import { creds } from "../lib/credentials.svelte";
   import { getProtocolMeta, isFileProtocol } from "../lib/protocols";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import DragChip from "./DragChip.svelte";
+  import GroupDefaultsDialog from "./GroupDefaultsDialog.svelte";
   import GroupPicker from "./GroupPicker.svelte";
   import Icon from "./Icon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
@@ -184,6 +186,8 @@
   /** from null: "New group…" (the new session editor opens with the group filled in) */
   let renaming = $state<{ from: string | null; to: string; merge?: boolean } | null>(null);
   let removingGroup = $state<string | null>(null);
+  /** Group whose defaults are being edited */
+  let defaultsGroup = $state<string | null>(null);
   let bulk = $state<BulkEdit | null>(null);
 
   // A lock empties app.profiles: menus, dialogs and selections holding profile data close with it
@@ -194,6 +198,7 @@
     moving = null;
     renaming = null;
     removingGroup = null;
+    defaultsGroup = null;
     bulk = null;
     selectedIds = [];
     importOpen = false;
@@ -602,6 +607,7 @@
       return;
     }
     renaming = null;
+    moveGroupDefaults(from, to);
     // Subgroups move to the new prefix too ("Staging/DB" → "Test/DB")
     void setGroup(
       inGroup(from),
@@ -616,7 +622,14 @@
     if (removingGroup === null) return;
     const g = removingGroup;
     removingGroup = null;
+    moveGroupDefaults(g, "");
     void setGroup(inGroup(g), "", t("sidebar.groupRemoved", { name: g }), "group.remove", g);
+  }
+
+  /** Group defaults follow a rename and go with a removal (`to` = "") */
+  function moveGroupDefaults(from: string, to: string): void {
+    if (!Object.keys(creds.groupDefaults).some((k) => underGroup(k, from))) return;
+    api.groupDefaultsMove(from, to).then(loadProfiles, (e) => toast(errorText(e), "error"));
   }
 
   // ---- Drag and drop: dropping a row (or the selection) on a group header changes its group ----
@@ -829,6 +842,7 @@
       ? [
           { icon: "palette", label: t("sidebar.colorAll"), children: colorItems(members) },
           { icon: "plus", label: t("sidebar.newSessionInGroup"), run: () => (app.editor = { profile: null, draft: { group } }) },
+          { icon: "sliders", label: t("sidebar.groupDefaults"), run: () => (defaultsGroup = group) },
         ]
       : [];
     const manage: MenuItem[] = editable
@@ -1453,6 +1467,10 @@
     onkeydown={resizeKey}
   ></div>
 </aside>
+
+{#if defaultsGroup !== null}
+  <GroupDefaultsDialog group={defaultsGroup} onclose={() => (defaultsGroup = null)} />
+{/if}
 
 {#if menu}
   <ContextMenu x={menu.x} y={menu.y} items={menu.items} onclose={closeMenu} />

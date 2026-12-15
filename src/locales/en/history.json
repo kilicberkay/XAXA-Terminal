@@ -50,6 +50,14 @@
   "history.ev.snippet.run": "Snippet run: {name}",
   "history.ev.transfer.done": "Transfer finished: {name}",
   "history.ev.transfer.fail": "Transfer failed: {name}",
+  "history.ev.transfer.doneMany": {
+    "one": "{count} transfer finished",
+    "other": "{count} transfers finished"
+  },
+  "history.ev.transfer.failMany": {
+    "one": "{count} transfer failed",
+    "other": "{count} transfers failed"
+  },
   "history.ev.settings.change": {
     "one": "{count} setting changed",
     "other": "{count} settings changed"

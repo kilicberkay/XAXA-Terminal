@@ -806,10 +806,14 @@ impl FtpState {
         connection.shutdown();
         let removed = self.sessions.lock().unwrap().remove(conn_id).is_some();
         if removed {
-            let _ = connection
-                .app
-                .emit("ftp-closed", FtpClosed { conn_id, reason });
+            let app = &connection.app;
+            crate::external_edit::drop_conn(app, &app.state(), conn_id);
+            let _ = app.emit("ftp-closed", FtpClosed { conn_id, reason });
         }
+    }
+
+    pub(crate) fn has(&self, conn_id: &str) -> bool {
+        self.sessions.lock().unwrap().contains_key(conn_id)
     }
 
     /// `make` rebuilds the operation on every attempt (if it switches to active mode, the operation is repeated once).
@@ -2096,6 +2100,7 @@ async fn download_from<T: TokioTlsStream + Send>(
     // A fixed-length name: appending to a long file name could exceed the file system's name limit.
     let part_path = part_path
         .unwrap_or_else(|| local_path.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4())));
+    crate::drag_out::writing(local_path, &part_path);
     *resume.partial.lock().unwrap() = Some(Part::Local {
         target: local_path.to_path_buf(),
         path: part_path.clone(),
@@ -3203,6 +3208,8 @@ pub async fn ftp_disconnect(state: State<'_, FtpState>, conn_id: String) -> CmdR
         // Stays registered while closing: discarding a kept part looks the connection up.
         connection.close(&conn_id).await;
         state.sessions.lock().unwrap().remove(&conn_id);
+        let app = &connection.app;
+        crate::external_edit::drop_conn(app, &app.state(), &conn_id);
     }
     Ok(())
 }

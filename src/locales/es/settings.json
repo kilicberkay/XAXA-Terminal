@@ -112,6 +112,8 @@
   "settings.notifyTransferHelp": "Notifica al completarse una transferencia en segundo plano.",
   "settings.notifyBell": "Campana de terminal",
   "settings.notifyBellHelp": "Notifica eventos de campana del terminal en segundo plano.",
+  "settings.bellFlash": "Parpadear la barra de tareas con la campana",
+  "settings.bellFlashHelp": "Hace parpadear el botón de la barra de tareas cuando suena la campana del terminal con la ventana en segundo plano. Una pestaña que suena más de 5 veces en 2 s se silencia hasta que pasa 10 s en calma.",
   "settings.notifyOsc": "Notificaciones de programas",
   "settings.notifyOscHelp": "Mostrar una notificación cuando un programa de una pestaña en segundo plano la pida (OSC 9 / OSC 777), por ejemplo un agente de IA que espera una respuesta. El texto viene del servidor; el título indica la pestaña.",
   "settings.lineHeight": "Altura de línea",

@@ -18,6 +18,9 @@
   "status.transfersDone": "{pct} selesai",
   "status.transfersLeft": "{time} lagi",
   "status.transfersFailed": "Gagal atau tidak lengkap: {count}",
+  "status.speedLimit": "Batas kecepatan",
+  "status.speedLimitOn": "Batas kecepatan aktif — klik untuk mentransfer dengan kecepatan penuh",
+  "status.speedLimitPaused": "Batas kecepatan dijeda — klik untuk menerapkannya lagi",
   "status.broadcastTabs": {
     "other": "di {count} tab"
   },

@@ -23,6 +23,10 @@
   "fmTransfers.log": "Aktarım günlüğü",
   "fmTransfers.noLog": "Bu oturumda henüz aktarım kaydı yok.",
   "fmTransfers.overallProgress": "Genel aktarım ilerlemesi",
+  "fmTransfers.doneOf": "{done}/{total} tamamlandı",
+  "fmTransfers.moreRows": {
+    "other": "{n} aktarım daha gösterilmiyor — filtreyi veya aramayı kullanın"
+  },
   "fmTransfers.files": {
     "other": "{count} dosya"
   },

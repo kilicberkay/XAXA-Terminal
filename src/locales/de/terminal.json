@@ -117,5 +117,9 @@
   },
   "terminal.bellMany": {
     "other": "Terminalglocke in {count} Tabs"
+  },
+  "terminal.silenceBody": "Seit {seconds} s keine Ausgabe",
+  "terminal.watchMany": {
+    "other": "{count} Tabs brauchen Aufmerksamkeit"
   }
 }

@@ -3,6 +3,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { RdpCursorEvent } from "./desktopCursor";
+import type { FileProtocol } from "../components/fm/capabilities";
 export type { RdpCursorEvent };
 
 export type Protocol = "ssh" | "ftp" | "ftps" | "ftpes" | "telnet" | "serial" | "s3" | "webdav" | "webdavs" | "vnc" | "rdp";
@@ -102,6 +103,8 @@ export interface Profile {
   ftpLatin1?: boolean;
   /** SSH/Telnet: record every terminal session to the log folder (Settings) */
   autoLog?: boolean;
+  /** SSH: install the folder-reporting (OSC 7) hook in every new shell so the file panel can follow it */
+  followCwd?: boolean;
   /** Free-form labels for search and the `tag:` filter (at most 20, each at most 32 characters, no commas) */
   tags?: string[];
   /** Free-form notes shown in the host tooltip (at most 2000 characters) */
@@ -146,6 +149,10 @@ export interface Profile {
   wolMac?: string | null;
   /** Auto-respond (Expect) rules run on terminal output */
   expectRules?: ExpectRule[];
+  /** Linked saved identity: its login replaces this profile's when connecting (the profile keeps a copy) */
+  identityId?: string | null;
+  /** At most this many transfers at once on this server (1–10); empty = the app setting */
+  maxTransfers?: number | null;
   /** Whether a password/passphrase is saved in the vault (the value itself never reaches the frontend) */
   hasSecret: boolean;
   /** Whether a TOTP (2FA) secret is saved in the vault */
@@ -154,6 +161,32 @@ export interface Profile {
   hasProxySecret?: boolean;
   /** Whether an encrypted SSH private key is stored directly in the vault */
   hasEmbeddedKey?: boolean;
+}
+
+/** A saved login that profiles link instead of copying it */
+export interface Identity {
+  /** Empty: a new identity */
+  id: string;
+  name: string;
+  username: string;
+  auth: AuthMethod;
+  keyPath?: string | null;
+  certPath?: string | null;
+  /** Whether its password/passphrase is saved in the vault (never sent to the frontend) */
+  hasSecret?: boolean;
+}
+
+/** What the profiles of a group (and its subgroups) use when they leave the field empty; the nearest group wins */
+export interface GroupDefaults {
+  username?: string | null;
+  identityId?: string | null;
+  jumpProfileId?: string | null;
+  keepaliveSecs?: number | null;
+}
+
+export interface Credentials {
+  identities: Identity[];
+  groupDefaults: Record<string, GroupDefaults>;
 }
 
 /** "Log sessions automatically": the backend creates the file before the shell's first output */
@@ -679,9 +712,12 @@ export interface TransferScanEvent {
 }
 export const onTransferScan = (cb: (e: TransferScanEvent) => void): Promise<UnlistenFn> =>
   listen<TransferScanEvent>("transfer-scan", (e) => cb(e.payload));
-/** Windows: a drop target asks for the dragged items (drag id); answer with api.dragOutDone */
+/** Windows: a drop target asks for the dragged items (drag id); answer with api.dragOutReady, then api.dragOutDone */
 export const onDragOutFetch = (cb: (id: string) => void): Promise<UnlistenFn> =>
   listen<string>("drag-out-fetch", (e) => cb(e.payload));
+
+/** A dropped item: names from the selected item down to it; size only when known (unix seconds for mtime) */
+export type DragOutEntry = { path: string[]; dir: boolean; size?: number; mtime?: number | null };
 
 /** Rule for same-named files inside when transferring a folder onto an existing folder */
 export type FolderPolicy = FtpConflict;
@@ -803,6 +839,7 @@ export interface ExternalEditEvent {
   editId: string;
   connId: string;
   remotePath: string;
+  protocol: FileProtocol;
   status: ExternalEditStatus;
   message: string | null;
   /** Only on "uploaded"; null for binary or oversized files */
@@ -915,6 +952,16 @@ export const api = {
   profileDelete: (id: string) => invoke<void>("profile_delete", { id }),
   /** Brings a deleted profile back from the trash with its secrets */
   profileRestore: (id: string) => invoke<Profile>("profile_restore", { id }),
+  credentialsList: () => invoke<Credentials>("credentials_list"),
+  /** `secret`: undefined keeps the saved password, "" deletes it */
+  identitySave: (identity: Omit<Identity, "hasSecret">, secret?: string) =>
+    invoke<Identity>("identity_save", { identity, secret: secret ?? null }),
+  /** The profiles using it keep its login and password as their own */
+  identityDelete: (id: string) => invoke<void>("identity_delete", { id }),
+  /** Empty defaults remove the group's entry */
+  groupDefaultsSet: (group: string, defaults: GroupDefaults) => invoke<void>("group_defaults_set", { group, defaults }),
+  /** After a group rename (`to` = new path) or removal (`to` = "") */
+  groupDefaultsMove: (from: string, to: string) => invoke<void>("group_defaults_move", { from, to }),
   /** Ids of deleted profiles still in the trash (restorable) */
   profileTrashIds: () => invoke<string[]>("profile_trash_ids"),
   trashEmpty: () => invoke<void>("trash_empty"),
@@ -1064,7 +1111,10 @@ export const api = {
   sftpDragStart: (id: string, names: string[]) => invoke<void>("sftp_drag_start", { id, names }),
   /** Windows: starts the drag at once; true once the drop target took the items and will ask for them (onDragOutFetch) */
   dragOutStart: (id: string, names: string[]) => invoke<boolean>("drag_out_start", { id, names }),
-  /** Answers onDragOutFetch: the items are in the drag cache (ok) or their download failed */
+  /** Answers onDragOutFetch with every dropped item (each folder before its contents), before they download into
+   * the drag cache; false if the drop has ended and nothing should download */
+  dragOutReady: (id: string, entries: DragOutEntry[]) => invoke<boolean>("drag_out_ready", { id, entries }),
+  /** Every download of the drop ended: all done (ok), or one failed or was cancelled (also fails a pending fetch) */
   dragOutDone: (id: string, ok: boolean) => invoke<void>("drag_out_done", { id, ok }),
   transferCancel: (transferId: string) => invoke<void>("transfer_cancel", { transferId }),
   /** Stops, keeps the partial file for resuming; the transfer returns with "err.transfer.paused" */

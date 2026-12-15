@@ -298,6 +298,8 @@ export interface Settings {
   autoDownloadUpdates: boolean;
   /** OS notifications for terminal bell / transfer finished / disconnect while the window is in the background */
   notifyBell: boolean;
+  /** Flash the taskbar button when a bell rings while the window is in the background */
+  bellFlash: boolean;
   /** Notifications a program asks for with OSC 9 / OSC 777 (remote text, so off by default) */
   notifyOsc: boolean;
   notifyTransfer: boolean;
@@ -382,6 +384,7 @@ const DEFAULTS: Settings = {
   startMinimized: false,
   autoDownloadUpdates: false,
   notifyBell: false,
+  bellFlash: false,
   notifyOsc: false,
   notifyTransfer: true,
   notifyDisconnect: true,
@@ -478,6 +481,8 @@ export function parseSettings(raw: Partial<Settings>): Settings {
     startMinimized: raw.startMinimized === true,
     autoDownloadUpdates: raw.autoDownloadUpdates === true,
     notifyBell: raw.notifyBell === true,
+    // Settings from before this option: on for those who already wanted to hear about bells
+    bellFlash: typeof raw.bellFlash === "boolean" ? raw.bellFlash : raw.notifyBell === true,
     notifyOsc: raw.notifyOsc === true,
     notifyTransfer: typeof raw.notifyTransfer === "boolean" ? raw.notifyTransfer : DEFAULTS.notifyTransfer,
     notifyDisconnect: typeof raw.notifyDisconnect === "boolean" ? raw.notifyDisconnect : DEFAULTS.notifyDisconnect,

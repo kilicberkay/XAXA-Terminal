@@ -588,9 +588,9 @@ describe("TextEditor: switching to the external editor", () => {
 
   it.each([
     ["sftp", true],
-    ["ftp", false],
-    ["s3", false],
-    ["webdav", false],
+    ["ftp", true],
+    ["s3", true],
+    ["webdav", true],
   ] as const)("%s: the toolbar button is there only where external editing is supported", async (protocol, shown) => {
     mockApi({ sftp_read_text: () => "x", ftp_read_text: () => "x", s3_read_text: () => "x", webdav_read_text: () => ["x", null] });
     render(TextEditor, { open: true, connId: "c1", path: PATH, protocol });

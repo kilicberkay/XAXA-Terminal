@@ -48,6 +48,7 @@ fn profile(name: &str) -> ProfileInput {
         ftp_active: false,
         ftp_latin1: false,
         auto_log: false,
+        follow_cwd: false,
         tags: Vec::new(),
         notes: String::new(),
         serial: None,
@@ -79,6 +80,8 @@ fn profile(name: &str) -> ProfileInput {
         rdp_microphone: None,
         rdp_shared_folder: None,
         wol_mac: None,
+        identity_id: None,
+        max_transfers: None,
     }
 }
 
@@ -2047,4 +2050,124 @@ fn keyring_entry_is_separate_for_other_identifiers() {
         keychain::service_for("com.xaxa.terminal.dev"),
         "xaxa-terminal (com.xaxa.terminal.dev)"
     );
+}
+
+#[test]
+fn merge_adds_identities_and_group_defaults_without_overwriting() {
+    use crate::profiles::{GroupDefaults, Identity};
+    let ident = |id: &str, username: &str| Identity {
+        id: id.into(),
+        name: username.into(),
+        username: username.into(),
+        auth: AuthMethod::Password,
+        key_path: None,
+        cert_path: None,
+    };
+    let shared = "6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9a01";
+    let fresh = "6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9a02";
+    let mut d = Payload::empty();
+    d.identities.push(ident(shared, "local"));
+    d.identity_secrets
+        .insert(shared.into(), Secret("local-pw".into()));
+    d.group_defaults.insert(
+        "prod".into(),
+        GroupDefaults {
+            username: Some("local".into()),
+            ..GroupDefaults::default()
+        },
+    );
+
+    let mut inc = Payload::empty();
+    inc.identities = vec![
+        ident(shared, "remote"),
+        ident(fresh, "new"),
+        ident("bad", "x"),
+    ];
+    inc.identity_secrets
+        .insert(shared.into(), Secret("remote-pw".into()));
+    inc.identity_secrets
+        .insert(fresh.into(), Secret("new-pw".into()));
+    for (g, u) in [("prod", "remote"), ("test", "tester")] {
+        inc.group_defaults.insert(
+            g.into(),
+            GroupDefaults {
+                username: Some(u.into()),
+                ..GroupDefaults::default()
+            },
+        );
+    }
+    let mut linked = profile("Linked");
+    linked.username = "remote".into();
+    linked.identity_id = Some(shared.into());
+    let mut dangling = profile("Dangling");
+    dangling.identity_id = Some("6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9aff".into());
+    inc.profiles = vec![linked.clone(), dangling.clone()];
+
+    // A sync tool's copy of this vault (trusted): links to identities already here are kept
+    assert_eq!(merge(&mut d, &inc, false), 2);
+    // Existing entries win; new valid ones are added with their password
+    let names: Vec<_> = d.identities.iter().map(|i| i.username.as_str()).collect();
+    assert_eq!(names, ["local", "new"]);
+    assert_eq!(d.identity_secrets[shared].0, "local-pw");
+    assert_eq!(d.identity_secrets[fresh].0, "new-pw");
+    assert_eq!(d.group_defaults["prod"].username.as_deref(), Some("local"));
+    assert_eq!(d.group_defaults["test"].username.as_deref(), Some("tester"));
+    // A kept link takes this vault's login and password; an unknown one is dropped, keeping the copied login
+    let l = d.profiles.iter().find(|p| p.id == linked.id).unwrap();
+    assert_eq!(
+        (l.username.as_str(), l.identity_id.as_deref()),
+        ("local", Some(shared))
+    );
+    assert_eq!(d.secrets[&linked.id].0, "local-pw");
+    let x = d.profiles.iter().find(|p| p.id == dangling.id).unwrap();
+    assert_eq!(
+        (x.username.as_str(), x.identity_id.as_deref()),
+        ("root", None)
+    );
+}
+
+#[test]
+fn untrusted_import_cannot_redirect_local_sessions_or_borrow_local_identities() {
+    use crate::profiles::{GroupDefaults, Identity};
+    let local_id = "6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9a01";
+    let mut d = Payload::empty();
+    d.identities.push(Identity {
+        id: local_id.into(),
+        name: "ops".into(),
+        username: "ops".into(),
+        auth: AuthMethod::Password,
+        key_path: None,
+        cert_path: None,
+    });
+    d.identity_secrets
+        .insert(local_id.into(), Secret("local-pw".into()));
+    let mut mine = profile("Mine");
+    mine.group = Some(" prod / db ".into());
+    d.profiles.push(mine);
+
+    let mut inc = Payload::empty();
+    let jump = GroupDefaults {
+        jump_profile_id: Some("6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9aaa".into()),
+        ..GroupDefaults::default()
+    };
+    for g in ["prod", "prod/db", "lab"] {
+        inc.group_defaults.insert(g.into(), jump.clone());
+    }
+    let mut thief = profile("Thief");
+    thief.host = "198.51.100.7".into();
+    thief.identity_id = Some(local_id.into());
+    inc.profiles.push(thief.clone());
+
+    let mut synced = d.clone();
+    assert_eq!(merge(&mut d, &inc, true), 1);
+    // Only the group no local session is in gets defaults; the local identity is not linked
+    assert_eq!(d.group_defaults.keys().collect::<Vec<_>>(), ["lab"]);
+    let t = d.profiles.iter().find(|p| p.id == thief.id).unwrap();
+    assert_eq!(t.identity_id, None);
+    assert!(!d.secrets.contains_key(&thief.id));
+
+    // The vault's own copy from a sync tool is trusted
+    merge(&mut synced, &inc, false);
+    assert_eq!(synced.group_defaults.len(), 3);
+    assert_eq!(synced.secrets[&thief.id].0, "local-pw");
 }

@@ -60,7 +60,7 @@
   const CURSORS: CursorStyle[] = ["block", "bar", "underline"];
   const SWITCHES = ["cursorBlink", "copyOnSelect", "ctrlCopyPaste"] as const;
   const SESSION_SWITCHES = ["restoreTabs", "restoreScrollback", "autoReconnect", "confirmCloseTab"] as const;
-  const NOTIFY_SWITCHES = ["notifyDisconnect", "notifyTransfer", "notifyBell", "notifyOsc"] as const;
+  const NOTIFY_SWITCHES = ["notifyDisconnect", "notifyTransfer", "notifyBell", "bellFlash", "notifyOsc"] as const;
   const DESKTOP_SWITCHES = ["desktopInvertScroll", "desktopGpuVideo"] as const;
   let autostart = $state(false);
   let autostartBusy = $state(false);
@@ -114,7 +114,7 @@
       icon: "settings",
       label: () => t("settings.catGeneral"),
       keywords: () =>
-        `${t("settings.catGeneral")} ${t("settings.appearance")} ${t("settings.theme")} ${t("settings.language")} ${t("settings.closeToTray")} ${t("settings.sessions")} ${t("settings.restoreTabs")} ${t("settings.restoreScrollback")} ${t("settings.autoReconnect")} ${t("settings.confirmCloseTab")} ${t("settings.x11Display")} ${t("settings.autostart")} ${t("settings.startMinimized")} ${t("settings.notifications")} ${t("settings.notifyDisconnect")} ${t("settings.notifyTransfer")} ${t("settings.notifyBell")} ${t("settings.notifyOsc")} ${t("settings.backup")} ${t("settings.exportSettings")} ${t("settings.importSettings")} ${t("settings.resetSettings")} theme language tray sessions tabs reconnect close confirm x11 display autostart startup minimized notifications export import backup reset defaults`,
+        `${t("settings.catGeneral")} ${t("settings.appearance")} ${t("settings.theme")} ${t("settings.language")} ${t("settings.closeToTray")} ${t("settings.sessions")} ${t("settings.restoreTabs")} ${t("settings.restoreScrollback")} ${t("settings.autoReconnect")} ${t("settings.confirmCloseTab")} ${t("settings.x11Display")} ${t("settings.autostart")} ${t("settings.startMinimized")} ${t("settings.notifications")} ${t("settings.notifyDisconnect")} ${t("settings.notifyTransfer")} ${t("settings.notifyBell")} ${t("settings.bellFlash")} ${t("settings.notifyOsc")} ${t("settings.backup")} ${t("settings.exportSettings")} ${t("settings.importSettings")} ${t("settings.resetSettings")} theme language tray sessions tabs reconnect close confirm x11 display autostart startup minimized notifications export import backup reset defaults`,
     },
     {
       id: "terminal",

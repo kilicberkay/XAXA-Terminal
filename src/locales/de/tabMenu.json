@@ -10,5 +10,9 @@
   "tabMenu.restart": "Neu starten",
   "tabMenu.colorDefault": "Profilstandard",
   "tabMenu.moveToWindow": "In neues Fenster verschieben",
-  "tabMenu.moveToMain": "In Hauptfenster verschieben"
+  "tabMenu.moveToMain": "In Hauptfenster verschieben",
+  "tabMenu.notify": "Benachrichtigen",
+  "tabMenu.notifyActivity": "Bei neuer Ausgabe",
+  "tabMenu.notifySilence": "Wenn die Ausgabe stoppt (30 s)",
+  "tabMenu.notifyCommand": "Wenn der Befehl fertig ist"
 }

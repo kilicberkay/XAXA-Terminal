@@ -92,7 +92,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, onMount, untrack } from "svelte";
-  import { api, onDragOutFetch, type FolderPolicy } from "../lib/api";
+  import { api, onDragOutFetch, type DragOutEntry, type FolderPolicy } from "../lib/api";
   import { app, readStore, writeStore } from "../lib/app.svelte";
   import { fmtDate, locale, t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
@@ -712,8 +712,8 @@
     void beginDesktopDrag(desktopBatch);
   });
 
-  // Windows: like WinSCP/FileZilla the drag leaves the window at once; Explorer asks for the items after the drop
-  // (drag-out-fetch) and waits while they download through the queue. Elsewhere the items download first.
+  // Windows: the drag leaves the window at once; after the drop Explorer asks for the items (drag-out-fetch), gets
+  // their listing and reads each file while it downloads through the queue. Elsewhere the items download first.
   const virtualDrag = isTauri() && /Windows/i.test(navigator.userAgent);
   /** Dropped items the target has not asked for yet, by drag id */
   const dropped = new Map<string, FileEntry[]>();
@@ -739,12 +739,36 @@
     api.dragOutDone(id, ok).catch((e) => toast(errorText(e), "error"));
   }
 
+  /** Everything a drop holds, each folder before its contents; a selected link is a folder if it can be listed */
+  async function dropListing(entries: FileEntry[]) {
+    const out: DragOutEntry[] = [];
+    async function add(entry: FileEntry, parents: string[]) {
+      // The back end rejects more than this; stop listing there
+      if (out.length > 100_000) return;
+      const path = [...parents, entry.name];
+      const children = entry.kind === "dir" ? await rfs.list(entry.path)
+        : entry.kind !== "file" && !parents.length ? await rfs.list(entry.path).catch(() => null) : null;
+      if (!children) {
+        out.push({ path, dir: false, ...(entry.kind === "file" && { size: entry.size }), mtime: entry.mtime });
+        return;
+      }
+      out.push({ path, dir: true, mtime: entry.mtime });
+      // Folder downloads skip links and special files inside
+      for (const child of children) if (child.kind === "file" || child.kind === "dir") await add(child, path);
+    }
+    for (const entry of entries) await add(entry, []);
+    return out;
+  }
+
   async function fetchDropped(id: string) {
     const entries = dropped.get(id);
     if (!entries) return;
     dropped.delete(id);
     try {
+      const listing = await dropListing(entries);
       const dir = await api.sftpDragPrepare(id, entries.map(({ name }) => name));
+      if (destroyed) return answerFetch(id, false);
+      if (!(await api.dragOutReady(id, listing))) return;
       fetching.push({
         id,
         transfers: entries.map(({ path, name }) =>
@@ -756,12 +780,13 @@
     }
   }
 
-  // Explorer gets the items once every download has ended; a failed or cancelled one cancels the drop
+  // Explorer reads the files while they download; a failed or cancelled download fails the reads still waiting
+  const failed = (t: Transfer) => t.status === "cancelled" || (t.status === "error" && t.retryAt === null);
   $effect(() => {
-    const ended = fetching.filter((f) => f.transfers.every((t) => t.status === "done" || t.status === "error" || t.status === "cancelled"));
+    const ended = fetching.filter((f) => f.transfers.some(failed) || f.transfers.every((t) => t.status === "done"));
     if (!ended.length) return;
     fetching = fetching.filter((f) => !ended.includes(f));
-    for (const f of ended) answerFetch(f.id, f.transfers.every((t) => t.status === "done"));
+    for (const f of ended) answerFetch(f.id, !f.transfers.some(failed));
   });
 
   onMount(() => {

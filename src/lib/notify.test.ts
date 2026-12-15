@@ -1,8 +1,13 @@
-// notify.ts: permission request deduplication and a denial not being cached for good
+// notify.ts: permission request deduplication, a denial not being cached for good, filters, bursts and tab watches
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { settle, stubMatchMedia } from "./test-utils";
 
 const n = vi.hoisted(() => ({ granted: vi.fn(), request: vi.fn(), send: vi.fn() }));
+const w = vi.hoisted(() => ({ attention: vi.fn() }));
+vi.mock("@tauri-apps/api/window", () => ({
+  UserAttentionType: { Critical: 1, Informational: 2 },
+  getCurrentWindow: () => ({ requestUserAttention: w.attention }),
+}));
 vi.mock("@tauri-apps/plugin-notification", () => ({
   isPermissionGranted: n.granted,
   requestPermission: n.request,
@@ -18,6 +23,7 @@ beforeEach(async () => {
   n.granted.mockReset().mockResolvedValue(false);
   n.request.mockReset().mockResolvedValue("denied");
   n.send.mockReset();
+  w.attention.mockReset().mockResolvedValue(undefined);
   m = await import("./notify");
   const { app } = await import("./app.svelte");
   const { settings } = await import("./settings.svelte");
@@ -194,5 +200,183 @@ describe("notification filters", () => {
     m.notifyTransfer("a", "b");
     await settle();
     expect(n.send).not.toHaveBeenCalled();
+  });
+});
+
+describe("terminal attention", () => {
+  const tabOf = async (id: string, title = id) => {
+    const { app } = await import("./app.svelte");
+    app.tabs.push({ id, title, kind: "ssh" } as (typeof app.tabs)[number]);
+    return app.tabs.at(-1)!;
+  };
+
+  it("bells: more than 5 in 2 s mute that tab until it is quiet for 10 s; other tabs still ring", () => {
+    vi.useFakeTimers({ now: 100_000 });
+    try {
+      const rings = (n: number, tab = "t1") => Array.from({ length: n }, () => m.bellAudible(tab));
+      expect(rings(5)).toEqual([true, true, true, true, true]);
+      expect(rings(1)).toEqual([false]);
+      expect(m.bellAudible("t2")).toBe(true);
+      // Each bell while muted restarts the quiet wait
+      vi.advanceTimersByTime(9_000);
+      expect(rings(1)).toEqual([false]);
+      vi.advanceTimersByTime(9_999);
+      expect(rings(1)).toEqual([false]);
+      vi.advanceTimersByTime(10_000);
+      expect(rings(1)).toEqual([true]);
+      // Spread-out bells never mute
+      for (let i = 0; i < 20; i++) {
+        vi.advanceTimersByTime(500);
+        expect(m.bellAudible("t3")).toBe(true);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("taskbar flash only in the background, with the setting on and the vault unlocked", async () => {
+    const { settings } = await import("./settings.svelte");
+    const { app } = await import("./app.svelte");
+    settings.bellFlash = true;
+    m.flashOnBell();
+    expect(w.attention).toHaveBeenCalledWith(2);
+    vi.mocked(document.hasFocus).mockReturnValue(true);
+    m.flashOnBell();
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    settings.bellFlash = false;
+    m.flashOnBell();
+    settings.bellFlash = true;
+    app.vault = "locked";
+    m.flashOnBell();
+    expect(w.attention).toHaveBeenCalledOnce();
+  });
+
+  it("activity: one notification and the tab dot on the first background output, then it disarms", async () => {
+    n.granted.mockResolvedValue(true);
+    const { app } = await import("./app.svelte");
+    const tab = await tabOf("t1", "web-01");
+    vi.useFakeTimers({ now: 100_000 });
+    try {
+      m.watchOutput(tab); // not armed: nothing
+      m.toggleWatch("t1", "activity");
+      expect(m.watching("t1", "activity")).toBe(true);
+      // The user is looking at it: stays armed
+      app.activeId = "t1";
+      vi.mocked(document.hasFocus).mockReturnValue(true);
+      m.watchOutput(tab);
+      expect(m.watching("t1", "activity")).toBe(true);
+      vi.mocked(document.hasFocus).mockReturnValue(false);
+      app.activeId = "other";
+      m.watchOutput(tab);
+      m.watchOutput(tab);
+      expect(tab.bell).toBe(true);
+      expect(m.watching("t1", "activity")).toBe(false);
+      vi.advanceTimersByTime(3_000);
+      await settle();
+      expect(n.send.mock.calls.map((c) => c[0])).toEqual([{ title: "web-01", body: "New activity" }]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("silence: fires 30 s after the last output, once per stretch of output, with one timer per tab", async () => {
+    n.granted.mockResolvedValue(true);
+    const tab = await tabOf("t1", "build");
+    vi.useFakeTimers({ now: 100_000 });
+    try {
+      m.toggleWatch("t1", "silence");
+      // No output yet: nothing to time
+      vi.advanceTimersByTime(60_000);
+      expect(vi.getTimerCount()).toBe(0);
+      for (let i = 0; i < 100; i++) m.watchOutput(tab);
+      expect(vi.getTimerCount()).toBe(1);
+      vi.advanceTimersByTime(20_000);
+      m.watchOutput(tab);
+      vi.advanceTimersByTime(29_999);
+      await settle();
+      expect(n.send).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      vi.advanceTimersByTime(3_000);
+      await settle();
+      expect(n.send.mock.calls.map((c) => c[0])).toEqual([{ title: "build", body: "No output for 30 s" }]);
+      // Still armed, but waits for new output
+      expect(m.watching("t1", "silence")).toBe(true);
+      vi.advanceTimersByTime(120_000);
+      await settle();
+      expect(n.send).toHaveBeenCalledOnce();
+      m.watchOutput(tab);
+      m.toggleWatch("t1", "silence");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("command finished: the OSC 133 D mark with shell integration, else output going silent; one-shot", async () => {
+    n.granted.mockResolvedValue(true);
+    const plain = await tabOf("t1", "plain");
+    const integrated = await tabOf("t2", "integrated");
+    vi.useFakeTimers({ now: 100_000 });
+    try {
+      m.toggleWatch("t1", "command");
+      m.toggleWatch("t2", "command");
+      expect(m.watchCommandMark(integrated, "C", null)).toBe(false);
+      m.watchOutput(plain);
+      m.watchOutput(integrated);
+      vi.advanceTimersByTime(33_000);
+      await settle();
+      expect(n.send.mock.calls.map((c) => c[0])).toEqual([{ title: "plain", body: "No output for 30 s" }]);
+      expect(m.watching("t1", "command")).toBe(false);
+      expect(m.watchCommandMark(integrated, "D", 2)).toBe(true);
+      expect(m.watchCommandMark(integrated, "D", 0)).toBe(false);
+      vi.advanceTimersByTime(3_000);
+      await settle();
+      expect(n.send).toHaveBeenLastCalledWith({ title: "integrated", body: "Command failed (exit 2)" });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("forgetTab drops the tab's watch, timer and OSC 133 mark", async () => {
+    n.granted.mockResolvedValue(true);
+    const tab = await tabOf("t1", "plain");
+    vi.useFakeTimers({ now: 100_000 });
+    try {
+      m.watchCommandMark(tab, "A", null);
+      m.toggleWatch("t1", "silence");
+      m.watchOutput(tab);
+      expect(vi.getTimerCount()).toBe(1);
+      m.forgetTab("t1");
+      expect(vi.getTimerCount()).toBe(0);
+      expect(m.watching("t1", "silence")).toBe(false);
+      // No longer marked as integrated: "command finished" falls back to silence again
+      m.toggleWatch("t1", "command");
+      m.watchOutput(tab);
+      vi.advanceTimersByTime(33_000);
+      await settle();
+      expect(n.send).toHaveBeenLastCalledWith({ title: "plain", body: "No output for 30 s" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a watched tab that was closed is dropped when its timer fires", async () => {
+    n.granted.mockResolvedValue(true);
+    const { app } = await import("./app.svelte");
+    const tab = await tabOf("t1");
+    vi.useFakeTimers({ now: 100_000 });
+    try {
+      m.toggleWatch("t1", "silence");
+      m.watchOutput(tab);
+      app.tabs = [];
+      vi.advanceTimersByTime(60_000);
+      await settle();
+      expect(n.send).not.toHaveBeenCalled();
+      expect(m.watching("t1", "silence")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

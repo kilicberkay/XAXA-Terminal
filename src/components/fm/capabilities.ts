@@ -41,7 +41,7 @@ const CAPABILITIES: Record<FileProtocol, FileProtocolCapabilities> = {
     canPause: true,
     canServerCopy: false,
     canFolderTransfer: true,
-    canExternalEdit: false,
+    canExternalEdit: true,
     canReadBytes: true,
     hasOwner: false,
   },
@@ -54,7 +54,7 @@ const CAPABILITIES: Record<FileProtocol, FileProtocolCapabilities> = {
     canPause: false,
     canServerCopy: false,
     canFolderTransfer: false,
-    canExternalEdit: false,
+    canExternalEdit: true,
     canReadBytes: false,
     hasOwner: false,
   },
@@ -67,7 +67,7 @@ const CAPABILITIES: Record<FileProtocol, FileProtocolCapabilities> = {
     canPause: false,
     canServerCopy: false,
     canFolderTransfer: false,
-    canExternalEdit: false,
+    canExternalEdit: true,
     canReadBytes: false,
     hasOwner: false,
   },
@@ -140,7 +140,7 @@ export function remoteFs(protocol: FileProtocol, connId: string): RemoteFsAdapte
           expected = "";
         } else if (expectedBaseline === null) {
           expected = undefined;
-        } else if (lastRead?.path === path && lastRead.content === expectedBaseline && lastRead.etag) {
+        } else if (lastRead?.path === path && lastRead.content === expectedBaseline && lastRead.etag && !lastRead.etag.startsWith("W/")) {
           expected = lastRead.etag;
         } else {
           const [current, tag] = await api.webdavReadText(connId, path);

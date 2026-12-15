@@ -117,5 +117,9 @@
   },
   "terminal.bellMany": {
     "other": "Bell in {count} tabs"
+  },
+  "terminal.silenceBody": "No output for {seconds} s",
+  "terminal.watchMany": {
+    "other": "{count} tabs need attention"
   }
 }

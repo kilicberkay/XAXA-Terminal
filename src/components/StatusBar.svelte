@@ -14,7 +14,7 @@
   } from "../lib/app.svelte";
   import { keyHint, settings, shortcut, termFontSize, toggleTheme, ui, zoom, zoomFont } from "../lib/settings.svelte";
   import { fmtNumber, locale, t } from "../lib/i18n.svelte";
-  import { transferSummary } from "../lib/transfers.svelte";
+  import { speedLimit, transferSummary } from "../lib/transfers.svelte";
   import { api } from "../lib/api";
   import { drawer, toggleDrawer, type DrawerId } from "../lib/drawer.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
@@ -96,6 +96,20 @@
           ><Icon name="alert" size={13} />{fmtNumber(failed)}</span
         >
       {/if}
+    </button>
+  {/if}
+
+  <!-- Quick toggle of the saved speed limits (Settings > Transfers): pausing them keeps the values -->
+  {#if settings.limitDownKBps || settings.limitUpKBps}
+    <button
+      type="button"
+      class="btn-icon size-6 shrink-0 {speedLimit.paused ? '' : 'bg-wash text-fg'}"
+      aria-label={t("status.speedLimit")}
+      aria-pressed={!speedLimit.paused}
+      title={t(speedLimit.paused ? "status.speedLimitPaused" : "status.speedLimitOn")}
+      onclick={() => (speedLimit.paused = !speedLimit.paused)}
+    >
+      <Icon name="zap" size={14} />
     </button>
   {/if}
 

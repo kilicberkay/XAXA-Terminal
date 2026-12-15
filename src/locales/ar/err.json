@@ -278,5 +278,7 @@
   "err.rdp.clipboardLimit": "حد حافظة RDP هو 8 MiB",
   "err.vnc.clipboardLimit": "حد حافظة VNC هو 2 MiB",
   "err.vnc.clipboardEncoding": "لا يمكن إرسال النص بترميز Latin-1. جرّب كتابة محتوى الحافظة.",
-  "err.scp.error": "خطأ SCP: {error}"
+  "err.scp.error": "خطأ SCP: {error}",
+  "err.http.connection": "فشل الاتصال بالخادم أو انقطع: {error}",
+  "err.profile.maxTransfers": "يجب أن يكون عدد عمليات النقل المتزامنة بين 1 و10"
 }

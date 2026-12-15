@@ -10,5 +10,9 @@
   "tabMenu.restart": "Yeniden başlat",
   "tabMenu.colorDefault": "Profil varsayılanı",
   "tabMenu.moveToWindow": "Yeni pencereye taşı",
-  "tabMenu.moveToMain": "Ana pencereye taşı"
+  "tabMenu.moveToMain": "Ana pencereye taşı",
+  "tabMenu.notify": "Bana bildir",
+  "tabMenu.notifyActivity": "Yeni çıktı gelince",
+  "tabMenu.notifySilence": "Çıktı durunca (30 sn)",
+  "tabMenu.notifyCommand": "Komut bitince"
 }

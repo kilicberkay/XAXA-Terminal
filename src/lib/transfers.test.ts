@@ -298,11 +298,41 @@ describe("parallelism and speed limit (settings)", () => {
     expect(m.transfers.map((t) => t.status)).toEqual(["running", "running", "running"]);
   });
 
+  it("a profile's maxTransfers caps its own connection; other connections keep the setting", async () => {
+    const { app } = await import("./app.svelte");
+    const base = { name: "srv", group: null, host: "192.0.2.10", port: 22, username: "u", auth: "password" as const, keyPath: null, jumpProfileId: null, hasSecret: false };
+    app.profiles = [{ ...base, id: "p1", maxTransfers: 1 }, { ...base, id: "p2" }];
+    app.connections = { c1: { label: "a", profileId: "p1", status: "connected" }, c2: { label: "b", profileId: "p2", status: "connected" } };
+    settings.transferParallel = 2;
+    for (const n of ["1", "2"]) m.enqueue(up(n));
+    for (const n of ["3", "4"]) m.enqueue(up(n, "c2"));
+    await settle();
+    expect(m.transfers.map((t) => t.status)).toEqual(["running", "queued", "running", "running"]);
+    // A cap above the setting is allowed too
+    app.profiles[0].maxTransfers = 4;
+    jobs.get(byName("3").id)!.resolve();
+    await settle();
+    expect(byName("2").status).toBe("running");
+  });
+
   it("a changed speed limit is sent in bytes/s; the unlimited default is not sent on startup", async () => {
     await settle();
     expect(io.of("transfer_set_limits")).toEqual([]);
     settings.limitDownKBps = 100;
     settings.limitUpKBps = 2;
+    await settle();
+    expect(io.of("transfer_set_limits").at(-1)).toEqual({ downloadBps: 102400, uploadBps: 2048 });
+  });
+
+  it("the status bar toggle pauses the limits (sends unlimited) and restores them without touching the settings", async () => {
+    settings.limitDownKBps = 100;
+    settings.limitUpKBps = 2;
+    await settle();
+    m.speedLimit.paused = true;
+    await settle();
+    expect(io.of("transfer_set_limits").at(-1)).toEqual({ downloadBps: 0, uploadBps: 0 });
+    expect([settings.limitDownKBps, settings.limitUpKBps]).toEqual([100, 2]);
+    m.speedLimit.paused = false;
     await settle();
     expect(io.of("transfer_set_limits").at(-1)).toEqual({ downloadBps: 102400, uploadBps: 2048 });
   });
@@ -827,6 +857,20 @@ describe("FTP", () => {
     expect(io.of("transfer_discard")).toEqual([]);
   });
 
+  it("protocol 'ftp' without the ftp flag still pauses and cancels with ftp commands", async () => {
+    m.enqueue({ ...up("a", "f1"), protocol: "ftp" });
+    m.enqueue({ ...up("b", "f1"), protocol: "ftp" });
+    await settle();
+    const [a, b] = [byName("a"), byName("b")];
+    expect(io.of("ftp_upload")).toHaveLength(2);
+    await m.pauseTransfer(a.id);
+    await m.cancelTransfer(b.id);
+    expect(io.of("ftp_transfer_pause")).toEqual([{ transferId: a.id }]);
+    expect(io.of("ftp_transfer_cancel")).toEqual([{ transferId: b.id }]);
+    expect(io.of("transfer_pause")).toEqual([]);
+    expect(io.of("transfer_cancel")).toEqual([]);
+  });
+
   it("a resumed FTP transfer counts speed/ETA from the offset its first progress event reports", async () => {
     m.enqueue(ftpUp("a"));
     await settle();
@@ -1019,6 +1063,36 @@ describe("failures", () => {
     await settle(200);
     expect(notification.send).toHaveBeenCalledTimes(2);
     expect(notification.send).toHaveBeenLastCalledWith({ title: "d", body: "File transfer finished" });
+  });
+});
+
+describe("activity history", () => {
+  it("one entry per batch with a count; a lone transfer keeps its own name", async () => {
+    (await import("./app.svelte")).app.vault = "unlocked";
+    const { history } = await import("./history.svelte");
+    history.loaded = true;
+    history.events.splice(0);
+    const events = () =>
+      history.events.filter((e) => e.type.startsWith("transfer.")).map(({ type, label, target, count }) => ({ type, label, target, count }));
+    for (const n of ["a", "b", "c"]) m.enqueue(up(n));
+    await settle();
+    jobs.get(byName("a").id)!.resolve();
+    jobs.get(byName("b").id)!.resolve();
+    await settle();
+    expect(events()).toEqual([]);
+    jobs.get(byName("c").id)!.resolve();
+    await settle();
+    expect(events()).toEqual([{ type: "transfer.done", label: "c", target: "↑", count: 3 }]);
+    m.enqueue(up("d"));
+    m.enqueue(up("e"));
+    await settle();
+    jobs.get(byName("d").id)!.resolve();
+    jobs.get(byName("e").id)!.reject("boom");
+    await settle();
+    expect(events().slice(1)).toEqual([
+      { type: "transfer.done", label: "d", target: "↑", count: undefined },
+      { type: "transfer.fail", label: "e", target: "↑", count: undefined },
+    ]);
   });
 });
 

@@ -1,6 +1,6 @@
 import { tick } from "svelte";
 import { ask as askDialog, save } from "@tauri-apps/plugin-dialog";
-import { notifyDisconnect } from "./notify";
+import { forgetTab, notifyDisconnect } from "./notify";
 import {
   announceVaultUnlocked,
   api,
@@ -44,6 +44,7 @@ import {
   type WebDavConnectRequest,
 } from "./api";
 import { tabWindow } from "./windowRole";
+import { resolveProfile, setCredentials } from "./credentials.svelte";
 import { cdLine, OSC7_HOOK, unsafeForTerminal } from "./shell";
 import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
 import { t as tr } from "./i18n.svelte";
@@ -476,6 +477,7 @@ export function vaultLocked(): void {
   remember.lockedInSession = true;
   // Don't keep vault contents in UI memory while locked either; reloaded on unlock
   app.profiles = [];
+  setCredentials(null);
   app.profilesStatus = "loading";
   app.snippets = [];
   historyLocked();
@@ -509,6 +511,7 @@ export async function resetVault(): Promise<void> {
   setRememberFlag(false);
   vaultGen++;
   app.profiles = [];
+  setCredentials(null);
   app.snippets = [];
   app.recent = [];
   writeStore(RECENT_KEY, null);
@@ -565,14 +568,16 @@ export async function saveSnippets(next: Snippet[]): Promise<boolean> {
 export async function loadProfiles(): Promise<boolean> {
   const gen = vaultGen;
   try {
-    const profiles = await api.profilesList();
+    const [profiles, credentials] = await Promise.all([api.profilesList(), api.credentialsList()]);
     if (gen !== vaultGen) return false;
     app.profiles = profiles;
+    setCredentials(credentials);
     app.profilesStatus = "ready";
     return true;
   } catch (e) {
     if (gen !== vaultGen) return false;
     app.profiles = [];
+    setCredentials(null);
     app.profilesStatus = "error";
     toast(tr("session.profilesLoadFailed", { error: errorText(e) }), "error");
     return false;
@@ -696,28 +701,32 @@ export function openRdp(req: RdpConnectRequest, title?: string): Promise<void> {
 
 export const profileTarget = formatProfileTarget;
 
-const profileReq = (p: Profile): ConnectRequest => ({
-  host: p.host,
-  port: p.port,
-  username: p.username,
-  auth: p.auth,
-  keyPath: p.keyPath,
-  profileId: p.id,
-  secret: null,
-  saveSecret: false,
-  jumpProfileId: p.jumpProfileId,
-  ...(p.forwardAgent ? { forwardAgent: true } : {}),
-  ...(p.forwardX11 ? { forwardX11: true } : {}),
-  ...(p.forwardX11 && p.forwardX11Trusted ? { forwardX11Trusted: true } : {}),
-  ...(p.forwardX11 && settings.x11Display ? { x11Display: settings.x11Display } : {}),
-  ...(p.keepaliveSecs != null ? { keepaliveSecs: p.keepaliveSecs } : {}),
-  ...(p.sftpLanes ? { sftpLanes: p.sftpLanes } : {}),
-  ...(p.conservativeSftp ? { conservativeSftp: true } : {}),
-  ...(p.compression ? { compression: true } : {}),
-  ...(p.certPath ? { certPath: p.certPath } : {}),
-  ...(p.proxy ? { proxy: p.proxy } : {}),
-  ...(p.proxyCommand ? { proxyCommand: p.proxyCommand } : {}),
-});
+/** Also for panes and automatic reconnects: the linked identity and group defaults apply to every SSH connect */
+function profileReq(raw: Profile): ConnectRequest {
+  const p = resolveProfile(raw);
+  return {
+    host: p.host,
+    port: p.port,
+    username: p.username,
+    auth: p.auth,
+    keyPath: p.keyPath,
+    profileId: p.id,
+    secret: null,
+    saveSecret: false,
+    jumpProfileId: p.jumpProfileId,
+    ...(p.forwardAgent ? { forwardAgent: true } : {}),
+    ...(p.forwardX11 ? { forwardX11: true } : {}),
+    ...(p.forwardX11 && p.forwardX11Trusted ? { forwardX11Trusted: true } : {}),
+    ...(p.forwardX11 && settings.x11Display ? { x11Display: settings.x11Display } : {}),
+    ...(p.keepaliveSecs != null ? { keepaliveSecs: p.keepaliveSecs } : {}),
+    ...(p.sftpLanes ? { sftpLanes: p.sftpLanes } : {}),
+    ...(p.conservativeSftp ? { conservativeSftp: true } : {}),
+    ...(p.compression ? { compression: true } : {}),
+    ...(p.certPath ? { certPath: p.certPath } : {}),
+    ...(p.proxy ? { proxy: p.proxy } : {}),
+    ...(p.proxyCommand ? { proxyCommand: p.proxyCommand } : {}),
+  };
+}
 
 /** The profile's open connection (if any); SFTP tabs and panes use it without re-authenticating */
 const liveConn = (profileId: string): string | null =>
@@ -730,6 +739,8 @@ export function openProfile(
   fmPaths?: { local?: string; remote?: string },
 ): Promise<void> {
   touchRecent(p.id);
+  // A linked identity and the group defaults are applied now, so their latest values are used
+  p = resolveProfile(p);
   const proto = p.protocol ?? "ssh";
   if (proto === "ftp" || proto === "ftps" || proto === "ftpes") {
     const ftpReq: FtpConnectRequest = {
@@ -1254,6 +1265,7 @@ function removeTab(id: string): Tab | undefined {
   if (app.activeId === id) app.activeId = app.order[Math.min(Math.max(0, o), app.order.length - 1)] ?? null;
   if (tab.reconnect) cancelReconnect(tab);
   dismissPrompts(tab.id);
+  forgetTab(id);
   if (app.editor?.tabId === id) app.editor = null;
   if (lockedEditor?.tabId === id) lockedEditor = null;
   return tab;
@@ -1938,6 +1950,17 @@ export const focusedPane = (tab: Tab): Pane | undefined => tab.panes.find((p) =>
 export function enableCwdReport(tab: Tab): void {
   const p = focusedPane(tab);
   if (p?.termId) api.termWrite(p.termId, OSC7_HOOK).catch((e) => toast(errorText(e), "error"));
+}
+
+/**
+ * The profile's "Follow the terminal folder automatically" (SSH only): the hook goes into each new shell of the
+ * profile, before its startup command, unless the shell already reports its folder.
+ */
+export function autoCwdReport(tab: Tab, pane: Pane, termId: string): void {
+  const src = pane.source;
+  const profileId = src ? src.kind === "ssh" && src.profileId : tab.kind === "ssh" && tab.req?.profileId;
+  if (!profileId || pane.cwd || !app.profiles.find((p) => p.id === profileId)?.followCwd) return;
+  api.termWrite(termId, OSC7_HOOK).catch(() => {});
 }
 
 /** Switches the focused pane to the file panel's folder (only the focused pane, even with broadcast input on) */
@@ -2768,7 +2791,7 @@ export function handleDesktopClosed(kind: "vnc" | "rdp", { connId, reason }: Vnc
   for (const tab of app.tabs) if (tab.connId === connId) tab.lastError = reason ? errorText(reason) : null;
   if (!reason) return;
   const message = tr("session.labeledError", { label: connection.label, error: errorText(reason) });
-  toast(message, "error");
+  reportLost(connection.label, message);
   for (const tab of app.tabs) if (tab.connId === connId) noteTabError(tab.id, message);
 }
 

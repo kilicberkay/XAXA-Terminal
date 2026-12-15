@@ -10,5 +10,9 @@
   "tabMenu.restart": "Restart",
   "tabMenu.colorDefault": "Profile default",
   "tabMenu.moveToWindow": "Move to new window",
-  "tabMenu.moveToMain": "Move to main window"
+  "tabMenu.moveToMain": "Move to main window",
+  "tabMenu.notify": "Notify me",
+  "tabMenu.notifyActivity": "On new output",
+  "tabMenu.notifySilence": "When output stops (30 s)",
+  "tabMenu.notifyCommand": "When the command finishes"
 }

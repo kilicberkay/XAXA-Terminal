@@ -112,6 +112,8 @@
   "settings.notifyTransferHelp": "Notify when a file transfer completes while the window is in the background.",
   "settings.notifyBell": "Terminal bell",
   "settings.notifyBellHelp": "Notify on terminal bell events while the window is in the background.",
+  "settings.bellFlash": "Flash taskbar on bell",
+  "settings.bellFlashHelp": "Flash the taskbar button when the terminal bell rings while the window is in the background. A tab that rings more than 5 times in 2 s is muted until it has been quiet for 10 s.",
   "settings.notifyOsc": "Notifications from programs",
   "settings.notifyOscHelp": "Show a notification when a program in a background tab asks for one (OSC 9 / OSC 777), for example an AI agent waiting for input. The text comes from the server; the title names the tab.",
   "settings.lineHeight": "Line height",
