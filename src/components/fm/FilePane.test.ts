@@ -1956,3 +1956,32 @@ describe("FilePane: delete progress, rename errors and archive status", () => {
     expect(toastMessages()).toContain("a.txt already exists in the target folder; skipped.");
   });
 });
+
+describe("FilePane: refresh from outside", () => {
+  it("local pane lists again silently when the window regains focus; remote does not", async () => {
+    const ipc = mockApi({ fs_home: () => "/h", fs_list: () => [ent("/h", "x", "file")] });
+    render(FilePane, { side: "local", connId: "c1" });
+    await flush();
+    expect(ipc.argsOf("fs_list")).toHaveLength(1);
+    await fireEvent.focus(window);
+    await flush();
+    expect(ipc.argsOf("fs_list")).toHaveLength(2);
+    cleanup();
+    const r = await remote();
+    await fireEvent.focus(window);
+    await flush();
+    expect(r.ipc.argsOf("sftp_list")).toHaveLength(1);
+  });
+
+  it("an external-editor save refreshes the remote pane showing that folder only", async () => {
+    const { ipc } = await remote();
+    const save = (connId: string, dir: string) => window.dispatchEvent(new CustomEvent("xaxa:remote-saved", { detail: { connId, dir } }));
+    save("c2", "/home/u");
+    save("c1", "/etc");
+    await flush();
+    expect(ipc.argsOf("sftp_list")).toHaveLength(1);
+    save("c1", "/home/u");
+    await flush();
+    expect(ipc.argsOf("sftp_list")).toHaveLength(2);
+  });
+});
