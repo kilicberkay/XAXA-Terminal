@@ -277,5 +277,6 @@
   "err.desktop.keyboardGrab": "Não foi possível capturar os atalhos do sistema; Alt+Tab e teclas semelhantes ficam neste computador.",
   "err.rdp.clipboardLimit": "A área de transferência RDP aceita até 8 MiB",
   "err.vnc.clipboardLimit": "A área de transferência VNC aceita até 2 MiB",
-  "err.vnc.clipboardEncoding": "Texto incompatível com Latin-1. Tente enviar como digitação."
+  "err.vnc.clipboardEncoding": "Texto incompatível com Latin-1. Tente enviar como digitação.",
+  "err.scp.error": "Erro de SCP: {error}"
 }

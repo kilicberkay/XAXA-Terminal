@@ -3,7 +3,7 @@
   "drawer.close": "Fermer le panneau",
   "drawer.whatsNew": "Nouveautés de v{version}",
   "drawer.noTransfers": "Aucun transfert",
-  "drawer.noConnections": "Aucune connexion SSH ouverte",
+  "drawer.noConnections": "Aucune connexion ouverte",
   "drawer.showTab": "Afficher",
   "drawer.showTabFor": "Afficher l’onglet de {name}",
   "drawer.disconnect": "Déconnecter",

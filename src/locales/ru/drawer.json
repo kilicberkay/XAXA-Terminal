@@ -3,7 +3,7 @@
   "drawer.close": "Закрыть панель",
   "drawer.whatsNew": "Что нового в v{version}",
   "drawer.noTransfers": "Нет передач",
-  "drawer.noConnections": "Нет открытых SSH-подключений",
+  "drawer.noConnections": "Нет открытых подключений",
   "drawer.showTab": "Показать",
   "drawer.showTabFor": "Показать вкладку {name}",
   "drawer.disconnect": "Отключить",

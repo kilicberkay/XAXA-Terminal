@@ -277,5 +277,6 @@
   "err.desktop.keyboardGrab": "Impossible de capturer les raccourcis système ; Alt+Tab et les touches similaires restent sur cet ordinateur.",
   "err.rdp.clipboardLimit": "Presse-papiers RDP limité à 8 Mio",
   "err.vnc.clipboardLimit": "Presse-papiers VNC limité à 2 Mio",
-  "err.vnc.clipboardEncoding": "Texte incompatible avec Latin-1. Essayez la saisie au clavier."
+  "err.vnc.clipboardEncoding": "Texte incompatible avec Latin-1. Essayez la saisie au clavier.",
+  "err.scp.error": "Erreur SCP : {error}"
 }

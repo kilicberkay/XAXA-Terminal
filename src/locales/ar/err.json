@@ -277,5 +277,6 @@
   "err.desktop.keyboardGrab": "تعذر التقاط اختصارات النظام؛ يبقى Alt+Tab والمفاتيح المشابهة على هذا الكمبيوتر.",
   "err.rdp.clipboardLimit": "حد حافظة RDP هو 8 MiB",
   "err.vnc.clipboardLimit": "حد حافظة VNC هو 2 MiB",
-  "err.vnc.clipboardEncoding": "لا يمكن إرسال النص بترميز Latin-1. جرّب كتابة محتوى الحافظة."
+  "err.vnc.clipboardEncoding": "لا يمكن إرسال النص بترميز Latin-1. جرّب كتابة محتوى الحافظة.",
+  "err.scp.error": "خطأ SCP: {error}"
 }

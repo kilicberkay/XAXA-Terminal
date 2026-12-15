@@ -155,7 +155,7 @@
   "fm.differentLabel": "Anders als auf der anderen Seite",
   "fm.quickTooLarge": "Diese Datei ist für die Schnellansicht zu groß (Limit {size}).",
   "fm.quickLabel": "Inhalt von {name}",
-  "fm.ftpCopyUnsupported": "FTP-Server können keine Dateien kopieren. Fügen Sie stattdessen im lokalen Bereich ein, um herunterzuladen.",
+  "fm.ftpCopyUnsupported": "Dieser Server kann keine Dateien kopieren. Fügen Sie stattdessen im lokalen Bereich ein, um herunterzuladen.",
   "fm.foldersSkipped": {
     "one": "{count} Ordner wurde übersprungen: Dieses Protokoll überträgt nur Dateien.",
     "other": "{count} Ordner wurden übersprungen: Dieses Protokoll überträgt nur Dateien."

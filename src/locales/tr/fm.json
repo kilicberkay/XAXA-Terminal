@@ -147,7 +147,7 @@
   "fm.differentLabel": "Diğer taraftakinden farklı",
   "fm.quickTooLarge": "Bu dosya hızlı önizleme için çok büyük (sınır {size}).",
   "fm.quickLabel": "{name} içeriği",
-  "fm.ftpCopyUnsupported": "FTP sunucuları dosya kopyalayamaz. İndirmek için yerel panele yapıştır.",
+  "fm.ftpCopyUnsupported": "Bu sunucu dosya kopyalayamaz. İndirmek için yerel panele yapıştır.",
   "fm.foldersSkipped": {
     "other": "{count} klasör atlandı: bu protokol yalnızca dosya aktarır."
   },

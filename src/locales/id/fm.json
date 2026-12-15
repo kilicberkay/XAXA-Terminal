@@ -147,7 +147,7 @@
   "fm.differentLabel": "Berbeda dari sisi lain",
   "fm.quickTooLarge": "Berkas ini terlalu besar untuk pratinjau cepat (batas {size}).",
   "fm.quickLabel": "Isi {name}",
-  "fm.ftpCopyUnsupported": "Server FTP tidak dapat menyalin berkas. Tempel ke panel lokal untuk mengunduhnya.",
+  "fm.ftpCopyUnsupported": "Server ini tidak dapat menyalin berkas. Tempel ke panel lokal untuk mengunduhnya.",
   "fm.foldersSkipped": {
     "other": "{count} folder dilewati: protokol ini hanya mentransfer berkas."
   },

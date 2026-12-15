@@ -1,5 +1,5 @@
 {
-  "status.openConnections": "Koneksi SSH terbuka",
+  "status.openConnections": "Koneksi terbuka",
   "status.connections": {
     "other": "{count} koneksi"
   },

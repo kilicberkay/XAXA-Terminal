@@ -3,7 +3,7 @@
   "drawer.close": "Paneli kapat",
   "drawer.whatsNew": "v{version} sürümündeki yenilikler",
   "drawer.noTransfers": "Aktarım yok",
-  "drawer.noConnections": "Açık SSH bağlantısı yok",
+  "drawer.noConnections": "Açık bağlantı yok",
   "drawer.showTab": "Göster",
   "drawer.showTabFor": "{name} sekmesini göster",
   "drawer.disconnect": "Bağlantıyı kes",

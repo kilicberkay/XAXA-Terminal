@@ -12,9 +12,9 @@
   "update.currentVersion": "Versi saat ini",
   "update.releaseDate": "Tanggal rilis",
   "update.releaseNotes": "Catatan rilis",
-  "update.restartWarning": "Setelah pemasangan, aplikasi dimulai ulang dan sesi SSH yang terbuka ditutup. Tanda tangan paket diverifikasi sebelum pemasangan.",
+  "update.restartWarning": "Setelah pemasangan, aplikasi dimulai ulang dan sesi yang terbuka ditutup. Tanda tangan paket diverifikasi sebelum pemasangan.",
   "update.restartWarningLive": {
-    "other": "Setelah pemasangan, aplikasi dimulai ulang dan sesi SSH yang terbuka ditutup ({count} koneksi terbuka saat ini). Tanda tangan paket diverifikasi sebelum pemasangan."
+    "other": "Setelah pemasangan, aplikasi dimulai ulang dan sesi yang terbuka ditutup ({count} koneksi terbuka saat ini). Tanda tangan paket diverifikasi sebelum pemasangan."
   },
   "update.progress": "Progres unduhan",
   "update.downloading": "Mengunduh…",

@@ -12,11 +12,11 @@
   "update.currentVersion": "Version actuelle",
   "update.releaseDate": "Date de publication",
   "update.releaseNotes": "Notes de version",
-  "update.restartWarning": "Après l’installation, l’application redémarre et les sessions SSH ouvertes sont fermées. La signature du paquet est vérifiée avant l’installation.",
+  "update.restartWarning": "Après l’installation, l’application redémarre et les sessions ouvertes sont fermées. La signature du paquet est vérifiée avant l’installation.",
   "update.restartWarningLive": {
-    "one": "Après l’installation, l’application redémarre et les sessions SSH ouvertes sont fermées ({count} connexion ouverte actuellement). La signature du paquet est vérifiée avant l’installation.",
-    "many": "Après l’installation, l’application redémarre et les sessions SSH ouvertes sont fermées ({count} de connexions ouvertes actuellement). La signature du paquet est vérifiée avant l’installation.",
-    "other": "Après l’installation, l’application redémarre et les sessions SSH ouvertes sont fermées ({count} connexions ouvertes actuellement). La signature du paquet est vérifiée avant l’installation."
+    "one": "Après l’installation, l’application redémarre et les sessions ouvertes sont fermées ({count} connexion ouverte actuellement). La signature du paquet est vérifiée avant l’installation.",
+    "many": "Après l’installation, l’application redémarre et les sessions ouvertes sont fermées ({count} de connexions ouvertes actuellement). La signature du paquet est vérifiée avant l’installation.",
+    "other": "Après l’installation, l’application redémarre et les sessions ouvertes sont fermées ({count} connexions ouvertes actuellement). La signature du paquet est vérifiée avant l’installation."
   },
   "update.progress": "Progression du téléchargement",
   "update.downloading": "Téléchargement…",

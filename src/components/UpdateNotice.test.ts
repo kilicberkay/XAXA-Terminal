@@ -181,7 +181,7 @@ describe("UpdateNotice", () => {
     const d = within(dialog()!);
     expect(badge()).not.toBeNull();
     expect(d.getByText(/download the new \.deb or \.rpm from the release page/)).toBeTruthy();
-    expect(d.queryByText(/open SSH sessions are closed/)).toBeNull();
+    expect(d.queryByText(/open sessions are closed/)).toBeNull();
     expect(d.queryByRole("button", { name: "Download and install" })).toBeNull();
     await fireEvent.click(d.getByRole("button", { name: "Open release page" }));
     await flush();
@@ -277,16 +277,23 @@ describe("UpdateNotice", () => {
       d: { label: "new", profileId: null, status: "connecting" },
     };
     await openWith();
-    const warn = within(dialog()!).getByText(/open SSH sessions are closed/);
+    const warn = within(dialog()!).getByText(/open sessions are closed/);
     expect(warn.textContent).toContain("are closed (2 connections open now).");
 
     app.connections.a.status = "closed";
     await tick();
     expect(warn.textContent).toContain("(1 connection open now)");
 
+    // A restart closes FTP, S3, WebDAV and remote desktop sessions too
+    app.tabs = [{ id: "t1", kind: "ftp", connId: "f1", title: "files" } as (typeof app.tabs)[number]];
+    app.connections = { f1: { label: "files", profileId: null, status: "connected" } };
+    await tick();
+    expect(warn.textContent).toContain("(1 connection open now)");
+
+    app.tabs = [];
     app.connections = {};
     await tick();
-    expect(warn.textContent).toContain("open SSH sessions are closed.");
+    expect(warn.textContent).toContain("open sessions are closed.");
     expect(warn.textContent).not.toContain("open now");
   });
 

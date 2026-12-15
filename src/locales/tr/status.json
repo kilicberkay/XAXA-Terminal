@@ -1,5 +1,5 @@
 {
-  "status.openConnections": "Açık SSH bağlantıları",
+  "status.openConnections": "Açık bağlantılar",
   "status.connections": {
     "other": "{count} bağlantı"
   },

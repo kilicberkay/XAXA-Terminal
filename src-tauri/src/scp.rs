@@ -25,13 +25,13 @@ pub(crate) fn shell_quote_path(path: &str) -> CmdResult<String> {
 pub(crate) fn parse_scp_header(line: &str) -> CmdResult<(u32, u64, String)> {
     let rest = line
         .strip_prefix('C')
-        .ok_or_else(|| "err.sftp.error".to_string())?;
+        .ok_or_else(|| "err.scp.error".to_string())?;
     let mut parts = rest.splitn(3, ' ');
-    let mode_str = parts.next().ok_or("err.sftp.error")?;
-    let size_str = parts.next().ok_or("err.sftp.error")?;
-    let name = parts.next().ok_or("err.sftp.error")?;
-    let mode = u32::from_str_radix(mode_str, 8).map_err(|_| "err.sftp.error")?;
-    let size = size_str.parse::<u64>().map_err(|_| "err.sftp.error")?;
+    let mode_str = parts.next().ok_or("err.scp.error")?;
+    let size_str = parts.next().ok_or("err.scp.error")?;
+    let name = parts.next().ok_or("err.scp.error")?;
+    let mode = u32::from_str_radix(mode_str, 8).map_err(|_| "err.scp.error")?;
+    let size = size_str.parse::<u64>().map_err(|_| "err.scp.error")?;
     if name.is_empty()
         || name.contains('/')
         || name.contains('\\')
@@ -86,7 +86,7 @@ impl ChanReader {
                     return Ok(false);
                 }
                 Some(ChannelMsg::Failure) => {
-                    return Err(crate::err!("err.sftp.error", error = "SCP channel failed"));
+                    return Err(crate::err!("err.scp.error", error = "SCP channel failed"));
                 }
                 Some(_) => {}
             }
@@ -95,7 +95,7 @@ impl ChanReader {
 
     async fn read_byte(&mut self) -> CmdResult<u8> {
         if !self.fill().await? {
-            return Err(crate::err!("err.sftp.error", error = "Unexpected EOF"));
+            return Err(crate::err!("err.scp.error", error = "Unexpected EOF"));
         }
         let b = self.buf[self.pos];
         self.pos += 1;
@@ -110,7 +110,7 @@ impl ChanReader {
                 break;
             }
             if line.len() > 8192 {
-                return Err(crate::err!("err.sftp.error", error = "SCP header too long"));
+                return Err(crate::err!("err.scp.error", error = "SCP header too long"));
             }
             line.push(b);
         }
@@ -122,10 +122,10 @@ impl ChanReader {
             0 => Ok(()),
             1 | 2 => {
                 let msg = self.read_line().await.unwrap_or_default();
-                Err(crate::err!("err.sftp.error", error = msg.trim()))
+                Err(crate::err!("err.scp.error", error = msg.trim()))
             }
             code => Err(crate::err!(
-                "err.sftp.error",
+                "err.scp.error",
                 error = format!("Unexpected SCP response byte: {code}")
             )),
         }
@@ -135,7 +135,7 @@ impl ChanReader {
         self.ch
             .data(&[0u8][..])
             .await
-            .map_err(|e| crate::err!("err.sftp.error", error = e))
+            .map_err(|e| crate::err!("err.scp.error", error = e))
     }
 }
 
@@ -151,7 +151,7 @@ pub async fn upload(
         .map_err(|e| crate::err!("err.fs.read", error = e))?;
     if meta.is_dir() {
         return Err(crate::err!(
-            "err.sftp.error",
+            "err.scp.error",
             error = "SCP fallback supports single files only"
         ));
     }
@@ -176,7 +176,7 @@ pub async fn upload(
         .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
     ch.exec(true, format!("scp -t -- {quoted_dir}"))
         .await
-        .map_err(|e| crate::err!("err.sftp.error", error = e))?;
+        .map_err(|e| crate::err!("err.scp.error", error = e))?;
 
     let mut r = ChanReader::new(ch);
     r.read_ack().await?;
@@ -184,7 +184,7 @@ pub async fn upload(
     let header = format!("C0644 {size} {filename}\n");
     r.ch.data(header.as_bytes())
         .await
-        .map_err(|e| crate::err!("err.sftp.error", error = e))?;
+        .map_err(|e| crate::err!("err.scp.error", error = e))?;
     r.read_ack().await?;
 
     let mut file = tokio::fs::File::open(local_path)
@@ -202,7 +202,7 @@ pub async fn upload(
         }
         r.ch.data(&chunk[..n])
             .await
-            .map_err(|e| crate::err!("err.sftp.error", error = e))?;
+            .map_err(|e| crate::err!("err.scp.error", error = e))?;
         sent += n as u64;
     }
     r.send_ack().await?;
@@ -233,7 +233,7 @@ pub async fn download(
         .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
     ch.exec(true, format!("scp -f -- {quoted}"))
         .await
-        .map_err(|e| crate::err!("err.sftp.error", error = e))?;
+        .map_err(|e| crate::err!("err.scp.error", error = e))?;
 
     let mut r = ChanReader::new(ch);
     r.send_ack().await?;
@@ -244,7 +244,7 @@ pub async fn download(
         match first {
             1 | 2 => {
                 let msg = r.read_line().await.unwrap_or_default();
-                return Err(crate::err!("err.sftp.error", error = msg.trim()));
+                return Err(crate::err!("err.scp.error", error = msg.trim()));
             }
             b'T' => {
                 let _ = r.read_line().await?;
@@ -257,7 +257,7 @@ pub async fn download(
             }
             _ => {
                 return Err(crate::err!(
-                    "err.sftp.error",
+                    "err.scp.error",
                     error = "Unexpected SCP header"
                 ));
             }
@@ -280,7 +280,7 @@ pub async fn download(
         while remaining > 0 {
             if !r.fill().await? {
                 return Err(crate::err!(
-                    "err.sftp.error",
+                    "err.scp.error",
                     error = "Truncated SCP stream"
                 ));
             }

@@ -3,7 +3,7 @@
   "drawer.close": "Fechar painel",
   "drawer.whatsNew": "Novidades da v{version}",
   "drawer.noTransfers": "Nenhuma transferência",
-  "drawer.noConnections": "Nenhuma conexão SSH aberta",
+  "drawer.noConnections": "Nenhuma conexão aberta",
   "drawer.showTab": "Mostrar",
   "drawer.showTabFor": "Mostrar aba de {name}",
   "drawer.disconnect": "Desconectar",

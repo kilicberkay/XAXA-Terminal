@@ -277,5 +277,6 @@
   "err.desktop.keyboardGrab": "Не удалось перехватить системные сочетания клавиш; Alt+Tab и подобные остаются на этом компьютере.",
   "err.rdp.clipboardLimit": "Буфер обмена RDP ограничен 8 МиБ",
   "err.vnc.clipboardLimit": "Буфер обмена VNC ограничен 2 МиБ",
-  "err.vnc.clipboardEncoding": "Текст нельзя передать в Latin-1. Попробуйте ввод с клавиатуры."
+  "err.vnc.clipboardEncoding": "Текст нельзя передать в Latin-1. Попробуйте ввод с клавиатуры.",
+  "err.scp.error": "Ошибка SCP: {error}"
 }

@@ -5,7 +5,7 @@
   "palette.noResults": "Aucune commande correspondante",
   "palette.tabs": "Onglets ouverts",
   "palette.activeTab": "Actif",
-  "palette.profiles": "Sessions SSH",
+  "palette.profiles": "Sessions",
   "palette.shiftSftp": "Shift+↵ SFTP",
   "palette.snippets": "Extraits",
   "palette.actions": "Actions",

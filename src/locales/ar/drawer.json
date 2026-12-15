@@ -3,7 +3,7 @@
   "drawer.close": "إغلاق اللوحة",
   "drawer.whatsNew": "الجديد في v{version}",
   "drawer.noTransfers": "لا توجد عمليات نقل",
-  "drawer.noConnections": "لا توجد اتصالات SSH مفتوحة",
+  "drawer.noConnections": "لا توجد اتصالات مفتوحة",
   "drawer.showTab": "عرض",
   "drawer.showTabFor": "عرض علامة تبويب {name}",
   "drawer.disconnect": "قطع الاتصال",

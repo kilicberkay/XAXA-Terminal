@@ -277,5 +277,6 @@
   "err.desktop.keyboardGrab": "无法捕获系统快捷键；Alt+Tab 等按键仍由本机处理。",
   "err.rdp.clipboardLimit": "RDP 剪贴板上限为 8 MiB",
   "err.vnc.clipboardLimit": "VNC 剪贴板上限为 2 MiB",
-  "err.vnc.clipboardEncoding": "无法用 Latin-1 发送此文本。请尝试键入剪贴板内容。"
+  "err.vnc.clipboardEncoding": "无法用 Latin-1 发送此文本。请尝试键入剪贴板内容。",
+  "err.scp.error": "SCP 错误：{error}"
 }

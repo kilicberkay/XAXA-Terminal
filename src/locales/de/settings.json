@@ -106,7 +106,7 @@
   "settings.confirmCloseTab": "Vor dem Schließen aktiver Tabs bestätigen",
   "settings.confirmCloseTabHelp": "Fragt nach Bestätigung beim Schließen eines Tabs mit laufender Shell oder SSH-Sitzung.",
   "settings.notifications": "Desktop-Benachrichtigungen",
-  "settings.notifyDisconnect": "SSH-Verbindungsabbruch",
+  "settings.notifyDisconnect": "Verbindungsabbruch",
   "settings.notifyDisconnectHelp": "Benachrichtigt bei Verbindungsabbruch im Hintergrund.",
   "settings.notifyTransfer": "Dateiübertragung abgeschlossen",
   "settings.notifyTransferHelp": "Benachrichtigt nach Abschluss einer Dateiübertragung im Hintergrund.",

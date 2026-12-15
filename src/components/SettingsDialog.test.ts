@@ -371,7 +371,7 @@ describe("SettingsDialog", () => {
     const keys = [
       ["Close to system tray", "closeToTray"],
       ["Start minimized to tray", "startMinimized"],
-      ["SSH disconnection", "notifyDisconnect"],
+      ["Disconnection", "notifyDisconnect"],
       ["File transfer finished", "notifyTransfer"],
       ["Terminal bell", "notifyBell"],
     ] as const;

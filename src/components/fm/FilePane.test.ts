@@ -1747,7 +1747,7 @@ describe("FilePane: keyboard shortcuts, quick look and history", () => {
     await flush();
     await fireEvent.click(row("a.txt"));
     await key("c", { ctrlKey: true });
-    expect(toastMessages()).toEqual(["FTP servers can't copy files. Paste into the local pane to download instead."]);
+    expect(toastMessages()).toEqual(["This server can't copy files. Paste into the local pane to download instead."]);
   });
 });
 

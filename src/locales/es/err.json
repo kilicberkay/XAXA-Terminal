@@ -277,5 +277,6 @@
   "err.desktop.keyboardGrab": "No se pudieron capturar los atajos del sistema; Alt+Tab y teclas similares se quedan en este equipo.",
   "err.rdp.clipboardLimit": "El portapapeles RDP admite hasta 8 MiB",
   "err.vnc.clipboardLimit": "El portapapeles VNC admite hasta 2 MiB",
-  "err.vnc.clipboardEncoding": "El texto no admite Latin-1. Prueba a escribir el portapapeles."
+  "err.vnc.clipboardEncoding": "El texto no admite Latin-1. Prueba a escribir el portapapeles.",
+  "err.scp.error": "Error de SCP: {error}"
 }
