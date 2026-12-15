@@ -286,12 +286,22 @@ const AGENT_DEDUPE_MS = 5_000;
 const agentTabAt = new Map<string, number>();
 const agentNotified = (tabId: string, now: number): boolean => now - (agentTabAt.get(tabId) ?? -Infinity) < AGENT_DEDUPE_MS;
 
+/** What each notified state says, alone and in a burst; working and idle never notify */
+const AGENT_TEXT: Partial<Record<AgentState, [one: string, many: string]>> = {
+  blocked: ["terminal.agentWaiting", "terminal.agentWaitingMany"],
+  done: ["terminal.agentDone", "terminal.agentDoneMany"],
+  error: ["terminal.agentError", "terminal.agentErrorMany"],
+};
+
 /**
- * An agent (OSC 7501) changed state. Only "waiting for you" notifies, with the program and tab names only: its message
- * could hold command text and would show on a lock screen. Nothing in the foreground, where the pane or its tab is in view.
+ * An agent (OSC 7501) changed state: waiting for you, finished or stopped with an error notify, each behind its own
+ * setting. Only the program and tab names are shown, never the agent's message: it could hold command text or code
+ * and would show on a lock screen. Nothing in the foreground, where the pane or its tab is in view.
  */
 export function notifyAgent(tab: Tab, pane: Pane, kind: AgentState): void {
-  if (kind !== "blocked" || tab.muted || !settings.notifyAgent || app.vault !== "unlocked" || inForeground()) return;
+  const text = AGENT_TEXT[kind];
+  const enabled = kind === "blocked" ? settings.notifyAgent : settings.notifyAgentDone;
+  if (!text || !enabled || tab.muted || app.vault !== "unlocked" || inForeground()) return;
   const now = Date.now();
   if (now - (lastAgentAt.get(pane.id) ?? -Infinity) < AGENT_COOLDOWN_MS) return;
   const recent = (m: Map<string, number>) => now - (m.get(tab.id) ?? -Infinity) < AGENT_DEDUPE_MS;
@@ -301,9 +311,9 @@ export function notifyAgent(tab: Tab, pane: Pane, kind: AgentState): void {
   agentTabAt.set(tab.id, now);
   const name = agentName(pane.agent?.app ?? null) ?? tr("terminal.agentUnknown");
   // A pane closed or answered within the burst wait is no longer news
-  const live = () => app.tabs.find((t) => t.id === tab.id)?.panes.find((p) => p.id === pane.id)?.agent?.state === "blocked";
-  sendBurst("agent", { title: tab.title, body: tr("terminal.agentWaiting", { app: name, tab: tab.title }), live }, (count) =>
-    tr("terminal.agentWaitingMany", { count }),
+  const live = () => app.tabs.find((t) => t.id === tab.id)?.panes.find((p) => p.id === pane.id)?.agent?.state === kind;
+  sendBurst(`agent:${kind}`, { title: tab.title, body: tr(text[0], { app: name, tab: tab.title }), live }, (count) =>
+    tr(text[1], { count }),
   );
   try {
     void getCurrentWindow().requestUserAttention(UserAttentionType.Informational).catch(() => {});

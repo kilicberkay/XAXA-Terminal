@@ -405,12 +405,12 @@ describe("agent notifications", () => {
   };
   const bodies = () => n.send.mock.calls.map((x) => x[0].body);
 
-  it("only waiting notifies, by program and tab name (never the message), with the taskbar flashed", async () => {
+  it("waiting notifies by program and tab name (never the message), with the taskbar flashed; working never", async () => {
     vi.useFakeTimers({ now: 100_000 });
     try {
       const { tab, pane } = agentTab("api-gateway", "claude", "rm -rf /srv/data?");
       m.notifyAgent(tab, pane, "working");
-      m.notifyAgent(tab, pane, "done");
+      m.notifyAgent(tab, pane, "idle");
       m.notifyAgent(tab, pane, "blocked");
       vi.advanceTimersByTime(3_000);
       await settle();
@@ -422,6 +422,38 @@ describe("agent notifications", () => {
       await settle();
       expect(n.send).toHaveBeenLastCalledWith({ title: "db-01", body: "An agent is waiting for you · db-01" });
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("finished and stopped with an error notify too (never the message), behind their own setting", async () => {
+    vi.useFakeTimers({ now: 100_000 });
+    try {
+      const done = agentTab("api-gateway", "claude-code");
+      a.applyStatusReport(done.pane, { id: "", state: "done", app: "claude-code", msg: "Deleted /srv/data" });
+      const failed = agentTab("db-01", "codex");
+      a.applyStatusReport(failed.pane, { id: "", state: "error", app: "codex" });
+      settings.notifyAgentDone = false;
+      m.notifyAgent(done.tab, done.pane, "done");
+      vi.advanceTimersByTime(3_000);
+      await settle();
+      expect(n.send).not.toHaveBeenCalled();
+      settings.notifyAgentDone = true;
+      m.notifyAgent(done.tab, done.pane, "done");
+      vi.advanceTimersByTime(3_000);
+      m.notifyAgent(failed.tab, failed.pane, "error");
+      vi.advanceTimersByTime(3_000);
+      await settle();
+      expect(bodies()).toEqual(["Claude Code finished · api-gateway", "Codex stopped with an error · db-01"]);
+      // Waiting has its own switch
+      settings.notifyAgent = false;
+      const waiting = agentTab("web-01");
+      m.notifyAgent(waiting.tab, waiting.pane, "blocked");
+      vi.advanceTimersByTime(3_000);
+      await settle();
+      expect(n.send).toHaveBeenCalledTimes(2);
+    } finally {
+      settings.notifyAgent = true;
       vi.useRealTimers();
     }
   });

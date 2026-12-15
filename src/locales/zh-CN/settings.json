@@ -219,6 +219,8 @@
   "settings.animateStatusHelp": "等待你的代理的圆点会闪烁，正在工作的代理的圆点会旋转。系统开启减少动态效果时也会关闭此项。",
   "settings.notifyAgent": "代理在等你",
   "settings.notifyAgentHelp": "后台的 AI 代理（Claude Code、Codex…）开始等待你的批准或回答时发送通知。只显示程序和标签页名称。",
+  "settings.notifyAgentDone": "代理已完成",
+  "settings.notifyAgentDoneHelp": "后台的 AI 代理（Claude Code、Codex…）完成或因错误停止时发送通知。只显示程序和标签页名称。",
   "settings.shortcutNextWaitingAgent": "下一个等待中的代理",
   "settings.shortcutAgentJumpBack": "从代理跳回",
   "settings.shortcutShowProjects": "显示项目"

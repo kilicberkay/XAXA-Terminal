@@ -221,6 +221,8 @@
   "settings.animateStatusHelp": "El punto de un agente que te espera late y el de uno que trabaja gira. La reducción de movimiento del sistema también lo desactiva.",
   "settings.notifyAgent": "Agente esperándote",
   "settings.notifyAgentHelp": "Notificar cuando un agente de IA (Claude Code, Codex…) en segundo plano empieza a esperar tu aprobación o respuesta. Solo se muestran los nombres del programa y de la pestaña.",
+  "settings.notifyAgentDone": "Agente terminado",
+  "settings.notifyAgentDoneHelp": "Notificar cuando un agente de IA (Claude Code, Codex…) en segundo plano termina o se detiene con un error. Solo se muestran los nombres del programa y de la pestaña.",
   "settings.shortcutNextWaitingAgent": "Siguiente agente en espera",
   "settings.shortcutAgentJumpBack": "Volver desde el agente",
   "settings.shortcutShowProjects": "Mostrar proyectos"
