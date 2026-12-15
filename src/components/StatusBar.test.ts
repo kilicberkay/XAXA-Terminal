@@ -155,12 +155,12 @@ describe("StatusBar", () => {
     expect(screen.getByTitle("Open connections").textContent?.trim()).toBe("4 connections");
   });
 
-  it("agent counters show only non-zero states; waiting and error jump to the next agent", async () => {
+  it("agent counters show only non-zero states; waiting, error and done jump to the next agent", async () => {
     const agent = (state: "blocked" | "working" | "error" | "done") => ({ app: "claude", state, since: 0, source: "osc7501" as const });
     render(StatusBar);
     expect(document.querySelector("[data-agent-state]")).toBeNull();
     app.tabs = [
-      tab("t1", [pane({ agent: agent("blocked") }), pane({ agent: agent("working") }), pane({ agent: agent("done") })]),
+      tab("t1", [pane({ agent: agent("blocked") }), pane({ agent: agent("working") }), pane({})]),
       tab("t2", [pane({ agent: agent("blocked") }), pane({ agent: agent("working") }), pane({})]),
     ];
     await tick();
@@ -171,6 +171,10 @@ describe("StatusBar", () => {
     expect(screen.queryByRole("button", { name: /working/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /error/ })).toBeNull();
     expect(document.querySelector('[data-agent-state="done"]')).toBeNull();
+    app.tabs[0].panes[2].agent = agent("done");
+    await tick();
+    await fireEvent.click(screen.getByRole("button", { name: "1 done · Go to the next finished agent" }));
+    expect(focusNextAgent).toHaveBeenLastCalledWith("done");
     // The status bar keeps its dots still
     expect(document.querySelector(".halo, .spin")).toBeNull();
     await fireEvent.click(waiting);

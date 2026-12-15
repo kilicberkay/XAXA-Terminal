@@ -63,5 +63,9 @@
     "other": "{count} errors"
   },
   "status.nextWaiting": "Go to the next waiting agent",
-  "status.nextError": "Go to the next agent with an error"
+  "status.nextError": "Go to the next agent with an error",
+  "status.agentsDone": {
+    "other": "{count} done"
+  },
+  "status.nextDone": "Go to the next finished agent"
 }

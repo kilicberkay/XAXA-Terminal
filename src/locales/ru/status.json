@@ -79,5 +79,12 @@
     "other": "{count} ошибки"
   },
   "status.nextWaiting": "К следующему ждущему агенту",
-  "status.nextError": "К следующему агенту с ошибкой"
+  "status.nextError": "К следующему агенту с ошибкой",
+  "status.agentsDone": {
+    "one": "{count} завершил",
+    "few": "{count} завершили",
+    "many": "{count} завершили",
+    "other": "{count} завершили"
+  },
+  "status.nextDone": "К следующему завершившему агенту"
 }

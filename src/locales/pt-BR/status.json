@@ -68,5 +68,11 @@
     "other": "{count} erros"
   },
   "status.nextWaiting": "Ir para o próximo agente aguardando",
-  "status.nextError": "Ir para o próximo agente com erro"
+  "status.nextError": "Ir para o próximo agente com erro",
+  "status.agentsDone": {
+    "one": "{count} concluído",
+    "many": "{count} de concluídos",
+    "other": "{count} concluídos"
+  },
+  "status.nextDone": "Ir para o próximo agente concluído"
 }

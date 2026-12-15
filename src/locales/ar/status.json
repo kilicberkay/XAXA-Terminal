@@ -78,5 +78,9 @@
     "other": "أخطاء: {count}"
   },
   "status.nextWaiting": "الانتقال إلى الوكيل المنتظر التالي",
-  "status.nextError": "الانتقال إلى الوكيل التالي ذي الخطأ"
+  "status.nextError": "الانتقال إلى الوكيل التالي ذي الخطأ",
+  "status.agentsDone": {
+    "other": "منتهٍ: {count}"
+  },
+  "status.nextDone": "الانتقال إلى الوكيل المنتهي التالي"
 }

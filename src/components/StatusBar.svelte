@@ -88,22 +88,24 @@
     {t("status.connections", { count: live })}
   </button>
 
-  <!-- Agent counters: static dots (motion stays in the tabs and sidebar); waiting and error jump to the next one -->
-  {#snippet counter(state: "blocked" | "working" | "error", text: string)}
+  <!-- Agent counters: static dots (motion stays in the tabs and sidebar); waiting, error and done jump to the next one -->
+  {#snippet counter(state: "blocked" | "working" | "error" | "done", text: string)}
     <StatusDot {state} animate={false} title={text} />
     <span aria-hidden="true">{text}</span>
   {/snippet}
-  {#if waiting}
-    {@const text = t("status.agentsWaiting", { count: waiting })}
+  {#snippet jump(state: "blocked" | "error" | "done", text: string, hint: string)}
     <button
       type="button"
       class="flex h-6 min-w-6 shrink-0 items-center gap-1.5 rounded px-1 tabular-nums hover:bg-wash hover:text-fg"
-      aria-label={`${text} · ${t("status.nextWaiting")}`}
-      title={t("status.nextWaiting")}
-      onclick={() => focusNextAgent("blocked")}
+      aria-label={`${text} · ${hint}`}
+      title={hint}
+      onclick={() => focusNextAgent(state)}
     >
-      {@render counter("blocked", text)}
+      {@render counter(state, text)}
     </button>
+  {/snippet}
+  {#if waiting}
+    {@render jump("blocked", t("status.agentsWaiting", { count: waiting }), t("status.nextWaiting"))}
   {/if}
   {#if agents.working}
     <span class="flex shrink-0 items-center gap-1.5 px-1 tabular-nums">
@@ -111,16 +113,10 @@
     </span>
   {/if}
   {#if agents.error}
-    {@const text = t("status.agentsError", { count: agents.error })}
-    <button
-      type="button"
-      class="flex h-6 min-w-6 shrink-0 items-center gap-1.5 rounded px-1 tabular-nums hover:bg-wash hover:text-fg"
-      aria-label={`${text} · ${t("status.nextError")}`}
-      title={t("status.nextError")}
-      onclick={() => focusNextAgent("error")}
-    >
-      {@render counter("error", text)}
-    </button>
+    {@render jump("error", t("status.agentsError", { count: agents.error }), t("status.nextError"))}
+  {/if}
+  {#if agents.done}
+    {@render jump("done", t("status.agentsDone", { count: agents.done }), t("status.nextDone"))}
   {/if}
 
   {#if moving || failed}
