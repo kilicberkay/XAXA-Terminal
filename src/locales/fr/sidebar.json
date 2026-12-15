@@ -148,5 +148,36 @@
   "sidebar.groupDefaults": "Valeurs par défaut du groupe…",
   "sidebar.groupDefaultsTitle": "Valeurs par défaut de {name}",
   "sidebar.groupDefaultsHelp": "Les sessions de ce groupe et de ses sous-groupes utilisent ces valeurs quand le champ est vide.",
-  "sidebar.groupDefaultsSaved": "Valeurs par défaut de {name} enregistrées"
+  "sidebar.groupDefaultsSaved": "Valeurs par défaut de {name} enregistrées",
+  "sidebar.view": "Vue de la barre latérale",
+  "sidebar.connections": "Connexions",
+  "sidebar.projects": "Projets",
+  "sidebar.projectsWaiting": {
+    "other": "Projets, {count} en attente"
+  },
+  "sidebar.filter": "Filtrer",
+  "sidebar.filterProjects": "Filtrer par onglet, agent ou état",
+  "sidebar.tabList": "Onglets et agents",
+  "sidebar.waitingForYou": "Vous attendent · {count}",
+  "sidebar.waitingMore": "+{count} autres",
+  "sidebar.waitingElsewhere": "+{count} dans d'autres fenêtres",
+  "sidebar.reason.permission": "accord",
+  "sidebar.reason.question": "question",
+  "sidebar.reason.auth": "connexion",
+  "sidebar.plainTerminals": {
+    "one": "+{count} terminal",
+    "many": "+{count} de terminaux",
+    "other": "+{count} terminaux"
+  },
+  "sidebar.paneCount": {
+    "one": "{count} volet",
+    "many": "{count} de volets",
+    "other": "{count} volets"
+  },
+  "sidebar.noAgents": "Aucun agent détecté",
+  "sidebar.noAgentsHint": "Claude Code 2.1.295+ apparaît ici automatiquement ; Codex signale son état lui-même.",
+  "sidebar.noTabMatch": "Aucun onglet correspondant.",
+  "sidebar.show": "Afficher",
+  "sidebar.muteAgent": "Couper les notifications d'agent",
+  "sidebar.muted": "Notifications d'agent coupées"
 }

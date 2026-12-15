@@ -141,5 +141,34 @@
   "sidebar.groupDefaults": "Gruppenstandards…",
   "sidebar.groupDefaultsTitle": "Standards für {name}",
   "sidebar.groupDefaultsHelp": "Sitzungen in dieser Gruppe und ihren Untergruppen verwenden diese Werte, wenn das Feld leer bleibt.",
-  "sidebar.groupDefaultsSaved": "Standards für {name} gespeichert"
+  "sidebar.groupDefaultsSaved": "Standards für {name} gespeichert",
+  "sidebar.view": "Seitenleistenansicht",
+  "sidebar.connections": "Verbindungen",
+  "sidebar.projects": "Projekte",
+  "sidebar.projectsWaiting": {
+    "other": "Projekte, {count} wartet"
+  },
+  "sidebar.filter": "Filtern",
+  "sidebar.filterProjects": "Nach Tab, Agent oder Status filtern",
+  "sidebar.tabList": "Tabs und Agenten",
+  "sidebar.waitingForYou": "Wartet auf dich · {count}",
+  "sidebar.waitingMore": "+{count} weitere",
+  "sidebar.waitingElsewhere": "+{count} in anderen Fenstern",
+  "sidebar.reason.permission": "Freigabe",
+  "sidebar.reason.question": "Frage",
+  "sidebar.reason.auth": "Login",
+  "sidebar.plainTerminals": {
+    "one": "+{count} Terminal",
+    "other": "+{count} Terminals"
+  },
+  "sidebar.paneCount": {
+    "one": "{count} Bereich",
+    "other": "{count} Bereiche"
+  },
+  "sidebar.noAgents": "Keine Agenten erkannt",
+  "sidebar.noAgentsHint": "Claude Code ab 2.1.295 erscheint hier automatisch; Codex meldet seinen Status selbst.",
+  "sidebar.noTabMatch": "Keine passenden Tabs.",
+  "sidebar.show": "Anzeigen",
+  "sidebar.muteAgent": "Agent-Benachrichtigungen stummschalten",
+  "sidebar.muted": "Agent-Benachrichtigungen stumm"
 }

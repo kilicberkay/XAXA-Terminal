@@ -220,5 +220,6 @@
   "settings.notifyAgent": "Agen menunggu Anda",
   "settings.notifyAgentHelp": "Beri notifikasi saat agen AI (Claude Code, Codex…) di latar belakang mulai menunggu persetujuan atau jawaban Anda. Hanya nama program dan tab yang ditampilkan.",
   "settings.shortcutNextWaitingAgent": "Agen menunggu berikutnya",
-  "settings.shortcutAgentJumpBack": "Kembali dari agen"
+  "settings.shortcutAgentJumpBack": "Kembali dari agen",
+  "settings.shortcutShowProjects": "Tampilkan proyek"
 }

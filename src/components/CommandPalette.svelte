@@ -18,6 +18,7 @@
     LAYOUTS,
     canJumpBack,
     jumpBack,
+    showProjects,
     lockVault,
     moveActiveTab,
     openForwards,
@@ -386,6 +387,15 @@
         icon: "panel-left",
         shortcut: keyLabel(shortcut("toggleSidebar")),
         run: () => (app.sidebarOpen = !app.sidebarOpen),
+      },
+      {
+        id: "action:show-projects",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("settings.shortcutShowProjects"),
+        icon: "folder",
+        shortcut: keyLabel(shortcut("showProjects")),
+        run: showProjects,
       },
       {
         id: "action:report-bug",

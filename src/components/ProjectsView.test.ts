@@ -1,0 +1,269 @@
+// Sidebar Projects view: segment switch, waiting badge and box, tabs grouped with their agents, filter, keyboard and menu
+import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearMocks, expectAccessibleNames, mockApi } from "./test-utils";
+
+// jsdom has no matchMedia; settings.svelte calls it when the module loads
+vi.hoisted(() => {
+  window.matchMedia ??= ((query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+    dispatchEvent: () => false,
+  })) as typeof window.matchMedia;
+});
+// Activating a pane lives in app.svelte (focusNextAgent's tests cover it)
+const revealPane = vi.hoisted(() => vi.fn());
+vi.mock("../lib/app.svelte", async (orig) => ({ ...(await orig<typeof import("../lib/app.svelte")>()), revealPane }));
+
+import { flushSync } from "svelte";
+import type { AgentState, BlockedKind } from "../lib/agentStatus";
+import { app, otherWindows, type Pane, type Tab } from "../lib/app.svelte";
+import Sidebar from "./Sidebar.svelte";
+
+let seq = 0;
+const pane = (o: Partial<Pane> = {}): Pane => ({
+  id: `pane-${++seq}`,
+  key: 0,
+  termId: null,
+  exited: false,
+  exitCode: null,
+  joined: false,
+  cwd: null,
+  logging: false,
+  searchSeq: 0,
+  ...o,
+});
+const agent = (state: AgentState, name: string | null = "claude", o: { kind?: BlockedKind; msg?: string } = {}): Pane =>
+  pane({ agent: { app: name, state, since: 0, source: "osc7501", ...o } });
+const tab = (id: string, panes: Pane[]): Tab => ({
+  id,
+  kind: "local",
+  title: id,
+  shell: null,
+  req: null,
+  connId: null,
+  connecting: false,
+  panes,
+  layout: { cols: Math.max(1, panes.length), rows: 1 },
+  focusedPane: panes[0].id,
+  sidePanel: true,
+  follow: true,
+  offerSave: false,
+  reconnect: null,
+});
+
+function setTabs(...tabs: Tab[]): void {
+  app.tabs = tabs;
+  app.order = tabs.map((t) => t.id);
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  revealPane.mockClear();
+  otherWindows.clear();
+  mockApi({ profiles_list: () => [], ssh_config_hosts: () => [] });
+  Object.assign(app, {
+    profiles: [],
+    profilesStatus: "ready",
+    shells: [],
+    tabs: [],
+    order: [],
+    activeId: null,
+    connections: {},
+    recent: [],
+    sidebarView: "projects",
+  });
+});
+afterEach(() => clearMocks());
+
+const segment = (name: RegExp) => within(screen.getByRole("radiogroup", { name: "Sidebar view" })).getByRole("radio", { name });
+const tree = () => screen.getByRole("navigation", { name: "Tabs and agents" });
+const waitingBox = () => screen.getByRole("region", { name: /^Waiting for you/ });
+
+describe("Sidebar view segments", () => {
+  it("Connections shows the session list, Projects the tab tree; arrow keys switch", async () => {
+    app.sidebarView = "connections";
+    const { container } = render(Sidebar);
+    expect(segment(/^Connections/).getAttribute("aria-checked")).toBe("true");
+    screen.getByRole("navigation", { name: "Session list" });
+    await fireEvent.click(segment(/^Projects/));
+    expect(app.sidebarView).toBe("projects");
+    expect(screen.queryByRole("navigation", { name: "Session list" })).toBeNull();
+    tree();
+    await fireEvent.keyDown(screen.getByRole("radiogroup"), { key: "ArrowRight" });
+    expect(app.sidebarView).toBe("connections");
+    expectAccessibleNames(container);
+  });
+
+  it("the Projects badge counts waiting agents here and in tab windows", () => {
+    setTabs(tab("api", [agent("blocked"), agent("working")]), tab("web", [agent("blocked", "codex")]));
+    otherWindows.set("tab-1", { live: true, work: 0, waiting: 2 });
+    render(Sidebar);
+    segment(/^Projects, 4 waiting$/);
+    expect(document.querySelector("[data-waiting-badge]")?.textContent).toBe("4");
+    otherWindows.delete("tab-1");
+    flushSync();
+    segment(/^Projects, 2 waiting$/);
+  });
+
+  it("no badge without waiting agents", () => {
+    setTabs(tab("api", [agent("working")]));
+    render(Sidebar);
+    segment(/^Projects$/);
+    expect(document.querySelector("[data-waiting-badge]")).toBeNull();
+  });
+
+  it("a narrow sidebar shows icon segments with labels; agent rows lose their status line", () => {
+    localStorage.setItem("xaxa.sidebarWidth", "200");
+    setTabs(tab("api", [agent("working", "claude", { msg: "Reading files" })]));
+    render(Sidebar);
+    expect(segment(/^Connections$/).title).toBe("Connections");
+    expect(segment(/^Projects$/).textContent?.trim()).toBe("");
+    expect(within(tree()).queryByText("· Reading files")).toBeNull();
+  });
+});
+
+describe("Waiting for you", () => {
+  it("lists at most three, then +N more and the count from other windows; the header shows the shortcut", () => {
+    setTabs(
+      tab("a", [agent("blocked", "claude", { kind: "permission" }), agent("blocked", "codex", { kind: "question" })]),
+      tab("b", [agent("blocked", null)]),
+      tab("c", [agent("blocked", "claude", { kind: "auth" }), agent("blocked")]),
+    );
+    otherWindows.set("tab-2", { live: true, work: 0, waiting: 1 });
+    render(Sidebar);
+    const box = waitingBox();
+    expect(box.textContent).toContain("Waiting for you · 6");
+    const rows = within(box).getAllByRole("button");
+    expect(rows.map((r) => r.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+      "Waiting · Needs approval claude · a approval",
+      "Waiting · Has a question codex · a question",
+      "Waiting b #1 · b",
+    ]);
+    within(box).getByText("+2 more");
+    within(box).getByText("+1 in other windows");
+    within(box).getByText("Ctrl+Shift+A");
+  });
+
+  it("hidden without waiting agents; a click opens the pane", async () => {
+    const t = tab("a", [agent("working"), agent("blocked", "codex")]);
+    setTabs(t);
+    render(Sidebar);
+    await fireEvent.click(within(waitingBox()).getByRole("button"));
+    expect(revealPane).toHaveBeenCalledWith(t, t.panes[1]);
+    app.tabs[0].panes[1].agent!.state = "working";
+    flushSync();
+    expect(screen.queryByRole("region", { name: /^Waiting for you/ })).toBeNull();
+  });
+});
+
+describe("Tab tree", () => {
+  it("tab order, rolled-up state, agent rows and plain panes folded into +N terminals", () => {
+    setTabs(
+      tab("web", [agent("error", "npm", { msg: "exit 1" })]),
+      tab("api", [pane(), agent("working", "codex", { msg: "Editing <b>src</b>" }), pane()]),
+    );
+    app.order = ["api", "web"];
+    render(Sidebar);
+    const headers = [...tree().querySelectorAll("[data-header]")];
+    expect(headers.map((h) => h.getAttribute("data-header"))).toEqual(["api", "web"]);
+    expect(headers[0].textContent).toContain("api");
+    expect(headers[0].querySelector("[data-agent-state]")?.getAttribute("data-agent-state")).toBe("working");
+    within(tree()).getByText("+2 terminals");
+    // Untrusted text stays plain text
+    expect(within(tree()).getByText("· Editing <b>src</b>").title).toBe("Editing <b>src</b>");
+    expect(tree().querySelector("b")).toBeNull();
+    // Tab rows stay still, agent rows animate
+    expect(within(tree()).getByRole("button", { name: /codex/ }).querySelector("svg")?.classList.contains("spin")).toBe(true);
+    expect(headers[0].querySelector("svg")?.classList.contains("spin")).toBe(false);
+  });
+
+  it("the chevron and the arrow keys collapse and expand a tab", async () => {
+    setTabs(tab("api", [agent("working", "codex"), pane()]));
+    render(Sidebar);
+    const header = tree().querySelector<HTMLElement>("[data-header]")!;
+    await fireEvent.click(header.previousElementSibling!);
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(within(tree()).queryByText("+1 terminal")).toBeNull();
+    await fireEvent.keyDown(header, { key: "ArrowRight" });
+    expect(header.getAttribute("aria-expanded")).toBe("true");
+    await fireEvent.keyDown(header, { key: "ArrowLeft" });
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("a click opens the pane (buttons: Enter too); the tab row opens the tab's focused pane", async () => {
+    const t = tab("api", [pane(), agent("done", "claude")]);
+    t.focusedPane = t.panes[0].id;
+    setTabs(t);
+    render(Sidebar);
+    await fireEvent.click(within(tree()).getByRole("button", { name: /^Done claude/ }));
+    expect(revealPane).toHaveBeenLastCalledWith(t, t.panes[1]);
+    await fireEvent.click(tree().querySelector<HTMLElement>("[data-header]")!);
+    expect(revealPane).toHaveBeenLastCalledWith(t, t.panes[0]);
+  });
+
+  it("arrow keys, Home and End move between rows; ArrowLeft goes back to the tab row", async () => {
+    setTabs(tab("api", [agent("working", "codex")]), tab("web", [agent("idle", "claude")]));
+    render(Sidebar);
+    const [h1, h2] = tree().querySelectorAll<HTMLElement>("[data-header]");
+    const rows = tree().querySelectorAll<HTMLElement>("[data-row]");
+    h1.focus();
+    await fireEvent.keyDown(h1, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(rows[0]);
+    await fireEvent.keyDown(rows[0], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(h2);
+    await fireEvent.keyDown(h2, { key: "End" });
+    expect(document.activeElement).toBe(rows[1]);
+    await fireEvent.keyDown(rows[1], { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(h2);
+    await fireEvent.keyDown(h2, { key: "Home" });
+    expect(document.activeElement).toBe(h1);
+    await fireEvent.keyDown(h1, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(rows[0]);
+  });
+
+  it("the filter matches tab titles, agent names and status words", async () => {
+    setTabs(tab("api", [agent("working", "codex"), agent("done", "claude")]), tab("web", [agent("error", "npm")]), tab("notes", [pane()]));
+    render(Sidebar);
+    const filter = screen.getByRole("searchbox", { name: "Filter by tab, agent or status" });
+    const headers = () => [...tree().querySelectorAll("[data-header]")].map((h) => h.getAttribute("data-header"));
+    await fireEvent.input(filter, { target: { value: "NOTES" } });
+    expect(headers()).toEqual(["notes"]);
+    await fireEvent.input(filter, { target: { value: "claude" } });
+    expect(headers()).toEqual(["api"]);
+    expect(within(tree()).queryByText("codex")).toBeNull();
+    await fireEvent.input(filter, { target: { value: "error" } });
+    expect(headers()).toEqual(["web"]);
+    await fireEvent.input(filter, { target: { value: "nothing" } });
+    within(tree()).getByText("No matching tabs.");
+  });
+
+  it("without agents: the empty hint and the plain tabs", () => {
+    setTabs(tab("bash", [pane()]), tab("pwsh", [pane(), pane()]));
+    render(Sidebar);
+    screen.getByText("No agents detected");
+    expect(tree().querySelectorAll("[data-header]")).toHaveLength(2);
+    within(tree()).getByText("+2 terminals");
+  });
+
+  it("the tab menu shows the tab and mutes its agent notifications", async () => {
+    const t = tab("api", [agent("working", "codex")]);
+    setTabs(t);
+    render(Sidebar);
+    const header = tree().querySelector<HTMLElement>("[data-header]")!;
+    await fireEvent.contextMenu(header);
+    const menu = screen.getByRole("menu");
+    within(menu).getByRole("menuitem", { name: "Show" });
+    await fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Mute agent notifications" }));
+    expect(app.tabs[0].muted).toBe(true);
+    within(header).getByText("Agent notifications muted");
+    await fireEvent.keyDown(header, { key: "F10", shiftKey: true });
+    const item = within(screen.getByRole("menu")).getByRole("menuitemcheckbox", { name: "Mute agent notifications" });
+    expect(item.getAttribute("aria-checked")).toBe("true");
+  });
+});

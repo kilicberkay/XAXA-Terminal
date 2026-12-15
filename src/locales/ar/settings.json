@@ -225,5 +225,6 @@
   "settings.notifyAgent": "وكيل ينتظرك",
   "settings.notifyAgentHelp": "إرسال إشعار عندما يبدأ وكيل ذكاء اصطناعي (Claude Code، Codex…) في الخلفية بانتظار موافقتك أو إجابتك. يُعرض اسم البرنامج وعلامة التبويب فقط.",
   "settings.shortcutNextWaitingAgent": "الوكيل المنتظر التالي",
-  "settings.shortcutAgentJumpBack": "العودة من الوكيل"
+  "settings.shortcutAgentJumpBack": "العودة من الوكيل",
+  "settings.shortcutShowProjects": "إظهار المشاريع"
 }

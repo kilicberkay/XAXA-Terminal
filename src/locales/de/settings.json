@@ -221,5 +221,6 @@
   "settings.notifyAgent": "Agent wartet auf dich",
   "settings.notifyAgentHelp": "Benachrichtigen, wenn ein KI-Agent (Claude Code, Codex…) im Hintergrund auf deine Freigabe oder Antwort wartet. Es werden nur Programm- und Tabname angezeigt.",
   "settings.shortcutNextWaitingAgent": "Nächster wartender Agent",
-  "settings.shortcutAgentJumpBack": "Vom Agenten zurückspringen"
+  "settings.shortcutAgentJumpBack": "Vom Agenten zurückspringen",
+  "settings.shortcutShowProjects": "Projekte anzeigen"
 }

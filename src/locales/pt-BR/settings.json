@@ -222,5 +222,6 @@
   "settings.notifyAgent": "Agente esperando você",
   "settings.notifyAgentHelp": "Notificar quando um agente de IA (Claude Code, Codex…) em segundo plano começar a esperar sua aprovação ou resposta. Só os nomes do programa e da aba são mostrados.",
   "settings.shortcutNextWaitingAgent": "Próximo agente esperando",
-  "settings.shortcutAgentJumpBack": "Voltar do agente"
+  "settings.shortcutAgentJumpBack": "Voltar do agente",
+  "settings.shortcutShowProjects": "Mostrar projetos"
 }

@@ -148,5 +148,36 @@
   "sidebar.groupDefaults": "Padrões do grupo…",
   "sidebar.groupDefaultsTitle": "Padrões de {name}",
   "sidebar.groupDefaultsHelp": "As sessões deste grupo e dos subgrupos usam estes valores quando o campo fica vazio.",
-  "sidebar.groupDefaultsSaved": "Padrões de {name} salvos"
+  "sidebar.groupDefaultsSaved": "Padrões de {name} salvos",
+  "sidebar.view": "Visualização da barra lateral",
+  "sidebar.connections": "Conexões",
+  "sidebar.projects": "Projetos",
+  "sidebar.projectsWaiting": {
+    "other": "Projetos, {count} aguardando"
+  },
+  "sidebar.filter": "Filtrar",
+  "sidebar.filterProjects": "Filtrar por aba, agente ou status",
+  "sidebar.tabList": "Abas e agentes",
+  "sidebar.waitingForYou": "Esperando você · {count}",
+  "sidebar.waitingMore": "+{count} a mais",
+  "sidebar.waitingElsewhere": "+{count} em outras janelas",
+  "sidebar.reason.permission": "aprovação",
+  "sidebar.reason.question": "pergunta",
+  "sidebar.reason.auth": "login",
+  "sidebar.plainTerminals": {
+    "one": "+{count} terminal",
+    "many": "+{count} de terminais",
+    "other": "+{count} terminais"
+  },
+  "sidebar.paneCount": {
+    "one": "{count} painel",
+    "many": "{count} de painéis",
+    "other": "{count} painéis"
+  },
+  "sidebar.noAgents": "Nenhum agente detectado",
+  "sidebar.noAgentsHint": "O Claude Code 2.1.295+ aparece aqui automaticamente; o Codex informa o próprio status.",
+  "sidebar.noTabMatch": "Nenhuma aba correspondente.",
+  "sidebar.show": "Mostrar",
+  "sidebar.muteAgent": "Silenciar notificações do agente",
+  "sidebar.muted": "Notificações do agente silenciadas"
 }

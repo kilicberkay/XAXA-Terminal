@@ -134,5 +134,32 @@
   "sidebar.groupDefaults": "Grup varsayılanları…",
   "sidebar.groupDefaultsTitle": "{name} varsayılanları",
   "sidebar.groupDefaultsHelp": "Bu gruptaki ve alt gruplarındaki oturumlar, alan boş bırakıldığında bu değerleri kullanır.",
-  "sidebar.groupDefaultsSaved": "{name} varsayılanları kaydedildi"
+  "sidebar.groupDefaultsSaved": "{name} varsayılanları kaydedildi",
+  "sidebar.view": "Kenar çubuğu görünümü",
+  "sidebar.connections": "Bağlantılar",
+  "sidebar.projects": "Projeler",
+  "sidebar.projectsWaiting": {
+    "other": "Projeler, {count} bekliyor"
+  },
+  "sidebar.filter": "Filtrele",
+  "sidebar.filterProjects": "Sekme, agent veya duruma göre filtrele",
+  "sidebar.tabList": "Sekmeler ve agent'lar",
+  "sidebar.waitingForYou": "Seni bekliyor · {count}",
+  "sidebar.waitingMore": "+{count} daha",
+  "sidebar.waitingElsewhere": "+{count} diğer pencerelerde",
+  "sidebar.reason.permission": "onay",
+  "sidebar.reason.question": "soru",
+  "sidebar.reason.auth": "giriş",
+  "sidebar.plainTerminals": {
+    "other": "+{count} terminal"
+  },
+  "sidebar.paneCount": {
+    "other": "{count} bölme"
+  },
+  "sidebar.noAgents": "Agent algılanmadı",
+  "sidebar.noAgentsHint": "Claude Code 2.1.295+ burada kendiliğinden görünür; Codex durumunu kendisi bildirir.",
+  "sidebar.noTabMatch": "Eşleşen sekme yok.",
+  "sidebar.show": "Göster",
+  "sidebar.muteAgent": "Agent bildirimlerini sustur",
+  "sidebar.muted": "Agent bildirimleri susturuldu"
 }

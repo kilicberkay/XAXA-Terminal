@@ -81,6 +81,7 @@ export const SHORTCUTS = {
   // Agent status: Ctrl+Shift keeps them away from the shell and TUIs (plain Ctrl+A is readline/tmux, Ctrl+Backspace deletes a word)
   nextWaitingAgent: "Ctrl+Shift+A",
   agentJumpBack: "Ctrl+Shift+Backspace",
+  showProjects: "",
 } as const;
 export type ShortcutId = keyof typeof SHORTCUTS;
 /** Translation keys of the shortcut names */
@@ -113,6 +114,7 @@ export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
   clipboardHistory: "settings.shortcutClipboardHistory",
   nextWaitingAgent: "settings.shortcutNextWaitingAgent",
   agentJumpBack: "settings.shortcutAgentJumpBack",
+  showProjects: "settings.shortcutShowProjects",
 };
 export const SHORTCUT_IDS = Object.keys(SHORTCUTS) as ShortcutId[];
 /** Fixed shortcuts by action (in-terminal, Ctrl+K, tab numbers, pane focus) */

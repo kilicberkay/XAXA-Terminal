@@ -134,5 +134,32 @@
   "sidebar.groupDefaults": "分组默认值…",
   "sidebar.groupDefaultsTitle": "{name} 的默认值",
   "sidebar.groupDefaultsHelp": "此分组及其子分组中的会话在字段留空时使用这些值。",
-  "sidebar.groupDefaultsSaved": "已保存 {name} 的默认值"
+  "sidebar.groupDefaultsSaved": "已保存 {name} 的默认值",
+  "sidebar.view": "侧边栏视图",
+  "sidebar.connections": "连接",
+  "sidebar.projects": "项目",
+  "sidebar.projectsWaiting": {
+    "other": "项目，{count} 个等待中"
+  },
+  "sidebar.filter": "筛选",
+  "sidebar.filterProjects": "按标签页、代理或状态筛选",
+  "sidebar.tabList": "标签页和代理",
+  "sidebar.waitingForYou": "等待你处理 · {count}",
+  "sidebar.waitingMore": "还有 {count} 个",
+  "sidebar.waitingElsewhere": "其他窗口中还有 {count} 个",
+  "sidebar.reason.permission": "批准",
+  "sidebar.reason.question": "提问",
+  "sidebar.reason.auth": "登录",
+  "sidebar.plainTerminals": {
+    "other": "+{count} 个终端"
+  },
+  "sidebar.paneCount": {
+    "other": "{count} 个窗格"
+  },
+  "sidebar.noAgents": "未检测到代理",
+  "sidebar.noAgentsHint": "Claude Code 2.1.295+ 会自动显示在这里；Codex 会自行报告状态。",
+  "sidebar.noTabMatch": "没有匹配的标签页。",
+  "sidebar.show": "显示",
+  "sidebar.muteAgent": "静音代理通知",
+  "sidebar.muted": "代理通知已静音"
 }

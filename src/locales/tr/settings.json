@@ -221,5 +221,6 @@
   "settings.notifyAgent": "Seni bekleyen agent",
   "settings.notifyAgentHelp": "Arka plandaki bir yapay zekâ agent'ı (Claude Code, Codex…) onayını ya da yanıtını beklemeye başladığında bildirim gönder. Yalnızca program ve sekme adı gösterilir.",
   "settings.shortcutNextWaitingAgent": "Sonraki bekleyen agent",
-  "settings.shortcutAgentJumpBack": "Agent'tan önceki yere dön"
+  "settings.shortcutAgentJumpBack": "Agent'tan önceki yere dön",
+  "settings.shortcutShowProjects": "Projeleri göster"
 }
