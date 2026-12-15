@@ -1581,12 +1581,14 @@ describe("Sidebar — group defaults", () => {
     expect(toasts.map((t) => t.message)).toEqual(["Defaults saved for Üretim"]);
   });
 
-  it("an existing group's defaults prefill the dialog", async () => {
+  it("an existing group's defaults prefill the dialog; jump hosts show the username they log in with", async () => {
+    app.profiles = app.profiles.map((p) => (p.id === "p3" ? { ...p, username: "" } : p));
     render(Sidebar);
     await fireEvent.contextMenu(header(/^Dev/));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Group defaults…" }));
     const dlg = screen.getByRole("dialog", { name: "Defaults for Dev" });
     expect((within(dlg).getByLabelText("Username") as HTMLInputElement).value).toBe("dev");
+    expect(within(dlg).getByRole("option", { name: "test-box (dev@İSTANBUL.example)" })).toBeTruthy();
   });
 
   it("defaults follow a group rename and go with a group removal; groups without defaults make no call", async () => {

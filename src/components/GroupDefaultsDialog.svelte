@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { api } from "../lib/api";
-  import { app, loadProfiles } from "../lib/app.svelte";
+  import { app, loadProfiles, profileTarget } from "../lib/app.svelte";
   import { creds } from "../lib/credentials.svelte";
   import { t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
@@ -68,7 +68,7 @@
       <select id="gd-jump" class="field" bind:value={f.jumpProfileId}>
         <option value="">{t("profile.jumpNone")}</option>
         {#each jumpOptions as p (p.id)}
-          <option value={p.id}>{p.name} ({p.username}@{p.host})</option>
+          <option value={p.id}>{p.name} ({profileTarget(p)})</option>
         {/each}
       </select>
     </div>
