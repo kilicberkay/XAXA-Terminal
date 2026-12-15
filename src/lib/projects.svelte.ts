@@ -1,32 +1,66 @@
 // Projects view: panes grouped by the git repository (or plain folder) their local shell is in
+import { createSubscriber } from "svelte/reactivity";
 import { api, type GitHead } from "./api";
 import { isLocalPane, paneShell, paneTarget, type Pane, type Tab } from "./app.svelte";
+import { isPlainWsl, windowsCwd } from "./shell";
 
 /** A repository is read at most once per window; a later request runs when the window ends */
 export const HEAD_DEBOUNCE_MS = 1500;
+/** Folders and repositories remembered; the one written longest ago is dropped first */
+export const CACHE_MAX = 200;
 
 // Results live in plain Maps; only a change of what is shown bumps the reactive counter
 const roots = new Map<string, string | null>(); // folder → repository root (null: not in a repository)
-const heads = new Map<string, GitHead>(); // repository root → HEAD
+const heads = new Map<string, { head: GitHead; n: number }>(); // repository root → HEAD and the lookup that read it
 const lastAt = new Map<string, number>(); // root (or a folder not resolved yet) → last lookup
+const latest = new Map<string, number>(); // folder → its newest lookup in flight (older answers are dropped)
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const version = $state({ n: 0 });
+let seq = 0;
+/** Whether the Projects view is shown; when it is shown again every folder it reads is looked up once more */
+let watched = false;
+let shownAt = -Infinity;
+const watch = createSubscriber(() => {
+  watched = true;
+  shownAt = Date.now();
+  return () => void (watched = false);
+});
 
-const key = (path: string, distro: string | null): string => `${distro ?? ""}\n${path}`;
+/** Map.set that keeps at most CACHE_MAX entries; shortcut: recency is by write, not read; key by read if views grow past it */
+function put<V>(m: Map<string, V>, k: string, v: V): void {
+  m.delete(k);
+  m.set(k, v);
+  if (m.size > CACHE_MAX) m.delete(m.keys().next().value!);
+}
+
+const onWindows = (): boolean => typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
+
+/**
+ * One spelling per folder: no trailing separator; a Windows path (not WSL) also without case, `/` vs `\` or the
+ * Git Bash `/c/x` form.
+ */
+function norm(path: string, distro: string | null): string {
+  if (distro !== null || !onWindows()) return path.replace(/\/+$/, "") || "/";
+  const p = windowsCwd(path).replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase();
+  return /^[a-z]:$/.test(p) ? `${p}\\` : p;
+}
+
+const key = (path: string, distro: string | null): string => `${distro ?? ""}\n${norm(path, distro)}`;
 
 /** The WSL distro of a `wsl:<distro>` shell id; null for other shells */
 export const shellDistro = (shell: string | null): string | null => (shell?.startsWith("wsl:") ? shell.slice(4) : null);
 
-function store(k: string, distro: string | null, head: GitHead | null): void {
+function store(k: string, distro: string | null, head: GitHead | null, n: number): void {
   let changed = roots.get(k) !== (head?.root ?? null) || !roots.has(k);
-  roots.set(k, head?.root ?? null);
+  put(roots, k, head?.root ?? null);
   if (head) {
     const rk = key(head.root, distro);
-    lastAt.set(rk, Date.now());
+    put(lastAt, rk, Date.now());
     const old = heads.get(rk);
-    if (!old || old.branch !== head.branch || old.sha !== head.sha) {
-      heads.set(rk, head);
-      changed = true;
+    if (!old || old.n < n) {
+      const o = old?.head;
+      put(heads, rk, { head, n });
+      changed ||= !o || o.branch !== head.branch || o.sha !== head.sha || o.ahead !== head.ahead || o.behind !== head.behind;
     }
   }
   if (changed) version.n++;
@@ -48,12 +82,16 @@ function lookup(cwd: string, distro: string | null): void {
       );
     return;
   }
-  lastAt.set(d, Date.now());
-  api.gitHead(cwd, distro).then(
-    (head) => store(k, distro, head),
-    // A background lookup: a folder that cannot be read groups as a plain folder
-    () => store(k, distro, null),
-  );
+  put(lastAt, d, Date.now());
+  const n = ++seq;
+  latest.set(k, n);
+  const done = (head: GitHead | null): void => {
+    if (latest.get(k) !== n) return;
+    latest.delete(k);
+    store(k, distro, head, n);
+  };
+  // A background lookup: a folder that cannot be read groups as a plain folder
+  api.gitHead(cwd, distro).then(done, () => done(null));
 }
 
 /**
@@ -63,24 +101,43 @@ function lookup(cwd: string, distro: string | null): void {
 export function folderHead(cwd: string, distro: string | null): GitHead | null | undefined {
   void version.n;
   const k = key(cwd, distro);
-  if (!roots.has(k)) {
-    if (!lastAt.has(k)) lookup(cwd, distro);
-    return undefined;
-  }
   const root = roots.get(k);
-  return root ? (heads.get(key(root, distro)) ?? null) : null;
+  // Not looked up since the view was shown (or ever): look it up; one in flight or debounced is not asked again
+  const at = lastAt.get(root ? key(root, distro) : k);
+  if (at === undefined || at < shownAt) lookup(cwd, distro);
+  if (!roots.has(k)) return undefined;
+  return root ? (heads.get(key(root, distro))?.head ?? null) : null;
 }
 
-/** A new prompt or folder report: HEAD is read again (branch switch) if the folder was looked up already */
+/** A new prompt or folder report: HEAD is read again (branch switch) while the view is shown and the folder known */
 export function refreshHead(cwd: string, distro: string | null): void {
-  if (roots.has(key(cwd, distro))) lookup(cwd, distro);
+  if (watched && roots.has(key(cwd, distro))) lookup(cwd, distro);
 }
 
 /** Tests: forget every lookup */
 export function resetHeads(): void {
   for (const t of timers.values()) clearTimeout(t);
-  for (const m of [roots, heads, lastAt, timers]) m.clear();
+  for (const m of [roots, heads, lastAt, latest, timers]) m.clear();
+  shownAt = -Infinity;
 }
+
+let hostName = "";
+let hostLoad: Promise<void> | null = null;
+/** Loads this machine's name once (again while unknown: empty or failed); see `localHost` */
+export const loadLocalHost = (): Promise<void> =>
+  (hostLoad ??= api.localHostname().then(
+    (n) => {
+      hostName = n || "";
+      if (!hostName) hostLoad = null;
+    },
+    () => void (hostLoad = null),
+  ));
+/** This machine's name once `loadLocalHost` finished, else "" */
+export const localHost = (): string => hostName;
+/** The OSC 7 host a WSL pane's shell is known by (Pane.cwdHost); null when a new shell opens */
+export const setCwdHost = (pane: Pane, host: string | null): void => {
+  if ((pane.cwdHost ?? null) !== host) pane.cwdHost = host;
+};
 
 export interface ProjectRow {
   tab: Tab;
@@ -91,7 +148,7 @@ export interface Project {
   /** Stable key: the repository root or folder (collapse state is stored by it); the host or tab in Other */
   key: string;
   name: string;
-  /** Parent folder, shown when another project has the same name */
+  /** Parent folder(s), as many as it takes to tell it from another project with the same name */
   parent?: string;
   /** Checked-out branch, or the short id of a detached HEAD */
   branch?: string;
@@ -107,17 +164,18 @@ const parts = (path: string): string[] => path.split(/[\\/]/).filter(Boolean);
 /**
  * Panes grouped by their local shell's repository root (else its folder), in order of first appearance.
  * Other: remote panes by host, local panes whose folder is unknown by tab. `unknownCwd`: some local pane has not
- * reported a folder yet.
+ * reported a folder yet. Read reactively, it marks the Projects view as shown (HEAD is refreshed only then).
  */
 export function groupProjects(tabs: Tab[]): { projects: Project[]; other: Project[]; unknownCwd: boolean } {
+  watch();
   const projects = new Map<string, Project>();
   const other = new Map<string, Project>();
   let unknownCwd = false;
   for (const tab of tabs)
     for (const pane of tab.panes) {
       const local = isLocalPane(tab, pane);
-      if (local && pane.localCwd && !pane.remoteHost) {
-        const shell = paneShell(tab, pane);
+      const shell = local ? paneShell(tab, pane) : null;
+      if (local && pane.localCwd && !pane.remoteHost && !isPlainWsl(shell)) {
         const distro = shellDistro(shell);
         const head = folderHead(pane.localCwd, distro);
         const dir = head?.root ?? pane.localCwd;
@@ -139,8 +197,18 @@ export function groupProjects(tabs: Tab[]): { projects: Project[]; other: Projec
       }
     }
   const list = [...projects.values()];
-  const names = new Map<string, number>();
-  for (const p of list) names.set(p.name, (names.get(p.name) ?? 0) + 1);
-  for (const p of list) if (names.get(p.name)! > 1) p.parent = parts(p.cwd!).at(-2);
+  // Same name: as many parent folders as it takes to tell them apart
+  const byName = new Map<string, Project[]>();
+  for (const p of list) byName.set(p.name, [...(byName.get(p.name) ?? []), p]);
+  const tail = (p: Project, n: number): string => parts(p.key).slice(-n).join("\n");
+  for (const same of byName.values()) {
+    if (same.length < 2) continue;
+    for (const p of same) {
+      const shown = parts(p.cwd!);
+      let n = 2;
+      while (n < shown.length && same.some((q) => q !== p && tail(q, n) === tail(p, n))) n++;
+      p.parent = shown.slice(-n, -1).join(p.cwd!.includes("\\") ? "\\" : "/") || undefined;
+    }
+  }
   return { projects: list, other: [...other.values()], unknownCwd };
 }

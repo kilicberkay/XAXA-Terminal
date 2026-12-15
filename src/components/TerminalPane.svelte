@@ -108,8 +108,8 @@
     zoomFont,
     type OverwritePolicy,
   } from "../lib/settings.svelte";
-  import { extractRemotePath, localCwd, osc7Host, parseOsc7, parseOsc99, parseOscProgress, windowsCwd } from "../lib/shell";
-  import { refreshHead, shellDistro } from "../lib/projects.svelte";
+  import { extractRemotePath, isLocalHost, isPlainWsl, localCwd, osc7Host, parseOsc7, parseOsc99, parseOscProgress, windowsCwd } from "../lib/shell";
+  import { loadLocalHost, localHost, refreshHead, setCwdHost, shellDistro } from "../lib/projects.svelte";
   import { schemeBackground, terminalTheme } from "../lib/terminalTheme";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
   import { isRtl, t, t as tr } from "../lib/i18n.svelte";
@@ -196,13 +196,33 @@
   });
   const isSsh = $derived(ownSource ? ownSource.kind === "ssh" : tab.kind === "ssh");
   const isLocal = $derived(isLocalPane(tab, pane));
-  /** OSC 7 host of the shell's first folder report: a report from another host is ssh run inside the pane */
-  let firstHost: string | null = null;
-  /** A local folder report (OSC 7 from the first host, OSC 9;9); a folder in another repository is looked up again */
+  const shellId = $derived(paneShell(tab, pane));
+  /** Local folder reports apply: a local shell whose folders can be read here (not plain wsl.exe: distro unknown) */
+  const tracksCwd = $derived(isLocal && !isPlainWsl(shellId));
+  /** This shell reports its folder (OSC 7 / 9;9): that report refreshes the git HEAD, not OSC 133;A as well */
+  let folderReports = false;
+  /** The user submitted a line in this shell: a later OSC 7 may come from ssh run inside it */
+  let submitted = false;
+  /** A local folder report; HEAD is read again (branch switch), a folder in another repository is looked up anew */
   function reportLocalCwd(path: string): void {
+    folderReports = true;
     const dir = localCwd(path);
     setLocalCwd(pane, dir, null);
-    if (dir) refreshHead(dir, shellDistro(paneShell(tab, pane)));
+    if (dir) refreshHead(dir, shellDistro(shellId));
+  }
+  /**
+   * Whether an OSC 7 host is this machine (else it is ssh run inside the pane): empty, localhost or this machine's
+   * name. A WSL distro is named after Windows unless renamed in wsl.conf; a renamed one is the first host its shell
+   * reports before the user submits a line (the injected hook reports at the first prompt), kept on the pane so a
+   * move to another window keeps it.
+   * shortcut: a renamed distro whose first report comes only after a submitted line counts as remote; read the
+   * distro's hostname in the backend if that gets reported.
+   */
+  function osc7Local(host: string): boolean {
+    if (isLocalHost(host, localHost()) || (pane.cwdHost != null && host === pane.cwdHost)) return true;
+    if (shellDistro(shellId) === null || pane.cwdHost != null || submitted) return false;
+    setCwdHost(pane, host);
+    return true;
   }
   const lost = $derived(
     ownSource
@@ -929,6 +949,7 @@
         const broadcast = userInput && !pasteHereOnly;
         // Only what the user typed or pasted answers a finished agent; terminal replies, mouse reports and wheel scrolls do not
         const seen = userInput && !wheelInput && !MOUSE_REPORT.test(data);
+        if (userInput && data.includes("\r")) submitted = true;
         userInput = false;
         if (!disposed) sendInput(pane, data, broadcast, seen);
       });
@@ -962,10 +983,9 @@
         if (!cwd) return true;
         if (isSsh) {
           if (cwd !== pane.cwd) setPaneCwd(pane, cwd);
-        } else if (isLocal) {
+        } else if (tracksCwd) {
           const host = osc7Host(data) ?? "";
-          firstHost ??= host;
-          if (host === firstHost) reportLocalCwd(cwd);
+          if (osc7Local(host)) reportLocalCwd(cwd);
           else setLocalCwd(pane, null, host);
         }
         return true;
@@ -976,9 +996,11 @@
         const progress = parseOscProgress(data);
         const dir = parseOsc99(data);
         if (progress !== undefined) setPaneProgress(pane, progress);
-        // shortcut: 9;9 has no host, so one from a server reached with ssh would count as local; only Windows shells send it
+        // 9;9 has no host: taken only from native Windows shells (cmd, PowerShell, Git Bash), the ones that send it.
+        // shortcut: one printed by ssh run inside such a shell still counts as local (localCwd keeps it to local drive
+        // paths); ignore 9;9 once the shell reports OSC 7 if that turns up.
         else if (dir !== undefined) {
-          if (isLocal) reportLocalCwd(dir);
+          if (tracksCwd && isWindows && shellDistro(shellId) === null) reportLocalCwd(dir);
         } else if (data && !/^\d+;/.test(data)) notifyOsc(tab.id, tab.title, "", data);
         return true;
       });
@@ -1060,7 +1082,7 @@
         // A new prompt: the program that was working or waiting is gone
         if (marker === "A") {
           endAgentWork(pane);
-          if (isLocal && pane.localCwd && !pane.remoteHost) refreshHead(pane.localCwd, shellDistro(paneShell(tab, pane)));
+          if (tracksCwd && !folderReports && pane.localCwd && !pane.remoteHost) refreshHead(pane.localCwd, shellDistro(shellId));
         }
         if (marker === "C") {
           cmdStart = Date.now();
@@ -1446,9 +1468,13 @@
       moved.attach((text) => t.write(text), out);
       sent = { cols: 0, rows: 0 }; // the backend gets this window's size
       refit();
+      submitted = true; // a running shell is past its first prompt
+      if (tracksCwd) void loadLocalHost();
       return;
     }
-    firstHost = null;
+    setCwdHost(pane, null);
+    submitted = false;
+    folderReports = false;
     const src = pane.source;
     // Local shells on Windows run in ConPTY, which adds empty rows when the window grows instead of pulling scrollback back.
     // The bundled conpty.dll reflows, so a build >= 21376 keeps xterm's reflow on. SSH/serial/telnet are not ConPTY.
@@ -1460,7 +1486,8 @@
     const telnet = src?.kind === "telnet" ? src : !src && tab.kind === "telnet" ? tab.telnet : null;
     /** In the restored or requested folder; a folder that is gone (or not valid for this shell) falls back to home */
     const openLocalShell = async (shell: string | null): Promise<string> => {
-      const dir = pane.localCwd;
+      await loadLocalHost(); // the shell's first OSC 7 is checked against it
+      const dir = isPlainWsl(shell) ? null : pane.localCwd;
       if (dir) {
         try {
           return await api.localOpen(shell, isWindows && !shellDistro(shell) ? windowsCwd(dir) : dir, size.cols, size.rows, out);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cdLine, extractRemotePath, localCwd, OSC7_HOOK, osc7Host, parseOsc7, parseOsc99, parseOscProgress, unsafeForTerminal, windowsCwd } from "./shell";
+import { cdLine, extractRemotePath, isLocalHost, isPlainWsl, localCwd, OSC7_HOOK, osc7Host, parseOsc7, parseOsc99, parseOscProgress, unsafeForTerminal, windowsCwd } from "./shell";
 
 describe("parseOscProgress (OSC 9;4)", () => {
   it("reads state and percent, clears on 0 and ignores other OSC 9 text", () => {
@@ -179,8 +179,39 @@ describe("local folder reports", () => {
     expect(localCwd("C:\\src")).toBe("C:\\src");
     expect(localCwd("/C:/src")).toBe("C:/src");
     expect(localCwd("/c/src")).toBe("/c/src");
-    for (const bad of ["\\\\server\\share", "//server/share", "\\\\?\\C:\\x", "\\\\wsl.localhost\\Ubuntu\\home", "src", "C:src", "", "/tmp/a\nb"])
+    for (const bad of ["\\\\server\\share", "//server/share", "\\\\?\\C:\\x", "\\\\wsl.localhost\\Ubuntu\\home", "src", "C:src", "", "/tmp/a\nb", "/net/fileserver/share", "/NET", "/Network/Servers/nas", "//net/x"])
       expect(localCwd(bad), bad).toBeNull();
+  });
+
+  it("localCwd keeps folders that only start like an automount one", () => {
+    expect(localCwd("/netdata")).toBe("/netdata");
+    expect(localCwd("/home/net/x")).toBe("/home/net/x");
+  });
+
+  it("isLocalHost: empty, localhost or this machine's name (any case, short or FQDN, NetBIOS prefix)", () => {
+    for (const [host, name] of [
+      ["", ""],
+      ["localhost", "devbox"],
+      ["DEVBOX", "devbox"],
+      ["devbox.example.com", "devbox"],
+      ["devbox", "devbox.example.com"],
+      ["desktop-abcdefghijk", "DESKTOP-ABCDEFG"],
+    ])
+      expect(isLocalHost(host, name), `${host} ${name}`).toBe(true);
+    for (const [host, name] of [
+      ["web-01", "devbox"],
+      ["web-01", ""],
+      ["devbox2", "devbox"],
+      ["devbox.example.com", "devbox2.example.com"],
+      ["desktop-abcdefghijk", "DESKTOP-ABCDE"],
+    ])
+      expect(isLocalHost(host, name), `${host} ${name}`).toBe(false);
+  });
+
+  it("isPlainWsl: wsl.exe itself, not a distro or another shell", () => {
+    expect(isPlainWsl("C:\\Windows\\System32\\wsl.exe")).toBe(true);
+    expect(isPlainWsl("C:\\Windows\\System32\\WSL.EXE")).toBe(true);
+    for (const other of ["wsl:Ubuntu", "C:\\Windows\\System32\\cmd.exe", "/usr/bin/bash", null]) expect(isPlainWsl(other)).toBe(false);
   });
 
   it("windowsCwd: Git Bash drive paths become Windows paths", () => {
