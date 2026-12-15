@@ -7,7 +7,6 @@
   import BrandLockup from "./BrandLockup.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
-
   const recent = $derived(
     app.recent.map((id) => app.profiles.find((p) => p.id === id)).filter((p) => p !== undefined),
   );
