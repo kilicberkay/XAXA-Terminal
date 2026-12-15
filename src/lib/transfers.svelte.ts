@@ -1,11 +1,12 @@
-// SFTP/FTP transfer queue: at most settings.transferParallel transfers run at once per connection;
-// progress comes from the transfer-progress event.
+// SFTP/FTP transfer queue: at most settings.transferParallel (or the profile's maxTransfers) transfers run at once per
+// connection; progress comes from the transfer-progress event.
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { canPause } from "../components/fm/capabilities";
 import { caseInsensitiveLocal, isWinPath, joinPath } from "../components/fm/util";
 import { api, onTransferProgress, onTransferScan, type FtpConflict } from "./api";
+import { app } from "./app.svelte";
 import { t as tr } from "./i18n.svelte";
 import { connLabel, record as recordHistory } from "./history.svelte";
 import { notifyTransfer } from "./notify";
@@ -353,13 +354,16 @@ const connsOf = (t: Transfer): string[] => (t.dstConnId && t.dstConnId !== t.con
 
 function pump(): void {
   if (held) return;
-  // Each connection runs up to transferParallel transfers, so one busy server does not stall the others
+  // Each connection runs up to transferParallel transfers (or its profile's maxTransfers), so one busy server does
+  // not stall the others
   const running = new Map<string, number>();
   const count = (t: Transfer) => connsOf(t).forEach((c) => running.set(c, (running.get(c) ?? 0) + 1));
+  const limit = (c: string): number =>
+    app.profiles.find((p) => p.id === app.connections[c]?.profileId)?.maxTransfers || settings.transferParallel;
   transfers.filter((t) => t.status === "running").forEach(count);
   for (const t of transfers) {
     if (t.status !== "queued") continue;
-    if (connsOf(t).some((c) => (running.get(c) ?? 0) >= settings.transferParallel)) continue;
+    if (connsOf(t).some((c) => (running.get(c) ?? 0) >= limit(c))) continue;
     // Two transfers must not write the same target file at once
     if (transfers.some((other) => other.status === "running" &&
       destKey(other) === destKey(t))) continue;

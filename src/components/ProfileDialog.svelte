@@ -16,6 +16,7 @@
     type AuthMethod,
     type ExpectRule,
     type ForwardKind,
+    type Identity,
     type Profile,
     type ProfileColor,
     type Protocol,
@@ -25,14 +26,16 @@
     type TotpCode,
   } from "../lib/api";
   import { app, COLOR_CLASS, dropLockedEditor, keepEditorForm, loadProfiles, openProfile } from "../lib/app.svelte";
+  import { creds, identityOf, inherited, inheritsLogin, usesLogin } from "../lib/credentials.svelte";
   import { parsePort } from "./fm/util";
   import { isRtl, t } from "../lib/i18n.svelte";
-  import { onWindows, isMac } from "../lib/settings.svelte";
+  import { onWindows, isMac, settings } from "../lib/settings.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
   import { parseRdpFile, serializeRdpFile } from "../lib/rdpFile";
   import { record } from "../lib/history.svelte";
   import GroupPicker from "./GroupPicker.svelte";
   import Icon from "./Icon.svelte";
+  import IdentityDialog from "./IdentityDialog.svelte";
   import KeygenPanel, { newKeygenForm } from "./KeygenPanel.svelte";
   import Modal from "./Modal.svelte";
   import PasswordInput from "./security/PasswordInput.svelte";
@@ -145,6 +148,8 @@
     auth: src?.auth ?? ("password" as AuthMethod),
     keyPath: src?.keyPath ?? "",
     certPath: src?.certPath ?? "",
+    /** "" = own login (or the group's identity) */
+    identityId: src?.identityId ?? "",
     proxyKind: (src?.proxy?.kind ?? "") as ProxyKind | "",
     proxyHost: src?.proxy?.host ?? "",
     proxyPort: (src?.proxy?.port ?? null) as number | null,
@@ -162,6 +167,7 @@
     // type="number" binding yields number | null; keeping it as text would crash .trim()
     keepaliveSecs: (src?.keepaliveSecs ?? null) as number | null,
     sftpLanes: src?.sftpLanes ?? 1,
+    maxTransfers: (src?.maxTransfers ?? null) as number | null,
     conservativeSftp: src?.conservativeSftp ?? false,
     compression: src?.compression ?? false,
     ftpActive: src?.ftpActive ?? false,
@@ -241,6 +247,7 @@
           f.forwardAgent ||
           f.forwardX11 ||
           f.keepaliveSecs != null ||
+          f.maxTransfers != null ||
           f.sftpLanes > 1 ||
           f.conservativeSftp ||
           f.compression ||
@@ -331,7 +338,36 @@
     void api.rdpNativeAvailable().then((path) => (nativeAvailable = !!path)).catch(() => {});
   });
   const isDesktop = $derived(isVnc || isRdp);
-  const canSaveSecret = $derived((isFileProto && !(isS3 && f.awsProfile.trim())) || isDesktop || (isSsh && f.auth !== "agent"));
+  // ---- Login from a saved identity: linked to this session, or the group's (with an empty username) ----
+  const linked = $derived(usesLogin(f.protocol) && f.identityId ? creds.identities.find((i) => i.id === f.identityId) : undefined);
+  const groupIdentity = $derived(linked ? undefined : identityOf({ protocol: f.protocol, identityId: null, username: f.username, group: f.group }));
+  const loginFrom = $derived(linked ?? groupIdentity);
+  /** What an empty username inherits from the group */
+  const inheritedUser = $derived(inheritsLogin(f.protocol) ? (identityOf({ protocol: f.protocol, identityId: null, username: "", group: f.group })?.username ?? inherited(f.group, "username")) : undefined);
+  const inheritedJump = $derived.by(() => {
+    const id = inherited(f.group, "jumpProfileId");
+    return id && id !== f.id ? app.profiles.find((p) => p.id === id) : undefined;
+  });
+  const inheritedKeepalive = $derived(inherited(f.group, "keepaliveSecs"));
+  /** Identity being edited or created in IdentityDialog */
+  let identityEditor = $state<Identity | null>(null);
+
+  /** Links the identity (or unlinks with ""); its login is copied into the form, so an unlink keeps it */
+  function link(id: string): void {
+    f.identityId = id;
+    const i = creds.identities.find((x) => x.id === id);
+    if (!i) return;
+    f.username = i.username;
+    if (isSsh) {
+      f.auth = i.auth;
+      f.keyPath = i.keyPath ?? "";
+      f.certPath = i.certPath ?? "";
+    }
+  }
+
+  const canSaveSecret = $derived(
+    !loginFrom && ((isFileProto && !(isS3 && f.awsProfile.trim())) || isDesktop || (isSsh && f.auth !== "agent")),
+  );
   // A proxy password needs a proxy username (HTTP Basic / RFC 1929)
   const hasProxyUser = $derived(isSsh && !!f.proxyKind && !!f.proxyUsername.trim());
 
@@ -522,9 +558,9 @@
           ? t("profile.hostSpaces")
           : "",
     port: isS3 || isSerial || (Number.isInteger(f.port) && f.port! >= 1 && f.port! <= 65535) ? "" : t("profile.portRange"),
-    username: isSsh && !f.username.trim() ? t("profile.usernameRequired") : "",
+    username: isSsh && !f.username.trim() && !inheritedUser ? t("profile.usernameRequired") : "",
     keyPath:
-      isSsh && f.auth === "key" && !f.keyPath.trim() && !hasEmbeddedKey && !embeddedKeyPem.trim() && !embeddedKeyImportPath
+      isSsh && !loginFrom && f.auth === "key" && !f.keyPath.trim() && !hasEmbeddedKey && !embeddedKeyPem.trim() && !embeddedKeyImportPath
         ? t("profile.keyFileRequired")
         : "",
     secret:
@@ -558,6 +594,10 @@
       (Number.isInteger(f.keepaliveSecs) && f.keepaliveSecs >= 5 && f.keepaliveSecs <= 3600)
         ? ""
         : t("profile.keepaliveRange"),
+    maxTransfers:
+      (isSsh || isFileProto) && f.maxTransfers != null && !(Number.isInteger(f.maxTransfers) && f.maxTransfers >= 1 && f.maxTransfers <= 10)
+        ? t("profile.maxTransfersRange")
+        : "",
     startupCommand: isSsh && f.startupCommand.trim().length > 500 ? t("profile.startupTooLong", { max: 500 }) : "",
     tunnels: isSsh && f.tunnels.some(tunnelInvalid) ? t("profile.tunnelInvalid") : "",
     tags: tagError,
@@ -784,6 +824,7 @@
       errors.proxySecret ||
       errors.proxyCommand ||
       errors.keepaliveSecs ||
+      errors.maxTransfers ||
       errors.startupCommand ||
       errors.tunnels
     ) {
@@ -840,9 +881,12 @@
           host: isS3 ? s3Host : f.host.trim(),
           port: isSerial ? 1 : isS3 ? s3Port : f.port!,
           username: f.protocol === "telnet" || isSerial || isVnc ? "" : f.username.trim(),
-          auth: isSsh ? f.auth : "password",
-          keyPath: isSsh && f.auth === "key" ? f.keyPath.trim() || (pendingImportPath ?? null) : null,
-          certPath: isSsh && f.auth === "key" ? f.certPath.trim() || null : null,
+          // A login from the group's identity leaves the session's own method unused
+          auth: isSsh && !groupIdentity ? f.auth : "password",
+          keyPath: isSsh && !groupIdentity && f.auth === "key" ? f.keyPath.trim() || (pendingImportPath ?? null) : null,
+          certPath: isSsh && !groupIdentity && f.auth === "key" ? f.certPath.trim() || null : null,
+          ...(linked ? { identityId: linked.id } : {}),
+          ...((isSsh || isFileProto) && f.maxTransfers ? { maxTransfers: f.maxTransfers } : {}),
           ...(f.protocol === "telnet" && (f.telnetType.trim() || f.telnetUser.trim() || f.rfc2217)
             ? { telnet: {
                 ttype: f.telnetType.trim(), user: f.telnetUser.trim(),
@@ -1269,7 +1313,7 @@
       {/if}
     {/if}
     {#if f.protocol !== "telnet" && !isSerial && !isVnc}
-      {#if identityPresets.length > 0}
+      {#if identityPresets.length > 0 && !linked}
         <div class="col-span-6 flex flex-wrap items-center gap-1.5">
           <Icon name="key" size={12} class="shrink-0 text-muted" />
           {#each identityPresets as preset (preset.key)}
@@ -1283,15 +1327,57 @@
           {/each}
         </div>
       {/if}
+      {#if usesLogin(f.protocol)}
+        <div class="col-span-6">
+          <label class="label" for="pf-identity">{t("profile.identity")}</label>
+          <div class="flex gap-2">
+            <select
+              id="pf-identity"
+              class="field"
+              value={f.identityId}
+              onchange={(e) => link(e.currentTarget.value)}
+              aria-describedby="pf-identity-help"
+            >
+              <option value="">{groupIdentity ? t("profile.identityFromGroup", { name: groupIdentity.name }) : t("profile.identityNone")}</option>
+              {#each creds.identities as i (i.id)}
+                <option value={i.id}>{i.name} ({i.username})</option>
+              {/each}
+            </select>
+            {#if linked}
+              <button type="button" class="btn shrink-0" onclick={() => (identityEditor = linked ?? null)}>
+                <Icon name="pencil" size={14} />{t("profile.identityEdit")}
+              </button>
+              <button type="button" class="btn shrink-0" onclick={() => link("")}>{t("profile.identityUnlink")}</button>
+            {:else}
+              <button
+                type="button"
+                class="btn shrink-0"
+                onclick={() =>
+                  (identityEditor = {
+                    id: "",
+                    name: f.username.trim(),
+                    username: f.username.trim(),
+                    auth: isSsh ? f.auth : "password",
+                    keyPath: isSsh && f.auth === "key" ? f.keyPath.trim() : null,
+                    certPath: isSsh && f.auth === "key" ? f.certPath.trim() : null,
+                  })}
+              >
+                <Icon name="plus" size={14} />{t("profile.identityNew")}
+              </button>
+            {/if}
+          </div>
+          <p id="pf-identity-help" class="help">{t(loginFrom ? "profile.identityLinkedHelp" : "profile.identityHelp")}</p>
+        </div>
+      {/if}
       <div class="col-span-6">
         <label class="label" for="pf-user">{t(isS3 ? "profile.s3AccessKey" : "profile.username")}</label>
         <input
           id="pf-user"
-          disabled={isS3 && !!f.awsProfile.trim()}
+          disabled={(isS3 && !!f.awsProfile.trim()) || !!linked}
           class="field font-mono"
           dir="ltr"
           bind:value={f.username}
-          placeholder={isFtp ? t("profile.anonymousPlaceholder") : undefined}
+          placeholder={isFtp ? t("profile.anonymousPlaceholder") : inheritedUser}
           spellcheck="false"
           autocomplete="off"
           aria-invalid={!!err("username")}
@@ -1637,7 +1723,7 @@
       <div class="col-span-6">
         <label class="label" for="pf-jump">{t("profile.jump")}</label>
         <select id="pf-jump" class="field" bind:value={f.jump} aria-describedby="pf-jump-help">
-          <option value="">{t("profile.jumpNone")}</option>
+          <option value="">{inheritedJump ? t("profile.fromGroup", { value: inheritedJump.name }) : t("profile.jumpNone")}</option>
           {#each jumpOptions as p (p.id)}
             <option value={p.id}>{p.name} ({p.username}@{p.host})</option>
           {/each}
@@ -1648,7 +1734,7 @@
       </div>
     {/if}
 
-    {#if isSsh}
+    {#if isSsh && !loginFrom}
 
       <div class="col-span-6">
         <span class="label" id="pf-auth">{t("profile.auth")}</span>
@@ -2158,7 +2244,7 @@
               type="number"
               min="0"
               max="3600"
-              placeholder="30"
+              placeholder={String(inheritedKeepalive ?? 30)}
               bind:value={f.keepaliveSecs}
               aria-invalid={!!err("keepaliveSecs")}
               aria-describedby={err("keepaliveSecs") ? "pf-keepalive-err pf-keepalive-help" : "pf-keepalive-help"}
@@ -2250,6 +2336,25 @@
             </label>
           </div>
         {/if}
+        {#if isSsh || isFileProto}
+          <div>
+            <label class="label" for="pf-max-transfers">{t("profile.maxTransfers")}</label>
+            <input
+              id="pf-max-transfers"
+              class="field w-36 font-mono text-xs"
+              dir="ltr"
+              type="number"
+              min="1"
+              max="10"
+              placeholder={String(settings.transferParallel)}
+              bind:value={f.maxTransfers}
+              aria-invalid={!!err("maxTransfers")}
+              aria-describedby={err("maxTransfers") ? "pf-max-transfers-err pf-max-transfers-help" : "pf-max-transfers-help"}
+            />
+            {#if err("maxTransfers")}<p id="pf-max-transfers-err" class="field-error" role="alert">{err("maxTransfers")}</p>{/if}
+            <p id="pf-max-transfers-help" class="help">{t("profile.maxTransfersHelp")}</p>
+          </div>
+        {/if}
       </div>
     </details>
   </form>
@@ -2262,3 +2367,14 @@
     <button type="submit" form="profile-form" class="btn btn-primary" disabled={busy}>{t("common.save")}</button>
   {/snippet}
 </Modal>
+
+{#if identityEditor}
+  <IdentityDialog
+    identity={identityEditor}
+    onsaved={(i) => link(i.id)}
+    ondeleted={(id) => {
+      if (f.identityId === id) f.identityId = "";
+    }}
+    onclose={() => (identityEditor = null)}
+  />
+{/if}

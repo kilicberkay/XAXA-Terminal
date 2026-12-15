@@ -144,5 +144,9 @@
   "sidebar.actions": "Actions…",
   "sidebar.searchHint": "Filtrer par nom, utilisateur, hôte, groupe ou tag",
   "sidebar.loadFailed": "Impossible de charger les sessions enregistrées.",
-  "sidebar.rowHelpSerial": "{name} — double-clic ou Entrée : terminal Serial"
+  "sidebar.rowHelpSerial": "{name} — double-clic ou Entrée : terminal Serial",
+  "sidebar.groupDefaults": "Valeurs par défaut du groupe…",
+  "sidebar.groupDefaultsTitle": "Valeurs par défaut de {name}",
+  "sidebar.groupDefaultsHelp": "Les sessions de ce groupe et de ses sous-groupes utilisent ces valeurs quand le champ est vide.",
+  "sidebar.groupDefaultsSaved": "Valeurs par défaut de {name} enregistrées"
 }

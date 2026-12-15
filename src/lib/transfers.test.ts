@@ -298,6 +298,23 @@ describe("parallelism and speed limit (settings)", () => {
     expect(m.transfers.map((t) => t.status)).toEqual(["running", "running", "running"]);
   });
 
+  it("a profile's maxTransfers caps its own connection; other connections keep the setting", async () => {
+    const { app } = await import("./app.svelte");
+    const base = { name: "srv", group: null, host: "192.0.2.10", port: 22, username: "u", auth: "password" as const, keyPath: null, jumpProfileId: null, hasSecret: false };
+    app.profiles = [{ ...base, id: "p1", maxTransfers: 1 }, { ...base, id: "p2" }];
+    app.connections = { c1: { label: "a", profileId: "p1", status: "connected" }, c2: { label: "b", profileId: "p2", status: "connected" } };
+    settings.transferParallel = 2;
+    for (const n of ["1", "2"]) m.enqueue(up(n));
+    for (const n of ["3", "4"]) m.enqueue(up(n, "c2"));
+    await settle();
+    expect(m.transfers.map((t) => t.status)).toEqual(["running", "queued", "running", "running"]);
+    // A cap above the setting is allowed too
+    app.profiles[0].maxTransfers = 4;
+    jobs.get(byName("3").id)!.resolve();
+    await settle();
+    expect(byName("2").status).toBe("running");
+  });
+
   it("a changed speed limit is sent in bytes/s; the unlimited default is not sent on startup", async () => {
     await settle();
     expect(io.of("transfer_set_limits")).toEqual([]);

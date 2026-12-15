@@ -279,5 +279,6 @@
   "err.vnc.clipboardLimit": "Papan klip VNC dibatasi hingga 2 MiB",
   "err.vnc.clipboardEncoding": "Teks ini tidak dapat dikirim sebagai Latin-1. Coba ketik isi papan klip.",
   "err.scp.error": "Kesalahan SCP: {error}",
-  "err.http.connection": "Koneksi ke server gagal atau terputus: {error}"
+  "err.http.connection": "Koneksi ke server gagal atau terputus: {error}",
+  "err.profile.maxTransfers": "Transfer bersamaan harus antara 1 dan 10"
 }

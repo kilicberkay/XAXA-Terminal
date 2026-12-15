@@ -146,6 +146,10 @@ export interface Profile {
   wolMac?: string | null;
   /** Auto-respond (Expect) rules run on terminal output */
   expectRules?: ExpectRule[];
+  /** Linked saved identity: its login replaces this profile's when connecting (the profile keeps a copy) */
+  identityId?: string | null;
+  /** At most this many transfers at once on this server (1–10); empty = the app setting */
+  maxTransfers?: number | null;
   /** Whether a password/passphrase is saved in the vault (the value itself never reaches the frontend) */
   hasSecret: boolean;
   /** Whether a TOTP (2FA) secret is saved in the vault */
@@ -154,6 +158,32 @@ export interface Profile {
   hasProxySecret?: boolean;
   /** Whether an encrypted SSH private key is stored directly in the vault */
   hasEmbeddedKey?: boolean;
+}
+
+/** A saved login that profiles link instead of copying it */
+export interface Identity {
+  /** Empty: a new identity */
+  id: string;
+  name: string;
+  username: string;
+  auth: AuthMethod;
+  keyPath?: string | null;
+  certPath?: string | null;
+  /** Whether its password/passphrase is saved in the vault (never sent to the frontend) */
+  hasSecret?: boolean;
+}
+
+/** What the profiles of a group (and its subgroups) use when they leave the field empty; the nearest group wins */
+export interface GroupDefaults {
+  username?: string | null;
+  identityId?: string | null;
+  jumpProfileId?: string | null;
+  keepaliveSecs?: number | null;
+}
+
+export interface Credentials {
+  identities: Identity[];
+  groupDefaults: Record<string, GroupDefaults>;
 }
 
 /** "Log sessions automatically": the backend creates the file before the shell's first output */
@@ -917,6 +947,16 @@ export const api = {
   profileDelete: (id: string) => invoke<void>("profile_delete", { id }),
   /** Brings a deleted profile back from the trash with its secrets */
   profileRestore: (id: string) => invoke<Profile>("profile_restore", { id }),
+  credentialsList: () => invoke<Credentials>("credentials_list"),
+  /** `secret`: undefined keeps the saved password, "" deletes it */
+  identitySave: (identity: Omit<Identity, "hasSecret">, secret?: string) =>
+    invoke<Identity>("identity_save", { identity, secret: secret ?? null }),
+  /** The profiles using it keep its login and password as their own */
+  identityDelete: (id: string) => invoke<void>("identity_delete", { id }),
+  /** Empty defaults remove the group's entry */
+  groupDefaultsSet: (group: string, defaults: GroupDefaults) => invoke<void>("group_defaults_set", { group, defaults }),
+  /** After a group rename (`to` = new path) or removal (`to` = "") */
+  groupDefaultsMove: (from: string, to: string) => invoke<void>("group_defaults_move", { from, to }),
   /** Ids of deleted profiles still in the trash (restorable) */
   profileTrashIds: () => invoke<string[]>("profile_trash_ids"),
   trashEmpty: () => invoke<void>("trash_empty"),

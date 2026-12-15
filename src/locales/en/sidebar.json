@@ -137,5 +137,9 @@
   "sidebar.actions": "Actions…",
   "sidebar.searchHint": "Filter by name, user, host, group, or tag",
   "sidebar.loadFailed": "Saved sessions could not be loaded.",
-  "sidebar.rowHelpSerial": "{name} — double-click or Enter: Serial terminal"
+  "sidebar.rowHelpSerial": "{name} — double-click or Enter: Serial terminal",
+  "sidebar.groupDefaults": "Group defaults…",
+  "sidebar.groupDefaultsTitle": "Defaults for {name}",
+  "sidebar.groupDefaultsHelp": "Sessions in this group and its subgroups use these values when they leave the field empty.",
+  "sidebar.groupDefaultsSaved": "Defaults saved for {name}"
 }

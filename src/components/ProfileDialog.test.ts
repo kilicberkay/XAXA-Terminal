@@ -1582,3 +1582,114 @@ describe("ProfileDialog — RDP settings & .rdp import/export", () => {
   });
 });
 
+
+describe("ProfileDialog — linked identity, group defaults, transfer limit", () => {
+  const ident = { id: "i1", name: "ops", username: "ops", auth: "key" as const, keyPath: "/home/test/.ssh/ops", certPath: null, hasSecret: true };
+  let credentials: typeof import("../lib/credentials.svelte");
+  beforeEach(async () => {
+    credentials = await import("../lib/credentials.svelte");
+    credentials.setCredentials({ identities: [ident], groupDefaults: {} });
+  });
+  afterEach(() => credentials.setCredentials(null));
+
+  it("linking copies the identity's login and hides the own login fields; unlinking keeps the copy", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    expect(screen.getByLabelText(/^Save password to vault/)).toBeTruthy();
+    await fireEvent.change(screen.getByLabelText("Identity"), { target: { value: "i1" } });
+    expect(field("Username").value).toBe("ops");
+    expect(field("Username").disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Private key" })).toBeNull();
+    expect(screen.queryByLabelText(/^Save (password|key passphrase) to vault/)).toBeNull();
+    await submit();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({
+      identityId: "i1",
+      username: "ops",
+      auth: "key",
+      keyPath: "/home/test/.ssh/ops",
+    });
+
+    cleanup();
+    credentials.setCredentials({ identities: [ident], groupDefaults: {} }); // the save reloaded an empty list
+    render(ProfileDialog, { profile: prof({ id: "p1", identityId: "i1", username: "ops", auth: "key", keyPath: "/home/test/.ssh/ops" }), onclose: vi.fn() });
+    await fireEvent.click(btn("Unlink"));
+    expect(field("Username").disabled).toBe(false);
+    await submit();
+    const saved = api.argsOf("profile_save")[1].profile as Record<string, unknown>;
+    expect(saved).toMatchObject({ username: "ops", auth: "key", keyPath: "/home/test/.ssh/ops" });
+    expect(saved.identityId).toBeUndefined();
+  });
+
+  it("New identity starts from the session's login, saves it with its password and links it", async () => {
+    api = mockApi({
+      profile_save: () => savedProfile,
+      profiles_list: () => [savedProfile],
+      identity_save: (a) => ({ ...(a.identity as object), id: "i2", hasSecret: true }),
+      credentials_list: () => ({ identities: [ident, { ...ident, id: "i2", name: "deploy", username: "deploy" }], groupDefaults: {} }),
+    });
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await fireEvent.click(btn("New identity"));
+    const dlg = screen.getByRole("dialog", { name: "New identity" });
+    expect((within(dlg).getByLabelText("Username") as HTMLInputElement).value).toBe("deploy");
+    await fireEvent.input(within(dlg).getByLabelText("Password"), { target: { value: "fake-pass" } });
+    await fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    await flush();
+    expect(api.argsOf("identity_save")[0]).toEqual({
+      identity: { id: "", name: "deploy", username: "deploy", auth: "password", keyPath: null, certPath: null },
+      secret: "fake-pass",
+    });
+    expect((screen.getByLabelText("Identity") as HTMLSelectElement).value).toBe("i2");
+  });
+
+  it("deleting a linked identity asks first and names how many sessions keep a copy", async () => {
+    app.profiles = [prof({ id: "p1", identityId: "i1" }), prof({ id: "p2" })];
+    render(ProfileDialog, { profile: app.profiles[0], onclose: vi.fn() });
+    await fireEvent.click(btn("Edit"));
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Edit identity" })).getByRole("button", { name: "Delete" }));
+    const confirm = screen.getByRole("dialog", { name: "Delete identity" });
+    expect(confirm.textContent).toContain("Sessions using “ops”: 1");
+    expect(api.called("identity_delete")).toBe(false);
+    await fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
+    await flush();
+    expect(api.argsOf("identity_delete")).toEqual([{ id: "i1" }]);
+  });
+
+  it("group defaults show as placeholders and let the username stay empty", async () => {
+    app.profiles = [prof({ id: "j", name: "bastion" })];
+    credentials.setCredentials({ identities: [ident], groupDefaults: { prod: { username: "deploy", jumpProfileId: "j", keepaliveSecs: 60 } } });
+    render(ProfileDialog, { profile: null, draft: { group: "prod/web" }, onclose: vi.fn() });
+    await type("Name", "Web");
+    await type("Host", "192.0.2.10");
+    expect(field("Username").placeholder).toBe("deploy");
+    expect(field(/KeepAlive/).placeholder).toBe("60");
+    expect(within(screen.getByLabelText("Jump host (ProxyJump)")).getByRole("option", { name: "From group: bastion" })).toBeTruthy();
+    await submit();
+    expect(screen.queryByText("Username is required")).toBeNull();
+    expect(api.argsOf("profile_save")[0].profile).toMatchObject({ username: "", jumpProfileId: null, keepaliveSecs: null });
+  });
+
+  it("a group identity supplies the login of a session with an empty username", async () => {
+    credentials.setCredentials({ identities: [ident], groupDefaults: { prod: { identityId: "i1" } } });
+    render(ProfileDialog, { profile: null, draft: { group: "prod" }, onclose: vi.fn() });
+    expect(field("Username").placeholder).toBe("ops");
+    expect((within(screen.getByLabelText("Identity")).getAllByRole("option")[0] as HTMLOptionElement).textContent).toBe("From group: ops");
+    expect(screen.queryByRole("button", { name: "Private key" })).toBeNull();
+    await type("Username", "alice");
+    expect(btn("Private key")).toBeTruthy();
+  });
+
+  it.each([
+    ["", undefined, true],
+    ["3", 3, true],
+    ["11", undefined, false],
+  ])("simultaneous transfers %j → saved %s", async (value, expected, ok) => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await type("Simultaneous transfers", value);
+    await submit();
+    expect(api.called("profile_save")).toBe(ok);
+    if (ok) expect((api.argsOf("profile_save")[0].profile as Record<string, unknown>).maxTransfers).toBe(expected);
+    else expect(screen.getByText("Enter a whole number between 1 and 10.")).toBeTruthy();
+  });
+});

@@ -165,5 +165,9 @@
   "sidebar.actions": "الإجراءات…",
   "sidebar.searchHint": "تصفية حسب الاسم أو المستخدم أو المضيف أو المجموعة أو الوسم",
   "sidebar.loadFailed": "تعذّر تحميل الجلسات المحفوظة.",
-  "sidebar.rowHelpSerial": "{name} — نقر مزدوج أو Enter: طرفية Serial"
+  "sidebar.rowHelpSerial": "{name} — نقر مزدوج أو Enter: طرفية Serial",
+  "sidebar.groupDefaults": "الإعدادات الافتراضية للمجموعة…",
+  "sidebar.groupDefaultsTitle": "الإعدادات الافتراضية لـ {name}",
+  "sidebar.groupDefaultsHelp": "تستخدم الجلسات في هذه المجموعة ومجموعاتها الفرعية هذه القيم عندما يُترك الحقل فارغًا.",
+  "sidebar.groupDefaultsSaved": "تم حفظ الإعدادات الافتراضية لـ {name}"
 }
