@@ -46,5 +46,30 @@
   "status.multiExecOffShort": "Desactivar",
   "status.broadcastAllShort": "Todos",
   "status.broadcastNoneShort": "Ninguno",
-  "status.clipboard": "Historial del portapapeles"
+  "status.clipboard": "Historial del portapapeles",
+  "status.agent.blocked": "Esperando",
+  "status.agent.working": "Trabajando",
+  "status.agent.done": "Terminado",
+  "status.agent.error": "Error",
+  "status.agent.idle": "Inactivo",
+  "status.agentKind.permission": "Pide aprobación",
+  "status.agentKind.question": "Tiene una duda",
+  "status.agentKind.auth": "Pide sesión",
+  "status.agentSource.bell": "por campana",
+  "status.agentSource.osc9": "por OSC 9",
+  "status.agentSource.osc777": "por OSC 777",
+  "status.agentSource.command": "comando largo",
+  "status.agentsWaiting": {
+    "other": "{count} esperando"
+  },
+  "status.agentsWorking": {
+    "other": "{count} trabajando"
+  },
+  "status.agentsError": {
+    "one": "{count} error",
+    "many": "{count} de errores",
+    "other": "{count} errores"
+  },
+  "status.nextWaiting": "Ir al siguiente agente en espera",
+  "status.nextError": "Ir al siguiente agente con error"
 }

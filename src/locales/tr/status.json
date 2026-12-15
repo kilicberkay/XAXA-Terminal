@@ -38,5 +38,28 @@
   "status.multiExecOffShort": "Kapat",
   "status.broadcastAllShort": "Tümü",
   "status.broadcastNoneShort": "Hiçbiri",
-  "status.clipboard": "Pano geçmişi"
+  "status.clipboard": "Pano geçmişi",
+  "status.agent.blocked": "Bekliyor",
+  "status.agent.working": "Çalışıyor",
+  "status.agent.done": "Bitti",
+  "status.agent.error": "Hata",
+  "status.agent.idle": "Boşta",
+  "status.agentKind.permission": "Onay bekliyor",
+  "status.agentKind.question": "Soru soruyor",
+  "status.agentKind.auth": "Giriş bekliyor",
+  "status.agentSource.bell": "zil sinyalinden",
+  "status.agentSource.osc9": "OSC 9'dan",
+  "status.agentSource.osc777": "OSC 777'den",
+  "status.agentSource.command": "uzun komut",
+  "status.agentsWaiting": {
+    "other": "{count} bekliyor"
+  },
+  "status.agentsWorking": {
+    "other": "{count} çalışıyor"
+  },
+  "status.agentsError": {
+    "other": "{count} hata"
+  },
+  "status.nextWaiting": "Sıradaki bekleyene git",
+  "status.nextError": "Sıradaki hatalıya git"
 }

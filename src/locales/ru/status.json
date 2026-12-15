@@ -50,5 +50,37 @@
   "status.multiExecOffShort": "Выключить",
   "status.broadcastAllShort": "Все",
   "status.broadcastNoneShort": "Ни одного",
-  "status.clipboard": "История буфера обмена"
+  "status.clipboard": "История буфера обмена",
+  "status.agent.blocked": "Ждёт",
+  "status.agent.working": "Работает",
+  "status.agent.done": "Готово",
+  "status.agent.error": "Ошибка",
+  "status.agent.idle": "Простаивает",
+  "status.agentKind.permission": "Ждёт одобрения",
+  "status.agentKind.question": "Есть вопрос",
+  "status.agentKind.auth": "Ждёт входа",
+  "status.agentSource.bell": "по звонку",
+  "status.agentSource.osc9": "по OSC 9",
+  "status.agentSource.osc777": "по OSC 777",
+  "status.agentSource.command": "долгая команда",
+  "status.agentsWaiting": {
+    "one": "{count} ждёт",
+    "few": "{count} ждут",
+    "many": "{count} ждут",
+    "other": "{count} ждут"
+  },
+  "status.agentsWorking": {
+    "one": "{count} работает",
+    "few": "{count} работают",
+    "many": "{count} работают",
+    "other": "{count} работают"
+  },
+  "status.agentsError": {
+    "one": "{count} ошибка",
+    "few": "{count} ошибки",
+    "many": "{count} ошибок",
+    "other": "{count} ошибки"
+  },
+  "status.nextWaiting": "К следующему ждущему агенту",
+  "status.nextError": "К следующему агенту с ошибкой"
 }

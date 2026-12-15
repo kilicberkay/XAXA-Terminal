@@ -42,5 +42,29 @@
   "status.multiExecOffShort": "Turn off",
   "status.broadcastAllShort": "All",
   "status.broadcastNoneShort": "None",
-  "status.clipboard": "Clipboard history"
+  "status.clipboard": "Clipboard history",
+  "status.agent.blocked": "Waiting",
+  "status.agent.working": "Working",
+  "status.agent.done": "Done",
+  "status.agent.error": "Error",
+  "status.agent.idle": "Idle",
+  "status.agentKind.permission": "Needs approval",
+  "status.agentKind.question": "Has a question",
+  "status.agentKind.auth": "Needs sign-in",
+  "status.agentSource.bell": "from the bell",
+  "status.agentSource.osc9": "from OSC 9",
+  "status.agentSource.osc777": "from OSC 777",
+  "status.agentSource.command": "long command",
+  "status.agentsWaiting": {
+    "other": "{count} waiting"
+  },
+  "status.agentsWorking": {
+    "other": "{count} working"
+  },
+  "status.agentsError": {
+    "one": "{count} error",
+    "other": "{count} errors"
+  },
+  "status.nextWaiting": "Go to the next waiting agent",
+  "status.nextError": "Go to the next agent with an error"
 }

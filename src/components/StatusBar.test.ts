@@ -17,6 +17,10 @@ vi.hoisted(() => {
   })) as typeof window.matchMedia;
 });
 
+// The agent navigation itself lives in app.svelte (and has its own tests)
+const focusNextAgent = vi.hoisted(() => vi.fn(() => true));
+vi.mock("../lib/app.svelte", async (orig) => ({ ...(await orig<typeof import("../lib/app.svelte")>()), focusNextAgent }));
+
 import { version } from "../../package.json";
 import { app, type Pane, type Tab } from "../lib/app.svelte";
 import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
@@ -149,6 +153,34 @@ describe("StatusBar", () => {
     ];
     await tick();
     expect(screen.getByTitle("Open connections").textContent?.trim()).toBe("4 connections");
+  });
+
+  it("agent counters show only non-zero states; waiting and error jump to the next agent", async () => {
+    const agent = (state: "blocked" | "working" | "error" | "done") => ({ app: "claude", state, since: 0, source: "osc7501" as const });
+    render(StatusBar);
+    expect(document.querySelector("[data-agent-state]")).toBeNull();
+    app.tabs = [
+      tab("t1", [pane({ agent: agent("blocked") }), pane({ agent: agent("working") }), pane({ agent: agent("done") })]),
+      tab("t2", [pane({ agent: agent("blocked") }), pane({ agent: agent("working") }), pane({})]),
+    ];
+    await tick();
+    const waiting = screen.getByRole("button", { name: "2 waiting · Go to the next waiting agent" });
+    expect(waiting.querySelector(":scope > [aria-hidden]")!.textContent).toBe("2 waiting");
+    expect(screen.getByText("2 working", { selector: "[aria-hidden]" })).not.toBeNull();
+    // Working is information only; done and error at zero show nothing
+    expect(screen.queryByRole("button", { name: /working/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /error/ })).toBeNull();
+    expect(document.querySelector('[data-agent-state="done"]')).toBeNull();
+    // The status bar keeps its dots still
+    expect(document.querySelector(".halo, .spin")).toBeNull();
+    await fireEvent.click(waiting);
+    expect(focusNextAgent).toHaveBeenLastCalledWith("blocked");
+
+    app.tabs[1].panes[2].agent = agent("error");
+    await tick();
+    await fireEvent.click(screen.getByRole("button", { name: "1 error · Go to the next agent with an error" }));
+    expect(focusNextAgent).toHaveBeenLastCalledWith("error");
+    expectAccessibleNames(document.querySelector("footer")!);
   });
 
   it("shows no notice while multi-exec is off", () => {

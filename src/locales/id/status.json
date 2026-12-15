@@ -38,5 +38,28 @@
   "status.multiExecOffShort": "Matikan",
   "status.broadcastAllShort": "Semua",
   "status.broadcastNoneShort": "Tidak ada",
-  "status.clipboard": "Riwayat papan klip"
+  "status.clipboard": "Riwayat papan klip",
+  "status.agent.blocked": "Menunggu",
+  "status.agent.working": "Bekerja",
+  "status.agent.done": "Selesai",
+  "status.agent.error": "Galat",
+  "status.agent.idle": "Siaga",
+  "status.agentKind.permission": "Perlu izin",
+  "status.agentKind.question": "Ada pertanyaan",
+  "status.agentKind.auth": "Perlu masuk",
+  "status.agentSource.bell": "dari bel",
+  "status.agentSource.osc9": "dari OSC 9",
+  "status.agentSource.osc777": "dari OSC 777",
+  "status.agentSource.command": "perintah lama",
+  "status.agentsWaiting": {
+    "other": "{count} menunggu"
+  },
+  "status.agentsWorking": {
+    "other": "{count} bekerja"
+  },
+  "status.agentsError": {
+    "other": "{count} galat"
+  },
+  "status.nextWaiting": "Ke agen menunggu berikutnya",
+  "status.nextError": "Ke agen galat berikutnya"
 }

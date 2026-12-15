@@ -293,6 +293,34 @@ describe("TabBar — toolbar buttons", () => {
     expect(tabGroup("web-1").querySelector("[data-bell-dot]")).toBeNull();
   });
 
+  it("an agent dot replaces the bell and connection dots; idle agents and the steady bell keep theirs", async () => {
+    app.tabs[1].bell = true;
+    app.tabs[1].panes = [pane(), pane()];
+    render(TabBar);
+    const web = () => tabGroup("web-1");
+    const agentDot = () => web().querySelector("[data-agent-state]");
+    // No agent: steady bell dot (pulse is only for waiting agents) and the SSH connection dot
+    expect(web().querySelector("[data-bell-dot]")!.classList.contains("animate-pulse")).toBe(false);
+    expect(web().querySelector('[title="connected"]')).not.toBeNull();
+    expect(agentDot()).toBeNull();
+
+    app.tabs[1].panes[0].agent = { app: "claude", state: "idle", since: 0, source: "osc7501" };
+    await tick();
+    expect(agentDot()).toBeNull();
+    expect(web().querySelector("[data-bell-dot]")).not.toBeNull();
+    expect(web().querySelector('[title="connected"]')).not.toBeNull();
+
+    // The most urgent pane wins: waiting over working
+    app.tabs[1].panes[0].agent = { app: "claude", state: "working", since: 0, source: "osc7501" };
+    app.tabs[1].panes[1].agent = { app: "codex", state: "blocked", kind: "question", since: 0, source: "osc7501" };
+    await tick();
+    expect(agentDot()!.getAttribute("data-agent-state")).toBe("blocked");
+    expect(agentDot()!.querySelector("svg")!.getAttribute("width")).toBe("8");
+    expect(tabButton("web-1").textContent).toContain("Waiting · Has a question");
+    expect(web().querySelector("[data-bell-dot]")).toBeNull();
+    expect(web().querySelector('[title="connected"]')).toBeNull();
+  });
+
   it("double-clicking empty space opens a new local terminal", async () => {
     const { container } = render(TabBar);
     const spacer = container.querySelector("[data-tab-spacer]")!;
