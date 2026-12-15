@@ -933,12 +933,15 @@ async fn chunk_upload(
         file.read_exact(&mut data)
             .await
             .map_err(crate::sftp::io_err)?;
-        // The global speed limit, a chunk at a time; cancel drops this future.
-        limit
-            .take(size as usize, &std::sync::atomic::AtomicU8::new(RUN))
-            .await?;
-        let dog = Watchdog::new();
+        // The global speed limit, in pieces: one reservation for the whole chunk would hold back every other transfer
+        // (and trip their stall guards) until it is paid off. Cancel drops this future.
         let pieces: Vec<_> = data.chunks(256 * 1024).map(|c| Ok(c.to_vec())).collect();
+        for piece in data.chunks(256 * 1024) {
+            limit
+                .take(piece.len(), &std::sync::atomic::AtomicU8::new(RUN))
+                .await?;
+        }
+        let dog = Watchdog::new();
         let request = conn
             .client
             .put(part(&format!("{number:05}")))

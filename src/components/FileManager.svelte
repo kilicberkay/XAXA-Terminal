@@ -92,14 +92,14 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
   import { onDestroy, onMount, untrack } from "svelte";
-  import { api, onDragOutFetch, type DragOutEntry, type FolderPolicy } from "../lib/api";
+  import { api, onDragOutEnd, onDragOutFetch, type DragOutEntry, type FolderPolicy } from "../lib/api";
   import { app, readStore, writeStore } from "../lib/app.svelte";
   import { fmtDate, locale, t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
   import { settings } from "../lib/settings.svelte";
 
   import { errorText, failuresText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
-  import { enqueue, mirrorBlocked, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
+  import { cancelTransfer, enqueue, mirrorBlocked, transfers, type Transfer, type TransferDirection } from "../lib/transfers.svelte";
   import ExternalEditList from "./fm/ExternalEditList.svelte";
   import FilePane from "./fm/FilePane.svelte";
   import TransferList from "./fm/TransferList.svelte";
@@ -578,7 +578,7 @@
           ...(s.kind === "file" && s.size != null && { total: s.size }),
           ...(protocol === "webdav" && direction === "upload" && { etag: dst && d.name === s.name ? etags[dst.path] : "" }),
           protocol,
-          ...(isFtp ? { ftp: true, policy: inner ?? "overwrite" } : { policy: inner }),
+          policy: isFtp ? inner ?? "overwrite" : inner,
           ...(skipped > 0 && !batchJob && { skippedByPolicy: skipped }),
         },
         () => {
@@ -686,7 +686,7 @@
         id,
         items: entries.map((source) => {
           const { path, name } = source;
-          return { source, transfer: enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, protocol, ...(isFtp && { ftp: true }) }) };
+          return { source, transfer: enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, protocol }) };
         }),
       };
     } catch (e) {
@@ -772,7 +772,7 @@
       fetching.push({
         id,
         transfers: entries.map(({ path, name }) =>
-          enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, protocol, ...(isFtp && { ftp: true }) })),
+          enqueue({ connId, direction: "download", from: path, to: joinPath(dir, name), name, protocol })),
       });
     } catch (e) {
       toast(errorText(e), "error");
@@ -780,26 +780,46 @@
     }
   }
 
-  // Explorer reads the files while they download; a failed or cancelled download fails the reads still waiting
-  const failed = (t: Transfer) => t.status === "cancelled" || (t.status === "error" && t.retryAt === null);
+  // Explorer reads the files while they download; a failed, cancelled or paused download (a pause by the user or a
+  // dropped connection would leave Explorer waiting with no way out) fails the reads still waiting
+  const failed = (t: Transfer) => t.status === "cancelled" || t.status === "paused" || (t.status === "error" && t.retryAt === null);
   $effect(() => {
     const ended = fetching.filter((f) => f.transfers.some(failed) || f.transfers.every((t) => t.status === "done"));
     if (!ended.length) return;
     fetching = fetching.filter((f) => !ended.includes(f));
-    for (const f of ended) answerFetch(f.id, !f.transfers.some(failed));
+    for (const f of ended) {
+      const ok = !f.transfers.some(failed);
+      answerFetch(f.id, ok);
+      // The drop's cache folder goes with it: the other downloads would only fill it again
+      if (!ok) stopDownloads(f.transfers);
+    }
   });
+
+  const stopDownloads = (list: Transfer[]) => {
+    for (const t of list) if (t.status !== "done" && t.status !== "cancelled") void cancelTransfer(t.id);
+  };
+
+  /** The drop target let go of the drop (Explorer cancelled the copy): its downloads have nowhere to go */
+  function endDrop(id: string) {
+    dropped.delete(id);
+    const f = fetching.find((x) => x.id === id);
+    if (!f) return;
+    fetching = fetching.filter((x) => x !== f);
+    stopDownloads(f.transfers);
+  }
 
   onMount(() => {
     if (!virtualDrag) return;
-    let unlisten: (() => void) | undefined;
+    const unlisten: (() => void)[] = [];
     let gone = false;
-    onDragOutFetch((id) => void fetchDropped(id)).then(
-      (fn) => (gone ? fn() : (unlisten = fn)),
-      (e) => console.error("Failed to listen for drag-out-fetch:", e),
-    );
+    for (const listening of [onDragOutFetch((id) => void fetchDropped(id)), onDragOutEnd(endDrop)])
+      listening.then(
+        (fn) => (gone ? fn() : unlisten.push(fn)),
+        (e) => console.error("Failed to listen for drag-out events:", e),
+      );
     return () => {
       gone = true;
-      unlisten?.();
+      for (const fn of unlisten) fn();
       // Explorer would otherwise wait for these forever
       for (const id of dropped.keys()) answerFetch(id, false);
       for (const f of fetching) answerFetch(f.id, false);
@@ -1005,7 +1025,7 @@
           else await api.fsMkdir(row.to);
         } else {
           enqueue({ connId, protocol, direction: mirrorUpload ? "upload" : "download", from: row.from,
-            to: row.to, name: baseName(row.to), ftp: isFtp, ...(row.src?.kind === "file" && { total: row.src.size }),
+            to: row.to, name: baseName(row.to), ...(row.src?.kind === "file" && { total: row.src.size }),
             ...(mirrorUpload && protocol === "webdav" && { etag: row.etag }) }, refresh);
         }
       }

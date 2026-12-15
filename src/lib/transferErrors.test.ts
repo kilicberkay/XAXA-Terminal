@@ -138,7 +138,7 @@ describe("errorReport", () => {
   const base: Transfer = {
     id: "id1", connId: "c1", direction: "upload", from: "/local/dir", to: "/remote/dir", name: "dir", status: "error",
     done: 10, total: 100, current: "", error: null, startedAt: 1_700_000_000_000, finishedAt: 1_700_000_060_000,
-    resumedDone: 0, resume: false, ftp: true, rate: 0, attempt: 3, retryAt: null,
+    resumedDone: 0, resume: false, protocol: "ftp", rate: 0, attempt: 3, retryAt: null,
   };
 
   it("lists the job, the translated error and the raw code/reply", () => {
@@ -158,7 +158,7 @@ describe("errorReport", () => {
 
   it("lists failed items with their reasons", () => {
     const items = JSON.stringify([{ rel: "a/b.php", error: "err.fs.denied" }]);
-    const text = errorReport({ ...base, ftp: false, error: `err.sftp.skipped|${JSON.stringify({ count: 1, names: "b.php", items })}` });
+    const text = errorReport({ ...base, protocol: "sftp", error: `err.sftp.skipped|${JSON.stringify({ count: 1, names: "b.php", items })}` });
     expect(text).toContain("Protocol: sftp");
     expect(text).toContain("Failed items (1):\n  a/b.php: Access denied [err.fs.denied]");
     expect(text).not.toContain("Raw:");
