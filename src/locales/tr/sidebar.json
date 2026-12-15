@@ -151,9 +151,6 @@
   "sidebar.reason.permission": "onay",
   "sidebar.reason.question": "soru",
   "sidebar.reason.auth": "giriş",
-  "sidebar.plainTerminals": {
-    "other": "+{count} terminal"
-  },
   "sidebar.paneCount": {
     "other": "{count} bölme"
   },
@@ -172,5 +169,17 @@
   "sidebar.ahead": "{count} ileride",
   "sidebar.behind": "{count} geride",
   "sidebar.upstream": "upstream'e göre {counts}",
-  "sidebar.cwdHint": "Yerel terminaller, kabuk klasörünü bildirdiğinde (kabuk entegrasyonu) klasöre göre gruplanır."
+  "sidebar.cwdHint": "Yerel terminaller, kabuk klasörünü bildirdiğinde (kabuk entegrasyonu) klasöre göre gruplanır.",
+  "sidebar.showOnly": "Yalnızca bunu göster",
+  "sidebar.moveToProjectTab": "Proje sekmesine taşı",
+  "sidebar.moveToNewTab": "Yeni sekmeye taşı",
+  "sidebar.newTerminalIn": "{name} içinde yeni terminal",
+  "sidebar.startClaude": "Claude Code'u başlat",
+  "sidebar.sharesTab": "Diğer projelerle aynı sekmede",
+  "sidebar.separate": "Ayır",
+  "sidebar.separateTitle": "Her projenin terminallerini kendi sekmesine taşır; çalışan programlar çalışmaya devam eder",
+  "sidebar.dropBeside": "Bu terminalin yanına",
+  "sidebar.dropBelow": "Bu terminalin altına",
+  "sidebar.dropToProject": "{name} projesine",
+  "sidebar.dropNewTab": "Yeni bir sekmeye"
 }

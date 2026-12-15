@@ -165,11 +165,6 @@
   "sidebar.reason.permission": "accord",
   "sidebar.reason.question": "question",
   "sidebar.reason.auth": "connexion",
-  "sidebar.plainTerminals": {
-    "one": "+{count} terminal",
-    "many": "+{count} de terminaux",
-    "other": "+{count} terminaux"
-  },
   "sidebar.paneCount": {
     "one": "{count} volet",
     "many": "{count} de volets",
@@ -190,5 +185,17 @@
   "sidebar.ahead": "{count} en avance",
   "sidebar.behind": "{count} en retard",
   "sidebar.upstream": "{counts} par rapport à l'upstream",
-  "sidebar.cwdHint": "Les terminaux locaux sont regroupés par dossier dès que le shell le signale (intégration du shell)."
+  "sidebar.cwdHint": "Les terminaux locaux sont regroupés par dossier dès que le shell le signale (intégration du shell).",
+  "sidebar.showOnly": "Afficher uniquement celui-ci",
+  "sidebar.moveToProjectTab": "Déplacer vers l'onglet du projet",
+  "sidebar.moveToNewTab": "Déplacer vers un nouvel onglet",
+  "sidebar.newTerminalIn": "Nouveau terminal dans {name}",
+  "sidebar.startClaude": "Lancer Claude Code",
+  "sidebar.sharesTab": "Partage un onglet avec d'autres projets",
+  "sidebar.separate": "Séparer",
+  "sidebar.separateTitle": "Déplace les terminaux de chaque projet dans leur propre onglet ; les programmes en cours continuent de tourner",
+  "sidebar.dropBeside": "À côté de ce terminal",
+  "sidebar.dropBelow": "Sous ce terminal",
+  "sidebar.dropToProject": "Vers {name}",
+  "sidebar.dropNewTab": "Vers un nouvel onglet"
 }

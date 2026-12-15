@@ -151,9 +151,6 @@
   "sidebar.reason.permission": "批准",
   "sidebar.reason.question": "提问",
   "sidebar.reason.auth": "登录",
-  "sidebar.plainTerminals": {
-    "other": "+{count} 个终端"
-  },
   "sidebar.paneCount": {
     "other": "{count} 个窗格"
   },
@@ -172,5 +169,17 @@
   "sidebar.ahead": "领先 {count}",
   "sidebar.behind": "落后 {count}",
   "sidebar.upstream": "相对上游{counts}",
-  "sidebar.cwdHint": "shell 报告其文件夹后（shell 集成），本地终端将按文件夹分组。"
+  "sidebar.cwdHint": "shell 报告其文件夹后（shell 集成），本地终端将按文件夹分组。",
+  "sidebar.showOnly": "仅显示此终端",
+  "sidebar.moveToProjectTab": "移到项目标签页",
+  "sidebar.moveToNewTab": "移到新标签页",
+  "sidebar.newTerminalIn": "在 {name} 中新建终端",
+  "sidebar.startClaude": "启动 Claude Code",
+  "sidebar.sharesTab": "与其他项目共用一个标签页",
+  "sidebar.separate": "拆分",
+  "sidebar.separateTitle": "将每个项目的终端移到各自的标签页；正在运行的程序继续运行",
+  "sidebar.dropBeside": "放在此终端旁边",
+  "sidebar.dropBelow": "放在此终端下方",
+  "sidebar.dropToProject": "移到 {name}",
+  "sidebar.dropNewTab": "移到新标签页"
 }

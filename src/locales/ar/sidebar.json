@@ -186,9 +186,6 @@
   "sidebar.reason.permission": "موافقة",
   "sidebar.reason.question": "سؤال",
   "sidebar.reason.auth": "دخول",
-  "sidebar.plainTerminals": {
-    "other": "طرفيات أخرى: {count}"
-  },
   "sidebar.paneCount": {
     "other": "الأجزاء: {count}"
   },
@@ -207,5 +204,17 @@
   "sidebar.ahead": "متقدم بـ {count}",
   "sidebar.behind": "متأخر بـ {count}",
   "sidebar.upstream": "{counts} عن upstream",
-  "sidebar.cwdHint": "تُجمَّع الطرفيات المحلية حسب المجلد بمجرد أن تُبلغ الصدفة عنه (تكامل الصدفة)."
+  "sidebar.cwdHint": "تُجمَّع الطرفيات المحلية حسب المجلد بمجرد أن تُبلغ الصدفة عنه (تكامل الصدفة).",
+  "sidebar.showOnly": "إظهار هذه فقط",
+  "sidebar.moveToProjectTab": "نقل إلى علامة تبويب المشروع",
+  "sidebar.moveToNewTab": "نقل إلى علامة تبويب جديدة",
+  "sidebar.newTerminalIn": "طرفية جديدة في {name}",
+  "sidebar.startClaude": "تشغيل Claude Code",
+  "sidebar.sharesTab": "يتشارك علامة تبويب مع مشاريع أخرى",
+  "sidebar.separate": "فصل",
+  "sidebar.separateTitle": "ينقل طرفيات كل مشروع إلى علامة تبويب خاصة به؛ تستمر البرامج قيد التشغيل في العمل",
+  "sidebar.dropBeside": "بجانب هذه الطرفية",
+  "sidebar.dropBelow": "أسفل هذه الطرفية",
+  "sidebar.dropToProject": "إلى {name}",
+  "sidebar.dropNewTab": "إلى علامة تبويب جديدة"
 }

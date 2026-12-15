@@ -158,10 +158,6 @@
   "sidebar.reason.permission": "approval",
   "sidebar.reason.question": "question",
   "sidebar.reason.auth": "sign-in",
-  "sidebar.plainTerminals": {
-    "one": "+{count} terminal",
-    "other": "+{count} terminals"
-  },
   "sidebar.paneCount": {
     "one": "{count} pane",
     "other": "{count} panes"
@@ -181,5 +177,17 @@
   "sidebar.ahead": "{count} ahead",
   "sidebar.behind": "{count} behind",
   "sidebar.upstream": "{counts} upstream",
-  "sidebar.cwdHint": "Local terminals are grouped by folder once the shell reports it (shell integration)."
+  "sidebar.cwdHint": "Local terminals are grouped by folder once the shell reports it (shell integration).",
+  "sidebar.showOnly": "Show only this",
+  "sidebar.moveToProjectTab": "Move to project tab",
+  "sidebar.moveToNewTab": "Move to new tab",
+  "sidebar.newTerminalIn": "New terminal in {name}",
+  "sidebar.startClaude": "Start Claude Code",
+  "sidebar.sharesTab": "Shares a tab with other projects",
+  "sidebar.separate": "Separate",
+  "sidebar.separateTitle": "Move each project's terminals to a tab of its own; running programs keep running",
+  "sidebar.dropBeside": "Beside this terminal",
+  "sidebar.dropBelow": "Below this terminal",
+  "sidebar.dropToProject": "Into {name}",
+  "sidebar.dropNewTab": "Into a new tab"
 }
