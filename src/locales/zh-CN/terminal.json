@@ -115,5 +115,9 @@
   },
   "terminal.bellMany": {
     "other": "{count} 个标签页响铃"
+  },
+  "terminal.silenceBody": "已 {seconds} 秒无输出",
+  "terminal.watchMany": {
+    "other": "{count} 个标签页需要关注"
   }
 }

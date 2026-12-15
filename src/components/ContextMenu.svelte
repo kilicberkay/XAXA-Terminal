@@ -17,6 +17,8 @@
     swatch?: string;
     /** One choice of a set (e.g. the active tab): set on every item of the set, true on the selected one */
     checked?: boolean;
+    /** With checked: an on/off item (menuitemcheckbox) instead of one choice of a set */
+    toggle?: boolean;
   }
   /** Only long menus (e.g. the pane launcher with many hosts) get a filter field; short ones use type-ahead */
   const FILTER_MIN = 15;
@@ -164,7 +166,7 @@
     {#if item.sep && !filter.trim()}<div class="menu-sep" role="separator"></div>{/if}
     <button
       type="button"
-      role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+      role={item.checked === undefined ? "menuitem" : item.toggle ? "menuitemcheckbox" : "menuitemradio"}
       aria-checked={item.checked}
       class="menu-item {item.danger ? 'menu-item-danger' : ''}"
       disabled={item.disabled}

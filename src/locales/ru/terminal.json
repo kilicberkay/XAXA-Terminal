@@ -121,5 +121,9 @@
   },
   "terminal.bellMany": {
     "other": "Сигнал во вкладках: {count}"
+  },
+  "terminal.silenceBody": "Нет вывода {seconds} с",
+  "terminal.watchMany": {
+    "other": "Вкладки, требующие внимания: {count}"
   }
 }

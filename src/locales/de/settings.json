@@ -112,6 +112,8 @@
   "settings.notifyTransferHelp": "Benachrichtigt nach Abschluss einer Dateiübertragung im Hintergrund.",
   "settings.notifyBell": "Terminal-Glocke",
   "settings.notifyBellHelp": "Benachrichtigt bei Terminal-Glockensignalen im Hintergrund.",
+  "settings.bellFlash": "Taskleiste bei Glocke blinken lassen",
+  "settings.bellFlashHelp": "Lässt die Taskleistenschaltfläche blinken, wenn die Terminalglocke im Hintergrund ertönt. Ein Tab, der mehr als 5-mal in 2 s klingelt, bleibt stumm, bis er 10 s ruhig war.",
   "settings.notifyOsc": "Benachrichtigungen von Programmen",
   "settings.notifyOscHelp": "Eine Benachrichtigung anzeigen, wenn ein Programm in einem Hintergrund-Tab darum bittet (OSC 9 / OSC 777), z. B. ein KI-Agent, der auf Eingaben wartet. Der Text kommt vom Server; der Titel nennt den Tab.",
   "settings.lineHeight": "Zeilenhöhe",

@@ -168,6 +168,9 @@ pub struct ProfileInput {
     /// Record every terminal session of this profile to the log folder (SSH, Telnet; off by default)
     #[serde(default)]
     pub auto_log: bool,
+    /// SSH: install the folder-reporting (OSC 7) hook in every new shell so the file panel can follow it (off by default)
+    #[serde(default)]
+    pub follow_cwd: bool,
     /// Free-form labels for search and filtering (at most 20, each at most 32 characters)
     #[serde(default)]
     pub tags: Vec<String>,
@@ -992,6 +995,7 @@ mod tests {
             ftp_active: false,
             ftp_latin1: false,
             auto_log: false,
+            follow_cwd: false,
             tags: Vec::new(),
             notes: String::new(),
             serial: None,
@@ -1264,6 +1268,7 @@ mod tests {
             "compression",
             "conservativeSftp",
             "favorite",
+            "followCwd",
             "forwardAgent",
             "forwardX11",
             "forwardX11Trusted",
@@ -1306,7 +1311,7 @@ mod tests {
         // Old vaults without the X11 fields: forwarding stays off
         assert!(!p.forward_x11 && !p.forward_x11_trusted);
         // Vaults and backups written before autoLog existed load with it off.
-        assert!(!p.ftp_active && !p.auto_log);
+        assert!(!p.ftp_active && !p.auto_log && !p.follow_cwd);
 
         let mut extra = base.clone();
         extra["hasSecret"] = true.into();
@@ -1315,11 +1320,14 @@ mod tests {
         extra["forwardX11"] = true.into();
         extra["forwardX11Trusted"] = true.into();
         extra["autoLog"] = true.into();
+        extra["followCwd"] = true.into();
         let p: ProfileInput = serde_json::from_value(extra).unwrap();
         assert_eq!(p.jump_profile_id.as_deref(), Some("j"));
         assert!(p.ftp_active && p.auto_log);
         assert!(p.forward_x11 && p.forward_x11_trusted);
         assert_eq!(serde_json::to_value(&p).unwrap()["autoLog"], true);
+        assert!(p.follow_cwd);
+        assert_eq!(serde_json::to_value(&p).unwrap()["followCwd"], true);
 
         let mut old = base.clone();
         old.as_object_mut().unwrap().remove("jumpProfileId");

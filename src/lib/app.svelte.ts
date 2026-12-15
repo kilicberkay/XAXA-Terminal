@@ -1940,6 +1940,17 @@ export function enableCwdReport(tab: Tab): void {
   if (p?.termId) api.termWrite(p.termId, OSC7_HOOK).catch((e) => toast(errorText(e), "error"));
 }
 
+/**
+ * The profile's "Follow the terminal folder automatically" (SSH only): the hook goes into each new shell of the
+ * profile, before its startup command, unless the shell already reports its folder.
+ */
+export function autoCwdReport(tab: Tab, pane: Pane, termId: string): void {
+  const src = pane.source;
+  const profileId = src ? src.kind === "ssh" && src.profileId : tab.kind === "ssh" && tab.req?.profileId;
+  if (!profileId || pane.cwd || !app.profiles.find((p) => p.id === profileId)?.followCwd) return;
+  api.termWrite(termId, OSC7_HOOK).catch(() => {});
+}
+
 /** Switches the focused pane to the file panel's folder (only the focused pane, even with broadcast input on) */
 export function cdFocusedPane(tab: Tab, path: string): void {
   const p = focusedPane(tab);
@@ -2768,7 +2779,7 @@ export function handleDesktopClosed(kind: "vnc" | "rdp", { connId, reason }: Vnc
   for (const tab of app.tabs) if (tab.connId === connId) tab.lastError = reason ? errorText(reason) : null;
   if (!reason) return;
   const message = tr("session.labeledError", { label: connection.label, error: errorText(reason) });
-  toast(message, "error");
+  reportLost(connection.label, message);
   for (const tab of app.tabs) if (tab.connId === connId) noteTabError(tab.id, message);
 }
 

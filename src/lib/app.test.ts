@@ -2482,6 +2482,29 @@ describe("startup command", () => {
   });
 });
 
+describe("follow the terminal folder automatically", () => {
+  it("writes the hook into each new shell of an opted-in SSH profile, never into other or already reporting shells", async () => {
+    const on = prof("p1", { followCwd: true });
+    const off = prof("p2");
+    a.app.profiles = [on, off];
+    const t = await sshTab(on, "c1");
+    const pane = t.panes[0];
+    a.autoCwdReport(t, pane, "s1");
+    // A pane opened on another profile's connection follows that profile's choice
+    pane.source = { kind: "ssh", connId: "c2", profileId: "p2", title: "x" };
+    a.autoCwdReport(t, pane, "s2");
+    pane.source = { kind: "telnet", host: "192.0.2.1", port: 23, profileId: "p1", title: "x" };
+    a.autoCwdReport(t, pane, "s3");
+    pane.source = undefined;
+    a.setPaneCwd(pane, "/srv");
+    a.autoCwdReport(t, pane, "s4");
+    a.openLocal(null);
+    a.autoCwdReport(tab(), tab().panes[0], "s5");
+    await settle();
+    expect(a.io.of("term_write")).toEqual([{ termId: "s1", data: OSC7_HOOK }]);
+  });
+});
+
 describe("ssh-closed", () => {
   it("the connection is marked closed, toast with the reason; a repeated event is ignored", async () => {
     a.settings.autoReconnect = false;

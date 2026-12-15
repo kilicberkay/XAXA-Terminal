@@ -102,6 +102,8 @@ export interface Profile {
   ftpLatin1?: boolean;
   /** SSH/Telnet: record every terminal session to the log folder (Settings) */
   autoLog?: boolean;
+  /** SSH: install the folder-reporting (OSC 7) hook in every new shell so the file panel can follow it */
+  followCwd?: boolean;
   /** Free-form labels for search and the `tag:` filter (at most 20, each at most 32 characters, no commas) */
   tags?: string[];
   /** Free-form notes shown in the host tooltip (at most 2000 characters) */

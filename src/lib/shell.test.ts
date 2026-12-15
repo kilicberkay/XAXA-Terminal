@@ -109,6 +109,33 @@ describe("cdLine / unsafeForTerminal", () => {
     expect(OSC7_HOOK).toContain("return $r");
     expect(OSC7_HOOK).toContain("*__xaxa_osc7*) ;;");
   });
+
+  it("OSC7_HOOK: fish and POSIX shells split the line into the same eval arguments", () => {
+    // Reads the words after each `eval` the way POSIX shells and fish do: fish also unescapes \' and \\ inside '…'
+    const evalArgs = (line: string, fish: boolean) => {
+      const out: string[] = [];
+      for (let i = line.indexOf("eval "); i >= 0; i = line.indexOf("eval ", i)) {
+        let word = "";
+        let quoted = false;
+        for (i += 5; i < line.length && (quoted || !/[\s;\r]/.test(line[i])); i++) {
+          const c = line[i];
+          if (c === "'") quoted = !quoted;
+          else if (c === "\\" && (!quoted || (fish && /['\\]/.test(line[i + 1])))) word += line[++i];
+          else word += c;
+        }
+        out.push(word);
+      }
+      return out;
+    };
+    const posix = evalArgs(OSC7_HOOK, false);
+    expect(evalArgs(OSC7_HOOK, true)).toEqual(posix);
+    expect(posix).toHaveLength(2);
+    expect(OSC7_HOOK).toMatch(/^ \[ -n "\$FISH_VERSION" \] && eval '/);
+    expect(posix[0]).toBe(
+      'function __xaxa_osc7 --on-event fish_prompt; printf "\\e]7;file://%s%s\\a" $hostname (string escape --style=url -- $PWD); end',
+    );
+    expect(posix[1]).toMatch(/^__xaxa_osc7\(\)\{ local r=\$\?.*add-zsh-hook precmd __xaxa_osc7.*PROMPT_COMMAND=.*fi$/);
+  });
 });
 
 describe("extractRemotePath", () => {

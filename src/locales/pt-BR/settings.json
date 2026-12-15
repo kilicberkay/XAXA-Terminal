@@ -112,6 +112,8 @@
   "settings.notifyTransferHelp": "Notifica quando uma transferência termina em segundo plano.",
   "settings.notifyBell": "Sino do terminal",
   "settings.notifyBellHelp": "Notifica eventos de sino do terminal em segundo plano.",
+  "settings.bellFlash": "Piscar a barra de tarefas com o sino",
+  "settings.bellFlashHelp": "Faz o botão da barra de tarefas piscar quando o sino do terminal toca com a janela em segundo plano. Uma aba que toca mais de 5 vezes em 2 s fica muda até ficar 10 s em silêncio.",
   "settings.notifyOsc": "Notificações de programas",
   "settings.notifyOscHelp": "Mostrar uma notificação quando um programa em uma aba em segundo plano pedir (OSC 9 / OSC 777), por exemplo um agente de IA aguardando entrada. O texto vem do servidor; o título indica a aba.",
   "settings.lineHeight": "Altura da linha",

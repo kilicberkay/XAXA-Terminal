@@ -1,5 +1,6 @@
+import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
-import { app } from "./app.svelte";
+import { app, setTabBell, type Tab } from "./app.svelte";
 import { t as tr } from "./i18n.svelte";
 import { settings } from "./settings.svelte";
 
@@ -90,6 +91,125 @@ export function notifyBell(tabId: string, title: string, body: string): void {
   for (const [id, at] of lastBellAt) if (now - at >= BELL_COOLDOWN_MS) lastBellAt.delete(id);
   lastBellAt.set(tabId, now);
   sendBurst("bell", { title, body }, (count) => tr("terminal.bellMany", { count }));
+}
+
+const BELL_BURST = 5;
+const BELL_WINDOW_MS = 2_000;
+const BELL_QUIET_MS = 10_000;
+const bellRings = new Map<string, { at: number[]; mutedUntil: number }>();
+
+/**
+ * Whether a bell may sound / flash. Like Xshell: more than 5 bells within 2 s (`cat` of a binary) mute the tab until it
+ * has been quiet for 10 s; every bell while muted restarts that wait.
+ */
+export function bellAudible(tabId: string): boolean {
+  const now = Date.now();
+  for (const [id, r] of bellRings) if (now >= r.mutedUntil && now - (r.at.at(-1) ?? 0) >= BELL_WINDOW_MS) bellRings.delete(id);
+  let r = bellRings.get(tabId);
+  if (!r) bellRings.set(tabId, (r = { at: [], mutedUntil: 0 }));
+  if (now < r.mutedUntil) {
+    r.mutedUntil = now + BELL_QUIET_MS;
+    return false;
+  }
+  r.at = r.at.filter((at) => now - at < BELL_WINDOW_MS);
+  r.at.push(now);
+  if (r.at.length <= BELL_BURST) return true;
+  r.at = [];
+  r.mutedUntil = now + BELL_QUIET_MS;
+  return false;
+}
+
+/** Flashes the taskbar button when a bell rings while the window is in the background */
+export function flashOnBell(): void {
+  if (!settings.bellFlash || app.vault !== "unlocked" || inForeground()) return;
+  try {
+    void getCurrentWindow().requestUserAttention(UserAttentionType.Informational).catch(() => {});
+  } catch {
+    // no Tauri window (tests, browser preview)
+  }
+}
+
+// ---- Per-tab watches (tab menu): session only, never saved ----
+
+export type WatchKind = "activity" | "silence" | "command";
+interface Watch {
+  activity: boolean;
+  silence: boolean;
+  command: boolean;
+  /** Time of the last output while a silence timer is needed */
+  lastOut: number;
+  /** One timer per armed tab: output only moves lastOut, the timer re-checks it when it fires */
+  timer?: ReturnType<typeof setTimeout>;
+}
+export const SILENCE_MS = 30_000;
+const watches = new Map<string, Watch>();
+/** Tabs whose shell sent OSC 133 marks: "command finished" waits for the D mark there instead of silence */
+const integrated = new Set<string>();
+
+export const watching = (tabId: string, kind: WatchKind): boolean => !!watches.get(tabId)?.[kind];
+
+function dropIfIdle(tabId: string, w: Watch): void {
+  if (w.activity || w.silence || w.command) return;
+  clearTimeout(w.timer);
+  watches.delete(tabId);
+}
+
+export function toggleWatch(tabId: string, kind: WatchKind): void {
+  let w = watches.get(tabId);
+  if (!w) watches.set(tabId, (w = { activity: false, silence: false, command: false, lastOut: 0 }));
+  w[kind] = !w[kind];
+  dropIfIdle(tabId, w);
+}
+
+function alertTab(tab: Tab, body: string): void {
+  if (app.activeId !== tab.id) setTabBell(tab, true);
+  sendBurst("watch", { title: tab.title, body }, (count) => tr("terminal.watchMany", { count }));
+}
+
+/** Called for every output chunk: O(1) and no timer work unless the tab is armed */
+export function watchOutput(tab: Tab): void {
+  const w = watches.get(tab.id);
+  if (!w) return;
+  // Activity is one-shot and only counts while the user isn't looking at the tab
+  if (w.activity && !(document.hasFocus() && app.activeId === tab.id)) {
+    w.activity = false;
+    alertTab(tab, tr("tabs.activity"));
+  }
+  if (w.silence || (w.command && !integrated.has(tab.id))) {
+    w.lastOut = Date.now();
+    w.timer ??= setTimeout(() => silenceCheck(tab.id), SILENCE_MS);
+  }
+  dropIfIdle(tab.id, w);
+}
+
+function silenceCheck(tabId: string): void {
+  const w = watches.get(tabId);
+  if (!w) return;
+  w.timer = undefined;
+  const tab = app.tabs.find((x) => x.id === tabId);
+  if (!tab) return void watches.delete(tabId);
+  const left = w.lastOut + SILENCE_MS - Date.now();
+  if (left > 0) {
+    w.timer = setTimeout(() => silenceCheck(tabId), left);
+    return;
+  }
+  // Shells without OSC 133: a command counts as finished once its output stops
+  const command = w.command && !integrated.has(tabId);
+  if (!w.silence && !command) return;
+  if (command) w.command = false;
+  alertTab(tab, tr("terminal.silenceBody", { seconds: SILENCE_MS / 1000 }));
+  dropIfIdle(tabId, w);
+}
+
+/** OSC 133 mark; true if it ended a watched command (that notification replaces the long-command one) */
+export function watchCommandMark(tab: Tab, marker: string, exitCode: number | null): boolean {
+  integrated.add(tab.id);
+  const w = watches.get(tab.id);
+  if (marker !== "D" || !w?.command) return false;
+  w.command = false;
+  alertTab(tab, exitCode ? tr("terminal.commandFailed", { code: exitCode }) : tr("terminal.commandDone"));
+  dropIfIdle(tab.id, w);
+  return true;
 }
 
 export function notifyTransfer(title: string, body: string): void {

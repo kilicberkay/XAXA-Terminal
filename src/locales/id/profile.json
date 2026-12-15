@@ -131,6 +131,8 @@
   "profile.forwardX11TrustedHelpWin": "Sebagian besar server X di Windows hanya berfungsi dalam mode tepercaya. Aplikasi X jarak jauh dapat melihat jendela X lain dan clipboard bersama.",
   "profile.autoLog": "Catat sesi secara otomatis",
   "profile.autoLogHelp": "Setiap koneksi sesi ini direkam ke berkas baru di folder log (Pengaturan › Terminal). Log dapat berisi output sensitif dan disimpan tanpa enkripsi.",
+  "profile.followCwd": "Ikuti folder terminal secara otomatis",
+  "profile.followCwdHelp": "Setelah terhubung, mengetik perintah satu baris ke shell yang melaporkan foldernya (OSC 7), sehingga panel file mengikutinya. Untuk bash, zsh, dan fish; biarkan mati untuk perangkat tanpa shell biasa.",
   "profile.tags": "Tag",
   "profile.tagsPlaceholder": "web, prod",
   "profile.tagsHelp": "Enter atau koma menambahkan tag; cari dengan tag:nama.",

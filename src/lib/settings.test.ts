@@ -57,6 +57,7 @@ const DEFAULTS = {
   startMinimized: false,
   autoDownloadUpdates: false,
   notifyBell: false,
+  bellFlash: false,
   notifyOsc: false,
   notifyTransfer: true,
   notifyDisconnect: true,
@@ -141,6 +142,7 @@ describe("loading", () => {
       startMinimized: true,
       autoDownloadUpdates: true,
       notifyBell: true,
+      bellFlash: false,
       notifyOsc: true,
       notifyTransfer: false,
       notifyDisconnect: false,
@@ -167,6 +169,12 @@ describe("loading", () => {
       checklist: { palette: true, theme: false, hidden: true },
     };
     expect({ ...(await load(v)).settings }).toEqual(v);
+  });
+
+  it("bellFlash missing from older settings follows notifyBell; a saved choice wins", async () => {
+    expect((await load({ notifyBell: true })).settings.bellFlash).toBe(true);
+    expect((await load({ notifyBell: false })).settings.bellFlash).toBe(false);
+    expect((await load({ notifyBell: true, bellFlash: false })).settings.bellFlash).toBe(false);
   });
 
   it("unknown keys are dropped and not written back to disk", async () => {

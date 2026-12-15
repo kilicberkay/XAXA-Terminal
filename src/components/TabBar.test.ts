@@ -313,8 +313,8 @@ describe("TabBar — toolbar buttons", () => {
 
 describe("TabBar — tab menu", () => {
   const allLabels = () => screen.queryAllByRole("menuitem").map((b) => b.textContent?.trim());
-  // The color submenu closes every tab menu
-  const labels = () => allLabels().filter((l) => l !== "Color label");
+  // The color submenu closes every tab menu, the notify submenu every terminal tab menu
+  const labels = () => allLabels().filter((l) => l !== "Color label" && l !== "Notify me");
 
   it("context menu: close items depend on position and work", async () => {
     render(TabBar);
@@ -449,6 +449,30 @@ describe("TabBar — colors, restart and indicators", () => {
     await tick();
     expect(app.tabs[0].color).toBeNull();
     expect(tabGroup("bash").querySelector("[data-tab-color]")).toBeNull();
+  });
+
+  it("the notify submenu arms on/off watches for terminal tabs only", async () => {
+    const { toggleWatch, watching } = await import("../lib/notify");
+    render(TabBar);
+    await fireEvent.contextMenu(tabButton("SFTP: web-1"));
+    expect(labels()).not.toContain("Notify me");
+    await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+
+    await fireEvent.contextMenu(tabButton("bash"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Notify me" }));
+    const boxes = () => screen.getAllByRole("menuitemcheckbox");
+    expect(boxes().map((b) => [b.textContent?.trim(), b.getAttribute("aria-checked")])).toEqual([
+      ["On new output", "false"],
+      ["When output stops (30 s)", "false"],
+      ["When the command finishes", "false"],
+    ]);
+    await fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "When output stops (30 s)" }));
+    await tick();
+    expect(watching(app.tabs[0].id, "silence")).toBe(true);
+    await fireEvent.contextMenu(tabButton("bash"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Notify me" }));
+    expect(screen.getByRole("menuitemcheckbox", { name: "When output stops (30 s)" }).getAttribute("aria-checked")).toBe("true");
+    toggleWatch(app.tabs[0].id, "silence");
   });
 
   it("a local tab with an ended pane offers Restart; a live one does not", async () => {

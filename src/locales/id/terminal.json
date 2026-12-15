@@ -115,5 +115,9 @@
   },
   "terminal.bellMany": {
     "other": "Bel di {count} tab"
+  },
+  "terminal.silenceBody": "Tidak ada keluaran selama {seconds} dtk",
+  "terminal.watchMany": {
+    "other": "{count} tab perlu perhatian"
   }
 }
