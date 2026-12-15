@@ -2,14 +2,15 @@
 //!
 //! The drag starts at once with nothing downloaded. Explorer asks for the data only after the drop,
 //! on its own background thread (`IDataObjectAsyncCapability`). The data object lives in the MTA,
-//! so those calls run on COM worker threads and may wait for the download without blocking the UI
-//! thread, which only holds a proxy for `DoDragDrop`.
+//! so those calls run on COM worker threads and may wait for the listing and the downloads without
+//! blocking the UI thread, which only holds a proxy for `DoDragDrop`. Each file's contents are a
+//! stream that reads the download as it grows (`ReadStream`).
 
-use super::Item;
+use super::{Contents, Item, Listing};
 use std::{
-    iter::once,
+    ffi::c_void,
+    io::Read,
     mem::{ManuallyDrop, size_of},
-    os::windows::ffi::OsStrExt,
     sync::{
         Arc, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -21,17 +22,19 @@ use windows::{
         Foundation::{
             DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, DV_E_FORMATETC,
             DV_E_LINDEX, E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, ERROR_CANCELLED, FILETIME,
-            GlobalFree, OLE_E_ADVISENOTSUPPORTED, S_OK,
+            GlobalFree, OLE_E_ADVISENOTSUPPORTED, S_FALSE, S_OK, STG_E_ACCESSDENIED,
+            STG_E_INVALIDFUNCTION, STG_E_INVALIDPOINTER, STG_E_READFAULT,
         },
         Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL},
         System::{
             Com::{
                 COINIT_MULTITHREADED, CoIncrementMTAUsage, CoInitializeEx, CoUninitialize,
                 DATADIR_GET, DVASPECT_CONTENT, FORMATETC, IAdviseSink, IBindCtx, IDataObject,
-                IDataObject_Impl, IEnumFORMATETC, IEnumSTATDATA, IStream,
-                Marshal::CoMarshalInterThreadInterfaceInStream, STGM_READ, STGM_SHARE_DENY_WRITE,
-                STGMEDIUM, STGMEDIUM_0, StructuredStorage::CoGetInterfaceAndReleaseStream,
-                TYMED_HGLOBAL, TYMED_ISTREAM,
+                IDataObject_Impl, IEnumFORMATETC, IEnumSTATDATA, ISequentialStream_Impl, IStream,
+                IStream_Impl, LOCKTYPE, Marshal::CoMarshalInterThreadInterfaceInStream, STATFLAG,
+                STATSTG, STGC, STGM_READ, STGMEDIUM, STGMEDIUM_0, STGTY_STREAM, STREAM_SEEK,
+                STREAM_SEEK_CUR, STREAM_SEEK_END, STREAM_SEEK_SET,
+                StructuredStorage::CoGetInterfaceAndReleaseStream, TYMED_HGLOBAL, TYMED_ISTREAM,
             },
             DataExchange::RegisterClipboardFormatW,
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
@@ -45,14 +48,14 @@ use windows::{
             CFSTR_FILECONTENTS, CFSTR_FILEDESCRIPTORW, FD_ATTRIBUTES, FD_FILESIZE, FD_PROGRESSUI,
             FD_UNICODE, FD_WRITESTIME, FILEDESCRIPTORW, FILEGROUPDESCRIPTORW,
             IDataObjectAsyncCapability, IDataObjectAsyncCapability_Impl, SHCreateDataObject,
-            SHCreateStdEnumFmtEtc, SHCreateStreamOnFileEx,
+            SHCreateStdEnumFmtEtc,
         },
     },
-    core::{BOOL, Error, HRESULT, Interface, PCWSTR, Ref, Result, implement},
+    core::{BOOL, Error, HRESULT, Interface, Ref, Result, implement},
 };
 
-/// Waits for the download after the drop; `None` if it failed or was cancelled.
-pub type Fetch = Box<dyn Fn() -> Option<Vec<Item>> + Send + Sync>;
+/// Waits for the file manager's listing after the drop; `None` if it failed or the drop ended.
+pub type Fetch = Box<dyn Fn() -> Option<Listing> + Send + Sync>;
 /// Runs once the drop target has released the data object.
 pub type End = Box<dyn FnOnce() + Send>;
 
@@ -163,8 +166,8 @@ struct DataObject {
     fetch: Fetch,
     /// Behind a mutex only for `Sync`; taken once in `Drop`.
     end: Mutex<Option<End>>,
-    /// `None` until fetched; `Some(None)` when the download failed.
-    items: Mutex<Option<Option<Vec<Item>>>>,
+    /// `None` until fetched; `Some(None)` when the listing failed.
+    items: Mutex<Option<Option<Listing>>>,
     started: Arc<AtomicBool>,
     /// Keeps the formats the shell stores on the object (drop description, drag image…).
     inner: MtaDataObject,
@@ -180,8 +183,8 @@ impl Drop for DataObject {
 }
 
 impl DataObject {
-    fn with_items(&self, f: impl FnOnce(&[Item]) -> Result<STGMEDIUM>) -> Result<STGMEDIUM> {
-        // Before the drop (or for a synchronous target) waiting for the download would block a UI thread.
+    fn with_items(&self, f: impl FnOnce(&Listing) -> Result<STGMEDIUM>) -> Result<STGMEDIUM> {
+        // Before the drop (or for a synchronous target) waiting for the listing would block a UI thread.
         if !self.started.load(Ordering::SeqCst) {
             return Err(DV_E_FORMATETC.into());
         }
@@ -197,8 +200,8 @@ impl IDataObject_Impl for DataObject_Impl {
     fn GetData(&self, f: *const FORMATETC) -> Result<STGMEDIUM> {
         let f = unsafe { f.as_ref() }.ok_or_else(|| Error::from(E_INVALIDARG))?;
         match request(f) {
-            Some(Request::Descriptor) => self.with_items(descriptor),
-            Some(Request::Contents(index)) => self.with_items(|items| contents(items, index)),
+            Some(Request::Descriptor) => self.with_items(|listing| descriptor(&listing.items)),
+            Some(Request::Contents(index)) => self.with_items(|listing| contents(listing, index)),
             None => unsafe { self.inner.0.GetData(f) },
         }
     }
@@ -307,10 +310,12 @@ fn describe(item: &Item) -> Result<FILEDESCRIPTORW> {
     if item.dir {
         d.dwFileAttributes = FILE_ATTRIBUTE_DIRECTORY.0;
     } else {
-        flags |= FD_FILESIZE.0;
         d.dwFileAttributes = FILE_ATTRIBUTE_NORMAL.0;
-        d.nFileSizeHigh = (item.size >> 32) as u32;
-        d.nFileSizeLow = item.size as u32;
+    }
+    if let Some(size) = item.size {
+        flags |= FD_FILESIZE.0;
+        d.nFileSizeHigh = (size >> 32) as u32;
+        d.nFileSizeLow = size as u32;
     }
     if let Some(t) = filetime(item) {
         flags |= FD_WRITESTIME.0;
@@ -346,22 +351,17 @@ fn descriptor(items: &[Item]) -> Result<STGMEDIUM> {
     }
 }
 
-fn contents(items: &[Item], index: i32) -> Result<STGMEDIUM> {
-    let item = usize::try_from(index)
+fn contents(listing: &Listing, index: i32) -> Result<STGMEDIUM> {
+    let (contents, item) = usize::try_from(index)
         .ok()
-        .and_then(|i| items.get(i))
-        .filter(|item| !item.dir)
+        .and_then(|i| Some((listing.contents(i)?, &listing.items[i])))
         .ok_or_else(|| Error::from(DV_E_LINDEX))?;
-    let path: Vec<u16> = item.path.as_os_str().encode_wide().chain(once(0)).collect();
-    let stream = unsafe {
-        SHCreateStreamOnFileEx(
-            PCWSTR(path.as_ptr()),
-            (STGM_READ | STGM_SHARE_DENY_WRITE).0,
-            FILE_ATTRIBUTE_NORMAL.0,
-            false,
-            None::<&IStream>,
-        )?
-    };
+    let stream: IStream = ReadStream {
+        contents: Mutex::new(contents),
+        size: item.size,
+        modified: filetime(item).unwrap_or_default(),
+    }
+    .into();
     Ok(STGMEDIUM {
         tymed: TYMED_ISTREAM.0 as u32,
         u: STGMEDIUM_0 {
@@ -369,6 +369,145 @@ fn contents(items: &[Item], index: i32) -> Result<STGMEDIUM> {
         },
         pUnkForRelease: ManuallyDrop::new(None),
     })
+}
+
+/// A dropped file's contents, read while it downloads. Forward only: the target copies it front to back.
+#[implement(IStream)]
+struct ReadStream {
+    contents: Mutex<Contents>,
+    size: Option<u64>,
+    modified: FILETIME,
+}
+
+impl ReadStream_Impl {
+    /// Fills `buf` unless the file ends first: callers take a short read for the end of the stream.
+    fn fill(&self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let mut contents = self.contents.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut n = 0;
+        while n < buf.len() {
+            match contents.read(&mut buf[n..])? {
+                0 => break,
+                read => n += read,
+            }
+        }
+        Ok(n)
+    }
+}
+
+impl ISequentialStream_Impl for ReadStream_Impl {
+    fn Read(&self, pv: *mut c_void, cb: u32, pcbread: *mut u32) -> HRESULT {
+        if pv.is_null() {
+            return STG_E_INVALIDPOINTER;
+        }
+        let buf = unsafe { std::slice::from_raw_parts_mut(pv.cast::<u8>(), cb as usize) };
+        let Ok(n) = self.fill(buf) else {
+            return STG_E_READFAULT;
+        };
+        if let Some(read) = unsafe { pcbread.as_mut() } {
+            *read = n as u32;
+        }
+        if n < buf.len() { S_FALSE } else { S_OK }
+    }
+
+    fn Write(&self, _: *const c_void, _: u32, _: *mut u32) -> HRESULT {
+        STG_E_ACCESSDENIED
+    }
+}
+
+impl IStream_Impl for ReadStream_Impl {
+    fn Seek(&self, offset: i64, origin: STREAM_SEEK, new: *mut u64) -> Result<()> {
+        let pos = self
+            .contents
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pos();
+        let target = match origin {
+            STREAM_SEEK_SET => u64::try_from(offset).ok(),
+            STREAM_SEEK_CUR => pos.checked_add_signed(offset),
+            STREAM_SEEK_END => self.size.and_then(|size| size.checked_add_signed(offset)),
+            _ => None,
+        };
+        // Only "where am I" (and rewinding a stream not read yet) can be answered without the whole file.
+        if target != Some(pos) {
+            return Err(STG_E_INVALIDFUNCTION.into());
+        }
+        if let Some(new) = unsafe { new.as_mut() } {
+            *new = pos;
+        }
+        Ok(())
+    }
+
+    fn SetSize(&self, _: u64) -> Result<()> {
+        Err(STG_E_ACCESSDENIED.into())
+    }
+
+    fn CopyTo(&self, to: Ref<IStream>, cb: u64, read: *mut u64, written: *mut u64) -> Result<()> {
+        let to = to.ok()?;
+        let mut buf = vec![0u8; 256 * 1024];
+        let (mut total_read, mut total_written) = (0u64, 0u64);
+        let result = loop {
+            let want = (cb - total_read).min(buf.len() as u64) as usize;
+            if want == 0 {
+                break Ok(());
+            }
+            let n = match self.fill(&mut buf[..want]) {
+                Ok(n) => n,
+                Err(_) => break Err(STG_E_READFAULT.into()),
+            };
+            total_read += n as u64;
+            let mut put = 0;
+            let hr = unsafe { to.Write(buf.as_ptr().cast(), n as u32, Some(&mut put)) };
+            total_written += u64::from(put);
+            if hr.is_err() {
+                break Err(hr.into());
+            }
+            if n < want {
+                break Ok(());
+            }
+        };
+        unsafe {
+            if let Some(read) = read.as_mut() {
+                *read = total_read;
+            }
+            if let Some(written) = written.as_mut() {
+                *written = total_written;
+            }
+        }
+        result
+    }
+
+    fn Commit(&self, _: &STGC) -> Result<()> {
+        Ok(())
+    }
+
+    fn Revert(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn LockRegion(&self, _: u64, _: u64, _: &LOCKTYPE) -> Result<()> {
+        Err(STG_E_INVALIDFUNCTION.into())
+    }
+
+    fn UnlockRegion(&self, _: u64, _: u64, _: u32) -> Result<()> {
+        Err(STG_E_INVALIDFUNCTION.into())
+    }
+
+    fn Stat(&self, out: *mut STATSTG, _: &STATFLAG) -> Result<()> {
+        let out = unsafe { out.as_mut() }.ok_or_else(|| Error::from(STG_E_INVALIDPOINTER))?;
+        // No name (pwcsName stays null), as with STATFLAG_NONAME: the descriptor carries it.
+        *out = STATSTG {
+            r#type: STGTY_STREAM.0 as u32,
+            cbSize: self.size.unwrap_or(0),
+            mtime: self.modified,
+            grfMode: STGM_READ,
+            ..Default::default()
+        };
+        Ok(())
+    }
+
+    fn Clone(&self) -> Result<IStream> {
+        Err(E_NOTIMPL.into())
+    }
 }
 
 #[implement(IDropSource)]
@@ -387,5 +526,144 @@ impl IDropSource_Impl for DropSource_Impl {
 
     fn GiveFeedback(&self, _: DROPEFFECT) -> HRESULT {
         DRAGDROP_S_USEDEFAULTCURSORS
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::drag_out::{
+        finish,
+        tests::{download, file, folder, listing},
+    };
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+
+    /// The data object after the drop, built in this thread's MTA (the drag marshals it from one).
+    fn dropped(listing: Listing) -> IDataObject {
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
+        let listing = Mutex::new(Some(listing));
+        DataObject {
+            fetch: Box::new(move || listing.lock().unwrap().take()),
+            end: Mutex::new(None),
+            items: Mutex::new(None),
+            started: Arc::new(AtomicBool::new(true)),
+            inner: MtaDataObject(unsafe {
+                SHCreateDataObject(None, None, None::<&IDataObject>).unwrap()
+            }),
+        }
+        .into()
+    }
+
+    fn get(data: &IDataObject, contents: bool, lindex: i32) -> Result<STGMEDIUM> {
+        let (descriptor_format, contents_format) = formats();
+        let (cf_format, tymed) = if contents {
+            (contents_format, TYMED_ISTREAM)
+        } else {
+            (descriptor_format, TYMED_HGLOBAL)
+        };
+        unsafe {
+            data.GetData(&FORMATETC {
+                cfFormat: cf_format,
+                ptd: std::ptr::null_mut(),
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex,
+                tymed: tymed.0 as u32,
+            })
+        }
+    }
+
+    fn descriptors(data: &IDataObject) -> Vec<(String, u32, u64)> {
+        let medium = get(data, false, -1).unwrap();
+        unsafe {
+            let global = medium.u.hGlobal;
+            let group = GlobalLock(global).cast::<FILEGROUPDESCRIPTORW>();
+            let count = std::ptr::addr_of!((*group).cItems).read_unaligned() as usize;
+            let first = std::ptr::addr_of!((*group).fgd).cast::<FILEDESCRIPTORW>();
+            let list = (0..count)
+                .map(|i| {
+                    let d = first.add(i).read_unaligned();
+                    let len = d.cFileName.iter().position(|&c| c == 0).unwrap();
+                    let size = (u64::from(d.nFileSizeHigh) << 32) | u64::from(d.nFileSizeLow);
+                    (
+                        String::from_utf16(&d.cFileName[..len]).unwrap(),
+                        d.dwFlags,
+                        size,
+                    )
+                })
+                .collect();
+            let _ = GlobalUnlock(global);
+            let _ = GlobalFree(Some(global));
+            list
+        }
+    }
+
+    fn stream(data: &IDataObject, index: i32) -> IStream {
+        let mut medium = get(data, true, index).unwrap();
+        unsafe { ManuallyDrop::take(&mut medium.u.pstm) }.unwrap()
+    }
+
+    fn read(stream: &IStream, len: u32) -> (HRESULT, Vec<u8>) {
+        let mut buf = vec![0u8; len as usize];
+        let mut n = 0;
+        let hr = unsafe { stream.Read(buf.as_mut_ptr().cast(), len, Some(&mut n)) };
+        buf.truncate(n as usize);
+        (hr, buf)
+    }
+
+    #[test]
+    fn the_target_gets_the_listing_at_once_and_reads_files_while_they_download() {
+        let (dir, id, listing) = listing(vec![folder(&["docs"]), file(&["docs", "a.bin"], 6)]);
+        let data = dropped(listing);
+        // Nothing has downloaded yet.
+        let got = descriptors(&data);
+        assert_eq!(got.len(), 2);
+        assert_eq!(
+            (got[0].0.as_str(), got[0].1 & FD_FILESIZE.0 as u32),
+            ("docs", 0)
+        );
+        assert_eq!(got[1].0, r"docs\a.bin");
+        assert_ne!(got[1].1 & FD_FILESIZE.0 as u32, 0);
+        assert_eq!(got[1].2, 6);
+        assert!(get(&data, true, 0).is_err(), "a folder has no contents");
+
+        let stream = stream(&data, 1);
+        let target = dir.path().join("docs").join("a.bin");
+        let pause = Duration::from_millis(300);
+        let writer = thread::spawn(move || download(&target, &[b"abc", b"def"], pause));
+        let started = Instant::now();
+        assert_eq!(read(&stream, 3), (S_OK, b"abc".to_vec()));
+        assert!(
+            started.elapsed() >= pause,
+            "read before the bytes were written"
+        );
+        assert!(!writer.is_finished(), "waited for the whole file");
+        assert_eq!(read(&stream, 16), (S_FALSE, b"def".to_vec()));
+        assert_eq!(read(&stream, 16), (S_FALSE, Vec::new()));
+        writer.join().unwrap();
+
+        let mut stat = STATSTG::default();
+        unsafe { stream.Stat(&mut stat, STATFLAG(1)) }.unwrap();
+        assert_eq!(stat.cbSize, 6);
+        let mut pos = 0;
+        unsafe { stream.Seek(0, STREAM_SEEK_CUR, Some(&mut pos)) }.unwrap();
+        assert_eq!(pos, 6);
+        assert!(unsafe { stream.Seek(0, STREAM_SEEK_SET, None) }.is_err());
+        finish(id, true);
+    }
+
+    #[test]
+    fn reads_fail_once_the_download_fails_or_the_drop_is_cancelled() {
+        let (_dir, id, listing) = listing(vec![file(&["a.bin"], 6)]);
+        let data = dropped(listing);
+        let stream = stream(&data, 0);
+        let cancel = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            finish(id, false);
+        });
+        assert_eq!(read(&stream, 16).0, STG_E_READFAULT);
+        cancel.join().unwrap();
     }
 }

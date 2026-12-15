@@ -293,7 +293,7 @@ describe("FileManager: dual panel", () => {
   });
 
   describe("Windows drag to the desktop", () => {
-    async function dragOut(protocol: "sftp" | "ftp", download: Handler) {
+    async function dragOut(protocol: "sftp" | "ftp", download: Handler, row = "b.txt") {
       osDrop.tauri = true;
       const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
       onTestFinished(() => ua.mockRestore());
@@ -302,33 +302,48 @@ describe("FileManager: dual panel", () => {
         ftp_list: lister(remote),
         drag_out_start: () => true,
         sftp_drag_prepare: () => "/tmp/cache",
+        drag_out_ready: () => true,
         [`${protocol}_download`]: download,
         drag_out_done: () => undefined,
       });
       const mouse = { pointerId: 1, pointerType: "mouse", button: 0, buttons: 1 };
-      await fireEvent.pointerDown(rowIn("Remote", "b.txt"), { ...mouse, clientX: 120, clientY: 90 });
+      await fireEvent.pointerDown(rowIn("Remote", row), { ...mouse, clientX: 120, clientY: 90 });
       await fireEvent.pointerMove(document.body, { ...mouse, clientX: innerWidth - 10, clientY: 90 });
       await flush();
       const [start] = ipc.argsOf("drag_out_start");
-      expect(start).toMatchObject({ id: expect.any(String), names: ["b.txt"] });
+      expect(start).toMatchObject({ id: expect.any(String), names: [row] });
       // Nothing downloads before the drop target asks
       expect(ipc.called("sftp_drag_prepare") || ipc.called(`${protocol}_download`)).toBe(false);
       await emit("drag-out-fetch", start.id);
       await flush();
-      expect(ipc.argsOf(`${protocol}_download`)).toMatchObject([{ localPath: "/tmp/cache/b.txt", remotePath: "/srv/b.txt" }]);
+      expect(ipc.argsOf(`${protocol}_download`)).toMatchObject([{ localPath: `/tmp/cache/${row}`, remotePath: `/srv/${row}` }]);
       return { ipc, id: start.id };
     }
 
-    it.each(["sftp", "ftp"] as const)("%s: the drag starts at once; the drop target gets the items after the download", async (protocol) => {
+    it.each(["sftp", "ftp"] as const)("%s: the drop target gets the listing before the download, which it then reads", async (protocol) => {
       let finish!: () => void;
       const { ipc, id } = await dragOut(protocol, () => new Promise<void>((resolve) => { finish = resolve; }));
+      expect(ipc.argsOf("drag_out_ready")).toEqual([{ id, entries: [{ path: ["b.txt"], dir: false, size: 1, mtime: null }] }]);
       expect(ipc.called("drag_out_done")).toBe(false);
       finish();
       await flush();
       expect(ipc.argsOf("drag_out_done")).toEqual([{ id, ok: true }]);
     });
 
-    it("a failed download cancels the drop", async () => {
+    it("lists a dropped folder's files and folders, each folder before its contents", async () => {
+      remote["/srv"].push(ent("/srv/docs", "dir"));
+      remote["/srv/docs"] = [ent("/srv/docs/a.txt"), ent("/srv/docs/link", "symlink"), ent("/srv/docs/sub", "dir")];
+      remote["/srv/docs/sub"] = [ent("/srv/docs/sub/c.txt")];
+      const { ipc } = await dragOut("sftp", () => undefined, "docs");
+      expect(ipc.argsOf("drag_out_ready")[0].entries).toEqual([
+        { path: ["docs"], dir: true, mtime: null },
+        { path: ["docs", "a.txt"], dir: false, size: 1, mtime: null },
+        { path: ["docs", "sub"], dir: true, mtime: null },
+        { path: ["docs", "sub", "c.txt"], dir: false, size: 1, mtime: null },
+      ]);
+    });
+
+    it("a failed download fails the drop", async () => {
       const { ipc, id } = await dragOut("sftp", () => { throw "err.sftp.cancelled"; });
       expect(ipc.argsOf("drag_out_done")).toEqual([{ id, ok: false }]);
     });

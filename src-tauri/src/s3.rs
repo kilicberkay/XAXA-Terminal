@@ -1697,6 +1697,7 @@ pub(crate) async fn download_to_file<B: AsRef<[u8]>, E: std::fmt::Display>(
 
     // A fixed-length name: appending to a long file name could exceed the file system's name limit.
     let part = local.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()));
+    crate::drag_out::writing(local, &part);
     let _cleanup = RemovePart(&part);
     let result = async {
         let mut file = tokio::fs::File::create_new(&part)
