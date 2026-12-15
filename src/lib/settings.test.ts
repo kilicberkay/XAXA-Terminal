@@ -43,7 +43,8 @@ const DEFAULTS = {
   limitDownKBps: 0,
   limitUpKBps: 0,
   preserveLinks: false,
-  overwritePolicy: "ask",
+  overwriteDownload: "ask",
+  overwriteUpload: "ask",
   confirmTransfer: true,
   keepFileVersions: true,
   rightClickPaste: false,
@@ -128,7 +129,8 @@ describe("loading", () => {
       limitDownKBps: 512,
       limitUpKBps: 128,
       preserveLinks: true,
-      overwritePolicy: "newer",
+      overwriteDownload: "newer",
+      overwriteUpload: "sizeOrNewer",
       confirmTransfer: false,
       keepFileVersions: false,
       rightClickPaste: true,
@@ -254,8 +256,11 @@ describe("loading", () => {
     ["limitUpKBps", "100", 0],
     ["preserveLinks", "true", false],
     ["preserveLinks", true, true],
-    ["overwritePolicy", "resume", "resume"],
-    ["overwritePolicy", "delete", "ask"],
+    ["overwriteDownload", "resume", "resume"],
+    ["overwriteDownload", "size", "size"],
+    ["overwriteDownload", "delete", "ask"],
+    ["overwriteUpload", "sizeOrNewer", "sizeOrNewer"],
+    ["overwriteUpload", 3, "ask"],
     ["confirmTransfer", "false", true],
     ["keepFileVersions", "false", true],
     ["keepFileVersions", 0, true],
@@ -387,6 +392,35 @@ describe("other windows", () => {
     m.settings.fontFamily = "Fira Code";
     flushSync();
     expect(m.settingsSource.remote).toBe(false);
+  });
+});
+
+describe("overwrite rule migration", () => {
+  it("a stored single rule becomes the default of both directions and is not written back", async () => {
+    const m = await load({ overwritePolicy: "newer" });
+    expect([m.settings.overwriteDownload, m.settings.overwriteUpload]).toEqual(["newer", "newer"]);
+    expect(m.settings).not.toHaveProperty("overwritePolicy");
+  });
+
+  it("the new rules win over the old one; an invalid old rule asks", async () => {
+    const m = await load({ overwritePolicy: "skip", overwriteUpload: "size" });
+    expect([m.settings.overwriteDownload, m.settings.overwriteUpload]).toEqual(["skip", "size"]);
+    expect((await load({ overwritePolicy: "delete" })).settings.overwriteDownload).toBe("ask");
+  });
+
+  it("an older export's single rule replaces both current rules; a newer export keeps its own", async () => {
+    const m = await load({ overwriteDownload: "rename", overwriteUpload: "skip" });
+    const file = (settings: object) => JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings });
+    expect(m.importSettings(file({ overwritePolicy: "overwrite" }))).toBe(true);
+    expect([m.settings.overwriteDownload, m.settings.overwriteUpload]).toEqual(["overwrite", "overwrite"]);
+    expect(m.importSettings(file({ overwritePolicy: "skip", overwriteDownload: "newer" }))).toBe(true);
+    expect([m.settings.overwriteDownload, m.settings.overwriteUpload]).toEqual(["newer", "skip"]);
+    m.settings.overwriteUpload = "sizeOrNewer";
+    const exported = m.exportSettings();
+    expect(JSON.parse(exported).settings).not.toHaveProperty("overwritePolicy");
+    m.settings.overwriteUpload = "ask";
+    expect(m.importSettings(exported)).toBe(true);
+    expect(m.settings.overwriteUpload).toBe("sizeOrNewer");
   });
 });
 

@@ -7,6 +7,8 @@
   "overwrite.resume": "Reprendre",
   "overwrite.resumeHelp": "Reprend un transfert interrompu si la cible est plus petite",
   "overwrite.newer": "Si plus récent",
+  "overwrite.size": "Si la taille diffère",
+  "overwrite.sizeOrNewer": "Si la taille diffère ou plus récent",
   "overwrite.folderMerge": "Les dossiers sont fusionnés ; votre choix s’applique à chaque fichier du même nom qu’ils contiennent.",
   "overwrite.badgeNewer": "Plus récent",
   "overwrite.badgeLarger": "Plus grand",

@@ -128,7 +128,7 @@
       icon: "folder",
       label: () => t("settings.catFiles"),
       keywords: () =>
-        `${t("settings.catFiles")} ${t("settings.files")} ${t("settings.externalEditor")} ${t("settings.remoteOpenWith")} ${t("settings.fileVersions")} ${t("settings.keepFileVersions")} ${t("settings.clearVersions")} ${t("settingsTransfer.title")} ${t("settingsTransfer.parallel")} ${t("settingsTransfer.limitDown")} ${t("settingsTransfer.limitUp")} ${t("settingsTransfer.overwrite")} ${t("settingsTransfer.confirmTransfer")} editor versions history undo transfer speed download upload overwrite`,
+        `${t("settings.catFiles")} ${t("settings.files")} ${t("settings.externalEditor")} ${t("settings.remoteOpenWith")} ${t("settings.fileVersions")} ${t("settings.keepFileVersions")} ${t("settings.clearVersions")} ${t("settingsTransfer.title")} ${t("settingsTransfer.parallel")} ${t("settingsTransfer.limitDown")} ${t("settingsTransfer.limitUp")} ${t("settingsTransfer.overwriteDownload")} ${t("settingsTransfer.overwriteUpload")} ${t("settingsTransfer.confirmTransfer")} editor versions history undo transfer speed download upload overwrite`,
     },
     {
       id: "security",
@@ -1124,14 +1124,17 @@
               {t("settingsTransfer.preserveLinks")}
             </label>
             <p id="st-limit-help" class="help -mt-2">{t("settingsTransfer.limitHelp")}</p>
-            <div>
-              <label class="label" for="st-overwrite">{t("settingsTransfer.overwrite")}</label>
-              <select id="st-overwrite" class="field w-72 max-w-full" bind:value={settings.overwritePolicy}>
-                {#each OVERWRITE_POLICIES as p (p)}
-                  <option value={p}>{t(`settingsTransfer.policy.${p}`)}</option>
-                {/each}
-              </select>
-            </div>
+            {#each [["overwriteDownload", "st-overwrite-down"], ["overwriteUpload", "st-overwrite-up"]] as const as [key, id] (key)}
+              <div>
+                <label class="label" for={id}>{t(`settingsTransfer.${key}`)}</label>
+                <select {id} class="field w-72 max-w-full" aria-describedby="st-overwrite-help" bind:value={settings[key]}>
+                  {#each OVERWRITE_POLICIES as p (p)}
+                    <option value={p}>{t(`settingsTransfer.policy.${p}`)}</option>
+                  {/each}
+                </select>
+              </div>
+            {/each}
+            <p id="st-overwrite-help" class="help -mt-2">{t("settingsTransfer.overwriteHelp")}</p>
             <div class="flex items-start justify-between gap-4">
               <div>
                 <label class="text-sm text-fg" for="st-confirmTransfer">{t("settingsTransfer.confirmTransfer")}</label>

@@ -14,9 +14,13 @@ export type DesktopIdleAction = "lock" | "disconnect";
 export const DESKTOP_IDLE_OPTIONS = [0, 5, 10, 15, 30, 60];
 /** Wheel and touchpad scroll speed in RDP/VNC (multiplier) */
 export const DESKTOP_SCROLL_SPEEDS = [0.25, 0.5, 1, 1.5, 2, 3];
-/** If an item with the same name exists at the target: ask, overwrite, overwrite if the source is newer, resume, write with a new name, skip */
-export type OverwritePolicy = "ask" | "overwrite" | "newer" | "resume" | "rename" | "skip";
-export const OVERWRITE_POLICIES: OverwritePolicy[] = ["ask", "overwrite", "newer", "resume", "rename", "skip"];
+/**
+ * If an item with the same name exists at the target: ask, overwrite, overwrite if the source is newer, if the sizes
+ * differ, if the sizes differ or the source is newer, resume, write with a new name, skip
+ */
+export type OverwritePolicy = "ask" | "overwrite" | "newer" | "size" | "sizeOrNewer" | "resume" | "rename" | "skip";
+export const OVERWRITE_POLICIES: OverwritePolicy[] = ["ask", "overwrite", "newer", "size", "sizeOrNewer", "resume", "rename", "skip"];
+const cleanOverwrite = (v: unknown): OverwritePolicy => (OVERWRITE_POLICIES.includes(v as OverwritePolicy) ? (v as OverwritePolicy) : "ask");
 /** What double-click / Enter on a remote file opens it with */
 export type RemoteOpenWith = "internal" | "external" | "ask";
 export const REMOTE_OPEN_WITH: RemoteOpenWith[] = ["internal", "external", "ask"];
@@ -263,9 +267,11 @@ export interface Settings {
   /** Download / upload speed limit (KiB/s); 0 = unlimited */
   limitDownKBps: number;
   limitUpKBps: number;
-  /** Default behavior if an item with the same name exists at the target */
   preserveLinks: boolean;
-  overwritePolicy: OverwritePolicy;
+  /** Default behavior if an item with the same name exists at a local target (downloads, copies in the local pane) */
+  overwriteDownload: OverwritePolicy;
+  /** Default behavior if an item with the same name exists at a remote target (uploads, copies on the server) */
+  overwriteUpload: OverwritePolicy;
   /** Show a confirmation dialog before transfer buttons and drag-and-drop actions */
   confirmTransfer: boolean;
   /** Keep versions of remote files saved from the editors (off stops recording; kept versions stay) */
@@ -363,7 +369,8 @@ const DEFAULTS: Settings = {
   limitDownKBps: 0,
   limitUpKBps: 0,
   preserveLinks: false,
-  overwritePolicy: "ask",
+  overwriteDownload: "ask",
+  overwriteUpload: "ask",
   confirmTransfer: true,
   keepFileVersions: true,
   rightClickPaste: false,
@@ -420,6 +427,9 @@ function load(): Settings {
   return parseSettings(raw);
 }
 
+/** Fields read from records written by older versions */
+type LegacySettings = Partial<Settings> & { overwritePolicy?: unknown };
+
 /** Validates every field (stored record, imported file); anything missing or invalid gets its default */
 export function parseSettings(raw: Partial<Settings>): Settings {
   const checklist: Partial<Settings["checklist"]> = raw.checklist && typeof raw.checklist === "object" ? raw.checklist : {};
@@ -449,9 +459,9 @@ export function parseSettings(raw: Partial<Settings>): Settings {
     limitDownKBps: clamp(raw.limitDownKBps, 0, MAX_LIMIT_KBPS, 0),
     limitUpKBps: clamp(raw.limitUpKBps, 0, MAX_LIMIT_KBPS, 0),
     preserveLinks: raw.preserveLinks === true,
-    overwritePolicy: OVERWRITE_POLICIES.includes(raw.overwritePolicy as OverwritePolicy)
-      ? (raw.overwritePolicy as OverwritePolicy)
-      : "ask",
+    // Older versions had one rule for both directions (overwritePolicy): it becomes the default of each
+    overwriteDownload: cleanOverwrite(raw.overwriteDownload ?? (raw as LegacySettings).overwritePolicy),
+    overwriteUpload: cleanOverwrite(raw.overwriteUpload ?? (raw as LegacySettings).overwritePolicy),
     confirmTransfer: typeof raw.confirmTransfer === "boolean" ? raw.confirmTransfer : DEFAULTS.confirmTransfer,
     keepFileVersions: typeof raw.keepFileVersions === "boolean" ? raw.keepFileVersions : DEFAULTS.keepFileVersions,
     rightClickPaste: raw.rightClickPaste === true,
@@ -557,7 +567,10 @@ export function guardImport(current: Settings, next: Settings): Settings {
 export function applySettings(raw: object, imported = false): void {
   settingsSource.imported ||= imported;
   const current = $state.snapshot(settings);
-  const next = parseSettings({ ...current, ...(raw as Partial<Settings>) });
+  // An older file's single rule replaces both current rules unless the file has the new ones too
+  const { overwritePolicy: legacy, ...rest } = raw as LegacySettings;
+  const fromLegacy = legacy === undefined ? {} : { overwriteDownload: legacy, overwriteUpload: legacy };
+  const next = parseSettings({ ...current, ...fromLegacy, ...rest } as Partial<Settings>);
   Object.assign(settings, imported ? guardImport(current, next) : next);
 }
 

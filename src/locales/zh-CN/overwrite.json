@@ -7,6 +7,8 @@
   "overwrite.resume": "续传",
   "overwrite.resumeHelp": "目标较小时继续未完成的传输",
   "overwrite.newer": "较新时",
+  "overwrite.size": "大小不同时",
+  "overwrite.sizeOrNewer": "大小不同或较新时",
   "overwrite.folderMerge": "文件夹将合并；你的选择会应用到其中每个同名文件。",
   "overwrite.badgeNewer": "较新",
   "overwrite.badgeLarger": "较大",

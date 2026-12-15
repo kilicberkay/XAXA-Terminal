@@ -194,15 +194,23 @@ export function uniqueName(name: string, taken: Pick<Set<string>, "has">, isDir:
   }
 }
 
+/** The rule's test for a file over a file: an unknown date or size never counts as newer or different (as in Rust's FolderPolicy) */
+const isNewer = (src: Source, dst: FileEntry): boolean => src.mtime != null && dst.mtime != null && src.mtime > dst.mtime;
+const sizeDiffers = (src: Source, dst: FileEntry): boolean =>
+  src.kind !== "dir" && dst.kind === "file" && src.size != null && src.size !== dst.size;
+
 /** Decision by rule when the target has an item with the same name (dst) ("ask" never arrives here: the user is asked first) */
 export function decide(policy: Exclude<OverwritePolicy, "ask">, src: Source, dst: FileEntry, taken: Pick<Set<string>, "has">): Decision {
+  const write: Decision = { action: "write", name: src.name, resume: false };
   switch (policy) {
     case "overwrite":
-      return { action: "write", name: src.name, resume: false };
+      return write;
     case "newer":
-      return src.mtime != null && dst.mtime != null && src.mtime > dst.mtime
-        ? { action: "write", name: src.name, resume: false }
-        : { action: "skip" };
+      return isNewer(src, dst) ? write : { action: "skip" };
+    case "size":
+      return sizeDiffers(src, dst) ? write : { action: "skip" };
+    case "sizeOrNewer":
+      return sizeDiffers(src, dst) || isNewer(src, dst) ? write : { action: "skip" };
     case "resume":
       return canResume(src, dst) ? { action: "write", name: src.name, resume: true } : { action: "skip" };
     case "rename":
@@ -220,6 +228,12 @@ export function nameMatcher(pattern: string): (name: string) => boolean {
   const body = q.replace(/[.+^$(){}|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
   const re = new RegExp("^" + body + "$", "i");
   return (name) => re.test(name);
+}
+
+/** Exclude mask: one or more nameMatcher patterns separated by commas or spaces; an empty mask excludes nothing */
+export function excludeMatcher(mask: string): (name: string) => boolean {
+  const matchers = mask.split(/[\s,]+/).filter(Boolean).map(nameMatcher);
+  return (name) => matchers.some((match) => match(name));
 }
 
 /** Extension shown in the extension column: "gz" for "a.tar.gz", none for folders and dotfiles like ".bashrc" */
