@@ -111,15 +111,33 @@ export function stopDriver() {
   driverUrl = null;
 }
 
+/** How long a new session may take; an app that dies on startup otherwise hangs the session request until the job timeout */
+const LAUNCH_TIMEOUT_MS = 60_000;
+
 /** (Re)starts the app: every WebDriver session is a new app process. */
 export async function launch() {
   if (!driverUrl) throw new Error("WebDriver not ready");
   const caps = new Capabilities();
   caps.setBrowserName("wry");
   caps.set("tauri:options", { application });
-  const driver = await new Builder().withCapabilities(caps).usingServer(driverUrl).build();
-  await driver.manage().setTimeouts({ implicit: 0 });
-  return driver;
+  // An app started right after the previous one quit has been seen to fail GTK init once on CI; a second try is fresh
+  for (let attempt = 1; ; attempt++) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`app did not start within ${LAUNCH_TIMEOUT_MS / 1000} s`)), LAUNCH_TIMEOUT_MS);
+    });
+    try {
+      const driver = await Promise.race([new Builder().withCapabilities(caps).usingServer(driverUrl).build(), timeout]);
+      await driver.manage().setTimeouts({ implicit: 0 });
+      return driver;
+    } catch (e) {
+      if (attempt >= 2) throw e;
+      console.warn(`launch attempt ${attempt} failed (${e.message}); retrying`);
+      await sleep(2000);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 }
 
 /** Ends the session (the app exits). Waits briefly first so persistent data (localStorage, vault) reaches disk. */
