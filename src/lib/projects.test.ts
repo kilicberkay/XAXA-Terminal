@@ -59,7 +59,7 @@ afterEach(() => {
 
 describe("git HEAD cache", () => {
   it("looks a folder up once; refreshes go at most once per repository per window, the last one at its end", async () => {
-    const head = { root: "/home/user/app", branch: "main", sha: null };
+    const head = { root: "/home/user/app", branch: "main", sha: null, ahead: null, behind: null };
     heads["/home/user/app"] = head;
     heads["/home/user/app/src"] = head;
     expect(folderHead("/home/user/app", null)).toBeUndefined();
@@ -102,8 +102,8 @@ describe("git HEAD cache", () => {
 
 describe("groupProjects", () => {
   it("repository root, else folder; order of first appearance; a tab in two projects is under both", async () => {
-    heads["/home/user/app/src"] = { root: "/home/user/app", branch: "main", sha: null };
-    heads["/home/user/tools"] = { root: "/home/user/tools", branch: null, sha: "1a2b3c4" };
+    heads["/home/user/app/src"] = { root: "/home/user/app", branch: "main", sha: null, ahead: null, behind: null };
+    heads["/home/user/tools"] = { root: "/home/user/tools", branch: null, sha: "1a2b3c4", ahead: null, behind: null };
     const mixed = tab("mixed", [pane({ localCwd: "/home/user/app/src" }), pane({ localCwd: "/tmp/scratch" })]);
     const tools = tab("tools", [pane({ localCwd: "/home/user/tools" })], { shell: "wsl:Ubuntu" });
     groupProjects([mixed, tools]);
@@ -120,8 +120,8 @@ describe("groupProjects", () => {
   });
 
   it("two repositories with the same name get their parent folder", async () => {
-    heads["/home/user/work/api"] = { root: "/home/user/work/api", branch: "main", sha: null };
-    heads["/home/user/oss/api"] = { root: "/home/user/oss/api", branch: "dev", sha: null };
+    heads["/home/user/work/api"] = { root: "/home/user/work/api", branch: "main", sha: null, ahead: null, behind: null };
+    heads["/home/user/oss/api"] = { root: "/home/user/oss/api", branch: "dev", sha: null, ahead: null, behind: null };
     const tabs = [tab("a", [pane({ localCwd: "/home/user/work/api" })]), tab("b", [pane({ localCwd: "/home/user/oss/api" })])];
     groupProjects(tabs);
     await flush();
