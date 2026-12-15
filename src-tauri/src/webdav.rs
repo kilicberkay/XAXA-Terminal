@@ -19,9 +19,9 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::s3::{
-    aws_uri_encode, clean_virtual_path, download_to_file, idle_timeout, install_rustls_provider,
-    net_err, open_upload_file, parse_iso8601_mtime, progress_body, push_xml_ref, read_capped_text,
-    status_err,
+    Watchdog, aws_uri_encode, clean_virtual_path, download_to_file, idle_timeout,
+    install_rustls_provider, net_err, open_upload_file, parse_iso8601_mtime, progress_body,
+    push_xml_ref, read_capped_text, status_err,
 };
 use crate::sftp::{Limiter, RUN, SftpState, emit_progress, require_absolute, run_cancellable};
 use crate::types::{
@@ -937,14 +937,14 @@ async fn chunk_upload(
         limit
             .take(size as usize, &std::sync::atomic::AtomicU8::new(RUN))
             .await?;
-        let response = conn
+        let dog = Watchdog::new();
+        let pieces: Vec<_> = data.chunks(256 * 1024).map(|c| Ok(c.to_vec())).collect();
+        let request = conn
             .client
             .put(part(&format!("{number:05}")))
             .headers(headers.clone())
-            .body(data)
-            .send()
-            .await
-            .map_err(net_err)?;
+            .body(dog.body(futures_util::stream::iter(pieces)));
+        let response = dog.watch(request.send()).await?.map_err(net_err)?;
         if !response.status().is_success() {
             return Err(format_status_error("PUT", response.status()));
         }
@@ -1031,14 +1031,20 @@ pub async fn webdav_upload(
             )
             .await;
         }
-        let resp = conn
+        let dog = Watchdog::new();
+        let request = conn
             .client
             .request(Method::PUT, url)
             .headers(headers)
-            .body(progress_body(&app, &transfer_id, &current, file, total))
-            .send()
-            .await
-            .map_err(net_err)?;
+            .body(progress_body(
+                &app,
+                &transfer_id,
+                &current,
+                file,
+                total,
+                &dog,
+            ));
+        let resp = dog.watch(request.send()).await?.map_err(net_err)?;
         let status = resp.status();
         if status == StatusCode::PRECONDITION_FAILED {
             return Err("err.fs.exists".into());

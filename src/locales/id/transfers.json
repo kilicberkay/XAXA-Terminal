@@ -22,7 +22,7 @@
   "transfers.kind.server.title": "Kesalahan server",
   "transfers.kind.server.hint": "Server melaporkan masalah sementara; coba lagi sebentar lagi.",
   "transfers.kind.connection.title": "Masalah koneksi",
-  "transfers.kind.connection.hint": "Koneksi terputus atau habis waktu; periksa jaringan Anda lalu coba lagi.",
+  "transfers.kind.connection.hint": "Koneksi terputus atau habis waktu. Transfer dicoba ulang secara otomatis; jika terus gagal, periksa jaringan Anda.",
   "transfers.kind.closed.title": "Server menutup koneksi",
   "transfers.kind.closed.hint": "Server mengakhiri sesi, biasanya karena batas koneksinya atau batas waktu menganggur. Transfer akan dicoba lagi secara otomatis setelah tersambung kembali.",
   "transfers.kind.auth.title": "Belum masuk",

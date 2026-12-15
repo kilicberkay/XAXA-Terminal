@@ -22,7 +22,7 @@
   "transfers.kind.server.title": "Error del servidor",
   "transfers.kind.server.hint": "El servidor informó de un problema temporal; vuelve a intentarlo en un momento.",
   "transfers.kind.connection.title": "Problema de conexión",
-  "transfers.kind.connection.hint": "La conexión se cortó o agotó el tiempo de espera; revisa tu red y vuelve a intentarlo.",
+  "transfers.kind.connection.hint": "La conexión se cortó o agotó el tiempo de espera. La transferencia se reintenta automáticamente; si sigue fallando, revisa tu red.",
   "transfers.kind.closed.title": "El servidor cerró la conexión",
   "transfers.kind.closed.hint": "El servidor terminó la sesión, normalmente por su límite de conexiones o por inactividad. La transferencia se reintentará automáticamente al reconectar.",
   "transfers.kind.auth.title": "Sesión no iniciada",

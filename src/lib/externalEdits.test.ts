@@ -243,3 +243,23 @@ describe("listener", () => {
     expect(fresh.externalEdits).toEqual([]);
   });
 });
+
+describe("protocolName", () => {
+  it("names the TLS variant of the connection's tab", async () => {
+    const { app } = await import("./app.svelte");
+    const tabs = [
+      { connId: "f1", ftpReq: { protocol: "ftps" } },
+      { connId: "f2", ftpReq: { protocol: "ftpes" } },
+      { connId: "w1", webdavReq: { tls: true } },
+      { connId: "w2", webdavReq: { tls: false } },
+    ];
+    app.tabs.push(...(tabs as unknown as typeof app.tabs));
+    expect(m.protocolName("ftp", "f1")).toBe("FTPS");
+    expect(m.protocolName("ftp", "f2")).toBe("FTPES");
+    expect(m.protocolName("webdav", "w1")).toBe("WebDAVS");
+    expect(m.protocolName("webdav", "w2")).toBe("WebDAV");
+    expect(m.protocolName("ftp", "gone")).toBe("FTP");
+    expect(m.protocolName("ftp")).toBe("FTP");
+    expect(m.protocolName("sftp", "f1")).toBe("SFTP");
+  });
+});

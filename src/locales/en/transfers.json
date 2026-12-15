@@ -22,7 +22,7 @@
   "transfers.kind.server.title": "Server error",
   "transfers.kind.server.hint": "The server reported a temporary problem; retry in a moment.",
   "transfers.kind.connection.title": "Connection problem",
-  "transfers.kind.connection.hint": "The connection dropped or timed out; check your network and retry.",
+  "transfers.kind.connection.hint": "The connection dropped or timed out. The transfer is retried automatically; if it keeps failing, check your network.",
   "transfers.kind.closed.title": "Server closed the connection",
   "transfers.kind.closed.hint": "The server ended the session, usually because of its connection limit or an idle timeout. The transfer is retried automatically once reconnected.",
   "transfers.kind.auth.title": "Not logged in",

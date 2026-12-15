@@ -22,7 +22,7 @@
   "transfers.kind.server.title": "服务器错误",
   "transfers.kind.server.hint": "服务器报告了临时问题；请稍后重试。",
   "transfers.kind.connection.title": "连接问题",
-  "transfers.kind.connection.hint": "连接已断开或超时；请检查网络后重试。",
+  "transfers.kind.connection.hint": "连接已断开或超时。传输会自动重试；如果仍然失败，请检查网络。",
   "transfers.kind.closed.title": "服务器关闭了连接",
   "transfers.kind.closed.hint": "服务器结束了会话，通常是因为连接数限制或空闲超时。重新连接后将自动重试传输。",
   "transfers.kind.auth.title": "未登录",
