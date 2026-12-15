@@ -1,6 +1,7 @@
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
-import { app, setTabBell, type Tab } from "./app.svelte";
+import type { AgentState } from "./agentStatus";
+import { app, setTabBell, type Pane, type Tab } from "./app.svelte";
 import { t as tr } from "./i18n.svelte";
 import { settings } from "./settings.svelte";
 
@@ -85,6 +86,7 @@ function sendBurst(kind: string, note: Note, many: (count: number) => string): v
 export function notifyBell(tabId: string, title: string, body: string): void {
   if (!settings.notifyBell) return;
   const now = Date.now();
+  if (agentNotified(tabId, now)) return;
   const prev = lastBellAt.get(tabId) ?? 0;
   if (now - prev < BELL_COOLDOWN_MS) return;
   // Don't let records of closed tabs pile up: expired ones are dropped
@@ -252,7 +254,7 @@ const OSC_COOLDOWN_MS = 5_000;
 export function notifyOsc(tabId: string, tabTitle: string, title: string, body: string): void {
   if (!settings.notifyOsc || inForeground()) return;
   const now = Date.now();
-  if (now - (lastOscAt.get(tabId) ?? 0) < OSC_COOLDOWN_MS) return;
+  if (now - (lastOscAt.get(tabId) ?? 0) < OSC_COOLDOWN_MS || agentNotified(tabId, now)) return;
   for (const [id, at] of lastOscAt) if (now - at >= OSC_COOLDOWN_MS) lastOscAt.delete(id);
   lastOscAt.set(tabId, now);
   const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -269,4 +271,35 @@ export function notifyKeyword(tabId: string, title: string, body: string): void 
   lastKeywordAt.set(tabId, now);
   lastKeywordAny = now;
   void sendIfBackground(title, body);
+}
+
+const lastAgentAt = new Map<string, number>();
+const AGENT_COOLDOWN_MS = 5_000;
+/** An agent that reports its status usually rings the bell or sends OSC 9/777 for the same wait: one notification is enough */
+const AGENT_DEDUPE_MS = 5_000;
+const agentTabAt = new Map<string, number>();
+const agentNotified = (tabId: string, now: number): boolean => now - (agentTabAt.get(tabId) ?? -Infinity) < AGENT_DEDUPE_MS;
+
+/**
+ * An agent (OSC 7501) changed state. Only "waiting for you" notifies, with the program and tab names only: its message
+ * could hold command text and would show on a lock screen. Nothing in the foreground, where the pane or its tab is in view.
+ */
+export function notifyAgent(tab: Tab, pane: Pane, kind: AgentState): void {
+  if (kind !== "blocked" || !settings.notifyAgent || app.vault !== "unlocked" || inForeground()) return;
+  const now = Date.now();
+  if (now - (lastAgentAt.get(pane.id) ?? -Infinity) < AGENT_COOLDOWN_MS) return;
+  const recent = (m: Map<string, number>) => now - (m.get(tab.id) ?? -Infinity) < AGENT_DEDUPE_MS;
+  if (recent(lastBellAt) || recent(lastOscAt)) return;
+  for (const m of [lastAgentAt, agentTabAt]) for (const [id, at] of m) if (now - at >= AGENT_COOLDOWN_MS) m.delete(id);
+  lastAgentAt.set(pane.id, now);
+  agentTabAt.set(tab.id, now);
+  const name = pane.agent?.app ?? tr("terminal.agentUnknown");
+  sendBurst("agent", { title: tab.title, body: tr("terminal.agentWaiting", { app: name, tab: tab.title }) }, (count) =>
+    tr("terminal.agentWaitingMany", { count }),
+  );
+  try {
+    void getCurrentWindow().requestUserAttention(UserAttentionType.Informational).catch(() => {});
+  } catch {
+    // no Tauri window (tests, browser preview)
+  }
 }

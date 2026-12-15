@@ -219,5 +219,11 @@
   "settings.clipboardHistoryKeep": "الاحتفاظ بسجل الحافظة",
   "settings.clipboardHistoryHelp": "يُحفظ النص المنسوخ أو الملصوق في xaxa مشفّرًا على هذا الجهاز: حتى 200 إدخال لمدة 30 يومًا، والمثبتة حتى تزيلها. تُستبعد كلمات المرور والمفاتيح والرموز المميزة والرموز لمرة واحدة؛ ولا يُزامَن أو يُصدَّر أي شيء. إيقافه يُبقي الإدخالات المحفوظة.",
   "settings.clearClipboard": "مسح سجل الحافظة…",
-  "settings.shortcutClipboardHistory": "سجل الحافظة"
+  "settings.shortcutClipboardHistory": "سجل الحافظة",
+  "settings.animateStatus": "تحريك مؤشرات الحالة",
+  "settings.animateStatusHelp": "تنبض نقطة الوكيل الذي ينتظرك وتدور نقطة الوكيل الذي يعمل. يوقف خيار تقليل الحركة في النظام ذلك أيضًا.",
+  "settings.notifyAgent": "وكيل ينتظرك",
+  "settings.notifyAgentHelp": "إرسال إشعار عندما يبدأ وكيل ذكاء اصطناعي (Claude Code، Codex…) في الخلفية بانتظار موافقتك أو إجابتك. يُعرض اسم البرنامج وعلامة التبويب فقط.",
+  "settings.shortcutNextWaitingAgent": "الوكيل المنتظر التالي",
+  "settings.shortcutAgentJumpBack": "العودة من الوكيل"
 }

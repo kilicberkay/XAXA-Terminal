@@ -121,5 +121,11 @@
   "terminal.silenceBody": "Seit {seconds} s keine Ausgabe",
   "terminal.watchMany": {
     "other": "{count} Tabs brauchen Aufmerksamkeit"
-  }
+  },
+  "terminal.agentUnknown": "Ein Agent",
+  "terminal.agentWaiting": "{app} wartet auf dich · {tab}",
+  "terminal.agentWaitingMany": {
+    "other": "Wartende Agenten: {count}"
+  },
+  "terminal.agentAnnounce": "{app}, {tab}: {state}"
 }

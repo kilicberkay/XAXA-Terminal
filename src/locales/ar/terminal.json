@@ -134,5 +134,11 @@
   "terminal.silenceBody": "لا مخرجات منذ {seconds} ث",
   "terminal.watchMany": {
     "other": "علامات تبويب تحتاج إلى انتباه: {count}"
-  }
+  },
+  "terminal.agentUnknown": "وكيل",
+  "terminal.agentWaiting": "{app} ينتظرك · {tab}",
+  "terminal.agentWaitingMany": {
+    "other": "الوكلاء الذين ينتظرونك: {count}"
+  },
+  "terminal.agentAnnounce": "{app}، {tab}: {state}"
 }

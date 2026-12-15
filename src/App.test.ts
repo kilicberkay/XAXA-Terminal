@@ -34,6 +34,8 @@ vi.mock("./lib/app.svelte", async (orig) => {
     liveSessions: vi.fn((...args: Parameters<typeof m.liveSessions>) => m.liveSessions(...args)),
     disconnectSession: vi.fn((...args: Parameters<typeof m.disconnectSession>) => m.disconnectSession(...args)),
     handleDesktopClosed: vi.fn(),
+    focusNextAgent: vi.fn(),
+    jumpBack: vi.fn(),
   };
 });
 
@@ -150,6 +152,37 @@ describe("App", () => {
     expect(appMod.openLocal).toHaveBeenCalledWith(null);
     key({ key: "L", code: "KeyL", ctrlKey: true, shiftKey: true });
     expect(appMod.lockVault).toHaveBeenCalledOnce();
+  });
+
+  it("agent shortcuts: Ctrl+Shift+A goes to the next waiting agent, Ctrl+Shift+Backspace jumps back", async () => {
+    render(App);
+    await flush();
+    expect(key({ key: "A", code: "KeyA", ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(true);
+    expect(appMod.focusNextAgent).toHaveBeenCalledWith("blocked");
+    key({ key: "Backspace", code: "Backspace", ctrlKey: true, shiftKey: true });
+    expect(appMod.jumpBack).toHaveBeenCalledOnce();
+  });
+
+  it("the status region announces only agents that start waiting, merged over 3 s", async () => {
+    const agentTab = (id: string, title: string) =>
+      ({ id, title, kind: "sftp", connId: null, connecting: false, panes: [{ id: `${id}-p`, agent: null }], focusedPane: `${id}-p` }) as unknown as (typeof app.tabs)[number];
+    app.tabs = [agentTab("t1", "api-gateway"), agentTab("t2", "db-01")];
+    app.order = ["t1", "t2"];
+    render(App);
+    await flush();
+    vi.useFakeTimers();
+    const region = () => screen.getAllByRole("status").find((el) => el.classList.contains("sr-only") && el.textContent?.includes("claude"));
+    const [p1, p2] = app.tabs.map((t) => t.panes[0]);
+    p1.agent = { app: "claude", state: "working", since: 0, source: "osc7501" };
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(region()).toBeUndefined();
+    p1.agent = { app: "claude", state: "blocked", kind: "permission", since: 0, source: "osc7501" };
+    await vi.advanceTimersByTimeAsync(1000);
+    p2.agent = { app: null, state: "blocked", since: 0, source: "osc7501" };
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(region()).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(region()?.textContent).toBe("claude, api-gateway: Needs approval. An agent, db-01: Waiting");
   });
 
   it("the WebView context menu opens only in text fields", async () => {

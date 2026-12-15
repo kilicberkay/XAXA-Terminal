@@ -119,5 +119,11 @@
   "terminal.silenceBody": "已 {seconds} 秒无输出",
   "terminal.watchMany": {
     "other": "{count} 个标签页需要关注"
-  }
+  },
+  "terminal.agentUnknown": "一个代理",
+  "terminal.agentWaiting": "{app} 在等你 · {tab}",
+  "terminal.agentWaitingMany": {
+    "other": "等你的代理：{count}"
+  },
+  "terminal.agentAnnounce": "{app}，{tab}：{state}"
 }

@@ -119,5 +119,11 @@
   "terminal.silenceBody": "Tidak ada keluaran selama {seconds} dtk",
   "terminal.watchMany": {
     "other": "{count} tab perlu perhatian"
-  }
+  },
+  "terminal.agentUnknown": "Sebuah agen",
+  "terminal.agentWaiting": "{app} menunggu Anda · {tab}",
+  "terminal.agentWaitingMany": {
+    "other": "Agen yang menunggu Anda: {count}"
+  },
+  "terminal.agentAnnounce": "{app}, {tab}: {state}"
 }

@@ -123,5 +123,11 @@
   "terminal.silenceBody": "Aucune sortie depuis {seconds} s",
   "terminal.watchMany": {
     "other": "{count} onglets demandent votre attention"
-  }
+  },
+  "terminal.agentUnknown": "Un agent",
+  "terminal.agentWaiting": "{app} vous attend · {tab}",
+  "terminal.agentWaitingMany": {
+    "other": "Agents en attente : {count}"
+  },
+  "terminal.agentAnnounce": "{app}, {tab} : {state}"
 }

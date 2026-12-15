@@ -43,16 +43,20 @@
   import { ExpectRunner } from "../lib/expect";
   import { openExternal } from "../lib/externalEdits.svelte";
   import { compileRules, highlightTerminal, paletteColors } from "../lib/keywordHighlight";
-  import { bellAudible, flashOnBell, notifyBell, notifyCommandDone, notifyKeyword, notifyOsc, watchCommandMark, watchOutput } from "../lib/notify";
+  import { bellAudible, flashOnBell, notifyAgent, notifyBell, notifyCommandDone, notifyKeyword, notifyOsc, watchCommandMark, watchOutput } from "../lib/notify";
+  import { parseProgramStatus, STATUS_QUERY_REPLY } from "../lib/agentStatus";
   import { enqueue, transfers } from "../lib/transfers.svelte";
   import {
     app,
+    applyStatusReport,
     autoCwdReport,
     autoLogFor,
     cancelReconnect,
     capacity,
     connectTab,
+    endAgentWork,
     focusPane,
+    forgetAgent,
     joinedCount,
     markExited,
     movedTerms,
@@ -78,6 +82,7 @@
     setPaneTerm,
     setPaneProgress,
     setPaneTitle,
+    setCommandResult,
     setTabBell,
     splitPane,
     stopSessionLog,
@@ -943,6 +948,17 @@
         if (kind === "notify") notifyOsc(tab.id, tab.title, title, body.join(";"));
         return true;
       });
+      // OSC 7501 (Program Status Protocol): agents such as Claude Code and Codex report idle/working/blocked/done/error.
+      // Claude Code reports only after its query is answered; the query is followed by DA1 (CSI c), which xterm answers
+      // while parsing the same chunk, so this reply is written first.
+      t.parser.registerOscHandler(7501, (data) => {
+        const report = parseProgramStatus(data);
+        const before = pane.agent?.state;
+        if (report === "query") sendInput(pane, STATUS_QUERY_REPLY, false);
+        else if (report && applyStatusReport(pane, report) && pane.agent && pane.agent.state !== before)
+          notifyAgent(tab, pane, pane.agent.state);
+        return true;
+      });
       // OSC 0/2 (window title): names the tab unless the user renamed it
       t.onTitleChange?.((title) => {
         if (!disposed) setPaneTitle(tab, pane, title);
@@ -1002,10 +1018,14 @@
         const parsed = marker === "D" && rawCode !== undefined && /^\d+$/.test(rawCode) ? Number(rawCode) : null;
         const exitCode = parsed !== null && Number.isFinite(parsed) ? parsed : null;
         const watched = watchCommandMark(tab, marker, exitCode);
+        // A new prompt: the program that was working or waiting is gone
+        if (marker === "A") endAgentWork(pane);
         if (marker === "C") {
           cmdStart = Date.now();
         } else if (marker === "D") {
-          if (!watched && cmdStart !== null && Date.now() - cmdStart >= 10_000) {
+          const long = cmdStart !== null && Date.now() - cmdStart >= 10_000;
+          if (long) setCommandResult(pane, exitCode);
+          if (!watched && long) {
             if (!document.hasFocus() || app.activeId !== tab.id) {
               if (app.activeId !== tab.id) setTabBell(tab, true);
               const body =
@@ -1098,6 +1118,7 @@
       void unlistenLog.then((u) => u());
       closeOpened();
       paneActions.delete(pane.id);
+      forgetAgent(pane.id);
       webgl?.dispose();
       webgl = undefined;
       term?.dispose();

@@ -215,5 +215,11 @@
   "settings.clipboardHistoryKeep": "Pano geçmişini sakla",
   "settings.clipboardHistoryHelp": "xaxa'da kopyalanan veya yapıştırılan metinler bu cihazda şifreli olarak saklanır: en fazla 200 girdi 30 gün boyunca, sabitlenenler siz kaldırana kadar. Parolalar, anahtarlar, belirteçler ve tek kullanımlık kodlar kaydedilmez; hiçbir şey eşitlenmez veya dışa aktarılmaz. Kapatmak kaydedilen girdileri silmez.",
   "settings.clearClipboard": "Pano geçmişini temizle…",
-  "settings.shortcutClipboardHistory": "Pano geçmişi"
+  "settings.shortcutClipboardHistory": "Pano geçmişi",
+  "settings.animateStatus": "Durum göstergelerini canlandır",
+  "settings.animateStatusHelp": "Seni bekleyen agent'ın noktası nabız gibi atar, çalışan agent'ınki döner. Sistemde azaltılmış hareket açıksa bu da kapanır.",
+  "settings.notifyAgent": "Seni bekleyen agent",
+  "settings.notifyAgentHelp": "Arka plandaki bir yapay zekâ agent'ı (Claude Code, Codex…) onayını ya da yanıtını beklemeye başladığında bildirim gönder. Yalnızca program ve sekme adı gösterilir.",
+  "settings.shortcutNextWaitingAgent": "Sonraki bekleyen agent",
+  "settings.shortcutAgentJumpBack": "Agent'tan önceki yere dön"
 }

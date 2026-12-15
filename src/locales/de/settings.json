@@ -215,5 +215,11 @@
   "settings.clipboardHistoryKeep": "Zwischenablage-Verlauf behalten",
   "settings.clipboardHistoryHelp": "In xaxa kopierter oder eingefügter Text wird verschlüsselt auf diesem Gerät aufbewahrt: bis zu 200 Einträge für 30 Tage, angeheftete, bis du sie entfernst. Passwörter, Schlüssel, Tokens und Einmalcodes werden ausgelassen; nichts wird synchronisiert oder exportiert. Ausschalten behält die gespeicherten Einträge.",
   "settings.clearClipboard": "Zwischenablage-Verlauf löschen…",
-  "settings.shortcutClipboardHistory": "Zwischenablage-Verlauf"
+  "settings.shortcutClipboardHistory": "Zwischenablage-Verlauf",
+  "settings.animateStatus": "Statusanzeigen animieren",
+  "settings.animateStatusHelp": "Der Punkt eines Agenten, der auf dich wartet, pulsiert, der eines arbeitenden dreht sich. Reduzierte Bewegung im System schaltet dies ebenfalls ab.",
+  "settings.notifyAgent": "Agent wartet auf dich",
+  "settings.notifyAgentHelp": "Benachrichtigen, wenn ein KI-Agent (Claude Code, Codex…) im Hintergrund auf deine Freigabe oder Antwort wartet. Es werden nur Programm- und Tabname angezeigt.",
+  "settings.shortcutNextWaitingAgent": "Nächster wartender Agent",
+  "settings.shortcutAgentJumpBack": "Vom Agenten zurückspringen"
 }

@@ -125,5 +125,11 @@
   "terminal.silenceBody": "Нет вывода {seconds} с",
   "terminal.watchMany": {
     "other": "Вкладки, требующие внимания: {count}"
-  }
+  },
+  "terminal.agentUnknown": "Агент",
+  "terminal.agentWaiting": "{app} ждёт вас · {tab}",
+  "terminal.agentWaitingMany": {
+    "other": "Агентов ждут вас: {count}"
+  },
+  "terminal.agentAnnounce": "{app}, {tab}: {state}"
 }

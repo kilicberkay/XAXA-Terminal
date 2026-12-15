@@ -123,5 +123,11 @@
   "terminal.silenceBody": "Sin salida durante {seconds} s",
   "terminal.watchMany": {
     "other": "{count} pestañas requieren atención"
-  }
+  },
+  "terminal.agentUnknown": "Un agente",
+  "terminal.agentWaiting": "{app} te está esperando · {tab}",
+  "terminal.agentWaitingMany": {
+    "other": "Agentes esperándote: {count}"
+  },
+  "terminal.agentAnnounce": "{app}, {tab}: {state}"
 }
