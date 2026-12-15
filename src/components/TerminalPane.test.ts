@@ -1550,11 +1550,19 @@ describe("TerminalPane — agent status (OSC 7501)", () => {
     expect(pane.agent?.state).toBe("idle");
   });
 
-  it("answers the feature query before xterm's DA1 reply to the CSI c that follows it", async () => {
-    const { term, ipc } = await mountLocal();
-    expect(term.osc(7501, "?")).toBe(true);
-    term.reply("\x1b[?1;2c"); // xterm answers CSI c while parsing the same chunk
-    expect(ipc.argsOf("term_write").map((a) => a.data)).toEqual(["\x1b]7501;?\x1b\\", "\x1b[?1;2c"]);
+  it("mouse reports and wheel scrolling still reach the shell but do not answer a finished agent; keys do", async () => {
+    const { term, pane, ipc } = await mountLocal();
+    term.osc(7501, "state=done:app=claude");
+    const mouse = ["\x1b[<0;10;5M", "\x1b[<0;10;5m\x1b[<64;3;2M", "\x1b[M !!", "\x1b[32;10;5M"];
+    for (const report of mouse) term.type(report);
+    term.wheel(-120);
+    term.wheel(120);
+    await Promise.resolve();
+    expect(pane.agent?.state).toBe("done");
+    expect(ipc.argsOf("term_write").map((a) => a.data)).toEqual([...mouse, "\x1b[A", "\x1b[B"]);
+    // The same cursor key typed on the keyboard counts
+    term.type("\x1b[A");
+    expect(pane.agent).toMatchObject({ state: "idle", app: "claude" });
   });
 
   it("applies reports, writes the pane only on a change and ignores malformed ones", async () => {
@@ -1575,17 +1583,24 @@ describe("TerminalPane — agent status (OSC 7501)", () => {
     expect(pane.agent).toBeNull();
   });
 
-  it("a new prompt or the process exit ends working/blocked (idle); done and error stay", async () => {
+  it("a new prompt or the process exit ends the program (its status goes); an unseen done/error stays until input", async () => {
     const { term, pane } = await mountLocal();
     term.osc(7501, "state=blocked:app=claude:kind=question");
     term.osc(133, "A");
-    expect(pane.agent).toMatchObject({ app: "claude", state: "idle" });
+    expect(pane.agent).toBeNull();
+    // Exited while "Ready" without clearing
+    term.osc(7501, "state=idle:app=claude");
+    term.osc(133, "A");
+    expect(pane.agent).toBeNull();
     term.osc(7501, "state=done:app=claude");
     term.osc(133, "A");
     expect(pane.agent?.state).toBe("done");
+    term.type("ls\r");
+    term.osc(133, "A");
+    expect(pane.agent).toBeNull();
     term.osc(7501, "state=working:app=claude");
     handleTermExit({ termId: "t1", code: 0 });
-    expect(pane.agent?.state).toBe("idle");
+    expect(pane.agent).toBeNull();
   });
 
   it("is read in SSH panes too", async () => {

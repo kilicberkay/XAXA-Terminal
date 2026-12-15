@@ -67,9 +67,6 @@
   "status.agentKind.permission": "يحتاج موافقة",
   "status.agentKind.question": "لديه سؤال",
   "status.agentKind.auth": "يحتاج دخولًا",
-  "status.agentSource.bell": "من الجرس",
-  "status.agentSource.osc9": "من OSC 9",
-  "status.agentSource.osc777": "من OSC 777",
   "status.agentSource.command": "أمر طويل",
   "status.agentsWaiting": {
     "other": "بانتظارك: {count}"

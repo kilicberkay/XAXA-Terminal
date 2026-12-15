@@ -1,12 +1,12 @@
 /**
  * Agent status shared by the tab bar, status bar and sidebar.
- * Primary source is OSC 7501 (Program Status Protocol, sent by Claude Code and Codex);
- * bell / OSC 9 / OSC 777 and long OSC 133 commands are lower-confidence fallbacks.
+ * Primary source is OSC 7501 (Program Status Protocol, sent by Claude Code and Codex); the result of a long OSC 133
+ * command is a lower-confidence fallback.
  */
 export type AgentState = "blocked" | "working" | "done" | "error" | "idle";
 
 /** Where the state came from: shown in the tooltip so low-confidence states can be told apart */
-export type AgentSource = "osc7501" | "bell" | "osc9" | "osc777" | "command";
+export type AgentSource = "osc7501" | "command";
 
 /** Why a blocked agent waits (OSC 7501 kind) */
 export type BlockedKind = "permission" | "question" | "auth";
@@ -70,7 +70,7 @@ export interface StatusReport {
 export const STATUS_QUERY_REPLY = "\x1b]7501;?\x1b\\";
 /** Longest message kept for display */
 export const MSG_MAX = 120;
-/** Records kept per terminal (the protocol requires at least 64); the least recently updated one goes first */
+/** Records kept per terminal (the protocol requires at least 64); the least recently updated child goes first, never the root */
 const MAX_RECORDS = 64;
 
 const STATES = new Set<string>(["idle", "working", "blocked", "done", "error", "clear"]);
@@ -94,9 +94,9 @@ function decodeText(v: string, maxEncoded: number, maxDecoded: number): string |
   }
 }
 
-/** Plain single line for display: invisible formatting (bidi overrides, zero-width) removed, clipped */
+/** Plain single line for display: invisible formatting (bidi overrides, zero-width) removed, line/paragraph separators made spaces, clipped */
 function displayText(text: string): string | undefined {
-  const chars = Array.from(text.replace(/\p{Cf}/gu, "").trim());
+  const chars = Array.from(text.replace(/\p{Cf}/gu, "").replace(/[\p{Zl}\p{Zp}]/gu, " ").trim());
   if (!chars.length) return undefined;
   return chars.length > MSG_MAX ? `${chars.slice(0, MSG_MAX - 1).join("")}…` : chars.join("");
 }
@@ -149,7 +149,7 @@ export function applyReport(records: StatusRecords, r: StatusReport): void {
   }
   records.delete(r.id);
   records.set(r.id, r);
-  if (records.size > MAX_RECORDS) records.delete(records.keys().next().value!);
+  if (records.size > MAX_RECORDS) for (const id of records.keys()) if (id) return void records.delete(id);
 }
 
 /** Records in one of the given states become idle (a new prompt ends work; an answered result is no longer news) */

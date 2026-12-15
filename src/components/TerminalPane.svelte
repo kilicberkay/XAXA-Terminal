@@ -60,7 +60,6 @@
     forgetLocalCwd,
     isLocalPane,
     joinedCount,
-    markAgentSeen,
     markExited,
     movedTerms,
     openInPane,
@@ -593,8 +592,7 @@
     }
     if (!isSsh && ctrlV) {
       // No text (an image, say): ^V goes through as without the setting, so an AI agent reads the clipboard itself
-      markAgentSeen(pane);
-      sendInput(pane, "\x16");
+      sendInput(pane, "\x16", true, true);
       term?.focus();
       return;
     }
@@ -667,6 +665,9 @@
   // shortcut: a fixed pattern catches common destructive commands; a configurable list if users ask
   const RISKY_PASTE =
     /(^|[\s;&|(])(sudo|rm\s+(-\w+\s+)*-\w*(rf|fr)\w*|reboot|shutdown|poweroff|mkfs(\.\w+)?|dd\s+if=|drop\s+(table|database)|truncate\s+table)(\s|$)/i;
+
+  /** xterm mouse reports (X10 / SGR / URXVT encodings), one or more in a chunk */
+  const MOUSE_REPORT = /^(?:\x1b\[M[\s\S]{3}|\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[\d+;\d+;\d+M)+$/;
 
   // ---- Pane name (header) ----
   let editingName = $state(false);
@@ -912,16 +913,24 @@
       })._core?.coreService;
       let userInput = false;
       core?.onUserInput?.(() => { userInput = true; });
+      // In the alternate screen without mouse tracking xterm turns the wheel into cursor keys, flagged as user input:
+      // this handler runs right before, and the flag ends after xterm's wheel listener (a microtask)
+      let wheelInput = false;
+      t.attachCustomWheelEventHandler(() => {
+        wheelInput = true;
+        queueMicrotask(() => (wheelInput = false));
+        return true;
+      });
       t.onData((data) => {
         if (serial && userInput) {
           if (data === "\r") data = lineEnd === "LF" ? "\n" : lineEnd === "CRLF" ? "\r\n" : "\r";
           if (localEcho && !data.includes("\x1b")) t.write(data.replace(/[^\r\n\t\x20-\x7e\u00a0-\uffff]/g, ""));
         }
         const broadcast = userInput && !pasteHereOnly;
-        // Only what the user typed or pasted here answers a finished agent; terminal replies do not
-        if (userInput) markAgentSeen(pane);
+        // Only what the user typed or pasted answers a finished agent; terminal replies, mouse reports and wheel scrolls do not
+        const seen = userInput && !wheelInput && !MOUSE_REPORT.test(data);
         userInput = false;
-        if (!disposed) sendInput(pane, data, broadcast);
+        if (!disposed) sendInput(pane, data, broadcast, seen);
       });
       t.onBinary((data) => {
         if (!disposed && pane.termId && !pane.connecting) {
@@ -1091,7 +1100,7 @@
         if (app.activeId !== tab.id) setTabBell(tab, true);
         notifyBell(tab.id, tab.title, bellBody);
         if (!bellAudible(tab.id)) return;
-        flashOnBell();
+        flashOnBell(tab.id);
         if (settings.bellStyle === "visual" && host) {
           host.classList.add("ring-2", "ring-primary-500/70", "ring-inset");
           setTimeout(() => host?.classList.remove("ring-2", "ring-primary-500/70", "ring-inset"), 180);

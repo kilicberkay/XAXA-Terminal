@@ -120,8 +120,12 @@
     if (!agentPending.length || agentTimer) return;
     agentTimer = setTimeout(() => {
       agentTimer = undefined;
-      if (!locked) agentNews = agentPending.join(". ");
+      const news = agentPending.join(". ");
       agentPending = [];
+      if (locked) return;
+      // Emptied first, so the same message as last time is read again
+      agentNews = "";
+      void tick().then(() => (agentNews = news));
     }, 3000);
   });
 

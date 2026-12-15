@@ -238,16 +238,18 @@ describe("terminal attention", () => {
     const { settings } = await import("./settings.svelte");
     const { app } = await import("./app.svelte");
     settings.bellFlash = true;
-    m.flashOnBell();
+    m.flashOnBell("t1");
     expect(w.attention).toHaveBeenCalledWith(2);
     vi.mocked(document.hasFocus).mockReturnValue(true);
-    m.flashOnBell();
+    m.flashOnBell("t1");
     vi.mocked(document.hasFocus).mockReturnValue(false);
     settings.bellFlash = false;
-    m.flashOnBell();
+    m.flashOnBell("t1");
     settings.bellFlash = true;
+    (await tabOf("t2")).muted = true;
+    m.flashOnBell("t2");
     app.vault = "locked";
-    m.flashOnBell();
+    m.flashOnBell("t1");
     expect(w.attention).toHaveBeenCalledOnce();
   });
 
@@ -382,25 +384,31 @@ describe("terminal attention", () => {
 });
 
 describe("agent notifications", () => {
-  type Ctx = { app: typeof import("./app.svelte").app; settings: typeof import("./settings.svelte").settings };
-  let c: Ctx;
+  type AppMod = typeof import("./app.svelte");
+  let a: AppMod;
+  let settings: typeof import("./settings.svelte").settings;
   beforeEach(async () => {
     n.granted.mockResolvedValue(true);
-    c = { app: (await import("./app.svelte")).app, settings: (await import("./settings.svelte")).settings };
-    c.settings.notifyBell = true;
-    c.settings.notifyOsc = true;
+    a = await import("./app.svelte");
+    settings = (await import("./settings.svelte")).settings;
+    settings.notifyBell = true;
+    settings.notifyOsc = true;
   });
-  const agentTab = (id: string, title: string, app: string | null = "claude") => {
-    c.app.tabs.push({ id, title, kind: "local", panes: [{ id: `${id}-p`, agent: { app, state: "blocked", since: 0, source: "osc7501" } }] } as unknown as (typeof c.app.tabs)[number]);
-    const tab = c.app.tabs.at(-1)!;
-    return { tab, pane: tab.panes[0] };
+  /** A real local tab whose pane reports a waiting agent */
+  const agentTab = (title: string, app: string | null = "claude", msg?: string) => {
+    a.openLocal(null);
+    const tab = a.app.tabs.at(-1)!;
+    a.renameTab(tab.id, title);
+    const pane = tab.panes[0];
+    a.applyStatusReport(pane, { id: "", state: "blocked", app, ...(msg ? { msg } : {}) });
+    return { tab, pane };
   };
+  const bodies = () => n.send.mock.calls.map((x) => x[0].body);
 
   it("only waiting notifies, by program and tab name (never the message), with the taskbar flashed", async () => {
     vi.useFakeTimers({ now: 100_000 });
     try {
-      const { tab, pane } = agentTab("t1", "api-gateway");
-      pane.agent!.msg = "rm -rf /srv/data?";
+      const { tab, pane } = agentTab("api-gateway", "claude", "rm -rf /srv/data?");
       m.notifyAgent(tab, pane, "working");
       m.notifyAgent(tab, pane, "done");
       m.notifyAgent(tab, pane, "blocked");
@@ -408,7 +416,7 @@ describe("agent notifications", () => {
       await settle();
       expect(n.send.mock.calls).toEqual([[{ title: "api-gateway", body: "claude is waiting for you · api-gateway" }]]);
       expect(w.attention).toHaveBeenCalledWith(2);
-      const other = agentTab("t2", "db-01", null);
+      const other = agentTab("db-01", null);
       m.notifyAgent(other.tab, other.pane, "blocked");
       vi.advanceTimersByTime(3_000);
       await settle();
@@ -418,16 +426,54 @@ describe("agent notifications", () => {
     }
   });
 
-  it("a muted tab does not notify", async () => {
+  it("a muted tab does not notify: agent, bell, OSC 9/777 and the taskbar flash are all silent", async () => {
     vi.useFakeTimers({ now: 100_000 });
     try {
-      const { tab, pane } = agentTab("t1", "web-01");
+      settings.bellFlash = true;
+      const { tab, pane } = agentTab("web-01");
       tab.muted = true;
       m.notifyAgent(tab, pane, "blocked");
+      m.notifyBell(tab.id, tab.title, "Activity");
+      m.notifyOsc(tab.id, tab.title, "Claude", "needs input");
+      m.flashOnBell(tab.id);
       vi.advanceTimersByTime(3_000);
       await settle();
       expect(n.send).not.toHaveBeenCalled();
       expect(w.attention).not.toHaveBeenCalled();
+      // Unmuted, the same signals go through
+      tab.muted = false;
+      m.notifyBell(tab.id, tab.title, "Activity");
+      m.flashOnBell(tab.id);
+      vi.advanceTimersByTime(3_000);
+      await settle();
+      expect(bodies()).toEqual(["Activity"]);
+      expect(w.attention).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a queued waiting notice is dropped if its pane closes or stops waiting within the burst wait", async () => {
+    vi.useFakeTimers({ now: 100_000 });
+    try {
+      const closed = agentTab("web-01");
+      const answered = agentTab("db-01", "codex");
+      const still = agentTab("api-gateway");
+      m.notifyAgent(closed.tab, closed.pane, "blocked");
+      m.notifyAgent(answered.tab, answered.pane, "blocked");
+      m.notifyAgent(still.tab, still.pane, "blocked");
+      a.closeTab(closed.tab.id);
+      a.applyStatusReport(answered.pane, { id: "", state: "working", app: "codex" });
+      vi.advanceTimersByTime(3_000);
+      await settle();
+      expect(n.send.mock.calls).toEqual([[{ title: "api-gateway", body: "claude is waiting for you · api-gateway" }]]);
+      // Nothing left: nothing is sent
+      const gone = agentTab("cache-01");
+      m.notifyAgent(gone.tab, gone.pane, "blocked");
+      a.applyStatusReport(gone.pane, { id: "", state: "clear", app: null });
+      vi.advanceTimersByTime(3_000);
+      await settle();
+      expect(n.send).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
     }
@@ -436,16 +482,16 @@ describe("agent notifications", () => {
   it("nothing in the foreground, when turned off or while locked; at most once per 5 s per pane", async () => {
     vi.useFakeTimers({ now: 100_000 });
     try {
-      const { tab, pane } = agentTab("t1", "web-01");
+      const { tab, pane } = agentTab("web-01");
       vi.mocked(document.hasFocus).mockReturnValue(true);
       m.notifyAgent(tab, pane, "blocked");
       vi.mocked(document.hasFocus).mockReturnValue(false);
-      c.settings.notifyAgent = false;
+      settings.notifyAgent = false;
       m.notifyAgent(tab, pane, "blocked");
-      c.settings.notifyAgent = true;
-      c.app.vault = "locked";
+      settings.notifyAgent = true;
+      a.app.vault = "locked";
       m.notifyAgent(tab, pane, "blocked");
-      c.app.vault = "unlocked";
+      a.app.vault = "unlocked";
       vi.advanceTimersByTime(3_000);
       await settle();
       expect(n.send).not.toHaveBeenCalled();
@@ -466,21 +512,21 @@ describe("agent notifications", () => {
   it("a bell or OSC 9/777 within 5 s of an agent notification (either order) does not notify again", async () => {
     vi.useFakeTimers({ now: 100_000 });
     try {
-      const a = agentTab("t1", "web-01");
-      m.notifyAgent(a.tab, a.pane, "blocked");
-      m.notifyBell("t1", "web-01", "Activity");
-      m.notifyOsc("t1", "web-01", "Claude", "needs input");
+      const x = agentTab("web-01");
+      m.notifyAgent(x.tab, x.pane, "blocked");
+      m.notifyBell(x.tab.id, "web-01", "Activity");
+      m.notifyOsc(x.tab.id, "web-01", "Claude", "needs input");
       vi.advanceTimersByTime(3_000);
       await settle();
-      expect(n.send.mock.calls.map((x) => x[0].body)).toEqual(["claude is waiting for you · web-01"]);
-      const b = agentTab("t2", "db-01");
-      m.notifyOsc("t2", "db-01", "Claude", "needs input");
-      m.notifyAgent(b.tab, b.pane, "blocked");
+      expect(bodies()).toEqual(["claude is waiting for you · web-01"]);
+      const y = agentTab("db-01");
+      m.notifyOsc(y.tab.id, "db-01", "Claude", "needs input");
+      m.notifyAgent(y.tab, y.pane, "blocked");
       vi.advanceTimersByTime(5_000);
-      m.notifyBell("t2", "db-01", "Activity");
+      m.notifyBell(y.tab.id, "db-01", "Activity");
       vi.advanceTimersByTime(3_000);
       await settle();
-      expect(n.send.mock.calls.map((x) => x[0].body)).toEqual(["claude is waiting for you · web-01", "needs input", "Activity"]);
+      expect(bodies()).toEqual(["claude is waiting for you · web-01", "needs input", "Activity"]);
     } finally {
       vi.useRealTimers();
     }

@@ -1497,6 +1497,15 @@ export async function adoptTab({ tab: src, connections }: MovedTab): Promise<(sc
     bell: false,
   });
   const tab = app.tabs[app.tabs.length - 1];
+  // The sender drops its records: a reported state starts over here as the root record, so input and prompts still end it
+  for (const p of tab.panes) {
+    const a = p.agent;
+    if (a?.source !== "osc7501") continue;
+    const root: StatusReport = { id: "", state: a.state, app: a.app };
+    if (a.kind) root.kind = a.kind;
+    if (a.msg) root.msg = a.msg;
+    agentRecords.set(p.id, new Map([["", root]]));
+  }
   app.order.push(tab.id);
   app.activeId = tab.id;
   await Promise.all(
@@ -1801,6 +1810,10 @@ export function splitPane(tab: Tab, orientation?: "row" | "col", init: Partial<P
   if (tab.kind !== "local" && tab.kind !== "ssh") return;
   const n = tab.panes.length;
   if (n >= MAX_PANES) return void toast(tr("session.maxPanes", { max: MAX_PANES }));
+  // A plain split of a local pane opens in its folder with its shell
+  const from = focusedPane(tab);
+  if (!init.source && !init.connecting && from?.localCwd && isLocalPane(tab, from))
+    init = { ...(from.source ? { source: $state.snapshot(from.source) } : {}), localCwd: from.localCwd, ...init };
   if (!canSplit(tab, !!init.source || !!init.connecting)) return;
   const l = tab.layout;
   const at = Math.min(n, capacity(l));
@@ -1955,11 +1968,19 @@ export function focusNextAgent(state: AgentState): boolean {
   for (let k = 1; k <= all.length; k++) {
     const { tab, pane } = all[(start + k) % all.length];
     if (pane.agent?.state !== state) continue;
-    if (cur && (cur !== tab || cur.focusedPane !== pane.id)) jumpedFrom = { tabId: cur.id, paneId: cur.focusedPane };
-    revealPane(tab, pane);
+    jumpToPane(tab, pane);
     return true;
   }
+  // shortcut: no permission to raise another window, so the user is told where it waits; add window focus if one is granted
+  if (state === "blocked" && otherWaiting()) toast(tr("session.agentWaitingElsewhere"));
   return false;
+}
+
+/** Shows the pane like an agent jump: Ctrl+Shift+Backspace returns to where it started */
+export function jumpToPane(tab: Tab, pane: Pane): void {
+  const cur = activeTab();
+  if (cur && (cur !== tab || cur.focusedPane !== pane.id)) jumpedFrom = { tabId: cur.id, paneId: cur.focusedPane };
+  revealPane(tab, pane);
 }
 
 /** Opens the sidebar on the Projects view and moves focus to its filter */
@@ -2108,11 +2129,15 @@ export function applyStatusReport(pane: Pane, report: StatusReport): boolean {
   return syncAgent(pane);
 }
 
-/** A new shell prompt (OSC 133;A) or the process exited: working and blocked end (idle); done and error stay */
+/**
+ * A new shell prompt (OSC 133;A) or the process exited: the program is gone. Its records go (one that exited without
+ * clearing must not stay "Ready" and hide long-command results), except an unseen done/error, which stays until input.
+ */
 export function endAgentWork(pane: Pane): void {
   const records = agentRecords.get(pane.id);
   if (!records) return;
-  idleRecords(records, ["working", "blocked"]);
+  if ([...records.values()].some((r) => r.state === "done" || r.state === "error")) idleRecords(records, ["working", "blocked"]);
+  else agentRecords.delete(pane.id);
   syncAgent(pane);
 }
 
@@ -2348,10 +2373,13 @@ export function broadcastScope(): { panes: number; tabs: number; hidden: number 
   return scope;
 }
 
-function writeAll(targets: Pane[], data: string): void {
+/** seen: the data is the user's input, which answers a finished agent in every pane it reaches */
+function writeAll(targets: Pane[], data: string, seen = false): void {
   for (const p of targets) {
+    if (!p.termId || p.connecting) continue;
+    if (seen) markAgentSeen(p);
     // A write error usually means the terminal just closed; the term-exit event updates the UI
-    if (p.termId && !p.connecting) api.termWrite(p.termId, data).catch(() => {});
+    api.termWrite(p.termId, data).catch(() => {});
   }
 }
 
@@ -2375,13 +2403,16 @@ export function sendDraft(ids: string[], command: string, execute: boolean): boo
   if (!command.trim() || /[\x00-\x1f\x7f]/.test(command)) return false;
   const targets = draftTargets().filter((target) => ids.includes(target.id));
   if (!targets.length || targets.length !== ids.length) return false;
-  writeAll(targets.map((target) => target.pane), command + (execute ? "\r" : ""));
+  writeAll(targets.map((target) => target.pane), command + (execute ? "\r" : ""), true);
   return true;
 }
 
-export function sendInput(pane: Pane, data: string, broadcast = true): void {
+/** seen: typed or pasted by the user (not a terminal reply or mouse report): ends done/error in every pane it reaches */
+export function sendInput(pane: Pane, data: string, broadcast = true, seen = false): void {
   const members = broadcast && app.multiExec && pane.joined ? visiblePanes().filter((p) => p.joined) : [];
-  writeAll(members.includes(pane) ? members : [pane], data);
+  // The pane typed into counts even if its shell has ended
+  if (seen) markAgentSeen(pane);
+  writeAll(members.includes(pane) ? members : [pane], data, seen);
 }
 
 /** Sends a saved snippet to the active terminal (to all joined panes if broadcast input is on, unless broadcast: false) */
@@ -2406,7 +2437,7 @@ export async function runSnippet(
   const targetPane = targetTab && focusedPane(targetTab);
   if (!targetPane?.termId) return toast(tr("session.openTerminalFirst"));
   // A command run from a focused pane removed from the group must not go to the other servers
-  sendInput(targetPane, command.replace(/\r?\n/g, "\r") + (execute ? "\r" : ""), broadcast);
+  sendInput(targetPane, command.replace(/\r?\n/g, "\r") + (execute ? "\r" : ""), broadcast, true);
   // Only the name: the command may hold the values typed for its {{variables}}
   record("snippet.run", name);
 }
