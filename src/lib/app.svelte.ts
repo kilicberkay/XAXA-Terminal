@@ -1,6 +1,6 @@
 import { tick } from "svelte";
 import { ask as askDialog, save } from "@tauri-apps/plugin-dialog";
-import { notifyDisconnect } from "./notify";
+import { forgetTab, notifyDisconnect } from "./notify";
 import {
   announceVaultUnlocked,
   api,
@@ -1254,6 +1254,7 @@ function removeTab(id: string): Tab | undefined {
   if (app.activeId === id) app.activeId = app.order[Math.min(Math.max(0, o), app.order.length - 1)] ?? null;
   if (tab.reconnect) cancelReconnect(tab);
   dismissPrompts(tab.id);
+  forgetTab(id);
   if (app.editor?.tabId === id) app.editor = null;
   if (lockedEditor?.tabId === id) lockedEditor = null;
   return tab;

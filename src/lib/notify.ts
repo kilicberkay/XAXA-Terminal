@@ -148,6 +148,14 @@ const integrated = new Set<string>();
 
 export const watching = (tabId: string, kind: WatchKind): boolean => !!watches.get(tabId)?.[kind];
 
+/** A tab closed or moved to another window: its watches, timer, OSC 133 mark and bell mute go with it */
+export function forgetTab(tabId: string): void {
+  clearTimeout(watches.get(tabId)?.timer);
+  watches.delete(tabId);
+  integrated.delete(tabId);
+  bellRings.delete(tabId);
+}
+
 function dropIfIdle(tabId: string, w: Watch): void {
   if (w.activity || w.silence || w.command) return;
   clearTimeout(w.timer);

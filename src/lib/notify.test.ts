@@ -339,6 +339,29 @@ describe("terminal attention", () => {
     }
   });
 
+  it("forgetTab drops the tab's watch, timer and OSC 133 mark", async () => {
+    n.granted.mockResolvedValue(true);
+    const tab = await tabOf("t1", "plain");
+    vi.useFakeTimers({ now: 100_000 });
+    try {
+      m.watchCommandMark(tab, "A", null);
+      m.toggleWatch("t1", "silence");
+      m.watchOutput(tab);
+      expect(vi.getTimerCount()).toBe(1);
+      m.forgetTab("t1");
+      expect(vi.getTimerCount()).toBe(0);
+      expect(m.watching("t1", "silence")).toBe(false);
+      // No longer marked as integrated: "command finished" falls back to silence again
+      m.toggleWatch("t1", "command");
+      m.watchOutput(tab);
+      vi.advanceTimersByTime(33_000);
+      await settle();
+      expect(n.send).toHaveBeenLastCalledWith({ title: "plain", body: "No output for 30 s" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a watched tab that was closed is dropped when its timer fires", async () => {
     n.granted.mockResolvedValue(true);
     const { app } = await import("./app.svelte");

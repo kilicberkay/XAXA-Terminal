@@ -130,7 +130,10 @@ describe("cdLine / unsafeForTerminal", () => {
     const posix = evalArgs(OSC7_HOOK, false);
     expect(evalArgs(OSC7_HOOK, true)).toEqual(posix);
     expect(posix).toHaveLength(2);
-    expect(OSC7_HOOK).toMatch(/^ \[ -n "\$FISH_VERSION" \] && eval '/);
+    // The shell is told apart without reading a variable, so `set -u` shells don't fail
+    expect(OSC7_HOOK).toMatch(/^ test '\\\\' = "\\\\" && eval '.*'; test '\\\\' = "\\\\" \|\| eval '/);
+    expect(OSC7_HOOK).not.toMatch(/\$(FISH|ZSH|BASH)_VERSION\b/);
+    expect(OSC7_HOOK).toContain("${HOSTNAME:-${HOST-}}");
     expect(posix[0]).toBe(
       'function __xaxa_osc7 --on-event fish_prompt; printf "\\e]7;file://%s%s\\a" $hostname (string escape --style=url -- $PWD); end',
     );

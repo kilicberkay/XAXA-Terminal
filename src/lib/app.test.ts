@@ -2482,6 +2482,17 @@ describe("startup command", () => {
   });
 });
 
+describe("tab notify state", () => {
+  it("closing a tab drops its watches", async () => {
+    const { toggleWatch, watching } = await import("./notify");
+    a.openLocal(null);
+    const id = tab().id;
+    toggleWatch(id, "silence");
+    a.closeTab(id);
+    expect(watching(id, "silence")).toBe(false);
+  });
+});
+
 describe("follow the terminal folder automatically", () => {
   it("writes the hook into each new shell of an opted-in SSH profile, never into other or already reporting shells", async () => {
     const on = prof("p1", { followCwd: true });

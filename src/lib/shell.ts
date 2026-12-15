@@ -27,14 +27,15 @@ export function parseOscProgress(data: string): { state: 1 | 2 | 3 | 4; value: n
  * bash/zsh part of the hook. zsh: precmd hook (add-zsh-hook already prevents duplicates). bash: prepended to
  * PROMPT_COMMAND; if it is an array only the first element changes, the rest are kept. Running it twice does not
  * register twice. %, spaces and control characters in the path are percent-encoded; non-ASCII characters go raw as
- * UTF-8. The hook's exit code ($?) is preserved so the prompt/other hooks are not affected.
+ * UTF-8. The hook's exit code ($?) is preserved so the prompt/other hooks are not affected. Unset variables are read
+ * with a default (`${X-}`) so `set -u` shells don't fail.
  */
 const POSIX_OSC7 =
   "__xaxa_osc7(){ local r=$? p=$PWD o= c; while [ -n \"$p\" ]; do c=${p:0:1}; p=${p:1}; " +
   "case $c in %|' '|[[:cntrl:]]) o=$o$(printf '%%%02X' \"'$c\");; *) o=$o$c;; esac; done; " +
-  "printf '\\033]7;file://%s%s\\007' \"${HOSTNAME:-$HOST}\" \"$o\"; return $r; }; " +
-  "if [ -n \"$ZSH_VERSION\" ]; then autoload -Uz add-zsh-hook && add-zsh-hook precmd __xaxa_osc7; " +
-  "elif [ -n \"$BASH_VERSION\" ]; then case \";${PROMPT_COMMAND[*]-};\" in *__xaxa_osc7*) ;; " +
+  "printf '\\033]7;file://%s%s\\007' \"${HOSTNAME:-${HOST-}}\" \"$o\"; return $r; }; " +
+  "if [ -n \"${ZSH_VERSION-}\" ]; then autoload -Uz add-zsh-hook && add-zsh-hook precmd __xaxa_osc7; " +
+  "elif [ -n \"${BASH_VERSION-}\" ]; then case \";${PROMPT_COMMAND[*]-};\" in *__xaxa_osc7*) ;; " +
   "*) PROMPT_COMMAND=\"__xaxa_osc7${PROMPT_COMMAND:+;$PROMPT_COMMAND}\";; esac; fi";
 
 /** fish part: reports on every prompt like precmd; defining the function again replaces it (no duplicate handler) */
@@ -49,12 +50,17 @@ const FISH_OSC7 =
 const bothQuoted = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`;
 
 /**
+ * True only in fish, without reading a variable (no "unbound variable" under `set -u`): fish unescapes `\\` inside
+ * single quotes, POSIX shells keep both backslashes.
+ */
+const IS_FISH = `test '\\\\' = "\\\\"`;
+
+/**
  * One line that adds OSC 7 reporting to the shell (sent only when the user asks or the profile opts in). Each branch
  * is a quoted string the other shell family only parses, never runs: fish and bash/zsh can't parse each other's
  * function syntax. Leading space: kept out of history (fish; bash with HISTCONTROL=ignorespace/ignoreboth).
  */
-export const OSC7_HOOK =
-  ` [ -n "$FISH_VERSION" ] && eval ${bothQuoted(FISH_OSC7)}; [ -z "$FISH_VERSION" ] && eval ${bothQuoted(POSIX_OSC7)}\r`;
+export const OSC7_HOOK = ` ${IS_FISH} && eval ${bothQuoted(FISH_OSC7)}; ${IS_FISH} || eval ${bothQuoted(POSIX_OSC7)}\r`;
 
 /** A path containing control characters, backslash (fish) or exclamation mark (csh/tcsh) may be misinterpreted if written to the terminal */
 export const unsafeForTerminal = (path: string): boolean => /[\x00-\x1f\x7f\\!]/.test(path);
