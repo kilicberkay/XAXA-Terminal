@@ -41,6 +41,12 @@ built with Tauri 2 (Rust) and Svelte 5.
 
 <table>
   <tr>
+    <td colspan="2" align="center" valign="top">
+      <a href="docs/screenshots/projects-agents-dark.png"><img alt="Projects sidebar view grouping local terminals by git repository: a Waiting for you section with Claude Code needing approval for Bash: npm test, api-gateway on main 2 ahead and 5 behind with Claude Code waiting and Codex working, web-app on feature/login with Claude Code done 2 minutes ago, and a plain dotfiles folder; the tabs show matching status dots and the status bar counts 1 waiting and 1 working" src="docs/screenshots/projects-agents-dark.png" width="50%"></a>
+      <p align="center"><b>Projects view</b> with AI agent status</p>
+    </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <a href="docs/screenshots/file-manager-dark.png"><img alt="Dual-pane local and remote file manager with a transfer queue showing two running transfers, one paused and one completed" src="docs/screenshots/file-manager-dark.png"></a>
       <p align="center"><b>Dual-pane file manager</b> with a resumable transfer queue</p>
