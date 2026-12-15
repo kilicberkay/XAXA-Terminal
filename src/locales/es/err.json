@@ -278,5 +278,6 @@
   "err.rdp.clipboardLimit": "El portapapeles RDP admite hasta 8 MiB",
   "err.vnc.clipboardLimit": "El portapapeles VNC admite hasta 2 MiB",
   "err.vnc.clipboardEncoding": "El texto no admite Latin-1. Prueba a escribir el portapapeles.",
-  "err.scp.error": "Error de SCP: {error}"
+  "err.scp.error": "Error de SCP: {error}",
+  "err.http.connection": "La conexión con el servidor falló o se interrumpió: {error}"
 }
