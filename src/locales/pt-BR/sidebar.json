@@ -175,15 +175,19 @@
     "other": "{count} painéis"
   },
   "sidebar.noAgents": "Nenhum agente detectado",
-  "sidebar.noAgentsHint": "O Claude Code 2.1.295+ aparece aqui automaticamente; o Codex informa o próprio status.",
+  "sidebar.noAgentsHint": "O Claude Code e o Codex aparecem aqui quando rodam em qualquer terminal.",
+  "sidebar.noAgentsVersions": "O Claude Code 2.1.295+ aparece aqui automaticamente; o Codex informa o próprio status.",
   "sidebar.noTabMatch": "Nenhuma aba correspondente.",
   "sidebar.show": "Mostrar",
-  "sidebar.muteAgent": "Silenciar notificações do agente",
-  "sidebar.muted": "Notificações do agente silenciadas",
+  "sidebar.muteAgent": "Silenciar notificações",
+  "sidebar.muted": "Notificações silenciadas",
   "sidebar.newTabHere": "Nova aba nesta pasta",
   "sidebar.other": "Outros",
   "sidebar.tabMeta": "Aba: {title}",
   "sidebar.onBranch": "No branch {name}",
   "sidebar.detachedAt": "HEAD desanexado em {name}",
+  "sidebar.ahead": "{count} à frente",
+  "sidebar.behind": "{count} atrás",
+  "sidebar.upstream": "{counts} do upstream",
   "sidebar.cwdHint": "Terminais locais são agrupados por pasta quando o shell a informa (integração do shell)."
 }

@@ -175,15 +175,19 @@
     "other": "{count} volets"
   },
   "sidebar.noAgents": "Aucun agent détecté",
-  "sidebar.noAgentsHint": "Claude Code 2.1.295+ apparaît ici automatiquement ; Codex signale son état lui-même.",
+  "sidebar.noAgentsHint": "Claude Code et Codex apparaissent ici dès qu'ils tournent dans un terminal.",
+  "sidebar.noAgentsVersions": "Claude Code 2.1.295+ apparaît ici automatiquement ; Codex signale son état lui-même.",
   "sidebar.noTabMatch": "Aucun onglet correspondant.",
   "sidebar.show": "Afficher",
-  "sidebar.muteAgent": "Couper les notifications d'agent",
-  "sidebar.muted": "Notifications d'agent coupées",
+  "sidebar.muteAgent": "Couper les notifications",
+  "sidebar.muted": "Notifications coupées",
   "sidebar.newTabHere": "Nouvel onglet dans ce dossier",
   "sidebar.other": "Autres",
   "sidebar.tabMeta": "Onglet : {title}",
   "sidebar.onBranch": "Sur la branche {name}",
   "sidebar.detachedAt": "HEAD détaché sur {name}",
+  "sidebar.ahead": "{count} en avance",
+  "sidebar.behind": "{count} en retard",
+  "sidebar.upstream": "{counts} par rapport à l'upstream",
   "sidebar.cwdHint": "Les terminaux locaux sont regroupés par dossier dès que le shell le signale (intégration du shell)."
 }

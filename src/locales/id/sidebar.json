@@ -157,15 +157,19 @@
     "other": "{count} panel"
   },
   "sidebar.noAgents": "Tidak ada agen terdeteksi",
-  "sidebar.noAgentsHint": "Claude Code 2.1.295+ muncul di sini secara otomatis; Codex melaporkan statusnya sendiri.",
+  "sidebar.noAgentsHint": "Claude Code dan Codex muncul di sini saat berjalan di terminal mana pun.",
+  "sidebar.noAgentsVersions": "Claude Code 2.1.295+ muncul di sini secara otomatis; Codex melaporkan statusnya sendiri.",
   "sidebar.noTabMatch": "Tidak ada tab yang cocok.",
   "sidebar.show": "Tampilkan",
-  "sidebar.muteAgent": "Bisukan notifikasi agen",
-  "sidebar.muted": "Notifikasi agen dibisukan",
+  "sidebar.muteAgent": "Bisukan notifikasi",
+  "sidebar.muted": "Notifikasi dibisukan",
   "sidebar.newTabHere": "Tab baru di folder ini",
   "sidebar.other": "Lainnya",
   "sidebar.tabMeta": "Tab: {title}",
   "sidebar.onBranch": "Di branch {name}",
   "sidebar.detachedAt": "HEAD terlepas di {name}",
+  "sidebar.ahead": "{count} di depan",
+  "sidebar.behind": "{count} di belakang",
+  "sidebar.upstream": "{counts} dari upstream",
   "sidebar.cwdHint": "Terminal lokal dikelompokkan per folder setelah shell melaporkannya (integrasi shell)."
 }

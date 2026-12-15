@@ -10,6 +10,7 @@
     focusNextAgent,
     liveSessions,
     lockVault,
+    otherWaiting,
     paneTarget,
     setMultiExec,
   } from "../lib/app.svelte";
@@ -37,6 +38,8 @@
     onclick: (e: MouseEvent) => toggleDrawer(id, e.currentTarget as Element),
   });
   const agents = $derived(countAgents(app.tabs));
+  // As the sidebar's Projects badge: waiting agents in tab windows count too
+  const waiting = $derived(agents.blocked + otherWaiting());
   const scope = $derived(app.multiExec ? broadcastScope() : null);
   /** The active tab's focused session: where it runs and whether it is recorded */
   const session = $derived.by(() => {
@@ -90,8 +93,8 @@
     <StatusDot {state} animate={false} title={text} />
     <span aria-hidden="true">{text}</span>
   {/snippet}
-  {#if agents.blocked}
-    {@const text = t("status.agentsWaiting", { count: agents.blocked })}
+  {#if waiting}
+    {@const text = t("status.agentsWaiting", { count: waiting })}
     <button
       type="button"
       class="flex h-6 min-w-6 shrink-0 items-center gap-1.5 rounded px-1 tabular-nums hover:bg-wash hover:text-fg"

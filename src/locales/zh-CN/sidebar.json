@@ -157,15 +157,19 @@
     "other": "{count} 个窗格"
   },
   "sidebar.noAgents": "未检测到代理",
-  "sidebar.noAgentsHint": "Claude Code 2.1.295+ 会自动显示在这里；Codex 会自行报告状态。",
+  "sidebar.noAgentsHint": "Claude Code 和 Codex 在任意终端中运行时会显示在这里。",
+  "sidebar.noAgentsVersions": "Claude Code 2.1.295+ 会自动显示在这里；Codex 会自行报告状态。",
   "sidebar.noTabMatch": "没有匹配的标签页。",
   "sidebar.show": "显示",
-  "sidebar.muteAgent": "静音代理通知",
-  "sidebar.muted": "代理通知已静音",
+  "sidebar.muteAgent": "静音通知",
+  "sidebar.muted": "通知已静音",
   "sidebar.newTabHere": "在此文件夹中新建标签页",
   "sidebar.other": "其他",
   "sidebar.tabMeta": "标签页：{title}",
   "sidebar.onBranch": "位于分支 {name}",
   "sidebar.detachedAt": "分离的 HEAD 位于 {name}",
+  "sidebar.ahead": "领先 {count}",
+  "sidebar.behind": "落后 {count}",
+  "sidebar.upstream": "相对上游{counts}",
   "sidebar.cwdHint": "shell 报告其文件夹后（shell 集成），本地终端将按文件夹分组。"
 }

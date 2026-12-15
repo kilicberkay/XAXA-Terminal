@@ -18,7 +18,8 @@ vi.hoisted(() => {
 });
 // Activating a pane lives in app.svelte (focusNextAgent's tests cover it)
 const jumpToPane = vi.hoisted(() => vi.fn());
-vi.mock("../lib/app.svelte", async (orig) => ({ ...(await orig<typeof import("../lib/app.svelte")>()), jumpToPane }));
+const focusNextAgent = vi.hoisted(() => vi.fn(() => false));
+vi.mock("../lib/app.svelte", async (orig) => ({ ...(await orig<typeof import("../lib/app.svelte")>()), jumpToPane, focusNextAgent }));
 
 import { flushSync } from "svelte";
 import type { AgentState, BlockedKind } from "../lib/agentStatus";
@@ -67,6 +68,7 @@ beforeEach(() => {
   localStorage.clear();
   resetHeads();
   jumpToPane.mockClear();
+  focusNextAgent.mockClear();
   otherWindows.clear();
   mockApi({ profiles_list: () => [], ssh_config_hosts: () => [] });
   Object.assign(app, {
@@ -120,13 +122,17 @@ describe("Sidebar view segments", () => {
     expect(document.querySelector("[data-waiting-badge]")).toBeNull();
   });
 
-  it("a narrow sidebar shows icon segments with labels; agent rows lose their status line", () => {
+  it("a narrow sidebar shows icon segments with labels; agent rows lose their status line and tab, the waiting box its key", () => {
     localStorage.setItem("xaxa.sidebarWidth", "200");
-    setTabs(tab("api", [agent("working", "claude", { msg: "Reading files" })]));
+    setTabs(tab("api", [agent("working", "claude", { msg: "Reading files" }), agent("blocked", "codex")]));
+    app.tabs[0].panes[0].localCwd = "/home/user/app";
     render(Sidebar);
     expect(segment(/^Connections$/).title).toBe("Connections");
-    expect(segment(/^Projects$/).textContent?.trim()).toBe("");
+    expect(segment(/^Projects/).textContent?.trim()).toBe("1");
     expect(within(tree()).queryByText("· Reading files")).toBeNull();
+    expect(within(tree()).queryByText("Tab: api")).toBeNull();
+    expect(within(waitingBox()).queryByText("Ctrl+Shift+A")).toBeNull();
+    expect(within(waitingBox()).getByRole("heading").title).toBe("Next waiting agent (Ctrl+Shift+A)");
   });
 });
 
@@ -146,10 +152,18 @@ describe("Waiting for you", () => {
       "Waiting · Needs approval claude · a approval",
       "Waiting · Has a question Codex · a question",
       "Waiting b #1 · b",
+      "+1 in other windows",
     ]);
     within(box).getByText("+2 more");
-    within(box).getByText("+1 in other windows");
     within(box).getByText("Ctrl+Shift+A");
+  });
+
+  it("+N in other windows goes to the next waiting agent (which tells where it waits)", async () => {
+    otherWindows.set("tab-2", { live: true, work: 0, waiting: 2 });
+    render(Sidebar);
+    expect(waitingBox().textContent).toContain("Waiting for you · 2");
+    await fireEvent.click(within(waitingBox()).getByRole("button", { name: "+2 in other windows" }));
+    expect(focusNextAgent).toHaveBeenCalledWith("blocked");
   });
 
   it("hidden without waiting agents; a click opens the pane", async () => {
@@ -168,7 +182,7 @@ describe("Tab tree", () => {
   it("tab order, rolled-up state, agent rows and plain panes folded into +N terminals", () => {
     setTabs(
       tab("web", [agent("error", "npm", { msg: "exit 1" })]),
-      tab("api", [pane(), agent("working", "codex", { msg: "Editing <b>src</b>" }), pane()]),
+      tab("api", [pane(), agent("working", "codex", { msg: "Editing <b>src</b>" }), agent("idle", "claude"), pane()]),
     );
     app.order = ["api", "web"];
     render(Sidebar);
@@ -183,6 +197,26 @@ describe("Tab tree", () => {
     // Tab rows stay still, agent rows animate
     expect(within(tree()).getByRole("button", { name: /Codex/ }).querySelector("svg")?.classList.contains("spin")).toBe(true);
     expect(headers[0].querySelector("svg")?.classList.contains("spin")).toBe(false);
+  });
+
+  it("an open group with one agent leaves the dot and the count to its row; collapsed, the header shows both", async () => {
+    setTabs(tab("api", [agent("working", "codex"), pane()]));
+    render(Sidebar);
+    const header = tree().querySelector<HTMLElement>("[data-header]")!;
+    expect(header.querySelector("[data-agent-state]")).toBeNull();
+    expect(header.textContent).not.toContain("2 panes");
+    await fireEvent.keyDown(header, { key: "ArrowLeft" });
+    expect(header.querySelector("[data-agent-state]")?.getAttribute("data-agent-state")).toBe("working");
+    expect(header.textContent).toContain("2 panes");
+  });
+
+  it("two agents of the same name are told apart by their pane", () => {
+    setTabs(tab("api", [agent("working", "claude-code"), agent("blocked", "claude-code"), agent("done", "codex")]));
+    app.tabs[0].panes[2].localCwd = "/home/user/app";
+    render(Sidebar);
+    const metas = [...tree().querySelectorAll("[data-row] .text-\\[11px\\].text-muted.min-w-0")].map((m) => m.textContent);
+    // The codex pane is in the app project: its tab name differs from the project's
+    expect(metas).toEqual(["Tab: api", "api #1", "api #2"]);
   });
 
   it("the chevron and the arrow keys collapse and expand a tab", async () => {
@@ -245,12 +279,20 @@ describe("Tab tree", () => {
     within(tree()).getByText("No matching tabs.");
   });
 
-  it("without agents: the empty hint and the plain tabs", () => {
+  it("without agents: the empty hint and the plain tabs as header rows with their count", async () => {
     setTabs(tab("bash", [pane()]), tab("pwsh", [pane(), pane()]));
     render(Sidebar);
+    expect(screen.getByText("Claude Code and Codex appear here when they run in any terminal.").title).toContain("2.1.295");
     screen.getByText("No agents detected");
-    expect(tree().querySelectorAll("[data-header]")).toHaveLength(2);
-    within(tree()).getByText("+2 terminals");
+    const headers = tree().querySelectorAll<HTMLElement>("[data-header]");
+    expect(headers).toHaveLength(2);
+    expect(headers[1].textContent).toContain("2 panes");
+    expect(headers[1].hasAttribute("aria-expanded")).toBe(false);
+    expect(headers[1].previousElementSibling?.querySelector("svg")).toBeNull();
+    expect(within(tree()).queryByText("+2 terminals")).toBeNull();
+    expect(tree().querySelector("ul")).toBeNull();
+    await fireEvent.keyDown(headers[1], { key: "ArrowLeft" });
+    expect(localStorage.getItem("xaxa.projectsCollapsed")).toBeNull();
   });
 
   it("the tab menu shows the tab and mutes its agent notifications", async () => {
@@ -261,20 +303,23 @@ describe("Tab tree", () => {
     await fireEvent.contextMenu(header);
     const menu = screen.getByRole("menu");
     within(menu).getByRole("menuitem", { name: "Show" });
-    await fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Mute agent notifications" }));
+    await fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Mute notifications" }));
     expect(app.tabs[0].muted).toBe(true);
-    within(header).getByText("Agent notifications muted");
+    within(header).getByText("Notifications muted");
     await fireEvent.keyDown(header, { key: "F10", shiftKey: true });
-    const item = within(screen.getByRole("menu")).getByRole("menuitemcheckbox", { name: "Mute agent notifications" });
+    const item = within(screen.getByRole("menu")).getByRole("menuitemcheckbox", { name: "Mute notifications" });
     expect(item.getAttribute("aria-checked")).toBe("true");
   });
 });
 
 describe("Projects", () => {
-  const HEADS: Record<string, { root: string; branch: string | null; sha: string | null }> = {
-    "/home/user/app": { root: "/home/user/app", branch: "main", sha: null },
-    "/home/user/app/src": { root: "/home/user/app", branch: "main", sha: null },
-    "/home/user/oss/app": { root: "/home/user/oss/app", branch: null, sha: "1a2b3c4" },
+  type Head = { root: string; branch: string | null; sha: string | null; ahead: number | null; behind: number | null };
+  const HEADS: Record<string, Head> = {
+    "/home/user/app": { root: "/home/user/app", branch: "main", sha: null, ahead: null, behind: null },
+    "/home/user/app/src": { root: "/home/user/app", branch: "main", sha: null, ahead: null, behind: null },
+    "/home/user/oss/app": { root: "/home/user/oss/app", branch: null, sha: "1a2b3c4", ahead: null, behind: null },
+    "/home/user/lib": { root: "/home/user/lib", branch: "feature/login", sha: null, ahead: 3, behind: 19 },
+    "/home/user/cli": { root: "/home/user/cli", branch: "main", sha: null, ahead: 0, behind: 2 },
   };
   const gitApi = () => mockApi({ profiles_list: () => [], ssh_config_hosts: () => [], git_head: (a) => HEADS[a.path as string] ?? null });
   const settle = async () => {
@@ -297,16 +342,18 @@ describe("Projects", () => {
     render(Sidebar);
     await settle();
     const headers = [...tree().querySelectorAll("[data-header]")];
+    // Open groups with one agent leave the dot and the count to the rows; plain groups keep their count
     expect(headers.map(headerText)).toEqual([
-      "Waiting app user main On branch main 2 2 panes",
+      "user/app main On branch main",
       "notes 1 1 pane",
-      "Done app oss 1a2b3c4 Detached HEAD at 1a2b3c4 1 1 pane",
+      "oss/app 1a2b3c4 Detached HEAD at 1a2b3c4",
       "bash 1 1 pane",
     ]);
     // Rows name the agent and their tab when it differs from the project
     const row = within(tree()).getByRole("button", { name: /Claude Code/ });
     within(row).getByText("Tab: tests");
-    expect(within(tree()).getAllByText("+1 terminal")).toHaveLength(3); // app (app tab), notes, bash
+    // Only under agent rows: app (app tab); notes and bash are header rows
+    expect(within(tree()).getAllByText("+1 terminal")).toHaveLength(1);
     within(tree()).getByRole("heading", { name: "Other" });
     within(tree()).getByText(/grouped by folder once the shell reports it/);
   });
@@ -340,9 +387,9 @@ describe("Projects", () => {
     const header = tree().querySelector<HTMLElement>("[data-header]")!;
     await fireEvent.contextMenu(header);
     const menu = screen.getByRole("menu");
-    const item = within(menu).getByRole("menuitem", { name: /New tab in this folder/ });
-    within(item).getByText("Ctrl+Shift+T");
-    await fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Mute agent notifications" }));
+    // No key hint: the New tab shortcut opens the default shell in the default folder
+    expect(within(menu).getByRole("menuitem", { name: "New tab in this folder" }).textContent?.trim()).toBe("New tab in this folder");
+    await fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Mute notifications" }));
     expect(app.tabs.map((t) => !!t.muted)).toEqual([true, true]);
     await fireEvent.keyDown(header, { key: "ContextMenu" });
     await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New tab in this folder/ }));
@@ -350,6 +397,25 @@ describe("Projects", () => {
     expect(opened).toMatchObject({ kind: "local", shell: "wsl:Ubuntu" });
     expect(opened.panes[0].localCwd).toBe("/home/user/app");
     expect(app.activeId).toBe(opened.id);
+  });
+
+  it("the branch chip shows commits ahead and behind upstream, only when not zero; a narrow sidebar hides it", async () => {
+    gitApi();
+    setTabs(tab("lib", [pane({ localCwd: "/home/user/lib" })]), tab("cli", [pane({ localCwd: "/home/user/cli" })]), tab("app", [pane({ localCwd: "/home/user/app" })]));
+    const first = render(Sidebar);
+    await settle();
+    const headers = [...tree().querySelectorAll("[data-header]")];
+    expect(headers.map(headerText)).toEqual([
+      "lib feature/login ↑3 ↓19 On branch feature/login · 3 ahead, 19 behind upstream 1 1 pane",
+      "cli main ↓2 On branch main · 2 behind upstream 1 1 pane",
+      "app main On branch main 1 1 pane",
+    ]);
+    expect(headers[0].querySelector("[dir=ltr]")?.getAttribute("title")).toBe("On branch feature/login · 3 ahead, 19 behind upstream");
+    first.unmount();
+    localStorage.setItem("xaxa.sidebarWidth", "200");
+    render(Sidebar);
+    await settle();
+    expect(tree().textContent).not.toContain("feature/login");
   });
 
   it("Other groups have no New tab item", async () => {

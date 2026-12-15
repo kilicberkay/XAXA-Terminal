@@ -99,7 +99,7 @@ describe("TabBar — tabs", () => {
     expect(scrollIntoView.mock.contexts[0]).toBe(tabGroup("SFTP: web-1"));
   });
 
-  it("announces the connection state with screen reader text", () => {
+  it("announces the connection state with screen reader text; a running local tab has no connection dot", () => {
     app.tabs.push(
       tab({ id: "t4", kind: "ssh", title: "db", connecting: true }),
       tab({ id: "t5", kind: "ssh", title: "old", connId: "gone" }),
@@ -108,8 +108,11 @@ describe("TabBar — tabs", () => {
     );
     app.order.push("t4", "t5", "t6", "t7");
     render(TabBar);
-    expect(tabButton("bash").textContent).toContain("(connected)");
+    // A local tab is connected while it runs: a green dot there would only look like an agent's "done"
+    expect(tabButton("bash").textContent).not.toContain("(connected)");
+    expect(tabGroup("bash").querySelector('[title="connected"]')).toBeNull();
     expect(tabButton("web-1").textContent).toContain("(connected)");
+    expect(tabButton("SFTP: web-1").textContent).toContain("(connected)");
     expect(tabButton("db").textContent).toContain("(connecting)");
     expect(tabButton("old").textContent).toContain("(closed)");
     expect(tabButton("zsh").textContent).toContain("(closed)");

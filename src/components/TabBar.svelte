@@ -40,6 +40,8 @@
   import StatusDot from "./StatusDot.svelte";
 
   const DOT = { connecting: "bg-warning-border animate-pulse", connected: "bg-success-border", closed: "bg-muted" };
+  /** Tabs that are connected while they exist: their green dot says nothing (and looked like an agent's "done") */
+  const ALWAYS_UP = new Set<string>(["local", "serial", "telnet"]);
 
   const ordered = $derived(app.order.map((id) => app.tabs.find((t) => t.id === id)).filter((t) => t !== undefined));
   const DRAG_THRESHOLD = 4;
@@ -411,7 +413,7 @@
               <span class="size-1.5 shrink-0 rounded-full bg-primary-500" data-bell-dot title={t("tabs.activity")}></span>
               <span class="sr-only">({t("tabs.activity")})</span>
             {/if}
-            {#if st && !agent}
+            {#if st && !agent && !(st === "connected" && ALWAYS_UP.has(tab.kind))}
               <span class="size-1.5 shrink-0 rounded-full {DOT[st]}" title={t(`tabs.status.${st}`)}></span>
               <span class="sr-only">({t(`tabs.status.${st}`)})</span>
             {/if}

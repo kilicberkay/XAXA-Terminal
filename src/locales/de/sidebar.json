@@ -166,15 +166,19 @@
     "other": "{count} Bereiche"
   },
   "sidebar.noAgents": "Keine Agenten erkannt",
-  "sidebar.noAgentsHint": "Claude Code ab 2.1.295 erscheint hier automatisch; Codex meldet seinen Status selbst.",
+  "sidebar.noAgentsHint": "Claude Code und Codex erscheinen hier, sobald sie in einem Terminal laufen.",
+  "sidebar.noAgentsVersions": "Claude Code ab 2.1.295 erscheint hier automatisch; Codex meldet seinen Status selbst.",
   "sidebar.noTabMatch": "Keine passenden Tabs.",
   "sidebar.show": "Anzeigen",
-  "sidebar.muteAgent": "Agent-Benachrichtigungen stummschalten",
-  "sidebar.muted": "Agent-Benachrichtigungen stumm",
+  "sidebar.muteAgent": "Benachrichtigungen stummschalten",
+  "sidebar.muted": "Benachrichtigungen stumm",
   "sidebar.newTabHere": "Neuer Tab in diesem Ordner",
   "sidebar.other": "Andere",
   "sidebar.tabMeta": "Tab: {title}",
   "sidebar.onBranch": "Branch {name}",
   "sidebar.detachedAt": "Losgelöster HEAD bei {name}",
+  "sidebar.ahead": "{count} voraus",
+  "sidebar.behind": "{count} zurück",
+  "sidebar.upstream": "{counts} gegenüber Upstream",
   "sidebar.cwdHint": "Lokale Terminals werden nach Ordner gruppiert, sobald die Shell ihn meldet (Shell-Integration)."
 }
