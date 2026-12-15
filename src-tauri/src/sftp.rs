@@ -2143,8 +2143,8 @@ struct TransferProgress<'a> {
     current: &'a str,
 }
 
-pub(crate) fn emit_progress(
-    app: &AppHandle,
+pub(crate) fn emit_progress<R: Runtime>(
+    app: &AppHandle<R>,
     transfer_id: &str,
     done: u64,
     total: u64,

@@ -273,10 +273,7 @@ pub async fn drag_out_start(app: AppHandle, id: String, names: Vec<String>) -> C
     let fetch = move || ask(id, || events.emit("drag-out-fetch", id.to_string()).is_ok());
     let ended = app.clone();
     let end = move || {
-        WAITING.lock().unwrap().remove(&id);
-        finish(id, false);
-        batches().remove(&id);
-        let _ = std::fs::remove_dir_all(&dir);
+        end_drop(id, &dir);
         // The file manager stops the downloads still running (Explorer cancelled): their folder is gone
         let _ = ended.emit("drag-out-end", id.to_string());
     };
@@ -298,6 +295,14 @@ fn ask(id: Uuid, emit: impl FnOnce() -> bool) -> Option<Listing> {
         return None;
     }
     rx.recv().ok()
+}
+
+/// The drop target released the data: reads still waiting fail and the drop's cache folder goes.
+fn end_drop(id: Uuid, dir: &Path) {
+    WAITING.lock().unwrap().remove(&id);
+    finish(id, false);
+    batches().remove(&id);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[cfg(windows)]
@@ -498,6 +503,29 @@ pub(crate) mod tests {
             assert!(reader.join().unwrap().is_err());
             batches().remove(&id);
         }
+    }
+
+    #[test]
+    fn ending_a_drop_fails_waiting_reads_and_removes_its_cache() {
+        let (dir, id, listing) = listing(vec![file(&["sub", "a.bin"], 6)]);
+        let target = dir.path().join("sub").join("a.bin");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let part = target.with_file_name(".xaxa-test.part");
+        std::fs::write(&part, b"abc").unwrap();
+        writing(&target, &part);
+        let mut contents = listing.contents(0).unwrap();
+        let mut buf = [0; 16];
+        assert_eq!(contents.read(&mut buf).unwrap(), 3);
+        let reader = thread::spawn(move || contents.read(&mut buf));
+        thread::sleep(Duration::from_millis(100));
+        assert!(!reader.is_finished(), "returned before the drop ended");
+        end_drop(id, dir.path());
+        assert!(
+            reader.join().unwrap().is_err(),
+            "a cut-off file must not read as complete"
+        );
+        assert!(!batches().contains_key(&id));
+        assert!(!dir.path().exists());
     }
 
     #[test]

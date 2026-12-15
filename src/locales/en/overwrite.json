@@ -16,5 +16,6 @@
   "overwrite.applyRemaining": {
     "one": "Apply to the remaining {count} conflict in this transfer",
     "other": "Apply to the remaining {count} conflicts in this transfer"
-  }
+  },
+  "overwrite.closeSkipsAll": "Closing this dialog skips this item and every remaining conflict."
 }

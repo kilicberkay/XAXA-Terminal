@@ -76,6 +76,8 @@ export const SHORTCUTS = {
   // OSC 133 prompts; only shells with shell integration send the marks
   prevCommand: "Ctrl+Shift+ArrowUp",
   nextCommand: "Ctrl+Shift+ArrowDown",
+  // Three modifiers: Ctrl+Shift+V is the terminal's paste and Ctrl+Alt+V may be taken by the desktop
+  clipboardHistory: "Ctrl+Alt+Shift+V",
 } as const;
 export type ShortcutId = keyof typeof SHORTCUTS;
 /** Translation keys of the shortcut names */
@@ -105,6 +107,7 @@ export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
   shortcutList: "settings.shortcutList",
   prevCommand: "terminal.prevCommand",
   nextCommand: "terminal.nextCommand",
+  clipboardHistory: "settings.shortcutClipboardHistory",
 };
 export const SHORTCUT_IDS = Object.keys(SHORTCUTS) as ShortcutId[];
 /** Fixed shortcuts by action (in-terminal, Ctrl+K, tab numbers, pane focus) */
@@ -276,6 +279,8 @@ export interface Settings {
   confirmTransfer: boolean;
   /** Keep versions of remote files saved from the editors (off stops recording; kept versions stay) */
   keepFileVersions: boolean;
+  /** Keep text copied or pasted in the app in the clipboard history (off stops recording; kept entries stay) */
+  clipboardHistory: boolean;
   /** Right click in the terminal: true = paste like PuTTY, false = menu */
   rightClickPaste: boolean;
   /** Custom terminal font family (default Geist Mono if empty) */
@@ -373,6 +378,7 @@ const DEFAULTS: Settings = {
   overwriteUpload: "ask",
   confirmTransfer: true,
   keepFileVersions: true,
+  clipboardHistory: true,
   rightClickPaste: false,
   fontFamily: "",
   x11Display: "",
@@ -464,6 +470,7 @@ export function parseSettings(raw: Partial<Settings>): Settings {
     overwriteUpload: cleanOverwrite(raw.overwriteUpload ?? (raw as LegacySettings).overwritePolicy),
     confirmTransfer: typeof raw.confirmTransfer === "boolean" ? raw.confirmTransfer : DEFAULTS.confirmTransfer,
     keepFileVersions: typeof raw.keepFileVersions === "boolean" ? raw.keepFileVersions : DEFAULTS.keepFileVersions,
+    clipboardHistory: typeof raw.clipboardHistory === "boolean" ? raw.clipboardHistory : DEFAULTS.clipboardHistory,
     rightClickPaste: raw.rightClickPaste === true,
     fontFamily: typeof raw.fontFamily === "string" ? raw.fontFamily.trim().slice(0, 120) : "",
     x11Display: typeof raw.x11Display === "string" ? raw.x11Display.trim().slice(0, 255) : "",
@@ -548,7 +555,16 @@ export function importSettings(text: string): boolean {
 export const settingsSource = { imported: false, remote: false };
 
 /** Settings that run programs, write files, reach the clipboard or the network: a file never changes them */
-const KEPT_ON_IMPORT = ["externalEditor", "defaultShell", "autoLogDir", "desktopCaptureDir", "osc52Clipboard", "x11Display", "checkUpdates"] as const;
+const KEPT_ON_IMPORT = [
+  "externalEditor",
+  "defaultShell",
+  "autoLogDir",
+  "desktopCaptureDir",
+  "osc52Clipboard",
+  "clipboardHistory",
+  "x11Display",
+  "checkUpdates",
+] as const;
 
 /** An imported file keeps the sensitive settings and may only make screen protection and auto-lock stricter */
 export function guardImport(current: Settings, next: Settings): Settings {

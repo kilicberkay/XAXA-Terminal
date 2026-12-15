@@ -8,7 +8,7 @@
   import Modal from "./Modal.svelte";
   import PasswordInput from "./security/PasswordInput.svelte";
 
-  const copyFingerprint = (fp: string) => copyText(fp, t("security.khCopied"));
+  const copyFingerprint = (fp: string) => copyText(fp, t("security.khCopied"), "app");
 
   /** Field label and prompt text per secret kind */
   const SECRET_KEYS: Record<SecretKind, [string, string]> = {

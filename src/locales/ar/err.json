@@ -281,5 +281,7 @@
   "err.vnc.clipboardEncoding": "لا يمكن إرسال النص بترميز Latin-1. جرّب كتابة محتوى الحافظة.",
   "err.scp.error": "خطأ SCP: {error}",
   "err.http.connection": "فشل الاتصال بالخادم أو انقطع: {error}",
-  "err.profile.maxTransfers": "يجب أن يكون عدد عمليات النقل المتزامنة بين 1 و10"
+  "err.profile.maxTransfers": "يجب أن يكون عدد عمليات النقل المتزامنة بين 1 و10",
+  "err.clipboard.invalid": "إدخال غير صالح في سجل الحافظة",
+  "err.clipboard.pinLimit": "يمكنك تثبيت 50 إدخالًا كحد أقصى (2 ميبيبايت إجمالًا). ألغِ تثبيت أحدها أولًا."
 }

@@ -1,8 +1,11 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { activeTab, app, beforeLock, beforeQuit, draftTargets, sendDraft, saveSnippets, tabProfile } from "../lib/app.svelte";
   import { NAME_MAX, rankSnippetsForProfile, snippetError, type Snippet } from "../lib/snippets";
   import { fold } from "../lib/fold";
   import { t } from "../lib/i18n.svelte";
+  import { recordClip } from "../lib/clipboard.svelte";
+  import { drawer } from "../lib/drawer.svelte";
   import { dismiss, errorText, toast, toasts, UNDO_MS } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -66,6 +69,7 @@
   async function copySnippet(s: Snippet): Promise<void> {
     try {
       await navigator.clipboard?.writeText(s.command);
+      recordClip(s.command, "app", s.name);
       copiedId = s.id;
       clearTimeout(copyTimer);
       copyTimer = setTimeout(() => {
@@ -99,8 +103,8 @@
     return false;
   }
 
-  function edit(s?: Snippet) {
-    form = s ? { ...s } : { id: "", name: "", command: "", execute: false };
+  function edit(s?: Snippet, command = "") {
+    form = s ? { ...s } : { id: "", name: "", command, execute: false };
     initial = JSON.stringify(form);
     confirmDiscard = false;
     tried = false;
@@ -120,6 +124,16 @@
     e.preventDefault();
     await submitForm();
   }
+
+  // Clipboard history's "Save as snippet": the new snippet form opens with the copied text
+  $effect(() => {
+    const command = drawer.snippetDraft;
+    if (command === null) return;
+    untrack(() => {
+      drawer.snippetDraft = null;
+      edit(undefined, command);
+    });
+  });
 
   function handleRun(s: Snippet) {
     // Line breaks are sent as Enter: every line but the last runs even without execute

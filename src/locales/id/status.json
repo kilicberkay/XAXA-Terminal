@@ -19,8 +19,8 @@
   "status.transfersLeft": "{time} lagi",
   "status.transfersFailed": "Gagal atau tidak lengkap: {count}",
   "status.speedLimit": "Batas kecepatan",
-  "status.speedLimitOn": "Batas kecepatan aktif — klik untuk mentransfer dengan kecepatan penuh",
-  "status.speedLimitPaused": "Batas kecepatan dijeda — klik untuk menerapkannya lagi",
+  "status.speedLimitOn": "Batas kecepatan aktif — klik untuk mentransfer dengan kecepatan penuh hingga aplikasi dimulai ulang",
+  "status.speedLimitPaused": "Batas kecepatan dijeda hingga aplikasi dimulai ulang — klik untuk menerapkannya lagi",
   "status.broadcastTabs": {
     "other": "di {count} tab"
   },
@@ -37,5 +37,6 @@
   "status.multiExecOff": "Matikan multi-eksekusi",
   "status.multiExecOffShort": "Matikan",
   "status.broadcastAllShort": "Semua",
-  "status.broadcastNoneShort": "Tidak ada"
+  "status.broadcastNoneShort": "Tidak ada",
+  "status.clipboard": "Riwayat papan klip"
 }

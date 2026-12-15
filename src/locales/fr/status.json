@@ -23,8 +23,8 @@
   "status.transfersLeft": "{time} restant",
   "status.transfersFailed": "Échoués ou incomplets : {count}",
   "status.speedLimit": "Limite de vitesse",
-  "status.speedLimitOn": "Limite de vitesse active : cliquez pour transférer à pleine vitesse",
-  "status.speedLimitPaused": "Limite de vitesse suspendue : cliquez pour la réappliquer",
+  "status.speedLimitOn": "Limite de vitesse active : cliquez pour transférer à pleine vitesse jusqu’au redémarrage de l’application",
+  "status.speedLimitPaused": "Limite de vitesse suspendue jusqu’au redémarrage de l’application : cliquez pour la réappliquer",
   "status.broadcastTabs": {
     "one": "dans {count} onglet",
     "many": "dans {count} d'onglets",
@@ -45,5 +45,6 @@
   "status.multiExecOff": "Désactiver la multi-exécution",
   "status.multiExecOffShort": "Désactiver",
   "status.broadcastAllShort": "Tous",
-  "status.broadcastNoneShort": "Aucun"
+  "status.broadcastNoneShort": "Aucun",
+  "status.clipboard": "Historique du presse-papiers"
 }

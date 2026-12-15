@@ -25,12 +25,13 @@
     type SerialParity,
     type TotpCode,
   } from "../lib/api";
-  import { app, COLOR_CLASS, dropLockedEditor, keepEditorForm, loadProfiles, openProfile } from "../lib/app.svelte";
+  import { app, COLOR_CLASS, dropLockedEditor, keepEditorForm, loadProfiles, openProfile, profileTarget } from "../lib/app.svelte";
   import { creds, identityOf, inherited, inheritsLogin, usesLogin } from "../lib/credentials.svelte";
   import { parsePort } from "./fm/util";
   import { isRtl, t } from "../lib/i18n.svelte";
   import { onWindows, isMac, settings } from "../lib/settings.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
+  import { clearClipboardLater } from "../lib/clipboard.svelte";
   import { parseRdpFile, serializeRdpFile } from "../lib/rdpFile";
   import { record } from "../lib/history.svelte";
   import GroupPicker from "./GroupPicker.svelte";
@@ -1083,8 +1084,10 @@
     }
   }
 
-  function copyTotp(): void {
-    if (totp) void copyText(totp.code, t("profile.totpCopied"));
+  /** Not kept in the clipboard history; cleared from the clipboard after 30 s if it is still there */
+  async function copyTotp(): Promise<void> {
+    const code = totp?.code;
+    if (code && (await copyText(code, t("profile.totpCopied")))) clearClipboardLater(code);
   }
 
   async function clearSecret(): Promise<void> {
@@ -1728,7 +1731,7 @@
         <select id="pf-jump" class="field" bind:value={f.jump} aria-describedby="pf-jump-help">
           <option value="">{inheritedJump ? t("profile.fromGroup", { value: inheritedJump.name }) : t("profile.jumpNone")}</option>
           {#each jumpOptions as p (p.id)}
-            <option value={p.id}>{p.name} ({p.username}@{p.host})</option>
+            <option value={p.id}>{p.name} ({profileTarget(p)})</option>
           {/each}
         </select>
         <p id="pf-jump-help" class="help">

@@ -255,6 +255,28 @@ describe("App", () => {
     expect(appMod.cycleTab).not.toHaveBeenCalled();
   });
 
+  it("Ctrl+Alt+Shift+V toggles the clipboard history, in the terminal too; AltGr+Shift+V types instead", async () => {
+    ipc = mockApi({ set_content_protection: () => null, clipboard_get: () => [] });
+    render(App);
+    await flush();
+    const combo = { key: "V", code: "KeyV", ctrlKey: true, altKey: true, shiftKey: true };
+    expect(key(combo).defaultPrevented).toBe(true);
+    expect(drawer.open).toBe("clipboard");
+    await flush();
+    expect(document.getElementById("app-drawer")!.textContent).toContain("Clipboard history");
+    const term = document.body.appendChild(document.createElement("div"));
+    term.className = "xterm";
+    const input = term.appendChild(document.createElement("textarea"));
+    expect(key(combo, input).defaultPrevented).toBe(true);
+    expect(drawer.open).toBeNull();
+    const altGr = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...combo });
+    vi.spyOn(altGr, "getModifierState").mockImplementation((k) => k === "AltGraph");
+    input.dispatchEvent(altGr);
+    expect(altGr.defaultPrevented).toBe(false);
+    expect(drawer.open).toBeNull();
+    term.remove();
+  });
+
   it("Snippets live in the footer drawer (not the sidebar); the drawer sits after <main> and closes on lock", async () => {
     const { container, getByRole, queryByRole } = render(App);
     await flush();

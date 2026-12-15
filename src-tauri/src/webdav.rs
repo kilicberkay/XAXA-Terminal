@@ -11,7 +11,7 @@ use reqwest::header::{
 };
 use reqwest::{Client, Method, StatusCode};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 use url::Url;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
@@ -810,8 +810,8 @@ pub async fn webdav_write_text(
 }
 
 #[tauri::command]
-pub async fn webdav_download(
-    app: AppHandle,
+pub async fn webdav_download<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, WebDavManager>,
     transfers: State<'_, SftpState>,
     conn_id: String,
@@ -1164,6 +1164,47 @@ mod tests {
         assert!(conn.is_collection("/docs/sub").await.unwrap());
         assert!(!conn.is_collection("/docs/a.txt").await.unwrap());
         assert!(conn.is_collection("/").await.unwrap());
+    }
+
+    /// A move deletes its source after a "successful" download: a folder saved as an HTML index must never be one.
+    #[tokio::test]
+    async fn downloading_a_collection_is_refused_before_any_get() {
+        use crate::term::testing::mock_app_at;
+        install_rustls_provider();
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let log = seen.clone();
+        let base = crate::net::http_stub(move |head| {
+            log.lock().unwrap().push(head.lines().next().unwrap_or("").to_string());
+            if head.starts_with("PROPFIND ") {
+                (
+                    207,
+                    r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/docs/sub/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response></d:multistatus>"#.into(),
+                )
+            } else {
+                (200, "<html>index</html>".into())
+            }
+        })
+        .await;
+        let root = tempfile::tempdir().unwrap();
+        let app = mock_app_at(root.path());
+        app.manage(WebDavManager::default());
+        app.manage(SftpState::default());
+        app.state::<WebDavManager>().connect_test("w", &base);
+        let local = root.path().join("sub");
+        let result = webdav_download(
+            app.handle().clone(),
+            app.state(),
+            app.state(),
+            "w".into(),
+            "/docs/sub".into(),
+            local.to_string_lossy().into_owned(),
+            "t1".into(),
+        )
+        .await;
+        assert_eq!(result, Err("err.fs.folderTransfer".into()));
+        assert!(!local.exists());
+        let seen = seen.lock().unwrap();
+        assert!(!seen.iter().any(|l| l.starts_with("GET ")), "{seen:?}");
     }
 
     #[tokio::test]

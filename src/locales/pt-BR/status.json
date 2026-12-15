@@ -23,8 +23,8 @@
   "status.transfersLeft": "faltam {time}",
   "status.transfersFailed": "Com falha ou incompletas: {count}",
   "status.speedLimit": "Limite de velocidade",
-  "status.speedLimitOn": "Limite de velocidade ativo: clique para transferir na velocidade máxima",
-  "status.speedLimitPaused": "Limite de velocidade pausado: clique para aplicá-lo novamente",
+  "status.speedLimitOn": "Limite de velocidade ativo: clique para transferir na velocidade máxima até reiniciar o aplicativo",
+  "status.speedLimitPaused": "Limite de velocidade pausado até reiniciar o aplicativo: clique para aplicá-lo novamente",
   "status.broadcastTabs": {
     "one": "em {count} aba",
     "many": "em {count} de abas",
@@ -45,5 +45,6 @@
   "status.multiExecOff": "Desativar a multiexecução",
   "status.multiExecOffShort": "Desativar",
   "status.broadcastAllShort": "Todos",
-  "status.broadcastNoneShort": "Nenhum"
+  "status.broadcastNoneShort": "Nenhum",
+  "status.clipboard": "Histórico da área de transferência"
 }

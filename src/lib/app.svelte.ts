@@ -54,6 +54,7 @@ import { dropConnTransfers, holdTransfers, pauseConnTransfers, pendingTransfers,
 import { externalEdits } from "./externalEdits.svelte";
 import { commitSettingsChange, flushHistory, historyLocked, historyVaultOpened, record, recordSnippetChanges, resetHistory } from "./history.svelte";
 import { resetVersions, versionsLocked, versionsVaultOpened } from "./versions.svelte";
+import { clipboardLocked, flushClipboard } from "./clipboard.svelte";
 import { bracketHost, formatProfileTarget, isFileProtocol, parseQuickConnectUri } from "./protocols";
 import { guessRdpKeyboardLayout } from "./rdpScancodes";
 
@@ -311,6 +312,8 @@ export const paneActions = new Map<
     /** Terminal text so far (after the output xterm still has queued), replayed when the pane moves to another window */
     text(): Promise<string>;
     recentText?(): string;
+    /** Pastes text as a user paste would (multi-line and risky-paste confirmations, escape sequences removed) */
+    paste?(text: string): void;
     /** Takes the terminal's output back after a failed move to another window */
     reattach(): Promise<void>;
   }
@@ -439,7 +442,7 @@ export async function reloadVaultData(): Promise<void> {
 export async function settleBeforeLock(): Promise<void> {
   await Promise.all([...beforeLock].map((f) => f()));
   await saveScrollback().catch((e) => toast(errorText(e), "error"));
-  await flushHistory();
+  await Promise.all([flushHistory(), flushClipboard()]);
 }
 
 export function lockVault(): void {
@@ -482,6 +485,7 @@ export function vaultLocked(): void {
   app.snippets = [];
   historyLocked();
   versionsLocked();
+  clipboardLocked();
   lockedEditor = app.editor;
   app.editor = null;
   app.settingsOpen = false;
@@ -518,6 +522,7 @@ export async function resetVault(): Promise<void> {
   closedTabs.length = 0;
   resetHistory();
   resetVersions();
+  clipboardLocked();
   app.settingsOpen = false;
   app.editor = null;
   lockedEditor = null;
@@ -699,7 +704,8 @@ export function openRdp(req: RdpConnectRequest, title?: string): Promise<void> {
   return connectRdpTab(addTab({ kind: "rdp", title: label, rdpReq: req, offerSave: !req.profileId }));
 }
 
-export const profileTarget = formatProfileTarget;
+/** user@host as the connection uses it: the linked identity's or inherited group-default username */
+export const profileTarget = (p: Profile): string => formatProfileTarget(resolveProfile(p));
 
 /** Also for panes and automatic reconnects: the linked identity and group defaults apply to every SSH connect */
 function profileReq(raw: Profile): ConnectRequest {
@@ -907,7 +913,7 @@ export function connTarget(connId: string): string {
   const tab = app.tabs.find((t) => t.connId === connId);
   if (tab) return paneTarget(tab);
   const p = app.profiles.find((x) => x.id === app.connections[connId]?.profileId);
-  if (p) return `${p.username}@${p.host}:${p.port}`;
+  if (p) return `${resolveProfile(p).username}@${p.host}:${p.port}`;
   return app.connections[connId]?.label || connId;
 }
 
@@ -1245,7 +1251,7 @@ export async function requestQuit(): Promise<void> {
     await saveScrollback();
     flushSession(); // the debounced save may not have run yet
     commitSettingsChange();
-    await flushHistory();
+    await Promise.all([flushHistory(), flushClipboard()]);
     await api.appQuit();
   } catch (e) {
     toast(errorText(e), "error");

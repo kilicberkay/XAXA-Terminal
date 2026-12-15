@@ -10,6 +10,7 @@ const sources = import.meta.glob<string>(
     "../../src-tauri/src/keygen.rs",
     "./history.svelte.ts",
     "./versions.svelte.ts",
+    "./clipboard.svelte.ts",
     "../../src-tauri/src/vault/versions.rs",
     "../components/ProfileDialog.svelte",
     "../components/KeygenPanel.svelte",
@@ -48,6 +49,13 @@ describe("Rust and TypeScript limits match", () => {
     );
     const [base, shift] = numbers(VAULT, /const HISTORY_MAX_EVENT_BYTES: usize = ([\d_]+) << ([\d_]+);/);
     expect(number("./history.svelte.ts", /const MAX_EVENT_BYTES = ([\d_]+);/)).toBeLessThan(base * 2 ** shift);
+  });
+
+  it("clipboard history batch size and entry size limit", () => {
+    expect(number("./clipboard.svelte.ts", /const BATCH = ([\d_]+);/)).toBe(number(VAULT, /const CLIPBOARD_MAX_BATCH: usize = ([\d_]+);/));
+    const [base, shift] = numbers(VAULT, /const CLIPBOARD_MAX_TEXT_BYTES: usize = ([\d_]+) << ([\d_]+);/);
+    const [kib] = numbers("./clipboard.svelte.ts", /const MAX_TEXT_BYTES = ([\d_]+) \* 1024;/);
+    expect(kib * 1024).toBe(base * 2 ** shift);
   });
 
   it("file version size limit per side", () => {

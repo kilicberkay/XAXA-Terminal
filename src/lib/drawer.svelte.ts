@@ -1,7 +1,10 @@
-export type DrawerId = "snippets" | "history" | "transfers" | "connections" | "whatsnew";
+export type DrawerId = "snippets" | "history" | "clipboard" | "transfers" | "connections" | "whatsnew";
 
-/** The docked panel at the end edge of the window (App.svelte); one view at a time */
-export const drawer = $state({ open: null as DrawerId | null });
+/**
+ * The docked panel at the end edge of the window (App.svelte); one view at a time.
+ * snippetDraft: command the snippet form opens with (clipboard history's "Save as snippet"), taken by SnippetsPanel.
+ */
+export const drawer = $state({ open: null as DrawerId | null, snippetDraft: null as string | null });
 
 /** Where focus goes back when the drawer closes */
 let returnTo: Element | null = null;

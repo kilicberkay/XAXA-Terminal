@@ -109,11 +109,11 @@ describe("StatusBar", () => {
     await tick();
     const btn = screen.getByRole("button", { name: "Speed limit" });
     expect(btn.getAttribute("aria-pressed")).toBe("true");
-    expect(btn.title).toBe("Speed limit on — click to transfer at full speed");
+    expect(btn.title).toBe("Speed limit on — click to transfer at full speed until the app restarts");
     await fireEvent.click(btn);
     expect(speedLimit.paused).toBe(true);
     expect(btn.getAttribute("aria-pressed")).toBe("false");
-    expect(btn.title).toBe("Speed limit paused — click to apply it again");
+    expect(btn.title).toBe("Speed limit paused until the app restarts — click to apply it again");
     expect(settings.limitUpKBps).toBe(50);
     await fireEvent.click(btn);
     expect(speedLimit.paused).toBe(false);
@@ -357,6 +357,21 @@ describe("StatusBar", () => {
     expect(drawer.open).toBeNull();
     await fireEvent.click(conns);
     expect(drawer.open).toBe("connections");
+  });
+
+  it("the Clipboard history toggle sits next to History, names its shortcut and opens its drawer view", async () => {
+    render(StatusBar);
+    const history = screen.getByRole("button", { name: "History" });
+    const clip = screen.getByRole("button", { name: "Clipboard history" });
+    expect(history.nextElementSibling).toBe(clip);
+    expect(clip.getAttribute("title")).toBe("Clipboard history (Ctrl+Alt+Shift+V)");
+    expect(clip.getAttribute("aria-keyshortcuts")).toBe("Control+Alt+Shift+V Meta+Alt+Shift+V");
+    expect(clip.getAttribute("aria-controls")).toBe("app-drawer");
+    await fireEvent.click(clip);
+    expect(drawer.open).toBe("clipboard");
+    expect(clip.getAttribute("aria-expanded")).toBe("true");
+    await fireEvent.click(clip);
+    expect(drawer.open).toBeNull();
   });
 
   it("the transfer summary is a button that opens the transfer list", async () => {

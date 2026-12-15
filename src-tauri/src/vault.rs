@@ -7,7 +7,7 @@
 //! While locked, the key and plaintext are not kept in memory (zeroized on release).
 //! The local activity history (`<app_config_dir>/history.xaxa`) uses the same format and the vault key, with its own magic;
 //! it stays next to the app config (not in a synced vault folder) and never goes into exports.
-//! File versions (`versions/`, see versions.rs) follow the same rules.
+//! File versions (`versions/`, see versions.rs) and the clipboard history (`clipboard.xaxa`) follow the same rules.
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
@@ -57,6 +57,17 @@ const HISTORY_MAX_EVENTS: usize = 5000;
 const HISTORY_MAX_BYTES: usize = 2 << 20;
 /// Restore payloads (profile snapshots, settings) older than this are stripped from history events.
 const HISTORY_RESTORE_MS: u64 = 90 * 24 * 3600 * 1000;
+const CLIPBOARD_MAGIC: &[u8; 8] = b"XAXACLP\0";
+const CLIPBOARD_BAD: &str = "err.clipboard.invalid";
+const CLIPBOARD_PIN_LIMIT: &str = "err.clipboard.pinLimit";
+const CLIPBOARD_MAX_BATCH: usize = 100;
+const CLIPBOARD_MAX_UNPINNED: usize = 200;
+const CLIPBOARD_MAX_PINNED: usize = 50;
+const CLIPBOARD_MAX_AGE_MS: u64 = 30 * 24 * 3600 * 1000;
+const CLIPBOARD_MAX_TEXT_BYTES: usize = 64 << 10;
+const CLIPBOARD_MAX_BYTES: usize = 2 << 20;
+const CLIPBOARD_MAX_TARGET_CHARS: usize = 300;
+const CLIPBOARD_SOURCES: [&str; 6] = ["app", "terminal", "osc52", "paste", "editor", "desktop"];
 const MAX_SETTINGS_BYTES: usize = 256 << 10;
 pub(crate) const TRASH_MAX: usize = 50;
 pub(crate) const TRASH_MAX_AGE_MS: u64 = 30 * 24 * 3600 * 1000;
@@ -558,6 +569,79 @@ fn cap_history(events: &mut Vec<Value>, now: u64) {
     events.drain(..cut);
 }
 
+/// One clipboard history entry. Its Debug output leaves the text out: it must never end up in a log.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipEntry {
+    id: String,
+    text: String,
+    /// Unix time in milliseconds
+    at: u64,
+    source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<String>,
+    #[serde(default)]
+    pinned: bool,
+}
+
+impl std::fmt::Debug for ClipEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClipEntry")
+            .field("id", &self.id)
+            .field("source", &self.source)
+            .field("pinned", &self.pinned)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ClipPin {
+    id: String,
+    pinned: bool,
+}
+
+/// `clear` removes the unpinned entries, with `clear_pinned` the pinned ones too.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ClipEdit {
+    remove: Vec<String>,
+    pin: Option<ClipPin>,
+    clear: bool,
+    clear_pinned: bool,
+}
+
+/// Larger or malformed entries are skipped silently (the frontend checks the same limits).
+fn valid_clip(e: &ClipEntry) -> bool {
+    !e.id.is_empty()
+        && e.id.len() <= 64
+        && !e.text.is_empty()
+        && e.text.len() <= CLIPBOARD_MAX_TEXT_BYTES
+        && CLIPBOARD_SOURCES.contains(&e.source.as_str())
+        && e.target
+            .as_ref()
+            .is_none_or(|t| t.chars().count() <= CLIPBOARD_MAX_TARGET_CHARS)
+}
+
+/// Newest first. Unpinned entries expire after 30 days and only the newest 200 stay; the oldest unpinned go first
+/// while the text is over 2 MiB in total (pinning keeps the pinned ones under that, see `clipboard_edit`).
+fn cap_clipboard(entries: &mut Vec<ClipEntry>, now: u64) {
+    let mut unpinned = 0;
+    entries.retain(|e| {
+        e.pinned
+            || (now.saturating_sub(e.at) <= CLIPBOARD_MAX_AGE_MS && {
+                unpinned += 1;
+                unpinned <= CLIPBOARD_MAX_UNPINNED
+            })
+    });
+    let mut total: usize = entries.iter().map(|e| e.text.len()).sum();
+    while total > CLIPBOARD_MAX_BYTES {
+        let Some(i) = entries.iter().rposition(|e| !e.pinned) else {
+            break;
+        };
+        total -= entries.remove(i).text.len();
+    }
+}
+
 /// Settings travel only as a JSON object of bounded size (the frontend validates every field).
 fn settings_ok(v: &Value) -> bool {
     v.is_object() && serde_json::to_vec(v).is_ok_and(|b| b.len() <= MAX_SETTINGS_BYTES)
@@ -620,7 +704,8 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
         .collect();
     for (group, g) in &incoming.group_defaults {
         let (mut group, mut g) = (group.clone(), g.clone());
-        // Like a profile's link below: an imported group may only use an identity from the same file
+        // Like a profile's link: a group default may only name an identity from the same file, or the file's
+        // profiles in that group would inherit this vault's login and password.
         if sanitize_untrusted && g.identity_id.as_ref().is_some_and(|id| !added.contains(id)) {
             g.identity_id = None;
         }
@@ -930,6 +1015,10 @@ impl Vault {
 
     fn history_bak_path(&self) -> PathBuf {
         self.config_dir.join("history.xaxa.bak")
+    }
+
+    fn clipboard_path(&self) -> PathBuf {
+        self.config_dir.join("clipboard.xaxa")
     }
     fn legacy_profiles(&self) -> PathBuf {
         self.config_dir.join("profiles.json")
@@ -1258,6 +1347,10 @@ impl Vault {
         // Read before anything is written: a history that cannot be read now fails the change instead of being dropped.
         let history = self.history_read(&self.open.as_ref().ok_or(LOCKED)?.sealer)?;
         let scrollback = self.scrollback_read()?;
+        // An unreadable clipboard history is dropped below rather than failing the change.
+        let clipboard = self
+            .clipboard_read(&self.open.as_ref().ok_or(LOCKED)?.sealer)
+            .unwrap_or_default();
         let sealer = Sealer::new(next, self.kdf)?;
         // File versions are re-sealed into a staging folder before the vault changes key (see versions.rs).
         self.versions_stage_reseal(&self.open.as_ref().ok_or(LOCKED)?.sealer, &sealer)?;
@@ -1284,6 +1377,10 @@ impl Vault {
         if let Err(e) = resealed {
             let _ = remove_if_exists(&self.history_path());
             eprintln!("Could not re-seal the history: {e}");
+        }
+        if let Err(e) = self.clipboard_write(&sealer, &clipboard) {
+            let _ = remove_if_exists(&self.clipboard_path());
+            eprintln!("Could not re-seal the clipboard history: {e}");
         }
         if let Some(u) = self.open.as_mut() {
             u.sealer = sealer;
@@ -1327,6 +1424,7 @@ impl Vault {
             self.legacy_known_hosts(),
             self.history_path(),
             self.scrollback_path(),
+            self.clipboard_path(),
         ] {
             remove_if_exists(&p)?;
         }
@@ -1423,6 +1521,94 @@ impl Vault {
         self.open.as_ref().ok_or(LOCKED)?;
         remove_if_exists(&self.history_path())?;
         self.versions_remove_all()
+    }
+
+    /// Entries sealed with the vault key, newest first, expired ones left out. A missing file or one the key cannot
+    /// open (another vault, corrupt) is an empty list, replaced on the next write; other read errors are returned.
+    fn clipboard_read(&self, sealer: &Sealer) -> CmdResult<Vec<ClipEntry>> {
+        let bytes = match read_vault_file(&self.clipboard_path()) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(crate::err!("err.fs.read", error = e)),
+        };
+        let mut entries: Vec<ClipEntry> = decrypt(
+            CLIPBOARD_MAGIC,
+            &bytes,
+            |_, _| Ok(sealer.key.clone()),
+            UNKNOWN_FORMAT,
+        )
+        .ok()
+        .and_then(|(_, buf)| serde_json::from_slice(&buf).ok())
+        .unwrap_or_default();
+        cap_clipboard(&mut entries, now_ms());
+        Ok(entries)
+    }
+
+    /// An empty list deletes the file.
+    fn clipboard_write(&self, sealer: &Sealer, entries: &[ClipEntry]) -> CmdResult<()> {
+        if entries.is_empty() {
+            return remove_if_exists(&self.clipboard_path());
+        }
+        let bytes = sealer.seal(CLIPBOARD_MAGIC, &entries)?;
+        ensure_private_dir(&self.config_dir)?;
+        write_atomic(&self.clipboard_path(), &bytes)
+    }
+
+    fn clipboard_get(&self) -> CmdResult<Vec<ClipEntry>> {
+        self.clipboard_read(&self.open.as_ref().ok_or(LOCKED)?.sealer)
+    }
+
+    /// Entries oldest first; one whose text is already there moves to the top with its id and pin.
+    fn clipboard_add(&self, entries: Vec<ClipEntry>) -> CmdResult<Vec<ClipEntry>> {
+        let u = self.open.as_ref().ok_or(LOCKED)?;
+        if entries.len() > CLIPBOARD_MAX_BATCH {
+            return Err(CLIPBOARD_BAD.into());
+        }
+        let mut all = self.clipboard_read(&u.sealer)?;
+        for e in entries.into_iter().filter(valid_clip) {
+            let entry = match all.iter().position(|x| x.text == e.text) {
+                Some(i) => {
+                    let old = all.remove(i);
+                    ClipEntry {
+                        id: old.id,
+                        pinned: old.pinned,
+                        ..e
+                    }
+                }
+                None => ClipEntry { pinned: false, ..e },
+            };
+            all.insert(0, entry);
+        }
+        cap_clipboard(&mut all, now_ms());
+        self.clipboard_write(&u.sealer, &all)?;
+        Ok(all)
+    }
+
+    fn clipboard_edit(&self, edit: ClipEdit) -> CmdResult<Vec<ClipEntry>> {
+        let u = self.open.as_ref().ok_or(LOCKED)?;
+        let mut all = self.clipboard_read(&u.sealer)?;
+        if edit.clear {
+            all.retain(|e| e.pinned && !edit.clear_pinned);
+        }
+        all.retain(|e| !edit.remove.contains(&e.id));
+        if let Some(pin) = edit.pin
+            && let Some(i) = all.iter().position(|e| e.id == pin.id)
+        {
+            if pin.pinned && !all[i].pinned {
+                let (count, bytes) = all
+                    .iter()
+                    .filter(|e| e.pinned)
+                    .fold((0, all[i].text.len()), |(n, b), e| {
+                        (n + 1, b + e.text.len())
+                    });
+                if count >= CLIPBOARD_MAX_PINNED || bytes > CLIPBOARD_MAX_BYTES {
+                    return Err(CLIPBOARD_PIN_LIMIT.into());
+                }
+            }
+            all[i].pinned = pin.pinned;
+        }
+        self.clipboard_write(&u.sealer, &all)?;
+        Ok(all)
     }
 }
 
@@ -1922,6 +2108,27 @@ pub async fn history_append(events: Vec<Value>) -> CmdResult<()> {
 #[tauri::command]
 pub async fn history_clear() -> CmdResult<()> {
     tokio::task::spawn_blocking(|| vault()?.history_clear())
+        .await
+        .map_err(|e| crate::err!("err.vault.write", error = e))?
+}
+
+#[tauri::command]
+pub async fn clipboard_get() -> CmdResult<Vec<ClipEntry>> {
+    tokio::task::spawn_blocking(|| vault()?.clipboard_get())
+        .await
+        .map_err(|e| crate::err!("err.vault.read", error = e))?
+}
+
+#[tauri::command]
+pub async fn clipboard_add(entries: Vec<ClipEntry>) -> CmdResult<Vec<ClipEntry>> {
+    tokio::task::spawn_blocking(move || vault()?.clipboard_add(entries))
+        .await
+        .map_err(|e| crate::err!("err.vault.write", error = e))?
+}
+
+#[tauri::command]
+pub async fn clipboard_edit(edit: ClipEdit) -> CmdResult<Vec<ClipEntry>> {
+    tokio::task::spawn_blocking(move || vault()?.clipboard_edit(edit))
         .await
         .map_err(|e| crate::err!("err.vault.write", error = e))?
 }

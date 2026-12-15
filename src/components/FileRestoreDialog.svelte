@@ -173,7 +173,7 @@
     {#if version}
       {@const v = version}
       <div class="me-auto flex flex-wrap gap-2">
-        <button type="button" class="btn" onclick={() => void copyText(v.before, t("history.file.copied"))}>{t("history.file.copy")}</button>
+        <button type="button" class="btn" onclick={() => void copyText(v.before, t("history.file.copied"), "app")}>{t("history.file.copy")}</button>
         <button type="button" class="btn" onclick={() => void saveLocal(v)}>{t("history.file.saveLocal")}</button>
       </div>
     {/if}

@@ -1053,6 +1053,35 @@ describe("Sidebar — bulk actions and copy", () => {
     expect(writeText).toHaveBeenLastCalledWith("192.0.2.5");
   });
 
+  it("rows, ssh command, ssh config and jump hosts use the linked identity or group-default username", async () => {
+    const credentials = await import("../lib/credentials.svelte");
+    credentials.setCredentials({
+      identities: [{ id: "i1", name: "ops", username: "ops", auth: "key", keyPath: "~/.ssh/ops" }],
+      groupDefaults: { Üretim: { username: "deploy", jumpProfileId: "p4" } },
+    });
+    try {
+      app.profiles = app.profiles.map((p) =>
+        p.id === "p2" ? { ...p, username: "" } : p.id === "p4" ? { ...p, username: "", identityId: "i1" } : p,
+      );
+      render(Sidebar);
+      const row = profileButton("db-1");
+      expect(row.textContent).toContain("deploy@192.0.2.2:2222");
+      expect(within(row).getByText("Jump")).toBeTruthy();
+      await fireEvent.contextMenu(screen.getByText("db-1"));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Copy ssh command" }));
+      await flush();
+      expect(writeText).toHaveBeenLastCalledWith("ssh -p 2222 -J ops@192.0.2.5:22 deploy@192.0.2.2");
+      await selectAndOpenMenu("nas", "web-1");
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Copy as ~/.ssh/config" }));
+      await flush();
+      expect(writeText.mock.lastCall?.[0]).toContain(
+        ["Host nas", "  HostName 192.0.2.5", "  Port 22", "  User ops", "  IdentityFile ~/.ssh/ops"].join("\n"),
+      );
+    } finally {
+      credentials.setCredentials(null);
+    }
+  });
+
   it("Copy as ~/.ssh/config writes a Host block per SSH profile and skips FTP ones", async () => {
     app.profiles = app.profiles.map((p) =>
       p.id === "p2"
@@ -1552,12 +1581,14 @@ describe("Sidebar — group defaults", () => {
     expect(toasts.map((t) => t.message)).toEqual(["Defaults saved for Üretim"]);
   });
 
-  it("an existing group's defaults prefill the dialog", async () => {
+  it("an existing group's defaults prefill the dialog; jump hosts show the username they log in with", async () => {
+    app.profiles = app.profiles.map((p) => (p.id === "p3" ? { ...p, username: "" } : p));
     render(Sidebar);
     await fireEvent.contextMenu(header(/^Dev/));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Group defaults…" }));
     const dlg = screen.getByRole("dialog", { name: "Defaults for Dev" });
     expect((within(dlg).getByLabelText("Username") as HTMLInputElement).value).toBe("dev");
+    expect(within(dlg).getByRole("option", { name: "test-box (dev@İSTANBUL.example)" })).toBeTruthy();
   });
 
   it("removing a group keeps the login, jump host and keepalive its sessions inherited", async () => {

@@ -112,7 +112,7 @@
   "settings.notifyTransferHelp": "Pencere arka plandayken dosya aktarımı tamamlandığında veya başarısız olduğunda bildirir.",
   "settings.notifyBell": "Terminal zili",
   "settings.notifyBellHelp": "Pencere arka plandayken terminal zil olaylarında bildirir.",
-  "settings.bellFlash": "Zilde görev çubuğunu yak",
+  "settings.bellFlash": "Zil çalınca görev çubuğunu yanıp söndür",
   "settings.bellFlashHelp": "Pencere arka plandayken terminal zili çalınca görev çubuğu düğmesi yanıp söner. 2 sn içinde 5 kereden fazla çalan sekme, 10 sn sessiz kalana dek susturulur.",
   "settings.notifyOsc": "Programlardan gelen bildirimler",
   "settings.notifyOscHelp": "Arka plandaki bir sekmede çalışan program bildirim istediğinde (OSC 9 / OSC 777) bildirim göster; örneğin girdi bekleyen bir yapay zekâ ajanı. Metin sunucudan gelir; başlıkta sekmenin adı yer alır.",
@@ -210,5 +210,10 @@
   "settings.clearVersionsTitle": "Dosya sürümlerini temizle",
   "settings.clearVersionsBody": "Saklanan tüm dosya sürümlerini siler. Şimdiye kadarki düzenlemeler artık Geçmiş'ten geri alınamaz. Bu işlem geri alınamaz.",
   "settings.clearVersionsConfirm": "Temizle",
-  "settings.versionsCleared": "Dosya sürümleri temizlendi"
+  "settings.versionsCleared": "Dosya sürümleri temizlendi",
+  "settings.clipboardHistory": "Pano geçmişi",
+  "settings.clipboardHistoryKeep": "Pano geçmişini sakla",
+  "settings.clipboardHistoryHelp": "xaxa'da kopyalanan veya yapıştırılan metinler bu cihazda şifreli olarak saklanır: en fazla 200 girdi 30 gün boyunca, sabitlenenler siz kaldırana kadar. Parolalar, anahtarlar, belirteçler ve tek kullanımlık kodlar kaydedilmez; hiçbir şey eşitlenmez veya dışa aktarılmaz. Kapatmak kaydedilen girdileri silmez.",
+  "settings.clearClipboard": "Pano geçmişini temizle…",
+  "settings.shortcutClipboardHistory": "Pano geçmişi"
 }

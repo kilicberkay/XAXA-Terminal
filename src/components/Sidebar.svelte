@@ -250,7 +250,7 @@
           : fold(k === "color" ? colorLabel(p) : k === "proto" ? (p.protocol ?? "ssh") : groupPath(p)).includes(v),
       ) &&
       fold(
-        `${p.name} ${p.protocol ?? "ssh"} ${p.username}@${p.host} ${p.group ?? ""} ${colorLabel(p)} ${(p.tags ?? []).join(" ")} ${p.notes ?? ""}`,
+        `${p.name} ${p.protocol ?? "ssh"} ${resolveProfile(p).username}@${p.host} ${p.group ?? ""} ${colorLabel(p)} ${(p.tags ?? []).join(" ")} ${p.notes ?? ""}`,
       ).includes(q);
   });
 
@@ -456,10 +456,14 @@
   /** Quotes a shell argument only when needed */
   const shq = (s: string): string => (/^[\w@%+=:,./~-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
   const hostPort = (p: Profile): string => `${p.username ? `${p.username}@` : ""}${p.host.includes(":") ? `[${p.host}]` : p.host}:${p.port}`;
-  const jumpOf = (p: Profile): Profile | undefined =>
-    p.jumpProfileId ? app.profiles.find((x) => x.id === p.jumpProfileId) : undefined;
+  /** The jump host as connections use it: inherited group jump and identity/group-default usernames applied */
+  function jumpOf(p: Profile): Profile | undefined {
+    const j = p.jumpProfileId && app.profiles.find((x) => x.id === p.jumpProfileId);
+    return j ? resolveProfile(j) : undefined;
+  }
 
-  function sshCommand(p: Profile): string {
+  function sshCommand(raw: Profile): string {
+    const p = resolveProfile(raw);
     const jump = jumpOf(p);
     return [
       "ssh",
@@ -476,6 +480,7 @@
     const quote = (s: string) => (/\s/.test(s) ? `"${s}"` : s);
     return list
       .filter(isSshProfile)
+      .map(resolveProfile)
       .map((p) => {
         const jump = jumpOf(p);
         return [
@@ -495,7 +500,7 @@
       .concat("\n");
   }
 
-  const copy = (text: string) => copyText(text, t("sidebar.copied"));
+  const copy = (text: string, target?: string) => copyText(text, t("sidebar.copied"), "app", target);
 
   const openEach = (list: Profile[]): void => list.forEach((p) => void openProfile(p, "ssh"));
 
@@ -817,7 +822,7 @@
         ]
       : [];
     const sshItems: MenuItem[] = isSshProfile(p)
-      ? [{ icon: "copy", label: t("sidebar.copySshCommand"), run: () => void copy(sshCommand(p)) }]
+      ? [{ icon: "copy", label: t("sidebar.copySshCommand"), run: () => void copy(sshCommand(p), p.name) }]
       : [];
     menu = {
       x,
@@ -831,7 +836,7 @@
         favItem,
         colorItem,
         ...sshItems,
-        { icon: "copy", label: t("sidebar.copyHost"), run: () => void copy(p.host) },
+        { icon: "copy", label: t("sidebar.copyHost"), run: () => void copy(p.host, p.name) },
         ...groupItems,
         { icon: "trash", label: t("common.delete"), danger: true, sep: true, run: () => askDelete([p]) },
       ],
@@ -1031,7 +1036,7 @@
 
   function rowTarget(p: Profile): string {
     const full = profileTarget(p);
-    const user = p.username.trim().toLowerCase();
+    const user = resolveProfile(p).username.trim().toLowerCase();
     const name = p.name.trim().toLowerCase();
     if (user && (name === user || name.replace(/\s+/g, "-") === user) && full.toLowerCase().startsWith(`${user}@`)) {
       return full.slice(user.length + 1);
@@ -1324,10 +1329,10 @@
                         {p.protocol}
                       </span>
                     {/if}
-                    {#if p.jumpProfileId}
+                    {#if resolveProfile(p).jumpProfileId}
                       <span
                         class="inline-flex shrink-0 items-center rounded bg-wash px-1 text-[10px] leading-4 font-medium text-muted"
-                        title={jumpTitle(p.jumpProfileId)}
+                        title={jumpTitle(resolveProfile(p).jumpProfileId ?? "")}
                       >
                         {t("sidebar.jumpBadge")}
                       </span>

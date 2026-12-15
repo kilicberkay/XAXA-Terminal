@@ -19,8 +19,8 @@
   "status.transfersLeft": "剩余 {time}",
   "status.transfersFailed": "失败或未完成：{count}",
   "status.speedLimit": "限速",
-  "status.speedLimitOn": "限速已开启，点击以全速传输",
-  "status.speedLimitPaused": "限速已暂停，点击以重新应用",
+  "status.speedLimitOn": "限速已开启，点击可全速传输，直到应用重启",
+  "status.speedLimitPaused": "限速已暂停，应用重启后恢复；点击以重新应用",
   "status.broadcastTabs": {
     "other": "（{count} 个标签页）"
   },
@@ -37,5 +37,6 @@
   "status.multiExecOff": "关闭多终端同步",
   "status.multiExecOffShort": "关闭",
   "status.broadcastAllShort": "全部",
-  "status.broadcastNoneShort": "无"
+  "status.broadcastNoneShort": "无",
+  "status.clipboard": "剪贴板历史"
 }

@@ -209,5 +209,10 @@
   "settings.clearVersionsTitle": "清除文件版本",
   "settings.clearVersionsBody": "删除所有保留的文件版本。此前的修改将无法再从历史记录中撤销。此操作无法撤销。",
   "settings.clearVersionsConfirm": "清除",
-  "settings.versionsCleared": "文件版本已清除"
+  "settings.versionsCleared": "文件版本已清除",
+  "settings.clipboardHistory": "剪贴板历史",
+  "settings.clipboardHistoryKeep": "保留剪贴板历史",
+  "settings.clipboardHistoryHelp": "在 xaxa 中复制或粘贴的文本会加密保存在本设备上：最多 200 条，保留 30 天；已固定的条目会一直保留，直到你移除。密码、密钥、令牌和一次性验证码不会被保存；不会同步或导出任何内容。关闭后已保存的条目仍会保留。",
+  "settings.clearClipboard": "清除剪贴板历史…",
+  "settings.shortcutClipboardHistory": "剪贴板历史"
 }
