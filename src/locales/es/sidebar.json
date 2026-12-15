@@ -175,15 +175,19 @@
     "other": "{count} paneles"
   },
   "sidebar.noAgents": "No se detectaron agentes",
-  "sidebar.noAgentsHint": "Claude Code 2.1.295+ aparece aquí automáticamente; Codex informa su estado por sí mismo.",
+  "sidebar.noAgentsHint": "Claude Code y Codex aparecen aquí cuando se ejecutan en cualquier terminal.",
+  "sidebar.noAgentsVersions": "Claude Code 2.1.295+ aparece aquí automáticamente; Codex informa su estado por sí mismo.",
   "sidebar.noTabMatch": "No hay pestañas coincidentes.",
   "sidebar.show": "Mostrar",
-  "sidebar.muteAgent": "Silenciar notificaciones del agente",
-  "sidebar.muted": "Notificaciones del agente silenciadas",
+  "sidebar.muteAgent": "Silenciar notificaciones",
+  "sidebar.muted": "Notificaciones silenciadas",
   "sidebar.newTabHere": "Nueva pestaña en esta carpeta",
   "sidebar.other": "Otros",
   "sidebar.tabMeta": "Pestaña: {title}",
   "sidebar.onBranch": "En la rama {name}",
   "sidebar.detachedAt": "HEAD separado en {name}",
+  "sidebar.ahead": "{count} por delante",
+  "sidebar.behind": "{count} por detrás",
+  "sidebar.upstream": "{counts} respecto a upstream",
   "sidebar.cwdHint": "Los terminales locales se agrupan por carpeta cuando el shell la informa (integración del shell)."
 }

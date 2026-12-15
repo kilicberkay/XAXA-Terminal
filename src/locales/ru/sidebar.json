@@ -187,15 +187,19 @@
     "other": "{count} панели"
   },
   "sidebar.noAgents": "Агенты не обнаружены",
-  "sidebar.noAgentsHint": "Claude Code 2.1.295+ появляется здесь автоматически; Codex сам сообщает свой статус.",
+  "sidebar.noAgentsHint": "Claude Code и Codex появляются здесь, когда запущены в любом терминале.",
+  "sidebar.noAgentsVersions": "Claude Code 2.1.295+ появляется здесь автоматически; Codex сам сообщает свой статус.",
   "sidebar.noTabMatch": "Нет подходящих вкладок.",
   "sidebar.show": "Показать",
-  "sidebar.muteAgent": "Отключить уведомления агента",
-  "sidebar.muted": "Уведомления агента отключены",
+  "sidebar.muteAgent": "Отключить уведомления",
+  "sidebar.muted": "Уведомления отключены",
   "sidebar.newTabHere": "Новая вкладка в этой папке",
   "sidebar.other": "Другое",
   "sidebar.tabMeta": "Вкладка: {title}",
   "sidebar.onBranch": "Ветка {name}",
   "sidebar.detachedAt": "Отсоединённый HEAD на {name}",
+  "sidebar.ahead": "впереди на {count}",
+  "sidebar.behind": "позади на {count}",
+  "sidebar.upstream": "{counts} относительно upstream",
   "sidebar.cwdHint": "Локальные терминалы группируются по папкам, когда оболочка сообщает свою папку (интеграция оболочки)."
 }

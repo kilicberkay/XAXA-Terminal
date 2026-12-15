@@ -1,16 +1,16 @@
 <script lang="ts">
   import type { AgentState, PaneAgent } from "../lib/agentStatus";
   import { agentName as appName, rollUp } from "../lib/agentStatus";
-  import { app, jumpToPane, openLocalIn, otherWaiting, paneLabel, readStore, writeStore, type Pane, type Tab } from "../lib/app.svelte";
+  import { app, focusNextAgent, jumpToPane, openLocalIn, otherWaiting, paneLabel, readStore, writeStore, type Pane, type Tab } from "../lib/app.svelte";
   import { fold } from "../lib/fold";
   import { isRtl, locale, t } from "../lib/i18n.svelte";
-  import { groupProjects, type Project } from "../lib/projects.svelte";
-  import { keyLabel, shortcut } from "../lib/settings.svelte";
+  import { folderHead, groupProjects, shellDistro, type Project } from "../lib/projects.svelte";
+  import { keyHint, keyLabel, shortcut } from "../lib/settings.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import Icon from "./Icon.svelte";
   import StatusDot from "./StatusDot.svelte";
 
-  /** narrow: the second line (status and message) is hidden */
+  /** narrow: the second line (status and message), the tab names and the branch are hidden */
   let { narrow = false }: { narrow?: boolean } = $props();
 
   const WAITING_MAX = 3;
@@ -88,13 +88,26 @@
 
   const show = (g: Project): void => jumpToPane(g.rows[0].tab, g.rows[0].pane);
 
+  /** "On branch main · 3 ahead, 19 behind upstream"; the counts come from the cached HEAD of the first pane's folder */
+  function branchInfo(g: Project): { label: string; ahead: number; behind: number } {
+    const cwd = g.rows[0].pane.localCwd;
+    const head = cwd ? folderHead(cwd, shellDistro(g.shell ?? null)) : null;
+    const ahead = head?.ahead ?? 0;
+    const behind = head?.behind ?? 0;
+    const counts = [
+      ...(ahead > 0 ? [t("sidebar.ahead", { count: ahead })] : []),
+      ...(behind > 0 ? [t("sidebar.behind", { count: behind })] : []),
+    ];
+    const label = t(g.detached ? "sidebar.detachedAt" : "sidebar.onBranch", { name: g.branch ?? "" });
+    return { label: counts.length ? `${label} · ${t("sidebar.upstream", { counts: counts.join(", ") })}` : label, ahead, behind };
+  }
+
   function projectMenu(g: Project): MenuItem[] {
     const groupTabs = [...new Set(g.rows.map((r) => r.tab))];
     const muted = groupTabs.every((tab) => tab.muted);
-    const newTab = shortcut("newTab");
     return [
       ...(g.cwd
-        ? [{ label: t("sidebar.newTabHere"), icon: "plus", hint: newTab ? keyLabel(newTab) : undefined, run: () => openLocalIn(g.shell ?? null, g.cwd!) } satisfies MenuItem]
+        ? [{ label: t("sidebar.newTabHere"), icon: "plus", run: () => openLocalIn(g.shell ?? null, g.cwd!) } satisfies MenuItem]
         : []),
       { label: t("sidebar.show"), icon: "eye", run: () => show(g) },
       {
@@ -141,13 +154,15 @@
     return true;
   }
 
-  function headerKey(e: KeyboardEvent & { currentTarget: HTMLElement }, g: Project, expanded: boolean): void {
+  function headerKey(e: KeyboardEvent & { currentTarget: HTMLElement }, g: Project, expanded: boolean, expandable: boolean): void {
     if (moveFocus(e)) return;
     const back = isRtl() ? "ArrowRight" : "ArrowLeft";
     const forward = isRtl() ? "ArrowLeft" : "ArrowRight";
     if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
       e.preventDefault();
       menuAt(projectMenu(g), e.currentTarget);
+    } else if (!expandable) {
+      return;
     } else if (e.key === back && expanded && !filter.trim()) {
       e.preventDefault();
       setCollapsed(g.key, true);
@@ -177,9 +192,11 @@
 </script>
 
 {#snippet group(g: Project)}
-  {@const expanded = !!filter.trim() || !collapsed[g.key]}
-  {@const rolled = rollUp(g.rows.map((r) => r.pane.agent?.state))}
   {@const agents = g.rows.filter((r) => r.pane.agent)}
+  <!-- Only agent rows unfold; a group of plain terminals is its header and count -->
+  {@const expanded = agents.length > 0 && (!!filter.trim() || !collapsed[g.key])}
+  {@const rolled = !expanded || agents.length > 1 ? rollUp(g.rows.map((r) => r.pane.agent?.state)) : null}
+  {@const names = agents.map(({ tab, pane }) => agentName(tab, pane))}
   {@const plain = g.rows.length - agents.length}
   {@const muted = g.rows.every((r) => r.tab.muted)}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -190,35 +207,41 @@
       openMenu(projectMenu(g), e.clientX, e.clientY);
     }}
   >
-    <!-- The chevron is the mouse's collapse toggle; the keyboard uses the arrow keys on the row -->
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <span class="flex size-6 shrink-0 cursor-pointer items-center justify-center" onclick={() => setCollapsed(g.key, expanded)}>
-      <Icon name={expanded ? "chevron-down" : "chevron-right"} size={14} class="text-muted rtl:-scale-x-100" />
-    </span>
+    {#if agents.length}
+      <!-- The chevron is the mouse's collapse toggle; the keyboard uses the arrow keys on the row -->
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <span class="flex size-6 shrink-0 cursor-pointer items-center justify-center" onclick={() => setCollapsed(g.key, expanded)}>
+        <Icon name={expanded ? "chevron-down" : "chevron-right"} size={14} class="text-muted rtl:-scale-x-100" />
+      </span>
+    {:else}
+      <span class="size-6 shrink-0" aria-hidden="true"></span>
+    {/if}
     <button
       type="button"
       class="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pe-1.5 focus-visible:-outline-offset-2"
-      aria-expanded={expanded}
+      aria-expanded={agents.length ? expanded : undefined}
       title={g.cwd}
       data-header={g.key}
       onclick={() => show(g)}
-      onkeydown={(e) => headerKey(e, g, expanded)}
+      onkeydown={(e) => headerKey(e, g, expanded, agents.length > 0)}
     >
       {#if rolled}
         <StatusDot state={rolled} animate={false} />
       {:else}
         <span class="size-2.5 shrink-0" aria-hidden="true"></span>
       {/if}
-      <span class="shrink truncate text-[13px] font-medium text-fg">{g.name}</span>
-      {#if g.parent}
-        <span class="shrink-[2] truncate text-xs text-muted">{g.parent}</span>
-      {/if}
-      {#if g.branch}
-        {@const label = t(g.detached ? "sidebar.detachedAt" : "sidebar.onBranch", { name: g.branch })}
-        <span class="flex min-w-0 shrink-[3] items-center gap-0.5 font-mono text-[11px] text-muted" title={label}>
+      <!-- The name has priority: the branch chip truncates first -->
+      <span class="truncate text-[13px] font-medium text-fg {g.branch && !narrow ? 'max-w-[65%] shrink-0' : 'shrink'}">
+        {#if g.parent}<span class="font-normal text-muted">{g.parent}/</span>{/if}{g.name}
+      </span>
+      {#if g.branch && !narrow}
+        {@const info = branchInfo(g)}
+        <span dir="ltr" class="flex min-w-0 shrink-[3] items-center gap-0.5 font-mono text-[11px] text-muted tabular-nums" title={info.label}>
           <Icon name="git-branch" size={11} class="shrink-0" />
           <span class="truncate" aria-hidden="true">{g.branch}</span>
-          <span class="sr-only">{label}</span>
+          {#if info.ahead}<span class="ms-0.5 shrink-0" aria-hidden="true">↑{info.ahead}</span>{/if}
+          {#if info.behind}<span class="ms-0.5 shrink-0" aria-hidden="true">↓{info.behind}</span>{/if}
+          <span class="sr-only">{info.label}</span>
         </span>
       {/if}
       {#if muted}
@@ -227,16 +250,25 @@
           <span class="sr-only">{t("sidebar.muted")}</span>
         </span>
       {/if}
-      <span class="ms-auto shrink-0 text-xs tabular-nums text-muted" title={t("sidebar.paneCount", { count: g.rows.length })}>
-        <span aria-hidden="true">{g.rows.length}</span>
-        <span class="sr-only">{t("sidebar.paneCount", { count: g.rows.length })}</span>
-      </span>
+      {#if !expanded}
+        <span class="ms-auto shrink-0 text-xs tabular-nums text-muted" title={t("sidebar.paneCount", { count: g.rows.length })}>
+          <span aria-hidden="true">{g.rows.length}</span>
+          <span class="sr-only">{t("sidebar.paneCount", { count: g.rows.length })}</span>
+        </span>
+      {/if}
     </button>
   </div>
   {#if expanded}
     <ul class="mb-1">
-      {#each agents as { tab, pane } (pane.id)}
+      {#each agents as { tab, pane }, i (pane.id)}
         {@const agent = pane.agent!}
+        <!-- Two agents of the same name are told apart by their pane (also when narrow), others by their tab -->
+        {@const meta =
+          names.indexOf(names[i]) !== names.lastIndexOf(names[i])
+            ? paneLabel(tab, pane)
+            : !narrow && tab.title !== g.name
+              ? t("sidebar.tabMeta", { title: tab.title })
+              : null}
         <li>
           <button
             type="button"
@@ -259,9 +291,9 @@
             </span>
             <span class="min-w-0 flex-1">
               <span class="flex items-baseline gap-1.5">
-                <span class="min-w-0 flex-1 truncate text-[13px] leading-5 text-fg">{agentName(tab, pane)}</span>
-                {#if tab.title !== g.name}
-                  <span class="max-w-[50%] shrink-0 truncate text-[11px] text-muted">{t("sidebar.tabMeta", { title: tab.title })}</span>
+                <span class="truncate text-[13px] leading-5 text-fg {meta ? 'max-w-[60%] shrink-0' : 'min-w-0 flex-1'}">{names[i]}</span>
+                {#if meta}
+                  <span class="min-w-0 truncate text-[11px] text-muted">{meta}</span>
                 {/if}
               </span>
               {#if !narrow}
@@ -307,10 +339,10 @@
   {#if waiting.length || elsewhere}
     <section class="border-b border-line p-1.5 text-sm" aria-labelledby="projects-waiting">
       <div class="flex h-7 items-center gap-1 px-1.5">
-        <h2 id="projects-waiting" class="eyebrow flex-1 truncate">
+        <h2 id="projects-waiting" class="eyebrow flex-1 truncate" title={keyHint(t("settings.shortcutNextWaitingAgent"), nextKey)}>
           {t("sidebar.waitingForYou", { count: waiting.length + elsewhere })}
         </h2>
-        {#if nextKey}
+        {#if nextKey && !narrow}
           <kbd class="kbd shrink-0" title={t("settings.shortcutNextWaitingAgent")}>{keyLabel(nextKey)}</kbd>
         {/if}
       </div>
@@ -341,7 +373,17 @@
         <p class="px-1.5 text-xs text-muted">{t("sidebar.waitingMore", { count: waiting.length - WAITING_MAX })}</p>
       {/if}
       {#if elsewhere}
-        <p class="px-1.5 text-xs text-muted">{t("sidebar.waitingElsewhere", { count: elsewhere })}</p>
+        <!-- Jumps here first if this window has a waiting agent, else says which window (focusNextAgent) -->
+        <button
+          type="button"
+          class="flex h-6 w-full items-center rounded-md px-1.5 text-start text-xs text-muted hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
+          title={t("status.nextWaiting")}
+          data-row
+          onclick={() => focusNextAgent("blocked")}
+          onkeydown={moveFocus}
+        >
+          <span class="truncate">{t("sidebar.waitingElsewhere", { count: elsewhere })}</span>
+        </button>
       {/if}
     </section>
   {/if}
@@ -353,7 +395,7 @@
         <Icon name="activity" size={14} class="mt-0.5 shrink-0 text-muted" />
         <div class="min-w-0">
           <p class="text-[13px] font-medium text-fg">{t("sidebar.noAgents")}</p>
-          <p class="text-xs text-muted">{t("sidebar.noAgentsHint")}</p>
+          <p class="text-xs text-muted" title={t("sidebar.noAgentsVersions")}>{t("sidebar.noAgentsHint")}</p>
         </div>
       </div>
     {/if}

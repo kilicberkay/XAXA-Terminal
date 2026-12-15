@@ -192,15 +192,19 @@
     "other": "الأجزاء: {count}"
   },
   "sidebar.noAgents": "لم يُكتشف أي وكيل",
-  "sidebar.noAgentsHint": "يظهر Claude Code 2.1.295+ هنا تلقائيًا؛ ويُبلغ Codex عن حالته بنفسه.",
+  "sidebar.noAgentsHint": "يظهر Claude Code وCodex هنا عند تشغيلهما في أي طرفية.",
+  "sidebar.noAgentsVersions": "يظهر Claude Code 2.1.295+ هنا تلقائيًا؛ ويُبلغ Codex عن حالته بنفسه.",
   "sidebar.noTabMatch": "لا توجد علامات تبويب مطابقة.",
   "sidebar.show": "إظهار",
-  "sidebar.muteAgent": "كتم إشعارات الوكيل",
-  "sidebar.muted": "إشعارات الوكيل مكتومة",
+  "sidebar.muteAgent": "كتم الإشعارات",
+  "sidebar.muted": "الإشعارات مكتومة",
   "sidebar.newTabHere": "علامة تبويب جديدة في هذا المجلد",
   "sidebar.other": "أخرى",
   "sidebar.tabMeta": "علامة التبويب: {title}",
   "sidebar.onBranch": "على الفرع {name}",
   "sidebar.detachedAt": "HEAD منفصل عند {name}",
+  "sidebar.ahead": "متقدم بـ {count}",
+  "sidebar.behind": "متأخر بـ {count}",
+  "sidebar.upstream": "{counts} عن upstream",
   "sidebar.cwdHint": "تُجمَّع الطرفيات المحلية حسب المجلد بمجرد أن تُبلغ الصدفة عنه (تكامل الصدفة)."
 }

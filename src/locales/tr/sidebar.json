@@ -157,15 +157,19 @@
     "other": "{count} bölme"
   },
   "sidebar.noAgents": "Agent algılanmadı",
-  "sidebar.noAgentsHint": "Claude Code 2.1.295+ burada kendiliğinden görünür; Codex durumunu kendisi bildirir.",
+  "sidebar.noAgentsHint": "Claude Code ve Codex herhangi bir terminalde çalıştığında burada görünür.",
+  "sidebar.noAgentsVersions": "Claude Code 2.1.295+ burada kendiliğinden görünür; Codex durumunu kendisi bildirir.",
   "sidebar.noTabMatch": "Eşleşen sekme yok.",
   "sidebar.show": "Göster",
-  "sidebar.muteAgent": "Agent bildirimlerini sustur",
-  "sidebar.muted": "Agent bildirimleri susturuldu",
+  "sidebar.muteAgent": "Bildirimleri sustur",
+  "sidebar.muted": "Bildirimler susturuldu",
   "sidebar.newTabHere": "Bu klasörde yeni sekme",
   "sidebar.other": "Diğer",
   "sidebar.tabMeta": "Sekme: {title}",
   "sidebar.onBranch": "{name} dalında",
   "sidebar.detachedAt": "Ayrık HEAD: {name}",
+  "sidebar.ahead": "{count} ileride",
+  "sidebar.behind": "{count} geride",
+  "sidebar.upstream": "upstream'e göre {counts}",
   "sidebar.cwdHint": "Yerel terminaller, kabuk klasörünü bildirdiğinde (kabuk entegrasyonu) klasöre göre gruplanır."
 }
