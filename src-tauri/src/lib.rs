@@ -713,6 +713,7 @@ pub fn run() {
             term::term_close,
             local::local_shells,
             local::local_open,
+            local::local_hostname,
             git::git_head,
             serial::serial_ports,
             serial::serial_open,

@@ -154,6 +154,7 @@ const cases: Case[] = [
   ["proxySecretClear", ["p1"], "proxy_secret_clear", { profileId: "p1" }],
   ["totpCode", ["p1"], "totp_code", { profileId: "p1" }],
   ["localShells", [], "local_shells", {}],
+  ["localHostname", [], "local_hostname", {}],
   ["gitHead", ["/home/deploy/app", "Ubuntu"], "git_head", { path: "/home/deploy/app", distro: "Ubuntu" }],
   ["termControl", ["t1", { dtr: true }], "term_control", { termId: "t1", control: { dtr: true } }],
   ["termWrite", ["t1", "ls\r"], "term_write", { termId: "t1", data: "ls\r" }],

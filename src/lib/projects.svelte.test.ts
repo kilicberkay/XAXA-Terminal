@@ -1,13 +1,29 @@
 // Projects view model: git HEAD cache and debounce, grouping by repository / folder / Other
+import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubMatchMedia } from "./test-utils";
 
 stubMatchMedia();
 const { api } = await import("./api");
-const { folderHead, groupProjects, refreshHead, resetHeads, HEAD_DEBOUNCE_MS } = await import("./projects.svelte");
+const { folderHead, groupProjects, refreshHead, resetHeads, CACHE_MAX, HEAD_DEBOUNCE_MS } = await import("./projects.svelte");
 type Pane = import("./app.svelte").Pane;
 type Tab = import("./app.svelte").Tab;
 type GitHead = import("./api").GitHead;
+
+/** The Projects view on screen (something reads the grouping reactively); returns its unmount */
+const views: (() => void)[] = [];
+function show(): () => void {
+  const stop = $effect.root(() => {
+    $effect(() => void groupProjects([]));
+  });
+  flushSync();
+  const hide = (): void => {
+    stop();
+    flushSync();
+  };
+  views.push(hide);
+  return hide;
+}
 
 const flush = async () => {
   for (let i = 0; i < 5; i++) await Promise.resolve();
@@ -52,13 +68,16 @@ beforeEach(() => {
   heads = {};
   gitHead = vi.spyOn(api, "gitHead").mockImplementation(async (path) => heads[path] ?? null);
 });
-afterEach(() => {
+afterEach(async () => {
+  for (const hide of views.splice(0)) hide();
+  await Promise.resolve(); // the view's unsubscribe runs in a microtask
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 describe("git HEAD cache", () => {
   it("looks a folder up once; refreshes go at most once per repository per window, the last one at its end", async () => {
+    show();
     const head = { root: "/home/user/app", branch: "main", sha: null, ahead: null, behind: null };
     heads["/home/user/app"] = head;
     heads["/home/user/app/src"] = head;
@@ -98,6 +117,79 @@ describe("git HEAD cache", () => {
     await flush();
     expect(folderHead("/srv/gone", null)).toBeNull();
   });
+
+  it("no refresh while the view is hidden; shown again, each folder it reads is looked up once more", async () => {
+    const hide = show();
+    heads["/home/user/app"] = { root: "/home/user/app", branch: "main", sha: null, ahead: null, behind: null };
+    folderHead("/home/user/app", null);
+    await flush();
+    hide();
+    await flush();
+    await vi.advanceTimersByTimeAsync(HEAD_DEBOUNCE_MS);
+    refreshHead("/home/user/app", null);
+    await vi.advanceTimersByTimeAsync(HEAD_DEBOUNCE_MS);
+    expect(gitHead).toHaveBeenCalledTimes(1);
+
+    heads["/home/user/app"] = { ...heads["/home/user/app"]!, branch: "feature/x" };
+    show();
+    expect(folderHead("/home/user/app", null)?.branch).toBe("main"); // the cached one until the answer
+    expect(gitHead).toHaveBeenCalledTimes(2);
+    folderHead("/home/user/app", null);
+    expect(gitHead).toHaveBeenCalledTimes(2);
+    await flush();
+    expect(folderHead("/home/user/app", null)?.branch).toBe("feature/x");
+  });
+
+  it("a refresh that changes only ahead/behind re-runs the reader", async () => {
+    show();
+    heads["/home/user/app"] = { root: "/home/user/app", branch: "main", sha: null, ahead: 0, behind: 0 };
+    const seen: (number | null | undefined)[] = [];
+    views.push(
+      $effect.root(() => {
+        $effect(() => void seen.push(folderHead("/home/user/app", null)?.ahead));
+      }),
+    );
+    flushSync();
+    await flush();
+    flushSync();
+    heads["/home/user/app"] = { ...heads["/home/user/app"]!, ahead: 2, behind: 1 };
+    await vi.advanceTimersByTimeAsync(HEAD_DEBOUNCE_MS);
+    refreshHead("/home/user/app", null);
+    await flush();
+    flushSync();
+    expect(seen).toEqual([undefined, 0, 2]);
+  });
+
+  it("an older answer arriving last is dropped", async () => {
+    show();
+    const answers: ((h: GitHead) => void)[] = [];
+    gitHead.mockImplementation(() => new Promise<GitHead | null>((resolve) => answers.push(resolve)));
+    const head = (branch: string): GitHead => ({ root: "/home/user/app", branch, sha: null, ahead: null, behind: null });
+    folderHead("/home/user/app", null);
+    await vi.advanceTimersByTimeAsync(HEAD_DEBOUNCE_MS);
+    refreshHead("/home/user/app", null); // not resolved yet: the folder is not known, so no refresh
+    expect(answers).toHaveLength(1);
+    answers[0](head("main"));
+    await flush();
+    await vi.advanceTimersByTimeAsync(HEAD_DEBOUNCE_MS);
+    refreshHead("/home/user/app", null);
+    await vi.advanceTimersByTimeAsync(HEAD_DEBOUNCE_MS);
+    refreshHead("/home/user/app", null);
+    expect(answers).toHaveLength(3);
+    answers[2](head("new"));
+    answers[1](head("old"));
+    await flush();
+    expect(folderHead("/home/user/app", null)?.branch).toBe("new");
+  });
+
+  it("remembers at most CACHE_MAX folders, dropping the one written longest ago", async () => {
+    for (let i = 0; i <= CACHE_MAX; i++) folderHead(`/srv/d${i}`, null);
+    await flush();
+    expect(gitHead).toHaveBeenCalledTimes(CACHE_MAX + 1);
+    expect(folderHead(`/srv/d${CACHE_MAX}`, null)).toBeNull();
+    expect(folderHead("/srv/d0", null)).toBeUndefined();
+    expect(gitHead).toHaveBeenCalledTimes(CACHE_MAX + 2);
+  });
 });
 
 describe("groupProjects", () => {
@@ -129,6 +221,38 @@ describe("groupProjects", () => {
       ["api", "work"],
       ["api", "oss"],
     ]);
+  });
+
+  it("same names get as many parent folders as it takes to tell them apart", () => {
+    const dirs = ["/srv/a/work/api", "/srv/b/work/api", "/home/user/oss/api", "/opt/tool"];
+    const tabs = dirs.map((d, i) => tab(`t${i}`, [pane({ localCwd: d })]));
+    expect(groupProjects(tabs).projects.map((p) => [p.name, p.parent])).toEqual([
+      ["api", "a/work"],
+      ["api", "b/work"],
+      ["api", "oss"],
+      ["tool", undefined],
+    ]);
+  });
+
+  it("Windows: one project per folder whatever its spelling (case, separators, Git Bash /c/, trailing slash)", () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    const spellings = ["C:\\Src\\App", "c:/src/app/", "/c/src/app", "C:\\src\\app\\"];
+    const tabs = spellings.map((d, i) => tab(`t${i}`, [pane({ localCwd: d })]));
+    const { projects } = groupProjects(tabs);
+    expect(projects.map((p) => [p.name, p.cwd, p.rows.length])).toEqual([["App", "C:\\Src\\App", 4]]);
+    // One lookup for all of them; a WSL path keeps its case
+    expect(gitHead).toHaveBeenCalledTimes(1);
+    const wsl = [tab("w1", [pane({ localCwd: "/home/App" })], { shell: "wsl:Ubuntu" }), tab("w2", [pane({ localCwd: "/home/app" })], { shell: "wsl:Ubuntu" })];
+    expect(groupProjects(wsl).projects).toHaveLength(2);
+  });
+
+  it("plain wsl.exe (distro unknown): its folder is not grouped", () => {
+    const plain = tab("wsl", [pane({ localCwd: "/x/proj" })], { shell: "C:\\Windows\\System32\\wsl.exe" });
+    const { projects, other, unknownCwd } = groupProjects([plain]);
+    expect(projects).toEqual([]);
+    expect(other.map((p) => p.key)).toEqual(["tab:wsl"]);
+    expect(unknownCwd).toBe(true);
+    expect(gitHead).not.toHaveBeenCalled();
   });
 
   it("Other: SSH panes by host, ssh inside a local pane by the reported host, unknown folders by tab", () => {

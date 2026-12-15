@@ -78,6 +78,8 @@ export interface Pane {
   localCwd?: string | null;
   /** Host of an OSC 7 from another machine (ssh run inside a local pane): the pane is grouped under that host */
   remoteHost?: string | null;
+  /** OSC 7 host a WSL shell reported first, taken as its distro's own name (not saved; reset when a new shell opens) */
+  cwdHost?: string | null;
   /** Whether output is being recorded to a file */
   logging: boolean;
   /** The recording's file (shown in the badge tooltip) */
@@ -2169,7 +2171,7 @@ function resetPane(p: Pane): void {
   p.termId = null;
   p.progress = null;
   p.cwd = null;
-  p.localCwd = null;
+  // localCwd stays: the new shell opens in the last folder (falls back to home if it is gone)
   p.remoteHost = null;
   p.exited = false;
   p.exitCode = null;

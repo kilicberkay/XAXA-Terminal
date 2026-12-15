@@ -22,14 +22,34 @@ export function parseOsc99(data: string): string | undefined {
 
 /**
  * A local folder reported by a shell, or null. The text is untrusted: a UNC or device path (`\\host\share`,
- * `//host/share`, `\\?\…`) is never used (opening one leaks NTLM credentials), nor a relative path or control
- * characters. `/C:/x` (OSC 7 from a Windows shell) becomes `C:/x`.
+ * `//host/share`, `\\?\…`) is never used (opening one leaks NTLM credentials), nor an automount folder that reaches
+ * other machines (`/net/host`, macOS `/Network/…`), a relative path or control characters. `/C:/x` (OSC 7 from a
+ * Windows shell) becomes `C:/x`.
  */
 export function localCwd(path: string): string | null {
   const p = /^\/[A-Za-z]:[\\/]/.test(path) ? path.slice(1) : path;
-  if (p.length > 4096 || /^[\\/]{2}/.test(p) || /[\x00-\x1f\x7f]/.test(p)) return null;
+  if (p.length > 4096 || /^[\\/]{2}/.test(p) || /[\x00-\x1f\x7f]/.test(p) || /^\/+(?:net|network)(?:\/|$)/i.test(p))
+    return null;
   return /^(?:[A-Za-z]:[\\/]|\/)/.test(p) ? p : null;
 }
+
+/**
+ * Whether an OSC 7 host names this machine: empty, `localhost` or `name` (case-insensitive; a short name and its FQDN
+ * match either way). On Windows `name` is the NetBIOS name, the DNS host name cut to 15 characters, so a longer
+ * reported name matches by that prefix. Not a security check (any output can claim any host); it tells a local
+ * shell's report from one by ssh run inside the pane.
+ */
+export function isLocalHost(host: string, name: string): boolean {
+  const h = host.toLowerCase();
+  const n = name.toLowerCase();
+  if (h === "" || h === "localhost") return true;
+  if (!n) return false;
+  const short = (s: string): string => s.split(".")[0];
+  return h === n || short(h) === n || short(n) === h || (n.length === 15 && short(h).startsWith(n));
+}
+
+/** Plain `wsl.exe` (shown only when the distros could not be listed): its distro, and so its folders, are unknown */
+export const isPlainWsl = (shell: string | null): boolean => /(?:^|[\\/])wsl(?:\.exe)?$/i.test(shell ?? "");
 
 /** Git Bash `/c/x` → `C:\x`: the folder a native Windows shell process starts in */
 export function windowsCwd(path: string): string {
