@@ -12,6 +12,19 @@
     branch: string;
   }
   const shown = $state<{ kind: "changes" | "worktree" | "remove" | null; repo: Repo | null }>({ kind: null, repo: null });
+  let nextHostId = 1;
+  const hostState = $state<{ active: number }>({ active: 0 });
+  const mountedHosts: number[] = [];
+
+  /** Opens the read-only git changes dialog for a repository */
+  export function openGitChanges(repo: { root: string; distro: string | null; shell: string | null; name: string; branch: string }): void {
+    Object.assign(shown, { kind: "changes", repo });
+  }
+
+  /** Opens the new worktree dialog for a repository */
+  export function openGitWorktree(repo: { root: string; distro: string | null; shell: string | null; name: string; branch: string }): void {
+    Object.assign(shown, { kind: "worktree", repo });
+  }
 
   /** The git items of a project's menu; none outside a repository */
   export function gitMenu(g: Project): MenuItem[] {
@@ -41,11 +54,24 @@
 </script>
 
 <script lang="ts">
+  import { onMount } from "svelte";
   import { api } from "../lib/api";
   import { errorText, toast } from "../lib/toast.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import GitChangesDialog from "./GitChangesDialog.svelte";
   import GitWorktreeDialog from "./GitWorktreeDialog.svelte";
+
+  const hostId = nextHostId++;
+  onMount(() => {
+    mountedHosts.push(hostId);
+    hostState.active = mountedHosts[0];
+    return () => {
+      const idx = mountedHosts.indexOf(hostId);
+      if (idx >= 0) mountedHosts.splice(idx, 1);
+      hostState.active = mountedHosts[0] ?? 0;
+    };
+  });
+  const isActiveHost = $derived(hostState.active === hostId);
 
   const close = (): void => void Object.assign(shown, { kind: null, repo: null });
 
@@ -60,7 +86,7 @@
   }
 </script>
 
-{#if shown.repo}
+{#if isActiveHost && shown.repo}
   {@const repo = shown.repo}
   {#if shown.kind === "changes"}
     <GitChangesDialog root={repo.root} distro={repo.distro} name={repo.name} onclose={close} />

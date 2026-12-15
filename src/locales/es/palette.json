@@ -38,5 +38,13 @@
     "many": "{count} de pestañas",
     "other": "{count} pestañas"
   },
-  "palette.quickConnect": "Conexión rápida: {target}"
+  "palette.quickConnect": "Conexión rápida: {target}",
+  "palette.projects": "Proyectos",
+  "palette.projectShow": "{name}: Mostrar proyecto",
+  "palette.projectNewTerminal": "{name}: Nueva terminal",
+  "palette.projectStartClaude": "{name}: Iniciar Claude Code",
+  "palette.projectStartCodex": "{name}: Iniciar Codex",
+  "palette.projectGitChanges": "{name}: Ver cambios de git",
+  "palette.projectNewWorktree": "{name}: Nuevo worktree",
+  "palette.projectRestoreRecipe": "{name}: Restaurar receta"
 }

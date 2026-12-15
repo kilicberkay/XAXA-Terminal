@@ -223,5 +223,6 @@
   "settings.notifyAgentDoneHelp": "Beri notifikasi saat agen AI (Claude Code, Codex…) di latar belakang selesai atau berhenti dengan galat. Hanya nama program dan tab yang ditampilkan.",
   "settings.shortcutNextWaitingAgent": "Agen menunggu berikutnya",
   "settings.shortcutAgentJumpBack": "Kembali dari agen",
-  "settings.shortcutShowProjects": "Tampilkan proyek"
+  "settings.shortcutShowProjects": "Tampilkan proyek",
+  "settings.shortcutSwitchPinnedProject": "Buka proyek tersemat 1–9"
 }

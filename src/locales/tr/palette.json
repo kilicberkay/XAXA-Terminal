@@ -36,5 +36,13 @@
   "palette.workspaceTabs": {
     "other": "{count} sekme"
   },
-  "palette.quickConnect": "Hızlı bağlan: {target}"
+  "palette.quickConnect": "Hızlı bağlan: {target}",
+  "palette.projects": "Projeler",
+  "palette.projectShow": "{name}: Projeyi göster",
+  "palette.projectNewTerminal": "{name}: Yeni terminal",
+  "palette.projectStartClaude": "{name}: Claude Code başlat",
+  "palette.projectStartCodex": "{name}: Codex başlat",
+  "palette.projectGitChanges": "{name}: Git değişikliklerini görüntüle",
+  "palette.projectNewWorktree": "{name}: Yeni worktree",
+  "palette.projectRestoreRecipe": "{name}: Tarifi geri yükle"
 }

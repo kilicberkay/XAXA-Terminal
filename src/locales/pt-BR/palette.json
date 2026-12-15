@@ -38,5 +38,13 @@
     "many": "{count} de abas",
     "other": "{count} abas"
   },
-  "palette.quickConnect": "Conexão rápida: {target}"
+  "palette.quickConnect": "Conexão rápida: {target}",
+  "palette.projects": "Projetos",
+  "palette.projectShow": "{name}: Mostrar projeto",
+  "palette.projectNewTerminal": "{name}: Novo terminal",
+  "palette.projectStartClaude": "{name}: Iniciar Claude Code",
+  "palette.projectStartCodex": "{name}: Iniciar Codex",
+  "palette.projectGitChanges": "{name}: Ver alterações do git",
+  "palette.projectNewWorktree": "{name}: Novo worktree",
+  "palette.projectRestoreRecipe": "{name}: Restaurar receita"
 }

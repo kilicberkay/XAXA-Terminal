@@ -36,5 +36,13 @@
   "palette.workspaceTabs": {
     "other": "{count} tab"
   },
-  "palette.quickConnect": "Sambung cepat: {target}"
+  "palette.quickConnect": "Sambung cepat: {target}",
+  "palette.projects": "Proyek",
+  "palette.projectShow": "{name}: Tampilkan proyek",
+  "palette.projectNewTerminal": "{name}: Terminal baru",
+  "palette.projectStartClaude": "{name}: Mulai Claude Code",
+  "palette.projectStartCodex": "{name}: Mulai Codex",
+  "palette.projectGitChanges": "{name}: Lihat perubahan git",
+  "palette.projectNewWorktree": "{name}: Worktree baru",
+  "palette.projectRestoreRecipe": "{name}: Pulihkan resep"
 }

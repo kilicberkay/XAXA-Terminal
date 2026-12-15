@@ -718,11 +718,19 @@ const shellById = (id: string | null): ShellInfo | null =>
       app.shells.find((x) => x.path === id && !x.args.length) ?? { id, name: id.split(/[\\/]/).pop() || id, path: id, args: [] })
     : null;
 
+const localOpenListeners = new Set<(shell: string | null, cwd: string) => void>();
+/** Subscribe to local folder opens (used by recent projects without circular imports) */
+export function onLocalOpen(fn: (shell: string | null, cwd: string) => void): () => void {
+  localOpenListeners.add(fn);
+  return () => localOpenListeners.delete(fn);
+}
+
 /** "New tab in this folder": a local tab with the given shell (a WSL distro too) opened in the folder */
 export function openLocalIn(shell: string | null, cwd: string): void {
   openLocal(shellById(shell));
   const pane = activeTab()?.panes[0];
   if (pane) pane.localCwd = cwd;
+  for (const fn of localOpenListeners) fn(shell, cwd);
 }
 
 /** Serial port terminal (a device can open in one tab only; a second open errors in the backend) */
@@ -1669,6 +1677,39 @@ export function openTerminalIn(
     pane = activeTab()?.panes[0];
   }
   if (pane && command) paneCommands.set(pane.id, command);
+}
+
+/**
+ * Opens a new local tab with a saved grid layout and optional per-pane startup commands (Project Recipes).
+ * Commands are only queued when passed; callers must obtain explicit user confirmation before passing commands.
+ */
+export function openProjectLayout(
+  shell: string | null,
+  cwd: string,
+  layout: Layout,
+  panes: { cwd?: string; command?: string }[],
+): Tab | undefined {
+  const safeLayout = validLayout(layout) ?? { cols: 1, rows: 1 };
+  openLocalIn(shell, cwd);
+  const tab = activeTab();
+  if (!tab) return undefined;
+  const count = Math.max(1, Math.min(MAX_PANES, panes.length || capacity(safeLayout)));
+  tab.layout = { ...safeLayout };
+  tab.sizes = null;
+  tab.zoomed = null;
+  const first = tab.panes[0];
+  if (first) {
+    if (panes[0]?.cwd) first.localCwd = panes[0].cwd;
+    if (panes[0]?.command) paneCommands.set(first.id, panes[0].command);
+  }
+  for (let i = 1; i < count; i++) {
+    const spec = panes[i];
+    const p = addPane(tab, i, { localCwd: spec?.cwd || cwd });
+    if (spec?.command) paneCommands.set(p.id, spec.command);
+  }
+  if (first) tab.focusedPane = first.id;
+  syncTitle(tab);
+  return tab;
 }
 
 /** An empty name gives the tab its automatic name back (the program's title or the name it was opened with) */

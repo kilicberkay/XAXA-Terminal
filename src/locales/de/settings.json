@@ -224,5 +224,6 @@
   "settings.notifyAgentDoneHelp": "Benachrichtigen, wenn ein KI-Agent (Claude Code, Codex…) im Hintergrund fertig ist oder mit einem Fehler stoppt. Es werden nur Programm- und Tabname angezeigt.",
   "settings.shortcutNextWaitingAgent": "Nächster wartender Agent",
   "settings.shortcutAgentJumpBack": "Vom Agenten zurückspringen",
-  "settings.shortcutShowProjects": "Projekte anzeigen"
+  "settings.shortcutShowProjects": "Projekte anzeigen",
+  "settings.shortcutSwitchPinnedProject": "Zu angeheftetem Projekt 1–9 wechseln"
 }

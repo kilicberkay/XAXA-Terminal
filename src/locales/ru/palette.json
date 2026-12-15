@@ -39,5 +39,13 @@
     "many": "{count} вкладок",
     "other": "{count} вкладки"
   },
-  "palette.quickConnect": "Быстрое подключение: {target}"
+  "palette.quickConnect": "Быстрое подключение: {target}",
+  "palette.projects": "Проекты",
+  "palette.projectShow": "{name}: Показать проект",
+  "palette.projectNewTerminal": "{name}: Новый терминал",
+  "palette.projectStartClaude": "{name}: Запустить Claude Code",
+  "palette.projectStartCodex": "{name}: Запустить Codex",
+  "palette.projectGitChanges": "{name}: Показать изменения git",
+  "palette.projectNewWorktree": "{name}: Новый worktree",
+  "palette.projectRestoreRecipe": "{name}: Восстановить рецепт"
 }

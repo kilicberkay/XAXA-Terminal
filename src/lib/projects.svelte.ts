@@ -58,7 +58,8 @@ function norm(path: string, distro: string | null): string {
   return /^[a-z]:$/.test(p) ? `${p}\\` : p;
 }
 
-const key = (path: string, distro: string | null): string => `${distro ?? ""}\n${norm(path, distro)}`;
+export const projectKey = (path: string, distro: string | null): string => `${distro ?? ""}\n${norm(path, distro)}`;
+const key = projectKey;
 
 /** The WSL distro of a `wsl:<distro>` shell id; null for other shells */
 export const shellDistro = (shell: string | null): string | null => (shell?.startsWith("wsl:") ? shell.slice(4) : null);

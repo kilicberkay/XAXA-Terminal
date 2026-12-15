@@ -33,6 +33,8 @@ import type { AgentState, BlockedKind } from "../lib/agentStatus";
 import { app, otherWindows, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
 import { isRtl, loadLocale } from "../lib/i18n.svelte";
 import { resetHeads } from "../lib/projects.svelte";
+import { resetProjectPins } from "../lib/projectPins.svelte";
+import { resetProjectRecipes } from "../lib/projectRecipes.svelte";
 import { settings } from "../lib/settings.svelte";
 import Sidebar from "./Sidebar.svelte";
 
@@ -76,6 +78,8 @@ function setTabs(...tabs: Tab[]): void {
 beforeEach(() => {
   localStorage.clear();
   resetHeads();
+  resetProjectPins();
+  resetProjectRecipes();
   jumpToPane.mockClear();
   focusNextAgent.mockClear();
   movePaneToTab.mockClear();
@@ -521,7 +525,15 @@ describe("Projects as workspaces", () => {
     mockApi({ profiles_list: () => [], ssh_config_hosts: () => [], term_write: (a) => void writes.push(a) });
     await show(tab("app", [pane({ localCwd: "/w/app" })]));
     await fireEvent.contextMenu(header("app"));
-    expect(menuItems()).toEqual(["New tab in this folder", "Start Claude Code", "Show", "Mute notifications"]);
+    expect(menuItems()).toEqual([
+      "New tab in this folder",
+      "Start Claude Code",
+      "Start Codex",
+      "Show",
+      "Mute notifications",
+      "Pin project",
+      "Save layout as recipe…",
+    ]);
     await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Start Claude Code" }));
     const opened = app.tabs[0].panes[1];
     expect(opened.localCwd).toBe("/w/app");

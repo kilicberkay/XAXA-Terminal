@@ -224,5 +224,6 @@
   "settings.notifyAgentDoneHelp": "Arka plandaki bir yapay zekâ agent'ı (Claude Code, Codex…) işini bitirdiğinde ya da hatayla durduğunda bildirim gönder. Yalnızca program ve sekme adı gösterilir.",
   "settings.shortcutNextWaitingAgent": "Sonraki bekleyen agent",
   "settings.shortcutAgentJumpBack": "Agent'tan önceki yere dön",
-  "settings.shortcutShowProjects": "Projeleri göster"
+  "settings.shortcutShowProjects": "Projeleri göster",
+  "settings.shortcutSwitchPinnedProject": "Sabitlenmiş projeye geç (1–9)"
 }

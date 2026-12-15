@@ -226,5 +226,6 @@
   "settings.notifyAgentDoneHelp": "Уведомлять, когда ИИ-агент (Claude Code, Codex…) в фоне завершает работу или останавливается с ошибкой. Показываются только имена программы и вкладки.",
   "settings.shortcutNextWaitingAgent": "Следующий ожидающий агент",
   "settings.shortcutAgentJumpBack": "Вернуться от агента",
-  "settings.shortcutShowProjects": "Показать проекты"
+  "settings.shortcutShowProjects": "Показать проекты",
+  "settings.shortcutSwitchPinnedProject": "Перейти к закреплённому проекту 1–9"
 }
