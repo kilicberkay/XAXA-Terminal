@@ -83,6 +83,7 @@
     setLocalCwd,
     setPaneCwd,
     setPaneLogPath,
+    notifyPaneReady,
     setPaneTerm,
     setPaneProgress,
     setPaneTitle,
@@ -109,7 +110,7 @@
     type OverwritePolicy,
   } from "../lib/settings.svelte";
   import { extractRemotePath, isLocalHost, isPlainWsl, localCwd, osc7Host, parseOsc7, parseOsc99, parseOscProgress, windowsCwd } from "../lib/shell";
-  import { loadLocalHost, localHost, refreshHead, setCwdHost, shellDistro } from "../lib/projects.svelte";
+  import { loadLocalHost, localHost, paneContextName, refreshHead, resumeClaude, setCwdHost, setCwdState, shellDistro } from "../lib/projects.svelte";
   import { schemeBackground, terminalTheme } from "../lib/terminalTheme";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
   import { isRtl, t, t as tr } from "../lib/i18n.svelte";
@@ -199,13 +200,13 @@
   const shellId = $derived(paneShell(tab, pane));
   /** Local folder reports apply: a local shell whose folders can be read here (not plain wsl.exe: distro unknown) */
   const tracksCwd = $derived(isLocal && !isPlainWsl(shellId));
-  /** This shell reports its folder (OSC 7 / 9;9): that report refreshes the git HEAD, not OSC 133;A as well */
-  let folderReports = false;
   /** The user submitted a line in this shell: a later OSC 7 may come from ssh run inside it */
   let submitted = false;
+  /** A line was submitted while the pane is grouped under an ssh host and no OSC 7 from it has come since */
+  let awaitingRemote = false;
   /** A local folder report; HEAD is read again (branch switch), a folder in another repository is looked up anew */
   function reportLocalCwd(path: string): void {
-    folderReports = true;
+    setCwdState(pane, "reported");
     const dir = localCwd(path);
     setLocalCwd(pane, dir, null);
     if (dir) refreshHead(dir, shellDistro(shellId));
@@ -814,6 +815,9 @@
       });
     if (tab.panes.length > 1)
       items.push({ label: t(tab.zoomed ? "terminal.restorePane" : "terminal.zoomPane"), icon: "maximize", run: () => toggleZoom(tab) });
+    // Restored where Claude Code ran; not while a program reports its status here (the line would go to it)
+    if (pane.resumeAgent && pane.termId && isLocal && !pane.agent)
+      items.push({ label: t("termMenu.resumeClaude"), icon: "refresh", sep: true, run: () => resumeClaude(pane) });
     menu = { x, y, items };
   }
 
@@ -949,7 +953,12 @@
         const broadcast = userInput && !pasteHereOnly;
         // Only what the user typed or pasted answers a finished agent; terminal replies, mouse reports and wheel scrolls do not
         const seen = userInput && !wheelInput && !MOUSE_REPORT.test(data);
-        if (userInput && data.includes("\r")) submitted = true;
+        if (userInput && data.includes("\r")) {
+          submitted = true;
+          awaitingRemote = !!pane.remoteHost;
+          // A shell that does not report its folder may have changed it (see groupProjects)
+          if (tracksCwd && !pane.cwdState) setCwdState(pane, "unsure");
+        }
         userInput = false;
         if (!disposed) sendInput(pane, data, broadcast, seen);
       });
@@ -986,7 +995,10 @@
         } else if (tracksCwd) {
           const host = osc7Host(data) ?? "";
           if (osc7Local(host)) reportLocalCwd(cwd);
-          else setLocalCwd(pane, null, host);
+          else {
+            awaitingRemote = false;
+            setLocalCwd(pane, null, host);
+          }
         }
         return true;
       });
@@ -1001,12 +1013,12 @@
         // paths); ignore 9;9 once the shell reports OSC 7 if that turns up.
         else if (dir !== undefined) {
           if (tracksCwd && isWindows && shellDistro(shellId) === null) reportLocalCwd(dir);
-        } else if (data && !/^\d+;/.test(data)) notifyOsc(tab.id, tab.title, "", data);
+        } else if (data && !/^\d+;/.test(data)) notifyOsc(tab.id, paneContextName(tab, pane), "", data, pane.id);
         return true;
       });
       t.parser.registerOscHandler(777, (data) => {
         const [kind, title = "", ...body] = data.split(";");
-        if (kind === "notify") notifyOsc(tab.id, tab.title, title, body.join(";"));
+        if (kind === "notify") notifyOsc(tab.id, paneContextName(tab, pane), title, body.join(";"), pane.id);
         return true;
       });
       // OSC 7501 (Program Status Protocol): agents such as Claude Code and Codex report idle/working/blocked/done/error.
@@ -1081,8 +1093,13 @@
         const watched = watchCommandMark(tab, marker, exitCode);
         // A new prompt: the program that was working or waiting is gone
         if (marker === "A") {
+          notifyPaneReady(pane, "prompt");
           endAgentWork(pane);
-          if (tracksCwd && !folderReports && pane.localCwd && !pane.remoteHost) refreshHead(pane.localCwd, shellDistro(shellId));
+          // A host that reports its folder does so at every prompt: a prompt after a submitted line without one is the
+          // local shell again (ssh exited). shortcut: a host that sends OSC 7 after its 133;A is cleared and set again.
+          if (awaitingRemote && tracksCwd) setLocalCwd(pane, null, null);
+          awaitingRemote = false;
+          if (tracksCwd && !pane.cwdState && pane.localCwd && !pane.remoteHost) refreshHead(pane.localCwd, shellDistro(shellId));
         }
         if (marker === "C") {
           cmdStart = Date.now();
@@ -1096,7 +1113,7 @@
                 exitCode !== null && exitCode !== 0
                   ? tr("terminal.commandFailed", { code: exitCode })
                   : tr("terminal.commandDone");
-              notifyCommandDone(tab.id, tab.title, exitCode, body);
+              notifyCommandDone(tab.id, paneContextName(tab, pane), exitCode, body);
             }
           }
           cmdStart = null;
@@ -1120,9 +1137,9 @@
       t.onLineFeed?.(updateScrolled);
       t.onBell?.(() => {
         if (app.activeId !== tab.id) setTabBell(tab, true);
-        notifyBell(tab.id, tab.title, bellBody);
+        notifyBell(tab.id, paneContextName(tab, pane), bellBody, pane.id);
         if (!bellAudible(tab.id)) return;
-        flashOnBell(tab.id);
+        flashOnBell(tab.id, pane.id);
         if (settings.bellStyle === "visual" && host) {
           host.classList.add("ring-2", "ring-primary-500/70", "ring-inset");
           setTimeout(() => host?.classList.remove("ring-2", "ring-primary-500/70", "ring-inset"), 180);
@@ -1150,6 +1167,7 @@
         hasCommands: () => commands.length > 0,
         // After the output already handed to xterm is processed
         recentText: () => bufferText(t, 65536),
+        tailLines: (count = 15) => activeTailLines(t, count),
         text: () => new Promise((resolve) => t.write("", () => resolve(bufferText(t)))),
         reattach: async () => {
           if (!openedId || !output) return;
@@ -1214,6 +1232,20 @@
       text += line.translateToString(true);
     }
     return onNormal ? `${text}\x1b[${b.cursorX + 1}G` : `${text}\r\n`;
+  }
+
+  /** Last `count` non-empty lines from the active screen buffer (works for both normal and alternate-screen TUI agents) */
+  function activeTailLines(t: Terminal, count: number): string[] {
+    const b = t.buffer.active;
+    const last = b.type === "normal" ? b.baseY + b.cursorY : b.length - 1;
+    const out: string[] = [];
+    for (let i = last; i >= 0 && out.length < count; i--) {
+      const line = b.getLine(i);
+      if (!line) break;
+      const text = line.translateToString(true);
+      if (text.trim().length > 0) out.push(text);
+    }
+    return out.reverse();
   }
 
   // ---- Shell integration command marks (OSC 133) ----
@@ -1432,6 +1464,7 @@
       }
     };
     const write = (b: Uint8Array) => {
+      if (b.length > 0 && id && live()) notifyPaneReady(pane, "output");
       watchOutput(tab);
       detect(b);
       if (!offer && !transferring && expectRunner && expectDecoder && id && live()) {
@@ -1469,12 +1502,14 @@
       sent = { cols: 0, rows: 0 }; // the backend gets this window's size
       refit();
       submitted = true; // a running shell is past its first prompt
+      notifyPaneReady(pane, "prompt");
       if (tracksCwd) void loadLocalHost();
       return;
     }
     setCwdHost(pane, null);
+    setCwdState(pane, null);
     submitted = false;
-    folderReports = false;
+    awaitingRemote = false;
     const src = pane.source;
     // Local shells on Windows run in ConPTY, which adds empty rows when the window grows instead of pulling scrollback back.
     // The bundled conpty.dll reflows, so a build >= 21376 keeps xterm's reflow on. SSH/serial/telnet are not ConPTY.

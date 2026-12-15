@@ -1,0 +1,178 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  agentReview,
+  clearAgentReview,
+  computeReviewDelta,
+  formatAgentFeedback,
+  handleAgentStateChange,
+  resetAgentReviews,
+} from "./agentReview.svelte";
+import type { GitSnapshot } from "./api";
+import {
+  app,
+  cancelPaneCommand,
+  closePane,
+  COMMAND_OUTPUT_SETTLE_MS,
+  COMMAND_READY_FALLBACK_MS,
+  notifyPaneReady,
+  openLocalIn,
+  queuePaneCommand,
+  setPaneTerm,
+} from "./app.svelte";
+import { clearMocks, mockApi } from "../components/test-utils";
+
+const settle = async () => {
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+};
+
+beforeEach(() => {
+  resetAgentReviews();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  app.tabs.splice(0);
+  app.order.splice(0);
+  clearMocks();
+  resetAgentReviews();
+});
+
+describe("computeReviewDelta & formatAgentFeedback", () => {
+  it("subtracts pre-existing dirty baseline and counts only agent edits and new untracked files", () => {
+    const before: GitSnapshot = {
+      root: "/repo",
+      head: "a".repeat(40),
+      files: [
+        { path: "dirty.ts", insertions: 10, deletions: 2 },
+        { path: "edited.ts", insertions: 5, deletions: 1 },
+      ],
+      untracked: ["preexisting.txt"],
+    };
+    const after: GitSnapshot = {
+      root: "/repo",
+      head: "a".repeat(40),
+      files: [
+        { path: "dirty.ts", insertions: 10, deletions: 2 }, // unchanged from baseline
+        { path: "edited.ts", insertions: 18, deletions: 4 }, // +13 -3
+        { path: "added.ts", insertions: 20, deletions: 0 }, // +20 -0
+      ],
+      untracked: ["preexisting.txt", "new.txt"], // 1 new untracked
+    };
+    expect(computeReviewDelta(before, after)).toEqual({ insertions: 33, deletions: 3, files: 3 });
+  });
+
+  it("uses committedDiff when HEAD moves during the agent run", () => {
+    const before: GitSnapshot = {
+      root: "/repo",
+      head: "a".repeat(40),
+      files: [],
+      untracked: [],
+    };
+    const after: GitSnapshot = {
+      root: "/repo",
+      head: "b".repeat(40),
+      files: [],
+      untracked: [],
+    };
+    const committed = [{ path: "src/app.ts", insertions: 42, deletions: 7 }];
+    expect(computeReviewDelta(before, after, committed)).toEqual({ insertions: 42, deletions: 7, files: 1 });
+  });
+
+  it("formats agent feedback as a single clean line without control characters", () => {
+    expect(formatAgentFeedback("src/a.ts", 12, "  const x = 1;\n", "rename\nto count")).toBe(
+      "Regarding src/a.ts:12 (`const x = 1;`): rename to count",
+    );
+    expect(formatAgentFeedback("src/a.ts", 5, "", "")).toBe("Please check src/a.ts:5");
+  });
+});
+
+describe("agentReview lifecycle", () => {
+  it("captures read-only baseline on working and computes delta on done", async () => {
+    let call = 0;
+    mockApi({
+      git_snapshot: () =>
+        ++call === 1
+          ? { root: "/repo", head: "a".repeat(40), files: [], untracked: [] }
+          : {
+              root: "/repo",
+              head: "a".repeat(40),
+              files: [{ path: "src/x.ts", insertions: 12, deletions: 3 }],
+              untracked: [],
+            },
+    });
+    openLocalIn(null, "/repo");
+    const pane = app.tabs[0].panes[0];
+    handleAgentStateChange(pane, null, "working");
+    await settle();
+    expect(agentReview(pane.id)).toBeNull();
+
+    handleAgentStateChange(pane, "working", "done");
+    await settle();
+    expect(agentReview(pane.id)).toMatchObject({
+      paneId: pane.id,
+      root: "/repo",
+      insertions: 12,
+      deletions: 3,
+      files: 1,
+    });
+
+    clearAgentReview(pane.id);
+    expect(agentReview(pane.id)).toBeNull();
+  });
+
+  it("sanitizes control characters and newlines from hostile filenames in formatAgentFeedback", () => {
+    const out = formatAgentFeedback("evil\r\n\x1b[31mfile.ts", 12, "const x = 1;\n", "check\r\nthis");
+    expect(out).not.toMatch(/[\r\n\u0000-\u001f\u007f]/);
+    expect(out).toContain("evil [31mfile.ts:12");
+  });
+});
+
+describe("prompt-aware command sender", () => {
+  it("waits for OSC 133;A, settles on initial output, falls back on timeout, and cancels on pane close", async () => {
+    vi.useFakeTimers();
+    const ipc = mockApi({ term_write: () => null });
+
+    // 1. Prompt readiness (OSC 133;A) flushes immediately
+    openLocalIn(null, "/a");
+    const p1 = app.tabs.at(-1)!.panes[0];
+    queuePaneCommand(p1, "claude");
+    setPaneTerm(p1, "t1");
+    expect(ipc.argsOf("term_write")).toEqual([]);
+    notifyPaneReady(p1, "prompt");
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "claude\r" }]);
+
+    // 2. Initial output flushes after short settle delay
+    openLocalIn(null, "/b");
+    const p2 = app.tabs.at(-1)!.panes[0];
+    queuePaneCommand(p2, "codex");
+    setPaneTerm(p2, "t2");
+    notifyPaneReady(p2, "output");
+    expect(ipc.argsOf("term_write").length).toBe(1);
+    vi.advanceTimersByTime(COMMAND_OUTPUT_SETTLE_MS);
+    expect(ipc.argsOf("term_write").at(-1)).toEqual({ termId: "t2", data: "codex\r" });
+
+    // 3. Fallback timeout fires if shell emits neither
+    openLocalIn(null, "/c");
+    const p3 = app.tabs.at(-1)!.panes[0];
+    queuePaneCommand(p3, "claude --continue");
+    setPaneTerm(p3, "t3");
+    vi.advanceTimersByTime(COMMAND_READY_FALLBACK_MS - 10);
+    expect(ipc.argsOf("term_write").length).toBe(2);
+    vi.advanceTimersByTime(20);
+    expect(ipc.argsOf("term_write").at(-1)).toEqual({ termId: "t3", data: "claude --continue\r" });
+
+    // 4. Closing the pane cancels the queued command
+    openLocalIn(null, "/d");
+    const tab4 = app.tabs.at(-1)!;
+    const p4 = tab4.panes[0];
+    queuePaneCommand(p4, "claude");
+    setPaneTerm(p4, "t4");
+    closePane(tab4, p4.id);
+    vi.advanceTimersByTime(COMMAND_READY_FALLBACK_MS + 100);
+    expect(ipc.argsOf("term_write").length).toBe(3);
+
+    cancelPaneCommand(p1.id);
+    cancelPaneCommand(p2.id);
+    cancelPaneCommand(p3.id);
+  });
+});

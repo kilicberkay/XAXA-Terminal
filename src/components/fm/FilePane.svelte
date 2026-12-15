@@ -459,6 +459,21 @@
     else transferRefreshTimer = setTimeout(run, wait);
   }
 
+  // Local panes refresh silently when the window regains focus (files changed outside the app)
+  function onWindowFocus() {
+    if (!remote && !destroyed && path) void navigate(path, { quiet: true });
+  }
+
+  // An external-editor save landed in this pane's folder: show the new size/time
+  function onRemoteSaved(e: Event) {
+    const d = (e as CustomEvent<{ connId: string; dir: string }>).detail;
+    if (remote && d.connId === connId && d.dir === path) refreshAfterTransfer();
+  }
+  $effect(() => {
+    window.addEventListener("xaxa:remote-saved", onRemoteSaved);
+    return () => window.removeEventListener("xaxa:remote-saved", onRemoteSaved);
+  });
+
   /** focus: name of an item to select and scroll to once listed */
   export function navigateTo(p: string, focus?: string) {
     return navigate(p, { mirrored: true, focus });
@@ -1664,6 +1679,7 @@
   onpointerup={onWindowPointerUp}
   onpointercancel={endDrag}
   onblur={endDrag}
+  onfocus={onWindowFocus}
   onkeydowncapture={onWindowKeydown}
 />
 

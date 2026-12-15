@@ -8,5 +8,6 @@
   "termMenu.selectAll": "Alles auswählen",
   "termMenu.find": "Suchen…",
   "termMenu.clear": "Leeren",
-  "termMenu.reset": "Terminal zurücksetzen"
+  "termMenu.reset": "Terminal zurücksetzen",
+  "termMenu.resumeClaude": "Claude Code fortsetzen"
 }

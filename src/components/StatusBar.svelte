@@ -8,14 +8,17 @@
     broadcastScope,
     focusedPane,
     focusNextAgent,
+    jumpToPane,
     liveSessions,
     lockVault,
     otherWaiting,
+    paneLabel,
     paneTarget,
     setMultiExec,
+    showProjects,
   } from "../lib/app.svelte";
   import { keyHint, settings, shortcut, termFontSize, toggleTheme, ui, zoom, zoomFont } from "../lib/settings.svelte";
-  import { fmtNumber, locale, t } from "../lib/i18n.svelte";
+  import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
   import { speedLimit, transferSummary } from "../lib/transfers.svelte";
   import { api } from "../lib/api";
   import { drawer, toggleDrawer, type DrawerId } from "../lib/drawer.svelte";
@@ -25,7 +28,10 @@
   import Icon from "./Icon.svelte";
   import UpdateNotice from "./UpdateNotice.svelte";
   import { tabWindow } from "../lib/windowRole";
-  import { countAgents } from "../lib/agentStatus";
+  import { agentName, countAgents } from "../lib/agentStatus";
+  import { agentNotices } from "../lib/notify";
+  import { paneContextName } from "../lib/projects.svelte";
+  import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import StatusDot from "./StatusDot.svelte";
 
   const live = $derived(liveSessions().length);
@@ -40,6 +46,7 @@
   const agents = $derived(countAgents(app.tabs));
   // As the sidebar's Projects badge: waiting agents in tab windows count too
   const waiting = $derived(agents.blocked + otherWaiting());
+  const hasAnyAgent = $derived(agents.blocked + agents.working + agents.error + agents.done + agents.idle > 0);
   const scope = $derived(app.multiExec ? broadcastScope() : null);
   /** The active tab's focused session: where it runs and whether it is recorded */
   const session = $derived.by(() => {
@@ -50,6 +57,66 @@
     const toolbar = tab.kind === "local" || tab.kind === "ssh" || tab.kind === "serial" || tab.kind === "telnet";
     return { target: toolbar ? null : paneTarget(tab, pane), recording: !!pane?.logging };
   });
+  /** The open popup menu and the button that opened it (focus returns there) */
+  let menu = $state<{ kind: "agents" | "notices"; x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
+  function openMenu(kind: "agents" | "notices", el: HTMLElement, items: MenuItem[]): void {
+    const r = el.getBoundingClientRect();
+    menu = { kind, x: isRtl() ? r.right : r.left, y: r.top, items, opener: el };
+  }
+  const SWATCH = { blocked: "bg-primary-strong", error: "bg-danger-border", working: "bg-info-border", done: "bg-success-border", idle: "bg-muted" };
+  /** Every agent here, most urgent state first (as the counters), each state after a separator; then the Projects view */
+  function agentItems(): MenuItem[] {
+    const rows = app.order.flatMap((id) => {
+      const tab = app.tabs.find((x) => x.id === id);
+      return tab ? tab.panes.map((pane) => ({ tab, pane })) : [];
+    });
+    const now = Date.now();
+    const items: MenuItem[] = [];
+    for (const state of ["blocked", "error", "working", "done", "idle"] as const)
+      for (const [i, { tab, pane }] of rows.filter((r) => r.pane.agent?.state === state).entries())
+        items.push({
+          label: `${agentName(pane.agent!.app) ?? paneLabel(tab, pane)} · ${paneContextName(tab, pane)}`,
+          icon: "activity",
+          swatch: SWATCH[state],
+          hint: `${t(`status.agent.${state}`)} · ${eta(Math.max(0, now - pane.agent!.since) / 1000)}`,
+          sep: i === 0 && items.length > 0,
+          run: () => jumpToPane(tab, pane),
+        });
+    items.push({ label: t("drawer.cockpitOpen"), icon: "activity", sep: true, run: () => toggleDrawer("agents") });
+    items.push({ label: t("settings.shortcutShowProjects"), icon: "folder", run: showProjects });
+    return items;
+  }
+  /** Recent agent notifications, newest first; dynamically locates moved panes by paneId across all tabs */
+  function noticeItems(): MenuItem[] {
+    const now = Date.now();
+    return [
+      ...[...agentNotices.values()].reverse().map((n): MenuItem => {
+        let targetTab = app.tabs.find((x) => x.id === n.tabId);
+        let targetPane = targetTab?.panes.find((p) => p.id === n.paneId);
+        if (!targetPane) {
+          for (const t of app.tabs) {
+            const p = t.panes.find((x) => x.id === n.paneId);
+            if (p) {
+              targetTab = t;
+              targetPane = p;
+              break;
+            }
+          }
+        }
+        return {
+          label: `${n.app} · ${n.tab}`,
+          icon: "activity",
+          swatch: SWATCH[n.state as keyof typeof SWATCH],
+          hint: `${t(`status.agent.${n.state}`)} · ${eta(Math.max(0, now - n.at) / 1000)}`,
+          disabled: !targetPane,
+          run: () => {
+            if (targetTab && targetPane) jumpToPane(targetTab, targetPane);
+          },
+        };
+      }),
+      { label: t("status.noticesClear"), icon: "trash", sep: true, run: () => agentNotices.clear() },
+    ];
+  }
   const zoomPct = $derived(fmtNumber(termFontSize() / settings.fontSize, { style: "percent", maximumFractionDigits: 0 }));
 
   const xfer = $derived(transferSummary());
@@ -88,38 +155,71 @@
     {t("status.connections", { count: live })}
   </button>
 
-  <!-- Agent counters: static dots (motion stays in the tabs and sidebar); waiting and error jump to the next one -->
-  {#snippet counter(state: "blocked" | "working" | "error", text: string)}
-    <StatusDot {state} animate={false} title={text} />
+  <!-- Agent counters: waiting, error and done jump to the next one; working (the only moving dot) lists every agent -->
+  {#snippet counter(state: "blocked" | "working" | "error" | "done", text: string)}
+    <StatusDot {state} animate={state === "working"} title={text} />
     <span aria-hidden="true">{text}</span>
   {/snippet}
-  {#if waiting}
-    {@const text = t("status.agentsWaiting", { count: waiting })}
+  {#snippet jump(state: "blocked" | "error" | "done", text: string, hint: string)}
     <button
       type="button"
       class="flex h-6 min-w-6 shrink-0 items-center gap-1.5 rounded px-1 tabular-nums hover:bg-wash hover:text-fg"
-      aria-label={`${text} · ${t("status.nextWaiting")}`}
-      title={t("status.nextWaiting")}
-      onclick={() => focusNextAgent("blocked")}
+      aria-label={`${text} · ${hint}`}
+      title={hint}
+      onclick={() => focusNextAgent(state)}
     >
-      {@render counter("blocked", text)}
+      {@render counter(state, text)}
     </button>
+  {/snippet}
+  {#if waiting}
+    {@render jump("blocked", t("status.agentsWaiting", { count: waiting }), t("status.nextWaiting"))}
   {/if}
   {#if agents.working}
-    <span class="flex shrink-0 items-center gap-1.5 px-1 tabular-nums">
-      {@render counter("working", t("status.agentsWorking", { count: agents.working }))}
-    </span>
-  {/if}
-  {#if agents.error}
-    {@const text = t("status.agentsError", { count: agents.error })}
+    {@const text = t("status.agentsWorking", { count: agents.working })}
     <button
       type="button"
       class="flex h-6 min-w-6 shrink-0 items-center gap-1.5 rounded px-1 tabular-nums hover:bg-wash hover:text-fg"
-      aria-label={`${text} · ${t("status.nextError")}`}
-      title={t("status.nextError")}
-      onclick={() => focusNextAgent("error")}
+      aria-label={`${text} · ${t("status.agentList")}`}
+      aria-haspopup="menu"
+      aria-expanded={menu?.kind === "agents"}
+      title={t("status.agentList")}
+      onclick={(e) => openMenu("agents", e.currentTarget, agentItems())}
     >
-      {@render counter("error", text)}
+      {@render counter("working", text)}
+    </button>
+  {/if}
+  {#if agentNotices.size}
+    {@const text = `${t("status.notices")} (${fmtNumber(agentNotices.size)})`}
+    <button
+      type="button"
+      class="btn-icon size-6 shrink-0"
+      aria-label={text}
+      aria-haspopup="menu"
+      aria-expanded={menu?.kind === "notices"}
+      title={text}
+      onclick={(e) => openMenu("notices", e.currentTarget, noticeItems())}
+    >
+      <Icon name="activity" size={14} />
+    </button>
+  {/if}
+  {#if agents.error}
+    {@render jump("error", t("status.agentsError", { count: agents.error }), t("status.nextError"))}
+  {/if}
+  {#if agents.done}
+    {@render jump("done", t("status.agentsDone", { count: agents.done }), t("status.nextDone"))}
+  {/if}
+  {#if hasAnyAgent && !agents.working}
+    <button
+      type="button"
+      class="btn-icon size-6 shrink-0"
+      aria-label={t("status.agentList")}
+      aria-haspopup="menu"
+      aria-expanded={menu?.kind === "agents"}
+      title={t("status.agentList")}
+      data-agent-list-trigger
+      onclick={(e) => openMenu("agents", e.currentTarget, agentItems())}
+    >
+      <Icon name="chevron-up" size={14} />
     </button>
   {/if}
 
@@ -210,6 +310,15 @@
     {#if !tabWindow}<UpdateNotice />{/if}
     <button
       type="button"
+      class="btn-icon size-6 {drawer.open === 'agents' ? 'bg-wash text-fg' : ''}"
+      aria-label={t("drawer.cockpitOpen")}
+      title={t("drawer.cockpitOpen")}
+      {...toggle("agents")}
+    >
+      <Icon name="activity" size={14} />
+    </button>
+    <button
+      type="button"
       class="btn-icon size-6 {drawer.open === 'snippets' ? 'bg-wash text-fg' : ''}"
       aria-label={t("status.snippets")}
       title={t("status.snippets")}
@@ -290,3 +399,16 @@
     </button>
   </div>
 </footer>
+
+{#if menu}
+  <ContextMenu
+    x={menu.x}
+    y={menu.y}
+    items={menu.items}
+    onclose={() => {
+      const el = menu?.opener;
+      menu = null;
+      if (el?.isConnected) el.focus();
+    }}
+  />
+{/if}

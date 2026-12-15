@@ -1,14 +1,11 @@
 <script lang="ts">
-  import { app, clearRecent, loadProfiles, openForwards, openLocal, openProfile, profileTarget } from "../lib/app.svelte";
+  import { app, clearRecent, openForwards, openLocal, openProfile, profileTarget } from "../lib/app.svelte";
   import { t } from "../lib/i18n.svelte";
   import { toast, UNDO_MS } from "../lib/toast.svelte";
   import { keyLabel, settings, shortcut } from "../lib/settings.svelte";
   import { protocolIcon } from "../lib/protocols";
   import BrandLockup from "./BrandLockup.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
-  import SshConfigImport from "./SshConfigImport.svelte";
-
-  let importOpen = $state(false);
 
   const recent = $derived(
     app.recent.map((id) => app.profiles.find((p) => p.id === id)).filter((p) => p !== undefined),
@@ -23,8 +20,7 @@
 
   function tryPalette(): void {
     settings.checklist.palette = true;
-    // The palette's open state lives in App.svelte: the fixed Ctrl+K shortcut toggles it from anywhere outside the terminal
-    dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", ctrlKey: true, bubbles: true }));
+    app.paletteOpen = true;
   }
 
   function pickTheme(): void {
@@ -146,7 +142,7 @@
                 >
                   <Icon name={protocolIcon(p.protocol)} size={14} class="shrink-0 text-muted" />
                   <span class="min-w-0 flex-1 truncate text-fg">{p.name}</span>
-                  <span class="shrink-0 rounded border border-line px-1 font-mono text-[10px] leading-4 text-muted uppercase" dir="ltr"
+                  <span class="shrink-0 rounded border border-line px-1 font-mono text-[11px] leading-4 text-muted uppercase" dir="ltr"
                     >{p.protocol ?? "ssh"}</span
                   >
                   <span class="max-w-[50%] shrink-[2] truncate font-mono text-xs text-muted" dir="ltr">{profileTarget(p)}</span>
@@ -161,7 +157,7 @@
               <button type="button" class="btn btn-sm btn-primary" onclick={() => { app.editor = { profile: null }; }}>
                 <Icon name="plus" size={14} /> {t("home.newSsh")}
               </button>
-              <button type="button" class="btn btn-sm" onclick={() => (importOpen = true)}>
+              <button type="button" class="btn btn-sm" onclick={() => (app.sshImportOpen = true)}>
                 <Icon name="import" size={14} /> {t("sidebar.importSshConfig")}
               </button>
             </div>
@@ -190,4 +186,3 @@
   </div>
 </div>
 
-<SshConfigImport bind:open={importOpen} onImported={loadProfiles} />

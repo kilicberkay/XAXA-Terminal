@@ -9,5 +9,16 @@
   "drawer.disconnect": "断开连接",
   "drawer.disconnectFor": "断开 {name}",
   "drawer.disconnectConfirm": "断开连接",
-  "drawer.viewReleaseNotes": "查看发行说明"
+  "drawer.viewReleaseNotes": "查看发行说明",
+  "drawer.cockpitTitle": "代理驾驶舱",
+  "drawer.cockpitOpen": "代理驾驶舱",
+  "drawer.cockpitEmpty": "没有活动代理",
+  "drawer.cockpitEmptyHint": "在终端中启动 Claude Code 或 Codex 即可在此查看代理。",
+  "drawer.cockpitPeek": "预览输出",
+  "drawer.cockpitHint": "j/k 导航 · 空格 预览 · 回车 跳转 · Esc 关闭",
+  "drawer.peekTitle": "预览：{name}",
+  "drawer.peekClose": "关闭预览",
+  "drawer.peekEmpty": "暂无终端输出",
+  "drawer.peekHint": "空格 / Esc 关闭 · 回车 跳转",
+  "drawer.peekJump": "跳转到终端"
 }

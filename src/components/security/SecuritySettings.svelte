@@ -2,7 +2,7 @@
   import { tick } from "svelte";
   import { open as openFile, save as saveFile } from "@tauri-apps/plugin-dialog";
   import { api, type VaultLocation } from "../../lib/api";
-  import { loadProfiles, loadSnippets, lockVault, remember, setRemember, settleBeforeLock } from "../../lib/app.svelte";
+  import { app, loadProfiles, loadSnippets, lockVault, remember, setRemember, settleBeforeLock } from "../../lib/app.svelte";
   import { t } from "../../lib/i18n.svelte";
   import Rich from "../Rich.svelte";
   import { newPasswordErrors } from "../../lib/password";
@@ -13,7 +13,6 @@
   import Modal from "../Modal.svelte";
   import NewPassword from "./NewPassword.svelte";
   import PasswordInput from "./PasswordInput.svelte";
-  import KnownHostsDialog from "./KnownHostsDialog.svelte";
   import ResetVaultDialog from "./ResetVaultDialog.svelte";
 
   type Action = "change" | "export" | "import";
@@ -28,7 +27,6 @@
   let action = $state<Action>("change");
   let dlgOpen = $state(false);
   let resetOpen = $state(false);
-  let knownHostsOpen = $state(false);
   let path = $state("");
   // change: current = current master password; import: current = file password
   let current = $state("");
@@ -230,7 +228,7 @@
       class="btn shrink-0"
       aria-labelledby="{uid}-kh-btn {uid}-kh"
       aria-describedby="{uid}-kh-help"
-      onclick={() => (knownHostsOpen = true)}
+      onclick={() => (app.knownHostsOpen = true)}
     >
       <Icon name="shield" size={14} /><span id="{uid}-kh-btn">{t("security.manage")}</span>
     </button>
@@ -341,4 +339,3 @@
 </Modal>
 
 <ResetVaultDialog bind:open={resetOpen} />
-<KnownHostsDialog bind:open={knownHostsOpen} />

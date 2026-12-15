@@ -8,5 +8,6 @@
   "termMenu.selectAll": "全选",
   "termMenu.find": "查找…",
   "termMenu.clear": "清屏",
-  "termMenu.reset": "重置终端"
+  "termMenu.reset": "重置终端",
+  "termMenu.resumeClaude": "继续 Claude Code"
 }

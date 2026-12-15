@@ -125,5 +125,13 @@
   "terminal.agentWaitingMany": {
     "other": "等你的代理：{count}"
   },
+  "terminal.agentDone": "{app} 已完成 · {tab}",
+  "terminal.agentDoneMany": {
+    "other": "已完成的代理：{count}"
+  },
+  "terminal.agentError": "{app} 因错误停止 · {tab}",
+  "terminal.agentErrorMany": {
+    "other": "出错的代理：{count}"
+  },
   "terminal.agentAnnounce": "{app}，{tab}：{state}"
 }

@@ -125,5 +125,13 @@
   "terminal.agentWaitingMany": {
     "other": "Agen yang menunggu Anda: {count}"
   },
+  "terminal.agentDone": "{app} selesai · {tab}",
+  "terminal.agentDoneMany": {
+    "other": "Agen yang selesai: {count}"
+  },
+  "terminal.agentError": "{app} berhenti dengan galat · {tab}",
+  "terminal.agentErrorMany": {
+    "other": "Agen dengan galat: {count}"
+  },
   "terminal.agentAnnounce": "{app}, {tab}: {state}"
 }

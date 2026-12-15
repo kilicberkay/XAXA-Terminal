@@ -129,5 +129,13 @@
   "terminal.agentWaitingMany": {
     "other": "Agents en attente : {count}"
   },
+  "terminal.agentDone": "{app} a terminé · {tab}",
+  "terminal.agentDoneMany": {
+    "other": "Agents terminés : {count}"
+  },
+  "terminal.agentError": "{app} s'est arrêté sur une erreur · {tab}",
+  "terminal.agentErrorMany": {
+    "other": "Agents en erreur : {count}"
+  },
   "terminal.agentAnnounce": "{app}, {tab} : {state}"
 }

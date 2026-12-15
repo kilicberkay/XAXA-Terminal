@@ -1269,6 +1269,155 @@ describe("pane size and zoom", () => {
   });
 });
 
+describe("Projects view: show only, move panes between tabs, new terminal in a folder", () => {
+  /** A local tab with n running panes (term ids t<tab>-<i>), each with an xterm that holds "text of <id>" */
+  function running(n: number, shell: string | null = null) {
+    a.openLocal(shell ? { id: shell, name: shell, path: shell, args: [] } : null);
+    const t = tab();
+    while (t.panes.length < n) a.splitPane(t, "row");
+    for (const [i, p] of t.panes.entries()) {
+      p.termId = `t${t.id}-${i + 1}`;
+      a.paneActions.set(p.id, { text: async () => `text of ${p.termId}`, reattach: vi.fn(async () => {}) } as never);
+    }
+    return t;
+  }
+
+  it("jumpToPane zoom: true shows the pane alone (not in a one-pane tab), false the whole tab; jump back still returns", () => {
+    const one = running(1);
+    const two = running(3);
+    a.jumpToPane(two, two.panes[1], true);
+    expect([a.app.activeId, two.focusedPane, two.zoomed]).toEqual([two.id, two.panes[1].id, two.panes[1].id]);
+    a.jumpToPane(one, one.panes[0], true);
+    expect(one.zoomed ?? null).toBeNull();
+    expect(a.jumpBack()).toBe(true);
+    expect([a.app.activeId, two.zoomed]).toEqual([two.id, two.panes[1].id]);
+    // Another pane of the zoomed tab: its zoom moves there; false unzooms; no argument leaves it
+    a.jumpToPane(two, two.panes[2], true);
+    expect(two.zoomed).toBe(two.panes[2].id);
+    a.jumpToPane(two, two.panes[0]);
+    expect(two.zoomed ?? null).toBeNull();
+    a.toggleZoom(two);
+    a.jumpToPane(two, two.panes[0], false);
+    expect(two.zoomed).toBeNull();
+    // Hidden panes don't count as shown: a one-cell layout with a hidden pane stays unzoomed
+    a.setLayout(two, { cols: 1, rows: 1 });
+    a.jumpToPane(two, two.panes[0], true);
+    expect(two.zoomed).toBeNull();
+  });
+
+  it("movePaneToTab: the shell moves without closing; its text comes first, then what was printed meanwhile; the grid grows beside the target", async () => {
+    a.io.handlers.term_attach = () => 7;
+    const from = running(2);
+    const to = running(2);
+    const pane = from.panes[1];
+    a.applyStatusReport(pane, { id: "", state: "working", app: "claude" });
+    const dest = await a.movePaneToTab(pane, from, to, { after: to.panes[0], dir: "row" });
+    expect(dest).toBe(to);
+    expect(a.io.of("term_attach")).toEqual([expect.objectContaining({ termId: `t${from.id}-2` })]);
+    expect(a.io.of("term_close")).toEqual([]);
+    expect(from.panes).toHaveLength(1);
+    expect(from.layout).toEqual({ cols: 1, rows: 1 });
+    expect(to.layout).toEqual({ cols: 3, rows: 1 });
+    expect(to.panes.map((p) => p.termId)).toEqual([`t${to.id}-1`, `t${from.id}-2`, `t${to.id}-2`]);
+    const moved = to.panes[1];
+    expect(moved.id).not.toBe(pane.id);
+    expect([a.app.activeId, to.focusedPane, to.zoomed]).toEqual([to.id, moved.id, null]);
+    expect(a.movedTerms.has(`t${from.id}-2`)).toBe(true);
+    // The agent's records came along: a prompt still ends its work there
+    expect(moved.agent?.state).toBe("working");
+    a.endAgentWork(moved);
+    expect(moved.agent).toBeNull();
+    // The new TerminalPane takes the output over: the old text, then the buffered output
+    const out = a.takeAdopted(moved.id)!;
+    const written: string[] = [];
+    out.push(new Uint8Array([33]));
+    out.attach((text) => written.push(text), (b) => written.push(String.fromCharCode(...b)));
+    expect(written).toEqual([`text of t${from.id}-2`, "!"]);
+  });
+
+  it("movePaneToTab: the last pane closes its tab (not offered to reopen); null opens a new tab with the pane's shell", async () => {
+    a.io.handlers.term_attach = () => 1;
+    const from = running(1, "/bin/zsh");
+    const to = running(1);
+    const closed = a.closedTabCount();
+    await a.movePaneToTab(from.panes[0], from, to);
+    expect(a.app.tabs.includes(from)).toBe(false);
+    expect(a.closedTabCount()).toBe(closed);
+    // The pane ran the zsh tab's shell: in a tab with another shell it keeps zsh as its own source
+    expect(to.panes[1].source).toMatchObject({ kind: "local", shell: "/bin/zsh" });
+    expect(to.layout).toEqual({ cols: 2, rows: 1 });
+
+    const dest = await a.movePaneToTab(to.panes[1], to, null);
+    expect(dest).toBe(tab());
+    expect(dest!.kind).toBe("local");
+    expect(dest!.panes.map((p) => p.termId)).toEqual([`t${from.id}-1`]);
+    expect(a.app.activeId).toBe(dest!.id);
+    expect(to.panes).toHaveLength(1);
+  });
+
+  it("movePaneToTab: same tab reorders; nothing moves for a pane not running, into a full or non-local tab, or a failed attach", async () => {
+    const t = running(3);
+    const [p1, p2, p3] = t.panes;
+    expect(await a.movePaneToTab(p1, t, t, { after: p3, dir: "col" })).toBe(t);
+    expect(t.panes.map((p) => p.id)).toEqual([p2.id, p3.id, p1.id]);
+    expect(t.focusedPane).toBe(p1.id);
+
+    const other = running(1);
+    other.panes[0].exited = true;
+    expect(await a.movePaneToTab(other.panes[0], other, t)).toBeUndefined();
+    const full = running(9);
+    expect(await a.movePaneToTab(p1, t, full)).toBeUndefined();
+    expect(lastToast()?.message).toBe("You can open up to 9 panes");
+    a.io.handlers.term_attach = () => Promise.reject("err.term.notFound");
+    expect(await a.movePaneToTab(p1, t, other)).toBeUndefined();
+    expect(t.panes).toHaveLength(3);
+    expect(a.io.of("term_attach")).toHaveLength(1);
+  });
+
+  it("movePaneToTab: a second move of the same pane waits; the destination gone meanwhile gives the output back", async () => {
+    const attach = deferred<number>();
+    a.io.handlers.term_attach = () => attach.promise;
+    const from = running(2);
+    const to = running(1);
+    const pane = from.panes[1];
+    const reattach = (a.paneActions.get(pane.id) as unknown as { reattach: () => Promise<void> }).reattach;
+    const moving = a.movePaneToTab(pane, from, to);
+    // A second move of the same pane waits for the first
+    expect(await a.movePaneToTab(pane, from, to)).toBeUndefined();
+    a.closeTab(to.id);
+    attach.resolve(1);
+    expect(await moving).toBeUndefined();
+    expect(from.panes).toHaveLength(2);
+    expect(reattach).toHaveBeenCalledOnce();
+  });
+
+  it("openTerminalIn: a split in the folder (beside a drop target, unzoomed); full or missing tab: a new tab; the command runs once the shell opens", () => {
+    const t = running(2);
+    a.toggleZoom(t);
+    a.openTerminalIn(t, null, "/w/app", { at: { after: t.panes[0], dir: "row" }, command: "claude" });
+    expect(t.panes).toHaveLength(3);
+    const p = t.panes[1];
+    expect([p.localCwd, p.source ?? null, t.focusedPane, t.zoomed]).toEqual(["/w/app", null, p.id, null]);
+    a.setPaneTerm(p, "new-1");
+    a.notifyPaneReady(p, "prompt");
+    a.setPaneTerm(p, "new-2"); // a restart does not run it again
+    expect(a.io.of("term_write")).toEqual([{ termId: "new-1", data: "claude\r" }]);
+    // Another shell than the tab's: the pane gets its own
+    a.openTerminalIn(t, "/bin/zsh", "/w/app");
+    expect(t.panes[3].source).toMatchObject({ kind: "local", shell: "/bin/zsh" });
+
+    const full = running(9);
+    const tabs = a.app.tabs.length;
+    a.openTerminalIn(full, "/bin/zsh", "/w/lib", { command: "claude" });
+    expect(a.app.tabs).toHaveLength(tabs + 1);
+    expect(lastToast()).toBeUndefined();
+    expect(tab()).toMatchObject({ kind: "local", shell: "/bin/zsh" });
+    expect(tab().panes[0].localCwd).toBe("/w/lib");
+    a.openTerminalIn(undefined, null, "/w/x");
+    expect(tab().panes[0].localCwd).toBe("/w/x");
+  });
+});
+
 describe("broadcast input", () => {
   function threePanes() {
     a.openLocal(null);

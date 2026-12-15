@@ -220,7 +220,10 @@
   "settings.animateStatusHelp": "Pulse the dot of an agent that is waiting for you and spin the one that is working. Reduced motion in the system turns this off too.",
   "settings.notifyAgent": "Agent waiting for you",
   "settings.notifyAgentHelp": "Notify when an AI agent (Claude Code, Codex…) in the background starts waiting for your approval or answer. Only the program and tab names are shown.",
+  "settings.notifyAgentDone": "Agent finished",
+  "settings.notifyAgentDoneHelp": "Notify when an AI agent (Claude Code, Codex…) in the background finishes or stops with an error. Only the program and tab names are shown.",
   "settings.shortcutNextWaitingAgent": "Next waiting agent",
   "settings.shortcutAgentJumpBack": "Jump back from agent",
-  "settings.shortcutShowProjects": "Show projects"
+  "settings.shortcutShowProjects": "Show projects",
+  "settings.shortcutSwitchPinnedProject": "Jump to pinned project 1–9"
 }

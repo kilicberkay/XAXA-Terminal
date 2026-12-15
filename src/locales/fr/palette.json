@@ -38,5 +38,13 @@
     "many": "{count} d'onglets",
     "other": "{count} onglets"
   },
-  "palette.quickConnect": "Connexion rapide : {target}"
+  "palette.quickConnect": "Connexion rapide : {target}",
+  "palette.projects": "Projets",
+  "palette.projectShow": "{name} : Afficher le projet",
+  "palette.projectNewTerminal": "{name} : Nouveau terminal",
+  "palette.projectStartClaude": "{name} : Démarrer Claude Code",
+  "palette.projectStartCodex": "{name} : Démarrer Codex",
+  "palette.projectGitChanges": "{name} : Voir les modifications git",
+  "palette.projectNewWorktree": "{name} : Nouveau worktree",
+  "palette.projectRestoreRecipe": "{name} : Restaurer la recette"
 }

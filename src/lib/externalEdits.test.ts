@@ -40,6 +40,18 @@ describe("reconnect", () => {
   });
 });
 
+describe("saved", () => {
+  it("an upload announces the folder so file panes can refresh", async () => {
+    const seen: unknown[] = [];
+    const on = (e: Event) => seen.push((e as CustomEvent).detail);
+    window.addEventListener("xaxa:remote-saved", on);
+    await m.openExternal("c1", "/etc/nginx/nginx.conf");
+    await ev({ status: "uploaded" });
+    window.removeEventListener("xaxa:remote-saved", on);
+    expect(seen).toEqual([{ connId: "c1", dir: "/etc/nginx" }]);
+  });
+});
+
 describe("open", () => {
   it("sends null (system default) if the editor setting is empty and adds the record", async () => {
     await m.openExternal("c1", "/etc/nginx/nginx.conf");

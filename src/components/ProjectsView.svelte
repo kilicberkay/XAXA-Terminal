@@ -1,13 +1,71 @@
 <script lang="ts">
+  import { untrack } from "svelte";
+  import { agentReview } from "../lib/agentReview.svelte";
   import type { AgentState, PaneAgent } from "../lib/agentStatus";
   import { agentName as appName, rollUp } from "../lib/agentStatus";
-  import { app, focusNextAgent, jumpToPane, openLocalIn, otherWaiting, paneLabel, readStore, writeStore, type Pane, type Tab } from "../lib/app.svelte";
+  import { PROFILE_COLORS } from "../lib/api";
+  import {
+    activeTab,
+    app,
+    COLOR_CLASS,
+    focusNextAgent,
+    focusOtherWaitingWindow,
+    isLocalPane,
+    isPaneMuted,
+    jumpToPane,
+    movablePane,
+    movePaneToTab,
+    openLocalIn,
+    openTerminalIn,
+    otherWaiting,
+    paneLabel,
+    readStore,
+    setPaneMuted,
+    writeStore,
+    type Pane,
+    type PaneDrop,
+    type Tab,
+  } from "../lib/app.svelte";
   import { fold } from "../lib/fold";
-  import { isRtl, locale, t } from "../lib/i18n.svelte";
-  import { folderHead, groupProjects, shellDistro, type Project } from "../lib/projects.svelte";
-  import { keyHint, keyLabel, shortcut } from "../lib/settings.svelte";
+  import { openDrawer } from "../lib/drawer.svelte";
+  import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
+  import { openLocalPort, panePorts, projectPorts, setPortTermIds } from "../lib/ports.svelte";
+  import {
+    folderHead,
+    groupProjects,
+    mixedTabs,
+    paneContextName,
+    projectColor,
+    projectKey,
+    projectTab,
+    resumeClaude,
+    separateTab,
+    setProjectColor,
+    shellDistro,
+    type Project,
+  } from "../lib/projects.svelte";
+  import {
+    isPinned,
+    movePinnedProject,
+    pickAndOpenProjectFolder,
+    pinnedIndex,
+    pinnedProjects,
+    recentProjects,
+    recordRecentProject,
+    removeRecentProject,
+    togglePinProject,
+    type PinnedProject,
+  } from "../lib/projectPins.svelte";
+  import { getRecipe } from "../lib/projectRecipes.svelte";
+  import { keyHint, keyLabel, settings, shortcut } from "../lib/settings.svelte";
+  import AgentPeek from "./AgentPeek.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
+  import DragChip from "./DragChip.svelte";
+  import GitChangesBadge from "./GitChangesBadge.svelte";
+  import GitDialogs, { gitMenu, openChangesDialog } from "./GitDialogs.svelte";
   import Icon from "./Icon.svelte";
+  import { capturePointer } from "./pointerDrag";
+  import ProjectRecipeDialogs, { recipeMenu, requestRestoreRecipe } from "./ProjectRecipeDialogs.svelte";
   import StatusDot from "./StatusDot.svelte";
 
   /** narrow: the second line (status and message), the tab names and the branch are hidden */
@@ -24,13 +82,20 @@
   };
 
   let filter = $state("");
+  let statusFilter = $state<"working" | "blocked" | "error" | null>(null);
   let collapsed = $state<Record<string, true>>(loadCollapsed());
   let menu = $state<{ x: number; y: number; items: MenuItem[]; trigger: HTMLElement | null } | null>(null);
+  let peek = $state<{ tab: Tab; pane: Pane; anchor: DOMRect | null; trigger: HTMLElement | null } | null>(null);
   let root = $state<HTMLElement>();
-  // One ticker for every "2 min ago"
+  const tabs = $derived(app.order.map((id) => app.tabs.find((x) => x.id === id)).filter((x): x is Tab => !!x));
+  // Live 1s ticker while any agent is working or waiting; 30s otherwise for "2 min ago"
   let now = $state(Date.now());
+  const hasLiveTimer = $derived(tabs.some((tab) => tab.panes.some((p) => p.agent?.state === "working" || p.agent?.state === "blocked")));
   $effect(() => {
-    const tick = setInterval(() => (now = Date.now()), 30_000);
+    const tick = setInterval(() => {
+      if (typeof document !== "undefined" && !document.hasFocus()) return;
+      now = Date.now();
+    }, hasLiveTimer ? 1_000 : 30_000);
     return () => clearInterval(tick);
   });
   const rtf = $derived(new Intl.RelativeTimeFormat(locale(), { numeric: "auto" }));
@@ -41,13 +106,50 @@
     if (Math.abs(s) < 86400) return rtf.format(Math.round(s / 3600), "hour");
     return rtf.format(Math.round(s / 86400), "day");
   }
+  const unit = (n: number, u: "second" | "minute" | "hour") => fmtNumber(n, { style: "unit", unit: u, unitDisplay: "narrow" });
+  function elapsed(since: number): string {
+    const s = Math.max(0, Math.floor((now - since) / 1000));
+    if (s < 60) return unit(s, "second");
+    if (s < 3600) return unit(Math.floor(s / 60), "minute");
+    return unit(Math.floor(s / 3600), "hour");
+  }
+  const FILTER_CHIPS = [
+    { state: "working" as const, dot: "bg-info-border" },
+    { state: "blocked" as const, dot: "bg-primary-strong" },
+    { state: "error" as const, dot: "bg-danger-border" },
+  ];
+  const hasFilter = $derived(!!filter.trim() || statusFilter !== null);
 
-  const tabs = $derived(app.order.map((id) => app.tabs.find((x) => x.id === id)).filter((x): x is Tab => !!x));
-  const waiting = $derived(tabs.flatMap((tab) => tab.panes.filter((p) => p.agent?.state === "blocked").map((pane) => ({ tab, pane }))));
+  $effect(() => {
+    setPortTermIds(tabs.flatMap((tab) => tab.panes.filter((p) => isLocalPane(tab, p) && p.termId && !p.exited).map((p) => p.termId!)));
+  });
+
+  function togglePeek(tab: Tab, pane: Pane, trigger: HTMLElement | null): void {
+    if (peek?.pane.id === pane.id) {
+      closePeek();
+      return;
+    }
+    peek = { tab, pane, anchor: trigger?.getBoundingClientRect() ?? null, trigger };
+  }
+
+  function closePeek(): void {
+    const trigger = peek?.trigger ?? null;
+    peek = null;
+    if (trigger?.isConnected) trigger.focus();
+  }
+  // Longest waiting first
+  const waiting = $derived(
+    tabs
+      .flatMap((tab) => tab.panes.filter((p) => p.agent?.state === "blocked").map((pane) => ({ tab, pane, since: pane.agent!.since })))
+      .sort((x, y) => x.since - y.since),
+  );
   const elsewhere = $derived(otherWaiting());
   const hasAgents = $derived(tabs.some((tab) => tab.panes.some((p) => p.agent)) || elsewhere > 0);
   const nextKey = $derived(shortcut("nextWaitingAgent"));
   const grouped = $derived(groupProjects(tabs));
+  /** Groups by key with every row: a filter shows only some, tab ownership needs them all */
+  const byKey = $derived(new Map([...grouped.projects, ...grouped.other].map((g) => [g.key, g])));
+  const whole = (g: Project): Project => byKey.get(g.key) ?? g;
 
   const agentName = (tab: Tab, pane: Pane): string => appName(pane.agent?.app ?? null) ?? paneLabel(tab, pane);
   const statusText = (a: PaneAgent): string =>
@@ -56,10 +158,13 @@
   /** A filter keeps projects whose name or branch matches, else the panes of matching tabs and the matching agents */
   function filtered(list: Project[]): Project[] {
     const q = fold(filter.trim());
-    if (!q) return list;
+    const sf = statusFilter;
+    if (!q && !sf) return list;
     return list.flatMap((g) => {
-      if (fold(`${g.name} ${g.branch ?? ""}`).includes(q)) return [g];
-      const rows = g.rows.filter(
+      const statusRows = sf ? g.rows.filter(({ pane }) => pane.agent?.state === sf) : g.rows;
+      if (!statusRows.length) return [];
+      if (!q || fold(`${g.name} ${g.branch ?? ""}`).includes(q)) return [{ ...g, rows: statusRows }];
+      const rows = statusRows.filter(
         ({ tab, pane }) =>
           fold(tab.title).includes(q) ||
           (pane.agent && fold(`${agentName(tab, pane)} ${statusText(pane.agent)} ${t(`status.agent.${pane.agent.state}`)}`).includes(q)),
@@ -69,6 +174,70 @@
   }
   const projects = $derived(filtered(grouped.projects));
   const other = $derived(filtered(grouped.other));
+
+  // Automatically record open local projects in the recent projects list once per session appearance
+  const recordedRecent = new Set<string>();
+  $effect(() => {
+    const open = grouped.projects;
+    untrack(() => {
+      for (const g of open) {
+        if (!g.cwd || recordedRecent.has(g.key)) continue;
+        recordedRecent.add(g.key);
+        recordRecentProject({ path: g.cwd, name: g.name, distro: shellDistro(g.shell ?? null), shell: g.shell ?? null });
+      }
+    });
+  });
+
+  const openProjectKeys = $derived(new Set(grouped.projects.map((p) => p.key)));
+  const matchesEntry = (entry: PinnedProject): boolean => {
+    if (statusFilter !== null) return false;
+    const q = fold(filter.trim());
+    return !q || fold(`${entry.name} ${entry.path}`).includes(q);
+  };
+  const inactivePinned = $derived(
+    pinnedProjects().filter((p) => !openProjectKeys.has(projectKey(p.path, p.distro ?? null)) && matchesEntry(p)),
+  );
+  const inactiveRecent = $derived(
+    recentProjects().filter(
+      (p) => !openProjectKeys.has(projectKey(p.path, p.distro ?? null)) && !isPinned(p.path, p.distro ?? null) && matchesEntry(p),
+    ),
+  );
+  const isEmptyState = $derived(grouped.projects.length === 0 && grouped.other.length === 0 && !filter.trim());
+
+  function openInactiveProject(entry: PinnedProject): void {
+    openLocalIn(entry.shell ?? (entry.distro ? `wsl:${entry.distro}` : null), entry.path);
+  }
+
+  function inactiveProjectMenu(entry: PinnedProject, kind: "pinned" | "recent"): MenuItem[] {
+    const distro = entry.distro ?? shellDistro(entry.shell ?? null);
+    const idx = pinnedIndex(entry.path, distro);
+    const pinned = idx >= 0;
+    const recipe = getRecipe(entry.path, distro);
+    const shell = entry.shell ?? (distro ? `wsl:${distro}` : null);
+    return [
+      { label: t("sidebar.openTerminalHere"), icon: "terminal", run: () => openInactiveProject(entry) },
+      { label: t("sidebar.startClaude"), icon: "zap", run: () => openTerminalIn(undefined, shell, entry.path, { command: "claude" }) },
+      { label: t("sidebar.startCodex"), icon: "zap", run: () => openTerminalIn(undefined, shell, entry.path, { command: "codex" }) },
+      ...(recipe
+        ? [{ label: t("sidebar.restoreRecipe"), icon: "play", sep: true, run: () => requestRestoreRecipe(recipe) } satisfies MenuItem]
+        : []),
+      {
+        label: pinned ? t("sidebar.unpinProject") : t("sidebar.pinProject"),
+        icon: "pin",
+        sep: !recipe,
+        run: () => togglePinProject({ path: entry.path, name: entry.name, distro, shell }),
+      },
+      ...(pinned && idx > 0
+        ? [{ label: t("sidebar.movePinUp"), icon: "arrow-up", run: () => movePinnedProject(entry.path, distro, -1) } satisfies MenuItem]
+        : []),
+      ...(pinned && idx < pinnedProjects().length - 1
+        ? [{ label: t("sidebar.movePinDown"), icon: "arrow-down", run: () => movePinnedProject(entry.path, distro, 1) } satisfies MenuItem]
+        : []),
+      ...(kind === "recent"
+        ? [{ label: t("sidebar.removeRecent"), icon: "trash", danger: true, run: () => removeRecentProject(entry.path, distro) } satisfies MenuItem]
+        : []),
+    ];
+  }
 
   function loadCollapsed(): Record<string, true> {
     try {
@@ -86,7 +255,23 @@
     writeStore(COLLAPSED_KEY, JSON.stringify(Object.keys(collapsed).filter((k) => !k.startsWith("tab:")).slice(-200)));
   }
 
-  const show = (g: Project): void => jumpToPane(g.rows[0].tab, g.rows[0].pane);
+  /** The project's tab with all its terminals side by side: its own tab, else the first row's; its focused pane if it is the project's */
+  function show(g: Project): void {
+    const all = whole(g);
+    const tab = projectTab(all) ?? g.rows[0].tab;
+    const rows = all.rows.filter((r) => r.tab === tab);
+    jumpToPane(tab, (rows.find((r) => r.pane.id === tab.focusedPane) ?? rows[0]).pane, false);
+  }
+
+  /** A new terminal in the project's folder, in its own tab (else a new tab) or next to a pane it was dropped on */
+  const newTerminal = (g: Project, o: { tab?: Tab; at?: PaneDrop; command?: string } = {}): void =>
+    openTerminalIn(o.tab ?? projectTab(whole(g)), g.shell ?? null, g.cwd!, o);
+
+  /** Each mixed tab of the project: every other project in it moves to its own tab */
+  async function separate(mixed: Tab[]): Promise<void> {
+    const projects = grouped.projects;
+    for (const tab of mixed) await separateTab(tab, projects);
+  }
 
   /** "On branch main · 3 ahead, 19 behind upstream"; the counts come from the cached HEAD of the first pane's folder */
   function branchInfo(g: Project): { label: string; ahead: number; behind: number } {
@@ -103,11 +288,18 @@
   }
 
   function projectMenu(g: Project): MenuItem[] {
-    const groupTabs = [...new Set(g.rows.map((r) => r.tab))];
-    const muted = groupTabs.every((tab) => tab.muted);
+    const muted = g.rows.every((r) => isPaneMuted(r.tab, r.pane));
+    const currentColor = projectColor(g.key) ?? null;
+    const distro = shellDistro(g.shell ?? null);
+    const pinIdx = g.cwd ? pinnedIndex(g.cwd, distro) : -1;
+    const pinned = pinIdx >= 0;
     return [
       ...(g.cwd
-        ? [{ label: t("sidebar.newTabHere"), icon: "plus", run: () => openLocalIn(g.shell ?? null, g.cwd!) } satisfies MenuItem]
+        ? [
+            { label: t("sidebar.newTabHere"), icon: "plus", run: () => openLocalIn(g.shell ?? null, g.cwd!) } satisfies MenuItem,
+            { label: t("sidebar.startClaude"), icon: "zap", run: () => newTerminal(g, { command: "claude" }) } satisfies MenuItem,
+            { label: t("sidebar.startCodex"), icon: "zap", run: () => newTerminal(g, { command: "codex" }) } satisfies MenuItem,
+          ]
         : []),
       { label: t("sidebar.show"), icon: "eye", run: () => show(g) },
       {
@@ -115,20 +307,74 @@
         icon: "volume-x",
         checked: muted,
         toggle: true,
-        run: () => groupTabs.forEach((tab) => (tab.muted = !muted)),
+        run: () => {
+          for (const { tab, pane } of g.rows) {
+            if (muted && tab.muted) tab.muted = false;
+            setPaneMuted(pane, !muted);
+          }
+        },
       },
+      ...(g.cwd
+        ? [
+            {
+              label: t("profile.color"),
+              icon: "palette",
+              sep: true,
+              children: [
+                { label: t("tabMenu.colorDefault"), icon: "x", checked: currentColor === null, run: () => setProjectColor(g.key, null) },
+                ...PROFILE_COLORS.map((c): MenuItem => ({
+                  label: t(`profile.color_${c}`),
+                  icon: "dot",
+                  swatch: COLOR_CLASS[c],
+                  checked: currentColor === c,
+                  run: () => setProjectColor(g.key, c),
+                })),
+              ],
+            } satisfies MenuItem,
+            {
+              label: pinned ? t("sidebar.unpinProject") : t("sidebar.pinProject"),
+              icon: "pin",
+              sep: true,
+              run: () => togglePinProject({ path: g.cwd!, name: g.name, distro, shell: g.shell ?? null }),
+            } satisfies MenuItem,
+            ...(pinned && pinIdx > 0
+              ? [{ label: t("sidebar.movePinUp"), icon: "arrow-up", run: () => movePinnedProject(g.cwd!, distro, -1) } satisfies MenuItem]
+              : []),
+            ...(pinned && pinIdx < pinnedProjects().length - 1
+              ? [{ label: t("sidebar.movePinDown"), icon: "arrow-down", run: () => movePinnedProject(g.cwd!, distro, 1) } satisfies MenuItem]
+              : []),
+          ]
+        : []),
+      ...recipeMenu(g),
+      ...gitMenu(g),
     ];
   }
 
-  function tabMenu(tab: Tab, pane: Pane): MenuItem[] {
+  function tabMenu(g: Project, tab: Tab, pane: Pane): MenuItem[] {
+    const movable = movablePane(tab, pane);
+    const mixed = movable && !!g.cwd && mixedTabs(whole(g), grouped.projects).includes(tab);
+    const muted = isPaneMuted(tab, pane);
     return [
       { label: t("sidebar.show"), icon: "eye", run: () => jumpToPane(tab, pane) },
+      { label: t("sidebar.showOnly"), icon: "maximize", run: () => jumpToPane(tab, pane, true) },
+      ...(!pane.agent && pane.resumeAgent === "claude-code"
+        ? [{ label: t("termMenu.resumeClaude"), icon: "refresh", run: () => { jumpToPane(tab, pane, true); resumeClaude(pane); } } satisfies MenuItem]
+        : []),
+      ...(mixed
+        ? [{ label: t("sidebar.moveToProjectTab"), icon: "folder", run: () => void movePaneToTab(pane, tab, projectTab(whole(g)) ?? null) } satisfies MenuItem]
+        : []),
+      ...(movable && tab.panes.length > 1
+        ? [{ label: t("sidebar.moveToNewTab"), icon: "plus", run: () => void movePaneToTab(pane, tab, null) } satisfies MenuItem]
+        : []),
       {
         label: t("sidebar.muteAgent"),
         icon: "volume-x",
-        checked: !!tab.muted,
+        checked: muted,
         toggle: true,
-        run: () => (tab.muted = !tab.muted),
+        run: () => {
+          if (muted && tab.muted) tab.muted = false;
+          setPaneMuted(pane, !muted);
+        },
       },
     ];
   }
@@ -144,7 +390,7 @@
 
   /** Arrow keys, Home and End move between every row of the view (Tab still reaches each one) */
   function moveFocus(e: KeyboardEvent): boolean {
-    const rows = [...(root?.querySelectorAll<HTMLElement>("[data-row], [data-header]") ?? [])];
+    const rows = [...(root?.querySelectorAll<HTMLElement>("[data-row], [data-header], [data-inactive-project]") ?? [])];
     const i = rows.indexOf(e.currentTarget as HTMLElement);
     const next =
       e.key === "ArrowDown" ? rows[i + 1] : e.key === "ArrowUp" ? rows[i - 1] : e.key === "Home" ? rows[0] : e.key === "End" ? rows.at(-1) : undefined;
@@ -163,7 +409,7 @@
       menuAt(projectMenu(g), e.currentTarget);
     } else if (!expandable) {
       return;
-    } else if (e.key === back && expanded && !filter.trim()) {
+    } else if (e.key === back && expanded && !hasFilter) {
       e.preventDefault();
       setCollapsed(g.key, true);
     } else if (e.key === forward && !expanded) {
@@ -179,35 +425,137 @@
   }
 
   function rowKey(e: KeyboardEvent & { currentTarget: HTMLElement }, g: Project, tab: Tab, pane: Pane): void {
+    if (e.key === " ") {
+      e.preventDefault();
+      togglePeek(tab, pane, e.currentTarget);
+      return;
+    }
     if (moveFocus(e)) return;
     if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
       e.preventDefault();
-      menuAt(tabMenu(tab, pane), e.currentTarget);
+      menuAt(tabMenu(g, tab, pane), e.currentTarget);
     } else if (e.key === (isRtl() ? "ArrowRight" : "ArrowLeft")) {
       // Back to the project row
       e.preventDefault();
       root?.querySelector<HTMLElement>(`[data-header="${CSS.escape(g.key)}"]`)?.focus();
     }
   }
+
+  // ---- Drag a terminal (or the + of a project) onto a pane, another project or the tab bar ----
+  const DRAG_THRESHOLD = 4;
+  type DragSource = { kind: "pane"; g: Project; tab: Tab; pane: Pane } | { kind: "new"; g: Project };
+  type Drop =
+    | { kind: "pane"; tab: Tab; at: PaneDrop; rect: { left: number; top: number; width: number; height: number } }
+    | { kind: "project"; g: Project }
+    | { kind: "tabs" };
+  let drag = $state.raw<{ src: DragSource; x: number; y: number; drop: Drop | null } | null>(null);
+  /** Bumped by Escape: the drag in progress is dropped */
+  let dragSeq = 0;
+  /** A drag ends with a click on the dragged row or button: that click does nothing */
+  let suppressClick = false;
+
+  function startDrag(e: PointerEvent, src: DragSource): void {
+    if (e.button !== 0) return;
+    const id = ++dragSeq;
+    const from = { x: e.clientX, y: e.clientY };
+    let moved = false;
+    capturePointer(
+      e,
+      (ev) => {
+        if (id !== dragSeq || (!moved && Math.hypot(ev.clientX - from.x, ev.clientY - from.y) < DRAG_THRESHOLD)) return;
+        moved = true;
+        drag = { src, x: ev.clientX, y: ev.clientY, drop: dropAt(ev, src) };
+      },
+      (ev) => {
+        const done = id === dragSeq && ev.type === "pointerup" ? drag : null;
+        if (id === dragSeq) drag = null;
+        if (!moved) return;
+        suppressClick = true;
+        setTimeout(() => (suppressClick = false));
+        if (done?.drop) dropOn(done.src, done.drop);
+      },
+    );
+  }
+
+  /** What is under the pointer: a pane of the shown tab (its end half: beside, bottom half: below), a project, the tab bar */
+  function dropAt(ev: PointerEvent, src: DragSource): Drop | null {
+    const el = document.elementFromPoint?.(ev.clientX, ev.clientY);
+    const paneEl = el?.closest<HTMLElement>("[data-pane]");
+    const tab = activeTab();
+    const target = paneEl && tab?.panes.find((p) => p.id === paneEl.dataset.pane);
+    if (paneEl && tab && target) {
+      if (src.kind === "pane" ? tab.kind !== "local" || target === src.pane : tab.kind !== "local" && tab.kind !== "ssh") return null;
+      const r = paneEl.getBoundingClientRect();
+      const across = (isRtl() ? r.right - ev.clientX : ev.clientX - r.left) / r.width;
+      const dir = across > (ev.clientY - r.top) / r.height ? "row" : "col";
+      const rect =
+        dir === "row"
+          ? { left: isRtl() ? r.left : r.left + r.width / 2, top: r.top, width: r.width / 2, height: r.height }
+          : { left: r.left, top: r.top + r.height / 2, width: r.width, height: r.height / 2 };
+      return { kind: "pane", tab, at: { after: target, dir }, rect };
+    }
+    const header = el?.closest<HTMLElement>("[data-header]");
+    if (header && root?.contains(header)) {
+      const g = byKey.get(header.dataset.header ?? "");
+      return src.kind === "pane" && g?.cwd && g.key !== src.g.key ? { kind: "project", g } : null;
+    }
+    if (el?.closest("[data-tab-bar]")) return src.kind === "new" || src.tab.panes.length > 1 ? { kind: "tabs" } : null;
+    return null;
+  }
+
+  function dropOn(src: DragSource, d: Drop): void {
+    if (src.kind === "new") {
+      if (d.kind === "pane") newTerminal(src.g, { tab: d.tab, at: d.at });
+      else if (d.kind === "tabs") openLocalIn(src.g.shell ?? null, src.g.cwd!);
+      return;
+    }
+    const to = d.kind === "pane" ? d.tab : d.kind === "project" ? (projectTab(whole(d.g)) ?? null) : null;
+    void movePaneToTab(src.pane, src.tab, to, d.kind === "pane" ? d.at : undefined);
+  }
+
+  function dragText(src: DragSource, d: Drop | null): string {
+    if (d?.kind === "pane") return t(d.at.dir === "row" ? "sidebar.dropBeside" : "sidebar.dropBelow");
+    if (d?.kind === "project") return t("sidebar.dropToProject", { name: d.g.name });
+    if (d?.kind === "tabs") return t("sidebar.dropNewTab");
+    return src.kind === "pane" ? paneLabel(src.tab, src.pane) : t("sidebar.newTerminalIn", { name: src.g.name });
+  }
 </script>
+
+<svelte:window
+  onkeydowncapture={(e) => {
+    // Only while dragging: Escape stays the terminal's otherwise
+    if (!drag || e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragSeq++;
+    drag = null;
+  }}
+/>
 
 {#snippet group(g: Project)}
   {@const agents = g.rows.filter((r) => r.pane.agent)}
-  <!-- Only agent rows unfold; a group of plain terminals is its header and count -->
-  {@const expanded = agents.length > 0 && (!!filter.trim() || !collapsed[g.key])}
+  <!-- Every terminal has a row: a group unfolds when it has an agent, a resumable agent, or more than one pane -->
+  {@const expandable = agents.length > 0 || g.rows.length > 1 || g.rows.some((r) => !!r.pane.resumeAgent)}
+  {@const expanded = expandable && (hasFilter || !collapsed[g.key])}
   {@const rolled = !expanded || agents.length > 1 ? rollUp(g.rows.map((r) => r.pane.agent?.state)) : null}
   {@const names = agents.map(({ tab, pane }) => agentName(tab, pane))}
-  {@const plain = g.rows.length - agents.length}
-  {@const muted = g.rows.every((r) => r.tab.muted)}
+  {@const muted = g.rows.every((r) => isPaneMuted(r.tab, r.pane))}
+  {@const projColor = projectColor(g.key)}
+  {@const mixed = g.cwd ? mixedTabs(whole(g), grouped.projects) : []}
+  {@const pinIdx = g.cwd ? pinnedIndex(g.cwd, shellDistro(g.shell ?? null)) : -1}
+  {@const gPorts = !expanded && !narrow ? projectPorts(g.rows) : []}
+  <div class={g.worktreeOf ? "ms-3 border-s border-line ps-1" : ""} data-worktree-child={g.worktreeOf ? "true" : undefined}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="flex h-7 items-center rounded-md hover:bg-wash"
+    class="group relative flex h-7 items-center overflow-hidden rounded-md hover:bg-wash {drag?.drop?.kind === 'project' && drag.drop.g.key === g.key
+      ? 'ring-2 ring-primary-500 ring-inset'
+      : ''}"
     oncontextmenu={(e) => {
       e.preventDefault();
       openMenu(projectMenu(g), e.clientX, e.clientY);
     }}
   >
-    {#if agents.length}
+    {#if expandable}
       <!-- The chevron is the mouse's collapse toggle; the keyboard uses the arrow keys on the row -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <span class="flex size-6 shrink-0 cursor-pointer items-center justify-center" onclick={() => setCollapsed(g.key, expanded)}>
@@ -219,19 +567,24 @@
     <button
       type="button"
       class="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pe-1.5 focus-visible:-outline-offset-2"
-      aria-expanded={agents.length ? expanded : undefined}
+      aria-expanded={expandable ? expanded : undefined}
       title={g.cwd}
       data-header={g.key}
       onclick={() => show(g)}
-      onkeydown={(e) => headerKey(e, g, expanded, agents.length > 0)}
+      onkeydown={(e) => headerKey(e, g, expanded, expandable)}
     >
       {#if rolled}
         <StatusDot state={rolled} animate={false} />
+      {:else if projColor}
+        <span class="size-2 shrink-0 rounded-full {COLOR_CLASS[projColor]}" data-project-color={projColor} aria-hidden="true"></span>
       {:else}
         <span class="size-2.5 shrink-0" aria-hidden="true"></span>
       {/if}
+      {#if rolled && projColor}
+        <span class="size-1.5 shrink-0 rounded-full {COLOR_CLASS[projColor]}" data-project-color={projColor} aria-hidden="true"></span>
+      {/if}
       <!-- The name has priority: the branch chip truncates first -->
-      <span class="truncate text-[13px] font-medium text-fg {g.branch && !narrow ? 'max-w-[65%] shrink-0' : 'shrink'}">
+      <span class="min-w-0 truncate text-[13px] font-medium text-fg {g.branch && !narrow ? 'max-w-[65%] shrink' : 'shrink'}">
         {#if g.parent}<span class="font-normal text-muted">{g.parent}/</span>{/if}{g.name}
       </span>
       {#if g.branch && !narrow}
@@ -243,11 +596,21 @@
           {#if info.behind}<span class="ms-0.5 shrink-0" aria-hidden="true">↓{info.behind}</span>{/if}
           <span class="sr-only">{info.label}</span>
         </span>
+        <GitChangesBadge root={g.cwd!} distro={shellDistro(g.shell ?? null)} />
       {/if}
       {#if muted}
         <span class="shrink-0 text-muted" title={t("sidebar.muted")}>
           <Icon name="volume-x" size={12} />
           <span class="sr-only">{t("sidebar.muted")}</span>
+        </span>
+      {/if}
+      {#if pinIdx >= 0 && !narrow}
+        <span class="shrink-0 text-muted" title={pinIdx < 9 ? keyHint(t("sidebar.pinnedProject"), `Alt+${pinIdx + 1}`) : t("sidebar.pinnedProject")}>
+          {#if pinIdx < 9}
+            <kbd class="kbd">{keyLabel(`Alt+${pinIdx + 1}`)}</kbd>
+          {:else}
+            <Icon name="pin" size={11} />
+          {/if}
         </span>
       {/if}
       {#if !expanded}
@@ -257,82 +620,317 @@
         </span>
       {/if}
     </button>
+    {#if gPorts.length}
+      <span class="flex shrink-0 items-center gap-0.5 pe-1">
+        {#each gPorts.slice(0, 2) as port (port)}
+          <button
+            type="button"
+            dir="ltr"
+            class="rounded bg-wash px-1 font-mono text-[11px] leading-4 text-link tabular-nums hover:underline focus-visible:-outline-offset-2"
+            title={t("sidebar.openPort", { port })}
+            aria-label={t("sidebar.openPort", { port })}
+            data-port-chip={port}
+            onclick={() => openLocalPort(port)}
+          >
+            :{port}
+          </button>
+        {/each}
+      </span>
+    {/if}
+    {#if g.cwd}
+      <!-- Shown on hover and focus like the connection rows' actions; inline when port chips are present so it never blocks clicking them -->
+      <div
+        class={gPorts.length
+          ? "flex shrink-0 items-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+          : "pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md ps-6 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1.5rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)] bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))]"}
+      >
+        <!-- Dragged onto a pane, it opens the terminal there -->
+        <button
+          type="button"
+          class="btn-icon"
+          aria-label={t("sidebar.newTerminalIn", { name: g.name })}
+          title={t("sidebar.newTerminalIn", { name: g.name })}
+          data-new-terminal
+          onclick={() => !suppressClick && newTerminal(g)}
+          onpointerdown={(e) => startDrag(e, { kind: "new", g })}
+        >
+          <Icon name="plus" size={14} />
+        </button>
+      </div>
+    {/if}
   </div>
+  {#if mixed.length}
+    <p class="flex h-5 min-w-0 items-center gap-1 pe-1.5 ps-6 text-[11px] text-muted" data-mixed>
+      <span class="truncate">{t("sidebar.sharesTab")}</span>
+      <span class="shrink-0" aria-hidden="true">·</span>
+      <button
+        type="button"
+        class="shrink-0 rounded text-link hover:underline"
+        title={t("sidebar.separateTitle")}
+        onclick={() => void separate(mixed)}
+      >
+        {t("sidebar.separate")}
+      </button>
+    </p>
+  {/if}
   {#if expanded}
     <ul class="mb-1">
-      {#each agents as { tab, pane }, i (pane.id)}
-        {@const agent = pane.agent!}
+      {#each g.rows as row (row.pane.id)}
+        {@const { tab, pane } = row}
+        {@const agent = pane.agent}
+        {@const review = agent ? agentReview(pane.id) : null}
+        {@const i = agents.indexOf(row)}
         <!-- Two agents of the same name are told apart by their pane (also when narrow), others by their tab -->
-        {@const meta =
-          names.indexOf(names[i]) !== names.lastIndexOf(names[i])
+        {@const meta = !agent
+          ? null
+          : names.indexOf(names[i]) !== names.lastIndexOf(names[i])
             ? paneLabel(tab, pane)
             : !narrow && tab.title !== g.name
               ? t("sidebar.tabMeta", { title: tab.title })
               : null}
-        <li>
+        {@const rowMuted = isPaneMuted(tab, pane)}
+        {@const rowPorts = !narrow ? panePorts(pane.termId) : []}
+        <li class="flex items-center gap-1 overflow-hidden rounded-md hover:bg-wash {app.activeId === tab.id && tab.focusedPane === pane.id ? 'bg-wash' : ''}">
+          <!-- A click shows only this terminal; dragged, it moves (shell running) to a pane, project or new tab -->
           <button
             type="button"
-            class="flex w-full min-w-0 items-start gap-1.5 rounded-md py-0.5 pe-2 ps-6 text-start hover:bg-wash focus-visible:-outline-offset-2 {app.activeId ===
-              tab.id && tab.focusedPane === pane.id
-              ? 'bg-wash'
-              : ''}"
+            class="relative flex min-w-0 flex-1 items-start gap-1.5 rounded-md py-0.5 pe-2 ps-6 text-start focus-visible:-outline-offset-2"
             title={paneLabel(tab, pane)}
             data-row
             data-group={g.key}
-            onclick={() => jumpToPane(tab, pane)}
+            onclick={() => !suppressClick && jumpToPane(tab, pane, true)}
             onkeydown={(e) => rowKey(e, g, tab, pane)}
+            onpointerdown={(e) => movablePane(tab, pane) && startDrag(e, { kind: "pane", g, tab, pane })}
             oncontextmenu={(e) => {
               e.preventDefault();
-              openMenu(tabMenu(tab, pane), e.clientX, e.clientY);
+              openMenu(tabMenu(g, tab, pane), e.clientX, e.clientY);
             }}
           >
-            <span class="flex h-5 shrink-0 items-center">
-              <StatusDot state={agent.state} kind={agent.kind} source={agent.source} />
-            </span>
-            <span class="min-w-0 flex-1">
-              <span class="flex items-baseline gap-1.5">
-                <span class="truncate text-[13px] leading-5 text-fg {meta ? 'max-w-[60%] shrink-0' : 'min-w-0 flex-1'}">{names[i]}</span>
-                {#if meta}
-                  <span class="min-w-0 truncate text-[11px] text-muted">{meta}</span>
-                {/if}
+            {#if agent}
+              <span class="flex h-5 shrink-0 items-center">
+                <StatusDot state={agent.state} kind={agent.kind} source={agent.source} />
               </span>
-              {#if !narrow}
-                <span class="block truncate text-[11px] leading-4">
-                  <span class={TEXT[agent.state]} aria-hidden="true">{statusText(agent)}</span>
-                  {#if agent.state === "done" || agent.state === "error"}
-                    <span class="text-muted">· {ago(agent.since)}</span>
+              <span class="min-w-0 flex-1">
+                <span class="flex items-center gap-1.5">
+                  <span class="truncate text-[13px] leading-5 text-fg {meta ? 'max-w-[60%] shrink-0' : 'min-w-0 flex-1'}">{names[i]}</span>
+                  {#if meta}
+                    <span class="min-w-0 truncate text-[11px] text-muted">{meta}</span>
                   {/if}
-                  {#if agent.msg}
-                    <span class="text-muted" title={agent.msg}>· {agent.msg}</span>
+                  {#if pane.unread}
+                    <span class="ms-auto size-1.5 shrink-0 rounded-full bg-primary-500" data-unread-dot title={t("sidebar.unread")}></span>
+                    <span class="sr-only">{t("sidebar.unread")}</span>
+                  {/if}
+                  {#if rowMuted && !muted}
+                    <span class="shrink-0 text-muted {pane.unread ? '' : 'ms-auto'}" data-pane-muted title={t("sidebar.muted")}>
+                      <Icon name="volume-x" size={11} />
+                      <span class="sr-only">{t("sidebar.muted")}</span>
+                    </span>
                   {/if}
                 </span>
+                {#if !narrow}
+                  <span class="block truncate text-[11px] leading-4">
+                    <span class={TEXT[agent.state]} aria-hidden="true">{statusText(agent)}</span>
+                    {#if agent.state === "working" || agent.state === "blocked"}
+                      <span class="text-muted tabular-nums" data-elapsed>· {elapsed(agent.since)}</span>
+                    {:else if agent.state === "done" || agent.state === "error"}
+                      <span class="text-muted">· {ago(agent.since)}</span>
+                    {/if}
+                    {#if agent.msg}
+                      <span class="text-muted" title={agent.msg}>· {agent.msg}</span>
+                    {/if}
+                  </span>
+                {/if}
+              </span>
+              {#if agent.state === "working"}
+                <span
+                  class="pointer-events-none absolute inset-x-6 bottom-0 h-0.5 overflow-hidden rounded-full bg-info-border/15"
+                  role="progressbar"
+                  aria-label={t("status.agent.working")}
+                  data-agent-progress
+                >
+                  <span
+                    class="block h-full rounded-full bg-info-border/70 {settings.animateStatus ? 'agent-progress-move w-1/3' : 'w-full opacity-50'}"
+                  ></span>
+                </span>
               {/if}
-            </span>
+            {:else}
+              <span class="flex h-5 shrink-0 items-center text-muted" data-plain-row>
+                <Icon name="terminal" size={12} />
+              </span>
+              <span class="min-w-0 flex-1 truncate text-[13px] leading-5 text-fg">{paneLabel(tab, pane)}</span>
+              {#if rowMuted && !muted}
+                <span class="flex h-5 shrink-0 items-center text-muted" data-pane-muted title={t("sidebar.muted")}>
+                  <Icon name="volume-x" size={11} />
+                  <span class="sr-only">{t("sidebar.muted")}</span>
+                </span>
+              {/if}
+            {/if}
           </button>
+          {#if !agent && pane.resumeAgent === "claude-code" && !narrow}
+            <button
+              type="button"
+              class="me-1 inline-flex shrink-0 items-center gap-1 rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-fg-2 hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
+              title={t("termMenu.resumeClaude")}
+              data-resume-claude
+              onclick={() => {
+                jumpToPane(tab, pane, true);
+                resumeClaude(pane);
+              }}
+            >
+              <Icon name="play" size={10} />
+              <span>{t("sidebar.resumeClaude")}</span>
+            </button>
+          {:else if review && !narrow}
+            <div class="me-1 flex shrink-0 items-center gap-1" data-agent-review>
+              <span
+                dir="ltr"
+                class="font-mono text-[11px] tabular-nums"
+                title={t("git.reviewDeltaTitle", { files: review.files, insertions: review.insertions, deletions: review.deletions })}
+              >
+                {#if review.insertions || review.deletions}
+                  <span class="text-success">+{review.insertions}</span>
+                  <span class="ms-0.5 text-danger">−{review.deletions}</span>
+                {:else}
+                  <span class="text-muted">{t("git.fileCount", { count: review.files })}</span>
+                {/if}
+              </span>
+              <button
+                type="button"
+                class="inline-flex items-center rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-fg-2 hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
+                data-review-changes
+                onclick={() =>
+                  openChangesDialog({
+                    root: review.root,
+                    distro: review.distro,
+                    name: g.name,
+                    agentPane: { paneId: pane.id, termId: pane.termId ?? null, label: names[i] },
+                  })}
+              >
+                {t("git.review")}
+              </button>
+            </div>
+          {/if}
+          {#if rowPorts.length}
+            {@const portLimit = (!agent && pane.resumeAgent === "claude-code") || review ? 1 : 2}
+            <span class="flex shrink-0 items-center gap-0.5 pe-1">
+              {#each rowPorts.slice(0, portLimit) as port (port)}
+                <button
+                  type="button"
+                  dir="ltr"
+                  class="rounded bg-wash px-1 font-mono text-[11px] leading-4 text-link tabular-nums hover:underline focus-visible:-outline-offset-2"
+                  title={t("sidebar.openPort", { port })}
+                  aria-label={t("sidebar.openPort", { port })}
+                  data-port-chip={port}
+                  onclick={() => openLocalPort(port)}
+                >
+                  :{port}
+                </button>
+              {/each}
+            </span>
+          {/if}
         </li>
       {/each}
-      {#if plain}
-        <li class="flex h-6 items-center gap-1.5 ps-6 text-xs text-muted">
-          <Icon name="terminal" size={12} />{t("sidebar.plainTerminals", { count: plain })}
-        </li>
-      {/if}
     </ul>
   {/if}
+  </div>
+{/snippet}
+
+{#snippet inactiveRow(entry: PinnedProject, kind: "pinned" | "recent")}
+  {@const distro = entry.distro ?? shellDistro(entry.shell ?? null)}
+  {@const pinIdx = kind === "pinned" ? pinnedIndex(entry.path, distro) : -1}
+  {@const recipe = getRecipe(entry.path, distro)}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="group relative flex h-7 items-center rounded-md opacity-70 transition-opacity hover:bg-wash hover:opacity-100"
+    oncontextmenu={(e) => {
+      e.preventDefault();
+      openMenu(inactiveProjectMenu(entry, kind), e.clientX, e.clientY);
+    }}
+  >
+    <span class="flex size-6 shrink-0 items-center justify-center text-muted" aria-hidden="true">
+      <Icon name={kind === "pinned" ? "pin" : "clock"} size={12} />
+    </span>
+    <button
+      type="button"
+      class="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pe-1.5 text-start focus-visible:-outline-offset-2"
+      title={entry.path}
+      data-inactive-project={projectKey(entry.path, distro)}
+      data-project-kind={kind}
+      onclick={() => openInactiveProject(entry)}
+      onkeydown={(e) => {
+        if (moveFocus(e)) return;
+        if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+          e.preventDefault();
+          menuAt(inactiveProjectMenu(entry, kind), e.currentTarget);
+        }
+      }}
+    >
+      <span class="min-w-0 flex-1 truncate text-[13px] font-medium text-fg-2">{entry.name}</span>
+      {#if pinIdx >= 0 && pinIdx < 9 && !narrow}
+        <kbd class="kbd shrink-0">{keyLabel(`Alt+${pinIdx + 1}`)}</kbd>
+      {/if}
+    </button>
+    {#if recipe}
+      <div
+        class="pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md ps-4 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1rem),transparent)] bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))]"
+      >
+        <button
+          type="button"
+          class="btn-icon"
+          aria-label={t("sidebar.restoreRecipeFor", { name: entry.name })}
+          title={t("sidebar.restoreRecipeFor", { name: entry.name })}
+          data-restore-recipe
+          onclick={() => requestRestoreRecipe(recipe)}
+        >
+          <Icon name="play" size={13} />
+        </button>
+      </div>
+    {/if}
+  </div>
 {/snippet}
 
 <div bind:this={root} class="flex min-h-0 flex-1 flex-col">
   <div class="border-b border-line p-1.5">
-    <div class="relative">
-      <Icon name="search" size={13} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
-      <input
-        id="projects-filter"
-        class="field field-sm ps-7"
-        type="search"
-        placeholder={t("sidebar.filter")}
-        aria-label={t("sidebar.filterProjects")}
-        title={t("sidebar.filterProjects")}
-        bind:value={filter}
-      />
+    <div class="flex items-center gap-1">
+      <div class="relative min-w-0 flex-1">
+        <Icon name="search" size={13} class="pointer-events-none absolute start-2 top-1/2 -translate-y-1/2 text-muted" />
+        <input
+          id="projects-filter"
+          class="field field-sm ps-7"
+          type="search"
+          placeholder={t("sidebar.filter")}
+          aria-label={t("sidebar.filterProjects")}
+          title={t("sidebar.filterProjects")}
+          bind:value={filter}
+        />
+      </div>
+      <button
+        type="button"
+        class="btn-icon size-7 shrink-0"
+        aria-label={t("drawer.cockpitOpen")}
+        title={t("drawer.cockpitOpen")}
+        data-drawer-toggle="agents"
+        onclick={(e) => openDrawer("agents", e.currentTarget)}
+      >
+        <Icon name="activity" size={14} />
+      </button>
+    </div>
+    <div class="mt-1.5 flex flex-wrap items-center gap-1" role="group" aria-label={t("sidebar.filterStatus")}>
+      {#each FILTER_CHIPS as chip (chip.state)}
+        {@const active = statusFilter === chip.state}
+        <button
+          type="button"
+          class="inline-flex h-5 items-center gap-1 rounded-full border px-2 text-[11px] transition-colors {active
+            ? 'border-primary-500/40 bg-accent-soft font-medium text-fg'
+            : 'border-line bg-transparent text-muted hover:bg-wash hover:text-fg'}"
+          aria-pressed={active}
+          data-status-filter={chip.state}
+          onclick={() => (statusFilter = active ? null : chip.state)}
+        >
+          <span class="size-1.5 shrink-0 rounded-full {chip.dot}" aria-hidden="true"></span>
+          <span>{t(`status.agent.${chip.state}`)}</span>
+        </button>
+      {/each}
     </div>
   </div>
 
@@ -347,7 +945,7 @@
         {/if}
       </div>
       <ul>
-        {#each waiting.slice(0, WAITING_MAX) as { tab, pane } (pane.id)}
+        {#each waiting.slice(0, WAITING_MAX) as { tab, pane, since } (pane.id)}
           <li>
             <button
               type="button"
@@ -355,16 +953,24 @@
               title={pane.agent?.msg}
               data-row
               onclick={() => jumpToPane(tab, pane)}
-              onkeydown={moveFocus}
+              onkeydown={(e) => {
+                if (e.key === " ") {
+                  e.preventDefault();
+                  togglePeek(tab, pane, e.currentTarget);
+                  return;
+                }
+                moveFocus(e);
+              }}
             >
               <StatusDot state="blocked" kind={pane.agent?.kind} animate={false} />
               <span class="min-w-0 flex-1 truncate text-start">
                 {agentName(tab, pane)}
-                <span class="text-muted">· {tab.title}</span>
+                <span class="text-muted">· {paneContextName(tab, pane)}</span>
               </span>
               {#if pane.agent?.kind}
                 <span class="shrink-0 text-xs text-muted" aria-hidden="true">{t(`sidebar.reason.${pane.agent.kind}`)}</span>
               {/if}
+              <span class="shrink-0 text-xs text-muted">{ago(since)}</span>
             </button>
           </li>
         {/each}
@@ -373,13 +979,13 @@
         <p class="px-1.5 text-xs text-muted">{t("sidebar.waitingMore", { count: waiting.length - WAITING_MAX })}</p>
       {/if}
       {#if elsewhere}
-        <!-- Jumps here first if this window has a waiting agent, else says which window (focusNextAgent) -->
+        <!-- Focuses and unminimizes the tab window holding a waiting agent -->
         <button
           type="button"
           class="flex h-6 w-full items-center rounded-md px-1.5 text-start text-xs text-muted hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
-          title={t("status.nextWaiting")}
+          title={t("sidebar.focusOtherWindow")}
           data-row
-          onclick={() => focusNextAgent("blocked")}
+          onclick={() => focusOtherWaitingWindow()}
           onkeydown={moveFocus}
         >
           <span class="truncate">{t("sidebar.waitingElsewhere", { count: elsewhere })}</span>
@@ -390,7 +996,7 @@
 
   <div class="min-h-0 flex-1 overflow-y-auto p-1.5 text-sm">
 
-    {#if !hasAgents}
+    {#if !isEmptyState && !hasAgents}
       <div class="mb-2 flex gap-2 px-1.5 py-1">
         <Icon name="activity" size={14} class="mt-0.5 shrink-0 text-muted" />
         <div class="min-w-0">
@@ -401,28 +1007,107 @@
     {/if}
 
     <nav aria-label={t("sidebar.tabList")}>
-      {#each projects as g (g.key)}
-        {@render group(g)}
-      {/each}
-      {#if other.length}
-        <h2 class="eyebrow mb-0.5 mt-2 flex items-center gap-2 px-1.5 text-muted">
-          {t("sidebar.other")}<span class="h-px flex-1 bg-line" aria-hidden="true"></span>
-        </h2>
-        {#each other as g (g.key)}
+      {#if isEmptyState}
+        <div class="flex flex-col gap-3 px-2 py-4" data-projects-empty>
+          <div class="flex flex-col items-center gap-2 text-center">
+            <Icon name="folder" size={24} class="text-muted" />
+            <p class="text-[13px] font-medium text-fg">{t("sidebar.noProjectsOpen")}</p>
+            <p class="text-xs text-muted">{t("sidebar.noProjectsHint")}</p>
+            <button
+              type="button"
+              class="btn btn-primary btn-sm mt-1"
+              data-open-folder
+              onclick={() => void pickAndOpenProjectFolder(t("sidebar.openFolder"))}
+            >
+              <Icon name="folder-plus" size={14} />{t("sidebar.openFolder")}
+            </button>
+          </div>
+
+          {#if inactivePinned.length}
+            <section aria-label={t("sidebar.pinnedProjects")}>
+              <h2 class="eyebrow mb-1 px-1.5 text-muted">{t("sidebar.pinnedProjects")}</h2>
+              {#each inactivePinned as entry (projectKey(entry.path, entry.distro ?? null))}
+                {@render inactiveRow(entry, "pinned")}
+              {/each}
+            </section>
+          {/if}
+
+          {#if inactiveRecent.length}
+            <section aria-label={t("sidebar.recentProjects")}>
+              <h2 class="eyebrow mb-1 px-1.5 text-muted">{t("sidebar.recentProjects")}</h2>
+              {#each inactiveRecent as entry (projectKey(entry.path, entry.distro ?? null))}
+                {@render inactiveRow(entry, "recent")}
+              {/each}
+            </section>
+          {/if}
+        </div>
+      {:else}
+        {#each projects as g (g.key)}
           {@render group(g)}
         {/each}
-      {/if}
-      {#if filter.trim() && !projects.length && !other.length}
-        <p class="empty">{t("sidebar.noTabMatch")}</p>
-      {/if}
-      {#if grouped.unknownCwd && !filter.trim()}
-        <p class="mt-2 flex gap-1.5 px-1.5 text-xs text-muted">
-          <Icon name="info" size={12} class="mt-0.5 shrink-0" />{t("sidebar.cwdHint")}
-        </p>
+        {#if inactivePinned.length}
+          {#each inactivePinned as entry (projectKey(entry.path, entry.distro ?? null))}
+            {@render inactiveRow(entry, "pinned")}
+          {/each}
+        {/if}
+        {#if other.length}
+          <h2 class="eyebrow mb-0.5 mt-2 flex items-center gap-2 px-1.5 text-muted">
+            {t("sidebar.other")}<span class="h-px flex-1 bg-line" aria-hidden="true"></span>
+          </h2>
+          {#each other as g (g.key)}
+            {@render group(g)}
+          {/each}
+        {/if}
+        {#if inactiveRecent.length}
+          <h2 class="eyebrow mb-0.5 mt-2 flex items-center gap-2 px-1.5 text-muted">
+            {t("sidebar.recentProjects")}<span class="h-px flex-1 bg-line" aria-hidden="true"></span>
+          </h2>
+          {#each inactiveRecent as entry (projectKey(entry.path, entry.distro ?? null))}
+            {@render inactiveRow(entry, "recent")}
+          {/each}
+        {/if}
+        {#if hasFilter && !projects.length && !other.length && !inactivePinned.length && !inactiveRecent.length}
+          <p class="empty">{t("sidebar.noTabMatch")}</p>
+        {/if}
+        {#if grouped.unknownCwd && !hasFilter}
+          <p class="mt-2 flex gap-1.5 px-1.5 text-xs text-muted">
+            <Icon name="info" size={12} class="mt-0.5 shrink-0" />{t("sidebar.cwdHint")}
+          </p>
+        {/if}
       {/if}
     </nav>
   </div>
 </div>
+
+{#if drag}
+  {#if drag.drop?.kind === "pane"}
+    {@const r = drag.drop.rect}
+    <!-- The half of the pane the terminal goes to -->
+    <div
+      class="pointer-events-none fixed z-40 rounded-sm bg-primary-500/15 ring-2 ring-primary-500 ring-inset"
+      style="left: {r.left}px; top: {r.top}px; width: {r.width}px; height: {r.height}px"
+      data-drop-zone={drag.drop.at.dir}
+    ></div>
+  {/if}
+  <DragChip x={drag.x} y={drag.y} text={dragText(drag.src, drag.drop)} live data-drag-chip="" />
+{/if}
+
+<GitDialogs />
+<ProjectRecipeDialogs />
+
+{#if peek}
+  <AgentPeek
+    tab={peek.tab}
+    pane={peek.pane}
+    anchor={peek.anchor}
+    onclose={closePeek}
+    onjump={() => {
+      const target = peek;
+      peek = null;
+      if (target) jumpToPane(target.tab, target.pane, true);
+    }}
+  />
+{/if}
 
 {#if menu}
   <ContextMenu
@@ -435,3 +1120,24 @@
     }}
   />
 {/if}
+
+<style>
+  .agent-progress-move {
+    animation: agent-indeterminate 1.6s ease-in-out infinite;
+  }
+  @keyframes agent-indeterminate {
+    0% {
+      transform: translateX(-100%);
+    }
+    100% {
+      transform: translateX(300%);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .agent-progress-move {
+      animation: none;
+      width: 100%;
+      opacity: 0.5;
+    }
+  }
+</style>

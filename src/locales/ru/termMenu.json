@@ -8,5 +8,6 @@
   "termMenu.selectAll": "Выделить всё",
   "termMenu.find": "Найти…",
   "termMenu.clear": "Очистить",
-  "termMenu.reset": "Сбросить терминал"
+  "termMenu.reset": "Сбросить терминал",
+  "termMenu.resumeClaude": "Продолжить Claude Code"
 }

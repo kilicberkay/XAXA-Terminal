@@ -5,7 +5,9 @@ import { stubMatchMedia } from "./test-utils";
 
 stubMatchMedia();
 const { api } = await import("./api");
-const { folderHead, groupProjects, refreshHead, resetHeads, CACHE_MAX, HEAD_DEBOUNCE_MS } = await import("./projects.svelte");
+const { folderHead, groupProjects, mixedTabs, projectTab, refreshHead, resetHeads, separateTab, CACHE_MAX, HEAD_DEBOUNCE_MS, HEAD_POLL_MS } =
+  await import("./projects.svelte");
+const { app, paneActions } = await import("./app.svelte");
 type Pane = import("./app.svelte").Pane;
 type Tab = import("./app.svelte").Tab;
 type GitHead = import("./api").GitHead;
@@ -140,6 +142,25 @@ describe("git HEAD cache", () => {
     expect(folderHead("/home/user/app", null)?.branch).toBe("feature/x");
   });
 
+  it("while shown, a branch switched without a prompt (an agent ran git) shows up within HEAD_POLL_MS", async () => {
+    heads["/home/user/app"] = { root: "/home/user/app", branch: "main", sha: null, ahead: null, behind: null };
+    const branches: (string | undefined)[] = [];
+    const app = tab("app", [pane({ localCwd: "/home/user/app" })]);
+    views.push(
+      $effect.root(() => {
+        $effect(() => void branches.push(groupProjects([app]).projects[0]?.branch));
+      }),
+    );
+    flushSync();
+    await flush();
+    flushSync();
+    heads["/home/user/app"] = { ...heads["/home/user/app"]!, branch: "release/0.9.24" };
+    await vi.advanceTimersByTimeAsync(HEAD_POLL_MS);
+    await flush();
+    flushSync();
+    expect(branches.at(-1)).toBe("release/0.9.24");
+  });
+
   it("a refresh that changes only ahead/behind re-runs the reader", async () => {
     show();
     heads["/home/user/app"] = { root: "/home/user/app", branch: "main", sha: null, ahead: 0, behind: 0 };
@@ -255,6 +276,17 @@ describe("groupProjects", () => {
     expect(gitHead).not.toHaveBeenCalled();
   });
 
+  it("a shell that never reported its folder (zsh, pwsh) stays in the folder it opened in, with the hint once a line went", () => {
+    const opened = pane({ localCwd: "/home/user/app" });
+    const reporting = pane({ localCwd: "/home/user/app", cwdState: "reported" });
+    expect(groupProjects([tab("zsh", [opened, reporting])]).unknownCwd).toBe(false);
+    const unsure = pane({ localCwd: "/home/user/app", cwdState: "unsure" });
+    const { projects, other, unknownCwd } = groupProjects([tab("zsh", [opened, reporting, unsure])]);
+    expect(projects.map((p) => [p.key, p.rows.map((r) => r.pane)])).toEqual([["\n/home/user/app", [opened, reporting, unsure]]]);
+    expect(other).toEqual([]);
+    expect(unknownCwd).toBe(true);
+  });
+
   it("Other: SSH panes by host, ssh inside a local pane by the reported host, unknown folders by tab", () => {
     const req = { host: "192.0.2.10", port: 22, username: "deploy", auth: "agent", keyPath: null, profileId: null, secret: null, saveSecret: false, jumpProfileId: null } as Tab["req"];
     const ssh = tab("web", [pane(), pane({ localCwd: "/home/user/app" })], { kind: "ssh", req });
@@ -269,5 +301,67 @@ describe("groupProjects", () => {
     expect(other.every((p) => !p.cwd)).toBe(true);
     expect(unknownCwd).toBe(true);
     expect(gitHead).not.toHaveBeenCalled();
+  });
+});
+
+describe("project tabs", () => {
+  /** Tabs in app state (moves work on its proxies); folders without a repository group as plain folders */
+  function setTabs(...tabs: Tab[]): Tab[] {
+    app.tabs = tabs;
+    app.order = tabs.map((t) => t.id);
+    app.activeId = tabs[0].id;
+    return app.tabs;
+  }
+  afterEach(() => {
+    app.tabs = [];
+    app.order = [];
+    app.activeId = null;
+    paneActions.clear();
+  });
+
+  it("projectTab: a local tab holding only the project's panes, the first row's first; none when every tab is shared", () => {
+    const [mixed, own] = setTabs(
+      tab("mixed", [pane({ localCwd: "/w/app" }), pane({ localCwd: "/w/lib" })]),
+      tab("own", [pane({ localCwd: "/w/app" }), pane({ localCwd: "/w/app" })]),
+      tab("ssh", [pane({ localCwd: "/w/lib", source: { kind: "local", shell: null, title: "bash" } })], { kind: "ssh" }),
+    );
+    const { projects } = groupProjects(app.tabs);
+    const [appP, lib] = projects;
+    expect(projectTab(appP)).toBe(own);
+    // lib is in the mixed tab and in an SSH tab: neither is its own
+    expect(projectTab(lib)).toBeUndefined();
+    expect(mixedTabs(appP, projects)).toEqual([mixed]);
+    expect(mixedTabs(lib, projects)).toEqual([mixed]);
+  });
+
+  it("mixedTabs: panes in Other (folder unknown) do not make a tab mixed", () => {
+    setTabs(tab("t", [pane({ localCwd: "/w/app" }), pane()]));
+    const { projects, other } = groupProjects(app.tabs);
+    expect(other).toHaveLength(1);
+    expect(mixedTabs(projects[0], projects)).toEqual([]);
+    expect(projectTab(projects[0])).toBeUndefined();
+  });
+
+  it("separateTab: the first pane's project stays, the others move with their shells to their own tab or a new one", async () => {
+    const attach = vi.spyOn(api, "termAttach").mockResolvedValue(1);
+    const [mixed, libTab] = setTabs(
+      tab("mixed", [
+        pane({ localCwd: "/w/app", termId: "t1" }),
+        pane({ localCwd: "/w/lib", termId: "t2" }),
+        pane({ localCwd: "/w/docs", termId: "t3" }),
+        pane({ localCwd: "/w/docs", termId: "t4" }),
+      ], { layout: { cols: 4, rows: 1 } }),
+      tab("lib", [pane({ localCwd: "/w/lib", termId: "t5" })]),
+    );
+    for (const p of mixed.panes) paneActions.set(p.id, { text: async () => "" } as never);
+    await separateTab(mixed, groupProjects(app.tabs).projects);
+    expect(attach.mock.calls.map((c) => c[0])).toEqual(["t2", "t3", "t4"]);
+    expect(mixed.panes.map((p) => p.termId)).toEqual(["t1"]);
+    expect(libTab.panes.map((p) => p.termId)).toEqual(["t5", "t2"]);
+    // docs had no tab of its own: both of its panes are in one new tab
+    const docs = app.tabs.at(-1)!;
+    expect(app.tabs).toHaveLength(3);
+    expect(docs.panes.map((p) => p.termId)).toEqual(["t3", "t4"]);
+    expect(groupProjects(app.tabs).projects.flatMap((g) => mixedTabs(g, groupProjects(app.tabs).projects))).toEqual([]);
   });
 });

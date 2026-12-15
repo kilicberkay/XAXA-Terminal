@@ -12,6 +12,7 @@ mod known_hosts;
 mod launch;
 mod local;
 mod net;
+mod ports;
 mod profiles;
 mod rdp;
 mod rdp_audio;
@@ -120,6 +121,19 @@ fn tab_window_close(window: tauri::WebviewWindow, label: Option<String>) -> type
     }
 }
 
+/// Unminimizes, shows and focuses one of this app's own windows (`main` or `tab-<n>`).
+/// Only the app's own main/tab windows can be targeted — never arbitrary or external windows.
+#[tauri::command]
+fn tab_window_focus(window: tauri::WebviewWindow, label: String) -> types::CmdResult<()> {
+    let target = tab_focus_target(window.label(), &label).ok_or("err.window.notTab")?;
+    if let Some(w) = window.app_handle().get_webview_window(target) {
+        let _ = w.unminimize();
+        let _ = w.show();
+        w.set_focus().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn is_tab_window(label: &str) -> bool {
     label
         .strip_prefix(TAB_WINDOW_PREFIX)
@@ -134,6 +148,13 @@ fn tab_close_target<'a>(caller: &'a str, label: Option<&'a str>) -> Option<&'a s
         Some(l) if caller == "main" && is_tab_window(l) => Some(l),
         _ => None,
     }
+}
+
+/// The window `tab_window_focus` may focus for `caller`, if any: only `main` or `tab-<n>` windows.
+fn tab_focus_target<'a>(caller: &'a str, label: &'a str) -> Option<&'a str> {
+    let caller_ok = caller == "main" || is_tab_window(caller);
+    let target_ok = label == "main" || is_tab_window(label);
+    (caller_ok && target_ok).then_some(label)
 }
 
 /// Shows the main window (it may be hidden in the tray) before the frontend asks to confirm quitting.
@@ -701,6 +722,7 @@ pub fn run() {
             app_show,
             tab_window_open,
             tab_window_close,
+            tab_window_focus,
             launch::launch_take,
             term::term_control,
             term::term_write,
@@ -714,7 +736,16 @@ pub fn run() {
             local::local_shells,
             local::local_open,
             local::local_hostname,
+            ports::local_listening_ports,
             git::git_head,
+            git::git_change_summary,
+            git::git_changed_files,
+            git::git_file_diff,
+            git::git_worktrees,
+            git::git_worktree_add,
+            git::git_worktree_remove,
+            git::git_snapshot,
+            git::git_diff_stat,
             serial::serial_ports,
             serial::serial_open,
             telnet::telnet_open,
@@ -1016,6 +1047,35 @@ mod tests {
             ("other", None),
         ] {
             assert_eq!(tab_close_target(caller, label), None, "{caller} {label:?}");
+        }
+    }
+
+    #[test]
+    fn tab_focus_only_targets_own_main_or_tab_windows() {
+        for (caller, label) in [
+            ("main", "tab-1"),
+            ("main", "tab-42"),
+            ("main", "main"),
+            ("tab-1", "main"),
+            ("tab-1", "tab-2"),
+        ] {
+            assert_eq!(
+                tab_focus_target(caller, label),
+                Some(label),
+                "{caller} -> {label}"
+            );
+        }
+        for (caller, label) in [
+            ("main", ""),
+            ("main", "tab-"),
+            ("main", "tab-abc"),
+            ("main", "rdp-1"),
+            ("main", "../main"),
+            ("rdp-1", "main"),
+            ("rdp-1", "tab-1"),
+            ("unknown", "tab-1"),
+        ] {
+            assert_eq!(tab_focus_target(caller, label), None, "{caller} -> {label}");
         }
     }
 

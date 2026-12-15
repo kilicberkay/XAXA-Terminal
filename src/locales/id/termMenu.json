@@ -8,5 +8,6 @@
   "termMenu.selectAll": "Pilih semua",
   "termMenu.find": "Cari…",
   "termMenu.clear": "Bersihkan",
-  "termMenu.reset": "Atur ulang terminal"
+  "termMenu.reset": "Atur ulang terminal",
+  "termMenu.resumeClaude": "Lanjutkan Claude Code"
 }

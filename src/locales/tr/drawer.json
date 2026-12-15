@@ -9,5 +9,16 @@
   "drawer.disconnect": "Bağlantıyı kes",
   "drawer.disconnectFor": "{name} bağlantısını kes",
   "drawer.disconnectConfirm": "Bağlantıyı kes",
-  "drawer.viewReleaseNotes": "Sürüm notlarını görüntüle"
+  "drawer.viewReleaseNotes": "Sürüm notlarını görüntüle",
+  "drawer.cockpitTitle": "Ajan Kokpiti",
+  "drawer.cockpitOpen": "Ajan Kokpiti",
+  "drawer.cockpitEmpty": "Etkin ajan yok",
+  "drawer.cockpitEmptyHint": "Ajanları burada görmek için bir terminalde Claude Code veya Codex başlatın.",
+  "drawer.cockpitPeek": "Çıktıya göz at",
+  "drawer.cockpitHint": "j/k gezin · Space göz at · Enter geç · Esc kapat",
+  "drawer.peekTitle": "Önizleme: {name}",
+  "drawer.peekClose": "Önizlemeyi kapat",
+  "drawer.peekEmpty": "Henüz terminal çıktısı yok",
+  "drawer.peekHint": "Space / Esc kapat · Enter geç",
+  "drawer.peekJump": "Terminale geç"
 }

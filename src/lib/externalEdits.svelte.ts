@@ -82,6 +82,9 @@ function listen(): Promise<unknown> {
       x.savedAt = Date.now();
       toast(t("externalEdit.uploaded", { name: x.name }), "success", 2000);
       keepVersion(e);
+      // File panes showing this folder refresh themselves
+      const dir = e.remotePath.slice(0, e.remotePath.lastIndexOf("/")) || "/";
+      window.dispatchEvent(new CustomEvent("xaxa:remote-saved", { detail: { connId: e.connId, dir } }));
     } else if (e.status === "conflict") {
       x.conflict = true;
       toast(t("externalEdit.conflict", { name: x.name }), "info", 6000);

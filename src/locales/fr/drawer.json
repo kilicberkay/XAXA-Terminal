@@ -9,5 +9,16 @@
   "drawer.disconnect": "Déconnecter",
   "drawer.disconnectFor": "Déconnecter {name}",
   "drawer.disconnectConfirm": "Déconnecter",
-  "drawer.viewReleaseNotes": "Voir les notes de version"
+  "drawer.viewReleaseNotes": "Voir les notes de version",
+  "drawer.cockpitTitle": "Cockpit des agents",
+  "drawer.cockpitOpen": "Cockpit des agents",
+  "drawer.cockpitEmpty": "Aucun agent actif",
+  "drawer.cockpitEmptyHint": "Lancez Claude Code ou Codex dans un terminal pour voir les agents ici.",
+  "drawer.cockpitPeek": "Aperçu de la sortie",
+  "drawer.cockpitHint": "j/k naviguer · Espace aperçu · Entrée ouvrir · Échap fermer",
+  "drawer.peekTitle": "Aperçu : {name}",
+  "drawer.peekClose": "Fermer l’aperçu",
+  "drawer.peekEmpty": "Aucune sortie du terminal pour le moment",
+  "drawer.peekHint": "Espace / Échap fermer · Entrée ouvrir",
+  "drawer.peekJump": "Aller au terminal"
 }

@@ -16,6 +16,7 @@ import {
   closeAllTabs,
   closeCost,
   confirmCloseTabs,
+  focusNextAgent,
   initVault,
   moveBlocker,
   otherWindows,
@@ -24,6 +25,7 @@ import {
   paneActions,
   reattachDesktopTab,
   releaseMovedTab,
+  setOtherWindowFocusHook,
   tabScrollback,
   type MovedTab,
   type Scrollback,
@@ -41,8 +43,12 @@ const CLAIM = "tab-move-claim";
 const MOVED = "tab-moved";
 /** Tab window → main window: what quitting would end there */
 const STATE = "tab-window-state";
+/** Main window → tab windows: it (re)loaded and knows nothing of them; each sends its STATE again */
+const MAIN_READY = "main-window-ready";
 /** Backend → main window: a tab window is gone (payload: its label) */
 const DESTROYED = "tab-window-destroyed";
+/** Main window → tab window: user clicked "+N in other windows" to jump to a waiting agent there */
+const FOCUS_WAITING = "tab-window-focus-waiting";
 const TIMEOUT_MS = 30_000;
 /** How long the sender waits for xterm to process queued output before sending the text it has */
 const TEXT_WAIT_MS = 5000;
@@ -239,6 +245,9 @@ export function linkWindows(): () => void {
     }),
   ];
   if (!tabWindow) {
+    setOtherWindowFocusHook((target) => {
+      emitTo(target, FOCUS_WAITING, { to: target }).catch(() => {});
+    });
     subs.push(
       listen<WindowState>(STATE, ({ payload: s }) => {
         if (s.closed) otherWindows.delete(s.label);
@@ -247,6 +256,7 @@ export function linkWindows(): () => void {
       // Also when its webview crashed and could not say so
       listen<string>(DESTROYED, ({ payload }) => void otherWindows.delete(payload)),
     );
+    void Promise.all(subs).then(() => emit(MAIN_READY));
   }
   let stopRoot = () => {};
   if (tabWindow) {
@@ -255,15 +265,20 @@ export function linkWindows(): () => void {
         e.preventDefault();
         if (await confirmCloseTabs(app.tabs)) await closeTabWindow();
       }),
+      listen<{ to?: string }>(FOCUS_WAITING, ({ payload }) => {
+        if (!payload?.to || payload.to === label) focusNextAgent("blocked");
+      }),
     );
+    const report = (): WindowState => ({ label, ...closeCost(), waiting: countAgents(app.tabs).blocked });
+    subs.push(listen(MAIN_READY, () => void emitTo(MAIN_WINDOW, STATE, report()).catch(() => {})));
     stopRoot = $effect.root(() => {
       let sent = "";
       $effect(() => {
-        const cost = { ...closeCost(), waiting: countAgents(app.tabs).blocked };
-        const key = JSON.stringify(cost);
+        const state = report();
+        const key = JSON.stringify(state);
         if (key === sent) return;
         sent = key;
-        emitTo(MAIN_WINDOW, STATE, { label, ...cost } satisfies WindowState).catch(() => {});
+        emitTo(MAIN_WINDOW, STATE, state).catch(() => {});
       });
       // The last tab closed or moved away: the window goes too
       $effect(() => {
@@ -286,6 +301,7 @@ export function linkWindows(): () => void {
     );
   return () => {
     disposed = true;
+    if (!tabWindow) setOtherWindowFocusHook(null);
     stopRoot();
     offs.forEach((u) => u());
   };

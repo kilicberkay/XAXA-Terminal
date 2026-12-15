@@ -4,6 +4,46 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.24]
+
+### Projects as workspaces
+
+- Clicking a session row in **Projects** focuses that terminal zoomed in its project tab; clicking the project header shows all of the project's terminals side by side.
+- Every project header has a hover/focus **+** button to open a new terminal in that project's workspace, plus **Start Claude Code** and **Start Codex** in the project menu.
+- Live drag-and-drop moves running local terminals between panes, project headers and the tab bar without closing the shell or interrupting running AI agents. Tabs containing terminals from multiple projects show a **Separate** action to split them cleanly into their own project tabs.
+- Project identity is used everywhere: local project tabs, desktop notifications, notification history, waiting rows and the status bar agent list show the project name instead of the raw shell name. Projects can also be assigned a persisted color label.
+- **Pinned and recent projects**: pin projects with `Alt+1`–`Alt+9` quick-jump shortcuts; closed pinned and recent projects stay as dimmed rows for one-click reopen, and the empty Projects view offers **Open folder…** alongside recent projects.
+- **Project recipes**: save a project's pane layout and optional startup commands and restore them in one click. Restoring any recipe with startup commands always lists the exact commands and asks for confirmation before running them.
+- **Command palette `project:` actions**: jump to projects, open a terminal, start Claude Code or Codex, view git changes, create a worktree or restore a recipe directly from `Ctrl+K` / `Ctrl+Shift+P`.
+- **Local port badges** (Linux): listening localhost TCP ports owned by a project's terminal processes appear as clickable `:3000` chips that open `http://localhost:<port>` in the browser.
+
+### Agent Cockpit, Peek & Notifications
+
+- **Agent Cockpit**: a unified drawer listing every active agent across all projects with status, project and branch, elapsed time and changed lines, with full keyboard navigation (`j` / `k`, `ArrowUp` / `ArrowDown`, `Enter`, `Space`, `Escape`).
+- **Live Peek**: press `Space` on any agent row in Projects or Agent Cockpit to preview the last 15 lines of its terminal output without switching tabs.
+- **Status bar & notifications**:
+  - The status bar agent list is now openable whenever any agent exists (running, waiting, done or error), the working indicator spins when animations are enabled, and a **Done** counter jumps to finished agents.
+  - Background agents now send desktop notifications on **done** and **error** (toggleable in Settings, never including agent message text).
+  - The in-memory notification history records every agent event (including foreground events) and tracks panes by ID so moved panes remain jumpable.
+  - **Mute notifications** in Projects is now per-pane and persists across restarts.
+  - Agent rows show an unread dot, live elapsed time, a reduced-motion-aware activity bar while running, and **Working / Waiting / Error** filter chips below the search box.
+  - Clicking **"+N in other windows"** focuses and unminimizes the target XAXA tab window.
+- **Resume Claude Code**: restored panes that previously ran Claude Code surface an inline **Resume** button and wait for shell prompt readiness (OSC 133;A or initial output with a fallback timeout) before sending `claude --continue`.
+
+### Git insights, worktrees & agent review
+
+- Project headers poll branch and upstream counts while Projects is open and focused (reflecting `git switch`, commits, pushes and fetches promptly), and display an uncommitted changes summary badge (`+N −M`).
+- **Read-only diff review & send to agent**: capture an in-memory read-only baseline when an agent starts working, show its `+N −M` delta and a **Review** button when it finishes, and click any diff line to send a line-referenced note directly back to the agent's terminal.
+- **One-step worktree agents**: create a git worktree with an auto-suggested `agent/task-N` branch, launch a plain terminal, Claude Code or Codex with an optional initial prompt, and view linked worktrees indented beneath their parent repository. Removing a worktree warns about open terminals inside it and offers **Close terminals and remove**.
+- **Security**: all git inspection commands run with repository hooks, fsmonitor and clean/smudge filters disabled; review feedback sanitizes control characters from filenames and notes; `tab_window_focus` restricts focus requests strictly to XAXA's own windows.
+
+### UI & polish
+
+- External editor saves now refresh the remote file list immediately, and the local file panel refreshes when the window regains focus.
+- **Import SSH config** and **Known Hosts** are now available in the Command Palette, and Home's "Try the palette" opens the palette directly instead of synthesizing `Ctrl+K`.
+- Improved accessibility (`aria-expanded`, screen-reader announcements for empty search results, keyboard focus rings), `>= 11px` badge typography, responsive narrow-screen Settings tabs, and localized SFTP tab labels across all 10 languages.
+- `zsh` and `pwsh` panes stay in the project folder they opened in (showing the shell integration hint once commands run) instead of moving to Other.
+
 ## [0.9.23]
 
 ### Agent status

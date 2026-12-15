@@ -363,6 +363,12 @@ struct LocalTerm {
 }
 
 impl TermHandle for LocalTerm {
+    fn pid(&self) -> Option<u32> {
+        // Only return the PID while the child has not been reaped (prevents inspecting a reused PID).
+        let alive = self.killer.lock().ok().is_some_and(|k| k.is_some());
+        if alive { self.pid } else { None }
+    }
+
     fn write(&self, data: &[u8]) -> CmdResult<()> {
         let tx = self.write_tx.lock().map_err(|_| "err.term.lock")?;
         let Some(tx) = tx.as_ref() else {

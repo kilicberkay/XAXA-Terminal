@@ -222,7 +222,10 @@
   "settings.animateStatusHelp": "Точка агента, который ждёт вас, пульсирует, а работающего — вращается. Системная настройка уменьшения движения тоже отключает это.",
   "settings.notifyAgent": "Агент ждёт вас",
   "settings.notifyAgentHelp": "Уведомлять, когда ИИ-агент (Claude Code, Codex…) в фоне начинает ждать вашего подтверждения или ответа. Показываются только имена программы и вкладки.",
+  "settings.notifyAgentDone": "Агент завершил работу",
+  "settings.notifyAgentDoneHelp": "Уведомлять, когда ИИ-агент (Claude Code, Codex…) в фоне завершает работу или останавливается с ошибкой. Показываются только имена программы и вкладки.",
   "settings.shortcutNextWaitingAgent": "Следующий ожидающий агент",
   "settings.shortcutAgentJumpBack": "Вернуться от агента",
-  "settings.shortcutShowProjects": "Показать проекты"
+  "settings.shortcutShowProjects": "Показать проекты",
+  "settings.shortcutSwitchPinnedProject": "Перейти к закреплённому проекту 1–9"
 }

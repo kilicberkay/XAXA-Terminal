@@ -140,5 +140,13 @@
   "terminal.agentWaitingMany": {
     "other": "الوكلاء الذين ينتظرونك: {count}"
   },
+  "terminal.agentDone": "انتهى {app} · {tab}",
+  "terminal.agentDoneMany": {
+    "other": "الوكلاء الذين انتهوا: {count}"
+  },
+  "terminal.agentError": "توقف {app} بسبب خطأ · {tab}",
+  "terminal.agentErrorMany": {
+    "other": "الوكلاء الذين لديهم خطأ: {count}"
+  },
   "terminal.agentAnnounce": "{app}، {tab}: {state}"
 }

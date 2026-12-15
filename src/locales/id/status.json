@@ -58,5 +58,12 @@
     "other": "{count} galat"
   },
   "status.nextWaiting": "Ke agen menunggu berikutnya",
-  "status.nextError": "Ke agen galat berikutnya"
+  "status.nextError": "Ke agen galat berikutnya",
+  "status.agentsDone": {
+    "other": "{count} selesai"
+  },
+  "status.nextDone": "Ke agen selesai berikutnya",
+  "status.agentList": "Semua agen",
+  "status.notices": "Notifikasi agen terbaru",
+  "status.noticesClear": "Hapus notifikasi"
 }

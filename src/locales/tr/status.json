@@ -58,5 +58,12 @@
     "other": "{count} hata"
   },
   "status.nextWaiting": "Sıradaki bekleyene git",
-  "status.nextError": "Sıradaki hatalıya git"
+  "status.nextError": "Sıradaki hatalıya git",
+  "status.agentsDone": {
+    "other": "{count} bitti"
+  },
+  "status.nextDone": "Sıradaki bitene git",
+  "status.agentList": "Tüm agent'lar",
+  "status.notices": "Son agent bildirimleri",
+  "status.noticesClear": "Bildirimleri temizle"
 }

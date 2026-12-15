@@ -68,5 +68,14 @@
     "other": "{count} erreurs"
   },
   "status.nextWaiting": "Aller à l'agent en attente suivant",
-  "status.nextError": "Aller à l'agent en erreur suivant"
+  "status.nextError": "Aller à l'agent en erreur suivant",
+  "status.agentsDone": {
+    "one": "{count} terminé",
+    "many": "{count} de terminés",
+    "other": "{count} terminés"
+  },
+  "status.nextDone": "Aller à l'agent terminé suivant",
+  "status.agentList": "Tous les agents",
+  "status.notices": "Notifications récentes des agents",
+  "status.noticesClear": "Effacer les notifications"
 }

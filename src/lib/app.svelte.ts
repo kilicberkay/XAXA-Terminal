@@ -80,6 +80,12 @@ export interface Pane {
   remoteHost?: string | null;
   /** OSC 7 host a WSL shell reported first, taken as its distro's own name (not saved; reset when a new shell opens) */
   cwdHost?: string | null;
+  /**
+   * Whether localCwd is still the shell's folder (not saved; reset when a new shell opens): "reported" the shell reports
+   * its folder; "unsure" a line was submitted in a shell that never reported (zsh, pwsh: it may have run cd); null it
+   * has just opened there
+   */
+  cwdState?: "reported" | "unsure" | null;
   /** Whether output is being recorded to a file */
   logging: boolean;
   /** The recording's file (shown in the badge tooltip) */
@@ -100,6 +106,12 @@ export interface Pane {
   progress?: { state: 1 | 2 | 3 | 4; value: number } | null;
   /** AI agent status (OSC 7501 or fallback signals); never saved with the session */
   agent?: PaneAgent | null;
+  /** Claude Code ran in this local pane when the session was saved: the pane menu offers to resume it (never run by itself) */
+  resumeAgent?: "claude-code" | null;
+  /** Agent notifications are off for this pane (Projects view menu); saved with the session */
+  muted?: boolean;
+  /** Pane had agent activity/completion while not focused; cleared when focused (not saved) */
+  unread?: boolean;
 }
 
 /** Different sources in the same grid: a local shell or another server in any tab */
@@ -299,6 +311,10 @@ export const app = $state({
   sidebarOpen: readStore(SIDEBAR_OPEN_KEY) !== "0",
   sidebarView: (readStore(SIDEBAR_VIEW_KEY) === "projects" ? "projects" : "connections") as SidebarView,
   settingsOpen: false,
+  /** Opened from the palette too; their dialogs are rendered once in App.svelte */
+  paletteOpen: false,
+  sshImportOpen: false,
+  knownHostsOpen: false,
   /** Profile editor: if profile is null, a new session (can be prefilled with draft) */
   // tabId: tab that opened the dialog; the dialog closes when that tab closes (SVE-02)
   editor: null as {
@@ -329,6 +345,8 @@ export const paneActions = new Map<
     /** Terminal text so far (after the output xterm still has queued), replayed when the pane moves to another window */
     text(): Promise<string>;
     recentText?(): string;
+    /** Last N non-empty lines from the active xterm buffer (normal or alternate screen), for live peek */
+    tailLines?(count?: number): string[];
     /** Pastes text as a user paste would (multi-line and risky-paste confirmations, escape sequences removed) */
     paste?(text: string): void;
     /** Takes the terminal's output back after a failed move to another window */
@@ -706,11 +724,19 @@ const shellById = (id: string | null): ShellInfo | null =>
       app.shells.find((x) => x.path === id && !x.args.length) ?? { id, name: id.split(/[\\/]/).pop() || id, path: id, args: [] })
     : null;
 
+const localOpenListeners = new Set<(shell: string | null, cwd: string) => void>();
+/** Subscribe to local folder opens (used by recent projects without circular imports) */
+export function onLocalOpen(fn: (shell: string | null, cwd: string) => void): () => void {
+  localOpenListeners.add(fn);
+  return () => localOpenListeners.delete(fn);
+}
+
 /** "New tab in this folder": a local tab with the given shell (a WSL distro too) opened in the folder */
 export function openLocalIn(shell: string | null, cwd: string): void {
   openLocal(shellById(shell));
   const pane = activeTab()?.panes[0];
   if (pane) pane.localCwd = cwd;
+  for (const fn of localOpenListeners) fn(shell, cwd);
 }
 
 /** Serial port terminal (a device can open in one tab only; a second open errors in the backend) */
@@ -1264,6 +1290,30 @@ export const otherWindows = new SvelteMap<string, { live: boolean; work: number;
 /** Agents waiting in the open tab windows (counted in the main window's Projects badge) */
 export const otherWaiting = (): number => [...otherWindows.values()].reduce((n, w) => n + w.waiting, 0);
 
+/** Registered by tabWindows.svelte.ts so focusing another window also jumps to its waiting agent pane */
+let notifyOtherWindowFocus: ((label: string) => void) | null = null;
+export const setOtherWindowFocusHook = (fn: ((label: string) => void) | null): void => {
+  notifyOtherWindowFocus = fn;
+};
+let lastFocusedOtherWindow: string | null = null;
+
+/**
+ * Unminimizes and focuses the next other window that has a waiting (blocked) agent.
+ * Cycles through windows when more than one has waiting agents. Returns false if none.
+ */
+export function focusOtherWaitingWindow(): boolean {
+  const labels = [...otherWindows.entries()].filter(([, w]) => w.waiting > 0).map(([l]) => l);
+  if (!labels.length) return false;
+  const prev = lastFocusedOtherWindow ? labels.indexOf(lastFocusedOtherWindow) : -1;
+  const target = labels[(prev + 1) % labels.length];
+  lastFocusedOtherWindow = target;
+  api.tabWindowFocus(target).then(
+    () => notifyOtherWindowFocus?.(target),
+    () => toast(tr("session.agentWaitingElsewhere")),
+  );
+  return true;
+}
+
 /** What closing this window would end: live sessions and pending work (transfers, edits) */
 export const closeCost = (): { live: boolean; work: number } => ({ live: hasLiveTabs(app.tabs), work: pendingWork(null) });
 
@@ -1317,6 +1367,7 @@ export function closeTab(id: string, remember = true): void {
   if (leavingTabs.has(id)) return;
   const tab = removeTab(id);
   if (!tab) return;
+  for (const p of tab.panes) cancelPaneCommand(p.id);
   tabErrorToasts.delete(id);
   if (remember) rememberClosed(tab);
   if (remember && (tabReq(tab) || tab.telnet || tab.serial))
@@ -1550,6 +1601,148 @@ export async function adoptTab({ tab: src, connections }: MovedTab): Promise<(sc
   };
 }
 
+// ---- Moving panes between tabs of this window (Projects view) ----
+
+/**
+ * Where a dropped pane goes: right after `after`, the grid growing beside it (row) or below it (col).
+ * shortcut: a grid is one ordered list, so in a full 2x2+ grid "below" is the next cell; add cell targets if that confuses.
+ */
+export interface PaneDrop {
+  after: Pane;
+  dir: "row" | "col";
+}
+
+/** A pane that can move to another tab with its shell running: a running local shell */
+export const movablePane = (tab: Tab, pane: Pane): boolean => isLocalPane(tab, pane) && !!pane.termId && !pane.exited;
+
+/** Puts the pane right after `after` in the tab's order */
+function placeAfter(tab: Tab, pane: Pane, after: Pane): void {
+  const i = tab.panes.indexOf(pane);
+  if (i < 0 || !tab.panes.includes(after) || pane === after) return;
+  tab.panes.splice(i, 1);
+  tab.panes.splice(tab.panes.indexOf(after) + 1, 0, pane);
+}
+
+/** Panes whose output is being taken over: a second move of the same pane waits for the first */
+const movingPanes = new Set<string>();
+
+/**
+ * Moves a live pane to another tab of this window (to: null, a new tab) without ending its shell: the destination takes
+ * the terminal over like a tab moved from another window (its text first, then what was printed meanwhile). The grid
+ * grows like a split; the source tab closes with its last pane. Returns the destination tab, undefined if nothing moved.
+ */
+export async function movePaneToTab(pane: Pane, from: Tab, to: Tab | null, at?: PaneDrop): Promise<Tab | undefined> {
+  if (to === from) {
+    if (at) placeAfter(from, pane, at.after);
+    revealPane(from, pane);
+    return from;
+  }
+  if (!movablePane(from, pane) || (to && to.kind !== "local") || movingPanes.has(pane.id)) return;
+  const full = (): boolean => !!to && to.panes.length >= MAX_PANES;
+  if (full()) return void toast(tr("session.maxPanes", { max: MAX_PANES }));
+  const termId = pane.termId!;
+  const out = new AdoptedOutput();
+  movingPanes.add(pane.id);
+  let text: string;
+  try {
+    out.gen = await api.termAttach(termId, out.push);
+    text = (await paneActions.get(pane.id)?.text()) ?? "";
+  } catch {
+    // Ended meanwhile: its exit shows where it is
+    return;
+  } finally {
+    movingPanes.delete(pane.id);
+  }
+  // The pane or the destination went away (or filled up) meanwhile: the pane stays and gets its output back
+  if (!from.panes.includes(pane) || (to && !app.tabs.includes(to)) || full()) {
+    await paneActions.get(pane.id)?.reattach();
+    return;
+  }
+  // A new id, like a tab from another window: the old TerminalPane forgets its own when it goes
+  const moved: Pane = { ...$state.snapshot(pane), id: uid() };
+  // On the tab's shell: a tab with another shell gets it as the pane's own source
+  if (!moved.source && to && to.shell !== from.shell) moved.source = localSource(shellById(from.shell));
+  adopted.set(moved.id, out);
+  out.snapshot(text);
+  movedTerms.add(termId);
+  const records = agentRecords.get(pane.id);
+  if (records) agentRecords.set(moved.id, records);
+  let dest = to;
+  if (!dest) {
+    openLocal(shellById(paneShell(from, pane)));
+    dest = activeTab()!;
+    dest.panes = [moved];
+  } else {
+    const k = at ? dest.panes.indexOf(at.after) : -1;
+    const i = k >= 0 ? k + 1 : Math.min(dest.panes.length, capacity(dest.layout));
+    grow(dest, at?.dir);
+    dest.panes.splice(i, 0, moved);
+  }
+  if (from.panes.length <= 1) closeTab(from.id, false);
+  else closePane(from, pane.id);
+  dest.zoomed = null;
+  revealPane(dest, dest.panes.find((p) => p.id === moved.id)!);
+  return dest;
+}
+
+/**
+ * A new terminal in the folder (Projects view): in the tab while it has room (right after `at`, else like a split),
+ * else in a new tab. command is typed into its shell once it opens.
+ */
+export function openTerminalIn(
+  tab: Tab | undefined,
+  shell: string | null,
+  cwd: string,
+  { at, command }: { at?: PaneDrop; command?: string } = {},
+): void {
+  let pane: Pane | undefined;
+  if (tab && tab.panes.length < MAX_PANES) {
+    const same = tab.kind === "local" && tab.shell === shell;
+    pane = splitPane(tab, at?.dir, { localCwd: cwd, ...(same ? {} : { source: localSource(shellById(shell)) }) });
+  }
+  if (tab && pane) {
+    if (at) placeAfter(tab, pane, at.after);
+    jumpToPane(tab, pane);
+  } else {
+    openLocalIn(shell, cwd);
+    pane = activeTab()?.panes[0];
+  }
+  if (pane && command) queuePaneCommand(pane, command);
+}
+
+/**
+ * Opens a new local tab with a saved grid layout and optional per-pane startup commands (Project Recipes).
+ * Commands are only queued when passed; callers must obtain explicit user confirmation before passing commands.
+ */
+export function openProjectLayout(
+  shell: string | null,
+  cwd: string,
+  layout: Layout,
+  panes: { cwd?: string; command?: string }[],
+): Tab | undefined {
+  const safeLayout = validLayout(layout) ?? { cols: 1, rows: 1 };
+  openLocalIn(shell, cwd);
+  const tab = activeTab();
+  if (!tab) return undefined;
+  const count = Math.max(1, Math.min(MAX_PANES, panes.length || capacity(safeLayout)));
+  tab.layout = { ...safeLayout };
+  tab.sizes = null;
+  tab.zoomed = null;
+  const first = tab.panes[0];
+  if (first) {
+    if (panes[0]?.cwd) first.localCwd = panes[0].cwd;
+    if (panes[0]?.command) queuePaneCommand(first, panes[0].command);
+  }
+  for (let i = 1; i < count; i++) {
+    const spec = panes[i];
+    const p = addPane(tab, i, { localCwd: spec?.cwd || cwd });
+    if (spec?.command) queuePaneCommand(p, spec.command);
+  }
+  if (first) tab.focusedPane = first.id;
+  syncTitle(tab);
+  return tab;
+}
+
 /** An empty name gives the tab its automatic name back (the program's title or the name it was opened with) */
 export function renameTab(id: string, title: string): void {
   const clean = title.trim().slice(0, 200);
@@ -1630,6 +1823,14 @@ export const isProdPane = (tab: Tab, pane: Pane): boolean => paneColor(tab, pane
 export function setTabBell(tab: Tab, on: boolean): void {
   tab.bell = on;
 }
+
+/** Mute or unmute notifications for a single pane (saved with the session) */
+export function setPaneMuted(pane: Pane, muted: boolean): void {
+  pane.muted = muted ? true : undefined;
+}
+
+/** Whether notifications are muted for this pane (either per-pane or legacy tab-level mute) */
+export const isPaneMuted = (tab: Tab, pane?: Pane): boolean => !!(pane?.muted || tab.muted);
 
 // Desktop tab state changes go through here: a component mutating its `tab` prop in place
 // triggers Svelte's ownership_invalid_mutation warning.
@@ -1817,20 +2018,25 @@ export function splitPane(tab: Tab, orientation?: "row" | "col", init: Partial<P
   if (!init.source && !init.connecting && from?.localCwd && isLocalPane(tab, from))
     init = { ...(from.source ? { source: $state.snapshot(from.source) } : {}), localCwd: from.localCwd, ...init };
   if (!canSplit(tab, !!init.source || !!init.connecting)) return;
-  const l = tab.layout;
-  const at = Math.min(n, capacity(l));
-  if (n >= capacity(l)) {
-    const dir = orientation ?? (l.cols === 1 && l.rows > 1 ? "col" : "row");
-    if (dir === "row" && l.rows === 1 && l.cols < MAX_LINE) tab.layout = { cols: l.cols + 1, rows: 1 };
-    else if (dir === "col" && l.cols === 1 && l.rows < MAX_LINE) tab.layout = { cols: 1, rows: l.rows + 1 };
-    else tab.layout = gridFor(n + 1);
-    tab.sizes = null;
-  }
+  const at = Math.min(n, capacity(tab.layout));
+  grow(tab, orientation);
   const p = addPane(tab, at, init);
   tab.focusedPane = p.id;
   tab.zoomed = null;
   syncTitle(tab);
   return p;
+}
+
+/** Makes room for one more pane: a full grid grows in the requested direction; with no room there, moves to a larger grid */
+function grow(tab: Tab, orientation?: "row" | "col"): void {
+  const l = tab.layout;
+  const n = tab.panes.length;
+  if (n < capacity(l)) return;
+  const dir = orientation ?? (l.cols === 1 && l.rows > 1 ? "col" : "row");
+  if (dir === "row" && l.rows === 1 && l.cols < MAX_LINE) tab.layout = { cols: l.cols + 1, rows: 1 };
+  else if (dir === "col" && l.cols === 1 && l.rows < MAX_LINE) tab.layout = { cols: 1, rows: l.rows + 1 };
+  else tab.layout = gridFor(n + 1);
+  tab.sizes = null;
 }
 
 /**
@@ -1907,6 +2113,7 @@ export async function requestClosePane(tab: Tab, paneId: string): Promise<void> 
 
 export function closePane(tab: Tab, paneId: string): void {
   if (tab.panes.length <= 1) return closeTab(tab.id);
+  cancelPaneCommand(paneId);
   app.focusSeq++;
   const conn = paneConn(tab.panes.find((p) => p.id === paneId));
   tab.panes = tab.panes.filter((p) => p.id !== paneId);
@@ -1954,6 +2161,7 @@ export function resizePanes(tab: Tab, axis: "cols" | "rows", index: number, delt
 // State changes live here so components don't mutate props directly
 export const focusPane = (tab: Tab, pane: Pane): void => {
   tab.focusedPane = pane.id;
+  if (pane.unread) pane.unread = false;
   syncTitle(tab);
 };
 /**
@@ -1973,16 +2181,19 @@ export function focusNextAgent(state: AgentState): boolean {
     jumpToPane(tab, pane);
     return true;
   }
-  // shortcut: no permission to raise another window, so the user is told where it waits; add window focus if one is granted
-  if (state === "blocked" && otherWaiting()) toast(tr("session.agentWaitingElsewhere"));
+  if (state === "blocked" && otherWaiting()) return focusOtherWaitingWindow();
   return false;
 }
 
-/** Shows the pane like an agent jump: Ctrl+Shift+Backspace returns to where it started */
-export function jumpToPane(tab: Tab, pane: Pane): void {
+/**
+ * Shows the pane like an agent jump: Ctrl+Shift+Backspace returns to where it started. zoom (Projects view): true shows
+ * the pane alone when its tab shows more than one, false shows the whole tab; without it the zoom is left as it is.
+ */
+export function jumpToPane(tab: Tab, pane: Pane, zoom?: boolean): void {
   const cur = activeTab();
   if (cur && (cur !== tab || cur.focusedPane !== pane.id)) jumpedFrom = { tabId: cur.id, paneId: cur.focusedPane };
   revealPane(tab, pane);
+  if (zoom !== undefined) tab.zoomed = zoom && visibleCount(tab) > 1 ? pane.id : null;
 }
 
 /** Opens the sidebar on the Projects view and moves focus to its filter */
@@ -2013,6 +2224,7 @@ export function jumpBack(): boolean {
 export function revealPane(tab: Tab, pane: Pane): void {
   app.activeId = tab.id;
   showPane(tab, pane);
+  if (pane.unread) pane.unread = false;
   app.focusSeq++;
 }
 /** vertical: one row up/down in the grid (skips by the column count); in the main-pane layout it walks in order */
@@ -2024,13 +2236,94 @@ export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): vo
   const i = tab.panes.findIndex((p) => p.id === tab.focusedPane);
   const next = i < 0 ? 0 : (((i + step) % n) + n) % n;
   tab.focusedPane = tab.panes[next].id;
+  if (tab.panes[next].unread) tab.panes[next].unread = false;
   syncTitle(tab);
 }
 const earlyTermExits = new Map<string, number | null>();
+/** Fallback wait (ms) before writing a queued command if the shell sends neither OSC 133;A nor initial output */
+export const COMMAND_READY_FALLBACK_MS = 1200;
+/** Short settle delay (ms) after first non-prompt output so a prompt/OSC 133;A right after a banner can land first */
+export const COMMAND_OUTPUT_SETTLE_MS = 150;
+
+interface PendingCommand {
+  command: string;
+  termId: string | null;
+  timer: ReturnType<typeof setTimeout> | null;
+  onError?: (err: unknown) => void;
+}
+/** Pane id → a command waiting for the shell's first prompt (OSC 133;A) or initial output before being written */
+const pendingCommands = new Map<string, PendingCommand>();
+/** Panes whose shell has already signalled prompt readiness or initial output */
+const paneShellReady = new Set<string>();
+
+function flushPaneCommand(paneId: string): void {
+  const entry = pendingCommands.get(paneId);
+  if (!entry || !entry.termId) return;
+  if (entry.timer !== null) clearTimeout(entry.timer);
+  pendingCommands.delete(paneId);
+  api.termWrite(entry.termId, `${entry.command}\r`).catch((e) => entry.onError?.(e));
+}
+
+function schedulePaneCommand(paneId: string, delayMs: number): void {
+  const entry = pendingCommands.get(paneId);
+  if (!entry || !entry.termId) return;
+  if (entry.timer !== null) clearTimeout(entry.timer);
+  entry.timer = setTimeout(() => flushPaneCommand(paneId), delayMs);
+}
+
+/**
+ * Queues a command to be written to the pane's shell once it reports prompt readiness (OSC 133;A) or initial output,
+ * with a short fallback timeout. If the shell is already ready, writes immediately.
+ */
+export function queuePaneCommand(pane: Pane, command: string, onError?: (err: unknown) => void): void {
+  const termId = pane.termId ?? null;
+  if (termId && paneShellReady.has(pane.id)) {
+    api.termWrite(termId, `${command}\r`).catch((e) => onError?.(e));
+    return;
+  }
+  const prev = pendingCommands.get(pane.id);
+  if (prev?.timer != null) clearTimeout(prev.timer);
+  pendingCommands.set(pane.id, { command, termId, timer: null, onError });
+  if (termId) schedulePaneCommand(pane.id, COMMAND_READY_FALLBACK_MS);
+}
+
+/** Signals that a pane's shell reached a prompt (OSC 133;A) or emitted initial output, flushing any queued command. */
+export function notifyPaneReady(pane: Pane, kind: "prompt" | "output" = "prompt"): void {
+  if (kind === "prompt") {
+    paneShellReady.add(pane.id);
+    const entry = pendingCommands.get(pane.id);
+    if (entry) {
+      if (!entry.termId && pane.termId) entry.termId = pane.termId;
+      if (entry.termId) flushPaneCommand(pane.id);
+    }
+    return;
+  }
+  if (paneShellReady.has(pane.id)) return;
+  paneShellReady.add(pane.id);
+  const entry = pendingCommands.get(pane.id);
+  if (entry) {
+    if (!entry.termId && pane.termId) entry.termId = pane.termId;
+    if (entry.termId) schedulePaneCommand(pane.id, COMMAND_OUTPUT_SETTLE_MS);
+  }
+}
+
+/** Cancels any queued command and clears readiness state for a closed/reset pane. */
+export function cancelPaneCommand(paneId: string): void {
+  const entry = pendingCommands.get(paneId);
+  if (entry?.timer != null) clearTimeout(entry.timer);
+  pendingCommands.delete(paneId);
+  paneShellReady.delete(paneId);
+}
 
 /** autoLogging: the backend already records this shell (the profile's "Log sessions automatically") */
 export const setPaneTerm = (pane: Pane, termId: string, autoLogging = false): void => {
   pane.termId = termId;
+  const entry = pendingCommands.get(pane.id);
+  if (entry) {
+    entry.termId = termId;
+    if (paneShellReady.has(pane.id)) flushPaneCommand(pane.id);
+    else schedulePaneCommand(pane.id, COMMAND_READY_FALLBACK_MS);
+  }
   if (autoLogging) Object.assign(pane, { logging: true, logPath: null, logId: null });
   if (earlyTermExits.has(termId)) {
     const code = earlyTermExits.get(termId) ?? null;
@@ -2098,6 +2391,7 @@ export function cdFocusedPane(tab: Tab, path: string): void {
 }
 
 export function markExited(p: Pane, code: number | null): void {
+  cancelPaneCommand(p.id);
   p.termId = null;
   p.exited = true;
   p.exitCode = code;
@@ -2109,6 +2403,21 @@ export function markExited(p: Pane, code: number | null): void {
 // ---- Agent status: OSC 7501 records per pane, not reactive and never saved; pane.agent is derived from them ----
 
 const agentRecords = new Map<string, StatusRecords>();
+type AgentTransitionHook = (pane: Pane, prev: AgentState | null, next: AgentState | null) => void;
+const agentTransitionHooks = new Set<AgentTransitionHook>();
+const agentForgetHooks = new Set<(paneId: string) => void>();
+
+/** Subscribes to pane agent state transitions (e.g. for read-only review snapshots) */
+export function onAgentTransition(fn: AgentTransitionHook): () => void {
+  agentTransitionHooks.add(fn);
+  return () => agentTransitionHooks.delete(fn);
+}
+
+/** Subscribes to pane agent cleanup when a pane's terminal is disposed */
+export function onAgentForget(fn: (paneId: string) => void): () => void {
+  agentForgetHooks.add(fn);
+  return () => agentForgetHooks.delete(fn);
+}
 
 /** Writes pane.agent only when what is shown changes: programs repeat the same report many times a second */
 function setAgent(pane: Pane, next: PaneAgent | null): boolean {
@@ -2117,6 +2426,19 @@ function setAgent(pane: Pane, next: PaneAgent | null): boolean {
     a.state === b.state && a.app === b.app && a.kind === b.kind && a.msg === b.msg && a.source === b.source;
   if (prev === next || (prev && next && same(prev, next))) return false;
   pane.agent = prev && next && prev.state === next.state ? { ...next, since: prev.since } : next;
+  if (next && next.state !== "idle" && next.state !== prev?.state) {
+    const cur = activeTab();
+    const focused =
+      cur?.panes.some((p) => p.id === pane.id) &&
+      cur.focusedPane === pane.id &&
+      (typeof document === "undefined" || document.hasFocus());
+    if (!focused) pane.unread = true;
+  }
+  const prevState = prev?.state ?? null;
+  const nextState = pane.agent?.state ?? null;
+  if (prevState !== nextState) {
+    for (const fn of agentTransitionHooks) fn(pane, prevState, nextState);
+  }
   return true;
 }
 
@@ -2152,7 +2474,7 @@ export function markAgentSeen(pane: Pane): void {
   if (pane.agent.source === "command") pane.agent = null;
   const records = agentRecords.get(pane.id);
   if (!records) return;
-  idleRecords(records, ["done", "error"]);
+  idleRecords(records, ["done", "error"], true);
   syncAgent(pane);
 }
 
@@ -2163,9 +2485,13 @@ export function setCommandResult(pane: Pane, exitCode: number | null): void {
 }
 
 /** The pane's terminal is gone */
-export const forgetAgent = (paneId: string): void => void agentRecords.delete(paneId);
+export const forgetAgent = (paneId: string): void => {
+  agentRecords.delete(paneId);
+  for (const fn of agentForgetHooks) fn(paneId);
+};
 
 function resetPane(p: Pane): void {
+  cancelPaneCommand(p.id);
   // Recording is stopped when the old shell closes (TerminalPane)
   p.logging = false;
   p.termId = null;
@@ -3710,6 +4036,10 @@ interface SavedTab {
   paneNames?: (string | null)[];
   /** Local panes' last folders (in order; null: unknown or not a local pane); never a remote path */
   cwds?: (string | null)[];
+  /** Local panes with a folder where Claude Code ran (in order; null: none); only this marker, no agent state or text */
+  resume?: ("claude-code" | null)[];
+  /** Per-pane muted flags (in order; stored only when at least one pane is muted) */
+  muted?: boolean[];
 }
 type SavedSource = { kind: "local"; shell: string | null } | { kind: "ssh" | "telnet"; profileId: string };
 
@@ -3740,6 +4070,7 @@ function snapshot(panes?: string[][]): SavedSession {
     panes?.push(t.panes.map((p) => p.id));
     if (id === app.activeId) out.active = out.tabs.length;
     const cwds = t.panes.map((p) => (isLocalPane(t, p) && p.localCwd) || null);
+    const resume = t.panes.map((p, k) => (cwds[k] && (p.agent?.app === "claude-code" || p.resumeAgent) ? "claude-code" : null));
     out.tabs.push({
       kind: t.kind,
       shell: t.kind === "local" ? t.shell : null,
@@ -3760,6 +4091,8 @@ function snapshot(panes?: string[][]): SavedSession {
       ...(t.color ? { color: t.color } : {}),
       ...(t.panes.some((p) => p.name) ? { paneNames: t.panes.map((p) => p.name ?? null) } : {}),
       ...(cwds.some((c) => c) ? { cwds } : {}),
+      ...(resume.some((r) => r) ? { resume } : {}),
+      ...(t.panes.some((p) => p.muted) ? { muted: t.panes.map((p) => !!p.muted) } : {}),
     });
   }
   return out;
@@ -3814,6 +4147,8 @@ $effect.root(() => {
   $effect(() => {
     const t = activeTab();
     if (t?.bell) t.bell = false;
+    const p = t ? focusedPane(t) : undefined;
+    if (p?.unread) p.unread = false;
   });
   // The sidebar's visibility and view survive a restart (tab windows have no sidebar)
   $effect(() => {
@@ -3822,15 +4157,22 @@ $effect.root(() => {
     writeStore(SIDEBAR_VIEW_KEY, app.sidebarView);
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let last = "";
   $effect(() => {
-    clearTimeout(timer);
     if (!settings.restoreTabs) {
+      clearTimeout(timer);
       pendingSave = null;
+      last = "";
       writeStore(SESSION_KEY, null);
       return;
     }
     if (!session.restored) return;
-    pendingSave = JSON.stringify(snapshot());
+    // Agent states change often and re-run this (the resume marker reads them): only a change of the record is written
+    const next = JSON.stringify(snapshot());
+    if (next === last) return;
+    last = next;
+    clearTimeout(timer);
+    pendingSave = next;
     timer = setTimeout(flushSession, 500);
   });
 });
@@ -3949,8 +4291,15 @@ async function openSavedTabs(
           const c = typeof cwds[k] === "string" ? localCwd(cwds[k]) : null;
           if (c && !p.connecting && isLocalPane(tab, p)) p.localCwd = c;
         });
+      const resume: unknown = s.resume;
+      if (Array.isArray(resume))
+        tab.panes.forEach((p, k) => {
+          if (resume[k] === "claude-code" && p.localCwd) p.resumeAgent = "claude-code";
+        });
       const names: unknown = s.paneNames;
       if (Array.isArray(names)) tab.panes.forEach((p, k) => typeof names[k] === "string" && renamePane(p, names[k]));
+      const muted: unknown = s.muted;
+      if (Array.isArray(muted)) tab.panes.forEach((p, k) => { if (muted[k] === true) p.muted = true; });
     }
     const lines = opts?.output?.[i];
     if (Array.isArray(lines)) tab.panes.forEach((p, k) => {
