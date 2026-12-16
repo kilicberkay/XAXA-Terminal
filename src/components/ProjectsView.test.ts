@@ -314,6 +314,8 @@ describe("Tab tree", () => {
     expect(header.textContent).not.toContain("2 panes");
     await fireEvent.keyDown(header, { key: "ArrowLeft" });
     expect(header.querySelector("[data-agent-state]")?.getAttribute("data-agent-state")).toBe("working");
+    // Collapsed, the header dot spins in place of the hidden agent row
+    expect(header.querySelector("svg")?.classList.contains("spin")).toBe(true);
     expect(header.textContent).toContain("2 panes");
   });
 
@@ -793,6 +795,7 @@ describe("Projects as workspaces", () => {
     await fireEvent.keyDown(header("app"), { key: "ArrowLeft" });
     expect(counts()?.textContent).toBe("2 working · 1 waiting");
     expect(counts()?.classList.contains("sr-only")).toBe(false);
+    expect(counts()?.classList.contains("truncate")).toBe(false);
     first.unmount();
     localStorage.setItem("xaxa.sidebarWidth", "200");
     await show(own);

@@ -744,7 +744,8 @@
       onkeydown={(e) => headerKey(e, g, expanded, expandable)}
     >
       {#if rolled}
-        <StatusDot state={rolled} animate={false} />
+        <!-- Open, the agent rows below carry the motion; collapsed, this dot stands in for them -->
+        <StatusDot state={rolled} animate={!expanded} />
       {:else if projColor}
         <span class="size-2 shrink-0 rounded-full {COLOR_CLASS[projColor]}" data-project-color={projColor} aria-hidden="true"></span>
       {:else}
@@ -786,8 +787,8 @@
       {#if !expanded}
         {@const counts = agentCounts(g)}
         {#if counts}
-          <!-- Narrow: read out only -->
-          <span class="ms-auto min-w-0 shrink-[2] truncate text-xs tabular-nums text-muted {narrow ? 'sr-only' : ''}" data-agent-counts>{counts}</span>
+          <!-- Narrow: read out only. Never truncated mid-word: the name, branch and changes shrink first -->
+          <span class="ms-auto shrink-0 whitespace-nowrap text-xs tabular-nums text-muted {narrow ? 'sr-only' : ''}" data-agent-counts>{counts}</span>
         {/if}
         <span class="{counts && !narrow ? 'ms-1.5' : 'ms-auto'} shrink-0 text-xs tabular-nums text-muted" title={t("sidebar.paneCount", { count: g.rows.length })}>
           <span aria-hidden="true">{g.rows.length}</span>
