@@ -34,7 +34,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 
 - **Your infrastructure stays on your machine.** No account, no cloud sync, no backend, no analytics. Profiles, secrets, known hosts and snippets live in one local vault file encrypted with Argon2id and XChaCha20-Poly1305.
 - **Every protocol in one window.** SSH, SFTP, FTP/FTPS/FTPES, S3, WebDAV, VNC, RDP, Telnet, serial ports and local shells, with a terminal, a dual-pane file manager, remote desktop tabs and a tunnel manager side by side.
-- **Small and native.** A Rust backend on the system WebView instead of a bundled browser: the 0.9.25 Windows installer is 6.2 MiB, the macOS disk images 7.1–7.7 MiB and the `.deb`/`.rpm` packages 8.7 MiB.
+- **Small and native.** A Rust backend on the system WebView instead of a bundled browser: the 0.9.26 Windows installer is 6.3 MiB, the macOS disk images 7.2–7.8 MiB and the `.deb`/`.rpm` packages 8.9 MiB.
 - **Bring your sessions with you.** Import hosts from `~/.ssh/config`, MobaXterm, PuTTY / KiTTY, WinSCP and FileZilla.
 
 ## Tour
@@ -42,12 +42,12 @@ built with Tauri 2 (Rust) and Svelte 5.
 <table>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/projects-agents-dark.png"><img alt="Projects sidebar grouping local terminals by git repository: api-gateway on main 2 ahead and 1 behind with 3 changed files +46 −9, a nested auth-fix worktree with a +28 −4 Review badge, a collapsed web-app header counting 1 working agent, pinned Alt+1 and Alt+2 badges and a :3000 port chip; the open project menu lists New terminal in api-gateway (Ctrl+Enter), Next waiting agent in project, Copy path, Show in file manager and Close project terminals, and the terminal header shows api-gateway on main" src="docs/screenshots/projects-agents-dark.png"></a>
-      <p align="center"><b>Projects as workspaces</b> with git status, worktrees and project actions</p>
+      <a href="docs/screenshots/projects-agents-dark.png"><img alt="Projects sidebar grouping local terminals by git repository with two-line project headers and Waiting/Working/Error/Done filter pills: api-gateway pinned at Alt+1 on main 2 ahead and 1 behind with 3 changed files +46 −9, a 2× concurrent-agent badge and a :3000 port chip, a nested auth-fix worktree with a +28 −4 Review sub-row and dismiss button, and a collapsed web-app header showing 1 working · 1 done on feature/login; the open project menu lists New terminal in api-gateway (Ctrl+Enter), Next waiting agent in project, Copy path, Show in file manager, Show changes, New worktree and Close project terminals, and the terminal header shows api-gateway on main" src="docs/screenshots/projects-agents-dark.png"></a>
+      <p align="center"><b>Projects as workspaces</b> with two-line git headers, worktrees and project actions</p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/agent-cockpit-dark.png"><img alt="Agent Cockpit drawer listing Claude Code and Codex agents across api-gateway, auth-fix and web-app with their state, branch, uncommitted changes and elapsed time, alongside a Space-triggered Live Peek popover showing the last lines of the waiting agent's terminal without switching tabs" src="docs/screenshots/agent-cockpit-dark.png"></a>
-      <p align="center"><b>Agent Cockpit & Live Peek</b> across all projects</p>
+      <a href="docs/screenshots/agent-cockpit-dark.png"><img alt="Agent Cockpit drawer with Waiting, Working and Done filter pills listing Claude Code and Codex agents across api-gateway, auth-fix and web-app with their state, branch, clickable review diff counts and elapsed time, alongside a Space-triggered Live Peek popover showing the last lines of the waiting agent's terminal with an inline quick-reply input without switching tabs" src="docs/screenshots/agent-cockpit-dark.png"></a>
+      <p align="center"><b>Agent Cockpit & Live Peek</b> with inline quick reply across all projects</p>
     </td>
   </tr>
   <tr>
