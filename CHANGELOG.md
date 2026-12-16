@@ -14,6 +14,17 @@ All notable changes to XAXA Terminal are documented in this file.
 - A pinned or recent project whose folder no longer exists is marked "Folder not found" with a button to unpin it or remove it from recent.
 - Closed pinned and recent project rows are no longer dimmed as a whole; only the name is muted, for better contrast.
 
+### Projects: opening folders
+
+- **WSL folders open in their distro**: a folder picked with **Open folder…** (or dropped) under `\\wsl.localhost\<distro>`, `\\wsl$\<distro>` or a drive letter mapped to them opens in that distro's shell at its Linux path instead of silently falling back to the home folder. With a WSL default shell, a Windows drive folder opens under `/mnt/<drive>`. An undetected distro shows an error instead of opening.
+- A terminal whose requested folder can't be opened still starts in the home folder, and now says so in a toast.
+- **Open folder…** is always available as an icon next to the Agent Cockpit button in the Projects filter row, in the command palette (**Open folder as project…**), and by dropping folders from the file manager onto the Projects view.
+- The command palette also lists recent projects.
+- Recent projects no longer get a duplicate entry for a folder opened in the default WSL shell; existing duplicates are merged on start.
+- **Enable folder reporting** for local terminals whose folder is unknown (fish before 4.0, zsh): from the row's menu or the hint below the list, it types the folder-reporting hook into that terminal on request only, never into a running agent.
+- Other groups with the same name (two `Ubuntu` tabs) show their tab's position.
+- `Ctrl+Enter` on a project row opens a new terminal in it; the project menu starts with the same **New terminal in …** action as its **+** button.
+
 ### Fixed
 
 - Pinned projects, recent projects, project recipes and project colors now stay in sync across tab windows; a change made in one window no longer drops an entry added in another.
