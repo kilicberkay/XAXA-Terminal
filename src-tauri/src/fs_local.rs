@@ -564,6 +564,17 @@ fn reveal_args(path: &str) -> CmdResult<(&'static str, RevealArgs)> {
     reveal_command(p)
 }
 
+/// The host path of a folder a shell reported (untrusted, OSC 7): a plain absolute local path, a WSL one of a detected
+/// distro through `\\wsl.localhost\<distro>\…` (no UNC, device, relative or `..` path; same rules as git_head).
+fn reported_folder(path: &str, distro: Option<&str>) -> CmdResult<String> {
+    if let Some(d) = distro {
+        crate::local::wsl_exe(d).ok_or("err.fs.notFound")?;
+    }
+    crate::git::host_path(path, distro)
+        .map(|p| p.to_string_lossy().into_owned())
+        .ok_or_else(|| "err.fs.invalidPath".into())
+}
+
 pub fn fs_reveal(path: String) -> CmdResult<()> {
     let (program, args) = reveal_args(&path)?;
     let mut cmd = std::process::Command::new(program);
@@ -687,6 +698,12 @@ pub mod cmd {
     #[tauri::command]
     pub async fn fs_reveal(path: String) -> CmdResult<()> {
         blocking(move || super::fs_reveal(path)).await
+    }
+
+    /// A project folder (reported by its shell; `distro`: its WSL distro) in the OS file manager
+    #[tauri::command]
+    pub async fn folder_reveal(path: String, distro: Option<String>) -> CmdResult<()> {
+        blocking(move || super::fs_reveal(super::reported_folder(&path, distro.as_deref())?)).await
     }
 }
 
@@ -944,6 +961,32 @@ mod tests {
         assert_eq!(
             entry(&e, "line\nbreak").path,
             p.join("line\nbreak").display().to_string()
+        );
+    }
+
+    #[test]
+    fn reported_folder_takes_only_plain_local_paths() {
+        assert_eq!(
+            reported_folder("relative/x", None),
+            Err("err.fs.invalidPath".into())
+        );
+        assert_eq!(
+            reported_folder(r"\\host\share", None),
+            Err("err.fs.invalidPath".into())
+        );
+        assert_eq!(
+            reported_folder("//host/share", None),
+            Err("err.fs.invalidPath".into())
+        );
+        // A distro that was not detected is never turned into a \\wsl.localhost path
+        assert_eq!(
+            reported_folder("/home/user", Some("NoSuchDistro")),
+            Err("err.fs.notFound".into())
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            reported_folder("/home/user/app", None).as_deref(),
+            Ok("/home/user/app")
         );
     }
 

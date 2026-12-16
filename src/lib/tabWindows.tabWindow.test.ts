@@ -48,4 +48,16 @@ describe("tab window state", () => {
     expect(states().length).toBe(before + 1);
     expect(states().at(-1)).toEqual(["main", 1]);
   });
+
+  it("reports its open projects, one per folder, so the main window can list them", async () => {
+    a.io.handlers.git_head = () => null;
+    a.openLocal(null);
+    a.app.tabs[0].panes[0].localCwd = "/home/user/app";
+    a.openLocal(null);
+    a.app.tabs[1].panes[0].localCwd = "/home/user/app";
+    a.flushSync();
+    await settle();
+    const last = sent.filter((c) => c.event === "tab-window-state").at(-1);
+    expect(last?.payload.projects).toEqual([{ key: "\n/home/user/app", name: "app" }]);
+  });
 });

@@ -33,7 +33,7 @@ vi.mock("../lib/app.svelte", async (orig) => ({
 import { flushSync } from "svelte";
 import { handleAgentStateChange, resetAgentReviews } from "../lib/agentReview.svelte";
 import type { AgentState, BlockedKind } from "../lib/agentStatus";
-import { app, notifyPaneReady, otherWindows, paneActions, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
+import { app, forgetLocalCwd, missingFolders, notifyPaneReady, otherWindows, paneActions, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
 import { isRtl, loadLocale } from "../lib/i18n.svelte";
 import { resetPorts } from "../lib/ports.svelte";
 import { resetHeads, resetProjectColors } from "../lib/projects.svelte";
@@ -92,6 +92,7 @@ beforeEach(() => {
   focusOtherWaitingWindow.mockClear();
   movePaneToTab.mockClear();
   otherWindows.clear();
+  missingFolders.clear();
   mockApi({ profiles_list: () => [], ssh_config_hosts: () => [] });
   Object.assign(app, {
     profiles: [],
@@ -589,7 +590,10 @@ describe("Projects as workspaces", () => {
       "Mute notifications",
       "Color label",
       "Pin project",
+      "Copy path",
+      "Show in file manager",
       "Save layout as recipe…",
+      "Close project terminals",
     ]);
     await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Start Claude Code" }));
     const opened = app.tabs[0].panes[1];
@@ -624,7 +628,7 @@ describe("Projects as workspaces", () => {
     await show(own, mixed);
     const row = (label: string) => within(tree()).getByRole("button", { name: label });
     await fireEvent.contextMenu(row("mixed #1"));
-    expect(menuItems()).toEqual(["Show", "Show only this", "Move to project tab", "Move to new tab", "Mute notifications"]);
+    expect(menuItems()).toEqual(["Show", "Show only this", "Move to project tab", "Move to project", "Move to new tab", "Mute notifications"]);
     await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Move to project tab" }));
     expect(movePaneToTab).toHaveBeenLastCalledWith(app.tabs[1].panes[0], app.tabs[1], app.tabs[0]);
     await fireEvent.keyDown(row("mixed #1"), { key: "ContextMenu" });
@@ -633,12 +637,128 @@ describe("Projects as workspaces", () => {
     await fireEvent.keyDown(row("mixed #1"), { key: "F10", shiftKey: true });
     await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Show only this" }));
     expect(jumpToPane).toHaveBeenLastCalledWith(app.tabs[1], app.tabs[1].panes[0], true);
-    // Its own tab's only pane, and a pane whose shell is not open: nothing to move
+    // Its own tab's only pane can still go to another project; a pane whose shell is not open: nothing to move
     await fireEvent.contextMenu(row("own #1"));
-    expect(menuItems()).toEqual(["Show", "Show only this", "Mute notifications"]);
+    expect(menuItems()).toEqual(["Show", "Show only this", "Move to project", "Mute notifications"]);
     await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await fireEvent.contextMenu(row("mixed #3"));
     expect(menuItems()).toEqual(["Show", "Show only this", "Mute notifications"]);
+  });
+
+  it("Move to project: the keyboard's drag onto another project, into its own tab or a new tab", async () => {
+    const own = tab("own", [pane({ localCwd: "/w/app", termId: "t0" }), pane({ localCwd: "/w/app", termId: "t1" })]);
+    const lib = tab("lib", [pane({ localCwd: "/w/lib", termId: "t2" })]);
+    const mixed = tab("mixed", [pane({ localCwd: "/w/docs", termId: "t3" }), pane({ localCwd: "/w/web", termId: "t4" })]);
+    await show(own, lib, mixed);
+    const row = within(tree()).getByRole("button", { name: "own #2" });
+    await fireEvent.keyDown(row, { key: "ContextMenu" });
+    const item = within(screen.getByRole("menu")).getByRole("menuitem", { name: /Move to project/ });
+    await fireEvent.click(item);
+    const sub = screen.getAllByRole("menu").at(-1)!;
+    expect([...sub.querySelectorAll("[role^=menuitem]")].map((m) => m.textContent?.trim())).toEqual(["lib", "docs", "web"]);
+    await fireEvent.click(within(sub).getByRole("menuitem", { name: "lib" }));
+    expect(movePaneToTab).toHaveBeenLastCalledWith(own.panes[1], own, lib);
+    // docs has no tab of its own: a new tab
+    await fireEvent.keyDown(row, { key: "ContextMenu" });
+    await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /Move to project/ }));
+    await fireEvent.click(within(screen.getAllByRole("menu").at(-1)!).getByRole("menuitem", { name: "docs" }));
+    expect(movePaneToTab).toHaveBeenLastCalledWith(own.panes[1], own, null);
+  });
+
+  it("the project menu copies and reveals its folder, jumps to its next waiting agent and closes its terminals", async () => {
+    const ipc = mockApi({ profiles_list: () => [], ssh_config_hosts: () => [], folder_reveal: () => null });
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const a1 = agent("blocked");
+    const a2 = agent("blocked", "codex");
+    a1.localCwd = "/w/app";
+    a2.localCwd = "/w/app";
+    const own = tab("own", [a1, a2]);
+    const mixed = tab("mixed", [pane({ localCwd: "/w/app" }), pane({ localCwd: "/w/lib" })]);
+    await show(own, mixed);
+    const run = async (name: string) => {
+      await fireEvent.contextMenu(header("app"));
+      await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name }));
+      await settle();
+    };
+    await run("Copy path");
+    expect(writeText).toHaveBeenCalledWith("/w/app");
+    await run("Show in file manager");
+    expect(ipc.argsOf("folder_reveal")).toEqual([{ path: "/w/app", distro: null }]);
+    // Next after the focused pane (the first agent), wrapping
+    await run("Next waiting agent in project");
+    expect(jumpToPane).toHaveBeenLastCalledWith(own, a2);
+    // Its own tab closes; the shared tab keeps lib's pane
+    settings.confirmCloseTab = false;
+    try {
+      await run("Close project terminals");
+    } finally {
+      settings.confirmCloseTab = true;
+    }
+    expect(app.tabs.map((t) => t.id)).toEqual(["mixed"]);
+    expect(app.tabs[0].panes.map((p) => p.localCwd)).toEqual(["/w/lib"]);
+    // Without waiting agents there is no next one to jump to
+    await fireEvent.contextMenu(header("lib"));
+    expect(within(screen.getByRole("menu")).queryByRole("menuitem", { name: "Next waiting agent in project" })).toBeNull();
+  });
+
+  it("a collapsed project counts its working and waiting agents; narrow, the counts are only read out", async () => {
+    const own = tab("own", [agent("working"), agent("working", "codex"), agent("blocked", "gemini"), agent("done", "aider")]);
+    for (const p of own.panes) p.localCwd = "/w/app";
+    const first = await show(own);
+    const counts = () => header("app").querySelector("[data-agent-counts]");
+    expect(counts()).toBeNull();
+    await fireEvent.keyDown(header("app"), { key: "ArrowLeft" });
+    expect(counts()?.textContent).toBe("2 working · 1 waiting");
+    expect(counts()?.classList.contains("sr-only")).toBe(false);
+    first.unmount();
+    localStorage.setItem("xaxa.sidebarWidth", "200");
+    await show(own);
+    expect(counts()?.textContent).toBe("2 working · 1 waiting");
+    expect(counts()?.classList.contains("sr-only")).toBe(true);
+  });
+
+  it("projects open only in a tab window are rows that focus it; they leave the recent list", async () => {
+    const focused: unknown[] = [];
+    mockApi({ profiles_list: () => [], ssh_config_hosts: () => [], tab_window_focus: (a) => void focused.push(a.label) });
+    const { recordRecentProject } = await import("../lib/projectPins.svelte");
+    recordRecentProject({ path: "/w/web", name: "web" });
+    otherWindows.set("tab-1", { live: true, work: 0, waiting: 0, projects: [{ key: "\n/w/web", name: "web" }, { key: "\n/w/app", name: "app" }] });
+    await show(tab("own", [pane({ localCwd: "/w/app" })]));
+    // app is open here: no second row
+    const rows = [...tree().querySelectorAll<HTMLElement>("[data-window-project]")];
+    expect(rows.map((r) => r.textContent?.replace(/\s+/g, " ").trim())).toEqual(["web in another window"]);
+    expect(tree().querySelector("[data-inactive-project]")).toBeNull();
+    await fireEvent.click(rows[0]);
+    await settle();
+    expect(focused).toEqual(["tab-1"]);
+    // Arrow keys reach it like the other rows
+    await fireEvent.keyDown(header("app"), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(rows[0]);
+  });
+
+  it("a pinned or recent folder that could not be opened offers to unpin it or drop it from recent", async () => {
+    const { pinProject, recordRecentProject, pinnedProjects, recentProjects } = await import("../lib/projectPins.svelte");
+    pinProject({ path: "/w/gone", name: "gone" });
+    recordRecentProject({ path: "/w/old", name: "old" });
+    await show(tab("own", [pane({ localCwd: "/w/app" })]));
+    expect(tree().querySelector("[data-folder-missing]")).toBeNull();
+    // Closed projects: the name is muted, the row is not dimmed as a whole (contrast)
+    const pinned = tree().querySelector<HTMLElement>('[data-project-kind="pinned"]')!;
+    expect(within(pinned).getByText("gone").classList.contains("text-muted")).toBe(true);
+    expect(pinned.parentElement!.className).not.toMatch(/opacity/);
+    // Opening each falls back to home (TerminalPane forgets the folder)
+    await fireEvent.click(tree().querySelector<HTMLElement>('[data-project-kind="pinned"]')!);
+    forgetLocalCwd(app.tabs.at(-1)!.panes[0]);
+    await fireEvent.click(tree().querySelector<HTMLElement>('[data-project-kind="recent"]')!);
+    forgetLocalCwd(app.tabs.at(-1)!.panes[0]);
+    await settle();
+    expect(tree().querySelectorAll("[data-folder-missing]")).toHaveLength(2);
+    expect(within(tree()).getAllByText("Folder not found")).toHaveLength(2);
+    await fireEvent.click(screen.getByRole("button", { name: "Unpin gone" }));
+    expect(pinnedProjects()).toEqual([]);
+    await fireEvent.click(screen.getByRole("button", { name: "Remove old from recent" }));
+    expect(recentProjects().map((p) => p.name)).not.toContain("old");
   });
 
   it("the zoomed pane's row stays highlighted", async () => {

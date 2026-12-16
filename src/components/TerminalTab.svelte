@@ -16,6 +16,7 @@
     openSearch,
     paneConnId,
     paneLabel,
+    paneShell,
     paneTarget,
     readStore,
     resetPaneSizes,
@@ -34,6 +35,7 @@
     type Tab,
   } from "../lib/app.svelte";
   import { isRtl, t } from "../lib/i18n.svelte";
+  import { folderHead, paneProject, shellDistro } from "../lib/projects.svelte";
   import { keyHint, settings, shortcut } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
@@ -119,6 +121,10 @@
     };
   }
   const target = $derived(paneTarget(tab, focused));
+  /** A local shell in a known folder: its project and branch; where it runs (the shell) goes to the tooltip */
+  const project = $derived(paneProject(tab, focused));
+  const head = $derived(project && focused?.localCwd ? folderHead(focused.localCwd, shellDistro(paneShell(tab, focused))) : null);
+  const branch = $derived(head?.branch ?? head?.sha);
   /** Serial and telnet tabs run a single session: splitting is shown but not available */
   const canSplit = $derived(tab.kind !== "serial" && tab.kind !== "telnet");
 
@@ -278,7 +284,13 @@
       {/if}
       <span class="toolbar-sep" aria-hidden="true"></span>
     {/if}
-    <span class="min-w-0 flex-1 truncate px-1 font-mono text-xs text-muted" title={target} dir="auto">{target}</span>
+    {#if project}
+      <span class="min-w-0 flex-1 truncate px-1 font-mono text-xs text-muted" title="{focused?.localCwd} · {target}" dir="auto" data-pane-project>
+        {project.name}{#if branch}{" "}<Icon name="git-branch" size={11} class="ms-1 me-0.5 inline align-[-1px]" />{branch}{/if}
+      </span>
+    {:else}
+      <span class="min-w-0 flex-1 truncate px-1 font-mono text-xs text-muted" title={target} dir="auto">{target}</span>
+    {/if}
     {#if kex && status === "connected"}
       {@const pq = postQuantumKex(kex)}
       {@const kexText = t(pq ? "terminal.kexPostQuantum" : "terminal.kexClassic", { kex })}

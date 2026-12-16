@@ -2,22 +2,26 @@
   import { untrack } from "svelte";
   import { agentReview } from "../lib/agentReview.svelte";
   import type { AgentState, PaneAgent } from "../lib/agentStatus";
-  import { agentName as appName, rollUp } from "../lib/agentStatus";
-  import { PROFILE_COLORS } from "../lib/api";
+  import { agentName as appName, countAgents, rollUp } from "../lib/agentStatus";
+  import { api, PROFILE_COLORS } from "../lib/api";
   import {
     activeTab,
     app,
+    closePane,
     COLOR_CLASS,
+    confirmCloseTabs,
     focusNextAgent,
     focusOtherWaitingWindow,
     isLocalPane,
     isPaneMuted,
     jumpToPane,
+    missingFolders,
     movablePane,
     movePaneToTab,
     openLocalIn,
     openTerminalIn,
     otherWaiting,
+    otherWindows,
     paneLabel,
     readStore,
     setPaneMuted,
@@ -54,10 +58,12 @@
     recordRecentProject,
     removeRecentProject,
     togglePinProject,
+    unpinProject,
     type PinnedProject,
   } from "../lib/projectPins.svelte";
   import { getRecipe } from "../lib/projectRecipes.svelte";
   import { keyHint, keyLabel, settings, shortcut } from "../lib/settings.svelte";
+  import { copyText, errorText, toast } from "../lib/toast.svelte";
   import AgentPeek from "./AgentPeek.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import DragChip from "./DragChip.svelte";
@@ -190,11 +196,14 @@
     });
   });
 
-  const openProjectKeys = $derived(new Set(grouped.projects.map((p) => p.key)));
-  const matchesEntry = (entry: PinnedProject): boolean => {
+  /** Projects open here or in a tab window (those have their own rows) */
+  const openProjectKeys = $derived(
+    new Set([...grouped.projects.map((p) => p.key), ...[...otherWindows.values()].flatMap((w) => (w.projects ?? []).map((p) => p.key))]),
+  );
+  const matchesEntry = (entry: { name: string; path?: string }): boolean => {
     if (statusFilter !== null) return false;
     const q = fold(filter.trim());
-    return !q || fold(`${entry.name} ${entry.path}`).includes(q);
+    return !q || fold(`${entry.name} ${entry.path ?? ""}`).includes(q);
   };
   const inactivePinned = $derived(
     pinnedProjects().filter((p) => !openProjectKeys.has(projectKey(p.path, p.distro ?? null)) && matchesEntry(p)),
@@ -204,10 +213,24 @@
       (p) => !openProjectKeys.has(projectKey(p.path, p.distro ?? null)) && !isPinned(p.path, p.distro ?? null) && matchesEntry(p),
     ),
   );
-  const isEmptyState = $derived(grouped.projects.length === 0 && grouped.other.length === 0 && !filter.trim());
+  /** Projects open only in tab windows (main window): a click focuses that window */
+  const windowProjects = $derived.by(() => {
+    const here = new Set(grouped.projects.map((p) => p.key));
+    const rows = new Map<string, { key: string; name: string; label: string }>();
+    for (const [label, w] of otherWindows)
+      for (const p of w.projects ?? []) if (!here.has(p.key) && !rows.has(p.key) && matchesEntry(p)) rows.set(p.key, { ...p, label });
+    return [...rows.values()];
+  });
+  const isEmptyState = $derived(grouped.projects.length === 0 && grouped.other.length === 0 && !windowProjects.length && !filter.trim());
 
   function openInactiveProject(entry: PinnedProject): void {
+    // Opening it again tells anew whether the folder is there
+    missingFolders.delete(entry.path);
     openLocalIn(entry.shell ?? (entry.distro ? `wsl:${entry.distro}` : null), entry.path);
+  }
+
+  function focusWindow(label: string): void {
+    api.tabWindowFocus(label).catch((e: unknown) => toast(errorText(e), "error"));
   }
 
   function inactiveProjectMenu(entry: PinnedProject, kind: "pinned" | "recent"): MenuItem[] {
@@ -289,8 +312,34 @@
     return { label: counts.length ? `${label} · ${t("sidebar.upstream", { counts: counts.join(", ") })}` : label, ahead, behind };
   }
 
+  /** "2 working · 1 waiting": only the counts that are not zero */
+  function agentCounts(g: Project): string {
+    const n = countAgents([{ panes: g.rows.map((r) => r.pane) }]);
+    return [
+      ...(n.working ? [t("sidebar.agentsWorking", { count: n.working })] : []),
+      ...(n.blocked ? [t("sidebar.agentsWaiting", { count: n.blocked })] : []),
+    ].join(" · ");
+  }
+
+  /** The waiting agent after the focused one (wrapping), else the first; like the next waiting agent shortcut, in one project */
+  function nextWaitingIn(rows: Project["rows"]): void {
+    const cur = activeTab();
+    const i = rows.findIndex((r) => r.tab === cur && r.pane.id === cur.focusedPane);
+    const next = rows[(i + 1) % rows.length];
+    jumpToPane(next.tab, next.pane);
+  }
+
+  /** Every terminal of the project: its own tabs close, a shared tab keeps the other projects' panes */
+  async function closeTerminals(g: Project): Promise<void> {
+    const rows = whole(g).rows;
+    if (!(await confirmCloseTabs([...new Set(rows.map((r) => r.tab))]))) return;
+    // The tabs may have changed while the dialog was open
+    for (const { tab, pane } of rows) if (app.tabs.includes(tab) && tab.panes.includes(pane)) closePane(tab, pane.id);
+  }
+
   function projectMenu(g: Project): MenuItem[] {
     const muted = g.rows.every((r) => isPaneMuted(r.tab, r.pane));
+    const waitingRows = whole(g).rows.filter((r) => r.pane.agent?.state === "blocked");
     const currentColor = projectColor(g.key) ?? null;
     const distro = shellDistro(g.shell ?? null);
     const pinIdx = g.cwd ? pinnedIndex(g.cwd, distro) : -1;
@@ -304,6 +353,9 @@
           ]
         : []),
       { label: t("sidebar.show"), icon: "eye", run: () => show(g) },
+      ...(waitingRows.length
+        ? [{ label: t("sidebar.nextWaitingInProject"), icon: "activity", run: () => nextWaitingIn(waitingRows) } satisfies MenuItem]
+        : []),
       {
         label: t("sidebar.muteAgent"),
         icon: "volume-x",
@@ -345,10 +397,19 @@
             ...(pinned && pinIdx < pinnedProjects().length - 1
               ? [{ label: t("sidebar.movePinDown"), icon: "arrow-down", run: () => movePinnedProject(g.cwd!, distro, 1) } satisfies MenuItem]
               : []),
+            { label: t("fmMenu.copyPath"), icon: "copy", sep: true, run: () => void copyText(g.cwd!, t("fm.pathCopied"), "app") } satisfies MenuItem,
+            {
+              label: t("fmMenu.reveal"),
+              icon: "folder",
+              run: () => void api.folderReveal(g.cwd!, distro).catch((e: unknown) => toast(errorText(e), "error")),
+            } satisfies MenuItem,
           ]
         : []),
       ...recipeMenu(g),
       ...gitMenu(g),
+      ...(g.cwd
+        ? [{ label: t("sidebar.closeProjectTerminals"), icon: "x", danger: true, sep: true, run: () => void closeTerminals(g) } satisfies MenuItem]
+        : []),
     ];
   }
 
@@ -356,6 +417,8 @@
     const movable = movablePane(tab, pane);
     const mixed = movable && !!g.cwd && mixedTabs(whole(g), grouped.projects).includes(tab);
     const muted = isPaneMuted(tab, pane);
+    // The keyboard's way to drag the terminal onto another project
+    const targets = movable ? grouped.projects.filter((p) => p.key !== g.key) : [];
     return [
       { label: t("sidebar.show"), icon: "eye", run: () => jumpToPane(tab, pane) },
       { label: t("sidebar.showOnly"), icon: "maximize", run: () => jumpToPane(tab, pane, true) },
@@ -364,6 +427,20 @@
         : []),
       ...(mixed
         ? [{ label: t("sidebar.moveToProjectTab"), icon: "folder", run: () => void movePaneToTab(pane, tab, projectTab(whole(g)) ?? null) } satisfies MenuItem]
+        : []),
+      ...(targets.length
+        ? [
+            {
+              label: t("sidebar.moveToProject"),
+              icon: "folder",
+              children: targets.map((p): MenuItem => ({
+                label: p.name,
+                hint: p.parent,
+                icon: "folder",
+                run: () => void movePaneToTab(pane, tab, projectTab(whole(p)) ?? null),
+              })),
+            } satisfies MenuItem,
+          ]
         : []),
       ...(movable && tab.panes.length > 1
         ? [{ label: t("sidebar.moveToNewTab"), icon: "plus", run: () => void movePaneToTab(pane, tab, null) } satisfies MenuItem]
@@ -392,7 +469,7 @@
 
   /** Arrow keys, Home and End move between every row of the view (Tab still reaches each one) */
   function moveFocus(e: KeyboardEvent): boolean {
-    const rows = [...(root?.querySelectorAll<HTMLElement>("[data-row], [data-header], [data-inactive-project]") ?? [])];
+    const rows = [...(root?.querySelectorAll<HTMLElement>("[data-row], [data-header], [data-inactive-project], [data-window-project]") ?? [])];
     const i = rows.indexOf(e.currentTarget as HTMLElement);
     const next =
       e.key === "ArrowDown" ? rows[i + 1] : e.key === "ArrowUp" ? rows[i - 1] : e.key === "Home" ? rows[0] : e.key === "End" ? rows.at(-1) : undefined;
@@ -616,7 +693,12 @@
         </span>
       {/if}
       {#if !expanded}
-        <span class="ms-auto shrink-0 text-xs tabular-nums text-muted" title={t("sidebar.paneCount", { count: g.rows.length })}>
+        {@const counts = agentCounts(g)}
+        {#if counts}
+          <!-- Narrow: read out only -->
+          <span class="ms-auto min-w-0 shrink-[2] truncate text-xs tabular-nums text-muted {narrow ? 'sr-only' : ''}" data-agent-counts>{counts}</span>
+        {/if}
+        <span class="{counts && !narrow ? 'ms-1.5' : 'ms-auto'} shrink-0 text-xs tabular-nums text-muted" title={t("sidebar.paneCount", { count: g.rows.length })}>
           <span aria-hidden="true">{g.rows.length}</span>
           <span class="sr-only">{t("sidebar.paneCount", { count: g.rows.length })}</span>
         </span>
@@ -841,9 +923,11 @@
   {@const distro = entry.distro ?? shellDistro(entry.shell ?? null)}
   {@const pinIdx = kind === "pinned" ? pinnedIndex(entry.path, distro) : -1}
   {@const recipe = getRecipe(entry.path, distro)}
+  {@const missing = missingFolders.has(entry.path)}
+  {@const forget = kind === "pinned" ? t("sidebar.unpinNamed", { name: entry.name }) : t("sidebar.removeRecentNamed", { name: entry.name })}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="group relative flex h-7 items-center rounded-md opacity-70 transition-opacity hover:bg-wash hover:opacity-100"
+    class="group relative flex h-7 items-center rounded-md hover:bg-wash"
     oncontextmenu={(e) => {
       e.preventDefault();
       openMenu(inactiveProjectMenu(entry, kind), e.clientX, e.clientY);
@@ -867,12 +951,26 @@
         }
       }}
     >
-      <span class="min-w-0 flex-1 truncate text-[13px] font-medium text-fg-2">{entry.name}</span>
-      {#if pinIdx >= 0 && pinIdx < 9 && !narrow}
+      <span class="min-w-0 flex-1 truncate text-[13px] font-medium text-muted">{entry.name}</span>
+      {#if missing}
+        <span class="min-w-0 shrink-[2] truncate text-xs text-muted" data-folder-missing>{t("sidebar.folderMissing")}</span>
+      {:else if pinIdx >= 0 && pinIdx < 9 && !narrow}
         <kbd class="kbd shrink-0">{keyLabel(`Alt+${pinIdx + 1}`)}</kbd>
       {/if}
     </button>
-    {#if recipe}
+    {#if missing}
+      <!-- The folder is gone (opening it fell back to home): dropping the entry is the likely next step -->
+      <button
+        type="button"
+        class="btn-icon me-0.5 shrink-0"
+        aria-label={forget}
+        title={forget}
+        data-forget-project
+        onclick={() => (kind === "pinned" ? unpinProject(entry.path, distro) : removeRecentProject(entry.path, distro))}
+      >
+        <Icon name="x" size={13} />
+      </button>
+    {:else if recipe}
       <div
         class="pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md ps-4 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1rem),transparent)] bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))]"
       >
@@ -1047,6 +1145,23 @@
         {#each projects as g (g.key)}
           {@render group(g)}
         {/each}
+        {#each windowProjects as p (p.key)}
+          <div class="flex h-7 items-center rounded-md hover:bg-wash">
+            <span class="flex size-6 shrink-0 items-center justify-center text-muted" aria-hidden="true">
+              <Icon name="monitors" size={12} />
+            </span>
+            <button
+              type="button"
+              class="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pe-1.5 text-start focus-visible:-outline-offset-2"
+              data-window-project={p.key}
+              onclick={() => focusWindow(p.label)}
+              onkeydown={moveFocus}
+            >
+              <span class="min-w-0 truncate text-[13px] font-medium text-fg">{p.name}</span>
+              <span class="min-w-0 shrink-[2] truncate text-xs text-muted">{t("sidebar.inOtherWindow")}</span>
+            </button>
+          </div>
+        {/each}
         {#if inactivePinned.length}
           {#each inactivePinned as entry (projectKey(entry.path, entry.distro ?? null))}
             {@render inactiveRow(entry, "pinned")}
@@ -1068,7 +1183,7 @@
             {@render inactiveRow(entry, "recent")}
           {/each}
         {/if}
-        {#if hasFilter && !projects.length && !other.length && !inactivePinned.length && !inactiveRecent.length}
+        {#if hasFilter && !projects.length && !other.length && !windowProjects.length && !inactivePinned.length && !inactiveRecent.length}
           <p class="empty">{t("sidebar.noTabMatch")}</p>
         {/if}
         {#if grouped.unknownCwd && !hasFilter}

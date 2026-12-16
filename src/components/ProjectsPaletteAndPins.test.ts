@@ -195,7 +195,9 @@ describe("B3: ProjectsView empty state, dimmed inactive pinned/recent rows, and 
     const dormantBtn = screen.getByRole("button", { name: /^dormant\b/ });
     expect(dormantBtn).toBeTruthy();
     expect(dormantBtn.dataset.inactiveProject).toBe("\n/work/dormant");
-    expect(dormantBtn.closest(".opacity-70")).toBeTruthy();
+    // Closed: the name is muted, the row itself is not dimmed (contrast)
+    expect(within(dormantBtn).getByText("dormant").classList.contains("text-muted")).toBe(true);
+    expect(dormantBtn.closest("[class*=opacity]")).toBeNull();
 
     // Quick restore recipe button on dimmed pinned row opens the 2-pane layout
     const restoreBtn = container.querySelector<HTMLElement>("[data-restore-recipe]")!;

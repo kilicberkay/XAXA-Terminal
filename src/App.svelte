@@ -356,8 +356,9 @@
         if (!pane || !paneActions.get(pane.id)?.jumpCommand(id === "prevCommand" ? -1 : 1)) return;
       } else runShortcut(id);
     } else if (/^Ctrl\+[1-9]$/.test(combo) && !shellKey) switchTab(combo);
-    else if (/^Alt\+[1-9]$/.test(combo)) {
-      const inEditable = !inTerminal && e.target instanceof Element && !!e.target.closest("input, textarea, [contenteditable]");
+    // Pinned projects: like Ctrl+1..9, Alt+1..9 stays the shell's in the terminal (readline digit arguments, tmux)
+    else if (/^Alt\+[1-9]$/.test(combo) && !shellKey) {
+      const inEditable = e.target instanceof Element && !!e.target.closest("input, textarea, [contenteditable]");
       if (inEditable || !jumpToPinnedProject(Number(combo.slice(-1)))) return blockBrowserKeys(e, inTerminal);
     } else return blockBrowserKeys(e, inTerminal);
     e.preventDefault();

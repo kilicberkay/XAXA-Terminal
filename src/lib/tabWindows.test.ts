@@ -258,9 +258,12 @@ describe("hand-off", () => {
   });
 
   it("waiting agents reported by tab windows add up until the window closes", async () => {
-    await a.io.emit("tab-window-state", { label: "tab-1", live: true, work: 0, waiting: 2 });
+    await a.io.emit("tab-window-state", { label: "tab-1", live: true, work: 0, waiting: 2, projects: [{ key: "\n/w/app", name: "app" }] });
     await a.io.emit("tab-window-state", { label: "tab-2", live: true, work: 0, waiting: 1 });
     expect(a.otherWaiting()).toBe(3);
+    // Its open projects come along (an older window sends none)
+    expect(a.otherWindows.get("tab-1")?.projects).toEqual([{ key: "\n/w/app", name: "app" }]);
+    expect(a.otherWindows.get("tab-2")?.projects).toEqual([]);
     const focused: string[] = [];
     a.io.handlers.tab_window_focus = (args) => {
       focused.push(String(args.label));

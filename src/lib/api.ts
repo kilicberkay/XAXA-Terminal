@@ -1199,6 +1199,8 @@ export const api = {
   fsWriteTempImage: (data: ArrayBuffer) => invoke<string>("fs_write_temp_image", data),
   /** Opens the system file manager showing this local path */
   fsReveal: (path: string) => invoke<void>("fs_reveal", { path }),
+  /** Opens the system file manager on a project folder reported by its shell (a WSL one through \\wsl.localhost) */
+  folderReveal: (path: string, distro: string | null) => invoke<void>("folder_reveal", { path, distro }),
 
   // SFTP (one SFTP session per connection, opened on demand)
   sftpHome: (connId: string) => invoke<string>("sftp_home", { connId }),
