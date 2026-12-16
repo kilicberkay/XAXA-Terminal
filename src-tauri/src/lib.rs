@@ -736,6 +736,7 @@ pub fn run() {
             local::local_shells,
             local::local_open,
             local::local_hostname,
+            local::local_folder_target,
             ports::local_listening_ports,
             git::git_head,
             git::git_change_summary,

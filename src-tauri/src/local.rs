@@ -350,6 +350,100 @@ pub async fn local_hostname() -> CmdResult<String> {
     .map_err(|e| e.to_string())
 }
 
+/// A folder picked or dropped in the OS, as a shell opens it: a WSL distro's folder becomes that distro and its
+/// Linux path, anything else stays a host path.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderTarget {
+    pub distro: Option<String>,
+    pub path: String,
+}
+
+/// `\\wsl.localhost\<distro>\rest`, `\\wsl$\<distro>\rest` (also as `\\?\UNC\…`) → the distro and `/rest`.
+fn wsl_unc(path: &str) -> Option<(String, String)> {
+    let p = path.replace('/', "\\");
+    let p = match p.get(..8) {
+        Some(head) if head.eq_ignore_ascii_case(r"\\?\UNC\") => format!(r"\\{}", &p[8..]),
+        _ => p,
+    };
+    let rest = p.strip_prefix(r"\\")?;
+    let (server, rest) = rest.split_once('\\')?;
+    if !server.eq_ignore_ascii_case("wsl.localhost") && !server.eq_ignore_ascii_case("wsl$") {
+        return None;
+    }
+    let (distro, rest) = rest.split_once('\\').unwrap_or((rest, ""));
+    if matches!(distro, "" | "." | "..") || distro.chars().any(char::is_control) {
+        return None;
+    }
+    let parts: Vec<&str> = rest.split('\\').filter(|s| !s.is_empty()).collect();
+    Some((distro.to_owned(), format!("/{}", parts.join("/"))))
+}
+
+/// A mapped network drive (`L:\x` with L: → `\\server\share`) as its UNC path; only the mapping is read, the share
+/// itself is not touched. None for a local drive or any other path.
+#[cfg(windows)]
+fn mapped_drive(path: &str) -> Option<String> {
+    use windows::Win32::Foundation::NO_ERROR;
+    use windows::Win32::NetworkManagement::WNet::WNetGetConnectionW;
+    use windows::core::{PCWSTR, PWSTR};
+
+    let b = path.as_bytes();
+    if b.len() < 2
+        || !b[0].is_ascii_alphabetic()
+        || b[1] != b':'
+        || b.get(2).is_some_and(|c| !matches!(c, b'\\' | b'/'))
+    {
+        return None;
+    }
+    let local: Vec<u16> = path[..2].encode_utf16().chain([0]).collect();
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    // SAFETY: both buffers are NUL-terminated / sized as passed; the call writes at most `len` units.
+    let err = unsafe {
+        WNetGetConnectionW(
+            PCWSTR(local.as_ptr()),
+            Some(PWSTR(buf.as_mut_ptr())),
+            &mut len,
+        )
+    };
+    // ERROR_NOT_CONNECTED: a local drive. Any other failure keeps the drive path, which a Windows shell still opens.
+    if err != NO_ERROR {
+        return None;
+    }
+    let n = buf.iter().position(|&c| c == 0)?;
+    Some(format!(
+        "{}{}",
+        String::from_utf16(&buf[..n]).ok()?,
+        &path[2..]
+    ))
+}
+
+#[cfg(not(windows))]
+fn mapped_drive(_: &str) -> Option<String> {
+    None
+}
+
+/// The target of a folder picked or dropped in the OS. It must be an existing folder; a UNC path that is not WSL is
+/// rejected without being opened (it would leak NTLM credentials), the same check as a terminal's start folder.
+#[tauri::command]
+pub async fn local_folder_target(path: String) -> CmdResult<FolderTarget> {
+    tokio::task::spawn_blocking(move || {
+        let (distro, path) = match mapped_drive(&path)
+            .and_then(|unc| wsl_unc(&unc))
+            .or_else(|| wsl_unc(&path))
+        {
+            Some((d, p)) => (Some(d), p),
+            None => (None, path),
+        };
+        crate::git::host_path(&path, distro.as_deref())
+            .filter(|d| d.is_dir())
+            .ok_or("err.local.cwd")?;
+        Ok(FolderTarget { distro, path })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 struct LocalTerm {
     /// Released when the child process exits (on Windows this closes ConPTY and gives the reader EOF).
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
@@ -517,7 +611,8 @@ fn cwd_report_env(
         n if n.eq_ignore_ascii_case("cmd") && parent("PROMPT").is_none() => {
             vec![("PROMPT", CMD_PROMPT.into())]
         }
-        // fish 4 reports OSC 7 by itself; zsh and pwsh have no environment-only prompt hook.
+        // fish 4 reports OSC 7 by itself, fish < 4 only in a few terminals (the Projects view offers the hook);
+        // zsh and pwsh have no environment-only prompt hook.
         _ => Vec::new(),
     }
 }
@@ -719,6 +814,65 @@ mod tests {
         // The extension does not show in the name; a path without a name is named after itself.
         assert_eq!(shell_info(Path::new("pwsh.exe")).name, "pwsh");
         assert_eq!(shell_info(Path::new("/")).name, "/");
+    }
+
+    #[test]
+    fn wsl_unc_paths() {
+        let ok = |p: &str| wsl_unc(p).map(|(d, l)| format!("{d}:{l}"));
+        assert_eq!(
+            ok(r"\\wsl.localhost\Ubuntu-24.04\home\user\Projects\foo").as_deref(),
+            Some("Ubuntu-24.04:/home/user/Projects/foo")
+        );
+        assert_eq!(ok(r"\\wsl$\Debian\srv\").as_deref(), Some("Debian:/srv"));
+        assert_eq!(ok(r"\\WSL.LOCALHOST\Ubuntu").as_deref(), Some("Ubuntu:/"));
+        assert_eq!(ok(r"\\wsl$\Ubuntu\").as_deref(), Some("Ubuntu:/"));
+        assert_eq!(
+            ok(r"\\?\UNC\wsl.localhost\Ubuntu 24.04\opt\app").as_deref(),
+            Some("Ubuntu 24.04:/opt/app")
+        );
+        assert_eq!(
+            ok("//wsl.localhost/Ubuntu/tmp").as_deref(),
+            Some("Ubuntu:/tmp")
+        );
+        for other in [
+            r"\\server.example.com\share\x",
+            r"\\wsl.localhost\",
+            r"\\wsl.localhost",
+            r"\\wsl$\..\x",
+            r"\\?\C:\x",
+            r"C:\Users\user",
+            "/home/user",
+            "",
+        ] {
+            assert_eq!(wsl_unc(other), None, "{other:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn folder_target_json_and_checks() {
+        let v = serde_json::to_value(FolderTarget {
+            distro: Some("Ubuntu".into()),
+            path: "/home/user".into(),
+        })
+        .unwrap();
+        crate::types::api_ts::assert_matches("FolderTarget", &v);
+        let dir = std::env::temp_dir().display().to_string();
+        assert_eq!(
+            local_folder_target(dir.clone()).await,
+            Ok(FolderTarget {
+                distro: None,
+                path: dir
+            })
+        );
+        // A file, a missing folder and a non-WSL share are refused (the share without being opened)
+        let file = std::env::current_exe().unwrap().display().to_string();
+        for bad in [file.as_str(), r"\\server.example.com\share", "relative/dir"] {
+            assert_eq!(
+                local_folder_target(bad.into()).await,
+                Err("err.local.cwd".into()),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]

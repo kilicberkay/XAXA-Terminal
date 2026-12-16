@@ -667,6 +667,12 @@ export interface ShellInfo {
   args: string[];
 }
 
+/** A folder picked or dropped in the OS: a WSL distro's folder is that distro and its Linux path, else a host path */
+export interface FolderTarget {
+  distro: string | null;
+  path: string;
+}
+
 export type EntryKind = "file" | "dir" | "symlink" | "other";
 
 export interface FileEntry {
@@ -1110,6 +1116,7 @@ export const api = {
     invoke<string>("local_open", { shell, cwd, cols, rows, onData: outputChannel(onOutput) }),
   /** This machine's name ("" if unknown): OSC 7 from another host is ssh run inside a local pane */
   localHostname: () => invoke<string>("local_hostname"),
+  localFolderTarget: (path: string) => invoke<FolderTarget>("local_folder_target", { path }),
   /** Listening localhost TCP ports owned by each local terminal's shell or descendants */
   localListeningPorts: (termIds: string[]) => invoke<Record<string, number[]>>("local_listening_ports", { termIds }),
   /**
