@@ -76,6 +76,19 @@ describe("TerminalTab — panes", () => {
     expect(screen.queryByRole("button", { name: "Close pane" })).toBeNull();
   });
 
+  it("the toolbar names a local pane's project and branch once its folder is known; the shell moves to the tooltip", async () => {
+    const head = { root: "/home/user/app", branch: "main", sha: null, ahead: null, behind: null };
+    const { tab } = await mountLocal({ git_head: (a) => (a.path === "/home/user/app/src" ? head : null) });
+    expect(screen.getByText("default shell").getAttribute("title")).toBe("default shell");
+    tab.panes[0].localCwd = "/home/user/app/src";
+    await flush();
+    const label = document.querySelector("[data-pane-project]")!;
+    expect(label.textContent?.trim()).toBe("app main");
+    expect(label.querySelector("svg")).toBeTruthy();
+    expect(label.getAttribute("title")).toBe("/home/user/app/src · default shell");
+    expect(screen.queryByText("default shell")).toBeNull();
+  });
+
   it("the record button is disabled while the pane has ended; split titles name their shortcuts", async () => {
     const { tab } = await mountLocal();
     expect(btn("Record session…").disabled).toBe(false);
