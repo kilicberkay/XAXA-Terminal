@@ -208,3 +208,8 @@ export function applyRecipe(recipe: ProjectRecipe, runCommands: boolean): void {
 export function resetProjectRecipes(): void {
   store.byKey = loadRecipes();
 }
+
+// Another window (moved tabs) changed the recipes: reload, so a write from here does not drop its entries
+addEventListener("storage", (e) => {
+  if (e.key === null || e.key === PROJECT_RECIPES_KEY) resetProjectRecipes();
+});

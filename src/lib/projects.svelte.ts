@@ -1,7 +1,7 @@
 // Projects view: panes grouped by the git repository (or plain folder) their local shell is in
 import { createSubscriber } from "svelte/reactivity";
 import { api, PROFILE_COLORS, type GitChangeSummary, type GitHead, type ProfileColor } from "./api";
-import { focusedPane, isLocalPane, movePaneToTab, paneShell, paneTarget, queuePaneCommand, readStore, writeStore, type Pane, type Tab } from "./app.svelte";
+import { app, focusedPane, isLocalPane, onAgentTransition, movePaneToTab, paneShell, paneTarget, queuePaneCommand, readStore, writeStore, type Pane, type Tab } from "./app.svelte";
 import { registerRootLookup } from "./projectContext";
 import { settings } from "./settings.svelte";
 import { isPlainWsl, windowsCwd } from "./shell";
@@ -20,6 +20,7 @@ const latest = new Map<string, number>(); // folder → its newest lookup in fli
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const changes = new Map<string, GitChangeSummary | null>(); // repository root → uncommitted changes (null: unknown)
 const changesBusy = new Set<string>(); // roots whose changes are being read (a slow repository is not asked twice)
+const changesAt = new Map<string, number>(); // root → when its changes were last asked for (dropped: read at the next lookup)
 const version = $state({ n: 0 });
 let seq = 0;
 /** Whether the Projects view is shown; when it is shown again every folder it reads is looked up once more */
@@ -27,17 +28,30 @@ let watched = false;
 let shownAt = -Infinity;
 /** While the view is shown and the window focused, its folders are looked up again this often: a branch switched by another program (an agent, an editor) sends no prompt */
 export const HEAD_POLL_MS = 5000;
+/**
+ * Uncommitted changes cost a status and a diff (wsl.exe spawns on WSL), so the poll reads them this often; a prompt,
+ * an agent that stops working or the window gaining focus reads them at the next lookup
+ */
+export const CHANGES_POLL_MS = 20_000;
 const watch = createSubscriber((update) => {
   watched = true;
   shownAt = Date.now();
-  const poll = setInterval(() => {
-    if (typeof document !== "undefined" && !document.hasFocus()) return;
+  const lookAgain = (): void => {
     shownAt = Date.now();
     update();
+  };
+  const poll = setInterval(() => {
+    if (typeof document === "undefined" || document.hasFocus()) lookAgain();
   }, HEAD_POLL_MS);
+  const onFocus = (): void => {
+    changesAt.clear();
+    lookAgain();
+  };
+  addEventListener("focus", onFocus);
   return () => {
     watched = false;
     clearInterval(poll);
+    removeEventListener("focus", onFocus);
   };
 });
 
@@ -117,11 +131,12 @@ function lookup(cwd: string, distro: string | null): void {
   api.gitHead(cwd, distro).then(done, () => done(null));
 }
 
-/** Uncommitted changes, read with every HEAD lookup (so as often, and only while the view is shown) */
+/** Uncommitted changes, read with a HEAD lookup (so only while the view is shown) at most every CHANGES_POLL_MS */
 function readChanges(root: string, distro: string | null): void {
   const rk = key(root, distro);
-  if (changesBusy.has(rk)) return;
+  if (changesBusy.has(rk) || Date.now() - (changesAt.get(rk) ?? -Infinity) < CHANGES_POLL_MS) return;
   changesBusy.add(rk);
+  put(changesAt, rk, Date.now());
   const done = (c: GitChangeSummary | null | undefined): void => {
     changesBusy.delete(rk);
     const o = changes.get(rk);
@@ -152,15 +167,28 @@ export function folderHead(cwd: string, distro: string | null): GitHead | null |
   return root ? (heads.get(key(root, distro))?.head ?? null) : null;
 }
 
-/** A new prompt or folder report: HEAD is read again (branch switch) while the view is shown and the folder known */
+/**
+ * A new prompt or folder report: HEAD is read again (branch switch) while the view is shown and the folder known, and
+ * the changes of its repository with it
+ */
 export function refreshHead(cwd: string, distro: string | null): void {
-  if (watched && roots.has(key(cwd, distro))) lookup(cwd, distro);
+  const k = key(cwd, distro);
+  const root = roots.get(k);
+  if (root) changesAt.delete(key(root, distro));
+  if (watched && roots.has(k)) lookup(cwd, distro);
 }
+
+// An agent that stops working has likely changed files: its folder is refreshed like at a prompt
+onAgentTransition((pane, prev) => {
+  if (prev !== "working" || !pane.localCwd) return;
+  const tab = app.tabs.find((t) => t.panes.some((p) => p.id === pane.id));
+  if (tab) refreshHead(pane.localCwd, shellDistro(paneShell(tab, pane)));
+});
 
 /** Tests: forget every lookup */
 export function resetHeads(): void {
   for (const t of timers.values()) clearTimeout(t);
-  for (const m of [roots, heads, lastAt, latest, timers, changes, changesBusy]) m.clear();
+  for (const m of [roots, heads, lastAt, latest, timers, changes, changesBusy, changesAt]) m.clear();
   shownAt = -Infinity;
 }
 
@@ -205,6 +233,11 @@ export function setProjectColor(projectKey: string, color: ProfileColor | null):
 export function resetProjectColors(): void {
   projectColors = loadProjectColors();
 }
+
+// Another window (moved tabs) changed the colors: reload, so a write from here does not drop its entries
+addEventListener("storage", (e) => {
+  if (e.key === null || e.key === PROJECT_COLORS_KEY) resetProjectColors();
+});
 
 /**
  * Project identity (stable key, display name, root folder) for a local pane, using its cached git root

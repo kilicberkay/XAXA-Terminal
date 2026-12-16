@@ -5,9 +5,23 @@ import { stubMatchMedia } from "./test-utils";
 
 stubMatchMedia();
 const { api } = await import("./api");
-const { folderHead, groupProjects, mixedTabs, projectTab, refreshHead, resetHeads, separateTab, CACHE_MAX, HEAD_DEBOUNCE_MS, HEAD_POLL_MS } =
-  await import("./projects.svelte");
-const { app, paneActions } = await import("./app.svelte");
+const {
+  folderHead,
+  groupProjects,
+  mixedTabs,
+  projectColor,
+  projectTab,
+  refreshHead,
+  resetHeads,
+  resetProjectColors,
+  separateTab,
+  setProjectColor,
+  CACHE_MAX,
+  CHANGES_POLL_MS,
+  HEAD_DEBOUNCE_MS,
+  HEAD_POLL_MS,
+} = await import("./projects.svelte");
+const { app, applyStatusReport, paneActions } = await import("./app.svelte");
 type Pane = import("./app.svelte").Pane;
 type Tab = import("./app.svelte").Tab;
 type GitHead = import("./api").GitHead;
@@ -210,6 +224,76 @@ describe("git HEAD cache", () => {
     expect(folderHead(`/srv/d${CACHE_MAX}`, null)).toBeNull();
     expect(folderHead("/srv/d0", null)).toBeUndefined();
     expect(gitHead).toHaveBeenCalledTimes(CACHE_MAX + 2);
+  });
+});
+
+describe("uncommitted changes cadence", () => {
+  let summary: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    heads["/home/user/app"] = { root: "/home/user/app", branch: "main", sha: null, ahead: null, behind: null };
+    summary = vi.spyOn(api, "gitChangeSummary").mockResolvedValue(null);
+  });
+  /** The view shows a pane in the repository; its first lookup reads the changes */
+  const showApp = async (): Promise<void> => {
+    const t = tab("app", [pane({ localCwd: "/home/user/app" })]);
+    views.push(
+      $effect.root(() => {
+        $effect(() => void groupProjects([t]));
+      }),
+    );
+    flushSync();
+    await flush();
+    expect(summary).toHaveBeenCalledTimes(1);
+  };
+
+  it("the poll reads them every CHANGES_POLL_MS while HEAD is read every HEAD_POLL_MS", async () => {
+    await showApp();
+    const headReads = gitHead.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(CHANGES_POLL_MS - HEAD_POLL_MS);
+    expect(gitHead.mock.calls.length).toBeGreaterThanOrEqual(headReads + 3);
+    expect(summary).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(HEAD_POLL_MS);
+    expect(summary).toHaveBeenCalledTimes(2);
+  });
+
+  it("a prompt, the window gaining focus and an agent that stops working read them at the next lookup", async () => {
+    await showApp();
+    await vi.advanceTimersByTimeAsync(HEAD_DEBOUNCE_MS);
+    refreshHead("/home/user/app", null);
+    await flush();
+    expect(summary).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(HEAD_DEBOUNCE_MS);
+    dispatchEvent(new Event("focus"));
+    flushSync();
+    await flush();
+    expect(summary).toHaveBeenCalledTimes(3);
+
+    app.tabs = [tab("agent", [pane({ localCwd: "/home/user/app" })])];
+    const agent = app.tabs[0].panes[0];
+    applyStatusReport(agent, { id: "", state: "working", app: "claude-code" });
+    await vi.advanceTimersByTimeAsync(HEAD_DEBOUNCE_MS);
+    expect(summary).toHaveBeenCalledTimes(3);
+    applyStatusReport(agent, { id: "", state: "done", app: "claude-code" });
+    await flush();
+    expect(summary).toHaveBeenCalledTimes(4);
+    app.tabs = [];
+  });
+});
+
+describe("project colors", () => {
+  it("another window's colors are picked up, so a change from here keeps them", () => {
+    localStorage.clear();
+    resetProjectColors();
+    setProjectColor("\n/w/a", "purple");
+    const value = JSON.stringify({ "\n/w/a": "purple", "\n/w/b": "green" });
+    localStorage.setItem("xaxa.projectColors", value);
+    dispatchEvent(new StorageEvent("storage", { key: "xaxa.projectColors", newValue: value }));
+    expect(projectColor("\n/w/b")).toBe("green");
+    setProjectColor("\n/w/c", "red");
+    expect(JSON.parse(localStorage.getItem("xaxa.projectColors")!)).toEqual({ "\n/w/a": "purple", "\n/w/b": "green", "\n/w/c": "red" });
+    localStorage.clear();
+    resetProjectColors();
   });
 });
 

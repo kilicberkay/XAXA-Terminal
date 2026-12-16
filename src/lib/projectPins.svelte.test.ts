@@ -168,3 +168,26 @@ describe("jumpToPinnedProject (Alt+1..9)", () => {
     expect(app.activeId).toBe(firstTabId);
   });
 });
+
+describe("another window", () => {
+  /** Another window wrote `key`: localStorage changed and this window got a storage event */
+  const otherWindowWrites = (key: string, value: unknown): void => {
+    localStorage.setItem(key, JSON.stringify(value));
+    dispatchEvent(new StorageEvent("storage", { key, newValue: localStorage.getItem(key) }));
+  };
+  const stored = (key: string): string[] => JSON.parse(localStorage.getItem(key)!).map((p: { path: string }) => p.path);
+
+  it("its pins and recent projects are picked up, so a write from here keeps them", () => {
+    pinProject({ path: "/home/user/a" });
+    otherWindowWrites(PINNED_PROJECTS_KEY, [{ path: "/home/user/a" }, { path: "/home/user/b" }]);
+    expect(isPinned("/home/user/b")).toBe(true);
+    pinProject({ path: "/home/user/c" });
+    expect(stored(PINNED_PROJECTS_KEY)).toEqual(["/home/user/a", "/home/user/b", "/home/user/c"]);
+
+    recordRecentProject({ path: "/home/user/d" });
+    otherWindowWrites(RECENT_PROJECTS_KEY, [{ path: "/home/user/e", lastOpened: 2 }, { path: "/home/user/d", lastOpened: 1 }]);
+    expect(recentProjects().map((r) => r.path)).toEqual(["/home/user/e", "/home/user/d"]);
+    recordRecentProject({ path: "/home/user/f" });
+    expect(stored(RECENT_PROJECTS_KEY)).toEqual(["/home/user/f", "/home/user/e", "/home/user/d"]);
+  });
+});

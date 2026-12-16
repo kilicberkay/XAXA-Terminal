@@ -4,6 +4,12 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Pinned projects, recent projects, project recipes and project colors now stay in sync across tab windows; a change made in one window no longer drops an entry added in another.
+- A project closed and reopened in the same session moves to the top of **Recent** again.
+- The Projects view reads uncommitted changes every 20 s instead of every 5 s (branch and ahead/behind still every 5 s), plus right after a prompt, when an agent stops working and when the window gains focus; the filter-driver probe is cached per repository until its config changes. This cuts the git processes started per repository, which are notably expensive on WSL.
+
 ## [0.9.24]
 
 ### Projects as workspaces

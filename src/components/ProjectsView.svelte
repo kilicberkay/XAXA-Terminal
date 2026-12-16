@@ -185,6 +185,8 @@
         recordedRecent.add(g.key);
         recordRecentProject({ path: g.cwd, name: g.name, distro: shellDistro(g.shell ?? null), shell: g.shell ?? null });
       }
+      // A project whose panes all closed is recorded again when it is reopened (its lastOpened moves up)
+      for (const k of recordedRecent) if (!open.some((g) => g.key === k)) recordedRecent.delete(k);
     });
   });
 

@@ -157,3 +157,16 @@ describe("projectRecipes", () => {
     ]);
   });
 });
+
+describe("another window", () => {
+  it("its recipes are picked up, so a save from here keeps them", () => {
+    const recipe = (path: string) => ({ projectKey: `\n${path}`, path, name: path, layout: { cols: 1, rows: 1 }, panes: [{}], savedAt: 1 });
+    saveRecipe(recipe("/w/a"));
+    const value = JSON.stringify({ ...JSON.parse(localStorage.getItem(PROJECT_RECIPES_KEY)!), "\n/w/b": recipe("/w/b") });
+    localStorage.setItem(PROJECT_RECIPES_KEY, value);
+    dispatchEvent(new StorageEvent("storage", { key: PROJECT_RECIPES_KEY, newValue: value }));
+    expect(getRecipe("/w/b")).toBeDefined();
+    saveRecipe(recipe("/w/c"));
+    expect(Object.keys(JSON.parse(localStorage.getItem(PROJECT_RECIPES_KEY)!))).toEqual(["\n/w/a", "\n/w/b", "\n/w/c"]);
+  });
+});
