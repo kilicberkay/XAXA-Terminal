@@ -1,7 +1,9 @@
 // Projects view: panes grouped by the git repository (or plain folder) their local shell is in
+import { isTauri } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { createSubscriber, SvelteSet } from "svelte/reactivity";
 import { api, PROFILE_COLORS, type GitChangeSummary, type GitHead, type ProfileColor } from "./api";
-import { app, focusedPane, isLocalPane, onAgentTransition, movePaneToTab, paneShell, paneTarget, queuePaneCommand, readStore, writeStore, type Pane, type Tab } from "./app.svelte";
+import { app, effectivePaneShell, focusedPane, isLocalPane, onAgentTransition, movePaneToTab, paneShell, paneTarget, queuePaneCommand, readStore, writeStore, type Pane, type Tab } from "./app.svelte";
 import { registerRootLookup } from "./projectContext";
 import { settings } from "./settings.svelte";
 import { isPlainWsl, windowsCwd } from "./shell";
@@ -19,13 +21,15 @@ const lastAt = new Map<string, number>(); // root (or a folder not resolved yet)
 const latest = new Map<string, number>(); // folder → its newest lookup in flight (older answers are dropped)
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const changes = new Map<string, GitChangeSummary | null>(); // repository root → uncommitted changes (null: unknown)
-const changesBusy = new Set<string>(); // roots whose changes are being read (a slow repository is not asked twice)
+const changesBusy = new Map<string, { root: string; distro: string | null }>(); // roots whose changes are being read (a slow repository is not asked twice)
+const changesPending = new Map<string, { root: string; distro: string | null }>(); // re-run queued while busy
 const changesAt = new Map<string, number>(); // root → when its changes were last asked for (dropped: read at the next lookup)
 const version = $state({ n: 0 });
 let seq = 0;
 /** Whether the Projects view is shown; when it is shown again every folder it reads is looked up once more */
 let watched = false;
 let shownAt = -Infinity;
+let lastWatchedReposKey = "";
 /** While the view is shown and the window focused, its folders are looked up again this often: a branch switched by another program (an agent, an editor) sends no prompt */
 export const HEAD_POLL_MS = 5000;
 /**
@@ -37,21 +41,50 @@ const watch = createSubscriber((update) => {
   watched = true;
   shownAt = Date.now();
   const lookAgain = (): void => {
+    if (app.vault === "locked") return;
     shownAt = Date.now();
     update();
   };
   const poll = setInterval(() => {
+    if (app.vault === "locked") return;
     if (typeof document === "undefined" || document.hasFocus()) lookAgain();
   }, HEAD_POLL_MS);
   const onFocus = (): void => {
+    if (app.vault === "locked") return;
     changesAt.clear();
+    for (const [rk, info] of changesBusy) changesPending.set(rk, info);
     lookAgain();
   };
   addEventListener("focus", onFocus);
+  // Real-time backend metadata watcher (.git/HEAD, .git/index, refs) — updates even when unfocused
+  let unlisten: UnlistenFn | null = null;
+  let disposed = false;
+  if (isTauri()) {
+    try {
+      void listen<{ root: string; distro: string | null }>("git-changed", ({ payload }) => {
+        if (disposed || app.vault === "locked" || !payload?.root) return;
+        forceRefreshRepo(payload.root, payload.distro ?? null);
+      }).then((u) => (disposed ? void Promise.resolve(u()).catch(() => {}) : (unlisten = u)), () => {});
+    } catch {
+      // Non-Tauri test environment
+    }
+  }
   return () => {
+    disposed = true;
     watched = false;
     clearInterval(poll);
+    for (const t of timers.values()) clearTimeout(t);
+    timers.clear();
     removeEventListener("focus", onFocus);
+    try {
+      void Promise.resolve(unlisten?.()).catch(() => {});
+    } catch {
+      // Ignore unlisten errors in mocked environments
+    }
+    if (lastWatchedReposKey) {
+      lastWatchedReposKey = "";
+      if (isTauri()) api.gitWatchRepos?.([]).catch(() => {});
+    }
   };
 });
 
@@ -69,8 +102,8 @@ const onWindows = (): boolean => typeof navigator !== "undefined" && /Windows/i.
  * Git Bash `/c/x` form.
  */
 function norm(path: string, distro: string | null): string {
-  if (distro !== null || !onWindows()) return path.replace(/\/+$/, "") || "/";
-  const p = windowsCwd(path).replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase();
+  if (distro !== null || !onWindows()) return path.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
+  const p = windowsCwd(path).replaceAll("/", "\\").replace(/\\{2,}/g, "\\").replace(/\\+$/, "").toLowerCase();
   return /^[a-z]:$/.test(p) ? `${p}\\` : p;
 }
 
@@ -89,11 +122,18 @@ export const forgetLocalCwd = (pane: Pane, shell: string | null): void => {
 };
 
 function store(k: string, distro: string | null, head: GitHead | null, n: number): void {
-  let changed = roots.get(k) !== (head?.root ?? null) || !roots.has(k);
+  const prevRoot = roots.get(k);
+  let changed = prevRoot !== (head?.root ?? null) || !roots.has(k);
   put(roots, k, head?.root ?? null);
+  if (!head && prevRoot) {
+    // `.git` was removed or worktree deleted: clear stale head/changes so sibling panes don't keep showing old branch
+    const prk = key(prevRoot, distro);
+    if (heads.delete(prk)) changed = true;
+    if (changes.delete(prk)) changed = true;
+    changesAt.delete(prk);
+  }
   if (head) {
     const rk = key(head.root, distro);
-    put(lastAt, rk, Date.now());
     const old = heads.get(rk);
     if (!old || old.n < n) {
       const o = old?.head;
@@ -104,17 +144,35 @@ function store(k: string, distro: string | null, head: GitHead | null, n: number
         o.sha !== head.sha ||
         o.ahead !== head.ahead ||
         o.behind !== head.behind ||
-        (o.worktreeOf ?? null) !== (head.worktreeOf ?? null);
+        (o.worktreeOf ?? null) !== (head.worktreeOf ?? null) ||
+        (o.state ?? null) !== (head.state ?? null);
     }
   }
   if (changed) version.n++;
 }
 
-function lookup(cwd: string, distro: string | null): void {
+/** Optimistically finds a known ancestor repo root in cache (prevents subdir flicker & Recent Projects pollution) */
+function findAncestorHead(cwd: string, distro: string | null): GitHead | undefined {
+  let best: GitHead | undefined;
+  let bestLen = -1;
+  const dNorm = (distro ?? "").toLowerCase();
+  for (const [rk, entry] of heads) {
+    const nl = rk.indexOf("\n");
+    if (rk.slice(0, nl).toLowerCase() !== dNorm) continue;
+    if (isPathInside(cwd, entry.head.root, distro) && entry.head.root.length > bestLen) {
+      best = entry.head;
+      bestLen = entry.head.root.length;
+    }
+  }
+  return best;
+}
+
+function lookup(cwd: string, distro: string | null, force = false): void {
+  if (app.vault === "locked") return;
   const k = key(cwd, distro);
   const root = roots.get(k);
   const d = root ? key(root, distro) : k;
-  const wait = (lastAt.get(d) ?? -Infinity) + HEAD_DEBOUNCE_MS - Date.now();
+  const wait = force ? 0 : (lastAt.get(d) ?? -Infinity) + HEAD_DEBOUNCE_MS - Date.now();
   if (wait > 0) {
     if (!timers.has(d))
       timers.set(
@@ -126,6 +184,11 @@ function lookup(cwd: string, distro: string | null): void {
       );
     return;
   }
+  const pendingTimer = timers.get(d);
+  if (pendingTimer) {
+    clearTimeout(pendingTimer);
+    timers.delete(d);
+  }
   put(lastAt, d, Date.now());
   const n = ++seq;
   latest.set(k, n);
@@ -135,23 +198,69 @@ function lookup(cwd: string, distro: string | null): void {
     store(k, distro, head, n);
     if (head) readChanges(head.root, distro);
   };
-  // A background lookup: a folder that cannot be read groups as a plain folder
-  api.gitHead(cwd, distro).then(done, () => done(null));
+  // Only treat as "not a repo" when the vault isn't locked; vault-locked rejections preserve cached git roots
+  api.gitHead(cwd, distro).then(done, (e: unknown) => {
+    if (app.vault === "locked" || String(e).includes("err.vault.locked")) {
+      if (latest.get(k) === n) latest.delete(k);
+      return;
+    }
+    done(null);
+  });
 }
 
-/** Uncommitted changes, read with a HEAD lookup (so only while the view is shown) at most every CHANGES_POLL_MS */
-function readChanges(root: string, distro: string | null): void {
+/** Uncommitted changes, read with a HEAD lookup at most every CHANGES_POLL_MS; queues a re-run if invalidated while busy */
+function readChanges(root: string, distro: string | null, force = false): void {
+  if (app.vault === "locked") return;
   const rk = key(root, distro);
-  if (changesBusy.has(rk) || Date.now() - (changesAt.get(rk) ?? -Infinity) < CHANGES_POLL_MS) return;
-  changesBusy.add(rk);
+  if (changesBusy.has(rk)) {
+    if (force || !changesAt.has(rk)) changesPending.set(rk, { root, distro });
+    return;
+  }
+  if (!force && Date.now() - (changesAt.get(rk) ?? -Infinity) < CHANGES_POLL_MS) return;
+  changesBusy.set(rk, { root, distro });
   put(changesAt, rk, Date.now());
-  const done = (c: GitChangeSummary | null | undefined): void => {
+  const finish = (c: GitChangeSummary | null | undefined, isError: boolean): void => {
     changesBusy.delete(rk);
+    const pending = changesPending.get(rk);
+    if (pending) {
+      changesPending.delete(rk);
+      // Re-run immediately before accepting stale data if invalidated mid-flight
+      changesAt.delete(rk);
+      readChanges(pending.root, pending.distro, true);
+      if (isError) return;
+    }
+    if (isError) return; // Keep last known good badge/summary on transient timeout/error
     const o = changes.get(rk);
     put(changes, rk, c ?? null);
     if (JSON.stringify(o ?? null) !== JSON.stringify(c ?? null)) version.n++;
   };
-  api.gitChangeSummary(root, distro).then(done, () => done(null));
+  api.gitChangeSummary(root, distro).then(
+    (c) => finish(c, false),
+    () => finish(undefined, true),
+  );
+}
+
+/** Forces an immediate HEAD + change-summary refresh for a repository (after user Git actions or backend watcher event) */
+export function forceRefreshRepo(root: string, distro: string | null): void {
+  if (app.vault === "locked") return;
+  const rk = key(root, distro);
+  changesAt.delete(rk);
+  lookup(root, distro, true);
+  readChanges(root, distro, true);
+}
+
+/** Removes all cached git metadata for a deleted repository / worktree */
+export function forgetRepoCache(root: string, distro: string | null): void {
+  const rk = key(root, distro);
+  heads.delete(rk);
+  changes.delete(rk);
+  changesAt.delete(rk);
+  changesPending.delete(rk);
+  lastAt.delete(rk);
+  for (const [k, r] of [...roots]) {
+    if (r && key(r, distro) === rk) roots.delete(k);
+  }
+  version.n++;
 }
 
 /** Uncommitted changes of a repository root as last read; null while unknown or unreadable. Reactive like folderHead. */
@@ -168,36 +277,40 @@ export function folderHead(cwd: string, distro: string | null): GitHead | null |
   void version.n;
   const k = key(cwd, distro);
   const root = roots.get(k);
-  // Not looked up since the view was shown (or ever): look it up; one in flight or debounced is not asked again
-  const at = lastAt.get(root ? key(root, distro) : k);
-  if (at === undefined || at < shownAt) lookup(cwd, distro);
-  if (!roots.has(k)) return undefined;
-  return root ? (heads.get(key(root, distro))?.head ?? null) : null;
+  const rk = root ? key(root, distro) : k;
+  const evicted = !!root && !heads.has(rk);
+  // Not looked up since the view was shown (or ever), or evicted by CACHE_MAX: look it up
+  const at = lastAt.get(rk);
+  if (evicted || at === undefined || at < shownAt) lookup(cwd, distro);
+  if (!roots.has(k) || evicted) return findAncestorHead(cwd, distro);
+  return root ? (heads.get(rk)?.head ?? null) : null;
 }
 
 /**
- * A new prompt or folder report: HEAD is read again (branch switch) while the view is shown and the folder known, and
- * the changes of its repository with it
+ * A new prompt or folder report: HEAD is read again (branch switch) and the changes of its repository with it.
+ * Also works when the Projects sidebar is closed so TabBar / TerminalTab badges stay in sync.
  */
 export function refreshHead(cwd: string, distro: string | null): void {
+  if (app.vault === "locked") return;
   const k = key(cwd, distro);
-  const root = roots.get(k);
+  const root = roots.get(k) ?? findAncestorHead(cwd, distro)?.root ?? null;
   if (root) changesAt.delete(key(root, distro));
-  if (watched && roots.has(k)) lookup(cwd, distro);
+  if (watched && (roots.has(k) || root)) lookup(cwd, distro);
 }
 
 // An agent that stops working has likely changed files: its folder is refreshed like at a prompt
 onAgentTransition((pane, prev) => {
   if (prev !== "working" || !pane.localCwd) return;
   const tab = app.tabs.find((t) => t.panes.some((p) => p.id === pane.id));
-  if (tab) refreshHead(pane.localCwd, shellDistro(paneShell(tab, pane)));
+  if (tab) refreshHead(pane.localCwd, shellDistro(effectivePaneShell(tab, pane)));
 });
 
 /** Tests: forget every lookup */
 export function resetHeads(): void {
   for (const t of timers.values()) clearTimeout(t);
-  for (const m of [roots, heads, lastAt, latest, timers, changes, changesBusy, changesAt]) m.clear();
+  for (const m of [roots, heads, lastAt, latest, timers, changes, changesBusy, changesPending, changesAt]) m.clear();
   shownAt = -Infinity;
+  lastWatchedReposKey = "";
 }
 
 registerRootLookup((cwd, distro) => folderHead(cwd, distro)?.root ?? null);
@@ -253,7 +366,7 @@ addEventListener("storage", (e) => {
  */
 export function paneProject(tab: Tab, pane: Pane | undefined): { key: string; name: string; cwd: string } | null {
   if (!pane || !isLocalPane(tab, pane) || !pane.localCwd || pane.remoteHost) return null;
-  const shell = paneShell(tab, pane);
+  const shell = effectivePaneShell(tab, pane);
   if (isPlainWsl(shell)) return null;
   const distro = shellDistro(shell);
   const head = folderHead(pane.localCwd, distro);
@@ -292,6 +405,10 @@ export const loadLocalHost = (): Promise<void> =>
   ));
 /** This machine's name once `loadLocalHost` finished, else "" */
 export const localHost = (): string => hostName;
+/** Seeds the local hostname synchronously (e.g. from MovedTab payload before loadLocalHost() resolves) */
+export const setLocalHost = (name: string): void => {
+  if (name && !hostName) hostName = name;
+};
 /** The OSC 7 host a WSL pane's shell is known by (Pane.cwdHost); null when a new shell opens */
 export const setCwdHost = (pane: Pane, host: string | null): void => {
   if ((pane.cwdHost ?? null) !== host) pane.cwdHost = host;
@@ -317,11 +434,12 @@ function isPathInside(cwd: string, root: string, distro: string | null): boolean
 /** Open local panes whose `localCwd` is inside the given worktree root */
 export function worktreePanes(root: string, distro: string | null, tabs: Tab[]): ProjectRow[] {
   const out: ProjectRow[] = [];
+  const dNorm = (distro ?? "").toLowerCase();
   for (const tab of tabs) {
     for (const pane of tab.panes) {
       if (!isLocalPane(tab, pane) || pane.remoteHost || !pane.localCwd) continue;
-      const shell = paneShell(tab, pane);
-      if (isPlainWsl(shell) || shellDistro(shell) !== distro) continue;
+      const shell = effectivePaneShell(tab, pane);
+      if (isPlainWsl(shell) || (shellDistro(shell) ?? "").toLowerCase() !== dNorm) continue;
       if (isPathInside(pane.localCwd, root, distro)) out.push({ tab, pane });
     }
   }
@@ -347,6 +465,8 @@ export interface Project {
   /** Checked-out branch, or the short id of a detached HEAD */
   branch?: string;
   detached?: boolean;
+  /** In-progress git operation ("merging", "rebasing", "cherry-picking", "reverting") */
+  gitState?: "merging" | "rebasing" | "cherry-picking" | "reverting";
   /** Folder and local shell for "New tab in this folder"; Other groups have none */
   cwd?: string;
   shell?: string | null;
@@ -370,10 +490,10 @@ export function groupProjects(tabs: Tab[]): { projects: Project[]; other: Projec
   for (const tab of tabs)
     for (const pane of tab.panes) {
       const local = isLocalPane(tab, pane);
-      const shell = local ? paneShell(tab, pane) : null;
+      const shell = local ? effectivePaneShell(tab, pane) : null;
       // A shell that never reported its folder (zsh, pwsh) stays in the folder it opened in: moving it to Other at the
       // first line would take every agent started there out of its project. It may have run cd since, so the shell
-      // integration hint shows. shortcut: read the shell's own folder (/proc/<pid>/cwd, libproc) if this misleads
+      // integration hint shows.
       if (pane.cwdState === "unsure" && local && !pane.remoteHost) unknownCwd = true;
       if (local && pane.localCwd && !pane.remoteHost && !isPlainWsl(shell)) {
         const distro = shellDistro(shell);
@@ -383,8 +503,15 @@ export function groupProjects(tabs: Tab[]): { projects: Project[]; other: Projec
         let p = projects.get(k);
         if (!p) {
           const branch = head?.branch ?? head?.sha;
-          const named = { key: k, name: parts(dir).at(-1) ?? dir, cwd: dir, shell, rows: [] };
-          projects.set(k, (p = branch ? { ...named, branch, detached: !head?.branch } : named));
+          const named = { key: k, name: parts(dir).at(-1) ?? dir, cwd: dir, shell: paneShell(tab, pane) ?? shell, rows: [] };
+          projects.set(
+            k,
+            (p = {
+              ...named,
+              ...(branch ? { branch, detached: !head?.branch } : {}),
+              ...(head?.state ? { gitState: head.state } : {}),
+            }),
+          );
         }
         p.rows.push({ tab, pane });
       } else {
@@ -396,6 +523,20 @@ export function groupProjects(tabs: Tab[]): { projects: Project[]; other: Projec
         p.rows.push({ tab, pane });
       }
     }
+  // Keep backend .git metadata watcher synced with open repositories (zero-subprocess instant updates)
+  if (watched && app.vault !== "locked" && isTauri()) {
+    const watchList: { root: string; distro: string | null }[] = [];
+    for (const p of projects.values()) {
+      if (!p.cwd) continue;
+      const d = shellDistro(p.shell ?? null);
+      if (heads.has(key(p.cwd, d))) watchList.push({ root: p.cwd, distro: d });
+    }
+    const wk = watchList.map((w) => `${w.distro ?? ""}\n${w.root}`).sort().join("\0");
+    if (wk !== lastWatchedReposKey) {
+      lastWatchedReposKey = wk;
+      api.gitWatchRepos?.(watchList).catch(() => {});
+    }
+  }
   // Detect linked worktrees whose parent main repository is also open, and nest them directly under their parent
   const childrenByParent = new Map<string, Project[]>();
   for (const p of projects.values()) {
@@ -418,17 +559,22 @@ export function groupProjects(tabs: Tab[]): { projects: Project[]; other: Projec
     const kids = childrenByParent.get(p.key);
     if (kids) list.push(...kids);
   }
-  // Same name: as many parent folders as it takes to tell them apart
+  // Same name: as many parent folders (and WSL distro if different) as it takes to tell them apart
   const byName = new Map<string, Project[]>();
   for (const p of list) byName.set(p.name, [...(byName.get(p.name) ?? []), p]);
-  const tail = (p: Project, n: number): string => parts(p.key).slice(-n).join("\n");
+  const keyPath = (k: string): string => k.slice(k.indexOf("\n") + 1);
+  const tail = (p: Project, n: number): string => parts(keyPath(p.key)).slice(-n).join("\n");
   for (const same of byName.values()) {
     if (same.length < 2) continue;
+    const distros = new Set(same.map((p) => shellDistro(p.shell ?? null) ?? ""));
     for (const p of same) {
       const shown = parts(p.cwd!);
       let n = 2;
       while (n < shown.length && same.some((q) => q !== p && tail(q, n) === tail(p, n))) n++;
-      p.parent = shown.slice(-n, -1).join(p.cwd!.includes("\\") ? "\\" : "/") || undefined;
+      const parentPath = shown.slice(-n, -1).join(p.cwd!.includes("\\") ? "\\" : "/");
+      const d = shellDistro(p.shell ?? null);
+      if (distros.size > 1 && d) p.parent = parentPath ? `${d} · ${parentPath}` : d;
+      else p.parent = parentPath || undefined;
     }
   }
   return { projects: list, other: [...other.values()], unknownCwd };
@@ -453,11 +599,13 @@ export function mixedTabs(g: Project, projects: Project[]): Tab[] {
 export async function separateTab(tab: Tab, projects: Project[]): Promise<void> {
   const owner = (p: Pane): Project | undefined => projects.find((g) => g.rows.some((r) => r.pane === p));
   const keep = tab.panes.map(owner).find((g) => g);
+  const destByProject = new Map<string, Tab>();
   for (const g of new Set(tab.panes.map(owner))) {
     if (!g || g === keep) continue;
-    let dest = projectTab(g) ?? null;
+    let dest: Tab | null = destByProject.get(g.key) ?? projectTab(g) ?? null;
     for (const { pane } of g.rows.filter((r) => r.tab === tab)) {
       dest = (await movePaneToTab(pane, tab, dest)) ?? dest;
+      if (dest) destByProject.set(g.key, dest);
     }
   }
 }

@@ -307,12 +307,21 @@ describe("StatusBar", () => {
   });
 
   it("the waiting counter includes agents waiting in tab windows, like the sidebar badge", async () => {
-    otherWindows.set("tab-1", { live: true, work: 0, waiting: 2 });
+    otherWindows.set("tab-1", { live: true, work: 0, waiting: 2, working: 1, error: 1, done: 2 });
     try {
       app.tabs = [tab("t1", [pane({ agent: { app: "claude", state: "blocked", since: 0, source: "osc7501" } })])];
       render(StatusBar);
       await fireEvent.click(screen.getByRole("button", { name: "3 waiting · Go to the next waiting agent" }));
       expect(focusNextAgent).toHaveBeenLastCalledWith("blocked");
+      expect(screen.getByRole("button", { name: "1 working · All agents" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "1 error · Go to the next agent with an error" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "2 done · Go to the next finished agent" })).toBeTruthy();
+      // Agent Cockpit (activity) and History (clock) have distinct icons
+      const cockpitSvg = document.querySelector('[data-drawer-toggle="agents"] svg')?.innerHTML;
+      const historySvg = document.querySelector('[data-drawer-toggle="history"] svg')?.innerHTML;
+      expect(cockpitSvg).toBeTruthy();
+      expect(historySvg).toBeTruthy();
+      expect(cockpitSvg).not.toBe(historySvg);
       app.tabs = [];
       await tick();
       screen.getByRole("button", { name: "2 waiting · Go to the next waiting agent" });

@@ -296,5 +296,6 @@
   "err.http.connection": "The connection to the server failed or was interrupted: {error}",
   "err.profile.maxTransfers": "Simultaneous transfers must be between 1 and 10",
   "err.clipboard.invalid": "Invalid clipboard history entry",
-  "err.clipboard.pinLimit": "You can pin up to 50 entries (2 MiB in total). Unpin one first."
+  "err.clipboard.pinLimit": "You can pin up to 50 entries (2 MiB in total). Unpin one first.",
+  "err.git.commitMessage": "Enter a commit message"
 }

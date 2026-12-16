@@ -229,5 +229,13 @@
   "sidebar.restoreRecipeLayoutOnly": "Buka tata letak saja",
   "sidebar.restoreRecipeRun": "Pulihkan & jalankan",
   "sidebar.focusOtherWindow": "Fokus ke jendela dengan agen yang menunggu",
-  "sidebar.openPort": "Buka http://localhost:{port}"
+  "sidebar.openPort": "Buka http://localhost:{port}",
+  "sidebar.peekOutput": "Intip keluaran",
+  "sidebar.restartPane": "Mulai ulang terminal",
+  "sidebar.moreActions": "Tindakan lainnya",
+  "sidebar.sharedWorktreeWarn": "{count} agen aktif berbagi direktori kerja ini — pertimbangkan worktree terpisah",
+  "sidebar.exited": "Keluar",
+  "sidebar.clearRecent": "Bersihkan",
+  "sidebar.clearFilter": "Hapus filter",
+  "sidebar.clearAgentStatus": "Hapus status"
 }

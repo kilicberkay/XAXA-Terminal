@@ -245,5 +245,13 @@
   "sidebar.restoreRecipeLayoutOnly": "Abrir solo el diseño",
   "sidebar.restoreRecipeRun": "Restaurar y ejecutar",
   "sidebar.focusOtherWindow": "Enfocar ventana con agente en espera",
-  "sidebar.openPort": "Abrir http://localhost:{port}"
+  "sidebar.openPort": "Abrir http://localhost:{port}",
+  "sidebar.peekOutput": "Ver salida",
+  "sidebar.restartPane": "Reiniciar terminal",
+  "sidebar.moreActions": "Más acciones",
+  "sidebar.sharedWorktreeWarn": "{count} agentes activos comparten este árbol de trabajo — considera usar un worktree separado",
+  "sidebar.exited": "Cerrado",
+  "sidebar.clearRecent": "Limpiar",
+  "sidebar.clearFilter": "Limpiar filtro",
+  "sidebar.clearAgentStatus": "Limpiar estado"
 }

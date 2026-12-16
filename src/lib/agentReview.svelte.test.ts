@@ -5,6 +5,7 @@ import {
   computeReviewDelta,
   formatAgentFeedback,
   handleAgentStateChange,
+  migrateAgentReview,
   resetAgentReviews,
 } from "./agentReview.svelte";
 import type { GitSnapshot } from "./api";
@@ -163,6 +164,92 @@ describe("agentReview lifecycle", () => {
     const out = formatAgentFeedback("evil\r\n\x1b[31mfile.ts", 12, "const x = 1;\n", "check\r\nthis");
     expect(out).not.toMatch(/[\r\n\u0000-\u001f\u007f]/);
     expect(out).toContain("evil [31mfile.ts:12");
+  });
+
+  it("preserves original task baseline across working -> blocked -> working -> done", async () => {
+    let call = 0;
+    const snaps: GitSnapshot[] = [
+      { root: "/repo", head: "a".repeat(40), files: [], untracked: [] },
+      { root: "/repo", head: "a".repeat(40), files: [{ path: "src/a.ts", insertions: 10, deletions: 0 }], untracked: [] },
+      { root: "/repo", head: "a".repeat(40), files: [{ path: "src/a.ts", insertions: 10, deletions: 0 }, { path: "src/b.ts", insertions: 5, deletions: 2 }], untracked: [] },
+    ];
+    mockApi({ git_snapshot: () => snaps[Math.min(call++, snaps.length - 1)] });
+    openLocalIn(null, "/repo");
+    const pane = app.tabs[0].panes[0];
+    handleAgentStateChange(pane, null, "working");
+    await settle();
+    expect(call).toBe(1);
+    handleAgentStateChange(pane, "working", "blocked");
+    await settle();
+    expect(call).toBe(2); // preview snapshot while blocked, keeping original baseline
+    // Resuming after approval must NOT take a new baseline snapshot
+    handleAgentStateChange(pane, "blocked", "working");
+    await settle();
+    expect(call).toBe(2);
+    handleAgentStateChange(pane, "working", "done");
+    await settle();
+    expect(call).toBe(3);
+    expect(agentReview(pane.id)).toMatchObject({
+      files: 2,
+      insertions: 15,
+      deletions: 2,
+      paths: ["src/a.ts", "src/b.ts"],
+    });
+  });
+
+  it("detects zero-net edits, reverted files, shrunk diffs, and edits to pre-existing untracked files via fingerprints", () => {
+    const before: GitSnapshot = {
+      root: "/repo",
+      head: "a".repeat(40),
+      files: [
+        { path: "src/same-count.ts", insertions: 3, deletions: 1 },
+        { path: "src/shrunk.ts", insertions: 10, deletions: 0 },
+        { path: "src/reverted.ts", insertions: 4, deletions: 2 },
+      ],
+      untracked: ["notes.txt"],
+      fingerprints: {
+        "src/same-count.ts": "fp-old-1",
+        "src/shrunk.ts": "fp-old-2",
+        "src/reverted.ts": "fp-old-3",
+        "notes.txt": "fp-old-4",
+      },
+    };
+    const after: GitSnapshot = {
+      root: "/repo",
+      head: "a".repeat(40),
+      files: [
+        { path: "src/same-count.ts", insertions: 3, deletions: 1 },
+        { path: "src/shrunk.ts", insertions: 4, deletions: 0 },
+      ],
+      untracked: ["notes.txt"],
+      fingerprints: {
+        "src/same-count.ts": "fp-new-1",
+        "src/shrunk.ts": "fp-new-2",
+        "notes.txt": "fp-new-4",
+      },
+    };
+    const delta = computeReviewDelta(before, after, null);
+    expect(new Set(delta?.paths)).toEqual(new Set(["src/same-count.ts", "src/shrunk.ts", "src/reverted.ts", "notes.txt"]));
+  });
+
+  it("migrates stored review and baseline when a pane moves to a new id", async () => {
+    let n = 0;
+    mockApi({
+      git_snapshot: () =>
+        ++n === 1
+          ? { root: "/repo", head: "a".repeat(40), files: [], untracked: [] }
+          : { root: "/repo", head: "a".repeat(40), files: [{ path: "src/x.ts", insertions: 3, deletions: 1 }], untracked: [] },
+    });
+    openLocalIn(null, "/repo");
+    const pane = app.tabs[0].panes[0];
+    handleAgentStateChange(pane, null, "working");
+    await settle();
+    handleAgentStateChange(pane, "working", "done");
+    await settle();
+    expect(agentReview(pane.id)?.paths).toEqual(["src/x.ts"]);
+    migrateAgentReview(pane.id, "moved-pane-id");
+    expect(agentReview(pane.id)).toBeNull();
+    expect(agentReview("moved-pane-id")?.paths).toEqual(["src/x.ts"]);
   });
 });
 

@@ -1,7 +1,7 @@
 import { tick } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { ask as askDialog, save } from "@tauri-apps/plugin-dialog";
-import { forgetTab, notifyDisconnect } from "./notify";
+import { forgetTab, migrateAgentNotices, notifyDisconnect } from "./notify";
 import {
   announceVaultUnlocked,
   api,
@@ -1294,11 +1294,34 @@ let quitting = false;
  */
 export const otherWindows = new SvelteMap<
   string,
-  { live: boolean; work: number; waiting: number; projects?: { key: string; name: string; path?: string }[] }
+  {
+    live: boolean;
+    work: number;
+    waiting: number;
+    working?: number;
+    error?: number;
+    done?: number;
+    projects?: { key: string; name: string; path?: string; branch?: string | null }[];
+  }
 >();
 
 /** Agents waiting in the open tab windows (counted in the main window's Projects badge) */
 export const otherWaiting = (): number => [...otherWindows.values()].reduce((n, w) => n + w.waiting, 0);
+
+/** Cross-window agent totals across all open tab windows */
+export const otherAgentCounts = (): { blocked: number; working: number; error: number; done: number } => {
+  let blocked = 0;
+  let working = 0;
+  let error = 0;
+  let done = 0;
+  for (const w of otherWindows.values()) {
+    blocked += w.waiting;
+    working += w.working ?? 0;
+    error += w.error ?? 0;
+    done += w.done ?? 0;
+  }
+  return { blocked, working, error, done };
+};
 
 /** Registered by tabWindows.svelte.ts so focusing another window also jumps to its waiting agent pane */
 let notifyOtherWindowFocus: ((label: string) => void) | null = null;
@@ -1424,6 +1447,8 @@ export interface MovedTab {
   tab: Tab;
   /** The tab's connections; nothing else in the old window used them */
   connections: Record<string, Connection>;
+  /** Local machine hostname so the receiver does not misclassify OSC 7 before loadLocalHost() resolves */
+  localHost?: string;
 }
 
 /** Pane id → terminal text so far (plain text: colors are not kept) */
@@ -1486,7 +1511,10 @@ export function releaseMovedTab(id: string): void {
   if (!tab) return;
   if (tab.kind === "vnc" || tab.kind === "rdp") vncFrameSinks.delete(tab.id);
   if (tab.kind === "rdp" && tab.connId) rdpCapsCache.delete(tab.connId);
-  for (const p of tab.panes) if (p.termId) movedTerms.add(p.termId);
+  for (const p of tab.panes) {
+    cancelPaneCommand(p.id);
+    if (p.termId) movedTerms.add(p.termId);
+  }
   for (const c of tabConns(tab)) {
     if (!c) continue;
     delete app.connections[c];
@@ -1677,6 +1705,21 @@ export async function movePaneToTab(pane: Pane, from: Tab, to: Tab | null, at?: 
   movedTerms.add(termId);
   const records = agentRecords.get(pane.id);
   if (records) agentRecords.set(moved.id, records);
+  // Migrate queued command / shell readiness and notify subscribers (e.g. agentReview, agentNotices)
+  if (paneShellReady.delete(pane.id)) paneShellReady.add(moved.id);
+  const pending = pendingCommands.get(pane.id);
+  if (pending) {
+    const hadTimer = pending.timer !== null;
+    if (pending.timer !== null) {
+      clearTimeout(pending.timer);
+      pending.timer = null;
+    }
+    pendingCommands.delete(pane.id);
+    pendingCommands.set(moved.id, pending);
+    if (hadTimer) schedulePaneCommand(moved.id, COMMAND_READY_FALLBACK_MS);
+  }
+  migrateAgentNotices(pane.id, moved.id);
+  for (const fn of paneMovedHooks) fn(pane.id, moved.id);
   let dest = to;
   if (!dest) {
     openLocal(shellById(paneShell(from, pane)));
@@ -1728,7 +1771,7 @@ export function openProjectLayout(
   shell: string | null,
   cwd: string,
   layout: Layout,
-  panes: { cwd?: string; command?: string }[],
+  panes: { cwd?: string; command?: string; label?: string; shell?: string | null }[],
 ): Tab | undefined {
   const safeLayout = validLayout(layout) ?? { cols: 1, rows: 1 };
   openLocalIn(shell, cwd);
@@ -1741,11 +1784,17 @@ export function openProjectLayout(
   const first = tab.panes[0];
   if (first) {
     if (panes[0]?.cwd) first.localCwd = panes[0].cwd;
+    if (panes[0]?.label) first.name = panes[0].label;
+    if (panes[0]?.shell && panes[0].shell !== tab.shell) first.source = localSource(shellById(panes[0].shell));
     if (panes[0]?.command) queuePaneCommand(first, panes[0].command);
   }
   for (let i = 1; i < count; i++) {
     const spec = panes[i];
-    const p = addPane(tab, i, { localCwd: spec?.cwd || cwd });
+    const p = addPane(tab, i, {
+      localCwd: spec?.cwd || cwd,
+      ...(spec?.label ? { name: spec.label } : {}),
+      ...(spec?.shell && spec.shell !== tab.shell ? { source: localSource(shellById(spec.shell)) } : {}),
+    });
     if (spec?.command) queuePaneCommand(p, spec.command);
   }
   if (first) tab.focusedPane = first.id;
@@ -1859,14 +1908,18 @@ export function setRdpClipboard(tab: Tab, on: boolean): void {
 }
 
 /** What reopens a tab: its source and name (no secrets: req/ftpReq/s3Req/webdavReq never hold one) */
-type LaunchParams = Pick<Tab, "kind" | "title" | "shell" | "req" | "offerSave" | "serial" | "telnet" | "ftpReq" | "s3Req" | "webdavReq" | "vncReq" | "rdpReq">;
+type LaunchParams = Pick<Tab, "kind" | "title" | "shell" | "req" | "offerSave" | "serial" | "telnet" | "ftpReq" | "s3Req" | "webdavReq" | "vncReq" | "rdpReq"> & {
+  localCwd?: string | null;
+};
 
 /** Opens the same shell or the same server in a new tab (from the saved profile if any); returns the new tab */
 function relaunch(src: LaunchParams): Tab | undefined {
   const before = app.tabs.length;
   const saved = tabProfile(src);
-  if (src.kind === "local") addTab({ kind: "local", title: src.title, shell: src.shell });
-  else if (src.kind === "telnet" && src.telnet) addTab({ kind: "telnet", title: src.title, telnet: { ...src.telnet } });
+  if (src.kind === "local") {
+    const created = addTab({ kind: "local", title: src.title, shell: src.shell });
+    if (src.localCwd && created.panes[0]) created.panes[0].localCwd = src.localCwd;
+  } else if (src.kind === "telnet" && src.telnet) addTab({ kind: "telnet", title: src.title, telnet: { ...src.telnet } });
   else if (src.kind === "serial" && src.serial) addTab({ kind: "serial", title: src.title, serial: { ...src.serial } });
   // Every other kind with a saved profile reopens from it (its current settings); otherwise from the request
   else if (saved) void openProfile(saved, src.kind === "sftp" ? "sftp" : "ssh");
@@ -1893,7 +1946,9 @@ export function duplicateTab(tab: Tab): void {
     addTab({ kind: "ssh", title, req: tab.req && { ...tab.req }, connId: tab.connId, offerSave: tab.offerSave });
     return;
   }
-  relaunch({ ...tab, title });
+  const fp = focusedPane(tab) ?? tab.panes[0];
+  const localCwd = tab.kind === "local" && fp && isLocalPane(tab, fp) && !fp.remoteHost ? fp.localCwd ?? null : null;
+  relaunch({ ...tab, title, localCwd });
 }
 
 // ---- Reopening closed tabs ----
@@ -1917,10 +1972,13 @@ function noSecrets<T extends object>(r: T | null | undefined): T | null {
 function closedSnapshot(tab: Tab): ClosedTab {
   const { kind, shell, req, offerSave, serial, telnet, ftpReq, s3Req, webdavReq, vncReq, rdpReq } = $state.snapshot(tab);
   const title = tab.renamed ? tab.title : (tab.autoTitle ?? tab.title);
+  const fp = focusedPane(tab) ?? tab.panes[0];
+  const localCwd = kind === "local" && fp && isLocalPane(tab, fp) && !fp.remoteHost ? fp.localCwd ?? null : null;
   return {
     kind,
     title,
     shell,
+    ...(localCwd ? { localCwd } : {}),
     req: noSecrets(req),
     offerSave,
     serial,
@@ -2023,10 +2081,15 @@ export function splitPane(tab: Tab, orientation?: "row" | "col", init: Partial<P
   if (tab.kind !== "local" && tab.kind !== "ssh") return;
   const n = tab.panes.length;
   if (n >= MAX_PANES) return void toast(tr("session.maxPanes", { max: MAX_PANES }));
-  // A plain split of a local pane opens in its folder with its shell
+  // A plain split of a local pane opens in its folder with its shell (even before CWD is reported)
   const from = focusedPane(tab);
-  if (!init.source && !init.connecting && from?.localCwd && isLocalPane(tab, from))
-    init = { ...(from.source ? { source: $state.snapshot(from.source) } : {}), localCwd: from.localCwd, ...init };
+  if (!init.source && !init.connecting && from && isLocalPane(tab, from)) {
+    init = {
+      ...(from.source ? { source: $state.snapshot(from.source) } : {}),
+      ...(from.localCwd && !from.remoteHost ? { localCwd: from.localCwd } : {}),
+      ...init,
+    };
+  }
   if (!canSplit(tab, !!init.source || !!init.connecting)) return;
   const at = Math.min(n, capacity(tab.layout));
   grow(tab, orientation);
@@ -2060,7 +2123,15 @@ export function setLayout(tab: Tab, layout: Layout, cell?: number): void {
   tab.layout = { ...layout };
   tab.sizes = null;
   tab.zoomed = null;
-  while (tab.panes.length < cap) addPane(tab);
+  const active = focusedPane(tab);
+  const localInherit: Partial<Pane> =
+    active && isLocalPane(tab, active) && !active.remoteHost
+      ? {
+          ...(active.source ? { source: $state.snapshot(active.source) } : {}),
+          ...(active.localCwd ? { localCwd: active.localCwd } : {}),
+        }
+      : {};
+  while (tab.panes.length < cap) addPane(tab, tab.panes.length, localInherit);
   const from = tab.panes.findIndex((p) => p.id === tab.focusedPane);
   const to = cell ?? Math.min(from, cap - 1);
   if (from >= 0 && to >= 0 && to < cap && to !== from) {
@@ -2364,6 +2435,9 @@ export const isLocalPane = (tab: Tab, pane: Pane): boolean => (pane.source ? pan
 /** The local shell id a pane runs; null for the default shell or a pane that is not local */
 export const paneShell = (tab: Tab, pane: Pane): string | null =>
   pane.source ? (pane.source.kind === "local" ? pane.source.shell : null) : tab.kind === "local" ? tab.shell : null;
+/** Effective local shell id, falling back to the resolved default or first detected shell when null */
+export const effectivePaneShell = (tab: Tab, pane: Pane): string | null =>
+  paneShell(tab, pane) ?? (isLocalPane(tab, pane) ? (defaultShellId() ?? app.shells[0]?.id ?? null) : null);
 export function toggleFollow(tab: Tab): void {
   tab.follow = !tab.follow;
   writeStore(FOLLOW_KEY, tab.follow ? "1" : "0"); // new tabs use the last choice
@@ -2412,6 +2486,7 @@ const agentRecords = new Map<string, StatusRecords>();
 type AgentTransitionHook = (pane: Pane, prev: AgentState | null, next: AgentState | null) => void;
 const agentTransitionHooks = new Set<AgentTransitionHook>();
 const agentForgetHooks = new Set<(paneId: string) => void>();
+const paneMovedHooks = new Set<(oldId: string, newId: string) => void>();
 
 /** Subscribes to pane agent state transitions (e.g. for read-only review snapshots) */
 export function onAgentTransition(fn: AgentTransitionHook): () => void {
@@ -2423,6 +2498,12 @@ export function onAgentTransition(fn: AgentTransitionHook): () => void {
 export function onAgentForget(fn: (paneId: string) => void): () => void {
   agentForgetHooks.add(fn);
   return () => agentForgetHooks.delete(fn);
+}
+
+/** Subscribes to intra-window pane moves (old paneId → new paneId) so linked state migrates cleanly */
+export function onPaneMoved(fn: (oldId: string, newId: string) => void): () => void {
+  paneMovedHooks.add(fn);
+  return () => paneMovedHooks.delete(fn);
 }
 
 /** Writes pane.agent only when what is shown changes: programs repeat the same report many times a second */
@@ -2476,12 +2557,23 @@ export function endAgentWork(pane: Pane): void {
  * Only input counts (looking at the pane does not), so a finished agent stays visible until answered.
  */
 export function markAgentSeen(pane: Pane): void {
+  if (pane.unread) pane.unread = false;
   if (pane.agent?.state !== "done" && pane.agent?.state !== "error") return;
-  if (pane.agent.source === "command") pane.agent = null;
+  if (pane.agent.source === "command") {
+    setAgent(pane, null);
+    return;
+  }
   const records = agentRecords.get(pane.id);
   if (!records) return;
   idleRecords(records, ["done", "error"], true);
   syncAgent(pane);
+}
+
+/** Manually clears a pane's agent status (e.g. stuck working state from a background shell or crashed CLI) */
+export function clearAgentStatus(pane: Pane): void {
+  agentRecords.delete(pane.id);
+  if (pane.unread) pane.unread = false;
+  setAgent(pane, null);
 }
 
 /** A long shell command (OSC 133) finished; panes whose program reports its own status keep that */
@@ -2496,14 +2588,23 @@ export const forgetAgent = (paneId: string): void => {
   for (const fn of agentForgetHooks) fn(paneId);
 };
 
-function resetPane(p: Pane): void {
+function resetPane(p: Pane, clearCwd = false): void {
   cancelPaneCommand(p.id);
+  // Clear previous agent state so restarting/switching shell/server never leaks old Working/Waiting/Done badges
+  forgetAgent(p.id);
+  setAgent(p, null);
+  p.unread = false;
   // Recording is stopped when the old shell closes (TerminalPane)
   p.logging = false;
   p.termId = null;
   p.progress = null;
   p.cwd = null;
-  // localCwd stays: the new shell opens in the last folder (falls back to home if it is gone)
+  if (clearCwd) {
+    p.localCwd = null;
+    p.cwdState = null;
+    p.cwdHost = null;
+  }
+  // localCwd stays on plain restart: the new shell opens in the last folder (falls back to home if it is gone)
   p.remoteHost = null;
   p.exited = false;
   p.exitCode = null;
@@ -2568,8 +2669,11 @@ async function connectProfile(p: Profile): Promise<string | null> {
 
 function setSource(pane: Pane, source: PaneSource): void {
   const old = paneConn(pane);
+  const prevShell = pane.source?.kind === "local" ? pane.source.shell : null;
+  const nextShell = source.kind === "local" ? source.shell : null;
+  const clearCwd = source.kind !== "local" || prevShell !== nextShell;
   pane.source = source;
-  resetPane(pane); // old shell closes, a new one opens
+  resetPane(pane, clearCwd); // old shell closes, a new one opens
   const next = paneConn(pane);
   if (old && old !== next) {
     if (next && source.kind === "ssh" && app.connections[old]?.profileId === source.profileId) {
@@ -3667,6 +3771,15 @@ export function handleSshClosed(e: SshClosedEvent): void {
   }
   if (c.status === "closed") return;
   c.status = "closed";
+  // Clear active/waiting agent states on panes bound to the dropped SSH connection so they don't stay stuck
+  for (const tab of app.tabs) {
+    for (const p of tab.panes) {
+      if (paneConnId(tab, p) === e.connId && p.agent) {
+        endAgentWork(p);
+        if (p.agent?.state === "working" || p.agent?.state === "blocked") setAgent(p, null);
+      }
+    }
+  }
   if (e.reason) for (const tab of app.tabs) if (tab.connId === e.connId) tab.lastError = errorText(e.reason);
   // On a temporary disconnect the transfer queue and .part files are kept; deleted when the tab closes (releaseConn).
   pauseConnTransfers(e.connId);
@@ -4076,7 +4189,9 @@ function snapshot(panes?: string[][]): SavedSession {
     panes?.push(t.panes.map((p) => p.id));
     if (id === app.activeId) out.active = out.tabs.length;
     const cwds = t.panes.map((p) => (isLocalPane(t, p) && p.localCwd) || null);
-    const resume = t.panes.map((p, k) => (cwds[k] && (p.agent?.app === "claude-code" || p.resumeAgent) ? "claude-code" : null));
+    const resume = t.panes.map((p, k) =>
+      cwds[k] && (p.agent?.app === "claude-code" || p.agent?.app === "claude" || p.resumeAgent) ? "claude-code" : null,
+    );
     out.tabs.push({
       kind: t.kind,
       shell: t.kind === "local" ? t.shell : null,

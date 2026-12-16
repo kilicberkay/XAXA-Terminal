@@ -1,17 +1,27 @@
+<script lang="ts" module>
+  /** Module-level set so toggling the sidebar or switching tabs never re-records/shuffles recent projects */
+  const recordedRecent = new Set<string>();
+  export function resetRecordedRecent(): void {
+    recordedRecent.clear();
+  }
+</script>
+
 <script lang="ts">
   import { isTauri } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { onMount, untrack } from "svelte";
-  import { agentReview } from "../lib/agentReview.svelte";
+  import { agentReview, clearAgentReview, concurrentAgentsInRepo } from "../lib/agentReview.svelte";
   import type { AgentState, PaneAgent } from "../lib/agentStatus";
   import { agentName as appName, countAgents, rollUp } from "../lib/agentStatus";
   import { api, PROFILE_COLORS } from "../lib/api";
   import {
     activeTab,
     app,
+    clearAgentStatus,
     closePane,
     COLOR_CLASS,
     confirmCloseTabs,
+    effectivePaneShell,
     enableCwdReport,
     focusedPane,
     focusNextAgent,
@@ -23,11 +33,13 @@
     movePaneToTab,
     openLocalIn,
     openTerminalIn,
+    otherAgentCounts,
     otherWaiting,
     otherWindows,
     paneLabel,
     paneShell,
     readStore,
+    restartPane,
     setPaneMuted,
     writeStore,
     type Pane,
@@ -51,9 +63,11 @@
     separateTab,
     setProjectColor,
     shellDistro,
+    tabDisplayTitle,
     type Project,
   } from "../lib/projects.svelte";
   import {
+    clearRecentProjects,
     isPinned,
     movePinnedProject,
     openProjectFolder,
@@ -63,6 +77,7 @@
     recentProjects,
     recordRecentProject,
     removeRecentProject,
+    resolveProjectShell,
     togglePinProject,
     unpinProject,
     type PinnedProject,
@@ -97,13 +112,13 @@
   };
 
   let filter = $state("");
-  let statusFilter = $state<"working" | "blocked" | "error" | null>(null);
+  let statusFilter = $state<"working" | "blocked" | "error" | "done" | null>(null);
   let collapsed = $state<Record<string, true>>(loadCollapsed());
   let menu = $state<{ x: number; y: number; items: MenuItem[]; trigger: HTMLElement | null } | null>(null);
   let peek = $state<{ tab: Tab; pane: Pane; anchor: DOMRect | null; trigger: HTMLElement | null } | null>(null);
   let root = $state<HTMLElement>();
   const tabs = $derived(app.order.map((id) => app.tabs.find((x) => x.id === id)).filter((x): x is Tab => !!x));
-  // Live 1s ticker while any agent is working or waiting; 30s otherwise for "2 min ago"
+  // Live 1s ticker while any agent is working or waiting; 30s otherwise for "2 min ago"; refresh immediately on focus
   let now = $state(Date.now());
   const hasLiveTimer = $derived(tabs.some((tab) => tab.panes.some((p) => p.agent?.state === "working" || p.agent?.state === "blocked")));
   $effect(() => {
@@ -111,7 +126,12 @@
       if (typeof document !== "undefined" && !document.hasFocus()) return;
       now = Date.now();
     }, hasLiveTimer ? 1_000 : 30_000);
-    return () => clearInterval(tick);
+    const onFocus = () => (now = Date.now());
+    addEventListener("focus", onFocus);
+    return () => {
+      clearInterval(tick);
+      removeEventListener("focus", onFocus);
+    };
   });
   const rtf = $derived(new Intl.RelativeTimeFormat(locale(), { numeric: "auto" }));
   function ago(at: number): string {
@@ -121,18 +141,30 @@
     if (Math.abs(s) < 86400) return rtf.format(Math.round(s / 3600), "hour");
     return rtf.format(Math.round(s / 86400), "day");
   }
-  const unit = (n: number, u: "second" | "minute" | "hour") => fmtNumber(n, { style: "unit", unit: u, unitDisplay: "narrow" });
+  const unit = (n: number, u: "second" | "minute" | "hour" | "day") => fmtNumber(n, { style: "unit", unit: u, unitDisplay: "narrow" });
   function elapsed(since: number): string {
     const s = Math.max(0, Math.floor((now - since) / 1000));
     if (s < 60) return unit(s, "second");
     if (s < 3600) return unit(Math.floor(s / 60), "minute");
-    return unit(Math.floor(s / 3600), "hour");
+    if (s < 86400) return unit(Math.floor(s / 3600), "hour");
+    return unit(Math.floor(s / 86400), "day");
   }
   const FILTER_CHIPS = [
-    { state: "working" as const, dot: "bg-info-border" },
     { state: "blocked" as const, dot: "bg-primary-strong" },
+    { state: "working" as const, dot: "bg-info-border" },
     { state: "error" as const, dot: "bg-danger-border" },
+    { state: "done" as const, dot: "bg-success" },
   ];
+  const agentTotals = $derived.by(() => {
+    const local = countAgents(tabs);
+    const other = otherAgentCounts();
+    return {
+      working: local.working + other.working,
+      blocked: local.blocked + other.blocked,
+      error: local.error + other.error,
+      done: local.done + other.done,
+    };
+  });
   const hasFilter = $derived(!!filter.trim() || statusFilter !== null);
 
   $effect(() => {
@@ -170,22 +202,26 @@
   const statusText = (a: PaneAgent): string =>
     t(a.state === "blocked" && a.kind ? `status.agentKind.${a.kind}` : `status.agent.${a.state}`);
 
-  /** A filter keeps projects whose name or branch matches, else the panes of matching tabs and the matching agents */
+  /** A filter keeps projects whose name, path, parent, or branch matches, else the panes of matching tabs/labels and agents */
   function filtered(list: Project[]): Project[] {
     const q = fold(filter.trim());
     const sf = statusFilter;
     if (!q && !sf) return list;
-    return list.flatMap((g) => {
+    const matched = list.flatMap((g) => {
       const statusRows = sf ? g.rows.filter(({ pane }) => pane.agent?.state === sf) : g.rows;
       if (!statusRows.length) return [];
-      if (!q || fold(`${g.name} ${g.branch ?? ""}`).includes(q)) return [{ ...g, rows: statusRows }];
+      if (!q || fold(`${g.name} ${g.parent ?? ""} ${g.cwd ?? ""} ${g.branch ?? ""}`).includes(q)) return [{ ...g, rows: statusRows }];
       const rows = statusRows.filter(
         ({ tab, pane }) =>
-          fold(tab.title).includes(q) ||
-          (pane.agent && fold(`${agentName(tab, pane)} ${statusText(pane.agent)} ${t(`status.agent.${pane.agent.state}`)}`).includes(q)),
+          fold(`${tabDisplayTitle(tab)} ${tab.title} ${paneLabel(tab, pane)}`).includes(q) ||
+          (pane.agent &&
+            fold(`${agentName(tab, pane)} ${statusText(pane.agent)} ${t(`status.agent.${pane.agent.state}`)} ${pane.agent.msg ?? ""}`).includes(q)),
       );
       return rows.length ? [{ ...g, rows }] : [];
     });
+    // Strip orphaned worktree indentation if the parent repository was filtered out
+    const kept = new Set(matched.map((g) => g.key));
+    return matched.map((g) => (g.worktreeOf && !kept.has(g.worktreeOf) ? { ...g, worktreeOf: undefined } : g));
   }
   const projects = $derived(filtered(grouped.projects));
   const other = $derived(filtered(grouped.other));
@@ -199,24 +235,25 @@
   });
 
   /**
-   * A local shell whose folder is unknown and that can take the OSC 7 hook: bash, zsh or fish, or a WSL distro (its
-   * login shell is not known; on Windows only there). Never with an agent running: the hook would be typed into it.
+   * A local shell whose folder is unknown or unsure and that can take the OSC 7 hook: bash, Git Bash, zsh, fish, or a WSL distro.
+   * Never with an agent running: the hook would be typed into it.
    */
   function canReportCwd(tab: Tab, pane: Pane): boolean {
-    // A tab without a shell runs the backend's first one
-    const shell = paneShell(tab, pane) ?? app.shells[0]?.id ?? null;
-    const hookShell = shellDistro(shell) !== null || (!isWindows && /(?:^|\/)(?:bash|zsh|fish)$/.test(shell ?? ""));
+    const shell = effectivePaneShell(tab, pane);
+    const hookShell =
+      shellDistro(shell) !== null ||
+      /(?:^|[\\/])(?:bash|zsh|fish)(?:\.exe)?$/i.test(shell ?? "");
     return (
       isLocalPane(tab, pane) &&
       !!pane.termId &&
       !pane.exited &&
       !pane.agent &&
-      !pane.localCwd &&
+      (!pane.localCwd || pane.cwdState === "unsure") &&
       !pane.remoteHost &&
       hookShell
     );
   }
-  /** The terminal in view, when its folder can be reported (the hint's action) */
+  /** The terminal in view, when its folder can be reported (the hint's action — never types into an off-screen tab) */
   const reportable = $derived.by(() => {
     const tab = activeTab();
     const pane = tab && focusedPane(tab);
@@ -224,10 +261,17 @@
   });
 
   // Automatically record open local projects in the recent projects list once per session appearance
-  const recordedRecent = new Set<string>();
+  // Uses module-level recordedRecent so sidebar unmount/remount does not shuffle recency, and waits for git root resolution.
   $effect(() => {
-    // Only a folder a shell actually started in (one that could not be opened falls back to home)
-    const open = grouped.projects.filter((g) => g.rows.some((r) => r.pane.termId));
+    if (app.vault === "locked") return;
+    const open = grouped.projects.filter((g) => {
+      if (!g.cwd || !g.rows.some((r) => r.pane.termId)) return false;
+      const d = shellDistro(g.shell ?? null);
+      // Skip while a fresh subdirectory's git root lookup is still in flight
+      const firstCwd = g.rows[0]?.pane.localCwd;
+      if (firstCwd && folderHead(firstCwd, d) === undefined) return false;
+      return true;
+    });
     untrack(() => {
       for (const g of open) {
         if (!g.cwd || recordedRecent.has(g.key)) continue;
@@ -235,7 +279,8 @@
         recordRecentProject({ path: g.cwd, name: g.name, distro: shellDistro(g.shell ?? null), shell: g.shell ?? null });
       }
       // A project whose panes all closed is recorded again when it is reopened (its lastOpened moves up)
-      for (const k of recordedRecent) if (!open.some((g) => g.key === k)) recordedRecent.delete(k);
+      const openAll = new Set(grouped.projects.map((g) => g.key));
+      for (const k of recordedRecent) if (!openAll.has(k)) recordedRecent.delete(k);
     });
   });
 
@@ -259,15 +304,15 @@
   /** Projects open only in tab windows (main window): a click focuses that window */
   const windowProjects = $derived.by(() => {
     const here = new Set(grouped.projects.map((p) => p.key));
-    const rows = new Map<string, { key: string; name: string; path?: string; label: string }>();
+    const rows = new Map<string, { key: string; name: string; path?: string; branch?: string | null; label: string }>();
     for (const [label, w] of otherWindows)
       for (const p of w.projects ?? []) if (!here.has(p.key) && !rows.has(p.key) && matchesEntry(p)) rows.set(p.key, { ...p, label });
     return [...rows.values()];
   });
-  const isEmptyState = $derived(grouped.projects.length === 0 && grouped.other.length === 0 && !windowProjects.length && !filter.trim());
+  const isEmptyState = $derived(grouped.projects.length === 0 && grouped.other.length === 0 && !windowProjects.length && !hasFilter);
 
   function openInactiveProject(entry: PinnedProject): void {
-    openLocalIn(entry.shell ?? (entry.distro ? `wsl:${entry.distro}` : null), entry.path);
+    openLocalIn(resolveProjectShell(entry), entry.path);
   }
 
   function focusWindow(label: string): void {
@@ -299,8 +344,14 @@
       ...(pinned && idx < pinnedProjects().length - 1
         ? [{ label: t("sidebar.movePinDown"), icon: "arrow-down", run: () => movePinnedProject(entry.path, distro, 1) } satisfies MenuItem]
         : []),
+      { label: t("fmMenu.copyPath"), icon: "copy", sep: true, run: () => void copyText(entry.path, t("fm.pathCopied"), "app") },
+      {
+        label: t("fmMenu.reveal"),
+        icon: "folder",
+        run: () => void api.folderReveal(entry.path, distro).catch((e: unknown) => toast(errorText(e), "error")),
+      },
       ...(kind === "recent"
-        ? [{ label: t("sidebar.removeRecent"), icon: "trash", danger: true, run: () => removeRecentProject(entry.path, distro) } satisfies MenuItem]
+        ? [{ label: t("sidebar.removeRecent"), icon: "trash", danger: true, sep: true, run: () => removeRecentProject(entry.path, distro) } satisfies MenuItem]
         : []),
     ];
   }
@@ -353,12 +404,14 @@
     return { label: counts.length ? `${label} · ${t("sidebar.upstream", { counts: counts.join(", ") })}` : label, ahead, behind };
   }
 
-  /** "2 working · 1 waiting": only the counts that are not zero */
+  /** "2 working · 1 waiting · 1 error · 1 done": only the counts that are not zero */
   function agentCounts(g: Project): string {
     const n = countAgents([{ panes: g.rows.map((r) => r.pane) }]);
     return [
       ...(n.working ? [t("sidebar.agentsWorking", { count: n.working })] : []),
       ...(n.blocked ? [t("sidebar.agentsWaiting", { count: n.blocked })] : []),
+      ...(n.error ? [`${n.error} ${t("status.agent.error").toLowerCase()}`] : []),
+      ...(n.done ? [`${n.done} ${t("status.agent.done").toLowerCase()}`] : []),
     ].join(" · ");
   }
 
@@ -379,8 +432,9 @@
   }
 
   function projectMenu(g: Project): MenuItem[] {
-    const muted = g.rows.every((r) => isPaneMuted(r.tab, r.pane));
-    const waitingRows = whole(g).rows.filter((r) => r.pane.agent?.state === "blocked");
+    const allRows = whole(g).rows;
+    const muted = allRows.every((r) => isPaneMuted(r.tab, r.pane));
+    const waitingRows = allRows.filter((r) => r.pane.agent?.state === "blocked");
     const currentColor = projectColor(g.key) ?? null;
     const distro = shellDistro(g.shell ?? null);
     const pinIdx = g.cwd ? pinnedIndex(g.cwd, distro) : -1;
@@ -404,7 +458,7 @@
         checked: muted,
         toggle: true,
         run: () => {
-          for (const { tab, pane } of g.rows) {
+          for (const { tab, pane } of allRows) {
             if (muted && tab.muted) tab.muted = false;
             setPaneMuted(pane, !muted);
           }
@@ -468,6 +522,13 @@
     return [
       { label: t("sidebar.show"), icon: "eye", run: () => jumpToPane(tab, pane) },
       { label: t("sidebar.showOnly"), icon: "maximize", run: () => jumpToPane(tab, pane, true) },
+      { label: t("sidebar.peekOutput"), icon: "terminal", run: () => togglePeek(tab, pane, null) },
+      ...(pane.exited
+        ? [{ label: t("sidebar.restartPane"), icon: "refresh", run: () => restartPane(tab, pane) } satisfies MenuItem]
+        : []),
+      ...(pane.agent && pane.agent.state !== "idle"
+        ? [{ label: t("sidebar.clearAgentStatus"), icon: "x", run: () => clearAgentStatus(pane) } satisfies MenuItem]
+        : []),
       ...(!pane.agent && pane.resumeAgent === "claude-code"
         ? [{ label: t("termMenu.resumeClaude"), icon: "refresh", run: () => { jumpToPane(tab, pane, true); resumeClaude(pane); } } satisfies MenuItem]
         : []),
@@ -505,6 +566,30 @@
         },
       },
     ];
+  }
+
+  function filterKey(e: KeyboardEvent & { currentTarget: HTMLInputElement }): void {
+    if (e.key === "ArrowDown") {
+      const first = root?.querySelector<HTMLElement>("[data-header], [data-row], [data-inactive-project], [data-window-project]");
+      if (first) {
+        e.preventDefault();
+        first.focus();
+      }
+    } else if (e.key === "Enter") {
+      const first = root?.querySelector<HTMLElement>("[data-header], [data-row], [data-inactive-project], [data-window-project]");
+      if (first) {
+        e.preventDefault();
+        first.click();
+      }
+    } else if (e.key === "Escape") {
+      if (filter || statusFilter !== null) {
+        e.preventDefault();
+        filter = "";
+        statusFilter = null;
+      } else {
+        e.currentTarget.blur();
+      }
+    }
   }
 
   function openMenu(items: MenuItem[], x: number, y: number, trigger: HTMLElement | null = null): void {
@@ -714,124 +799,188 @@
   {@const mixed = g.cwd ? mixedTabs(whole(g), grouped.projects) : []}
   {@const pinIdx = g.cwd ? pinnedIndex(g.cwd, shellDistro(g.shell ?? null)) : -1}
   {@const gPorts = !expanded && !narrow ? projectPorts(g.rows) : []}
+  {@const distro = shellDistro(g.shell ?? null)}
+  {@const activeGroup = g.rows.some((r) => app.activeId === r.tab.id && r.tab.focusedPane === r.pane.id)}
+  {@const concurrentCount = g.cwd ? concurrentAgentsInRepo(g.cwd, distro) : 0}
+  {@const openChanges = () =>
+    g.cwd && openChangesDialog({ root: g.cwd, distro, name: g.name })}
   <div class={g.worktreeOf ? "ms-3 border-s border-line ps-1" : ""} data-worktree-child={g.worktreeOf ? "true" : undefined}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="group relative flex h-7 items-center overflow-hidden rounded-md hover:bg-wash {drag?.drop?.kind === 'project' && drag.drop.g.key === g.key
+    data-project-header={g.key}
+    class="group relative flex flex-col overflow-hidden rounded-md hover:bg-wash {activeGroup && !expanded ? 'bg-wash' : ''} {drag?.drop?.kind === 'project' && drag.drop.g.key === g.key
       ? 'ring-2 ring-primary-500 ring-inset'
       : ''}"
     oncontextmenu={(e) => {
       e.preventDefault();
-      openMenu(projectMenu(g), e.clientX, e.clientY);
+      openMenu(projectMenu(g), e.clientX, e.clientY, e.currentTarget as HTMLElement);
     }}
   >
-    {#if expandable}
-      <!-- The chevron is the mouse's collapse toggle; the keyboard uses the arrow keys on the row -->
-      <!-- svelte-ignore a11y_click_events_have_key_events -->
-      <span class="flex size-6 shrink-0 cursor-pointer items-center justify-center" onclick={() => setCollapsed(g.key, expanded)}>
-        <Icon name={expanded ? "chevron-down" : "chevron-right"} size={14} class="text-muted rtl:-scale-x-100" />
-      </span>
-    {:else}
-      <span class="size-6 shrink-0" aria-hidden="true"></span>
-    {/if}
-    <button
-      type="button"
-      class="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pe-1.5 focus-visible:-outline-offset-2"
-      aria-expanded={expandable ? expanded : undefined}
-      title={g.cwd}
-      data-header={g.key}
-      onclick={() => show(g)}
-      onkeydown={(e) => headerKey(e, g, expanded, expandable)}
-    >
-      {#if rolled}
-        <!-- Open, the agent rows below carry the motion; collapsed, this dot stands in for them -->
-        <StatusDot state={rolled} animate={!expanded} />
-      {:else if projColor}
-        <span class="size-2 shrink-0 rounded-full {COLOR_CLASS[projColor]}" data-project-color={projColor} aria-hidden="true"></span>
+    <div class="relative flex h-7 items-center">
+      {#if expandable}
+        <!-- The chevron is the mouse's collapse toggle; guarded by !hasFilter so filtered clicks never silently persist collapse -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <span
+          class="flex size-6 shrink-0 items-center justify-center {hasFilter ? 'opacity-40' : 'cursor-pointer'}"
+          onclick={() => !hasFilter && setCollapsed(g.key, expanded)}
+        >
+          <Icon name={expanded ? "chevron-down" : "chevron-right"} size={14} class="text-muted rtl:-scale-x-100" />
+        </span>
       {:else}
-        <span class="size-2.5 shrink-0" aria-hidden="true"></span>
+        <span class="size-6 shrink-0" aria-hidden="true"></span>
       {/if}
-      {#if rolled && projColor}
-        <span class="size-1.5 shrink-0 rounded-full {COLOR_CLASS[projColor]}" data-project-color={projColor} aria-hidden="true"></span>
-      {/if}
-      <!-- The name has priority: the branch chip truncates first -->
-      <span class="min-w-0 truncate text-[13px] font-medium text-fg {g.branch && !narrow ? 'max-w-[65%] shrink' : 'shrink'}">
-        {#if g.parent}<span class="font-normal text-muted">{g.parent}/</span>{/if}{g.name}{#if tabNumber.has(g.key)}<span class="font-normal text-muted">{` #${tabNumber.get(g.key)}`}</span>{/if}
-      </span>
-      {#if g.branch && !narrow}
-        {@const info = branchInfo(g)}
-        <span dir="ltr" class="flex min-w-0 shrink-[3] items-center gap-0.5 font-mono text-[11px] text-muted tabular-nums" title={info.label}>
-          <Icon name="git-branch" size={11} class="shrink-0" />
-          <span class="truncate" aria-hidden="true">{g.branch}</span>
-          {#if info.ahead}<span class="ms-0.5 shrink-0" aria-hidden="true">↑{info.ahead}</span>{/if}
-          {#if info.behind}<span class="ms-0.5 shrink-0" aria-hidden="true">↓{info.behind}</span>{/if}
-          <span class="sr-only">{info.label}</span>
-        </span>
-        <GitChangesBadge root={g.cwd!} distro={shellDistro(g.shell ?? null)} />
-      {/if}
-      {#if muted}
-        <span class="shrink-0 text-muted" title={t("sidebar.muted")}>
-          <Icon name="volume-x" size={12} />
-          <span class="sr-only">{t("sidebar.muted")}</span>
-        </span>
-      {/if}
-      {#if pinIdx >= 0 && !narrow}
-        <span class="shrink-0 text-muted" title={pinIdx < 9 ? keyHint(t("sidebar.pinnedProjectKey"), `Alt+${pinIdx + 1}`) : t("sidebar.pinnedProject")}>
-          {#if pinIdx < 9}
-            <kbd class="kbd">{keyLabel(`Alt+${pinIdx + 1}`)}</kbd>
-          {:else}
-            <Icon name="pin" size={11} />
-          {/if}
-        </span>
-      {/if}
-      {#if !expanded}
-        {@const counts = agentCounts(g)}
-        {#if counts}
-          <!-- Narrow: read out only. Never truncated mid-word: the name, branch and changes shrink first -->
-          <span class="ms-auto shrink-0 whitespace-nowrap text-xs tabular-nums text-muted {narrow ? 'sr-only' : ''}" data-agent-counts>{counts}</span>
+      <button
+        type="button"
+        class="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pe-1.5 text-start focus-visible:-outline-offset-2"
+        aria-expanded={expandable ? expanded : undefined}
+        title={g.cwd ?? g.name}
+        data-header={g.key}
+        onclick={() => show(g)}
+        onkeydown={(e) => headerKey(e, g, expanded, expandable)}
+      >
+        {#if rolled}
+          <!-- Open, the agent rows below carry the motion; collapsed, this dot stands in for them -->
+          <StatusDot state={rolled} animate={!expanded} />
+        {:else if projColor}
+          <span class="size-2 shrink-0 rounded-full {COLOR_CLASS[projColor]}" data-project-color={projColor} aria-hidden="true"></span>
+        {:else}
+          <Icon name={g.cwd ? "folder" : "terminal"} size={12} class="shrink-0 text-muted" />
         {/if}
-        <span class="{counts && !narrow ? 'ms-1.5' : 'ms-auto'} shrink-0 text-xs tabular-nums text-muted" title={t("sidebar.paneCount", { count: g.rows.length })}>
-          <span aria-hidden="true">{g.rows.length}</span>
-          <span class="sr-only">{t("sidebar.paneCount", { count: g.rows.length })}</span>
+        {#if rolled && projColor}
+          <span class="size-1.5 shrink-0 rounded-full {COLOR_CLASS[projColor]}" data-project-color={projColor} aria-hidden="true"></span>
+        {/if}
+        <span class="min-w-[3.5rem] flex-1 truncate text-[13px] font-medium text-fg">
+          {#if g.parent}<span class="font-normal text-muted">{g.parent}/</span>{/if}{g.name}{#if tabNumber.has(g.key)}<span class="font-normal text-muted">{` #${tabNumber.get(g.key)}`}</span>{/if}
         </span>
+        {#if muted}
+          <span class="shrink-0 text-muted" title={t("sidebar.muted")}>
+            <Icon name="volume-x" size={12} />
+            <span class="sr-only">{t("sidebar.muted")}</span>
+          </span>
+        {/if}
+        {#if pinIdx >= 0 && !narrow}
+          <span class="shrink-0 text-muted" title={pinIdx < 9 ? keyHint(t("sidebar.pinnedProjectKey"), `Alt+${pinIdx + 1}`) : t("sidebar.pinnedProject")}>
+            {#if pinIdx < 9}
+              <kbd class="kbd">{keyLabel(`Alt+${pinIdx + 1}`)}</kbd>
+            {:else}
+              <Icon name="pin" size={11} />
+            {/if}
+          </span>
+        {/if}
+        {#if !expanded}
+          {@const counts = agentCounts(g)}
+          {#if counts}
+            <!-- Narrow: read out only. Never truncated mid-word -->
+            <span class="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted {narrow ? 'sr-only' : ''}" data-agent-counts>{counts}</span>
+          {/if}
+          <span class="shrink-0 text-xs tabular-nums text-muted" title={t("sidebar.paneCount", { count: g.rows.length })}>
+            <span aria-hidden="true">{g.rows.length}</span>
+            <span class="sr-only">{t("sidebar.paneCount", { count: g.rows.length })}</span>
+          </span>
+        {/if}
+      </button>
+      {#if g.cwd}
+        <div
+          class="pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))] pe-0.5 ps-4 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1rem),transparent)]"
+        >
+          <!-- Dragged onto a pane, it opens the terminal there -->
+          <button
+            type="button"
+            class="btn-icon size-6 focus-visible:-outline-offset-2"
+            aria-label={t("sidebar.newTerminalIn", { name: g.name })}
+            title={keyHint(t("sidebar.newTerminalIn", { name: g.name }), NEW_TERMINAL_KEY)}
+            data-new-terminal
+            onclick={() => !suppressClick && newTerminal(g)}
+            onpointerdown={(e) => startDrag(e, { kind: "new", g })}
+          >
+            <Icon name="plus" size={13} />
+          </button>
+          <button
+            type="button"
+            class="btn-icon size-6 focus-visible:-outline-offset-2"
+            aria-label={t("sidebar.moreActions")}
+            title={t("sidebar.moreActions")}
+            data-project-more
+            onclick={(e) => menuAt(projectMenu(g), e.currentTarget)}
+          >
+            <Icon name="more" size={13} />
+          </button>
+        </div>
+      {:else if g.rows.length === 1 && canReportCwd(g.rows[0].tab, g.rows[0].pane)}
+        <div
+          class="pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))] pe-0.5 ps-4 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1rem),transparent)]"
+        >
+          <button
+            type="button"
+            class="btn-icon size-6 focus-visible:-outline-offset-2"
+            title={t("terminal.enableFollowTitle")}
+            aria-label={`${t("sidebar.enableCwdReport")} · ${g.name}`}
+            onclick={() => enableCwdReport(g.rows[0].tab, g.rows[0].pane)}
+          >
+            <Icon name="locate" size={13} />
+          </button>
+        </div>
       {/if}
-    </button>
-    {#if gPorts.length}
-      <span class="flex shrink-0 items-center gap-0.5 pe-1">
-        {#each gPorts.slice(0, 2) as port (port)}
+    </div>
+    {#if (g.branch || gPorts.length || concurrentCount > 1) && !narrow}
+      <div class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 pb-1 pe-1.5 ps-6 text-[11px] leading-4 text-muted">
+        {#if g.branch}
+          {@const info = branchInfo(g)}
           <button
             type="button"
             dir="ltr"
-            class="rounded bg-wash px-1 font-mono text-[11px] leading-4 text-link tabular-nums hover:underline focus-visible:-outline-offset-2"
-            title={t("sidebar.openPort", { port })}
-            aria-label={t("sidebar.openPort", { port })}
-            data-port-chip={port}
-            onclick={() => openLocalPort(port)}
+            class="flex max-w-full min-w-[min(100%,8.5rem)] flex-1 items-center gap-0.5 rounded px-0.5 text-start font-mono text-[11px] text-muted tabular-nums transition-colors hover:bg-wash-2 hover:text-fg focus-visible:-outline-offset-2"
+            title={info.label}
+            onclick={(e) => {
+              e.stopPropagation();
+              openChanges();
+            }}
           >
-            :{port}
+            <Icon name="git-branch" size={11} class="shrink-0" />
+            <span class="min-w-0 truncate" aria-hidden="true">{g.branch}</span>
+            {#if info.ahead}<span class="ms-0.5 shrink-0" aria-hidden="true">↑{info.ahead}</span>{/if}
+            {#if info.behind}<span class="ms-0.5 shrink-0" aria-hidden="true">↓{info.behind}</span>{/if}
+            <span class="sr-only">{info.label}</span>
           </button>
-        {/each}
-      </span>
-    {/if}
-    {#if g.cwd}
-      <!-- Shown on hover and focus like the connection rows' actions; inline when port chips are present so it never blocks clicking them -->
-      <div
-        class={gPorts.length
-          ? "flex shrink-0 items-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
-          : "pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md ps-6 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1.5rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)] bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))]"}
-      >
-        <!-- Dragged onto a pane, it opens the terminal there -->
-        <button
-          type="button"
-          class="btn-icon"
-          aria-label={t("sidebar.newTerminalIn", { name: g.name })}
-          title={keyHint(t("sidebar.newTerminalIn", { name: g.name }), NEW_TERMINAL_KEY)}
-          data-new-terminal
-          onclick={() => !suppressClick && newTerminal(g)}
-          onpointerdown={(e) => startDrag(e, { kind: "new", g })}
-        >
-          <Icon name="plus" size={14} />
-        </button>
+          {#if g.gitState}
+            <span class="shrink-0 rounded bg-warn-soft px-1 font-mono text-[10px] font-medium uppercase text-warn-fg">
+              {g.gitState}
+            </span>
+          {/if}
+          <GitChangesBadge root={g.cwd!} {distro} onclick={openChanges} />
+        {/if}
+        {#if concurrentCount > 1}
+          <span
+            class="shrink-0 rounded bg-warn-soft px-1 text-[10px] font-medium text-warn-fg"
+            title={t("sidebar.sharedWorktreeWarn", { count: concurrentCount })}
+            data-shared-worktree-warn
+          >
+            {concurrentCount}×
+          </span>
+        {/if}
+        {#if gPorts.length}
+          <span class="flex shrink-0 items-center gap-0.5">
+            {#each gPorts.slice(0, 2) as port (port)}
+              <button
+                type="button"
+                dir="ltr"
+                class="rounded bg-wash px-1 font-mono text-[11px] leading-4 text-link tabular-nums hover:underline focus-visible:-outline-offset-2"
+                title={t("sidebar.openPort", { port })}
+                aria-label={t("sidebar.openPort", { port })}
+                data-port-chip={port}
+                onclick={(e) => {
+                  e.stopPropagation();
+                  openLocalPort(port);
+                }}
+              >
+                :{port}
+              </button>
+            {/each}
+            {#if gPorts.length > 2}
+              <span class="text-[10px] text-muted tabular-nums">+{gPorts.length - 2}</span>
+            {/if}
+          </span>
+        {/if}
       </div>
     {/if}
   </div>
@@ -856,21 +1005,32 @@
         {@const agent = pane.agent}
         {@const review = agent ? agentReview(pane.id) : null}
         {@const i = agents.indexOf(row)}
-        <!-- Two agents of the same name are told apart by their pane (also when narrow), others by their tab -->
+        {@const dispTitle = tabDisplayTitle(tab)}
+        {@const defaultShellTitle =
+          !tab.renamed &&
+          (() => {
+            const t0 = tab.title.toLowerCase();
+            const d = shellDistro(tab.shell)?.toLowerCase();
+            if (d && t0 === d) return true;
+            if (app.shells.some((s) => s.name.toLowerCase() === t0)) return true;
+            return t0 === "local" || t0 === "terminal" || t0 === "bash" || t0 === "zsh" || t0 === "fish" || t0 === "sh" || t0 === "pwsh" || t0 === "powershell" || t0 === "cmd";
+          })()}
+        {@const tabMetaTitle = defaultShellTitle ? dispTitle : tab.title}
+        <!-- Two agents of the same name are told apart by their pane; otherwise hide redundant default shell titles like "Ubuntu-24.04" -->
         {@const meta = !agent
           ? null
           : names.indexOf(names[i]) !== names.lastIndexOf(names[i])
             ? paneLabel(tab, pane)
-            : !narrow && tab.title !== g.name
-              ? t("sidebar.tabMeta", { title: tab.title })
+            : !narrow && tabMetaTitle !== g.name
+              ? t("sidebar.tabMeta", { title: tabMetaTitle })
               : null}
         {@const rowMuted = isPaneMuted(tab, pane)}
         {@const rowPorts = !narrow ? panePorts(pane.termId) : []}
-        <li class="flex items-center gap-1 overflow-hidden rounded-md hover:bg-wash {app.activeId === tab.id && tab.focusedPane === pane.id ? 'bg-wash' : ''}">
+        <li class="group/row flex items-center gap-1 overflow-hidden rounded-md hover:bg-wash {app.activeId === tab.id && tab.focusedPane === pane.id ? 'bg-wash' : ''}">
           <!-- A click shows only this terminal; dragged, it moves (shell running) to a pane, project or new tab -->
           <button
             type="button"
-            class="relative flex min-w-0 flex-1 items-start gap-1.5 rounded-md py-0.5 pe-2 ps-6 text-start focus-visible:-outline-offset-2"
+            class="relative flex min-w-0 flex-1 items-start gap-1.5 rounded-md py-0.5 pe-2 ps-6 text-start focus-visible:-outline-offset-2 {pane.exited ? 'opacity-60' : ''}"
             title={paneLabel(tab, pane)}
             data-row
             data-group={g.key}
@@ -879,7 +1039,7 @@
             onpointerdown={(e) => movablePane(tab, pane) && startDrag(e, { kind: "pane", g, tab, pane })}
             oncontextmenu={(e) => {
               e.preventDefault();
-              openMenu(tabMenu(g, tab, pane), e.clientX, e.clientY);
+              openMenu(tabMenu(g, tab, pane), e.clientX, e.clientY, e.currentTarget as HTMLElement);
             }}
           >
             {#if agent}
@@ -890,7 +1050,7 @@
                 <span class="flex items-center gap-1.5">
                   <span class="truncate text-[13px] leading-5 text-fg {meta ? 'max-w-[60%] shrink-0' : 'min-w-0 flex-1'}">{names[i]}</span>
                   {#if meta}
-                    <span class="min-w-0 truncate text-[11px] text-muted">{meta}</span>
+                    <span class="min-w-0 truncate text-[11px] text-muted" title={meta}>{meta}</span>
                   {/if}
                   {#if pane.unread}
                     <span class="ms-auto size-1.5 shrink-0 rounded-full bg-primary-500" data-unread-dot title={t("sidebar.unread")}></span>
@@ -920,8 +1080,7 @@
               {#if agent.state === "working"}
                 <span
                   class="pointer-events-none absolute inset-x-6 bottom-0 h-0.5 overflow-hidden rounded-full bg-info-border/15"
-                  role="progressbar"
-                  aria-label={t("status.agent.working")}
+                  aria-hidden="true"
                   data-agent-progress
                 >
                   <span
@@ -934,6 +1093,9 @@
                 <Icon name="terminal" size={12} />
               </span>
               <span class="min-w-0 flex-1 truncate text-[13px] leading-5 text-fg">{paneLabel(tab, pane)}</span>
+              {#if pane.exited}
+                <span class="shrink-0 text-[10px] text-muted" data-pane-exited>{t("sidebar.exited")}</span>
+              {/if}
               {#if rowMuted && !muted}
                 <span class="flex h-5 shrink-0 items-center text-muted" data-pane-muted title={t("sidebar.muted")}>
                   <Icon name="volume-x" size={11} />
@@ -942,6 +1104,18 @@
               {/if}
             {/if}
           </button>
+          {#if !narrow}
+            <button
+              type="button"
+              class="btn-icon size-5 shrink-0 opacity-0 transition-opacity focus-visible:-outline-offset-2 group-hover/row:opacity-100 group-focus-within/row:opacity-100"
+              title={t("sidebar.peekOutput")}
+              aria-label={t("sidebar.peekOutput")}
+              data-peek-row
+              onclick={(e) => togglePeek(tab, pane, e.currentTarget)}
+            >
+              <Icon name="eye" size={12} />
+            </button>
+          {/if}
           {#if !agent && pane.resumeAgent === "claude-code" && !narrow}
             <button
               type="button"
@@ -957,7 +1131,7 @@
               <span>{t("sidebar.resumeClaude")}</span>
             </button>
           {:else if review && !narrow}
-            <div class="me-1 flex shrink-0 items-center gap-1" data-agent-review>
+            <div class="me-1 flex shrink-0 items-center gap-0.5" data-agent-review>
               <span
                 dir="ltr"
                 class="font-mono text-[11px] tabular-nums"
@@ -985,6 +1159,16 @@
               >
                 {t("git.review")}
               </button>
+              <button
+                type="button"
+                class="btn-icon size-5 focus-visible:-outline-offset-2"
+                title={t("common.dismiss")}
+                aria-label={t("common.dismiss")}
+                data-dismiss-review
+                onclick={() => clearAgentReview(pane.id)}
+              >
+                <Icon name="x" size={11} />
+              </button>
             </div>
           {/if}
           {#if rowPorts.length}
@@ -1003,6 +1187,9 @@
                   :{port}
                 </button>
               {/each}
+              {#if rowPorts.length > portLimit}
+                <span class="text-[10px] text-muted tabular-nums">+{rowPorts.length - portLimit}</span>
+              {/if}
             </span>
           {/if}
         </li>
@@ -1023,7 +1210,7 @@
     class="group relative flex h-7 items-center rounded-md hover:bg-wash"
     oncontextmenu={(e) => {
       e.preventDefault();
-      openMenu(inactiveProjectMenu(entry, kind), e.clientX, e.clientY);
+      openMenu(inactiveProjectMenu(entry, kind), e.clientX, e.clientY, e.currentTarget as HTMLElement);
     }}
   >
     <span class="flex size-6 shrink-0 items-center justify-center text-muted" aria-hidden="true">
@@ -1095,18 +1282,9 @@
           aria-label={t("sidebar.filterProjects")}
           title={t("sidebar.filterProjects")}
           bind:value={filter}
+          onkeydown={filterKey}
         />
       </div>
-      <button
-        type="button"
-        class="btn-icon size-7 shrink-0"
-        aria-label={t("drawer.cockpitOpen")}
-        title={t("drawer.cockpitOpen")}
-        data-drawer-toggle="agents"
-        onclick={(e) => openDrawer("agents", e.currentTarget)}
-      >
-        <Icon name="activity" size={14} />
-      </button>
       <button
         type="button"
         class="btn-icon size-7 shrink-0"
@@ -1118,23 +1296,29 @@
         <Icon name="folder-plus" size={14} />
       </button>
     </div>
-    <div class="mt-1.5 flex flex-wrap items-center gap-1" role="group" aria-label={t("sidebar.filterStatus")}>
-      {#each FILTER_CHIPS as chip (chip.state)}
-        {@const active = statusFilter === chip.state}
-        <button
-          type="button"
-          class="inline-flex h-5 items-center gap-1 rounded-full border px-2 text-[11px] transition-colors {active
-            ? 'border-primary-500/40 bg-accent-soft font-medium text-fg'
-            : 'border-line bg-transparent text-muted hover:bg-wash hover:text-fg'}"
-          aria-pressed={active}
-          data-status-filter={chip.state}
-          onclick={() => (statusFilter = active ? null : chip.state)}
-        >
-          <span class="size-1.5 shrink-0 rounded-full {chip.dot}" aria-hidden="true"></span>
-          <span>{t(`status.agent.${chip.state}`)}</span>
-        </button>
-      {/each}
-    </div>
+    {#if hasAgents || statusFilter !== null}
+      <div class="mt-1.5 flex flex-wrap items-center gap-1" role="group" aria-label={t("sidebar.filterStatus")}>
+        {#each FILTER_CHIPS as chip (chip.state)}
+          {@const active = statusFilter === chip.state}
+          {@const n = agentTotals[chip.state]}
+          <button
+            type="button"
+            class="inline-flex h-5 items-center gap-1 rounded-full border px-1.5 text-[11px] transition-colors {active
+              ? 'border-primary-500/40 bg-accent-soft font-medium text-fg'
+              : 'border-line bg-transparent text-muted hover:bg-wash hover:text-fg'}"
+            aria-pressed={active}
+            data-status-filter={chip.state}
+            onclick={() => (statusFilter = active ? null : chip.state)}
+          >
+            <span class="size-1.5 shrink-0 rounded-full {chip.dot}" aria-hidden="true"></span>
+            <span>{t(`status.agent.${chip.state}`)}</span>
+            {#if n > 0}
+              <span class="text-[10px] tabular-nums opacity-80">{n}</span>
+            {/if}
+          </button>
+        {/each}
+      </div>
+    {/if}
   </div>
 
   {#if waiting.length || elsewhere}
@@ -1179,7 +1363,13 @@
         {/each}
       </ul>
       {#if waiting.length > WAITING_MAX}
-        <p class="px-1.5 text-xs text-muted">{t("sidebar.waitingMore", { count: waiting.length - WAITING_MAX })}</p>
+        <button
+          type="button"
+          class="flex h-6 w-full items-center rounded-md px-1.5 text-start text-xs text-link hover:bg-wash hover:underline focus-visible:-outline-offset-2"
+          onclick={(e) => openDrawer("agents", e.currentTarget)}
+        >
+          {t("sidebar.waitingMore", { count: waiting.length - WAITING_MAX })}
+        </button>
       {/if}
       {#if elsewhere}
         <!-- Focuses and unminimizes the tab window holding a waiting agent -->
@@ -1280,15 +1470,37 @@
           {/each}
         {/if}
         {#if inactiveRecent.length}
-          <h2 class="eyebrow mb-0.5 mt-2 flex items-center gap-2 px-1.5 text-muted">
-            {t("sidebar.recentProjects")}<span class="h-px flex-1 bg-line" aria-hidden="true"></span>
-          </h2>
+          <div class="mb-0.5 mt-2 flex items-center gap-2 px-1.5 text-muted">
+            <h2 class="eyebrow shrink-0">{t("sidebar.recentProjects")}</h2>
+            <span class="h-px flex-1 bg-line" aria-hidden="true"></span>
+            <button
+              type="button"
+              class="rounded px-1 text-[10px] font-normal text-muted hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
+              data-clear-recent
+              onclick={() => clearRecentProjects()}
+            >
+              {t("sidebar.clearRecent")}
+            </button>
+          </div>
           {#each inactiveRecent as entry (projectKey(entry.path, entry.distro ?? null))}
             {@render inactiveRow(entry, "recent")}
           {/each}
         {/if}
         {#if hasFilter && !projects.length && !other.length && !windowProjects.length && !inactivePinned.length && !inactiveRecent.length}
-          <p class="empty">{t("sidebar.noTabMatch")}</p>
+          <div class="flex flex-col items-center gap-2 py-4">
+            <p class="empty py-0">{t("sidebar.noTabMatch")}</p>
+            <button
+              type="button"
+              class="btn btn-sm"
+              data-clear-filter
+              onclick={() => {
+                filter = "";
+                statusFilter = null;
+              }}
+            >
+              {t("sidebar.clearFilter")}
+            </button>
+          </div>
         {/if}
         {#if grouped.unknownCwd && !hasFilter}
           <p class="mt-2 flex gap-1.5 px-1.5 text-xs text-muted">

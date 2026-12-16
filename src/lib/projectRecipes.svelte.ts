@@ -9,6 +9,7 @@ export interface RecipePane {
   label?: string;
   command?: string;
   cwd?: string;
+  shell?: string | null;
 }
 
 export interface ProjectRecipe {
@@ -37,7 +38,8 @@ function cleanPane(v: unknown): RecipePane | null {
   const label = typeof r.label === "string" && r.label.trim() ? r.label.trim().slice(0, 120) : undefined;
   const command = typeof r.command === "string" && r.command.trim() ? r.command.trim().slice(0, 500) : undefined;
   const cwd = typeof r.cwd === "string" && r.cwd.trim() ? r.cwd.trim() : undefined;
-  return { ...(label ? { label } : {}), ...(command ? { command } : {}), ...(cwd ? { cwd } : {}) };
+  const shell = typeof r.shell === "string" && r.shell.trim() ? r.shell.trim() : undefined;
+  return { ...(label ? { label } : {}), ...(command ? { command } : {}), ...(cwd ? { cwd } : {}), ...(shell ? { shell } : {}) };
 }
 
 function loadRecipes(): Record<string, ProjectRecipe> {
@@ -83,8 +85,13 @@ const keyOf = (path: string, distro?: string | null): string => projectKey(path,
 
 /** Suggests a startup command from a pane's detected agent (always editable by the user before saving) */
 export function detectPaneCommand(pane: Pane): string {
-  if (pane.agent?.app === "claude-code") return "claude";
-  if (pane.agent?.app === "codex") return "codex";
+  const id = pane.agent?.app?.toLowerCase();
+  if (id === "claude-code" || id === "claude") return "claude";
+  if (id === "codex") return "codex";
+  if (id === "antigravity" || id === "agy") return "agy";
+  if (id === "gemini" || id === "gemini-cli") return "gemini";
+  if (id === "aider") return "aider";
+  if (id === "opencode") return "opencode";
   return "";
 }
 
@@ -110,10 +117,12 @@ export function draftRecipeFromProject(g: Project): ProjectRecipe {
     const command = detected || existing?.panes[idx]?.command || "";
     const label = pane?.name ?? existing?.panes[idx]?.label;
     const cwd = pane?.localCwd ?? path;
+    const shell = pane?.source?.kind === "local" ? (pane.source.shell ?? undefined) : existing?.panes[idx]?.shell;
     return {
       ...(label ? { label } : {}),
       ...(command ? { command } : {}),
       ...(cwd ? { cwd } : {}),
+      ...(shell ? { shell } : {}),
     };
   });
   return {
@@ -145,6 +154,7 @@ export function saveRecipe(recipe: ProjectRecipe): ProjectRecipe {
     ...(p.label?.trim() ? { label: p.label.trim().slice(0, 120) } : {}),
     ...(p.command?.trim() ? { command: p.command.trim().slice(0, 500) } : {}),
     ...(p.cwd?.trim() ? { cwd: p.cwd.trim() } : {}),
+    ...(p.shell?.trim() ? { shell: p.shell.trim() } : {}),
   }));
   const clean: ProjectRecipe = {
     projectKey: pk,
@@ -199,6 +209,8 @@ export function applyRecipe(recipe: ProjectRecipe, runCommands: boolean): void {
     recipe.layout,
     recipe.panes.map((p) => ({
       cwd: p.cwd || recipe.path,
+      label: p.label,
+      shell: p.shell,
       command: runCommands ? p.command?.trim() || undefined : undefined,
     })),
   );

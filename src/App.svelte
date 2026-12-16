@@ -52,6 +52,9 @@
     type LiveSession,
   } from "./lib/app.svelte";
   import { agentName } from "./lib/agentStatus";
+  import { effectivePaneShell, isLocalPane } from "./lib/app.svelte";
+  import { folderHead, paneContextName, projectKey, shellDistro } from "./lib/projects.svelte";
+  import { isPlainWsl } from "./lib/shell";
   import { getProtocolMeta } from "./lib/protocols";
   import { linkWindows } from "./lib/tabWindows.svelte";
   import { parseRdpMonitorParams, tabWindow } from "./lib/windowRole";
@@ -61,7 +64,7 @@
   import { closeDrawer, drawer, openDrawer, toggleDrawer } from "./lib/drawer.svelte";
   import { transfers } from "./lib/transfers.svelte";
   import { plainNotes, releaseUrl, takeWhatsNew } from "./lib/updates.svelte";
-  import { dropDuplicateRecents, jumpToPinnedProject } from "./lib/projectPins.svelte";
+  import { dropDuplicateRecents, jumpToPinnedProject, recordRecentProject } from "./lib/projectPins.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
   import AgentCockpit from "./components/AgentCockpit.svelte";
   import Drawer from "./components/Drawer.svelte";
@@ -116,7 +119,7 @@
           agentPending.push(
             t("terminal.agentAnnounce", {
               app: agentName(agent.app) ?? t("terminal.agentUnknown"),
-              tab: tab.title,
+              tab: paneContextName(tab, pane),
               state: t(agent.kind ? `status.agentKind.${agent.kind}` : "status.agent.blocked"),
             }),
           ),
@@ -133,6 +136,39 @@
       agentNews = "";
       void tick().then(() => (agentNews = news));
     }, 3000);
+  });
+  $effect(() => () => {
+    if (agentTimer) {
+      clearTimeout(agentTimer);
+      agentTimer = undefined;
+    }
+  });
+
+  // App-level Recent Projects recorder: stays stable across sidebar unmount/remount, waits for git root
+  // resolution (no subdirectory pollution), skips plain WSL (unknown distro), and never records while locked.
+  const recordedRecentKeys = new Set<string>();
+  $effect(() => {
+    if (app.vault !== "unlocked") return;
+    const activeKeys = new Set<string>();
+    for (const tab of app.tabs) {
+      for (const pane of tab.panes) {
+        if (!isLocalPane(tab, pane) || !pane.localCwd || pane.remoteHost) continue;
+        const shell = effectivePaneShell(tab, pane);
+        if (isPlainWsl(shell)) continue;
+        const distro = shellDistro(shell);
+        const head = folderHead(pane.localCwd, distro);
+        // Wait until git root lookup settles so subdirectories don't pollute recentProjects
+        if (head === undefined) continue;
+        const dir = head?.root ?? pane.localCwd;
+        const k = projectKey(dir, distro);
+        activeKeys.add(k);
+        if (!recordedRecentKeys.has(k)) {
+          recordedRecentKeys.add(k);
+          untrack(() => recordRecentProject({ path: dir, shell, distro }));
+        }
+      }
+    }
+    for (const k of recordedRecentKeys) if (!activeKeys.has(k)) recordedRecentKeys.delete(k);
   });
 
   // The drawer shows vault data (snippets, history, hosts): it closes on lock

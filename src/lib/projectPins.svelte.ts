@@ -3,7 +3,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, type FolderTarget, type ShellInfo } from "./api";
 import { app, defaultShellId, jumpToPane, onLocalOpen, openLocalIn, otherWindows, readStore, writeStore, type Tab } from "./app.svelte";
 import { t } from "./i18n.svelte";
-import { groupProjects, missingFolders, projectKey, projectTab, shellDistro } from "./projects.svelte";
+import { folderHead, groupProjects, missingFolders, projectKey, projectTab, shellDistro } from "./projects.svelte";
 import { settings } from "./settings.svelte";
 import { isPlainWsl } from "./shell";
 import { errorText, toast } from "./toast.svelte";
@@ -190,7 +190,12 @@ export function recordRecentProject(item: { path: string; name?: string; distro?
     ...(shell ? { shell } : {}),
     lastOpened: Date.now(),
   };
-  if (existing === 0 && store.recent[0].path === entry.path && store.recent[0].name === entry.name) {
+  if (
+    existing === 0 &&
+    store.recent[0].path === entry.path &&
+    store.recent[0].name === entry.name &&
+    (store.recent[0].shell ?? null) === (entry.shell ?? null)
+  ) {
     store.recent[0].lastOpened = entry.lastOpened;
     saveRecent();
     return;
@@ -228,10 +233,32 @@ addEventListener("storage", (e) => {
 });
 
 onLocalOpen((shell, cwd) => {
+  const distro = shellDistro(shell);
   // Opening it again (from the sidebar, the palette or Alt+N) tells anew whether the folder is there
-  missingFolders.delete(projectKey(cwd, shellDistro(shell)));
-  if (cwd) recordRecentProject({ path: cwd, shell, distro: shellDistro(shell) });
+  missingFolders.delete(projectKey(cwd, distro));
+  if (cwd) {
+    const resolved = folderHead(cwd, distro)?.root ?? cwd;
+    recordRecentProject({ path: resolved, shell, distro });
+  }
 });
+
+/** Picks a shell compatible with a saved project's path namespace if defaultShell switched between Windows and WSL */
+export function resolveProjectShell(item: { path: string; distro?: string | null; shell?: string | null }): string | null {
+  if (item.shell) return item.shell;
+  if (item.distro) return `wsl:${item.distro}`;
+  const def = defaultShellId();
+  const isWinDrive = /^[A-Za-z]:[\\/]/.test(item.path);
+  const isUnixAbs = item.path.startsWith("/");
+  if (isWinDrive && shellDistro(def)) {
+    const winShell = app.shells.find((s) => !shellDistro(s.id) && !isPlainWsl(s.id));
+    if (winShell) return winShell.id;
+  }
+  if (isUnixAbs && !shellDistro(def) && typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent)) {
+    const wsl = app.shells.find((s) => !!shellDistro(s.id));
+    if (wsl) return wsl.id;
+  }
+  return null;
+}
 
 /**
  * The shell and path a folder target opens with: a WSL folder in its distro's shell (null: the distro is not
@@ -309,7 +336,7 @@ export function jumpToPinnedProject(slot: number): boolean {
     api.tabWindowFocus(label).catch((e: unknown) => toast(errorText(e), "error"));
   } else {
     recordRecentProject(pin);
-    openLocalIn(pin.shell ?? (pin.distro ? `wsl:${pin.distro}` : null), pin.path);
+    openLocalIn(resolveProjectShell(pin), pin.path);
   }
   return true;
 }

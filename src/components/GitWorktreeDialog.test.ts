@@ -104,5 +104,31 @@ describe("GitWorktreeDialog", () => {
     expect(buildAgentCommand("codex", "fix it's bug\nrm -rf /", null)).toBe("codex 'fix it'\\''s bug rm -rf /'");
     expect(buildAgentCommand("claude", "it's ok", "pwsh")).toBe("claude 'it''s ok'");
     expect(buildAgentCommand("claude", 'say "hi" %PATH%', "cmd")).toBe(`claude "say 'hi' %%PATH%%"`);
+    expect(buildAgentCommand("claude", "keep posix", "/usr/local/cmd-tools/bash")).toBe("claude 'keep posix'");
+    expect(buildAgentCommand("antigravity", "audit", null)).toBe("agy 'audit'");
+    expect(buildAgentCommand("gemini", "fix", null)).toBe("gemini 'fix'");
+    expect(buildAgentCommand("custom", "task", null, "aider --yes")).toBe("aider --yes 'task'");
+  });
+
+  it("supports attaching an existing non-checked-out branch to a new worktree", async () => {
+    const ipc = mockApi({
+      git_worktrees: () => [{ path: "/r", branch: "main", sha: "1111111", locked: false }],
+      git_branches: () => [
+        { name: "main", current: true, upstream: null },
+        { name: "feat/existing", current: false, upstream: null },
+      ],
+      git_worktree_add: () => "/r-worktrees/feat-existing",
+    });
+    render(GitWorktreeDialog, { root: "/r", distro: null, shell: null, name: "r", base: "main", onclose: () => {} });
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "New worktree" });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Existing branch" }));
+    await settle();
+    expect(within(dialog).queryByLabelText("Start from")).toBeNull();
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await settle();
+    expect(ipc.argsOf("git_worktree_add")).toEqual([
+      { path: "/r", distro: null, branch: "feat/existing", base: null, existing: true },
+    ]);
   });
 });

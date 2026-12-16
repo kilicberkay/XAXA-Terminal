@@ -27,7 +27,8 @@ export function parseOsc99(data: string): string | undefined {
  * Windows shell) becomes `C:/x`.
  */
 export function localCwd(path: string): string | null {
-  const p = /^\/[A-Za-z]:[\\/]/.test(path) ? path.slice(1) : path;
+  // Handle both `/C:/x` and bare `/C:` OSC 7 paths from Windows shells
+  const p = /^\/[A-Za-z]:(?:[\\/]|$)/.test(path) ? (path.length === 3 ? `${path.slice(1)}/` : path.slice(1)) : path;
   if (p.length > 4096 || /^[\\/]{2}/.test(p) || /[\x00-\x1f\x7f]/.test(p) || /^\/+(?:net|network)(?:\/|$)/i.test(p))
     return null;
   return /^(?:[A-Za-z]:[\\/]|\/)/.test(p) ? p : null;

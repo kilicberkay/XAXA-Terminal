@@ -54,6 +54,7 @@
     cancelReconnect,
     capacity,
     connectTab,
+    effectivePaneShell,
     endAgentWork,
     focusPane,
     forgetAgent,
@@ -196,7 +197,7 @@
   });
   const isSsh = $derived(ownSource ? ownSource.kind === "ssh" : tab.kind === "ssh");
   const isLocal = $derived(isLocalPane(tab, pane));
-  const shellId = $derived(paneShell(tab, pane));
+  const shellId = $derived(effectivePaneShell(tab, pane));
   /** Local folder reports apply: a local shell whose folders can be read here (not plain wsl.exe: distro unknown) */
   const tracksCwd = $derived(isLocal && !isPlainWsl(shellId));
   /** The user submitted a line in this shell: a later OSC 7 may come from ssh run inside it */
@@ -205,10 +206,41 @@
   let awaitingRemote = false;
   /** A local folder report; HEAD is read again (branch switch), a folder in another repository is looked up anew */
   function reportLocalCwd(path: string): void {
-    setCwdState(pane, "reported");
     const dir = localCwd(path);
+    if (!dir) return;
+    setCwdState(pane, "reported");
     setLocalCwd(pane, dir, null);
-    if (dir) refreshHead(dir, shellDistro(shellId));
+    refreshHead(dir, shellDistro(shellId));
+  }
+  /** OS-level CWD fallback (/proc/<pid>/cwd on Linux) for shells that don't emit OSC 7 */
+  let osCwdTimer: ReturnType<typeof setTimeout> | undefined;
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  function probeOsCwd(): void {
+    const tid = pane.termId;
+    if (
+      !isLinux ||
+      disposed ||
+      !tid ||
+      !tracksCwd ||
+      pane.exited ||
+      pane.remoteHost ||
+      pane.cwdState === "reported" ||
+      app.vault !== "unlocked" ||
+      typeof api.localTermCwd !== "function"
+    )
+      return;
+    void api
+      .localTermCwd([tid])
+      .then((map) => {
+        if (disposed || pane.termId !== tid || pane.cwdState === "reported" || pane.remoteHost) return;
+        const raw = map?.[tid];
+        const dir = raw ? localCwd(raw) : null;
+        if (!dir) return;
+        const changed = dir !== pane.localCwd;
+        setLocalCwd(pane, dir, null);
+        if (changed) refreshHead(dir, shellDistro(shellId));
+      })
+      .catch(() => {});
   }
   /**
    * Whether an OSC 7 host is this machine (else it is ssh run inside the pane): empty, localhost or this machine's
@@ -957,6 +989,10 @@
           awaitingRemote = !!pane.remoteHost;
           // A shell that does not report its folder may have changed it (see groupProjects)
           if (tracksCwd && !pane.cwdState) setCwdState(pane, "unsure");
+          if (isLinux && tracksCwd && pane.cwdState !== "reported") {
+            clearTimeout(osCwdTimer);
+            osCwdTimer = setTimeout(() => probeOsCwd(), 350);
+          }
         }
         userInput = false;
         if (!disposed) sendInput(pane, data, broadcast, seen);
@@ -1025,9 +1061,17 @@
       // while parsing the same chunk, so this reply is written first.
       t.parser.registerOscHandler(7501, (data) => {
         const report = parseProgramStatus(data);
-        const before = pane.agent?.state;
+        const beforeState = pane.agent?.state;
+        const beforeKind = pane.agent?.kind;
+        const beforeMsg = pane.agent?.msg;
         if (report === "query") sendInput(pane, STATUS_QUERY_REPLY, false);
-        else if (report && applyStatusReport(pane, report) && pane.agent && pane.agent.state !== before)
+        else if (
+          report &&
+          applyStatusReport(pane, report) &&
+          pane.agent &&
+          (pane.agent.state !== beforeState ||
+            (pane.agent.state === "blocked" && (pane.agent.kind !== beforeKind || pane.agent.msg !== beforeMsg)))
+        )
           notifyAgent(tab, pane, pane.agent.state);
         return true;
       });
@@ -1098,7 +1142,8 @@
           // local shell again (ssh exited). shortcut: a host that sends OSC 7 after its 133;A is cleared and set again.
           if (awaitingRemote && tracksCwd) setLocalCwd(pane, null, null);
           awaitingRemote = false;
-          if (tracksCwd && !pane.cwdState && pane.localCwd && !pane.remoteHost) refreshHead(pane.localCwd, shellDistro(shellId));
+          if (tracksCwd && pane.cwdState !== "reported" && pane.localCwd && !pane.remoteHost)
+            refreshHead(pane.localCwd, shellDistro(shellId));
         }
         if (marker === "C") {
           cmdStart = Date.now();
@@ -1119,7 +1164,6 @@
         }
         return true;
       });
-      let copyTimer: ReturnType<typeof setTimeout> | undefined;
       t.onSelectionChange(() => {
         if (!settings.copyOnSelect) return;
         clearTimeout(copyTimer);
@@ -1195,6 +1239,8 @@
       disposed = true;
       clearTimeout(timer);
       clearTimeout(sizeTimer);
+      clearTimeout(osCwdTimer);
+      clearTimeout(copyTimer);
       ro.disconnect();
       void unlistenLog.then((u) => u());
       closeOpened();
@@ -1233,16 +1279,30 @@
     return onNormal ? `${text}\x1b[${b.cursorX + 1}G` : `${text}\r\n`;
   }
 
-  /** Last `count` non-empty lines from the active screen buffer (works for both normal and alternate-screen TUI agents) */
+  /** Last `count` non-empty logical lines from the active screen buffer (joins wrapped lines & keeps inline TUI lines below cursor) */
   function activeTailLines(t: Terminal, count: number): string[] {
     const b = t.buffer.active;
-    const last = b.type === "normal" ? b.baseY + b.cursorY : b.length - 1;
+    // Scan from the end of the buffer (normal buffer may contain inline TUI lines rendered below cursorY)
+    const last = Math.max(b.length - 1, b.baseY + b.cursorY);
     const out: string[] = [];
-    for (let i = last; i >= 0 && out.length < count; i--) {
-      const line = b.getLine(i);
-      if (!line) break;
-      const text = line.translateToString(true);
-      if (text.trim().length > 0) out.push(text);
+    let i = last;
+    while (i >= 0 && out.length < count) {
+      let line = b.getLine(i);
+      if (!line) {
+        i--;
+        continue;
+      }
+      // Join continuation lines backwards via `isWrapped` so long logical lines aren't broken apart
+      let chunk = line.translateToString(true);
+      while (line.isWrapped && i > 0) {
+        i--;
+        const prev = b.getLine(i);
+        if (!prev) break;
+        chunk = prev.translateToString(false) + chunk;
+        line = prev;
+      }
+      i--;
+      if (chunk.trim().length > 0) out.push(chunk);
     }
     return out.reverse();
   }
@@ -1494,6 +1554,9 @@
       earlyOut = null;
       id = pane.termId;
       if (!id) return; // it had already ended
+      // Await localHost before attaching moved output so incoming OSC 7 isn't misclassified as remoteHost
+      if (tracksCwd && !localHost()) await loadLocalHost();
+      if (!live()) return;
       openedId = id;
       ackGen = () => moved.gen;
       // The sender's text comes first, then the output that arrived here since the attach
@@ -1502,7 +1565,6 @@
       refit();
       submitted = true; // a running shell is past its first prompt
       notifyPaneReady(pane, "prompt");
-      if (tracksCwd) void loadLocalHost();
       return;
     }
     setCwdHost(pane, null);
@@ -1706,7 +1768,7 @@
         if (document.hasFocus() && app.activeId === tab.id) return;
         if (app.activeId !== tab.id) setTabBell(tab, true);
         const clipped = text.length > 60 ? `${text.slice(0, 59)}…` : text;
-        notifyKeyword(tab.id, tab.title, tr("highlight.notifyBody", { text: clipped }));
+        notifyKeyword(tab.id, paneContextName(tab, pane), tr("highlight.notifyBody", { text: clipped }));
       },
       onSlow: markRuleSlow,
     });
@@ -1715,6 +1777,14 @@
       h.setRules(compileRules(settings.highlightRules), paletteColors(xtermTheme()));
     });
     return () => h.dispose();
+  });
+
+  // OS-level CWD fallback: once a local terminal opens, if no OSC 7 arrives within 600ms, probe /proc/<pid>/cwd
+  $effect(() => {
+    const tid = pane.termId;
+    if (!tid || !tracksCwd || pane.exited || pane.cwdState === "reported" || pane.remoteHost) return;
+    const timer = setTimeout(() => probeOsCwd(), 600);
+    return () => clearTimeout(timer);
   });
 
   $effect(() => {

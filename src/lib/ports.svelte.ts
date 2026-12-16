@@ -2,6 +2,7 @@
 // Polls conservatively (only while watched and window focused, matching HEAD_POLL_MS).
 import { createSubscriber } from "svelte/reactivity";
 import { api } from "./api";
+import { app } from "./app.svelte";
 import type { ProjectRow } from "./projects.svelte";
 import { errorText, toast } from "./toast.svelte";
 
@@ -14,7 +15,36 @@ let trackedIds: string[] = [];
 let trackedKey = "";
 let watched = false;
 let inFlight = false;
+let pendingPoll = false;
+let supported: boolean | null = null;
+let supportChecking = false;
 let seq = 0;
+
+function checkSupport(): void {
+  if (supported !== null || supportChecking || app.vault === "locked") return;
+  if (typeof api.localPortsSupported !== "function") {
+    supported = true;
+    if (watched) pollNow();
+    return;
+  }
+  supportChecking = true;
+  api
+    .localPortsSupported()
+    .then(
+      (ok) => {
+        supportChecking = false;
+        supported = ok !== false;
+        if (supported && watched) pollNow();
+      },
+      (e) => {
+        supportChecking = false;
+        // Vault locked: leave supported === null so we re-check once unlocked
+        if (app.vault === "locked" || String(e).includes("err.vault.locked")) return;
+        supported = true;
+        if (watched) pollNow();
+      },
+    );
+}
 
 function validPortList(raw: unknown): number[] {
   if (!Array.isArray(raw)) return [];
@@ -26,24 +56,36 @@ function validPortList(raw: unknown): number[] {
 }
 
 function pollNow(): void {
-  if (!watched || inFlight) return;
+  if (!watched || supported === false || app.vault === "locked") return;
+  if (supported === null) {
+    checkSupport();
+    return;
+  }
   if (!trackedIds.length) {
+    pendingPoll = false;
     if (portsByTerm.size > 0) {
       portsByTerm.clear();
       version.n++;
     }
     return;
   }
+  if (inFlight) {
+    pendingPoll = true;
+    return;
+  }
   inFlight = true;
+  pendingPoll = false;
   const ids = [...trackedIds];
   const n = ++seq;
   api
     .localListeningPorts(ids)
     .then(
       (res) => {
-        if (n !== seq) return;
+        if (n !== seq || !watched) return;
+        const allowed = new Set(trackedIds);
         const next = new Map<string, readonly number[]>();
         for (const [id, list] of Object.entries(res ?? {})) {
+          if (!allowed.has(id)) continue;
           const clean = validPortList(list);
           if (clean.length) next.set(id, clean);
         }
@@ -68,21 +110,32 @@ function pollNow(): void {
       },
     )
     .finally(() => {
-      if (n === seq) inFlight = false;
+      if (n === seq) {
+        inFlight = false;
+        if (pendingPoll && watched) {
+          pendingPoll = false;
+          pollNow();
+        }
+      }
     });
 }
 
-const watch = createSubscriber((update) => {
+const watch = createSubscriber(() => {
   watched = true;
-  pollNow();
+  if (supported === null) checkSupport();
+  else if (supported) pollNow();
   const timer = setInterval(() => {
     if (typeof document !== "undefined" && !document.hasFocus()) return;
     pollNow();
-    update();
   }, PORTS_POLL_MS);
   return () => {
     watched = false;
+    pendingPoll = false;
     clearInterval(timer);
+    if (portsByTerm.size > 0) {
+      portsByTerm.clear();
+      version.n++;
+    }
   };
 });
 
@@ -138,6 +191,9 @@ export function resetPorts(): void {
   trackedIds = [];
   trackedKey = "";
   inFlight = false;
+  pendingPoll = false;
+  supported = null;
+  supportChecking = false;
   seq++;
   version.n++;
 }

@@ -29,6 +29,8 @@
     openSearch,
     openTerminalIn,
     openWorkspace,
+    otherWaiting,
+    otherWindows,
     paneActions,
     profileTarget,
     quickConnect,
@@ -73,7 +75,7 @@
     type ShortcutId,
   } from "../lib/settings.svelte";
   import { clearFinished, retryFailed, transfers, type TransferStatus } from "../lib/transfers.svelte";
-  import { folderHead, groupProjects, projectKey, projectTab, shellDistro, type Project } from "../lib/projects.svelte";
+  import { folderHead, groupProjects, projectKey, projectTab, shellDistro, tabDisplayTitle, type Project } from "../lib/projects.svelte";
   import { pickAndOpenProjectFolder, pinnedIndex, pinnedProjects, recentProjects } from "../lib/projectPins.svelte";
   import { getRecipe } from "../lib/projectRecipes.svelte";
   import { openGitChanges, openGitWorktree } from "./GitDialogs.svelte";
@@ -186,7 +188,7 @@
         id: `tab:${tab.id}`,
         category: "tab",
         categoryLabel: tabCat,
-        label: tab.title,
+        label: tabDisplayTitle(tab),
         detail: tab.id === app.activeId ? t("palette.activeTab") : undefined,
         icon: tabKindIcon(tab.kind),
         run: () => {
@@ -227,7 +229,8 @@
       const k = projectKey(pin.path, distro);
       if (seenProjectKeys.has(k)) continue;
       seenProjectKeys.add(k);
-      const head = folderHead(pin.path, distro);
+      // Avoid calling folderHead on inactive WSL projects (touching \\wsl.localhost wakes stopped WSL VMs)
+      const head = distro ? null : folderHead(pin.path, distro);
       projectEntries.push({
         key: k,
         name: pin.name,
@@ -263,7 +266,9 @@
               const rows = p.openProject.rows.filter((r) => r.tab === targetTab);
               jumpToPane(targetTab, (rows.find((r) => r.pane.id === targetTab.focusedPane) ?? rows[0]).pane, false);
             } else {
-              openLocalIn(p.shell, p.path);
+              const winLabel = [...otherWindows].find(([, w]) => w.projects?.some((wp) => wp.key === p.key))?.[0];
+              if (winLabel) api.tabWindowFocus(winLabel).catch((e: unknown) => toast(errorText(e), "error"));
+              else openLocalIn(p.shell, p.path);
             }
           },
         },
@@ -518,7 +523,7 @@
         category: "action",
         categoryLabel: actionCat,
         label: t("status.snippets"),
-        icon: "terminal",
+        icon: "code",
         run: () => openDrawer("snippets"),
       },
       {
@@ -550,7 +555,7 @@
         id: "action:connections",
         category: "action",
         categoryLabel: actionCat,
-        label: t("status.connections"),
+        label: t("status.openConnections"),
         icon: "plug",
         run: () => openDrawer("connections"),
       },
@@ -624,7 +629,7 @@
         run: () => broadcastNone(),
       });
     const agents = countAgents(app.tabs);
-    if (agents.blocked)
+    if (agents.blocked + otherWaiting())
       items.push({
         id: "action:next-waiting-agent",
         category: "action",

@@ -1,14 +1,16 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { formatAgentFeedback } from "../lib/agentReview.svelte";
-  import { api, type GitChange, type GitChangedFiles, type GitChangeKind, type GitFileDiff } from "../lib/api";
+  import { api, type GitBranch, type GitChange, type GitChangedFiles, type GitChangeKind, type GitFileDiff } from "../lib/api";
+  import { app, markAgentSeen } from "../lib/app.svelte";
   import { t } from "../lib/i18n.svelte";
+  import { forceRefreshRepo } from "../lib/projects.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import DiffView from "./fm/DiffView.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
-  /** Read-only: the repository's uncommitted files and the diff of the selected one against HEAD */
+  /** Repository changes viewer with search, refresh, stage/unstage, discard, quick commit, branch switcher & sync */
   let {
     root,
     distro,
@@ -40,6 +42,7 @@
 
   let list = $state<GitChangedFiles | null>(null);
   let error = $state("");
+  let fileFilter = $state("");
   /** Path of the file whose diff is shown */
   let selected = $state<string | null>(null);
   let diff = $state<GitFileDiff | null>(null);
@@ -47,20 +50,71 @@
   let selectedLine = $state<{ side: "left" | "right"; line: number; text: string } | null>(null);
   let feedbackNote = $state("");
   let sending = $state(false);
+  let busyOp = $state<string | null>(null);
+  let commitMsg = $state("");
+  let confirmDiscard = $state<string | null>(null);
+  let discardTimer: ReturnType<typeof setTimeout> | undefined;
+  let branches = $state<GitBranch[]>([]);
+  let currentBranch = $derived(branches.find((b) => b.current)?.name ?? "");
   let gen = 0;
+  let loadGen = 0;
+
+  const filteredFiles = $derived.by(() => {
+    const all = list?.files ?? [];
+    const q = fileFilter.trim().toLowerCase();
+    if (!q) return all;
+    return all.filter((f) => f.path.toLowerCase().includes(q) || (f.orig?.toLowerCase().includes(q) ?? false));
+  });
+
+  const stagedFiles = $derived((list?.files ?? []).filter((f) => f.staged));
+  const unstagedFiles = $derived((list?.files ?? []).filter((f) => !f.staged || f.unstaged));
+  const hasConflicts = $derived((list?.files ?? []).some((f) => f.kind === "conflict"));
+
+  /** Dynamically resolve live termId if the pane restarted after dialog opened */
+  function liveAgentPane(): { termId: string; pane?: (typeof app.tabs)[number]["panes"][number] } | null {
+    if (!agentPane) return null;
+    const found = app.tabs.flatMap((tb) => tb.panes).find((p) => p.id === agentPane.paneId);
+    if (found?.exited) return null;
+    const termId = found?.termId ?? agentPane.termId;
+    return termId ? { termId, pane: found } : null;
+  }
+  const liveAgent = $derived(liveAgentPane());
+
+  async function loadFiles(keepSelection = false): Promise<void> {
+    const lg = ++loadGen;
+    error = "";
+    try {
+      let l = await api.gitChangedFiles(root, distro, review?.base ?? null);
+      if (lg !== loadGen) return;
+      if (review) {
+        const keep = new Set(review.paths);
+        l = { ...l, files: l.files.filter((f) => keep.has(f.path) || (f.orig !== null && keep.has(f.orig))) };
+      }
+      list = l;
+      const nextSel = keepSelection && selected ? l.files.find((f) => f.path === selected) : undefined;
+      const target = nextSel ?? l.files[0];
+      if (target) void select(target);
+      else {
+        selected = null;
+        diff = null;
+      }
+    } catch (e) {
+      if (lg === loadGen) error = errorText(e);
+    }
+  }
+
+  function loadBranches(): void {
+    if (review || typeof api.gitBranches !== "function") return;
+    api.gitBranches(root, distro).then(
+      (b) => (branches = b ?? []),
+      () => {},
+    );
+  }
 
   onMount(() => {
-    api.gitChangedFiles(root, distro, review?.base ?? null).then(
-      (l) => {
-        if (review) {
-          const keep = new Set(review.paths);
-          l = { ...l, files: l.files.filter((f) => keep.has(f.path) || (f.orig !== null && keep.has(f.orig))) };
-        }
-        list = l;
-        if (l.files[0]) void select(l.files[0]);
-      },
-      (e) => (error = errorText(e)),
-    );
+    void loadFiles(false);
+    loadBranches();
+    return () => clearTimeout(discardTimer);
   });
 
   async function select(f: GitChange): Promise<void> {
@@ -78,13 +132,85 @@
     }
   }
 
+  async function runGitAction(op: string, fn: () => Promise<unknown>, successToast?: string): Promise<void> {
+    if (busyOp) return;
+    busyOp = op;
+    try {
+      await fn();
+      if (successToast) toast(successToast, "success");
+      forceRefreshRepo(root, distro);
+      await loadFiles(true);
+      loadBranches();
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      busyOp = null;
+    }
+  }
+
+  async function toggleStage(f: GitChange): Promise<void> {
+    if (f.staged && !f.unstaged) {
+      await runGitAction(`unstage:${f.path}`, () => api.gitUnstage(root, distro, [f.path]));
+    } else {
+      await runGitAction(`stage:${f.path}`, () => api.gitStage(root, distro, [f.path]));
+    }
+  }
+
+  async function discardFile(f: GitChange): Promise<void> {
+    if (confirmDiscard !== f.path) {
+      confirmDiscard = f.path;
+      clearTimeout(discardTimer);
+      discardTimer = setTimeout(() => {
+        if (confirmDiscard === f.path) confirmDiscard = null;
+      }, 3500);
+      return;
+    }
+    confirmDiscard = null;
+    clearTimeout(discardTimer);
+    await runGitAction(`discard:${f.path}`, () => api.gitDiscard(root, distro, f.path, f.kind === "untracked"));
+  }
+
+  async function doCommit(e: SubmitEvent): Promise<void> {
+    e.preventDefault();
+    const msg = commitMsg.trim();
+    if (!msg || busyOp || hasConflicts) return;
+    await runGitAction(
+      "commit",
+      async () => {
+        // If nothing is staged yet, stage all changes before committing so quick-commit "just works"
+        if (!stagedFiles.length && list?.files.length) {
+          await api.gitStage(
+            root,
+            distro,
+            list.files.map((f) => f.path),
+          );
+        }
+        await api.gitCommit(root, distro, msg);
+        commitMsg = "";
+      },
+      t("git.committed"),
+    );
+  }
+
+  async function switchBranch(e: Event): Promise<void> {
+    const target = (e.currentTarget as HTMLSelectElement).value;
+    if (!target || target === currentBranch) return;
+    await runGitAction(`checkout:${target}`, () => api.gitCheckout(root, distro, target, false));
+  }
+
+  async function syncRemote(op: "fetch" | "pull" | "push"): Promise<void> {
+    await runGitAction(op, () => api.gitSync(root, distro, op), t(`git.syncDone.${op}`));
+  }
+
   async function sendToAgent(e: SubmitEvent): Promise<void> {
     e.preventDefault();
-    if (!agentPane?.termId || !selected || !selectedLine || sending) return;
+    const live = liveAgentPane();
+    if (!live || !agentPane || !selected || !selectedLine || sending) return;
     sending = true;
     try {
       const msg = formatAgentFeedback(selected, selectedLine.line, selectedLine.text, feedbackNote);
-      await api.termWrite(agentPane.termId, `${msg}\r`);
+      await api.termWrite(live.termId, `${msg}\r`);
+      if (live.pane) markAgentSeen(live.pane);
       toast(t("git.sentToAgent", { agent: agentPane.label }), "success");
       selectedLine = null;
       feedbackNote = "";
@@ -97,6 +223,75 @@
 </script>
 
 <Modal open title={t("git.changesTitle", { name })} width="max-w-6xl" {onclose}>
+  {#if !review}
+    <div class="mb-3 flex flex-wrap items-center gap-2 border-b border-line pb-2.5 text-xs">
+      {#if branches.length > 0}
+        <div class="flex items-center gap-1.5">
+          <Icon name="git-branch" size={13} class="text-muted" />
+          <select
+            class="field field-sm h-7 w-auto max-w-[14rem] py-0 font-mono text-xs"
+            dir="ltr"
+            aria-label={t("git.switchBranch")}
+            value={currentBranch}
+            disabled={!!busyOp}
+            onchange={switchBranch}
+          >
+            {#if !currentBranch}
+              <option value="" disabled>HEAD</option>
+            {/if}
+            {#each branches as b (b.name)}
+              <option value={b.name}>{b.name}</option>
+            {/each}
+          </select>
+        </div>
+      {/if}
+      <div class="ms-auto flex items-center gap-1">
+        {#if typeof api.gitSync === "function"}
+          <button
+            type="button"
+            class="btn btn-sm h-7 px-2 text-xs"
+            disabled={!!busyOp}
+            aria-busy={busyOp === "fetch"}
+            onclick={() => void syncRemote("fetch")}
+          >
+            {t("git.fetch")}
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm h-7 px-2 text-xs"
+            disabled={!!busyOp}
+            aria-busy={busyOp === "pull"}
+            onclick={() => void syncRemote("pull")}
+          >
+            {t("git.pull")}
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm h-7 px-2 text-xs"
+            disabled={!!busyOp}
+            aria-busy={busyOp === "push"}
+            onclick={() => void syncRemote("push")}
+          >
+            {t("git.push")}
+          </button>
+        {/if}
+        <button
+          type="button"
+          class="btn-icon h-7 w-7"
+          title={t("git.refresh")}
+          aria-label={t("git.refresh")}
+          disabled={!!busyOp}
+          onclick={() => {
+            forceRefreshRepo(root, distro);
+            void loadFiles(true);
+            loadBranches();
+          }}
+        >
+          <Icon name="refresh" size={13} class={busyOp ? "animate-spin" : ""} />
+        </button>
+      </div>
+    </div>
+  {/if}
   {#if error}
     <p role="alert" class={note}>{error}</p>
   {:else if !list}
@@ -104,14 +299,66 @@
   {:else if !list.files.length}
     <p class="empty">{t("git.noChanges")}</p>
   {:else}
-    <div class="grid gap-3 md:grid-cols-[minmax(0,16rem)_minmax(0,1fr)]">
-      <div class="min-w-0">
-        <ul class="max-h-[60vh] overflow-auto" aria-label={t("git.files")}>
-          {#each list.files as f (f.path)}
-            <li>
+    <div class="grid gap-3 md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+      <div class="flex min-w-0 flex-col gap-2">
+        {#if list.files.length > 5}
+          <input
+            type="search"
+            class="field field-sm h-7 text-xs"
+            bind:value={fileFilter}
+            placeholder={t("git.filterFiles")}
+            aria-label={t("git.filterFiles")}
+            autocomplete="off"
+          />
+        {/if}
+        {#if !review && typeof api.gitStage === "function"}
+          <div class="flex items-center justify-between gap-1 text-[11px] text-muted">
+            <span>{t("git.fileCount", { count: filteredFiles.length })}</span>
+            <div class="flex items-center gap-1">
+              {#if unstagedFiles.length > 0}
+                <button
+                  type="button"
+                  class="rounded px-1.5 py-0.5 hover:bg-wash hover:text-fg focus-visible:-outline-offset-2 disabled:pointer-events-none disabled:opacity-40"
+                  disabled={!!busyOp}
+                  onclick={() =>
+                    void runGitAction("stageAll", () =>
+                      api.gitStage(
+                        root,
+                        distro,
+                        unstagedFiles.map((f) => f.path),
+                      ),
+                    )}
+                >
+                  {t("git.stageAll")}
+                </button>
+              {/if}
+              {#if stagedFiles.length > 0}
+                <button
+                  type="button"
+                  class="rounded px-1.5 py-0.5 hover:bg-wash hover:text-fg focus-visible:-outline-offset-2 disabled:pointer-events-none disabled:opacity-40"
+                  disabled={!!busyOp}
+                  onclick={() =>
+                    void runGitAction("unstageAll", () =>
+                      api.gitUnstage(
+                        root,
+                        distro,
+                        stagedFiles.map((f) => f.path),
+                      ),
+                    )}
+                >
+                  {t("git.unstageAll")}
+                </button>
+              {/if}
+            </div>
+          </div>
+        {/if}
+        <ul class="max-h-[52vh] overflow-auto" aria-label={t("git.files")}>
+          {#each filteredFiles as f (f.path)}
+            <li class="group flex items-center gap-0.5">
               <button
                 type="button"
-                class="flex w-full items-center gap-2 rounded-md px-2 py-1 text-start text-xs hover:bg-wash focus-visible:-outline-offset-2 {selected === f.path
+                data-file-row
+                class="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-start text-xs hover:bg-wash focus-visible:-outline-offset-2 {selected === f.path
                   ? 'bg-wash'
                   : ''}"
                 aria-current={selected === f.path ? "true" : undefined}
@@ -119,13 +366,75 @@
                 onclick={() => void select(f)}
               >
                 <span class="w-3 shrink-0 font-mono {COLOR[f.kind]}" aria-hidden="true">{LETTER[f.kind]}</span>
+                {#if f.staged}
+                  <span
+                    class="h-1.5 w-1.5 shrink-0 rounded-full bg-success"
+                    title={t("git.staged")}
+                    aria-hidden="true"
+                  ></span>
+                  <span class="sr-only">{t("git.staged")}</span>
+                {/if}
                 <span dir="ltr" class="min-w-0 flex-1 truncate text-start font-mono text-fg">{f.path}</span>
+                {#if (f.insertions ?? 0) > 0 || (f.deletions ?? 0) > 0}
+                  <span dir="ltr" class="shrink-0 font-mono text-[10px] tabular-nums" aria-hidden="true">
+                    {#if f.insertions}<span class="text-success">+{f.insertions}</span>{/if}
+                    {#if f.deletions}<span class="text-danger">−{f.deletions}</span>{/if}
+                  </span>
+                {/if}
                 <span class="sr-only">{t(`git.kind.${f.kind}`)}</span>
               </button>
+              {#if !review && typeof api.gitStage === "function"}
+                {@const armed = confirmDiscard === f.path}
+                <div
+                  class="flex shrink-0 items-center transition-opacity {armed
+                    ? 'pointer-events-auto opacity-100'
+                    : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100'}"
+                >
+                  <button
+                    type="button"
+                    class="btn-icon h-6 w-6 focus-visible:-outline-offset-2"
+                    title={f.staged && !f.unstaged ? t("git.unstage") : t("git.stage")}
+                    aria-label={`${f.staged && !f.unstaged ? t("git.unstage") : t("git.stage")}: ${f.path}`}
+                    disabled={!!busyOp}
+                    onclick={() => void toggleStage(f)}
+                  >
+                    <Icon name={f.staged && !f.unstaged ? "minus" : "plus"} size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-icon h-6 w-6 focus-visible:-outline-offset-2 {armed ? 'bg-danger-soft text-danger' : 'hover:text-danger'}"
+                    title={armed ? `${t("git.discard")}?` : t("git.discard")}
+                    aria-label={armed ? `${t("git.discard")}?: ${f.path}` : `${t("git.discard")}: ${f.path}`}
+                    disabled={!!busyOp}
+                    onclick={() => void discardFile(f)}
+                  >
+                    <Icon name={armed ? "check" : "undo"} size={12} />
+                  </button>
+                </div>
+              {/if}
             </li>
           {/each}
         </ul>
-        {#if list.truncated}<p class="mt-2 text-xs text-muted">{t("git.truncated", { shown: list.files.length })}</p>{/if}
+        {#if fileFilter.trim() && !filteredFiles.length}
+          <p class="empty py-4">{t("palette.noResults")}</p>
+        {/if}
+        {#if list.truncated}<p class="text-xs text-muted">{t("git.truncated", { shown: list.files.length })}</p>{/if}
+        {#if !review && typeof api.gitCommit === "function"}
+          <form class="mt-auto flex flex-col gap-1.5 border-t border-line pt-2" onsubmit={doCommit}>
+            <input
+              type="text"
+              class="field field-sm text-xs"
+              bind:value={commitMsg}
+              placeholder={t("git.commitPlaceholder")}
+              aria-label={t("git.commitPlaceholder")}
+              autocomplete="off"
+              disabled={!!busyOp || hasConflicts}
+            />
+            <button type="submit" class="btn btn-primary btn-sm w-full" disabled={!!busyOp || !commitMsg.trim() || hasConflicts}>
+              {stagedFiles.length ? t("git.commitStaged", { count: stagedFiles.length }) : t("git.commitAll")}
+            </button>
+          </form>
+        {/if}
       </div>
       <div class="min-w-0">
         {#if diffError}
@@ -142,10 +451,10 @@
             after={diff.after ?? ""}
             beforeLabel={review?.base ? review.base.slice(0, 7) : "HEAD"}
             afterLabel={t("git.workingTree")}
-            selectedLine={agentPane?.termId ? selectedLine : null}
-            onSelectLine={agentPane?.termId ? (sel) => (selectedLine = sel) : undefined}
+            selectedLine={liveAgent ? selectedLine : null}
+            onSelectLine={liveAgent ? (sel) => (selectedLine = sel) : undefined}
           />
-          {#if agentPane?.termId && selected && selectedLine}
+          {#if liveAgent && agentPane && selected && selectedLine}
             <form
               class="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface p-2"
               onsubmit={sendToAgent}
@@ -179,7 +488,7 @@
                 <Icon name="x" size={14} />
               </button>
             </form>
-          {:else if agentPane?.termId}
+          {:else if liveAgent && agentPane}
             <p class="mt-2 text-xs text-muted">{t("git.selectLineHint", { agent: agentPane.label })}</p>
           {/if}
         {/if}

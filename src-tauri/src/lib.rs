@@ -629,6 +629,7 @@ pub fn run() {
         .manage(CloseToTray::default())
         .manage(QuitConfirm::default())
         .manage(launch::LaunchQueue::default())
+        .manage(git::GitWatcher::default())
         .on_menu_event(|app, event| match event.id().as_ref() {
             "tray-show" => show_main_window(app),
             "tray-quit" | APP_QUIT_MENU_ID => quit_with_confirmation(app),
@@ -652,6 +653,12 @@ pub fn run() {
                 && window.label() == "main"
             {
                 startup_trace::log(format_args!("main focused={focused}"));
+            }
+            // Drop any per-window watched git repos when a window closes.
+            if let WindowEvent::Destroyed = event {
+                window
+                    .state::<git::GitWatcher>()
+                    .drop_window(window.label());
             }
             // A closed monitor window cannot remove its frame mirror itself.
             if let WindowEvent::Destroyed = event
@@ -737,6 +744,8 @@ pub fn run() {
             local::local_open,
             local::local_hostname,
             local::local_folder_target,
+            local::local_term_cwd,
+            ports::local_ports_supported,
             ports::local_listening_ports,
             git::git_head,
             git::git_change_summary,
@@ -747,6 +756,14 @@ pub fn run() {
             git::git_worktree_remove,
             git::git_snapshot,
             git::git_diff_stat,
+            git::git_branches,
+            git::git_checkout,
+            git::git_stage,
+            git::git_unstage,
+            git::git_discard,
+            git::git_commit,
+            git::git_sync,
+            git::git_watch_repos,
             serial::serial_ports,
             serial::serial_open,
             telnet::telnet_open,

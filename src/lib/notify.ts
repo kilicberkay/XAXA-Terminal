@@ -2,7 +2,7 @@ import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import { SvelteMap } from "svelte/reactivity";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { agentName, type AgentState } from "./agentStatus";
-import { app, isLocalPane, paneShell, setTabBell, type Pane, type Tab } from "./app.svelte";
+import { app, effectivePaneShell, focusedPane, isLocalPane, setTabBell, type Pane, type Tab } from "./app.svelte";
 import { t as tr } from "./i18n.svelte";
 import { resolveProjectName } from "./projectContext";
 import { settings } from "./settings.svelte";
@@ -100,12 +100,13 @@ const paneMuted = (tabId: string, paneId?: string): boolean => {
 export function notifyBell(tabId: string, title: string, body: string, paneId?: string): void {
   if (!settings.notifyBell || paneMuted(tabId, paneId)) return;
   const now = Date.now();
-  if (agentNotified(tabId, now)) return;
-  const prev = lastBellAt.get(tabId) ?? 0;
+  const dedupeKey = paneId ?? tabId;
+  if (agentNotified(dedupeKey, now)) return;
+  const prev = lastBellAt.get(dedupeKey) ?? 0;
   if (now - prev < BELL_COOLDOWN_MS) return;
-  // Don't let records of closed tabs pile up: expired ones are dropped
+  // Don't let records of closed tabs/panes pile up: expired ones are dropped
   for (const [id, at] of lastBellAt) if (now - at >= BELL_COOLDOWN_MS) lastBellAt.delete(id);
-  lastBellAt.set(tabId, now);
+  lastBellAt.set(dedupeKey, now);
   sendBurst("bell", { title, body }, (count) => tr("terminal.bellMany", { count }));
 }
 
@@ -187,7 +188,10 @@ export function toggleWatch(tabId: string, kind: WatchKind): void {
 
 function alertTab(tab: Tab, body: string): void {
   if (app.activeId !== tab.id) setTabBell(tab, true);
-  sendBurst("watch", { title: tab.title, body }, (count) => tr("terminal.watchMany", { count }));
+  const p = tab.panes ? (focusedPane(tab) ?? tab.panes[0]) : undefined;
+  const title =
+    (p ? resolveProjectName(isLocalPane(tab, p), p.localCwd, p.remoteHost, effectivePaneShell(tab, p)) : null) ?? tab.title;
+  sendBurst("watch", { title, body }, (count) => tr("terminal.watchMany", { count }));
 }
 
 /** Called for every output chunk: O(1) and no timer work unless the tab is armed */
@@ -268,9 +272,10 @@ const OSC_COOLDOWN_MS = 5_000;
 export function notifyOsc(tabId: string, tabTitle: string, title: string, body: string, paneId?: string): void {
   if (!settings.notifyOsc || inForeground() || paneMuted(tabId, paneId)) return;
   const now = Date.now();
-  if (now - (lastOscAt.get(tabId) ?? 0) < OSC_COOLDOWN_MS || agentNotified(tabId, now)) return;
+  const dedupeKey = paneId ?? tabId;
+  if (now - (lastOscAt.get(dedupeKey) ?? 0) < OSC_COOLDOWN_MS || agentNotified(dedupeKey, now)) return;
   for (const [id, at] of lastOscAt) if (now - at >= OSC_COOLDOWN_MS) lastOscAt.delete(id);
-  lastOscAt.set(tabId, now);
+  lastOscAt.set(dedupeKey, now);
   const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
   void sendIfBackground(clip(title ? `${tabTitle}: ${title}` : tabTitle, 120), clip(body, 300));
 }
@@ -308,6 +313,13 @@ export const NOTICES_MAX = 50;
 export const agentNotices = new SvelteMap<number, AgentNotice>();
 let noticeSeq = 0;
 
+/** Updates paneId references in agentNotices when a pane moves to another tab */
+export function migrateAgentNotices(oldId: string, newId: string): void {
+  for (const [k, n] of agentNotices) {
+    if (n.paneId === oldId) agentNotices.set(k, { ...n, paneId: newId });
+  }
+}
+
 /** What each notified state says, alone and in a burst; working and idle never notify */
 const AGENT_TEXT: Partial<Record<AgentState, [one: string, many: string]>> = {
   blocked: ["terminal.agentWaiting", "terminal.agentWaitingMany"],
@@ -325,18 +337,21 @@ export function notifyAgent(tab: Tab, pane: Pane, kind: AgentState): void {
   if (!text || app.vault !== "unlocked") return;
   const now = Date.now();
   const name = agentName(pane.agent?.app ?? null) ?? tr("terminal.agentUnknown");
-  const context = resolveProjectName(isLocalPane(tab, pane), pane.localCwd, pane.remoteHost, paneShell(tab, pane)) ?? tab.title;
+  const context = resolveProjectName(isLocalPane(tab, pane), pane.localCwd, pane.remoteHost, effectivePaneShell(tab, pane)) ?? tab.title;
   // Always record into the in-memory notification history, even when OS notification is suppressed (focused, muted, or disabled)
   agentNotices.set(++noticeSeq, { tabId: tab.id, paneId: pane.id, app: name, tab: context, state: kind, at: now });
   if (agentNotices.size > NOTICES_MAX) agentNotices.delete(agentNotices.keys().next().value!);
   const enabled = kind === "blocked" ? settings.notifyAgent : settings.notifyAgentDone;
   if (!enabled || pane.muted || tab.muted || inForeground()) return;
   if (now - (lastAgentAt.get(pane.id) ?? -Infinity) < AGENT_COOLDOWN_MS) return;
-  const recent = (m: Map<string, number>) => now - (m.get(tab.id) ?? -Infinity) < AGENT_DEDUPE_MS;
+  // Deduplicate by pane.id (and tab.id when a single-pane/tab-level bell/OSC fired) so split-tab Pane 1 bell never suppresses Pane 2's blocked notice
+  const recent = (m: Map<string, number>) =>
+    now - (m.get(pane.id) ?? -Infinity) < AGENT_DEDUPE_MS || now - (m.get(tab.id) ?? -Infinity) < AGENT_DEDUPE_MS;
   if (recent(lastBellAt) || recent(lastOscAt)) return;
   for (const m of [lastAgentAt, agentTabAt]) for (const [id, at] of m) if (now - at >= AGENT_COOLDOWN_MS) m.delete(id);
   lastAgentAt.set(pane.id, now);
-  agentTabAt.set(tab.id, now);
+  agentTabAt.set(pane.id, now);
+  if (tab.panes.length <= 1) agentTabAt.set(tab.id, now);
   // A pane closed or answered within the burst wait is no longer news (search all tabs in case the pane moved)
   const live = () => app.tabs.flatMap((t) => t.panes).find((p) => p.id === pane.id)?.agent?.state === kind;
   sendBurst(`agent:${kind}`, { title: context, body: tr(text[0], { app: name, tab: context }), live }, (count) =>

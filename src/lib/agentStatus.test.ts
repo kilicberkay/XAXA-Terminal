@@ -131,4 +131,20 @@ describe("OSC 7501 records", () => {
     idleRecords(records, ["done", "error"]);
     expect(recordsAgent(records)).toMatchObject({ state: "idle", app: "b" });
   });
+
+  it("root done wins over a background child working shell while child blocked/error still wins, and title falls back to msg", () => {
+    const records: StatusRecords = new Map();
+    apply(records, "state=working:app=claude-code");
+    apply(records, `state=working:id=shell/dev:title=${b64("npm run dev")}`);
+    // Root finishes its turn while background dev shell keeps running -> root done wins
+    apply(records, "state=done:app=claude-code");
+    expect(recordsAgent(records)).toMatchObject({ app: "claude-code", state: "done" });
+    // Once user answers done -> root becomes idle -> background shell shows working WITH its title as msg
+    idleRecords(records, ["done", "error"], true);
+    expect(recordsAgent(records)).toMatchObject({ app: "claude-code", state: "working", msg: "npm run dev" });
+    // Child blocked still beats root done
+    apply(records, "state=done:app=claude-code");
+    apply(records, "state=blocked:id=subagent/1:kind=permission");
+    expect(recordsAgent(records)).toMatchObject({ app: "claude-code", state: "blocked", kind: "permission" });
+  });
 });
