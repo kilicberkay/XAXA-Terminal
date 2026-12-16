@@ -24,7 +24,7 @@ vi.hoisted(() => {
 
 import { app, notifyPaneReady, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
 import { resetHeads } from "../lib/projects.svelte";
-import { pinProject, pinnedProjects, recordRecentProject, resetProjectPins } from "../lib/projectPins.svelte";
+import { pinProject, pinnedProjects, recentProjects, recordRecentProject, resetProjectPins } from "../lib/projectPins.svelte";
 import { resetProjectRecipes, saveRecipe } from "../lib/projectRecipes.svelte";
 import CommandPalette from "./CommandPalette.svelte";
 import GitDialogs from "./GitDialogs.svelte";
@@ -226,5 +226,22 @@ describe("B3: ProjectsView empty state, dimmed inactive pinned/recent rows, and 
     await fireEvent.contextMenu(headerB);
     await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Move pin up" }));
     expect(pinnedProjects().map((p) => p.name)).toEqual(["b", "a"]);
+  });
+});
+
+describe("recent projects recorded by the Projects view", () => {
+  it("a project closed and reopened in the same session moves to the top again", async () => {
+    const open = (): void => {
+      const t = makeTab("a", [makePane({ localCwd: "/work/a", termId: `term-${++seq}` })]);
+      Object.assign(app, { tabs: [t], order: [t.id], activeId: t.id });
+    };
+    render(ProjectsView);
+    open();
+    await waitFor(() => expect(recentProjects()[0]?.path).toBe("/work/a"));
+    recordRecentProject({ path: "/work/b" });
+    Object.assign(app, { tabs: [], order: [], activeId: null });
+    await waitFor(() => expect(screen.getByText("No projects open")).toBeTruthy());
+    open();
+    await waitFor(() => expect(recentProjects().map((r) => r.path)).toEqual(["/work/a", "/work/b"]));
   });
 });

@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use crate::types::CmdResult;
+use crate::types::{CmdResult, ReadCappedErr};
 
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -551,6 +551,33 @@ fn parse_filter_guards(out: &[u8]) -> Option<Vec<String>> {
     })
 }
 
+/// Whether a config probe lists an include outside the user's own global and system config: the included file (or
+/// an includeIf condition such as the branch) can change while the repository's config files read the same.
+fn lists_include(out: &[u8]) -> bool {
+    let mut fields = out.split(|&b| b == 0);
+    while let (Some(scope), Some(key)) = (fields.next(), fields.next()) {
+        if !matches!(scope, b"system" | b"global")
+            && (key.starts_with(b"include.") || key.starts_with(b"includeif."))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Bytes of each local/worktree config file (None: the file does not exist)
+type ConfigSnapshot = Vec<Option<Vec<u8>>>;
+/// (distro, root), the config files read when probed, the filter guards
+type GuardEntry = ((Option<String>, String), ConfigSnapshot, Vec<String>);
+const GUARD_CACHE_MAX: usize = 64;
+static GUARD_CACHE: Mutex<Vec<GuardEntry>> = Mutex::new(Vec::new());
+
+fn guard_cache() -> std::sync::MutexGuard<'static, Vec<GuardEntry>> {
+    GUARD_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum GitChangeKind {
@@ -798,21 +825,65 @@ impl Repo {
         self.git_in(&self.root, guards, args)
     }
 
-    /// Reading config runs nothing; exit 1 with no output means no filter is configured.
+    /// The files of the local and worktree config scopes as read now; the filter guards hold while they read the
+    /// same. None when one cannot be read or the common git dir is not a `.git` folder (then probed every time).
+    fn config_snapshot(&self) -> Option<ConfigSnapshot> {
+        let common = match &self.worktree_of {
+            Some(main) => {
+                let ns = self.ns();
+                ns.host(&ns.parse(main)?).join(".git")
+            }
+            None if self.linked() => return None,
+            None => self.git_dir.clone(),
+        };
+        [
+            common.join("config"),
+            common.join("config.worktree"),
+            self.git_dir.join("config.worktree"),
+        ]
+        .iter()
+        .map(
+            |p| match crate::types::read_bytes_capped(p, SMALL_OUT_MAX) {
+                Ok(bytes) => Some(Some(bytes)),
+                Err(ReadCappedErr::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => Some(None),
+                Err(_) => None,
+            },
+        )
+        .collect()
+    }
+
+    /// Reading config runs nothing; exit 1 with no output means no filter is configured. Cached per repository
+    /// while its config files read the same and include no other file (that can change on its own).
     fn filter_guards(&self) -> CmdResult<Vec<String>> {
+        let key = (self.distro.clone(), self.root.clone());
+        let snapshot = self.config_snapshot();
+        if let Some(snap) = &snapshot
+            && let Some(e) = guard_cache().iter().find(|e| e.0 == key && &e.1 == snap)
+        {
+            return Ok(e.2.clone());
+        }
         let args = [
             "config",
             "--show-scope",
             "-z",
             "--name-only",
             "--get-regexp",
-            r"^filter\.",
+            r"^(filter|include|includeif)\.",
         ];
         let ran = run_git(self.git(&[], &args), READ_TIMEOUT, SMALL_OUT_MAX)?;
         if ran.over || !(ran.ok || ran.out.is_empty()) {
             return Err(ran.error());
         }
-        parse_filter_guards(&ran.out).ok_or_else(|| "err.git.filter".into())
+        let guards = parse_filter_guards(&ran.out).ok_or("err.git.filter")?;
+        if let Some(snap) = snapshot.filter(|_| !lists_include(&ran.out)) {
+            let mut cache = guard_cache();
+            cache.retain(|e| e.0 != key);
+            if cache.len() >= GUARD_CACHE_MAX {
+                cache.remove(0);
+            }
+            cache.push((key, snap, guards.clone()));
+        }
+        Ok(guards)
     }
 
     fn status(&self, guards: &[String]) -> CmdResult<Vec<GitChange>> {
@@ -2115,6 +2186,76 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         // The same diff without the guards does run them (the setup is live)
         git(&repo, &["diff", "HEAD"]);
         assert!(marker("clean").exists() || marker("script").exists());
+    }
+
+    #[test]
+    fn include_listing() {
+        assert!(!lists_include(b""));
+        assert!(!lists_include(
+            b"local\0filter.a.clean\0global\0include.path\0"
+        ));
+        assert!(!lists_include(b"system\0includeif.gitdir:/x/.path\0"));
+        assert!(lists_include(
+            b"local\0filter.a.clean\0local\0include.path\0"
+        ));
+        assert!(lists_include(b"worktree\0includeif.onbranch:main.path\0"));
+    }
+
+    /// The cached filter guards follow a changed config, and a repository whose config includes another file is
+    /// probed every time.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn filter_guard_cache_invalidation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path();
+        if !git(tmp, &["--version"]) {
+            eprintln!("git not available: skipped");
+            return;
+        }
+        let s = |p: &Path| p.display().to_string();
+        let cached = |root: &str| guard_cache().iter().any(|e| e.0.1 == root);
+        let marker = |what: &str| tmp.join(format!("pwned-{what}"));
+        let evil = |what: &str| {
+            format!(
+                "[filter \"evil\"]\n\tclean = touch '{}'; cat\n",
+                marker(what).display()
+            )
+        };
+        for name in ["plain", "inc"] {
+            let repo = tmp.join(name);
+            assert!(git(tmp, &["init", "-q", "-b", "main", name]));
+            write(&repo.join("a.txt"), "one\n");
+            assert!(git(&repo, &["add", "."]));
+            assert!(git(&repo, &["commit", "-q", "-m", "c1"]));
+            write(&repo.join(".git/info/attributes"), "* filter=evil\n");
+            write(&repo.join("a.txt"), "one\ntwo\n");
+        }
+        let (plain, inc) = (tmp.join("plain"), tmp.join("inc"));
+        write(&inc.join(".git/evil.inc"), "");
+        assert!(git(&inc, &["config", "include.path", "evil.inc"]));
+
+        git_change_summary(s(&plain), None).await.unwrap().unwrap();
+        assert!(cached(&s(&plain)));
+        git_change_summary(s(&inc), None).await.unwrap().unwrap();
+        assert!(!cached(&s(&inc)), "an include is not cached");
+
+        // A filter added to the repository's config afterwards is still guarded
+        let config = fs::read_to_string(plain.join(".git/config")).unwrap();
+        write(&plain.join(".git/config"), &(config + &evil("plain")));
+        let sum = git_change_summary(s(&plain), None).await.unwrap().unwrap();
+        assert_eq!(sum.files, 1);
+        assert!(!marker("plain").exists(), "a stale guard let a filter run");
+        // So is one added to an included file, the repository's own config unchanged
+        write(&inc.join(".git/evil.inc"), &evil("inc"));
+        git_change_summary(s(&inc), None).await.unwrap().unwrap();
+        assert!(
+            !marker("inc").exists(),
+            "a stale guard let an included filter run"
+        );
+        // The setup is live: unguarded git runs the filters
+        git(&plain, &["diff", "HEAD"]);
+        git(&inc, &["diff", "HEAD"]);
+        assert!(marker("plain").exists() && marker("inc").exists());
     }
 
     #[tokio::test]

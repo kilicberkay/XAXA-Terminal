@@ -200,6 +200,11 @@ export function resetProjectPins(): void {
   store.recent = loadRecent();
 }
 
+// Another window (moved tabs) changed the lists: reload, so a write from here does not drop its entries
+addEventListener("storage", (e) => {
+  if (e.key === null || e.key === PINNED_PROJECTS_KEY || e.key === RECENT_PROJECTS_KEY) resetProjectPins();
+});
+
 onLocalOpen((shell, cwd) => {
   if (cwd) recordRecentProject({ path: cwd, shell, distro: shellDistro(shell) });
 });

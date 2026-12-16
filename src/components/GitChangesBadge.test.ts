@@ -3,7 +3,7 @@ import { render } from "@testing-library/svelte";
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, type GitChangeSummary, type GitHead } from "../lib/api";
-import { folderHead, repoChanges, resetHeads } from "../lib/projects.svelte";
+import { folderHead, refreshHead, repoChanges, resetHeads } from "../lib/projects.svelte";
 import GitChangesBadge from "./GitChangesBadge.svelte";
 
 const HEAD: GitHead = { root: "/r", branch: "main", sha: null, ahead: null, behind: null };
@@ -35,11 +35,13 @@ describe("uncommitted changes", () => {
     await settle();
     expect(read.mock.calls).toEqual([["/r", null]]);
     expect(repoChanges("/r", null)).toEqual(summary());
-    // A slow repository: another folder's lookup does not start a second read
+    // A slow repository: another folder's lookup does not start a second read, even after a prompt asked for one
     let finish!: (s: GitChangeSummary) => void;
     read.mockImplementation(() => new Promise((r) => (finish = r)));
+    refreshHead("/r/src", null);
     folderHead("/r/a", null);
     await settle();
+    refreshHead("/r/src", null);
     folderHead("/r/b", null);
     await settle();
     expect(read).toHaveBeenCalledTimes(2);
