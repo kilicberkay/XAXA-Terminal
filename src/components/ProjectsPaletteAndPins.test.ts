@@ -78,6 +78,7 @@ beforeEach(() => {
     git_change_summary: () => ({ files: 2, untracked: 1, worktree: false }),
     git_diff: () => ({ files: [], truncated: false }),
     git_worktrees: () => [],
+    local_folder_target: (args) => ({ distro: null, path: args.path }),
   });
   Object.assign(app, {
     tabs: [],
@@ -137,6 +138,30 @@ describe("B2: Command Palette project: category", () => {
     expect(options.some((x) => x.includes("Toggle Multi-exec"))).toBe(false);
   });
 
+  it("lists recent projects once (not when pinned or open) and Open folder as project…", async () => {
+    const t = makeTab("repo", [makePane({ localCwd: "/work/repo" })]);
+    app.tabs = [t];
+    app.order = [t.id];
+    app.activeId = t.id;
+    pinProject({ path: "/work/pinned-app", name: "pinned-app" });
+    recordRecentProject({ path: "/work/pinned-app", name: "pinned-app" });
+    recordRecentProject({ path: "/work/repo", name: "repo" });
+    recordRecentProject({ path: "/work/old-app", name: "old-app" });
+    vi.mocked(openDialog).mockResolvedValueOnce("/work/picked");
+
+    render(CommandPalette, { props: { open: true } });
+    const input = screen.getByRole("combobox");
+    await fireEvent.input(input, { target: { value: "Show project" } });
+    const options = screen.getAllByRole("option").map((el) => el.textContent ?? "");
+    expect(options.filter((x) => x.includes(": Show project")).map((x) => x.split(":")[0].trim()).sort()).toEqual(["old-app", "pinned-app", "repo"]);
+
+    await fireEvent.input(input, { target: { value: "Open folder as project" } });
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(openDialog).toHaveBeenCalledWith({ directory: true, multiple: false, title: "Open folder…" });
+    await waitFor(() => expect(app.tabs).toHaveLength(2));
+    expect(app.tabs[1].panes[0].localCwd).toBe("/work/picked");
+  });
+
   it("runs Start Codex in project from Command Palette", async () => {
     const writes: unknown[] = [];
     mockApi({ term_write: (a) => void writes.push(a) });
@@ -168,12 +193,29 @@ describe("B3: ProjectsView empty state, dimmed inactive pinned/recent rows, and 
     expect(screen.getByText("pin1")).toBeTruthy();
     expect(screen.getByText("rec1")).toBeTruthy();
 
-    // Clicking Open folder… invokes folder picker and opens a terminal there
-    await fireEvent.click(screen.getByRole("button", { name: "Open folder…" }));
+    // Clicking Open folder… invokes folder picker and opens a terminal there (the filter row has it too)
+    expect(screen.getAllByRole("button", { name: "Open folder…" })).toHaveLength(2);
+    await fireEvent.click(document.querySelector<HTMLElement>("[data-open-folder]")!);
     await waitFor(() => {
       expect(app.tabs).toHaveLength(1);
     });
     expect(app.tabs[0].panes[0].localCwd).toBe("/work/chosen");
+  });
+
+  it("keeps Open folder… in the filter row with an open project and an Other group", async () => {
+    const open = makeTab("repo", [makePane({ localCwd: "/work/repo" }), makePane()]);
+    const other = makeTab("bash", [makePane()]);
+    app.tabs = [open, other];
+    app.order = [open.id, other.id];
+    app.activeId = open.id;
+    vi.mocked(openDialog).mockResolvedValueOnce("/work/next");
+    const { container } = render(ProjectsView);
+    expect(container.querySelector("[data-projects-empty]")).toBeNull();
+    const button = screen.getByRole("button", { name: "Open folder…" });
+    expect(button.hasAttribute("data-open-folder-icon")).toBe(true);
+    await fireEvent.click(button);
+    await waitFor(() => expect(app.tabs).toHaveLength(3));
+    expect(app.tabs[2].panes[0].localCwd).toBe("/work/next");
   });
 
   it("keeps closed pinned project visible as dimmed row with 1-click reopen and quick recipe restore", async () => {

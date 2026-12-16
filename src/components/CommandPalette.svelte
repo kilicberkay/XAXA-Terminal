@@ -74,7 +74,7 @@
   } from "../lib/settings.svelte";
   import { clearFinished, retryFailed, transfers, type TransferStatus } from "../lib/transfers.svelte";
   import { folderHead, groupProjects, projectKey, projectTab, shellDistro, type Project } from "../lib/projects.svelte";
-  import { pinnedIndex, pinnedProjects } from "../lib/projectPins.svelte";
+  import { pickAndOpenProjectFolder, pinnedIndex, pinnedProjects, recentProjects } from "../lib/projectPins.svelte";
   import { getRecipe } from "../lib/projectRecipes.svelte";
   import { openGitChanges, openGitWorktree } from "./GitDialogs.svelte";
   import { requestRestoreRecipe } from "./ProjectRecipeDialogs.svelte";
@@ -236,6 +236,14 @@
         shell: pin.shell ?? (distro ? `wsl:${distro}` : null),
         branch: head?.branch ?? head?.sha ?? undefined,
       });
+    }
+    // Recent ones without their branch: reading HEAD of every recent folder is not worth it here
+    for (const r of recentProjects()) {
+      const distro = r.distro ?? shellDistro(r.shell ?? null);
+      const k = projectKey(r.path, distro);
+      if (seenProjectKeys.has(k)) continue;
+      seenProjectKeys.add(k);
+      projectEntries.push({ key: k, name: r.name, path: r.path, distro, shell: r.shell ?? (distro ? `wsl:${distro}` : null) });
     }
     for (const p of projectEntries) {
       const pinIdx = pinnedIndex(p.path, p.distro);
@@ -403,6 +411,14 @@
         icon: "terminal",
         shortcut: shortcut("newTab"),
         run: () => openLocal(null),
+      },
+      {
+        id: "action:open-folder",
+        category: "action",
+        categoryLabel: actionCat,
+        label: t("palette.openFolder"),
+        icon: "folder-plus",
+        run: () => void pickAndOpenProjectFolder(t("sidebar.openFolder")),
       },
       {
         id: "action:new-profile",

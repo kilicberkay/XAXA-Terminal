@@ -44,6 +44,7 @@
   "terminal.followTitle": "Klasörü takip et: dosya paneli terminalin klasörüne gider",
   "terminal.enableFollowTitle": "Kabuğa klasör bildirimi (OSC 7) ekleyen tek satırlık komutu bu terminale yazar",
   "terminal.enableFollow": "Takibi etkinleştir",
+  "terminal.cwdFallback": "{error}: {path}. Bunun yerine ana klasörde açıldı.",
   "terminal.saveSession": "Bu oturumu kaydet",
   "terminal.dismissSaveOffer": "Kaydetme önerisini kapat",
   "terminal.close": "Kapat",

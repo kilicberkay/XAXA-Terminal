@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { isTauri } from "@tauri-apps/api/core";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import { onMount, untrack } from "svelte";
   import { agentReview } from "../lib/agentReview.svelte";
   import type { AgentState, PaneAgent } from "../lib/agentStatus";
   import { agentName as appName, countAgents, rollUp } from "../lib/agentStatus";
@@ -10,6 +12,8 @@
     closePane,
     COLOR_CLASS,
     confirmCloseTabs,
+    enableCwdReport,
+    focusedPane,
     focusNextAgent,
     focusOtherWaitingWindow,
     isLocalPane,
@@ -23,6 +27,7 @@
     otherWaiting,
     otherWindows,
     paneLabel,
+    paneShell,
     readStore,
     setPaneMuted,
     writeStore,
@@ -51,6 +56,7 @@
   import {
     isPinned,
     movePinnedProject,
+    openProjectFolder,
     pickAndOpenProjectFolder,
     pinnedIndex,
     pinnedProjects,
@@ -62,6 +68,7 @@
     type PinnedProject,
   } from "../lib/projectPins.svelte";
   import { getRecipe } from "../lib/projectRecipes.svelte";
+  import { isPlainWsl } from "../lib/shell";
   import { keyHint, keyLabel, settings, shortcut } from "../lib/settings.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
   import AgentPeek from "./AgentPeek.svelte";
@@ -78,6 +85,9 @@
   let { narrow = false }: { narrow?: boolean } = $props();
 
   const WAITING_MAX = 3;
+  /** On a project row: a new terminal in its folder, like its + */
+  const NEW_TERMINAL_KEY = "Ctrl+Enter";
+  const isWindows = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
   const COLLAPSED_KEY = "xaxa.projectsCollapsed";
   const TEXT: Record<AgentState, string> = {
     blocked: "text-link",
@@ -180,11 +190,44 @@
   }
   const projects = $derived(filtered(grouped.projects));
   const other = $derived(filtered(grouped.other));
+  /** Other groups of tabs with the same name (two "Ubuntu" tabs) are told apart by their tab's position */
+  const tabNumber = $derived.by(() => {
+    const count = new Map<string, number>();
+    for (const g of grouped.other) count.set(g.name, (count.get(g.name) ?? 0) + 1);
+    return new Map(
+      grouped.other.filter((g) => g.key.startsWith("tab:") && count.get(g.name)! > 1).map((g) => [g.key, tabs.indexOf(g.rows[0].tab) + 1]),
+    );
+  });
+
+  /**
+   * A local shell whose folder is unknown and that can take the OSC 7 hook (bash, zsh, fish; on Windows only in WSL).
+   * Never with an agent running: the hook would be typed into it.
+   */
+  function canReportCwd(tab: Tab, pane: Pane): boolean {
+    const shell = paneShell(tab, pane);
+    return (
+      isLocalPane(tab, pane) &&
+      !!pane.termId &&
+      !pane.exited &&
+      !pane.agent &&
+      !pane.localCwd &&
+      !pane.remoteHost &&
+      !isPlainWsl(shell) &&
+      (!isWindows || shellDistro(shell) !== null)
+    );
+  }
+  /** The terminal in view, when its folder can be reported (the hint's action) */
+  const reportable = $derived.by(() => {
+    const tab = activeTab();
+    const pane = tab && focusedPane(tab);
+    return tab && pane && canReportCwd(tab, pane) ? { tab, pane } : null;
+  });
 
   // Automatically record open local projects in the recent projects list once per session appearance
   const recordedRecent = new Set<string>();
   $effect(() => {
-    const open = grouped.projects;
+    // Only a folder a shell actually started in (one that could not be opened falls back to home)
+    const open = grouped.projects.filter((g) => g.rows.some((r) => r.pane.termId));
     untrack(() => {
       for (const g of open) {
         if (!g.cwd || recordedRecent.has(g.key)) continue;
@@ -347,7 +390,8 @@
     return [
       ...(g.cwd
         ? [
-            { label: t("sidebar.newTabHere"), icon: "plus", run: () => openLocalIn(g.shell ?? null, g.cwd!) } satisfies MenuItem,
+            { label: t("sidebar.newTerminalIn", { name: g.name }), icon: "plus", hint: keyLabel(NEW_TERMINAL_KEY), run: () => newTerminal(g) } satisfies MenuItem,
+            { label: t("sidebar.newTabHere"), icon: "terminal", run: () => openLocalIn(g.shell ?? null, g.cwd!) } satisfies MenuItem,
             { label: t("sidebar.startClaude"), icon: "zap", run: () => newTerminal(g, { command: "claude" }) } satisfies MenuItem,
             { label: t("sidebar.startCodex"), icon: "zap", run: () => newTerminal(g, { command: "codex" }) } satisfies MenuItem,
           ]
@@ -405,6 +449,10 @@
             } satisfies MenuItem,
           ]
         : []),
+      // A single terminal's group is its row
+      ...(!g.cwd && g.rows.length === 1 && canReportCwd(g.rows[0].tab, g.rows[0].pane)
+        ? [{ label: t("sidebar.enableCwdReport"), icon: "locate", run: () => enableCwdReport(g.rows[0].tab, g.rows[0].pane) } satisfies MenuItem]
+        : []),
       ...recipeMenu(g),
       ...gitMenu(g),
       ...(g.cwd
@@ -444,6 +492,9 @@
         : []),
       ...(movable && tab.panes.length > 1
         ? [{ label: t("sidebar.moveToNewTab"), icon: "plus", run: () => void movePaneToTab(pane, tab, null) } satisfies MenuItem]
+        : []),
+      ...(canReportCwd(tab, pane)
+        ? [{ label: t("sidebar.enableCwdReport"), icon: "locate", run: () => enableCwdReport(tab, pane) } satisfies MenuItem]
         : []),
       {
         label: t("sidebar.muteAgent"),
@@ -486,6 +537,9 @@
     if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
       e.preventDefault();
       menuAt(projectMenu(g), e.currentTarget);
+    } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && g.cwd) {
+      e.preventDefault();
+      newTerminal(g);
     } else if (!expandable) {
       return;
     } else if (e.key === back && expanded && !hasFilter) {
@@ -592,6 +646,45 @@
     void movePaneToTab(src.pane, src.tab, to, d.kind === "pane" ? d.at : undefined);
   }
 
+  // ---- Folders dropped from the OS open a terminal (Tauri only); the view has its own area, so no pane also takes them ----
+  let osDrop = $state<{ x: number; y: number } | null>(null);
+
+  /** The drop point in this view (CSS pixels), else null */
+  function osDropAt(position: { x: number; y: number; toLogical?: (dpr: number) => { x: number; y: number } }): { x: number; y: number } | null {
+    if (!root || app.vault !== "unlocked" || document.querySelector("dialog[open]")) return null;
+    if (getComputedStyle(root).visibility === "hidden") return null;
+    const r = root.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return null;
+    const dpr = window.devicePixelRatio || 1;
+    const pt = typeof position.toLogical === "function" ? position.toLogical(dpr) : { x: position.x / dpr, y: position.y / dpr };
+    return pt.x >= r.left && pt.x <= r.right && pt.y >= r.top && pt.y <= r.bottom ? pt : null;
+  }
+
+  onMount(() => {
+    if (!isTauri()) return;
+    let unlisten: (() => void) | undefined;
+    let destroyed = false;
+    getCurrentWebview()
+      .onDragDropEvent(({ payload: p }) => {
+        if (p.type === "enter" || p.type === "over") osDrop = osDropAt(p.position);
+        else if (p.type === "leave") osDrop = null;
+        else if (p.type === "drop") {
+          osDrop = null;
+          // Each path is checked to be a folder before a terminal opens (a file is refused with a toast)
+          if (osDropAt(p.position)) for (const path of p.paths) void openProjectFolder(path);
+        }
+      })
+      .then(
+        (fn) => (destroyed ? fn() : (unlisten = fn)),
+        (e) => console.error("Failed to listen for drag-and-drop:", e),
+      );
+    return () => {
+      destroyed = true;
+      osDrop = null;
+      unlisten?.();
+    };
+  });
+
   function dragText(src: DragSource, d: Drop | null): string {
     if (d?.kind === "pane") return t(d.at.dir === "row" ? "sidebar.dropBeside" : "sidebar.dropBelow");
     if (d?.kind === "project") return t("sidebar.dropToProject", { name: d.g.name });
@@ -664,7 +757,7 @@
       {/if}
       <!-- The name has priority: the branch chip truncates first -->
       <span class="min-w-0 truncate text-[13px] font-medium text-fg {g.branch && !narrow ? 'max-w-[65%] shrink' : 'shrink'}">
-        {#if g.parent}<span class="font-normal text-muted">{g.parent}/</span>{/if}{g.name}
+        {#if g.parent}<span class="font-normal text-muted">{g.parent}/</span>{/if}{g.name}{#if tabNumber.has(g.key)}<span class="font-normal text-muted">{` #${tabNumber.get(g.key)}`}</span>{/if}
       </span>
       {#if g.branch && !narrow}
         {@const info = branchInfo(g)}
@@ -733,7 +826,7 @@
           type="button"
           class="btn-icon"
           aria-label={t("sidebar.newTerminalIn", { name: g.name })}
-          title={t("sidebar.newTerminalIn", { name: g.name })}
+          title={keyHint(t("sidebar.newTerminalIn", { name: g.name }), NEW_TERMINAL_KEY)}
           data-new-terminal
           onclick={() => !suppressClick && newTerminal(g)}
           onpointerdown={(e) => startDrag(e, { kind: "new", g })}
@@ -1014,6 +1107,16 @@
       >
         <Icon name="activity" size={14} />
       </button>
+      <button
+        type="button"
+        class="btn-icon size-7 shrink-0"
+        aria-label={t("sidebar.openFolder")}
+        title={t("sidebar.openFolder")}
+        data-open-folder-icon
+        onclick={() => void pickAndOpenProjectFolder(t("sidebar.openFolder"))}
+      >
+        <Icon name="folder-plus" size={14} />
+      </button>
     </div>
     <div class="mt-1.5 flex flex-wrap items-center gap-1" role="group" aria-label={t("sidebar.filterStatus")}>
       {#each FILTER_CHIPS as chip (chip.state)}
@@ -1188,7 +1291,23 @@
         {/if}
         {#if grouped.unknownCwd && !hasFilter}
           <p class="mt-2 flex gap-1.5 px-1.5 text-xs text-muted">
-            <Icon name="info" size={12} class="mt-0.5 shrink-0" />{t("sidebar.cwdHint")}
+            <Icon name="info" size={12} class="mt-0.5 shrink-0" />
+            <span class="min-w-0">
+              {t("sidebar.cwdHint")}
+              {#if reportable}
+                {@const { tab, pane } = reportable}
+                <!-- Only on click: the hook is typed into the terminal -->
+                <button
+                  type="button"
+                  class="rounded text-start text-link hover:underline"
+                  title={t("terminal.enableFollowTitle")}
+                  data-enable-cwd-report
+                  onclick={() => enableCwdReport(tab, pane)}
+                >
+                  {t("sidebar.enableCwdReportIn", { name: paneLabel(tab, pane) })}
+                </button>
+              {/if}
+            </span>
           </p>
         {/if}
       {/if}
@@ -1207,6 +1326,9 @@
     ></div>
   {/if}
   <DragChip x={drag.x} y={drag.y} text={dragText(drag.src, drag.drop)} live data-drag-chip="" />
+{/if}
+{#if osDrop}
+  <DragChip x={osDrop.x} y={osDrop.y} text={t("sidebar.dropOpenFolder")} live data-os-drop="" />
 {/if}
 
 <GitDialogs />

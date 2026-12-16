@@ -1,7 +1,11 @@
 // Pinned and recent local projects (persisted in localStorage) + Alt+1..9 jump & folder picker
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { app, jumpToPane, onLocalOpen, openLocalIn, readStore, writeStore, type Tab } from "./app.svelte";
+import { api, type FolderTarget, type ShellInfo } from "./api";
+import { app, defaultShellId, jumpToPane, onLocalOpen, openLocalIn, readStore, writeStore, type Tab } from "./app.svelte";
+import { t } from "./i18n.svelte";
 import { groupProjects, projectKey, projectTab, shellDistro } from "./projects.svelte";
+import { settings } from "./settings.svelte";
+import { errorText, toast } from "./toast.svelte";
 
 export const PINNED_PROJECTS_KEY = "xaxa.pinnedProjects";
 export const RECENT_PROJECTS_KEY = "xaxa.recentProjects";
@@ -68,9 +72,11 @@ function loadRecent(): RecentProject[] {
       seen.add(k);
       const lastOpened = typeof (item as Record<string, unknown>).lastOpened === "number" ? ((item as Record<string, unknown>).lastOpened as number) : 0;
       out.push({ ...entry, lastOpened });
-      if (out.length >= RECENT_PROJECTS_MAX) break;
     }
-    return out;
+    // Older versions recorded a folder opened in the default WSL shell twice, once without its distro: that one goes
+    const dup = (p: RecentProject): boolean =>
+      !p.distro && out.some((q) => q.distro && q.shell === settings.defaultShell && projectKey(q.path, null) === projectKey(p.path, null));
+    return out.filter((p) => !dup(p)).slice(0, RECENT_PROJECTS_MAX);
   } catch {
     return [];
   }
@@ -209,18 +215,53 @@ onLocalOpen((shell, cwd) => {
   if (cwd) recordRecentProject({ path: cwd, shell, distro: shellDistro(shell) });
 });
 
+/**
+ * The shell and path a folder target opens with: a WSL folder in its distro's shell (null: the distro is not
+ * detected), a drive folder under /mnt when the default shell is WSL, anything else in the default shell.
+ * shortcut: assumes WSL's default automount root /mnt; read the distro's wsl.conf if a custom root gets reported.
+ */
+export function folderShell(target: FolderTarget, shells: readonly ShellInfo[], defaultShell: string | null): { shell: string | null; path: string } | null {
+  if (target.distro) {
+    const id = `wsl:${target.distro}`.toLowerCase();
+    const shell = shells.find((s) => s.id.toLowerCase() === id);
+    return shell ? { shell: shell.id, path: target.path } : null;
+  }
+  const drive = /^([A-Za-z]):(?:[\\/](.*))?$/s.exec(target.path);
+  if (drive && shellDistro(defaultShell)) {
+    const rest = (drive[2] ?? "").split(/[\\/]/).filter(Boolean);
+    return { shell: defaultShell, path: ["/mnt", drive[1].toLowerCase(), ...rest].join("/") };
+  }
+  return { shell: null, path: target.path };
+}
+
+/** Opens a local terminal in a folder picked or dropped in the OS (a WSL folder in its distro); false with a toast if it can't */
+export async function openProjectFolder(folder: string): Promise<boolean> {
+  let target: FolderTarget;
+  try {
+    target = await api.localFolderTarget(folder);
+  } catch (e) {
+    toast(errorText(e), "error");
+    return false;
+  }
+  const open = folderShell(target, app.shells, defaultShellId());
+  if (!open) {
+    toast(t("sidebar.unknownDistro", { name: target.distro ?? "" }), "error");
+    return false;
+  }
+  openLocalIn(open.shell, open.path);
+  return true;
+}
+
 /** Opens the system folder picker dialog (with safe fallback in non-Tauri/test environments) and opens a local terminal there */
 export async function pickAndOpenProjectFolder(title?: string): Promise<string | null> {
+  let folder: string;
   try {
     const selected = await openDialog({ directory: true, multiple: false, title });
-    const folder = typeof selected === "string" ? selected.trim() : "";
-    if (!folder) return null;
-    recordRecentProject({ path: folder });
-    openLocalIn(null, folder);
-    return folder;
+    folder = typeof selected === "string" ? selected.trim() : "";
   } catch {
     return null;
   }
+  return folder && (await openProjectFolder(folder)) ? folder : null;
 }
 
 /**

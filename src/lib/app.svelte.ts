@@ -712,6 +712,9 @@ export const activeTab = (): Tab | undefined => app.tabs.find((t) => t.id === ap
 const resolveShell = (shell: ShellInfo | null): ShellInfo | null =>
   shell ?? app.shells.find((x) => x.id === settings.defaultShell) ?? null;
 
+/** The shell a local tab opened without one runs (null: the backend's first shell) */
+export const defaultShellId = (): string | null => resolveShell(null)?.id ?? null;
+
 export function openLocal(shell: ShellInfo | null): void {
   const s = resolveShell(shell);
   addTab({ kind: "local", title: s?.name ?? tr("session.localTitle"), shell: s?.id ?? null });
@@ -734,9 +737,10 @@ export function onLocalOpen(fn: (shell: string | null, cwd: string) => void): ()
 /** "New tab in this folder": a local tab with the given shell (a WSL distro too) opened in the folder */
 export function openLocalIn(shell: string | null, cwd: string): void {
   openLocal(shellById(shell));
-  const pane = activeTab()?.panes[0];
-  if (pane) pane.localCwd = cwd;
-  for (const fn of localOpenListeners) fn(shell, cwd);
+  const tab = activeTab();
+  if (tab?.panes[0]) tab.panes[0].localCwd = cwd;
+  // The shell the tab actually runs (the default one resolved), so one folder is recorded once
+  for (const fn of localOpenListeners) fn(tab?.shell ?? shell, cwd);
 }
 
 /** Serial port terminal (a device can open in one tab only; a second open errors in the backend) */
@@ -2374,9 +2378,9 @@ export function toggleFollow(tab: Tab): void {
 
 export const focusedPane = (tab: Tab): Pane | undefined => tab.panes.find((p) => p.id === tab.focusedPane);
 
-/** Installs the OSC 7 hook in the shell (only on user request) */
-export function enableCwdReport(tab: Tab): void {
-  const p = focusedPane(tab);
+/** Installs the OSC 7 hook in the shell (only on user request): the given pane, else the tab's focused one */
+export function enableCwdReport(tab: Tab, pane?: Pane): void {
+  const p = pane ?? focusedPane(tab);
   if (p?.termId) api.termWrite(p.termId, OSC7_HOOK).catch((e) => toast(errorText(e), "error"));
 }
 

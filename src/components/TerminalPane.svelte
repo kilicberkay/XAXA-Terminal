@@ -1519,15 +1519,16 @@
     const log = autoLogFor(tab, pane);
     // A Telnet pane source, else the Telnet tab's target
     const telnet = src?.kind === "telnet" ? src : !src && tab.kind === "telnet" ? tab.telnet : null;
-    /** In the restored or requested folder; a folder that is gone (or not valid for this shell) falls back to home */
+    /** In the restored or requested folder; a folder that is gone (or not valid for this shell) falls back to home, said in a toast */
     const openLocalShell = async (shell: string | null): Promise<string> => {
       await loadLocalHost(); // the shell's first OSC 7 is checked against it
       const dir = isPlainWsl(shell) ? null : pane.localCwd;
       if (dir) {
         try {
           return await api.localOpen(shell, isWindows && !shellDistro(shell) ? windowsCwd(dir) : dir, size.cols, size.rows, out);
-        } catch {
+        } catch (e) {
           forgetLocalCwd(pane);
+          toast(tr("terminal.cwdFallback", { error: errorText(e), path: dir }), "error");
         }
       }
       return api.localOpen(shell, null, size.cols, size.rows, out);

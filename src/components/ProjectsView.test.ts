@@ -34,10 +34,11 @@ import { flushSync } from "svelte";
 import { handleAgentStateChange, resetAgentReviews } from "../lib/agentReview.svelte";
 import type { AgentState, BlockedKind } from "../lib/agentStatus";
 import { app, forgetLocalCwd, missingFolders, notifyPaneReady, otherWindows, paneActions, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
+import { OSC7_HOOK } from "../lib/shell";
 import { isRtl, loadLocale } from "../lib/i18n.svelte";
 import { resetPorts } from "../lib/ports.svelte";
 import { resetHeads, resetProjectColors } from "../lib/projects.svelte";
-import { resetProjectPins } from "../lib/projectPins.svelte";
+import { recentProjects, resetProjectPins } from "../lib/projectPins.svelte";
 import { resetProjectRecipes } from "../lib/projectRecipes.svelte";
 import { settings } from "../lib/settings.svelte";
 import Sidebar from "./Sidebar.svelte";
@@ -526,6 +527,41 @@ describe("Projects", () => {
     await fireEvent.contextMenu(tree().querySelector<HTMLElement>("[data-header]")!);
     expect(within(screen.getByRole("menu")).queryByRole("menuitem", { name: /New tab/ })).toBeNull();
   });
+
+  it("Other groups of tabs with the same name are told apart by the tab's position", async () => {
+    setTabs(tab("ubuntu", [pane()]), tab("api", [pane({ localCwd: "/w/api" })]), tab("ubuntu-2", [pane()]));
+    app.tabs[2].title = "ubuntu";
+    render(Sidebar);
+    await settle();
+    expect([...tree().querySelectorAll("[data-header]")].map(headerText)).toEqual(["api 1 1 pane", "ubuntu #1 1 1 pane", "ubuntu #3 1 1 pane"]);
+  });
+
+  it("Enable folder reporting types the hook into that terminal only when clicked", async () => {
+    const writes: unknown[] = [];
+    mockApi({ profiles_list: () => [], ssh_config_hosts: () => [], term_write: (a) => void writes.push(a) });
+    setTabs(tab("fish", [pane({ termId: "t-fish" })]), tab("busy", [agent("working", "claude-code")]), tab("new", [pane()]));
+    app.tabs[1].panes[0].termId = "t-agent";
+    app.activeId = "fish";
+    render(Sidebar);
+    await settle();
+    expect(writes).toEqual([]);
+    const hdr = (name: string) => [...tree().querySelectorAll<HTMLElement>("[data-header]")].find((h) => h.textContent?.includes(name))!;
+    // Not offered for a running agent (it would get the line) or a shell that has not started
+    for (const el of [hdr("busy"), within(tree()).getByRole("button", { name: /Claude Code/ }), hdr("new")]) {
+      await fireEvent.contextMenu(el);
+      expect(within(screen.getByRole("menu")).queryByRole("menuitem", { name: "Enable folder reporting" })).toBeNull();
+      await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    }
+    await fireEvent.contextMenu(hdr("fish"));
+    await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Enable folder reporting" }));
+    expect(writes).toEqual([{ termId: "t-fish", data: OSC7_HOOK }]);
+    // The hint's action: the terminal in view
+    await fireEvent.click(within(tree()).getByRole("button", { name: "Enable folder reporting in fish #1" }));
+    expect(writes).toHaveLength(2);
+    app.activeId = "busy";
+    flushSync();
+    expect(within(tree()).queryByRole("button", { name: /^Enable folder reporting in/ })).toBeNull();
+  });
 });
 
 describe("Projects as workspaces", () => {
@@ -577,12 +613,28 @@ describe("Projects as workspaces", () => {
     expect(jumpToPane).toHaveBeenLastCalledWith(app.tabs[0], app.tabs[0].panes[1], false);
   });
 
+  it("Ctrl+Enter on a project row opens a new terminal in it, like its +", async () => {
+    await show(tab("app", [pane({ localCwd: "/w/app" })]));
+    expect(plus("app").title).toBe("New terminal in app (Ctrl+Enter)");
+    await fireEvent.keyDown(header("app"), { key: "Enter", ctrlKey: true });
+    expect(app.tabs[0].panes.map((p) => p.localCwd)).toEqual(["/w/app", "/w/app"]);
+  });
+
+  it("records a project as recent only once its shell started there", async () => {
+    await show(tab("app", [pane({ localCwd: "/w/app" })]));
+    expect(recentProjects()).toEqual([]);
+    setPaneTerm(app.tabs[0].panes[0], "term-1");
+    await settle();
+    expect(recentProjects().map((p) => p.path)).toEqual(["/w/app"]);
+  });
+
   it("Start Claude Code opens a terminal in the project and types claude once its shell is open", async () => {
     const writes: unknown[] = [];
     mockApi({ profiles_list: () => [], ssh_config_hosts: () => [], term_write: (a) => void writes.push(a) });
     await show(tab("app", [pane({ localCwd: "/w/app" })]));
     await fireEvent.contextMenu(header("app"));
     expect(menuItems()).toEqual([
+      "New terminal in app Ctrl+Enter",
       "New tab in this folder",
       "Start Claude Code",
       "Start Codex",

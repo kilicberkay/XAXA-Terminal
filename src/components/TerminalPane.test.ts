@@ -1836,7 +1836,7 @@ describe("TerminalPane — OSC 7 folder reporting", () => {
     expect(tab.panes[0].localCwd ?? null).toBeNull();
   });
 
-  it("a local shell opens in its restored folder; a folder that is gone falls back to home", async () => {
+  it("a local shell opens in its restored folder; a folder that is gone falls back to home, with a toast", async () => {
     openLocal(null);
     app.tabs.at(-1)!.panes[0].localCwd = "/home/user/app";
     const ipc = mockApi({ local_open: (a) => (a.cwd ? Promise.reject("err.local.cwd") : "t1") });
@@ -1845,6 +1845,9 @@ describe("TerminalPane — OSC 7 folder reporting", () => {
     await flush();
     expect(ipc.argsOf("local_open").map((a) => a.cwd)).toEqual(["/home/user/app", null]);
     expect(tab.panes[0]).toMatchObject({ termId: "t1", exited: false, localCwd: null });
+    expect(toasts.map((t) => [t.kind, t.message])).toEqual([
+      ["error", "Working folder not found: /home/user/app. Opened in the home folder instead."],
+    ]);
   });
 });
 

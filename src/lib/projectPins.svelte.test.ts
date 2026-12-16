@@ -23,9 +23,12 @@ vi.hoisted(() => {
 });
 
 import { app, openLocalIn } from "./app.svelte";
+import { settings } from "./settings.svelte";
+import { toasts } from "./toast.svelte";
 import { resetHeads } from "./projects.svelte";
 import {
   clearRecentProjects,
+  folderShell,
   isPinned,
   jumpToPinnedProject,
   movePinnedProject,
@@ -52,9 +55,13 @@ beforeEach(() => {
   vi.mocked(openDialog).mockReset();
   mockApi({});
   Object.assign(app, { tabs: [], order: [], activeId: null, shells: [] });
+  settings.defaultShell = "";
+  toasts.length = 0;
 });
 
 afterEach(() => clearMocks());
+
+const WSL = { id: "wsl:Ubuntu-24.04", name: "Ubuntu-24.04", path: "wsl.exe", args: [] };
 
 describe("pinned projects", () => {
   it("pins, unpins, deduplicates, and persists to localStorage", () => {
@@ -117,10 +124,50 @@ describe("recent projects", () => {
     expect(recentProjects()).toEqual([]);
     expect(localStorage.getItem(RECENT_PROJECTS_KEY)).toBe("[]");
   });
+
+  it("a folder opened in the default WSL shell is recorded once, with its distro", () => {
+    app.shells = [WSL];
+    settings.defaultShell = WSL.id;
+    openLocalIn(null, "/home/user/app");
+    expect(app.tabs[0].shell).toBe(WSL.id);
+    expect(recentProjects()).toMatchObject([{ path: "/home/user/app", distro: "Ubuntu-24.04", shell: WSL.id }]);
+    recordRecentProject({ path: "/home/user/app", shell: WSL.id });
+    expect(recentProjects()).toHaveLength(1);
+  });
+
+  it("drops an older duplicate without a distro when the default shell is that distro", () => {
+    const stored = [
+      { path: "/home/user/app", name: "app", distro: "Ubuntu-24.04", shell: WSL.id, lastOpened: 2 },
+      { path: "/home/user/app/", name: "app", lastOpened: 1 },
+      { path: "/home/user/other", name: "other", lastOpened: 0 },
+    ];
+    localStorage.setItem(RECENT_PROJECTS_KEY, JSON.stringify(stored));
+    resetProjectPins();
+    expect(recentProjects()).toHaveLength(3); // the default shell is not that distro: both kept
+    settings.defaultShell = WSL.id;
+    resetProjectPins();
+    expect(recentProjects().map((p) => [p.path, p.distro ?? null])).toEqual([
+      ["/home/user/app", "Ubuntu-24.04"],
+      ["/home/user/other", null],
+    ]);
+  });
+});
+
+describe("folderShell", () => {
+  it("maps WSL folders to their distro's shell, drive folders under /mnt for a default WSL shell", () => {
+    const shells = [WSL, { id: "C:\\Windows\\cmd.exe", name: "cmd", path: "C:\\Windows\\cmd.exe", args: [] }];
+    expect(folderShell({ distro: "ubuntu-24.04", path: "/home/user" }, shells, null)).toEqual({ shell: WSL.id, path: "/home/user" });
+    expect(folderShell({ distro: "Debian", path: "/home/user" }, shells, WSL.id)).toBeNull();
+    expect(folderShell({ distro: null, path: "C:\\src\\app\\" }, shells, WSL.id)).toEqual({ shell: WSL.id, path: "/mnt/c/src/app" });
+    expect(folderShell({ distro: null, path: "D:\\" }, shells, WSL.id)).toEqual({ shell: WSL.id, path: "/mnt/d" });
+    expect(folderShell({ distro: null, path: "C:\\src" }, shells, shells[1].id)).toEqual({ shell: null, path: "C:\\src" });
+    expect(folderShell({ distro: null, path: "/home/user" }, shells, null)).toEqual({ shell: null, path: "/home/user" });
+  });
 });
 
 describe("pickAndOpenProjectFolder", () => {
   it("opens folder dialog, records recent project, and opens local tab", async () => {
+    mockApi({ local_folder_target: (a) => ({ distro: null, path: a.path }) });
     vi.mocked(openDialog).mockResolvedValueOnce("/work/picked");
     const picked = await pickAndOpenProjectFolder("Open folder");
     expect(picked).toBe("/work/picked");
@@ -128,6 +175,39 @@ describe("pickAndOpenProjectFolder", () => {
     expect(app.tabs).toHaveLength(1);
     expect(app.tabs[0].panes[0].localCwd).toBe("/work/picked");
     expect(recentProjects()[0].path).toBe("/work/picked");
+  });
+
+  it("opens a picked WSL folder in its distro's shell, recorded once", async () => {
+    const api = mockApi({ local_folder_target: () => ({ distro: "Ubuntu-24.04", path: "/home/user/Projects/foo" }) });
+    app.shells = [WSL];
+    settings.defaultShell = WSL.id;
+    const picked = "\\\\wsl.localhost\\Ubuntu-24.04\\home\\user\\Projects\\foo";
+    vi.mocked(openDialog).mockResolvedValueOnce(picked);
+    expect(await pickAndOpenProjectFolder()).toBe(picked);
+    expect(api.argsOf("local_folder_target")).toEqual([{ path: picked }]);
+    expect(app.tabs).toHaveLength(1);
+    expect(app.tabs[0].shell).toBe(WSL.id);
+    expect(app.tabs[0].panes[0].localCwd).toBe("/home/user/Projects/foo");
+    expect(recentProjects()).toMatchObject([{ path: "/home/user/Projects/foo", distro: "Ubuntu-24.04" }]);
+    expect(recentProjects()).toHaveLength(1);
+  });
+
+  it("an undetected distro or a folder the backend refuses opens nothing and says why", async () => {
+    mockApi({ local_folder_target: () => ({ distro: "Gone", path: "/srv" }) });
+    app.shells = [WSL];
+    vi.mocked(openDialog).mockResolvedValueOnce("\\\\wsl$\\Gone\\srv");
+    expect(await pickAndOpenProjectFolder()).toBeNull();
+    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "The WSL distribution “Gone” is not available" });
+    mockApi({
+      local_folder_target: () => {
+        throw "err.local.cwd";
+      },
+    });
+    vi.mocked(openDialog).mockResolvedValueOnce("\\\\server.example.com\\share");
+    expect(await pickAndOpenProjectFolder()).toBeNull();
+    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "Working folder not found" });
+    expect(app.tabs).toHaveLength(0);
+    expect(recentProjects()).toEqual([]);
   });
 
   it("handles cancelled dialog or errors safely", async () => {

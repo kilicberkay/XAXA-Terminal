@@ -44,6 +44,7 @@
   "terminal.followTitle": "Seguir carpeta: el panel de archivos va a la carpeta del terminal",
   "terminal.enableFollowTitle": "Escribe en este terminal un comando de una línea que añade al shell el informe de carpeta (OSC 7)",
   "terminal.enableFollow": "Activar seguimiento",
+  "terminal.cwdFallback": "{error}: {path}. Se abrió en la carpeta personal en su lugar.",
   "terminal.saveSession": "Guardar esta sesión",
   "terminal.dismissSaveOffer": "Descartar la sugerencia de guardado",
   "terminal.close": "Cerrar",

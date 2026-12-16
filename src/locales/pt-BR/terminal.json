@@ -44,6 +44,7 @@
   "terminal.followTitle": "Seguir pasta: o painel de arquivos acompanha a pasta do terminal",
   "terminal.enableFollowTitle": "Digita neste terminal um comando de uma linha que adiciona ao shell o relato de pasta (OSC 7)",
   "terminal.enableFollow": "Ativar acompanhamento",
+  "terminal.cwdFallback": "{error}: {path}. Aberto na pasta pessoal em vez disso.",
   "terminal.saveSession": "Salvar esta sessão",
   "terminal.dismissSaveOffer": "Dispensar sugestão de salvar",
   "terminal.close": "Fechar",

@@ -44,6 +44,7 @@
   "terminal.followTitle": "Suivre le dossier : le panneau de fichiers va dans le dossier du terminal",
   "terminal.enableFollowTitle": "Saisit dans ce terminal une commande d’une ligne qui ajoute au shell le signalement du dossier (OSC 7)",
   "terminal.enableFollow": "Activer le suivi",
+  "terminal.cwdFallback": "{error} : {path}. Ouvert dans le dossier personnel à la place.",
   "terminal.saveSession": "Enregistrer cette session",
   "terminal.dismissSaveOffer": "Ignorer la suggestion d’enregistrement",
   "terminal.close": "Fermer",
