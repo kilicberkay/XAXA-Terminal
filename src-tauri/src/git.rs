@@ -641,6 +641,27 @@ fn parse_status(out: &[u8]) -> Option<Vec<GitChange>> {
     Some(list)
 }
 
+/// `diff --name-status -z --no-renames` entries: `<status>\0<path>\0`; None on output it does not know.
+fn parse_name_status(out: &[u8]) -> Option<Vec<GitChange>> {
+    let mut fields = out.split(|&b| b == 0).filter(|f| !f.is_empty());
+    let mut list = Vec::new();
+    while let Some(status) = fields.next() {
+        let kind = match status {
+            b"A" => GitChangeKind::Added,
+            b"D" => GitChangeKind::Deleted,
+            b"M" | b"T" => GitChangeKind::Modified,
+            b"U" => GitChangeKind::Conflict,
+            _ => return None,
+        };
+        list.push(GitChange {
+            path: String::from_utf8_lossy(fields.next()?).into_owned(),
+            orig: None,
+            kind,
+        });
+    }
+    Some(list)
+}
+
 /// `diff --numstat -z --no-renames`: `<added>\t<deleted>\t<path>\0`, `-` for binary files. (insertions, deletions)
 fn parse_numstat(out: &[u8]) -> Option<(u64, u64)> {
     let files = parse_numstat_files(out)?;
@@ -984,11 +1005,48 @@ pub struct GitChangedFiles {
     pub truncated: bool,
 }
 
+/// Files changed against HEAD, or against the full commit hash `base` (committed changes included; untracked files
+/// as the working tree has them).
 #[tauri::command]
-pub async fn git_changed_files(path: String, distro: Option<String>) -> CmdResult<GitChangedFiles> {
+pub async fn git_changed_files(
+    path: String,
+    distro: Option<String>,
+    base: Option<String>,
+) -> CmdResult<GitChangedFiles> {
     blocking(move || {
+        if base.as_deref().is_some_and(|b| !valid_sha(b)) {
+            return Err("err.git.branchName".into());
+        }
         let repo = Repo::find(&path, distro).ok_or("err.git.noRepo")?;
-        let mut files = repo.status(&repo.filter_guards()?)?;
+        let guards = repo.filter_guards()?;
+        let mut files = repo.status(&guards)?;
+        if let Some(base) = &base {
+            let args = [
+                "diff",
+                "--name-status",
+                "-z",
+                "--no-renames",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--ignore-submodules=all",
+                base.as_str(),
+                "--",
+            ];
+            let ran = run_git(repo.git(&guards, &args), READ_TIMEOUT, LIST_OUT_MAX)?;
+            if ran.over {
+                return Err("err.git.tooMany".into());
+            }
+            if !ran.ok {
+                return Err(ran.error());
+            }
+            let mut tracked = parse_name_status(&ran.out).ok_or("err.git.output")?;
+            tracked.extend(
+                files
+                    .into_iter()
+                    .filter(|c| c.kind == GitChangeKind::Untracked),
+            );
+            files = tracked;
+        }
         let truncated = files.len() > FILES_MAX;
         files.truncate(FILES_MAX);
         Ok(GitChangedFiles {
@@ -1043,16 +1101,21 @@ pub struct GitFileDiff {
     pub too_large: bool,
 }
 
-/// A file as in HEAD (`orig`: its path there, for a rename) and in the working tree. `file` and `orig` are
-/// relative `/`-separated paths as `git_changed_files` lists them, without `.`, `..` or empty components.
+/// A file as in HEAD, or in the full commit hash `base` (`orig`: its path there, for a rename), and in the working tree.
+/// `file` and `orig` are relative `/`-separated paths as `git_changed_files` lists them, without `.`, `..` or empty
+/// components.
 #[tauri::command]
 pub async fn git_file_diff(
     path: String,
     distro: Option<String>,
     file: String,
     orig: Option<String>,
+    base: Option<String>,
 ) -> CmdResult<GitFileDiff> {
     blocking(move || {
+        if base.as_deref().is_some_and(|b| !valid_sha(b)) {
+            return Err("err.git.branchName".into());
+        }
         let repo = Repo::find(&path, distro).ok_or("err.git.noRepo")?;
         let ns = repo.ns();
         for rel in std::iter::once(&file).chain(&orig) {
@@ -1066,7 +1129,11 @@ pub async fn git_file_diff(
             }
         }
         // cat-file prints the stored blob: no filter or textconv runs
-        let spec = format!("HEAD:{}", orig.as_deref().unwrap_or(&file));
+        let spec = format!(
+            "{}:{}",
+            base.as_deref().unwrap_or("HEAD"),
+            orig.as_deref().unwrap_or(&file)
+        );
         let ran = run_git(
             repo.git(&[], &["cat-file", "blob", &spec]),
             READ_TIMEOUT,
@@ -1939,7 +2006,7 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
             Ok(None)
         );
 
-        let list = git_changed_files(s(&repo), None).await.unwrap();
+        let list = git_changed_files(s(&repo), None, None).await.unwrap();
         let mut got: Vec<_> = list
             .files
             .iter()
@@ -1959,7 +2026,7 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         assert!(!list.truncated);
 
         let diff = |file: &str, orig: Option<&str>| {
-            git_file_diff(s(&repo), None, file.into(), orig.map(String::from))
+            git_file_diff(s(&repo), None, file.into(), orig.map(String::from), None)
         };
         let text = |d: GitFileDiff| (d.before, d.after, d.binary, d.too_large);
         let some = |t: &str| Some(t.to_string());
@@ -2023,7 +2090,7 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
             assert_eq!(diff("l2", None).await.unwrap().after, Some(s(&target)));
         }
         assert!(
-            git_changed_files(r"\\host\share".into(), None)
+            git_changed_files(r"\\host\share".into(), None, None)
                 .await
                 .is_err()
         );
@@ -2169,8 +2236,8 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
             let diff_stat = git_diff_stat(s(&repo), None, head).await.unwrap().unwrap();
             assert_eq!(diff_stat.len(), 1);
         }
-        git_changed_files(s(&repo), None).await.unwrap();
-        let d = git_file_diff(s(&repo), None, "a.txt".into(), None)
+        git_changed_files(s(&repo), None, None).await.unwrap();
+        let d = git_file_diff(s(&repo), None, "a.txt".into(), None, None)
             .await
             .unwrap();
         assert_eq!(d.after.as_deref(), Some("one\ntwo\n"));
@@ -2318,6 +2385,48 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
             stat.iter()
                 .any(|f| f.path == "new.txt" && f.insertions == 1)
         );
+
+        // Against the baseline commit: the committed files, plus untracked ones from the working tree
+        write(&repo.join("later.txt"), "x\n");
+        let list = git_changed_files(s(&repo), None, Some(base_head.clone()))
+            .await
+            .unwrap();
+        let got: Vec<_> = list
+            .files
+            .iter()
+            .map(|c| (c.path.as_str(), c.kind))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("a.txt", GitChangeKind::Modified),
+                ("new.txt", GitChangeKind::Added),
+                ("later.txt", GitChangeKind::Untracked),
+            ]
+        );
+        let d = git_file_diff(
+            s(&repo),
+            None,
+            "a.txt".into(),
+            None,
+            Some(base_head.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(d.before.as_deref(), Some("one\ntwo\n"));
+        assert_eq!(d.after.as_deref(), Some("one\ntwo\nthree\n"));
+        for bad in ["--exec=evil", "HEAD~1"] {
+            assert!(
+                git_changed_files(s(&repo), None, Some(bad.into()))
+                    .await
+                    .is_err()
+            );
+            assert!(
+                git_file_diff(s(&repo), None, "a.txt".into(), None, Some(bad.into()))
+                    .await
+                    .is_err()
+            );
+        }
 
         // Rejects non-SHA base values
         assert!(

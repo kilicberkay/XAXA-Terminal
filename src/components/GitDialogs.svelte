@@ -9,6 +9,8 @@
     name: string;
     /** Optional agent pane to send review notes to */
     agentPane?: { paneId: string; termId: string | null; label: string } | null;
+    /** Limits the dialog to an agent review's files (see GitChangesDialog) */
+    review?: { base: string | null; paths: string[] } | null;
   }
 
   interface Repo {
@@ -19,6 +21,7 @@
     /** Checked-out branch, or the short id of a detached HEAD */
     branch: string;
     agentPane?: { paneId: string; termId: string | null; label: string } | null;
+    review?: { base: string | null; paths: string[] } | null;
   }
   const shown = $state<{ kind: "changes" | "worktree" | "remove" | null; repo: Repo | null }>({ kind: null, repo: null });
   let nextHostId = 1;
@@ -39,7 +42,15 @@
   export function openChangesDialog(target: ChangesTarget): void {
     Object.assign(shown, {
       kind: "changes",
-      repo: { root: target.root, distro: target.distro, shell: null, name: target.name, branch: "", agentPane: target.agentPane ?? null },
+      repo: {
+        root: target.root,
+        distro: target.distro,
+        shell: null,
+        name: target.name,
+        branch: "",
+        agentPane: target.agentPane ?? null,
+        review: target.review ?? null,
+      },
     });
   }
 
@@ -116,7 +127,14 @@
 {#if isActiveHost && shown.repo}
   {@const repo = shown.repo}
   {#if shown.kind === "changes"}
-    <GitChangesDialog root={repo.root} distro={repo.distro} name={repo.name} agentPane={repo.agentPane ?? null} onclose={close} />
+    <GitChangesDialog
+      root={repo.root}
+      distro={repo.distro}
+      name={repo.name}
+      agentPane={repo.agentPane ?? null}
+      review={repo.review ?? null}
+      onclose={close}
+    />
   {:else if shown.kind === "worktree"}
     <GitWorktreeDialog root={repo.root} distro={repo.distro} shell={repo.shell} name={repo.name} base={repo.branch} onclose={close} />
   {:else if shown.kind === "remove"}

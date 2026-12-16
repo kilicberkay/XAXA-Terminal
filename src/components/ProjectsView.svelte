@@ -980,6 +980,7 @@
                     distro: review.distro,
                     name: g.name,
                     agentPane: { paneId: pane.id, termId: pane.termId ?? null, label: names[i] },
+                    review: { base: review.base, paths: review.paths },
                   })}
               >
                 {t("git.review")}

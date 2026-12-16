@@ -13,6 +13,10 @@ export interface AgentReviewDelta {
   insertions: number;
   deletions: number;
   files: number;
+  /** Commit the review diffs against when the agent moved HEAD; null: HEAD */
+  base: string | null;
+  /** Files the agent changed, as computeReviewDelta lists them */
+  paths: string[];
   capturedAt: number;
 }
 
@@ -42,52 +46,28 @@ export function computeReviewDelta(
   before: GitSnapshot,
   after: GitSnapshot,
   committedDiff?: readonly GitFileStat[] | null,
-): { insertions: number; deletions: number; files: number } {
+): { insertions: number; deletions: number; files: number; paths: string[] } {
   const beforeUntracked = new Set(before.untracked);
-  let newUntracked = 0;
-  for (const u of after.untracked) {
-    if (!beforeUntracked.has(u)) newUntracked++;
-  }
-
-  // If HEAD moved (the agent made one or more commits) and we have the numstat from baseline HEAD to working tree:
-  if (before.head && after.head && before.head !== after.head && committedDiff) {
-    const beforeMap = new Map(before.files.map((f) => [f.path, f]));
-    let insertions = 0;
-    let deletions = 0;
-    let files = newUntracked;
-    for (const cur of committedDiff) {
-      const prev = beforeMap.get(cur.path);
-      if (!prev) {
-        files++;
-        insertions += cur.insertions;
-        deletions += cur.deletions;
-      } else if (cur.insertions !== prev.insertions || cur.deletions !== prev.deletions) {
-        files++;
-        insertions += Math.max(0, cur.insertions - prev.insertions);
-        deletions += Math.max(0, cur.deletions - prev.deletions);
-      }
-    }
-    return { insertions, deletions, files };
-  }
-
-  // Same HEAD (or unborn): compare per-file working-tree stats against the baseline
+  const paths = after.untracked.filter((u) => !beforeUntracked.has(u));
+  // HEAD moved (the agent committed): the numstat from baseline HEAD to working tree; else the working tree against HEAD
+  const moved = !!before.head && !!after.head && before.head !== after.head;
+  const current = moved && committedDiff ? committedDiff : after.files;
   const beforeMap = new Map(before.files.map((f) => [f.path, f]));
   let insertions = 0;
   let deletions = 0;
-  let files = newUntracked;
-  for (const cur of after.files) {
+  for (const cur of current) {
     const prev = beforeMap.get(cur.path);
     if (!prev) {
-      files++;
+      paths.push(cur.path);
       insertions += cur.insertions;
       deletions += cur.deletions;
     } else if (cur.insertions !== prev.insertions || cur.deletions !== prev.deletions) {
-      files++;
+      paths.push(cur.path);
       insertions += Math.max(0, cur.insertions - prev.insertions);
       deletions += Math.max(0, cur.deletions - prev.deletions);
     }
   }
-  return { insertions, deletions, files };
+  return { insertions, deletions, files: paths.length, paths };
 }
 
 /** Formats a line-level review note to send to an agent's terminal pane (single line, safe against control chars). */
@@ -145,6 +125,8 @@ async function finalizeReview(pane: Pane): Promise<void> {
         insertions: diff.insertions,
         deletions: diff.deletions,
         files: diff.files,
+        base: committedDiff ? base.snapshot.head : null,
+        paths: diff.paths,
         capturedAt: Date.now(),
       });
       bump();

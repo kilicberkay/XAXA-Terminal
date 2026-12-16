@@ -14,6 +14,7 @@
     distro,
     name,
     agentPane = null,
+    review = null,
     onclose,
   }: {
     root: string;
@@ -21,6 +22,8 @@
     name: string;
     /** When opened from an agent review, lets the user click a diff line and send a note to that agent */
     agentPane?: { paneId: string; termId: string | null; label: string } | null;
+    /** An agent review: only its files, against the commit it started from when it moved HEAD (else HEAD) */
+    review?: { base: string | null; paths: string[] } | null;
     onclose: () => void;
   } = $props();
 
@@ -47,8 +50,12 @@
   let gen = 0;
 
   onMount(() => {
-    api.gitChangedFiles(root, distro).then(
+    api.gitChangedFiles(root, distro, review?.base ?? null).then(
       (l) => {
+        if (review) {
+          const keep = new Set(review.paths);
+          l = { ...l, files: l.files.filter((f) => keep.has(f.path) || (f.orig !== null && keep.has(f.orig))) };
+        }
         list = l;
         if (l.files[0]) void select(l.files[0]);
       },
@@ -64,7 +71,7 @@
     diff = null;
     diffError = "";
     try {
-      const d = await api.gitFileDiff(root, distro, f.path, f.orig);
+      const d = await api.gitFileDiff(root, distro, f.path, f.orig, review?.base ?? null);
       if (g === gen) diff = d;
     } catch (e) {
       if (g === gen) diffError = errorText(e);
@@ -133,7 +140,7 @@
           <DiffView
             before={diff.before ?? ""}
             after={diff.after ?? ""}
-            beforeLabel="HEAD"
+            beforeLabel={review?.base ? review.base.slice(0, 7) : "HEAD"}
             afterLabel={t("git.workingTree")}
             selectedLine={agentPane?.termId ? selectedLine : null}
             onSelectLine={agentPane?.termId ? (sel) => (selectedLine = sel) : undefined}

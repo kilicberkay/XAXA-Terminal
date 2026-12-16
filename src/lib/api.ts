@@ -1129,10 +1129,12 @@ export const api = {
   /** Uncommitted changes of the repository holding a folder (null outside one); runs git with repository commands off */
   gitChangeSummary: (path: string, distro: string | null) =>
     invoke<GitChangeSummary | null>("git_change_summary", { path, distro }),
-  gitChangedFiles: (path: string, distro: string | null) => invoke<GitChangedFiles>("git_changed_files", { path, distro }),
-  /** file, orig: paths as gitChangedFiles lists them */
-  gitFileDiff: (path: string, distro: string | null, file: string, orig: string | null) =>
-    invoke<GitFileDiff>("git_file_diff", { path, distro, file, orig }),
+  /** base: a full commit hash to compare against instead of HEAD (committed changes included) */
+  gitChangedFiles: (path: string, distro: string | null, base: string | null = null) =>
+    invoke<GitChangedFiles>("git_changed_files", { path, distro, base }),
+  /** file, orig, base: as gitChangedFiles takes and lists them */
+  gitFileDiff: (path: string, distro: string | null, file: string, orig: string | null, base: string | null = null) =>
+    invoke<GitFileDiff>("git_file_diff", { path, distro, file, orig, base }),
   gitWorktrees: (path: string, distro: string | null) => invoke<GitWorktree[]>("git_worktrees", { path, distro }),
   /** New branch in a new worktree next to the repository (<repo>-worktrees/<branch>); its folder */
   gitWorktreeAdd: (path: string, distro: string | null, branch: string, base: string | null) =>

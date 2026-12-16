@@ -43,7 +43,7 @@ describe("GitChangesDialog", () => {
     within(dialog).getByRole("region", { name: "HEAD" });
     within(dialog).getByRole("region", { name: "Working tree" });
     within(dialog).getByText("Only the first 3 files are listed");
-    expect(ipc.argsOf("git_changed_files")).toEqual([{ path: "/r", distro: "Ubuntu" }]);
+    expect(ipc.argsOf("git_changed_files")).toEqual([{ path: "/r", distro: "Ubuntu", base: null }]);
 
     await fireEvent.click(rows[1]);
     await settle();
@@ -52,12 +52,39 @@ describe("GitChangesDialog", () => {
     await settle();
     await within(dialog).findByText("File too large to compare (over 1 MB)");
     expect(ipc.argsOf("git_file_diff")).toEqual([
-      { path: "/r", distro: "Ubuntu", file: "src/a.ts", orig: null },
-      { path: "/r", distro: "Ubuntu", file: "logo.png", orig: null },
-      { path: "/r", distro: "Ubuntu", file: "new.txt", orig: "old.txt" },
+      { path: "/r", distro: "Ubuntu", file: "src/a.ts", orig: null, base: null },
+      { path: "/r", distro: "Ubuntu", file: "logo.png", orig: null, base: null },
+      { path: "/r", distro: "Ubuntu", file: "new.txt", orig: "old.txt", base: null },
     ]);
     expect(rows[2].getAttribute("aria-current")).toBe("true");
     expectAccessibleNames(document.body);
+  });
+
+  it("an agent review lists only its files, against the commit it started from", async () => {
+    const base = "a".repeat(40);
+    const ipc = mockApi({
+      git_changed_files: () => ({
+        root: "/r",
+        files: [...FILES, { path: "shots.html", orig: null, kind: "untracked" }],
+        truncated: false,
+      }),
+      git_file_diff: (a) => DIFFS[a.file as string],
+    });
+    render(GitChangesDialog, {
+      root: "/r",
+      distro: null,
+      name: "app",
+      review: { base, paths: ["src/a.ts", "old.txt"] },
+      onclose: () => {},
+    });
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "Changes in app" });
+    const rows = within(within(dialog).getByRole("list", { name: "Changed files" })).getAllByRole("button");
+    expect(rows.map((b) => b.title)).toEqual(["src/a.ts", "old.txt → new.txt"]);
+    await within(dialog).findByText("Lines added: 1, removed: 1");
+    within(dialog).getByRole("region", { name: "aaaaaaa" });
+    expect(ipc.argsOf("git_changed_files")).toEqual([{ path: "/r", distro: null, base }]);
+    expect(ipc.argsOf("git_file_diff")).toEqual([{ path: "/r", distro: null, file: "src/a.ts", orig: null, base }]);
   });
 
   it("no changes, and an error, are said; closing calls onclose", async () => {

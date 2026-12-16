@@ -58,7 +58,12 @@ describe("computeReviewDelta & formatAgentFeedback", () => {
       ],
       untracked: ["preexisting.txt", "new.txt"], // 1 new untracked
     };
-    expect(computeReviewDelta(before, after)).toEqual({ insertions: 33, deletions: 3, files: 3 });
+    expect(computeReviewDelta(before, after)).toEqual({
+      insertions: 33,
+      deletions: 3,
+      files: 3,
+      paths: ["new.txt", "edited.ts", "added.ts"],
+    });
   });
 
   it("uses committedDiff when HEAD moves during the agent run", () => {
@@ -75,7 +80,12 @@ describe("computeReviewDelta & formatAgentFeedback", () => {
       untracked: [],
     };
     const committed = [{ path: "src/app.ts", insertions: 42, deletions: 7 }];
-    expect(computeReviewDelta(before, after, committed)).toEqual({ insertions: 42, deletions: 7, files: 1 });
+    expect(computeReviewDelta(before, after, committed)).toEqual({
+      insertions: 42,
+      deletions: 7,
+      files: 1,
+      paths: ["src/app.ts"],
+    });
   });
 
   it("formats agent feedback as a single clean line without control characters", () => {
@@ -114,10 +124,39 @@ describe("agentReview lifecycle", () => {
       insertions: 12,
       deletions: 3,
       files: 1,
+      base: null,
+      paths: ["src/x.ts"],
     });
 
     clearAgentReview(pane.id);
     expect(agentReview(pane.id)).toBeNull();
+  });
+
+  it("reviews a committing agent against its baseline commit, leaving out files it did not touch", async () => {
+    let call = 0;
+    mockApi({
+      git_snapshot: () =>
+        ++call === 1
+          ? { root: "/repo", head: "a".repeat(40), files: [], untracked: ["shots.html"] }
+          : { root: "/repo", head: "b".repeat(40), files: [], untracked: ["shots.html"] },
+      git_diff_stat: () => [
+        { path: "src/a.ts", insertions: 5, deletions: 3 },
+        { path: "src/b.ts", insertions: 2, deletions: 0 },
+      ],
+    });
+    openLocalIn(null, "/repo");
+    const pane = app.tabs[0].panes[0];
+    handleAgentStateChange(pane, null, "working");
+    await settle();
+    handleAgentStateChange(pane, "working", "done");
+    await settle();
+    expect(agentReview(pane.id)).toMatchObject({
+      insertions: 7,
+      deletions: 3,
+      files: 2,
+      base: "a".repeat(40),
+      paths: ["src/a.ts", "src/b.ts"],
+    });
   });
 
   it("sanitizes control characters and newlines from hostile filenames in formatAgentFeedback", () => {
