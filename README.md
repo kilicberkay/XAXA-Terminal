@@ -41,9 +41,13 @@ built with Tauri 2 (Rust) and Svelte 5.
 
 <table>
   <tr>
-    <td colspan="2" align="center" valign="top">
-      <a href="docs/screenshots/projects-agents-dark.png"><img alt="Projects sidebar view grouping local terminals by git repository: a Waiting for you section with Claude Code needing approval for Bash: npm test, api-gateway on main 2 ahead and 5 behind with Claude Code waiting and Codex working, web-app on feature/login with Claude Code done 2 minutes ago, and a plain dotfiles folder; the tabs show matching status dots and the status bar counts 1 waiting and 1 working" src="docs/screenshots/projects-agents-dark.png" width="50%"></a>
-      <p align="center"><b>Projects view</b> with AI agent status</p>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/projects-agents-dark.png"><img alt="Projects sidebar grouping local terminals by git repository with status filter chips, Waiting for you section, pinned project Alt+1 and Alt+2 badges, color labels, local port chip :3000, nested git worktree with +28 −4 Review badge, and status bar counters for waiting, working and done agents" src="docs/screenshots/projects-agents-dark.png"></a>
+      <p align="center"><b>Projects as workspaces</b> with worktrees, ports and diff review</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/agent-cockpit-dark.png"><img alt="Agent Cockpit drawer listing all active Claude Code and Codex agents across repositories with live elapsed time, alongside a Space-triggered Live Peek popover showing the last 15 lines of terminal output without switching tabs" src="docs/screenshots/agent-cockpit-dark.png"></a>
+      <p align="center"><b>Agent Cockpit & Live Peek</b> across all projects</p>
     </td>
   </tr>
   <tr>
@@ -62,8 +66,8 @@ built with Tauri 2 (Rust) and Svelte 5.
       <p align="center"><b>Port forwarding</b>: <code>-L</code>, <code>-R</code> and SOCKS5 <code>-D</code></p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/command-palette-dark.png"><img alt="Command palette listing saved sessions and snippets" src="docs/screenshots/command-palette-dark.png"></a>
-      <p align="center"><b>Command palette</b> for sessions, tabs and snippets</p>
+      <a href="docs/screenshots/command-palette-dark.png"><img alt="Command palette filtered by project: listing project workspace actions including Show project with Alt+1 shortcut, New terminal, Start Claude Code, Start Codex, View git changes and New worktree" src="docs/screenshots/command-palette-dark.png"></a>
+      <p align="center"><b>Command palette</b> for projects, sessions, tabs and snippets</p>
     </td>
   </tr>
   <tr>
