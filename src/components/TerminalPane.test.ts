@@ -6,6 +6,7 @@ import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTe
 import type { Profile } from "../lib/api";
 import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
+import { missingFolders } from "../lib/projects.svelte";
 import { clipboardLocked, flushClipboard } from "../lib/clipboard.svelte";
 import TerminalPane from "./TerminalPane.svelte";
 import { fitSize, resetFakes, resizeCallbacks, terms, WebLinksAddon } from "./terminal-fakes";
@@ -1848,6 +1849,22 @@ describe("TerminalPane — OSC 7 folder reporting", () => {
     expect(toasts.map((t) => [t.kind, t.message])).toEqual([
       ["error", "Working folder not found: /home/user/app. Opened in the home folder instead."],
     ]);
+  });
+
+  it("a shell that fails to open for another reason keeps its folder (not marked missing) and says why", async () => {
+    missingFolders.clear();
+    openLocal(null);
+    const pane = app.tabs.at(-1)!.panes[0];
+    pane.localCwd = "/home/user/app";
+    const ipc = mockApi({ local_open: () => Promise.reject("err.local.shellNotAllowed") });
+    const tab = app.tabs.at(-1)!;
+    render(TerminalPane, { tab, pane });
+    await flush();
+    expect(ipc.argsOf("local_open").map((a) => a.cwd)).toEqual(["/home/user/app"]);
+    expect(pane).toMatchObject({ localCwd: "/home/user/app", exited: true });
+    expect(missingFolders.size).toBe(0);
+    expect(toasts).toEqual([]);
+    expect(terms.at(-1)!.text()).toContain("Shell not allowed");
   });
 });
 

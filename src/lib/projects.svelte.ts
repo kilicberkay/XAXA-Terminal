@@ -1,5 +1,5 @@
 // Projects view: panes grouped by the git repository (or plain folder) their local shell is in
-import { createSubscriber } from "svelte/reactivity";
+import { createSubscriber, SvelteSet } from "svelte/reactivity";
 import { api, PROFILE_COLORS, type GitChangeSummary, type GitHead, type ProfileColor } from "./api";
 import { app, focusedPane, isLocalPane, onAgentTransition, movePaneToTab, paneShell, paneTarget, queuePaneCommand, readStore, writeStore, type Pane, type Tab } from "./app.svelte";
 import { registerRootLookup } from "./projectContext";
@@ -79,6 +79,14 @@ const key = projectKey;
 
 /** The WSL distro of a `wsl:<distro>` shell id; null for other shells */
 export const shellDistro = (shell: string | null): string | null => (shell?.startsWith("wsl:") ? shell.slice(4) : null);
+
+/** Folders (project keys) a shell could not open this session: the Projects view offers to unpin them or drop them from recent */
+export const missingFolders = new SvelteSet<string>();
+/** The pane's folder could not be opened in `shell` (gone, or not valid for that shell) */
+export const forgetLocalCwd = (pane: Pane, shell: string | null): void => {
+  if (pane.localCwd) missingFolders.add(key(pane.localCwd, shellDistro(shell)));
+  pane.localCwd = null;
+};
 
 function store(k: string, distro: string | null, head: GitHead | null, n: number): void {
   let changed = roots.get(k) !== (head?.root ?? null) || !roots.has(k);

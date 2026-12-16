@@ -61,7 +61,7 @@
   import { closeDrawer, drawer, openDrawer, toggleDrawer } from "./lib/drawer.svelte";
   import { transfers } from "./lib/transfers.svelte";
   import { plainNotes, releaseUrl, takeWhatsNew } from "./lib/updates.svelte";
-  import { jumpToPinnedProject } from "./lib/projectPins.svelte";
+  import { dropDuplicateRecents, jumpToPinnedProject } from "./lib/projectPins.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
   import AgentCockpit from "./components/AgentCockpit.svelte";
   import Drawer from "./components/Drawer.svelte";
@@ -199,7 +199,8 @@
   onMount(() => {
     if (rdpMonitorParams) return;
     void initVault();
-    void loadShells();
+    // The default shell is known once the shells are: older duplicate recent projects can go then
+    void loadShells().then(dropDuplicateRecents);
     let disposed = false;
     const unlisten: UnlistenFn[] = [linkWindows()];
     for (const p of [

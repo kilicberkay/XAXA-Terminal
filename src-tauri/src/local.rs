@@ -63,6 +63,15 @@ pub(crate) fn wsl_exe(name: &str) -> Option<String> {
         .map(|s| s.path)
 }
 
+/// The name of a detected WSL distro, matched without case (cached detection).
+fn detected_distro(name: &str) -> Option<String> {
+    shells(false).0.into_iter().find_map(|s| {
+        s.id.strip_prefix("wsl:")
+            .filter(|n| n.eq_ignore_ascii_case(name))
+            .map(str::to_owned)
+    })
+}
+
 /// A shell missing from the cache (e.g. WSL distros whose `wsl -l` timed out at login) gets one fresh detection
 /// before it is rejected, so a restored WSL tab does not fail for the whole run.
 fn find_shell(
@@ -357,6 +366,8 @@ pub async fn local_hostname() -> CmdResult<String> {
 pub struct FolderTarget {
     pub distro: Option<String>,
     pub path: String,
+    /// On a fixed local drive, which WSL mounts under /mnt (a network or removable drive is not mounted there)
+    pub fixed_drive: bool,
 }
 
 /// `\\wsl.localhost\<distro>\rest`, `\\wsl$\<distro>\rest` (also as `\\?\UNC\…`) → the distro and `/rest`.
@@ -379,6 +390,17 @@ fn wsl_unc(path: &str) -> Option<(String, String)> {
     Some((distro.to_owned(), format!("/{}", parts.join("/"))))
 }
 
+/// The drive of a drive path (`L:` of `L:`, `L:\x` or `L:/x`); None for a drive-relative `L:x` or any other path.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn drive_prefix(path: &str) -> Option<&str> {
+    let b = path.as_bytes();
+    (b.len() >= 2
+        && b[0].is_ascii_alphabetic()
+        && b[1] == b':'
+        && b.get(2).is_none_or(|c| matches!(c, b'\\' | b'/')))
+    .then(|| &path[..2])
+}
+
 /// A mapped network drive (`L:\x` with L: → `\\server\share`) as its UNC path; only the mapping is read, the share
 /// itself is not touched. None for a local drive or any other path.
 #[cfg(windows)]
@@ -387,15 +409,8 @@ fn mapped_drive(path: &str) -> Option<String> {
     use windows::Win32::NetworkManagement::WNet::WNetGetConnectionW;
     use windows::core::{PCWSTR, PWSTR};
 
-    let b = path.as_bytes();
-    if b.len() < 2
-        || !b[0].is_ascii_alphabetic()
-        || b[1] != b':'
-        || b.get(2).is_some_and(|c| !matches!(c, b'\\' | b'/'))
-    {
-        return None;
-    }
-    let local: Vec<u16> = path[..2].encode_utf16().chain([0]).collect();
+    let drive = drive_prefix(path)?;
+    let local: Vec<u16> = drive.encode_utf16().chain([0]).collect();
     let mut buf = [0u16; 1024];
     let mut len = buf.len() as u32;
     // SAFETY: both buffers are NUL-terminated / sized as passed; the call writes at most `len` units.
@@ -423,25 +438,75 @@ fn mapped_drive(_: &str) -> Option<String> {
     None
 }
 
-/// The target of a folder picked or dropped in the OS. It must be an existing folder; a UNC path that is not WSL is
-/// rejected without being opened (it would leak NTLM credentials), the same check as a terminal's start folder.
+/// Whether a drive path is on a fixed local drive (only the drive type is read, not the folder).
+#[cfg(windows)]
+fn fixed_drive(path: &str) -> bool {
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    use windows::core::PCWSTR;
+    /// DRIVE_FIXED (Win32_System_WindowsProgramming, a feature not enabled for this one constant)
+    const DRIVE_FIXED: u32 = 3;
+
+    let Some(drive) = drive_prefix(path) else {
+        return false;
+    };
+    let root: Vec<u16> = drive
+        .encode_utf16()
+        .chain("\\".encode_utf16())
+        .chain([0])
+        .collect();
+    // SAFETY: `root` is a NUL-terminated UTF-16 string that outlives the call.
+    unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) == DRIVE_FIXED }
+}
+
+#[cfg(not(windows))]
+fn fixed_drive(_: &str) -> bool {
+    false
+}
+
+/// The target of a folder picked or dropped in the OS. It must be an existing folder. A UNC path that is not WSL is
+/// rejected before any file access (it would leak NTLM credentials), the same check as a terminal's start folder; a
+/// mapped network drive keeps its drive path, so checking the folder reaches the share, as a Windows shell started
+/// there would. A WSL folder of a distro that is not detected is not touched: it is returned as is, and the webview
+/// says the distro is unknown.
+fn folder_target(path: String) -> CmdResult<FolderTarget> {
+    let (distro, path) = match mapped_drive(&path)
+        .and_then(|unc| wsl_unc(&unc))
+        .or_else(|| wsl_unc(&path))
+    {
+        Some((d, p)) => (Some(d), p),
+        None => (None, path),
+    };
+    let dir = crate::git::host_path(&path, distro.as_deref()).ok_or("err.local.cwd")?;
+    let distro = match distro {
+        // The detected name: a UNC path may spell it in another case
+        Some(d) => match detected_distro(&d) {
+            Some(name) => Some(name),
+            None => {
+                return Ok(FolderTarget {
+                    distro: Some(d),
+                    path,
+                    fixed_drive: false,
+                });
+            }
+        },
+        None => None,
+    };
+    if !dir.is_dir() {
+        return Err("err.local.cwd".into());
+    }
+    let fixed_drive = distro.is_none() && fixed_drive(&path);
+    Ok(FolderTarget {
+        distro,
+        path,
+        fixed_drive,
+    })
+}
+
 #[tauri::command]
 pub async fn local_folder_target(path: String) -> CmdResult<FolderTarget> {
-    tokio::task::spawn_blocking(move || {
-        let (distro, path) = match mapped_drive(&path)
-            .and_then(|unc| wsl_unc(&unc))
-            .or_else(|| wsl_unc(&path))
-        {
-            Some((d, p)) => (Some(d), p),
-            None => (None, path),
-        };
-        crate::git::host_path(&path, distro.as_deref())
-            .filter(|d| d.is_dir())
-            .ok_or("err.local.cwd")?;
-        Ok(FolderTarget { distro, path })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || folder_target(path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 struct LocalTerm {
@@ -834,6 +899,18 @@ mod tests {
             ok("//wsl.localhost/Ubuntu/tmp").as_deref(),
             Some("Ubuntu:/tmp")
         );
+        assert_eq!(
+            ok(r"\\?\unc\wsl$\Ubuntu\srv").as_deref(),
+            Some("Ubuntu:/srv")
+        );
+        assert_eq!(
+            ok(r"\\wsl.localhost\Ubuntu\mnt\c\x").as_deref(),
+            Some("Ubuntu:/mnt/c/x")
+        );
+        assert_eq!(
+            ok(r"\\wsl.localhost\Ubuntu\home\user\My Projects\café 日本").as_deref(),
+            Some("Ubuntu:/home/user/My Projects/café 日本")
+        );
         for other in [
             r"\\server.example.com\share\x",
             r"\\wsl.localhost\",
@@ -848,11 +925,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn drive_prefixes() {
+        for (path, drive) in [
+            ("L:", Some("L:")),
+            (r"L:\", Some("L:")),
+            (r"l:\src\app", Some("l:")),
+            ("L:/src", Some("L:")),
+            ("Lx", None),
+            ("L:x", None),
+            (r"\\server\share", None),
+            ("/home/user", None),
+            ("1:", None),
+            ("", None),
+        ] {
+            assert_eq!(drive_prefix(path), drive, "{path:?}");
+        }
+    }
+
     #[tokio::test]
     async fn folder_target_json_and_checks() {
         let v = serde_json::to_value(FolderTarget {
             distro: Some("Ubuntu".into()),
             path: "/home/user".into(),
+            fixed_drive: false,
         })
         .unwrap();
         crate::types::api_ts::assert_matches("FolderTarget", &v);
@@ -861,18 +957,33 @@ mod tests {
             local_folder_target(dir.clone()).await,
             Ok(FolderTarget {
                 distro: None,
-                path: dir
+                path: dir,
+                fixed_drive: cfg!(windows),
             })
         );
-        // A file, a missing folder and a non-WSL share are refused (the share without being opened)
+        // A file, a missing folder, a non-WSL share (before any file access) and a WSL path climbing out are refused
         let file = std::env::current_exe().unwrap().display().to_string();
-        for bad in [file.as_str(), r"\\server.example.com\share", "relative/dir"] {
+        for bad in [
+            file.as_str(),
+            r"\\server.example.com\share",
+            "relative/dir",
+            r"\\wsl$\Ubuntu\home\..\etc",
+        ] {
             assert_eq!(
                 local_folder_target(bad.into()).await,
                 Err("err.local.cwd".into()),
                 "{bad:?}"
             );
         }
+        // An undetected distro's folder is not checked: the webview says the distro is unknown
+        assert_eq!(
+            local_folder_target(r"\\wsl.localhost\NoSuchDistro\home\user".into()).await,
+            Ok(FolderTarget {
+                distro: Some("NoSuchDistro".into()),
+                path: "/home/user".into(),
+                fixed_drive: false,
+            })
+        );
     }
 
     #[test]

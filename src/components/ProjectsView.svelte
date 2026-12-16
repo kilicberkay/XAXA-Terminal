@@ -19,7 +19,6 @@
     isLocalPane,
     isPaneMuted,
     jumpToPane,
-    missingFolders,
     movablePane,
     movePaneToTab,
     openLocalIn,
@@ -42,6 +41,7 @@
   import {
     folderHead,
     groupProjects,
+    missingFolders,
     mixedTabs,
     paneContextName,
     projectColor,
@@ -68,7 +68,6 @@
     type PinnedProject,
   } from "../lib/projectPins.svelte";
   import { getRecipe } from "../lib/projectRecipes.svelte";
-  import { isPlainWsl } from "../lib/shell";
   import { keyHint, keyLabel, settings, shortcut } from "../lib/settings.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
   import AgentPeek from "./AgentPeek.svelte";
@@ -200,11 +199,13 @@
   });
 
   /**
-   * A local shell whose folder is unknown and that can take the OSC 7 hook (bash, zsh, fish; on Windows only in WSL).
-   * Never with an agent running: the hook would be typed into it.
+   * A local shell whose folder is unknown and that can take the OSC 7 hook: bash, zsh or fish, or a WSL distro (its
+   * login shell is not known; on Windows only there). Never with an agent running: the hook would be typed into it.
    */
   function canReportCwd(tab: Tab, pane: Pane): boolean {
-    const shell = paneShell(tab, pane);
+    // A tab without a shell runs the backend's first one
+    const shell = paneShell(tab, pane) ?? app.shells[0]?.id ?? null;
+    const hookShell = shellDistro(shell) !== null || (!isWindows && /(?:^|\/)(?:bash|zsh|fish)$/.test(shell ?? ""));
     return (
       isLocalPane(tab, pane) &&
       !!pane.termId &&
@@ -212,8 +213,7 @@
       !pane.agent &&
       !pane.localCwd &&
       !pane.remoteHost &&
-      !isPlainWsl(shell) &&
-      (!isWindows || shellDistro(shell) !== null)
+      hookShell
     );
   }
   /** The terminal in view, when its folder can be reported (the hint's action) */
@@ -259,7 +259,7 @@
   /** Projects open only in tab windows (main window): a click focuses that window */
   const windowProjects = $derived.by(() => {
     const here = new Set(grouped.projects.map((p) => p.key));
-    const rows = new Map<string, { key: string; name: string; label: string }>();
+    const rows = new Map<string, { key: string; name: string; path?: string; label: string }>();
     for (const [label, w] of otherWindows)
       for (const p of w.projects ?? []) if (!here.has(p.key) && !rows.has(p.key) && matchesEntry(p)) rows.set(p.key, { ...p, label });
     return [...rows.values()];
@@ -267,8 +267,6 @@
   const isEmptyState = $derived(grouped.projects.length === 0 && grouped.other.length === 0 && !windowProjects.length && !filter.trim());
 
   function openInactiveProject(entry: PinnedProject): void {
-    // Opening it again tells anew whether the folder is there
-    missingFolders.delete(entry.path);
     openLocalIn(entry.shell ?? (entry.distro ? `wsl:${entry.distro}` : null), entry.path);
   }
 
@@ -777,7 +775,7 @@
         </span>
       {/if}
       {#if pinIdx >= 0 && !narrow}
-        <span class="shrink-0 text-muted" title={pinIdx < 9 ? keyHint(t("sidebar.pinnedProject"), `Alt+${pinIdx + 1}`) : t("sidebar.pinnedProject")}>
+        <span class="shrink-0 text-muted" title={pinIdx < 9 ? keyHint(t("sidebar.pinnedProjectKey"), `Alt+${pinIdx + 1}`) : t("sidebar.pinnedProject")}>
           {#if pinIdx < 9}
             <kbd class="kbd">{keyLabel(`Alt+${pinIdx + 1}`)}</kbd>
           {:else}
@@ -1016,7 +1014,7 @@
   {@const distro = entry.distro ?? shellDistro(entry.shell ?? null)}
   {@const pinIdx = kind === "pinned" ? pinnedIndex(entry.path, distro) : -1}
   {@const recipe = getRecipe(entry.path, distro)}
-  {@const missing = missingFolders.has(entry.path)}
+  {@const missing = missingFolders.has(projectKey(entry.path, distro))}
   {@const forget = kind === "pinned" ? t("sidebar.unpinNamed", { name: entry.name }) : t("sidebar.removeRecentNamed", { name: entry.name })}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
@@ -1044,11 +1042,11 @@
         }
       }}
     >
-      <span class="min-w-0 flex-1 truncate text-[13px] font-medium text-muted">{entry.name}</span>
+      <span class="min-w-0 grow truncate text-[13px] font-medium text-muted">{entry.name}</span>
       {#if missing}
         <span class="min-w-0 shrink-[2] truncate text-xs text-muted" data-folder-missing>{t("sidebar.folderMissing")}</span>
       {:else if pinIdx >= 0 && pinIdx < 9 && !narrow}
-        <kbd class="kbd shrink-0">{keyLabel(`Alt+${pinIdx + 1}`)}</kbd>
+        <kbd class="kbd shrink-0" title={keyHint(t("sidebar.pinnedProjectKey"), `Alt+${pinIdx + 1}`)}>{keyLabel(`Alt+${pinIdx + 1}`)}</kbd>
       {/if}
     </button>
     {#if missing}
@@ -1256,6 +1254,7 @@
             <button
               type="button"
               class="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pe-1.5 text-start focus-visible:-outline-offset-2"
+              title={p.path}
               data-window-project={p.key}
               onclick={() => focusWindow(p.label)}
               onkeydown={moveFocus}
@@ -1304,7 +1303,7 @@
                   data-enable-cwd-report
                   onclick={() => enableCwdReport(tab, pane)}
                 >
-                  {t("sidebar.enableCwdReportIn", { name: paneLabel(tab, pane) })}
+                  {t("sidebar.enableCwdReport")}
                 </button>
               {/if}
             </span>

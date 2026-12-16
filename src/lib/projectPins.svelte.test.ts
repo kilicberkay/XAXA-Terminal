@@ -22,12 +22,13 @@ vi.hoisted(() => {
   })) as typeof window.matchMedia;
 });
 
-import { app, openLocalIn } from "./app.svelte";
+import { app, openLocalIn, otherWindows } from "./app.svelte";
 import { settings } from "./settings.svelte";
 import { toasts } from "./toast.svelte";
-import { resetHeads } from "./projects.svelte";
+import { projectKey, resetHeads } from "./projects.svelte";
 import {
   clearRecentProjects,
+  dropDuplicateRecents,
   folderShell,
   isPinned,
   jumpToPinnedProject,
@@ -135,6 +136,20 @@ describe("recent projects", () => {
     expect(recentProjects()).toHaveLength(1);
   });
 
+  it("drops an older duplicate without a distro when no default shell is chosen and the first shell is that distro", () => {
+    const stored = [
+      { path: "/home/user/app", name: "app", distro: "Ubuntu-24.04", shell: WSL.id, lastOpened: 2 },
+      { path: "/home/user/app", name: "app", lastOpened: 1 },
+    ];
+    localStorage.setItem(RECENT_PROJECTS_KEY, JSON.stringify(stored));
+    resetProjectPins();
+    expect(recentProjects()).toHaveLength(2); // the shells are not loaded yet
+    app.shells = [WSL, { id: "/usr/bin/bash", name: "bash", path: "/usr/bin/bash", args: [] }];
+    dropDuplicateRecents();
+    expect(recentProjects().map((p) => p.distro ?? null)).toEqual(["Ubuntu-24.04"]);
+    expect(JSON.parse(localStorage.getItem(RECENT_PROJECTS_KEY)!)).toHaveLength(1); // saved
+  });
+
   it("drops an older duplicate without a distro when the default shell is that distro", () => {
     const stored = [
       { path: "/home/user/app", name: "app", distro: "Ubuntu-24.04", shell: WSL.id, lastOpened: 2 },
@@ -154,14 +169,22 @@ describe("recent projects", () => {
 });
 
 describe("folderShell", () => {
-  it("maps WSL folders to their distro's shell, drive folders under /mnt for a default WSL shell", () => {
-    const shells = [WSL, { id: "C:\\Windows\\cmd.exe", name: "cmd", path: "C:\\Windows\\cmd.exe", args: [] }];
-    expect(folderShell({ distro: "ubuntu-24.04", path: "/home/user" }, shells, null)).toEqual({ shell: WSL.id, path: "/home/user" });
-    expect(folderShell({ distro: "Debian", path: "/home/user" }, shells, WSL.id)).toBeNull();
-    expect(folderShell({ distro: null, path: "C:\\src\\app\\" }, shells, WSL.id)).toEqual({ shell: WSL.id, path: "/mnt/c/src/app" });
-    expect(folderShell({ distro: null, path: "D:\\" }, shells, WSL.id)).toEqual({ shell: WSL.id, path: "/mnt/d" });
-    expect(folderShell({ distro: null, path: "C:\\src" }, shells, shells[1].id)).toEqual({ shell: null, path: "C:\\src" });
-    expect(folderShell({ distro: null, path: "/home/user" }, shells, null)).toEqual({ shell: null, path: "/home/user" });
+  it("maps WSL folders to their distro's shell, fixed drive folders under /mnt for a default WSL shell", () => {
+    const cmd = { id: "C:\\Windows\\cmd.exe", name: "cmd", path: "C:\\Windows\\cmd.exe", args: [] };
+    const shells = [WSL, cmd];
+    const at = (path: string, distro: string | null = null, fixedDrive = !distro) => ({ distro, path, fixedDrive });
+    expect(folderShell(at("/home/user", "ubuntu-24.04"), shells, null)).toEqual({ shell: WSL.id, path: "/home/user" });
+    expect(folderShell(at("/home/user", "Debian"), shells, WSL.id)).toBeNull();
+    expect(folderShell(at("C:\\src\\app\\"), shells, WSL.id)).toEqual({ shell: WSL.id, path: "/mnt/c/src/app" });
+    expect(folderShell(at("D:\\"), shells, WSL.id)).toEqual({ shell: WSL.id, path: "/mnt/d" });
+    expect(folderShell(at("C:\\src"), shells, cmd.id)).toEqual({ shell: null, path: "C:\\src" });
+    expect(folderShell(at("/home/user"), shells, null)).toEqual({ shell: null, path: "/home/user" });
+    // WSL does not mount a network (mapped) or removable drive: it opens in a Windows shell, not under /mnt
+    expect(folderShell(at("L:\\team\\app", null, false), [{ ...WSL, path: "C:\\Windows\\System32\\wsl.exe" }, cmd], WSL.id)).toEqual({
+      shell: cmd.id,
+      path: "L:\\team\\app",
+    });
+    expect(folderShell(at("L:\\", null, false), shells, cmd.id)).toEqual({ shell: null, path: "L:\\" });
   });
 });
 
@@ -249,6 +272,21 @@ describe("jumpToPinnedProject (Alt+1..9)", () => {
   });
 });
 
+describe("jumpToPinnedProject with the project open in a tab window", () => {
+  it("brings that window forward instead of opening a second terminal", async () => {
+    const ipc = mockApi({ tab_window_focus: () => undefined });
+    pinProject({ path: "/work/one", name: "one" });
+    otherWindows.set("tab-1", { live: true, work: 0, waiting: 0, projects: [{ key: projectKey("/work/one", null), name: "one" }] });
+    try {
+      expect(jumpToPinnedProject(1)).toBe(true);
+      expect(app.tabs).toHaveLength(0);
+      expect(ipc.argsOf("tab_window_focus")).toEqual([{ label: "tab-1" }]);
+    } finally {
+      otherWindows.clear();
+    }
+  });
+});
+
 describe("another window", () => {
   /** Another window wrote `key`: localStorage changed and this window got a storage event */
   const otherWindowWrites = (key: string, value: unknown): void => {
@@ -269,5 +307,20 @@ describe("another window", () => {
     expect(recentProjects().map((r) => r.path)).toEqual(["/home/user/e", "/home/user/d"]);
     recordRecentProject({ path: "/home/user/f" });
     expect(stored(RECENT_PROJECTS_KEY)).toEqual(["/home/user/f", "/home/user/e", "/home/user/d"]);
+  });
+
+  it("a cleared storage reloads, an unrelated key is ignored and a corrupt list reads as empty", () => {
+    pinProject({ path: "/home/user/a" });
+    localStorage.setItem(PINNED_PROJECTS_KEY, JSON.stringify([{ path: "/home/user/b" }]));
+    dispatchEvent(new StorageEvent("storage", { key: "xaxa.unrelated", newValue: "1" }));
+    expect(pinnedProjects().map((p) => p.path)).toEqual(["/home/user/a"]);
+    localStorage.clear();
+    dispatchEvent(new StorageEvent("storage", { key: null }));
+    expect(pinnedProjects()).toEqual([]);
+    otherWindowWrites(PINNED_PROJECTS_KEY, [{ path: "/home/user/c" }]);
+    localStorage.setItem(RECENT_PROJECTS_KEY, "{not json");
+    expect(() => dispatchEvent(new StorageEvent("storage", { key: RECENT_PROJECTS_KEY }))).not.toThrow();
+    expect(recentProjects()).toEqual([]);
+    expect(pinnedProjects().map((p) => p.path)).toEqual(["/home/user/c"]);
   });
 });

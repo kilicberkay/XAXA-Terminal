@@ -73,7 +73,7 @@ interface Moved {
 }
 type WindowState =
   | { label: string; closed: true }
-  | { label: string; closed?: false; live: boolean; work: number; waiting: number; projects?: { key: string; name: string }[] };
+  | { label: string; closed?: false; live: boolean; work: number; waiting: number; projects?: { key: string; name: string; path?: string }[] };
 
 const label = windowLabel();
 const readyLabels = new Set<string>();
@@ -212,14 +212,14 @@ async function closeTabWindow(): Promise<void> {
 }
 
 /** This window's projects (one per folder) for the main window's Projects view */
-function openProjects(): { key: string; name: string }[] {
-  const seen = new Map<string, string>();
+function openProjects(): { key: string; name: string; path: string }[] {
+  const seen = new Map<string, { key: string; name: string; path: string }>();
   for (const tab of app.tabs)
     for (const pane of tab.panes) {
       const p = paneProject(tab, pane);
-      if (p && !seen.has(p.key)) seen.set(p.key, p.name);
+      if (p && !seen.has(p.key)) seen.set(p.key, { key: p.key, name: p.name, path: p.cwd });
     }
-  return [...seen].map(([key, name]) => ({ key, name }));
+  return [...seen.values()];
 }
 
 /** Event wiring between windows; called once by App */

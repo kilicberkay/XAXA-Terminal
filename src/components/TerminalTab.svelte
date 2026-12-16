@@ -286,7 +286,7 @@
     {/if}
     {#if project}
       <span class="min-w-0 flex-1 truncate px-1 font-mono text-xs text-muted" title="{focused?.localCwd} · {target}" dir="auto" data-pane-project>
-        {project.name}{#if branch}{" "}<Icon name="git-branch" size={11} class="ms-1 me-0.5 inline align-[-1px]" />{branch}{/if}
+        {project.name}{#if branch}{" "}<Icon name="git-branch" size={11} class="me-0.5 inline align-[-1px]" />{branch}{/if}
       </span>
     {:else}
       <span class="min-w-0 flex-1 truncate px-1 font-mono text-xs text-muted" title={target} dir="auto">{target}</span>

@@ -19,6 +19,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use crate::types::{CmdResult, ReadCappedErr};
 
@@ -565,8 +566,9 @@ fn lists_include(out: &[u8]) -> bool {
     false
 }
 
-/// Bytes of each local/worktree config file (None: the file does not exist)
-type ConfigSnapshot = Vec<Option<Vec<u8>>>;
+/// SHA-256 of each local/worktree config file (None: the file does not exist): not the bytes (up to 3 MiB an entry),
+/// and a hash the repository's author cannot make collide (the config is untrusted).
+type ConfigSnapshot = Vec<Option<[u8; 32]>>;
 /// (distro, root), the config files read when probed, the filter guards
 type GuardEntry = ((Option<String>, String), ConfigSnapshot, Vec<String>);
 const GUARD_CACHE_MAX: usize = 64;
@@ -844,7 +846,7 @@ impl Repo {
         .iter()
         .map(
             |p| match crate::types::read_bytes_capped(p, SMALL_OUT_MAX) {
-                Ok(bytes) => Some(Some(bytes)),
+                Ok(bytes) => Some(Some(Sha256::digest(&bytes).into())),
                 Err(ReadCappedErr::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => Some(None),
                 Err(_) => None,
             },

@@ -11,17 +11,17 @@ All notable changes to XAXA Terminal are documented in this file.
 - **Move to project ▸** in a terminal row's menu: the keyboard equivalent of dragging the terminal onto another project.
 - Collapsed project headers count their agents (`2 working · 1 waiting`); a narrow sidebar leaves the counts to screen readers.
 - Projects open only in another window are listed as rows marked "in another window"; a click focuses that window.
-- A pinned or recent project whose folder no longer exists is marked "Folder not found" with a button to unpin it or remove it from recent.
+- A pinned or recent project whose folder no longer exists is marked "Folder not found" (per WSL distro) with a button to unpin it or remove it from recent; the mark goes once the folder opens again.
 - Closed pinned and recent project rows are no longer dimmed as a whole; only the name is muted, for better contrast.
 
 ### Projects: opening folders
 
-- **WSL folders open in their distro**: a folder picked with **Open folder…** (or dropped) under `\\wsl.localhost\<distro>`, `\\wsl$\<distro>` or a drive letter mapped to them opens in that distro's shell at its Linux path instead of silently falling back to the home folder. With a WSL default shell, a Windows drive folder opens under `/mnt/<drive>`. An undetected distro shows an error instead of opening.
-- A terminal whose requested folder can't be opened still starts in the home folder, and now says so in a toast.
+- **WSL folders open in their distro**: a folder picked with **Open folder…** (or dropped) under `\\wsl.localhost\<distro>`, `\\wsl$\<distro>` or a drive letter mapped to them opens in that distro's shell at its Linux path instead of silently falling back to the home folder. With a WSL default shell, a folder on a fixed Windows drive opens under `/mnt/<drive>`; one on a network or removable drive, which WSL does not mount, opens in a Windows shell. An undetected distro shows an error instead of opening.
+- A terminal whose requested folder can't be opened still starts in the home folder, and now says so in a toast. A shell that fails to start for another reason shows its error and does not mark the folder as missing.
 - **Open folder…** is always available as an icon next to the Agent Cockpit button in the Projects filter row, in the command palette (**Open folder as project…**), and by dropping folders from the file manager onto the Projects view.
 - The command palette also lists recent projects.
-- Recent projects no longer get a duplicate entry for a folder opened in the default WSL shell; existing duplicates are merged on start.
-- **Enable folder reporting** for local terminals whose folder is unknown (fish before 4.0, zsh): from the row's menu or the hint below the list, it types the folder-reporting hook into that terminal on request only, never into a running agent.
+- Recent projects no longer get a duplicate entry for a folder opened in the default WSL shell; existing duplicates are merged on start, also when the default shell is not chosen and the first detected shell is WSL.
+- **Enable folder reporting** for local bash, zsh, fish and WSL terminals whose folder is unknown (fish before 4.0, zsh): from the row's menu or the hint below the list, it types the folder-reporting hook into that terminal on request only, never into a running agent.
 - Other groups with the same name (two `Ubuntu` tabs) show their tab's position.
 - `Ctrl+Enter` on a project row opens a new terminal in it; the project menu starts with the same **New terminal in …** action as its **+** button.
 
@@ -30,7 +30,7 @@ All notable changes to XAXA Terminal are documented in this file.
 - Pinned projects, recent projects, project recipes and project colors now stay in sync across tab windows; a change made in one window no longer drops an entry added in another.
 - A project closed and reopened in the same session moves to the top of **Recent** again.
 - The Projects view reads uncommitted changes every 20 s instead of every 5 s (branch and ahead/behind still every 5 s), plus right after a prompt, when an agent stops working and when the window gains focus; the filter-driver probe is cached per repository until its config changes. This cuts the git processes started per repository, which are notably expensive on WSL.
-- `Alt+1`–`Alt+9` no longer jump to pinned projects while a terminal has focus: like other Alt+key combinations they go to the shell (readline digit arguments, tmux) unless the user binds them to an action. Outside the terminal they still jump.
+- `Alt+1`–`Alt+9` no longer jump to pinned projects while a terminal has focus: like other Alt+key combinations they go to the shell (readline digit arguments, tmux) unless the user binds them to an action. Outside the terminal they still jump (the pinned project tooltips say so), and a pinned project open only in another window brings that window forward instead of opening a second terminal.
 
 ## [0.9.24]
 
