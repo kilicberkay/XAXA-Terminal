@@ -224,6 +224,7 @@ const cases: Case[] = [
   ["sftpReadlink", ["c1", "/l"], "sftp_readlink", { connId: "c1", path: "/l" }],
   ["sftpStat", ["c1", ["/a", "/b"]], "sftp_stat", { connId: "c1", paths: ["/a", "/b"] }],
   ["fsReveal", ["/home/f.txt"], "fs_reveal", { path: "/home/f.txt" }],
+  ["folderReveal", ["/home/user/app", "Ubuntu"], "folder_reveal", { path: "/home/user/app", distro: "Ubuntu" }],
   ["sftpSymlink", ["c1", "/t", "/l"], "sftp_symlink", { connId: "c1", target: "/t", linkPath: "/l" }],
   ["sftpReadText", ["c1", "/f"], "sftp_read_text", { connId: "c1", path: "/f" }],
   ["sftpWriteText", ["c1", "/f", "x"], "sftp_write_text", { connId: "c1", path: "/f", content: "x" }],
