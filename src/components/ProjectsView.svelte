@@ -802,6 +802,7 @@
   {@const distro = shellDistro(g.shell ?? null)}
   {@const activeGroup = g.rows.some((r) => app.activeId === r.tab.id && r.tab.focusedPane === r.pane.id)}
   {@const concurrentCount = g.cwd ? concurrentAgentsInRepo(g.cwd, distro) : 0}
+  {@const collapsedCounts = !expanded ? agentCounts(g) : ""}
   {@const openChanges = () =>
     g.cwd && openChangesDialog({ root: g.cwd, distro, name: g.name })}
   <div class={g.worktreeOf ? "ms-3 border-s border-line ps-1" : ""} data-worktree-child={g.worktreeOf ? "true" : undefined}>
@@ -858,7 +859,7 @@
             <span class="sr-only">{t("sidebar.muted")}</span>
           </span>
         {/if}
-        {#if pinIdx >= 0 && !narrow}
+        {#if pinIdx >= 0 && !narrow && !collapsedCounts}
           <span class="shrink-0 text-muted" title={pinIdx < 9 ? keyHint(t("sidebar.pinnedProjectKey"), `Alt+${pinIdx + 1}`) : t("sidebar.pinnedProject")}>
             {#if pinIdx < 9}
               <kbd class="kbd">{keyLabel(`Alt+${pinIdx + 1}`)}</kbd>
@@ -868,10 +869,9 @@
           </span>
         {/if}
         {#if !expanded}
-          {@const counts = agentCounts(g)}
-          {#if counts}
+          {#if collapsedCounts}
             <!-- Narrow: read out only. Never truncated mid-word -->
-            <span class="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted {narrow ? 'sr-only' : ''}" data-agent-counts>{counts}</span>
+            <span class="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-muted {narrow ? 'sr-only' : ''}" data-agent-counts>{collapsedCounts}</span>
           {/if}
           <span class="shrink-0 text-xs tabular-nums text-muted" title={t("sidebar.paneCount", { count: g.rows.length })}>
             <span aria-hidden="true">{g.rows.length}</span>
@@ -1026,7 +1026,8 @@
               : null}
         {@const rowMuted = isPaneMuted(tab, pane)}
         {@const rowPorts = !narrow ? panePorts(pane.termId) : []}
-        <li class="group/row flex items-center gap-1 overflow-hidden rounded-md hover:bg-wash {app.activeId === tab.id && tab.focusedPane === pane.id ? 'bg-wash' : ''}">
+        <li class="group/row flex flex-col overflow-hidden rounded-md hover:bg-wash {app.activeId === tab.id && tab.focusedPane === pane.id ? 'bg-wash' : ''}">
+          <div class="relative flex items-center gap-1">
           <!-- A click shows only this terminal; dragged, it moves (shell running) to a pane, project or new tab -->
           <button
             type="button"
@@ -1107,7 +1108,7 @@
           {#if !narrow}
             <button
               type="button"
-              class="btn-icon size-5 shrink-0 opacity-0 transition-opacity focus-visible:-outline-offset-2 group-hover/row:opacity-100 group-focus-within/row:opacity-100"
+              class="btn-icon pointer-events-none absolute inset-e-1 top-1/2 size-5 -translate-y-1/2 bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))] opacity-0 transition-opacity focus-visible:-outline-offset-2 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100"
               title={t("sidebar.peekOutput")}
               aria-label={t("sidebar.peekOutput")}
               data-peek-row
@@ -1130,8 +1131,31 @@
               <Icon name="play" size={10} />
               <span>{t("sidebar.resumeClaude")}</span>
             </button>
-          {:else if review && !narrow}
-            <div class="me-1 flex shrink-0 items-center gap-0.5" data-agent-review>
+          {/if}
+          {#if rowPorts.length}
+            {@const portLimit = !agent && pane.resumeAgent === "claude-code" ? 1 : 2}
+            <span class="flex shrink-0 items-center gap-0.5 pe-1">
+              {#each rowPorts.slice(0, portLimit) as port (port)}
+                <button
+                  type="button"
+                  dir="ltr"
+                  class="rounded bg-wash px-1 font-mono text-[11px] leading-4 text-link tabular-nums hover:underline focus-visible:-outline-offset-2"
+                  title={t("sidebar.openPort", { port })}
+                  aria-label={t("sidebar.openPort", { port })}
+                  data-port-chip={port}
+                  onclick={() => openLocalPort(port)}
+                >
+                  :{port}
+                </button>
+              {/each}
+              {#if rowPorts.length > portLimit}
+                <span class="text-[10px] text-muted tabular-nums">+{rowPorts.length - portLimit}</span>
+              {/if}
+            </span>
+          {/if}
+          </div>
+          {#if review && !narrow}
+            <div class="flex items-center gap-1 pb-1 pe-1.5 ps-9" data-agent-review>
               <span
                 dir="ltr"
                 class="font-mono text-[11px] tabular-nums"
@@ -1161,7 +1185,7 @@
               </button>
               <button
                 type="button"
-                class="btn-icon size-5 focus-visible:-outline-offset-2"
+                class="btn-icon ms-auto size-5 focus-visible:-outline-offset-2"
                 title={t("common.dismiss")}
                 aria-label={t("common.dismiss")}
                 data-dismiss-review
@@ -1170,27 +1194,6 @@
                 <Icon name="x" size={11} />
               </button>
             </div>
-          {/if}
-          {#if rowPorts.length}
-            {@const portLimit = (!agent && pane.resumeAgent === "claude-code") || review ? 1 : 2}
-            <span class="flex shrink-0 items-center gap-0.5 pe-1">
-              {#each rowPorts.slice(0, portLimit) as port (port)}
-                <button
-                  type="button"
-                  dir="ltr"
-                  class="rounded bg-wash px-1 font-mono text-[11px] leading-4 text-link tabular-nums hover:underline focus-visible:-outline-offset-2"
-                  title={t("sidebar.openPort", { port })}
-                  aria-label={t("sidebar.openPort", { port })}
-                  data-port-chip={port}
-                  onclick={() => openLocalPort(port)}
-                >
-                  :{port}
-                </button>
-              {/each}
-              {#if rowPorts.length > portLimit}
-                <span class="text-[10px] text-muted tabular-nums">+{rowPorts.length - portLimit}</span>
-              {/if}
-            </span>
           {/if}
         </li>
       {/each}
