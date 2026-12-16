@@ -58,6 +58,6 @@ describe("tab window state", () => {
     a.flushSync();
     await settle();
     const last = sent.filter((c) => c.event === "tab-window-state").at(-1);
-    expect(last?.payload.projects).toEqual([{ key: "\n/home/user/app", name: "app" }]);
+    expect(last?.payload.projects).toEqual([{ key: "\n/home/user/app", name: "app", path: "/home/user/app" }]);
   });
 });
