@@ -4,6 +4,35 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.26]
+
+### Git workflow & real-time sync
+
+- **Interactive Changes dialog**: switch branches, **Fetch / Pull / Push**, filter changed files, view per-file `+N −M` and staged indicators, **Stage / Unstage / Stage all / Unstage all**, **Discard changes** (with two-click confirmation), and quick-commit directly from the Changes dialog. Conflicts disable quick-commit until resolved.
+- **Zero-subprocess `.git` metadata watcher**: watches `.git/HEAD`, `index`, merge/rebase/cherry-pick/revert markers, `packed-refs` and the active branch ref per window so branch switches, commits and stage changes update immediately even while unfocused. Git subprocess concurrency is also capped process-wide (`MAX_CONCURRENT_GIT = 6`).
+- **Richer Worktree dialog**: attach an existing non-checked-out branch or create a new branch (including relative bases like `HEAD~1`), launch **Antigravity**, **Gemini CLI**, **Claude Code**, **Codex** or a **Custom** command in the new worktree, click existing worktrees to open them, and optionally **Also delete local branch** when removing a worktree (with Windows handle-release retries and cross-window warnings).
+- **In-progress git state & conflict badges**: project headers show active `merging`, `rebasing`, `cherry-picking` or `reverting` pills and conflict counts (`!N`), and worktrees created from inside another linked worktree stay siblings under `<main-repo>-worktrees`.
+
+### Projects & Agents UX
+
+- **Two-line project headers**: project names get full width on line 1 (with overlay hover `+` / `⋯` actions), while the clickable branch, ahead/behind counts, git state, uncommitted changes badge, concurrent-agent warning (`2×`) and port chips sit on line 2 and wrap cleanly on narrow sidebars without clipping.
+- **Cleaner agent rows & status controls**: redundant default shell tab labels (`Tab: Ubuntu-24.04`) are hidden unless the tab was renamed; product names are formatted for **Antigravity**, **Gemini CLI**, **Aider**, **OpenCode**, **Cursor Agent**, **Amp** and **Goose**; **Done** is added to status filter chips with live counts, **Clear filter** and **Clear recent** actions, keyboard navigation (`ArrowDown` / `Enter` / `Escape`) from the filter box, hover **Peek** button and **Peek output** menu item, **Dismiss** (`×`) on Review badges, and **Clear status** in the row menu and Agent Cockpit.
+- **Inline Peek quick reply & Cockpit upgrades**: send short replies straight from the Live Peek popover without switching tabs; Agent Cockpit adds status filter pills, clickable per-agent Review diff buttons (`d` shortcut), unread/muted indicators, cross-window agent counts and focus-aware elapsed tickers.
+- **Deduplicated status bar icons**: removed the duplicate Agent Cockpit button from the Projects filter row, leaving a single Cockpit icon (`activity`) alongside distinct **Notifications** (`bell`) and **History** (`clock`) icons in the status bar.
+
+### Shell integration & Agent Review reliability
+
+- **Automatic zsh & PowerShell folder reporting**: `zsh` (via an owner-only `ZDOTDIR` wrapper safe under `ksh_arrays`) and Windows `pwsh` / PowerShell (preserving `$?` for Starship/Oh My Posh) now report folders and prompt marks (`OSC 133;A`) out of the box without touching user rc files. Linux local terminals also fall back to `/proc/<pid>/cwd` when a shell does not emit OSC 7, and `BASH_OSC7` / `BASH_TITLE` are safe under `set -u` even with `HOSTNAME` unset.
+- **Accurate task-scoped Agent Review**: review dialogs now show only the agent's own changed files against its starting commit; baselines survive `working → blocked → working` approval loops, wait for in-flight baseline snapshots, migrate when panes move between tabs, handle the first commit in an unborn repository, and use file content fingerprints to catch zero-net edits, binary changes, reverts and edits to existing untracked files.
+- **Accurate OSC 7501 status**: root `done` reports take precedence over long-running background child shells (such as dev servers left running by Claude Code) while child `blocked`/`error` prompts still surface immediately; record `title` falls back into the status subtitle and URL-safe / unpadded base64 payloads are supported.
+
+### Fixed
+
+- Collapsed project headers now animate their working dot and keep agent counts (including `done` and `error`) untruncated.
+- Vault Lock pauses git and port polling without wiping cached git roots; transient git errors preserve the last known changes badge, and in-flight refreshes invalidated by focus or git actions re-run immediately on completion.
+- Fixed duplicate-path crashes when a file was `git rm --cached` against a base commit, case-sensitive WSL distro mismatches in ancestor/shell lookups, `WSLENV` `/p`/`/w` flag conflicts, `local_listening_ports` polling on non-Linux hosts, tab-window close races when moving the last tab out, and literal `{count} connections` in the Command Palette.
+- Hardened git commands with `--literal-pathspecs`, `.git` path rejection, symlink-safe untracked discard verification, repo-local hook/filter guards on `git_sync`, and strict `refs/...` validation in the metadata watcher.
+
 ## [0.9.25]
 
 ### Projects: opening folders
