@@ -1,5 +1,5 @@
 import { tick } from "svelte";
-import { SvelteMap } from "svelte/reactivity";
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { ask as askDialog, save } from "@tauri-apps/plugin-dialog";
 import { forgetTab, notifyDisconnect } from "./notify";
 import {
@@ -1284,8 +1284,14 @@ async function confirmLive(hasLive: boolean, work = 0, beforeAsk?: () => Promise
 
 let quitting = false;
 
-/** Main window: open tab windows → what quitting would end there and their waiting agents (they report it on every change) */
-export const otherWindows = new SvelteMap<string, { live: boolean; work: number; waiting: number }>();
+/**
+ * Main window: open tab windows → what quitting would end there, their waiting agents and open projects (they report it
+ * on every change)
+ */
+export const otherWindows = new SvelteMap<
+  string,
+  { live: boolean; work: number; waiting: number; projects?: { key: string; name: string }[] }
+>();
 
 /** Agents waiting in the open tab windows (counted in the main window's Projects badge) */
 export const otherWaiting = (): number => [...otherWindows.values()].reduce((n, w) => n + w.waiting, 0);
@@ -2349,8 +2355,11 @@ export function setLocalCwd(pane: Pane, cwd: string | null, remoteHost: string |
   if (cwd !== null && pane.localCwd !== cwd) pane.localCwd = cwd;
   if ((pane.remoteHost ?? null) !== remoteHost) pane.remoteHost = remoteHost;
 }
+/** Folders a shell could not open this session: the Projects view offers to unpin them or drop them from recent */
+export const missingFolders = new SvelteSet<string>();
 /** The pane's folder could not be opened (gone, or not valid for its shell) */
 export const forgetLocalCwd = (pane: Pane): void => {
+  if (pane.localCwd) missingFolders.add(pane.localCwd);
   pane.localCwd = null;
 };
 /** Whether the pane runs a local shell (its own source, else the tab's) */

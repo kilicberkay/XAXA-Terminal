@@ -4,11 +4,22 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+### Projects polish
+
+- **Terminal header**: a local terminal in a known folder shows its project name and git branch; the shell moves to the tooltip.
+- **Project menu**: **Copy path**, **Show in file manager** (WSL folders open through `\\wsl.localhost`), **Next waiting agent in project** and **Close project terminals**.
+- **Move to project ▸** in a terminal row's menu: the keyboard equivalent of dragging the terminal onto another project.
+- Collapsed project headers count their agents (`2 working · 1 waiting`); a narrow sidebar leaves the counts to screen readers.
+- Projects open only in another window are listed as rows marked "in another window"; a click focuses that window.
+- A pinned or recent project whose folder no longer exists is marked "Folder not found" with a button to unpin it or remove it from recent.
+- Closed pinned and recent project rows are no longer dimmed as a whole; only the name is muted, for better contrast.
+
 ### Fixed
 
 - Pinned projects, recent projects, project recipes and project colors now stay in sync across tab windows; a change made in one window no longer drops an entry added in another.
 - A project closed and reopened in the same session moves to the top of **Recent** again.
 - The Projects view reads uncommitted changes every 20 s instead of every 5 s (branch and ahead/behind still every 5 s), plus right after a prompt, when an agent stops working and when the window gains focus; the filter-driver probe is cached per repository until its config changes. This cuts the git processes started per repository, which are notably expensive on WSL.
+- `Alt+1`–`Alt+9` no longer jump to pinned projects while a terminal has focus: like other Alt+key combinations they go to the shell (readline digit arguments, tmux) unless the user binds them to an action. Outside the terminal they still jump.
 
 ## [0.9.24]
 

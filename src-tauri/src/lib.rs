@@ -814,6 +814,7 @@ pub fn run() {
             fs_local::cmd::fs_write_text,
             fs_local::cmd::fs_write_temp_image,
             fs_local::cmd::fs_reveal,
+            fs_local::cmd::folder_reveal,
             ssh::ssh_connect,
             ssh::ssh_default_keys,
             ssh::ssh_trust_host_key,

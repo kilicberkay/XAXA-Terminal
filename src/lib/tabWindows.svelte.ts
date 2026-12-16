@@ -32,6 +32,7 @@ import {
   type Tab,
 } from "./app.svelte";
 import { t as tr } from "./i18n.svelte";
+import { paneProject } from "./projects.svelte";
 import { settings } from "./settings.svelte";
 import { errorText, toast } from "./toast.svelte";
 import { MAIN_WINDOW, tabWindow, windowLabel } from "./windowRole";
@@ -70,7 +71,9 @@ interface Moved {
   /** null: the sender kept the tab (the claim came too late) */
   scrollback: Scrollback | null;
 }
-type WindowState = { label: string; closed: true } | { label: string; closed?: false; live: boolean; work: number; waiting: number };
+type WindowState =
+  | { label: string; closed: true }
+  | { label: string; closed?: false; live: boolean; work: number; waiting: number; projects?: { key: string; name: string }[] };
 
 const label = windowLabel();
 const readyLabels = new Set<string>();
@@ -208,6 +211,17 @@ async function closeTabWindow(): Promise<void> {
   await api.tabWindowClose();
 }
 
+/** This window's projects (one per folder) for the main window's Projects view */
+function openProjects(): { key: string; name: string }[] {
+  const seen = new Map<string, string>();
+  for (const tab of app.tabs)
+    for (const pane of tab.panes) {
+      const p = paneProject(tab, pane);
+      if (p && !seen.has(p.key)) seen.set(p.key, p.name);
+    }
+  return [...seen].map(([key, name]) => ({ key, name }));
+}
+
 /** Event wiring between windows; called once by App */
 export function linkWindows(): () => void {
   const subs: Promise<UnlistenFn>[] = [
@@ -251,7 +265,7 @@ export function linkWindows(): () => void {
     subs.push(
       listen<WindowState>(STATE, ({ payload: s }) => {
         if (s.closed) otherWindows.delete(s.label);
-        else otherWindows.set(s.label, { live: s.live, work: s.work, waiting: s.waiting ?? 0 });
+        else otherWindows.set(s.label, { live: s.live, work: s.work, waiting: s.waiting ?? 0, projects: s.projects ?? [] });
       }),
       // Also when its webview crashed and could not say so
       listen<string>(DESTROYED, ({ payload }) => void otherWindows.delete(payload)),
@@ -269,7 +283,7 @@ export function linkWindows(): () => void {
         if (!payload?.to || payload.to === label) focusNextAgent("blocked");
       }),
     );
-    const report = (): WindowState => ({ label, ...closeCost(), waiting: countAgents(app.tabs).blocked });
+    const report = (): WindowState => ({ label, ...closeCost(), waiting: countAgents(app.tabs).blocked, projects: openProjects() });
     subs.push(listen(MAIN_READY, () => void emitTo(MAIN_WINDOW, STATE, report()).catch(() => {})));
     stopRoot = $effect.root(() => {
       let sent = "";
