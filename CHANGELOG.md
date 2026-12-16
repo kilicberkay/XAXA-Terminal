@@ -4,7 +4,7 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
-## [0.9.25] - 2026-12-16
+## [0.9.25]
 
 ### Projects: opening folders
 
