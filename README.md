@@ -34,7 +34,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 
 - **Your infrastructure stays on your machine.** No account, no cloud sync, no backend, no analytics. Profiles, secrets, known hosts and snippets live in one local vault file encrypted with Argon2id and XChaCha20-Poly1305.
 - **Every protocol in one window.** SSH, SFTP, FTP/FTPS/FTPES, S3, WebDAV, VNC, RDP, Telnet, serial ports and local shells, with a terminal, a dual-pane file manager, remote desktop tabs and a tunnel manager side by side.
-- **Small and native.** A Rust backend on the system WebView instead of a bundled browser: the 0.9.24 Windows installer is 6.2 MiB, the macOS disk images 7.2–7.8 MiB and the `.deb`/`.rpm` packages 8.8 MiB.
+- **Small and native.** A Rust backend on the system WebView instead of a bundled browser: the 0.9.25 Windows installer is 6.2 MiB, the macOS disk images 7.1–7.7 MiB and the `.deb`/`.rpm` packages 8.7 MiB.
 - **Bring your sessions with you.** Import hosts from `~/.ssh/config`, MobaXterm, PuTTY / KiTTY, WinSCP and FileZilla.
 
 ## Tour
