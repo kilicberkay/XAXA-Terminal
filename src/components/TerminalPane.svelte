@@ -57,7 +57,6 @@
     endAgentWork,
     focusPane,
     forgetAgent,
-    forgetLocalCwd,
     isLocalPane,
     joinedCount,
     markExited,
@@ -110,7 +109,7 @@
     type OverwritePolicy,
   } from "../lib/settings.svelte";
   import { extractRemotePath, isLocalHost, isPlainWsl, localCwd, osc7Host, parseOsc7, parseOsc99, parseOscProgress, windowsCwd } from "../lib/shell";
-  import { loadLocalHost, localHost, paneContextName, refreshHead, resumeClaude, setCwdHost, setCwdState, shellDistro } from "../lib/projects.svelte";
+  import { forgetLocalCwd, loadLocalHost, localHost, paneContextName, refreshHead, resumeClaude, setCwdHost, setCwdState, shellDistro } from "../lib/projects.svelte";
   import { schemeBackground, terminalTheme } from "../lib/terminalTheme";
   // tr: in terminal setup the local `t` is the xterm instance, so translation is called as tr there
   import { isRtl, t, t as tr } from "../lib/i18n.svelte";
@@ -1527,7 +1526,9 @@
         try {
           return await api.localOpen(shell, isWindows && !shellDistro(shell) ? windowsCwd(dir) : dir, size.cols, size.rows, out);
         } catch (e) {
-          forgetLocalCwd(pane);
+          // Only a folder the shell could not enter; other failures (shell not allowed, spawn) are not the folder's fault
+          if (String(e) !== "err.local.cwd") throw e;
+          forgetLocalCwd(pane, shell);
           toast(tr("terminal.cwdFallback", { error: errorText(e), path: dir }), "error");
         }
       }

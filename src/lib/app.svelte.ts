@@ -1,5 +1,5 @@
 import { tick } from "svelte";
-import { SvelteMap, SvelteSet } from "svelte/reactivity";
+import { SvelteMap } from "svelte/reactivity";
 import { ask as askDialog, save } from "@tauri-apps/plugin-dialog";
 import { forgetTab, notifyDisconnect } from "./notify";
 import {
@@ -1294,7 +1294,7 @@ let quitting = false;
  */
 export const otherWindows = new SvelteMap<
   string,
-  { live: boolean; work: number; waiting: number; projects?: { key: string; name: string }[] }
+  { live: boolean; work: number; waiting: number; projects?: { key: string; name: string; path?: string }[] }
 >();
 
 /** Agents waiting in the open tab windows (counted in the main window's Projects badge) */
@@ -2359,13 +2359,6 @@ export function setLocalCwd(pane: Pane, cwd: string | null, remoteHost: string |
   if (cwd !== null && pane.localCwd !== cwd) pane.localCwd = cwd;
   if ((pane.remoteHost ?? null) !== remoteHost) pane.remoteHost = remoteHost;
 }
-/** Folders a shell could not open this session: the Projects view offers to unpin them or drop them from recent */
-export const missingFolders = new SvelteSet<string>();
-/** The pane's folder could not be opened (gone, or not valid for its shell) */
-export const forgetLocalCwd = (pane: Pane): void => {
-  if (pane.localCwd) missingFolders.add(pane.localCwd);
-  pane.localCwd = null;
-};
 /** Whether the pane runs a local shell (its own source, else the tab's) */
 export const isLocalPane = (tab: Tab, pane: Pane): boolean => (pane.source ? pane.source.kind === "local" : tab.kind === "local");
 /** The local shell id a pane runs; null for the default shell or a pane that is not local */

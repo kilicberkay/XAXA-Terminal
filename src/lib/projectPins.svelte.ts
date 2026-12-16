@@ -1,10 +1,11 @@
 // Pinned and recent local projects (persisted in localStorage) + Alt+1..9 jump & folder picker
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, type FolderTarget, type ShellInfo } from "./api";
-import { app, defaultShellId, jumpToPane, onLocalOpen, openLocalIn, readStore, writeStore, type Tab } from "./app.svelte";
+import { app, defaultShellId, jumpToPane, onLocalOpen, openLocalIn, otherWindows, readStore, writeStore, type Tab } from "./app.svelte";
 import { t } from "./i18n.svelte";
-import { groupProjects, projectKey, projectTab, shellDistro } from "./projects.svelte";
+import { groupProjects, missingFolders, projectKey, projectTab, shellDistro } from "./projects.svelte";
 import { settings } from "./settings.svelte";
+import { isPlainWsl } from "./shell";
 import { errorText, toast } from "./toast.svelte";
 
 export const PINNED_PROJECTS_KEY = "xaxa.pinnedProjects";
@@ -73,10 +74,7 @@ function loadRecent(): RecentProject[] {
       const lastOpened = typeof (item as Record<string, unknown>).lastOpened === "number" ? ((item as Record<string, unknown>).lastOpened as number) : 0;
       out.push({ ...entry, lastOpened });
     }
-    // Older versions recorded a folder opened in the default WSL shell twice, once without its distro: that one goes
-    const dup = (p: RecentProject): boolean =>
-      !p.distro && out.some((q) => q.distro && q.shell === settings.defaultShell && projectKey(q.path, null) === projectKey(p.path, null));
-    return out.filter((p) => !dup(p)).slice(0, RECENT_PROJECTS_MAX);
+    return out.slice(0, RECENT_PROJECTS_MAX);
   } catch {
     return [];
   }
@@ -86,6 +84,23 @@ const store = $state<{ pinned: PinnedProject[]; recent: RecentProject[] }>({
   pinned: loadPinned(),
   recent: loadRecent(),
 });
+
+/**
+ * Older versions recorded a folder opened in the default WSL shell twice, once without its distro: that one goes
+ * (and the list is saved). The default shell is the one a tab without a shell runs: the chosen one, else the
+ * backend's first; before the shell list loads, the chosen one. Runs again once the shells are loaded.
+ */
+export function dropDuplicateRecents(): void {
+  const def = defaultShellId() ?? app.shells[0]?.id ?? (settings.defaultShell || null);
+  if (!shellDistro(def)) return;
+  const dup = (p: RecentProject): boolean =>
+    !p.distro && store.recent.some((q) => q.distro && q.shell === def && projectKey(q.path, null) === projectKey(p.path, null));
+  const kept = store.recent.filter((p) => !dup(p));
+  if (kept.length === store.recent.length) return;
+  store.recent = kept;
+  saveRecent();
+}
+dropDuplicateRecents();
 
 function savePinned(): void {
   writeStore(PINNED_PROJECTS_KEY, JSON.stringify(store.pinned));
@@ -204,6 +219,7 @@ export function clearRecentProjects(): void {
 export function resetProjectPins(): void {
   store.pinned = loadPinned();
   store.recent = loadRecent();
+  dropDuplicateRecents();
 }
 
 // Another window (moved tabs) changed the lists: reload, so a write from here does not drop its entries
@@ -212,12 +228,15 @@ addEventListener("storage", (e) => {
 });
 
 onLocalOpen((shell, cwd) => {
+  // Opening it again (from the sidebar, the palette or Alt+N) tells anew whether the folder is there
+  missingFolders.delete(projectKey(cwd, shellDistro(shell)));
   if (cwd) recordRecentProject({ path: cwd, shell, distro: shellDistro(shell) });
 });
 
 /**
  * The shell and path a folder target opens with: a WSL folder in its distro's shell (null: the distro is not
- * detected), a drive folder under /mnt when the default shell is WSL, anything else in the default shell.
+ * detected), a fixed drive's folder under /mnt when the default shell is WSL (a network or removable drive, which WSL
+ * does not mount, in the first Windows shell), anything else in the default shell.
  * shortcut: assumes WSL's default automount root /mnt; read the distro's wsl.conf if a custom root gets reported.
  */
 export function folderShell(target: FolderTarget, shells: readonly ShellInfo[], defaultShell: string | null): { shell: string | null; path: string } | null {
@@ -227,6 +246,10 @@ export function folderShell(target: FolderTarget, shells: readonly ShellInfo[], 
     return shell ? { shell: shell.id, path: target.path } : null;
   }
   const drive = /^([A-Za-z]):(?:[\\/](.*))?$/s.exec(target.path);
+  if (drive && shellDistro(defaultShell) && !target.fixedDrive) {
+    const windows = shells.find((s) => !shellDistro(s.id) && !isPlainWsl(s.id));
+    return { shell: windows?.id ?? null, path: target.path };
+  }
   if (drive && shellDistro(defaultShell)) {
     const rest = (drive[2] ?? "").split(/[\\/]/).filter(Boolean);
     return { shell: defaultShell, path: ["/mnt", drive[1].toLowerCase(), ...rest].join("/") };
@@ -276,10 +299,14 @@ export function jumpToPinnedProject(slot: number): boolean {
   const { projects } = groupProjects(orderedTabs);
   const k = keyOf(pin.path, pin.distro);
   const openProj = projects.find((p) => p.key === k);
+  // Open only in a tab window: that window comes forward, like its row in the sidebar
+  const label = openProj ? undefined : [...otherWindows].find(([, w]) => w.projects?.some((p) => p.key === k))?.[0];
   if (openProj && openProj.rows.length > 0) {
     const tab = projectTab(openProj) ?? openProj.rows[0].tab;
     const rows = openProj.rows.filter((r) => r.tab === tab);
     jumpToPane(tab, (rows.find((r) => r.pane.id === tab.focusedPane) ?? rows[0]).pane, false);
+  } else if (label) {
+    api.tabWindowFocus(label).catch((e: unknown) => toast(errorText(e), "error"));
   } else {
     recordRecentProject(pin);
     openLocalIn(pin.shell ?? (pin.distro ? `wsl:${pin.distro}` : null), pin.path);

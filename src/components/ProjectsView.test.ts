@@ -22,6 +22,18 @@ const focusNextAgent = vi.hoisted(() => vi.fn(() => false));
 const focusOtherWaitingWindow = vi.hoisted(() => vi.fn(() => true));
 // Moving a live shell is app.svelte's (its tests cover the output takeover); here: what is moved where
 const movePaneToTab = vi.hoisted(() => vi.fn(async () => undefined));
+// Folders dropped from the OS: the webview's drag-drop events (only inside Tauri)
+type DropPayload = { type: string; paths?: string[]; position: { x: number; y: number } };
+const osDrop = vi.hoisted(() => ({ tauri: false, cb: null as ((ev: { payload: DropPayload }) => void) | null }));
+vi.mock("@tauri-apps/api/core", async (orig) => ({ ...(await orig()), isTauri: () => osDrop.tauri }));
+vi.mock("@tauri-apps/api/webview", () => ({
+  getCurrentWebview: () => ({
+    onDragDropEvent: async (cb: (ev: { payload: DropPayload }) => void) => {
+      osDrop.cb = cb;
+      return () => {};
+    },
+  }),
+}));
 vi.mock("../lib/app.svelte", async (orig) => ({
   ...(await orig<typeof import("../lib/app.svelte")>()),
   jumpToPane,
@@ -33,14 +45,15 @@ vi.mock("../lib/app.svelte", async (orig) => ({
 import { flushSync } from "svelte";
 import { handleAgentStateChange, resetAgentReviews } from "../lib/agentReview.svelte";
 import type { AgentState, BlockedKind } from "../lib/agentStatus";
-import { app, forgetLocalCwd, missingFolders, notifyPaneReady, otherWindows, paneActions, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
+import { app, notifyPaneReady, openLocalIn, otherWindows, paneActions, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
 import { OSC7_HOOK } from "../lib/shell";
 import { isRtl, loadLocale } from "../lib/i18n.svelte";
 import { resetPorts } from "../lib/ports.svelte";
-import { resetHeads, resetProjectColors } from "../lib/projects.svelte";
+import { forgetLocalCwd, missingFolders, resetHeads, resetProjectColors } from "../lib/projects.svelte";
 import { recentProjects, resetProjectPins } from "../lib/projectPins.svelte";
 import { resetProjectRecipes } from "../lib/projectRecipes.svelte";
 import { settings } from "../lib/settings.svelte";
+import { toasts } from "../lib/toast.svelte";
 import Sidebar from "./Sidebar.svelte";
 
 let seq = 0;
@@ -539,15 +552,18 @@ describe("Projects", () => {
   it("Enable folder reporting types the hook into that terminal only when clicked", async () => {
     const writes: unknown[] = [];
     mockApi({ profiles_list: () => [], ssh_config_hosts: () => [], term_write: (a) => void writes.push(a) });
-    setTabs(tab("fish", [pane({ termId: "t-fish" })]), tab("busy", [agent("working", "claude-code")]), tab("new", [pane()]));
+    app.shells = [{ id: "/usr/bin/fish", name: "fish", path: "/usr/bin/fish", args: [] }];
+    const nu = tab("nu", [pane({ termId: "t-nu" })]);
+    nu.shell = "/usr/bin/nu";
+    setTabs(tab("fish", [pane({ termId: "t-fish" })]), tab("busy", [agent("working", "claude-code")]), tab("new", [pane()]), nu);
     app.tabs[1].panes[0].termId = "t-agent";
     app.activeId = "fish";
     render(Sidebar);
     await settle();
     expect(writes).toEqual([]);
     const hdr = (name: string) => [...tree().querySelectorAll<HTMLElement>("[data-header]")].find((h) => h.textContent?.includes(name))!;
-    // Not offered for a running agent (it would get the line) or a shell that has not started
-    for (const el of [hdr("busy"), within(tree()).getByRole("button", { name: /Claude Code/ }), hdr("new")]) {
+    // Not offered for a running agent (it would get the line), a shell that has not started or one the hook is not for
+    for (const el of [hdr("busy"), within(tree()).getByRole("button", { name: /Claude Code/ }), hdr("new"), hdr("nu")]) {
       await fireEvent.contextMenu(el);
       expect(within(screen.getByRole("menu")).queryByRole("menuitem", { name: "Enable folder reporting" })).toBeNull();
       await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
@@ -556,11 +572,13 @@ describe("Projects", () => {
     await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Enable folder reporting" }));
     expect(writes).toEqual([{ termId: "t-fish", data: OSC7_HOOK }]);
     // The hint's action: the terminal in view
-    await fireEvent.click(within(tree()).getByRole("button", { name: "Enable folder reporting in fish #1" }));
+    await fireEvent.click(within(tree()).getByRole("button", { name: "Enable folder reporting" }));
     expect(writes).toHaveLength(2);
-    app.activeId = "busy";
-    flushSync();
-    expect(within(tree()).queryByRole("button", { name: /^Enable folder reporting in/ })).toBeNull();
+    for (const id of ["busy", "nu"]) {
+      app.activeId = id;
+      flushSync();
+      expect(within(tree()).queryByRole("button", { name: "Enable folder reporting" })).toBeNull();
+    }
   });
 });
 
@@ -754,6 +772,18 @@ describe("Projects as workspaces", () => {
     expect(within(screen.getByRole("menu")).queryByRole("menuitem", { name: "Next waiting agent in project" })).toBeNull();
   });
 
+  it("Show in file manager passes a WSL project's distro and says why it failed", async () => {
+    const ipc = mockApi({ profiles_list: () => [], ssh_config_hosts: () => [], folder_reveal: () => Promise.reject("err.local.cwd") });
+    const own = tab("own", [pane({ localCwd: "/home/user/app" })]);
+    own.shell = "wsl:Ubuntu";
+    await show(own);
+    await fireEvent.contextMenu(header("app"));
+    await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Show in file manager" }));
+    await settle();
+    expect(ipc.argsOf("folder_reveal")).toEqual([{ path: "/home/user/app", distro: "Ubuntu" }]);
+    expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "Working folder not found" });
+  });
+
   it("a collapsed project counts its working and waiting agents; narrow, the counts are only read out", async () => {
     const own = tab("own", [agent("working"), agent("working", "codex"), agent("blocked", "gemini"), agent("done", "aider")]);
     for (const p of own.panes) p.localCwd = "/w/app";
@@ -775,11 +805,12 @@ describe("Projects as workspaces", () => {
     mockApi({ profiles_list: () => [], ssh_config_hosts: () => [], tab_window_focus: (a) => void focused.push(a.label) });
     const { recordRecentProject } = await import("../lib/projectPins.svelte");
     recordRecentProject({ path: "/w/web", name: "web" });
-    otherWindows.set("tab-1", { live: true, work: 0, waiting: 0, projects: [{ key: "\n/w/web", name: "web" }, { key: "\n/w/app", name: "app" }] });
+    otherWindows.set("tab-1", { live: true, work: 0, waiting: 0, projects: [{ key: "\n/w/web", name: "web", path: "/w/web" }, { key: "\n/w/app", name: "app" }] });
     await show(tab("own", [pane({ localCwd: "/w/app" })]));
     // app is open here: no second row
     const rows = [...tree().querySelectorAll<HTMLElement>("[data-window-project]")];
     expect(rows.map((r) => r.textContent?.replace(/\s+/g, " ").trim())).toEqual(["web in another window"]);
+    expect(rows[0].title).toBe("/w/web");
     expect(tree().querySelector("[data-inactive-project]")).toBeNull();
     await fireEvent.click(rows[0]);
     await settle();
@@ -801,9 +832,9 @@ describe("Projects as workspaces", () => {
     expect(pinned.parentElement!.className).not.toMatch(/opacity/);
     // Opening each falls back to home (TerminalPane forgets the folder)
     await fireEvent.click(tree().querySelector<HTMLElement>('[data-project-kind="pinned"]')!);
-    forgetLocalCwd(app.tabs.at(-1)!.panes[0]);
+    forgetLocalCwd(app.tabs.at(-1)!.panes[0], null);
     await fireEvent.click(tree().querySelector<HTMLElement>('[data-project-kind="recent"]')!);
-    forgetLocalCwd(app.tabs.at(-1)!.panes[0]);
+    forgetLocalCwd(app.tabs.at(-1)!.panes[0], null);
     await settle();
     expect(tree().querySelectorAll("[data-folder-missing]")).toHaveLength(2);
     expect(within(tree()).getAllByText("Folder not found")).toHaveLength(2);
@@ -811,6 +842,32 @@ describe("Projects as workspaces", () => {
     expect(pinnedProjects()).toEqual([]);
     await fireEvent.click(screen.getByRole("button", { name: "Remove old from recent" }));
     expect(recentProjects().map((p) => p.name)).not.toContain("old");
+  });
+
+  it("a folder mark is per distro and goes once the folder opens again (from the row or the palette)", async () => {
+    const { pinProject } = await import("../lib/projectPins.svelte");
+    pinProject({ path: "/home/user/app", name: "app", distro: "Ubuntu" });
+    pinProject({ path: "/home/user/app", name: "app", distro: "Debian" });
+    await show(tab("own", [pane({ localCwd: "/w/own" })]));
+    const row = (distro: string) =>
+      [...tree().querySelectorAll<HTMLElement>("[data-inactive-project]")].find((r) => r.dataset.inactiveProject === `${distro}\n/home/user/app`)!;
+    const missing = () => [...tree().querySelectorAll("[data-folder-missing]")].map((m) => m.closest("[data-inactive-project]")!.getAttribute("data-inactive-project"));
+    // Only the Ubuntu one could not be opened
+    await fireEvent.click(row("Ubuntu"));
+    forgetLocalCwd(app.tabs.at(-1)!.panes[0], "wsl:Ubuntu");
+    await settle();
+    expect(missing()).toEqual(["Ubuntu\n/home/user/app"]);
+    // Opened again, this time without falling back: the mark goes
+    await fireEvent.click(row("Ubuntu"));
+    await settle();
+    expect(missing()).toEqual([]);
+    // So it does when the palette (any openLocalIn) opens it
+    forgetLocalCwd(app.tabs.at(-1)!.panes[0], "wsl:Ubuntu");
+    await settle();
+    expect(missing()).toHaveLength(1);
+    openLocalIn("wsl:Ubuntu", "/home/user/app/");
+    await settle();
+    expect(missing()).toEqual([]);
   });
 
   it("the zoomed pane's row stays highlighted", async () => {
@@ -1108,7 +1165,76 @@ describe("Projects as workspaces", () => {
     const reviewBtn = tree().querySelector<HTMLButtonElement>("[data-review-changes]")!;
     await fireEvent.click(reviewBtn);
     await settle();
-    screen.getByRole("dialog", { name: "Changes in app" });
+    const dialog = screen.getByRole("dialog", { name: "Changes in app" });
     resetAgentReviews();
+    // The dialog host's state outlives this render: closed, it does not open again in the next test
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await settle();
+  });
+});
+
+describe("folders dropped from the OS", () => {
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    flushSync();
+  };
+  const inside = { x: 10, y: 10 };
+  const drop = (paths: string[], position = inside) => osDrop.cb!({ payload: { type: "drop", paths, position } });
+
+  const vault = app.vault;
+  beforeEach(() => {
+    osDrop.tauri = true;
+    osDrop.cb = null;
+    app.vault = "unlocked";
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      { left: 0, top: 0, right: 200, bottom: 400, width: 200, height: 400, x: 0, y: 0, toJSON: () => ({}) } as DOMRect,
+    );
+  });
+  afterEach(() => {
+    app.vault = vault;
+    osDrop.tauri = false;
+    osDrop.cb = null;
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockRestore();
+    document.querySelectorAll("dialog").forEach((d) => d.remove());
+  });
+
+  async function view() {
+    const ipc = mockApi({ profiles_list: () => [], ssh_config_hosts: () => [], local_folder_target: (a) => ({ distro: null, path: a.path, fixedDrive: false }) });
+    setTabs(tab("own", [pane({ localCwd: "/w/app" })]));
+    app.activeId = "own";
+    render(Sidebar);
+    await settle();
+    expect(osDrop.cb).not.toBeNull();
+    return ipc;
+  }
+
+  it("a drop inside the view resolves each folder once and opens a terminal there", async () => {
+    const ipc = await view();
+    drop(["/w/one", "/w/two"]);
+    await settle();
+    expect(ipc.argsOf("local_folder_target")).toEqual([{ path: "/w/one" }, { path: "/w/two" }]);
+    expect(app.tabs.slice(1).map((t) => t.panes[0].localCwd)).toEqual(["/w/one", "/w/two"]);
+  });
+
+  it("nothing happens for a drop outside the view, with a dialog open, the vault locked or the view hidden", async () => {
+    const ipc = await view();
+    drop(["/w/one"], { x: 500, y: 500 });
+    const dlg = document.body.appendChild(document.createElement("dialog"));
+    dlg.setAttribute("open", "");
+    drop(["/w/one"]);
+    dlg.remove();
+    app.vault = "locked";
+    drop(["/w/one"]);
+    app.vault = "unlocked";
+    const root = document.getElementById("projects-filter")!.closest<HTMLElement>(".flex-col")!;
+    root.style.visibility = "hidden";
+    drop(["/w/one"]);
+    await settle();
+    expect(ipc.argsOf("local_folder_target")).toEqual([]);
+    expect(app.tabs).toHaveLength(1);
+    root.style.visibility = "";
+    drop(["/w/one"]);
+    await settle();
+    expect(ipc.argsOf("local_folder_target")).toHaveLength(1);
   });
 });

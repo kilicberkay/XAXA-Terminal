@@ -671,6 +671,8 @@ export interface ShellInfo {
 export interface FolderTarget {
   distro: string | null;
   path: string;
+  /** On a fixed local drive (WSL mounts those under /mnt; not a network or removable drive) */
+  fixedDrive: boolean;
 }
 
 export type EntryKind = "file" | "dir" | "symlink" | "other";
