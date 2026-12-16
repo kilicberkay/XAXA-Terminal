@@ -54,22 +54,32 @@ fn shells(fresh: bool) -> (Vec<ShellInfo>, bool) {
     (detected, true)
 }
 
-/// The wsl.exe of a detected WSL distro `name`, or None (cached detection: no wsl.exe run on every call).
+/// The wsl.exe of a detected WSL distro `name`, or None (matched case-insensitively; refreshes once on miss
+/// so a startup `wsl -l` timeout does not break WSL git commands for the rest of the session).
 pub(crate) fn wsl_exe(name: &str) -> Option<String> {
-    shells(false)
-        .0
-        .into_iter()
-        .find(|s| s.id.strip_prefix("wsl:") == Some(name))
-        .map(|s| s.path)
+    let find = |list: Vec<ShellInfo>| {
+        list.into_iter()
+            .find(|s| {
+                s.id.strip_prefix("wsl:")
+                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
+            })
+            .map(|s| s.path)
+    };
+    let (list, detected) = shells(false);
+    find(list).or_else(|| if detected { None } else { find(shells(true).0) })
 }
 
-/// The name of a detected WSL distro, matched without case (cached detection).
+/// The name of a detected WSL distro, matched without case (refreshes once on cache miss).
 fn detected_distro(name: &str) -> Option<String> {
-    shells(false).0.into_iter().find_map(|s| {
-        s.id.strip_prefix("wsl:")
-            .filter(|n| n.eq_ignore_ascii_case(name))
-            .map(str::to_owned)
-    })
+    let find = |list: Vec<ShellInfo>| {
+        list.into_iter().find_map(|s| {
+            s.id.strip_prefix("wsl:")
+                .filter(|n| n.eq_ignore_ascii_case(name))
+                .map(str::to_owned)
+        })
+    };
+    let (list, detected) = shells(false);
+    find(list).or_else(|| if detected { None } else { find(shells(true).0) })
 }
 
 /// A shell missing from the cache (e.g. WSL distros whose `wsl -l` timed out at login) gets one fresh detection
@@ -627,21 +637,51 @@ fn start_args(
     })
 }
 
-/// bash: report the folder as OSC 7 (file://host/path) before every prompt, in the same format as the opt-in hook in
-/// src/lib/shell.ts (`%`, space and control characters percent-encoded, other bytes raw UTF-8). Constant text: only
-/// $PWD/$HOSTNAME are read, at prompt time. The exit status is saved before the function is (re)defined and returned
-/// from it, so later PROMPT_COMMAND parts and PS1 still see the user's `$?`. The name matches shell.ts, which then
-/// skips adding a second hook.
-const BASH_OSC7: &str = r#"__xaxa_s=$?; __xaxa_osc7(){ local r=${__xaxa_s-$?} p=$PWD o= c; unset __xaxa_s; while [ -n "$p" ]; do c=${p:0:1}; p=${p:1}; case $c in %|' '|[[:cntrl:]]) printf -v c '%%%02X' "'$c";; esac; o=$o$c; done; printf '\033]7;file://%s%s\007' "$HOSTNAME" "$o"; return $r; }; __xaxa_osc7"#;
+/// bash: report the folder as OSC 7 (file://host/path) and prompt start as OSC 133;A before every prompt,
+/// in the same format as the opt-in hook in src/lib/shell.ts (`%`, space and control characters percent-encoded,
+/// other bytes raw UTF-8). Safe under `set -u` (`nounset`). The exit status is saved before the function is
+/// (re)defined and returned from it, so later PROMPT_COMMAND parts and PS1 still see the user's `$?`.
+const BASH_OSC7: &str = r#"__xaxa_s=$?; __xaxa_osc7(){ local r=${__xaxa_s-$?} p=$PWD o= c; unset __xaxa_s; while [ -n "$p" ]; do c=${p:0:1}; p=${p:1}; case $c in %|' '|[[:cntrl:]]) printf -v c '%%%02X' "'$c";; esac; o=$o$c; done; printf '\033]7;file://%s%s\007\033]133;A\007' "${HOSTNAME:-}" "$o"; return $r; }; __xaxa_osc7"#;
 
-/// cmd.exe: OSC 9;9 (Windows Terminal's folder report) with the current folder, then the default `$P$G` prompt.
-const CMD_PROMPT: &str = r"$e]9;9;$P$e\$P$G";
+/// cmd.exe: OSC 9;9 (Windows Terminal's folder report) + OSC 133;A with the current folder, then `$P$G`.
+const CMD_PROMPT: &str = r"$e]9;9;$P$e\$e]133;A$e\$P$G";
 
-/// Fedora/RHEL /etc/bashrc adds this window title hook (its text verbatim) only when PROMPT_COMMAND is empty, so the
-/// injected hook would switch it off; Linux bash then gets it from here. Distros that set the title in PS1 (Debian,
-/// Ubuntu) print theirs right after it, so theirs still wins.
-const BASH_TITLE: &str =
-    r#"printf "\033]0;%s@%s:%s\007" "${USER}" "${HOSTNAME%%.*}" "${PWD/#$HOME/\~}""#;
+/// Fedora/RHEL /etc/bashrc adds this window title hook only when PROMPT_COMMAND is empty, so the injected hook
+/// would switch it off; Linux bash then gets it from here. Safe under `set -u` even when HOSTNAME is unset.
+const BASH_TITLE: &str = r#"__xaxa_h="${HOSTNAME:-}"; printf "\033]0;%s@%s:%s\007" "${USER:-}" "${__xaxa_h%%.*}" "${PWD/#${HOME:-}/\~}"; unset __xaxa_h"#;
+
+/// Ensures `WSLENV` forwards `PROMPT_COMMAND` from Windows into WSL without path translation (`/u`).
+/// An existing `PROMPT_COMMAND/w` (WSL→Win only) or `PROMPT_COMMAND/p` (path-mangled) entry is replaced/upgraded.
+fn merge_wslenv_prompt_command(existing: Option<String>) -> String {
+    let Some(w) = existing else {
+        return "PROMPT_COMMAND/u".into();
+    };
+    if w.is_empty() {
+        return "PROMPT_COMMAND/u".into();
+    }
+    let mut has_ok = false;
+    let mut parts: Vec<String> = Vec::new();
+    for entry in w.split(':').filter(|e| !e.is_empty()) {
+        if let Some(flags) = entry.strip_prefix("PROMPT_COMMAND/") {
+            // /u forwards Win->WSL; reject /p and /l which mangle the bash script as a path.
+            if flags.contains('u') && !flags.contains('p') && !flags.contains('l') {
+                has_ok = true;
+                parts.push(entry.to_owned());
+            }
+            // Otherwise drop incompatible PROMPT_COMMAND flags and replace with /u below.
+        } else if entry == "PROMPT_COMMAND" {
+            // Bare PROMPT_COMMAND forwards both ways unmodified.
+            has_ok = true;
+            parts.push(entry.to_owned());
+        } else {
+            parts.push(entry.to_owned());
+        }
+    }
+    if !has_ok {
+        parts.push("PROMPT_COMMAND/u".into());
+    }
+    parts.join(":")
+}
 
 /// Environment that makes the shell report its folder at every prompt, without touching user files. `parent` reads the
 /// environment the shell would inherit. A ~/.bashrc that assigns PROMPT_COMMAND (instead of extending it) drops the hook.
@@ -658,16 +698,7 @@ fn cwd_report_env(
     // wsl.exe passes Windows variables listed in WSLENV (`:`-separated, case-sensitive names) into the distro;
     // `/u`: only from Windows into WSL, unchanged (no path translation).
     if shell.id.starts_with("wsl:") || shell.name.eq_ignore_ascii_case("wsl") {
-        let wslenv = match parent("WSLENV") {
-            Some(w)
-                if w.split(':')
-                    .any(|e| e.split('/').next() == Some("PROMPT_COMMAND")) =>
-            {
-                w
-            }
-            Some(w) if !w.is_empty() => format!("{w}:PROMPT_COMMAND/u"),
-            _ => "PROMPT_COMMAND/u".into(),
-        };
+        let wslenv = merge_wslenv_prompt_command(parent("WSLENV"));
         return vec![("PROMPT_COMMAND", prompt_command(true)), ("WSLENV", wslenv)];
     }
     match shell.name.as_str() {
@@ -676,10 +707,163 @@ fn cwd_report_env(
         n if n.eq_ignore_ascii_case("cmd") && parent("PROMPT").is_none() => {
             vec![("PROMPT", CMD_PROMPT.into())]
         }
-        // fish 4 reports OSC 7 by itself, fish < 4 only in a few terminals (the Projects view offers the hook);
-        // zsh and pwsh have no environment-only prompt hook.
+        // fish 4 reports OSC 7 by itself; zsh/fish/pwsh shell integration is applied in `apply_shell_integration`.
         _ => Vec::new(),
     }
+}
+
+/// Creates a small owner-only wrapper directory for zsh (`ZDOTDIR`) that delegates to the user's real rc files
+/// and registers a `precmd`/`preexec` hook emitting OSC 7 + OSC 133;A/C.
+#[cfg(unix)]
+fn zsh_integration_dir() -> Option<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+    let uid = unsafe { libc::geteuid() };
+    let dir = std::env::temp_dir().join(format!("xaxa-zsh-init-{uid}"));
+    if !dir.is_dir() {
+        let _ = std::fs::DirBuilder::new().mode(0o700).create(&dir);
+    }
+    let meta = std::fs::symlink_metadata(&dir).ok()?;
+    // Verify directory is not a symlink, owned by current euid, and not group/world writable/accessible.
+    if !meta.is_dir()
+        || meta.file_type().is_symlink()
+        || meta.uid() != uid
+        || (meta.mode() & 0o077) != 0
+    {
+        return None;
+    }
+    let zshenv = r#"__xaxa_orig_zdotdir="${__XAXA_ORIG_ZDOTDIR:-$HOME}"
+if [ -r "$__xaxa_orig_zdotdir/.zshenv" ]; then
+  ZDOTDIR="$__xaxa_orig_zdotdir" builtin source "$__xaxa_orig_zdotdir/.zshenv"
+fi
+"#;
+    let zprofile = r#"__xaxa_orig_zdotdir="${__XAXA_ORIG_ZDOTDIR:-$HOME}"
+if [ -r "$__xaxa_orig_zdotdir/.zprofile" ]; then
+  ZDOTDIR="$__xaxa_orig_zdotdir" builtin source "$__xaxa_orig_zdotdir/.zprofile"
+fi
+"#;
+    let zshrc = r#"__xaxa_orig_zdotdir="${__XAXA_ORIG_ZDOTDIR:-$HOME}"
+ZDOTDIR="$__xaxa_orig_zdotdir"
+unset __XAXA_ORIG_ZDOTDIR
+if [ -r "$ZDOTDIR/.zshrc" ]; then
+  builtin source "$ZDOTDIR/.zshrc"
+fi
+autoload -Uz add-zsh-hook 2>/dev/null
+__xaxa_osc7_precmd() {
+  local r=$?
+  emulate -L zsh
+  local p=$PWD o= c
+  while [ -n "$p" ]; do
+    c=${p[1]}
+    p=${p[2,-1]}
+    case $c in
+      %|' '|[[:cntrl:]]) printf -v c '%%%02X' "'$c" ;;
+    esac
+    o=$o$c
+  done
+  printf '\033]7;file://%s%s\007\033]133;A\007' "${HOST:-}" "$o"
+  return $r
+}
+__xaxa_osc133_preexec() {
+  printf '\033]133;C\007'
+}
+add-zsh-hook precmd __xaxa_osc7_precmd 2>/dev/null
+add-zsh-hook preexec __xaxa_osc133_preexec 2>/dev/null
+"#;
+    let zlogin = r#"__xaxa_orig_zdotdir="${__XAXA_ORIG_ZDOTDIR:-$HOME}"
+if [ -r "$__xaxa_orig_zdotdir/.zlogin" ]; then
+  ZDOTDIR="$__xaxa_orig_zdotdir" builtin source "$__xaxa_orig_zdotdir/.zlogin"
+fi
+"#;
+    for (name, body) in [
+        (".zshenv", zshenv),
+        (".zprofile", zprofile),
+        (".zshrc", zshrc),
+        (".zlogin", zlogin),
+    ] {
+        let p = dir.join(name);
+        if let Ok(fm) = std::fs::symlink_metadata(&p)
+            && (fm.file_type().is_symlink() || fm.uid() != uid)
+        {
+            return None;
+        }
+        if std::fs::read_to_string(&p).ok().as_deref() != Some(body) {
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&p)
+                .ok()?;
+            std::io::Write::write_all(&mut f, body.as_bytes()).ok()?;
+        }
+    }
+    Some(dir)
+}
+
+/// Applies non-env-only shell integration (zsh ZDOTDIR wrapper, PowerShell prompt wrapper) without touching user files.
+fn apply_shell_integration(shell: &ShellInfo, cmd: &mut CommandBuilder) {
+    #[cfg(unix)]
+    if shell.name == "zsh"
+        && let Some(dir) = zsh_integration_dir()
+    {
+        if let Some(orig) = cmd
+            .get_env("ZDOTDIR")
+            .and_then(|v| v.to_str())
+            .map(str::to_owned)
+        {
+            cmd.env("__XAXA_ORIG_ZDOTDIR", orig);
+        }
+        cmd.env("ZDOTDIR", dir);
+    }
+    #[cfg(windows)]
+    if (shell.name.eq_ignore_ascii_case("pwsh") || shell.name.eq_ignore_ascii_case("powershell"))
+        && shell.args.is_empty()
+    {
+        // Invokes the user's original prompt FIRST so $? / $LASTEXITCODE stay intact for Starship/Oh My Posh,
+        // and only emits OSC 9;9 when on a FileSystem provider (never HKLM:\ or Env:\).
+        let hook = r#"if (-not (Get-Variable -Name __xaxa_orig_prompt -Scope Global -ErrorAction SilentlyContinue)) { $global:__xaxa_orig_prompt = $function:prompt; function global:prompt { $out = if ($global:__xaxa_orig_prompt) { & $global:__xaxa_orig_prompt } else { "PS $($executionContext.SessionState.Path.CurrentLocation)$('>' * ($nestedPromptLevel + 1)) " }; $e=[char]27; $loc=Get-Location; if ($loc.Provider.Name -eq 'FileSystem') { [Console]::Write("$e]9;9;$($loc.ProviderPath)$e\") }; [Console]::Write("$e]133;A$e\"); $out } }"#;
+        cmd.args(["-NoExit", "-Command", hook]);
+    }
+}
+
+/// OS-level CWD fallback for local terminals whose shell has not reported OSC 7 / OSC 9;9 yet.
+/// On Linux reads `/proc/<pid>/cwd` directly (zero external binaries spawned).
+#[tauri::command]
+pub async fn local_term_cwd(
+    terms: tauri::State<'_, Terminals>,
+    term_ids: Vec<String>,
+) -> CmdResult<std::collections::HashMap<String, String>> {
+    let pairs: Vec<(String, u32)> = term_ids
+        .into_iter()
+        .take(64)
+        .filter_map(|id| terms.pid(&id).map(|pid| (id, pid)))
+        .collect();
+    if pairs.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    tokio::task::spawn_blocking(move || read_term_cwds(&pairs))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn read_term_cwds(pairs: &[(String, u32)]) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    for (term_id, pid) in pairs {
+        if let Ok(path) = std::fs::read_link(format!("/proc/{pid}/cwd"))
+            && let Some(s) = path.to_str()
+            && s.starts_with('/')
+        {
+            out.insert(term_id.clone(), s.to_owned());
+        }
+    }
+    out
+}
+
+#[cfg(not(target_os = "linux"))]
+fn read_term_cwds(_pairs: &[(String, u32)]) -> std::collections::HashMap<String, String> {
+    std::collections::HashMap::new()
 }
 
 #[tauri::command]
@@ -751,11 +935,12 @@ fn local_open_sync<R: Runtime>(
     cmd.cwd(&cwd);
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
-    // Folder reporting through the environment
+    // Folder reporting through the environment and safe shell-integration wrappers
     let parent = |k: &str| cmd.get_env(k)?.to_str().map(str::to_owned);
     for (k, v) in cwd_report_env(&shell, parent) {
         cmd.env(k, v);
     }
+    apply_shell_integration(&shell, &mut cmd);
 
     let mut child = pair
         .slave
@@ -1067,7 +1252,7 @@ mod tests {
         let cmd = shell(r"C:\Windows\System32\cmd.exe", "cmd");
         assert_eq!(
             cwd_report_env(&cmd, none),
-            vec![("PROMPT", r"$e]9;9;$P$e\$P$G".to_string())]
+            vec![("PROMPT", CMD_PROMPT.to_string())]
         );
         // The user's own prompt wins.
         assert!(cwd_report_env(&cmd, env(&[("PROMPT", "$N$G")])).is_empty());
@@ -1095,6 +1280,11 @@ mod tests {
         assert_eq!(
             wsl_env(&distro, Some("PROMPT_COMMAND:FOO")),
             with_wslenv("PROMPT_COMMAND:FOO")
+        );
+        // Incompatible WSLENV flags (/w = WSL->Win only, /p = path translation) are upgraded to /u.
+        assert_eq!(
+            wsl_env(&distro, Some("PROMPT_COMMAND/w:FOO")),
+            with_wslenv("FOO:PROMPT_COMMAND/u")
         );
         // Plain wsl.exe (default distro) gets the same.
         assert_eq!(
@@ -1135,7 +1325,7 @@ mod tests {
             .output()
             .unwrap();
         let expected = format!(
-            "\x1b]7;file://host.example{}/a%20b%25c%1B\u{fc}\x07 7\n",
+            "\x1b]7;file://host.example{}/a%20b%25c%1B\u{fc}\x07\x1b]133;A\x07 7\n",
             dir.path().display()
         );
         assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
@@ -1160,6 +1350,62 @@ mod tests {
             String::from_utf8_lossy(&out.stdout),
             "\x1b]0;deploy@host:~/a b%c\u{1b}\u{fc}\x07"
         );
+
+        // Both hooks must succeed under `set -u` even when HOSTNAME/USER/HOME are unset
+        let strict = std::process::Command::new(bash)
+            .args(["--norc", "--noprofile", "-u", "-c"])
+            .arg(r#"cd "$1" || exit; eval "$PROMPT_COMMAND""#)
+            .arg("bash")
+            .arg(&sub)
+            .env("PROMPT_COMMAND", format!("{BASH_OSC7}\n{BASH_TITLE}"))
+            .env_remove("HOSTNAME")
+            .env_remove("USER")
+            .env_remove("HOME")
+            .output()
+            .unwrap();
+        assert!(
+            strict.status.success(),
+            "set -u failed: {}",
+            String::from_utf8_lossy(&strict.stderr)
+        );
+    }
+
+    #[test]
+    fn merge_wslenv_and_zsh_integration() {
+        assert_eq!(merge_wslenv_prompt_command(None), "PROMPT_COMMAND/u");
+        assert_eq!(
+            merge_wslenv_prompt_command(Some("".into())),
+            "PROMPT_COMMAND/u"
+        );
+        assert_eq!(
+            merge_wslenv_prompt_command(Some("FOO/u:PROMPT_COMMAND/w:BAR/p".into())),
+            "FOO/u:BAR/p:PROMPT_COMMAND/u"
+        );
+        assert_eq!(
+            merge_wslenv_prompt_command(Some("PROMPT_COMMAND/p:PROMPT_COMMAND/l".into())),
+            "PROMPT_COMMAND/u"
+        );
+        assert_eq!(
+            merge_wslenv_prompt_command(Some("FOO:PROMPT_COMMAND/uw".into())),
+            "FOO:PROMPT_COMMAND/uw"
+        );
+        assert_eq!(
+            merge_wslenv_prompt_command(Some("PROMPT_COMMAND".into())),
+            "PROMPT_COMMAND"
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let dir = zsh_integration_dir().expect("zsh integration dir");
+            let meta = std::fs::symlink_metadata(&dir).unwrap();
+            assert_eq!(meta.mode() & 0o777, 0o700);
+            let zshrc = std::fs::read_to_string(dir.join(".zshrc")).unwrap();
+            assert!(zshrc.contains("emulate -L zsh"));
+            assert!(zshrc.contains("__xaxa_osc7_precmd"));
+            // Idempotent second call
+            assert_eq!(zsh_integration_dir().as_deref(), Some(dir.as_path()));
+        }
     }
 
     #[tokio::test]

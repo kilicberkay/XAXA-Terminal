@@ -256,5 +256,13 @@
   "sidebar.restoreRecipeLayoutOnly": "Открыть только раскладку",
   "sidebar.restoreRecipeRun": "Восстановить и выполнить",
   "sidebar.focusOtherWindow": "Переключиться на окно с ожидающим агентом",
-  "sidebar.openPort": "Открыть http://localhost:{port}"
+  "sidebar.openPort": "Открыть http://localhost:{port}",
+  "sidebar.peekOutput": "Предпросмотр вывода",
+  "sidebar.restartPane": "Перезапустить терминал",
+  "sidebar.moreActions": "Ещё действия",
+  "sidebar.sharedWorktreeWarn": "{count} активных агента используют одну рабочую копию — используйте отдельный worktree",
+  "sidebar.exited": "Завершён",
+  "sidebar.clearRecent": "Очистить",
+  "sidebar.clearFilter": "Сбросить фильтр",
+  "sidebar.clearAgentStatus": "Сбросить статус"
 }

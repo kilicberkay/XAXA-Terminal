@@ -229,5 +229,13 @@
   "sidebar.restoreRecipeLayoutOnly": "仅打开布局",
   "sidebar.restoreRecipeRun": "恢复并运行",
   "sidebar.focusOtherWindow": "切换到有等待中代理的窗口",
-  "sidebar.openPort": "打开 http://localhost:{port}"
+  "sidebar.openPort": "打开 http://localhost:{port}",
+  "sidebar.peekOutput": "预览输出",
+  "sidebar.restartPane": "重启终端",
+  "sidebar.moreActions": "更多操作",
+  "sidebar.sharedWorktreeWarn": "{count} 个活跃代理共用此工作目录 — 建议使用独立工作树",
+  "sidebar.exited": "已退出",
+  "sidebar.clearRecent": "清除",
+  "sidebar.clearFilter": "清除筛选",
+  "sidebar.clearAgentStatus": "清除状态"
 }

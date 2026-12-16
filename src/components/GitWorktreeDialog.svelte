@@ -1,13 +1,15 @@
 <script lang="ts" module>
-  import type { GitWorktree } from "../lib/api";
+  import type { GitBranch, GitWorktree } from "../lib/api";
   import { app } from "../lib/app.svelte";
   import { settings } from "../lib/settings.svelte";
 
-  export type WorktreeLaunch = "terminal" | "claude" | "codex";
+  export type WorktreeLaunch = "terminal" | "claude" | "codex" | "antigravity" | "gemini" | "custom";
 
-  /** Suggests the next free `agent/task-N` branch name that does not collide with existing worktrees */
-  export function suggestBranchName(worktrees: readonly GitWorktree[]): string {
-    const used = new Set(worktrees.map((w) => w.branch).filter((b): b is string => !!b));
+  /** Suggests the next free `agent/task-N` branch name that does not collide with active worktrees or local branches */
+  export function suggestBranchName(worktrees: readonly GitWorktree[], branches: readonly GitBranch[] = []): string {
+    const used = new Set<string>();
+    for (const w of worktrees) if (w.branch) used.add(w.branch);
+    for (const b of branches) if (b.name) used.add(b.name);
     let n = 1;
     while (used.has(`agent/task-${n}`)) n++;
     return `agent/task-${n}`;
@@ -18,15 +20,30 @@
     const clean = text.replace(/[\r\n\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
     const resolved = shell ?? (settings.defaultShell || app.shells[0]?.id || "");
     const id = resolved.toLowerCase();
-    if (id.includes("cmd")) return `"${clean.replaceAll('"', "'").replaceAll("%", "%%")}"`;
-    if (id.includes("pwsh") || id.includes("powershell")) return `'${clean.replaceAll("'", "''")}'`;
+    if (/(?:^|[\\/])cmd(?:\.exe)?$/.test(id)) return `"${clean.replaceAll('"', "'").replaceAll("%", "%%")}"`;
+    if (/(?:^|[\\/])(?:pwsh|powershell)(?:\.exe)?$/.test(id)) return `'${clean.replaceAll("'", "''")}'`;
     return `'${clean.replaceAll("'", "'\\''")}'`;
   }
 
   /** Builds the shell command to launch the selected agent (with optional initial prompt); undefined for a plain terminal */
-  export function buildAgentCommand(launch: WorktreeLaunch, prompt: string, shell: string | null): string | undefined {
+  export function buildAgentCommand(
+    launch: WorktreeLaunch,
+    prompt: string,
+    shell: string | null,
+    customCommand = "",
+  ): string | undefined {
     if (launch === "terminal") return undefined;
-    const bin = launch === "claude" ? "claude" : "codex";
+    const bin =
+      launch === "claude"
+        ? "claude"
+        : launch === "codex"
+          ? "codex"
+          : launch === "antigravity"
+            ? "agy"
+            : launch === "gemini"
+              ? "gemini"
+              : customCommand.trim();
+    if (!bin) return undefined;
     const trimmed = prompt.trim();
     return trimmed ? `${bin} ${shellQuoteArg(trimmed, shell)}` : bin;
   }
@@ -35,12 +52,14 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api } from "../lib/api";
+  import { openGitWorktreeRemove } from "./GitDialogs.svelte";
   import { openLocalIn, openTerminalIn } from "../lib/app.svelte";
   import { t } from "../lib/i18n.svelte";
   import { errorText } from "../lib/toast.svelte";
+  import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
-  /** New branch in a new worktree next to the repository; on success a new tab opens there (optionally launching an agent) */
+  /** New branch (or existing branch) in a new worktree next to the repository; opens a new tab there */
   let {
     root,
     distro,
@@ -52,30 +71,53 @@
 
   const uid = $props.id();
   let open = $state(true);
+  let useExisting = $state(false);
   let branch = $state(suggestBranchName([]));
   let branchEdited = false;
   // svelte-ignore state_referenced_locally
   let base = $state(start);
   let launch = $state<WorktreeLaunch>("terminal");
+  let customCommand = $state("");
   let initialPrompt = $state("");
   let busy = $state(false);
   let error = $state("");
   let worktrees = $state<GitWorktree[]>([]);
+  let branches = $state<GitBranch[]>([]);
+
+  const checkedOutBranches = $derived(new Set(worktrees.map((w) => w.branch).filter((b): b is string => !!b)));
+  const availableExistingBranches = $derived(branches.filter((b) => !checkedOutBranches.has(b.name)));
+  const mainRepoName = $derived(worktrees[0]?.path.split(/[\\/]/).filter(Boolean).at(-1) || name);
 
   const LAUNCH_OPTIONS: { id: WorktreeLaunch; label: string }[] = [
     { id: "terminal", label: "git.launchTerminal" },
     { id: "claude", label: "git.launchClaude" },
     { id: "codex", label: "git.launchCodex" },
+    { id: "antigravity", label: "git.launchAntigravity" },
+    { id: "gemini", label: "git.launchGemini" },
+    { id: "custom", label: "git.launchCustom" },
   ];
 
-  onMount(() => {
+  function refreshWorktrees(): void {
     api.gitWorktrees(root, distro).then(
       (w) => {
         worktrees = w ?? [];
-        if (!branchEdited) branch = suggestBranchName(worktrees);
+        if (!branchEdited && !useExisting) branch = suggestBranchName(worktrees, branches);
       },
       () => {},
     );
+    if (typeof api.gitBranches === "function") {
+      api.gitBranches(root, distro).then(
+        (b) => {
+          branches = b ?? [];
+          if (!branchEdited && !useExisting) branch = suggestBranchName(worktrees, branches);
+        },
+        () => {},
+      );
+    }
+  }
+
+  onMount(() => {
+    refreshWorktrees();
   });
 
   async function create(e: SubmitEvent): Promise<void> {
@@ -84,9 +126,9 @@
     busy = true;
     error = "";
     try {
-      const dir = await api.gitWorktreeAdd(root, distro, branch.trim(), base.trim() || null);
+      const dir = await api.gitWorktreeAdd(root, distro, branch.trim(), useExisting ? null : base.trim() || null, useExisting || undefined);
       open = false;
-      const command = buildAgentCommand(launch, initialPrompt, shell);
+      const command = buildAgentCommand(launch, initialPrompt, shell, customCommand);
       if (command) openTerminalIn(undefined, shell, dir, { command });
       else openLocalIn(shell, dir);
     } catch (err) {
@@ -95,29 +137,85 @@
       busy = false;
     }
   }
+
+  function openExistingWorktree(path: string): void {
+    open = false;
+    const command = buildAgentCommand(launch, initialPrompt, shell, customCommand);
+    if (command) openTerminalIn(undefined, shell, path, { command });
+    else openLocalIn(shell, path);
+  }
+
+  function removeExistingWorktree(w: GitWorktree): void {
+    const wtName = w.path.split(/[\\/]/).filter(Boolean).at(-1) ?? w.path;
+    open = false;
+    openGitWorktreeRemove({ root: w.path, distro, shell, name: wtName, branch: w.branch ?? w.sha ?? "" });
+  }
 </script>
 
 <Modal bind:open title={t("git.newWorktreeTitle")} {onclose}>
   <form id="{uid}-form" class="space-y-4" onsubmit={create} novalidate>
+    {#if availableExistingBranches.length > 0}
+      <div class="segmented w-full text-xs">
+        <button
+          type="button"
+          class="segment flex-1"
+          aria-pressed={!useExisting}
+          onclick={() => {
+            useExisting = false;
+            if (!branchEdited) branch = suggestBranchName(worktrees, branches);
+          }}
+        >
+          {t("git.branchName")}
+        </button>
+        <button
+          type="button"
+          class="segment flex-1"
+          aria-pressed={useExisting}
+          onclick={() => {
+            useExisting = true;
+            branch = availableExistingBranches[0]?.name ?? "";
+          }}
+        >
+          {t("git.existingBranch")}
+        </button>
+      </div>
+    {/if}
     <div>
-      <label class="label" for="{uid}-branch">{t("git.branchName")}</label>
-      <input
-        id="{uid}-branch"
-        class="field font-mono"
-        dir="ltr"
-        bind:value={branch}
-        oninput={() => (branchEdited = true)}
-        spellcheck="false"
-        autocomplete="off"
-        aria-invalid={!!error}
-        aria-describedby={error ? `${uid}-err` : `${uid}-where`}
-      />
+      <label class="label" for="{uid}-branch">{useExisting ? t("git.existingBranch") : t("git.branchName")}</label>
+      {#if useExisting}
+        <select
+          id="{uid}-branch"
+          class="field font-mono"
+          dir="ltr"
+          bind:value={branch}
+          aria-invalid={!!error}
+          aria-describedby={error ? `${uid}-err` : undefined}
+        >
+          {#each availableExistingBranches as b (b.name)}
+            <option value={b.name}>{b.name}</option>
+          {/each}
+        </select>
+      {:else}
+        <input
+          id="{uid}-branch"
+          class="field font-mono"
+          dir="ltr"
+          bind:value={branch}
+          oninput={() => (branchEdited = true)}
+          spellcheck="false"
+          autocomplete="off"
+          aria-invalid={!!error}
+          aria-describedby={error ? `${uid}-err` : `${uid}-where`}
+        />
+      {/if}
       {#if error}<p id="{uid}-err" class="field-error" role="alert">{error}</p>{/if}
     </div>
-    <div>
-      <label class="label" for="{uid}-base">{t("git.base")}</label>
-      <input id="{uid}-base" class="field font-mono" dir="ltr" bind:value={base} spellcheck="false" autocomplete="off" />
-    </div>
+    {#if !useExisting}
+      <div>
+        <label class="label" for="{uid}-base">{t("git.base")}</label>
+        <input id="{uid}-base" class="field font-mono" dir="ltr" bind:value={base} spellcheck="false" autocomplete="off" />
+      </div>
+    {/if}
     <fieldset>
       <legend class="label">{t("git.launchInWorktree")}</legend>
       <div class="grid grid-cols-3 gap-1.5">
@@ -139,6 +237,20 @@
         {/each}
       </div>
     </fieldset>
+    {#if launch === "custom"}
+      <div>
+        <label class="label" for="{uid}-custom">{t("git.customCommand")}</label>
+        <input
+          id="{uid}-custom"
+          class="field font-mono"
+          dir="ltr"
+          bind:value={customCommand}
+          placeholder="aider --model …"
+          spellcheck="false"
+          autocomplete="off"
+        />
+      </div>
+    {/if}
     {#if launch !== "terminal"}
       <div>
         <label class="label" for="{uid}-prompt">{t("git.initialPrompt")}</label>
@@ -151,15 +263,34 @@
         />
       </div>
     {/if}
-    <p id="{uid}-where" class="text-xs text-muted">{t("git.worktreeWhere", { folder: `${name}-worktrees` })}</p>
+    <p id="{uid}-where" class="text-xs text-muted">{t("git.worktreeWhere", { folder: `${mainRepoName}-worktrees` })}</p>
     {#if worktrees.length > 1}
       <div>
         <h3 class="eyebrow mb-1">{t("git.worktrees")}</h3>
-        <ul class="space-y-0.5 text-xs">
-          {#each worktrees as w (w.path)}
-            <li class="flex gap-2 font-mono" dir="ltr">
-              <span class="min-w-0 truncate text-fg-2" title={w.path}>{w.path}</span>
-              <span class="shrink-0 text-muted">{w.branch ?? w.sha ?? ""}</span>
+        <ul class="space-y-1 text-xs">
+          {#each worktrees as w, i (w.path)}
+            <li class="flex items-center gap-1.5 font-mono">
+              <button
+                type="button"
+                class="flex min-w-0 flex-1 items-center gap-2 rounded px-1.5 py-0.5 text-start hover:bg-wash focus-visible:-outline-offset-2"
+                title={w.path}
+                onclick={() => openExistingWorktree(w.path)}
+              >
+                <span dir="ltr" class="min-w-0 flex-1 truncate text-fg-2">{w.path}</span>
+                <span dir="ltr" class="shrink-0 text-muted">{w.branch ?? w.sha ?? ""}</span>
+              </button>
+              {#if i > 0}
+                <button
+                  type="button"
+                  class="btn-icon h-6 w-6 shrink-0 hover:text-danger focus-visible:-outline-offset-2"
+                  title={`${t("git.remove")}: ${w.branch ?? w.path}`}
+                  aria-label={`${t("git.remove")}: ${w.branch ?? w.path}`}
+                  disabled={busy}
+                  onclick={() => removeExistingWorktree(w)}
+                >
+                  <Icon name="trash" size={12} />
+                </button>
+              {/if}
             </li>
           {/each}
         </ul>
@@ -168,6 +299,13 @@
   </form>
   {#snippet footer()}
     <button type="button" class="btn" onclick={() => (open = false)}>{t("common.cancel")}</button>
-    <button type="submit" form="{uid}-form" class="btn btn-primary" disabled={busy || !branch.trim()}>{t("git.create")}</button>
+    <button
+      type="submit"
+      form="{uid}-form"
+      class="btn btn-primary"
+      disabled={busy || !branch.trim() || (launch === "custom" && !customCommand.trim())}
+    >
+      {t("git.create")}
+    </button>
   {/snippet}
 </Modal>

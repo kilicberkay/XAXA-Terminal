@@ -106,4 +106,41 @@ describe("ports polling", () => {
     expect(spy).toHaveBeenCalledTimes(2);
     cleanup();
   });
+
+  it("never polls localListeningPorts when localPortsSupported returns false, and coalesces in-flight polls", async () => {
+    const supportedSpy = vi.spyOn(api, "localPortsSupported").mockResolvedValue(false);
+    const listenSpy = vi.spyOn(api, "localListeningPorts").mockResolvedValue({ t1: [3000] });
+    setPortTermIds(["t1"]);
+    const cleanup1 = $effect.root(() => {
+      $effect(() => void panePorts("t1"));
+    });
+    await settle();
+    expect(supportedSpy).toHaveBeenCalledTimes(1);
+    expect(listenSpy).not.toHaveBeenCalled();
+    setPortTermIds(["t1", "t2"]);
+    await settle();
+    expect(listenSpy).not.toHaveBeenCalled();
+    cleanup1();
+
+    // Coalescing in-flight poll when tracked term IDs change mid-flight
+    resetPorts();
+    supportedSpy.mockResolvedValue(true);
+    let resolveFirst!: (v: Record<string, number[]>) => void;
+    listenSpy
+      .mockImplementationOnce(() => new Promise((r) => (resolveFirst = r)))
+      .mockResolvedValueOnce({ t1: [3000], t2: [5173] });
+    setPortTermIds(["t1"]);
+    const cleanup2 = $effect.root(() => {
+      $effect(() => void panePorts("t1"));
+    });
+    await settle();
+    expect(listenSpy).toHaveBeenCalledTimes(1);
+    setPortTermIds(["t1", "t2"]);
+    setPortTermIds(["t1", "t2", "t3"]);
+    resolveFirst({ t1: [3000] });
+    await settle();
+    expect(listenSpy).toHaveBeenCalledTimes(2);
+    expect(listenSpy).toHaveBeenLastCalledWith(["t1", "t2", "t3"]);
+    cleanup2();
+  });
 });

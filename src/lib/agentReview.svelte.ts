@@ -2,8 +2,8 @@
 // and computes the delta (+insertions -deletions, files changed) when it finishes (done / blocked).
 import type { AgentState } from "./agentStatus";
 import { api, type GitFileStat, type GitSnapshot } from "./api";
-import { app, isLocalPane, onAgentForget, onAgentTransition, paneShell, type Pane } from "./app.svelte";
-import { shellDistro } from "./projects.svelte";
+import { app, effectivePaneShell, isLocalPane, onAgentForget, onAgentTransition, onPaneMoved, type Pane } from "./app.svelte";
+import { projectKey, shellDistro } from "./projects.svelte";
 import { isPlainWsl } from "./shell";
 
 export interface AgentReviewDelta {
@@ -13,6 +13,10 @@ export interface AgentReviewDelta {
   insertions: number;
   deletions: number;
   files: number;
+  /** Commit the review diffs against when the agent moved HEAD; null: HEAD */
+  base: string | null;
+  /** Files the agent changed, as computeReviewDelta lists them */
+  paths: string[];
   capturedAt: number;
 }
 
@@ -23,12 +27,22 @@ interface Baseline {
 }
 
 const baselines = new Map<string, Baseline>();
+const EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const pendingBaselines = new Map<string, Promise<void>>();
+const migratedTo = new Map<string, string>();
 const deltas = new Map<string, AgentReviewDelta>();
 const seq = new Map<string, number>();
 const version = $state({ n: 0 });
 
 const bump = (): void => {
   version.n++;
+};
+
+const resolvePaneId = (id: string): string => {
+  let cur = id;
+  let hops = 0;
+  while (migratedTo.has(cur) && hops++ < 16) cur = migratedTo.get(cur)!;
+  return cur;
 };
 
 const nextGen = (paneId: string): number => {
@@ -42,52 +56,61 @@ export function computeReviewDelta(
   before: GitSnapshot,
   after: GitSnapshot,
   committedDiff?: readonly GitFileStat[] | null,
-): { insertions: number; deletions: number; files: number } {
+): { insertions: number; deletions: number; files: number; paths: string[] } {
   const beforeUntracked = new Set(before.untracked);
-  let newUntracked = 0;
-  for (const u of after.untracked) {
-    if (!beforeUntracked.has(u)) newUntracked++;
-  }
-
-  // If HEAD moved (the agent made one or more commits) and we have the numstat from baseline HEAD to working tree:
-  if (before.head && after.head && before.head !== after.head && committedDiff) {
-    const beforeMap = new Map(before.files.map((f) => [f.path, f]));
-    let insertions = 0;
-    let deletions = 0;
-    let files = newUntracked;
-    for (const cur of committedDiff) {
-      const prev = beforeMap.get(cur.path);
-      if (!prev) {
-        files++;
-        insertions += cur.insertions;
-        deletions += cur.deletions;
-      } else if (cur.insertions !== prev.insertions || cur.deletions !== prev.deletions) {
-        files++;
-        insertions += Math.max(0, cur.insertions - prev.insertions);
-        deletions += Math.max(0, cur.deletions - prev.deletions);
-      }
+  const beforeFp = before.fingerprints ?? {};
+  const afterFp = after.fingerprints ?? {};
+  const pathSet = new Set<string>();
+  const paths: string[] = [];
+  const addPath = (p: string) => {
+    if (!pathSet.has(p)) {
+      pathSet.add(p);
+      paths.push(p);
     }
-    return { insertions, deletions, files };
+  };
+  // New untracked files, or existing untracked files whose content changed
+  for (const u of after.untracked) {
+    if (!beforeUntracked.has(u) || (beforeFp[u] && afterFp[u] && beforeFp[u] !== afterFp[u])) {
+      addPath(u);
+    }
   }
-
-  // Same HEAD (or unborn): compare per-file working-tree stats against the baseline
+  // HEAD moved (including the first commit on an unborn branch): compare against baseline HEAD or empty tree
+  const moved = !!after.head && before.head !== after.head;
+  const current = moved && committedDiff ? committedDiff : after.files;
   const beforeMap = new Map(before.files.map((f) => [f.path, f]));
+  const currentMap = new Map(current.map((f) => [f.path, f]));
   let insertions = 0;
   let deletions = 0;
-  let files = newUntracked;
-  for (const cur of after.files) {
+  for (const cur of current) {
     const prev = beforeMap.get(cur.path);
     if (!prev) {
-      files++;
+      addPath(cur.path);
       insertions += cur.insertions;
       deletions += cur.deletions;
-    } else if (cur.insertions !== prev.insertions || cur.deletions !== prev.deletions) {
-      files++;
-      insertions += Math.max(0, cur.insertions - prev.insertions);
-      deletions += Math.max(0, cur.deletions - prev.deletions);
+    } else {
+      const countsChanged = cur.insertions !== prev.insertions || cur.deletions !== prev.deletions;
+      const fpChanged = !!beforeFp[cur.path] && !!afterFp[cur.path] && beforeFp[cur.path] !== afterFp[cur.path];
+      if (countsChanged || fpChanged) {
+        addPath(cur.path);
+        // Report net increases; if a previously dirty diff shrunk (agent removed lines it/user had added), count that as deletions
+        if (cur.insertions >= prev.insertions) insertions += cur.insertions - prev.insertions;
+        else deletions += prev.insertions - cur.insertions;
+        if (cur.deletions >= prev.deletions) deletions += cur.deletions - prev.deletions;
+        else insertions += prev.deletions - cur.deletions;
+      }
     }
   }
-  return { insertions, deletions, files };
+  // Detect files the agent reverted back to HEAD (present in before.files, gone from after)
+  if (!moved) {
+    for (const prev of before.files) {
+      if (!currentMap.has(prev.path)) {
+        addPath(prev.path);
+        deletions += prev.insertions;
+        insertions += prev.deletions;
+      }
+    }
+  }
+  return { insertions, deletions, files: paths.length, paths };
 }
 
 /** Formats a line-level review note to send to an agent's terminal pane (single line, safe against control chars). */
@@ -104,64 +127,92 @@ function paneRepoContext(pane: Pane): { cwd: string; distro: string | null } | n
   if (!pane.localCwd || pane.remoteHost) return null;
   const tab = app.tabs.find((t) => t.panes.some((p) => p.id === pane.id));
   if (!tab || !isLocalPane(tab, pane)) return null;
-  const shell = paneShell(tab, pane);
+  const shell = effectivePaneShell(tab, pane);
   if (isPlainWsl(shell)) return null;
   return { cwd: pane.localCwd, distro: shellDistro(shell) };
 }
 
-async function captureBaseline(pane: Pane): Promise<void> {
+function captureBaseline(pane: Pane): void {
   const ctx = paneRepoContext(pane);
   if (!ctx) return;
-  const gen = nextGen(pane.id);
-  if (deltas.delete(pane.id)) bump();
-  try {
-    const snapshot = await api.gitSnapshot(ctx.cwd, ctx.distro);
-    if (seq.get(pane.id) !== gen || !snapshot) return;
-    baselines.set(pane.id, { cwd: snapshot.root, distro: ctx.distro, snapshot });
-  } catch {
-    // Non-repo or unreadable folder: skip silently
-  }
+  const startId = pane.id;
+  const gen = nextGen(startId);
+  if (deltas.delete(startId)) bump();
+  let run!: Promise<void>;
+  run = (async () => {
+    try {
+      const snapshot = await api.gitSnapshot(ctx.cwd, ctx.distro);
+      const targetId = resolvePaneId(startId);
+      if (seq.get(targetId) !== gen || !snapshot) return;
+      baselines.set(targetId, { cwd: snapshot.root, distro: ctx.distro, snapshot });
+    } catch {
+      // Non-repo or unreadable folder: skip silently
+    } finally {
+      const targetId = resolvePaneId(startId);
+      if (pendingBaselines.get(targetId) === run) pendingBaselines.delete(targetId);
+      if (pendingBaselines.get(startId) === run) pendingBaselines.delete(startId);
+    }
+  })();
+  pendingBaselines.set(startId, run);
 }
 
-async function finalizeReview(pane: Pane): Promise<void> {
-  const base = baselines.get(pane.id);
+async function finalizeReview(pane: Pane, keepBaseline: boolean): Promise<void> {
+  const initialGen = seq.get(pane.id);
+  // Wait for any in-flight captureBaseline so a fast agent never races ahead of its baseline snapshot
+  const pending = pendingBaselines.get(pane.id);
+  if (pending) await pending;
+  const id = resolvePaneId(pane.id);
+  // If cleared or superseded by a newer captureBaseline while waiting, abort without mutating seq
+  if (initialGen !== undefined && seq.get(id) !== initialGen) return;
+  const base = baselines.get(id);
   if (!base) return;
-  const gen = nextGen(pane.id);
+  const gen = nextGen(id);
   try {
     const after = await api.gitSnapshot(base.cwd, base.distro);
-    if (seq.get(pane.id) !== gen || !after) return;
+    const liveId = resolvePaneId(id);
+    if (seq.get(liveId) !== gen || !after) return;
     let committedDiff: GitFileStat[] | null = null;
-    if (base.snapshot.head && after.head && base.snapshot.head !== after.head) {
-      committedDiff = await api.gitDiffStat(base.cwd, base.distro, base.snapshot.head).catch(() => null);
-      if (seq.get(pane.id) !== gen) return;
+    if (after.head && base.snapshot.head !== after.head) {
+      const diffBase = base.snapshot.head ?? EMPTY_TREE_SHA;
+      committedDiff = await api.gitDiffStat(base.cwd, base.distro, diffBase).catch(() => null);
+      if (seq.get(resolvePaneId(liveId)) !== gen) return;
     }
+    const finalId = resolvePaneId(liveId);
     const diff = computeReviewDelta(base.snapshot, after, committedDiff);
-    baselines.delete(pane.id);
+    // Keep baseline across `working -> blocked -> working` approval loops so earlier edits aren't wiped!
+    if (!keepBaseline) baselines.delete(finalId);
     if (diff.files > 0 || diff.insertions > 0 || diff.deletions > 0) {
-      deltas.set(pane.id, {
-        paneId: pane.id,
+      deltas.set(finalId, {
+        paneId: finalId,
         root: after.root,
         distro: base.distro,
         insertions: diff.insertions,
         deletions: diff.deletions,
         files: diff.files,
+        base: committedDiff ? (base.snapshot.head ?? EMPTY_TREE_SHA) : null,
+        paths: diff.paths,
         capturedAt: Date.now(),
       });
       bump();
-    } else if (deltas.delete(pane.id)) {
+    } else if (deltas.delete(finalId)) {
       bump();
     }
   } catch {
-    baselines.delete(pane.id);
+    if (!keepBaseline) baselines.delete(resolvePaneId(id));
   }
 }
 
 /** Handles agent state transitions; exported for direct unit testing */
 export function handleAgentStateChange(pane: Pane, prev: AgentState | null, next: AgentState | null): void {
   if (next === "working" && prev !== "working") {
-    void captureBaseline(pane);
-  } else if ((next === "done" || next === "blocked") && (prev === "working" || baselines.has(pane.id))) {
-    void finalizeReview(pane);
+    // Task-scoped: resuming from an approval pause (`blocked -> working`) keeps the original task baseline
+    if (prev === "blocked" && (baselines.has(pane.id) || pendingBaselines.has(pane.id))) return;
+    captureBaseline(pane);
+  } else if (
+    (next === "done" || next === "blocked" || next === "error") &&
+    (prev === "working" || baselines.has(pane.id) || pendingBaselines.has(pane.id))
+  ) {
+    void finalizeReview(pane, next === "blocked");
   }
 }
 
@@ -171,16 +222,68 @@ export function agentReview(paneId: string): AgentReviewDelta | null {
   return deltas.get(paneId) ?? null;
 }
 
-/** Clears any stored baseline and review delta for a pane */
+/** Number of currently active (working/blocked) agent panes sharing the same repository root */
+export function concurrentAgentsInRepo(root: string, distro: string | null): number {
+  const rk = projectKey(root, distro);
+  let count = 0;
+  for (const tab of app.tabs) {
+    for (const p of tab.panes) {
+      if (!p.agent || (p.agent.state !== "working" && p.agent.state !== "blocked")) continue;
+      const base = baselines.get(p.id);
+      if (base && projectKey(base.cwd, base.distro) === rk) {
+        count++;
+        continue;
+      }
+      if (p.localCwd && isLocalPane(tab, p) && !p.remoteHost) {
+        const d = shellDistro(effectivePaneShell(tab, p));
+        if (projectKey(p.localCwd, d) === rk) count++;
+      }
+    }
+  }
+  return count;
+}
+
+/** Clears any stored baseline and review delta for a pane (and frees its seq counter to prevent Map leaks) */
 export function clearAgentReview(paneId: string): void {
   nextGen(paneId);
   baselines.delete(paneId);
+  pendingBaselines.delete(paneId);
+  seq.delete(paneId);
+  for (const [k, v] of migratedTo) if (k === paneId || v === paneId) migratedTo.delete(k);
   if (deltas.delete(paneId)) bump();
+}
+
+/** Migrates baseline, pending capture, and review delta when a pane moves to another tab within the same window */
+export function migrateAgentReview(oldPaneId: string, newPaneId: string): void {
+  migratedTo.set(oldPaneId, newPaneId);
+  const p = pendingBaselines.get(oldPaneId);
+  if (p) {
+    pendingBaselines.delete(oldPaneId);
+    pendingBaselines.set(newPaneId, p);
+  }
+  const b = baselines.get(oldPaneId);
+  if (b) {
+    baselines.delete(oldPaneId);
+    baselines.set(newPaneId, b);
+  }
+  const d = deltas.get(oldPaneId);
+  if (d) {
+    deltas.delete(oldPaneId);
+    deltas.set(newPaneId, { ...d, paneId: newPaneId });
+    bump();
+  }
+  const s = seq.get(oldPaneId);
+  if (s !== undefined) {
+    seq.delete(oldPaneId);
+    seq.set(newPaneId, s);
+  }
 }
 
 /** Tests: reset all review state */
 export function resetAgentReviews(): void {
   baselines.clear();
+  pendingBaselines.clear();
+  migratedTo.clear();
   deltas.clear();
   seq.clear();
   bump();
@@ -188,3 +291,4 @@ export function resetAgentReviews(): void {
 
 onAgentTransition(handleAgentStateChange);
 onAgentForget(clearAgentReview);
+onPaneMoved(migrateAgentReview);

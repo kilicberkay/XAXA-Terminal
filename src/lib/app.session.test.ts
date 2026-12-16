@@ -97,6 +97,18 @@ describe("session record (xaxa.session)", () => {
     expect(saved().tabs).toHaveLength(2);
   });
 
+  it("caps debounce starvation at 800 ms so continuous CWD updates still flush the session", async () => {
+    await unlock();
+    await persist();
+    a.openLocal(null);
+    await persist(300);
+    a.openLocal(null);
+    await persist(300);
+    a.setLocalCwd(a.app.tabs[0].panes[0], "/tmp/one", null);
+    await persist(250);
+    expect(saved().tabs).toHaveLength(2);
+  });
+
   it("beforeunload writes the pending record at once", async () => {
     await unlock();
     await persist();

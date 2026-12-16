@@ -296,5 +296,6 @@
   "err.http.connection": "Sunucuyla bağlantı kurulamadı veya kesildi: {error}",
   "err.profile.maxTransfers": "Eşzamanlı aktarım sayısı 1 ile 10 arasında olmalıdır",
   "err.clipboard.invalid": "Geçersiz pano geçmişi girdisi",
-  "err.clipboard.pinLimit": "En fazla 50 girdi sabitleyebilirsiniz (toplam 2 MiB). Önce birinin sabitlemesini kaldırın."
+  "err.clipboard.pinLimit": "En fazla 50 girdi sabitleyebilirsiniz (toplam 2 MiB). Önce birinin sabitlemesini kaldırın.",
+  "err.git.commitMessage": "Bir commit mesajı girin"
 }

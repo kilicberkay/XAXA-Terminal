@@ -159,8 +159,8 @@ const cases: Case[] = [
   ["localListeningPorts", [["t1", "t2"]], "local_listening_ports", { termIds: ["t1", "t2"] }],
   ["gitHead", ["/home/deploy/app", "Ubuntu"], "git_head", { path: "/home/deploy/app", distro: "Ubuntu" }],
   ["gitChangeSummary", ["/r", null], "git_change_summary", { path: "/r", distro: null }],
-  ["gitChangedFiles", ["/r", "Ubuntu"], "git_changed_files", { path: "/r", distro: "Ubuntu" }],
-  ["gitFileDiff", ["/r", null, "new.txt", "old.txt"], "git_file_diff", { path: "/r", distro: null, file: "new.txt", orig: "old.txt" }],
+  ["gitChangedFiles", ["/r", "Ubuntu"], "git_changed_files", { path: "/r", distro: "Ubuntu", base: null }],
+  ["gitFileDiff", ["/r", null, "new.txt", "old.txt"], "git_file_diff", { path: "/r", distro: null, file: "new.txt", orig: "old.txt", base: null }],
   ["gitWorktrees", ["/r", null], "git_worktrees", { path: "/r", distro: null }],
   ["gitWorktreeAdd", ["/r", null, "feat/x", "main"], "git_worktree_add", { path: "/r", distro: null, branch: "feat/x", base: "main" }],
   ["gitWorktreeRemove", ["/r-worktrees/feat-x", null], "git_worktree_remove", { path: "/r-worktrees/feat-x", distro: null }],
@@ -383,6 +383,16 @@ const cases: Case[] = [
   ["externalEditSaveReview", ["e1", "draft"], "external_edit_save_review", { editId: "e1", draft: "draft" }],
   ["externalEditOverwrite", ["e1"], "external_edit_overwrite", { editId: "e1" }],
   ["externalEditStop", ["e1"], "external_edit_stop", { editId: "e1" }],
+  ["localTermCwd", [["t1", "t2"]], "local_term_cwd", { termIds: ["t1", "t2"] }],
+  ["localPortsSupported", [], "local_ports_supported", {}],
+  ["gitBranches", ["/repo", "Ubuntu"], "git_branches", { path: "/repo", distro: "Ubuntu" }],
+  ["gitCheckout", ["/repo", null, "feat/x", true], "git_checkout", { path: "/repo", distro: null, branch: "feat/x", create: true }],
+  ["gitStage", ["/repo", null, ["a.ts"]], "git_stage", { path: "/repo", distro: null, files: ["a.ts"] }],
+  ["gitUnstage", ["/repo", null, ["a.ts"]], "git_unstage", { path: "/repo", distro: null, files: ["a.ts"] }],
+  ["gitDiscard", ["/repo", null, "a.ts", false], "git_discard", { path: "/repo", distro: null, file: "a.ts", untracked: false }],
+  ["gitCommit", ["/repo", null, "feat: test"], "git_commit", { path: "/repo", distro: null, message: "feat: test" }],
+  ["gitSync", ["/repo", null, "fetch"], "git_sync", { path: "/repo", distro: null, op: "fetch" }],
+  ["gitWatchRepos", [[{ root: "/repo", distro: null }]], "git_watch_repos", { repos: [{ root: "/repo", distro: null }] }],
 ];
 
 describe("api wrappers", () => {

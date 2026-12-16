@@ -94,4 +94,36 @@ describe("AgentPeek", () => {
     await fireEvent.keyDown(jumpBtn, { key: " " });
     expect(onclose).not.toHaveBeenCalled();
   });
+
+  it("auto-closes when the last tab containing the pane closes and sends inline quick replies", async () => {
+    const { app } = await import("../lib/app.svelte");
+    const { mockApi, clearMocks } = await import("./test-utils");
+    const { flushSync } = await import("svelte");
+    const ipc = mockApi({ term_write: () => null });
+    const { tab, pane } = makeTabAndPane();
+    pane.termId = "t-peek";
+    pane.unread = true;
+    app.tabs = [tab];
+    const onclose = vi.fn();
+    const onjump = vi.fn();
+    try {
+      render(AgentPeek, { props: { tab, pane, onclose, onjump } });
+      const input = screen.getByRole<HTMLInputElement>("textbox", { name: "Note for agent" });
+      await fireEvent.input(input, { target: { value: "y" } });
+      await fireEvent.keyDown(input, { key: " " });
+      expect(onclose).not.toHaveBeenCalled();
+      await fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+      expect(ipc.argsOf("term_write")).toEqual([{ termId: "t-peek", data: "y\r" }]);
+      expect(pane.unread).toBe(false);
+
+      // Removing the last tab must auto-close Peek
+      app.tabs = [];
+      flushSync();
+      expect(onclose).toHaveBeenCalledTimes(1);
+    } finally {
+      app.tabs = [];
+      clearMocks();
+    }
+  });
 });

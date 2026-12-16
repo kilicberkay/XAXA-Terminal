@@ -448,4 +448,63 @@ describe("project tabs", () => {
     expect(docs.panes.map((p) => p.termId)).toEqual(["t3", "t4"]);
     expect(groupProjects(app.tabs).projects.flatMap((g) => mixedTabs(g, groupProjects(app.tabs).projects))).toEqual([]);
   });
+
+  it("skips git polling while vault is locked and preserves cached git roots on transient lock errors", async () => {
+    show();
+    heads["/home/user/app"] = { root: "/home/user/app", branch: "main", sha: null, ahead: 0, behind: 0 };
+    folderHead("/home/user/app", null);
+    await flush();
+    expect(folderHead("/home/user/app", null)?.branch).toBe("main");
+    const beforeCalls = gitHead.mock.calls.length;
+
+    app.vault = "locked";
+    try {
+      await vi.advanceTimersByTimeAsync(HEAD_POLL_MS * 2);
+      await flush();
+      expect(gitHead.mock.calls.length).toBe(beforeCalls);
+      expect(folderHead("/home/user/app", null)?.branch).toBe("main");
+    } finally {
+      app.vault = "unlocked";
+    }
+  });
+
+  it("queues a pending change refresh when invalidated mid-flight and preserves last summary on transient error", async () => {
+    heads["/home/user/app"] = { root: "/home/user/app", branch: "main", sha: null, ahead: null, behind: null };
+    let resolveFirst!: (v: import("./api").GitChangeSummary | null) => void;
+    let call = 0;
+    const summarySpy = vi.spyOn(api, "gitChangeSummary").mockImplementation(() => {
+      call++;
+      if (call === 1) return new Promise((r) => (resolveFirst = r));
+      if (call === 2) return Promise.resolve({ root: "/home/user/app", files: 3, untracked: 1, insertions: 8, deletions: 3, worktree: false });
+      return Promise.reject(new Error("transient git failure"));
+    });
+    const t = tab("app", [pane({ localCwd: "/home/user/app" })]);
+    let lastSummary: import("./api").GitChangeSummary | null = null;
+    const { repoChanges } = await import("./projects.svelte");
+    views.push(
+      $effect.root(() => {
+        $effect(() => {
+          void groupProjects([t]);
+          lastSummary = repoChanges("/home/user/app", null);
+        });
+      }),
+    );
+    flushSync();
+    await flush();
+    expect(summarySpy).toHaveBeenCalledTimes(1);
+    // Invalidate while first call is in-flight
+    window.dispatchEvent(new Event("focus"));
+    resolveFirst({ root: "/home/user/app", files: 1, untracked: 0, insertions: 2, deletions: 0, worktree: false });
+    await flush();
+    flushSync();
+    expect(summarySpy).toHaveBeenCalledTimes(2);
+    expect(lastSummary).toMatchObject({ files: 3, untracked: 1, insertions: 8, deletions: 3 });
+
+    // Next refresh throws a transient error: keep last known summary instead of clearing it
+    await vi.advanceTimersByTimeAsync(CHANGES_POLL_MS);
+    await flush();
+    flushSync();
+    expect(summarySpy).toHaveBeenCalledTimes(3);
+    expect(lastSummary).toMatchObject({ files: 3, untracked: 1, insertions: 8, deletions: 3 });
+  });
 });

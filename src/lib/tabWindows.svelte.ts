@@ -32,7 +32,8 @@ import {
   type Tab,
 } from "./app.svelte";
 import { t as tr } from "./i18n.svelte";
-import { paneProject } from "./projects.svelte";
+import { folderHead, localHost, paneProject, setLocalHost, shellDistro } from "./projects.svelte";
+import { effectivePaneShell } from "./app.svelte";
 import { settings } from "./settings.svelte";
 import { errorText, toast } from "./toast.svelte";
 import { MAIN_WINDOW, tabWindow, windowLabel } from "./windowRole";
@@ -73,7 +74,17 @@ interface Moved {
 }
 type WindowState =
   | { label: string; closed: true }
-  | { label: string; closed?: false; live: boolean; work: number; waiting: number; projects?: { key: string; name: string; path?: string }[] };
+  | {
+      label: string;
+      closed?: false;
+      live: boolean;
+      work: number;
+      waiting: number;
+      working?: number;
+      error?: number;
+      done?: number;
+      projects?: { key: string; name: string; path?: string; branch?: string | null }[];
+    };
 
 const label = windowLabel();
 const readyLabels = new Set<string>();
@@ -139,7 +150,12 @@ export async function moveTabToWindow(tab: Tab, to?: string): Promise<void> {
       });
     });
     try {
-      await emitTo(dest, MOVE, { to: dest, from: label, id: tab.id, moved: packTab(tab) } satisfies Move);
+      await emitTo(dest, MOVE, {
+        to: dest,
+        from: label,
+        id: tab.id,
+        moved: { ...packTab(tab), localHost: localHost() || undefined },
+      } satisfies Move);
     } catch (e) {
       offered.get(tab.id)?.done(false);
       offered.delete(tab.id);
@@ -183,8 +199,9 @@ async function onClaim(c: Claim): Promise<void> {
     tabScrollback(tab),
     new Promise<Scrollback>((resolve) => setTimeout(() => resolve({}), TEXT_WAIT_MS)),
   ]);
-  releaseMovedTab(tab.id);
+  // Emit MOVED before releasing the tab so closing an empty tab window never races ahead of delivering scrollback
   await emitTo(c.from, MOVED, { to: c.from, id: c.id, scrollback } satisfies Moved).catch(() => {});
+  releaseMovedTab(tab.id);
   offer.done(true);
 }
 
@@ -212,12 +229,17 @@ async function closeTabWindow(): Promise<void> {
 }
 
 /** This window's projects (one per folder) for the main window's Projects view */
-function openProjects(): { key: string; name: string; path: string }[] {
-  const seen = new Map<string, { key: string; name: string; path: string }>();
+function openProjects(): { key: string; name: string; path: string; branch?: string | null }[] {
+  const seen = new Map<string, { key: string; name: string; path: string; branch?: string | null }>();
   for (const tab of app.tabs)
     for (const pane of tab.panes) {
       const p = paneProject(tab, pane);
-      if (p && !seen.has(p.key)) seen.set(p.key, { key: p.key, name: p.name, path: p.cwd });
+      if (p && !seen.has(p.key)) {
+        const distro = shellDistro(effectivePaneShell(tab, pane));
+        const head = folderHead(p.cwd, distro);
+        const branch = head?.branch ?? head?.sha ?? undefined;
+        seen.set(p.key, { key: p.key, name: p.name, path: p.cwd, ...(branch ? { branch } : {}) });
+      }
     }
   return [...seen.values()];
 }
@@ -231,6 +253,7 @@ export function linkWindows(): () => void {
     }),
     listen<Move>(MOVE, async ({ payload: m }) => {
       if (m.to !== label) return;
+      if (m.moved.localHost) setLocalHost(m.moved.localHost);
       const finish = await adoptTab(m.moved);
       link.received = true;
       // A sender that never answers (its window crashed) leaves the tab here, without its earlier text
@@ -265,7 +288,16 @@ export function linkWindows(): () => void {
     subs.push(
       listen<WindowState>(STATE, ({ payload: s }) => {
         if (s.closed) otherWindows.delete(s.label);
-        else otherWindows.set(s.label, { live: s.live, work: s.work, waiting: s.waiting ?? 0, projects: s.projects ?? [] });
+        else
+          otherWindows.set(s.label, {
+            live: s.live,
+            work: s.work,
+            waiting: s.waiting ?? 0,
+            working: s.working ?? 0,
+            error: s.error ?? 0,
+            done: s.done ?? 0,
+            projects: s.projects ?? [],
+          });
       }),
       // Also when its webview crashed and could not say so
       listen<string>(DESTROYED, ({ payload }) => void otherWindows.delete(payload)),
@@ -273,6 +305,7 @@ export function linkWindows(): () => void {
     void Promise.all(subs).then(() => emit(MAIN_READY));
   }
   let stopRoot = () => {};
+  let emptyTimer: ReturnType<typeof setTimeout> | null = null;
   if (tabWindow) {
     subs.push(
       getCurrentWindow().onCloseRequested(async (e) => {
@@ -283,7 +316,18 @@ export function linkWindows(): () => void {
         if (!payload?.to || payload.to === label) focusNextAgent("blocked");
       }),
     );
-    const report = (): WindowState => ({ label, ...closeCost(), waiting: countAgents(app.tabs).blocked, projects: openProjects() });
+    const report = (): WindowState => {
+      const c = countAgents(app.tabs);
+      return {
+        label,
+        ...closeCost(),
+        waiting: c.blocked,
+        working: c.working,
+        error: c.error,
+        done: c.done,
+        projects: openProjects(),
+      };
+    };
     subs.push(listen(MAIN_READY, () => void emitTo(MAIN_WINDOW, STATE, report()).catch(() => {})));
     stopRoot = $effect.root(() => {
       let sent = "";
@@ -300,7 +344,7 @@ export function linkWindows(): () => void {
       });
     });
     // A window whose tab never arrives (the sender failed) does not stay open empty
-    setTimeout(() => {
+    emptyTimer = setTimeout(() => {
       if (!link.received) void closeTabWindow();
     }, TIMEOUT_MS);
     void Promise.all(subs).then(() => emit(READY, label));
@@ -315,6 +359,7 @@ export function linkWindows(): () => void {
     );
   return () => {
     disposed = true;
+    if (emptyTimer !== null) clearTimeout(emptyTimer);
     if (!tabWindow) setOtherWindowFocusHook(null);
     stopRoot();
     offs.forEach((u) => u());

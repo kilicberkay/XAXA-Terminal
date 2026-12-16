@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/svelte";
+import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
@@ -166,5 +166,18 @@ describe("AgentCockpit", () => {
     const btn = screen.getByRole("button", { name: /\+2 in other windows/ });
     await fireEvent.click(btn);
     expect(focusOtherWaitingWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it("filters rows by status pill and clamps selection cleanly", async () => {
+    const p1 = makePane("p1", { agent: { app: "claude-code", state: "blocked", since: Date.now() - 10_000, source: "osc7501" } });
+    const p2 = makePane("p2", { agent: { app: "codex", state: "working", since: Date.now() - 5_000, source: "osc7501" } });
+    setTabs(makeTab("t1", "a", [p1]), makeTab("t2", "b", [p2]));
+    render(AgentCockpit);
+    const listbox = screen.getByRole("listbox", { name: "Agent Cockpit" });
+    expect(within(listbox).getAllByRole("option")).toHaveLength(2);
+    await fireEvent.click(screen.getByRole("button", { name: /Working 1/ }));
+    expect(within(listbox).getAllByRole("option")).toHaveLength(1);
+    await fireEvent.click(screen.getByRole("button", { name: /Working 1/ }));
+    expect(within(listbox).getAllByRole("option")).toHaveLength(2);
   });
 });

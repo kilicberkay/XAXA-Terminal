@@ -1,7 +1,7 @@
 <script lang="ts" module>
   import type { MenuItem } from "./ContextMenu.svelte";
   import { t } from "../lib/i18n.svelte";
-  import { repoChanges, shellDistro, type Project } from "../lib/projects.svelte";
+  import { folderHead, repoChanges, shellDistro, type Project } from "../lib/projects.svelte";
 
   export interface ChangesTarget {
     root: string;
@@ -9,6 +9,8 @@
     name: string;
     /** Optional agent pane to send review notes to */
     agentPane?: { paneId: string; termId: string | null; label: string } | null;
+    /** Limits the dialog to an agent review's files (see GitChangesDialog) */
+    review?: { base: string | null; paths: string[] } | null;
   }
 
   interface Repo {
@@ -19,6 +21,7 @@
     /** Checked-out branch, or the short id of a detached HEAD */
     branch: string;
     agentPane?: { paneId: string; termId: string | null; label: string } | null;
+    review?: { base: string | null; paths: string[] } | null;
   }
   const shown = $state<{ kind: "changes" | "worktree" | "remove" | null; repo: Repo | null }>({ kind: null, repo: null });
   let nextHostId = 1;
@@ -35,11 +38,24 @@
     Object.assign(shown, { kind: "worktree", repo });
   }
 
+  /** Opens the remove worktree confirmation dialog (handles open terminals, Windows locks, and optional branch deletion) */
+  export function openGitWorktreeRemove(repo: { root: string; distro: string | null; shell: string | null; name: string; branch: string }): void {
+    Object.assign(shown, { kind: "remove", repo });
+  }
+
   /** Opens the read-only git changes dialog (optionally linked to an agent pane for sending review notes) */
   export function openChangesDialog(target: ChangesTarget): void {
     Object.assign(shown, {
       kind: "changes",
-      repo: { root: target.root, distro: target.distro, shell: null, name: target.name, branch: "", agentPane: target.agentPane ?? null },
+      repo: {
+        root: target.root,
+        distro: target.distro,
+        shell: null,
+        name: target.name,
+        branch: "",
+        agentPane: target.agentPane ?? null,
+        review: target.review ?? null,
+      },
     });
   }
 
@@ -49,12 +65,14 @@
     const repo: Repo = { root: g.cwd, distro: shellDistro(g.shell ?? null), shell: g.shell ?? null, name: g.name, branch: g.branch };
     const show = (kind: "changes" | "worktree" | "remove") => () => Object.assign(shown, { kind, repo });
     const c = repoChanges(repo.root, repo.distro);
+    const head = folderHead(repo.root, repo.distro);
+    const isWorktree = !!(c?.worktree || g.worktreeOf || head?.worktreeOf);
     const dirty = !!c && c.files + c.untracked > 0;
     return [
       { label: t("git.showChanges"), icon: "code", sep: true, run: show("changes") },
       { label: t("git.newWorktree"), icon: "git-branch", run: show("worktree") },
-      // Only a clean linked worktree: git refuses the others (never forced here)
-      ...(c?.worktree
+      // Show even while git_change_summary is pending/failed by falling back to head.worktreeOf
+      ...(isWorktree
         ? [
             {
               label: t("git.removeWorktree"),
@@ -73,14 +91,16 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api } from "../lib/api";
-  import { app, closePane, paneLabel } from "../lib/app.svelte";
-  import { worktreePanes, type ProjectRow } from "../lib/projects.svelte";
+  import { app, closePane, otherWindows, paneLabel } from "../lib/app.svelte";
+  import { removeRecentProject } from "../lib/projectPins.svelte";
+  import { forgetRepoCache, projectKey, worktreePanes, type ProjectRow } from "../lib/projects.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import GitChangesDialog from "./GitChangesDialog.svelte";
   import GitWorktreeDialog from "./GitWorktreeDialog.svelte";
 
   const OPEN_PANES_LIST_MAX = 5;
+  let deleteBranch = $state(false);
 
   const hostId = nextHostId++;
   onMount(() => {
@@ -93,9 +113,13 @@
     };
   });
   const isActiveHost = $derived(hostState.active === hostId);
-  const close = (): void => void Object.assign(shown, { kind: null, repo: null });
+  const close = (): void => {
+    deleteBranch = false;
+    Object.assign(shown, { kind: null, repo: null });
+  };
 
   async function remove(repo: Repo, openPanes: ProjectRow[]): Promise<void> {
+    const delBranch = deleteBranch;
     close();
     if (openPanes.length) {
       const termIds = openPanes.map(({ pane }) => pane.termId).filter((id): id is string => !!id);
@@ -105,7 +129,9 @@
       if (termIds.length) await Promise.allSettled(termIds.map((id) => api.termClose(id)));
     }
     try {
-      await api.gitWorktreeRemove(repo.root, repo.distro);
+      await api.gitWorktreeRemove(repo.root, repo.distro, undefined, delBranch || undefined);
+      forgetRepoCache(repo.root, repo.distro);
+      removeRecentProject(repo.root, repo.distro);
       toast(t("git.removed"), "success");
     } catch (e) {
       toast(errorText(e), "error");
@@ -116,11 +142,24 @@
 {#if isActiveHost && shown.repo}
   {@const repo = shown.repo}
   {#if shown.kind === "changes"}
-    <GitChangesDialog root={repo.root} distro={repo.distro} name={repo.name} agentPane={repo.agentPane ?? null} onclose={close} />
+    {#key `${repo.root}\n${repo.distro ?? ""}\n${repo.review?.base ?? ""}`}
+      <GitChangesDialog
+        root={repo.root}
+        distro={repo.distro}
+        name={repo.name}
+        agentPane={repo.agentPane ?? null}
+        review={repo.review ?? null}
+        onclose={close}
+      />
+    {/key}
   {:else if shown.kind === "worktree"}
-    <GitWorktreeDialog root={repo.root} distro={repo.distro} shell={repo.shell} name={repo.name} base={repo.branch} onclose={close} />
+    {#key `${repo.root}\n${repo.distro ?? ""}`}
+      <GitWorktreeDialog root={repo.root} distro={repo.distro} shell={repo.shell} name={repo.name} base={repo.branch} onclose={close} />
+    {/key}
   {:else if shown.kind === "remove"}
     {@const openPanes = worktreePanes(repo.root, repo.distro, app.tabs)}
+    {@const wtKey = projectKey(repo.root, repo.distro)}
+    {@const otherWinOpen = [...otherWindows.values()].some((w) => w.projects?.some((p) => p.key === wtKey))}
     <ConfirmDialog
       open
       title={t("git.removeTitle")}
@@ -131,6 +170,15 @@
     >
       <p>{t("git.removeBody", { name: repo.name })}</p>
       <p class="mt-2 break-all font-mono text-xs text-muted" dir="ltr">{repo.root}</p>
+      <label class="mt-3 flex cursor-pointer items-center gap-2 text-xs text-fg-2">
+        <input type="checkbox" bind:checked={deleteBranch} />
+        <span class={deleteBranch ? "font-medium text-danger" : ""}>{t("git.deleteBranchToo")}</span>
+      </label>
+      {#if otherWinOpen}
+        <p class="mt-2 rounded-lg border border-warn-line bg-warn-soft p-2 text-xs text-warn-fg" role="status">
+          {t("git.removeOtherWindowWarn")}
+        </p>
+      {/if}
       {#if openPanes.length}
         <div class="mt-3 rounded-lg border border-warn-line bg-warn-soft p-2.5 text-xs text-warn-fg" role="status">
           <p class="font-medium">{t("git.removeOpenTerminals", { count: openPanes.length })}</p>

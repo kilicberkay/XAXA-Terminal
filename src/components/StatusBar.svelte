@@ -11,6 +11,7 @@
     jumpToPane,
     liveSessions,
     lockVault,
+    otherAgentCounts,
     otherWaiting,
     paneLabel,
     paneTarget,
@@ -44,9 +45,13 @@
     onclick: (e: MouseEvent) => toggleDrawer(id, e.currentTarget as Element),
   });
   const agents = $derived(countAgents(app.tabs));
-  // As the sidebar's Projects badge: waiting agents in tab windows count too
+  const otherAgents = $derived(otherAgentCounts());
+  // Include cross-window agent counts across all open tab windows
   const waiting = $derived(agents.blocked + otherWaiting());
-  const hasAnyAgent = $derived(agents.blocked + agents.working + agents.error + agents.done + agents.idle > 0);
+  const workingCount = $derived(agents.working + otherAgents.working);
+  const errorCount = $derived(agents.error + otherAgents.error);
+  const doneCount = $derived(agents.done + otherAgents.done);
+  const hasAnyAgent = $derived(waiting + workingCount + errorCount + doneCount + agents.idle > 0);
   const scope = $derived(app.multiExec ? broadcastScope() : null);
   /** The active tab's focused session: where it runs and whether it is recorded */
   const session = $derived.by(() => {
@@ -78,7 +83,7 @@
           label: `${agentName(pane.agent!.app) ?? paneLabel(tab, pane)} · ${paneContextName(tab, pane)}`,
           icon: "activity",
           swatch: SWATCH[state],
-          hint: `${t(`status.agent.${state}`)} · ${eta(Math.max(0, now - pane.agent!.since) / 1000)}`,
+          hint: `${t(state === "blocked" && pane.agent!.kind ? `status.agentKind.${pane.agent!.kind}` : `status.agent.${state}`)} · ${eta(Math.max(0, now - pane.agent!.since) / 1000)}`,
           sep: i === 0 && items.length > 0,
           run: () => jumpToPane(tab, pane),
         });
@@ -157,7 +162,7 @@
 
   <!-- Agent counters: waiting, error and done jump to the next one; working (the only moving dot) lists every agent -->
   {#snippet counter(state: "blocked" | "working" | "error" | "done", text: string)}
-    <StatusDot {state} animate={state === "working"} title={text} />
+    <StatusDot {state} animate={state === "working"} title="" />
     <span aria-hidden="true">{text}</span>
   {/snippet}
   {#snippet jump(state: "blocked" | "error" | "done", text: string, hint: string)}
@@ -171,56 +176,60 @@
       {@render counter(state, text)}
     </button>
   {/snippet}
-  {#if waiting}
-    {@render jump("blocked", t("status.agentsWaiting", { count: waiting }), t("status.nextWaiting"))}
-  {/if}
-  {#if agents.working}
-    {@const text = t("status.agentsWorking", { count: agents.working })}
-    <button
-      type="button"
-      class="flex h-6 min-w-6 shrink-0 items-center gap-1.5 rounded px-1 tabular-nums hover:bg-wash hover:text-fg"
-      aria-label={`${text} · ${t("status.agentList")}`}
-      aria-haspopup="menu"
-      aria-expanded={menu?.kind === "agents"}
-      title={t("status.agentList")}
-      onclick={(e) => openMenu("agents", e.currentTarget, agentItems())}
-    >
-      {@render counter("working", text)}
-    </button>
-  {/if}
-  {#if agentNotices.size}
-    {@const text = `${t("status.notices")} (${fmtNumber(agentNotices.size)})`}
-    <button
-      type="button"
-      class="btn-icon size-6 shrink-0"
-      aria-label={text}
-      aria-haspopup="menu"
-      aria-expanded={menu?.kind === "notices"}
-      title={text}
-      onclick={(e) => openMenu("notices", e.currentTarget, noticeItems())}
-    >
-      <Icon name="activity" size={14} />
-    </button>
-  {/if}
-  {#if agents.error}
-    {@render jump("error", t("status.agentsError", { count: agents.error }), t("status.nextError"))}
-  {/if}
-  {#if agents.done}
-    {@render jump("done", t("status.agentsDone", { count: agents.done }), t("status.nextDone"))}
-  {/if}
-  {#if hasAnyAgent && !agents.working}
-    <button
-      type="button"
-      class="btn-icon size-6 shrink-0"
-      aria-label={t("status.agentList")}
-      aria-haspopup="menu"
-      aria-expanded={menu?.kind === "agents"}
-      title={t("status.agentList")}
-      data-agent-list-trigger
-      onclick={(e) => openMenu("agents", e.currentTarget, agentItems())}
-    >
-      <Icon name="chevron-up" size={14} />
-    </button>
+  {#if waiting || workingCount || errorCount || doneCount || hasAnyAgent || agentNotices.size}
+    <div class="flex shrink-0 items-center gap-1">
+      {#if waiting}
+        {@render jump("blocked", t("status.agentsWaiting", { count: waiting }), t("status.nextWaiting"))}
+      {/if}
+      {#if workingCount}
+        {@const text = t("status.agentsWorking", { count: workingCount })}
+        <button
+          type="button"
+          class="flex h-6 min-w-6 shrink-0 items-center gap-1.5 rounded px-1 tabular-nums hover:bg-wash hover:text-fg"
+          aria-label={`${text} · ${t("status.agentList")}`}
+          aria-haspopup="menu"
+          aria-expanded={menu?.kind === "agents"}
+          title={t("status.agentList")}
+          onclick={(e) => openMenu("agents", e.currentTarget, agentItems())}
+        >
+          {@render counter("working", text)}
+        </button>
+      {/if}
+      {#if errorCount}
+        {@render jump("error", t("status.agentsError", { count: errorCount }), t("status.nextError"))}
+      {/if}
+      {#if doneCount}
+        {@render jump("done", t("status.agentsDone", { count: doneCount }), t("status.nextDone"))}
+      {/if}
+      {#if hasAnyAgent && !workingCount}
+        <button
+          type="button"
+          class="btn-icon size-6 shrink-0"
+          aria-label={t("status.agentList")}
+          aria-haspopup="menu"
+          aria-expanded={menu?.kind === "agents"}
+          title={t("status.agentList")}
+          data-agent-list-trigger
+          onclick={(e) => openMenu("agents", e.currentTarget, agentItems())}
+        >
+          <Icon name="chevron-up" size={14} />
+        </button>
+      {/if}
+      {#if agentNotices.size}
+        {@const text = `${t("status.notices")} (${fmtNumber(agentNotices.size)})`}
+        <button
+          type="button"
+          class="btn-icon size-6 shrink-0"
+          aria-label={text}
+          aria-haspopup="menu"
+          aria-expanded={menu?.kind === "notices"}
+          title={text}
+          onclick={(e) => openMenu("notices", e.currentTarget, noticeItems())}
+        >
+          <Icon name="bell" size={14} />
+        </button>
+      {/if}
+    </div>
   {/if}
 
   {#if moving || failed}

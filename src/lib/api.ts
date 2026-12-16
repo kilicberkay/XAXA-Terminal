@@ -593,6 +593,8 @@ export interface GitHead {
   behind: number | null;
   /** Main repository folder when this is a linked worktree (git worktree add); null otherwise */
   worktreeOf?: string | null;
+  /** In-progress git operation ("merging", "rebasing", "cherry-picking", "reverting") */
+  state?: "merging" | "rebasing" | "cherry-picking" | "reverting" | null;
 }
 
 export interface GitFileStat {
@@ -602,13 +604,15 @@ export interface GitFileStat {
   deletions: number;
 }
 
-/** Read-only in-memory snapshot of a repository's state (HEAD + per-file diff stats + untracked files) */
+/** Read-only in-memory snapshot of a repository's state (HEAD + per-file diff stats + untracked files + fingerprints) */
 export interface GitSnapshot {
   root: string;
   /** Full HEAD commit hash (40/64 hex chars); null on an unborn branch */
   head: string | null;
   files: GitFileStat[];
   untracked: string[];
+  /** Content fingerprints of dirty and untracked files (detects zero-net edits, binary changes, reverts) */
+  fingerprints?: Record<string, string>;
 }
 
 /** git_change_summary result: uncommitted changes against HEAD */
@@ -622,6 +626,8 @@ export interface GitChangeSummary {
   deletions: number;
   /** The root is a linked worktree (git worktree add), not the main one */
   worktree: boolean;
+  /** Unmerged/conflicted files */
+  conflicts?: number;
 }
 
 export type GitChangeKind = "modified" | "added" | "deleted" | "renamed" | "untracked" | "conflict";
@@ -632,6 +638,18 @@ export interface GitChange {
   /** Path in HEAD of a renamed file */
   orig: string | null;
   kind: GitChangeKind;
+  /** Has staged changes in the git index */
+  staged?: boolean;
+  /** Has unstaged changes in the working tree */
+  unstaged?: boolean;
+  insertions?: number | null;
+  deletions?: number | null;
+}
+
+export interface GitBranch {
+  name: string;
+  current: boolean;
+  upstream: string | null;
 }
 
 export interface GitChangedFiles {
@@ -1119,6 +1137,10 @@ export const api = {
   /** This machine's name ("" if unknown): OSC 7 from another host is ssh run inside a local pane */
   localHostname: () => invoke<string>("local_hostname"),
   localFolderTarget: (path: string) => invoke<FolderTarget>("local_folder_target", { path }),
+  /** OS-level CWD fallback for local terminals whose shell has not reported OSC 7 yet */
+  localTermCwd: (termIds: string[]) => invoke<Record<string, string>>("local_term_cwd", { termIds }),
+  /** Whether local listening-port scanning is supported on this OS */
+  localPortsSupported: () => invoke<boolean>("local_ports_supported"),
   /** Listening localhost TCP ports owned by each local terminal's shell or descendants */
   localListeningPorts: (termIds: string[]) => invoke<Record<string, number[]>>("local_listening_ports", { termIds }),
   /**
@@ -1129,19 +1151,48 @@ export const api = {
   /** Uncommitted changes of the repository holding a folder (null outside one); runs git with repository commands off */
   gitChangeSummary: (path: string, distro: string | null) =>
     invoke<GitChangeSummary | null>("git_change_summary", { path, distro }),
-  gitChangedFiles: (path: string, distro: string | null) => invoke<GitChangedFiles>("git_changed_files", { path, distro }),
-  /** file, orig: paths as gitChangedFiles lists them */
-  gitFileDiff: (path: string, distro: string | null, file: string, orig: string | null) =>
-    invoke<GitFileDiff>("git_file_diff", { path, distro, file, orig }),
+  /** base: a full commit hash to compare against instead of HEAD (committed changes included) */
+  gitChangedFiles: (path: string, distro: string | null, base: string | null = null) =>
+    invoke<GitChangedFiles>("git_changed_files", { path, distro, base }),
+  /** file, orig, base: as gitChangedFiles takes and lists them; staged: true=HEAD..index, false=index..worktree */
+  gitFileDiff: (
+    path: string,
+    distro: string | null,
+    file: string,
+    orig: string | null,
+    base: string | null = null,
+    staged?: boolean,
+  ) => invoke<GitFileDiff>("git_file_diff", { path, distro, file, orig, base, ...(staged !== undefined && { staged }) }),
   gitWorktrees: (path: string, distro: string | null) => invoke<GitWorktree[]>("git_worktrees", { path, distro }),
-  /** New branch in a new worktree next to the repository (<repo>-worktrees/<branch>); its folder */
-  gitWorktreeAdd: (path: string, distro: string | null, branch: string, base: string | null) =>
-    invoke<string>("git_worktree_add", { path, distro, branch, base }),
-  /** Removes a clean linked worktree (never forced); the branch stays */
-  gitWorktreeRemove: (path: string, distro: string | null) => invoke<void>("git_worktree_remove", { path, distro }),
+  /** New branch (or existing branch if `existing` is true) in a new worktree (<repo>-worktrees/<branch>); its folder */
+  gitWorktreeAdd: (path: string, distro: string | null, branch: string, base: string | null, existing?: boolean) =>
+    invoke<string>("git_worktree_add", { path, distro, branch, base, ...(existing !== undefined && { existing }) }),
+  /** Removes a linked worktree; optionally forced and/or deletes the branch */
+  gitWorktreeRemove: (path: string, distro: string | null, force?: boolean, deleteBranch?: boolean) =>
+    invoke<void>("git_worktree_remove", {
+      path,
+      distro,
+      ...(force !== undefined && { force }),
+      ...(deleteBranch !== undefined && { deleteBranch }),
+    }),
   gitSnapshot: (path: string, distro: string | null) => invoke<GitSnapshot | null>("git_snapshot", { path, distro }),
   gitDiffStat: (path: string, distro: string | null, base: string) =>
     invoke<GitFileStat[] | null>("git_diff_stat", { path, distro, base }),
+  gitBranches: (path: string, distro: string | null) => invoke<GitBranch[]>("git_branches", { path, distro }),
+  gitCheckout: (path: string, distro: string | null, branch: string, create = false) =>
+    invoke<void>("git_checkout", { path, distro, branch, create }),
+  gitStage: (path: string, distro: string | null, files: string[]) =>
+    invoke<void>("git_stage", { path, distro, files }),
+  gitUnstage: (path: string, distro: string | null, files: string[]) =>
+    invoke<void>("git_unstage", { path, distro, files }),
+  gitDiscard: (path: string, distro: string | null, file: string, untracked: boolean) =>
+    invoke<void>("git_discard", { path, distro, file, untracked }),
+  gitCommit: (path: string, distro: string | null, message: string) =>
+    invoke<string>("git_commit", { path, distro, message }),
+  gitSync: (path: string, distro: string | null, op: "fetch" | "pull" | "push") =>
+    invoke<string>("git_sync", { path, distro, op }),
+  gitWatchRepos: (repos: { root: string; distro: string | null }[]) =>
+    invoke<void>("git_watch_repos", { repos }),
   sshOpenShell: (connId: string, cols: number, rows: number, onOutput: TermOutput, log?: AutoLog) =>
     invoke<string>("ssh_open_shell", { connId, cols, rows, onData: outputChannel(onOutput), log }),
   termControl: (termId: string, control: TermControl) => invoke<void>("term_control", { termId, control }),

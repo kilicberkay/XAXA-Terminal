@@ -296,5 +296,6 @@
   "err.http.connection": "La conexión con el servidor falló o se interrumpió: {error}",
   "err.profile.maxTransfers": "Las transferencias simultáneas deben estar entre 1 y 10",
   "err.clipboard.invalid": "Entrada del historial del portapapeles no válida",
-  "err.clipboard.pinLimit": "Puedes fijar hasta 50 entradas (2 MiB en total). Desfija una primero."
+  "err.clipboard.pinLimit": "Puedes fijar hasta 50 entradas (2 MiB en total). Desfija una primero.",
+  "err.git.commitMessage": "Escribe un mensaje de commit"
 }

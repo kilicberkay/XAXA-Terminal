@@ -190,6 +190,7 @@ describe("Waiting for you", () => {
       "Waiting · Needs approval claude · a approval now",
       "Waiting · Has a question Codex · a question now",
       "Waiting b #1 · b now",
+      "+2 more",
       "+1 in other windows",
     ]);
     vi.mocked(Date.now).mockRestore();
@@ -314,6 +315,8 @@ describe("Tab tree", () => {
     expect(header.textContent).not.toContain("2 panes");
     await fireEvent.keyDown(header, { key: "ArrowLeft" });
     expect(header.querySelector("[data-agent-state]")?.getAttribute("data-agent-state")).toBe("working");
+    // Collapsed, the header dot spins in place of the hidden agent row
+    expect(header.querySelector("svg")?.classList.contains("spin")).toBe(true);
     expect(header.textContent).toContain("2 panes");
   });
 
@@ -455,7 +458,7 @@ describe("Projects", () => {
     app.tabs[3].panes[0].localCwd = "/home/user/oss/app";
     render(Sidebar);
     await settle();
-    const headers = [...tree().querySelectorAll("[data-header]")];
+    const headers = [...tree().querySelectorAll("[data-project-header]")];
     // Open groups with one agent leave the dot and the count to the rows; plain groups keep their count
     expect(headers.map(headerText)).toEqual([
       "user/app main On branch main",
@@ -520,11 +523,11 @@ describe("Projects", () => {
     setTabs(tab("lib", [pane({ localCwd: "/home/user/lib" })]), tab("cli", [pane({ localCwd: "/home/user/cli" })]), tab("app", [pane({ localCwd: "/home/user/app" })]));
     const first = render(Sidebar);
     await settle();
-    const headers = [...tree().querySelectorAll("[data-header]")];
+    const headers = [...tree().querySelectorAll("[data-project-header]")];
     expect(headers.map(headerText)).toEqual([
-      "lib feature/login ↑3 ↓19 On branch feature/login · 3 ahead, 19 behind upstream 1 1 pane",
-      "cli main ↓2 On branch main · 2 behind upstream 1 1 pane",
-      "app main On branch main 1 1 pane",
+      "lib 1 1 pane feature/login ↑3 ↓19 On branch feature/login · 3 ahead, 19 behind upstream",
+      "cli 1 1 pane main ↓2 On branch main · 2 behind upstream",
+      "app 1 1 pane main On branch main",
     ]);
     expect(headers[0].querySelector("[dir=ltr]")?.getAttribute("title")).toBe("On branch feature/login · 3 ahead, 19 behind upstream");
     first.unmount();
@@ -698,7 +701,7 @@ describe("Projects as workspaces", () => {
     await show(own, mixed);
     const row = (label: string) => within(tree()).getByRole("button", { name: label });
     await fireEvent.contextMenu(row("mixed #1"));
-    expect(menuItems()).toEqual(["Show", "Show only this", "Move to project tab", "Move to project", "Move to new tab", "Mute notifications"]);
+    expect(menuItems()).toEqual(["Show", "Show only this", "Peek output", "Move to project tab", "Move to project", "Move to new tab", "Mute notifications"]);
     await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Move to project tab" }));
     expect(movePaneToTab).toHaveBeenLastCalledWith(app.tabs[1].panes[0], app.tabs[1], app.tabs[0]);
     await fireEvent.keyDown(row("mixed #1"), { key: "ContextMenu" });
@@ -709,10 +712,10 @@ describe("Projects as workspaces", () => {
     expect(jumpToPane).toHaveBeenLastCalledWith(app.tabs[1], app.tabs[1].panes[0], true);
     // Its own tab's only pane can still go to another project; a pane whose shell is not open: nothing to move
     await fireEvent.contextMenu(row("own #1"));
-    expect(menuItems()).toEqual(["Show", "Show only this", "Move to project", "Mute notifications"]);
+    expect(menuItems()).toEqual(["Show", "Show only this", "Peek output", "Move to project", "Mute notifications"]);
     await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await fireEvent.contextMenu(row("mixed #3"));
-    expect(menuItems()).toEqual(["Show", "Show only this", "Mute notifications"]);
+    expect(menuItems()).toEqual(["Show", "Show only this", "Peek output", "Mute notifications"]);
   });
 
   it("Move to project: the keyboard's drag onto another project, into its own tab or a new tab", async () => {
@@ -791,12 +794,13 @@ describe("Projects as workspaces", () => {
     const counts = () => header("app").querySelector("[data-agent-counts]");
     expect(counts()).toBeNull();
     await fireEvent.keyDown(header("app"), { key: "ArrowLeft" });
-    expect(counts()?.textContent).toBe("2 working · 1 waiting");
+    expect(counts()?.textContent).toBe("2 working · 1 waiting · 1 done");
     expect(counts()?.classList.contains("sr-only")).toBe(false);
+    expect(counts()?.classList.contains("truncate")).toBe(false);
     first.unmount();
     localStorage.setItem("xaxa.sidebarWidth", "200");
     await show(own);
-    expect(counts()?.textContent).toBe("2 working · 1 waiting");
+    expect(counts()?.textContent).toBe("2 working · 1 waiting · 1 done");
     expect(counts()?.classList.contains("sr-only")).toBe(true);
   });
 
@@ -960,7 +964,7 @@ describe("Projects as workspaces", () => {
       under = header("lib");
       await move(row, 50, 50);
       expect(chip()).toBe("Into lib");
-      expect(header("lib").parentElement?.className).toContain("ring-primary-500");
+      expect(header("lib").closest("[data-project-header]")?.className).toContain("ring-primary-500");
       await up(row);
       expect(movePaneToTab).toHaveBeenLastCalledWith(app.tabs[1].panes[1], app.tabs[1], app.tabs[0], undefined);
       // Its own header is no target
@@ -1236,5 +1240,50 @@ describe("folders dropped from the OS", () => {
     drop(["/w/one"]);
     await settle();
     expect(ipc.argsOf("local_folder_target")).toHaveLength(1);
+  });
+
+  it("hides default WSL shell tab meta (Ubuntu-24.04), has no duplicate Cockpit icon, and supports filter keyboard nav + clear actions", async () => {
+    const { recordRecentProject, recentProjects } = await import("../lib/projectPins.svelte");
+    mockApi({
+      profiles_list: () => [],
+      ssh_config_hosts: () => [],
+      git_head: (a) => ({ root: String(a.path), branch: "feat/long-branch-name", sha: null, ahead: 1, behind: 0, state: "rebasing" }),
+    });
+    const wslTab = tab("Ubuntu-24.04", [agent("done", "antigravity")]);
+    wslTab.shell = "wsl:Ubuntu-24.04";
+    wslTab.panes[0].localCwd = "/home/user/xaxa-terminal";
+    recordRecentProject({ path: "/home/user/old-repo", name: "old-repo" });
+    setTabs(wslTab);
+    render(Sidebar);
+    await settle();
+
+    // Antigravity formatted cleanly and default WSL tab title not duplicated as "Tab: Ubuntu-24.04"
+    const row = within(tree()).getByRole("button", { name: /Antigravity/ });
+    expect(row.textContent).not.toContain("Tab: Ubuntu-24.04");
+    // No duplicate Agent Cockpit button inside ProjectsView toolbar
+    expect(document.querySelector('[data-drawer-toggle="agents"]')).toBeNull();
+    // In-progress git state badge rendered on 2nd header line
+    expect(tree().textContent).toContain("rebasing");
+
+    // Done status filter chip works and filter keyboard ArrowDown + Clear filter work
+    const filter = document.getElementById("projects-filter") as HTMLInputElement;
+    await fireEvent.click(document.querySelector<HTMLButtonElement>('[data-status-filter="done"]')!);
+    expect(tree().querySelectorAll("[data-row]")).toHaveLength(1);
+    await fireEvent.input(filter, { target: { value: "no-such-project" } });
+    await fireEvent.click(document.querySelector<HTMLButtonElement>("[data-clear-filter]")!);
+    expect(filter.value).toBe("");
+    await fireEvent.keyDown(filter, { key: "ArrowDown" });
+    expect(document.activeElement?.hasAttribute("data-header")).toBe(true);
+
+    // Clear recent empties recent projects list
+    await fireEvent.click(document.querySelector<HTMLButtonElement>("[data-clear-recent]")!);
+    expect(recentProjects()).toEqual([]);
+
+    // Clear status menu item clears a stuck agent status
+    app.tabs[0].panes[0].agent = { app: "claude-code", state: "working", since: Date.now(), source: "osc7501" };
+    flushSync();
+    await fireEvent.contextMenu(within(tree()).getByRole("button", { name: /Claude Code/ }));
+    await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Clear status" }));
+    expect(app.tabs[0].panes[0].agent).toBeNull();
   });
 });

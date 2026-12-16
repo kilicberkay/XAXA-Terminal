@@ -66,6 +66,7 @@
   --color-line-2: var(--line-2);
   --color-hairline: var(--hairline);
   --color-wash: var(--wash);
+  --color-wash-2: var(--wash-2);
   --color-danger-soft: var(--danger-soft);
   --color-accent-soft: var(--accent-soft);
   --color-line-strong: var(--line-strong);
@@ -114,6 +115,7 @@
     --line-2: var(--color-zinc-100);
     --hairline: color-mix(in oklab, #0e0e12 8%, transparent);
     --wash: color-mix(in oklab, #0e0e12 5%, transparent);
+    --wash-2: color-mix(in oklab, #0e0e12 10%, transparent);
     --danger-soft: #fef2f2;
     --accent-soft: color-mix(in oklab, var(--color-primary-500) 10%, transparent);
     --line-strong: color-mix(in oklab, #0e0e12 26%, transparent);
@@ -184,6 +186,7 @@
     --line-2: var(--color-zinc-700);
     --hairline: color-mix(in oklab, var(--color-white) 7%, transparent);
     --wash: color-mix(in oklab, var(--color-white) 6%, transparent);
+    --wash-2: color-mix(in oklab, var(--color-white) 12%, transparent);
     --danger-soft: color-mix(in oklab, #ef4444 15%, transparent);
     --accent-soft: color-mix(in oklab, var(--color-primary-500) 14%, transparent);
     --line-strong: color-mix(in oklab, var(--color-white) 20%, transparent);

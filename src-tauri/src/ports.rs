@@ -19,6 +19,12 @@ const MAX_TERM_IDS: usize = 64;
 #[cfg(target_os = "linux")]
 const MAX_DESCENDANTS: usize = 512;
 
+/// Whether local listening-port scanning is implemented on this OS (avoids dead polling IPC on unsupported platforms).
+#[tauri::command]
+pub fn local_ports_supported() -> bool {
+    cfg!(target_os = "linux")
+}
+
 /// Returns listening localhost TCP ports for each requested local terminal (and its descendants).
 /// Only terminal IDs with at least one listening port are included in the returned map.
 #[tauri::command]
@@ -116,8 +122,12 @@ fn linux_descendants_via_task_children(root_pid: u32) -> Option<Vec<u32>> {
                     }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    // If the root task itself has no `children` file, kernel lacks CONFIG_PROC_CHILDREN.
-                    if pid == root_pid {
+                    // Only treat as missing CONFIG_PROC_CHILDREN if the root thread itself lacks `children`
+                    // while `/proc/<root_pid>` still exists (a transient worker thread exiting must not abort).
+                    if pid == root_pid
+                        && entry.file_name().to_str() == Some(&root_pid.to_string())
+                        && std::path::Path::new(&format!("/proc/{root_pid}")).is_dir()
+                    {
                         return None;
                     }
                 }
