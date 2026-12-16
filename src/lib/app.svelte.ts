@@ -4258,7 +4258,12 @@ $effect.root(() => {
 });
 
 let pendingSave: string | null = null;
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let savePendingSince = 0;
 function flushSession(): void {
+  clearTimeout(saveTimer);
+  saveTimer = undefined;
+  savePendingSince = 0;
   if (pendingSave !== null) writeStore(SESSION_KEY, pendingSave);
   pendingSave = null;
 }
@@ -4277,11 +4282,12 @@ $effect.root(() => {
     writeStore(SIDEBAR_OPEN_KEY, app.sidebarOpen ? "1" : "0");
     writeStore(SIDEBAR_VIEW_KEY, app.sidebarView);
   });
-  let timer: ReturnType<typeof setTimeout> | undefined;
   let last = "";
   $effect(() => {
     if (!settings.restoreTabs) {
-      clearTimeout(timer);
+      clearTimeout(saveTimer);
+      saveTimer = undefined;
+      savePendingSince = 0;
       pendingSave = null;
       last = "";
       writeStore(SESSION_KEY, null);
@@ -4292,9 +4298,13 @@ $effect.root(() => {
     const next = JSON.stringify(snapshot());
     if (next === last) return;
     last = next;
-    clearTimeout(timer);
+    const now = Date.now();
+    if (!savePendingSince) savePendingSince = now;
+    clearTimeout(saveTimer);
     pendingSave = next;
-    timer = setTimeout(flushSession, 500);
+    // Debounce 500 ms, capped at 800 ms maxWait so cascading CWD probes / status updates never starve session saves
+    const wait = Math.max(0, Math.min(500, 800 - (now - savePendingSince)));
+    saveTimer = setTimeout(flushSession, wait);
   });
 });
 

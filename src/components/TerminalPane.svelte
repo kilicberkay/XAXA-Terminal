@@ -1779,11 +1779,11 @@
     return () => h.dispose();
   });
 
-  // OS-level CWD fallback: once a local terminal opens, if no OSC 7 arrives within 600ms, probe /proc/<pid>/cwd
+  // OS-level CWD fallback: once a local terminal opens, if no OSC 7 arrives within 250ms, probe /proc/<pid>/cwd
   $effect(() => {
     const tid = pane.termId;
     if (!tid || !tracksCwd || pane.exited || pane.cwdState === "reported" || pane.remoteHost) return;
-    const timer = setTimeout(() => probeOsCwd(), 600);
+    const timer = setTimeout(() => probeOsCwd(), 250);
     return () => clearTimeout(timer);
   });
 

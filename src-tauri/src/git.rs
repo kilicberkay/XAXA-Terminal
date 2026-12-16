@@ -3340,6 +3340,7 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         // Set repo-local identity so git_commit passes on clean CI machines without ~/.gitconfig
         assert!(git(&repo, &["config", "user.name", "Test User"]));
         assert!(git(&repo, &["config", "user.email", "test@example.com"]));
+        assert!(git(&repo, &["config", "core.autocrlf", "false"]));
         write(&repo.join("a.txt"), "one\n");
         assert!(git(&repo, &["add", "."]));
         assert!(git(&repo, &["commit", "-q", "-m", "c1"]));
@@ -3410,7 +3411,10 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         let wt2 = git_worktree_add(wt1.clone(), None, "wt-2".into(), None, None)
             .await
             .unwrap();
-        assert_eq!(wt2, s(&tmp.join("repo-worktrees").join("wt-2")));
+        assert_eq!(
+            fs::canonicalize(&wt2).unwrap(),
+            fs::canonicalize(tmp.join("repo-worktrees").join("wt-2")).unwrap()
+        );
         git_worktree_remove(wt2, None, None, Some(true))
             .await
             .unwrap();
@@ -3439,6 +3443,7 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         assert!(git(tmp, &["init", "-q", "-b", "main", "repo"]));
         assert!(git(&repo, &["config", "user.name", "Test User"]));
         assert!(git(&repo, &["config", "user.email", "test@example.com"]));
+        assert!(git(&repo, &["config", "core.autocrlf", "false"]));
         write(&repo.join("tracked.txt"), "original\n");
         assert!(git(&repo, &["add", "."]));
         assert!(git(&repo, &["commit", "-q", "-m", "init"]));
