@@ -45,5 +45,6 @@
   "palette.projectStartCodex": "{name}: Start Codex",
   "palette.projectGitChanges": "{name}: View git changes",
   "palette.projectNewWorktree": "{name}: New worktree",
-  "palette.projectRestoreRecipe": "{name}: Restore recipe"
+  "palette.projectRestoreRecipe": "{name}: Restore recipe",
+  "palette.openFolder": "Open folder as project…"
 }

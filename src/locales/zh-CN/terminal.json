@@ -44,6 +44,7 @@
   "terminal.followTitle": "跟随文件夹：文件面板会跳转到终端所在的文件夹",
   "terminal.enableFollowTitle": "向此终端输入一行命令，为 Shell 添加文件夹报告 (OSC 7)",
   "terminal.enableFollow": "启用跟随",
+  "terminal.cwdFallback": "{error}：{path}。已改为在主文件夹中打开。",
   "terminal.saveSession": "保存此会话",
   "terminal.dismissSaveOffer": "忽略保存建议",
   "terminal.close": "关闭",

@@ -44,5 +44,6 @@
   "palette.projectStartCodex": "{name}：启动 Codex",
   "palette.projectGitChanges": "{name}：查看 git 更改",
   "palette.projectNewWorktree": "{name}：新建 worktree",
-  "palette.projectRestoreRecipe": "{name}：恢复方案"
+  "palette.projectRestoreRecipe": "{name}：恢复方案",
+  "palette.openFolder": "将文件夹作为项目打开…"
 }

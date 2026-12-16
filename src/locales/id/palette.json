@@ -44,5 +44,6 @@
   "palette.projectStartCodex": "{name}: Mulai Codex",
   "palette.projectGitChanges": "{name}: Lihat perubahan git",
   "palette.projectNewWorktree": "{name}: Worktree baru",
-  "palette.projectRestoreRecipe": "{name}: Pulihkan resep"
+  "palette.projectRestoreRecipe": "{name}: Pulihkan resep",
+  "palette.openFolder": "Buka folder sebagai proyek…"
 }

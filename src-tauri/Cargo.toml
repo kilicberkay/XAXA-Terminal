@@ -181,12 +181,13 @@ libc = "0.2"
 gtk = "0.19"
 gdk = "0.19"
 
-# Drag-out as virtual files (src/drag_out/win.rs).
+# Drag-out as virtual files (src/drag_out/win.rs); mapped network drives of picked folders (src/local.rs).
 # windows-core is needed by the `#[implement]` macro of `windows`.
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.101"
 windows = { version = "0.101", features = [
     "Win32_Graphics_Gdi",
+    "Win32_NetworkManagement_WNet",
     "Win32_Storage_FileSystem",
     "Win32_System_Com_Marshal",
     "Win32_System_Com_StructuredStorage",

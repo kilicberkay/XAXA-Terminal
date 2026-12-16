@@ -155,6 +155,7 @@ const cases: Case[] = [
   ["totpCode", ["p1"], "totp_code", { profileId: "p1" }],
   ["localShells", [], "local_shells", {}],
   ["localHostname", [], "local_hostname", {}],
+  ["localFolderTarget", ["/home/user/app"], "local_folder_target", { path: "/home/user/app" }],
   ["localListeningPorts", [["t1", "t2"]], "local_listening_ports", { termIds: ["t1", "t2"] }],
   ["gitHead", ["/home/deploy/app", "Ubuntu"], "git_head", { path: "/home/deploy/app", distro: "Ubuntu" }],
   ["gitChangeSummary", ["/r", null], "git_change_summary", { path: "/r", distro: null }],
