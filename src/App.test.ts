@@ -770,7 +770,7 @@ describe("App", () => {
     xterm.remove();
   });
 
-  it("Alt+1..9 jumps to pinned projects, ignores inputs, and passes through when fewer than N are pinned", async () => {
+  it("Alt+1..9 jumps to pinned projects outside the terminal, ignores inputs, and passes through when fewer than N are pinned", async () => {
     const { pinProject, resetProjectPins } = await import("./lib/projectPins.svelte");
     localStorage.clear();
     resetProjectPins();
@@ -792,7 +792,7 @@ describe("App", () => {
       input.remove();
     }
 
-    // Outside inputs (and inside .xterm): Alt+1 jumps to pinned project #1
+    // Outside inputs and the terminal: Alt+1 jumps to pinned project #1
     expect(key({ key: "1", code: "Digit1", altKey: true }).defaultPrevented).toBe(true);
     expect(appMod.openLocalIn).toHaveBeenCalledWith(null, "/work/pin-one");
 
@@ -802,10 +802,18 @@ describe("App", () => {
     xterm.append(inner);
     document.body.append(xterm);
     try {
+      // In the terminal Alt+1 is the shell's (readline digit argument)
       vi.mocked(appMod.openLocalIn).mockClear();
+      expect(key({ key: "1", code: "Digit1", altKey: true }, inner).defaultPrevented).toBe(false);
+      expect(appMod.openLocalIn).not.toHaveBeenCalled();
+      // ...unless the user bound it to an action
+      const open = app.sidebarOpen;
+      settings.shortcuts = { toggleSidebar: "Alt+1" };
       expect(key({ key: "1", code: "Digit1", altKey: true }, inner).defaultPrevented).toBe(true);
-      expect(appMod.openLocalIn).toHaveBeenCalledWith(null, "/work/pin-one");
+      expect(app.sidebarOpen).toBe(!open);
+      expect(appMod.openLocalIn).not.toHaveBeenCalled();
     } finally {
+      settings.shortcuts = {};
       xterm.remove();
       localStorage.clear();
       resetProjectPins();
