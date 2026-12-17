@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { compile } from "svelte/compiler";
 import { describe, expect, it } from "vitest";
 
