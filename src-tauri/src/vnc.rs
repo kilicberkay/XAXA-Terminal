@@ -963,6 +963,37 @@ impl LinkMeter {
     }
 }
 
+/// Paces decoded frames into the Tauri channel, which has no backpressure: bodies wait in an unbounded
+/// queue until the webview fetches them, so a server sending cheap fills could queue gigabytes. Past the
+/// burst the reader sleeps, which stops reading the socket and so slows the server through TCP.
+/// shortcut: a fixed rate stands in for the webview's real fetch rate; an acked transport (the
+/// desktop_ws path RDP uses) would bound the queue exactly.
+struct FrameBudget {
+    tokens: f64,
+    at: std::time::Instant,
+}
+
+impl FrameBudget {
+    /// Holds a full-size frame (`MAX_FRAME_BYTES`) plus headroom.
+    const BURST: f64 = 96.0 * 1024.0 * 1024.0;
+    const BYTES_PER_SEC: f64 = 512.0 * 1024.0 * 1024.0;
+
+    fn new(now: std::time::Instant) -> Self {
+        Self {
+            tokens: Self::BURST,
+            at: now,
+        }
+    }
+
+    /// Charges `bytes`; returns how long to wait before handing them to the channel.
+    fn charge(&mut self, bytes: usize, now: std::time::Instant) -> Duration {
+        let refill = now.saturating_duration_since(self.at).as_secs_f64() * Self::BYTES_PER_SEC;
+        self.tokens = (self.tokens + refill).min(Self::BURST) - bytes as f64;
+        self.at = now;
+        Duration::from_secs_f64((-self.tokens).max(0.0) / Self::BYTES_PER_SEC)
+    }
+}
+
 /// Screen area a decoded frame changes, in pixels: cursor shapes change none.
 fn changed_area(frame: &[u8]) -> u64 {
     if frame[0] == OP_CURSOR {
@@ -1061,9 +1092,25 @@ struct VncStatsEvent<'a> {
     can_resize: bool,
 }
 
+/// A pixel rect must lie inside the framebuffer: rejecting larger ones (as TigerVNC does) caps what a
+/// server can make the client allocate per rect.
+fn check_rect_bounds(x: u16, y: u16, w: u16, h: u16, (fb_w, fb_h): (u16, u16)) -> io::Result<()> {
+    if u32::from(x) + u32::from(w) > u32::from(fb_w)
+        || u32::from(y) + u32::from(h) > u32::from(fb_h)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "rect outside the framebuffer",
+        ));
+    }
+    Ok(())
+}
+
+/// `fb` is the current framebuffer size; a DesktopSize rect changes it for the rects after it.
 async fn read_framebuffer_rect<R: AsyncRead + Unpin>(
     reader: &mut R,
     decoders: &mut RectDecoders,
+    fb: (u16, u16),
 ) -> io::Result<DecodedRect> {
     let mut hdr = [0u8; 12];
     reader.read_exact(&mut hdr).await?;
@@ -1074,6 +1121,12 @@ async fn read_framebuffer_rect<R: AsyncRead + Unpin>(
     let encoding = i32::from_be_bytes([hdr[8], hdr[9], hdr[10], hdr[11]]);
     if matches!(encoding, ENC_RAW | ENC_TIGHT | ENC_ZLIB | ENC_ZRLE) {
         decoders.last = Some(encoding);
+    }
+    if matches!(
+        encoding,
+        ENC_RAW | ENC_COPYRECT | ENC_TIGHT | ENC_ZLIB | ENC_ZRLE
+    ) {
+        check_rect_bounds(x, y, w, h, fb)?;
     }
 
     match encoding {
@@ -1099,6 +1152,7 @@ async fn read_framebuffer_rect<R: AsyncRead + Unpin>(
             reader.read_exact(&mut src).await?;
             let src_x = u16::from_be_bytes([src[0], src[1]]);
             let src_y = u16::from_be_bytes([src[2], src[3]]);
+            check_rect_bounds(src_x, src_y, w, h, fb)?;
             Ok(DecodedRect::Frame(encode_copyrect_frame(
                 x, y, w, h, src_x, src_y,
             )))
@@ -1263,6 +1317,7 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         let mut quality = INITIAL_QUALITY;
         let mut meter = LinkMeter::default();
         let mut refresh = LosslessRefresh::default();
+        let mut budget = FrameBudget::new(std::time::Instant::now());
         let mut stats_at = std::time::Instant::now();
         let (mut stats_bytes, mut stats_updates) = (0u64, 0u32);
         let mut stats_tick = tokio::time::interval(Duration::from_secs(1));
@@ -1362,9 +1417,15 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                                     .is_ok()
                         };
                         for _ in 0..num_rects {
-                            match read_framebuffer_rect(&mut reader, &mut decoders).await {
+                            let fb = *reader_dims.lock().unwrap();
+                            match read_framebuffer_rect(&mut reader, &mut decoders, fb).await {
                                 Ok(DecodedRect::Last) => break,
                                 Ok(DecodedRect::Frame(frame)) => {
+                                    let wait =
+                                        budget.charge(frame.len(), std::time::Instant::now());
+                                    if !wait.is_zero() {
+                                        tokio::time::sleep(wait).await;
+                                    }
                                     area = area.saturating_add(changed_area(&frame));
                                     if frame[0] == OP_RECT && frame.len() < 64 * 1024 {
                                         if count == 0 {
@@ -1955,13 +2016,78 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rects_outside_the_framebuffer_are_rejected() {
+        let rect = |x: u16, y: u16, w: u16, h: u16, enc: i32, body: &[u8]| {
+            let mut wire = Vec::new();
+            for v in [x, y, w, h] {
+                wire.extend(v.to_be_bytes());
+            }
+            wire.extend(enc.to_be_bytes());
+            wire.extend(body);
+            wire
+        };
+        let fill = [0x80, 1, 2, 3];
+        let copy_from = |sx: u16, sy: u16| [sx.to_be_bytes(), sy.to_be_bytes()].concat();
+        for wire in [
+            // A 16-byte Tight fill must not become a 64 MB frame on an 800x600 screen.
+            rect(0, 0, 4096, 4096, ENC_TIGHT, &fill),
+            rect(1, 0, 800, 1, ENC_TIGHT, &fill),
+            rect(0, 600, 1, 1, ENC_RAW, &[0; 4]),
+            rect(u16::MAX, 0, u16::MAX, 1, ENC_ZRLE, &[]),
+            // CopyRect: destination too large, and source outside the screen.
+            rect(1, 1, 16384, 16384, ENC_COPYRECT, &copy_from(0, 0)),
+            rect(0, 0, 10, 10, ENC_COPYRECT, &copy_from(795, 0)),
+        ] {
+            let err = read_framebuffer_rect(
+                &mut wire.as_slice(),
+                &mut RectDecoders::default(),
+                (800, 600),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        }
+        for wire in [
+            rect(0, 0, 800, 600, ENC_TIGHT, &fill),
+            rect(790, 590, 10, 10, ENC_COPYRECT, &copy_from(0, 0)),
+        ] {
+            assert!(
+                read_framebuffer_rect(
+                    &mut wire.as_slice(),
+                    &mut RectDecoders::default(),
+                    (800, 600),
+                )
+                .await
+                .is_ok()
+            );
+        }
+    }
+
+    #[test]
+    fn frame_budget_paces_past_the_burst() {
+        const MB: usize = 1024 * 1024;
+        let t0 = std::time::Instant::now();
+        let mut budget = FrameBudget::new(t0);
+        assert!(budget.charge(64 * MB, t0).is_zero());
+        assert!(budget.charge(32 * MB, t0).is_zero());
+        // 64 MB over the burst at 512 MB/s: wait 125 ms.
+        let wait = budget.charge(64 * MB, t0);
+        assert!((wait.as_secs_f64() - 0.125).abs() < 1e-6, "{wait:?}");
+        // After the wait the debt is paid; refill never exceeds the burst.
+        assert!(budget.charge(0, t0 + wait).is_zero());
+        let later = t0 + Duration::from_secs(60);
+        assert!(budget.charge(96 * MB, later).is_zero());
+        assert!(!budget.charge(MB, later).is_zero());
+    }
+
+    #[tokio::test]
     async fn last_rect_stops_without_reading_next_message() {
         let mut wire = vec![0; 8];
         wire.extend(ENC_LAST_RECT.to_be_bytes());
         wire.push(2);
         let mut stream = wire.as_slice();
         assert!(matches!(
-            read_framebuffer_rect(&mut stream, &mut RectDecoders::default())
+            read_framebuffer_rect(&mut stream, &mut RectDecoders::default(), (800, 600))
                 .await
                 .unwrap(),
             DecodedRect::Last
@@ -2059,9 +2185,10 @@ mod tests {
                         let mut hdr = [0u8; 3];
                         stream.read_exact(&mut hdr).await.unwrap();
                         for _ in 0..u16::from_be_bytes([hdr[1], hdr[2]]) {
-                            let rect = read_framebuffer_rect(&mut stream, &mut decoders)
-                                .await
-                                .unwrap();
+                            let rect =
+                                read_framebuffer_rect(&mut stream, &mut decoders, (width, height))
+                                    .await
+                                    .unwrap();
                             if matches!(rect, DecodedRect::Last) {
                                 break;
                             }
@@ -2628,7 +2755,9 @@ mod tests {
         }
         let mut reader = io::Cursor::new(data);
         let mut dec = RectDecoders::default();
-        let DecodedRect::Frame(frame) = read_framebuffer_rect(&mut reader, &mut dec).await.unwrap()
+        let DecodedRect::Frame(frame) = read_framebuffer_rect(&mut reader, &mut dec, (800, 600))
+            .await
+            .unwrap()
         else {
             panic!()
         };
@@ -2638,7 +2767,9 @@ mod tests {
             [255, 0, 0, 255]
         );
         assert_eq!(
-            read_framebuffer_rect(&mut reader, &mut dec).await.unwrap(),
+            read_framebuffer_rect(&mut reader, &mut dec, (800, 600))
+                .await
+                .unwrap(),
             DecodedRect::Resize {
                 width: 800,
                 height: 600,
@@ -2647,7 +2778,9 @@ mod tests {
             }
         );
         assert_eq!(
-            read_framebuffer_rect(&mut reader, &mut dec).await.unwrap(),
+            read_framebuffer_rect(&mut reader, &mut dec, (800, 600))
+                .await
+                .unwrap(),
             DecodedRect::ResizeRejected
         );
         assert!(dec.last.is_none());
@@ -2720,7 +2853,7 @@ mod tests {
         let mut cursor = io::Cursor::new(wire);
         let mut decompressor = RectDecoders::default();
 
-        let r1 = read_framebuffer_rect(&mut cursor, &mut decompressor)
+        let r1 = read_framebuffer_rect(&mut cursor, &mut decompressor, (800, 600))
             .await
             .unwrap();
         assert_eq!(
@@ -2734,7 +2867,7 @@ mod tests {
             ))
         );
 
-        let r2 = read_framebuffer_rect(&mut cursor, &mut decompressor)
+        let r2 = read_framebuffer_rect(&mut cursor, &mut decompressor, (800, 600))
             .await
             .unwrap();
         assert_eq!(
@@ -2742,7 +2875,7 @@ mod tests {
             DecodedRect::Frame(encode_copyrect_frame(10, 20, 64, 48, 0, 0))
         );
 
-        let r3 = read_framebuffer_rect(&mut cursor, &mut decompressor)
+        let r3 = read_framebuffer_rect(&mut cursor, &mut decompressor, (800, 600))
             .await
             .unwrap();
         assert_eq!(
@@ -2756,7 +2889,7 @@ mod tests {
             ))
         );
 
-        let r4 = read_framebuffer_rect(&mut cursor, &mut decompressor)
+        let r4 = read_framebuffer_rect(&mut cursor, &mut decompressor, (800, 600))
             .await
             .unwrap();
         assert_eq!(
@@ -2764,7 +2897,7 @@ mod tests {
             DecodedRect::Frame(encode_rect_frame(3, 4, 1, 1, &mut [0xDE, 0xAD, 0xBE, 0xFF]))
         );
 
-        let r5 = read_framebuffer_rect(&mut cursor, &mut decompressor)
+        let r5 = read_framebuffer_rect(&mut cursor, &mut decompressor, (800, 600))
             .await
             .unwrap();
         assert_eq!(

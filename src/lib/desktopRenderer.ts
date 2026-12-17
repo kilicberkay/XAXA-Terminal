@@ -560,6 +560,11 @@ export class DesktopCanvasRenderer {
     if (this.disposed || w <= 0 || h <= 0) return;
 
     if (this.gl && this.texture) {
+      if (!this.width || !this.height) this.resize(this.canvas.width, this.canvas.height);
+      // Clip to the desktop so a bogus size cannot allocate a huge staging texture.
+      w = Math.min(w, this.width - Math.max(srcX, dstX));
+      h = Math.min(h, this.height - Math.max(srcY, dstY));
+      if (srcX < 0 || srcY < 0 || dstX < 0 || dstY < 0 || w <= 0 || h <= 0) return;
       const gl = this.gl;
       if (!this.framebuffer) {
         this.framebuffer = gl.createFramebuffer();
