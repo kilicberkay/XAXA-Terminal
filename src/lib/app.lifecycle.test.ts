@@ -276,6 +276,26 @@ describe("saved workspaces", () => {
     a.deleteWorkspace(ws2.id);
   });
 
+  it("a FreeRDP tab that opens no tab does not write its saved state into the previous tab", async () => {
+    a.app.vault = "unlocked";
+    const rdp = prof("r", { name: "Desk", protocol: "rdp", host: "192.0.2.30", port: 3389 });
+    a.app.profiles = [rdp];
+    a.openLocal(null);
+    a.splitPane(tab(), "row");
+    a.renameTab(tab().id, "Grid");
+    a.io.handlers.rdp_connect = () => ({ status: "connected", connId: "r1", width: 1280, height: 720, name: "rdp" });
+    await a.openProfile(rdp);
+    const ws = a.saveWorkspace("Mixed")!.ws;
+    for (const t of [...a.app.tabs]) a.closeTab(t.id);
+
+    a.app.profiles = [{ ...rdp, rdpEngine: "freerdp" }];
+    a.io.handlers.rdp_native_launch = () => ({ status: "launched", binary: "/usr/bin/xfreerdp3" });
+    expect(await a.openWorkspace(ws.id)).toBe(true);
+    expect(a.app.tabs).toHaveLength(1);
+    expect(tab()).toMatchObject({ kind: "local", title: "Grid", layout: { cols: 2, rows: 1 } });
+    expect(tab().panes).toHaveLength(2);
+  });
+
   it("at the limit the oldest is dropped and reported; undo takes the save back and restores it", () => {
     a.openLocal(null);
     const saved = Array.from({ length: 20 }, (_, i) => a.saveWorkspace(`ws${i}`)!);

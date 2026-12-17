@@ -4395,6 +4395,7 @@ async function openSavedTabs(
     opts?.onStep?.(i + 1);
     if (!s || typeof s !== "object") continue;
     let pending: Promise<void> = Promise.resolve();
+    const known = new Set(app.tabs.map((t) => t.id));
     if (s.kind === "local") {
       openLocal(shellById(typeof s.shell === "string" && s.shell ? s.shell : null));
     } else if (s.kind === "forwards") {
@@ -4419,7 +4420,13 @@ async function openSavedTabs(
       const profileId = typeof s.telnet?.profileId === "string" ? s.telnet.profileId : undefined;
       addTab({ kind: "telnet", title: host, telnet: { host, port, ...(profileId ? { profileId } : {}) } });
     } else continue;
-    const tab = activeTab();
+    // The entry's own tab: a FreeRDP launch adds one only if it falls back to the embedded client, after the launch
+    const created = () => app.tabs.filter((t) => !known.has(t.id)).at(-1);
+    let tab = created();
+    if (!tab) {
+      await pending;
+      tab = created();
+    }
     if (!tab) continue;
     if (tab.kind === "local" || tab.kind === "ssh") {
       let n = Math.min(MAX_PANES, Math.max(1, Math.trunc(Number(s.panes)) || 1));
