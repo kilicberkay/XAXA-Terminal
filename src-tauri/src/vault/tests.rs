@@ -1521,6 +1521,32 @@ fn sync_does_not_undo_removals_made_on_another_device() {
 }
 
 #[test]
+fn moving_out_of_the_default_folder_leaves_no_copy_behind() {
+    let t = temp();
+    let mut v = vault_in(&t);
+    v.create(PW).unwrap();
+    v.update(|_| Ok(())).unwrap(); // creates the .bak
+    let (old, old_bak) = (v.path(), v.backup_path());
+    assert!(old.exists() && old_bak.exists());
+    let custom = t.0.join("custom");
+    fs::create_dir_all(&custom).unwrap();
+
+    assert!(!v.set_location(Some(custom.display().to_string())).unwrap());
+    assert_eq!(v.path(), custom.join("vault.xaxa"));
+    assert!(v.path().exists());
+    assert!(!old.exists() && !old_bak.exists());
+    // After a password change only the new password opens the vault (the pointer leads to the custom folder)
+    v.change_password(PW, "new-password-456").unwrap();
+    let mut again = vault_in(&t);
+    assert_eq!(again.unlock(PW).unwrap_err(), WRONG_PASSWORD);
+    again.unlock("new-password-456").unwrap();
+
+    // Back to the default folder: the custom one may be shared by a sync tool, so it keeps its copy
+    assert!(!v.set_location(None).unwrap());
+    assert!(old.exists() && custom.join("vault.xaxa").exists());
+}
+
+#[test]
 fn portable_data_dir_detects_marker_and_folder() {
     let t = temp();
     fs::create_dir_all(&t.0).unwrap();
