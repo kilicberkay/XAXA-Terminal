@@ -2,7 +2,7 @@
 //! (password / key / agent / keyboard-interactive, 2FA), multi-level ProxyJump and shell channels.
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -3024,6 +3024,52 @@ async fn shell_writer(
 /// (benchmarks/findings/05-terminal.md), below its own 50 MB write-discard limit.
 pub(crate) const SHELL_QUEUE_MAX: usize = 16 * 1024 * 1024;
 
+/// Shell output xterm has not taken yet. The cap is enforced on push, so memory stays bounded while the sender
+/// waits for xterm's ack; the oldest chunks go first (the newest one is always kept).
+#[derive(Default)]
+struct ShellQueue {
+    /// (chunks, queued bytes, closed)
+    inner: Mutex<(VecDeque<Vec<u8>>, usize, bool)>,
+    ready: tokio::sync::Notify,
+}
+
+impl ShellQueue {
+    fn push(&self, chunk: Vec<u8>) {
+        let mut q = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        q.1 += chunk.len();
+        q.0.push_back(chunk);
+        while q.1 > SHELL_QUEUE_MAX && q.0.len() > 1 {
+            let old = q.0.pop_front().unwrap_or_default();
+            q.1 -= old.len();
+        }
+        drop(q);
+        self.ready.notify_one();
+    }
+
+    /// No more pushes: `pop` returns None once the queue is drained.
+    fn close(&self) {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).2 = true;
+        self.ready.notify_one();
+    }
+
+    async fn pop(&self) -> Option<Vec<u8>> {
+        loop {
+            {
+                let mut q = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(chunk) = q.0.pop_front() {
+                    q.1 -= chunk.len();
+                    return Some(chunk);
+                }
+                if q.2 {
+                    return None;
+                }
+            }
+            // notify_one stores a permit when nobody waits, so a push between the check and here is not lost.
+            self.ready.notified().await;
+        }
+    }
+}
+
 async fn shell_reader(
     app: AppHandle,
     id: String,
@@ -3039,16 +3085,11 @@ async fn shell_reader(
     // blocks the connection's single packet loop, stalling SFTP, tunnels and other shells (12-review.md). The queue
     // holds what xterm has not taken yet; above SHELL_QUEUE_MAX the oldest chunks are dropped (the session log already
     // has them), so after Ctrl+C on a flood the latest output and the prompt show within seconds.
-    let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
-    let queued = Arc::new(AtomicUsize::new(0));
-    let sender_queued = queued.clone();
+    let queue = Arc::new(ShellQueue::default());
+    let sender_queue = queue.clone();
     let log_output = out.clone();
     let sender = tokio::spawn(async move {
-        while let Some(chunk) = rx.recv().await {
-            let left = sender_queued.fetch_sub(chunk.len(), Ordering::Relaxed) - chunk.len();
-            if left > SHELL_QUEUE_MAX {
-                continue;
-            }
+        while let Some(chunk) = sender_queue.pop().await {
             flow.wait().await;
             flow.sent(chunk.len());
             if !out.send(chunk) {
@@ -3068,9 +3109,12 @@ async fn shell_reader(
             return true;
         }
         log_output.log(&id, buf);
-        let chunk = std::mem::replace(buf, Vec::with_capacity(FLUSH_MAX_BYTES));
-        queued.fetch_add(chunk.len(), Ordering::Relaxed);
-        tx.send(chunk).is_ok()
+        // A finished sender means xterm is gone.
+        if sender.is_finished() {
+            return false;
+        }
+        queue.push(std::mem::replace(buf, Vec::with_capacity(FLUSH_MAX_BYTES)));
+        true
     };
 
     loop {
@@ -3126,7 +3170,7 @@ async fn shell_reader(
     }
     let _ = flush(&mut buf);
     // The exit notice must follow the last chunk.
-    drop(tx);
+    queue.close();
     let _ = sender.await;
     term::finished(&app, &id, code);
 }
@@ -3307,6 +3351,33 @@ mod e2e;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn shell_queue_caps_memory_on_push_and_keeps_the_newest_output() {
+        let q = ShellQueue::default();
+        let chunk = 1024 * 1024;
+        // A stalled sender (no pops) while 4x the cap arrives: memory must stay at the cap.
+        for i in 0..(4 * SHELL_QUEUE_MAX / chunk) {
+            q.push(vec![(i % 251) as u8; chunk]);
+            let bytes = q.inner.lock().unwrap().1;
+            assert!(bytes <= SHELL_QUEUE_MAX, "{bytes} queued");
+        }
+        // The prompt after Ctrl+C still gets through and comes last.
+        q.push(b"$ ".to_vec());
+        q.close();
+        let mut got = Vec::new();
+        while let Some(c) = q.pop().await {
+            got.push(c);
+        }
+        assert_eq!(got.last().unwrap(), b"$ ");
+        assert!(got.iter().map(Vec::len).sum::<usize>() <= SHELL_QUEUE_MAX);
+        // The newest chunk before the prompt is the last one pushed.
+        assert_eq!(
+            got[got.len() - 2][0],
+            ((4 * SHELL_QUEUE_MAX / chunk - 1) % 251) as u8
+        );
+        assert!(q.pop().await.is_none());
+    }
 
     #[test]
     fn ki_answer_fills_password_and_totp_code() {
