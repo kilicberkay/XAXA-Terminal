@@ -2332,14 +2332,24 @@ export function revealPane(tab: Tab, pane: Pane): void {
   if (pane.unread) pane.unread = false;
   app.focusSeq++;
 }
-/** vertical: one row up/down in the grid (skips by the column count); in the main-pane layout it walks in order */
+/**
+ * vertical: one row up/down within the grid column (wrapping, skipping empty cells); in the main-pane layout it walks in order.
+ * Panes fill the grid row by row.
+ */
 export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): void {
   if (tab.zoomed) return;
   const n = visibleCount(tab);
   if (n <= 1) return;
-  const step = vertical && !tab.layout.main ? delta * tab.layout.cols : delta;
   const i = tab.panes.findIndex((p) => p.id === tab.focusedPane);
-  const next = i < 0 ? 0 : (((i + step) % n) + n) % n;
+  let next = i < 0 ? 0 : (((i + delta) % n) + n) % n;
+  if (i >= 0 && vertical && !tab.layout.main) {
+    const cells = tab.layout.cols * tab.layout.rows;
+    next = i;
+    for (let k = 0; k < tab.layout.rows; k++) {
+      next = (next + delta * tab.layout.cols + cells) % cells;
+      if (next < n) break;
+    }
+  }
   tab.focusedPane = tab.panes[next].id;
   if (tab.panes[next].unread) tab.panes[next].unread = false;
   syncTitle(tab);
