@@ -5,7 +5,7 @@
   import { app, markAgentSeen } from "../lib/app.svelte";
   import { t } from "../lib/i18n.svelte";
   import { forceRefreshRepo } from "../lib/projects.svelte";
-  import { errorText, toast } from "../lib/toast.svelte";
+  import { copyText, errorText, toast } from "../lib/toast.svelte";
   import DiffView from "./fm/DiffView.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -69,6 +69,12 @@
   const stagedFiles = $derived((list?.files ?? []).filter((f) => f.staged));
   const unstagedFiles = $derived((list?.files ?? []).filter((f) => !f.staged || f.unstaged));
   const hasConflicts = $derived((list?.files ?? []).some((f) => f.kind === "conflict"));
+  const selectedFile = $derived((list?.files ?? []).find((f) => f.path === selected) ?? null);
+
+  function splitPath(path: string): { name: string; dir: string } {
+    const slash = path.lastIndexOf("/");
+    return slash >= 0 ? { name: path.slice(slash + 1), dir: path.slice(0, slash) } : { name: path, dir: "" };
+  }
 
   /** Dynamically resolve live termId if the pane restarted after dialog opened */
   function liveAgentPane(): { termId: string; pane?: (typeof app.tabs)[number]["panes"][number] } | null {
@@ -222,7 +228,7 @@
   }
 </script>
 
-<Modal open title={t("git.changesTitle", { name })} width="max-w-6xl" {onclose}>
+<Modal open title={t("git.changesTitle", { name })} width="max-w-[min(96vw,96rem)]" {onclose}>
   {#if !review}
     <div class="mb-3 flex flex-wrap items-center gap-2 border-b border-line pb-2.5 text-xs">
       {#if branches.length > 0}
@@ -299,7 +305,7 @@
   {:else if !list.files.length}
     <p class="empty">{t("git.noChanges")}</p>
   {:else}
-    <div class="grid gap-3 md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+    <div class="grid gap-3 md:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]">
       <div class="flex min-w-0 flex-col gap-2">
         {#if list.files.length > 5}
           <input
@@ -352,33 +358,41 @@
             </div>
           </div>
         {/if}
-        <ul class="max-h-[52vh] overflow-auto" aria-label={t("git.files")}>
+        <ul class="max-h-[60vh] space-y-0.5 overflow-auto" aria-label={t("git.files")}>
           {#each filteredFiles as f (f.path)}
+            {@const parts = splitPath(f.path)}
             <li class="group flex items-center gap-0.5">
               <button
                 type="button"
                 data-file-row
-                class="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-start text-xs hover:bg-wash focus-visible:-outline-offset-2 {selected === f.path
+                class="flex min-w-0 flex-1 flex-col rounded-md px-2 py-1.5 text-start text-xs hover:bg-wash focus-visible:-outline-offset-2 {selected === f.path
                   ? 'bg-wash'
                   : ''}"
                 aria-current={selected === f.path ? "true" : undefined}
                 title={f.orig ? `${f.orig} → ${f.path}` : f.path}
                 onclick={() => void select(f)}
               >
-                <span class="w-3 shrink-0 font-mono {COLOR[f.kind]}" aria-hidden="true">{LETTER[f.kind]}</span>
-                {#if f.staged}
-                  <span
-                    class="h-1.5 w-1.5 shrink-0 rounded-full bg-success"
-                    title={t("git.staged")}
-                    aria-hidden="true"
-                  ></span>
-                  <span class="sr-only">{t("git.staged")}</span>
-                {/if}
-                <span dir="ltr" class="min-w-0 flex-1 truncate text-start font-mono text-fg">{f.path}</span>
-                {#if (f.insertions ?? 0) > 0 || (f.deletions ?? 0) > 0}
-                  <span dir="ltr" class="shrink-0 font-mono text-[10px] tabular-nums" aria-hidden="true">
-                    {#if f.insertions}<span class="text-success">+{f.insertions}</span>{/if}
-                    {#if f.deletions}<span class="text-danger">−{f.deletions}</span>{/if}
+                <span class="flex w-full min-w-0 items-center gap-1.5">
+                  <span class="w-3 shrink-0 font-mono {COLOR[f.kind]}" aria-hidden="true">{LETTER[f.kind]}</span>
+                  {#if f.staged}
+                    <span
+                      class="h-1.5 w-1.5 shrink-0 rounded-full bg-success"
+                      title={t("git.staged")}
+                      aria-hidden="true"
+                    ></span>
+                    <span class="sr-only">{t("git.staged")}</span>
+                  {/if}
+                  <span dir="ltr" class="min-w-0 flex-1 truncate text-start font-mono font-medium text-fg">{parts.name}</span>
+                  {#if (f.insertions ?? 0) > 0 || (f.deletions ?? 0) > 0}
+                    <span dir="ltr" class="shrink-0 font-mono text-[10px] tabular-nums" aria-hidden="true">
+                      {#if f.insertions}<span class="text-success">+{f.insertions}</span>{/if}
+                      {#if f.deletions}<span class="text-danger">−{f.deletions}</span>{/if}
+                    </span>
+                  {/if}
+                </span>
+                {#if parts.dir || f.orig}
+                  <span dir="ltr" class="w-full truncate ps-4.5 text-start font-mono text-[10px] text-muted">
+                    {f.orig ? (parts.dir ? `${f.orig} → ${parts.dir}` : `← ${f.orig}`) : parts.dir}
                   </span>
                 {/if}
                 <span class="sr-only">{t(`git.kind.${f.kind}`)}</span>
@@ -437,6 +451,32 @@
         {/if}
       </div>
       <div class="min-w-0">
+        {#if selectedFile}
+          {@const sp = splitPath(selectedFile.path)}
+          <div class="mb-2 flex items-center gap-2 rounded-md border border-line bg-surface/70 px-2.5 py-1.5 text-xs">
+            <span class="w-3 shrink-0 font-mono font-semibold {COLOR[selectedFile.kind]}" aria-hidden="true"
+              >{LETTER[selectedFile.kind]}</span
+            >
+            <div dir="ltr" class="min-w-0 flex-1 break-all font-mono" data-selected-file-path>
+              {#if selectedFile.orig}
+                <span class="text-muted">{selectedFile.orig} → </span>
+              {/if}
+              {#if sp.dir}
+                <span class="text-muted">{sp.dir}/</span>
+              {/if}
+              <span class="font-semibold text-fg-strong">{sp.name}</span>
+            </div>
+            <button
+              type="button"
+              class="btn-icon h-6 w-6 shrink-0"
+              title={t("fmMenu.copyPath")}
+              aria-label={t("fmMenu.copyPath")}
+              onclick={() => void copyText(selectedFile.path, "app")}
+            >
+              <Icon name="copy" size={12} />
+            </button>
+          </div>
+        {/if}
         {#if diffError}
           <p role="alert" class={note}>{diffError}</p>
         {:else if !diff}

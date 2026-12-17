@@ -1,7 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectAccessibleNames } from "../test-utils";
 import DiffView from "./DiffView.svelte";
+
+afterEach(() => localStorage.clear());
 
 const text = (n: number, edit: Record<number, string> = {}) =>
   Array.from({ length: n }, (_, i) => (edit[i] ?? `line ${i + 1}`) + "\n").join("");
@@ -151,5 +153,50 @@ describe("DiffView", () => {
     const pres = [...document.querySelectorAll("pre")];
     expect(pres.map((p) => p.textContent?.length)).toEqual([before.length, after.length]);
     expect(pres.every((p) => p.tabIndex === 0)).toBe(true);
+  });
+
+  it("switches to Unified view with grouped removed/added lines, dual line numbers, line selection, and localStorage persistence", async () => {
+    const onSelectLine = vi.fn();
+    render(DiffView, {
+      before: "keep\nold1\nold2\nend\n",
+      after: "keep\nnew1\nnew2\nend\n",
+      beforeLabel: "HEAD",
+      afterLabel: "Working tree",
+      onSelectLine,
+    });
+    const unifiedBtn = screen.getByRole("button", { name: "Unified" });
+    await fireEvent.click(unifiedBtn);
+    expect(unifiedBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem("xaxa.diffMode")).toBe("unified");
+
+    const region = screen.getByRole("region", { name: "HEAD → Working tree" });
+    const list = region.querySelector("div.overflow-auto") as HTMLElement;
+    const lineRows = [...list.children].map((el) => [...el.children].map((c) => c.textContent).join("|"));
+    expect(lineRows).toEqual([
+      "1|1||keep",
+      "2||−|old1",
+      "3||−|old2",
+      "|2|+|new1",
+      "|3|+|new2",
+      "4|4||end",
+    ]);
+
+    const addedBtn = region.querySelector<HTMLButtonElement>('[data-diff-line="right:2"]')!;
+    await fireEvent.click(addedBtn);
+    expect(onSelectLine).toHaveBeenCalledWith({ side: "right", line: 2, text: "new1" });
+    expectAccessibleNames(document.body);
+  });
+
+  it("Wrap toggle switches Split mode into an aligned 2-column wrapped grid and persists preference", async () => {
+    setup("a\nold long line\nb\n", "a\nnew long line\nb\n");
+    const wrapBtn = screen.getByRole("button", { name: "Wrap" });
+    expect(wrapBtn.getAttribute("aria-pressed")).toBe("false");
+    await fireEvent.click(wrapBtn);
+    expect(wrapBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem("xaxa.diffWrap")).toBe("1");
+
+    const region = screen.getByRole("region", { name: "Server version / Local draft" });
+    expect(region.querySelector(".whitespace-pre-wrap")).not.toBeNull();
+    expectAccessibleNames(document.body);
   });
 });

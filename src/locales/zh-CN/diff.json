@@ -7,5 +7,9 @@
   "diff.tooLarge": "更改过多，无法显示",
   "diff.noEol": "文件末尾没有换行符",
   "diff.eolOnly": "仅行尾不同",
-  "diff.bomOnly": "仅字节顺序标记（BOM）不同"
+  "diff.bomOnly": "仅字节顺序标记（BOM）不同",
+  "diff.viewMode": "差异视图",
+  "diff.split": "分栏",
+  "diff.unified": "合并",
+  "diff.wrap": "自动换行"
 }

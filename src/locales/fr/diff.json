@@ -9,5 +9,9 @@
   "diff.tooLarge": "Trop de modifications pour les afficher",
   "diff.noEol": "Pas de saut de ligne en fin de fichier",
   "diff.eolOnly": "Seules les fins de ligne diffèrent",
-  "diff.bomOnly": "Seule la marque d’ordre des octets (BOM) diffère"
+  "diff.bomOnly": "Seule la marque d’ordre des octets (BOM) diffère",
+  "diff.viewMode": "Affichage des différences",
+  "diff.split": "Scindé",
+  "diff.unified": "Unifié",
+  "diff.wrap": "Retour à la ligne"
 }

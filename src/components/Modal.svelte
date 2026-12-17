@@ -76,7 +76,7 @@
   }}
 >
   {#if open}
-    <div class="flex max-h-[85vh] flex-col overflow-hidden">
+    <div class="flex max-h-[90vh] flex-col overflow-hidden">
       <div class="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line pe-2 ps-4">
         <h2 id="{uid}-title" class="truncate text-sm font-semibold text-fg-strong" title={title}>{title}</h2>
         <button type="button" class="btn-icon" aria-label={t("common.close")} title={t("common.closeEsc")} onclick={requestClose}>
