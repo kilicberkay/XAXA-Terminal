@@ -29,6 +29,7 @@
     review?: { base: string | null; paths: string[] } | null;
     onclose: () => void;
   } = $props();
+  const uid = $props.id();
 
   const LETTER: Record<GitChangeKind, string> = { modified: "M", added: "A", deleted: "D", renamed: "R", untracked: "U", conflict: "C" };
   const COLOR: Record<GitChangeKind, string> = {
@@ -498,9 +499,17 @@
               autocomplete="off"
               disabled={!!busyOp || hasConflicts}
             />
-            <button type="submit" class="btn btn-primary btn-sm w-full" disabled={!!busyOp || !commitMsg.trim() || hasConflicts}>
+            <button
+              type="submit"
+              class="btn btn-primary btn-sm w-full"
+              disabled={!!busyOp || !commitMsg.trim() || hasConflicts}
+              aria-describedby={hasConflicts ? `${uid}-conflicts` : undefined}
+            >
               {stagedFiles.length ? t("git.commitStaged", { count: stagedFiles.length }) : t("git.commitAll")}
             </button>
+            {#if hasConflicts}
+              <p id="{uid}-conflicts" class="text-xs text-muted">{t("git.resolveConflicts")}</p>
+            {/if}
           </form>
         {/if}
       </div>
@@ -511,14 +520,9 @@
             <span class="w-3 shrink-0 font-mono font-semibold {COLOR[selectedFile.kind]}" aria-hidden="true"
               >{LETTER[selectedFile.kind]}</span
             >
+            <!-- One line: whitespace between the spans would show (and copy) as a space inside the path -->
             <div dir="ltr" class="min-w-0 flex-1 break-all font-mono" data-selected-file-path>
-              {#if selectedFile.orig}
-                <span class="text-muted">{selectedFile.orig} → </span>
-              {/if}
-              {#if sp.dir}
-                <span class="text-muted">{sp.dir}/</span>
-              {/if}
-              <span class="font-semibold text-fg-strong">{sp.name}</span>
+              {#if selectedFile.orig}<span class="text-muted">{selectedFile.orig} → </span>{/if}{#if sp.dir}<span class="text-muted">{sp.dir}/</span>{/if}<span class="font-semibold text-fg-strong">{sp.name}</span>
             </div>
             <button
               type="button"

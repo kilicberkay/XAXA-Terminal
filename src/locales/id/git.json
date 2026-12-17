@@ -70,6 +70,7 @@
   "git.commitPlaceholder": "Pesan commit…",
   "git.commitStaged": "Commit ({count} di-stage)",
   "git.commitAll": "Stage semua & commit",
+  "git.resolveConflicts": "Selesaikan konflik dan stage file tersebut untuk commit.",
   "git.deleteBranchToo": "Hapus juga branch lokal",
   "git.removeOtherWindowWarn": "Worktree ini juga terbuka di jendela lain.",
   "git.existingBranch": "Branch yang ada",

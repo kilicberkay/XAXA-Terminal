@@ -74,6 +74,7 @@
   "git.commitPlaceholder": "Mensagem do commit…",
   "git.commitStaged": "Commit ({count} preparados)",
   "git.commitAll": "Preparar todos e fazer commit",
+  "git.resolveConflicts": "Resolva os conflitos e prepare esses arquivos para fazer commit.",
   "git.deleteBranchToo": "Também excluir branch local",
   "git.removeOtherWindowWarn": "Este worktree também está aberto em outra janela.",
   "git.existingBranch": "Branch existente",

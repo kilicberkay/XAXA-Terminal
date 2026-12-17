@@ -72,6 +72,7 @@
   "git.commitPlaceholder": "Commit mesajı…",
   "git.commitStaged": "Commit ({count} hazır)",
   "git.commitAll": "Tümünü ekle ve commit et",
+  "git.resolveConflicts": "Commit için çakışmaları çözün ve bu dosyaları hazırlayın.",
   "git.deleteBranchToo": "Yerel dalı da sil",
   "git.removeOtherWindowWarn": "Bu worktree başka bir pencerede de açık.",
   "git.existingBranch": "Mevcut dal",

@@ -70,6 +70,7 @@
   "git.commitPlaceholder": "提交说明…",
   "git.commitStaged": "提交（{count} 个已暂存）",
   "git.commitAll": "全部暂存并提交",
+  "git.resolveConflicts": "请先解决冲突并暂存这些文件，然后再提交。",
   "git.deleteBranchToo": "同时删除本地分支",
   "git.removeOtherWindowWarn": "此工作树也在另一个窗口中打开。",
   "git.existingBranch": "已有分支",

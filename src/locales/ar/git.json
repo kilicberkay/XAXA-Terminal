@@ -80,6 +80,7 @@
   "git.commitPlaceholder": "رسالة الحفظ…",
   "git.commitStaged": "حفظ ({count} مُجهّز)",
   "git.commitAll": "تجهيز الكل وحفظ",
+  "git.resolveConflicts": "حُلّ التعارضات ثم جهّز تلك الملفات للحفظ.",
   "git.deleteBranchToo": "حذف الفرع المحلي أيضاً",
   "git.removeOtherWindowWarn": "شجرة العمل هذه مفتوحة أيضاً في نافذة أخرى.",
   "git.existingBranch": "فرع موجود",

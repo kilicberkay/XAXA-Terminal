@@ -72,6 +72,7 @@
   "git.commitPlaceholder": "Commit-Nachricht…",
   "git.commitStaged": "Commit ({count} gestagt)",
   "git.commitAll": "Alle stagen & committen",
+  "git.resolveConflicts": "Lösen Sie die Konflikte und stagen Sie diese Dateien, um zu committen.",
   "git.deleteBranchToo": "Lokalen Branch ebenfalls löschen",
   "git.removeOtherWindowWarn": "Dieses Worktree ist auch in einem anderen Fenster geöffnet.",
   "git.existingBranch": "Vorhandener Branch",

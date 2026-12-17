@@ -76,6 +76,7 @@
   "git.commitPlaceholder": "Сообщение коммита…",
   "git.commitStaged": "Коммит ({count} в индексе)",
   "git.commitAll": "Индексировать всё и закоммитить",
+  "git.resolveConflicts": "Разрешите конфликты и проиндексируйте эти файлы, чтобы закоммитить.",
   "git.deleteBranchToo": "Также удалить локальную ветку",
   "git.removeOtherWindowWarn": "Этот worktree также открыт в другом окне.",
   "git.existingBranch": "Существующая ветка",

@@ -125,6 +125,10 @@ describe("GitWorktreeDialog", () => {
     render(GitWorktreeDialog, { root: "/r", distro: null, shell: null, name: "r", base: "main", onclose: () => {} });
     await settle();
     const dialog = screen.getByRole("dialog", { name: "New worktree" });
+    // Said, and not openable: a terminal there would start in the home folder
+    const row = within(dialog).getByTitle("/r-worktrees/gone") as HTMLButtonElement;
+    expect(row.disabled).toBe(true);
+    expect(row.textContent).toContain("Folder not found");
     await fireEvent.click(within(dialog).getByRole("button", { name: "Remove: agent/task-1" }));
     await settle();
     expect(ipc.argsOf("git_worktree_prune")).toEqual([{ path: "/r", distro: null, worktree: "/r-worktrees/gone" }]);
