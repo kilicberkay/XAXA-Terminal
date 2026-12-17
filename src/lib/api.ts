@@ -445,7 +445,9 @@ export interface RdpNativeLaunchRequest {
 export type RdpNativeLaunchResult =
   | { status: "launched"; binary: string }
   | { status: "needSecret" }
-  | { status: "unavailable" };
+  | { status: "unavailable" }
+  /** Trust prompt, then `rdpTrustCert` and launch again (same pin as the embedded client) */
+  | ({ status: "certUntrusted" } & TlsCertInfo);
 
 /** FTPS/FTPES (err.ftp.certUntrusted) or RDP (certUntrusted result) certificate that failed verification */
 export interface TlsCertInfo {

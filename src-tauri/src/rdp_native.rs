@@ -84,9 +84,19 @@ impl Drop for RdpNativeLaunchRequest {
 #[derive(Serialize, Debug, PartialEq, Eq)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum RdpNativeLaunchResult {
-    Launched { binary: String },
+    Launched {
+        binary: String,
+    },
     NeedSecret,
     Unavailable,
+    /// Same as `RdpConnectResult::CertUntrusted`: the trust prompt pins it with `rdp_trust_cert`.
+    CertUntrusted {
+        host: String,
+        port: u16,
+        fingerprint: String,
+        reason: &'static str,
+        previous: String,
+    },
 }
 
 pub(crate) struct LaunchArgs {
@@ -306,9 +316,8 @@ pub(crate) fn build_freerdp_args(opts: &LaunchArgs) -> Vec<String> {
             "/cert:fingerprint:sha256:{}",
             fp.replace(':', "").to_lowercase()
         ));
-    } else {
-        args.push("/cert:tofu".to_string());
     }
+    // Never /cert:tofu: without a pin FreeRDP checks the certificate itself and asks or refuses.
 
     let clean_title: String = opts
         .title
@@ -342,7 +351,7 @@ async fn cleanup_jump(app: &AppHandle, jump_cleanup: Option<JumpCleanup>) {
 pub async fn rdp_native_launch(
     app: AppHandle,
     window: tauri::WebviewWindow,
-    _ssh: State<'_, SshState>,
+    ssh: State<'_, SshState>,
     mut req: RdpNativeLaunchRequest,
 ) -> CmdResult<RdpNativeLaunchResult> {
     let Some(binary) = detect_freerdp_binary() else {
@@ -416,8 +425,49 @@ pub async fn rdp_native_launch(
         return Ok(RdpNativeLaunchResult::NeedSecret);
     };
 
-    let cert_pin =
-        crate::tls::cert_pin(format!("rdp:{}", crate::tls::cert_pin_key(&host, port))).await;
+    let security = req.security.take();
+    let mut cert_pin = crate::tls::cert_pin(crate::rdp::rdp_cert_pin_key(&host, port)).await;
+    // Without a pin the app checks the certificate the way the embedded client does and hands FreeRDP exactly
+    // that fingerprint. Through a gateway the target cannot be reached directly: FreeRDP verifies it itself.
+    if cert_pin.is_none() && extras.gateway.is_none() {
+        let probed = if let Some(jid) = &jump_profile_id {
+            let (stream, cid) =
+                ssh::open_direct_tcpip_via_jump(&app, &ssh, jid, &host, port).await?;
+            let probed =
+                crate::rdp::probe_server_cert(stream, &host, &username, security.as_deref(), None)
+                    .await;
+            let _ = ssh::ssh_disconnect(app.clone(), cid).await;
+            probed
+        } else {
+            match tokio::time::timeout(
+                crate::net::CONNECT_TIMEOUT,
+                crate::net::connect(&host, port),
+            )
+            .await
+            {
+                Ok(Ok(tcp)) => {
+                    crate::rdp::probe_server_cert(tcp, &host, &username, security.as_deref(), None)
+                        .await
+                }
+                Ok(Err(e)) => return Err(crate::err!("err.rdp.connect", error = e)),
+                Err(_) => return Err("err.rdp.timeout".into()),
+            }
+        };
+        match probed {
+            Ok(Ok(fingerprint)) => cert_pin = Some(fingerprint),
+            Ok(Err(cert)) => {
+                return Ok(RdpNativeLaunchResult::CertUntrusted {
+                    host,
+                    port,
+                    fingerprint: cert.fingerprint,
+                    reason: cert.reason,
+                    previous: String::new(),
+                });
+            }
+            // No TLS the app can check (e.g. a TLS 1.0-only server for legacy TLS): FreeRDP's own check decides.
+            Err(_) => {}
+        }
+    }
 
     let (target_host, target_port, jump_cleanup) = if let Some(jid) = jump_profile_id {
         let listener = TcpListener::bind("127.0.0.1:0")
@@ -456,8 +506,6 @@ pub async fn rdp_native_launch(
                         .unwrap_or_else(|e| e.into_inner())
                         .retain(|id| id != &conn_id);
                 });
-            }
-        });
         (
             "127.0.0.1".to_string(),
             local_port,
@@ -494,7 +542,7 @@ pub async fn rdp_native_launch(
         auto_reconnect: req.auto_reconnect,
         shared_folder: req.shared_folder.take(),
         cert_pin,
-        security: req.security.take(),
+        security,
         legacy_tls: req.legacy_tls,
         extras,
     });
@@ -723,15 +771,14 @@ mod tests {
     }
 
     #[test]
-    fn build_freerdp_args_uses_cert_pin_or_tofu() {
+    fn build_freerdp_args_uses_cert_pin_and_never_tofu() {
         let mut opts = sample_args();
         opts.cert_pin = None;
-        let tofu_args = build_freerdp_args(&opts);
-        assert!(tofu_args.contains(&"/cert:tofu".to_string()));
+        // Without a pin FreeRDP verifies the certificate itself; it must never trust it on first use.
+        let unpinned = build_freerdp_args(&opts);
         assert!(
-            !tofu_args
-                .iter()
-                .any(|a| a.starts_with("/cert:fingerprint:sha256:"))
+            !unpinned.iter().any(|a| a.starts_with("/cert")),
+            "{unpinned:?}"
         );
 
         opts.cert_pin = Some("AA:BB:CC:DD:EE:FF".into());
