@@ -1960,7 +1960,7 @@ fn same_mtime(local_secs: Option<u32>, remote_secs: Option<u32>) -> bool {
 
 /// The `<prefix><name><suffix>` path in the target's folder. The name is shortened so the file name stays within
 /// 255 bytes (NAME_MAX): a long target name would otherwise make the temp file fail with "name too long".
-fn sibling(target: &str, prefix: &str, suffix: &str) -> String {
+pub(crate) fn sibling(target: &str, prefix: &str, suffix: &str) -> String {
     let (dir, name) = target.rsplit_once('/').unwrap_or(("", target));
     let mut end = name
         .len()

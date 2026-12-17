@@ -1913,19 +1913,139 @@ async fn read_text_from<T: TokioTlsStream + Send>(
     String::from_utf8(buf).map_err(|_| crate::err!("err.sftp.notText"))
 }
 
-async fn write_text_to<T: TokioTlsStream + Send>(
+async fn store_bytes<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
     closed: &watch::Sender<bool>,
     path: &str,
     content: &[u8],
 ) -> CmdResult<()> {
-    let mut transfer = stream.put_with_stream(path).await.map_err(ftp_err)?;
-    if let Err(e) = transfer.write_all(content).await {
-        let error = io_err(e);
-        abort_transfer(stream, closed, transfer, &error).await?;
-        return Err(error);
+    ftp_step(closed, async {
+        let mut transfer = stream.put_with_stream(path).await.map_err(ftp_err)?;
+        if let Err(e) = transfer.write_all(content).await {
+            let error = io_err(e);
+            abort_transfer(stream, closed, transfer, &error).await?;
+            return Err(error);
+        }
+        transfer.finish().await.map_err(ftp_err)
+    })
+    .await
+}
+
+/// Saves into a temp file in the same folder and renames it over the target, so a dropped data connection never
+/// leaves the target truncated. The temp file first gets the target's mode; if the server refuses that, the target
+/// is overwritten in place as before rather than widening its permissions. A server that will not rename over an
+/// existing file (IIS) has the target moved aside first and put back if the swap fails.
+/// shortcut: a symlink is written in place (a rename would replace the link itself), which is not atomic.
+async fn write_text_to<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    listing: &StdMutex<Listing>,
+    closed: &watch::Sender<bool>,
+    path: &str,
+    content: &[u8],
+) -> CmdResult<()> {
+    let existing = match path.rsplit_once('/') {
+        Some((dir, name)) => {
+            let dir = if dir.is_empty() { "/" } else { dir };
+            match ftp_step(closed, async {
+                list_dir(stream, listing, dir).await.map_err(ftp_err)
+            })
+            .await
+            {
+                Ok(entries) => entries.into_iter().find(|e| e.name == name),
+                Err(e) if ends_session(&e) => return Err(e),
+                Err(_) => None,
+            }
+        }
+        None => None,
+    };
+    if existing
+        .as_ref()
+        .is_some_and(|e| e.kind == EntryKind::Symlink)
+    {
+        return store_bytes(stream, closed, path, content).await;
     }
-    transfer.finish().await.map_err(ftp_err)
+
+    let id = Uuid::new_v4().simple().to_string();
+    let tmp = crate::sftp::sibling(path, ".", &format!(".xaxa-{}.tmp", &id[..8]));
+    // Removes the temp file after a failure that left the session usable.
+    macro_rules! fail {
+        ($error:expr) => {{
+            let error: String = $error;
+            if !ends_session(&error) {
+                let _ = ftp_step(closed, async { stream.rm(&tmp).await.map_err(ftp_err) }).await;
+            }
+            return Err(error);
+        }};
+    }
+    if let Err(e) = store_bytes(stream, closed, &tmp, content).await {
+        fail!(e);
+    }
+    if let Some(mode) = existing.as_ref().and_then(|e| e.perms) {
+        let command = chmod_command(&tmp, mode)?;
+        match ftp_step(closed, async {
+            stream.site(&command).await.map_err(ftp_err)
+        })
+        .await
+        {
+            Ok(_) => {}
+            Err(e) if ends_session(&e) => return Err(e),
+            Err(_) => {
+                let _ = ftp_step(closed, async { stream.rm(&tmp).await.map_err(ftp_err) }).await;
+                return store_bytes(stream, closed, path, content).await;
+            }
+        }
+    }
+    let rename_err = match ftp_step(closed, async {
+        stream.rename(tmp.as_str(), path).await.map_err(ftp_err)
+    })
+    .await
+    {
+        Ok(()) => return Ok(()),
+        Err(e)
+            if ends_session(&e)
+                || !existing.as_ref().is_some_and(|e| e.kind == EntryKind::File) =>
+        {
+            fail!(e)
+        }
+        Err(e) => e,
+    };
+
+    let backup = crate::sftp::sibling(path, ".", &format!(".xaxa-{}.bak", &id[..8]));
+    match ftp_step(closed, async {
+        stream.rename(path, backup.as_str()).await.map_err(ftp_err)
+    })
+    .await
+    {
+        Ok(()) => {}
+        Err(e) if ends_session(&e) => return Err(e),
+        Err(_) => fail!(rename_err),
+    }
+    match ftp_step(closed, async {
+        stream.rename(tmp.as_str(), path).await.map_err(ftp_err)
+    })
+    .await
+    {
+        Ok(()) => {
+            let _ = ftp_step(closed, async { stream.rm(&backup).await.map_err(ftp_err) }).await;
+            Ok(())
+        }
+        Err(e) => {
+            let restored = !ends_session(&e)
+                && ftp_step(closed, async {
+                    stream.rename(backup.as_str(), path).await.map_err(ftp_err)
+                })
+                .await
+                .is_ok();
+            if restored {
+                fail!(e);
+            }
+            Err(crate::err!(
+                "err.ftp.originalMoved",
+                path = backup,
+                error = e
+            ))
+        }
+    }
 }
 
 /// Aborts the transfer that failed with `error`. An Err means ABOR failed: the control connection is out of sync,
@@ -3492,11 +3612,16 @@ pub async fn ftp_write_text(
     if content.len() as u64 > TEXT_LIMIT {
         return Err(crate::err!("err.sftp.tooBig"));
     }
+    // Each step of the save has its own timeout (see write_text_to).
     state
-        .command(&conn_id, || {
-            async |session, closed| match &mut session.stream {
-                FtpStream::Plain(s) => write_text_to(s, closed, &path, content.as_bytes()).await,
-                FtpStream::Tls(s) => write_text_to(s, closed, &path, content.as_bytes()).await,
+        .run(&conn_id, || {
+            async |session, closed| {
+                let listing = &session.listing;
+                let content = content.as_bytes();
+                match &mut session.stream {
+                    FtpStream::Plain(s) => write_text_to(s, listing, closed, &path, content).await,
+                    FtpStream::Tls(s) => write_text_to(s, listing, closed, &path, content).await,
+                }
             }
         })
         .await
@@ -3995,6 +4120,97 @@ mod tests {
         );
         drop(session);
         assert!(!server.await.unwrap().contains(&"RETR /big.png".to_string()));
+    }
+
+    /// Runs a text save against a scripted server; `rnto_target` answers each RNTO onto `/d/a.txt` in turn.
+    async fn save_text(
+        store: &'static str,
+        rnto_target: Vec<&'static str>,
+    ) -> (CmdResult<()>, Vec<String>) {
+        let rnto = StdMutex::new(rnto_target.into_iter());
+        let (addr, server) = fake_server(logged_in(move |cmd| match cmd {
+            "LIST -a /d" => (
+                "150",
+                vec!["-rw-r----- 1 deploy staff 3 Jan 01 12:00 a.txt"],
+            ),
+            c if c.starts_with("STOR ") => (store, vec![]),
+            c if c.starts_with("SITE CHMOD 640 /d/.a.txt.xaxa-") => ("200 ok", vec![]),
+            c if c.starts_with("RNFR ") => ("350 ready", vec![]),
+            "RNTO /d/a.txt" => (rnto.lock().unwrap().next().unwrap_or("550 no"), vec![]),
+            c if c.starts_with("RNTO /d/.a.txt.xaxa-") => ("250 ok", vec![]),
+            c if c.starts_with("DELE ") => ("250 ok", vec![]),
+            _ => ("500 unknown", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let listing = session.listing.clone();
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        let closed = watch::channel(false).0;
+        let result = write_text_to(s, &listing, &closed, "/d/a.txt", b"new").await;
+        drop(session);
+        let seen = server.await.unwrap();
+        // The commands after the listing, without the data connection setup.
+        let tail = seen
+            .into_iter()
+            .skip_while(|c| !c.starts_with("LIST"))
+            .skip(1)
+            .filter(|c| !matches!(c.split(' ').next(), Some("TYPE" | "EPSV" | "PORT")))
+            .collect();
+        (result, tail)
+    }
+
+    /// A text save never stores over the target: the temp file gets the target's mode and is renamed over it; a
+    /// dropped data connection only loses the temp file.
+    #[tokio::test]
+    async fn text_save_goes_through_a_temp_file() {
+        let (result, seen) = save_text("150", vec!["250 ok"]).await;
+        result.unwrap();
+        let names: Vec<_> = seen.iter().map(|c| c.split(' ').next().unwrap()).collect();
+        assert_eq!(names, ["STOR", "SITE", "RNFR", "RNTO"], "{seen:?}");
+        assert!(seen[0].starts_with("STOR /d/.a.txt.xaxa-") && seen[0].ends_with(".tmp"));
+        assert_eq!(seen[3], "RNTO /d/a.txt");
+
+        let (result, seen) =
+            save_text("150|426 Connection closed; transfer aborted.", vec![]).await;
+        assert!(result.is_err());
+        assert!(!seen.iter().any(|c| c.ends_with(" /d/a.txt")), "{seen:?}");
+        assert!(
+            seen.last().unwrap().starts_with("DELE /d/.a.txt.xaxa-"),
+            "{seen:?}"
+        );
+    }
+
+    /// A server that will not rename over an existing file gets the target moved aside and back if the swap fails.
+    #[tokio::test]
+    async fn text_save_swaps_when_rename_over_is_refused() {
+        let (result, seen) = save_text("150", vec!["550 exists", "250 ok"]).await;
+        result.unwrap();
+        let tail: Vec<_> = seen.iter().skip(2).map(String::as_str).collect();
+        assert_eq!(tail[1], "RNTO /d/a.txt");
+        assert_eq!(tail[2], "RNFR /d/a.txt");
+        assert!(tail[3].starts_with("RNTO /d/.a.txt.xaxa-") && tail[3].ends_with(".bak"));
+        assert_eq!(tail[5], "RNTO /d/a.txt");
+        assert!(tail[6].starts_with("DELE /d/.a.txt.xaxa-") && tail[6].ends_with(".bak"));
+
+        let (result, seen) = save_text("150", vec!["550 exists", "550 still", "250 ok"]).await;
+        assert!(result.is_err());
+        let backup = seen
+            .iter()
+            .rposition(|c| c.starts_with("RNFR /d/.a.txt.xaxa-") && c.ends_with(".bak"));
+        assert!(backup.is_some(), "the original is put back: {seen:?}");
+        assert!(seen.last().unwrap().ends_with(".tmp"), "{seen:?}");
+
+        // The original cannot be put back either: the error names where it is.
+        let (result, _) = save_text("150", vec!["550 exists", "550 still", "550 no"]).await;
+        let error = result.unwrap_err();
+        assert!(
+            error.starts_with("err.ftp.originalMoved|") && error.contains(".bak"),
+            "{error}"
+        );
     }
 
     /// A folder upload skips the file the server refuses, uploads the rest and reports it with its reason; a single

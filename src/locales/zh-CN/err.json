@@ -57,6 +57,7 @@
   "err.ftp.error": "FTP 错误：{error}",
   "err.ftp.invalidProtocol": "无效的 FTP 协议",
   "err.ftp.notFound": "未找到 FTP 连接",
+  "err.ftp.originalMoved": "保存失败，且无法恢复原文件：它现在位于服务器上的 {path}（{error}）",
   "err.ftp.resumeMismatch": "续传后的文件大小与源文件不一致。请重新传输。",
   "err.ftp.targetNotDir": "目标已存在且不是文件夹：{path}",
   "err.ftp.certUntrusted": "{host}:{port} 的 TLS 证书不受信任（SHA-256 {fingerprint}）。",

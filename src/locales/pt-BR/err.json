@@ -57,6 +57,7 @@
   "err.ftp.error": "Erro de FTP: {error}",
   "err.ftp.invalidProtocol": "Protocolo FTP inválido",
   "err.ftp.notFound": "Conexão FTP não encontrada",
+  "err.ftp.originalMoved": "Falha ao salvar e o arquivo original não pôde ser restaurado: agora ele está em {path} no servidor ({error})",
   "err.ftp.resumeMismatch": "O arquivo retomado não corresponde ao tamanho da origem. Transfira-o novamente.",
   "err.ftp.targetNotDir": "O destino existe e não é uma pasta: {path}",
   "err.ftp.certUntrusted": "O certificado TLS de {host}:{port} não é confiável (SHA-256 {fingerprint}).",

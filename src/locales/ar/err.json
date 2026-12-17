@@ -57,6 +57,7 @@
   "err.ftp.error": "خطأ FTP: {error}",
   "err.ftp.invalidProtocol": "بروتوكول FTP غير صالح",
   "err.ftp.notFound": "لم يتم العثور على اتصال FTP",
+  "err.ftp.originalMoved": "فشل الحفظ وتعذّرت إعادة الملف الأصلي: أصبح الآن {path} على الخادم ({error})",
   "err.ftp.resumeMismatch": "حجم الملف المستأنف لا يطابق حجم المصدر. انقله مرة أخرى.",
   "err.ftp.targetNotDir": "الهدف موجود وليس مجلدًا: {path}",
   "err.ftp.certUntrusted": "شهادة TLS الخاصة بـ {host}:{port} غير موثوقة (SHA-256 {fingerprint}).",
