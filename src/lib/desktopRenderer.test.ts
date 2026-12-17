@@ -386,6 +386,14 @@ describe("DesktopCanvasRenderer", () => {
       renderer.copyRect(900, 0, 0, 0, 10, 10);
       renderer.copyRect(-1, 0, 0, 0, 10, 10);
       expect(gl.copyTexSubImage2D).not.toHaveBeenCalled();
+
+      // A canvas sized before the renderer took over still bounds the copy.
+      const gl2 = createMockWebGL2();
+      const sized = createMockCanvas(gl2).canvas;
+      sized.width = 800;
+      sized.height = 600;
+      new DesktopCanvasRenderer(sized).copyRect(0, 0, 100, 100, 40, 50);
+      expect(gl2.copyTexSubImage2D).toHaveBeenCalledWith(gl2.TEXTURE_2D, 0, 100, 100, 0, 0, 40, 50);
     });
 
     it("copies a rectangle via framebuffer + copyTexSubImage2D and schedules present", () => {
