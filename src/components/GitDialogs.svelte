@@ -121,6 +121,17 @@
   async function remove(repo: Repo, openPanes: ProjectRow[]): Promise<void> {
     const delBranch = deleteBranch;
     close();
+    // git refuses to remove a worktree with changes: find out before its terminals (an agent's, maybe) are closed
+    try {
+      const c = await api.gitChangeSummary(repo.root, repo.distro);
+      if (c && c.files + c.untracked > 0) {
+        toast(t("git.removeDirty", { name: repo.name }), "error");
+        return;
+      }
+    } catch (e) {
+      toast(errorText(e), "error");
+      return;
+    }
     if (openPanes.length) {
       const termIds = openPanes.map(({ pane }) => pane.termId).filter((id): id is string => !!id);
       for (const { tab, pane } of openPanes) {
@@ -129,10 +140,11 @@
       if (termIds.length) await Promise.allSettled(termIds.map((id) => api.termClose(id)));
     }
     try {
-      await api.gitWorktreeRemove(repo.root, repo.distro, undefined, delBranch || undefined);
+      const branchError = await api.gitWorktreeRemove(repo.root, repo.distro, undefined, delBranch || undefined);
       forgetRepoCache(repo.root, repo.distro);
       removeRecentProject(repo.root, repo.distro);
       toast(t("git.removed"), "success");
+      if (branchError) toast(t("git.branchKept", { error: errorText(branchError) }), "error");
     } catch (e) {
       toast(errorText(e), "error");
     }

@@ -113,13 +113,18 @@ export function computeReviewDelta(
   return { insertions, deletions, files: paths.length, paths };
 }
 
-/** Formats a line-level review note to send to an agent's terminal pane (single line, safe against control chars). */
+/**
+ * Formats a line-level review note to send to an agent's terminal pane (single line, safe against control chars).
+ * The diff's code is quoted so that, should it reach a shell after all, it is no command substitution or operator.
+ */
 export function formatAgentFeedback(file: string, line: number, code: string, note: string): string {
   const clean = (s: string) => s.replace(/[\r\n\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
   const safeFile = clean(file);
-  const snippet = clean(code).slice(0, 120);
+  const snippet = clean(code.replaceAll("`", "'").replaceAll('"', "'").replaceAll("$(", "$ ("))
+    .slice(0, 120)
+    .replace(/[\s\\]+$/, "");
   const body = clean(note);
-  const ref = snippet ? `${safeFile}:${line} (\`${snippet}\`)` : `${safeFile}:${line}`;
+  const ref = snippet ? `${safeFile}:${line} ("${snippet}")` : `${safeFile}:${line}`;
   return body ? `Regarding ${ref}: ${body}` : `Please check ${ref}`;
 }
 

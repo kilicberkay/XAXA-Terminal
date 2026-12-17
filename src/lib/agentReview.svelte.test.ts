@@ -91,9 +91,13 @@ describe("computeReviewDelta & formatAgentFeedback", () => {
 
   it("formats agent feedback as a single clean line without control characters", () => {
     expect(formatAgentFeedback("src/a.ts", 12, "  const x = 1;\n", "rename\nto count")).toBe(
-      "Regarding src/a.ts:12 (`const x = 1;`): rename to count",
+      'Regarding src/a.ts:12 ("const x = 1;"): rename to count',
     );
     expect(formatAgentFeedback("src/a.ts", 5, "", "")).toBe("Please check src/a.ts:5");
+    // Code from the diff is no command substitution, operator or open quote should it reach a shell
+    expect(formatAgentFeedback("a.sh", 3, 'echo "`id`" $(whoami) | tee x \\', "")).toBe(
+      `Please check a.sh:3 ("echo ''id'' $ (whoami) | tee x")`,
+    );
   });
 });
 

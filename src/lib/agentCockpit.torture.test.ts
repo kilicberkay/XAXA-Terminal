@@ -684,7 +684,7 @@ describe("Multi-agent cockpit concurrency, task-scoped review survival & pane mo
     const hugeCode = "x".repeat(250);
     const feedback = formatAgentFeedback("dir/\x1b[31mfile\r\n.ts", 42, hugeCode, "fix\x00this\tnow\nplease");
     expect(feedback).not.toMatch(/[\r\n\u0000-\u001f\u007f]/);
-    expect(feedback).toContain(`(\`${"x".repeat(120)}\`)`);
+    expect(feedback).toContain(`("${"x".repeat(120)}")`);
     expect(feedback.endsWith(": fix this now please")).toBe(true);
 
     clearAgentReview(pane.id);

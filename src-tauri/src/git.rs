@@ -12,7 +12,7 @@
 //! object starts a lazy fetch, which runs repo-configured commands (`core.sshCommand`, `remote.*.uploadpack`,
 //! `git-remote-<x>`) even under `-c protocol.allow=never` (a repo's `protocol.<x>.allow` wins). So
 //! `GIT_ALLOW_PROTOCOL` (overrides all config) allows no transport and `GIT_NO_LAZY_FETCH` turns it off.
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -551,9 +551,12 @@ struct Ran {
 }
 
 impl Ran {
-    /// git's first error line, without control characters, for the user.
+    /// git's first error line, without control characters, for the user; else stdout's last line (`commit` says
+    /// "nothing to commit" there).
     fn error(&self) -> String {
+        let out = String::from_utf8_lossy(&self.out);
         let line = self.err.lines().map(str::trim).find(|l| !l.is_empty());
+        let line = line.or_else(|| out.lines().map(str::trim).rfind(|l| !l.is_empty()));
         let msg: String = line
             .unwrap_or("")
             .chars()
@@ -857,6 +860,8 @@ pub struct GitWorktree {
     /// Short commit id (7)
     pub sha: Option<String>,
     pub locked: bool,
+    /// Its folder is gone (`git worktree prune` would drop it)
+    pub prunable: bool,
 }
 
 /// `worktree list --porcelain -z`: records of `key value` fields, each record ended by an empty field.
@@ -869,6 +874,7 @@ fn parse_worktrees(out: &[u8]) -> Option<Vec<GitWorktree>> {
             branch: None,
             sha: None,
             locked: false,
+            prunable: false,
         };
         for field in rec.split('\0') {
             let (k, v) = field.split_once(' ').unwrap_or((field, ""));
@@ -877,6 +883,7 @@ fn parse_worktrees(out: &[u8]) -> Option<Vec<GitWorktree>> {
                 "HEAD" => wt.sha = v.get(..7).map(String::from),
                 "branch" => wt.branch = Some(v.strip_prefix("refs/heads/").unwrap_or(v).to_owned()),
                 "locked" => wt.locked = true,
+                "prunable" => wt.prunable = true,
                 _ => {}
             }
         }
@@ -1289,19 +1296,27 @@ pub async fn git_changed_files(
                 return Err(ran.error());
             }
             let mut tracked = parse_name_status(&ran.out).ok_or("err.git.output")?;
-            // Deduplicate paths: a file deleted from git (`git rm --cached`) while kept on disk appears in both
-            // `diff base` (Deleted) and `status` (Untracked). Emit a single entry per path (avoiding UI key collisions).
-            let mut seen: HashSet<String> = tracked.iter().map(|c| c.path.clone()).collect();
-            for c in files
-                .into_iter()
-                .filter(|c| c.kind == GitChangeKind::Untracked)
-            {
-                if seen.insert(c.path.clone()) {
-                    tracked.push(c);
-                }
-            }
+            tracked.extend(
+                files
+                    .into_iter()
+                    .filter(|c| c.kind == GitChangeKind::Untracked),
+            );
             files = tracked;
         }
+        // A file removed from the index but kept on disk (`git rm --cached`) is listed twice: Deleted (staged) and
+        // Untracked. One entry per path (the list is keyed by it), the tracked one, with its unstaged side set.
+        let mut at: HashMap<String, usize> = HashMap::new();
+        let mut unique: Vec<GitChange> = Vec::with_capacity(files.len());
+        for c in files {
+            match at.get(&c.path) {
+                Some(&i) => unique[i].unstaged = true,
+                None => {
+                    at.insert(c.path.clone(), unique.len());
+                    unique.push(c);
+                }
+            }
+        }
+        files = unique;
         // Attach per-file +/- line stats for tracked files when any exist.
         if files.iter().any(|f| f.kind != GitChangeKind::Untracked) {
             let stat_args = [
@@ -1362,6 +1377,46 @@ fn read_blob(repo: &Repo, spec: &str) -> CmdResult<Side> {
         Ran { ok: true, out, .. } => Side::Bytes(out),
         _ => Side::Missing,
     })
+}
+
+/// The working-tree side `wt` as `git diff` compares it with `blob` under `core.autocrlf` (true or input): its CRLF
+/// read as LF when the blob has none (a checkout wrote them). Else, or with autocrlf off, as it is: a real change.
+/// shortcut: `text`/`eol` attributes are not read; ask `git check-attr` too if a repository relies on them alone.
+fn autocrlf_view(repo: &Repo, blob: &Side, wt: Side) -> Side {
+    let crlf = |b: &[u8]| b.windows(2).any(|p| p == b"\r\n");
+    let (Side::Bytes(b), Side::Bytes(w)) = (blob, &wt) else {
+        return wt;
+    };
+    if crlf(b) || !crlf(w) {
+        return wt;
+    }
+    let autocrlf = run_git(
+        repo.git(&[], &["config", "--get", "core.autocrlf"]),
+        READ_TIMEOUT,
+        SMALL_OUT_MAX,
+    )
+    .is_ok_and(|r| {
+        r.ok && matches!(
+            String::from_utf8_lossy(&r.out)
+                .trim()
+                .to_ascii_lowercase()
+                .as_str(),
+            "true" | "yes" | "on" | "1" | "input"
+        )
+    });
+    if !autocrlf {
+        return wt;
+    }
+    let mut out = Vec::with_capacity(w.len());
+    let mut i = 0;
+    while i < w.len() {
+        if w[i] == b'\r' && w.get(i + 1) == Some(&b'\n') {
+            i += 1;
+        }
+        out.push(w[i]);
+        i += 1;
+    }
+    Side::Bytes(out)
 }
 
 /// Validates a relative `/`-separated repository file path (no `.`, `..`, `.git`, empty segments, or control chars).
@@ -1454,11 +1509,12 @@ pub async fn git_file_diff(
                 } else {
                     idx
                 };
-                (b, read_worktree(ns.host(&repo.loc), &file)?)
+                let a = autocrlf_view(&repo, &b, read_worktree(ns.host(&repo.loc), &file)?);
+                (b, a)
             }
             _ => {
                 let b = read_blob(&repo, &head_spec)?;
-                let mut a = read_worktree(ns.host(&repo.loc), &file)?;
+                let mut a = autocrlf_view(&repo, &b, read_worktree(ns.host(&repo.loc), &file)?);
                 // Staged-then-reverted (MM) or staged-then-deleted (AD): HEAD matches working tree while index differs.
                 if base.is_none() && b == a {
                     let idx = read_blob(&repo, &index_spec)?;
@@ -1742,14 +1798,15 @@ pub async fn git_diff_stat(
 }
 
 /// Removes the linked worktree whose root is `path`. Never forced unless `force` is explicitly true;
-/// optionally deletes its local branch when `delete_branch` is true.
+/// optionally deletes its local branch when `delete_branch` is true. Some(error): the worktree is gone but its branch
+/// could not be deleted (`-d` refuses one not fully merged).
 #[tauri::command]
 pub async fn git_worktree_remove(
     path: String,
     distro: Option<String>,
     force: Option<bool>,
     delete_branch: Option<bool>,
-) -> CmdResult<()> {
+) -> CmdResult<Option<String>> {
     blocking(move || {
         let repo = Repo::find(&path, distro).ok_or("err.git.noRepo")?;
         if !repo.linked() || repo.ns().parse(&path).as_ref() != Some(&repo.loc) {
@@ -1809,10 +1866,44 @@ pub async fn git_worktree_remove(
                 SMALL_OUT_MAX,
             )?;
             if !ran.ok {
-                return Err(ran.error());
+                return Ok(Some(ran.error()));
             }
         }
-        Ok(())
+        Ok(None)
+    })
+    .await
+}
+
+/// Drops a worktree of the repository holding `path` whose folder is gone (`git_worktree_remove` needs the folder):
+/// `worktree` as `git_worktrees` lists it, prunable.
+#[tauri::command]
+pub async fn git_worktree_prune(
+    path: String,
+    distro: Option<String>,
+    worktree: String,
+) -> CmdResult<()> {
+    blocking(move || {
+        let repo = Repo::find(&path, distro).ok_or("err.git.noRepo")?;
+        let list = run_git(
+            repo.git(&[], &["worktree", "list", "--porcelain", "-z"]),
+            READ_TIMEOUT,
+            SMALL_OUT_MAX,
+        )?;
+        if !list.ok || list.over {
+            return Err(list.error());
+        }
+        let listed = parse_worktrees(&list.out).ok_or("err.git.output")?;
+        if !listed.iter().any(|w| w.prunable && w.path == worktree) {
+            return Err("err.git.notWorktree".into());
+        }
+        // Not forced: a locked one stays, and a folder that is back again is checked for changes (guarded)
+        let guards = repo.filter_guards()?;
+        let ran = run_git(
+            repo.git(&guards, &["worktree", "remove", &worktree]),
+            WRITE_TIMEOUT,
+            SMALL_OUT_MAX,
+        )?;
+        if ran.ok { Ok(()) } else { Err(ran.error()) }
     })
     .await
 }
@@ -1932,7 +2023,8 @@ pub async fn git_unstage(
         let mut args: Vec<&str> = if has_head {
             vec!["reset", "-q", "HEAD", "--"]
         } else {
-            vec!["rm", "--cached", "-q", "--"]
+            // `-f`: a file changed since it was staged ("AM") is refused without it; `--cached` keeps the file itself
+            vec!["rm", "--cached", "-f", "-q", "--"]
         };
         args.extend(files.iter().map(String::as_str));
         let ran = run_git(repo.git(&guards, &args), WRITE_TIMEOUT, SMALL_OUT_MAX)?;
@@ -1947,10 +2039,13 @@ pub async fn git_discard(
     distro: Option<String>,
     file: String,
     untracked: bool,
+    orig: Option<String>,
 ) -> CmdResult<()> {
     blocking(move || {
         let repo = Repo::find(&path, distro).ok_or("err.git.noRepo")?;
-        validate_rel_path(&repo, &file)?;
+        for rel in std::iter::once(&file).chain(&orig) {
+            validate_rel_path(&repo, rel)?;
+        }
         let guards = repo.filter_guards()?;
         if untracked {
             // A name that is not UTF-8 is listed lossily (U+FFFD) and names no file, or another one
@@ -2009,6 +2104,27 @@ pub async fn git_discard(
         }
         // Newly staged (`Added`) files do not exist in HEAD yet: remove from index + working tree cleanly.
         let status = repo.status(&guards)?;
+        // A staged rename: its old path comes back from HEAD first, then the new one goes as an added file would
+        if let Some(orig) = orig.as_deref().filter(|o| {
+            status.iter().any(|c| {
+                c.kind == GitChangeKind::Renamed && c.path == file && c.orig.as_deref() == Some(*o)
+            })
+        }) {
+            let back = run_git(
+                repo.git(&guards, &["checkout", "HEAD", "--", orig]),
+                WRITE_TIMEOUT,
+                SMALL_OUT_MAX,
+            )?;
+            if !back.ok {
+                return Err(back.error());
+            }
+            let rm = run_git(
+                repo.git(&guards, &["rm", "-f", "-q", "--", &file]),
+                WRITE_TIMEOUT,
+                SMALL_OUT_MAX,
+            )?;
+            return if rm.ok { Ok(()) } else { Err(rm.error()) };
+        }
         if status
             .iter()
             .any(|c| c.kind == GitChangeKind::Added && c.path == file)
@@ -2863,7 +2979,7 @@ u UU N... 100644 100644 100644 100644 e1 e2 e3 both.txt\0\
     #[test]
     fn worktree_parsing() {
         let out = b"worktree /r\0HEAD 0123456789abcdef0123456789abcdef01234567\0branch refs/heads/main\0\0\
-worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detached\0locked why\0\0";
+worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detached\0locked why\0prunable gitdir file points to non-existent location\0\0";
         assert_eq!(
             parse_worktrees(out),
             Some(vec![
@@ -2872,12 +2988,14 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
                     branch: Some("main".into()),
                     sha: Some("0123456".into()),
                     locked: false,
+                    prunable: false,
                 },
                 GitWorktree {
                     path: "/r-worktrees/x y".into(),
                     branch: None,
                     sha: Some("89abcde".into()),
                     locked: true,
+                    prunable: true,
                 },
             ])
         );
@@ -2959,6 +3077,7 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
             branch: None,
             sha: None,
             locked: false,
+            prunable: false,
         })
         .unwrap();
         crate::types::api_ts::assert_matches("GitWorktree", &v);
@@ -3528,7 +3647,7 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         }
         let listed = git_changed_files(s(&repo), None, None).await.unwrap();
         let name = listed.files[0].path.clone();
-        assert!(git_discard(s(&repo), None, name, true).await.is_err());
+        assert!(git_discard(s(&repo), None, name, true, None).await.is_err());
         assert!(raw.exists());
     }
 
@@ -3821,6 +3940,156 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         git_worktree_remove(wt_ex, None, None, None).await.unwrap();
     }
 
+    /// The changes dialog's actions on a staged rename, an `rm --cached` file, an unborn repository, CRLF files and
+    /// worktrees that cannot be removed cleanly.
+    #[tokio::test]
+    async fn changes_dialog_edge_cases() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path();
+        if !git(tmp, &["--version"]) {
+            return;
+        }
+        let s = |p: &Path| p.display().to_string();
+        let repo = tmp.join("repo");
+        assert!(git(tmp, &["init", "-q", "-b", "main", "repo"]));
+        assert!(git(&repo, &["config", "user.name", "Test User"]));
+        assert!(git(&repo, &["config", "user.email", "test@example.com"]));
+        assert!(git(&repo, &["config", "core.autocrlf", "false"]));
+        write(&repo.join("a.txt"), "one\n");
+        write(&repo.join("f.txt"), "f\n");
+        assert!(git(&repo, &["add", "."]));
+        assert!(git(&repo, &["commit", "-q", "-m", "c1"]));
+        let files = || git_changed_files(s(&repo), None, None);
+
+        // `rm --cached`: one entry, a staged deletion with the file still on disk
+        assert!(git(&repo, &["rm", "--cached", "-q", "f.txt"]));
+        let list = files().await.unwrap();
+        let f: Vec<_> = list.files.iter().filter(|c| c.path == "f.txt").collect();
+        assert_eq!(f.len(), 1, "{:?}", list.files);
+        assert_eq!(
+            (f[0].kind, f[0].staged, f[0].unstaged),
+            (GitChangeKind::Deleted, true, true)
+        );
+        git_stage(s(&repo), None, vec!["f.txt".into()])
+            .await
+            .unwrap();
+        assert!(files().await.unwrap().files.is_empty());
+
+        // Nothing to commit: git says why on stdout
+        let e = git_commit(s(&repo), None, "empty".into())
+            .await
+            .unwrap_err();
+        assert!(e.contains("nothing to commit"), "{e}");
+
+        // A staged rename to a name with a space: unstaging both paths leaves nothing staged
+        assert!(git(&repo, &["mv", "a.txt", "b c.txt"]));
+        git_unstage(s(&repo), None, vec!["b c.txt".into(), "a.txt".into()])
+            .await
+            .unwrap();
+        let list = files().await.unwrap();
+        assert!(list.files.iter().all(|c| !c.staged), "{:?}", list.files);
+        // Discarding a staged rename brings the old path back and drops the new one
+        assert!(git(&repo, &["add", "-A"]));
+        let list = files().await.unwrap();
+        assert_eq!(list.files[0].kind, GitChangeKind::Renamed);
+        write(&repo.join("b c.txt"), "one\nedit\n");
+        git_discard(
+            s(&repo),
+            None,
+            "b c.txt".into(),
+            false,
+            Some("a.txt".into()),
+        )
+        .await
+        .unwrap();
+        assert!(files().await.unwrap().files.is_empty());
+        assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "one\n");
+        assert!(!repo.join("b c.txt").exists());
+        // An orig that is not the rename's is refused
+        assert!(git(&repo, &["mv", "a.txt", "b.txt"]));
+        assert!(
+            git_discard(s(&repo), None, "b.txt".into(), false, Some("f.txt".into()))
+                .await
+                .is_err()
+        );
+        assert!(repo.join("b.txt").is_file());
+        assert!(git(&repo, &["mv", "b.txt", "a.txt"]));
+
+        // CRLF in the working tree under core.autocrlf is no change: only the edited line differs
+        write(&repo.join("crlf.txt"), "x\ny\n");
+        assert!(git(&repo, &["add", "crlf.txt"]));
+        assert!(git(&repo, &["commit", "-q", "-m", "c2"]));
+        write(&repo.join("crlf.txt"), "x\r\nY\r\n");
+        let crlf_diff =
+            |staged| git_file_diff(s(&repo), None, "crlf.txt".into(), None, None, staged);
+        let sides = |d: GitFileDiff| (d.before, d.after);
+        let lf = (Some("x\ny\n".to_string()), Some("x\nY\n".to_string()));
+        let raw = (Some("x\ny\n".to_string()), Some("x\r\nY\r\n".to_string()));
+        for (autocrlf, want) in [("true", &lf), ("input", &lf), ("false", &raw)] {
+            assert!(git(&repo, &["config", "core.autocrlf", autocrlf]));
+            assert_eq!(&sides(crlf_diff(None).await.unwrap()), want, "{autocrlf}");
+            assert_eq!(
+                &sides(crlf_diff(Some(false)).await.unwrap()),
+                want,
+                "{autocrlf}"
+            );
+        }
+        // A blob with CRLF of its own is compared as it is
+        write(&repo.join("crlf.txt"), "x\r\ny\r\n");
+        assert!(git(&repo, &["add", "crlf.txt"]));
+        assert!(git(&repo, &["commit", "-q", "-m", "c3"]));
+        assert!(git(&repo, &["config", "core.autocrlf", "true"]));
+        write(&repo.join("crlf.txt"), "x\r\nY\r\n");
+        assert_eq!(
+            sides(crlf_diff(None).await.unwrap()),
+            (Some("x\r\ny\r\n".into()), Some("x\r\nY\r\n".into()))
+        );
+        assert!(git(&repo, &["config", "core.autocrlf", "false"]));
+        assert!(git(&repo, &["checkout", "-q", "--", "crlf.txt"]));
+
+        // Unborn repository: a file changed after it was staged ("AM") unstages
+        let unborn = tmp.join("unborn");
+        assert!(git(tmp, &["init", "-q", "unborn"]));
+        write(&unborn.join("n.txt"), "1\n");
+        assert!(git(&unborn, &["add", "n.txt"]));
+        write(&unborn.join("n.txt"), "2\n");
+        git_unstage(s(&unborn), None, vec!["n.txt".into()])
+            .await
+            .unwrap();
+        let list = git_changed_files(s(&unborn), None, None).await.unwrap();
+        assert_eq!(list.files[0].kind, GitChangeKind::Untracked);
+        assert_eq!(fs::read_to_string(unborn.join("n.txt")).unwrap(), "2\n");
+
+        // Removed worktree whose branch is not merged: removal still succeeds, the branch failure is reported
+        let wt = git_worktree_add(s(&repo), None, "wt/unmerged".into(), None, None)
+            .await
+            .unwrap();
+        assert!(git(
+            Path::new(&wt),
+            &["commit", "-q", "--allow-empty", "-m", "wip"]
+        ));
+        let warn = git_worktree_remove(wt.clone(), None, None, Some(true))
+            .await
+            .unwrap();
+        assert!(warn.is_some_and(|w| w.contains("not fully merged")));
+        assert!(!Path::new(&wt).exists());
+        assert!(git(&repo, &["rev-parse", "--verify", "-q", "wt/unmerged"]));
+
+        // A worktree whose folder is gone is listed as prunable and can be dropped from the main repository
+        let wt = git_worktree_add(s(&repo), None, "wt/gone".into(), None, None)
+            .await
+            .unwrap();
+        fs::remove_dir_all(&wt).unwrap();
+        let list = git_worktrees(s(&repo), None).await.unwrap();
+        let gone = list.iter().find(|w| w.prunable).unwrap().path.clone();
+        assert_eq!(
+            git_worktree_prune(s(&repo), None, list[0].path.clone()).await,
+            Err("err.git.notWorktree".into())
+        );
+        git_worktree_prune(s(&repo), None, gone).await.unwrap();
+        assert_eq!(git_worktrees(s(&repo), None).await.unwrap().len(), 1);
+    }
+
     #[tokio::test]
     async fn git_discard_security_guards_repo_states_and_meta_stamp() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3840,7 +4109,7 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
 
         // Discard tracked edit reverts to HEAD
         write(&repo.join("tracked.txt"), "dirty\n");
-        git_discard(s(&repo), None, "tracked.txt".into(), false)
+        git_discard(s(&repo), None, "tracked.txt".into(), false, None)
             .await
             .unwrap();
         assert_eq!(
@@ -3850,25 +4119,25 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
 
         // Discard untracked file deletes only verified untracked files; never tracked files or .git/*
         write(&repo.join("scratch.txt"), "tmp\n");
-        git_discard(s(&repo), None, "scratch.txt".into(), true)
+        git_discard(s(&repo), None, "scratch.txt".into(), true, None)
             .await
             .unwrap();
         assert!(!repo.join("scratch.txt").exists());
         assert_eq!(
-            git_discard(s(&repo), None, "tracked.txt".into(), true)
+            git_discard(s(&repo), None, "tracked.txt".into(), true, None)
                 .await
                 .unwrap_err(),
             "err.fs.invalidPath"
         );
         assert!(repo.join("tracked.txt").exists());
         assert_eq!(
-            git_discard(s(&repo), None, ".git/config".into(), true)
+            git_discard(s(&repo), None, ".git/config".into(), true, None)
                 .await
                 .unwrap_err(),
             "err.fs.invalidPath"
         );
         assert_eq!(
-            git_discard(s(&repo), None, "../escape.txt".into(), true)
+            git_discard(s(&repo), None, "../escape.txt".into(), true, None)
                 .await
                 .unwrap_err(),
             "err.fs.invalidPath"
@@ -3879,7 +4148,7 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         git_stage(s(&repo), None, vec!["added.txt".into()])
             .await
             .unwrap();
-        git_discard(s(&repo), None, "added.txt".into(), false)
+        git_discard(s(&repo), None, "added.txt".into(), false, None)
             .await
             .unwrap();
         assert!(!repo.join("added.txt").exists());

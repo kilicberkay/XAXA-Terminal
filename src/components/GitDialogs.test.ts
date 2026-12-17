@@ -3,7 +3,7 @@ import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { GitChangeSummary } from "../lib/api";
 import { app, openLocalIn } from "../lib/app.svelte";
-import { folderHead, resetHeads, type Project } from "../lib/projects.svelte";
+import { folderHead, repoChanges, resetHeads, type Project } from "../lib/projects.svelte";
 import { toasts } from "../lib/toast.svelte";
 import GitDialogs, { gitMenu } from "./GitDialogs.svelte";
 import { clearMocks, mockApi } from "./test-utils";
@@ -23,6 +23,8 @@ const settle = async () => {
   flushSync();
 };
 let sum: GitChangeSummary;
+/** What git_worktree_remove returns: a branch deletion error, or null */
+let branchError: string | null;
 let ipc: ReturnType<typeof mockApi>;
 /** The cached changes of /r, as the Projects view reads them */
 async function known(s: GitChangeSummary): Promise<void> {
@@ -34,12 +36,13 @@ async function known(s: GitChangeSummary): Promise<void> {
 const labels = (items: ReturnType<typeof gitMenu>) => items.map((i) => [i.label, !!i.disabled, i.hint ?? null]);
 
 beforeEach(() => {
+  branchError = null;
   ipc = mockApi({
     git_head: () => ({ root: "/r", branch: "main", sha: null, ahead: null, behind: null }),
     git_change_summary: () => sum,
     git_changed_files: () => ({ root: "/r", files: [], truncated: false }),
     git_worktrees: () => [],
-    git_worktree_remove: () => null,
+    git_worktree_remove: () => branchError,
     term_close: () => null,
   });
 });
@@ -110,10 +113,52 @@ describe("project git menu", () => {
     const btn = screen.getByRole("button", { name: "Close terminals and remove" });
     await fireEvent.click(btn);
     await settle();
+    await settle();
 
     expect(ipc.argsOf("term_close")).toEqual([{ termId: "term-wt-1" }]);
     expect(ipc.argsOf("git_worktree_remove")).toEqual([{ path: "/r", distro: null }]);
     expect(app.tabs.map((t) => t.id)).toEqual([otherTab.id]);
     expect(toasts.map((t) => t.message)).toEqual(["Worktree removed"]);
+  });
+
+  it("a worktree that got changes meanwhile is not removed and its terminals stay open", async () => {
+    await known(summary({ worktree: true }));
+    openLocalIn(null, "/r");
+    const wtTab = app.tabs.at(-1)!;
+    wtTab.panes[0].termId = "term-agent";
+    render(GitDialogs);
+    const [, , remove] = gitMenu(project({ name: "feat-x", cwd: "/r" }));
+    remove.run!();
+    await settle();
+    // The agent writes a file after the menu was opened
+    sum = summary({ worktree: true, untracked: 1 });
+    await fireEvent.click(screen.getByRole("button", { name: "Close terminals and remove" }));
+    await settle();
+    await settle();
+    expect(ipc.argsOf("term_close")).toEqual([]);
+    expect(ipc.argsOf("git_worktree_remove")).toEqual([]);
+    expect(app.tabs).toContain(wtTab);
+    expect(toasts.map((t) => t.message)).toEqual([
+      "feat-x has uncommitted changes: commit or discard them first. No terminal was closed.",
+    ]);
+  });
+
+  it("a branch that could not be deleted is a warning: the removed worktree is still forgotten", async () => {
+    await known(summary({ worktree: true }));
+    branchError = "err.git.failed|" + JSON.stringify({ error: "error: the branch 'feat-x' is not fully merged." });
+    render(GitDialogs);
+    const [, , remove] = gitMenu(project({ name: "feat-x", cwd: "/r" }));
+    remove.run!();
+    await settle();
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Also delete local branch" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await settle();
+    await settle();
+    expect(ipc.argsOf("git_worktree_remove")).toEqual([{ path: "/r", distro: null, deleteBranch: true }]);
+    expect(repoChanges("/r", null)).toBeNull();
+    expect(toasts.map((t) => t.message)).toEqual([
+      "Worktree removed",
+      "The branch was kept: git error: error: the branch 'feat-x' is not fully merged.",
+    ]);
   });
 });

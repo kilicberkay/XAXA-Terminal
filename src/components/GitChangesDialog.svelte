@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
+  import { onMount, untrack } from "svelte";
   import { formatAgentFeedback } from "../lib/agentReview.svelte";
   import { api, type GitBranch, type GitChange, type GitChangedFiles, type GitChangeKind, type GitFileDiff } from "../lib/api";
   import { app, markAgentSeen } from "../lib/app.svelte";
   import { t } from "../lib/i18n.svelte";
-  import { forceRefreshRepo } from "../lib/projects.svelte";
+  import { forceRefreshRepo, projectKey, repoChanges } from "../lib/projects.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
   import DiffView from "./fm/DiffView.svelte";
   import Icon from "./Icon.svelte";
@@ -67,7 +68,8 @@
   });
 
   const stagedFiles = $derived((list?.files ?? []).filter((f) => f.staged));
-  const unstagedFiles = $derived((list?.files ?? []).filter((f) => !f.staged || f.unstaged));
+  // Conflicted files stay out of "Stage all": staging one marks it resolved (markers and all)
+  const unstagedFiles = $derived((list?.files ?? []).filter((f) => (!f.staged || f.unstaged) && f.kind !== "conflict"));
   const hasConflicts = $derived((list?.files ?? []).some((f) => f.kind === "conflict"));
   const selectedFile = $derived((list?.files ?? []).find((f) => f.path === selected) ?? null);
 
@@ -76,17 +78,27 @@
     return slash >= 0 ? { name: path.slice(slash + 1), dir: path.slice(0, slash) } : { name: path, dir: "" };
   }
 
-  /** Dynamically resolve live termId if the pane restarted after dialog opened */
-  function liveAgentPane(): { termId: string; pane?: (typeof app.tabs)[number]["panes"][number] } | null {
+  /** A paths list for git: a rename's old path too (it is staged as deleted) */
+  const withOrig = (files: GitChange[]): string[] => files.flatMap((f) => (f.orig ? [f.path, f.orig] : [f.path]));
+
+  /**
+   * The agent pane's live terminal (its termId may have changed since the dialog opened), only while the agent itself
+   * runs there and reports it (OSC 7501): once it exits, a note would be typed into the shell and run as a command.
+   * Not while it waits on a permission prompt or question (the note could pick an option), nor after an error (it
+   * outlives the program until the pane gets input).
+   */
+  function liveAgentPane(): { termId: string; pane: (typeof app.tabs)[number]["panes"][number] } | null {
     if (!agentPane) return null;
     const found = app.tabs.flatMap((tb) => tb.panes).find((p) => p.id === agentPane.paneId);
-    if (found?.exited) return null;
-    const termId = found?.termId ?? agentPane.termId;
-    return termId ? { termId, pane: found } : null;
+    if (!found?.termId || found.exited) return null;
+    const a = found.agent;
+    if (a?.source !== "osc7501" || (a.state !== "working" && a.state !== "idle" && a.state !== "done")) return null;
+    return { termId: found.termId, pane: found };
   }
   const liveAgent = $derived(liveAgentPane());
 
-  async function loadFiles(keepSelection = false): Promise<void> {
+  /** quiet: a refresh from outside the dialog; the shown file's line selection and note stay */
+  async function loadFiles(keepSelection = false, quiet = false): Promise<void> {
     const lg = ++loadGen;
     error = "";
     try {
@@ -99,7 +111,7 @@
       list = l;
       const nextSel = keepSelection && selected ? l.files.find((f) => f.path === selected) : undefined;
       const target = nextSel ?? l.files[0];
-      if (target) void select(target);
+      if (target) void select(target, quiet && target === nextSel);
       else {
         selected = null;
         diff = null;
@@ -117,29 +129,70 @@
     );
   }
 
+  /** Changes made outside the dialog (a terminal, an agent): the index or HEAD moved, or the change counts did */
+  function refreshFromOutside(): void {
+    if (busyOp) return;
+    void loadFiles(true, true);
+    loadBranches();
+  }
+
   onMount(() => {
     void loadFiles(false);
     loadBranches();
-    return () => clearTimeout(discardTimer);
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    // Mocked environments (tests) may fail to unlisten: nothing to clean up there
+    const stop = (u: (() => void) | null) => {
+      try {
+        void Promise.resolve(u?.()).catch(() => {});
+      } catch {
+        // see above
+      }
+    };
+    const rk = projectKey(root, distro);
+    listen<{ root: string; distro: string | null }>("git-changed", ({ payload }) => {
+      if (!disposed && payload?.root && projectKey(payload.root, payload.distro ?? null) === rk) refreshFromOutside();
+    }).then(
+      (u) => (disposed ? stop(u) : (unlisten = u)),
+      () => {},
+    );
+    return () => {
+      disposed = true;
+      stop(unlisten);
+      clearTimeout(discardTimer);
+    };
   });
 
-  async function select(f: GitChange): Promise<void> {
+  let seenSummary: string | null = null;
+  $effect(() => {
+    const now = JSON.stringify(repoChanges(root, distro));
+    if (seenSummary !== null && now !== seenSummary) untrack(refreshFromOutside);
+    seenSummary = now;
+  });
+
+  async function select(f: GitChange, quiet = false): Promise<void> {
     const g = ++gen;
     selected = f.path;
-    selectedLine = null;
-    feedbackNote = "";
-    diff = null;
-    diffError = "";
+    if (!quiet) {
+      selectedLine = null;
+      feedbackNote = "";
+      diff = null;
+      diffError = "";
+    }
     try {
       const d = await api.gitFileDiff(root, distro, f.path, f.orig, review?.base ?? null);
-      if (g === gen) diff = d;
+      if (g === gen) {
+        diff = d;
+        diffError = "";
+      }
     } catch (e) {
       if (g === gen) diffError = errorText(e);
     }
   }
 
-  async function runGitAction(op: string, fn: () => Promise<unknown>, successToast?: string): Promise<void> {
-    if (busyOp) return;
+  /** false: it failed (said in a toast) or another one was running */
+  async function runGitAction(op: string, fn: () => Promise<unknown>, successToast?: string): Promise<boolean> {
+    if (busyOp) return false;
     busyOp = op;
     try {
       await fn();
@@ -147,8 +200,10 @@
       forceRefreshRepo(root, distro);
       await loadFiles(true);
       loadBranches();
+      return true;
     } catch (e) {
       toast(errorText(e), "error");
+      return false;
     } finally {
       busyOp = null;
     }
@@ -156,7 +211,7 @@
 
   async function toggleStage(f: GitChange): Promise<void> {
     if (f.staged && !f.unstaged) {
-      await runGitAction(`unstage:${f.path}`, () => api.gitUnstage(root, distro, [f.path]));
+      await runGitAction(`unstage:${f.path}`, () => api.gitUnstage(root, distro, withOrig([f])));
     } else {
       await runGitAction(`stage:${f.path}`, () => api.gitStage(root, distro, [f.path]));
     }
@@ -173,7 +228,7 @@
     }
     confirmDiscard = null;
     clearTimeout(discardTimer);
-    await runGitAction(`discard:${f.path}`, () => api.gitDiscard(root, distro, f.path, f.kind === "untracked"));
+    await runGitAction(`discard:${f.path}`, () => api.gitDiscard(root, distro, f.path, f.kind === "untracked", f.orig));
   }
 
   async function doCommit(e: SubmitEvent): Promise<void> {
@@ -183,13 +238,12 @@
     await runGitAction(
       "commit",
       async () => {
-        // If nothing is staged yet, stage all changes before committing so quick-commit "just works"
-        if (!stagedFiles.length && list?.files.length) {
-          await api.gitStage(
-            root,
-            distro,
-            list.files.map((f) => f.path),
-          );
+        // If nothing is staged yet, stage all changes before committing so quick-commit "just works": as they are now,
+        // not as last listed. Conflicted files stay out (git then refuses to commit).
+        if (!stagedFiles.length) {
+          const now = await api.gitChangedFiles(root, distro, null);
+          const paths = now.files.filter((f) => f.kind !== "conflict").map((f) => f.path);
+          if (paths.length) await api.gitStage(root, distro, paths);
         }
         await api.gitCommit(root, distro, msg);
         commitMsg = "";
@@ -199,9 +253,13 @@
   }
 
   async function switchBranch(e: Event): Promise<void> {
-    const target = (e.currentTarget as HTMLSelectElement).value;
+    const select = e.currentTarget as HTMLSelectElement;
+    const target = select.value;
     if (!target || target === currentBranch) return;
-    await runGitAction(`checkout:${target}`, () => api.gitCheckout(root, distro, target, false));
+    if (await runGitAction(`checkout:${target}`, () => api.gitCheckout(root, distro, target, false))) return;
+    // HEAD did not move (e.g. the branch is checked out in another worktree): show the branch commits still go to
+    select.value = currentBranch;
+    loadBranches();
   }
 
   async function syncRemote(op: "fetch" | "pull" | "push"): Promise<void> {
@@ -345,11 +403,7 @@
                   disabled={!!busyOp}
                   onclick={() =>
                     void runGitAction("unstageAll", () =>
-                      api.gitUnstage(
-                        root,
-                        distro,
-                        stagedFiles.map((f) => f.path),
-                      ),
+                      api.gitUnstage(root, distro, withOrig(stagedFiles)),
                     )}
                 >
                   {t("git.unstageAll")}

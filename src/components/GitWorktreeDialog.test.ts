@@ -95,8 +95,8 @@ describe("GitWorktreeDialog", () => {
   it("suggestBranchName skips used branches and buildAgentCommand quotes prompts safely per shell", () => {
     expect(
       suggestBranchName([
-        { path: "/r", branch: "agent/task-1", sha: null, locked: false },
-        { path: "/r2", branch: "agent/task-2", sha: null, locked: false },
+        { path: "/r", branch: "agent/task-1", sha: null, locked: false, prunable: false },
+        { path: "/r2", branch: "agent/task-2", sha: null, locked: false, prunable: false },
       ]),
     ).toBe("agent/task-3");
     expect(buildAgentCommand("terminal", "ignored", null)).toBeUndefined();
@@ -108,6 +108,28 @@ describe("GitWorktreeDialog", () => {
     expect(buildAgentCommand("antigravity", "audit", null)).toBe("agy 'audit'");
     expect(buildAgentCommand("gemini", "fix", null)).toBe("gemini 'fix'");
     expect(buildAgentCommand("custom", "task", null, "aider --yes")).toBe("aider --yes 'task'");
+  });
+
+  it("a worktree whose folder is gone is dropped from the repository it is listed in", async () => {
+    let listed = [
+      { path: "/r", branch: "main", sha: "1111111", locked: false, prunable: false },
+      { path: "/r-worktrees/gone", branch: "agent/task-1", sha: "2222222", locked: false, prunable: true },
+    ];
+    const ipc = mockApi({
+      git_worktrees: () => listed,
+      git_worktree_prune: () => {
+        listed = listed.slice(0, 1);
+        return null;
+      },
+    });
+    render(GitWorktreeDialog, { root: "/r", distro: null, shell: null, name: "r", base: "main", onclose: () => {} });
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "New worktree" });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Remove: agent/task-1" }));
+    await settle();
+    expect(ipc.argsOf("git_worktree_prune")).toEqual([{ path: "/r", distro: null, worktree: "/r-worktrees/gone" }]);
+    expect(within(dialog).queryByText("/r-worktrees/gone")).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Remove worktree?" })).toBeNull();
   });
 
   it("supports attaching an existing non-checked-out branch to a new worktree", async () => {
