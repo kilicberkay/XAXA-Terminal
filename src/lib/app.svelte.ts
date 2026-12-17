@@ -4574,6 +4574,11 @@ function persistWorkspaces(): void {
   writeStore(WORKSPACES_KEY, JSON.stringify(workspaces));
 }
 
+// Another window (a tab window's palette) changed the list: reload, so a write from here does not drop its entries
+addEventListener("storage", (e) => {
+  if (e.key === null || e.key === WORKSPACES_KEY) workspaces.splice(0, workspaces.length, ...loadWorkspaces());
+});
+
 /**
  * Saves the current open tabs and split-pane layouts as a new workspace. A taken name gets a number ("bash (2)").
  * At the limit the oldest workspace is dropped: returned so the caller can say so; undo() takes the save back.
