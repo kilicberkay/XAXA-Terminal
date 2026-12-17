@@ -2287,7 +2287,7 @@ fn apply_local_mtime(file: &std::fs::File, mtime: Option<u32>) {
     }
 }
 
-fn check_state(state: &AtomicU8) -> CmdResult<()> {
+pub(crate) fn check_state(state: &AtomicU8) -> CmdResult<()> {
     match state.load(Ordering::Relaxed) {
         RUN => Ok(()),
         CANCEL => Err(CANCELLED.into()),
@@ -2780,7 +2780,7 @@ pub async fn sftp_download(
         let s = match session(&ssh, st, conn).await {
             Ok(s) => s,
             Err(e) if !preserve_links && e.starts_with("err.sftp.subsystem") => {
-                return crate::scp::download(&ssh, conn, &remote_path, &local).await;
+                return crate::scp::download(&ssh, conn, &remote_path, &local, &state).await;
             }
             Err(e) => return Err(e),
         };
@@ -2999,7 +2999,7 @@ pub async fn sftp_upload(
         let s = match session(&ssh, st, conn).await {
             Ok(s) => s,
             Err(e) if !preserve_links && e.starts_with("err.sftp.subsystem") => {
-                return crate::scp::upload(&ssh, conn, &local, &remote_path).await;
+                return crate::scp::upload(&ssh, conn, &local, &remote_path, &state).await;
             }
             Err(e) => return Err(e),
         };
