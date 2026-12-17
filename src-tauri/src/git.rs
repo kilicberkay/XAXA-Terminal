@@ -1101,7 +1101,8 @@ impl Repo {
 
     /// LOCAL_RECEIVE_PACK when `git push` (no arguments) pushes to a local repository, None for a server; Err when
     /// the remote's push URLs mix both. The remote is picked as git does: `branch.<b>.pushRemote`,
-    /// `remote.pushDefault`, `branch.<b>.remote`, `origin`; a name that is no configured remote is a URL.
+    /// `remote.pushDefault`, `branch.<b>.remote`, the only remote if there is one, `origin`; a name that is no
+    /// configured remote is a URL.
     fn push_receive_pack(&self) -> CmdResult<Option<&'static str>> {
         let run = |args: &[&str]| run_git(self.git(&[], args), READ_TIMEOUT, SMALL_OUT_MAX);
         let head = run(&["symbolic-ref", "-q", "HEAD"])?;
@@ -1124,10 +1125,17 @@ impl Repo {
             .collect();
         let get = |key: &str| entries.iter().rev().find(|e| e.0 == key).map(|e| e.1);
         let branch_key = |var: &str| branch.and_then(|b| get(&format!("branch.{b}.{var}")));
+        let remotes = run(&["remote"])?;
+        let remotes = String::from_utf8_lossy(&remotes.out);
+        let mut names = remotes.lines();
+        let sole = match (names.next(), names.next()) {
+            (Some(name), None) => name,
+            _ => "origin",
+        };
         let remote = branch_key("pushremote")
             .or_else(|| get("remote.pushdefault"))
             .or_else(|| branch_key("remote"))
-            .unwrap_or("origin");
+            .unwrap_or(sole);
         let got = run(&["remote", "get-url", "--push", "--all", "--", remote])?;
         let text = String::from_utf8_lossy(&got.out);
         let urls: Vec<&str> = if got.ok {
@@ -2110,6 +2118,10 @@ pub async fn git_discard(
                 c.kind == GitChangeKind::Renamed && c.path == file && c.orig.as_deref() == Some(*o)
             })
         }) {
+            // A file made at the old path since (listed as untracked, or ignored) is not overwritten
+            if std::fs::symlink_metadata(repo.ns().host(&repo.loc).join(orig)).is_ok() {
+                return Err("err.fs.exists".into());
+            }
             let back = run_git(
                 repo.git(&guards, &["checkout", "HEAD", "--", orig]),
                 WRITE_TIMEOUT,
@@ -3561,6 +3573,26 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         assert!(marker("pre-receive").exists() && marker("altrefs").exists());
     }
 
+    /// Without a configured remote, `git push` goes to the only remote, whatever its name.
+    #[test]
+    fn push_goes_to_the_only_remote() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        let s = |p: &Path| p.display().to_string();
+        assert!(git(repo, &["init", "-q", "-b", "main"]));
+        let pack = || Repo::find(&s(repo), None).unwrap().push_receive_pack();
+        assert!(git(
+            repo,
+            &["remote", "add", "up", "ssh://git@192.0.2.1/x.git"]
+        ));
+        assert_eq!(pack().unwrap(), None);
+        assert!(git(
+            repo,
+            &["remote", "set-url", "up", &s(&tmp.path().join("x.git"))]
+        ));
+        assert_eq!(pack().unwrap(), Some(LOCAL_RECEIVE_PACK));
+    }
+
     #[test]
     fn network_urls() {
         for url in [
@@ -4013,6 +4045,19 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
                 .is_err()
         );
         assert!(repo.join("b.txt").is_file());
+        // A new file since made at the old path is not overwritten by bringing the old one back
+        write(&repo.join("a.txt"), "new work\n");
+        assert!(
+            git_discard(s(&repo), None, "b.txt".into(), false, Some("a.txt".into()))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            fs::read_to_string(repo.join("a.txt")).unwrap(),
+            "new work\n"
+        );
+        assert!(repo.join("b.txt").is_file());
+        fs::remove_file(repo.join("a.txt")).unwrap();
         assert!(git(&repo, &["mv", "b.txt", "a.txt"]));
 
         // CRLF in the working tree under core.autocrlf is no change: only the edited line differs
