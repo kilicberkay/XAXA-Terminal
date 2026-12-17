@@ -380,6 +380,11 @@
     };
   }
 
+  /** The fields ownDefaults changes, with the values they had (undo puts them back) */
+  function ownBefore(p: Profile): Partial<ProfileInput> {
+    return Object.fromEntries(Object.keys(ownDefaults(p)).map((k) => [k, p[k as keyof ProfileInput] ?? null]));
+  }
+
   async function setGroup(
     list: Profile[],
     group: string | ((p: Profile) => string),
@@ -388,8 +393,10 @@
     name = typeof group === "string" ? group : "",
   ): Promise<void> {
     const target = (p: Profile) => (typeof group === "string" ? group : group(p)).trim() || null;
-    // History restores each profile's old group
-    const moves = list.filter((p) => (p.group?.trim() || null) !== target(p)).map((p) => ({ id: p.id, group: p.group ?? null }));
+    // History restores each profile's old group and the fields leaving it copied in
+    const moves = list
+      .filter((p) => (p.group?.trim() || null) !== target(p))
+      .map((p) => ({ id: p.id, group: p.group ?? null, ...(!target(p) && { before: ownBefore(p) }) }));
     const saved = await saveMany(
       list,
       (p) => ((p.group?.trim() || null) === target(p) ? null : { group: target(p), ...(!target(p) && ownDefaults(p)) }),

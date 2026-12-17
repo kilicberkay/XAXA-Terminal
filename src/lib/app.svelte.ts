@@ -3766,8 +3766,10 @@ function showWarning(key: string, label: string | undefined, profileId: string |
 }
 
 export async function handleSshSign(e: SignRequest): Promise<void> {
+  // Every window hears the request; only the one owning the connection answers (the backend denies after 60 s)
+  if (!app.connections[e.connId]) return;
   let allow = false;
-  if (app.vault === "unlocked" && app.connections[e.connId]) {
+  if (app.vault === "unlocked") {
     allow = await askDialog(tr("profile.signConfirm", { host: e.host, key: e.fingerprint }), { kind: "warning" }).catch(() => false);
   }
   await api.sshSignReply(e.id, allow && app.vault === "unlocked" && !!app.connections[e.connId]).catch(() => {});
@@ -3775,6 +3777,8 @@ export async function handleSshSign(e: SignRequest): Promise<void> {
 
 export function handleSshWarning(e: SshWarningEvent): void {
   const c = app.connections[e.connId];
+  // Another window owns the connection and shows it; a warning without one is shown by the main window
+  if (!c && (e.connId || tabWindow)) return;
   showWarning(e.message, c?.label, c?.profileId);
 }
 
@@ -4391,6 +4395,7 @@ async function openSavedTabs(
     opts?.onStep?.(i + 1);
     if (!s || typeof s !== "object") continue;
     let pending: Promise<void> = Promise.resolve();
+    const known = new Set(app.tabs.map((t) => t.id));
     if (s.kind === "local") {
       openLocal(shellById(typeof s.shell === "string" && s.shell ? s.shell : null));
     } else if (s.kind === "forwards") {
@@ -4415,7 +4420,13 @@ async function openSavedTabs(
       const profileId = typeof s.telnet?.profileId === "string" ? s.telnet.profileId : undefined;
       addTab({ kind: "telnet", title: host, telnet: { host, port, ...(profileId ? { profileId } : {}) } });
     } else continue;
-    const tab = activeTab();
+    // The entry's own tab: a FreeRDP launch adds one only if it falls back to the embedded client, after the launch
+    const created = () => app.tabs.filter((t) => !known.has(t.id)).at(-1);
+    let tab = created();
+    if (!tab) {
+      await pending;
+      tab = created();
+    }
     if (!tab) continue;
     if (tab.kind === "local" || tab.kind === "ssh") {
       let n = Math.min(MAX_PANES, Math.max(1, Math.trunc(Number(s.panes)) || 1));

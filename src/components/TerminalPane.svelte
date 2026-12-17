@@ -184,7 +184,8 @@
   let serialHex = $state(false);
   let localEcho = $state(false);
   let lineEnd = $state<"CR" | "LF" | "CRLF">("CR");
-  let retryingSerial = false;
+  // State: turning auto-reopen off while a retry failed must show the "[exited]" line
+  let retryingSerial = $state(false);
   $effect(() => {
     if (!serial || !autoReopen || !pane.exited || pane.connecting) return;
     const timer = setTimeout(() => {
