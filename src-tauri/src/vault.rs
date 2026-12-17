@@ -675,10 +675,61 @@ fn validate_snippets(list: &[Snippet]) -> CmdResult<()> {
     Ok(())
 }
 
+/// Before the vault's own file, written on another device, is merged in (the merge only adds): what was removed there
+/// leaves this copy too. Every change here is written at once, so a host key this copy has and the file lacks was
+/// removed or replaced there (a key trusted here at the same time is dropped too; it is only asked for again).
+/// Certificate pins are only ever added or replaced: the file's win. Deleted profiles are in the file's trash and
+/// leave this copy for the trash too; one restored there comes back through the merge.
+fn take_external_removals(d: &mut Payload, external: &Payload) {
+    let lines: HashSet<&str> = external.known_hosts.lines().map(str::trim).collect();
+    let mut old = std::mem::take(&mut d.known_hosts);
+    for l in old.lines().filter(|l| lines.contains(l.trim())) {
+        d.known_hosts.push_str(l);
+        d.known_hosts.push('\n');
+    }
+    old.zeroize();
+    d.ftp_certs.extend(external.ftp_certs.clone());
+    for t in &external.trash {
+        let id = &t.profile.id;
+        d.profiles.retain(|p| &p.id != id);
+        d.secrets.remove(id);
+        d.totp.remove(id);
+        d.proxy_secrets.remove(id);
+        d.ssh_keys.remove(id);
+    }
+    // This copy's own trash entries stay unless the file has that profile (restored there, or deleted here meanwhile).
+    let known = |id: &str| {
+        external.trash.iter().any(|t| t.profile.id == id)
+            || external.profiles.iter().any(|p| p.id == id)
+    };
+    let mut trash = external.trash.clone();
+    trash.extend(d.trash.drain(..).filter(|t| !known(&t.profile.id)));
+    trash.sort_by_key(|t| t.deleted_at);
+    d.trash = trash;
+}
+
+/// The user's ~/.ssh/known_hosts (empty if there is none); None if it exists but cannot be read.
+fn user_known_hosts() -> Option<String> {
+    let Some(home) = std::env::home_dir() else {
+        return Some(String::new());
+    };
+    match fs::read(home.join(".ssh").join("known_hosts")) {
+        Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Some(String::new()),
+        Err(_) => None,
+    }
+}
+
 /// Merges exported or synced content; existing ids (profiles and snippets) are skipped.
 /// If `sanitize_untrusted` is true (import from an exported file), auto-run fields are cleared for safety.
+/// `user_known_hosts` is the user's ~/.ssh/known_hosts (None: it exists but could not be read).
 /// Returns the number of added profiles.
-fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize {
+fn merge(
+    d: &mut Payload,
+    incoming: &Payload,
+    sanitize_untrusted: bool,
+    user_known_hosts: Option<&str>,
+) -> usize {
     // Identities and group defaults are added, never overwritten (like profiles below).
     let mut added = HashSet::new();
     for i in &incoming.identities {
@@ -702,6 +753,7 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
         .iter()
         .filter_map(|p| p.group.as_deref().map(profiles::group_path))
         .collect();
+    let local_defaults: Vec<String> = d.group_defaults.keys().cloned().collect();
     for (group, g) in &incoming.group_defaults {
         let (mut group, mut g) = (group.clone(), g.clone());
         // Like a profile's link: a group default may only name an identity from the same file, or the file's
@@ -733,6 +785,20 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
             p.tunnels.clear();
             p.forward_agent = false;
             p.forward_x11_trusted = false;
+            // A session in a group (or under one) with this vault's defaults would inherit its identity, login and
+            // jump host: it is imported ungrouped, with what the file's own group gave it.
+            if let Some(g) = p.group.as_deref().map(profiles::group_path)
+                && local_defaults.iter().any(|l| {
+                    *l == g
+                        || g.strip_prefix(l.as_str())
+                            .is_some_and(|r| r.starts_with('/'))
+                })
+            {
+                let file_identity = profiles::identity_of(incoming, &p).map(|i| i.id.clone());
+                p = profiles::resolve(incoming, p);
+                p.identity_id = p.identity_id.or(file_identity);
+                p.group = None;
+            }
         }
         let valid_ssh_key = incoming
             .ssh_keys
@@ -801,13 +867,13 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
             None => hl,
         }
     };
-    // Collect host names already in the current known_hosts (lowercase + hashed lines):
-    // an import must not add a second/different key for an existing host and suppress the MITM warning.
+    // Collect host names already in the vault's and the user's known_hosts (lowercase + hashed lines): an import must
+    // not add a second/different key for a known host and suppress the MITM warning (a vault entry hides ~/.ssh's).
     let mut existing_plain: HashSet<String> = HashSet::new();
     let mut existing_hashed: Vec<String> = Vec::new();
-    for l in d
-        .known_hosts
-        .lines()
+    for l in [d.known_hosts.as_str(), user_known_hosts.unwrap_or("")]
+        .into_iter()
+        .flat_map(str::lines)
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
     {
@@ -841,34 +907,24 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
             if host_field.starts_with('@') || host_field.contains(['*', '?', '!']) {
                 continue;
             }
-            let conflicts = host_field.split(',').filter(|s| !s.is_empty()).any(|h| {
-                if h.starts_with('|') {
-                    !h.starts_with("|1|")
-                        || !existing_hashed.is_empty()
-                        || existing_plain
-                            .iter()
-                            .any(|p| crate::ssh::matches_hashed_host(h, p))
-                } else {
-                    let hl = normalize(h);
-                    let user_known = if let Some(rest) = hl.strip_prefix('[')
-                        && let Some((host, port_str)) = rest.split_once("]:")
-                        && let Ok(port) = port_str.parse::<u16>()
-                    {
-                        russh::keys::known_hosts::known_host_keys(host, port)
-                            .map(|v| !v.is_empty())
-                            .unwrap_or(false)
+            // Two hashed names cannot be compared: a hashed line is taken only if no hashed entry exists. An unreadable
+            // ~/.ssh/known_hosts may know any host.
+            let conflicts = user_known_hosts.is_none()
+                || host_field.split(',').filter(|s| !s.is_empty()).any(|h| {
+                    if h.starts_with('|') {
+                        !h.starts_with("|1|")
+                            || !existing_hashed.is_empty()
+                            || existing_plain
+                                .iter()
+                                .any(|p| crate::ssh::matches_hashed_host(h, p))
                     } else {
-                        russh::keys::known_hosts::known_host_keys(&hl, 22)
-                            .map(|v| !v.is_empty())
-                            .unwrap_or(false)
-                    };
-                    existing_plain.contains(&hl)
-                        || user_known
-                        || existing_hashed
-                            .iter()
-                            .any(|eh| crate::ssh::matches_hashed_host(eh, &hl))
-                }
-            });
+                        let hl = normalize(h);
+                        existing_plain.contains(&hl)
+                            || existing_hashed
+                                .iter()
+                                .any(|eh| crate::ssh::matches_hashed_host(eh, &hl))
+                    }
+                });
             if conflicts {
                 continue;
             }
@@ -1120,7 +1176,8 @@ impl Vault {
                 EXTERNAL_CHANGED,
             )
             .map_err(|_| EXTERNAL_CHANGED)?;
-            merge(&mut next, &external, false);
+            take_external_removals(&mut next, &external);
+            merge(&mut next, &external, false, user_known_hosts().as_deref());
         }
         Ok(next)
     }
@@ -1157,10 +1214,20 @@ impl Vault {
         let mut data = Payload::empty();
         data.id = new_vault_id()?;
         let mut ids = HashSet::new();
-        for mut p in profiles::load_legacy(&self.legacy_profiles())? {
-            p.jump_profile_id = None;
+        let legacy = profiles::load_legacy(&self.legacy_profiles())?;
+        let mut lossy = false;
+        for mut p in legacy {
             if profiles::validate(&mut p).is_ok() && ids.insert(p.id.clone()) {
                 data.profiles.push(p);
+            } else {
+                lossy = true;
+            }
+        }
+        // A jump host link is kept if its target came over too.
+        for i in 0..data.profiles.len() {
+            if profiles::check_jump(&data.profiles, &data.profiles[i]).is_err() {
+                data.profiles[i].jump_profile_id = None;
+                lossy = true;
             }
         }
         // Size-capped: a larger known_hosts would make every later host key save fail.
@@ -1194,9 +1261,17 @@ impl Vault {
         self.set_open(Some(Unlocked { sealer, data }));
         self.fails = 0;
         self.last_stamp = self.disk_stamp();
-        // Vault written; the old unencrypted files are no longer needed.
-        for p in [self.legacy_profiles(), self.legacy_known_hosts()] {
-            if let Err(e) = remove_if_exists(&p) {
+        // Vault written; the old unencrypted files are no longer needed, unless something in them did not come over:
+        // then profiles.json is kept as profiles.json.migrated.
+        let legacy = self.legacy_profiles();
+        let kept = if lossy {
+            fs::rename(&legacy, legacy.with_extension("json.migrated"))
+                .map_err(|e| crate::err!("err.vault.write", error = e))
+        } else {
+            remove_if_exists(&legacy)
+        };
+        for r in [kept, remove_if_exists(&self.legacy_known_hosts())] {
+            if let Err(e) = r {
                 eprintln!("{e}");
             }
         }
@@ -1457,7 +1532,8 @@ impl Vault {
             })?;
         let (_, mut incoming) = unseal(EXPORT_MAGIC, &bytes, password, WRONG_FILE_PASSWORD)?;
         let settings = incoming.settings.take().filter(settings_ok);
-        let added = self.update(|d| Ok(merge(d, &incoming, true)))?;
+        let user = user_known_hosts();
+        let added = self.update(|d| Ok(merge(d, &incoming, true, user.as_deref())))?;
         Ok(ImportResult { added, settings })
     }
 
@@ -1643,71 +1719,95 @@ pub async fn vault_location_get() -> CmdResult<VaultLocation> {
         .map_err(|e| crate::err!("err.vault.read", error = e))?
 }
 
+impl Vault {
+    /// See `vault_location_set`; returns whether the target folder already had a vault.
+    fn set_location(&mut self, dir: Option<String>) -> CmdResult<bool> {
+        self.data()?;
+        let target_dir = match dir {
+            Some(d) if !d.trim().is_empty() => {
+                let trimmed = d.trim();
+                if profiles::is_unc_path(trimmed) {
+                    return Err("err.fs.invalidPath".into());
+                }
+                let p = PathBuf::from(trimmed);
+                if !p.is_absolute() || !p.is_dir() {
+                    return Err("err.fs.invalidPath".into());
+                }
+                p
+            }
+            _ => self.config_dir.clone(),
+        };
+        // Compared canonically: another spelling of the same folder (symlink, letter case) is not a move.
+        // The canonical form is not stored: a Windows `\\?\` path would be rejected as UNC on the next start.
+        let same_dir = |a: &Path, b: &Path| {
+            a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+        };
+        if same_dir(&target_dir, &self.vault_dir) {
+            return Ok(false);
+        }
+        let target_dir = if same_dir(&target_dir, &self.config_dir) {
+            self.config_dir.clone()
+        } else {
+            target_dir
+        };
+        let set_aside = |p: &Path| {
+            let mut stale = p.as_os_str().to_os_string();
+            stale.push(format!(".stale-{}", uuid::Uuid::new_v4().simple()));
+            fs::rename(p, &stale).map_err(|e| crate::err!("err.vault.write", error = e))
+        };
+        let target_vault = target_dir.join("vault.xaxa");
+        let src_vault = self.path();
+        let pointer = self.config_dir.join(VAULT_DIR_POINTER);
+        // Copy the vault first, then write the pointer: if the copy fails, the pointer must not point to a folder without a vault.
+        // The copy in the default folder is a stale leftover of our move; it is set aside (not deleted) so it is not opened.
+        if target_dir == self.config_dir && target_vault.exists() && src_vault.exists() {
+            set_aside(&target_vault)?;
+        }
+        let target_exists = target_vault.exists();
+        let copied = if !target_exists && src_vault.exists() {
+            // A `.bak` without its vault is stale (it may still open with an old password): unlock must not fall back to it.
+            let target_bak = target_dir.join("vault.xaxa.bak");
+            if target_bak.exists() {
+                set_aside(&target_bak)?;
+            }
+            let bytes = read_vault_file(&src_vault)
+                .map_err(|e| crate::err!("err.vault.read", error = e))?;
+            write_atomic(&target_vault, &bytes)?;
+            Some(bytes)
+        } else {
+            None
+        };
+        if target_dir == self.config_dir {
+            remove_if_exists(&pointer)?;
+        } else {
+            ensure_private_dir(&self.config_dir)?;
+            write_atomic(&pointer, target_dir.to_string_lossy().as_bytes())?;
+        }
+        // Moved out of the default folder: its copy (and .bak) would still open with the current password after a later
+        // change, so they are removed once the new copy reads back the same. A custom source folder may be shared by a
+        // sync tool with other devices, so it is left alone.
+        if self.vault_dir == self.config_dir
+            && let Some(bytes) = copied
+            && read_vault_file(&target_vault).is_ok_and(|b| b == bytes)
+        {
+            for p in [src_vault, self.backup_path()] {
+                if let Err(e) = remove_if_exists(&p) {
+                    eprintln!("{e}");
+                }
+            }
+        }
+        self.vault_dir = target_dir;
+        self.last_stamp = self.disk_stamp();
+        Ok(target_exists)
+    }
+}
+
 /// Moves the vault folder to a custom folder, or back to the default with `None`.
 /// If the target already has a `vault.xaxa`, the vault is locked (the user unlocks the synced vault with its password).
 #[tauri::command(async)]
 pub fn vault_location_set(dir: Option<String>) -> CmdResult<VaultLocation> {
     let mut v = vault()?;
-    v.data()?;
-    let target_dir = match dir {
-        Some(d) if !d.trim().is_empty() => {
-            let trimmed = d.trim();
-            if profiles::is_unc_path(trimmed) {
-                return Err("err.fs.invalidPath".into());
-            }
-            let p = PathBuf::from(trimmed);
-            if !p.is_absolute() || !p.is_dir() {
-                return Err("err.fs.invalidPath".into());
-            }
-            p
-        }
-        _ => v.config_dir.clone(),
-    };
-    // Compared canonically: another spelling of the same folder (symlink, letter case) is not a move.
-    // The canonical form is not stored: a Windows `\\?\` path would be rejected as UNC on the next start.
-    let same_dir = |a: &Path, b: &Path| {
-        a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
-    };
-    if same_dir(&target_dir, &v.vault_dir) {
-        return Ok(v.location());
-    }
-    let target_dir = if same_dir(&target_dir, &v.config_dir) {
-        v.config_dir.clone()
-    } else {
-        target_dir
-    };
-    let set_aside = |p: &Path| {
-        let mut stale = p.as_os_str().to_os_string();
-        stale.push(format!(".stale-{}", uuid::Uuid::new_v4().simple()));
-        fs::rename(p, &stale).map_err(|e| crate::err!("err.vault.write", error = e))
-    };
-    let target_vault = target_dir.join("vault.xaxa");
-    let src_vault = v.path();
-    let pointer = v.config_dir.join(VAULT_DIR_POINTER);
-    // Copy the vault first, then write the pointer: if the copy fails, the pointer must not point to a folder without a vault.
-    // The copy in the default folder is a stale leftover of our move; it is set aside (not deleted) so it is not opened.
-    if target_dir == v.config_dir && target_vault.exists() && src_vault.exists() {
-        set_aside(&target_vault)?;
-    }
-    let target_exists = target_vault.exists();
-    if !target_exists && src_vault.exists() {
-        // A `.bak` without its vault is stale (it may still open with an old password): unlock must not fall back to it.
-        let target_bak = target_dir.join("vault.xaxa.bak");
-        if target_bak.exists() {
-            set_aside(&target_bak)?;
-        }
-        let bytes =
-            read_vault_file(&src_vault).map_err(|e| crate::err!("err.vault.read", error = e))?;
-        write_atomic(&target_vault, &bytes)?;
-    }
-    if target_dir == v.config_dir {
-        remove_if_exists(&pointer)?;
-    } else {
-        ensure_private_dir(&v.config_dir)?;
-        write_atomic(&pointer, target_dir.to_string_lossy().as_bytes())?;
-    }
-    v.vault_dir = target_dir;
-    v.last_stamp = v.disk_stamp();
+    let target_exists = v.set_location(dir)?;
     let location = v.location();
     if target_exists {
         // The target has a vault synced from another device: lock so the user unlocks that vault.

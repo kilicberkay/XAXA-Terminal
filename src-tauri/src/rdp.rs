@@ -490,6 +490,8 @@ pub(crate) struct RdpSessionHandle {
     pub(crate) clipboard: bool,
     pub(crate) session_task: JoinHandle<()>,
     pub(crate) owned_ssh_conn_id: Option<String>,
+    /// `rdp_cert_pin_key` of the host the session connected to: a stored password is typed only into its own host.
+    pub(crate) target: String,
 }
 
 #[derive(Default)]
@@ -545,6 +547,15 @@ impl RdpManager {
 
     pub(crate) fn take(&self, conn_id: &str) -> Option<RdpSessionHandle> {
         self.sessions.lock().unwrap().remove(conn_id)
+    }
+
+    /// Whether session `conn_id` is connected to host:port.
+    fn connected_to(&self, conn_id: &str, host: &str, port: u16) -> bool {
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(conn_id)
+            .is_some_and(|s| s.target == rdp_cert_pin_key(host, port))
     }
 
     fn send_input(&self, conn_id: &str, input: RdpInput) -> CmdResult<()> {
@@ -1879,6 +1890,7 @@ struct SpawnSessionArgs<S> {
     view_only: bool,
     clipboard_enabled: bool,
     owned_ssh_conn_id: Option<String>,
+    target: String,
     on_frame: Channel<InvokeResponseBody>,
     dc_ready_rx: mpsc::Receiver<u32>,
     clip_rx: mpsc::Receiver<ClipEvent>,
@@ -1985,6 +1997,7 @@ where
         view_only,
         mut clipboard_enabled,
         owned_ssh_conn_id,
+        target,
         on_frame,
         mut dc_ready_rx,
         mut clip_rx,
@@ -2377,6 +2390,7 @@ where
         clipboard,
         session_task,
         owned_ssh_conn_id,
+        target,
     }
 }
 
@@ -2493,7 +2507,8 @@ where
         enable_server_pointer,
         security: security.as_deref(),
     });
-    let pin = crate::tls::cert_pin(rdp_cert_pin_key(&host, port)).await;
+    let target = rdp_cert_pin_key(&host, port);
+    let pin = crate::tls::cert_pin(target.clone()).await;
     let previous = pin.clone().unwrap_or_default();
 
     let (dc_ready_tx, dc_ready_rx) = mpsc::channel::<u32>(4);
@@ -2546,6 +2561,7 @@ where
                 view_only,
                 clipboard_enabled: clipboard,
                 owned_ssh_conn_id,
+                target,
                 on_frame,
                 dc_ready_rx,
                 clip_rx,
@@ -2835,6 +2851,9 @@ pub async fn rdp_type_stored_secret(
     port: u16,
     username: String,
 ) -> CmdResult<bool> {
+    if !state.connected_to(&conn_id, &host, port) {
+        return Ok(false);
+    }
     let Some(secret) = ssh::stored_secret(&profile_id, Protocol::Rdp, &host, port, &username).await
     else {
         return Ok(false);
@@ -4384,6 +4403,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stored_secret_is_typed_only_into_its_own_host() {
+        let mgr = RdpManager::default();
+        let (input_tx, _rx) = mpsc::channel(8);
+        let (control_tx, _ctrl_rx) = mpsc::channel(32);
+        mgr.sessions.lock().unwrap().insert(
+            "r1".into(),
+            RdpSessionHandle {
+                input_tx,
+                releases: Default::default(),
+                redirects_devices: false,
+                control_tx,
+                on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
+                ws_tx: Arc::new(StdMutex::new(None)),
+                ws_server: Arc::new(StdMutex::new(None)),
+                mirrors: Arc::new(StdMutex::new(HashMap::new())),
+                view_only: false,
+                clipboard: true,
+                session_task: tokio::spawn(async {}),
+                owned_ssh_conn_id: None,
+                target: rdp_cert_pin_key("win.example.com", 3389),
+            },
+        );
+        assert!(mgr.connected_to("r1", "WIN.example.com", 3389));
+        assert!(!mgr.connected_to("r1", "198.51.100.7", 3389));
+        assert!(!mgr.connected_to("r1", "win.example.com", 3390));
+        assert!(!mgr.connected_to("r2", "win.example.com", 3389));
+    }
+
+    #[tokio::test]
     async fn view_only_drops_input() {
         let mgr = RdpManager::default();
         let (input_tx, mut rx) = mpsc::channel(8);
@@ -4403,6 +4451,7 @@ mod tests {
                 clipboard: true,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
+                target: rdp_cert_pin_key("win.example.com", 3389),
             },
         );
         assert_eq!(
@@ -5343,6 +5392,7 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
                 clipboard: true,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
+                target: rdp_cert_pin_key("win.example.com", 3389),
             },
         );
         mgr.drop_window_mirrors("rdp-mon-r1-0");
@@ -5370,6 +5420,7 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
                 clipboard: true,
                 session_task: tokio::spawn(async {}),
                 owned_ssh_conn_id: None,
+                target: rdp_cert_pin_key("win.example.com", 3389),
             },
         );
         mgr.set_view_only("r1", true).unwrap();

@@ -722,7 +722,7 @@ fn copy_login(p: &mut ProfileInput, i: &Identity) {
 }
 
 /// The profile as a connection uses it: its identity's login, and empty fields filled from the group defaults.
-fn resolve(d: &vault::Payload, mut p: ProfileInput) -> ProfileInput {
+pub(crate) fn resolve(d: &vault::Payload, mut p: ProfileInput) -> ProfileInput {
     let group = p.group.clone();
     let group = group.as_deref();
     if let Some(i) = identity_of(d, &p) {

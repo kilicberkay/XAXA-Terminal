@@ -1780,6 +1780,9 @@ async fn vault_location_move_and_back() {
     assert_eq!(PathBuf::from(&loc.dir), target);
     let moved = target.join("vault.xaxa");
     let before = std::fs::read(&moved).unwrap();
+    // No copy is left in the default dir: it would keep opening with the old password after a password change
+    let old_copy = PathBuf::from(&default.dir).join("vault.xaxa");
+    assert!(!old_copy.exists() && !old_copy.with_extension("xaxa.bak").exists());
     // The vault stays unlocked; writes go to the file in the new dir
     let id = uuid::Uuid::new_v4().to_string();
     let p: profiles::ProfileInput = serde_json::from_value(json!({
@@ -1794,6 +1797,8 @@ async fn vault_location_move_and_back() {
         "write did not reach the moved vault"
     );
 
+    // A leftover from an older version in the default dir is set aside on the way back
+    std::fs::write(&old_copy, &before).unwrap();
     // Back to default: the stale copy there is set aside, the current vault moves and stays unlocked
     let back = vault::vault_location_set(None).unwrap();
     assert!(!back.is_custom);
