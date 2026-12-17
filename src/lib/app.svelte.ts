@@ -1471,8 +1471,10 @@ export function moveBlocker(tab: Tab): string | null {
   if ([...conns].some((c) => !alone.has(c))) return "tabs.moveShared";
   if (tab.connecting || tab.reconnect || tab.panes.some((p) => p.connecting) || [...conns].some((c) => paneReconnecting.has(c)))
     return "tabs.moveBusy";
-  // A shell still starting: its open result would arrive in this window and close the session the receiver shows
-  if (hasTerminal(tab.kind) && tab.panes.some((p) => !p.termId && !p.exited)) return "tabs.moveBusy";
+  // A shell still starting: its open result would arrive in this window and close the session the receiver shows. An
+  // SSH tab without its connection (the first one failed) starts none.
+  const startsShells = hasTerminal(tab.kind) && (tab.kind !== "ssh" || !!tab.connId);
+  if (startsShells && tab.panes.some((p) => !p.termId && !p.exited)) return "tabs.moveBusy";
   return pendingWork(conns) ? "tabs.moveBusy" : null;
 }
 
@@ -1600,8 +1602,9 @@ export async function adoptTab({ tab: src, connections }: MovedTab): Promise<(sc
   for (const p of tab.panes) {
     const a = p.agent;
     if (a?.source !== "osc7501") continue;
-    const root: StatusReport = { id: "", state: a.state, app: a.app };
+    const root: StatusReport & { ended?: true } = { id: "", state: a.state, app: a.app };
     if (a.kind) root.kind = a.kind;
+    if (a.ended) root.ended = true;
     if (a.msg) root.msg = a.msg;
     agentRecords.set(p.id, new Map([["", root]]));
   }
@@ -2545,7 +2548,12 @@ export function onPaneMoved(fn: (oldId: string, newId: string) => void): () => v
 function setAgent(pane: Pane, next: PaneAgent | null): boolean {
   const prev = pane.agent ?? null;
   const same = (a: PaneAgent, b: PaneAgent) =>
-    a.state === b.state && a.app === b.app && a.kind === b.kind && a.msg === b.msg && a.source === b.source;
+    a.state === b.state &&
+    a.app === b.app &&
+    a.kind === b.kind &&
+    a.msg === b.msg &&
+    a.source === b.source &&
+    a.ended === b.ended;
   if (prev === next || (prev && next && same(prev, next))) return false;
   pane.agent = prev && next && prev.state === next.state ? { ...next, since: prev.since } : next;
   if (next && next.state !== "idle" && next.state !== prev?.state) {
@@ -2582,8 +2590,10 @@ export function applyStatusReport(pane: Pane, report: StatusReport): boolean {
 export function endAgentWork(pane: Pane): void {
   const records = agentRecords.get(pane.id);
   if (!records) return;
-  if ([...records.values()].some((r) => r.state === "done" || r.state === "error")) idleRecords(records, ["working", "blocked"]);
-  else agentRecords.delete(pane.id);
+  if ([...records.values()].some((r) => r.state === "done" || r.state === "error")) {
+    idleRecords(records, ["working", "blocked"]);
+    for (const [id, r] of records) if (r.state === "done" || r.state === "error") records.set(id, { ...r, ended: true });
+  } else agentRecords.delete(pane.id);
   syncAgent(pane);
 }
 

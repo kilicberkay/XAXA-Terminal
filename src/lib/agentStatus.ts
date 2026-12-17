@@ -21,6 +21,8 @@ export interface PaneAgent {
   /** When the state started (ms) */
   since: number;
   source: AgentSource;
+  /** The program has exited (a shell prompt came back): only its unseen done/error is still shown */
+  ended?: true;
 }
 
 const AGENT_NAMES: Record<string, string> = {
@@ -165,8 +167,11 @@ export function parseProgramStatus(data: string): StatusReport | "query" | null 
   return report;
 }
 
-/** A terminal's records by id; `seen`: the done/error report the user answered by typing; `since`: when that record's state began */
-export type StatusRecords = Map<string, StatusReport & { seen?: StatusReport; since?: number }>;
+/**
+ * A terminal's records by id; `seen`: the done/error report the user answered by typing; `since`: when that record's
+ * state began; `ended`: the program exited after reporting it
+ */
+export type StatusRecords = Map<string, StatusReport & { seen?: StatusReport; since?: number; ended?: true }>;
 
 /** Each report replaces its record; clear removes the record and its children (every record without an id) */
 export function applyReport(records: StatusRecords, r: StatusReport, now = Date.now()): void {
@@ -220,7 +225,7 @@ function recordRank(r: StatusReport): number {
 
 /** The pane-level agent: the most urgent record (the newest on a tie), its app taken from the nearest ancestor if missing */
 export function recordsAgent(records: StatusRecords | undefined, now?: number): PaneAgent | null {
-  let best: (StatusReport & { since?: number }) | undefined;
+  let best: (StatusReport & { since?: number; ended?: true }) | undefined;
   for (const r of records?.values() ?? [])
     if (!best || recordRank(r) <= recordRank(best)) best = r;
   if (!best || best.state === "clear") return null;
@@ -232,6 +237,7 @@ export function recordsAgent(records: StatusRecords | undefined, now?: number): 
   }
   const agent: PaneAgent = { app, state: best.state, since: now ?? best.since ?? Date.now(), source: "osc7501" };
   if (best.kind) agent.kind = best.kind;
+  if (best.ended) agent.ended = true;
   const msg = best.msg ?? best.title;
   if (msg) agent.msg = msg;
   return agent;

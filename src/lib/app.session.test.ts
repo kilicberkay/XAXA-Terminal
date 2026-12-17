@@ -1184,13 +1184,20 @@ describe("agent status (session only)", () => {
     for (const state of ["done", "error"] as const) {
       a.applyStatusReport(pane, { id: "", state, app: "claude" });
       a.applyStatusReport(pane, { id: "sub", state: "working", app: null });
+      expect(pane.agent?.ended).toBeUndefined();
       a.endAgentWork(pane);
-      expect(pane.agent?.state).toBe(state);
+      // ...marked as outliving its program (no review note may be typed into the shell now)
+      expect(pane.agent).toMatchObject({ state, ended: true });
       a.markAgentSeen(pane);
       expect(pane.agent?.state).toBe("idle");
       a.endAgentWork(pane);
       expect(pane.agent).toBeNull();
     }
+    // The program's next report is live again
+    a.applyStatusReport(pane, { id: "", state: "done", app: "claude" });
+    a.endAgentWork(pane);
+    a.applyStatusReport(pane, { id: "", state: "working", app: "claude" });
+    expect(pane.agent?.ended).toBeUndefined();
   });
 
   it("a tab moved to another window keeps its agent state, and input and prompts still end it there", async () => {
