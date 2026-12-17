@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { cdLine, extractRemotePath, isLocalHost, isPlainWsl, localCwd, OSC7_HOOK, osc7Host, parseOsc7, parseOsc99, parseOscProgress, unsafeForTerminal, windowsCwd } from "./shell";
 
