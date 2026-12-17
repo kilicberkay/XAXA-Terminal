@@ -1406,25 +1406,51 @@ fn is_posix_line(line: &str) -> bool {
         .is_some_and(|tok| parse_posix_mode_str(tok).is_some())
 }
 
-/// The name column of a POSIX LIST line (with ` -> target` for links): after mode, links, owner, group, size and the
-/// date (`Mon DD HH:MM|YYYY` or ISO `YYYY-MM-DD HH:MM`) comes exactly one space, so names may begin with spaces.
-fn posix_raw_name(line: &str) -> Option<&str> {
-    let mut rest = line;
-    let mut cols = 8;
-    let mut col = 0;
-    while col < cols {
-        rest = rest.trim_start();
-        let end = rest.find(char::is_whitespace)?;
-        let tok = &rest.as_bytes()[..end];
-        if col == 5 && tok.len() == 10 && tok[4] == b'-' && tok[7] == b'-' {
-            cols = 7;
-        }
-        rest = &rest[end..];
-        col += 1;
+/// The size and name columns of a POSIX LIST line (the name with ` -> target` for links). The owner/group columns vary
+/// (some servers leave out the group or the link count), so the date anchors them: it follows the numeric size as
+/// `Mon DD HH:MM|YYYY` or ISO `YYYY-MM-DD HH:MM`, and after it comes exactly one space, so names may begin with spaces.
+fn posix_columns(line: &str) -> Option<(&str, &str)> {
+    // (token, byte offset of its end); mode, links, owner, group, size and a 3-token date are at most 8.
+    let mut cols = Vec::with_capacity(9);
+    let mut pos = 0;
+    while cols.len() < 9 {
+        let Some(start) = line[pos..].find(|c: char| !c.is_whitespace()) else {
+            break;
+        };
+        let start = pos + start;
+        pos = line[start..]
+            .find(char::is_whitespace)
+            .map_or(line.len(), |end| start + end);
+        cols.push((&line[start..pos], pos));
     }
-    let mut chars = rest.chars();
+    let num = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let time_or_year = |s: &str| {
+        (s.len() == 4 && num(s))
+            || (s.len() == 5 && s.as_bytes()[2] == b':' && num(&s[..2]) && num(&s[3..]))
+    };
+    let iso_date = |s: &str| s.len() == 10 && s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-';
+    let tok = |i: usize| cols.get(i).map_or("", |c| c.0);
+    // The date starts after mode, owner and size at the earliest, and after links, owner, group and size at the latest.
+    let (size, last) = (3..=5).find_map(|d| {
+        if !num(tok(d - 1)) {
+            return None;
+        }
+        let last = if iso_date(tok(d)) && tok(d + 1).contains(':') {
+            d + 1
+        } else if !num(tok(d))
+            && (1..=2).contains(&tok(d + 1).len())
+            && num(tok(d + 1))
+            && time_or_year(tok(d + 2))
+        {
+            d + 2
+        } else {
+            return None;
+        };
+        Some((tok(d - 1), last))
+    })?;
+    let mut chars = line[cols.get(last)?.1..].chars();
     chars.next();
-    Some(chars.as_str()).filter(|name| !name.is_empty())
+    Some((size, chars.as_str())).filter(|(_, name)| !name.is_empty())
 }
 
 /// The entry name from a POSIX name column: a link's ` -> target` is dropped.
@@ -1451,13 +1477,8 @@ fn parse_list_fallback(dir: &str, line: &str) -> Option<FileEntry> {
     if let Some(first_tok) = trimmed.split_whitespace().next()
         && let Some((kind, perms)) = parse_posix_mode_str(first_tok)
     {
-        // Fifth column: size
-        let size = trimmed
-            .split_whitespace()
-            .nth(4)
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(0);
-        let raw_name = posix_raw_name(trimmed)?;
+        let (size, raw_name) = posix_columns(trimmed)?;
+        let size = size.parse::<u64>().unwrap_or(0);
         let name = posix_name(kind, raw_name);
         let target = (kind == EntryKind::Symlink)
             .then(|| raw_name.split_once(" -> ").map(|(_, t)| t.to_string()))
@@ -1531,7 +1552,7 @@ fn parse_list_line(dir: &str, line: &str) -> Option<FileEntry> {
     if let Ok(f) = FtpListFile::from_str(trimmed) {
         let posix = is_posix_line(trimmed);
         // suppaftp drops the leading spaces of a name.
-        let name = match posix_raw_name(trimmed).filter(|_| posix) {
+        let name = match posix_columns(trimmed).filter(|_| posix).map(|(_, raw)| raw) {
             Some(raw) if f.is_symlink() => posix_name(EntryKind::Symlink, raw).to_string(),
             Some(raw) => raw.to_string(),
             None => f.name().to_string(),
@@ -4777,6 +4798,31 @@ mod tests {
         assert_eq!(parse_list_line("/d", big).unwrap().size, 5_000_000_000);
         let big = "type=file;size=5000000000; big.iso";
         assert_eq!(parse_mlsd_line("/d", big).unwrap().size, 5_000_000_000);
+    }
+
+    #[test]
+    fn list_lines_without_a_group_column_keep_the_whole_name() {
+        for (line, name, size) in [
+            (
+                "-rw-r--r-- 1 ftp 1234 Jan 01 12:00 my file.txt",
+                "my file.txt",
+                1234,
+            ),
+            ("-rw-r--r-- 1 ftp 1234 Jan 01 12:00 notes", "notes", 1234),
+            ("-rw-r--r-- 1 1000 77 Feb 02  2024 a b", "a b", 77),
+            ("-rw-r--r-- ftp ftp 9 2024-01-01 00:00 x y", "x y", 9),
+            (
+                "-rw-r--r-- 1 deploy staff 5 Mar 3 2024 Jan 01 12:00",
+                "Jan 01 12:00",
+                5,
+            ),
+        ] {
+            let entry = parse_list_line("/d", line).unwrap_or_else(|| panic!("{line}"));
+            assert_eq!(entry.name, name, "{line}");
+            assert_eq!(entry.path, format!("/d/{name}"));
+            let entry = parse_list_fallback("/d", line).unwrap_or_else(|| panic!("{line}"));
+            assert_eq!((entry.name.as_str(), entry.size), (name, size), "{line}");
+        }
     }
 
     #[test]
