@@ -24,7 +24,7 @@ import TabBar from "./TabBar.svelte";
 const pane = (o: Partial<Pane> = {}): Pane => ({
   id: `pane-${Math.random()}`,
   key: 0,
-  termId: null,
+  termId: "term-1", // a running shell (a starting one blocks moving the tab)
   exited: false,
   exitCode: null,
   joined: false,

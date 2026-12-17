@@ -1457,7 +1457,7 @@ export type Scrollback = Record<string, string>;
 
 /**
  * Why the tab cannot move with its live sessions (an i18n key), or null. A connection shared with another tab, a connection
- * being set up or reconnected, or transfers and edits on it would split one connection's state over two windows.
+ * being set up or reconnected, a shell still starting, or transfers and edits on it would split one connection's state over two windows.
  */
 export function moveBlocker(tab: Tab): string | null {
   if (!hasTerminal(tab.kind) && tab.kind !== "rdp" && tab.kind !== "vnc") return "tabs.moveUnsupported";
@@ -1466,6 +1466,8 @@ export function moveBlocker(tab: Tab): string | null {
   if ([...conns].some((c) => !alone.has(c))) return "tabs.moveShared";
   if (tab.connecting || tab.reconnect || tab.panes.some((p) => p.connecting) || [...conns].some((c) => paneReconnecting.has(c)))
     return "tabs.moveBusy";
+  // A shell still starting: its open result would arrive in this window and close the session the receiver shows
+  if (hasTerminal(tab.kind) && tab.panes.some((p) => !p.termId && !p.exited)) return "tabs.moveBusy";
   return pendingWork(conns) ? "tabs.moveBusy" : null;
 }
 
