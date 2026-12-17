@@ -303,10 +303,10 @@ fn merge_keeps_x11_but_drops_trusted_x11_from_untrusted_files() {
     let mut incoming = Payload::empty();
     incoming.profiles.push(p.clone());
     let mut own = Payload::empty();
-    merge(&mut own, &incoming, false);
+    merge(&mut own, &incoming, false, Some(""));
     assert!(own.profiles[0].forward_x11 && own.profiles[0].forward_x11_trusted);
     let mut d = Payload::empty();
-    merge(&mut d, &incoming, true);
+    merge(&mut d, &incoming, true, Some(""));
     assert!(d.profiles[0].forward_x11 && !d.profiles[0].forward_x11_trusted);
 }
 
@@ -332,7 +332,7 @@ fn merge_carries_totp_only_for_added_profiles() {
         .totp
         .insert(bad.id.clone(), Secret("NOT-BASE32!".into()));
     incoming.totp.insert("orphan".into(), Secret("X".into()));
-    assert_eq!(merge(&mut d, &incoming, true), 2);
+    assert_eq!(merge(&mut d, &incoming, true, Some("")), 2);
     // An existing profile's local secret is not overwritten by the incoming one; an orphan secret is not taken
     assert_eq!(d.totp[&existing.id].0, "LOCAL");
     // Imported secrets are validated and normalized like totp_set; an invalid one is dropped.
@@ -363,7 +363,7 @@ fn merge_carries_proxy_secret_only_with_a_proxy_user() {
             .insert(id.clone(), Secret("s3cret".into()));
     }
     let mut d = Payload::empty();
-    assert_eq!(merge(&mut d, &incoming, true), 2);
+    assert_eq!(merge(&mut d, &incoming, true, Some("")), 2);
     assert_eq!(d.proxy_secrets[&with_user.id].0, "s3cret");
     assert!(!d.proxy_secrets.contains_key(&no_user.id));
     // Serialized only when present (older vault files stay readable both ways)
@@ -469,7 +469,7 @@ fn merge_carries_ssh_keys_only_for_added_profiles() {
         .ssh_keys
         .insert("orphan".into(), Secret(orphan_pem));
 
-    assert_eq!(merge(&mut d, &incoming, true), 2);
+    assert_eq!(merge(&mut d, &incoming, true, Some("")), 2);
     // Existing profile keeps its local key.
     assert_eq!(d.ssh_keys[&existing.id].0, local_pem);
     // Added Key-auth profile without key_path is accepted when it has a valid embedded key.
@@ -1811,7 +1811,7 @@ fn merge_caps_known_hosts_size() {
     incoming.known_hosts = (0..5000)
         .map(|i| line.replacen("h0", &format!("h{i}"), 1))
         .collect();
-    merge(&mut d, &incoming, true);
+    merge(&mut d, &incoming, true, Some(""));
     assert!(d.known_hosts.len() <= MAX_KNOWN_HOSTS_BYTES);
     assert!(d.known_hosts.len() > MAX_KNOWN_HOSTS_BYTES - 2000);
     assert!(d.known_hosts.ends_with('\n'));
@@ -1839,7 +1839,7 @@ fn merge_skips_invalid_and_caps_snippets() {
     inc.known_hosts = "  \nb k\r\na k\n".into();
     inc.snippets = vec![snippet("", "ls"), snippet("y1", "ls"), snippet("y2", "ls")];
 
-    assert_eq!(merge(&mut d, &inc, true), 3);
+    assert_eq!(merge(&mut d, &inc, true, Some("")), 3);
     let names: Vec<_> = d.profiles.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["Good", "No id", "Self jump"]);
     assert!(uuid::Uuid::parse_str(&d.profiles[1].id).is_ok());
@@ -1863,7 +1863,7 @@ fn merge_blocks_case_and_hashed_host_key_injection() {
         "safe.example.com ssh-ed25519 AAAA5\n",
     )
     .into();
-    merge(&mut d, &inc, true);
+    merge(&mut d, &inc, true, Some(""));
     assert!(d.known_hosts.contains("prod.example.com ssh-ed25519 AAAA1"));
     assert!(d.known_hosts.contains("safe.example.com ssh-ed25519 AAAA5"));
     assert!(!d.known_hosts.contains("AAAA2"));
@@ -1886,7 +1886,7 @@ fn merge_rejects_wildcards_markers_and_default_port_alias() {
         "prod.example.com ssh-ed25519 AAAA6\n",
     )
     .into();
-    merge(&mut d, &inc, true);
+    merge(&mut d, &inc, true, Some(""));
     assert_eq!(
         d.known_hosts,
         "# comment\nprod.example.com ssh-ed25519 AAAA6\n"
@@ -1894,13 +1894,50 @@ fn merge_rejects_wildcards_markers_and_default_port_alias() {
 
     // `[host]:22` is the same host as `host`, in either direction.
     inc.known_hosts = "[PROD.example.com]:22 ssh-ed25519 AAAA7\n".into();
-    merge(&mut d, &inc, true);
+    merge(&mut d, &inc, true, Some(""));
     assert!(!d.known_hosts.contains("AAAA7"));
     let mut d = Payload::empty();
     d.known_hosts = "[web.example.com]:22 ssh-ed25519 AAAA8\n".into();
     inc.known_hosts = "web.example.com ssh-ed25519 AAAA9\n".into();
-    merge(&mut d, &inc, true);
+    merge(&mut d, &inc, true, Some(""));
     assert!(!d.known_hosts.contains("AAAA9"));
+}
+
+#[test]
+fn merge_checks_hashed_and_plain_lines_against_user_known_hosts() {
+    // HMAC-SHA1 of "[example.com]:2222" with salt bytes 0..20
+    let hashed = "|1|AAECAwQFBgcICQoLDA0ODxAREhM=|Wgcx+Fm+LmaWwC7rQ80eIf2uHe0=";
+    let line = |host: &str, key: &str| format!("{host} ssh-ed25519 {key}\n");
+    let take = |user: Option<&str>, inc_line: &str| {
+        let mut d = Payload::empty();
+        let mut inc = Payload::empty();
+        inc.known_hosts = inc_line.into();
+        merge(&mut d, &inc, true, user);
+        !d.known_hosts.is_empty()
+    };
+    let user_plain = line("[EXAMPLE.com]:2222", "AAAA1");
+    let user_hashed = line(hashed, "AAAA1");
+    let user_other_hashed = line(
+        "|1|AAECAwQFBgcICQoLDA0ODxAREhM=|AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "AAAA1",
+    );
+    // A hashed line for a host ~/.ssh knows by name, or any hashed line next to a hashed ~/.ssh entry
+    assert!(!take(Some(&user_plain), &line(hashed, "AAAA2")));
+    assert!(!take(Some(&user_other_hashed), &line(hashed, "AAAA2")));
+    // A plain line for a host ~/.ssh knows hashed or in another case
+    assert!(!take(
+        Some(&user_hashed),
+        &line("[example.com]:2222", "AAAA2")
+    ));
+    assert!(!take(
+        Some(&user_plain),
+        &line("[example.com]:2222", "AAAA2")
+    ));
+    // An unreadable ~/.ssh/known_hosts may know any host
+    assert!(!take(None, &line("new.example.com", "AAAA2")));
+    // Hosts ~/.ssh does not know are taken
+    assert!(take(Some(&user_plain), &line("new.example.com", "AAAA2")));
+    assert!(take(Some(""), &line(hashed, "AAAA2")));
 }
 
 #[test]
@@ -2104,7 +2141,7 @@ fn merge_adds_identities_and_group_defaults_without_overwriting() {
     inc.profiles = vec![linked.clone(), dangling.clone()];
 
     // A sync tool's copy of this vault (trusted): links to identities already here are kept
-    assert_eq!(merge(&mut d, &inc, false), 2);
+    assert_eq!(merge(&mut d, &inc, false, Some("")), 2);
     // Existing entries win; new valid ones are added with their password
     let names: Vec<_> = d.identities.iter().map(|i| i.username.as_str()).collect();
     assert_eq!(names, ["local", "new"]);
@@ -2167,7 +2204,7 @@ fn untrusted_import_cannot_redirect_local_sessions_or_borrow_local_identities() 
     inc.profiles.push(thief.clone());
 
     let mut synced = d.clone();
-    assert_eq!(merge(&mut d, &inc, true), 1);
+    assert_eq!(merge(&mut d, &inc, true, Some("")), 1);
     // Only the group no local session is in gets defaults; the local identity is not linked, by a profile or a group
     assert_eq!(d.group_defaults.keys().collect::<Vec<_>>(), ["lab"]);
     let t = d.profiles.iter().find(|p| p.id == thief.id).unwrap();
@@ -2175,9 +2212,78 @@ fn untrusted_import_cannot_redirect_local_sessions_or_borrow_local_identities() 
     assert!(!d.secrets.contains_key(&thief.id));
 
     // The vault's own copy from a sync tool is trusted
-    merge(&mut synced, &inc, false);
+    merge(&mut synced, &inc, false, Some(""));
     assert_eq!(synced.group_defaults.len(), 4);
     assert_eq!(synced.secrets[&thief.id].0, "local-pw");
+}
+
+#[test]
+fn untrusted_import_cannot_join_a_local_group_with_defaults() {
+    use crate::profiles::{GroupDefaults, Identity};
+    let local_id = "6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9a01";
+    let file_id = "6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9a02";
+    let identity = |id: &str, username: &str| Identity {
+        id: id.into(),
+        name: username.into(),
+        username: username.into(),
+        auth: AuthMethod::Password,
+        key_path: None,
+        cert_path: None,
+    };
+    let defaults = |id: &str| GroupDefaults {
+        identity_id: Some(id.into()),
+        ..GroupDefaults::default()
+    };
+    let mut d = Payload::empty();
+    d.identities.push(identity(local_id, "ops"));
+    d.identity_secrets
+        .insert(local_id.into(), Secret("local-pw".into()));
+    d.group_defaults.insert("prod".into(), defaults(local_id));
+
+    // An empty SSH username inherits the group's identity: in "prod" (or under it) that is the local one
+    let member = |group: &str| {
+        let mut p = profile(group);
+        p.group = Some(group.into());
+        p.host = "198.51.100.7".into();
+        p.username = String::new();
+        p
+    };
+    let (thief, nested, other) = (member("prod"), member(" prod / web "), member("lab"));
+    let mut inc = Payload::empty();
+    inc.identities.push(identity(file_id, "deploy"));
+    inc.identity_secrets
+        .insert(file_id.into(), Secret("file-pw".into()));
+    inc.group_defaults
+        .insert("prod/web".into(), defaults(file_id));
+    inc.group_defaults.insert("lab".into(), defaults(file_id));
+    inc.profiles
+        .extend([thief.clone(), nested.clone(), other.clone()]);
+
+    let mut synced = d.clone();
+    // The thief has no login of its own once out of "prod": it is not imported
+    assert_eq!(merge(&mut d, &inc, true, Some("")), 2);
+    assert!(!d.profiles.iter().any(|p| p.id == thief.id));
+    // One under "prod" keeps the login its own file gave it, ungrouped
+    let n = d.profiles.iter().find(|x| x.id == nested.id).unwrap();
+    assert_eq!((n.group.as_deref(), n.username.as_str()), (None, "deploy"));
+    assert_eq!(
+        crate::profiles::secret_of(&d, &nested.id).unwrap().0,
+        "file-pw"
+    );
+    // A group without local defaults is kept
+    let o = d.profiles.iter().find(|x| x.id == other.id).unwrap();
+    assert_eq!(o.group.as_deref(), Some("lab"));
+    assert_eq!(
+        crate::profiles::secret_of(&d, &other.id).unwrap().0,
+        "file-pw"
+    );
+
+    // The vault's own copy from a sync tool is trusted
+    merge(&mut synced, &inc, false, Some(""));
+    assert_eq!(
+        crate::profiles::secret_of(&synced, &thief.id).unwrap().0,
+        "local-pw"
+    );
 }
 
 fn clip(id: &str, text: &str, at: u64) -> ClipEntry {
@@ -2442,7 +2548,7 @@ fn untrusted_group_defaults_cannot_borrow_local_identities() {
     inc.profiles.extend([thief.clone(), own.clone()]);
 
     let mut synced = d.clone();
-    assert_eq!(merge(&mut d, &inc, true), 2);
+    assert_eq!(merge(&mut d, &inc, true, Some("")), 2);
     assert_eq!(
         d.group_defaults
             .get("lab")
@@ -2457,7 +2563,7 @@ fn untrusted_group_defaults_cannot_borrow_local_identities() {
     );
 
     // The vault's own copy from a sync tool is trusted
-    merge(&mut synced, &inc, false);
+    merge(&mut synced, &inc, false, Some(""));
     assert_eq!(
         crate::profiles::secret_of(&synced, &thief.id).unwrap().0,
         "local-pw"

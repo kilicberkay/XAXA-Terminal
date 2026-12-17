@@ -675,10 +675,28 @@ fn validate_snippets(list: &[Snippet]) -> CmdResult<()> {
     Ok(())
 }
 
+/// The user's ~/.ssh/known_hosts (empty if there is none); None if it exists but cannot be read.
+fn user_known_hosts() -> Option<String> {
+    let Some(home) = std::env::home_dir() else {
+        return Some(String::new());
+    };
+    match fs::read(home.join(".ssh").join("known_hosts")) {
+        Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Some(String::new()),
+        Err(_) => None,
+    }
+}
+
 /// Merges exported or synced content; existing ids (profiles and snippets) are skipped.
 /// If `sanitize_untrusted` is true (import from an exported file), auto-run fields are cleared for safety.
+/// `user_known_hosts` is the user's ~/.ssh/known_hosts (None: it exists but could not be read).
 /// Returns the number of added profiles.
-fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize {
+fn merge(
+    d: &mut Payload,
+    incoming: &Payload,
+    sanitize_untrusted: bool,
+    user_known_hosts: Option<&str>,
+) -> usize {
     // Identities and group defaults are added, never overwritten (like profiles below).
     let mut added = HashSet::new();
     for i in &incoming.identities {
@@ -702,6 +720,7 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
         .iter()
         .filter_map(|p| p.group.as_deref().map(profiles::group_path))
         .collect();
+    let local_defaults: Vec<String> = d.group_defaults.keys().cloned().collect();
     for (group, g) in &incoming.group_defaults {
         let (mut group, mut g) = (group.clone(), g.clone());
         // Like a profile's link: a group default may only name an identity from the same file, or the file's
@@ -733,6 +752,20 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
             p.tunnels.clear();
             p.forward_agent = false;
             p.forward_x11_trusted = false;
+            // A session in a group (or under one) with this vault's defaults would inherit its identity, login and
+            // jump host: it is imported ungrouped, with what the file's own group gave it.
+            if let Some(g) = p.group.as_deref().map(profiles::group_path)
+                && local_defaults.iter().any(|l| {
+                    *l == g
+                        || g.strip_prefix(l.as_str())
+                            .is_some_and(|r| r.starts_with('/'))
+                })
+            {
+                let file_identity = profiles::identity_of(incoming, &p).map(|i| i.id.clone());
+                p = profiles::resolve(incoming, p);
+                p.identity_id = p.identity_id.or(file_identity);
+                p.group = None;
+            }
         }
         let valid_ssh_key = incoming
             .ssh_keys
@@ -801,13 +834,13 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
             None => hl,
         }
     };
-    // Collect host names already in the current known_hosts (lowercase + hashed lines):
-    // an import must not add a second/different key for an existing host and suppress the MITM warning.
+    // Collect host names already in the vault's and the user's known_hosts (lowercase + hashed lines): an import must
+    // not add a second/different key for a known host and suppress the MITM warning (a vault entry hides ~/.ssh's).
     let mut existing_plain: HashSet<String> = HashSet::new();
     let mut existing_hashed: Vec<String> = Vec::new();
-    for l in d
-        .known_hosts
-        .lines()
+    for l in [d.known_hosts.as_str(), user_known_hosts.unwrap_or("")]
+        .into_iter()
+        .flat_map(str::lines)
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
     {
@@ -841,34 +874,24 @@ fn merge(d: &mut Payload, incoming: &Payload, sanitize_untrusted: bool) -> usize
             if host_field.starts_with('@') || host_field.contains(['*', '?', '!']) {
                 continue;
             }
-            let conflicts = host_field.split(',').filter(|s| !s.is_empty()).any(|h| {
-                if h.starts_with('|') {
-                    !h.starts_with("|1|")
-                        || !existing_hashed.is_empty()
-                        || existing_plain
-                            .iter()
-                            .any(|p| crate::ssh::matches_hashed_host(h, p))
-                } else {
-                    let hl = normalize(h);
-                    let user_known = if let Some(rest) = hl.strip_prefix('[')
-                        && let Some((host, port_str)) = rest.split_once("]:")
-                        && let Ok(port) = port_str.parse::<u16>()
-                    {
-                        russh::keys::known_hosts::known_host_keys(host, port)
-                            .map(|v| !v.is_empty())
-                            .unwrap_or(false)
+            // Two hashed names cannot be compared: a hashed line is taken only if no hashed entry exists. An unreadable
+            // ~/.ssh/known_hosts may know any host.
+            let conflicts = user_known_hosts.is_none()
+                || host_field.split(',').filter(|s| !s.is_empty()).any(|h| {
+                    if h.starts_with('|') {
+                        !h.starts_with("|1|")
+                            || !existing_hashed.is_empty()
+                            || existing_plain
+                                .iter()
+                                .any(|p| crate::ssh::matches_hashed_host(h, p))
                     } else {
-                        russh::keys::known_hosts::known_host_keys(&hl, 22)
-                            .map(|v| !v.is_empty())
-                            .unwrap_or(false)
-                    };
-                    existing_plain.contains(&hl)
-                        || user_known
-                        || existing_hashed
-                            .iter()
-                            .any(|eh| crate::ssh::matches_hashed_host(eh, &hl))
-                }
-            });
+                        let hl = normalize(h);
+                        existing_plain.contains(&hl)
+                            || existing_hashed
+                                .iter()
+                                .any(|eh| crate::ssh::matches_hashed_host(eh, &hl))
+                    }
+                });
             if conflicts {
                 continue;
             }
@@ -1120,7 +1143,7 @@ impl Vault {
                 EXTERNAL_CHANGED,
             )
             .map_err(|_| EXTERNAL_CHANGED)?;
-            merge(&mut next, &external, false);
+            merge(&mut next, &external, false, user_known_hosts().as_deref());
         }
         Ok(next)
     }
@@ -1457,7 +1480,8 @@ impl Vault {
             })?;
         let (_, mut incoming) = unseal(EXPORT_MAGIC, &bytes, password, WRONG_FILE_PASSWORD)?;
         let settings = incoming.settings.take().filter(settings_ok);
-        let added = self.update(|d| Ok(merge(d, &incoming, true)))?;
+        let user = user_known_hosts();
+        let added = self.update(|d| Ok(merge(d, &incoming, true, user.as_deref())))?;
         Ok(ImportResult { added, settings })
     }
 
