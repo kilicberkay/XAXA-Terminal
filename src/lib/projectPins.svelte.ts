@@ -74,7 +74,8 @@ function loadRecent(): RecentProject[] {
       const lastOpened = typeof (item as Record<string, unknown>).lastOpened === "number" ? ((item as Record<string, unknown>).lastOpened as number) : 0;
       out.push({ ...entry, lastOpened });
     }
-    return out.slice(0, RECENT_PROJECTS_MAX);
+    // Open and pinned entries may go past the cap (capRecent); bounded against a corrupt store
+    return out.slice(0, RECENT_PROJECTS_MAX * 4);
   } catch {
     return [];
   }
@@ -202,8 +203,24 @@ export function recordRecentProject(item: { path: string; name?: string; distro?
   }
   if (existing >= 0) store.recent.splice(existing, 1);
   store.recent.unshift(entry);
-  if (store.recent.length > RECENT_PROJECTS_MAX) store.recent.length = RECENT_PROJECTS_MAX;
+  capRecent();
   saveRecent();
+}
+
+/** Keys of projects open here or in a tab window: Recent does not show those */
+function openProjectKeys(): Set<string> {
+  return new Set([
+    ...groupProjects(app.tabs).projects.map((p) => p.key),
+    ...[...otherWindows.values()].flatMap((w) => (w.projects ?? []).map((p) => p.key)),
+  ]);
+}
+
+/** The cap counts only entries Recent shows: open and pinned projects must not push closed ones out */
+function capRecent(): void {
+  if (store.recent.length <= RECENT_PROJECTS_MAX) return;
+  const open = openProjectKeys();
+  let shown = 0;
+  store.recent = store.recent.filter((p) => open.has(keyOf(p.path, p.distro)) || isPinned(p.path, p.distro) || ++shown <= RECENT_PROJECTS_MAX);
 }
 
 export function removeRecentProject(path: string, distro?: string | null): void {
@@ -236,10 +253,15 @@ onLocalOpen((shell, cwd) => {
   const distro = shellDistro(shell);
   // Opening it again (from the sidebar, the palette or Alt+N) tells anew whether the folder is there
   missingFolders.delete(projectKey(cwd, distro));
-  if (cwd) {
-    const resolved = folderHead(cwd, distro)?.root ?? cwd;
-    recordRecentProject({ path: resolved, shell, distro });
-  }
+  if (!cwd) return;
+  const head = folderHead(cwd, distro);
+  if (head !== undefined) recordRecentProject({ path: head?.root ?? cwd, shell, distro });
+  // Root not known yet: a subfolder of a repository must be recorded as its project, not as a folder of its own
+  else
+    api.gitHead(cwd, distro).then(
+      (h) => recordRecentProject({ path: h?.root ?? cwd, shell, distro }),
+      () => recordRecentProject({ path: cwd, shell, distro }),
+    );
 });
 
 /** Picks a shell compatible with a saved project's path namespace if defaultShell switched between Windows and WSL */

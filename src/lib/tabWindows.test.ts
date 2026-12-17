@@ -307,6 +307,21 @@ describe("hand-off", () => {
     expect(a.otherWaiting()).toBe(0);
   });
 
+  it("error and done counters reach agents in tab windows like waiting does", async () => {
+    await a.io.emit("tab-window-state", { label: "tab-1", live: true, work: 0, waiting: 0, done: 1 });
+    await a.io.emit("tab-window-state", { label: "tab-2", live: true, work: 0, waiting: 0, error: 1 });
+    const focused: string[] = [];
+    a.io.handlers.tab_window_focus = (args) => {
+      focused.push(String(args.label));
+      return null;
+    };
+    expect(a.focusNextAgent("error")).toBe(true);
+    expect(a.focusNextAgent("done")).toBe(true);
+    expect(a.focusNextAgent("working")).toBe(false);
+    await settle();
+    expect(focused).toEqual(["tab-2", "tab-1"]);
+  });
+
   it("on start the main window asks tab windows for their state (a reloaded page knows none)", async () => {
     unlink();
     const { listen } = await import("@tauri-apps/api/event");

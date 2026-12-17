@@ -45,6 +45,7 @@
   "terminal.enableFollowTitle": "Saisit dans ce terminal une commande d’une ligne qui ajoute au shell le signalement du dossier (OSC 7)",
   "terminal.enableFollow": "Activer le suivi",
   "terminal.cwdFallback": "{error} : {path}. Ouvert dans le dossier personnel à la place.",
+  "terminal.cwdFallbackNoCommand": "{error} : {path}. Ouvert dans le dossier personnel à la place ; la commande n’a pas été exécutée.",
   "terminal.saveSession": "Enregistrer cette session",
   "terminal.dismissSaveOffer": "Ignorer la suggestion d’enregistrement",
   "terminal.close": "Fermer",

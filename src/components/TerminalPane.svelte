@@ -51,6 +51,7 @@
     applyStatusReport,
     autoCwdReport,
     autoLogFor,
+    cancelPaneCommand,
     cancelReconnect,
     capacity,
     connectTab,
@@ -208,7 +209,8 @@
   /** A local folder report; HEAD is read again (branch switch), a folder in another repository is looked up anew */
   function reportLocalCwd(path: string): void {
     const dir = localCwd(path);
-    if (!dir) return;
+    // A folder it cannot use (UNC, device path): the last one is no longer where the shell is
+    if (!dir) return setCwdState(pane, "unsure");
     setCwdState(pane, "reported");
     setLocalCwd(pane, dir, null);
     refreshHead(dir, shellDistro(shellId));
@@ -1601,7 +1603,9 @@
           // Only a folder the shell could not enter; other failures (shell not allowed, spawn) are not the folder's fault
           if (!live() || String(e) !== "err.local.cwd") throw e;
           forgetLocalCwd(pane, shell);
-          toast(tr("terminal.cwdFallback", { error: errorText(e), path: dir }), "error");
+          // A command meant for that folder (a recipe, Start Claude Code, resume) must not run in home instead
+          const dropped = cancelPaneCommand(pane.id);
+          toast(tr(dropped ? "terminal.cwdFallbackNoCommand" : "terminal.cwdFallback", { error: errorText(e), path: dir }), "error");
         }
       }
       return api.localOpen(shell, null, size.cols, size.rows, out);

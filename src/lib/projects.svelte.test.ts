@@ -8,6 +8,7 @@ const { api } = await import("./api");
 const {
   folderHead,
   groupProjects,
+  projectKey,
   mixedTabs,
   projectColor,
   projectTab,
@@ -349,6 +350,13 @@ describe("groupProjects", () => {
     expect(gitHead).toHaveBeenCalledTimes(1);
     const wsl = [tab("w1", [pane({ localCwd: "/home/App" })], { shell: "wsl:Ubuntu" }), tab("w2", [pane({ localCwd: "/home/app" })], { shell: "wsl:Ubuntu" })];
     expect(groupProjects(wsl).projects).toHaveLength(2);
+  });
+
+  it("macOS: one project per folder whatever its case", () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const tabs = ["/Users/me/code/app", "/Users/me/Code/App/"].map((d, i) => tab(`t${i}`, [pane({ localCwd: d })]));
+    expect(groupProjects(tabs).projects.map((p) => p.rows.length)).toEqual([2]);
+    expect(projectKey("/Users/me/code/app", null)).toBe(projectKey("/Users/me/Code/App", null));
   });
 
   it("plain wsl.exe (distro unknown): its folder is not grouped", () => {

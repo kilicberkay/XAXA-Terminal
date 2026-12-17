@@ -1332,18 +1332,19 @@ export const setOtherWindowFocusHook = (fn: ((label: string) => void) | null): v
 let lastFocusedOtherWindow: string | null = null;
 
 /**
- * Unminimizes and focuses the next other window that has a waiting (blocked) agent.
- * Cycles through windows when more than one has waiting agents. Returns false if none.
+ * Unminimizes and focuses the next other window that has an agent in the given state (waiting by default).
+ * Cycles through windows when more than one has such agents. Returns false if none.
  */
-export function focusOtherWaitingWindow(): boolean {
-  const labels = [...otherWindows.entries()].filter(([, w]) => w.waiting > 0).map(([l]) => l);
+export function focusOtherWaitingWindow(state: "blocked" | "working" | "error" | "done" = "blocked"): boolean {
+  const labels = [...otherWindows.entries()].filter(([, w]) => (state === "blocked" ? w.waiting : (w[state] ?? 0)) > 0).map(([l]) => l);
   if (!labels.length) return false;
   const prev = lastFocusedOtherWindow ? labels.indexOf(lastFocusedOtherWindow) : -1;
   const target = labels[(prev + 1) % labels.length];
   lastFocusedOtherWindow = target;
   api.tabWindowFocus(target).then(
-    () => notifyOtherWindowFocus?.(target),
-    () => toast(tr("session.agentWaitingElsewhere")),
+    // The window jumps to its next waiting agent on this signal; for other states it only comes to the front
+    () => state === "blocked" && notifyOtherWindowFocus?.(target),
+    () => (state === "blocked" ? toast(tr("session.agentWaitingElsewhere")) : console.warn("Tab window could not be focused", target)),
   );
   return true;
 }
@@ -2280,8 +2281,7 @@ export function focusNextAgent(state: AgentState): boolean {
     jumpToPane(tab, pane);
     return true;
   }
-  if (state === "blocked" && otherWaiting()) return focusOtherWaitingWindow();
-  return false;
+  return state !== "idle" && focusOtherWaitingWindow(state);
 }
 
 /**
@@ -2406,12 +2406,13 @@ export function notifyPaneReady(pane: Pane, kind: "prompt" | "output" = "prompt"
   }
 }
 
-/** Cancels any queued command and clears readiness state for a closed/reset pane. */
-export function cancelPaneCommand(paneId: string): void {
+/** Cancels any queued command and clears readiness state for a closed/reset pane; true when a command was queued */
+export function cancelPaneCommand(paneId: string): boolean {
   const entry = pendingCommands.get(paneId);
   if (entry?.timer != null) clearTimeout(entry.timer);
   pendingCommands.delete(paneId);
   paneShellReady.delete(paneId);
+  return !!entry;
 }
 
 /** autoLogging: the backend already records this shell (the profile's "Log sessions automatically") */
@@ -2589,7 +2590,13 @@ export function markAgentSeen(pane: Pane): void {
 
 /** Manually clears a pane's agent status (e.g. stuck working state from a background shell or crashed CLI) */
 export function clearAgentStatus(pane: Pane): void {
-  agentRecords.delete(pane.id);
+  const records = agentRecords.get(pane.id);
+  if (records) {
+    // Agents repeat their last report: keep a cleared done/error as answered so the repeat does not bring it back as news
+    idleRecords(records, ["done", "error"], true);
+    for (const [id, r] of records) if (!r.seen) records.delete(id);
+    if (!records.size) agentRecords.delete(pane.id);
+  }
   if (pane.unread) pane.unread = false;
   setAgent(pane, null);
 }

@@ -45,6 +45,7 @@
   "terminal.enableFollowTitle": "Types a one-line command into this terminal that adds folder reporting (OSC 7) to the shell",
   "terminal.enableFollow": "Enable following",
   "terminal.cwdFallback": "{error}: {path}. Opened in the home folder instead.",
+  "terminal.cwdFallbackNoCommand": "{error}: {path}. Opened in the home folder instead; the command was not run.",
   "terminal.saveSession": "Save this session",
   "terminal.dismissSaveOffer": "Dismiss save suggestion",
   "terminal.close": "Close",

@@ -45,6 +45,7 @@
   "terminal.enableFollowTitle": "Kabuğa klasör bildirimi (OSC 7) ekleyen tek satırlık komutu bu terminale yazar",
   "terminal.enableFollow": "Takibi etkinleştir",
   "terminal.cwdFallback": "{error}: {path}. Bunun yerine ana klasörde açıldı.",
+  "terminal.cwdFallbackNoCommand": "{error}: {path}. Bunun yerine ana klasörde açıldı; komut çalıştırılmadı.",
   "terminal.saveSession": "Bu oturumu kaydet",
   "terminal.dismissSaveOffer": "Kaydetme önerisini kapat",
   "terminal.close": "Kapat",

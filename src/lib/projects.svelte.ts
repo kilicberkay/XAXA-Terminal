@@ -5,7 +5,7 @@ import { createSubscriber, SvelteSet } from "svelte/reactivity";
 import { api, PROFILE_COLORS, type GitChangeSummary, type GitHead, type ProfileColor } from "./api";
 import { app, effectivePaneShell, focusedPane, isLocalPane, onAgentTransition, movePaneToTab, paneShell, paneTarget, queuePaneCommand, readStore, writeStore, type Pane, type Tab } from "./app.svelte";
 import { registerRootLookup } from "./projectContext";
-import { settings } from "./settings.svelte";
+import { isMac, settings } from "./settings.svelte";
 import { isPlainWsl, windowsCwd } from "./shell";
 import { errorText, toast } from "./toast.svelte";
 
@@ -99,10 +99,14 @@ const onWindows = (): boolean => typeof navigator !== "undefined" && /Windows/i.
 
 /**
  * One spelling per folder: no trailing separator; a Windows path (not WSL) also without case, `/` vs `\` or the
- * Git Bash `/c/x` form.
+ * Git Bash `/c/x` form; a macOS path without case (its default file system ignores it).
  */
 function norm(path: string, distro: string | null): string {
-  if (distro !== null || !onWindows()) return path.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
+  if (distro !== null || !onWindows()) {
+    const p = path.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
+    // shortcut: assumes the default case-insensitive APFS; a case-sensitive volume would merge two folders, rare enough
+    return distro === null && isMac() ? p.toLowerCase() : p;
+  }
   const p = windowsCwd(path).replaceAll("/", "\\").replace(/\\{2,}/g, "\\").replace(/\\+$/, "").toLowerCase();
   return /^[a-z]:$/.test(p) ? `${p}\\` : p;
 }

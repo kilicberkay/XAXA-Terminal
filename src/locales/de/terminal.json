@@ -45,6 +45,7 @@
   "terminal.enableFollowTitle": "Gibt im Terminal einen einzeiligen Befehl ein, der der Shell die Ordnermeldung (OSC 7) hinzufügt",
   "terminal.enableFollow": "Folgen aktivieren",
   "terminal.cwdFallback": "{error}: {path}. Stattdessen im Home-Ordner geöffnet.",
+  "terminal.cwdFallbackNoCommand": "{error}: {path}. Stattdessen im Home-Ordner geöffnet; der Befehl wurde nicht ausgeführt.",
   "terminal.saveSession": "Diese Sitzung speichern",
   "terminal.dismissSaveOffer": "Speichervorschlag verwerfen",
   "terminal.close": "Schließen",

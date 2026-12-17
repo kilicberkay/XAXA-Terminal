@@ -21,7 +21,14 @@ vi.hoisted(() => {
 const focusNextAgent = vi.hoisted(() => vi.fn(() => true));
 const jumpToPane = vi.hoisted(() => vi.fn());
 const showProjects = vi.hoisted(() => vi.fn());
-vi.mock("../lib/app.svelte", async (orig) => ({ ...(await orig<typeof import("../lib/app.svelte")>()), focusNextAgent, jumpToPane, showProjects }));
+const focusOtherWaitingWindow = vi.hoisted(() => vi.fn(() => true));
+vi.mock("../lib/app.svelte", async (orig) => ({
+  ...(await orig<typeof import("../lib/app.svelte")>()),
+  focusNextAgent,
+  focusOtherWaitingWindow,
+  jumpToPane,
+  showProjects,
+}));
 
 import { version } from "../../package.json";
 import { app, otherWindows, type Pane, type Tab } from "../lib/app.svelte";
@@ -352,6 +359,10 @@ describe("StatusBar", () => {
       expect(screen.getByRole("button", { name: "1 working · All agents" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "1 error · Go to the next agent with an error" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "2 done · Go to the next finished agent" })).toBeTruthy();
+      // The list names the agents counted in other windows and brings their window forward
+      await fireEvent.click(screen.getByRole("button", { name: "1 working · All agents" }));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "+6 in other windows" }));
+      expect(focusOtherWaitingWindow).toHaveBeenLastCalledWith("blocked");
       // Agent Cockpit (activity) and History (clock) have distinct icons
       const cockpitSvg = document.querySelector('[data-drawer-toggle="agents"] svg')?.innerHTML;
       const historySvg = document.querySelector('[data-drawer-toggle="history"] svg')?.innerHTML;

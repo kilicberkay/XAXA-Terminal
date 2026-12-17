@@ -8,6 +8,7 @@
     broadcastScope,
     focusedPane,
     focusNextAgent,
+    focusOtherWaitingWindow,
     jumpToPane,
     liveSessions,
     lockVault,
@@ -127,6 +128,18 @@
           sep: i === 0 && items.length > 0,
           run: () => jumpToPane(tab, pane),
         });
+    // Agents in other windows are counted in the bar but not listed: one line brings their window to the front
+    const elsewhere = otherAgents.blocked + otherAgents.error + otherAgents.working + otherAgents.done;
+    if (elsewhere) {
+      const state = (["blocked", "error", "working", "done"] as const).find((s) => otherAgents[s] > 0)!;
+      items.push({
+        label: t("sidebar.waitingElsewhere", { count: elsewhere }),
+        icon: "activity",
+        swatch: SWATCH[state],
+        sep: items.length > 0,
+        run: () => focusOtherWaitingWindow(state),
+      });
+    }
     items.push({ label: t("drawer.cockpitOpen"), icon: "activity", sep: true, run: () => toggleDrawer("agents") });
     items.push({ label: t("settings.shortcutShowProjects"), icon: "folder", run: showProjects });
     return items;

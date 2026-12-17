@@ -2,7 +2,7 @@ import { ask as askDialog, open as chooseUpload, save as chooseDownload } from "
 import { emit } from "@tauri-apps/api/event";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTermExit, launchInNewPane, openLocal, openProfile, openSerial, paneActions, quickConnect, restartPane, setMultiExec, splitPane } from "../lib/app.svelte";
+import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTermExit, launchInNewPane, notifyPaneReady, openLocal, openProfile, openSerial, paneActions, queuePaneCommand, quickConnect, restartPane, setMultiExec, splitPane } from "../lib/app.svelte";
 import type { Profile } from "../lib/api";
 import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
@@ -1768,12 +1768,13 @@ describe("TerminalPane — OSC 7 folder reporting", () => {
     expect(pane).toMatchObject({ localCwd: "/home/user/My App", remoteHost: "web-01.example.com" });
     term.osc(7, "file://DEVBOX/home/user");
     expect(pane).toMatchObject({ localCwd: "/home/user", remoteHost: null });
-    // UNC and device paths are never taken as a folder
+    // UNC and device paths are never taken as a folder; the last one is then unsure (the shell left it)
+    expect(pane.cwdState).toBe("reported");
     term.osc(7, "file:////server/share");
     term.osc(7, "file://devbox//server/share");
-    expect(pane.localCwd).toBe("/home/user");
+    expect(pane).toMatchObject({ localCwd: "/home/user", cwdState: "unsure" });
     term.osc(7, "file://devbox/C:/Users/user");
-    expect(pane.localCwd).toBe("C:/Users/user");
+    expect(pane).toMatchObject({ localCwd: "C:/Users/user", cwdState: "reported" });
   });
 
   it("OSC 9;9 sets a local folder, quoted or not; UNC is ignored; it is never a notification", async () => {
@@ -1787,6 +1788,7 @@ describe("TerminalPane — OSC 7 folder reporting", () => {
     expect(pane.localCwd).toBe("D:\\src");
     for (const bad of ["9;\\\\server\\share", '9;"\\\\?\\C:\\x"', "9;relative", "9;"]) term.osc(9, bad);
     expect(pane.localCwd).toBe("D:\\src");
+    expect(pane.cwdState).toBe("unsure");
     expect(spy).not.toHaveBeenCalled();
   });
 
@@ -1913,6 +1915,22 @@ describe("TerminalPane — OSC 7 folder reporting", () => {
     expect(tab.panes[0]).toMatchObject({ termId: "t1", exited: false, localCwd: null });
     expect(toasts.map((t) => [t.kind, t.message])).toEqual([
       ["error", "Working folder not found: /home/user/app. Opened in the home folder instead."],
+    ]);
+  });
+
+  it("a command queued for a folder that is gone is not run in the home folder", async () => {
+    openLocal(null);
+    const tab = app.tabs.at(-1)!;
+    tab.panes[0].localCwd = "/home/user/app";
+    queuePaneCommand(tab.panes[0], "npm run dev");
+    const ipc = mockApi({ local_open: (a) => (a.cwd ? Promise.reject("err.local.cwd") : "t1") });
+    render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    notifyPaneReady(tab.panes[0], "prompt");
+    await flush();
+    expect(ipc.argsOf("term_write")).toEqual([]);
+    expect(toasts.map((t) => t.message)).toEqual([
+      "Working folder not found: /home/user/app. Opened in the home folder instead; the command was not run.",
     ]);
   });
 

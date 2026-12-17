@@ -41,17 +41,23 @@
   }
 
   let listbox = $state<HTMLElement>();
-  let selectedIdx = $state(0);
+  // Selection follows the pane, not the position: rows re-sort as agent states change
+  let selectedId = $state<string | null>(null);
   let stateFilter = $state<"blocked" | "working" | "error" | "done" | null>(null);
   let peek = $state<{ tab: Tab; pane: Pane; anchor: DOMRect | null } | null>(null);
 
-  // Ticker for elapsed times (pauses when unfocused, refreshes immediately on focus)
+  // Ticker for elapsed times: 1s while any agent is working or waiting (seconds are shown), 15s otherwise;
+  // pauses when unfocused, refreshes immediately on focus
   let now = $state(Date.now());
+  const hasLiveTimer = $derived(app.tabs.some((tab) => tab.panes.some((p) => p.agent?.state === "working" || p.agent?.state === "blocked")));
   $effect(() => {
-    const tick = setInterval(() => {
-      if (typeof document !== "undefined" && !document.hasFocus()) return;
-      now = Date.now();
-    }, 15_000);
+    const tick = setInterval(
+      () => {
+        if (typeof document !== "undefined" && !document.hasFocus()) return;
+        now = Date.now();
+      },
+      hasLiveTimer ? 1_000 : 15_000,
+    );
     const onFocus = () => (now = Date.now());
     addEventListener("focus", onFocus);
     return () => {
@@ -93,11 +99,8 @@
 
   const rows = $derived(stateFilter ? allRows.filter((r) => r.agent.state === stateFilter) : allRows);
 
-  // Clamp selection when rows shrink or change
-  $effect(() => {
-    if (rows.length === 0) selectedIdx = 0;
-    else if (selectedIdx >= rows.length) selectedIdx = rows.length - 1;
-  });
+  const selectedIdx = $derived(Math.max(0, rows.findIndex((r) => r.pane.id === selectedId)));
+  const select = (i: number) => (selectedId = rows[i]?.pane.id ?? null);
 
   const activeRow = $derived(rows[selectedIdx] ?? null);
   const optionId = (paneId: string) => `${uid}-opt-${paneId}`;
@@ -143,22 +146,22 @@
     if (e.key === "ArrowDown" || e.key === "j") {
       if (!rows.length) return;
       e.preventDefault();
-      selectedIdx = Math.min(rows.length - 1, selectedIdx + 1);
+      select(Math.min(rows.length - 1, selectedIdx + 1));
       scrollSelectedIntoView();
     } else if (e.key === "ArrowUp" || e.key === "k") {
       if (!rows.length) return;
       e.preventDefault();
-      selectedIdx = Math.max(0, selectedIdx - 1);
+      select(Math.max(0, selectedIdx - 1));
       scrollSelectedIntoView();
     } else if (e.key === "Home") {
       if (!rows.length) return;
       e.preventDefault();
-      selectedIdx = 0;
+      select(0);
       scrollSelectedIntoView();
     } else if (e.key === "End") {
       if (!rows.length) return;
       e.preventDefault();
-      selectedIdx = rows.length - 1;
+      select(rows.length - 1);
       scrollSelectedIntoView();
     } else if (e.key === "Enter" && activeRow) {
       e.preventDefault();
@@ -203,7 +206,7 @@
       </button>
     </div>
   {/if}
-  {#if allRows.length > 1}
+  {#if allRows.length > 1 || stateFilter}
     <div class="flex flex-wrap items-center gap-1 border-b border-line px-2 py-1.5" role="group" aria-label={t("sidebar.filterStatus")}>
       {#each [
         { state: "blocked" as const, dot: "bg-primary-strong" },
@@ -260,7 +263,7 @@
             ? 'bg-wash ring-1 ring-primary-500/40 ring-inset group-focus-visible/list:ring-primary-500'
             : 'hover:bg-wash/60'}"
           onclick={() => {
-            selectedIdx = i;
+            select(i);
             jump(row);
           }}
         >
@@ -343,7 +346,7 @@
               title={t("drawer.cockpitPeek")}
               onclick={(e) => {
                 e.stopPropagation();
-                selectedIdx = i;
+                select(i);
                 openPeek(row, e.currentTarget.closest<HTMLElement>("[data-cockpit-row]"));
               }}
             >

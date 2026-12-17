@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { clearMocks, mockApi } from "../components/test-utils";
+import { clearMocks, flush, mockApi } from "../components/test-utils";
 import { stubMatchMedia } from "./test-utils";
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
@@ -106,12 +106,15 @@ describe("pinned projects", () => {
 });
 
 describe("recent projects", () => {
-  it("automatically records projects opened via openLocalIn, deduplicates, and caps at max", () => {
+  it("automatically records projects opened via openLocalIn, deduplicates, and caps at max", async () => {
     for (let i = 1; i <= RECENT_PROJECTS_MAX + 3; i++) {
       openLocalIn(null, `/proj/p${i}`);
     }
-    expect(recentProjects()).toHaveLength(RECENT_PROJECTS_MAX);
+    await flush(); // their repository roots are looked up first
+    // Open projects are not shown in Recent, so they do not push closed ones out
+    expect(recentProjects()).toHaveLength(RECENT_PROJECTS_MAX + 3);
     expect(recentProjects()[0].name).toBe(`p${RECENT_PROJECTS_MAX + 3}`);
+    Object.assign(app, { tabs: [], order: [], activeId: null });
 
     // Re-recording an existing entry moves it to front without duplicating
     recordRecentProject({ path: `/proj/p${RECENT_PROJECTS_MAX}` });
@@ -126,10 +129,28 @@ describe("recent projects", () => {
     expect(localStorage.getItem(RECENT_PROJECTS_KEY)).toBe("[]");
   });
 
-  it("a folder opened in the default WSL shell is recorded once, with its distro", () => {
+  it("a subfolder opened before its repository root is known is recorded as the repository", async () => {
+    mockApi({ git_head: () => ({ root: "/code/app", branch: "main", sha: "abc1234", ahead: 0, behind: 0 }) });
+    openLocalIn(null, "/code/app/src");
+    await flush();
+    expect(recentProjects().map((p) => p.path)).toEqual(["/code/app"]);
+  });
+
+  it("pinned projects do not use up Recent's places", () => {
+    recordRecentProject({ path: "/proj/old" });
+    pinProject({ path: "/proj/pinned" });
+    recordRecentProject({ path: "/proj/pinned" });
+    for (let i = 1; i < RECENT_PROJECTS_MAX; i++) recordRecentProject({ path: `/proj/n${i}` });
+    expect(recentProjects().some((p) => p.path === "/proj/old")).toBe(true);
+    recordRecentProject({ path: "/proj/last" });
+    expect(recentProjects().some((p) => p.path === "/proj/old")).toBe(false);
+  });
+
+  it("a folder opened in the default WSL shell is recorded once, with its distro", async () => {
     app.shells = [WSL];
     settings.defaultShell = WSL.id;
     openLocalIn(null, "/home/user/app");
+    await flush();
     expect(app.tabs[0].shell).toBe(WSL.id);
     expect(recentProjects()).toMatchObject([{ path: "/home/user/app", distro: "Ubuntu-24.04", shell: WSL.id }]);
     recordRecentProject({ path: "/home/user/app", shell: WSL.id });
