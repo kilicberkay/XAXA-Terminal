@@ -445,6 +445,31 @@ describe("TerminalPane — input and output", () => {
     vi.useRealTimers();
   });
 
+  it("turning auto-reopen off while reopening fails shows that the session ended", async () => {
+    let unplugged = false;
+    mockApi({ serial_open: () => (unplugged ? Promise.reject("err.serial.open") : "ser1") });
+    openSerial("/dev/ttyUSB0", 9600);
+    const tab = app.tabs.at(-1)!;
+    const { container } = render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    const term = terms.at(-1)!;
+    const menu = async () => {
+      await fireEvent.contextMenu(container.querySelector('[role="presentation"]')!);
+      await fireEvent.click(screen.getByText("Serial port"));
+      await fireEvent.click(screen.getByText("Reopen the same port on disconnect"));
+    };
+    await menu();
+    vi.useFakeTimers();
+    unplugged = true;
+    handleTermExit({ termId: "ser1", code: null });
+    await advance(2100);
+    expect(term.text()).not.toContain("session ended");
+    await menu();
+    await advance();
+    expect(term.text()).toContain("session ended");
+    vi.useRealTimers();
+  });
+
   it("a serial port tab sends its line settings and keeps them on restart", async () => {
     const ipc = mockApi({ serial_open: () => "ser1" });
     const settings = { dataBits: 7, parity: "even", stopBits: 2, flowControl: "hardware" } as const;
