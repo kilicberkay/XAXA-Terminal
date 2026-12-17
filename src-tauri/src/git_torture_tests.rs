@@ -605,6 +605,7 @@ async fn adversarial_filenames_dotgit_symlinks_and_binary_torture() {
     assert!(git_ok(&repo, &["commit", "-q", "-m", "base"]));
 
     // 1. Adversarial filenames: spaces, single quotes, unicode/emoji, leading-dash flags
+    #[allow(unused_mut)]
     let mut tricky: Vec<&str> = vec![
         "dir with spaces/file 'quoted' (1).txt",
         "ünïcödé/日本語 🚀.txt",

@@ -1600,7 +1600,7 @@ fn x11_public_interface_and_cookie_invariants() {
             "a b:0",
             ":-1",
             "host\0:0",
-            "host:0\n",
+            "host\nfoo:0",
             "bad display",
         ] {
             let err = x11::X11::new(false, Some(bad)).err().expect("must reject");

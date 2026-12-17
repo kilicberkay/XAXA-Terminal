@@ -1423,7 +1423,9 @@ async fn telnet_flaky_network_trickle_rst_and_half_open() {
     .unwrap();
 
     let (ch1, _got1) = sink_channel();
-    let id1 = telnet_open(
+    // Abrupt RST from the peer may either tear down the session right after open or fail the
+    // initial negotiation write inside telnet_open; both must leave 0 leaked Terminals entries.
+    let id1 = match telnet_open(
         app.handle().clone(),
         "127.0.0.1".into(),
         port,
@@ -1432,21 +1434,30 @@ async fn telnet_flaky_network_trickle_rst_and_half_open() {
         None,
     )
     .await
-    .unwrap();
+    {
+        Ok(id) => Some(id),
+        Err(err) => {
+            assert!(
+                err.starts_with("err.ssh.connect|"),
+                "unexpected telnet RST error: {err}"
+            );
+            None
+        }
+    };
 
     srv.await.unwrap();
 
-    // Both sessions must terminate cleanly, emit term-exit, and leave 0 entries in Terminals.
+    // Every opened session must terminate cleanly, emit term-exit, and leave 0 entries in Terminals.
     let mut exited = HashSet::new();
     tokio::time::timeout(Duration::from_secs(3), async {
-        while !(exited.contains(&id0) && exited.contains(&id1)) {
+        while !exited.contains(&id0) || id1.as_ref().is_some_and(|id| !exited.contains(id)) {
             if let Some(tid) = exit_rx.recv().await {
                 exited.insert(tid);
             }
         }
     })
     .await
-    .expect("both telnet sessions must exit promptly");
+    .expect("all opened telnet sessions must exit promptly");
     assert_eq!(app.state::<Terminals>().count(), 0);
     let combined0: Vec<u8> = got0.lock().unwrap().iter().flatten().copied().collect();
     assert_eq!(combined0, b"hello");
