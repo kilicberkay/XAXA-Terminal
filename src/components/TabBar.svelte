@@ -63,6 +63,7 @@
   let suppressClick = false;
   let strip: HTMLDivElement | undefined = $state();
   let menu = $state<{ x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
+  let tabListBtn = $state<HTMLButtonElement | undefined>(undefined);
   let editingId = $state<string | null>(null);
   let editTitle = $state("");
   let editInput = $state<HTMLInputElement>();
@@ -359,6 +360,7 @@
               aria-label={t("tabMenu.rename")}
               onblur={commitRename}
               onkeydown={(e) => {
+                if (e.isComposing) return;
                 if (e.key === "Enter") {
                   e.preventDefault();
                   commitRename();
@@ -466,11 +468,13 @@
   {#if overflow}
     <div class="flex items-center ps-1">
       <button
+        bind:this={tabListBtn}
         type="button"
         class="btn-icon"
         aria-label={t("tabs.allTabs")}
         title={t("tabs.allTabs")}
         aria-haspopup="menu"
+        aria-expanded={menu?.opener === tabListBtn}
         onclick={(e) => openTabList(e.currentTarget)}
       >
         <Icon name="chevron-down" />

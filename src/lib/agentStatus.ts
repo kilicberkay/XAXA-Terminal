@@ -134,8 +134,12 @@ export function parseProgramStatus(data: string): StatusReport | "query" | null 
     const eq = pair.indexOf("=");
     const key = pair.slice(0, eq).trim();
     const value = pair.slice(eq + 1).trim();
-    // A malformed pair is skipped; the rest of the report still counts
-    if (eq < 0 || !/^[a-z]+$/.test(key) || !VALUE.test(value)) continue;
+    if (eq < 0 || !/^[a-z]+$/.test(key)) continue;
+    if (!VALUE.test(value)) {
+      // Never silently drop a malformed id/state: skipping id= would retarget the report to the root record ""
+      if (key === "id" || key === "state") return null;
+      continue;
+    }
     if (key.length > 16) return null;
     pairs.set(key, value);
   }

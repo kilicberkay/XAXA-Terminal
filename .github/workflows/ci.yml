@@ -73,6 +73,44 @@ jobs:
       - run: npm test
       - run: npm run build
 
+      - name: Bundle budget & lazy chunks
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const dir = path.join("dist", "assets");
+            const files = fs.readdirSync(dir);
+            const indexJs = files.find((f) => /^index-[^.]+\.js$/.test(f));
+            if (!indexJs) {
+              console.error("::error::Missing dist/assets/index-*.js entry bundle");
+              process.exit(1);
+            }
+            const maxBytes = 650 * 1024;
+            const size = fs.statSync(path.join(dir, indexJs)).size;
+            console.log(`Entry bundle ${indexJs}: ${(size / 1024).toFixed(1)} KiB (budget: ${maxBytes / 1024} KiB)`);
+            if (size > maxBytes) {
+              console.error(`::error::Entry bundle ${indexJs} exceeds budget: ${size} B > ${maxBytes} B`);
+              process.exit(1);
+            }
+            const required = [
+              ["FileManager", /^FileManager-[^.]+\.js$/],
+              ["DesktopTab", /^DesktopTab-[^.]+\.js$/],
+              ["ProfileDialog", /^ProfileDialog-[^.]+\.js$/],
+              ["SettingsDialog", /^SettingsDialog-[^.]+\.js$/],
+              ["terminal-webgl", /^terminal-webgl-[^.]+\.js$/],
+              ["xterm", /^xterm-[^.]+\.js$/],
+            ];
+            for (const [name, re] of required) {
+              const hit = files.find((f) => re.test(f));
+              if (!hit) {
+                console.error(`::error::Missing separate lazy chunk for ${name} in dist/assets`);
+                process.exit(1);
+              }
+              const chunkSize = fs.statSync(path.join(dir, hit)).size;
+              console.log(`  lazy chunk ${hit}: ${(chunkSize / 1024).toFixed(1)} KiB`);
+            }
+          '
+
       - name: ShellCheck & Arch PKGBUILD dry-run
         run: |
           shellcheck -x -e SC2154 packaging/arch/render.sh

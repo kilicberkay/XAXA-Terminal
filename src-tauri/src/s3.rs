@@ -174,7 +174,7 @@ pub(crate) fn unix_secs_to_amz_date(secs: u64) -> (String, String) {
 /// Parses ISO-8601 UTC timestamps returned by S3 (`2023-11-14T22:13:20.000Z` or `2023-11-14T22:13:20Z`).
 pub(crate) fn parse_iso8601_mtime(s: &str) -> Option<i64> {
     let s = s.trim();
-    if s.len() < 19 {
+    if s.len() < 19 || !s.as_bytes()[..19].iter().all(u8::is_ascii) {
         return None;
     }
     let b = s.as_bytes();
@@ -186,17 +186,24 @@ pub(crate) fn parse_iso8601_mtime(s: &str) -> Option<i64> {
     {
         return None;
     }
-    let year: i64 = s[0..4].parse().ok()?;
+    let year: u16 = s[0..4].parse().ok()?;
     let month: u32 = s[5..7].parse().ok()?;
     let day: u32 = s[8..10].parse().ok()?;
-    let hour: i64 = s[11..13].parse().ok()?;
-    let min: i64 = s[14..16].parse().ok()?;
-    let sec: i64 = s[17..19].parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 60 {
+    let hour: u32 = s[11..13].parse().ok()?;
+    let min: u32 = s[14..16].parse().ok()?;
+    let sec: u32 = s[17..19].parse().ok()?;
+    if year == 0
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || min > 59
+        || sec > 60
+    {
         return None;
     }
-    let days = days_from_civil(year, month, day);
-    Some(days * 86_400 + hour * 3600 + min * 60 + sec)
+    let days = days_from_civil(i64::from(year), month, day);
+    days.checked_mul(86_400)?
+        .checked_add(i64::from(hour) * 3600 + i64::from(min) * 60 + i64::from(sec))
 }
 
 #[derive(Debug)]

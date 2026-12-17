@@ -133,7 +133,7 @@ const SCANCODES: Record<string, RdpScancode> = {
 
 /** Maps a DOM KeyboardEvent.code to a PS/2 Set 1 scancode, or null if unmapped. */
 export function codeToRdpScancode(code: string): RdpScancode | null {
-  return SCANCODES[code] ?? null;
+  return Object.hasOwn(SCANCODES, code) ? SCANCODES[code] : null;
 }
 
 /** Special key sequence for Ctrl+Alt+Del (Left Ctrl + Left Alt + Extended Delete). */
@@ -203,8 +203,11 @@ const RDP_LAYOUTS_BY_LANG: Record<string, number> = {
 export function guessRdpKeyboardLayout(languages: readonly string[] = navigator.languages): number {
   for (const lang of languages) {
     const [base, region] = lang.split("-");
-    const tag = region ? `${base.toLowerCase()}-${region.toUpperCase()}` : base.toLowerCase();
-    const layout = RDP_LAYOUTS_BY_LANG[tag] ?? RDP_LAYOUTS_BY_LANG[base.toLowerCase()];
+    const baseLower = base.toLowerCase();
+    const tag = region ? `${baseLower}-${region.toUpperCase()}` : baseLower;
+    const layout =
+      (Object.hasOwn(RDP_LAYOUTS_BY_LANG, tag) ? RDP_LAYOUTS_BY_LANG[tag] : undefined) ??
+      (Object.hasOwn(RDP_LAYOUTS_BY_LANG, baseLower) ? RDP_LAYOUTS_BY_LANG[baseLower] : undefined);
     if (layout) return layout;
   }
   return 0;

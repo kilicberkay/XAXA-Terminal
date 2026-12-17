@@ -249,7 +249,14 @@ export function clearAgentReview(paneId: string): void {
   baselines.delete(paneId);
   pendingBaselines.delete(paneId);
   seq.delete(paneId);
-  for (const [k, v] of migratedTo) if (k === paneId || v === paneId) migratedTo.delete(k);
+  // Drop redirects whose final destination is the closed pane. Keep an outgoing redirect from a moved
+  // source pane while its destination still has an active/in-flight task so source unmount doesn't drop it.
+  for (const [k, v] of [...migratedTo]) {
+    const dest = resolvePaneId(v);
+    if (dest === paneId || (k === paneId && !pendingBaselines.has(dest) && !seq.has(dest))) {
+      migratedTo.delete(k);
+    }
+  }
   if (deltas.delete(paneId)) bump();
 }
 

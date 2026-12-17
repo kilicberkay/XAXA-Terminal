@@ -186,6 +186,59 @@ describe("XAXA Terminal (real app)", () => {
     await closeDialog("Settings");
   });
 
+  step("tabs: Home/End navigation, pinning, and reopen closed tab", async () => {
+    const tabIds = () =>
+      d.executeScript("return [...document.querySelectorAll('header [data-tab]')].map((el) => el.dataset.tab)");
+    const activeTabId = () =>
+      d.executeScript(
+        'return document.querySelector(\'header [data-tab] button[aria-current="page"]\')?.closest("[data-tab]")?.dataset.tab ?? null',
+      );
+    const focusActiveTab = () =>
+      d.executeScript('document.querySelector(\'header [data-tab] button[aria-current="page"]\')?.focus()');
+    const tabText = (id) =>
+      d.executeScript(
+        'return document.querySelector(`header [data-tab="${CSS.escape(arguments[0])}"] button`)?.textContent ?? ""',
+        id,
+      );
+
+    await closeAllTabs();
+    await click(d, label("New local terminal"));
+    await click(d, label("New local terminal"));
+    await click(d, label("New local terminal"));
+    await waitFor(async () => (await d.findElements(tabs)).length === 3, { message: "3 tabs" });
+    await visible(d, By.css(".xterm-screen"));
+
+    const [firstId, , lastId] = await tabIds();
+    assert.equal(await activeTabId(), lastId);
+
+    // Focus the tab button directly (clicking a tab increments focusSeq and moves focus into xterm)
+    await focusActiveTab();
+    await d.actions().sendKeys(Key.HOME).perform();
+    await waitFor(async () => (await activeTabId()) === firstId, { message: "Home activates first tab" });
+    await d.actions().sendKeys(Key.END).perform();
+    await waitFor(async () => (await activeTabId()) === lastId, { message: "End activates last tab" });
+
+    // Shift+F10 opens the tab context menu without WebKitWebDriver's contextClick modifier bug
+    await focusActiveTab();
+    await d.actions().keyDown(Key.SHIFT).sendKeys(Key.F10).keyUp(Key.SHIFT).perform();
+    await click(d, By.xpath('//*[@role="menuitem"][normalize-space()="Pin tab"]'));
+    await waitFor(async () => (await tabIds())[0] === lastId, { message: "pinned tab moved to index 0" });
+    assert.match(await tabText(lastId), /\(Pinned\)/);
+
+    await focusActiveTab();
+    await d.actions().keyDown(Key.SHIFT).sendKeys(Key.F10).keyUp(Key.SHIFT).perform();
+    await click(d, By.xpath('//*[@role="menuitem"][normalize-space()="Unpin tab"]'));
+    await waitFor(async () => !/\(Pinned\)/.test(await tabText(lastId)), { message: "tab unpinned" });
+
+    // Close the active tab and reopen it via Ctrl+Shift+Y (default reopenTab shortcut)
+    await click(d, By.css(`header [data-tab="${lastId}"] [data-tab-close]`));
+    await waitFor(async () => (await d.findElements(tabs)).length === 2, { message: "tab closed" });
+    const remainingIds = new Set(await tabIds());
+    await h.ctrlShift(d, "y");
+    await waitFor(async () => (await d.findElements(tabs)).length === 3, { message: "closed tab reopened" });
+    assert.ok((await tabIds()).some((id) => !remainingIds.has(id)));
+  });
+
   step("restore tabs: 2 local tabs come back after a restart", async () => {
     await closeAllTabs();
     await click(d, label("New local terminal"));

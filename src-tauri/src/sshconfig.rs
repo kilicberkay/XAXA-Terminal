@@ -646,13 +646,13 @@ pub(crate) fn glob(pattern: &str, text: &str) -> bool {
     let s: Vec<char> = text.chars().collect();
     let (mut i, mut j, mut star, mut mark) = (0, 0, None, 0);
     while j < s.len() {
-        if i < p.len() && (p[i] == '?' || p[i] == s[j]) {
-            i += 1;
-            j += 1;
-        } else if i < p.len() && p[i] == '*' {
+        if i < p.len() && p[i] == '*' {
             star = Some(i);
             mark = j;
             i += 1;
+        } else if i < p.len() && (p[i] == '?' || p[i] == s[j]) {
+            i += 1;
+            j += 1;
         } else if let Some(si) = star {
             i = si + 1;
             mark += 1;

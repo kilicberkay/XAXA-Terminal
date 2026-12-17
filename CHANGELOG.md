@@ -4,6 +4,35 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.27]
+
+### Added
+
+- **Tab pinning & faster tab navigation**: pin and unpin tabs from the tab menu (pinned tabs stay anchored at the front and protected from bulk close), reopen the last closed terminal directly from the tab menu, and jump to the first or last tab with `Home` and `End`.
+- **File manager inspection tools**: calculate recursive folder sizes (skipping symlinks, with safe scan caps) and preview batch renames directly in the file pane.
+- **Local shell stats & SSH response time**: show combined CPU share and RSS memory for local shells in the status bar on Linux, Windows and macOS, and display SSH server-stats response latency in the server status popover.
+- **Layout Picker auto-focus**: opening the layout picker now automatically focuses the currently active pane layout for immediate keyboard navigation.
+
+### Performance
+
+- **~69% lower JS memory on large folders**: switched file-manager entry lists to `$state.raw` and reduced redundant reads on large file previews.
+- **Lazy-loaded views & refined chunking**: `FileManager`, `DesktopTab`, `ProfileDialog` and `SettingsDialog` now load on demand with dedicated Vite chunks and an automated CI bundle-budget gate.
+- **Deduplicated stats polling**: prevented overlapping/duplicate server-stats requests in `ServerStats`.
+
+### Security & Hardening
+
+- **S3 / WebDAV parser hardening**: fixed a UTF-8 char-boundary panic on malformed `<LastModified>` timestamps, guarded HTTP date parsing against integer overflow and negative times, and rejected percent-encoded `..`, backslash and control-character traversal names in WebDAV `PROPFIND` listings.
+- **Atomic file write permissions**: `write_atomic` now creates staging temp files with owner-only `0600` permissions on Unix before writing bytes, eliminating the brief `0644` window when editing sensitive files.
+- **Clipboard & Vault hygiene**: `looksSecret` now detects PuTTY PPK (`PuTTY-User-Key-File-`) and PGP private key blocks; pending TOTP clipboard auto-clears flush before Vault Lock instead of being blocked by the lock guard; `clips.entries` is capped under sustained write failures; and `vault_reset` no longer aborts frontend state cleanup on Linux hosts without a Secret Service daemon.
+- **Prototype-pollution & parser guards**: guarded `Object.hasOwn` lookups in quick-connect URI parsing (`parseQuickConnectUri`), VNC keysym lookup (`keyEventToKeysym`), and RDP scancode/layout lookups (`codeToRdpScancode`, `guessRdpKeyboardLayout`); guarded `rdpWheelEvents` against `Infinity`/`NaN` infinite loops.
+
+### Fixed
+
+- **Terminal & backend**: retried `EINTR` PTY reads in `local.rs`, prevented concurrent `term.attach` from recreating a removed flow entry, fixed multi-line paste and stale-session clipboard/image upload races, and ensured adopted panes clean up cleanly if closed before xterm finishes mounting.
+- **Agent Review & OSC 7501**: kept in-flight `agentReview` redirects alive when moving a pane between tabs while the source pane unmounts, and rejected malformed OSC 7501 `id=`/`state=` pairs instead of silently retargeting the root record.
+- **RDP/VNC, Multi-window & Transfers**: restricted desktop audio unlock to RDP sessions and fixed post-close cleanup; fixed multi-window close races that could close the wrong tab; reset `RemoteFind` state on close; fixed global batch transfer progress after idle periods and remote-copy destination history across reconnects.
+- **UI/UX, A11y & Locales**: fixed tab overflow `aria-expanded`, inline tab rename IME `isComposing` handling, RTL submenu positioning, Command Palette confirmation focus/`aria-live`, `sshconfig::glob` matching literal `*`, `known_hosts` leading-comma line removal, unbracketed IPv6 targets in `fileTarget`, trailing quotes after `:line:col` in `extractRemotePath`, and verified all 10 locales.
+
 ## [0.9.26]
 
 ### Git workflow & real-time sync

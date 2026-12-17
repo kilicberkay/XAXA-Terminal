@@ -207,18 +207,21 @@ pub(crate) fn parse_http_date(s: &str) -> Option<i64> {
         "dec" => 12,
         _ => return None,
     };
-    let year: i64 = parts[2].parse().ok()?;
+    let year: u16 = parts[2].parse().ok()?;
     let time_parts: Vec<&str> = parts[3].split(':').collect();
     if time_parts.len() != 3 {
         return None;
     }
-    let hour: i64 = time_parts[0].parse().ok()?;
-    let min: i64 = time_parts[1].parse().ok()?;
-    let sec: i64 = time_parts[2].parse().ok()?;
-    if !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 60 {
+    let hour: u32 = time_parts[0].parse().ok()?;
+    let min: u32 = time_parts[1].parse().ok()?;
+    let sec: u32 = time_parts[2].parse().ok()?;
+    if !(1..=9999).contains(&year) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 60
+    {
         return None;
     }
-    Some(days_from_civil(year, month, day) * 86_400 + hour * 3600 + min * 60 + sec)
+    days_from_civil(i64::from(year), month, day)
+        .checked_mul(86_400)?
+        .checked_add(i64::from(hour) * 3600 + i64::from(min) * 60 + i64::from(sec))
 }
 
 // ---------- PROPFIND XML Parsing ----------
@@ -230,6 +233,9 @@ fn href_to_virtual_path(href: &str, base_path: &str) -> Option<String> {
         href.split(['?', '#']).next().unwrap_or(href).to_string()
     };
     let decoded = percent_decode(&raw_path);
+    if decoded.contains('\\') || decoded.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return None;
+    }
     let trimmed_decoded = decoded.trim_end_matches('/');
     let rel = if base_path.is_empty() {
         trimmed_decoded
@@ -244,6 +250,8 @@ fn href_to_virtual_path(href: &str, base_path: &str) -> Option<String> {
     let norm = rel.trim_matches('/');
     if norm.is_empty() {
         Some("/".to_string())
+    } else if norm.split('/').any(|seg| seg == "." || seg == "..") {
+        None
     } else {
         Some(format!("/{norm}"))
     }

@@ -39,6 +39,15 @@ mod vnc_codec;
 mod webdav;
 mod x11;
 
+#[cfg(test)]
+mod adversarial_protocol_tests;
+#[cfg(test)]
+mod chaos_concurrency_tests;
+#[cfg(test)]
+mod git_torture_tests;
+#[cfg(test)]
+mod secret_hygiene_tests;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuItem, MenuItemKind};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};

@@ -48,7 +48,7 @@ export function keyEventToKeysym(e: Pick<KeyboardEvent, "key" | "code" | "locati
   if (e.key === "AltGraph") return 0xfe03;
   if (e.key === "Meta" || e.key === "OS") return e.code === "MetaRight" || e.location === 2 ? 0xffec : 0xffeb;
 
-  const special = SPECIAL_KEYSYMS[e.key];
+  const special = Object.hasOwn(SPECIAL_KEYSYMS, e.key) ? SPECIAL_KEYSYMS[e.key] : undefined;
   if (special !== undefined) return special;
 
   if (e.key.length === 1 || (e.key.length === 2 && e.key.codePointAt(0)! > 0xffff)) {
@@ -346,9 +346,11 @@ const RDP_WHEEL_MAX = 240;
 
 /** Wheel event → RDP pointer events as [vertical, horizontal] units (up and right positive). */
 export function rdpWheelEvents(wheel: WheelAccumulator, e: WheelEvent, speed: number): Array<[number, number]> {
+  if (!Number.isFinite(e.deltaX) || !Number.isFinite(e.deltaY) || !Number.isFinite(speed)) return [];
   const steps = wheel.take(e.deltaX, e.deltaY, e.deltaMode, speed, RDP_WHEEL_STEP);
   let y = (0 - steps.y) * RDP_WHEEL_STEP * 120;
   let x = steps.x * RDP_WHEEL_STEP * 120;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return [];
   const out: Array<[number, number]> = [];
   while (x !== 0 || y !== 0) {
     const vy = Math.max(-RDP_WHEEL_MAX, Math.min(RDP_WHEEL_MAX, y));

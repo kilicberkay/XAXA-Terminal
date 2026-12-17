@@ -1944,7 +1944,10 @@ pub async fn vault_change_password(current: String, next: String) -> CmdResult<(
 pub async fn vault_reset() -> CmdResult<()> {
     tokio::task::spawn_blocking(|| {
         reset_and_close_sessions()?;
-        keychain::delete()
+        // The vault is already archived and all live sessions are closed: a missing OS keyring daemon
+        // (e.g. headless Linux without org.freedesktop.secrets) must not abort the reset or block frontend cleanup.
+        let _ = keychain::delete();
+        Ok(())
     })
     .await
     .map_err(|e| crate::err!("err.vault.write", error = e))?
