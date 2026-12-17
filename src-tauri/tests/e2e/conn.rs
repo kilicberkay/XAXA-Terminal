@@ -485,6 +485,33 @@ async fn auth_rejections() {
     );
 }
 
+/// An agent that accepts the socket but never answers (gpg-agent stuck in scdaemon) must not hang the connect.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn hung_agent_times_out() {
+    let _ = app(); // So the work_dir reset does not delete the agent socket.
+    let sock = agent_sock();
+    let _ = std::fs::remove_file(&sock);
+    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+    let hold = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((s, _)) = listener.accept().await {
+            held.push(s);
+        }
+    });
+    let b = in_process(Opts::default()).await;
+    let mut r = req(&b);
+    r["auth"] = "agent".into();
+    r["secret"] = Value::Null;
+    let res = tokio::time::timeout(Duration::from_secs(20), drive(&r, None))
+        .await
+        .expect("ssh_connect hung on an unresponsive agent");
+    assert_eq!(res.unwrap_err(), "Err(err.ssh.timeout)");
+    hold.abort();
+    let _ = std::fs::remove_file(&sock);
+}
+
 /// Agent login: the test's own ssh-agent (the user's agent is untouched); skipped without ssh-agent.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]

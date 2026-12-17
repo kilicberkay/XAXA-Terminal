@@ -338,6 +338,33 @@ describe("connected", () => {
     expect(tab.connId).toBe("r1");
   });
 
+  it("native FreeRDP pins an untrusted certificate only after the prompt, then launches again", async () => {
+    const info = { host: "rdp.example.com", port: 3389, fingerprint: Array(32).fill("AB").join(":"), reason: "unknownCa", previous: "" };
+    const results: unknown[] = [{ status: "certUntrusted", ...info }, { status: "launched", binary: "/usr/bin/xfreerdp3" }];
+    a.io.handlers.rdp_native_launch = () => results.shift();
+    a.io.handlers.rdp_trust_cert = () => null;
+    const rdp: Profile = { ...jump, id: "r", protocol: "rdp", host: info.host, port: info.port, rdpEngine: "freerdp" };
+
+    const opened = a.openProfile(rdp);
+    await reply({ type: "tlsCert", info }, true);
+    await opened;
+    expect(a.io.of("rdp_trust_cert")).toEqual([{ host: info.host, port: info.port, fingerprint: info.fingerprint }]);
+    expect(a.io.of("rdp_native_launch")).toHaveLength(2);
+    // Neither "native unavailable" nor a fallback to the embedded client
+    expect(a.io.of("rdp_connect")).toHaveLength(0);
+    expect(a.toasts.map((t) => t.message)).toEqual(["Opened in FreeRDP 3 (xfreerdp3)"]);
+
+    // Rejecting the prompt pins nothing and opens nothing
+    results.push({ status: "certUntrusted", ...info });
+    const rejected = a.openProfile(rdp);
+    await reply({ type: "tlsCert", info }, false);
+    await rejected;
+    expect(a.io.of("rdp_trust_cert")).toHaveLength(1);
+    expect(a.io.of("rdp_native_launch")).toHaveLength(3);
+    expect(a.io.of("rdp_connect")).toHaveLength(0);
+    expect(a.app.tabs).toHaveLength(0);
+  });
+
   it("RDP profiles pass the FreeRDP 3 options to both engines and the monitor layout at connect", async () => {
     const advanced = {
       rdpGateway: "gw.example.com:8443",

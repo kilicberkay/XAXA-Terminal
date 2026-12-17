@@ -1357,6 +1357,57 @@ where
     }
 }
 
+/// The server certificate for a client that does its own TLS (native FreeRDP): the X.224 negotiation and TLS
+/// upgrade of `perform_rdp_handshake` with the same trust model, then the connection is dropped before any
+/// credential is sent. `Ok(Ok(fingerprint))`: trusted (system roots or `pin`); `Ok(Err(_))`: refused.
+pub(crate) async fn probe_server_cert<S>(
+    stream: S,
+    host: &str,
+    username: &str,
+    security: Option<&str>,
+    pin: Option<String>,
+) -> Result<Result<String, RejectedCert>, String>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let config = build_config(BuildConfigOpts {
+        username: username.to_owned(),
+        password: String::new(),
+        domain: None,
+        width: 1024,
+        height: 768,
+        scale_factor: None,
+        quality: None,
+        audio: Some(false),
+        keyboard_layout: None,
+        enable_server_pointer: None,
+        security,
+    });
+    let probe = async {
+        let mut framed = TokioFramed::new(SyncStream::new(stream));
+        let mut connector = ClientConnector::new(config, SocketAddr::from(([127, 0, 0, 1], 0)));
+        ironrdp_tokio::connect_begin(&mut framed, &mut connector)
+            .await
+            .map_err(|e| e.to_string())?;
+        let stream = framed.into_inner_no_leftover();
+        Ok(
+            match tls_upgrade(stream, tls_server_name(host), pin).await? {
+                Ok((tls, _)) => Ok(crate::tls::cert_fingerprint(
+                    tls.get_ref()
+                        .1
+                        .peer_certificates()
+                        .and_then(|c| c.first())
+                        .ok_or("peer certificate is missing")?,
+                )),
+                Err(cert) => Err(cert),
+            },
+        )
+    };
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, probe)
+        .await
+        .map_err(|_| "err.rdp.timeout".to_string())?
+}
+
 pub(crate) fn send_primary_frame(
     ws_tx: &crate::desktop_ws::StreamRoute,
     on_frame: &Arc<StdMutex<Channel<InvokeResponseBody>>>,
@@ -4827,6 +4878,47 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
         let other = ["AB"; 32].join(":");
         let refused = upgrade_with_pin(Some(&other)).await.unwrap().unwrap_err();
         assert_eq!(refused.fingerprint, TEST_FP);
+    }
+
+    /// A fake RDP server: answers the X.224 Connection Request with a Connection Confirm selecting TLS, then TLS.
+    async fn probe_with_pin(pin: Option<&str>) -> Result<Result<String, RejectedCert>, String> {
+        use tokio::io::AsyncReadExt as _;
+        let (client, mut server) = tokio::io::duplex(16 * 1024);
+        let (acceptor, _) = tls_fixture();
+        let server = tokio::spawn(async move {
+            let mut tpkt = [0u8; 4];
+            server.read_exact(&mut tpkt).await?;
+            let mut request = vec![0u8; usize::from(u16::from_be_bytes([tpkt[2], tpkt[3]])) - 4];
+            server.read_exact(&mut request).await?;
+            // TPKT + X.224 CC + RDP_NEG_RSP(selectedProtocol = PROTOCOL_SSL)
+            server
+                .write_all(&[
+                    3, 0, 0, 19, 14, 0xd0, 0, 0, 0x12, 0x34, 0, 2, 0, 8, 0, 1, 0, 0, 0,
+                ])
+                .await?;
+            acceptor.accept(server).await.map(|_tls| ())
+        });
+        let result = probe_server_cert(
+            client,
+            "rdp.example.com",
+            "deploy",
+            Some("tls"),
+            pin.map(String::from),
+        )
+        .await;
+        let _ = server.await;
+        result
+    }
+
+    #[tokio::test]
+    async fn probe_server_cert_negotiates_x224_then_checks_the_certificate() {
+        let refused = probe_with_pin(None).await.unwrap().unwrap_err();
+        assert_eq!(refused.fingerprint, TEST_FP);
+        assert_eq!(refused.reason, "unknownCa");
+        assert_eq!(
+            probe_with_pin(Some(TEST_FP)).await.unwrap().unwrap(),
+            TEST_FP
+        );
     }
 
     #[test]

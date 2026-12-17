@@ -313,11 +313,12 @@ impl Session {
             .parse::<u32>()
             .map_err(|_| BAD)?;
         let tmp = path.with_file_name(format!(".xaxa-{}.part", uuid::Uuid::new_v4()));
-        let mut opts = File::options();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-        let mut file = opts.open(&tmp).map_err(io_err)?;
+        // No explicit mode: the final file gets the umask default permissions, like an SCP download.
+        let mut file = File::options()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(io_err)?;
         let result = (|| {
             self.control(POSITION, 0)?;
             let mut pos = 0;
@@ -362,7 +363,17 @@ impl Session {
             if self.stopped.load(Ordering::Acquire) {
                 return Err(BAD.into());
             }
-            fs::hard_link(&tmp, path).map_err(io_err)
+            // No-clobber without hard links (FAT/exFAT have none): claim the name exclusively, then replace
+            // that empty claim with the finished file.
+            File::options()
+                .write(true)
+                .create_new(true)
+                .open(path)
+                .map_err(io_err)?;
+            fs::rename(&tmp, path).map_err(|e| {
+                let _ = fs::remove_file(path);
+                io_err(e)
+            })
         })();
         let _ = fs::remove_file(tmp);
         result
@@ -503,6 +514,17 @@ mod tests {
             b.download(&dst).unwrap();
             sender.join().unwrap().unwrap();
             assert_eq!(fs::read(&dst).unwrap(), body);
+            #[cfg(unix)]
+            {
+                // The download honors the umask like any newly created file, not the temp file's 0600.
+                use std::os::unix::fs::PermissionsExt;
+                let reference = dir.path().join("reference");
+                File::create(&reference).unwrap();
+                let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode(&dst), mode(&reference));
+                fs::remove_file(reference).unwrap();
+            }
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
             assert_eq!(b.download(&dst).unwrap_err(), "err.fs.exists");
         }
     }

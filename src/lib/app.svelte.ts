@@ -3626,6 +3626,12 @@ export async function launchNativeRdp(req: RdpNativeLaunchRequest): Promise<"lau
         cur = { ...req, secret: ans.secret, saveSecret: ans.save };
         continue;
       }
+      if (res.status === "certUntrusted") {
+        // Same trust prompt as the embedded client: only this exact certificate is pinned for host:port
+        if (!(await ask<boolean>({ type: "tlsCert", info: res }))) return "cancelled";
+        await api.rdpTrustCert(res.host, res.port, res.fingerprint);
+        continue;
+      }
       if (res.status === "launched") {
         if (savedSecret) void loadProfiles();
         const bin = res.binary.split(/[\\/]/).pop() || res.binary;
