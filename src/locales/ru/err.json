@@ -57,6 +57,7 @@
   "err.ftp.error": "Ошибка FTP: {error}",
   "err.ftp.invalidProtocol": "Недопустимый протокол FTP",
   "err.ftp.notFound": "FTP-подключение не найдено",
+  "err.ftp.originalMoved": "Не удалось сохранить, и исходный файл не удалось вернуть: теперь он находится на сервере как {path} ({error})",
   "err.ftp.resumeMismatch": "Размер возобновлённого файла не совпадает с источником. Передайте его заново.",
   "err.ftp.targetNotDir": "Цель существует и не является папкой: {path}",
   "err.ftp.certUntrusted": "TLS-сертификат {host}:{port} не является доверенным (SHA-256 {fingerprint}).",

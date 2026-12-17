@@ -1181,7 +1181,7 @@
     if (name === r.entry.name) return;
     try {
       const to = joinPath(baseDir, name);
-      if (remote) await rfs.rename(r.entry.path, to);
+      if (remote) await rfs.rename(r.entry.path, to, r.entry.kind === "dir");
       else await api.fsRename(r.entry.path, to);
       if (!destroyed && path === baseDir) await navigate(baseDir, { focus: name });
     } catch (err) {
@@ -1693,7 +1693,7 @@
       const to = joinPath(dir, name);
       try {
         if (replace) await removeOne(replace);
-        if (remote) await rfs.rename(it.path, to);
+        if (remote) await rfs.rename(it.path, to, it.kind === "dir");
         else await api.fsRename(it.path, to);
         moved++;
       } catch (e) {

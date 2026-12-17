@@ -74,7 +74,7 @@ describe("file protocol capabilities", () => {
     await fs.list("/bucket");
     await fs.mkdir("/bucket/dir");
     await fs.remove("/bucket/dir", true);
-    await fs.rename("/bucket/a", "/bucket/b");
+    await fs.rename("/bucket/a", "/bucket/b", false);
     expect(await fs.readText("/bucket/b")).toBe("hello");
     await fs.writeText("/bucket/b", "updated");
 
@@ -83,7 +83,7 @@ describe("file protocol capabilities", () => {
       { cmd: "s3_list", args: { connId: "s1", path: "/bucket" } },
       { cmd: "s3_mkdir", args: { connId: "s1", path: "/bucket/dir" } },
       { cmd: "s3_delete", args: { connId: "s1", path: "/bucket/dir", isDir: true } },
-      { cmd: "s3_rename", args: { connId: "s1", from: "/bucket/a", to: "/bucket/b" } },
+      { cmd: "s3_rename", args: { connId: "s1", from: "/bucket/a", to: "/bucket/b", isDir: false } },
       { cmd: "s3_read_text", args: { connId: "s1", path: "/bucket/b" } },
       { cmd: "s3_write_text", args: { connId: "s1", path: "/bucket/b", content: "updated" } },
     ]);
@@ -135,7 +135,7 @@ describe("file protocol capabilities", () => {
     await fs.list("/docs");
     await fs.mkdir("/docs/dir");
     await fs.remove("/docs/dir", true);
-    await fs.rename("/docs/a", "/docs/b");
+    await fs.rename("/docs/a", "/docs/b", false);
     expect(await fs.readText("/docs/b")).toBe("hello");
     await fs.writeText("/docs/b", "updated", "hello");
 

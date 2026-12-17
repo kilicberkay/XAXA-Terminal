@@ -1644,17 +1644,37 @@ fn validate_sudo_write_input(path: &str, content: &str) -> CmdResult<()> {
     Ok(())
 }
 
-/// Builds the remote shell command for writing a file with `sudo tee`.
-/// With a password, `-k` forces `sudo` to always prompt and consume the first stdin line so
-/// the password can never leak into `tee` even if a timestamp was cached.
-/// Without a password, `-n` fails immediately if authentication is required.
-fn build_sudo_write_command(path: &str, with_password: bool) -> String {
-    let quoted = shell_quote(path);
-    if with_password {
-        format!("LC_ALL=C sudo -k -S -p '' tee -- {quoted} >/dev/null")
-    } else {
-        format!("LC_ALL=C sudo -n tee -- {quoted} >/dev/null")
-    }
+/// The sudo save, run as `sh -c SCRIPT sh <target> <content bytes>` with stdin = one password line (empty without a
+/// password) followed by the content. One line, so any login shell (csh, fish) passes it to `sh` intact.
+/// - The content is staged in a private temp file and its size checked first: a dropped or slow connection never
+///   reaches the target, and no `sudo` ever reads stdin that holds content.
+/// - `sudo -n` is tried first: with NOPASSWD or a cached ticket the password is not sent at all (a `sudo -S` that does
+///   not prompt would pass it on to the file).
+/// - The password is checked with `sudo -S -v` fed only that line, so a wrong one costs one attempt (pam_faillock)
+///   instead of content lines being read as more attempts.
+/// - Without tickets (timestamp_timeout=0) the second `sudo -n` fails too; only then is the verified password piped
+///   ahead of the content into `sudo -S tee`, which has just been shown to prompt.
+///
+/// `tee` rewrites the existing file, so its owner, mode and links are kept. `printf` is a shell builtin: the password
+/// does not appear in the process list.
+const SUDO_WRITE_SCRIPT: &str = concat!(
+    "export LC_ALL=C; f=$1; t=$(mktemp) || exit 1; ",
+    "trap 'rm -f \"$t\"' EXIT; trap 'exit 1' HUP INT TERM; ",
+    "IFS= read -r pw || exit 1; cat > \"$t\" || exit 1; n=$(wc -c < \"$t\"); ",
+    "[ $n -eq \"$2\" ] || { echo \"content incomplete: $n of $2 bytes\" >&2; exit 1; }; ",
+    "try() { err=$(sudo -n tee -- \"$f\" < \"$t\" 2>&1 >/dev/null) && exit 0; ",
+    "case $err in *\"password is required\"*) ;; *) printf '%s\\n' \"$err\" >&2; exit 1 ;; esac; }; ",
+    "try; [ -n \"$pw\" ] || { printf '%s\\n' \"$err\" >&2; exit 1; }; ",
+    "printf '%s\\n' \"$pw\" | sudo -S -p '' -v || exit 1; try; ",
+    "{ printf '%s\\n' \"$pw\"; cat \"$t\"; } | sudo -S -p '' tee -- \"$f\" >/dev/null",
+);
+
+fn build_sudo_write_command(path: &str, len: usize) -> String {
+    format!(
+        "sh -c {} sh {} {len}",
+        shell_quote(SUDO_WRITE_SCRIPT),
+        shell_quote(path)
+    )
 }
 
 fn sanitize_stderr(stderr: &[u8]) -> String {
@@ -1727,8 +1747,7 @@ pub async fn sftp_write_text_sudo(
         return Err("err.sftp.sudoAuth".into());
     }
 
-    let cmd = build_sudo_write_command(&path, pw.is_some());
-    let wrapped = format!("sh -c {}", shell_quote(&cmd));
+    let wrapped = build_sudo_write_command(&path, content.len());
 
     let handle = ssh.handle(&conn_id)?;
     let mut ch = handle
@@ -1740,20 +1759,23 @@ pub async fn sftp_write_text_sudo(
         return Err(crate::err!("err.sftp.write", error = e));
     }
 
-    const SUDO_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+    // Per step, not for the whole save: a large file over a slow link may take longer, and an interrupted upload
+    // only loses the remote temp file (see SUDO_WRITE_SCRIPT).
+    const SUDO_STEP_TIMEOUT: Duration = Duration::from_secs(30);
     const WRITE_CHUNK: usize = 32 * 1024;
+    fn step<F: Future>(op: F) -> tokio::time::Timeout<F> {
+        tokio::time::timeout(SUDO_STEP_TIMEOUT, op)
+    }
 
-    let res = tokio::time::timeout(SUDO_WRITE_TIMEOUT, async {
+    let res: Result<CmdResult<()>, tokio::time::error::Elapsed> = async {
         let mut write_err: Option<String> = None;
-        if let Some(p) = pw {
-            let pw_line = Zeroizing::new(format!("{p}\n"));
-            if let Err(e) = ch.data(pw_line.as_bytes()).await {
-                write_err = Some(e.to_string());
-            }
+        let pw_line = Zeroizing::new(format!("{}\n", pw.map_or("", |p| p.as_str())));
+        if let Err(e) = step(ch.data(pw_line.as_bytes())).await? {
+            write_err = Some(e.to_string());
         }
         if write_err.is_none() {
             for chunk in content.as_bytes().chunks(WRITE_CHUNK) {
-                if let Err(e) = ch.data(chunk).await {
+                if let Err(e) = step(ch.data(chunk)).await? {
                     write_err = Some(e.to_string());
                     break;
                 }
@@ -1763,7 +1785,7 @@ pub async fn sftp_write_text_sudo(
 
         let mut stderr = Vec::new();
         let mut exit_code: Option<u32> = None;
-        while let Some(msg) = ch.wait().await {
+        while let Some(msg) = step(ch.wait()).await? {
             match msg {
                 ChannelMsg::ExtendedData { data, .. } if stderr.len() < 4096 => {
                     let remain = 4096 - stderr.len();
@@ -1772,7 +1794,10 @@ pub async fn sftp_write_text_sudo(
                 }
                 ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status),
                 ChannelMsg::Failure => {
-                    return Err(crate::err!("err.sftp.write", error = "channel failure"));
+                    return Ok(Err(crate::err!(
+                        "err.sftp.write",
+                        error = "channel failure"
+                    )));
                 }
                 ChannelMsg::Close => break,
                 _ => {}
@@ -1782,10 +1807,10 @@ pub async fn sftp_write_text_sudo(
             && stderr.is_empty()
             && let Some(err) = write_err
         {
-            return Err(crate::err!("err.sftp.write", error = err));
+            return Ok(Err(crate::err!("err.sftp.write", error = err)));
         }
-        classify_sudo_write_result(exit_code, &stderr)
-    })
+        Ok(classify_sudo_write_result(exit_code, &stderr))
+    }
     .await;
     let _ = ch.close().await;
     res.map_err(|_| "err.sftp.timeout".to_string())?
@@ -1960,7 +1985,7 @@ fn same_mtime(local_secs: Option<u32>, remote_secs: Option<u32>) -> bool {
 
 /// The `<prefix><name><suffix>` path in the target's folder. The name is shortened so the file name stays within
 /// 255 bytes (NAME_MAX): a long target name would otherwise make the temp file fail with "name too long".
-fn sibling(target: &str, prefix: &str, suffix: &str) -> String {
+pub(crate) fn sibling(target: &str, prefix: &str, suffix: &str) -> String {
     let (dir, name) = target.rsplit_once('/').unwrap_or(("", target));
     let mut end = name
         .len()
@@ -2287,7 +2312,7 @@ fn apply_local_mtime(file: &std::fs::File, mtime: Option<u32>) {
     }
 }
 
-fn check_state(state: &AtomicU8) -> CmdResult<()> {
+pub(crate) fn check_state(state: &AtomicU8) -> CmdResult<()> {
     match state.load(Ordering::Relaxed) {
         RUN => Ok(()),
         CANCEL => Err(CANCELLED.into()),
@@ -2780,7 +2805,7 @@ pub async fn sftp_download(
         let s = match session(&ssh, st, conn).await {
             Ok(s) => s,
             Err(e) if !preserve_links && e.starts_with("err.sftp.subsystem") => {
-                return crate::scp::download(&ssh, conn, &remote_path, &local).await;
+                return crate::scp::download(&ssh, conn, &remote_path, &local, &state).await;
             }
             Err(e) => return Err(e),
         };
@@ -2999,7 +3024,7 @@ pub async fn sftp_upload(
         let s = match session(&ssh, st, conn).await {
             Ok(s) => s,
             Err(e) if !preserve_links && e.starts_with("err.sftp.subsystem") => {
-                return crate::scp::upload(&ssh, conn, &local, &remote_path).await;
+                return crate::scp::upload(&ssh, conn, &local, &remote_path, &state).await;
             }
             Err(e) => return Err(e),
         };
@@ -5437,27 +5462,110 @@ mod tests {
     }
 
     #[test]
-    fn sudo_write_command_uses_k_s_with_password_and_n_without() {
-        assert_eq!(
-            build_sudo_write_command("/etc/hosts", true),
-            "LC_ALL=C sudo -k -S -p '' tee -- '/etc/hosts' >/dev/null"
+    fn sudo_write_command_quotes_special_path_characters() {
+        let cmd = build_sudo_write_command("/etc/my config/a'b $HOME `id`", 12);
+        assert!(cmd.starts_with("sh -c '"), "{cmd}");
+        assert!(
+            cmd.ends_with(" sh '/etc/my config/a'\\''b $HOME `id`' 12"),
+            "{cmd}"
         );
-        assert_eq!(
-            build_sudo_write_command("/etc/hosts", false),
-            "LC_ALL=C sudo -n tee -- '/etc/hosts' >/dev/null"
-        );
+        assert!(!SUDO_WRITE_SCRIPT.contains('\n'));
     }
 
+    /// Runs the sudo save script locally against a fake `sudo` that behaves like the real one: `-n` fails when a
+    /// password is needed, `-S` reads up to three lines as attempts, `cached` keeps a ticket after one success.
+    #[cfg(unix)]
     #[test]
-    fn sudo_write_command_quotes_special_path_characters() {
-        assert_eq!(
-            build_sudo_write_command("/etc/my config/a'b $HOME `id`", true),
-            "LC_ALL=C sudo -k -S -p '' tee -- '/etc/my config/a'\\''b $HOME `id`' >/dev/null"
-        );
-        assert_eq!(
-            build_sudo_write_command("/tmp/-weird-leading-dash", false),
-            "LC_ALL=C sudo -n tee -- '/tmp/-weird-leading-dash' >/dev/null"
-        );
+    fn sudo_write_script_never_writes_the_password_or_feeds_content_to_sudo() {
+        use std::io::Write as _;
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::process::{Command, Stdio};
+
+        const FAKE_SUDO: &str = r#"#!/bin/sh
+n=; v=
+while :; do
+  case $1 in
+    -n) n=1; shift ;;
+    -S|-k) shift ;;
+    -p) shift 2 ;;
+    -v) v=1; shift ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+need=1
+[ "$FAKE_MODE" = nopasswd ] && need=
+[ "$FAKE_MODE" = cached ] && [ -f "$FAKE_TICKET" ] && need=
+if [ -n "$need" ]; then
+  if [ -n "$n" ]; then echo "sudo: a password is required" >&2; exit 1; fi
+  tries=0
+  while [ $tries -lt 3 ]; do
+    IFS= read -r line || break
+    tries=$((tries + 1)); echo try >> "$FAKE_LOG"
+    if [ "$line" = "$FAKE_PW" ]; then need=; break; fi
+    echo "Sorry, try again." >&2
+  done
+  if [ -n "$need" ]; then echo "sudo: $tries incorrect password attempts" >&2; exit 1; fi
+  [ "$FAKE_MODE" = cached ] && : > "$FAKE_TICKET"
+fi
+[ -n "$v" ] && exit 0
+exec "$@"
+"#;
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let sudo = bin.join("sudo");
+        std::fs::write(&sudo, FAKE_SUDO).unwrap();
+        std::fs::set_permissions(&sudo, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let target = dir.path().join("nginx.conf");
+        let (log, ticket) = (dir.path().join("log"), dir.path().join("ticket"));
+        let content = "line1\nline2\nline3\n";
+
+        // (sudo mode, password sent, bytes announced beyond the content, saved, password attempts, stderr)
+        for (mode, pw, extra, saved, tries, stderr) in [
+            ("nopasswd", "s3cret", 0, true, 0, ""),
+            ("cached", "s3cret", 0, true, 1, ""),
+            ("always", "s3cret", 0, true, 2, ""),
+            ("always", "wrong", 0, false, 1, "Sorry, try again"),
+            ("always", "", 0, false, 0, "password is required"),
+            ("nopasswd", "s3cret", 5, false, 0, "content incomplete"),
+        ] {
+            std::fs::write(&target, "old\n").unwrap();
+            let _ = std::fs::remove_file(&log);
+            let _ = std::fs::remove_file(&ticket);
+            let cmd = build_sudo_write_command(target.to_str().unwrap(), content.len() + extra);
+            let mut child = Command::new("sh")
+                .arg("-c")
+                .arg(&cmd)
+                .env("PATH", &path)
+                .env("FAKE_MODE", mode)
+                .env("FAKE_PW", "s3cret")
+                .env("FAKE_LOG", &log)
+                .env("FAKE_TICKET", &ticket)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            stdin
+                .write_all(format!("{pw}\n{content}").as_bytes())
+                .unwrap();
+            drop(stdin);
+            let out = child.wait_with_output().unwrap();
+            let case = format!("{mode}/{pw}/{extra}");
+            assert_eq!(out.status.success(), saved, "{case}");
+            let written = std::fs::read_to_string(&target).unwrap();
+            assert_eq!(written, if saved { content } else { "old\n" }, "{case}");
+            let attempts = std::fs::read_to_string(&log).unwrap_or_default();
+            assert_eq!(attempts.lines().count(), tries, "{case}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains(stderr),
+                "{case}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
     }
 
     #[test]

@@ -57,6 +57,7 @@
   "err.ftp.error": "FTP hatası: {error}",
   "err.ftp.invalidProtocol": "Geçersiz FTP protokolü",
   "err.ftp.notFound": "FTP bağlantısı bulunamadı",
+  "err.ftp.originalMoved": "Kaydetme başarısız oldu ve özgün dosya geri konulamadı: sunucuda artık {path} adında ({error})",
   "err.ftp.resumeMismatch": "Devam ettirilen dosyanın boyutu kaynakla eşleşmiyor. Dosyayı yeniden aktar.",
   "err.ftp.targetNotDir": "Hedef var ve klasör değil: {path}",
   "err.ftp.certUntrusted": "{host}:{port} sunucusunun TLS sertifikası güvenilir değil (SHA-256 {fingerprint}).",

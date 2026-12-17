@@ -87,7 +87,8 @@ export interface RemoteFsAdapter {
   list(path: string, metadata?: (available: number | null, used: number | null, etags: Record<string, string>) => void): Promise<FileEntry[]>;
   mkdir(path: string): Promise<void>;
   remove(path: string, isDir: boolean): Promise<void>;
-  rename(from: string, to: string): Promise<void>;
+  /** `isDir` matters for S3, where a file `a` and a folder `a/` can share a name */
+  rename(from: string, to: string, isDir: boolean): Promise<void>;
   readText(path: string): Promise<string>;
   writeText(path: string, content: string, expectedBaseline?: string | null): Promise<void>;
   readBytes?(path: string): Promise<string>;
@@ -112,7 +113,7 @@ export function remoteFs(protocol: FileProtocol, connId: string): RemoteFsAdapte
       list: (path) => api.s3List(connId, path),
       mkdir: (path) => api.s3Mkdir(connId, path),
       remove: (path, isDir) => api.s3Delete(connId, path, isDir),
-      rename: (from, to) => api.s3Rename(connId, from, to),
+      rename: (from, to, isDir) => api.s3Rename(connId, from, to, isDir),
       readText: (path) => api.s3ReadText(connId, path),
       writeText: (path, content) => api.s3WriteText(connId, path, content),
     };

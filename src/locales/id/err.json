@@ -57,6 +57,7 @@
   "err.ftp.error": "Kesalahan FTP: {error}",
   "err.ftp.invalidProtocol": "Protokol FTP tidak valid",
   "err.ftp.notFound": "Koneksi FTP tidak ditemukan",
+  "err.ftp.originalMoved": "Penyimpanan gagal dan file asli tidak dapat dikembalikan: sekarang berada di {path} pada server ({error})",
   "err.ftp.resumeMismatch": "Ukuran file yang dilanjutkan tidak sesuai dengan sumber. Transfer ulang file tersebut.",
   "err.ftp.targetNotDir": "Target sudah ada dan bukan folder: {path}",
   "err.ftp.certUntrusted": "Sertifikat TLS {host}:{port} tidak tepercaya (SHA-256 {fingerprint}).",

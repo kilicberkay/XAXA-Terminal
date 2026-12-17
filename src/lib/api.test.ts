@@ -288,7 +288,7 @@ const cases: Case[] = [
   ["s3List", ["s1", "/"], "s3_list", { connId: "s1", path: "/" }],
   ["s3Mkdir", ["s1", "/dir"], "s3_mkdir", { connId: "s1", path: "/dir" }],
   ["s3Delete", ["s1", "/dir", true], "s3_delete", { connId: "s1", path: "/dir", isDir: true }],
-  ["s3Rename", ["s1", "/a", "/b"], "s3_rename", { connId: "s1", from: "/a", to: "/b" }],
+  ["s3Rename", ["s1", "/a", "/b", false], "s3_rename", { connId: "s1", from: "/a", to: "/b", isDir: false }],
   ["s3ReadText", ["s1", "/f.txt"], "s3_read_text", { connId: "s1", path: "/f.txt" }],
   ["s3WriteText", ["s1", "/f.txt", "hi"], "s3_write_text", { connId: "s1", path: "/f.txt", content: "hi" }],
   ["s3Download", ["s1", "/r", "/l", "tr"], "s3_download", { connId: "s1", remotePath: "/r", localPath: "/l", transferId: "tr" }],

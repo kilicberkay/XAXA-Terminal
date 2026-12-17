@@ -378,12 +378,13 @@ fn build_request_target(
     Ok((url, host_header, canonical_uri))
 }
 
-/// A virtual path without surrounding whitespace and slashes; control characters and `..` segments are refused.
+/// A virtual path without surrounding slashes; control characters and `..` segments are refused.
+/// Spaces are kept: they can be part of real object names (`report.txt `).
 pub(crate) fn clean_virtual_path(path: &str) -> CmdResult<&str> {
     if path.chars().any(char::is_control) {
         return Err("err.fs.invalidPath".into());
     }
-    let trimmed = path.trim().trim_matches('/');
+    let trimmed = path.trim_matches('/');
     if trimmed.split('/').any(|seg| seg == "..") {
         return Err("err.fs.invalidPath".into());
     }
@@ -696,13 +697,10 @@ pub(crate) fn parse_list_objects_v2_xml(
                     }
                     "CommonPrefixes" => {
                         in_common_prefixes = false;
-                        let trimmed = cur_prefix.trim_end_matches('/');
-                        let name = trimmed
-                            .strip_prefix(prefix)
-                            .unwrap_or(trimmed)
-                            .trim_matches('/')
-                            .to_string();
-                        if !name.is_empty() {
+                        let trimmed = cur_prefix.strip_suffix('/').unwrap_or(&cur_prefix);
+                        let name = trimmed.strip_prefix(prefix).unwrap_or(trimmed).to_string();
+                        // An empty segment (`a//`) has no virtual path of its own and would alias the parent.
+                        if !name.is_empty() && !name.contains('/') {
                             page.entries.push(FileEntry {
                                 path: format!("/{bucket}/{trimmed}"),
                                 name,
@@ -1232,6 +1230,41 @@ impl S3Connection {
         check_s3_result(status, &text, "CopyObjectResult")
     }
 
+    /// `is_dir` comes from the listing: a file `a` and a folder `a/` can both exist, so the
+    /// presence of keys under `a/` does not tell which one the user picked.
+    async fn rename(self: &Arc<Self>, from: &str, to: &str, is_dir: bool) -> CmdResult<()> {
+        let (src_bucket, src_key) = require_bucket_path(from)?;
+        let (dst_bucket, dst_key) = require_bucket_path(to)?;
+        if src_key.is_empty() || dst_key.is_empty() {
+            return Err("err.fs.invalidPath".into());
+        }
+        if src_bucket == dst_bucket && src_key == dst_key {
+            return Ok(());
+        }
+
+        if is_dir {
+            let src_prefix = format!("{}/", src_key.trim_end_matches('/'));
+            let dst_prefix = format!("{}/", dst_key.trim_end_matches('/'));
+            if src_bucket == dst_bucket
+                && (dst_prefix.starts_with(&src_prefix) || src_prefix.starts_with(&dst_prefix))
+            {
+                return Err("err.fs.invalidPath".into());
+            }
+            let folder_keys = self.list_all_keys(&src_bucket, &src_prefix).await?;
+            for k in &folder_keys {
+                let suffix = k.strip_prefix(&src_prefix).unwrap_or("");
+                let new_key = format!("{dst_prefix}{suffix}");
+                self.copy_object(&src_bucket, k, &dst_bucket, &new_key)
+                    .await?;
+            }
+            return self.delete_many(&src_bucket, &folder_keys).await;
+        }
+
+        self.copy_object(&src_bucket, &src_key, &dst_bucket, &dst_key)
+            .await?;
+        self.delete_object(&src_bucket, &src_key).await
+    }
+
     async fn delete_object(&self, bucket: &str, key: &str) -> CmdResult<()> {
         let resp = self
             .send_bytes(Method::DELETE, Some(bucket), key, &[], &[], Vec::new())
@@ -1667,39 +1700,9 @@ pub async fn s3_rename(
     conn_id: String,
     from: String,
     to: String,
+    is_dir: bool,
 ) -> CmdResult<()> {
-    let conn = state.get(&conn_id)?;
-    let (src_bucket, src_key) = require_bucket_path(&from)?;
-    let (dst_bucket, dst_key) = require_bucket_path(&to)?;
-    if src_key.is_empty() || dst_key.is_empty() {
-        return Err("err.fs.invalidPath".into());
-    }
-    if src_bucket == dst_bucket && src_key == dst_key {
-        return Ok(());
-    }
-
-    // Check if `from` is a folder prefix with child objects.
-    let src_prefix = format!("{}/", src_key.trim_end_matches('/'));
-    let dst_prefix = format!("{}/", dst_key.trim_end_matches('/'));
-    let folder_keys = conn.list_all_keys(&src_bucket, &src_prefix).await?;
-    if !folder_keys.is_empty() {
-        if src_bucket == dst_bucket
-            && (dst_prefix.starts_with(&src_prefix) || src_prefix.starts_with(&dst_prefix))
-        {
-            return Err("err.fs.invalidPath".into());
-        }
-        for k in &folder_keys {
-            let suffix = k.strip_prefix(&src_prefix).unwrap_or("");
-            let new_key = format!("{dst_prefix}{suffix}");
-            conn.copy_object(&src_bucket, k, &dst_bucket, &new_key)
-                .await?;
-        }
-        return conn.delete_many(&src_bucket, &folder_keys).await;
-    }
-
-    conn.copy_object(&src_bucket, &src_key, &dst_bucket, &dst_key)
-        .await?;
-    conn.delete_object(&src_bucket, &src_key).await
+    state.get(&conn_id)?.rename(&from, &to, is_dir).await
 }
 
 #[tauri::command]
@@ -2510,6 +2513,44 @@ mod tests {
         assert_eq!(dir.path, "/my-bucket/docs/images");
     }
 
+    #[tokio::test]
+    async fn rename_file_never_moves_a_same_named_folder() {
+        let requests = Arc::new(StdMutex::new(Vec::<String>::new()));
+        let log = requests.clone();
+        let base = crate::net::http_stub(move |request| {
+            log.lock().unwrap().push(request.to_owned());
+            if request.starts_with("GET /bucket?") {
+                (200, list_page("a/inner.txt", false))
+            } else {
+                // No ETag on HEAD: the file copy stops after its first request.
+                (200, String::new())
+            }
+        })
+        .await;
+        let conn = Arc::new(stub_connection(&base));
+        assert!(conn.rename("/bucket/a", "/bucket/b", false).await.is_err());
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        assert!(requests[0].starts_with("HEAD /bucket/a "), "{requests:?}");
+    }
+
+    #[test]
+    fn list_objects_empty_segment_prefix_never_aliases_parent() {
+        let xml = r#"<ListBucketResult>
+  <CommonPrefixes><Prefix>a//</Prefix></CommonPrefixes>
+  <CommonPrefixes><Prefix>a/b/</Prefix></CommonPrefixes>
+</ListBucketResult>"#;
+        let page = parse_list_objects_v2_xml(xml, "my-bucket", "a/").unwrap();
+        let paths: Vec<_> = page.entries.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, vec!["/my-bucket/a/b"]);
+
+        let root = r#"<ListBucketResult>
+  <CommonPrefixes><Prefix>//</Prefix></CommonPrefixes>
+</ListBucketResult>"#;
+        let page = parse_list_objects_v2_xml(root, "my-bucket", "").unwrap();
+        assert!(page.entries.is_empty(), "{:?}", page.entries);
+    }
+
     #[test]
     fn path_splitting() {
         assert_eq!(split_s3_path("/").unwrap(), (None, String::new()));
@@ -2524,6 +2565,19 @@ mod tests {
         );
         assert!(split_s3_path("/my-bucket/../etc/passwd").is_err());
         assert!(split_s3_path("/my-bucket/bad\0key").is_err());
+    }
+
+    #[test]
+    fn path_splitting_keeps_spaces_in_object_names() {
+        assert_eq!(
+            split_s3_path("/my-bucket/dir/report.txt ").unwrap(),
+            (Some("my-bucket".into()), "dir/report.txt ".into())
+        );
+        assert_eq!(
+            split_s3_path("/my-bucket/ logs ").unwrap(),
+            (Some("my-bucket".into()), " logs ".into())
+        );
+        assert_eq!(clean_virtual_path("/ notes.txt/").unwrap(), " notes.txt");
     }
 
     #[test]

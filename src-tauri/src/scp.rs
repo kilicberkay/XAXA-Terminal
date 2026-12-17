@@ -2,10 +2,11 @@
 //! (e.g. OpenWrt, Dropbear, routers/switches, minimal containers).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU8;
 use std::time::Duration;
 
 use russh::{Channel, ChannelMsg, client::Msg};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 use crate::ssh::SshState;
 use crate::types::CmdResult;
@@ -44,21 +45,52 @@ pub(crate) fn parse_scp_header(line: &str) -> CmdResult<(u32, u64, String)> {
     Ok((mode, size, name.to_string()))
 }
 
-struct ChanReader {
+/// The header line `C0644 <size> <name>\n` announcing a file to `scp -t`. A control character in the name (a newline
+/// is legal in a Linux file name) would end the line early and desync the protocol, so it is refused.
+fn file_header(size: u64, filename: &str) -> CmdResult<String> {
+    if filename.is_empty() || filename.chars().any(char::is_control) {
+        return Err("err.fs.invalidPath".into());
+    }
+    Ok(format!("C0644 {size} {filename}\n"))
+}
+
+/// Resolves with the cancel or pause error once the transfer's state flag leaves RUN (polled like run_cancellable).
+async fn stopped(state: &AtomicU8) -> String {
+    loop {
+        if let Err(e) = crate::sftp::check_state(state) {
+            return e;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+struct ChanReader<'a> {
     ch: Channel<Msg>,
+    state: &'a AtomicU8,
     buf: Vec<u8>,
     pos: usize,
     eof: bool,
 }
 
-impl ChanReader {
-    fn new(ch: Channel<Msg>) -> Self {
+impl<'a> ChanReader<'a> {
+    fn new(ch: Channel<Msg>, state: &'a AtomicU8) -> Self {
         Self {
             ch,
+            state,
             buf: Vec::new(),
             pos: 0,
             eof: false,
         }
+    }
+
+    /// A plain russh `Channel` sends nothing when dropped: without EOF/Close the server keeps the session (and the
+    /// remote scp) open, and OpenSSH's MaxSessions then refuses new channels on the connection.
+    async fn close(self) {
+        let _ = tokio::time::timeout(Duration::from_secs(5), async {
+            let _ = self.ch.eof().await;
+            let _ = self.ch.close().await;
+        })
+        .await;
     }
 
     async fn fill(&mut self) -> CmdResult<bool> {
@@ -71,10 +103,12 @@ impl ChanReader {
         self.buf.clear();
         self.pos = 0;
         loop {
-            match tokio::time::timeout(OP_TIMEOUT, self.ch.wait())
-                .await
-                .map_err(|_| "err.sftp.timeout")?
-            {
+            let msg = tokio::select! {
+                biased;
+                e = stopped(self.state) => return Err(e),
+                msg = tokio::time::timeout(OP_TIMEOUT, self.ch.wait()) => msg.map_err(|_| "err.sftp.timeout")?,
+            };
+            match msg {
                 Some(ChannelMsg::Data { data }) => {
                     if !data.is_empty() {
                         self.buf.extend_from_slice(&data);
@@ -131,20 +165,43 @@ impl ChanReader {
         }
     }
 
+    /// Sends `bytes`; a cancel or pause stops it even while the remote window is full.
+    async fn send(&mut self, bytes: &[u8]) -> CmdResult<()> {
+        tokio::select! {
+            biased;
+            e = stopped(self.state) => Err(e),
+            r = tokio::time::timeout(OP_TIMEOUT, self.ch.data(bytes)) => r
+                .map_err(|_| "err.sftp.timeout")?
+                .map_err(|e| crate::err!("err.scp.error", error = e)),
+        }
+    }
+
     async fn send_ack(&mut self) -> CmdResult<()> {
-        self.ch
-            .data(&[0u8][..])
-            .await
-            .map_err(|e| crate::err!("err.scp.error", error = e))
+        self.send(&[0u8]).await
     }
 }
 
-/// Uploads a single local file to `remote_path` via `scp -t`.
+/// Opens a session channel running `command`; the channel is closed again if the exec request fails.
+async fn open_exec(ssh: &SshState, conn_id: &str, command: String) -> CmdResult<Channel<Msg>> {
+    let handle = ssh.handle(conn_id)?;
+    let ch = tokio::time::timeout(OP_TIMEOUT, handle.channel_open_session())
+        .await
+        .map_err(|_| "err.sftp.timeout")?
+        .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
+    if let Err(e) = ch.exec(true, command).await {
+        let _ = ch.close().await;
+        return Err(crate::err!("err.scp.error", error = e));
+    }
+    Ok(ch)
+}
+
+/// Uploads a single local file to `remote_path` via `scp -t`. `state` is the transfer's cancel/pause flag.
 pub async fn upload(
     ssh: &SshState,
     conn_id: &str,
     local_path: &Path,
     remote_path: &str,
+    state: &AtomicU8,
 ) -> CmdResult<()> {
     let meta = tokio::fs::metadata(local_path)
         .await
@@ -162,54 +219,58 @@ pub async fn upload(
         .filter(|s| !s.is_empty())
         .or_else(|| local_path.file_name().and_then(|n| n.to_str()))
         .ok_or("err.fs.invalidPath")?;
+    let header = file_header(size, filename)?;
     let remote_dir = match remote_path.rfind('/') {
         Some(0) => "/",
         Some(idx) => &remote_path[..idx],
         None => ".",
     };
     let quoted_dir = shell_quote_path(remote_dir)?;
-
-    let handle = ssh.handle(conn_id)?;
-    let ch = tokio::time::timeout(OP_TIMEOUT, handle.channel_open_session())
-        .await
-        .map_err(|_| "err.sftp.timeout")?
-        .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
-    ch.exec(true, format!("scp -t -- {quoted_dir}"))
-        .await
-        .map_err(|e| crate::err!("err.scp.error", error = e))?;
-
-    let mut r = ChanReader::new(ch);
-    r.read_ack().await?;
-
-    let header = format!("C0644 {size} {filename}\n");
-    r.ch.data(header.as_bytes())
-        .await
-        .map_err(|e| crate::err!("err.scp.error", error = e))?;
-    r.read_ack().await?;
-
     let mut file = tokio::fs::File::open(local_path)
         .await
         .map_err(|e| crate::err!("err.fs.read", error = e))?;
-    let mut chunk = vec![0u8; CHUNK_SIZE];
-    let mut sent: u64 = 0;
-    while sent < size {
-        let n = file
-            .read(&mut chunk)
-            .await
-            .map_err(|e| crate::err!("err.fs.read", error = e))?;
-        if n == 0 {
-            break;
+
+    let ch = open_exec(ssh, conn_id, format!("scp -t -- {quoted_dir}")).await?;
+    send_file(ch, state, &header, &mut file, size).await
+}
+
+/// Sends exactly the `size` bytes the header announced: a file that grew meanwhile is cut at `size` (extra bytes
+/// would be read as protocol), one that shrank is an error instead of a stalled transfer.
+async fn send_file(
+    ch: Channel<Msg>,
+    state: &AtomicU8,
+    header: &str,
+    file: &mut (impl AsyncRead + Unpin),
+    size: u64,
+) -> CmdResult<()> {
+    let mut r = ChanReader::new(ch, state);
+    let result = async {
+        r.read_ack().await?;
+        r.send(header.as_bytes()).await?;
+        r.read_ack().await?;
+        let mut chunk = vec![0u8; CHUNK_SIZE];
+        let mut sent: u64 = 0;
+        while sent < size {
+            let want = (size - sent).min(CHUNK_SIZE as u64) as usize;
+            let n = file
+                .read(&mut chunk[..want])
+                .await
+                .map_err(|e| crate::err!("err.fs.read", error = e))?;
+            if n == 0 {
+                return Err(crate::err!(
+                    "err.scp.error",
+                    error = "The local file got shorter during the upload"
+                ));
+            }
+            r.send(&chunk[..n]).await?;
+            sent += n as u64;
         }
-        r.ch.data(&chunk[..n])
-            .await
-            .map_err(|e| crate::err!("err.scp.error", error = e))?;
-        sent += n as u64;
+        r.send_ack().await?;
+        r.read_ack().await
     }
-    r.send_ack().await?;
-    r.read_ack().await?;
-    let _ = r.ch.eof().await;
-    let _ = r.ch.close().await;
-    Ok(())
+    .await;
+    r.close().await;
+    result
 }
 
 /// Fixed-length temp name in the target's folder: a long target name cannot push it past NAME_MAX (255 bytes).
@@ -218,65 +279,70 @@ fn part_path(local_path: &Path) -> CmdResult<PathBuf> {
     Ok(parent.join(format!(".xaxa-{}.part", uuid::Uuid::new_v4())))
 }
 
-/// Downloads a single remote file at `remote_path` to `local_path` via `scp -f`.
+/// Downloads a single remote file at `remote_path` to `local_path` via `scp -f`. `state` is the transfer's
+/// cancel/pause flag.
 pub async fn download(
     ssh: &SshState,
     conn_id: &str,
     remote_path: &str,
     local_path: &Path,
+    state: &AtomicU8,
 ) -> CmdResult<()> {
     let quoted = shell_quote_path(remote_path)?;
-    let handle = ssh.handle(conn_id)?;
-    let ch = tokio::time::timeout(OP_TIMEOUT, handle.channel_open_session())
-        .await
-        .map_err(|_| "err.sftp.timeout")?
-        .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
-    ch.exec(true, format!("scp -f -- {quoted}"))
-        .await
-        .map_err(|e| crate::err!("err.scp.error", error = e))?;
-
-    let mut r = ChanReader::new(ch);
-    r.send_ack().await?;
-
-    // Skip optional T<mtime> lines until we reach the C<mode> <size> <name> header.
-    let size = loop {
-        let first = r.read_byte().await?;
-        match first {
-            1 | 2 => {
-                let msg = r.read_line().await.unwrap_or_default();
-                return Err(crate::err!("err.scp.error", error = msg.trim()));
-            }
-            b'T' => {
-                let _ = r.read_line().await?;
-                r.send_ack().await?;
-            }
-            b'C' => {
-                let rest = r.read_line().await?;
-                let (_, sz, _) = parse_scp_header(&format!("C{rest}"))?;
-                break sz;
-            }
-            _ => {
-                return Err(crate::err!(
-                    "err.scp.error",
-                    error = "Unexpected SCP header"
-                ));
-            }
-        }
-    };
-
-    r.send_ack().await?;
-
     let tmp_path = part_path(local_path)?;
-    crate::drag_out::writing(local_path, &tmp_path);
-    // create_new without an explicit mode: the final file keeps the umask default permissions as before.
-    let mut file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp_path)
-        .await
-        .map_err(|e| crate::err!("err.fs.write", error = e))?;
+    let ch = open_exec(ssh, conn_id, format!("scp -f -- {quoted}")).await?;
+    receive_file(ch, state, local_path, &tmp_path).await
+}
 
-    let write_res: CmdResult<()> = async {
+/// Receives one file into `tmp_path` (created once the header arrived) and renames it over `local_path`; on any
+/// error the part file is removed. The channel is closed on every exit path.
+async fn receive_file(
+    ch: Channel<Msg>,
+    state: &AtomicU8,
+    local_path: &Path,
+    tmp_path: &Path,
+) -> CmdResult<()> {
+    let mut r = ChanReader::new(ch, state);
+    let result = async {
+        r.send_ack().await?;
+
+        // Skip optional T<mtime> lines until we reach the C<mode> <size> <name> header.
+        let size = loop {
+            let first = r.read_byte().await?;
+            match first {
+                1 | 2 => {
+                    let msg = r.read_line().await.unwrap_or_default();
+                    return Err(crate::err!("err.scp.error", error = msg.trim()));
+                }
+                b'T' => {
+                    let _ = r.read_line().await?;
+                    r.send_ack().await?;
+                }
+                b'C' => {
+                    let rest = r.read_line().await?;
+                    let (_, sz, _) = parse_scp_header(&format!("C{rest}"))?;
+                    break sz;
+                }
+                _ => {
+                    return Err(crate::err!(
+                        "err.scp.error",
+                        error = "Unexpected SCP header"
+                    ));
+                }
+            }
+        };
+
+        r.send_ack().await?;
+
+        crate::drag_out::writing(local_path, tmp_path);
+        // create_new without an explicit mode: the final file keeps the umask default permissions as before.
+        let mut file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(tmp_path)
+            .await
+            .map_err(|e| crate::err!("err.fs.write", error = e))?;
+
         let mut remaining = size;
         while remaining > 0 {
             if !r.fill().await? {
@@ -294,26 +360,207 @@ pub async fn download(
             .await
             .map_err(|e| crate::err!("err.fs.write", error = e))?;
         r.read_ack().await?;
-        r.send_ack().await?;
-        Ok(())
+        r.send_ack().await
     }
     .await;
-
-    drop(file);
-    let _ = r.ch.close().await;
-    if let Err(e) = write_res {
-        let _ = tokio::fs::remove_file(&tmp_path).await;
+    r.close().await;
+    if let Err(e) = result {
+        let _ = tokio::fs::remove_file(tmp_path).await;
         return Err(e);
     }
-    tokio::fs::rename(&tmp_path, local_path)
+    tokio::fs::rename(tmp_path, local_path)
         .await
-        .map_err(|e| crate::err!("err.fs.write", error = e))?;
-    Ok(())
+        .map_err(|e| crate::err!("err.fs.write", error = e))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use russh::keys::PublicKeyOrCertificate;
+    use russh::keys::ssh_key::{PrivateKey, private::Ed25519Keypair};
+    use russh::server::{self, Auth, ChannelOpenHandle, Session};
+    use russh::{ChannelId, client};
+    use std::sync::atomic::Ordering;
+    use std::sync::{Arc, Mutex};
+
+    const RUN: u8 = 0;
+    const CANCEL: u8 = 1;
+
+    /// What the fake remote scp saw: every data byte and whether the channel was closed.
+    #[derive(Default)]
+    struct Seen {
+        data: Vec<u8>,
+        closed: bool,
+    }
+
+    /// Fake remote `scp`: answers the exec with `greeting` and each data packet with an ack (0).
+    #[derive(Clone)]
+    struct FakeScp {
+        greeting: Vec<u8>,
+        seen: Arc<Mutex<Seen>>,
+    }
+
+    impl server::Handler for FakeScp {
+        type Error = russh::Error;
+
+        async fn auth_password(&mut self, _: &str, _: &str) -> Result<Auth, Self::Error> {
+            Ok(Auth::Accept)
+        }
+
+        async fn channel_open_session(
+            &mut self,
+            _: Channel<server::Msg>,
+            reply: ChannelOpenHandle,
+            _: &mut Session,
+        ) -> Result<(), Self::Error> {
+            reply.accept().await;
+            Ok(())
+        }
+
+        async fn exec_request(
+            &mut self,
+            channel: ChannelId,
+            _: &[u8],
+            session: &mut Session,
+        ) -> Result<(), Self::Error> {
+            session.channel_success(channel)?;
+            session.data(channel, self.greeting.clone())
+        }
+
+        async fn data(
+            &mut self,
+            channel: ChannelId,
+            data: &[u8],
+            session: &mut Session,
+        ) -> Result<(), Self::Error> {
+            self.seen.lock().unwrap().data.extend_from_slice(data);
+            session.data(channel, vec![0u8])
+        }
+
+        async fn channel_close(
+            &mut self,
+            _: ChannelId,
+            _: &mut Session,
+        ) -> Result<(), Self::Error> {
+            self.seen.lock().unwrap().closed = true;
+            Ok(())
+        }
+    }
+
+    struct TrustAll;
+
+    impl client::Handler for TrustAll {
+        type Error = russh::Error;
+
+        async fn check_server_key(
+            &mut self,
+            _: &PublicKeyOrCertificate,
+        ) -> Result<bool, Self::Error> {
+            Ok(true)
+        }
+    }
+
+    /// An exec channel to an in-process SSH server running FakeScp.
+    async fn fake_channel(
+        greeting: &[u8],
+    ) -> (client::Handle<TrustAll>, Channel<Msg>, Arc<Mutex<Seen>>) {
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let handler = FakeScp {
+            greeting: greeting.to_vec(),
+            seen: seen.clone(),
+        };
+        let config = Arc::new(server::Config {
+            keys: vec![PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]))],
+            ..Default::default()
+        });
+        let (a, b) = tokio::io::duplex(1 << 20);
+        tokio::spawn(async move {
+            if let Ok(session) = server::run_stream(config, a, handler).await {
+                let _ = session.await;
+            }
+        });
+        let mut handle = client::connect_stream(Arc::new(client::Config::default()), b, TrustAll)
+            .await
+            .unwrap();
+        assert!(
+            handle
+                .authenticate_password("deploy", "x")
+                .await
+                .unwrap()
+                .success()
+        );
+        let ch = handle.channel_open_session().await.unwrap();
+        ch.exec(true, "scp -t -- '/srv'").await.unwrap();
+        (handle, ch, seen)
+    }
+
+    async fn wait_closed(seen: &Mutex<Seen>) {
+        for _ in 0..100 {
+            if seen.lock().unwrap().closed {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the channel was never closed");
+    }
+
+    /// Exactly the announced size goes out: extra bytes of a file that grew are not sent, a file that shrank fails.
+    #[tokio::test]
+    async fn upload_sends_exactly_the_announced_size() {
+        let state = AtomicU8::new(RUN);
+        let (_handle, ch, seen) = fake_channel(&[0]).await;
+        let mut grown: &[u8] = b"0123456789-extra";
+        send_file(ch, &state, "C0644 10 a.txt\n", &mut grown, 10)
+            .await
+            .unwrap();
+        wait_closed(&seen).await;
+        assert_eq!(seen.lock().unwrap().data, b"C0644 10 a.txt\n0123456789\0");
+
+        let (_handle, ch, seen) = fake_channel(&[0]).await;
+        let mut shrunk: &[u8] = b"01234";
+        let e = send_file(ch, &state, "C0644 10 a.txt\n", &mut shrunk, 10)
+            .await
+            .unwrap_err();
+        assert!(e.starts_with("err.scp.error"), "{e}");
+        wait_closed(&seen).await;
+    }
+
+    /// A cancel stops the upload before the next chunk, and the channel is closed on that exit path too.
+    #[tokio::test]
+    async fn cancelled_upload_stops_and_closes_the_channel() {
+        let state = AtomicU8::new(RUN);
+        let (_handle, ch, seen) = fake_channel(&[0]).await;
+        state.store(CANCEL, Ordering::Relaxed);
+        let mut file: &[u8] = b"0123456789";
+        let e = send_file(ch, &state, "C0644 10 a.txt\n", &mut file, 10)
+            .await
+            .unwrap_err();
+        assert_eq!(e, "err.sftp.cancelled");
+        wait_closed(&seen).await;
+        assert!(!seen.lock().unwrap().data.ends_with(b"0123456789"));
+    }
+
+    /// A remote error (missing file) still closes the channel and leaves no part file.
+    #[tokio::test]
+    async fn failed_download_closes_the_channel() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("a.txt");
+        let tmp = part_path(&target).unwrap();
+        let state = AtomicU8::new(RUN);
+        let (_handle, ch, seen) = fake_channel(b"\x01scp: /srv/a.txt: No such file\n").await;
+        let e = receive_file(ch, &state, &target, &tmp).await.unwrap_err();
+        assert!(e.contains("No such file"), "{e}");
+        wait_closed(&seen).await;
+        assert!(!tmp.exists());
+    }
+
+    #[test]
+    fn file_header_rejects_control_characters() {
+        assert_eq!(file_header(3, "a b.txt").unwrap(), "C0644 3 a b.txt\n");
+        assert!(file_header(3, "evil\nC0644 1 x").is_err());
+        assert!(file_header(3, "tab\there").is_err());
+        assert!(file_header(3, "").is_err());
+    }
 
     #[test]
     fn random_inputs_scp_header() {
