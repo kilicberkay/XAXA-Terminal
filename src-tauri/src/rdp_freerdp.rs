@@ -1189,7 +1189,8 @@ pub(crate) async fn connect_embedded(
         owned_ssh_conn_id: _,
     } = opts;
 
-    let pin = crate::tls::cert_pin(rdp_cert_pin_key(&host, port)).await;
+    let host_key = rdp_cert_pin_key(&host, port);
+    let pin = crate::tls::cert_pin(host_key.clone()).await;
     let previous = pin.clone().unwrap_or_default();
 
     let (connect_host, connect_port, owned_ssh_conn_id, jump_proxy_task) = if let Some(jump_id) =
@@ -1652,6 +1653,7 @@ pub(crate) async fn connect_embedded(
         clipboard,
         session_task,
         owned_ssh_conn_id,
+        target: host_key,
     };
     sessions.insert(conn_id.clone(), handle);
 
