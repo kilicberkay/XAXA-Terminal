@@ -484,6 +484,32 @@ describe("restore", () => {
     expect(tab(1).panes.map((p) => p.name?.length ?? null)).toEqual([null, 200]);
   });
 
+  it("pinned tabs are stored and restored at the front; records without the flag stay unpinned", async () => {
+    await unlock();
+    for (const name of ["x", "y", "z"]) {
+      a.openLocal(null);
+      a.renameTab(tab().id, name);
+    }
+    a.toggleTabPin(tab().id);
+    await persist();
+    const raw = saved().tabs;
+    expect(raw.map((t: { title: string; pinned?: boolean }) => [t.title, t.pinned ?? false])).toEqual([
+      ["z", true],
+      ["x", false],
+      ["y", false],
+    ]);
+    expect(raw[1]).not.toHaveProperty("pinned");
+
+    await disposeApp(a);
+    a = await loadApp();
+    // A pinned record after an unpinned one still lands in the pinned group; a non-boolean flag is ignored
+    store([raw[1], raw[0], { ...raw[2], pinned: "yes" }, { ...raw[1], title: "w", pinned: true }]);
+    await unlock();
+    const titles = (ids: string[]) => ids.map((id) => a.app.tabs.find((t) => t.id === id)!.title);
+    expect(titles(a.app.order)).toEqual(["z", "w", "x", "y"]);
+    expect(titles(a.app.tabs.filter((t) => t.pinned).map((t) => t.id))).toEqual(["z", "w"]);
+  });
+
   it("a corrupt source record is ignored", async () => {
     store([{ kind: "local", shell: null, panes: 2, layout: { cols: 2, rows: 1 }, sources: [{ kind: "ssh" }, "x"] }]);
     await unlock();

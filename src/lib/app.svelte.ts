@@ -4198,6 +4198,8 @@ interface SavedTab {
   resume?: ("claude-code" | null)[];
   /** Per-pane muted flags (in order; stored only when at least one pane is muted) */
   muted?: boolean[];
+  /** Pinned to the front of the tab bar (stored only when pinned) */
+  pinned?: boolean;
 }
 type SavedSource = { kind: "local"; shell: string | null } | { kind: "ssh" | "telnet"; profileId: string };
 
@@ -4253,6 +4255,7 @@ function snapshot(panes?: string[][]): SavedSession {
       ...(cwds.some((c) => c) ? { cwds } : {}),
       ...(resume.some((r) => r) ? { resume } : {}),
       ...(t.panes.some((p) => p.muted) ? { muted: t.panes.map((p) => !!p.muted) } : {}),
+      ...(t.pinned ? { pinned: true } : {}),
     });
   }
   return out;
@@ -4486,6 +4489,7 @@ async function openSavedTabs(
     if (typeof s.color === "string" && Object.hasOwn(COLOR_CLASS, s.color)) tab.color = s.color;
     if (typeof s.sidePanel === "boolean") tab.sidePanel = s.sidePanel;
     if (typeof s.title === "string") renameTab(tab.id, s.title.slice(0, 200));
+    if (s.pinned === true && !tab.pinned) toggleTabPin(tab.id); // to the end of the pinned group, like adoptTab
     if (i === saved.active) activeId = tab.id;
     await pending;
     let lockedMid = false;
