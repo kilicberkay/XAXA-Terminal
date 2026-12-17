@@ -1106,16 +1106,20 @@ describe("Tabs & Multi-Window Stateful Chaos (app.svelte.ts & tabWindows.svelte.
           a.closeTab(t.id, remember);
         } else if (closeKind === 6) {
           const keep = rng.pick(tabs);
-          const toClose = a.app.order.filter((id) => id !== keep.id);
+          const isPinned = (id: string) => !!tabs.find((x) => x.id === id)?.pinned;
+          const toClose = a.app.order.filter((id) => id !== keep.id && !isPinned(id));
+          const kept = a.app.order.filter((id) => !toClose.includes(id));
           trace.push(`closeOthers(${keep.id})`);
           for (const id of toClose) recordClosedModel(tabs.find((x) => x.id === id)!);
           a.closeOtherTabs(keep.id);
-          expect(a.app.order, `closeOtherTabs left wrong tabs ${fmtCtx(seed, step, trace)}`).toEqual([keep.id]);
+          expect(a.app.order, `closeOtherTabs left wrong tabs ${fmtCtx(seed, step, trace)}`).toEqual(kept);
         } else if (closeKind === 7) {
           const anchor = rng.pick(tabs);
           const idx = a.app.order.indexOf(anchor.id);
-          const afterIds = a.app.order.slice(idx + 1);
-          const pinnedBefore = a.app.order.slice(0, idx + 1).filter((id) => tabs.find((x) => x.id === id)?.pinned);
+          const isPinned = (id: string) => !!tabs.find((x) => x.id === id)?.pinned;
+          const afterIds = a.app.order.slice(idx + 1).filter((id) => !isPinned(id));
+          const pinnedBefore = a.app.order.slice(0, idx + 1).filter(isPinned);
+          const pinnedAfter = a.app.order.slice(idx + 1).filter(isPinned);
           trace.push(`closeAfter(${anchor.id})`);
           for (const id of afterIds) recordClosedModel(tabs.find((x) => x.id === id)!);
           a.closeTabsAfter(anchor.id);
@@ -1123,7 +1127,8 @@ describe("Tabs & Multi-Window Stateful Chaos (app.svelte.ts & tabWindows.svelte.
           for (const pid of pinnedBefore) {
             expect(a.app.order.includes(pid), `closeTabsAfter closed pinned tab before anchor ${ctx}`).toBe(true);
           }
-          expect(a.app.order.slice(idx + 1), `closeTabsAfter left trailing tabs ${ctx}`).toEqual([]);
+          // Pinned tabs after the anchor stay open
+          expect(a.app.order.slice(idx + 1), `closeTabsAfter left trailing tabs ${ctx}`).toEqual(pinnedAfter);
         } else {
           const snapshotOrder = [...a.app.order];
           trace.push("closeAll");

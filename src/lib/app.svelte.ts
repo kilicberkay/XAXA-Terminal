@@ -1424,18 +1424,22 @@ export function closeTab(id: string, remember = true): void {
   for (const c of new Set([tab.connId, ...tab.panes.map(paneConn)])) if (c) releaseConn(c);
 }
 
+/** Bulk close leaves pinned tabs open */
+const unpinnedIds = (ids: string[]): string[] => ids.filter((id) => !app.tabs.find((t) => t.id === id)?.pinned);
+
 export function closeOtherTabs(id: string): void {
-  for (const other of app.order.filter((x) => x !== id)) closeTab(other);
+  for (const other of unpinnedIds(app.order.filter((x) => x !== id))) closeTab(other);
 }
 
-/** Closes the following tabs (to the right in left-to-right languages) */
+/** Closes the following unpinned tabs (to the right in left-to-right languages) */
 export function closeTabsAfter(id: string): void {
   const i = app.order.indexOf(id);
-  if (i >= 0) for (const other of app.order.slice(i + 1)) closeTab(other);
+  if (i >= 0) for (const other of unpinnedIds(app.order.slice(i + 1))) closeTab(other);
 }
 
-export function closeAllTabs(): void {
-  for (const id of [...app.order]) closeTab(id);
+/** Closes every tab; `keepPinned` (the "Close all" menu item) leaves pinned tabs, closing the window does not */
+export function closeAllTabs(keepPinned = false): void {
+  for (const id of keepPinned ? unpinnedIds(app.order) : [...app.order]) closeTab(id);
 }
 
 // ---- Moving tabs between windows ----

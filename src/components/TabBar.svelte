@@ -158,26 +158,27 @@
   async function requestClose(tab: Tab): Promise<void> {
     if (await confirmCloseTabs([tab])) closeTab(tab.id);
   }
+  // Bulk close leaves pinned tabs open
+  const othersOf = (tab: Tab) => app.tabs.filter((t) => t.id !== tab.id && !t.pinned);
+  function afterOf(tab: Tab): Tab[] {
+    const ids = new Set(app.order.slice(app.order.indexOf(tab.id) + 1));
+    return app.tabs.filter((t) => ids.has(t.id) && !t.pinned);
+  }
   async function requestCloseOthers(tab: Tab): Promise<void> {
-    const targets = app.tabs.filter((t) => t.id !== tab.id);
-    if (await confirmCloseTabs(targets)) closeOtherTabs(tab.id);
+    if (await confirmCloseTabs(othersOf(tab))) closeOtherTabs(tab.id);
   }
   async function requestCloseAfter(tab: Tab): Promise<void> {
-    const idx = app.order.indexOf(tab.id);
-    const ids = new Set(app.order.slice(idx + 1));
-    const targets = app.tabs.filter((t) => ids.has(t.id));
-    if (await confirmCloseTabs(targets)) closeTabsAfter(tab.id);
+    if (await confirmCloseTabs(afterOf(tab))) closeTabsAfter(tab.id);
   }
   async function requestCloseAll(): Promise<void> {
-    if (await confirmCloseTabs(app.tabs)) closeAllTabs();
+    if (await confirmCloseTabs(app.tabs.filter((t) => !t.pinned))) closeAllTabs(true);
   }
 
   function openMenu(tab: Tab, x: number, y: number, opener: HTMLElement): void {
     const items: MenuItem[] = [{ label: t("tabMenu.close"), icon: "x", run: () => void requestClose(tab) }];
-    if (app.order.length > 1) items.push({ label: t("tabMenu.closeOthers"), icon: "x", run: () => void requestCloseOthers(tab) });
-    if (app.order.indexOf(tab.id) < app.order.length - 1)
-      items.push({ label: t("tabMenu.closeAfter"), icon: "x", run: () => void requestCloseAfter(tab) });
-    if (app.order.length > 1)
+    if (othersOf(tab).length) items.push({ label: t("tabMenu.closeOthers"), icon: "x", run: () => void requestCloseOthers(tab) });
+    if (afterOf(tab).length) items.push({ label: t("tabMenu.closeAfter"), icon: "x", run: () => void requestCloseAfter(tab) });
+    if (app.order.length > 1 && app.tabs.some((t) => !t.pinned))
       items.push({ label: t("tabMenu.closeAll"), icon: "x", run: () => void requestCloseAll() });
     items.push({ label: t("palette.reopenTab"), icon: "refresh", disabled: !closedTabCount(), run: reopenClosedTab });
     items.push({ label: t("tabMenu.rename"), icon: "pencil", sep: true, run: () => void startRename(tab) });

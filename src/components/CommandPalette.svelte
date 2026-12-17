@@ -933,7 +933,7 @@
         shortcut: shortcut("closeTab"),
         run: () => void confirmCloseTabs([cur]).then((ok) => ok && closeTab(cur.id)),
       });
-      const others = app.tabs.filter((x) => x.id !== cur.id);
+      const others = app.tabs.filter((x) => x.id !== cur.id && !x.pinned); // pinned tabs stay open, as in closeOtherTabs
       if (others.length)
         items.push({
           id: "action:close-others",
