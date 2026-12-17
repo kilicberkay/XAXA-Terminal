@@ -1,8 +1,28 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { parseRdpFile, serializeRdpFile } from "./rdpFile";
+import { decodeRdpFile, parseRdpFile, serializeRdpFile } from "./rdpFile";
 
 describe("rdpFile", () => {
+  it("decodes the UTF-16LE file mstsc saves (with BOM), UTF-16BE, and UTF-8 with or without a BOM", () => {
+    const text = "full address:s:192.0.2.30:3389\r\nusername:s:deploy\r\n";
+    const utf16 = (le: boolean) => {
+      const b = new Uint8Array(2 + text.length * 2);
+      b.set(le ? [0xff, 0xfe] : [0xfe, 0xff]);
+      for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        b[2 + i * 2 + (le ? 0 : 1)] = c & 0xff;
+        b[2 + i * 2 + (le ? 1 : 0)] = c >> 8;
+      }
+      return b.buffer;
+    };
+    const utf8 = new TextEncoder().encode(text);
+    const utf8Bom = new Uint8Array([0xef, 0xbb, 0xbf, ...utf8]);
+    for (const bytes of [utf16(true), utf16(false), utf8.buffer, utf8Bom.buffer]) {
+      expect(decodeRdpFile(bytes)).toBe(text);
+      expect(parseRdpFile(decodeRdpFile(bytes))).toMatchObject({ host: "192.0.2.30", port: 3389, username: "deploy" });
+    }
+  });
+
   it("parses a full Windows .rdp file with CRLF line endings", () => {
     const raw = [
       "full address:s:10.0.0.42:3390",

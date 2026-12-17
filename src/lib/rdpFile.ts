@@ -104,6 +104,13 @@ function parseFlag(raw: string): boolean | undefined {
   return n === 1 ? true : n === 0 ? false : undefined;
 }
 
+/** Decodes `.rdp` file bytes by their BOM: mstsc saves UTF-16LE with one; without a BOM, UTF-8 */
+export function decodeRdpFile(bytes: ArrayBuffer): string {
+  const b = new Uint8Array(bytes);
+  const encoding = b[0] === 0xff && b[1] === 0xfe ? "utf-16le" : b[0] === 0xfe && b[1] === 0xff ? "utf-16be" : "utf-8";
+  return new TextDecoder(encoding).decode(b);
+}
+
 /** Parses Microsoft `.rdp` file content into structured connection options, or null if no valid host. */
 export function parseRdpFile(raw: string): ParsedRdpFile | null {
   // Strip UTF-8 / UTF-16 BOM if present

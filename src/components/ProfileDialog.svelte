@@ -32,7 +32,7 @@
   import { onWindows, isMac, settings } from "../lib/settings.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
   import { clearClipboardLater } from "../lib/clipboard.svelte";
-  import { parseRdpFile, serializeRdpFile } from "../lib/rdpFile";
+  import { decodeRdpFile, parseRdpFile, serializeRdpFile } from "../lib/rdpFile";
   import { record } from "../lib/history.svelte";
   import GroupPicker from "./GroupPicker.svelte";
   import Icon from "./Icon.svelte";
@@ -702,8 +702,8 @@
     input.value = "";
     if (!file) return;
     try {
-      const text = typeof file.text === "function" ? await file.text() : await new Response(file).text();
-      const parsed = parseRdpFile(text);
+      const bytes = typeof file.arrayBuffer === "function" ? await file.arrayBuffer() : await new Response(file).arrayBuffer();
+      const parsed = parseRdpFile(decodeRdpFile(bytes));
       if (!parsed) {
         toast(t("profile.importRdpInvalid"), "error");
         return;
