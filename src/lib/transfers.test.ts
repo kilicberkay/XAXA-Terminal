@@ -516,7 +516,9 @@ describe("resilience and connection close", () => {
       .__TAURI_INTERNALS__;
     const real = internals.invoke;
     let fail = true;
+    const events: unknown[] = [];
     internals.invoke = (cmd, ...rest) => {
+      if (cmd === "plugin:event|listen") events.push((rest[0] as Args).event);
       if (cmd === "plugin:event|listen" && fail) {
         fail = false;
         return Promise.reject("listen failed");
@@ -533,6 +535,7 @@ describe("resilience and connection close", () => {
     await progress(b.id, 40, 100);
     expect(b).toMatchObject({ done: 40, total: 100 });
     errSpy.mockRestore();
+    expect(events.filter((event) => event === "transfer-scan")).toHaveLength(1);
   });
 
   it("dropConnTransfers clears all of that connection's transfers (including running, by cancelling) and onFinish callbacks", async () => {
@@ -740,6 +743,14 @@ describe("resilience and connection close", () => {
       expect(io.of("sftp_remote_copy")).toHaveLength(1);
       expect(io.of("sftp_remote_copy")[0]).toMatchObject({ srcConnId: "c1", dstConnId: "d1", srcPath: "/a/x", dstPath: "/b/x" });
       expect(m.transfers.map((t) => t.status)).toEqual(["running", "queued", "queued"]);
+    });
+
+    it("hedef yeniden bağlandığında uzak kopyanın geçmişini yeni hedefe taşır", async () => {
+      io.handlers.sftp_remote_copy = () => undefined;
+      m.enqueue(remote("x"));
+      await settle();
+      m.rebindConnTransfers("d1", "d2");
+      expect(m.transferLog[0]).toMatchObject({ connId: "c1", dstConnId: "d2" });
     });
 
     it("after both connections drop, the copy resumes only once both are back", async () => {
@@ -1246,6 +1257,23 @@ describe("queue management", () => {
     await settle();
     expect(t.status).toBe("done");
     expect(onDone).toHaveBeenCalledOnce();
+  });
+
+  it("boşta kaldıktan sonra genel ilerlemeye önceki bağlantının biten işlerini katmaz", async () => {
+    vi.useFakeTimers();
+    try {
+      const old = m.enqueue({ ...up("old"), total: 900 });
+      await settle();
+      jobs.get(old.id)!.resolve();
+      await settle();
+      vi.advanceTimersByTime(100);
+      const next = m.enqueue({ ...up("next", "c2"), total: 100 });
+      await settle();
+      await progress(next.id, 20, 100);
+      expect(m.transferSummary().pct).toBe(20);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("transferSummary pct ignores paused jobs and unknown sizes and doesn't drop when a big job finishes", async () => {

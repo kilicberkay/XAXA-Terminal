@@ -18,6 +18,7 @@
   const MAX_USERS = 3;
 
   let stats = $state<ServerStats | null>(null);
+  let responseMs = $state(0);
   /** Recent CPU samples (for the line chart) */
   let history = $state<number[]>([]);
   /** If the server reported it does not support the stats command, wait for a new connection. */
@@ -31,7 +32,7 @@
   let forwarded = $state<Record<number, number>>({});
   let forwarding = $state<number | null>(null);
   let rootEl: HTMLDivElement | undefined = $state();
-  let inflight: Promise<unknown> | null = null;
+  let inflight: { started: number; response: Promise<ServerStats> } | null = null;
 
   type PopoverTab = "overview" | "containers" | "services";
   let popoverTab = $state<PopoverTab>("overview");
@@ -71,17 +72,15 @@
     let retryIn = INTERVAL;
 
     async function tick() {
-      // Do not overlap if the previous request is still running (e.g. the tab was quickly hidden and shown)
-      await inflight;
-      if (stopped) return;
-      const started = Date.now();
-      const req = api.sshStats(id);
-      inflight = req.catch(() => {});
+      // Sekme geri geldiğinde aynı bağlantının devam eden ölçümünü paylaş.
+      inflight ??= { started: performance.now(), response: api.sshStats(id) };
+      const req = inflight;
       let next: number;
       try {
-        const s = await req;
+        const s = await req.response;
         if (stopped) return;
-        next = Math.min(Math.max(INTERVAL, SLOW_FACTOR * (Date.now() - started)), MAX_INTERVAL);
+        responseMs = Math.round(performance.now() - req.started);
+        next = Math.min(Math.max(INTERVAL, SLOW_FACTOR * responseMs), MAX_INTERVAL);
         retryIn = INTERVAL;
         stats = s;
         if (s.cpu !== null) history = [...history, s.cpu].slice(-HISTORY);
@@ -96,6 +95,7 @@
         retryIn = Math.min(retryIn * 2, MAX_INTERVAL);
         return;
       } finally {
+        if (inflight === req) inflight = null;
         if (!stopped) refreshing = false;
       }
       timer = setTimeout(tick, next);
@@ -379,6 +379,10 @@
             <div class="text-[11px] text-muted">{t("stats.uptimeLabel")}</div>
             <div class="mt-0.5 tabular-nums">{uptime(stats.uptime, true)}</div>
           </div>
+          <div>
+            <div class="text-[11px] text-muted">{t("stats.sshResponse")}</div>
+            <div class="mt-0.5 tabular-nums" dir="ltr">{fmt[0].format(responseMs)} ms</div>
+          </div>
         </div>
 
         {#if stats.disks.length}
@@ -591,6 +595,10 @@
         <span class="text-muted">RAM</span>
         {@render bar(t("stats.memUsage"), mem, t("stats.meterText", { pct: pct(mem), value: pair(stats.memUsed, stats.memTotal) }))}
         <span class="tabular-nums {textColor[level(mem)]}" dir="ltr">{pair(stats.memUsed, stats.memTotal)}</span>
+      </span>
+
+      <span title={t("stats.sshResponse")} class="tabular-nums" dir="ltr">
+        <span class="sr-only">{t("stats.sshResponse")}</span>SSH {fmt[0].format(responseMs)} ms
       </span>
 
       <span title={t("stats.sentTitle", { value: stats.netTx === null ? t("stats.measuring") : perSec(stats.netTx) })}>

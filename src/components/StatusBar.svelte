@@ -21,7 +21,7 @@
   import { keyHint, settings, shortcut, termFontSize, toggleTheme, ui, zoom, zoomFont } from "../lib/settings.svelte";
   import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
   import { speedLimit, transferSummary } from "../lib/transfers.svelte";
-  import { api } from "../lib/api";
+  import { api, type LocalStats } from "../lib/api";
   import { drawer, toggleDrawer, type DrawerId } from "../lib/drawer.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { bugReportUrl, releaseUrl, REPO_URL } from "../lib/updates.svelte";
@@ -36,6 +36,46 @@
   import StatusDot from "./StatusDot.svelte";
 
   const live = $derived(liveSessions().length);
+  let visible = $state(document.visibilityState === "visible");
+  let localUsage = $state<{ cpu: number | null; rss: number } | null>(null);
+  $effect(() => {
+    localUsage = null;
+    const tab = activeTab();
+    if (!tab || !visible || app.vault !== "unlocked") return;
+    const ids = tab.panes.flatMap((p) =>
+      (p.source?.kind ?? tab.kind) === "local" && p.termId && !p.exited ? [p.termId] : [],
+    );
+    if (!ids.length) return;
+    let previous: LocalStats | null = null;
+    let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    async function sample() {
+      try {
+        const current = await api.localStats(ids);
+        if (stopped) return;
+        if (!current) {
+          localUsage = null;
+          return;
+        }
+        const cpu = previous && current.totalTicks > previous.totalTicks && current.cpuTicks >= previous.cpuTicks
+          ? (current.cpuTicks - previous.cpuTicks) / (current.totalTicks - previous.totalTicks)
+          : null;
+        localUsage = { cpu, rss: current.rss };
+        previous = current;
+        timer = setTimeout(sample, 5000);
+      } catch (e) {
+        if (!stopped) {
+          localUsage = null;
+          console.warn("Yerel kabuk istatistikleri alınamadı", e);
+        }
+      }
+    }
+    void sample();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  });
   const openUrl = (url: string) => api.openExternalUrl(url).catch((e) => toast(errorText(e), "error"));
   /** Props shared by the footer buttons that open a drawer view */
   const toggle = (id: DrawerId) => ({
@@ -147,6 +187,8 @@
     ].join(" · "),
   );
 </script>
+
+<svelte:document onvisibilitychange={() => (visible = document.visibilityState === "visible")} />
 
 <!-- Narrow windows (tab windows go down to 480 px): text truncates and secondary buttons hide, nothing spills out -->
 <footer class="@container flex h-7 min-w-0 shrink-0 items-center gap-3 overflow-hidden border-t border-line bg-surface px-2 text-xs whitespace-nowrap text-subtle">
@@ -272,6 +314,14 @@
           <span class="size-1.5 rounded-full bg-danger-border" aria-hidden="true"></span>{t("terminal.recording")}
         </span>
       {/if}
+    </span>
+  {/if}
+
+  {#if localUsage}
+    <span class="hidden min-w-0 truncate tabular-nums @2xl:block" title={t("stats.localShells")} dir="ltr">
+      <span class="sr-only">{t("stats.localShells")}</span>
+      CPU {localUsage.cpu === null ? "—" : fmtNumber(localUsage.cpu, { style: "percent", maximumFractionDigits: 1 })}
+      · RAM {formatSize(localUsage.rss, locale())}
     </span>
   {/if}
 

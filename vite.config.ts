@@ -25,12 +25,9 @@ export default defineConfig({
         manualChunks(id) {
           if (id.includes("@xterm/addon-image/")) return "terminal-images";
           if (id.includes("@xterm/addon-unicode-graphemes/")) return "terminal-graphemes";
+          if (id.includes("@xterm/addon-webgl/")) return "terminal-webgl";
           if (id.includes("node_modules/@xterm/")) return "xterm";
-          if (id.includes("/src/components/fm/TextEditor") || id.includes("/src/components/fm/highlight"))
-            return "text-editor";
-          if (id.includes("/src/components/FileManager") || id.includes("/src/components/fm/")) return "file-manager";
-          if (id.includes("/src/components/SettingsDialog") || id.includes("/src/components/security/"))
-            return "settings";
+          if (id.includes("/src/lib/")) return "app-core";
         },
       },
     },

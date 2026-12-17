@@ -66,9 +66,7 @@ interface Claim {
   from: string;
   id: string;
 }
-interface Moved {
-  to: string;
-  id: string;
+interface Moved extends Claim {
   /** null: the sender kept the tab (the claim came too late) */
   scrollback: Scrollback | null;
 }
@@ -91,7 +89,7 @@ const readyLabels = new Set<string>();
 const waiters = new Map<string, () => void>();
 /** Tabs this window offered to another one and still owns: tab id → receiver and the outcome */
 const offered = new Map<string, { to: string; done: (handed: boolean) => void }>();
-/** Tabs received here waiting for their text: tab id in the sender → finish */
+/** Sekme kimlikleri pencereye özeldir. Yanıtlar kaynak pencere ve sekme kimliğiyle eşleştirilir. */
 const receiving = new Map<string, (scrollback: Scrollback | null) => void>();
 const link = $state({ received: false });
 let closing = false;
@@ -187,7 +185,7 @@ async function onClaim(c: Claim): Promise<void> {
   const offer = offered.get(c.id);
   const tab = app.tabs.find((t) => t.id === c.id);
   if (!offer || offer.to !== c.from || !tab) {
-    await emitTo(c.from, MOVED, { to: c.from, id: c.id, scrollback: null } satisfies Moved).catch(() => {});
+    await emitTo(c.from, MOVED, { to: c.from, from: label, id: c.id, scrollback: null } satisfies Moved).catch(() => {});
     // A late claim took the output: take it back
     if (tab && !offer) await reclaim(tab);
     return;
@@ -200,7 +198,7 @@ async function onClaim(c: Claim): Promise<void> {
     new Promise<Scrollback>((resolve) => setTimeout(() => resolve({}), TEXT_WAIT_MS)),
   ]);
   // Emit MOVED before releasing the tab so closing an empty tab window never races ahead of delivering scrollback
-  await emitTo(c.from, MOVED, { to: c.from, id: c.id, scrollback } satisfies Moved).catch(() => {});
+  await emitTo(c.from, MOVED, { to: c.from, from: label, id: c.id, scrollback } satisfies Moved).catch(() => {});
   releaseMovedTab(tab.id);
   offer.done(true);
 }
@@ -256,12 +254,13 @@ export function linkWindows(): () => void {
       if (m.moved.localHost) setLocalHost(m.moved.localHost);
       const finish = await adoptTab(m.moved);
       link.received = true;
+      const key = `${m.from}:${m.id}`;
       // A sender that never answers (its window crashed) leaves the tab here, without its earlier text
       const timer = setTimeout(() => {
-        receiving.delete(m.id);
+        receiving.delete(key);
         finish({});
       }, TIMEOUT_MS);
-      receiving.set(m.id, (scrollback) => {
+      receiving.set(key, (scrollback) => {
         clearTimeout(timer);
         finish(scrollback);
       });
@@ -272,8 +271,9 @@ export function linkWindows(): () => void {
     }),
     listen<Moved>(MOVED, ({ payload: m }) => {
       if (m.to !== label) return;
-      const finish = receiving.get(m.id);
-      receiving.delete(m.id);
+      const key = `${m.from}:${m.id}`;
+      const finish = receiving.get(key);
+      receiving.delete(key);
       finish?.(m.scrollback);
     }),
     // Unlocking in one window unlocks all of them (locking already reaches every window: vault-locked)
@@ -345,7 +345,7 @@ export function linkWindows(): () => void {
     });
     // A window whose tab never arrives (the sender failed) does not stay open empty
     emptyTimer = setTimeout(() => {
-      if (!link.received) void closeTabWindow();
+      if (!link.received && app.tabs.length === 0) void closeTabWindow();
     }, TIMEOUT_MS);
     void Promise.all(subs).then(() => emit(READY, label));
   }

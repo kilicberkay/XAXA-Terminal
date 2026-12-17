@@ -1,4 +1,12 @@
 {
+  "fm.folderSize": "Folder size",
+  "fm.folderSizeHelp": "Includes hidden files. Symbolic links are skipped.",
+  "fm.scanLimit": "Scan stopped at the limit of {dirs} folders or {items} items.",
+  "fm.renamePreview": "Batch rename preview",
+  "fm.renamePreviewLimit": "Select up to {limit} items for the preview.",
+  "fm.renamePreviewHelp": "Preview only. Replace the first match, or leave Find empty to add a prefix.",
+  "fm.findText": "Find",
+  "fm.replaceText": "Replace with",
   "fm.noTargetDir": "No target folder selected.",
   "fm.invalidNameSkipped": "Skipped invalid name: {name}",
   "fm.pickDownloadDir": "Choose download folder",

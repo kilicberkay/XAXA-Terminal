@@ -25,15 +25,15 @@
   let opener: HTMLButtonElement | undefined = $state();
   let panel: HTMLDivElement | undefined = $state();
   /** Roving tabindex: the grid is one tab stop, on the last focused cell (first: the current layout) */
-  let rove = $state(-1);
+  let rove = $state(0);
   const current = $derived(Math.max(0, LAYOUTS.findIndex((l) => sameLayout(l, tab.layout))));
 
   function close(): void {
     open = false;
-    rove = -1;
   }
   function toggle(): void {
-    open = !open;
+    if (open) close();
+    else void focusCell();
   }
   // Opens only on click, Enter/Space (a click) or ArrowDown: not on focus, so tabbing past it does not pop it up
   function backToOpener(): void {
@@ -86,7 +86,7 @@
     else return;
     e.preventDefault();
     if (next < 0 && e.key === "ArrowUp") return backToOpener();
-    list[Math.max(0, Math.min(list.length - 1, next))]?.focus();
+    list[next]?.focus();
   }
 </script>
 
@@ -123,7 +123,7 @@
       {#each LAYOUTS as l, i (layoutLabel(l))}
         <button
           type="button"
-          tabindex={i === (rove < 0 ? current : rove) ? 0 : -1}
+          tabindex={i === rove ? 0 : -1}
           onfocus={() => (rove = i)}
           class="grid h-10 w-14 cursor-pointer gap-0.5 rounded-md border border-line p-0.5 outline-none hover:border-primary-500 focus-visible:border-primary-500 aria-pressed:border-primary-500 [&:focus-visible>span]:bg-primary-500/40 [&:hover>span]:bg-primary-500/40 [&>span:hover]:bg-primary-500!"
           style:grid-template-columns="repeat({l.cols}, minmax(0, 1fr))"

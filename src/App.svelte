@@ -74,17 +74,15 @@
   import TransferList from "./components/fm/TransferList.svelte";
   import ConnectDialogs from "./components/ConnectDialogs.svelte";
   import DesktopMonitorWindow from "./components/DesktopMonitorWindow.svelte";
-  import DesktopTab from "./components/DesktopTab.svelte";
-  import FileManager from "./components/FileManager.svelte";
+  import FileManager from "./components/LazyFileManager.svelte";
   import ExternalEditList from "./components/fm/ExternalEditList.svelte";
   import ForwardsView from "./components/ForwardsView.svelte";
   import GitDialogs from "./components/GitDialogs.svelte";
   import Home from "./components/Home.svelte";
   import Icon from "./components/Icon.svelte";
   import LockScreen from "./components/LockScreen.svelte";
-  import ProfileDialog from "./components/ProfileDialog.svelte";
   import ProjectRecipeDialogs from "./components/ProjectRecipeDialogs.svelte";
-  import SettingsDialog from "./components/SettingsDialog.svelte";
+  import Modal from "./components/Modal.svelte";
   import SshConfigImport from "./components/SshConfigImport.svelte";
   import KnownHostsDialog from "./components/security/KnownHostsDialog.svelte";
   import Sidebar from "./components/Sidebar.svelte";
@@ -94,6 +92,12 @@
   import Toasts from "./components/Toasts.svelte";
 
   const rdpMonitorParams = parseRdpMonitorParams();
+  // İlk açılıştan sonra seçili ayar kategorisini koru.
+  let settingsLoaded = $state(false);
+  $effect(() => {
+    if (app.settingsOpen) settingsLoaded = true;
+  });
+
   const locked = $derived(app.vault !== "unlocked");
   let paletteMode = $state<"commands" | "shortcuts">("commands");
   // The command palette closes on lock (other dialogs are closed in vaultLocked)
@@ -569,7 +573,13 @@
               </div>
             {/if}
           {:else if tab.kind === "vnc" || tab.kind === "rdp"}
-            <DesktopTab {tab} />
+            {#await import("./components/DesktopTab.svelte")}
+              <p class="empty">{t("common.loading")}</p>
+            {:then { default: DesktopTab }}
+              <DesktopTab {tab} />
+            {:catch error}
+              <p role="alert" class="empty text-danger">{errorText(error)}</p>
+            {/await}
           {:else}
             <ForwardsView connections={liveConnections()} />
           {/if}
@@ -663,15 +673,29 @@
 </div>
 
 {#if app.editor}
-  <ProfileDialog
-    profile={app.editor.profile}
-    draft={app.editor.draft}
-    onsaved={app.editor.onSaved}
-    onclose={() => (app.editor = null)}
-  />
+  {#await import("./components/ProfileDialog.svelte") then { default: ProfileDialog }}
+    <ProfileDialog
+      profile={app.editor.profile}
+      draft={app.editor.draft}
+      onsaved={app.editor.onSaved}
+      onclose={() => (app.editor = null)}
+    />
+  {:catch error}
+    <Modal open title={t("common.toastError")} onclose={() => (app.editor = null)}>
+      <p role="alert">{errorText(error)}</p>
+    </Modal>
+  {/await}
 {/if}
 <CommandPalette bind:open={app.paletteOpen} bind:mode={paletteMode} onshortcut={runShortcut} />
-<SettingsDialog />
+{#if settingsLoaded}
+  {#await import("./components/SettingsDialog.svelte") then { default: SettingsDialog }}
+    <SettingsDialog />
+  {:catch error}
+    <Modal bind:open={app.settingsOpen} title={t("common.toastError")} onclose={() => (settingsLoaded = false)}>
+      <p role="alert">{errorText(error)}</p>
+    </Modal>
+  {/await}
+{/if}
 <SshConfigImport bind:open={app.sshImportOpen} onImported={loadProfiles} />
 <KnownHostsDialog bind:open={app.knownHostsOpen} />
 <ConnectDialogs />

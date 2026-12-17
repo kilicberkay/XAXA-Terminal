@@ -135,7 +135,7 @@ describe("hand-off", () => {
     expect(emitsTo("tab-moved").at(-1)).toEqual({
       target: "tab-1",
       event: "tab-moved",
-      payload: { to: "tab-1", id: tab.id, scrollback: { [paneId]: "$ ls" } },
+      payload: { to: "tab-1", from: "main", id: tab.id, scrollback: { [paneId]: "$ ls" } },
     });
     expect(a.app.tabs).toEqual([]);
     expect(a.movedTerms.has("t1")).toBe(true); // TerminalPane will not close it
@@ -227,11 +227,39 @@ describe("hand-off", () => {
     out.attach((text) => got.push(text), (b) => got.push(...b));
     out.push(new Uint8Array([2]));
     expect(got).toEqual([]); // the sender's text is not here yet
-    await a.io.emit("tab-moved", { to: "main", id: "7", scrollback: { [oldPane]: "$ top" } });
+    await a.io.emit("tab-moved", { to: "main", from: "tab-1", id: "7", scrollback: { [oldPane]: "$ top" } });
     await settle();
     out.push(new Uint8Array([3]));
     expect(got).toEqual(["$ top", 1, 2, 3]);
     expect(a.takeAdopted(adopted.panes[0].id)).toBeUndefined();
+  });
+
+  it("iki penceredeki aynı kimlikli sekmelerin kabul ve ret yanıtlarını karıştırmaz", async () => {
+    const first = a.packTab(localTab("t1"));
+    const second = a.packTab(localTab("t2"));
+    a.closeAllTabs();
+    a.io.handlers.term_attach = () => 1;
+    await a.io.emit("tab-move", { to: "main", from: "tab-1", id: "7", moved: first });
+    await a.io.emit("tab-move", { to: "main", from: "tab-2", id: "7", moved: second });
+    await settle();
+    expect(a.app.tabs).toHaveLength(2);
+    await a.io.emit("tab-moved", { to: "main", from: "tab-1", id: "7", scrollback: null });
+    await a.io.emit("tab-moved", { to: "main", from: "tab-2", id: "7", scrollback: {} });
+    await settle();
+    expect(a.app.tabs.map((t) => t.panes[0].termId)).toEqual(["t2"]);
+  });
+
+  it("pencere açma hatasından sonra aynı sekme yeniden taşınabilir", async () => {
+    const tab = localTab("retry");
+    a.io.handlers.tab_window_open = () => Promise.reject("window failed");
+    await tw.moveTabToWindow(tab);
+    expect(a.toasts.at(-1)?.message).toContain("window failed");
+    const move = tw.moveTabToWindow(tab, "tab-2");
+    await tw.moveTabToWindow(tab, "tab-3");
+    expect(emitsTo("tab-move")).toHaveLength(1);
+    await a.io.emit("tab-move-claim", { to: "main", from: "tab-2", id: tab.id });
+    await move;
+    expect(a.movedTerms.has("retry")).toBe(true);
   });
 
   it("a refused claim lets the adopted tab go without ending its sessions", async () => {
@@ -241,7 +269,7 @@ describe("hand-off", () => {
     await a.io.emit("tab-move", { to: "main", from: "tab-1", id: "7", moved });
     await settle();
     expect(a.app.tabs).toHaveLength(1);
-    await a.io.emit("tab-moved", { to: "main", id: "7", scrollback: null });
+    await a.io.emit("tab-moved", { to: "main", from: "tab-1", id: "7", scrollback: null });
     await settle();
     expect(a.app.tabs).toEqual([]);
     expect(a.movedTerms.has("t9")).toBe(true);

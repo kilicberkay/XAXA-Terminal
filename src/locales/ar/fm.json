@@ -1,4 +1,12 @@
 {
+  "fm.folderSize": "حجم المجلد",
+  "fm.folderSizeHelp": "يشمل الملفات المخفية ويتخطى الروابط الرمزية.",
+  "fm.scanLimit": "توقف الفحص عند حد {dirs} مجلد أو {items} عنصر.",
+  "fm.renamePreview": "معاينة إعادة التسمية الجماعية",
+  "fm.renamePreviewLimit": "اختر ما يصل إلى {limit} عنصر للمعاينة.",
+  "fm.renamePreviewHelp": "للمعاينة فقط. استبدل أول تطابق أو اترك حقل البحث فارغًا لإضافة بادئة.",
+  "fm.findText": "بحث",
+  "fm.replaceText": "استبدال بـ",
   "fm.noTargetDir": "لم يُحدد مجلد هدف.",
   "fm.invalidNameSkipped": "تم تخطي اسم غير صالح: {name}",
   "fm.pickDownloadDir": "اختر مجلد التنزيل",

@@ -399,6 +399,40 @@ describe("tabs", () => {
     expect(a.app.activeId).toBe(a.app.order[2]);
   });
 
+  it("sabit sekmeler önde kalır ve iki grupta da sıralama korunur", () => {
+    for (let i = 0; i < 4; i++) a.openLocal(null);
+    const [x, y, z, w] = a.app.order;
+    a.toggleTabPin(y);
+    a.toggleTabPin(z);
+    expect(a.app.order).toEqual([y, z, x, w]);
+    expect(a.app.activeId).toBe(w);
+    a.moveTab(3, 0);
+    expect(a.app.order).toEqual([y, z, w, x]);
+    a.moveActiveTab(-1);
+    expect(a.app.order).toEqual([y, z, w, x]);
+    a.moveTab(0, 3);
+    expect(a.app.order).toEqual([z, y, w, x]);
+    a.toggleTabPin(z);
+    expect(a.app.order).toEqual([y, z, w, x]);
+    a.closeTab(y);
+    a.moveTab(1, 0);
+    expect(a.app.order).toEqual([w, z, x]);
+    expect(a.app.tabs.map(t => t.id)).toEqual([x, z, w]);
+  });
+
+  it("başka pencereden gelen sabit sekmeyi sabit grubun sonuna ekler", async () => {
+    for (let i = 0; i < 3; i++) a.openLocal(null);
+    const [x, y, z] = a.app.order;
+    a.toggleTabPin(x);
+    a.toggleTabPin(z);
+    const moved = a.packTab(tab());
+    a.closeTab(z);
+    const finish = await a.adoptTab(moved);
+    finish({});
+    expect(tab().pinned).toBe(true);
+    expect(a.app.order).toEqual([x, tab().id, y]);
+  });
+
   it("moveTab changes only the visible order", () => {
     for (let i = 0; i < 3; i++) a.openLocal(null);
     const ids = [...a.app.order];
@@ -2792,6 +2826,39 @@ describe("audit fixes", () => {
     expect(t.connId).toBe("c2");
     expect(s.connId).toBe("c2");
     expect(a.app.connections.c1).toBeUndefined();
+  });
+
+  it("ardışık zaman aşımlarında ortak SSH ve SFTP oturumu tek kez bağlanır ve yüklemeyi sürdürür", async () => {
+    const ssh = await sshTab();
+    await a.openProfile(prof("p1"), "sftp");
+    const sftp = tab();
+    const { enqueue, transfers } = await import("./transfers.svelte");
+    let upload = deferred<void>();
+    a.io.handlers.sftp_upload = () => upload.promise;
+    enqueue({ connId: "c1", direction: "upload", from: "/l/a", to: "/r/a", name: "a" });
+    await settle();
+
+    for (let i = 1; i <= 20; i++) {
+      const next = `c${i + 1}`;
+      a.io.handlers.ssh_connect = () => ({ status: "connected", connId: next });
+      const loss = { connId: `c${i}`, reason: "err.ssh.timeout" };
+      a.handleSshClosed(loss);
+      a.handleSshClosed(loss);
+      upload.reject("connection closed");
+      upload = deferred<void>();
+      await vi.advanceTimersByTimeAsync(2000);
+      await settle();
+      expect(Object.keys(a.app.connections)).toEqual([next]);
+      expect(ssh).toMatchObject({ connId: next, reconnect: null });
+      expect(sftp.connId).toBe(next);
+      expect(transfers[0]).toMatchObject({ connId: next, status: "running", resume: true, error: null });
+    }
+    upload.resolve();
+    await settle();
+    expect(transfers[0].status).toBe("done");
+    expect(a.io.of("ssh_connect")).toHaveLength(21);
+    expect(a.io.of("sftp_upload")).toHaveLength(21);
+    expect([ssh.lastError, sftp.lastError]).toEqual([null, null]);
   });
 
   it("a standalone SFTP tab reconnects by itself when it drops", async () => {

@@ -347,15 +347,44 @@ describe("TabBar — tab menu", () => {
   // The color submenu closes every tab menu, the notify submenu every terminal tab menu
   const labels = () => allLabels().filter((l) => l !== "Color label" && l !== "Notify me");
 
+  it("arka plandaki sekmeyi menüden sabitler, sürükleme sınırını korur ve sabitlemeyi kaldırır", async () => {
+    render(TabBar);
+    await fireEvent.contextMenu(tabButton("web-1"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Pin tab" }));
+    expect(tabTitles()).toEqual(["web-1", "bash", "SFTP: web-1"]);
+    expect(app.activeId).toBe("t1");
+    expect(tabButton("web-1").textContent).toContain("Pinned");
+    await fireEvent.pointerDown(tabGroup("SFTP: web-1"), { button: 0, clientX: 250, pointerId: 1 });
+    await fireEvent.pointerMove(tabGroup("web-1"), { clientX: 10, pointerId: 1, buttons: 1 });
+    await fireEvent.pointerUp(tabGroup("web-1"), { clientX: 10, pointerId: 1 });
+    expect(tabTitles()).toEqual(["web-1", "SFTP: web-1", "bash"]);
+    await fireEvent.contextMenu(tabButton("web-1"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Unpin tab" }));
+    expect(tabButton("web-1").textContent).not.toContain("Pinned");
+  });
+
+  it("sekme menüsünden son kapatılan terminali adı ve rengiyle yeniden açar", async () => {
+    Object.assign(app.tabs[0], { title: "Yerel iş", renamed: true, color: "blue" });
+    render(TabBar);
+    await fireEvent.click(screen.getByRole("button", { name: "Close tab: Yerel iş" }));
+    await flush();
+    expect(tabTitles()).not.toContain("Yerel iş");
+    await fireEvent.contextMenu(tabButton("web-1"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Reopen closed tab" }));
+    await flush();
+    const active = app.tabs.find((tab) => tab.id === app.activeId);
+    expect(active).toMatchObject({ kind: "local", title: "Yerel iş", renamed: true, color: "blue" });
+  });
+
   it("context menu: close items depend on position and work", async () => {
     render(TabBar);
     await fireEvent.contextMenu(tabButton("web-1"));
-    expect(labels()).toEqual(["Close", "Close other tabs", "Close tabs to the right", "Close all tabs", "Rename tab", "Duplicate", "Move to new window"]);
+    expect(labels()).toEqual(["Close", "Close other tabs", "Close tabs to the right", "Close all tabs", "Reopen closed tab", "Rename tab", "Pin tab", "Duplicate", "Move to new window"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Close tabs to the right" }));
     await tick();
     expect(tabTitles()).toEqual(["bash", "web-1"]);
     await fireEvent.contextMenu(tabButton("web-1"));
-    expect(labels()).toEqual(["Close", "Close other tabs", "Close all tabs", "Rename tab", "Duplicate", "Move to new window"]);
+    expect(labels()).toEqual(["Close", "Close other tabs", "Close all tabs", "Reopen closed tab", "Rename tab", "Pin tab", "Duplicate", "Move to new window"]);
     await fireEvent.click(screen.getByRole("menuitem", { name: "Close other tabs" }));
     await tick();
     expect(tabTitles()).toEqual(["web-1"]);
@@ -533,6 +562,16 @@ describe("TabBar — colors, restart and indicators", () => {
 });
 
 describe("TabBar — overflow and rename request", () => {
+  it("Home ve End ilk ve son sekmeyi etkinleştirip odağı taşır", async () => {
+    render(TabBar);
+    await fireEvent.keyDown(tabButton("web-1"), { key: "End" });
+    expect(app.activeId).toBe("t3");
+    expect(document.activeElement).toBe(tabButton("SFTP: web-1"));
+    await fireEvent.keyDown(tabButton("SFTP: web-1"), { key: "Home" });
+    expect(app.activeId).toBe("t1");
+    expect(document.activeElement).toBe(tabButton("bash"));
+  });
+
   it("shows the All tabs list when tabs overflow; the chosen tab is activated", async () => {
     const observers: (() => void)[] = [];
     vi.stubGlobal(
@@ -552,8 +591,10 @@ describe("TabBar — overflow and rename request", () => {
       const strip = tabGroup("bash").parentElement!;
       Object.defineProperty(strip, "scrollWidth", { configurable: true, value: 900 });
       Object.defineProperty(strip, "clientWidth", { configurable: true, value: 300 });
+      scrollIntoView.mockClear();
       observers.forEach((cb) => cb());
       await flush();
+      expect(scrollIntoView.mock.contexts[0]).toBe(tabGroup("bash"));
       await fireEvent.click(screen.getByRole("button", { name: "All tabs" }));
       const items = screen.getAllByRole("menuitemradio");
       expect(items.map((m) => m.textContent?.trim())).toEqual(["bash", "web-1", "SFTP: web-1"]);

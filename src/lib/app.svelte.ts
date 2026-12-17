@@ -181,6 +181,7 @@ export interface Tab {
   fmPaths?: { local?: string; remote?: string };
   /** Renamed by the user: the title is saved with the session */
   renamed?: boolean;
+  pinned?: boolean;
   /** Name the tab was opened with: the title goes back to it when the user clears the name */
   autoTitle?: string;
   /** Tab color chosen for this tab only (otherwise the profile's color) */
@@ -1597,7 +1598,8 @@ export async function adoptTab({ tab: src, connections }: MovedTab): Promise<(sc
     if (a.msg) root.msg = a.msg;
     agentRecords.set(p.id, new Map([["", root]]));
   }
-  app.order.push(tab.id);
+  if (tab.pinned) app.order.splice(pinnedCount - 1, 0, tab.id);
+  else app.order.push(tab.id);
   app.activeId = tab.id;
   await Promise.all(
     tab.panes.map(async (pane) => {
@@ -2031,8 +2033,24 @@ export function cycleTab(dir: 1 | -1): void {
   app.activeId = app.order[i < 0 ? (dir > 0 ? 0 : n - 1) : (i + dir + n) % n];
 }
 
+const pinnedCount = $derived(app.tabs.filter((tab) => tab.pinned).length);
+
+export function toggleTabPin(id: string): void {
+  const tab = app.tabs.find((t) => t.id === id);
+  if (!tab) return;
+  // Sabitleme öncesinde sekmeyi kendi grubunun ortak sınıra bakan ucuna taşı.
+  moveTab(app.order.indexOf(id), tab.pinned ? pinnedCount - 1 : pinnedCount);
+  tab.pinned = !tab.pinned;
+}
+
+export function tabDropIndex(from: number, to: number): number {
+  return from < pinnedCount ? Math.min(to, pinnedCount - 1) : Math.max(to, pinnedCount);
+}
+
 export function moveTab(from: number, to: number): void {
   if (from < 0 || from >= app.order.length || to < 0 || to >= app.order.length) return;
+  to = tabDropIndex(from, to);
+  if (from === to) return;
   const [id] = app.order.splice(from, 1);
   app.order.splice(to, 0, id);
 }
@@ -3088,7 +3106,6 @@ export async function connectTab(tab: Tab): Promise<void> {
   if (!connId || !attachConn(tab, connId, tab.req.profileId)) {
     if (!tab.connId) closeTab(tab.id, false); // don't leave a tab that never connected
   } else {
-    tab.lastError = null;
     record("conn.open", tab.title, { target: paneTarget(tab) });
   }
 }
@@ -3628,11 +3645,13 @@ function attachConn(tab: Tab, connId: string, profileId: string | null): boolean
   if (!registerSsh(connId, tab.title, profileId)) return false;
   const old = tab.connId;
   tab.connId = connId;
+  tab.lastError = null;
   for (const p of tab.panes) if (!p.source) resetPane(p);
   // Tabs sharing this connection (e.g. the same profile's SFTP tab) and panes using it as their own source move to the new connection too
   for (const t of app.tabs) {
     if (old && t !== tab && t.connId === old) {
       t.connId = connId;
+      t.lastError = null;
       // A duplicated SSH tab on the same connection opens its shells on the new one
       for (const p of t.panes) if (!p.source) resetPane(p);
     }

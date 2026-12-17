@@ -803,7 +803,7 @@
                     >
                       <div class="h-full {x.status === 'paused' ? 'bg-muted' : 'bg-primary-500'} transition-[width]" style="inline-size: {pct}%"></div>
                     </div>
-                    {#if x.current && x.current !== x.name}<p class="truncate text-muted" title={x.current}>{x.current}</p>{/if}
+                    {#if x.current && x.current !== x.name}<p class="truncate text-muted" dir="ltr" title={x.current}>{x.current}</p>{/if}
                   {/if}
                 </div>
                 {#if x.status === "queued"}

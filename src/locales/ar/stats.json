@@ -1,4 +1,6 @@
 {
+  "stats.localShells": "برامج الصدفة المحلية في علامة التبويب هذه · حصة المعالج الكلية ومجموع RSS باستثناء العمليات الفرعية",
+  "stats.sshResponse": "زمن استجابة طلب إحصاءات SSH",
   "stats.group": "حالة الخادم",
   "stats.hostTitle": "{hostname} · {cores} أنوية",
   "stats.cpuTitle": "المعالج: {cpu} · {cores} أنوية · الحمل (دقيقة): {load}",

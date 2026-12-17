@@ -1,4 +1,6 @@
 {
+  "stats.localShells": "Shells locais desta aba · parcela da CPU total e soma de RSS sem processos filhos",
+  "stats.sshResponse": "Tempo de resposta da consulta de estatísticas SSH",
   "stats.group": "Status do servidor",
   "stats.hostTitle": "{hostname} · {cores} núcleos",
   "stats.cpuTitle": "CPU: {cpu} · {cores} núcleos · carga (1 min): {load}",

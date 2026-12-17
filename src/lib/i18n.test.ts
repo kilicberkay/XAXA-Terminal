@@ -83,6 +83,15 @@ describe("t", () => {
 });
 
 describe("rich", () => {
+  it("dosya yolundaki biçimlendirme benzeri karakterleri olduğu gibi gösterir", async () => {
+    const { rich } = await load("en");
+    const path = "/tmp/report</b>/2026<b>.txt";
+    expect(rich("security.file", { path })).toEqual([
+      { text: "File: ", tag: null },
+      { text: path, tag: "b" },
+    ]);
+  });
+
   it("<b>/<code> parts; HTML is not interpreted", async () => {
     const { rich } = await load();
     // Uses the unknown-key path instead of a key to stay independent of the dictionary: text is returned as is

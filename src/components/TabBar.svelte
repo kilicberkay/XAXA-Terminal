@@ -4,6 +4,7 @@
     app,
     capacity,
     closeAllTabs,
+    closedTabCount,
     COLOR_CLASS,
     closeOtherTabs,
     closeTab,
@@ -19,10 +20,13 @@
     reconnectState,
     reconnectTab,
     renameTab,
+    reopenClosedTab,
     setMultiExec,
     setTabColor,
     tabColor,
+    tabDropIndex,
     tabStatus,
+    toggleTabPin,
     type Tab,
     type TabKind,
   } from "../lib/app.svelte";
@@ -131,7 +135,8 @@
       if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < DRAG_THRESHOLD) return;
       dragging = true;
     }
-    dropAt = tabIndexAt(e);
+    const hit = tabIndexAt(e);
+    dropAt = hit < 0 ? -1 : tabDropIndex(press.from, hit);
     detachAt = dropAt < 0 && detachesAt(e, press.from) ? { x: e.clientX, y: e.clientY } : null;
   }
 
@@ -173,7 +178,9 @@
       items.push({ label: t("tabMenu.closeAfter"), icon: "x", run: () => void requestCloseAfter(tab) });
     if (app.order.length > 1)
       items.push({ label: t("tabMenu.closeAll"), icon: "x", run: () => void requestCloseAll() });
+    items.push({ label: t("palette.reopenTab"), icon: "refresh", disabled: !closedTabCount(), run: reopenClosedTab });
     items.push({ label: t("tabMenu.rename"), icon: "pencil", sep: true, run: () => void startRename(tab) });
+    items.push({ label: t(tab.pinned ? "tabMenu.unpin" : "tabMenu.pin"), icon: "pin", run: () => toggleTabPin(tab.id) });
     if (tab.kind !== "forwards" && tab.kind !== "serial")
       items.push({ label: t("tabMenu.duplicate"), icon: "copy", run: () => duplicateTab(tab) });
     if (detachable(tab)) items.push({ label: t("tabMenu.moveToWindow"), icon: "maximize", run: () => void moveTabToWindow(tab) });
@@ -240,7 +247,7 @@
     const check = () => {
       overflow = el.scrollWidth > el.clientWidth + 1;
       // Keep the active tab visible when the window shrinks
-      if (overflow) el.querySelector("[aria-current]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      if (overflow) el.querySelector("[aria-current]")?.closest("[data-tab]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     };
     check();
     const ro = new ResizeObserver(check);
@@ -386,10 +393,11 @@
               } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
                 e.preventDefault();
                 menuAtElement(tab, e.currentTarget);
-              } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+              } else if (["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) {
                 e.preventDefault();
                 const delta = (e.key === "ArrowRight" ? 1 : -1) * (isRtl() ? -1 : 1);
-                const next = ordered[(i + delta + ordered.length) % ordered.length];
+                const index = e.key === "Home" ? 0 : e.key === "End" ? ordered.length - 1 : (i + delta + ordered.length) % ordered.length;
+                const next = ordered[index];
                 if (next) {
                   app.activeId = next.id;
                   strip?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(next.id)}"] button`)?.focus();
@@ -399,8 +407,9 @@
             onmousedown={(e) => e.button === 1 && e.preventDefault()}
             onauxclick={(e) => e.button === 1 && void requestClose(tab)}
           >
-            <Icon name={tabKindIcon(tab.kind)} size={14} class={active ? "text-link" : "text-muted"} />
+            <Icon name={tab.pinned ? "pin" : tabKindIcon(tab.kind)} size={14} class={active ? "text-link" : "text-muted"} />
             <span class="truncate {active ? 'font-medium' : ''}">{title}</span>
+            {#if tab.pinned}<span class="sr-only">({t("tabMenu.pinned")})</span>{/if}
             {#if color}<span class="sr-only">({t(`profile.color_${color}`)})</span>{/if}
             {#if broadcasting}
               <span class="shrink-0 text-warning" data-broadcast-badge title={t("tabs.broadcasting")}>

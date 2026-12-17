@@ -101,6 +101,18 @@ afterEach(() => {
 });
 
 describe("FilePane: listing", () => {
+  it("10.000 dosyada yalnızca görünen satırları oluşturur ve yeni listeyi gösterir", async () => {
+    tree["/home/u"] = Array.from({ length: 10_000 }, (_, i) => ent("/home/u", `file-${i}`, "file"));
+    await remote();
+    expect(row("file-0")).toBeTruthy();
+    expect(rows().length).toBeLessThan(100);
+    expect(row("file-9999")).toBeUndefined();
+    tree["/home/u"] = [ent("/home/u", "new.txt", "file")];
+    await key("F5");
+    await flush();
+    expect(names()).toEqual(["new.txt"]);
+  });
+
   it("remote: lists the home folder with sftp_home + sftp_list; folders first, hidden files hidden", async () => {
     const { ipc } = await remote();
     expect(ipc.argsOf("sftp_home")).toEqual([{ connId: "c1" }]);
@@ -343,6 +355,18 @@ describe("FilePane: navigation", () => {
     expect(pathBox().value).toBe("/home/u");
     expect(listCalls(again.ipc)).toEqual(["/deleted", "/home/u"]);
     expect(toastMessages()).toEqual([]);
+  });
+
+  it("geç dönen başlangıç klasörü isteği yeni gezinmeyi geri almaz", async () => {
+    let finish!: (entries: FileEntry[]) => void;
+    const { ipc, component } = await remote({ initialPath: "/home/u/docs" }, {
+      sftp_list: (args) => args.path === "/home/u/docs" ? new Promise((resolve) => (finish = resolve)) : lister(tree)(args),
+    });
+    await component.navigateTo("/home/u/src");
+    finish([]);
+    await flush();
+    expect(pathBox().value).toBe("/home/u/src");
+    expect(ipc.called("sftp_home")).toBe(false);
   });
 
   it("the Home folder button returns home", async () => {
@@ -1027,6 +1051,64 @@ describe("FilePane: context menu", () => {
     expectAccessibleNames(document.body);
   });
 
+  it("klasör boyutu gizli dosyaları ve alt klasörleri sayar, bağlantıları izlemez", async () => {
+    const dir = "/home/u/docs";
+    tree[dir].push(ent(dir, "nested", "dir"), ent(dir, ".hidden", "file", 7), ent(dir, "link", "symlink", 500));
+    tree[dir + "/nested"] = [ent(dir + "/nested", "a", "file", 3)];
+    const { ipc } = await remote();
+    await fireEvent.contextMenu(row("docs"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Folder size" }));
+    await flush();
+    expect(within(modal("Folder size")).getByRole("status").textContent).toContain("3 files · 15 B");
+    expect(listCalls(ipc)).toEqual(["/home/u", dir, dir + "/nested"]);
+  });
+
+  it("yerel tarama iptal edilince geciken liste yeni bir okuma başlatmaz", async () => {
+    let finish!: (value: FileEntry[]) => void;
+    const ipc = mockApi({
+      fs_home: () => "/",
+      fs_list: ({ path }) => path === "/" ? [ent("/", "docs", "dir")] : new Promise((resolve) => (finish = resolve)),
+    });
+    render(FilePane, { side: "local", connId: "c1" });
+    await flush();
+    await fireEvent.contextMenu(row("docs"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Folder size" }));
+    await fireEvent.click(within(modal("Folder size")).getByRole("button", { name: "Cancel" }));
+    finish([ent("/docs", "nested", "dir")]);
+    await flush();
+    expect(ipc.argsOf("fs_list")).toEqual([{ path: "/" }, { path: "/docs", strict: true }]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("klasör sayısı sınırı aşılınca tarama durur ve kısmi toplam gösterilmez", async () => {
+    tree["/home/u/docs"] = Array.from({ length: 512 }, (_, i) => ent("/home/u/docs", String(i), "dir"));
+    const { ipc } = await remote();
+    await fireEvent.contextMenu(row("docs"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Folder size" }));
+    await flush();
+    expect(within(modal("Folder size")).getByRole("alert").textContent).toContain("512 folders");
+    expect(listCalls(ipc)).toHaveLength(2);
+  });
+
+  it("toplu ad önizlemesi sabit metni ve çakışmaları gösterir, diske yazmaz", async () => {
+    const { ipc } = await remote();
+    await fireEvent.click(row("a.txt"));
+    await fireEvent.click(row("b.log"), { ctrlKey: true });
+    await fireEvent.contextMenu(row("a.txt"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Batch rename preview" }));
+    const dlg = within(modal("Batch rename preview"));
+    const replace = dlg.getByLabelText("Replace with");
+    await fireEvent.input(replace, { target: { value: "$&-" } });
+    expect(dlg.getByText("$&-a.txt")).toBeTruthy();
+    await fireEvent.input(dlg.getByLabelText("Find"), { target: { value: "a.txt" } });
+    await fireEvent.input(replace, { target: { value: "b.log" } });
+    expect(dlg.getAllByText("An item with this name already exists.")).toHaveLength(2);
+    await fireEvent.input(replace, { target: { value: "../bad" } });
+    expect(dlg.getByText("Name cannot contain “/”.")).toBeTruthy();
+    await fireEvent.keyDown(modal("Batch rename preview"), { key: "Escape" });
+    expect(ipc.called("sftp_rename")).toBe(false);
+  });
+
   it("items for a remote folder, multi-selection and empty space", async () => {
     await remote(cbs());
     await fireEvent.contextMenu(row("docs"));
@@ -1041,6 +1123,7 @@ describe("FilePane: context menu", () => {
       "Delete",
       "Add to queue",
       "Copy path",
+      "Folder size",
       "New file",
       "New folder",
       "Refresh",
@@ -1050,7 +1133,7 @@ describe("FilePane: context menu", () => {
     // right-clicking a selected row keeps the selection
     await fireEvent.contextMenu(row("a.txt"));
     expect(selectedNames()).toEqual(["docs", "a.txt"]);
-    expect(menuItems()).toEqual(["Download", "Upload…", "Move to…", "Compress (.tar.gz)", "Permissions…", "Delete", "Add to queue", "Copy path", "New file", "New folder", "Refresh"]);
+    expect(menuItems()).toEqual(["Download", "Upload…", "Move to…", "Compress (.tar.gz)", "Permissions…", "Delete", "Add to queue", "Copy path", "Batch rename preview", "New file", "New folder", "Refresh"]);
     await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await fireEvent.contextMenu(grid().parentElement!);
     expect(selectedNames()).toEqual([]);
@@ -1069,7 +1152,7 @@ describe("FilePane: context menu", () => {
   it("items whose callbacks are not given do not appear", async () => {
     await remote();
     await fireEvent.contextMenu(row("docs"));
-    expect(menuItems()).toEqual(["Rename", "Move to…", "Compress (.tar.gz)", "Permissions…", "Delete", "Copy path", "New file", "New folder", "Refresh"]);
+    expect(menuItems()).toEqual(["Rename", "Move to…", "Compress (.tar.gz)", "Permissions…", "Delete", "Copy path", "Folder size", "New file", "New folder", "Refresh"]);
   });
 
   it("Compress uses a unique archive name; Extract here on an archive works after confirmation", async () => {
@@ -1098,6 +1181,25 @@ describe("FilePane: context menu", () => {
     await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Extract here (overwrite)" }));
     await flush();
     expect(ipc.argsOf("ssh_remote_extract").at(-1)).toEqual({ connId: "c1", archivePath: "/home/u/a.txt.tar.gz", destDir: "/home/u" });
+  });
+
+  it("kapatılan arama yeni aramayı engellemez ve eski sonuçların bilgilerini istemez", async () => {
+    let finish!: (result: { paths: string[]; truncated: boolean }) => void;
+    const { ipc } = await remote({}, {
+      ssh_remote_find: ({ query }) => query === "old" ? new Promise((resolve) => (finish = resolve)) : { paths: ["/new"], truncated: false },
+      sftp_stat: () => [],
+    });
+    for (const query of ["old", "new"]) {
+      await fireEvent.click(screen.getByRole("button", { name: "Search on server" }));
+      await fireEvent.input(screen.getByRole("textbox", { name: "File name contains" }), { target: { value: query } });
+      await fireEvent.click(screen.getByRole("button", { name: "Search" }));
+      await flush();
+      if (query === "old") await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    }
+    finish({ paths: ["/old"], truncated: false });
+    await flush();
+    expect(ipc.argsOf("sftp_stat")).toEqual([{ connId: "c1", paths: ["/new"] }]);
+    expect(screen.getByText("/new")).toBeTruthy();
   });
 
   it("double-clicking an image previews it; a remote search result opens its folder", async () => {
@@ -1760,6 +1862,53 @@ describe("FilePane: keyboard shortcuts, quick look and history", () => {
     expect(ipc.argsOf("sftp_read_text")).toEqual([{ connId: "c1", path: "/home/u/a.txt" }]);
   });
 
+  it.each(["sftp", "ftp"] as const)("%s görseli tam 5 MiB ise açar, sınırı aşarsa okuma isteği göndermez", async (protocol) => {
+    const limit = 5 * 1024 * 1024;
+    const ipc = mockApi({
+      [protocol + "_home"]: () => "/",
+      [protocol + "_list"]: () => [ent("/", "big.png", "file", limit + 1), ent("/", "ok.png", "file", limit)],
+      [protocol + "_read_bytes"]: () => "iVBO",
+    });
+    render(FilePane, { side: "remote", connId: "c1", protocol });
+    await flush();
+    await fireEvent.click(row("big.png"));
+    await key(" ");
+    await flush();
+    expect(ipc.called(protocol + "_read_bytes")).toBe(false);
+    expect(toastMessages()).toContain("File is larger than 5 MiB");
+    await fireEvent.dblClick(row("ok.png"));
+    await flush();
+    expect(ipc.argsOf(protocol + "_read_bytes")).toEqual([{ connId: "c1", path: "/ok.png" }]);
+  });
+
+  it("kapatılan görsel önizlemesinin geciken hatası bildirim göstermez", async () => {
+    tree["/home/u"].push(ent("/home/u", "logo.png", "file", 10));
+    let fail!: (error: string) => void;
+    await remote({}, { sftp_read_bytes: () => new Promise((_, reject) => (fail = reject)) });
+    await fireEvent.dblClick(row("logo.png"));
+    await flush();
+    await fireEvent.keyDown(modal("logo.png"), { key: "Escape" });
+    fail("timeout");
+    await flush();
+    expect(toastMessages()).toEqual([]);
+  });
+
+  it.each(["s3", "webdav"] as const)("%s dosya listesinde boyut eksikse önizleme UTF-8 boyutunu denetler", async (protocol) => {
+    const entries = [ent("/", "text.txt", "file")];
+    const text = "ş".repeat(256 * 1024 + 1);
+    mockApi({
+      [protocol + "_home"]: () => "/",
+      [protocol + "_list"]: () => protocol === "webdav" ? { entries, available: null, used: null, etags: {} } : entries,
+      [protocol + "_read_text"]: () => protocol === "webdav" ? [text, null] : text,
+    });
+    render(FilePane, { side: "remote", connId: "c1", protocol });
+    await flush();
+    await fireEvent.click(row("text.txt"));
+    await key(" ");
+    await flush();
+    expect(within(modal("text.txt")).getByRole("alert").textContent).toContain("too large");
+  });
+
   it("Space during type-ahead is part of the name, not a quick look", async () => {
     tree["/home/u"].push(ent("/home/u", "b c.txt", "file", 1));
     const { ipc } = await remote();
@@ -1958,6 +2107,22 @@ describe("FilePane: delete progress, rename errors and archive status", () => {
 });
 
 describe("FilePane: refresh from outside", () => {
+  it("pencere odağı geri geldiğinde yerel klasör geçişi kesilmez", async () => {
+    let finish!: (entries: FileEntry[]) => void;
+    const ipc = mockApi({
+      fs_home: () => "/h",
+      fs_list: ({ path }) => path === "/h/docs" ? new Promise((resolve) => (finish = resolve)) : [ent("/h", "docs", "dir")],
+    });
+    render(FilePane, { side: "local", connId: "c1" });
+    await flush();
+    await fireEvent.dblClick(row("docs"));
+    await fireEvent.focus(window);
+    finish([]);
+    await flush();
+    expect(listCalls(ipc, "fs_list")).toEqual(["/h", "/h/docs"]);
+    expect(pathBox("Local").value).toBe("/h/docs");
+  });
+
   it("local pane lists again silently when the window regains focus; remote does not", async () => {
     const ipc = mockApi({ fs_home: () => "/h", fs_list: () => [ent("/h", "x", "file")] });
     render(FilePane, { side: "local", connId: "c1" });

@@ -1,4 +1,12 @@
 {
+  "fm.folderSize": "Tamaño de carpeta",
+  "fm.folderSizeHelp": "Incluye archivos ocultos. Se omiten los enlaces simbólicos.",
+  "fm.scanLimit": "Se alcanzó el límite de {dirs} carpetas o {items} elementos.",
+  "fm.renamePreview": "Vista previa del cambio de nombre por lotes",
+  "fm.renamePreviewLimit": "Selecciona hasta {limit} elementos para la vista previa.",
+  "fm.renamePreviewHelp": "Solo vista previa. Sustituye la primera coincidencia o deja Buscar en blanco para añadir un prefijo.",
+  "fm.findText": "Buscar",
+  "fm.replaceText": "Reemplazar por",
   "fm.noTargetDir": "No se ha seleccionado ninguna carpeta de destino.",
   "fm.invalidNameSkipped": "Nombre no válido omitido: {name}",
   "fm.pickDownloadDir": "Elegir carpeta de descarga",

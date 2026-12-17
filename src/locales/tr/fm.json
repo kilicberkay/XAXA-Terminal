@@ -1,4 +1,12 @@
 {
+  "fm.folderSize": "Klasör boyutu",
+  "fm.folderSizeHelp": "Gizli dosyalar dahil edilir. Sembolik bağlantılar atlanır.",
+  "fm.scanLimit": "Tarama {dirs} klasör veya {items} öğe sınırında durduruldu.",
+  "fm.renamePreview": "Toplu yeniden adlandırma önizlemesi",
+  "fm.renamePreviewLimit": "Önizleme için en fazla {limit} öğe seçin.",
+  "fm.renamePreviewHelp": "Yalnızca önizleme. İlk eşleşmeyi değiştirin veya ön ek eklemek için Bul alanını boş bırakın.",
+  "fm.findText": "Bul",
+  "fm.replaceText": "Yeni metin",
   "fm.noTargetDir": "Hedef klasör seçilmedi.",
   "fm.invalidNameSkipped": "Geçersiz ad atlandı: {name}",
   "fm.pickDownloadDir": "İndirme klasörünü seç",

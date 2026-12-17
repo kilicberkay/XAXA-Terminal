@@ -660,10 +660,11 @@ describe("TransferList", () => {
     settings.language = "ar";
     await loadLocale("ar");
     try {
-      add({ id: "1", name: "a.bin", status: "running", done: 4 * 1024 * 1024, total: 8 * 1024 * 1024 });
+      add({ id: "1", name: "a.bin", status: "running", current: "/tmp/ملف.txt", done: 4 * 1024 * 1024, total: 8 * 1024 * 1024 });
       add({ id: "2", name: "b.bin", status: "error", error: 'err.ftp.error|{"code":"553","reply":"553 Could not create file."}' });
       render(TransferList, { connId: "c1" });
       const text = screen.getByText("a.bin").nextElementSibling!.textContent!;
+      expect(screen.getByText("/tmp/ملف.txt").dir).toBe("ltr");
       // LRI <size>/s PDI: the unit stays with its number ("4.0 MiB/s", not "s · 1/4.0 MiB")
       expect(text).toMatch(/\u2066[^\u2069]*\/s\u2069/);
       await fireEvent.click(rows()[1].querySelector("[aria-controls]")!);

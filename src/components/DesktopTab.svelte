@@ -324,7 +324,7 @@
   }
 
   function reconnect(fromAuto = false): void {
-    audioPlayer.unlock();
+    if (isRdp) audioPlayer.unlock();
     manualDisconnect = false;
     if (!fromAuto) reconnectAttempt = 0;
     clearReconnectTimer();
@@ -1338,7 +1338,7 @@
 
   function onMouseDown(e: MouseEvent): void {
     lastActivityAt = Date.now();
-    audioPlayer.unlock();
+    if (isRdp) audioPlayer.unlock();
     if (suppressNextCanvasClick) {
       e.preventDefault();
       return;
@@ -1424,7 +1424,7 @@
   function onKeyDown(e: KeyboardEvent): void {
     lastActivityAt = Date.now();
     if (connected && !viewOnly) timing.input(performance.now());
-    audioPlayer.unlock();
+    if (isRdp) audioPlayer.unlock();
     if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && e.key === "Home") {
       e.preventDefault();
       e.stopPropagation();
@@ -1764,6 +1764,7 @@
   async function beginRecording(): Promise<void> {
     if (!canvasEl || !connected) return;
     const connId = tab.connId;
+    const current = () => canvasEl && connected && tab.connId === connId && app.vault !== "locked";
     const filename = `${safeFilenameBase()}-${Date.now()}.mp4`;
     if (isRdp && tab.connId) {
       const customDir = (settings as { desktopCaptureDir?: string }).desktopCaptureDir || undefined;
@@ -1775,9 +1776,9 @@
       }
       if (typeof path === "string" && path.length > 0) {
         try {
-          if (!connId || tab.connId !== connId || !connected) return;
+          if (!connId || !current()) return;
           await api.rdpRecordStart(connId, path);
-          if (tab.connId !== connId || !connected || !canvasEl) {
+          if (!current()) {
             await api.rdpRecordStop(connId).catch(() => {});
             return;
           }
@@ -1798,7 +1799,7 @@
         }
       }
     }
-    if (!canvasEl || !connected || tab.connId !== connId) return;
+    if (!current()) return;
     if (typeof MediaRecorder === "undefined" || typeof canvasEl.captureStream !== "function") {
       toast(t("desktop.recordUnsupported"), "error");
       return;
@@ -1819,13 +1820,17 @@
       try {
         const customDir = (settings as { desktopCaptureDir?: string }).desktopCaptureDir || undefined;
         path = await api.desktopResolveCapturePath("recording", `${safeFilenameBase()}-${Date.now()}.${ext}`, customDir);
+        if (!current()) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
         fileId = await api.desktopRecordOpen(path);
       } catch (e) {
         stream.getTracks().forEach((track) => track.stop());
         toast(errorText(e), "error");
         return;
       }
-      if (!canvasEl || !connected || tab.connId !== connId || app.vault === "locked") {
+      if (!current()) {
         stream.getTracks().forEach((track) => track.stop());
         await api.desktopRecordClose(fileId).catch(() => toast(t("err.rdp.recordFailed"), "error"));
         return;

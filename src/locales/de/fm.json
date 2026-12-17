@@ -1,4 +1,12 @@
 {
+  "fm.folderSize": "Ordnergröße",
+  "fm.folderSizeHelp": "Versteckte Dateien werden mitgezählt, symbolische Links übersprungen.",
+  "fm.scanLimit": "Suche beim Limit von {dirs} Ordnern oder {items} Einträgen gestoppt.",
+  "fm.renamePreview": "Vorschau der Mehrfachumbenennung",
+  "fm.renamePreviewLimit": "Für die Vorschau höchstens {limit} Einträge auswählen.",
+  "fm.renamePreviewHelp": "Nur Vorschau. Ersten Treffer ersetzen oder das Suchfeld für ein Präfix leer lassen.",
+  "fm.findText": "Suchen",
+  "fm.replaceText": "Ersetzen durch",
   "fm.noTargetDir": "Kein Zielordner ausgewählt.",
   "fm.invalidNameSkipped": "Ungültiger Name übersprungen: {name}",
   "fm.pickDownloadDir": "Download-Ordner auswählen",

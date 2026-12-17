@@ -1,4 +1,6 @@
 {
+  "stats.localShells": "Lokale Shells dieses Tabs · Anteil an der gesamten CPU und RSS-Summe ohne Kindprozesse",
+  "stats.sshResponse": "Antwortzeit der SSH-Statistikanfrage",
   "stats.group": "Serverstatus",
   "stats.hostTitle": "{hostname} · {cores} Kerne",
   "stats.cpuTitle": "CPU: {cpu} · {cores} Kerne · Last (1 Min.): {load}",

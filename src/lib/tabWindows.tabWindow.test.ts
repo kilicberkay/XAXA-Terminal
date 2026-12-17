@@ -35,6 +35,15 @@ afterEach(async () => {
 });
 
 describe("tab window state", () => {
+  it("boş pencere zaman aşımı kullanıcı tarafından açılan yerel sekmeyi kapatmaz", async () => {
+    a.openLocal(null);
+    a.setPaneTerm(a.app.tabs[0].panes[0], "term1");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(a.io.of("term_close")).toEqual([]);
+    expect(a.io.of("tab_window_close")).toEqual([]);
+    expect(a.app.tabs).toHaveLength(1);
+  });
+
   it("sends its waiting agents again when the main window (re)loads, though they did not change", async () => {
     a.openLocal(null);
     a.applyStatusReport(a.app.tabs[0].panes[0], { id: "", state: "blocked", app: "claude" });

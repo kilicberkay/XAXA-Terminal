@@ -33,7 +33,7 @@
   import TextEditor from "./TextEditor.svelte";
   import OpenWithDialog from "./OpenWithDialog.svelte";
   import { fileCapabilities, remoteFs, type FileProtocol } from "./capabilities";
-  import { caseInsensitiveLocal, crumbStart, decide, extOf, formatSize, isWinPath, joinPath, nameMatcher, parentPath, rwx, type Decision } from "./util";
+  import { caseInsensitiveLocal, crumbStart, decide, extOf, formatSize, isSafeName, isWinPath, joinPath, nameMatcher, parentPath, rwx, type Decision } from "./util";
   import type { OverwritePolicy } from "../../lib/settings.svelte";
 
   type Side = "local" | "remote";
@@ -175,7 +175,7 @@
 
   prefs.showHidden = readStore(HIDDEN_KEY) === "1";
 
-  let entries = $state<FileEntry[]>([]);
+  let entries = $state.raw<FileEntry[]>([]);
   let loading = $state(false);
   let error = $state<string | null>(null);
   let pathInput = $state("");
@@ -352,7 +352,9 @@
   });
 
   async function restore(p: string) {
-    if (!(await navigate(p, { initial: true, quiet: true }))) await goHome();
+    const pending = navigate(p, { initial: true, quiet: true });
+    const seq = reqSeq;
+    if (!(await pending) && seq === reqSeq) await goHome();
   }
 
   let available = $state<number | null>(null);
@@ -360,7 +362,7 @@
   const list = (p: string) => (remote ? rfs.list(p) : api.fsList(p));
 
   async function goHome() {
-    const seq = reqSeq;
+    const seq = ++reqSeq;
     loading = true;
     try {
       const home = remote ? await rfs.home() : await api.fsHome();
@@ -461,7 +463,7 @@
 
   // Local panes refresh silently when the window regains focus (files changed outside the app)
   function onWindowFocus() {
-    if (!remote && !destroyed && path) void navigate(path, { quiet: true });
+    if (!remote && !destroyed && !loading && path) void navigate(path, { quiet: true });
   }
 
   // An external-editor save landed in this pane's folder: show the new size/time
@@ -593,20 +595,24 @@
     svg: "image/svg+xml",
   };
   const imageMime = (name: string): string | undefined => IMAGE_MIME[name.split(".").pop()?.toLowerCase() ?? ""];
-  let preview = $state<{ name: string; path: string; url: string | null } | null>(null);
-  let previewSeq = 0;
+  let preview = $state<{ name: string; url: string | null } | null>(null);
+  const IMAGE_MAX = 5 * 1024 * 1024; // SFTP, FTP ve yerel okumaların Rust tarafındaki TEXT_LIMIT sınırı
 
   async function openPreview(e: FileEntry) {
     const mime = imageMime(e.name);
     if (!mime || (remote && !rfs.readBytes)) return;
-    const seq = ++previewSeq;
-    preview = { name: e.name, path: e.path, url: null };
+    if (e.kind === "file" && e.size > IMAGE_MAX) {
+      toast(t("err.sftp.tooBig"), "error");
+      return;
+    }
+    preview = { name: e.name, url: null };
+    const current = preview;
     try {
       const b64 = await (remote ? rfs.readBytes!(e.path) : api.fsReadBytes(e.path));
       // SVG in <img> runs no scripts; the data URL is used only in this preview
-      if (seq === previewSeq && preview?.path === e.path) preview.url = `data:${mime};base64,${b64}`;
+      if (!destroyed && preview === current) preview.url = `data:${mime};base64,${b64}`;
     } catch (err) {
-      if (seq === previewSeq) {
+      if (!destroyed && preview === current) {
         preview = null;
         toast(errorText(err), "error");
       }
@@ -633,7 +639,7 @@
       // stats the target (reads stop at 5 MiB) and the cap is checked on what came back.
       const text = await (remote ? rfs.readText(e.path) : api.fsReadText(e.path));
       if (destroyed || seq !== quickSeq || quick?.path !== e.path) return;
-      if (new TextEncoder().encode(text).length > QUICK_MAX) quick.error = tooLarge();
+      if (text.length > QUICK_MAX || new TextEncoder().encode(text).length > QUICK_MAX) quick.error = tooLarge();
       else quick.text = text;
     } catch (err) {
       if (!destroyed && seq === quickSeq && quick?.path === e.path) quick.error = errorText(err);
@@ -988,6 +994,10 @@
       sep: items.length > 0,
       run: () => copyText(sel.length ? sel.map((e) => e.path).join("\n") : path, t("fm.pathCopied"), "app"),
     });
+    if (path && one?.kind === "dir")
+      items.push({ label: t("fm.folderSize"), icon: "folder", run: () => void measureFolder(one) });
+    if (path && sel.length > 1)
+      items.push({ label: t("fm.renamePreview"), icon: "pencil", run: () => previewNames(sel) });
     if (path) {
       items.push({ label: t("fmMenu.newFile"), icon: "file", run: () => openPrompt("mkfile") });
       items.push({ label: t("fmMenu.newFolder"), icon: "folder-plus", run: () => openPrompt("mkdir") });
@@ -1044,17 +1054,90 @@
     promptOpen = true;
   }
 
-  function validateName(name: string, baseDir: string, current?: string): string | null {
+  function invalidName(name: string, baseDir: string): string | null {
     if (!name) return t("fm.nameEmpty");
     if (name.includes("/")) return t("fm.nameSlash");
     if (name === "." || name === "..") return t("fm.nameInvalid");
     // On Windows "\" is a path separator: the name must not escape into a subfolder
     if (!remote && isWinPath(baseDir) && name.includes("\\")) return t("fm.nameInvalid");
+    return null;
+  }
+
+  function validateName(name: string, baseDir: string, current?: string): string | null {
+    const error = invalidName(name, baseDir);
+    if (error) return error;
     // Windows/macOS names are case-insensitive; the entry being renamed itself may change case
     const fold = (n: string) => (!remote && caseInsensitiveLocal(baseDir) ? n.toLowerCase() : n);
     if (entries.some((e) => e.name !== current && fold(e.name) === fold(name))) return t("fm.nameExists");
     return null;
   }
+
+  const MAX_FOLDERS = 512;
+  const MAX_ITEMS = 50_000;
+  let scan = $state<{ folder: string; files: number; bytes: number; busy: boolean; error: string | null } | null>(null);
+
+  async function measureFolder(folder: FileEntry) {
+    scan = { folder: folder.path, files: 0, bytes: 0, busy: true, error: null };
+    const job = scan;
+    const source = connId;
+    const read = remote ? rfs.list : (dir: string) => api.fsList(dir, true);
+    const pending = [folder.path];
+    const limit = () => t("fm.scanLimit", { dirs: MAX_FOLDERS, items: MAX_ITEMS });
+    let items = 0;
+    try {
+      for (const dir of pending) {
+        const children = await read(dir);
+        if (destroyed || scan !== job) return;
+        if (source !== connId) throw t("fm.mirrorChanged");
+        items += children.length;
+        if (items > MAX_ITEMS) throw limit();
+        let bytes = 0, files = 0;
+        for (const child of children) {
+          if (child.kind === "dir") {
+            if (!isSafeName(child.name)) throw "err.fs.invalidPath";
+            if (pending.length >= MAX_FOLDERS) throw limit();
+            pending.push(joinPath(dir, child.name));
+          } else if (child.kind === "file") {
+            bytes += child.size;
+            files++;
+          }
+        }
+        job.files += files;
+        job.bytes += bytes;
+      }
+    } catch (err) {
+      job.error = errorText(err);
+    } finally {
+      job.busy = false;
+    }
+  }
+
+  let batch = $state.raw<{ dir: string; names: string[]; existing: Set<string>; fold: (s: string) => string } | null>(null);
+  let findText = $state("");
+  let replacement = $state("");
+
+  function previewNames(sel: FileEntry[]) {
+    const limit = 500;
+    if (sel.length > limit) return toast(t("fm.renamePreviewLimit", { limit }), "error");
+    const insensitive = !remote && caseInsensitiveLocal(path);
+    const fold = (s: string) => insensitive ? s.toLowerCase() : s;
+    findText = replacement = "";
+    batch = { dir: path, names: sel.map((e) => e.name), existing: new Set(entries.map((e) => fold(e.name))), fold };
+  }
+
+  const previewRows = $derived.by(() => {
+    if (!batch) return [];
+    const { dir, names, existing, fold } = batch;
+    const targets = names.map((name) => name.replace(findText, () => replacement));
+    const counts = new Map<string, number>();
+    for (const key of targets.map(fold)) counts.set(key, (counts.get(key) ?? 0) + 1);
+    return names.map((name, i) => {
+      const target = targets[i];
+      const key = fold(target);
+      const conflict = (counts.get(key) ?? 0) > 1 || (key !== fold(name) && existing.has(key));
+      return { name, target, error: invalidName(target, dir) ?? (conflict ? t("fm.nameExists") : null) };
+    });
+  });
 
   // --- Inline rename (F2 / slow second click on the selected name) ---
   let renaming = $state<{ entry: FileEntry; value: string; error: string | null } | null>(null);
@@ -1501,6 +1584,7 @@
   let destroyed = false;
   onDestroy(() => {
     destroyed = true;
+    reqSeq++;
     clearTimeout(typeAheadTimer);
     clearTimeout(renameTimer);
     clearTimeout(transferRefreshTimer);
@@ -2059,6 +2143,41 @@
 
 {#if drag}
   <DragChip x={drag.x} y={drag.y} text={t("dnd.items", { count: drag.items.length })} />
+{/if}
+
+{#if scan}
+  <Modal open title={t("fm.folderSize")} onclose={() => (scan = null)}>
+    <p class="break-all font-mono text-xs" dir="ltr">{scan.folder}</p>
+    {#if scan.error}
+      <p class="field-error" role="alert">{scan.error}</p>
+    {:else}
+      <p class="my-3 text-sm tabular-nums" role="status">
+        {t(scan.busy ? "fm.scanning" : "fmTransfers.files", { count: scan.files })} · <bdi dir="ltr">{formatSize(scan.bytes, locale())}</bdi>
+      </p>
+    {/if}
+    <p class="help">{t("fm.folderSizeHelp")}</p>
+    {#snippet footer()}
+      <button type="button" class="btn" onclick={() => (scan = null)}>{t(scan?.busy ? "common.cancel" : "common.close")}</button>
+    {/snippet}
+  </Modal>
+{/if}
+
+{#if batch}
+  <Modal open title={t("fm.renamePreview")} width="max-w-xl" onclose={() => (batch = null)}>
+    <div class="grid gap-2 sm:grid-cols-2">
+      <label class="label">{t("fm.findText")}<input class="field" dir="auto" maxlength="255" bind:value={findText} /></label>
+      <label class="label">{t("fm.replaceText")}<input class="field" dir="auto" maxlength="255" bind:value={replacement} /></label>
+    </div>
+    <p class="help">{t("fm.renamePreviewHelp")}</p>
+    <ul class="mt-3 max-h-72 divide-y divide-line overflow-y-auto text-xs">
+      {#each previewRows as item}
+        <li class="grid grid-cols-[1fr_auto_1fr] items-center gap-2 break-all py-1.5">
+          <bdi>{item.name}</bdi><Icon name="chevron-right" size={12} class="rtl:-scale-x-100" />
+          <span><bdi>{item.target}</bdi>{#if item.error}<span class="block text-danger">{item.error}</span>{/if}</span>
+        </li>
+      {/each}
+    </ul>
+  </Modal>
 {/if}
 
 <!-- Create / rename / delete are used in the local pane too -->
