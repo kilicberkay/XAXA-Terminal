@@ -2492,18 +2492,29 @@ async fn authenticate(
             (None, r, "err.ssh.keyRejected")
         }
         Creds::Agent => {
-            let mut agent = match connect_agent().await {
-                Ok(a) => a,
-                Err(e) => return Ok(Some(crate::err!("err.ssh.agentConnect", error = e))),
+            let binding = h.agent_session_binding();
+            // A hung agent (e.g. gpg-agent stuck in scdaemon) must not hang the connection attempt forever.
+            let setup = tokio::time::timeout(AUTH_TIMEOUT, async {
+                let mut agent = match connect_agent().await {
+                    Ok(a) => a,
+                    Err(e) => return Err(crate::err!("err.ssh.agentConnect", error = e)),
+                };
+                if let Some(binding) = binding {
+                    // The error does not matter for agents that do not support it.
+                    let _ = agent.bind_session(binding, false).await;
+                }
+                let ids = agent
+                    .request_identities()
+                    .await
+                    .map_err(|e| crate::err!("err.ssh.agentError", error = e));
+                Ok((agent, ids))
+            });
+            let (mut agent, ids) = match setup.await {
+                Err(_) => return Err("err.ssh.timeout".into()),
+                Ok(Err(e)) => return Ok(Some(e)),
+                Ok(Ok(v)) => v,
             };
-            if let Some(binding) = h.agent_session_binding() {
-                // The error does not matter for agents that do not support it.
-                let _ = agent.bind_session(binding, false).await;
-            }
-            let ids = agent
-                .request_identities()
-                .await
-                .map_err(|e| crate::err!("err.ssh.agentError", error = e))?;
+            let ids = ids?;
             let mut r = AuthResult::Failure {
                 remaining_methods: MethodSet::empty(),
                 partial_success: false,
