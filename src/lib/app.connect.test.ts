@@ -182,11 +182,34 @@ describe("connected", () => {
     script([connected]);
     await a.openProfile(jump);
     a.handleSshWarning({ connId: "c1", message: "err.x11.refused" });
-    a.handleSshWarning({ connId: "gone", message: "err.x11.refused" });
+    a.handleSshWarning({ connId: "", message: "err.x11.refused" });
     const [labeled, bare] = a.toasts.slice(-2);
     expect(labeled).toMatchObject({ kind: "error" });
     expect(labeled!.message).toMatch(/^.+: X11 forwarding: the server refused/);
     expect(bare!.message).toMatch(/^X11 forwarding: the server refused/);
+  });
+
+  it("ssh-warning for a connection another window owns is left to that window", async () => {
+    const before = a.toasts.length;
+    a.handleSshWarning({ connId: "elsewhere", message: "err.x11.refused" });
+    expect(a.toasts).toHaveLength(before);
+  });
+
+  it("ssh-sign for a connection another window owns gets no reply here (the owner asks)", async () => {
+    a.io.handlers.ssh_sign_reply = () => null;
+    await a.handleSshSign({ id: "s1", connId: "elsewhere", host: "h", fingerprint: "SHA256:k" });
+    expect(a.io.of("ssh_sign_reply")).toHaveLength(0);
+  });
+
+  it("ssh-sign for an owned connection asks and replies with the answer", async () => {
+    script([connected]);
+    await a.openProfile(jump);
+    a.io.handlers.ssh_sign_reply = () => null;
+    a.app.vault = "unlocked";
+    a.io.handlers["plugin:dialog|message"] = () => "Yes";
+    await a.handleSshSign({ id: "s1", connId: "c1", host: "h", fingerprint: "SHA256:k" });
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(1);
+    expect(a.io.of("ssh_sign_reply")).toEqual([{ id: "s1", allow: true }]);
   });
 
   it("connect warnings: one labeled toast each, once per successful connect (noCookie is info, 15 s)", async () => {

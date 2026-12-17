@@ -3766,8 +3766,10 @@ function showWarning(key: string, label: string | undefined, profileId: string |
 }
 
 export async function handleSshSign(e: SignRequest): Promise<void> {
+  // Every window hears the request; only the one owning the connection answers (the backend denies after 60 s)
+  if (!app.connections[e.connId]) return;
   let allow = false;
-  if (app.vault === "unlocked" && app.connections[e.connId]) {
+  if (app.vault === "unlocked") {
     allow = await askDialog(tr("profile.signConfirm", { host: e.host, key: e.fingerprint }), { kind: "warning" }).catch(() => false);
   }
   await api.sshSignReply(e.id, allow && app.vault === "unlocked" && !!app.connections[e.connId]).catch(() => {});
@@ -3775,6 +3777,8 @@ export async function handleSshSign(e: SignRequest): Promise<void> {
 
 export function handleSshWarning(e: SshWarningEvent): void {
   const c = app.connections[e.connId];
+  // Another window owns the connection and shows it; a warning without one is shown by the main window
+  if (!c && (e.connId || tabWindow)) return;
   showWarning(e.message, c?.label, c?.profileId);
 }
 
