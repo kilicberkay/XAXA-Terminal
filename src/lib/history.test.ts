@@ -309,6 +309,22 @@ describe("restore", () => {
     expect(a.io.of("profile_save").every((x) => !("hasSecret" in (x.profile as object)))).toBe(true);
   });
 
+  it("groups: the defaults copied on leaving go again if the group still gives the same values", async () => {
+    const credentials = await import("./credentials.svelte");
+    credentials.setCredentials({ identities: [], groupDefaults: { Prod: { username: "deploy", keepaliveSecs: 30 } } });
+    const moved = prof("p1", { username: "deploy", keepaliveSecs: 30 });
+    a.app.profiles = [moved, prof("p2", { username: "deploy", keepaliveSecs: 30 })];
+    a.io.handlers.profiles_list = () => a.app.profiles;
+    const before = { username: "", keepaliveSecs: null };
+    await run(ev({ kind: "groups", moves: [{ id: "p1", group: "Prod", before }, { id: "p2", group: "Web", before }] }, "group.move"));
+    const saved = a.io.of("profile_save").map((x) => x.profile as Profile);
+    expect(saved.map((p) => [p.group, p.username, p.keepaliveSecs])).toEqual([
+      ["Prod", "", null],
+      // Web has no defaults: the copies stay so the login still works
+      ["Web", "deploy", 30],
+    ]);
+  });
+
   it("snippet: a deleted one is appended, an edited one replaced by id", async () => {
     a.app.snippets = [{ id: "s1", name: "Uptime", command: "uptime -p", execute: true }];
     await run(ev({ kind: "snippet", snippet: { id: "s2", name: "Disk", command: "df -h", execute: true } }, "snippet.delete"));

@@ -1,8 +1,9 @@
 // Local activity history: events are queued, then appended to the encrypted history.xaxa (vault key) in batches.
 // Never recorded: terminal input, values typed into snippet {{variables}}, passwords or other secrets.
 import { untrack } from "svelte";
-import { api, profileInput, type FileVersionMeta, type ProfileInput, type Snippet } from "./api";
+import { api, profileInput, type FileVersionMeta, type Profile, type ProfileInput, type Snippet } from "./api";
 import { app, loadProfiles, reopenTab, saveSnippets, type ClosedTab } from "./app.svelte";
+import { identityOf, resolveProfile } from "./credentials.svelte";
 import { applySettings, settings, settingsSource, type Settings } from "./settings.svelte";
 import { toastHooks } from "./toast.svelte";
 import { dropKeptVersions } from "./versions.svelte";
@@ -41,7 +42,8 @@ export type Restore =
   | { kind: "snippetEdit"; before: Snippet }
   | { kind: "settings"; before: Settings }
   | { kind: "tab"; snapshot: ClosedTab }
-  | { kind: "groups"; moves: { id: string; group: string | null }[] }
+  /** before: the fields leaving the group copied into the profile, with their old values */
+  | { kind: "groups"; moves: { id: string; group: string | null; before?: Partial<ProfileInput> }[] }
   | { kind: "fileVersion"; versionId: string };
 
 export interface HistoryEvent {
@@ -220,6 +222,12 @@ export function canRestore(e: HistoryEvent, all: HistoryEvent[]): boolean {
   return true;
 }
 
+/** The login, jump host and keepalive a connection with the profile uses */
+function connectsAs(p: Profile): string {
+  const r = resolveProfile(p);
+  return JSON.stringify([identityOf(p)?.id, r.username, r.auth, r.keyPath, r.certPath, r.jumpProfileId, r.keepaliveSecs]);
+}
+
 /** Undoes the event; errors are thrown to the caller. The restore is logged as its own event. */
 export async function restore(e: HistoryEvent): Promise<void> {
   const r = e.restore;
@@ -236,7 +244,11 @@ export async function restore(e: HistoryEvent): Promise<void> {
   } else if (r.kind === "groups") {
     for (const m of r.moves) {
       const p = app.profiles.find((x) => x.id === m.id);
-      if (p) await api.profileSave({ ...profileInput(p), group: m.group });
+      if (!p) continue;
+      const back = { ...p, group: m.group };
+      const inherit = { ...back, ...m.before };
+      // The copies go only if the group still gives the same values (a removed group's defaults are gone)
+      await api.profileSave(profileInput(connectsAs(inherit) === connectsAs(back) ? inherit : back));
     }
     await loadProfiles();
   } else if (r.kind === "snippet" || r.kind === "snippetEdit") {

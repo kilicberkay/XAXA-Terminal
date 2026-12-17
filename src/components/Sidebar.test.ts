@@ -19,6 +19,7 @@ vi.hoisted(() => {
 import type { Profile } from "../lib/api";
 import { flushSync } from "svelte";
 import { app, beforeLock, beforeQuit } from "../lib/app.svelte";
+import { history } from "../lib/history.svelte";
 import { pauseToast, resumeToast, toasts } from "../lib/toast.svelte";
 import Sidebar from "./Sidebar.svelte";
 
@@ -1620,6 +1621,8 @@ describe("Sidebar — group defaults", () => {
     app.profiles[0].username = "";
     app.profiles[1].username = "";
     app.profiles[1].keepaliveSecs = 0;
+    app.vault = "unlocked";
+    history.loaded = true;
     render(Sidebar);
     await fireEvent.contextMenu(header(/^Üretim/));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Remove group" }));
@@ -1631,6 +1634,15 @@ describe("Sidebar — group defaults", () => {
       // Its own keepalive stays
       ["p2", null, "i1", "ops", "p4", 0],
     ]);
+    // Undo gets the old values of the copied fields
+    const event = history.events.at(-1)!;
+    expect(event.restore).toEqual({
+      kind: "groups",
+      moves: [
+        { id: "p1", group: "Üretim", before: { identityId: null, username: "", jumpProfileId: null, keepaliveSecs: null } },
+        { id: "p2", group: "Üretim", before: { identityId: null, username: "", jumpProfileId: null } },
+      ],
+    });
   });
 
   it("defaults follow a group rename and go with a group removal; groups without defaults make no call", async () => {
