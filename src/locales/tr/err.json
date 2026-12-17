@@ -69,6 +69,7 @@
   "err.git.timeout": "git çok uzun sürdü ve durduruldu",
   "err.git.failed": "git hatası: {error}",
   "err.git.filter": "Bu deponun filtre ayarları güvenle kapatılamıyor",
+  "err.git.unsafeConfig": "Bu deponun kendi ayarları git'in çalıştıracağı bir program tanımlıyor ({key}); git'i bunun yerine terminalde çalıştır",
   "err.git.tooMany": "Listelenemeyecek kadar çok değişiklik var",
   "err.git.output": "git'ten beklenmeyen çıktı",
   "err.git.noRepo": "Bir git deposunda değil",

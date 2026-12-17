@@ -69,6 +69,7 @@
   "err.git.timeout": "git a pris trop de temps et a été arrêté",
   "err.git.failed": "Erreur git : {error}",
   "err.git.filter": "Impossible de désactiver sans risque les filtres de ce dépôt",
+  "err.git.unsafeConfig": "La configuration propre à ce dépôt définit un programme que git exécuterait ({key}) ; lancez plutôt git dans un terminal",
   "err.git.tooMany": "Trop de modifications pour les lister",
   "err.git.output": "Sortie inattendue de git",
   "err.git.noRepo": "Pas dans un dépôt git",

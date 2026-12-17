@@ -69,6 +69,7 @@
   "err.git.timeout": "git terlalu lama dan dihentikan",
   "err.git.failed": "Kesalahan git: {error}",
   "err.git.filter": "Pengaturan filter repositori ini tidak dapat dimatikan dengan aman",
+  "err.git.unsafeConfig": "Konfigurasi repositori ini sendiri menetapkan program yang akan dijalankan git ({key}); jalankan git di terminal saja",
   "err.git.tooMany": "Terlalu banyak perubahan untuk ditampilkan",
   "err.git.output": "Keluaran git tidak terduga",
   "err.git.noRepo": "Tidak berada di repositori git",
