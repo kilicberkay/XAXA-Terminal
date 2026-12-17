@@ -1210,7 +1210,17 @@ async fn bare_repo_worktree_checkout_and_local_sync_torture() {
 
     // 2. Local sync: commit -> push -> peer fetch & pull --ff-only
     let peer = tmp.path().join("peer");
-    assert!(git_ok(tmp.path(), &["clone", "-q", &pstr(&bare), "peer"]));
+    assert!(git_ok(
+        tmp.path(),
+        &[
+            "clone",
+            "-q",
+            "-c",
+            "core.autocrlf=false",
+            &pstr(&bare),
+            "peer"
+        ]
+    ));
     write_text(&work.join("README.md"), "v1\nv2\n");
     git_stage(root.clone(), None, vec!["README.md".into()])
         .await
@@ -1228,7 +1238,9 @@ async fn bare_repo_worktree_checkout_and_local_sync_torture() {
         .await
         .unwrap();
     assert_eq!(
-        fs::read_to_string(peer.join("README.md")).unwrap(),
+        fs::read_to_string(peer.join("README.md"))
+            .unwrap()
+            .replace("\r\n", "\n"),
         "v1\nv2\n"
     );
 
