@@ -478,34 +478,36 @@ pub async fn rdp_native_launch(
         let ssh_conns_proxy = Arc::clone(&ssh_conns);
         let app_proxy = app.clone();
         let host_proxy = host.clone();
+        // One connection at a time: while FreeRDP uses the tunnel no other local process can ride it. Not only the
+        // first one, because FreeRDP reconnects to the same address one after another (security negotiation
+        // fallback, server redirection with a routing token, +auto-reconnect).
         let proxy_task = tokio::spawn(async move {
             while let Ok((mut local_stream, _)) = listener.accept().await {
                 let _ = local_stream.set_nodelay(true);
-                let app_conn = app_proxy.clone();
-                let jid_conn = jid.clone();
-                let host_conn = host_proxy.clone();
-                let conns_conn = Arc::clone(&ssh_conns_proxy);
-                tokio::spawn(async move {
-                    let ssh_state = app_conn.state::<SshState>();
-                    let Ok((mut remote_stream, conn_id)) = ssh::open_direct_tcpip_via_jump(
-                        &app_conn, &ssh_state, &jid_conn, &host_conn, port,
-                    )
-                    .await
-                    else {
-                        return;
-                    };
-                    conns_conn
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .push(conn_id.clone());
-                    let _ =
-                        tokio::io::copy_bidirectional(&mut local_stream, &mut remote_stream).await;
-                    let _ = ssh::ssh_disconnect(app_conn.clone(), conn_id.clone()).await;
-                    conns_conn
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .retain(|id| id != &conn_id);
-                });
+                let ssh_state = app_proxy.state::<SshState>();
+                let Ok((mut remote_stream, conn_id)) = ssh::open_direct_tcpip_via_jump(
+                    &app_proxy,
+                    &ssh_state,
+                    &jid,
+                    &host_proxy,
+                    port,
+                )
+                .await
+                else {
+                    continue;
+                };
+                ssh_conns_proxy
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(conn_id.clone());
+                let _ = tokio::io::copy_bidirectional(&mut local_stream, &mut remote_stream).await;
+                let _ = ssh::ssh_disconnect(app_proxy.clone(), conn_id.clone()).await;
+                ssh_conns_proxy
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .retain(|id| id != &conn_id);
+            }
+        });
         (
             "127.0.0.1".to_string(),
             local_port,
