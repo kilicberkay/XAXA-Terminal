@@ -142,7 +142,15 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev xvfb socat
+          sudo apt-get install -y --no-install-recommends build-essential lld pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev xvfb socat
+          echo 'RUSTFLAGS=-C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
+
+      - name: Exclude Cargo dirs from Windows Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Add-MpPreference -ExclusionPath "$PWD\src-tauri\target" -ErrorAction SilentlyContinue
+          if ($env:CARGO_HOME) { Add-MpPreference -ExclusionPath $env:CARGO_HOME -ErrorAction SilentlyContinue }
 
       - name: FreeRDP 3 and FFmpeg
         if: matrix.os == 'ubuntu-24.04'
@@ -168,10 +176,17 @@ jobs:
         working-directory: src-tauri
         run: cargo clippy --all-targets -- -D warnings
 
-      # Unit tests (PTY, file system and shell detection included) run on every OS
+      # Unit tests (PTY, file system and shell detection included) run on every OS.
+      # On PRs, ubuntu-24.04 focuses on FreeRDP 3 (rdp tests) since ubuntu-22.04 already runs the full Linux suite.
       - name: cargo test
         working-directory: src-tauri
-        run: cargo test --lib
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ matrix.os }}" = "ubuntu-24.04" ]; then
+            cargo test --lib rdp
+          else
+            cargo test --lib
+          fi
+        shell: bash
 
       # End-to-end tests with the in-process SSH test server (Windows)
       - name: cargo test (e2e, in-process server)

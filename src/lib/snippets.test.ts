@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { fillSnippet, mergeSnippets, NAME_MAX, parseSnippets, rankSnippetsForProfile, snippetError, snippetVars } from "./snippets";
 

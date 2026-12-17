@@ -105,7 +105,7 @@ opt-level = 2
 # Release: "s" for size; encryption/SSH crypto crates stay at 3 for speed (Argon2, decryption, SSH traffic).
 [profile.release]
 codegen-units = 1
-lto = true
+lto = "thin"
 opt-level = "s"
 panic = "abort"
 strip = true
