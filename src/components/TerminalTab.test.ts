@@ -687,7 +687,7 @@ describe("TerminalTab — accessibility", () => {
     expect(b.getAttribute("aria-pressed")).toBe("true");
     expect(tab.sidePanel).toBe(true);
     expect(localStorage.getItem("xaxa.sideDual")).toBe("1");
-    expect(screen.getByRole("region", { name: "Local files" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "Local files" })).toBeTruthy(); // the file manager is lazy-loaded
   });
 
   it("closing the record menu with Esc returns focus to its button", async () => {

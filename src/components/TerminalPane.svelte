@@ -1815,9 +1815,10 @@
     // Focus is not stolen while a dialog (settings, profile, command palette) is open
     if (document.querySelector("dialog[open]")) return;
     const active = document.activeElement;
-    // Text fields outside the pane (e.g. the sidebar search) and tab bar buttons during arrow navigation keep their focus
+    // Text fields outside the pane (e.g. the sidebar search) and tab bar buttons during arrow navigation keep their focus;
+    // another pane's xterm input textarea does not count, or typing would keep going to the previously focused pane
     if (active instanceof HTMLElement && !root?.contains(active)) {
-      if (active.closest("input, textarea, select, [contenteditable]")) return;
+      if (active.closest("input, textarea, select, [contenteditable]") && !active.closest(".xterm")) return;
       if (!seqChanged && active.closest("header")) return;
     }
     if (active instanceof HTMLElement && root?.contains(active) && !host?.contains(active)) {

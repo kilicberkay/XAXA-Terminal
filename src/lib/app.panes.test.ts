@@ -208,6 +208,23 @@ describe("panes", () => {
     expect(t.focusedPane).toBe(ids[1]);
   });
 
+  it("focusAdjacentPane: vertical moves stay in the column and skip empty cells", () => {
+    a.openLocal(null);
+    const t = tab();
+    a.setLayout(t, { cols: 2, rows: 2 });
+    a.closePane(t, t.panes[3].id);
+    expect(t.layout).toEqual({ cols: 2, rows: 2 }); // three panes, the bottom-right cell is empty
+    const [topLeft, topRight, bottomLeft] = t.panes.map((p) => p.id);
+    t.focusedPane = topRight;
+    a.focusAdjacentPane(t, 1, true);
+    expect(t.focusedPane).toBe(topRight); // nothing below it
+    t.focusedPane = topLeft;
+    a.focusAdjacentPane(t, -1, true);
+    expect(t.focusedPane).toBe(bottomLeft); // wraps within the column
+    a.focusAdjacentPane(t, 1, true);
+    expect(t.focusedPane).toBe(topLeft);
+  });
+
   it("splitPane: no effect for SFTP/forwards; a disconnected SSH can't be split", async () => {
     a.openForwards();
     a.splitPane(tab());

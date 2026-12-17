@@ -276,6 +276,19 @@ describe("saved workspaces", () => {
     a.deleteWorkspace(ws2.id);
   });
 
+  it("a workspace saved in another window is picked up, so a delete from here keeps it", () => {
+    a.openLocal(null);
+    const mine = a.saveWorkspace("Mine")!.ws;
+    const KEY = "xaxa.workspaces.v1";
+    const theirs = { id: "ws-other", name: "Theirs", savedAt: 1, session: { tabs: [{ kind: "local", shell: null, panes: 1 }], active: 0 } };
+    const value = JSON.stringify([theirs, ...JSON.parse(localStorage.getItem(KEY)!)]);
+    localStorage.setItem(KEY, value);
+    dispatchEvent(new StorageEvent("storage", { key: KEY, newValue: value }));
+    expect(a.workspaces.map((w) => w.name)).toEqual(["Theirs", "Mine"]);
+    a.deleteWorkspace(mine.id);
+    expect(JSON.parse(localStorage.getItem(KEY)!).map((w: { name: string }) => w.name)).toEqual(["Theirs"]);
+  });
+
   it("a FreeRDP tab that opens no tab does not write its saved state into the previous tab", async () => {
     a.app.vault = "unlocked";
     const rdp = prof("r", { name: "Desk", protocol: "rdp", host: "192.0.2.30", port: 3389 });

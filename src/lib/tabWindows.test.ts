@@ -69,6 +69,13 @@ describe("move rules", () => {
     expect(a.moveBlocker(one)).toBe("tabs.moveBusy");
     one.connecting = false;
 
+    // A shell still starting: the sender's late open result would close the session the receiver shows
+    a.openLocal(null);
+    const starting = a.app.tabs.at(-1)!;
+    expect(a.moveBlocker(starting)).toBe("tabs.moveBusy");
+    starting.panes[0].exited = true;
+    expect(a.moveBlocker(starting)).toBeNull();
+
     // Two tabs with panes on the same SSH connection: moving one would split the connection's state
     const two = localTab("t2");
     for (const p of [one.panes[0], two.panes[0]]) p.source = { kind: "ssh", connId: "c1", profileId: "p1", title: "web" };

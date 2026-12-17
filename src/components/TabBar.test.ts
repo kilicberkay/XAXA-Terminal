@@ -24,7 +24,7 @@ import TabBar from "./TabBar.svelte";
 const pane = (o: Partial<Pane> = {}): Pane => ({
   id: `pane-${Math.random()}`,
   key: 0,
-  termId: null,
+  termId: "term-1", // a running shell (a starting one blocks moving the tab)
   exited: false,
   exitCode: null,
   joined: false,
@@ -388,6 +388,27 @@ describe("TabBar — tab menu", () => {
     await fireEvent.click(screen.getByRole("menuitem", { name: "Close other tabs" }));
     await tick();
     expect(tabTitles()).toEqual(["web-1"]);
+  });
+
+  it("context menu: bulk close leaves pinned tabs open", async () => {
+    app.tabs[0].pinned = true;
+    render(TabBar);
+    await fireEvent.contextMenu(tabButton("web-1"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Close other tabs" }));
+    await tick();
+    expect(tabTitles()).toEqual(["bash", "web-1"]);
+    await fireEvent.contextMenu(tabButton("web-1"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
+    await tick();
+    expect(tabTitles()).toEqual(["bash"]);
+    // Nothing left that a bulk close would take
+    app.tabs.push(tab({ id: "t4", kind: "local", title: "zsh", pinned: true }));
+    app.order.push("t4");
+    await tick();
+    await fireEvent.contextMenu(tabButton("bash"));
+    expect(labels()).not.toContain("Close other tabs");
+    expect(labels()).not.toContain("Close tabs to the right");
+    expect(labels()).not.toContain("Close all tabs");
   });
 
   it("Move to new window: offered for terminal tabs only; a tab sharing its connection stays and says why", async () => {

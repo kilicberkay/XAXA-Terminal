@@ -1232,7 +1232,7 @@ export interface StrandedEditor {
 }
 export const strandedEditors: StrandedEditor[] = [];
 
-const tabConns = (t: Tab): (string | null)[] => [t.connId, ...t.panes.map(paneConn)];
+export const tabConns = (t: Tab): (string | null)[] => [t.connId, ...t.panes.map(paneConn)];
 
 /** Connections that close with these tabs and panes (nothing else uses them; see releaseConn) */
 function connsClosedWith(tabs: Tab[], panes: Pane[] = []): Set<string> {
@@ -1424,18 +1424,22 @@ export function closeTab(id: string, remember = true): void {
   for (const c of new Set([tab.connId, ...tab.panes.map(paneConn)])) if (c) releaseConn(c);
 }
 
+/** Bulk close leaves pinned tabs open */
+const unpinnedIds = (ids: string[]): string[] => ids.filter((id) => !app.tabs.find((t) => t.id === id)?.pinned);
+
 export function closeOtherTabs(id: string): void {
-  for (const other of app.order.filter((x) => x !== id)) closeTab(other);
+  for (const other of unpinnedIds(app.order.filter((x) => x !== id))) closeTab(other);
 }
 
-/** Closes the following tabs (to the right in left-to-right languages) */
+/** Closes the following unpinned tabs (to the right in left-to-right languages) */
 export function closeTabsAfter(id: string): void {
   const i = app.order.indexOf(id);
-  if (i >= 0) for (const other of app.order.slice(i + 1)) closeTab(other);
+  if (i >= 0) for (const other of unpinnedIds(app.order.slice(i + 1))) closeTab(other);
 }
 
-export function closeAllTabs(): void {
-  for (const id of [...app.order]) closeTab(id);
+/** Closes every tab; `keepPinned` (the "Close all" menu item) leaves pinned tabs, closing the window does not */
+export function closeAllTabs(keepPinned = false): void {
+  for (const id of keepPinned ? unpinnedIds(app.order) : [...app.order]) closeTab(id);
 }
 
 // ---- Moving tabs between windows ----
@@ -1457,7 +1461,7 @@ export type Scrollback = Record<string, string>;
 
 /**
  * Why the tab cannot move with its live sessions (an i18n key), or null. A connection shared with another tab, a connection
- * being set up or reconnected, or transfers and edits on it would split one connection's state over two windows.
+ * being set up or reconnected, a shell still starting, or transfers and edits on it would split one connection's state over two windows.
  */
 export function moveBlocker(tab: Tab): string | null {
   if (!hasTerminal(tab.kind) && tab.kind !== "rdp" && tab.kind !== "vnc") return "tabs.moveUnsupported";
@@ -1466,6 +1470,8 @@ export function moveBlocker(tab: Tab): string | null {
   if ([...conns].some((c) => !alone.has(c))) return "tabs.moveShared";
   if (tab.connecting || tab.reconnect || tab.panes.some((p) => p.connecting) || [...conns].some((c) => paneReconnecting.has(c)))
     return "tabs.moveBusy";
+  // A shell still starting: its open result would arrive in this window and close the session the receiver shows
+  if (hasTerminal(tab.kind) && tab.panes.some((p) => !p.termId && !p.exited)) return "tabs.moveBusy";
   return pendingWork(conns) ? "tabs.moveBusy" : null;
 }
 
@@ -2326,14 +2332,24 @@ export function revealPane(tab: Tab, pane: Pane): void {
   if (pane.unread) pane.unread = false;
   app.focusSeq++;
 }
-/** vertical: one row up/down in the grid (skips by the column count); in the main-pane layout it walks in order */
+/**
+ * vertical: one row up/down within the grid column (wrapping, skipping empty cells); in the main-pane layout it walks in order.
+ * Panes fill the grid row by row.
+ */
 export function focusAdjacentPane(tab: Tab, delta: number, vertical = false): void {
   if (tab.zoomed) return;
   const n = visibleCount(tab);
   if (n <= 1) return;
-  const step = vertical && !tab.layout.main ? delta * tab.layout.cols : delta;
   const i = tab.panes.findIndex((p) => p.id === tab.focusedPane);
-  const next = i < 0 ? 0 : (((i + step) % n) + n) % n;
+  let next = i < 0 ? 0 : (((i + delta) % n) + n) % n;
+  if (i >= 0 && vertical && !tab.layout.main) {
+    const cells = tab.layout.cols * tab.layout.rows;
+    next = i;
+    for (let k = 0; k < tab.layout.rows; k++) {
+      next = (next + delta * tab.layout.cols + cells) % cells;
+      if (next < n) break;
+    }
+  }
   tab.focusedPane = tab.panes[next].id;
   if (tab.panes[next].unread) tab.panes[next].unread = false;
   syncTitle(tab);
@@ -4182,6 +4198,8 @@ interface SavedTab {
   resume?: ("claude-code" | null)[];
   /** Per-pane muted flags (in order; stored only when at least one pane is muted) */
   muted?: boolean[];
+  /** Pinned to the front of the tab bar (stored only when pinned) */
+  pinned?: boolean;
 }
 type SavedSource = { kind: "local"; shell: string | null } | { kind: "ssh" | "telnet"; profileId: string };
 
@@ -4237,6 +4255,7 @@ function snapshot(panes?: string[][]): SavedSession {
       ...(cwds.some((c) => c) ? { cwds } : {}),
       ...(resume.some((r) => r) ? { resume } : {}),
       ...(t.panes.some((p) => p.muted) ? { muted: t.panes.map((p) => !!p.muted) } : {}),
+      ...(t.pinned ? { pinned: true } : {}),
     });
   }
   return out;
@@ -4470,6 +4489,7 @@ async function openSavedTabs(
     if (typeof s.color === "string" && Object.hasOwn(COLOR_CLASS, s.color)) tab.color = s.color;
     if (typeof s.sidePanel === "boolean") tab.sidePanel = s.sidePanel;
     if (typeof s.title === "string") renameTab(tab.id, s.title.slice(0, 200));
+    if (s.pinned === true && !tab.pinned) toggleTabPin(tab.id); // to the end of the pinned group, like adoptTab
     if (i === saved.active) activeId = tab.id;
     await pending;
     let lockedMid = false;
@@ -4553,6 +4573,11 @@ export const workspaces = $state<SavedWorkspace[]>(loadWorkspaces());
 function persistWorkspaces(): void {
   writeStore(WORKSPACES_KEY, JSON.stringify(workspaces));
 }
+
+// Another window (a tab window's palette) changed the list: reload, so a write from here does not drop its entries
+addEventListener("storage", (e) => {
+  if (e.key === null || e.key === WORKSPACES_KEY) workspaces.splice(0, workspaces.length, ...loadWorkspaces());
+});
 
 /**
  * Saves the current open tabs and split-pane layouts as a new workspace. A taken name gets a number ("bash (2)").

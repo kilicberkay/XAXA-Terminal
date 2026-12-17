@@ -419,6 +419,24 @@ describe("tabs", () => {
     expect(a.app.tabs.map(t => t.id)).toEqual([x, z, w]);
   });
 
+  it("bulk close keeps pinned tabs; closing the whole window does not", () => {
+    for (let i = 0; i < 5; i++) a.openLocal(null);
+    const [v, w, x, y, z] = a.app.order;
+    a.toggleTabPin(x);
+    a.toggleTabPin(y);
+    expect(a.app.order).toEqual([x, y, v, w, z]);
+    a.closeTabsAfter(x);
+    expect(a.app.order).toEqual([x, y]);
+    a.openLocal(null);
+    const u = a.app.order.at(-1)!;
+    a.closeOtherTabs(u);
+    expect(a.app.order).toEqual([x, y, u]);
+    a.closeAllTabs(true);
+    expect(a.app.order).toEqual([x, y]);
+    a.closeAllTabs();
+    expect(a.app.order).toEqual([]);
+  });
+
   it("başka pencereden gelen sabit sekmeyi sabit grubun sonuna ekler", async () => {
     for (let i = 0; i < 3; i++) a.openLocal(null);
     const [x, y, z] = a.app.order;

@@ -1970,6 +1970,19 @@ describe("TerminalPane — focus protection and unmount cleanup", () => {
     expect(term.focusCount).toBe(before + 1);
   });
 
+  it("a newly focused pane takes keyboard focus from another pane's terminal", async () => {
+    const { tab, pane, term } = await mountLocal();
+    splitPane(tab);
+    render(TerminalPane, { tab, pane: tab.panes[1] });
+    await flush();
+    const other = terms.at(-1)!;
+    expect(other).not.toBe(term);
+    expect(document.activeElement).toBe(other.textarea);
+    tab.focusedPane = pane.id;
+    await flush();
+    expect(document.activeElement).toBe(term.textarea);
+  });
+
   it("does not launch a local shell if the pane closes during hostname lookup", async () => {
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => { finish = resolve; });

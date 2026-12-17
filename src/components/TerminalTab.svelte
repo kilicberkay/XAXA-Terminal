@@ -230,7 +230,8 @@
 </script>
 
 <div class="flex h-full flex-col">
-  <div class="toolbar">
+  <!-- Wraps in a narrow window instead of pushing split/layout buttons off-edge; one line looks as before -->
+  <div class="toolbar h-auto min-h-9 flex-wrap py-0.5">
     {#if hasRemote}
       <button
         type="button"
