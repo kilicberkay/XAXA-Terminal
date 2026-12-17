@@ -371,6 +371,23 @@ describe("DesktopCanvasRenderer", () => {
       expect(gl.drawArrays).toHaveBeenCalledTimes(2);
     });
 
+    it("clips copies to the desktop so the staging texture never exceeds it", () => {
+      const gl = createMockWebGL2();
+      const { canvas } = createMockCanvas(gl);
+      const renderer = new DesktopCanvasRenderer(canvas);
+      renderer.resize(800, 600);
+      gl.texImage2D.mockClear();
+
+      renderer.copyRect(0, 0, 1, 1, 16384, 16384);
+      expect(gl.texImage2D).toHaveBeenCalledWith(gl.TEXTURE_2D, 0, gl.RGBA, 799, 599, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      expect(gl.copyTexSubImage2D).toHaveBeenLastCalledWith(gl.TEXTURE_2D, 0, 0, 0, 0, 0, 799, 599);
+
+      gl.copyTexSubImage2D.mockClear();
+      renderer.copyRect(900, 0, 0, 0, 10, 10);
+      renderer.copyRect(-1, 0, 0, 0, 10, 10);
+      expect(gl.copyTexSubImage2D).not.toHaveBeenCalled();
+    });
+
     it("copies a rectangle via framebuffer + copyTexSubImage2D and schedules present", () => {
       const gl = createMockWebGL2();
       const { canvas } = createMockCanvas(gl);

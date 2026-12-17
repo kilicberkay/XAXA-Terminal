@@ -557,7 +557,10 @@ export class DesktopCanvasRenderer {
   }
 
   copyRect(srcX: number, srcY: number, dstX: number, dstY: number, w: number, h: number): void {
-    if (this.disposed || w <= 0 || h <= 0) return;
+    // Clip to the desktop so a bogus size cannot allocate a huge staging texture.
+    w = Math.min(w, this.width - Math.max(srcX, dstX));
+    h = Math.min(h, this.height - Math.max(srcY, dstY));
+    if (this.disposed || srcX < 0 || srcY < 0 || dstX < 0 || dstY < 0 || w <= 0 || h <= 0) return;
 
     if (this.gl && this.texture) {
       const gl = this.gl;
