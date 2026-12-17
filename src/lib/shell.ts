@@ -125,8 +125,8 @@ export function extractRemotePath(selection: string, cwd: string | null): string
   if (!s || /[\r\n\x00-\x1f\x7f]/.test(s) || s.length > 512) return null;
   // Strip matching or stray outer quotes / brackets
   s = s.replace(/^['"`(<[]+/, "").replace(/['"`>),;\]]+$/, "");
-  // Strip trailing :line or :line:col (e.g. /var/log/app.log:42:5)
-  s = s.replace(/:\d+(?::\d+)?$/, "");
+  // Strip trailing :line or :line:col (e.g. /var/log/app.log:42:5 or '/var/log/app.log':42:5)
+  s = s.replace(/:\d+(?::\d+)?$/, "").replace(/['"`>),;\]]+$/, "");
   if (!s || /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) return null; // ignore URLs
   if (/[*?<>|&;$`\\]/.test(s)) return null;
 

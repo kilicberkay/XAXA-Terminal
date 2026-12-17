@@ -55,7 +55,7 @@ import { dropConnTransfers, holdTransfers, pauseConnTransfers, pendingTransfers,
 import { externalEdits } from "./externalEdits.svelte";
 import { commitSettingsChange, flushHistory, historyLocked, historyVaultOpened, record, recordSnippetChanges, resetHistory } from "./history.svelte";
 import { resetVersions, versionsLocked, versionsVaultOpened } from "./versions.svelte";
-import { clipboardLocked, flushClipboard } from "./clipboard.svelte";
+import { clearPendingSecrets, clipboardLocked, flushClipboard } from "./clipboard.svelte";
 import { bracketHost, formatProfileTarget, isFileProtocol, parseQuickConnectUri } from "./protocols";
 import { guessRdpKeyboardLayout } from "./rdpScancodes";
 import { applyReport, idleRecords, recordsAgent, type AgentState, type PaneAgent, type StatusRecords, type StatusReport } from "./agentStatus";
@@ -478,7 +478,7 @@ export async function reloadVaultData(): Promise<void> {
 export async function settleBeforeLock(): Promise<void> {
   await Promise.all([...beforeLock].map((f) => f()));
   await saveScrollback().catch((e) => toast(errorText(e), "error"));
-  await Promise.all([flushHistory(), flushClipboard()]);
+  await Promise.all([flushHistory(), flushClipboard(), clearPendingSecrets()]);
 }
 
 export function lockVault(): void {
@@ -1369,7 +1369,7 @@ export async function requestQuit(): Promise<void> {
     await saveScrollback();
     flushSession(); // the debounced save may not have run yet
     commitSettingsChange();
-    await Promise.all([flushHistory(), flushClipboard()]);
+    await Promise.all([flushHistory(), flushClipboard(), clearPendingSecrets()]);
     await api.appQuit();
   } catch (e) {
     toast(errorText(e), "error");

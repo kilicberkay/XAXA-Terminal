@@ -202,7 +202,8 @@ export function parseQuickConnectUri(input: string): QuickConnectTarget | null {
 
   const schemeMatch = URI_SCHEME.exec(s);
   if (schemeMatch) {
-    const mapped = URI_PROTOCOLS[schemeMatch[1].toLowerCase()];
+    const scheme = schemeMatch[1].toLowerCase();
+    const mapped = Object.hasOwn(URI_PROTOCOLS, scheme) ? URI_PROTOCOLS[scheme] : undefined;
     if (!mapped) return null;
     const rest = s.slice(schemeMatch[0].length);
     if (!rest || /\s/.test(rest)) return null;

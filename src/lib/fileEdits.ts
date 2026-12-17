@@ -30,8 +30,17 @@ const firstBefore = new Map<string, string>();
 let queue: Promise<void> = Promise.resolve();
 
 const baseName = (path: string): string => path.slice(path.lastIndexOf("/") + 1) || path;
-/** `user@host:/path` from a `user@host:port` label */
-export const fileTarget = (host: string, path: string): string => `${host.replace(/:\d+$/, "")}:${path}`;
+function stripPort(host: string): string {
+  const at = host.lastIndexOf("@");
+  const user = at >= 0 ? host.slice(0, at + 1) : "";
+  const addr = at >= 0 ? host.slice(at + 1) : host;
+  if (addr.startsWith("[")) return `${user}${addr.replace(/:\d+$/, "")}`;
+  const first = addr.indexOf(":");
+  if (first >= 0 && addr.indexOf(":", first + 1) === -1) return `${user}${addr.replace(/:\d+$/, "")}`;
+  return host;
+}
+/** `user@host:/path` from a `user@host:port` label (preserves unbracketed IPv6 literals) */
+export const fileTarget = (host: string, path: string): string => `${stripPort(host)}:${path}`;
 const format = (raw: string) => ({ eol: eolKind(raw), bom: raw.charCodeAt(0) === 0xfeff });
 
 function enter(sessionId: string, host: string, path: string, extra: Pick<HistoryEvent, "restore" | "tooLarge">): void {

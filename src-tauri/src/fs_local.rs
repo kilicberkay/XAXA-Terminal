@@ -509,7 +509,17 @@ fn write_atomic(
     let dir = path.parent().ok_or_else(invalid)?;
     let name = path.file_name().ok_or_else(invalid)?.to_string_lossy();
     let tmp = dir.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
-    let result = std::fs::File::create_new(&tmp)
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    // Create the staging file owner-only on Unix before writing bytes so edits to 0600 files (e.g. ~/.ssh/config, .env)
+    // are never briefly world-readable in the temp file; existing permissions are restored below before rename.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let result = opts
+        .open(&tmp)
         .and_then(|mut f| {
             f.write_all(bytes)?;
             if let Some(perms) = perms {

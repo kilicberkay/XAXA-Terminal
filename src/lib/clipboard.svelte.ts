@@ -25,7 +25,7 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let flushing: Promise<void> = Promise.resolve();
 const encoder = new TextEncoder();
 
-const PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+const PRIVATE_KEY = /(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|^[ \t]*PuTTY-User-Key-File-\d+:)/m;
 const TOKEN =
   /(?:^|[^A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|xox[a-z]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}|sk-[A-Za-z0-9_-]{20,})/;
 const JWT = /(?:^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/;
@@ -77,6 +77,11 @@ function addTo(list: ClipEntry[], e: ClipEntry): ClipEntry[] {
 }
 const withQueued = (list: ClipEntry[]): ClipEntry[] => queue.reduce(addTo, list);
 
+function capUnpinned(list: ClipEntry[]): ClipEntry[] {
+  let unpinned = 0;
+  return list.filter((x) => x.pinned || ++unpinned <= MAX_QUEUE);
+}
+
 /** Records copied or pasted text; does nothing while locked, when turned off, or for empty, large or secret-looking text */
 export function recordClip(text: string, source: ClipSource, target?: string): void {
   // The size first: the secret checks scan the whole text
@@ -87,7 +92,7 @@ export function recordClip(text: string, source: ClipSource, target?: string): v
   queue.push(e);
   // A new array, not a splice: a write in flight must not drop entries it did not send
   if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
-  if (clips.loaded) clips.entries = addTo(clips.entries, e);
+  if (clips.loaded) clips.entries = capUnpinned(addTo(clips.entries, e));
   if (timer) clearTimeout(timer);
   // A full batch is written at once, so a steady stream (OSC 52 from a remote program) cannot keep postponing it
   if (queue.length >= BATCH) void flushClipboard();
@@ -149,6 +154,31 @@ export async function editClipboard(edit: ClipEdit): Promise<void> {
   clips.entries = withQueued(all);
 }
 
+/** Pending TOTP auto-clear timers: cleared early if the vault locks before TOTP_CLEAR_MS elapses */
+const pendingSecrets = new Map<ReturnType<typeof setTimeout>, string>();
+
+async function clearClipboardIfMatches(targets: readonly string[]): Promise<void> {
+  if (!targets.length) return;
+  const now = await readClipboard();
+  if (now === null) return;
+  const trimmed = now.replace(/\r?\n$/, "");
+  if (!targets.includes(trimmed)) return;
+  try {
+    await navigator.clipboard.writeText("");
+  } catch {
+    await api.desktopClipboardWrite("").catch(() => {});
+  }
+}
+
+/** Flushes pending one-time secret clears before the vault locks (while desktop clipboard IPC is still permitted) */
+export async function clearPendingSecrets(): Promise<void> {
+  if (!pendingSecrets.size) return;
+  const targets = [...pendingSecrets.values()];
+  for (const t of pendingSecrets.keys()) clearTimeout(t);
+  pendingSecrets.clear();
+  await clearClipboardIfMatches(targets);
+}
+
 /** Lock or vault reset: nothing stays in memory, entries not written yet are dropped */
 export function clipboardLocked(): void {
   if (timer) clearTimeout(timer);
@@ -156,6 +186,18 @@ export function clipboardLocked(): void {
   queue = [];
   clips.entries = [];
   clips.loaded = false;
+  if (pendingSecrets.size) {
+    const targets = [...pendingSecrets.values()];
+    for (const t of pendingSecrets.keys()) clearTimeout(t);
+    pendingSecrets.clear();
+    // Backend clipboard IPC is blocked once locked: fall back to the WebView clipboard API if available
+    void navigator.clipboard
+      ?.readText?.()
+      .then((now) => {
+        if (targets.includes(now.replace(/\r?\n$/, ""))) return navigator.clipboard.writeText("");
+      })
+      .catch(() => {});
+  }
 }
 
 /** Reads the OS clipboard without a permission prompt; null when it cannot be read */
@@ -172,17 +214,11 @@ async function readClipboard(): Promise<string | null> {
  * since stays. If the clipboard cannot be read, it is left alone.
  */
 export function clearClipboardLater(text: string): void {
-  setTimeout(() => {
-    void readClipboard().then(async (now) => {
-      // Some readers add a line break (PowerShell's Get-Clipboard)
-      if (now === null || now.replace(/\r?\n$/, "") !== text) return;
-      try {
-        await navigator.clipboard.writeText("");
-      } catch {
-        await api.desktopClipboardWrite("").catch(() => {});
-      }
-    });
+  const handle = setTimeout(() => {
+    pendingSecrets.delete(handle);
+    void clearClipboardIfMatches([text]);
   }, TOTP_CLEAR_MS);
+  pendingSecrets.set(handle, text);
 }
 
 toastHooks.onCopy = recordClip;

@@ -79,9 +79,10 @@ pub(crate) fn remove_known_host(text: &str, host: &str, fingerprint: &str) -> Cm
             let kept: Vec<&str> = all
                 .iter()
                 .copied()
-                .filter(|n| n.is_empty() || shown_host(n) != host)
+                .filter(|n| !n.is_empty() && shown_host(n) != host)
                 .collect();
-            if fp == fingerprint && kept.len() < all.len() {
+            let matched = all.iter().any(|n| !n.is_empty() && shown_host(n) == host);
+            if fp == fingerprint && matched {
                 removed = true;
                 if !kept.is_empty() {
                     // the name field is the first field of the line after leading whitespace; the rest (key, comment) is kept as is
