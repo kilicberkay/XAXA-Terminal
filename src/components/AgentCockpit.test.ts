@@ -180,4 +180,51 @@ describe("AgentCockpit", () => {
     await fireEvent.click(screen.getByRole("button", { name: /Working 1/ }));
     expect(within(listbox).getAllByRole("option")).toHaveLength(2);
   });
+  it("keeps the selection on the same pane when rows re-sort", async () => {
+    const p1 = makePane("p1", { agent: { app: "claude-code", state: "blocked", since: Date.now() - 10_000, source: "osc7501" } });
+    const p2 = makePane("p2", { agent: { app: "codex", state: "working", since: Date.now() - 5_000, source: "osc7501" } });
+    setTabs(makeTab("t1", "a", [p1]), makeTab("t2", "b", [p2]));
+    render(AgentCockpit);
+    const listbox = screen.getByRole("listbox", { name: "Agent Cockpit" });
+    await fireEvent.keyDown(listbox, { key: "j" });
+    // p1 finishes and drops below p2; the selection must stay on p2
+    app.tabs[0].panes[0].agent = { app: "claude-code", state: "done", since: Date.now(), source: "osc7501" };
+    flushSync();
+    const options = within(listbox).getAllByRole("option");
+    expect(options[0].textContent).toContain("Codex");
+    expect(options[0].getAttribute("aria-selected")).toBe("true");
+    await fireEvent.keyDown(listbox, { key: "Enter" });
+    expect(jumpToPane).toHaveBeenCalledWith(app.tabs[1], app.tabs[1].panes[0], true);
+  });
+
+  it("keeps the filter chips while a filter is active so it can be cleared with one agent left", async () => {
+    const p1 = makePane("p1", { agent: { app: "claude-code", state: "blocked", since: Date.now() - 10_000, source: "osc7501" } });
+    const p2 = makePane("p2", { agent: { app: "codex", state: "working", since: Date.now() - 5_000, source: "osc7501" } });
+    setTabs(makeTab("t1", "a", [p1]), makeTab("t2", "b", [p2]));
+    render(AgentCockpit);
+    const listbox = screen.getByRole("listbox", { name: "Agent Cockpit" });
+    await fireEvent.click(screen.getByRole("button", { name: /Working 1/ }));
+    app.tabs[1].panes[0].agent = undefined;
+    flushSync();
+    expect(within(listbox).queryAllByRole("option")).toHaveLength(0);
+    await fireEvent.click(screen.getByRole("button", { name: /Working 0/ }));
+    expect(within(listbox).getAllByRole("option")).toHaveLength(1);
+  });
+
+  it("ticks elapsed seconds every second while an agent is working", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(document, "hasFocus").mockReturnValue(true);
+      const p1 = makePane("p1", { agent: { app: "codex", state: "working", since: Date.now() - 5_000, source: "osc7501" } });
+      setTabs(makeTab("t1", "a", [p1]));
+      render(AgentCockpit);
+      const option = screen.getByRole("option");
+      expect(option.textContent).toContain("5s");
+      vi.advanceTimersByTime(1_000);
+      flushSync();
+      expect(option.textContent).toContain("6s");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

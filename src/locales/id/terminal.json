@@ -45,6 +45,7 @@
   "terminal.enableFollowTitle": "Mengetikkan perintah satu baris ke terminal ini yang menambahkan pelaporan folder (OSC 7) ke shell",
   "terminal.enableFollow": "Aktifkan pengikutan",
   "terminal.cwdFallback": "{error}: {path}. Dibuka di folder home sebagai gantinya.",
+  "terminal.cwdFallbackNoCommand": "{error}: {path}. Dibuka di folder home sebagai gantinya; perintah tidak dijalankan.",
   "terminal.saveSession": "Simpan sesi ini",
   "terminal.dismissSaveOffer": "Tutup saran penyimpanan",
   "terminal.close": "Tutup",

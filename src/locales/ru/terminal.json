@@ -45,6 +45,7 @@
   "terminal.enableFollowTitle": "Вводит в этот терминал однострочную команду, добавляющую в оболочку передачу текущей папки (OSC 7)",
   "terminal.enableFollow": "Включить слежение",
   "terminal.cwdFallback": "{error}: {path}. Вместо этого открыто в домашней папке.",
+  "terminal.cwdFallbackNoCommand": "{error}: {path}. Вместо этого открыто в домашней папке; команда не выполнена.",
   "terminal.saveSession": "Сохранить этот сеанс",
   "terminal.dismissSaveOffer": "Скрыть предложение сохранить",
   "terminal.close": "Закрыть",

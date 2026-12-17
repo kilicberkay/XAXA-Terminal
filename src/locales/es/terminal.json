@@ -45,6 +45,7 @@
   "terminal.enableFollowTitle": "Escribe en este terminal un comando de una línea que añade al shell el informe de carpeta (OSC 7)",
   "terminal.enableFollow": "Activar seguimiento",
   "terminal.cwdFallback": "{error}: {path}. Se abrió en la carpeta personal en su lugar.",
+  "terminal.cwdFallbackNoCommand": "{error}: {path}. Se abrió en la carpeta personal en su lugar; el comando no se ejecutó.",
   "terminal.saveSession": "Guardar esta sesión",
   "terminal.dismissSaveOffer": "Descartar la sugerencia de guardado",
   "terminal.close": "Cerrar",

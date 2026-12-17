@@ -50,7 +50,7 @@ import { OSC7_HOOK } from "../lib/shell";
 import { isRtl, loadLocale } from "../lib/i18n.svelte";
 import { resetPorts } from "../lib/ports.svelte";
 import { forgetLocalCwd, missingFolders, resetHeads, resetProjectColors } from "../lib/projects.svelte";
-import { recentProjects, resetProjectPins } from "../lib/projectPins.svelte";
+import { recentProjects, recordRecentProject, resetProjectPins } from "../lib/projectPins.svelte";
 import { resetProjectRecipes } from "../lib/projectRecipes.svelte";
 import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
@@ -221,6 +221,16 @@ describe("Waiting for you", () => {
     expect(waitingBox().textContent).toContain("Waiting for you · 2");
     await fireEvent.click(within(waitingBox()).getByRole("button", { name: "+2 in other windows" }));
     expect(focusOtherWaitingWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it("status chips count only the agents this window can filter to; other windows keep their own line", async () => {
+    setTabs(tab("a", [agent("working")]));
+    otherWindows.set("tab-2", { live: true, work: 0, waiting: 1, working: 2 });
+    render(Sidebar);
+    const chip = (state: string) => document.querySelector<HTMLElement>(`[data-status-filter="${state}"]`)!;
+    expect(chip("blocked").textContent?.trim()).toBe("Waiting");
+    expect(chip("working").textContent?.replace(/\s+/g, " ").trim()).toBe("Working 1");
+    within(waitingBox()).getByRole("button", { name: "+1 in other windows" });
   });
 
   it("Space on a waiting agent row opens live peek without jumping, and Space again closes it", async () => {
@@ -639,6 +649,41 @@ describe("Projects as workspaces", () => {
     expect(plus("app").title).toBe("New terminal in app (Ctrl+Enter)");
     await fireEvent.keyDown(header("app"), { key: "Enter", ctrlKey: true });
     expect(app.tabs[0].panes.map((p) => p.localCwd)).toEqual(["/w/app", "/w/app"]);
+  });
+
+  it("Enter in the filter opens the first filtered row, not a waiting agent above the list", async () => {
+    await show(tab("tests", [agent("blocked", "claude-code")]), tab("lib", [pane({ localCwd: "/w/lib" })]));
+    const filter = document.getElementById("projects-filter") as HTMLInputElement;
+    await fireEvent.input(filter, { target: { value: "lib" } });
+    await fireEvent.keyDown(filter, { key: "Enter" });
+    expect(jumpToPane).toHaveBeenLastCalledWith(app.tabs[1], app.tabs[1].panes[0], false);
+    await fireEvent.keyDown(filter, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(header("lib"));
+  });
+
+  it("Save layout as recipe saves the whole project while a filter shows part of it", async () => {
+    const busy = pane({ localCwd: "/w/app", agent: { app: "claude", state: "working", since: 0, source: "osc7501" } });
+    await show(tab("app", [busy, pane({ localCwd: "/w/app" }), pane({ localCwd: "/w/app" })]));
+    await fireEvent.click(document.querySelector<HTMLButtonElement>('[data-status-filter="working"]')!);
+    await fireEvent.contextMenu(header("app"));
+    await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Save layout as recipe…" }));
+    await settle();
+    expect(screen.getByRole("dialog").textContent).toContain("(3 panes)");
+    await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  });
+
+  it("Clear in Recent shows without open terminals and, with a filter, removes only what it shows", async () => {
+    recordRecentProject({ path: "/w/api" });
+    recordRecentProject({ path: "/w/web" });
+    render(Sidebar);
+    await settle();
+    const filter = document.getElementById("projects-filter") as HTMLInputElement;
+    await fireEvent.input(filter, { target: { value: "web" } });
+    await fireEvent.click(document.querySelector<HTMLButtonElement>("[data-clear-recent]")!);
+    expect(recentProjects().map((p) => p.path)).toEqual(["/w/api"]);
+    await fireEvent.input(filter, { target: { value: "" } });
+    await fireEvent.click(document.querySelector<HTMLButtonElement>("[data-clear-recent]")!);
+    expect(recentProjects()).toEqual([]);
   });
 
   it("records a project as recent only once its shell started there", async () => {

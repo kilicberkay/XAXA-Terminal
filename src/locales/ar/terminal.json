@@ -50,6 +50,7 @@
   "terminal.enableFollowTitle": "يكتب في هذه الطرفية أمرًا من سطر واحد يضيف إلى الصَدَفة الإبلاغ عن المجلد (OSC 7)",
   "terminal.enableFollow": "تفعيل التتبع",
   "terminal.cwdFallback": "{error}: {path}. فُتحت في المجلد الرئيسي بدلاً من ذلك.",
+  "terminal.cwdFallbackNoCommand": "{error}: {path}. فُتحت في المجلد الرئيسي بدلاً من ذلك؛ لم يُنفَّذ الأمر.",
   "terminal.saveSession": "حفظ هذه الجلسة",
   "terminal.dismissSaveOffer": "تجاهل اقتراح الحفظ",
   "terminal.close": "إغلاق",

@@ -33,7 +33,6 @@
     movePaneToTab,
     openLocalIn,
     openTerminalIn,
-    otherAgentCounts,
     otherWaiting,
     otherWindows,
     paneLabel,
@@ -117,6 +116,8 @@
   let menu = $state<{ x: number; y: number; items: MenuItem[]; trigger: HTMLElement | null } | null>(null);
   let peek = $state<{ tab: Tab; pane: Pane; anchor: DOMRect | null; trigger: HTMLElement | null } | null>(null);
   let root = $state<HTMLElement>();
+  // The filtered list: the unfiltered Waiting for you rows above it also have data-row
+  let nav = $state<HTMLElement>();
   const tabs = $derived(app.order.map((id) => app.tabs.find((x) => x.id === id)).filter((x): x is Tab => !!x));
   // Live 1s ticker while any agent is working or waiting; 30s otherwise for "2 min ago"; refresh immediately on focus
   let now = $state(Date.now());
@@ -155,16 +156,8 @@
     { state: "error" as const, dot: "bg-danger-border" },
     { state: "done" as const, dot: "bg-success" },
   ];
-  const agentTotals = $derived.by(() => {
-    const local = countAgents(tabs);
-    const other = otherAgentCounts();
-    return {
-      working: local.working + other.working,
-      blocked: local.blocked + other.blocked,
-      error: local.error + other.error,
-      done: local.done + other.done,
-    };
-  });
+  // Only this window's agents: the filter can only show these rows (other windows' waiting agents have their own line)
+  const agentTotals = $derived(countAgents(tabs));
   const hasFilter = $derived(!!filter.trim() || statusFilter !== null);
 
   $effect(() => {
@@ -310,6 +303,12 @@
     return [...rows.values()];
   });
   const isEmptyState = $derived(grouped.projects.length === 0 && grouped.other.length === 0 && !windowProjects.length && !hasFilter);
+
+  /** With a filter only the entries it shows go; hidden ones are kept */
+  function clearRecent(): void {
+    if (!hasFilter) clearRecentProjects();
+    else for (const p of inactiveRecent) removeRecentProject(p.path, p.distro);
+  }
 
   function openInactiveProject(entry: PinnedProject): void {
     openLocalIn(resolveProjectShell(entry), entry.path);
@@ -505,7 +504,8 @@
       ...(!g.cwd && g.rows.length === 1 && canReportCwd(g.rows[0].tab, g.rows[0].pane)
         ? [{ label: t("sidebar.enableCwdReport"), icon: "locate", run: () => enableCwdReport(g.rows[0].tab, g.rows[0].pane) } satisfies MenuItem]
         : []),
-      ...recipeMenu(g),
+      // The recipe saves the whole project, not only the rows a filter shows
+      ...recipeMenu(whole(g)),
       ...gitMenu(g),
       ...(g.cwd
         ? [{ label: t("sidebar.closeProjectTerminals"), icon: "x", danger: true, sep: true, run: () => void closeTerminals(g) } satisfies MenuItem]
@@ -570,13 +570,13 @@
 
   function filterKey(e: KeyboardEvent & { currentTarget: HTMLInputElement }): void {
     if (e.key === "ArrowDown") {
-      const first = root?.querySelector<HTMLElement>("[data-header], [data-row], [data-inactive-project], [data-window-project]");
+      const first = nav?.querySelector<HTMLElement>("[data-header], [data-row], [data-inactive-project], [data-window-project]");
       if (first) {
         e.preventDefault();
         first.focus();
       }
     } else if (e.key === "Enter") {
-      const first = root?.querySelector<HTMLElement>("[data-header], [data-row], [data-inactive-project], [data-window-project]");
+      const first = nav?.querySelector<HTMLElement>("[data-header], [data-row], [data-inactive-project], [data-window-project]");
       if (first) {
         e.preventDefault();
         first.click();
@@ -1202,6 +1202,17 @@
   </div>
 {/snippet}
 
+{#snippet clearRecentButton()}
+  <button
+    type="button"
+    class="rounded px-1 text-[10px] font-normal text-muted hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
+    data-clear-recent
+    onclick={clearRecent}
+  >
+    {t("sidebar.clearRecent")}
+  </button>
+{/snippet}
+
 {#snippet inactiveRow(entry: PinnedProject, kind: "pinned" | "recent")}
   {@const distro = entry.distro ?? shellDistro(entry.shell ?? null)}
   {@const pinIdx = kind === "pinned" ? pinnedIndex(entry.path, distro) : -1}
@@ -1402,7 +1413,7 @@
       </div>
     {/if}
 
-    <nav aria-label={t("sidebar.tabList")}>
+    <nav bind:this={nav} aria-label={t("sidebar.tabList")}>
       {#if isEmptyState}
         <div class="flex flex-col gap-3 px-2 py-4" data-projects-empty>
           <div class="flex flex-col items-center gap-2 text-center">
@@ -1430,7 +1441,10 @@
 
           {#if inactiveRecent.length}
             <section aria-label={t("sidebar.recentProjects")}>
-              <h2 class="eyebrow mb-1 px-1.5 text-muted">{t("sidebar.recentProjects")}</h2>
+              <div class="mb-1 flex items-center gap-2 px-1.5 text-muted">
+                <h2 class="eyebrow flex-1">{t("sidebar.recentProjects")}</h2>
+                {@render clearRecentButton()}
+              </div>
               {#each inactiveRecent as entry (projectKey(entry.path, entry.distro ?? null))}
                 {@render inactiveRow(entry, "recent")}
               {/each}
@@ -1476,14 +1490,7 @@
           <div class="mb-0.5 mt-2 flex items-center gap-2 px-1.5 text-muted">
             <h2 class="eyebrow shrink-0">{t("sidebar.recentProjects")}</h2>
             <span class="h-px flex-1 bg-line" aria-hidden="true"></span>
-            <button
-              type="button"
-              class="rounded px-1 text-[10px] font-normal text-muted hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
-              data-clear-recent
-              onclick={() => clearRecentProjects()}
-            >
-              {t("sidebar.clearRecent")}
-            </button>
+            {@render clearRecentButton()}
           </div>
           {#each inactiveRecent as entry (projectKey(entry.path, entry.distro ?? null))}
             {@render inactiveRow(entry, "recent")}

@@ -1083,6 +1083,24 @@ describe("agent status (session only)", () => {
     expect(pane.agent?.state).toBe("done");
   });
 
+  it("a cleared result does not come back when the agent repeats its last report", async () => {
+    await unlock();
+    a.openLocal(null);
+    const pane = tab().panes[0];
+    const done = { id: "", state: "done" as const, app: "claude", msg: "Fixed the tests" };
+    a.applyStatusReport(pane, done);
+    pane.unread = true;
+    a.clearAgentStatus(pane);
+    expect(pane.agent).toBeNull();
+    a.applyStatusReport(pane, { ...done });
+    expect(pane.agent?.state).not.toBe("done");
+    expect(pane.unread).toBe(false);
+    // A stuck working status is dropped entirely
+    a.applyStatusReport(pane, report("working"));
+    a.clearAgentStatus(pane);
+    expect(pane.agent).toBeNull();
+  });
+
   it("focusNextAgent walks tabs in bar order and panes in order, wrapping; jump back toggles", async () => {
     await unlock();
     a.openLocal(null);
