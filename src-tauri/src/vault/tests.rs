@@ -1546,6 +1546,254 @@ fn moving_out_of_the_default_folder_leaves_no_copy_behind() {
     assert!(old.exists() && custom.join("vault.xaxa").exists());
 }
 
+fn ident(id: &str, username: &str) -> crate::profiles::Identity {
+    crate::profiles::Identity {
+        id: id.into(),
+        name: username.into(),
+        username: username.into(),
+        auth: AuthMethod::Password,
+        key_path: None,
+        cert_path: None,
+    }
+}
+
+#[test]
+fn sync_propagates_edits_and_deletions_between_devices() {
+    use crate::profiles::GroupDefaults;
+    let t = temp();
+    let mut a = vault_in(&t);
+    a.create(PW).unwrap();
+    let mut b = vault_in(&t);
+    b.unlock(PW).unwrap();
+    let (p, q) = (profile("P"), profile("Q"));
+    let id = "6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9a01";
+    let (l1, l2) = (
+        "web.example.com ssh-ed25519 AAAA1",
+        "web.example.com ssh-ed25519 AAAA2",
+    );
+    let pin = "ftp.example.com:21";
+    std::thread::sleep(Duration::from_millis(20));
+    a.update(|d| {
+        d.profiles.extend([p.clone(), q.clone()]);
+        d.secrets.insert(p.id.clone(), Secret("pw1".into()));
+        d.identities.push(ident(id, "ops"));
+        d.identity_secrets.insert(id.into(), Secret("ipw1".into()));
+        d.snippets = vec![snippet("s1", "uptime"), snippet("s2", "df -h")];
+        let g = GroupDefaults {
+            username: Some("ops".into()),
+            ..GroupDefaults::default()
+        };
+        d.group_defaults.insert("prod".into(), g);
+        d.known_hosts = format!("{l1}\n");
+        d.ftp_certs.insert(pin.into(), "aa".into());
+        Ok(())
+    })
+    .unwrap();
+    assert!(b.sync_from_disk().unwrap());
+
+    // Device A changes passwords and a snippet, deletes a profile, a snippet and group defaults, replaces a host key
+    // and a certificate pin
+    std::thread::sleep(Duration::from_millis(20));
+    a.update(|d| {
+        d.secrets.insert(p.id.clone(), Secret("pw2".into()));
+        d.identity_secrets.insert(id.into(), Secret("ipw2".into()));
+        d.snippets = vec![snippet("s1", "uptime -p")];
+        d.group_defaults.clear();
+        d.known_hosts = format!("{l2}\n");
+        d.ftp_certs.insert(pin.into(), "bb".into());
+        let i = d.profiles.iter().position(|x| x.id == q.id).unwrap();
+        d.trash.push(TrashedProfile {
+            profile: d.profiles.remove(i),
+            secret: None,
+            totp: None,
+            proxy_secret: None,
+            ssh_key: None,
+            deleted_at: now_ms(),
+        });
+        Ok(())
+    })
+    .unwrap();
+    // Device B writes next: it takes A's changes instead of writing its old copy back
+    add_snippet(&mut b, "b");
+    let mut c = vault_in(&t);
+    c.unlock(PW).unwrap();
+    for d in [b.data().unwrap(), c.data().unwrap()] {
+        assert_eq!(d.secrets[&p.id].0, "pw2");
+        assert_eq!(d.identity_secrets[id].0, "ipw2");
+        let snippets: Vec<_> = d
+            .snippets
+            .iter()
+            .map(|s| (s.id.as_str(), s.command.as_str()))
+            .collect();
+        assert_eq!(snippets, [("s1", "uptime -p"), ("b", "ls")]);
+        assert!(d.group_defaults.is_empty());
+        assert_eq!(d.known_hosts, format!("{l2}\n"));
+        assert_eq!(d.ftp_certs[pin], "bb");
+        let ids: Vec<_> = d.profiles.iter().map(|x| x.id.as_str()).collect();
+        assert_eq!(ids, [p.id.as_str()]);
+        assert_eq!(d.trash.len(), 1);
+    }
+
+    // Restored on B: it comes back on A, and leaves A's trash
+    std::thread::sleep(Duration::from_millis(20));
+    b.update(|d| {
+        let t = d.trash.pop().unwrap();
+        d.profiles.push(t.profile);
+        Ok(())
+    })
+    .unwrap();
+    assert!(a.sync_from_disk().unwrap());
+    let d = a.data().unwrap();
+    assert!(d.trash.is_empty());
+    assert!(d.profiles.iter().any(|x| x.id == q.id));
+}
+
+#[test]
+fn concurrent_changes_resolve_per_entry_by_time() {
+    let p = profile("P");
+    let id = "6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9a01";
+    let line = "web.example.com ssh-ed25519 AAAA1";
+    let mut base = Payload::empty();
+    let empty = Payload::empty();
+    base.profiles.push(p.clone());
+    base.secrets.insert(p.id.clone(), Secret("base".into()));
+    base.identities.push(ident(id, "ops"));
+    base.snippets.push(snippet("s1", "uptime"));
+    base.known_hosts = format!("{line}\n");
+    sync::stamp_changes(&empty, &mut base, 100);
+    let change = |at: u64, f: &dyn Fn(&mut Payload)| {
+        let mut d = base.clone();
+        f(&mut d);
+        sync::stamp_changes(&base, &mut d, at);
+        d
+    };
+    // Neither device saw the other's change
+    let a = change(200, &|d| {
+        d.secrets.insert(p.id.clone(), Secret("from-a".into()));
+        d.snippets[0].command = "uptime -p".into();
+        d.identities[0].username = "deploy".into();
+    });
+    let b = change(300, &|d| {
+        d.secrets.insert(p.id.clone(), Secret("from-b".into()));
+        d.snippets.clear();
+        d.known_hosts.clear();
+    });
+    let c = change(150, &|d| d.identities.clear());
+    for (mut x, y) in [(a.clone(), &b), (b.clone(), &a)] {
+        sync::sync_merge(&mut x, y, Some(""));
+        // The later edit wins; a deletion after an edit wins; an entry only one side changed takes that change
+        assert_eq!(x.secrets[&p.id].0, "from-b");
+        assert!(x.snippets.is_empty());
+        assert!(x.known_hosts.is_empty());
+        assert_eq!(x.identities[0].username, "deploy");
+    }
+    // An edit after a deletion wins over it, in either direction
+    for (mut x, y) in [(a.clone(), &c), (c.clone(), &a)] {
+        sync::sync_merge(&mut x, y, Some(""));
+        assert_eq!(x.identities.len(), 1);
+        assert_eq!(x.identities[0].username, "deploy");
+    }
+
+    // A device whose clock is behind still wins over the version it edited
+    let mut late = b.clone();
+    late.secrets
+        .insert(p.id.clone(), Secret("slow-clock".into()));
+    sync::stamp_changes(&b, &mut late, 50);
+    let mut x = a.clone();
+    sync::sync_merge(&mut x, &late, Some(""));
+    assert_eq!(x.secrets[&p.id].0, "slow-clock");
+
+    // Tombstones are dropped after TOMBSTONE_MAX_AGE_MS
+    let key = format!("h:{line}");
+    assert_eq!(b.sync.deleted.get(&key), Some(&300));
+    let mut old = b.clone();
+    sync::stamp_changes(&b, &mut old, 300 + sync::TOMBSTONE_MAX_AGE_MS + 1);
+    assert!(!old.sync.deleted.contains_key(&key));
+}
+
+#[test]
+fn old_format_vaults_and_old_app_rewrites_sync_safely() {
+    let (p, q, r) = (profile("P"), profile("Q"), profile("R"));
+    // A vault from an older version has no `sync`: everything counts as unstamped
+    let mut old = Payload::empty();
+    old.profiles.extend([p.clone(), q.clone()]);
+    let mut json = serde_json::to_value(&old).unwrap();
+    assert!(json.get("sync").is_none());
+    let mut d: Payload = serde_json::from_value(json.clone()).unwrap();
+    assert!(d.sync.is_empty());
+
+    // The new version deletes Q and renames P (stamped)
+    let before = d.clone();
+    d.profiles.retain(|x| x.id != q.id);
+    d.profiles[0].name = "P renamed".into();
+    sync::stamp_changes(&before, &mut d, 1_000);
+    // Its file still opens in an older version: it keeps the payload version and ignores unknown fields like `sync`
+    let new_json = serde_json::to_value(&d).unwrap();
+    assert_eq!(new_json["version"], PAYLOAD_VERSION);
+    assert!(new_json.get("sync").is_some());
+    let mut future = new_json.clone();
+    future["futureField"] = serde_json::json!(1);
+    serde_json::from_value::<Payload>(future).unwrap();
+
+    // An older version rewrites the file from its own copy (dropping `sync`) and adds R: Q stays deleted, the rename
+    // stays, R is kept
+    json["profiles"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::to_value(&r).unwrap());
+    let rewritten: Payload = serde_json::from_value(json).unwrap();
+    sync::sync_merge(&mut d, &rewritten, Some(""));
+    let names: Vec<_> = d.profiles.iter().map(|x| x.name.as_str()).collect();
+    assert_eq!(names, ["P renamed", "R"]);
+}
+
+#[test]
+fn imports_and_exports_carry_no_sync_history() {
+    let t = temp();
+    let mut v = vault_in(&t);
+    v.create(PW).unwrap();
+    let (p, q) = (profile("P"), profile("Q"));
+    v.update(|d| {
+        d.profiles.extend([p.clone(), q.clone()]);
+        Ok(())
+    })
+    .unwrap();
+    let stamped = v.data().unwrap().sync.modified[&format!("p:{}", p.id)];
+
+    // A crafted file claims a later edit of P and the deletion of Q
+    let mut inc = Payload::empty();
+    let mut changed = p.clone();
+    changed.name = "Hijacked".into();
+    inc.profiles.push(changed);
+    let far = u64::MAX / 2;
+    inc.sync.modified.insert(format!("p:{}", p.id), far);
+    inc.sync.deleted.insert(format!("p:{}", q.id), far);
+    let file = t.0.join("crafted.xaxa");
+    let bytes = Sealer::new(PW, TINY)
+        .unwrap()
+        .seal(EXPORT_MAGIC, &inc)
+        .unwrap();
+    fs::write(&file, bytes).unwrap();
+    v.import(file.to_str().unwrap(), PW).unwrap();
+    let d = v.data().unwrap();
+    let names: Vec<_> = d.profiles.iter().map(|x| x.name.as_str()).collect();
+    assert_eq!(names, ["P", "Q"]);
+    assert_eq!(d.sync.modified[&format!("p:{}", p.id)], stamped);
+    assert!(d.sync.deleted.is_empty());
+
+    // An export leaves the sync history out
+    let out = t.0.join("export.xaxa");
+    v.export(out.to_str().unwrap(), PW, None).unwrap();
+    let (_, exported) = unseal(
+        EXPORT_MAGIC,
+        &fs::read(&out).unwrap(),
+        PW,
+        WRONG_FILE_PASSWORD,
+    )
+    .unwrap();
+    assert!(exported.sync.is_empty());
+}
+
 #[test]
 fn portable_data_dir_detects_marker_and_folder() {
     let t = temp();

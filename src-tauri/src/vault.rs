@@ -200,6 +200,9 @@ pub struct Payload {
     /// App settings (frontend JSON); only in export files, never in the vault itself
     #[serde(default, skip_serializing_if = "Option::is_none")]
     settings: Option<serde_json::Value>,
+    /// When each entry was last changed or removed, for sync between devices (see sync.rs); never in export files
+    #[serde(default, skip_serializing_if = "sync::SyncMeta::is_empty")]
+    sync: sync::SyncMeta,
 }
 
 impl Payload {
@@ -220,6 +223,7 @@ impl Payload {
             group_defaults: BTreeMap::new(),
             trash: Vec::new(),
             settings: None,
+            sync: sync::SyncMeta::default(),
         }
     }
 }
@@ -675,39 +679,6 @@ fn validate_snippets(list: &[Snippet]) -> CmdResult<()> {
     Ok(())
 }
 
-/// Before the vault's own file, written on another device, is merged in (the merge only adds): what was removed there
-/// leaves this copy too. Every change here is written at once, so a host key this copy has and the file lacks was
-/// removed or replaced there (a key trusted here at the same time is dropped too; it is only asked for again).
-/// Certificate pins are only ever added or replaced: the file's win. Deleted profiles are in the file's trash and
-/// leave this copy for the trash too; one restored there comes back through the merge.
-fn take_external_removals(d: &mut Payload, external: &Payload) {
-    let lines: HashSet<&str> = external.known_hosts.lines().map(str::trim).collect();
-    let mut old = std::mem::take(&mut d.known_hosts);
-    for l in old.lines().filter(|l| lines.contains(l.trim())) {
-        d.known_hosts.push_str(l);
-        d.known_hosts.push('\n');
-    }
-    old.zeroize();
-    d.ftp_certs.extend(external.ftp_certs.clone());
-    for t in &external.trash {
-        let id = &t.profile.id;
-        d.profiles.retain(|p| &p.id != id);
-        d.secrets.remove(id);
-        d.totp.remove(id);
-        d.proxy_secrets.remove(id);
-        d.ssh_keys.remove(id);
-    }
-    // This copy's own trash entries stay unless the file has that profile (restored there, or deleted here meanwhile).
-    let known = |id: &str| {
-        external.trash.iter().any(|t| t.profile.id == id)
-            || external.profiles.iter().any(|p| p.id == id)
-    };
-    let mut trash = external.trash.clone();
-    trash.extend(d.trash.drain(..).filter(|t| !known(&t.profile.id)));
-    trash.sort_by_key(|t| t.deleted_at);
-    d.trash = trash;
-}
-
 /// The user's ~/.ssh/known_hosts (empty if there is none); None if it exists but cannot be read.
 fn user_known_hosts() -> Option<String> {
     let Some(home) = std::env::home_dir() else {
@@ -1148,8 +1119,11 @@ impl Vault {
     fn update<T>(&mut self, f: impl FnOnce(&mut Payload) -> CmdResult<T>) -> CmdResult<T> {
         let u = self.open.as_ref().ok_or(LOCKED)?;
         let mut next = self.with_external_changes()?;
+        let before = next.clone();
         let out = f(&mut next)?;
-        next.purge_trash(now_ms());
+        let now = now_ms();
+        next.purge_trash(now);
+        sync::stamp_changes(&before, &mut next, now);
         self.write(&u.sealer, &next)?;
         self.last_stamp = self.disk_stamp();
         if let Some(u) = self.open.as_mut() {
@@ -1176,8 +1150,7 @@ impl Vault {
                 EXTERNAL_CHANGED,
             )
             .map_err(|_| EXTERNAL_CHANGED)?;
-            take_external_removals(&mut next, &external);
-            merge(&mut next, &external, false, user_known_hosts().as_deref());
+            sync::sync_merge(&mut next, &external, user_known_hosts().as_deref());
         }
         Ok(next)
     }
@@ -1516,6 +1489,7 @@ impl Vault {
         }
         data.trash.clear();
         data.id.clear();
+        data.sync = sync::SyncMeta::default();
         data.settings = settings;
         let bytes = Sealer::new(password, self.kdf)?.seal(EXPORT_MAGIC, &data)?;
         write_atomic(path, &bytes)
@@ -2273,6 +2247,7 @@ pub fn set_content_protection(window: tauri::WebviewWindow, enabled: bool) -> Cm
         .map_err(|e| e.to_string())
 }
 
+mod sync;
 pub(crate) mod versions;
 
 #[cfg(test)]
