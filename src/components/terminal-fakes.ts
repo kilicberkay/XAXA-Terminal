@@ -119,7 +119,19 @@ export class Terminal {
   loadAddon(addon: { activate(t: Terminal): void }): void {
     addon.activate(this);
   }
-  open(): void {}
+  /** Like real xterm: a hidden helper textarea inside a `.xterm` element receives the keyboard input */
+  textarea?: HTMLTextAreaElement;
+  open(parent?: HTMLElement): void {
+    if (!parent) return;
+    const el = document.createElement("div");
+    el.className = "terminal xterm";
+    const ta = document.createElement("textarea");
+    ta.className = "xterm-helper-textarea";
+    ta.setAttribute("aria-label", "Terminal input");
+    el.append(ta);
+    parent.append(el);
+    this.textarea = ta;
+  }
   attachCustomKeyEventHandler(h: (e: KeyboardEvent) => boolean): void {
     this.keyHandler = h;
   }
@@ -184,6 +196,7 @@ export class Terminal {
   }
   focus(): void {
     this.focusCount++;
+    this.textarea?.focus();
   }
   dispose(): void {
     this.disposed = true;
