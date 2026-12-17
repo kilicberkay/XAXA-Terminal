@@ -80,9 +80,21 @@ jobs:
       - name: Build the app
         run: npm run tauri build -- --debug --no-bundle
 
+      - name: Cache OpenSSH test image
+        id: sshd-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/xaxa-e2e-sshd.tar
+          key: xaxa-e2e-sshd-${{ hashFiles('src-tauri/tests/docker/Dockerfile', 'src-tauri/tests/docker/sshd_config') }}
+
       - name: OpenSSH test server
         run: |
-          docker build -t xaxa-e2e-sshd src-tauri/tests/docker
+          if [ -f "$RUNNER_TEMP/xaxa-e2e-sshd.tar" ]; then
+            docker load -i "$RUNNER_TEMP/xaxa-e2e-sshd.tar"
+          else
+            docker build -t xaxa-e2e-sshd src-tauri/tests/docker
+            docker save -o "$RUNNER_TEMP/xaxa-e2e-sshd.tar" xaxa-e2e-sshd
+          fi
           docker run -d --name xaxa-e2e-sshd --network host xaxa-e2e-sshd
           for i in $(seq 30); do (exec 3<>/dev/tcp/127.0.0.1/2222) 2>/dev/null && break; sleep 1; done
           {
