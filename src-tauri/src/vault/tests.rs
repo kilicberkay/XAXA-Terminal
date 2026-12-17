@@ -1748,6 +1748,15 @@ fn old_format_vaults_and_old_app_rewrites_sync_safely() {
 }
 
 #[test]
+fn sync_entry_encoding_leaves_no_copies_of_secrets() {
+    // A buffer that grew while serializing would have freed (not zeroized) earlier copies of the key
+    let key = Secret("k".repeat(3000));
+    let e = sync::enc(&(None::<&Secret>, Some(&key)));
+    assert!(e.len() > 3000);
+    assert_eq!(e.capacity(), e.len());
+}
+
+#[test]
 fn imports_and_exports_carry_no_sync_history() {
     let t = temp();
     let mut v = vault_in(&t);
