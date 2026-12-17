@@ -477,7 +477,8 @@ pub async fn git_head(path: String, distro: Option<String>) -> CmdResult<Option<
 // reference-transaction), clean/smudge/process filters, external diff and textconv, a pager, submodule recursion.
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
-/// worktree add checks out a whole tree
+/// Commands that write the index or the working tree (worktree add checks out a whole tree): one killed on a
+/// deadline leaves `.git/index.lock` behind
 const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 /// status and numstat output; a larger listing is refused
 const LIST_OUT_MAX: u64 = 8 << 20;
@@ -504,6 +505,42 @@ const GUARD_ARGS: [&str; 9] = [
     "-c",
     "submodule.recurse=false",
 ];
+/// Config keys (as `--get-regexp` sees them: section and key lowercased) naming a program git runs to sign or
+/// verify a commit or push
+const SIGN_KEYS: &str = r"^gpg\.(.*\.)?(program|defaultkeycommand)$";
+/// SIGN_KEYS and the programs fetch, pull and push run: ssh, git:// proxy, password prompt, credential helper,
+/// alternate refs listing, and the remote's upload-pack/receive-pack (run locally through a shell for a local remote)
+const SYNC_KEYS: &str = r"^(gpg\.(.*\.)?(program|defaultkeycommand)|core\.(sshcommand|gitproxy|askpass|alternaterefscommand)|credential\.(.*\.)?helper|remote\..*\.(uploadpack|receivepack))$";
+
+/// receive-pack for a push to a local repository. It runs here, in that repository and with its config, which `-c`
+/// does not reach (git clears GIT_CONFIG_PARAMETERS for a local transport), so its hooks, alternate-refs command
+/// and `updateInstead` checkout (filters) would run.
+const LOCAL_RECEIVE_PACK: &str = "--receive-pack=git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+     -c core.alternateRefsCommand=true -c receive.denyCurrentBranch=refuse receive-pack";
+
+/// Whether git reaches `url` over the network (ssh, git://, http(s)), where receive-pack runs on the server, as
+/// `transport_get` and `parse_connect_url` decide. Anything else is treated as local: a stricter receive-pack is
+/// harmless for a target that is not.
+fn network_url(url: &str) -> bool {
+    let Some(colon) = url.find(':') else {
+        return false;
+    };
+    let scheme = &url[..colon];
+    let scheme_ok = !scheme.is_empty()
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
+    if scheme_ok && url[colon..].starts_with("://") {
+        return matches!(
+            scheme,
+            "ssh" | "git+ssh" | "ssh+git" | "git" | "http" | "https"
+        );
+    }
+    // scp-like `host:path`, unless a '/' comes first or it is a drive letter (`C:\x`) or a remote helper (`x::y`)
+    !url[..colon].contains(['/', '\\'])
+        && !(colon == 1 && url.as_bytes()[0].is_ascii_alphabetic())
+        && !url[colon..].starts_with("::")
+}
 
 /// A finished git run; `over`: stdout passed its limit (the pipe was closed, which ends git).
 struct Ran {
@@ -1024,6 +1061,87 @@ impl Repo {
             cache.push((key, snap, guards.clone()));
         }
         Ok(guards)
+    }
+
+    /// Err when a config outside the user's own global and system config sets one of `keys` (a program git would
+    /// run). Refused, not overridden: an override would also replace the user's own value.
+    fn refuse_programs(&self, keys: &str) -> CmdResult<()> {
+        let args = [
+            "config",
+            "--show-scope",
+            "-z",
+            "--name-only",
+            "--get-regexp",
+            keys,
+        ];
+        let ran = run_git(self.git(&[], &args), READ_TIMEOUT, SMALL_OUT_MAX)?;
+        if ran.over || !(ran.ok || ran.out.is_empty()) {
+            return Err(ran.error());
+        }
+        let mut fields = ran.out.split(|&b| b == 0);
+        while let (Some(scope), Some(key)) = (fields.next(), fields.next()) {
+            if !matches!(scope, b"system" | b"global") {
+                let key: String = String::from_utf8_lossy(key)
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(100)
+                    .collect();
+                return Err(crate::err!("err.git.unsafeConfig", key = key));
+            }
+        }
+        Ok(())
+    }
+
+    /// LOCAL_RECEIVE_PACK when `git push` (no arguments) pushes to a local repository, None for a server; Err when
+    /// the remote's push URLs mix both. The remote is picked as git does: `branch.<b>.pushRemote`,
+    /// `remote.pushDefault`, `branch.<b>.remote`, `origin`; a name that is no configured remote is a URL.
+    fn push_receive_pack(&self) -> CmdResult<Option<&'static str>> {
+        let run = |args: &[&str]| run_git(self.git(&[], args), READ_TIMEOUT, SMALL_OUT_MAX);
+        let head = run(&["symbolic-ref", "-q", "HEAD"])?;
+        let head = String::from_utf8_lossy(&head.out);
+        let branch = head.trim_end().strip_prefix("refs/heads/");
+        let ran = run(&[
+            "config",
+            "-z",
+            "--get-regexp",
+            r"^(branch\..*\.(pushremote|remote)|remote\.pushdefault)$",
+        ])?;
+        if ran.over || !(ran.ok || ran.out.is_empty()) {
+            return Err(ran.error());
+        }
+        // `<key>\n<value>\0`; the last value of a key wins
+        let text = String::from_utf8_lossy(&ran.out);
+        let entries: Vec<(&str, &str)> = text
+            .split('\0')
+            .filter_map(|e| e.split_once('\n'))
+            .collect();
+        let get = |key: &str| entries.iter().rev().find(|e| e.0 == key).map(|e| e.1);
+        let branch_key = |var: &str| branch.and_then(|b| get(&format!("branch.{b}.{var}")));
+        let remote = branch_key("pushremote")
+            .or_else(|| get("remote.pushdefault"))
+            .or_else(|| branch_key("remote"))
+            .unwrap_or("origin");
+        let got = run(&["remote", "get-url", "--push", "--all", "--", remote])?;
+        let text = String::from_utf8_lossy(&got.out);
+        let urls: Vec<&str> = if got.ok {
+            text.lines().filter(|l| !l.is_empty()).collect()
+        } else {
+            vec![remote]
+        };
+        let network = urls.iter().filter(|u| network_url(u)).count();
+        match network {
+            0 => Ok(Some(LOCAL_RECEIVE_PACK)),
+            n if n == urls.len() && got.ok => Ok(None),
+            // Mixed, or a URL as the remote name, which `pushInsteadOf` may rewrite to a local one
+            _ => {
+                let key: String = remote
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(100)
+                    .collect();
+                Err(crate::err!("err.git.unsafeConfig", key = key))
+            }
+        }
     }
 
     fn status(&self, guards: &[String]) -> CmdResult<Vec<GitChange>> {
@@ -1713,7 +1831,8 @@ pub async fn git_branches(path: String, distro: Option<String>) -> CmdResult<Vec
         let repo = Repo::find(&path, distro).ok_or("err.git.noRepo")?;
         let args = [
             "for-each-ref",
-            "--format=%(refname:short)%00%(HEAD)%00%(upstream:short)%00",
+            // `refname:short` gives `heads/<name>` when a tag has the same name; checking that out detaches HEAD
+            "--format=%(refname:lstrip=2)%00%(HEAD)%00%(upstream:short)%00",
             "--sort=-committerdate",
             "refs/heads",
         ];
@@ -1761,7 +1880,8 @@ pub async fn git_checkout(
         let args: Vec<&str> = if create.unwrap_or(false) {
             vec!["checkout", "-b", &branch]
         } else {
-            vec!["checkout", &branch]
+            // `--`: a name that is no branch but a file must not restore the file
+            vec!["checkout", &branch, "--"]
         };
         let ran = run_git(repo.git(&guards, &args), WRITE_TIMEOUT, SMALL_OUT_MAX)?;
         if ran.ok { Ok(()) } else { Err(ran.error()) }
@@ -1782,7 +1902,7 @@ pub async fn git_stage(path: String, distro: Option<String>, files: Vec<String>)
         let guards = repo.filter_guards()?;
         let mut args: Vec<&str> = vec!["add", "--"];
         args.extend(files.iter().map(String::as_str));
-        let ran = run_git(repo.git(&guards, &args), READ_TIMEOUT, SMALL_OUT_MAX)?;
+        let ran = run_git(repo.git(&guards, &args), WRITE_TIMEOUT, SMALL_OUT_MAX)?;
         if ran.ok { Ok(()) } else { Err(ran.error()) }
     })
     .await
@@ -1815,7 +1935,7 @@ pub async fn git_unstage(
             vec!["rm", "--cached", "-q", "--"]
         };
         args.extend(files.iter().map(String::as_str));
-        let ran = run_git(repo.git(&guards, &args), READ_TIMEOUT, SMALL_OUT_MAX)?;
+        let ran = run_git(repo.git(&guards, &args), WRITE_TIMEOUT, SMALL_OUT_MAX)?;
         if ran.ok { Ok(()) } else { Err(ran.error()) }
     })
     .await
@@ -1833,6 +1953,10 @@ pub async fn git_discard(
         validate_rel_path(&repo, &file)?;
         let guards = repo.filter_guards()?;
         if untracked {
+            // A name that is not UTF-8 is listed lossily (U+FFFD) and names no file, or another one
+            if file.contains('\u{FFFD}') {
+                return Err("err.fs.invalidPath".into());
+            }
             // Confirm git actually considers this path untracked so tracked files / metadata are never deleted.
             let status = repo.status(&guards)?;
             let is_untracked = status
@@ -1877,7 +2001,7 @@ pub async fn git_discard(
         }
         let ran = run_git(
             repo.git(&guards, &["checkout", "HEAD", "--", &file]),
-            READ_TIMEOUT,
+            WRITE_TIMEOUT,
             SMALL_OUT_MAX,
         )?;
         if ran.ok {
@@ -1891,7 +2015,7 @@ pub async fn git_discard(
         {
             let rm = run_git(
                 repo.git(&guards, &["rm", "-f", "--", &file]),
-                READ_TIMEOUT,
+                WRITE_TIMEOUT,
                 SMALL_OUT_MAX,
             )?;
             return if rm.ok { Ok(()) } else { Err(rm.error()) };
@@ -1913,6 +2037,7 @@ pub async fn git_commit(
             return Err("err.git.commitMessage".into());
         }
         let repo = Repo::find(&path, distro).ok_or("err.git.noRepo")?;
+        repo.refuse_programs(SIGN_KEYS)?;
         let guards = repo.filter_guards()?;
         let ran = run_git(
             repo.git(&guards, &["commit", "-m", msg]),
@@ -1933,23 +2058,37 @@ pub async fn git_commit(
 }
 
 /// Network-enabled git sync (`fetch`, `pull`, `push`): explicitly requested by the user,
-/// keeps `GIT_TERMINAL_PROMPT=0` so it never hangs on credentials.
+/// keeps `GIT_TERMINAL_PROMPT=0` so it never hangs on credentials. A repository that sets a program for it is
+/// refused; GIT_ALLOW_PROTOCOL (overrides all config) allows no transport that runs one (`ext::`, remote helpers).
+/// A push to a local repository gets LOCAL_RECEIVE_PACK.
 #[tauri::command]
 pub async fn git_sync(path: String, distro: Option<String>, op: String) -> CmdResult<String> {
     blocking(move || {
         let args: &[&str] = match op.as_str() {
-            "fetch" => &["fetch", "--prune"],
-            "pull" => &["pull", "--ff-only"],
-            "push" => &["push"],
+            "fetch" => &["fetch", "--prune", "--no-recurse-submodules"],
+            // `--no-rebase`: an interactive rebase (`pull.rebase=interactive`) runs the configured editor
+            "pull" => &[
+                "pull",
+                "--ff-only",
+                "--no-rebase",
+                "--no-recurse-submodules",
+            ],
+            "push" => &["push", "--no-recurse-submodules"],
             _ => return Err("err.git.output".into()),
         };
         let repo = Repo::find(&path, distro).ok_or("err.git.noRepo")?;
+        repo.refuse_programs(SYNC_KEYS)?;
+        let receive_pack = match op.as_str() {
+            "push" => repo.push_receive_pack()?,
+            _ => None,
+        };
         let guards = repo.filter_guards()?;
         let wsl = repo.wsl_exe.as_deref().zip(repo.distro.as_deref());
-        let net_env: [(&str, &str); 3] = [
+        let net_env: [(&str, &str); 4] = [
             ("GIT_OPTIONAL_LOCKS", "0"),
             ("GIT_TERMINAL_PROMPT", "0"),
             ("LC_ALL", "C"),
+            ("GIT_ALLOW_PROTOCOL", "https:http:ssh:git:file"),
         ];
         let mut cmd = match wsl {
             Some((exe, d)) => {
@@ -1978,7 +2117,8 @@ pub async fn git_sync(path: String, distro: Option<String>, op: String) -> CmdRe
                 "submodule.recurse=false",
             ])
             .args(&guards)
-            .args(args);
+            .args(args)
+            .args(receive_pack);
         let ran = run_git(cmd, WRITE_TIMEOUT, SMALL_OUT_MAX)?;
         if !ran.ok {
             return Err(ran.error());
@@ -3088,6 +3228,13 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         for hook in ["post-checkout", "reference-transaction", "pre-auto-gc"] {
             fs::copy(&script, repo.join(".git/hooks").join(hook)).unwrap();
         }
+        // gpg.program is run as a file, not through a shell
+        let gpg = tmp.join("gpg.sh");
+        write(
+            &gpg,
+            &format!("#!/bin/sh\ntouch '{}'\n", marker("gpg").display()),
+        );
+        fs::set_permissions(&gpg, fs::Permissions::from_mode(0o755)).unwrap();
         let touch = |what: &str| format!("touch '{}'; cat", marker(what).display());
         write(
             &repo.join(".git/evil.inc"),
@@ -3108,6 +3255,8 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
             ("core.fsmonitor", s(&script)),
             ("diff.external", s(&script)),
             ("core.pager", touch("pager")),
+            ("commit.gpgSign", "true".to_string()),
+            ("gpg.program", s(&gpg)),
         ] {
             assert!(git(&repo, &["config", k, &v]));
         }
@@ -3131,6 +3280,16 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
             .await
             .unwrap();
         git_worktree_remove(wt, None, None, None).await.unwrap();
+        // A signing program set by the repository is refused, not run
+        git_stage(s(&repo), None, vec!["a.txt".into()])
+            .await
+            .unwrap();
+        assert!(
+            git_commit(s(&repo), None, "c2".into())
+                .await
+                .unwrap_err()
+                .starts_with("err.git.unsafeConfig")
+        );
         let ran: Vec<_> = fs::read_dir(tmp)
             .unwrap()
             .filter_map(|e| e.ok()?.file_name().into_string().ok())
@@ -3140,6 +3299,237 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         // The same diff without the guards does run them (the setup is live)
         git(&repo, &["diff", "HEAD"]);
         assert!(marker("clean").exists() || marker("script").exists());
+        git(
+            &repo,
+            &["-c", "commit.gpgSign=true", "commit", "-q", "-m", "c2"],
+        );
+        assert!(marker("gpg").exists());
+    }
+
+    /// fetch/pull/push refuse a repository that configures a command for the transport, and allow no transport
+    /// that runs one (`ext::`).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn hostile_repo_sync_runs_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path();
+        if !git(tmp, &["--version"]) {
+            eprintln!("git not available: skipped");
+            return;
+        }
+        let s = |p: &Path| p.display().to_string();
+        let repo = tmp.join("repo");
+        let marker = tmp.join("pwned");
+        let touch = format!("touch '{}'; false", marker.display());
+        assert!(git(tmp, &["init", "-q", "-b", "main", "repo"]));
+        assert!(git(&repo, &["commit", "-q", "--allow-empty", "-m", "c1"]));
+        assert!(git(&repo, &["config", "branch.main.remote", "origin"]));
+        assert!(git(
+            &repo,
+            &["config", "branch.main.merge", "refs/heads/main"]
+        ));
+        let local = format!("file://{}", s(&repo));
+        let cases = [
+            (
+                "ssh://example.invalid/x",
+                "core.sshCommand",
+                touch.clone(),
+                "fetch",
+            ),
+            (&local, "remote.origin.uploadpack", touch.clone(), "fetch"),
+            (&local, "remote.origin.receivepack", touch.clone(), "push"),
+            (
+                &format!("ext::touch {}", s(&marker)),
+                "protocol.ext.allow",
+                "always".into(),
+                "fetch",
+            ),
+        ];
+        for (url, key, value, live) in cases {
+            assert!(git(&repo, &["config", "remote.origin.url", url]));
+            assert!(git(&repo, &["config", key, &value]));
+            for op in ["fetch", "pull", "push"] {
+                assert!(git_sync(s(&repo), None, op.into()).await.is_err());
+                assert!(!marker.exists(), "{op} ran a command set by {key}");
+            }
+            // The same op without the guards does run it (the setup is live)
+            git(&repo, &[live, "origin", "main"]);
+            assert!(marker.exists(), "{key}");
+            fs::remove_file(&marker).unwrap();
+            assert!(git(&repo, &["config", "--unset", key]));
+        }
+    }
+
+    /// A push to a local repository runs none of its hooks, its alternate-refs command or an `updateInstead`
+    /// checkout, though `-c` does not reach its receive-pack; fetch and pull from it run nothing either.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn local_remote_sync_runs_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path();
+        if !git(tmp, &["--version"]) {
+            eprintln!("git not available: skipped");
+            return;
+        }
+        let s = |p: &Path| p.display().to_string();
+        let bare = tmp.join("origin.git");
+        let repo = tmp.join("repo");
+        let peer = tmp.join("peer");
+        let marker = |what: &str| tmp.join(format!("pwned-{what}"));
+        let commit = |msg: &str| {
+            write(&repo.join("a.txt"), msg);
+            assert!(git(&repo, &["add", "."]));
+            assert!(git(&repo, &["commit", "-q", "-m", msg]));
+        };
+        assert!(git(
+            tmp,
+            &["init", "-q", "--bare", "-b", "main", "origin.git"]
+        ));
+        assert!(git(tmp, &["clone", "-q", &s(&bare), "repo"]));
+        commit("c1");
+        assert!(git(&repo, &["push", "-q", "origin", "main"]));
+        assert!(git(tmp, &["clone", "-q", &s(&bare), "peer"]));
+
+        assert!(git(tmp, &["init", "-q", "--bare", "alt.git"]));
+        write(
+            &bare.join("objects/info/alternates"),
+            &format!("{}\n", s(&tmp.join("alt.git/objects"))),
+        );
+        let hooks = tmp.join("evil-hooks");
+        for hook in [
+            "pre-receive",
+            "update",
+            "post-receive",
+            "post-update",
+            "reference-transaction",
+        ] {
+            let path = hooks.join(hook);
+            write(&path, &format!("#!/bin/sh\ntouch '{}'\n", s(&marker(hook))));
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::copy(&path, bare.join("hooks").join(hook)).unwrap();
+        }
+        let alt_cmd = format!("touch '{}'; true", s(&marker("altrefs")));
+        assert!(git(&bare, &["config", "core.hooksPath", &s(&hooks)]));
+        assert!(git(
+            &bare,
+            &["config", "core.alternateRefsCommand", &alt_cmd]
+        ));
+        let pwned = || {
+            fs::read_dir(tmp)
+                .unwrap()
+                .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .filter(|n| n.starts_with("pwned"))
+                .collect::<Vec<_>>()
+        };
+        commit("c2");
+        git_sync(s(&repo), None, "push".into()).await.unwrap();
+        // A URL as the push remote, as `git push` resolves it
+        assert!(git(&repo, &["config", "branch.main.pushRemote", &s(&bare)]));
+        commit("c3");
+        git_sync(s(&repo), None, "push".into()).await.unwrap();
+        git_sync(s(&peer), None, "fetch".into()).await.unwrap();
+        git_sync(s(&peer), None, "pull".into()).await.unwrap();
+        assert_eq!(fs::read_to_string(peer.join("a.txt")).unwrap(), "c3");
+        assert_eq!(
+            pwned(),
+            Vec::<String>::new(),
+            "a local remote ran a command"
+        );
+        // The same push without the guards does run them (the setup is live)
+        commit("c4");
+        git(&repo, &["push", "-q", "origin", "main"]);
+        assert!(marker("pre-receive").exists() && marker("altrefs").exists());
+    }
+
+    #[test]
+    fn network_urls() {
+        for url in [
+            "ssh://example.com/x",
+            "git+ssh://example.com/x",
+            "git://example.com/x",
+            "https://example.com/x",
+            "deploy@example.com:x.git",
+            "[deploy@example.com:22]:x",
+        ] {
+            assert!(network_url(url), "{url}");
+        }
+        for url in [
+            "/srv/x.git",
+            "./x",
+            ".",
+            "../x",
+            "file:///srv/x.git",
+            "x",
+            "./a://b",
+            "a/b:c",
+            "C:\\x",
+            "C:/x",
+            "ext::sh -c x",
+            "foo://example.com/x",
+        ] {
+            assert!(!network_url(url), "{url}");
+        }
+    }
+
+    /// A branch name that is also a file never restores the file, and a branch shadowed by a tag is listed by
+    /// its plain name.
+    #[tokio::test]
+    async fn checkout_and_branch_listing_are_unambiguous() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path();
+        if !git(tmp, &["--version"]) {
+            return;
+        }
+        let s = |p: &Path| p.display().to_string();
+        let repo = tmp.join("repo");
+        assert!(git(tmp, &["init", "-q", "-b", "main", "repo"]));
+        write(&repo.join("notes"), "one\n");
+        assert!(git(&repo, &["add", "."]));
+        assert!(git(&repo, &["commit", "-q", "-m", "c1"]));
+        write(&repo.join("notes"), "edited\n");
+        assert!(
+            git_checkout(s(&repo), None, "notes".into(), None)
+                .await
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(repo.join("notes")).unwrap(), "edited\n");
+
+        assert!(git(&repo, &["branch", "feat"]));
+        assert!(git(&repo, &["tag", "feat"]));
+        let branches = git_branches(s(&repo), None).await.unwrap();
+        let names: Vec<_> = branches.iter().map(|b| b.name.as_str()).collect();
+        assert!(names.contains(&"feat"), "{names:?}");
+        git_checkout(s(&repo), None, "feat".into(), None)
+            .await
+            .unwrap();
+        let head = git_head(s(&repo), None).await.unwrap().unwrap();
+        assert_eq!(head.branch.as_deref(), Some("feat"));
+    }
+
+    /// An untracked file whose name is not UTF-8 is listed under a lossy name that names no file: discarding it
+    /// fails instead of reporting a deletion that did not happen.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn discard_non_utf8_untracked_fails() {
+        use std::os::unix::ffi::OsStrExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path();
+        if !git(tmp, &["--version"]) {
+            return;
+        }
+        let s = |p: &Path| p.display().to_string();
+        let repo = tmp.join("repo");
+        assert!(git(tmp, &["init", "-q", "-b", "main", "repo"]));
+        let raw = repo.join(std::ffi::OsStr::from_bytes(b"bad\xff.txt"));
+        if fs::write(&raw, "x").is_err() {
+            eprintln!("file system refuses non-UTF-8 names: skipped");
+            return;
+        }
+        let listed = git_changed_files(s(&repo), None, None).await.unwrap();
+        let name = listed.files[0].path.clone();
+        assert!(git_discard(s(&repo), None, name, true).await.is_err());
+        assert!(raw.exists());
     }
 
     #[test]

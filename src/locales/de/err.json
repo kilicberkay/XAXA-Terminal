@@ -69,6 +69,7 @@
   "err.git.timeout": "git hat zu lange gebraucht und wurde beendet",
   "err.git.failed": "git-Fehler: {error}",
   "err.git.filter": "Die Filtereinstellungen dieses Repositorys lassen sich nicht sicher abschalten",
+  "err.git.unsafeConfig": "Die eigene Konfiguration dieses Repositorys legt ein Programm fest, das git ausführen würde ({key}); führen Sie git stattdessen im Terminal aus",
   "err.git.tooMany": "Zu viele Änderungen für eine Liste",
   "err.git.output": "Unerwartete Ausgabe von git",
   "err.git.noRepo": "Nicht in einem Git-Repository",

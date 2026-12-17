@@ -69,6 +69,7 @@
   "err.git.timeout": "git 运行时间过长，已停止",
   "err.git.failed": "git 错误：{error}",
   "err.git.filter": "无法安全地关闭此仓库的过滤器设置",
+  "err.git.unsafeConfig": "此仓库自身的配置指定了 git 会运行的程序（{key}）；请改为在终端中运行 git",
   "err.git.tooMany": "更改过多，无法列出",
   "err.git.output": "git 输出异常",
   "err.git.noRepo": "不在 git 仓库中",

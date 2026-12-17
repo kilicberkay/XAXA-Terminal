@@ -69,6 +69,7 @@
   "err.git.timeout": "استغرق git وقتًا طويلًا فأُوقف",
   "err.git.failed": "خطأ في git: {error}",
   "err.git.filter": "تعذّر إيقاف إعدادات المرشّحات في هذا المستودع بأمان",
+  "err.git.unsafeConfig": "تحدد إعدادات هذا المستودع نفسه برنامجًا سيشغّله git ‏({key})؛ شغّل git في الطرفية بدلًا من ذلك",
   "err.git.tooMany": "التغييرات أكثر من أن تُسرد",
   "err.git.output": "مخرجات غير متوقعة من git",
   "err.git.noRepo": "ليس داخل مستودع git",
