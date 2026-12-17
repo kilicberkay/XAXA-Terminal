@@ -368,7 +368,15 @@ impl TelnetParser {
             && let Some(config) = self.options.rfc2217
         {
             let index = (*command - 101) as usize;
-            if com_settings(config)[index] != value {
+            // RFC 2217: the server answers with the value it applied. A port rounds an unsupported baud
+            // rate to the nearest one it has, which is fine; a different data size, parity, stop bits
+            // or flow control means the setting was refused.
+            let applied = if index == 0 {
+                value.len() == 4 && value != [0; 4]
+            } else {
+                com_settings(config)[index] == value
+            };
+            if !applied {
                 self.rejected = true;
             } else {
                 self.confirmed |= 1 << index;
@@ -835,6 +843,39 @@ mod tests {
         assert_eq!(data, [13, 255, 1]);
         parser.feed(&[IAC, DONT, COM_PORT], &mut data, &mut reply);
         assert!(parser.rejected);
+    }
+
+    #[test]
+    fn rfc2217_accepts_the_baud_rate_the_server_applied() {
+        let config = crate::profiles::SerialProfileConfig {
+            baud: 250_000,
+            ..Default::default()
+        };
+        let negotiate = |answers: [Vec<u8>; 5]| {
+            let mut parser = TelnetParser::new(
+                Arc::new(Mutex::new((80, 24))),
+                Arc::new(AtomicBool::new(false)),
+            );
+            parser.options.rfc2217 = Some(config);
+            let (mut data, mut reply) = (Vec::new(), Vec::new());
+            parser.feed(&[IAC, DO, COM_PORT], &mut data, &mut reply);
+            for (index, value) in answers.iter().enumerate() {
+                parser.feed(
+                    &com_command(101 + index as u8, value),
+                    &mut data,
+                    &mut reply,
+                );
+            }
+            (parser.confirmed, parser.rejected)
+        };
+        let mut answers = com_settings(config);
+        answers[0] = 230_400u32.to_be_bytes().to_vec();
+        assert_eq!(negotiate(answers), (31, false));
+        for (index, bad) in [(0, vec![0; 4]), (0, vec![1]), (1, vec![7]), (4, vec![3])] {
+            let mut answers = com_settings(config);
+            answers[index] = bad;
+            assert!(negotiate(answers).1, "{index}");
+        }
     }
 
     #[test]
