@@ -9,5 +9,9 @@
   "diff.tooLarge": "Demasiados cambios para mostrarlos",
   "diff.noEol": "Sin salto de línea al final del archivo",
   "diff.eolOnly": "Solo cambian los finales de línea",
-  "diff.bomOnly": "Solo cambia la marca de orden de bytes (BOM)"
+  "diff.bomOnly": "Solo cambia la marca de orden de bytes (BOM)",
+  "diff.viewMode": "Vista de diferencias",
+  "diff.split": "Dividida",
+  "diff.unified": "Unificada",
+  "diff.wrap": "Ajustar líneas"
 }

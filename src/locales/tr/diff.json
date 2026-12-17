@@ -8,5 +8,9 @@
   "diff.tooLarge": "Gösterilemeyecek kadar çok değişiklik var",
   "diff.noEol": "Dosya sonunda yeni satır yok",
   "diff.eolOnly": "Yalnızca satır sonları farklı",
-  "diff.bomOnly": "Yalnızca bayt sırası işareti (BOM) farklı"
+  "diff.bomOnly": "Yalnızca bayt sırası işareti (BOM) farklı",
+  "diff.viewMode": "Fark görünümü",
+  "diff.split": "Bölünmüş",
+  "diff.unified": "Birleşik",
+  "diff.wrap": "Satır kaydır"
 }

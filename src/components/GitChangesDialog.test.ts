@@ -34,11 +34,13 @@ describe("GitChangesDialog", () => {
     const list = within(dialog).getByRole("list", { name: "Changed files" });
     const rows = [...list.querySelectorAll<HTMLButtonElement>("[data-file-row]")];
     expect(rows.map((b) => b.textContent?.replace(/\s+/g, " ").trim())).toEqual([
-      "M src/a.ts Modified",
+      "M a.ts src Modified",
       "A logo.png Added",
-      "R new.txt Renamed",
+      "R new.txt ← old.txt Renamed",
     ]);
     expect(rows[0].getAttribute("aria-current")).toBe("true");
+    // Selected file header displays the full readable path without truncation
+    expect(dialog.querySelector("[data-selected-file-path]")?.textContent?.replace(/\s+/g, " ").trim()).toBe("src/ a.ts");
     await within(dialog).findByText("Lines added: 1, removed: 1");
     within(dialog).getByRole("region", { name: "HEAD" });
     within(dialog).getByRole("region", { name: "Working tree" });
