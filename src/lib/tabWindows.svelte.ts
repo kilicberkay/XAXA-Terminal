@@ -26,6 +26,7 @@ import {
   reattachDesktopTab,
   releaseMovedTab,
   setOtherWindowFocusHook,
+  tabConns,
   tabScrollback,
   type MovedTab,
   type Scrollback,
@@ -207,12 +208,15 @@ async function onClaim(c: Claim): Promise<void> {
 async function closeTabWindow(): Promise<void> {
   if (closing) return;
   closing = true;
-  const terms = app.tabs.flatMap((t) => t.panes.map((p) => p.termId)).filter((id): id is string => !!id);
-  const ftp = app.tabs.filter((t) => t.kind === "ftp" && t.connId).map((t) => t.connId!);
-  const vnc = app.tabs.filter((t) => t.kind === "vnc" && t.connId).map((t) => t.connId!);
-  const rdp = app.tabs.filter((t) => t.kind === "rdp" && t.connId).map((t) => t.connId!);
+  // Tabs already handed to another window (their text still being collected) keep their sessions: that window owns them
+  const tabs = app.tabs.filter((t) => !leavingTabs.has(t.id));
+  const handed = new Set(app.tabs.filter((t) => leavingTabs.has(t.id)).flatMap(tabConns));
+  const terms = tabs.flatMap((t) => t.panes.map((p) => p.termId)).filter((id): id is string => !!id);
+  const ftp = tabs.filter((t) => t.kind === "ftp" && t.connId).map((t) => t.connId!);
+  const vnc = tabs.filter((t) => t.kind === "vnc" && t.connId).map((t) => t.connId!);
+  const rdp = tabs.filter((t) => t.kind === "rdp" && t.connId).map((t) => t.connId!);
   const owned = new Set([...ftp, ...vnc, ...rdp]);
-  const ssh = Object.keys(app.connections).filter((c) => !owned.has(c));
+  const ssh = Object.keys(app.connections).filter((c) => !owned.has(c) && !handed.has(c));
   closeAllTabs();
   // Awaited here: the webview is gone right after, and a session nobody shows must not keep running
   await Promise.allSettled([

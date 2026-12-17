@@ -69,4 +69,35 @@ describe("tab window state", () => {
     const last = sent.filter((c) => c.event === "tab-window-state").at(-1);
     expect(last?.payload.projects).toEqual([{ key: "\n/home/user/app", name: "app", path: "/home/user/app" }]);
   });
+
+  it("closing the window while a tab is handed to the main window ends only the sessions that stay here", async () => {
+    const tw = await import("./tabWindows.svelte");
+    a.settings.confirmCloseTab = false;
+    a.openLocal(null);
+    const leaving = a.app.tabs[0];
+    a.setPaneTerm(leaving.panes[0], "term-leaving");
+    leaving.panes[0].source = { kind: "ssh", connId: "c-leaving", profileId: "p1", title: "web" };
+    a.app.connections["c-leaving"] = { label: "web", profileId: "p1", status: "connected" };
+    a.openLocal(null);
+    a.setPaneTerm(a.app.tabs[1].panes[0], "term-staying");
+    // Its text is still being collected (up to a few seconds)
+    a.paneActions.set(leaving.panes[0].id, {
+      clear() {},
+      reset() {},
+      jumpCommand: () => false,
+      copyLastOutput() {},
+      hasCommands: () => false,
+      text: () => new Promise(() => {}),
+      reattach: async () => {},
+    });
+    void tw.moveTabToWindow(leaving, "main");
+    await settle();
+    await a.io.emit("tab-move-claim", { to: "tab-1", from: "main", id: leaving.id });
+    await settle();
+    await a.io.emit("tauri://close-requested");
+    await settle();
+    expect(a.io.of("tab_window_close")).toHaveLength(1);
+    expect(a.io.of("term_close")).toEqual([{ termId: "term-staying" }]);
+    expect(a.io.of("ssh_disconnect")).toEqual([]);
+  });
 });

@@ -1232,7 +1232,7 @@ export interface StrandedEditor {
 }
 export const strandedEditors: StrandedEditor[] = [];
 
-const tabConns = (t: Tab): (string | null)[] => [t.connId, ...t.panes.map(paneConn)];
+export const tabConns = (t: Tab): (string | null)[] => [t.connId, ...t.panes.map(paneConn)];
 
 /** Connections that close with these tabs and panes (nothing else uses them; see releaseConn) */
 function connsClosedWith(tabs: Tab[], panes: Pane[] = []): Set<string> {
