@@ -244,6 +244,8 @@ describe("TextEditor", () => {
         },
         sftp_write_text_sudo: () => null,
       });
+      // The keyboard lands in the password field of the prompt
+      expect(document.activeElement).toBe(screen.getByLabelText("sudo password (optional)"));
       await fireEvent.click(screen.getByRole("button", { name: "Save with sudo" }));
       await flush();
       expect(ipc.argsOf("sftp_write_text_sudo")).toEqual([

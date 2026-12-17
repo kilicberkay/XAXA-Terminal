@@ -587,9 +587,12 @@
       <span class="min-w-48 flex-1">
         {sudoError ?? t("fmEditor.sudoPrompt")}
       </span>
+      <!-- The prompt follows a failed save (Ctrl+S): the keyboard goes straight to the password -->
+      <!-- svelte-ignore a11y_autofocus -->
       <input
         type="password"
         class="field field-sm w-44"
+        autofocus
         bind:value={sudoPassword}
         placeholder={t("fmEditor.sudoPasswordPlaceholder")}
         aria-label={t("fmEditor.sudoPasswordPlaceholder")}
