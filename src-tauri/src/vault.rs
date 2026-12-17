@@ -675,6 +675,39 @@ fn validate_snippets(list: &[Snippet]) -> CmdResult<()> {
     Ok(())
 }
 
+/// Before the vault's own file, written on another device, is merged in (the merge only adds): what was removed there
+/// leaves this copy too. Every change here is written at once, so a host key this copy has and the file lacks was
+/// removed or replaced there (a key trusted here at the same time is dropped too; it is only asked for again).
+/// Certificate pins are only ever added or replaced: the file's win. Deleted profiles are in the file's trash and
+/// leave this copy for the trash too; one restored there comes back through the merge.
+fn take_external_removals(d: &mut Payload, external: &Payload) {
+    let lines: HashSet<&str> = external.known_hosts.lines().map(str::trim).collect();
+    let mut old = std::mem::take(&mut d.known_hosts);
+    for l in old.lines().filter(|l| lines.contains(l.trim())) {
+        d.known_hosts.push_str(l);
+        d.known_hosts.push('\n');
+    }
+    old.zeroize();
+    d.ftp_certs.extend(external.ftp_certs.clone());
+    for t in &external.trash {
+        let id = &t.profile.id;
+        d.profiles.retain(|p| &p.id != id);
+        d.secrets.remove(id);
+        d.totp.remove(id);
+        d.proxy_secrets.remove(id);
+        d.ssh_keys.remove(id);
+    }
+    // This copy's own trash entries stay unless the file has that profile (restored there, or deleted here meanwhile).
+    let known = |id: &str| {
+        external.trash.iter().any(|t| t.profile.id == id)
+            || external.profiles.iter().any(|p| p.id == id)
+    };
+    let mut trash = external.trash.clone();
+    trash.extend(d.trash.drain(..).filter(|t| !known(&t.profile.id)));
+    trash.sort_by_key(|t| t.deleted_at);
+    d.trash = trash;
+}
+
 /// The user's ~/.ssh/known_hosts (empty if there is none); None if it exists but cannot be read.
 fn user_known_hosts() -> Option<String> {
     let Some(home) = std::env::home_dir() else {
@@ -1143,6 +1176,7 @@ impl Vault {
                 EXTERNAL_CHANGED,
             )
             .map_err(|_| EXTERNAL_CHANGED)?;
+            take_external_removals(&mut next, &external);
             merge(&mut next, &external, false, user_known_hosts().as_deref());
         }
         Ok(next)
@@ -1180,10 +1214,20 @@ impl Vault {
         let mut data = Payload::empty();
         data.id = new_vault_id()?;
         let mut ids = HashSet::new();
-        for mut p in profiles::load_legacy(&self.legacy_profiles())? {
-            p.jump_profile_id = None;
+        let legacy = profiles::load_legacy(&self.legacy_profiles())?;
+        let mut lossy = false;
+        for mut p in legacy {
             if profiles::validate(&mut p).is_ok() && ids.insert(p.id.clone()) {
                 data.profiles.push(p);
+            } else {
+                lossy = true;
+            }
+        }
+        // A jump host link is kept if its target came over too.
+        for i in 0..data.profiles.len() {
+            if profiles::check_jump(&data.profiles, &data.profiles[i]).is_err() {
+                data.profiles[i].jump_profile_id = None;
+                lossy = true;
             }
         }
         // Size-capped: a larger known_hosts would make every later host key save fail.
@@ -1217,9 +1261,17 @@ impl Vault {
         self.set_open(Some(Unlocked { sealer, data }));
         self.fails = 0;
         self.last_stamp = self.disk_stamp();
-        // Vault written; the old unencrypted files are no longer needed.
-        for p in [self.legacy_profiles(), self.legacy_known_hosts()] {
-            if let Err(e) = remove_if_exists(&p) {
+        // Vault written; the old unencrypted files are no longer needed, unless something in them did not come over:
+        // then profiles.json is kept as profiles.json.migrated.
+        let legacy = self.legacy_profiles();
+        let kept = if lossy {
+            fs::rename(&legacy, legacy.with_extension("json.migrated"))
+                .map_err(|e| crate::err!("err.vault.write", error = e))
+        } else {
+            remove_if_exists(&legacy)
+        };
+        for r in [kept, remove_if_exists(&self.legacy_known_hosts())] {
+            if let Err(e) = r {
                 eprintln!("{e}");
             }
         }

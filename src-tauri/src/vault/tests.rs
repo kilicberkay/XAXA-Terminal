@@ -967,7 +967,7 @@ fn legacy_migration_and_reset() {
     let legacy = format!(
         r#"[{{"id":"{id}","name":"Legacy","group":null,"host":"h","port":22,"username":"u","auth":"password","keyPath":null}}]"#
     );
-    fs::write(v.legacy_profiles(), legacy).unwrap();
+    fs::write(v.legacy_profiles(), &legacy).unwrap();
     fs::write(v.legacy_known_hosts(), "old k\n").unwrap();
     assert!(v.status().legacy_profiles);
 
@@ -1449,6 +1449,75 @@ fn sync_from_disk_merges_external_changes_live() {
     // Locked vault never reads disk
     b.lock();
     assert!(!b.sync_from_disk().unwrap());
+}
+
+#[test]
+fn sync_does_not_undo_removals_made_on_another_device() {
+    let t = temp();
+    let mut a = vault_in(&t);
+    a.create(PW).unwrap();
+    let mut b = vault_in(&t);
+    b.unlock(PW).unwrap();
+    let (gone, kept) = (profile("Gone"), profile("Kept"));
+    let (old_key, new_key) = (
+        "web.example.com ssh-ed25519 AAAA1",
+        "db.example.com ssh-ed25519 AAAA2",
+    );
+    let pin = "ftp.example.com:21";
+    std::thread::sleep(Duration::from_millis(20));
+    a.update(|d| {
+        d.known_hosts = format!("{old_key}\n");
+        d.profiles.extend([gone.clone(), kept.clone()]);
+        d.secrets.insert(gone.id.clone(), Secret("pw".into()));
+        d.ftp_certs.insert(pin.into(), "aa".into());
+        Ok(())
+    })
+    .unwrap();
+    assert!(b.sync_from_disk().unwrap());
+
+    // Device A removes a host key, deletes a profile (to the trash) and trusts a changed certificate
+    std::thread::sleep(Duration::from_millis(20));
+    a.update(|d| {
+        d.known_hosts = format!("{new_key}\n");
+        let i = d.profiles.iter().position(|p| p.id == gone.id).unwrap();
+        d.trash.push(TrashedProfile {
+            profile: d.profiles.remove(i),
+            secret: d.secrets.remove(&gone.id),
+            totp: None,
+            proxy_secret: None,
+            ssh_key: None,
+            deleted_at: now_ms(),
+        });
+        d.ftp_certs.insert(pin.into(), "bb".into());
+        Ok(())
+    })
+    .unwrap();
+    // Device B writes next: none of it comes back
+    add_snippet(&mut b, "b");
+    let mut c = vault_in(&t);
+    c.unlock(PW).unwrap();
+    for d in [b.data().unwrap(), c.data().unwrap()] {
+        assert_eq!(d.known_hosts, format!("{new_key}\n"));
+        let ids: Vec<_> = d.profiles.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, [kept.id.as_str()]);
+        assert!(!d.secrets.contains_key(&gone.id));
+        assert_eq!(d.trash.len(), 1);
+        assert_eq!(d.trash[0].secret.as_ref().unwrap().0, "pw");
+        assert_eq!(d.ftp_certs[pin], "bb");
+    }
+
+    // Restored on device A: it leaves B's trash and comes back
+    std::thread::sleep(Duration::from_millis(20));
+    a.update(|d| {
+        let t = d.trash.pop().unwrap();
+        d.profiles.push(t.profile);
+        Ok(())
+    })
+    .unwrap();
+    assert!(b.sync_from_disk().unwrap());
+    let d = b.data().unwrap();
+    assert!(d.trash.is_empty());
+    assert!(d.profiles.iter().any(|p| p.id == gone.id));
 }
 
 #[test]
@@ -1981,7 +2050,8 @@ fn legacy_edge_cases() {
     v.reset().unwrap();
     assert!(!v.legacy_profiles().exists());
 
-    // The jump link is removed, invalid entries are skipped, a duplicate id is taken once.
+    // A jump link to a skipped profile is removed, invalid entries are skipped, a duplicate id is taken once; the
+    // file is kept as a backup.
     let (id, other) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
     let row = |id: &str, name: &str, jump: &str| {
         format!(
@@ -1995,12 +2065,36 @@ fn legacy_edge_cases() {
         row("", "No id", "null"),
         row(&other.to_string(), "", "null"),
     );
-    fs::write(v.legacy_profiles(), legacy).unwrap();
+    fs::write(v.legacy_profiles(), &legacy).unwrap();
     v.create(PW).unwrap();
     let d = v.data().unwrap();
     let names: Vec<_> = d.profiles.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["A", "No id"]);
     assert_eq!(d.profiles[0].jump_profile_id, None);
+    assert!(!v.legacy_profiles().exists());
+    assert_eq!(
+        fs::read_to_string(v.config_dir.join("profiles.json.migrated")).unwrap(),
+        legacy
+    );
+
+    // A jump link to a profile that came over is kept
+    let t3 = temp();
+    let mut v3 = vault_in(&t3);
+    fs::create_dir_all(&v3.config_dir).unwrap();
+    let legacy = format!(
+        "[{},{}]",
+        row(&id.to_string(), "A", &format!("\"{other}\"")),
+        row(&other.to_string(), "Bastion", "null"),
+    );
+    fs::write(v3.legacy_profiles(), legacy).unwrap();
+    v3.create(PW).unwrap();
+    let other = other.to_string();
+    assert_eq!(
+        v3.data().unwrap().profiles[0].jump_profile_id.as_deref(),
+        Some(other.as_str())
+    );
+    assert!(!v3.legacy_profiles().exists());
+    assert!(!v3.config_dir.join("profiles.json.migrated").exists());
 
     // Non-UTF-8 legacy known_hosts: no vault is created and the file is kept.
     let t2 = temp();
