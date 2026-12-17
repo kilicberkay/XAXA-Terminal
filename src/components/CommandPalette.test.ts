@@ -291,6 +291,7 @@ describe("CommandPalette", () => {
   it("Move to new window opens a tab window for a terminal tab; the main window offers no move back", async () => {
     const ipc = mockApi({ tab_window_open: () => new Promise(() => {}) });
     openLocal(null);
+    app.tabs.at(-1)!.panes[0].termId = "t1"; // the shell is running (a starting one keeps the tab here)
     const { getByRole, queryAllByRole } = render(CommandPalette, { props: { open: true } });
     await flush();
     const input = getByRole("combobox");
