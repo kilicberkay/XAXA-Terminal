@@ -27,14 +27,14 @@ built with Tauri 2 (Rust) and Svelte 5.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/terminal-sftp-dark.png">
-  <img alt="XAXA Terminal: an SSH session to web-01 with the SFTP side panel, saved sessions in groups, and live server stats in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
+  <img alt="XAXA Terminal: an SSH session to web-01 with the SFTP side panel, a pinned local terminal tab, saved sessions in groups, and live server stats with SSH response latency in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
 </picture>
 
 ## Why XAXA
 
 - **Your infrastructure stays on your machine.** No account, no cloud sync, no backend, no analytics. Profiles, secrets, known hosts and snippets live in one local vault file encrypted with Argon2id and XChaCha20-Poly1305.
 - **Every protocol in one window.** SSH, SFTP, FTP/FTPS/FTPES, S3, WebDAV, VNC, RDP, Telnet, serial ports and local shells, with a terminal, a dual-pane file manager, remote desktop tabs and a tunnel manager side by side.
-- **Small and native.** A Rust backend on the system WebView instead of a bundled browser: the 0.9.26 Windows installer is 6.3 MiB, the macOS disk images 7.2–7.8 MiB and the `.deb`/`.rpm` packages 8.9 MiB.
+- **Small and native.** A Rust backend on the system WebView instead of a bundled browser: the 0.9.27 Windows installer is 6.3 MiB, the macOS disk images 7.3–7.9 MiB and the `.deb`/`.rpm` packages 8.9 MiB.
 - **Bring your sessions with you.** Import hosts from `~/.ssh/config`, MobaXterm, PuTTY / KiTTY, WinSCP and FileZilla.
 
 ## Tour
@@ -48,6 +48,12 @@ built with Tauri 2 (Rust) and Svelte 5.
     <td width="50%" valign="top">
       <a href="docs/screenshots/agent-cockpit-dark.png"><img alt="Agent Cockpit drawer with Waiting, Working and Done filter pills listing Claude Code and Codex agents across api-gateway, auth-fix and web-app with their state, branch, clickable review diff counts and elapsed time, alongside a Space-triggered Live Peek popover showing the last lines of the waiting agent's terminal with an inline quick-reply input without switching tabs" src="docs/screenshots/agent-cockpit-dark.png"></a>
       <p align="center"><b>Agent Cockpit & Live Peek</b> with inline quick reply across all projects</p>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top">
+      <a href="docs/screenshots/git-changes-dark.png"><img alt="Interactive Git Changes dialog for api-gateway with branch switcher, Fetch/Pull/Push, filename-first changed file list, full-path header with copy button, Unified and Split diff toggle, Wrap toggle, and quick commit" src="docs/screenshots/git-changes-dark.png"></a>
+      <p align="center"><b>Interactive Git changes & diff review</b> with Unified / Split view, line wrap, staging and quick commit</p>
     </td>
   </tr>
   <tr>
@@ -116,7 +122,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 
 ### Terminal
 
-- Tabs and split panes in grid or main + stack layouts (up to 3×3); each pane can run its own local shell or SSH session, and layouts can be saved as **named workspaces** (`Ctrl+K`).
+- Tabs (with **pinning**, **reopen last closed terminal**, and `Home`/`End` navigation) and split panes in grid or main + stack layouts (up to 3×3); each pane can run its own local shell or SSH session, and layouts can be saved as **named workspaces** (`Ctrl+K`).
 - **Multi-exec** with **production guardrails**: type once, send to every selected pane; red-tagged (production) panes show a top accent bar, are excluded from auto-join, and confirm risky or multi-line pastes.
 - WebGL-accelerated `xterm.js` rendering, in-terminal search, clickable links, terminal path actions (open selected remote path in external editor or download via SFTP), session recording (plain text or raw ANSI).
 - Local shells: anything in `/etc/shells` on Linux and macOS; PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and WSL on Windows.
@@ -126,14 +132,14 @@ built with Tauri 2 (Rust) and Svelte 5.
 - **Keyword highlighting** (off by default): color words or regex matches in the output, with optional notifications when a background tab matches.
 - **Shell integration and ZMODEM**: jump between commands with `Ctrl+Shift+Up` / `Ctrl+Shift+Down` (OSC 133), see progress (OSC 9;4) on tabs, and send or receive single files with ZMODEM in local and SSH terminals.
 - **AI agent status & Agent Cockpit**: Claude Code, Codex, Antigravity, Gemini CLI and other OSC 7501 agents show whether they are working, waiting for you, done or failed on their tab, in the status bar and in the keyboard-navigable **Agent Cockpit** (`j`/`k`, `Enter`, `d` for diff review, `Space` to live-peek 15 lines with inline quick reply without switching tabs); `Ctrl+Shift+A` jumps to the next waiting agent and desktop notifications cover waiting, done and error states.
-- **Projects as workspaces**: the sidebar groups local terminals by git repository or folder with two-line headers showing branch, ahead / behind counts, merge / rebase state, uncommitted changes, linked worktrees, local port badges (`:3000`), live drag-and-drop between panes/tabs, pinned projects (`Alt+1`–`Alt+9`), saved layout recipes, one-step worktree agents and an interactive git diff & commit dialog (branch switch, stage/unstage, discard, commit, fetch/pull/push and send-to-agent review notes). **Open folder…** (picker or drag-and-drop) opens WSL folders in their distro, and each local terminal header shows its project and branch.
+- **Projects as workspaces**: the sidebar groups local terminals by git repository or folder with two-line headers showing branch, ahead / behind counts, merge / rebase state, uncommitted changes, linked worktrees, local port badges (`:3000`), live drag-and-drop between panes/tabs, pinned projects (`Alt+1`–`Alt+9`), saved layout recipes, one-step worktree agents and an interactive git diff & commit dialog (branch switch, stage/unstage, discard, commit, fetch/pull/push, Unified / Split diff with line wrap, and send-to-agent review notes). **Open folder…** (picker or drag-and-drop) opens WSL folders in their distro, and each local terminal header shows its project and branch.
 
 ### Files
 
 - SFTP side panel next to the shell (with automatic **SCP fallback** for devices without an SFTP subsystem), or a full local ↔ remote dual-pane file manager with folder comparison, a **sync preview**, synchronized browsing and bookmarks.
 - Standalone FTP, FTPS and FTPES, S3 / S3-compatible (AWS, MinIO, …) and WebDAV / WebDAVS connections.
 - Resumable transfer queue with parallel and speed limits, conflict rules and automatic retry of temporary errors; interrupted transfers are offered again on restart, SFTP / FTP transfers can be verified with **SHA-256**, and large SFTP uploads can use up to four channels.
-- Folder follow (OSC 7), external editor round-trip, built-in text editor, remote find, archive / extract and recursive `chmod` / `chown`.
+- Folder follow (OSC 7), external editor round-trip, built-in text editor, remote find, **folder size calculation**, **batch rename preview**, archive / extract and recursive `chmod` / `chown`.
 - **File version history**: remote files saved in the built-in or external editor keep their previous content (encrypted, on this device only), so an edit can be reviewed as a side-by-side diff and restored from History.
 
 ### Connections
@@ -155,7 +161,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 
 #### Terminal and workflow
 
-- **Tabs and split panes**: drag-to-reorder tabs, grid and main + stack layouts up to 3×3, per-pane local shells or SSH profiles, zoom a pane, move focus with the keyboard.
+- **Tabs and split panes**: pin/unpin tabs, reopen the last closed terminal from the tab menu, jump to first/last tab with `Home`/`End`, drag-to-reorder tabs, grid and main + stack layouts up to 3×3 (with automatic active-layout focus in the layout picker), per-pane local shells or SSH profiles, zoom a pane, move focus with the keyboard.
 - **Multi-exec**: broadcast input to the selected panes; hidden panes never receive broadcast input.
 - **Local shells**: any shell listed in `/etc/shells` (`zsh`, `bash`, `fish`, …) on Linux and macOS, or PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and WSL distributions on Windows, with a configurable default shell. On Windows, the installer ships Microsoft's ConPTY so mouse input reaches TUI apps (vim, tmux, htop).
 - **Serial and Telnet**: serial ports with custom baud rates, data bits, parity (Mark / Space on Linux and Windows), stop bits, flow control, Linux `by-id` paths, reconnect, hex view, line ending choice, local echo and line controls; Telnet sessions as terminal tabs with TTYPE, NEW-ENVIRON USER and RFC 2217 options, and AYT, IP and BRK in the terminal menu.
@@ -216,7 +222,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 #### Networking and monitoring
 
 - **Port forwarding**: local (`-L`), remote (`-R`) and dynamic (`-D`, SOCKS5 and HTTP CONNECT) tunnels from a dedicated view with live traffic counters; tunnels can be saved to a profile and started automatically.
-- **Server stats**: a status bar with CPU, load, memory, network throughput, uptime, logged-in users, disk usage and listening TCP ports with **one-click `-L` port forwarding** for connected Linux servers, plus Containers (Docker / Podman) and Services (systemd) tabs with one-click shell and log commands.
+- **Server & local stats**: a status bar with local shell CPU & RSS memory (Linux, Windows, macOS), plus remote SSH response latency, CPU, load, memory, network throughput, uptime, logged-in users, disk usage and listening TCP ports with **one-click `-L` port forwarding** for connected Linux servers, plus Containers (Docker / Podman) and Services (systemd) tabs with one-click shell and log commands.
 
 #### Remote desktop
 
