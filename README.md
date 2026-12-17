@@ -34,7 +34,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 
 - **Your infrastructure stays on your machine.** No account, no cloud sync, no backend, no analytics. Profiles, secrets, known hosts and snippets live in one local vault file encrypted with Argon2id and XChaCha20-Poly1305.
 - **Every protocol in one window.** SSH, SFTP, FTP/FTPS/FTPES, S3, WebDAV, VNC, RDP, Telnet, serial ports and local shells, with a terminal, a dual-pane file manager, remote desktop tabs and a tunnel manager side by side.
-- **Small and native.** A Rust backend on the system WebView instead of a bundled browser: the 0.9.27 Windows installer is 6.3 MiB, the macOS disk images 7.3–7.9 MiB and the `.deb`/`.rpm` packages 8.9 MiB.
+- **Small and native.** A Rust backend on the system WebView instead of a bundled browser: the 0.9.28 Windows installer is 6.3 MiB, the macOS disk images 8.3–8.8 MiB and the `.deb`/`.rpm` packages 9.4 MiB.
 - **Bring your sessions with you.** Import hosts from `~/.ssh/config`, MobaXterm, PuTTY / KiTTY, WinSCP and FileZilla.
 
 ## Tour
@@ -42,8 +42,8 @@ built with Tauri 2 (Rust) and Svelte 5.
 <table>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/projects-agents-dark.png"><img alt="Projects sidebar grouping local terminals by git repository with two-line project headers and Waiting/Working/Error/Done filter pills: api-gateway pinned at Alt+1 on main 2 ahead and 1 behind with 3 changed files +46 −9, a 2× concurrent-agent badge and a :3000 port chip, a nested auth-fix worktree with a +28 −4 Review sub-row and dismiss button, and a collapsed web-app header showing 1 working · 1 done on feature/login; the open project menu lists New terminal in api-gateway (Ctrl+Enter), Next waiting agent in project, Copy path, Show in file manager, Show changes, New worktree and Close project terminals, and the terminal header shows api-gateway on main" src="docs/screenshots/projects-agents-dark.png"></a>
-      <p align="center"><b>Projects as workspaces</b> with two-line git headers, worktrees and project actions</p>
+      <a href="docs/screenshots/projects-agents-dark.png"><img alt="Projects sidebar grouping local terminals by git repository with Waiting/Working/Error/Done filter pills and a waiting-for-you queue (Ctrl+Shift+A): api-gateway pinned at Alt+1 on main 2 ahead and 1 behind with 3 changed files +46 −9, a 2× concurrent-agent badge, a Claude Code agent needing approval for npm test with a :3000 port chip and a working Codex agent, a nested auth-fix worktree on agent/auth-fix with a finished agent and a +28 −4 Review row, and web-app on feature/login with one working and one finished agent; the open project menu lists New terminal in api-gateway (Ctrl+Enter), New tab in this folder, Start Claude Code, Start Codex, Next waiting agent in project, Mute notifications, Color label, Unpin project, Copy path, Show in file manager, Save layout as recipe, Show changes, New worktree and Close project terminals" src="docs/screenshots/projects-agents-dark.png"></a>
+      <p align="center"><b>Projects as workspaces</b> with git headers, worktrees, agent review rows and project actions</p>
     </td>
     <td width="50%" valign="top">
       <a href="docs/screenshots/agent-cockpit-dark.png"><img alt="Agent Cockpit drawer with Waiting, Working and Done filter pills listing Claude Code and Codex agents across api-gateway, auth-fix and web-app with their state, branch, clickable review diff counts and elapsed time, alongside a Space-triggered Live Peek popover showing the last lines of the waiting agent's terminal with an inline quick-reply input without switching tabs" src="docs/screenshots/agent-cockpit-dark.png"></a>
@@ -52,17 +52,17 @@ built with Tauri 2 (Rust) and Svelte 5.
   </tr>
   <tr>
     <td colspan="2" valign="top">
-      <a href="docs/screenshots/git-changes-dark.png"><img alt="Interactive Git Changes dialog for api-gateway with branch switcher, Fetch/Pull/Push, filename-first changed file list, full-path header with copy button, Unified and Split diff toggle, Wrap toggle, and quick commit" src="docs/screenshots/git-changes-dark.png"></a>
-      <p align="center"><b>Interactive Git changes & diff review</b> with Unified / Split view, line wrap, staging and quick commit</p>
+      <a href="docs/screenshots/git-changes-dark.png"><img alt="Interactive Git Changes dialog for api-gateway with branch switcher, Fetch/Pull/Push, a filename-first list with a staged, a modified, a conflicted and an untracked file, full-path header with copy button, a side-by-side Split diff with Wrap on, and quick commit with a hint to resolve and stage the conflicted file first" src="docs/screenshots/git-changes-dark.png"></a>
+      <p align="center"><b>Interactive Git changes & diff review</b> with Split / Unified view, line wrap, staging, conflict hints and quick commit</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/file-manager-dark.png"><img alt="Dual-pane local and remote file manager with a transfer queue showing two running transfers, one paused and one completed" src="docs/screenshots/file-manager-dark.png"></a>
+      <a href="docs/screenshots/file-manager-dark.png"><img alt="Dual-pane local and remote file manager with size, modified, permission and owner columns, a symlink with its target, free space on the server, and a transfer queue showing two running transfers, one paused and one completed" src="docs/screenshots/file-manager-dark.png"></a>
       <p align="center"><b>Dual-pane file manager</b> with a resumable transfer queue</p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/multi-exec-dark.png"><img alt="Four SSH sessions to different servers in a 2×2 grid with multi-exec broadcast enabled" src="docs/screenshots/multi-exec-dark.png"></a>
+      <a href="docs/screenshots/multi-exec-dark.png"><img alt="Four SSH sessions to staging servers in a 2×2 grid with multi-exec on, the same uptime, df and systemctl commands broadcast to all four" src="docs/screenshots/multi-exec-dark.png"></a>
       <p align="center"><b>Split panes and multi-exec</b> across servers</p>
     </td>
   </tr>
@@ -72,7 +72,7 @@ built with Tauri 2 (Rust) and Svelte 5.
       <p align="center"><b>Port forwarding</b>: <code>-L</code>, <code>-R</code> and SOCKS5 <code>-D</code></p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/command-palette-dark.png"><img alt="Command palette filtered by project: listing project workspace actions including Show project with Alt+1 shortcut, New terminal, Start Claude Code, Start Codex, View git changes and New worktree" src="docs/screenshots/command-palette-dark.png"></a>
+      <a href="docs/screenshots/command-palette-dark.png"><img alt="Command palette searching for api-gateway: the open project tab followed by its workspace actions New worktree, View git changes, Start Codex, Show project with the Alt+1 shortcut, New terminal and Start Claude Code" src="docs/screenshots/command-palette-dark.png"></a>
       <p align="center"><b>Command palette</b> for projects, sessions, tabs and snippets</p>
     </td>
   </tr>
@@ -82,7 +82,7 @@ built with Tauri 2 (Rust) and Svelte 5.
       <p align="center"><b>File version history</b> for remote edits</p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/file-restore-dark.png"><img alt="Restore dialog comparing the current nginx.conf on the server with the version to restore side by side, with removed and added lines highlighted" src="docs/screenshots/file-restore-dark.png"></a>
+      <a href="docs/screenshots/file-restore-dark.png"><img alt="Restore dialog comparing the current nginx.conf on the server with the version to restore side by side, with removed and added lines highlighted, Split / Unified and Wrap toggles, and Copy content and Save as local file buttons" src="docs/screenshots/file-restore-dark.png"></a>
       <p align="center"><b>Restore with a diff</b> of the current file</p>
     </td>
   </tr>
@@ -92,7 +92,7 @@ built with Tauri 2 (Rust) and Svelte 5.
       <p align="center"><b>External editor</b> stops before overwriting server changes</p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/settings-file-versions-dark.png"><img alt="Files and Transfers settings with the Open remote files with choice and the File versions section with the keep switch and Clear versions button" src="docs/screenshots/settings-file-versions-dark.png"></a>
+      <a href="docs/screenshots/settings-file-versions-dark.png"><img alt="Files and Transfers settings with the external editor, the Open remote files with choice and the File versions section showing the keep switch, 6 kept versions and the Clear versions button" src="docs/screenshots/settings-file-versions-dark.png"></a>
       <p align="center"><b>Editor choice</b> and file version settings</p>
     </td>
   </tr>
@@ -108,12 +108,12 @@ built with Tauri 2 (Rust) and Svelte 5.
   </tr>
   <tr>
     <td width="50%" align="center" valign="top">
-      <a href="docs/screenshots/remote-desktop-dark.png"><img alt="Linux desktop connected over TigerVNC, with the session info popover showing Tight encoding, image quality and queue counters" src="docs/screenshots/remote-desktop-dark.png"></a>
+      <a href="docs/screenshots/remote-desktop-dark.png"><img alt="Linux desktop on lab-desktop connected over VNC, with the Session info & stats popover showing duration, FPS, bandwidth, frame counters, RFB frame rate, resolution, automatic quality and Tight encoding" src="docs/screenshots/remote-desktop-dark.png"></a>
       <p align="center"><b>VNC</b> · live session stats</p>
     </td>
     <td width="50%" align="center" valign="top">
-      <a href="docs/screenshots/rdp-session-dark.png"><img alt="New RDP session dialog with resolution, DPI scale, engine, quality and security settings, and the More options section with RD Gateway, start program and admin session" src="docs/screenshots/rdp-session-dark.png"></a>
-      <p align="center"><b>RDP</b> · display and session settings</p>
+      <a href="docs/screenshots/rdp-session-dark.png"><img alt="Windows Server desktop on win-lab connected over RDP, with the Session info & stats popover showing the FreeRDP 3 engine, GFX frame rate, resolution and scale, balanced AVC444 quality and the DISP and CLIPRDR channels" src="docs/screenshots/rdp-session-dark.png"></a>
+      <p align="center"><b>RDP</b> · embedded FreeRDP 3 session</p>
     </td>
   </tr>
 </table>
