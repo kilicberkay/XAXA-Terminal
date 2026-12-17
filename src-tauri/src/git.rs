@@ -1366,19 +1366,57 @@ enum Side {
     TooLarge,
 }
 
-/// A blob; with `guards` (`filter_guards`), as checkout would write it (line endings, `ident`, encoding), so it
-/// compares with a working-tree file the way `git diff` does (CRLF there under `core.autocrlf` is no change).
-fn read_blob(repo: &Repo, guards: Option<&[String]>, spec: &str) -> CmdResult<Side> {
-    let cmd = match guards {
-        Some(g) => repo.git(g, &["cat-file", "--filters", spec]),
-        None => repo.git(&[], &["cat-file", "blob", spec]),
-    };
-    let ran = run_git(cmd, READ_TIMEOUT, DIFF_SIDE_MAX)?;
+fn read_blob(repo: &Repo, spec: &str) -> CmdResult<Side> {
+    let ran = run_git(
+        repo.git(&[], &["cat-file", "blob", spec]),
+        READ_TIMEOUT,
+        DIFF_SIDE_MAX,
+    )?;
     Ok(match ran {
         Ran { over: true, .. } => Side::TooLarge,
         Ran { ok: true, out, .. } => Side::Bytes(out),
         _ => Side::Missing,
     })
+}
+
+/// The working-tree side `wt` as `git diff` compares it with `blob` under `core.autocrlf` (true or input): its CRLF
+/// read as LF when the blob has none (a checkout wrote them). Else, or with autocrlf off, as it is: a real change.
+/// shortcut: `text`/`eol` attributes are not read; ask `git check-attr` too if a repository relies on them alone.
+fn autocrlf_view(repo: &Repo, blob: &Side, wt: Side) -> Side {
+    let crlf = |b: &[u8]| b.windows(2).any(|p| p == b"\r\n");
+    let (Side::Bytes(b), Side::Bytes(w)) = (blob, &wt) else {
+        return wt;
+    };
+    if crlf(b) || !crlf(w) {
+        return wt;
+    }
+    let autocrlf = run_git(
+        repo.git(&[], &["config", "--get", "core.autocrlf"]),
+        READ_TIMEOUT,
+        SMALL_OUT_MAX,
+    )
+    .is_ok_and(|r| {
+        r.ok && matches!(
+            String::from_utf8_lossy(&r.out)
+                .trim()
+                .to_ascii_lowercase()
+                .as_str(),
+            "true" | "yes" | "on" | "1" | "input"
+        )
+    });
+    if !autocrlf {
+        return wt;
+    }
+    let mut out = Vec::with_capacity(w.len());
+    let mut i = 0;
+    while i < w.len() {
+        if w[i] == b'\r' && w.get(i + 1) == Some(&b'\n') {
+            i += 1;
+        }
+        out.push(w[i]);
+        i += 1;
+    }
+    Side::Bytes(out)
 }
 
 /// Validates a relative `/`-separated repository file path (no `.`, `..`, `.git`, empty segments, or control chars).
@@ -1461,26 +1499,25 @@ pub async fn git_file_diff(
         let index_spec = format!(":{file}");
         let (before, after) = match (base.is_none(), staged) {
             (true, Some(true)) => (
-                read_blob(&repo, None, &head_spec)?,
-                read_blob(&repo, None, &index_spec)?,
+                read_blob(&repo, &head_spec)?,
+                read_blob(&repo, &index_spec)?,
             ),
             (true, Some(false)) => {
-                let guards = repo.filter_guards()?;
-                let idx = read_blob(&repo, Some(&guards), &index_spec)?;
+                let idx = read_blob(&repo, &index_spec)?;
                 let b = if idx == Side::Missing {
-                    read_blob(&repo, Some(&guards), &head_spec)?
+                    read_blob(&repo, &head_spec)?
                 } else {
                     idx
                 };
-                (b, read_worktree(ns.host(&repo.loc), &file)?)
+                let a = autocrlf_view(&repo, &b, read_worktree(ns.host(&repo.loc), &file)?);
+                (b, a)
             }
             _ => {
-                let guards = repo.filter_guards()?;
-                let b = read_blob(&repo, Some(&guards), &head_spec)?;
-                let mut a = read_worktree(ns.host(&repo.loc), &file)?;
+                let b = read_blob(&repo, &head_spec)?;
+                let mut a = autocrlf_view(&repo, &b, read_worktree(ns.host(&repo.loc), &file)?);
                 // Staged-then-reverted (MM) or staged-then-deleted (AD): HEAD matches working tree while index differs.
                 if base.is_none() && b == a {
-                    let idx = read_blob(&repo, Some(&guards), &index_spec)?;
+                    let idx = read_blob(&repo, &index_spec)?;
                     if idx != b {
                         a = idx;
                     }
@@ -3979,28 +4016,35 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         assert!(git(&repo, &["mv", "b.txt", "a.txt"]));
 
         // CRLF in the working tree under core.autocrlf is no change: only the edited line differs
-        assert!(git(&repo, &["config", "core.autocrlf", "true"]));
         write(&repo.join("crlf.txt"), "x\ny\n");
         assert!(git(&repo, &["add", "crlf.txt"]));
         assert!(git(&repo, &["commit", "-q", "-m", "c2"]));
         write(&repo.join("crlf.txt"), "x\r\nY\r\n");
-        let d = git_file_diff(s(&repo), None, "crlf.txt".into(), None, None, None)
-            .await
-            .unwrap();
+        let crlf_diff =
+            |staged| git_file_diff(s(&repo), None, "crlf.txt".into(), None, None, staged);
+        let sides = |d: GitFileDiff| (d.before, d.after);
+        let lf = (Some("x\ny\n".to_string()), Some("x\nY\n".to_string()));
+        let raw = (Some("x\ny\n".to_string()), Some("x\r\nY\r\n".to_string()));
+        for (autocrlf, want) in [("true", &lf), ("input", &lf), ("false", &raw)] {
+            assert!(git(&repo, &["config", "core.autocrlf", autocrlf]));
+            assert_eq!(&sides(crlf_diff(None).await.unwrap()), want, "{autocrlf}");
+            assert_eq!(
+                &sides(crlf_diff(Some(false)).await.unwrap()),
+                want,
+                "{autocrlf}"
+            );
+        }
+        // A blob with CRLF of its own is compared as it is
+        write(&repo.join("crlf.txt"), "x\r\ny\r\n");
+        assert!(git(&repo, &["add", "crlf.txt"]));
+        assert!(git(&repo, &["commit", "-q", "-m", "c3"]));
+        assert!(git(&repo, &["config", "core.autocrlf", "true"]));
+        write(&repo.join("crlf.txt"), "x\r\nY\r\n");
         assert_eq!(
-            (d.before.as_deref(), d.after.as_deref()),
-            (Some("x\r\ny\r\n"), Some("x\r\nY\r\n"))
+            sides(crlf_diff(None).await.unwrap()),
+            (Some("x\r\ny\r\n".into()), Some("x\r\nY\r\n".into()))
         );
-        let d = git_file_diff(s(&repo), None, "crlf.txt".into(), None, None, Some(false))
-            .await
-            .unwrap();
-        assert_eq!(d.before.as_deref(), Some("x\r\ny\r\n"));
-        // Without it a real line-ending change shows
         assert!(git(&repo, &["config", "core.autocrlf", "false"]));
-        let d = git_file_diff(s(&repo), None, "crlf.txt".into(), None, None, None)
-            .await
-            .unwrap();
-        assert_eq!(d.before.as_deref(), Some("x\ny\n"));
         assert!(git(&repo, &["checkout", "-q", "--", "crlf.txt"]));
 
         // Unborn repository: a file changed after it was staged ("AM") unstages
