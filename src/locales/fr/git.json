@@ -74,6 +74,7 @@
   "git.commitPlaceholder": "Message de commit…",
   "git.commitStaged": "Commit ({count} indexés)",
   "git.commitAll": "Tout indexer et committer",
+  "git.resolveConflicts": "Résolvez les conflits et indexez ces fichiers pour committer.",
   "git.deleteBranchToo": "Supprimer aussi la branche locale",
   "git.removeOtherWindowWarn": "Ce worktree est également ouvert dans une autre fenêtre.",
   "git.existingBranch": "Branche existante",

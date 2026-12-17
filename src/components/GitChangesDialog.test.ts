@@ -45,7 +45,7 @@ describe("GitChangesDialog", () => {
     ]);
     expect(rows[0].getAttribute("aria-current")).toBe("true");
     // Selected file header displays the full readable path without truncation
-    expect(dialog.querySelector("[data-selected-file-path]")?.textContent?.replace(/\s+/g, " ").trim()).toBe("src/ a.ts");
+    expect(dialog.querySelector("[data-selected-file-path]")?.textContent?.trim()).toBe("src/a.ts");
     await within(dialog).findByText("Lines added: 1, removed: 1");
     within(dialog).getByRole("region", { name: "HEAD" });
     within(dialog).getByRole("region", { name: "Working tree" });
@@ -358,6 +358,12 @@ describe("GitChangesDialog", () => {
     await fireEvent.click(within(dialog).getByRole("button", { name: "Stage all" }));
     await settle();
     expect(ipc.argsOf("git_stage").map((a) => a.files)).toEqual([["u.txt"]]);
+    // Commit stays off while a file is in conflict, and says why
+    const commit = dialog.querySelector<HTMLButtonElement>("form button[type=submit]")!;
+    expect(commit.disabled).toBe(true);
+    expect(document.getElementById(commit.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+      "Resolve the conflicts and stage those files to commit.",
+    );
   });
 
   it("reloads on outside changes keeping the shown file, and Commit all stages the files as they are now", async () => {

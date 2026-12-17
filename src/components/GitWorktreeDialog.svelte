@@ -288,14 +288,19 @@
         <ul class="space-y-1 text-xs">
           {#each worktrees as w, i (w.path)}
             <li class="flex items-center gap-1.5 font-mono">
+              <!-- A prunable worktree's folder is gone: nothing to open there, only git's record to remove -->
               <button
                 type="button"
-                class="flex min-w-0 flex-1 items-center gap-2 rounded px-1.5 py-0.5 text-start hover:bg-wash focus-visible:-outline-offset-2"
+                class="flex min-w-0 flex-1 items-center gap-2 rounded px-1.5 py-0.5 text-start enabled:hover:bg-wash focus-visible:-outline-offset-2"
                 title={w.path}
+                disabled={w.prunable}
                 onclick={() => openExistingWorktree(w.path)}
               >
-                <span dir="ltr" class="min-w-0 flex-1 truncate text-fg-2">{w.path}</span>
-                <span dir="ltr" class="shrink-0 text-muted">{w.branch ?? w.sha ?? ""}</span>
+                <span dir="ltr" class="min-w-0 flex-1 truncate {w.prunable ? 'text-muted' : 'text-fg-2'}">{w.path}</span>
+                {#if w.prunable}
+                  <span class="shrink-0 font-sans text-muted" data-worktree-missing>{t("sidebar.folderMissing")}</span>
+                {/if}
+                <span dir="ltr" class="max-w-[45%] shrink-0 truncate text-muted" title={w.branch ?? w.sha ?? ""}>{w.branch ?? w.sha ?? ""}</span>
               </button>
               {#if i > 0}
                 <button

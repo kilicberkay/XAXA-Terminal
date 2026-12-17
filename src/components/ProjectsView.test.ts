@@ -187,9 +187,9 @@ describe("Waiting for you", () => {
     expect(box.textContent).toContain("Waiting for you · 6");
     const rows = within(box).getAllByRole("button");
     expect(rows.map((r) => r.textContent?.replace(/\s+/g, " ").trim())).toEqual([
-      "Waiting · Needs approval claude · a approval now",
-      "Waiting · Has a question Codex · a question now",
-      "Waiting b #1 · b now",
+      "Waiting · Needs approval claude · a approval 0s",
+      "Waiting · Has a question Codex · a question 0s",
+      "Waiting b #1 · b 0s",
       "+2 more",
       "+1 in other windows",
     ]);
@@ -207,8 +207,8 @@ describe("Waiting for you", () => {
       render(Sidebar);
       const rows = within(waitingBox()).getAllByRole("button");
       expect(rows.map((r) => r.textContent?.replace(/\s+/g, " ").trim())).toEqual([
-        "Waiting claude · b 7 minutes ago",
-        "Waiting Codex · a 1 minute ago",
+        "Waiting claude · b 7m",
+        "Waiting Codex · a 1m",
       ]);
     } finally {
       vi.useRealTimers();

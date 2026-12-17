@@ -1371,7 +1371,8 @@
               {#if pane.agent?.kind}
                 <span class="shrink-0 text-xs text-muted" aria-hidden="true">{t(`sidebar.reason.${pane.agent.kind}`)}</span>
               {/if}
-              <span class="shrink-0 text-xs text-muted">{ago(since)}</span>
+              <!-- The agent rows' short live timer: "2 minutes ago" cut the name in a narrow sidebar -->
+              <span class="shrink-0 text-xs text-muted tabular-nums">{elapsed(since)}</span>
             </button>
           </li>
         {/each}

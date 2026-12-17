@@ -14,6 +14,7 @@
   "drawer.cockpitOpen": "Panel de agentes",
   "drawer.cockpitEmpty": "No hay agentes activos",
   "drawer.cockpitEmptyHint": "Inicia Claude Code o Codex en un terminal para ver agentes aquí.",
+  "drawer.cockpitNoMatch": "No hay agentes en este estado",
   "drawer.cockpitPeek": "Ver salida",
   "drawer.cockpitHint": "j/k navegar · Espacio ver · Enter ir · Esc cerrar",
   "drawer.peekTitle": "Vista previa: {name}",

@@ -14,6 +14,7 @@
   "drawer.cockpitOpen": "Пульт агентов",
   "drawer.cockpitEmpty": "Нет активных агентов",
   "drawer.cockpitEmptyHint": "Запустите Claude Code или Codex в терминале, чтобы увидеть агентов здесь.",
+  "drawer.cockpitNoMatch": "Нет агентов в этом состоянии",
   "drawer.cockpitPeek": "Предпросмотр вывода",
   "drawer.cockpitHint": "j/k выбор · Пробел предпросмотр · Enter перейти · Esc закрыть",
   "drawer.peekTitle": "Просмотр: {name}",

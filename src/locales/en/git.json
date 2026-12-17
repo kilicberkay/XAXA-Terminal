@@ -72,6 +72,7 @@
   "git.commitPlaceholder": "Commit message…",
   "git.commitStaged": "Commit ({count} staged)",
   "git.commitAll": "Stage all & commit",
+  "git.resolveConflicts": "Resolve the conflicts and stage those files to commit.",
   "git.deleteBranchToo": "Also delete local branch",
   "git.removeOtherWindowWarn": "This worktree is also open in another window.",
   "git.existingBranch": "Existing branch",
