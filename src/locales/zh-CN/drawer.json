@@ -14,6 +14,7 @@
   "drawer.cockpitOpen": "代理驾驶舱",
   "drawer.cockpitEmpty": "没有活动代理",
   "drawer.cockpitEmptyHint": "在终端中启动 Claude Code 或 Codex 即可在此查看代理。",
+  "drawer.cockpitNoMatch": "没有处于此状态的代理",
   "drawer.cockpitPeek": "预览输出",
   "drawer.cockpitHint": "j/k 导航 · 空格 预览 · 回车 跳转 · Esc 关闭",
   "drawer.peekTitle": "预览：{name}",

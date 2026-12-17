@@ -14,6 +14,7 @@
   "drawer.cockpitOpen": "Agenten-Cockpit",
   "drawer.cockpitEmpty": "Keine aktiven Agenten",
   "drawer.cockpitEmptyHint": "Starte Claude Code oder Codex in einem Terminal, um Agenten hier zu sehen.",
+  "drawer.cockpitNoMatch": "Keine Agenten in diesem Status",
   "drawer.cockpitPeek": "Ausgabe ansehen",
   "drawer.cockpitHint": "j/k navigieren · Leertaste ansehen · Enter wechseln · Esc schließen",
   "drawer.peekTitle": "Vorschau: {name}",

@@ -207,6 +207,9 @@ describe("AgentCockpit", () => {
     app.tabs[1].panes[0].agent = undefined;
     flushSync();
     expect(within(listbox).queryAllByRole("option")).toHaveLength(0);
+    // Not the "no agents at all" message: another agent is still there
+    within(listbox).getByText("No agents in this state");
+    expect(within(listbox).queryByText("No active agents")).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: /Working 0/ }));
     expect(within(listbox).getAllByRole("option")).toHaveLength(1);
   });

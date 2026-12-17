@@ -301,7 +301,8 @@
 {/if}
 
 <!-- data-tab-bar: a terminal dragged from the Projects view and dropped here moves to a new tab -->
-<header data-tab-bar class="flex h-10 shrink-0 items-stretch border-b border-line bg-page">
+<!-- A narrow content area (the sidebar takes most of a narrow window): Multi-exec shows only its icon, then Forwards goes -->
+<header data-tab-bar class="@container flex h-10 shrink-0 items-stretch border-b border-line bg-page">
   <!-- Tab windows have no sidebar -->
   {#if !tabWindow}
     <div class="flex items-center px-1.5">
@@ -411,7 +412,7 @@
             onauxclick={(e) => e.button === 1 && void requestClose(tab)}
           >
             <Icon name={tab.pinned ? "pin" : tabKindIcon(tab.kind)} size={14} class={active ? "text-link" : "text-muted"} />
-            <span class="truncate {active ? 'font-medium' : ''}">{title}</span>
+            <span class="truncate {active ? 'font-medium' : ''}" dir="auto">{title}</span>
             {#if tab.pinned}<span class="sr-only">({t("tabMenu.pinned")})</span>{/if}
             {#if color}<span class="sr-only">({t(`profile.color_${color}`)})</span>{/if}
             {#if broadcasting}
@@ -505,10 +506,10 @@
       onclick={() => setMultiExec(!app.multiExec)}
     >
       <Icon name="broadcast" size={14} />
-      {t("tabs.multiExec")}
+      <span class="@max-sm:sr-only">{t("tabs.multiExec")}</span>
     </button>
     {#if !tabWindow}
-      <button type="button" class="btn-icon" aria-label={t("tabs.forwards")} title={t("tabs.forwards")} onclick={openForwards}>
+      <button type="button" class="btn-icon @max-3xs:hidden" aria-label={t("tabs.forwards")} title={t("tabs.forwards")} onclick={openForwards}>
         <Icon name="network" />
       </button>
     {/if}

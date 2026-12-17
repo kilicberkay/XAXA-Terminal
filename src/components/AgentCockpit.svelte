@@ -370,7 +370,10 @@
           </div>
         </div>
       {/each}
-    {:else if anyElsewhere && !stateFilter}
+    {:else if stateFilter}
+      <!-- The chosen state has no agents left (its chip above clears it): not "no active agents" while others run -->
+      <p class="px-4 py-8 text-center text-sm text-muted">{t("drawer.cockpitNoMatch")}</p>
+    {:else if anyElsewhere}
       <div class="flex flex-col items-center justify-center gap-1.5 px-4 py-8 text-center">
         <Icon name="monitors" size={18} class="text-muted" />
         <p class="text-sm font-medium text-fg">{t("sidebar.inOtherWindow")}</p>
