@@ -75,6 +75,10 @@ describe("move rules", () => {
     expect(a.moveBlocker(starting)).toBe("tabs.moveBusy");
     starting.panes[0].exited = true;
     expect(a.moveBlocker(starting)).toBeNull();
+    // An SSH tab whose first connection failed starts no shell (it offers a retry): it can move
+    starting.panes[0].exited = false;
+    starting.kind = "ssh";
+    expect(a.moveBlocker(starting)).toBeNull();
 
     // Two tabs with panes on the same SSH connection: moving one would split the connection's state
     const two = localTab("t2");

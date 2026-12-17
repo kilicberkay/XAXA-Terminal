@@ -282,6 +282,10 @@ describe("GitChangesDialog", () => {
       live.agent = { app: null, state: "done", since: 0, source: "command" };
       flushSync();
       expect(within(dialog).queryByText(/Click any line in the diff/)).toBeNull();
+      // Its result, after it exited and a shell prompt came back
+      live.agent = { app: "claude-code", state: "done", since: 0, source: "osc7501", ended: true };
+      flushSync();
+      expect(within(dialog).queryByText(/Click any line in the diff/)).toBeNull();
 
       live.agent = { app: "claude-code", state: "working", since: 0, source: "osc7501" };
       flushSync();

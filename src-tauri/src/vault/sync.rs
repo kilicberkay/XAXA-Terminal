@@ -45,9 +45,14 @@ impl SyncMeta {
 /// Entry key → its content (JSON; zeroized, it holds secrets).
 type Entries = BTreeMap<String, Zeroizing<Vec<u8>>>;
 
-fn enc<T: Serialize>(v: &T) -> Zeroizing<Vec<u8>> {
-    // Plain structs, maps with string keys: serializing cannot fail.
-    Zeroizing::new(serde_json::to_vec(v).unwrap_or_default())
+pub(super) fn enc<T: Serialize>(v: &T) -> Zeroizing<Vec<u8>> {
+    // Sized first like `Sealer::seal`: a growing buffer would leave copies of the secrets behind. Plain structs, maps
+    // with string keys: serializing cannot fail.
+    let mut size = super::Counter(0);
+    let _ = serde_json::to_writer(&mut size, v);
+    let mut buf = Zeroizing::new(Vec::with_capacity(size.0));
+    let _ = serde_json::to_writer(&mut *buf, v);
+    buf
 }
 
 fn entries(d: &Payload) -> Entries {

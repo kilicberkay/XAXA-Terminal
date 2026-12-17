@@ -1653,7 +1653,9 @@ fn validate_sudo_write_input(path: &str, content: &str) -> CmdResult<()> {
 /// - The password is checked with `sudo -S -v` fed only that line, so a wrong one costs one attempt (pam_faillock)
 ///   instead of content lines being read as more attempts.
 /// - Without tickets (timestamp_timeout=0) the second `sudo -n` fails too; only then is the verified password piped
-///   ahead of the content into `sudo -S tee`, which has just been shown to prompt.
+///   ahead of the content into `sudo -k -S tee`. `-k` makes it prompt even if a ticket now applies: without a terminal
+///   sudo keys tickets by parent process, and bash runs the `$(...)` sudo from a subshell, so the ticket `-v` made for
+///   the shell is missed there but would be found here, and `tee` would write the password into the file.
 ///
 /// `tee` rewrites the existing file, so its owner, mode and links are kept. `printf` is a shell builtin: the password
 /// does not appear in the process list.
@@ -1666,7 +1668,7 @@ const SUDO_WRITE_SCRIPT: &str = concat!(
     "case $err in *\"password is required\"*) ;; *) printf '%s\\n' \"$err\" >&2; exit 1 ;; esac; }; ",
     "try; [ -n \"$pw\" ] || { printf '%s\\n' \"$err\" >&2; exit 1; }; ",
     "printf '%s\\n' \"$pw\" | sudo -S -p '' -v || exit 1; try; ",
-    "{ printf '%s\\n' \"$pw\"; cat \"$t\"; } | sudo -S -p '' tee -- \"$f\" >/dev/null",
+    "{ printf '%s\\n' \"$pw\"; cat \"$t\"; } | sudo -k -S -p '' tee -- \"$f\" >/dev/null",
 );
 
 fn build_sudo_write_command(path: &str, len: usize) -> String {
@@ -5482,11 +5484,12 @@ mod tests {
         use std::process::{Command, Stdio};
 
         const FAKE_SUDO: &str = r#"#!/bin/sh
-n=; v=
+n=; v=; k=
 while :; do
   case $1 in
     -n) n=1; shift ;;
-    -S|-k) shift ;;
+    -k) k=1; shift ;;
+    -S) shift ;;
     -p) shift 2 ;;
     -v) v=1; shift ;;
     --) shift; break ;;
@@ -5495,7 +5498,10 @@ while :; do
 done
 need=1
 [ "$FAKE_MODE" = nopasswd ] && need=
-[ "$FAKE_MODE" = cached ] && [ -f "$FAKE_TICKET" ] && need=
+# ppid: sudo's default without a terminal (timestamp_type=tty), a ticket per parent process
+ticket=$FAKE_TICKET
+[ "$FAKE_MODE" = ppid ] && ticket=$FAKE_TICKET.$PPID
+[ "$FAKE_MODE" != always ] && [ -z "$k" ] && [ -f "$ticket" ] && need=
 if [ -n "$need" ]; then
   if [ -n "$n" ]; then echo "sudo: a password is required" >&2; exit 1; fi
   tries=0
@@ -5506,7 +5512,7 @@ if [ -n "$need" ]; then
     echo "Sorry, try again." >&2
   done
   if [ -n "$need" ]; then echo "sudo: $tries incorrect password attempts" >&2; exit 1; fi
-  [ "$FAKE_MODE" = cached ] && : > "$FAKE_TICKET"
+  [ "$FAKE_MODE" != always ] && : > "$ticket"
 fi
 [ -n "$v" ] && exit 0
 exec "$@"
@@ -5519,52 +5525,65 @@ exec "$@"
         std::fs::set_permissions(&sudo, std::fs::Permissions::from_mode(0o755)).unwrap();
         let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
         let target = dir.path().join("nginx.conf");
-        let (log, ticket) = (dir.path().join("log"), dir.path().join("ticket"));
+        let log = dir.path().join("log");
         let content = "line1\nline2\nline3\n";
+        let mut run = 0;
 
-        // (sudo mode, password sent, bytes announced beyond the content, saved, password attempts, stderr)
-        for (mode, pw, extra, saved, tries, stderr) in [
-            ("nopasswd", "s3cret", 0, true, 0, ""),
-            ("cached", "s3cret", 0, true, 1, ""),
-            ("always", "s3cret", 0, true, 2, ""),
-            ("always", "wrong", 0, false, 1, "Sorry, try again"),
-            ("always", "", 0, false, 0, "password is required"),
-            ("nopasswd", "s3cret", 5, false, 0, "content incomplete"),
-        ] {
-            std::fs::write(&target, "old\n").unwrap();
-            let _ = std::fs::remove_file(&log);
-            let _ = std::fs::remove_file(&ticket);
-            let cmd = build_sudo_write_command(target.to_str().unwrap(), content.len() + extra);
-            let mut child = Command::new("sh")
-                .arg("-c")
-                .arg(&cmd)
-                .env("PATH", &path)
-                .env("FAKE_MODE", mode)
-                .env("FAKE_PW", "s3cret")
-                .env("FAKE_LOG", &log)
-                .env("FAKE_TICKET", &ticket)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            let mut stdin = child.stdin.take().unwrap();
-            stdin
-                .write_all(format!("{pw}\n{content}").as_bytes())
-                .unwrap();
-            drop(stdin);
-            let out = child.wait_with_output().unwrap();
-            let case = format!("{mode}/{pw}/{extra}");
-            assert_eq!(out.status.success(), saved, "{case}");
-            let written = std::fs::read_to_string(&target).unwrap();
-            assert_eq!(written, if saved { content } else { "old\n" }, "{case}");
-            let attempts = std::fs::read_to_string(&log).unwrap_or_default();
-            assert_eq!(attempts.lines().count(), tries, "{case}");
-            assert!(
-                String::from_utf8_lossy(&out.stderr).contains(stderr),
-                "{case}: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+        // The remote /bin/sh may be dash (Debian) or bash (Fedora, Arch): they fork command substitutions differently,
+        // which changes the parent process a per-parent sudo ticket belongs to.
+        for shell in ["/bin/sh", "/bin/dash", "/bin/bash"] {
+            if !Path::new(shell).exists() {
+                continue;
+            }
+            let sh = bin.join("sh");
+            let _ = std::fs::remove_file(&sh);
+            std::os::unix::fs::symlink(shell, &sh).unwrap();
+            // (sudo mode, password sent, bytes announced beyond the content, saved, password attempts, stderr)
+            for (mode, pw, extra, saved, tries, stderr) in [
+                ("nopasswd", "s3cret", 0, true, &[0][..], ""),
+                ("cached", "s3cret", 0, true, &[1], ""),
+                ("ppid", "s3cret", 0, true, &[1, 2], ""),
+                ("always", "s3cret", 0, true, &[2], ""),
+                ("always", "wrong", 0, false, &[1], "Sorry, try again"),
+                ("always", "", 0, false, &[0], "password is required"),
+                ("nopasswd", "s3cret", 5, false, &[0], "content incomplete"),
+            ] {
+                run += 1;
+                std::fs::write(&target, "old\n").unwrap();
+                let _ = std::fs::remove_file(&log);
+                let ticket = dir.path().join(format!("ticket-{run}"));
+                let cmd = build_sudo_write_command(target.to_str().unwrap(), content.len() + extra);
+                let mut child = Command::new(&sh)
+                    .arg("-c")
+                    .arg(&cmd)
+                    .env("PATH", &path)
+                    .env("FAKE_MODE", mode)
+                    .env("FAKE_PW", "s3cret")
+                    .env("FAKE_LOG", &log)
+                    .env("FAKE_TICKET", &ticket)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let mut stdin = child.stdin.take().unwrap();
+                stdin
+                    .write_all(format!("{pw}\n{content}").as_bytes())
+                    .unwrap();
+                drop(stdin);
+                let out = child.wait_with_output().unwrap();
+                let case = format!("{shell}: {mode}/{pw}/{extra}");
+                assert_eq!(out.status.success(), saved, "{case}");
+                let written = std::fs::read_to_string(&target).unwrap();
+                assert_eq!(written, if saved { content } else { "old\n" }, "{case}");
+                let attempts = std::fs::read_to_string(&log).unwrap_or_default();
+                assert!(tries.contains(&attempts.lines().count()), "{case}");
+                assert!(
+                    String::from_utf8_lossy(&out.stderr).contains(stderr),
+                    "{case}: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
         }
     }
 

@@ -84,15 +84,16 @@
   /**
    * The agent pane's live terminal (its termId may have changed since the dialog opened), only while the agent itself
    * runs there and reports it (OSC 7501): once it exits, a note would be typed into the shell and run as a command.
-   * Not while it waits on a permission prompt or question (the note could pick an option), nor after an error (it
-   * outlives the program until the pane gets input).
+   * Not while it waits on a permission prompt or question (the note could pick an option), nor after an error or once
+   * the program has exited (its done/error outlives it until the pane gets input).
    */
   function liveAgentPane(): { termId: string; pane: (typeof app.tabs)[number]["panes"][number] } | null {
     if (!agentPane) return null;
     const found = app.tabs.flatMap((tb) => tb.panes).find((p) => p.id === agentPane.paneId);
     if (!found?.termId || found.exited) return null;
     const a = found.agent;
-    if (a?.source !== "osc7501" || (a.state !== "working" && a.state !== "idle" && a.state !== "done")) return null;
+    if (a?.source !== "osc7501" || a.ended || (a.state !== "working" && a.state !== "idle" && a.state !== "done"))
+      return null;
     return { termId: found.termId, pane: found };
   }
   const liveAgent = $derived(liveAgentPane());
