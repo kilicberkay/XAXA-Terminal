@@ -3,11 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "svelte";
 import { emit } from "@tauri-apps/api/event";
 import { toasts } from "../lib/toast.svelte";
+import { DesktopAudioPlayer } from "../lib/desktopAudio";
 import { api } from "../lib/api";
 import { app, attachDesktopFrameSink, openRdp, openVnc, setRdpCapabilities, type Tab } from "../lib/app.svelte";
 import { decodeVncFrame, domButtonsToVncMask, keyEventToKeysym, mapCanvasPoint, XK_ALT_L, XK_CTRL_L, XK_DELETE, XK_SUPER_L } from "../lib/vncKeys";
 import DesktopTab from "./DesktopTab.svelte";
-import { clearMocks, expectAccessibleNames, mockApi } from "./test-utils";
+import { clearMocks, expectAccessibleNames, flush, mockApi } from "./test-utils";
 
 function makeRectFrame(x: number, y: number, w: number, h: number, rgba: number[]): Uint8Array {
   const buf = new Uint8Array(9 + w * h * 4);
@@ -583,6 +584,34 @@ describe("DesktopTab", () => {
     await fireEvent.mouseDown(canvas, { buttons: 1 });
     await fireEvent.mouseUp(document.body, { buttons: 0 });
     expect(m.argsOf("vnc_pointer").at(-1)).toMatchObject({ buttons: 0 });
+  });
+
+  it("VNC girişlerinde gereksiz ses bağlamı açmaz", async () => {
+    mockApi();
+    const unlock = vi.spyOn(DesktopAudioPlayer.prototype, "unlock");
+    try {
+      const { container } = render(DesktopTab, { tab: makeVncTab() });
+      const canvas = container.querySelector("canvas")!;
+      await fireEvent.mouseDown(canvas, { buttons: 1 });
+      await fireEvent.keyDown(canvas, { key: "a", code: "KeyA" });
+      expect(unlock).not.toHaveBeenCalled();
+    } finally {
+      unlock.mockRestore();
+    }
+  });
+
+  it("kayıt yolu beklenirken kapanan sekmede RDP kaydı başlatmaz", async () => {
+    let finish!: (path: string) => void;
+    const pending = new Promise<string>((resolve) => { finish = resolve; });
+    const m = mockApi({ desktop_resolve_capture_path: () => pending });
+    const { unmount } = render(DesktopTab, { tab: makeRdpTab() });
+    await fireEvent.click(screen.getByRole("button", { name: "Capture & Record" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Start video recording" }));
+    expect(m.called("desktop_resolve_capture_path")).toBe(true);
+    unmount();
+    finish("/tmp/test.mp4");
+    await flush();
+    expect(m.called("rdp_record_start")).toBe(false);
   });
 
   it("yerel kaydın başlangıç hatasını tarayıcı desteği hatasıyla gizlemez", async () => {

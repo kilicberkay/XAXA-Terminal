@@ -645,6 +645,22 @@ describe("Sidebar — UX improvements", () => {
     expect(screen.getByRole("button", { name: "Local terminal" }).getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("yan paneli yalnızca sürüklemeyi başlatan birincil tuşla boyutlandırır", async () => {
+    render(Sidebar);
+    const sep = screen.getByRole("separator", { name: "Resize sidebar" });
+    await fireEvent.pointerDown(sep, { button: 2, clientX: 256 });
+    await fireEvent.pointerMove(window, { clientX: 400 });
+    await fireEvent.pointerUp(window);
+    expect(sep.getAttribute("aria-valuenow")).toBe("256");
+    await fireEvent.pointerDown(sep, { pointerId: 1, button: 0, clientX: 256 });
+    await fireEvent.pointerMove(window, { pointerId: 2, clientX: 410 });
+    await fireEvent.pointerUp(window, { pointerId: 2 });
+    expect(sep.getAttribute("aria-valuenow")).toBe("256");
+    await fireEvent.pointerMove(window, { pointerId: 1, clientX: 310 });
+    await fireEvent.pointerUp(window, { pointerId: 1 });
+    expect(sep.getAttribute("aria-valuenow")).toBe("310");
+  });
+
   it("sidebar width is dragged between 200-420px and stored", async () => {
     const { container, unmount } = render(Sidebar);
     const aside = container.querySelector("aside") as HTMLElement;

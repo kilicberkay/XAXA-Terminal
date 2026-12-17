@@ -415,9 +415,9 @@
   let pendingRecord = false;
   /** Broadcast paste with a command that can do damage on every joined server */
   let pasteDanger = $state(false);
-  const pasteLines = $derived(pendingPaste ? pendingPaste.replace(/\r?\n$/, "").split(/\r?\n/).length : 0);
+  const pasteLines = $derived(pendingPaste ? pendingPaste.replace(/(?:\r\n|[\r\n])$/, "").split(/\r\n|[\r\n]/).length : 0);
   const pastePreview = $derived(
-    pendingPaste ? pendingPaste.split(/\r?\n/).slice(0, 3).join("\n").slice(0, 200) : "",
+    pendingPaste ? pendingPaste.split(/\r\n|[\r\n]/, 3).join("\n").slice(0, 200) : "",
   );
   let scrolledUp = $state(false);
   let dragOver = $state(false);
@@ -552,7 +552,7 @@
     const text = pendingPaste;
     pendingPaste = null;
     if (text && pendingRecord) notePaste(text);
-    if (text) pasteText(oneLine ? text.replace(/(\r?\n)+$/, "").replace(/\r?\n/g, " ") : text);
+    if (text) pasteText(oneLine ? text.replace(/[\r\n]+$/, "").replace(/\r\n|[\r\n]/g, " ") : text);
     term?.focus();
   }
 
@@ -600,7 +600,7 @@
     // Broadcast input and red/production panes always confirm risky or multi-line pastes.
     const broadcast = app.multiExec && pane.joined;
     pasteDanger = (broadcast || isProd) && RISKY_PASTE.test(text);
-    const ask = settings.confirmMultilinePaste && !(term?.modes.bracketedPasteMode && !broadcast && !isProd) && /\r?\n/.test(text);
+    const ask = settings.confirmMultilinePaste && !(term?.modes.bracketedPasteMode && !broadcast && !isProd) && /[\r\n]/.test(text);
     if (!ask && !pasteDanger) return false;
     pendingPaste = text;
     pendingRecord = record;
@@ -628,6 +628,8 @@
 
   /** ctrlV: plain Ctrl+V taken over by the Windows-style setting */
   async function paste(ctrlV = false): Promise<void> {
+    const target = pane.termId;
+    const current = () => !disposed && target === pane.termId;
     let text = "";
     let failed: unknown = null;
     try {
@@ -635,6 +637,7 @@
     } catch (e) {
       failed = e;
     }
+    if (!current()) return;
     if (text) {
       if (holdMultiline(text)) return;
       notePaste(text);
@@ -651,6 +654,7 @@
     if (isSsh) {
       try {
         const image = await clipboardImage();
+        if (!current()) return;
         if (image) {
           term?.focus();
           await pasteImage(image);
@@ -685,6 +689,7 @@
    * to the server's /tmp (random name, owner-only, outside the working folder) and its path pasted instead
    */
   async function pasteImage(image: Blob): Promise<void> {
+    const target = pane.termId;
     const connId = paneConnId(tab, pane);
     if (lost || !connId || app.connections[connId]?.status !== "connected") {
       toast(t("terminal.imagePasteOffline"), "error");
@@ -710,7 +715,7 @@
       // The upload keeps the local file's 0600; Windows has no such mode to copy. Best effort: some servers refuse SETSTAT
       if (isWindows) void api.sftpChmod(connId, to, 0o600).catch(() => {});
       // The file exists only on this server
-      if (!disposed) pasteText(to, false);
+      if (!disposed && target === pane.termId) pasteText(to, false);
     });
   }
 
@@ -1243,6 +1248,8 @@
       clearTimeout(copyTimer);
       ro.disconnect();
       void unlistenLog.then((u) => u());
+      // xterm hazır olmadan kapatılan panelin devraldığı oturumu da temizle.
+      if (takeAdopted(pane.id)) openedId = pane.termId;
       closeOpened();
       paneActions.delete(pane.id);
       forgetAgent(pane.id);
@@ -1448,6 +1455,7 @@
   /** Attaches the shell to the existing xterm; restart/reconnect keeps history and writes a separator */
   async function openShell(t: Terminal, again: boolean): Promise<void> {
     const my = ++gen;
+    pendingPaste = null;
     const live = () => !disposed && my === gen;
     closeOpened();
     reportPalette = false;
@@ -1554,10 +1562,10 @@
       earlyOut = null;
       id = pane.termId;
       if (!id) return; // it had already ended
+      openedId = id;
       // Await localHost before attaching moved output so incoming OSC 7 isn't misclassified as remoteHost
       if (tracksCwd && !localHost()) await loadLocalHost();
       if (!live()) return;
-      openedId = id;
       ackGen = () => moved.gen;
       // The sender's text comes first, then the output that arrived here since the attach
       moved.attach((text) => t.write(text), out);
@@ -1581,15 +1589,16 @@
     // A Telnet pane source, else the Telnet tab's target
     const telnet = src?.kind === "telnet" ? src : !src && tab.kind === "telnet" ? tab.telnet : null;
     /** In the restored or requested folder; a folder that is gone (or not valid for this shell) falls back to home, said in a toast */
-    const openLocalShell = async (shell: string | null): Promise<string> => {
+    const openLocalShell = async (shell: string | null): Promise<string | null> => {
       await loadLocalHost(); // the shell's first OSC 7 is checked against it
+      if (!live()) return null;
       const dir = isPlainWsl(shell) ? null : pane.localCwd;
       if (dir) {
         try {
           return await api.localOpen(shell, isWindows && !shellDistro(shell) ? windowsCwd(dir) : dir, size.cols, size.rows, out);
         } catch (e) {
           // Only a folder the shell could not enter; other failures (shell not allowed, spawn) are not the folder's fault
-          if (String(e) !== "err.local.cwd") throw e;
+          if (!live() || String(e) !== "err.local.cwd") throw e;
           forgetLocalCwd(pane, shell);
           toast(tr("terminal.cwdFallback", { error: errorText(e), path: dir }), "error");
         }
@@ -1610,6 +1619,7 @@
                 : tab.kind === "serial" && tab.serial
                   ? await api.serialOpen(tab.serial, out, log)
                   : await openLocalShell(tab.shell);
+      if (id === null) return;
       if (!live()) {
         api.termClose(id).catch(() => {});
         return;

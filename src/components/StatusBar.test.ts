@@ -105,6 +105,42 @@ afterEach(() => {
 });
 
 describe("StatusBar", () => {
+  it("yalnızca etkin sekmenin çalışan yerel kabuklarını ölçer", async () => {
+    vi.useFakeTimers();
+    try {
+      let n = 0;
+      const m = mockApi({
+        local_stats: () => ({ cpuTicks: 10 + 25 * n, totalTicks: 100 + 100 * n++, rss: 16 * 1024 ** 2 }),
+      });
+      app.tabs = [
+        tab("t1", [
+          pane({ termId: "x" }),
+          pane({ termId: "y" }),
+          pane({ termId: "gone", exited: true }),
+          pane({ termId: "remote", source: { kind: "ssh", connId: "s", profileId: "p", title: "ssh" } }),
+        ]),
+        tab("t2", [pane({ termId: "z" })]),
+      ];
+      app.activeId = "t1";
+      render(StatusBar);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(m.argsOf("local_stats")).toEqual([{ termIds: ["x", "y"] }]);
+      expect(screen.getByTitle(/Local shells/).textContent?.replace(/\s+/g, " ")).toContain("CPU — · RAM 16 MiB");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(screen.getByTitle(/Local shells/).textContent).toContain("CPU 25%");
+      app.activeId = "t2";
+      await vi.advanceTimersByTimeAsync(0);
+      expect(m.argsOf("local_stats").at(-1)).toEqual({ termIds: ["z"] });
+      expect(screen.getByTitle(/Local shells/).textContent).toContain("CPU —");
+      app.vault = "locked";
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(m.argsOf("local_stats")).toHaveLength(3);
+      expect(screen.queryByTitle(/Local shells/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("the speed limit toggle shows only with a saved limit and pauses it without losing the values", async () => {
     const { speedLimit } = await import("../lib/transfers.svelte");
     settings.limitDownKBps = 0;

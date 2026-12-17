@@ -1,4 +1,6 @@
 {
+  "stats.localShells": "Intérpretes locales de esta pestaña · porcentaje de CPU total y suma de RSS sin procesos secundarios",
+  "stats.sshResponse": "Tiempo de respuesta de las estadísticas SSH",
   "stats.group": "Estado del servidor",
   "stats.hostTitle": "{hostname} · {cores} núcleos",
   "stats.cpuTitle": "CPU: {cpu} · {cores} núcleos · carga (1 min): {load}",

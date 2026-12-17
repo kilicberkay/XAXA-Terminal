@@ -163,6 +163,21 @@ describe("ContextMenu — submenus, disabled items and filter", () => {
     expect(document.activeElement).toBe(item("Color"));
   });
 
+  it("sağ kenarda yer kalmadığında alt menüyü ana menünün soluna açar", async () => {
+    setupSub();
+    await tick();
+    const right = window.innerWidth - 4;
+    const rect = new DOMRect(right - 180, 40, 180, 120);
+    const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(rect);
+    try {
+      await fireEvent.click(item("Color"));
+      await tick();
+      expect(screen.getAllByRole("menu")[1].style.left).toBe(`${rect.left - rect.width}px`);
+    } finally {
+      bounds.mockRestore();
+    }
+  });
+
   it("ArrowRight opens a submenu and focuses its first item; ArrowLeft closes it and focus goes back", async () => {
     setupSub();
     await tick();
@@ -221,6 +236,43 @@ describe("ContextMenu — submenus, disabled items and filter", () => {
     await fireEvent.keyDown(box, { key: "Enter" });
     expect(run).toHaveBeenCalledWith(7);
     expect(onclose).toHaveBeenCalledTimes(1);
+  });
+
+  it("filtrede Enter ilk etkin alt menüyü açar ve sonraki komutu çalıştırmaz", async () => {
+    const run = vi.fn();
+    setup([
+      { label: "Host offline", icon: "server", disabled: true },
+      { label: "Host group", icon: "server", children: [{ label: "Staging", icon: "server" }] },
+      ...Array.from({ length: 11 }, (_, i): MenuItem => ({ label: `Host ${i}`, icon: "server", run })),
+    ]);
+    const box = screen.getByRole("searchbox");
+    await fireEvent.input(box, { target: { value: "host" } });
+    await fireEvent.keyDown(box, { key: "Enter" });
+    expect(run).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(item("Staging"));
+    await fireEvent.keyDown(item("Staging"), { key: "Escape" });
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("IME ile metin girilirken Enter, Escape ve yön tuşları menüyü etkilemez", async () => {
+    const { runs, onclose } = setup(Array.from({ length: 13 }, () => ({ label: "Host", icon: "server" })));
+    const box = screen.getByRole("searchbox");
+    for (const key of ["ArrowDown", "Enter", "Escape"]) {
+      await fireEvent.keyDown(box, { key, isComposing: true });
+    }
+    expect(document.activeElement).toBe(box);
+    expect(runs.a).not.toHaveBeenCalled();
+    expect(onclose).not.toHaveBeenCalled();
+  });
+
+  it("tüm seçenekler devre dışıyken menü Escape ile kapatılabilir", async () => {
+    const onclose = vi.fn();
+    render(ContextMenu, { x: 0, y: 0, items: [{ label: "Off", icon: "x", disabled: true }], onclose });
+    await tick();
+    const menu = screen.getByRole("menu");
+    expect(document.activeElement).toBe(menu);
+    await fireEvent.keyDown(menu, { key: "Escape" });
+    expect(onclose).toHaveBeenCalledOnce();
   });
 
   it("short menus have no filter field", () => {

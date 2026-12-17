@@ -36,6 +36,18 @@ const meter = (name: string) => screen.getByRole("meter", { name });
 const tile = (label: string) => screen.getByText(label, { exact: true }).parentElement as HTMLElement;
 const step = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
+// rerender tüm özellikleri yeniler. Sekme değişiminde yalnızca active değişmeli.
+function renderTab(active: boolean) {
+  const props = new SvelteMap([["active", active]]);
+  render(ServerStats, {
+    connId: "c1",
+    get active() {
+      return props.get("active")!;
+    },
+  });
+  return (value: boolean) => props.set("active", value);
+}
+
 describe("ServerStats", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -154,6 +166,7 @@ describe("ServerStats", () => {
     render(ServerStats, { connId: "c1", active: true });
     await step(1500);
     expect(m.argsOf("ssh_stats")).toHaveLength(1);
+    expect(screen.getByTitle("SSH stats request time").textContent).toContain("1,500 ms");
     // 1.5 s reply → next poll after 30 s
     await step(29_999);
     expect(m.argsOf("ssh_stats")).toHaveLength(1);
@@ -167,6 +180,24 @@ describe("ServerStats", () => {
     // Fast reply → back to 5 s
     await step(5000);
     expect(m.argsOf("ssh_stats")).toHaveLength(4);
+  });
+
+  it("sekme yeniden etkinleştiğinde devam eden isteği ve ölçülen gecikmeyi kullanır", async () => {
+    const m = mockApi({
+      ssh_stats: () => new Promise<Stats>((resolve) => setTimeout(() => resolve(sample()), 1000)),
+    });
+    const setActive = renderTab(true);
+    await step(200);
+    setActive(false);
+    await step(600);
+    setActive(true);
+    await step(200);
+    expect(m.argsOf("ssh_stats")).toHaveLength(1);
+    expect(group()).not.toBeNull();
+    await step(19_999);
+    expect(m.argsOf("ssh_stats")).toHaveLength(1);
+    await step(1);
+    expect(m.argsOf("ssh_stats")).toHaveLength(2);
   });
 
   it("stops polling when unmounted", async () => {
@@ -193,29 +224,22 @@ describe("ServerStats", () => {
 
   it("does not poll while inactive; starts when activated, stops when deactivated", async () => {
     const m = mockApi({ ssh_stats: () => sample() });
-    // Change only `active`, as the parent does (rerender replaces the whole props object)
-    const p = new SvelteMap([["active", false]]);
-    render(ServerStats, {
-      connId: "c1",
-      get active() {
-        return p.get("active")!;
-      },
-    });
+    const setActive = renderTab(false);
     await step(20_000);
     expect(m.called("ssh_stats")).toBe(false);
 
-    p.set("active", true);
+    setActive(true);
     await step();
     expect(m.argsOf("ssh_stats")).toHaveLength(1);
     expect(group()).not.toBeNull();
 
-    p.set("active", false);
+    setActive(false);
     await step(20_000);
     expect(m.argsOf("ssh_stats")).toHaveLength(1);
     // The last data stays visible
     expect(group()).not.toBeNull();
 
-    p.set("active", true);
+    setActive(true);
     await step();
     expect(m.argsOf("ssh_stats")).toHaveLength(2);
   });
@@ -382,11 +406,10 @@ describe("ServerStats", () => {
   it("an open popover in a background tab leaves Escape to the active tab", async () => {
     mockApi({ ssh_stats: () => sample() });
     // A reactive getter changes only `active`, as the tab switch in the parent does
-    const m = new SvelteMap([["active", true]]);
-    render(ServerStats, { connId: "c1", get active() { return m.get("active")!; } });
+    const setActive = renderTab(true);
     await step();
     await fireEvent.click(group()!);
-    m.set("active", false);
+    setActive(false);
     await step();
     expect(screen.getByRole("region", { name: "Server details" })).toBeTruthy();
     const esc = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true });

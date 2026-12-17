@@ -93,6 +93,25 @@ afterEach(() => {
 });
 
 describe("App", () => {
+  it("ayarları ve profil düzenleyicisini ilk açılışta yükler", async () => {
+    render(App);
+    expect(document.querySelector('dialog[aria-label="Settings"]')).toBeNull();
+    app.settingsOpen = true;
+    const dialog = await screen.findByRole("dialog", { name: "Settings" });
+    app.settingsOpen = false;
+    await flush();
+    expect(dialog.hasAttribute("open")).toBe(false);
+    app.settingsOpen = true;
+    expect(await screen.findByRole("dialog", { name: "Settings" })).toBe(dialog);
+    app.settingsOpen = false;
+    app.editor = { profile: null };
+    try {
+      expect(await screen.findByRole("dialog", { name: "New SSH session" })).toBeTruthy();
+    } finally {
+      app.editor = null;
+    }
+  });
+
   it("on startup loads vault status and shells, sets up event listeners and removes them on unmount", async () => {
     const { unmount } = render(App);
     await flush();

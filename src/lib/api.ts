@@ -906,6 +906,12 @@ export interface GeneratedKey {
   fingerprint: string;
 }
 
+export interface LocalStats {
+  cpuTicks: number;
+  totalTicks: number;
+  rss: number;
+}
+
 /** Remote Linux server summary; ssh_stats returns an error if there is no /proc */
 export interface ServerStats {
   hostname: string;
@@ -1444,6 +1450,7 @@ export const api = {
     invoke<void>("ssh_remote_extract", { connId, archivePath, destDir }),
 
   // Server status (/proc read over an exec channel)
+  localStats: (termIds: string[]) => invoke<LocalStats | null>("local_stats", { termIds }),
   sshStats: (connId: string) => invoke<ServerStats>("ssh_stats", { connId }),
   sshListContainers: (connId: string) => invoke<ContainerInfo[]>("ssh_list_containers", { connId }),
   sshListServices: (connId: string) => invoke<ServiceInfo[]>("ssh_list_services", { connId }),

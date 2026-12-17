@@ -187,20 +187,23 @@ impl Terminals {
     /// acknowledged are forgotten, so flow control does not wait on a webview that no longer shows them.
     /// Returns the new attachment generation the window sends with its acks.
     fn attach(&self, id: &str, channel: Channel) -> CmdResult<u64> {
-        let out = self
-            .outputs
-            .lock()
-            .unwrap()
+        let outputs = self.outputs.lock().unwrap();
+        let out = outputs
             .get(id)
             .cloned()
             .ok_or_else(|| "err.term.notFound".to_string())?;
+        // Kapanan oturumun akış kaydını yeniden oluşturmamak için iki kaydı birlikte al.
+        let f = self.flow(id);
+        drop(outputs);
         let capture = out.1.lock().unwrap();
+        if f.closed.load(Ordering::Acquire) {
+            return Err("err.term.notFound".into());
+        }
         if capture.is_some() {
             return Err("err.term.busy".into());
         }
         // The old channel drops here: its webview gets the end-of-stream message and frees the callback.
         drop(std::mem::replace(&mut *out.0.lock().unwrap(), channel));
-        let f = self.flow(id);
         let generation = {
             // Under the counter's lock: an old-generation ack cannot slip in between the bump and the reset
             let mut u = f.unacked.lock().unwrap();
@@ -756,6 +759,26 @@ mod tests {
         assert!(out.1.lock().unwrap().is_none());
         terms.input(&id, b"ok").unwrap();
         assert!(fake.written.lock().unwrap().ends_with(b"ok"));
+    }
+
+    #[test]
+    fn attach_does_not_recreate_a_removed_flow() {
+        let app = mock_app();
+        let (id, _) = register(&app);
+        let terms = app.state::<Terminals>();
+        let out = terms.output(&id, sink().0);
+        terms.flow(&id);
+        let capture = out.1.lock().unwrap();
+        std::thread::scope(|scope| {
+            let attaching = scope.spawn(|| terms.attach(&id, sink().0));
+            // Kanal bulundu, ancak henüz değiştirilemedi. Bu sırada oturum kapanıyor.
+            wait_until(&app, "attach", || Arc::strong_count(&out) > 2);
+            terms.outputs.lock().unwrap().remove(&id);
+            terms.remove(&id);
+            drop(capture);
+            assert_eq!(attaching.join().unwrap().unwrap_err(), "err.term.notFound");
+        });
+        assert!(!terms.flows.lock().unwrap().contains_key(&id));
     }
 
     #[test]

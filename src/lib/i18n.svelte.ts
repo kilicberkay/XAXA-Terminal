@@ -83,18 +83,21 @@ function getPluralRules(loc: Locale): Intl.PluralRules {
 /** Whether the key is in the dictionary (active language or English) */
 export const has = (key: string): boolean => lookup(key) !== undefined;
 
-/**
- * Translation: `{name}` placeholders are filled from params. If the value is a plural object, params.count picks the form.
- * An unknown key is returned as is (a missing translation shows on screen, tests catch it).
- */
+function template(key: string, params?: Params): string | undefined {
+  const v = lookup(key);
+  if (typeof v !== "object") return v;
+  const n = Number(params?.count ?? 0);
+  return v[getPluralRules(locale()).select(n)] ?? v.other;
+}
+
+function interpolate(text: string, params: Params): string {
+  return text.replace(/\{(\w+)\}/g, (m, name: string) => (Object.hasOwn(params, name) ? String(params[name]) : m));
+}
+
 export function t(key: string, params?: Params): string {
-  let v = lookup(key);
-  if (v === undefined) return key;
-  if (typeof v !== "string") {
-    const n = Number(params?.count ?? 0);
-    v = v[getPluralRules(locale()).select(n)] ?? v.other;
-  }
-  return params ? v.replace(/\{(\w+)\}/g, (m, name: string) => (name in params ? String(params[name]) : m)) : v;
+  const text = template(key, params);
+  if (text === undefined) return key;
+  return params ? interpolate(text, params) : text;
 }
 
 export interface Segment {
@@ -109,7 +112,8 @@ export interface Segment {
  */
 export function rich(key: string, params?: Params): Segment[] {
   const out: Segment[] = [];
-  const s = t(key, params);
+  const pattern = template(key, params);
+  const s = pattern ?? key;
   const re = /<(b|code)>(.*?)<\/\1>/gs;
   let last = 0;
   for (let m; (m = re.exec(s)); last = re.lastIndex) {
@@ -117,6 +121,10 @@ export function rich(key: string, params?: Params): Segment[] {
     out.push({ text: m[2], tag: m[1] as "b" | "code" });
   }
   if (last < s.length) out.push({ text: s.slice(last), tag: null });
+  // Etiketler yalnızca çeviri şablonunda yorumlanır. Dosya yolları ve diğer değerler düz metindir.
+  if (pattern !== undefined && params) {
+    for (const segment of out) segment.text = interpolate(segment.text, params);
+  }
   return out;
 }
 

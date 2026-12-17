@@ -144,13 +144,14 @@
   onDestroy(() => cancelResize?.());
 
   function startResize(e: PointerEvent): void {
+    if (e.button !== 0 || resizing) return;
     e.preventDefault();
-    cancelResize?.();
     resizing = true;
     const startX = e.clientX;
     const startW = width;
     const dir = isRtl() ? -1 : 1;
     const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
       width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(startW + (ev.clientX - startX) * dir)));
     };
     const cleanup = () => {
@@ -161,7 +162,8 @@
       window.removeEventListener("blur", onUp);
       cancelResize = null;
     };
-    const onUp = () => {
+    const onUp = (ev: PointerEvent | FocusEvent) => {
+      if ("pointerId" in ev && ev.pointerId !== e.pointerId) return;
       cleanup();
       writeStore(WIDTH_KEY, String(width));
     };

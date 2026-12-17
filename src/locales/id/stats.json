@@ -1,4 +1,6 @@
 {
+  "stats.localShells": "Shell lokal di tab ini · bagian CPU total dan jumlah RSS tanpa proses anak",
+  "stats.sshResponse": "Waktu respons permintaan statistik SSH",
   "stats.group": "Status server",
   "stats.hostTitle": "{hostname} · {cores} inti",
   "stats.cpuTitle": "CPU: {cpu} · {cores} inti · beban (1 menit): {load}",

@@ -1,4 +1,12 @@
 {
+  "fm.folderSize": "Tamanho da pasta",
+  "fm.folderSizeHelp": "Inclui arquivos ocultos. Links simbólicos são ignorados.",
+  "fm.scanLimit": "Verificação interrompida no limite de {dirs} pastas ou {items} itens.",
+  "fm.renamePreview": "Prévia da renomeação em lote",
+  "fm.renamePreviewLimit": "Selecione até {limit} itens para a prévia.",
+  "fm.renamePreviewHelp": "Somente prévia. Substitua a primeira ocorrência ou deixe a busca em branco para adicionar um prefixo.",
+  "fm.findText": "Buscar",
+  "fm.replaceText": "Substituir por",
   "fm.noTargetDir": "Nenhuma pasta de destino selecionada.",
   "fm.invalidNameSkipped": "Nome inválido ignorado: {name}",
   "fm.pickDownloadDir": "Escolher pasta de download",

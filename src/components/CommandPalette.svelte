@@ -363,7 +363,7 @@
         id: `snippet:${s.id}`,
         category: "snippet",
         categoryLabel: snippetCat,
-        label: confirmSnippetId === s.id ? t("snippets.confirmBroadcast") : s.name,
+        label: s.name,
         detail: s.command,
         icon: "zap",
         confirmMultiExec: needsConfirm,
@@ -1053,12 +1053,10 @@
 
   function execute(item: PaletteItem | undefined, shift = false): void {
     if (!item) return;
-    if (item.confirmMultiExec && item.id.startsWith("snippet:")) {
-      const sid = item.id.slice("snippet:".length);
-      if (confirmSnippetId !== sid) {
-        confirmSnippetId = sid;
-        return;
-      }
+    if (item.confirmMultiExec && confirmSnippetId !== item.id) {
+      confirmSnippetId = item.id;
+      inputEl?.focus();
+      return;
     }
     confirmSnippetId = null;
     if (item.id === "action:shortcuts") return showMode("shortcuts");
@@ -1173,7 +1171,9 @@
             >
               <Icon name={item.icon} size={15} class={active ? "text-link" : "text-muted"} />
               <div class="min-w-0 flex-1">
-                <div class="truncate font-medium">{item.label}</div>
+                <div class="truncate font-medium" aria-live={item.confirmMultiExec ? "polite" : undefined}>
+                  {confirmSnippetId === item.id ? t("snippets.confirmBroadcast") : item.label}
+                </div>
                 {#if item.detail}
                   <!-- Hosts and commands read left to right; other details follow their own text -->
                   {@const code = item.category === "profile" || item.category === "snippet" || item.category === "project"}

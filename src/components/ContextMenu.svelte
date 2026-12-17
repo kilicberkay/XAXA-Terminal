@@ -69,12 +69,17 @@
     if (!menu) return;
     // Keep it inside the window; in RTL languages the menu opens to the left of the cursor
     const r = menu.getBoundingClientRect();
-    const want = isRtl() ? x - r.width : x;
+    let want = isRtl() ? x - r.width : x;
+    if (nested && menu.parentElement) {
+      const parent = menu.parentElement.getBoundingClientRect();
+      if (want + r.width > window.innerWidth - 4) want = parent.left - r.width;
+      else if (want < 4) want = parent.right;
+    }
     pos = {
       left: Math.max(4, Math.min(want, window.innerWidth - r.width - 4)),
       top: Math.max(4, Math.min(y, window.innerHeight - r.height - 4)),
     };
-    (menu.querySelector<HTMLElement>(":scope > input") ?? buttons()[0])?.focus();
+    (menu.querySelector<HTMLElement>(":scope > input") ?? buttons()[0] ?? menu).focus();
   });
 
   function buttons(): HTMLButtonElement[] {
@@ -95,11 +100,14 @@
 
   function onkeydown(e: KeyboardEvent) {
     // A submenu is a DOM child: its handled keys must not move focus here too
-    if (e.defaultPrevented) return;
+    if (e.defaultPrevented || e.isComposing) return;
     const list = buttons();
     const i = list.indexOf(document.activeElement as HTMLButtonElement);
     const forward = isRtl() ? "ArrowLeft" : "ArrowRight";
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
+      e.preventDefault();
+      list[0]?.click();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const d = e.key === "ArrowDown" ? 1 : -1;
       list[i < 0 && d < 0 ? list.length - 1 : (i + d + list.length) % list.length]?.focus();
@@ -153,12 +161,6 @@
       aria-label={t("sidebar.filterMenu")}
       bind:value={filter}
       oninput={() => (sub = null)}
-      onkeydown={(e) => {
-        if (e.key !== "Enter") return;
-        e.preventDefault();
-        const first = shown.find((i) => !i.disabled && !i.children);
-        if (first) activate(first, items.indexOf(first), e.currentTarget);
-      }}
     />
   {/if}
   {#each shown as item, i (i)}

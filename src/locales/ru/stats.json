@@ -1,4 +1,6 @@
 {
+  "stats.localShells": "Локальные оболочки вкладки · доля общей мощности ЦП и сумма RSS без дочерних процессов",
+  "stats.sshResponse": "Время ответа на запрос статистики SSH",
   "stats.group": "Состояние сервера",
   "stats.hostTitle": "{hostname} · ядер: {cores}",
   "stats.cpuTitle": "ЦП: {cpu} · ядер: {cores} · нагрузка (1 мин): {load}",

@@ -257,6 +257,171 @@ fn first_field<T: std::str::FromStr>(out: &str, name: &str) -> Option<T> {
         .ok()
 }
 
+fn cpu_counters(line: &str) -> Option<(u64, u64)> {
+    let mut cpu = line.split_whitespace();
+    if cpu.next()? != "cpu" {
+        return None;
+    }
+    let v: Vec<u64> = cpu.map(str::parse).collect::<Result<_, _>>().ok()?;
+    if v.len() < 4 {
+        return None;
+    }
+    // user..steal are summed (guest is already in user); idle = idle + iowait.
+    let cpu_total = v.iter().take(8).try_fold(0u64, |a, b| a.checked_add(*b))?;
+    let cpu_idle = v[3].checked_add(v.get(4).copied().unwrap_or(0))?;
+
+    Some((cpu_total, cpu_idle))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalStats {
+    cpu_ticks: u64,
+    total_ticks: u64,
+    rss: u64,
+}
+
+#[cfg(target_os = "linux")]
+fn shell_counters(stat: &str, status: &str) -> Option<(u64, u64)> {
+    // Süreç adında boşluk ve parantez bulunabilir. Son parantezden sonraki ilk alan 3.
+    let mut fields = stat.rsplit_once(')')?.1.split_ascii_whitespace();
+    let user: u64 = fields.nth(11)?.parse().ok()?;
+    let system: u64 = fields.next()?.parse().ok()?;
+    let rss: u64 = status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))?
+        .trim()
+        .strip_suffix(" kB")?
+        .parse()
+        .ok()?;
+    Some((user.checked_add(system)?, rss.checked_mul(1024)?))
+}
+
+#[cfg(target_os = "linux")]
+fn local_sample(pids: &[u32]) -> Option<LocalStats> {
+    use std::fs::{File, read_to_string};
+    use std::io::{BufRead, BufReader};
+    let mut line = String::new();
+    BufReader::new(File::open("/proc/stat").ok()?)
+        .read_line(&mut line)
+        .ok()?;
+    let (total_ticks, _) = cpu_counters(&line)?;
+    let mut sample = LocalStats {
+        cpu_ticks: 0,
+        total_ticks,
+        rss: 0,
+    };
+    for pid in pids {
+        let stat = read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let status = read_to_string(format!("/proc/{pid}/status")).ok()?;
+        let (ticks, rss) = shell_counters(&stat, &status)?;
+        sample.cpu_ticks = sample.cpu_ticks.checked_add(ticks)?;
+        sample.rss = sample.rss.checked_add(rss)?;
+    }
+    Some(sample)
+}
+
+#[cfg(windows)]
+fn local_sample(pids: &[u32]) -> Option<LocalStats> {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::Threading::{
+        GetProcessTimes, GetSystemTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let ticks =
+        |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    // Çekirdek süresi boşta geçen zamanı da içerir.
+    unsafe { GetSystemTimes(None, Some(&mut kernel), Some(&mut user)) }.ok()?;
+    let mut sample = LocalStats {
+        cpu_ticks: 0,
+        total_ticks: ticks(kernel) + ticks(user),
+        rss: 0,
+    };
+    for &pid in pids {
+        let mut memory = PROCESS_MEMORY_COUNTERS::default();
+        let mut created = FILETIME::default();
+        let mut exited = FILETIME::default();
+        // Owned, hata yolları dahil işlem tanıtıcısını tek kez kapatır.
+        unsafe {
+            let process = windows_core::Owned::new(
+                OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?,
+            );
+            GetProcessTimes(*process, &mut created, &mut exited, &mut kernel, &mut user).ok()?;
+            GetProcessMemoryInfo(
+                *process,
+                &mut memory,
+                size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+            )
+            .ok()?;
+        }
+        sample.cpu_ticks += ticks(kernel) + ticks(user);
+        sample.rss += memory.WorkingSetSize as u64;
+    }
+    Some(sample)
+}
+
+#[cfg(target_os = "macos")]
+fn local_sample(pids: &[u32]) -> Option<LocalStats> {
+    unsafe extern "C" {
+        fn mach_absolute_time() -> u64;
+    }
+    // proc_taskinfo ve mach_absolute_time aynı zaman birimini kullanır.
+    let cores = u64::try_from(unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }).ok()?;
+    let mut sample = LocalStats {
+        cpu_ticks: 0,
+        total_ticks: unsafe { mach_absolute_time() }.checked_mul(cores)?,
+        rss: 0,
+    };
+    for &pid in pids {
+        let mut info = std::mem::MaybeUninit::<libc::proc_taskinfo>::uninit();
+        let size = size_of::<libc::proc_taskinfo>() as i32;
+        let bytes = unsafe {
+            libc::proc_pidinfo(
+                pid as i32,
+                libc::PROC_PIDTASKINFO,
+                0,
+                info.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        if bytes != size {
+            return None;
+        }
+        // Yalnızca tam olarak doldurulmuş yapıyı oku.
+        let info = unsafe { info.assume_init() };
+        sample.cpu_ticks += info.pti_total_user + info.pti_total_system;
+        sample.rss += info.pti_resident_size;
+    }
+    Some(sample)
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
+fn local_sample(_: &[u32]) -> Option<LocalStats> {
+    None
+}
+
+#[tauri::command]
+pub async fn local_stats(
+    terms: State<'_, crate::term::Terminals>,
+    term_ids: Vec<String>,
+) -> CmdResult<Option<LocalStats>> {
+    if term_ids.is_empty() || term_ids.len() > 64 {
+        return Ok(None);
+    }
+    let Some(pids) = term_ids
+        .iter()
+        .map(|id| terms.pid(id))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    tokio::task::spawn_blocking(move || local_sample(&pids))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 fn parse_stats(out: &str) -> Option<(ServerStats, Sample)> {
     let mem_kb = |key: &str| -> Option<u64> {
         section(out, "mem")
@@ -276,17 +441,7 @@ fn parse_stats(out: &str) -> Option<(ServerStats, Sample)> {
     }
     .checked_mul(1024)?;
 
-    let mut cpu = section(out, "stat").next()?.split_whitespace();
-    if cpu.next()? != "cpu" {
-        return None;
-    }
-    let v: Vec<u64> = cpu.map(str::parse).collect::<Result<_, _>>().ok()?;
-    if v.len() < 4 {
-        return None;
-    }
-    // user..steal are summed (guest is already in user); idle = idle + iowait.
-    let cpu_total = v.iter().take(8).try_fold(0u64, |a, b| a.checked_add(*b))?;
-    let cpu_idle = v[3].checked_add(v.get(4).copied().unwrap_or(0))?;
+    let (cpu_total, cpu_idle) = cpu_counters(section(out, "stat").next()?)?;
 
     // f64 parsing accepts "nan"/"inf"; they become null in JSON (api.ts: number).
     let finite = |x: &f64| x.is_finite();
@@ -649,6 +804,26 @@ pub fn parse_services(out: &str) -> Vec<ServiceInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn local_shell_stats() {
+        let stat = "42 (a ) b) S 1 2 3 4 5 6 7 8 9 10 120 30 100 200";
+        assert_eq!(
+            shell_counters(stat, "VmRSS:  4096 kB"),
+            Some((150, 4_194_304))
+        );
+        assert!(shell_counters(stat, "VmSize:  4096 kB").is_none());
+        assert!(shell_counters("truncated", "VmRSS: 42 kB").is_none());
+    }
+
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+    #[test]
+    fn local_stats_match_frontend() {
+        let stats = local_sample(&[std::process::id()]).unwrap();
+        assert!(stats.rss > 0 && stats.total_ticks > 0);
+        crate::types::api_ts::assert_matches("LocalStats", &serde_json::to_value(stats).unwrap());
+    }
 
     const OUT: &str = "@@host
 web-01

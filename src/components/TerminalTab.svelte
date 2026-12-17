@@ -39,7 +39,7 @@
   import { keyHint, settings, shortcut } from "../lib/settings.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
-  import FileManager from "./FileManager.svelte";
+  import FileManager from "./LazyFileManager.svelte";
   import Icon from "./Icon.svelte";
   import LayoutPicker from "./LayoutPicker.svelte";
   import { launchItems } from "./launchItems";

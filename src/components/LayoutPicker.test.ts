@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { app, openLocal } from "../lib/app.svelte";
 import LayoutPicker from "./LayoutPicker.svelte";
 
@@ -60,6 +60,7 @@ describe("LayoutPicker", () => {
     // Enter on a button is a click
     await fireEvent.click(opener);
     expect(opener.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Single pane" }));
     await fireEvent.click(opener);
     expect(opener.getAttribute("aria-expanded")).toBe("false");
     await fireEvent.keyDown(opener, { key: "ArrowDown" });
@@ -72,6 +73,8 @@ describe("LayoutPicker", () => {
     // One tab stop: the focused cell
     await tick();
     expect(cells.filter((c) => c.tabIndex === 0)).toEqual([cells[1]]);
+    await fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(cells[6]);
     await fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
     expect(document.activeElement).toBe(cells[6]);
     await fireEvent.keyDown(document.activeElement!, { key: "End" });
@@ -105,6 +108,5 @@ describe("LayoutPicker", () => {
     const btn = screen.getByRole("button", { name: "Pane layout" });
     await fireEvent.pointerEnter(btn.parentElement!, { pointerType: "touch" });
     expect(btn.getAttribute("aria-expanded")).toBe("false");
-    void vi;
   });
 });

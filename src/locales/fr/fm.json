@@ -1,4 +1,12 @@
 {
+  "fm.folderSize": "Taille du dossier",
+  "fm.folderSizeHelp": "Les fichiers cachés sont inclus et les liens symboliques ignorés.",
+  "fm.scanLimit": "Analyse interrompue à la limite de {dirs} dossiers ou {items} éléments.",
+  "fm.renamePreview": "Aperçu du renommage groupé",
+  "fm.renamePreviewLimit": "Sélectionnez au maximum {limit} éléments pour l’aperçu.",
+  "fm.renamePreviewHelp": "Aperçu uniquement. Remplacez la première occurrence ou laissez la recherche vide pour ajouter un préfixe.",
+  "fm.findText": "Rechercher",
+  "fm.replaceText": "Remplacer par",
   "fm.noTargetDir": "Aucun dossier cible sélectionné.",
   "fm.invalidNameSkipped": "Nom non valide ignoré : {name}",
   "fm.pickDownloadDir": "Choisir le dossier de téléchargement",

@@ -198,7 +198,8 @@ const CLOSE_GRACE_MS = 10_000;
 /** FTP runs whose first progress event is still due: it carries the offset the backend really starts from (0 if it
  * could not resume), which speed/ETA count from */
 const startPending = new Set<string>();
-let listening: Promise<unknown> | null = null;
+let progressListener: Promise<unknown> | null = null;
+let scanListener: Promise<unknown> | null = null;
 /** Last progress sample per running transfer, for the speed average */
 const samples = new Map<string, { at: number; done: number }>();
 /** Time constant of the speed average */
@@ -211,14 +212,14 @@ function cancelRetry(t: Transfer): void {
   t.retryAt = null;
 }
 
-/** When each connection's queue last went from idle to busy */
-const batchStart = new Map<string, number>();
-/** Call before a job becomes queued */
+// Genel kuyruk ve her bağlantı ayrı ayrı boşta kalabilir.
+const batchDone = new Map<string | undefined, WeakSet<Transfer>>();
 function markBatch(conns: string[]): void {
-  const now = Date.now();
-  for (const c of conns) {
-    if (!transfers.some((t) => usesConn(t, c) && (t.status === "running" || t.status === "queued" || (t.status === "error" && t.retryAt !== null))))
-      batchStart.set(c, now);
+  for (const c of [undefined, ...conns]) {
+    if (!transfers.some((t) => (c === undefined || usesConn(t, c)) &&
+      (t.status === "running" || t.status === "queued" || t.retryAt !== null))) {
+      batchDone.set(c, new WeakSet());
+    }
   }
 }
 
@@ -276,34 +277,35 @@ $effect.root(() => {
 const runningTransfer = (id: string): Transfer | undefined => transfers.find((x) => x.id === id && x.status === "running");
 
 function listenProgress(): Promise<unknown> {
-  listening ??= Promise.all([
-    onTransferProgress((p) => {
-      const t = runningTransfer(p.transferId);
-      if (!t) return;
-      if (startPending.delete(t.id)) t.resumedDone = p.done;
-      const now = Date.now();
-      const prev = samples.get(t.id);
-      if (!prev || p.done < prev.done) samples.set(t.id, { at: now, done: p.done });
-      else if (now > prev.at) {
-        const inst = ((p.done - prev.done) * 1000) / (now - prev.at);
-        t.rate += (1 - Math.exp(-(now - prev.at) / RATE_WINDOW_MS)) * (inst - t.rate);
-        samples.set(t.id, { at: now, done: p.done });
-      }
-      t.done = p.done;
-      t.total = p.total;
-      t.current = p.current;
-    }),
-    onTransferScan((e) => {
-      const t = runningTransfer(e.transferId);
-      if (!t) return;
-      t.files = e.files;
-      if (e.paths) t.paths = e.paths;
-    }),
-  ]).catch((e) => {
-    listening = null;
-    console.error("failed to listen for transfer-progress:", e);
+  progressListener ??= onTransferProgress((p) => {
+    const t = runningTransfer(p.transferId);
+    if (!t) return;
+    if (startPending.delete(t.id)) t.resumedDone = p.done;
+    const now = Date.now();
+    const prev = samples.get(t.id);
+    if (!prev || p.done < prev.done) samples.set(t.id, { at: now, done: p.done });
+    else if (now > prev.at) {
+      const inst = ((p.done - prev.done) * 1000) / (now - prev.at);
+      t.rate += (1 - Math.exp(-(now - prev.at) / RATE_WINDOW_MS)) * (inst - t.rate);
+      samples.set(t.id, { at: now, done: p.done });
+    }
+    t.done = p.done;
+    t.total = p.total;
+    t.current = p.current;
+  }).catch((e) => {
+    progressListener = null;
+    console.error("transfer-progress dinleyicisi kurulamadı", e);
   });
-  return listening;
+  scanListener ??= onTransferScan((e) => {
+    const t = runningTransfer(e.transferId);
+    if (!t) return;
+    t.files = e.files;
+    if (e.paths) t.paths = e.paths;
+  }).catch((e) => {
+    scanListener = null;
+    console.error("transfer-scan dinleyicisi kurulamadı", e);
+  });
+  return Promise.all([progressListener, scanListener]);
 }
 
 export function enqueue(
@@ -412,6 +414,7 @@ async function run(t: Transfer): Promise<void> {
       await api.sftpRemoteCopy(t.connId, t.from, t.dstConnId, t.to, t.id, t.resume, t.preserveLinks);
     } else await api.sftpDownload(t.connId, t.from, t.to, t.id, t.resume, t.policy, t.preserveLinks);
     t.status = "done";
+    for (const c of [undefined, ...connsOf(t)]) batchDone.get(c)?.add(t);
     if (t.total) t.done = t.total;
     doneCount++;
     doneName = t.name;
@@ -707,7 +710,7 @@ export function transferSummary(connId?: string) {
     }
     const active = t.status === "running" || t.status === "queued" || t.retryAt !== null;
     busy ||= active;
-    if (t.total > 0 && (active || (t.status === "done" && (t.finishedAt ?? 0) >= (batchStart.get(connId ?? t.connId) ?? 0)))) {
+    if (t.total > 0 && (active || (t.status === "done" && batchDone.get(connId)?.has(t)))) {
       done += t.done;
       total += t.total;
     }
@@ -755,6 +758,9 @@ export function pauseConnTransfers(connId: string): void {
  * A transfer whose pause is still pending here resumes from run() once the pause completes.
  */
 export function rebindConnTransfers(oldConnId: string, newConnId: string): void {
+  const batch = batchDone.get(oldConnId);
+  if (batch) batchDone.set(newConnId, batch);
+  batchDone.delete(oldConnId);
   deadConns.delete(oldConnId);
   deadConns.delete(newConnId);
   for (const t of transfers) {
@@ -763,6 +769,7 @@ export function rebindConnTransfers(oldConnId: string, newConnId: string): void 
   }
   for (const entry of transferLog) {
     if (entry.connId === oldConnId) entry.connId = newConnId;
+    if (entry.dstConnId === oldConnId) entry.dstConnId = newConnId;
   }
   // Remote .part state is keyed by connection: resume only once the backend has moved it (else the upload restarts at 0).
   rebinding.add(newConnId);
@@ -777,6 +784,7 @@ export function rebindConnTransfers(oldConnId: string, newConnId: string): void 
 /** Clears transfers and completion callbacks of a connection when it closes; resolves once their partial files
  * are cleaned up (an FTP upload part is deleted over the connection, so it must stay open until then) */
 export function dropConnTransfers(connId: string): Promise<void> {
+  batchDone.delete(connId);
   deadConns.delete(connId);
   const cleanup: Promise<unknown>[] = [];
   for (let i = transfers.length - 1; i >= 0; i--) {

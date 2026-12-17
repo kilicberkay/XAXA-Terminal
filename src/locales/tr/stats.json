@@ -1,4 +1,6 @@
 {
+  "stats.localShells": "Bu sekmedeki yerel kabuklar · toplam CPU payı ve RSS toplamı, alt süreçler hariç",
+  "stats.sshResponse": "SSH istatistik isteğinin yanıt süresi",
   "stats.group": "Sunucu durumu",
   "stats.hostTitle": "{hostname} · {cores} çekirdek",
   "stats.cpuTitle": "İşlemci: {cpu} · {cores} çekirdek · yük (1 dk): {load}",

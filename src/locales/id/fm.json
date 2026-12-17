@@ -1,4 +1,12 @@
 {
+  "fm.folderSize": "Ukuran folder",
+  "fm.folderSizeHelp": "Termasuk berkas tersembunyi. Tautan simbolis dilewati.",
+  "fm.scanLimit": "Pemindaian berhenti pada batas {dirs} folder atau {items} item.",
+  "fm.renamePreview": "Pratinjau penggantian nama massal",
+  "fm.renamePreviewLimit": "Pilih maksimal {limit} item untuk pratinjau.",
+  "fm.renamePreviewHelp": "Hanya pratinjau. Ganti kecocokan pertama atau kosongkan kolom Cari untuk menambahkan awalan.",
+  "fm.findText": "Cari",
+  "fm.replaceText": "Ganti dengan",
   "fm.noTargetDir": "Folder tujuan belum dipilih.",
   "fm.invalidNameSkipped": "Nama tidak valid dilewati: {name}",
   "fm.pickDownloadDir": "Pilih folder unduhan",

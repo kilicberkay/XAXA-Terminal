@@ -6,6 +6,7 @@ import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTe
 import type { Profile } from "../lib/api";
 import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
+import * as projects from "../lib/projects.svelte";
 import { missingFolders } from "../lib/projects.svelte";
 import { clipboardLocked, flushClipboard } from "../lib/clipboard.svelte";
 import TerminalPane from "./TerminalPane.svelte";
@@ -1073,6 +1074,30 @@ describe("TerminalPane — clipboard", () => {
     expect(term.focusCount).toBe(focus + 1);
   });
 
+  it("pano okuması sürerken yeniden başlatılan kabuğa önceki metni göndermez", async () => {
+    let finish!: (text: string) => void;
+    clipboard.readText.mockReturnValue(new Promise<string>((resolve) => { finish = resolve; }));
+    const { ipc, term, tab, pane } = await mountLocal();
+    term.pressCtrlShift("KeyV");
+    restartPane(tab, pane);
+    await flush();
+    expect(pane.termId).toBe("t2");
+    finish("echo old");
+    await flush();
+    expect(ipc.called("term_write")).toBe(false);
+  });
+
+  it("yeniden başlatılan kabukta önceki yapıştırma onayını kapatır", async () => {
+    const { ipc, tab, pane } = await mountLocal();
+    paneActions.get(pane.id)!.paste!("echo 1\necho 2");
+    await flush();
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    restartPane(tab, pane);
+    await flush();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(ipc.called("term_write")).toBe(false);
+  });
+
   it("with multi-line paste confirmation on, shows a confirmation bar; Paste or Cancel work", async () => {
     settings.confirmMultilinePaste = true;
     clipboard.readText.mockResolvedValue("echo 1\necho 2");
@@ -1150,6 +1175,21 @@ describe("TerminalPane — clipboard", () => {
     await flush();
     expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1 echo 2" }]);
   });
+
+  it.each(["echo 1\recho 2\r", "echo 1\r\necho 2\r", "echo 1\recho 2\n"])(
+    "CR ve karma satır sonlarını onay isterken sayar ve tek satırda temizler (%j)",
+    async (text) => {
+      clipboard.readText.mockResolvedValue(text);
+      const { ipc, term } = await mountLocal();
+      term.pressCtrlShift("KeyV");
+      await flush();
+      expect(ipc.called("term_write")).toBe(false);
+      expect(screen.getByRole("alertdialog", { name: "Paste 2 lines?" })).toBeTruthy();
+      await fireEvent.click(screen.getByRole("button", { name: "Paste without line breaks" }));
+      await flush();
+      expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo 1 echo 2" }]);
+    },
+  );
 
   it("while broadcasting, a single-line sudo / rm -rf paste asks first; other lines and non-broadcast panes don't", async () => {
     settings.confirmMultilinePaste = false;
@@ -1905,6 +1945,36 @@ describe("TerminalPane — focus protection and unmount cleanup", () => {
     expect(term.focusCount).toBe(before + 1);
   });
 
+  it("does not launch a local shell if the pane closes during hostname lookup", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const load = vi.spyOn(projects, "loadLocalHost").mockReturnValue(pending);
+    const { ipc, unmount } = await mountLocal();
+    expect(load).toHaveBeenCalled();
+    unmount();
+    finish();
+    await flush();
+    expect(ipc.called("local_open")).toBe(false);
+  });
+
+  it("does not retry a missing working folder after unmount", async () => {
+    let reject!: (reason: string) => void;
+    const opening = new Promise<string>((_, fail) => { reject = fail; });
+    const ipc = mockApi({ local_open: (a) => a.cwd ? opening : "t2" });
+    openLocal(null);
+    const tab = app.tabs[0];
+    const pane = tab.panes[0];
+    pane.localCwd = "/home/user/app";
+    const { unmount } = render(TerminalPane, { tab, pane });
+    await flush();
+    unmount();
+    reject("err.local.cwd");
+    await flush();
+    expect(ipc.argsOf("local_open").map((a) => a.cwd)).toEqual(["/home/user/app"]);
+    expect(pane.localCwd).toBe("/home/user/app");
+    expect(toasts).toEqual([]);
+  });
+
   it("closes the terminal it opened on unmount even if pane.termId was reset", async () => {
     const { ipc, pane, unmount } = await mountLocal();
     expect(pane.termId).toBe("t1");
@@ -2012,6 +2082,29 @@ describe("TerminalPane — dropping files onto an SSH terminal", () => {
 });
 
 describe("TerminalPane — moving between windows", () => {
+  it.each(["xterm", "hostname"])("closes an adopted session if unmounted while waiting for %s", async (stage) => {
+    vi.spyOn(projects, "localHost").mockReturnValue("");
+    const load = vi.spyOn(projects, "loadLocalHost").mockReturnValue(new Promise<void>(() => {}));
+    const ipc = mockApi({ term_attach: () => 3 });
+    openLocal(null);
+    const original = app.tabs[0];
+    const moved = packTab(original);
+    moved.tab.panes[0].termId = "t5";
+    closeTab(original.id);
+    const finish = await adoptTab(moved);
+    finish({});
+    const tab = app.tabs[0];
+    const pane = tab.panes[0];
+    const { unmount } = render(TerminalPane, { tab, pane });
+    if (stage === "hostname") {
+      await flush();
+      expect(load).toHaveBeenCalled();
+    }
+    unmount();
+    await flush();
+    expect(ipc.argsOf("term_close")).toEqual([{ termId: "t5" }]);
+  });
+
   it("a pane moved here shows the earlier text and the live output without opening a new shell", async () => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);

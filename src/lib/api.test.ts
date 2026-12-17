@@ -318,6 +318,7 @@ const cases: Case[] = [
   ["sshRemoteFind", ["c1", "/srv", "nginx"], "ssh_remote_find", { connId: "c1", dir: "/srv", query: "nginx" }],
   ["sshRemoteArchive", ["c1", "/srv", ["a", "b"], "out.tar.gz"], "ssh_remote_archive", { connId: "c1", dir: "/srv", names: ["a", "b"], archiveName: "out.tar.gz" }],
   ["sshRemoteExtract", ["c1", "/srv/out.tar.gz", "/srv"], "ssh_remote_extract", { connId: "c1", archivePath: "/srv/out.tar.gz", destDir: "/srv" }],
+  ["localStats", [["t1"]], "local_stats", { termIds: ["t1"] }],
   ["sshStats", ["c1"], "ssh_stats", { connId: "c1" }],
   ["sshListContainers", ["c1"], "ssh_list_containers", { connId: "c1" }],
   ["sshListServices", ["c1"], "ssh_list_services", { connId: "c1" }],

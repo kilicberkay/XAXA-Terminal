@@ -33,9 +33,12 @@
   let destroyed = false;
   onDestroy(() => (destroyed = true));
 
-  // Each opening starts without the previous results (the query stays)
   $effect.pre(() => {
-    if (open) results = null;
+    if (!open) {
+      seq++;
+      busy = false;
+      results = null;
+    }
   });
 
   async function run(ev: SubmitEvent) {

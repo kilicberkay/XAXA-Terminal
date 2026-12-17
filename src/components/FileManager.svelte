@@ -175,8 +175,8 @@
   /** OS drag over a pane: the side and the folder a drop would go to */
   let osDrop = $state<{ side: "local" | "remote"; dir: string; row: boolean } | null>(null);
 
-  let localEntries = $state<FileEntry[]>([]);
-  let remoteEntries = $state<FileEntry[]>([]);
+  let localEntries = $state.raw<FileEntry[]>([]);
+  let remoteEntries = $state.raw<FileEntry[]>([]);
   let comparing = $state(false);
   let compareBy = $state<CompareMode>("size");
   const compareFold = $derived(caseInsensitiveLocal(localPath) ? (n: string) => n.toLowerCase() : (n: string) => n);

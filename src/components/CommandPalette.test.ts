@@ -139,6 +139,27 @@ describe("CommandPalette", () => {
     expect(api.argsOf("term_write")).toEqual([{ termId: "t1", data: "df -h\r" }]);
   });
 
+  it("çoklu çalıştırma onayında ada göre filtrelenen komut seçili kalır", async () => {
+    const api = mockApi({ term_write: () => null });
+    openLocal(null);
+    app.tabs[0].panes[0].termId = "t1";
+    app.multiExec = true;
+    const { getByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    const input = getByRole("combobox");
+    await fireEvent.input(input, { target: { value: "Disk usage" } });
+    const selected = getByRole("option", { selected: true });
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(api.called("term_write")).toBe(false);
+    expect(getByRole("option", { selected: true })).toBe(selected);
+    expect(input.getAttribute("aria-activedescendant")).toBe(selected.id);
+    expect(selected.textContent).toContain("Run in all multi-exec terminals?");
+    expect(document.activeElement).toBe(input);
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(api.argsOf("term_write")).toEqual([{ termId: "t1", data: "df -h\r" }]);
+  });
+
   it("Multi-exec action runs on Enter and restores focus for a non-modal action", async () => {
     const btn = document.createElement("button");
     document.body.appendChild(btn);

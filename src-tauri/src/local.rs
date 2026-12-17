@@ -880,6 +880,15 @@ pub async fn local_open<R: Runtime>(
         .map_err(|e| e.to_string())?
 }
 
+fn read_pty(reader: &mut dyn Read, buf: &mut [u8]) -> std::io::Result<usize> {
+    loop {
+        match reader.read(buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            result => return result,
+        }
+    }
+}
+
 fn local_open_sync<R: Runtime>(
     app: AppHandle<R>,
     shell: Option<String>,
@@ -995,7 +1004,7 @@ fn local_open_sync<R: Runtime>(
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 64 * 1024];
         loop {
-            match reader.read(&mut buf) {
+            match read_pty(reader.as_mut(), &mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     // Written once the entry is read: if the process exits while waiting on flow control, finished closes the entry, so the queued tail is not lost.
@@ -1052,6 +1061,35 @@ fn local_open_sync<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pty_retries_interrupted_reads_only() {
+        use std::io::{ErrorKind, Result};
+        struct Reader(u8);
+        impl Read for Reader {
+            fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
+                self.0 += 1;
+                match self.0 {
+                    1 => Err(ErrorKind::Interrupted.into()),
+                    2 => {
+                        buf[0] = b'x';
+                        Ok(1)
+                    }
+                    3 => Err(ErrorKind::BrokenPipe.into()),
+                    _ => Ok(0),
+                }
+            }
+        }
+        let mut reader = Reader(0);
+        let mut buf = [0];
+        assert_eq!(read_pty(&mut reader, &mut buf).unwrap(), 1);
+        assert_eq!(buf, [b'x']);
+        assert_eq!(
+            read_pty(&mut reader, &mut buf).unwrap_err().kind(),
+            ErrorKind::BrokenPipe
+        );
+        assert_eq!(read_pty(&mut reader, &mut buf).unwrap(), 0);
+    }
 
     #[test]
     fn shell_info_json() {

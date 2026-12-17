@@ -760,6 +760,10 @@
     box-shadow: var(--shadow-pop);
     animation: pop-in 120ms var(--ease-smooth);
   }
+  /* Ölçekli üst öğe, sabit konumlu alt menünün koordinatlarını değiştirir. */
+  .menu[role="menu"] {
+    animation-name: fade-in;
+  }
   .menu-item {
     @apply flex h-8 w-full cursor-default items-center gap-2 rounded-md px-2 text-start whitespace-nowrap text-fg-2 outline-none;
   }

@@ -1,4 +1,12 @@
 {
+  "fm.folderSize": "文件夹大小",
+  "fm.folderSizeHelp": "包含隐藏文件，跳过符号链接。",
+  "fm.scanLimit": "扫描已停止，已达到 {dirs} 个文件夹或 {items} 个项目的上限。",
+  "fm.renamePreview": "批量重命名预览",
+  "fm.renamePreviewLimit": "最多可选择 {limit} 个项目进行预览。",
+  "fm.renamePreviewHelp": "仅预览。替换第一个匹配项，或将查找字段留空以添加前缀。",
+  "fm.findText": "查找",
+  "fm.replaceText": "替换为",
   "fm.noTargetDir": "未选择目标文件夹。",
   "fm.invalidNameSkipped": "已跳过无效名称：{name}",
   "fm.pickDownloadDir": "选择下载文件夹",
