@@ -4,6 +4,46 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.28]
+
+### Added
+
+- **Vault sync across devices**: a vault in a synced folder (Syncthing, Nextcloud, iCloud, OneDrive) now carries edits and deletions between devices, not only additions. Each profile, identity, snippet, group default, host key, certificate pin and trash entry gets its own change stamp and the latest change wins; deletions are kept as tombstones for 90 days. Older versions still open the file, and imports and exports never carry sync metadata.
+- **Readable git diff review**: the Changes dialog lists files filename-first with the folder on a second line, shows the selected file's full path with a copy button, and adds persisted **Unified / Split** and **Wrap** diff modes.
+- **Prunable worktrees**: a worktree whose folder is gone shows **Folder not found** in the worktree list, can no longer be opened into a home-folder terminal, and is pruned with the trash button.
+- **Agents in other windows**: the status bar agent list shows a "+N in other windows" line, and the waiting / done / error counters jump to another window when this one has none.
+
+### Changed
+
+- **Git sync and commit refuse repo-configured programs**: Commit, Fetch, Pull and Push in the UI now stop with an error when the repository's own config (not your global or system config) sets `core.sshCommand`, `core.gitProxy`, `core.askPass`, credential helpers, `remote.*.uploadpack` / `receivepack` or signing programs. Use git in the terminal for such repositories. Pull uses `--no-rebase`, and fetch, pull and push skip submodule recursion.
+- **Pinned tabs survive bulk close and restarts**: **Close others**, **Close to the right** and **Close all** leave pinned tabs open (bulk items that would close nothing are hidden), and pinned tabs are restored pinned with the session and workspaces. Closing a tab window still closes all of its tabs.
+- **Narrow windows**: the terminal toolbar wraps onto a second row instead of being cut off; in a very narrow tab bar **Multi-exec** shows only its icon and the **Port forwarding** button hides (it stays on Home and in the command palette).
+- **Agent status per window**: Projects status chips count only this window's agents, the Cockpit refreshes elapsed times every second while an agent is working, and the Projects "Waiting for you" time uses the same short timer as the agent rows.
+
+### Security & Hardening
+
+- **Git command execution guards**: besides refusing repo-set programs, sync sets `GIT_ALLOW_PROTOCOL` (blocking `ext::` and remote helpers), pushes to a local repository use a receive-pack with hooks, `core.alternateRefsCommand` and `updateInstead` disabled, and pushes mixing local and network URLs are refused.
+- **Vault import trust**: imported profiles in a group with local defaults no longer inherit that group's login, identity or jump host, and imported `known_hosts` lines, plain or hashed, are checked against `~/.ssh/known_hosts` (failing closed when it cannot be read) so a hashed line can no longer bypass it.
+- **Native FreeRDP certificate verification**: sessions launched in a native FreeRDP window probe the server certificate (also through a jump host) with the embedded client's trust model and show the same trust prompt; `/cert:tofu` is no longer used, and the jump tunnel serves one connection at a time.
+- **VNC memory limits**: pixel and CopyRect rectangles outside the framebuffer are rejected, and decoded frames are paced into the WebView with a burst and rate budget that applies TCP backpressure to the server.
+- **Sudo save password leak**: **Save with sudo** could write the password into the file when the remote `/bin/sh` is bash (Fedora, RHEL, Arch). Saves now stage content in a private temp file and check its size first, try `sudo -n` before asking, verify the password once and never feed the password or content to the wrong reader.
+- **Stored secrets go only where they belong**: an RDP stored password is typed only into a session connected to its profile's host and port; SSH agent-forwarding sign requests and host warnings are answered only by the window owning the connection; agent review notes go only to a pane whose agent is active (never to the shell after it exits) with shell-active characters neutralized.
+- **SSH robustness**: a hung SSH agent now times out during authentication, and the shell output queue is capped (oldest output dropped, session log unchanged).
+- **Secret buffer hygiene**: vault sync entries are serialized into pre-sized buffers so no reallocated copies of passwords or keys are freed un-zeroed.
+
+### Fixed
+
+- **S3 / WebDAV paths**: object and folder names with leading or trailing spaces keep their real keys, empty-segment prefixes like `a//` no longer show as phantom folders, and renaming file `a` never moves folder `a/`.
+- **SCP transfers**: cancel and pause are honored while sending and waiting, the channel is always closed (including on errors and cancel), uploads send exactly the announced size and fail if the file shrank, and file names with control characters are rejected.
+- **FTP**: text saves go through a temp file renamed over the target (keeping its mode where the server allows), and `LIST` parsing anchors on the date so names survive listings without a group column.
+- **ZMODEM**: downloads work on FAT / exFAT (no hard links) and honor the umask, still without replacing existing files.
+- **Git Changes dialog**: a `git rm --cached` file is listed once; blobs are compared as stored with CRLF read as LF only under `core.autocrlf`; unstage and discard handle renames (refusing to overwrite a new file at the old path); push goes to the only remote like git does; conflicted files are skipped by **Stage all** and **Commit all** with the reason shown; checkout and branch listing are unambiguous; a failed checkout resets the branch picker; worktree removal stops when the worktree is dirty; the dialog reloads on repository changes; stage, unstage and discard time out instead of hanging.
+- **Vault**: legacy `profiles.json` migration keeps jump links and keeps the old file when anything was skipped, and moving the vault to a custom folder removes the copy and backup left in the default folder.
+- **Tabs, panes and windows**: focus moves to the newly focused pane, vertical pane navigation stays in its grid column, tabs whose shell is still starting are not moved (failed SSH tabs can be), closing a tab window spares tabs handed to another window, workspaces saved in another window are picked up, session restore applies a FreeRDP entry's state only to its own tab, and RTL tab titles truncate at their end.
+- **Agents and Projects**: Cockpit keeps the filter chips and selection while rows re-sort and shows "No agents in this state" for an empty filter; clearing a done / error status no longer brings it back; a queued pane command is cancelled when its folder cannot be entered; recent projects, recipes, filter keyboard navigation and macOS case-insensitive project keys behave correctly; a rejected OSC 7 path marks the pane's folder as unsure.
+- **Serial, Telnet and RDP import**: turning off serial auto-reopen mid-retry shows the ended session, RFC 2217 servers that apply a different baud rate are accepted, and `.rdp` files saved by mstsc (UTF-16LE) import.
+- **History and editor**: undoing a group move also takes back the group defaults copied into the profile, and the sudo password field is focused when a save is denied.
+
 ## [0.9.27]
 
 ### Added
