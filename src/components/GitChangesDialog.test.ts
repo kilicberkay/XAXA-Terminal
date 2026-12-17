@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { emit } from "@tauri-apps/api/event";
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GitChange, GitFileDiff } from "../lib/api";
@@ -19,6 +20,10 @@ const settle = async () => {
   for (let i = 0; i < 5; i++) await Promise.resolve();
   flushSync();
 };
+
+/** A pane where an agent reports itself (OSC 7501) */
+const agentPaneOf = (id: string, termId: string, state = "idle") =>
+  ({ id, termId, exited: false, agent: { app: "claude-code", state, since: 0, source: "osc7501" } }) as never;
 
 afterEach(() => clearMocks());
 
@@ -114,6 +119,8 @@ describe("GitChangesDialog", () => {
       git_file_diff: () => DIFFS["src/a.ts"],
       term_write: () => null,
     });
+    const { app } = await import("../lib/app.svelte");
+    app.tabs = [{ id: "t1", panes: [agentPaneOf("p1", "agent-term-1")] } as never];
     render(GitChangesDialog, {
       root: "/r",
       distro: null,
@@ -137,8 +144,9 @@ describe("GitChangesDialog", () => {
     await settle();
 
     expect(ipc.argsOf("term_write")).toEqual([
-      { termId: "agent-term-1", data: "Regarding src/a.ts:2 (`TWO`): keep lowercase\r" },
+      { termId: "agent-term-1", data: 'Regarding src/a.ts:2 ("TWO"): keep lowercase\r' },
     ]);
+    app.tabs = [];
   });
 
   it("filters files, stages changes, and creates a commit", async () => {
@@ -197,7 +205,7 @@ describe("GitChangesDialog", () => {
       git_discard: () => null,
       term_write: () => null,
     });
-    const livePane = { id: "p-live", termId: "restarted-term-9", exited: false } as never;
+    const livePane = agentPaneOf("p-live", "restarted-term-9", "working");
     app.tabs = [{ id: "t-live", panes: [livePane] } as never];
     try {
       render(GitChangesDialog, {
@@ -219,7 +227,7 @@ describe("GitChangesDialog", () => {
       expect(ipc.argsOf("git_discard")).toEqual([]);
       await fireEvent.click(within(dialog).getByRole("button", { name: "Discard changes?: src/a.ts" }));
       await settle();
-      expect(ipc.argsOf("git_discard")).toEqual([{ path: "/r", distro: null, file: "src/a.ts", untracked: false }]);
+      expect(ipc.argsOf("git_discard")).toEqual([{ path: "/r", distro: null, file: "src/a.ts", untracked: false, orig: null }]);
 
       // Feedback resolves live termId from app.tabs instead of stale snapshot termId
       await within(dialog).findByText("Lines added: 1, removed: 1");
@@ -231,10 +239,153 @@ describe("GitChangesDialog", () => {
       await fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
       await settle();
       expect(ipc.argsOf("term_write")).toEqual([
-        { termId: "restarted-term-9", data: "Regarding src/a.ts:2 (`TWO`): check\r" },
+        { termId: "restarted-term-9", data: 'Regarding src/a.ts:2 ("TWO"): check\r' },
       ]);
     } finally {
       app.tabs = [];
     }
+  });
+  it("sends review notes only while the agent itself runs in the pane and is not waiting on a prompt", async () => {
+    const { app } = await import("../lib/app.svelte");
+    const ipc = mockApi({
+      git_changed_files: () => ({ root: "/r", files: [FILES[0]], truncated: false }),
+      git_file_diff: () => ({ before: "a\n", after: "x = `id` ; $(id)\n", binary: false, tooLarge: false }),
+      term_write: () => null,
+    });
+    const pane = { id: "p1", termId: "t-1", exited: false, agent: null } as {
+      id: string;
+      termId: string;
+      exited: boolean;
+      agent: unknown;
+    };
+    app.tabs = [{ id: "t1", panes: [pane] } as never];
+    const live = app.tabs[0].panes[0] as unknown as typeof pane;
+    try {
+      render(GitChangesDialog, {
+        root: "/r",
+        distro: null,
+        name: "app",
+        agentPane: { paneId: "p1", termId: "t-1", label: "Claude Code" },
+        onclose: () => {},
+      });
+      await settle();
+      const dialog = screen.getByRole("dialog", { name: "Changes in app" });
+      await within(dialog).findByText("Lines added: 1, removed: 1");
+      // The agent exited (a shell runs there now): no line picking, no note form
+      expect(within(dialog).queryByText(/Click any line in the diff/)).toBeNull();
+      expect(dialog.querySelector("[data-diff-line]")).toBeNull();
+
+      live.agent = { app: "claude-code", state: "blocked", kind: "permission", since: 0, source: "osc7501" };
+      flushSync();
+      expect(within(dialog).queryByText(/Click any line in the diff/)).toBeNull();
+      // A long shell command's result is no agent either
+      live.agent = { app: null, state: "done", since: 0, source: "command" };
+      flushSync();
+      expect(within(dialog).queryByText(/Click any line in the diff/)).toBeNull();
+
+      live.agent = { app: "claude-code", state: "working", since: 0, source: "osc7501" };
+      flushSync();
+      within(dialog).getByText("Click any line in the diff to send a note to Claude Code.");
+      await fireEvent.click(dialog.querySelector<HTMLButtonElement>('[data-diff-line="right:1"]')!);
+      await settle();
+      // It asks for permission while the note is being written: the note is not sent
+      live.agent = { app: "claude-code", state: "blocked", kind: "permission", since: 0, source: "osc7501" };
+      flushSync();
+      expect(within(dialog).queryByRole("button", { name: "Send" })).toBeNull();
+      live.agent = { app: "claude-code", state: "idle", since: 0, source: "osc7501" };
+      flushSync();
+      await fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+      await settle();
+      const sent = ipc.argsOf("term_write").map((a) => a.data);
+      expect(sent).toEqual([`Please check src/a.ts:1 ("x = 'id' ; $ (id)")\r`]);
+    } finally {
+      app.tabs = [];
+    }
+  });
+
+  it("a failed branch switch shows the branch HEAD is still on", async () => {
+    mockApi({
+      git_branches: () => [
+        { name: "main", current: true, upstream: null },
+        { name: "feat/x", current: false, upstream: null },
+      ],
+      git_changed_files: () => ({ root: "/r", files: [FILES[0]], truncated: false }),
+      git_file_diff: () => DIFFS["src/a.ts"],
+      git_checkout: () => {
+        throw "err.git.failed|" + JSON.stringify({ error: "fatal: 'feat/x' is already checked out at '/r-worktrees/feat-x'" });
+      },
+    });
+    render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
+    await settle();
+    const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Switch branch" });
+    await fireEvent.change(select, { target: { value: "feat/x" } });
+    await settle();
+    expect(select.value).toBe("main");
+  });
+
+  it("renames unstage and discard with their old path; Stage all leaves conflicts out", async () => {
+    const files: GitChange[] = [
+      { path: "b c.txt", orig: "a.txt", kind: "renamed", staged: true, unstaged: false },
+      { path: "m.txt", orig: null, kind: "conflict", staged: false, unstaged: true },
+      { path: "u.txt", orig: null, kind: "untracked", staged: false, unstaged: true },
+    ];
+    const ipc = mockApi({
+      git_changed_files: () => ({ root: "/r", files, truncated: false }),
+      git_file_diff: () => DIFFS["src/a.ts"],
+      git_unstage: () => null,
+      git_stage: () => null,
+      git_discard: () => null,
+    });
+    render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "Changes in app" });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Unstage file: b c.txt" }));
+    await settle();
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Unstage all" }));
+    await settle();
+    expect(ipc.argsOf("git_unstage").map((a) => a.files)).toEqual([
+      ["b c.txt", "a.txt"],
+      ["b c.txt", "a.txt"],
+    ]);
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Discard changes: b c.txt" }));
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Discard changes?: b c.txt" }));
+    await settle();
+    expect(ipc.argsOf("git_discard")).toEqual([{ path: "/r", distro: null, file: "b c.txt", untracked: false, orig: "a.txt" }]);
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Stage all" }));
+    await settle();
+    expect(ipc.argsOf("git_stage").map((a) => a.files)).toEqual([["u.txt"]]);
+  });
+
+  it("reloads on outside changes keeping the shown file, and Commit all stages the files as they are now", async () => {
+    let files: GitChange[] = [{ path: "src/a.ts", orig: null, kind: "modified", staged: false, unstaged: true }];
+    const ipc = mockApi({
+      git_changed_files: () => ({ root: "/r", files, truncated: false }),
+      git_file_diff: () => DIFFS["src/a.ts"],
+      git_stage: () => null,
+      git_commit: () => "abc1234",
+    });
+    render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "Changes in app" });
+    files = [...files, { path: "new.ts", orig: null, kind: "untracked", staged: false, unstaged: true }];
+    await emit("git-changed", { root: "/elsewhere", distro: null });
+    await settle();
+    expect(ipc.argsOf("git_changed_files")).toHaveLength(1);
+    await emit("git-changed", { root: "/r/", distro: null });
+    await settle();
+    expect(ipc.argsOf("git_changed_files")).toHaveLength(2);
+    const rows = [...dialog.querySelectorAll<HTMLButtonElement>("[data-file-row]")];
+    expect(rows.map((r) => r.title)).toEqual(["src/a.ts", "new.ts"]);
+    expect(rows[0].getAttribute("aria-current")).toBe("true");
+
+    // A file appears after the last listing: committing all includes it, a conflicted one stays out
+    files = [...files, { path: "late.ts", orig: null, kind: "untracked", staged: false, unstaged: true }];
+    files.push({ path: "c.ts", orig: null, kind: "conflict", staged: false, unstaged: true });
+    const msg = within(dialog).getByRole<HTMLInputElement>("textbox", { name: /Commit message/ });
+    await fireEvent.input(msg, { target: { value: "feat: sample" } });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Stage all & commit" }));
+    await settle();
+    expect(ipc.argsOf("git_stage").map((a) => a.files)).toEqual([["src/a.ts", "new.ts", "late.ts"]]);
+    expect(ipc.argsOf("git_commit")).toHaveLength(1);
   });
 });

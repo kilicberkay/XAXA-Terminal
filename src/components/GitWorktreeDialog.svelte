@@ -55,6 +55,8 @@
   import { openGitWorktreeRemove } from "./GitDialogs.svelte";
   import { openLocalIn, openTerminalIn } from "../lib/app.svelte";
   import { t } from "../lib/i18n.svelte";
+  import { removeRecentProject } from "../lib/projectPins.svelte";
+  import { forgetRepoCache } from "../lib/projects.svelte";
   import { errorText } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -145,7 +147,23 @@
     else openLocalIn(shell, path);
   }
 
-  function removeExistingWorktree(w: GitWorktree): void {
+  async function removeExistingWorktree(w: GitWorktree): Promise<void> {
+    // Its folder is gone: nothing to confirm or close, only git's record of it to drop (from this repository)
+    if (w.prunable) {
+      busy = true;
+      error = "";
+      try {
+        await api.gitWorktreePrune(root, distro, w.path);
+        forgetRepoCache(w.path, distro);
+        removeRecentProject(w.path, distro);
+        refreshWorktrees();
+      } catch (err) {
+        error = errorText(err);
+      } finally {
+        busy = false;
+      }
+      return;
+    }
     const wtName = w.path.split(/[\\/]/).filter(Boolean).at(-1) ?? w.path;
     open = false;
     openGitWorktreeRemove({ root: w.path, distro, shell, name: wtName, branch: w.branch ?? w.sha ?? "" });
@@ -286,7 +304,7 @@
                   title={`${t("git.remove")}: ${w.branch ?? w.path}`}
                   aria-label={`${t("git.remove")}: ${w.branch ?? w.path}`}
                   disabled={busy}
-                  onclick={() => removeExistingWorktree(w)}
+                  onclick={() => void removeExistingWorktree(w)}
                 >
                   <Icon name="trash" size={12} />
                 </button>

@@ -763,6 +763,7 @@ pub fn run() {
             git::git_worktrees,
             git::git_worktree_add,
             git::git_worktree_remove,
+            git::git_worktree_prune,
             git::git_snapshot,
             git::git_diff_stat,
             git::git_branches,

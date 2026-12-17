@@ -676,6 +676,8 @@ export interface GitWorktree {
   /** Short commit id (7) */
   sha: string | null;
   locked: boolean;
+  /** Its folder is gone: only gitWorktreePrune can drop it */
+  prunable: boolean;
 }
 
 export interface ShellInfo {
@@ -1175,14 +1177,18 @@ export const api = {
   /** New branch (or existing branch if `existing` is true) in a new worktree (<repo>-worktrees/<branch>); its folder */
   gitWorktreeAdd: (path: string, distro: string | null, branch: string, base: string | null, existing?: boolean) =>
     invoke<string>("git_worktree_add", { path, distro, branch, base, ...(existing !== undefined && { existing }) }),
-  /** Removes a linked worktree; optionally forced and/or deletes the branch */
+  /** Removes a linked worktree; optionally forced and/or deletes the branch. A string: removed, but the branch could
+   * not be deleted (the error) */
   gitWorktreeRemove: (path: string, distro: string | null, force?: boolean, deleteBranch?: boolean) =>
-    invoke<void>("git_worktree_remove", {
+    invoke<string | null>("git_worktree_remove", {
       path,
       distro,
       ...(force !== undefined && { force }),
       ...(deleteBranch !== undefined && { deleteBranch }),
     }),
+  /** Drops a prunable worktree (folder gone) of the repository holding path; worktree: as gitWorktrees lists it */
+  gitWorktreePrune: (path: string, distro: string | null, worktree: string) =>
+    invoke<void>("git_worktree_prune", { path, distro, worktree }),
   gitSnapshot: (path: string, distro: string | null) => invoke<GitSnapshot | null>("git_snapshot", { path, distro }),
   gitDiffStat: (path: string, distro: string | null, base: string) =>
     invoke<GitFileStat[] | null>("git_diff_stat", { path, distro, base }),
@@ -1193,8 +1199,9 @@ export const api = {
     invoke<void>("git_stage", { path, distro, files }),
   gitUnstage: (path: string, distro: string | null, files: string[]) =>
     invoke<void>("git_unstage", { path, distro, files }),
-  gitDiscard: (path: string, distro: string | null, file: string, untracked: boolean) =>
-    invoke<void>("git_discard", { path, distro, file, untracked }),
+  /** orig: a staged rename's old path, restored from HEAD */
+  gitDiscard: (path: string, distro: string | null, file: string, untracked: boolean, orig: string | null = null) =>
+    invoke<void>("git_discard", { path, distro, file, untracked, orig }),
   gitCommit: (path: string, distro: string | null, message: string) =>
     invoke<string>("git_commit", { path, distro, message }),
   gitSync: (path: string, distro: string | null, op: "fetch" | "pull" | "push") =>

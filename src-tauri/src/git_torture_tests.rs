@@ -237,15 +237,15 @@ async fn unborn_repo_full_lifecycle_torture() {
     );
 
     // Discard untracked file + discard newly staged (Added) file on unborn repo
-    git_discard(root.clone(), None, "notes.txt".into(), true)
+    git_discard(root.clone(), None, "notes.txt".into(), true, None)
         .await
         .unwrap();
     assert!(!repo.join("notes.txt").exists());
-    git_discard(root.clone(), None, "staged.txt".into(), false)
+    git_discard(root.clone(), None, "staged.txt".into(), false, None)
         .await
         .unwrap();
     assert!(!repo.join("staged.txt").exists());
-    git_discard(root.clone(), None, "blob.bin".into(), true)
+    git_discard(root.clone(), None, "blob.bin".into(), true, None)
         .await
         .unwrap();
     assert!(!repo.join("blob.bin").exists());
@@ -693,15 +693,21 @@ async fn adversarial_filenames_dotgit_symlinks_and_binary_torture() {
     assert_eq!(diff_exec.before.as_deref(), Some("v1-3\n"));
     assert_eq!(diff_exec.after.as_deref(), Some("modified-exec\n"));
 
-    git_discard(root.clone(), None, "-f".into(), false)
+    git_discard(root.clone(), None, "-f".into(), false, None)
         .await
         .unwrap();
-    git_discard(root.clone(), None, "--exec=touch_pwned".into(), false)
+    git_discard(root.clone(), None, "--exec=touch_pwned".into(), false, None)
         .await
         .unwrap();
-    git_discard(root.clone(), None, "ünïcödé/日本語 🚀.txt".into(), false)
-        .await
-        .unwrap();
+    git_discard(
+        root.clone(),
+        None,
+        "ünïcödé/日本語 🚀.txt".into(),
+        false,
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(fs::read_to_string(repo.join("-f")).unwrap(), "v1-2\n");
     assert_eq!(
         fs::read_to_string(repo.join("--exec=touch_pwned")).unwrap(),
@@ -710,7 +716,7 @@ async fn adversarial_filenames_dotgit_symlinks_and_binary_torture() {
 
     // Untracked leading-dash discard removes only that file
     write_text(&repo.join("--delete-all"), "scratch\n");
-    git_discard(root.clone(), None, "--delete-all".into(), true)
+    git_discard(root.clone(), None, "--delete-all".into(), true, None)
         .await
         .unwrap();
     assert!(!repo.join("--delete-all").exists());
@@ -751,12 +757,12 @@ async fn adversarial_filenames_dotgit_symlinks_and_binary_torture() {
             "git_unstage accepted {bad:?}"
         );
         assert_eq!(
-            git_discard(root.clone(), None, bad.into(), true).await,
+            git_discard(root.clone(), None, bad.into(), true, None).await,
             Err("err.fs.invalidPath".into()),
             "git_discard(untracked) accepted {bad:?}"
         );
         assert_eq!(
-            git_discard(root.clone(), None, bad.into(), false).await,
+            git_discard(root.clone(), None, bad.into(), false, None).await,
             Err("err.fs.invalidPath".into()),
             "git_discard(tracked) accepted {bad:?}"
         );
@@ -803,7 +809,14 @@ async fn adversarial_filenames_dotgit_symlinks_and_binary_torture() {
 
         // Discarding through a symlinked directory is refused; external file survives
         assert_eq!(
-            git_discard(root.clone(), None, "escape_dir/secret.txt".into(), true).await,
+            git_discard(
+                root.clone(),
+                None,
+                "escape_dir/secret.txt".into(),
+                true,
+                None
+            )
+            .await,
             Err("err.fs.invalidPath".into())
         );
         assert_eq!(
@@ -812,7 +825,7 @@ async fn adversarial_filenames_dotgit_symlinks_and_binary_torture() {
         );
 
         // Discarding the untracked symlink itself deletes ONLY the symlink, leaving external target intact
-        git_discard(root.clone(), None, "escape_file".into(), true)
+        git_discard(root.clone(), None, "escape_file".into(), true, None)
             .await
             .unwrap();
         assert!(fs::symlink_metadata(repo.join("escape_file")).is_err());

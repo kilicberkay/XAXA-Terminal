@@ -33,6 +33,8 @@
   "git.removeBody": "A pasta {name} é excluída com seus arquivos ignorados (saídas de build, dependências). O branch é mantido. O git recusa se houver alterações não confirmadas.",
   "git.remove": "Remover",
   "git.removed": "Árvore de trabalho removida",
+  "git.removeDirty": "{name} tem alterações não confirmadas: faça commit ou descarte-as primeiro. Nenhum terminal foi fechado.",
+  "git.branchKept": "O branch foi mantido: {error}",
   "git.closeAndRemove": "Fechar terminais e remover",
   "git.removeOpenTerminals": {
     "one": "{count} terminal aberto está dentro deste worktree e será fechado:",

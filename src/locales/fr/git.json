@@ -33,6 +33,8 @@
   "git.removeBody": "Le dossier {name} est supprimé avec ses fichiers ignorés (résultats de compilation, dépendances). La branche est conservée. git refuse s'il reste des modifications non validées.",
   "git.remove": "Supprimer",
   "git.removed": "Arbre de travail supprimé",
+  "git.removeDirty": "{name} contient des modifications non validées : validez-les ou annulez-les d'abord. Aucun terminal n'a été fermé.",
+  "git.branchKept": "La branche a été conservée : {error}",
   "git.closeAndRemove": "Fermer les terminaux et supprimer",
   "git.removeOpenTerminals": {
     "one": "{count} terminal ouvert se trouve dans ce worktree et sera fermé :",
