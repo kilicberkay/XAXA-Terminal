@@ -4,6 +4,55 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.29]
+
+### Changed
+
+- **Projects as one tab**: local terminals in project space collapse into a single **Projects** tab with a count badge and a dot for blocked agents. Terminals opened from the Projects sidebar go there; **New tab in this folder** and dropping on the tab bar still make a normal tab. The tab menu has **Move to Projects tab**, and a single-pane project terminal can move to its own tab from its header, the row menu or by dragging it to the tab bar. Ctrl+Tab, `Alt+1`–`Alt+9` and tab moves use the merged tab strip, closing the Projects tab hides it without closing its terminals, and project placement is saved and restored with the session.
+- **Project terminal headers**: terminals in project space always show a header with the project name and agent state; multi-pane project tabs get a **Show only / Restore** button, and sidebar rows show a selected-row accent and per-project numbering.
+- **Closing with a running agent always asks**: closing a tab or pane, or quitting, confirms when an agent is running (agents in other windows count too), even with close confirmation turned off. Bulk close asks once.
+- **Toasts close on their own**: success toasts close after 3 s, info after 4 s and errors after 8 s; toasts with an action stay until dismissed. Lost connections also show a toast.
+- **Screenshot redaction is opaque**: the annotator's **Blur** tool is now **Redact** and covers the area with a solid box, because pixelation can be reversed for text.
+- **Imported vault files are trusted less**: importing an exported vault now also drops ProxyCommand, expect rules, the RDP start program, shared folders, printer, microphone and smart card redirection, like it already did for startup commands and tunnels. Sync between your own devices keeps them.
+- **Scrollback setting**: lowering **Scrollback lines** applies when you leave the field, so typing `50000` no longer trims every open terminal to 1000 lines on the way.
+
+### Removed
+
+- **Agent Cockpit and Live Peek**: the Cockpit drawer, its status bar button and palette action, the `Space` peek and the **Peek output** menu item are gone. Agent states stay on tabs, in the status bar, in Projects and on `Ctrl+Shift+A`.
+
+### Security & Hardening
+
+- **ProxyCommand tokens**: a host or user starting with `-` is refused in `%h` / `%r`, so it cannot pass as an option to the proxy program (OpenSSH does the same).
+- **Copy SSH command**: user names and jump hosts with shell characters are quoted, and a destination starting with `-` can no longer pass as an `ssh` option in the copied command.
+- **`.rdp` export**: line breaks and control characters in profile fields can no longer add lines to an exported `.rdp` file.
+- **Remote desktop limits**: RDP and FreeRDP desktop rectangles, images and cursors outside the framebuffer are rejected, the decode queue is bounded, FreeRDP clipboard text is capped at 8 MB like the built-in engine, RDP mouse wheel bursts are capped, and the VNC server clipboard is not requested while clipboard receive is off.
+- **S3 and WebDAV**: listings and error bodies are read with a 64 MiB cap, and metadata requests (list, stat, delete, move, text read and write, connect test) time out after 60 s when a server stops answering; long transfers keep their own watchdogs.
+- **Vault state after lock or reset**: clipboard history and history loads that finish after the vault locked or was reset are dropped, and resetting the vault clears the saved session.
+
+### Fixed
+
+- **Restart after update** now saves scrollback, history, the session and pending deletes first, like quitting.
+- **Session restore**: a profile list that failed to load at unlock no longer skips restoring tabs (Retry restores them), a failing scrollback write no longer blocks quitting, a settings change made just before locking reaches history, a lock in the middle of restoring the transfer queue no longer queues transfers twice, history events are no longer written twice when another window locks the vault, and a deleted working directory is no longer saved as a pane's folder.
+- **File manager never overwrites a file it did not list**: **New file**, **Compress**, paste-copy into the same folder and remote rename check a fresh listing first, so a file created meanwhile (for example from a terminal) is not emptied or replaced. New local files get the normal permissions instead of `0600`.
+- **External editing after a disconnect** shows a warning that saves no longer upload, instead of silently removing the entry.
+- **Transfers**: cancelling a requeued transfer removes its partial file, transfers on a dead connection stay queued and run after reconnecting, protocols that cannot resume restart from zero, and progress, speed and ETA no longer go past 100% or negative. A dropped SFTP transfer frees its id.
+- **FTP**: refused extra connections no longer shrink the pool to zero and hang, and a download session cancelled mid-command is discarded instead of reused.
+- **SSH key copy** works on servers whose login shell is fish.
+- **zsh with `ZDOTDIR`**: local zsh terminals load `.zshrc` and `.zprofile` from a `ZDOTDIR` set in `~/.zshenv`.
+- **Git**: ahead / behind and change counts refresh after commit, fetch, pull, push and checkout; a window no longer re-watches repositories it stopped showing; **Copy path** in the Changes dialog confirms with the right message; conflicts are part of the changes badge's accessible label.
+- **Projects**: starting Claude Code or Codex on a closed project uses a shell matching its path (Windows or WSL), and collapsed project counts use proper plurals.
+- **Remote desktop**: a hung clipboard tool (`wl-paste`, `xclip`, `xsel`) is stopped after 3 s instead of blocking a thread, large clipboard text no longer stalls, a FreeRDP connection refused for an invalid password closes its jump tunnel, the WebSocket listener no longer spins on accept errors, monitor windows release the pointer on close, Brazilian ABNT2 and Japanese JIS keys reach the remote desktop, and saving an annotated screenshot before the image loaded no longer saves an empty image.
+- **Terminal**: the bell flash and failed WebGL addons are cleaned up, shell integration marks no longer leak, and terminals re-fit when their tab becomes active.
+- **Toasts** pause independently on hover and keyboard focus.
+- **SSH config import** ignores results that arrive after the dialog closed.
+- **Vault**: remembering the vault key no longer holds the vault lock while the OS keyring prompts.
+
+### Performance
+
+- **Transfers**: the queue uses maps and sets instead of repeated list scans.
+- **Git**: change events only re-read repositories the window shows.
+- **RDP cursors**: rendered cursors are cached and one canvas is reused.
+
 ## [0.9.28]
 
 ### Added
