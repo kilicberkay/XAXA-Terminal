@@ -4,6 +4,10 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Theme switching freeze**: light/dark now switches in a single frame. The old fade animated every element at once, so nested text colors kept restarting their transition, which froze the window and left parts of it in the old colors for a moment.
+
 ## [0.9.30]
 
 ### Changed

@@ -581,25 +581,24 @@ describe("theme", () => {
     expect(isDark()).toBe(true);
   });
 
-  it("no transition starts if the appearance doesn't change", async () => {
-    const m = await load({ theme: "light" });
-    document.documentElement.classList.remove("theme-transition");
-    m.setTheme("system", document.body); // system is light too: no change
-    flushSync();
-    expect(document.documentElement.classList.contains("theme-transition")).toBe(false);
-  });
-
-  it("switches the theme with a CSS transition, never a View Transition (crashes WebKitGTK 2.54 without DMABUF)", async () => {
+  it("flips the theme with transitions off, never a View Transition (crashes WebKitGTK 2.54 without DMABUF)", async () => {
     const m = await load({ theme: "light" });
     const start = vi.fn();
     Object.assign(document, { startViewTransition: start });
+    const root = document.documentElement;
+    const flushed: string[] = [];
+    const width = vi.spyOn(root, "offsetWidth", "get").mockImplementation(() => (flushed.push(root.className), 0));
     try {
       m.setTheme("dark");
       flushSync();
       expect(start).not.toHaveBeenCalled();
       expect(isDark()).toBe(true);
-      expect(document.documentElement.classList.contains("theme-transition")).toBe(true);
+      // The new colors are flushed while transitions are off, and components get theirs back right after
+      expect(flushed).toHaveLength(1);
+      expect(flushed[0].split(" ").sort()).toEqual(["dark", "theme-switching"]);
+      expect(root.classList.contains("theme-switching")).toBe(false);
     } finally {
+      width.mockRestore();
       delete (document as { startViewTransition?: unknown }).startViewTransition;
     }
   });

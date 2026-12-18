@@ -624,28 +624,20 @@ export const ui = $state({ dark: false });
 
 const media = matchMedia("(prefers-color-scheme: dark)");
 
-let themeTimer: ReturnType<typeof setTimeout> | undefined;
-
-function applyTheme(animate = false): void {
+function applyTheme(): void {
   const dark = settings.theme === "system" ? media.matches : settings.theme === "dark";
-  if (dark === ui.dark && document.documentElement.classList.contains("dark") === dark) return;
-  const commit = () => {
-    ui.dark = dark;
-    document.documentElement.classList.toggle("dark", dark);
-  };
-  if (!animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    commit();
-    return;
-  }
-  // View Transitions değil: WebKitGTK 2.54 DMABUF kapalıyken (NVIDIA, VM) startViewTransition'da web sürecini çökertir.
   const root = document.documentElement;
-  root.classList.add("theme-transition");
-  commit();
-  clearTimeout(themeTimer);
-  themeTimer = setTimeout(() => root.classList.remove("theme-transition"), 240);
+  if (dark === ui.dark && root.classList.contains("dark") === dark) return;
+  // Switches in one frame. Fading every element restarts inherited color transitions at each nesting level (freezes,
+  // late colors), and View Transitions crash WebKitGTK 2.54 without DMABUF (NVIDIA, VM).
+  root.classList.add("theme-switching");
+  ui.dark = dark;
+  root.classList.toggle("dark", dark);
+  void root.offsetWidth; // flushes the new colors while transitions are off
+  root.classList.remove("theme-switching");
 }
 
-media.addEventListener("change", () => applyTheme(true));
+media.addEventListener("change", applyTheme);
 
 // Another window (moved tabs) changed the settings: theme, language and the rest follow. The value written back is the
 // same parsed record, so the windows settle instead of echoing each other.
@@ -665,7 +657,7 @@ $effect.root(() => {
   });
   $effect(() => {
     void settings.theme;
-    untrack(() => applyTheme(true));
+    untrack(applyTheme);
   });
 });
 

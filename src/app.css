@@ -846,16 +846,12 @@
   }
 }
 
-html.theme-transition,
-html.theme-transition *,
-html.theme-transition *::before,
-html.theme-transition *::after {
-  transition:
-    background-color 200ms var(--ease-smooth),
-    color 200ms var(--ease-smooth),
-    border-color 200ms var(--ease-smooth),
-    fill 200ms var(--ease-smooth),
-    stroke 200ms var(--ease-smooth) !important;
+/* On only while the theme class flips (applyTheme): components' own color transitions must not lag behind */
+html.theme-switching,
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
