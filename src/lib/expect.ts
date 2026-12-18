@@ -36,9 +36,8 @@ export class ExpectRunner {
   /** Feeds a chunk of terminal output and returns any responses to write back. */
   feed(chunk: string, now = Date.now()): string[] {
     if (!this.rules.length || !chunk) return [];
-    const clean = chunk.replace(ANSI_RE, "");
-    if (!clean) return [];
-    this.buf = (this.buf + clean).slice(-MAX_WINDOW);
+    this.buf = (this.buf + chunk).replace(ANSI_RE, "").slice(-MAX_WINDOW);
+    if (!this.buf) return [];
     const lower = this.buf.toLowerCase();
 
     const replies: string[] = [];
@@ -49,12 +48,14 @@ export class ExpectRunner {
         const last = this.lastFiredAt.get(i);
         if (last !== undefined && now - last < REPEAT_COOLDOWN_MS) continue;
       }
-      if (lower.includes(rule.pattern.toLowerCase())) {
+      const pat = rule.pattern.toLowerCase();
+      const idx = lower.indexOf(pat);
+      if (idx !== -1) {
         if (rule.once) this.fired.add(i);
         else this.lastFiredAt.set(i, now);
         replies.push(unescapeSend(rule.send));
-        // Clear buffer so the matched text doesn't immediately trigger again on the next byte.
-        this.buf = "";
+        // Advance past the matched text so it doesn't trigger again while preserving any trailing output.
+        this.buf = this.buf.slice(idx + pat.length);
         break;
       }
     }

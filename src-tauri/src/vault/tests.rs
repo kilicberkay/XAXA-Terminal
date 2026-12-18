@@ -813,16 +813,16 @@ fn scrollback_is_encrypted_and_requires_unlock() {
 }
 
 #[test]
-fn corrupt_scrollback_does_not_partially_change_password() {
+fn corrupt_scrollback_does_not_block_password_change() {
     let t = temp();
     let mut v = vault_in(&t);
     v.create(PW).unwrap();
-    let before = fs::read(v.path()).unwrap();
     fs::write(v.scrollback_path(), b"invalid").unwrap();
-    assert!(v.change_password(PW, "new-password-123").is_err());
-    assert_eq!(fs::read(v.path()).unwrap(), before);
+    v.change_password(PW, "new-password-123").unwrap();
+    assert!(!v.scrollback_path().exists());
     v.lock();
-    v.unlock(PW).unwrap();
+    v.unlock("new-password-123").unwrap();
+    assert_eq!(v.scrollback_read().unwrap(), None);
 }
 
 #[test]

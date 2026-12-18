@@ -4,6 +4,33 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.30]
+
+### Changed
+
+- **Cleaner Projects sidebar**: flattened the 4-level project tree into a 2-level layout by removing horizontal `<hr>` dividers, moving branch and git changes inline on the project header (hover reveals `+` and `...` actions), collapsing single plain-terminal projects into one row, compacting idle and message-less done agent rows with right-aligned timestamps, hiding zero-count status filter chips, making the **Recent** section collapsible, and making the shell-integration hint contextual and dismissible. Added **Collapse all** / **Expand all** to the project context menu.
+
+### Security & Hardening
+
+- **RDP secret zeroization**: `RdpInput::TypeText` and its 128-character chunks now stay wrapped in `Zeroizing<String>`, and `rdp_native_launch` saves or drops credentials immediately after the startup check instead of holding them in RAM for the external FreeRDP process lifetime.
+- **Desktop recording & save paths**: `rdp_record_start`, `desktop_record_open`, and `desktop_save_bytes` reject Windows UNC paths; `desktop_save_bytes` also requires an absolute path and caps payload size at 32 MiB.
+
+### Fixed
+
+- **Vault sync data loss**: `Vault::sync_from_disk` now writes divergent merged changes back to disk (while fast-forward syncs still avoid writing back), preventing local edits from being lost on lock or exit.
+- **Vault password change**: a corrupt or wrong-vault `scrollback.xaxa` no longer blocks `vault_change_password`; `sync::stamp_changes` uses saturating addition to avoid `u64` overflow.
+- **Serial ZMODEM**: serial terminals now register a `TermFlow` entry and route logging through `Output::log`, fixing ZMODEM transfers on serial ports and adding backpressure.
+- **SSH / SFTP**: bounded `channel_open_session`, `exec`, `eof`, and `close` with timeouts in `run_ssh_exec` and `sftp_write_text_sudo`; fixed a lost-wakeup race in `ForwardState::lookup_remote_wait`; normalized Windows relative symlinks in `fs_copy`.
+- **Tab & window lifecycle**: fixed error-path terminal freeze and closed-tab race in `movePaneToTab`, timeout/handoff race in `moveTabToWindow` / `onClaim`, S3/WebDAV connection cleanup in `closeTabWindow`, and `releaseConn` awaiting transfer cleanup before `sshDisconnect`.
+- **Terminal & editor**: added `Worker.onerror` handling in `keywordHighlight` (preventing permanent regex deadlocks), guarded `TerminalPane` font-load callbacks after unmount, fixed chunk-split ANSI stripping and trailing prompt preservation in `ExpectRunner`, fixed `DiffView` scroll-sync snap-back and Split+Wrap RTL header alignment, fixed stale `remoteEntries` when switching `FileManager` from single to dual layout, clamped `TextEditor` search `matchIndex` after edits, and guarded `DesktopTab` `applyMultiMonitor` against unmount.
+- **Local shells & external editing**: serialized concurrent `zsh` `ZDOTDIR` wrapper initialization, dropped `EditState::edits` before spawning editors, and offloaded blocking editor/cleanup work off Tokio async workers.
+
+### Performance
+
+- **SFTP multi-channel downloads & lazy small-file spawning**: concurrent large SFTP downloads now use up to 4 SFTP channels (~4× throughput at 20–50 ms RTT), and small-file folder transfers spawn tasks lazily (83× less peak RSS on 50k files).
+- **WebDAV streaming chunk uploads**: `chunk_upload` streams in 256 KiB pieces with per-piece rate limiting instead of double-buffering 20 MiB (~43× less peak RSS, ~2× throughput), and `parse_propfind_xml` eliminates per-tag `String` allocations.
+- **Editor, VNC, Git, Vault & Regex**: fixed `highlightLines` cache thrashing above 20k lines (5× faster edits on 30k-line files), hoisted row/column branches out of `vnc_codec::ungradient`, switched `GitWatcher` to `MissedTickBehavior::Delay`, eliminated duplicate `git_head` IPC calls for repo subdirectories, upgraded `sync_merge` from O(N²) to O(N), cancelled stale queued regex jobs on pane resize/reset (32× faster drain), and reduced drag-out completion recheck delay from 1 s to 50 ms with immediate rename wakeups.
+
 ## [0.9.29]
 
 ### Changed

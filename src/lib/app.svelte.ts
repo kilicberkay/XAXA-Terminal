@@ -1742,19 +1742,22 @@ export async function movePaneToTab(pane: Pane, from: Tab, to: Tab | null, at?: 
   const termId = pane.termId!;
   const out = new AdoptedOutput();
   movingPanes.add(pane.id);
+  let attached = false;
   let text: string;
   try {
     out.gen = await api.termAttach(termId, out.push);
+    attached = true;
     text = (await paneActions.get(pane.id)?.text()) ?? "";
   } catch {
+    if (attached) await paneActions.get(pane.id)?.reattach().catch(() => {});
     // Ended meanwhile: its exit shows where it is
     return;
   } finally {
     movingPanes.delete(pane.id);
   }
   // The pane or the destination went away (or filled up) meanwhile: the pane stays and gets its output back
-  if (!from.panes.includes(pane) || (to && !app.tabs.includes(to)) || full()) {
-    await paneActions.get(pane.id)?.reattach();
+  if (!app.tabs.includes(from) || !from.panes.includes(pane) || pane.termId !== termId || (to && !app.tabs.includes(to)) || full()) {
+    await paneActions.get(pane.id)?.reattach().catch(() => {});
     return;
   }
   // A new id, like a tab from another window: the old TerminalPane forgets its own when it goes
@@ -3191,10 +3194,10 @@ function releaseConn(connId: string): void {
   const c = app.connections[connId];
   delete app.connections[connId];
   startupDone.delete(connId);
-  dropConn(connId);
+  const dropped = dropConn(connId);
   if (c?.status === "connected") record("conn.close", c.label);
   if (c?.status === "closed") pastedImages.delete(connId);
-  else removePastedImages(connId, () => api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error")));
+  else void dropped.then(() => removePastedImages(connId, () => api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error"))));
 }
 
 /** "reconnect": the session ended; "force": SSH is still connected (a new connection replaces it); null: nothing to do */

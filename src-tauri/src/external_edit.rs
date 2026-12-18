@@ -234,8 +234,25 @@ fn finish<R: Runtime>(app: &AppHandle<R>, edit: Edit, message: Option<String>) {
     edit.info.emit(app, Status::Closed, message);
 }
 
+async fn finish_async<R: Runtime>(app: &AppHandle<R>, edit: Edit, message: Option<String>) {
+    edit.stop.store(true, Ordering::Relaxed);
+    remove_dir_async(&edit.dir).await;
+    edit.info.emit(app, Status::Closed, message);
+}
+
 fn remove_dir(dir: &Path) {
     if let Err(e) = std::fs::remove_dir_all(dir)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!(
+            "Failed to remove temporary edit folder ({}): {e}",
+            dir.display()
+        );
+    }
+}
+
+async fn remove_dir_async(dir: &Path) {
+    if let Err(e) = tokio::fs::remove_dir_all(dir).await
         && e.kind() != std::io::ErrorKind::NotFound
     {
         eprintln!(
@@ -332,12 +349,17 @@ pub async fn external_edit_open(
 ) -> CmdResult<String> {
     let edits = app.state::<EditState>();
     let review = review.unwrap_or(false);
-    let editor = match editor.as_deref().map(str::trim) {
-        None | Some("") => None,
-        Some(e) => Some(resolve_editor(e, std::env::var_os("PATH").as_deref())?),
-    };
-    // On Linux xdg-open may open .html/.svg in a browser: known text editors are tried first.
-    let editor = editor.or_else(|| default_text_editor(std::env::var_os("PATH").as_deref()));
+    let editor = tokio::task::spawn_blocking(move || -> CmdResult<Option<PathBuf>> {
+        let path_var = std::env::var_os("PATH");
+        let resolved = match editor.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(e) => Some(resolve_editor(e, path_var.as_deref())?),
+        };
+        // On Linux xdg-open may open .html/.svg in a browser: known text editors are tried first.
+        Ok(resolved.or_else(|| default_text_editor(path_var.as_deref())))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let protocol = Protocol::of(&app, &conn_id);
     let s = match protocol {
         Protocol::Sftp => Some(sftp::session(&ssh, &st, &conn_id).await?),
@@ -372,7 +394,7 @@ pub async fn external_edit_open(
         key: open_key,
     };
 
-    {
+    let existing = {
         let active = edits.edits.lock().unwrap();
         if let Some((id, edit)) = active
             .iter()
@@ -380,11 +402,17 @@ pub async fn external_edit_open(
         {
             // If already open in the same mode (normal or review), bring the existing copy to front instead of opening a new one.
             if review == edit.review.is_some() {
-                launch(editor.as_deref(), &edit.dir.join(&local_name))?;
-                return Ok(id.clone());
+                Some((id.clone(), edit.dir.join(&local_name)))
+            } else {
+                return Err("err.editor.alreadyOpen".into());
             }
-            return Err("err.editor.alreadyOpen".into());
+        } else {
+            None
         }
+    };
+    if let Some((id, path)) = existing {
+        launch_async(editor, path).await?;
+        return Ok(id);
     }
 
     let target = review.then(|| remote_path.clone());
@@ -430,14 +458,14 @@ pub async fn external_edit_open(
             (None, download(text.as_bytes(), &local).await?)
         };
         let first = stamp(&local).await;
-        launch(editor.as_deref(), &local)?;
+        launch_async(editor, local.clone()).await?;
         Ok::<_, String>((first, review, baseline))
     }
     .await;
     let (first, review_state, baseline) = match prepared {
         Ok(f) => f,
         Err(e) => {
-            remove_dir(&dir);
+            remove_dir_async(&dir).await;
             return Err(e);
         }
     };
@@ -486,8 +514,9 @@ pub async fn external_edit_open(
             info.emit(&app, Status::Offline, None);
             return Ok(edit_id);
         }
-        if let Some(e) = edits.edits.lock().unwrap().remove(&edit_id) {
-            finish(&app, e, Some(protocol.closed().into()));
+        let edit = edits.edits.lock().unwrap().remove(&edit_id);
+        if let Some(e) = edit {
+            finish_async(&app, e, Some(protocol.closed().into())).await;
         }
         return Err(protocol.closed().into());
     }
@@ -512,7 +541,7 @@ pub async fn external_edit_stop<R: Runtime>(
     };
     let edit = edits.edits.lock().unwrap().remove(&edit_id);
     if let Some(e) = edit {
-        finish(&app, e, None);
+        finish_async(&app, e, None).await;
     }
     Ok(())
 }
@@ -1139,6 +1168,17 @@ async fn watch<F: Future<Output = CmdResult<Upload>>>(
 /// Sends the local file to the selected editor.
 #[tauri::command(async)]
 pub fn external_edit_local(path: String, editor: Option<String>) -> CmdResult<()> {
+    let run = || external_edit_local_blocking(path, editor);
+    if tokio::runtime::Handle::try_current()
+        .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
+    {
+        tokio::task::block_in_place(run)
+    } else {
+        run()
+    }
+}
+
+fn external_edit_local_blocking(path: String, editor: Option<String>) -> CmdResult<()> {
     let path = Path::new(&path);
     if !path.is_absolute() {
         return Err("err.fs.invalidPath".into());
@@ -1428,6 +1468,12 @@ fn check_batch_launch(editor: Option<&Path>, file: &Path, is_windows: bool) -> C
         return Err("err.fs.invalidPath".into());
     }
     Ok(())
+}
+
+async fn launch_async(editor: Option<PathBuf>, file: PathBuf) -> CmdResult<()> {
+    tokio::task::spawn_blocking(move || launch(editor.as_deref(), &file))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 fn launch(editor: Option<&Path>, file: &Path) -> CmdResult<()> {

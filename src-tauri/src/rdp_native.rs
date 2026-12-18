@@ -604,7 +604,11 @@ pub async fn rdp_native_launch(
     }
 
     // Surface immediate FreeRDP launch/auth/TLS failures instead of reporting false success.
-    if let Ok(wait_res) = tokio::time::timeout(Duration::from_millis(500), child.wait()).await {
+    let early_exit = match tokio::time::timeout(Duration::from_millis(500), child.wait()).await {
+        Ok(wait_res) => Some(wait_res),
+        Err(_) => child.try_wait().transpose(),
+    };
+    if let Some(wait_res) = early_exit {
         cleanup_jump(&app, jump_cleanup).await;
         let status = wait_res.map_err(|e| e.to_string())?;
         if !status.success() {
@@ -620,25 +624,21 @@ pub async fn rdp_native_launch(
             return Err(detail);
         }
     } else {
-        let app_wait = app.clone();
-        let pending_secret = if save_secret && typed_secret {
-            profile_id.map(|pid| (pid, password))
+        if save_secret
+            && typed_secret
+            && let Some(pid) = profile_id
+        {
+            ssh::save_secret(Some(pid), Some(password)).await;
         } else {
-            None
-        };
+            drop(password);
+        }
+        let app_wait = app.clone();
         tokio::spawn(async move {
             let finished = child.wait().await;
             cleanup_jump(&app_wait, jump_cleanup).await;
-            match finished {
-                Ok(status) if status.success() => {
-                    if let Some((pid, password)) = pending_secret {
-                        ssh::save_secret(Some(pid), Some(password)).await;
-                    }
-                }
-                other => {
-                    let code = other.ok().and_then(|status| status.code());
-                    let _ = app_wait.emit_to(window.label(), "rdp-native-failed", code);
-                }
+            if !matches!(finished, Ok(status) if status.success()) {
+                let code = finished.ok().and_then(|status| status.code());
+                let _ = app_wait.emit_to(window.label(), "rdp-native-failed", code);
             }
         });
         return Ok(RdpNativeLaunchResult::Launched { binary });

@@ -169,6 +169,7 @@ export interface WorkerLike {
   postMessage(msg: unknown): void;
   terminate(): void;
   onmessage: ((e: { data: unknown }) => void) | null;
+  onerror?: ((e: unknown) => void) | null;
 }
 
 let makeWorker = (): WorkerLike =>
@@ -179,6 +180,7 @@ interface Job {
   flags: string;
   texts: string[];
   resolve: (r: [number, number][][] | null) => void;
+  isStale?: () => boolean;
 }
 let worker: WorkerLike | null = null;
 let ready = false;
@@ -198,6 +200,17 @@ function startWorker(): void {
       pump();
     } else if (busy) finish(e.data as [number, number][][]);
   };
+  w.onerror = () => {
+    if (w !== worker) return;
+    clearTimeout(timer);
+    w.terminate();
+    worker = null;
+    ready = false;
+    const cur = busy;
+    busy = null;
+    cur?.resolve(cur.texts.map(() => []));
+    for (const job of queue.splice(0)) job.resolve(job.texts.map(() => []));
+  };
 }
 
 function finish(r: [number, number][][] | null): void {
@@ -211,6 +224,11 @@ function finish(r: [number, number][][] | null): void {
 // One job at a time: the timeout measures exactly one rule on one batch (not worker start-up or queueing)
 function pump(): void {
   if (busy || !queue.length) return;
+  while (queue.length && queue[0].isStale?.()) {
+    const stale = queue.shift()!;
+    stale.resolve(stale.texts.map(() => []));
+  }
+  if (!queue.length) return;
   if (!worker) {
     try {
       startWorker();
@@ -235,9 +253,14 @@ function pump(): void {
 }
 
 /** Runs a regex over texts in the shared worker; null if it timed out */
-export function runRegex(source: string, flags: string, texts: string[]): Promise<[number, number][][] | null> {
+export function runRegex(
+  source: string,
+  flags: string,
+  texts: string[],
+  isStale?: () => boolean,
+): Promise<[number, number][][] | null> {
   return new Promise((resolve) => {
-    queue.push({ source, flags, texts, resolve });
+    queue.push({ source, flags, texts, resolve, isStale });
     pump();
   });
 }
@@ -265,12 +288,17 @@ export async function regexTooSlow(pattern: string, caseSensitive: boolean): Pro
 }
 
 /** Matches of the regex rules per text, from the worker; onSlow gets the id of a rule that timed out */
-export async function regexMatches(texts: string[], rules: readonly CompiledRule[], onSlow: (id: string) => void): Promise<Match[][]> {
+export async function regexMatches(
+  texts: string[],
+  rules: readonly CompiledRule[],
+  onSlow: (id: string) => void,
+  isStale?: () => boolean,
+): Promise<Match[][]> {
   const out = texts.map((): Match[] => []);
   await Promise.all(
     rules.map(async (r, rule) => {
       if (!r.regex) return;
-      const res = await runRegex(r.source, r.flags, texts);
+      const res = await runRegex(r.source, r.flags, texts, isStale);
       if (!res) return onSlow(r.id);
       res.forEach((spans, i) => {
         for (const [start, end] of spans) out[i].push({ start, end, rule });
@@ -492,7 +520,7 @@ export function highlightTerminal(term: Terminal, events: HighlightEvents): High
     if (!texts.length) return;
     texts.forEach((t) => requested.add(t));
     const g = gen;
-    void regexMatches(texts, rules, events.onSlow).then((res) => {
+    void regexMatches(texts, rules, events.onSlow, () => g !== gen).then((res) => {
       if (g !== gen) return;
       if (regexCache.size > 4000) regexCache.clear();
       notified = false;

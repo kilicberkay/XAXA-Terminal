@@ -317,7 +317,7 @@ pub(crate) enum RdpInput {
         ch: char,
         down: bool,
     },
-    TypeText(String),
+    TypeText(Zeroizing<String>),
     Fence(tokio::sync::oneshot::Sender<()>),
     SyncLocks {
         scroll_lock: bool,
@@ -583,7 +583,9 @@ impl RdpManager {
                     .map_err(|e| queue_error(e, "err.rdp.closed"))?;
                 let mut chars = text.chars();
                 for slot in slots {
-                    slot.send(RdpInput::TypeText(chars.by_ref().take(128).collect()));
+                    slot.send(RdpInput::TypeText(Zeroizing::new(
+                        chars.by_ref().take(128).collect(),
+                    )));
                 }
                 return Ok(());
             }
@@ -2837,7 +2839,7 @@ pub fn rdp_type_text(state: State<'_, RdpManager>, conn_id: String, text: String
     if text.is_empty() {
         return Ok(());
     }
-    state.send_input(&conn_id, RdpInput::TypeText(text))
+    state.send_input(&conn_id, RdpInput::TypeText(Zeroizing::new(text)))
 }
 
 /// Resolves the stored RDP password inside Rust and types it directly into the session
@@ -2861,7 +2863,7 @@ pub async fn rdp_type_stored_secret(
     if secret.is_empty() {
         return Ok(false);
     }
-    state.send_input(&conn_id, RdpInput::TypeText(secret.to_string()))?;
+    state.send_input(&conn_id, RdpInput::TypeText(secret))?;
     Ok(true)
 }
 
@@ -4011,7 +4013,7 @@ pub async fn rdp_record_start(
     path: String,
 ) -> CmdResult<()> {
     let trimmed = path.trim().to_string();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || crate::profiles::is_unc_path(&trimmed) {
         return Err("err.common.invalidPath".into());
     }
     let has_ffmpeg = tokio::task::spawn_blocking(ffmpeg_available)
@@ -4097,11 +4099,25 @@ pub async fn desktop_resolve_capture_path(
 
 #[tauri::command]
 pub async fn desktop_save_bytes(path: String, data_base64: String) -> CmdResult<()> {
+    const MAX_BYTES: usize = 32 * 1024 * 1024;
+    let trimmed = path.trim();
+    if trimmed.is_empty()
+        || crate::profiles::is_unc_path(trimmed)
+        || !std::path::Path::new(trimmed).is_absolute()
+    {
+        return Err("err.common.invalidPath".into());
+    }
+    if data_base64.len() > (MAX_BYTES / 3 + 1) * 4 {
+        return Err("err.fs.tooBig".into());
+    }
     use base64::Engine as _;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data_base64.as_bytes())
         .map_err(|e| e.to_string())?;
-    tokio::fs::write(&path, bytes)
+    if bytes.len() > MAX_BYTES {
+        return Err("err.fs.tooBig".into());
+    }
+    tokio::fs::write(trimmed, bytes)
         .await
         .map_err(|e| e.to_string())
 }
@@ -4124,7 +4140,11 @@ fn capture_file(id: &str) -> CmdResult<CaptureFile> {
 /// Opens a new `.webm`/`.mp4` file for a browser recording; never overwrites an existing file.
 #[tauri::command]
 pub async fn desktop_record_open(path: String) -> CmdResult<String> {
-    let path = std::path::PathBuf::from(path.trim());
+    let trimmed = path.trim();
+    if trimmed.is_empty() || crate::profiles::is_unc_path(trimmed) {
+        return Err("err.common.invalidPath".into());
+    }
+    let path = std::path::PathBuf::from(trimmed);
     let ext_ok = path
         .extension()
         .and_then(|e| e.to_str())
@@ -5251,7 +5271,7 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
             down: false
         }));
         assert!(!is_release(&key(true)));
-        assert!(!is_release(&RdpInput::TypeText("x".into())));
+        assert!(!is_release(&RdpInput::TypeText(Zeroizing::new("x".into()))));
     }
 
     #[test]
@@ -5320,7 +5340,10 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
             })
         )));
 
-        let typed = input_to_operations(&db, RdpInput::TypeText("A\r\n\t".to_string()));
+        let typed = input_to_operations(
+            &db,
+            RdpInput::TypeText(Zeroizing::new("A\r\n\t".to_string())),
+        );
         assert_eq!(typed.len(), 6);
         assert!(matches!(typed[0], Operation::UnicodeKeyPressed('A')));
         assert!(matches!(typed[1], Operation::UnicodeKeyReleased('A')));
@@ -5438,13 +5461,13 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
         for _ in 0..5 {
             assert!(matches!(rx.try_recv(), Ok(RdpInput::ReleaseAll)));
         }
-        mgr.send_input("r1", RdpInput::TypeText("😀".repeat(129)))
+        mgr.send_input("r1", RdpInput::TypeText(Zeroizing::new("😀".repeat(129))))
             .unwrap();
         for n in [128, 1] {
-            assert!(matches!(rx.try_recv(), Ok(RdpInput::TypeText(t)) if t == "😀".repeat(n)));
+            assert!(matches!(rx.try_recv(), Ok(RdpInput::TypeText(t)) if *t == "😀".repeat(n)));
         }
         assert!(
-            mgr.send_input("r1", RdpInput::TypeText("a".repeat(32769)))
+            mgr.send_input("r1", RdpInput::TypeText(Zeroizing::new("a".repeat(32769))))
                 .is_err()
         );
         assert!(rx.is_empty());

@@ -324,6 +324,7 @@ pub async fn serial_open<R: Runtime>(
     if let Some(log) = log {
         log.start(id.clone());
     }
+    let flow = terms.flow(&id);
     let out = terms.output(&id, on_data);
 
     let term_id = id.clone();
@@ -333,7 +334,9 @@ pub async fn serial_open<R: Runtime>(
             match reader.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    crate::session_log::tee(&term_id, &buf[..n]);
+                    out.log(&term_id, &buf[..n]);
+                    flow.wait_blocking();
+                    flow.sent(n);
                     if !out.send(buf[..n].to_vec()) {
                         break;
                     }

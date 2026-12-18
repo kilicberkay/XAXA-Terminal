@@ -228,9 +228,10 @@ describe("Waiting for you", () => {
     setTabs(tab("a", [agent("working")]));
     otherWindows.set("tab-2", { live: true, work: 0, waiting: 1, working: 2 });
     render(Sidebar);
-    const chip = (state: string) => document.querySelector<HTMLElement>(`[data-status-filter="${state}"]`)!;
-    expect(chip("blocked").textContent?.trim()).toBe("Waiting");
-    expect(chip("working").textContent?.replace(/\s+/g, " ").trim()).toBe("Working 1");
+    const chip = (state: string) => document.querySelector<HTMLElement>(`[data-status-filter="${state}"]`);
+    // Zero-count chips in this window are hidden to keep the filter strip calm
+    expect(chip("blocked")).toBeNull();
+    expect(chip("working")?.textContent?.replace(/\s+/g, " ").trim()).toBe("Working 1");
     within(waitingBox()).getByRole("button", { name: "+1 in other windows" });
   });
 
@@ -299,7 +300,8 @@ describe("Tab tree", () => {
     const headers = [...tree().querySelectorAll("[data-header]")];
     expect(headers.map((h) => h.getAttribute("data-header"))).toEqual(["tab:api", "tab:web"]);
     expect(headers[0].textContent).toContain("api");
-    expect(headers[0].querySelector("[data-agent-state]")?.getAttribute("data-agent-state")).toBe("working");
+    // Expanded headers leave the status dot to the child agent rows (rolled-up dot only shows when collapsed)
+    expect(headers[0].querySelector("[data-agent-state]")).toBeNull();
     const rows = [...tree().querySelectorAll<HTMLElement>('[data-row][data-group="tab:api"]')];
     const has = (text: string) => expect.stringContaining(text);
     expect(rows.map((r) => r.textContent)).toEqual([has("api #1"), has("Codex"), has("claude"), has("api #4")]);
@@ -307,9 +309,8 @@ describe("Tab tree", () => {
     // Untrusted text stays plain text
     expect(within(tree()).getByText("· Editing <b>src</b>").title).toBe("Editing <b>src</b>");
     expect(tree().querySelector("b")).toBeNull();
-    // Tab rows stay still, agent rows animate
+    // Agent rows animate
     expect(within(tree()).getByRole("button", { name: /Codex/ }).querySelector("svg")?.classList.contains("spin")).toBe(true);
-    expect(headers[0].querySelector("svg")?.classList.contains("spin")).toBe(false);
   });
 
   it("an open group with one agent leaves the dot and the count to its row; collapsed, the header shows both", async () => {
@@ -329,9 +330,9 @@ describe("Tab tree", () => {
     setTabs(tab("api", [agent("working", "claude-code"), agent("blocked", "claude-code"), agent("done", "codex")]));
     app.tabs[0].panes[2].localCwd = "/home/user/app";
     render(Sidebar);
-    const metas = [...tree().querySelectorAll("[data-row] .text-\\[11px\\].text-muted.min-w-0")].map((m) => m.textContent);
-    // The codex pane is in the app project: its tab name differs from the project's
-    expect(metas).toEqual(["Tab: api", "api #1", "api #2"]);
+    const metas = [...tree().querySelectorAll("[data-row] .font-mono.text-\\[11px\\].text-faint.min-w-0")].map((m) => m.textContent);
+    // The codex pane is in the app project: its tab name differs from the project's; duplicate agents get compact #1/#2
+    expect(metas).toEqual(["Tab: api", "#1", "#2"]);
   });
 
   it("the chevron and the arrow keys collapse and expand a tab", async () => {
@@ -404,7 +405,7 @@ describe("Tab tree", () => {
     screen.getByText("No agents detected");
     const headers = tree().querySelectorAll<HTMLElement>("[data-header]");
     expect(headers).toHaveLength(2);
-    expect(headers[0].textContent).toContain("1 pane");
+    expect(headers[0].textContent?.trim()).toBe("bash");
     expect(headers[0].hasAttribute("aria-expanded")).toBe(false);
     expect(headers[0].previousElementSibling?.querySelector("svg")).toBeNull();
     await fireEvent.keyDown(headers[0], { key: "ArrowLeft" });
@@ -464,12 +465,12 @@ describe("Projects", () => {
     render(Sidebar);
     await settle();
     const headers = [...tree().querySelectorAll("[data-project-header]")];
-    // Open groups with one agent leave the dot and the count to the rows; plain groups keep their count
+    // Open groups leave counts to rows; single plain-terminal groups stay clean without a redundant "1 pane" badge
     expect(headers.map(headerText)).toEqual([
       "user/app main On branch main",
-      "notes 1 1 pane",
+      "notes",
       "oss/app 1a2b3c4 Detached HEAD at 1a2b3c4",
-      "bash 1 1 pane",
+      "bash",
     ]);
     // Rows name the agent and their tab when it differs from the project
     const row = within(tree()).getByRole("button", { name: /Claude Code/ });
@@ -479,7 +480,8 @@ describe("Projects", () => {
     // app and notes share the tests tab
     expect(tree().querySelectorAll("[data-mixed]")).toHaveLength(2);
     within(tree()).getByRole("heading", { name: "Other" });
-    within(tree()).getByText(/grouped by folder once the shell reports it/);
+    // With projects already grouped and no actionable reportable terminal, the passive cwd hint stays hidden
+    expect(within(tree()).queryByText(/grouped by folder once the shell reports it/)).toBeNull();
   });
 
   it("done shows how long ago; the collapse state is kept by project across renders", async () => {
@@ -489,7 +491,7 @@ describe("Projects", () => {
     app.tabs[0].panes[0].agent!.since = Date.now() - 120_000;
     const first = render(Sidebar);
     await settle();
-    within(tree()).getByText("· 2 minutes ago");
+    within(tree()).getByText("2m");
     const header = tree().querySelector<HTMLElement>("[data-header]")!;
     expect(header.getAttribute("data-header")).toBe("\n/home/user/app");
     await fireEvent.keyDown(header, { key: "ArrowLeft" });
@@ -530,18 +532,18 @@ describe("Projects", () => {
     await settle();
     const headers = [...tree().querySelectorAll("[data-project-header]")];
     expect(headers.map(headerText)).toEqual([
-      "lib 1 1 pane feature/login ↑3 ↓19 On branch feature/login · 3 ahead, 19 behind upstream",
-      "cli 1 1 pane main ↓2 On branch main · 2 behind upstream",
-      "app 1 1 pane main On branch main",
+      "lib feature/login ↑3 ↓19 On branch feature/login · 3 ahead, 19 behind upstream",
+      "cli main ↓2 On branch main · 2 behind upstream",
+      "app main On branch main",
     ]);
     expect(headers[0].querySelector("[dir=ltr]")?.getAttribute("title")).toBe("On branch feature/login · 3 ahead, 19 behind upstream");
-    expect(headers.every((header) => header.lastElementChild?.tagName === "HR")).toBe(true);
+    // No horizontal dividers between project header and sessions
+    expect(tree().querySelector("[data-project-header] hr")).toBeNull();
     first.unmount();
     localStorage.setItem("xaxa.sidebarWidth", "200");
     render(Sidebar);
     await settle();
     expect(tree().textContent).not.toContain("feature/login");
-    expect(tree().querySelector("[data-project-header] hr")).toBeNull();
   });
 
   it("Other groups have no New tab item", async () => {
@@ -556,7 +558,7 @@ describe("Projects", () => {
     app.tabs[2].title = "ubuntu";
     render(Sidebar);
     await settle();
-    expect([...tree().querySelectorAll("[data-header]")].map(headerText)).toEqual(["api 1 1 pane", "ubuntu #1 1 1 pane", "ubuntu #3 1 1 pane"]);
+    expect([...tree().querySelectorAll("[data-header]")].map(headerText)).toEqual(["api", "ubuntu #1", "ubuntu #3"]);
   });
 
   it("Enable folder reporting types the hook into that terminal only when clicked", async () => {
@@ -615,7 +617,8 @@ describe("Projects as workspaces", () => {
     await show(project);
     expect(screen.queryByText("No agents detected")).toBeNull();
     expect(plus("app").hasAttribute("data-new-terminal")).toBe(true);
-    expect(tree().querySelectorAll("[data-row]")).toHaveLength(1);
+    // Single plain terminal in a project stays a compact 1-row header instead of unfolding a redundant child row
+    expect(tree().querySelectorAll("[data-row]")).toHaveLength(0);
   });
 
   it("+ opens a terminal in the project's own tab (unzoomed, in its folder); with no tab of its own, a new tab", async () => {
@@ -949,7 +952,7 @@ describe("Projects as workspaces", () => {
     t.zoomed = t.panes[1].id;
     await show(t);
     const rows = [...tree().querySelectorAll<HTMLElement>("[data-row]")];
-    expect(rows.map((r) => r.closest("li")!.classList.contains("bg-wash"))).toEqual([false, true]);
+    expect(rows.map((r) => r.closest("li")!.classList.contains("bg-wash-2"))).toEqual([false, true]);
   });
 
   describe("drag and drop", () => {
@@ -1138,8 +1141,8 @@ describe("Projects as workspaces", () => {
         const rows = [...tree().querySelectorAll<HTMLElement>("[data-row]")];
         expect(rows[0].querySelector("[data-unread-dot]")).not.toBeNull();
         expect(rows[1].querySelector("[data-unread-dot]")).toBeNull();
-        expect(rows[0].querySelector("[data-elapsed]")?.textContent).toBe("· 45s");
-        expect(rows[1].querySelector("[data-elapsed]")?.textContent).toBe("· 2m");
+        expect(rows[0].querySelector("[data-elapsed]")?.textContent).toBe("45s");
+        expect(rows[1].querySelector("[data-elapsed]")?.textContent).toBe("2m");
         expect(rows[0].querySelector("[data-agent-progress]")).not.toBeNull();
         expect(rows[1].querySelector("[data-agent-progress]")).toBeNull();
         // Progress bar respects reduced motion setting (animateStatus = false)

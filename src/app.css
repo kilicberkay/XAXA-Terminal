@@ -51,6 +51,7 @@
   --color-fg-3: var(--fg-3);
   --color-subtle: var(--subtle);
   --color-muted: var(--muted);
+  --color-faint: var(--faint);
   --color-link: var(--link);
   --color-danger: var(--danger);
   --color-warning: var(--warning);
@@ -96,6 +97,7 @@
     /* Graphite for secondary text on light: Steel is only 3.4:1 */
     --subtle: var(--color-zinc-700);
     --muted: var(--color-zinc-600);
+    --faint: var(--color-zinc-600);
     --link: var(--color-primary-700);
     /* Status text tones (brand --{status}-text): Lc >= 75 on every light surface */
     --danger: #b91c1c;
@@ -169,6 +171,7 @@
     --subtle: var(--color-zinc-200);
     /* Secondary helper text visually distinct from labels while staying legible on dark surfaces */
     --muted: var(--color-zinc-400);
+    --faint: var(--color-zinc-500);
     /* No pink-400 text in the dark theme: accents use Signal Pink (brand --index) */
     --link: var(--color-primary-500);
     --danger: #f87171;

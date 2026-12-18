@@ -2157,7 +2157,7 @@
     if (!connected || !tab.connId || !isRdp || chosen.length === 0 || applyingMultiMonitor) return;
     const connId = tab.connId;
     openPopover = null;
-    const current = () => connected && tab.connId === connId && app.activeId === tab.id && app.vault !== "locked";
+    const current = () => !disposedOutput && connected && tab.connId === connId && app.activeId === tab.id && app.vault !== "locked";
     if (!current()) return;
     clearResizeTimer();
     const minX = Math.min(...chosen.map((m) => m.x));
@@ -2225,10 +2225,12 @@
       }
       await api.rdpRepaint(connId);
     } catch (e) {
-      if (tab.connId === connId) await exitMultiMonitor();
-      toast(errorText(e), "error");
+      if (!disposedOutput) {
+        if (tab.connId === connId) await exitMultiMonitor();
+        toast(errorText(e), "error");
+      }
     } finally {
-      if (!current() && connected && tab.connId === connId && app.vault !== "locked") await exitMultiMonitor();
+      if (!disposedOutput && !current() && connected && tab.connId === connId && app.vault !== "locked") await exitMultiMonitor();
       applyingMultiMonitor = false;
     }
   }

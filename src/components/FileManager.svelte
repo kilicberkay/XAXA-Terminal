@@ -1185,7 +1185,7 @@
         ondesktop={prepareDesktop}
         ondesktopdrag={virtualDrag ? startVirtualDrag : prepareDesktop}
         ondropfrom={layout === "dual" ? onDropFrom : undefined}
-        onentries={layout === "dual" ? (entries) => (remoteEntries = entries) : undefined}
+        onentries={(entries) => (remoteEntries = entries)}
         onnavigate={layout === "dual" ? (path) => mirror("remote", path) : undefined}
         onselect={layout === "dual" ? (count) => (remoteSelectedCount = count) : undefined}
         compared={layout === "dual" ? remoteDiff : undefined}

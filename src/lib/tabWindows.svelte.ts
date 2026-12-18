@@ -90,7 +90,7 @@ const label = windowLabel();
 const readyLabels = new Set<string>();
 const waiters = new Map<string, () => void>();
 /** Tabs this window offered to another one and still owns: tab id → receiver and the outcome */
-const offered = new Map<string, { to: string; done: (handed: boolean) => void }>();
+const offered = new Map<string, { to: string; accept: () => void; done: (handed: boolean) => void }>();
 /** Sekme kimlikleri pencereye özeldir. Yanıtlar kaynak pencere ve sekme kimliğiyle eşleştirilir. */
 const receiving = new Map<string, (scrollback: Scrollback | null) => void>();
 const link = $state({ received: false });
@@ -143,6 +143,7 @@ export async function moveTabToWindow(tab: Tab, to?: string): Promise<void> {
       }, TIMEOUT_MS);
       offered.set(tab.id, {
         to: dest,
+        accept: () => clearTimeout(timer),
         done: (ok) => {
           clearTimeout(timer);
           resolve(ok);
@@ -194,6 +195,7 @@ async function onClaim(c: Claim): Promise<void> {
   }
   // Ownership passes here: closing the tab meanwhile must not end the sessions the receiver now shows
   offered.delete(c.id);
+  offer.accept();
   leavingTabs.add(tab.id);
   const scrollback = await Promise.race([
     tabScrollback(tab),
@@ -214,9 +216,11 @@ async function closeTabWindow(): Promise<void> {
   const handed = new Set(app.tabs.filter((t) => leavingTabs.has(t.id)).flatMap(tabConns));
   const terms = tabs.flatMap((t) => t.panes.map((p) => p.termId)).filter((id): id is string => !!id);
   const ftp = tabs.filter((t) => t.kind === "ftp" && t.connId).map((t) => t.connId!);
+  const s3 = tabs.filter((t) => t.kind === "s3" && t.connId).map((t) => t.connId!);
+  const webdav = tabs.filter((t) => t.kind === "webdav" && t.connId).map((t) => t.connId!);
   const vnc = tabs.filter((t) => t.kind === "vnc" && t.connId).map((t) => t.connId!);
   const rdp = tabs.filter((t) => t.kind === "rdp" && t.connId).map((t) => t.connId!);
-  const owned = new Set([...ftp, ...vnc, ...rdp]);
+  const owned = new Set([...ftp, ...s3, ...webdav, ...vnc, ...rdp]);
   const ssh = Object.keys(app.connections).filter((c) => !owned.has(c) && !handed.has(c));
   closeAllTabs();
   // Awaited here: the webview is gone right after, and a session nobody shows must not keep running
@@ -224,6 +228,8 @@ async function closeTabWindow(): Promise<void> {
     ...terms.map(api.termClose),
     ...ssh.map(api.sshDisconnect),
     ...ftp.map(api.ftpDisconnect),
+    ...s3.map(api.s3Disconnect),
+    ...webdav.map(api.webdavDisconnect),
     ...vnc.map(api.vncDisconnect),
     ...rdp.map(api.rdpDisconnect),
   ]);

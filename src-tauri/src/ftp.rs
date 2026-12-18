@@ -2347,7 +2347,9 @@ async fn download_from<T: TokioTlsStream + Send>(
                 }
                 tokio::fs::rename(&part_path, local_path)
                     .await
-                    .map_err(io_err)
+                    .map_err(io_err)?;
+                crate::drag_out::progressed();
+                Ok::<(), String>(())
             }
             .await
         }

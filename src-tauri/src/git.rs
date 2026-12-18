@@ -2473,6 +2473,7 @@ pub async fn git_watch_repos<R: Runtime>(
         let repos_arc = watcher.repos.clone();
         tauri::async_runtime::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(1200));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 interval.tick().await;
                 let snapshot: Vec<(WatchRepo, PathBuf, Option<PathBuf>, u64)> = {
