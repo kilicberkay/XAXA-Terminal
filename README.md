@@ -27,14 +27,14 @@ built with Tauri 2 (Rust) and Svelte 5.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/terminal-sftp-dark.png">
-  <img alt="XAXA Terminal: an SSH session to web-01 with the SFTP side panel, a pinned local terminal tab, saved sessions in groups, and live server stats with SSH response latency in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
+  <img alt="XAXA Terminal: an SSH session to web-01 (Alpine Linux) with the SFTP side panel in its config folder, a pinned local terminal tab, saved sessions in Favorites, Desktops, Infrastructure, Production and Staging groups, and live server stats with SSH response latency in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
 </picture>
 
 ## Why XAXA
 
 - **Your infrastructure stays on your machine.** No account, no cloud sync, no backend, no analytics. Profiles, secrets, known hosts and snippets live in one local vault file encrypted with Argon2id and XChaCha20-Poly1305.
 - **Every protocol in one window.** SSH, SFTP, FTP/FTPS/FTPES, S3, WebDAV, VNC, RDP, Telnet, serial ports and local shells, with a terminal, a dual-pane file manager, remote desktop tabs and a tunnel manager side by side.
-- **Small and native.** A Rust backend on the system WebView instead of a bundled browser: the 0.9.28 Windows installer is 6.3 MiB, the macOS disk images 8.3–8.8 MiB and the `.deb`/`.rpm` packages 9.4 MiB.
+- **Small and native.** A Rust backend on the system WebView instead of a bundled browser: the 0.9.29 Windows installer is 6.3 MiB, the macOS disk images 8.3–8.8 MiB and the `.deb`/`.rpm` packages 9.4 MiB.
 - **Bring your sessions with you.** Import hosts from `~/.ssh/config`, MobaXterm, PuTTY / KiTTY, WinSCP and FileZilla.
 
 ## Tour
@@ -42,29 +42,29 @@ built with Tauri 2 (Rust) and Svelte 5.
 <table>
   <tr>
     <td colspan="2" valign="top">
-      <a href="docs/screenshots/projects-agents-dark.png"><img alt="Projects sidebar grouping local terminals by git repository with Waiting/Working/Error/Done filter pills and a waiting-for-you queue (Ctrl+Shift+A): api-gateway pinned at Alt+1 on main 2 ahead and 1 behind with 3 changed files +46 −9, a 2× concurrent-agent badge, a Claude Code agent needing approval for npm test with a :3000 port chip and a working Codex agent, a nested auth-fix worktree on agent/auth-fix with a finished agent and a +28 −4 Review row, and web-app on feature/login with one working and one finished agent; the open project menu lists New terminal in api-gateway (Ctrl+Enter), New tab in this folder, Start Claude Code, Start Codex, Next waiting agent in project, Mute notifications, Color label, Unpin project, Copy path, Show in file manager, Save layout as recipe, Show changes, New worktree and Close project terminals" src="docs/screenshots/projects-agents-dark.png"></a>
-      <p align="center"><b>Projects as workspaces</b> with git headers, worktrees, agent review rows and project actions</p>
+      <a href="docs/screenshots/projects-agents-dark.png"><img alt="Projects view: the single Projects tab with a count badge and a dot for a waiting agent, showing api-gateway's Claude Code pane (asking for approval to run npm test) and Codex pane side by side with a Show only this button; the sidebar has Waiting/Working/Error/Done filter pills, a waiting-for-you queue (Ctrl+Shift+A), api-gateway pinned at Alt+1 on main 2 ahead and 1 behind with 3 changed files, a 2× concurrent-agent badge and a :3000 port chip, a nested auth-fix worktree with a finished agent, and web-app on feature/login with one working and one finished agent; other project terminals sit in their own tabs" src="docs/screenshots/projects-agents-dark.png"></a>
+      <p align="center"><b>Projects as workspaces</b>: one Projects tab, git headers, worktrees and agent status</p>
     </td>
   </tr>
   <tr>
     <td colspan="2" valign="top">
-      <a href="docs/screenshots/git-changes-dark.png"><img alt="Interactive Git Changes dialog for api-gateway with branch switcher, Fetch/Pull/Push, a filename-first list with a staged, a modified, a conflicted and an untracked file, full-path header with copy button, a side-by-side Split diff with Wrap on, and quick commit with a hint to resolve and stage the conflicted file first" src="docs/screenshots/git-changes-dark.png"></a>
+      <a href="docs/screenshots/git-changes-dark.png"><img alt="Interactive Git Changes dialog for api-gateway with branch switcher, Fetch/Pull/Push, a filename-first list with staged, modified, conflicted and untracked files, the src/server.ts diff in Split view with Wrap on, and quick commit with a hint to resolve and stage the conflicted file first" src="docs/screenshots/git-changes-dark.png"></a>
       <p align="center"><b>Interactive Git changes & diff review</b> with Split / Unified view, line wrap, staging, conflict hints and quick commit</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/file-manager-dark.png"><img alt="Dual-pane local and remote file manager with size, modified, permission and owner columns, a symlink with its target, free space on the server, and a transfer queue showing two running transfers, one paused and one completed" src="docs/screenshots/file-manager-dark.png"></a>
+      <a href="docs/screenshots/file-manager-dark.png"><img alt="Dual-pane local and remote file manager with size, modified, permission and owner columns, a symlink with its target, free space on the server, and a transfer queue with a running download and upload, one paused upload and one completed download" src="docs/screenshots/file-manager-dark.png"></a>
       <p align="center"><b>Dual-pane file manager</b> with a resumable transfer queue</p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/multi-exec-dark.png"><img alt="Four SSH sessions to staging servers in a 2×2 grid with multi-exec on, the same uptime, df and systemctl commands broadcast to all four" src="docs/screenshots/multi-exec-dark.png"></a>
-      <p align="center"><b>Split panes and multi-exec</b> across servers</p>
+      <a href="docs/screenshots/multi-exec-dark.png"><img alt="Four SSH sessions to the staging servers tiled in one tab with multi-exec on, the same hostname, nginx -v, ls and uptime commands typed once and run on all four; the four staging sessions are selected in the sidebar" src="docs/screenshots/multi-exec-dark.png"></a>
+      <p align="center"><b>Multi-exec</b>: one command, four servers</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/port-forwards-dark.png"><img alt="Port forwarding view with local, dynamic SOCKS5 and remote tunnels and their traffic counters" src="docs/screenshots/port-forwards-dark.png"></a>
+      <a href="docs/screenshots/port-forwards-dark.png"><img alt="Port forwarding view with the New tunnel form and active dynamic SOCKS5, local and remote tunnels with their traffic counters" src="docs/screenshots/port-forwards-dark.png"></a>
       <p align="center"><b>Port forwarding</b>: <code>-L</code>, <code>-R</code> and SOCKS5 <code>-D</code></p>
     </td>
     <td width="50%" valign="top">
@@ -74,7 +74,7 @@ built with Tauri 2 (Rust) and Svelte 5.
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/file-history-dark.png"><img alt="History panel listing File edited entries for remote files with their paths, added and removed line counts and Restore buttons, next to the dual-pane file manager" src="docs/screenshots/file-history-dark.png"></a>
+      <a href="docs/screenshots/file-history-dark.png"><img alt="History panel listing File edited entries for nginx.conf, deploy.sh, docker-compose.yml and app.env with their paths, added and removed line counts and Restore buttons, next to an SSH session with its SFTP panel" src="docs/screenshots/file-history-dark.png"></a>
       <p align="center"><b>File version history</b> for remote edits</p>
     </td>
     <td width="50%" valign="top">
@@ -84,32 +84,32 @@ built with Tauri 2 (Rust) and Svelte 5.
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/external-edit-conflict-dark.png"><img alt="Remote file changes dialog warning that the server file changed, comparing the server version with the local draft from the external editor" src="docs/screenshots/external-edit-conflict-dark.png"></a>
+      <a href="docs/screenshots/external-edit-conflict-dark.png"><img alt="Remote file changes dialog warning that nginx.conf changed on the server, comparing the server version with the local draft from the external editor, with Copy draft, Refresh and Save to server buttons" src="docs/screenshots/external-edit-conflict-dark.png"></a>
       <p align="center"><b>External editor</b> stops before overwriting server changes</p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/settings-file-versions-dark.png"><img alt="Files and Transfers settings with the external editor, the Open remote files with choice and the File versions section showing the keep switch, 6 kept versions and the Clear versions button" src="docs/screenshots/settings-file-versions-dark.png"></a>
+      <a href="docs/screenshots/settings-file-versions-dark.png"><img alt="Files and Transfers settings with the external editor command, the Open remote files with choice, the File versions section showing the keep switch, 4 kept versions and the Clear versions button, and transfer limits" src="docs/screenshots/settings-file-versions-dark.png"></a>
       <p align="center"><b>Editor choice</b> and file version settings</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/vault-locked-dark.png"><img alt="Lock screen asking for the master password" src="docs/screenshots/vault-locked-dark.png"></a>
+      <a href="docs/screenshots/vault-locked-dark.png"><img alt="Lock screen asking for the master password, with a note that open sessions keep running in the background" src="docs/screenshots/vault-locked-dark.png"></a>
       <p align="center"><b>Encrypted vault</b> with auto-lock</p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/settings-arabic-dark.png"><img alt="Settings dialog in Arabic with a right-to-left layout" src="docs/screenshots/settings-arabic-dark.png"></a>
+      <a href="docs/screenshots/settings-arabic-dark.png"><img alt="Settings dialog in Arabic with a right-to-left layout, over the main window mirrored for RTL" src="docs/screenshots/settings-arabic-dark.png"></a>
       <p align="center"><b>10 languages</b>, including Arabic (RTL)</p>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center" valign="top">
-      <a href="docs/screenshots/remote-desktop-dark.png"><img alt="Linux desktop on lab-desktop connected over VNC, with the Session info & stats popover showing duration, FPS, bandwidth, frame counters, RFB frame rate, resolution, automatic quality and Tight encoding" src="docs/screenshots/remote-desktop-dark.png"></a>
+      <a href="docs/screenshots/remote-desktop-dark.png"><img alt="Linux (Xfce) desktop on lab-desktop connected over VNC, with the Session info & stats popover showing duration, FPS, bandwidth, frame counters, RFB frame rate, resolution, quality and Tight encoding" src="docs/screenshots/remote-desktop-dark.png"></a>
       <p align="center"><b>VNC</b> · live session stats</p>
     </td>
     <td width="50%" align="center" valign="top">
-      <a href="docs/screenshots/rdp-session-dark.png"><img alt="Windows Server desktop on win-lab connected over RDP, with the Session info & stats popover showing the FreeRDP 3 engine, GFX frame rate, resolution and scale, balanced AVC444 quality and the DISP and CLIPRDR channels" src="docs/screenshots/rdp-session-dark.png"></a>
-      <p align="center"><b>RDP</b> · embedded FreeRDP 3 session</p>
+      <a href="docs/screenshots/rdp-session-dark.png"><img alt="Linux (Xfce) desktop on lab-rdp connected over RDP to xrdp, with htop and a file manager open and the Session info & stats popover showing the FreeRDP 3 engine, resolution and scale, balanced GDI quality and the DISP and CLIPRDR channels" src="docs/screenshots/rdp-session-dark.png"></a>
+      <p align="center"><b>RDP</b> · embedded FreeRDP 3 session (xrdp)</p>
     </td>
   </tr>
 </table>
@@ -127,8 +127,8 @@ built with Tauri 2 (Rust) and Svelte 5.
 - **Images for AI agents over SSH**: paste a clipboard image into an SSH pane and it is uploaded to the server's `/tmp`, with its path pasted for the agent to open; the files are removed when the connection closes.
 - **Keyword highlighting** (off by default): color words or regex matches in the output, with optional notifications when a background tab matches.
 - **Shell integration and ZMODEM**: jump between commands with `Ctrl+Shift+Up` / `Ctrl+Shift+Down` (OSC 133), see progress (OSC 9;4) on tabs, and send or receive single files with ZMODEM in local and SSH terminals.
-- **AI agent status**: Claude Code, Codex, Antigravity, Gemini CLI and other OSC 7501 agents show whether they are working, waiting for you, done or failed on their tab and in the status bar. `Ctrl+Shift+A` jumps to the next waiting agent and desktop notifications cover waiting, done and error states.
-- **Projects as workspaces**: the sidebar groups local terminals by git repository or folder with two-line headers showing branch, ahead / behind counts, merge / rebase state, uncommitted changes, linked worktrees, local port badges (`:3000`), live drag-and-drop between panes/tabs, pinned projects (`Alt+1`–`Alt+9`), saved layout recipes, one-step worktree agents and an interactive git diff & commit dialog (branch switch, stage/unstage, discard, commit, fetch/pull/push, Unified / Split diff with line wrap, and send-to-agent review notes). **Open folder…** (picker or drag-and-drop) opens WSL folders in their distro, and each local terminal header shows its project and branch.
+- **AI agent status**: Claude Code, Codex, Antigravity, Gemini CLI and other OSC 7501 agents show whether they are working, waiting for you, done or failed on their tab and in the status bar. `Ctrl+Shift+A` jumps to the next waiting agent and desktop notifications cover waiting, done and error states. Closing a tab, a pane or the app while an agent is running always asks first.
+- **Projects as workspaces**: project terminals share one **Projects** tab with a count badge and a dot for agents waiting for you, and the sidebar groups local terminals by git repository or folder with two-line headers showing branch, ahead / behind counts, merge / rebase state, uncommitted changes, linked worktrees, local port badges (`:3000`), live drag-and-drop between panes/tabs, pinned projects (`Alt+1`–`Alt+9`), saved layout recipes, one-step worktree agents and an interactive git diff & commit dialog (branch switch, stage/unstage, discard, commit, fetch/pull/push, Unified / Split diff with line wrap, and send-to-agent review notes). **Open folder…** (picker or drag-and-drop) opens WSL folders in their distro, and each local terminal header shows its project and branch.
 
 ### Files
 
@@ -149,7 +149,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 
 ### Remote desktop
 
-- **VNC and RDP** tabs, directly or through an SSH jump host, with Fit / 1:1 scaling, view-only mode, special keys, screenshots and fullscreen.
+- **VNC and RDP** tabs, directly or through an SSH jump host, with Fit / 1:1 scaling, view-only mode, special keys, annotated screenshots (the **Redact** tool covers areas with a solid box) and fullscreen.
 - **RDP across monitors**: one window per local monitor; remote windows can be dragged from one monitor to another.
 
 <details>
@@ -162,8 +162,8 @@ built with Tauri 2 (Rust) and Svelte 5.
 - **Local shells**: any shell listed in `/etc/shells` (`zsh`, `bash`, `fish`, …) on Linux and macOS, or PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and WSL distributions on Windows, with a configurable default shell. On Windows, the installer ships Microsoft's ConPTY so mouse input reaches TUI apps (vim, tmux, htop).
 - **Serial and Telnet**: serial ports with custom baud rates, data bits, parity (Mark / Space on Linux and Windows), stop bits, flow control, Linux `by-id` paths, reconnect, hex view, line ending choice, local echo and line controls; Telnet sessions as terminal tabs with TTYPE, NEW-ENVIRON USER and RFC 2217 options, and AYT, IP and BRK in the terminal menu.
 - **Shell integration (OSC 133)**: `Ctrl+Shift+Up` / `Ctrl+Shift+Down` jump between commands, the last command's output can be copied, and failed commands are marked.
-- **Agent status (OSC 7501)**: AI agents (Claude Code 2.1.295+, Codex, Antigravity, Gemini CLI, Aider, OpenCode, Cursor Agent, Amp, Goose) report working, waiting, done, error or ready. Tabs show the most urgent state as a dot; the status bar counts waiting, working, done and failed agents across windows and opens a full agent list. `Ctrl+Shift+A` goes to the next waiting agent (including focusing other XAXA windows) and `Ctrl+Shift+Backspace` jumps back. Restored Claude Code panes offer an inline **Resume** button.
-- **Projects as workspaces**: a **Connections | Projects** switch in the sidebar with two-line project headers (project name on line 1, wrapping branch / ahead-behind / merge-rebase state / uncommitted changes / port chips on line 2). Clicking a session zooms that pane; clicking a project header shows all of its terminals side by side. Live drag-and-drop moves running terminals between panes, projects and tabs without closing the shell. **Open folder…** is always in the filter row and the command palette (with recent projects), and folders can be dropped from the file manager; WSL paths (`\\wsl.localhost\<distro>`, mapped drives) open in that distro's shell at their Linux path. Local terminal headers show the project name and git branch. The project menu offers **New terminal** (`Ctrl+Enter` on the row), **Copy path**, **Show in file manager**, **Next waiting agent in project** and **Close project terminals**; **Move to project ▸** moves a terminal from the keyboard. Collapsed headers count their agents (with a spinning dot while working), projects open only in another window are listed and focus it on click, pinned and recent projects whose folder is gone are marked **Folder not found**, and pins, recents, recipes and colors stay in sync across windows. Includes pinned (`Alt+1`–`Alt+9`, outside the terminal) and recent projects, color labels, per-pane persistent mute, status filter chips (including **Done**), `project:` Command Palette actions, saved layout recipes (with explicit confirmation before running commands), local listening port chips (Linux), one-step git worktree agent creation (new or existing branches; Claude Code, Codex, Antigravity, Gemini CLI or custom command) with nested worktree grouping, real-time `.git` metadata watching, and an interactive git Changes dialog (branch switching, Fetch/Pull/Push, file filtering, stage/unstage, two-click discard, quick commit and line-level **Send to agent** feedback). Commit and Fetch/Pull/Push refuse repositories whose own config sets programs git would run (`core.sshCommand`, credential helpers, signing programs and similar); use git in the terminal for those.
+- **Agent status (OSC 7501)**: AI agents (Claude Code 2.1.295+, Codex, Antigravity, Gemini CLI, Aider, OpenCode, Cursor Agent, Amp, Goose) report working, waiting, done, error or ready. Tabs show the most urgent state as a dot; the status bar counts waiting, working, done and failed agents across windows and opens a full agent list. `Ctrl+Shift+A` goes to the next waiting agent (including focusing other XAXA windows) and `Ctrl+Shift+Backspace` jumps back. Restored Claude Code panes offer an inline **Resume** button. Closing a tab or pane, or quitting, asks for confirmation while an agent is running (agents in other windows count too), even with close confirmation turned off; bulk close asks once.
+- **Projects as workspaces**: a **Connections | Projects** switch in the sidebar with two-line project headers (project name on line 1, wrapping branch / ahead-behind / merge-rebase state / uncommitted changes / port chips on line 2). Clicking a session zooms that pane; clicking a project header shows all of its terminals side by side. Local terminals in project space collapse into a single **Projects** tab with a count badge and a dot for blocked agents: terminals opened from the Projects sidebar go there, while **New tab in this folder** and dropping on the tab bar still make a normal tab. The tab menu has **Move to project tab**, and a single-pane project terminal can move to its own tab from its header, the row menu or by dragging it to the tab bar. Ctrl+Tab, `Alt+1`–`Alt+9` and tab moves use the merged tab strip, closing the Projects tab hides it without closing its terminals, and project placement is saved and restored with the session. Project terminals always show a header with the project name and agent state, multi-pane project tabs get a **Show only this** button, and sidebar rows show a selected-row accent and per-project numbering. Live drag-and-drop moves running terminals between panes, projects and tabs without closing the shell. **Open folder…** is always in the filter row and the command palette (with recent projects), and folders can be dropped from the file manager; WSL paths (`\\wsl.localhost\<distro>`, mapped drives) open in that distro's shell at their Linux path. Local terminal headers show the project name and git branch. The project menu offers **New terminal** (`Ctrl+Enter` on the row), **Copy path**, **Show in file manager**, **Next waiting agent in project** and **Close project terminals**; **Move to project ▸** moves a terminal from the keyboard. Collapsed headers count their agents (with a spinning dot while working), projects open only in another window are listed and focus it on click, pinned and recent projects whose folder is gone are marked **Folder not found**, and pins, recents, recipes and colors stay in sync across windows. Includes pinned (`Alt+1`–`Alt+9`, outside the terminal) and recent projects, color labels, per-pane persistent mute, status filter chips (including **Done**), `project:` Command Palette actions, saved layout recipes (with explicit confirmation before running commands), local listening port chips (Linux), one-step git worktree agent creation (new or existing branches; Claude Code, Codex, Antigravity, Gemini CLI or custom command) with nested worktree grouping, real-time `.git` metadata watching, and an interactive git Changes dialog (branch switching, Fetch/Pull/Push, file filtering, stage/unstage, two-click discard, quick commit and line-level **Send to agent** feedback). Commit and Fetch/Pull/Push refuse repositories whose own config sets programs git would run (`core.sshCommand`, credential helpers, signing programs and similar); use git in the terminal for those.
 - **Terminal extras**: tabs show OSC 9;4 progress; OSC 9 / OSC 777 notifications, Unicode grapheme clusters and Sixel / iTerm2 images are opt-in; apps that support mode 2031 are told when the theme changes.
 - **ZMODEM**: local and SSH terminals detect ZMODEM requests; press the button and pick a single file. CRC-16, files under 4 GiB; a download never replaces an existing file.
 - **Session logs**: record any session by hand (plain text or raw ANSI), or turn on automatic logging per SSH / Telnet profile: every connection is written to its own `<session name>_<date>_<time>.log` in a configurable folder, with an optional `[YYYY-MM-DD HH:MM:SS]` prefix per line.
@@ -178,7 +178,7 @@ built with Tauri 2 (Rust) and Svelte 5.
   <table>
     <tr>
       <td width="50%" valign="top">
-        <a href="docs/screenshots/clipboard-history-dark.png"><img alt="Clipboard history panel next to an SSH terminal, listing copied and pasted commands and paths with their source, tab and age, a pinned rsync command on top, and buttons to expand, paste into the terminal, save as a snippet, pin or delete each entry" src="docs/screenshots/clipboard-history-dark.png"></a>
+        <a href="docs/screenshots/clipboard-history-dark.png"><img alt="Clipboard history panel next to an SSH terminal, listing copied and pasted commands and paths with their source, session and age, a pinned rsync command, and buttons to expand, paste into the terminal, save as a snippet, pin or delete each entry" src="docs/screenshots/clipboard-history-dark.png"></a>
         <p align="center"><b>Clipboard history</b> with sources, pins and search</p>
       </td>
     </tr>
@@ -211,7 +211,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 - **Transfer queue**: resumable uploads and downloads (SFTP and FTP), per-connection parallel limits (also per profile), speed limits that the status bar can pause until restart, overwrite / newer-only / size-differs / size-differs-or-newer / rename / resume / skip rules with separate defaults for downloads and uploads, cancel all, an overall x/N progress, automatic retry of temporary server errors, plain-language error explanations with per-file failure lists, and drag-and-drop. On Windows, remote files can be dragged straight to Explorer or the desktop, which copies them while they download. Interrupted transfers of saved profiles are queued again on restart after confirmation (uploads start over; the delete step of a move is not restored).
 - **Integrity checks**: compare SHA-256 checksums after SFTP and FTP / FTPS transfers. The SFTP server needs `sha256sum` or `shasum`; the FTP server needs the `HASH` command with SHA-256.
 - **Large SFTP uploads**: SSH profiles can use one, two or four SFTP channels for single files of 64 MiB or more (default one; resumed files continue on one channel). SFTP calls `fsync` before replacing a file when the server supports it, and compatibility mode uses smaller packets and one channel. Safe relative symbolic links can be preserved in local and SFTP copies.
-- **S3 and WebDAV**: single-file transfers (folders are skipped with a notice) that follow the speed limits and retry temporary server errors, dropped connections and transfers stalled for 60 s. S3 deletes in batches and uploads and copies large files in parts; saved HTTPS profiles can use local AWS credentials after confirmation. WebDAV checks ETags and transfers modification times where the server supports it, uploads large new files to Nextcloud in chunks, and does not overwrite a target that appeared during a move. SFTP and WebDAV show free space.
+- **S3 and WebDAV**: single-file transfers (folders are skipped with a notice) that follow the speed limits and retry temporary server errors, dropped connections and transfers stalled for 60 s. S3 deletes in batches and uploads and copies large files in parts; saved HTTPS profiles can use local AWS credentials after confirmation. WebDAV checks ETags and transfers modification times where the server supports it, uploads large new files to Nextcloud in chunks, and does not overwrite a target that appeared during a move. Listings and error bodies are read with a 64 MiB cap, and metadata requests (list, stat, delete, move, text read and write, connect test) time out after 60 s when a server stops answering. SFTP and WebDAV show free space.
 - **File version history**: every built-in or external editor session on a remote file becomes a "File edited" entry in History with its added / removed line counts. Restore compares the current server file with the version side by side and warns when the file was changed by someone else, deleted, became binary, the profile now points to a different server, or only the line endings differ; a restore can itself be undone. Versions are encrypted with the vault key, kept on this device only for 30 days and can be turned off or cleared in Settings → Files & Transfers.
 - **Limit notices**: the S3 listing limit, truncated remote find results and SFTP file names that cannot be decoded are reported.
 
@@ -230,7 +230,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 - **Remote desktop settings**: invert scroll direction, and experimental GPU H.264 decoding for FreeRDP (off by default; FreeRDP's own compositor is the stable path).
 - **Session info** shows P50, P95 and P99 of the time from input to the next painted frame over the last 256 samples; it is not a network round-trip measurement. Received, applied and dropped counts refer to display queue messages, and one frame can span several messages.
 - **SSH jump host**: VNC and RDP connections can be tunnelled through a saved SSH profile in memory, without opening a local port.
-- **Toolbar**: Fit / 1:1 scaling, view-only mode (enforced in the backend), special keys (Ctrl+Alt+Del, Super / Win), screenshot to PNG and fullscreen. `Ctrl+Alt+Home` releases the keyboard.
+- **Toolbar**: Fit / 1:1 scaling, view-only mode (enforced in the backend), special keys (Ctrl+Alt+Del, Super / Win), screenshot to PNG with an annotator (its **Redact** tool covers an area with a solid box rather than pixelating it, because pixelated text can be recovered) and fullscreen. `Ctrl+Alt+Home` releases the keyboard.
 
 #### Desktop integration
 
@@ -296,7 +296,7 @@ XAXA Terminal keeps credentials and infrastructure metadata on your machine. Det
 | Memory hygiene | The master password is never written to disk; keys and decrypted vault contents are zeroized when the vault locks. |
 | Private keys | By default only the file path is stored. A key you import or paste into a profile is stored inside the encrypted vault. |
 | Remember on this device | Off by default. When enabled, the derived vault key (never the password) is stored in the OS keychain so the vault opens at startup; anyone signed in to your OS account can then open it. |
-| Imports and repositories | Imported profiles never inherit a local group's login, identity or jump host, and imported `known_hosts` lines (plain or hashed) that conflict with `~/.ssh/known_hosts` are refused. The git Changes dialog refuses to commit or sync when the repository's own config sets programs git would run. |
+| Imports and repositories | Imported profiles never inherit a local group's login, identity or jump host. Importing an exported vault drops startup commands, tunnels, ProxyCommand, expect rules, the RDP start program, shared folders and printer, microphone and smart card redirection (sync between your own devices keeps them). Imported `known_hosts` lines (plain or hashed) that conflict with `~/.ssh/known_hosts` are refused. The git Changes dialog refuses to commit or sync when the repository's own config sets programs git would run. |
 | Updates | Update checks against GitHub Releases are opt-in (**Settings → About & Updates**); packages are verified against the embedded minisign public key before installation. |
 | Local diagnostics | Windows only: the first two minutes of startup are logged to `%LOCALAPPDATA%\com.xaxa.terminal\logs\startup.log`. It never leaves your machine. |
 
