@@ -1,7 +1,9 @@
 // Performance, lazy-chunk boundary, dist bundle budget, and high-churn soak regression gates.
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { describe, expect, it, vi } from "vitest";
 import type { FileEntry } from "./api";
-import { excludeMatcher, extOf, nameMatcher } from "../components/fm/util";
+import FileManager, { mirrorPlan } from "../components/FileManager.svelte";
+import { flush, mockApi } from "../components/test-utils";
 import { disposeApp, loadApp } from "./test-utils";
 
 const LAZY_HEAVY_MODULES = [
@@ -157,7 +159,7 @@ describe("Built dist bundle budget gate", () => {
 });
 
 describe("High-churn performance & leak soak tests", () => {
-  it("10,000-entry file list filter, multi-key sort, and dual-pane diff stay well under 500 ms", () => {
+  it("10,000-entry file list filter, multi-key sort, and dual-pane diff are not quadratic", async () => {
     const COUNT = 10_000;
     const exts = ["ts", "log", "json", "tar.gz", "rs", "txt", "svelte", "md"];
     const local: FileEntry[] = new Array(COUNT);
@@ -194,62 +196,51 @@ describe("High-churn performance & leak soak tests", () => {
       };
     }
 
-    const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+    localStorage.clear();
+    mockApi({ fs_home: () => "/local", fs_list: () => local, sftp_home: () => "/remote", sftp_list: () => remote });
+    render(FileManager, { connId: "c1", layout: "dual" });
+    await flush();
+    const pane = within(screen.getByRole("region", { name: "Local files" }));
+    const shown = () =>
+      pane
+        .getAllByRole("row")
+        .map((r) => r.querySelector("[data-name]")?.textContent)
+        .flatMap((name) => local.find((e) => e.name === name) ?? []);
+    const sortButton = (name: RegExp) => pane.getByRole("button", { name });
+    const [bySize, byName] = [sortButton(/^Size/), sortButton(/^Name/)];
+    const filter = pane.getByRole("textbox", { name: "Filter by file name" });
+    const compare = screen.getByRole("button", { name: "Compare folders" });
+
     const start = performance.now();
 
-    // 1. Substring + hidden filter + size sort (dirs-first, matching FilePane.svelte)
-    const subMatch = nameMatcher("artifact-0");
-    const bySize = local
-      .filter((e) => !e.name.startsWith(".") && subMatch(e.name))
-      .sort((a, b) => {
-        const da = a.kind === "dir" ? 0 : 1;
-        const db = b.kind === "dir" ? 0 : 1;
-        return da - db || a.size - b.size || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-      });
+    // 1. FilePane: sort the full list by name (collator) and by size (largest first, folders on top), then filter it
+    await fireEvent.click(byName);
+    await fireEvent.click(bySize);
+    await fireEvent.click(bySize);
+    expect(shown()[0].kind).toBe("dir");
+    expect(shown().length).toBeLessThan(100); // only a window of rows is in the DOM
+    await fireEvent.input(filter, { target: { value: "*.log" } });
+    await vi.waitFor(() => expect(shown()[0].kind).toBe("file"), { timeout: 5_000 });
+    const logs = shown();
+    expect(logs.every((e) => e.name.endsWith(".log") && !e.name.startsWith("."))).toBe(true);
+    expect(logs.map((e) => e.size)).toEqual(logs.map((e) => e.size).sort((a, b) => b - a));
 
-    // 2. Glob filter + exclude mask + extension/collator sort on filtered subset
-    const globMatch = nameMatcher("*.log");
-    const excluded = excludeMatcher(".* *.tmp");
-    const logs = local
-      .filter((e) => !excluded(e.name) && globMatch(e.name))
-      .sort((a, b) => {
-        const da = a.kind === "dir" ? 0 : 1;
-        const db = b.kind === "dir" ? 0 : 1;
-        return da - db || collator.compare(extOf(a), extOf(b)) || collator.compare(a.name, b.name);
-      });
+    // 2. FileManager: compare both panes by size (480 visible local-only entries + 380 with another size)
+    await fireEvent.input(filter, { target: { value: "" } });
+    await fireEvent.click(compare);
+    await fireEvent.click(screen.getByRole("button", { name: "Select differences" }));
+    expect(pane.getByText(/860 selected/)).toBeTruthy();
 
-    // 3. Full 10,000-entry mtime sort (dirs-first)
-    const byMtime = local.slice().sort((a, b) => {
-      const da = a.kind === "dir" ? 0 : 1;
-      const db = b.kind === "dir" ? 0 : 1;
-      return da - db || (b.mtime ?? 0) - (a.mtime ?? 0);
-    });
-
-    // 4. Dual-pane directory comparison (O(N) Map diff matching FileManager.svelte)
-    const remoteMap = new Map<string, FileEntry>();
-    for (const r of remote) remoteMap.set(r.name, r);
-    const diff = new Map<string, "only" | "different" | "newer" | "older">();
-    for (const l of local) {
-      const other = remoteMap.get(l.name);
-      if (!other) {
-        diff.set(l.name, "only");
-      } else if (l.kind !== "dir" && other.kind !== "dir") {
-        if (l.size !== other.size) diff.set(l.name, "different");
-        else if ((l.mtime ?? 0) > (other.mtime ?? 0) + 2) diff.set(l.name, "newer");
-        else if ((other.mtime ?? 0) > (l.mtime ?? 0) + 2) diff.set(l.name, "older");
-      }
-    }
+    // 3. FileManager: sync preview of the same folders by date, with an exclude mask
+    const list = (entries: FileEntry[]) => async (path: string) => (/^\/(local|remote)$/.test(path) ? entries : []);
+    const plan = await mirrorPlan("/local", "/remote", true, "time", list(local), list(remote), () => false, ".*");
+    const count = (action: string) => plan.filter((row) => row.action === action).length;
+    expect([count("mkdir"), count("copy"), count("delete")]).toEqual([20, 1092, 500]);
 
     const elapsedMs = performance.now() - start;
-
-    expect(bySize.length).toBeGreaterThan(5_000);
-    expect(logs.length).toBeGreaterThan(1_000);
-    expect(logs.every((e) => extOf(e) === "log" && !e.name.startsWith("."))).toBe(true);
-    expect(byMtime[0].kind).toBe("dir");
-    expect(byMtime[byMtime.length - 1].kind).toBe("file");
-    expect(diff.size).toBeGreaterThan(1_000);
-    expect(elapsedMs, `10k file list stress took ${elapsedMs.toFixed(1)} ms`).toBeLessThan(500);
-  });
+    // About 0.5 s on a busy desktop; a quadratic lookup takes about 10 s
+    expect(elapsedMs, `10k file list stress took ${elapsedMs.toFixed(1)} ms`).toBeLessThan(5_000);
+  }, 30_000);
 
   it("500 rapid tab create/activate/pin/close cycles leave zero leaked state entries and bounded closed history", async () => {
     localStorage.clear();

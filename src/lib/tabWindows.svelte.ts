@@ -91,7 +91,7 @@ const readyLabels = new Set<string>();
 const waiters = new Map<string, () => void>();
 /** Tabs this window offered to another one and still owns: tab id → receiver and the outcome */
 const offered = new Map<string, { to: string; accept: () => void; done: (handed: boolean) => void }>();
-/** Sekme kimlikleri pencereye özeldir. Yanıtlar kaynak pencere ve sekme kimliğiyle eşleştirilir. */
+/** Tab ids are per window. Replies are matched by source window and tab id. */
 const receiving = new Map<string, (scrollback: Scrollback | null) => void>();
 const link = $state({ received: false });
 let closing = false;
@@ -207,6 +207,9 @@ async function onClaim(c: Claim): Promise<void> {
   offer.done(true);
 }
 
+/** A connection attempt still running when the window closes may take this long to end */
+const CONNECT_WAIT_MS = 15_000;
+
 /** Closes this tab window; its sessions end with it (asked like closing the tabs, see the close handler) */
 async function closeTabWindow(): Promise<void> {
   if (closing) return;
@@ -222,6 +225,8 @@ async function closeTabWindow(): Promise<void> {
   const rdp = tabs.filter((t) => t.kind === "rdp" && t.connId).map((t) => t.connId!);
   const owned = new Set([...ftp, ...s3, ...webdav, ...vnc, ...rdp]);
   const ssh = Object.keys(app.connections).filter((c) => !owned.has(c) && !handed.has(c));
+  const connecting = () => tabs.some((t) => t.connecting || t.panes.some((p) => p.connecting));
+  const pending = connecting();
   closeAllTabs();
   // Awaited here: the webview is gone right after, and a session nobody shows must not keep running
   await Promise.allSettled([
@@ -233,6 +238,11 @@ async function closeTabWindow(): Promise<void> {
     ...vnc.map(api.vncDisconnect),
     ...rdp.map(api.rdpDisconnect),
   ]);
+  // Only this page can disconnect what a running attempt still opens: it stays, hidden, until the attempt ends
+  if (pending) {
+    await getCurrentWindow().hide().catch(() => {});
+    for (const end = Date.now() + CONNECT_WAIT_MS; connecting() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 100));
+  }
   await emitTo(MAIN_WINDOW, STATE, { label, closed: true } satisfies WindowState).catch(() => {});
   await api.tabWindowClose();
 }

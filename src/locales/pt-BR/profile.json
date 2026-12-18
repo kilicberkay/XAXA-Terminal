@@ -217,7 +217,6 @@
   "profile.importRdpReview": "Este arquivo .rdp define um gateway, programa inicial, sessão de administrador ou redirecionamento de dispositivos. Revise antes de salvar.",
   "profile.rdpEngine": "Motor RDP",
   "profile.rdpEngineEmbedded": "Aba integrada (Pure Rust)",
-  "profile.rdpEngineNative": "FreeRDP 3 (60 FPS H.264 / Múltiplos monitores / Áudio)",
   "profile.rdpAudio": "Redirecionar áudio remoto",
   "profile.rdpMicrophone": "Redirecionar microfone",
   "profile.rdpSharedFolder": "Pasta local compartilhada",

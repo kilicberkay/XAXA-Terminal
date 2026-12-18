@@ -473,6 +473,8 @@ describe("export, import and reset", () => {
       checkUpdates: false,
       contentProtection: true,
       autoLockMinutes: 15,
+      desktopIdleTimeoutMin: 10,
+      confirmMultilinePaste: true,
     };
     const m = await load(local);
     const file = (settings: object) => JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings });
@@ -489,6 +491,8 @@ describe("export, import and reset", () => {
           checkUpdates: true,
           contentProtection: false,
           autoLockMinutes: 0,
+          desktopIdleTimeoutMin: 0,
+          confirmMultilinePaste: false,
           fontSize: 20,
         }),
       ),
@@ -499,9 +503,9 @@ describe("export, import and reset", () => {
     expect(m.importSettings(file({ contentProtection: true, autoLockMinutes: 5 }))).toBe(true);
     expect(m.settings).toMatchObject({ contentProtection: true, autoLockMinutes: 5 });
     // Never (0) locally: any lock time is stricter
-    m.settings.autoLockMinutes = 0;
-    expect(m.importSettings(file({ autoLockMinutes: 30 }))).toBe(true);
-    expect(m.settings.autoLockMinutes).toBe(30);
+    Object.assign(m.settings, { autoLockMinutes: 0, desktopIdleTimeoutMin: 0, confirmMultilinePaste: false });
+    expect(m.importSettings(file({ autoLockMinutes: 30, desktopIdleTimeoutMin: 30, confirmMultilinePaste: true }))).toBe(true);
+    expect(m.settings).toMatchObject({ autoLockMinutes: 30, desktopIdleTimeoutMin: 30, confirmMultilinePaste: true });
     // Restoring a change from History is not an import: everything applies
     m.applySettings({ externalEditor: "vim", autoLockMinutes: 0, contentProtection: false });
     expect(m.settings).toMatchObject({ externalEditor: "vim", autoLockMinutes: 0, contentProtection: false });
@@ -581,25 +585,24 @@ describe("theme", () => {
     expect(isDark()).toBe(true);
   });
 
-  it("no transition starts if the appearance doesn't change", async () => {
-    const m = await load({ theme: "light" });
-    document.documentElement.classList.remove("theme-transition");
-    m.setTheme("system", document.body); // system is light too: no change
-    flushSync();
-    expect(document.documentElement.classList.contains("theme-transition")).toBe(false);
-  });
-
-  it("switches the theme with a CSS transition, never a View Transition (crashes WebKitGTK 2.54 without DMABUF)", async () => {
+  it("flips the theme with transitions off, never a View Transition (crashes WebKitGTK 2.54 without DMABUF)", async () => {
     const m = await load({ theme: "light" });
     const start = vi.fn();
     Object.assign(document, { startViewTransition: start });
+    const root = document.documentElement;
+    const flushed: string[] = [];
+    const width = vi.spyOn(root, "offsetWidth", "get").mockImplementation(() => (flushed.push(root.className), 0));
     try {
       m.setTheme("dark");
       flushSync();
       expect(start).not.toHaveBeenCalled();
       expect(isDark()).toBe(true);
-      expect(document.documentElement.classList.contains("theme-transition")).toBe(true);
+      // The new colors are flushed while transitions are off, and components get theirs back right after
+      expect(flushed).toHaveLength(1);
+      expect(flushed[0].split(" ").sort()).toEqual(["dark", "theme-switching"]);
+      expect(root.classList.contains("theme-switching")).toBe(false);
     } finally {
+      width.mockRestore();
       delete (document as { startViewTransition?: unknown }).startViewTransition;
     }
   });

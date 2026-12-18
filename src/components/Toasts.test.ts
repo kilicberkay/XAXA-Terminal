@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import source from "./Toasts.svelte?raw";
 import { toast, toasts } from "../lib/toast.svelte";
 import Toasts from "./Toasts.svelte";
 import { expectAccessibleNames } from "./test-utils";
@@ -17,6 +18,11 @@ describe("Toasts", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("the countdown keyframes keep the name the utility class uses (Svelte scopes plain @keyframes)", () => {
+    expect(source).toContain("animate-[toast-shrink_");
+    expect(source).toContain("@keyframes -global-toast-shrink");
   });
 
   it("renders an empty popover container when there are no toasts", () => {
@@ -65,7 +71,7 @@ describe("Toasts", () => {
     expect(toasts.map((t) => t.message)).toEqual(["Second"]);
   });
 
-  it("başarı 3, bilgi 4, hata 8 saniyede kapanır", async () => {
+  it("success closes after 3, info after 4 and error after 8 seconds", async () => {
     render(Toasts);
     toast("Info");
     toast("Done", "success");
@@ -85,7 +91,7 @@ describe("Toasts", () => {
     expect(items()).toHaveLength(0);
   });
 
-  it("imleç ayrılsa da odak bildirimde kaldığı sürece sayaç durur", async () => {
+  it("the timer stays paused while focus remains on the notice, even after the pointer leaves", async () => {
     render(Toasts);
     toast("Hata", "error");
     await tick();

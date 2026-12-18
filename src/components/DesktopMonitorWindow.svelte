@@ -45,6 +45,7 @@
   const mirrorId = $derived(`mon-${idx}-${mirrorSuffix}`);
   let activeMirrorId = "";
   const heldKeys = new Map<string, RdpScancode | string>();
+  let needsLockSync = false;
   let closeButton: HTMLButtonElement | undefined = $state();
   let focused = $state(false);
   let mode = $state<MonitorInputMode>();
@@ -406,9 +407,20 @@
     heldKeys.clear();
   }
 
+  function syncClipboard(): void {
+    if (!closed && !controls.viewOnly) api.rdpSyncOsClipboard(connId).catch(() => {});
+  }
+
   function onKeyDown(e: KeyboardEvent): void {
     reportActivity();
     if (closed || controls.viewOnly || (!controls.keyboardGrab && isLocalShortcut(e))) return;
+    if (!e.repeat && (e.key === "Control" || (e.ctrlKey && e.code === "KeyV"))) syncClipboard();
+    if (needsLockSync) {
+      needsLockSync = false;
+      api
+        .rdpSyncLocks(connId, e.getModifierState("ScrollLock"), e.getModifierState("NumLock"), e.getModifierState("CapsLock"))
+        .catch(() => {});
+    }
     const unicode = controls.unicodeInput && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey;
     const key = heldKeys.get(e.code) ?? (unicode ? e.key : codeToRdpScancode(e.code));
     if (!key) return;
@@ -582,7 +594,11 @@
       onwheel={onWheel}
       onkeydown={onKeyDown}
       onkeyup={onKeyUp}
-      onfocus={() => (focused = true)}
+      onfocus={() => {
+        focused = true;
+        needsLockSync = true;
+        syncClipboard();
+      }}
       onblur={() => {
         focused = false;
         releasePointer();

@@ -173,7 +173,9 @@ describe("SshConfigImport", () => {
     expect(within(rowOf("db")).getByText("Username is required")).toBeTruthy();
     expect(user.getAttribute("aria-invalid")).toBe("true");
     expect(document.getElementById(user.getAttribute("aria-describedby")!)?.textContent).toBe("Username is required");
-    expect(toastList()).toEqual([["error", "Username required: 1 sessions"]]);
+    // The row shows the error; a toast would cover the dialog's buttons
+    expect(toastList()).toEqual([]);
+    expect(document.activeElement).toBe(user);
     expect(onImported).not.toHaveBeenCalled();
     expect(dialog().open).toBe(true);
 
@@ -795,7 +797,13 @@ describe("SshConfigImport", () => {
       await flush();
       expect(m.called("profile_save")).toBe(false);
       expect(within(rowOf("db")).getByText("Group name must be at most 100 characters")).toBeTruthy();
-      expect(toastList()).toEqual([["error", "Group name must be at most 100 characters"]]);
+      expect(toastList()).toEqual([]);
+      const groupField = screen.getByLabelText("Group");
+      expect(document.activeElement).toBe(groupField);
+      expect(groupField.getAttribute("aria-invalid")).toBe("true");
+      expect(document.getElementById(groupField.getAttribute("aria-describedby")!)?.textContent).toBe(
+        "Group name must be at most 100 characters",
+      );
     });
   });
 

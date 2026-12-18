@@ -1,4 +1,5 @@
 //! Local shell terminals (portable-pty: Linux pty / Windows ConPTY).
+use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -901,6 +902,46 @@ fn read_pty(reader: &mut dyn Read, buf: &mut [u8]) -> std::io::Result<usize> {
     }
 }
 
+/// What an AppImage's AppRun hooks put into our environment, undone for the user's own programs: variables to set, or
+/// to remove (None). Otherwise host GTK programs load the bundle's modules, schemas and theme.
+pub(crate) fn appimage_env_fixes() -> Vec<(OsString, Option<OsString>)> {
+    let Some(appdir) = std::env::var_os("APPDIR").map(PathBuf::from) else {
+        return Vec::new();
+    };
+    // Only the mount this process runs from: the user may have an APPDIR of their own.
+    let ours = cfg!(target_os = "linux")
+        && std::env::current_exe()
+            .is_ok_and(|exe| appdir.canonicalize().is_ok_and(|dir| exe.starts_with(dir)));
+    if !ours {
+        return Vec::new();
+    }
+    without_appdir(std::env::vars_os(), &appdir)
+}
+
+fn without_appdir(
+    vars: impl Iterator<Item = (OsString, OsString)>,
+    appdir: &Path,
+) -> Vec<(OsString, Option<OsString>)> {
+    vars.filter_map(|(key, value)| {
+        // The GTK hook always overwrites it with Adwaita; no path shows where it came from.
+        if key == "GTK_THEME" {
+            return Some((key, None));
+        }
+        let entries: Vec<PathBuf> = std::env::split_paths(&value).collect();
+        if !entries.iter().any(|e| e.starts_with(appdir)) {
+            return None;
+        }
+        // The hooks' "$APPDIR/...:$OLD" ends in an empty entry if OLD was unset, which PATH-like lists read as the
+        // current folder.
+        let kept = entries
+            .iter()
+            .filter(|e| !e.starts_with(appdir) && !e.as_os_str().is_empty());
+        let kept = std::env::join_paths(kept).ok().filter(|v| !v.is_empty());
+        Some((key, kept))
+    })
+    .collect()
+}
+
 fn local_open_sync<R: Runtime>(
     app: AppHandle<R>,
     shell: Option<String>,
@@ -954,6 +995,12 @@ fn local_open_sync<R: Runtime>(
         cmd.arg("-l");
     }
     cmd.cwd(&cwd);
+    for (k, v) in appimage_env_fixes() {
+        match v {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        }
+    }
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     // Folder reporting through the environment and safe shell-integration wrappers
@@ -1101,6 +1148,41 @@ mod tests {
             ErrorKind::BrokenPipe
         );
         assert_eq!(read_pty(&mut reader, &mut buf).unwrap(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn appimage_environment_does_not_reach_child_processes() {
+        let dir = "/tmp/.mount_xaxaAb12";
+        let vars = [
+            ("APPDIR", dir.to_string()),
+            ("GTK_PATH", format!("{dir}/usr/lib/gtk-3.0")),
+            ("GTK_THEME", "Adwaita:dark".into()),
+            ("XDG_DATA_DIRS", format!("{dir}/usr/share:/usr/share:")),
+            (
+                "PATH",
+                format!("{dir}/usr/bin:/home/deploy/bin:/usr/bin::{dir}/bin"),
+            ),
+            ("LD_LIBRARY_PATH", format!("{dir}/usr/lib:")),
+            // Untouched: outside the mount, even with a similar name or an empty entry
+            ("APPIMAGE", "/home/deploy/XAXA.AppImage".into()),
+            ("MANPATH", format!("{dir}-other/man:")),
+            ("LANG", "tr_TR.UTF-8".into()),
+        ];
+        let vars = vars.into_iter().map(|(k, v)| (k.into(), v.into()));
+        let set = |k: &str, v: &str| (k.into(), Some(v.into()));
+        let remove = |k: &str| (k.into(), None);
+        assert_eq!(
+            without_appdir(vars, Path::new(dir)),
+            [
+                remove("APPDIR"),
+                remove("GTK_PATH"),
+                remove("GTK_THEME"),
+                set("XDG_DATA_DIRS", "/usr/share"),
+                set("PATH", "/home/deploy/bin:/usr/bin"),
+                remove("LD_LIBRARY_PATH"),
+            ]
+        );
     }
 
     #[test]

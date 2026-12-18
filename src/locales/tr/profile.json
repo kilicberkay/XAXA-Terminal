@@ -217,7 +217,6 @@
   "profile.importRdpReview": "Bu .rdp dosyası ağ geçidi, başlangıç programı, yönetici oturumu ya da aygıt yönlendirmesi ayarlıyor. Kaydetmeden önce gözden geçir.",
   "profile.rdpEngine": "RDP Motoru",
   "profile.rdpEngineEmbedded": "Dahili sekme (Pure Rust)",
-  "profile.rdpEngineNative": "FreeRDP 3 (60 FPS H.264 / Çift Monitör / Ses)",
   "profile.rdpAudio": "Uzak sesi yönlendir",
   "profile.rdpMicrophone": "Mikrofonu yönlendir",
   "profile.rdpSharedFolder": "Paylaşılan yerel klasör",

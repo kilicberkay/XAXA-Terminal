@@ -139,6 +139,7 @@
   "sidebar.merge": "Fusionner",
   "sidebar.rowHelpFtp": "{name} — double-clic ou Entrée : navigateur de fichiers {proto}",
   "sidebar.rowHelpTelnet": "{name} — double-clic ou Entrée : terminal Telnet",
+  "sidebar.rowHelpDesktop": "{name} — double-clic ou Entrée : session {proto}",
   "sidebar.tagsEdit": "Ajouter ou retirer des étiquettes…",
   "sidebar.tagsAdd": "Ajouter des étiquettes",
   "sidebar.tagsRemove": "Retirer des étiquettes",

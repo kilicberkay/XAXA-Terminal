@@ -67,7 +67,6 @@
     type Project,
   } from "../lib/projects.svelte";
   import {
-    clearRecentProjects,
     isPinned,
     movePinnedProject,
     openProjectFolder,
@@ -295,10 +294,9 @@
   });
   const isEmptyState = $derived(grouped.projects.length === 0 && grouped.other.length === 0 && !windowProjects.length && !hasFilter);
 
-  /** With a filter only the entries it shows go; hidden ones are kept */
+  /** Only the entries shown go; open projects and those a filter hides are kept */
   function clearRecent(): void {
-    if (!hasFilter) clearRecentProjects();
-    else for (const p of inactiveRecent) removeRecentProject(p.path, p.distro);
+    for (const p of inactiveRecent) removeRecentProject(p.path, p.distro);
   }
 
   function openInactiveProject(entry: PinnedProject): void {
@@ -409,8 +407,8 @@
 
   /** Each mixed tab of the project: every other project in it moves to its own tab */
   async function separate(mixed: Tab[]): Promise<void> {
-    const projects = grouped.projects;
-    for (const tab of mixed) await separateTab(tab, projects);
+    // Read anew for each tab: the one before may have given a project its own tab
+    for (const tab of mixed) await separateTab(tab, grouped.projects);
   }
 
   /** "On branch main · 3 ahead, 19 behind upstream"; the counts come from the cached HEAD of the first pane's folder */
@@ -423,8 +421,12 @@
       ...(ahead > 0 ? [t("sidebar.ahead", { count: ahead })] : []),
       ...(behind > 0 ? [t("sidebar.behind", { count: behind })] : []),
     ];
-    const label = t(g.detached ? "sidebar.detachedAt" : "sidebar.onBranch", { name: g.branch ?? "" });
-    return { label: counts.length ? `${label} · ${t("sidebar.upstream", { counts: counts.join(", ") })}` : label, ahead, behind };
+    const label = [
+      t(g.detached ? "sidebar.detachedAt" : "sidebar.onBranch", { name: g.branch ?? "" }),
+      ...(counts.length ? [t("sidebar.upstream", { counts: counts.join(", ") })] : []),
+      t("git.showChanges"),
+    ].join(" · ");
+    return { label, ahead, behind };
   }
 
   /** "2 working · 1 waiting · 1 error · 1 done": only the counts that are not zero */
@@ -843,7 +845,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     data-project-header={g.key}
-    class="group relative flex flex-col overflow-hidden rounded-md transition-colors hover:bg-wash {activeGroup && !expanded ? 'bg-wash-2 ring-1 ring-inset ring-hairline' : 'focus-within:bg-wash'} {drag?.drop?.kind === 'project' && drag.drop.g.key === g.key
+    class="group relative flex flex-col overflow-hidden rounded-md transition-colors {activeGroup && !expanded ? 'bg-wash-2 ring-1 ring-inset ring-hairline [--faint:var(--fg-3)] [--muted:var(--fg-3)]' : 'hover:bg-wash focus-within:bg-wash'} {drag?.drop?.kind === 'project' && drag.drop.g.key === g.key
       ? 'ring-2 ring-primary-500 ring-inset'
       : ''}"
     oncontextmenu={(e) => {
@@ -864,122 +866,128 @@
       {:else}
         <span class="size-6 shrink-0" aria-hidden="true"></span>
       {/if}
-      <button
-        type="button"
-        class="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pe-1.5 text-start focus-visible:-outline-offset-2"
-        aria-expanded={expandable ? expanded : undefined}
-        title={g.cwd ?? g.name}
-        data-header={g.key}
-        onclick={() => show(g)}
-        onkeydown={(e) => headerKey(e, g, expanded, expandable)}
-      >
-        {#if rolled}
-          <!-- Collapsed: this dot stands in for the agent rows inside -->
-          <StatusDot state={rolled} animate={!expanded} />
-        {:else if projColor}
-          <span class="size-2 shrink-0 rounded-full {COLOR_CLASS[projColor]}" data-project-color={projColor} aria-hidden="true"></span>
-        {:else if g.worktreeOf}
-          <Icon name="git-branch" size={11} class="shrink-0 text-faint" />
-        {:else if !g.cwd}
-          <Icon name="terminal" size={12} class="shrink-0 text-muted" />
-        {/if}
-        {#if rolled && projColor}
-          <span class="size-1.5 shrink-0 rounded-full {COLOR_CLASS[projColor]}" data-project-color={projColor} aria-hidden="true"></span>
-        {/if}
-        <span class="min-w-[3.5rem] flex-1 truncate text-[13px] font-medium tracking-[-0.01em] {activeGroup && !expanded ? 'text-fg-strong' : 'text-fg'}">
-          {#if g.parent}<span class="font-normal text-muted">{g.parent}/</span>{/if}{g.name}{#if tabNumber.has(g.key)}<span class="font-normal text-muted">{` #${tabNumber.get(g.key)}`}</span>{/if}
-        </span>
-        {#if muted}
-          <span class="shrink-0 text-muted" title={t("sidebar.muted")}>
-            <Icon name="volume-x" size={12} />
-            <span class="sr-only">{t("sidebar.muted")}</span>
-          </span>
-        {/if}
-        {#if pinIdx >= 0 && !narrow && !collapsedCounts}
-          <span class="shrink-0 text-muted" title={pinIdx < 9 ? keyHint(t("sidebar.pinnedProjectKey"), `Alt+${pinIdx + 1}`) : t("sidebar.pinnedProject")}>
-            {#if pinIdx < 9}
-              <kbd class="kbd">{keyLabel(`Alt+${pinIdx + 1}`)}</kbd>
-            {:else}
-              <Icon name="pin" size={11} />
-            {/if}
-          </span>
-        {/if}
-        {#if !expanded}
-          {#if collapsedCounts}
-            <!-- Narrow: read out only. Never truncated mid-word -->
-            <span class="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-muted {narrow ? 'sr-only' : ''}" data-agent-counts>{collapsedCounts}</span>
+      <!-- The hover actions cover the end of the name only, never the branch and the changes badge after it.
+           before: asks for room for them next to a short name -->
+      <div class="relative flex h-full min-w-0 flex-auto flex-col overflow-hidden before:w-26">
+        <button
+          type="button"
+          class="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pe-1.5 text-start focus-visible:-outline-offset-2"
+          aria-expanded={expandable ? expanded : undefined}
+          title={g.cwd ?? g.name}
+          data-header={g.key}
+          onclick={() => show(g)}
+          onkeydown={(e) => headerKey(e, g, expanded, expandable)}
+        >
+          {#if rolled}
+            <!-- Collapsed: this dot stands in for the agent rows inside -->
+            <StatusDot state={rolled} animate={!expanded} />
+          {:else if projColor}
+            <span class="size-2 shrink-0 rounded-full {COLOR_CLASS[projColor]}" data-project-color={projColor} aria-hidden="true"></span>
+          {:else if g.worktreeOf}
+            <Icon name="git-branch" size={11} class="shrink-0 text-faint" />
+          {:else if !g.cwd}
+            <Icon name="terminal" size={12} class="shrink-0 text-muted" />
           {/if}
-          {#if g.rows.length > 1 || agents.length > 0}
-            <span class="shrink-0 text-[11px] font-mono tabular-nums text-faint" title={t("sidebar.paneCount", { count: g.rows.length })}>
-              <span aria-hidden="true">{g.rows.length}</span>
-              <span class="sr-only">{t("sidebar.paneCount", { count: g.rows.length })}</span>
+          {#if rolled && projColor}
+            <span class="size-1.5 shrink-0 rounded-full {COLOR_CLASS[projColor]}" data-project-color={projColor} aria-hidden="true"></span>
+          {/if}
+          <span dir="auto" class="min-w-[min(3.5rem,100%)] flex-1 truncate text-[13px] rtl:text-right font-medium tracking-[-0.01em] {activeGroup && !expanded ? 'text-fg-strong' : 'text-fg'}">
+            {#if g.parent}<span class="font-normal text-muted">{g.parent}/</span>{/if}{g.name}{#if tabNumber.has(g.key)}<span class="font-normal text-muted">{` #${tabNumber.get(g.key)}`}</span>{/if}
+          </span>
+          {#if muted}
+            <span class="shrink-0 text-muted" title={t("sidebar.muted")}>
+              <Icon name="volume-x" size={12} />
+              <span class="sr-only">{t("sidebar.muted")}</span>
             </span>
           {/if}
+          {#if pinIdx >= 0 && !narrow && !collapsedCounts}
+            <span class="shrink-0 text-muted" title={pinIdx < 9 ? keyHint(t("sidebar.pinnedProjectKey"), `Alt+${pinIdx + 1}`) : t("sidebar.pinnedProject")}>
+              {#if pinIdx < 9}
+                <kbd class="kbd">{keyLabel(`Alt+${pinIdx + 1}`)}</kbd>
+              {:else}
+                <Icon name="pin" size={11} />
+              {/if}
+            </span>
+          {/if}
+          {#if !expanded}
+            {#if collapsedCounts}
+              <!-- Narrow: read out only. Never truncated mid-word -->
+              <span class="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-muted {narrow ? 'sr-only' : ''}" data-agent-counts>{collapsedCounts}</span>
+            {/if}
+            {#if g.rows.length > 1 || agents.length > 0}
+              <span class="shrink-0 text-[11px] font-mono tabular-nums text-faint" title={t("sidebar.paneCount", { count: g.rows.length })}>
+                <span aria-hidden="true">{g.rows.length}</span>
+                <span class="sr-only">{t("sidebar.paneCount", { count: g.rows.length })}</span>
+              </span>
+            {/if}
+          {/if}
+        </button>
+        {#if g.cwd}
+          <div
+            class="pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md {activeGroup && !expanded
+              ? 'bg-[linear-gradient(var(--wash-2),var(--wash-2)),linear-gradient(var(--surface),var(--surface))]'
+              : 'bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))]'} pe-0.5 ps-4 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1rem),transparent)]"
+          >
+            <!-- Dragged onto a pane, it opens the terminal there -->
+            <button
+              type="button"
+              class="btn-icon size-6 focus-visible:-outline-offset-2"
+              aria-label={t("sidebar.newTerminalIn", { name: g.name })}
+              title={keyHint(t("sidebar.newTerminalIn", { name: g.name }), NEW_TERMINAL_KEY)}
+              data-new-terminal
+              onclick={() => !suppressClick && newTerminal(g)}
+              onpointerdown={(e) => startDrag(e, { kind: "new", g })}
+            >
+              <Icon name="plus" size={13} />
+            </button>
+            <button
+              type="button"
+              class="btn-icon size-6 focus-visible:-outline-offset-2"
+              aria-label={t("sidebar.moreActions")}
+              title={t("sidebar.moreActions")}
+              data-project-more
+              onclick={(e) => menuAt(projectMenu(g), e.currentTarget)}
+            >
+              <Icon name="more" size={13} />
+            </button>
+          </div>
+        {:else if g.rows.length === 1 && canReportCwd(g.rows[0].tab, g.rows[0].pane)}
+          <div
+            class="pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))] pe-0.5 ps-4 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1rem),transparent)]"
+          >
+            <button
+              type="button"
+              class="btn-icon size-6 focus-visible:-outline-offset-2"
+              title={t("terminal.enableFollowTitle")}
+              aria-label={`${t("sidebar.enableCwdReport")} · ${g.name}`}
+              onclick={() => enableCwdReport(g.rows[0].tab, g.rows[0].pane)}
+            >
+              <Icon name="locate" size={13} />
+            </button>
+          </div>
         {/if}
-      </button>
+      </div>
       {#if g.branch && !narrow && !(!expanded && collapsedCounts)}
         {@const info = branchInfo(g)}
-        <div class="flex shrink-0 items-center gap-1 pe-1.5">
+        <!-- Short of space, the branch gives way (down to 4ch) before the project name does; a worktree's line counts too: its row is
+             narrower, and worktree names differ at the end -->
+        <div class="flex shrink-99999 items-center gap-1 pe-1.5">
           <button
             type="button"
             dir="ltr"
-            class="flex max-w-[78px] items-center gap-0.5 rounded px-1 py-0.5 text-start font-mono text-[11px] leading-none text-faint tabular-nums transition-colors hover:bg-wash-2 hover:text-fg focus-visible:-outline-offset-2"
+            class="grid h-6 shrink-99999 auto-cols-max grid-flow-col grid-cols-[minmax(4ch,max-content)] items-center gap-0.5 rounded px-1 text-start font-mono text-[11px] leading-none text-faint tabular-nums transition-colors hover:bg-wash-2 hover:text-fg focus-visible:-outline-offset-2"
             title={info.label}
             onclick={(e) => {
               e.stopPropagation();
               openChanges();
             }}
           >
-            <span class="min-w-0 truncate" aria-hidden="true">{g.branch}</span>
-            {#if info.ahead}<span class="ms-0.5 shrink-0" aria-hidden="true">↑{info.ahead}</span>{/if}
-            {#if info.behind}<span class="ms-0.5 shrink-0" aria-hidden="true">↓{info.behind}</span>{/if}
+            <span class="truncate" aria-hidden="true">{g.branch}</span>
+            {#if info.ahead}<span class="ms-0.5" aria-hidden="true">↑{info.ahead}</span>{/if}
+            {#if info.behind}<span class="ms-0.5" aria-hidden="true">↓{info.behind}</span>{/if}
             <span class="sr-only">{info.label}</span>
           </button>
-          <GitChangesBadge root={g.cwd!} {distro} onclick={openChanges} />
-        </div>
-      {/if}
-      {#if g.cwd}
-        <div
-          class="pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md {activeGroup && !expanded
-            ? 'bg-[linear-gradient(var(--wash-2),var(--wash-2)),linear-gradient(var(--surface),var(--surface))]'
-            : 'bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))]'} pe-0.5 ps-4 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1rem),transparent)]"
-        >
-          <!-- Dragged onto a pane, it opens the terminal there -->
-          <button
-            type="button"
-            class="btn-icon size-6 focus-visible:-outline-offset-2"
-            aria-label={t("sidebar.newTerminalIn", { name: g.name })}
-            title={keyHint(t("sidebar.newTerminalIn", { name: g.name }), NEW_TERMINAL_KEY)}
-            data-new-terminal
-            onclick={() => !suppressClick && newTerminal(g)}
-            onpointerdown={(e) => startDrag(e, { kind: "new", g })}
-          >
-            <Icon name="plus" size={13} />
-          </button>
-          <button
-            type="button"
-            class="btn-icon size-6 focus-visible:-outline-offset-2"
-            aria-label={t("sidebar.moreActions")}
-            title={t("sidebar.moreActions")}
-            data-project-more
-            onclick={(e) => menuAt(projectMenu(g), e.currentTarget)}
-          >
-            <Icon name="more" size={13} />
-          </button>
-        </div>
-      {:else if g.rows.length === 1 && canReportCwd(g.rows[0].tab, g.rows[0].pane)}
-        <div
-          class="pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))] pe-0.5 ps-4 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1rem),transparent)]"
-        >
-          <button
-            type="button"
-            class="btn-icon size-6 focus-visible:-outline-offset-2"
-            title={t("terminal.enableFollowTitle")}
-            aria-label={`${t("sidebar.enableCwdReport")} · ${g.name}`}
-            onclick={() => enableCwdReport(g.rows[0].tab, g.rows[0].pane)}
-          >
-            <Icon name="locate" size={13} />
-          </button>
+          <GitChangesBadge root={g.cwd!} {distro} onclick={openChanges} yields={!!g.worktreeOf} />
         </div>
       {/if}
     </div>
@@ -1073,7 +1081,7 @@
         {@const selected = app.activeId === tab.id && tab.focusedPane === pane.id}
         {@const showSecondLine = !!agent && !narrow && (!!agent.msg || agent.state === "blocked" || agent.state === "error" || agent.state === "working")}
         {@const rowTitle = agent ? [names[i], meta, statusText(agent), agent.msg].filter(Boolean).join(" — ") : rowLabel}
-        <li class="group/row relative z-10 ms-4 flex flex-col overflow-hidden rounded-md transition-colors hover:bg-wash {selected ? 'bg-wash-2 ring-1 ring-inset ring-hairline' : ''}">
+        <li class="group/row relative z-10 ms-4 flex flex-col overflow-hidden rounded-md transition-colors hover:bg-wash {selected ? 'bg-wash-2 ring-1 ring-inset ring-hairline [--faint:var(--fg-3)] [--muted:var(--fg-3)]' : ''}">
           <div class="relative flex items-center gap-1">
           <!-- A click shows only this terminal; dragged, it moves (shell running) to a pane, project or new tab -->
           <button
@@ -1197,22 +1205,10 @@
           {/if}
           </div>
           {#if review && !narrow}
-            <div class="flex items-center gap-1 pb-1 pe-1.5 ps-9" data-agent-review>
-              <span
-                dir="ltr"
-                class="font-mono text-[11px] tabular-nums"
-                title={t("git.reviewDeltaTitle", { files: review.files, insertions: review.insertions, deletions: review.deletions })}
-              >
-                {#if review.insertions || review.deletions}
-                  <span class="text-success">+{review.insertions}</span>
-                  <span class="ms-0.5 text-danger">−{review.deletions}</span>
-                {:else}
-                  <span class="text-muted">{t("git.fileCount", { count: review.files })}</span>
-                {/if}
-              </span>
+            <div class="flex items-center gap-1 pb-1 pe-1.5 ps-6" data-agent-review>
               <button
                 type="button"
-                class="inline-flex items-center rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-fg-2 hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
+                class="group/review inline-flex h-6 items-center gap-1 rounded focus-visible:-outline-offset-2"
                 data-review-changes
                 onclick={() =>
                   openChangesDialog({
@@ -1223,13 +1219,25 @@
                     review: { base: review.base, paths: review.paths },
                   })}
               >
-                {t("git.review")}
+                <span
+                  dir="ltr"
+                  class="font-mono text-[11px] tabular-nums"
+                  title={t("git.reviewDeltaTitle", { files: review.files, insertions: review.insertions, deletions: review.deletions })}
+                >
+                  {#if review.insertions || review.deletions}
+                    <span class="text-success">+{review.insertions}</span>
+                    <span class="ms-0.5 text-danger">−{review.deletions}</span>
+                  {:else}
+                    <span class="text-muted">{t("git.fileCount", { count: review.files })}</span>
+                  {/if}
+                </span>
+                <span class="rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-fg-2 group-hover/review:bg-wash group-hover/review:text-fg">{t("git.review")}</span>
               </button>
               <button
                 type="button"
-                class="btn-icon ms-auto size-5 focus-visible:-outline-offset-2"
-                title={t("common.dismiss")}
-                aria-label={t("common.dismiss")}
+                class="btn-icon ms-auto size-6 focus-visible:-outline-offset-2"
+                title={t("common.close")}
+                aria-label={t("common.close")}
                 data-dismiss-review
                 onclick={() => clearAgentReview(pane.id)}
               >
@@ -1590,8 +1598,8 @@
             <button
               type="button"
               class="btn-icon -me-1 -mt-0.5 size-5 shrink-0 focus-visible:-outline-offset-2"
-              title={t("common.dismiss")}
-              aria-label={t("common.dismiss")}
+              title={t("common.close")}
+              aria-label={t("common.close")}
               data-dismiss-cwd-hint
               onclick={dismissCwdHint}
             >

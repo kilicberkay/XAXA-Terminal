@@ -127,7 +127,7 @@ export class DesktopCanvasRenderer {
         this.ctx2d = null;
       }
     }
-    // WebGL bağlamı alındıktan sonra aynı tuval üzerinde 2D bağlamı açılamaz.
+    // After a WebGL context was taken, the same canvas cannot open a 2D context.
     this.needsFreshCanvas = !!gl && !this.gl && !this.ctx2d;
   }
 
@@ -768,7 +768,7 @@ export const MAX_PENDING_FRAMES = 256;
 
 type Draw = (() => void) & { close?: () => void };
 
-/** Yalnız JPEG asenkron çözülür. Kopyalama komutları dahil tüm çizimler geliş sırasını korur. */
+/** Only JPEG decodes asynchronously. All drawing, copy commands included, keeps the arrival order. */
 export function orderedFrames(
   apply: (data: Uint8Array) => void,
   decodeAsync: (data: Uint8Array) => Promise<Draw> | null,
@@ -828,7 +828,7 @@ export function orderedFrames(
     try {
       draw = await decodeAsync(entry.data);
     } catch {
-      // null, bu karenin sırası geldiğinde kayıpsız yenileme ister.
+      // null requests a lossless refresh when this frame's turn comes.
     } finally {
       running--;
     }

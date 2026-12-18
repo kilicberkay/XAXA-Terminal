@@ -93,7 +93,7 @@ afterEach(() => {
 });
 
 describe("App", () => {
-  it("ayarları ve profil düzenleyicisini ilk açılışta yükler", async () => {
+  it("loads the settings and profile editor on first open", async () => {
     render(App);
     expect(document.querySelector('dialog[aria-label="Settings"]')).toBeNull();
     app.settingsOpen = true;
@@ -592,6 +592,21 @@ describe("App", () => {
     expect(settings.fontSize).toBe(13);
     key({ key: ",", code: "Backslash", ctrlKey: true });
     expect(app.settingsOpen).toBe(true);
+  });
+
+  it("starts minimized only when closing goes to the tray: without its icon the window could not be opened", async () => {
+    const before = { startMinimized: settings.startMinimized, closeToTray: settings.closeToTray };
+    try {
+      Object.assign(settings, { startMinimized: true, closeToTray: false });
+      render(App);
+      await flush();
+      expect(ipc.argsOf("set_start_minimized")).toEqual([{ enabled: false }]);
+      settings.closeToTray = true;
+      await flush();
+      expect(ipc.argsOf("set_start_minimized").at(-1)).toEqual({ enabled: true });
+    } finally {
+      Object.assign(settings, before);
+    }
   });
 
   it("Ctrl+Shift+X closes the focused pane, Ctrl+Shift+W the whole tab; Ctrl+Alt+Arrow moves between panes", async () => {

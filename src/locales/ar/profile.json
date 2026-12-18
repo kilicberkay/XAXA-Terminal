@@ -217,7 +217,6 @@
   "profile.importRdpReview": "يضبط ملف .rdp هذا بوابة أو برنامج بدء أو جلسة مسؤول أو إعادة توجيه أجهزة. راجعها قبل الحفظ.",
   "profile.rdpEngine": "محرك RDP",
   "profile.rdpEngineEmbedded": "تبويب مدمج (Pure Rust)",
-  "profile.rdpEngineNative": "FreeRDP 3 (60 FPS H.264 / متعدد الشاشات / الصوت)",
   "profile.rdpAudio": "إعادة توجيه الصوت البعيد",
   "profile.rdpMicrophone": "إعادة توجيه الميكروفون",
   "profile.rdpSharedFolder": "مجلد محلي مشترك",

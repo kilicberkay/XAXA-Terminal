@@ -83,7 +83,7 @@ describe("t", () => {
 });
 
 describe("rich", () => {
-  it("dosya yolundaki biçimlendirme benzeri karakterleri olduğu gibi gösterir", async () => {
+  it("shows markup-like characters in a file path as they are", async () => {
     const { rich } = await load("en");
     const path = "/tmp/report</b>/2026<b>.txt";
     expect(rich("security.file", { path })).toEqual([
@@ -158,6 +158,10 @@ describe("dictionary integrity", () => {
     // Names that read the same in some languages
     const same = new Set(["clipboard.sourceTerminal", "clipboard.sourceEditor", "clipboard.sourceApp"]);
     expect(keys.filter((k) => !same.has(k) && JSON.stringify(dicts[l][k]) === JSON.stringify(en[k]))).toEqual([]);
+  });
+
+  it("tr: 'kullanıcı' keeps its dotless ı", () => {
+    expect(Object.keys(dicts.tr).filter((k) => /kullanici/i.test(JSON.stringify(dicts.tr[k])))).toEqual([]);
   });
 
   // A plural object is either count-invariant ("other" only) or has every CLDR category of its locale;

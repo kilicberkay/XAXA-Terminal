@@ -221,6 +221,7 @@
   "fm.deletedCount": {
     "other": "已删除 {count} 个项目"
   },
+  "fm.oldKept": "“{name}”的旧版本保留为 {path}。",
   "fm.copiedCount": {
     "other": "已复制 {count} 个项目"
   },

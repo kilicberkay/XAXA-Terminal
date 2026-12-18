@@ -217,7 +217,6 @@
   "profile.importRdpReview": "Ce fichier .rdp définit une passerelle, un programme de démarrage, une session administrateur ou une redirection de périphériques. Vérifiez-les avant d'enregistrer.",
   "profile.rdpEngine": "Moteur RDP",
   "profile.rdpEngineEmbedded": "Onglet intégré (Pure Rust)",
-  "profile.rdpEngineNative": "FreeRDP 3 (60 FPS H.264 / Multi-écrans / Audio)",
   "profile.rdpAudio": "Rediriger le son distant",
   "profile.rdpMicrophone": "Rediriger le microphone",
   "profile.rdpSharedFolder": "Dossier local partagé",

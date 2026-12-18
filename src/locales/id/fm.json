@@ -221,6 +221,7 @@
   "fm.deletedCount": {
     "other": "{count} item dihapus"
   },
+  "fm.oldKept": "Versi lama “{name}” disimpan sebagai {path}.",
   "fm.copiedCount": {
     "other": "{count} item disalin"
   },

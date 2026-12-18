@@ -4,6 +4,7 @@
   import { formatAgentFeedback } from "../lib/agentReview.svelte";
   import { api, type GitBranch, type GitChange, type GitChangedFiles, type GitChangeKind, type GitFileDiff } from "../lib/api";
   import { app, markAgentSeen } from "../lib/app.svelte";
+  import { fold } from "../lib/fold";
   import { t } from "../lib/i18n.svelte";
   import { forceRefreshRepo, projectKey, repoChanges } from "../lib/projects.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
@@ -63,19 +64,27 @@
 
   const filteredFiles = $derived.by(() => {
     const all = list?.files ?? [];
-    const q = fileFilter.trim().toLowerCase();
+    const q = fold(fileFilter.trim());
     if (!q) return all;
-    return all.filter((f) => f.path.toLowerCase().includes(q) || (f.orig?.toLowerCase().includes(q) ?? false));
+    return all.filter((f) => fold(f.path).includes(q) || fold(f.orig ?? "").includes(q));
   });
 
   const stagedFiles = $derived((list?.files ?? []).filter((f) => f.staged));
-  // Conflicted files stay out of "Stage all": staging one marks it resolved (markers and all)
-  const unstagedFiles = $derived((list?.files ?? []).filter((f) => (!f.staged || f.unstaged) && f.kind !== "conflict"));
+  /** git lists a nested repository (or a worktree) as one entry ending in "/" */
+  const isNestedRepo = (f: GitChange): boolean => f.path.endsWith("/");
+  /**
+   * What staging everything adds. Not conflicted files: staging one marks it resolved (markers and all). Nor nested
+   * repositories and names that are not UTF-8 (U+FFFD): git or the backend refuses them, and the other files with them.
+   */
+  const stageable = (files: GitChange[]): GitChange[] =>
+    files.filter((f) => (!f.staged || f.unstaged) && f.kind !== "conflict" && !isNestedRepo(f) && !f.path.includes("\uFFFD"));
+  const unstagedFiles = $derived(stageable(list?.files ?? []));
   const hasConflicts = $derived((list?.files ?? []).some((f) => f.kind === "conflict"));
   const selectedFile = $derived((list?.files ?? []).find((f) => f.path === selected) ?? null);
 
   function splitPath(path: string): { name: string; dir: string } {
-    const slash = path.lastIndexOf("/");
+    // A nested repository's own trailing "/" stays in its name
+    const slash = path.slice(0, -1).lastIndexOf("/");
     return slash >= 0 ? { name: path.slice(slash + 1), dir: path.slice(0, slash) } : { name: path, dir: "" };
   }
 
@@ -205,6 +214,8 @@
       return true;
     } catch (e) {
       toast(errorText(e), "error");
+      // It may have done a part (staged some files): the next commit must not go by the old list
+      void loadFiles(true, true);
       return false;
     } finally {
       busyOp = null;
@@ -244,8 +255,12 @@
         // not as last listed. Conflicted files stay out (git then refuses to commit).
         if (!stagedFiles.length) {
           const now = await api.gitChangedFiles(root, distro, null);
-          const paths = now.files.filter((f) => f.kind !== "conflict").map((f) => f.path);
-          if (paths.length) await api.gitStage(root, distro, paths);
+          // Staged elsewhere meanwhile (a terminal, an agent): that is what gets committed
+          if (!now.files.some((f) => f.staged)) {
+            if (now.truncated) throw t("git.truncated", { shown: now.files.length });
+            const paths = stageable(now.files).map((f) => f.path);
+            if (paths.length) await api.gitStage(root, distro, paths);
+          }
         }
         await api.gitCommit(root, distro, msg);
         commitMsg = "";
@@ -453,7 +468,7 @@
                 {/if}
                 <span class="sr-only">{t(`git.kind.${f.kind}`)}</span>
               </button>
-              {#if !review && typeof api.gitStage === "function"}
+              {#if !review && !isNestedRepo(f) && typeof api.gitStage === "function"}
                 {@const armed = confirmDiscard === f.path}
                 <div
                   class="flex shrink-0 items-center transition-opacity {armed

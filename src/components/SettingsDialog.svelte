@@ -5,6 +5,7 @@
   import { version } from "../../package.json";
   import { api } from "../lib/api";
   import { app, syncTitle } from "../lib/app.svelte";
+  import { fold } from "../lib/fold";
   import { history } from "../lib/history.svelte";
   import { AVAILABLE, isRtl, locale, t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
@@ -122,28 +123,28 @@
       icon: "terminal",
       label: () => t("settings.terminal"),
       keywords: () =>
-        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.programTabTitle")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.terminalImages")} ${t("settings.unicodeGraphemes")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} ${t("settings.desktopCaptures")} ${t("settings.captureFolder")} ${t("settings.desktopIdleTimeout")} ${t("settings.desktopIdleAction")} ${t("settings.desktopScrollSpeed")} ${t("settings.desktopInvertScroll")} ${t("settings.desktopGpuVideo")} ${t("highlight.title")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit rdp vnc screenshot recording capture idle timeout scroll wheel touchpad invert reverse gpu h264 video`,
+        `${t("settings.terminal")} ${t("settings.fontSize")} ${t("settings.fontFamily")} ${t("settings.terminalScheme")} ${t("settings.scrollback")} ${t("settings.cursorStyle")} ${t("settings.cursorBlink")} ${t("settings.copyOnSelect")} ${t("settings.ctrlCopyPaste")} ${t("settingsTransfer.rightClickPaste")} ${t("settings.confirmMultilinePaste")} ${t("settings.programTabTitle")} ${t("settings.defaultShell")} ${t("settings.osc52Clipboard")} ${t("settings.lineHeight")} ${t("settings.bellStyle")} ${t("settings.screenReaderMode")} ${t("settings.terminalImages")} ${t("settings.unicodeGraphemes")} ${t("settings.macOptionIsMeta")} ${t("settings.sessionLogs")} ${t("settings.logFolder")} ${t("settings.logFormat")} ${t("settings.logTimestamps")} ${t("settings.desktopCaptures")} ${t("settings.captureFolder")} ${t("settings.desktopIdleTimeout")} ${t("settings.desktopIdleAction")} ${t("settings.desktopScrollSpeed")} ${t("settings.desktopInvertScroll")} ${t("settings.desktopGpuVideo")} ${t("highlight.title")} ${t("highlight.enable")} ${t("highlight.preview")} ${t("highlight.regex")} ${t("highlight.caseSensitive")} ${t("highlight.wholeWord")} ${t("highlight.notify")} keyword highlight regex font color scheme scrollback cursor paste shell wsl powershell bash osc52 clipboard line height bell screen reader accessibility option meta macos log logging audit rdp vnc screenshot recording capture idle timeout scroll wheel touchpad invert reverse gpu h264 video`,
     },
     {
       id: "files",
       icon: "folder",
       label: () => t("settings.catFiles"),
       keywords: () =>
-        `${t("settings.catFiles")} ${t("settings.files")} ${t("settings.externalEditor")} ${t("settings.remoteOpenWith")} ${t("settings.fileVersions")} ${t("settings.keepFileVersions")} ${t("settings.clearVersions")} ${t("settingsTransfer.title")} ${t("settingsTransfer.parallel")} ${t("settingsTransfer.limitDown")} ${t("settingsTransfer.limitUp")} ${t("settingsTransfer.overwriteDownload")} ${t("settingsTransfer.overwriteUpload")} ${t("settingsTransfer.confirmTransfer")} editor versions history undo transfer speed download upload overwrite`,
+        `${t("settings.catFiles")} ${t("settings.files")} ${t("settings.externalEditor")} ${t("settings.remoteOpenWith")} ${t("settings.fileVersions")} ${t("settings.keepFileVersions")} ${t("settings.clearVersions")} ${t("settingsTransfer.title")} ${t("settingsTransfer.parallel")} ${t("settingsTransfer.limitDown")} ${t("settingsTransfer.limitUp")} ${t("settingsTransfer.overwriteDownload")} ${t("settingsTransfer.overwriteUpload")} ${t("settingsTransfer.confirmTransfer")} ${t("settingsTransfer.preserveLinks")} editor versions history undo transfer speed download upload overwrite`,
     },
     {
       id: "security",
       icon: "shield",
       label: () => t("settings.catSecurity"),
       keywords: () =>
-        `${t("settings.catSecurity")} ${t("settings.security")} ${t("security.autoLock")} ${t("security.contentProtection")} ${t("security.khTitle")} ${t("security.changeTitle")} ${t("security.exportTitle")} ${t("security.importTitle")} ${t("security.resetTitle")} ${t("security.remember")} ${t("security.vaultLocation")} ${t("settings.clipboardHistory")} ${t("settings.clearClipboard")} vault password lock known hosts remember keychain keyring device sync folder location`,
+        `${t("settings.catSecurity")} ${t("settings.security")} ${t("security.autoLock")} ${t("security.contentProtection")} ${t("security.khTitle")} ${t("security.changeTitle")} ${t("security.exportTitle")} ${t("security.importTitle")} ${t("security.resetTitle")} ${t("security.remember")} ${t("security.vaultLocation")} ${t("security.dangerZone")} ${t("settings.clipboardHistory")} ${t("settings.clipboardHistoryKeep")} ${t("settings.clearClipboard")} vault password lock known hosts remember keychain keyring device sync folder location`,
     },
     {
       id: "shortcuts",
       icon: "zap",
       label: () => t("settings.shortcuts"),
       keywords: () =>
-        `${t("settings.shortcuts")} ${t("settings.shortcutCopyPaste")} ${t("settings.shortcutSearch")} ${SHORTCUT_IDS.map((id) => t(SHORTCUT_LABELS[id])).join(" ")} ${t("settings.shortcutsEditable")} keyboard keybindings hotkeys ctrl`,
+        `${t("settings.shortcuts")} ${t("settings.shortcutsTabs")} ${t("settings.shortcutsEditor")} ${t("settings.shortcutCopyPaste")} ${t("settings.shortcutSearch")} ${SHORTCUT_IDS.map((id) => t(SHORTCUT_LABELS[id])).join(" ")} ${t("settings.shortcutsEditable")} keyboard keybindings hotkeys ctrl`,
     },
     {
       id: "about",
@@ -173,7 +174,7 @@
   function searchHit(q: string): HTMLElement | null {
     if (!panel || !q) return null;
     const labels = panel.querySelectorAll<HTMLElement>("label, .label, h3, h4, [data-search]");
-    const hit = [...labels].find((el) => (el.dataset.search ?? el.textContent ?? "").toLowerCase().includes(q));
+    const hit = [...labels].find((el) => fold(el.dataset.search ?? el.textContent ?? "").includes(q));
     if (!hit) return null;
     const linked = hit instanceof HTMLLabelElement && hit.htmlFor ? document.getElementById(hit.htmlFor) : null;
     return (
@@ -192,10 +193,10 @@
 
   // Jumps to and highlights the matching setting, not only the category
   $effect(() => {
-    const q = filter.trim().toLowerCase();
+    const q = fold(filter.trim());
     void active;
     void tick().then(() => {
-      if (q !== filter.trim().toLowerCase()) return;
+      if (q !== fold(filter.trim())) return;
       panel?.querySelectorAll(".search-hit").forEach((el) => el.classList.remove("search-hit"));
       const row = searchHit(q);
       row?.classList.add("search-hit");
@@ -240,8 +241,8 @@
   }
 
   const visibleCategories = $derived.by(() => {
-    const q = filter.trim().toLowerCase();
-    return q ? CATEGORIES.filter((c) => c.keywords().toLowerCase().includes(q)) : CATEGORIES;
+    const q = fold(filter.trim());
+    return q ? CATEGORIES.filter((c) => fold(c.keywords()).includes(q)) : CATEGORIES;
   });
 
   $effect(() => {
@@ -359,6 +360,14 @@
   let conflict = $state("");
   /** Alt+letter/digit/punctuation is also a shell key (readline Alt+B/F/.): allowed, with a warning */
   let altWarning = $state("");
+
+  function resetShortcut(id: ShortcutId): void {
+    const keys = SHORTCUTS[id];
+    const other = keys && SHORTCUT_IDS.find((x) => x !== id && shortcut(x) === keys);
+    altWarning = "";
+    conflict = other ? t("settings.shortcutConflict", { keys: keyLabel(keys), action: t(SHORTCUT_LABELS[other]) }) : "";
+    if (!other) delete settings.shortcuts[id];
+  }
 
   function recordKey(e: KeyboardEvent, id: ShortcutId): void {
     if (recording !== id) return;
@@ -582,7 +591,7 @@
                 }}
               />
             </div>
-            <div class="flex items-start justify-between gap-4 transition-opacity {autostart ? '' : 'opacity-60'}">
+            <div class="flex items-start justify-between gap-4 transition-opacity {autostart && settings.closeToTray ? '' : 'opacity-60'}">
               <div>
                 <label class="text-sm text-fg" for="st-start-minimized">{t("settings.startMinimized")}</label>
                 <p id="st-start-minimized-help" class="help">{t("settings.startMinimizedHelp")}</p>
@@ -593,7 +602,7 @@
                 class="switch mt-0.5"
                 role="switch"
                 aria-describedby="st-start-minimized-help"
-                disabled={!autostart}
+                disabled={!autostart || !settings.closeToTray}
                 bind:checked={settings.startMinimized}
               />
             </div>
@@ -640,7 +649,7 @@
 
           <section class="space-y-3 pt-5" aria-labelledby="st-h-backup">
             <h3 id="st-h-backup" class="text-sm font-semibold text-fg-strong">{t("settings.backup")}</h3>
-            <p class="help">{t("settings.backupHelp")}</p>
+            <p class="help">{t("settings.backupHelp")} {t("settings.importKeepsHelp")}</p>
             <div class="flex flex-wrap gap-2">
               <button type="button" class="btn btn-sm" onclick={exportToFile}>
                 <Icon name="download" size={13} />{t("settings.exportSettings")}
@@ -1275,7 +1284,7 @@
                         class="btn-icon size-6"
                         aria-label="{t('settings.shortcutReset')}: {t(SHORTCUT_LABELS[id])}"
                         title={keyHint(t("settings.shortcutReset"), SHORTCUTS[id])}
-                        onclick={() => delete settings.shortcuts[id]}
+                        onclick={() => resetShortcut(id)}
                       >
                         <Icon name="refresh" size={12} />
                       </button>

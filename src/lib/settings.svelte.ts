@@ -124,6 +124,7 @@ export const FIXED_KEYS = {
   search: ["Ctrl+Shift+F"],
   switchTab: "123456789".split("").flatMap((d) => [`Ctrl+${d}`, `Ctrl+Alt+${d}`]),
   focusPane: ["Up", "Down", "Left", "Right"].map((d) => `Ctrl+Alt+Arrow${d}`),
+  pinnedProject: "123456789".split("").map((d) => `Alt+${d}`),
 };
 /** Assigning one of these counts as a conflict */
 export const FIXED_SHORTCUTS = Object.values(FIXED_KEYS).flat();
@@ -328,9 +329,9 @@ export interface Settings {
   macOptionIsMeta: boolean;
   /** Terminal line height (1.0–2.0) */
   lineHeight: number;
-  /** xterm.js screen reader mode */
   unicodeGraphemes: boolean;
   terminalImages: boolean;
+  /** xterm.js screen reader mode */
   screenReaderMode: boolean;
   /** Terminal bell notification: off / visual / audible */
   bellStyle: BellStyle;
@@ -585,14 +586,19 @@ const KEPT_ON_IMPORT = [
   "checkUpdates",
 ] as const;
 
-/** An imported file keeps the sensitive settings and may only make screen protection and auto-lock stricter */
+/** An imported file keeps the sensitive settings and may only make screen protection, the locks and the paste question stricter */
 export function guardImport(current: Settings, next: Settings): Settings {
   const kept = Object.fromEntries(KEPT_ON_IMPORT.map((k) => [k, current[k]]));
-  const out: Settings = { ...next, ...kept, contentProtection: current.contentProtection || next.contentProtection };
   // 0 = never locks (least strict); otherwise the shorter time wins
-  const [a, b] = [current.autoLockMinutes, next.autoLockMinutes];
-  out.autoLockMinutes = a === 0 ? b : b === 0 ? a : Math.min(a, b);
-  return out;
+  const stricter = (a: number, b: number) => (a === 0 ? b : b === 0 ? a : Math.min(a, b));
+  return {
+    ...next,
+    ...kept,
+    contentProtection: current.contentProtection || next.contentProtection,
+    confirmMultilinePaste: current.confirmMultilinePaste || next.confirmMultilinePaste,
+    autoLockMinutes: stricter(current.autoLockMinutes, next.autoLockMinutes),
+    desktopIdleTimeoutMin: stricter(current.desktopIdleTimeoutMin, next.desktopIdleTimeoutMin),
+  };
 }
 
 /**
@@ -624,28 +630,20 @@ export const ui = $state({ dark: false });
 
 const media = matchMedia("(prefers-color-scheme: dark)");
 
-let themeTimer: ReturnType<typeof setTimeout> | undefined;
-
-function applyTheme(animate = false): void {
+function applyTheme(): void {
   const dark = settings.theme === "system" ? media.matches : settings.theme === "dark";
-  if (dark === ui.dark && document.documentElement.classList.contains("dark") === dark) return;
-  const commit = () => {
-    ui.dark = dark;
-    document.documentElement.classList.toggle("dark", dark);
-  };
-  if (!animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    commit();
-    return;
-  }
-  // View Transitions değil: WebKitGTK 2.54 DMABUF kapalıyken (NVIDIA, VM) startViewTransition'da web sürecini çökertir.
   const root = document.documentElement;
-  root.classList.add("theme-transition");
-  commit();
-  clearTimeout(themeTimer);
-  themeTimer = setTimeout(() => root.classList.remove("theme-transition"), 240);
+  if (dark === ui.dark && root.classList.contains("dark") === dark) return;
+  // Switches in one frame. Fading every element restarts inherited color transitions at each nesting level (freezes,
+  // late colors), and View Transitions crash WebKitGTK 2.54 without DMABUF (NVIDIA, VM).
+  root.classList.add("theme-switching");
+  ui.dark = dark;
+  root.classList.toggle("dark", dark);
+  void root.offsetWidth; // flushes the new colors while transitions are off
+  root.classList.remove("theme-switching");
 }
 
-media.addEventListener("change", () => applyTheme(true));
+media.addEventListener("change", applyTheme);
 
 // Another window (moved tabs) changed the settings: theme, language and the rest follow. The value written back is the
 // same parsed record, so the windows settle instead of echoing each other.
@@ -665,7 +663,7 @@ $effect.root(() => {
   });
   $effect(() => {
     void settings.theme;
-    untrack(() => applyTheme(true));
+    untrack(applyTheme);
   });
 });
 

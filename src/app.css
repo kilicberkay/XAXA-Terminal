@@ -191,7 +191,7 @@
     --wash: color-mix(in oklab, var(--color-white) 6%, transparent);
     --wash-2: color-mix(in oklab, var(--color-white) 12%, transparent);
     --danger-soft: color-mix(in oklab, #ef4444 15%, transparent);
-    --accent-soft: color-mix(in oklab, var(--color-primary-500) 14%, transparent);
+    --accent-soft: color-mix(in oklab, var(--color-primary-500) 10%, transparent);
     --line-strong: color-mix(in oklab, var(--color-white) 20%, transparent);
     --page: var(--color-zinc-950);
     --warn-fg: var(--warning);
@@ -846,16 +846,12 @@
   }
 }
 
-html.theme-transition,
-html.theme-transition *,
-html.theme-transition *::before,
-html.theme-transition *::after {
-  transition:
-    background-color 200ms var(--ease-smooth),
-    color 200ms var(--ease-smooth),
-    border-color 200ms var(--ease-smooth),
-    fill 200ms var(--ease-smooth),
-    stroke 200ms var(--ease-smooth) !important;
+/* On only while the theme class flips (applyTheme): components' own color transitions must not lag behind */
+html.theme-switching,
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

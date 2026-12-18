@@ -120,7 +120,7 @@ describe("DesktopMonitorWindow", () => {
     ]);
   });
 
-  it("kaynağı pencere alanı dışında kalan kopyada yalnız bu pencereyi yeniden boyatır", async () => {
+  it("repaints only this window for a copy whose source lies outside its area", async () => {
     let channelId = -1;
     const m = mockApi({
       rdp_add_mirror: (args) => {
@@ -132,9 +132,9 @@ describe("DesktopMonitorWindow", () => {
     render(DesktopMonitorWindow, { connId: "rdp-1", idx: 1, ox: 1920, oy: 0, vw: 1280, vh: 720 });
     const mirrorId = m.argsOf("rdp_add_mirror")[0].mirrorId;
 
-    // Kaynak alanın içinde: yeniden boyama gerekmez
+    // Source inside the area: no repaint needed
     internals().runCallback(channelId, { index: 0, message: makeCopyRectFrame(2000, 10, 50, 40, 2100, 300).buffer });
-    // Kaynak birincil monitörde (alan dışında): iki kopya tek isteğe toplanır
+    // Source on the primary monitor (outside the area): two copies are merged into one request
     internals().runCallback(channelId, { index: 1, message: makeCopyRectFrame(1950, 10, 50, 40, 100, 300).buffer });
     internals().runCallback(channelId, { index: 2, message: makeCopyRectFrame(1950, 60, 50, 40, 100, 400).buffer });
     await waitFor(() => {
@@ -306,7 +306,7 @@ describe("DesktopMonitorWindow", () => {
     }
   });
 
-  it("ikincil ekran kasa kilidinde görüntüyü kapatır", async () => {
+  it("a secondary screen closes its image when the vault locks", async () => {
     mockApi();
     const { container } = render(DesktopMonitorWindow, { connId: "r", idx: 1, ox: 0, oy: 0, vw: 800, vh: 600 });
     await emit("vault-locked");
@@ -314,7 +314,7 @@ describe("DesktopMonitorWindow", () => {
     expect(container.querySelector("canvas")?.hidden).toBe(true);
   });
 
-  it("ikincil pencere ana pencerenin Unicode, izleme ve yakalama kiplerini uygular", async () => {
+  it("a secondary window follows the Unicode, view-only and capture modes of the main window", async () => {
     const m = mockApi();
     const input = { keyboardGrab: false, unicodeInput: true, viewOnly: false };
     const { container } = render(DesktopMonitorWindow, { connId: "r", idx: 1, ox: 0, oy: 0, vw: 800, vh: 600, input });
@@ -329,7 +329,36 @@ describe("DesktopMonitorWindow", () => {
     expect(m.argsOf("rdp_key")).toEqual([]);
   });
 
-  it("F11 ekranları kapatır, Ctrl+Alt+Home yalnız klavyeyi bırakır", async () => {
+  it("syncs the local clipboard and the lock keys like the main window, but not in view only", async () => {
+    const m = mockApi({
+      rdp_add_mirror: () => undefined,
+      rdp_remove_mirror: () => undefined,
+      rdp_key: () => undefined,
+      rdp_sync_locks: () => undefined,
+      rdp_sync_os_clipboard: () => true,
+    });
+    const props = { connId: "rdp-9", idx: 1, ox: 0, oy: 0, vw: 1280, vh: 720 };
+    const { container, unmount } = render(DesktopMonitorWindow, props);
+    const canvas = container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement;
+    await fireEvent.focus(canvas);
+    const onFocus = m.argsOf("rdp_sync_os_clipboard").length;
+    expect(onFocus).toBeGreaterThan(0);
+    await fireEvent.keyDown(canvas, { key: "Control", code: "ControlLeft", ctrlKey: true, modifierCapsLock: true });
+    await fireEvent.keyDown(canvas, { key: "a", code: "KeyA", ctrlKey: true });
+    expect(m.argsOf("rdp_sync_os_clipboard")).toHaveLength(onFocus + 1);
+    expect(m.argsOf("rdp_sync_locks")).toEqual([{ connId: "rdp-9", scrollLock: false, numLock: false, capsLock: true }]);
+    unmount();
+
+    m.calls.length = 0;
+    const viewer = render(DesktopMonitorWindow, { ...props, input: { keyboardGrab: true, unicodeInput: false, viewOnly: true } });
+    const viewCanvas = viewer.container.querySelector("canvas") as HTMLCanvasElement;
+    await fireEvent.focus(viewCanvas);
+    await fireEvent.keyDown(viewCanvas, { key: "Control", code: "ControlLeft", ctrlKey: true });
+    expect(m.argsOf("rdp_sync_os_clipboard")).toEqual([]);
+    expect(m.argsOf("rdp_sync_locks")).toEqual([]);
+  });
+
+  it("F11 closes the screens, Ctrl+Alt+Home only releases the keyboard", async () => {
     const m = mockApi({
       rdp_add_mirror: () => undefined,
       rdp_remove_mirror: () => undefined,
@@ -361,7 +390,7 @@ describe("DesktopMonitorWindow", () => {
     expect(m.argsOf("desktop_close_monitor_windows")).toEqual([{ connId: "rdp-9" }]);
     expect(closeSpy).toHaveBeenCalledTimes(1);
 
-    // Ctrl+Alt+Home uzak oturuma gitmeden odağı araç çubuğuna taşır.
+    // Ctrl+Alt+Home moves the focus to the toolbar without reaching the remote session.
     await fireEvent.keyDown(canvas, { key: "Home", code: "Home", ctrlKey: true, altKey: true });
     expect(m.argsOf("desktop_close_monitor_windows")).toEqual([{ connId: "rdp-9" }]);
     expect(closeSpy).toHaveBeenCalledTimes(1);

@@ -3,7 +3,7 @@ import { DesktopCanvasRenderer, FrameTiming, orderedFrames, scaleForPixelRatio }
 
 import { decodeVncFrame, mapSlicePoint, rdpWheelEvents, WheelAccumulator, yuvPlanesToRgba } from "./vncKeys";
 
-it("YUV420 ve YUV444 için aynı boyuttaki RGBA belleğini yeniden kullanır", () => {
+it("reuses the RGBA buffer of the same size for YUV420 and YUV444", () => {
   const y = Uint8Array.of(0, 64, 128, 255);
   const neutral = Uint8Array.of(128);
   const first = yuvPlanesToRgba(2, 2, y, neutral, neutral, 1, 1);
@@ -14,7 +14,7 @@ it("YUV420 ve YUV444 için aynı boyuttaki RGBA belleğini yeniden kullanır", (
   expect(yuvPlanesToRgba(1, 1, y, neutral, neutral, 1, 1, first)).toHaveLength(4);
 });
 
-it("eksik renk örneği olan tek genişlikli YUV420 karosunu reddeder", () => {
+it("rejects an odd-width YUV420 tile with missing chroma samples", () => {
   const packet = new Uint8Array(17);
   packet.set([6, 0, 0, 0, 0, 3, 0, 2, 0]);
   expect(decodeVncFrame(packet)).toBeNull();
@@ -202,7 +202,7 @@ describe("DesktopCanvasRenderer", () => {
   }
 
   describe("WebGL2 mode", () => {
-    it("ilk görüntü JPEG olduğunda dokuyu tuval boyutuyla kurar", () => {
+    it("creates the texture at canvas size when the first image is a JPEG", () => {
       const gl = createMockWebGL2();
       const { canvas } = createMockCanvas(gl);
       canvas.width = 1024;
@@ -278,7 +278,7 @@ describe("DesktopCanvasRenderer", () => {
       expect(gl.pixelStorei).toHaveBeenCalledWith(gl.UNPACK_ALIGNMENT, 1);
     });
 
-    it("gizli sekmeyi çizmez ve görünür olduğunda tek kare sayar", () => {
+    it("does not draw a hidden tab and counts one frame once visible", () => {
       const gl = createMockWebGL2();
       const { canvas } = createMockCanvas(gl);
       const renderer = new DesktopCanvasRenderer(canvas);
@@ -493,7 +493,7 @@ describe("DesktopCanvasRenderer", () => {
       expect(gl.texSubImage2D).not.toHaveBeenCalled();
     });
 
-    it("WebGL bağlamı 2D kullanımını engelliyorsa yeni tuval ister", () => {
+    it("asks for a new canvas when the WebGL context blocks 2D use", () => {
       const gl = createMockWebGL2({ compileOk: false });
       const locked = new DesktopCanvasRenderer(createMockCanvas(gl).canvas);
       expect(locked.needsFreshCanvas).toBe(true);
@@ -564,7 +564,7 @@ describe("DesktopCanvasRenderer", () => {
 });
 
 describe("orderedFrames", () => {
-  it("işlenen, bekleyen ve kuyruktan düşen iletileri ayrı sayar", () => {
+  it("counts handled, waiting and dropped messages separately", () => {
     const receive = orderedFrames(vi.fn(), () => new Promise(() => {}), vi.fn(), 2);
     receive(new Uint8Array([1]));
     receive(new Uint8Array([8]));
@@ -574,7 +574,7 @@ describe("orderedFrames", () => {
     expect(receive.stats()).toEqual({ received: 4, applied: 2, dropped: 2, pending: 0, bytes: 0 });
   });
 
-  it("eski oturumdan kalan bitmapleri çizmeden kapatır ve çözme sayısını sınırlar", async () => {
+  it("closes bitmaps of an old session without drawing them and limits the number of decodes", async () => {
     const draw = Object.assign(vi.fn(), { close: vi.fn() });
     const decode = vi.fn(async () => draw);
     const receive = orderedFrames(vi.fn(), decode);
@@ -585,12 +585,12 @@ describe("orderedFrames", () => {
     expect(draw).not.toHaveBeenCalled();
   });
 
-  it("çizim ve çözümleme hatalarından sonra akış devam eder", async () => {
+  it("the stream continues after draw and decode errors", async () => {
     const recover = vi.fn();
     const apply = vi.fn();
     const receive = orderedFrames(apply, async d => {
-      if (d[1] === 1) throw new Error("çözme");
-      return () => { throw new Error("çizim"); };
+      if (d[1] === 1) throw new Error("decode");
+      return () => { throw new Error("draw"); };
     }, recover);
     receive(Uint8Array.of(8, 1));
     receive(Uint8Array.of(8, 2));
@@ -599,7 +599,7 @@ describe("orderedFrames", () => {
     expect(recover).toHaveBeenCalledTimes(2);
   });
 
-  it("bekleyen pikseller bayt sınırını aşınca boyutu korur", () => {
+  it("keeps the resize when waiting pixels exceed the byte limit", () => {
     const apply = vi.fn();
     const recover = vi.fn();
     const receive = orderedFrames(apply, () => new Promise(() => {}), recover, 256, 8);
@@ -610,7 +610,7 @@ describe("orderedFrames", () => {
     expect(apply).toHaveBeenCalledWith(Uint8Array.of(3, 1));
   });
 
-  it("JPEG çözülürken sonraki kareleri bekletir ve sırayı korur", async () => {
+  it("holds later frames while a JPEG decodes and keeps the order", async () => {
     const applied: string[] = [];
     const resolvers: Array<() => void> = [];
     const receive = orderedFrames(
@@ -620,13 +620,13 @@ describe("orderedFrames", () => {
           ? new Promise<() => void>((res) => resolvers.push(() => res(() => applied.push(`j${d[1]}`))))
           : null,
     );
-    receive(Uint8Array.of(1, 1)); // kuyruk boşken doğrudan
+    receive(Uint8Array.of(1, 1)); // directly while the queue is empty
     expect(applied).toEqual(["f1"]);
     receive(Uint8Array.of(8, 2));
     receive(Uint8Array.of(8, 3));
     receive(Uint8Array.of(1, 4));
     expect(applied).toEqual(["f1"]);
-    // İkinci JPEG önce çözülse de birinciden önce çizilmez
+    // The second JPEG is not drawn before the first even if it decodes first
     resolvers[1]();
     await Promise.resolve();
     expect(applied).toEqual(["f1"]);
@@ -636,7 +636,7 @@ describe("orderedFrames", () => {
     expect(applied.at(-1)).toBe("f5");
   });
 
-  it("çözülemeyen JPEG sırayı kilitlemez", async () => {
+  it("an undecodable JPEG does not block the queue", async () => {
     const applied: number[] = [];
     const receive = orderedFrames(
       (d) => applied.push(d[1]),
@@ -647,7 +647,7 @@ describe("orderedFrames", () => {
     await vi.waitFor(() => expect(applied).toEqual([2]));
   });
 
-  it("çözme geride kalınca bekleyen pikselleri atar, boyut karesini tutar ve yenileme ister", async () => {
+  it("drops waiting pixels when decoding falls behind, keeps the resize frame and requests a refresh", async () => {
     const applied: string[] = [];
     const overflow = vi.fn();
     let release!: () => void;
@@ -670,7 +670,7 @@ describe("orderedFrames", () => {
     expect(applied).toEqual(["f3:2", "f1:4"]);
   });
 
-  it("op=8 JPEG karesini çözer", () => {
+  it("decodes an op=8 JPEG frame", () => {
     const f = decodeVncFrame(Uint8Array.of(8, 1, 0, 2, 0, 3, 0, 4, 0, 0xff, 0xd8));
     expect(f).toEqual({ op: 8, x: 1, y: 2, w: 3, h: 4, jpeg: Uint8Array.of(0xff, 0xd8) });
     expect(decodeVncFrame(Uint8Array.of(8, 1, 0, 2, 0, 3, 0, 4, 0))).toBeNull();
@@ -711,21 +711,21 @@ describe("orderedFrames", () => {
 
 describe("scaleForPixelRatio", () => {
   const opts = [100, 125, 150, 175, 200];
-  it("ölçeği monitör oranıyla birlikte değiştirir ve en yakın seçeneğe yuvarlar", () => {
+  it("changes the scale with the monitor ratio and rounds to the nearest option", () => {
     expect(scaleForPixelRatio(100, 1, 2, opts)).toBe(200);
     expect(scaleForPixelRatio(200, 2, 1, opts)).toBe(100);
     expect(scaleForPixelRatio(150, 1, 1.25, opts)).toBe(175);
     expect(scaleForPixelRatio(125, 1.25, 1, opts)).toBe(100);
     expect(scaleForPixelRatio(100, 1, 3, opts)).toBe(200);
   });
-  it("geçersiz oranda ölçeği korur", () => {
+  it("keeps the scale for an invalid ratio", () => {
     expect(scaleForPixelRatio(125, 0, 2, opts)).toBe(125);
     expect(scaleForPixelRatio(125, 1, Number.NaN, opts)).toBe(125);
   });
 });
 
 describe("FrameTiming", () => {
-  it("son 256 ölçümün yüzdeliklerini verir ve oturum bitince siler", () => {
+  it("reports percentiles of the last 256 samples and clears them when the session ends", () => {
     const t = new FrameTiming();
     for (let i = 1; i <= 300; i++) {
       t.input(i * 500);
@@ -736,7 +736,7 @@ describe("FrameTiming", () => {
     expect(t.percentiles()).toEqual([]);
   });
 
-  it("düzenli karelerde titreşim sıfır kalır, düzensizde artar", () => {
+  it("jitter stays zero for even frames and grows for uneven ones", () => {
     const t = new FrameTiming();
     for (let i = 0; i < 10; i += 1) t.frame(1000 + i * 16);
     expect(t.jitterMs).toBe(0);
@@ -744,13 +744,13 @@ describe("FrameTiming", () => {
     expect(t.jitterMs).toBeCloseTo(32 / 16);
   });
 
-  it("girdiden sonraki ilk kareye kadar geçen süreyi ölçer", () => {
+  it("measures the time from an input to the next frame", () => {
     const t = new FrameTiming();
     t.input(100);
-    t.input(120); // bekleyen girdi varken yenisi süreyi sıfırlamaz
+    t.input(120); // a new input does not reset the time while one is pending
     t.frame(140);
     expect(t.latencyMs).toBe(40);
-    t.frame(200); // girdisiz kare gecikmeyi değiştirmez
+    t.frame(200); // a frame without input does not change the latency
     expect(t.latencyMs).toBe(40);
     t.input(300);
     t.frame(380);
@@ -763,11 +763,11 @@ describe("FrameTiming", () => {
 describe("tekerlek birikimi", () => {
   const ev = (deltaY: number, deltaX = 0, deltaMode = 0) => ({ deltaY, deltaX, deltaMode }) as WheelEvent;
 
-  it("fare çentiği bir çentik, dokunmatik yüzey kırıntıları birikerek gider", () => {
+  it("a mouse notch is one notch, touchpad fragments add up", () => {
     const acc = new WheelAccumulator();
     expect(rdpWheelEvents(acc, ev(-100), 1)).toEqual([[120, 0]]);
-    expect(rdpWheelEvents(acc, ev(53), 1)).toEqual([[-120, 0]]); // WebKit çentiği
-    // 4 px'lik kırıntılar: çeyrek çentik (25 px) yedinci olayda dolar ve 30 birim gönderilir
+    expect(rdpWheelEvents(acc, ev(53), 1)).toEqual([[-120, 0]]); // WebKit notch
+    // 4 px fragments: a quarter notch (25 px) fills up on the seventh event and sends 30 units
     const sent = [1, 2, 3, 4, 5, 6, 7].flatMap(() => rdpWheelEvents(acc, ev(4), 1));
     expect(sent).toEqual([[-30, 0]]);
   });
@@ -778,9 +778,9 @@ describe("tekerlek birikimi", () => {
     expect(rdpWheelEvents(acc, ev(0, 100), -1)).toEqual([[0, -120]]);
   });
 
-  it("satır kipini, hızı ve en fazla 240 birimi uygular", () => {
+  it("applies line mode, speed and the limit of 240 units", () => {
     const acc = new WheelAccumulator();
-    expect(rdpWheelEvents(acc, ev(3, 0, 1), 1)).toEqual([[-120, 0]]); // 3 satır = 57 px: fare çentiği sayılır
+    expect(rdpWheelEvents(acc, ev(3, 0, 1), 1)).toEqual([[-120, 0]]); // 3 lines = 57 px: counts as a mouse notch
     expect(rdpWheelEvents(acc, ev(-100), 3)).toEqual([[240, 0], [120, 0]]);
     expect(rdpWheelEvents(acc, ev(0, 100), 0.5)).toEqual([[0, 60]]);
   });
@@ -793,7 +793,7 @@ describe("tekerlek birikimi", () => {
     expect(out.reduce((sum, [, vx]) => sum + vx, 0)).toBe(-960);
   });
 
-  it("VNC tam tık sayar ve yön değişince artığı atar", () => {
+  it("VNC counts whole clicks and drops the remainder when the direction changes", () => {
     const acc = new WheelAccumulator();
     expect(acc.take(0, 60, 0, 1, 1)).toEqual({ x: 0, y: 1 });
     expect(acc.take(0, 10, 0, 1, 1)).toEqual({ x: 0, y: 0 });

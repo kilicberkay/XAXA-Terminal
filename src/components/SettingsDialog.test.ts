@@ -51,7 +51,7 @@ beforeEach(() => {
 afterEach(() => clearMocks());
 
 describe("SettingsDialog", () => {
-  it("sekme geri yükleme kapalıyken çıktı seçeneği devre dışı kalır", async () => {
+  it("the output option is disabled while tab restore is off", async () => {
     settings.restoreTabs = false;
     render(SettingsDialog);
     expect(sw("Restore previous terminal output").disabled).toBe(true);
@@ -128,6 +128,8 @@ describe("SettingsDialog", () => {
     ["Security & Vault", "Screen capture protection", "contentProtection"],
     ["Security & Vault", "Keep clipboard history", "clipboardHistory"],
   ] as const)("switch '%s' → '%s' shows the initial value and toggles it (%s)", async (cat, name, key) => {
+    // Linux (jsdom) has no capture protection: its switch stays off there
+    const platform = key === "contentProtection" ? vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32") : null;
     for (const start of [true, false]) {
       settings[key] = start;
       const { unmount } = render(SettingsDialog);
@@ -138,6 +140,7 @@ describe("SettingsDialog", () => {
       expect(sw(name).checked).toBe(!start);
       unmount();
     }
+    platform?.mockRestore();
   });
 
   it("desktop notifications link to keyword highlighting under Terminal and focus its switch", async () => {
@@ -385,6 +388,15 @@ describe("SettingsDialog", () => {
     expect(sw("Timestamp each line")).toMatchObject({ checked: true, disabled: false });
   });
 
+  it("start minimized needs the tray icon: off and disabled without Close to tray", async () => {
+    mockApi({ "plugin:autostart|is_enabled": () => true });
+    render(SettingsDialog);
+    await flush();
+    expect(sw("Start minimized to tray").disabled).toBe(false);
+    await fireEvent.click(sw("Close to system tray"));
+    expect(sw("Start minimized to tray").disabled).toBe(true);
+  });
+
   it("General: tray, start minimized and notification switches update the settings", async () => {
     render(SettingsDialog);
     const keys = [
@@ -539,6 +551,66 @@ describe("SettingsDialog", () => {
     await fireEvent.keyDown(rec, { key: "Escape" });
     expect(screen.getByRole("button", { name: "Toggle multi-exec Off" })).toBeTruthy();
     settings.shortcuts = {};
+  });
+
+  it("resetting one shortcut does not take keys another action uses now", async () => {
+    settings.shortcuts = { newTab: "Ctrl+Shift+J", splitPane: "Ctrl+Shift+T" };
+    render(SettingsDialog);
+    await openCat("Shortcuts");
+    const reset = screen.getByRole("button", { name: "Reset to default: New local terminal tab" });
+    await fireEvent.click(reset);
+    expect(settings.shortcuts.newTab).toBe("Ctrl+Shift+J");
+    expect(screen.getByRole("alert").textContent).toContain("Ctrl+Shift+T is already used");
+    delete settings.shortcuts.splitPane;
+    await fireEvent.click(reset);
+    expect(settings.shortcuts).toEqual({});
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("the pinned project keys (Alt+1..9) cannot be taken by another action", async () => {
+    settings.shortcuts = {};
+    render(SettingsDialog);
+    await openCat("Shortcuts");
+    const rec = screen.getByRole("button", { name: "New local terminal tab Ctrl+Shift+T" });
+    await fireEvent.click(rec);
+    await fireEvent.keyDown(rec, { key: "3", code: "Digit3", altKey: true });
+    expect(settings.shortcuts).toEqual({});
+    expect(screen.getByRole("alert").textContent).toContain("Alt+3 is already used: built-in shortcut");
+  });
+
+  it("every label on screen is found by the settings search", async () => {
+    settings.highlightRules = [{ id: "r1", pattern: "error", regex: false, caseSensitive: false, wholeWord: true, color: "red", enabled: true, notify: false, slow: false }];
+    render(SettingsDialog);
+    await flush();
+    const missed: string[] = [];
+    for (const tab of screen.getAllByRole("tab").map((x) => x.textContent!.trim())) {
+      await openCat(tab);
+      const labels = [...screen.getByRole("tabpanel").querySelectorAll<HTMLElement>("label, .label, h3, h4, [data-search]")]
+        .map((el) => (el.dataset.search ?? el.textContent ?? "").trim())
+        .filter(Boolean);
+      const search = screen.getByRole("searchbox", { name: "Search settings" });
+      for (const label of new Set(labels)) {
+        await fireEvent.input(search, { target: { value: label } });
+        if (!screen.queryByRole("tab", { name: tab })) missed.push(`${tab}: ${label}`);
+      }
+      await fireEvent.input(search, { target: { value: "" } });
+    }
+    expect(missed).toEqual([]);
+  });
+
+  it("settings search finds a Turkish label that starts with a dotted capital İ", async () => {
+    settings.language = "tr";
+    await loadLocale("tr");
+    render(SettingsDialog);
+    await tick();
+    await fireEvent.input(screen.getByRole("searchbox"), { target: { value: "imleç" } });
+    expect(screen.getAllByRole("tab").map((x) => x.textContent?.trim())).toEqual(["Terminal"]);
+    expect(document.querySelector(".search-hit")).toBeTruthy();
+  });
+
+  it("the backup section says which settings an import leaves alone", () => {
+    render(SettingsDialog);
+    expect(screen.getByText(/An import keeps this computer's programs, folders/)).toBeTruthy();
   });
 
   it("Reset all clears the custom shortcuts with an Undo that brings them back", async () => {

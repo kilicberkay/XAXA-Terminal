@@ -217,7 +217,6 @@
   "profile.importRdpReview": "Этот файл .rdp задаёт шлюз, запускаемую программу, сеанс администратора или перенаправление устройств. Проверьте их перед сохранением.",
   "profile.rdpEngine": "Движок RDP",
   "profile.rdpEngineEmbedded": "Встроенная вкладка (Pure Rust)",
-  "profile.rdpEngineNative": "FreeRDP 3 (60 FPS H.264 / Несколько мониторов / Звук)",
   "profile.rdpAudio": "Перенаправлять удалённый звук",
   "profile.rdpMicrophone": "Перенаправлять микрофон",
   "profile.rdpSharedFolder": "Общая локальная папка",

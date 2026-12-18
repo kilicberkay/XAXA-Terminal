@@ -310,7 +310,8 @@ fn trash_command(paths: &[&Path]) -> std::process::Command {
     cmd
 }
 
-/// Copies a file or folder; never overwrites anything existing at the target. Inner symlinks are skipped.
+/// Copies a file or folder; never overwrites anything existing at the target. Inner symlinks and
+/// special files are skipped and reported once the rest is copied.
 #[cfg(test)]
 pub fn fs_copy(from: String, to: String) -> CmdResult<()> {
     copy_item(from, to, false)
@@ -328,7 +329,18 @@ fn copy_item(from: String, to: String, preserve: bool) -> CmdResult<()> {
         std::fs::metadata(src)
     }
     .map_err(|e| crate::err!("err.fs.read", error = e))?;
-    copy_tree(src, dst, &meta, preserve).map_err(|e| crate::err!("err.fs.write", error = e))
+    let mut skipped = Vec::new();
+    copy_tree(src, dst, &meta, preserve, &mut skipped)
+        .map_err(|e| crate::err!("err.fs.write", error = e))?;
+    if skipped.is_empty() {
+        Ok(())
+    } else {
+        Err(crate::sftp::skipped_err(
+            "err.sftp.skipped",
+            &skipped,
+            &[&from],
+        ))
+    }
 }
 
 /// `dst` (not created yet) is `src` or lies under it, also through symlinks or another letter case:
@@ -354,6 +366,16 @@ pub(crate) fn safe_link(target: &str) -> bool {
             .all(|part| part == "." || crate::sftp::safe_name(part))
 }
 
+/// Why a link was skipped: an unsafe target counts as "not transferred", like without `preserve`.
+pub(crate) fn link_err(e: std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::InvalidInput {
+        crate::sftp::SPECIAL_ENTRY.into()
+    } else {
+        crate::sftp::io_err(e)
+    }
+}
+
+/// Creates a symlink that stays inside its folder. One already there with the same target is left as it is.
 pub(crate) fn create_link(target: &str, dst: &Path) -> std::io::Result<()> {
     if !safe_link(target) {
         return Err(std::io::ErrorKind::InvalidInput.into());
@@ -371,12 +393,18 @@ pub(crate) fn create_link(target: &str, dst: &Path) -> std::io::Result<()> {
         }
     }
     #[cfg(unix)]
+    let native = target;
+    #[cfg(windows)]
+    let native = target.replace('/', "\\");
+    if std::fs::read_link(dst).is_ok_and(|t| t == Path::new(&native)) {
+        return Ok(());
+    }
+    #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(target, dst)
+        std::os::unix::fs::symlink(native, dst)
     }
     #[cfg(windows)]
     {
-        let native = target.replace('/', "\\");
         if resolved.is_dir() {
             std::os::windows::fs::symlink_dir(&native, dst)
         } else {
@@ -390,7 +418,9 @@ fn copy_tree(
     dst: &Path,
     meta: &std::fs::Metadata,
     preserve: bool,
+    skipped: &mut Vec<(String, String)>,
 ) -> std::io::Result<()> {
+    let name = || src.display().to_string();
     if preserve && meta.is_symlink() {
         let link = std::fs::read_link(src)?;
         let raw = link.to_str().ok_or(std::io::ErrorKind::InvalidInput)?;
@@ -399,24 +429,44 @@ fn copy_tree(
         } else {
             raw.to_string()
         };
-        return create_link(&target, dst);
-    }
-    if meta.is_dir() {
-        std::fs::create_dir(dst)?;
+        if let Err(e) = create_link(&target, dst) {
+            skipped.push((name(), link_err(e)));
+        }
+    } else if meta.is_dir() {
+        #[cfg(not(unix))]
+        let dir = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        let mut dir = std::fs::DirBuilder::new();
+        // Never wider than the source, writable until it is filled
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(
+            &mut dir,
+            std::os::unix::fs::MetadataExt::mode(meta) & 0o777 | 0o700,
+        );
+        dir.create(dst)?;
         for e in std::fs::read_dir(src)? {
             let e = e?;
             let m = e.metadata()?;
-            if preserve || !m.file_type().is_symlink() {
-                copy_tree(&e.path(), &dst.join(e.file_name()), &m, preserve)?;
-            }
+            copy_tree(&e.path(), &dst.join(e.file_name()), &m, preserve, skipped)?;
         }
+        #[cfg(unix)]
+        let _ = std::fs::set_permissions(dst, meta.permissions());
     } else if meta.is_file() {
         let mut out = std::fs::File::create_new(dst)?;
-        std::io::copy(&mut std::fs::File::open(src)?, &mut out)?;
-        out.set_permissions(meta.permissions())?;
+        let copied = std::fs::File::open(src)
+            .and_then(|mut src| std::io::copy(&mut src, &mut out))
+            .and_then(|_| out.set_permissions(meta.permissions()));
+        if let Err(e) = copied {
+            // Created here: a cut-off copy must not stay under the final name
+            drop(out);
+            let _ = std::fs::remove_file(dst);
+            return Err(e);
+        }
         if let Ok(t) = meta.modified() {
             let _ = out.set_modified(t);
         }
+    } else {
+        skipped.push((name(), crate::sftp::SPECIAL_ENTRY.into()));
     }
     Ok(())
 }
@@ -486,6 +536,28 @@ fn image_ext(data: &[u8]) -> Option<&'static str> {
     }
 }
 
+pub(crate) const PASTE_PREFIX: &str = "xaxa-paste-";
+
+/// Deletes pasted images older than a day from the temp folder: their upload was dropped, or the app closed before it
+/// ended.
+pub fn clean_pasted_images(dir: &Path) {
+    let old = |e: &std::fs::DirEntry| {
+        e.file_name().to_string_lossy().starts_with(PASTE_PREFIX)
+            && e.metadata().is_ok_and(|m| {
+                m.is_file()
+                    && m.modified()
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age > std::time::Duration::from_secs(24 * 60 * 60))
+            })
+    };
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if old(&entry) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// A pasted clipboard image as an owner-only temp file (random name), so it can go through the upload queue
 pub fn fs_write_temp_image(data: &[u8]) -> CmdResult<String> {
     use std::io::Write;
@@ -493,7 +565,7 @@ pub fn fs_write_temp_image(data: &[u8]) -> CmdResult<String> {
     if data.len() > PASTED_IMAGE_LIMIT {
         return Err("err.fs.tooBig".into());
     }
-    let path = std::env::temp_dir().join(format!("xaxa-paste-{}.{ext}", uuid::Uuid::new_v4()));
+    let path = std::env::temp_dir().join(format!("{PASTE_PREFIX}{}.{ext}", uuid::Uuid::new_v4()));
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -514,8 +586,9 @@ fn write_atomic(
     use std::io::Write;
     let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
     let dir = path.parent().ok_or_else(invalid)?;
-    let name = path.file_name().ok_or_else(invalid)?.to_string_lossy();
-    let tmp = dir.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
+    path.file_name().ok_or_else(invalid)?;
+    // Fixed length: the target's name may already be as long as a file name can be
+    let tmp = dir.join(format!(".xaxa-{}.tmp", uuid::Uuid::new_v4()));
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     // Create the staging file owner-only on Unix before writing bytes so edits to 0600 files (e.g. ~/.ssh/config, .env)
@@ -1344,4 +1417,95 @@ fn preserves_only_safe_links() {
         assert!(create_link(invalid, &dst.join("blocked")).is_err());
     }
     assert!(create_link("a", &dst.join("a")).is_err());
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn copy_reports_links_and_special_files_and_keeps_folder_modes() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("source");
+    let s = |p: &Path| p.display().to_string();
+    let private = src.join("private");
+    std::fs::create_dir_all(&private).unwrap();
+    std::fs::write(private.join("z.txt"), "z").unwrap();
+    std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
+    symlink("private/z.txt", src.join("inner")).unwrap();
+    symlink("/etc/hostname", src.join("outer")).unwrap();
+    let _socket = std::os::unix::net::UnixListener::bind(src.join("sock")).unwrap();
+    for (preserve, skipped) in [
+        (false, &["inner", "outer", "sock"][..]),
+        (true, &["outer", "sock"]),
+    ] {
+        let dst = d.path().join(format!("copy-{preserve}"));
+        let e = copy_item(s(&src), s(&dst), preserve).unwrap_err();
+        assert!(e.starts_with("err.sftp.skipped|"), "{e}");
+        assert!(
+            e.contains(&format!(r#""count":"{}""#, skipped.len())),
+            "{e}"
+        );
+        for name in skipped {
+            assert!(e.contains(name), "{e}");
+        }
+        assert_eq!(
+            std::fs::read_to_string(dst.join("private/z.txt")).unwrap(),
+            "z"
+        );
+        let mode = std::fs::metadata(dst.join("private"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
+        assert_eq!(std::fs::read_link(dst.join("inner")).is_ok(), preserve);
+    }
+}
+
+/// `/proc/self/mem` opens but its first read fails: the copy breaks off after the target was created.
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn a_failed_copy_leaves_no_target() {
+    let d = tempfile::tempdir().unwrap();
+    let dst = d.path().join("copy");
+    assert!(copy_item("/proc/self/mem".into(), dst.display().to_string(), false).is_err());
+    assert!(dst.symlink_metadata().is_err());
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn an_existing_link_with_the_same_target_is_kept() {
+    let d = tempfile::tempdir().unwrap();
+    let link = d.path().join("link");
+    for _ in 0..2 {
+        create_link("a", &link).unwrap();
+    }
+    assert!(create_link("b", &link).is_err());
+    assert_eq!(std::fs::read_link(&link).unwrap(), Path::new("a"));
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_file_with_the_longest_name_can_be_saved() {
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("n".repeat(255));
+    fs_write_text(file.display().to_string(), "text".into()).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "text");
+    assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
+}
+
+#[cfg(test)]
+#[test]
+fn only_old_pasted_images_are_removed() {
+    let d = tempfile::tempdir().unwrap();
+    let day = std::time::Duration::from_secs(24 * 60 * 60);
+    for (name, age) in [
+        ("xaxa-paste-old.png", day * 2),
+        ("xaxa-paste-new.png", day / 2),
+        ("other.png", day * 2),
+    ] {
+        let f = std::fs::File::create(d.path().join(name)).unwrap();
+        f.set_modified(std::time::SystemTime::now() - age).unwrap();
+    }
+    clean_pasted_images(d.path());
+    let left = |n: &str| d.path().join(n).exists();
+    assert!(!left("xaxa-paste-old.png") && left("xaxa-paste-new.png") && left("other.png"));
 }

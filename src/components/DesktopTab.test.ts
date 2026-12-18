@@ -7,6 +7,7 @@ import { DesktopAudioPlayer } from "../lib/desktopAudio";
 import { api } from "../lib/api";
 import { app, attachDesktopFrameSink, openRdp, openVnc, setRdpCapabilities, type Tab } from "../lib/app.svelte";
 import { decodeVncFrame, domButtonsToVncMask, keyEventToKeysym, mapCanvasPoint, XK_ALT_L, XK_CTRL_L, XK_DELETE, XK_SUPER_L } from "../lib/vncKeys";
+import { parseRdpFile } from "../lib/rdpFile";
 import DesktopTab from "./DesktopTab.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "./test-utils";
 
@@ -294,7 +295,7 @@ describe("DesktopTab", () => {
     expect(canvas.height).toBe(768);
   });
 
-  it("gizli sekmede piksel karelerini atlar ve öne gelince tam yenileme ister", async () => {
+  it("skips pixel frames in a hidden tab and requests a full refresh once shown", async () => {
     type Internals = { runCallback: (id: number, data: unknown) => void };
     const internals = () => (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
     let channelId = -1;
@@ -320,7 +321,7 @@ describe("DesktopTab", () => {
     await waitFor(() => expect(putImageData).toHaveBeenCalledOnce());
   });
 
-  it("Tight JPEG döşemesini çözüp sırayı bozmadan çizer", async () => {
+  it("decodes a Tight JPEG tile and draws it in order", async () => {
     type Internals = { runCallback: (id: number, data: unknown) => void };
     const internals = () => (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
     let channelId = -1;
@@ -346,7 +347,7 @@ describe("DesktopTab", () => {
       internals().runCallback(channelId, { index: 0, message: jpeg.buffer });
       internals().runCallback(channelId, { index: 1, message: makeRectFrame(5, 6, 1, 1, [10, 20, 30, 255]).buffer });
       await Promise.resolve();
-      // JPEG çözülene kadar sonraki dikdörtgen bekler
+      // The next rectangle waits until the JPEG is decoded
       expect(putImageData).not.toHaveBeenCalled();
       release();
       await waitFor(() => expect(putImageData).toHaveBeenCalledOnce());
@@ -358,10 +359,10 @@ describe("DesktopTab", () => {
     }
   });
 
-  it("tam ekran pencereyi tam ekran yapar, uzak ekranı odaklar; Ctrl+Alt+Home araç çubuğuna geçer", async () => {
+  it("full screen makes the window full screen and focuses the remote screen; Ctrl+Alt+Home moves to the toolbar", async () => {
     const m = mockApi({ desktop_set_keyboard_grab: () => undefined });
     const { container } = render(DesktopTab, { tab: makeVncTab() });
-    // Öğe tam ekranı kullanılmaz (WebKitGTK Esc ve f tuşlarını yutar)
+    // Element full screen is not used (WebKitGTK swallows the Esc and f keys)
     const requestFullscreen = vi.fn();
     (container.firstElementChild as HTMLElement).requestFullscreen = requestFullscreen;
     await fireEvent.click(screen.getByRole("button", { name: "Toggle fullscreen" }));
@@ -369,7 +370,7 @@ describe("DesktopTab", () => {
     expect(requestFullscreen).not.toHaveBeenCalled();
     const toolbar = await screen.findByRole("toolbar");
     const canvas = container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement;
-    // Alt+Tab'ın uzağa gitmesi için odak ve klavye yakalama uzak ekranda
+    // Focus and keyboard capture are on the remote screen so that Alt+Tab goes to the remote side
     await waitFor(() => expect(document.activeElement).toBe(canvas));
     await waitFor(() => expect(m.argsOf("desktop_set_keyboard_grab")).toContainEqual({ grab: true }));
     await fireEvent.keyDown(canvas, { key: "Home", code: "Home", ctrlKey: true, altKey: true });
@@ -479,7 +480,7 @@ describe("DesktopTab", () => {
     }
   });
 
-  it("salt izlemede otomatik ve elle pano aktarımını engeller", async () => {
+  it("blocks automatic and manual clipboard transfer in view only", async () => {
     const m = mockApi({ rdp_set_view_only: () => undefined, rdp_sync_os_clipboard: () => true });
     const tab = makeRdpTab();
     tab.rdpReq!.viewOnly = true;
@@ -492,7 +493,7 @@ describe("DesktopTab", () => {
     expect(screen.getByRole("menuitem", { name: "Send clipboard to remote" }).hasAttribute("disabled")).toBe(true);
   });
 
-  it("kilit isteği reddedilince bağlantıyı açık tutar", async () => {
+  it("keeps the connection open when the lock request is rejected", async () => {
     const m = mockApi({ rdp_lock_and_disconnect: () => Promise.reject("err.rdp.closed") });
     const tab = makeRdpTab();
     render(DesktopTab, { tab });
@@ -503,7 +504,7 @@ describe("DesktopTab", () => {
     expect(m.argsOf("rdp_disconnect")).toEqual([]);
   });
 
-  it.each(["Yes", "No"])("Çalıştır penceresi onaylanmadan komut yazmaz (%s)", async answer => {
+  it.each(["Yes", "No"])("types no command before the Run dialog is confirmed (%s)", async answer => {
     const m = mockApi({
       "plugin:dialog|message": () => answer,
       rdp_key: () => undefined,
@@ -516,10 +517,10 @@ describe("DesktopTab", () => {
     expect(m.argsOf("rdp_type_text")).toEqual(answer === "Yes" ? [{connId: "r1", text:"powershell\n"}] : []);
   });
 
-  it("paylaşımlı bağlantıda izleme moduna geçiş iptal edilebilir", async () => {
+  it.each(["microphone", "printers", "smartcards"] as const)("switching to view only with a redirected device asks first and can be cancelled (%s)", async (device) => {
     const m = mockApi({ "plugin:dialog|message": () => "No", rdp_set_view_only: () => undefined });
     const tab = makeRdpTab();
-    tab.rdpReq!.microphone = true;
+    tab.rdpReq![device] = true;
     render(DesktopTab, { tab });
     await fireEvent.click(screen.getByRole("button", { name: "Send special keys" }));
     await fireEvent.click(screen.getByRole("menuitemradio", { name: "View only" }));
@@ -528,7 +529,7 @@ describe("DesktopTab", () => {
     expect(m.argsOf("rdp_set_view_only")).toEqual([{connId: "r1", viewOnly:false}]);
   });
 
-  it("Unicode modunda Ctrl önce bırakılırsa C yine tarama koduyla bırakılır", async () => {
+  it("in Unicode mode C is still released by scancode when Ctrl is released first", async () => {
     const m = mockApi({ rdp_key: () => undefined });
     const { container } = render(DesktopTab, { tab: makeRdpTab() });
     await fireEvent.click(screen.getByRole("button", { name: "Send special keys" }));
@@ -540,7 +541,7 @@ describe("DesktopTab", () => {
     expect(m.argsOf("rdp_unicode_key")).toEqual([]);
   });
 
-  it.each(["rdp", "vnc"])("%s yerel kısayola dönüşen tuşu uzakta bırakır", async (kind) => {
+  it.each(["rdp", "vnc"])("%s releases a key on the remote side when it turns into a local shortcut", async (kind) => {
     const m = mockApi({ rdp_key: () => undefined, vnc_key: () => undefined });
     const { container } = render(DesktopTab, { tab: kind === "rdp" ? makeRdpTab() : makeVncTab() });
     await fireEvent.click(screen.getByRole("button", { name: "Send special keys" }));
@@ -551,7 +552,7 @@ describe("DesktopTab", () => {
     expect(m.argsOf(kind + "_key").map(a => a.down)).toEqual([true, false]);
   });
 
-  it("salt izlemede kilitle ve bağlantıyı kes eylemini kapatır", async () => {
+  it("disables lock and disconnect in view only", async () => {
     mockApi();
     const tab = makeRdpTab();
     tab.rdpReq!.viewOnly = true;
@@ -560,7 +561,7 @@ describe("DesktopTab", () => {
     expect(screen.getByRole("menuitem", { name: "Lock & disconnect (Win+L)" }).hasAttribute("disabled")).toBe(true);
   });
 
-  it("VNC kısayolu yarım kalırsa önceki tuşları bırakır", async () => {
+  it("releases the earlier keys when a VNC shortcut fails halfway", async () => {
     const m = mockApi({
       vnc_key: ({ keysym }) => keysym === 0xffe9 ? Promise.reject("err.vnc.closed") : undefined,
     });
@@ -574,7 +575,7 @@ describe("DesktopTab", () => {
     ]));
   });
 
-  it("VNC tuşunu ilk basıldığı simgeyle bırakır ve tuval dışında sürüklemeyi bitirir", async () => {
+  it("releases a VNC key with the keysym it was pressed with and ends a drag outside the canvas", async () => {
     const m = mockApi({ vnc_pointer: () => undefined, vnc_key: () => undefined });
     const { container } = render(DesktopTab, { tab: makeVncTab() });
     const canvas = container.querySelector("canvas")!;
@@ -588,7 +589,7 @@ describe("DesktopTab", () => {
     expect(m.argsOf("vnc_pointer").at(-1)).toMatchObject({ buttons: 0 });
   });
 
-  it("VNC girişlerinde gereksiz ses bağlamı açmaz", async () => {
+  it("opens no needless audio context on VNC input", async () => {
     mockApi();
     const unlock = vi.spyOn(DesktopAudioPlayer.prototype, "unlock");
     try {
@@ -602,7 +603,7 @@ describe("DesktopTab", () => {
     }
   });
 
-  it("kayıt yolu beklenirken kapanan sekmede RDP kaydı başlatmaz", async () => {
+  it("does not start an RDP recording in a tab closed while the path was being chosen", async () => {
     let finish!: (path: string) => void;
     const pending = new Promise<string>((resolve) => { finish = resolve; });
     const m = mockApi({ desktop_resolve_capture_path: () => pending });
@@ -616,7 +617,7 @@ describe("DesktopTab", () => {
     expect(m.called("rdp_record_start")).toBe(false);
   });
 
-  it("yerel kaydın başlangıç hatasını tarayıcı desteği hatasıyla gizlemez", async () => {
+  it("does not hide a native recording start error behind the browser support error", async () => {
     mockApi({
       rdp_set_view_only: () => undefined,
       desktop_resolve_capture_path: () => "/tmp/test.mp4",
@@ -628,7 +629,7 @@ describe("DesktopTab", () => {
     await waitFor(() => expect(toasts.some((t) => t.message.includes("could not be finalized"))).toBe(true));
   });
 
-  it("tarayıcı kaydını parça parça sırayla diske yazar ve dosyayı kapatır", async () => {
+  it("writes a browser recording to disk chunk by chunk in order and closes the file", async () => {
     const recorders: FakeRecorder[] = [];
     let rejectStart = false;
     class FakeRecorder {
@@ -645,7 +646,7 @@ describe("DesktopTab", () => {
         recorders.push(this);
       }
       start() {
-        if (rejectStart) throw new Error("başlatılamadı");
+        if (rejectStart) throw new Error("could not start");
         this.state = "recording";
       }
       emit(bytes: number[]) {
@@ -699,7 +700,7 @@ describe("DesktopTab", () => {
     }
   });
 
-  it("kayıt yazılamadıysa kaydedildi bildirimi göstermez", async () => {
+  it("shows no saved message when the recording could not be written", async () => {
     const m = mockApi({
       rdp_set_view_only: () => undefined,
       desktop_resolve_capture_path: () => "/tmp/test.mp4",
@@ -954,7 +955,7 @@ describe("DesktopTab", () => {
     });
   });
 
-  it("VNC pano alımını sekme değişince ve kullanıcı kapatınca durdurur", async () => {
+  it("stops receiving the VNC clipboard when the tab changes or the user turns it off", async () => {
     const m = mockApi({ vnc_set_clipboard: () => undefined, vnc_set_view_only: () => undefined });
     const tab = makeVncTab();
     render(DesktopTab, { tab });
@@ -967,7 +968,7 @@ describe("DesktopTab", () => {
     await waitFor(() => expect(m.argsOf("vnc_set_clipboard").at(-1)).toEqual({ connId: "v1", enabled: false }));
   });
 
-  it("VNC çözünürlük menüsü yalnız sunucu destekliyorsa açılır", async () => {
+  it("the VNC resolution menu opens only when the server supports it", async () => {
     const m = mockApi({ vnc_resize: () => undefined });
     render(DesktopTab, { tab: makeVncTab() });
     expect(screen.queryByRole("button", { name: "Resolution" })).toBeNull();
@@ -977,7 +978,7 @@ describe("DesktopTab", () => {
     expect(m.argsOf("vnc_resize")).toEqual([{connId:"v1", width:1920, height:1080}]);
   });
 
-  it("VNC kalitesi istatistik panelinden sabitlenir ve otomatiğe döner", async () => {
+  it("VNC quality is pinned from the stats panel and returns to automatic", async () => {
     const m = mockApi({ vnc_set_quality: () => undefined });
     const { container } = render(DesktopTab, { tab: makeVncTab() });
     await fireEvent.click(screen.getByRole("button", { name: "Session info & stats" }));
@@ -985,7 +986,7 @@ describe("DesktopTab", () => {
     const select = screen.getByLabelText("Quality") as HTMLSelectElement;
     expect(select.value).toBe("auto");
     await emit("vnc-stats", { connId: "v1", fps: 30, wireBytesPerSec: 1000, encoding: "Tight", quality: "high" });
-    // Svelte blok başındaki boşluğu kırpmamalı
+    // Svelte must not trim the space at the start of the block
     expect(await screen.findByText("high · Tight")).toBeTruthy();
     await fireEvent.change(select, { target: { value: "lossless" } });
     await fireEvent.change(select, { target: { value: "auto" } });
@@ -997,7 +998,7 @@ describe("DesktopTab", () => {
     );
   });
 
-  it("erken gelen yetenekleri gösterir ve yeni oturuma sessiz ayarını taşır", async () => {
+  it("shows early capabilities and carries the mute setting to a new session", async () => {
     const m = mockApi({ rdp_set_audio_muted: () => undefined, rdp_set_view_only: () => undefined });
     setRdpCapabilities("early", { displayControl: true, clipboard: true });
     makeRdpTab({ connId: "early" });
@@ -1013,7 +1014,50 @@ describe("DesktopTab", () => {
     expect(screen.getByText("DISP –")).toBeTruthy();
   });
 
-  it("kasa yeniden açıldığında etkin oturumun pano ayarını geri yükler", async () => {
+  it("mutes the remote audio while the vault is locked", async () => {
+    const prev = app.vault;
+    try {
+      const m = mockApi({ rdp_set_audio_muted: () => undefined });
+      render(DesktopTab, { tab: makeRdpTab() });
+      await waitFor(() => expect(m.argsOf("rdp_set_audio_muted")).toEqual([{ connId: "r1", muted: false }]));
+      app.vault = "locked";
+      await waitFor(() => expect(m.argsOf("rdp_set_audio_muted").at(-1)).toEqual({ connId: "r1", muted: true }));
+      app.vault = "unlocked";
+      await waitFor(() => expect(m.argsOf("rdp_set_audio_muted").at(-1)).toEqual({ connId: "r1", muted: false }));
+    } finally {
+      app.vault = prev;
+    }
+  });
+
+  it("exports the gateway, security and device settings of a live session", async () => {
+    const m = mockApi({ "plugin:dialog|save": () => "/tmp/win.rdp", desktop_save_bytes: () => undefined });
+    const tab = makeRdpTab();
+    Object.assign(tab.rdpReq!, {
+      security: "tls",
+      gateway: "gw.example.com",
+      printers: true,
+      smartcards: true,
+      adminSession: true,
+      startProgram: "notepad.exe",
+      loadBalanceInfo: "tsv://pool",
+    });
+    render(DesktopTab, { tab });
+    await fireEvent.click(screen.getByRole("button", { name: "Capture & Record" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Export .rdp file" }));
+    await waitFor(() => expect(m.argsOf("desktop_save_bytes")).toHaveLength(1));
+    const parsed = parseRdpFile(atob(m.argsOf("desktop_save_bytes")[0].dataBase64 as string));
+    expect(parsed).toMatchObject({
+      security: "tls",
+      gateway: "gw.example.com",
+      printers: true,
+      smartcards: true,
+      adminSession: true,
+      startProgram: "notepad.exe",
+      loadBalanceInfo: "tsv://pool",
+    });
+  });
+
+  it("restores the clipboard setting of the active session when the vault is unlocked again", async () => {
     const prev = app.vault;
     try {
       app.vault = "locked";
@@ -1109,7 +1153,7 @@ describe("DesktopTab", () => {
     expect(screen.getByText("2 monitors")).toBeTruthy();
   });
 
-  it("yalnız ikinci ekran seçildiğinde ana pencereyi orada açar", async () => {
+  it("opens the main window on the second screen when only that one is selected", async () => {
     const m = mockApi({
       desktop_list_monitors: () => [
         { index: 0, name: "DP-1", x: 0, y: 0, width: 1920, height: 1080, scaleFactor: 1, isPrimary: true },
@@ -1166,7 +1210,7 @@ describe("DesktopTab", () => {
       return { m, tab, ...view };
     }
 
-    it("görünüm kapanınca uzak sürüklemeyi bırakır", async () => {
+    it("releases a remote drag when the view closes", async () => {
       const m = mockApi({ vnc_pointer: () => undefined });
       const { container, unmount } = render(DesktopTab, { tab: makeVncTab() });
       await fireEvent.mouseDown(container.querySelector("canvas")!, { buttons: 1 });
@@ -1174,7 +1218,7 @@ describe("DesktopTab", () => {
       expect(m.argsOf("vnc_pointer").map((p) => p.buttons)).toEqual([1, 0]);
     });
 
-    it("görünüm kapanınca görüntüyü açma denemesinin zamanlayıcısını temizler", async () => {
+    it("clears the attach retry timer when the view closes", async () => {
       const m = mockApi({
         rdp_set_output_visible: ({ visible }) => {
           if (visible) throw "busy";
@@ -1429,7 +1473,7 @@ describe("DesktopTab", () => {
     });
   });
 
-  it("sekme değişince VNC pano yazımını tuşu bırakarak durdurur", async () => {
+  it("stops typing the VNC clipboard when the tab changes and releases the key", async () => {
     const tab = makeVncTab();
     const m = mockApi({
       desktop_clipboard_read: () => "ab",
@@ -1692,7 +1736,7 @@ describe("DesktopTab", () => {
       expect(canvas.width).toBe(1600);
       expect(canvas.height).toBe(900);
 
-      // Soket koparsa yeniden bağlanır; çıkarken açık olan soket kapanır
+      // Reconnects when the socket drops; an open socket is closed on exit
       sockets[0].onclose?.();
       await waitFor(() => {
         expect(sockets).toHaveLength(2);

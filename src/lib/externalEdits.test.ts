@@ -38,6 +38,17 @@ describe("reconnect", () => {
     expect(m.externalEdits[0].connId).toBe("c2");
     expect(m.externalEdits[0].offline).toBeUndefined();
   });
+
+  it("a save that was not uploaded names the kept copy, and a further save keeps the edit offline", async () => {
+    await m.openExternal("c1", "/etc/nginx/nginx.conf");
+    await ev({ status: "offline", message: 'err.editor.kept|{"path":"/cache/edit/e1"}' });
+    expect(m.externalEdits[0]).toMatchObject({ offline: true, review: true });
+    expect(toasts.at(-1)).toMatchObject({ kind: "error" });
+    expect(toasts.at(-1)?.message).toContain("/cache/edit/e1");
+    await ev({ status: "draft" });
+    expect(m.externalEdits[0].offline).toBe(true);
+    expect(toasts).toHaveLength(1);
+  });
 });
 
 describe("saved", () => {

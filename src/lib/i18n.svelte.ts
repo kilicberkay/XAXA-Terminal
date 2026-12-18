@@ -121,7 +121,7 @@ export function rich(key: string, params?: Params): Segment[] {
     out.push({ text: m[2], tag: m[1] as "b" | "code" });
   }
   if (last < s.length) out.push({ text: s.slice(last), tag: null });
-  // Etiketler yalnızca çeviri şablonunda yorumlanır. Dosya yolları ve diğer değerler düz metindir.
+  // Tags are interpreted only in the translation template. File paths and other values are plain text.
   if (pattern !== undefined && params) {
     for (const segment of out) segment.text = interpolate(segment.text, params);
   }

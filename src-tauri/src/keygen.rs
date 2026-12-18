@@ -374,7 +374,12 @@ pub async fn ssh_copy_id(
                 ChannelMsg::ExtendedData { data, .. } if stderr.len() < 4096 => {
                     stderr.extend_from_slice(&data);
                 }
-                ChannelMsg::Failure => return Err("err.keygen.copyFailed".to_string()),
+                ChannelMsg::Failure => {
+                    return Err(crate::err!(
+                        "err.keygen.copyFailed",
+                        error = "the server refused to run the command"
+                    ));
+                }
                 // On most servers exit-status arrives after EOF: read until the channel closes
                 ChannelMsg::Close => break,
                 _ => {}
@@ -397,7 +402,10 @@ pub async fn ssh_copy_id(
             };
             Err(crate::err!("err.keygen.copyFailed", error = err))
         }
-        None => Err("err.keygen.copyFailed".into()),
+        None => Err(crate::err!(
+            "err.keygen.copyFailed",
+            error = "the command ended without an exit status"
+        )),
     }
 }
 

@@ -26,6 +26,11 @@
       // ignore if the audio context is blocked
     }
   }
+
+  // The browser allows about 16 WebGL contexts per page and drops the oldest beyond that; remote desktops need some too
+  const MAX_WEBGL = 9;
+  /** Panes holding a WebGL context, least recently shown first */
+  const webglPanes = new Set<{ shown: () => boolean; drop: () => void }>();
 </script>
 
 <script lang="ts">
@@ -123,7 +128,7 @@
   import { errorText, toast } from "../lib/toast.svelte";
   import { PASSWORD_PROMPT, recordClip, recordPaste } from "../lib/clipboard.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
-  import { baseName, decide, isSafeName, joinPath, parentPath, type Decision, type Source } from "./fm/util";
+  import { baseName, caseInsensitiveLocal, decide, isSafeName, joinPath, parentPath, type Decision, type Source } from "./fm/util";
   import { launchItems } from "./launchItems";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -471,10 +476,10 @@
     cur?.resolve({ policy, all: cur.all });
   }
 
-  // Drops are handled one after another: a second drop must not replace the first one's open conflict question
+  // Handled one after another: a second drop or download must not replace the first one's open conflict question
   let dropChain = Promise.resolve();
-  function queueDrop(paths: string[]): void {
-    dropChain = dropChain.then(() => uploadDropped(paths)).catch((e) => {
+  function queueDrop(run: () => Promise<void>): void {
+    dropChain = dropChain.then(run).catch((e) => {
       if (!disposed) toast(errorText(e), "error");
     });
   }
@@ -784,11 +789,48 @@
       const remotePath = await resolveRemotePath(cId, rawPath);
       const dir = await openDialog({ directory: true, title: t("fmMenu.download") });
       if (typeof dir !== "string" || !dir) return;
-      const name = baseName(remotePath);
-      enqueue({ connId: cId, direction: "download", from: remotePath, to: joinPath(dir, name), name });
+      queueDrop(() => downloadInto(cId, remotePath, dir));
     } catch (e) {
       toast(errorText(e), "error");
     }
+  }
+
+  /** A same-name item in the chosen folder follows the file manager's overwrite rule (ask by default) */
+  async function downloadInto(cId: string, from: string, dir: string): Promise<void> {
+    const name = baseName(from);
+    if (!isSafeName(name)) {
+      toast(t("fm.invalidNameSkipped", { name }), "error");
+      return;
+    }
+    const fold = (n: string) => (caseInsensitiveLocal(dir) ? n.toLowerCase() : n);
+    const existing = new Map((await api.fsList(dir)).map((e) => [fold(e.name), e]));
+    // A download still on its way to this name is asked about too
+    for (const job of transfers) {
+      const n = baseName(job.to);
+      if (job.direction === "download" && ["queued", "running", "paused"].includes(job.status) && joinPath(dir, n) === job.to)
+        existing.set(fold(n), { name: n, path: job.to, kind: "other", size: 0, mtime: null, perms: null });
+    }
+    const dst = existing.get(fold(name));
+    let d: Decision = { action: "write", name, resume: false };
+    let policy: FolderPolicy | undefined;
+    if (dst) {
+      const e = (await api.sftpStat(cId, [from]).catch(() => []))[0];
+      // Size and date of a link are not those of the file it points to
+      const src: Source = e && e.kind !== "symlink" ? { path: from, name, kind: e.kind, size: e.size, mtime: e.mtime } : { path: from, name };
+      if (disposed) return;
+      const rule = settings.overwriteDownload === "ask" ? (await askDropConflict(name)).policy : settings.overwriteDownload;
+      // Folder onto a folder: merged, the rule applies to the files inside (as in the file manager)
+      if (src.kind === "dir" && dst.kind === "dir" && rule !== "rename") {
+        policy = rule === "resume" ? "overwrite" : rule;
+        d = { action: "write", name, resume: rule === "resume" };
+      } else d = decide(rule, src, dst, { has: (n) => existing.has(fold(n)) });
+    }
+    if (disposed) return;
+    if (d.action === "skip") {
+      toast(t("fmTransfers.skipped", { count: 1 }), "info");
+      return;
+    }
+    enqueue({ connId: cId, direction: "download", from, to: joinPath(dir, d.name), name: d.name, resume: d.resume, policy });
   }
 
   function openMenu(x: number, y: number): void {
@@ -1263,8 +1305,7 @@
       paneActions.delete(pane.id);
       forgetAgent(pane.id);
       commands = [];
-      webgl?.dispose();
-      webgl = undefined;
+      dropWebgl();
       term?.dispose();
     };
   });
@@ -1681,7 +1722,7 @@
           if (p.type === "drop") {
             dragOver = false;
             if (!p.paths.length) return;
-            if (isOverPane(p.position)) queueDrop(p.paths);
+            if (isOverPane(p.position)) queueDrop(() => uploadDropped(p.paths));
           }
         })
         .then(
@@ -1699,7 +1740,8 @@
     };
   });
 
-  // Only visible panes in the active tab hold a WebGL context (≤9 contexts; background tabs fall back to DOM)
+  // Visible panes draw with WebGL. A hidden one keeps its context, because building it again makes every tab switch slow;
+  // it falls back to DOM when a visible pane needs the place (≤9 contexts, shown and hidden together)
   let webgl: WebglAddon | undefined;
   let webglFailed = false;
   let pasteDialogEl: HTMLDivElement | undefined = $state();
@@ -1712,29 +1754,41 @@
       tab.panes.indexOf(pane) < capacity(tab.layout),
   );
 
+  const webglPane = { shown: () => webglEligible, drop: dropWebgl };
+  function dropWebgl(): void {
+    webglPanes.delete(webglPane);
+    webgl?.dispose();
+    webgl = undefined;
+  }
+
   $effect(() => {
     const t = term;
     const active = webglEligible;
     if (!t) return;
+    if (app.vault !== "unlocked") return dropWebgl();
     if (active && !webgl && !webglFailed) {
+      for (const p of webglPanes) {
+        if (webglPanes.size < MAX_WEBGL) break;
+        if (!untrack(p.shown)) p.drop();
+      }
       let gl: WebglAddon | undefined;
       try {
         gl = new WebglAddon(true);
         gl.onContextLoss(() => {
-          gl?.dispose();
-          if (webgl === gl) webgl = undefined;
+          if (webgl === gl) dropWebgl();
           if (!disposed) t.refresh(0, t.rows - 1);
         });
         t.loadAddon(gl);
-        webgl = gl;
         t.refresh(0, t.rows - 1);
+        webgl = gl;
       } catch {
         gl?.dispose();
         webglFailed = true;
       }
-    } else if (!active && webgl) {
-      webgl.dispose();
-      webgl = undefined;
+    }
+    if (webgl) {
+      webglPanes.delete(webglPane);
+      webglPanes.add(webglPane);
     }
   });
 

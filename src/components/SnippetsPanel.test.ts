@@ -37,7 +37,7 @@ const formError = () => screen.getByRole("alert").textContent;
 function setup(handlers: Record<string, Handler> = {}, list: Snippet[] = [s1, s2]) {
   app.snippets = list;
   const onRun = vi.fn();
-  const m = mockApi({ snippets_set: () => undefined, ...handlers });
+  const m = mockApi({ snippets_set: (a) => a.snippets, ...handlers });
   const r = render(SnippetsPanel, { onRun });
   return { m, onRun, ...r };
 }
@@ -78,7 +78,7 @@ describe("SnippetsPanel", () => {
     }
   });
 
-  it("bir hedef kopunca diğerine taslağı kendiliğinden göndermez", async () => {
+  it("when one target drops, it does not send the draft to the other on its own", async () => {
     const { m } = setup();
     app.vault = "unlocked";
     app.tabs = [];
@@ -88,6 +88,8 @@ describe("SnippetsPanel", () => {
     }
     await fireEvent.click(screen.getByRole("button", { name: "Compose" }));
     const modal = within(dialog("Compose"));
+    // One target per line: run together, a box would read as if it belonged to the previous host
+    expect(dialog("Compose").querySelector(".check")!.parentElement!.className).toContain("flex-col");
     await fireEvent.input(modal.getByLabelText("Command"), { target: { value: "pwd" } });
     const boxes = modal.getAllByRole("checkbox");
     await fireEvent.click(boxes[0]);
@@ -159,7 +161,7 @@ describe("SnippetsPanel", () => {
     await flush();
 
     const added = { id: "0000-new", name: "Logs", command: "  tail -f /var/log/syslog\n", execute: true };
-    expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s1, s2, added] }]);
+    expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s1, s2, added], base: [s1, s2] }]);
     expect(app.snippets).toEqual([s1, s2, added]);
     expect(openDialogs()).toEqual([]);
     expect(screen.getByRole("button", { name: "Run snippet Logs" })).toBeTruthy();
@@ -216,10 +218,25 @@ describe("SnippetsPanel", () => {
     await flush();
 
     const edited = { id: "s1", name: "Disk space", command: "df -h", execute: false };
-    expect(m.argsOf("snippets_set")).toEqual([{ snippets: [edited, s2] }]);
+    expect(m.argsOf("snippets_set")).toEqual([{ snippets: [edited, s2], base: [s1, s2] }]);
     expect(app.snippets).toEqual([edited, s2]);
     expect(openDialogs()).toEqual([]);
     expect(screen.getByRole("button", { name: "Type snippet Disk space into the terminal" })).toBeTruthy();
+  });
+
+  it("başka pencerede silinen komutun taslağını yeni kayıt olarak açık tutar", async () => {
+    const { m } = setup();
+    await fireEvent.click(screen.getByRole("button", { name: "Edit: Disk" }));
+    await type("Name", "Disk space");
+    app.snippets = [s2];
+    await fireEvent.click(saveBtn());
+    await flush();
+    expect(m.argsOf("snippets_set")).toEqual([]);
+    expect(input("Name").value).toBe("Disk space");
+    await fireEvent.click(saveBtn());
+    await flush();
+    expect(app.snippets).toEqual([s2, { ...s1, id: expect.any(String), name: "Disk space" }]);
+    expect(app.snippets[1].id).not.toBe(s1.id);
   });
 
   it("cancelling an edit leaves the record unchanged", async () => {
@@ -252,6 +269,29 @@ describe("SnippetsPanel", () => {
     expect((screen.getByLabelText("Command") as HTMLTextAreaElement).value).toBe("tail -f log");
   });
 
+  it("typing after the unsaved changes warning asks again; a second Esc right away discards", async () => {
+    setup();
+    const esc = () => fireEvent.keyDown(document.body, { key: "Escape" });
+    await fireEvent.click(screen.getByRole("button", { name: "New snippet" }));
+    await type("Command", "tail");
+    await esc();
+    await type("Command", "tail -f log");
+    expect(screen.queryByText(/You have unsaved changes/)).toBeNull();
+    await esc();
+    expect(openDialogs()).toEqual(["New snippet"]);
+    await esc();
+    expect(openDialogs()).toEqual([]);
+  });
+
+  it("only a command that asks for values gets the variables badge (a Go template does not)", () => {
+    setup({}, [
+      { id: "g", name: "Containers", command: "docker ps --format '{{.Names}}'", execute: true },
+      { id: "v", name: "Ping", command: "ping {{host}}", execute: true },
+    ]);
+    const badged = [...document.querySelectorAll("li")].filter((li) => li.textContent?.includes("{{}}"));
+    expect(badged.map((li) => li.textContent)).toEqual([expect.stringContaining("Ping")]);
+  });
+
   it("reports a save error; the form stays open and the list unchanged", async () => {
     const { m } = setup({
       snippets_set: () => {
@@ -271,7 +311,7 @@ describe("SnippetsPanel", () => {
 
   it("Save is disabled while saving and no second save is sent", async () => {
     let resolve!: () => void;
-    const { m } = setup({ snippets_set: () => new Promise<void>((r) => (resolve = r)) });
+    const { m } = setup({ snippets_set: () => new Promise((r) => (resolve = () => r([s1, s2]))) });
     await fireEvent.click(screen.getByRole("button", { name: "Edit: Disk" }));
     await fireEvent.click(saveBtn());
     await flush();
@@ -296,7 +336,7 @@ describe("SnippetsPanel", () => {
       expect(undoToast()?.message).toBe("Snippet “Disk” deleted");
       expect(m.called("snippets_set")).toBe(false);
       await vi.advanceTimersByTimeAsync(6000);
-      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }]);
+      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2], base: [s1, s2] }]);
       expect(app.snippets).toEqual([s2]);
       expect(undoToast()).toBeUndefined();
     });
@@ -305,7 +345,7 @@ describe("SnippetsPanel", () => {
       const { m } = setup();
       await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
       await Promise.all([...beforeLock].map((f) => f()));
-      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }]);
+      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2], base: [s1, s2] }]);
 
       await fireEvent.click(screen.getByRole("button", { name: /^Delete: / }));
       app.vault = "locked";
@@ -347,9 +387,9 @@ describe("SnippetsPanel", () => {
       await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
       await fireEvent.click(screen.getByRole("button", { name: "Delete: Update" }));
       await vi.advanceTimersByTimeAsync(0);
-      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }]);
+      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2], base: [s1, s2] }]);
       await vi.advanceTimersByTimeAsync(6000);
-      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }, { snippets: [] }]);
+      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2], base: [s1, s2] }, { snippets: [], base: [s2] }]);
     });
 
     it("unmounting (section collapsed) commits a pending delete", async () => {
@@ -357,7 +397,7 @@ describe("SnippetsPanel", () => {
       await fireEvent.click(screen.getByRole("button", { name: "Delete: Disk" }));
       unmount();
       await vi.advanceTimersByTimeAsync(0);
-      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2] }]);
+      expect(m.argsOf("snippets_set")).toEqual([{ snippets: [s2], base: [s1, s2] }]);
     });
 
     it("editing another snippet while a delete waits keeps the deleted one undoable", async () => {

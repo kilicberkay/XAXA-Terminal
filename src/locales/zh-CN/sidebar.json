@@ -125,6 +125,7 @@
   "sidebar.merge": "合并",
   "sidebar.rowHelpFtp": "{name} — 双击或按 Enter：{proto} 文件浏览器",
   "sidebar.rowHelpTelnet": "{name} — 双击或按 Enter：Telnet 终端",
+  "sidebar.rowHelpDesktop": "{name} — 双击或按 Enter：{proto} 会话",
   "sidebar.tagsEdit": "添加或移除标签…",
   "sidebar.tagsAdd": "添加标签",
   "sidebar.tagsRemove": "移除标签",

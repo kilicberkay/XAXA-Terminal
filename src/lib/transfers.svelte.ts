@@ -6,7 +6,7 @@ import { SvelteSet } from "svelte/reactivity";
 import { canPause } from "../components/fm/capabilities";
 import { caseInsensitiveLocal, isWinPath, joinPath } from "../components/fm/util";
 import { api, FOLDER_POLICIES, onTransferProgress, onTransferScan, type FtpConflict } from "./api";
-import { app } from "./app.svelte";
+import { app, writeStore } from "./app.svelte";
 import { t as tr } from "./i18n.svelte";
 import { connLabel, record as recordHistory } from "./history.svelte";
 import { notifyTransfer } from "./notify";
@@ -124,7 +124,7 @@ export function restoreTransfer(item: PendingTransfer, connId: string, dstConnId
   const { direction, from, to, protocol, policy, etag, preserveLinks } = item;
   if (direction === "remote" && !dstConnId) return;
   const name = to.split(/[\\/]/).pop() || to;
-  // Yeniden başlatmada kaynak silme işlemi tekrarlanmaz. Kullanıcı yolları gözden geçirip aktarımı sürdürür.
+  // A restart does not repeat the source deletion. The user reviews the paths and resumes the transfer.
   enqueue({ connId, dstConnId, direction, from, to, name, protocol, policy, etag, preserveLinks: preserveLinks === true,
     resume: direction === "download" && protocol === "sftp" }, undefined, true);
 }
@@ -148,6 +148,14 @@ export type TransferLogEntry = Pick<
   "connId" | "dstConnId" | "direction" | "name" | "from" | "to" | "status" | "error" | "startedAt" | "finishedAt" | "done" | "resumedDone" | "total" | "files" | "paths" | "skippedByPolicy"
 > & { at: number };
 export const transferLog = $state<TransferLogEntry[]>(loadLog());
+
+/** Raised when the log is wiped: transfers started before that are not logged when they end */
+let logGen = 0;
+export function clearTransferLog(): void {
+  logGen++;
+  transferLog.splice(0);
+  writeStore(LOG_KEY, null);
+}
 
 function record(t: Transfer) {
   t.finishedAt = Date.now();
@@ -213,7 +221,7 @@ function cancelRetry(t: Transfer): void {
   t.retryAt = null;
 }
 
-// Genel kuyruk ve her bağlantı ayrı ayrı boşta kalabilir.
+// The global queue and each connection can go idle separately.
 const batchDone = new Map<string | undefined, WeakSet<Transfer>>();
 function markBatch(conns: string[]): void {
   for (const c of [undefined, ...conns]) {
@@ -299,7 +307,7 @@ function listenProgress(): Promise<unknown> {
     t.current = p.current;
   }).catch((e) => {
     progressListener = null;
-    console.error("transfer-progress dinleyicisi kurulamadı", e);
+    console.error("Could not set up the transfer-progress listener", e);
   });
   scanListener ??= onTransferScan((e) => {
     const t = runningTransfer(e.transferId);
@@ -308,7 +316,7 @@ function listenProgress(): Promise<unknown> {
     if (e.paths) t.paths = e.paths;
   }).catch((e) => {
     scanListener = null;
-    console.error("transfer-scan dinleyicisi kurulamadı", e);
+    console.error("Could not set up the transfer-scan listener", e);
   });
   return Promise.all([progressListener, scanListener]);
 }
@@ -324,7 +332,7 @@ export function enqueue(
   const index = transfers.length;
   transfers.push({ resume: false, ...t, preserveLinks: t.preserveLinks ?? settings.preserveLinks, id, status: held ? "paused" : "queued", done: 0, total: t.total ?? 0, current: "", error: null, startedAt: 0, resumedDone: 0, rate: 0, attempt: 0, retryAt: null });
   if (onDone) onFinish.set(id, onDone);
-  pump();
+  pumpSoon();
   return transfers[index];
 }
 
@@ -390,7 +398,20 @@ function pump(): void {
   }
 }
 
+let pumpQueued = false;
+/** One pump for all the transfers queued in the same tick: each one walks the whole list */
+function pumpSoon(): void {
+  if (pumpQueued) return;
+  pumpQueued = true;
+  queueMicrotask(() => {
+    pumpQueued = false;
+    pump();
+  });
+}
+
 async function run(t: Transfer): Promise<void> {
+  const { connId, dstConnId } = t;
+  const gen = logGen;
   cancelRequested.delete(t.id);
   pauseRequested.delete(t.id);
   t.status = "running";
@@ -438,6 +459,11 @@ async function run(t: Transfer): Promise<void> {
     doneCount++;
     doneName = t.name;
   } catch (e) {
+    // The backend files a stopped SFTP transfer's part under the connections it started on; if a reconnect replaced them
+    // meanwhile, its rebind came too early for this part
+    if (proto === "sftp")
+      for (const [old, now] of [[connId, t.connId], [dstConnId, t.dstConnId]])
+        if (old && now && old !== now) await api.transferRebindConn(old, now).catch(() => {});
     if (cancelRequested.has(t.id)) {
       if (pauseRequested.has(t.id) || e === PAUSED) discard(t.id);
       t.status = "cancelled";
@@ -461,7 +487,7 @@ async function run(t: Transfer): Promise<void> {
     if (t.status !== "paused") {
       autoPaused.delete(t.id);
       // A failure waiting for its automatic retry is logged once its final attempt ends
-      if (t.retryAt === null) record(t);
+      if (t.retryAt === null && gen === logGen) record(t);
       onFinish.get(t.id)?.();
       // A failed or cancelled job may be retried/restarted and needs it again; removing it from the list drops it
       if (t.status === "done") onFinish.delete(t.id);

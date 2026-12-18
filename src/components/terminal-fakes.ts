@@ -301,7 +301,7 @@ export class SearchAddon {
 
 export class WebglAddon {
   activate(): void {}
-  onContextLoss() {
+  onContextLoss(_handler: () => void) {
     return disposable;
   }
   dispose(): void {}

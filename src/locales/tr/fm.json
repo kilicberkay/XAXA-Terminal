@@ -221,6 +221,7 @@
   "fm.deletedCount": {
     "other": "{count} öğe silindi"
   },
+  "fm.oldKept": "“{name}” dosyasının eski sürümü {path} olarak saklandı.",
   "fm.copiedCount": {
     "other": "{count} öğe kopyalandı"
   },

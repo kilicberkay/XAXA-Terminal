@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { app, remember } from "../lib/app.svelte";
+import { app, initVault, remember } from "../lib/app.svelte";
 import { settings } from "../lib/settings.svelte";
 import LockScreen from "./LockScreen.svelte";
 import { clearMocks, expectAccessibleNames, flush, isModal, mockApi } from "./test-utils";
@@ -66,6 +66,54 @@ describe("LockScreen", () => {
       await flush();
       expect(ipc.called("vault_status")).toBe(true);
       expect(screen.getByRole("heading", { name: "Vault locked" })).toBeTruthy();
+    });
+  });
+
+  describe("vault folder missing", () => {
+    const MISSING = 'err.vault.folderMissing|{"path":"/media/usb/vault"}';
+    const STATUS = { exists: true, unlocked: false, legacyProfiles: false };
+
+    it("says so instead of offering a new vault; Try again works once the folder is back", async () => {
+      let mounted = false;
+      const ipc = mockApi({ vault_status: () => (mounted ? STATUS : Promise.reject(MISSING)) });
+      render(LockScreen);
+      await initVault();
+      await flush();
+      expect(screen.getByRole("alert").textContent).toContain("The vault folder isn't available: /media/usb/vault");
+      expect(screen.queryByRole("button", { name: "Create vault" })).toBeNull();
+      expect(button("Use the default folder")).toBeTruthy();
+      mounted = true;
+      await fireEvent.click(button("Try again"));
+      await flush();
+      expect(screen.getByRole("heading", { name: "Vault locked" })).toBeTruthy();
+      expect(ipc.called("vault_use_default_folder")).toBe(false);
+    });
+
+    it("the default folder is used only when asked; a failure is shown", async () => {
+      let moved = false;
+      let fail = true;
+      mockApi({
+        vault_status: () => (moved ? { ...STATUS, exists: false } : Promise.reject(MISSING)),
+        vault_use_default_folder: () => (fail ? Promise.reject("disk error") : void (moved = true)),
+      });
+      render(LockScreen);
+      await initVault();
+      await flush();
+      await fireEvent.click(button("Use the default folder"));
+      await flush();
+      expect(screen.getByRole("alert").textContent).toContain("disk error");
+      fail = false;
+      await fireEvent.click(button("Use the default folder"));
+      await flush();
+      expect(screen.getByRole("heading", { name: "Create a master password" })).toBeTruthy();
+    });
+
+    it("any other status error does not offer the default folder", async () => {
+      mockApi({ vault_status: () => Promise.reject("IPC error") });
+      render(LockScreen);
+      await initVault();
+      await flush();
+      expect(screen.queryByRole("button", { name: "Use the default folder" })).toBeNull();
     });
   });
 

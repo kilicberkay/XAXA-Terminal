@@ -211,12 +211,17 @@
   const savedKey = (["name", "ext", "size", "mtime", "perms", "owner"] as const).find((k) => k === savedSort[0]);
   let sortKey = $state<SortKey>(savedKey ?? "name");
   let sortAsc = $state(!savedKey || savedSort[1] !== "desc");
-  const selected = new SvelteSet<string>();
+  // Aynı yola çözümlenen satırlar ayrı seçilebilir ancak dosya işlemlerine katılmaz.
+  let ambiguous = $state.raw(new Set<string>());
+  const rowKey = (e: FileEntry) => ambiguous.has(e.path) ? e : e.path;
+  const selected = new SvelteSet<string | FileEntry>();
   let cursor = $state(-1);
   let anchor = -1;
   let table: HTMLTableElement | undefined = $state();
   let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
   let reqSeq = 0;
+  /** Another folder is being opened: a background refresh of the shown one must not cancel that */
+  let opening = false;
 
   const collator = $derived(new Intl.Collator(locale(), { numeric: true, sensitivity: "base" }));
   const view = $derived.by(() => {
@@ -256,7 +261,7 @@
       scrollEl.scrollTop = limit;
     }
   });
-  const selection = $derived(view.filter((e) => selected.has(e.path)));
+  const selection = $derived(view.filter((e) => !ambiguous.has(e.path) && selected.has(e.path)));
   const selectedSize = $derived(selection.reduce((sum, e) => sum + (e.kind !== "dir" ? e.size : 0), 0));
   const hasSelectedFile = $derived(selection.some((e) => e.kind !== "dir"));
   const up = $derived(parentPath(path));
@@ -343,13 +348,33 @@
     writeStore(HIDDEN_KEY, prefs.showHidden ? "1" : "0");
   }
 
-  $effect(() => {
-    const len = view.length;
-    if (len === 0) {
-      if (cursor !== -1) cursor = -1;
-    } else if (cursor >= len) {
-      cursor = len - 1;
+  // The list and filter the cursor and anchor indexes belong to
+  let listed: FileEntry[] = [];
+  let listedFilter = "";
+  /** Keeps the cursor and anchor on their files when the list changes (refresh, sorting, hidden files); a new filter
+   * moves the cursor to its first match */
+  function syncCursor() {
+    if (listed === view) return;
+    const follow = (i: number) => {
+      const at = listed[i] ? view.findIndex((e) => rowKey(e) === rowKey(listed[i])) : -1;
+      return at >= 0 ? at : Math.min(i, view.length - 1);
+    };
+    cursor = follow(cursor);
+    anchor = follow(anchor);
+    const q = appliedFilter.trim().toLowerCase();
+    if (q && view.length && (cursor < 0 || appliedFilter !== listedFilter)) {
+      const idx = Math.max(0, view.findIndex((e) => e.name.toLowerCase().startsWith(q)));
+      if (cursor !== idx) {
+        cursor = idx;
+        scrollTo(idx);
+      }
     }
+    listed = view;
+    listedFilter = appliedFilter;
+  }
+  $effect(() => {
+    void view;
+    untrack(syncCursor);
   });
 
   // Reload from scratch when connId changes (reconnect); the initial path is tried only on the first load
@@ -373,7 +398,7 @@
 
   async function goHome() {
     const seq = ++reqSeq;
-    loading = true;
+    loading = opening = true;
     try {
       const home = remote ? await rfs.home() : await api.fsHome();
       // Do not override another navigation started meanwhile (e.g. following the terminal)
@@ -382,7 +407,7 @@
     } catch (e) {
       if (seq !== reqSeq) return;
       error = errorText(e);
-      loading = false;
+      loading = opening = false;
       toast(t(remote ? "fm.remoteHomeFailed" : "fm.localHomeFailed", { error }), "error");
     }
   }
@@ -399,6 +424,7 @@
   ): Promise<boolean> {
     const seq = ++reqSeq;
     loading = true;
+    opening = p !== path;
     // Cleared now, not when the listing arrives: text typed while it loads filters the new folder
     const typed = filter;
     if (p !== path) filter = "";
@@ -419,6 +445,18 @@
         back = [...back.slice(1 - HISTORY_MAX), path];
         forward = [];
       }
+      const paths = new Set<string>();
+      const duplicates = new Set<string>();
+      for (const e of result) {
+        if (paths.has(e.path)) duplicates.add(e.path);
+        paths.add(e.path);
+      }
+      if (ambiguous.size || duplicates.size) {
+        for (const key of selected) if (typeof key !== "string" || duplicates.has(key)) selected.delete(key);
+        if (renaming && duplicates.has(renaming.entry.path)) renaming = null;
+        ambiguous = duplicates;
+        for (const path of duplicates) toast(t("fm.invalidNameSkipped", { name: path }), "error");
+      }
       entries = result;
       onentries?.(result);
       path = p;
@@ -432,10 +470,11 @@
         if (scrollEl) scrollEl.scrollTop = 0;
         if (!opts.mirrored) onnavigate?.(p);
       }
+      syncCursor();
       if (opts.focus) {
         const i = view.findIndex((e) => e.name === opts.focus);
         if (i >= 0) selectOnly(i);
-      } else if (cursor >= view.length) cursor = view.length - 1;
+      }
       return true;
     } catch (e) {
       if (seq !== reqSeq) return false;
@@ -448,12 +487,12 @@
       pathInput = path;
       return false;
     } finally {
-      if (seq === reqSeq) loading = false;
+      if (seq === reqSeq) loading = opening = false;
     }
   }
 
   export function refresh() {
-    void navigate(path);
+    if (!opening) void navigate(path);
   }
 
   /** Refresh after a finished transfer: at once for a lone one, at most every 500 ms while a batch keeps finishing
@@ -497,20 +536,12 @@
     return selection;
   }
 
-  $effect(() => {
-    const q = filter.trim().toLowerCase();
-    if (!q || !view.length) return;
-    const hit = view.findIndex((en) => en.name.toLowerCase().startsWith(q));
-    const idx = hit >= 0 ? hit : 0;
-    untrack(() => {
-      if (cursor !== idx) {
-        cursor = idx;
-        scrollTo(idx);
-      }
-    });
-  });
-
   async function onFilterKeydown(e: KeyboardEvent) {
+    if (e.key === "Enter" || e.key === "ArrowDown" || e.key === "ArrowUp") {
+      // In a long list the typed filter may not be applied yet
+      appliedFilter = filter;
+      syncCursor();
+    }
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -527,7 +558,7 @@
       // The previous folder is still listed while the next one loads
       if (loading) return;
       const target = view[cursor >= 0 && cursor < view.length ? cursor : 0];
-      if (!target) return;
+      if (!target || ambiguous.has(target.path)) return;
       if (target.kind === "dir" || target.kind === "symlink") {
         const ok = await navigate(target.path, { quiet: target.kind === "symlink" });
         if (ok && !destroyed) filterInputEl?.focus();
@@ -556,12 +587,12 @@
   /** Selects exactly the visible items with these names */
   export function selectNames(names: Set<string>) {
     selected.clear();
-    for (const en of view) if (names.has(en.name)) selected.add(en.path);
+    for (const en of view) if (names.has(en.name)) selected.add(rowKey(en));
   }
 
   /** Local pane: copies these items (OS drop) into dir, asking about name conflicts */
   export function copyIn(items: FileEntry[], dir = path) {
-    return copyInto(items, dir, false);
+    return copyInto(items, dir, items.every((it) => parentPath(it.path) === dir));
   }
 
   async function goHistory(step: -1 | 1) {
@@ -586,6 +617,7 @@
   }
 
   async function openEntry(e: FileEntry) {
+    if (ambiguous.has(e.path)) return;
     if (e.kind === "dir") return void navigate(e.path);
     if (e.kind === "symlink" && (await navigate(e.path, { quiet: true }))) return;
     if (remote && caps.canReadBytes && imageMime(e.name)) void openPreview(e);
@@ -608,7 +640,7 @@
   };
   const imageMime = (name: string): string | undefined => IMAGE_MIME[name.split(".").pop()?.toLowerCase() ?? ""];
   let preview = $state<{ name: string; url: string | null } | null>(null);
-  const IMAGE_MAX = 5 * 1024 * 1024; // SFTP, FTP ve yerel okumaların Rust tarafındaki TEXT_LIMIT sınırı
+  const IMAGE_MAX = 5 * 1024 * 1024; // the TEXT_LIMIT bound of SFTP, FTP and local reads on the Rust side
 
   async function openPreview(e: FileEntry) {
     const mime = imageMime(e.name);
@@ -637,6 +669,7 @@
   let quickSeq = 0;
 
   async function quickLook(e: FileEntry) {
+    if (ambiguous.has(e.path)) return;
     if (e.kind === "dir") return;
     if (imageMime(e.name) && (!remote || caps.canReadBytes)) return openPreview(e);
     const tooLarge = () => t("fm.quickTooLarge", { size: formatSize(QUICK_MAX, locale()) });
@@ -736,7 +769,7 @@
   // --- Selection ---
   function selectOnly(i: number) {
     selected.clear();
-    if (view[i]) selected.add(view[i].path);
+    if (view[i]) selected.add(rowKey(view[i]));
     cursor = anchor = i;
     scrollTo(i);
   }
@@ -745,7 +778,7 @@
     // The filter may have narrowed the list: an invisible anchor is ignored
     if (anchor < 0 || anchor >= view.length) anchor = i;
     selected.clear();
-    for (let k = Math.min(anchor, i); k <= Math.max(anchor, i); k++) selected.add(view[k].path);
+    for (let k = Math.min(anchor, i); k <= Math.max(anchor, i); k++) selected.add(rowKey(view[k]));
     cursor = i;
     scrollTo(i);
   }
@@ -783,7 +816,7 @@
     }
     if (e.shiftKey) selectRange(i);
     else if (e.ctrlKey || e.metaKey) {
-      const p = view[i].path;
+      const p = rowKey(view[i]);
       if (selected.has(p)) selected.delete(p);
       else selected.add(p);
       cursor = anchor = i;
@@ -861,8 +894,8 @@
         e.preventDefault();
         const item = view[cursor];
         if (!item) return;
-        if (selected.has(item.path)) selected.delete(item.path);
-        else selected.add(item.path);
+        if (selected.has(rowKey(item))) selected.delete(rowKey(item));
+        else selected.add(rowKey(item));
         anchor = cursor = Math.min(n - 1, cursor + 1);
         return scrollTo(cursor);
       }
@@ -875,7 +908,7 @@
       openMenuAtCursor();
     } else if (mod && e.key.toLowerCase() === "a") {
       e.preventDefault();
-      for (const en of view) selected.add(en.path);
+      for (const en of view) selected.add(rowKey(en));
     } else if (mod && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === "x" || e.key.toLowerCase() === "c")) {
       if (!selection.length) return;
       e.preventDefault();
@@ -897,8 +930,8 @@
       e.preventDefault();
       const item = view[cursor];
       if (item) {
-        if (selected.has(item.path)) selected.delete(item.path);
-        else selected.add(item.path);
+        if (selected.has(rowKey(item))) selected.delete(rowKey(item));
+        else selected.add(rowKey(item));
         anchor = cursor;
       }
     } else if (!mod && !e.altKey && e.key.length === 1 && (e.key.trim() || typeAhead) && n > 0) {
@@ -925,7 +958,7 @@
   function onRowContext(e: MouseEvent, i: number) {
     e.preventDefault();
     e.stopPropagation();
-    if (!selected.has(view[i].path)) selectOnly(i);
+    if (!selected.has(rowKey(view[i]))) selectOnly(i);
     else cursor = i;
     showMenu(e.clientX, e.clientY);
   }
@@ -1160,6 +1193,7 @@
 
   function startRename(entry: FileEntry) {
     clearTimeout(renameTimer);
+    if (ambiguous.has(entry.path)) return;
     const i = view.findIndex((en) => en.path === entry.path);
     if (i < 0) return;
     selectOnly(i);
@@ -1292,8 +1326,31 @@
     return out;
   }
 
-  const removeOne = (en: FileEntry) =>
-    remote ? rfs.remove(en.path, false) : api.fsRemove(en.path, false);
+  const renameOne = (from: string, to: string, isDir: boolean) =>
+    remote ? rfs.rename(from, to, isDir) : api.fsRename(from, to);
+
+  /** Runs put, which creates the entry that replaces the file `old` in dir. `old` is only renamed until that worked:
+   * put can fail (other file system, full disk), and through a link or another spelling of the folder `old` can be
+   * the very file that is moved. */
+  async function replaceFile(dir: string, old: FileEntry, put: () => Promise<void>) {
+    // Cut by code points: 50 of them stay below the 255 bytes a file name may have
+    const aside = joinPath(dir, `.${[...old.name].slice(0, 50).join("")}.xaxa-${crypto.randomUUID().slice(0, 8)}.bak`);
+    const kept = () => toast(t("fm.oldKept", { name: old.name, path: aside }), "error");
+    await renameOne(old.path, aside, false);
+    try {
+      await put();
+    } catch (e) {
+      try {
+        // A failed put may still have delivered the new file (lost reply), and some servers rename over existing files
+        if ((await list(dir)).some((en) => en.name === old.name)) throw e;
+        await renameOne(aside, old.path, false);
+      } catch {
+        kept();
+      }
+      throw e;
+    }
+    await (remote ? rfs.remove(aside, false) : api.fsRemove(aside, false)).catch(kept);
+  }
 
   /** Copies items into dir on this side; a copy into its own folder gets a free name, other conflicts are asked */
   async function copyInto(items: FileEntry[], dir: string, sameDir: boolean) {
@@ -1327,12 +1384,11 @@
       }
       const to = joinPath(dir, name);
       try {
-        if (replace && settings.preserveLinks && (it.kind === "symlink" || replace.kind === "symlink")) {
+        // A server-side copy replaces files only: it would write through a link, and a link deleted for it is lost if it fails
+        if (replace && ((settings.preserveLinks && (it.kind === "symlink" || replace.kind === "symlink")) || (remote && replace.kind !== "file"))) {
           failed.push(t("dnd.moveExists", { name }));
           continue;
         }
-        // sftpRemoteCopy writes atomically over an existing file; only pre-remove when replacing a directory/mismatch or local copy
-        if (replace && !(remote && replace.kind === "file" && it.kind === "file")) await removeOne(replace);
         if (remote) {
           // A server-side copy goes through the transfer queue (progress and cancel live there)
           enqueue({ connId, dstConnId: connId, direction: "remote", from: it.path, to, name }, () => {
@@ -1340,7 +1396,8 @@
           });
           continue;
         }
-        await api.fsCopy(it.path, to, settings.preserveLinks);
+        const copy = () => api.fsCopy(it.path, to, settings.preserveLinks);
+        await (replace ? replaceFile(dir, replace, copy) : copy());
         copied++;
       } catch (err) {
         failed.push(`${it.name}: ${errorText(err)}`);
@@ -1368,7 +1425,7 @@
     const baseDir = prompt.baseDir || path;
     if (prompt.mode === "select") {
       const match = nameMatcher(prompt.value);
-      for (const en of view) if (match(en.name)) selected.add(en.path);
+      for (const en of view) if (match(en.name)) selected.add(rowKey(en));
       promptOpen = false;
       return;
     }
@@ -1540,7 +1597,7 @@
   // Dropping on a folder in the same (remote) pane: the selection moves into that folder.
   const DRAG_THRESHOLD = 4;
   const DESKTOP_EDGE = 40;
-  let press: { x: number; y: number; i: number; pointer: number; row: HTMLElement } | null = null;
+  let press: { x: number; y: number; path: string; pointer: number; row: HTMLElement } | null = null;
   let desktopEdge: AbortController | null = null;
   let drag = $state<{ x: number; y: number; items: FileEntry[] } | null>(null);
   let suppressClick = false;
@@ -1557,8 +1614,8 @@
   };
 
   function onRowPointerDown(e: PointerEvent, i: number) {
-    if (e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey && e.currentTarget instanceof HTMLElement) {
-      press = { x: e.clientX, y: e.clientY, i, pointer: e.pointerId, row: e.currentTarget };
+    if (!ambiguous.has(view[i].path) && e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey && e.currentTarget instanceof HTMLElement) {
+      press = { x: e.clientX, y: e.clientY, path: view[i].path, pointer: e.pointerId, row: e.currentTarget };
     }
   }
 
@@ -1618,8 +1675,9 @@
     if (e.pointerType === "mouse" && !(e.buttons & 1)) return endDrag();
     if (!drag) {
       if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < DRAG_THRESHOLD) return;
-      if (!view[press.i]) return endDrag();
-      if (!selected.has(view[press.i].path)) selectOnly(press.i);
+      const i = view.findIndex((en) => en.path === press!.path);
+      if (i < 0 || ambiguous.has(press.path)) return endDrag();
+      if (!selected.has(press.path)) selectOnly(i);
       drag = { x: e.clientX, y: e.clientY, items: [...selection] };
       if (ondesktopdrag && e.pointerType === "mouse") press.row.setPointerCapture?.(press.pointer);
     }
@@ -1714,9 +1772,14 @@
       }
       const to = joinPath(dir, name);
       try {
-        if (replace) await removeOne(replace);
-        if (remote) await rfs.rename(it.path, to, it.kind === "dir");
-        else await api.fsRename(it.path, to);
+        // The link may point to the file it would replace
+        if (replace && it.kind === "symlink" && replace.kind !== "symlink") {
+          failed.push(t("dnd.moveExists", { name }));
+          continue;
+        }
+        const move = () => renameOne(it.path, to, it.kind === "dir");
+        // An S3 rename replaces the target in one step
+        await (replace && !(remote && protocol === "s3") ? replaceFile(dir, replace, move) : move());
         moved++;
       } catch (e) {
         failed.push(`${it.name}: ${errorText(e)}`);
@@ -2025,15 +2088,15 @@
           {#if padTop > 0}
             <tr aria-hidden="true"><td colspan={cols} style:height="{padTop}px" class="p-0"></td></tr>
           {/if}
-          {#each rendered as e, offset (e.path)}
+          {#each rendered as e, offset (rowKey(e))}
             {@const i = winStart + offset}
-            {@const sel = selected.has(e.path)}
+            {@const sel = selected.has(rowKey(e))}
             {@const mark = compared?.get(e.name)}
             {@const dropHere = (dnd.over === uid && dnd.overDir === e.path) || (osdropdir !== null && osdropdir === e.path)}
             <tr
               id="{uid}-r{i}"
               aria-selected={sel}
-              data-dir={e.kind === "dir" ? e.path : undefined}
+              data-dir={e.kind === "dir" && !ambiguous.has(e.path) ? e.path : undefined}
               class="h-6 cursor-default {cutPaths.has(e.path) ? 'opacity-60' : ''} {sel ? 'bg-accent-soft text-fg-strong' : 'text-fg-2 hover:bg-wash'} {i === cursor
                 ? 'outline-1 -outline-offset-1 outline-primary-500/60'
                 : ''} {dropHere ? 'bg-accent-soft outline-2 -outline-offset-2 outline-primary-500' : ''}"

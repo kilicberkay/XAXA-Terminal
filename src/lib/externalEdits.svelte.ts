@@ -78,11 +78,12 @@ function listen(): Promise<unknown> {
     }
     const wasBlocked = x.status === "blocked";
     x.status = e.status;
+    const moved = x.connId !== e.connId;
     // On reconnect the backend moves the edit to the new connection and sends "draft".
     x.connId = e.connId;
     if (e.status === "draft" || e.status === "offline" || e.status === "conflict") x.review = true;
     if (e.status === "offline") x.offline = true;
-    else delete x.offline;
+    else if (moved) delete x.offline; // a save in the editor while disconnected also sends "draft"
     x.message = e.message === null ? null : errorText(e.message);
     if (e.status === "uploaded") {
       x.savedAt = Date.now();
@@ -91,6 +92,9 @@ function listen(): Promise<unknown> {
       // File panes showing this folder refresh themselves
       const dir = e.remotePath.slice(0, e.remotePath.lastIndexOf("/")) || "/";
       window.dispatchEvent(new CustomEvent("xaxa:remote-saved", { detail: { connId: e.connId, dir } }));
+    } else if ((e.status === "offline" || e.status === "draft") && x.message !== null) {
+      // The connection went down before the last save was uploaded: names the folder of the kept copy
+      toast(t("session.labeledError", { label: x.name, error: x.message }), "error");
     } else if (e.status === "conflict") {
       x.conflict = true;
       toast(t("externalEdit.conflict", { name: x.name }), "info", 6000);

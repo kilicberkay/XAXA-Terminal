@@ -112,14 +112,14 @@ describe("rdpScancodes", () => {
 });
 
 describe("guessRdpKeyboardLayout", () => {
-  it("sistem dilinden Windows klavye düzenini seçer", () => {
+  it("picks the Windows keyboard layout from the system language", () => {
     expect(guessRdpKeyboardLayout(["tr-TR"])).toBe(0x041f);
     expect(guessRdpKeyboardLayout(["pt-br"])).toBe(0x0416);
     expect(guessRdpKeyboardLayout(["pt-PT"])).toBe(0x0816);
     expect(guessRdpKeyboardLayout(["en-GB", "tr"])).toBe(0x0809);
     expect(guessRdpKeyboardLayout(["xx", "de-AT"])).toBe(0x0407);
   });
-  it("bilinmeyen dilde sunucu varsayılanına bırakır", () => {
+  it("leaves an unknown language to the server default", () => {
     expect(guessRdpKeyboardLayout(["xx-YY"])).toBe(0);
     expect(guessRdpKeyboardLayout([])).toBe(0);
   });

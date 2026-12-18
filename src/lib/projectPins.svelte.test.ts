@@ -27,7 +27,6 @@ import { settings } from "./settings.svelte";
 import { toasts } from "./toast.svelte";
 import { projectKey, resetHeads } from "./projects.svelte";
 import {
-  clearRecentProjects,
   dropDuplicateRecents,
   folderShell,
   isPinned,
@@ -124,7 +123,7 @@ describe("recent projects", () => {
     removeRecentProject(`/proj/p${RECENT_PROJECTS_MAX}`);
     expect(recentProjects().some((p) => p.name === `p${RECENT_PROJECTS_MAX}`)).toBe(false);
 
-    clearRecentProjects();
+    for (const p of [...recentProjects()]) removeRecentProject(p.path, p.distro);
     expect(recentProjects()).toEqual([]);
     expect(localStorage.getItem(RECENT_PROJECTS_KEY)).toBe("[]");
   });

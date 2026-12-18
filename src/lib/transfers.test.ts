@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
+import type { Profile } from "./api";
 import { deferred, ipc, settle, type Args } from "./test-utils";
 
 const notification = vi.hoisted(() => ({ send: vi.fn() }));
@@ -45,7 +46,20 @@ const progress = (transferId: string, done: number, total: number, current = "")
   io.emit("transfer-progress", { transferId, done, total, current });
 
 describe("queue", () => {
-  it("hedef bağlantıda duraklayan veya tekrar denenecek uzak kopya ayna silmesini engeller", () => {
+  it("a batch queued at once is scheduled once, in order", async () => {
+    settings.transferParallel = 1;
+    let lookups = 0;
+    const { app } = await import("./app.svelte");
+    // A class instance: $state would copy a plain object's getter
+    app.profiles = [new (class { get id() { return `p${++lookups}`; } })() as Profile];
+    for (let i = 0; i < 200; i++) m.enqueue(up(`f${i}`));
+    await settle();
+    // Each pass over the queue looks up the connection's limit once
+    expect(lookups).toBeLessThan(5);
+    expect(io.of("sftp_upload").map((x) => x.remotePath)).toEqual(["/remote/f0"]);
+  });
+
+  it("a remote copy that is paused or will be retried on the target connection blocks the mirror delete", () => {
     const job = m.enqueue({ ...up("a"), direction: "remote", dstConnId: "c2" }, undefined, true);
     expect(m.mirrorBlocked("c2")).toBe(true);
     job.status = "error";
@@ -55,12 +69,12 @@ describe("queue", () => {
     expect(m.mirrorBlocked("c2")).toBe(false);
   });
 
-  it("geri yüklenen FTP indirmesinde başka bir oturumun parçasını kullanmaz", () => {
+  it("a restored FTP download does not use the part of another session", () => {
     m.restoreTransfer({ profile: "p1", protocol: "ftp", direction: "download", from: "/r/b", to: "/l/b" }, "new");
     expect(byName("b")).toMatchObject({ status: "paused", resume: false });
   });
 
-  it("kuyruğu bağlantı kimliği olmadan saklar ve yeni bağlantıda duraklatılmış olarak açar", async () => {
+  it("stores the queue without connection ids and opens it paused on the new connection", async () => {
     m.enqueue(up("a"), undefined, true);
     m.enqueue({ ...up("b"), direction: "download", from: "/remote/b", to: "/local/b" }, undefined, true);
     m.enqueue(up("guest", "temp"), undefined, true);
@@ -745,7 +759,7 @@ describe("resilience and connection close", () => {
       expect(m.transfers.map((t) => t.status)).toEqual(["running", "queued", "queued"]);
     });
 
-    it("hedef yeniden bağlandığında uzak kopyanın geçmişini yeni hedefe taşır", async () => {
+    it("moves the history of the remote copy to the new target when the target reconnects", async () => {
       io.handlers.sftp_remote_copy = () => undefined;
       m.enqueue(remote("x"));
       await settle();
@@ -1259,7 +1273,7 @@ describe("queue management", () => {
     expect(onDone).toHaveBeenCalledOnce();
   });
 
-  it("boşta kaldıktan sonra genel ilerlemeye önceki bağlantının biten işlerini katmaz", async () => {
+  it("after going idle, the overall progress does not include finished jobs of the previous connection", async () => {
     vi.useFakeTimers();
     try {
       const old = m.enqueue({ ...up("old"), total: 900 });
@@ -1453,8 +1467,8 @@ describe("queue management", () => {
   });
 });
 
-describe("aktarım kuyruğunda durum geçişleri", () => {
-  it("elle sürdürme bağlantı ve parça eşleştirmesi bitene kadar bekler", async () => {
+describe("state transitions in the transfer queue", () => {
+  it("a manual resume waits until the connection and part matching are done", async () => {
     const bind = deferred<void>();
     io.handlers.transfer_rebind_conn = () => bind.promise;
     const t = m.enqueue(up("a"), undefined, true);
@@ -1472,7 +1486,7 @@ describe("aktarım kuyruğunda durum geçişleri", () => {
     expect(t).toMatchObject({ connId: "c2", status: "running" });
   });
 
-  it("tekrar kuyruğa alınmış iş iptal edilince veya bağlantı kapanınca parçası bırakılmaz", async () => {
+  it("when a requeued job is cancelled or the connection closes, its part is not left behind", async () => {
     const a = m.enqueue(up("a"));
     const b = m.enqueue(up("b"));
     await settle();
@@ -1486,7 +1500,7 @@ describe("aktarım kuyruğunda durum geçişleri", () => {
     expect(io.of("transfer_discard")).toEqual([{ transferId: a.id }, { transferId: b.id }]);
   });
 
-  it("boyutu bilinmeyen akışın hızı bilinen işin kalan süresini kısaltmaz", async () => {
+  it("the speed of a stream of unknown size does not shorten the remaining time of a known job", async () => {
     const stream = m.enqueue(up("stream"));
     const file = m.enqueue({ ...up("file"), total: 1000 });
     await settle();
@@ -1499,7 +1513,7 @@ describe("aktarım kuyruğunda durum geçişleri", () => {
   });
 });
 
-it("yeniden deneme komutu gönderilmeden iptal edilirse önceki parça temizlenir", async () => {
+it("the previous part is cleaned up when cancelled before the retry command is sent", async () => {
   io.handlers.transfer_cancel = () => undefined;
   const t = m.enqueue(up("a"));
   await settle();
@@ -1513,7 +1527,7 @@ it("yeniden deneme komutu gönderilmeden iptal edilirse önceki parça temizleni
   expect(io.of("transfer_discard")).toEqual([{ transferId: t.id }]);
 });
 
-it("duraklatma yanıtı beklenirken bağlantı koparsa kullanıcının duraklatması korunur", async () => {
+it("the user's pause is kept when the connection drops while waiting for the pause reply", async () => {
   io.handlers.transfer_pause = () => undefined;
   io.handlers.transfer_rebind_conn = () => undefined;
   const t = m.enqueue(up("a"));

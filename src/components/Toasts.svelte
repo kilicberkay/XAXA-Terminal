@@ -121,7 +121,7 @@
 </div>
 
 <style>
-  @keyframes toast-shrink {
+  @keyframes -global-toast-shrink {
     from {
       transform: scaleX(1);
     }

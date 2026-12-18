@@ -163,7 +163,7 @@ describe("ContextMenu — submenus, disabled items and filter", () => {
     expect(document.activeElement).toBe(item("Color"));
   });
 
-  it("sağ kenarda yer kalmadığında alt menüyü ana menünün soluna açar", async () => {
+  it("opens the submenu to the left of the main menu when there is no room at the right edge", async () => {
     setupSub();
     await tick();
     const right = window.innerWidth - 4;
@@ -238,7 +238,7 @@ describe("ContextMenu — submenus, disabled items and filter", () => {
     expect(onclose).toHaveBeenCalledTimes(1);
   });
 
-  it("filtrede Enter ilk etkin alt menüyü açar ve sonraki komutu çalıştırmaz", async () => {
+  it("in the filter, Enter opens the first enabled submenu and does not run the next command", async () => {
     const run = vi.fn();
     setup([
       { label: "Host offline", icon: "server", disabled: true },
@@ -254,7 +254,7 @@ describe("ContextMenu — submenus, disabled items and filter", () => {
     expect(document.activeElement).toBe(box);
   });
 
-  it("IME ile metin girilirken Enter, Escape ve yön tuşları menüyü etkilemez", async () => {
+  it("while typing with an IME, Enter, Escape and arrow keys do not affect the menu", async () => {
     const { runs, onclose } = setup(Array.from({ length: 13 }, () => ({ label: "Host", icon: "server" })));
     const box = screen.getByRole("searchbox");
     for (const key of ["ArrowDown", "Enter", "Escape"]) {
@@ -265,7 +265,7 @@ describe("ContextMenu — submenus, disabled items and filter", () => {
     expect(onclose).not.toHaveBeenCalled();
   });
 
-  it("tüm seçenekler devre dışıyken menü Escape ile kapatılabilir", async () => {
+  it("the menu can be closed with Escape when all options are disabled", async () => {
     const onclose = vi.fn();
     render(ContextMenu, { x: 0, y: 0, items: [{ label: "Off", icon: "x", disabled: true }], onclose });
     await tick();

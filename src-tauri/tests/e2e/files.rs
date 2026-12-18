@@ -2272,9 +2272,20 @@ async fn sftp_symlinks() {
                     std::fs::read_to_string(srv.root.join("target.txt")).unwrap(),
                     "target"
                 );
-                assert!(result.unwrap_err().contains("err.fs.special"));
+                let e = result.unwrap_err();
+                assert!(
+                    e.starts_with("err.sftp.skipped|") && e.contains("err.fs.special"),
+                    "{e}"
+                );
                 std::fs::write(upload.join("normal.txt"), "hello\n").unwrap();
             }
+            // The link did not stop the file next to it
+            std::fs::write(upload.join("normal.txt"), "changed\n").unwrap();
+            assert!(s.upload(&upload, &links, "link-and-file").await.is_err());
+            assert_eq!(
+                std::fs::read_to_string(srv.root.join("e2e-links/normal.txt")).unwrap(),
+                "changed\n"
+            );
         }
 
         // A folder download does not follow the links inside it; they are reported as skipped.
@@ -2936,6 +2947,118 @@ async fn sftp_transfer_pause_and_resume() {
     );
     assert_eq!(sftp::active_transfers(&app().state()), 0);
     disconnect(&c).await;
+}
+
+/// A read-only source: the part is created writable so the resume can open it again, the target gets the real mode.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_read_only_upload_resumes() {
+    use std::os::unix::fs::PermissionsExt;
+    let data = pattern(4 * 1024 * 1024, 12);
+    let gate = Gate::new(GateAt::Offset(1024 * 1024));
+    let b = in_process(server::Opts {
+        gate: Some(gate.clone()),
+        ..Default::default()
+    })
+    .await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    let src = local_temp().join("source.bin");
+    std::fs::write(&src, &data).unwrap();
+    std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let c = connect_ok(&req(&b)).await;
+    let s = Sftp(c.clone());
+    let task = {
+        let (s, src) = (Sftp(c.clone()), src.clone());
+        tokio::spawn(async move { s.upload(&src, "/target.bin", "e2e-read-only").await })
+    };
+    stalled(&gate).await;
+    pause("e2e-read-only");
+    gate.open.close();
+    let r = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+    assert_eq!(r, Err("err.transfer.paused".into()));
+    s.upload_opt(&src, "/target.bin", "e2e-read-only", true)
+        .await
+        .unwrap();
+    let target = root.join("target.bin");
+    assert_same_content(&std::fs::read(&target).unwrap(), &data, "upload");
+    let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o444);
+    // A local name this system would read as another one is refused (Windows: also "notes." and "notes ")
+    let e = s
+        .download("/target.bin", &local_temp().join(r"a\b"), "e2e-unsafe")
+        .await
+        .unwrap_err();
+    assert!(e.starts_with("err.fs.unsafeName|"), "{e}");
+    disconnect(&c).await;
+}
+
+/// Pausing an upload on several channels keeps what was sent, without gaps.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_striped_upload_pause_keeps_the_part() {
+    let data = pattern(64 * 1024 * 1024 + 123, 129);
+    let gate = Gate::new(GateAt::Offset(16 * 1024 * 1024));
+    let b = in_process(server::Opts {
+        gate: Some(gate.clone()),
+        ..Default::default()
+    })
+    .await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    let src = local_temp().join("source.bin");
+    std::fs::write(&src, &data).unwrap();
+    let mut request = req(&b);
+    request["sftpLanes"] = 4.into();
+    let c = connect_ok(&request).await;
+    let task = {
+        let (s, src) = (Sftp(c.clone()), src.clone());
+        tokio::spawn(async move { s.upload(&src, "/target.bin", "e2e-striped-pause").await })
+    };
+    stalled(&gate).await;
+    pause("e2e-striped-pause");
+    gate.open.close();
+    let r = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+    assert_eq!(r, Err("err.transfer.paused".into()));
+    let part = partial_file(&root);
+    assert!(assert_valid_part(&part, &data, "striped upload").len() >= 16 * 1024 * 1024);
+    let s = Sftp(c.clone());
+    s.upload_opt(&src, "/target.bin", "e2e-striped-pause", true)
+        .await
+        .unwrap();
+    let target = std::fs::read(root.join("target.bin")).unwrap();
+    assert_same_content(&target, &data, "striped upload");
+    assert!(!part.exists());
+    disconnect(&c).await;
+}
+
+/// Closing the connection right after a cancel: the part is still deleted from the server.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_cancel_then_disconnect_leaves_no_part() {
+    let gate = Gate::new(GateAt::Offset(1024 * 1024));
+    let b = in_process(server::Opts {
+        gate: Some(gate.clone()),
+        ..Default::default()
+    })
+    .await;
+    let root = b.server.as_ref().unwrap().root.clone();
+    let src = local_temp().join("source.bin");
+    std::fs::write(&src, pattern(16 * 1024 * 1024, 4)).unwrap();
+    let c = connect_ok(&req(&b)).await;
+    let task = {
+        let (s, src) = (Sftp(c.clone()), src.clone());
+        tokio::spawn(async move { s.upload(&src, "/target.bin", "e2e-cancel-close").await })
+    };
+    stalled(&gate).await;
+    cancel("e2e-cancel-close");
+    gate.open.close();
+    disconnect(&c).await;
+    tokio::time::timeout(WAIT, task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0, "part left");
 }
 
 /// Clears the speed limits when the test ends (panics included): the state is shared between tests.
@@ -3602,15 +3725,12 @@ async fn remote_find_archive_extract() {
         if b.server.is_some() {
             std::os::unix::fs::symlink("../..", x(&format!("{base}/source/escape"))).unwrap();
         } else {
-            sftp::sftp_symlink(
-                app().state(),
-                app().state(),
-                c.clone(),
-                "../..".into(),
-                format!("{base}/source/escape"),
-            )
-            .await
-            .unwrap();
+            sftp::session(&app().state(), &app().state(), &c)
+                .await
+                .unwrap()
+                .symlink("../..", format!("{base}/source/escape"))
+                .await
+                .unwrap();
         }
         remote_archive(&c, &x(&base), &["source"], "linked.tar")
             .await
@@ -3635,6 +3755,13 @@ async fn remote_find_archive_extract() {
             "{}: {res:?}",
             b.name
         );
+        if b.server.is_some() {
+            let names = s.names(&base).await;
+            assert!(
+                !names.contains(&"empty.tar".into()) && !names.iter().any(|n| n.ends_with(".part")),
+                "{names:?}"
+            );
+        }
         for (names, archive) in [
             (&["../source"][..], "a.tar"),
             (&[][..], "a.tar"),

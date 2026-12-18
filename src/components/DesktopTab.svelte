@@ -375,7 +375,7 @@
   async function toggleViewOnly(): Promise<void> {
     const req = tab.rdpReq;
     const connId = tab.connId;
-    if (connId && connected && engine !== "IronRDP" && (req?.microphone || req?.sharedFolder?.trim())) {
+    if (connId && connected && engine !== "IronRDP" && (req?.microphone || req?.sharedFolder?.trim() || req?.printers || req?.smartcards)) {
       const ok = await ask(t("desktop.redirectReconnect"), { title: t("desktop.viewOnly"), kind: "warning" }).catch(() => false);
       if (!ok || !connected || tab.connId !== connId || app.vault === "locked") return;
       await disconnect();
@@ -407,7 +407,7 @@
   $effect(() => {
     if (!isRdp || !connected || !tab.connId) return;
     const connId = tab.connId;
-    void api.rdpSetAudioMuted(connId, audioMuted).catch((e) => {
+    void api.rdpSetAudioMuted(connId, audioMuted || app.vault === "locked").catch((e) => {
       if (tab.connId === connId && audioMuted) toast(errorText(e), "error");
     });
   });
@@ -490,7 +490,7 @@
     void emit("rdp-monitor-input", { connId: tab.connId, keyboardGrab, unicodeInput, viewOnly }).catch(() => {});
   });
 
-  // Arka plandaki oturumların sistem panosunu değiştirmesini engelle.
+  // Keep background sessions from changing the system clipboard.
   $effect(() => {
     if (!connected || !tab.connId) return;
     if (!isRdp) {
@@ -656,7 +656,7 @@
     return () => clearResizeTimer();
   });
 
-  // Pencere farklı ölçekli bir monitöre geçince RDP DPI'ını aynı oranda güncelle
+  // When the window moves to a monitor with another scale, update the RDP DPI by the same ratio
   $effect(() => {
     if (!isRdp || typeof window.matchMedia !== "function") return;
     let ratio = window.devicePixelRatio || 1;
@@ -724,7 +724,7 @@
     return renderer;
   }
 
-  // Gizli sekme piksel karelerini GPU'ya yüklemez ve JPEG çözmez; öne gelince ya da duvar önizlemesi isteyince tek tam yenileme ister.
+  // A hidden tab uploads no pixel frames to the GPU and decodes no JPEG; once shown, or asked for a wall preview, it requests one full refresh.
   let hiddenStale = false;
   let previewUntil = 0;
 
@@ -812,7 +812,7 @@
     if (!canvas || !connected) return;
     const revisions = new WeakMap<HTMLCanvasElement, number>();
     desktopPreviews.set(id, (target) => {
-      // Duvar 1,5 sn'de bir sorar; açık kaldıkça kareler çizilmeye devam eder.
+      // The wall asks every 1.5 s; frames keep being drawn while it is open.
       previewUntil = performance.now() + 4000;
       if (app.activeId !== tab.id && !recording && multiMonitorCount <= 1) {
         // The wall shows this hidden session: keep frames coming until it stops asking.
@@ -1071,7 +1071,7 @@
     return createImageBitmap(blob).then((bitmap) => {
       if (frame.w !== bitmap.width || frame.h !== bitmap.height) {
         bitmap.close();
-        throw new Error("JPEG boyutu uyuşmuyor");
+        throw new Error("JPEG size mismatch");
       }
       return Object.assign(() => {
         previewRevision += 1;
@@ -1096,7 +1096,7 @@
       refreshing = true;
       const refresh = async () => {
         if (isRdp) return api.rdpRepaint(conn);
-        // Yoğun JPEG akışında aynı sıkıştırmayla tam yenileme kuyruğu tekrar taşır.
+        // In a dense JPEG stream, a full refresh at the same compression overflows the queue again.
         if ((reason === "decode" || reason === "overflow") && vncQualityMode !== "lossless") await setVncQuality("lossless");
         if (!cancelled && conn === tab.connId) await api.vncRequestRefresh(conn, true);
       };
@@ -1115,7 +1115,7 @@
 
     if (isRdp && typeof WebSocket !== "undefined") {
       const attach = (api as { rdpWsAttach?: (connId: string) => Promise<{ port: number; token: string }> }).rdpWsAttach;
-      // Soket koparsa kareler Tauri kanalından akmaya devam eder; geri dönüşü artan beklemeyle yeniden dener.
+      // If the socket drops, frames keep coming over the Tauri channel; reconnecting is retried with growing delays.
       const openWs = (): void => {
         wsRetryTimer = null;
         attach
@@ -1146,7 +1146,7 @@
             ws = sock;
           })
           .catch(() => {
-            // Oturum kapanmış ya da sunucu yok: Tauri kanalı kareleri taşımaya devam eder
+            // Session closed or no server: the Tauri channel keeps carrying the frames
           });
       };
       openWs();
@@ -1433,7 +1433,7 @@
       api.desktopSetKeyboardGrab(false).catch(() => {});
       releaseHeldKeys(true);
       canvasEl?.blur();
-      // Tam ekranda araç çubuğuna klavyeyle ulaşılabilsin
+      // Keep the toolbar reachable by keyboard in full screen
       if (fullscreen) {
         barVisible = true;
         void tick().then(() => barEl?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus());
@@ -1954,8 +1954,15 @@
         height: fbHeight || tab.rdpReq.height,
         scaleFactor: dpiScale,
         quality: tab.rdpReq.quality ?? profile?.rdpQuality ?? "balanced",
+        security: tab.rdpReq.security,
         clipboard: clipboardSync,
         multiMonitor: multiMonitorCount > 1,
+        gateway: tab.rdpReq.gateway,
+        printers: tab.rdpReq.printers,
+        smartcards: tab.rdpReq.smartcards,
+        adminSession: tab.rdpReq.adminSession,
+        startProgram: tab.rdpReq.startProgram,
+        loadBalanceInfo: tab.rdpReq.loadBalanceInfo,
       });
       const filename = `${safeFilenameBase()}.rdp`;
       const path = await pickSavePath(filename, "RDP Profile", ["rdp"]);
@@ -1997,7 +2004,7 @@
       await getCurrentWindow().setFullscreen(on);
       fullscreen = on;
       if (on) {
-        // Kısayolların uzak tarafa gitmesi için uzak ekran odakta olmalı
+        // The remote screen must have the focus for shortcuts to reach the remote side
         await tick();
         canvasEl?.focus();
       } else {
@@ -2012,11 +2019,11 @@
     return setFullscreen(!fullscreen);
   }
 
-  // Pencere yöneticisi tam ekrandan çıkarırsa (ör. KDE kısayolu) durumu eşitle
+  // Sync the state when the window manager leaves full screen (e.g. a KDE shortcut)
   $effect(() => {
     if (!fullscreen) return;
     const win = getCurrentWindow();
-    // Girişteki ilk boyut olayları tam ekran durumundan önce gelebilir: önce tam ekranı görmek gerekir
+    // The first resize events on entering can arrive before the full-screen state: full screen must be seen first
     let seenOn = false;
     let disposed = false;
     const sync = () => {
@@ -2043,7 +2050,7 @@
     };
   });
 
-  // Başka sekmeye geçilince ya da sekme kapanınca pencere tam ekranda kalmasın
+  // Do not leave the window in full screen after switching or closing the tab
   $effect(() => {
     if (fullscreen && (app.activeId !== tab.id || app.vault === "locked")) {
       if (multiMonitorCount > 1 && app.vault !== "locked") void exitMultiMonitor();
@@ -2816,7 +2823,7 @@
         if (!barPinned && !activeMenu) barVisible = false;
       }}
       onclick={() => {
-        // Düğme işi bitince odak uzak ekrana döner (menü açıldıysa menüde kalır)
+        // After a button's action the focus returns to the remote screen (an opened menu keeps it)
         void tick().then(() => {
           if (!activeMenu && !openPopover && fullscreen) canvasEl?.focus();
         });

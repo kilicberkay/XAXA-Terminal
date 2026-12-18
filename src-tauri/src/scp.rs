@@ -24,15 +24,14 @@ pub(crate) fn shell_quote_path(path: &str) -> CmdResult<String> {
 
 /// Parses an SCP file header line: `C<octal_mode> <size_bytes> <filename>`.
 pub(crate) fn parse_scp_header(line: &str) -> CmdResult<(u32, u64, String)> {
-    let rest = line
-        .strip_prefix('C')
-        .ok_or_else(|| "err.scp.error".to_string())?;
+    let bad = || crate::err!("err.scp.error", error = "Invalid SCP header");
+    let rest = line.strip_prefix('C').ok_or_else(bad)?;
     let mut parts = rest.splitn(3, ' ');
-    let mode_str = parts.next().ok_or("err.scp.error")?;
-    let size_str = parts.next().ok_or("err.scp.error")?;
-    let name = parts.next().ok_or("err.scp.error")?;
-    let mode = u32::from_str_radix(mode_str, 8).map_err(|_| "err.scp.error")?;
-    let size = size_str.parse::<u64>().map_err(|_| "err.scp.error")?;
+    let mode_str = parts.next().ok_or_else(bad)?;
+    let size_str = parts.next().ok_or_else(bad)?;
+    let name = parts.next().ok_or_else(bad)?;
+    let mode = u32::from_str_radix(mode_str, 8).map_err(|_| bad())?;
+    let size = size_str.parse::<u64>().map_err(|_| bad())?;
     if name.is_empty()
         || name.contains('/')
         || name.contains('\\')
@@ -45,13 +44,33 @@ pub(crate) fn parse_scp_header(line: &str) -> CmdResult<(u32, u64, String)> {
     Ok((mode, size, name.to_string()))
 }
 
-/// The header line `C0644 <size> <name>\n` announcing a file to `scp -t`. A control character in the name (a newline
+/// Permission bits the uploaded file gets: those of the local file. Windows has none, only a pasted image
+/// (`fs_write_temp_image`) must stay private there.
+fn upload_mode(local: &Path, meta: &std::fs::Metadata) -> u32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = local;
+        meta.permissions().mode() & 0o777
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        let pasted = local.file_name().is_some_and(|n| {
+            n.to_string_lossy()
+                .starts_with(crate::fs_local::PASTE_PREFIX)
+        });
+        if pasted { 0o600 } else { 0o644 }
+    }
+}
+
+/// The header line `C<mode> <size> <name>\n` announcing a file to `scp -t`. A control character in the name (a newline
 /// is legal in a Linux file name) would end the line early and desync the protocol, so it is refused.
-fn file_header(size: u64, filename: &str) -> CmdResult<String> {
+fn file_header(mode: u32, size: u64, filename: &str) -> CmdResult<String> {
     if filename.is_empty() || filename.chars().any(char::is_control) {
         return Err("err.fs.invalidPath".into());
     }
-    Ok(format!("C0644 {size} {filename}\n"))
+    Ok(format!("C{mode:04o} {size} {filename}\n"))
 }
 
 /// Resolves with the cancel or pause error once the transfer's state flag leaves RUN (polled like run_cancellable).
@@ -219,7 +238,7 @@ pub async fn upload(
         .filter(|s| !s.is_empty())
         .or_else(|| local_path.file_name().and_then(|n| n.to_str()))
         .ok_or("err.fs.invalidPath")?;
-    let header = file_header(size, filename)?;
+    let header = file_header(upload_mode(local_path, &meta), size, filename)?;
     let remote_dir = match remote_path.rfind('/') {
         Some(0) => "/",
         Some(idx) => &remote_path[..idx],
@@ -554,12 +573,28 @@ mod tests {
         assert!(!tmp.exists());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn upload_keeps_the_local_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = tempfile::NamedTempFile::new().unwrap();
+        for mode in [0o600, 0o755] {
+            let perms = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(f.path(), perms).unwrap();
+            let meta = std::fs::metadata(f.path()).unwrap();
+            assert_eq!(upload_mode(f.path(), &meta), mode);
+        }
+    }
+
     #[test]
     fn file_header_rejects_control_characters() {
-        assert_eq!(file_header(3, "a b.txt").unwrap(), "C0644 3 a b.txt\n");
-        assert!(file_header(3, "evil\nC0644 1 x").is_err());
-        assert!(file_header(3, "tab\there").is_err());
-        assert!(file_header(3, "").is_err());
+        assert_eq!(
+            file_header(0o600, 3, "a b.txt").unwrap(),
+            "C0600 3 a b.txt\n"
+        );
+        assert!(file_header(0o600, 3, "evil\nC0644 1 x").is_err());
+        assert!(file_header(0o600, 3, "tab\there").is_err());
+        assert!(file_header(0o600, 3, "").is_err());
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 import type { ExpectRule } from "./api";
 
-const ANSI_RE = /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/g;
+const ANSI_RE = /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[()*+][0-9A-Za-z]|[@-Z\\-_])/g;
 const MAX_WINDOW = 512;
 const REPEAT_COOLDOWN_MS = 2000;
 

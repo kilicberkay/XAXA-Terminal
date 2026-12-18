@@ -290,7 +290,7 @@ describe("connected", () => {
     expect(tab.connId).toBe("ftp1");
   });
 
-  it("VNC sertifikasını yalnız onaydan sonra kaydeder ve TLS ile yeniden dener", async () => {
+  it("saves the VNC certificate only after approval and retries with TLS", async () => {
     const info = { host: "vnc.example.com", port: 5900, fingerprint: Array(32).fill("AB").join(":"), reason: "unknownCa", previous: "" };
     const results = [{ status: "certUntrusted", ...info }, { status: "connected", connId: "v1", width: 800, height: 600, name: "vnc" }];
     a.io.handlers.vnc_connect = () => results.shift();
@@ -336,6 +336,21 @@ describe("connected", () => {
     expect(a.io.of("rdp_trust_cert")).toHaveLength(1);
     expect(a.io.of("rdp_connect")).toHaveLength(3);
     expect(tab.connId).toBe("r1");
+  });
+
+  it("a disconnected desktop tab stays open when its reconnect fails", async () => {
+    a.io.handlers.rdp_connect = () => ({ status: "connected", connId: "r1", width: 1280, height: 720, name: "rdp.example.com" });
+    await a.openProfile({ ...jump, protocol: "rdp", host: "rdp.example.com", port: 3389 });
+    const tab = a.app.tabs[0]!;
+    await a.disconnectDesktopTab(tab);
+    a.io.handlers.rdp_connect = () => Promise.reject("host unreachable");
+    await a.connectRdpTab(tab);
+    expect(a.app.tabs).toContain(tab);
+    expect(tab).toMatchObject({ connId: null, connecting: false, lastError: "host unreachable" });
+
+    // One that never connected still closes
+    await a.openProfile({ ...jump, id: "p2", protocol: "rdp", host: "rdp2.example.com", port: 3389 });
+    expect(a.app.tabs).toEqual([tab]);
   });
 
   it("native FreeRDP pins an untrusted certificate only after the prompt, then launches again", async () => {
@@ -1035,7 +1050,7 @@ describe("own-connection tabs (S3, WebDAV, VNC, RDP)", () => {
 describe("remote desktop close events", () => {
   const desk = { status: "connected", width: 800, height: 600, name: "desk" };
 
-  it.each(["vnc", "rdp"] as const)("%s bağlantı sonucu gelmeden kapanırsa kapalı kalır", async kind => {
+  it.each(["vnc", "rdp"] as const)("%s stays closed when it closes before the connect result arrives", async kind => {
     a.io.handlers[kind + "_connect"] = () => {
       a.handleDesktopClosed(kind, { connId: "erken", reason: "err.sftp.timeout" });
       return { ...desk, connId: "erken" };
@@ -1099,6 +1114,19 @@ describe("linked identities and group defaults", () => {
       { profileId: "p1", username: "ops", auth: "key", keyPath: "/home/test/.ssh/ops", jumpProfileId: "j", keepaliveSecs: 60 },
       { profileId: "p2", username: "ops", auth: "key", keyPath: "/home/test/.ssh/ops", jumpProfileId: "j", keepaliveSecs: 60 },
     ]);
+  });
+
+  it("jump host prompts use the login the jump host gets from its group", async () => {
+    const bastion: Profile = { ...jump, group: "prod", username: "", auth: "password", keyPath: null };
+    a.io.handlers.profiles_list = () => [bastion];
+    a.io.handlers.credentials_list = () => ({ identities: [{ ...ident, auth: "agent", keyPath: null }], groupDefaults: { prod: { identityId: "i1" } } });
+    await a.loadProfiles();
+    script([{ status: "authFailed", message: "No agent", hop: "jump" }]);
+    const p = a.connectSsh(base({ jumpProfileId: "j", auth: "agent" }), "web-1");
+    await settle();
+    expect(a.prompt.current).toBeNull();
+    expect(await p).toBeNull();
+    expect(a.toasts.at(-1)?.message).toBe("ops@jh: No agent");
   });
 
   it("own values win; a missing identity leaves the copied login; FTP stays anonymous", async () => {

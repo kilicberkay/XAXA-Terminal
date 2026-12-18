@@ -348,13 +348,14 @@ mod startup_trace {
             return;
         };
         let path = dir.join("startup.log");
-        let too_big = std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_LEN);
+        let discard = std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_LEN)
+            || std::fs::read(&path).is_ok_and(|log| super::logs_raw_args(&log));
         let file = std::fs::create_dir_all(&dir).and_then(|_| {
             std::fs::OpenOptions::new()
                 .create(true)
-                .append(!too_big)
+                .append(!discard)
                 .write(true)
-                .truncate(too_big)
+                .truncate(discard)
                 .open(&path)
         });
         if let Ok(file) = file {
@@ -363,10 +364,10 @@ mod startup_trace {
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs();
-            let args: Vec<String> = std::env::args().skip(1).collect();
             log(format_args!(
-                "start unix={unix} v{} args={args:?}",
-                app.package_info().version
+                "start unix={unix} v{} {}",
+                app.package_info().version,
+                super::startup_args(std::env::args().skip(1))
             ));
         }
     }
@@ -380,6 +381,22 @@ mod startup_trace {
             let _ = writeln!(file, "+{}ms {msg}", elapsed.as_millis());
         }
     }
+}
+
+/// The startup log gets attached to bug reports, so only known flags are named: anything else can be a host, a path or
+/// an ssh:// link with a password.
+#[cfg(any(windows, test))]
+fn startup_args(args: impl Iterator<Item = String>) -> String {
+    let (flags, others): (Vec<_>, Vec<_>) =
+        args.partition(|a| matches!(a.as_str(), "--minimized" | "--tray" | "--autostart"));
+    format!("flags={flags:?} others={}", others.len())
+}
+
+/// A log of 0.9.30 or older lists the raw arguments, possibly with a password: it is started over.
+#[cfg(any(windows, test))]
+fn logs_raw_args(log: &[u8]) -> bool {
+    const OLD: &[u8] = b" args=[";
+    log.windows(OLD.len()).any(|w| w == OLD)
 }
 
 /// Windows: the window is first shown when setup wants it shown (not in the tray) and the page has loaded, in any order.
@@ -510,6 +527,8 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "vault_unlock_remembered",
     "vault_lock",
     "vault_reset",
+    // Only while the vault folder is missing, before the first unlock.
+    "vault_use_default_folder",
     "set_content_protection",
     "set_close_to_tray",
     "set_start_minimized",
@@ -580,8 +599,26 @@ fn guard_locked(
     }
 }
 
+/// Apps started from the Dock or Finder get only the system folders in PATH, so ProxyCommand tools, editors and ffmpeg
+/// from Homebrew are not found. Appended: the system's own tools keep priority.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn with_homebrew_dirs(path: &std::ffi::OsStr) -> std::ffi::OsString {
+    let mut dirs: Vec<std::path::PathBuf> = std::env::split_paths(path).collect();
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        if !dirs.iter().any(|d| d == std::path::Path::new(dir)) {
+            dirs.push(dir.into());
+        }
+    }
+    std::env::join_paths(dirs).unwrap_or_else(|_| path.into())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    if let Some(path) = std::env::var_os("PATH").filter(|p| !p.is_empty()) {
+        // SAFETY: first statement of the program, no other thread exists yet.
+        unsafe { std::env::set_var("PATH", with_homebrew_dirs(&path)) };
+    }
     #[cfg(windows)]
     startup_trace::start();
     let builder = tauri::Builder::default();
@@ -703,6 +740,7 @@ pub fn run() {
             sftp::init(app.handle());
             external_edit::cleanup(app.handle());
             sftp::clean_drag_cache(app.handle());
+            std::thread::spawn(|| fs_local::clean_pasted_images(&std::env::temp_dir()));
             let initial_launch = launch::parse_args(std::env::args().skip(1));
             let has_launch = !initial_launch.is_empty();
             app.state::<launch::LaunchQueue>().push(initial_launch);
@@ -791,6 +829,7 @@ pub fn run() {
             vault::vault_import,
             vault::vault_location_get,
             vault::vault_location_set,
+            vault::vault_use_default_folder,
             vault::snippets_get,
             vault::snippets_set,
             vault::set_content_protection,
@@ -816,13 +855,10 @@ pub fn run() {
             vault::versions::versions_put,
             vault::versions::versions_get,
             vault::versions::versions_list,
-            vault::versions::versions_delete,
             vault::versions::versions_clear,
             profiles::secret_set,
             profiles::secret_clear,
-            secrets::secret_set_ssh_key,
             secrets::secret_import_ssh_key_file,
-            secrets::secret_has_ssh_key,
             secrets::secret_delete_ssh_key,
             profiles::totp_set,
             profiles::totp_clear,
@@ -844,7 +880,6 @@ pub fn run() {
             fs_local::cmd::fs_reveal,
             fs_local::cmd::folder_reveal,
             ssh::ssh_connect,
-            ssh::ssh_default_keys,
             ssh::ssh_trust_host_key,
             ssh::ssh_disconnect,
             ssh::ssh_probe,
@@ -868,7 +903,6 @@ pub fn run() {
             sftp::sftp_chmod,
             sftp::sftp_chown,
             sftp::sftp_readlink,
-            sftp::sftp_symlink,
             sftp::sftp_read_text,
             sftp::sftp_read_bytes,
             sftp::sftp_write_text,
@@ -1203,7 +1237,6 @@ mod tests {
             "versions_put",
             "versions_get",
             "versions_list",
-            "versions_delete",
             "versions_clear",
             "profile_restore",
             "trash_empty",
@@ -1222,6 +1255,33 @@ mod tests {
         ] {
             assert!(!allowed_while_locked(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn startup_log_names_only_known_flags() {
+        let args = ["--autostart", "ssh://deploy:example-pw@192.0.2.10"].map(String::from);
+        let old = format!("+0ms start unix=1 v0.9.30 args={args:?}\n");
+        let new = format!(
+            "+0ms start unix=1 v0.9.31 {}\n",
+            startup_args(args.into_iter())
+        );
+        assert!(new.contains("--autostart") && new.contains("others=1"));
+        assert!(!new.contains("example-pw") && !new.contains("192.0.2.10"));
+        assert!(logs_raw_args(old.as_bytes()));
+        assert!(!logs_raw_args(new.as_bytes()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn homebrew_dirs_are_appended_once() {
+        let path = |p: &str| with_homebrew_dirs(p.as_ref());
+        let full = "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin";
+        assert_eq!(path("/usr/bin:/bin"), full);
+        assert_eq!(path(full), full);
+        assert_eq!(
+            path("/usr/local/bin:/usr/bin"),
+            "/usr/local/bin:/usr/bin:/opt/homebrew/bin"
+        );
     }
 
     #[test]

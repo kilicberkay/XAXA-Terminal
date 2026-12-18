@@ -1,6 +1,6 @@
 //! S3 / S3-compatible object storage backend (AWS S3, Cloudflare R2, MinIO, Backblaze B2, DO Spaces, Hetzner).
 //! Uses pure-Rust AWS Signature Version 4 (`AWS4-HMAC-SHA256`) over `reqwest` + `rustls`.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::AtomicU8;
 use std::sync::{Arc, Mutex as StdMutex};
@@ -250,7 +250,9 @@ fn sign_v4(req: &SigV4Request<'_>) -> SigV4Output {
         ("x-amz-date".to_string(), req.amz_date.to_string()),
     ];
     for (k, v) in req.extra_headers {
-        headers.push((k.to_ascii_lowercase(), v.trim().to_string()));
+        // Signed with runs of spaces collapsed, as the server does (kept metadata may hold any text)
+        let value = v.split_whitespace().collect::<Vec<_>>().join(" ");
+        headers.push((k.to_ascii_lowercase(), value));
     }
     headers.sort_by(|a, b| a.0.cmp(&b.0));
 
@@ -779,7 +781,12 @@ struct UploadFile<'a> {
 
 enum PartSource<'a> {
     File(UploadFile<'a>),
-    Copy { source: &'a str, etag: &'a str },
+    Copy {
+        source: &'a str,
+        etag: &'a str,
+        /// The source's metadata: the parts do not bring it along.
+        metadata: &'a [(&'a str, &'a str)],
+    },
 }
 
 struct PendingUpload {
@@ -1006,13 +1013,17 @@ impl S3Connection {
         if size > 5 * 1024 * 1024 * 1024 || total == 0 {
             return Err("err.fs.tooBig".into());
         }
+        let metadata = match &source {
+            PartSource::File(_) => &[],
+            PartSource::Copy { metadata, .. } => *metadata,
+        };
         let start = self
             .send_bytes(
                 Method::POST,
                 Some(bucket),
                 key,
                 &[("uploads", "")],
-                &[],
+                metadata,
                 vec![],
             )
             .await?;
@@ -1050,7 +1061,7 @@ impl S3Connection {
                         .ok_or("err.fs.invalidPath")?
                         .to_owned()
                 }
-                PartSource::Copy { source, etag } => {
+                PartSource::Copy { source, etag, .. } => {
                     let range = format!("bytes={offset}-{}", offset + len - 1);
                     let headers = [
                         ("x-amz-copy-source", *source),
@@ -1209,6 +1220,7 @@ impl S3Connection {
                     PartSource::Copy {
                         source: &copy_source,
                         etag,
+                        metadata: &object_metadata(head.headers()),
                     },
                 )
                 .await;
@@ -1277,6 +1289,25 @@ impl S3Connection {
         }
         Ok(())
     }
+}
+
+/// The headers of a HEAD reply that are the object's own metadata: a new PUT must send them again or they are gone.
+fn object_metadata(headers: &HeaderMap) -> Vec<(&str, &str)> {
+    headers
+        .iter()
+        .filter(|(name, _)| {
+            matches!(
+                name.as_str(),
+                "content-type"
+                    | "cache-control"
+                    | "content-disposition"
+                    | "content-encoding"
+                    | "content-language"
+                    | "expires"
+            ) || name.as_str().starts_with("x-amz-meta-")
+        })
+        .filter_map(|(name, value)| Some((name.as_str(), value.to_str().ok()?)))
+        .collect()
 }
 
 fn check_s3_result(status: StatusCode, xml: &str, root: &str) -> CmdResult<()> {
@@ -1647,6 +1678,17 @@ pub async fn s3_list(
     };
 
     let mut entries = conn.list_objects(&bucket, &prefix, true).await?.entries;
+    // A file `a` and a folder `a/` can both exist; the file manager needs one path per entry.
+    let files: HashSet<String> = entries
+        .iter()
+        .filter(|e| e.kind == EntryKind::File)
+        .map(|e| e.path.clone())
+        .collect();
+    for e in &mut entries {
+        if e.kind == EntryKind::Dir && files.contains(&e.path) {
+            e.path.push('/');
+        }
+    }
     sort_entries(&mut entries);
     Ok(entries)
 }
@@ -1759,13 +1801,29 @@ pub async fn s3_write_text(
         return Err("err.fs.invalidPath".into());
     }
 
+    let head = conn
+        .send_bytes(Method::HEAD, Some(&bucket), &key, &[], &[], Vec::new())
+        .await?;
+    // A new object; S3 answers 403 for it without the permission to list.
+    let new = matches!(head.status(), StatusCode::NOT_FOUND | StatusCode::FORBIDDEN);
+    if !new && !head.status().is_success() {
+        return Err(format_http_error(head.status(), ""));
+    }
+    let mut metadata = if new {
+        Vec::new()
+    } else {
+        object_metadata(head.headers())
+    };
+    // The text is sent as is, not in the encoding the old object was stored in.
+    metadata.retain(|(name, _)| *name != "content-encoding");
+
     let resp = conn
         .send_bytes(
             Method::PUT,
             Some(&bucket),
             &key,
             &[],
-            &[],
+            &metadata,
             content.into_bytes(),
         )
         .await?;
@@ -2611,6 +2669,138 @@ mod tests {
         assert!(requests[0].starts_with("HEAD /bucket/a "), "{requests:?}");
     }
 
+    /// The file manager keys rows and the selection by path.
+    #[tokio::test]
+    async fn a_file_and_a_folder_of_one_name_have_different_paths() {
+        let base = crate::net::http_stub(|_| {
+            (
+                200,
+                "<ListBucketResult><Contents><Key>a</Key></Contents><CommonPrefixes><Prefix>a/</Prefix>\
+                 </CommonPrefixes><CommonPrefixes><Prefix>b/</Prefix></CommonPrefixes></ListBucketResult>"
+                    .into(),
+            )
+        })
+        .await;
+        let root = tempfile::tempdir().unwrap();
+        let app = crate::term::testing::mock_app_at(root.path());
+        app.manage(S3Manager::default());
+        let conn = Arc::new(stub_connection(&base));
+        let manager = app.state::<S3Manager>();
+        manager.sessions.lock().unwrap().insert("s".into(), conn);
+        let entries = s3_list(manager, "s".into(), "/bucket".into())
+            .await
+            .unwrap();
+        let paths: Vec<_> = entries.iter().map(|e| (e.kind, e.path.as_str())).collect();
+        assert_eq!(
+            paths,
+            [
+                (EntryKind::Dir, "/bucket/a/"),
+                (EntryKind::Dir, "/bucket/b"),
+                (EntryKind::File, "/bucket/a"),
+            ]
+        );
+    }
+
+    /// Answers HEAD with `head` and everything else with an empty 200; returns its address and the requests in lower case.
+    async fn head_stub(head: &'static str) -> (String, Arc<StdMutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = vec![0; 16 * 1024];
+                let mut n = 0;
+                while !buf[..n].windows(4).any(|w| w == b"\r\n\r\n") {
+                    n += sock.read(&mut buf[n..]).await.unwrap();
+                }
+                let request = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                let reply = if request.starts_with("head ") {
+                    head
+                } else {
+                    "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n"
+                };
+                log.lock().unwrap().push(request);
+                let _ = sock.write_all(reply.as_bytes()).await;
+            }
+        });
+        (base, seen)
+    }
+
+    #[tokio::test]
+    async fn saving_text_keeps_the_object_metadata() {
+        const FOUND: &str = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 5\r\netag: \"e\"\r\n\
+            content-type: text/html; charset=utf-8\r\ncache-control: max-age=60\r\ncontent-encoding: gzip\r\n\
+            x-amz-meta-owner: alice  example\r\nx-amz-request-id: 1\r\n\r\n";
+        const MISSING: &str =
+            "HTTP/1.1 404 Not Found\r\nconnection: close\r\ncontent-length: 0\r\n\r\n";
+        const BROKEN: &str = "HTTP/1.1 500 X\r\nconnection: close\r\ncontent-length: 0\r\n\r\n";
+        for (head, saved, kept) in [
+            (FOUND, true, true),
+            (MISSING, true, false),
+            (BROKEN, false, false),
+        ] {
+            let (base, seen) = head_stub(head).await;
+            let root = tempfile::tempdir().unwrap();
+            let app = crate::term::testing::mock_app_at(root.path());
+            app.manage(S3Manager::default());
+            let manager = app.state::<S3Manager>();
+            let conn = Arc::new(stub_connection(&base));
+            manager.sessions.lock().unwrap().insert("s".into(), conn);
+            let result = s3_write_text(
+                manager,
+                "s".into(),
+                "/bucket/index.html".into(),
+                "<p>".into(),
+            )
+            .await;
+            assert_eq!(result.is_ok(), saved, "{result:?}");
+            let seen = seen.lock().unwrap();
+            let put = seen
+                .iter()
+                .find(|r| r.starts_with("put /bucket/index.html "));
+            assert_eq!(put.is_some(), saved);
+            let Some(put) = put else { continue };
+            for line in [
+                "content-type: text/html; charset=utf-8\r\n",
+                "cache-control: max-age=60\r\n",
+                "x-amz-meta-owner: alice  example\r\n",
+                "signedheaders=cache-control;content-type;host;x-amz-content-sha256;x-amz-date;x-amz-meta-owner,",
+            ] {
+                assert_eq!(put.contains(line), kept, "{line}: {put}");
+            }
+            // The saved text is not compressed, and other reply headers are not metadata.
+            assert!(
+                !put.contains("content-encoding") && !put.contains("request-id"),
+                "{put}"
+            );
+        }
+    }
+
+    /// A copy over the single-request limit is assembled from parts: the metadata must be sent along.
+    #[tokio::test]
+    async fn multipart_copy_keeps_the_object_metadata() {
+        let (base, seen) = head_stub(
+            "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 6000000000\r\netag: \"e\"\r\n\
+             content-type: video/mp4\r\ncontent-encoding: br\r\n\r\n",
+        )
+        .await;
+        let conn = Arc::new(stub_connection(&base));
+        // The stub gives no upload id: the copy ends after its first request.
+        assert!(
+            conn.copy_object("bucket", "a.mp4", "bucket", "b.mp4")
+                .await
+                .is_err()
+        );
+        let seen = seen.lock().unwrap();
+        let start = seen
+            .iter()
+            .find(|r| r.starts_with("post /bucket/b.mp4?uploads="))
+            .unwrap();
+        assert!(start.contains("content-type: video/mp4\r\n"), "{start}");
+        assert!(start.contains("content-encoding: br\r\n"), "{start}");
+    }
+
     #[test]
     fn list_objects_empty_segment_prefix_never_aliases_parent() {
         let xml = r#"<ListBucketResult>
@@ -2720,6 +2910,7 @@ mod tests {
                     PartSource::Copy {
                         source: "/src/obj",
                         etag: "\"src\"",
+                        metadata: &[],
                     },
                 )
                 .await;

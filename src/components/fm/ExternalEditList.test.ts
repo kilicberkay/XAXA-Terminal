@@ -327,11 +327,15 @@ describe("ExternalEditList", () => {
       expect(toasts.at(-1)?.message).toMatch(/^Couldn't overwrite: /);
     });
 
-    it("Stop editing stops at once (the local copy is the user's, nothing to discard on the server)", async () => {
+    it.each(["blocked", "error", "uploading"] as const)("%s: Stop asks first, the local copy holds a save the server does not have", async (status) => {
       const ipc = mockApi({ external_edit_stop: () => null });
-      add({ editId: "b1", name: "data.bin", status: "blocked" });
+      add({ editId: "b1", name: "data.bin", status });
       render(ExternalEditList, { connId: "c1" });
       await fireEvent.click(screen.getByRole("button", { name: "Stop watching data.bin" }));
+      await flush();
+      expect(ipc.called("external_edit_stop")).toBe(false);
+      const dlg = screen.getByRole("dialog", { name: "Discard draft" });
+      await fireEvent.click([...dlg.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Discard draft")!);
       await flush();
       expect(ipc.argsOf("external_edit_stop")).toEqual([{ editId: "b1" }]);
       expect(externalEdits).toEqual([]);

@@ -87,7 +87,7 @@ export interface RemoteFsAdapter {
   list(path: string, metadata?: (available: number | null, used: number | null, etags: Record<string, string>) => void): Promise<FileEntry[]>;
   mkdir(path: string): Promise<void>;
   remove(path: string, isDir: boolean): Promise<void>;
-  /** `isDir` matters for S3, where a file `a` and a folder `a/` can share a name */
+  /** `isDir` matters for S3, where a file `a` and a folder `a/` can share a name, and for WebDAV servers that want a folder's URL to end in `/` */
   rename(from: string, to: string, isDir: boolean): Promise<void>;
   readText(path: string): Promise<string>;
   writeText(path: string, content: string, expectedBaseline?: string | null): Promise<void>;
@@ -128,8 +128,8 @@ export function remoteFs(protocol: FileProtocol, connId: string): RemoteFsAdapte
         return entries;
       },
       mkdir: (path) => api.webdavMkdir(connId, path),
-      remove: (path) => api.webdavDelete(connId, path),
-      rename: (from, to) => api.webdavRename(connId, from, to),
+      remove: (path, isDir) => api.webdavDelete(connId, path, isDir),
+      rename: (from, to, isDir) => api.webdavRename(connId, from, to, isDir),
       async readText(path) {
         const [content, etag] = await api.webdavReadText(connId, path);
         lastRead = { path, content, etag };

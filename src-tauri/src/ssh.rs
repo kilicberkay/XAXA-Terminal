@@ -524,7 +524,8 @@ struct KnownHosts {
 }
 
 /// The file is read async: the tokio thread does not block on disk.
-async fn user_known_hosts(app: &AppHandle) -> Arc<str> {
+/// Err: the file exists but cannot be read; the message is shown to the user.
+async fn user_known_hosts(app: &AppHandle) -> Result<Arc<str>, String> {
     // On Windows dirs::home_dir() uses SHGetKnownFolderPath instead of USERPROFILE/HOME; tests support
     // XAXA_TEST_HOME so the e2e test does not touch the user's real ~/.ssh/known_hosts.
     #[cfg(test)]
@@ -534,12 +535,18 @@ async fn user_known_hosts(app: &AppHandle) -> Arc<str> {
     #[cfg(not(test))]
     let home = app.path().home_dir().ok();
     let Some(home) = home else {
-        return "".into();
+        return Ok("".into());
     };
-    tokio::fs::read_to_string(home.join(".ssh").join("known_hosts"))
-        .await
-        .unwrap_or_default()
-        .into()
+    read_known_hosts(&home.join(".ssh").join("known_hosts")).await
+}
+
+async fn read_known_hosts(path: &Path) -> Result<Arc<str>, String> {
+    match tokio::fs::read(path).await {
+        // Lossy: one stray byte (e.g. a Latin-1 comment) must not hide the other lines.
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("".into()),
+        Err(e) => Err(crate::err!("err.knownHosts.unreadable", error = e)),
+    }
 }
 
 /// `@revoked` applies in both files.
@@ -1011,7 +1018,11 @@ fn close_conn(app: &AppHandle, conn_id: &str, reason: Option<String>) -> Option<
     sftp::drop_conn(&app.state::<sftp::SftpState>(), conn_id);
     forward::drop_conn(app, &app.state::<forward::ForwardState>(), conn_id);
     stats::drop_conn(&app.state::<stats::StatsState>(), conn_id);
-    external_edit::drop_conn(app, &app.state::<external_edit::EditState>(), conn_id);
+    let edits = app.state::<external_edit::EditState>();
+    match reason {
+        Some(_) => external_edit::conn_lost(app, &edits, conn_id),
+        None => external_edit::drop_conn(app, &edits, conn_id),
+    }
     let _ = app.emit("ssh-closed", SshClosed { conn_id, reason });
     Some(conn)
 }
@@ -1562,6 +1573,12 @@ fn spawn_proxy_command(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    for (k, v) in crate::local::appimage_env_fixes() {
+        match v {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        };
+    }
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -2207,7 +2224,10 @@ async fn connect(
     // If the vault is locked, returns "err.vault.locked"; the text is read once per attempt.
     let known_hosts = KnownHosts {
         vault: blocking(vault::known_hosts_get).await?.into(),
-        user: user_known_hosts(app).await,
+        user: user_known_hosts(app).await.unwrap_or_else(|warning| {
+            asker.warnings.push(warning);
+            "".into()
+        }),
         session: app
             .state::<SshState>()
             .session_keys
@@ -2729,27 +2749,6 @@ async fn connect_agent() -> Result<DynAgent, russh::keys::Error> {
 }
 
 #[tauri::command]
-pub async fn ssh_default_keys(app: AppHandle) -> CmdResult<Vec<String>> {
-    let Ok(home) = app.path().home_dir() else {
-        return Ok(Vec::new());
-    };
-    blocking(move || {
-        let ssh_dir = home.join(".ssh");
-        // FIDO2 (_sk) keys cannot sign from a file; not suggested (usable via the agent).
-        let candidates = ["id_ed25519", "id_ecdsa", "id_rsa"];
-        let mut found = Vec::new();
-        for name in candidates {
-            let p = ssh_dir.join(name);
-            if p.is_file() {
-                found.push(p.display().to_string());
-            }
-        }
-        Ok(found)
-    })
-    .await
-}
-
-#[tauri::command]
 pub async fn ssh_trust_host_key(
     app: AppHandle,
     state: State<'_, SshState>,
@@ -2768,7 +2767,8 @@ pub async fn ssh_trust_host_key(
         .get(&pending_key)
         .map(|(_, k)| k.clone())
         .ok_or("err.ssh.noPendingKey")?;
-    let user = user_known_hosts(&app).await;
+    // Unreadable: the connection itself warns about it.
+    let user = user_known_hosts(&app).await.unwrap_or_default();
     if once {
         // Only an unknown host can be trusted for the session: a changed or revoked key still needs the
         // explicit replace confirmation and is saved to the vault.
@@ -2830,6 +2830,7 @@ pub fn ssh_auth_cancel(state: State<'_, SshState>, pending_id: String) -> CmdRes
 
 #[tauri::command]
 pub async fn ssh_disconnect(app: AppHandle, conn_id: String) -> CmdResult<()> {
+    sftp::settle_transfers(&app.state::<sftp::SftpState>(), &conn_id).await;
     if let Some(conn) = close_conn(&app, &conn_id, None) {
         let _ = tokio::time::timeout(DISCONNECT_TIMEOUT, conn.disconnect()).await;
     }
@@ -3550,6 +3551,30 @@ mod tests {
 
     fn key(s: &str) -> PublicKey {
         PublicKey::from_openssh(s).unwrap()
+    }
+
+    #[tokio::test]
+    async fn user_known_hosts_survives_invalid_utf8_and_reports_read_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("known_hosts");
+        assert_eq!(read_known_hosts(&path).await.as_deref(), Ok(""));
+
+        let mut text = b"# fran\xe7ais\n192.0.2.10 ".to_vec();
+        text.extend_from_slice(K1.as_bytes());
+        text.extend_from_slice(b"\n@revoked * ");
+        text.extend_from_slice(K2.as_bytes());
+        std::fs::write(&path, text).unwrap();
+        let user = read_known_hosts(&path).await.unwrap();
+        let status = host_status("", &user, "192.0.2.10", 22, &key(K1));
+        assert!(matches!(status, HostStatus::Trusted));
+        for host in ["192.0.2.10", "192.0.2.11"] {
+            let status = host_status("", &user, host, 22, &key(K2));
+            assert!(matches!(status, HostStatus::Changed(_)), "{host}");
+        }
+
+        // A folder in its place stands for any other read error (root ignores file modes).
+        let err = read_known_hosts(dir.path()).await.unwrap_err();
+        assert!(err.starts_with("err.knownHosts.unreadable|"), "{err}");
     }
 
     #[test]

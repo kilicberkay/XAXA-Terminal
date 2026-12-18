@@ -101,7 +101,7 @@ afterEach(() => {
 });
 
 describe("FilePane: listing", () => {
-  it("10.000 dosyada yalnızca görünen satırları oluşturur ve yeni listeyi gösterir", async () => {
+  it("with 10,000 files, renders only the visible rows and shows the new list", async () => {
     tree["/home/u"] = Array.from({ length: 10_000 }, (_, i) => ent("/home/u", `file-${i}`, "file"));
     await remote();
     expect(row("file-0")).toBeTruthy();
@@ -357,7 +357,7 @@ describe("FilePane: navigation", () => {
     expect(toastMessages()).toEqual([]);
   });
 
-  it("geç dönen başlangıç klasörü isteği yeni gezinmeyi geri almaz", async () => {
+  it("a late start-folder request does not undo newer navigation", async () => {
     let finish!: (entries: FileEntry[]) => void;
     const { ipc, component } = await remote({ initialPath: "/home/u/docs" }, {
       sftp_list: (args) => args.path === "/home/u/docs" ? new Promise((resolve) => (finish = resolve)) : lister(tree)(args),
@@ -1028,7 +1028,7 @@ describe("FilePane: create folder / rename / delete", () => {
 describe("FilePane: context menu", () => {
   const cbs = () => ({ ontransfer: vi.fn(), onupload: vi.fn(), oncd: vi.fn() });
 
-  it("yerel dosya seçimi iptal edilirse karşılaştırmayı başlatmaz", async () => {
+  it("does not start the comparison when the local file pick is cancelled", async () => {
     const { ipc } = await remote();
     dialogOpen.mockResolvedValueOnce(null);
     await fireEvent.contextMenu(row("a.txt"));
@@ -1063,7 +1063,7 @@ describe("FilePane: context menu", () => {
     expectAccessibleNames(document.body);
   });
 
-  it("klasör boyutu gizli dosyaları ve alt klasörleri sayar, bağlantıları izlemez", async () => {
+  it("folder size counts hidden files and subfolders and does not follow links", async () => {
     const dir = "/home/u/docs";
     tree[dir].push(ent(dir, "nested", "dir"), ent(dir, ".hidden", "file", 7), ent(dir, "link", "symlink", 500));
     tree[dir + "/nested"] = [ent(dir + "/nested", "a", "file", 3)];
@@ -1075,7 +1075,7 @@ describe("FilePane: context menu", () => {
     expect(listCalls(ipc)).toEqual(["/home/u", dir, dir + "/nested"]);
   });
 
-  it("yerel tarama iptal edilince geciken liste yeni bir okuma başlatmaz", async () => {
+  it("a late list after a cancelled local scan does not start a new read", async () => {
     let finish!: (value: FileEntry[]) => void;
     const ipc = mockApi({
       fs_home: () => "/",
@@ -1092,7 +1092,7 @@ describe("FilePane: context menu", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("klasör sayısı sınırı aşılınca tarama durur ve kısmi toplam gösterilmez", async () => {
+  it("the scan stops over the folder count limit and no partial total is shown", async () => {
     tree["/home/u/docs"] = Array.from({ length: 512 }, (_, i) => ent("/home/u/docs", String(i), "dir"));
     const { ipc } = await remote();
     await fireEvent.contextMenu(row("docs"));
@@ -1102,7 +1102,7 @@ describe("FilePane: context menu", () => {
     expect(listCalls(ipc)).toHaveLength(2);
   });
 
-  it("toplu ad önizlemesi sabit metni ve çakışmaları gösterir, diske yazmaz", async () => {
+  it("the bulk rename preview shows fixed text and collisions and does not write to disk", async () => {
     const { ipc } = await remote();
     await fireEvent.click(row("a.txt"));
     await fireEvent.click(row("b.log"), { ctrlKey: true });
@@ -1207,7 +1207,7 @@ describe("FilePane: context menu", () => {
     ]);
   });
 
-  it("kapatılan arama yeni aramayı engellemez ve eski sonuçların bilgilerini istemez", async () => {
+  it("a closed search does not block a new one and does not request info for old results", async () => {
     let finish!: (result: { paths: string[]; truncated: boolean }) => void;
     const { ipc } = await remote({}, {
       ssh_remote_find: ({ query }) => query === "old" ? new Promise((resolve) => (finish = resolve)) : { paths: ["/new"], truncated: false },
@@ -1910,7 +1910,7 @@ describe("FilePane: keyboard shortcuts, quick look and history", () => {
     expect(ipc.argsOf("sftp_read_text")).toEqual([{ connId: "c1", path: "/home/u/a.txt" }]);
   });
 
-  it.each(["sftp", "ftp"] as const)("%s görseli tam 5 MiB ise açar, sınırı aşarsa okuma isteği göndermez", async (protocol) => {
+  it.each(["sftp", "ftp"] as const)("%s opens an image of exactly 5 MiB and sends no read request above the limit", async (protocol) => {
     const limit = 5 * 1024 * 1024;
     const ipc = mockApi({
       [protocol + "_home"]: () => "/",
@@ -1929,7 +1929,7 @@ describe("FilePane: keyboard shortcuts, quick look and history", () => {
     expect(ipc.argsOf(protocol + "_read_bytes")).toEqual([{ connId: "c1", path: "/ok.png" }]);
   });
 
-  it("kapatılan görsel önizlemesinin geciken hatası bildirim göstermez", async () => {
+  it("a late error of a closed image preview shows no notice", async () => {
     tree["/home/u"].push(ent("/home/u", "logo.png", "file", 10));
     let fail!: (error: string) => void;
     await remote({}, { sftp_read_bytes: () => new Promise((_, reject) => (fail = reject)) });
@@ -1941,7 +1941,7 @@ describe("FilePane: keyboard shortcuts, quick look and history", () => {
     expect(toastMessages()).toEqual([]);
   });
 
-  it.each(["s3", "webdav"] as const)("%s dosya listesinde boyut eksikse önizleme UTF-8 boyutunu denetler", async (protocol) => {
+  it.each(["s3", "webdav"] as const)("%s: when the listing lacks a size, the preview checks the UTF-8 size", async (protocol) => {
     const entries = [ent("/", "text.txt", "file")];
     const text = "ş".repeat(256 * 1024 + 1);
     mockApi({
@@ -2155,7 +2155,7 @@ describe("FilePane: delete progress, rename errors and archive status", () => {
 });
 
 describe("FilePane: refresh from outside", () => {
-  it("pencere odağı geri geldiğinde yerel klasör geçişi kesilmez", async () => {
+  it("a local folder change is not interrupted when the window regains focus", async () => {
     let finish!: (entries: FileEntry[]) => void;
     const ipc = mockApi({
       fs_home: () => "/h",
@@ -2250,5 +2250,282 @@ describe("FilePane: virtualized scroll clamping", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("FilePane: replacing a file never loses data", () => {
+  /** A disk both sides can use; /alias is another path of /h */
+  function disk(files: Record<string, string>, links: string[] = []) {
+    const real = (p: unknown) => String(p).replace(/^\/alias(?=\/|$)/, "/h");
+    const d = new Map(Object.entries(files));
+    const list: Handler = ({ path }) => {
+      const dir = real(path);
+      return [...d.keys()].filter((p) => p.slice(0, p.lastIndexOf("/")) === dir)
+        .map((p) => ({ ...ent(String(path), p.slice(dir.length + 1), links.includes(p) ? "symlink" : "file", 1) }));
+    };
+    const rename: Handler = (a) => {
+      const [from, to] = [real(a.from), real(a.to)];
+      if (!d.has(from)) throw "No such file";
+      if (d.has(to)) throw "File exists";
+      d.set(to, d.get(from)!);
+      d.delete(from);
+    };
+    const remove: Handler = (a) => void d.delete(real(a.path));
+    const copy: Handler = (a) => {
+      if (!d.has(real(a.from))) throw "No such file";
+      if (d.has(real(a.to))) throw "File exists";
+      d.set(real(a.to), d.get(real(a.from))!);
+    };
+    return { d, rename, handlers: {
+      fs_home: () => "/h", fs_list: list, fs_rename: rename, fs_remove: remove, fs_copy: copy,
+      sftp_home: () => "/h", sftp_list: list, sftp_rename: rename, sftp_remove: remove, sftp_available: () => null,
+      s3_home: () => "/h", s3_list: list, s3_rename: rename, s3_delete: remove,
+    } satisfies Record<string, Handler> };
+  }
+  const onconflict = async () => ({ policy: "overwrite" as const, all: false });
+
+  async function moveTo(name: string, dir: string) {
+    await fireEvent.click(row(name));
+    await fireEvent.contextMenu(row(name));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Move to…" }));
+    const box = within(modal("Move")).getByRole("textbox", { name: "Target folder" });
+    await fireEvent.input(box, { target: { value: dir } });
+    await fireEvent.submit(box.closest("form")!);
+    await flush();
+  }
+
+  it.each(["local", "remote"])("%s: a move into the same folder under another path keeps the file", async (side) => {
+    const { d, handlers } = disk({ "/h/a.txt": "mine" });
+    mockApi(handlers);
+    render(FilePane, { side, connId: "c1", onconflict } as never);
+    await flush();
+    await moveTo("a.txt", "/alias");
+    expect([...d]).toEqual([["/h/a.txt", "mine"]]);
+    expect(toastMessages()).toEqual(["a.txt: No such file"]);
+  });
+
+  it.each(["local", "remote"])("%s: a failed move puts the old target back; a successful one leaves no backup", async (side) => {
+    const { d, handlers, rename } = disk({ "/h/a.txt": "new", "/b/a.txt": "old" });
+    let full = true;
+    const guarded: Handler = (a) => {
+      if (full && a.from === "/h/a.txt") throw "Invalid cross-device link";
+      return rename(a);
+    };
+    mockApi({ ...handlers, fs_rename: guarded, sftp_rename: guarded });
+    render(FilePane, { side, connId: "c1", onconflict } as never);
+    await flush();
+    await moveTo("a.txt", "/b");
+    expect(Object.fromEntries(d)).toEqual({ "/h/a.txt": "new", "/b/a.txt": "old" });
+    expect(toastMessages()).toEqual(["a.txt: Invalid cross-device link"]);
+    full = false;
+    await moveTo("a.txt", "/b");
+    expect([...d]).toEqual([["/b/a.txt", "new"]]);
+  });
+
+  it("a target that cannot be set aside is left alone and the source stays", async () => {
+    const { d, handlers } = disk({ "/h/a.txt": "new", "/b/a.txt": "old" });
+    const ipc = mockApi({ ...handlers, sftp_rename: () => { throw "Renaming is not allowed"; } });
+    render(FilePane, { side: "remote", connId: "c1", onconflict });
+    await flush();
+    await moveTo("a.txt", "/b");
+    expect(Object.fromEntries(d)).toEqual({ "/h/a.txt": "new", "/b/a.txt": "old" });
+    expect(ipc.argsOf("sftp_rename")).toHaveLength(1);
+    expect(ipc.called("sftp_remove")).toBe(false);
+    expect(toastMessages()).toEqual(["a.txt: Renaming is not allowed"]);
+  });
+
+  it("the message names the backup when the old target cannot be put back or deleted", async () => {
+    const { d, handlers, rename } = disk({ "/h/a.txt": "new", "/b/a.txt": "old" });
+    let calls = 0;
+    const ipc = mockApi({ ...handlers, sftp_rename: (a) => { if (calls++) throw "Connection lost"; return rename(a); } });
+    render(FilePane, { side: "remote", connId: "c1", onconflict });
+    await flush();
+    await moveTo("a.txt", "/b");
+    const aside = String(ipc.argsOf("sftp_rename")[0].to);
+    expect(aside).toMatch(/^\/b\/\.a\.txt\.xaxa-[0-9a-f]{8}\.bak$/);
+    expect(d.get(aside)).toBe("old");
+    expect(d.get("/h/a.txt")).toBe("new");
+    expect(toastMessages()).toEqual([`The old version of “a.txt” is kept as ${aside}.`, "a.txt: Connection lost"]);
+  });
+
+  it("the old target is not put back over a file the failed move did deliver", async () => {
+    const { d, handlers, rename } = disk({ "/h/a.txt": "new", "/b/a.txt": "old" });
+    // The server renames but the reply is lost; like some FTP servers it would also rename over an existing file
+    const ipc = mockApi({ ...handlers, sftp_rename: (a) => {
+      d.delete(String(a.to));
+      rename(a);
+      if (a.from === "/h/a.txt") throw "Connection lost";
+    } });
+    render(FilePane, { side: "remote", connId: "c1", onconflict });
+    await flush();
+    await moveTo("a.txt", "/b");
+    const aside = String(ipc.argsOf("sftp_rename")[0].to);
+    expect(Object.fromEntries(d)).toEqual({ "/b/a.txt": "new", [aside]: "old" });
+    expect(toastMessages()[0]).toContain(aside);
+  });
+
+  it("a symlink is not moved over a file: it may be the file it points to", async () => {
+    const { d, handlers } = disk({ "/h/a.txt": "-> /b/a.txt", "/b/a.txt": "data" }, ["/h/a.txt"]);
+    mockApi(handlers);
+    render(FilePane, { side: "local", connId: "c1", onconflict });
+    await flush();
+    await moveTo("a.txt", "/b");
+    expect(d.get("/b/a.txt")).toBe("data");
+    expect(d.get("/h/a.txt")).toBe("-> /b/a.txt");
+    expect(toastMessages()).toEqual(["a.txt already exists in the target folder; skipped."]);
+  });
+
+  it("S3 replaces the object with its rename alone: nothing is deleted or copied aside first", async () => {
+    const { d, handlers } = disk({ "/h/a.txt": "new", "/b/a.txt": "old" });
+    const ipc = mockApi({ ...handlers, s3_rename: (a) => {
+      d.set(String(a.to), d.get(String(a.from))!);
+      d.delete(String(a.from));
+    } });
+    render(FilePane, { side: "remote", connId: "c1", protocol: "s3", onconflict });
+    await flush();
+    await moveTo("a.txt", "/b");
+    expect([...d]).toEqual([["/b/a.txt", "new"]]);
+    expect(ipc.argsOf("s3_rename")).toHaveLength(1);
+    expect(ipc.called("s3_delete")).toBe(false);
+  });
+
+  it("a failed local copy puts the old target back", async () => {
+    const { d, handlers } = disk({ "/h/a.txt": "new", "/b/a.txt": "old" });
+    mockApi({ ...handlers, fs_copy: () => { throw "No space left on device"; } });
+    render(FilePane, { side: "local", connId: "c1", onconflict });
+    await flush();
+    await fireEvent.click(row("a.txt"));
+    await key("c", { ctrlKey: true });
+    await fireEvent.input(pathBox("Local"), { target: { value: "/b" } });
+    await fireEvent.keyDown(pathBox("Local"), { key: "Enter" });
+    await flush();
+    await key("v", { ctrlKey: true });
+    await flush();
+    expect(Object.fromEntries(d)).toEqual({ "/h/a.txt": "new", "/b/a.txt": "old" });
+    expect(toastMessages()).toEqual(["a.txt: No space left on device"]);
+  });
+
+  it("a server-side copy does not replace a link: deleting it first would lose it when the copy fails", async () => {
+    const { d, handlers } = disk({ "/h/a.txt": "new", "/b/a.txt": "-> /c" }, ["/b/a.txt"]);
+    const ipc = mockApi({ ...handlers, sftp_remote_copy: () => { throw "err.fs.denied"; } });
+    render(FilePane, { side: "remote", connId: "c1", onconflict });
+    await flush();
+    await fireEvent.click(row("a.txt"));
+    await key("c", { ctrlKey: true });
+    await fireEvent.input(pathBox(), { target: { value: "/b" } });
+    await fireEvent.keyDown(pathBox(), { key: "Enter" });
+    await flush();
+    await key("v", { ctrlKey: true });
+    await flush();
+    expect(Object.fromEntries(d)).toEqual({ "/h/a.txt": "new", "/b/a.txt": "-> /c" });
+    expect(ipc.called("sftp_remote_copy")).toBe(false);
+    expect(toastMessages()).toEqual(["a.txt already exists in the target folder; skipped."]);
+  });
+
+  it("items copied in from the shown folder itself get a free name", async () => {
+    const { d, handlers } = disk({ "/h/a.txt": "mine" });
+    mockApi(handlers);
+    const { component } = render(FilePane, { side: "local", connId: "c1", onconflict });
+    await flush();
+    await (component as unknown as { copyIn(items: FileEntry[]): Promise<void> }).copyIn([ent("/h", "a.txt", "file", 1)]);
+    expect(Object.fromEntries(d)).toEqual({ "/h/a.txt": "mine", "/h/a (1).txt": "mine" });
+  });
+});
+
+describe("FilePane: the list changes under the user", () => {
+  it("a refresh after a transfer does not cancel the folder being opened", async () => {
+    let open = () => {};
+    const { component } = await remote({}, {
+      sftp_list: (a) => a.path === "/home/u/docs"
+        ? new Promise((r) => (open = () => r(structuredClone(tree["/home/u/docs"]))))
+        : structuredClone(tree[String(a.path)]),
+    });
+    await fireEvent.dblClick(row("docs"));
+    (component as unknown as { refreshAfterTransfer(): void }).refreshAfterTransfer();
+    await flush();
+    open();
+    await flush();
+    expect(pathBox().value).toBe("/home/u/docs");
+    expect(names()).toEqual(["readme.md"]);
+  });
+
+  it("the cursor and the range anchor stay on their file after a refresh, a sort and showing hidden files", async () => {
+    const { ipc } = await remote();
+    await fireEvent.click(row("b.log"));
+    tree["/home/u"].push(ent("/home/u", "a0.txt", "file", 1));
+    await fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await flush();
+    const at = () => document.getElementById(grid().getAttribute("aria-activedescendant")!);
+    expect(at()).toBe(row("b.log"));
+    await fireEvent.click(screen.getByRole("button", { name: "Show hidden files" }));
+    expect(at()).toBe(row("b.log"));
+    await fireEvent.click(screen.getByRole("button", { name: "Show hidden files" }));
+    await fireEvent.click(within(grid()).getByRole("button", { name: /^Size/ }));
+    expect(at()).toBe(row("b.log"));
+    await fireEvent.click(row("link"), { shiftKey: true });
+    expect(selectedNames().sort()).toEqual(["b.log", "link"]);
+    await fireEvent.click(row("b.log"));
+    await key("F2");
+    expect((grid().querySelector("input") as HTMLInputElement).value).toBe("b.log");
+    expect(ipc.called("sftp_rename")).toBe(false);
+  });
+
+  it("a press followed by a refresh drags the pressed file", async () => {
+    const onsend = vi.fn();
+    tree["/home/u/docs"] = [];
+    const { ipc } = await remote({ onsend }, { sftp_rename: () => {} });
+    await fireEvent.pointerDown(row("b.log"), { button: 0, clientX: 0, clientY: 0 });
+    tree["/home/u"].push(ent("/home/u", "a0.txt", "file", 1));
+    await key("F5");
+    await flush();
+    const over = (row("docs") as HTMLTableRowElement).cells[0];
+    await fireEvent.pointerMove(over, { clientX: 40, clientY: 0 });
+    await fireEvent.pointerUp(over, { clientX: 40, clientY: 0 });
+    await flush();
+    expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c1", from: "/home/u/b.log", to: "/home/u/docs/b.log" }]);
+  });
+
+  it("entries with the same path are all listed and selected one by one", async () => {
+    tree["/home/u"] = [ent("/home/u", "caf\ufffd.txt", "file", 1), ent("/home/u", "caf\ufffd.txt", "file", 2)];
+    await remote();
+    expect(rows()).toHaveLength(2);
+    await fireEvent.click(rows()[0]);
+    expect(selectedNames()).toHaveLength(1);
+  });
+
+  it("aynı yola çözümlenen satırlar başka bir dosyanın yolunu kullanamaz", async () => {
+    const name = "caf\ufffd.txt";
+    const other = name + "\ufffd";
+    const files = [ent("/home/u", name, "file", 1), ent("/home/u", name, "file", 2), ent("/home/u", other, "file", 3)];
+    tree["/home/u"] = files;
+    const onentries = vi.fn();
+    const { ipc } = await remote({ onentries });
+    expect(onentries).toHaveBeenCalledWith(files);
+    for (const r of rows().filter((r) => r !== row(other))) {
+      await fireEvent.click(r);
+      expect(selectedNames()).toEqual([name]);
+      await key("Enter");
+      await key("Delete");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+    expect(ipc.called("sftp_read_text")).toBe(false);
+    await fireEvent.click(row(other));
+    await key("Enter");
+    await flush();
+    expect(ipc.argsOf("sftp_read_text")).toEqual([{ connId: "c1", path: "/home/u/" + other }]);
+  });
+
+  it("Enter right after typing in the filter of a long list opens the match", async () => {
+    tree["/home/u"] = [
+      ...Array.from({ length: 250 }, (_, i) => ent("/home/u", `dir-${i}`, "dir")),
+      ent("/home/u", "zeta", "dir"),
+    ];
+    tree["/home/u/zeta"] = [];
+    const { ipc } = await remote();
+    const box = screen.getByRole("textbox", { name: "Filter by file name" });
+    await fireEvent.input(box, { target: { value: "eta" } });
+    await fireEvent.keyDown(box, { key: "Enter" });
+    await flush();
+    expect(listCalls(ipc)).toEqual(["/home/u", "/home/u/zeta"]);
   });
 });

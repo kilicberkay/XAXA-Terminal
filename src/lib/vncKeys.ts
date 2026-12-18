@@ -324,7 +324,7 @@ export class WheelAccumulator {
       let notches = px / WHEEL_NOTCH_PX;
       if (Math.abs(px) >= WHEEL_DISCRETE_PX && Math.abs(notches) < 1) notches = Math.sign(px);
       notches *= speed;
-      // Yön değişince eski artık atılır
+      // The old remainder is dropped when the direction changes
       if (notches !== 0 && Math.sign(notches) !== Math.sign(this.acc[axis])) this.acc[axis] = 0;
       this.acc[axis] += notches;
       const steps = Math.trunc(this.acc[axis] / step + 1e-9 * Math.sign(this.acc[axis])) || 0;

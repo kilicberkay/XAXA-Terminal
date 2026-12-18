@@ -1,6 +1,6 @@
 <script lang="ts">
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
-  import { onDestroy, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import {
     api,
     type ForwardSpec,
@@ -11,6 +11,7 @@
     type SshConfigSkip,
   } from "../lib/api";
   import { app } from "../lib/app.svelte";
+  import { fold } from "../lib/fold";
   import { onWindows } from "../lib/settings.svelte";
   import { isRtl, t } from "../lib/i18n.svelte";
   import Rich from "./Rich.svelte";
@@ -85,14 +86,13 @@
   });
   const lockedCount = $derived(rows.filter((r) => r.h.passwordLocked).length);
   const hasCommands = $derived(rows.some((r) => !!r.h.startupCommand));
+  const groupError = $derived(rows.find((r) => r.checked && r.error === errorText("err.profile.group"))?.error ?? "");
   const hasMissingUser = $derived(rows.some((r) => !isNonSsh(r.h) && !r.h.username));
   const filteredRows = $derived.by(() => {
-    const q = query.trim().toLowerCase();
+    const q = fold(query.trim());
     return q
       ? rows.filter((r) =>
-          `${r.h.name} ${r.h.protocol ?? ""} ${r.h.group ?? ""} ${r.h.host} ${r.username} ${r.h.keyPath ?? ""}`
-            .toLowerCase()
-            .includes(q),
+          fold(`${r.h.name} ${r.h.protocol ?? ""} ${r.h.group ?? ""} ${r.h.host} ${r.username} ${r.h.keyPath ?? ""}`).includes(q),
         )
       : rows;
   });
@@ -312,6 +312,10 @@
     }
   }
 
+  /** The errors show inline: a toast would cover the dialog's buttons */
+  const focusInvalid = () =>
+    void tick().then(() => document.getElementById(`${uid}-form`)?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+
   async function importSelected() {
     if (busy || !selectedCount) return;
     const sel = rows.filter((r) => r.checked);
@@ -319,11 +323,10 @@
       const proto = r.h.protocol ?? "ssh";
       r.error = proto === "ssh" && !r.username.trim() ? t("sshImport.usernameRequired") : null;
     }
-    const missing = sel.filter((r) => r.error).length;
-    if (missing) {
+    if (sel.some((r) => r.error)) {
       // If a failing row is hidden by the filter, clear the filter so the import does not stop silently with an unseen error
       if (sel.some((r) => r.error && !filteredRows.includes(r))) query = "";
-      toast(t("sshImport.usernameMissing", { count: missing }), "error");
+      focusInvalid();
       return;
     }
     // Same limit as the backend (characters, not UTF-16 units): checked up front so the import does not fail row by row
@@ -331,7 +334,7 @@
     if (longGroup.length) {
       for (const r of longGroup) r.error = errorText("err.profile.group");
       if (longGroup.some((r) => !filteredRows.includes(r))) query = "";
-      toast(errorText("err.profile.group"), "error");
+      focusInvalid();
       return;
     }
     busy = true;
@@ -592,7 +595,16 @@
       <div class="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div>
           <label class="label" for="{uid}-group">{t("sshImport.group")}</label>
-          <input id="{uid}-group" class="field" list="{uid}-groups" bind:value={group} placeholder={t("sshImport.optional")} />
+          <input
+            id="{uid}-group"
+            class="field"
+            list="{uid}-groups"
+            bind:value={group}
+            placeholder={t("sshImport.optional")}
+            aria-invalid={!!groupError}
+            aria-describedby={groupError ? `${uid}-group-err` : undefined}
+          />
+          {#if groupError}<p id="{uid}-group-err" class="field-error mt-1">{groupError}</p>{/if}
           <datalist id="{uid}-groups">
             {#each groups as g (g)}<option value={g}></option>{/each}
           </datalist>

@@ -502,7 +502,7 @@ fn check_dimensions(w: u16, h: u16) -> io::Result<()> {
     if w == 0 || h == 0 || usize::from(w) * usize::from(h) > MAX_FRAME_BYTES / 4 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "Geçersiz VNC ekran boyutu",
+            "invalid VNC screen size",
         ));
     }
     Ok(())
@@ -688,7 +688,7 @@ async fn rfb_handshake(
             other => {
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
-                    format!("RFB 3.3 güvenlik türü: {other}"),
+                    format!("RFB 3.3 security type: {other}"),
                 ));
             }
         }
@@ -711,7 +711,7 @@ async fn rfb_handshake(
         if !types.contains(&selected) {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                format!("RFB güvenlik türleri: {types:?}"),
+                format!("RFB security types: {types:?}"),
             ));
         }
         if selected == SEC_VNC_AUTH && secret.is_none() {
@@ -1199,7 +1199,7 @@ async fn read_framebuffer_rect<R: AsyncRead + Unpin>(
             if width > 512 || height > 512 {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "VNC imleci çok büyük",
+                    "VNC cursor too large",
                 ));
             }
             let mut frame = new_rect_frame(x, y, w, h, width * height * 4);
@@ -1232,7 +1232,7 @@ async fn read_framebuffer_rect<R: AsyncRead + Unpin>(
                     let sw = reader.read_u16().await?;
                     let sh = reader.read_u16().await?;
                     let flags = reader.read_u32().await?;
-                    // Birden fazla uzak ekran varsa tek ekran isteği diğerlerini kaldırabilir.
+                    // With several remote screens, a single-screen request could remove the others.
                     if count == 1 && origin == 0 && (sw, sh) == (w, h) {
                         screen = Some(Screen { id, flags });
                     }
@@ -1383,7 +1383,7 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 
                 match msg_type[0] {
                     CONTINUOUS_UPDATES => {
-                        // İlk EndOfContinuousUpdates bildirimi sunucu desteğini doğrular.
+                        // The first EndOfContinuousUpdates message confirms server support.
                         let (w, h) = *reader_dims.lock().unwrap();
                         continuous = !continuous;
                         let request = if continuous {
@@ -1581,7 +1581,7 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                                 let Ok(slot) = reader_write_tx.reserve().await else {
                                     break Some("err.vnc.closed".into());
                                 };
-                                // Sıkıştırma veya sıra beklerken izin geri alınmış olabilir.
+                                // Permission may have been revoked while compressing or waiting in the queue.
                                 if let Some(previous) = pending {
                                     let mut clip = reader_clip.lock().unwrap();
                                     if !crate::vault::is_unlocked()
@@ -2006,7 +2006,7 @@ mod tests {
         let read =
             tokio::time::timeout(Duration::from_secs(60), reader.read_exact(&mut header)).await;
         assert_eq!(
-            read.expect("yarım kalan başlık beklemede kaldı")
+            read.expect("the partial header was left waiting")
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::TimedOut
@@ -2133,8 +2133,8 @@ mod tests {
         assert!(encode_client_cut_text(&"x".repeat(MAX_CUT_TEXT_LEN + 1)).is_err());
     }
 
-    /// Gerçek sunucuya karşı: `XAXA_VNC_TEST=127.0.0.1:5999` (parolasız TigerVNC). Sunucu panosunu
-    /// değiştirmek için `XAXA_VNC_DOCKER=<konteyner>` verilirse içinde `xclip` çalıştırılır.
+    /// Against a real server: `XAXA_VNC_TEST=127.0.0.1:5999` (TigerVNC without a password). To change the
+    /// server clipboard, `XAXA_VNC_DOCKER=<container>` runs `xclip` inside that container.
     #[tokio::test]
     #[ignore]
     async fn live_server_tight_zrle_and_utf8_clipboard() {
@@ -2147,7 +2147,7 @@ mod tests {
             let HandshakeOutcome::Connected { width, height, .. } =
                 rfb_handshake(&mut stream, None, None).await.unwrap()
             else {
-                panic!("bağlanılamadı");
+                panic!("could not connect");
             };
             if only_zrle {
                 let mut msg = vec![2, 0, 0, 4];
@@ -2168,7 +2168,7 @@ mod tests {
             let mut decoders = RectDecoders::default();
             let (mut pixels, mut caps, mut clip_text) = (0usize, false, None::<String>);
             let mut jpeg = false;
-            // Sunucunun metnini aldıktan sonra kendi metnimizi gönderip sunucu panosunda ararız
+            // After receiving the server's text we send our own and look for it in the server clipboard
             let mut pending: Option<&str> = None;
             let mut provided = false;
             let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
@@ -2201,7 +2201,7 @@ mod tests {
                             if let DecodedRect::Frame(f) = rect
                                 && (f[0] == OP_RECT || f[0] == crate::vnc_codec::OP_JPEG)
                             {
-                                // JPEG döşemesi de alanı kaplar; boyut başlıktan okunur
+                                // A JPEG tile covers area too; its size is read from the header
                                 let (w, h) = (
                                     usize::from(u16::from_le_bytes([f[5], f[6]])),
                                     usize::from(u16::from_le_bytes([f[7], f[8]])),
@@ -2223,7 +2223,10 @@ mod tests {
                         let len = i32::from_be_bytes([hdr[3], hdr[4], hdr[5], hdr[6]]);
                         let mut buf = vec![0u8; len.unsigned_abs() as usize];
                         stream.read_exact(&mut buf).await.unwrap();
-                        assert!(len < 0, "eklentiyi isteyen istemciye düz metin gelmemeli");
+                        assert!(
+                            len < 0,
+                            "a client that asked for the extension must not get plain text"
+                        );
                         let is_request =
                             u32::from_be_bytes(buf[..4].try_into().unwrap()) & (1 << 25) != 0;
                         match crate::vnc_codec::handle_ext_clip(&buf, pending, true).unwrap() {
@@ -2275,14 +2278,14 @@ mod tests {
             }
             assert!(
                 pixels >= usize::from(width) * usize::from(height) * 4,
-                "ekranın tamamı gelmedi: {pixels}"
+                "the full screen did not arrive: {pixels}"
             );
             assert!(caps, "Extended Clipboard yetenekleri gelmedi");
             eprintln!("zrle_only={only_zrle} jpeg={jpeg} pixels={pixels}");
             if let Ok(container) = std::env::var("XAXA_VNC_DOCKER") {
                 assert_eq!(clip_text.as_deref(), Some("çğüş İı\nikinci"));
                 assert!(provided, "sunucu metnimizi istemedi");
-                // vncconfig, gelen metni X panosuna geçirir
+                // vncconfig copies the received text to the X clipboard
                 let mut got = String::new();
                 for _ in 0..20 {
                     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -2470,7 +2473,7 @@ mod tests {
         const MBIT: f64 = 125_000.0;
         use VncQuality::*;
         assert_eq!(High.for_rate(100.0 * MBIT), Lossless);
-        // Eşikler arasında kalan hız katmanı değiştirmez
+        // A speed between the thresholds does not change the tier
         assert_eq!(Lossless.for_rate(40.0 * MBIT), Lossless);
         assert_eq!(High.for_rate(40.0 * MBIT), High);
         assert_eq!(Lossless.for_rate(10.0 * MBIT), High);
@@ -2480,7 +2483,7 @@ mod tests {
 
         let t0 = std::time::Instant::now();
         let mut meter = LinkMeter::default();
-        // Az veri ya da kısa süre ölçüm vermez
+        // Little data or a short time gives no measurement
         assert_eq!(
             meter.record(1024 * 1024, Duration::from_millis(100), t0),
             None
@@ -2497,7 +2500,7 @@ mod tests {
             )
             .unwrap();
         assert!((rate - 2.0 * 1024.0 * 1024.0 / 0.2).abs() < 1.0);
-        // Ölçüm sonrası sayaç sıfırlanır
+        // The counter is reset after a measurement
         assert_eq!(
             meter.record(1024, Duration::from_millis(1), t0 + Duration::from_secs(9)),
             None
@@ -2526,7 +2529,7 @@ mod tests {
                 owned_ssh_conn_id: None,
             },
         );
-        // Eklenti yokken Latin-1: Türkçe harfler gönderilemez
+        // Latin-1 without the extension: Turkish letters cannot be sent
         assert_eq!(
             mgr.send_clipboard("v1", "ğ".into()),
             Err("err.vnc.clipboardEncoding".to_string())

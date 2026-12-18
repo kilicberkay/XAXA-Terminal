@@ -15,7 +15,7 @@ describe("parseOscProgress (OSC 9;4)", () => {
 });
 
 describe("parseOsc7", () => {
-  it("sabit tohumlu rastgele girdilerde yalnızca sınırlı mutlak yollar üretir", () => {
+  it("with seeded random input, produces only bounded absolute paths", () => {
     let seed = 0x58415841;
     const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
     const alphabet = "/%ABCDEF0123456789%üç \n\0";

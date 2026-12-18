@@ -246,7 +246,7 @@ describe("hand-off", () => {
     expect(a.takeAdopted(adopted.panes[0].id)).toBeUndefined();
   });
 
-  it("iki penceredeki aynı kimlikli sekmelerin kabul ve ret yanıtlarını karıştırmaz", async () => {
+  it("does not mix up accept and reject replies of tabs with the same id in two windows", async () => {
     const first = a.packTab(localTab("t1"));
     const second = a.packTab(localTab("t2"));
     a.closeAllTabs();
@@ -261,7 +261,7 @@ describe("hand-off", () => {
     expect(a.app.tabs.map((t) => t.panes[0].termId)).toEqual(["t2"]);
   });
 
-  it("pencere açma hatasından sonra aynı sekme yeniden taşınabilir", async () => {
+  it("the same tab can be moved again after a window open error", async () => {
     const tab = localTab("retry");
     a.io.handlers.tab_window_open = () => Promise.reject("window failed");
     await tw.moveTabToWindow(tab);

@@ -167,6 +167,7 @@
   "settings.lineHeightHelp": "{min}–{max} × the font size",
   "settings.backup": "Settings file",
   "settings.backupHelp": "Move your settings to another computer as a JSON file. Profiles and passwords stay in the vault; use the encrypted export for them.",
+  "settings.importKeepsHelp": "An import keeps this computer's programs, folders, clipboard and network settings, and can only make security settings stricter.",
   "settings.settingsFile": "XAXA settings",
   "settings.exportSettings": "Export settings",
   "settings.importSettings": "Import settings",

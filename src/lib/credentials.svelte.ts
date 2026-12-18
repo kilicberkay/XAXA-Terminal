@@ -1,12 +1,8 @@
 // Saved identities and group defaults (both in the vault); the same resolution as profiles::resolve in Rust.
-import { api, type Credentials, type GroupDefaults, type Identity, type Profile, type Protocol } from "./api";
+import { type Credentials, type GroupDefaults, type Identity, type Profile, type Protocol } from "./api";
 import { app } from "./app.svelte";
 
 export const creds = $state<Credentials>({ identities: [], groupDefaults: {} });
-
-export async function loadCredentials(): Promise<void> {
-  setCredentials(await api.credentialsList());
-}
 
 export function setCredentials(c: Credentials | null | undefined): void {
   creds.identities = c?.identities ?? [];

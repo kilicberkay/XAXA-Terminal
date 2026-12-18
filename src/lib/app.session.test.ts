@@ -47,7 +47,7 @@ async function unlock(profiles: Profile[] = []) {
   await settle();
 }
 
-it("yalnız aynı kasanın onaylanan aktarımını yeni bağlantıda duraklatır", async () => {
+it("pauses only the approved transfer of the same vault on the new connection", async () => {
   const queue = await import("./transfers.svelte");
   a.io.handlers.vault_status = () => ({ id: "vault1", unlocked: true, exists: true });
   a.io.handlers["plugin:dialog|message"] = () => "Yes";
@@ -91,7 +91,7 @@ it.each([2, 3])("a lock in the middle of restoring the transfer queue neither du
   expect(JSON.parse(localStorage.getItem("xaxa.pending.vault1")!).map((t: { from: string }) => t.from).sort()).toEqual(froms);
 });
 
-it("önceki çıktı oturum düzeni eşleşince kontrol karakterlerinden arındırılır", async () => {
+it("previous output is stripped of control characters when the session layout matches", async () => {
   const layout = { tabs: [{ kind: "local", shell: null, panes: 1 }], active: 0 };
   localStorage.setItem(SESSION, JSON.stringify(layout));
   a.settings.restoreScrollback = true;
@@ -218,7 +218,7 @@ describe("session record (xaxa.session)", () => {
     expect(JSON.parse(writtenScrollback!).layout).toBe(localStorage.getItem(SESSION));
   });
 
-  it("sıfırlamadan önce başlayan okuma yeni kasaya eski sekmeyi ve çıktıyı taşımaz", async () => {
+  it("a read that started before the reset does not carry the old tab and output into the new vault", async () => {
     const layout = JSON.stringify({ tabs: [{ kind: "local", shell: null, panes: 1 }], active: 0 });
     localStorage.setItem(SESSION, layout);
     const read = deferred<string>();
@@ -234,7 +234,7 @@ describe("session record (xaxa.session)", () => {
     expect(a.app.tabs).toHaveLength(0);
   });
 
-  it("proje görünümü ve odaklanan panel yeniden açılır", async () => {
+  it("the project view and the focused pane reopen", async () => {
     await unlock();
     a.openLocalIn(null, "/work/app");
     a.splitPane(tab(), "row");
@@ -796,7 +796,7 @@ describe("restore", () => {
     expect(a.io.of("ssh_connect")).toHaveLength(1);
   });
 
-  it("kilit açıldığında yarım kalan SSH panellerini sekmeyi çoğaltmadan bağlar", async () => {
+  it("on unlock, connects half-open SSH panes without duplicating the tab", async () => {
     store([{
       kind: "local", shell: null, panes: 3,
       sources: [null, { kind: "ssh", profileId: "p1" }, { kind: "ssh", profileId: "p2" }],
@@ -992,6 +992,49 @@ describe("automatic reconnect", () => {
     expect(tab().connId).toBe("c2");
   });
 
+  it("closing the tab that retries hands the reconnect to another tab on the connection", async () => {
+    const t = await connectedTab();
+    await a.openProfile(prof("p1"), "sftp");
+    const sftp = tab();
+    expect(sftp).toMatchObject({ kind: "sftp", connId: "c1" });
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    a.handleSshClosed({ connId: "c1", reason: "Connection reset" });
+    expect(t.reconnect).not.toBeNull();
+    a.closeTab(t.id);
+    expect(sftp.reconnect).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await settle();
+    expect(sftp.connId).toBe("c2");
+    expect(a.toasts.filter((x) => x.kind === "error")).toEqual([]); // the loss is taken back too
+  });
+
+  it("closing the tab that retries hands the reconnect to a pane on the connection", async () => {
+    const t = await connectedTab();
+    a.app.profiles = [prof("p1")];
+    a.openLocal(null);
+    await a.launchInNewPane(tab(), { kind: "ssh", profile: prof("p1") });
+    const pane = tab().panes[1];
+    expect(pane.source).toMatchObject({ connId: "c1" });
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    a.handleSshClosed({ connId: "c1", reason: "Connection reset" });
+    a.closeTab(t.id);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await settle();
+    expect(pane.source).toMatchObject({ connId: "c2" });
+  });
+
+  it("a reconnect the user cancelled is not handed over when its tab closes", async () => {
+    const t = await connectedTab();
+    await a.openProfile(prof("p1"), "sftp");
+    const sftp = tab();
+    a.handleSshClosed({ connId: "c1", reason: "Connection reset" });
+    a.cancelReconnect(t);
+    a.closeTab(t.id);
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(sftp).toMatchObject({ connId: "c1", reconnect: null });
+    expect(attempts()).toBe(0);
+  });
+
   it("tries 6 times at 2/5/10/20/30/30 s intervals, then gives up", async () => {
     vi.setSystemTime(0);
     const t = await connectedTab();
@@ -1015,7 +1058,7 @@ describe("automatic reconnect", () => {
     expect(attempts()).toBe(6);
   });
 
-  it("yeniden bağlantıda bildirim hemen kalkar, başarısızlıkta sekme kapalı kalır ve bildirim zaman aşımına uğrar", async () => {
+  it("on reconnect the notice goes away at once; on failure the tab stays closed and the notice times out", async () => {
     const lost = () => a.toasts.filter((x) => x.kind === "error" && x.message.includes("connection lost"));
     const t = await connectedTab(() => ({ status: "connected", connId: "c2" }));
     a.handleSshClosed({ connId: "c1", reason: "EOF" });

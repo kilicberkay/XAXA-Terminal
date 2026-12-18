@@ -110,11 +110,13 @@
           {#each shown as h, i (`${h.host} ${h.fingerprint} ${i}`)}
             <tr>
               <td class="font-mono text-xs">
-                <div class="max-w-48 truncate" dir="ltr" title={hostName(h.host)}>{hostName(h.host)}</div>
+                <div class="max-w-40 truncate" dir="ltr" title={hostName(h.host)}>{hostName(h.host)}</div>
               </td>
-              <td class="text-xs whitespace-nowrap text-subtle">{h.algorithm}</td>
+              <td class="text-xs text-subtle">
+                <div class="max-w-32 truncate" title={h.algorithm}>{h.algorithm}</div>
+              </td>
               <td>
-                <div class="flex max-w-56 items-center gap-1">
+                <div class="flex max-w-44 items-center gap-1">
                   <span class="min-w-0 truncate font-mono text-xs" dir="ltr" title={h.fingerprint}>{h.fingerprint}</span>
                   <button
                     type="button"

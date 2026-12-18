@@ -132,6 +132,7 @@
   "sidebar.merge": "Zusammenführen",
   "sidebar.rowHelpFtp": "{name} — Doppelklick oder Enter: {proto}-Dateibrowser",
   "sidebar.rowHelpTelnet": "{name} — Doppelklick oder Enter: Telnet-Terminal",
+  "sidebar.rowHelpDesktop": "{name} — Doppelklick oder Enter: {proto}-Sitzung",
   "sidebar.tagsEdit": "Tags hinzufügen oder entfernen…",
   "sidebar.tagsAdd": "Tags hinzufügen",
   "sidebar.tagsRemove": "Tags entfernen",

@@ -55,6 +55,7 @@
   import { version } from "../../package.json";
   import { countAgents } from "../lib/agentStatus";
   import { api } from "../lib/api";
+  import { resolveProfile } from "../lib/credentials.svelte";
   import { openDrawer } from "../lib/drawer.svelte";
   import { getProtocolMeta, parseQuickConnectUri, tabKindIcon } from "../lib/protocols";
   import { errorText, toast, UNDO_MS } from "../lib/toast.svelte";
@@ -119,6 +120,12 @@
   let listEl = $state<HTMLDivElement>();
   let prevFocus: Element | null = null;
 
+  /** A whole IPv4 or IPv6 address: nothing is left to type, unlike a host name that may be a search prefix */
+  function fullAddress(host: string): boolean {
+    if (host.includes(":")) return URL.canParse(`http://[${host}]`);
+    return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) && host.split(".").every((n) => Number(n) <= 255);
+  }
+
   function fuzzyScore(needle: string, haystack: string): number {
     const q = fold(needle);
     const h = fold(haystack);
@@ -169,7 +176,7 @@
       ),
       // Ranges: the first combo of each kind with its last digit / every arrow
       item("switch-tab", t("settings.shortcutSwitchTab"), fixedKeys(FIXED_KEYS.switchTab.slice(0, 2)).replaceAll("1", "1…9")),
-      item("switch-pinned-project", t("settings.shortcutSwitchPinnedProject"), keyLabel("Alt+1").replace("1", "1…9")),
+      item("switch-pinned-project", t("settings.shortcutSwitchPinnedProject"), keyLabel(FIXED_KEYS.pinnedProject[0]).replace("1", "1…9")),
       item("focus-pane", t("settings.shortcutFocusPane"), keyLabel(FIXED_KEYS.focusPane[0]).replace("ArrowUp", "←↑→↓")),
       item("copy-paste", t("settings.shortcutCopyPaste"), fixedKeys(FIXED_KEYS.copyPaste)),
       item("search", t("settings.shortcutSearch"), fixedKeys(FIXED_KEYS.search)),
@@ -880,7 +887,7 @@
         run: () => toggleSidePanel(cur),
       });
     }
-    if (cur && cur.kind !== "forwards") {
+    if (cur && cur.kind !== "forwards" && cur.kind !== "serial") {
       items.push({
         id: "action:dup-tab",
         category: "action",
@@ -965,13 +972,31 @@
       .map((x) => x.item);
     if (mode === "commands") {
       const parsed = parseQuickConnectUri(q);
-      if (parsed && (parsed.schemeGiven || parsed.username !== null) && !matches.some((m) => m.category === "profile")) {
+      const full = !!parsed && fullAddress(parsed.host);
+      if (parsed && (parsed.schemeGiven || parsed.username !== null || full)) {
+        // A fuzzy match may be another host (…0.1 also matches …0.11): only a session for the same target replaces
+        // Quick connect. SFTP, a path or a key file asks for more than the saved session opens.
+        const same = new Set(
+          parsed.sftp || parsed.path || parsed.keyPath
+            ? []
+            : app.profiles
+                .filter(
+                  (p) =>
+                    (p.protocol ?? "ssh") === parsed.protocol &&
+                    p.host.toLowerCase() === parsed.host.toLowerCase() &&
+                    (p.port === parsed.port || (parsed.username === null && !parsed.portGiven)) &&
+                    (parsed.username === null || resolveProfile(p).username === parsed.username),
+                )
+                .map((p) => `profile:${p.id}`),
+        );
+        const saved = [...matches, ...allItems].find((m) => same.has(m.id));
+        if (saved) return [saved, ...matches.filter((m) => m !== saved)];
         const meta = getProtocolMeta(parsed.protocol);
         const protoLabel = parsed.sftp ? "SFTP" : meta.label;
         const target = parsed.username
           ? `${parsed.username}@${parsed.host}${parsed.portGiven ? `:${parsed.port}` : ""}`
           : `${parsed.host}${parsed.portGiven ? `:${parsed.port}` : ""}`;
-        matches.unshift({
+        matches.splice(!full && matches.some((m) => m.category === "profile") ? 1 : 0, 0, {
           id: `quick:${q}`,
           category: "action",
           categoryLabel: t("palette.actions"),
@@ -1016,6 +1041,7 @@
 
   $effect(() => {
     if (!open) return;
+    void filtered; // a new query keeps item 0 selected but may leave the list scrolled away from it
     const el = listEl?.querySelector<HTMLElement>(`#palette-item-${selected}`);
     el?.scrollIntoView?.({ block: "nearest" });
   });

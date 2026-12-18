@@ -53,7 +53,7 @@ afterEach(() => {
 // Not shuffled (--sequence.shuffle): the progress/scan listeners are registered once per module, on the IPC mock of
 // the first test that runs a transfer; the scanning test below emits events and must stay before any retry/resume test
 describe("TransferList", { shuffle: false }, () => {
-  it.each(["upload", "download"] as const)("%s sonrasında doğru yerel ve uzak dosyayı karşılaştırır", async (direction) => {
+  it.each(["upload", "download"] as const)("after %s, compares the right local and remote file", async (direction) => {
     const ipc = mockApi({ ssh_checksum: () => ({ remote: "a", local: "b" }) });
     const remotePath = "/remote/a";
     const localPath = "/local/b";

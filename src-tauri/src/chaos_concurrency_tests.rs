@@ -1,7 +1,7 @@
 //! Concurrency chaos, race conditions, flaky network, and resource-leak tests.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{self, Write as _};
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex, Weak};
@@ -1847,13 +1847,13 @@ async fn vault_concurrent_payload_eviction_and_disk_atomicity_torture() {
     let rw_barrier = Arc::new(Barrier::new(8));
 
     std::thread::scope(|scope| {
-        // 4 atomic writers using temp-file + rename (mirrors vault::write_atomic).
+        // 4 concurrent vault::write_atomic writers.
+        let mut writers = Vec::new();
         for w in 0..4usize {
             let b = rw_barrier.clone();
-            let dir_p = dir.path().to_path_buf();
             let target_p = target.clone();
             let marker_p = marker.clone();
-            scope.spawn(move || {
+            writers.push(scope.spawn(move || {
                 b.wait();
                 for seq in 1..=30usize {
                     let body = serde_json::to_vec(&json!({
@@ -1862,22 +1862,17 @@ async fn vault_concurrent_payload_eviction_and_disk_atomicity_torture() {
                         "pad": "z".repeat(256 + (seq % 128)),
                     }))
                     .unwrap();
-                    let tmp = dir_p.join(format!(".tmp-{w}-{seq}-{}", uuid::Uuid::new_v4()));
-                    let mut f = std::fs::File::create(&tmp).unwrap();
-                    f.write_all(&body).unwrap();
-                    drop(f);
                     // On Windows concurrent rename over an open reader can transiently fail with PermissionDenied;
                     // ignore transient Windows sharing collisions while verifying zero torn reads below.
-                    if std::fs::rename(&tmp, &target_p).is_err() {
-                        let _ = std::fs::remove_file(&tmp);
-                    }
+                    let written = vault::write_atomic(&target_p, &body);
+                    assert!(written.is_ok() || cfg!(windows), "{written:?}");
                     if seq % 2 == 0 {
                         let _ = std::fs::write(&marker_p, b"1");
                     } else {
                         let _ = std::fs::remove_file(&marker_p);
                     }
                 }
-            });
+            }));
         }
 
         // 4 concurrent readers via read_bytes_capped + portable_data_dir_for.
@@ -1888,21 +1883,24 @@ async fn vault_concurrent_payload_eviction_and_disk_atomicity_torture() {
             let done_f = done.clone();
             scope.spawn(move || {
                 b.wait();
-                for _ in 0..80 {
+                while !done_f.load(Ordering::Relaxed) {
                     if let Ok(bytes) = read_bytes_capped(&target_p, 1 << 20) {
                         let v: serde_json::Value = serde_json::from_slice(&bytes)
                             .expect("torn/corrupt JSON observed during atomic rename");
                         assert!(v.get("writer").is_some() && v.get("seq").is_some());
                     }
                     let _ = vault::portable_data_dir_for(&exe_p);
-                    if done_f.load(Ordering::Relaxed) {
-                        break;
-                    }
                 }
             });
         }
+
+        // Readers stop first, so a failed writer ends the test instead of hanging it.
+        let results: Vec<_> = writers.into_iter().map(|w| w.join()).collect();
+        done.store(true, Ordering::Relaxed);
+        for result in results {
+            result.unwrap();
+        }
     });
-    done.store(true, Ordering::Relaxed);
 }
 
 // ============================================================================

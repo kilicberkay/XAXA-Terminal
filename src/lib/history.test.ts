@@ -368,6 +368,40 @@ describe("restore", () => {
     expect(a.io.of("profile_save").every((x) => !("hasSecret" in (x.profile as object)))).toBe(true);
   });
 
+  describe("groups: undoing a rename brings the group defaults back", () => {
+    const rename = { kind: "groups" as const, moves: [{ id: "p1", group: "Prod/DB" }], defaults: { from: "Prod", to: "Live" } };
+    const defaults = { Live: { username: "deploy", jumpProfileId: "j1" }, "Live/DB": { keepaliveSecs: 30 }, Lively: { username: "x" } };
+    beforeEach(async () => {
+      const credentials = await import("./credentials.svelte");
+      credentials.setCredentials({ identities: [], groupDefaults: defaults });
+      a.app.profiles = [prof("p1", { group: "Live/DB" }), prof("p3", { group: "Lively" })];
+      a.io.handlers.profiles_list = () => a.app.profiles;
+    });
+
+    it("moves them back before the sessions", async () => {
+      await run(ev(rename, "group.rename"));
+      expect(a.io.of("group_defaults_move")).toEqual([{ from: "Live", to: "Prod" }]);
+      const order = a.io.calls.map((c) => c.cmd).filter((c) => c === "group_defaults_move" || c === "profile_save");
+      expect(order).toEqual(["group_defaults_move", "profile_save"]);
+    });
+
+    it("a session added to the renamed group since keeps them: they are copied", async () => {
+      a.app.profiles.push(prof("p2", { group: " Live / Web" }));
+      await run(ev(rename, "group.rename"));
+      expect(a.io.of("group_defaults_move")).toEqual([]);
+      expect(a.io.of("group_defaults_set")).toEqual([
+        { group: "Prod", defaults: defaults.Live },
+        { group: "Prod/DB", defaults: defaults["Live/DB"] },
+      ]);
+    });
+
+    it("an older event without them restores the groups only", async () => {
+      await run(ev({ kind: "groups", moves: rename.moves }, "group.rename"));
+      expect(a.io.of("group_defaults_move")).toEqual([]);
+      expect(a.io.of("profile_save")).toHaveLength(1);
+    });
+  });
+
   it("groups: the defaults copied on leaving go again if the group still gives the same values", async () => {
     const credentials = await import("./credentials.svelte");
     credentials.setCredentials({ identities: [], groupDefaults: { Prod: { username: "deploy", keepaliveSecs: 30 } } });
@@ -386,6 +420,7 @@ describe("restore", () => {
 
   it("snippet: a deleted one is appended, an edited one replaced by id", async () => {
     a.app.snippets = [{ id: "s1", name: "Uptime", command: "uptime -p", execute: true }];
+    a.io.handlers.snippets_set = (x) => x.snippets;
     await run(ev({ kind: "snippet", snippet: { id: "s2", name: "Disk", command: "df -h", execute: true } }, "snippet.delete"));
     expect(a.app.snippets.map((s) => s.id)).toEqual(["s1", "s2"]);
     await run(ev({ kind: "snippetEdit", before: { id: "s1", name: "Uptime", command: "uptime", execute: true } }, "snippet.edit"));

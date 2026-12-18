@@ -27,12 +27,13 @@ async function load(managed: "package" | "external" | null | Error = null): Prom
   await settle();
 }
 
-/** downloadAndInstall sends the given events in order; progress after each event is recorded */
+/** download sends the given events in order; progress after each event is recorded */
 function fakeUpdate(events: DownloadEvent[], fail?: string) {
   const seen: (number | null)[] = [];
   const u = {
     version: "9.9.9",
-    downloadAndInstall: vi.fn(async (cb: (e: DownloadEvent) => void) => {
+    install: vi.fn(async () => {}),
+    download: vi.fn(async (cb: (e: DownloadEvent) => void) => {
       for (const e of events) {
         cb(e);
         seen.push(m.updates.progress);
@@ -40,7 +41,7 @@ function fakeUpdate(events: DownloadEvent[], fail?: string) {
       if (fail) throw fail;
     }),
   };
-  return { u: u as unknown as Update, seen, fn: u.downloadAndInstall };
+  return { u: u as unknown as Update, seen, fn: u.download, install: u.install };
 }
 
 beforeEach(async () => {
@@ -371,7 +372,7 @@ describe("download and install", () => {
   it("downloading while the download runs; a second call is ignored", async () => {
     const d = deferred<void>();
     const fn = vi.fn(() => d.promise);
-    m.updates.available = { downloadAndInstall: fn } as unknown as Update;
+    m.updates.available = { download: fn, install: vi.fn(async () => {}) } as unknown as Update;
     m.updates.progress = 0.5;
     const p = m.downloadAndInstall();
     expect(m.updates.phase).toBe("downloading");
@@ -391,6 +392,27 @@ describe("download and install", () => {
     expect(toasts.at(-1)).toMatchObject({ kind: "error", message: "Could not install the update: invalid signature" });
     await m.downloadAndInstall();
     expect(fn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("install", () => {
+  it.each(["idle", "ready"] as const)("settles like quitting first (phase %s): on Windows the installer ends the app", async (phase) => {
+    const order: string[] = [];
+    const { u, fn, install } = fakeUpdate([{ event: "Finished" }]);
+    install.mockImplementation(async () => void order.push("install"));
+    const app = await import("./app.svelte");
+    const hook = async () => void order.push("beforeQuit");
+    app.beforeQuit.add(hook);
+    m.updates.available = u;
+    m.updates.phase = phase;
+    try {
+      await m.downloadAndInstall();
+    } finally {
+      app.beforeQuit.delete(hook);
+    }
+    expect(order).toEqual(["beforeQuit", "install"]);
+    expect(fn).toHaveBeenCalledTimes(phase === "idle" ? 1 : 0);
+    expect(m.updates.phase).toBe("installed");
   });
 });
 

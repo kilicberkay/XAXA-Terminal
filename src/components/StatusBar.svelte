@@ -67,7 +67,7 @@
       } catch (e) {
         if (!stopped) {
           localUsage = null;
-          console.warn("Yerel kabuk istatistikleri alınamadı", e);
+          console.warn("Could not get local shell statistics", e);
         }
       }
     }

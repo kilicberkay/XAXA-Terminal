@@ -6,6 +6,7 @@
   "permissions": [
     "core:default",
     "core:window:allow-set-fullscreen",
+    "core:window:allow-hide",
     "core:window:allow-request-user-attention",
     "dialog:allow-open",
     "dialog:allow-save",

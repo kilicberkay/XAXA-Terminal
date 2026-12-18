@@ -89,7 +89,7 @@ describe("file protocol capabilities", () => {
     ]);
   });
 
-  it("WebDAV ETag eksikse yeni kayıttan önce içeriği yeniden karşılaştırır", async () => {
+  it("compares the content again before a new save when the WebDAV ETag is missing", async () => {
     const fs = remoteFs("webdav", "w1");
     io.handlers.webdav_read_text = () => ["ilk", null];
     io.handlers.webdav_write_text = () => null;
@@ -112,7 +112,7 @@ describe("file protocol capabilities", () => {
     expect(io.calls.at(-1)).toMatchObject({ cmd: "webdav_write_text", args: { content: "two", etag: 'W/"v1"' } });
   });
 
-  it("WebDAV daha önce okunmuş bir yolda da yeni dosya oluştururken ezmeyi engeller", async () => {
+  it("WebDAV blocks overwriting when creating a new file, also on a path read earlier", async () => {
     const fs = remoteFs("webdav", "w1");
     io.handlers.webdav_read_text = () => ["ilk", '"v1"'];
     io.handlers.webdav_write_text = () => null;
@@ -143,8 +143,8 @@ describe("file protocol capabilities", () => {
       { cmd: "webdav_home", args: { connId: "w1" } },
       { cmd: "webdav_list", args: { connId: "w1", path: "/docs" } },
       { cmd: "webdav_mkdir", args: { connId: "w1", path: "/docs/dir" } },
-      { cmd: "webdav_delete", args: { connId: "w1", path: "/docs/dir" } },
-      { cmd: "webdav_rename", args: { connId: "w1", from: "/docs/a", to: "/docs/b" } },
+      { cmd: "webdav_delete", args: { connId: "w1", path: "/docs/dir", isDir: true } },
+      { cmd: "webdav_rename", args: { connId: "w1", from: "/docs/a", to: "/docs/b", isDir: false } },
       { cmd: "webdav_read_text", args: { connId: "w1", path: "/docs/b" } },
       { cmd: "webdav_write_text", args: { connId: "w1", path: "/docs/b", content: "updated", etag: '"v1"'  } },
     ]);

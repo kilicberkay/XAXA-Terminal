@@ -275,14 +275,14 @@ fn is_local_bind_addr(ip_hex: &str, ipv6: bool) -> bool {
 }
 
 /// Parses a `/proc/<pid>/fd/*` symlink target like `"socket:[12345]"` -> `Some(12345)`.
-#[allow(dead_code)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn parse_socket_inode(link_target: &str) -> Option<u64> {
     let inner = link_target.strip_prefix("socket:[")?.strip_suffix(']')?;
     inner.parse::<u64>().ok()
 }
 
 /// Parses space-separated child PIDs from `/proc/<pid>/task/<tid>/children`.
-#[allow(dead_code)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn parse_children_list(content: &str) -> Vec<u32> {
     content
         .split_whitespace()
@@ -292,7 +292,7 @@ pub(crate) fn parse_children_list(content: &str) -> Vec<u32> {
 
 /// Parses the parent PID (4th field) from `/proc/<pid>/stat`, safely handling comm names
 /// that contain spaces or parentheses.
-#[allow(dead_code)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn parse_stat_ppid(stat: &str) -> Option<u32> {
     let close = stat.rfind(')')?;
     let rest = stat.get(close + 1..)?;
@@ -303,7 +303,7 @@ pub(crate) fn parse_stat_ppid(stat: &str) -> Option<u32> {
 }
 
 /// BFS over a parent -> children PID map starting at `root_pid`, capped at `max_pids`.
-#[allow(dead_code)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn collect_descendants(
     root_pid: u32,
     children: &HashMap<u32, Vec<u32>>,

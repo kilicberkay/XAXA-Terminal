@@ -553,7 +553,10 @@ fn finish_handle(entry: &LogHandle) -> CmdResult<()> {
     if let Some(jh) = entry.writer.lock().unwrap().take()
         && jh.join().is_err()
     {
-        return Err("err.log.write".into());
+        return Err(crate::err!(
+            "err.log.write",
+            error = "the log writer stopped unexpectedly"
+        ));
     }
     Ok(())
 }

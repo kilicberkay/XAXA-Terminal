@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearMocks } from "@tauri-apps/api/mocks";
+import { clearMocks, mockWindows } from "@tauri-apps/api/mocks";
 import { Channel } from "@tauri-apps/api/core";
 import { api, onDragOutFetch, onExternalEdit, onForwardClosed, onFtpClosed, onRdpClosed, onRdpNativeFailed, onRdpMonitorsClosed, onSshClosed, onSshWarning, onTermExit, onTransferProgress,
   onTransferScan, onVaultLocked, onVncClipboard, onVncClosed, onVncStats, profileInput, type ConnectRequest, type FileVersionInput, type ForwardSpec, type FtpConnectRequest, type ProfileInput, type RdpConnectRequest, type RdpMonitorInput, type RdpNativeLaunchRequest, type S3ConnectRequest, type Snippet, type VncConnectRequest, type WebDavConnectRequest } from "./api";
@@ -8,6 +8,7 @@ import { ipc } from "./test-utils";
 let io: ReturnType<typeof ipc>;
 beforeEach(() => {
   io = ipc();
+  mockWindows("main");
 });
 afterEach(() => clearMocks());
 
@@ -113,9 +114,10 @@ const cases: Case[] = [
   ["vaultExport", ["/d.xaxa", "p", null], "vault_export", { path: "/d.xaxa", password: "p", settings: null }],
   ["vaultImport", ["/d.xaxa", "p"], "vault_import", { path: "/d.xaxa", password: "p" }],
   ["vaultLocationGet", [], "vault_location_get", {}],
-  ["vaultLocationSet", ["/sync/xaxa"], "vault_location_set", { dir: "/sync/xaxa" }],
+  ["vaultLocationSet", ["/sync/xaxa", true], "vault_location_set", { dir: "/sync/xaxa", switchVault: true }],
+  ["vaultUseDefaultFolder", [], "vault_use_default_folder", {}],
   ["snippetsGet", [], "snippets_get", {}],
-  ["snippetsSet", [snippets], "snippets_set", { snippets }],
+  ["snippetsSet", [snippets, []], "snippets_set", { snippets, base: [] }],
   ["updatesManagedExternally", [], "updates_managed_externally", {}],
   ["setContentProtection", [true], "set_content_protection", { enabled: true }],
   ["setCloseToTray", [false, "Open XAXA", "Quit"], "set_close_to_tray", { enabled: false, showLabel: "Open XAXA", quitLabel: "Quit" }],
@@ -140,13 +142,10 @@ const cases: Case[] = [
   ["versionsPut", [versionInput], "versions_put", { version: versionInput }],
   ["versionsGet", ["v1"], "versions_get", { id: "v1" }],
   ["versionsList", [], "versions_list", {}],
-  ["versionsDelete", ["v1"], "versions_delete", { id: "v1" }],
   ["versionsClear", [], "versions_clear", {}],
   ["secretSet", ["p1", "s"], "secret_set", { profileId: "p1", secret: "s" }],
   ["secretClear", ["p1"], "secret_clear", { profileId: "p1" }],
-  ["secretSetSshKey", ["p1", "pem"], "secret_set_ssh_key", { profileId: "p1", keyPem: "pem" }],
   ["secretImportSshKeyFile", ["p1", "/k/id"], "secret_import_ssh_key_file", { profileId: "p1", path: "/k/id" }],
-  ["secretHasSshKey", ["p1"], "secret_has_ssh_key", { profileId: "p1" }],
   ["secretDeleteSshKey", ["p1"], "secret_delete_ssh_key", { profileId: "p1" }],
   ["totpSet", ["p1", "JBSWY3DPEHPK3PXP"], "totp_set", { profileId: "p1", secret: "JBSWY3DPEHPK3PXP" }],
   ["totpClear", ["p1"], "totp_clear", { profileId: "p1" }],
@@ -188,7 +187,6 @@ const cases: Case[] = [
   ["groupDefaultsMove", ["prod", "test"], "group_defaults_move", { from: "prod", to: "test" }],
   ["tabWindowClose", ["tab-2"], "tab_window_close", { label: "tab-2" }],
   ["sshConnect", [req], "ssh_connect", { req }],
-  ["sshDefaultKeys", [], "ssh_default_keys", {}],
   ["sshTrustHostKey", ["h", 2222, "SHA256:x", true], "ssh_trust_host_key", { host: "h", port: 2222, fingerprint: "SHA256:x", replace: true, once: false }],
   ["sshTrustHostKey", ["h", 2222, "SHA256:x", false, true], "ssh_trust_host_key", { host: "h", port: 2222, fingerprint: "SHA256:x", replace: false, once: true }],
   ["sshDisconnect", ["c1"], "ssh_disconnect", { connId: "c1" }],
@@ -227,7 +225,6 @@ const cases: Case[] = [
   ["sftpStat", ["c1", ["/a", "/b"]], "sftp_stat", { connId: "c1", paths: ["/a", "/b"] }],
   ["fsReveal", ["/home/f.txt"], "fs_reveal", { path: "/home/f.txt" }],
   ["folderReveal", ["/home/user/app", "Ubuntu"], "folder_reveal", { path: "/home/user/app", distro: "Ubuntu" }],
-  ["sftpSymlink", ["c1", "/t", "/l"], "sftp_symlink", { connId: "c1", target: "/t", linkPath: "/l" }],
   ["sftpReadText", ["c1", "/f"], "sftp_read_text", { connId: "c1", path: "/f" }],
   ["sftpWriteText", ["c1", "/f", "x"], "sftp_write_text", { connId: "c1", path: "/f", content: "x" }],
   ["sftpWriteTextSudo", ["c1", "/etc/hosts", "127.0.0.1 localhost", "pw"], "sftp_write_text_sudo", { connId: "c1", path: "/etc/hosts", content: "127.0.0.1 localhost", password: "pw" }],
@@ -301,8 +298,8 @@ const cases: Case[] = [
   ["sftpAvailable", ["c1", "/"], "sftp_available", { connId: "c1", path: "/" }],
   ["webdavList", ["w1", "/"], "webdav_list", { connId: "w1", path: "/" }],
   ["webdavMkdir", ["w1", "/dir"], "webdav_mkdir", { connId: "w1", path: "/dir" }],
-  ["webdavDelete", ["w1", "/dir"], "webdav_delete", { connId: "w1", path: "/dir" }],
-  ["webdavRename", ["w1", "/a", "/b"], "webdav_rename", { connId: "w1", from: "/a", to: "/b" }],
+  ["webdavDelete", ["w1", "/dir", true], "webdav_delete", { connId: "w1", path: "/dir", isDir: true }],
+  ["webdavRename", ["w1", "/a", "/b", false], "webdav_rename", { connId: "w1", from: "/a", to: "/b", isDir: false }],
   ["webdavReadText", ["w1", "/f.txt"], "webdav_read_text", { connId: "w1", path: "/f.txt" }],
   ["webdavWriteText", ["w1", "/f.txt", "hi"], "webdav_write_text", { connId: "w1", path: "/f.txt", content: "hi" }],
   ["webdavDownload", ["w1", "/r", "/l", "tr"], "webdav_download", { connId: "w1", remotePath: "/r", localPath: "/l", transferId: "tr" }],
@@ -506,7 +503,7 @@ describe("terminal output channel", () => {
 });
 
 describe("desktopRecordWrite", () => {
-  it("kaydın kimliğini başlıkta, parçayı ham gövdede gönderir", async () => {
+  it("sends the record id in the header and the chunk in the raw body", async () => {
     const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (...a: unknown[]) => unknown } }).__TAURI_INTERNALS__;
     const spy = vi.spyOn(internals, "invoke");
     const chunk = new Uint8Array([1, 2, 3]).buffer;
@@ -540,6 +537,12 @@ describe("events", () => {
     unlisten();
     await io.emit(event, payload);
     expect(cb).toHaveBeenCalledOnce();
+  });
+
+  it("rdp-native-failed listens only for events sent to this window", async () => {
+    const spy = vi.spyOn((window as unknown as { __TAURI_INTERNALS__: { invoke: (...a: unknown[]) => unknown } }).__TAURI_INTERNALS__, "invoke");
+    await onRdpNativeFailed(() => {});
+    expect(spy).toHaveBeenCalledWith("plugin:event|listen", expect.objectContaining({ target: { kind: "WebviewWindow", label: "main" } }), undefined);
   });
 
   it("vault-locked is called without arguments", async () => {

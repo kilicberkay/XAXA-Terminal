@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpListener;
-use tokio::task::JoinHandle;
+use tokio::sync::oneshot;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::profiles::Protocol;
@@ -335,14 +335,37 @@ pub(crate) fn build_freerdp_args(opts: &LaunchArgs) -> Vec<String> {
     args
 }
 
-type JumpCleanup = (JoinHandle<()>, Arc<StdMutex<Vec<String>>>);
-
-async fn cleanup_jump(app: &AppHandle, jump_cleanup: Option<JumpCleanup>) {
-    if let Some((task, conns)) = jump_cleanup {
-        task.abort();
-        let ids = std::mem::take(&mut *conns.lock().unwrap_or_else(|e| e.into_inner()));
-        for id in ids {
-            let _ = ssh::ssh_disconnect(app.clone(), id).await;
+/// Carries one local connection at a time through the jump host until the sender of `stop` is dropped.
+/// `open` is never cancelled: an SSH connection it is still making would stay open with nobody to close it.
+async fn run_jump_tunnel<S, O, C>(
+    listener: TcpListener,
+    mut stop: oneshot::Receiver<()>,
+    open: impl Fn() -> O,
+    close: impl Fn(String) -> C,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+    O: Future<Output = CmdResult<(S, String)>>,
+    C: Future<Output = CmdResult<()>>,
+{
+    loop {
+        let mut local_stream = tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => stream,
+                Err(_) => return,
+            },
+            _ = &mut stop => return,
+        };
+        let _ = local_stream.set_nodelay(true);
+        let Ok((mut remote_stream, conn_id)) = open().await else {
+            continue;
+        };
+        let stopped = tokio::select! {
+            _ = tokio::io::copy_bidirectional(&mut local_stream, &mut remote_stream) => false,
+            _ = &mut stop => true,
+        };
+        let _ = close(conn_id).await;
+        if stopped {
+            return;
         }
     }
 }
@@ -469,50 +492,32 @@ pub async fn rdp_native_launch(
         }
     }
 
-    let (target_host, target_port, jump_cleanup) = if let Some(jid) = jump_profile_id {
+    // Dropping `jump_tunnel` closes the tunnel and its SSH connection.
+    let (target_host, target_port, jump_tunnel) = if let Some(jid) = jump_profile_id {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .map_err(|e| e.to_string())?;
         let local_port = listener.local_addr().map_err(|e| e.to_string())?.port();
-        let ssh_conns = Arc::new(StdMutex::new(Vec::<String>::new()));
-        let ssh_conns_proxy = Arc::clone(&ssh_conns);
-        let app_proxy = app.clone();
+        let (stop_tx, stop_rx) = oneshot::channel();
+        let app_open = app.clone();
+        let app_close = app.clone();
         let host_proxy = host.clone();
         // One connection at a time: while FreeRDP uses the tunnel no other local process can ride it. Not only the
         // first one, because FreeRDP reconnects to the same address one after another (security negotiation
         // fallback, server redirection with a routing token, +auto-reconnect).
-        let proxy_task = tokio::spawn(async move {
-            while let Ok((mut local_stream, _)) = listener.accept().await {
-                let _ = local_stream.set_nodelay(true);
-                let ssh_state = app_proxy.state::<SshState>();
-                let Ok((mut remote_stream, conn_id)) = ssh::open_direct_tcpip_via_jump(
-                    &app_proxy,
-                    &ssh_state,
-                    &jid,
-                    &host_proxy,
-                    port,
-                )
-                .await
-                else {
-                    continue;
-                };
-                ssh_conns_proxy
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push(conn_id.clone());
-                let _ = tokio::io::copy_bidirectional(&mut local_stream, &mut remote_stream).await;
-                let _ = ssh::ssh_disconnect(app_proxy.clone(), conn_id.clone()).await;
-                ssh_conns_proxy
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .retain(|id| id != &conn_id);
-            }
-        });
-        (
-            "127.0.0.1".to_string(),
-            local_port,
-            Some((proxy_task, ssh_conns)),
-        )
+        tokio::spawn(run_jump_tunnel(
+            listener,
+            stop_rx,
+            move || {
+                let (app, jid, host) = (app_open.clone(), jid.clone(), host_proxy.clone());
+                async move {
+                    let ssh_state = app.state::<SshState>();
+                    ssh::open_direct_tcpip_via_jump(&app, &ssh_state, &jid, &host, port).await
+                }
+            },
+            move |conn_id| ssh::ssh_disconnect(app_close.clone(), conn_id),
+        ));
+        ("127.0.0.1".to_string(), local_port, Some(stop_tx))
     } else {
         (host.clone(), port, None)
     };
@@ -563,7 +568,6 @@ pub async fn rdp_native_launch(
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            cleanup_jump(&app, jump_cleanup).await;
             return Err(e.to_string());
         }
     };
@@ -598,7 +602,6 @@ pub async fn rdp_native_launch(
         drop(stdin);
         if let Err(e) = result {
             let _ = child.kill().await;
-            cleanup_jump(&app, jump_cleanup).await;
             return Err(e.to_string());
         }
     }
@@ -609,7 +612,7 @@ pub async fn rdp_native_launch(
         Err(_) => child.try_wait().transpose(),
     };
     if let Some(wait_res) = early_exit {
-        cleanup_jump(&app, jump_cleanup).await;
+        drop(jump_tunnel);
         let status = wait_res.map_err(|e| e.to_string())?;
         if !status.success() {
             let raw = stderr_buf.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -635,7 +638,7 @@ pub async fn rdp_native_launch(
         let app_wait = app.clone();
         tokio::spawn(async move {
             let finished = child.wait().await;
-            cleanup_jump(&app_wait, jump_cleanup).await;
+            drop(jump_tunnel);
             if !matches!(finished, Ok(status) if status.success()) {
                 let code = finished.ok().and_then(|status| status.code());
                 let _ = app_wait.emit_to(window.label(), "rdp-native-failed", code);
@@ -656,6 +659,45 @@ pub async fn rdp_native_launch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stopped_tunnel_closes_a_connection_that_is_still_opening() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (stop, stop_rx) = oneshot::channel();
+        let (opening_tx, opening) = oneshot::channel();
+        let opening_tx = Arc::new(StdMutex::new(Some(opening_tx)));
+        let (finish, finish_rx) = oneshot::channel::<()>();
+        let finish_rx = Arc::new(StdMutex::new(Some(finish_rx)));
+        let closed = Arc::new(StdMutex::new(Vec::new()));
+        let closed_by_tunnel = closed.clone();
+        let tunnel = tokio::spawn(run_jump_tunnel(
+            listener,
+            stop_rx,
+            move || {
+                let opening_tx = opening_tx.lock().unwrap().take().unwrap();
+                let finish_rx = finish_rx.lock().unwrap().take().unwrap();
+                async move {
+                    opening_tx.send(()).unwrap();
+                    finish_rx.await.unwrap();
+                    Ok((tokio::io::duplex(64).0, "ssh1".to_string()))
+                }
+            },
+            move |id| {
+                closed_by_tunnel.lock().unwrap().push(id);
+                async { Ok(()) }
+            },
+        ));
+        let _local = tokio::net::TcpStream::connect(addr).await.unwrap();
+        opening.await.unwrap();
+        drop(stop);
+        finish.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), tunnel)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(*closed.lock().unwrap(), ["ssh1"]);
+    }
 
     fn sample_args() -> LaunchArgs {
         LaunchArgs {

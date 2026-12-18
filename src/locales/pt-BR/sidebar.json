@@ -139,6 +139,7 @@
   "sidebar.merge": "Mesclar",
   "sidebar.rowHelpFtp": "{name} — clique duplo ou Enter: navegador de arquivos {proto}",
   "sidebar.rowHelpTelnet": "{name} — clique duplo ou Enter: terminal Telnet",
+  "sidebar.rowHelpDesktop": "{name} — clique duplo ou Enter: sessão {proto}",
   "sidebar.tagsEdit": "Adicionar ou remover tags…",
   "sidebar.tagsAdd": "Adicionar tags",
   "sidebar.tagsRemove": "Remover tags",

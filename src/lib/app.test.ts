@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import type { Profile } from "./api";
 import { LEGACY_SNIPPETS_KEY, type Snippet } from "./snippets";
-import { disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
+import { deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
 
 let a: AppCtx;
 
@@ -199,6 +199,27 @@ describe("vault", () => {
     expect(a.closedTabCount()).toBe(0);
   });
 
+  it("resetVault empties the transfer log and the saved workspaces, also for a transfer that ends later", async () => {
+    await a.vaultOpened();
+    await sshTab();
+    const { enqueue, transferLog } = await import("./transfers.svelte");
+    enqueue({ connId: "c1", direction: "upload", from: "/l/old", to: "/r/old", name: "old" });
+    await settle();
+    const running = deferred<void>();
+    a.io.handlers.sftp_upload = () => running.promise;
+    enqueue({ connId: "c1", direction: "upload", from: "/l/late", to: "/r/late", name: "late" });
+    await settle();
+    expect(transferLog).toHaveLength(1);
+    expect(a.saveWorkspace("work")).not.toBeNull();
+    await a.resetVault();
+    running.reject("err.transfer.cancelled");
+    await settle();
+    expect(transferLog).toEqual([]);
+    expect(a.workspaces).toEqual([]);
+    expect(localStorage.getItem("xaxa.transferLog")).toBeNull();
+    expect(localStorage.getItem("xaxa.workspaces.v1")).toBeNull();
+  });
+
   it("resetVault cancels open prompts, holds the transfer queue and drops kept editor text", async () => {
     await a.vaultOpened();
     a.openLocal(null);
@@ -257,8 +278,9 @@ describe("profiles, shells, snippets", () => {
   it("old localStorage snippets are moved into the vault once and deleted", async () => {
     localStorage.setItem(LEGACY_SNIPPETS_KEY, JSON.stringify([{ ...s1, name: "old" }, s2]));
     a.io.handlers.snippets_get = () => [s1];
+    a.io.handlers.snippets_set = (x) => x.snippets;
     await a.loadSnippets();
-    expect(a.io.of("snippets_set")).toEqual([{ snippets: [s1, s2] }]);
+    expect(a.io.of("snippets_set")).toEqual([{ snippets: [s1, s2], base: [s1] }]);
     expect(a.app.snippets).toEqual([s1, s2]);
     expect(localStorage.getItem(LEGACY_SNIPPETS_KEY)).toBeNull();
     await a.loadSnippets();
@@ -285,7 +307,17 @@ describe("profiles, shells, snippets", () => {
     expect(lastToast()?.message).toBe("Couldn't load snippets: locked");
   });
 
+  it("saveSnippets shows what the vault answered: snippets another window added stay", async () => {
+    const other = { id: "9", name: "other", command: "uptime", execute: false };
+    a.app.snippets = [s1];
+    a.io.handlers.snippets_set = () => [s1, other, s2];
+    expect(await a.saveSnippets([s1, s2])).toBe(true);
+    expect(a.io.of("snippets_set")).toEqual([{ snippets: [s1, s2], base: [s1] }]);
+    expect(a.app.snippets).toEqual([s1, other, s2]);
+  });
+
   it("saveSnippets updates the list on success, keeps it on error", async () => {
+    a.io.handlers.snippets_set = (x) => x.snippets;
     expect(await a.saveSnippets([s1])).toBe(true);
     expect(a.app.snippets).toEqual([s1]);
     a.io.handlers.snippets_set = () => Promise.reject("x");
@@ -398,7 +430,7 @@ describe("tabs", () => {
     expect(a.app.activeId).toBe(a.app.order[2]);
   });
 
-  it("sabit sekmeler önde kalır ve iki grupta da sıralama korunur", () => {
+  it("pinned tabs stay in front and the order is kept in both groups", () => {
     for (let i = 0; i < 4; i++) a.openLocal(null);
     const [x, y, z, w] = a.app.order;
     a.toggleTabPin(y);
@@ -419,17 +451,17 @@ describe("tabs", () => {
     expect(a.app.tabs.map(t => t.id)).toEqual([x, z, w]);
   });
 
-  it("bulk close keeps pinned tabs; closing the whole window does not", () => {
+  it("bulk close keeps pinned tabs; closing the whole window does not", async () => {
     for (let i = 0; i < 5; i++) a.openLocal(null);
     const [v, w, x, y, z] = a.app.order;
     a.toggleTabPin(x);
     a.toggleTabPin(y);
     expect(a.app.order).toEqual([x, y, v, w, z]);
-    a.closeTabsAfter(x);
+    await a.requestCloseUnpinned(a.app.tabs.filter((tab) => a.app.order.indexOf(tab.id) > a.app.order.indexOf(x)));
     expect(a.app.order).toEqual([x, y]);
     a.openLocal(null);
     const u = a.app.order.at(-1)!;
-    a.closeOtherTabs(u);
+    await a.requestCloseUnpinned(a.app.tabs.filter((tab) => tab.id !== u));
     expect(a.app.order).toEqual([x, y, u]);
     a.closeAllTabs(true);
     expect(a.app.order).toEqual([x, y]);
@@ -437,7 +469,7 @@ describe("tabs", () => {
     expect(a.app.order).toEqual([]);
   });
 
-  it("başka pencereden gelen sabit sekmeyi sabit grubun sonuna ekler", async () => {
+  it("appends a pinned tab from another window to the end of the pinned group", async () => {
     for (let i = 0; i < 3; i++) a.openLocal(null);
     const [x, y, z] = a.app.order;
     a.toggleTabPin(x);

@@ -233,6 +233,7 @@
     "one": "Deleted {count} item",
     "other": "Deleted {count} items"
   },
+  "fm.oldKept": "The old version of “{name}” is kept as {path}.",
   "fm.copiedCount": {
     "one": "Copied {count} item",
     "other": "Copied {count} items"

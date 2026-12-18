@@ -245,6 +245,7 @@
     "many": "{count} de itens excluídos",
     "other": "{count} itens excluídos"
   },
+  "fm.oldKept": "A versão antiga de “{name}” foi mantida como {path}.",
   "fm.copiedCount": {
     "one": "{count} item copiado",
     "many": "{count} de itens copiados",

@@ -230,10 +230,8 @@ export async function downloadAndInstall(): Promise<void> {
   let done = 0;
   try {
     // The signature is verified in Rust with the public key in tauri.conf.json; no install if it doesn't match.
-    if (alreadyDownloaded && typeof u.install === "function") {
-      await u.install();
-    } else {
-      await u.downloadAndInstall((ev) => {
+    if (!alreadyDownloaded) {
+      await u.download((ev) => {
         if (ev.event === "Started") total = ev.data.contentLength ?? 0;
         else if (ev.event === "Progress") {
           done += ev.data.chunkLength;
@@ -241,6 +239,9 @@ export async function downloadAndInstall(): Promise<void> {
         } else updates.progress = 1;
       });
     }
+    // On Windows install() ends the app: what quitting writes has to go first
+    await settleBeforeQuit();
+    await u.install();
     updates.phase = "installed";
     keepNotes(u);
   } catch (e) {

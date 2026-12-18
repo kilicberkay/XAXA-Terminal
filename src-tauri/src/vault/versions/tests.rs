@@ -161,13 +161,6 @@ fn put_get_list_delete_clear_roundtrip() {
     fresh.unlock(PW).unwrap();
     assert_eq!(ids(&fresh, NOW + 1), [a.id.clone(), b.id.clone()]);
 
-    v.versions_delete(&a.id, NOW + 1).unwrap();
-    assert_eq!(ids(&v, NOW + 1), std::slice::from_ref(&b.id));
-    assert!(!blob_path(&dir, &a.id).exists());
-    assert_eq!(v.versions_get(&a.id, NOW + 1).unwrap_err(), NOT_FOUND);
-    // Deleting an unknown or already deleted id is not an error.
-    v.versions_delete(&a.id, NOW + 1).unwrap();
-
     v.versions_clear().unwrap();
     assert!(!dir.exists());
     assert!(v.versions_list(NOW + 1).unwrap().is_empty());
@@ -186,7 +179,6 @@ fn locked_vault_returns_locked() {
         );
         assert_eq!(v.versions_get(&id, NOW).unwrap_err(), LOCKED);
         assert_eq!(v.versions_list(NOW).unwrap_err(), LOCKED);
-        assert_eq!(v.versions_delete(&id, NOW).unwrap_err(), LOCKED);
         assert_eq!(v.versions_clear().unwrap_err(), LOCKED);
     };
     check(&v);
@@ -530,7 +522,6 @@ fn invalid_input_and_ids_are_rejected() {
         &format!("{{{}}}", m.id),
     ] {
         assert_eq!(v.versions_get(id, NOW).unwrap_err(), BAD, "{id}");
-        assert_eq!(v.versions_delete(id, NOW).unwrap_err(), BAD, "{id}");
     }
     assert!(v.versions_dir().join("secret.xaxa").exists());
     assert_eq!(
@@ -684,9 +675,6 @@ fn a_failed_write_leaves_the_old_version_intact() {
     // New version: the blob is written, the index write fails; the new blob is taken back
     fail_writes_after(Some(1));
     assert!(v.versions_put(input("s2", "/b", "", "x"), NOW + 1).is_err());
-    // Delete: the index write fails, the blob stays
-    fail_writes_after(Some(0));
-    assert!(v.versions_delete(&m.id, NOW + 1).is_err());
     fail_writes_after(None);
 
     assert_eq!(files(), before);

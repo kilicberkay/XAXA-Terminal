@@ -141,10 +141,6 @@ export function getRecipe(path: string, distro?: string | null): ProjectRecipe |
   return store.byKey[keyOf(path, distro)];
 }
 
-export function allRecipes(): ProjectRecipe[] {
-  return Object.values(store.byKey);
-}
-
 export function saveRecipe(recipe: ProjectRecipe): ProjectRecipe {
   const path = recipe.path.trim();
   const distro = recipe.distro ?? shellDistro(recipe.shell ?? null);

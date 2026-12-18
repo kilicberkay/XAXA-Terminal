@@ -44,6 +44,7 @@
   }
 
   function onkeydown(e: KeyboardEvent & { currentTarget: HTMLInputElement }): void {
+    if (e.isComposing) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (!open) return show(e.currentTarget);
@@ -65,7 +66,10 @@
   $effect(() => {
     if (!open) return;
     document.getElementById(`${id}-opt-${active}`)?.scrollIntoView?.({ block: "nearest" });
-    const close = () => (open = false);
+    // The list's own scroll (wheel, scrollIntoView above) must not close it; a scroll under it must
+    const close = (e: Event) => {
+      if (e.target !== document.getElementById(`${id}-list`)) open = false;
+    };
     window.addEventListener("resize", close);
     window.addEventListener("scroll", close, true);
     return () => {
