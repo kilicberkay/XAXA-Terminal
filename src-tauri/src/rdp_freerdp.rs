@@ -796,9 +796,11 @@ unsafe extern "C" fn cb_on_clipboard_text(userdata: *mut c_void, utf8: *const c_
         if !crate::vault::is_unlocked() || !cb.clipboard_enabled.load(Ordering::Acquire) {
             return;
         }
-        cb.clipboard_epoch.fetch_add(1, Ordering::AcqRel);
         let bytes = unsafe { std::slice::from_raw_parts(utf8 as *const u8, len) };
-        let text = String::from_utf8_lossy(bytes).into_owned();
+        let Some(text) = remote_clipboard_text(bytes) else {
+            return;
+        };
+        cb.clipboard_epoch.fetch_add(1, Ordering::AcqRel);
         if let Ok(mut slot) = cb.local_clipboard_text.lock() {
             *slot = Some(text.clone());
         }
@@ -810,6 +812,13 @@ unsafe extern "C" fn cb_on_clipboard_text(userdata: *mut c_void, utf8: *const c_
             },
         );
     }));
+}
+
+/// Remote clipboard text, or None past the limit the IronRDP engine uses: a huge copy on the server would
+/// otherwise be serialized into one event and pasted into the local clipboard.
+fn remote_clipboard_text(bytes: &[u8]) -> Option<String> {
+    (bytes.len() <= crate::rdp::CLIPBOARD_LIMIT)
+        .then(|| String::from_utf8_lossy(bytes).into_owned())
 }
 
 fn png_crc32(data: &[u8]) -> u32 {
@@ -1189,6 +1198,9 @@ pub(crate) async fn connect_embedded(
         owned_ssh_conn_id: _,
     } = opts;
 
+    // Checked before the jump tunnel opens: an early return after it would leak the SSH connection.
+    let c_user = CString::new(username.as_str()).map_err(|_| "err.profile.username".to_string())?;
+    let c_pass = CString::new(password.as_str()).map_err(|_| "err.rdp.handshake".to_string())?;
     let host_key = rdp_cert_pin_key(&host, port);
     let pin = crate::tls::cert_pin(host_key.clone()).await;
     let previous = pin.clone().unwrap_or_default();
@@ -1263,9 +1275,10 @@ pub(crate) async fn connect_embedded(
         record_dirty: AtomicBool::new(true),
     });
 
-    let c_host = CString::new(connect_host.as_str()).map_err(|_| "err.profile.host".to_string())?;
-    let c_user = CString::new(username.as_str()).map_err(|_| "err.profile.username".to_string())?;
-    let c_pass = CString::new(password.as_str()).map_err(|_| "err.rdp.handshake".to_string())?;
+    let Ok(c_host) = CString::new(connect_host.as_str()) else {
+        cleanup_jump(jump_proxy_task, owned_ssh_conn_id, app.clone()).await;
+        return Err("err.profile.host".into());
+    };
     let c_domain = domain.as_deref().and_then(|d| CString::new(d).ok());
     let c_pin = pin.as_deref().and_then(|p| CString::new(p).ok());
     let c_share = shared_folder
@@ -1741,6 +1754,13 @@ mod tests {
         assert_eq!(u16::from_le_bytes([frame[19], frame[20]]), 1);
         assert_eq!(u16::from_le_bytes([frame[21], frame[22]]), 1);
         assert_eq!(&frame[23..27], &[5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn remote_clipboard_text_is_bounded() {
+        assert_eq!(remote_clipboard_text(b"abc").as_deref(), Some("abc"));
+        assert!(remote_clipboard_text(&vec![b'a'; crate::rdp::CLIPBOARD_LIMIT]).is_some());
+        assert!(remote_clipboard_text(&vec![b'a'; crate::rdp::CLIPBOARD_LIMIT + 1]).is_none());
     }
 
     #[test]

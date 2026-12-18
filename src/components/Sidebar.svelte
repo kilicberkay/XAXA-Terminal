@@ -481,13 +481,17 @@
   function sshCommand(raw: Profile): string {
     const p = resolveProfile(raw);
     const jump = jumpOf(p);
+    const dest = `${p.username ? `${p.username}@` : ""}${p.host}`;
     return [
       "ssh",
       "-p",
       String(p.port),
       ...(p.auth === "key" && p.keyPath ? ["-i", shq(p.keyPath)] : []),
-      ...(jump ? ["-J", hostPort(jump)] : []),
-      `${p.username ? `${p.username}@` : ""}${p.host}`,
+      // Usernames may hold any printable text (an imported config or vault): quoted so a paste cannot run it
+      ...(jump ? ["-J", shq(hostPort(jump))] : []),
+      // A leading "-" would make ssh read the destination as an option (-oProxyCommand=…)
+      ...(dest.startsWith("-") ? ["--"] : []),
+      shq(dest),
     ].join(" ");
   }
 

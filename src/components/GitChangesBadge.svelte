@@ -18,8 +18,23 @@
   const conflicts = $derived(c?.conflicts ?? 0);
 </script>
 
+{#snippet body(label: string)}
+  <span class="shrink-0" aria-hidden="true">{t("git.fileCount", { count: files })}</span>
+  {#if c!.insertions || c!.deletions}
+    <span dir="ltr" class="inline-flex shrink-0 items-center gap-0.5 font-mono" aria-hidden="true">
+      <span class="text-success">+{c!.insertions}</span>
+      <span class="text-danger">−{c!.deletions}</span>
+    </span>
+  {/if}
+  {#if conflicts > 0}
+    <span class="shrink-0 font-mono font-semibold text-warn-fg" aria-hidden="true">!{conflicts}</span>
+  {/if}
+  <span class="sr-only">{label}</span>
+{/snippet}
+
 {#if c && files}
-  {@const label = t("git.changesLabel", { files, insertions: c.insertions, deletions: c.deletions })}
+  <!-- The "!n" mark is hidden from screen readers: the label says the conflicts -->
+  {@const label = t("git.changesLabel", { files, insertions: c.insertions, deletions: c.deletions }) + (conflicts > 0 ? ` · ${t("git.kind.conflict")}: ${conflicts}` : "")}
   {#if onclick}
     <button
       type="button"
@@ -31,17 +46,7 @@
       }}
       data-git-changes-badge
     >
-      <span class="shrink-0" aria-hidden="true">{t("git.fileCount", { count: files })}</span>
-      {#if c.insertions || c.deletions}
-        <span dir="ltr" class="inline-flex shrink-0 items-center gap-0.5 font-mono" aria-hidden="true">
-          <span class="text-success">+{c.insertions}</span>
-          <span class="text-danger">−{c.deletions}</span>
-        </span>
-      {/if}
-      {#if conflicts > 0}
-        <span class="shrink-0 font-mono font-semibold text-warn-fg" aria-hidden="true">!{conflicts}</span>
-      {/if}
-      <span class="sr-only">{label}</span>
+      {@render body(label)}
     </button>
   {:else}
     <span
@@ -49,17 +54,7 @@
       title={label}
       data-git-changes-badge
     >
-      <span class="shrink-0" aria-hidden="true">{t("git.fileCount", { count: files })}</span>
-      {#if c.insertions || c.deletions}
-        <span dir="ltr" class="inline-flex shrink-0 items-center gap-0.5 font-mono" aria-hidden="true">
-          <span class="text-success">+{c.insertions}</span>
-          <span class="text-danger">−{c.deletions}</span>
-        </span>
-      {/if}
-      {#if conflicts > 0}
-        <span class="shrink-0 font-mono font-semibold text-warn-fg" aria-hidden="true">!{conflicts}</span>
-      {/if}
-      <span class="sr-only">{label}</span>
+      {@render body(label)}
     </span>
   {/if}
 {/if}

@@ -238,7 +238,6 @@
   "sidebar.restoreRecipeRun": "Wiederherstellen & ausführen",
   "sidebar.focusOtherWindow": "Fenster mit wartendem Agenten fokussieren",
   "sidebar.openPort": "http://localhost:{port} öffnen",
-  "sidebar.peekOutput": "Ausgabe ansehen",
   "sidebar.restartPane": "Terminal neu starten",
   "sidebar.moreActions": "Weitere Aktionen",
   "sidebar.sharedWorktreeWarn": "{count} aktive Agenten teilen dieses Arbeitsverzeichnis — erwägen Sie ein separates Worktree",

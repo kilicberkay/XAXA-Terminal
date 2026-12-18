@@ -64,6 +64,12 @@ describe("rdpScancodes", () => {
     expect(codeToRdpScancode("NumpadMultiply")).toEqual({ scancode: 0x37, extended: false });
   });
 
+  it("maps ABNT2 and JIS keys", () => {
+    expect(codeToRdpScancode("IntlRo")).toEqual({ scancode: 0x73, extended: false });
+    expect(codeToRdpScancode("IntlYen")).toEqual({ scancode: 0x7d, extended: false });
+    expect(codeToRdpScancode("NumpadComma")).toEqual({ scancode: 0x7e, extended: false });
+  });
+
   it("returns null for unmapped DOM codes", () => {
     expect(codeToRdpScancode("UnknownKey")).toBeNull();
     expect(codeToRdpScancode("")).toBeNull();

@@ -265,7 +265,6 @@
   "sidebar.restoreRecipeRun": "استعادة وتشغيل",
   "sidebar.focusOtherWindow": "التركيز على النافذة التي تحتوي على وكيل منتظر",
   "sidebar.openPort": "فتح http://localhost:{port}",
-  "sidebar.peekOutput": "معاينة المخرجات",
   "sidebar.restartPane": "إعادة تشغيل الطرفية",
   "sidebar.moreActions": "إجراءات أخرى",
   "sidebar.sharedWorktreeWarn": "{count} وكلاء نشطون يتشاركون نفس دليل العمل — فكر في استخدام worktree منفصل",

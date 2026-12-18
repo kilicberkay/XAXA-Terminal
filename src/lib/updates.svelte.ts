@@ -1,6 +1,7 @@
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { api } from "./api";
+import { settleBeforeQuit } from "./app.svelte";
 import { t } from "./i18n.svelte";
 import { isMac, onWindows, settings } from "./settings.svelte";
 import { errorText, toast } from "./toast.svelte";
@@ -253,6 +254,8 @@ export async function downloadAndInstall(): Promise<void> {
 
 export async function restart(): Promise<void> {
   try {
+    // relaunch exits without the quit-requested path: pending deletes, scrollback, session and history go first
+    await settleBeforeQuit();
     await relaunch();
   } catch (e) {
     toast(t("update.restartFailed", { error: errorText(e) }), "error");

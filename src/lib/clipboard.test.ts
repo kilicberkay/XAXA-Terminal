@@ -231,6 +231,29 @@ describe("recording", () => {
     expect(a.io.of("clipboard_edit")).toEqual([{ edit: { clear: true } }]);
     expect(c.clips.entries).toEqual([]);
   });
+
+  it("in-flight loadClipboard and editClipboard do not repopulate state after the vault locks", async () => {
+    let resolveGet!: (v: unknown[]) => void;
+    a.io.handlers.clipboard_get = () => new Promise((r) => (resolveGet = r));
+    const loadP = c.loadClipboard();
+    a.lockVault();
+    await settle();
+    resolveGet([{ id: "c1", text: "ls -la", at: Date.now(), source: "terminal", pinned: false }]);
+    await loadP;
+    expect(c.clips.entries).toEqual([]);
+    expect(c.clips.loaded).toBe(false);
+
+    a.app.vault = "unlocked";
+    let resolveEdit!: (v: unknown[]) => void;
+    a.io.handlers.clipboard_edit = () => new Promise((r) => (resolveEdit = r));
+    const editP = c.editClipboard({ clear: true });
+    await settle();
+    a.lockVault();
+    await settle();
+    resolveEdit([{ id: "c2", text: "pinned-cmd", at: Date.now(), source: "terminal", pinned: true }]);
+    await editP;
+    expect(c.clips.entries).toEqual([]);
+  });
 });
 
 describe("TOTP codes", () => {

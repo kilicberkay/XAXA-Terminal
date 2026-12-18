@@ -15,7 +15,7 @@
   "settings.fontSize": "Tamaño de fuente",
   "settings.fontSizeHelp": "{min}–{max} píxeles",
   "settings.scrollback": "Historial de desplazamiento",
-  "settings.scrollbackHelp": "{min}–{max} líneas",
+  "settings.scrollbackHelp": "{min}–{max} líneas. Un valor menor se aplica al salir del campo y recorta el historial de los terminales abiertos.",
   "settings.cursorStyle": "Estilo del cursor",
   "settings.cursor.block": "Bloque",
   "settings.cursor.bar": "Barra",

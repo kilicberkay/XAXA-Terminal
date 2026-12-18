@@ -100,7 +100,7 @@
   "desktop.annotateScreenshot": "Anotar captura de pantalla",
   "desktop.annotateArrow": "Flecha",
   "desktop.annotateRect": "Rectángulo",
-  "desktop.annotateBlur": "Desenfocar",
+  "desktop.annotateBlur": "Ocultar",
   "desktop.annotateUndo": "Deshacer",
   "desktop.desktopWall": "Muro de escritorios en vivo ({count})",
   "desktop.desktopWallTitle": "Escritorios remotos abiertos",

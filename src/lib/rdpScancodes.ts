@@ -129,6 +129,15 @@ const SCANCODES: Record<string, RdpScancode> = {
   NumpadEnter: { scancode: 0x1c, extended: true },
   Numpad0: { scancode: 0x52, extended: false },
   NumpadDecimal: { scancode: 0x53, extended: false },
+  NumpadEqual: { scancode: 0x59, extended: false },
+  NumpadComma: { scancode: 0x7e, extended: false },
+
+  // Brazilian ABNT2 and Japanese JIS keys; without them these keys type nothing remotely.
+  IntlRo: { scancode: 0x73, extended: false },
+  IntlYen: { scancode: 0x7d, extended: false },
+  KanaMode: { scancode: 0x70, extended: false },
+  Convert: { scancode: 0x79, extended: false },
+  NonConvert: { scancode: 0x7b, extended: false },
 };
 
 /** Maps a DOM KeyboardEvent.code to a PS/2 Set 1 scancode, or null if unmapped. */

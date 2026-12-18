@@ -100,7 +100,7 @@
   "desktop.annotateScreenshot": "Annotate screenshot",
   "desktop.annotateArrow": "Arrow",
   "desktop.annotateRect": "Rectangle",
-  "desktop.annotateBlur": "Blur",
+  "desktop.annotateBlur": "Redact",
   "desktop.annotateUndo": "Undo",
   "desktop.desktopWall": "Live desktop wall ({count})",
   "desktop.desktopWallTitle": "Open Remote Desktops",

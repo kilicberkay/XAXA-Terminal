@@ -321,7 +321,10 @@
   let pasteKeyOpen = $state(false);
   let confirmClearEmbeddedKey = $state(false);
 
-  const initialSnapshot = untrack(() => JSON.stringify(form()));
+  const snapshotForm = (v: ReturnType<typeof form>): string =>
+    JSON.stringify({ ...v, tunnels: v.tunnels.map(({ id: _, ...row }) => row) });
+
+  const initialSnapshot = untrack(() => snapshotForm(form()));
 
   const isSsh = $derived(f.protocol === "ssh");
   const isFtp = $derived(f.protocol === "ftp" || f.protocol === "ftps" || f.protocol === "ftpes");
@@ -377,7 +380,7 @@
   const dirty = $derived.by(() => {
     const { id: _, ...rest } = f;
     return (
-      JSON.stringify(rest) !== initialSnapshot ||
+      snapshotForm(rest) !== initialSnapshot ||
       (canSaveSecret && saveSecret && secret.length > 0) ||
       (isSsh && totpSecret.length > 0) ||
       (hasProxyUser && proxySecret.length > 0) ||

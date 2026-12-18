@@ -335,7 +335,7 @@
     manualDisconnect = true;
     clearReconnectTimer();
     clearResizeTimer();
-    cancelPendingMove();
+    releasePointer();
     await stopRecording();
     releaseHeldKeys();
     if (isRdp && tab.connId && multiMonitorCount > 1) {
@@ -359,7 +359,7 @@
     manualDisconnect = true;
     clearReconnectTimer();
     clearResizeTimer();
-    cancelPendingMove();
+    releasePointer();
     await stopRecording();
     releaseHeldKeys();
     if (tab.connId !== connId) return;
@@ -768,11 +768,13 @@
       if (suppressedConn === connId) {
         // A lost request would leave the session frozen: keep it marked so the next show retries.
         void api.rdpSetOutputVisible(connId, true).catch(() => {
-          if (tab.connId !== connId || suppressedConn !== null) return;
+          if (disposedOutput || !connected || tab.connId !== connId || suppressedConn !== null) return;
           suppressedConn = connId;
           // Retry shortly while the session is on screen (the control queue may have been full).
-          setTimeout(() => {
-            if (!disposedOutput && outputShown()) setRdpOutput(true);
+          if (!outputShown()) return;
+          outputTimer = setTimeout(() => {
+            outputTimer = null;
+            if (tab.connId === connId && outputShown()) setRdpOutput(true);
           }, OUTPUT_RETRY_MS);
         });
       }
@@ -1274,7 +1276,7 @@
       disposed = true;
       clearReconnectTimer();
       clearResizeTimer();
-      cancelPendingMove();
+      releasePointer();
       stopRecording();
       audioPlayer.close();
       disposeRenderer();

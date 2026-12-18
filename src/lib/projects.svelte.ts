@@ -63,6 +63,8 @@ const watch = createSubscriber((update) => {
     try {
       void listen<{ root: string; distro: string | null }>("git-changed", ({ payload }) => {
         if (disposed || app.vault === "locked" || !payload?.root) return;
+        // Every window gets the event: only one showing the repository reads it again
+        if (!heads.has(key(payload.root, payload.distro ?? null))) return;
         forceRefreshRepo(payload.root, payload.distro ?? null);
       }).then((u) => (disposed ? void Promise.resolve(u()).catch(() => {}) : (unlisten = u)), () => {});
     } catch {
@@ -292,7 +294,7 @@ export function folderHead(cwd: string, distro: string | null): GitHead | null |
 
 /**
  * A new prompt or folder report: HEAD is read again (branch switch) and the changes of its repository with it.
- * Also works when the Projects sidebar is closed so TabBar / TerminalTab badges stay in sync.
+ * Only while the Projects view is shown; hidden, the next showing looks every folder up again.
  */
 export function refreshHead(cwd: string, distro: string | null): void {
   if (app.vault === "locked") return;

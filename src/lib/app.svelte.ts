@@ -135,6 +135,7 @@ export interface Reconnect {
 }
 
 export interface Tab {
+  projectSpace?: boolean;
   id: string;
   kind: TabKind;
   title: string;
@@ -304,7 +305,7 @@ export const app = $state({
   shells: [] as ShellInfo[],
   /** Creation order: content is drawn in this order so DOM nodes don't move */
   tabs: [] as Tab[],
-  /** Visible order in the tab bar (ids) */
+  /** Order of all sessions, including those grouped under Projects */
   order: [] as string[],
   activeId: null as string | null,
   connections: {} as Record<string, Connection>,
@@ -346,8 +347,6 @@ export const paneActions = new Map<
     /** Terminal text so far (after the output xterm still has queued), replayed when the pane moves to another window */
     text(): Promise<string>;
     recentText?(): string;
-    /** Last N non-empty lines from the active xterm buffer (normal or alternate screen), for live peek */
-    tailLines?(count?: number): string[];
     /** Pastes text as a user paste would (multi-line and risky-paste confirmations, escape sequences removed) */
     paste?(text: string): void;
     /** Takes the terminal's output back after a failed move to another window */
@@ -460,12 +459,20 @@ export async function vaultOpened(): Promise<void> {
   const [profilesOk] = await Promise.all([loadProfiles(), loadSnippets()]);
   if (gen !== vaultGen || app.vault !== "unlocked") return;
   // A tab window only holds tabs moved into it: it neither restores nor saves the session
-  if (profilesOk && !tabWindow) {
-    void Promise.all([restoreSession(), vault]).then(([, status]) => {
-      if (status?.id && gen === vaultGen && session.restored) return restoreQueue(status.id, gen);
-    }).catch((e) => toast(errorText(e), "error"));
-    void drainLaunchRequests();
-  }
+  if (tabWindow) return;
+  // Restoring without the profiles would drop every saved connection tab: the next load that works (Retry) starts it
+  if (profilesOk) restoreAfterUnlock(gen, vault);
+  else restoreWaitsGen = gen;
+}
+
+/** vaultGen of the unlock whose restore waits for a profile load that works (see loadProfiles) */
+let restoreWaitsGen: number | null = null;
+
+function restoreAfterUnlock(gen: number, vault: Promise<{ id?: string | null } | null>): void {
+  void Promise.all([restoreSession(), vault]).then(([, status]) => {
+    if (status?.id && gen === vaultGen && session.restored) return restoreQueue(status.id, gen);
+  }).catch((e) => toast(errorText(e), "error"));
+  void drainLaunchRequests();
 }
 
 /** Silently reloads profiles and snippets after an external sync tool updated vault.xaxa */
@@ -477,12 +484,21 @@ export async function reloadVaultData(): Promise<void> {
 /** Before this window does something that may lock the vault: pending deletes run, history is written */
 export async function settleBeforeLock(): Promise<void> {
   await Promise.all([...beforeLock].map((f) => f()));
+  await persistNow();
+}
+
+/** Writes what is still pending (lock or quit): scrollback, the session record, history and the clipboard */
+async function persistNow(): Promise<void> {
+  // Lost scrollback must not keep the vault from locking or the app from quitting
   await saveScrollback().catch((e) => toast(errorText(e), "error"));
+  flushSession(); // the debounced save may not have run yet
+  commitSettingsChange(); // record() drops events once the vault is locked
   await Promise.all([flushHistory(), flushClipboard(), clearPendingSecrets()]);
 }
 
 export function lockVault(): void {
   if (app.vault !== "unlocked") return;
+  commitSettingsChange(); // logged before the lock event, as it happened
   record("vault.lock", "");
   void settleBeforeLock()
     .then(() => api.vaultLock())
@@ -548,6 +564,13 @@ export async function resetVault(): Promise<void> {
   queueKey = null;
   deferredTransfers = [];
   for (const id of [...app.order]) closeTab(id, false);
+  clearPendingSessionSave();
+  lastScheduled = "";
+  lastSaved = null;
+  writeStore(SESSION_KEY, null);
+  previousOutput.clear();
+  restoreProgress = newRestoreProgress();
+  session.restored = false;
   setRememberFlag(false);
   vaultGen++;
   app.profiles = [];
@@ -614,6 +637,10 @@ export async function loadProfiles(): Promise<boolean> {
     app.profiles = profiles;
     setCredentials(credentials);
     app.profilesStatus = "ready";
+    if (restoreWaitsGen === gen) {
+      restoreWaitsGen = null;
+      restoreAfterUnlock(gen, api.vaultStatus().catch(() => null));
+    }
     return true;
   } catch (e) {
     if (gen !== vaultGen) return false;
@@ -736,10 +763,13 @@ export function onLocalOpen(fn: (shell: string | null, cwd: string) => void): ()
 }
 
 /** "New tab in this folder": a local tab with the given shell (a WSL distro too) opened in the folder */
-export function openLocalIn(shell: string | null, cwd: string): void {
+export function openLocalIn(shell: string | null, cwd: string, projectSpace = true): void {
   openLocal(shellById(shell));
   const tab = activeTab();
-  if (tab?.panes[0]) tab.panes[0].localCwd = cwd;
+  if (tab?.panes[0]) {
+    tab.panes[0].localCwd = cwd;
+    tab.projectSpace = projectSpace;
+  }
   // The shell the tab actually runs (the default one resolved), so one folder is recorded once
   for (const fn of localOpenListeners) fn(tab?.shell ?? shell, cwd);
 }
@@ -1259,20 +1289,20 @@ function pendingWork(conns: Set<string> | null): number {
   );
 }
 
+const hasAgent = (pane: Pane): boolean => livePane(pane) && !!pane.agent && !pane.agent.ended;
+const hasAgentTabs = (tabs: Tab[]): boolean => tabs.some((tab) => tab.panes.some(hasAgent));
+
 const hasLiveTabs = (tabs: Tab[]): boolean =>
   tabs.some((t) => t.panes.some(livePane) || (t.kind === "ssh" && tabStatus(t) === "connected"));
 
-/**
- * Asks before closing tabs that would cancel transfers or drop unsaved edits (always), or end a live terminal/SSH session
- * (only with the live tab close confirmation setting on). Connections still used by another tab are not counted.
- */
+/** Running agents and work that would be lost need confirmation regardless of the general close setting */
 export function confirmCloseTabs(tabs: Tab[]): Promise<boolean> {
-  return confirmLive(hasLiveTabs(tabs), pendingWork(connsClosedWith(tabs)));
+  return confirmLive(hasLiveTabs(tabs), pendingWork(connsClosedWith(tabs)), hasAgentTabs(tabs));
 }
 
 /** beforeAsk runs only when the dialog is shown */
-async function confirmLive(hasLive: boolean, work = 0, beforeAsk?: () => Promise<void>): Promise<boolean> {
-  if (!work && (!settings.confirmCloseTab || !hasLive)) return true;
+async function confirmLive(hasLive: boolean, work = 0, agent = false, beforeAsk?: () => Promise<void>): Promise<boolean> {
+  if (!work && !agent && (!settings.confirmCloseTab || !hasLive)) return true;
   // A failure here must not skip the question (quitting would lose the work): the dialog is still asked
   await beforeAsk?.().catch((e: unknown) => console.error("Failed to show the window", e));
   try {
@@ -1282,8 +1312,7 @@ async function confirmLive(hasLive: boolean, work = 0, beforeAsk?: () => Promise
     });
   } catch (e) {
     console.error("Failed to ask before closing", e);
-    // With pending work a broken dialog cancels instead of losing it; with only live tabs it doesn't block closing
-    return !work;
+    return !work && !agent;
   }
 }
 
@@ -1297,6 +1326,7 @@ export const otherWindows = new SvelteMap<
   string,
   {
     live: boolean;
+    agent?: boolean;
     work: number;
     waiting: number;
     working?: number;
@@ -1350,7 +1380,11 @@ export function focusOtherWaitingWindow(state: "blocked" | "working" | "error" |
 }
 
 /** What closing this window would end: live sessions and pending work (transfers, edits) */
-export const closeCost = (): { live: boolean; work: number } => ({ live: hasLiveTabs(app.tabs), work: pendingWork(null) });
+export const closeCost = () => ({
+  live: hasLiveTabs(app.tabs),
+  agent: hasAgentTabs(app.tabs),
+  work: pendingWork(null),
+});
 
 /**
  * Window close / tray Quit: asks like closing every tab, then quits. Everything is counted, also work of connections no tab
@@ -1365,18 +1399,22 @@ export async function requestQuit(): Promise<void> {
     const others = [...otherWindows.values()];
     const live = hasLiveTabs(app.tabs) || others.some((w) => w.live);
     const work = pendingWork(null) + others.reduce((n, w) => n + w.work, 0);
-    if (!(await confirmLive(live, work, api.appShow))) return;
-    await Promise.all([...beforeQuit].map((f) => f()));
-    await saveScrollback();
-    flushSession(); // the debounced save may not have run yet
-    commitSettingsChange();
-    await Promise.all([flushHistory(), flushClipboard(), clearPendingSecrets()]);
+    const agent = hasAgentTabs(app.tabs) || others.some((w) => w.agent || w.waiting || w.working);
+    if (!(await confirmLive(live, work, agent, api.appShow))) return;
+    await settleBeforeQuit();
     await api.appQuit();
   } catch (e) {
     toast(errorText(e), "error");
   } finally {
     quitting = false;
   }
+}
+
+/** What quitting writes first; also before an update restarts the app, which bypasses requestQuit */
+export async function settleBeforeQuit(): Promise<void> {
+  await Promise.all([...beforeQuit].map((f) => f()));
+  await refreshFinalLocalCwds();
+  await persistNow();
 }
 
 /** Takes the tab out of the window; its sessions and connections are left to the caller */
@@ -1423,6 +1461,17 @@ export function closeTab(id: string, remember = true): void {
     return;
   }
   for (const c of new Set([tab.connId, ...tab.panes.map(paneConn)])) if (c) releaseConn(c);
+}
+
+/** Tabs opened or pinned while the confirmation is pending stay open */
+export async function requestCloseUnpinned(tabs: Tab[]): Promise<void> {
+  const targets = tabs.filter((tab) => !tab.pinned && !inProjects(tab));
+  if (!(await confirmCloseTabs(targets))) return;
+  const approved = new Set(targets);
+  for (const id of [...app.order]) {
+    const tab = app.tabs.find((t) => t.id === id);
+    if (tab && approved.has(tab) && !tab.pinned && !inProjects(tab)) closeTab(id);
+  }
 }
 
 /** Bulk close leaves pinned tabs open */
@@ -1737,6 +1786,7 @@ export async function movePaneToTab(pane: Pane, from: Tab, to: Tab | null, at?: 
     openLocal(shellById(paneShell(from, pane)));
     dest = activeTab()!;
     dest.panes = [moved];
+    dest.projectSpace = false;
   } else {
     const k = at ? dest.panes.indexOf(at.after) : -1;
     const i = k >= 0 ? k + 1 : Math.min(dest.panes.length, capacity(dest.layout));
@@ -1750,10 +1800,18 @@ export async function movePaneToTab(pane: Pane, from: Tab, to: Tab | null, at?: 
   return dest;
 }
 
-/**
- * A new terminal in the folder (Projects view): in the tab while it has room (right after `at`, else like a split),
- * else in a new tab. command is typed into its shell once it opens.
- */
+/** Detaching a single pane keeps its terminal session; nothing reconnects */
+export async function detachProjectPane(tab: Tab, pane: Pane): Promise<void> {
+  if (!inProjects(tab) || !tab.panes.includes(pane)) return;
+  if (tab.panes.length === 1) {
+    tab.projectSpace = false;
+    revealPane(tab, pane);
+  } else {
+    await movePaneToTab(pane, tab, null);
+  }
+}
+
+/** Opens on its own in the project space; dropped on a pane, it splits that layout */
 export function openTerminalIn(
   tab: Tab | undefined,
   shell: string | null,
@@ -1761,11 +1819,12 @@ export function openTerminalIn(
   { at, command }: { at?: PaneDrop; command?: string } = {},
 ): void {
   let pane: Pane | undefined;
-  if (tab && tab.panes.length < MAX_PANES) {
+  if (tab && (at || (tab.projectSpace === undefined && !tab.pinned)) && tab.panes.length < MAX_PANES) {
     const same = tab.kind === "local" && tab.shell === shell;
     pane = splitPane(tab, at?.dir, { localCwd: cwd, ...(same ? {} : { source: localSource(shellById(shell)) }) });
   }
   if (tab && pane) {
+    if (!at) tab.projectSpace = true;
     if (at) placeAfter(tab, pane, at.after);
     jumpToPane(tab, pane);
   } else {
@@ -1966,7 +2025,7 @@ export function duplicateTab(tab: Tab): void {
 // ---- Reopening closed tabs ----
 
 const MAX_CLOSED = 10;
-export type ClosedTab = LaunchParams & { renamed: boolean; color: ProfileColor | null };
+export type ClosedTab = LaunchParams & { projectSpace?: boolean; renamed: boolean; color: ProfileColor | null };
 const closedTabs = $state<ClosedTab[]>([]);
 export const closedTabCount = (): number => closedTabs.length;
 
@@ -1991,6 +2050,7 @@ function closedSnapshot(tab: Tab): ClosedTab {
     title,
     shell,
     ...(localCwd ? { localCwd } : {}),
+    ...(tab.projectSpace ? { projectSpace: true } : {}),
     req: noSecrets(req),
     offerSave,
     serial,
@@ -2031,16 +2091,48 @@ export function reopenTab(snapshot: ClosedTab): void {
   };
   const tab = relaunch(src);
   if (!tab) return;
+  if (src.projectSpace === true && tab.kind === "local") tab.projectSpace = true;
   if (src.renamed) renameTab(tab.id, src.title);
   if (src.color) tab.color = src.color;
 }
 
+export const inProjects = (tab: Tab): boolean =>
+  !tabWindow && tab.kind === "local" && !!tab.projectSpace && !tab.pinned;
+
+let lastProjectId = $state<string | null>(null);
+$effect.root(() => {
+  $effect(() => {
+    const tab = activeTab();
+    if (tab && inProjects(tab)) lastProjectId = tab.id;
+  });
+});
+
+// Only the tab strip is merged: terminal components keep their identity and order.
+const stripTabs = $derived.by(() => {
+  const byId = new Map(app.tabs.map((tab) => [tab.id, tab]));
+  const ordered = app.order.map((id) => byId.get(id)).filter((tab) => tab !== undefined);
+  const projects = ordered.filter(inProjects);
+  const current = projects.find((tab) => tab.id === app.activeId)
+    ?? projects.find((tab) => tab.id === lastProjectId) ?? projects[0];
+  const tabs = ordered.filter((tab) => !inProjects(tab) || tab === projects[0]);
+  if (current) tabs[tabs.indexOf(projects[0])] = current;
+  return { tabs, projects };
+});
+
+export const tabStrip = () => stripTabs;
+
+export function hideProjectSpace(): void {
+  const tabs = stripTabs.tabs;
+  const i = tabs.findIndex((tab) => tab.id === app.activeId && inProjects(tab));
+  if (i >= 0) app.activeId = (tabs[i - 1] ?? tabs[i + 1])?.id ?? null;
+}
+
 export function cycleTab(dir: 1 | -1): void {
-  const n = app.order.length;
+  const tabs = stripTabs.tabs;
+  const n = tabs.length;
   if (!n) return;
-  const i = app.activeId ? app.order.indexOf(app.activeId) : -1;
-  // Without an active tab, forward goes to the first, backward to the last tab.
-  app.activeId = app.order[i < 0 ? (dir > 0 ? 0 : n - 1) : (i + dir + n) % n];
+  const i = tabs.findIndex((tab) => tab.id === app.activeId);
+  app.activeId = tabs[i < 0 ? (dir > 0 ? 0 : n - 1) : (i + dir + n) % n].id;
 }
 
 const pinnedCount = $derived(app.tabs.filter((tab) => tab.pinned).length);
@@ -2067,8 +2159,12 @@ export function moveTab(from: number, to: number): void {
 
 /** Moves the active tab one place back (-1) or forward (1) in the tab bar; no wrap-around */
 export function moveActiveTab(dir: 1 | -1): void {
-  const i = app.activeId ? app.order.indexOf(app.activeId) : -1;
-  if (i >= 0) moveTab(i, i + dir);
+  const tabs = stripTabs.tabs;
+  const i = tabs.findIndex((tab) => tab.id === app.activeId);
+  const target = tabs[i + dir];
+  if (i < 0 || !target || inProjects(tabs[i])) return;
+  const to = inProjects(target) ? stripTabs.projects[0] : target;
+  moveTab(app.order.indexOf(tabs[i].id), app.order.indexOf(to.id));
 }
 
 export function tabStatus(tab: Tab): Status | null {
@@ -2208,14 +2304,14 @@ export async function closeHiddenPanes(tab: Tab): Promise<void> {
   if (tab.zoomed && !keep.some((p) => p.id === tab.zoomed)) tab.zoomed = null;
 }
 
-/** If the setting is on, asks for confirmation before closing a live pane (the tab on the last pane) */
+/** Closing the last pane asks as for closing the whole tab */
 export async function requestClosePane(tab: Tab, paneId: string): Promise<void> {
   const pane = tab.panes.find((p) => p.id === paneId);
   if (!pane) return;
   const ok =
     tab.panes.length <= 1
       ? await confirmCloseTabs([tab])
-      : await confirmLive(livePane(pane), pendingWork(connsClosedWith([], [pane])));
+      : await confirmLive(livePane(pane), pendingWork(connsClosedWith([], [pane])), hasAgent(pane));
   // The tab or pane may have closed while waiting for confirmation
   if (ok && app.tabs.includes(tab) && tab.panes.includes(pane)) closePane(tab, paneId);
 }
@@ -3897,13 +3993,14 @@ function reportLost(label: string, message: string): void {
     g.lost.push({ label, message });
     g.until = now + LOST_BURST_MS;
     x.message = g.shown = lostText(g);
+    toast(x.message, "error");
   } else {
     lostGroups.push({ lost: [{ label, message }], shown: message, until: now + LOST_BURST_MS });
     toast(message, "error");
   }
 }
 
-/** A reconnect that worked takes back its "connection lost" error (errors stay until dismissed) */
+/** A connection that came back takes its pending error away before it expires */
 function dropLostToast(message: string): void {
   const g = lostGroups.find((g) => g.lost.some((l) => l.message === message));
   if (g && g.lost.length > 1) {
@@ -4169,19 +4266,22 @@ async function restoreQueue(vault: string, gen: number) {
       }
       return active() ? liveConn(p.id) : null;
     }
-    for (const item of saved) {
-      if (!active()) return;
+    // A lock stops the restore: only what is not restored yet stays saved, so the next unlock does not queue it twice
+    const stop = (i: number) => writeStore(key, JSON.stringify([...deferredTransfers, ...saved.slice(i)]));
+    for (const [i, item] of saved.entries()) {
+      if (!active()) return stop(i);
       const id = await connection(item.profile, item.protocol);
       if (!id) {
         deferredTransfers.push(item);
         continue;
       }
       const dst = item.direction === "remote" && item.target ? await connection(item.target, "sftp") : null;
-      if (!active()) return;
+      if (!active()) return stop(i);
       if (item.direction === "remote" && !dst) deferredTransfers.push(item);
       else restoreTransfer(item, id, dst ?? undefined);
     }
     if (active()) queueKey = key;
+    else stop(saved.length);
   } finally {
     restoringQueue = false;
   }
@@ -4191,6 +4291,8 @@ const SESSION_KEY = "xaxa.session";
 
 /** Only the profile id and local shell path are stored: no host, user name or secrets */
 interface SavedTab {
+  projectSpace?: boolean;
+  focused?: number;
   kind: TabKind;
   shell: string | null;
   /** Serial port: device path, baud rate and line settings (not secret; older records have no line settings) */
@@ -4239,9 +4341,15 @@ interface SavedSession {
 
 /** Nothing is written until restore finishes (an empty initial list must not overwrite the previous session) */
 const session = $state({ restored: false });
-let restoreStarted = false;
-/** A restore interrupted by a lock continues from this record (opened tabs are not duplicated) */
-let restoreNext = 0;
+function newRestoreProgress() {
+  return {
+    started: false,
+    next: 0,
+    activeId: null as string | null,
+    pending: [] as { tabId: string; paneId: string; profileId: string }[],
+  };
+}
+let restoreProgress = newRestoreProgress();
 
 function snapshot(panes?: string[][]): SavedSession {
   const out: SavedSession = { tabs: [], active: -1 };
@@ -4258,6 +4366,8 @@ function snapshot(panes?: string[][]): SavedSession {
     );
     out.tabs.push({
       kind: t.kind,
+      ...(t.kind === "local" && t.projectSpace !== undefined ? { projectSpace: t.projectSpace } : {}),
+      ...(t.projectSpace ? { focused: t.panes.findIndex((p) => p.id === t.focusedPane) } : {}),
       shell: t.kind === "local" ? t.shell : null,
       ...(t.kind === "serial" && t.serial ? { serial: { ...t.serial } } : {}),
       ...(t.kind === "telnet" && t.telnet ? { telnet: { ...t.telnet } } : {}),
@@ -4293,23 +4403,18 @@ export function takePreviousOutput(id: string) {
 
 async function saveScrollback() {
   if (tabWindow || app.vault !== "unlocked" || !settings.restoreTabs || !settings.restoreScrollback) return;
-  const gen = vaultGen;
   const panes: string[][] = [];
   const layout = JSON.stringify(snapshot(panes));
-  const output: string[][] = [];
   let remaining = 1024 * 1024;
-  for (const group of panes) {
-    const lines: string[] = [];
-    for (const id of group) {
-      const text = remaining ? paneActions.get(id)?.recentText?.() : "";
-      if (gen !== vaultGen) return;
-      const tail = text?.slice(-Math.min(remaining, 65536)) ?? "";
+  // recentText is synchronous: the layout cannot change between the snapshot and the text
+  const output = panes.map((group) =>
+    group.map((id) => {
+      const tail = (remaining ? paneActions.get(id)?.recentText?.() : "")?.slice(-Math.min(remaining, 65536)) ?? "";
       remaining -= tail.length;
-      lines.push(tail);
-    }
-    output.push(lines);
-  }
-  if (layout === JSON.stringify(snapshot())) await api.scrollbackWrite(JSON.stringify({ layout, output }));
+      return tail;
+    }),
+  );
+  await api.scrollbackWrite(JSON.stringify({ layout, output }));
 }
 
 $effect.root(() => {
@@ -4322,17 +4427,54 @@ $effect.root(() => {
   });
 });
 
-let pendingSave: string | null = null;
+async function refreshFinalLocalCwds(): Promise<void> {
+  if (tabWindow || app.vault !== "unlocked" || !settings.restoreTabs) return;
+  const targets = new Map<string, Pane>();
+  for (const t of app.tabs) {
+    for (const p of t.panes) {
+      if (isLocalPane(t, p) && p.termId && !p.exited && !p.remoteHost && p.cwdState !== "reported") {
+        targets.set(p.termId, p);
+      }
+    }
+  }
+  if (!targets.size) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const map = await Promise.race([
+    api.localTermCwd([...targets.keys()]).catch(() => null),
+    new Promise<null>((r) => (timer = setTimeout(() => r(null), 500))),
+  ]).finally(() => clearTimeout(timer));
+  if (!map || typeof map !== "object") return;
+  for (const [termId, raw] of Object.entries(map)) {
+    const pane = targets.get(termId);
+    if (!pane || pane.termId !== termId || pane.remoteHost || pane.cwdState === "reported") continue;
+    const dir = typeof raw === "string" ? localCwd(raw) : null;
+    if (dir) setLocalCwd(pane, dir, null);
+  }
+}
+
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let savePendingSince = 0;
-function flushSession(): void {
+let lastScheduled = "";
+let lastSaved: string | null = null;
+function clearPendingSessionSave(): void {
   clearTimeout(saveTimer);
   saveTimer = undefined;
   savePendingSince = 0;
-  if (pendingSave !== null) writeStore(SESSION_KEY, pendingSave);
-  pendingSave = null;
+}
+function flushSession(): void {
+  clearPendingSessionSave();
+  if (tabWindow || !settings.restoreTabs || !session.restored) return;
+  const next = JSON.stringify(snapshot());
+  lastScheduled = next;
+  if (next === lastSaved) return;
+  writeStore(SESSION_KEY, next);
+  lastSaved = readStore(SESSION_KEY);
 }
 addEventListener("beforeunload", flushSession);
+addEventListener("pagehide", flushSession);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") flushSession();
+});
 
 $effect.root(() => {
   $effect(() => {
@@ -4347,26 +4489,23 @@ $effect.root(() => {
     writeStore(SIDEBAR_OPEN_KEY, app.sidebarOpen ? "1" : "0");
     writeStore(SIDEBAR_VIEW_KEY, app.sidebarView);
   });
-  let last = "";
   $effect(() => {
+    if (tabWindow) return;
     if (!settings.restoreTabs) {
-      clearTimeout(saveTimer);
-      saveTimer = undefined;
-      savePendingSince = 0;
-      pendingSave = null;
-      last = "";
+      clearPendingSessionSave();
+      lastScheduled = "";
+      lastSaved = null;
       writeStore(SESSION_KEY, null);
       return;
     }
     if (!session.restored) return;
     // Agent states change often and re-run this (the resume marker reads them): only a change of the record is written
     const next = JSON.stringify(snapshot());
-    if (next === last) return;
-    last = next;
+    if (next === lastScheduled) return;
+    lastScheduled = next;
     const now = Date.now();
     if (!savePendingSince) savePendingSince = now;
     clearTimeout(saveTimer);
-    pendingSave = next;
     // Debounce 500 ms, capped at 800 ms maxWait so cascading CWD probes / status updates never starve session saves
     const wait = Math.max(0, Math.min(500, 800 - (now - savePendingSince)));
     saveTimer = setTimeout(flushSession, wait);
@@ -4380,13 +4519,6 @@ function loadSession(): SavedSession | null {
   } catch {
     return null;
   }
-}
-
-let portsCache: Promise<string[]> | null = null;
-/** The port list is fetched once during restore */
-function serialPorts(): Promise<string[]> {
-  portsCache ??= api.serialPorts().catch(() => []);
-  return portsCache;
 }
 
 /** Missing (older records) or unknown line settings fall back to the defaults (8N1, no flow control) */
@@ -4425,16 +4557,41 @@ function restoreSources(tab: Tab, raw: unknown, sshLater: [Pane, Profile][]): vo
 /** Opens a saved session's tabs in order (used by both startup restore and named workspaces). Returns true if locked mid-open. */
 async function openSavedTabs(
   saved: SavedSession,
-  opts?: { startAt?: number; onStep?: (next: number) => void; output?: string[][] },
+  progress = newRestoreProgress(),
+  output?: string[][],
 ): Promise<boolean> {
+  const owner = restoreProgress;
+  const interrupted = () => owner !== restoreProgress || app.vault !== "unlocked";
   await shellsLoaded;
-  let activeId: string | null = null;
+  if (interrupted()) return true;
+  let ports: string[] | undefined;
   const sshLater: [Pane, Profile][] = [];
-  const startAt = opts?.startAt ?? 0;
+  // After unlock, connect only panes that still exist, with the current profiles.
+  async function connectPending(): Promise<boolean> {
+    while (progress.pending.length) {
+      if (interrupted()) return false;
+      const { tabId, paneId, profileId } = progress.pending[0];
+      const tab = app.tabs.find((t) => t.id === tabId);
+      const pane = tab?.panes.find((p) => p.id === paneId);
+      if (tab && pane && pane.connecting) {
+        const profile = app.profiles.find((p) => p.id === profileId);
+        if (!profile) {
+          pane.connecting = false;
+          resetPane(pane);
+        } else if (!(await openInPane(tab, pane, { kind: "ssh", profile })) && interrupted()) {
+          pane.connecting = true;
+          return false;
+        }
+      }
+      progress.pending.shift();
+    }
+    return !interrupted();
+  }
+  if (!(await connectPending())) return true;
   for (const [i, s] of saved.tabs.entries()) {
-    if (i < startAt) continue;
-    if (app.vault !== "unlocked") return true;
-    opts?.onStep?.(i + 1);
+    if (i < progress.next) continue;
+    if (interrupted()) return true;
+    progress.next = i + 1;
     if (!s || typeof s !== "object") continue;
     let pending: Promise<void> = Promise.resolve();
     const known = new Set(app.tabs.map((t) => t.id));
@@ -4445,7 +4602,13 @@ async function openSavedTabs(
     } else if (s.kind === "serial") {
       const port = typeof s.serial?.port === "string" ? s.serial.port : "";
       const baud = Number(s.serial?.baud);
-      if (!port || !Number.isInteger(baud) || baud <= 0 || !(await serialPorts()).includes(port)) continue;
+      if (!port || !Number.isInteger(baud) || baud <= 0) continue;
+      ports ??= await api.serialPorts().catch(() => []);
+      if (interrupted()) {
+        progress.next = i;
+        return true;
+      }
+      if (!ports.includes(port)) continue;
       openSerial(port, baud, savedSerialSettings(s.serial));
     } else if (s.kind === "ssh" || s.kind === "sftp") {
       const p = app.profiles.find((x) => x.id === s.profileId);
@@ -4467,6 +4630,10 @@ async function openSavedTabs(
     let tab = created();
     if (!tab) {
       await pending;
+      if (interrupted()) {
+        if (!created()) progress.next = i;
+        return true;
+      }
       tab = created();
     }
     if (!tab) continue;
@@ -4486,6 +4653,10 @@ async function openSavedTabs(
       if (typeof s.zoomed === "number" && Number.isInteger(s.zoomed) && tab.panes[s.zoomed]) {
         tab.zoomed = tab.panes[s.zoomed].id;
       }
+      if (tab.kind === "local" && typeof s.projectSpace === "boolean") tab.projectSpace = s.projectSpace;
+      if (typeof s.focused === "number" && Number.isInteger(s.focused) && tab.panes[s.focused]) {
+        tab.focusedPane = tab.panes[s.focused].id;
+      }
       restoreSources(tab, s.sources, sshLater);
       // The record comes from outside like the sources: only a plain local folder, and only for a local shell
       const cwds: unknown = s.cwds;
@@ -4504,7 +4675,7 @@ async function openSavedTabs(
       const muted: unknown = s.muted;
       if (Array.isArray(muted)) tab.panes.forEach((p, k) => { if (muted[k] === true) p.muted = true; });
     }
-    const lines = opts?.output?.[i];
+    const lines = output?.[i];
     if (Array.isArray(lines)) tab.panes.forEach((p, k) => {
       const text = lines[k];
       if (typeof text === "string" && text) previousOutput.set(p.id, text.slice(-65536).replace(/[\x00-\x09\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, ""));
@@ -4513,51 +4684,54 @@ async function openSavedTabs(
     if (typeof s.sidePanel === "boolean") tab.sidePanel = s.sidePanel;
     if (typeof s.title === "string") renameTab(tab.id, s.title.slice(0, 200));
     if (s.pinned === true && !tab.pinned) toggleTabPin(tab.id); // to the end of the pinned group, like adoptTab
-    if (i === saved.active) activeId = tab.id;
+    if (i === saved.active) progress.activeId = tab.id;
     await pending;
-    let lockedMid = false;
-    for (const [pane, profile] of sshLater.splice(0)) {
-      if (app.vault !== "unlocked") {
-        lockedMid = true;
-        pane.connecting = false;
-        resetPane(pane);
-      } else if (app.tabs.some((t) => t.id === tab.id)) await openInPane(tab, pane, { kind: "ssh", profile });
+    if (interrupted() && !app.tabs.some((t) => t.id === tab.id)) {
+      progress.next = i;
+      return true;
     }
-    if (lockedMid) return true;
+    for (const [pane, profile] of sshLater.splice(0)) {
+      progress.pending.push({ tabId: tab.id, paneId: pane.id, profileId: profile.id });
+    }
+    if (!(await connectPending())) return true;
   }
+  const { activeId } = progress;
   if (activeId && app.tabs.some((t) => t.id === activeId)) app.activeId = activeId;
   return false;
 }
 
 /** The first time the vault unlocks in this run, opens the last tabs in order (connection dialogs come one by one) */
 async function restoreSession(): Promise<void> {
-  if (restoreStarted) return;
-  restoreStarted = true;
+  const progress = restoreProgress;
+  if (progress.started) return;
+  progress.started = true;
+  const interrupted = () => progress !== restoreProgress || app.vault !== "unlocked";
   let lockedMidRestore = false;
   try {
     await shellsLoaded;
+    if (interrupted()) {
+      lockedMidRestore = true;
+      return;
+    }
     const saved = settings.restoreTabs ? loadSession() : null;
     if (!saved) return;
     let output: string[][] | undefined;
     if (settings.restoreScrollback) {
       try {
-        const data = JSON.parse(await api.scrollbackRead() ?? "null");
+        const data = JSON.parse((await api.scrollbackRead()) ?? "null");
         if (data?.layout === JSON.stringify(saved) && Array.isArray(data.output)) output = data.output;
       } catch (e) {
-        toast(errorText(e), "error");
+        if (!interrupted()) toast(errorText(e), "error"); // a lock while reading is no error to show
+      }
+      if (interrupted()) {
+        lockedMidRestore = true;
+        return;
       }
     }
-    lockedMidRestore = await openSavedTabs(saved, {
-      output,
-      startAt: restoreNext,
-      onStep: (n) => (restoreNext = n),
-    });
+    lockedMidRestore = await openSavedTabs(saved, progress, output);
   } finally {
-    if (lockedMidRestore) {
-      restoreStarted = false;
-    } else {
-      session.restored = true;
-    }
+    if (lockedMidRestore) progress.started = false;
+    else if (progress === restoreProgress) session.restored = true;
   }
 }
 

@@ -176,6 +176,32 @@ describe("git HEAD cache", () => {
     expect(branches.at(-1)).toBe("release/0.9.24");
   });
 
+  it("a git-changed event reads only a repository this window shows", async () => {
+    const { mockApi, clearMocks } = await import("../components/test-utils");
+    const { emit } = await import("@tauri-apps/api/event");
+    mockApi();
+    // The watcher listens only inside Tauri
+    (globalThis as { isTauri?: boolean }).isTauri = true;
+    try {
+      show();
+      await flush();
+      heads["/home/user/app"] = { root: "/home/user/app", branch: "main", sha: null, ahead: null, behind: null };
+      folderHead("/home/user/app", null);
+      await flush();
+      expect(gitHead).toHaveBeenCalledTimes(1);
+      await emit("git-changed", { root: "/home/user/other", distro: null });
+      await flush();
+      expect(gitHead).toHaveBeenCalledTimes(1);
+      await emit("git-changed", { root: "/home/user/app", distro: null });
+      await flush();
+      expect(gitHead).toHaveBeenLastCalledWith("/home/user/app", null);
+      expect(gitHead).toHaveBeenCalledTimes(2);
+    } finally {
+      delete (globalThis as { isTauri?: boolean }).isTauri;
+      clearMocks();
+    }
+  });
+
   it("a refresh that changes only ahead/behind re-runs the reader", async () => {
     show();
     heads["/home/user/app"] = { root: "/home/user/app", branch: "main", sha: null, ahead: 0, behind: 0 };

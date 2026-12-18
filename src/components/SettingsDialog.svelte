@@ -685,7 +685,11 @@
                   step="1000"
                   aria-describedby="st-scroll-help"
                   value={settings.scrollback}
-                  oninput={(e) => commitNum(e.currentTarget, "scrollback", 1000, 100000, false)}
+                  oninput={(e) => {
+                    // A lower value trims every open terminal's history at once: the keystrokes of "50000" pass
+                    // through "5" (clamped to 1000), so only a raise applies while typing, a lowering on change
+                    if (e.currentTarget.valueAsNumber > settings.scrollback) commitNum(e.currentTarget, "scrollback", 1000, 100000, false);
+                  }}
                   onchange={(e) => commitNum(e.currentTarget, "scrollback", 1000, 100000, true)}
                 />
                 <p id="st-scroll-help" class="help">{t("settings.scrollbackHelp", { min: 1000, max: 100000 })}</p>

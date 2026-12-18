@@ -15,7 +15,7 @@
   "settings.fontSize": "Размер шрифта",
   "settings.fontSizeHelp": "{min}–{max} пикселей",
   "settings.scrollback": "Буфер прокрутки",
-  "settings.scrollbackHelp": "{min}–{max} строк",
+  "settings.scrollbackHelp": "{min}–{max} строк. Меньшее значение применяется при выходе из поля и обрезает историю открытых терминалов.",
   "settings.cursorStyle": "Вид курсора",
   "settings.cursor.block": "Блок",
   "settings.cursor.bar": "Черта",

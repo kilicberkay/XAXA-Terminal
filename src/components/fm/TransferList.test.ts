@@ -50,7 +50,9 @@ afterEach(() => {
   clearMocks();
 });
 
-describe("TransferList", () => {
+// Not shuffled (--sequence.shuffle): the progress/scan listeners are registered once per module, on the IPC mock of
+// the first test that runs a transfer; the scanning test below emits events and must stay before any retry/resume test
+describe("TransferList", { shuffle: false }, () => {
   it.each(["upload", "download"] as const)("%s sonrasında doğru yerel ve uzak dosyayı karşılaştırır", async (direction) => {
     const ipc = mockApi({ ssh_checksum: () => ({ remote: "a", local: "b" }) });
     const remotePath = "/remote/a";
@@ -784,5 +786,26 @@ describe("TransferList", () => {
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("ok.bin"));
     expect(writeText).toHaveBeenLastCalledWith(expect.not.stringContaining("bad.bin"));
     Reflect.deleteProperty(navigator, "clipboard");
+  });
+
+  it("never shows negative ETA, negative duration/speed, or ~0s aggregate ETA for unknown sizes", async () => {
+    add({ id: "g", name: "growing.log", status: "running", done: 2048, total: 1024, rate: 512, startedAt: NOW - 1000 });
+    add({ id: "c", name: "clock.bin", status: "done", done: 1024, total: 1024, startedAt: NOW, finishedAt: NOW - 5000 });
+    render(TransferList, { connId: "c1" });
+    const growingRow = rows()[0];
+    expect(growingRow.textContent).not.toContain("-");
+    expect(growingRow.textContent).toContain("0s");
+    const clockRow = rows()[1];
+    expect(clockRow.textContent).not.toContain("-");
+
+    await fireEvent.click(within(clockRow).getByRole("button", { name: /^clock\.bin/ }));
+    const dialog = screen.getByRole("dialog", { name: "clock.bin" });
+    expect(dialog.textContent).not.toContain("-");
+  });
+
+  it("omits aggregate ~0s ETA when running transfers have unknown total size", () => {
+    add({ id: "u", name: "stream.bin", status: "running", done: 4096, total: 0, rate: 1024, startedAt: NOW - 4000 });
+    render(TransferList, { connId: "c1" });
+    expect(screen.queryByText(/~0s/)).toBeNull();
   });
 });

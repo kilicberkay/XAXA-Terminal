@@ -5,5 +5,6 @@
   "externalEdit.openFailed": "无法在外部编辑器中打开：{error}",
   "externalEdit.stopFailed": "无法停止：{error}",
   "externalEdit.blocked": "{name} 已在服务器上更改。自动上传已停止：请覆盖服务器副本或停止编辑。",
-  "externalEdit.overwriteFailed": "无法覆盖：{error}"
+  "externalEdit.overwriteFailed": "无法覆盖：{error}",
+  "externalEdit.closed": "{name}：{error}。外部编辑器中的保存不再上传；重新连接后请重新打开文件。"
 }

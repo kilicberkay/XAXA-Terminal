@@ -795,6 +795,18 @@ describe("FilePane: create folder / rename / delete", () => {
     expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c1", from: "/home/u/a.txt", to: "/home/u/y.txt" }]);
   });
 
+  it("a remote rename never lands on a name made after the listing was loaded (FTP/S3 renames replace it)", async () => {
+    const { ipc } = await remote({}, { sftp_rename: () => null });
+    await fireEvent.click(row("a.txt"));
+    tree["/home/u"].push(ent("/home/u", "c.txt", "file", 9));
+    await key("F2");
+    await fireEvent.input(inlineBox()!, { target: { value: "c.txt" } });
+    await fireEvent.keyDown(inlineBox()!, { key: "Enter" });
+    await flush();
+    expect(ipc.called("sftp_rename")).toBe(false);
+    expect(renameError()).toBe("An item with this name already exists");
+  });
+
   it("an invalid name is shown in the box, which stays open on Enter and on blur", async () => {
     const { ipc } = await remote();
     await fireEvent.click(row("a.txt"));
@@ -1183,6 +1195,18 @@ describe("FilePane: context menu", () => {
     expect(ipc.argsOf("ssh_remote_extract").at(-1)).toEqual({ connId: "c1", archivePath: "/home/u/a.txt.tar.gz", destDir: "/home/u" });
   });
 
+  it("Compress never writes over an archive made after the listing was loaded", async () => {
+    const { ipc } = await remote({}, { ssh_remote_archive: () => undefined });
+    // Made outside the pane (e.g. in the terminal): tar -cf would replace it
+    tree["/home/u"].push(ent("/home/u", "a.txt.tar.gz", "file", 10));
+    await fireEvent.contextMenu(row("a.txt"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Compress (.tar.gz)" }));
+    await flush();
+    expect(ipc.argsOf("ssh_remote_archive")).toEqual([
+      { connId: "c1", dir: "/home/u", names: ["a.txt"], archiveName: "a.txt-1.tar.gz" },
+    ]);
+  });
+
   it("kapatılan arama yeni aramayı engellemez ve eski sonuçların bilgilerini istemez", async () => {
     let finish!: (result: { paths: string[]; truncated: boolean }) => void;
     const { ipc } = await remote({}, {
@@ -1541,6 +1565,18 @@ describe("FilePane: cut / copy / paste", () => {
     transfers.splice(0);
   });
 
+  it("remote copy into the same folder picks its new name from a fresh listing (the server copy replaces files)", async () => {
+    const { ipc } = await remote({}, { sftp_remote_copy: () => null });
+    await fireEvent.click(row("a.txt"));
+    // Made after the listing was loaded: the shown list does not have it
+    tree["/home/u"].push(ent("/home/u", "a (1).txt", "file", 7));
+    await key("c", { ctrlKey: true });
+    await key("v", { ctrlKey: true });
+    await flush();
+    expect(ipc.argsOf("sftp_remote_copy")).toMatchObject([{ dstPath: "/home/u/a (2).txt" }]);
+    transfers.splice(0);
+  });
+
   it("Ctrl+C does not copy on FTP", async () => {
     const ipc = mockApi({ ftp_home: () => "/home/u", ftp_list: lister(tree) });
     render(FilePane, { side: "remote", connId: "c1", protocol: "ftp" });
@@ -1756,6 +1792,18 @@ describe("FilePane: cursor clamping, narrow error column and hidden file sync", 
     await flush();
     expect(ipc.argsOf("sftp_write_text")).toEqual([{ connId: "c1", path: "/home/u/notes.txt", content: "" }]);
     expect(selectedNames()).toEqual(["notes.txt"]);
+  });
+
+  it("New file never empties a file made after the listing was loaded (e.g. from the terminal)", async () => {
+    const { ipc } = await remote({}, { sftp_write_text: () => null });
+    // Created outside the pane: the shown listing does not have it yet
+    tree["/home/u"].push(ent("/home/u", "notes.txt", "file", 1234));
+    await fireEvent.click(screen.getByRole("button", { name: "New file" }));
+    await fireEvent.input(screen.getByRole("textbox", { name: "Name" }), { target: { value: "notes.txt" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await flush();
+    expect(ipc.called("sftp_write_text")).toBe(false);
+    expect(screen.getByText("An item with this name already exists.")).toBeTruthy();
   });
 
   it("the clear filter (×) button and Escape clear the filter", async () => {
@@ -2148,5 +2196,59 @@ describe("FilePane: refresh from outside", () => {
     save("c1", "/home/u");
     await flush();
     expect(ipc.argsOf("sftp_list")).toHaveLength(2);
+  });
+});
+
+describe("FilePane: virtualized scroll clamping", () => {
+  it("resets scroll position when navigating from a scrolled large folder to another large folder", async () => {
+    const big = [
+      ent("/big", "sub", "dir"),
+      ...Array.from({ length: 1000 }, (_, i) => ent("/big", `file-${String(i).padStart(4, "0")}.txt`, "file", 1)),
+    ];
+    const sub = Array.from({ length: 250 }, (_, i) => ent("/big/sub", `sub-${String(i).padStart(3, "0")}.txt`, "file", 1));
+    mockApi({ sftp_home: () => "/big", sftp_list: ({ path }) => (path === "/big/sub" ? sub : big) });
+    const rendered = render(FilePane, { side: "remote", connId: "c1" });
+    await flush();
+    const scroller = rendered.container.querySelector('[role="presentation"]') as HTMLElement;
+    scroller.scrollTop = 20_000;
+    await fireEvent.scroll(scroller);
+    await flush();
+    expect(rendered.container.querySelectorAll("tbody tr[aria-selected]").length).toBeGreaterThan(0);
+
+    const input = pathBox("Remote");
+    await fireEvent.focus(input);
+    await fireEvent.input(input, { target: { value: "/big/sub" } });
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(scroller.scrollTop).toBe(0);
+    expect(rendered.container.querySelectorAll("tbody tr[aria-selected]").length).toBeGreaterThan(0);
+    expect(rendered.getByText("sub-000.txt")).toBeTruthy();
+  });
+
+  it("clamps virtualized scroll window when filtering narrows a scrolled large folder", async () => {
+    vi.useFakeTimers();
+    try {
+      const entries = [
+        ...Array.from({ length: 250 }, (_, i) => ent("/big", `keep-${String(i).padStart(3, "0")}.txt`, "file", 1)),
+        ...Array.from({ length: 1000 }, (_, i) => ent("/big", `other-${String(i).padStart(4, "0")}.txt`, "file", 1)),
+      ];
+      mockApi({ sftp_home: () => "/big", sftp_list: () => entries });
+      const { container } = render(FilePane, { side: "remote", connId: "c1" });
+      await vi.runAllTimersAsync();
+
+      const scroller = container.querySelector('[role="presentation"]') as HTMLElement;
+      scroller.scrollTop = 25_000;
+      await fireEvent.scroll(scroller);
+
+      const filterInput = screen.getByRole("textbox", { name: "Filter by file name" });
+      await fireEvent.input(filterInput, { target: { value: "keep-" } });
+      await vi.advanceTimersByTimeAsync(150);
+
+      const rows = container.querySelectorAll("tbody tr[aria-selected]");
+      expect(rows.length).toBeGreaterThan(0);
+      expect(scroller.scrollTop).toBeLessThanOrEqual(250 * 24);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

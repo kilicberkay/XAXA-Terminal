@@ -40,7 +40,10 @@
   let pillVisible = $state(true);
   let pillHideTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const mirrorId = $derived(`mon-${idx}-${Math.random().toString(36).slice(2, 8)}`);
+  let disposed = false;
+  const mirrorSuffix = Math.random().toString(36).slice(2, 8);
+  const mirrorId = $derived(`mon-${idx}-${mirrorSuffix}`);
+  let activeMirrorId = "";
   const heldKeys = new Map<string, RdpScancode | string>();
   let closeButton: HTMLButtonElement | undefined = $state();
   let focused = $state(false);
@@ -102,11 +105,11 @@
       if (created.needsFreshCanvas) {
         force2d = true;
         void tick().then(() => {
-          if (!canvasEl || closed) return;
+          if (!canvasEl || closed || disposed) return;
           canvasEl.width = vw;
           canvasEl.height = vh;
           canvasEl.focus();
-          void api.rdpAddMirror(connId, mirrorId, applyFrame, mirrorRegion()).catch(() => {});
+          void api.rdpAddMirror(connId, activeMirrorId || mirrorId, applyFrame, mirrorRegion()).catch(() => {});
         });
       }
       if (created.mode === "webgl2") {
@@ -431,6 +434,7 @@
 
   onMount(() => {
     const id = mirrorId;
+    activeMirrorId = id;
     if (canvasEl) {
       canvasEl.width = vw;
       canvasEl.height = vh;
@@ -452,7 +456,7 @@
       }
     }
 
-    let disposed = false;
+    disposed = false;
     const unlisten: UnlistenFn[] = [];
 
     const attach = () => api.rdpAddMirror(connId, id, applyFrame, mirrorRegion()).catch(() => {});
@@ -462,6 +466,8 @@
       renderer?.dispose();
       renderer = null;
       rendererOwner = null;
+      gpuFbW = 0;
+      gpuFbH = 0;
       void attach();
     };
     const canvas = canvasEl;
@@ -522,10 +528,12 @@
 
     return () => {
       disposed = true;
-      cancelPendingMove();
+      releasePointer();
       renderer?.dispose();
       renderer = null;
       rendererOwner = null;
+      gpuFbW = 0;
+      gpuFbH = 0;
       if (pillHideTimer) {
         clearTimeout(pillHideTimer);
         pillHideTimer = null;

@@ -100,7 +100,7 @@
   "desktop.annotateScreenshot": "Anotar captura de tela",
   "desktop.annotateArrow": "Seta",
   "desktop.annotateRect": "Retângulo",
-  "desktop.annotateBlur": "Desfocar",
+  "desktop.annotateBlur": "Ocultar",
   "desktop.annotateUndo": "Desfazer",
   "desktop.desktopWall": "Mural de desktops ao vivo ({count})",
   "desktop.desktopWallTitle": "Áreas de Trabalho Remotas Abertas",

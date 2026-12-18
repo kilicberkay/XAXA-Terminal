@@ -190,6 +190,24 @@ describe("events", () => {
     expect(m.externalEdits).toEqual([]);
   });
 
+  it("a close by the backend (connection lost) says later saves are not uploaded; a stop does not", async () => {
+    await m.openExternal("c1", "/etc/nginx/nginx.conf");
+    const before = toasts.length;
+    await ev({ status: "closed", message: "err.ssh.closed" });
+    expect(m.externalEdits).toEqual([]);
+    expect(toasts.at(-1)).toMatchObject({ kind: "error" });
+    expect(toasts.at(-1)!.message).toContain("nginx.conf");
+    expect(toasts.at(-1)!.message).toContain("SSH connection closed");
+    io.handlers.external_edit_open = () => "e2";
+    await m.openExternal("c1", "/b");
+    const count = toasts.length;
+    await ev({ editId: "e2", status: "closed", message: null });
+    // A late duplicate close of an edit no longer listed says nothing
+    await ev({ status: "closed", message: "err.ssh.closed" });
+    expect(toasts.length).toBe(count);
+    expect(count).toBe(before + 1);
+  });
+
   it("a late event of a closed or stopped edit does not bring it back", async () => {
     await ev({ status: "closed" });
     await ev({ status: "uploaded" });

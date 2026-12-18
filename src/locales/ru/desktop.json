@@ -100,7 +100,7 @@
   "desktop.annotateScreenshot": "Аннотировать снимок экрана",
   "desktop.annotateArrow": "Стрелка",
   "desktop.annotateRect": "Прямоугольник",
-  "desktop.annotateBlur": "Размытие",
+  "desktop.annotateBlur": "Скрыть",
   "desktop.annotateUndo": "Отменить",
   "desktop.desktopWall": "Стена рабочих столов ({count})",
   "desktop.desktopWallTitle": "Открытые удалённые рабочие столы",

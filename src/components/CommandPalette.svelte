@@ -6,9 +6,11 @@
     broadcastAll,
     broadcastNone,
     closedTabCount,
-    closeOtherTabs,
+    requestCloseUnpinned,
     closeTab,
     confirmCloseTabs,
+    hideProjectSpace,
+    inProjects,
     cycleTab,
     deleteWorkspace,
     duplicateTab,
@@ -560,14 +562,6 @@
         run: () => openDrawer("connections"),
       },
       {
-        id: "action:agent-cockpit",
-        category: "action",
-        categoryLabel: actionCat,
-        label: t("drawer.cockpitOpen"),
-        icon: "activity",
-        run: () => openDrawer("agents"),
-      },
-      {
         id: "action:toggle-sidebar",
         category: "action",
         categoryLabel: actionCat,
@@ -931,9 +925,9 @@
         label: t("tabMenu.close"),
         icon: "x",
         shortcut: shortcut("closeTab"),
-        run: () => void confirmCloseTabs([cur]).then((ok) => ok && closeTab(cur.id)),
+        run: () => inProjects(cur) ? hideProjectSpace() : void confirmCloseTabs([cur]).then((ok) => ok && closeTab(cur.id)),
       });
-      const others = app.tabs.filter((x) => x.id !== cur.id && !x.pinned); // pinned tabs stay open, as in closeOtherTabs
+      const others = app.tabs.filter((x) => x.id !== cur.id && !x.pinned && !inProjects(x)); // pinned tabs stay open, as in closeOtherTabs
       if (others.length)
         items.push({
           id: "action:close-others",
@@ -941,7 +935,7 @@
           categoryLabel: actionCat,
           label: t("tabMenu.closeOthers"),
           icon: "x",
-          run: () => void confirmCloseTabs(others).then((ok) => ok && closeOtherTabs(cur.id)),
+          run: () => void requestCloseUnpinned(others),
         });
     }
 

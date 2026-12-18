@@ -1,4 +1,4 @@
-//! Tek dosya, ikili ZMODEM ve CRC-16. Uzak dosya adı hiçbir zaman yerel yol olarak kullanılmaz.
+//! Single-file binary ZMODEM with CRC-16. The remote file name is never used as a local path.
 use super::*;
 use crate::sftp::io_err;
 use std::fs::{self, File};

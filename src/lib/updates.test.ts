@@ -400,6 +400,20 @@ describe("restart", () => {
     expect(h.relaunch).toHaveBeenCalledOnce();
   });
 
+  it("settles like quitting first (pending deletes, session, scrollback, history)", async () => {
+    const order: string[] = [];
+    const app = await import("./app.svelte");
+    const hook = async () => void order.push("beforeQuit");
+    app.beforeQuit.add(hook);
+    h.relaunch.mockImplementation(async () => void order.push("relaunch"));
+    try {
+      await m.restart();
+    } finally {
+      app.beforeQuit.delete(hook);
+    }
+    expect(order).toEqual(["beforeQuit", "relaunch"]);
+  });
+
   it("an error is reported", async () => {
     h.relaunch.mockRejectedValue("permission denied");
     await m.restart();

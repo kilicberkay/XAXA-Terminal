@@ -15,7 +15,7 @@
   "settings.fontSize": "Font size",
   "settings.fontSizeHelp": "{min}–{max} pixels",
   "settings.scrollback": "Scrollback",
-  "settings.scrollbackHelp": "{min}–{max} lines",
+  "settings.scrollbackHelp": "{min}–{max} lines. A lower value applies when you leave the field and trims open terminals' history.",
   "settings.cursorStyle": "Cursor style",
   "settings.cursor.block": "Block",
   "settings.cursor.bar": "Bar",

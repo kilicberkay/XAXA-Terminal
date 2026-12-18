@@ -731,9 +731,16 @@ fn zsh_integration_dir() -> Option<PathBuf> {
     {
         return None;
     }
+    // A ~/.zshenv that moves ZDOTDIR (XDG layout) decides where the other rc files live: keep its value, since a
+    // prefix assignment (`ZDOTDIR=… source`) would be rolled back after the source and lose it.
     let zshenv = r#"__xaxa_orig_zdotdir="${__XAXA_ORIG_ZDOTDIR:-$HOME}"
 if [ -r "$__xaxa_orig_zdotdir/.zshenv" ]; then
-  ZDOTDIR="$__xaxa_orig_zdotdir" builtin source "$__xaxa_orig_zdotdir/.zshenv"
+  __xaxa_wrap_zdotdir="$ZDOTDIR"
+  ZDOTDIR="$__xaxa_orig_zdotdir"
+  builtin source "$__xaxa_orig_zdotdir/.zshenv"
+  __XAXA_ORIG_ZDOTDIR="${ZDOTDIR:-$HOME}"
+  ZDOTDIR="$__xaxa_wrap_zdotdir"
+  unset __xaxa_wrap_zdotdir
 fi
 "#;
     let zprofile = r#"__xaxa_orig_zdotdir="${__XAXA_ORIG_ZDOTDIR:-$HOME}"
@@ -854,6 +861,7 @@ fn read_term_cwds(pairs: &[(String, u32)]) -> std::collections::HashMap<String, 
         if let Ok(path) = std::fs::read_link(format!("/proc/{pid}/cwd"))
             && let Some(s) = path.to_str()
             && s.starts_with('/')
+            && path.is_dir()
         {
             out.insert(term_id.clone(), s.to_owned());
         }
@@ -1446,6 +1454,46 @@ mod tests {
         }
     }
 
+    /// A ~/.zshenv that sets ZDOTDIR (XDG layout) must still get its own .zprofile/.zshrc through the wrapper.
+    #[cfg(unix)]
+    #[test]
+    fn zsh_wrapper_follows_zdotdir_set_in_zshenv() {
+        let Some(zsh) = ["/usr/bin/zsh", "/bin/zsh"]
+            .into_iter()
+            .find(|p| Path::new(p).is_file())
+        else {
+            return;
+        };
+        let wrap = zsh_integration_dir().expect("zsh integration dir");
+        let home = tempfile::tempdir().unwrap();
+        let xdg = home.path().join(".config/zsh");
+        std::fs::create_dir_all(&xdg).unwrap();
+        std::fs::write(
+            home.path().join(".zshenv"),
+            "export ZDOTDIR=\"$HOME/.config/zsh\"\n",
+        )
+        .unwrap();
+        std::fs::write(home.path().join(".zshrc"), "echo wrong-home-zshrc\n").unwrap();
+        std::fs::write(xdg.join(".zprofile"), "echo xdg-zprofile\n").unwrap();
+        std::fs::write(xdg.join(".zshrc"), "echo xdg-zshrc\n").unwrap();
+        let out = std::process::Command::new(zsh)
+            .args(["-l", "-i", "-c", "echo zdotdir=$ZDOTDIR"])
+            .env_clear()
+            .env("HOME", home.path())
+            .env("TERM", "dumb")
+            .env("ZDOTDIR", &wrap)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("xdg-zprofile"), "{text}");
+        assert!(text.contains("xdg-zshrc"), "{text}");
+        assert!(!text.contains("wrong-home-zshrc"), "{text}");
+        assert!(
+            text.contains(&format!("zdotdir={}", xdg.display())),
+            "{text}"
+        );
+    }
+
     #[tokio::test]
     async fn local_hostname_is_one_trimmed_name() {
         let name = local_hostname().await.unwrap();
@@ -2024,6 +2072,35 @@ mod tests {
             wait_output(&app, &out, &home.display().to_string());
             send(&app, &id, "exit");
             assert_eq!(wait_event(&app, &exits, "termId", &id)["code"], 0);
+        }
+
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn read_term_cwds_skips_deleted_working_directory() {
+            let app = mock_app();
+            let exits = collect(&app, "term-exit");
+            let dir = tempfile::tempdir().unwrap();
+            let sub = dir.path().join("ephemeral");
+            std::fs::create_dir(&sub).unwrap();
+            let expected = sub.canonicalize().unwrap().display().to_string();
+            let (id, out) = open(&app, Some(&sub), 80, 24).unwrap();
+            send(&app, &id, "echo ready-cwd-$((1+1))");
+            wait_output(&app, &out, "ready-cwd-2");
+
+            let pid = app.state::<Terminals>().pid(&id).expect("live shell pid");
+            let live = read_term_cwds(&[(id.clone(), pid)]);
+            assert_eq!(live.get(&id).map(String::as_str), Some(expected.as_str()));
+
+            std::fs::remove_dir(&sub).unwrap();
+            let after_delete = read_term_cwds(&[(id.clone(), pid)]);
+            assert!(
+                !after_delete.contains_key(&id),
+                "deleted cwd should be skipped, got {:?}",
+                after_delete.get(&id)
+            );
+
+            term_close(app.state(), id.clone()).unwrap();
+            wait_event(&app, &exits, "termId", &id);
         }
     }
 }

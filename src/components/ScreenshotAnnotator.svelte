@@ -75,7 +75,7 @@
     if (!w || !h) return;
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
     ctx.clearRect(0, 0, w, h);
@@ -88,7 +88,7 @@
   function drawOp(ctx: CanvasRenderingContext2D, op: AnnotationOp, w: number, h: number, isPreview = false): void {
     const scale = Math.max(1, Math.min(w, h) / 720);
     if (op.tool === "blur") {
-      applyPixelate(ctx, op.x1, op.y1, op.x2, op.y2, w, h, isPreview);
+      applyRedaction(ctx, op.x1, op.y1, op.x2, op.y2, w, h, isPreview);
       return;
     }
     if (op.tool === "rect") {
@@ -143,8 +143,8 @@
     }
   }
 
-  /** 10x10 block pixelation average on canvas pixels to cleanly mask sensitive regions */
-  function applyPixelate(
+  /** Opaque fill: pixelated text can be reconstructed, a solid box cannot. */
+  function applyRedaction(
     ctx: CanvasRenderingContext2D,
     x1: number,
     y1: number,
@@ -162,49 +162,10 @@
     const rh = yEnd - ry;
     if (rw < 2 || rh < 2) return;
 
-    const imgData = ctx.getImageData(rx, ry, rw, rh);
-    const data = imgData.data;
-    const block = 10;
-
-    for (let by = 0; by < rh; by += block) {
-      const yMax = Math.min(by + block, rh);
-      for (let bx = 0; bx < rw; bx += block) {
-        const xMax = Math.min(bx + block, rw);
-        let r = 0;
-        let g = 0;
-        let b = 0;
-        let a = 0;
-        let count = 0;
-        for (let py = by; py < yMax; py++) {
-          let rowOff = py * rw * 4;
-          for (let px = bx; px < xMax; px++) {
-            const idx = rowOff + px * 4;
-            r += data[idx];
-            g += data[idx + 1];
-            b += data[idx + 2];
-            a += data[idx + 3];
-            count++;
-          }
-        }
-        if (!count) continue;
-        const avgR = Math.round(r / count);
-        const avgG = Math.round(g / count);
-        const avgB = Math.round(b / count);
-        const avgA = Math.round(a / count);
-        for (let py = by; py < yMax; py++) {
-          let rowOff = py * rw * 4;
-          for (let px = bx; px < xMax; px++) {
-            const idx = rowOff + px * 4;
-            data[idx] = avgR;
-            data[idx + 1] = avgG;
-            data[idx + 2] = avgB;
-            data[idx + 3] = avgA;
-          }
-        }
-      }
-    }
-
-    ctx.putImageData(imgData, rx, ry);
+    ctx.save();
+    ctx.fillStyle = "#111111";
+    ctx.fillRect(rx, ry, rw, rh);
+    ctx.restore();
 
     if (isPreview) {
       ctx.save();
@@ -272,7 +233,8 @@
   }
 
   function exportPng(): string {
-    if (!canvas) return imageUrl;
+    // Until the image loads the canvas is blank: export the source instead.
+    if (!canvas || !baseImage) return imageUrl;
     return canvas.toDataURL("image/png");
   }
 

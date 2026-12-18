@@ -76,8 +76,8 @@
       role="group"
       onpointerenter={() => pauseToast(item.id)}
       onpointerleave={() => resumeToast(item.id)}
-      onfocusin={() => pauseToast(item.id)}
-      onfocusout={() => resumeToast(item.id)}
+      onfocusin={() => pauseToast(item.id, "focus")}
+      onfocusout={() => resumeToast(item.id, "focus")}
     >
       <Icon
         name={item.kind === "error" ? "alert" : item.kind === "success" ? "check" : "info"}

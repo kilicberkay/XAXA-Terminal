@@ -65,7 +65,7 @@ describe("Toasts", () => {
     expect(toasts.map((t) => t.message)).toEqual(["Second"]);
   });
 
-  it("info/success close after 3.5 s, errors stay until dismissed", async () => {
+  it("başarı 3, bilgi 4, hata 8 saniyede kapanır", async () => {
     render(Toasts);
     toast("Info");
     toast("Done", "success");
@@ -73,13 +73,34 @@ describe("Toasts", () => {
     await tick();
     expect(items()).toHaveLength(3);
 
-    await vi.advanceTimersByTimeAsync(3499);
+    await vi.advanceTimersByTimeAsync(2999);
     expect(items()).toHaveLength(3);
     await vi.advanceTimersByTimeAsync(1);
+    expect(texts()).toEqual(["Info", "Error"]);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(texts()).toEqual(["Error"]);
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(texts()).toEqual(["Error"]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(items()).toHaveLength(0);
+  });
 
-    await vi.advanceTimersByTimeAsync(600_000);
-    expect(texts()).toEqual(["Error"]);
+  it("imleç ayrılsa da odak bildirimde kaldığı sürece sayaç durur", async () => {
+    render(Toasts);
+    toast("Hata", "error");
+    await tick();
+    const el = items()[0];
+    await vi.advanceTimersByTimeAsync(7000);
+    await fireEvent.pointerEnter(el);
+    await fireEvent.focusIn(el);
+    await fireEvent.pointerLeave(el);
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(items()).toHaveLength(1);
+    await fireEvent.focusOut(el);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(items()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(items()).toHaveLength(0);
   });
 
   it("error toasts have a Copy button that copies the message", async () => {
@@ -105,8 +126,8 @@ describe("Toasts", () => {
     await vi.advanceTimersByTimeAsync(1000);
     toast("New");
     await tick();
-    // Old's timer fires at 3.5 s; New must stay until 4.5 s
-    await vi.advanceTimersByTimeAsync(2600);
+    // The first timer ends at 4 s; the new toast stays until 5 s.
+    await vi.advanceTimersByTimeAsync(3100);
     expect(texts()).toEqual(["New"]);
     await vi.advanceTimersByTimeAsync(900);
     expect(items()).toHaveLength(0);

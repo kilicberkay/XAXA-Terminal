@@ -3,6 +3,7 @@ import {
   clearCursorCache,
   cursorEventToCss,
   rgbaBase64ToCssCursor,
+  rgbaToCssCursor,
 } from "./desktopCursor";
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -117,6 +118,43 @@ describe("desktopCursor", () => {
 
     // Entry 32 is still cached, so requesting it should not re-render
     rgbaBase64ToCssCursor(1, 1, 0, 0, bytesToBase64(new Uint8Array([32, 0, 0, 255])));
+    expect(toDataURLMock).toHaveBeenCalledTimes(34);
+  });
+
+  it("caches raw RGBA cursors (VNC path), clamps hotspots, and reuses one scratch canvas", () => {
+    const createElSpy = vi.spyOn(document, "createElement");
+    try {
+      const arrow = new Uint8Array(2 * 2 * 4).fill(10);
+      const ibeam = new Uint8Array(2 * 2 * 4).fill(20);
+
+      const first = rgbaToCssCursor(2, 2, 5, -3, arrow);
+      expect(first).toBe("url(data:image/png;base64,MOCKPNG) 1 0, auto");
+      expect(toDataURLMock).toHaveBeenCalledTimes(1);
+
+      const second = rgbaToCssCursor(2, 2, 5, -3, new Uint8Array(arrow));
+      expect(second).toBe(first);
+      expect(toDataURLMock).toHaveBeenCalledTimes(1);
+
+      const third = rgbaToCssCursor(2, 2, 0, 1, ibeam);
+      expect(third).toBe("url(data:image/png;base64,MOCKPNG) 0 1, auto");
+      expect(toDataURLMock).toHaveBeenCalledTimes(2);
+      const canvasCreations = createElSpy.mock.calls.filter(([tag]) => tag === "canvas");
+      expect(canvasCreations).toHaveLength(1);
+    } finally {
+      createElSpy.mockRestore();
+    }
+  });
+
+  it("evicts least-recently-used raw RGBA cursors past 32 entries", () => {
+    for (let i = 0; i < 33; i++) {
+      rgbaToCssCursor(1, 1, 0, 0, new Uint8Array([i, 1, 2, 255]));
+    }
+    expect(toDataURLMock).toHaveBeenCalledTimes(33);
+
+    rgbaToCssCursor(1, 1, 0, 0, new Uint8Array([0, 1, 2, 255]));
+    expect(toDataURLMock).toHaveBeenCalledTimes(34);
+
+    rgbaToCssCursor(1, 1, 0, 0, new Uint8Array([32, 1, 2, 255]));
     expect(toDataURLMock).toHaveBeenCalledTimes(34);
   });
 });

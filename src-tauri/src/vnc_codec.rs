@@ -455,8 +455,13 @@ pub(crate) enum ExtClipAction {
     Ignore,
 }
 
-/// `payload` is the flags word and what follows it; `pending` is our clipboard text, if any.
-pub(crate) fn handle_ext_clip(payload: &[u8], pending: Option<&str>) -> io::Result<ExtClipAction> {
+/// `payload` is the flags word and what follows it; `pending` is our clipboard text, if any. With `receive`
+/// off the server's clipboard is neither requested nor decoded: it would only be thrown away.
+pub(crate) fn handle_ext_clip(
+    payload: &[u8],
+    pending: Option<&str>,
+    receive: bool,
+) -> io::Result<ExtClipAction> {
     let flags = u32::from_be_bytes(
         payload
             .get(..4)
@@ -474,12 +479,12 @@ pub(crate) fn handle_ext_clip(payload: &[u8], pending: Option<&str>) -> io::Resu
     } else if flags & EXT_PEEK != 0 {
         ExtClipAction::Reply(ext_notify(pending.is_some()))
     } else if flags & EXT_NOTIFY != 0 {
-        if text {
+        if text && receive {
             ExtClipAction::Reply(ext_request())
         } else {
             ExtClipAction::Ignore
         }
-    } else if flags & EXT_PROVIDE != 0 && text {
+    } else if flags & EXT_PROVIDE != 0 && text && receive {
         ExtClipAction::Text(decode_provide(&payload[4..])?)
     } else {
         ExtClipAction::Ignore
@@ -671,7 +676,7 @@ mod tests {
         // Sunucu yetenekleri: yanıt olarak kendi yeteneklerimiz gider
         let caps = (EXT_CAPS | EXT_TEXT).to_be_bytes();
         assert_eq!(
-            handle_ext_clip(&caps, None).unwrap(),
+            handle_ext_clip(&caps, None, true).unwrap(),
             ExtClipAction::Caps { text: true }
         );
         let ours = ext_caps();
@@ -680,16 +685,17 @@ mod tests {
         // Sunucu metin bildirir: biz isteriz
         let notify = (EXT_NOTIFY | EXT_TEXT).to_be_bytes();
         assert_eq!(
-            handle_ext_clip(&notify, None).unwrap(),
+            handle_ext_clip(&notify, None, true).unwrap(),
             ExtClipAction::Reply(ext_request())
         );
         // Sunucu ister: bekleyen metnimizi göndeririz; yoksa bir şey göndermeyiz
         let request = (EXT_REQUEST | EXT_TEXT).to_be_bytes();
         assert_eq!(
-            handle_ext_clip(&request, None).unwrap(),
+            handle_ext_clip(&request, None, true).unwrap(),
             ExtClipAction::Ignore
         );
-        let ExtClipAction::Reply(provide) = handle_ext_clip(&request, Some("çğüş\nİı")).unwrap()
+        let ExtClipAction::Reply(provide) =
+            handle_ext_clip(&request, Some("çğüş\nİı"), true).unwrap()
         else {
             panic!("provide bekleniyordu");
         };
@@ -698,15 +704,24 @@ mod tests {
         assert!(is_ext_provide(&provide));
         assert_eq!(provide.len(), 8 + len);
         assert_eq!(
-            handle_ext_clip(&provide[8..], None).unwrap(),
+            handle_ext_clip(&provide[8..], None, true).unwrap(),
             ExtClipAction::Text("çğüş\nİı".into())
         );
         // Peek: elimizde metin olup olmadığını bildiririz
         let peek = EXT_PEEK.to_be_bytes();
         assert_eq!(
-            handle_ext_clip(&peek, Some("x")).unwrap(),
+            handle_ext_clip(&peek, Some("x"), true).unwrap(),
             ExtClipAction::Reply(ext_notify(true))
         );
-        assert!(handle_ext_clip(&[0, 0], None).is_err());
+        assert!(handle_ext_clip(&[0, 0], None, true).is_err());
+        // Receiving off: the server's text is not requested and a provide is not decoded
+        assert_eq!(
+            handle_ext_clip(&notify, None, false).unwrap(),
+            ExtClipAction::Ignore
+        );
+        assert_eq!(
+            handle_ext_clip(&provide[8..], None, false).unwrap(),
+            ExtClipAction::Ignore
+        );
     }
 }

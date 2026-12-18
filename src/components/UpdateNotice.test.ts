@@ -69,7 +69,8 @@ async function openWith(over: Partial<Update> = {}) {
   return f;
 }
 
-describe("UpdateNotice", () => {
+// Not shuffled (--sequence.shuffle): the auto-check test below must run first (startAutoChecks runs once per module)
+describe("UpdateNotice", { shuffle: false }, () => {
   beforeEach(() => {
     toasts.length = 0;
     updates.available = null;

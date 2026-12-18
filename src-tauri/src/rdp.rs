@@ -353,7 +353,7 @@ pub(crate) enum RdpControl {
     },
 }
 
-const CLIPBOARD_LIMIT: usize = 8 * 1024 * 1024;
+pub(crate) const CLIPBOARD_LIMIT: usize = 8 * 1024 * 1024;
 
 enum ClipEvent {
     Ready,
@@ -3409,15 +3409,6 @@ pub fn wol_wake(mac: String, broadcast: Option<String>, port: Option<u16>) -> Cm
 // ---------- Native OS Clipboard Bridge (bypasses WebKitGTK permission denials) ----------
 
 #[cfg(target_os = "linux")]
-fn run_read_cmd(cmd: &str, args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new(cmd).args(args).output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-#[cfg(target_os = "linux")]
 fn run_write_cmd(cmd: &str, args: &[&str], text: &str) -> bool {
     use std::io::Write as _;
     let Ok(mut child) = std::process::Command::new(cmd)
@@ -3440,17 +3431,17 @@ pub(crate) fn os_clipboard_read() -> Result<String, String> {
     {
         let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
         if has_wayland
-            && let Some(text) = run_read_cmd(
+            && let Some(text) = run_helper_cmd(
                 "wl-paste",
                 &["--no-newline", "--type", "text/plain;charset=utf-8"],
             )
-            .or_else(|| run_read_cmd("wl-paste", &["--no-newline", "--type", "text/plain"]))
-            .or_else(|| run_read_cmd("wl-paste", &["--no-newline", "--type", "UTF8_STRING"]))
+            .or_else(|| run_helper_cmd("wl-paste", &["--no-newline", "--type", "text/plain"]))
+            .or_else(|| run_helper_cmd("wl-paste", &["--no-newline", "--type", "UTF8_STRING"]))
         {
             return Ok(text);
         }
-        if let Some(text) = run_read_cmd("xclip", &["-selection", "clipboard", "-o"])
-            .or_else(|| run_read_cmd("xsel", &["--clipboard", "--output"]))
+        if let Some(text) = run_helper_cmd("xclip", &["-selection", "clipboard", "-o"])
+            .or_else(|| run_helper_cmd("xsel", &["--clipboard", "--output"]))
         {
             return Ok(text);
         }
@@ -3604,17 +3595,18 @@ fn os_clipboard_types() -> Option<String> {
     let wayland = std::env::var("WAYLAND_DISPLAY").ok();
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
     match types_helper(wayland.as_deref(), desktop.as_deref())? {
-        TypesHelper::WlPaste => run_types_cmd("wl-paste", &["--list-types"]),
+        TypesHelper::WlPaste => run_helper_cmd("wl-paste", &["--list-types"]),
         TypesHelper::Xclip => {
-            run_types_cmd("xclip", &["-selection", "clipboard", "-t", "TARGETS", "-o"])
+            run_helper_cmd("xclip", &["-selection", "clipboard", "-t", "TARGETS", "-o"])
         }
     }
 }
 
-/// Runs a clipboard type-list helper; None when it fails or is still running after 3 s (a clipboard owner that
-/// does not answer would otherwise hang it, and a thread with it, on every paste). Then it is killed.
+/// Runs a clipboard helper and returns its output; None when it fails or is still running after 3 s (a
+/// clipboard owner that does not answer would otherwise hang it, and a blocking thread with it, on every
+/// paste or Ctrl press). Then it is killed.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn run_types_cmd(cmd: &str, args: &[&str]) -> Option<String> {
+fn run_helper_cmd(cmd: &str, args: &[&str]) -> Option<String> {
     use std::io::Read as _;
     use std::process::Stdio;
     let mut child = std::process::Command::new(cmd)
@@ -3624,8 +3616,13 @@ fn run_types_cmd(cmd: &str, args: &[&str]) -> Option<String> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    let mut stdout = child.stdout.take()?;
+    // Read while waiting: clipboard text can exceed the pipe buffer, and a full pipe blocks the helper.
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        stdout.read_to_end(&mut out).ok().map(|_| out)
+    });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    // A type list is far below the pipe buffer, so the helper never blocks on a full pipe before it exits.
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break s,
@@ -3639,16 +3636,17 @@ fn run_types_cmd(cmd: &str, args: &[&str]) -> Option<String> {
             }
         }
     };
-    let mut out = String::new();
-    child.stdout.take()?.read_to_string(&mut out).ok()?;
-    status.success().then_some(out)
+    let out = reader.join().ok()??;
+    status
+        .success()
+        .then(|| String::from_utf8_lossy(&out).into_owned())
 }
 
 #[cfg(target_os = "macos")]
 fn os_clipboard_types() -> Option<String> {
     const JXA: &str = "ObjC.import('AppKit'); const t = $.NSPasteboard.generalPasteboard.types; \
         const out = []; for (let i = 0; i < t.count; i++) out.push(ObjC.unwrap(t.objectAtIndex(i))); out.join('\\n')";
-    run_types_cmd("osascript", &["-l", "JavaScript", "-e", JXA])
+    run_helper_cmd("osascript", &["-l", "JavaScript", "-e", JXA])
 }
 
 #[tauri::command]
@@ -4256,15 +4254,18 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_hung_types_helper_is_killed() {
+    fn a_hung_clipboard_helper_is_killed() {
         assert_eq!(
-            super::run_types_cmd("printf", &["a\nb"]).as_deref(),
+            super::run_helper_cmd("printf", &["a\nb"]).as_deref(),
             Some("a\nb")
         );
-        assert_eq!(super::run_types_cmd("false", &[]), None);
+        assert_eq!(super::run_helper_cmd("false", &[]), None);
         let start = std::time::Instant::now();
-        assert_eq!(super::run_types_cmd("sleep", &["30"]), None);
+        assert_eq!(super::run_helper_cmd("sleep", &["30"]), None);
         assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        // Clipboard text larger than the pipe buffer must not deadlock the helper.
+        let big = super::run_helper_cmd("head", &["-c", "300000", "/dev/zero"]).unwrap();
+        assert_eq!(big.len(), 300_000);
     }
 
     use super::*;

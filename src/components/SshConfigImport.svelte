@@ -110,6 +110,8 @@
       });
     } else {
       untrack(() => {
+        loadSeq++;
+        loading = false;
         rows = [];
         known = [];
         mobaMasterPassword = "";
@@ -200,10 +202,9 @@
   const droppedNotes = (r: Row): string[] =>
     [...new Set(r.dropped)].map((d) => t(DROPPED[d], { count: r.dropped.filter((x) => x === d).length }));
 
-  async function mapHosts(hosts: ImportedHost[]): Promise<Row[]> {
+  async function mapHosts(hosts: ImportedHost[]): Promise<{ mapped: Row[]; profiles: Profile[] }> {
     const profiles = await api.profilesList();
-    known = profiles;
-    return hosts.map((h) => {
+    const mapped = hosts.map((h) => {
       const exists = profiles.some(
         (p) =>
           (p.protocol ?? "ssh") === (h.protocol ?? "ssh") &&
@@ -213,6 +214,7 @@
       );
       return { h, checked: !exists, exists, username: h.username ?? "", error: null, id: null, tunnels: [], dropped: [] };
     });
+    return { mapped, profiles };
   }
 
   let loadSeq = 0;
@@ -271,15 +273,16 @@
         if (!target) return;
         res = expectedSource === "putty" ? await api.importPutty(target) : await api.importWinscp(target);
       }
-      if (destroyed || seq !== loadSeq || source !== expectedSource) return;
-      const mapped = await mapHosts(res.hosts);
-      if (destroyed || seq !== loadSeq || source !== expectedSource) return;
+      if (destroyed || !open || seq !== loadSeq || source !== expectedSource) return;
+      const { mapped, profiles } = await mapHosts(res.hosts);
+      if (destroyed || !open || seq !== loadSeq || source !== expectedSource) return;
+      known = profiles;
       list.forEach((h, i) => Object.assign(mapped[i], { tunnels: h.tunnels, dropped: h.skipped }));
       rows = mapped;
       skipped = res.skipped;
       scanned = true;
     } catch (e) {
-      if (destroyed || seq !== loadSeq || source !== expectedSource) return;
+      if (destroyed || !open || seq !== loadSeq || source !== expectedSource) return;
       loadError = errorText(e);
     } finally {
       if (!destroyed && seq === loadSeq) loading = false;

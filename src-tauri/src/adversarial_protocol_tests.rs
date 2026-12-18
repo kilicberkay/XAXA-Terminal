@@ -436,7 +436,7 @@ fn vnc_ungradient_zlib_des_and_quality_adversarial() {
 fn vnc_ext_clipboard_fuzz_and_allocation_bombs() {
     // Truncated payloads (< 4 bytes) must fail
     for n in 0..4 {
-        assert!(vnc_codec::handle_ext_clip(&vec![0u8; n], None).is_err());
+        assert!(vnc_codec::handle_ext_clip(&vec![0u8; n], None, true).is_err());
     }
 
     // Allocation bomb inside EXT_PROVIDE: claimed uncompressed length > MAX_CUT_TEXT_LEN + 1
@@ -445,7 +445,7 @@ fn vnc_ext_clipboard_fuzz_and_allocation_bombs() {
         let z = zlib_compress(&claimed.to_be_bytes());
         let mut payload = EXT_PROVIDE_TEXT.to_be_bytes().to_vec();
         payload.extend_from_slice(&z);
-        assert!(vnc_codec::handle_ext_clip(&payload, None).is_err());
+        assert!(vnc_codec::handle_ext_clip(&payload, None, true).is_err());
     }
 
     // Zero-length EXT_PROVIDE body -> Ok(Text(""))
@@ -453,7 +453,7 @@ fn vnc_ext_clipboard_fuzz_and_allocation_bombs() {
     let mut zero_payload = EXT_PROVIDE_TEXT.to_be_bytes().to_vec();
     zero_payload.extend_from_slice(&z_zero);
     assert_eq!(
-        vnc_codec::handle_ext_clip(&zero_payload, None).unwrap(),
+        vnc_codec::handle_ext_clip(&zero_payload, None, true).unwrap(),
         vnc_codec::ExtClipAction::Text(String::new())
     );
 
@@ -464,7 +464,7 @@ fn vnc_ext_clipboard_fuzz_and_allocation_bombs() {
     let mut bad_utf8 = EXT_PROVIDE_TEXT.to_be_bytes().to_vec();
     bad_utf8.extend_from_slice(&zlib_compress(&body));
     let vnc_codec::ExtClipAction::Text(decoded) =
-        vnc_codec::handle_ext_clip(&bad_utf8, None).unwrap()
+        vnc_codec::handle_ext_clip(&bad_utf8, None, true).unwrap()
     else {
         panic!("expected ExtClipAction::Text");
     };
@@ -505,7 +505,7 @@ fn vnc_ext_clipboard_fuzz_and_allocation_bombs() {
         } else {
             None
         };
-        let _ = vnc_codec::handle_ext_clip(&payload, pending);
+        let _ = vnc_codec::handle_ext_clip(&payload, pending, true);
     }
 }
 

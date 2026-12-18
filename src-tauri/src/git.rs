@@ -407,22 +407,42 @@ fn parse_counts(out: &[u8]) -> Counts {
 }
 
 /// Recent counts, so many panes in one repository do not each run git.
-struct CountCache(Vec<(CountKey, Instant, Counts)>);
+#[derive(Default)]
+struct CountCache {
+    entries: Vec<(CountKey, Instant, Counts)>,
+    invalidated_at: Option<Instant>,
+}
 
 impl CountCache {
     fn get(&mut self, key: &CountKey, now: Instant) -> Option<Counts> {
-        self.0.retain(|e| now.duration_since(e.1) < COUNT_TTL);
-        self.0.iter().find(|e| &e.0 == key).map(|e| e.2)
+        self.entries.retain(|e| now.duration_since(e.1) < COUNT_TTL);
+        self.entries.iter().find(|e| &e.0 == key).map(|e| e.2)
     }
 
     fn put(&mut self, key: CountKey, counts: Counts, now: Instant) {
-        if self.0.len() < COUNT_CACHE_MAX {
-            self.0.push((key, now, counts));
+        // Counted before an invalidation (a commit, push or watcher event): stale, do not cache it.
+        if self.invalidated_at.is_some_and(|at| now <= at) {
+            return;
         }
+        self.entries
+            .retain(|e| now.duration_since(e.1) < COUNT_TTL && e.0 != key);
+        if self.entries.len() >= COUNT_CACHE_MAX {
+            self.entries.remove(0);
+        }
+        self.entries.push((key, now, counts));
+    }
+
+    fn invalidate_repo(&mut self, distro: Option<&str>, root: &str) {
+        self.invalidated_at = Some(Instant::now());
+        self.entries
+            .retain(|e| !(e.0.0.as_deref() == distro && e.0.1 == root));
     }
 }
 
-static COUNT_CACHE: Mutex<CountCache> = Mutex::new(CountCache(Vec::new()));
+static COUNT_CACHE: Mutex<CountCache> = Mutex::new(CountCache {
+    entries: Vec::new(),
+    invalidated_at: None,
+});
 
 fn count_cache() -> std::sync::MutexGuard<'static, CountCache> {
     COUNT_CACHE
@@ -437,8 +457,9 @@ fn counts(head: &GitHead, distro: Option<&str>, wsl_exe: Option<&str>) -> Counts
     if let Some(c) = count_cache().get(&key, Instant::now()) {
         return c;
     }
+    let started = Instant::now();
     let c = run_count(count_command(&head.root, wsl_exe.zip(distro)));
-    count_cache().put(key, c, Instant::now());
+    count_cache().put(key, c, started);
     c
 }
 
@@ -1608,15 +1629,13 @@ pub async fn git_worktree_add(
         if !parent_ok || std::fs::symlink_metadata(ns.host(&dir)).is_ok() {
             return Err(crate::err!("err.git.worktreeExists", path = target));
         }
-        let mut args = if use_existing {
+        let args = if use_existing {
             vec!["worktree", "add", &target, &branch]
         } else {
             let mut a = vec!["worktree", "add", "-b", &branch, &target];
             a.extend(base.as_deref());
             a
         };
-        // Keep clippy/unused mut happy
-        let _ = &mut args;
         let ran = run_git(
             repo.git(&repo.filter_guards()?, &args),
             WRITE_TIMEOUT,
@@ -1983,7 +2002,12 @@ pub async fn git_checkout(
             vec!["checkout", &branch, "--"]
         };
         let ran = run_git(repo.git(&guards, &args), WRITE_TIMEOUT, SMALL_OUT_MAX)?;
-        if ran.ok { Ok(()) } else { Err(ran.error()) }
+        if ran.ok {
+            count_cache().invalidate_repo(repo.distro.as_deref(), &repo.root);
+            Ok(())
+        } else {
+            Err(ran.error())
+        }
     })
     .await
 }
@@ -2175,6 +2199,7 @@ pub async fn git_commit(
         if !ran.ok {
             return Err(ran.error());
         }
+        count_cache().invalidate_repo(repo.distro.as_deref(), &repo.root);
         Ok(String::from_utf8_lossy(&ran.out)
             .lines()
             .next()
@@ -2251,6 +2276,7 @@ pub async fn git_sync(path: String, distro: Option<String>, op: String) -> CmdRe
         if !ran.ok {
             return Err(ran.error());
         }
+        count_cache().invalidate_repo(repo.distro.as_deref(), &repo.root);
         let text = if !ran.out.is_empty() {
             String::from_utf8_lossy(&ran.out).trim().to_owned()
         } else {
@@ -2284,15 +2310,70 @@ type WatchEntry = (PathBuf, Option<PathBuf>, u64);
 pub struct GitWatcher {
     /// Watched repositories keyed by window label so closing a palette or tab window never wipes another window's watches.
     repos: Arc<Mutex<HashMap<String, HashMap<WatchRepo, WatchEntry>>>>,
+    /// Newest request per window: resolving a list is slow on WSL, so an older list finishing later must not bring
+    /// back repositories the window stopped watching, nor re-add a closed window's.
+    latest: Mutex<HashMap<String, u64>>,
+    seq: std::sync::atomic::AtomicU64,
     started: Mutex<bool>,
 }
 
 impl GitWatcher {
     pub fn drop_window(&self, label: &str) {
+        let mut latest = self
+            .latest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        latest.remove(label);
         self.repos
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(label);
+    }
+
+    /// Marks a new request of the window as its newest one.
+    fn begin(&self, label: &str) -> u64 {
+        let n = self.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        self.latest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(label.to_owned(), n);
+        n
+    }
+
+    /// Replaces the window's watch list unless a newer request (or the window's close) came in meanwhile; a repository
+    /// still watched keeps its stamp so a change made in between is not missed.
+    fn apply(
+        &self,
+        label: &str,
+        n: u64,
+        resolved: Vec<(WatchRepo, PathBuf, Option<PathBuf>, u64)>,
+    ) -> bool {
+        let latest = self
+            .latest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if latest.get(label) != Some(&n) {
+            return false;
+        }
+        let mut by_win = self
+            .repos
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let prev = by_win.get(label);
+        let mut next = HashMap::new();
+        for (w, git_dir, common, fresh_stamp) in resolved {
+            let stamp = prev
+                .and_then(|m| m.get(&w))
+                .map(|(_, _, s)| *s)
+                .unwrap_or(fresh_stamp);
+            next.insert(w, (git_dir, common, stamp));
+        }
+        if next.is_empty() {
+            by_win.remove(label);
+        } else {
+            by_win.insert(label.to_owned(), next);
+        }
+        true
     }
 }
 
@@ -2355,6 +2436,7 @@ pub async fn git_watch_repos<R: Runtime>(
     repos: Vec<WatchRepo>,
 ) -> CmdResult<()> {
     let win_label = window.label().to_owned();
+    let n = watcher.begin(&win_label);
     let resolved: Vec<(WatchRepo, PathBuf, Option<PathBuf>, u64)> =
         tokio::task::spawn_blocking(move || {
             repos
@@ -2378,25 +2460,8 @@ pub async fn git_watch_repos<R: Runtime>(
         .await
         .map_err(|e| e.to_string())?;
 
-    {
-        let mut by_win = watcher
-            .repos
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let prev = by_win.get(&win_label);
-        let mut next = HashMap::new();
-        for (w, git_dir, common, fresh_stamp) in resolved {
-            let stamp = prev
-                .and_then(|m| m.get(&w))
-                .map(|(_, _, s)| *s)
-                .unwrap_or(fresh_stamp);
-            next.insert(w, (git_dir, common, stamp));
-        }
-        if next.is_empty() {
-            by_win.remove(&win_label);
-        } else {
-            by_win.insert(win_label, next);
-        }
+    if !watcher.apply(&win_label, n, resolved) {
+        return Ok(());
     }
 
     let mut started = watcher
@@ -2448,18 +2513,31 @@ pub async fn git_watch_repos<R: Runtime>(
                 .await
                 .unwrap_or_default();
                 if !changed.is_empty() {
-                    let mut by_win = repos_arc
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    for (w, now) in changed {
-                        let mut updated_any = false;
-                        for win_map in by_win.values_mut() {
-                            if let Some(entry) = win_map.get_mut(&w) {
-                                entry.2 = now;
-                                updated_any = true;
+                    let mut to_emit = Vec::new();
+                    {
+                        let mut by_win = repos_arc
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        for (w, now) in changed {
+                            let mut updated_any = false;
+                            for win_map in by_win.values_mut() {
+                                if let Some(entry) = win_map.get_mut(&w) {
+                                    entry.2 = now;
+                                    updated_any = true;
+                                }
+                            }
+                            if updated_any {
+                                to_emit.push(w);
                             }
                         }
-                        if updated_any {
+                    }
+                    if !to_emit.is_empty() {
+                        let mut cache = count_cache();
+                        for w in &to_emit {
+                            cache.invalidate_repo(w.distro.as_deref(), &w.root);
+                        }
+                        drop(cache);
+                        for w in to_emit {
                             let _ = app.emit(
                                 "git-changed",
                                 GitChangedEvent {
@@ -2760,10 +2838,56 @@ mod tests {
     }
 
     #[test]
+    fn older_watch_list_finishing_late_is_dropped() {
+        let w = GitWatcher::default();
+        let repo = |root: &str| {
+            (
+                WatchRepo {
+                    root: root.into(),
+                    distro: None,
+                },
+                PathBuf::from(root).join(".git"),
+                None,
+                1,
+            )
+        };
+        let watched = |w: &GitWatcher| {
+            w.repos
+                .lock()
+                .unwrap()
+                .get("main")
+                .map(|m| m.keys().map(|k| k.root.clone()).collect::<Vec<_>>())
+        };
+        let old = w.begin("main");
+        let new = w.begin("main");
+        assert!(w.apply("main", new, vec![]));
+        assert!(!w.apply("main", old, vec![repo("/a")]));
+        assert_eq!(watched(&w), None);
+        let n = w.begin("main");
+        assert!(w.apply("main", n, vec![repo("/b")]));
+        assert_eq!(watched(&w), Some(vec!["/b".to_string()]));
+        // A closed window's request still resolving does not bring its watches back
+        let late = w.begin("main");
+        w.drop_window("main");
+        assert!(!w.apply("main", late, vec![repo("/c")]));
+        assert_eq!(watched(&w), None);
+    }
+
+    #[test]
+    fn late_count_after_invalidation_is_not_cached() {
+        let mut cache = CountCache::default();
+        let key = (None, "/repo".to_string(), "main".to_string());
+        let started = Instant::now() - Duration::from_millis(1);
+        cache.invalidate_repo(None, "/repo");
+        cache.put(key.clone(), Some((0, 0)), started);
+        assert_eq!(cache.get(&key, Instant::now()), None);
+    }
+
+    #[test]
     fn count_cache_ttl() {
         let key = |root: &str| (None, root.to_string(), "main".to_string());
         let t0 = Instant::now();
-        let mut cache = CountCache(Vec::new());
+        let mut cache = CountCache::default();
         assert_eq!(cache.get(&key("/a"), t0), None);
         cache.put(key("/a"), Some((1, 2)), t0);
         let half = COUNT_TTL / 2;
@@ -2778,7 +2902,7 @@ mod tests {
         );
         assert_eq!(cache.get(&(None, "/a".into(), "dev".into()), t0), None);
         assert_eq!(cache.get(&key("/a"), t0 + COUNT_TTL), None);
-        assert_eq!(cache.0.len(), 1, "expired entries are dropped");
+        assert_eq!(cache.entries.len(), 1, "expired entries are dropped");
         // The next lookup the frontend makes for the repository (1.5 s later at the soonest) counts again: a
         // commit, fetch or push made in between shows.
         cache.put(key("/c"), Some((1, 0)), t0);
@@ -2789,7 +2913,78 @@ mod tests {
         for i in 0..COUNT_CACHE_MAX + 10 {
             cache.put(key(&i.to_string()), None, t0 + COUNT_TTL);
         }
-        assert_eq!(cache.0.len(), COUNT_CACHE_MAX);
+        assert_eq!(cache.entries.len(), COUNT_CACHE_MAX);
+        let mut cache = CountCache::default();
+        cache.put((None, "/repo".into(), "main".into()), Some((0, 0)), t0);
+        cache.put(
+            (None, "/repo".into(), "main".into()),
+            Some((2, 0)),
+            t0 + half,
+        );
+        cache.put(
+            (None, "/repo".into(), "dev".into()),
+            Some((1, 0)),
+            t0 + half,
+        );
+        cache.put(
+            (None, "/other".into(), "main".into()),
+            Some((3, 1)),
+            t0 + half,
+        );
+        assert_eq!(cache.entries.len(), 3);
+        assert_eq!(
+            cache.get(&(None, "/repo".into(), "main".into()), t0 + half),
+            Some(Some((2, 0)))
+        );
+        cache.invalidate_repo(None, "/repo");
+        assert_eq!(
+            cache.get(&(None, "/repo".into(), "main".into()), t0 + half),
+            None
+        );
+        assert_eq!(
+            cache.get(&(None, "/repo".into(), "dev".into()), t0 + half),
+            None
+        );
+        assert_eq!(
+            cache.get(&(None, "/other".into(), "main".into()), t0 + half),
+            Some(Some((3, 1)))
+        );
+    }
+
+    #[tokio::test]
+    async fn commit_and_push_invalidate_count_cache_immediately() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path();
+        if !git(tmp, &["--version"]) {
+            eprintln!("git not available: skipped");
+            return;
+        }
+        let s = |p: &Path| p.display().to_string();
+        let (remote, work) = (tmp.join("remote.git"), tmp.join("work"));
+        assert!(git(tmp, &["init", "--bare", &s(&remote)]));
+        assert!(git(tmp, &["clone", &s(&remote), &s(&work)]));
+        assert!(git(&work, &["config", "user.name", "Test"]));
+        assert!(git(&work, &["config", "user.email", "test@example.com"]));
+        assert!(git(&work, &["config", "commit.gpgsign", "false"]));
+        fs::write(work.join("a.txt"), "one\n").unwrap();
+        assert!(git(&work, &["add", "a.txt"]));
+        assert!(git(&work, &["commit", "-m", "init"]));
+        assert!(git(&work, &["push", "-u", "origin", "HEAD"]));
+
+        let h0 = git_head(s(&work), None).await.unwrap().unwrap();
+        assert_eq!((h0.ahead, h0.behind), (Some(0), Some(0)));
+
+        fs::write(work.join("a.txt"), "two\n").unwrap();
+        git_stage(s(&work), None, vec!["a.txt".into()])
+            .await
+            .unwrap();
+        git_commit(s(&work), None, "second".into()).await.unwrap();
+        let h1 = git_head(s(&work), None).await.unwrap().unwrap();
+        assert_eq!((h1.ahead, h1.behind), (Some(1), Some(0)));
+
+        git_sync(s(&work), None, "push".into()).await.unwrap();
+        let h2 = git_head(s(&work), None).await.unwrap().unwrap();
+        assert_eq!((h2.ahead, h2.behind), (Some(0), Some(0)));
     }
 
     /// Runs git in `dir`; false if git is not usable.

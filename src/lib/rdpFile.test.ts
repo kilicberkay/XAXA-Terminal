@@ -234,3 +234,24 @@ describe("rdpFile", () => {
     expect(parseRdpFile("full address:s:192.0.2.7\r\ngatewayhostname:s:gw.example.com\r\ngatewayusagemethod:i:2\r\n")?.gateway).toBe("gw.example.com");
   });
 });
+
+describe("serializeRdpFile control characters", () => {
+  it("cannot inject extra settings through line breaks in profile fields", () => {
+    const out = serializeRdpFile({
+      host: "srv\r\nalternate shell:s:evil",
+      username: "bob\nadministrative session:i:1",
+      domain: "CORP\r",
+      gateway: "gw\nx:s:y",
+      startProgram: "notepad\r\nredirectprinters:i:1",
+      loadBalanceInfo: "lb\u0000\n",
+    });
+    const lines = out.split("\r\n").filter(Boolean);
+    expect(lines.filter((l) => l.startsWith("alternate shell:"))).toEqual(["alternate shell:s:notepadredirectprinters:i:1"]);
+    expect(lines).not.toContain("administrative session:i:1");
+    expect(lines).toContain("username:s:bobadministrative session:i:1");
+    expect(lines).toContain("domain:s:CORP");
+    expect(lines).toContain("loadbalanceinfo:s:lb");
+    expect(out).not.toMatch(/[\u0000-\u0009\u000b\u000c\u000e-\u001f]/);
+    expect(out.split("\r\n").every((l) => !l.includes("\n") && !l.includes("\r"))).toBe(true);
+  });
+});

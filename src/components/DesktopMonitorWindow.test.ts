@@ -394,4 +394,117 @@ describe("DesktopMonitorWindow", () => {
     expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
     expectAccessibleNames(container);
   });
+
+  it("releases a held drag button on unmount so remote pointer never stays stuck", async () => {
+    const m = mockApi({
+      rdp_add_mirror: () => undefined,
+      rdp_remove_mirror: () => undefined,
+      rdp_pointer: () => undefined,
+    });
+    const { container, unmount } = render(DesktopMonitorWindow, {
+      connId: "rdp-drag",
+      idx: 1,
+      ox: 1920,
+      oy: 0,
+      vw: 1280,
+      vh: 720,
+    });
+    const canvas = container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement;
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      left: 0, top: 0, right: 1280, bottom: 720, width: 1280, height: 720, x: 0, y: 0, toJSON: () => ({}),
+    });
+
+    await fireEvent.mouseDown(canvas, { clientX: 100, clientY: 50, buttons: 1 });
+    expect(m.argsOf("rdp_pointer").slice(-1)).toEqual([
+      { connId: "rdp-drag", x: 2020, y: 50, buttons: 1, wheelDelta: 0 },
+    ]);
+
+    unmount();
+
+    expect(m.argsOf("rdp_pointer").slice(-1)).toEqual([
+      { connId: "rdp-drag", x: 2020, y: 50, buttons: 0, wheelDelta: 0 },
+    ]);
+  });
+
+  it("re-allocates full desktop WebGL texture extent when a dirty rect arrives after webglcontextrestored", () => {
+    let channelId = -1;
+    mockApi({
+      rdp_add_mirror: (args) => {
+        channelId = (args.onFrame as { id: number }).id;
+      },
+      rdp_remove_mirror: () => undefined,
+    });
+
+    const texImageCalls: Array<[number, number]> = [];
+    const mockGl = {
+      VERTEX_SHADER: 0x8b31,
+      FRAGMENT_SHADER: 0x8b30,
+      COMPILE_STATUS: 0x8b81,
+      LINK_STATUS: 0x8b82,
+      TEXTURE0: 0x84c0,
+      TEXTURE_2D: 0x0de1,
+      TEXTURE_MIN_FILTER: 0x2801,
+      TEXTURE_MAG_FILTER: 0x2800,
+      TEXTURE_WRAP_S: 0x2802,
+      TEXTURE_WRAP_T: 0x2803,
+      LINEAR: 0x2601,
+      CLAMP_TO_EDGE: 0x812f,
+      UNPACK_ALIGNMENT: 0x0cf5,
+      RGBA: 0x1908,
+      UNSIGNED_BYTE: 0x1401,
+      TRIANGLES: 0x0004,
+      FRAMEBUFFER: 0x8d40,
+      COLOR_ATTACHMENT0: 0x8ce0,
+      createShader: vi.fn(() => ({})),
+      shaderSource: vi.fn(),
+      compileShader: vi.fn(),
+      getShaderParameter: vi.fn(() => true),
+      deleteShader: vi.fn(),
+      createProgram: vi.fn(() => ({})),
+      attachShader: vi.fn(),
+      linkProgram: vi.fn(),
+      getProgramParameter: vi.fn(() => true),
+      deleteProgram: vi.fn(),
+      useProgram: vi.fn(),
+      getUniformLocation: vi.fn(() => ({})),
+      uniform1i: vi.fn(),
+      uniform4f: vi.fn(),
+      activeTexture: vi.fn(),
+      createTexture: vi.fn(() => ({})),
+      bindTexture: vi.fn(),
+      texParameteri: vi.fn(),
+      pixelStorei: vi.fn(),
+      texImage2D: vi.fn((_t, _l, _if, w: number, h: number) => {
+        texImageCalls.push([w, h]);
+      }),
+      texSubImage2D: vi.fn(),
+      deleteTexture: vi.fn(),
+      deleteFramebuffer: vi.fn(),
+      viewport: vi.fn(),
+      bindFramebuffer: vi.fn(),
+      drawArrays: vi.fn(),
+    };
+    ctxSpy.mockImplementation((kind: string) => (kind === "webgl2" ? (mockGl as unknown as WebGL2RenderingContext) : null));
+
+    const { container } = render(DesktopMonitorWindow, {
+      connId: "rdp-gl",
+      idx: 1,
+      ox: 1920,
+      oy: 0,
+      vw: 1280,
+      vh: 720,
+    });
+    const canvas = container.querySelector("canvas[data-desktop-capture]") as HTMLCanvasElement;
+
+    internals().runCallback(channelId, { index: 0, message: makeResizeFrame(3200, 720).buffer });
+    expect(texImageCalls).toEqual([[3200, 720]]);
+
+    canvas.dispatchEvent(new Event("webglcontextrestored"));
+    texImageCalls.length = 0;
+    const rgba = new Array(4 * 4 * 4).fill(255);
+    internals().runCallback(channelId, { index: 0, message: makeRectFrame(2000, 10, 4, 4, rgba).buffer });
+
+    expect(texImageCalls).toEqual([[3200, 720]]);
+    expect(mockGl.texSubImage2D).toHaveBeenCalledOnce();
+  });
 });

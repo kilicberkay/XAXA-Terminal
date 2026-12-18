@@ -252,7 +252,6 @@ describe("StatusBar", () => {
       "Claude Code · web Waiting · 10s",
       "Claude Code · api Working · 5m",
       "Codex · api Done · 1m",
-      "Agent Cockpit",
       "Show projects",
     ]);
     await fireEvent.click(items[2]);
@@ -311,7 +310,6 @@ describe("StatusBar", () => {
     expect(items.map((i) => i.textContent?.replace(/\s+/g, " ").trim())).toEqual([
       "Claude Code · xaxa-terminal Waiting · 1m",
       "Codex · backend Done · 2m",
-      "Agent Cockpit",
       "Show projects",
     ]);
     await fireEvent.click(items[0]);
@@ -363,12 +361,8 @@ describe("StatusBar", () => {
       await fireEvent.click(screen.getByRole("button", { name: "1 working · All agents" }));
       await fireEvent.click(screen.getByRole("menuitem", { name: "+6 in other windows" }));
       expect(focusOtherWaitingWindow).toHaveBeenLastCalledWith("blocked");
-      // Agent Cockpit (activity) and History (clock) have distinct icons
-      const cockpitSvg = document.querySelector('[data-drawer-toggle="agents"] svg')?.innerHTML;
-      const historySvg = document.querySelector('[data-drawer-toggle="history"] svg')?.innerHTML;
-      expect(cockpitSvg).toBeTruthy();
-      expect(historySvg).toBeTruthy();
-      expect(cockpitSvg).not.toBe(historySvg);
+      expect(document.querySelector('[data-drawer-toggle="agents"]')).toBeNull();
+      expect(document.querySelector('[data-drawer-toggle="history"] svg')).toBeTruthy();
       app.tabs = [];
       await tick();
       screen.getByRole("button", { name: "2 waiting · Go to the next waiting agent" });

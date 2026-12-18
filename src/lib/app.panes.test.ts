@@ -253,6 +253,26 @@ describe("panes", () => {
     expect(a.app.tabs).toEqual([]);
   });
 
+  it("ajan açıkken genel onay kapalı olsa da paneli, sekmeyi ve uygulamayı korur", async () => {
+    a.settings.confirmCloseTab = false;
+    a.openLocal(null);
+    const t = tab();
+    a.splitPane(t);
+    const p = t.panes[1];
+    a.setPaneTerm(p, "t2");
+    a.applyStatusReport(p, { id: "", state: "blocked", app: "codex" });
+    a.io.handlers["plugin:dialog|message"] = () => "No";
+    await a.requestClosePane(t, p.id);
+    expect(t.panes).toHaveLength(2);
+    expect(await a.confirmCloseTabs([t])).toBe(false);
+    await a.requestQuit();
+    expect(a.io.of("app_quit")).toHaveLength(0);
+    expect(a.io.of("plugin:dialog|message")).toHaveLength(3);
+    a.io.handlers["plugin:dialog|message"] = () => "Yes";
+    await a.requestClosePane(t, p.id);
+    expect(t.panes).toHaveLength(1);
+  });
+
   it("requestClosePane: if the setting is on, asks only for a live pane; on the last pane closes with the tab confirmation; closes request focus", async () => {
     a.openLocal(null);
     const t = tab();
@@ -830,6 +850,24 @@ describe("Projects view: show only, move panes between tabs, new terminal in a f
     expect(await moving).toBeUndefined();
     expect(from.panes).toHaveLength(2);
     expect(reattach).toHaveBeenCalledOnce();
+  });
+
+  it("yeni proje terminali düzeni bölmez, tek panel ayrılırken oturum sürer", async () => {
+    a.openLocalIn(null, "/work/api");
+    const first = tab();
+    a.setPaneTerm(first.panes[0], "eski");
+    a.openTerminalIn(first, null, "/work/api");
+    const second = tab();
+    expect(first.panes).toHaveLength(1);
+    expect(second.id).not.toBe(first.id);
+    expect(a.tabStrip().tabs).toHaveLength(1);
+    a.setPaneTerm(second.panes[0], "yeni");
+    await a.detachProjectPane(second, second.panes[0]);
+    expect(a.tabStrip().tabs).toHaveLength(2);
+    expect(second.panes[0].termId).toBe("yeni");
+    expect(first.panes[0].termId).toBe("eski");
+    expect(a.io.of("term_close")).toHaveLength(0);
+    expect(a.io.of("term_attach")).toHaveLength(0);
   });
 
   it("openTerminalIn: a split in the folder (beside a drop target, unzoomed); full or missing tab: a new tab; the command runs once the shell opens", () => {

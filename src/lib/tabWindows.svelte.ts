@@ -77,6 +77,7 @@ type WindowState =
       label: string;
       closed?: false;
       live: boolean;
+      agent?: boolean;
       work: number;
       waiting: number;
       working?: number;
@@ -295,6 +296,7 @@ export function linkWindows(): () => void {
         else
           otherWindows.set(s.label, {
             live: s.live,
+            agent: s.agent,
             work: s.work,
             waiting: s.waiting ?? 0,
             working: s.working ?? 0,

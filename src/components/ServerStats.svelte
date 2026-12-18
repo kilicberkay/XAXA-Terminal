@@ -72,7 +72,7 @@
     let retryIn = INTERVAL;
 
     async function tick() {
-      // Sekme geri geldiğinde aynı bağlantının devam eden ölçümünü paylaş.
+      // When the tab becomes visible again, share the same connection's measurement still in flight.
       inflight ??= { started: performance.now(), response: api.sshStats(id) };
       const req = inflight;
       let next: number;

@@ -1158,7 +1158,7 @@ describe("StatusBar — Accessible Indicators, Roles, Drawer Toggles & RTL Audit
     expect(speedBtn.getAttribute("aria-pressed")).toBe("false");
 
     // Drawer toggles & keyboard shortcut announcements
-    for (const label of [t("drawer.cockpitOpen"), t("status.snippets"), t("status.history"), t("status.clipboard")]) {
+    for (const label of [t("status.snippets"), t("status.history"), t("status.clipboard")]) {
       const btn = screen.getByRole("button", { name: label });
       expect(btn.getAttribute("aria-controls")).toBe("app-drawer");
       expect(btn.getAttribute("aria-expanded")).toBe("false");

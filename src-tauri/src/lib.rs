@@ -1038,7 +1038,7 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    /// Geçerli örneğin başını, ortasını veya sonunu bozarak aynı girdileri her koşuda üretir.
+    /// Corrupts the head, middle or tail of a valid sample; yields the same inputs on every run.
     pub(crate) fn random_inputs(sample: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
         use rand::{Rng, RngExt, SeedableRng, rngs::StdRng};
         let mut rng = StdRng::seed_from_u64(0x5841_5841);

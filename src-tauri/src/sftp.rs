@@ -16,6 +16,7 @@ use tokio::sync::OnceCell;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::keygen::shell_quote;
 use crate::ssh::{self, SshState};
 use crate::types::{CmdResult, EntryKind, FileEntry};
 
@@ -1249,20 +1250,6 @@ fn remote_abs(p: &str) -> bool {
     p.starts_with('/') && !p.contains(['\0', '\n', '\r'])
 }
 
-fn shell_quote(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('\'');
-    for ch in s.chars() {
-        if ch == '\'' {
-            out.push_str("'\\''");
-        } else {
-            out.push(ch);
-        }
-    }
-    out.push('\'');
-    out
-}
-
 async fn run_ssh_exec(
     ssh: &SshState,
     conn_id: &str,
@@ -1916,7 +1903,7 @@ async fn write_target(
     path: &str,
     folder: bool,
 ) -> CmdResult<(String, TargetMeta)> {
-    // Klasör aktarımında hedef ağacının dışına çıkan bağları izleme.
+    // In a folder transfer, links leading out of the target tree are not followed.
     let attrs = if folder {
         s.symlink_metadata(path).await
     } else {
@@ -2426,9 +2413,15 @@ where
             Entry::Occupied(_) => return Err(crate::err!("err.sftp.error", error = id)),
         };
     }
-    let r = f(state).await;
-    st.transfers.lock().unwrap().remove(id);
-    r
+    // Removed on drop too: a dropped transfer future must not leave its id taken (the next start would be refused).
+    struct Registered<'a>(&'a SftpState, &'a str);
+    impl Drop for Registered<'_> {
+        fn drop(&mut self) {
+            self.0.transfers.lock().unwrap().remove(self.1);
+        }
+    }
+    let _registered = Registered(st, id);
+    f(state).await
 }
 
 /// Runs a transfer without pause/resume support (S3, WebDAV) under the shared registry. Cancel drops the future, so a
@@ -4041,7 +4034,7 @@ async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
             if lanes.is_empty() || existed || resume {
                 pump(src, &mut f, prog, current, &mut part_valid).await?;
             } else {
-                // Parçanın uzunluğu yazılmamış aralıkları da kapsayabilir.
+                // The part's length may cover ranges not written yet (striped lanes).
                 part_valid = false;
                 striped_upload(src, &mut f, lanes, &part, size, prog, current).await?;
                 part_valid = true;
@@ -4669,6 +4662,20 @@ mod tests {
         assert_eq!(std::fs::read(&local).unwrap(), b"old content");
         assert!(!has_part());
         assert_eq!(active_transfers(&st), 0);
+    }
+
+    #[tokio::test]
+    async fn dropped_transfer_frees_its_id() {
+        let st = SftpState::default();
+        let pending = run_cancellable(&st, "t3", std::future::pending());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), pending)
+                .await
+                .is_err()
+        );
+        assert_eq!(active_transfers(&st), 0);
+        // The same id can start again.
+        assert_eq!(run_cancellable(&st, "t3", async { Ok(()) }).await, Ok(()));
     }
 
     #[tokio::test]

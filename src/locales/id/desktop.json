@@ -100,7 +100,7 @@
   "desktop.annotateScreenshot": "Anotasi tangkapan layar",
   "desktop.annotateArrow": "Panah",
   "desktop.annotateRect": "Persegi panjang",
-  "desktop.annotateBlur": "Buramkan",
+  "desktop.annotateBlur": "Sembunyikan",
   "desktop.annotateUndo": "Urungkan",
   "desktop.desktopWall": "Dinding desktop langsung ({count})",
   "desktop.desktopWallTitle": "Desktop Jarak Jauh Terbuka",

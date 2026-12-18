@@ -19,9 +19,9 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::net::CONNECT_TIMEOUT;
 use crate::profiles::Protocol;
 use crate::s3::{
-    Watchdog, aws_uri_encode, clean_virtual_path, download_to_file, idle_timeout,
+    SMALL_BODY, Watchdog, aws_uri_encode, clean_virtual_path, download_to_file, idle_timeout,
     install_rustls_provider, net_err, open_upload_file, parse_iso8601_mtime, progress_body,
-    push_xml_ref, read_capped_text, status_err,
+    push_xml_ref, read_capped_text, read_listing, send_timed, status_err,
 };
 use crate::sftp::{Limiter, RUN, SftpState, emit_progress, require_absolute, run_cancellable};
 use crate::types::{
@@ -439,20 +439,20 @@ impl WebDavConnection {
             HeaderValue::from_static("application/xml; charset=utf-8"),
         );
         let propfind = Method::from_bytes(b"PROPFIND").expect("valid HTTP method");
-        let resp = self
-            .client
-            .request(propfind, self.url_for(path, false)?)
-            .headers(headers)
-            .body(PROPFIND_BODY)
-            .send()
-            .await
-            .map_err(net_err)?;
+        let resp = send_timed(
+            self.client
+                .request(propfind, self.url_for(path, false)?)
+                .headers(headers)
+                .body(PROPFIND_BODY),
+            false,
+        )
+        .await?;
         // A redirect to "dir/" (which the client follows as a GET) marks a collection too
         if resp.url().path().ends_with('/') {
             return Ok(true);
         }
         let status = resp.status();
-        let text = resp.text().await.map_err(net_err)?;
+        let text = read_listing(resp, "WebDAV").await?;
         if !status.is_success() {
             return Err(format_status_error("PROPFIND", status));
         }
@@ -557,14 +557,14 @@ pub async fn webdav_connect(
     );
 
     let propfind = Method::from_bytes(b"PROPFIND").expect("valid HTTP method");
-    let resp = conn
-        .client
-        .request(propfind, probe_url)
-        .headers(headers)
-        .body(PROPFIND_BODY)
-        .send()
-        .await
-        .map_err(net_err)?;
+    let resp = send_timed(
+        conn.client
+            .request(propfind, probe_url)
+            .headers(headers)
+            .body(PROPFIND_BODY),
+        false,
+    )
+    .await?;
 
     let status = resp.status();
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
@@ -624,17 +624,17 @@ pub async fn webdav_list(
     );
 
     let propfind = Method::from_bytes(b"PROPFIND").expect("valid HTTP method");
-    let resp = conn
-        .client
-        .request(propfind, url)
-        .headers(headers)
-        .body(PROPFIND_BODY)
-        .send()
-        .await
-        .map_err(net_err)?;
+    let resp = send_timed(
+        conn.client
+            .request(propfind, url)
+            .headers(headers)
+            .body(PROPFIND_BODY),
+        false,
+    )
+    .await?;
 
     let status = resp.status();
-    let text = resp.text().await.map_err(net_err)?;
+    let text = read_listing(resp, "WebDAV").await?;
     if !status.is_success() && status != StatusCode::MULTI_STATUS {
         return Err(format_status_error("PROPFIND", status));
     }
@@ -651,13 +651,7 @@ pub async fn webdav_mkdir(
     let url = conn.url_for(&path, true)?;
     let headers = conn.base_headers()?;
     let mkcol = Method::from_bytes(b"MKCOL").expect("valid HTTP method");
-    let resp = conn
-        .client
-        .request(mkcol, url)
-        .headers(headers)
-        .send()
-        .await
-        .map_err(net_err)?;
+    let resp = send_timed(conn.client.request(mkcol, url).headers(headers), false).await?;
     let status = resp.status();
     if !status.is_success() {
         return Err(format_status_error("MKCOL", status));
@@ -674,13 +668,12 @@ pub async fn webdav_delete(
     let conn = state.get(&conn_id)?;
     let url = conn.url_for(&path, false)?;
     let headers = conn.base_headers()?;
-    let resp = conn
-        .client
-        .request(Method::DELETE, url)
-        .headers(headers)
-        .send()
-        .await
-        .map_err(net_err)?;
+    // A collection DELETE is recursive on the server (a big tree may take minutes): long reply limit, like MOVE.
+    let resp = send_timed(
+        conn.client.request(Method::DELETE, url).headers(headers),
+        true,
+    )
+    .await?;
     let status = resp.status();
     if !status.is_success() && status != StatusCode::NOT_FOUND {
         return Err(format_status_error("DELETE", status));
@@ -716,13 +709,7 @@ impl WebDavConnection {
         );
 
         let mv = Method::from_bytes(b"MOVE").expect("valid HTTP method");
-        let resp = self
-            .client
-            .request(mv, from_url)
-            .headers(headers)
-            .send()
-            .await
-            .map_err(net_err)?;
+        let resp = send_timed(self.client.request(mv, from_url).headers(headers), true).await?;
         match resp.status() {
             StatusCode::PRECONDITION_FAILED => Err("err.fs.exists".into()),
             status if status.is_success() => Ok(()),
@@ -772,13 +759,11 @@ pub async fn webdav_read_text(
     let conn = state.get(&conn_id)?;
     let url = conn.url_for(&path, false)?;
     let headers = conn.base_headers()?;
-    let resp = conn
-        .client
-        .request(Method::GET, url)
-        .headers(headers)
-        .send()
-        .await
-        .map_err(net_err)?;
+    let resp = send_timed(
+        conn.client.request(Method::GET, url).headers(headers),
+        false,
+    )
+    .await?;
     let status = resp.status();
     if !status.is_success() {
         return Err(format_status_error("GET", status));
@@ -799,14 +784,15 @@ pub async fn webdav_write_text(
     let url = conn.url_for(&path, false)?;
     let mut headers = conn.base_headers()?;
     condition(&mut headers, etag.as_deref())?;
-    let resp = conn
-        .client
-        .request(Method::PUT, url)
-        .headers(headers)
-        .body(content.into_bytes())
-        .send()
-        .await
-        .map_err(net_err)?;
+    let content_len = content.len();
+    let resp = send_timed(
+        conn.client
+            .request(Method::PUT, url)
+            .headers(headers)
+            .body(content.into_bytes()),
+        content_len > SMALL_BODY,
+    )
+    .await?;
     let status = resp.status();
     if status == StatusCode::PRECONDITION_FAILED {
         return Err("err.editor.conflict".into());
@@ -891,7 +877,7 @@ impl Drop for DavUpload {
         {
             let request = self.conn.client.delete(url).headers(headers);
             tokio::spawn(async move {
-                let _ = request.send().await;
+                let _ = send_timed(request, false).await;
             });
         }
     }
@@ -915,13 +901,13 @@ async fn chunk_upload(
         HeaderValue::from_str(destination.as_str()).map_err(|e| e.to_string())?,
     );
     headers.insert("oc-total-length", total.into());
-    let response = conn
-        .client
-        .request(Method::from_bytes(b"MKCOL").unwrap(), collection.clone())
-        .headers(headers.clone())
-        .send()
-        .await
-        .map_err(net_err)?;
+    let response = send_timed(
+        conn.client
+            .request(Method::from_bytes(b"MKCOL").unwrap(), collection.clone())
+            .headers(headers.clone()),
+        false,
+    )
+    .await?;
     if response.status() != StatusCode::CREATED {
         return Err(format_status_error("MKCOL", response.status()));
     }
@@ -968,13 +954,13 @@ async fn chunk_upload(
     if let Some(time) = mtime {
         headers.insert("x-oc-mtime", time.clone());
     }
-    let response = conn
-        .client
-        .request(Method::from_bytes(b"MOVE").unwrap(), part(".file"))
-        .headers(headers)
-        .send()
-        .await
-        .map_err(net_err)?;
+    let response = send_timed(
+        conn.client
+            .request(Method::from_bytes(b"MOVE").unwrap(), part(".file"))
+            .headers(headers),
+        true,
+    )
+    .await?;
     match response.status() {
         StatusCode::PRECONDITION_FAILED => Err("err.fs.exists".into()),
         StatusCode::CREATED | StatusCode::NO_CONTENT | StatusCode::OK => {
@@ -1024,7 +1010,7 @@ pub async fn webdav_upload(
 
         emit_progress(&app, &transfer_id, 0, total, &current);
 
-        // MOVE koşulları kaynağa uygulanır. Mevcut hedefin ETag denetimi için PUT kullan.
+        // MOVE preconditions apply to the source: an ETag check of the existing target needs a plain PUT.
         if etag.as_deref() == Some("")
             && total > DAV_CHUNK
             && total.div_ceil(DAV_CHUNK) <= 10000
@@ -1143,6 +1129,51 @@ mod tests {
         let res = conn.move_to("/docs/a", "/docs/b").await;
         let head = seen.lock().unwrap().clone();
         (res, head)
+    }
+
+    #[tokio::test]
+    async fn metadata_requests_time_out_and_listings_are_capped() {
+        install_rustls_provider();
+        let conn = |base: &str| WebDavConnection {
+            client: Client::new(),
+            origin: Url::parse(base).unwrap(),
+            base_path: String::new(),
+            auth_header: None,
+        };
+        // Accepts and never answers: PROPFIND and MOVE must fail instead of hanging.
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", silent.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((sock, _)) = silent.accept().await {
+                open.push(sock);
+            }
+        });
+        let timed_out: CmdResult<()> = Err(crate::err!("err.http.connection", error = "timed out"));
+        let silent = conn(&base);
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            silent.is_collection("/a"),
+        )
+        .await
+        .expect("PROPFIND must not hang");
+        assert_eq!(result.map(|_| ()), timed_out);
+        // MOVE gets the long reply limit (a server may move a big tree): it is bounded, not endless.
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            silent.move_to("/a", "/b"),
+        )
+        .await
+        .expect("MOVE must not hang");
+        assert_eq!(result, timed_out);
+
+        // A PROPFIND answer past LISTING_LIMIT is refused before it fills memory.
+        let huge = "x".repeat(crate::s3::LISTING_LIMIT as usize + 1);
+        let base = crate::net::http_stub(move |_| (207, huge.clone())).await;
+        assert_eq!(
+            conn(&base).is_collection("/a").await,
+            Err("err.sftp.tooBig".into())
+        );
     }
 
     #[tokio::test]
