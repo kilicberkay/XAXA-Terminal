@@ -614,6 +614,14 @@ fn with_homebrew_dirs(path: &std::ffi::OsStr) -> std::ffi::OsString {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // glibc raises its mmap threshold after a large block is freed, so multi-MB RDP frames then come from
+    // per-thread arenas that keep the memory after the session closes (+~90 MiB per session). A fixed threshold
+    // keeps blocks over 128 KiB on mmap, which returns them to the OS on free.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: first statement of the program, before any other thread or allocation-heavy work.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
+    }
     #[cfg(target_os = "macos")]
     if let Some(path) = std::env::var_os("PATH").filter(|p| !p.is_empty()) {
         // SAFETY: first statement of the program, no other thread exists yet.
