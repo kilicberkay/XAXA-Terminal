@@ -230,7 +230,6 @@
   "sidebar.restoreRecipeRun": "Geri yükle ve çalıştır",
   "sidebar.focusOtherWindow": "Bekleyen ajanın olduğu pencereye odaklan",
   "sidebar.openPort": "http://localhost:{port} adresini aç",
-  "sidebar.peekOutput": "Çıktıyı önizle",
   "sidebar.restartPane": "Terminali yeniden başlat",
   "sidebar.moreActions": "Diğer işlemler",
   "sidebar.sharedWorktreeWarn": "{count} aktif ajan aynı çalışma dizinini paylaşıyor — ayrı worktree kullanmayı düşünün",

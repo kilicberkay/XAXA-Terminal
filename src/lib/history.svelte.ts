@@ -88,6 +88,7 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let flushing: Promise<void> = Promise.resolve();
 /** Id of the open vault (VaultStatus.id); null while locked or unknown */
 let vaultId: string | null = null;
+let sessionGen = 0;
 /** Events not written when another window or the backend locked the vault; written after unlocking the same vault */
 let kept: { vault: string; events: HistoryEvent[] } | null = null;
 
@@ -124,13 +125,20 @@ async function writeQueue(): Promise<void> {
       console.warn("history not saved", e);
       return;
     }
-    // A reset meanwhile replaced the queue; events recorded meanwhile are behind the batch
+    // Events recorded meanwhile are behind the batch
     if (q === queue) q.splice(0, batch.length);
+    else {
+      // A lock meanwhile set the batch aside for the next unlock (kept, or back in the queue): it is written already
+      const sent = new Set(batch);
+      queue = queue.filter((e) => !sent.has(e));
+      if (kept) kept.events = kept.events.filter((e) => !sent.has(e));
+    }
   }
 }
 
 /** The vault locked (this window, another one, or the backend): unwritten events wait in memory for the same vault */
 export function historyLocked(): void {
+  sessionGen++;
   if (timer) clearTimeout(timer);
   timer = null;
   if (queue.length && vaultId) kept = { vault: vaultId, events: [...(kept?.vault === vaultId ? kept.events : []), ...queue] };
@@ -160,6 +168,7 @@ const isEvent = (v: unknown): v is HistoryEvent => {
 
 /** Reads the history file (when the panel opens); events not written yet are kept */
 export async function loadHistory(): Promise<void> {
+  const gen = sessionGen;
   // The trash keeps fewer and shorter than the history: a profile event is restorable only while its entry is there
   const [got, trash, versions] = await Promise.all([
     api.historyGet(),
@@ -170,6 +179,7 @@ export async function loadHistory(): Promise<void> {
       return [];
     }),
   ]);
+  if (gen !== sessionGen || app.vault !== "unlocked") return;
   const saved = got.filter(isEvent);
   history.trash = trash;
   history.versions = Object.fromEntries(versions.map((v) => [v.id, v]));
@@ -180,14 +190,18 @@ export async function loadHistory(): Promise<void> {
 
 /** Deletes the history file, the file versions and the deleted-profiles trash */
 export async function clearHistory(): Promise<void> {
+  const gen = ++sessionGen;
   queue = [];
   kept = null;
   dropKeptVersions();
   if (timer) clearTimeout(timer);
   timer = null;
   await flushing;
+  if (gen !== sessionGen) return;
   await api.historyClear();
+  if (gen !== sessionGen) return;
   await api.trashEmpty();
+  if (gen !== sessionGen) return;
   history.events = [];
   history.trash = [];
   history.versions = {};
@@ -195,6 +209,7 @@ export async function clearHistory(): Promise<void> {
 
 /** Vault reset: nothing stays in memory */
 export function resetHistory(): void {
+  sessionGen++;
   queue = [];
   kept = null;
   vaultId = null;
@@ -234,9 +249,12 @@ export async function restore(e: HistoryEvent): Promise<void> {
   // A file version is restored by FileRestoreDialog: it writes against the server text the user reviewed
   if (!r || r.kind === "fileVersion" || !canRestore(e, history.events)) return;
   if (r.kind === "profile") {
+    const gen = sessionGen;
     await api.profileRestore(r.id);
     // A jump host in the trash comes back with it
-    history.trash = await api.profileTrashIds().catch(() => history.trash.filter((id) => id !== r.id));
+    const trash = await api.profileTrashIds().catch(() => history.trash.filter((id) => id !== r.id));
+    if (gen !== sessionGen || app.vault !== "unlocked") return;
+    history.trash = trash;
     await loadProfiles();
   } else if (r.kind === "profileEdit") {
     await api.profileSave(r.before);

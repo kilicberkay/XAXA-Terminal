@@ -192,7 +192,7 @@ impl Terminals {
             .get(id)
             .cloned()
             .ok_or_else(|| "err.term.notFound".to_string())?;
-        // Kapanan oturumun akış kaydını yeniden oluşturmamak için iki kaydı birlikte al.
+        // Both entries are taken together so a closing session's flow entry is not recreated.
         let f = self.flow(id);
         drop(outputs);
         let capture = out.1.lock().unwrap();
@@ -771,7 +771,7 @@ mod tests {
         let capture = out.1.lock().unwrap();
         std::thread::scope(|scope| {
             let attaching = scope.spawn(|| terms.attach(&id, sink().0));
-            // Kanal bulundu, ancak henüz değiştirilemedi. Bu sırada oturum kapanıyor.
+            // The channel was found but not swapped yet; the session closes meanwhile.
             wait_until(&app, "attach", || Arc::strong_count(&out) > 2);
             terms.outputs.lock().unwrap().remove(&id);
             terms.remove(&id);

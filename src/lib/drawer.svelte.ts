@@ -1,4 +1,4 @@
-export type DrawerId = "snippets" | "history" | "clipboard" | "transfers" | "connections" | "agents" | "whatsnew";
+export type DrawerId = "snippets" | "history" | "clipboard" | "transfers" | "connections" | "whatsnew";
 
 /**
  * The docked panel at the end edge of the window (App.svelte); one view at a time.

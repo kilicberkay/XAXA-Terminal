@@ -886,4 +886,24 @@ describe("SshConfigImport", () => {
     await fireEvent.click(importBtn());
     expectAccessibleNames(document.body);
   });
+
+  it("closing on vault lock invalidates an in-flight load so decrypted rows are never populated", async () => {
+    let resolveHosts!: (h: SshConfigHost[]) => void;
+    const m = mockApi({
+      ssh_config_hosts: () => new Promise((r) => (resolveHosts = r)),
+      profiles_list: () => [existing],
+    });
+    render(SshConfigImport, { open: true, onImported: vi.fn() });
+    await flush();
+    expect(dialog().open).toBe(true);
+
+    app.vault = "locked";
+    await flush();
+    expect(dialog().open).toBe(false);
+
+    resolveHosts(hosts);
+    await flush();
+    expect(m.called("profiles_list")).toBe(false);
+    expect(screen.queryByRole("checkbox", { name: "Import web" })).toBeNull();
+  });
 });

@@ -15,7 +15,7 @@
   "settings.fontSize": "حجم الخط",
   "settings.fontSizeHelp": "{min}–{max} بكسل",
   "settings.scrollback": "سجل التمرير",
-  "settings.scrollbackHelp": "{min}–{max} سطر",
+  "settings.scrollbackHelp": "{min}–{max} سطر. تُطبَّق القيمة الأصغر عند مغادرة الحقل وتقتطع سجل الطرفيات المفتوحة.",
   "settings.cursorStyle": "شكل المؤشر",
   "settings.cursor.block": "كتلة",
   "settings.cursor.bar": "شريط",

@@ -100,7 +100,7 @@
   "desktop.annotateScreenshot": "标注截图",
   "desktop.annotateArrow": "箭头",
   "desktop.annotateRect": "矩形",
-  "desktop.annotateBlur": "模糊",
+  "desktop.annotateBlur": "遮盖",
   "desktop.annotateUndo": "撤销",
   "desktop.desktopWall": "实时桌面墙 ({count})",
   "desktop.desktopWallTitle": "已打开的远程桌面",

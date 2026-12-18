@@ -92,6 +92,15 @@ describe("queue", () => {
     expect(types()).toEqual(["conn.open", "settings.change"]);
   });
 
+  it("locking records a settings change still in its debounce (a locked vault drops it)", async () => {
+    a.settings.cursorStyle = "bar";
+    a.flushSync();
+    a.lockVault();
+    await settle();
+    await flushTimers();
+    expect(types()).toEqual(["settings.change", "vault.lock"]);
+  });
+
   it("overlapping flushes send each event once, in order", async () => {
     const gate = deferred<void>();
     a.io.handlers.history_append = () => gate.promise;
@@ -104,6 +113,41 @@ describe("queue", () => {
     gate.resolve();
     await Promise.all([first, second]);
     expect(types()).toEqual(["conn.open", "conn.close"]);
+  });
+
+  it("a batch written while another window locks the vault is not written again after unlock", async () => {
+    const gate = deferred<void>();
+    a.io.handlers.history_append = () => gate.promise;
+    h.historyVaultOpened("v1");
+    h.record("conn.open", "a");
+    const flushing = h.flushHistory();
+    await settle();
+    a.vaultLocked(); // vault-locked event from elsewhere while the append is in flight
+    gate.resolve();
+    await flushing;
+    a.io.handlers.history_append = () => undefined;
+    a.app.vault = "unlocked";
+    h.historyVaultOpened("v1");
+    await flushTimers();
+    expect(types()).toEqual(["conn.open"]);
+  });
+
+  it("a batch written while the vault locks and unlocks again is not written twice", async () => {
+    const gate = deferred<void>();
+    a.io.handlers.history_append = () => gate.promise;
+    h.historyVaultOpened("v1");
+    h.record("conn.open", "a");
+    const flushing = h.flushHistory();
+    await settle();
+    // Lock and unlock while the append is in flight: the kept batch is back in the queue
+    a.vaultLocked();
+    a.app.vault = "unlocked";
+    h.historyVaultOpened("v1");
+    a.io.handlers.history_append = () => undefined;
+    gate.resolve();
+    await flushing;
+    await flushTimers();
+    expect(types()).toEqual(["conn.open"]);
   });
 
   it("a failed write stays queued for the next flush", async () => {
@@ -281,6 +325,21 @@ describe("restore", () => {
     expect(h.canRestore(again, [again])).toBe(false);
   });
 
+  it("profile: a lock while the trash list is read leaves the locked state empty", async () => {
+    const trash = deferred<string[]>();
+    a.io.handlers.profile_restore = () => prof("p1");
+    a.io.handlers.profile_trash_ids = () => trash.promise;
+    h.history.trash = ["p1", "p2"];
+    h.history.events = [ev({ kind: "profile", id: "p1" })];
+    const restoring = h.restore(h.history.events[0]);
+    await settle();
+    a.lockVault();
+    await settle();
+    trash.resolve(["p2"]);
+    await restoring;
+    expect(h.history.trash).toEqual([]);
+  });
+
   it("profile: not offered once the trash dropped it (the trash keeps less than the history)", async () => {
     a.io.handlers.history_get = () => [ev({ kind: "profile", id: "old" }), ev({ kind: "profile", id: "p2" })];
     a.io.handlers.profile_trash_ids = () => ["p2"];
@@ -380,5 +439,17 @@ describe("privacy", () => {
     expect(json).toContain("DB login");
     expect(json).not.toMatch(/"(password|passphrase|secret|jumpSecrets|proxySecret|saveSecret)"\s*:/);
     for (const s of ["hunter2-pass", "jump-pass", "proxy-pass", "typed-value-123", "mysql"]) expect(json).not.toContain(s);
+  });
+
+  it("an in-flight loadHistory does not repopulate state after the vault locks", async () => {
+    let resolveGet!: (v: unknown[]) => void;
+    a.io.handlers.history_get = () => new Promise((r) => (resolveGet = r));
+    const pending = h.loadHistory();
+    a.lockVault();
+    await settle();
+    resolveGet([{ id: "e1", at: Date.now(), type: "conn.open", label: "prod" }]);
+    await pending;
+    expect(h.history.events).toEqual([]);
+    expect(h.history.loaded).toBe(false);
   });
 });

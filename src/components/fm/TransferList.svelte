@@ -207,15 +207,15 @@
   /** Seconds of the last run (running: so far); none for a paused, waiting or cancelled one */
   function seconds(x: Stats): number | null {
     if (!x.startedAt) return null;
-    if (x.status === "running") return (Date.now() - x.startedAt) / 1000;
-    if ((x.status === "done" || x.status === "error") && x.finishedAt) return (x.finishedAt - x.startedAt) / 1000;
+    if (x.status === "running") return Math.max(0, (Date.now() - x.startedAt) / 1000);
+    if ((x.status === "done" || x.status === "error") && x.finishedAt) return Math.max(0, (x.finishedAt - x.startedAt) / 1000);
     return null;
   }
 
   /** Average bytes per second of the last run, counting only bytes it transferred itself (not resumed ones) */
   function rate(x: Stats): number | null {
     const secs = seconds(x);
-    return secs ? Math.max(0, x.done - (x.resumedDone ?? 0)) / secs : null;
+    return secs !== null && secs > 0 ? Math.max(0, x.done - (x.resumedDone ?? 0)) / secs : null;
   }
 
   /** Finished: "12 files · 340 MB · 41s"; the file count only once the backend reported the final one */
@@ -286,7 +286,7 @@
     if (x.status === "paused" && isAutoPaused(x.id)) return t("fmTransfers.waitingReconnect");
     if (x.status !== "running" || !x.total) return statusText(x);
     const speed = x.rate > 0 ? x.rate : (rate(x) ?? 0);
-    const eta = speed > 0 ? Math.ceil((x.total - x.done) / speed) : null;
+    const eta = speed > 0 ? Math.ceil(Math.max(0, x.total - x.done) / speed) : null;
     const progress = t("fmTransfers.progress", { done: size(x.done), total: size(x.total), rate: speedText(speed) });
     return eta !== null ? `${progress} · ${formatEta(eta)}` : progress;
   }
@@ -728,7 +728,7 @@
         style:max-height="{listHeight}px"
       >
         {#each shown as x, i (x.id)}
-          {@const pct = x.total ? Math.min(100, Math.round((x.done / x.total) * 100)) : x.status === "done" ? 100 : 0}
+          {@const pct = x.total ? Math.min(100, Math.max(0, Math.round((x.done / x.total) * 100))) : x.status === "done" ? 100 : 0}
           {@const st = stateOf(x)}
           {@const tab = x.id === focusId ? 0 : -1}
           {@const open = expanded.has(x.id)}

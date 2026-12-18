@@ -62,8 +62,8 @@ async fn connect_addrs(addrs: Vec<SocketAddr>) -> io::Result<TcpStream> {
     }
 }
 
-/// S3 ve WebDAV testlerinde bağlantı başına bir istek alır. Yanıt öncesi Content-Length ile
-/// belirtilen gövdeyi de okur, aksi halde okunmamış veri bağlantının sıfırlanmasına yol açar.
+/// S3 and WebDAV test server: one request per connection. The Content-Length body is read before replying, as
+/// unread data would reset the connection.
 #[cfg(test)]
 pub(crate) async fn http_stub<F>(respond: F) -> String
 where

@@ -100,7 +100,7 @@
   "desktop.annotateScreenshot": "التعليق على لقطة الشاشة",
   "desktop.annotateArrow": "سهم",
   "desktop.annotateRect": "مستطيل",
-  "desktop.annotateBlur": "تمويه",
+  "desktop.annotateBlur": "إخفاء",
   "desktop.annotateUndo": "تراجع",
   "desktop.desktopWall": "جدار أسطح المكتب المباشر ({count})",
   "desktop.desktopWallTitle": "أسطح المكتب البعيدة المفتوحة",

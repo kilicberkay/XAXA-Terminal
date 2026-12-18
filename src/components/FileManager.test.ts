@@ -1450,6 +1450,10 @@ describe("FileManager: keyboard, clipboard, compare and OS drops", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Sync preview" }));
     await flush();
     expect(mask().value).toBe("*.log, b*");
+    // The mask is kept per connection for the app run (module-wide): clear it so later tests see every item
+    await fireEvent.input(mask(), { target: { value: "" } });
+    await fireEvent.change(mask());
+    await flush();
   });
 
   it("a moved folder with skipped entries (links, special files) keeps its source and says so", async () => {

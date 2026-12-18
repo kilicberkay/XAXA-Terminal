@@ -44,7 +44,8 @@
   import { openExternal } from "../lib/externalEdits.svelte";
   import { compileRules, highlightTerminal, paletteColors } from "../lib/keywordHighlight";
   import { bellAudible, flashOnBell, notifyAgent, notifyBell, notifyCommandDone, notifyKeyword, notifyOsc, watchCommandMark, watchOutput } from "../lib/notify";
-  import { parseProgramStatus, STATUS_QUERY_REPLY } from "../lib/agentStatus";
+  import StatusDot from "./StatusDot.svelte";
+  import { agentName, parseProgramStatus, STATUS_QUERY_REPLY } from "../lib/agentStatus";
   import { enqueue, transfers } from "../lib/transfers.svelte";
   import {
     app,
@@ -60,6 +61,9 @@
     focusPane,
     forgetAgent,
     isLocalPane,
+    inProjects,
+    detachProjectPane,
+    movablePane,
     joinedCount,
     markExited,
     movedTerms,
@@ -218,6 +222,7 @@
   /** OS-level CWD fallback (/proc/<pid>/cwd on Linux) for shells that don't emit OSC 7 */
   let osCwdTimer: ReturnType<typeof setTimeout> | undefined;
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  let bellTimer: ReturnType<typeof setTimeout> | undefined;
   function probeOsCwd(): void {
     const tid = pane.termId;
     if (
@@ -265,7 +270,7 @@
       : tab.kind === "ssh" && status === "closed",
   );
   // A pane with its own source always shows its header: the tab name may refer to another shell/server
-  const header = $derived(tab.panes.length > 1 || app.multiExec || pane.logging || !!pane.source);
+  const header = $derived(inProjects(tab) || tab.panes.length > 1 || app.multiExec || pane.logging || !!pane.source);
   /** Not connecting/retrying; the session ended or the connection dropped: Enter/R restarts */
   const ended = $derived(
     !pane.connecting &&
@@ -1193,7 +1198,8 @@
         flashOnBell(tab.id, pane.id);
         if (settings.bellStyle === "visual" && host) {
           host.classList.add("ring-2", "ring-primary-500/70", "ring-inset");
-          setTimeout(() => host?.classList.remove("ring-2", "ring-primary-500/70", "ring-inset"), 180);
+          clearTimeout(bellTimer);
+          bellTimer = setTimeout(() => host?.classList.remove("ring-2", "ring-primary-500/70", "ring-inset"), 180);
         } else if (settings.bellStyle === "sound" && typeof AudioContext !== "undefined") {
           playBellSound();
         }
@@ -1218,7 +1224,6 @@
         hasCommands: () => commands.length > 0,
         // After the output already handed to xterm is processed
         recentText: () => bufferText(t, 65536),
-        tailLines: (count = 15) => activeTailLines(t, count),
         text: () => new Promise((resolve) => t.write("", () => resolve(bufferText(t)))),
         reattach: async () => {
           if (!openedId || !output) return;
@@ -1249,6 +1254,7 @@
       clearTimeout(sizeTimer);
       clearTimeout(osCwdTimer);
       clearTimeout(copyTimer);
+      clearTimeout(bellTimer);
       ro.disconnect();
       void unlistenLog.then((u) => u());
       // xterm hazır olmadan kapatılan panelin devraldığı oturumu da temizle.
@@ -1256,6 +1262,7 @@
       closeOpened();
       paneActions.delete(pane.id);
       forgetAgent(pane.id);
+      commands = [];
       webgl?.dispose();
       webgl = undefined;
       term?.dispose();
@@ -1289,60 +1296,51 @@
     return onNormal ? `${text}\x1b[${b.cursorX + 1}G` : `${text}\r\n`;
   }
 
-  /** Last `count` non-empty logical lines from the active screen buffer (joins wrapped lines & keeps inline TUI lines below cursor) */
-  function activeTailLines(t: Terminal, count: number): string[] {
-    const b = t.buffer.active;
-    // Scan from the end of the buffer (normal buffer may contain inline TUI lines rendered below cursorY)
-    const last = Math.max(b.length - 1, b.baseY + b.cursorY);
-    const out: string[] = [];
-    let i = last;
-    while (i >= 0 && out.length < count) {
-      let line = b.getLine(i);
-      if (!line) {
-        i--;
-        continue;
-      }
-      // Join continuation lines backwards via `isWrapped` so long logical lines aren't broken apart
-      let chunk = line.translateToString(true);
-      while (line.isWrapped && i > 0) {
-        i--;
-        const prev = b.getLine(i);
-        if (!prev) break;
-        chunk = prev.translateToString(false) + chunk;
-        line = prev;
-      }
-      i--;
-      if (chunk.trim().length > 0) out.push(chunk);
-    }
-    return out.reverse();
-  }
-
   // ---- Shell integration command marks (OSC 133) ----
-  type CommandMarks = { prompt: IMarker; output?: IMarker; end?: IMarker; startX?: number; endX?: number };
+  type CommandMarks = { prompt: IMarker; output?: IMarker; end?: IMarker; startX?: number; endX?: number; disposing?: boolean };
   /** Commands in the normal buffer, oldest first; a mark trimmed out of the scrollback drops its command */
   let commands: CommandMarks[] = [];
   const MAX_COMMANDS = 2000;
+
+  function disposeCommandMarkers(cmd: CommandMarks, includePrompt: boolean): void {
+    cmd.disposing = true;
+    if (includePrompt) cmd.prompt.dispose?.();
+    if (cmd.output && cmd.output !== cmd.prompt) cmd.output.dispose?.();
+    if (cmd.end && cmd.end !== cmd.prompt && cmd.end !== cmd.output) cmd.end.dispose?.();
+  }
 
   function markCommand(t: Terminal, kind: string | undefined, code: string | undefined): void {
     // A full-screen program's marks would point into the alternate buffer
     if (t.buffer.active.type !== "normal") return;
     if (kind !== "A" && kind !== "C" && kind !== "D") return;
+    let last = commands.at(-1);
+    if (kind === "D" && last?.end) return;
     const m = t.registerMarker(0);
     if (!m) return;
-    let last = commands.at(-1);
     // A prompt starts a command; shells that send only C/D start one at the output
     if (kind === "A" || !last || (kind === "C" && last.output)) {
       last = { prompt: m };
       const cmd = last;
-      m.onDispose(() => (commands = commands.filter((c) => c !== cmd)));
+      m.onDispose(() => {
+        if (disposed || cmd.disposing) return;
+        if (commands[0] === cmd) commands.shift();
+        else {
+          const idx = commands.indexOf(cmd);
+          if (idx >= 0) commands.splice(idx, 1);
+        }
+        disposeCommandMarkers(cmd, false);
+      });
       commands.push(cmd);
-      if (commands.length > MAX_COMMANDS) commands.shift()?.prompt.dispose();
+      if (commands.length > MAX_COMMANDS) {
+        const oldest = commands.shift();
+        if (oldest) disposeCommandMarkers(oldest, true);
+      }
       if (kind === "A") return;
     }
     if (kind === "C") {
       last.output = m;
       last.startX = t.buffer.normal.cursorX;
-    } else if (!last.end) {
+    } else {
       last.end = m;
       last.endX = t.buffer.normal.cursorX;
       if (code && /^\d+$/.test(code) && Number(code) !== 0) {
@@ -1719,17 +1717,19 @@
     const active = webglEligible;
     if (!t) return;
     if (active && !webgl && !webglFailed) {
+      let gl: WebglAddon | undefined;
       try {
-        const gl = new WebglAddon(true);
+        gl = new WebglAddon(true);
         gl.onContextLoss(() => {
-          gl.dispose();
+          gl?.dispose();
           if (webgl === gl) webgl = undefined;
-          t.refresh(0, t.rows - 1); // clean switch to the DOM renderer
+          if (!disposed) t.refresh(0, t.rows - 1);
         });
         t.loadAddon(gl);
         webgl = gl;
         t.refresh(0, t.rows - 1);
       } catch {
+        gl?.dispose();
         webglFailed = true;
       }
     } else if (!active && webgl) {
@@ -1742,7 +1742,6 @@
     if (pendingPaste !== null) void tick().then(() => cancelPasteBtn?.focus());
   });
 
-  // Settings and theme apply live to open terminals
   let fontSeq = 0;
   $effect(() => {
     const { fontFamily, lineHeight, scrollback, cursorStyle, cursorBlink, screenReaderMode, macOptionIsMeta, terminalScheme } = settings;
@@ -1750,28 +1749,35 @@
     void fontFamily;
     void terminalScheme;
     void ui.dark;
-    if (!term) return;
-    // If measured before the font loads, columns/rows are computed with the fallback font
     const cur = term;
+    if (!cur) return;
+    // If measured before the font loads, columns/rows are computed with the fallback font
     const font = xtermFont();
     const seq = ++fontSeq;
-    void document.fonts
-      .load(`${fontSize}px ${font}`)
-      .catch(() => {})
-      .then(() => {
-        if (seq !== fontSeq || term !== cur || cur.options.fontFamily === font) return;
-        cur.options.fontFamily = font;
-        if (app.activeId === tab.id) refit();
-      });
-    term.options.fontSize = fontSize;
-    term.options.lineHeight = lineHeight;
-    term.options.scrollback = scrollback;
-    term.options.cursorStyle = cursorStyle;
-    term.options.cursorBlink = cursorBlink;
-    term.options.screenReaderMode = screenReaderMode;
-    term.options.macOptionIsMeta = macOptionIsMeta;
-    term.options.theme = xtermTheme();
-    if (app.activeId === tab.id) refit();
+    if (cur.options.fontFamily !== font) {
+      void document.fonts
+        .load(`${fontSize}px ${font}`)
+        .catch(() => {})
+        .then(() => {
+          if (seq !== fontSeq || term !== cur || cur.options.fontFamily === font) return;
+          cur.options.fontFamily = font;
+          if (app.activeId === tab.id) refit();
+        });
+    }
+    cur.options.fontSize = fontSize;
+    cur.options.lineHeight = lineHeight;
+    cur.options.scrollback = scrollback;
+    cur.options.cursorStyle = cursorStyle;
+    cur.options.cursorBlink = cursorBlink;
+    cur.options.screenReaderMode = screenReaderMode;
+    cur.options.macOptionIsMeta = macOptionIsMeta;
+    cur.options.theme = xtermTheme();
+    if (untrack(() => app.activeId === tab.id)) refit();
+  });
+
+  // A hidden tab's size may have changed while it was in the background
+  $effect(() => {
+    if (app.activeId === tab.id && term) untrack(refit);
   });
 
   // Keyword highlighting exists only while it is on: no cost when off. Rule and theme changes redraw it.
@@ -1875,7 +1881,19 @@
         />
       {:else}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <span class="min-w-0 flex-1 truncate font-mono" dir="auto" ondblclick={() => void startPaneRename()}>{paneLabel(tab, pane)}</span>
+        <span class="min-w-0 flex-1 truncate font-mono" dir="auto" ondblclick={() => void startPaneRename()}>
+          {#if inProjects(tab) && pane.agent}
+            <span class="me-1 inline-flex"><StatusDot state={pane.agent.state} size={8} /></span>
+            {pane.name || agentName(pane.agent.app) || paneLabel(tab, pane)}
+            <span class="ms-1 text-[11px] text-muted">{t(`status.agent.${pane.agent.state}`)}</span>
+          {:else}{paneLabel(tab, pane)}{/if}
+        </span>
+        {#if inProjects(tab) && (tab.panes.length === 1 || movablePane(tab, pane))}
+          <button type="button" class="btn-icon size-5" title={t("sidebar.moveToNewTab")}
+            aria-label={t("sidebar.moveToNewTab")} onclick={() => void detachProjectPane(tab, pane)}>
+            <Icon name="external-link" size={12} />
+          </button>
+        {/if}
         <button
           type="button"
           class="btn-icon size-5"

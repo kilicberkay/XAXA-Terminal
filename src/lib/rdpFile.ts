@@ -277,9 +277,14 @@ export function parseRdpFile(raw: string): ParsedRdpFile | null {
   return result;
 }
 
+/** Line breaks in a value would add lines (settings) of their own to the file: control characters are dropped. */
+function fieldText(value: string | null | undefined): string {
+  return (value ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
+}
+
 /** Serializes connection options to CRLF-delimited `.rdp` content compatible with Windows `mstsc.exe`. */
 export function serializeRdpFile(opts: SerializeRdpFileOptions): string {
-  const host = opts.host.trim();
+  const host = fieldText(opts.host);
   const formattedHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
   const port = opts.port ?? DEFAULT_RDP_PORT;
 
@@ -291,12 +296,10 @@ export function serializeRdpFile(opts: SerializeRdpFileOptions): string {
   );
   lines.push(`server port:i:${port}`);
 
-  if (opts.username && opts.username.trim()) {
-    lines.push(`username:s:${opts.username.trim()}`);
-  }
-  if (opts.domain && opts.domain.trim()) {
-    lines.push(`domain:s:${opts.domain.trim()}`);
-  }
+  const username = fieldText(opts.username);
+  if (username) lines.push(`username:s:${username}`);
+  const domain = fieldText(opts.domain);
+  if (domain) lines.push(`domain:s:${domain}`);
   if (typeof opts.width === "number" && Number.isFinite(opts.width) && opts.width > 0) {
     lines.push(`desktopwidth:i:${Math.round(opts.width)}`);
   }
@@ -332,16 +335,19 @@ export function serializeRdpFile(opts: SerializeRdpFileOptions): string {
   if (opts.security === "tls") {
     lines.push("enablecredsspsupport:i:0");
   }
-  if (opts.gateway?.trim()) {
+  const gateway = fieldText(opts.gateway);
+  if (gateway) {
     // 1: always use the gateway, as the profile does; mstsc honours the usage method only with the profile flag
-    lines.push(`gatewayhostname:s:${opts.gateway.trim()}`, "gatewayusagemethod:i:1", "gatewayprofileusagemethod:i:1");
+    lines.push(`gatewayhostname:s:${gateway}`, "gatewayusagemethod:i:1", "gatewayprofileusagemethod:i:1");
   }
   // Written when off too: mstsc redirects printers and smart cards by default
   if (typeof opts.printers === "boolean") lines.push(`redirectprinters:i:${opts.printers ? 1 : 0}`);
   if (typeof opts.smartcards === "boolean") lines.push(`redirectsmartcards:i:${opts.smartcards ? 1 : 0}`);
   if (opts.adminSession) lines.push("administrative session:i:1");
-  if (opts.startProgram?.trim()) lines.push(`alternate shell:s:${opts.startProgram.trim()}`);
-  if (opts.loadBalanceInfo?.trim()) lines.push(`loadbalanceinfo:s:${opts.loadBalanceInfo.trim()}`);
+  const startProgram = fieldText(opts.startProgram);
+  if (startProgram) lines.push(`alternate shell:s:${startProgram}`);
+  const loadBalanceInfo = fieldText(opts.loadBalanceInfo);
+  if (loadBalanceInfo) lines.push(`loadbalanceinfo:s:${loadBalanceInfo}`);
 
   return `${lines.join("\r\n")}\r\n`;
 }

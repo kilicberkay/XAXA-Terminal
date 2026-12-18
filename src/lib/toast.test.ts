@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { dismiss, errorText, pauseToast, resumeToast, toasts, toast } from "./toast.svelte";
+import { dismiss, errorText, pauseToast, resumeToast, toasts, toast, UNDO_MS } from "./toast.svelte";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -25,22 +25,38 @@ describe("toast", () => {
     expect(toasts[1].id).toBeGreaterThan(toasts[0].id);
   });
 
-  it("info/success close by themselves after 3.5 s, errors stay until dismissed", () => {
-    toast("i", "info");
-    toast("s", "success");
-    toast("e", "error");
-    vi.advanceTimersByTime(3499);
-    expect(toasts).toHaveLength(3);
-    vi.advanceTimersByTime(1);
-    expect(toasts.map((t) => t.message)).toEqual(["e"]);
+  it.each([["success", 3000], ["info", 4000], ["error", 8000]] as const)(
+    "%s bildirimi %i ms sonra kapanır",
+    (kind, ms) => {
+      toast("mesaj", kind);
+      vi.advanceTimersByTime(ms - 1);
+      expect(toasts).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      expect(toasts).toHaveLength(0);
+    },
+  );
+
+  it("süresiz bildirim ve karar bekleyen işlem açık kalır", () => {
+    toast("hata", "error", 0);
+    toast("karar", "info", undefined, { label: "Seç", run: vi.fn() });
+    for (const item of toasts) {
+      pauseToast(item.id);
+      resumeToast(item.id);
+    }
     vi.advanceTimersByTime(600_000);
-    expect(toasts.map((t) => t.message)).toEqual(["e"]);
-    // Hovering a sticky toast must not dismiss it on leave
-    pauseToast(toasts[0].id);
-    resumeToast(toasts[0].id);
-    vi.advanceTimersByTime(600_000);
+    expect(toasts.map((item) => item.message)).toEqual(["hata", "karar"]);
+    for (const item of [...toasts]) dismiss(item.id);
+    expect(toasts).toHaveLength(0);
+  });
+
+  it("geri alma için altı saniye bekler", () => {
+    const expire = vi.fn();
+    toast("silindi", "info", UNDO_MS, { label: "Geri al", run: vi.fn() }, expire);
+    vi.advanceTimersByTime(5999);
+    expect(expire).not.toHaveBeenCalled();
     expect(toasts).toHaveLength(1);
-    dismiss(toasts[0].id);
+    vi.advanceTimersByTime(1);
+    expect(expire).toHaveBeenCalledTimes(1);
     expect(toasts).toHaveLength(0);
   });
 
@@ -68,7 +84,7 @@ describe("toast", () => {
     dismiss(-1);
     expect(toasts.map((t) => t.id)).toEqual([b]);
     // the timer of a manually closed toast does not remove another one later
-    vi.advanceTimersByTime(3499);
+    vi.advanceTimersByTime(3999);
     expect(toasts.map((t) => t.id)).toEqual([b]);
   });
 
@@ -104,6 +120,13 @@ describe("toast with an action or expiry callback", () => {
     toasts.length = 0;
   });
   afterEach(() => vi.useRealTimers());
+
+  it("yeni mesajlar kalıcı bildirimlerden önce süreli bildirimleri çıkarır", () => {
+    toast("kalıcı", "info", 0);
+    toast("karar", "info", undefined, { label: "Seç", run: vi.fn() });
+    for (let i = 1; i <= 6; i++) toast("hata" + i, "error");
+    expect(toasts.map((item) => item.message)).toEqual(["kalıcı", "karar", "hata4", "hata5", "hata6"]);
+  });
 
   it("an error burst evicts plain toasts first; a toast with an action stays", () => {
     toast("Deleted", "info", 6000, { label: "Undo", run: () => {} });

@@ -100,7 +100,7 @@
   "desktop.annotateScreenshot": "Screenshot kommentieren",
   "desktop.annotateArrow": "Pfeil",
   "desktop.annotateRect": "Rechteck",
-  "desktop.annotateBlur": "Weichzeichnen",
+  "desktop.annotateBlur": "Schwärzen",
   "desktop.annotateUndo": "Rückgängig",
   "desktop.desktopWall": "Live-Desktop-Übersicht ({count})",
   "desktop.desktopWallTitle": "Geöffnete Remote-Desktops",

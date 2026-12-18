@@ -275,6 +275,7 @@ export class DesktopCanvasRenderer {
           return;
         }
       }
+      if (x < 0 || y < 0 || x + w > this.width || y + h > this.height) return;
       const gl = this.gl;
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.texture);
@@ -321,7 +322,17 @@ export class DesktopCanvasRenderer {
       gl.bindTexture(gl.TEXTURE_2D, this.texture);
       let uploaded = false;
       for (const r of rects) {
-        if (r.w <= 0 || r.h <= 0 || r.rgba.byteLength < r.w * r.h * 4) continue;
+        if (
+          r.w <= 0 ||
+          r.h <= 0 ||
+          r.x < 0 ||
+          r.y < 0 ||
+          r.x + r.w > this.width ||
+          r.y + r.h > this.height ||
+          r.rgba.byteLength < r.w * r.h * 4
+        ) {
+          continue;
+        }
         gl.texSubImage2D(gl.TEXTURE_2D, 0, r.x, r.y, r.w, r.h, gl.RGBA, gl.UNSIGNED_BYTE, r.rgba);
         uploaded = true;
       }
@@ -340,6 +351,7 @@ export class DesktopCanvasRenderer {
     if (this.gl && this.texture) {
       if (!this.width || !this.height) this.resize(this.canvas.width, this.canvas.height);
       if (!this.width || !this.height) return;
+      if (x < 0 || y < 0 || x + image.width > this.width || y + image.height > this.height) return;
       const gl = this.gl;
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.texture);
@@ -449,6 +461,7 @@ export class DesktopCanvasRenderer {
           return;
         }
       }
+      if (x < 0 || y < 0 || x + w > this.width || y + h > this.height) return;
       const gl = this.gl;
       if (!this.framebuffer) {
         this.framebuffer = gl.createFramebuffer();
@@ -797,9 +810,13 @@ export function orderedFrames(
       bytes -= head.data.byteLength;
       paint(head.data, head.draw);
     }
-    for (const entry of queue.slice(0, 4)) {
-      if (running >= 4) break;
-      if (entry.started || entry.data[0] !== 8) continue;
+    // Decoded frames waiting their turn count toward the memory limit too.
+    let slots = 4;
+    for (const entry of queue) {
+      if (!slots || running >= 4) break;
+      if (entry.data[0] !== 8) continue;
+      slots--;
+      if (entry.started) continue;
       entry.started = true;
       running++;
       void decode(entry);

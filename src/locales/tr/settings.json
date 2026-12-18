@@ -15,7 +15,7 @@
   "settings.fontSize": "Yazı boyutu",
   "settings.fontSizeHelp": "{min}–{max} piksel",
   "settings.scrollback": "Geri kaydırma",
-  "settings.scrollbackHelp": "{min}–{max} satır",
+  "settings.scrollbackHelp": "{min}–{max} satır. Daha düşük değer alandan çıkınca uygulanır ve açık terminallerin geçmişini kısaltır.",
   "settings.cursorStyle": "İmleç biçimi",
   "settings.cursor.block": "Blok",
   "settings.cursor.bar": "Çizgi",

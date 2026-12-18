@@ -80,6 +80,36 @@ const tabButton = (title: string) => within(tabGroup(title)).getByRole("button",
 const tabTitles = () => screen.getAllByRole("group").map((g) => g.getAttribute("aria-label"));
 
 describe("TabBar — tabs", () => {
+  it("projeleri tek düğmede toplar ve son terminali bağlantıdan geri çağırır", async () => {
+    const { openLocalIn, cycleTab, hideProjectSpace } = await import("../lib/app.svelte");
+    openLocalIn(null, "/work/api");
+    openLocalIn(null, "/work/web");
+    const last = app.activeId;
+    render(TabBar);
+    await flush();
+    expect(tabTitles()).toEqual(["bash", "web-1", "SFTP: web-1", "Projects"]);
+    expect(tabGroup("Projects").querySelector("[data-tab-close]")).toBeNull();
+    await fireEvent.click(tabButton("web-1"));
+    await fireEvent.click(tabButton("Projects"));
+    expect(app.activeId).toBe(last);
+    expect(app.sidebarView).toBe("projects");
+    // Arrow keys reach the Projects tab and leave it again
+    await fireEvent.keyDown(tabButton("Projects"), { key: "ArrowRight" });
+    expect(app.activeId).toBe("t1");
+    await fireEvent.keyDown(tabButton("bash"), { key: "End" });
+    expect(app.activeId).toBe(last);
+    cycleTab(1);
+    expect(app.activeId).toBe("t1");
+    cycleTab(-1);
+    expect(app.activeId).toBe(last);
+    hideProjectSpace();
+    expect(app.tabs).toHaveLength(5);
+    expect(app.activeId).toBe("t3");
+    app.tabs[3].projectSpace = false;
+    await flush();
+    expect(tabTitles()).toEqual(["bash", "web-1", "SFTP: web-1", "api", "Projects"]);
+  });
+
   it("renders tabs in app.order order; the active tab has aria-current=page", () => {
     app.order = ["t3", "t1", "t2"];
     app.activeId = "t2";
@@ -374,6 +404,23 @@ describe("TabBar — tab menu", () => {
     await flush();
     const active = app.tabs.find((tab) => tab.id === app.activeId);
     expect(active).toMatchObject({ kind: "local", title: "Yerel iş", renamed: true, color: "blue" });
+  });
+
+  it("toplu kapatma onayı sırasında açılan sekmeyi korur", async () => {
+    app.tabs[0].panes[0].agent = { app: "codex", state: "working", source: "osc7501", since: 1 };
+    ipc = mockApi({
+      "plugin:dialog|message": () => {
+        app.tabs.push(tab({ id: "new", kind: "local", title: "Yeni" }));
+        app.order.push("new");
+        return "Yes";
+      },
+    });
+    render(TabBar);
+    await fireEvent.contextMenu(tabButton("web-1"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
+    await flush();
+    expect(ipc.called("plugin:dialog|message")).toBe(true);
+    expect(app.order).toEqual(["new"]);
   });
 
   it("context menu: close items depend on position and work", async () => {

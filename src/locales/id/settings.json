@@ -15,7 +15,7 @@
   "settings.fontSize": "Ukuran font",
   "settings.fontSizeHelp": "{min}–{max} piksel",
   "settings.scrollback": "Scrollback",
-  "settings.scrollbackHelp": "{min}–{max} baris",
+  "settings.scrollbackHelp": "{min}–{max} baris. Nilai yang lebih kecil berlaku saat keluar dari kolom dan memangkas riwayat terminal yang terbuka.",
   "settings.cursorStyle": "Gaya kursor",
   "settings.cursor.block": "Blok",
   "settings.cursor.bar": "Garis vertikal",

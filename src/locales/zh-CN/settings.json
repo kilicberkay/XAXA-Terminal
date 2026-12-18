@@ -15,7 +15,7 @@
   "settings.fontSize": "字号",
   "settings.fontSizeHelp": "{min}–{max} 像素",
   "settings.scrollback": "回滚缓冲区",
-  "settings.scrollbackHelp": "{min}–{max} 行",
+  "settings.scrollbackHelp": "{min}–{max} 行。较小的值在离开输入框时生效，并会截断已打开终端的历史记录。",
   "settings.cursorStyle": "光标样式",
   "settings.cursor.block": "方块",
   "settings.cursor.bar": "竖线",

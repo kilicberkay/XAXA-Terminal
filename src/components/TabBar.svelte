@@ -3,12 +3,12 @@
   import {
     app,
     capacity,
-    closeAllTabs,
+    requestCloseUnpinned,
     closedTabCount,
+    inProjects,
+    tabStrip,
     COLOR_CLASS,
-    closeOtherTabs,
     closeTab,
-    closeTabsAfter,
     confirmCloseTabs,
     duplicateTab,
     focusedPane,
@@ -48,7 +48,20 @@
   /** Tabs that are connected while they exist: their green dot says nothing (and looked like an agent's "done") */
   const ALWAYS_UP = new Set<string>(["local", "serial", "telnet"]);
 
-  const ordered = $derived(app.order.map((id) => app.tabs.find((t) => t.id === id)).filter((t) => t !== undefined));
+  const ordered = $derived(tabStrip().tabs);
+  const projects = $derived(tabStrip().projects);
+  const projectCount = $derived(projects.reduce((n, tab) => n + tab.panes.length, 0));
+  function activate(tab: Tab): void {
+    app.activeId = tab.id;
+    if (inProjects(tab)) {
+      app.sidebarView = "projects";
+      app.sidebarOpen = true;
+    }
+  }
+  const orderIndex = (index: number) => {
+    const tab = ordered[index];
+    return tab ? app.order.indexOf(inProjects(tab) ? projects[0].id : tab.id) : -1;
+  };
   const DRAG_THRESHOLD = 4;
   /** A tab dropped this far below the tab bar (or outside the window) moves to a new window */
   const DETACH_DISTANCE = 120;
@@ -137,7 +150,8 @@
       dragging = true;
     }
     const hit = tabIndexAt(e);
-    dropAt = hit < 0 ? -1 : tabDropIndex(press.from, hit);
+    const target = hit < 0 ? -1 : tabDropIndex(orderIndex(press.from), orderIndex(hit));
+    dropAt = target < 0 ? -1 : ordered.findIndex((_, i) => orderIndex(i) === target);
     detachAt = dropAt < 0 && detachesAt(e, press.from) ? { x: e.clientX, y: e.clientY } : null;
   }
 
@@ -152,34 +166,46 @@
     suppressClick = true;
     setTimeout(() => (suppressClick = false));
     if (hit < 0 && detachesAt(e, from)) void moveTabToWindow(ordered[from]);
-    else if (target >= 0 && target !== from) moveTab(from, target);
+    else if (target >= 0 && target !== from) moveTab(orderIndex(from), orderIndex(target));
+  }
+
+  /** Arrow keys, Home and End move between tabs, the Projects tab included */
+  function arrowKey(e: KeyboardEvent, i: number): void {
+    if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const delta = (e.key === "ArrowRight" ? 1 : -1) * (isRtl() ? -1 : 1);
+    const index = e.key === "Home" ? 0 : e.key === "End" ? ordered.length - 1 : (i + delta + ordered.length) % ordered.length;
+    const next = ordered[index];
+    if (next) {
+      activate(next);
+      strip?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(next.id)}"] button`)?.focus();
+    }
   }
 
   async function requestClose(tab: Tab): Promise<void> {
     if (await confirmCloseTabs([tab])) closeTab(tab.id);
   }
   // Bulk close leaves pinned tabs open
-  const othersOf = (tab: Tab) => app.tabs.filter((t) => t.id !== tab.id && !t.pinned);
+  const othersOf = (tab: Tab) => ordered.filter((t) => t.id !== tab.id && !t.pinned && !inProjects(t));
   function afterOf(tab: Tab): Tab[] {
     const ids = new Set(app.order.slice(app.order.indexOf(tab.id) + 1));
-    return app.tabs.filter((t) => ids.has(t.id) && !t.pinned);
+    return ordered.filter((t) => ids.has(t.id) && !t.pinned && !inProjects(t));
   }
-  async function requestCloseOthers(tab: Tab): Promise<void> {
-    if (await confirmCloseTabs(othersOf(tab))) closeOtherTabs(tab.id);
-  }
-  async function requestCloseAfter(tab: Tab): Promise<void> {
-    if (await confirmCloseTabs(afterOf(tab))) closeTabsAfter(tab.id);
-  }
-  async function requestCloseAll(): Promise<void> {
-    if (await confirmCloseTabs(app.tabs.filter((t) => !t.pinned))) closeAllTabs(true);
-  }
-
   function openMenu(tab: Tab, x: number, y: number, opener: HTMLElement): void {
     const items: MenuItem[] = [{ label: t("tabMenu.close"), icon: "x", run: () => void requestClose(tab) }];
-    if (othersOf(tab).length) items.push({ label: t("tabMenu.closeOthers"), icon: "x", run: () => void requestCloseOthers(tab) });
-    if (afterOf(tab).length) items.push({ label: t("tabMenu.closeAfter"), icon: "x", run: () => void requestCloseAfter(tab) });
-    if (app.order.length > 1 && app.tabs.some((t) => !t.pinned))
-      items.push({ label: t("tabMenu.closeAll"), icon: "x", run: () => void requestCloseAll() });
+    if (tab.kind === "local" && !tabWindow && !tab.pinned && tab.panes.some((pane) => pane.localCwd)) {
+      items.push({
+        label: t("sidebar.moveToProjectTab"), icon: "folder",
+        run: () => {
+          tab.projectSpace = true;
+          activate(tab);
+        },
+      });
+    }
+    if (othersOf(tab).length) items.push({ label: t("tabMenu.closeOthers"), icon: "x", run: () => void requestCloseUnpinned(othersOf(tab)) });
+    if (afterOf(tab).length) items.push({ label: t("tabMenu.closeAfter"), icon: "x", run: () => void requestCloseUnpinned(afterOf(tab)) });
+    if (ordered.length > 1 && ordered.some((t) => !t.pinned && !inProjects(t)))
+      items.push({ label: t("tabMenu.closeAll"), icon: "x", run: () => void requestCloseUnpinned(app.tabs) });
     items.push({ label: t("palette.reopenTab"), icon: "refresh", disabled: !closedTabCount(), run: reopenClosedTab });
     items.push({ label: t("tabMenu.rename"), icon: "pencil", sep: true, run: () => void startRename(tab) });
     items.push({ label: t(tab.pinned ? "tabMenu.unpin" : "tabMenu.pin"), icon: "pin", run: () => toggleTabPin(tab.id) });
@@ -264,10 +290,10 @@
       y: r.bottom,
       opener: el,
       items: ordered.map((tab) => ({
-        label: tabDisplayTitle(tab),
-        icon: tabKindIcon(tab.kind),
+        label: inProjects(tab) ? t("sidebar.projects") : tabDisplayTitle(tab),
+        icon: inProjects(tab) ? "folder" : tabKindIcon(tab.kind),
         checked: tab.id === app.activeId,
-        run: () => (app.activeId = tab.id),
+        run: () => activate(tab),
       })),
     };
   }
@@ -278,7 +304,10 @@
     if (!id) return;
     app.renameId = null;
     const tab = app.tabs.find((x) => x.id === id);
-    if (tab) void startRename(tab);
+    if (tab) {
+      if (inProjects(tab)) tab.projectSpace = false;
+      void startRename(tab);
+    }
   });
 
   // Scroll the active tab into view if it is in the overflow area (e.g. when switching with Ctrl+Tab)
@@ -329,6 +358,21 @@
   >
     {#each ordered as tab, i (tab.id)}
       {@const active = tab.id === app.activeId}
+      {#if inProjects(tab)}
+        <div role="group" aria-label={t("sidebar.projects")} data-tab={tab.id} data-tab-index={i}
+          class="relative flex min-w-32 shrink-0 border-e border-line {active ? 'bg-surface text-fg-strong' : 'text-subtle hover:bg-wash'}">
+          {#if active}<span class="absolute inset-x-0 top-0 h-0.5 bg-primary-500"></span>{/if}
+          <button type="button" class="flex items-center gap-2 px-4 text-sm focus-visible:-outline-offset-2"
+            aria-current={active ? "page" : undefined} onclick={() => activate(tab)} onkeydown={(e) => arrowKey(e, i)}>
+            <Icon name="folder" size={15} class={active ? "text-link" : "text-muted"} />
+            {t("sidebar.projects")}
+            <span class="rounded bg-wash-2 px-1.5 text-xs tabular-nums text-subtle">{projectCount}</span>
+            {#if projects.some((item) => item.panes.some((p) => p.agent?.state === "blocked"))}
+              <StatusDot state="blocked" />
+            {/if}
+          </button>
+        </div>
+      {:else}
       {@const st = tabStatus(tab)}
       {@const agentState = tabAgentState(tab)}
       {@const agent = agentState && agentState !== "idle" ? tab.panes.find((p) => p.agent?.state === agentState)?.agent : null}
@@ -397,16 +441,7 @@
               } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
                 e.preventDefault();
                 menuAtElement(tab, e.currentTarget);
-              } else if (["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) {
-                e.preventDefault();
-                const delta = (e.key === "ArrowRight" ? 1 : -1) * (isRtl() ? -1 : 1);
-                const index = e.key === "Home" ? 0 : e.key === "End" ? ordered.length - 1 : (i + delta + ordered.length) % ordered.length;
-                const next = ordered[index];
-                if (next) {
-                  app.activeId = next.id;
-                  strip?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(next.id)}"] button`)?.focus();
-                }
-              }
+              } else arrowKey(e, i);
             }}
             onmousedown={(e) => e.button === 1 && e.preventDefault()}
             onauxclick={(e) => e.button === 1 && void requestClose(tab)}
@@ -465,6 +500,7 @@
           <Icon name="x" size={14} />
         </button>
       </div>
+      {/if}
     {/each}
   </div>
   {#if overflow}

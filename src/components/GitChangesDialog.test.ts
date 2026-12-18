@@ -3,6 +3,7 @@ import { emit } from "@tauri-apps/api/event";
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GitChange, GitFileDiff } from "../lib/api";
+import { toasts } from "../lib/toast.svelte";
 import GitChangesDialog from "./GitChangesDialog.svelte";
 import { clearMocks, expectAccessibleNames, mockApi } from "./test-utils";
 
@@ -65,6 +66,22 @@ describe("GitChangesDialog", () => {
     ]);
     expect(rows[2].getAttribute("aria-current")).toBe("true");
     expectAccessibleNames(document.body);
+  });
+
+  it("Copy path copies the selected file's path and says so", async () => {
+    mockApi({
+      git_changed_files: () => ({ root: "/r", files: FILES, truncated: false }),
+      git_file_diff: (a) => DIFFS[a.file as string],
+    });
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    toasts.splice(0);
+    render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
+    await settle();
+    await fireEvent.click(screen.getByRole("button", { name: "Copy path" }));
+    await settle();
+    expect(writeText).toHaveBeenCalledWith("src/a.ts");
+    expect(toasts.map((t) => t.message)).toEqual(["Path copied"]);
   });
 
   it("an agent review lists only its files, against the commit it started from", async () => {

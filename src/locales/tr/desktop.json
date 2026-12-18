@@ -100,7 +100,7 @@
   "desktop.annotateScreenshot": "Ekran görüntüsünü işaretle",
   "desktop.annotateArrow": "Ok",
   "desktop.annotateRect": "Kutu",
-  "desktop.annotateBlur": "Bulanıklaştır",
+  "desktop.annotateBlur": "Gizle",
   "desktop.annotateUndo": "Geri al",
   "desktop.desktopWall": "Canlı masaüstü duvarı ({count})",
   "desktop.desktopWallTitle": "Açık Uzak Masaüstleri",

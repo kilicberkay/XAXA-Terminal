@@ -532,8 +532,9 @@ struct Pool {
     idle: StdMutex<Vec<(FtpSession, Instant)>>,
     /// One permit per session in use; `size` permits in all.
     slots: Semaphore,
-    /// MAX_TRANSFER_SESSIONS, or fewer once the server refused another login.
     size: AtomicUsize,
+    /// Serializes shrinking: concurrent refusals must not forget the last remaining permit too.
+    shrink: StdMutex<()>,
     /// Callers waiting for a place: extra sessions of a folder download give theirs back (see download_more).
     waiting: AtomicUsize,
 }
@@ -556,12 +557,35 @@ impl Drop for Waiting<'_> {
 
 impl Pool {
     fn new(size: usize) -> Self {
+        let size = size.max(1);
         Pool {
             idle: StdMutex::default(),
             slots: Semaphore::new(size),
             size: AtomicUsize::new(size),
+            shrink: StdMutex::default(),
             waiting: AtomicUsize::new(0),
         }
+    }
+
+    fn shrink_on_too_many(&self, permit: SemaphorePermit<'_>, mode: &DataMode) -> bool {
+        let _guard = self.shrink.lock().unwrap();
+        let has_idle = !self.idle.lock().unwrap().is_empty();
+        let cur_size = self.size.load(Ordering::Acquire);
+        let others = cur_size
+            .saturating_sub(self.slots.available_permits())
+            .saturating_sub(1);
+        if others == 0 && !has_idle {
+            return false;
+        }
+        let mut gone = self.slots.forget_permits(usize::MAX);
+        if cur_size.saturating_sub(gone) > 1 {
+            permit.forget();
+            gone += 1;
+        }
+        let new_size = cur_size.saturating_sub(gone).max(1);
+        self.size.store(new_size, Ordering::Release);
+        mode.server(|s| s.transfer_sessions = Some(new_size));
+        true
     }
 
     /// A session and its place in the pool: an idle one (checked with NOOP if it was idle a while), else a new login
@@ -602,20 +626,10 @@ impl Pool {
             }
             match ftp_step(stop, open()).await {
                 Ok(session) => return Ok(Some(Lease::new(self, permit, session))),
-                Err(e)
-                    if e.split('|').next() == Some(FTP_TOO_MANY)
-                        && (self.in_use() > 1 || !self.idle.lock().unwrap().is_empty()) =>
-                {
-                    // One refused login is enough to learn the limit: the free places go, and this one unless
-                    // it is needed to reach the idle session.
-                    let others = self.in_use() - 1;
-                    let mut gone = self.slots.forget_permits(usize::MAX);
-                    if others > 0 {
-                        permit.forget();
-                        gone += 1;
+                Err(e) if e.split('|').next() == Some(FTP_TOO_MANY) => {
+                    if !self.shrink_on_too_many(permit, mode) {
+                        return Err(e);
                     }
-                    let size = self.size.fetch_sub(gone, Ordering::Relaxed) - gone;
-                    mode.server(|s| s.transfer_sessions = Some(size));
                     if !wait {
                         return Ok(None);
                     }
@@ -623,10 +637,6 @@ impl Pool {
                 Err(e) => return Err(e),
             }
         }
-    }
-
-    fn in_use(&self) -> usize {
-        self.size.load(Ordering::Relaxed) - self.slots.available_permits()
     }
 }
 
@@ -2206,7 +2216,7 @@ async fn download_from<T: TokioTlsStream + Send>(
     let saved = find_part(
         &st,
         prog.id,
-        // Aynı hedef ve zaman damgası başka profildeki dosyanın kaynağını doğrulamaz.
+        // The same target and timestamp do not prove the part came from this source on another profile.
         false,
         |p| matches!(p, Part::Local { target, .. } if target == local_path),
     );
@@ -2532,6 +2542,24 @@ impl<'a> Files<'a> {
     fn fail(&self, error: String) {
         self.failed.lock().unwrap().get_or_insert(error);
     }
+
+    fn fail_extra(
+        &self,
+        lease: Lease<'_>,
+        file: &'a Item<std::path::PathBuf>,
+        error: String,
+        closed: bool,
+    ) {
+        if ends_session(&error) {
+            // A cancel can leave an unread reply on the control connection.
+            lease.discard();
+            if !closed {
+                self.queue.lock().unwrap().push_front(file);
+                return;
+            }
+        }
+        self.fail(error);
+    }
 }
 
 /// Downloads queued files on the main session until none are left.
@@ -2609,11 +2637,7 @@ async fn download_more(
         match result {
             Ok(()) => {}
             Err(e) if refused(&e) => files.skipped.lock().unwrap().push((f.remote.clone(), e)),
-            Err(e) if ends_session(&e) && !*closed.borrow() => {
-                files.queue.lock().unwrap().push_front(f);
-                return lease.discard();
-            }
-            Err(e) => return files.fail(e),
+            Err(e) => return files.fail_extra(lease, f, e, *closed.borrow()),
         }
     }
 }
@@ -5365,6 +5389,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancelled_extra_session_discards_dirty_lease() {
+        let (addr, _) = limited_server(1).await;
+        let (mode, stop) = (data_mode(false), watch::channel(false).0);
+        let params = test_params(addr, Protocol::Ftp, mode.clone());
+        let pool = Pool::new(1);
+        let lease = pool
+            .take(&stop, false, &mode, || open_session(&params))
+            .await
+            .unwrap()
+            .unwrap();
+        let file = Item {
+            remote: "/a".into(),
+            local: "a".into(),
+            name: "a".into(),
+            parent: 0,
+            size: 1,
+            mtime: None,
+        };
+        let files = Files {
+            queue: StdMutex::default(),
+            skipped: StdMutex::default(),
+            failed: StdMutex::default(),
+        };
+        files.fail_extra(lease, &file, FTP_CLOSED.into(), true);
+        assert_eq!(files.failed.lock().unwrap().as_deref(), Some(FTP_CLOSED));
+        assert!(files.queue.lock().unwrap().is_empty());
+        assert!(pool.idle.lock().unwrap().is_empty());
+        assert_eq!(pool.slots.available_permits(), 1);
+    }
+
+    #[tokio::test]
     async fn pool_learns_the_server_limit_and_waits_for_a_session() {
         let (addr, attempts) = limited_server(2).await;
         let (mode, stop) = (data_mode(false), watch::channel(false).0);
@@ -5403,6 +5458,111 @@ mod tests {
             .unwrap();
         assert!(e.starts_with("err.ftp.tooManyConnections|"), "{e}");
         assert_eq!(pool.size.load(Ordering::Relaxed), MAX_TRANSFER_SESSIONS);
+    }
+
+    #[tokio::test]
+    async fn concurrent_too_many_refusals_never_shrink_pool_to_zero() {
+        let (addr, _) = limited_server(0).await;
+        let (mode, stop) = (data_mode(false), watch::channel(false).0);
+        let params = test_params(addr, Protocol::Ftp, mode.clone());
+        let pool = Arc::new(Pool::new(MAX_TRANSFER_SESSIONS));
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+
+        let spawn_one = || {
+            let (pool, mode, stop, barrier) =
+                (pool.clone(), mode.clone(), stop.clone(), barrier.clone());
+            let params = FtpParams {
+                latin1: params.latin1,
+                host: params.host.clone(),
+                port: params.port,
+                protocol: params.protocol,
+                cert_pin: params.cert_pin.clone(),
+                username: params.username.clone(),
+                password: params.password.clone(),
+                mode: mode.clone(),
+            };
+            tokio::spawn(async move {
+                pool.take(&stop, true, &mode, || {
+                    let barrier = barrier.clone();
+                    let params = &params;
+                    async move {
+                        let _ =
+                            tokio::time::timeout(Duration::from_millis(50), barrier.wait()).await;
+                        open_session(params).await
+                    }
+                })
+                .await
+                .map(|_| ())
+            })
+        };
+
+        let (r1, r2) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(spawn_one(), spawn_one())
+        })
+        .await
+        .expect("concurrent FTP_TOO_MANY calls must not deadlock");
+        assert!(
+            r1.unwrap()
+                .unwrap_err()
+                .starts_with("err.ftp.tooManyConnections|")
+        );
+        assert!(
+            r2.unwrap()
+                .unwrap_err()
+                .starts_with("err.ftp.tooManyConnections|")
+        );
+        assert!(pool.size.load(Ordering::Acquire) >= 1);
+        assert_eq!(
+            pool.slots.available_permits(),
+            pool.size.load(Ordering::Acquire)
+        );
+        assert!(mode.server(|s| s.transfer_sessions).unwrap_or(1) >= 1);
+
+        let (addr, _) = limited_server(1).await;
+        let mode = data_mode(false);
+        let params = test_params(addr, Protocol::Ftp, mode.clone());
+        let pool = Pool::new(MAX_TRANSFER_SESSIONS);
+        let first = pool
+            .take(&stop, true, &mode, || open_session(&params))
+            .await
+            .unwrap()
+            .unwrap();
+        let w1 = pool.take(&stop, true, &mode, || open_session(&params));
+        let w2 = pool.take(&stop, true, &mode, || open_session(&params));
+        tokio::pin!(w1);
+        tokio::pin!(w2);
+        let _ = tokio::time::timeout(Duration::from_millis(150), async {
+            tokio::select! {
+                _ = &mut w1 => {}
+                _ = &mut w2 => {}
+            }
+        })
+        .await;
+        assert_eq!(pool.size.load(Ordering::Acquire), 1);
+        assert_eq!(mode.server(|s| s.transfer_sessions), Some(1));
+        drop(first);
+        let first_done = tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::select! {
+                r = &mut w1 => (1usize, r),
+                r = &mut w2 => (2usize, r),
+            }
+        })
+        .await
+        .expect("a waiter must receive the released session");
+        let got1 = first_done.1.unwrap().unwrap();
+        drop(got1);
+        let got2 = tokio::time::timeout(Duration::from_secs(2), async {
+            if first_done.0 == 1 {
+                (&mut w2).await
+            } else {
+                (&mut w1).await
+            }
+        })
+        .await
+        .expect("the second waiter must receive the released session")
+        .unwrap()
+        .unwrap();
+        drop(got2);
     }
 
     #[test]

@@ -1737,4 +1737,19 @@ describe("ProfileDialog — linked identity, group defaults, transfer limit", ()
     if (ok) expect((api.argsOf("profile_save")[0].profile as Record<string, unknown>).maxTransfers).toBe(expected);
     else expect(screen.getByText("Enter a whole number between 1 and 10.")).toBeTruthy();
   });
+
+  it("editing a profile with saved tunnels is not immediately dirty on open", async () => {
+    const onclose = vi.fn();
+    const withTunnel = prof({
+      id: "p-tun",
+      name: "DB Bastion",
+      tunnels: [{ kind: "local", bindHost: "127.0.0.1", bindPort: 5432, destHost: "127.0.0.1", destPort: 5432 }],
+    });
+    render(ProfileDialog, { profile: withTunnel, onclose });
+    await fireEvent.click(btn("Cancel"));
+    await tick();
+    expect(screen.queryByRole("button", { name: "Discard changes" })).toBeNull();
+    expect(dialogOpen()).toBe(false);
+    expect(onclose).toHaveBeenCalledOnce();
+  });
 });

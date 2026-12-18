@@ -5,5 +5,6 @@
   "externalEdit.openFailed": "No se pudo abrir en el editor externo: {error}",
   "externalEdit.stopFailed": "No se pudo detener: {error}",
   "externalEdit.blocked": "{name} cambió en el servidor. La subida automática se detuvo: sobrescribe la copia del servidor o deja de editar.",
-  "externalEdit.overwriteFailed": "No se pudo sobrescribir: {error}"
+  "externalEdit.overwriteFailed": "No se pudo sobrescribir: {error}",
+  "externalEdit.closed": "{name}: {error}. Lo que guardes en el editor externo ya no se sube; vuelve a abrir el archivo tras reconectar."
 }

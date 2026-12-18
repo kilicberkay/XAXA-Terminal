@@ -75,6 +75,17 @@ describe("GitChangesBadge", () => {
     expect(text(container)).toBe(`3 files +42 −7 ${label}`);
   });
 
+  it("conflicts are in the accessible label, not only in the hidden !n mark", async () => {
+    read.mockResolvedValue({ ...summary(), conflicts: 2 });
+    const { container } = render(GitChangesBadge, { root: "/r", distro: null });
+    folderHead("/r", null);
+    await settle();
+    const label = "Uncommitted changes — files: 3, lines added: 42, removed: 7 · Conflict: 2";
+    expect(container.querySelector("[title]")?.getAttribute("title")).toBe(label);
+    expect(container.querySelector(".sr-only")?.textContent).toBe(label);
+    expect(text(container)).toBe(`3 files +42 −7 !2 ${label}`);
+  });
+
   it("only untracked files: no line counts; clean: nothing", async () => {
     read.mockResolvedValue(summary({ files: 0, untracked: 1, insertions: 0, deletions: 0 }));
     const first = render(GitChangesBadge, { root: "/r", distro: null });

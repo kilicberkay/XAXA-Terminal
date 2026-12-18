@@ -326,12 +326,14 @@ fn read_and_validate_pub_key(path: &Path) -> CmdResult<String> {
 }
 
 /// Appends the key unless already present; a last line without a newline is terminated first so the key
-/// does not get glued onto it.
+/// does not get glued onto it. Runs inside `sh -c`: the login shell may be fish or csh, where `( … )` is not a
+/// subshell (fish refuses the whole line).
 fn copy_id_command(pub_line: &str) -> String {
     let quoted = shell_quote(pub_line);
-    format!(
+    let script = format!(
         "umask 077 && mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF {quoted} ~/.ssh/authorized_keys || (tail -c 1 ~/.ssh/authorized_keys | od -An -tx1 | grep -qE '[1-9a-f][0-9a-f]|0[0-9b-f]' && echo >> ~/.ssh/authorized_keys; printf '%s\\n' {quoted} >> ~/.ssh/authorized_keys))"
-    )
+    );
+    format!("sh -c {}", shell_quote(&script))
 }
 
 #[tauri::command]
@@ -578,25 +580,42 @@ mod tests {
     #[test]
     fn copy_id_command_keeps_existing_lines_intact() {
         let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyNotARealKey alice@example.com";
-        let run = |existing: Option<&str>| {
-            let home = tempfile::tempdir().unwrap();
-            let file = home.path().join(".ssh/authorized_keys");
-            if let Some(text) = existing {
-                fs::create_dir_all(file.parent().unwrap()).unwrap();
-                fs::write(&file, text).unwrap();
-            }
-            for _ in 0..2 {
-                let ok = std::process::Command::new("sh")
-                    .arg("-c")
-                    .arg(copy_id_command(key))
-                    .env("HOME", home.path())
-                    .env("LC_ALL", "C.UTF-8")
+        // The command goes to the user's login shell: fish (if installed here) must run it as well as sh.
+        let shells: Vec<&str> = ["sh", "fish"]
+            .into_iter()
+            .filter(|shell| {
+                std::process::Command::new(shell)
+                    .args(["-c", "true"])
                     .status()
-                    .unwrap()
-                    .success();
-                assert!(ok);
+                    .is_ok_and(|s| s.success())
+            })
+            .collect();
+        let run = |existing: Option<&str>| {
+            let mut results = shells.iter().map(|shell| {
+                let home = tempfile::tempdir().unwrap();
+                let file = home.path().join(".ssh/authorized_keys");
+                if let Some(text) = existing {
+                    fs::create_dir_all(file.parent().unwrap()).unwrap();
+                    fs::write(&file, text).unwrap();
+                }
+                for _ in 0..2 {
+                    let ok = std::process::Command::new(shell)
+                        .arg("-c")
+                        .arg(copy_id_command(key))
+                        .env("HOME", home.path())
+                        .env("LC_ALL", "C.UTF-8")
+                        .status()
+                        .unwrap()
+                        .success();
+                    assert!(ok, "{shell}");
+                }
+                fs::read_to_string(&file).unwrap()
+            });
+            let first = results.next().unwrap();
+            for other in results {
+                assert_eq!(other, first);
             }
-            fs::read_to_string(&file).unwrap()
+            first
         };
         assert_eq!(run(None), format!("{key}\n"));
         assert_eq!(run(Some("")), format!("{key}\n"));

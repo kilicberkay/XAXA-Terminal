@@ -111,6 +111,8 @@ describe("DesktopTab", () => {
   let ctxSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    // Toasts are module-wide: one left by an earlier test must not satisfy (or break) a toast assertion here
+    toasts.splice(0);
     app.tabs = [];
     app.order = [];
     app.activeId = null;
@@ -709,8 +711,8 @@ describe("DesktopTab", () => {
     await fireEvent.click(screen.getByRole("menuitem", { name: "Start video recording" }));
     await fireEvent.click(await screen.findByRole("button", { name: "Stop recording" }));
     await waitFor(() => expect(m.argsOf("rdp_record_stop")).toHaveLength(1));
+    await waitFor(() => expect(toasts.some((t) => t.message.includes("could not be finalized"))).toBe(true));
     expect(toasts.some((t) => t.message.startsWith("Recording saved"))).toBe(false);
-    expect(toasts.some((t) => t.message.includes("could not be finalized"))).toBe(true);
   });
 
   it("routes RDP pointer, wheel, keyboard scancodes, and Ctrl+Alt+Del to rdp_* IPC commands", async () => {
@@ -1163,6 +1165,32 @@ describe("DesktopTab", () => {
       await screen.findByText("2 monitors");
       return { m, tab, ...view };
     }
+
+    it("görünüm kapanınca uzak sürüklemeyi bırakır", async () => {
+      const m = mockApi({ vnc_pointer: () => undefined });
+      const { container, unmount } = render(DesktopTab, { tab: makeVncTab() });
+      await fireEvent.mouseDown(container.querySelector("canvas")!, { buttons: 1 });
+      unmount();
+      expect(m.argsOf("vnc_pointer").map((p) => p.buttons)).toEqual([1, 0]);
+    });
+
+    it("görünüm kapanınca görüntüyü açma denemesinin zamanlayıcısını temizler", async () => {
+      const m = mockApi({
+        rdp_set_output_visible: ({ visible }) => {
+          if (visible) throw "busy";
+        },
+      });
+      vi.useFakeTimers();
+      const { unmount } = render(DesktopTab, { tab: makeRdpTab() });
+      setActive("other-tab");
+      vi.advanceTimersByTime(3000);
+      setActive("rdp-tab-1");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(outputCalls(m)).toHaveLength(2);
+      unmount();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(0);
+    });
 
     it("tells the server to stop output 3 s after the tab is hidden and to resume once when shown", async () => {
       const m = mockApi();

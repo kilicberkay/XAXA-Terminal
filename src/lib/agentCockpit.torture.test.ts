@@ -1,11 +1,11 @@
 /**
- * Agent Cockpit & OSC 7501 Torture Tests:
+ * Agent status & OSC 7501 Torture Tests:
  * - 600+ rapid OSC 7501 payloads, URL-safe & unpadded base64, adversarial/huge/malformed inputs
  * - Nested child shell vs root `done` precedence, LRU record eviction, ancestor `app` inheritance
  * - Multi-agent concurrent transitions across panes, tabs, and projects
  * - Task-scoped `agentReview` baseline survival across repeated `working -> blocked -> working` loops
  * - In-flight async races, pane moves between tabs, unborn repo first commit, zero-net/binary/reverted edits
- * - `projects.svelte` worktree nesting, `gitState` propagation, busy change-summary re-runs, and `peek` stress
+ * - `projects.svelte` worktree nesting, `gitState` propagation and busy change-summary re-runs
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -48,7 +48,6 @@ import {
   type Pane,
   type Tab,
 } from "./app.svelte";
-import { extractTailLines, paneTailLines } from "./peek";
 import {
   folderHead,
   forceRefreshRepo,
@@ -304,7 +303,7 @@ describe("OSC 7501 parser & record state machine torture", () => {
   });
 });
 
-describe("Multi-agent cockpit concurrency, task-scoped review survival & pane moves", () => {
+describe("Multi-agent concurrency, task-scoped review survival & pane moves", () => {
   it("tracks concurrent multi-agent transitions across panes, tabs, and repos with accurate roll-ups and counts", async () => {
     mockApi({
       git_snapshot: ({ path }) => ({
@@ -692,7 +691,7 @@ describe("Multi-agent cockpit concurrency, task-scoped review survival & pane mo
   });
 });
 
-describe("Projects state machine, worktree nesting, change-summary races & peek stress", () => {
+describe("Projects state machine, worktree nesting, change-summary races", () => {
   it("nests linked worktrees under their parent repo, propagates gitState, handles busy change refreshes & .git removal", async () => {
     vi.useFakeTimers();
     const headMap: Record<string, GitHead | null> = {
@@ -811,27 +810,6 @@ describe("Projects state machine, worktree nesting, change-summary races & peek 
     expect(mixed.panes.map((p) => p.localCwd)).toEqual(["/proj/one", null]);
     expect(app.tabs).toHaveLength(2);
     expect(app.tabs[1].panes.map((p) => p.localCwd)).toEqual(["/proj/two"]);
-  });
-
-  it("strips dense CSI/OSC/BEL/ST ANSI sequences across 5000 terminal lines in extractTailLines & paneTailLines", () => {
-    const lines: string[] = [];
-    for (let i = 0; i < 5000; i++) {
-      const osc7 = `\x1b]7;file://host/repo\x07`;
-      const osc7501 = `\x1b]7501;state=working:app=claude-code\x1b\\`;
-      const csi = `\x1b[38;5;208mstep ${i}\x1b[0m   `;
-      lines.push(i % 7 === 0 ? "   \t  " : `${osc7}${osc7501}${csi}`);
-    }
-    const raw = lines.join("\r\n");
-    const tail = extractTailLines(raw, 20);
-    expect(tail).toHaveLength(20);
-    expect(tail.at(-1)).toBe("step 4999");
-    expect(tail.every((l) => !l.includes("\x1b") && !l.endsWith(" "))).toBe(true);
-
-    paneActions.set("peek-stress", {
-      ...dummyPaneActions(),
-      recentText: () => raw,
-    });
-    expect(paneTailLines("peek-stress", 5)).toEqual(tail.slice(-5));
   });
 
   it("rejects malformed OSC 7501 id=/state= pairs instead of retargeting root and keeps in-flight review baseline across pane move + source unmount", async () => {

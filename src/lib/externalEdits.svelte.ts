@@ -60,8 +60,14 @@ function keepVersion(e: ExternalEditEvent): void {
 function listen(): Promise<unknown> {
   listening ??= onExternalEdit((e) => {
     if (e.status === "closed") {
+      const gone = externalEdits.find((v) => v.editId === e.editId);
       markClosed(e.editId);
-      return remove(e.editId);
+      remove(e.editId);
+      // The backend ended it (connection lost): the editor stays open, but its saves no longer reach the server
+      if (gone && e.message !== null) {
+        toast(t("externalEdit.closed", { name: gone.name, error: errorText(e.message) }), "error");
+      }
+      return;
     }
     // A late watcher event of a closed or stopped edit must not bring it back
     if (recentlyClosed.has(e.editId)) return;

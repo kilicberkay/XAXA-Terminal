@@ -14,10 +14,76 @@ const MAX_CURSOR_DIMENSION = 128;
 const MAX_CURSOR_CACHE_SIZE = 32;
 
 const cursorCache = new Map<string, string>();
+const rawCursorCache = new Map<string, { bytes: Uint8Array; css: string }>();
+let scratchCanvas: HTMLCanvasElement | null = null;
+let scratchCtx: CanvasRenderingContext2D | null = null;
 
 /** Clears the internal cursor CSS cache (primarily for testing). */
 export function clearCursorCache(): void {
   cursorCache.clear();
+  rawCursorCache.clear();
+  scratchCanvas = null;
+  scratchCtx = null;
+}
+
+function clampHotspot(value: number, limit: number): number {
+  return Math.max(0, Math.min(limit - 1, Number.isFinite(value) ? Math.trunc(value) : 0));
+}
+
+function fnv1a32(bytes: Uint8Array): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; i++) {
+    hash ^= bytes[i];
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function renderRgbaToCssCursor(
+  width: number,
+  height: number,
+  hx: number,
+  hy: number,
+  bytes: Uint8Array,
+): string | null {
+  if (typeof document === "undefined") {
+    return null;
+  }
+
+  if (!scratchCanvas) {
+    scratchCanvas = document.createElement("canvas");
+    scratchCtx = scratchCanvas.getContext("2d");
+  }
+  const canvas = scratchCanvas;
+  const ctx = scratchCtx ?? canvas.getContext("2d");
+  if (!ctx) {
+    scratchCanvas = null;
+    scratchCtx = null;
+    return null;
+  }
+  scratchCtx = ctx;
+
+  canvas.width = width;
+  canvas.height = height;
+
+  const imageData = ctx.createImageData(width, height);
+  imageData.data.set(bytes);
+  ctx.putImageData(imageData, 0, 0);
+
+  const dataUrl = canvas.toDataURL("image/png");
+  if (!dataUrl) {
+    return null;
+  }
+
+  return `url(${dataUrl}) ${hx} ${hy}, auto`;
 }
 
 function decodeBase64ToBytes(b64: string): Uint8Array | null {
@@ -56,8 +122,8 @@ export function rgbaBase64ToCssCursor(
     return null;
   }
 
-  const hx = Math.max(0, Math.min(width - 1, Number.isFinite(hotspotX) ? Math.trunc(hotspotX) : 0));
-  const hy = Math.max(0, Math.min(height - 1, Number.isFinite(hotspotY) ? Math.trunc(hotspotY) : 0));
+  const hx = clampHotspot(hotspotX, width);
+  const hy = clampHotspot(hotspotY, height);
   const cacheKey = `${width}x${height}:${hx},${hy}:${rgbaBase64}`;
 
   const cached = cursorCache.get(cacheKey);
@@ -73,7 +139,7 @@ export function rgbaBase64ToCssCursor(
     return null;
   }
 
-  const css = rgbaToCssCursor(width, height, hx, hy, bytes);
+  const css = renderRgbaToCssCursor(width, height, hx, hy, bytes);
   if (!css) return null;
   if (cursorCache.size >= MAX_CURSOR_CACHE_SIZE) {
     const oldestKey = cursorCache.keys().next().value;
@@ -109,28 +175,35 @@ export function cursorEventToCss(ev: RdpCursorEvent): string {
 }
 
 export function rgbaToCssCursor(width: number, height: number, hx: number, hy: number, bytes: Uint8Array): string | null {
-  if (!width || !height || width > MAX_CURSOR_DIMENSION || height > MAX_CURSOR_DIMENSION ||
-      hx >= width || hy >= height || bytes.length !== width * height * 4) return null;
-  if (typeof document === "undefined") {
+  if (
+    !Number.isInteger(width) ||
+    !Number.isInteger(height) ||
+    width <= 0 ||
+    height <= 0 ||
+    width > MAX_CURSOR_DIMENSION ||
+    height > MAX_CURSOR_DIMENSION ||
+    bytes.length !== width * height * 4
+  ) {
     return null;
   }
 
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return null;
+  const clampedHx = clampHotspot(hx, width);
+  const clampedHy = clampHotspot(hy, height);
+  const cacheKey = `${width}x${height}:${clampedHx},${clampedHy}:${fnv1a32(bytes)}`;
+  const hit = rawCursorCache.get(cacheKey);
+  if (hit && bytesEqual(hit.bytes, bytes)) {
+    rawCursorCache.delete(cacheKey);
+    rawCursorCache.set(cacheKey, hit);
+    return hit.css;
   }
 
-  const imageData = ctx.createImageData(width, height);
-  imageData.data.set(bytes);
-  ctx.putImageData(imageData, 0, 0);
-
-  const dataUrl = canvas.toDataURL("image/png");
-  if (!dataUrl) {
-    return null;
+  const css = renderRgbaToCssCursor(width, height, clampedHx, clampedHy, bytes);
+  if (!css) return null;
+  rawCursorCache.delete(cacheKey);
+  if (rawCursorCache.size >= MAX_CURSOR_CACHE_SIZE) {
+    const oldest = rawCursorCache.keys().next().value;
+    if (oldest !== undefined) rawCursorCache.delete(oldest);
   }
-
-  return `url(${dataUrl}) ${hx} ${hy}, auto`;
+  rawCursorCache.set(cacheKey, { bytes: new Uint8Array(bytes), css });
+  return css;
 }

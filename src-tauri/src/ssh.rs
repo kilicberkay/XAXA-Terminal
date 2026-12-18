@@ -1431,8 +1431,9 @@ fn expand_proxy_token(
         }
         match chars.next() {
             Some('%') => out.push('%'),
+            // A leading '-' would reach the program as an option (`nc -e…`), as OpenSSH's valid_hostname/valid_ruser refuse.
             Some('h') => {
-                if !valid_host(host) {
+                if !valid_host(host) || host.starts_with('-') {
                     return Err("err.ssh.invalidHost".into());
                 }
                 out.push_str(host);
@@ -1445,6 +1446,7 @@ fn expand_proxy_token(
             }
             Some('r') => {
                 if username.is_empty()
+                    || username.starts_with('-')
                     || username
                         .chars()
                         .any(|ch| ch.is_whitespace() || ch.is_control())
@@ -4298,6 +4300,16 @@ mod tests {
         );
         assert_eq!(
             parse_proxy_command("nc %r@%h %p", "example.com", 22, "bad\x07user").unwrap_err(),
+            "err.ssh.usernameRequired"
+        );
+        // Option injection into the proxy program.
+        assert_eq!(
+            parse_proxy_command("nc %h %p", "-ecalc", 22, "root").unwrap_err(),
+            "err.ssh.invalidHost"
+        );
+        assert_eq!(
+            parse_proxy_command("ssh -l %r -W %h:%p bastion", "example.com", 22, "-oX=y")
+                .unwrap_err(),
             "err.ssh.usernameRequired"
         );
     }

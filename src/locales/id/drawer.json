@@ -9,17 +9,5 @@
   "drawer.disconnect": "Putuskan",
   "drawer.disconnectFor": "Putuskan {name}",
   "drawer.disconnectConfirm": "Putuskan",
-  "drawer.viewReleaseNotes": "Lihat catatan rilis",
-  "drawer.cockpitTitle": "Kokpit Agen",
-  "drawer.cockpitOpen": "Kokpit Agen",
-  "drawer.cockpitEmpty": "Tidak ada agen aktif",
-  "drawer.cockpitEmptyHint": "Jalankan Claude Code atau Codex di terminal untuk melihat agen di sini.",
-  "drawer.cockpitNoMatch": "Tidak ada agen dalam status ini",
-  "drawer.cockpitPeek": "Intip keluaran",
-  "drawer.cockpitHint": "j/k navigasi · Spasi intip · Enter buka · Esc tutup",
-  "drawer.peekTitle": "Pratinjau: {name}",
-  "drawer.peekClose": "Tutup pratinjau",
-  "drawer.peekEmpty": "Belum ada keluaran terminal",
-  "drawer.peekHint": "Spasi / Esc tutup · Enter buka",
-  "drawer.peekJump": "Buka terminal"
+  "drawer.viewReleaseNotes": "Lihat catatan rilis"
 }

@@ -244,6 +244,22 @@ describe("SettingsDialog", () => {
     expect(settings.fontSize).toBe(18);
   });
 
+  it("scrollback is not lowered while typing (each keystroke would trim open terminals' history)", async () => {
+    render(SettingsDialog);
+    await openCat("Terminal");
+    const field = num("Scrollback");
+    for (const value of ["5", "50", "500", "5000"]) {
+      await fireEvent.input(field, { target: { value } });
+      expect(settings.scrollback).toBe(10000);
+    }
+    await fireEvent.input(field, { target: { value: "50000" } });
+    expect(settings.scrollback).toBe(50000);
+    await fireEvent.input(field, { target: { value: "2000" } });
+    expect(settings.scrollback).toBe(50000);
+    await fireEvent.change(field, { target: { value: "2000" } });
+    expect(settings.scrollback).toBe(2000);
+  });
+
   it("the auto-lock select shows the setting and writes it as a number", async () => {
     settings.autoLockMinutes = 5;
     render(SettingsDialog);

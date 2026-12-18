@@ -9,7 +9,7 @@
 <script lang="ts">
   import { isTauri } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { agentReview, clearAgentReview, concurrentAgentsInRepo } from "../lib/agentReview.svelte";
   import type { AgentState, PaneAgent } from "../lib/agentStatus";
   import { agentName as appName, countAgents, rollUp } from "../lib/agentStatus";
@@ -27,6 +27,8 @@
     focusNextAgent,
     focusOtherWaitingWindow,
     isLocalPane,
+    inProjects,
+    detachProjectPane,
     isPaneMuted,
     jumpToPane,
     movablePane,
@@ -46,7 +48,6 @@
     type Tab,
   } from "../lib/app.svelte";
   import { fold } from "../lib/fold";
-  import { openDrawer } from "../lib/drawer.svelte";
   import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
   import { openLocalPort, panePorts, projectPorts, setPortTermIds } from "../lib/ports.svelte";
   import {
@@ -84,7 +85,6 @@
   import { getRecipe } from "../lib/projectRecipes.svelte";
   import { keyHint, keyLabel, settings, shortcut } from "../lib/settings.svelte";
   import { copyText, errorText, toast } from "../lib/toast.svelte";
-  import AgentPeek from "./AgentPeek.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import DragChip from "./DragChip.svelte";
   import GitChangesBadge from "./GitChangesBadge.svelte";
@@ -114,7 +114,6 @@
   let statusFilter = $state<"working" | "blocked" | "error" | "done" | null>(null);
   let collapsed = $state<Record<string, true>>(loadCollapsed());
   let menu = $state<{ x: number; y: number; items: MenuItem[]; trigger: HTMLElement | null } | null>(null);
-  let peek = $state<{ tab: Tab; pane: Pane; anchor: DOMRect | null; trigger: HTMLElement | null } | null>(null);
   let root = $state<HTMLElement>();
   // The filtered list: the unfiltered Waiting for you rows above it also have data-row
   let nav = $state<HTMLElement>();
@@ -164,19 +163,6 @@
     setPortTermIds(tabs.flatMap((tab) => tab.panes.filter((p) => isLocalPane(tab, p) && p.termId && !p.exited).map((p) => p.termId!)));
   });
 
-  function togglePeek(tab: Tab, pane: Pane, trigger: HTMLElement | null): void {
-    if (peek?.pane.id === pane.id) {
-      closePeek();
-      return;
-    }
-    peek = { tab, pane, anchor: trigger?.getBoundingClientRect() ?? null, trigger };
-  }
-
-  function closePeek(): void {
-    const trigger = peek?.trigger ?? null;
-    peek = null;
-    if (trigger?.isConnected) trigger.focus();
-  }
   // Longest waiting first
   const waiting = $derived(
     tabs
@@ -324,10 +310,12 @@
     const pinned = idx >= 0;
     const recipe = getRecipe(entry.path, distro);
     const shell = entry.shell ?? (distro ? `wsl:${distro}` : null);
+    // Like a click on the row: a shell of the path's namespace when the default one switched between Windows and WSL
+    const startIn = (command: string) => openTerminalIn(undefined, resolveProjectShell(entry), entry.path, { command });
     return [
       { label: t("sidebar.openTerminalHere"), icon: "terminal", run: () => openInactiveProject(entry) },
-      { label: t("sidebar.startClaude"), icon: "zap", run: () => openTerminalIn(undefined, shell, entry.path, { command: "claude" }) },
-      { label: t("sidebar.startCodex"), icon: "zap", run: () => openTerminalIn(undefined, shell, entry.path, { command: "codex" }) },
+      { label: t("sidebar.startClaude"), icon: "zap", run: () => startIn("claude") },
+      { label: t("sidebar.startCodex"), icon: "zap", run: () => startIn("codex") },
       ...(recipe
         ? [{ label: t("sidebar.restoreRecipe"), icon: "play", sep: true, run: () => requestRestoreRecipe(recipe) } satisfies MenuItem]
         : []),
@@ -371,15 +359,23 @@
     writeStore(COLLAPSED_KEY, JSON.stringify(Object.keys(collapsed).filter((k) => !k.startsWith("tab:")).slice(-200)));
   }
 
+  function selectProject(g: Project, tab: Tab, pane: Pane, zoom: boolean): void {
+    if (g.cwd && tab.kind === "local" && tab.projectSpace === undefined && !tab.pinned) {
+      tab.projectSpace = true;
+    }
+    jumpToPane(tab, pane, zoom);
+  }
+
   /** The project's tab with all its terminals side by side: its own tab, else the first row's; its focused pane if it is the project's */
   function show(g: Project): void {
     const all = whole(g);
-    const tab = projectTab(all) ?? g.rows[0].tab;
+    const current = activeTab();
+    const tab = current && all.rows.some((r) => r.tab === current) && inProjects(current)
+      ? current : projectTab(all) ?? g.rows[0].tab;
     const rows = all.rows.filter((r) => r.tab === tab);
-    jumpToPane(tab, (rows.find((r) => r.pane.id === tab.focusedPane) ?? rows[0]).pane, false);
+    selectProject(g, tab, (rows.find((r) => r.pane.id === tab.focusedPane) ?? rows[0]).pane, false);
   }
 
-  /** A new terminal in the project's folder, in its own tab (else a new tab) or next to a pane it was dropped on */
   const newTerminal = (g: Project, o: { tab?: Tab; at?: PaneDrop; command?: string } = {}): void =>
     openTerminalIn(o.tab ?? projectTab(whole(g)), g.shell ?? null, g.cwd!, o);
 
@@ -409,8 +405,8 @@
     return [
       ...(n.working ? [t("sidebar.agentsWorking", { count: n.working })] : []),
       ...(n.blocked ? [t("sidebar.agentsWaiting", { count: n.blocked })] : []),
-      ...(n.error ? [`${n.error} ${t("status.agent.error").toLowerCase()}`] : []),
-      ...(n.done ? [`${n.done} ${t("status.agent.done").toLowerCase()}`] : []),
+      ...(n.error ? [t("status.agentsError", { count: n.error })] : []),
+      ...(n.done ? [t("status.agentsDone", { count: n.done })] : []),
     ].join(" · ");
   }
 
@@ -442,7 +438,7 @@
       ...(g.cwd
         ? [
             { label: t("sidebar.newTerminalIn", { name: g.name }), icon: "plus", hint: keyLabel(NEW_TERMINAL_KEY), run: () => newTerminal(g) } satisfies MenuItem,
-            { label: t("sidebar.newTabHere"), icon: "terminal", run: () => openLocalIn(g.shell ?? null, g.cwd!) } satisfies MenuItem,
+            { label: t("sidebar.newTabHere"), icon: "terminal", run: () => openLocalIn(g.shell ?? null, g.cwd!, false) } satisfies MenuItem,
             { label: t("sidebar.startClaude"), icon: "zap", run: () => newTerminal(g, { command: "claude" }) } satisfies MenuItem,
             { label: t("sidebar.startCodex"), icon: "zap", run: () => newTerminal(g, { command: "codex" }) } satisfies MenuItem,
           ]
@@ -522,7 +518,6 @@
     return [
       { label: t("sidebar.show"), icon: "eye", run: () => jumpToPane(tab, pane) },
       { label: t("sidebar.showOnly"), icon: "maximize", run: () => jumpToPane(tab, pane, true) },
-      { label: t("sidebar.peekOutput"), icon: "terminal", run: () => togglePeek(tab, pane, null) },
       ...(pane.exited
         ? [{ label: t("sidebar.restartPane"), icon: "refresh", run: () => restartPane(tab, pane) } satisfies MenuItem]
         : []),
@@ -548,6 +543,9 @@
               })),
             } satisfies MenuItem,
           ]
+        : []),
+      ...(inProjects(tab) && tab.panes.length === 1
+        ? [{ label: t("sidebar.moveToNewTab"), icon: "external-link", run: () => void detachProjectPane(tab, pane) } satisfies MenuItem]
         : []),
       ...(movable && tab.panes.length > 1
         ? [{ label: t("sidebar.moveToNewTab"), icon: "plus", run: () => void movePaneToTab(pane, tab, null) } satisfies MenuItem]
@@ -641,11 +639,6 @@
   }
 
   function rowKey(e: KeyboardEvent & { currentTarget: HTMLElement }, g: Project, tab: Tab, pane: Pane): void {
-    if (e.key === " ") {
-      e.preventDefault();
-      togglePeek(tab, pane, e.currentTarget);
-      return;
-    }
     if (moveFocus(e)) return;
     if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
       e.preventDefault();
@@ -715,16 +708,17 @@
       const g = byKey.get(header.dataset.header ?? "");
       return src.kind === "pane" && g?.cwd && g.key !== src.g.key ? { kind: "project", g } : null;
     }
-    if (el?.closest("[data-tab-bar]")) return src.kind === "new" || src.tab.panes.length > 1 ? { kind: "tabs" } : null;
+    if (el?.closest("[data-tab-bar]")) return src.kind === "new" || src.tab.panes.length > 1 || inProjects(src.tab) ? { kind: "tabs" } : null;
     return null;
   }
 
   function dropOn(src: DragSource, d: Drop): void {
     if (src.kind === "new") {
       if (d.kind === "pane") newTerminal(src.g, { tab: d.tab, at: d.at });
-      else if (d.kind === "tabs") openLocalIn(src.g.shell ?? null, src.g.cwd!);
+      else if (d.kind === "tabs") openLocalIn(src.g.shell ?? null, src.g.cwd!, false);
       return;
     }
+    if (d.kind === "tabs" && inProjects(src.tab)) return void detachProjectPane(src.tab, src.pane);
     const to = d.kind === "pane" ? d.tab : d.kind === "project" ? (projectTab(whole(d.g)) ?? null) : null;
     void movePaneToTab(src.pane, src.tab, to, d.kind === "pane" ? d.at : undefined);
   }
@@ -788,9 +782,10 @@
 />
 
 {#snippet group(g: Project)}
+  {@const inSpace = g.rows.some((r) => inProjects(r.tab))}
   {@const agents = g.rows.filter((r) => r.pane.agent)}
   <!-- Every terminal has a row: a group unfolds when it has an agent, a resumable agent, or more than one pane -->
-  {@const expandable = agents.length > 0 || g.rows.length > 1 || g.rows.some((r) => !!r.pane.resumeAgent)}
+  {@const expandable = inSpace || agents.length > 0 || g.rows.length > 1 || g.rows.some((r) => !!r.pane.resumeAgent)}
   {@const expanded = expandable && (hasFilter || !collapsed[g.key])}
   {@const rolled = !expanded || agents.length > 1 ? rollUp(g.rows.map((r) => r.pane.agent?.state)) : null}
   {@const names = agents.map(({ tab, pane }) => agentName(tab, pane))}
@@ -850,7 +845,7 @@
         {#if rolled && projColor}
           <span class="size-1.5 shrink-0 rounded-full {COLOR_CLASS[projColor]}" data-project-color={projColor} aria-hidden="true"></span>
         {/if}
-        <span class="min-w-[3.5rem] flex-1 truncate text-[13px] font-medium text-fg">
+        <span class="min-w-[3.5rem] flex-1 truncate text-[13px] font-semibold text-fg">
           {#if g.parent}<span class="font-normal text-muted">{g.parent}/</span>{/if}{g.name}{#if tabNumber.has(g.key)}<span class="font-normal text-muted">{` #${tabNumber.get(g.key)}`}</span>{/if}
         </span>
         {#if muted}
@@ -881,7 +876,7 @@
       </button>
       {#if g.cwd}
         <div
-          class="pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))] pe-0.5 ps-4 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1rem),transparent)]"
+          class="flex shrink-0 items-center pe-0.5 opacity-80 group-focus-within:opacity-100 group-hover:opacity-100"
         >
           <!-- Dragged onto a pane, it opens the terminal there -->
           <button
@@ -923,13 +918,13 @@
       {/if}
     </div>
     {#if (g.branch || gPorts.length || concurrentCount > 1) && !narrow}
-      <div class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 pb-1 pe-1.5 ps-6 text-[11px] leading-4 text-muted">
+      <div class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 pb-0.5 pe-1.5 ps-6 text-[11px] leading-4 text-muted">
         {#if g.branch}
           {@const info = branchInfo(g)}
           <button
             type="button"
             dir="ltr"
-            class="flex max-w-full min-w-[min(100%,8.5rem)] flex-1 items-center gap-0.5 rounded px-0.5 text-start font-mono text-[11px] text-muted tabular-nums transition-colors hover:bg-wash-2 hover:text-fg focus-visible:-outline-offset-2"
+            class="flex max-w-full min-w-[min(100%,4rem)] flex-1 items-center gap-0.5 rounded px-0.5 text-start font-mono text-[11px] text-muted tabular-nums transition-colors hover:bg-wash-2 hover:text-fg focus-visible:-outline-offset-2"
             title={info.label}
             onclick={(e) => {
               e.stopPropagation();
@@ -982,6 +977,9 @@
           </span>
         {/if}
       </div>
+      {#if g.branch}
+        <hr class="ms-6 me-1.5 my-0.5 border-line" aria-hidden="true" />
+      {/if}
     {/if}
   </div>
   {#if mixed.length}
@@ -999,8 +997,8 @@
     </p>
   {/if}
   {#if expanded}
-    <ul class="mb-1">
-      {#each g.rows as row (row.pane.id)}
+    <ul class="relative mb-1 before:absolute before:inset-y-1 before:start-3 before:border-s before:border-line before:pointer-events-none">
+      {#each g.rows as row, rowIndex (row.pane.id)}
         {@const { tab, pane } = row}
         {@const agent = pane.agent}
         {@const review = agent ? agentReview(pane.id) : null}
@@ -1026,16 +1024,20 @@
               : null}
         {@const rowMuted = isPaneMuted(tab, pane)}
         {@const rowPorts = !narrow ? panePorts(pane.termId) : []}
-        <li class="group/row flex flex-col overflow-hidden rounded-md hover:bg-wash {app.activeId === tab.id && tab.focusedPane === pane.id ? 'bg-wash' : ''}">
+        {@const label = paneLabel(tab, pane)}
+        {@const rowLabel = inSpace && !pane.name ? label.replace(/#\d+$/, `#${rowIndex + 1}`) : label}
+        {@const selected = app.activeId === tab.id && tab.focusedPane === pane.id}
+        <li class="group/row relative flex flex-col overflow-hidden border-s-[3px] hover:bg-wash {selected ? 'border-primary-500 bg-wash' : 'border-transparent'}">
           <div class="relative flex items-center gap-1">
           <!-- A click shows only this terminal; dragged, it moves (shell running) to a pane, project or new tab -->
           <button
             type="button"
             class="relative flex min-w-0 flex-1 items-start gap-1.5 rounded-md py-0.5 pe-2 ps-6 text-start focus-visible:-outline-offset-2 {pane.exited ? 'opacity-60' : ''}"
-            title={paneLabel(tab, pane)}
+            title={rowLabel}
             data-row
+            aria-current={selected ? "true" : undefined}
             data-group={g.key}
-            onclick={() => !suppressClick && jumpToPane(tab, pane, true)}
+            onclick={() => !suppressClick && selectProject(g, tab, pane, true)}
             onkeydown={(e) => rowKey(e, g, tab, pane)}
             onpointerdown={(e) => movablePane(tab, pane) && startDrag(e, { kind: "pane", g, tab, pane })}
             oncontextmenu={(e) => {
@@ -1093,7 +1095,7 @@
               <span class="flex h-5 shrink-0 items-center text-muted" data-plain-row>
                 <Icon name="terminal" size={12} />
               </span>
-              <span class="min-w-0 flex-1 truncate text-[13px] leading-5 text-fg">{paneLabel(tab, pane)}</span>
+              <span class="min-w-0 flex-1 truncate text-[13px] leading-5 text-fg">{rowLabel}</span>
               {#if pane.exited}
                 <span class="shrink-0 text-[10px] text-muted" data-pane-exited>{t("sidebar.exited")}</span>
               {/if}
@@ -1105,18 +1107,6 @@
               {/if}
             {/if}
           </button>
-          {#if !narrow}
-            <button
-              type="button"
-              class="btn-icon pointer-events-none absolute inset-e-1 top-1/2 size-5 -translate-y-1/2 bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))] opacity-0 transition-opacity focus-visible:-outline-offset-2 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100"
-              title={t("sidebar.peekOutput")}
-              aria-label={t("sidebar.peekOutput")}
-              data-peek-row
-              onclick={(e) => togglePeek(tab, pane, e.currentTarget)}
-            >
-              <Icon name="eye" size={12} />
-            </button>
-          {/if}
           {#if !agent && pane.resumeAgent === "claude-code" && !narrow}
             <button
               type="button"
@@ -1354,14 +1344,7 @@
               title={pane.agent?.msg}
               data-row
               onclick={() => jumpToPane(tab, pane)}
-              onkeydown={(e) => {
-                if (e.key === " ") {
-                  e.preventDefault();
-                  togglePeek(tab, pane, e.currentTarget);
-                  return;
-                }
-                moveFocus(e);
-              }}
+              onkeydown={moveFocus}
             >
               <StatusDot state="blocked" kind={pane.agent?.kind} animate={false} />
               <span class="min-w-0 flex-1 truncate text-start">
@@ -1381,7 +1364,11 @@
         <button
           type="button"
           class="flex h-6 w-full items-center rounded-md px-1.5 text-start text-xs text-link hover:bg-wash hover:underline focus-visible:-outline-offset-2"
-          onclick={(e) => openDrawer("agents", e.currentTarget)}
+          onclick={() => {
+            filter = "";
+            statusFilter = "blocked";
+            void tick().then(() => nav?.querySelector<HTMLElement>("[data-row]")?.focus());
+          }}
         >
           {t("sidebar.waitingMore", { count: waiting.length - WAITING_MAX })}
         </button>
@@ -1404,7 +1391,7 @@
 
   <div class="min-h-0 flex-1 overflow-y-auto p-1.5 text-sm">
 
-    {#if !isEmptyState && !hasAgents}
+    {#if !isEmptyState && !hasAgents && !grouped.projects.length && !windowProjects.length && !hasFilter}
       <div class="mb-2 flex gap-2 px-1.5 py-1">
         <Icon name="activity" size={14} class="mt-0.5 shrink-0 text-muted" />
         <div class="min-w-0">
@@ -1557,20 +1544,6 @@
 
 <GitDialogs />
 <ProjectRecipeDialogs />
-
-{#if peek}
-  <AgentPeek
-    tab={peek.tab}
-    pane={peek.pane}
-    anchor={peek.anchor}
-    onclose={closePeek}
-    onjump={() => {
-      const target = peek;
-      peek = null;
-      if (target) jumpToPane(target.tab, target.pane, true);
-    }}
-  />
-{/if}
 
 {#if menu}
   <ContextMenu

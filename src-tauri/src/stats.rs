@@ -283,7 +283,7 @@ pub struct LocalStats {
 
 #[cfg(target_os = "linux")]
 fn shell_counters(stat: &str, status: &str) -> Option<(u64, u64)> {
-    // Süreç adında boşluk ve parantez bulunabilir. Son parantezden sonraki ilk alan 3.
+    // The process name may contain spaces and parentheses: the first field after the last ')' is field 3.
     let mut fields = stat.rsplit_once(')')?.1.split_ascii_whitespace();
     let user: u64 = fields.nth(11)?.parse().ok()?;
     let system: u64 = fields.next()?.parse().ok()?;
@@ -332,7 +332,7 @@ fn local_sample(pids: &[u32]) -> Option<LocalStats> {
         |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
     let mut kernel = FILETIME::default();
     let mut user = FILETIME::default();
-    // Çekirdek süresi boşta geçen zamanı da içerir.
+    // Kernel time includes idle time.
     unsafe { GetSystemTimes(None, Some(&mut kernel), Some(&mut user)) }.ok()?;
     let mut sample = LocalStats {
         cpu_ticks: 0,
@@ -343,7 +343,7 @@ fn local_sample(pids: &[u32]) -> Option<LocalStats> {
         let mut memory = PROCESS_MEMORY_COUNTERS::default();
         let mut created = FILETIME::default();
         let mut exited = FILETIME::default();
-        // Owned, hata yolları dahil işlem tanıtıcısını tek kez kapatır.
+        // Owned closes the process handle exactly once, error paths included.
         unsafe {
             let process = windows_core::Owned::new(
                 OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?,
@@ -367,7 +367,7 @@ fn local_sample(pids: &[u32]) -> Option<LocalStats> {
     unsafe extern "C" {
         fn mach_absolute_time() -> u64;
     }
-    // proc_taskinfo ve mach_absolute_time aynı zaman birimini kullanır.
+    // proc_taskinfo and mach_absolute_time use the same time unit.
     let cores = u64::try_from(unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }).ok()?;
     let mut sample = LocalStats {
         cpu_ticks: 0,
@@ -389,7 +389,7 @@ fn local_sample(pids: &[u32]) -> Option<LocalStats> {
         if bytes != size {
             return None;
         }
-        // Yalnızca tam olarak doldurulmuş yapıyı oku.
+        // Read the struct only when it was filled completely.
         let info = unsafe { info.assume_init() };
         sample.cpu_ticks += info.pti_total_user + info.pti_total_system;
         sample.rss += info.pti_resident_size;

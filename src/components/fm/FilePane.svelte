@@ -239,13 +239,23 @@
     });
   });
   const virtualized = $derived(view.length > VIRTUAL_THRESHOLD);
-  const winStart = $derived(virtualized ? Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN) : 0);
+  const maxScroll = $derived(virtualized ? Math.max(0, view.length * ROW_H - viewportH) : 0);
+  const clampedScroll = $derived(virtualized ? Math.min(scrollTop, maxScroll) : 0);
+  const winStart = $derived(virtualized ? Math.max(0, Math.floor(clampedScroll / ROW_H) - OVERSCAN) : 0);
   const winEnd = $derived(
-    virtualized ? Math.min(view.length, Math.ceil((scrollTop + viewportH) / ROW_H) + OVERSCAN) : view.length,
+    virtualized ? Math.min(view.length, Math.ceil((clampedScroll + viewportH) / ROW_H) + OVERSCAN) : view.length,
   );
   const rendered = $derived(virtualized ? view.slice(winStart, winEnd) : view);
   const padTop = $derived(virtualized ? winStart * ROW_H : 0);
   const padBottom = $derived(virtualized ? Math.max(0, (view.length - winEnd) * ROW_H) : 0);
+  $effect(() => {
+    if (!virtualized || !scrollEl || scrollTop <= maxScroll) return;
+    const limit = scrollEl.clientHeight ? scrollEl.scrollHeight - scrollEl.clientHeight : maxScroll;
+    if (scrollTop > limit) {
+      scrollTop = limit;
+      scrollEl.scrollTop = limit;
+    }
+  });
   const selection = $derived(view.filter((e) => selected.has(e.path)));
   const selectedSize = $derived(selection.reduce((sum, e) => sum + (e.kind !== "dir" ? e.size : 0), 0));
   const hasSelectedFile = $derived(selection.some((e) => e.kind !== "dir"));
@@ -418,6 +428,8 @@
         renaming = null;
         selected.clear();
         cursor = anchor = -1;
+        scrollTop = 0;
+        if (scrollEl) scrollEl.scrollTop = 0;
         if (!opts.mirrored) onnavigate?.(p);
       }
       if (opts.focus) {
@@ -660,15 +672,18 @@
   let extractBaseDir = "";
 
   async function compress(sel: FileEntry[]) {
-    const base = sel.length === 1 ? sel[0].name : (path.replace(/\/+$/, "").split("/").pop() || "archive");
-    const taken = new Set(entries.map((x) => x.name));
+    const dir = path;
+    const base = sel.length === 1 ? sel[0].name : (dir.replace(/\/+$/, "").split("/").pop() || "archive");
+    // tar replaces an existing file: names come from a fresh listing, the shown one may be stale
+    const listed = await list(dir).catch(() => entries);
+    const taken = new Set(listed.map((x) => x.name));
     let name = `${base}.tar.gz`;
     for (let i = 1; taken.has(name); i++) name = `${base}-${i}.tar.gz`; // do not overwrite an existing file
     const done = busyArchive(t("fm.compressing", { name }));
     try {
-      await api.sshRemoteArchive(connId, path, sel.map((x) => x.name), name);
+      await api.sshRemoteArchive(connId, dir, sel.map((x) => x.name), name);
       toast(t("fm.compressed", { name }), "success");
-      await navigate(path, { focus: name, quiet: true });
+      if (path === dir) await navigate(dir, { focus: name, quiet: true });
     } catch (err) {
       toast(errorText(err), "error");
     } finally {
@@ -1063,12 +1078,12 @@
     return null;
   }
 
-  function validateName(name: string, baseDir: string, current?: string): string | null {
+  function validateName(name: string, baseDir: string, current?: string, listed = entries): string | null {
     const error = invalidName(name, baseDir);
     if (error) return error;
     // Windows/macOS names are case-insensitive; the entry being renamed itself may change case
     const fold = (n: string) => (!remote && caseInsensitiveLocal(baseDir) ? n.toLowerCase() : n);
-    if (entries.some((e) => e.name !== current && fold(e.name) === fold(name))) return t("fm.nameExists");
+    if (listed.some((e) => e.name !== current && fold(e.name) === fold(name))) return t("fm.nameExists");
     return null;
   }
 
@@ -1181,8 +1196,11 @@
     if (name === r.entry.name) return;
     try {
       const to = joinPath(baseDir, name);
-      if (remote) await rfs.rename(r.entry.path, to, r.entry.kind === "dir");
-      else await api.fsRename(r.entry.path, to);
+      if (remote) {
+        // FTP/S3 renames replace an existing target: check a fresh listing, the shown one may be stale
+        if (validateName(name, baseDir, r.entry.name, await list(baseDir))) throw "err.fs.exists";
+        await rfs.rename(r.entry.path, to, r.entry.kind === "dir");
+      } else await api.fsRename(r.entry.path, to);
       if (!destroyed && path === baseDir) await navigate(baseDir, { focus: name });
     } catch (err) {
       if (destroyed) return;
@@ -1284,7 +1302,8 @@
     const fold = foldFor(dir);
     let existing: FileEntry[];
     try {
-      existing = dir === path ? entries : await list(dir);
+      // Even for the shown folder: a stale listing would let a server-side copy replace a file made since
+      existing = await list(dir);
     } catch (e) {
       if (!destroyed) toast(`${dir}: ${errorText(e)}`, "error");
       return;
@@ -1373,6 +1392,9 @@
         if (remote) await rfs.mkdir(targetPath);
         else await api.fsMkdir(targetPath);
       } else {
+        // The shown listing may be stale (a file made in the terminal since): writing "" over it would empty it
+        prompt.error = validateName(name, baseDir, undefined, await list(baseDir));
+        if (prompt.error) return;
         if (remote) await rfs.writeText(targetPath, "");
         else await api.fsWriteText(targetPath, "");
       }

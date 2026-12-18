@@ -45,7 +45,7 @@ vi.mock("../lib/app.svelte", async (orig) => ({
 import { flushSync } from "svelte";
 import { handleAgentStateChange, resetAgentReviews } from "../lib/agentReview.svelte";
 import type { AgentState, BlockedKind } from "../lib/agentStatus";
-import { app, notifyPaneReady, openLocalIn, otherWindows, paneActions, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
+import { app, notifyPaneReady, openLocalIn, otherWindows, setPaneTerm, type Pane, type Tab } from "../lib/app.svelte";
 import { OSC7_HOOK } from "../lib/shell";
 import { isRtl, loadLocale } from "../lib/i18n.svelte";
 import { resetPorts } from "../lib/ports.svelte";
@@ -55,6 +55,7 @@ import { resetProjectRecipes } from "../lib/projectRecipes.svelte";
 import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import Sidebar from "./Sidebar.svelte";
+import { resetRecordedRecent } from "./ProjectsView.svelte";
 
 let seq = 0;
 const pane = (o: Partial<Pane> = {}): Pane => ({
@@ -98,9 +99,9 @@ beforeEach(() => {
   resetHeads();
   resetProjectColors();
   resetProjectPins();
+  resetRecordedRecent(); // module-wide: a project recorded by an earlier test would not be recorded again
   resetProjectRecipes();
   resetPorts();
-  paneActions.clear();
   jumpToPane.mockClear();
   focusNextAgent.mockClear();
   focusOtherWaitingWindow.mockClear();
@@ -233,29 +234,23 @@ describe("Waiting for you", () => {
     within(waitingBox()).getByRole("button", { name: "+1 in other windows" });
   });
 
-  it("Space on a waiting agent row opens live peek without jumping, and Space again closes it", async () => {
-    const p = agent("blocked", "claude-code");
-    const t = tab("repo", [p]);
-    paneActions.set(p.id, {
-      clear: vi.fn(),
-      reset: vi.fn(),
-      jumpCommand: vi.fn(() => false),
-      copyLastOutput: vi.fn(),
-      hasCommands: vi.fn(() => false),
-      text: vi.fn(async () => ""),
-      reattach: vi.fn(async () => {}),
-      tailLines: () => ["Running build...", "Allow shell command? [y/n]"],
-    });
+  it("proje satırında önizleme ve bölme düğmeleri yok, tıklama terminale geçiyor", async () => {
+    const t = tab("proje", [agent("working", "codex"), pane({ termId: "t2" })]);
+    t.projectSpace = true;
     setTabs(t);
+    app.activeId = t.id;
     render(Sidebar);
-    const btn = within(waitingBox()).getByRole("button");
-    btn.focus();
-    await fireEvent.keyDown(btn, { key: " " });
-    expect(jumpToPane).not.toHaveBeenCalled();
-    expect(screen.getByRole("dialog", { name: "Peek: Claude Code" })).toBeTruthy();
-    expect(screen.getByText(/Allow shell command\? \[y\/n\]/)).toBeTruthy();
-    await fireEvent.keyDown(window, { key: " " });
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(tree().querySelector("[data-peek-row], [data-beside]")).toBeNull();
+    await fireEvent.click(tree().querySelector<HTMLElement>("[data-row]")!);
+    expect(jumpToPane).toHaveBeenCalledWith(app.tabs[0], app.tabs[0].panes[0], true);
+  });
+
+  it("daha fazla bekleyen ajanı proje listesinden gösterir", async () => {
+    setTabs(tab("repo", [agent("blocked"), agent("working"), agent("blocked"), agent("blocked"), agent("blocked")]));
+    render(Sidebar);
+    await fireEvent.click(within(waitingBox()).getByText("+1 more"));
+    expect(document.querySelector('[data-status-filter="blocked"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(tree().querySelectorAll("[data-row]")).toHaveLength(4);
   });
 
   it("displays listening localhost port chip on a project and opens http://localhost:<port> on click", async () => {
@@ -540,11 +535,13 @@ describe("Projects", () => {
       "app 1 1 pane main On branch main",
     ]);
     expect(headers[0].querySelector("[dir=ltr]")?.getAttribute("title")).toBe("On branch feature/login · 3 ahead, 19 behind upstream");
+    expect(headers.every((header) => header.lastElementChild?.tagName === "HR")).toBe(true);
     first.unmount();
     localStorage.setItem("xaxa.sidebarWidth", "200");
     render(Sidebar);
     await settle();
     expect(tree().textContent).not.toContain("feature/login");
+    expect(tree().querySelector("[data-project-header] hr")).toBeNull();
   });
 
   it("Other groups have no New tab item", async () => {
@@ -612,6 +609,15 @@ describe("Projects as workspaces", () => {
     return r;
   }
 
+  it("proje alanında boş ajan açıklamasını gizler ve tek terminal ekleme düğmesi gösterir", async () => {
+    const project = tab("app", [pane({ localCwd: "/w/app" })]);
+    project.projectSpace = true;
+    await show(project);
+    expect(screen.queryByText("No agents detected")).toBeNull();
+    expect(plus("app").hasAttribute("data-new-terminal")).toBe(true);
+    expect(tree().querySelectorAll("[data-row]")).toHaveLength(1);
+  });
+
   it("+ opens a terminal in the project's own tab (unzoomed, in its folder); with no tab of its own, a new tab", async () => {
     const own = tab("app", [pane({ localCwd: "/w/app" }), pane({ localCwd: "/w/app" })]);
     own.zoomed = own.panes[0].id;
@@ -619,7 +625,7 @@ describe("Projects as workspaces", () => {
     expectAccessibleNames(container);
     const button = plus("app");
     expect(button.classList.contains("btn-icon")).toBe(true);
-    // Hidden until the row is hovered or focused
+    // Fully visible when it has keyboard focus.
     expect(button.parentElement?.className).toContain("group-focus-within:opacity-100");
     await fireEvent.click(button);
     expect(app.tabs[0].panes).toHaveLength(3);
@@ -746,7 +752,7 @@ describe("Projects as workspaces", () => {
     await show(own, mixed);
     const row = (label: string) => within(tree()).getByRole("button", { name: label });
     await fireEvent.contextMenu(row("mixed #1"));
-    expect(menuItems()).toEqual(["Show", "Show only this", "Peek output", "Move to project tab", "Move to project", "Move to new tab", "Mute notifications"]);
+    expect(menuItems()).toEqual(["Show", "Show only this", "Move to project tab", "Move to project", "Move to new tab", "Mute notifications"]);
     await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Move to project tab" }));
     expect(movePaneToTab).toHaveBeenLastCalledWith(app.tabs[1].panes[0], app.tabs[1], app.tabs[0]);
     await fireEvent.keyDown(row("mixed #1"), { key: "ContextMenu" });
@@ -757,10 +763,10 @@ describe("Projects as workspaces", () => {
     expect(jumpToPane).toHaveBeenLastCalledWith(app.tabs[1], app.tabs[1].panes[0], true);
     // Its own tab's only pane can still go to another project; a pane whose shell is not open: nothing to move
     await fireEvent.contextMenu(row("own #1"));
-    expect(menuItems()).toEqual(["Show", "Show only this", "Peek output", "Move to project", "Mute notifications"]);
+    expect(menuItems()).toEqual(["Show", "Show only this", "Move to project", "Mute notifications"]);
     await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await fireEvent.contextMenu(row("mixed #3"));
-    expect(menuItems()).toEqual(["Show", "Show only this", "Peek output", "Mute notifications"]);
+    expect(menuItems()).toEqual(["Show", "Show only this", "Mute notifications"]);
   });
 
   it("Move to project: the keyboard's drag onto another project, into its own tab or a new tab", async () => {
@@ -833,19 +839,19 @@ describe("Projects as workspaces", () => {
   });
 
   it("a collapsed project counts its working and waiting agents; narrow, the counts are only read out", async () => {
-    const own = tab("own", [agent("working"), agent("working", "codex"), agent("blocked", "gemini"), agent("done", "aider")]);
+    const own = tab("own", [agent("working"), agent("working", "codex"), agent("blocked", "gemini"), agent("error"), agent("error"), agent("done", "aider")]);
     for (const p of own.panes) p.localCwd = "/w/app";
     const first = await show(own);
     const counts = () => header("app").querySelector("[data-agent-counts]");
     expect(counts()).toBeNull();
     await fireEvent.keyDown(header("app"), { key: "ArrowLeft" });
-    expect(counts()?.textContent).toBe("2 working · 1 waiting · 1 done");
+    expect(counts()?.textContent).toBe("2 working · 1 waiting · 2 errors · 1 done");
     expect(counts()?.classList.contains("sr-only")).toBe(false);
     expect(counts()?.classList.contains("truncate")).toBe(false);
     first.unmount();
     localStorage.setItem("xaxa.sidebarWidth", "200");
     await show(own);
-    expect(counts()?.textContent).toBe("2 working · 1 waiting · 1 done");
+    expect(counts()?.textContent).toBe("2 working · 1 waiting · 2 errors · 1 done");
     expect(counts()?.classList.contains("sr-only")).toBe(true);
   });
 
@@ -917,6 +923,24 @@ describe("Projects as workspaces", () => {
     openLocalIn("wsl:Ubuntu", "/home/user/app/");
     await settle();
     expect(missing()).toEqual([]);
+  });
+
+  it("Start Claude Code on a closed project uses a shell of its path, like opening the row", async () => {
+    const { pinProject } = await import("../lib/projectPins.svelte");
+    app.shells = [
+      { id: "wsl:Ubuntu", name: "Ubuntu", path: "wsl.exe", args: [] },
+      { id: "pwsh", name: "PowerShell", path: "pwsh.exe", args: [] },
+    ];
+    settings.defaultShell = "wsl:Ubuntu";
+    try {
+      pinProject({ path: "C:\\work\\app", name: "app" });
+      await show(tab("own", [pane({ localCwd: "/w/own" })]));
+      await fireEvent.contextMenu(tree().querySelector<HTMLElement>('[data-project-kind="pinned"]')!);
+      await fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Start Claude Code" }));
+      expect(app.tabs.at(-1)!.shell).toBe("pwsh");
+    } finally {
+      settings.defaultShell = "";
+    }
   });
 
   it("the zoomed pane's row stays highlighted", async () => {

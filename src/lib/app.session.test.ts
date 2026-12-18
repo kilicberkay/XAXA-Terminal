@@ -65,6 +65,32 @@ it("yalnız aynı kasanın onaylanan aktarımını yeni bağlantıda duraklatır
   expect(localStorage.getItem("xaxa.pending.vault1")).toBeNull();
 });
 
+// 2 items: the lock is seen after the loop; 3 items: at the top of the next loop turn
+it.each([2, 3])("a lock in the middle of restoring the transfer queue neither duplicates nor drops transfers after unlock (%i items)", async (n) => {
+  const queue = await import("./transfers.svelte");
+  a.io.handlers.vault_status = () => ({ id: "vault1", unlocked: true, exists: true });
+  a.io.handlers["plugin:dialog|message"] = () => "Yes";
+  let calls = 0;
+  a.io.handlers.ssh_connect = () => {
+    if (++calls === 2) {
+      a.vaultLocked();
+      return Promise.reject("err.vault.locked");
+    }
+    return { status: "connected", connId: `c${calls}` };
+  };
+  const item = (profile: string, from: string) => ({ profile, protocol: "sftp", direction: "download", from, to: `/local${from}` });
+  const ids = ["p", "q", "r"].slice(0, n);
+  const froms = ["/remote/a", "/remote/b", "/remote/c"].slice(0, n);
+  localStorage.setItem("xaxa.pending.vault1", JSON.stringify(ids.map((id, i) => item(id, froms[i]))));
+  await unlock(ids.map(prof));
+  await persist();
+  expect(a.app.vault).toBe("locked");
+  await unlock(ids.map(prof));
+  await persist();
+  expect(queue.transfers.map((t) => t.from).sort()).toEqual(froms);
+  expect(JSON.parse(localStorage.getItem("xaxa.pending.vault1")!).map((t: { from: string }) => t.from).sort()).toEqual(froms);
+});
+
 it("önceki çıktı oturum düzeni eşleşince kontrol karakterlerinden arındırılır", async () => {
   const layout = { tabs: [{ kind: "local", shell: null, panes: 1 }], active: 0 };
   localStorage.setItem(SESSION, JSON.stringify(layout));
@@ -115,6 +141,135 @@ describe("session record (xaxa.session)", () => {
     a.openLocal(null);
     a.flushSync();
     dispatchEvent(new Event("beforeunload"));
+    expect(saved().tabs).toHaveLength(1);
+  });
+
+  it("beforeunload, pagehide and hidden visibility flush fresh state even before effects run", async () => {
+    await unlock();
+    await persist();
+    a.openLocal(null);
+    dispatchEvent(new Event("beforeunload"));
+    expect(saved().tabs).toHaveLength(1);
+
+    a.openLocal(null);
+    dispatchEvent(new Event("pagehide"));
+    expect(saved().tabs).toHaveLength(2);
+
+    a.openLocal(null);
+    const vis = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    vis.mockRestore();
+    expect(saved().tabs).toHaveLength(3);
+  });
+
+  it("requestQuit probes final local CWD and flushes session in lockstep with saved scrollback", async () => {
+    await unlock();
+    await persist();
+    a.settings.restoreScrollback = true;
+    a.openLocal(null);
+    const pane = tab().panes[0];
+    a.setPaneTerm(pane, "t-local");
+    a.paneActions.set(pane.id, {
+      clear() {},
+      reset() {},
+      jumpCommand: () => false,
+      copyLastOutput() {},
+      hasCommands: () => false,
+      text: async () => "",
+      recentText: () => "saved output",
+      reattach: async () => {},
+    });
+    let writtenScrollback: string | null = null;
+    a.io.handlers.local_term_cwd = () => ({ "t-local": "/home/user/fresh-dir" });
+    a.io.handlers.scrollback_write = ({ text }) => {
+      writtenScrollback = (text as string | null) ?? null;
+    };
+    a.io.handlers.app_quit = () => null;
+    await a.requestQuit();
+    expect(saved().tabs[0].cwds).toEqual(["/home/user/fresh-dir"]);
+    expect(JSON.parse(writtenScrollback!).layout).toBe(localStorage.getItem(SESSION));
+    expect(JSON.parse(writtenScrollback!).output).toEqual([["saved output"]]);
+  });
+
+  it("a scrollback write that fails does not stop quitting; the session record is still written", async () => {
+    await unlock();
+    await persist();
+    a.settings.restoreScrollback = true;
+    a.openLocal(null);
+    a.io.handlers.scrollback_write = ({ text }) => (text ? Promise.reject("err.vault.write") : null);
+    a.io.handlers.app_quit = () => null;
+    await a.requestQuit();
+    expect(a.io.of("app_quit")).toHaveLength(1);
+    expect(saved().tabs).toHaveLength(1);
+  });
+
+  it("settleBeforeLock flushes the session record in lockstep with scrollback", async () => {
+    await unlock();
+    await persist();
+    a.settings.restoreScrollback = true;
+    a.openLocal(null);
+    a.setLocalCwd(tab().panes[0], "/home/user/locked-dir", null);
+    let writtenScrollback: string | null = null;
+    a.io.handlers.scrollback_write = ({ text }) => {
+      writtenScrollback = (text as string | null) ?? null;
+    };
+    await a.settleBeforeLock();
+    expect(saved().tabs[0].cwds).toEqual(["/home/user/locked-dir"]);
+    expect(JSON.parse(writtenScrollback!).layout).toBe(localStorage.getItem(SESSION));
+  });
+
+  it("sıfırlamadan önce başlayan okuma yeni kasaya eski sekmeyi ve çıktıyı taşımaz", async () => {
+    const layout = JSON.stringify({ tabs: [{ kind: "local", shell: null, panes: 1 }], active: 0 });
+    localStorage.setItem(SESSION, layout);
+    const read = deferred<string>();
+    a.settings.restoreScrollback = true;
+    a.io.handlers.scrollback_read = () => read.promise;
+    await unlock();
+    expect(a.io.of("scrollback_read")).toHaveLength(1);
+    a.io.handlers.vault_reset = () => null;
+    await a.resetVault();
+    await unlock();
+    read.resolve(JSON.stringify({ layout, output: [["eski çıktı"]] }));
+    await settle();
+    expect(a.app.tabs).toHaveLength(0);
+  });
+
+  it("proje görünümü ve odaklanan panel yeniden açılır", async () => {
+    await unlock();
+    a.openLocalIn(null, "/work/app");
+    a.splitPane(tab(), "row");
+    const focused = tab().panes[1];
+    tab().focusedPane = focused.id;
+    await persist();
+    const snapshot = saved();
+    expect(snapshot.tabs[0]).toMatchObject({ projectSpace: true, focused: 1 });
+    await disposeApp(a);
+    localStorage.setItem(SESSION, JSON.stringify(snapshot));
+    a = await loadApp();
+    await unlock();
+    expect(tab().projectSpace).toBe(true);
+    expect(tab().focusedPane).toBe(tab().panes[1].id);
+  });
+
+  it("resetVault clears xaxa.session, cancels pending saves, and resets restore state", async () => {
+    localStorage.setItem(SESSION, JSON.stringify({ tabs: [{ kind: "local", shell: null, panes: 1 }], active: 0 }));
+    a.settings.restoreScrollback = true;
+    a.io.handlers.scrollback_read = () =>
+      JSON.stringify({ layout: localStorage.getItem(SESSION), output: [["secret-output"]] });
+    await unlock();
+    const paneId = tab().panes[0].id;
+    a.openLocal(null);
+    a.flushSync();
+    a.io.handlers.vault_reset = () => null;
+    await a.resetVault();
+    expect(localStorage.getItem(SESSION)).toBeNull();
+    expect(a.takePreviousOutput(paneId)).toBeUndefined();
+    await persist(1000);
+    dispatchEvent(new Event("beforeunload"));
+    expect(localStorage.getItem(SESSION)).toBeNull();
+    await unlock();
+    a.openLocal(null);
+    await persist();
     expect(saved().tabs).toHaveLength(1);
   });
 
@@ -641,6 +796,85 @@ describe("restore", () => {
     expect(a.io.of("ssh_connect")).toHaveLength(1);
   });
 
+  it("kilit açıldığında yarım kalan SSH panellerini sekmeyi çoğaltmadan bağlar", async () => {
+    store([{
+      kind: "local", shell: null, panes: 3,
+      sources: [null, { kind: "ssh", profileId: "p1" }, { kind: "ssh", profileId: "p2" }],
+    }]);
+    a.io.handlers.ssh_connect = () => ({ status: "needSecret", kind: "password", hop: "target" });
+    await unlock([prof("p1"), prof("p2")]);
+    expect(a.prompt.current).toMatchObject({ type: "secret" });
+    const id = tab().id;
+    a.vaultLocked();
+    await settle();
+    a.io.handlers.ssh_connect = ({ req }) => ({ status: "connected", connId: (req as { profileId: string }).profileId });
+    await unlock([prof("p1"), prof("p2")]);
+    expect(a.app.tabs.map((t) => t.id)).toEqual([id]);
+    expect(tab().panes.map((p) => p.source?.kind)).toEqual([undefined, "ssh", "ssh"]);
+    expect(tab().panes.every((p) => !p.connecting)).toBe(true);
+  });
+
+  it("a vault lock cancelling an SSH prompt retries that tab on unlock and preserves the earlier active tab", async () => {
+    store(
+      [
+        { kind: "local", shell: null, panes: 1 },
+        { kind: "ssh", profileId: "p1", panes: 1 },
+        { kind: "forwards" },
+      ],
+      0,
+    );
+    a.io.handlers.ssh_connect = () => ({ status: "needSecret", kind: "password", hop: "target" });
+    await unlock([prof("p1")]);
+    expect(a.app.tabs.map((t) => t.kind)).toEqual(["local", "ssh"]);
+    const firstId = a.app.tabs[0].id;
+    expect(a.prompt.current).toMatchObject({ type: "secret" });
+
+    a.vaultLocked();
+    await settle();
+    expect(a.app.tabs.map((t) => t.kind)).toEqual(["local"]);
+
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    await unlock([prof("p1")]);
+    expect(a.app.tabs.map((t) => t.kind)).toEqual(["local", "ssh", "forwards"]);
+    expect(a.app.activeId).toBe(firstId);
+  });
+
+  it("a vault lock during the last tab's prompt does not wipe xaxa.session and retries on unlock", async () => {
+    store([{ kind: "ssh", profileId: "p1", panes: 1 }], 0);
+    a.io.handlers.ssh_connect = () => ({ status: "needSecret", kind: "password", hop: "target" });
+    await unlock([prof("p1")]);
+    a.vaultLocked();
+    await settle();
+    await persist(1000);
+    expect(saved().tabs).toHaveLength(1);
+
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    await unlock([prof("p1")]);
+    expect(a.app.tabs.map((t) => [t.kind, t.connId])).toEqual([["ssh", "c1"]]);
+  });
+
+  it("a vault lock while waiting for shells or scrollback does not toast or lose the session", async () => {
+    const shells = deferred<{ id: string; name: string; path: string; args: string[] }[]>();
+    a.io.handlers.local_shells = () => shells.promise;
+    void a.loadShells();
+    a.settings.restoreScrollback = true;
+    store([{ kind: "local", shell: null, panes: 1 }], 0);
+    a.io.handlers.scrollback_read = () => Promise.reject("err.vault.locked");
+
+    await unlock();
+    a.vaultLocked();
+    shells.resolve([]);
+    await settle();
+    await persist(1000);
+    expect(a.toasts).toEqual([]);
+    expect(saved().tabs).toHaveLength(1);
+    expect(a.app.tabs).toHaveLength(0);
+
+    a.io.handlers.scrollback_read = () => null;
+    await unlock();
+    expect(a.app.tabs).toHaveLength(1);
+  });
+
   it("restore waits for the shell list (default/WSL shell names don't resolve against an empty list)", async () => {
     const debian = { id: "wsl:Debian", name: "Debian", path: "wsl.exe", args: ["-d", "Debian"] };
     const d = deferred<(typeof debian)[]>();
@@ -681,6 +915,28 @@ describe("restore", () => {
     a.openLocal(null);
     await persist();
     expect(saved().tabs).toHaveLength(1);
+  });
+
+  it("profiles failing to load at unlock keep the record; the restore runs once a later load (Retry) works", async () => {
+    store([{ kind: "ssh", profileId: "p1", panes: 1 }, { kind: "local", shell: null, panes: 1 }], 0);
+    a.io.handlers.profiles_list = () => Promise.reject("busy");
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    await a.vaultOpened();
+    await settle();
+    expect(a.app.tabs).toEqual([]);
+    a.openLocal(null);
+    await persist(2000);
+    expect(saved().tabs.map((t: { kind: string }) => t.kind)).toEqual(["ssh", "local"]);
+    a.io.handlers.profiles_list = () => [prof("p1")];
+    await a.loadProfiles();
+    await settle();
+    expect(a.app.tabs.map((t) => t.kind)).toEqual(["local", "ssh", "local"]);
+    expect(a.app.activeId).toBe(tab(1).id);
+    await a.loadProfiles(); // only once
+    await settle();
+    expect(a.app.tabs).toHaveLength(3);
+    await persist();
+    expect(saved().tabs).toHaveLength(3);
   });
 
   it("an invalid active index is ignored", async () => {
@@ -759,7 +1015,7 @@ describe("automatic reconnect", () => {
     expect(attempts()).toBe(6);
   });
 
-  it("the connection-lost error goes away once a reconnect works, and stays when it fails", async () => {
+  it("yeniden bağlantıda bildirim hemen kalkar, başarısızlıkta sekme kapalı kalır ve bildirim zaman aşımına uğrar", async () => {
     const lost = () => a.toasts.filter((x) => x.kind === "error" && x.message.includes("connection lost"));
     const t = await connectedTab(() => ({ status: "connected", connId: "c2" }));
     a.handleSshClosed({ connId: "c1", reason: "EOF" });
@@ -769,13 +1025,17 @@ describe("automatic reconnect", () => {
     expect(t.connId).toBe("c2");
     expect(lost()).toHaveLength(0);
 
-    // Every attempt fails: the error stays
+    // Even after the toast goes, the lost connection shows in its terminal.
     a.io.handlers.ssh_connect = () => Promise.reject("network error");
     a.handleSshClosed({ connId: "c2", reason: "EOF" });
-    await vi.advanceTimersByTimeAsync(120_000);
+    await vi.advanceTimersByTimeAsync(7999);
+    expect(lost()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(lost()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(112_000);
     await settle();
     expect(t.reconnect).toBeNull();
-    expect(lost()).toHaveLength(1);
+    expect(a.tabStatus(t)).toBe("closed");
   });
 
   it("drops less than 3 s apart share one error toast; a reconnect that works takes its connection out", async () => {

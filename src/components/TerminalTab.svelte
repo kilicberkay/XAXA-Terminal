@@ -12,6 +12,8 @@
     enableCwdReport,
     focusedPane,
     hiddenPanes,
+    inProjects,
+    toggleZoom,
     launchInNewPane,
     openSearch,
     paneConnId,
@@ -287,10 +289,21 @@
     {/if}
     {#if project}
       <span class="min-w-0 flex-1 truncate px-1 font-mono text-xs text-muted" title="{focused?.localCwd} · {target}" dir="auto" data-pane-project>
-        {project.name}{#if branch}{" "}<Icon name="git-branch" size={11} class="me-0.5 inline align-[-1px]" />{branch}{/if}
+        {#if inProjects(tab)}
+          <Icon name="folder" size={13} class="me-1 inline align-[-2px] text-link" />
+          <span class="font-sans text-[13px] font-medium text-fg">{project.name}</span>
+          {#if focused?.name}<span class="mx-1">/</span>{focused.name}{/if}
+        {:else}{project.name}{/if}{#if branch}{" "}<Icon name="git-branch" size={11} class="me-0.5 inline align-[-1px]" />{branch}{/if}
       </span>
     {:else}
       <span class="min-w-0 flex-1 truncate px-1 font-mono text-xs text-muted" title={target} dir="auto">{target}</span>
+    {/if}
+    {#if inProjects(tab) && tab.panes.length > 1}
+      <button type="button" class="btn btn-ghost btn-xs" onclick={() => toggleZoom(tab)}
+        title={keyHint(t(tab.zoomed ? "terminal.restorePane" : "terminal.zoomPane"), shortcut("zoomPane"))}>
+        <Icon name={tab.zoomed ? "layout-grid" : "maximize"} size={13} />
+        {t(tab.zoomed ? "terminal.restorePane" : "sidebar.showOnly")}
+      </button>
     {/if}
     {#if kex && status === "connected"}
       {@const pq = postQuantumKex(kex)}

@@ -212,6 +212,25 @@ describe("DesktopCanvasRenderer", () => {
       expect(gl.texSubImage2D).toHaveBeenCalledOnce();
     });
 
+    it("skips out-of-bounds WebGL2 rect/batch/image uploads after a shrink resize", () => {
+      const gl = createMockWebGL2();
+      const { canvas } = createMockCanvas(gl);
+      const renderer = new DesktopCanvasRenderer(canvas);
+      renderer.resize(64, 64);
+
+      const px = new Uint8Array(16 * 16 * 4);
+      renderer.putRect(56, 0, 16, 16, px); // x + w = 72 > 64
+      renderer.putRect(-1, 0, 16, 16, px);
+      renderer.putImage(60, 0, { width: 16, height: 16 } as ImageBitmap);
+      expect(gl.texSubImage2D).not.toHaveBeenCalled();
+
+      renderer.putRects([
+        { x: 56, y: 0, w: 16, h: 16, rgba: px },
+        { x: 0, y: 0, w: 16, h: 16, rgba: px },
+      ]);
+      expect(gl.texSubImage2D).toHaveBeenCalledTimes(1);
+    });
+
     it("initializes WebGL2 with zero-copy swapchain, shaders, program, and texture", () => {
       const gl = createMockWebGL2();
       const { canvas, getContext } = createMockCanvas(gl);
@@ -656,6 +675,38 @@ describe("orderedFrames", () => {
     expect(f).toEqual({ op: 8, x: 1, y: 2, w: 3, h: 4, jpeg: Uint8Array.of(0xff, 0xd8) });
     expect(decodeVncFrame(Uint8Array.of(8, 1, 0, 2, 0, 3, 0, 4, 0))).toBeNull();
   });
+
+  it("prefetches up to 4 concurrent JPEG decodes across interleaved non-JPEG frames", async () => {
+    const started: number[] = [];
+    const resolvers: Array<() => void> = [];
+    const applied: string[] = [];
+    const receive = orderedFrames(
+      (d) => applied.push(`r${d[1]}`),
+      (d) => {
+        if (d[0] !== 8) return null;
+        started.push(d[1]);
+        return new Promise<() => void>((res) => resolvers.push(() => res(() => applied.push(`j${d[1]}`))));
+      },
+    );
+
+    receive(Uint8Array.of(8, 1));
+    receive(Uint8Array.of(1, 2));
+    receive(Uint8Array.of(1, 3));
+    receive(Uint8Array.of(1, 4));
+    receive(Uint8Array.of(8, 5));
+    receive(Uint8Array.of(8, 6));
+    receive(Uint8Array.of(8, 7));
+    receive(Uint8Array.of(8, 8));
+
+    expect(started).toEqual([1, 5, 6, 7]);
+    resolvers.splice(1).forEach((fn) => fn());
+    await Promise.resolve();
+    expect(started).toEqual([1, 5, 6, 7]);
+    resolvers.splice(0).forEach((fn) => fn());
+    await vi.waitFor(() => expect(started).toEqual([1, 5, 6, 7, 8]));
+    resolvers.splice(0).forEach((fn) => fn());
+    await vi.waitFor(() => expect(applied).toEqual(["j1", "r2", "r3", "r4", "j5", "j6", "j7", "j8"]));
+  });
 });
 
 describe("scaleForPixelRatio", () => {
@@ -732,6 +783,14 @@ describe("tekerlek birikimi", () => {
     expect(rdpWheelEvents(acc, ev(3, 0, 1), 1)).toEqual([[-120, 0]]); // 3 satır = 57 px: fare çentiği sayılır
     expect(rdpWheelEvents(acc, ev(-100), 3)).toEqual([[240, 0], [120, 0]]);
     expect(rdpWheelEvents(acc, ev(0, 100), 0.5)).toEqual([[0, 60]]);
+  });
+
+  it("caps one RDP wheel event at 8 notches so a flick cannot flood the server", () => {
+    const acc = new WheelAccumulator();
+    const out = rdpWheelEvents(acc, ev(1000, -1000, 2), 1);
+    expect(out.length).toBeLessThanOrEqual(4);
+    expect(out.reduce((sum, [vy]) => sum + vy, 0)).toBe(-960);
+    expect(out.reduce((sum, [, vx]) => sum + vx, 0)).toBe(-960);
   });
 
   it("VNC tam tık sayar ve yön değişince artığı atar", () => {

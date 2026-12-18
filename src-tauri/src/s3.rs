@@ -796,7 +796,7 @@ impl Drop for PendingUpload {
         }
         let conn = self.conn.clone();
         let (bucket, key, id) = (self.bucket.clone(), self.key.clone(), self.id.clone());
-        // İptalde aktarım geleceği düşer. Temizleme isteği ondan bağımsız tamamlanır.
+        // A cancel drops the transfer future; the cleanup request completes independently of it.
         tokio::spawn(async move {
             let _ = conn
                 .send_bytes(
@@ -934,23 +934,24 @@ impl S3Connection {
         body: Vec<u8>,
     ) -> CmdResult<reqwest::Response> {
         let hash = sha256_hex(&body);
+        // A large body on a slow link, a server-side copy or a multipart completion may take minutes before the
+        // reply; plain metadata calls must not.
+        let slow = body.len() > SMALL_BODY
+            || extra_headers.iter().any(|(k, _)| *k == "x-amz-copy-source")
+            || (method == Method::POST && query.iter().any(|(k, _)| *k == "uploadId"));
         let request = self
             .signed_request(method, bucket, key, query, extra_headers, &hash)?
             .body(body);
         for delay in [100, 200, 400] {
-            let response = request
-                .try_clone()
-                .ok_or("err.fs.invalidPath")?
-                .send()
-                .await
-                .map_err(net_err)?;
+            let response =
+                send_timed(request.try_clone().ok_or("err.fs.invalidPath")?, slow).await?;
             if !matches!(response.status().as_u16(), 429 | 503) {
                 return Ok(response);
             }
             drop(response);
             tokio::time::sleep(Duration::from_millis(delay)).await;
         }
-        request.send().await.map_err(net_err)
+        send_timed(request, slow).await
     }
 
     async fn send_stream(
@@ -1039,7 +1040,7 @@ impl S3Connection {
                     if !resp.status().is_success() {
                         return Err(format_http_error(
                             resp.status(),
-                            &resp.text().await.unwrap_or_default(),
+                            &read_listing(resp, "S3").await.unwrap_or_default(),
                         ));
                     }
                     resp.headers()
@@ -1115,7 +1116,7 @@ impl S3Connection {
                 }
                 continue;
             }
-            let body = response.text().await.map_err(net_err)?;
+            let body = read_listing(response, "S3").await?;
             check_s3_result(status, &body, "DeleteResult")?;
         }
         Ok(())
@@ -1150,7 +1151,7 @@ impl S3Connection {
                 .send_bytes(Method::GET, Some(bucket), "", &query, &[], Vec::new())
                 .await?;
             let status = resp.status();
-            let text = resp.text().await.map_err(net_err)?;
+            let text = read_listing(resp, "S3").await?;
             if !status.is_success() {
                 return Err(format_http_error(status, &text));
             }
@@ -1226,7 +1227,7 @@ impl S3Connection {
             )
             .await?;
         let status = resp.status();
-        let text = resp.text().await.map_err(net_err)?;
+        let text = read_listing(resp, "S3").await?;
         check_s3_result(status, &text, "CopyObjectResult")
     }
 
@@ -1271,7 +1272,7 @@ impl S3Connection {
             .await?;
         let status = resp.status();
         if !status.is_success() && status != StatusCode::NOT_FOUND {
-            let text = resp.text().await.unwrap_or_default();
+            let text = read_listing(resp, "S3").await.unwrap_or_default();
             return Err(format_http_error(status, &text));
         }
         Ok(())
@@ -1379,6 +1380,23 @@ pub(crate) async fn idle_timeout<T>(fut: impl Future<Output = T>) -> CmdResult<T
     tokio::time::timeout(IDLE_TIMEOUT, fut)
         .await
         .map_err(|_| crate::err!("err.http.connection", error = "timed out"))
+}
+
+/// In-memory request bodies up to this size count as small (metadata, PROPFIND, delete lists).
+pub(crate) const SMALL_BODY: usize = 64 * 1024;
+
+/// Sends a request whose body is in memory (or empty). The client only bounds connecting, so a server that accepts and
+/// never answers would hang a listing forever: the reply must come within IDLE_TIMEOUT, or RESPONSE_TIMEOUT with `slow`
+/// (a large body on a slow link, or a server that assembles/stores a whole file before it answers).
+pub(crate) async fn send_timed(
+    request: reqwest::RequestBuilder,
+    slow: bool,
+) -> CmdResult<reqwest::Response> {
+    let limit = if slow { RESPONSE_TIMEOUT } else { IDLE_TIMEOUT };
+    tokio::time::timeout(limit, request.send())
+        .await
+        .map_err(|_| crate::err!("err.http.connection", error = "timed out"))?
+        .map_err(net_err)
 }
 
 /// Upload stall guard: the body stamps the clock on every chunk the connection takes; `watch` fails the request
@@ -1545,13 +1563,13 @@ pub async fn s3_connect(
 
     let status = resp.status();
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
-        let body = resp.text().await.unwrap_or_default();
+        let body = read_listing(resp, "S3").await.unwrap_or_default();
         let message = extract_s3_error_message(&body)
             .unwrap_or_else(|| format!("Authentication failed (HTTP {})", status.as_u16()));
         return Ok(S3ConnectResult::AuthFailed { message });
     }
     if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
+        let body = read_listing(resp, "S3").await.unwrap_or_default();
         return Err(format_http_error(status, &body));
     }
 
@@ -1615,7 +1633,7 @@ pub async fn s3_list(
             .send_bytes(Method::GET, None, "", &[], &[], Vec::new())
             .await?;
         let status = resp.status();
-        let text = resp.text().await.map_err(net_err)?;
+        let text = read_listing(resp, "S3").await?;
         if !status.is_success() {
             return Err(format_http_error(status, &text));
         }
@@ -1654,7 +1672,7 @@ pub async fn s3_mkdir(state: State<'_, S3Manager>, conn_id: String, path: String
         .await?;
     let status = resp.status();
     if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
+        let text = read_listing(resp, "S3").await.unwrap_or_default();
         return Err(format_http_error(status, &text));
     }
     Ok(())
@@ -1676,7 +1694,7 @@ pub async fn s3_delete(
             .await?;
         let status = resp.status();
         if !status.is_success() {
-            let text = resp.text().await.unwrap_or_default();
+            let text = read_listing(resp, "S3").await.unwrap_or_default();
             return Err(format_http_error(status, &text));
         }
         return Ok(());
@@ -1722,7 +1740,7 @@ pub async fn s3_read_text(
         .await?;
     let status = resp.status();
     if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
+        let text = read_listing(resp, "S3").await.unwrap_or_default();
         return Err(format_http_error(status, &text));
     }
     read_capped_text(resp, "S3").await
@@ -1753,7 +1771,7 @@ pub async fn s3_write_text(
         .await?;
     let status = resp.status();
     if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
+        let text = read_listing(resp, "S3").await.unwrap_or_default();
         return Err(format_http_error(status, &text));
     }
     Ok(())
@@ -1778,19 +1796,39 @@ pub(crate) async fn open_upload_file(
 
 /// Reads a text response body of at most `TEXT_LIMIT` bytes, with the same error keys as SFTP/FTP text reads.
 pub(crate) async fn read_capped_text(resp: reqwest::Response, proto: &str) -> CmdResult<String> {
-    if resp.content_length().is_some_and(|len| len > TEXT_LIMIT) {
+    let buf = read_capped(resp, proto, TEXT_LIMIT).await?;
+    String::from_utf8(buf).map_err(|_| "err.sftp.notText".into())
+}
+
+/// Most bytes read from a listing (S3 XML page, WebDAV PROPFIND) or an error reply: far above a real answer
+/// (1000 S3 keys are ~0.5 MiB), and a hostile server cannot fill memory.
+#[cfg(not(test))]
+pub(crate) const LISTING_LIMIT: u64 = 64 * 1024 * 1024;
+#[cfg(test)]
+pub(crate) const LISTING_LIMIT: u64 = 64 * 1024;
+
+/// A listing or error body as text (invalid UTF-8 replaced, like `Response::text`), at most LISTING_LIMIT bytes.
+pub(crate) async fn read_listing(resp: reqwest::Response, proto: &str) -> CmdResult<String> {
+    let buf = read_capped(resp, proto, LISTING_LIMIT).await?;
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// The body, at most `limit` bytes (`err.sftp.tooBig` above). A server that stops sending mid-body fails after
+/// IDLE_TIMEOUT instead of hanging.
+async fn read_capped(resp: reqwest::Response, proto: &str, limit: u64) -> CmdResult<Vec<u8>> {
+    if resp.content_length().is_some_and(|len| len > limit) {
         return Err("err.sftp.tooBig".into());
     }
     let mut buf = Vec::new();
     let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
+    while let Some(chunk) = idle_timeout(stream.next()).await? {
         let chunk = chunk.map_err(|e| format!("{proto} read failed: {e}"))?;
-        if buf.len().saturating_add(chunk.len()) as u64 > TEXT_LIMIT {
+        if buf.len().saturating_add(chunk.len()) as u64 > limit {
             return Err("err.sftp.tooBig".into());
         }
         buf.extend_from_slice(&chunk);
     }
-    String::from_utf8(buf).map_err(|_| "err.sftp.notText".into())
+    Ok(buf)
 }
 
 /// Writes a download body into a part file next to `local` and renames it over `local` when complete: a failed
@@ -1932,12 +1970,12 @@ pub async fn s3_download(
     }
 
     run_cancellable(&transfers, &transfer_id, async {
-        let resp =
-            idle_timeout(conn.send_bytes(Method::GET, Some(&bucket), &key, &[], &[], Vec::new()))
-                .await??;
+        let resp = conn
+            .send_bytes(Method::GET, Some(&bucket), &key, &[], &[], Vec::new())
+            .await?;
         let status = resp.status();
         if !status.is_success() {
-            let text = resp.text().await.unwrap_or_default();
+            let text = read_listing(resp, "S3").await.unwrap_or_default();
             return Err(format_http_error(status, &text));
         }
 
@@ -2001,7 +2039,7 @@ pub async fn s3_upload(
             if !status.is_success() {
                 return Err(format_http_error(
                     status,
-                    &resp.text().await.unwrap_or_default(),
+                    &read_listing(resp, "S3").await.unwrap_or_default(),
                 ));
             }
         }
@@ -2341,6 +2379,45 @@ mod tests {
         let msg = net_err(e);
         assert!(msg.starts_with("err.http.connection|"), "{msg}");
         assert!(!msg.contains("127.0.0.1"), "the URL is dropped: {msg}");
+    }
+
+    #[tokio::test]
+    async fn small_requests_time_out_and_listing_reads_are_capped() {
+        install_rustls_provider();
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", silent.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((sock, _)) = silent.accept().await {
+                open.push(sock);
+            }
+        });
+        let client = Client::new();
+        let result =
+            tokio::time::timeout(Duration::from_secs(5), send_timed(client.get(&url), false))
+                .await
+                .expect("a request to a silent server must not hang");
+        assert_eq!(
+            result.map(|_| ()),
+            Err(crate::err!("err.http.connection", error = "timed out"))
+        );
+
+        let limit = LISTING_LIMIT as usize;
+        let base = crate::net::http_stub(move |head| {
+            let size = if head.contains("/big") {
+                limit + 1
+            } else {
+                limit
+            };
+            (200, "x".repeat(size))
+        })
+        .await;
+        let read = |path: &str| {
+            let request = client.get(format!("{base}{path}"));
+            async move { read_listing(send_timed(request, false).await?, "S3").await }
+        };
+        assert_eq!(read("/fits").await.unwrap().len(), limit);
+        assert_eq!(read("/big").await, Err("err.sftp.tooBig".into()));
     }
 
     #[tokio::test]

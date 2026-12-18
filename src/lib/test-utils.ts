@@ -2,6 +2,9 @@
 import { vi } from "vitest";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
+// Static: a dynamic import after loadApp's vi.resetModules() would set the worker on a fresh module instance, not the
+// one the test file imported (its regex checks then ran without a worker and never timed out)
+import { setRegexWorker } from "./keywordHighlight";
 
 export type Args = Record<string, unknown>;
 export interface Call {
@@ -92,6 +95,11 @@ export async function disposeApp(ctx: AppCtx | undefined): Promise<void> {
   if (ctx) {
     for (const t of [...ctx.app.tabs]) ctx.closeTab(t.id);
     ctx.flushSync(); // let the session save effect for the close run now, flushed below
+    // History is written on a 2 s timer: one left pending fired into a later test's IPC mock on a slow machine.
+    // Same module instance as ctx (the registry is reset only by the next loadApp)
+    const history = await import("./history.svelte");
+    history.commitSettingsChange();
+    await history.flushHistory();
   }
   await settle();
   dispatchEvent(new Event("beforeunload"));
@@ -121,7 +129,6 @@ export async function useNodeRegexWorker(): Promise<() => Promise<void>> {
   const { Worker } = (await import("node:worker_threads" as string)) as {
     Worker: new (code: string, opts: { eval: true }) => NodeWorker;
   };
-  const { setRegexWorker } = await import("./keywordHighlight");
   const { regexWorkerMain } = await import("./regexWorker");
   const workers: NodeWorker[] = [];
   setRegexWorker(() => {

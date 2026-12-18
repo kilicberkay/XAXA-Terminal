@@ -13,7 +13,10 @@ export interface Toast {
   onExpire?: () => void;
 }
 
+type PauseReason = "pointer" | "focus";
+
 interface TimerEntry {
+  paused: Set<PauseReason>;
   timer: ReturnType<typeof setTimeout> | null;
   remaining: number;
   startedAt: number;
@@ -34,54 +37,66 @@ const timers = new Map<number, TimerEntry>();
 export const UNDO_MS = 6000;
 /** Keep an error burst from filling the screen: the oldest toast is dropped */
 const MAX_TOASTS = 5;
+const DEFAULT_MS = { success: 3000, info: 4000, error: 8000 };
 
 function scheduleDismiss(id: number, ms: number): void {
   const prev = timers.get(id);
   if (prev?.timer !== null && prev?.timer !== undefined) clearTimeout(prev.timer);
-  // ms <= 0: stays until dismissed (errors by default, so the message can be read and copied)
+  // Zero or negative duration: stays until dismissed.
   if (ms <= 0) {
     timers.delete(id);
     return;
   }
-  const timer = setTimeout(() => dismiss(id, true), ms);
-  timers.set(id, { timer, remaining: ms, startedAt: Date.now() });
+  const paused = prev?.paused ?? new Set<PauseReason>();
+  const timer = paused.size ? null : setTimeout(() => dismiss(id, true), ms);
+  timers.set(id, { timer, paused, remaining: ms, startedAt: Date.now() });
 }
 
 export function toast(
   message: string,
   kind: ToastKind = "info",
-  ms = kind === "error" ? 0 : 3500,
+  ms?: number,
   action?: Toast["action"],
   onExpire?: () => void,
 ): void {
-  // A toast with its own expiry callback is never merged: the earlier callback would be lost
-  const existing = !onExpire && toasts.find((t) => t.message === message && t.kind === kind && !t.onExpire);
+  const duration = ms ?? (action ? 0 : DEFAULT_MS[kind]);
+  // Toasts with an action or expiry callback are never merged: one of the callbacks would be lost.
+  const existing = !onExpire && !action && toasts.find(
+    (t) => t.message === message && t.kind === kind && !t.onExpire && !t.action && !!t.durationMs === (duration > 0),
+  );
   if (existing) {
-    scheduleDismiss(existing.id, ms);
+    existing.durationMs = duration > 0 ? duration : undefined;
+    scheduleDismiss(existing.id, duration);
     return;
   }
   if (kind === "error") toastHooks.onError?.(message);
   const id = next++;
-  toasts.push({ id, kind, message, ...(ms > 0 ? { durationMs: ms } : {}), ...(action ? { action } : {}), ...(onExpire ? { onExpire } : {}) });
-  scheduleDismiss(id, ms);
-  // Drop non-error/non-action toasts first so persistent errors and Undo toasts aren't evicted by copy feedback
+  toasts.push({ id, kind, message, ...(duration > 0 ? { durationMs: duration } : {}), ...(action ? { action } : {}), ...(onExpire ? { onExpire } : {}) });
+  scheduleDismiss(id, duration);
+  // Evict timed toasts without an action first.
   while (toasts.length > MAX_TOASTS) {
-    const victim = toasts.find((t) => !t.action && t.kind !== "error") ?? toasts.find((t) => !t.action) ?? toasts[0];
+    const victim =
+      toasts.find((t) => t.durationMs && !t.action && t.kind !== "error") ??
+      toasts.find((t) => t.durationMs && !t.action) ??
+      toasts.find((t) => !t.action) ??
+      toasts[0];
     dismiss(victim.id, true);
   }
 }
 
-export function pauseToast(id: number): void {
+export function pauseToast(id: number, reason: PauseReason = "pointer"): void {
   const entry = timers.get(id);
-  if (!entry || entry.timer === null) return;
+  if (!entry) return;
+  entry.paused.add(reason);
+  if (entry.timer === null) return;
   clearTimeout(entry.timer);
   entry.timer = null;
   entry.remaining = Math.max(0, entry.remaining - (Date.now() - entry.startedAt));
 }
 
-export function resumeToast(id: number): void {
+export function resumeToast(id: number, reason: PauseReason = "pointer"): void {
   const entry = timers.get(id);
-  if (!entry || entry.timer !== null) return;
+  if (!entry || !entry.paused.delete(reason) || entry.paused.size) return;
   if (!toasts.some((t) => t.id === id)) {
     timers.delete(id);
     return;

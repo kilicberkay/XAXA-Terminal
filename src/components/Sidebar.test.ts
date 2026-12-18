@@ -1075,6 +1075,26 @@ describe("Sidebar — bulk actions and copy", () => {
     expect(writeText).toHaveBeenLastCalledWith("192.0.2.5");
   });
 
+  it("Copy ssh command quotes a username with shell characters (pasting it must not run anything)", async () => {
+    app.profiles = app.profiles.map((p) =>
+      p.id === "p2" ? { ...p, username: "x$(id)'", jumpProfileId: "p1" } : p.id === "p1" ? { ...p, username: "a;b" } : p,
+    );
+    render(Sidebar);
+    await fireEvent.contextMenu(screen.getByText("db-1"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Copy ssh command" }));
+    await flush();
+    expect(writeText).toHaveBeenLastCalledWith(`ssh -p 2222 -J 'a;b@192.0.2.1:22' 'x$(id)'\\''@192.0.2.2'`);
+  });
+
+  it("Copy ssh command ends options before a destination that starts with '-'", async () => {
+    app.profiles = app.profiles.map((p) => (p.id === "p2" ? { ...p, username: "-oProxyCommand=id" } : p));
+    render(Sidebar);
+    await fireEvent.contextMenu(screen.getByText("db-1"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Copy ssh command" }));
+    await flush();
+    expect(writeText).toHaveBeenLastCalledWith("ssh -p 2222 -- -oProxyCommand=id@192.0.2.2");
+  });
+
   it("rows, ssh command, ssh config and jump hosts use the linked identity or group-default username", async () => {
     const credentials = await import("../lib/credentials.svelte");
     credentials.setCredentials({

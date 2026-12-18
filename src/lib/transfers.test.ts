@@ -1382,4 +1382,148 @@ describe("queue management", () => {
       vi.useRealTimers();
     }
   });
+
+  it("transferSummary returns eta=null when total is unknown and clamps oversized transfers", async () => {
+    vi.useFakeTimers();
+    try {
+      const a = m.enqueue(up("stream"));
+      await settle();
+      await progress(a.id, 0, 0);
+      vi.advanceTimersByTime(1_000);
+      await progress(a.id, 2_000, 0);
+      expect(a.rate).toBeGreaterThan(0);
+      expect(m.transferSummary("c1")).toMatchObject({ pct: 0, eta: null });
+
+      m.enqueue({ ...up("queued"), total: 10_000 });
+      await progress(a.id, 15_000, 1_000);
+      const sum = m.transferSummary("c1");
+      expect(sum.pct).toBeCloseTo((1_000 / 11_000) * 100);
+      expect(sum.eta).toBeCloseTo(10_000 / a.rate);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("non-resumable S3/WebDAV transfers reset done and resume=false when paused on disconnect or retried", async () => {
+    io.handlers.transfer_cancel = () => undefined;
+    io.handlers.transfer_rebind_conn = () => undefined;
+    let fail: (e: string) => void = () => {};
+    io.handlers.webdav_upload = () => new Promise((_, reject) => (fail = reject));
+    const t = m.enqueue({ ...up("w"), protocol: "webdav", total: 10_000 });
+    await settle();
+    await progress(t.id, 6_000, 10_000);
+    expect(t.done).toBe(6_000);
+
+    m.pauseConnTransfers("c1");
+    fail("err.sftp.cancelled");
+    await settle();
+    expect(t).toMatchObject({ status: "paused", resume: false, done: 0 });
+    m.rebindConnTransfers("c1", "c2");
+    await settle();
+    expect(t.resumedDone).toBe(0);
+
+    await progress(t.id, 4_000, 10_000);
+    fail("err.fs.denied");
+    await settle();
+    expect(t.status).toBe("error");
+    m.resumeTransfer(t.id);
+    await settle();
+    expect(t).toMatchObject({ status: "running", resume: false, done: 0, resumedDone: 0 });
+  });
+
+  it("ignores progress events after dropConnTransfers and serializes same-destination jobs across a large queue", async () => {
+    io.handlers.transfer_cancel = () => undefined;
+    const dropped = m.enqueue(up("drop-me", "c2"));
+    await settle();
+    await progress(dropped.id, 100, 1_000);
+    await m.dropConnTransfers("c2");
+    await progress(dropped.id, 500, 1_000);
+    expect(dropped.done).toBe(100);
+
+    const first = m.enqueue({ ...up("dup"), from: "/l/v1", to: "/r/same.txt" });
+    const second = m.enqueue({ ...up("dup2"), from: "/l/v2", to: "/r/same.txt" });
+    for (let i = 0; i < 100; i++) m.enqueue(up(`batch-${i}`));
+    await settle();
+    expect(first.status).toBe("running");
+    expect(second.status).toBe("queued");
+    jobs.get(first.id)!.resolve();
+    await settle();
+    expect(first.status).toBe("done");
+    expect(second.status).toBe("running");
+  });
+});
+
+describe("aktarım kuyruğunda durum geçişleri", () => {
+  it("elle sürdürme bağlantı ve parça eşleştirmesi bitene kadar bekler", async () => {
+    const bind = deferred<void>();
+    io.handlers.transfer_rebind_conn = () => bind.promise;
+    const t = m.enqueue(up("a"), undefined, true);
+    m.pauseConnTransfers("c1");
+    m.resumeAll("c1");
+    await settle();
+    expect(io.of("sftp_upload")).toHaveLength(0);
+    m.rebindConnTransfers("c1", "c2");
+    m.enqueue(up("b", "c2"));
+    await settle();
+    expect(io.of("sftp_upload")).toHaveLength(0);
+    bind.resolve();
+    await settle();
+    expect(io.of("sftp_upload")).toHaveLength(2);
+    expect(t).toMatchObject({ connId: "c2", status: "running" });
+  });
+
+  it("tekrar kuyruğa alınmış iş iptal edilince veya bağlantı kapanınca parçası bırakılmaz", async () => {
+    const a = m.enqueue(up("a"));
+    const b = m.enqueue(up("b"));
+    await settle();
+    m.holdTransfers(true);
+    for (const t of [a, b]) jobs.get(t.id)!.reject("err.fs.denied");
+    await settle();
+    m.retryFailed("c1");
+    expect([a.status, b.status]).toEqual(["queued", "queued"]);
+    await m.cancelTransfer(a.id);
+    await m.dropConnTransfers("c1");
+    expect(io.of("transfer_discard")).toEqual([{ transferId: a.id }, { transferId: b.id }]);
+  });
+
+  it("boyutu bilinmeyen akışın hızı bilinen işin kalan süresini kısaltmaz", async () => {
+    const stream = m.enqueue(up("stream"));
+    const file = m.enqueue({ ...up("file"), total: 1000 });
+    await settle();
+    stream.rate = 900;
+    file.rate = 100;
+    expect(m.transferSummary()).toMatchObject({ rate: 1000, eta: 10 });
+    jobs.get(file.id)!.resolve();
+    await settle();
+    expect(m.transferSummary().eta).toBeNull();
+  });
+});
+
+it("yeniden deneme komutu gönderilmeden iptal edilirse önceki parça temizlenir", async () => {
+  io.handlers.transfer_cancel = () => undefined;
+  const t = m.enqueue(up("a"));
+  await settle();
+  jobs.get(t.id)!.reject("err.fs.denied");
+  await settle();
+  m.retryNow(t.id);
+  await m.cancelTransfer(t.id);
+  await settle();
+  expect(t.status).toBe("cancelled");
+  expect(io.of("sftp_upload")).toHaveLength(1);
+  expect(io.of("transfer_discard")).toEqual([{ transferId: t.id }]);
+});
+
+it("duraklatma yanıtı beklenirken bağlantı koparsa kullanıcının duraklatması korunur", async () => {
+  io.handlers.transfer_pause = () => undefined;
+  io.handlers.transfer_rebind_conn = () => undefined;
+  const t = m.enqueue(up("a"));
+  await settle();
+  await m.pauseTransfer(t.id);
+  m.pauseConnTransfers("c1");
+  jobs.get(t.id)!.reject("err.transfer.paused");
+  await settle();
+  m.rebindConnTransfers("c1", "c2");
+  await settle();
+  expect(t.status).toBe("paused");
+  expect(io.of("sftp_upload")).toHaveLength(1);
 });

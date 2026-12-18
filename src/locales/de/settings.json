@@ -15,7 +15,7 @@
   "settings.fontSize": "Schriftgröße",
   "settings.fontSizeHelp": "{min}–{max} Pixel",
   "settings.scrollback": "Scrollback",
-  "settings.scrollbackHelp": "{min}–{max} Zeilen",
+  "settings.scrollbackHelp": "{min}–{max} Zeilen. Ein kleinerer Wert gilt beim Verlassen des Felds und kürzt den Verlauf offener Terminals.",
   "settings.cursorStyle": "Cursorstil",
   "settings.cursor.block": "Block",
   "settings.cursor.bar": "Balken",

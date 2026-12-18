@@ -530,7 +530,7 @@
               class="btn-icon h-6 w-6 shrink-0"
               title={t("fmMenu.copyPath")}
               aria-label={t("fmMenu.copyPath")}
-              onclick={() => void copyText(selectedFile.path, "app")}
+              onclick={() => void copyText(selectedFile.path, t("fm.pathCopied"), "app")}
             >
               <Icon name="copy" size={12} />
             </button>

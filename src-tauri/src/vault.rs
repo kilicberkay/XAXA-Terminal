@@ -750,12 +750,20 @@ fn merge(
         }
         let mut p = p.clone();
         if sanitize_untrusted {
-            // In imported profiles, the auto-run command, tunnels, agent forwarding and trusted X11 forwarding
-            // (full access to the local display) are cleared for safety.
+            // In imported profiles, what runs on its own (startup command, expect replies, RDP start program, a
+            // ProxyCommand: a local program) and what hands local resources to the server (tunnels, agent forwarding,
+            // trusted X11, RDP shared folder, printers, microphone and smart cards) are cleared for safety.
             p.startup_command = None;
+            p.expect_rules.clear();
+            p.rdp_start_program = None;
+            p.proxy_command = None;
             p.tunnels.clear();
             p.forward_agent = false;
             p.forward_x11_trusted = false;
+            p.rdp_shared_folder = None;
+            p.rdp_microphone = None;
+            p.rdp_smartcards = None;
+            p.rdp_printers = None;
             // A session in a group (or under one) with this vault's defaults would inherit its identity, login and
             // jump host: it is imported ungrouped, with what the file's own group gave it.
             if let Some(g) = p.group.as_deref().map(profiles::group_path)
@@ -2044,7 +2052,9 @@ pub(crate) fn reset_and_close_sessions() -> CmdResult<()> {
 pub async fn vault_remember(enabled: bool) -> CmdResult<()> {
     tokio::task::spawn_blocking(move || {
         if enabled {
-            keychain::store(&*vault()?.key()?)
+            // Own statement: the vault lock is released before the keyring call, which can wait on an OS unlock prompt.
+            let key = vault()?.key()?;
+            keychain::store(&key)
         } else {
             keychain::delete()
         }

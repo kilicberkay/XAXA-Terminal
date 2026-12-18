@@ -97,7 +97,7 @@ describe("ScreenshotAnnotator", () => {
 
     const arrowBtn = screen.getByRole("button", { name: "Arrow" });
     const rectBtn = screen.getByRole("button", { name: "Rectangle" });
-    const blurBtn = screen.getByRole("button", { name: "Blur" });
+    const blurBtn = screen.getByRole("button", { name: "Redact" });
     const undoBtn = screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement;
 
     expect(arrowBtn.getAttribute("aria-pressed")).toBe("true");
@@ -126,7 +126,7 @@ describe("ScreenshotAnnotator", () => {
 
     const arrowBtn = screen.getByRole("button", { name: "Arrow" });
     const rectBtn = screen.getByRole("button", { name: "Rectangle" });
-    const blurBtn = screen.getByRole("button", { name: "Blur" });
+    const blurBtn = screen.getByRole("button", { name: "Redact" });
 
     expect(arrowBtn.getAttribute("aria-pressed")).toBe("true");
 
@@ -184,15 +184,17 @@ describe("ScreenshotAnnotator", () => {
     });
 
     // Draw a blur annotation
-    await fireEvent.click(screen.getByRole("button", { name: "Blur" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Redact" }));
     await fireEvent.pointerDown(canvas, { button: 0, pointerId: 3, clientX: 20, clientY: 20 });
     await fireEvent.pointerMove(canvas, { button: 0, pointerId: 3, clientX: 80, clientY: 80 });
     await fireEvent.pointerUp(canvas, { button: 0, pointerId: 3, clientX: 80, clientY: 80 });
 
+    // Redaction is an opaque fill: pixelated text can be reconstructed, so no pixels are read back.
     await waitFor(() => {
-      expect(ctx.getImageData).toHaveBeenCalled();
-      expect(ctx.putImageData).toHaveBeenCalled();
+      expect(ctx.fillRect).toHaveBeenCalledWith(20, 20, 60, 60);
     });
+    expect(ctx.getImageData).not.toHaveBeenCalled();
+    expect(ctx.putImageData).not.toHaveBeenCalled();
 
     // Undo all 3 annotations
     await fireEvent.click(undoBtn);
@@ -217,6 +219,7 @@ describe("ScreenshotAnnotator", () => {
       oncopy,
       onclose,
     });
+    await waitFor(() => expect(ctx.drawImage).toHaveBeenCalled());
 
     await fireEvent.click(screen.getByRole("button", { name: "Copy" }));
     expect(oncopy).toHaveBeenCalledTimes(1);
@@ -229,5 +232,17 @@ describe("ScreenshotAnnotator", () => {
     const footerCloseBtn = screen.getByText("Close").closest("button") as HTMLButtonElement;
     await fireEvent.click(footerCloseBtn);
     expect(onclose).toHaveBeenCalled();
+  });
+
+  it("saves the source image while it is still loading instead of a blank canvas", async () => {
+    globalThis.Image = class {
+      onload: (() => void) | null = null;
+      src = "";
+    } as unknown as typeof Image;
+    const onsave = vi.fn();
+    render(ScreenshotAnnotator, { imageUrl: "data:image/png;base64,source", onsave, oncopy: vi.fn(), onclose: vi.fn() });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onsave).toHaveBeenCalledWith("data:image/png;base64,source");
   });
 });

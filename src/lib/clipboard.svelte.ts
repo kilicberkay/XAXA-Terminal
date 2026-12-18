@@ -23,6 +23,7 @@ let queue: ClipEntry[] = [];
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** Writes run one after another: two overlapping ones would send the same batch twice */
 let flushing: Promise<void> = Promise.resolve();
+let sessionGen = 0;
 const encoder = new TextEncoder();
 
 const PRIVATE_KEY = /(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|^[ \t]*PuTTY-User-Key-File-\d+:)/m;
@@ -124,6 +125,7 @@ export function flushClipboard(): Promise<void> {
 
 async function writeQueue(): Promise<void> {
   while (queue.length && app.vault === "unlocked") {
+    const gen = sessionGen;
     const q = queue;
     const batch = q.slice(0, BATCH);
     let all: ClipEntry[];
@@ -134,7 +136,7 @@ async function writeQueue(): Promise<void> {
       return;
     }
     // A lock, a reset or the size cap meanwhile replaced the queue
-    if (q !== queue) return;
+    if (q !== queue || gen !== sessionGen || app.vault !== "unlocked") return;
     q.splice(0, batch.length);
     if (clips.loaded) clips.entries = withQueued(all);
   }
@@ -142,15 +144,20 @@ async function writeQueue(): Promise<void> {
 
 /** Reads the saved entries (when the panel opens); entries not written yet are shown on top */
 export async function loadClipboard(): Promise<void> {
+  const gen = sessionGen;
   const all = await api.clipboardGet();
+  if (gen !== sessionGen || app.vault !== "unlocked") return;
   clips.entries = withQueued(all);
   clips.loaded = true;
 }
 
 /** Delete, pin or clear; errors are thrown to the caller. Queued entries are written first so a clear includes them. */
 export async function editClipboard(edit: ClipEdit): Promise<void> {
+  const gen = sessionGen;
   await flushClipboard();
+  if (gen !== sessionGen) return;
   const all = await api.clipboardEdit(edit);
+  if (gen !== sessionGen || app.vault !== "unlocked") return;
   clips.entries = withQueued(all);
 }
 
@@ -181,6 +188,7 @@ export async function clearPendingSecrets(): Promise<void> {
 
 /** Lock or vault reset: nothing stays in memory, entries not written yet are dropped */
 export function clipboardLocked(): void {
+  sessionGen++;
   if (timer) clearTimeout(timer);
   timer = null;
   queue = [];

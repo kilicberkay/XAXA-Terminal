@@ -8,6 +8,9 @@
     app,
     closeTab,
     confirmCloseTabs,
+    hideProjectSpace,
+    inProjects,
+    tabStrip,
     connectFtpTab,
     connectS3Tab,
     connectTab,
@@ -66,7 +69,6 @@
   import { plainNotes, releaseUrl, takeWhatsNew } from "./lib/updates.svelte";
   import { dropDuplicateRecents, jumpToPinnedProject, recordRecentProject } from "./lib/projectPins.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
-  import AgentCockpit from "./components/AgentCockpit.svelte";
   import Drawer from "./components/Drawer.svelte";
   import HistoryPanel from "./components/HistoryPanel.svelte";
   import ClipboardPanel from "./components/ClipboardPanel.svelte";
@@ -197,7 +199,6 @@
     clipboard: "status.clipboard",
     transfers: "status.transfers",
     connections: "status.openConnections",
-    agents: "drawer.cockpitTitle",
     whatsnew: "drawer.whatsNew",
   } as const;
   const transferConns = $derived([...new Set(transfers.map((x) => x.connId))]);
@@ -407,7 +408,7 @@
   }
 
   function switchTab(key: string): void {
-    const id = app.order[Number(key.slice(-1)) - 1];
+    const id = tabStrip().tabs[Number(key.slice(-1)) - 1]?.id;
     if (id) app.activeId = id;
   }
 
@@ -416,7 +417,10 @@
     const pane = tab && focusedPane(tab);
     if (id === "newTab") openLocal(null);
     else if (id === "reopenTab") reopenClosedTab();
-    else if (id === "closeTab") tab && void confirmCloseTabs([tab]).then((ok) => ok && closeTab(tab.id));
+    else if (id === "closeTab" && tab) {
+      if (inProjects(tab)) hideProjectSpace();
+      else void confirmCloseTabs([tab]).then((ok) => ok && closeTab(tab.id));
+    }
     else if (id === "closePane") tab && void requestClosePane(tab, tab.focusedPane);
     else if (id === "renameTab") tab && (app.renameId = tab.id);
     else if (id === "splitPane" || id === "splitDown") tab && splitPane(tab, id === "splitDown" ? "col" : "row");
@@ -482,7 +486,7 @@
       <TabBar />
       <div class="relative flex min-h-0 flex-1">
         <main class="relative min-w-0 flex-1">
-      {#if app.tabs.length === 0 && !tabWindow}<Home />{/if}
+      {#if !app.activeId && !tabWindow}<Home />{/if}
       <!-- Tabs are hidden but not removed: terminals survive tab switches -->
       {#each app.tabs as tab (tab.id)}
         <div class="absolute inset-0 {tab.id === app.activeId ? '' : 'invisible'}" inert={tab.id !== app.activeId}>
@@ -647,8 +651,6 @@
                 <li class="p-2 text-muted">{t("drawer.noConnections")}</li>
               {/each}
             </ul>
-          {:else if drawer.open === "agents"}
-            <AgentCockpit onclose={() => closeDrawer()} />
           {:else}
             <!-- Plain text: Svelte escapes it, HTML is not interpreted -->
             <pre class="p-3 font-sans text-xs leading-5 whitespace-pre-wrap text-fg-2 select-text">{plainNotes(whatsNew)}</pre>

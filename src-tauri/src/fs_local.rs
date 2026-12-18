@@ -513,10 +513,11 @@ fn write_atomic(
     opts.write(true).create_new(true);
     // Create the staging file owner-only on Unix before writing bytes so edits to 0600 files (e.g. ~/.ssh/config, .env)
     // are never briefly world-readable in the temp file; existing permissions are restored below before rename.
+    // A new file (no perms to restore) gets the usual 0666 minus umask, like any other app creating it.
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
+        opts.mode(if perms.is_some() { 0o600 } else { 0o666 });
     }
     let result = opts
         .open(&tmp)
@@ -1108,6 +1109,20 @@ mod tests {
                 (EntryKind::Dir, format!("{}\\", c.name), None, None)
             );
         }
+    }
+
+    /// "New file" must get the usual mode (0666 minus umask), not the private staging mode of an edit.
+    #[cfg(unix)]
+    #[test]
+    fn write_text_new_file_gets_the_default_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let plain = d.path().join("plain.txt");
+        std::fs::File::create(&plain).unwrap();
+        let made = d.path().join("made.txt");
+        fs_write_text(made.display().to_string(), String::new()).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&made), mode(&plain));
     }
 
     #[test]

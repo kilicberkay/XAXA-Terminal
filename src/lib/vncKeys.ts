@@ -343,13 +343,17 @@ export class WheelAccumulator {
 const RDP_WHEEL_STEP = 0.25;
 /** One RDP pointer event carries at most 255 rotation units. */
 const RDP_WHEEL_MAX = 240;
+/** At most this many notches per wheel event. */
+const RDP_WHEEL_MAX_NOTCHES = 8;
 
 /** Wheel event → RDP pointer events as [vertical, horizontal] units (up and right positive). */
 export function rdpWheelEvents(wheel: WheelAccumulator, e: WheelEvent, speed: number): Array<[number, number]> {
   if (!Number.isFinite(e.deltaX) || !Number.isFinite(e.deltaY) || !Number.isFinite(speed)) return [];
   const steps = wheel.take(e.deltaX, e.deltaY, e.deltaMode, speed, RDP_WHEEL_STEP);
-  let y = (0 - steps.y) * RDP_WHEEL_STEP * 120;
-  let x = steps.x * RDP_WHEEL_STEP * 120;
+  // Same bound as VNC_WHEEL_MAX: a huge delta (page mode, fast flick) must not queue hundreds of events.
+  const cap = RDP_WHEEL_MAX_NOTCHES * 120;
+  let y = Math.max(-cap, Math.min(cap, (0 - steps.y) * RDP_WHEEL_STEP * 120));
+  let x = Math.max(-cap, Math.min(cap, steps.x * RDP_WHEEL_STEP * 120));
   if (!Number.isFinite(x) || !Number.isFinite(y)) return [];
   const out: Array<[number, number]> = [];
   while (x !== 0 || y !== 0) {

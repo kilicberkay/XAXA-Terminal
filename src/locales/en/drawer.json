@@ -9,17 +9,5 @@
   "drawer.disconnect": "Disconnect",
   "drawer.disconnectFor": "Disconnect {name}",
   "drawer.disconnectConfirm": "Disconnect",
-  "drawer.viewReleaseNotes": "View release notes",
-  "drawer.cockpitTitle": "Agent Cockpit",
-  "drawer.cockpitOpen": "Agent Cockpit",
-  "drawer.cockpitEmpty": "No active agents",
-  "drawer.cockpitEmptyHint": "Start Claude Code or Codex in a terminal to see agents here.",
-  "drawer.cockpitNoMatch": "No agents in this state",
-  "drawer.cockpitPeek": "Peek output",
-  "drawer.cockpitHint": "j/k navigate · Space peek · Enter jump · Esc close",
-  "drawer.peekTitle": "Peek: {name}",
-  "drawer.peekClose": "Close peek",
-  "drawer.peekEmpty": "No terminal output yet",
-  "drawer.peekHint": "Space / Esc close · Enter jump",
-  "drawer.peekJump": "Jump to terminal"
+  "drawer.viewReleaseNotes": "View release notes"
 }

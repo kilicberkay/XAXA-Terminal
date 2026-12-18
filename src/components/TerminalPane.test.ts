@@ -6,6 +6,7 @@ import { adoptTab, app, closeTab, movedTerms, packTab, handleSshClosed, handleTe
 import type { Profile } from "../lib/api";
 import { settings, termFontSize, ui, zoomFont } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
+import { dropConnTransfers } from "../lib/transfers.svelte";
 import * as projects from "../lib/projects.svelte";
 import { missingFolders } from "../lib/projects.svelte";
 import { clipboardLocked, flushClipboard } from "../lib/clipboard.svelte";
@@ -121,7 +122,11 @@ beforeEach(() => {
 afterEach(async () => {
   vi.useRealTimers();
   cleanup();
+  // Every test's SSH connection is "c1". Closing the tabs releases it, so no pasted image stays tracked for the next
+  // test; a close marked it dead in the module-wide transfer queue (pauseConnTransfers), which kept later uploads queued
+  for (const t of [...app.tabs]) closeTab(t.id);
   await flush(); // let IPC calls during unmount (unlisten, term_close) finish before the mock is removed
+  await dropConnTransfers("c1");
   vi.restoreAllMocks();
   clearMocks();
 });
@@ -2345,5 +2350,95 @@ describe("TerminalPane — pasting images", () => {
     term.pressCtrlShift("KeyV");
     await flush();
     expect(ipc.argsOf("term_write")).toHaveLength(2);
+  });
+});
+
+describe("TerminalPane — OSC 133 marker lifecycle", () => {
+  it("skips marker allocation on duplicate D marks and disposes prompt, output, and end markers on eviction/trim", async () => {
+    const { term } = await mountLocal();
+    const created: { line: number; isDisposed: boolean; dispose: ReturnType<typeof vi.fn>; fireDispose: () => void }[] = [];
+    vi.spyOn(term, "registerMarker").mockImplementation((offset = 0) => {
+      const listeners: (() => void)[] = [];
+      const m = {
+        line: term.lines.length - 1 + offset,
+        isDisposed: false,
+        onDispose: (fn: () => void) => {
+          listeners.push(fn);
+          return { dispose() {} };
+        },
+        dispose: vi.fn(() => {
+          if (m.isDisposed) return;
+          m.isDisposed = true;
+          for (const fn of listeners) fn();
+        }),
+        fireDispose: () => {
+          m.isDisposed = true;
+          for (const fn of listeners) fn();
+        },
+      };
+      created.push(m);
+      return m as unknown as ReturnType<typeof term.registerMarker>;
+    });
+
+    term.lines = [{ text: "$ cmd" }, { text: "out" }, { text: "$ " }];
+    term.osc(133, "A");
+    term.osc(133, "C");
+    term.osc(133, "D;0");
+    expect(created).toHaveLength(3);
+    term.osc(133, "D;0");
+    expect(created).toHaveLength(3);
+
+    const [promptM, outputM, endM] = created;
+    promptM.fireDispose();
+    expect(outputM.dispose).toHaveBeenCalledOnce();
+    expect(endM.dispose).toHaveBeenCalledOnce();
+
+    created.length = 0;
+    for (let i = 0; i <= 2000; i++) {
+      term.osc(133, "A");
+      term.osc(133, "C");
+      term.osc(133, "D;0");
+    }
+    expect(created[0].dispose).toHaveBeenCalledOnce();
+    expect(created[1].dispose).toHaveBeenCalledOnce();
+    expect(created[2].dispose).toHaveBeenCalledOnce();
+  });
+
+  it("switching tabs does not re-apply xterm theme/options or reload fonts, while deferred refit runs on return", async () => {
+    const { ipc, tab, term } = await mountLocal();
+    const hostEl = document.querySelector(".xterm")?.parentElement as HTMLElement;
+    Object.defineProperty(hostEl, "offsetWidth", { value: 800, configurable: true });
+    Object.defineProperty(hostEl, "offsetHeight", { value: 600, configurable: true });
+
+    let themeWrites = 0;
+    let currentTheme = term.options.theme;
+    Object.defineProperty(term.options, "theme", {
+      configurable: true,
+      get: () => currentTheme,
+      set: (v) => {
+        themeWrites++;
+        currentTheme = v;
+      },
+    });
+    const fontsSpy = vi.spyOn(document.fonts, "load");
+
+    app.activeId = "other-tab";
+    await flush();
+    app.activeId = tab.id;
+    await flush();
+    expect(themeWrites).toBe(0);
+    expect(fontsSpy).not.toHaveBeenCalled();
+
+    app.activeId = "other-tab";
+    await flush();
+    fitSize.cols = 100;
+    fitSize.rows = 30;
+    settings.fontSize = 15;
+    await flush();
+    expect(ipc.called("term_resize")).toBe(false);
+
+    app.activeId = tab.id;
+    await flush();
+    expect(ipc.argsOf("term_resize")).toEqual([{ termId: "t1", cols: 100, rows: 30 }]);
   });
 });

@@ -1545,32 +1545,38 @@ fn spawn_session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                             if let Err(e) = reader.read_exact(&mut buf).await {
                                 break Some(e.to_string());
                             }
-                            let pending = reader_clip.lock().unwrap().pending.clone();
-                            let reply =
-                                match crate::vnc_codec::handle_ext_clip(&buf, pending.as_deref()) {
-                                    Ok(ExtClipAction::Caps { text }) => {
-                                        reader_clip.lock().unwrap().ext = text;
-                                        Some(crate::vnc_codec::ext_caps())
+                            let (pending, receive) = {
+                                let clip = reader_clip.lock().unwrap();
+                                (clip.pending.clone(), clip.receive)
+                            };
+                            let reply = match crate::vnc_codec::handle_ext_clip(
+                                &buf,
+                                pending.as_deref(),
+                                receive,
+                            ) {
+                                Ok(ExtClipAction::Caps { text }) => {
+                                    reader_clip.lock().unwrap().ext = text;
+                                    Some(crate::vnc_codec::ext_caps())
+                                }
+                                Ok(ExtClipAction::Reply(msg)) => Some(msg),
+                                Ok(ExtClipAction::Text(text)) => {
+                                    if !reader_clip.lock().unwrap().receive
+                                        || !crate::vault::is_unlocked()
+                                    {
+                                        continue;
                                     }
-                                    Ok(ExtClipAction::Reply(msg)) => Some(msg),
-                                    Ok(ExtClipAction::Text(text)) => {
-                                        if !reader_clip.lock().unwrap().receive
-                                            || !crate::vault::is_unlocked()
-                                        {
-                                            continue;
-                                        }
-                                        let _ = reader_app.emit(
-                                            "vnc-clipboard",
-                                            VncClipboardEvent {
-                                                conn_id: &reader_conn_id,
-                                                text,
-                                            },
-                                        );
-                                        None
-                                    }
-                                    // Bozuk pano verisi oturumu düşürmez.
-                                    Ok(ExtClipAction::Ignore) | Err(_) => None,
-                                };
+                                    let _ = reader_app.emit(
+                                        "vnc-clipboard",
+                                        VncClipboardEvent {
+                                            conn_id: &reader_conn_id,
+                                            text,
+                                        },
+                                    );
+                                    None
+                                }
+                                // Malformed clipboard data does not drop the session.
+                                Ok(ExtClipAction::Ignore) | Err(_) => None,
+                            };
                             if let Some(msg) = reply {
                                 let Ok(slot) = reader_write_tx.reserve().await else {
                                     break Some("err.vnc.closed".into());
@@ -2220,7 +2226,7 @@ mod tests {
                         assert!(len < 0, "eklentiyi isteyen istemciye düz metin gelmemeli");
                         let is_request =
                             u32::from_be_bytes(buf[..4].try_into().unwrap()) & (1 << 25) != 0;
-                        match crate::vnc_codec::handle_ext_clip(&buf, pending).unwrap() {
+                        match crate::vnc_codec::handle_ext_clip(&buf, pending, true).unwrap() {
                             ExtClipAction::Caps { text } => {
                                 assert!(text);
                                 caps = true;
