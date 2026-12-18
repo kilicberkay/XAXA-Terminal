@@ -160,6 +160,7 @@
   "sidebar.merge": "دمج",
   "sidebar.rowHelpFtp": "{name} — نقر مزدوج أو Enter: متصفح ملفات {proto}",
   "sidebar.rowHelpTelnet": "{name} — نقر مزدوج أو Enter: طرفية Telnet",
+  "sidebar.rowHelpDesktop": "{name} — نقر مزدوج أو Enter: جلسة {proto}",
   "sidebar.tagsEdit": "إضافة وسوم أو إزالتها…",
   "sidebar.tagsAdd": "إضافة وسوم",
   "sidebar.tagsRemove": "إزالة وسوم",

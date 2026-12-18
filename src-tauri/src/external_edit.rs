@@ -26,6 +26,8 @@ const SIZE_LIMIT: u64 = 100 * 1024 * 1024;
 const TOO_BIG: &str = "err.editor.tooBig";
 const POLL: Duration = Duration::from_secs(1);
 const SETTLE: Duration = Duration::from_millis(500);
+/// Marks the folder of a copy whose last save never reached the server: `cleanup` leaves it alone.
+const KEEP_MARKER: &str = ".xaxa-unsaved";
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -193,6 +195,8 @@ struct Auto {
     baseline: AsyncMutex<Content>,
     /// The server copy changed and there is no text to review: nothing is uploaded until the user overwrites
     blocked: AtomicBool,
+    /// The connection was lost: nothing is uploaded any more and `settle_lost` decides what happens to the edit
+    lost: AtomicBool,
 }
 
 struct Review {
@@ -277,7 +281,7 @@ pub fn drop_all<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Called by ssh.rs when a connection closes: stops all edits of that connection.
+/// The connection was closed on purpose: stops its edits. Review edits stay offline; lost ones are up to `settle_lost`.
 pub fn drop_conn<R: Runtime>(app: &AppHandle<R>, state: &EditState, conn_id: &str) {
     let mut map = state.edits.lock().unwrap();
     let reviews: Vec<_> = map
@@ -287,7 +291,9 @@ pub fn drop_conn<R: Runtime>(app: &AppHandle<R>, state: &EditState, conn_id: &st
         .collect();
     let ids: Vec<String> = map
         .iter()
-        .filter(|(_, e)| e.info.conn() == conn_id && e.review.is_none())
+        .filter(|(_, e)| {
+            e.info.conn() == conn_id && e.review.is_none() && !e.auto.lost.load(Ordering::Relaxed)
+        })
         .map(|(id, _)| id.clone())
         .collect();
     let edits: Vec<Edit> = ids.iter().filter_map(|id| map.remove(id)).collect();
@@ -301,31 +307,109 @@ pub fn drop_conn<R: Runtime>(app: &AppHandle<R>, state: &EditState, conn_id: &st
     }
 }
 
-/// On reconnect pending review edits move to the new connection (so they do not stay offline).
+/// The connection was lost: like `drop_conn`, but an edit with a save the server does not have is kept.
+pub fn conn_lost<R: Runtime>(app: &AppHandle<R>, state: &EditState, conn_id: &str) {
+    for edit in state.edits.lock().unwrap().values() {
+        if edit.info.conn() == conn_id {
+            lose(app, edit, conn_id);
+        }
+    }
+    drop_conn(app, state, conn_id);
+}
+
+/// Ends the uploads of an auto edit whose connection `conn_id` is gone.
+fn lose<R: Runtime>(app: &AppHandle<R>, edit: &Edit, conn_id: &str) {
+    if edit.review.is_none() && !edit.auto.lost.swap(true, Ordering::Relaxed) {
+        tauri::async_runtime::spawn(settle_lost(
+            app.clone(),
+            edit.info.clone(),
+            edit.auto.clone(),
+            edit.dir.clone(),
+            conn_id.to_string(),
+        ));
+    }
+}
+
+/// A lost auto edit ends if the server has its last save. Otherwise the text becomes a review edit; a binary or large
+/// file cannot be reviewed, so its folder is left to the user.
+async fn settle_lost<R: Runtime>(
+    app: AppHandle<R>,
+    info: Arc<EditInfo>,
+    auto: Arc<Auto>,
+    dir: PathBuf,
+    lost_conn: String,
+) {
+    // An upload in flight holds the lock until it has failed or finished
+    let baseline = auto.baseline.lock().await;
+    let saved = match tokio::fs::metadata(&auto.local).await {
+        Ok(m) => m.len() == baseline.len && hash_file(&auto.local).await == Some(baseline.hash),
+        Err(_) => false,
+    };
+    let edits = app.state::<EditState>();
+    let remove = || edits.edits.lock().unwrap().remove(&info.edit_id);
+    if saved {
+        if let Some(edit) = remove() {
+            finish_async(&app, edit, Some(info.protocol.closed().into())).await;
+        }
+        return;
+    }
+    if let Err(e) = tokio::fs::write(dir.join(KEEP_MARKER), "").await {
+        eprintln!("Could not mark the unsaved copy in {}: {e}", dir.display());
+    }
+    let message = Some(crate::err!("err.editor.kept", path = dir.display()));
+    if to_review(&edits, &info, &auto.local, baseline.text.clone()) {
+        let status = if info.conn() == lost_conn {
+            Status::Offline
+        } else {
+            Status::Draft
+        };
+        info.emit(&app, status, message);
+    } else if let Some(edit) = remove() {
+        edit.stop.store(true, Ordering::Relaxed);
+        info.emit(&app, Status::Closed, message);
+    }
+}
+
+/// On reconnect pending review edits move to the new connection (so they do not stay offline). The connection may still
+/// be open (a forced reconnect): its auto edits are lost with it.
 pub fn rebind_conn<R: Runtime>(
     app: &AppHandle<R>,
     state: &EditState,
     old_conn_id: &str,
     new_conn_id: &str,
 ) {
-    let infos: Vec<_> = state
-        .edits
-        .lock()
-        .unwrap()
-        .values()
-        .filter(|e| e.review.is_some() && e.info.conn() == old_conn_id)
-        .map(|e| e.info.clone())
-        .collect();
+    let mut infos = Vec::new();
+    for edit in state.edits.lock().unwrap().values() {
+        if edit.info.conn() == old_conn_id {
+            *edit.info.conn_id.lock().unwrap() = new_conn_id.to_string();
+            if edit.review.is_some() {
+                infos.push(edit.info.clone());
+            }
+            lose(app, edit, old_conn_id);
+        }
+    }
     for info in infos {
-        *info.conn_id.lock().unwrap() = new_conn_id.to_string();
         info.emit(app, Status::Draft, None);
     }
 }
 
-/// Deletes temporary copies left over from previous sessions at app startup (they may contain secrets).
+/// Deletes temporary copies left over from previous sessions at app startup (they may contain secrets), except those the
+/// user was told are kept (`settle_lost`).
 pub fn cleanup<R: Runtime>(app: &AppHandle<R>) {
-    if let Ok(dir) = edits_root(app) {
-        remove_dir(&dir);
+    let Ok(root) = edits_root(app) else { return };
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return;
+    };
+    let mut kept = false;
+    for entry in entries.flatten() {
+        if entry.path().join(KEEP_MARKER).exists() {
+            kept = true;
+        } else {
+            remove_dir(&entry.path());
+        }
+    }
+    if !kept {
+        remove_dir(&root);
     }
 }
 
@@ -481,6 +565,7 @@ pub async fn external_edit_open(
         local: local.clone(),
         baseline: AsyncMutex::new(baseline),
         blocked: AtomicBool::new(false),
+        lost: AtomicBool::new(false),
     });
     let edit = Edit {
         info: info.clone(),
@@ -663,6 +748,8 @@ pub async fn external_edit_save_review(
         too_large: false,
     };
     review.baseline = draft;
+    // The server has it now: a leftover copy is cleaned up again at the next start
+    let _ = tokio::fs::remove_file(review.local.with_file_name(KEEP_MARKER)).await;
     info.emit_saved(&app, Status::Uploaded, None, Some(&saved));
     Ok(())
 }
@@ -1136,6 +1223,7 @@ async fn watch<F: Future<Output = CmdResult<Upload>>>(
         }
         // Even on error the same version is not retried; it uploads when the user saves again.
         last = Some(cur);
+        review |= auto.lost.load(Ordering::Relaxed);
         if review {
             emit(Status::Draft, None, None);
             continue;
@@ -1156,6 +1244,8 @@ async fn watch<F: Future<Output = CmdResult<Upload>>>(
                 emit(Status::Conflict, None, None);
             }
             Ok(Upload::Blocked) => emit(Status::Blocked, None, None),
+            // The connection went down with the upload: `settle_lost` reports the edit
+            Err(_) if auto.lost.load(Ordering::Relaxed) => {}
             Err(e) => emit(
                 Status::Error,
                 Some(crate::err!("err.editor.upload", error = e)),
@@ -1256,6 +1346,12 @@ fn default_text_editor(path_var: Option<&OsStr>) -> Option<PathBuf> {
 
 /// Strips Windows `cmd.exe` metacharacters (`&`, `|`, `%`, `^`, `!`, `(`, `)`) from the temporary local file name.
 fn sanitize_temp_name(name: &str) -> String {
+    if name
+        .trim_end_matches(['.', ' '])
+        .eq_ignore_ascii_case(KEEP_MARKER)
+    {
+        return format!("_{name}");
+    }
     name.chars()
         .map(|c| match c {
             '&' | '|' | '%' | '^' | '!' | '(' | ')' => '_',
@@ -2422,14 +2518,129 @@ mod tests {
         });
     }
 
+    fn content(text: &str, keep: bool) -> Content {
+        Content {
+            len: text.len() as u64,
+            hash: fnv(FNV_OFFSET, text.as_bytes()),
+            text: keep.then(|| text.into()),
+        }
+    }
+
+    /// An auto edit whose server copy is `server`; the local copy is "x".
+    fn add_auto(
+        app: &tauri::App<tauri::test::MockRuntime>,
+        conn: &str,
+        server: Content,
+    ) -> (String, PathBuf, Arc<Auto>) {
+        let (id, dir, _) = add_edit(app, conn);
+        let auto = Arc::new(Auto {
+            local: dir.join("file.txt"),
+            baseline: AsyncMutex::new(server),
+            ..Default::default()
+        });
+        app.state::<EditState>()
+            .edits
+            .lock()
+            .unwrap()
+            .get_mut(&id)
+            .unwrap()
+            .auto = auto.clone();
+        (id, dir, auto)
+    }
+
     #[tokio::test]
-    async fn rebind_moves_only_review_edits() {
+    async fn a_lost_connection_keeps_saves_that_were_not_uploaded() {
         use crate::term::testing::*;
         let root = tempfile::tempdir().unwrap();
         let app = mock_app_at(root.path());
         app.manage(EditState::default());
         let events = collect(&app, "external-edit");
-        let (normal, _, _) = add_edit(&app, "A");
+        let state = app.state::<EditState>();
+
+        let (clean, clean_dir, _) = add_auto(&app, "A", content("x", true));
+        let (text, text_dir, text_auto) = add_auto(&app, "A", content("old", true));
+        let (binary, binary_dir, _) = add_auto(&app, "A", content("old", false));
+        let (other, other_dir, _) = add_auto(&app, "B", content("old", true));
+        // An upload still hangs on the dead connection: nothing is decided before it ends
+        let uploading = text_auto.baseline.lock().await;
+        conn_lost(app.handle(), &state, "A");
+
+        // The server has the last save: ends as before
+        let ev = wait_event(&app, &events, "editId", &clean);
+        assert_eq!(
+            (&ev["status"], &ev["message"]),
+            (&"closed".into(), &"err.ssh.closed".into())
+        );
+        assert!(!clean_dir.exists());
+        // Nothing to review: the edit ends, its folder stays and is named
+        let ev = wait_event(&app, &events, "editId", &binary);
+        assert_eq!(ev["status"], "closed");
+        let message = ev["message"].as_str().unwrap();
+        assert!(message.starts_with("err.editor.kept|"), "{message}");
+        assert!(message.contains(&binary), "{message}");
+        assert!(binary_dir.join("file.txt").exists());
+
+        assert!(text_dir.join("file.txt").exists());
+        assert!(state.edits.lock().unwrap()[&text].review.is_none());
+        drop(uploading);
+        let ev = wait_event(&app, &events, "editId", &text);
+        assert_eq!(ev["status"], "offline");
+        assert!(ev["message"].as_str().unwrap().contains(&text));
+        let review = state.edits.lock().unwrap()[&text].review.clone().unwrap();
+        assert_eq!(review.lock().await.baseline, "old");
+        rebind_conn(app.handle(), &state, "A", "C");
+        assert_eq!(state.edits.lock().unwrap()[&text].info.conn(), "C");
+        assert!(state.edits.lock().unwrap()[&other].review.is_none());
+
+        // The app ended without closing the edit (crash): the next start keeps the copies the user was told about
+        cleanup(app.handle());
+        assert!(text_dir.join("file.txt").exists() && binary_dir.join("file.txt").exists());
+        assert!(!other_dir.exists());
+
+        // Stopping the edit is the user's decision
+        external_edit_stop(app.handle().clone(), app.state(), text)
+            .await
+            .unwrap();
+        assert!(!text_dir.exists());
+    }
+
+    /// A forced reconnect replaces a connection that still looks alive: the edits move first, then it is closed.
+    #[tokio::test]
+    async fn a_forced_reconnect_keeps_saves_that_were_not_uploaded() {
+        use crate::term::testing::*;
+        let root = tempfile::tempdir().unwrap();
+        let app = mock_app_at(root.path());
+        app.manage(EditState::default());
+        let events = collect(&app, "external-edit");
+        let state = app.state::<EditState>();
+        let (text, dir, _) = add_auto(&app, "A", content("old", true));
+        rebind_conn(app.handle(), &state, "A", "B");
+        drop_conn(app.handle(), &state, "A");
+        let ev = wait_event(&app, &events, "editId", &text);
+        assert_eq!(
+            (&ev["status"], &ev["connId"]),
+            (&"draft".into(), &"B".into())
+        );
+        assert!(dir.join("file.txt").exists());
+
+        // Closing the tab on purpose still deletes a copy that was not uploaded
+        let (gone, gone_dir, _) = add_auto(&app, "C", content("old", true));
+        drop_conn(app.handle(), &state, "C");
+        assert_eq!(
+            wait_event(&app, &events, "editId", &gone)["message"],
+            "err.ssh.closed"
+        );
+        assert!(!gone_dir.exists());
+    }
+
+    #[tokio::test]
+    async fn rebind_moves_review_edits_and_ends_uploaded_ones() {
+        use crate::term::testing::*;
+        let root = tempfile::tempdir().unwrap();
+        let app = mock_app_at(root.path());
+        app.manage(EditState::default());
+        let events = collect(&app, "external-edit");
+        let (normal, normal_dir, _) = add_auto(&app, "A", content("x", true));
         let (rev, dir, _) = add_edit(&app, "A");
         let review = Review {
             local: dir.join("file.txt"),
@@ -2450,12 +2661,18 @@ mod tests {
             (&ev["status"], &ev["connId"]),
             (&"draft".into(), &"B".into())
         );
-        let edits = app.state::<EditState>();
-        let map = edits.edits.lock().unwrap();
         assert_eq!(
-            (map[&rev].info.conn(), map[&normal].info.conn()),
-            ("B".into(), "A".into())
+            app.state::<EditState>().edits.lock().unwrap()[&rev]
+                .info
+                .conn(),
+            "B"
         );
+        let ev = wait_event(&app, &events, "editId", &normal);
+        assert_eq!(
+            (&ev["status"], &ev["message"]),
+            (&"closed".into(), &"err.ssh.closed".into())
+        );
+        assert!(!normal_dir.exists());
     }
 
     #[tokio::test]
@@ -2763,6 +2980,42 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn watcher_leaves_a_lost_edit_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("a.txt");
+        std::fs::write(&f, "v1").unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let auto = Arc::new(Auto::default());
+        let log: Log = Arc::default();
+        let uploads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (l, u, a) = (log.clone(), uploads.clone(), auto.clone());
+        let task = tokio::spawn(watch(
+            f.clone(),
+            stamp(&f).await,
+            stop.clone(),
+            move |s, m, _| l.lock().unwrap().push((s, m)),
+            move || {
+                u.fetch_add(1, Ordering::Relaxed);
+                // The connection goes down while this upload runs
+                a.lost.store(true, Ordering::Relaxed);
+                async { Err::<Upload, String>("err.ssh.closed".into()) }
+            },
+            false,
+            auto,
+        ));
+        for text in ["version 2", "version three"] {
+            std::fs::write(&f, text).unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        let seen: Vec<Status> = log.lock().unwrap().iter().map(|e| e.0).collect();
+        // No "error" for the lost upload (`settle_lost` reports it) and no second upload
+        assert_eq!(seen, [Status::Uploading, Status::Draft]);
+        assert_eq!(uploads.load(Ordering::Relaxed), 1);
+        stop.store(true, Ordering::Relaxed);
+        task.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn watcher_stops_uploading_when_blocked_until_overwritten() {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("a.bin");
@@ -2951,6 +3204,13 @@ mod tests {
         assert!(runs_when_opened_for("app.desktop", "linux"));
         assert!(!runs_when_opened_for("notes.txt", "macos"));
         assert!(!runs_when_opened_for("notes.txt", "windows"));
+    }
+
+    #[test]
+    fn temp_name_preserves_unsaved_marker() {
+        for name in [KEEP_MARKER, ".XAXA-UNSAVED", ".xaxa-unsaved. "] {
+            assert_eq!(sanitize_temp_name(name), format!("_{name}"));
+        }
     }
 
     #[test]

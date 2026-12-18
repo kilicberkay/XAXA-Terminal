@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile } from "../lib/api";
 import { app, openLocal, paneActions, workspaces } from "../lib/app.svelte";
 import { toasts } from "../lib/toast.svelte";
+import { setCredentials } from "../lib/credentials.svelte";
 import { settings, termFontSize } from "../lib/settings.svelte";
 import { holdTransfers, transfers, type Transfer } from "../lib/transfers.svelte";
 import { drawer } from "../lib/drawer.svelte";
@@ -139,7 +140,7 @@ describe("CommandPalette", () => {
     expect(api.argsOf("term_write")).toEqual([{ termId: "t1", data: "df -h\r" }]);
   });
 
-  it("çoklu çalıştırma onayında ada göre filtrelenen komut seçili kalır", async () => {
+  it("in the multi-run confirmation, a command filtered by name stays selected", async () => {
     const api = mockApi({ term_write: () => null });
     openLocal(null);
     app.tabs[0].panes[0].termId = "t1";
@@ -556,5 +557,74 @@ describe("CommandPalette", () => {
     await fireEvent.keyDown(input, { key: "Enter" });
     await flush();
     expect(app.tabs.some((tab) => tab.kind === "telnet" && tab.telnet?.host === "router.local" && tab.telnet?.port === 2323)).toBe(true);
+  });
+
+  it("Enter on a whole address never opens another saved host; the same saved target is selected", async () => {
+    app.profiles = [
+      profile("p0", "web-00", "192.0.2.110"),
+      profile("p1", "web-01", "192.0.2.11"),
+      profile("p2", "web-02", "web.example.com"),
+      profile("p3", "web-03", "2001:db8::11"),
+    ];
+    const { getByRole, getAllByRole } = render(CommandPalette, { props: { open: true } });
+    await flush();
+    const labels = async (value: string) => {
+      await fireEvent.input(getByRole("combobox"), { target: { value } });
+      await flush();
+      const options = getAllByRole("option");
+      expect(options[0].getAttribute("aria-selected")).toBe("true"); // Enter runs the first one
+      return options.map((o) => o.textContent ?? "");
+    };
+    const quick = (l: string) => l.includes("Quick connect");
+    for (const q of ["deploy@192.0.2.1", "192.0.2.1", "deploy@192.0.2.11:2222", "deploy@[2001:db8::1]", "sftp://deploy@192.0.2.11"])
+      expect((await labels(q))[0], q).toContain("Quick connect");
+    for (const q of ["deploy@192.0.2.11", "192.0.2.11", "ssh deploy@192.0.2.11"]) {
+      const l = await labels(q);
+      expect(l[0], q).toContain("web-01");
+      expect(l.some(quick), q).toBe(false);
+    }
+    expect((await labels("deploy@[2001:db8::11]"))[0]).toContain("web-03");
+    // A user name inherited from the group counts as well
+    setCredentials({ identities: [], groupDefaults: { prod: { username: "alice" } } });
+    app.profiles.push({ ...profile("p4", "db-01", "192.0.2.50"), username: "", group: "prod" });
+    const inherited = await labels("alice@192.0.2.50");
+    setCredentials({ identities: [], groupDefaults: {} });
+    expect(inherited[0]).toContain("db-01");
+    expect(inherited.some(quick)).toBe(false);
+    // A host name or an unfinished address may be a search prefix: the saved session stays first
+    const name = await labels("deploy@web.example");
+    expect(name[0]).toContain("web-02");
+    expect(name[1]).toContain("Quick connect: deploy@web.example");
+    expect((await labels("deploy@192.0.2"))[0]).toContain("web-0");
+    expect((await labels("web")).some(quick)).toBe(false);
+  });
+
+  it("brings the first match into view when the query changes", async () => {
+    const scrolled: string[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function () {
+      scrolled.push(this.id);
+    };
+    try {
+      const { getByRole } = render(CommandPalette, { props: { open: true } });
+      await flush();
+      scrolled.length = 0;
+      await fireEvent.input(getByRole("combobox"), { target: { value: "s" } });
+      await flush();
+      expect(scrolled).toContain("palette-item-0");
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("offers Duplicate only for a tab that can be duplicated (not serial)", async () => {
+    openLocal(null);
+    const { container } = render(CommandPalette, { props: { open: true } });
+    const labels = () => [...container.querySelectorAll('[role="option"]')].map((o) => o.textContent?.trim() ?? "");
+    await flush();
+    expect(labels().some((l) => l.includes("Duplicate"))).toBe(true);
+    app.tabs[0].kind = "serial";
+    await flush();
+    expect(labels().some((l) => l.includes("Duplicate"))).toBe(false);
   });
 });

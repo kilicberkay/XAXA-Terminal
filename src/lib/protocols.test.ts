@@ -177,6 +177,16 @@ describe("formatProfileTarget", () => {
 });
 
 describe("parseQuickConnectUri", () => {
+  it("drops a password typed into the address instead of taking it as part of the user name", () => {
+    expect(parseQuickConnectUri("ssh://alice:secret@192.0.2.10")).toMatchObject({ username: "alice", host: "192.0.2.10", port: 22 });
+    expect(parseQuickConnectUri("ftp://alice:a:b@files.example.com:2121/pub")).toMatchObject({ username: "alice", port: 2121, path: "/pub" });
+    expect(parseQuickConnectUri("alice:secret@192.0.2.10")).toMatchObject({ username: "alice", host: "192.0.2.10" });
+    // An encoded colon belongs to the name; a password without a name is refused
+    expect(parseQuickConnectUri("ssh://corp%3Aalice@192.0.2.10")?.username).toBe("corp:alice");
+    expect(parseQuickConnectUri("ssh://:secret@192.0.2.10")).toBeNull();
+    expect(parseQuickConnectUri(":secret@192.0.2.10")).toBeNull();
+  });
+
   it("parses URI schemes with default and explicit ports and optional paths", () => {
     expect(parseQuickConnectUri("ssh://alice@example.com")).toEqual({
       protocol: "ssh",

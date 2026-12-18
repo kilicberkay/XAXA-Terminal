@@ -7,8 +7,9 @@
   import Rich from "../Rich.svelte";
   import { newPasswordErrors } from "../../lib/password";
   import { record } from "../../lib/history.svelte";
-  import { applySettings, AUTO_LOCK_OPTIONS, settings, shortcut } from "../../lib/settings.svelte";
+  import { applySettings, AUTO_LOCK_OPTIONS, isMac, keyLabel, onWindows, settings, shortcut } from "../../lib/settings.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
+  import ConfirmDialog from "../ConfirmDialog.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
   import NewPassword from "./NewPassword.svelte";
@@ -41,6 +42,11 @@
   let rememberBusy = $state(false);
   let vaultLoc = $state<VaultLocation | null>(null);
   let locBusy = $state(false);
+  /** The picked folder has another vault: asked before switching to it (dir null: the default folder) */
+  let switchOpen = $state(false);
+  let switchDir = $state<string | null>(null);
+
+  const captureProtection = onWindows() || isMac();
 
   $effect(() => {
     void api
@@ -55,10 +61,7 @@
     try {
       const picked = await openFile({ directory: true, multiple: false, title: t("security.vaultLocationChoose") });
       if (typeof picked !== "string") return;
-      // Switching to a folder that holds another vault locks this one
-      await settleBeforeLock();
-      vaultLoc = await api.vaultLocationSet(picked);
-      toast(t("security.vaultLocationUpdated"), "success");
+      await setVaultDir(picked);
     } catch (e) {
       toast(errorText(e), "error");
     } finally {
@@ -66,20 +69,24 @@
     }
   }
 
-  async function resetVaultDir(): Promise<void> {
-    if (locBusy) return;
+  async function setVaultDir(dir: string | null, switchVault = false): Promise<void> {
     locBusy = true;
+    switchOpen = false;
     try {
       // Switching to a folder that holds another vault locks this one
       await settleBeforeLock();
-      vaultLoc = await api.vaultLocationSet(null);
+      vaultLoc = await api.vaultLocationSet(dir, switchVault);
       toast(t("security.vaultLocationUpdated"), "success");
     } catch (e) {
-      toast(errorText(e), "error");
+      if (e === "err.vault.folderHasVault") {
+        switchDir = dir;
+        switchOpen = true;
+      } else toast(errorText(e), "error");
     } finally {
       locBusy = false;
     }
   }
+
   async function toggleRemember(e: Event): Promise<void> {
     const el = e.currentTarget as HTMLInputElement;
     const on = el.checked;
@@ -182,7 +189,10 @@
       {/each}
     </select>
     <p id="{uid}-autolock-help" class="help">
-      <Rich key="security.autoLockHelp" params={{ keys: shortcut("lock") }} tag="span" tagClass="kbd" dir="ltr" />
+      {t("security.autoLockHelp")}
+      {#if shortcut("lock")}
+        <Rich key="security.autoLockManual" params={{ keys: keyLabel(shortcut("lock")) }} tag="span" tagClass="kbd" dir="ltr" />
+      {/if}
     </p>
   </div>
 
@@ -213,7 +223,8 @@
       type="checkbox"
       class="switch mt-0.5"
       role="switch"
-      bind:checked={settings.contentProtection}
+      disabled={!captureProtection}
+      bind:checked={() => captureProtection && settings.contentProtection, (on) => (settings.contentProtection = on)}
       aria-describedby="{uid}-cp-help"
     />
   </div>
@@ -256,7 +267,7 @@
             <Icon name="folder" size={13} />{t("security.vaultLocationChoose")}
           </button>
           {#if vaultLoc.isCustom}
-            <button type="button" class="btn btn-ghost btn-sm" disabled={locBusy} onclick={resetVaultDir}>
+            <button type="button" class="btn btn-ghost btn-sm" disabled={locBusy} onclick={() => setVaultDir(null)}>
               {t("security.vaultLocationReset")}
             </button>
           {/if}
@@ -288,6 +299,11 @@
         <Icon name="alert" size={14} class="mt-0.5 text-warn-strong" />
         <p>{t("security.exportWarning")}</p>
       </div>
+    {/if}
+    {#if action !== "change"}
+      <p class="help">{t("security.importStripped")}</p>
+    {:else if vaultLoc?.isCustom}
+      <p class="help">{t("security.changeOtherDevices")}</p>
     {/if}
     {#if action !== "export"}
       <PasswordInput
@@ -339,3 +355,13 @@
 </Modal>
 
 <ResetVaultDialog bind:open={resetOpen} />
+
+<ConfirmDialog
+  bind:open={switchOpen}
+  title={t("security.switchVaultTitle")}
+  action={t("security.switchVault")}
+  variant="primary"
+  onconfirm={() => setVaultDir(switchDir, true)}
+>
+  <p><Rich key="security.switchVaultBody" params={{ dir: vaultLoc?.dir ?? "" }} tag="span" tagClass="font-mono break-all text-fg-2" dir="ltr" /></p>
+</ConfirmDialog>

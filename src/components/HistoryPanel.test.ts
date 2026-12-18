@@ -255,7 +255,7 @@ const CASES: Record<string, Case> = {
     shows: ["The deleted snippet “Disk” comes back:", "After restore", "df -h"],
     rows: [],
     hides: ["Current"],
-    done: (m) => expect(m.argsOf("snippets_set")).toEqual([{ snippets: [{ id: "s2", name: "Disk", command: "df -h", execute: true }] }]),
+    done: (m) => expect(m.argsOf("snippets_set")).toEqual([{ snippets: [{ id: "s2", name: "Disk", command: "df -h", execute: true }], base: [] }]),
     notDone: (m) => expect(m.called("snippets_set")).toBe(false),
   },
   snippetEdit: {
@@ -266,7 +266,7 @@ const CASES: Record<string, Case> = {
     },
     shows: ["The snippet “Uptime” goes back to its earlier version:", "Current", "uptime -p", "After restore", "uptime"],
     rows: ["Run with Enter: On → Off"],
-    done: (m) => expect(m.argsOf("snippets_set")).toEqual([{ snippets: [{ id: "s1", name: "Uptime", command: "uptime", execute: false }] }]),
+    done: (m) => expect(m.argsOf("snippets_set")).toEqual([{ snippets: [{ id: "s1", name: "Uptime", command: "uptime", execute: false }], base: [{ id: "s1", name: "Uptime", command: "uptime -p", execute: true }] }]),
     notDone: (m) => expect(m.called("snippets_set")).toBe(false),
   },
   settings: {

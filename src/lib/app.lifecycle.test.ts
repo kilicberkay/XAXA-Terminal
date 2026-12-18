@@ -102,6 +102,17 @@ describe("launch requests (CLI & URI)", () => {
     expect(tab().kind).toBe("local");
   });
 
+  it("a link's user name matches a saved profile that inherits it from its group", async () => {
+    const p = prof("p1", { group: "prod", username: "" });
+    a.io.handlers.profiles_list = () => [p];
+    a.io.handlers.credentials_list = () => ({ identities: [], groupDefaults: { prod: { username: "alice" } } });
+    await a.loadProfiles();
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    a.applyLaunchRequest({ kind: "ssh", host: "p1.example", port: 22, portGiven: false, username: "alice", keyPath: null, sftp: false, remotePath: null });
+    await settle();
+    expect(tab().req).toMatchObject({ profileId: "p1", username: "alice" });
+  });
+
   it("drainLaunchRequests does nothing while locked and drains once unlocked", async () => {
     a.io.handlers.launch_take = () => [{ kind: "local" }];
     a.app.vault = "locked";
@@ -539,6 +550,30 @@ describe("saved tunnels", () => {
     await settle();
     expect(a.io.of("forward_start")).toHaveLength(3);
   });
+
+  it("a forced reconnect starts them once the old connection is gone: it still holds their ports", async () => {
+    const spec = { kind: "local" as const, bindHost: "127.0.0.1", bindPort: 5432, destHost: "db.example", destPort: 5432 };
+    const p = prof("p1", { tunnels: [spec] });
+    a.app.profiles = [p];
+    const t = await sshTab(p, "c1");
+    await settle();
+    const gone = deferred<void>();
+    let held = true;
+    a.io.handlers.ssh_disconnect = () => gone.promise;
+    a.io.handlers.forward_start = () => {
+      if (held) throw "err.forward.inUse";
+      return "f2";
+    };
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    a.reconnectTab(t);
+    await settle();
+    expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c1" }]);
+    held = false;
+    gone.resolve();
+    await settle();
+    expect(a.io.of("forward_start").at(-1)).toEqual({ connId: "c2", spec });
+    expect(a.toasts.filter((x) => x.kind === "error")).toEqual([]);
+  });
 });
 
 describe("startup command", () => {
@@ -556,6 +591,24 @@ describe("startup command", () => {
       ["s1", "tmux attach\r"],
       ["s3", "tmux attach\r"],
     ]);
+  });
+
+  it("a tab moved to another window doesn't repeat it there; its pasted images are still removed", async () => {
+    const p = prof("p1", { startupCommand: "tmux attach" });
+    a.app.profiles = [p];
+    const t = await sshTab(p, "c1");
+    a.setPaneTerm(t.panes[0], "s1");
+    a.runStartupCommand(t, "s1");
+    a.trackPastedImage("c1", "/tmp/xaxa-paste-1.png");
+    const moved = structuredClone(a.packTab(t));
+    a.releaseMovedTab(t.id);
+    (await a.adoptTab(moved))({});
+    a.runStartupCommand(tab(), "s2"); // pane
+    await settle();
+    expect(a.io.of("term_write").map((x) => x.termId)).toEqual(["s1"]);
+    a.closeTab(tab().id);
+    await settle();
+    expect(a.io.of("sftp_remove")).toMatchObject([{ connId: "c1", path: "/tmp/xaxa-paste-1.png" }]);
   });
 });
 
@@ -722,7 +775,7 @@ describe("audit fixes", () => {
     expect(a.app.connections.c1).toBeUndefined();
   });
 
-  it("ardışık zaman aşımlarında ortak SSH ve SFTP oturumu tek kez bağlanır ve yüklemeyi sürdürür", async () => {
+  it("connects the shared SSH and SFTP session once after consecutive timeouts and resumes the upload", async () => {
     const ssh = await sshTab();
     await a.openProfile(prof("p1"), "sftp");
     const sftp = tab();

@@ -94,7 +94,7 @@
   import Toasts from "./components/Toasts.svelte";
 
   const rdpMonitorParams = parseRdpMonitorParams();
-  // İlk açılıştan sonra seçili ayar kategorisini koru.
+  // Keep the selected settings category after the first open.
   let settingsLoaded = $state(false);
   $effect(() => {
     if (app.settingsOpen) settingsLoaded = true;
@@ -255,7 +255,7 @@
       onRdpNativeFailed((code) => toast(t("desktop.nativeExit", { code: code ?? "–" }), "error")),
       onVaultLocked(vaultLocked),
       onVaultSynced(() => {
-        if (!locked && !tabWindow) void reloadVaultData();
+        if (!locked) void reloadVaultData();
       }),
       onLaunchRequest(() => {
         if (!locked && !tabWindow) void drainLaunchRequests();
@@ -307,7 +307,8 @@
   });
 
   $effect(() => {
-    if (!rdpMonitorParams && !tabWindow) api.setStartMinimized(settings.startMinimized).catch(() => {});
+    // Without the tray icon a window that starts hidden could not be opened
+    if (!rdpMonitorParams && !tabWindow) api.setStartMinimized(settings.startMinimized && settings.closeToTray).catch(() => {});
   });
 
   // Larger than background timer throttling (WebViews may delay hidden-window timers to once a minute)

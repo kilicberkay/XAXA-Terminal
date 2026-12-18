@@ -44,11 +44,14 @@
   "security.minutes": {
     "other": "{count} dakika"
   },
-  "security.autoLockHelp": "Kasa kilitlenince açık oturumlar arka planda sürer. Elle kilitlemek için <b>{keys}</b>",
+  "security.autoLockHelp": "Kasa kilitlenince açık oturumlar arka planda sürer.",
+  "security.autoLockManual": "Elle kilitlemek için <b>{keys}</b>",
   "security.contentProtection": "Ekran görüntüsü koruması",
   "security.contentProtectionHelp": "Windows/macOS'ta ekran kaydı ve görüntüsünde pencere boş görünür. Linux'ta desteklenmez.",
   "security.file": "Dosya: <b>{path}</b>",
   "security.exportWarning": "Dosya tüm oturumları ve kayıtlı parolaları içerir. Ana parolandan farklı, güçlü bir parola seç; bu parolayı unutursan dosya açılamaz.",
+  "security.importStripped": "Güvenlik için içe aktarmada başlangıç komutları, otomatik yanıtlar, port yönlendirmeleri, ProxyCommand, ajan ve güvenilir X11 yönlendirmesi, RDP başlangıç programları ile paylaşılan aygıtlar ve güvenilen sertifikalar alınmaz. Kasada zaten bulunan oturumlar değişmez.",
+  "security.changeOtherDevices": "Bu kasa klasörünü kullanan diğer cihazlarda etkinlik geçmişi, dosya sürümleri ve pano geçmişi değişiklikten sonra boş başlar.",
   "security.currentPassword": "Mevcut ana parola",
   "security.newPassword": "Yeni ana parola",
   "security.filePassword": "Dosya parolası",
@@ -64,6 +67,9 @@
   "security.vaultLocationChoose": "Klasör seç",
   "security.vaultLocationReset": "Varsayılana döndür",
   "security.vaultLocationUpdated": "Kasa klasörü güncellendi.",
+  "security.switchVaultTitle": "Başka bir kasaya geç",
+  "security.switchVaultBody": "Seçilen klasörde zaten bir kasa var. Uygulama kilitlenir ve o kasayı açar; ana parolası gerekir. Şu anki kasanın oturumları <b>{dir}</b> klasöründe kalır ve birleştirilmez. Yanında götürmek için önce dışa aktar, geçişten sonra içe aktar.",
+  "security.switchVault": "Geç",
   "security.importSettings": "Dosyadaki ayarları da uygula",
   "security.importSettingsHelp": "Düzenleyici, kabuk, kayıt klasörü, pano, X11 ve güncelleme ayarları olduğu gibi kalır; ekran görüntüsü koruması ve otomatik kilit yalnızca daha sıkı hale gelebilir."
 }

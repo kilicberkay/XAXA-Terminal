@@ -1,7 +1,7 @@
 // A window holding moved tabs (label tab-N): what it reports to the main window
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockWindows } from "@tauri-apps/api/mocks";
-import { disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
+import { deferred, disposeApp, loadApp, settle, type AppCtx } from "./test-utils";
 
 // The IPC mock does not route emitTo: targeted events are recorded here
 const sent = vi.hoisted(() => [] as { target: string; event: string; payload: Record<string, unknown> }[]);
@@ -35,7 +35,7 @@ afterEach(async () => {
 });
 
 describe("tab window state", () => {
-  it("boş pencere zaman aşımı kullanıcı tarafından açılan yerel sekmeyi kapatmaz", async () => {
+  it("the empty-window timeout does not close a local tab opened by the user", async () => {
     a.openLocal(null);
     a.setPaneTerm(a.app.tabs[0].panes[0], "term1");
     await vi.advanceTimersByTimeAsync(30_000);
@@ -99,5 +99,32 @@ describe("tab window state", () => {
     expect(a.io.of("tab_window_close")).toHaveLength(1);
     expect(a.io.of("term_close")).toEqual([{ termId: "term-staying" }]);
     expect(a.io.of("ssh_disconnect")).toEqual([]);
+  });
+
+  it("closing the window during a connection attempt waits for it, so the new connection is not left open", async () => {
+    a.settings.confirmCloseTab = false;
+    a.io.handlers["plugin:dialog|message"] = () => "Yes";
+    const attempt = deferred<unknown>();
+    a.io.handlers.ssh_connect = () => attempt.promise;
+    void a.openProfile({ id: "p1", name: "web", group: null, host: "192.0.2.10", port: 22, username: "alice", auth: "agent", keyPath: null, jumpProfileId: null, hasSecret: false });
+    await settle();
+    await a.io.emit("tauri://close-requested");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(a.app.tabs).toEqual([]);
+    expect(a.io.of("tab_window_close")).toEqual([]);
+    attempt.resolve({ status: "connected", connId: "c1" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(a.io.calls.map((c) => c.cmd).filter((c) => c === "ssh_disconnect" || c === "tab_window_close")).toEqual(["ssh_disconnect", "tab_window_close"]);
+  });
+
+  it("a connection attempt that never ends does not keep the window open", async () => {
+    a.settings.confirmCloseTab = false;
+    a.io.handlers["plugin:dialog|message"] = () => "Yes";
+    a.io.handlers.ssh_connect = () => new Promise(() => {});
+    void a.openProfile({ id: "p1", name: "web", group: null, host: "192.0.2.10", port: 22, username: "alice", auth: "agent", keyPath: null, jumpProfileId: null, hasSecret: false });
+    await settle();
+    await a.io.emit("tauri://close-requested");
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(a.io.of("tab_window_close")).toHaveLength(1);
   });
 });

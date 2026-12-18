@@ -62,6 +62,59 @@ describe("SecuritySettings", () => {
     expect(order).toEqual(["history_append", "vault_location_set"]);
   });
 
+  it("a folder that already has a vault is asked about first; only the confirmation switches", async () => {
+    dlg.open.mockResolvedValue("/home/alice/sync");
+    const ipc = mockApi({
+      vault_location_get: () => ({ dir: "/home/alice/.config/xaxa", isCustom: false }),
+      vault_location_set: (a) =>
+        a.switchVault ? { dir: "/home/alice/sync", isCustom: true } : Promise.reject("err.vault.folderHasVault"),
+    });
+    render(SecuritySettings);
+    await flush();
+    const choose = async () => {
+      await fireEvent.click(screen.getByRole("button", { name: "Choose folder" }));
+      await flush();
+      return within(openDialog("Switch to another vault"));
+    };
+    const first = await choose();
+    expect(openDialog("Switch to another vault").textContent).toContain("stay in /home/alice/.config/xaxa");
+    expect(toasts).toEqual([]);
+    await fireEvent.click(first.getByRole("button", { name: "Cancel" }));
+    await flush();
+    expect(ipc.argsOf("vault_location_set")).toEqual([{ dir: "/home/alice/sync", switchVault: false }]);
+
+    await fireEvent.click((await choose()).getByRole("button", { name: "Switch" }));
+    await flush();
+    expect(ipc.argsOf("vault_location_set").at(-1)).toEqual({ dir: "/home/alice/sync", switchVault: true });
+    expect(lastToast()).toMatchObject({ kind: "success", message: "Vault folder updated." });
+    expect(modal("Switch to another vault").open).toBe(false);
+  });
+
+  it("export and import say what an import leaves out; a password change warns only for a custom folder", async () => {
+    dlg.save.mockResolvedValue("/home/alice/backup.xaxa-export");
+    dlg.open.mockResolvedValue("/home/alice/backup.xaxa-export");
+    let isCustom = false;
+    mockApi({ vault_location_get: () => ({ dir: "/home/alice/sync", isCustom }) });
+    const { unmount } = render(SecuritySettings);
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "Export (encrypted)" }));
+    await flush();
+    expect(openDialog("Encrypted export").textContent).toContain("an import leaves out startup commands");
+    await fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    await flush();
+    expect(openDialog("Import").textContent).toContain("an import leaves out startup commands");
+    await fireEvent.click(screen.getByRole("button", { name: "Change master password" }));
+    await tick();
+    expect(openDialog("Change master password").textContent).not.toContain("On other devices");
+    unmount();
+    isCustom = true;
+    render(SecuritySettings);
+    await flush();
+    await fireEvent.click(screen.getByRole("button", { name: "Change master password" }));
+    await tick();
+    expect(openDialog("Change master password").textContent).toContain("On other devices that use this vault folder");
+  });
+
   describe("auto-lock", () => {
     it("lists the options; the choice is written to settings and persisted", async () => {
       render(SecuritySettings);
@@ -88,10 +141,42 @@ describe("SecuritySettings", () => {
         delete settings.shortcuts.lock;
       }
     });
+
+    it("the help uses the platform's key labels and leaves a turned-off shortcut out", () => {
+      const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+      settings.shortcuts.lock = "Ctrl+Shift+K";
+      try {
+        const { unmount } = render(SecuritySettings);
+        expect(document.querySelector(".help .kbd")?.textContent).toBe("⌘⇧K");
+        unmount();
+        settings.shortcuts.lock = "";
+        render(SecuritySettings);
+        expect(document.querySelector(".help .kbd")).toBeNull();
+        expect(document.body.textContent).not.toContain("Lock manually with");
+        expect(document.body.textContent).toContain("Open sessions keep running while the vault is locked.");
+      } finally {
+        platform.mockRestore();
+        delete settings.shortcuts.lock;
+      }
+    });
   });
 
   describe("screen capture protection", () => {
+    it("is off and cannot be turned on where the system does not support it", () => {
+      settings.contentProtection = true;
+      try {
+        render(SecuritySettings);
+        const sw = screen.getByRole("switch", { name: "Screen capture protection" }) as HTMLInputElement;
+        expect([sw.disabled, sw.checked]).toEqual([true, false]);
+        // A setting that came from another system is not changed by looking at it
+        expect(settings.contentProtection).toBe(true);
+      } finally {
+        settings.contentProtection = false;
+      }
+    });
+
     it("the switch toggles and persists the setting", async () => {
+      const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
       settings.contentProtection = false;
       render(SecuritySettings);
       const sw = screen.getByRole("switch", { name: "Screen capture protection" }) as HTMLInputElement;
@@ -104,6 +189,7 @@ describe("SecuritySettings", () => {
       await tick();
       expect(settings.contentProtection).toBe(false);
       expect(stored().contentProtection).toBe(false);
+      platform.mockRestore();
     });
   });
 

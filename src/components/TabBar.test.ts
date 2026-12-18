@@ -80,7 +80,7 @@ const tabButton = (title: string) => within(tabGroup(title)).getByRole("button",
 const tabTitles = () => screen.getAllByRole("group").map((g) => g.getAttribute("aria-label"));
 
 describe("TabBar — tabs", () => {
-  it("projeleri tek düğmede toplar ve son terminali bağlantıdan geri çağırır", async () => {
+  it("groups projects in one button and recalls the last terminal from the link", async () => {
     const { openLocalIn, cycleTab, hideProjectSpace } = await import("../lib/app.svelte");
     openLocalIn(null, "/work/api");
     openLocalIn(null, "/work/web");
@@ -377,7 +377,7 @@ describe("TabBar — tab menu", () => {
   // The color submenu closes every tab menu, the notify submenu every terminal tab menu
   const labels = () => allLabels().filter((l) => l !== "Color label" && l !== "Notify me");
 
-  it("arka plandaki sekmeyi menüden sabitler, sürükleme sınırını korur ve sabitlemeyi kaldırır", async () => {
+  it("pins a background tab from the menu, keeps the drag boundary and unpins", async () => {
     render(TabBar);
     await fireEvent.contextMenu(tabButton("web-1"));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Pin tab" }));
@@ -393,7 +393,7 @@ describe("TabBar — tab menu", () => {
     expect(tabButton("web-1").textContent).not.toContain("Pinned");
   });
 
-  it("sekme menüsünden son kapatılan terminali adı ve rengiyle yeniden açar", async () => {
+  it("reopens the last closed terminal with its name and color from the tab menu", async () => {
     Object.assign(app.tabs[0], { title: "Yerel iş", renamed: true, color: "blue" });
     render(TabBar);
     await fireEvent.click(screen.getByRole("button", { name: "Close tab: Yerel iş" }));
@@ -406,7 +406,7 @@ describe("TabBar — tab menu", () => {
     expect(active).toMatchObject({ kind: "local", title: "Yerel iş", renamed: true, color: "blue" });
   });
 
-  it("toplu kapatma onayı sırasında açılan sekmeyi korur", async () => {
+  it("keeps a tab opened while the bulk close confirmation is pending", async () => {
     app.tabs[0].panes[0].agent = { app: "codex", state: "working", source: "osc7501", since: 1 };
     ipc = mockApi({
       "plugin:dialog|message": () => {
@@ -630,7 +630,7 @@ describe("TabBar — colors, restart and indicators", () => {
 });
 
 describe("TabBar — overflow and rename request", () => {
-  it("Home ve End ilk ve son sekmeyi etkinleştirip odağı taşır", async () => {
+  it("Home and End activate the first and last tab and move focus", async () => {
     render(TabBar);
     await fireEvent.keyDown(tabButton("web-1"), { key: "End" });
     expect(app.activeId).toBe("t3");

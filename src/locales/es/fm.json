@@ -247,6 +247,7 @@
     "many": "{count} de elementos eliminados",
     "other": "{count} elementos eliminados"
   },
+  "fm.oldKept": "La versión anterior de «{name}» se conserva como {path}.",
   "fm.copiedCount": {
     "one": "{count} elemento copiado",
     "many": "{count} de elementos copiados",

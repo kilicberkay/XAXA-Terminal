@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use suppaftp::Status;
-use suppaftp::list::{File as FtpListFile, ListParser, PosixPexQuery};
+use suppaftp::list::{File as FtpListFile, ListParser};
 use suppaftp::tokio::{
     AsyncFtpStream, AsyncRustlsConnector, AsyncRustlsFtpStream, AsyncRustlsStream,
     AsyncTlsConnector, ImplAsyncFtpStream, TokioTlsStream, TransferStream,
@@ -819,7 +819,7 @@ impl FtpState {
         let removed = self.sessions.lock().unwrap().remove(conn_id).is_some();
         if removed {
             let app = &connection.app;
-            crate::external_edit::drop_conn(app, &app.state(), conn_id);
+            crate::external_edit::conn_lost(app, &app.state(), conn_id);
             let _ = app.emit("ftp-closed", FtpClosed { conn_id, reason });
         }
     }
@@ -1347,17 +1347,6 @@ fn system_time_to_unix(t: SystemTime) -> Option<i64> {
     }
 }
 
-fn posix_perms_from_file(file: &FtpListFile) -> u32 {
-    let triad = |q: PosixPexQuery| -> u32 {
-        (u32::from(file.can_read(q)) << 2)
-            | (u32::from(file.can_write(q)) << 1)
-            | u32::from(file.can_execute(q))
-    };
-    (triad(PosixPexQuery::Owner) << 6)
-        | (triad(PosixPexQuery::Group) << 3)
-        | triad(PosixPexQuery::Others)
-}
-
 fn parse_posix_mode_str(mode: &str) -> Option<(EntryKind, u32)> {
     let bytes = mode.as_bytes();
     if bytes.len() < 10 {
@@ -1408,12 +1397,6 @@ fn parse_posix_mode_str(mode: &str) -> Option<(EntryKind, u32)> {
         _ => {}
     }
     Some((kind, perms))
-}
-
-fn is_posix_line(line: &str) -> bool {
-    line.split_whitespace()
-        .next()
-        .is_some_and(|tok| parse_posix_mode_str(tok).is_some())
 }
 
 /// The size and name columns of a POSIX LIST line (the name with ` -> target` for links). The owner/group columns vary
@@ -1560,9 +1543,15 @@ fn parse_list_line(dir: &str, line: &str) -> Option<FileEntry> {
     }
 
     if let Ok(f) = FtpListFile::from_str(trimmed) {
-        let posix = is_posix_line(trimmed);
+        let mode = trimmed
+            .split_whitespace()
+            .next()
+            .and_then(parse_posix_mode_str);
         // suppaftp drops the leading spaces of a name.
-        let name = match posix_columns(trimmed).filter(|_| posix).map(|(_, raw)| raw) {
+        let name = match posix_columns(trimmed)
+            .filter(|_| mode.is_some())
+            .map(|(_, raw)| raw)
+        {
             Some(raw) if f.is_symlink() => posix_name(EntryKind::Symlink, raw).to_string(),
             Some(raw) => raw.to_string(),
             None => f.name().to_string(),
@@ -1579,11 +1568,8 @@ fn parse_list_line(dir: &str, line: &str) -> Option<FileEntry> {
         } else {
             EntryKind::Other
         };
-        let perms = if posix {
-            Some(posix_perms_from_file(&f))
-        } else {
-            None
-        };
+        // Not suppaftp's: it drops setuid, setgid and sticky.
+        let perms = mode.map(|(_, perms)| perms);
         return Some(FileEntry {
             path: join_remote(dir, &name),
             name,
@@ -2132,6 +2118,11 @@ fn not_dir(path: &dyn std::fmt::Display) -> String {
     crate::err!("err.ftp.targetNotDir", path = path)
 }
 
+/// A file cannot replace a folder: reported like any other skipped entry, so a move keeps its source.
+fn is_dir(path: &dyn std::fmt::Display) -> String {
+    crate::err!("err.fs.targetIsDir", path = path)
+}
+
 fn local_mtime(meta: &std::fs::Metadata) -> Option<i64> {
     meta.modified().ok().and_then(system_time_to_unix)
 }
@@ -2373,7 +2364,8 @@ async fn download_from<T: TokioTlsStream + Send>(
 /// APPE from the size the server has; if the server refuses APPE, the file starts over. While the transfer runs,
 /// `resume.partial` holds the target: it exists (created or truncated) and is incomplete until the server confirms it.
 /// The part's `path` is what a failed upload may delete: the target if this upload created it, else empty (`existed`:
-/// servers that store uploads under a temporary name still have the original intact, see remove_partial).
+/// servers that store uploads under a temporary name still have the original intact, see remove_partial). `old_size`:
+/// the original's size, None if unknown.
 #[allow(clippy::too_many_arguments)]
 async fn upload_to<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
@@ -2383,6 +2375,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
     local_path: &Path,
     remote_path: &str,
     existed: bool,
+    mut old_size: Option<u64>,
 ) -> CmdResult<()> {
     let mut file = tokio::fs::File::open(local_path).await.map_err(io_err)?;
     let meta = file.metadata().await.map_err(io_err)?;
@@ -2405,6 +2398,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
                 path: owned,
                 src_mtime: m,
                 src_size: s,
+                old_size: old,
                 ..
             },
         )) = find_part(&st, prog.id, true, same_target)
@@ -2413,9 +2407,11 @@ async fn upload_to<T: TokioTlsStream + Send>(
     {
         // Continued: whether the file is the upload's own carries over.
         path = owned;
+        old_size = old;
+        // The size of a replaced file means the server still has that file and no part of this upload.
         offset = ftp_step(closed, remote_size(stream, remote_path))
             .await?
-            .filter(|n| *n <= size)
+            .filter(|n| *n <= size && (!path.is_empty() || old_size.is_some_and(|old| old != *n)))
             .unwrap_or(0);
     }
 
@@ -2440,6 +2436,7 @@ async fn upload_to<T: TokioTlsStream + Send>(
         path,
         src_mtime,
         src_size: Some(size),
+        old_size,
     });
     // The target now belongs to this upload: an older transfer's entry for it goes, so discarding that one cannot
     // delete this file.
@@ -2817,7 +2814,12 @@ async fn download<T: TokioTlsStream + Send>(
     let mut queue = VecDeque::new();
     for f in &files {
         let write = match tokio::fs::symlink_metadata(&f.local).await {
-            Ok(m) if m.is_dir() => false,
+            Ok(m) if m.is_dir() => {
+                if policy != FolderPolicy::Skip {
+                    skipped.push((f.remote.clone(), is_dir(&f.local.display())));
+                }
+                false
+            }
             Ok(m) => policy.writes(
                 (f.mtime, Some(f.size)),
                 Some((local_mtime(&m), Some(m.len()))),
@@ -2936,11 +2938,12 @@ async fn upload<T: TokioTlsStream + Send>(
     if meta.is_file() {
         prog.set_total(meta.len());
         // Only a 550 "no such file" means it is not there; if SIZE is unsupported or refused it counts as existing.
-        let existed = ftp_step(closed, async {
+        let (existed, old_size) = ftp_step(closed, async {
             match stream.size(remote_root).await.map_err(ftp_err) {
-                Err(e) if e.starts_with("err.ftp.unavailable") => Ok(false),
+                Ok(size) => Ok((true, Some(size as u64))),
+                Err(e) if e.starts_with("err.ftp.unavailable") => Ok((false, None)),
                 Err(e) if ends_session(&e) => Err(e),
-                _ => Ok(true),
+                Err(_) => Ok((true, None)),
             }
         })
         .await?;
@@ -2952,6 +2955,7 @@ async fn upload<T: TokioTlsStream + Send>(
             local_root,
             remote_root,
             existed,
+            old_size,
         )
         .await;
     }
@@ -3075,7 +3079,12 @@ async fn upload<T: TokioTlsStream + Send>(
         let existing = listed[f.parent].as_ref().and_then(|m| m.get(&f.name));
         let write = match existing {
             _ if resumed => true,
-            Some(e) if e.kind == EntryKind::Dir => false,
+            Some(e) if e.kind == EntryKind::Dir => {
+                if policy != FolderPolicy::Skip {
+                    skipped.push((f.remote.clone(), is_dir(&f.remote)));
+                }
+                false
+            }
             Some(e) => policy.writes((f.mtime, Some(f.size)), Some((e.mtime, Some(e.size)))),
             None => true,
         };
@@ -3084,10 +3093,23 @@ async fn upload<T: TokioTlsStream + Send>(
             continue;
         }
         // Case-insensitive servers (IIS) may hold the target under another case: treat that as existing too.
-        let existed = listed[f.parent]
+        let old = listed[f.parent]
             .as_ref()
-            .is_some_and(|m| m.keys().any(|k| k.eq_ignore_ascii_case(&f.name)));
-        match upload_to(stream, closed, prog, resume, &f.local, &f.remote, existed).await {
+            .and_then(|m| m.values().find(|e| e.name.eq_ignore_ascii_case(&f.name)));
+        // A link's listed size is its own, not its target's.
+        let old_size = old.filter(|e| e.kind == EntryKind::File).map(|e| e.size);
+        match upload_to(
+            stream,
+            closed,
+            prog,
+            resume,
+            &f.local,
+            &f.remote,
+            old.is_some(),
+            old_size,
+        )
+        .await
+        {
             Err(e) if refused(&e) => {
                 // A file the server had before is never deleted after its reply: servers that store uploads under a
                 // temporary name still have it intact. Only a file this upload created (or resumed) is of no use.
@@ -3908,6 +3930,7 @@ mod tests {
             path: "/a".into(),
             src_mtime,
             src_size,
+            old_size: None,
         };
         let known = part(Some(1), Some(2));
         let lost = crate::err!("err.ftp.connectionLost", error = "reset");
@@ -3963,6 +3986,7 @@ mod tests {
             path: "/a".into(),
             src_mtime: Some(1),
             src_size: Some(2),
+            old_size: None,
         };
         for (code, text, key) in [
             (421, "Service closing", FTP_CLOSED_BY_SERVER),
@@ -4486,6 +4510,123 @@ mod tests {
             "a created file goes to the job"
         );
         assert!(!seen.iter().any(|c| c.starts_with("DELE ")), "{seen:?}");
+    }
+
+    /// A resumed upload over an existing file: SIZE still reports the old file on servers that store uploads under a
+    /// temporary name, so appending would put the new file's tail behind the old content. Only another size is the part.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib resumed_upload -- --ignored"]
+    async fn resumed_upload_never_appends_to_the_old_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("app.zip");
+        std::fs::write(&local, b"new file").unwrap();
+        let mtime = local_mtime(&std::fs::metadata(&local).unwrap()).unwrap();
+        for (old_size, command) in [(Some(5), "STOR"), (None, "STOR"), (Some(4), "APPE")] {
+            let (addr, server) = fake_server(logged_in(|cmd| match cmd {
+                "SIZE /app.zip" => ("213 5", vec![]),
+                "STOR /app.zip" | "APPE /app.zip" => ("150", vec![]),
+                _ => ("500 unknown", vec![]),
+            }))
+            .await;
+            let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+                .await
+                .unwrap();
+            let prog = Progress::new(bench::app(), "resumed-upload");
+            let part = serde_json::json!({ "Remote": {
+                "conn_id": "resumed-upload-conn", "target": "/app.zip", "path": "",
+                "src_mtime": mtime, "src_size": 8, "old_size": old_size,
+            } });
+            prog.app
+                .state::<SftpState>()
+                .parts
+                .lock()
+                .unwrap()
+                .insert(prog.id.into(), serde_json::from_value(part).unwrap());
+            let partial = StdMutex::new(None);
+            let resume = Resume {
+                on: true,
+                conn_id: "resumed-upload-conn",
+                partial: &partial,
+            };
+            let closed = watch::channel(false).0;
+            let listing = session.listing.clone();
+            let FtpStream::Plain(s) = &mut session.stream else {
+                panic!("plain FTP");
+            };
+            // The scripted server does not read the data: only the command matters.
+            let _ = upload(
+                s,
+                &listing,
+                &closed,
+                &prog,
+                &resume,
+                &local,
+                "/app.zip",
+                FolderPolicy::Overwrite,
+            )
+            .await;
+            drop(session);
+            let seen = server.await.unwrap();
+            let sent: Vec<_> = seen
+                .iter()
+                .filter(|c| c.starts_with("STOR ") || c.starts_with("APPE "))
+                .collect();
+            assert_eq!(sent, [&format!("{command} /app.zip")], "{old_size:?}");
+        }
+    }
+
+    /// A folder at the target where the source has a file cannot be replaced: the file is reported, not counted as
+    /// transferred (a move would delete the source folder with it).
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib folder_in_the_way -- --ignored"]
+    async fn folder_in_the_way_of_a_file_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("site");
+        let (addr, _server) = fake_server(logged_in(|cmd| match cmd {
+            "PWD" => ("257 \"/\"", vec![]),
+            c if c.starts_with("CWD ") => ("250 ok", vec![]),
+            "LIST -a /down" => ("150", vec!["-rw-r--r-- 1 alice users 5 Jan 15 10:30 data"]),
+            "LIST -a /up" => ("150", vec!["drwxr-xr-x 2 alice users 5 Jan 15 10:30 data"]),
+            _ => ("500 unknown", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let prog = Progress::new(bench::app(), "folder-in-the-way");
+        let partial = StdMutex::new(None);
+        let resume = Resume {
+            on: false,
+            conn_id: "c",
+            partial: &partial,
+        };
+        let closed = watch::channel(false).0;
+        let listing = session.listing.clone();
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        for (policy, reported) in [(FolderPolicy::Overwrite, true), (FolderPolicy::Skip, false)] {
+            std::fs::create_dir_all(root.join("data")).unwrap();
+            let down = download(
+                s, &listing, &closed, &prog, &resume, "/down", &root, policy, None,
+            )
+            .await;
+            std::fs::remove_dir(root.join("data")).unwrap();
+            std::fs::write(root.join("data"), b"bytes").unwrap();
+            let up = upload(s, &listing, &closed, &prog, &resume, &root, "/up", policy).await;
+            std::fs::remove_file(root.join("data")).unwrap();
+            for result in [down, up] {
+                if reported {
+                    let e = result.unwrap_err();
+                    assert!(e.starts_with("err.ftp.skipped|"), "{e}");
+                    assert!(e.contains("err.fs.targetIsDir"), "{e}");
+                } else {
+                    result.unwrap();
+                }
+            }
+        }
     }
 
     /// A downloaded file gets the source's modification time, so the "newer" rule does not fetch it again.
@@ -5065,6 +5206,14 @@ mod tests {
             let entry = parse_list_fallback("/d", line).unwrap_or_else(|| panic!("{line}"));
             assert_eq!((entry.name.as_str(), entry.size), (name, size), "{line}");
         }
+    }
+
+    #[test]
+    fn list_lines_keep_the_special_permission_bits() {
+        let dir = "drwxrwsr-x 2 alice users 4096 Nov 5 2018 shared";
+        assert_eq!(parse_list_line("/d", dir).unwrap().perms, Some(0o2775));
+        let file = "-rwSr--r-T 1 alice users 9 Nov 5 2018 f";
+        assert_eq!(parse_list_line("/d", file).unwrap().perms, Some(0o5644));
     }
 
     #[test]

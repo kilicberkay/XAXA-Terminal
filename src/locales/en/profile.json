@@ -217,7 +217,6 @@
   "profile.importRdpReview": "This .rdp file sets a gateway, start program, admin session or device redirection. Review them before saving.",
   "profile.rdpEngine": "RDP Engine",
   "profile.rdpEngineEmbedded": "Built-in tab (Pure Rust)",
-  "profile.rdpEngineNative": "FreeRDP 3 (60 FPS H.264 / Multi-Mon / Audio)",
   "profile.rdpAudio": "Redirect remote audio",
   "profile.rdpMicrophone": "Redirect microphone",
   "profile.rdpSharedFolder": "Shared local folder",

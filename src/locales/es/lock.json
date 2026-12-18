@@ -4,6 +4,8 @@
   "lock.titleOpening": "Abriendo la bóveda",
   "lock.stateFailed": "No se pudo obtener el estado de la bóveda: {error}",
   "lock.retry": "Reintentar",
+  "lock.useDefaultFolder": "Usar la carpeta predeterminada",
+  "lock.useDefaultFolderHelp": "No se cambia nada en la carpeta que falta. La aplicación abre la bóveda de la carpeta predeterminada o te pide que crees una nueva. Puedes volver a elegir la carpeta más tarde en los ajustes.",
   "lock.setupInfo": "Tus sesiones, contraseñas, entradas de known_hosts y comandos se cifran en este dispositivo con tu contraseña maestra. Si la olvidas, <b>no se podrán recuperar</b>.",
   "lock.legacyMigrate": "Tus sesiones existentes se trasladarán a la bóveda.",
   "lock.checkUpdates": "Buscar actualizaciones automáticamente (solo se envía una consulta de versión a GitHub)",

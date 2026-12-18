@@ -11,7 +11,7 @@ import * as projects from "../lib/projects.svelte";
 import { missingFolders } from "../lib/projects.svelte";
 import { clipboardLocked, flushClipboard } from "../lib/clipboard.svelte";
 import TerminalPane from "./TerminalPane.svelte";
-import { fitSize, resetFakes, resizeCallbacks, terms, WebLinksAddon } from "./terminal-fakes";
+import { fitSize, resetFakes, resizeCallbacks, Terminal, terms, WebglAddon, WebLinksAddon } from "./terminal-fakes";
 import { clearMocks, expectAccessibleNames, flush, mockApi, type Handler } from "./test-utils";
 
 // settings.svelte.ts needs matchMedia when it loads; jsdom has none. vi.hoisted runs before the imports.
@@ -2046,6 +2046,73 @@ describe("TerminalPane — focus protection and unmount cleanup", () => {
   });
 });
 
+describe("TerminalPane — downloading a path selected in an SSH terminal", () => {
+  const file = (dir: string, name: string, kind = "file") => ({ name, path: `${dir}/${name}`, kind, size: 10, mtime: 100, perms: null });
+
+  async function download(selection: string, local: unknown[], remoteKind = "file") {
+    app.vault = "unlocked";
+    const ipc = mockApi({
+      ssh_connect: () => ({ status: "connected", connId: "c1" }),
+      ssh_open_shell: () => "s1",
+      fs_list: () => {
+        if (!local.length) throw "err.fs.denied";
+        return local;
+      },
+      sftp_stat: (a) => (a.paths as string[]).map((p) => file(p.slice(0, p.lastIndexOf("/")), p.slice(p.lastIndexOf("/") + 1), remoteKind)),
+      sftp_download: () => undefined,
+    });
+    vi.mocked(chooseUpload).mockResolvedValue("/home/alice");
+    quickConnect("alice@server.example");
+    await flush();
+    const tab = app.tabs.at(-1)!;
+    app.activeId = tab.id;
+    const { container } = render(TerminalPane, { tab, pane: tab.panes[0] });
+    await flush();
+    terms.at(-1)!.selection = selection;
+    await fireEvent.contextMenu(container.querySelector('[role="presentation"]')!);
+    await flush();
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Download" }));
+    await flush();
+    return () => ipc.argsOf("sftp_download").map((a) => [a.remotePath, a.localPath, a.policy ?? null]);
+  }
+
+  afterEach(() => {
+    settings.overwriteDownload = "ask";
+  });
+
+  it("asks before replacing a local file of the same name", async () => {
+    const downloads = await download("/etc/nginx/nginx.conf", [file("/home/alice", "nginx.conf")]);
+    expect(screen.getByRole("dialog", { name: "File already exists" }).textContent).toContain("nginx.conf");
+    expect(downloads()).toEqual([]);
+    await fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+    await flush();
+    expect(downloads()).toEqual([]);
+  });
+
+  it("Rename writes next to the existing file", async () => {
+    settings.overwriteDownload = "rename";
+    const downloads = await download("/etc/nginx/nginx.conf", [file("/home/alice", "nginx.conf")]);
+    expect(downloads()).toEqual([["/etc/nginx/nginx.conf", "/home/alice/nginx (1).conf", null]]);
+  });
+
+  it("a folder onto a folder passes the rule on to the files inside", async () => {
+    settings.overwriteDownload = "skip";
+    const downloads = await download("/etc/nginx", [file("/home/alice", "nginx", "dir")], "dir");
+    expect(downloads()).toEqual([["/etc/nginx", "/home/alice/nginx", "skip"]]);
+  });
+
+  it("without a conflict it starts at once", async () => {
+    const downloads = await download("/etc/hosts", [file("/home/alice", "other")]);
+    expect(downloads()).toEqual([["/etc/hosts", "/home/alice/hosts", null]]);
+  });
+
+  it("a folder that cannot be listed stops the download with an error", async () => {
+    const downloads = await download("/etc/hosts", []);
+    expect(downloads()).toEqual([]);
+    expect(toasts.at(-1)?.kind).toBe("error");
+  });
+});
+
 describe("TerminalPane — dropping files onto an SSH terminal", () => {
   const file = (dir: string, name: string) => ({ name, path: `${dir}/${name}`, kind: "file", size: 10, mtime: 100, perms: null });
 
@@ -2139,6 +2206,123 @@ describe("TerminalPane — dropping files onto an SSH terminal", () => {
     unmount();
     await flush();
     expect(uploads()).toEqual([]);
+  });
+});
+
+describe("TerminalPane — WebGL contexts", () => {
+  /** Live addons with the index of their terminal */
+  const live = new Map<object, number>();
+  const proto = Terminal.prototype as { refresh?: () => void };
+  let created = 0;
+  let losses: (() => void)[] = [];
+  beforeEach(() => {
+    live.clear();
+    created = 0;
+    losses = [];
+    proto.refresh = () => {}; // the fake has none, so the other tests run on the DOM fallback
+    vi.spyOn(WebglAddon.prototype, "activate").mockImplementation(function (this: object, ...args: unknown[]) {
+      created++;
+      live.set(this, terms.indexOf(args[0] as (typeof terms)[number]));
+    });
+    vi.spyOn(WebglAddon.prototype, "dispose").mockImplementation(function (this: object) {
+      live.delete(this);
+    });
+    vi.spyOn(WebglAddon.prototype, "onContextLoss").mockImplementation((h) => {
+      losses.push(h);
+      return { dispose() {} };
+    });
+    let id = 0;
+    mockApi({ local_open: () => `t${++id}`, local_hostname: () => "devbox" });
+    app.vault = "unlocked";
+  });
+  afterEach(() => {
+    cleanup();
+    delete proto.refresh;
+    app.vault = "loading";
+  });
+  const owners = () => [...live.values()].sort((a, b) => a - b);
+
+  /** Opens local tabs with one terminal each; the last one is active */
+  async function mountTabs(n: number) {
+    const tabs = [];
+    for (let i = 0; i < n; i++) {
+      openLocal(null);
+      const tab = app.tabs.at(-1)!;
+      tabs.push({ tab, ...render(TerminalPane, { tab, pane: tab.panes[0] }) });
+      await flush();
+    }
+    return tabs;
+  }
+  const show = async (tab: { id: string }) => {
+    app.activeId = tab.id;
+    await flush();
+  };
+
+  it("keeps the context of a hidden tab, so switching back does not build it again", async () => {
+    const [a, b] = await mountTabs(2);
+    await show(a.tab);
+    await show(b.tab);
+    await show(a.tab);
+    expect(created).toBe(2);
+    expect(owners()).toEqual([0, 1]);
+  });
+
+  it("holds at most 9 and gives up the least recently shown hidden one", async () => {
+    const tabs = await mountTabs(9);
+    expect(owners()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    await show(tabs[0].tab);
+    await mountTabs(1);
+    expect(owners()).toEqual([0, 2, 3, 4, 5, 6, 7, 8, 9]);
+    // The pane that lost its context gets a new one when it is shown again
+    await show(tabs[1].tab);
+    expect(owners()).toEqual([0, 1, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
+  it("never takes the context of a visible pane, even when it is the oldest", async () => {
+    openLocal(null);
+    const tab = app.tabs[0];
+    const first = tab.panes[0];
+    tab.layout = { cols: 2, rows: 1 };
+    const second = splitPane(tab, "row")!;
+    tab.zoomed = first.id;
+    // The second pane is updated first, so it looks for a place before the first one counts as just shown
+    render(TerminalPane, { tab, pane: second });
+    render(TerminalPane, { tab, pane: first });
+    await flush();
+    const firstOnly = owners();
+    expect(firstOnly).toHaveLength(1);
+    await mountTabs(8);
+    expect(owners()).toEqual([...firstOnly, 2, 3, 4, 5, 6, 7, 8, 9]);
+    tab.zoomed = null;
+    await show(tab);
+    expect(owners()).toEqual([0, 1, 3, 4, 5, 6, 7, 8, 9]);
+    expect(created).toBe(10);
+    // Zooming one pane hides the other without dropping it
+    tab.zoomed = second.id;
+    await flush();
+    tab.zoomed = null;
+    await flush();
+    expect(created).toBe(10);
+  });
+
+  it("drops all contexts when the vault locks and unlocking restores only the visible one", async () => {
+    await mountTabs(3);
+    app.vault = "locked";
+    await flush();
+    expect(owners()).toEqual([]);
+    app.vault = "unlocked";
+    await flush();
+    expect(owners()).toEqual([2]);
+  });
+
+  it("drops the context of a hidden pane on unmount and on context loss", async () => {
+    const [a, b] = await mountTabs(3);
+    a.unmount();
+    expect(owners()).toEqual([1, 2]);
+    losses[1]();
+    expect(owners()).toEqual([2]);
+    await show(b.tab);
+    expect(owners()).toEqual([1, 2]);
   });
 });
 

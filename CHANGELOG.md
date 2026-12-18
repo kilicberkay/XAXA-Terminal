@@ -4,15 +4,35 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.31]
+
 ### Fixed
 
+- **Terminal tabs** reuse up to nine WebGL contexts across tab switches. Locking the vault releases them.
+- **External editor** keeps the local copy of a file named `.xaxa-unsaved` separate from its recovery marker.
+- **Replacing files no longer loses the old one**: replacing a file by move, paste or drop does not delete the old file first, and a folder move on FTP keeps the source when the destination is blocked. Resumed FTP uploads no longer append to the old file, WebDAV reports partial failures and its folder URLs end in `/`, and an S3 text edit keeps the content type and metadata.
+- **Vault**: a vault written by a newer version is no longer replaced by an older `.bak`. A missing vault folder (for example an unmounted drive) is reported instead of offering to create a new vault, and switching to a folder that already has another vault asks first. Snippets merge across windows and devices, and undoing a group rename restores the group's defaults. Resetting the vault now also clears the transfer log and saved workspaces.
+- **External editor and transfers**: changes that were not uploaded yet survive a lost connection. Downloading a path from the terminal asks before overwriting a file. Uploads of read-only files and uploads over several channels can be paused and resumed. **Compress** and **Extract** on the server may take up to an hour and leave no partial archive, and saving another user's file keeps its group when the server allows it.
+- **Updates on Windows**: installing an update first saves scrollback, the session and pending deletes.
+- **Reconnecting SSH**: reconnecting a live session keeps its saved tunnels and resumes uploads. Closing the tab that was reconnecting no longer leaves other tabs on that connection offline, and a remote desktop tab stays open when reconnecting after **Disconnect** fails.
+- **Git**: **Stage all** and **Commit all** no longer fail because of a nested repository or worktree, or on Windows with hundreds of files, and **Commit all** never commits part of a truncated list. A failed push or pull says why, and long transfers get 15 minutes. Removing a worktree whose folder is briefly locked finishes or shows the real error, a new file that was staged and then deleted can be discarded, and worktree names stay readable in the sidebar. Separating shared tabs gives each project one tab.
+- **Remote desktop**: fixed a possible crash when a FreeRDP desktop is resized during a repaint or recording. The RDP clipboard handles non-ASCII text (Windows) and line breaks (Linux and macOS), and syncs from secondary monitor windows. Silent RDP servers now time out, exported `.rdp` files keep gateway, security and device settings, locking mutes FreeRDP audio, and turning on view only asks before it reconnects a session with shared printers or smart cards.
+- **Settings import**: importing settings can no longer turn off the remote desktop idle lock or the multi-line paste question.
+- **Connections**: quick connect ignores a password typed into an address, and group logins and KeepAlive 0 apply to jump host prompts, links and connection checks. Very fast Telnet output no longer floods the terminal, `known_hosts` files that are not UTF-8 are read and an unreadable one warns, and local terminals no longer inherit the AppImage GTK environment. On macOS, tools from Homebrew are found for ProxyCommand, external editors and recording.
+- **Windows startup log**: it no longer contains launch arguments, and old entries are removed.
+- **File manager**: refreshing no longer cancels a navigation, and bookmarks stay in sync between tabs.
+- **Large queues**: queueing thousands of files no longer freezes the window.
+- **Dialogs and shortcuts**: the group list no longer closes when it scrolls. `Ctrl+S` in the identity dialog no longer saves and closes the session, and editing after the unsaved changes warning asks again. In the command palette, `Enter` on a full IP address no longer opens a saved session with a similar address. Compose lists one target per line, settings search finds every label, resetting a shortcut creates no duplicate, and `Alt+1`–`Alt+9` can no longer be reassigned.
 - **Theme switching freeze**: light/dark now switches in a single frame. The old fade animated every element at once, so nested text colors kept restarting their transition, which froze the window and left parts of it in the old colors for a moment.
 - **Projects sidebar actions**: hovering or focusing a project no longer covers its branch and changes badge with the `+` and `…` buttons, so a short branch can be clicked again. The branch uses the free space of the row and is the first to shorten when there is none, before the project name.
 - **Clear in Recent** removes only the entries it shows; open and pinned projects keep theirs.
 - **Projects sidebar readability**: secondary text on the selected row meets 4.5:1 contrast in both themes, and the × buttons are labelled "Close" instead of "Cancel".
+- **File names** that decode to the same path remain visible but cannot be used for file operations.
+- **Snippets** keep an open draft when another window deletes the original. Save again to create a new snippet.
 
 ### Changed
 
+- **Test coverage** now exercises the vault’s own encryption and atomic writes and the file manager’s sorting and filtering on 10,000 entries.
 - **Projects sidebar targets**: the branch and the changes badge have a taller click area and the branch tooltip says what a click does; the line counts of an agent review open the review too.
 
 ## [0.9.30]

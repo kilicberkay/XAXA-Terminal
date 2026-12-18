@@ -167,6 +167,7 @@
   "settings.lineHeightHelp": "{min}–{max} × ukuran fon",
   "settings.backup": "Berkas pengaturan",
   "settings.backupHelp": "Pindahkan pengaturan Anda ke komputer lain sebagai berkas JSON. Profil dan kata sandi tetap di brankas; gunakan ekspor terenkripsi untuk itu.",
+  "settings.importKeepsHelp": "Impor mempertahankan program, folder, serta pengaturan papan klip dan jaringan komputer ini; pengaturan keamanan hanya dapat diperketat.",
   "settings.settingsFile": "Pengaturan XAXA",
   "settings.exportSettings": "Ekspor pengaturan",
   "settings.importSettings": "Impor pengaturan",

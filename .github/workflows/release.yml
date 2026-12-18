@@ -170,7 +170,8 @@ jobs:
         with:
           workspaces: src-tauri -> target
           shared-key: release-${{ matrix.target }}
-          save-if: true
+          # Tag refs cannot share caches with each other, so a saved release cache is never restored.
+          save-if: false
 
       - run: npm ci
 
@@ -271,7 +272,7 @@ jobs:
 
       - name: Sign Windows artifacts (SignPath.io)
         if: runner.os == 'Windows' && vars.SIGNPATH_ORG_ID != '' && env.HAS_SIGNPATH_TOKEN == 'true'
-        uses: signpath/github-action-submit-signing-request@v3
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORG_ID }}
@@ -322,9 +323,6 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: ${{ github.ref_name }}
-      # Secrets are not allowed in step if:, and a step's own env is not visible there either.
-      HAS_WINGET_TOKEN: ${{ secrets.WINGET_TOKEN != '' }}
-      HAS_HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -357,33 +355,6 @@ jobs:
             "$RUNNER_TEMP/out/winget/kilicberkay.XAXATerminal.yaml" \
             "$RUNNER_TEMP/out/winget/kilicberkay.XAXATerminal.installer.yaml" \
             "$RUNNER_TEMP/out/winget/kilicberkay.XAXATerminal.locale.en-US.yaml"
-
-      - name: Update Homebrew tap
-        if: env.HAS_HOMEBREW_TAP_TOKEN == 'true'
-        env:
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        run: |
-          set -euo pipefail
-          tap="$RUNNER_TEMP/homebrew-tap"
-          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/kilicberkay/homebrew-tap.git" "$tap"
-          cp "$RUNNER_TEMP/out/homebrew/xaxa-terminal.rb" "$tap/Casks/xaxa-terminal.rb"
-          cd "$tap"
-          if git diff --quiet; then
-            echo "Homebrew tap already up to date"
-            exit 0
-          fi
-          git -c user.name='github-actions[bot]' \
-            -c user.email='41898283+github-actions[bot]@users.noreply.github.com' \
-            commit -am "xaxa-terminal ${TAG#v}"
-          git push origin HEAD:main
-
-      - name: Submit Winget PR (when WINGET_TOKEN is configured)
-        if: env.HAS_WINGET_TOKEN == 'true'
-        uses: vedantmgoyal9/winget-releaser@v2
-        with:
-          identifier: kilicberkay.XAXATerminal
-          token: ${{ secrets.WINGET_TOKEN }}
-          installers-regex: '_x64-setup\.exe$'
 
   finalize:
     name: Checksums & Provenance
@@ -459,3 +430,50 @@ jobs:
 
       - name: Publish release
         run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+
+  # Runs after the release is public: the cask and the Winget PR point at release assets, which 404 while it is a draft.
+  # Re-running the job is safe: the tap push is skipped when nothing changed.
+  channels:
+    name: Homebrew tap / Winget
+    needs: finalize
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
+      # Secrets are not allowed in step if:, and a step's own env is not visible there either.
+      HAS_WINGET_TOKEN: ${{ secrets.WINGET_TOKEN != '' }}
+      HAS_HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+    steps:
+      # The manifests were uploaded by the manifests job; the published release carries them.
+      - name: Download rendered Homebrew cask
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern xaxa-terminal.rb --dir "$RUNNER_TEMP/out/homebrew"
+
+      - name: Update Homebrew tap
+        if: env.HAS_HOMEBREW_TAP_TOKEN == 'true'
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          tap="$RUNNER_TEMP/homebrew-tap"
+          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/kilicberkay/homebrew-tap.git" "$tap"
+          cp "$RUNNER_TEMP/out/homebrew/xaxa-terminal.rb" "$tap/Casks/xaxa-terminal.rb"
+          cd "$tap"
+          if git diff --quiet; then
+            echo "Homebrew tap already up to date"
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898283+github-actions[bot]@users.noreply.github.com' \
+            commit -am "xaxa-terminal ${TAG#v}"
+          git push origin HEAD:main
+
+      - name: Submit Winget PR (when WINGET_TOKEN is configured)
+        if: env.HAS_WINGET_TOKEN == 'true'
+        uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
+        with:
+          identifier: kilicberkay.XAXATerminal
+          token: ${{ secrets.WINGET_TOKEN }}
+          installers-regex: '_x64-setup\.exe$'

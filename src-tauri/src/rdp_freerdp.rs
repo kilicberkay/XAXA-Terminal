@@ -20,10 +20,10 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::desktop_ws::DesktopWsServer;
 use crate::rdp::{
-    ConnectOpts, INPUT_QUEUE_CAP, RdpCapabilitiesEvent, RdpClipboardEvent, RdpClosedEvent,
-    RdpConnectResult, RdpControl, RdpCursorEvent, RdpInput, RdpManager, RdpRecorder,
-    RdpSessionHandle, broadcast_frame, close_monitor_windows_for, os_clipboard_write_png,
-    rdp_cert_pin_key, send_primary_frame,
+    ConnectOpts, HANDSHAKE_TIMEOUT, INPUT_QUEUE_CAP, RdpCapabilitiesEvent, RdpClipboardEvent,
+    RdpClosedEvent, RdpConnectResult, RdpControl, RdpCursorEvent, RdpInput, RdpManager,
+    RdpRecorder, RdpSessionHandle, broadcast_frame, close_monitor_windows_for, local_line_ends,
+    os_clipboard_write_png, rdp_cert_pin_key, send_primary_frame, to_crlf,
 };
 use crate::ssh::{self, SshState};
 use crate::types::CmdResult;
@@ -802,13 +802,13 @@ unsafe extern "C" fn cb_on_clipboard_text(userdata: *mut c_void, utf8: *const c_
         };
         cb.clipboard_epoch.fetch_add(1, Ordering::AcqRel);
         if let Ok(mut slot) = cb.local_clipboard_text.lock() {
-            *slot = Some(text.clone());
+            *slot = Some(to_crlf(&text));
         }
         let _ = cb.app.emit(
             "rdp-clipboard",
             RdpClipboardEvent {
                 conn_id: &cb.conn_id,
-                text,
+                text: local_line_ends(text),
             },
         );
     }));
@@ -1066,6 +1066,23 @@ impl Drop for FreeRdpHandle {
     }
 }
 
+fn lock_session(
+    slot: &StdMutex<Option<SendSessionPtr>>,
+) -> std::sync::MutexGuard<'_, Option<SendSessionPtr>> {
+    slot.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Ends a running `xaxa_freerdp_connect`; `false` when it already returned. The lock is held during
+/// the call, so the connect thread cannot free the session meanwhile.
+fn stop_connecting(slot: &StdMutex<Option<SendSessionPtr>>) -> bool {
+    let mut slot = lock_session(slot);
+    let Some(sess) = slot.take() else {
+        return false;
+    };
+    unsafe { xaxa_freerdp_request_stop(sess.raw()) };
+    true
+}
+
 struct AbortOnDrop(Option<tokio::task::JoinHandle<()>>);
 
 impl Drop for AbortOnDrop {
@@ -1310,7 +1327,15 @@ pub(crate) async fn connect_embedded(
         (extras.printers, extras.smartcards, extras.admin_session);
     let c_ptr = |v: &Option<CString>| v.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
 
-    let hs_res = tokio::task::spawn_blocking(move || {
+    // A gateway may wait for an MFA approval, so it gets more time.
+    let limit = if c_gw_host.is_some() {
+        Duration::from_secs(120)
+    } else {
+        crate::net::CONNECT_TIMEOUT + HANDSHAKE_TIMEOUT
+    };
+    let connecting = Arc::new(StdMutex::new(None::<SendSessionPtr>));
+    let connecting_task = connecting.clone();
+    let mut connect_task = tokio::task::spawn_blocking(move || {
         let cfg = XaxaRdpConfig {
             host: c_host.as_ptr(),
             port: connect_port,
@@ -1367,8 +1392,11 @@ pub(crate) async fn connect_embedded(
         }
 
         let mut out = XaxaRdpConnectOut::default();
+        *lock_session(&connecting_task) = Some(SendSessionPtr(sess));
         let status = unsafe { xaxa_freerdp_connect(sess, &mut out) };
-        if status == XAXA_RDP_OK {
+        // Emptied by the timeout below: the session is being stopped even if it just connected.
+        let in_time = lock_session(&connecting_task).take().is_some();
+        if status == XAXA_RDP_OK && in_time {
             Ok(Ok((SendSessionPtr(sess), cb_raw, out.width, out.height)))
         } else {
             unsafe {
@@ -1377,8 +1405,20 @@ pub(crate) async fn connect_embedded(
             }
             Ok(Err(out))
         }
-    })
-    .await;
+    });
+    // FreeRDP reads the negotiation reply without a time limit of its own.
+    let hs_res = match tokio::time::timeout(limit, &mut connect_task).await {
+        Ok(res) => res,
+        Err(_) => {
+            let stopped = stop_connecting(&connecting);
+            let res = connect_task.await;
+            if stopped {
+                cleanup_jump(jump_proxy_task, owned_ssh_conn_id, app.clone()).await;
+                return Err("err.rdp.timeout".into());
+            }
+            res
+        }
+    };
 
     let (sess_ptr, cb_raw, actual_w, actual_h) = match hs_res {
         Ok(Ok(Ok(tuple))) => tuple,
@@ -1797,13 +1837,13 @@ mod tests {
 
     #[test]
     fn c_bridge_session_new_configure_and_free_roundtrip() {
-        // Köprü yalnız FreeRDP 3 geliştirme dosyaları olan makinede derlenir
+        // The bridge is only built on machines with the FreeRDP 3 development files
         if !available() {
             assert!(
                 std::env::var_os("XAXA_REQUIRE_FREERDP3").is_none(),
-                "FreeRDP köprüsü yüklenemedi"
+                "the FreeRDP bridge could not be loaded"
             );
-            eprintln!("FreeRDP 3 köprüsü yok, test atlandı");
+            eprintln!("no FreeRDP 3 bridge, test skipped");
             return;
         }
         let host = CString::new("127.0.0.1").unwrap();
@@ -1910,5 +1950,54 @@ mod tests {
             xaxa_freerdp_request_stop(sess);
             xaxa_freerdp_free(sess);
         }
+    }
+
+    /// A server that accepts the TCP connection and never answers the negotiation request.
+    #[test]
+    fn stop_ends_a_connect_to_a_silent_server() {
+        if !available() {
+            assert!(
+                std::env::var_os("XAXA_REQUIRE_FREERDP3").is_none(),
+                "the FreeRDP bridge could not be loaded"
+            );
+            eprintln!("no FreeRDP 3 bridge, test skipped");
+            return;
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let connecting = Arc::new(StdMutex::new(None::<SendSessionPtr>));
+        let slot = connecting.clone();
+        let connect = std::thread::spawn(move || {
+            let host = CString::new("127.0.0.1").unwrap();
+            let user = CString::new("testuser").unwrap();
+            // SAFETY: plain C structs, all-zero means "not set" for every field.
+            let mut cfg: XaxaRdpConfig = unsafe { std::mem::zeroed() };
+            let cbs: XaxaRdpCallbacks = unsafe { std::mem::zeroed() };
+            cfg.host = host.as_ptr();
+            cfg.port = port;
+            cfg.username = user.as_ptr();
+            cfg.password = user.as_ptr();
+            cfg.width = 800;
+            cfg.height = 600;
+            cfg.security_tls = 1;
+            let sess = unsafe { xaxa_freerdp_new(&cfg, &cbs) };
+            assert!(!sess.is_null());
+            *lock_session(&slot) = Some(SendSessionPtr(sess));
+            let mut out = XaxaRdpConnectOut::default();
+            let status = unsafe { xaxa_freerdp_connect(sess, &mut out) };
+            let stopped = lock_session(&slot).take().is_none();
+            unsafe { xaxa_freerdp_free(sess) };
+            (status, stopped)
+        });
+        let _silent = listener.accept().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!connect.is_finished(), "FreeRDP gave up by itself");
+        let start = std::time::Instant::now();
+        assert!(stop_connecting(&connecting));
+        let (status, stopped) = connect.join().unwrap();
+        assert_ne!(status, XAXA_RDP_OK);
+        assert!(stopped);
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(!stop_connecting(&connecting));
     }
 }

@@ -415,4 +415,102 @@ describe("GitChangesDialog", () => {
     expect(ipc.argsOf("git_stage").map((a) => a.files)).toEqual([["src/a.ts", "new.ts", "late.ts"]]);
     expect(ipc.argsOf("git_commit")).toHaveLength(1);
   });
+
+  it("Stage all and Commit all leave out a nested repository and a name that is not UTF-8", async () => {
+    const untracked = (path: string): GitChange => ({ path, orig: null, kind: "untracked", staged: false, unstaged: true });
+    const ipc = mockApi({
+      git_changed_files: () => ({
+        root: "/r",
+        files: [untracked("a.txt"), untracked(".claude/worktrees/x/"), untracked("bad\uFFFD")],
+        truncated: false,
+      }),
+      git_file_diff: () => DIFFS["src/a.ts"],
+      git_stage: () => null,
+      git_commit: () => "abc1234",
+    });
+    render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "Changes in app" });
+    // The nested repository is listed by its folder name, without actions that cannot work on it
+    const rows = [...dialog.querySelectorAll<HTMLButtonElement>("[data-file-row]")];
+    expect(rows[1].textContent?.replace(/\s+/g, " ").trim()).toBe("U x/ .claude/worktrees Untracked");
+    expect(within(dialog).queryByRole("button", { name: "Stage file: .claude/worktrees/x/" })).toBeNull();
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Stage all" }));
+    await settle();
+    await fireEvent.input(within(dialog).getByRole("textbox", { name: /Commit message/ }), { target: { value: "feat: sample" } });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Stage all & commit" }));
+    await settle();
+    expect(ipc.argsOf("git_stage").map((a) => a.files)).toEqual([["a.txt"], ["a.txt"]]);
+    expect(ipc.argsOf("git_commit")).toHaveLength(1);
+  });
+
+  it("Commit all does not commit a part of a truncated list; a failed action reloads the list", async () => {
+    let files: GitChange[] = [{ path: "src/a.ts", orig: null, kind: "modified", staged: false, unstaged: true }];
+    const ipc = mockApi({
+      git_changed_files: () => ({ root: "/r", files, truncated: true }),
+      git_file_diff: () => DIFFS["src/a.ts"],
+      git_stage: () => {
+        files = [{ ...files[0], staged: true, unstaged: false }, { ...files[0], path: "b.ts" }];
+        throw "err.git.timeout";
+      },
+      git_commit: () => "abc1234",
+    });
+    toasts.splice(0);
+    render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "Changes in app" });
+    await fireEvent.input(within(dialog).getByRole("textbox", { name: /Commit message/ }), { target: { value: "feat: sample" } });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Stage all & commit" }));
+    await settle();
+    expect(ipc.argsOf("git_stage")).toEqual([]);
+    expect(ipc.argsOf("git_commit")).toEqual([]);
+    expect(toasts.map((t) => t.message)).toEqual(["Only the first 1 files are listed"]);
+    // Staging stopped half way: the list shows what is staged now, so the next commit says what it holds
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Stage all" }));
+    await settle();
+    within(dialog).getByRole("button", { name: /Commit \(1 staged\)/ });
+  });
+
+  it("Commit all commits only what was staged elsewhere since the last listing", async () => {
+    let files: GitChange[] = [
+      { path: "a.ts", orig: null, kind: "modified", staged: false, unstaged: true },
+      { path: "b.ts", orig: null, kind: "modified", staged: false, unstaged: true },
+    ];
+    const ipc = mockApi({
+      git_changed_files: () => ({ root: "/r", files, truncated: false }),
+      git_file_diff: () => DIFFS["src/a.ts"],
+      git_stage: () => null,
+      git_commit: () => "abc1234",
+    });
+    render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "Changes in app" });
+    files = [{ ...files[0], staged: true, unstaged: false }, files[1]];
+    await fireEvent.input(within(dialog).getByRole("textbox", { name: /Commit message/ }), { target: { value: "feat: sample" } });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Stage all & commit" }));
+    await settle();
+    expect(ipc.argsOf("git_stage")).toEqual([]);
+    expect(ipc.argsOf("git_commit")).toHaveLength(1);
+  });
+
+  it("the file filter ignores case and diacritics (a Turkish capital dotted I)", async () => {
+    mockApi({
+      git_changed_files: () => ({
+        root: "/r",
+        files: [
+          // The filter shows from six files on
+          ...["1", "2", "3", "4", "5"].map((n): GitChange => ({ path: `src/${n}.ts`, orig: null, kind: "modified" })),
+          { path: "docs/\u0130ndirme.md", orig: null, kind: "modified" },
+        ],
+        truncated: false,
+      }),
+      git_file_diff: () => DIFFS["src/a.ts"],
+    });
+    render(GitChangesDialog, { root: "/r", distro: null, name: "app", onclose: () => {} });
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "Changes in app" });
+    await fireEvent.input(within(dialog).getByRole("searchbox", { name: /Filter files/ }), { target: { value: "indirme" } });
+    await settle();
+    expect([...dialog.querySelectorAll<HTMLButtonElement>("[data-file-row]")].map((r) => r.title)).toEqual(["docs/\u0130ndirme.md"]);
+  });
 });

@@ -3,7 +3,7 @@
 import { untrack } from "svelte";
 import { api, profileInput, type FileVersionMeta, type Profile, type ProfileInput, type Snippet } from "./api";
 import { app, loadProfiles, reopenTab, saveSnippets, type ClosedTab } from "./app.svelte";
-import { identityOf, resolveProfile } from "./credentials.svelte";
+import { creds, identityOf, resolveProfile } from "./credentials.svelte";
 import { applySettings, settings, settingsSource, type Settings } from "./settings.svelte";
 import { toastHooks } from "./toast.svelte";
 import { dropKeptVersions } from "./versions.svelte";
@@ -42,8 +42,11 @@ export type Restore =
   | { kind: "snippetEdit"; before: Snippet }
   | { kind: "settings"; before: Settings }
   | { kind: "tab"; snapshot: ClosedTab }
-  /** before: the fields leaving the group copied into the profile, with their old values */
-  | { kind: "groups"; moves: { id: string; group: string | null; before?: Partial<ProfileInput> }[] }
+  /**
+   * before: the fields leaving the group copied into the profile, with their old values.
+   * defaults: a rename that took the group's defaults along (from, to: the old and the new path)
+   */
+  | { kind: "groups"; moves: { id: string; group: string | null; before?: Partial<ProfileInput> }[]; defaults?: { from: string; to: string } }
   | { kind: "fileVersion"; versionId: string };
 
 export interface HistoryEvent {
@@ -243,6 +246,17 @@ function connectsAs(p: Profile): string {
   return JSON.stringify([identityOf(p)?.id, r.username, r.auth, r.keyPath, r.certPath, r.jumpProfileId, r.keepaliveSecs]);
 }
 
+/** Brings the defaults a group rename took along back; sessions added to the renamed group since keep theirs */
+async function restoreGroupDefaults({ from, to }: { from: string; to: string }, moved: Set<string>): Promise<void> {
+  const under = (path: string): boolean => path === to || path.startsWith(`${to}/`);
+  const groupOf = (p: Profile): string => (p.group ?? "").split("/").map((s) => s.trim()).filter(Boolean).join("/");
+  if (!app.profiles.some((p) => !moved.has(p.id) && under(groupOf(p)))) return api.groupDefaultsMove(to, from);
+  for (const [path, defaults] of Object.entries($state.snapshot(creds.groupDefaults))) {
+    const back = from + path.slice(to.length);
+    if (under(path) && !creds.groupDefaults[back]) await api.groupDefaultsSet(back, defaults);
+  }
+}
+
 /** Undoes the event; errors are thrown to the caller. The restore is logged as its own event. */
 export async function restore(e: HistoryEvent): Promise<void> {
   const r = e.restore;
@@ -260,6 +274,7 @@ export async function restore(e: HistoryEvent): Promise<void> {
     await api.profileSave(r.before);
     await loadProfiles();
   } else if (r.kind === "groups") {
+    if (r.defaults) await restoreGroupDefaults(r.defaults, new Set(r.moves.map((m) => m.id)));
     for (const m of r.moves) {
       const p = app.profiles.find((x) => x.id === m.id);
       if (!p) continue;

@@ -2,15 +2,15 @@
 import { compile } from "svelte/compiler";
 import { describe, expect, it } from "vitest";
 
-// Svelte, bind olmadan gelen $state prop'un yerinde değiştirilmesini geliştirme modunda
-// ownership_invalid_mutation ile uyarır. Testler bileşeni üst bileşensiz kurduğu için uyarı
-// çalışma anında görünmez; derleyicinin eklediği denetimi doğrudan ararız.
+// In development mode, Svelte warns with ownership_invalid_mutation when a $state prop that came in without bind
+// is mutated in place. The tests mount the component without a parent, so the warning does not show
+// at runtime; we look for the check the compiler adds instead.
 const sources = import.meta.glob<string>("./*.svelte", { query: "?raw", import: "default", eager: true });
-// bind:form ile bağlanır, uyarı vermez
+// bound with bind:form, no warning
 const bound = new Set(["./KeygenPanel.svelte"]);
 
-describe("prop sahipliği", () => {
-  it("bileşenler bağlanmamış prop'ları yerinde değiştirmez", () => {
+describe("prop ownership", () => {
+  it("components do not mutate unbound props in place", () => {
     const files = Object.keys(sources);
     expect(files).toContain("./DesktopTab.svelte");
     const offenders = files.filter((f) => {

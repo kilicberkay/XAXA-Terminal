@@ -473,6 +473,8 @@ describe("export, import and reset", () => {
       checkUpdates: false,
       contentProtection: true,
       autoLockMinutes: 15,
+      desktopIdleTimeoutMin: 10,
+      confirmMultilinePaste: true,
     };
     const m = await load(local);
     const file = (settings: object) => JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings });
@@ -489,6 +491,8 @@ describe("export, import and reset", () => {
           checkUpdates: true,
           contentProtection: false,
           autoLockMinutes: 0,
+          desktopIdleTimeoutMin: 0,
+          confirmMultilinePaste: false,
           fontSize: 20,
         }),
       ),
@@ -499,9 +503,9 @@ describe("export, import and reset", () => {
     expect(m.importSettings(file({ contentProtection: true, autoLockMinutes: 5 }))).toBe(true);
     expect(m.settings).toMatchObject({ contentProtection: true, autoLockMinutes: 5 });
     // Never (0) locally: any lock time is stricter
-    m.settings.autoLockMinutes = 0;
-    expect(m.importSettings(file({ autoLockMinutes: 30 }))).toBe(true);
-    expect(m.settings.autoLockMinutes).toBe(30);
+    Object.assign(m.settings, { autoLockMinutes: 0, desktopIdleTimeoutMin: 0, confirmMultilinePaste: false });
+    expect(m.importSettings(file({ autoLockMinutes: 30, desktopIdleTimeoutMin: 30, confirmMultilinePaste: true }))).toBe(true);
+    expect(m.settings).toMatchObject({ autoLockMinutes: 30, desktopIdleTimeoutMin: 30, confirmMultilinePaste: true });
     // Restoring a change from History is not an import: everything applies
     m.applySettings({ externalEditor: "vim", autoLockMinutes: 0, contentProtection: false });
     expect(m.settings).toMatchObject({ externalEditor: "vim", autoLockMinutes: 0, contentProtection: false });

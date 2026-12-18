@@ -4,6 +4,8 @@
   "lock.titleOpening": "Kasa açılıyor",
   "lock.stateFailed": "Kasa durumu alınamadı: {error}",
   "lock.retry": "Tekrar dene",
+  "lock.useDefaultFolder": "Varsayılan klasörü kullan",
+  "lock.useDefaultFolderHelp": "Ulaşılamayan klasörde hiçbir şey değiştirilmez. Uygulama varsayılan klasördeki kasayı açar veya yeni bir kasa oluşturmanı ister. Klasörü daha sonra ayarlardan yeniden seçebilirsin.",
   "lock.setupInfo": "Oturumların, parolaların, known_hosts kayıtların ve komutların bu cihazda ana parolanla şifrelenir. Parolayı unutursan <b>kurtarılamaz</b>.",
   "lock.legacyMigrate": "Mevcut oturumların kasaya taşınacak.",
   "lock.checkUpdates": "Güncellemeleri otomatik denetle (yalnızca GitHub'a sürüm sorgusu gönderilir)",

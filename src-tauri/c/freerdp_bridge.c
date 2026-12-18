@@ -283,7 +283,7 @@ typedef struct {
     AVFrame* hw_frame;
     AVFrame* sw_frame;
     AVFrame* yuv_frame;
-    AVFrame* normalized; /* Ödünç alınan görünüm, sonraki decode işlemine kadar geçerli. */
+    AVFrame* normalized; /* Borrowed view, valid until the next decode. */
     uint8_t* nv12_u;
     uint8_t* nv12_v;
     size_t nv12_c_cap;
@@ -350,6 +350,8 @@ typedef struct {
     /* Per-tab audio mute state (intercepts rdpsnd device plugin) */
     atomic_int audio_muted;
     CRITICAL_SECTION rdpsnd_lock;
+    /* GPU video: guards gfx and yuv_surfs between the channel thread and the session thread. */
+    CRITICAL_SECTION gfx_lock;
     XaxaRdpsndHook rdpsnd_hooks[XAXA_MAX_RDPSND_DEV];
     uint8_t* silence_buf;
     size_t silence_cap;
@@ -498,7 +500,7 @@ static void enqueue_cmd(XaxaRdpSession* sess, XaxaCmd* cmd) {
     cmd->next = NULL;
 
     EnterCriticalSection(&xctx->cmd_lock);
-    /* Basma ve bırakma konumlarını izleyen hareketlerle birleştirme. */
+    /* Do not merge press and release positions with the moves that follow. */
     if (cmd->kind == CMD_POINTER) {
         cmd->u.pointer.pure_move = cmd->u.pointer.buttons == xctx->queued_buttons &&
             cmd->u.pointer.wheel_delta == 0 && cmd->u.pointer.wheel_x == 0;
@@ -984,17 +986,18 @@ static UINT xaxa_disp_caps(
     (void)max_area_b;
     if (!disp || !disp->custom) return CHANNEL_RC_OK;
     XaxaRdpContext* xctx = (XaxaRdpContext*)disp->custom;
+    /* Runs on the dynamic channel thread, send_or_queue_monitors also on the session thread. */
+    EnterCriticalSection(&xctx->cmd_lock);
     xctx->disp_max_monitors = max_num_monitors > 0 ? max_num_monitors : 1u;
     xctx->disp_ready = 1;
+    UINT32 count = xctx->pending_monitor_count;
+    DISPLAY_CONTROL_MONITOR_LAYOUT* pending = xctx->pending_monitors;
+    xctx->pending_monitors = NULL;
+    xctx->pending_monitor_count = 0;
+    LeaveCriticalSection(&xctx->cmd_lock);
     notify_capabilities(xctx);
 
-    if (xctx->pending_monitors && xctx->pending_monitor_count > 0 && disp->SendMonitorLayout) {
-        UINT32 count = xctx->pending_monitor_count;
-        DISPLAY_CONTROL_MONITOR_LAYOUT* pending = xctx->pending_monitors;
-        xctx->pending_monitors = NULL;
-        xctx->pending_monitor_count = 0;
-        send_or_queue_monitors(xctx, pending, count);
-    }
+    send_or_queue_monitors(xctx, pending, count);
     return CHANNEL_RC_OK;
 }
 
@@ -1145,7 +1148,7 @@ static UINT xaxa_clip_server_format_list(
     }
 
     if (!clip->ClientFormatDataRequest) return CHANNEL_RC_OK;
-    /* Yanıtta biçim kimliği yok. Önceki yanıtı tüketmeden yeni isteği gönderme. */
+    /* The response carries no format id. Do not send a new request before the previous response is consumed. */
     EnterCriticalSection(&xctx->clip_lock);
     if (!xctx->clipboard_enabled) req_fmt = 0;
     if (xctx->clip_inflight) {
@@ -1420,7 +1423,7 @@ static int ensure_h264_decoder(XaxaH264Dec* d, AVPacket** pkt_slot) {
         AVCodecContext* c = avcodec_alloc_context3(codec);
         if (!c) return 0;
         set_low_latency_options(c);
-        /* Donanım çözücü alanları yalnız aynı ABI'de güvenle yazılabilir */
+        /* Hardware decoder fields can only be written safely with the same ABI */
         if (g_av.same_abi) try_attach_hw_decoder(codec, c, d);
         if (avcodec_open2(c, codec, NULL) < 0) {
             avcodec_free_context(&c);
@@ -2303,6 +2306,25 @@ static UINT xaxa_gfx_reset_graphics(
     return CHANNEL_RC_OK;
 }
 
+/* The hooks above run on the dynamic channel thread; sync_yuv_surfaces_to_gdi on the session thread. */
+#define XAXA_LOCKED_GFX_HOOK(hook, pdu_type)                                        \
+    static UINT hook##_locked(RdpgfxClientContext* gfx, const pdu_type* pdu) {       \
+        rdpGdi* gdi = gfx ? (rdpGdi*)gfx->custom : NULL;                             \
+        if (!gdi || !gdi->context) return CHANNEL_RC_OK;                             \
+        XaxaRdpContext* xctx = (XaxaRdpContext*)gdi->context;                        \
+        EnterCriticalSection(&xctx->gfx_lock);                                       \
+        UINT rc = hook(gfx, pdu);                                                    \
+        LeaveCriticalSection(&xctx->gfx_lock);                                       \
+        return rc;                                                                   \
+    }
+XAXA_LOCKED_GFX_HOOK(xaxa_gfx_surface_command, RDPGFX_SURFACE_COMMAND)
+XAXA_LOCKED_GFX_HOOK(xaxa_gfx_delete_surface, RDPGFX_DELETE_SURFACE_PDU)
+XAXA_LOCKED_GFX_HOOK(xaxa_gfx_reset_graphics, RDPGFX_RESET_GRAPHICS_PDU)
+XAXA_LOCKED_GFX_HOOK(xaxa_gfx_surface_to_surface, RDPGFX_SURFACE_TO_SURFACE_PDU)
+XAXA_LOCKED_GFX_HOOK(xaxa_gfx_surface_to_cache, RDPGFX_SURFACE_TO_CACHE_PDU)
+XAXA_LOCKED_GFX_HOOK(xaxa_gfx_cache_to_surface, RDPGFX_CACHE_TO_SURFACE_PDU)
+XAXA_LOCKED_GFX_HOOK(xaxa_gfx_solid_fill, RDPGFX_SOLID_FILL_PDU)
+
 /* Converts pending YUV-dirty rects into gsurf->data and blits gsurf->data into
  * gdi->primary_buffer ONLY on rare RepaintFull (tab attach / pop-out) or MP4 Snapshot ticks,
  * preserving ClearCodec / CacheToSurface / SolidFill pixels cleanly. */
@@ -2376,13 +2398,13 @@ static void xaxa_on_channel_connected(void* context, const ChannelConnectedEvent
                 xctx->orig_gfx_cache_to_surface = gfx->CacheToSurface;
                 xctx->orig_gfx_solid_fill = gfx->SolidFill;
                 xctx->orig_gfx_end_frame = gfx->EndFrame;
-                gfx->SurfaceCommand = xaxa_gfx_surface_command;
-                gfx->DeleteSurface = xaxa_gfx_delete_surface;
-                gfx->ResetGraphics = xaxa_gfx_reset_graphics;
-                gfx->SurfaceToSurface = xaxa_gfx_surface_to_surface;
-                gfx->SurfaceToCache = xaxa_gfx_surface_to_cache;
-                gfx->CacheToSurface = xaxa_gfx_cache_to_surface;
-                gfx->SolidFill = xaxa_gfx_solid_fill;
+                gfx->SurfaceCommand = xaxa_gfx_surface_command_locked;
+                gfx->DeleteSurface = xaxa_gfx_delete_surface_locked;
+                gfx->ResetGraphics = xaxa_gfx_reset_graphics_locked;
+                gfx->SurfaceToSurface = xaxa_gfx_surface_to_surface_locked;
+                gfx->SurfaceToCache = xaxa_gfx_surface_to_cache_locked;
+                gfx->CacheToSurface = xaxa_gfx_cache_to_surface_locked;
+                gfx->SolidFill = xaxa_gfx_solid_fill_locked;
                 gfx->EndFrame = xaxa_gfx_end_frame;
                 }
 #endif
@@ -2418,8 +2440,10 @@ static void xaxa_on_channel_disconnected(void* context, const ChannelDisconnecte
     if (strcmp(e->name, RDPGFX_DVC_CHANNEL_NAME) == 0) {
         xctx->gfx_gdi_active = 0;
 #ifdef XAXA_HAS_AVCODEC
+        EnterCriticalSection(&xctx->gfx_lock);
         yuv_surfaces_free_all(xctx);
         xctx->gfx = NULL;
+        LeaveCriticalSection(&xctx->gfx_lock);
         xctx->orig_gfx_surface_command = NULL;
         xctx->orig_gfx_delete_surface = NULL;
         xctx->orig_gfx_reset_graphics = NULL;
@@ -2730,7 +2754,16 @@ static void send_or_queue_monitors(
         free(layouts);
         return;
     }
-    if (xctx->disp && xctx->disp_ready && xctx->disp->SendMonitorLayout) {
+    EnterCriticalSection(&xctx->cmd_lock);
+    DispClientContext* disp = xctx->disp_ready ? xctx->disp : NULL;
+    if (!disp || !disp->SendMonitorLayout) {
+        free(xctx->pending_monitors);
+        xctx->pending_monitors = layouts;
+        xctx->pending_monitor_count = count;
+        layouts = NULL;
+    }
+    LeaveCriticalSection(&xctx->cmd_lock);
+    if (layouts) {
         uint32_t max_m = xctx->disp_max_monitors > 0 ? xctx->disp_max_monitors : 1u;
         if (count > max_m) {
             int64_t left = 0, top = 0, right = 0, bottom = 0;
@@ -2751,12 +2784,8 @@ static void send_or_queue_monitors(
                 exec_resize(xctx, (uint32_t)(right - left), (uint32_t)(bottom - top), scale);
             return;
         }
-        (void)xctx->disp->SendMonitorLayout(xctx->disp, count, layouts);
+        (void)disp->SendMonitorLayout(disp, count, layouts);
         free(layouts);
-    } else {
-        free(xctx->pending_monitors);
-        xctx->pending_monitors = layouts;
-        xctx->pending_monitor_count = count;
     }
 }
 
@@ -2876,6 +2905,19 @@ static BOOL set_initial_monitors(rdpSettings* s, const XaxaRdpMonitor* items, si
     return ok;
 }
 
+/* GFX, resize and paint run on FreeRDP's dynamic channel thread. FreeRDP replaces the framebuffer
+ * under the update lock, so the session thread reads it under the same lock.
+ * Lock order: gfx_lock, then the update lock, then the Rust mutexes in the callbacks. */
+static void lock_framebuffer(XaxaRdpContext* xctx) {
+    EnterCriticalSection(&xctx->gfx_lock);
+    rdp_update_lock(xctx->context.update);
+}
+
+static void unlock_framebuffer(XaxaRdpContext* xctx) {
+    rdp_update_unlock(xctx->context.update);
+    LeaveCriticalSection(&xctx->gfx_lock);
+}
+
 static void drain_commands(XaxaRdpContext* xctx) {
     EnterCriticalSection(&xctx->cmd_lock);
     XaxaCmd* head = xctx->cmd_head;
@@ -2959,12 +3001,14 @@ static void drain_commands(XaxaRdpContext* xctx) {
                 LeaveCriticalSection(&xctx->clip_lock);
                 break;
             case CMD_REPAINT_FULL:
+                lock_framebuffer(xctx);
                 if (xctx->callbacks.on_repaint && xctx->context.gdi &&
                     xctx->context.gdi->primary_buffer &&
                     xctx->context.gdi->width > 0 && xctx->context.gdi->height > 0) {
 #ifdef XAXA_HAS_AVCODEC
                     if (!sync_yuv_surfaces_to_gdi(xctx)) {
                         atomic_store(&xctx->queue_failed, 2);
+                        unlock_framebuffer(xctx);
                         break;
                     }
 #endif
@@ -2977,6 +3021,7 @@ static void drain_commands(XaxaRdpContext* xctx) {
                         xctx->context.gdi->stride
                     );
                 }
+                unlock_framebuffer(xctx);
                 break;
             case CMD_SET_OUTPUT_VISIBLE: {
                 rdpContext* ctx = &xctx->context;
@@ -2991,12 +3036,14 @@ static void drain_commands(XaxaRdpContext* xctx) {
                 break;
             }
             case CMD_RECORD_SNAPSHOT:
+                lock_framebuffer(xctx);
                 if (xctx->callbacks.on_snapshot && xctx->context.gdi &&
                     xctx->context.gdi->primary_buffer &&
                     xctx->context.gdi->width > 0 && xctx->context.gdi->height > 0) {
 #ifdef XAXA_HAS_AVCODEC
                     if (!sync_yuv_surfaces_to_gdi(xctx)) {
                         atomic_store(&xctx->queue_failed, 2);
+                        unlock_framebuffer(xctx);
                         break;
                     }
 #endif
@@ -3008,11 +3055,12 @@ static void drain_commands(XaxaRdpContext* xctx) {
                         xctx->context.gdi->stride
                     );
                 }
+                unlock_framebuffer(xctx);
                 break;
         }
         free_cmd(cmd);
     }
-    /* İşlenen komutları ancak gönderimden sonra düş. */
+    /* Subtract the handled commands only after they were sent. */
     EnterCriticalSection(&xctx->cmd_lock);
     xctx->cmd_count -= count;
     xctx->cmd_bytes -= bytes;
@@ -3074,6 +3122,7 @@ static void free_instance_resources(freerdp* instance) {
         DeleteCriticalSection(&xctx->cmd_lock);
         DeleteCriticalSection(&xctx->clip_lock);
         DeleteCriticalSection(&xctx->rdpsnd_lock);
+        DeleteCriticalSection(&xctx->gfx_lock);
 
         freerdp_context_free(instance);
     }
@@ -3115,6 +3164,7 @@ XaxaRdpSession* xaxa_freerdp_new(const XaxaRdpConfig* cfg, const XaxaRdpCallback
     InitializeCriticalSection(&xctx->cmd_lock);
     InitializeCriticalSection(&xctx->clip_lock);
     InitializeCriticalSection(&xctx->rdpsnd_lock);
+    InitializeCriticalSection(&xctx->gfx_lock);
     xctx->wakeup_event = CreateEvent(NULL, TRUE, FALSE, NULL);
     if (cfg->pinned_cert_fp && cfg->pinned_cert_fp[0] != '\0') {
         xctx->pinned_cert_fp = strdup(cfg->pinned_cert_fp);

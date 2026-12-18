@@ -44,11 +44,14 @@
   "security.minutes": {
     "other": "{count} 分钟"
   },
-  "security.autoLockHelp": "保管库锁定后，已打开的会话会继续运行。可使用 <b>{keys}</b> 手动锁定",
+  "security.autoLockHelp": "保管库锁定后，已打开的会话会继续运行。",
+  "security.autoLockManual": "可使用 <b>{keys}</b> 手动锁定",
   "security.contentProtection": "屏幕捕获保护",
   "security.contentProtectionHelp": "在 Windows/macOS 上，截图和录屏中窗口会显示为空白。Linux 不支持。",
   "security.file": "文件：<b>{path}</b>",
   "security.exportWarning": "该文件包含所有会话和已保存的密码。请选择一个与主密码不同的强密码；如果忘记，将无法打开该文件。",
+  "security.importStripped": "出于安全考虑，导入时不包含启动命令、自动回复、端口转发、ProxyCommand、代理转发和受信任的 X11 转发、RDP 启动程序和共享设备以及受信任的证书。保管库中已有的会话不会更改。",
+  "security.changeOtherDevices": "在使用此保管库文件夹的其他设备上，更改后活动历史、文件版本和剪贴板历史将从空白开始。",
   "security.currentPassword": "当前主密码",
   "security.newPassword": "新主密码",
   "security.filePassword": "文件密码",
@@ -64,6 +67,9 @@
   "security.vaultLocationChoose": "选择文件夹",
   "security.vaultLocationReset": "默认",
   "security.vaultLocationUpdated": "保险库文件夹已更新。",
+  "security.switchVaultTitle": "切换到其他保管库",
+  "security.switchVaultBody": "所选文件夹中已有保管库。应用将锁定并打开该保管库；您需要它的主密码。当前保管库的会话仍保留在 <b>{dir}</b> 中，不会合并。如需一并带走，请先导出，切换后再导入。",
+  "security.switchVault": "切换",
   "security.importSettings": "同时应用文件中保存的设置",
   "security.importSettingsHelp": "编辑器、Shell、日志文件夹、剪贴板、X11 和更新设置保持不变；防截屏保护和自动锁定只能变得更严格。"
 }

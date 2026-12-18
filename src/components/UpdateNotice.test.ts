@@ -36,7 +36,7 @@ type OnEvent = (e: DownloadEvent) => void;
 /** Test-controlled download: events via `emit`, result via `finish`/`fail` */
 function fakeUpdate(over: Partial<Update> = {}) {
   const ctl = { emit: (() => {}) as OnEvent, finish: () => {}, fail: (_e: unknown) => {} };
-  const downloadAndInstall = vi.fn(
+  const download = vi.fn(
     (cb?: OnEvent) =>
       new Promise<void>((res, rej) => {
         ctl.emit = cb ?? (() => {});
@@ -49,10 +49,11 @@ function fakeUpdate(over: Partial<Update> = {}) {
     currentVersion: "1.1.0",
     date: "2026-12-01T12:00:00Z",
     body: "Bug fixes",
-    downloadAndInstall,
+    download,
+    install: async () => {},
     ...over,
   } as unknown as Update;
-  return { u, ctl, downloadAndInstall };
+  return { u, ctl, download };
 }
 
 const dialog = () => document.querySelector("dialog") as HTMLDialogElement | null;
@@ -178,7 +179,7 @@ describe("UpdateNotice", { shuffle: false }, () => {
     updates.managed = true;
     updates.packaged = true;
     settings.checkUpdates = true;
-    const { downloadAndInstall } = await openWith();
+    const { download } = await openWith();
     const d = within(dialog()!);
     expect(badge()).not.toBeNull();
     expect(d.getByText(/download the new \.deb or \.rpm from the release page/)).toBeTruthy();
@@ -187,7 +188,7 @@ describe("UpdateNotice", { shuffle: false }, () => {
     await fireEvent.click(d.getByRole("button", { name: "Open release page" }));
     await flush();
     expect(ipc.argsOf("open_external_url")).toEqual([{ url: "https://github.com/kilicberkay/xaxa-terminal/releases/tag/v1.2.0" }]);
-    expect(downloadAndInstall).not.toHaveBeenCalled();
+    expect(download).not.toHaveBeenCalled();
     clearMocks();
   });
 
@@ -299,10 +300,10 @@ describe("UpdateNotice", { shuffle: false }, () => {
   });
 
   it("shows download progress as a percentage; asks to restart when done", async () => {
-    const { ctl, downloadAndInstall } = await openWith();
+    const { ctl, download } = await openWith();
     const d = within(dialog()!);
     await fireEvent.click(d.getByRole("button", { name: "Download and install" }));
-    expect(downloadAndInstall).toHaveBeenCalledTimes(1);
+    expect(download).toHaveBeenCalledTimes(1);
     expect((d.getByRole("button", { name: "Download and install" }) as HTMLButtonElement).disabled).toBe(true);
     expect(d.getByRole("status").textContent?.trim()).toBe("Downloading…");
 
@@ -340,7 +341,7 @@ describe("UpdateNotice", { shuffle: false }, () => {
   });
 
   it("reports a download/install error and allows retrying", async () => {
-    const { ctl, downloadAndInstall } = await openWith();
+    const { ctl, download } = await openWith();
     await fireEvent.click(screen.getByRole("button", { name: "Download and install" }));
     ctl.fail("signature verification failed");
     await flush();
@@ -349,7 +350,7 @@ describe("UpdateNotice", { shuffle: false }, () => {
     const btn = screen.getByRole("button", { name: "Download and install" }) as HTMLButtonElement;
     expect(btn.disabled).toBe(false);
     await fireEvent.click(btn);
-    expect(downloadAndInstall).toHaveBeenCalledTimes(2);
+    expect(download).toHaveBeenCalledTimes(2);
   });
 
   it("reports a restart error", async () => {

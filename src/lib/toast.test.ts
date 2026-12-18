@@ -26,7 +26,7 @@ describe("toast", () => {
   });
 
   it.each([["success", 3000], ["info", 4000], ["error", 8000]] as const)(
-    "%s bildirimi %i ms sonra kapanır",
+    "%s notice closes after %i ms",
     (kind, ms) => {
       toast("mesaj", kind);
       vi.advanceTimersByTime(ms - 1);
@@ -36,7 +36,7 @@ describe("toast", () => {
     },
   );
 
-  it("süresiz bildirim ve karar bekleyen işlem açık kalır", () => {
+  it("a persistent notice and one awaiting a decision stay open", () => {
     toast("hata", "error", 0);
     toast("karar", "info", undefined, { label: "Seç", run: vi.fn() });
     for (const item of toasts) {
@@ -49,7 +49,7 @@ describe("toast", () => {
     expect(toasts).toHaveLength(0);
   });
 
-  it("geri alma için altı saniye bekler", () => {
+  it("waits six seconds for undo", () => {
     const expire = vi.fn();
     toast("silindi", "info", UNDO_MS, { label: "Geri al", run: vi.fn() }, expire);
     vi.advanceTimersByTime(5999);
@@ -121,7 +121,7 @@ describe("toast with an action or expiry callback", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it("yeni mesajlar kalıcı bildirimlerden önce süreli bildirimleri çıkarır", () => {
+  it("new messages evict timed notices before persistent ones", () => {
     toast("kalıcı", "info", 0);
     toast("karar", "info", undefined, { label: "Seç", run: vi.fn() });
     for (let i = 1; i <= 6; i++) toast("hata" + i, "error");

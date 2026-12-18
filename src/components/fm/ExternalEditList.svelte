@@ -93,7 +93,8 @@
   }
 
   function stop(edit: ExternalEdit) {
-    if (!edit.review) return void stopExternal(edit.editId);
+    // Stopping deletes the local copy: ask when the server may not have the last save
+    if (!edit.review && !["error", "blocked", "uploading"].includes(edit.status)) return void stopExternal(edit.editId);
     discard = edit;
     discardOpen = true;
   }

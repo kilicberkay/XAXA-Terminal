@@ -636,6 +636,26 @@ describe("ProfileDialog — group picker", () => {
     expect(dialogOpen()).toBe(true);
   });
 
+  it("stays open while its own list scrolls; a scroll elsewhere closes it", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fireEvent.click(box());
+    await fireEvent.scroll(screen.getByRole("listbox"));
+    expect(screen.queryByRole("listbox")).toBeTruthy();
+    await fireEvent.scroll(document.querySelector("dialog")!);
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("Enter that ends an IME composition neither picks a group nor adds the tag", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fireEvent.input(box(), { target: { value: "pro" } });
+    await fireEvent.keyDown(box(), { key: "Enter", isComposing: true });
+    expect(box().value).toBe("pro");
+    expect(screen.queryByRole("listbox")).toBeTruthy();
+    await type("Tags", "web");
+    await fireEvent.keyDown(field("Tags"), { key: "Enter", isComposing: true });
+    expect(field("Tags").value).toBe("web");
+  });
+
   it("typing filters case-insensitively; offers to create a new group and saves it", async () => {
     render(ProfileDialog, { profile: null, onclose: vi.fn() });
     await fireEvent.input(box(), { target: { value: "pro" } });
@@ -829,6 +849,26 @@ describe("ProfileDialog — editing", () => {
     await tick();
     expect(dialogOpen()).toBe(false);
     expect(onclose).toHaveBeenCalledTimes(1);
+  });
+
+  it("editing after the unsaved changes warning asks again; a second Esc right away discards", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    const esc = () => fireEvent.keyDown(document.body, { key: "Escape" });
+    await type("Name", "Changed");
+    await esc();
+    expect(screen.getByRole("alert").textContent).toContain("You have unsaved changes");
+    await type("Host", "192.0.2.1");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await esc();
+    expect(dialogOpen()).toBe(true);
+    // The password is kept outside the form object
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Save password to vault" }));
+    await esc();
+    await type("Password", "fake-pass");
+    await esc();
+    expect(dialogOpen()).toBe(true);
+    await esc();
+    expect(dialogOpen()).toBe(false);
   });
 
   it("a vault lock keeps the unsaved form without the password; it reopens after unlock and still asks before discarding", async () => {
@@ -1685,6 +1725,16 @@ describe("ProfileDialog — linked identity, group defaults, transfer limit", ()
       secret: "fake-pass",
     });
     expect((screen.getByLabelText("Identity") as HTMLSelectElement).value).toBe("i2");
+  });
+
+  it("Ctrl+S in the identity dialog does not save and close the session under it", async () => {
+    render(ProfileDialog, { profile: null, onclose: vi.fn() });
+    await fillValid();
+    await fireEvent.click(btn("New identity"));
+    await fireEvent.keyDown(window, { key: "s", code: "KeyS", ctrlKey: true });
+    await flush();
+    expect(api.called("profile_save")).toBe(false);
+    expect(screen.getByRole("dialog", { name: "New identity" })).toBeTruthy();
   });
 
   it("deleting a linked identity asks first and names how many sessions keep a copy", async () => {

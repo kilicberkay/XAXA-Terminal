@@ -191,7 +191,7 @@
     --wash: color-mix(in oklab, var(--color-white) 6%, transparent);
     --wash-2: color-mix(in oklab, var(--color-white) 12%, transparent);
     --danger-soft: color-mix(in oklab, #ef4444 15%, transparent);
-    --accent-soft: color-mix(in oklab, var(--color-primary-500) 14%, transparent);
+    --accent-soft: color-mix(in oklab, var(--color-primary-500) 10%, transparent);
     --line-strong: color-mix(in oklab, var(--color-white) 20%, transparent);
     --page: var(--color-zinc-950);
     --warn-fg: var(--warning);

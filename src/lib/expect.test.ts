@@ -11,6 +11,11 @@ describe("ExpectRunner", () => {
     expect(r.feed("continue connecting")).toEqual([]);
   });
 
+  it("strips charset designations: tput sgr0 resets with ESC ( B", () => {
+    const r = new ExpectRunner([{ pattern: "user@host$ ", send: "ls\\r", once: true }]);
+    expect(r.feed("\x1b[1muser@host\x1b(B\x1b[m$ ")).toEqual(["ls\r"]);
+  });
+
   it("repeating rules honor cooldown and reset clears state", () => {
     const r = new ExpectRunner([{ pattern: "--More--", send: " ", once: false }]);
     expect(r.feed("--More--", 1000)).toEqual([" "]);

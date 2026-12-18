@@ -434,8 +434,10 @@
 
   let keygen = $state(newKeygenForm());
 
+  // An edit after the warning re-arms it
   $effect(() => {
-    if (!dirty) confirmDiscard = false;
+    void [snapshotForm(f), saveSecret, secret, proxySecret, totpSecret, embeddedKeyPem, embeddedKeyImportPath];
+    confirmDiscard = false;
   });
 
   const isPublicKey = $derived(f.auth === "key" && /\.pub$/i.test(f.keyPath.trim()));
@@ -532,6 +534,7 @@
   }
 
   function onTagKeydown(e: KeyboardEvent): void {
+    if (e.isComposing) return;
     if (e.key === "Enter" || e.key === ",") {
       if (e.key === "Enter" && !tagDraft.trim()) return; // an empty field: Enter submits the form
       e.preventDefault();
@@ -643,7 +646,7 @@
   }
 
   function onKeydown(e: KeyboardEvent): void {
-    if (!open || busy) return;
+    if (!open || busy || identityEditor) return;
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyS") {
       e.preventDefault();
       void doSave(false);
@@ -1328,10 +1331,11 @@
           {#each identityPresets as preset (preset.key)}
             <button
               type="button"
-              class="btn btn-xs font-mono text-[11px]"
+              class="btn btn-xs max-w-full font-mono text-[11px]"
+              title={preset.label}
               onclick={() => applyIdentity(preset)}
             >
-              {preset.label}
+              <span class="truncate">{preset.label}</span>
             </button>
           {/each}
         </div>

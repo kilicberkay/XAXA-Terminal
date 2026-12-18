@@ -235,7 +235,7 @@ describe("Waiting for you", () => {
     within(waitingBox()).getByRole("button", { name: "+1 in other windows" });
   });
 
-  it("proje satırında önizleme ve bölme düğmeleri yok, tıklama terminale geçiyor", async () => {
+  it("the project row has no preview or split buttons, and a click switches to the terminal", async () => {
     const t = tab("proje", [agent("working", "codex"), pane({ termId: "t2" })]);
     t.projectSpace = true;
     setTabs(t);
@@ -246,7 +246,7 @@ describe("Waiting for you", () => {
     expect(jumpToPane).toHaveBeenCalledWith(app.tabs[0], app.tabs[0].panes[0], true);
   });
 
-  it("daha fazla bekleyen ajanı proje listesinden gösterir", async () => {
+  it("shows more waiting agents from the project list", async () => {
     setTabs(tab("repo", [agent("blocked"), agent("working"), agent("blocked"), agent("blocked"), agent("blocked")]));
     render(Sidebar);
     await fireEvent.click(within(waitingBox()).getByText("+1 more"));
@@ -617,7 +617,7 @@ describe("Projects as workspaces", () => {
     return r;
   }
 
-  it("proje alanında boş ajan açıklamasını gizler ve tek terminal ekleme düğmesi gösterir", async () => {
+  it("in project space, hides the empty agent hint and shows a single add-terminal button", async () => {
     const project = tab("app", [pane({ localCwd: "/w/app" })]);
     project.projectSpace = true;
     await show(project);
@@ -761,6 +761,30 @@ describe("Projects as workspaces", () => {
     await settle();
     expect(movePaneToTab).toHaveBeenCalledOnce();
     expect(movePaneToTab).toHaveBeenCalledWith(app.tabs[0].panes[1], app.tabs[0], null);
+  });
+
+  it("Separate on several shared tabs gives another project one tab, not one per shared tab", async () => {
+    const shared = (id: string, t1: string, t2: string) =>
+      tab(id, [pane({ localCwd: "/w/app", termId: t1 }), pane({ localCwd: "/w/lib", termId: t2 })]);
+    await show(shared("one", "t1", "t2"), shared("two", "t3", "t4"));
+    movePaneToTab.mockImplementation((async (p: Pane, from: Tab, dest: Tab | null) => {
+      from.panes = from.panes.filter((x) => x.id !== p.id);
+      if (dest) dest.panes.push(p);
+      else {
+        app.tabs.push(tab("new", [p]));
+        app.order.push("new");
+      }
+      return dest ?? app.tabs.at(-1);
+    }) as never);
+    try {
+      const hint = tree().querySelector<HTMLElement>("[data-mixed]")!;
+      await fireEvent.click(within(hint).getByRole("button", { name: "Separate" }));
+      await settle();
+      await settle();
+      expect(app.tabs.map((x) => x.panes.map((p) => p.termId))).toEqual([["t1"], ["t3"], ["t2", "t4"]]);
+    } finally {
+      movePaneToTab.mockImplementation(async () => undefined);
+    }
   });
 
   it("the row menu: Show only this, Move to project tab in a shared tab, Move to new tab; not for a pane that is not running", async () => {

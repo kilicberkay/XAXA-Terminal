@@ -46,11 +46,14 @@
     "one": "{count} minute",
     "other": "{count} minutes"
   },
-  "security.autoLockHelp": "Open sessions keep running while the vault is locked. Lock manually with <b>{keys}</b>",
+  "security.autoLockHelp": "Open sessions keep running while the vault is locked.",
+  "security.autoLockManual": "Lock manually with <b>{keys}</b>",
   "security.contentProtection": "Screen capture protection",
   "security.contentProtectionHelp": "On Windows/macOS the window appears blank in screenshots and recordings. Not supported on Linux.",
   "security.file": "File: <b>{path}</b>",
   "security.exportWarning": "The file contains all sessions and saved passwords. Choose a strong password different from your master password; if you forget it, the file cannot be opened.",
+  "security.importStripped": "For safety, an import leaves out startup commands, automatic replies, port forwards, ProxyCommand, agent and trusted X11 forwarding, RDP start programs and shared devices, and trusted certificates. Sessions already in the vault are not changed.",
+  "security.changeOtherDevices": "On other devices that use this vault folder, the activity history, file versions and clipboard history start empty after the change.",
   "security.currentPassword": "Current master password",
   "security.newPassword": "New master password",
   "security.filePassword": "File password",
@@ -66,6 +69,9 @@
   "security.vaultLocationChoose": "Choose folder",
   "security.vaultLocationReset": "Default",
   "security.vaultLocationUpdated": "Vault folder updated.",
+  "security.switchVaultTitle": "Switch to another vault",
+  "security.switchVaultBody": "The selected folder already has a vault. The app locks and opens that vault; you need its master password. The sessions of the current vault stay in <b>{dir}</b> and are not merged. To take them with you, export them first and import them after the switch.",
+  "security.switchVault": "Switch",
   "security.importSettings": "Also apply the settings saved in the file",
   "security.importSettingsHelp": "Editor, shell, log folder, clipboard, X11 and update settings stay as they are; screen capture protection and auto-lock can only become stricter."
 }

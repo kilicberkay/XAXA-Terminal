@@ -167,6 +167,7 @@
   "settings.lineHeightHelp": "{min}–{max} × حجم الخط",
   "settings.backup": "ملف الإعدادات",
   "settings.backupHelp": "انقل إعداداتك إلى حاسوب آخر كملف JSON. تبقى الملفات الشخصية وكلمات المرور في الخزنة؛ استخدم التصدير المشفّر لها.",
+  "settings.importKeepsHelp": "يُبقي الاستيراد على برامج هذا الحاسوب ومجلداته وإعدادات الحافظة والشبكة كما هي، ولا يمكنه إلا جعل إعدادات الأمان أكثر صرامة.",
   "settings.settingsFile": "إعدادات XAXA",
   "settings.exportSettings": "تصدير الإعدادات",
   "settings.importSettings": "استيراد الإعدادات",

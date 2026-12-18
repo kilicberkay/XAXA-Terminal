@@ -167,6 +167,7 @@
   "settings.lineHeightHelp": "{min}–{max} × o tamanho da fonte",
   "settings.backup": "Arquivo de configurações",
   "settings.backupHelp": "Leve suas configurações para outro computador como arquivo JSON. Perfis e senhas ficam no cofre; para eles use a exportação criptografada.",
+  "settings.importKeepsHelp": "A importação mantém os programas, as pastas e as configurações de área de transferência e rede deste computador; as configurações de segurança só podem ficar mais rígidas.",
   "settings.settingsFile": "Configurações do XAXA",
   "settings.exportSettings": "Exportar configurações",
   "settings.importSettings": "Importar configurações",

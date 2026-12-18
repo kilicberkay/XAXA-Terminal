@@ -217,7 +217,6 @@
   "profile.importRdpReview": "File .rdp ini mengatur gateway, program awal, sesi admin, atau pengalihan perangkat. Periksa sebelum menyimpan.",
   "profile.rdpEngine": "Mesin RDP",
   "profile.rdpEngineEmbedded": "Tab bawaan (Pure Rust)",
-  "profile.rdpEngineNative": "FreeRDP 3 (60 FPS H.264 / Multi-Monitor / Audio)",
   "profile.rdpAudio": "Alihkan audio jarak jauh",
   "profile.rdpMicrophone": "Alihkan mikrofon",
   "profile.rdpSharedFolder": "Folder lokal bersama",

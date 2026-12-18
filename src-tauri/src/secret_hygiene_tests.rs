@@ -8,10 +8,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use argon2::{Algorithm, Argon2, Params, Version as ArgonVersion};
-use chacha20poly1305::{AeadInOut, KeyInit, XChaCha20Poly1305, XNonce};
 use serde_json::json;
-use zeroize::Zeroizing;
 
 use crate::profiles::{AuthMethod, Identity, ProfileInput, Protocol, ProxyConfig, ProxyKind};
 use crate::vault::versions::{Eol, Version, VersionInput, VersionMeta};
@@ -264,10 +261,6 @@ async fn vault_and_secret_apis_fail_closed_without_echoing_secrets_when_not_unlo
             secrets::set_ssh_key(profile_id, &pem).unwrap_err(),
         ),
         (
-            "secrets::has_ssh_key",
-            secrets::has_ssh_key(profile_id).unwrap_err(),
-        ),
-        (
             "secrets::delete_ssh_key",
             secrets::delete_ssh_key(profile_id).unwrap_err(),
         ),
@@ -414,71 +407,16 @@ async fn vault_and_secret_apis_fail_closed_without_echoing_secrets_when_not_unlo
 // ============================================================================
 
 const VAULT_MAGIC: &[u8; 8] = b"XAXAVLT\0";
-const FORMAT_VERSION: u8 = 1;
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 24;
 const TAG_LEN: usize = 16;
 const HEADER_LEN: usize = 8 + 1 + 12 + SALT_LEN + NONCE_LEN;
 
-fn derive_vault_key(password: &str, salt: &[u8], m: u32, t: u32, p: u32) -> Zeroizing<[u8; 32]> {
-    let params = Params::new(m, t, p, Some(32)).unwrap();
-    let mut key = Zeroizing::new([0u8; 32]);
-    Argon2::new(Algorithm::Argon2id, ArgonVersion::V0x13, params)
-        .hash_password_into(password.as_bytes(), salt, &mut *key)
-        .unwrap();
-    key
-}
+/// Cheap key derivation; the real parameters are read from the header anyway.
+const TEST_KDF: vault::Kdf = vault::Kdf { m: 8, t: 1, p: 1 };
 
-fn seal_payload_wire(
-    password: &str,
-    salt: [u8; SALT_LEN],
-    nonce: [u8; NONCE_LEN],
-    payload: &Payload,
-) -> Vec<u8> {
-    let (m, t, p) = (8u32, 1u32, 1u32);
-    let key = derive_vault_key(password, &salt, m, t, p);
-    let mut out = Vec::with_capacity(HEADER_LEN + 256);
-    out.extend_from_slice(VAULT_MAGIC);
-    out.push(FORMAT_VERSION);
-    for v in [m, t, p] {
-        out.extend_from_slice(&v.to_le_bytes());
-    }
-    out.extend_from_slice(&salt);
-    out.extend_from_slice(&nonce);
-    assert_eq!(out.len(), HEADER_LEN);
-
-    let mut buf = Zeroizing::new(serde_json::to_vec(payload).unwrap());
-    XChaCha20Poly1305::new_from_slice(&*key)
-        .unwrap()
-        .encrypt_in_place(&XNonce::from(nonce), &out, &mut *buf)
-        .unwrap();
-    out.extend_from_slice(&buf);
-    out
-}
-
-fn unseal_payload_wire(bytes: &[u8], password: &str) -> Result<Payload, &'static str> {
-    if bytes.len() < 9 || &bytes[..8] != VAULT_MAGIC || bytes[8] != FORMAT_VERSION {
-        return Err("err.vault.unknownFormat");
-    }
-    if bytes.len() < HEADER_LEN + TAG_LEN {
-        return Err("err.vault.unknownFormat");
-    }
-    let (header, ct) = bytes.split_at(HEADER_LEN);
-    let u32_at = |i| u32::from_le_bytes([header[i], header[i + 1], header[i + 2], header[i + 3]]);
-    let (m, t, p) = (u32_at(9), u32_at(13), u32_at(17));
-    if !(8..=1 << 20).contains(&m) || !(1..=32).contains(&t) || !(1..=16).contains(&p) {
-        return Err("err.vault.unknownFormat");
-    }
-    let salt = &header[21..21 + SALT_LEN];
-    let mut nonce = [0u8; NONCE_LEN];
-    nonce.copy_from_slice(&header[21 + SALT_LEN..]);
-    let key = derive_vault_key(password, salt, m, t, p);
-    let mut buf = Zeroizing::new(ct.to_vec());
-    XChaCha20Poly1305::new_from_slice(&*key)
-        .map_err(|_| "err.vault.invalidKey")?
-        .decrypt_in_place(&XNonce::from(nonce), header, &mut *buf)
-        .map_err(|_| "err.vault.wrongPassword")?;
-    serde_json::from_slice(&buf).map_err(|_| "err.vault.payload")
+fn unseal_payload(bytes: &[u8], password: &str) -> Result<Payload, String> {
+    vault::unseal(VAULT_MAGIC, bytes, password, "err.vault.wrongPassword").map(|(_, p)| p)
 }
 
 fn build_secret_laden_payload() -> (Payload, String, String) {
@@ -542,14 +480,13 @@ fn build_secret_laden_payload() -> (Payload, String, String) {
 #[test]
 fn sealed_vault_ciphertext_contains_zero_plaintext_secrets_and_is_nondeterministic() {
     let (payload, plain_pem, enc_pem) = build_secret_laden_payload();
-    let salt = [0x17u8; SALT_LEN];
-    let nonce_a = [0xA5u8; NONCE_LEN];
-    let nonce_b = [0x5Au8; NONCE_LEN];
+    let sealer = vault::Sealer::new(SENTINEL_MASTER_PW, TEST_KDF).unwrap();
+    let ct_a = sealer.seal(VAULT_MAGIC, &payload).unwrap();
+    let ct_b = sealer.seal(VAULT_MAGIC, &payload).unwrap();
 
-    let ct_a = seal_payload_wire(SENTINEL_MASTER_PW, salt, nonce_a, &payload);
-    let ct_b = seal_payload_wire(SENTINEL_MASTER_PW, salt, nonce_b, &payload);
-
-    // Distinct nonces must produce completely distinct ciphertext bodies (no deterministic leakage).
+    // Every save uses a fresh nonce, so the same payload gives distinct ciphertext bodies (no deterministic leakage).
+    let nonce = HEADER_LEN - NONCE_LEN..HEADER_LEN;
+    assert_ne!(ct_a[nonce.clone()], ct_b[nonce]);
     assert_ne!(&ct_a[HEADER_LEN..], &ct_b[HEADER_LEN..]);
 
     // Extract middle base64 body lines from both PEM keys so even partial key leakage is caught.
@@ -584,7 +521,7 @@ fn sealed_vault_ciphertext_contains_zero_plaintext_secrets_and_is_nondeterminist
     }
 
     // Roundtrip with the right password succeeds and recovers every field intact.
-    let recovered = unseal_payload_wire(&ct_a, SENTINEL_MASTER_PW).unwrap();
+    let recovered = unseal_payload(&ct_a, SENTINEL_MASTER_PW).unwrap();
     assert_eq!(recovered.profiles.len(), 2);
     assert_eq!(
         recovered.secrets["11111111-1111-4111-8111-111111111111"].0,
@@ -599,12 +536,10 @@ fn sealed_vault_ciphertext_contains_zero_plaintext_secrets_and_is_nondeterminist
 #[test]
 fn vault_aead_rejects_wrong_passwords_header_nonce_tag_tampering_and_truncation() {
     let (payload, _, _) = build_secret_laden_payload();
-    let good = seal_payload_wire(
-        SENTINEL_MASTER_PW,
-        [0x22; SALT_LEN],
-        [0x33; NONCE_LEN],
-        &payload,
-    );
+    let good = vault::Sealer::new(SENTINEL_MASTER_PW, TEST_KDF)
+        .unwrap()
+        .seal(VAULT_MAGIC, &payload)
+        .unwrap();
 
     // Wrong passwords (including off-by-one, empty, and sentinel wrong password) fail without echoing.
     for wrong in [
@@ -614,9 +549,9 @@ fn vault_aead_rejects_wrong_passwords_header_nonce_tag_tampering_and_truncation(
         "MASTER_SECRET_PASSWORD_7c4d9f",
         "master_secret_password_7c4d9e",
     ] {
-        let err = unseal_payload_wire(&good, wrong).err().unwrap();
+        let err = unseal_payload(&good, wrong).err().unwrap();
         assert_eq!(err, "err.vault.wrongPassword");
-        assert_no_secrets_in("wrong_password", err, &[SENTINEL_MASTER_PW, wrong]);
+        assert_no_secrets_in("wrong_password", &err, &[SENTINEL_MASTER_PW, wrong]);
     }
 
     // Every single byte of the authenticated header (magic, version, KDF params, salt, nonce)
@@ -624,7 +559,7 @@ fn vault_aead_rejects_wrong_passwords_header_nonce_tag_tampering_and_truncation(
     for i in 0..HEADER_LEN {
         let mut tampered = good.clone();
         tampered[i] ^= 0x01;
-        let err = unseal_payload_wire(&tampered, SENTINEL_MASTER_PW)
+        let err = unseal_payload(&tampered, SENTINEL_MASTER_PW)
             .err()
             .unwrap_or_else(|| panic!("header tamper at byte {i} was accepted!"));
         assert!(
@@ -642,8 +577,8 @@ fn vault_aead_rejects_wrong_passwords_header_nonce_tag_tampering_and_truncation(
         let mut tampered = good.clone();
         tampered[i] ^= 0x80;
         assert_eq!(
-            unseal_payload_wire(&tampered, SENTINEL_MASTER_PW).err(),
-            Some("err.vault.wrongPassword"),
+            unseal_payload(&tampered, SENTINEL_MASTER_PW).err(),
+            Some("err.vault.wrongPassword".into()),
             "ciphertext/tag tamper at byte {i} was accepted!"
         );
     }
@@ -661,7 +596,7 @@ fn vault_aead_rejects_wrong_passwords_header_nonce_tag_tampering_and_truncation(
         HEADER_LEN + TAG_LEN - 1,
         good.len() - 1,
     ] {
-        let err = unseal_payload_wire(&good[..cut], SENTINEL_MASTER_PW)
+        let err = unseal_payload(&good[..cut], SENTINEL_MASTER_PW)
             .err()
             .unwrap_or_else(|| panic!("truncated vault ({cut} bytes) was accepted!"));
         assert!(
@@ -674,8 +609,8 @@ fn vault_aead_rejects_wrong_passwords_header_nonce_tag_tampering_and_truncation(
     let mut extended = good.clone();
     extended.push(0x00);
     assert_eq!(
-        unseal_payload_wire(&extended, SENTINEL_MASTER_PW).err(),
-        Some("err.vault.wrongPassword")
+        unseal_payload(&extended, SENTINEL_MASTER_PW).err(),
+        Some("err.vault.wrongPassword".into())
     );
 }
 
@@ -1179,6 +1114,7 @@ fn fs_write_text_preserves_0600_and_leaves_no_temp_files() {
 
 #[test]
 fn manual_session_log_enforces_0600_tightens_loose_files_blocks_symlinks_and_locks() {
+    let _serial = session_log::tests::serial();
     let dir = tempfile::tempdir().unwrap();
     let log_path = dir.path().join("manual.log");
     let term_id = format!("hygiene-manual-{}", uuid::Uuid::new_v4());
@@ -1271,6 +1207,8 @@ async fn auto_session_log_creates_0700_dir_0600_file_and_sanitizes_traversal_nam
         .await
         .unwrap()
         .expect("AutoLogFile");
+    // Taken after the await: no process-wide log state is used before `start`.
+    let _serial = session_log::tests::serial();
     let term_id = format!("hygiene-auto-{}", uuid::Uuid::new_v4());
     opened.start(term_id.clone());
 

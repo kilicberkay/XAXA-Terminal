@@ -2,6 +2,7 @@
 // Rust uses serde `rename_all = "camelCase"`; Tauri command arguments are sent in camelCase too.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { RdpCursorEvent } from "./desktopCursor";
 import type { FileProtocol } from "../components/fm/capabilities";
 export type { RdpCursorEvent };
@@ -779,7 +780,7 @@ export const onVncClipboard = (cb: (e: VncClipboardEvent) => void): Promise<Unli
 export const onVncClosed = (cb: (e: VncClosedEvent) => void): Promise<UnlistenFn> =>
   listen<VncClosedEvent>("vnc-closed", (e) => cb(e.payload));
 export const onRdpNativeFailed = (cb: (code: number | null) => void): Promise<UnlistenFn> =>
-  listen<number | null>("rdp-native-failed", (e) => cb(e.payload));
+  getCurrentWebviewWindow().listen<number | null>("rdp-native-failed", (e) => cb(e.payload));
 export const onRdpClosed = (cb: (e: RdpClosedEvent) => void): Promise<UnlistenFn> =>
   listen<RdpClosedEvent>("rdp-closed", (e) => cb(e.payload));
 export const onRdpCapabilities = (cb: (e: RdpCapabilitiesEvent) => void): Promise<UnlistenFn> =>
@@ -1059,10 +1060,14 @@ export const api = {
     invoke<{ added: number; settings?: Record<string, unknown> }>("vault_import", { path, password }),
   /** Vault folder (BYO sync: Syncthing/Nextcloud/iCloud/Git) */
   vaultLocationGet: () => invoke<VaultLocation>("vault_location_get"),
-  vaultLocationSet: (dir: string | null) => invoke<VaultLocation>("vault_location_set", { dir }),
+  /** err.vault.folderHasVault unless switchVault is set: the folder has another vault, which would be opened instead */
+  vaultLocationSet: (dir: string | null, switchVault = false) => invoke<VaultLocation>("vault_location_set", { dir, switchVault }),
+  /** Only while the chosen vault folder is missing (err.vault.folderMissing); nothing in that folder is touched */
+  vaultUseDefaultFolder: () => invoke<void>("vault_use_default_folder"),
 
   snippetsGet: () => invoke<Snippet[]>("snippets_get"),
-  snippetsSet: (snippets: Snippet[]) => invoke<void>("snippets_set", { snippets }),
+  /** base: the list the change was made from; what others changed since is kept. Resolves to the saved list. */
+  snippetsSet: (snippets: Snippet[], base: Snippet[]) => invoke<Snippet[]>("snippets_set", { snippets, base }),
 
   /** null: in-app updates; "package": deb/rpm, release page only; "external": portable or a package manager */
   updatesManagedExternally: () => invoke<"package" | "external" | null>("updates_managed_externally"),
@@ -1125,14 +1130,11 @@ export const api = {
   versionsGet: (id: string) => invoke<FileVersion>("versions_get", { id }),
   /** Oldest first */
   versionsList: () => invoke<FileVersionMeta[]>("versions_list"),
-  versionsDelete: (id: string) => invoke<void>("versions_delete", { id }),
   versionsClear: () => invoke<void>("versions_clear"),
   secretSet: (profileId: string, secret: string) => invoke<void>("secret_set", { profileId, secret }),
   secretClear: (profileId: string) => invoke<void>("secret_clear", { profileId }),
-  secretSetSshKey: (profileId: string, keyPem: string) => invoke<void>("secret_set_ssh_key", { profileId, keyPem }),
   secretImportSshKeyFile: (profileId: string, path: string) =>
     invoke<void>("secret_import_ssh_key_file", { profileId, path }),
-  secretHasSshKey: (profileId: string) => invoke<boolean>("secret_has_ssh_key", { profileId }),
   secretDeleteSshKey: (profileId: string) => invoke<void>("secret_delete_ssh_key", { profileId }),
   totpSet: (profileId: string, secret: string) => invoke<void>("totp_set", { profileId, secret }),
   totpClear: (profileId: string) => invoke<void>("totp_clear", { profileId }),
@@ -1228,7 +1230,6 @@ export const api = {
 
   // SSH connection and host keys
   sshConnect: (req: ConnectRequest) => invoke<ConnectResult>("ssh_connect", { req }),
-  sshDefaultKeys: () => invoke<string[]>("ssh_default_keys"),
   /** Writes the key seen in the last connection attempt to known_hosts; replace=true replaces a changed key */
   /** once: trust an unknown key until the app quits, without saving it */
   sshTrustHostKey: (host: string, port: number, fingerprint: string, replace: boolean, once = false) =>
@@ -1291,8 +1292,6 @@ export const api = {
   sftpReadlink: (connId: string, path: string) => invoke<string>("sftp_readlink", { connId, path }),
   /** Metadata of these paths; paths that cannot be read are left out */
   sftpStat: (connId: string, paths: string[]) => invoke<FileEntry[]>("sftp_stat", { connId, paths }),
-  sftpSymlink: (connId: string, target: string, linkPath: string) =>
-    invoke<void>("sftp_symlink", { connId, target, linkPath }),
   /** At most 5 MiB; error if larger */
   sftpReadText: (connId: string, path: string) => invoke<string>("sftp_read_text", { connId, path }),
   sftpWriteText: (connId: string, path: string, content: string, expectedBaseline?: string) =>
@@ -1417,8 +1416,8 @@ export const api = {
   webdavHome: (connId: string) => invoke<string>("webdav_home", { connId }),
   webdavList: (connId: string, path: string) => invoke<{ entries: FileEntry[]; available: number | null; used: number | null; etags: Record<string, string> }>("webdav_list", { connId, path }),
   webdavMkdir: (connId: string, path: string) => invoke<void>("webdav_mkdir", { connId, path }),
-  webdavDelete: (connId: string, path: string) => invoke<void>("webdav_delete", { connId, path }),
-  webdavRename: (connId: string, from: string, to: string) => invoke<void>("webdav_rename", { connId, from, to }),
+  webdavDelete: (connId: string, path: string, isDir: boolean) => invoke<void>("webdav_delete", { connId, path, isDir }),
+  webdavRename: (connId: string, from: string, to: string, isDir: boolean) => invoke<void>("webdav_rename", { connId, from, to, isDir }),
   webdavReadText: (connId: string, path: string) => invoke<[string, string | null]>("webdav_read_text", { connId, path }),
   webdavWriteText: (connId: string, path: string, content: string, etag?: string) =>
     invoke<string | null>("webdav_write_text", { connId, path, content, etag }),

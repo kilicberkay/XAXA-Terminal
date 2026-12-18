@@ -217,7 +217,6 @@
   "profile.importRdpReview": "Este archivo .rdp establece una puerta de enlace, un programa de inicio, una sesión de administrador o redirección de dispositivos. Revísalos antes de guardar.",
   "profile.rdpEngine": "Motor RDP",
   "profile.rdpEngineEmbedded": "Pestaña integrada (Pure Rust)",
-  "profile.rdpEngineNative": "FreeRDP 3 (60 FPS H.264 / Multimonitor / Audio)",
   "profile.rdpAudio": "Redirigir audio remoto",
   "profile.rdpMicrophone": "Redirigir micrófono",
   "profile.rdpSharedFolder": "Carpeta local compartida",

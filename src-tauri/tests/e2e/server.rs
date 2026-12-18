@@ -516,7 +516,7 @@ impl server::Handler for Conn {
             });
             return Ok(());
         }
-        // run_ssh_exec komutu sh -c ile sarar. Windows test sunucusu yalnız sağlama toplamına izin verir.
+        // run_ssh_exec wraps the command in sh -c. The Windows test server allows only the checksum.
         let checksum = cmd.contains("sha256sum -- ");
         if (cfg!(windows) && !checksum) || (checksum && !cmd.starts_with("sh -c 'test -f ")) {
             return session.channel_failure(channel);

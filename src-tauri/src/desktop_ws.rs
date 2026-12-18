@@ -89,7 +89,7 @@ impl FrameSender {
             self.shed.drop_frame(frame);
             return Ok(());
         }
-        // Büyük yenileme tek başına ilerler. Önündeki boyut bildirimi bütçeyi tüketmemeli.
+        // A large refresh goes through alone. The resize message before it must not use up the budget.
         let charge = match frame.first() {
             Some(3) if frame.capacity() <= 16 => 0,
             Some(1) => frame.capacity().min(QUEUE_BYTES),
@@ -394,7 +394,7 @@ async fn write_frame<W: AsyncWriteExt + Unpin>(writer: &mut W, payload: &[u8]) -
     )
 }
 
-// Gönderilen son satırın son dokuz baytını sonraki başlık için kullan, piksel kopyalama.
+// Reuse the last nine bytes of the last sent row for the next header instead of copying pixels.
 async fn write_rect<W: AsyncWriteExt + Unpin>(
     writer: &mut W,
     frame: &mut [u8],
@@ -458,7 +458,7 @@ async fn run_server(
             Err(HandshakeError::Io) => continue,
         }
 
-        // Yalnızca doğrulanmış istemciye geç. Her bağlantı kendi kuyruğuyla başlar.
+        // Switch only to an authenticated client. Every connection starts with its own queue.
         let (tx, mut rx) = FrameSender::channel(CHANNEL_CAPACITY);
         let shed = tx.shed.clone();
         *route.lock().unwrap() = Some(tx);
@@ -562,12 +562,12 @@ mod tests {
         let (tx, mut rx) = FrameSender::channel(1);
         assert!(tx.try_send(vec![1, 0]).is_ok());
         assert_eq!(tx.shed.take(), None);
-        // Kuyruk dolu: kareler düşer ama akış açık kalır
+        // Full queue: frames are dropped but the stream stays open
         assert!(tx.try_send(vec![1, 1]).is_ok());
         assert!(tx.try_send(vec![3, 9, 9]).is_ok());
         assert!(tx.try_send(vec![1, 2]).is_ok());
         assert_eq!(rx.try_recv().unwrap().0, vec![1, 0]);
-        // Kuyrukta yer açılsa da tam yenilemeye kadar kare girmez (kuyruk boşalabilsin)
+        // Even with room in the queue no frame enters until a full refresh (so the queue can drain)
         assert!(tx.try_send(vec![1, 6]).is_ok());
         assert!(rx.try_recv().is_err());
         assert_eq!(tx.shed.take(), Some(Some(vec![3, 9, 9])));
@@ -577,7 +577,7 @@ mod tests {
         assert!(tx.try_send(vec![1, 3]).is_ok());
         assert!(tx.try_send(vec![1, 4]).is_ok());
         assert_eq!(tx.shed.take(), Some(None));
-        // İstemci gittiyse kare geri döner (çağıran IPC'ye geçer)
+        // When the client is gone the frame is returned (the caller switches to IPC)
         drop(rx);
         assert_eq!(tx.try_send(vec![1, 5]), Err(vec![1, 5]));
     }

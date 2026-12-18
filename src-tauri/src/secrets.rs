@@ -91,10 +91,6 @@ pub fn set_ssh_key(profile_id: &str, key_pem: &str) -> CmdResult<()> {
     vault::update(|d| insert_ssh_key(d, profile_id, key_pem))
 }
 
-pub fn has_ssh_key(profile_id: &str) -> CmdResult<bool> {
-    vault::read(|d| Ok(d.ssh_keys.contains_key(profile_id)))
-}
-
 pub fn delete_ssh_key(profile_id: &str) -> CmdResult<()> {
     vault::update(|d| {
         d.ssh_keys.remove(profile_id);
@@ -132,12 +128,6 @@ fn read_ssh_key_file(path: &Path) -> CmdResult<Zeroizing<String>> {
 }
 
 #[tauri::command(async)]
-pub fn secret_set_ssh_key(profile_id: String, key_pem: String) -> CmdResult<()> {
-    let key_pem = Zeroizing::new(key_pem);
-    set_ssh_key(&profile_id, &key_pem)
-}
-
-#[tauri::command(async)]
 pub fn secret_import_ssh_key_file(
     app: tauri::AppHandle,
     profile_id: String,
@@ -151,11 +141,6 @@ pub fn secret_import_ssh_key_file(
     let resolved = crate::ssh::expand_tilde(trimmed, home.as_deref());
     let pem = read_ssh_key_file(&resolved)?;
     set_ssh_key(&profile_id, &pem)
-}
-
-#[tauri::command(async)]
-pub fn secret_has_ssh_key(profile_id: String) -> CmdResult<bool> {
-    has_ssh_key(&profile_id)
 }
 
 #[tauri::command(async)]

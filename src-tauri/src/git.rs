@@ -501,12 +501,16 @@ const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Commands that write the index or the working tree (worktree add checks out a whole tree): one killed on a
 /// deadline leaves `.git/index.lock` behind
 const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
+/// fetch, pull and push: as long as the connection needs, within reason
+const SYNC_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// status and numstat output; a larger listing is refused
 const LIST_OUT_MAX: u64 = 8 << 20;
 /// Output of the other commands (config, worktree list/add/remove)
 const SMALL_OUT_MAX: u64 = 1 << 20;
 /// Files listed in the changes view
 const FILES_MAX: usize = 2000;
+/// Bytes of paths given to one git run: a Windows command line holds 32,767 characters, guards and folder included
+const PATH_ARGS_MAX: usize = 24_000;
 /// Each side of a file diff
 const DIFF_SIDE_MAX: u64 = 1 << 20;
 /// Bytes of git's error output kept for the message
@@ -573,11 +577,15 @@ struct Ran {
 
 impl Ran {
     /// git's first error line, without control characters, for the user; else stdout's last line (`commit` says
-    /// "nothing to commit" there).
+    /// "nothing to commit" there). Lines around the reason only when there is nothing else.
     fn error(&self) -> String {
         let out = String::from_utf8_lossy(&self.out);
-        let line = self.err.lines().map(str::trim).find(|l| !l.is_empty());
-        let line = line.or_else(|| out.lines().map(str::trim).rfind(|l| !l.is_empty()));
+        let mut lines = self.err.lines().map(str::trim).filter(|l| !l.is_empty());
+        let first = lines.clone().next();
+        let line = lines
+            .find(|l| !is_side_note(l))
+            .or_else(|| out.lines().map(str::trim).rfind(|l| !l.is_empty()))
+            .or(first);
         let msg: String = line
             .unwrap_or("")
             .chars()
@@ -586,6 +594,15 @@ impl Ran {
             .collect();
         crate::err!("err.git.failed", error = msg)
     }
+}
+
+/// A stderr line that is not why git failed: the remote's URL, a moved ref (`a..b  main -> origin/main`; a refused one
+/// starts with `!`), advice or a warning.
+fn is_side_note(line: &str) -> bool {
+    ["To ", "From ", "hint:", "warning:"]
+        .iter()
+        .any(|p| line.starts_with(p))
+        || (line.contains(" -> ") && !line.starts_with('!'))
 }
 
 /// Runs git with a deadline and a stdout limit, reading its output while it runs. Err: not started or timed out
@@ -754,10 +771,11 @@ fn parse_status(out: &[u8]) -> Option<Vec<GitChange>> {
                 let xy = p.nth(1)?.as_bytes();
                 let (kind, staged, unstaged) = match xy {
                     [x, y] => {
-                        let k = if *x == b'D' || *y == b'D' {
-                            GitChangeKind::Deleted
-                        } else if *x == b'A' {
+                        // Added first: "AD" (staged, then deleted on disk) is not in HEAD either
+                        let k = if *x == b'A' {
                             GitChangeKind::Added
+                        } else if *x == b'D' || *y == b'D' {
+                            GitChangeKind::Deleted
                         } else {
                             GitChangeKind::Modified
                         };
@@ -1824,6 +1842,14 @@ pub async fn git_diff_stat(
     .await
 }
 
+/// Deletes what is left of a folder, with the same short retries as `git_worktree_remove`. Links in it are not followed.
+fn delete_rest(dir: &std::path::Path) -> bool {
+    (0..3).any(|_| {
+        std::thread::sleep(Duration::from_millis(180));
+        std::fs::remove_dir_all(dir).is_ok() || matches!(dir.try_exists(), Ok(false))
+    })
+}
+
 /// Removes the linked worktree whose root is `path`. Never forced unless `force` is explicitly true;
 /// optionally deletes its local branch when `delete_branch` is true. Some(error): the worktree is gone but its branch
 /// could not be deleted (`-d` refuses one not fully merged).
@@ -1872,6 +1898,15 @@ pub async fn git_worktree_remove(
             }
             last_err = ran.error();
             let err_lower = ran.err.to_ascii_lowercase();
+            // git forgets the worktree even when it could not delete the whole folder (it had no changes): running it
+            // again cannot work, only the rest of the folder is left to delete. Not in WSL: through the Windows share
+            // a link in it may be followed.
+            if err_lower.contains("failed to delete")
+                && matches!(repo.git_dir.try_exists(), Ok(false))
+            {
+                removed = repo.distro.is_none() && delete_rest(&repo.ns().host(&repo.loc));
+                break;
+            }
             let retryable = attempt < 3
                 && (err_lower.contains("permission denied")
                     || err_lower.contains("device or resource busy")
@@ -2012,6 +2047,34 @@ pub async fn git_checkout(
     .await
 }
 
+/// `files` in runs of at most PATH_ARGS_MAX bytes (a longer path alone), each path with its quotes and space.
+fn path_batches(files: &[String]) -> Vec<&[String]> {
+    let mut out = Vec::new();
+    let (mut start, mut len) = (0, 0);
+    for (i, f) in files.iter().enumerate() {
+        if i > start && len + f.len() + 3 > PATH_ARGS_MAX {
+            out.push(&files[start..i]);
+            (start, len) = (i, 0);
+        }
+        len += f.len() + 3;
+    }
+    out.push(&files[start..]);
+    out
+}
+
+/// `git <args> <files>`, in as many runs as the paths need; stops at the first one that fails.
+fn run_on_paths(repo: &Repo, guards: &[String], args: &[&str], files: &[String]) -> CmdResult<()> {
+    for batch in path_batches(files) {
+        let mut args = args.to_vec();
+        args.extend(batch.iter().map(String::as_str));
+        let ran = run_git(repo.git(guards, &args), WRITE_TIMEOUT, SMALL_OUT_MAX)?;
+        if !ran.ok {
+            return Err(ran.error());
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn git_stage(path: String, distro: Option<String>, files: Vec<String>) -> CmdResult<()> {
     blocking(move || {
@@ -2023,10 +2086,7 @@ pub async fn git_stage(path: String, distro: Option<String>, files: Vec<String>)
             validate_rel_path(&repo, f)?;
         }
         let guards = repo.filter_guards()?;
-        let mut args: Vec<&str> = vec!["add", "--"];
-        args.extend(files.iter().map(String::as_str));
-        let ran = run_git(repo.git(&guards, &args), WRITE_TIMEOUT, SMALL_OUT_MAX)?;
-        if ran.ok { Ok(()) } else { Err(ran.error()) }
+        run_on_paths(&repo, &guards, &["add", "--"], &files)
     })
     .await
 }
@@ -2039,7 +2099,8 @@ pub async fn git_unstage(
 ) -> CmdResult<()> {
     blocking(move || {
         let repo = Repo::find(&path, distro).ok_or("err.git.noRepo")?;
-        if files.is_empty() || files.len() > FILES_MAX {
+        // A rename is listed once and unstaged by both its paths
+        if files.is_empty() || files.len() > 2 * FILES_MAX {
             return Err("err.fs.invalidPath".into());
         }
         for f in &files {
@@ -2052,15 +2113,13 @@ pub async fn git_unstage(
             SMALL_OUT_MAX,
         )
         .is_ok_and(|r| r.ok);
-        let mut args: Vec<&str> = if has_head {
-            vec!["reset", "-q", "HEAD", "--"]
+        let args: &[&str] = if has_head {
+            &["reset", "-q", "HEAD", "--"]
         } else {
             // `-f`: a file changed since it was staged ("AM") is refused without it; `--cached` keeps the file itself
-            vec!["rm", "--cached", "-f", "-q", "--"]
+            &["rm", "--cached", "-f", "-q", "--"]
         };
-        args.extend(files.iter().map(String::as_str));
-        let ran = run_git(repo.git(&guards, &args), WRITE_TIMEOUT, SMALL_OUT_MAX)?;
-        if ran.ok { Ok(()) } else { Err(ran.error()) }
+        run_on_paths(&repo, &guards, args, &files)
     })
     .await
 }
@@ -2272,7 +2331,7 @@ pub async fn git_sync(path: String, distro: Option<String>, op: String) -> CmdRe
             .args(&guards)
             .args(args)
             .args(receive_pack);
-        let ran = run_git(cmd, WRITE_TIMEOUT, SMALL_OUT_MAX)?;
+        let ran = run_git(cmd, SYNC_TIMEOUT, SMALL_OUT_MAX)?;
         if !ran.ok {
             return Err(ran.error());
         }
@@ -4329,6 +4388,172 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         );
         git_worktree_prune(s(&repo), None, gone).await.unwrap();
         assert_eq!(git_worktrees(s(&repo), None).await.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn path_batches_fit_a_command_line() {
+        let files: Vec<String> = (0..2000)
+            .map(|i| format!("src/some/folder/{i}/file name.ts"))
+            .collect();
+        let batches = path_batches(&files);
+        assert!(batches.len() > 1);
+        for b in &batches {
+            assert!(b.iter().map(|f| f.len() + 3).sum::<usize>() <= PATH_ARGS_MAX);
+        }
+        assert_eq!(batches.concat(), files);
+        let long = ["a".to_string(), "x".repeat(PATH_ARGS_MAX), "b".to_string()];
+        assert_eq!(path_batches(&long).len(), 3);
+    }
+
+    /// A failed push or pull says why, not the remote's URL or a hint (git's first lines there).
+    #[tokio::test]
+    async fn sync_errors_name_the_reason() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path();
+        if !git(tmp, &["init", "-q", "--bare", "-b", "main", "bare.git"]) {
+            return;
+        }
+        let commit = |dir: &str, name: &str| {
+            let dir = tmp.join(dir);
+            write(&dir.join(name), "x\n");
+            git(&dir, &["add", "."]) && git(&dir, &["commit", "-q", "-m", name])
+        };
+        assert!(git(tmp, &["clone", "-q", "bare.git", "one"]));
+        assert!(commit("one", "a.txt"));
+        assert!(git(
+            &tmp.join("one"),
+            &["push", "-q", "-u", "origin", "HEAD"]
+        ));
+        assert!(git(tmp, &["clone", "-q", "bare.git", "two"]));
+        assert!(commit("two", "b.txt"));
+        assert!(git(&tmp.join("two"), &["push", "-q"]));
+        assert!(commit("one", "c.txt"));
+        let one = tmp.join("one").display().to_string();
+        let sync = |op: &str| git_sync(one.clone(), None, op.into());
+        let e = sync("push").await.unwrap_err();
+        assert!(e.contains("[rejected]"), "{e}");
+        // The first pull also fetches (`From <url>`), the second one starts with a hint
+        for _ in 0..2 {
+            let e = sync("pull").await.unwrap_err();
+            assert!(e.contains("Not possible to fast-forward"), "{e}");
+        }
+    }
+
+    /// git forgets a worktree even when its folder could not be deleted completely: the rest of the folder is deleted
+    /// once it can be, else the first error is kept.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn worktree_folder_that_cannot_be_deleted_at_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode =
+            |p: &Path, m: u32| fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path();
+        if !git(tmp, &["init", "-q", "-b", "main", "repo"]) {
+            return;
+        }
+        let repo = tmp.join("repo");
+        let s = |p: &Path| p.display().to_string();
+        write(&repo.join("locked/f.txt"), "f\n");
+        assert!(git(&repo, &["add", "."]));
+        assert!(git(&repo, &["commit", "-q", "-m", "c1"]));
+        let outside = tmp.join("outside");
+        write(&outside.join("keep.txt"), "keep\n");
+
+        let wt = git_worktree_add(s(&repo), None, "released".into(), None, None)
+            .await
+            .unwrap();
+        let wt = Path::new(&wt);
+        let locked = wt.join("locked");
+        mode(&locked, 0o500);
+        if fs::write(locked.join("probe"), "").is_ok() {
+            return; // root ignores the mode
+        }
+        // Dirty: refused before anything is deleted
+        write(&wt.join("u.txt"), "u\n");
+        let e = git_worktree_remove(s(wt), None, None, None)
+            .await
+            .unwrap_err();
+        assert!(e.contains("modified or untracked"), "{e}");
+        assert!(locked.join("f.txt").is_file() && wt.join("u.txt").is_file());
+        fs::remove_file(wt.join("u.txt")).unwrap();
+
+        // Released once git has given up, like a closing shell; a link in the rest is not followed
+        mode(&locked, 0o700);
+        write(&repo.join(".git/info/exclude"), "link\n");
+        std::os::unix::fs::symlink(&outside, locked.join("link")).unwrap();
+        mode(&locked, 0o500);
+        let records = repo.join(".git/worktrees/released");
+        assert!(records.is_dir());
+        let release = std::thread::spawn({
+            let locked = locked.clone();
+            move || {
+                let end = Instant::now() + Duration::from_secs(20);
+                while records.exists() && Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+        });
+        let removed = git_worktree_remove(s(wt), None, None, Some(true)).await;
+        release.join().unwrap();
+        assert_eq!(removed, Ok(None));
+        assert!(!wt.exists());
+        assert!(outside.join("keep.txt").is_file());
+        assert!(!git(&repo, &["rev-parse", "--verify", "-q", "released"]));
+
+        // Never released: the real error, and the branch stays
+        let wt = git_worktree_add(s(&repo), None, "kept".into(), None, None)
+            .await
+            .unwrap();
+        let locked = Path::new(&wt).join("locked");
+        mode(&locked, 0o500);
+        let e = git_worktree_remove(wt.clone(), None, None, Some(true)).await;
+        mode(&locked, 0o700);
+        assert!(
+            e.as_ref().is_err_and(|e| e.contains("failed to delete")),
+            "{e:?}"
+        );
+        assert!(git(&repo, &["rev-parse", "--verify", "-q", "kept"]));
+    }
+
+    /// A new file staged and then deleted on disk can be discarded; more renames than FILES_MAX / 2 can be unstaged.
+    #[tokio::test]
+    async fn discard_staged_then_deleted_and_unstage_many_renames() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path();
+        if !git(tmp, &["init", "-q", "-b", "main", "repo"]) {
+            return;
+        }
+        let repo = tmp.join("repo");
+        let s = |p: &Path| p.display().to_string();
+        let n = FILES_MAX / 2 + 1;
+        for i in 0..n {
+            write(&repo.join(format!("old/{i}.txt")), &format!("file {i}\n"));
+        }
+        assert!(git(&repo, &["add", "."]));
+        assert!(git(&repo, &["commit", "-q", "-m", "c1"]));
+        let files = || git_changed_files(s(&repo), None, None);
+
+        write(&repo.join("n.txt"), "n\n");
+        assert!(git(&repo, &["add", "n.txt"]));
+        fs::remove_file(repo.join("n.txt")).unwrap();
+        git_discard(s(&repo), None, "n.txt".into(), false, None)
+            .await
+            .unwrap();
+        assert!(files().await.unwrap().files.is_empty());
+
+        assert!(git(&repo, &["mv", "old", "new"]));
+        let staged: Vec<String> = files()
+            .await
+            .unwrap()
+            .files
+            .into_iter()
+            .flat_map(|f| std::iter::once(f.path).chain(f.orig))
+            .collect();
+        assert_eq!(staged.len(), 2 * n);
+        git_unstage(s(&repo), None, staged).await.unwrap();
+        assert!(files().await.unwrap().files.iter().all(|f| !f.staged));
     }
 
     #[tokio::test]

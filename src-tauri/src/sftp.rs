@@ -34,8 +34,12 @@ pub(crate) const PAUSED: &str = "err.transfer.paused";
 pub(crate) const RUN: u8 = 0;
 const CANCEL: u8 = 1;
 const PAUSE: u8 = 2;
+/// Longest a disconnect waits for its cancelled and paused transfers (`settle_transfers`)
+const SETTLE_TIMEOUT: Duration = Duration::from_secs(2);
 
 type UploadUse = (Arc<SftpSession>, usize);
+/// The cancel/pause flag and the SSH connections used (empty for other protocols)
+type RunningTransfer = (Arc<AtomicU8>, Vec<String>);
 
 #[derive(Default)]
 pub struct SftpState {
@@ -46,7 +50,8 @@ pub struct SftpState {
     /// Sessions carrying large downloads per connection, with the number of downloads on each (`download_session`).
     downloads: Mutex<HashMap<String, Vec<UploadUse>>>,
     download_open: tokio::sync::Mutex<()>,
-    transfers: Mutex<HashMap<String, Arc<AtomicU8>>>,
+    /// Running transfers by id
+    transfers: Mutex<HashMap<String, RunningTransfer>>,
     /// Speed limit shared by all transfers in one direction
     pub(crate) down_limit: Limiter,
     pub(crate) up_limit: Limiter,
@@ -76,6 +81,9 @@ pub(crate) enum Part {
         src_mtime: Option<u32>,
         #[serde(default)]
         src_size: Option<u64>,
+        /// FTP: size of the file the upload replaces, if known. A server may keep that file until the upload is complete.
+        #[serde(default)]
+        old_size: Option<u64>,
     },
 }
 
@@ -183,6 +191,24 @@ impl Limiter {
             tokio::time::sleep((until - now).min(Duration::from_millis(200))).await;
         }
     }
+}
+
+/// Called before a connection is closed on purpose: a cancelled transfer still deletes its remote part over it and a
+/// paused one waits for its last writes. Returns at once if there is none.
+pub(crate) async fn settle_transfers(st: &SftpState, conn_id: &str) {
+    let stopping = || {
+        let transfers = st.transfers.lock().unwrap();
+        transfers.values().any(|(state, conns)| {
+            state.load(Ordering::Relaxed) != RUN && conns.iter().any(|c| c == conn_id)
+        })
+    };
+    let _ = tokio::time::timeout(SETTLE_TIMEOUT, async {
+        // shortcut: polls like the FTP close; a notification would avoid it if it ever shows.
+        while stopping() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
 }
 
 /// Called by ssh.rs when the connection closes: releases the cached SFTP session of this connection.
@@ -583,10 +609,11 @@ pub(crate) fn too_many() -> String {
     crate::err!("err.ftp.tooManyEntries", limit = MAX_RECURSIVE_ENTRIES)
 }
 
-/// An error of a single entry inside a folder transfer (no access, vanished): the entry is skipped and the
+/// An error of a single entry inside a folder transfer (no access, vanished, a link or folder in its place): the entry is skipped and the
 /// rest is transferred. Connection, cancel/pause and disk errors (`err.sftp.error`, `err.fs.error`) still abort.
 fn skippable(e: &str) -> bool {
-    matches!(e, "err.fs.denied" | "err.fs.notFound")
+    matches!(e, "err.fs.denied" | "err.fs.notFound" | SPECIAL_ENTRY)
+        || e.starts_with("err.fs.targetIsDir|")
 }
 
 /// `io_err` that keeps the per-entry kinds (see `skippable`) apart from disk errors such as a full disk.
@@ -1163,23 +1190,6 @@ pub async fn sftp_readlink(
 }
 
 #[tauri::command]
-pub async fn sftp_symlink(
-    ssh: State<'_, SshState>,
-    st: State<'_, SftpState>,
-    conn_id: String,
-    target: String,
-    link_path: String,
-) -> CmdResult<()> {
-    if target.is_empty() || target.contains('\0') || !remote_abs(&link_path) {
-        return Err("err.fs.invalidPath".into());
-    }
-    let s = session(&ssh, &st, &conn_id).await?;
-    s.symlink(target, link_path)
-        .await
-        .map_err(|e| session_err(&st, &conn_id, &s, e))
-}
-
-#[tauri::command]
 pub async fn sftp_read_text(
     ssh: State<'_, SshState>,
     st: State<'_, SftpState>,
@@ -1316,7 +1326,12 @@ async fn run_ssh_exec(
                     stderr.extend_from_slice(&data[..take]);
                 }
                 ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status),
-                ChannelMsg::Failure => return Err("err.sftp.error".to_string()),
+                ChannelMsg::Failure => {
+                    return Err(crate::err!(
+                        "err.sftp.error",
+                        error = "the server refused to run the command"
+                    ));
+                }
                 // exit-status arrives after EOF on most servers: read until the channel closes
                 ChannelMsg::Close => break,
                 _ => {}
@@ -1341,7 +1356,10 @@ fn check_exec_status(exit_code: Option<u32>, stderr: &[u8]) -> CmdResult<()> {
             };
             Err(crate::err!("err.sftp.error", error = err))
         }
-        None => Err("err.sftp.error".into()),
+        None => Err(crate::err!(
+            "err.sftp.error",
+            error = "the command ended without an exit status"
+        )),
     }
 }
 
@@ -1476,6 +1494,33 @@ fn remote_find_result(stdout: &str) -> RemoteFindResult {
     RemoteFindResult { paths, truncated }
 }
 
+/// Compressing or extracting a large folder takes long; a dead connection is noticed by the SSH keepalive before this.
+const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+
+/// Writes the archive to `tmp` (see `ssh_remote_archive`) and moves it to its final name once it is complete.
+fn archive_command(dir: &str, names: &[String], archive_name: &str, tmp: &str) -> String {
+    let names: Vec<String> = names.iter().map(|n| shell_quote(n)).collect();
+    let names = names.join(" ");
+    let (tmp, dest) = (
+        shell_quote(&join(dir, tmp)),
+        shell_quote(&join(dir, archive_name)),
+    );
+    let dir = shell_quote(dir);
+    let pack = if archive_name.to_ascii_lowercase().ends_with(".zip") {
+        format!("cd {dir} && zip -rq {tmp} -- {names}")
+    } else {
+        let flag = tar_compress_flag(archive_name);
+        format!("tar -c{flag}f {tmp} -C {dir} -- {names}")
+    };
+    // mv would move the archive into a folder of that name. tar's status 1 (a file changed while it was read) leaves a
+    // complete archive: it is kept and the warning still reported.
+    format!(
+        "if [ -d {dest} ]; then echo 'a folder with this name exists' >&2; exit 1; fi; {pack}; rc=$?; \
+         if [ $rc -le 1 ]; then mv -f {tmp} {dest} || rc=2; fi; \
+         if [ $rc -gt 1 ]; then rm -f {tmp}; fi; exit $rc"
+    )
+}
+
 #[tauri::command]
 pub async fn ssh_remote_archive(
     ssh: State<'_, SshState>,
@@ -1491,27 +1536,10 @@ pub async fn ssh_remote_archive(
     if names.is_empty() || !names.iter().all(|n| safe_name(n)) || !safe_name(&archive_name) {
         return Err("err.fs.invalidPath".into());
     }
-    let quoted_names: Vec<String> = names.iter().map(|n| shell_quote(n)).collect();
-    let cmd = if archive_name.to_ascii_lowercase().ends_with(".zip") {
-        format!(
-            "cd {} && zip -rq {} -- {}",
-            shell_quote(dir),
-            // "./" prefix: an archive name starting with "-" must not count as a zip option
-            shell_quote(&format!("./{archive_name}")),
-            quoted_names.join(" ")
-        )
-    } else {
-        let dest = join(dir, &archive_name);
-        format!(
-            "tar -c{}f {} -C {} -- {}",
-            tar_compress_flag(&archive_name),
-            shell_quote(&dest),
-            shell_quote(dir),
-            quoted_names.join(" ")
-        )
-    };
+    let tmp = format!(".xaxa-{}.part", Uuid::new_v4());
+    let cmd = archive_command(dir, &names, &archive_name, &tmp);
     let (_, stderr, exit_code) =
-        run_ssh_exec(&ssh, &conn_id, &cmd, Duration::from_secs(120), 16 * 1024).await?;
+        run_ssh_exec(&ssh, &conn_id, &cmd, ARCHIVE_TIMEOUT, 16 * 1024).await?;
     check_exec_status(exit_code, &stderr)
 }
 
@@ -1579,7 +1607,7 @@ pub async fn ssh_remote_extract(
     let long = list_archive(&ssh, &conn_id, &long_cmd).await?;
     check_archive_listing(&names, &long)?;
     let (_, stderr, exit_code) =
-        run_ssh_exec(&ssh, &conn_id, &cmd, Duration::from_secs(120), 16 * 1024).await?;
+        run_ssh_exec(&ssh, &conn_id, &cmd, ARCHIVE_TIMEOUT, 16 * 1024).await?;
     check_exec_status(exit_code, &stderr)
 }
 
@@ -2088,19 +2116,7 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
             // umask may have narrowed the permissions; the write must not fail on servers without SETSTAT (Windows/FAT).
             let _ = s.set_metadata(tmp.as_str(), attrs).await;
         }
-        if meta.uid.is_some() || meta.gid.is_some() {
-            // When editing another user's file as root, the owner (uid/gid) is kept.
-            let _ = s
-                .set_metadata(
-                    tmp.as_str(),
-                    FileAttributes {
-                        uid: meta.uid,
-                        gid: meta.gid,
-                        ..Default::default()
-                    },
-                )
-                .await;
-        }
+        keep_owner(s, &tmp, &meta).await;
         // Checked right before the rename: a change made while the temp file was written is not overwritten
         if let Some((_, baseline)) = expected
             && (s.canonicalize(path).await.map_err(sftp_err)? != target
@@ -2116,6 +2132,27 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
         let _ = s.remove_file(tmp.as_str()).await;
     }
     result
+}
+
+/// Gives the temp file the owner of the file it replaces. Only root may change the user; a member of the group may
+/// still keep that, so a file of another user stays readable for the service it belongs to. Best effort.
+async fn keep_owner(s: &SftpSession, tmp: &str, meta: &TargetMeta) {
+    let owner = |uid, gid| FileAttributes {
+        uid,
+        gid,
+        ..Default::default()
+    };
+    if (meta.uid.is_none() && meta.gid.is_none())
+        || s.set_metadata(tmp, owner(meta.uid, meta.gid)).await.is_ok()
+    {
+        return;
+    }
+    if meta.gid.is_some()
+        && let Ok(own) = s.metadata(tmp).await
+        && own.uid.is_some()
+    {
+        let _ = s.set_metadata(tmp, owner(own.uid, meta.gid)).await;
+    }
 }
 
 async fn replace(s: &SftpSession, tmp: &str, target: &str) -> CmdResult<()> {
@@ -2164,14 +2201,7 @@ async fn set_part_attrs(s: &SftpSession, part: &str, meta: &TargetMeta, mtime: O
         };
         let _ = s.set_metadata(part, attrs).await;
     }
-    if meta.uid.is_some() || meta.gid.is_some() {
-        let attrs = FileAttributes {
-            uid: meta.uid,
-            gid: meta.gid,
-            ..Default::default()
-        };
-        let _ = s.set_metadata(part, attrs).await;
-    }
+    keep_owner(s, part, meta).await;
     if mtime.is_some() {
         let attrs = FileAttributes {
             atime: mtime,
@@ -2435,7 +2465,7 @@ pub(crate) fn require_absolute(p: &str) -> CmdResult<PathBuf> {
 }
 
 /// Registers the transfer with its state flag, runs it and removes the entry.
-async fn run_transfer<F, Fut>(st: &SftpState, id: &str, f: F) -> CmdResult<()>
+async fn run_transfer<F, Fut>(st: &SftpState, id: &str, conns: &[&str], f: F) -> CmdResult<()>
 where
     F: FnOnce(Arc<AtomicU8>) -> Fut,
     Fut: Future<Output = CmdResult<()>>,
@@ -2445,7 +2475,9 @@ where
         use std::collections::hash_map::Entry;
         let mut transfers = st.transfers.lock().unwrap();
         match transfers.entry(id.to_string()) {
-            Entry::Vacant(slot) => slot.insert(state.clone()),
+            Entry::Vacant(slot) => {
+                slot.insert((state.clone(), conns.iter().map(|c| c.to_string()).collect()))
+            }
             Entry::Occupied(_) => return Err(crate::err!("err.sftp.error", error = id)),
         };
     }
@@ -2467,7 +2499,7 @@ pub(crate) async fn run_cancellable(
     id: &str,
     transfer: impl Future<Output = CmdResult<()>>,
 ) -> CmdResult<()> {
-    run_transfer(st, id, |state| async move {
+    run_transfer(st, id, &[], |state| async move {
         tokio::select! {
             r = transfer => r,
             () = async {
@@ -2837,6 +2869,13 @@ pub async fn sftp_download(
 ) -> CmdResult<()> {
     let preserve_links = preserve_links.unwrap_or(false);
     let local = require_absolute(&local_path)?;
+    // Windows drops a trailing dot or space: "notes." would replace "notes"
+    if local
+        .file_name()
+        .is_some_and(|n| !n.to_str().is_some_and(safe_name))
+    {
+        return Err(crate::err!("err.fs.unsafeName", name = local.display()));
+    }
 
     // The cancel flag is registered before planning so a cancel during a large folder listing is not lost.
     let id = transfer_id.as_str();
@@ -2844,7 +2883,7 @@ pub async fn sftp_download(
     let parts = &st.parts;
     let st = st.inner();
     let conn = conn_id.as_str();
-    let r = run_transfer(st, id, |state| async move {
+    let r = run_transfer(st, id, &[conn], |state| async move {
         let s = match session(&ssh, st, conn).await {
             Ok(s) => s,
             Err(e) if !preserve_links && e.starts_with("err.sftp.subsystem") => {
@@ -3040,7 +3079,12 @@ pub async fn sftp_download(
             st.persist_parts();
             cleanup_part(&ssh, st, stale, None).await;
         }
-        for (target,dst) in &plan.links {prog.check()?; crate::fs_local::create_link(target,dst).map_err(io_err)?;}
+        for (target, dst) in &plan.links {
+            prog.check()?;
+            if let Err(e) = crate::fs_local::create_link(target, dst) {
+                plan.skipped.push((dst.display().to_string(), crate::fs_local::link_err(e)));
+            }
+        }
         prog.emit(plan.files.last().map_or("", |f| f.0.as_str()));
         skipped_result(&plan.skipped, &[&remote_path, &local.display().to_string()])
     })
@@ -3072,7 +3116,7 @@ pub async fn sftp_upload(
     let parts = &st.parts;
     let st = st.inner();
     let conn = conn_id.as_str();
-    let r = run_transfer(st, id, |state| async move {
+    let r = run_transfer(st, id, &[conn], |state| async move {
         let s = match session(&ssh, st, conn).await {
             Ok(s) => s,
             Err(e) if !preserve_links && e.starts_with("err.sftp.subsystem") => {
@@ -3296,6 +3340,7 @@ pub async fn sftp_upload(
                         path: path.clone(),
                         src_mtime: local_mtime,
                         src_size: None,
+                        old_size: None,
                     },
                 );
                 st.persist_parts();
@@ -3310,7 +3355,7 @@ pub async fn sftp_upload(
             st.persist_parts();
             cleanup_part(&ssh, st, stale, None).await;
         }
-        remote_links(&s,&plan.links,&prog).await?;
+        remote_links(&s, &plan.links, &prog, &mut plan.skipped).await?;
         prog.emit(plan.files.last().map_or("", |f| f.1.as_str()));
         skipped_result(&plan.skipped, &[&local.display().to_string(), &remote_path])
     })
@@ -3522,37 +3567,47 @@ async fn local_link(path: &Path) -> CmdResult<String> {
     })
 }
 
+/// Creates the links of a transfer; one that is unsafe or that the server refuses is skipped.
 async fn remote_links(
     s: &SftpSession,
     links: &[(String, String)],
     prog: &Progress<'_>,
+    skipped: &mut Vec<(String, String)>,
 ) -> CmdResult<()> {
     for (target, dst) in links {
         prog.check()?;
-        if !crate::fs_local::safe_link(target) {
-            return Err("err.fs.invalidPath".into());
+        match remote_link(s, target, dst).await {
+            Ok(true) => {}
+            Ok(false) => skipped.push((dst.clone(), SPECIAL_ENTRY.into())),
+            Err(e @ SftpError::Status(_)) => skipped.push((dst.clone(), sftp_err(e))),
+            Err(e) => return Err(sftp_err(e)),
         }
-        let mut base = dst
-            .rsplit_once('/')
-            .ok_or("err.fs.invalidPath")?
-            .0
-            .to_owned();
-        for component in target.split('/') {
-            base = join(&base, component);
-            match s.symlink_metadata(base.as_str()).await {
-                Ok(m) if m.file_type() == FileType::Symlink => {
-                    return Err("err.fs.invalidPath".into());
-                }
-                Err(SftpError::Status(e)) if e.status_code == StatusCode::NoSuchFile => break,
-                Err(e) => return Err(sftp_err(e)),
-                _ => {}
-            }
-        }
-        s.symlink(target.as_str(), dst.as_str())
-            .await
-            .map_err(sftp_err)?;
     }
     Ok(())
+}
+
+/// False if the link could lead out of its folder. A link already there with the same target is left as it is.
+async fn remote_link(s: &SftpSession, target: &str, dst: &str) -> Result<bool, SftpError> {
+    let Some((folder, _)) = dst.rsplit_once('/') else {
+        return Ok(false);
+    };
+    if !crate::fs_local::safe_link(target) {
+        return Ok(false);
+    }
+    let mut base = folder.to_owned();
+    for component in target.split('/') {
+        base = join(&base, component);
+        match s.symlink_metadata(base.as_str()).await {
+            Ok(m) if m.file_type() == FileType::Symlink => return Ok(false),
+            Err(SftpError::Status(e)) if e.status_code == StatusCode::NoSuchFile => break,
+            Err(e) => return Err(e),
+            _ => {}
+        }
+    }
+    match s.symlink(target, dst).await {
+        Err(SftpError::Status(_)) if s.read_link(dst).await.is_ok_and(|t| t == target) => Ok(true),
+        r => r.map(|_| true),
+    }
 }
 
 async fn plan_remote_copy(
@@ -3690,7 +3745,7 @@ pub async fn sftp_remote_copy(
     }
     let st = st.inner();
     let parts = &st.parts;
-    let r = run_transfer(st, &transfer_id, |state| async {
+    let r = run_transfer(st, &transfer_id, &[&src_conn_id, &dst_conn_id], |state| async {
         let src_s = session(&ssh, st, &src_conn_id).await?;
         let dst_s = session(&ssh, st, &dst_conn_id).await?;
         if src_conn_id == dst_conn_id && is_self_copy(&src_s, &src_path, &dst_path).await {
@@ -3808,6 +3863,7 @@ pub async fn sftp_remote_copy(
                         path: path.clone(),
                         src_mtime,
                         src_size: None,
+                        old_size: None,
                     },
                 );
                 st.persist_parts();
@@ -3822,7 +3878,7 @@ pub async fn sftp_remote_copy(
             st.persist_parts();
             cleanup_part(&ssh, st, stale, None).await;
         }
-        remote_links(&dst_s,&plan.links,&prog).await?;
+        remote_links(&dst_s, &plan.links, &prog, &mut plan.skipped).await?;
         prog.emit(plan.files.last().map_or("", |f| f.1.as_str()));
         skipped_result(&plan.skipped, &[&src_path, &dst_path])
     })
@@ -3949,6 +4005,7 @@ async fn completed_contents_match(
     Ok(equal)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn striped_upload(
     src: &mut (impl AsyncRead + Unpin),
     primary: &mut russh_sftp::client::fs::File,
@@ -3957,7 +4014,10 @@ async fn striped_upload(
     size: u64,
     prog: &mut Progress<'_>,
     current: &str,
+    part_valid: &mut bool,
 ) -> CmdResult<()> {
+    // The part's length may cover ranges not written yet
+    *part_valid = false;
     let mut extra = Vec::new();
     for lane in lanes {
         if let Ok(file) = lane.s.open_with_flags(part, OpenFlags::WRITE).await {
@@ -3965,34 +4025,39 @@ async fn striped_upload(
         }
     }
     let mut buffer = vec![0; CHUNK * (1 + extra.len())];
-    let mut offset = 0;
-    while offset < size {
-        prog.check()?;
-        let n = (size - offset).min(buffer.len() as u64) as usize;
-        src.read_exact(&mut buffer[..n]).await.map_err(io_err)?;
-        for block in buffer[..n].chunks(prog.limit.chunk()) {
-            prog.limit.take(block.len(), &prog.state).await?;
+    let copy = async {
+        let mut offset = 0;
+        while offset < size {
+            prog.check()?;
+            let n = (size - offset).min(buffer.len() as u64) as usize;
+            src.read_exact(&mut buffer[..n]).await.map_err(io_err)?;
+            for block in buffer[..n].chunks(prog.limit.chunk()) {
+                prog.limit.take(block.len(), &prog.state).await?;
+            }
+            let writers = std::iter::once(&mut *primary).chain(extra.iter_mut());
+            let tasks = writers.zip(buffer[..n].chunks(CHUNK)).enumerate().map(
+                |(i, (file, bytes))| async move {
+                    file.seek(std::io::SeekFrom::Start(offset + (i * CHUNK) as u64))
+                        .await
+                        .map_err(io_err)?;
+                    file.write_all(bytes).await.map_err(io_err)
+                },
+            );
+            futures_util::future::try_join_all(tasks).await?;
+            offset += n as u64;
+            prog.add(n, current)?;
         }
-        let writers = std::iter::once(&mut *primary).chain(extra.iter_mut());
-        let tasks = writers.zip(buffer[..n].chunks(CHUNK)).enumerate().map(
-            |(i, (file, bytes))| async move {
-                file.seek(std::io::SeekFrom::Start(offset + (i * CHUNK) as u64))
-                    .await
-                    .map_err(io_err)?;
-                file.write_all(bytes).await.map_err(io_err)
-            },
-        );
-        futures_util::future::try_join_all(tasks).await?;
-        offset += n as u64;
-        prog.add(n, current)?;
+        Ok(())
     }
-    if src.read(&mut [0]).await.map_err(io_err)? != 0 {
-        return Err("err.fs.invalidPath".into());
+    .await;
+    // A pause falls between two rounds: the part has no gap once the extra channels have written their blocks
+    if copy.as_ref().err().is_none_or(|e| e == PAUSED) {
+        for file in &mut extra {
+            file.shutdown().await.map_err(io_err)?;
+        }
+        *part_valid = true;
     }
-    for file in &mut extra {
-        file.shutdown().await.map_err(io_err)?;
-    }
-    Ok(())
+    copy
 }
 
 /// The remote file is written to a temp part; the existing target stays in place until the final replace.
@@ -4016,7 +4081,8 @@ async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
         .clone()
         .unwrap_or_else(|| sibling(target, ".xaxa-", &format!("{}.part", uuid::Uuid::new_v4())));
     let attrs = FileAttributes {
-        permissions: meta.perms,
+        // Writable while it is a part, so a resume can open a read-only file again; `set_part_attrs` sets the real mode
+        permissions: meta.perms.map(|p| p | 0o600),
         ..Default::default()
     };
     let mut part_valid = true;
@@ -4103,10 +4169,22 @@ async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
             if lanes.is_empty() || existed || resume {
                 pump(src, &mut f, prog, current, &mut part_valid).await?;
             } else {
-                // The part's length may cover ranges not written yet (striped lanes).
-                part_valid = false;
-                striped_upload(src, &mut f, lanes, &part, size, prog, current).await?;
-                part_valid = true;
+                striped_upload(
+                    src,
+                    &mut f,
+                    lanes,
+                    &part,
+                    size,
+                    prog,
+                    current,
+                    &mut part_valid,
+                )
+                .await?;
+                // What the source grew by meanwhile follows, like in the single-channel upload
+                f.seek(std::io::SeekFrom::Start(size))
+                    .await
+                    .map_err(io_err)?;
+                pump(src, &mut f, prog, current, &mut part_valid).await?;
             }
             // fsync@openssh.com before the part replaces the target, like the local sync_all of a download; a
             // no-op on servers without the extension.
@@ -4135,7 +4213,7 @@ async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
 }
 
 fn set_state(st: &SftpState, id: &str, state: u8) {
-    if let Some(c) = st.transfers.lock().unwrap().get(id) {
+    if let Some((c, _)) = st.transfers.lock().unwrap().get(id) {
         c.store(state, Ordering::Relaxed);
     }
 }
@@ -4851,6 +4929,12 @@ mod tests {
         )));
         assert!(!skippable(CANCELLED));
         assert!(!skippable(PAUSED));
+        // A link or a folder on the server in place of one file does not stop the other files.
+        assert!(skippable(SPECIAL_ENTRY));
+        assert!(skippable(&crate::err!(
+            "err.fs.targetIsDir",
+            path = "/srv/a"
+        )));
 
         assert_eq!(skipped_result(&[], &["/srv/a"]), Ok(()));
         let local = if cfg!(windows) {
@@ -4961,6 +5045,120 @@ mod tests {
         assert!(io_err(Error::from(ErrorKind::Other)).starts_with("err.fs.error|"));
         // A full disk still aborts a folder transfer.
         assert!(!skippable(&entry_io_err(Error::from_raw_os_error(full))));
+    }
+
+    #[test]
+    fn exec_errors_name_a_cause() {
+        // The locale text has an {error} placeholder
+        let e = check_exec_status(None, b"").unwrap_err();
+        assert!(
+            e.starts_with("err.sftp.error|") && e.contains(r#""error":"#),
+            "{e}"
+        );
+    }
+
+    /// The archive gets its final name only when it is complete.
+    #[cfg(unix)]
+    #[test]
+    fn archive_command_leaves_no_partial_archive() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().to_str().unwrap();
+        std::fs::create_dir_all(d.path().join("it's")).unwrap();
+        std::fs::write(d.path().join("it's/a.txt"), "a").unwrap();
+        let run = |names: &[&str], archive: &str| {
+            let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            let cmd = archive_command(dir, &names, archive, ".xaxa-1.part");
+            std::process::Command::new("sh")
+                .args(["-c", &cmd])
+                .output()
+                .unwrap()
+        };
+        let names = || {
+            let mut v: Vec<_> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            v.sort();
+            v
+        };
+        for archive in ["-x.tar.gz", "b.tar"] {
+            let out = run(&["it's"], archive);
+            assert!(out.status.success(), "{out:?}");
+        }
+        assert_eq!(names(), ["-x.tar.gz", "b.tar", "it's"]);
+        // An existing archive is replaced, also by zip, which would otherwise append ".zip" or add to the old one
+        if std::process::Command::new("zip").arg("-v").output().is_ok() {
+            std::fs::write(d.path().join("c.ZIP"), "not a zip file").unwrap();
+            let out = run(&["it's"], "c.ZIP");
+            assert!(out.status.success(), "{out:?}");
+            assert!(
+                std::fs::read(d.path().join("c.ZIP"))
+                    .unwrap()
+                    .starts_with(b"PK")
+            );
+            std::fs::remove_file(d.path().join("c.ZIP")).unwrap();
+        }
+        // tar fails: the old archive stays, the temp file goes, the error text arrives
+        std::fs::write(d.path().join("b.tar"), "old").unwrap();
+        let script = archive_command(dir, &["it's".into()], "b.tar", ".xaxa-1.part").replace(
+            "tar -cf",
+            "false; echo cut >&2; sh -c 'echo half > \"$0\"; exit 2'",
+        );
+        let out = std::process::Command::new("sh")
+            .args(["-c", &script])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        assert_eq!(out.stderr, b"cut\n");
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("b.tar")).unwrap(),
+            "old"
+        );
+        // A folder of that name is not filled with the archive
+        std::fs::create_dir(d.path().join("d.tar")).unwrap();
+        assert!(!run(&["it's"], "d.tar").status.success());
+        assert_eq!(
+            std::fs::read_dir(d.path().join("d.tar")).unwrap().count(),
+            0
+        );
+        assert_eq!(names(), ["-x.tar.gz", "b.tar", "d.tar", "it's"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_disconnect_waits_only_for_stopping_transfers_of_its_connection() {
+        let st = SftpState::default();
+        let waited = async |conn: &str| {
+            let start = tokio::time::Instant::now();
+            settle_transfers(&st, conn).await;
+            start.elapsed()
+        };
+        assert_eq!(waited("c1").await, Duration::ZERO);
+        let upload = run_transfer(&st, "t1", &["c1", "c2"], |_| async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            Ok(())
+        });
+        let checks = async {
+            tokio::task::yield_now().await;
+            // Still running: the connection was closed under it, there is nothing to wait for
+            assert_eq!(waited("c1").await, Duration::ZERO);
+            set_state(&st, "t1", CANCEL);
+            assert_eq!(waited("c3").await, Duration::ZERO);
+            let t = waited("c2").await;
+            assert!(
+                t >= Duration::from_millis(400) && t < Duration::from_millis(600),
+                "{t:?}"
+            );
+        };
+        let (r, ()) = tokio::join!(upload, checks);
+        r.unwrap();
+        // A transfer that never ends holds the disconnect back only for the limit
+        let stuck = run_transfer(&st, "t2", &["c1"], |_| std::future::pending());
+        let checks = async {
+            tokio::task::yield_now().await;
+            set_state(&st, "t2", PAUSE);
+            assert!(waited("c1").await <= SETTLE_TIMEOUT + Duration::from_millis(50));
+        };
+        tokio::select! { _ = stuck => unreachable!(), () = checks => {} }
     }
 
     #[test]
@@ -5281,7 +5479,14 @@ mod tests {
     struct MemSftp {
         files: Arc<Mutex<std::collections::BTreeMap<String, Vec<u8>>>>,
         race: Option<(String, Vec<u8>)>,
+        /// uid and gid of each file, if reported. New files belong to 1000:1000, which may change only the group.
+        owners: Option<MemOwners>,
     }
+
+    type MemOwners = Arc<Mutex<HashMap<String, (u32, u32)>>>;
+
+    /// Content of a symlink in `MemSftp`, followed by its target
+    const MEM_LINK: &[u8] = b"\0link:";
 
     impl russh_sftp::server::Handler for MemSftp {
         type Error = StatusCode;
@@ -5303,6 +5508,13 @@ mod tests {
                     return Err(StatusCode::Failure);
                 }
                 files.entry(path.clone()).or_default();
+                if let Some(owners) = &self.owners {
+                    owners
+                        .lock()
+                        .unwrap()
+                        .entry(path.clone())
+                        .or_insert((1000, 1000));
+                }
             } else if !files.contains_key(&path) {
                 return Err(StatusCode::NoSuchFile);
             }
@@ -5371,11 +5583,15 @@ mod tests {
         ) -> Result<russh_sftp::protocol::Attrs, StatusCode> {
             let files = self.files.lock().unwrap();
             let data = files.get(&path).ok_or(StatusCode::NoSuchFile)?;
+            let owner = self.owners.as_ref().map(|o| o.lock().unwrap()[&path]);
+            let link = data.starts_with(MEM_LINK);
             Ok(russh_sftp::protocol::Attrs {
                 id,
                 attrs: FileAttributes {
                     size: Some(data.len() as u64),
-                    permissions: Some(0o100644),
+                    permissions: Some(if link { 0o120777 } else { 0o100644 }),
+                    uid: owner.map(|o| o.0),
+                    gid: owner.map(|o| o.1),
                     ..Default::default()
                 },
             })
@@ -5392,10 +5608,49 @@ mod tests {
         async fn setstat(
             &mut self,
             id: u32,
-            _: String,
-            _: FileAttributes,
+            path: String,
+            attrs: FileAttributes,
         ) -> Result<Status, StatusCode> {
+            if let (Some(owners), Some(uid), Some(gid)) = (&self.owners, attrs.uid, attrs.gid) {
+                let mut owners = owners.lock().unwrap();
+                let owner = owners.get_mut(&path).ok_or(StatusCode::NoSuchFile)?;
+                if owner.0 != uid {
+                    return Err(StatusCode::PermissionDenied);
+                }
+                owner.1 = gid;
+            }
             Ok(ok_status(id))
+        }
+
+        async fn symlink(
+            &mut self,
+            id: u32,
+            target: String,
+            path: String,
+        ) -> Result<Status, StatusCode> {
+            let mut files = self.files.lock().unwrap();
+            if files.contains_key(&path) {
+                return Err(StatusCode::Failure);
+            }
+            files.insert(path, [MEM_LINK, target.as_bytes()].concat());
+            Ok(ok_status(id))
+        }
+
+        async fn readlink(
+            &mut self,
+            id: u32,
+            path: String,
+        ) -> Result<russh_sftp::protocol::Name, StatusCode> {
+            let files = self.files.lock().unwrap();
+            let target = files
+                .get(&path)
+                .and_then(|d| d.strip_prefix(MEM_LINK))
+                .ok_or(StatusCode::Failure)?;
+            let target = String::from_utf8_lossy(target).into_owned();
+            Ok(russh_sftp::protocol::Name {
+                id,
+                files: vec![russh_sftp::protocol::File::dummy(target)],
+            })
         }
 
         async fn realpath(
@@ -5417,6 +5672,11 @@ mod tests {
         ) -> Result<Status, StatusCode> {
             let mut files = self.files.lock().unwrap();
             let data = files.remove(&from).ok_or(StatusCode::NoSuchFile)?;
+            if let Some(owners) = &self.owners {
+                let mut owners = owners.lock().unwrap();
+                let owner = owners.remove(&from).ok_or(StatusCode::NoSuchFile)?;
+                owners.insert(to.clone(), owner);
+            }
             files.insert(to, data);
             Ok(ok_status(id))
         }
@@ -5433,6 +5693,14 @@ mod tests {
         files: &[(&str, &[u8])],
         race: Option<(&str, &[u8])>,
     ) -> (SftpSession, MemFiles) {
+        mem_session_owned(files, race, None).await
+    }
+
+    async fn mem_session_owned(
+        files: &[(&str, &[u8])],
+        race: Option<(&str, &[u8])>,
+        owners: Option<MemOwners>,
+    ) -> (SftpSession, MemFiles) {
         let (client, server) = tokio::io::duplex(1 << 16);
         let fs: MemFiles = Arc::new(Mutex::new(
             files
@@ -5445,6 +5713,7 @@ mod tests {
             MemSftp {
                 files: fs.clone(),
                 race: race.map(|(p, d)| (p.to_string(), d.to_vec())),
+                owners,
             },
         )
         .await;
@@ -5456,6 +5725,48 @@ mod tests {
             len: data.len() as u64,
             hash: fnv(FNV_OFFSET, data),
         }
+    }
+
+    /// www-data's file saved by a member of its group: only root may keep the user, but the group stays.
+    #[tokio::test]
+    async fn replacing_another_users_file_keeps_its_group() {
+        let owners = Arc::new(Mutex::new(HashMap::from([("/srv/a.php".into(), (33, 33))])));
+        let (s, _) = mem_session_owned(&[("/srv/a.php", b"old")], None, Some(owners.clone())).await;
+        write_file(&s, "/srv/a.php".into(), b"new").await.unwrap();
+        assert_eq!(owners.lock().unwrap()["/srv/a.php"], (1000, 33));
+
+        // The same for an upload over it
+        owners.lock().unwrap().insert("/srv/p".into(), (1000, 1000));
+        s.create("/srv/p").await.unwrap();
+        let meta = TargetMeta {
+            existed: true,
+            perms: Some(0o640),
+            uid: Some(33),
+            gid: Some(33),
+        };
+        set_part_attrs(&s, "/srv/p", &meta, Some(1)).await;
+        assert_eq!(owners.lock().unwrap()["/srv/p"], (1000, 33));
+    }
+
+    #[tokio::test]
+    async fn a_link_is_created_once_and_a_bad_one_is_not_an_error_of_the_transfer() {
+        let (s, fs) = mem_session(&[("/d/a", b"a"), ("/d/taken", b"file")], None).await;
+        for _ in 0..2 {
+            assert!(remote_link(&s, "a", "/d/link").await.unwrap());
+        }
+        assert_eq!(s.read_link("/d/link").await.unwrap(), "a");
+        // Unsafe, or through another link: not created
+        for target in ["../x", "/etc/passwd", "link"] {
+            assert!(
+                !remote_link(&s, target, "/d/new").await.unwrap(),
+                "{target}"
+            );
+        }
+        assert!(!fs.lock().unwrap().contains_key("/d/new"));
+        // Something else has the name: refused by the server, left untouched
+        let r = remote_link(&s, "a", "/d/taken").await;
+        assert!(matches!(r, Err(SftpError::Status(_))), "{r:?}");
+        assert_eq!(fs.lock().unwrap()["/d/taken"], b"file");
     }
 
     /// The baseline is compared right before the rename, after the temp file is written: a change made by another

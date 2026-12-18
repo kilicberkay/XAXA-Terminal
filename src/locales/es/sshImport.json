@@ -51,7 +51,6 @@
   "sshImport.emptyMobaxtermScanned": "No se encontraron sesiones SSH/SFTP en esta fuente. En MobaXterm, use Sessions > Export para crear un archivo .mxtsessions y selecciónelo.",
   "sshImport.mobaLegacyHint": "Las contraseñas solo se pueden descifrar con la contraseña maestra de MobaXterm. Sin ella, las sesiones se importan sin contraseñas.",
   "sshImport.mobaNoPasswords": "No se pudo descifrar ninguna contraseña (contraseña maestra incorrecta o no hay contraseñas guardadas). Las sesiones pueden importarse sin contraseñas.",
-  "sshImport.usernameMissing": "Se requiere nombre de usuario: {count} sesiones",
   "sshImport.jumpNotImported": "ProxyJump ({jump}) no importado: no hay sesión coincidente",
   "sshImport.jumpFirstHop": "ProxyJump con varios saltos no es compatible: solo se usa el primero ({jump})",
   "sshImport.secretFailed": "Sesión guardada, pero no se pudo guardar la contraseña: {error}",

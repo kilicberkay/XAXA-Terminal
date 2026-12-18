@@ -541,14 +541,14 @@ mod tests {
 
     #[test]
     fn zrle_subencodings() {
-        // 3x2 tek döşeme: düz piksel, tek renk, 2 renkli paket, düz RLE, paletli RLE
+        // 3x2 single tile: raw pixels, solid color, packed 2-color palette, plain RLE, palette RLE
         let (w, h) = (3, 2);
         let red = [255, 0, 0];
         let blue = [0, 0, 255];
         let tiles: Vec<Vec<u8>> = vec![
             [vec![0], [red, blue, red, blue, red, blue].concat()].concat(),
             [vec![1], red.to_vec()].concat(),
-            // Palet [kırmızı, mavi], satır başına 1 bit: 010 / 101
+            // Palette [red, blue], 1 bit per pixel: 010 / 101
             [
                 vec![2],
                 red.to_vec(),
@@ -556,9 +556,9 @@ mod tests {
                 vec![0b0100_0000, 0b1010_0000],
             ]
             .concat(),
-            // 4 kırmızı + 2 mavi
+            // 4 red + 2 blue
             [vec![128], red.to_vec(), vec![3], blue.to_vec(), vec![1]].concat(),
-            // Palet RLE: kırmızı x5, mavi x1
+            // Palette RLE: red x5, blue x1
             [vec![130], red.to_vec(), blue.to_vec(), vec![0x80, 4, 1]].concat(),
         ];
         let expect = [
@@ -580,7 +580,7 @@ mod tests {
             assert_eq!(got, want);
             assert!(out.as_chunks::<4>().0.iter().all(|p| p[3] == 0xFF));
         }
-        // Kısa veri ve döşemeden taşan koşu hata verir, panik olmaz
+        // Short data and a run past the tile return an error, no panic
         let mut out = vec![0u8; w * h * 4];
         assert!(decode_zrle(&[0, 1, 2], w, h, &mut out).is_err());
         assert!(decode_zrle(&[128, 1, 2, 3, 200], w, h, &mut out).is_err());
@@ -592,7 +592,7 @@ mod tests {
         let mut enc = Compress::new(Compression::fast(), true);
         let mut dec = Decompress::new(true);
         for color in [[1u8, 2, 3], [4, 5, 6]] {
-            // 65 sütun iki döşemeye bölünür: 64x2 ve 1x2, ikisi de tek renk
+            // 65 columns are split into two tiles: 64x2 and 1x2, both solid
             let tile = [vec![1], color.to_vec()].concat();
             let z = zlib_sync(&mut enc, &[tile.clone(), tile].concat());
             let wire = [(z.len() as u32).to_be_bytes().to_vec(), z].concat();
@@ -621,13 +621,13 @@ mod tests {
                 .iter()
                 .all(|p| *p == [9, 8, 7, 255])
         );
-        // JPEG baytları olduğu gibi WebView'e gider
+        // JPEG bytes go to the WebView unchanged
         let j = read_tight(&mut [0x90u8, 3, 0xFF, 0xD8, 0xFF].as_slice(), &mut st, rect)
             .await
             .unwrap();
         assert_eq!(j[0], OP_JPEG);
         assert_eq!(&j[RECT_HEADER_LEN..], &[0xFF, 0xD8, 0xFF]);
-        // 2 renkli palet, 12 bayttan kısa veri sıkıştırılmadan gelir: satırlar 10 / 01
+        // 2-color palette, data under 12 bytes comes uncompressed: rows 10 / 01
         let wire = [
             vec![0x40, 1, 1],
             vec![1, 1, 1, 2, 2, 2],
@@ -644,7 +644,7 @@ mod tests {
             .map(|c| c[0])
             .collect();
         assert_eq!(px, vec![2, 1, 1, 2]);
-        // Kopya filtresi, 12 bayt: zlib ile, akış 1
+        // Copy filter, 12 bytes: zlib, stream 1
         let mut enc = Compress::new(Compression::fast(), true);
         let raw: Vec<u8> = (1..=12).collect();
         let z = zlib_sync(&mut enc, &raw);
@@ -656,7 +656,7 @@ mod tests {
             &c[RECT_HEADER_LEN..RECT_HEADER_LEN + 8],
             &[1, 2, 3, 255, 4, 5, 6, 255]
         );
-        // Akış sıfırlama bitleri yeni zlib akışı başlatır
+        // The stream reset bits start a new zlib stream
         let mut enc2 = Compress::new(Compression::fast(), true);
         let z = zlib_sync(&mut enc2, &raw);
         let wire = [vec![0x12, z.len() as u8], z].concat();
@@ -665,7 +665,7 @@ mod tests {
                 .await
                 .is_ok()
         );
-        // Bilinmeyen sıkıştırma ve filtre hatadır
+        // Unknown compression and filter are errors
         assert!(
             read_tight(&mut [0xA0u8].as_slice(), &mut st, rect)
                 .await
@@ -680,7 +680,7 @@ mod tests {
 
     #[test]
     fn gradient_filter_rebuilds_pixels() {
-        // 2x2 piksel: tahmin hatalarından asıl değerler
+        // 2x2 pixels: real values from the prediction errors
         let want = [[10u8, 20, 30], [12, 22, 32], [14, 24, 34], [20, 30, 40]];
         let mut data = vec![];
         let mut img = [[0i32; 3]; 4];
@@ -709,7 +709,7 @@ mod tests {
 
     #[test]
     fn extended_clipboard_round_trip() {
-        // Sunucu yetenekleri: yanıt olarak kendi yeteneklerimiz gider
+        // Server capabilities: we answer with our own
         let caps = (EXT_CAPS | EXT_TEXT).to_be_bytes();
         assert_eq!(
             handle_ext_clip(&caps, None, true).unwrap(),
@@ -724,7 +724,7 @@ mod tests {
             handle_ext_clip(&notify, None, true).unwrap(),
             ExtClipAction::Reply(ext_request())
         );
-        // Sunucu ister: bekleyen metnimizi göndeririz; yoksa bir şey göndermeyiz
+        // The server asks: we send our pending text, or nothing when there is none
         let request = (EXT_REQUEST | EXT_TEXT).to_be_bytes();
         assert_eq!(
             handle_ext_clip(&request, None, true).unwrap(),
@@ -735,7 +735,7 @@ mod tests {
         else {
             panic!("provide bekleniyordu");
         };
-        // Gönderdiğimiz provide iletisini sunucu gibi çözeriz: UTF-8 ve satır sonları korunur
+        // Decode the provide message we send as a server would: UTF-8 and line ends survive
         let len = i32::from_be_bytes(provide[4..8].try_into().unwrap()).unsigned_abs() as usize;
         assert!(is_ext_provide(&provide));
         assert_eq!(provide.len(), 8 + len);
@@ -743,7 +743,7 @@ mod tests {
             handle_ext_clip(&provide[8..], None, true).unwrap(),
             ExtClipAction::Text("çğüş\nİı".into())
         );
-        // Peek: elimizde metin olup olmadığını bildiririz
+        // Peek: we tell whether we have text
         let peek = EXT_PEEK.to_be_bytes();
         assert_eq!(
             handle_ext_clip(&peek, Some("x"), true).unwrap(),

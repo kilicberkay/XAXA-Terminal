@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { activeTab, app, beforeLock, beforeQuit, draftTargets, sendDraft, saveSnippets, tabProfile } from "../lib/app.svelte";
-  import { NAME_MAX, rankSnippetsForProfile, snippetError, type Snippet } from "../lib/snippets";
+  import { NAME_MAX, rankSnippetsForProfile, snippetError, snippetVars, type Snippet } from "../lib/snippets";
   import { fold } from "../lib/fold";
   import { t } from "../lib/i18n.svelte";
   import { recordClip } from "../lib/clipboard.svelte";
@@ -93,8 +93,10 @@
   let initial = "";
   let confirmDiscard = $state(false);
   const dirty = $derived(JSON.stringify(form) !== initial);
+  // An edit after the warning re-arms it
   $effect(() => {
-    if (!dirty) confirmDiscard = false;
+    void JSON.stringify(form);
+    confirmDiscard = false;
   });
 
   function beforeClose(): boolean {
@@ -114,6 +116,11 @@
   async function submitForm() {
     tried = true;
     if (busy || snippetError(form.name, form.command)) return;
+    if (form.id && !app.snippets.some((x) => x.id === form.id)) {
+      toast(t("snippets.deleted", { name: form.name }), "error");
+      form.id = "";
+      return;
+    }
     const s: Snippet = { ...form, id: form.id || crypto.randomUUID(), name: form.name.trim() };
     // From the full list: a snippet waiting for Undo must not be dropped by this save
     const next = form.id ? app.snippets.map((x) => (x.id === s.id ? s : x)) : [...app.snippets, s];
@@ -260,7 +267,7 @@
     {#if filtered.length}
       <ul aria-label={t("snippets.saved")}>
         {#each filtered as s (s.id)}
-          {@const hasVars = /\{\{[^}]+\}\}/.test(s.command)}
+          {@const hasVars = snippetVars(s.command).length > 0}
           <li class="group relative rounded-md hover:bg-wash focus-within:bg-wash">
             <div class="relative flex items-center">
               <button
@@ -445,11 +452,11 @@
         {/each}
       </div>
     {/if}
-    <div class="max-h-52 overflow-y-auto">
+    <div class="flex max-h-52 flex-col items-start gap-1.5 overflow-y-auto">
       {#each targets as target, index (target.id)}
         <label class="check" class:text-warning={target.prod}>
           <input type="checkbox" value={target.id} bind:group={selected} />
-          <bdi>{index + 1}. {target.title} {target.prod ? "[PROD]" : ""}</bdi>
+          <bdi class="min-w-0 break-words">{index + 1}. {target.title} {target.prod ? "[PROD]" : ""}</bdi>
         </label>
       {/each}
     </div>

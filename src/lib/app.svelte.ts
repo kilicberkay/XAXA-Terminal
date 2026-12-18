@@ -51,7 +51,7 @@ import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippet
 import { t as tr } from "./i18n.svelte";
 import { dismiss, errorText, toast, toasts } from "./toast.svelte";
 import { settings } from "./settings.svelte";
-import { dropConnTransfers, holdTransfers, pauseConnTransfers, pendingTransfers, readPending, rebindConnTransfers, restoreTransfer, transfers } from "./transfers.svelte";
+import { clearTransferLog, dropConnTransfers, holdTransfers, pauseConnTransfers, pendingTransfers, readPending, rebindConnTransfers, restoreTransfer, transfers } from "./transfers.svelte";
 import { externalEdits } from "./externalEdits.svelte";
 import { commitSettingsChange, flushHistory, historyLocked, historyVaultOpened, record, recordSnippetChanges, resetHistory } from "./history.svelte";
 import { resetVersions, versionsLocked, versionsVaultOpened } from "./versions.svelte";
@@ -296,6 +296,8 @@ export const app = $state({
   vault: "loading" as VaultMode,
   /** Error text if vaultStatus failed (shown on the lock screen) */
   vaultError: null as string | null,
+  /** vaultError is about the chosen vault folder not being there (e.g. a drive that is not mounted) */
+  vaultFolderMissing: false,
   /** There are old unencrypted profiles to move into the vault */
   legacyProfiles: false,
   profiles: [] as Profile[],
@@ -414,6 +416,7 @@ export async function initVault(): Promise<void> {
       console.error("Failed to set up quit confirmation", e);
     });
   app.vaultError = null;
+  app.vaultFolderMissing = false;
   try {
     const s = await api.vaultStatus();
     app.legacyProfiles = s.legacyProfiles;
@@ -425,6 +428,7 @@ export async function initVault(): Promise<void> {
     } else await vaultOpened();
   } catch (e) {
     app.vaultError = errorText(e);
+    app.vaultFolderMissing = String(e).startsWith("err.vault.folderMissing");
   }
 }
 
@@ -581,6 +585,9 @@ export async function resetVault(): Promise<void> {
   closedTabs.length = 0;
   resetHistory();
   resetVersions();
+  clearTransferLog();
+  workspaces.splice(0);
+  writeStore(WORKSPACES_KEY, null);
   clipboardLocked();
   app.settingsOpen = false;
   app.editor = null;
@@ -615,10 +622,11 @@ export async function loadSnippets(): Promise<void> {
 export async function saveSnippets(next: Snippet[]): Promise<boolean> {
   const gen = vaultGen;
   try {
-    await api.snippetsSet(next);
+    const base = app.snippets;
+    const saved = await api.snippetsSet(next, base);
     if (gen !== vaultGen) return false;
-    recordSnippetChanges(app.snippets, next);
-    app.snippets = next;
+    recordSnippetChanges(base, next);
+    app.snippets = saved;
     return true;
   } catch (e) {
     if (gen !== vaultGen) return false;
@@ -1183,7 +1191,7 @@ export function applyLaunchRequest(req: LaunchRequest): void {
   }
   if (req.kind === "ftp") {
     const fmPaths = req.remotePath ? { remote: req.remotePath } : undefined;
-    const saved = findSaved(req, (p) => p.protocol === req.protocol && (!req.username || p.username === req.username));
+    const saved = findSaved(req, (p) => p.protocol === req.protocol && (!req.username || resolveProfile(p).username === req.username));
     if (saved) {
       void openProfile(saved, "ssh", fmPaths);
       return;
@@ -1199,7 +1207,7 @@ export function applyLaunchRequest(req: LaunchRequest): void {
   const fmPaths = req.sftp && req.remotePath ? { remote: req.remotePath } : undefined;
   const saved = findSaved(
     req,
-    (p) => (!p.protocol || p.protocol === "ssh") && (!req.username || (p.username === req.username && !req.keyPath)),
+    (p) => (!p.protocol || p.protocol === "ssh") && (!req.username || (resolveProfile(p).username === req.username && !req.keyPath)),
   );
   if (saved) {
     void openProfile(saved, req.sftp ? "sftp" : "ssh", fmPaths);
@@ -1426,11 +1434,15 @@ function removeTab(id: string): Tab | undefined {
   const o = app.order.indexOf(id);
   if (o >= 0) app.order.splice(o, 1);
   if (app.activeId === id) app.activeId = app.order[Math.min(Math.max(0, o), app.order.length - 1)] ?? null;
-  if (tab.reconnect) cancelReconnect(tab);
+  const retrying = !!tab.reconnect;
+  if (retrying) cancelReconnect(tab);
   dismissPrompts(tab.id);
   forgetTab(id);
   if (app.editor?.tabId === id) app.editor = null;
   if (lockedEditor?.tabId === id) lockedEditor = null;
+  // It was bringing the connection back for the tabs and panes sharing it too: one of those goes on
+  const c = tab.connId ? app.connections[tab.connId] : undefined;
+  if (retrying && c) reconnectShared(tab.connId!, c, lossMessage(c.label, tab.lastError));
   return tab;
 }
 
@@ -1477,16 +1489,6 @@ export async function requestCloseUnpinned(tabs: Tab[]): Promise<void> {
 /** Bulk close leaves pinned tabs open */
 const unpinnedIds = (ids: string[]): string[] => ids.filter((id) => !app.tabs.find((t) => t.id === id)?.pinned);
 
-export function closeOtherTabs(id: string): void {
-  for (const other of unpinnedIds(app.order.filter((x) => x !== id))) closeTab(other);
-}
-
-/** Closes the following unpinned tabs (to the right in left-to-right languages) */
-export function closeTabsAfter(id: string): void {
-  const i = app.order.indexOf(id);
-  if (i >= 0) for (const other of unpinnedIds(app.order.slice(i + 1))) closeTab(other);
-}
-
 /** Closes every tab; `keepPinned` (the "Close all" menu item) leaves pinned tabs, closing the window does not */
 export function closeAllTabs(keepPinned = false): void {
   for (const id of keepPinned ? unpinnedIds(app.order) : [...app.order]) closeTab(id);
@@ -1504,6 +1506,8 @@ export interface MovedTab {
   connections: Record<string, Connection>;
   /** Local machine hostname so the receiver does not misclassify OSC 7 before loadLocalHost() resolves */
   localHost?: string;
+  /** Clipboard images to delete from the servers when the connections close, by connection */
+  pastedImages?: Record<string, string[]>;
 }
 
 /** Pane id → terminal text so far (plain text: colors are not kept) */
@@ -1529,7 +1533,12 @@ export function moveBlocker(tab: Tab): string | null {
 
 export function packTab(tab: Tab): MovedTab {
   const connections: Record<string, Connection> = {};
-  for (const c of tabConns(tab)) if (c && app.connections[c]) connections[c] = $state.snapshot(app.connections[c]);
+  const images: Record<string, string[]> = {};
+  for (const c of tabConns(tab)) {
+    if (!c || !app.connections[c]) continue;
+    connections[c] = $state.snapshot(app.connections[c]);
+    if (pastedImages.has(c)) images[c] = pastedImages.get(c)!;
+  }
   const snap = $state.snapshot(tab);
   return {
     tab: {
@@ -1542,6 +1551,7 @@ export function packTab(tab: Tab): MovedTab {
       rdpReq: noSecrets(snap.rdpReq),
     },
     connections,
+    pastedImages: images,
   };
 }
 
@@ -1578,6 +1588,7 @@ export function releaseMovedTab(id: string): void {
     if (!c) continue;
     delete app.connections[c];
     startupDone.delete(c);
+    pastedImages.delete(c);
   }
   removeTab(id);
 }
@@ -1630,13 +1641,16 @@ export function takeAdopted(paneId: string): AdoptedOutput | undefined {
  * sender's text arrives). The returned function finishes the move with that text, or with null when the sender
  * kept the tab after all: then it leaves this window again without ending its sessions.
  */
-export async function adoptTab({ tab: src, connections }: MovedTab): Promise<(scrollback: Scrollback | null) => void> {
+export async function adoptTab({ tab: src, connections, pastedImages: images }: MovedTab): Promise<(scrollback: Scrollback | null) => void> {
   // Ids are per window: the tab and its panes get new ones
   const ids = new Map(src.panes.map((p) => [p.id, uid()]));
   const fresh = (old: string | null | undefined) => (old ? (ids.get(old) ?? null) : null);
   const outputs = new Map(src.panes.map((p) => [p.id, new AdoptedOutput()]));
   for (const [old, out] of outputs) adopted.set(ids.get(old)!, out);
   Object.assign(app.connections, connections);
+  for (const [c, paths] of Object.entries(images ?? {})) pastedImages.set(c, paths);
+  // Only a tab whose shells have started moves: the next pane must not run the startup command again
+  if (src.kind === "ssh" && src.connId) startupDone.add(src.connId);
   app.tabs.push({
     ...src,
     id: uid(),
@@ -1681,15 +1695,7 @@ export async function adoptTab({ tab: src, connections }: MovedTab): Promise<(sc
         status: "connected",
       };
     }
-    try {
-      if (tab.kind === "rdp") {
-        await api.rdpAttach(connId, desktopChannel(tab.id));
-      } else {
-        await api.vncAttach(connId, desktopChannel(tab.id));
-      }
-    } catch {
-      if (app.connections[connId]) app.connections[connId].status = "closed";
-    }
+    await reattachDesktopTab(tab);
   }
   return (scrollback) => {
     if (scrollback) for (const [old, out] of outputs) out.snapshot(scrollback[old] ?? "");
@@ -2143,7 +2149,7 @@ const pinnedCount = $derived(app.tabs.filter((tab) => tab.pinned).length);
 export function toggleTabPin(id: string): void {
   const tab = app.tabs.find((t) => t.id === id);
   if (!tab) return;
-  // Sabitleme öncesinde sekmeyi kendi grubunun ortak sınıra bakan ucuna taşı.
+  // Before pinning, move the tab to the end of its own group that faces the shared boundary.
   moveTab(app.order.indexOf(id), tab.pinned ? pinnedCount - 1 : pinnedCount);
   tab.pinned = !tab.pinned;
 }
@@ -3188,8 +3194,8 @@ function removePastedImages(connId: string, next: () => void): void {
   void Promise.race([removed, new Promise((r) => setTimeout(r, PASTED_CLEANUP_MS))]).then(next);
 }
 
-/** Closes the connection if no tab or pane uses it anymore */
-function releaseConn(connId: string): void {
+/** Closes the connection if no tab or pane uses it anymore; resolves once it is closed (at once if it stays or already was) */
+async function releaseConn(connId: string): Promise<void> {
   if (app.tabs.some((t) => t.connId === connId || t.panes.some((p) => paneConn(p) === connId))) return;
   const c = app.connections[connId];
   delete app.connections[connId];
@@ -3197,7 +3203,11 @@ function releaseConn(connId: string): void {
   const dropped = dropConn(connId);
   if (c?.status === "connected") record("conn.close", c.label);
   if (c?.status === "closed") pastedImages.delete(connId);
-  else void dropped.then(() => removePastedImages(connId, () => api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error"))));
+  else {
+    await dropped;
+    await new Promise<void>((done) => removePastedImages(connId, done));
+    await api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error"));
+  }
 }
 
 /** "reconnect": the session ended; "force": SSH is still connected (a new connection replaces it); null: nothing to do */
@@ -3276,7 +3286,8 @@ function adoptOwnConn(tab: Tab, kind: OwnConnKind, connId: string | null, profil
     return;
   }
   if (!connId) {
-    if (!tab.connId) closeTab(tab.id, false);
+    // vncMeta: a desktop tab that was connected and then disconnected by the user or the idle timeout
+    if (!tab.connId && !tab.vncMeta) closeTab(tab.id, false);
     return;
   }
   const old = tab.connId;
@@ -3469,7 +3480,7 @@ function desktopChannel(tabId: string): VncFrameHandler {
   const token = Symbol();
   vncFrameSinks.set(tabId, { token, sink: vncFrameSinks.get(tabId)?.sink ?? null, queue: [], bytes: 0, refresh: false });
   return (data) => {
-    // Eski bağlantının gecikmiş paketleri yeni tuvale ulaşmamalı.
+    // Late packets of the old connection must not reach the new canvas.
     const entry = vncFrameSinks.get(tabId);
     if (entry?.token !== token) return;
     if (entry.sink) {
@@ -3542,7 +3553,7 @@ export async function reattachDesktopTab(tab: Tab): Promise<void> {
   }
 }
 
-// Bağlantı yanıtıyla kapanış olayı farklı kanallardan gelebilir.
+// The connect reply and the close event can arrive on different channels.
 const earlyDesktopCloses = {
   rdp: new Map<string, VncClosedEvent>(),
   vnc: new Map<string, VncClosedEvent>(),
@@ -3799,13 +3810,17 @@ function attachConn(tab: Tab, connId: string, profileId: string | null): boolean
         resetPane(p);
       }
   }
+  let released = Promise.resolve();
   if (old) {
     // Manual reconnect of a live connection: running transfers pause instead of failing when the old one closes
     if (app.connections[old]?.status === "connected") pauseConnTransfers(old);
     rebindConn(old, connId);
-    releaseConn(old);
+    released = releaseConn(old);
   }
-  void startSavedTunnels(tab, connId);
+  // A replaced connection that is still closing holds the ports of the same tunnels
+  void released.then(() => {
+    if (app.connections[connId]?.status === "connected") void startSavedTunnels(tab, connId);
+  });
   return true;
 }
 
@@ -3944,23 +3959,28 @@ export function handleSshClosed(e: SshClosedEvent): void {
   if (e.reason) for (const tab of app.tabs) if (tab.connId === e.connId) tab.lastError = errorText(e.reason);
   // On a temporary disconnect the transfer queue and .part files are kept; deleted when the tab closes (releaseConn).
   pauseConnTransfers(e.connId);
-  const lostMsg = e.reason
-    ? tr("session.connectionLostReason", { label: c.label, reason: errorText(e.reason) })
-    : tr("session.connectionLost", { label: c.label });
+  const lostMsg = lossMessage(c.label, e.reason && errorText(e.reason));
   if (e.reason) record("conn.lost", c.label, { target: errorText(e.reason) });
   reportLost(c.label, lostMsg);
   // reason null: the user closed it; ones we closed ourselves (releaseConn) are already removed from connections
   if (e.reason === null || !settings.autoReconnect) return;
-  // A single tab re-establishes the connection (SSH first, else SFTP); attachConn moves the sharing tabs too
+  reconnectShared(e.connId, c, lostMsg);
+}
+
+const lossMessage = (label: string, reason: string | null | undefined): string =>
+  reason ? tr("session.connectionLostReason", { label, reason }) : tr("session.connectionLost", { label });
+
+/** A single tab re-establishes the connection (SSH first, else SFTP); attachConn moves the sharing tabs too */
+function reconnectShared(connId: string, c: Connection, lostMsg: string): void {
   const owner =
-    app.tabs.find((t) => t.kind === "ssh" && t.connId === e.connId) ??
-    app.tabs.find((t) => t.kind === "sftp" && t.connId === e.connId);
+    app.tabs.find((t) => t.kind === "ssh" && t.connId === connId) ??
+    app.tabs.find((t) => t.kind === "sftp" && t.connId === connId);
   if (owner) {
-    const connecting = app.tabs.some((tab) => tab.connId === e.connId && tab.connecting);
+    const connecting = app.tabs.some((tab) => tab.connId === connId && tab.connecting);
     if (!owner.reconnect && !connecting) void autoReconnect(owner, lostMsg);
   } else if (c.profileId) {
-    const usedByPane = allPanes().some((p) => p.source?.kind === "ssh" && p.source.connId === e.connId);
-    if (usedByPane) void autoReconnectPaneConn(e.connId, c.profileId, lostMsg);
+    const usedByPane = allPanes().some((p) => p.source?.kind === "ssh" && p.source.connId === connId);
+    if (usedByPane) void autoReconnectPaneConn(connId, c.profileId, lostMsg);
   }
 }
 
@@ -4051,7 +4071,8 @@ const probeOnFocus = (): void => {
 /** keepaliveSecs: 0 is for devices that don't answer keepalive requests: a probe would close them */
 function keepaliveOff(connId: string): boolean {
   const profileId = app.connections[connId]?.profileId;
-  const req = app.profiles.find((p) => p.id === profileId) ?? app.tabs.find((t) => t.connId === connId)?.req;
+  const profile = app.profiles.find((p) => p.id === profileId);
+  const req = profile ? resolveProfile(profile) : app.tabs.find((t) => t.connId === connId)?.req;
   return req?.keepaliveSecs === 0;
 }
 addEventListener("online", probeConnections);
@@ -4144,7 +4165,7 @@ async function autoReconnect(tab: Tab, lostMsg: string): Promise<void> {
 // ---- Session recording ----
 
 /**
- * "Log sessions automatically" request for the pane's next shell: SSH and Telnet profiles only.
+ * "Log sessions automatically" request for the pane's next shell: SSH, Telnet and Serial profiles only.
  * Each shell (also after a reconnect or restart) gets its own new file.
  */
 export function autoLogFor(tab: Tab, pane: Pane): AutoLog | undefined {
@@ -4906,7 +4927,10 @@ function dismissPrompts(owner: string): void {
 export async function connectSsh(base: ConnectRequest, target: string, owner?: string): Promise<string | null> {
   // A multi-hop chain has several jump hosts: the backend names the one that asks (jumpId); default is the first one
   let jumpId = base.jumpProfileId ?? "";
-  const jumpProfile = () => app.profiles.find((p) => p.id === jumpId);
+  const jumpProfile = () => {
+    const p = app.profiles.find((x) => x.id === jumpId);
+    return p && resolveProfile(p);
+  };
   const label = (hop: Hop): string => {
     const j = jumpProfile();
     return hop === "target" ? target : j ? `${j.username}@${j.host}` : tr("session.jumpHost");

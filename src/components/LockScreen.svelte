@@ -51,6 +51,15 @@
     }
   }
 
+  async function useDefaultFolder(): Promise<void> {
+    try {
+      await api.vaultUseDefaultFolder();
+      await initVault();
+    } catch (err) {
+      app.vaultError = errorText(err);
+    }
+  }
+
   async function submit(e: SubmitEvent): Promise<void> {
     e.preventDefault();
     if (busy) return;
@@ -108,10 +117,18 @@
 
         {#if app.vault === "loading"}
           {#if app.vaultError}
-            <p class="field-error mb-3 text-center" role="alert">{t("lock.stateFailed", { error: app.vaultError })}</p>
+            <p class="field-error mb-3 text-center" role="alert">
+              {app.vaultFolderMissing ? app.vaultError : t("lock.stateFailed", { error: app.vaultError })}
+            </p>
             <button type="button" class="btn w-full" onclick={initVault}
               ><Icon name="refresh" size={14} />{t("lock.retry")}</button
             >
+            {#if app.vaultFolderMissing}
+              <button type="button" class="btn btn-ghost mt-2 w-full" aria-describedby="lock-default-help" onclick={useDefaultFolder}>
+                {t("lock.useDefaultFolder")}
+              </button>
+              <p id="lock-default-help" class="help">{t("lock.useDefaultFolderHelp")}</p>
+            {/if}
           {:else}
             <p class="flex items-center justify-center gap-2 text-sm text-muted" role="status">
               <Icon name="refresh" size={14} class="animate-spin" />{t("common.loading")}

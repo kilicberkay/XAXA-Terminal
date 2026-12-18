@@ -983,7 +983,7 @@ describe("FileManager: single panel", () => {
     expect(xfer(ipc, "sftp_download")).toEqual([{ connId: "c1", remotePath: "/srv/b.txt", localPath: "/dl/b.txt" }]);
   });
 
-  it("boş alan yetersizse kullanıcı iptal ettiğinde yükleme başlamaz", async () => {
+  it("the upload does not start when free space is insufficient and the user cancels", async () => {
     const { ipc } = await setup({ layout: "single" }, { sftp_available: () => 0 });
     dialogOpen.mockResolvedValueOnce(["/home/me/a.txt"]);
     ask.mockResolvedValueOnce(false);
@@ -1602,16 +1602,22 @@ describe("FileManager: keyboard, clipboard, compare and OS drops", () => {
     expect((within(dlg).getByRole("button", { name: "Resume" }) as HTMLButtonElement).disabled).toBe(true);
     await fireEvent.click(within(dlg).getByRole("button", { name: "Overwrite" }));
     await flush();
-    expect(ipc.argsOf("sftp_remove")).toEqual([{ connId: "c1", path: "/srv/sub/b.txt", recursive: false }]);
-    expect(ipc.argsOf("sftp_rename")).toEqual([{ connId: "c1", from: "/srv/b.txt", to: "/srv/sub/b.txt" }]);
+    // The old file is set aside and deleted only once the move worked
+    const aside = ipc.argsOf("sftp_rename")[0].to;
+    expect(aside).toMatch(/^\/srv\/sub\/\.b\.txt\.xaxa-.+\.bak$/);
+    expect(ipc.argsOf("sftp_rename")).toEqual([
+      { connId: "c1", from: "/srv/sub/b.txt", to: aside },
+      { connId: "c1", from: "/srv/b.txt", to: "/srv/sub/b.txt" },
+    ]);
+    expect(ipc.argsOf("sftp_remove")).toEqual([{ connId: "c1", path: aside, recursive: false }]);
     expect(within(pane("Remote")).getByText("Moved 1 item to /srv/sub")).toBeTruthy();
   });
 });
 
-describe("Eşitleme önizlemesi", () => {
+describe("Sync preview", () => {
   const item = (name: string, kind: FileEntry["kind"] = "file", size = 1): FileEntry =>
     ({ name, kind, path: "/" + name, size, mtime: 0, perms: null });
-  it("alt klasörleri eşleştirir ve fazla klasörü çocuklarından sonra listeler", async () => {
+  it("matches subfolders and lists an extra folder after its children", async () => {
     const plan = await mirrorPlan("/l", "/r", true, "size",
       async (path) => path === "/l" ? [item("d", "dir"), item("link", "symlink")] : [item("a")],
       async (path) => path === "/r" ? [item("d", "dir"), item("extra", "dir")] : [item("a", "file", 2)], () => false);
@@ -1619,7 +1625,7 @@ describe("Eşitleme önizlemesi", () => {
       ["copy", "/r/d/a"], ["delete", "/r/extra/a"], ["delete", "/r/extra"], ["skip", "/r/link"],
     ]);
   });
-  it("sunucunun sağladığı yola güvenmez ve belirsiz adları reddeder", async () => {
+  it("does not trust a path supplied by the server and rejects ambiguous names", async () => {
     for (const entries of [[item("..")], [item("a/b")], [item("a"), item("a")]]) {
       await expect(mirrorPlan("/l", "/r", false, "time", async () => [], async () => entries, () => false))
         .rejects.toBe("err.fs.invalidPath");
@@ -1707,5 +1713,32 @@ describe("FileManager: S3/WebDAV", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Overwrite" }));
     await flush();
     expect(ipc.argsOf("s3_upload").map((a) => a.remotePath)).toEqual(["/srv/a.txt"]);
+  });
+});
+
+describe("FileManager: bookmarks of one server in several file managers", () => {
+  it("two open file managers and another window keep each other's bookmarks", async () => {
+    mockApi({ fs_home: () => "/home/me", fs_list: () => [], sftp_home: () => "/srv", sftp_list: () => [], sftp_available: () => null });
+    const props = { connId: "c1", layout: "single", bookmarkScope: "p1" } as const;
+    const [a, b] = [render(FileManager, props), render(FileManager, props)];
+    await flush();
+    const stored = () => JSON.parse(localStorage.getItem("xaxa.fm.bookmarks.p1")!).map((x: { remote: string }) => x.remote);
+    const add = async (view: typeof a, path: string) => {
+      const q = within(view.container as HTMLElement);
+      const box = q.getByRole("textbox", { name: "Remote path" });
+      await fireEvent.input(box, { target: { value: path } });
+      await fireEvent.keyDown(box, { key: "Enter" });
+      await flush();
+      await fireEvent.click(q.getByRole("button", { name: "Bookmark these folders" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Save bookmark" }));
+      await flush();
+    };
+    await add(a, "/one");
+    await add(b, "/two");
+    expect(stored()).toEqual(["/one", "/two"]);
+    localStorage.setItem("xaxa.fm.bookmarks.p1", JSON.stringify([{ local: "", remote: "/other" }]));
+    dispatchEvent(new StorageEvent("storage", { key: "xaxa.fm.bookmarks.p1" }));
+    await add(a, "/three");
+    expect(stored()).toEqual(["/other", "/three"]);
   });
 });

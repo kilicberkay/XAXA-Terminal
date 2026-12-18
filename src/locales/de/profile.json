@@ -217,7 +217,6 @@
   "profile.importRdpReview": "Diese .rdp-Datei legt ein Gateway, ein Startprogramm, eine Admin-Sitzung oder eine Geräteumleitung fest. Prüfen Sie diese vor dem Speichern.",
   "profile.rdpEngine": "RDP-Engine",
   "profile.rdpEngineEmbedded": "Integrierter Tab (Pure Rust)",
-  "profile.rdpEngineNative": "FreeRDP 3 (60 FPS H.264 / Multi-Monitor / Audio)",
   "profile.rdpAudio": "Remote-Audio umleiten",
   "profile.rdpMicrophone": "Mikrofon umleiten",
   "profile.rdpSharedFolder": "Freigegebener lokaler Ordner",

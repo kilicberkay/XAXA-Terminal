@@ -112,7 +112,7 @@ afterEach(() => {
 });
 
 describe("StatusBar", () => {
-  it("yalnızca etkin sekmenin çalışan yerel kabuklarını ölçer", async () => {
+  it("measures only the running local shells of the active tab", async () => {
     vi.useFakeTimers();
     try {
       let n = 0;

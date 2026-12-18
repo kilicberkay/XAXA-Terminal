@@ -36,7 +36,7 @@ const meter = (name: string) => screen.getByRole("meter", { name });
 const tile = (label: string) => screen.getByText(label, { exact: true }).parentElement as HTMLElement;
 const step = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
-// rerender tüm özellikleri yeniler. Sekme değişiminde yalnızca active değişmeli.
+// rerender refreshes all props. On a tab switch only `active` should change.
 function renderTab(active: boolean) {
   const props = new SvelteMap([["active", active]]);
   render(ServerStats, {
@@ -182,7 +182,7 @@ describe("ServerStats", () => {
     expect(m.argsOf("ssh_stats")).toHaveLength(4);
   });
 
-  it("sekme yeniden etkinleştiğinde devam eden isteği ve ölçülen gecikmeyi kullanır", async () => {
+  it("when the tab is activated again, uses the pending request and the measured latency", async () => {
     const m = mockApi({
       ssh_stats: () => new Promise<Stats>((resolve) => setTimeout(() => resolve(sample()), 1000)),
     });

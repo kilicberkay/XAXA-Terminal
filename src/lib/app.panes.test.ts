@@ -253,7 +253,7 @@ describe("panes", () => {
     expect(a.app.tabs).toEqual([]);
   });
 
-  it("ajan açıkken genel onay kapalı olsa da paneli, sekmeyi ve uygulamayı korur", async () => {
+  it("keeps the pane, tab and app while an agent runs, even with the global confirmation off", async () => {
     a.settings.confirmCloseTab = false;
     a.openLocal(null);
     const t = tab();
@@ -431,6 +431,18 @@ describe("panes", () => {
     expect(a.io.of("ssh_probe")).toEqual([{ connId: "c2" }, { connId: "c2" }]);
   });
 
+  it("probing skips a connection whose keepalive 0 comes from its group", async () => {
+    a.io.handlers.ssh_probe = () => undefined;
+    const p = prof("p1", { group: "lab" });
+    a.io.handlers.profiles_list = () => [p];
+    a.io.handlers.credentials_list = () => ({ identities: [], groupDefaults: { lab: { keepaliveSecs: 0 } } });
+    await a.loadProfiles();
+    await sshTab(p, "c1");
+    dispatchEvent(new Event("online"));
+    await settle();
+    expect(a.io.of("ssh_probe")).toEqual([]);
+  });
+
   it("kept editor text of a dropped connection counts when closing and quitting, follows the reconnect, goes with the tab", async () => {
     a.settings.confirmCloseTab = false;
     a.settings.autoReconnect = false;
@@ -544,6 +556,32 @@ describe("panes", () => {
     // It resumes on the new connection instead of failing
     expect(transfers[0]).toMatchObject({ connId: "c2", error: null, status: "running", resume: true });
     expect(a.io.of("sftp_upload").at(-1)).toMatchObject({ connId: "c2" });
+  });
+
+  it("a pause that ends after the reconnect moves the kept part to the new connection before resuming", async () => {
+    const t = await sshTab();
+    const upload = deferred<void>();
+    a.io.handlers.sftp_upload = () => upload.promise;
+    const { enqueue } = await import("./transfers.svelte");
+    enqueue({ connId: "c1", direction: "upload", from: "/l/a", to: "/r/a", name: "a" });
+    await settle();
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c2" });
+    a.io.handlers.sftp_upload = () => new Promise(() => {});
+    await a.connectTab(t);
+    await settle();
+    // The backend files the part under the old connection only when the upload stops, after the first rebind
+    const rebind = deferred<void>();
+    a.io.handlers.transfer_rebind_conn = () => rebind.promise;
+    upload.reject("err.transfer.paused");
+    await settle();
+    expect(a.io.of("transfer_rebind_conn")).toEqual([
+      { oldConnId: "c1", newConnId: "c2" },
+      { oldConnId: "c1", newConnId: "c2" },
+    ]);
+    expect(a.io.of("sftp_upload")).toHaveLength(1);
+    rebind.resolve();
+    await settle();
+    expect(a.io.of("sftp_upload").at(-1)).toMatchObject({ connId: "c2", resume: true });
   });
 
   it("restartPane: a local pane is restarted", () => {
@@ -852,7 +890,7 @@ describe("Projects view: show only, move panes between tabs, new terminal in a f
     expect(reattach).toHaveBeenCalledOnce();
   });
 
-  it("yeni proje terminali düzeni bölmez, tek panel ayrılırken oturum sürer", async () => {
+  it("a new project terminal does not split the layout, and the session survives detaching a single pane", async () => {
     a.openLocalIn(null, "/work/api");
     const first = tab();
     a.setPaneTerm(first.panes[0], "eski");

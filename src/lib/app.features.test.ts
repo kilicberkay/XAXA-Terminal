@@ -57,7 +57,7 @@ describe("broadcast input", () => {
   }
   const writes = () => a.io.of("term_write").map((x) => [x.termId, x.data]);
 
-  it("taslak yalnız seçilen odaklara gider ve eski oturum kimliklerini reddeder", async () => {
+  it("the draft goes only to the selected targets and rejects old session ids", async () => {
     threePanes();
     a.broadcastAll();
     expect(a.draftTargets().map((t) => t.id)).toEqual(["t2", "t3"]);

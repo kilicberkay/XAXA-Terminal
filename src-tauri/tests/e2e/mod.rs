@@ -1768,14 +1768,14 @@ async fn vault_location_move_and_back() {
     assert!(!default.is_custom);
     for bad in ["relative/dir", "/xaxa-e2e-missing-dir"] {
         assert_eq!(
-            vault::vault_location_set(Some(bad.into())).unwrap_err(),
+            vault::vault_location_set(Some(bad.into()), false).unwrap_err(),
             "err.fs.invalidPath"
         );
     }
 
     let target = work_dir().join(format!("sync-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&target).unwrap();
-    let loc = vault::vault_location_set(Some(target.to_string_lossy().into())).unwrap();
+    let loc = vault::vault_location_set(Some(target.to_string_lossy().into()), false).unwrap();
     assert!(loc.is_custom);
     assert_eq!(PathBuf::from(&loc.dir), target);
     let moved = target.join("vault.xaxa");
@@ -1800,7 +1800,7 @@ async fn vault_location_move_and_back() {
     // A leftover from an older version in the default dir is set aside on the way back
     std::fs::write(&old_copy, &before).unwrap();
     // Back to default: the stale copy there is set aside, the current vault moves and stays unlocked
-    let back = vault::vault_location_set(None).unwrap();
+    let back = vault::vault_location_set(None, false).unwrap();
     assert!(!back.is_custom);
     assert_eq!(back.dir, default.dir);
     let status = serde_json::to_value(vault::vault_status().await.unwrap()).unwrap();

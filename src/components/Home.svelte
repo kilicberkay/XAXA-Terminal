@@ -61,7 +61,7 @@
       {#each ACTIONS as a (a.key)}
         <button
           type="button"
-          class="card group min-w-0 p-4 text-start transition-colors hover:border-primary-500/40 hover:bg-raised"
+          class="card group flex min-w-0 flex-col items-start p-4 text-start transition-colors hover:border-primary-500/40 hover:bg-raised"
           onclick={a.run}
         >
           <span class="grid size-8 place-items-center rounded-lg bg-accent-soft text-link">

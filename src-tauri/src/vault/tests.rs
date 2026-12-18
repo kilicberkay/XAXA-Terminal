@@ -1565,7 +1565,10 @@ fn moving_out_of_the_default_folder_leaves_no_copy_behind() {
     let custom = t.0.join("custom");
     fs::create_dir_all(&custom).unwrap();
 
-    assert!(!v.set_location(Some(custom.display().to_string())).unwrap());
+    assert!(
+        !v.set_location(Some(custom.display().to_string()), false)
+            .unwrap()
+    );
     assert_eq!(v.path(), custom.join("vault.xaxa"));
     assert!(v.path().exists());
     assert!(!old.exists() && !old_bak.exists());
@@ -1576,7 +1579,7 @@ fn moving_out_of_the_default_folder_leaves_no_copy_behind() {
     again.unlock("new-password-456").unwrap();
 
     // Back to the default folder: the custom one may be shared by a sync tool, so it keeps its copy
-    assert!(!v.set_location(None).unwrap());
+    assert!(!v.set_location(None, false).unwrap());
     assert!(old.exists() && custom.join("vault.xaxa").exists());
 }
 
@@ -2978,5 +2981,288 @@ fn untrusted_group_defaults_cannot_borrow_local_identities() {
     assert_eq!(
         crate::profiles::secret_of(&synced, &thief.id).unwrap().0,
         "local-pw"
+    );
+}
+
+fn file_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn snippet_save_keeps_what_another_window_or_device_changed() {
+    let (a, b, c) = (snippet("a", "1"), snippet("b", "1"), snippet("c", "1"));
+    let cmds = |l: &[Snippet]| -> Vec<String> {
+        l.iter().map(|s| format!("{}{}", s.id, s.command)).collect()
+    };
+    let merged = |cur: &[Snippet], base: &[Snippet], next: &[Snippet]| {
+        cmds(&merge_snippets(cur, base, next.to_vec()))
+    };
+    let only_a = [a.clone()];
+    let ab = [a.clone(), b.clone()];
+    // Added elsewhere (b): an add, an edit and a removal made from the older list [a] keep it
+    assert_eq!(
+        merged(&ab, &only_a, &[a.clone(), c.clone()]),
+        ["a1", "b1", "c1"]
+    );
+    assert_eq!(merged(&ab, &only_a, &[snippet("a", "2")]), ["a2", "b1"]);
+    assert_eq!(merged(&ab, &only_a, &[]), ["b1"]);
+    // Edited or removed elsewhere, untouched here: the vault's version stays
+    assert_eq!(
+        merged(
+            &[snippet("a", "9")],
+            &ab,
+            &[a.clone(), b.clone(), c.clone()]
+        ),
+        ["a9", "c1"]
+    );
+    // Removed elsewhere but edited here: the edit is not lost
+    assert_eq!(
+        merged(&only_a, &ab, &[a.clone(), snippet("b", "2")]),
+        ["a1", "b2"]
+    );
+    // Nothing changed elsewhere: exactly the window's list, order included
+    assert_eq!(
+        merged(&ab, &ab, &[c.clone(), b.clone(), a.clone()]),
+        ["c1", "b1", "a1"]
+    );
+}
+
+/// A vault in a custom folder whose drive is gone: (vault, custom folder, its folder moved away)
+fn unmounted(t: &TempDir) -> (Vault, PathBuf, PathBuf) {
+    let (custom, away) = (t.0.join("usb"), t.0.join("usb-away"));
+    fs::create_dir_all(&custom).unwrap();
+    let mut v = vault_in(t);
+    v.create(PW).unwrap();
+    v.set_location(Some(custom.display().to_string()), false)
+        .unwrap();
+    add_snippet(&mut v, "kept");
+    fs::rename(&custom, &away).unwrap();
+    (vault_in(t), custom, away)
+}
+
+#[test]
+fn missing_vault_folder_is_an_error_not_a_first_run() {
+    let t = temp();
+    let (mut v, custom, away) = unmounted(&t);
+    let missing = crate::err!("err.vault.folderMissing", path = custom.display());
+    assert_eq!(v.require_folder().unwrap_err(), missing);
+    assert_eq!(v.create("another-password-1").unwrap_err(), missing);
+    assert_eq!(v.unlock(PW).unwrap_err(), missing);
+    assert!(!custom.exists());
+    // An unmounted mount point is an empty folder
+    fs::create_dir_all(&custom).unwrap();
+    assert_eq!(v.require_folder().unwrap_err(), missing);
+    assert_eq!(v.create("another-password-1").unwrap_err(), missing);
+    assert!(file_names(&custom).is_empty());
+    assert_eq!(file_names(&t.0.join("config")), [VAULT_DIR_POINTER]);
+
+    // The drive is back: the same process finds the vault without a restart
+    fs::remove_dir(&custom).unwrap();
+    fs::rename(&away, &custom).unwrap();
+    v.require_folder().unwrap();
+    v.unlock(PW).unwrap();
+    assert_eq!(snippet_ids(&v), ["kept"]);
+    // Reset there leaves the old vault aside: that is a first run, not a missing folder
+    v.reset().unwrap();
+    v.require_folder().unwrap();
+    v.create("another-password-1").unwrap();
+    assert!(custom.join("vault.xaxa").exists());
+}
+
+#[test]
+fn default_folder_can_be_used_only_while_the_vault_folder_is_missing() {
+    let t = temp();
+    let (mut v, custom, away) = unmounted(&t);
+    let before = fs::read(away.join("vault.xaxa")).unwrap();
+    v.use_default_folder().unwrap();
+    assert!(!v.location().is_custom);
+    v.require_folder().unwrap();
+    v.create("another-password-1").unwrap();
+    v.lock();
+    // The next start stays in the default folder, and the missing folder is as it was
+    assert!(!vault_in(&t).location().is_custom);
+    assert!(!custom.exists());
+    assert_eq!(fs::read(away.join("vault.xaxa")).unwrap(), before);
+
+    // Not after a lock: a new vault would open into the live sessions of the missing one's owner
+    let t = temp();
+    let (mut v, ..) = unmounted(&t);
+    v.locked_in_session = true;
+    assert_eq!(
+        v.use_default_folder().unwrap_err(),
+        "err.vault.passwordRequired"
+    );
+    assert!(v.location().is_custom);
+
+    // The folder came back meanwhile: the pointer stays
+    let t = temp();
+    let (mut v, custom, away) = unmounted(&t);
+    fs::rename(&away, &custom).unwrap();
+    v.use_default_folder().unwrap();
+    assert!(v.location().is_custom && vault_in(&t).location().is_custom);
+}
+
+#[test]
+fn switching_the_folder_never_hides_another_vault() {
+    let t = temp();
+    let synced = t.0.join("synced");
+    let dir = Some(synced.display().to_string());
+    let mut own = vault_in(&t);
+    own.create(PW).unwrap();
+    add_snippet(&mut own, "own");
+    // Another device's vault is in the synced folder
+    let other = "other-password-123";
+    let mut remote = Vault::new(synced.clone(), synced.clone(), TINY);
+    remote.create(other).unwrap();
+    let (own_file, synced_file) = (t.0.join("config/vault.xaxa"), synced.join("vault.xaxa"));
+    let (own_bytes, synced_bytes) = (
+        fs::read(&own_file).unwrap(),
+        fs::read(&synced_file).unwrap(),
+    );
+
+    // Asked first: nothing has changed yet
+    assert_eq!(
+        own.set_location(dir.clone(), false).unwrap_err(),
+        FOLDER_HAS_VAULT
+    );
+    assert!(!own.location().is_custom && !vault_in(&t).location().is_custom);
+    assert!(own.set_location(dir, true).unwrap());
+    own.lock();
+    own.unlock(other).unwrap();
+
+    // Back to the default folder: this device's own vault there is not set aside
+    assert_eq!(own.set_location(None, false).unwrap_err(), FOLDER_HAS_VAULT);
+    assert!(own.set_location(None, true).unwrap());
+    own.lock();
+    own.unlock(PW).unwrap();
+    assert_eq!(snippet_ids(&own), ["own"]);
+    assert_eq!(fs::read(&own_file).unwrap(), own_bytes);
+    assert_eq!(fs::read(&synced_file).unwrap(), synced_bytes);
+    assert!(
+        !file_names(&t.0.join("config"))
+            .iter()
+            .any(|n| n.contains(".stale-"))
+    );
+}
+
+#[test]
+fn leftover_copy_of_this_vault_in_the_default_folder_is_set_aside() {
+    let t = temp();
+    let custom = t.0.join("custom");
+    fs::create_dir_all(&custom).unwrap();
+    let mut v = vault_in(&t);
+    v.create(PW).unwrap();
+    let old = fs::read(v.path()).unwrap();
+    v.set_location(Some(custom.display().to_string()), false)
+        .unwrap();
+    add_snippet(&mut v, "new");
+    // Also the state a crash leaves between copying the vault back and dropping the pointer
+    let default = t.0.join("config/vault.xaxa");
+    fs::write(&default, &old).unwrap();
+    assert!(!v.set_location(None, false).unwrap());
+    assert_eq!(snippet_ids(&v), ["new"]);
+    let stale: Vec<_> = file_names(&t.0.join("config"))
+        .into_iter()
+        .filter(|n| n.starts_with("vault.xaxa.stale-"))
+        .collect();
+    assert_eq!(stale.len(), 1);
+    assert_eq!(fs::read(default.with_file_name(&stale[0])).unwrap(), old);
+}
+
+#[test]
+fn refused_host_key_does_not_rewrite_the_synced_file() {
+    let line = "web.example.com ssh-ed25519 AAAA1";
+    let empty = Payload::empty();
+    let mut a = Payload::empty();
+    a.snippets.push(snippet("s1", "uptime"));
+    a.known_hosts = format!("{line}\n");
+    sync::stamp_changes(&empty, &mut a, 100);
+    let mut b = Payload::empty();
+    // Device B's own ~/.ssh/known_hosts has the host: the line is refused, and the file stays as A wrote it
+    sync::sync_merge(&mut b, &a, Some(line));
+    assert!(b.known_hosts.is_empty());
+    assert!(!sync::needs_write(&b, &a));
+
+    // A real change on B is still written; A then puts its line back once and B leaves that file alone too
+    let before = b.clone();
+    b.snippets.push(snippet("s2", "ls"));
+    sync::stamp_changes(&before, &mut b, 200);
+    assert!(sync::needs_write(&b, &a));
+    sync::sync_merge(&mut a, &b, Some(""));
+    assert!(a.known_hosts.contains(line) && a.snippets.len() == 2);
+    assert!(sync::needs_write(&a, &b));
+    sync::sync_merge(&mut b, &a, Some(line));
+    assert!(!sync::needs_write(&b, &a));
+
+    // A host key removed here (tombstone) that the file still has is a local change
+    let mut c = a.clone();
+    c.known_hosts.clear();
+    sync::stamp_changes(&a, &mut c, 300);
+    sync::sync_merge(&mut c, &a, Some(""));
+    assert!(c.known_hosts.is_empty());
+    assert!(sync::needs_write(&c, &a));
+}
+
+#[test]
+fn vault_from_a_newer_version_is_not_replaced_by_its_backup() {
+    let t = temp();
+    let mut v = vault_in(&t);
+    v.create(PW).unwrap();
+    v.update(|d| {
+        d.profiles.push(profile("P"));
+        Ok(())
+    })
+    .unwrap();
+    let key = v.key().unwrap();
+    // A newer version adds a protocol this one does not know; its previous write is the .bak
+    let plain = String::from_utf8(sync::enc(v.data().unwrap()).to_vec()).unwrap();
+    let newer = plain.replace(r#""protocol":"ssh""#, r#""protocol":"future""#);
+    assert_ne!(newer, plain);
+    let newer = seal_bytes(&v.open.as_ref().unwrap().sealer, newer.as_bytes());
+    let (main, bak) = (v.path(), v.backup_path());
+    fs::copy(&main, &bak).unwrap();
+    fs::write(&main, &newer).unwrap();
+    let bak_bytes = fs::read(&bak).unwrap();
+
+    let mut old_app = vault_in(&t);
+    assert_eq!(old_app.unlock(PW).unwrap_err(), "err.vault.payload");
+    assert_eq!(
+        old_app.unlock_with_key(&key).unwrap_err(),
+        "err.vault.payload"
+    );
+    // Open on another device while the newer version writes: not overwritten either
+    assert_eq!(v.sync_from_disk().unwrap_err(), EXTERNAL_CHANGED);
+    assert_eq!(v.update(|_| Ok(())).unwrap_err(), EXTERNAL_CHANGED);
+    assert_eq!(fs::read(&main).unwrap(), newer);
+    assert_eq!(fs::read(&bak).unwrap(), bak_bytes);
+}
+
+#[test]
+fn new_vault_keeps_the_backup_of_a_vanished_one() {
+    let t = temp();
+    let mut v = vault_in(&t);
+    v.create(PW).unwrap();
+    add_snippet(&mut v, "old");
+    add_snippet(&mut v, "older-write");
+    let bak = fs::read(v.backup_path()).unwrap();
+    fs::remove_file(v.path()).unwrap();
+
+    let mut again = vault_in(&t);
+    again.create("another-password-1").unwrap();
+    add_snippet(&mut again, "x");
+    add_snippet(&mut again, "y");
+    let kept: Vec<_> = file_names(&t.0.join("config"))
+        .into_iter()
+        .filter(|n| n.starts_with("vault.xaxa.bak.reset-"))
+        .collect();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(
+        fs::read(again.path().with_file_name(&kept[0])).unwrap(),
+        bak
     );
 }

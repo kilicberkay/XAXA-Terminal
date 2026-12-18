@@ -1111,8 +1111,9 @@ describe("Tabs & Multi-Window Stateful Chaos (app.svelte.ts & tabWindows.svelte.
           const kept = a.app.order.filter((id) => !toClose.includes(id));
           trace.push(`closeOthers(${keep.id})`);
           for (const id of toClose) recordClosedModel(tabs.find((x) => x.id === id)!);
-          a.closeOtherTabs(keep.id);
-          expect(a.app.order, `closeOtherTabs left wrong tabs ${fmtCtx(seed, step, trace)}`).toEqual(kept);
+          const others = a.app.tabs.filter((x) => x.id !== keep.id);
+          await a.requestCloseUnpinned(others);
+          expect(a.app.order, `close-others left wrong tabs ${fmtCtx(seed, step, trace)}`).toEqual(kept);
         } else if (closeKind === 7) {
           const anchor = rng.pick(tabs);
           const idx = a.app.order.indexOf(anchor.id);
@@ -1122,13 +1123,14 @@ describe("Tabs & Multi-Window Stateful Chaos (app.svelte.ts & tabWindows.svelte.
           const pinnedAfter = a.app.order.slice(idx + 1).filter(isPinned);
           trace.push(`closeAfter(${anchor.id})`);
           for (const id of afterIds) recordClosedModel(tabs.find((x) => x.id === id)!);
-          a.closeTabsAfter(anchor.id);
+          const trailing = new Set(a.app.order.slice(idx + 1));
+          await a.requestCloseUnpinned(a.app.tabs.filter((x) => trailing.has(x.id)));
           const ctx = fmtCtx(seed, step, trace);
           for (const pid of pinnedBefore) {
-            expect(a.app.order.includes(pid), `closeTabsAfter closed pinned tab before anchor ${ctx}`).toBe(true);
+            expect(a.app.order.includes(pid), `close-after closed pinned tab before anchor ${ctx}`).toBe(true);
           }
           // Pinned tabs after the anchor stay open
-          expect(a.app.order.slice(idx + 1), `closeTabsAfter left trailing tabs ${ctx}`).toEqual(pinnedAfter);
+          expect(a.app.order.slice(idx + 1), `close-after left trailing tabs ${ctx}`).toEqual(pinnedAfter);
         } else {
           const snapshotOrder = [...a.app.order];
           trace.push("closeAll");

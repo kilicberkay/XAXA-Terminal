@@ -4,6 +4,8 @@
   "lock.titleOpening": "Tresor wird geöffnet",
   "lock.stateFailed": "Tresorstatus konnte nicht abgerufen werden: {error}",
   "lock.retry": "Erneut versuchen",
+  "lock.useDefaultFolder": "Standardordner verwenden",
+  "lock.useDefaultFolderHelp": "Im fehlenden Ordner wird nichts geändert. Die App öffnet den Tresor im Standardordner oder bittet Sie, einen neuen zu erstellen. Den Ordner können Sie später in den Einstellungen wieder auswählen.",
   "lock.setupInfo": "Ihre Sitzungen, Passwörter, known_hosts-Einträge und Befehle werden mit Ihrem Master-Passwort auf diesem Gerät verschlüsselt. Wenn Sie es vergessen, <b>können sie nicht wiederhergestellt werden</b>.",
   "lock.legacyMigrate": "Ihre vorhandenen Sitzungen werden in den Tresor übernommen.",
   "lock.checkUpdates": "Automatisch nach Updates suchen (es wird nur eine Versionsabfrage an GitHub gesendet)",

@@ -16,7 +16,7 @@
     type ProfileInput,
     type SerialSettings,
   } from "../lib/api";
-  import { shortcut, isMac } from "../lib/settings.svelte";
+  import { isMac, keyHint, shortcut } from "../lib/settings.svelte";
   import {
     activeTab,
     app,
@@ -391,6 +391,7 @@
     done?: string,
     type: HistoryType = "group.move",
     name = typeof group === "string" ? group : "",
+    defaults?: { from: string; to: string },
   ): Promise<void> {
     const target = (p: Profile) => (typeof group === "string" ? group : group(p)).trim() || null;
     // History restores each profile's old group and the fields leaving it copied in
@@ -403,7 +404,7 @@
       (count) => done ?? t("sidebar.moved", { count }),
     );
     const doneMoves = moves.filter((m) => saved.has(m.id));
-    if (doneMoves.length) record(type, name, { count: doneMoves.length, restore: { kind: "groups", moves: doneMoves } });
+    if (doneMoves.length) record(type, name, { count: doneMoves.length, restore: { kind: "groups", moves: doneMoves, ...(defaults && { defaults }) } });
   }
 
   const updated = (count: number): string => t("sidebar.updated", { count });
@@ -645,6 +646,9 @@
       return;
     }
     renaming = null;
+    // Undo moves the defaults back too, unless the new name had its own: the two cannot be told apart then
+    const withDefaults = Object.keys(creds.groupDefaults);
+    const tookDefaults = withDefaults.some((k) => underGroup(k, from)) && !withDefaults.some((k) => underGroup(k, to) && !underGroup(k, from));
     moveGroupDefaults(from, to);
     // Subgroups move to the new prefix too ("Staging/DB" → "Test/DB")
     void setGroup(
@@ -653,6 +657,7 @@
       t("sidebar.groupRenamed", { name: to }),
       "group.rename",
       `${from} → ${to}`,
+      tookDefaults ? { from, to } : undefined,
     );
   }
 
@@ -1279,7 +1284,9 @@
                 ? "sidebar.rowHelp"
                 : meta.id === "serial"
                   ? "sidebar.rowHelpSerial"
-                  : "sidebar.rowHelpTelnet"}
+                  : meta.id === "telnet"
+                    ? "sidebar.rowHelpTelnet"
+                    : "sidebar.rowHelpDesktop"}
             <li
               class="group relative flex items-center rounded-md {selected ? 'bg-accent-soft' : 'hover:bg-wash'}"
               data-selected={selected || undefined}
@@ -1500,7 +1507,7 @@
         type="button"
         class="btn-icon size-6"
         aria-label={t("sidebar.openDefaultShell")}
-        title={t("sidebar.localTerminalShortcut", { keys: shortcut("newTab") })}
+        title={keyHint(t("sidebar.localTerminalShortcut"), shortcut("newTab"))}
         onclick={() => openLocal(null)}
       >
         <Icon name="plus" size={14} />

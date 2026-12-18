@@ -36,6 +36,8 @@ const EXTERNAL_CHANGED: &str = "err.vault.externalChanged";
 
 /// Whether the vault is unlocked: kept separately so the IPC guard (lib.rs) never waits on the vault lock held during Argon2.
 static UNLOCKED: AtomicBool = AtomicBool::new(false);
+/// The vault was changed here since the sync watcher last told the windows
+static CHANGED: AtomicBool = AtomicBool::new(false);
 
 pub fn is_unlocked() -> bool {
     UNLOCKED.load(Ordering::SeqCst)
@@ -84,10 +86,10 @@ const MAX_SNIPPETS: usize = 500;
 
 /// Argon2id parameters (m: KiB).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Kdf {
-    m: u32,
-    t: u32,
-    p: u32,
+pub(crate) struct Kdf {
+    pub(crate) m: u32,
+    pub(crate) t: u32,
+    pub(crate) p: u32,
 }
 
 const KDF_DEFAULT: Kdf = Kdf {
@@ -304,14 +306,14 @@ impl Write for Counter {
 }
 
 /// Derived key and the parameters that produced it (written to the header on save).
-struct Sealer {
+pub(crate) struct Sealer {
     key: Zeroizing<[u8; 32]>,
     kdf: Kdf,
     salt: [u8; SALT_LEN],
 }
 
 impl Sealer {
-    fn new(password: &str, kdf: Kdf) -> CmdResult<Self> {
+    pub(crate) fn new(password: &str, kdf: Kdf) -> CmdResult<Self> {
         let salt = random()?;
         Ok(Sealer {
             key: derive(password, &salt, kdf)?,
@@ -320,7 +322,7 @@ impl Sealer {
         })
     }
 
-    fn seal(&self, magic: &[u8; 8], payload: &impl Serialize) -> CmdResult<Vec<u8>> {
+    pub(crate) fn seal(&self, magic: &[u8; 8], payload: &impl Serialize) -> CmdResult<Vec<u8>> {
         let nonce: [u8; NONCE_LEN] = random()?;
         let mut out = Vec::with_capacity(HEADER_LEN);
         out.extend_from_slice(magic);
@@ -347,7 +349,7 @@ impl Sealer {
 type Unsealed<T> = Result<(Sealer, T), (String, bool)>;
 
 /// A corrupt header returns UNKNOWN_FORMAT, a wrong password returns the `bad` error.
-fn unseal(
+pub(crate) fn unseal(
     magic: &[u8; 8],
     bytes: &[u8],
     password: &str,
@@ -364,8 +366,10 @@ fn unseal_checked(
     bad: &str,
 ) -> Unsealed<Payload> {
     let (sealer, buf) = decrypt(magic, bytes, key_for, bad)?;
+    // It decrypted, so it is not corrupt: a newer version wrote something this one does not know. The older `.bak` must
+    // not be opened instead, the next write would replace the newer vault.
     let payload: Payload =
-        serde_json::from_slice(&buf).map_err(|_| ("err.vault.payload".to_string(), true))?;
+        serde_json::from_slice(&buf).map_err(|_| ("err.vault.payload".to_string(), false))?;
     if payload.version != PAYLOAD_VERSION {
         return Err((UNKNOWN_FORMAT.into(), false));
     }
@@ -471,7 +475,7 @@ thread_local! {
 }
 
 /// Atomic write: 0600 temp file in the same folder, fsync, then rename.
-fn write_atomic(path: &Path, bytes: &[u8]) -> CmdResult<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> CmdResult<()> {
     #[cfg(test)]
     if let Some(left) = WRITES_LEFT.get() {
         if left == 0 {
@@ -677,6 +681,31 @@ fn validate_snippets(list: &[Snippet]) -> CmdResult<()> {
         }
     }
     Ok(())
+}
+
+/// Applies one window's change (`base` → `next`) to the vault's list: what another window or a synced device added,
+/// edited or removed since that window loaded `base` is kept.
+fn merge_snippets(cur: &[Snippet], base: &[Snippet], next: Vec<Snippet>) -> Vec<Snippet> {
+    if cur == base {
+        return next;
+    }
+    let base: HashMap<&str, &Snippet> = base.iter().map(|s| (s.id.as_str(), s)).collect();
+    let kept: HashSet<&str> = next.iter().map(|s| s.id.as_str()).collect();
+    let mut out: Vec<Snippet> = cur
+        .iter()
+        .filter(|s| kept.contains(s.id.as_str()) || !base.contains_key(s.id.as_str()))
+        .cloned()
+        .collect();
+    for s in next {
+        if base.get(s.id.as_str()) == Some(&&s) {
+            continue;
+        }
+        match out.iter_mut().find(|x| x.id == s.id) {
+            Some(x) => *x = s,
+            None => out.push(s),
+        }
+    }
+    out
 }
 
 /// The user's ~/.ssh/known_hosts (empty if there is none); None if it exists but cannot be read.
@@ -952,6 +981,7 @@ pub struct Vault {
     last_stamp: Option<(std::time::SystemTime, u64)>,
 }
 
+const FOLDER_HAS_VAULT: &str = "err.vault.folderHasVault";
 const VAULT_DIR_POINTER: &str = "vault-dir.txt";
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -971,6 +1001,23 @@ pub struct ImportResult {
     pub settings: Option<Value>,
 }
 
+/// Moves a vault file to a timestamped backup instead of deleting it, so a corrupt, vanished or accidentally reset
+/// vault can be recovered.
+fn archive(p: &Path) -> CmdResult<()> {
+    let mut archived = p.as_os_str().to_os_string();
+    archived.push(format!(
+        ".reset-{}-{}",
+        now_ms() / 1000,
+        uuid::Uuid::new_v4().simple()
+    ));
+    match fs::rename(p, &archived) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            Err(crate::err!("err.vault.write", error = e))
+        }
+        _ => Ok(()),
+    }
+}
+
 impl Vault {
     fn new(config_dir: PathBuf, data_dir: PathBuf, kdf: Kdf) -> Self {
         let vault_dir = fs::read_to_string(config_dir.join(VAULT_DIR_POINTER))
@@ -978,7 +1025,8 @@ impl Vault {
             .map(|s| s.trim().to_string())
             .filter(|s| !profiles::is_unc_path(s))
             .map(PathBuf::from)
-            .filter(|p| p.is_absolute() && p.is_dir())
+            // Kept when the folder is not there (see `require_folder`): falling back would look like a first run.
+            .filter(|p| p.is_absolute())
             .unwrap_or_else(|| config_dir.clone());
         Vault {
             config_dir,
@@ -1062,6 +1110,37 @@ impl Vault {
         self.data_dir.join("known_hosts")
     }
 
+    /// Whether the chosen vault folder is not there (drive not mounted, share offline). An unmounted mount point can be
+    /// an empty folder; the real one has the vault, its `.bak` or a file a reset set aside.
+    fn folder_missing(&self) -> bool {
+        self.vault_dir != self.config_dir
+            && !fs::read_dir(&self.vault_dir).is_ok_and(|dir| {
+                dir.flatten()
+                    .any(|e| e.file_name().to_string_lossy().starts_with("vault.xaxa"))
+            })
+    }
+
+    fn require_folder(&self) -> CmdResult<()> {
+        if self.folder_missing() {
+            return Err(crate::err!(
+                "err.vault.folderMissing",
+                path = self.vault_dir.display()
+            ));
+        }
+        Ok(())
+    }
+
+    /// Gives up a missing vault folder for the default one; nothing happens if it came back. Only before the first
+    /// unlock: after a lock a new vault here would open into the live sessions of the missing one's owner.
+    fn use_default_folder(&mut self) -> CmdResult<()> {
+        self.require_startup_unlock()?;
+        if self.open.is_none() && self.folder_missing() {
+            remove_if_exists(&self.config_dir.join(VAULT_DIR_POINTER))?;
+            self.vault_dir = self.config_dir.clone();
+        }
+        Ok(())
+    }
+
     fn status(&self) -> VaultStatus {
         VaultStatus {
             // If unreadable, treat it as existing: the first-run screen must not lead to overwriting an existing vault.
@@ -1137,6 +1216,7 @@ impl Vault {
         if let Some(u) = self.open.as_mut() {
             u.data = next;
         }
+        CHANGED.store(true, Ordering::SeqCst);
         Ok(out)
     }
 
@@ -1187,9 +1267,7 @@ impl Vault {
         .map_err(|_| EXTERNAL_CHANGED)?;
         let mut merged = u.data.clone();
         sync::sync_merge(&mut merged, &external, user_known_hosts().as_deref());
-        let needs_write =
-            sync::entries(&merged) != sync::entries(&external) || merged.sync != external.sync;
-        if needs_write {
+        if sync::needs_write(&merged, &external) {
             self.write(&u.sealer, &merged)?;
             self.last_stamp = self.disk_stamp();
         } else {
@@ -1203,6 +1281,7 @@ impl Vault {
 
     fn create(&mut self, password: &str) -> CmdResult<()> {
         check_password(password)?;
+        self.require_folder()?;
         if self
             .path()
             .try_exists()
@@ -1256,6 +1335,8 @@ impl Vault {
             }
         }
         let sealer = Sealer::new(password, self.kdf)?;
+        // The `.bak` of a vault that vanished may be its last copy: the new vault's second write must not replace it.
+        archive(&self.backup_path())?;
         self.write(&sealer, &data)?;
         self.set_open(Some(Unlocked { sealer, data }));
         self.fails = 0;
@@ -1283,6 +1364,7 @@ impl Vault {
         let bytes = match read_vault_file(&self.path()) {
             Ok(b) => b,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                self.require_folder()?;
                 return Err("err.vault.notFound".into());
             }
             Err(e) => return Err(crate::err!("err.vault.read", error = e)),
@@ -1326,6 +1408,7 @@ impl Vault {
         let bytes = match read_vault_file(&self.path()) {
             Ok(b) => b,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                self.require_folder()?;
                 return Err("err.vault.notFound".into());
             }
             Err(e) => return Err(crate::err!("err.vault.read", error = e)),
@@ -1486,21 +1569,8 @@ impl Vault {
     fn reset(&mut self) -> CmdResult<()> {
         self.set_open(None);
         self.fails = 0;
-        // Moved to a timestamped backup instead of deleted, so a corrupt or accidentally reset vault can be recovered.
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
         for p in [self.path(), self.backup_path()] {
-            if p.exists() {
-                let mut archived = p.as_os_str().to_os_string();
-                archived.push(format!(".reset-{stamp}-{}", uuid::Uuid::new_v4().simple()));
-                if let Err(e) = fs::rename(&p, &archived)
-                    && e.kind() != io::ErrorKind::NotFound
-                {
-                    return Err(crate::err!("err.vault.write", error = e));
-                }
-            }
+            archive(&p)?;
         }
         for p in [
             self.legacy_profiles(),
@@ -1729,9 +1799,9 @@ pub async fn vault_location_get() -> CmdResult<VaultLocation> {
 }
 
 impl Vault {
-    /// See `vault_location_set`; returns whether the target folder already had a vault.
-    fn set_location(&mut self, dir: Option<String>) -> CmdResult<bool> {
-        self.data()?;
+    /// See `vault_location_set`; returns whether the target folder already had a vault (FOLDER_HAS_VAULT without `switch`).
+    fn set_location(&mut self, dir: Option<String>, switch: bool) -> CmdResult<bool> {
+        let key = self.key()?;
         let target_dir = match dir {
             Some(d) if !d.trim().is_empty() => {
                 let trimmed = d.trim();
@@ -1768,11 +1838,20 @@ impl Vault {
         let src_vault = self.path();
         let pointer = self.config_dir.join(VAULT_DIR_POINTER);
         // Copy the vault first, then write the pointer: if the copy fails, the pointer must not point to a folder without a vault.
-        // The copy in the default folder is a stale leftover of our move; it is set aside (not deleted) so it is not opened.
-        if target_dir == self.config_dir && target_vault.exists() && src_vault.exists() {
+        // A copy of this vault in the default folder (it opens with the same key) is a stale leftover of our move; it is
+        // set aside (not deleted) so it is not opened. Any other vault there is the user's own and stays.
+        let is_leftover = || {
+            read_vault_file(&target_vault).is_ok_and(|b| {
+                unseal_with(VAULT_MAGIC, &b, |_, _| Ok(key.clone()), UNKNOWN_FORMAT).is_ok()
+            })
+        };
+        if target_dir == self.config_dir && src_vault.exists() && is_leftover() {
             set_aside(&target_vault)?;
         }
         let target_exists = target_vault.exists();
+        if target_exists && !switch {
+            return Err(FOLDER_HAS_VAULT.into());
+        }
         let copied = if !target_exists && src_vault.exists() {
             // A `.bak` without its vault is stale (it may still open with an old password): unlock must not fall back to it.
             let target_bak = target_dir.join("vault.xaxa.bak");
@@ -1812,11 +1891,12 @@ impl Vault {
 }
 
 /// Moves the vault folder to a custom folder, or back to the default with `None`.
-/// If the target already has a `vault.xaxa`, the vault is locked (the user unlocks the synced vault with its password).
+/// If the target already has a `vault.xaxa`: err.vault.folderHasVault, or with `switch_vault` the vault is locked (the
+/// user unlocks the synced vault with its password).
 #[tauri::command(async)]
-pub fn vault_location_set(dir: Option<String>) -> CmdResult<VaultLocation> {
+pub fn vault_location_set(dir: Option<String>, switch_vault: bool) -> CmdResult<VaultLocation> {
     let mut v = vault()?;
-    let target_exists = v.set_location(dir)?;
+    let target_exists = v.set_location(dir, switch_vault)?;
     let location = v.location();
     if target_exists {
         // The target has a vault synced from another device: lock so the user unlocks that vault.
@@ -1825,6 +1905,14 @@ pub fn vault_location_set(dir: Option<String>) -> CmdResult<VaultLocation> {
         locked()?;
     }
     Ok(location)
+}
+
+/// From the lock screen, while the chosen vault folder is missing: goes back to the default folder.
+#[tauri::command]
+pub async fn vault_use_default_folder() -> CmdResult<()> {
+    tokio::task::spawn_blocking(|| vault()?.use_default_folder())
+        .await
+        .map_err(|e| crate::err!("err.vault.write", error = e))?
 }
 
 /// After a lock: the "Connect once" host trust ends with the vault session, and every window is told.
@@ -1894,7 +1982,8 @@ pub fn init(app: &AppHandle) -> CmdResult<()> {
 }
 
 /// Polls `vault.xaxa` metadata every 5 s while unlocked; if an external sync tool updated the file,
-/// merges it in memory and notifies the main window to refresh profiles and snippets.
+/// merges it in memory and notifies the windows to refresh profiles and snippets. With tab windows open, changes made
+/// here are announced too: each window has its own copy of the lists.
 fn start_sync_watcher(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(5));
@@ -1912,8 +2001,9 @@ fn start_sync_watcher(app: AppHandle) {
             .ok()
             .flatten()
             .unwrap_or(false);
-            if synced {
-                let _ = app.emit_to("main", "vault-synced", ());
+            let changed = CHANGED.swap(false, Ordering::SeqCst) && app.webview_windows().len() > 1;
+            if synced || changed {
+                let _ = app.emit("vault-synced", ());
             }
         }
     });
@@ -1997,9 +2087,15 @@ fn attempt<T>(
 
 #[tauri::command]
 pub async fn vault_status() -> CmdResult<VaultStatus> {
-    tokio::task::spawn_blocking(|| Ok(vault()?.status()))
-        .await
-        .map_err(|e| crate::err!("err.vault.read", error = e))?
+    tokio::task::spawn_blocking(|| {
+        let v = vault()?;
+        if v.open.is_none() {
+            v.require_folder()?;
+        }
+        Ok(v.status())
+    })
+    .await
+    .map_err(|e| crate::err!("err.vault.read", error = e))?
 }
 
 #[tauri::command]
@@ -2068,7 +2164,12 @@ pub async fn vault_reset() -> CmdResult<()> {
 pub(crate) fn reset_and_close_sessions() -> CmdResult<()> {
     let app = &global()?.app;
     // reset() locks first, so guard_locked keeps new sessions from opening while these close.
-    let res = vault()?.reset();
+    let res = {
+        let mut v = vault()?;
+        // The vault in a missing folder cannot be archived: only its history here would be lost.
+        v.require_folder()?;
+        v.reset()
+    };
     crate::close_all_sessions(app);
     app.state::<crate::ssh::SshState>().forget_session_keys();
     res
@@ -2264,13 +2365,16 @@ pub async fn snippets_get() -> CmdResult<Vec<Snippet>> {
         .map_err(|e| crate::err!("err.vault.read", error = e))?
 }
 
+/// Saves the change from `base` (the list the window edited) to `snippets`; returns the resulting list.
 #[tauri::command]
-pub async fn snippets_set(snippets: Vec<Snippet>) -> CmdResult<()> {
+pub async fn snippets_set(snippets: Vec<Snippet>, base: Vec<Snippet>) -> CmdResult<Vec<Snippet>> {
     validate_snippets(&snippets)?;
     tokio::task::spawn_blocking(move || {
         update(|d| {
-            d.snippets = snippets;
-            Ok(())
+            let merged = merge_snippets(&d.snippets, &base, snippets);
+            validate_snippets(&merged)?;
+            d.snippets = merged;
+            Ok(d.snippets.clone())
         })
     })
     .await

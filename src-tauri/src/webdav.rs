@@ -486,6 +486,16 @@ fn format_status_error(op: &str, status: StatusCode) -> String {
         .unwrap_or_else(|| format!("WebDAV {op} failed: HTTP {}", status.as_u16()))
 }
 
+/// DELETE and MOVE of a folder answer 207 when members failed, with a status line (`HTTP/1.1 423 Locked`) for each.
+async fn members_result(op: &str, resp: reqwest::Response) -> CmdResult<()> {
+    let xml = read_listing(resp, "WebDAV").await?;
+    let failed = xml
+        .split("HTTP/")
+        .filter_map(|s| StatusCode::from_bytes(s.split_once(' ')?.1.get(..3)?.as_bytes()).ok())
+        .find(|status| status.is_client_error() || status.is_server_error());
+    failed.map_or(Ok(()), |status| Err(format_status_error(op, status)))
+}
+
 // ---------- Tauri Commands ----------
 
 #[tauri::command]
@@ -680,9 +690,10 @@ pub async fn webdav_delete(
     state: State<'_, WebDavManager>,
     conn_id: String,
     path: String,
+    is_dir: bool,
 ) -> CmdResult<()> {
     let conn = state.get(&conn_id)?;
-    let url = conn.url_for(&path, false)?;
+    let url = conn.url_for(&path, is_dir)?;
     let headers = conn.base_headers()?;
     // A collection DELETE is recursive on the server (a big tree may take minutes): long reply limit, like MOVE.
     let resp = send_timed(
@@ -690,11 +701,11 @@ pub async fn webdav_delete(
         true,
     )
     .await?;
-    let status = resp.status();
-    if !status.is_success() && status != StatusCode::NOT_FOUND {
-        return Err(format_status_error("DELETE", status));
+    match resp.status() {
+        StatusCode::MULTI_STATUS => members_result("DELETE", resp).await,
+        status if status.is_success() || status == StatusCode::NOT_FOUND => Ok(()),
+        status => Err(format_status_error("DELETE", status)),
     }
-    Ok(())
 }
 
 #[tauri::command]
@@ -703,17 +714,18 @@ pub async fn webdav_rename(
     conn_id: String,
     from: String,
     to: String,
+    is_dir: bool,
 ) -> CmdResult<()> {
-    state.get(&conn_id)?.move_to(&from, &to).await
+    state.get(&conn_id)?.move_to(&from, &to, is_dir).await
 }
 
 impl WebDavConnection {
     /// MOVE with `Overwrite: F`: the file manager resolves name conflicts itself before it renames, so an entry
     /// that appeared at the target after the listing is reported instead of silently replaced (a folder target
-    /// would lose its whole tree).
-    async fn move_to(&self, from: &str, to: &str) -> CmdResult<()> {
-        let from_url = self.url_for(from, false)?;
-        let to_url = self.url_for(to, false)?;
+    /// would lose its whole tree). nginx refuses a folder unless both URLs end in `/`.
+    async fn move_to(&self, from: &str, to: &str, is_dir: bool) -> CmdResult<()> {
+        let from_url = self.url_for(from, is_dir)?;
+        let to_url = self.url_for(to, is_dir)?;
         let mut headers = self.base_headers()?;
         headers.insert(
             HeaderName::from_static("destination"),
@@ -728,6 +740,7 @@ impl WebDavConnection {
         let resp = send_timed(self.client.request(mv, from_url).headers(headers), true).await?;
         match resp.status() {
             StatusCode::PRECONDITION_FAILED => Err("err.fs.exists".into()),
+            StatusCode::MULTI_STATUS => members_result("MOVE", resp).await,
             status if status.is_success() => Ok(()),
             status => Err(format_status_error("MOVE", status)),
         }
@@ -1156,6 +1169,87 @@ mod tests {
         ));
     }
 
+    /// DELETE and MOVE answer 207 when some members of a folder could not be deleted or moved.
+    #[tokio::test]
+    async fn partial_delete_and_move_fail() {
+        use crate::term::testing::mock_app_at;
+        install_rustls_provider();
+        for (code, ok) in [(423, false), (204, true)] {
+            let base = crate::net::http_stub(move |_| {
+                (
+                    207,
+                    format!(
+                        r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/docs/a/x</d:href><d:status>HTTP/1.1 {code} X</d:status></d:response></d:multistatus>"#
+                    ),
+                )
+            })
+            .await;
+            let root = tempfile::tempdir().unwrap();
+            let app = mock_app_at(root.path());
+            app.manage(WebDavManager::default());
+            app.state::<WebDavManager>().connect_test("w", &base);
+            let deleted = webdav_delete(app.state(), "w".into(), "/docs/a".into(), ok).await;
+            let moved = webdav_rename(
+                app.state(),
+                "w".into(),
+                "/docs/a".into(),
+                "/docs/b".into(),
+                ok,
+            )
+            .await;
+            for result in [deleted, moved] {
+                assert_eq!(result.is_ok(), ok, "{code}: {result:?}");
+                assert!(ok || result.unwrap_err().starts_with("err.fs.locked|"));
+            }
+        }
+    }
+
+    /// nginx answers 409 to DELETE and MOVE of a folder unless its URLs end in `/`; a file's must not.
+    #[tokio::test]
+    async fn folder_urls_end_in_a_slash() {
+        use crate::term::testing::mock_app_at;
+        install_rustls_provider();
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let log = seen.clone();
+        let base = crate::net::http_stub(move |head| {
+            log.lock().unwrap().push(head.to_ascii_lowercase());
+            (204, String::new())
+        })
+        .await;
+        let root = tempfile::tempdir().unwrap();
+        let app = mock_app_at(root.path());
+        app.manage(WebDavManager::default());
+        app.state::<WebDavManager>().connect_test("w", &base);
+        for (is_dir, slash) in [(true, "/"), (false, "")] {
+            seen.lock().unwrap().clear();
+            webdav_delete(app.state(), "w".into(), "/docs/a".into(), is_dir)
+                .await
+                .unwrap();
+            webdav_rename(
+                app.state(),
+                "w".into(),
+                "/docs/a".into(),
+                "/docs/b".into(),
+                is_dir,
+            )
+            .await
+            .unwrap();
+            let seen = seen.lock().unwrap();
+            assert!(
+                seen[0].starts_with(&format!("delete /docs/a{slash} http")),
+                "{seen:?}"
+            );
+            assert!(
+                seen[1].starts_with(&format!("move /docs/a{slash} http")),
+                "{seen:?}"
+            );
+            assert!(
+                seen[1].contains(&format!("destination: {base}/docs/b{slash}\r\n")),
+                "{seen:?}"
+            );
+        }
+    }
+
     async fn move_against(status: u16) -> (CmdResult<()>, String) {
         install_rustls_provider();
         let seen = Arc::new(StdMutex::new(String::new()));
@@ -1171,7 +1265,7 @@ mod tests {
             base_path: String::new(),
             auth_header: None,
         };
-        let res = conn.move_to("/docs/a", "/docs/b").await;
+        let res = conn.move_to("/docs/a", "/docs/b", false).await;
         let head = seen.lock().unwrap().clone();
         (res, head)
     }
@@ -1206,7 +1300,7 @@ mod tests {
         // MOVE gets the long reply limit (a server may move a big tree): it is bounded, not endless.
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            silent.move_to("/a", "/b"),
+            silent.move_to("/a", "/b", false),
         )
         .await
         .expect("MOVE must not hang");

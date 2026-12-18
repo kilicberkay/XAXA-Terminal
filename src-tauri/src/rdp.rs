@@ -59,7 +59,7 @@ use crate::tls::RejectedCert;
 use crate::types::CmdResult;
 use crate::vnc::{RECT_HEADER_LEN, encode_resize_frame, new_rect_frame, set_opaque};
 
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
+pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 pub(crate) const INPUT_QUEUE_CAP: usize = 256;
 const CF_UNICODETEXT: ClipboardFormatId = ClipboardFormatId(13);
 
@@ -446,7 +446,7 @@ pub(crate) fn queue_error<T>(err: mpsc::error::TrySendError<T>, closed: &str) ->
     }
 }
 
-// Basma kabul edildiğinde bırakma için de yer ayır. Sonradan bekleyen görevler sırayı bozabilir.
+// Reserve room for the release when a press is accepted. Tasks waiting later could break the order.
 pub(crate) fn send_paired<T, K: Eq + std::hash::Hash>(
     tx: &mpsc::Sender<T>,
     held: &mut HashMap<K, mpsc::OwnedPermit<T>>,
@@ -568,7 +568,7 @@ impl RdpManager {
             }
             _ if s.view_only => return Ok(()),
             RdpInput::TypeText(text) => {
-                // Tüm parçalar için yer yoksa metnin başını dahi gönderme.
+                // Without room for all parts, do not send even the start of the text.
                 let count = text
                     .chars()
                     .take(INPUT_QUEUE_CAP * 128 + 1)
@@ -617,10 +617,9 @@ impl RdpManager {
             RdpControl::ClipboardSend(_) | RdpControl::ClipboardSyncIfChanged(_) if s.view_only => {
                 return Err("err.rdp.viewOnly".into());
             }
-            RdpControl::ClipboardSend(ref text) | RdpControl::ClipboardSyncIfChanged(ref text)
-                if text.len() > CLIPBOARD_LIMIT =>
-            {
-                return Err("err.rdp.clipboardLimit".into());
+            RdpControl::ClipboardSend(text) => RdpControl::ClipboardSend(clipboard_text(&text)?),
+            RdpControl::ClipboardSyncIfChanged(text) => {
+                RdpControl::ClipboardSyncIfChanged(clipboard_text(&text)?)
             }
             RdpControl::SetClipboard(enabled) => {
                 s.clipboard = enabled;
@@ -682,6 +681,29 @@ pub(crate) fn close_monitor_windows_for<R: tauri::Runtime>(
 }
 
 // ---------- Clipboard UTF-16LE, Monitor Layout, Quality Presets & WoL Helpers ----------
+
+/// CF_UNICODETEXT has CRLF line ends.
+pub(crate) fn to_crlf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
+/// Local text in the form both engines send, remember and compare.
+fn clipboard_text(text: &str) -> CmdResult<String> {
+    let text = to_crlf(text);
+    if text.len() > CLIPBOARD_LIMIT {
+        return Err("err.rdp.clipboardLimit".into());
+    }
+    Ok(text)
+}
+
+/// Remote clipboard text for the local clipboard: only Windows keeps CRLF.
+pub(crate) fn local_line_ends(text: String) -> String {
+    if cfg!(windows) {
+        text
+    } else {
+        text.replace("\r\n", "\n")
+    }
+}
 
 pub(crate) fn encode_utf16le_nul(text: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity((text.len() + 1) * 2);
@@ -1304,6 +1326,14 @@ fn caps_max_num_monitors(caps: &ironrdp::displaycontrol::pdu::DisplayControlCapa
     }
 }
 
+/// The server picks the size and the framebuffer is allocated from it.
+fn check_desktop_size(width: u16, height: u16) -> Result<(), String> {
+    if u32::from(width) * u32::from(height) > 8192 * 8192 {
+        return Err(format!("desktop size {width}x{height} is too large"));
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn perform_rdp_handshake<S>(
     stream: S,
@@ -1361,10 +1391,14 @@ where
     )
     .await
     {
-        Ok(connection_result) => Ok(RdpHandshakeOutcome::Connected {
-            connection_result: Box::new(connection_result),
-            framed: Box::new(upgraded_framed),
-        }),
+        Ok(connection_result) => {
+            let size = &connection_result.desktop_size;
+            check_desktop_size(size.width, size.height)?;
+            Ok(RdpHandshakeOutcome::Connected {
+                connection_result: Box::new(connection_result),
+                framed: Box::new(upgraded_framed),
+            })
+        }
         Err(e) if is_auth_error(&e) => Ok(RdpHandshakeOutcome::AuthFailed(e.to_string())),
         Err(e) => Err(e.to_string()),
     }
@@ -1435,7 +1469,7 @@ pub(crate) fn send_primary_frame(
             match tx.try_send(frame) {
                 Ok(()) => return true,
                 Err(frame) => {
-                    // İstemci gitti: kareler IPC'den akar, sunucu tam ekranı yeniler.
+                    // The client is gone: frames go over IPC and the server repaints the full screen.
                     *active = None;
                     frame
                 }
@@ -1508,7 +1542,7 @@ impl FrameRegion {
             if !self.hits(x, y, w, h) {
                 continue;
             }
-            // 4:2:0 renk örnekleri 2×2 pikseli paylaşır. Kesimi dışa doğru hizala.
+            // 4:2:0 chroma samples cover 2×2 pixels. Align the crop outwards.
             let left = self.x.saturating_sub(x) / step * step;
             let top = self.y.saturating_sub(y) / step * step;
             let right = (self.x.saturating_add(self.w) - x).min(w).div_ceil(step) * step;
@@ -1615,7 +1649,7 @@ pub(crate) fn broadcast_frame(
     }
     {
         let mirror_map = mirrors.lock().unwrap();
-        // Her pencere yalnız kendi bölgesine düşen kareyi alır: gereksiz kopya ve GPU yüklemesi olmaz.
+        // Each window only gets the frames that touch its region: no needless copies or GPU uploads.
         for sink in mirror_map.values() {
             if let Some(packet) = sink
                 .region
@@ -1777,6 +1811,7 @@ where
                         if desktop_size.width != image.width()
                             || desktop_size.height != image.height()
                         {
+                            check_desktop_size(desktop_size.width, desktop_size.height)?;
                             *image = DecodedImage::new(
                                 PixelFormat::RgbA32,
                                 desktop_size.width,
@@ -2103,7 +2138,7 @@ where
                             }
                         }
                     }
-                    // FastPath olay sayısı tek bayta sığmalı.
+                    // The FastPath event count must fit in one byte.
                     for batch in events.chunks(usize::from(u8::MAX)) {
                         let outputs = match active_stage.process_fastpath_input(&mut image, batch) {
                             Ok(o) => o,
@@ -2207,12 +2242,12 @@ where
                         ClipEvent::FormatDataResponse { is_error, data } => {
                             if !is_error && clipboard_enabled && crate::vault::is_unlocked() {
                                 let text = decode_utf16le_nul(&data);
-                                local_clipboard_text = Some(text.clone());
+                                local_clipboard_text = Some(to_crlf(&text));
                                 let _ = task_app.emit(
                                     "rdp-clipboard",
                                     RdpClipboardEvent {
                                         conn_id: &task_conn_id,
-                                        text,
+                                        text: local_line_ends(text),
                                     },
                                 );
                             }
@@ -2883,7 +2918,7 @@ fn send_lock_workstation_keys(
     if session.view_only {
         return Err("err.rdp.viewOnly".into());
     }
-    // Kuyruk doluyken yalnızca Win tuşunun basılı kalmasını önle.
+    // With a full queue, avoid leaving only the Win key held down.
     let mut slots = session
         .input_tx
         .try_reserve_many(LOCK_KEYS.len() + 1)
@@ -2900,7 +2935,7 @@ fn send_lock_workstation_keys(
     Ok(rx)
 }
 
-/// Gönderim onayı, uzak sistemin kilitlendiğini kanıtlamaz.
+/// A confirmed send does not prove that the remote system locked.
 #[tauri::command]
 pub async fn rdp_lock_and_disconnect(
     app: AppHandle,
@@ -3373,7 +3408,7 @@ pub async fn desktop_set_keyboard_grab(window: tauri::WebviewWindow, grab: bool)
                 let _ = tx.send(ok);
             })
             .map_err(|e| e.to_string())?;
-        // Kısayollar yerelde kalır: kullanıcıya bir kez söylenir
+        // Shortcuts stay local: the user is told once
         match rx.await {
             Ok(true) => Ok(()),
             _ => Err("err.desktop.keyboardGrab".into()),
@@ -3428,6 +3463,23 @@ fn run_write_cmd(cmd: &str, args: &[&str], text: &str) -> bool {
     child.wait().is_ok_and(|s| s.success())
 }
 
+/// Windows PowerShell reads and writes its pipes in the console code page and ends output with a newline;
+/// base64 of the UTF-8 text survives both.
+#[cfg(windows)]
+const POWERSHELL_CLIPBOARD_READ: &str = "$t = Get-Clipboard -Raw; \
+    if ($t) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($t)) }";
+#[cfg(windows)]
+const POWERSHELL_CLIPBOARD_WRITE: &str = "Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString(\
+    [Convert]::FromBase64String([Console]::In.ReadToEnd())))";
+
+#[cfg(any(windows, test))]
+fn powershell_clipboard_text(stdout: &[u8]) -> Result<String, String> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(stdout.trim_ascii())
+        .map_err(|e| e.to_string())?;
+    String::from_utf8(bytes).map_err(|e| e.to_string())
+}
+
 pub(crate) fn os_clipboard_read() -> Result<String, String> {
     #[cfg(target_os = "linux")]
     {
@@ -3461,11 +3513,11 @@ pub(crate) fn os_clipboard_read() -> Result<String, String> {
         use std::os::windows::process::CommandExt as _;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", "Get-Clipboard -Raw"])
+            .args(["-NoProfile", "-Command", POWERSHELL_CLIPBOARD_READ])
             .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map_err(|e| e.to_string())?;
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        powershell_clipboard_text(&out.stdout)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
@@ -3508,18 +3560,18 @@ pub(crate) fn os_clipboard_write(text: &str) -> Result<(), String> {
         use std::os::windows::process::CommandExt as _;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut child = std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                "Set-Clipboard -Value ([Console]::In.ReadToEnd())",
-            ])
+            .args(["-NoProfile", "-Command", POWERSHELL_CLIPBOARD_WRITE])
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(std::process::Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
         if let Some(mut stdin) = child.stdin.take() {
             stdin
-                .write_all(text.as_bytes())
+                .write_all(
+                    base64::engine::general_purpose::STANDARD
+                        .encode(text)
+                        .as_bytes(),
+                )
                 .map_err(|e| e.to_string())?;
         }
         let _ = child.wait();
@@ -3701,7 +3753,7 @@ struct NativeAudioPlayer {
     channels: u8,
     tx: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
     worker: Option<std::thread::JoinHandle<()>>,
-    /// Oynatıcıya yazılmayı bekleyen PCM baytı; sınır web oynatıcısıyla aynı 250 ms.
+    /// PCM bytes waiting to be written to the player; the limit is 250 ms like the web player.
     queued: Arc<std::sync::atomic::AtomicUsize>,
     max_queued: usize,
 }
@@ -3774,7 +3826,7 @@ impl NativeAudioPlayer {
         })
     }
 
-    /// Kuyruk 250 ms'yi aşarsa parça düşer: gecikme birikmez.
+    /// A chunk is dropped when the queue exceeds 250 ms: latency does not build up.
     fn try_send(&self, pcm: Vec<u8>) -> Result<(), Vec<u8>> {
         use std::sync::atomic::Ordering;
         let Some(ref tx) = self.tx else {
@@ -3806,7 +3858,7 @@ impl NativeAudioPlayer {
     }
 }
 
-/// 16 bit PCM'de 250 ms'lik bayt sayısı.
+/// Bytes in 250 ms of 16-bit PCM.
 #[cfg(target_os = "linux")]
 fn native_audio_budget(sample_rate: u32, channels: u8) -> usize {
     sample_rate as usize * channels as usize * 2 / 4
@@ -3819,7 +3871,7 @@ impl Drop for NativeAudioPlayer {
     }
 }
 
-// Değişmeyen kareyi tekrar göndermek yerine kodlayıcı son görüntüyü kullanır.
+// The encoder reuses the last image instead of resending an unchanged frame.
 type RecordingFrame = Option<(u16, u16, Vec<u8>)>;
 pub(crate) type RecordingSender = mpsc::Sender<RecordingFrame>;
 
@@ -3828,7 +3880,7 @@ pub(crate) struct RdpRecorder {
     worker: std::thread::JoinHandle<bool>,
 }
 
-// Çözünürlük değiştiğinde ilk tuval ölçüsünü ve görüntü oranını koru.
+// When the resolution changes, keep the first canvas size and the aspect ratio.
 fn fit_recording_frame(
     data: &[u8],
     w: usize,
@@ -4303,7 +4355,7 @@ mod tests {
                 .is_err()
         );
         let id = desktop_record_open(ok.clone()).await.unwrap();
-        // Var olan dosyanın üzerine yazılmaz
+        // An existing file is not overwritten
         assert!(desktop_record_open(ok.clone()).await.is_err());
         capture_file(&id)
             .unwrap()
@@ -4340,16 +4392,16 @@ mod tests {
         assert_eq!(cropped[9..], [4, 5, 6, 7, 12, 13, 14, 15]);
         assert!(r.clipped(1920, 1080).is_none());
         assert_eq!(r.clipped(3200, 1080).unwrap().left, 1920);
-        // Tek dikdörtgen ve YUV: alan içi/dışı, kenara değen
+        // Single rectangle and YUV: inside/outside the region, touching the edge
         assert!(!frame_hits_region(&rect(OP_RECT, 0, 0, 100, 100), &r));
         assert!(frame_hits_region(&rect(OP_RECT, 1900, 10, 30, 10), &r));
         assert!(!frame_hits_region(&rect(OP_RECT, 1820, 10, 100, 10), &r));
         assert!(!frame_hits_region(&rect(6, 1920, 720, 10, 10), &r));
         assert!(frame_hits_region(&rect(7, 3199, 719, 1, 1), &r));
-        // Kopya hedefe göre süzülür
+        // A copy is filtered by its destination
         assert!(frame_hits_region(&rect(2, 2000, 0, 10, 10), &r));
         assert!(!frame_hits_region(&rect(2, 0, 0, 10, 10), &r));
-        // Toplu kare: piksellerin ardındaki ikinci döşeme alana düşer
+        // Batch frame: the second tile, after the pixels, falls inside the region
         let mut batch = vec![5u8, 2, 0];
         batch.extend_from_slice(&rect(0, 0, 0, 1, 1)[1..]);
         batch.extend_from_slice(&[0; 4]);
@@ -4371,7 +4423,7 @@ mod tests {
         assert_eq!(part[9..], [2, 3, 6, 7, 10, 11, 14, 15, 18, 19, 22, 23]);
         batch[1] = 1;
         assert!(!frame_hits_region(&batch, &r));
-        // Piksel taşımayan ya da kısa kareler her pencereye gider
+        // Frames without pixels and truncated frames go to every window
         assert!(frame_hits_region(&[OP_RESIZE, 0, 4, 0, 3], &r));
         assert!(frame_hits_region(&[OP_RECT, 1], &r));
     }
@@ -4450,6 +4502,55 @@ mod tests {
         assert!(!mgr.connected_to("r1", "198.51.100.7", 3389));
         assert!(!mgr.connected_to("r1", "win.example.com", 3390));
         assert!(!mgr.connected_to("r2", "win.example.com", 3389));
+    }
+
+    #[tokio::test]
+    async fn clipboard_text_is_queued_with_crlf() {
+        let mgr = RdpManager::default();
+        let (input_tx, _rx) = mpsc::channel(8);
+        let (control_tx, mut ctrl_rx) = mpsc::channel(32);
+        mgr.sessions.lock().unwrap().insert(
+            "r1".into(),
+            RdpSessionHandle {
+                input_tx,
+                releases: Default::default(),
+                redirects_devices: false,
+                control_tx,
+                on_frame: Arc::new(StdMutex::new(Channel::new(|_| Ok(())))),
+                ws_tx: Arc::new(StdMutex::new(None)),
+                ws_server: Arc::new(StdMutex::new(None)),
+                mirrors: Arc::new(StdMutex::new(HashMap::new())),
+                view_only: false,
+                clipboard: true,
+                session_task: tokio::spawn(async {}),
+                owned_ssh_conn_id: None,
+                target: rdp_cert_pin_key("win.example.com", 3389),
+            },
+        );
+        for text in ["a\nb", "a\r\nb"] {
+            mgr.send_control("r1", RdpControl::ClipboardSend(text.into()))
+                .unwrap();
+            let Ok(RdpControl::ClipboardSend(sent)) = ctrl_rx.try_recv() else {
+                panic!("no clipboard text queued");
+            };
+            assert_eq!(sent, "a\r\nb");
+            mgr.send_control("r1", RdpControl::ClipboardSyncIfChanged(text.into()))
+                .unwrap();
+            let Ok(RdpControl::ClipboardSyncIfChanged(sent)) = ctrl_rx.try_recv() else {
+                panic!("no clipboard text queued");
+            };
+            assert_eq!(sent, "a\r\nb");
+        }
+        // Grows past the limit only with CRLF
+        assert!(
+            mgr.send_control(
+                "r1",
+                RdpControl::ClipboardSend("\n".repeat(CLIPBOARD_LIMIT))
+            )
+            .is_err()
+        );
+        #[cfg(not(windows))]
+        assert_eq!(local_line_ends("a\r\nb".into()), "a\nb");
     }
 
     #[tokio::test]
@@ -5225,6 +5326,42 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
     }
 
     #[test]
+    fn powershell_clipboard_text_decodes_base64_output() {
+        // "çğış\r\nline 2" as PowerShell prints it
+        assert_eq!(
+            powershell_clipboard_text(b"w6fEn8SxxZ8NCmxpbmUgMg==\r\n"),
+            Ok("çğış\r\nline 2".into())
+        );
+        assert_eq!(powershell_clipboard_text(b""), Ok(String::new()));
+        assert!(powershell_clipboard_text(b"not base64").is_err());
+    }
+
+    /// Replaces the clipboard of the machine it runs on.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn windows_clipboard_round_trip() {
+        for text in [
+            "çğış İÖÜ",
+            "line 1\r\nline 2",
+            "ends with newline\r\n",
+            "🚀",
+        ] {
+            os_clipboard_write(text).unwrap();
+            assert_eq!(os_clipboard_read().unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn desktop_size_is_capped() {
+        assert!(check_desktop_size(8192, 8192).is_ok());
+        // Three 4K monitors side by side
+        assert!(check_desktop_size(11520, 2160).is_ok());
+        assert!(check_desktop_size(8193, 8192).is_err());
+        assert!(check_desktop_size(u16::MAX, u16::MAX).is_err());
+    }
+
+    #[test]
     fn wol_parse_mac_and_magic_packet() {
         let m1 = parse_wol_mac("AA:BB:CC:DD:EE:FF").unwrap();
         let m2 = parse_wol_mac("aa-bb-cc-dd-ee-ff").unwrap();
@@ -5282,11 +5419,11 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
             extended: false,
             down: true,
         };
-        // İlk basış veritabanından geçer
+        // The first press goes through the database
         assert!(key_repeat_event(&db, &alt()).is_none());
         let first = db.apply(input_to_operations(&db, alt()));
         assert_eq!(first.len(), 1);
-        // Tekrar: araya bırakma girmeden yalnız basış
+        // Repeat: only a press, with no release in between
         let repeat = key_repeat_event(&db, &alt()).expect("repeat");
         assert!(matches!(
             repeat,
@@ -5303,7 +5440,7 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
             key_repeat_event(&db, &right_alt()),
             Some(FastPathInputEvent::KeyboardEvent(flags, 0x38)) if flags == KeyboardFlags::EXTENDED
         ));
-        // Bırakma tekrar sayılmaz
+        // A release does not count as a repeat
         let up = RdpInput::Key {
             scancode: 0x38,
             extended: false,
@@ -5541,7 +5678,7 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
             max_queued: native_audio_budget(48_000, 2),
         };
         assert_eq!(player.max_queued, 48_000);
-        // 100 ms'lik parçalar: ilk ikisi sığar, üçüncüsü 250 ms'yi aşar ve düşer
+        // 100 ms chunks: the first two fit, the third exceeds 250 ms and is dropped
         for _ in 0..3 {
             assert!(player.try_send(vec![0; 19_200]).is_ok());
         }
@@ -5589,7 +5726,7 @@ XBywRSAJ1VDO3E9D1qJn6bBCWtk/yHaFYrcHvBAWAT0Ql8Pbw4iqkR7+
         assert!(primary_frames.lock().unwrap().is_empty());
         assert_eq!(*mirror_frames.lock().unwrap(), vec![vec![1, 2, 3]]);
 
-        // Dolu kuyruk akışı kapatmaz: kare düşer, IPC'ye gitmez
+        // A full queue does not close the stream: the frame is dropped, not sent over IPC
         let (full_tx, _full_rx) = crate::desktop_ws::FrameSender::channel(1);
         full_tx.try_send(vec![1]).unwrap();
         let full = Arc::new(StdMutex::new(Some(full_tx)));

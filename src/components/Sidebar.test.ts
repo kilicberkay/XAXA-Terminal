@@ -20,6 +20,7 @@ import type { Profile } from "../lib/api";
 import { flushSync } from "svelte";
 import { app, beforeLock, beforeQuit } from "../lib/app.svelte";
 import { history } from "../lib/history.svelte";
+import { settings } from "../lib/settings.svelte";
 import { pauseToast, resumeToast, toasts } from "../lib/toast.svelte";
 import Sidebar from "./Sidebar.svelte";
 
@@ -538,6 +539,26 @@ describe("Sidebar — top buttons and local shells", () => {
     expect(app.editor).toEqual({ profile: null });
   });
 
+  it("the local terminal tooltip has no empty parentheses when its shortcut is off", () => {
+    settings.shortcuts = { newTab: "" };
+    try {
+      render(Sidebar);
+      expect(screen.getByRole("button", { name: "Open a local terminal with the default shell" }).title).toBe("Local terminal");
+    } finally {
+      settings.shortcuts = {};
+    }
+  });
+
+  it("a VNC or RDP row's tooltip names its protocol, not Telnet", () => {
+    app.profiles = [
+      prof({ id: "v", name: "vnc-box", protocol: "vnc", port: 5900 }),
+      prof({ id: "r", name: "rdp-box", protocol: "rdp", port: 3389 }),
+    ];
+    render(Sidebar);
+    expect(profileButton("vnc-box").title).toContain("double-click or Enter: VNC session");
+    expect(profileButton("rdp-box").title).toContain("double-click or Enter: RDP session");
+  });
+
   it("the import button opens the ssh config import dialog", async () => {
     render(Sidebar);
     await fireEvent.click(screen.getByRole("button", { name: "Import from ~/.ssh/config" }));
@@ -646,7 +667,7 @@ describe("Sidebar — UX improvements", () => {
     expect(screen.getByRole("button", { name: "Local terminal" }).getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("yan paneli yalnızca sürüklemeyi başlatan birincil tuşla boyutlandırır", async () => {
+  it("resizes the side panel only with the primary button that started the drag", async () => {
     render(Sidebar);
     const sep = screen.getByRole("separator", { name: "Resize sidebar" });
     await fireEvent.pointerDown(sep, { button: 2, clientX: 256 });
@@ -1663,6 +1684,24 @@ describe("Sidebar — group defaults", () => {
         { id: "p2", group: "Üretim", before: { identityId: null, username: "", jumpProfileId: null } },
       ],
     });
+  });
+
+  it("a rename's undo knows where the defaults went, unless the new name already had its own", async () => {
+    const rename = async (from: RegExp, to: string) => {
+      await fireEvent.contextMenu(header(from));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "Rename group" }));
+      const dlg = screen.getByRole("dialog", { name: "Rename group" });
+      await fireEvent.input(within(dlg).getByLabelText("Group name"), { target: { value: to } });
+      await fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+      await flush();
+      return history.events.at(-1)!.restore;
+    };
+    app.vault = "unlocked";
+    history.loaded = true;
+    render(Sidebar);
+    expect(await rename(/^Dev/, "Test")).toMatchObject({ kind: "groups", defaults: { from: "Dev", to: "Test" } });
+    credentials.setCredentials({ identities: [], groupDefaults: { Üretim: { username: "deploy" }, Spare: { username: "own" } } });
+    expect(await rename(/^Üretim/, "Spare")).not.toHaveProperty("defaults");
   });
 
   it("defaults follow a group rename and go with a group removal; groups without defaults make no call", async () => {

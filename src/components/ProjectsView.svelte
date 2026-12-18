@@ -407,8 +407,8 @@
 
   /** Each mixed tab of the project: every other project in it moves to its own tab */
   async function separate(mixed: Tab[]): Promise<void> {
-    const projects = grouped.projects;
-    for (const tab of mixed) await separateTab(tab, projects);
+    // Read anew for each tab: the one before may have given a project its own tab
+    for (const tab of mixed) await separateTab(tab, grouped.projects);
   }
 
   /** "On branch main · 3 ahead, 19 behind upstream"; the counts come from the cached HEAD of the first pane's folder */
@@ -891,7 +891,7 @@
           {#if rolled && projColor}
             <span class="size-1.5 shrink-0 rounded-full {COLOR_CLASS[projColor]}" data-project-color={projColor} aria-hidden="true"></span>
           {/if}
-          <span class="min-w-[min(3.5rem,100%)] flex-1 truncate text-[13px] font-medium tracking-[-0.01em] {activeGroup && !expanded ? 'text-fg-strong' : 'text-fg'}">
+          <span dir="auto" class="min-w-[min(3.5rem,100%)] flex-1 truncate text-[13px] rtl:text-right font-medium tracking-[-0.01em] {activeGroup && !expanded ? 'text-fg-strong' : 'text-fg'}">
             {#if g.parent}<span class="font-normal text-muted">{g.parent}/</span>{/if}{g.name}{#if tabNumber.has(g.key)}<span class="font-normal text-muted">{` #${tabNumber.get(g.key)}`}</span>{/if}
           </span>
           {#if muted}
@@ -969,12 +969,13 @@
       </div>
       {#if g.branch && !narrow && !(!expanded && collapsedCounts)}
         {@const info = branchInfo(g)}
-        <!-- Short of space, the branch gives way (down to 4ch) before the project name does -->
+        <!-- Short of space, the branch gives way (down to 4ch) before the project name does; a worktree's line counts too: its row is
+             narrower, and worktree names differ at the end -->
         <div class="flex shrink-99999 items-center gap-1 pe-1.5">
           <button
             type="button"
             dir="ltr"
-            class="grid h-6 auto-cols-max grid-flow-col grid-cols-[minmax(4ch,max-content)] items-center gap-0.5 rounded px-1 text-start font-mono text-[11px] leading-none text-faint tabular-nums transition-colors hover:bg-wash-2 hover:text-fg focus-visible:-outline-offset-2"
+            class="grid h-6 shrink-99999 auto-cols-max grid-flow-col grid-cols-[minmax(4ch,max-content)] items-center gap-0.5 rounded px-1 text-start font-mono text-[11px] leading-none text-faint tabular-nums transition-colors hover:bg-wash-2 hover:text-fg focus-visible:-outline-offset-2"
             title={info.label}
             onclick={(e) => {
               e.stopPropagation();
@@ -986,7 +987,7 @@
             {#if info.behind}<span class="ms-0.5" aria-hidden="true">↓{info.behind}</span>{/if}
             <span class="sr-only">{info.label}</span>
           </button>
-          <GitChangesBadge root={g.cwd!} {distro} onclick={openChanges} />
+          <GitChangesBadge root={g.cwd!} {distro} onclick={openChanges} yields={!!g.worktreeOf} />
         </div>
       {/if}
     </div>

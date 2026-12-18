@@ -444,20 +444,6 @@ fn get(dir: &Path, sealer: &Sealer, id: &str, now: u64) -> CmdResult<Version> {
     read_blob(dir, sealer, id)?.ok_or_else(|| NOT_FOUND.into())
 }
 
-fn delete(dir: &Path, sealer: &Sealer, id: &str, now: u64) -> CmdResult<()> {
-    if !valid_id(id) {
-        return Err(BAD.into());
-    }
-    let mut index = load(dir, sealer, now)?;
-    let Some(i) = index.iter().position(|m| m.id == id) else {
-        return Ok(());
-    };
-    let gone = index.remove(i);
-    write_index(dir, sealer, &index)?;
-    remove_blobs(dir, &[gone]);
-    Ok(())
-}
-
 // ---------- folders: current, staged re-seal, set aside ----------
 
 fn remove_dir(dir: &Path) -> CmdResult<()> {
@@ -545,11 +531,6 @@ impl Vault {
         load(&self.versions_dir(), sealer, now)
     }
 
-    pub(super) fn versions_delete(&self, id: &str, now: u64) -> CmdResult<()> {
-        let sealer = self.versions_sealer()?;
-        delete(&self.versions_dir(), sealer, id, now)
-    }
-
     pub(super) fn versions_clear(&self) -> CmdResult<()> {
         self.open.as_ref().ok_or(LOCKED)?;
         self.versions_remove_all()
@@ -633,13 +614,6 @@ pub async fn versions_list() -> CmdResult<Vec<VersionMeta>> {
     tokio::task::spawn_blocking(|| vault()?.versions_list(now_ms()))
         .await
         .map_err(|e| crate::err!("err.vault.read", error = e))?
-}
-
-#[tauri::command]
-pub async fn versions_delete(id: String) -> CmdResult<()> {
-    tokio::task::spawn_blocking(move || vault()?.versions_delete(&id, now_ms()))
-        .await
-        .map_err(|e| crate::err!("err.vault.write", error = e))?
 }
 
 #[tauri::command]

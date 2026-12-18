@@ -286,6 +286,7 @@
     "many": "حُذف {count} عنصرًا",
     "other": "حُذف {count} عنصر"
   },
+  "fm.oldKept": "تم الاحتفاظ بالإصدار القديم من «{name}» باسم {path}.",
   "fm.copiedCount": {
     "zero": "نُسخ {count} عنصر",
     "one": "نُسخ {count} عنصر",

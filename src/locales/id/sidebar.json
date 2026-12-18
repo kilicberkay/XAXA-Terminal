@@ -125,6 +125,7 @@
   "sidebar.merge": "Gabungkan",
   "sidebar.rowHelpFtp": "{name} — klik ganda atau Enter: penjelajah file {proto}",
   "sidebar.rowHelpTelnet": "{name} — klik ganda atau Enter: terminal Telnet",
+  "sidebar.rowHelpDesktop": "{name} — klik ganda atau Enter: sesi {proto}",
   "sidebar.tagsEdit": "Tambah atau hapus tag…",
   "sidebar.tagsAdd": "Tambah tag",
   "sidebar.tagsRemove": "Hapus tag",

@@ -544,7 +544,7 @@ async fn telnet_writer(
     let _ = close_tx.send(true);
 }
 
-async fn telnet_reader<F>(
+async fn telnet_reader<F, S>(
     mut reader: OwnedReadHalf,
     mut parser: TelnetParser,
     ctrl_tx: mpsc::Sender<Vec<u8>>,
@@ -553,7 +553,8 @@ async fn telnet_reader<F>(
     mut on_chunk: F,
     on_finished: impl FnOnce(),
 ) where
-    F: FnMut(Vec<u8>) -> bool,
+    F: FnMut(Vec<u8>) -> S,
+    S: Future<Output = bool>,
 {
     let mut buf = vec![0u8; READ_BUF_SIZE];
     let mut clean = Vec::with_capacity(READ_BUF_SIZE);
@@ -590,7 +591,7 @@ async fn telnet_reader<F>(
                     }
                     if !clean.is_empty() {
                         let chunk = std::mem::replace(&mut clean, Vec::with_capacity(READ_BUF_SIZE));
-                        if !on_chunk(chunk) {
+                        if !on_chunk(chunk).await {
                             break;
                         }
                     }
@@ -642,9 +643,10 @@ impl SessionParts {
         }
     }
 
-    fn spawn<F>(self, on_chunk: F, on_finished: impl FnOnce() + Send + 'static)
+    fn spawn<F, S>(self, on_chunk: F, on_finished: impl FnOnce() + Send + 'static)
     where
-        F: FnMut(Vec<u8>) -> bool + Send + 'static,
+        F: FnMut(Vec<u8>) -> S + Send + 'static,
+        S: Future<Output = bool> + Send + 'static,
     {
         tokio::spawn(telnet_writer(
             self.write_half,
@@ -744,18 +746,26 @@ pub async fn telnet_open<R: Runtime>(
         log.start(id.clone());
     }
 
+    let flow = app.state::<Terminals>().flow(&id);
     let out = app.state::<Terminals>().output(&id, on_data);
     if !early.is_empty() {
         crate::session_log::tee(&id, &early);
+        flow.sent(early.len());
         out.send(early);
     }
     let term_id = id.clone();
     let finish_app = app.clone();
     let finish_id = id.clone();
     parts.spawn(
-        move |chunk| {
+        move |chunk: Vec<u8>| {
             crate::session_log::tee(&term_id, &chunk);
-            out.send(chunk)
+            let (flow, out) = (flow.clone(), out.clone());
+            // If xterm falls behind, the reader waits: the socket buffers fill and the host slows down.
+            async move {
+                flow.wait().await;
+                flow.sent(chunk.len());
+                out.send(chunk)
+            }
         },
         move || {
             term::finished(&finish_app, &finish_id, None);
@@ -1173,7 +1183,7 @@ mod tests {
 
         let (term, parts) = prepare_session(stream, 80, 24);
         parts.spawn(
-            move |chunk| out_tx.send(chunk).is_ok(),
+            move |chunk| std::future::ready(out_tx.send(chunk).is_ok()),
             move || {
                 if let Some(tx) = done_tx.lock().unwrap().take() {
                     let _ = tx.send(());
@@ -1216,6 +1226,69 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(term.write(b"after").unwrap_err(), "err.term.closed");
+    }
+
+    /// Output nobody acknowledges stops near `FLOW_HIGH` and goes on, complete and in order, once it is acknowledged.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn output_waits_for_the_webview() {
+        let app = crate::term::testing::mock_app();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let data: Vec<u8> = (0..2 * 1024 * 1024u32)
+            .flat_map(|i| format!("{i:07}\n").into_bytes())
+            .collect();
+        let sent = data.clone();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let _ = sock.write_all(&sent).await;
+            // Open until the client closes
+            let _ = sock.read(&mut [0u8; 16]).await;
+        });
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let sink = got.clone();
+        let id = telnet_open(
+            app.handle().clone(),
+            "127.0.0.1".into(),
+            port,
+            TelnetScreen {
+                cols: 80,
+                rows: 24,
+                options: None,
+            },
+            Channel::new(move |body| {
+                if let tauri::ipc::InvokeResponseBody::Raw(chunk) = body {
+                    sink.lock().unwrap().extend(chunk);
+                }
+                Ok(())
+            }),
+            None,
+        )
+        .await
+        .unwrap();
+        let received = async |n: usize| {
+            tokio::time::timeout(Duration::from_secs(20), async {
+                while got.lock().unwrap().len() < n {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+        };
+        received(term::FLOW_HIGH).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let unacked = got.lock().unwrap().len();
+        assert!(unacked <= term::FLOW_HIGH + READ_BUF_SIZE, "{unacked}");
+
+        let flow = app.state::<Terminals>().flow(&id);
+        let mut acked = 0;
+        while acked < data.len() {
+            received(acked + 1).await;
+            let n = got.lock().unwrap().len();
+            flow.ack_from(0, n - acked);
+            acked = n;
+        }
+        assert!(*got.lock().unwrap() == data);
+        term::term_close(app.state(), id).unwrap();
     }
 
     /// A profile set to auto-log must not open unlogged: a bad log folder refuses the session and closes the socket.

@@ -167,6 +167,7 @@
   "settings.lineHeightHelp": "Yazı boyutunun {min}–{max} katı",
   "settings.backup": "Ayar dosyası",
   "settings.backupHelp": "Ayarlarını JSON dosyası olarak başka bir bilgisayara taşı. Profiller ve parolalar kasada kalır; onlar için şifreli dışa aktarmayı kullan.",
+  "settings.importKeepsHelp": "İçe aktarma bu bilgisayarın program, klasör, pano ve ağ ayarlarını olduğu gibi bırakır; güvenlik ayarlarını yalnızca sıkılaştırabilir.",
   "settings.settingsFile": "XAXA ayarları",
   "settings.exportSettings": "Ayarları dışa aktar",
   "settings.importSettings": "Ayarları içe aktar",

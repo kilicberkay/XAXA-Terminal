@@ -233,6 +233,7 @@
     "one": "{count} Element gelöscht",
     "other": "{count} Elemente gelöscht"
   },
+  "fm.oldKept": "Die alte Version von „{name}“ bleibt als {path} erhalten.",
   "fm.copiedCount": {
     "one": "{count} Element kopiert",
     "other": "{count} Elemente kopiert"

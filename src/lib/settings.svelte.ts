@@ -124,6 +124,7 @@ export const FIXED_KEYS = {
   search: ["Ctrl+Shift+F"],
   switchTab: "123456789".split("").flatMap((d) => [`Ctrl+${d}`, `Ctrl+Alt+${d}`]),
   focusPane: ["Up", "Down", "Left", "Right"].map((d) => `Ctrl+Alt+Arrow${d}`),
+  pinnedProject: "123456789".split("").map((d) => `Alt+${d}`),
 };
 /** Assigning one of these counts as a conflict */
 export const FIXED_SHORTCUTS = Object.values(FIXED_KEYS).flat();
@@ -328,9 +329,9 @@ export interface Settings {
   macOptionIsMeta: boolean;
   /** Terminal line height (1.0–2.0) */
   lineHeight: number;
-  /** xterm.js screen reader mode */
   unicodeGraphemes: boolean;
   terminalImages: boolean;
+  /** xterm.js screen reader mode */
   screenReaderMode: boolean;
   /** Terminal bell notification: off / visual / audible */
   bellStyle: BellStyle;
@@ -585,14 +586,19 @@ const KEPT_ON_IMPORT = [
   "checkUpdates",
 ] as const;
 
-/** An imported file keeps the sensitive settings and may only make screen protection and auto-lock stricter */
+/** An imported file keeps the sensitive settings and may only make screen protection, the locks and the paste question stricter */
 export function guardImport(current: Settings, next: Settings): Settings {
   const kept = Object.fromEntries(KEPT_ON_IMPORT.map((k) => [k, current[k]]));
-  const out: Settings = { ...next, ...kept, contentProtection: current.contentProtection || next.contentProtection };
   // 0 = never locks (least strict); otherwise the shorter time wins
-  const [a, b] = [current.autoLockMinutes, next.autoLockMinutes];
-  out.autoLockMinutes = a === 0 ? b : b === 0 ? a : Math.min(a, b);
-  return out;
+  const stricter = (a: number, b: number) => (a === 0 ? b : b === 0 ? a : Math.min(a, b));
+  return {
+    ...next,
+    ...kept,
+    contentProtection: current.contentProtection || next.contentProtection,
+    confirmMultilinePaste: current.confirmMultilinePaste || next.confirmMultilinePaste,
+    autoLockMinutes: stricter(current.autoLockMinutes, next.autoLockMinutes),
+    desktopIdleTimeoutMin: stricter(current.desktopIdleTimeoutMin, next.desktopIdleTimeoutMin),
+  };
 }
 
 /**

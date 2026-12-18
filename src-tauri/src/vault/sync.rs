@@ -314,3 +314,16 @@ pub(super) fn sync_merge(d: &mut Payload, ext: &Payload, user_known_hosts: Optio
         merge(d, &hosts, false, user_known_hosts);
     }
 }
+
+/// Whether `merged` (this vault after `sync_merge` with `ext`) has changes the file lacks. A host key line of the file
+/// that was refused here is not one: writing the file without it would make the device that accepted it put it back,
+/// and both would rewrite the file for as long as they run.
+/// shortcut: this vault's next real change still drops the refused line from the file until a device that accepted it
+/// writes again; keep refused lines in the payload if that gets reported.
+pub(super) fn needs_write(merged: &Payload, ext: &Payload) -> bool {
+    let (ours, mut theirs) = (entries(merged), entries(ext));
+    theirs.retain(|k, _| {
+        !k.starts_with("h:") || ours.contains_key(k) || merged.sync.deleted.contains_key(k)
+    });
+    ours != theirs || merged.sync != ext.sync
+}

@@ -146,6 +146,7 @@
   "sidebar.merge": "Объединить",
   "sidebar.rowHelpFtp": "{name} — двойной щелчок или Enter: файловый браузер {proto}",
   "sidebar.rowHelpTelnet": "{name} — двойной щелчок или Enter: терминал Telnet",
+  "sidebar.rowHelpDesktop": "{name} — двойной щелчок или Enter: сеанс {proto}",
   "sidebar.tagsEdit": "Добавить или удалить теги…",
   "sidebar.tagsAdd": "Добавить теги",
   "sidebar.tagsRemove": "Удалить теги",

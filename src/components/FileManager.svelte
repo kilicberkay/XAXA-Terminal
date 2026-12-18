@@ -5,6 +5,13 @@
   export type CompareMark = "only" | "different" | "newer" | "older";
   export type CompareMode = "size" | "time";
 
+  const BOOKMARK_PREFIX = "xaxa.fm.bookmarks.";
+  /** Counts bookmark changes: every open file manager (and other windows) of a server shows and edits the same stored list */
+  const bookmarkChanges = $state({ count: 0 });
+  addEventListener("storage", (e) => {
+    if (e.key === null || e.key.startsWith(BOOKMARK_PREFIX)) bookmarkChanges.count++;
+  });
+
   /** fold: name key (lower case when the local folder is case-insensitive, so "A.txt" pairs with "a.txt") */
   function differences(entries: FileEntry[], others: FileEntry[], mode: CompareMode, fold: (name: string) => string) {
     const byName = new Map(others.map((entry) => [fold(entry.name), entry]));
@@ -212,9 +219,10 @@
   // Stable across reconnects (connId changes): the profile or host, else the connection's label
   const stableScope = $derived(bookmarkScope || app.connections[connId]?.label || connId);
   const editScope = $derived(`${protocol}|${stableScope}`);
-  const bookmarkKey = $derived(`xaxa.fm.bookmarks.${stableScope}`);
+  const bookmarkKey = $derived(BOOKMARK_PREFIX + stableScope);
   type Bookmark = Paths & { name?: string };
-  let bookmarks = $derived.by((): Bookmark[] => {
+  const bookmarks = $derived.by((): Bookmark[] => {
+    void bookmarkChanges.count;
     try {
       const saved: unknown = JSON.parse(localStorage.getItem(bookmarkKey) ?? "[]");
       return Array.isArray(saved)
@@ -238,7 +246,7 @@
   function saveBookmarks(next: Bookmark[]) {
     try {
       localStorage.setItem(bookmarkKey, JSON.stringify(next));
-      bookmarks = next;
+      bookmarkChanges.count++;
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -250,7 +258,7 @@
     toast(t("fm.bookmarkRemoved", { name: bookmarkLabel(item) }), "info", UNDO_MS, {
       label: t("common.undo"),
       run: () => {
-        if (!bookmarks.includes(item)) saveBookmarks([...bookmarks.slice(0, index), item, ...bookmarks.slice(index)]);
+        if (!bookmarks.some((b) => b.local === item.local && b.remote === item.remote)) saveBookmarks([...bookmarks.slice(0, index), item, ...bookmarks.slice(index)]);
       },
     });
   }
