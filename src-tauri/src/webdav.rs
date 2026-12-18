@@ -23,7 +23,7 @@ use crate::s3::{
     install_rustls_provider, net_err, open_upload_file, parse_iso8601_mtime, progress_body,
     push_xml_ref, read_capped_text, read_listing, send_timed, status_err,
 };
-use crate::sftp::{Limiter, RUN, SftpState, emit_progress, require_absolute, run_cancellable};
+use crate::sftp::{RUN, SftpState, emit_progress, require_absolute, run_cancellable};
 use crate::types::{
     CmdResult, EntryKind, FileEntry, days_from_civil, percent_decode, sort_entries,
 };
@@ -265,6 +265,17 @@ pub struct DavListing {
     etags: HashMap<String, String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DavField {
+    None,
+    QuotaAvailable,
+    QuotaUsed,
+    Etag,
+    Href,
+    ContentLength,
+    LastModified,
+}
+
 pub(crate) fn parse_propfind_xml(
     xml: &str,
     base_path: &str,
@@ -279,7 +290,7 @@ pub(crate) fn parse_propfind_xml(
 
     let mut in_response = false;
     let mut in_resourcetype = false;
-    let mut field = String::new();
+    let mut field = DavField::None;
 
     let mut cur_href = String::new();
     let mut cur_is_dir = false;
@@ -289,111 +300,116 @@ pub(crate) fn parse_propfind_xml(
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => {
-                let local = e.local_name().as_ref().to_ascii_lowercase();
-                match local.as_str() {
-                    "response" => {
-                        in_response = true;
-                        in_resourcetype = false;
-                        cur_href.clear();
-                        available.clear();
-                        used.clear();
-                        etag.clear();
-                        cur_is_dir = false;
-                        cur_size.clear();
-                        cur_mtime.clear();
-                        field.clear();
-                    }
-                    "resourcetype" if in_response => {
+                let local = e.local_name();
+                let name = local.as_ref();
+                if name.eq_ignore_ascii_case("response") {
+                    in_response = true;
+                    in_resourcetype = false;
+                    cur_href.clear();
+                    available.clear();
+                    used.clear();
+                    etag.clear();
+                    cur_is_dir = false;
+                    cur_size.clear();
+                    cur_mtime.clear();
+                    field = DavField::None;
+                } else if in_response {
+                    if name.eq_ignore_ascii_case("resourcetype") {
                         in_resourcetype = true;
-                    }
-                    "collection" if in_resourcetype => {
+                    } else if in_resourcetype && name.eq_ignore_ascii_case("collection") {
                         cur_is_dir = true;
+                    } else if name.eq_ignore_ascii_case("href") {
+                        field = DavField::Href;
+                    } else if name.eq_ignore_ascii_case("getcontentlength") {
+                        field = DavField::ContentLength;
+                    } else if name.eq_ignore_ascii_case("getlastmodified") {
+                        field = DavField::LastModified;
+                    } else if name.eq_ignore_ascii_case("getetag") {
+                        field = DavField::Etag;
+                    } else if name.eq_ignore_ascii_case("quota-available-bytes") {
+                        field = DavField::QuotaAvailable;
+                    } else if name.eq_ignore_ascii_case("quota-used-bytes") {
+                        field = DavField::QuotaUsed;
+                    } else {
+                        field = DavField::None;
                     }
-                    _ if in_response => {
-                        field = local;
-                    }
-                    _ => {}
                 }
             }
             Ok(Event::Empty(e)) => {
-                let local = e.local_name().as_ref().to_ascii_lowercase();
-                if in_resourcetype && local == "collection" {
+                if in_resourcetype && e.local_name().as_ref().eq_ignore_ascii_case("collection") {
                     cur_is_dir = true;
                 }
             }
             Ok(Event::End(e)) => {
-                let local = e.local_name().as_ref().to_ascii_lowercase();
-                match local.as_str() {
-                    "response" => {
-                        in_response = false;
-                        in_resourcetype = false;
-                        let href_trimmed = cur_href.trim();
-                        if !href_trimmed.is_empty()
-                            && let Some(vpath) = href_to_virtual_path(href_trimmed, base_path)
-                        {
-                            if vpath == req_norm {
-                                result.available = available.trim().parse().ok();
-                                result.used = used.trim().parse().ok();
-                                continue;
+                let local = e.local_name();
+                let name = local.as_ref();
+                if name.eq_ignore_ascii_case("response") {
+                    in_response = false;
+                    in_resourcetype = false;
+                    let href_trimmed = cur_href.trim();
+                    if !href_trimmed.is_empty()
+                        && let Some(vpath) = href_to_virtual_path(href_trimmed, base_path)
+                    {
+                        if vpath == req_norm {
+                            result.available = available.trim().parse().ok();
+                            result.used = used.trim().parse().ok();
+                            continue;
+                        }
+                        let name = vpath
+                            .trim_end_matches('/')
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or("")
+                            .to_string();
+                        if !name.is_empty() {
+                            if !etag.trim().is_empty() {
+                                result.etags.insert(vpath.clone(), etag.trim().to_string());
                             }
-                            let name = vpath
-                                .trim_end_matches('/')
-                                .rsplit('/')
-                                .next()
-                                .unwrap_or("")
-                                .to_string();
-                            if !name.is_empty() {
-                                if !etag.trim().is_empty() {
-                                    result.etags.insert(vpath.clone(), etag.trim().to_string());
-                                }
-                                result.entries.push(FileEntry {
-                                    name,
-                                    path: vpath,
-                                    kind: if cur_is_dir {
-                                        EntryKind::Dir
-                                    } else {
-                                        EntryKind::File
-                                    },
-                                    size: if cur_is_dir {
-                                        0
-                                    } else {
-                                        cur_size.trim().parse().unwrap_or(0)
-                                    },
-                                    mtime: parse_http_date(&cur_mtime),
-                                    perms: None,
-                                    uid: None,
-                                    gid: None,
-                                    target: None,
-                                });
-                            }
+                            result.entries.push(FileEntry {
+                                name,
+                                path: vpath,
+                                kind: if cur_is_dir {
+                                    EntryKind::Dir
+                                } else {
+                                    EntryKind::File
+                                },
+                                size: if cur_is_dir {
+                                    0
+                                } else {
+                                    cur_size.trim().parse().unwrap_or(0)
+                                },
+                                mtime: parse_http_date(&cur_mtime),
+                                perms: None,
+                                uid: None,
+                                gid: None,
+                                target: None,
+                            });
                         }
                     }
-                    "resourcetype" => {
-                        in_resourcetype = false;
-                    }
-                    _ => {
-                        field.clear();
-                    }
+                } else if name.eq_ignore_ascii_case("resourcetype") {
+                    in_resourcetype = false;
+                } else {
+                    field = DavField::None;
                 }
             }
-            Ok(Event::Text(e)) if in_response => {
+            Ok(Event::Text(e)) if in_response && field != DavField::None => {
                 let text = e.xml10_content();
-                match field.as_str() {
-                    "quota-available-bytes" => available.push_str(&text),
-                    "quota-used-bytes" => used.push_str(&text),
-                    "getetag" => etag.push_str(&text),
-                    "href" => cur_href.push_str(&text),
-                    "getcontentlength" => cur_size.push_str(&text),
-                    "getlastmodified" => cur_mtime.push_str(&text),
-                    _ => {}
+                match field {
+                    DavField::QuotaAvailable => available.push_str(&text),
+                    DavField::QuotaUsed => used.push_str(&text),
+                    DavField::Etag => etag.push_str(&text),
+                    DavField::Href => cur_href.push_str(&text),
+                    DavField::ContentLength => cur_size.push_str(&text),
+                    DavField::LastModified => cur_mtime.push_str(&text),
+                    DavField::None => {}
                 }
             }
-            Ok(Event::GeneralRef(e)) if in_response => match field.as_str() {
-                "getetag" => push_xml_ref(&mut etag, &e),
-                "href" => push_xml_ref(&mut cur_href, &e),
-                "getcontentlength" => push_xml_ref(&mut cur_size, &e),
-                "getlastmodified" => push_xml_ref(&mut cur_mtime, &e),
-                _ => {}
+            Ok(Event::GeneralRef(e)) if in_response && field != DavField::None => match field {
+                DavField::Etag => push_xml_ref(&mut etag, &e),
+                DavField::Href => push_xml_ref(&mut cur_href, &e),
+                DavField::ContentLength => push_xml_ref(&mut cur_size, &e),
+                DavField::LastModified => push_xml_ref(&mut cur_mtime, &e),
+                DavField::QuotaAvailable | DavField::QuotaUsed | DavField::None => {}
             },
             Ok(Event::Eof) => break,
             Err(e) => return Err(format!("Failed to parse WebDAV PROPFIND XML: {e}")),
@@ -884,17 +900,18 @@ impl Drop for DavUpload {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn chunk_upload(
+async fn chunk_upload<R: Runtime>(
     conn: Arc<WebDavConnection>,
     collection: Url,
     destination: &Url,
     mut file: tokio::fs::File,
     total: u64,
     mtime: Option<&HeaderValue>,
-    limit: &Limiter,
+    app: Option<&AppHandle<R>>,
     progress: impl Fn(u64),
 ) -> CmdResult<()> {
-    use tokio::io::AsyncReadExt;
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    const CHUNK_PIECE: usize = 256 * 1024;
     let mut headers = conn.base_headers()?;
     headers.insert(
         "destination",
@@ -923,24 +940,52 @@ async fn chunk_upload(
     let mut done = 0;
     for number in 1..=total.div_ceil(DAV_CHUNK) {
         let size = (total - done).min(DAV_CHUNK);
-        let mut data = vec![0; size as usize];
-        file.read_exact(&mut data)
+        file.seek(std::io::SeekFrom::Start(done))
             .await
             .map_err(crate::sftp::io_err)?;
-        // The global speed limit, in pieces: one reservation for the whole chunk would hold back every other transfer
-        // (and trip their stall guards) until it is paid off. Cancel drops this future.
-        let pieces: Vec<_> = data.chunks(256 * 1024).map(|c| Ok(c.to_vec())).collect();
-        for piece in data.chunks(256 * 1024) {
-            limit
-                .take(piece.len(), &std::sync::atomic::AtomicU8::new(RUN))
-                .await?;
-        }
+        let chunk_file = file.try_clone().await.map_err(crate::sftp::io_err)?;
+        let app_clone = app.cloned();
+        // Stream each chunk directly in 256 KiB pieces (matching s3::progress_range) and apply
+        // the global speed limit as each piece is read, instead of buffering the whole chunk in RAM.
+        let stream = futures_util::stream::try_unfold(
+            (chunk_file.take(size), size),
+            move |(mut reader, remaining)| {
+                let app_c = app_clone.clone();
+                async move {
+                    if remaining == 0 {
+                        return Ok::<_, std::io::Error>(None);
+                    }
+                    let piece_len = match app_c {
+                        Some(ref a) => CHUNK_PIECE.min(a.state::<SftpState>().up_limit.chunk()),
+                        None => CHUNK_PIECE,
+                    };
+                    let mut buf = vec![0u8; piece_len.min(remaining as usize)];
+                    let n = reader.read(&mut buf).await?;
+                    if n == 0 {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            "unexpected end of file",
+                        ));
+                    }
+                    if let Some(ref a) = app_c {
+                        a.state::<SftpState>()
+                            .up_limit
+                            .take(n, &std::sync::atomic::AtomicU8::new(RUN))
+                            .await
+                            .map_err(std::io::Error::other)?;
+                    }
+                    buf.truncate(n);
+                    Ok(Some((buf, (reader, remaining - n as u64))))
+                }
+            },
+        );
         let dog = Watchdog::new();
         let request = conn
             .client
             .put(part(&format!("{number:05}")))
             .headers(headers.clone())
-            .body(dog.body(futures_util::stream::iter(pieces)));
+            .header(CONTENT_LENGTH, size)
+            .body(dog.body(stream));
         let response = dog.watch(request.send()).await?.map_err(net_err)?;
         if !response.status().is_success() {
             return Err(format_status_error("PUT", response.status()));
@@ -1023,7 +1068,7 @@ pub async fn webdav_upload(
                 file,
                 total,
                 headers.get("x-oc-mtime"),
-                &transfers.up_limit,
+                Some(&app),
                 |done| emit_progress(&app, &transfer_id, done, total, &current),
             )
             .await;
@@ -1096,7 +1141,7 @@ mod tests {
             file,
             4,
             None,
-            &Limiter::default(),
+            None::<&AppHandle>,
             |n| assert_eq!(n, 4),
         )
         .await

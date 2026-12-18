@@ -55,7 +55,7 @@ pub(super) fn enc<T: Serialize>(v: &T) -> Zeroizing<Vec<u8>> {
     buf
 }
 
-fn entries(d: &Payload) -> Entries {
+pub(super) fn entries(d: &Payload) -> Entries {
     let mut out = Entries::new();
     let profiles: HashMap<&str, _> = d.profiles.iter().map(|p| (p.id.as_str(), p)).collect();
     let ids: BTreeSet<&str> = profiles
@@ -121,13 +121,13 @@ pub(super) fn stamp_changes(before: &Payload, after: &mut Payload, now: u64) {
     let m = &mut after.sync;
     for (key, v) in &new {
         if old.get(key) != Some(v) {
-            let t = now.max(last_stamp(m, key) + 1);
+            let t = now.max(last_stamp(m, key).saturating_add(1));
             m.deleted.remove(key);
             m.modified.insert(key.clone(), t);
         }
     }
     for key in old.keys().filter(|k| !new.contains_key(*k)) {
-        let t = now.max(last_stamp(m, key) + 1);
+        let t = now.max(last_stamp(m, key).saturating_add(1));
         m.modified.remove(key);
         m.deleted.insert(key.clone(), t);
     }
@@ -163,6 +163,52 @@ pub(super) fn sync_merge(d: &mut Payload, ext: &Payload, user_known_hosts: Optio
         .collect();
     let mut meta = SyncMeta::default();
     let mut new_hosts = String::new();
+    let mut removed_hosts: std::collections::HashSet<&str> = std::collections::HashSet::new();
+
+    // O(1) indexes over `ext` vectors and batched O(N) updates for `d` vectors (avoids O(N^2) scans).
+    let ext_profiles: HashMap<&str, usize> = ext
+        .profiles
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.id.as_str(), i))
+        .collect();
+    let ext_identities: HashMap<&str, usize> = ext
+        .identities
+        .iter()
+        .enumerate()
+        .map(|(i, x)| (x.id.as_str(), i))
+        .collect();
+    let ext_snippets: HashMap<&str, usize> = ext
+        .snippets
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.id.as_str(), i))
+        .collect();
+    let ext_trash: HashMap<&str, usize> = ext
+        .trash
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.profile.id.as_str(), i))
+        .collect();
+
+    let mut profile_ops: HashMap<&str, Option<usize>> = HashMap::new();
+    let mut identity_ops: HashMap<&str, Option<usize>> = HashMap::new();
+    let mut snippet_ops: HashMap<&str, Option<usize>> = HashMap::new();
+    let mut trash_ops: HashMap<&str, Option<usize>> = HashMap::new();
+
+    macro_rules! set_map {
+        ($map:ident, $id:expr, $from:expr) => {
+            match $from.and_then(|f: &Payload| f.$map.get($id)) {
+                Some(v) => {
+                    d.$map.insert($id.to_string(), v.clone());
+                }
+                None => {
+                    d.$map.remove($id);
+                }
+            }
+        };
+    }
+
     for key in &keys {
         let a = state(&mine, &d.sync, key);
         let b = state(&theirs, &ext.sync, key);
@@ -184,84 +230,87 @@ pub(super) fn sync_merge(d: &mut Payload, ext: &Payload, user_known_hosts: Optio
         if a == Some(won) || a.is_some_and(|a| a.1 == won.1) {
             continue;
         }
-        match (won.1, key.strip_prefix("h:")) {
-            (Some(_), Some(line)) => {
-                new_hosts.push_str(line);
-                new_hosts.push('\n');
+        let from = won.1.map(|_| ext);
+        let Some((kind, id)) = key.split_once(':') else {
+            continue;
+        };
+        match kind {
+            "p" => {
+                profile_ops.insert(id, from.and_then(|_| ext_profiles.get(id).copied()));
+                set_map!(secrets, id, from);
+                set_map!(totp, id, from);
+                set_map!(proxy_secrets, id, from);
+                set_map!(ssh_keys, id, from);
             }
-            (Some(_), None) => take(d, key, Some(ext)),
-            (None, _) => take(d, key, None),
+            "i" => {
+                identity_ops.insert(id, from.and_then(|_| ext_identities.get(id).copied()));
+                set_map!(identity_secrets, id, from);
+            }
+            "s" => {
+                snippet_ops.insert(id, from.and_then(|_| ext_snippets.get(id).copied()));
+            }
+            "g" => set_map!(group_defaults, id, from),
+            "c" => set_map!(ftp_certs, id, from),
+            "t" => {
+                trash_ops.insert(id, from.and_then(|_| ext_trash.get(id).copied()));
+            }
+            "h" => {
+                if from.is_some() {
+                    new_hosts.push_str(id);
+                    new_hosts.push('\n');
+                } else {
+                    removed_hosts.insert(id);
+                }
+            }
+            _ => {}
         }
     }
+
+    fn apply_vec_ops<T: Clone>(
+        dst: &mut Vec<T>,
+        src: &[T],
+        ops: &mut HashMap<&str, Option<usize>>,
+        id_of: impl Fn(&T) -> &str,
+    ) {
+        if ops.is_empty() {
+            return;
+        }
+        dst.retain_mut(|item| match ops.remove(id_of(item)) {
+            Some(Some(idx)) => {
+                *item = src[idx].clone();
+                true
+            }
+            Some(None) => false,
+            None => true,
+        });
+        let mut additions: Vec<usize> = ops.values().filter_map(|v| *v).collect();
+        additions.sort_unstable();
+        for idx in additions {
+            dst.push(src[idx].clone());
+        }
+    }
+
+    apply_vec_ops(&mut d.profiles, &ext.profiles, &mut profile_ops, |p| &p.id);
+    apply_vec_ops(&mut d.identities, &ext.identities, &mut identity_ops, |i| {
+        &i.id
+    });
+    apply_vec_ops(&mut d.snippets, &ext.snippets, &mut snippet_ops, |s| &s.id);
+    apply_vec_ops(&mut d.trash, &ext.trash, &mut trash_ops, |t| &t.profile.id);
+
+    if !removed_hosts.is_empty() {
+        let mut old = std::mem::take(&mut d.known_hosts);
+        for l in old.lines().filter(|l| !removed_hosts.contains(l.trim())) {
+            d.known_hosts.push_str(l);
+            d.known_hosts.push('\n');
+        }
+        old.zeroize();
+    }
+
     d.sync = meta;
     d.trash.sort_by_key(|t| t.deleted_at);
     if !new_hosts.is_empty() {
         let mut hosts = Payload::empty();
         hosts.known_hosts = new_hosts;
         merge(d, &hosts, false, user_known_hosts);
-    }
-}
-
-/// Sets entry `key` in `d` to its content in `from`, or removes it (`None`).
-fn take(d: &mut Payload, key: &str, from: Option<&Payload>) {
-    fn set_vec<T: Clone>(v: &mut Vec<T>, same: impl Fn(&T) -> bool, new: Option<&T>) {
-        match (v.iter().position(same), new) {
-            (Some(i), Some(n)) => v[i] = n.clone(),
-            (Some(i), None) => {
-                v.remove(i);
-            }
-            (None, Some(n)) => v.push(n.clone()),
-            (None, None) => {}
-        }
-    }
-    macro_rules! set_map {
-        ($map:ident, $id:expr) => {
-            match from.and_then(|f| f.$map.get($id)) {
-                Some(v) => {
-                    d.$map.insert($id.to_string(), v.clone());
-                }
-                None => {
-                    d.$map.remove($id);
-                }
-            }
-        };
-    }
-    let Some((kind, id)) = key.split_once(':') else {
-        return;
-    };
-    match kind {
-        "p" => {
-            let p = from.and_then(|f| f.profiles.iter().find(|p| p.id == id));
-            set_vec(&mut d.profiles, |p| p.id == id, p);
-            set_map!(secrets, id);
-            set_map!(totp, id);
-            set_map!(proxy_secrets, id);
-            set_map!(ssh_keys, id);
-        }
-        "i" => {
-            let i = from.and_then(|f| f.identities.iter().find(|i| i.id == id));
-            set_vec(&mut d.identities, |i| i.id == id, i);
-            set_map!(identity_secrets, id);
-        }
-        "s" => {
-            let s = from.and_then(|f| f.snippets.iter().find(|s| s.id == id));
-            set_vec(&mut d.snippets, |s| s.id == id, s);
-        }
-        "g" => set_map!(group_defaults, id),
-        "c" => set_map!(ftp_certs, id),
-        "t" => {
-            let t = from.and_then(|f| f.trash.iter().find(|t| t.profile.id == id));
-            set_vec(&mut d.trash, |t| t.profile.id == id, t);
-        }
-        // Host lines are only removed here; new ones go through `merge`.
-        "h" => {
-            let mut old = std::mem::take(&mut d.known_hosts);
-            for l in old.lines().filter(|l| l.trim() != id) {
-                d.known_hosts.push_str(l);
-                d.known_hosts.push('\n');
-            }
-            old.zeroize();
-        }
-        _ => {}
     }
 }

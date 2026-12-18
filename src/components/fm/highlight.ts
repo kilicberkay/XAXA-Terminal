@@ -87,9 +87,11 @@ export function highlight(text: string, lang: Lang): string {
   return parts.join("");
 }
 
+const MAX_LINE_CACHE = 60_000;
+const EVICT_TO = 48_000;
+
 /** Line-based cached highlighting: a single-line edit in a large file gets a 99% cache hit rate. */
 export function highlightLines(text: string, lang: Lang, cache: Map<string, string>): string {
-  if (cache.size > 20_000) cache.clear();
   const lines = text.split("\n");
   const out = new Array<string>(lines.length);
   for (let i = 0; i < lines.length; i++) {
@@ -104,6 +106,13 @@ export function highlightLines(text: string, lang: Lang, cache: Map<string, stri
       cache.set(line, hit);
     }
     out[i] = hit;
+  }
+  if (cache.size > MAX_LINE_CACHE) {
+    let drop = cache.size - EVICT_TO;
+    for (const k of cache.keys()) {
+      cache.delete(k);
+      if (--drop <= 0) break;
+    }
   }
   return out.join("\n");
 }

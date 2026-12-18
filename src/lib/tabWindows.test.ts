@@ -210,6 +210,7 @@ describe("hand-off", () => {
     const oldPane = tab.panes[0].id;
     const moved = a.packTab(tab);
     a.closeTab(tab.id);
+    await settle();
     expect(a.io.of("ssh_disconnect")).toHaveLength(1); // the closed original released c9
     a.io.handlers.term_attach = () => 4;
 

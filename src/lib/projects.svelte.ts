@@ -140,6 +140,8 @@ function store(k: string, distro: string | null, head: GitHead | null, n: number
   }
   if (head) {
     const rk = key(head.root, distro);
+    const kAt = lastAt.get(k);
+    if (kAt !== undefined && kAt > (lastAt.get(rk) ?? -Infinity)) put(lastAt, rk, kAt);
     const old = heads.get(rk);
     if (!old || old.n < n) {
       const o = old?.head;

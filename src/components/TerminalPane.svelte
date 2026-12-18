@@ -380,7 +380,7 @@
   );
 
   function refit(): void {
-    if (!term || !fit || !host.offsetWidth || !host.offsetHeight) return;
+    if (disposed || !term || !fit || !host.offsetWidth || !host.offsetHeight) return;
     try {
       fit.fit();
     } catch {
@@ -1759,7 +1759,7 @@
         .load(`${fontSize}px ${font}`)
         .catch(() => {})
         .then(() => {
-          if (seq !== fontSeq || term !== cur || cur.options.fontFamily === font) return;
+          if (disposed || seq !== fontSeq || term !== cur || cur.options.fontFamily === font) return;
           cur.options.fontFamily = font;
           if (app.activeId === tab.id) refit();
         });

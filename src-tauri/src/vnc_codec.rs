@@ -267,18 +267,54 @@ async fn tight_data<R: AsyncRead + Unpin>(
 
 /// Rebuilds the gradient filter: each component is predicted as `left + up - up_left`, clamped.
 pub(crate) fn ungradient(data: &[u8], w: usize, h: usize, out: &mut [u8]) {
-    for y in 0..h {
-        for x in 0..w {
-            let o = (y * w + x) * 4;
-            for c in 0..3 {
-                let at = |xx: usize, yy: usize| i32::from(out[(yy * w + xx) * 4 + c]);
-                let left = if x > 0 { at(x - 1, y) } else { 0 };
-                let up = if y > 0 { at(x, y - 1) } else { 0 };
-                let up_left = if x > 0 && y > 0 { at(x - 1, y - 1) } else { 0 };
-                let predicted = (left + up - up_left).clamp(0, 255) as u8;
-                out[o + c] = predicted.wrapping_add(data[(y * w + x) * 3 + c]);
-            }
-            out[o + 3] = 0xFF;
+    if w == 0 || h == 0 {
+        return;
+    }
+    let row_out = w * 4;
+    let row_in = w * 3;
+    // First row (y = 0): up = 0, up_left = 0.
+    {
+        let dst = &mut out[..row_out];
+        let src = &data[..row_in];
+        dst[0] = src[0];
+        dst[1] = src[1];
+        dst[2] = src[2];
+        dst[3] = 0xFF;
+        for x in 1..w {
+            let o = x * 4;
+            let s = x * 3;
+            dst[o] = dst[o - 4].wrapping_add(src[s]);
+            dst[o + 1] = dst[o - 3].wrapping_add(src[s + 1]);
+            dst[o + 2] = dst[o - 2].wrapping_add(src[s + 2]);
+            dst[o + 3] = 0xFF;
+        }
+    }
+    // Remaining rows (y = 1..h): hoist x = 0 out of the hot inner loop.
+    for y in 1..h {
+        let (prev_rows, rest) = out.split_at_mut(y * row_out);
+        let prev = &prev_rows[(y - 1) * row_out..];
+        let dst = &mut rest[..row_out];
+        let src = &data[y * row_in..(y + 1) * row_in];
+
+        // First pixel (x = 0): left = 0, up_left = 0.
+        dst[0] = prev[0].wrapping_add(src[0]);
+        dst[1] = prev[1].wrapping_add(src[1]);
+        dst[2] = prev[2].wrapping_add(src[2]);
+        dst[3] = 0xFF;
+
+        for x in 1..w {
+            let o = x * 4;
+            let s = x * 3;
+            let p0 = (i32::from(dst[o - 4]) + i32::from(prev[o]) - i32::from(prev[o - 4]))
+                .clamp(0, 255) as u8;
+            let p1 = (i32::from(dst[o - 3]) + i32::from(prev[o + 1]) - i32::from(prev[o - 3]))
+                .clamp(0, 255) as u8;
+            let p2 = (i32::from(dst[o - 2]) + i32::from(prev[o + 2]) - i32::from(prev[o - 2]))
+                .clamp(0, 255) as u8;
+            dst[o] = p0.wrapping_add(src[s]);
+            dst[o + 1] = p1.wrapping_add(src[s + 1]);
+            dst[o + 2] = p2.wrapping_add(src[s + 2]);
+            dst[o + 3] = 0xFF;
         }
     }
 }

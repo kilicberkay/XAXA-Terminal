@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { t } from "../../lib/i18n.svelte";
   import { diffLines } from "./diff";
   import { toLf } from "./util";
@@ -150,18 +151,39 @@
 
   let leftPane: HTMLElement | undefined = $state();
   let rightPane: HTMLElement | undefined = $state();
-  let syncingScroll = false;
+  let ignoreSide: "left" | "right" | null = null;
+  let ignoreRaf: number | null = null;
+
+  function clearIgnoreScroll() {
+    ignoreSide = null;
+    if (ignoreRaf !== null) {
+      cancelAnimationFrame(ignoreRaf);
+      ignoreRaf = null;
+    }
+  }
+
+  onDestroy(clearIgnoreScroll);
 
   function syncScroll(side: "left" | "right", el: HTMLElement) {
-    if (syncingScroll) return;
+    if (ignoreSide === side) {
+      clearIgnoreScroll();
+      return;
+    }
     const other = side === "left" ? rightPane : leftPane;
     if (!other) return;
-    syncingScroll = true;
+    if (other.scrollTop === el.scrollTop && other.scrollLeft === el.scrollLeft) return;
+    clearIgnoreScroll();
+    ignoreSide = side === "left" ? "right" : "left";
     other.scrollTop = el.scrollTop;
     other.scrollLeft = el.scrollLeft;
-    queueMicrotask(() => {
-      syncingScroll = false;
+    ignoreRaf = requestAnimationFrame(() => {
+      ignoreRaf = null;
+      ignoreSide = null;
     });
+  }
+
+  function itemKey(item: { gap: true; old: number } | { gap: false; old: number | null; new: number | null }): string {
+    return item.gap ? `g:${item.old}` : `${item.old}:${item.new}`;
   }
 
   function bindPane(side: "left" | "right") {
@@ -253,7 +275,7 @@
         {@attach bindPane(side)}
         onscroll={(e) => syncScroll(side, e.currentTarget)}
       >
-        {#each items as item, r (r)}
+        {#each items as item (itemKey(item))}
           {#if item.gap}
             {#if added}
               <div aria-hidden="true" dir="auto" class="h-6 bg-surface px-2 font-sans leading-6 text-muted">
@@ -334,13 +356,19 @@
   {:else if mode === "split" && wrap}
     <!-- Wrapped split view: a single 2-column grid keeps left and right rows vertically aligned even when lines wrap -->
     <section aria-label={`${beforeLabel} / ${afterLabel}`} class="min-w-0 overflow-hidden rounded-lg border border-line bg-page">
-      <div class="grid grid-cols-2 border-b border-line bg-surface text-xs font-medium text-fg-2">
-        <h3 class="truncate border-e border-line px-3 py-1.5">{beforeLabel}</h3>
-        <h3 class="truncate px-3 py-1.5">{afterLabel}</h3>
+      <div class="grid grid-cols-2 border-b border-line bg-surface text-xs font-medium text-fg-2" dir="ltr">
+        <h3 class="truncate border-e border-line px-3 py-1.5" dir="auto">{beforeLabel}</h3>
+        <h3 class="truncate px-3 py-1.5" dir="auto">{afterLabel}</h3>
       </div>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div class="max-h-[60vh] overflow-y-auto py-1.5 font-mono text-xs leading-5" dir="ltr" tabindex="0">
-        {#each items as item, r (r)}
+      <div
+        class="max-h-[60vh] overflow-y-auto py-1.5 font-mono text-xs leading-5"
+        dir="ltr"
+        role="group"
+        aria-label={`${beforeLabel} / ${afterLabel}`}
+        tabindex="0"
+      >
+        {#each items as item (itemKey(item))}
           {#if item.gap}
             <button
               type="button"
@@ -374,7 +402,7 @@
         role="group"
         aria-label={`${beforeLabel} → ${afterLabel}`}
       >
-        {#each unifiedItems as row, r (r)}
+        {#each unifiedItems as row (itemKey(row))}
           {#if row.gap}
             <button
               type="button"

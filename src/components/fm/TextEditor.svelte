@@ -162,6 +162,10 @@
     matchIndex = 0;
   });
 
+  $effect(() => {
+    if (matchIndex >= matches.length) matchIndex = 0;
+  });
+
   // While focus is in the search box the textarea selection is invisible: the active match is marked in a separate layer.
   // Text is drawn only up to the end of the match's line (enough for wrapping and position), and skipped for very large files.
   const markParts = $derived.by(() => {

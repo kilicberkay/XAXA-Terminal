@@ -198,8 +198,18 @@ impl ForwardState {
             };
             let n = notify?;
             let notified = n.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             if let Some(found) = self.lookup_remote(conn_id, connected_address, connected_port) {
                 return Some(found);
+            }
+            let still_pending = {
+                let map = self.pending_remote.lock().unwrap();
+                map.get(conn_id)
+                    .is_some_and(|(_, cur)| Arc::ptr_eq(cur, &n))
+            };
+            if !still_pending {
+                continue;
             }
             if tokio::time::timeout(std::time::Duration::from_secs(5), notified)
                 .await

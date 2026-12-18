@@ -102,10 +102,12 @@
   const NEW_TERMINAL_KEY = "Ctrl+Enter";
   const isWindows = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
   const COLLAPSED_KEY = "xaxa.projectsCollapsed";
+  const RECENT_COLLAPSED_KEY = "xaxa.recentCollapsed";
+  const CWD_HINT_DISMISSED_KEY = "xaxa.dismissCwdHint";
   const TEXT: Record<AgentState, string> = {
     blocked: "text-link",
     working: "text-info",
-    done: "text-success",
+    done: "text-muted",
     error: "text-danger",
     idle: "text-muted",
   };
@@ -113,6 +115,8 @@
   let filter = $state("");
   let statusFilter = $state<"working" | "blocked" | "error" | "done" | null>(null);
   let collapsed = $state<Record<string, true>>(loadCollapsed());
+  let recentCollapsed = $state(readStore(RECENT_COLLAPSED_KEY) === "1");
+  let cwdHintDismissed = $state(readStore(CWD_HINT_DISMISSED_KEY) === "1");
   let menu = $state<{ x: number; y: number; items: MenuItem[]; trigger: HTMLElement | null } | null>(null);
   let root = $state<HTMLElement>();
   // The filtered list: the unfiltered Waiting for you rows above it also have data-row
@@ -134,14 +138,14 @@
     };
   });
   const rtf = $derived(new Intl.RelativeTimeFormat(locale(), { numeric: "auto" }));
-  function ago(at: number): string {
-    const s = Math.round((at - now) / 1000);
-    if (Math.abs(s) < 60) return rtf.format(0, "second");
-    if (Math.abs(s) < 3600) return rtf.format(Math.round(s / 60), "minute");
-    if (Math.abs(s) < 86400) return rtf.format(Math.round(s / 3600), "hour");
-    return rtf.format(Math.round(s / 86400), "day");
-  }
   const unit = (n: number, u: "second" | "minute" | "hour" | "day") => fmtNumber(n, { style: "unit", unit: u, unitDisplay: "narrow" });
+  function shortAgo(at: number): string {
+    const s = Math.max(0, Math.floor((now - at) / 1000));
+    if (s < 60) return rtf.format(0, "second");
+    if (s < 3600) return unit(Math.floor(s / 60), "minute");
+    if (s < 86400) return unit(Math.floor(s / 3600), "hour");
+    return unit(Math.floor(s / 86400), "day");
+  }
   function elapsed(since: number): string {
     const s = Math.max(0, Math.floor((now - since) / 1000));
     if (s < 60) return unit(s, "second");
@@ -157,6 +161,7 @@
   ];
   // Only this window's agents: the filter can only show these rows (other windows' waiting agents have their own line)
   const agentTotals = $derived(countAgents(tabs));
+  const visibleFilterChips = $derived(FILTER_CHIPS.filter((chip) => agentTotals[chip.state] > 0 || statusFilter === chip.state));
   const hasFilter = $derived(!!filter.trim() || statusFilter !== null);
 
   $effect(() => {
@@ -359,6 +364,29 @@
     writeStore(COLLAPSED_KEY, JSON.stringify(Object.keys(collapsed).filter((k) => !k.startsWith("tab:")).slice(-200)));
   }
 
+  function isExpandableGroup(g: Project): boolean {
+    return g.rows.length > 1 || g.rows.some((r) => !!r.pane.agent || !!r.pane.resumeAgent);
+  }
+
+  function setAllCollapsed(value: boolean): void {
+    for (const g of [...grouped.projects, ...grouped.other]) {
+      if (!isExpandableGroup(g)) continue;
+      if (value) collapsed[g.key] = true;
+      else delete collapsed[g.key];
+    }
+    writeStore(COLLAPSED_KEY, JSON.stringify(Object.keys(collapsed).filter((k) => !k.startsWith("tab:")).slice(-200)));
+  }
+
+  function toggleRecentCollapsed(): void {
+    recentCollapsed = !recentCollapsed;
+    writeStore(RECENT_COLLAPSED_KEY, recentCollapsed ? "1" : "0");
+  }
+
+  function dismissCwdHint(): void {
+    cwdHintDismissed = true;
+    writeStore(CWD_HINT_DISMISSED_KEY, "1");
+  }
+
   function selectProject(g: Project, tab: Tab, pane: Pane, zoom: boolean): void {
     if (g.cwd && tab.kind === "local" && tab.projectSpace === undefined && !tab.pinned) {
       tab.projectSpace = true;
@@ -503,6 +531,16 @@
       // The recipe saves the whole project, not only the rows a filter shows
       ...recipeMenu(whole(g)),
       ...gitMenu(g),
+      ...(() => {
+        const expandableKeys = [...grouped.projects, ...grouped.other].filter(isExpandableGroup).map((p) => p.key);
+        if (expandableKeys.length < 2) return [];
+        const anyOpen = expandableKeys.some((k) => !collapsed[k]);
+        const anyClosed = expandableKeys.some((k) => !!collapsed[k]);
+        return [
+          ...(anyOpen ? [{ label: t("sidebar.collapseAll"), icon: "chevron-right", sep: true, run: () => setAllCollapsed(true) } satisfies MenuItem] : []),
+          ...(anyClosed ? [{ label: t("sidebar.expandAll"), icon: "chevron-down", sep: !anyOpen, run: () => setAllCollapsed(false) } satisfies MenuItem] : []),
+        ];
+      })(),
       ...(g.cwd
         ? [{ label: t("sidebar.closeProjectTerminals"), icon: "x", danger: true, sep: true, run: () => void closeTerminals(g) } satisfies MenuItem]
         : []),
@@ -784,10 +822,10 @@
 {#snippet group(g: Project)}
   {@const inSpace = g.rows.some((r) => inProjects(r.tab))}
   {@const agents = g.rows.filter((r) => r.pane.agent)}
-  <!-- Every terminal has a row: a group unfolds when it has an agent, a resumable agent, or more than one pane -->
-  {@const expandable = inSpace || agents.length > 0 || g.rows.length > 1 || g.rows.some((r) => !!r.pane.resumeAgent)}
+  <!-- A single plain terminal stays a compact 1-row project; unfold when it has an agent, resumable agent, or multiple panes -->
+  {@const expandable = isExpandableGroup(g)}
   {@const expanded = expandable && (hasFilter || !collapsed[g.key])}
-  {@const rolled = !expanded || agents.length > 1 ? rollUp(g.rows.map((r) => r.pane.agent?.state)) : null}
+  {@const rolled = !expanded ? rollUp(g.rows.map((r) => r.pane.agent?.state)) : null}
   {@const names = agents.map(({ tab, pane }) => agentName(tab, pane))}
   {@const muted = g.rows.every((r) => isPaneMuted(r.tab, r.pane))}
   {@const projColor = projectColor(g.key)}
@@ -798,13 +836,14 @@
   {@const activeGroup = g.rows.some((r) => app.activeId === r.tab.id && r.tab.focusedPane === r.pane.id)}
   {@const concurrentCount = g.cwd ? concurrentAgentsInRepo(g.cwd, distro) : 0}
   {@const collapsedCounts = !expanded ? agentCounts(g) : ""}
+  {@const hasExtraMeta = !!g.gitState || concurrentCount > 1 || gPorts.length > 0}
   {@const openChanges = () =>
     g.cwd && openChangesDialog({ root: g.cwd, distro, name: g.name })}
-  <div class={g.worktreeOf ? "ms-3 border-s border-line ps-1" : ""} data-worktree-child={g.worktreeOf ? "true" : undefined}>
+  <div class={g.worktreeOf ? "ms-3 mb-0.5 border-s border-hairline ps-1" : "mb-1.5 last:mb-0"} data-worktree-child={g.worktreeOf ? "true" : undefined}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     data-project-header={g.key}
-    class="group relative flex flex-col overflow-hidden rounded-md hover:bg-wash {activeGroup && !expanded ? 'bg-wash' : ''} {drag?.drop?.kind === 'project' && drag.drop.g.key === g.key
+    class="group relative flex flex-col overflow-hidden rounded-md transition-colors hover:bg-wash {activeGroup && !expanded ? 'bg-wash-2 ring-1 ring-inset ring-hairline' : 'focus-within:bg-wash'} {drag?.drop?.kind === 'project' && drag.drop.g.key === g.key
       ? 'ring-2 ring-primary-500 ring-inset'
       : ''}"
     oncontextmenu={(e) => {
@@ -820,7 +859,7 @@
           class="flex size-6 shrink-0 items-center justify-center {hasFilter ? 'opacity-40' : 'cursor-pointer'}"
           onclick={() => !hasFilter && setCollapsed(g.key, expanded)}
         >
-          <Icon name={expanded ? "chevron-down" : "chevron-right"} size={14} class="text-muted rtl:-scale-x-100" />
+          <Icon name={expanded ? "chevron-down" : "chevron-right"} size={13} class="text-faint transition-colors group-hover:text-muted rtl:-scale-x-100" />
         </span>
       {:else}
         <span class="size-6 shrink-0" aria-hidden="true"></span>
@@ -835,17 +874,19 @@
         onkeydown={(e) => headerKey(e, g, expanded, expandable)}
       >
         {#if rolled}
-          <!-- Open, the agent rows below carry the motion; collapsed, this dot stands in for them -->
+          <!-- Collapsed: this dot stands in for the agent rows inside -->
           <StatusDot state={rolled} animate={!expanded} />
         {:else if projColor}
           <span class="size-2 shrink-0 rounded-full {COLOR_CLASS[projColor]}" data-project-color={projColor} aria-hidden="true"></span>
-        {:else}
-          <Icon name={g.cwd ? "folder" : "terminal"} size={12} class="shrink-0 text-muted" />
+        {:else if g.worktreeOf}
+          <Icon name="git-branch" size={11} class="shrink-0 text-faint" />
+        {:else if !g.cwd}
+          <Icon name="terminal" size={12} class="shrink-0 text-muted" />
         {/if}
         {#if rolled && projColor}
           <span class="size-1.5 shrink-0 rounded-full {COLOR_CLASS[projColor]}" data-project-color={projColor} aria-hidden="true"></span>
         {/if}
-        <span class="min-w-[3.5rem] flex-1 truncate text-[13px] font-semibold text-fg">
+        <span class="min-w-[3.5rem] flex-1 truncate text-[13px] font-medium tracking-[-0.01em] {activeGroup && !expanded ? 'text-fg-strong' : 'text-fg'}">
           {#if g.parent}<span class="font-normal text-muted">{g.parent}/</span>{/if}{g.name}{#if tabNumber.has(g.key)}<span class="font-normal text-muted">{` #${tabNumber.get(g.key)}`}</span>{/if}
         </span>
         {#if muted}
@@ -868,15 +909,40 @@
             <!-- Narrow: read out only. Never truncated mid-word -->
             <span class="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-muted {narrow ? 'sr-only' : ''}" data-agent-counts>{collapsedCounts}</span>
           {/if}
-          <span class="shrink-0 text-xs tabular-nums text-muted" title={t("sidebar.paneCount", { count: g.rows.length })}>
-            <span aria-hidden="true">{g.rows.length}</span>
-            <span class="sr-only">{t("sidebar.paneCount", { count: g.rows.length })}</span>
-          </span>
+          {#if g.rows.length > 1 || agents.length > 0}
+            <span class="shrink-0 text-[11px] font-mono tabular-nums text-faint" title={t("sidebar.paneCount", { count: g.rows.length })}>
+              <span aria-hidden="true">{g.rows.length}</span>
+              <span class="sr-only">{t("sidebar.paneCount", { count: g.rows.length })}</span>
+            </span>
+          {/if}
         {/if}
       </button>
+      {#if g.branch && !narrow && !(!expanded && collapsedCounts)}
+        {@const info = branchInfo(g)}
+        <div class="flex shrink-0 items-center gap-1 pe-1.5">
+          <button
+            type="button"
+            dir="ltr"
+            class="flex max-w-[78px] items-center gap-0.5 rounded px-1 py-0.5 text-start font-mono text-[11px] leading-none text-faint tabular-nums transition-colors hover:bg-wash-2 hover:text-fg focus-visible:-outline-offset-2"
+            title={info.label}
+            onclick={(e) => {
+              e.stopPropagation();
+              openChanges();
+            }}
+          >
+            <span class="min-w-0 truncate" aria-hidden="true">{g.branch}</span>
+            {#if info.ahead}<span class="ms-0.5 shrink-0" aria-hidden="true">↑{info.ahead}</span>{/if}
+            {#if info.behind}<span class="ms-0.5 shrink-0" aria-hidden="true">↓{info.behind}</span>{/if}
+            <span class="sr-only">{info.label}</span>
+          </button>
+          <GitChangesBadge root={g.cwd!} {distro} onclick={openChanges} />
+        </div>
+      {/if}
       {#if g.cwd}
         <div
-          class="flex shrink-0 items-center pe-0.5 opacity-80 group-focus-within:opacity-100 group-hover:opacity-100"
+          class="pointer-events-none absolute inset-y-0 inset-e-0 flex items-center rounded-e-md {activeGroup && !expanded
+            ? 'bg-[linear-gradient(var(--wash-2),var(--wash-2)),linear-gradient(var(--surface),var(--surface))]'
+            : 'bg-[linear-gradient(var(--wash),var(--wash)),linear-gradient(var(--surface),var(--surface))]'} pe-0.5 ps-4 opacity-0 transition-opacity [mask-image:linear-gradient(to_left,#000_calc(100%-1rem),transparent)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 rtl:[mask-image:linear-gradient(to_right,#000_calc(100%-1rem),transparent)]"
         >
           <!-- Dragged onto a pane, it opens the terminal there -->
           <button
@@ -917,32 +983,12 @@
         </div>
       {/if}
     </div>
-    {#if (g.branch || gPorts.length || concurrentCount > 1) && !narrow}
-      <div class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 pb-0.5 pe-1.5 ps-6 text-[11px] leading-4 text-muted">
-        {#if g.branch}
-          {@const info = branchInfo(g)}
-          <button
-            type="button"
-            dir="ltr"
-            class="flex max-w-full min-w-[min(100%,4rem)] flex-1 items-center gap-0.5 rounded px-0.5 text-start font-mono text-[11px] text-muted tabular-nums transition-colors hover:bg-wash-2 hover:text-fg focus-visible:-outline-offset-2"
-            title={info.label}
-            onclick={(e) => {
-              e.stopPropagation();
-              openChanges();
-            }}
-          >
-            <Icon name="git-branch" size={11} class="shrink-0" />
-            <span class="min-w-0 truncate" aria-hidden="true">{g.branch}</span>
-            {#if info.ahead}<span class="ms-0.5 shrink-0" aria-hidden="true">↑{info.ahead}</span>{/if}
-            {#if info.behind}<span class="ms-0.5 shrink-0" aria-hidden="true">↓{info.behind}</span>{/if}
-            <span class="sr-only">{info.label}</span>
-          </button>
-          {#if g.gitState}
-            <span class="shrink-0 rounded bg-warn-soft px-1 font-mono text-[10px] font-medium uppercase text-warn-fg">
-              {g.gitState}
-            </span>
-          {/if}
-          <GitChangesBadge root={g.cwd!} {distro} onclick={openChanges} />
+    {#if hasExtraMeta && !narrow}
+      <div class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 pb-1 pe-1.5 ps-6 text-[11px] leading-4 text-faint">
+        {#if g.gitState}
+          <span class="shrink-0 rounded bg-warn-soft px-1 font-mono text-[10px] font-medium uppercase text-warn-fg">
+            {g.gitState}
+          </span>
         {/if}
         {#if concurrentCount > 1}
           <span
@@ -972,14 +1018,11 @@
               </button>
             {/each}
             {#if gPorts.length > 2}
-              <span class="text-[10px] text-muted tabular-nums">+{gPorts.length - 2}</span>
+              <span class="text-[10px] text-faint tabular-nums">+{gPorts.length - 2}</span>
             {/if}
           </span>
         {/if}
       </div>
-      {#if g.branch}
-        <hr class="ms-6 me-1.5 my-0.5 border-line" aria-hidden="true" />
-      {/if}
     {/if}
   </div>
   {#if mixed.length}
@@ -997,7 +1040,7 @@
     </p>
   {/if}
   {#if expanded}
-    <ul class="relative mb-1 before:absolute before:inset-y-1 before:start-3 before:border-s before:border-line before:pointer-events-none">
+    <ul class="relative mt-0.5 mb-0.5 space-y-0.5 before:pointer-events-none before:absolute before:inset-y-1 before:start-[11px] before:border-s before:border-hairline">
       {#each g.rows as row, rowIndex (row.pane.id)}
         {@const { tab, pane } = row}
         {@const agent = pane.agent}
@@ -1014,11 +1057,12 @@
             return t0 === "local" || t0 === "terminal" || t0 === "bash" || t0 === "zsh" || t0 === "fish" || t0 === "sh" || t0 === "pwsh" || t0 === "powershell" || t0 === "cmd";
           })()}
         {@const tabMetaTitle = defaultShellTitle ? dispTitle : tab.title}
-        <!-- Two agents of the same name are told apart by their pane; otherwise hide redundant default shell titles like "Ubuntu-24.04" -->
+        {@const sameAgentIdx = agent && i >= 0 ? names.slice(0, i + 1).filter((n) => n === names[i]).length : 0}
+        <!-- Two agents of the same name are told apart by pane name or #1/#2; otherwise hide redundant default shell titles -->
         {@const meta = !agent
           ? null
           : names.indexOf(names[i]) !== names.lastIndexOf(names[i])
-            ? paneLabel(tab, pane)
+            ? pane.name || `#${sameAgentIdx}`
             : !narrow && tabMetaTitle !== g.name
               ? t("sidebar.tabMeta", { title: tabMetaTitle })
               : null}
@@ -1027,13 +1071,15 @@
         {@const label = paneLabel(tab, pane)}
         {@const rowLabel = inSpace && !pane.name ? label.replace(/#\d+$/, `#${rowIndex + 1}`) : label}
         {@const selected = app.activeId === tab.id && tab.focusedPane === pane.id}
-        <li class="group/row relative flex flex-col overflow-hidden border-s-[3px] hover:bg-wash {selected ? 'border-primary-500 bg-wash' : 'border-transparent'}">
+        {@const showSecondLine = !!agent && !narrow && (!!agent.msg || agent.state === "blocked" || agent.state === "error" || agent.state === "working")}
+        {@const rowTitle = agent ? [names[i], meta, statusText(agent), agent.msg].filter(Boolean).join(" — ") : rowLabel}
+        <li class="group/row relative z-10 ms-4 flex flex-col overflow-hidden rounded-md transition-colors hover:bg-wash {selected ? 'bg-wash-2 ring-1 ring-inset ring-hairline' : ''}">
           <div class="relative flex items-center gap-1">
           <!-- A click shows only this terminal; dragged, it moves (shell running) to a pane, project or new tab -->
           <button
             type="button"
-            class="relative flex min-w-0 flex-1 items-start gap-1.5 rounded-md py-0.5 pe-2 ps-6 text-start focus-visible:-outline-offset-2 {pane.exited ? 'opacity-60' : ''}"
-            title={rowLabel}
+            class="relative flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-2 py-1 text-start focus-visible:-outline-offset-2 {pane.exited ? 'opacity-60' : ''}"
+            title={rowTitle}
             data-row
             aria-current={selected ? "true" : undefined}
             data-group={g.key}
@@ -1051,9 +1097,9 @@
               </span>
               <span class="min-w-0 flex-1">
                 <span class="flex items-center gap-1.5">
-                  <span class="truncate text-[13px] leading-5 text-fg {meta ? 'max-w-[60%] shrink-0' : 'min-w-0 flex-1'}">{names[i]}</span>
+                  <span class="truncate text-[12.5px] leading-5 {selected ? 'font-medium text-fg-strong' : 'text-fg-2'} {meta ? 'max-w-[60%] shrink-0' : 'min-w-0 flex-1'}">{names[i]}</span>
                   {#if meta}
-                    <span class="min-w-0 truncate text-[11px] text-muted" title={meta}>{meta}</span>
+                    <span class="min-w-0 truncate font-mono text-[11px] text-faint" title={meta}>{meta}</span>
                   {/if}
                   {#if pane.unread}
                     <span class="ms-auto size-1.5 shrink-0 rounded-full bg-primary-500" data-unread-dot title={t("sidebar.unread")}></span>
@@ -1065,24 +1111,30 @@
                       <span class="sr-only">{t("sidebar.muted")}</span>
                     </span>
                   {/if}
-                </span>
-                {#if !narrow}
-                  <span class="block truncate text-[11px] leading-4">
-                    <span class={TEXT[agent.state]} aria-hidden="true">{statusText(agent)}</span>
+                  {#if !narrow}
                     {#if agent.state === "working" || agent.state === "blocked"}
-                      <span class="text-muted tabular-nums" data-elapsed>· {elapsed(agent.since)}</span>
+                      <span class="{pane.unread || (rowMuted && !muted) ? '' : 'ms-auto'} shrink-0 font-mono text-[11px] tabular-nums text-faint" data-elapsed>{elapsed(agent.since)}</span>
                     {:else if agent.state === "done" || agent.state === "error"}
-                      <span class="text-muted">· {ago(agent.since)}</span>
+                      <span class="{pane.unread || (rowMuted && !muted) ? '' : 'ms-auto'} shrink-0 font-mono text-[11px] tabular-nums text-faint">{shortAgo(agent.since)}</span>
+                    {:else if !showSecondLine}
+                      <span class="{pane.unread || (rowMuted && !muted) ? '' : 'ms-auto'} shrink-0 text-[11px] text-faint">{statusText(agent)}</span>
+                    {/if}
+                  {/if}
+                </span>
+                {#if showSecondLine}
+                  <span class="block truncate text-[11px] leading-4 text-muted">
+                    {#if agent.state !== "done"}
+                      <span class={TEXT[agent.state]} aria-hidden="true">{statusText(agent)}</span>
                     {/if}
                     {#if agent.msg}
-                      <span class="text-muted" title={agent.msg}>· {agent.msg}</span>
+                      <span title={agent.msg}>{agent.state !== "done" ? `· ${agent.msg}` : agent.msg}</span>
                     {/if}
                   </span>
                 {/if}
               </span>
               {#if agent.state === "working"}
                 <span
-                  class="pointer-events-none absolute inset-x-6 bottom-0 h-0.5 overflow-hidden rounded-full bg-info-border/15"
+                  class="pointer-events-none absolute inset-x-2 bottom-0 h-[1.5px] overflow-hidden rounded-full bg-info-border/15"
                   aria-hidden="true"
                   data-agent-progress
                 >
@@ -1092,12 +1144,12 @@
                 </span>
               {/if}
             {:else}
-              <span class="flex h-5 shrink-0 items-center text-muted" data-plain-row>
+              <span class="flex h-5 shrink-0 items-center text-faint" data-plain-row>
                 <Icon name="terminal" size={12} />
               </span>
-              <span class="min-w-0 flex-1 truncate text-[13px] leading-5 text-fg">{rowLabel}</span>
+              <span class="min-w-0 flex-1 truncate text-[12.5px] leading-5 {selected ? 'font-medium text-fg-strong' : 'text-fg-2'}">{rowLabel}</span>
               {#if pane.exited}
-                <span class="shrink-0 text-[10px] text-muted" data-pane-exited>{t("sidebar.exited")}</span>
+                <span class="shrink-0 text-[10px] text-faint" data-pane-exited>{t("sidebar.exited")}</span>
               {/if}
               {#if rowMuted && !muted}
                 <span class="flex h-5 shrink-0 items-center text-muted" data-pane-muted title={t("sidebar.muted")}>
@@ -1195,7 +1247,7 @@
 {#snippet clearRecentButton()}
   <button
     type="button"
-    class="rounded px-1 text-[10px] font-normal text-muted hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
+    class="rounded px-1 font-mono text-[11px] lowercase text-faint hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
     data-clear-recent
     onclick={clearRecent}
   >
@@ -1211,14 +1263,14 @@
   {@const forget = kind === "pinned" ? t("sidebar.unpinNamed", { name: entry.name }) : t("sidebar.removeRecentNamed", { name: entry.name })}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="group relative flex h-7 items-center rounded-md hover:bg-wash"
+    class="group relative flex items-center rounded-md hover:bg-wash {kind === 'recent' ? 'h-6' : 'h-7'}"
     oncontextmenu={(e) => {
       e.preventDefault();
       openMenu(inactiveProjectMenu(entry, kind), e.clientX, e.clientY, e.currentTarget as HTMLElement);
     }}
   >
-    <span class="flex size-6 shrink-0 items-center justify-center text-muted" aria-hidden="true">
-      <Icon name={kind === "pinned" ? "pin" : "clock"} size={12} />
+    <span class="flex size-6 shrink-0 items-center justify-center {kind === 'recent' ? 'text-faint' : 'text-muted'}" aria-hidden="true">
+      <Icon name={kind === "pinned" ? "pin" : "clock"} size={kind === "recent" ? 11 : 12} />
     </span>
     <button
       type="button"
@@ -1235,7 +1287,7 @@
         }
       }}
     >
-      <span class="min-w-0 grow truncate text-[13px] font-medium text-muted">{entry.name}</span>
+      <span class="min-w-0 grow truncate text-muted {kind === 'recent' ? 'text-[12px] font-normal' : 'text-[13px] font-medium'}">{entry.name}</span>
       {#if missing}
         <span class="min-w-0 shrink-[2] truncate text-xs text-muted" data-folder-missing>{t("sidebar.folderMissing")}</span>
       {:else if pinIdx >= 0 && pinIdx < 9 && !narrow}
@@ -1300,16 +1352,16 @@
         <Icon name="folder-plus" size={14} />
       </button>
     </div>
-    {#if hasAgents || statusFilter !== null}
+    {#if visibleFilterChips.length > 0}
       <div class="mt-1.5 flex flex-wrap items-center gap-1" role="group" aria-label={t("sidebar.filterStatus")}>
-        {#each FILTER_CHIPS as chip (chip.state)}
+        {#each visibleFilterChips as chip (chip.state)}
           {@const active = statusFilter === chip.state}
           {@const n = agentTotals[chip.state]}
           <button
             type="button"
             class="inline-flex h-5 items-center gap-1 rounded-full border px-1.5 text-[11px] transition-colors {active
               ? 'border-primary-500/40 bg-accent-soft font-medium text-fg'
-              : 'border-line bg-transparent text-muted hover:bg-wash hover:text-fg'}"
+              : 'border-transparent bg-wash text-muted hover:border-line hover:text-fg'}"
             aria-pressed={active}
             data-status-filter={chip.state}
             onclick={() => (statusFilter = active ? null : chip.state)}
@@ -1317,7 +1369,7 @@
             <span class="size-1.5 shrink-0 rounded-full {chip.dot}" aria-hidden="true"></span>
             <span>{t(`status.agent.${chip.state}`)}</span>
             {#if n > 0}
-              <span class="text-[10px] tabular-nums opacity-80">{n}</span>
+              <span class="font-mono text-[10px] tabular-nums opacity-80">{n}</span>
             {/if}
           </button>
         {/each}
@@ -1475,14 +1527,30 @@
           {/each}
         {/if}
         {#if inactiveRecent.length}
-          <div class="mb-0.5 mt-2 flex items-center gap-2 px-1.5 text-muted">
-            <h2 class="eyebrow shrink-0">{t("sidebar.recentProjects")}</h2>
-            <span class="h-px flex-1 bg-line" aria-hidden="true"></span>
-            {@render clearRecentButton()}
+          {@const recentOpen = !recentCollapsed || hasFilter}
+          <div class="mb-0.5 mt-2.5 flex items-center gap-1 px-1 text-faint">
+            <h2 class="min-w-0 flex-1">
+              <button
+                type="button"
+                class="flex w-full min-w-0 items-center gap-1 rounded px-0.5 py-0.5 text-start hover:bg-wash hover:text-fg focus-visible:-outline-offset-2"
+                aria-expanded={recentOpen}
+                data-recent-toggle
+                onclick={toggleRecentCollapsed}
+              >
+                <Icon name={recentOpen ? "chevron-down" : "chevron-right"} size={12} class="shrink-0 rtl:-scale-x-100" />
+                <span class="eyebrow truncate">{t("sidebar.recentProjects")}</span>
+                <span class="shrink-0 font-mono text-[10px] tabular-nums text-faint">{inactiveRecent.length}</span>
+              </button>
+            </h2>
+            {#if recentOpen}
+              {@render clearRecentButton()}
+            {/if}
           </div>
-          {#each inactiveRecent as entry (projectKey(entry.path, entry.distro ?? null))}
-            {@render inactiveRow(entry, "recent")}
-          {/each}
+          {#if recentOpen}
+            {#each inactiveRecent as entry (projectKey(entry.path, entry.distro ?? null))}
+              {@render inactiveRow(entry, "recent")}
+            {/each}
+          {/if}
         {/if}
         {#if hasFilter && !projects.length && !other.length && !windowProjects.length && !inactivePinned.length && !inactiveRecent.length}
           <div class="flex flex-col items-center gap-2 py-4">
@@ -1500,10 +1568,10 @@
             </button>
           </div>
         {/if}
-        {#if grouped.unknownCwd && !hasFilter}
-          <p class="mt-2 flex gap-1.5 px-1.5 text-xs text-muted">
-            <Icon name="info" size={12} class="mt-0.5 shrink-0" />
-            <span class="min-w-0">
+        {#if grouped.unknownCwd && !hasFilter && !cwdHintDismissed && (reportable || grouped.projects.length === 0)}
+          <div class="mt-2 flex items-start gap-1.5 rounded-md bg-wash px-2 py-1.5 text-[11px] leading-4 text-muted" data-cwd-hint>
+            <Icon name="info" size={12} class="mt-0.5 shrink-0 text-faint" />
+            <span class="min-w-0 flex-1">
               {t("sidebar.cwdHint")}
               {#if reportable}
                 {@const { tab, pane } = reportable}
@@ -1519,7 +1587,17 @@
                 </button>
               {/if}
             </span>
-          </p>
+            <button
+              type="button"
+              class="btn-icon -me-1 -mt-0.5 size-5 shrink-0 focus-visible:-outline-offset-2"
+              title={t("common.dismiss")}
+              aria-label={t("common.dismiss")}
+              data-dismiss-cwd-hint
+              onclick={dismissCwdHint}
+            >
+              <Icon name="x" size={11} />
+            </button>
+          </div>
         {/if}
       {/if}
     </nav>

@@ -25,7 +25,7 @@
   const COLOR: Record<AgentState, string> = {
     blocked: "text-primary-strong",
     working: "text-info-border",
-    done: "text-success-border",
+    done: "text-success-border dark:text-success-border/80",
     error: "text-danger-border",
     idle: "text-muted",
   };

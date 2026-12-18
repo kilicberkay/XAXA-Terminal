@@ -376,10 +376,11 @@ pub(crate) fn create_link(target: &str, dst: &Path) -> std::io::Result<()> {
     }
     #[cfg(windows)]
     {
+        let native = target.replace('/', "\\");
         if resolved.is_dir() {
-            std::os::windows::fs::symlink_dir(target, dst)
+            std::os::windows::fs::symlink_dir(&native, dst)
         } else {
-            std::os::windows::fs::symlink_file(target, dst)
+            std::os::windows::fs::symlink_file(&native, dst)
         }
     }
 }
@@ -392,7 +393,13 @@ fn copy_tree(
 ) -> std::io::Result<()> {
     if preserve && meta.is_symlink() {
         let link = std::fs::read_link(src)?;
-        return create_link(link.to_str().ok_or(std::io::ErrorKind::InvalidInput)?, dst);
+        let raw = link.to_str().ok_or(std::io::ErrorKind::InvalidInput)?;
+        let target = if cfg!(windows) {
+            raw.replace('\\', "/")
+        } else {
+            raw.to_string()
+        };
+        return create_link(&target, dst);
     }
     if meta.is_dir() {
         std::fs::create_dir(dst)?;

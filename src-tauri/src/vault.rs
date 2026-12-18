@@ -1163,20 +1163,38 @@ impl Vault {
         Ok(next)
     }
 
-    /// Merges external disk changes (from Syncthing/Nextcloud/iCloud/OneDrive) into the open in-memory vault
-    /// without writing back to disk. Returns Ok(true) if new external changes were merged.
+    /// Merges external disk changes (from Syncthing/Nextcloud/iCloud/OneDrive) into the open in-memory vault.
+    /// Writes back to disk only when the merge kept local state differing from the external file.
+    /// Returns Ok(true) if new external changes were merged.
     fn sync_from_disk(&mut self) -> CmdResult<bool> {
-        if self.open.is_none() {
+        let Some(u) = self.open.as_ref() else {
             return Ok(false);
-        }
+        };
         let Some(cur_stamp) = self.disk_stamp() else {
             return Ok(false);
         };
         if !self.last_stamp.is_some_and(|prev| cur_stamp != prev) {
             return Ok(false);
         }
-        let merged = self.with_external_changes()?;
-        self.last_stamp = Some(cur_stamp);
+        let bytes =
+            read_vault_file(&self.path()).map_err(|e| crate::err!("err.vault.read", error = e))?;
+        let (_, external) = unseal_with(
+            VAULT_MAGIC,
+            &bytes,
+            |_, _| Ok(u.sealer.key.clone()),
+            EXTERNAL_CHANGED,
+        )
+        .map_err(|_| EXTERNAL_CHANGED)?;
+        let mut merged = u.data.clone();
+        sync::sync_merge(&mut merged, &external, user_known_hosts().as_deref());
+        let needs_write =
+            sync::entries(&merged) != sync::entries(&external) || merged.sync != external.sync;
+        if needs_write {
+            self.write(&u.sealer, &merged)?;
+            self.last_stamp = self.disk_stamp();
+        } else {
+            self.last_stamp = Some(cur_stamp);
+        }
         if let Some(u) = self.open.as_mut() {
             u.data = merged;
         }
@@ -1402,7 +1420,8 @@ impl Vault {
         let data = self.with_external_changes()?;
         // Read before anything is written: a history that cannot be read now fails the change instead of being dropped.
         let history = self.history_read(&self.open.as_ref().ok_or(LOCKED)?.sealer)?;
-        let scrollback = self.scrollback_read()?;
+        // An unreadable scrollback is dropped below rather than failing the change.
+        let scrollback = self.scrollback_read().ok().flatten();
         // An unreadable clipboard history is dropped below rather than failing the change.
         let clipboard = self
             .clipboard_read(&self.open.as_ref().ok_or(LOCKED)?.sealer)
@@ -1448,10 +1467,18 @@ impl Vault {
             let _ = remove_if_exists(&self.backup_path());
             eprintln!("Could not update the backup vault: {e}");
         }
-        if let Some(text) = scrollback
-            && self.scrollback_write(Some(text)).is_err()
-        {
-            remove_if_exists(&self.scrollback_path())?;
+        match scrollback {
+            Some(text) => {
+                if let Err(e) = self.scrollback_write(Some(text)) {
+                    eprintln!("Could not re-seal the scrollback: {e}");
+                    if let Err(rm_err) = remove_if_exists(&self.scrollback_path()) {
+                        eprintln!("Could not remove stale scrollback: {rm_err}");
+                    }
+                }
+            }
+            None => {
+                let _ = remove_if_exists(&self.scrollback_path());
+            }
         }
         Ok(())
     }

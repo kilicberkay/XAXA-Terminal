@@ -43,6 +43,9 @@ pub struct SftpState {
     /// Sessions carrying large uploads per connection, with the number of uploads on each (`upload_session`).
     uploads: Mutex<HashMap<String, Vec<UploadUse>>>,
     upload_open: tokio::sync::Mutex<()>,
+    /// Sessions carrying large downloads per connection, with the number of downloads on each (`download_session`).
+    downloads: Mutex<HashMap<String, Vec<UploadUse>>>,
+    download_open: tokio::sync::Mutex<()>,
     transfers: Mutex<HashMap<String, Arc<AtomicU8>>>,
     /// Speed limit shared by all transfers in one direction
     pub(crate) down_limit: Limiter,
@@ -188,6 +191,7 @@ impl Limiter {
 pub fn drop_conn(state: &SftpState, conn_id: &str) {
     state.sessions.lock().unwrap().remove(conn_id);
     state.uploads.lock().unwrap().remove(conn_id);
+    state.downloads.lock().unwrap().remove(conn_id);
 }
 
 /// For e2e tests: sessions with running large uploads on the connection (main and extra).
@@ -337,29 +341,27 @@ async fn open_session(ssh: &SshState, conn_id: &str) -> CmdResult<Arc<SftpSessio
     Ok(Arc::new(s))
 }
 
-/// Concurrent uploads per connection that get their own SFTP channel (`upload_session`).
+/// Concurrent large transfers per direction on a connection that get their own SFTP channel.
 const UPLOAD_CHANNELS: usize = 4;
 
-/// The session that carries the large files of one upload. Upload speed per channel is capped by the server's channel
-/// window (~2 MiB per round trip on OpenSSH), so each concurrent upload gets its own channel (two 100 MiB uploads at
-/// 20 ms RTT: 41 -> 80 MiB/s in total): the main session first, then up to `UPLOAD_CHANNELS - 1` extra sessions that
-/// open on demand and close with their last upload. If a channel cannot be opened (MaxSessions is shared with
-/// terminal tabs), the least busy session is shared.
-async fn upload_session<'a>(
+/// Claims a session from a per-direction channel pool (`uploads` or `downloads`): the main session first, then up to
+/// `UPLOAD_CHANNELS - 1` extra sessions opened on demand and closed when their last transfer drops. If a channel
+/// cannot be opened (e.g. `MaxSessions` is shared with terminal tabs), the least busy session is shared.
+async fn channel_session<'a>(
     ssh: &SshState,
-    st: &'a SftpState,
+    pool: &'a Mutex<HashMap<String, Vec<UploadUse>>>,
+    open_lock: &tokio::sync::Mutex<()>,
     conn_id: &str,
     main: &Arc<SftpSession>,
 ) -> UploadSlot<'a> {
     let slot = |s: Arc<SftpSession>| UploadSlot {
-        st,
+        pool,
         conn_id: conn_id.to_string(),
         s,
     };
-    // Claims the main session if no large upload runs on it, else returns the number of busy sessions.
     let claim_main = || {
-        let mut uploads = st.uploads.lock().unwrap();
-        let list = uploads.entry(conn_id.to_string()).or_default();
+        let mut map = pool.lock().unwrap();
+        let list = map.entry(conn_id.to_string()).or_default();
         if list.iter().any(|(s, _)| Arc::ptr_eq(s, main)) {
             return Err(list.len());
         }
@@ -369,8 +371,7 @@ async fn upload_session<'a>(
     if claim_main().is_ok() {
         return slot(main.clone());
     }
-    // One extra channel opens at a time, so concurrent uploads cannot open more than the limit.
-    let _opening = st.upload_open.lock().await;
+    let _opening = open_lock.lock().await;
     let busy = match claim_main() {
         Ok(()) => return slot(main.clone()),
         Err(busy) => busy,
@@ -379,15 +380,14 @@ async fn upload_session<'a>(
         && busy < UPLOAD_CHANNELS
         && let Ok(extra) = open_session(ssh, conn_id).await
     {
-        let mut uploads = st.uploads.lock().unwrap();
-        uploads
-            .entry(conn_id.to_string())
+        let mut map = pool.lock().unwrap();
+        map.entry(conn_id.to_string())
             .or_default()
             .push((extra.clone(), 1));
         return slot(extra);
     }
-    let mut uploads = st.uploads.lock().unwrap();
-    let list = uploads.entry(conn_id.to_string()).or_default();
+    let mut map = pool.lock().unwrap();
+    let list = map.entry(conn_id.to_string()).or_default();
     let s = match list.iter_mut().min_by_key(|(_, n)| *n) {
         Some((s, n)) => {
             *n += 1;
@@ -398,21 +398,42 @@ async fn upload_session<'a>(
             main.clone()
         }
     };
-    drop(uploads);
+    drop(map);
     slot(s)
 }
 
-/// An upload's claim on a session from `upload_session`; an extra session closes when its last claim is dropped.
-struct UploadSlot<'a> {
+/// The session that carries the large files of one upload.
+async fn upload_session<'a>(
+    ssh: &SshState,
     st: &'a SftpState,
+    conn_id: &str,
+    main: &Arc<SftpSession>,
+) -> UploadSlot<'a> {
+    channel_session(ssh, &st.uploads, &st.upload_open, conn_id, main).await
+}
+
+/// The session that carries the large files of one download (avoids sharing OpenSSH's ~2 MiB per-channel window
+/// across concurrent downloads at high RTT).
+async fn download_session<'a>(
+    ssh: &SshState,
+    st: &'a SftpState,
+    conn_id: &str,
+    main: &Arc<SftpSession>,
+) -> UploadSlot<'a> {
+    channel_session(ssh, &st.downloads, &st.download_open, conn_id, main).await
+}
+
+/// A transfer's claim on a session from `channel_session`; an extra session closes when its last claim is dropped.
+struct UploadSlot<'a> {
+    pool: &'a Mutex<HashMap<String, Vec<UploadUse>>>,
     conn_id: String,
     s: Arc<SftpSession>,
 }
 
 impl Drop for UploadSlot<'_> {
     fn drop(&mut self) {
-        let mut uploads = self.st.uploads.lock().unwrap();
-        let Some(list) = uploads.get_mut(&self.conn_id) else {
+        let mut map = self.pool.lock().unwrap();
+        let Some(list) = map.get_mut(&self.conn_id) else {
             return;
         };
         if let Some(i) = list.iter().position(|(s, _)| Arc::ptr_eq(s, &self.s)) {
@@ -422,7 +443,7 @@ impl Drop for UploadSlot<'_> {
             }
         }
         if list.is_empty() {
-            uploads.remove(&self.conn_id);
+            map.remove(&self.conn_id);
         }
     }
 }
@@ -1257,18 +1278,26 @@ async fn run_ssh_exec(
     timeout: Duration,
     max_stdout: usize,
 ) -> CmdResult<(Vec<u8>, Vec<u8>, Option<u32>)> {
+    let deadline = tokio::time::Instant::now() + timeout;
     let handle = ssh.handle(conn_id)?;
-    let mut ch = handle
-        .channel_open_session()
+    let mut ch = tokio::time::timeout_at(deadline, handle.channel_open_session())
         .await
+        .map_err(|_| "err.sftp.timeout".to_string())?
         .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
     let wrapped = format!("sh -c {}", shell_quote(cmd));
-    if let Err(e) = ch.exec(true, wrapped).await {
-        let _ = ch.close().await;
-        return Err(crate::err!("err.sftp.error", error = e));
+    match tokio::time::timeout_at(deadline, ch.exec(true, wrapped)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            let _ = tokio::time::timeout(Duration::from_secs(5), ch.close()).await;
+            return Err(crate::err!("err.sftp.error", error = e));
+        }
+        Err(_) => {
+            let _ = tokio::time::timeout(Duration::from_secs(5), ch.close()).await;
+            return Err("err.sftp.timeout".to_string());
+        }
     }
 
-    let res = tokio::time::timeout(timeout, async {
+    let res = tokio::time::timeout_at(deadline, async {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut exit_code: Option<u32> = None;
@@ -1296,7 +1325,7 @@ async fn run_ssh_exec(
         Ok((stdout, stderr, exit_code))
     })
     .await;
-    let _ = ch.close().await;
+    let _ = tokio::time::timeout(Duration::from_secs(5), ch.close()).await;
     res.map_err(|_| "err.sftp.timeout".to_string())?
 }
 
@@ -1738,22 +1767,29 @@ pub async fn sftp_write_text_sudo(
 
     let wrapped = build_sudo_write_command(&path, content.len());
 
-    let handle = ssh.handle(&conn_id)?;
-    let mut ch = handle
-        .channel_open_session()
-        .await
-        .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
-    if let Err(e) = ch.exec(true, wrapped).await {
-        let _ = ch.close().await;
-        return Err(crate::err!("err.sftp.write", error = e));
-    }
-
     // Per step, not for the whole save: a large file over a slow link may take longer, and an interrupted upload
     // only loses the remote temp file (see SUDO_WRITE_SCRIPT).
     const SUDO_STEP_TIMEOUT: Duration = Duration::from_secs(30);
     const WRITE_CHUNK: usize = 32 * 1024;
     fn step<F: Future>(op: F) -> tokio::time::Timeout<F> {
         tokio::time::timeout(SUDO_STEP_TIMEOUT, op)
+    }
+
+    let handle = ssh.handle(&conn_id)?;
+    let mut ch = step(handle.channel_open_session())
+        .await
+        .map_err(|_| "err.sftp.timeout".to_string())?
+        .map_err(|e| crate::err!("err.ssh.channel", error = e))?;
+    match step(ch.exec(true, wrapped)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            let _ = tokio::time::timeout(Duration::from_secs(5), ch.close()).await;
+            return Err(crate::err!("err.sftp.write", error = e));
+        }
+        Err(_) => {
+            let _ = tokio::time::timeout(Duration::from_secs(5), ch.close()).await;
+            return Err("err.sftp.timeout".to_string());
+        }
     }
 
     let res: Result<CmdResult<()>, tokio::time::error::Elapsed> = async {
@@ -1770,7 +1806,7 @@ pub async fn sftp_write_text_sudo(
                 }
             }
         }
-        let _ = ch.eof().await;
+        let _ = step(ch.eof()).await?;
 
         let mut stderr = Vec::new();
         let mut exit_code: Option<u32> = None;
@@ -1801,7 +1837,7 @@ pub async fn sftp_write_text_sudo(
         Ok(classify_sudo_write_result(exit_code, &stderr))
     }
     .await;
-    let _ = ch.close().await;
+    let _ = tokio::time::timeout(Duration::from_secs(5), ch.close()).await;
     res.map_err(|_| "err.sftp.timeout".to_string())?
 }
 
@@ -2662,93 +2698,102 @@ async fn get_small_files(
 ) -> CmdResult<()> {
     let done = Arc::new(AtomicU64::new(prog.done));
     let last = Arc::new(Mutex::new(prog.last));
-    let sem = Arc::new(tokio::sync::Semaphore::new(FOLDER_WORKERS));
     let batch_abort = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut files = files.into_iter();
     let mut set = tokio::task::JoinSet::new();
     let mut names = HashMap::new();
-    for (rp, lp, size) in files {
-        let name = rp.clone();
-        let s = s.clone();
-        let app = app.clone();
-        let id_owned = prog.id.to_string();
-        let state = prog.state.clone();
-        let batch_abort = batch_abort.clone();
-        let done = done.clone();
-        let last = last.clone();
-        let sem = sem.clone();
-        let total = prog.total;
-        let rp = rp.clone();
-        let lp = lp.clone();
-        let size = *size;
-        let task = set.spawn(async move {
-            let _permit = sem.acquire().await.map_err(|_| CANCELLED.to_string())?;
-            if batch_abort.load(Ordering::Relaxed) {
-                return Err(CANCELLED.to_string());
-            }
-            check_state(&state)?;
-            let transfers = app.state::<SftpState>();
-            let limit = &transfers.down_limit;
-            let check = Progress {
-                app: &app,
-                id: &id_owned,
-                state: state.clone(),
-                limit,
-                total,
-                done: 0,
-                last: Instant::now(),
-            };
-            if resume && already_downloaded(&s, &rp, &lp, size, &check).await? {
-                add_shared_progress(&app, &id_owned, &done, &last, total, size, &rp);
-                return Ok(());
-            }
-            let part = lp.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()));
-            crate::drag_out::writing(&lp, &part);
-            let r = async {
-                let mut src = s.open(rp.as_str()).await.map_err(sftp_err)?;
-                let remote_meta = src.metadata().await.ok();
-                let remote_mtime = remote_meta.as_ref().and_then(|m| m.mtime);
-                let remote_perms = remote_meta.as_ref().and_then(|m| m.permissions);
-                let mut dst = create_part(&part).await.map_err(entry_io_err)?;
-                // Do not allocate a zeroed 1 MiB buffer per small file (noticeable with thousands of files).
-                let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
-                loop {
-                    if batch_abort.load(Ordering::Relaxed) {
-                        return Err(CANCELLED.to_string());
-                    }
-                    check_state(&state)?;
-                    let want = limit.chunk().min(buf.len());
-                    let n = src.read(&mut buf[..want]).await.map_err(io_err)?;
-                    if n == 0 {
-                        break;
-                    }
-                    limit.take(n, &state).await?;
-                    dst.write_all(&buf[..n]).await.map_err(io_err)?;
-                    add_shared_progress(&app, &id_owned, &done, &last, total, n as u64, &rp);
-                }
-                dst.shutdown().await.map_err(io_err)?;
-                dst.sync_all().await.map_err(io_err)?;
-                let std_dst = dst.into_std().await;
-                apply_local_perms(&std_dst, remote_perms);
-                apply_local_mtime(&std_dst, remote_mtime);
-                drop(std_dst);
-                tokio::fs::rename(&part, &lp).await.map_err(entry_io_err)
-            }
-            .await;
-            if r.is_err() {
-                let _ = tokio::fs::remove_file(&part).await;
-            }
-            r
-        });
-        names.insert(task.id(), name);
-    }
     let mut first_err: Option<String> = None;
-    while let Some(res) = set.join_next_with_id().await {
+    loop {
+        while set.len() < FOLDER_WORKERS
+            && !batch_abort.load(Ordering::Relaxed)
+            && let Some((rp, lp, size)) = files.next()
+        {
+            let name = rp.clone();
+            let s = s.clone();
+            let app = app.clone();
+            let id_owned = prog.id.to_string();
+            let state = prog.state.clone();
+            let batch_abort = batch_abort.clone();
+            let done = done.clone();
+            let last = last.clone();
+            let total = prog.total;
+            let rp = rp.clone();
+            let lp = lp.clone();
+            let size = *size;
+            let task = set.spawn(async move {
+                if batch_abort.load(Ordering::Relaxed) {
+                    return Err(CANCELLED.to_string());
+                }
+                check_state(&state)?;
+                let transfers = app.state::<SftpState>();
+                let limit = &transfers.down_limit;
+                let check = Progress {
+                    app: &app,
+                    id: &id_owned,
+                    state: state.clone(),
+                    limit,
+                    total,
+                    done: 0,
+                    last: Instant::now(),
+                };
+                if resume && already_downloaded(&s, &rp, &lp, size, &check).await? {
+                    add_shared_progress(&app, &id_owned, &done, &last, total, size, &rp);
+                    return Ok(());
+                }
+                let part = lp.with_file_name(format!(".xaxa-{}.part", Uuid::new_v4()));
+                crate::drag_out::writing(&lp, &part);
+                let r = async {
+                    let mut src = s.open(rp.as_str()).await.map_err(sftp_err)?;
+                    let remote_meta = src.metadata().await.ok();
+                    let remote_mtime = remote_meta.as_ref().and_then(|m| m.mtime);
+                    let remote_perms = remote_meta.as_ref().and_then(|m| m.permissions);
+                    let mut dst = create_part(&part).await.map_err(entry_io_err)?;
+                    // Do not allocate a zeroed 1 MiB buffer per small file (noticeable with thousands of files).
+                    let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
+                    loop {
+                        if batch_abort.load(Ordering::Relaxed) {
+                            return Err(CANCELLED.to_string());
+                        }
+                        check_state(&state)?;
+                        let want = limit.chunk().min(buf.len());
+                        let n = src.read(&mut buf[..want]).await.map_err(io_err)?;
+                        if n == 0 {
+                            break;
+                        }
+                        limit.take(n, &state).await?;
+                        dst.write_all(&buf[..n]).await.map_err(io_err)?;
+                        add_shared_progress(&app, &id_owned, &done, &last, total, n as u64, &rp);
+                    }
+                    dst.shutdown().await.map_err(io_err)?;
+                    dst.sync_all().await.map_err(io_err)?;
+                    let std_dst = dst.into_std().await;
+                    apply_local_perms(&std_dst, remote_perms);
+                    apply_local_mtime(&std_dst, remote_mtime);
+                    drop(std_dst);
+                    tokio::fs::rename(&part, &lp).await.map_err(entry_io_err)?;
+                    crate::drag_out::progressed();
+                    Ok::<(), String>(())
+                }
+                .await;
+                if r.is_err() {
+                    let _ = tokio::fs::remove_file(&part).await;
+                }
+                r
+            });
+            names.insert(task.id(), name);
+        }
+        let Some(res) = set.join_next_with_id().await else {
+            break;
+        };
         match res {
-            Ok((_, Ok(()))) => {}
+            Ok((task, Ok(()))) => {
+                names.remove(&task);
+            }
             Ok((task, Err(e))) if skippable(&e) => {
                 skipped.extend(names.remove(&task).map(|n| (n, e)))
             }
-            Ok((_, Err(e))) => {
+            Ok((task, Err(e))) => {
+                names.remove(&task);
                 if first_err.is_none() {
                     first_err = Some(e);
                     // Cooperative cancel instead of abort_all: the other tasks clean up their .part files and exit.
@@ -2756,12 +2801,15 @@ async fn get_small_files(
                 }
             }
             Err(e) if !e.is_cancelled() => {
+                names.remove(&e.id());
                 if first_err.is_none() {
                     first_err = Some(e.to_string());
                     batch_abort.store(true, Ordering::Relaxed);
                 }
             }
-            Err(_) => {}
+            Err(e) => {
+                names.remove(&e.id());
+            }
         }
     }
     prog.done = done.load(Ordering::Relaxed);
@@ -2835,6 +2883,13 @@ pub async fn sftp_download(
         if !small_files.is_empty() {
             get_small_files(&app, &s, &mut prog, small_files, resume, &mut plan.skipped).await?;
         }
+        // Large downloads take their own channel if another download already fills the main one.
+        let slot = if seq_files.iter().any(|f| f.2 > FOLDER_SMALL_MAX) {
+            Some(download_session(&ssh, st, conn, &s).await)
+        } else {
+            None
+        };
+        let s = slot.as_ref().map_or_else(|| s.clone(), |d| d.s.clone());
         for (rp, lp, size) in seq_files {
             prog.check()?;
             let saved = {
@@ -2945,7 +3000,9 @@ pub async fn sftp_download(
                 apply_local_perms(&std_dst, remote_perms);
                 apply_local_mtime(&std_dst, remote_mtime);
                 drop(std_dst);
-                tokio::fs::rename(&part, lp).await.map_err(entry_io_err)
+                tokio::fs::rename(&part, lp).await.map_err(entry_io_err)?;
+                crate::drag_out::progressed();
+                Ok::<(), String>(())
             }
             .await;
             if let Err(e) = r {
@@ -3316,126 +3373,138 @@ async fn put_small_files(
 ) -> CmdResult<()> {
     let done = Arc::new(AtomicU64::new(prog.done));
     let last = Arc::new(Mutex::new(prog.last));
-    let sem = Arc::new(tokio::sync::Semaphore::new(FOLDER_WORKERS));
     let batch_abort = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut files = files.into_iter();
     let mut set = tokio::task::JoinSet::new();
     let mut names = HashMap::new();
-    for (src, rp, size) in files {
-        let name = src.name();
-        let s = s.clone();
-        let app = app.clone();
-        let id_owned = prog.id.to_string();
-        let state = prog.state.clone();
-        let batch_abort = batch_abort.clone();
-        let done = done.clone();
-        let last = last.clone();
-        let sem = sem.clone();
-        let total = prog.total;
-        let task = set.spawn(async move {
-            let _permit = sem.acquire().await.map_err(|_| CANCELLED.to_string())?;
-            if batch_abort.load(Ordering::Relaxed) {
-                return Err(CANCELLED.to_string());
-            }
-            check_state(&state)?;
-            let transfers = app.state::<SftpState>();
-            let limit = &transfers.up_limit;
-            let current = src.name();
-            let (target, mut meta) = write_target(&s, &rp, true).await?;
-            let (src_mtime, src_perms) = src.meta().await;
-            if meta.perms.is_none() {
-                meta.perms = src_perms;
-            }
-            if resume
-                && let Ok(m) = s.symlink_metadata(&target).await
-                && m.is_regular()
-                && m.len() == size
-                && same_mtime(src_mtime, m.mtime)
-            {
-                let check = Progress {
-                    app: &app,
-                    id: &id_owned,
-                    state: state.clone(),
-                    limit,
-                    total,
-                    done: 0,
-                    last: Instant::now(),
-                };
-                if completed_contents_match(
-                    s.open(target.as_str()).await.ok(),
-                    src.open().await.ok(),
-                    size,
-                    &check,
-                    false,
-                )
-                .await?
-                {
-                    add_shared_progress(&app, &id_owned, &done, &last, total, size, &current);
-                    return Ok(());
-                }
-            }
-            let part = sibling(&target, ".xaxa-", &format!("{}.part", Uuid::new_v4()));
-            let attrs = FileAttributes {
-                permissions: meta.perms,
-                ..Default::default()
-            };
-            let r = async {
-                let mut src = src.open().await?;
-                let mut dst = s
-                    .open_with_flags_and_attributes(
-                        part.as_str(),
-                        OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
-                        attrs.clone(),
-                    )
-                    .await
-                    .map_err(sftp_err)?;
-                // Do not allocate a zeroed 1 MiB buffer per small file (noticeable with thousands of files).
-                let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
-                loop {
-                    if batch_abort.load(Ordering::Relaxed) {
-                        return Err(CANCELLED.to_string());
-                    }
-                    check_state(&state)?;
-                    let want = limit.chunk().min(buf.len());
-                    let n = src.read(&mut buf[..want]).await.map_err(io_err)?;
-                    if n == 0 {
-                        break;
-                    }
-                    limit.take(n, &state).await?;
-                    dst.write_all(&buf[..n]).await.map_err(io_err)?;
-                    add_shared_progress(&app, &id_owned, &done, &last, total, n as u64, &current);
-                }
-                dst.shutdown().await.map_err(io_err)?;
-                set_part_attrs(&s, &part, &meta, src_mtime).await;
-                replace(&s, &part, &target).await
-            }
-            .await;
-            if r.is_err() {
-                let _ = s.remove_file(part.as_str()).await;
-            }
-            r
-        });
-        names.insert(task.id(), name);
-    }
     let mut first_err: Option<String> = None;
-    while let Some(res) = set.join_next_with_id().await {
+    loop {
+        while set.len() < FOLDER_WORKERS
+            && !batch_abort.load(Ordering::Relaxed)
+            && let Some((src, rp, size)) = files.next()
+        {
+            let name = src.name();
+            let s = s.clone();
+            let app = app.clone();
+            let id_owned = prog.id.to_string();
+            let state = prog.state.clone();
+            let batch_abort = batch_abort.clone();
+            let done = done.clone();
+            let last = last.clone();
+            let total = prog.total;
+            let task = set.spawn(async move {
+                if batch_abort.load(Ordering::Relaxed) {
+                    return Err(CANCELLED.to_string());
+                }
+                check_state(&state)?;
+                let transfers = app.state::<SftpState>();
+                let limit = &transfers.up_limit;
+                let current = src.name();
+                let (target, mut meta) = write_target(&s, &rp, true).await?;
+                let (src_mtime, src_perms) = src.meta().await;
+                if meta.perms.is_none() {
+                    meta.perms = src_perms;
+                }
+                if resume
+                    && let Ok(m) = s.symlink_metadata(&target).await
+                    && m.is_regular()
+                    && m.len() == size
+                    && same_mtime(src_mtime, m.mtime)
+                {
+                    let check = Progress {
+                        app: &app,
+                        id: &id_owned,
+                        state: state.clone(),
+                        limit,
+                        total,
+                        done: 0,
+                        last: Instant::now(),
+                    };
+                    if completed_contents_match(
+                        s.open(target.as_str()).await.ok(),
+                        src.open().await.ok(),
+                        size,
+                        &check,
+                        false,
+                    )
+                    .await?
+                    {
+                        add_shared_progress(&app, &id_owned, &done, &last, total, size, &current);
+                        return Ok(());
+                    }
+                }
+                let part = sibling(&target, ".xaxa-", &format!("{}.part", Uuid::new_v4()));
+                let attrs = FileAttributes {
+                    permissions: meta.perms,
+                    ..Default::default()
+                };
+                let r = async {
+                    let mut src = src.open().await?;
+                    let mut dst = s
+                        .open_with_flags_and_attributes(
+                            part.as_str(),
+                            OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
+                            attrs.clone(),
+                        )
+                        .await
+                        .map_err(sftp_err)?;
+                    // Do not allocate a zeroed 1 MiB buffer per small file (noticeable with thousands of files).
+                    let mut buf = vec![0u8; (size as usize).clamp(8 * 1024, CHUNK)];
+                    loop {
+                        if batch_abort.load(Ordering::Relaxed) {
+                            return Err(CANCELLED.to_string());
+                        }
+                        check_state(&state)?;
+                        let want = limit.chunk().min(buf.len());
+                        let n = src.read(&mut buf[..want]).await.map_err(io_err)?;
+                        if n == 0 {
+                            break;
+                        }
+                        limit.take(n, &state).await?;
+                        dst.write_all(&buf[..n]).await.map_err(io_err)?;
+                        add_shared_progress(
+                            &app, &id_owned, &done, &last, total, n as u64, &current,
+                        );
+                    }
+                    dst.shutdown().await.map_err(io_err)?;
+                    set_part_attrs(&s, &part, &meta, src_mtime).await;
+                    replace(&s, &part, &target).await
+                }
+                .await;
+                if r.is_err() {
+                    let _ = s.remove_file(part.as_str()).await;
+                }
+                r
+            });
+            names.insert(task.id(), name);
+        }
+        let Some(res) = set.join_next_with_id().await else {
+            break;
+        };
         match res {
-            Ok((_, Ok(()))) => {}
+            Ok((task, Ok(()))) => {
+                names.remove(&task);
+            }
             Ok((task, Err(e))) if skippable(&e) => {
                 skipped.extend(names.remove(&task).map(|n| (n, e)))
             }
-            Ok((_, Err(e))) => {
+            Ok((task, Err(e))) => {
+                names.remove(&task);
                 if first_err.is_none() {
                     first_err = Some(e);
                     batch_abort.store(true, Ordering::Relaxed);
                 }
             }
             Err(e) if !e.is_cancelled() => {
+                names.remove(&e.id());
                 if first_err.is_none() {
                     first_err = Some(e.to_string());
                     batch_abort.store(true, Ordering::Relaxed);
                 }
             }
-            Err(_) => {}
+            Err(e) => {
+                names.remove(&e.id());
+            }
         }
     }
     prog.done = done.load(Ordering::Relaxed);

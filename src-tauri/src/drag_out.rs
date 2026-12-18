@@ -130,7 +130,7 @@ pub struct Contents {
 
 impl Contents {
     /// Without a notification (a rename between progress events) a reader looks again after this long.
-    const RECHECK: Duration = Duration::from_secs(1);
+    const RECHECK: Duration = Duration::from_millis(50);
 
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn pos(&self) -> u64 {

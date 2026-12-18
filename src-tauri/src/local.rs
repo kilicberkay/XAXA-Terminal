@@ -717,6 +717,10 @@ fn cwd_report_env(
 #[cfg(unix)]
 fn zsh_integration_dir() -> Option<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+    static ZSH_INIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = ZSH_INIT_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let uid = unsafe { libc::geteuid() };
     let dir = std::env::temp_dir().join(format!("xaxa-zsh-init-{uid}"));
     if !dir.is_dir() {
