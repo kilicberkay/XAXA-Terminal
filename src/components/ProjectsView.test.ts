@@ -339,7 +339,7 @@ describe("Tab tree", () => {
     setTabs(tab("api", [agent("working", "codex"), pane()]));
     render(Sidebar);
     const header = tree().querySelector<HTMLElement>("[data-header]")!;
-    await fireEvent.click(header.previousElementSibling!);
+    await fireEvent.click(header.parentElement!.previousElementSibling!);
     expect(header.getAttribute("aria-expanded")).toBe("false");
     expect(within(tree()).queryByText("+1 terminal")).toBeNull();
     await fireEvent.keyDown(header, { key: "ArrowRight" });
@@ -407,7 +407,7 @@ describe("Tab tree", () => {
     expect(headers).toHaveLength(2);
     expect(headers[0].textContent?.trim()).toBe("bash");
     expect(headers[0].hasAttribute("aria-expanded")).toBe(false);
-    expect(headers[0].previousElementSibling?.querySelector("svg")).toBeNull();
+    expect(headers[0].parentElement!.previousElementSibling?.querySelector("svg")).toBeNull();
     await fireEvent.keyDown(headers[0], { key: "ArrowLeft" });
     expect(localStorage.getItem("xaxa.projectsCollapsed")).toBeNull();
     expect(headers[1].getAttribute("aria-expanded")).toBe("true");
@@ -467,9 +467,9 @@ describe("Projects", () => {
     const headers = [...tree().querySelectorAll("[data-project-header]")];
     // Open groups leave counts to rows; single plain-terminal groups stay clean without a redundant "1 pane" badge
     expect(headers.map(headerText)).toEqual([
-      "user/app main On branch main",
+      "user/app main On branch main · Show changes",
       "notes",
-      "oss/app 1a2b3c4 Detached HEAD at 1a2b3c4",
+      "oss/app 1a2b3c4 Detached HEAD at 1a2b3c4 · Show changes",
       "bash",
     ]);
     // Rows name the agent and their tab when it differs from the project
@@ -532,11 +532,17 @@ describe("Projects", () => {
     await settle();
     const headers = [...tree().querySelectorAll("[data-project-header]")];
     expect(headers.map(headerText)).toEqual([
-      "lib feature/login ↑3 ↓19 On branch feature/login · 3 ahead, 19 behind upstream",
-      "cli main ↓2 On branch main · 2 behind upstream",
-      "app main On branch main",
+      "lib feature/login ↑3 ↓19 On branch feature/login · 3 ahead, 19 behind upstream · Show changes",
+      "cli main ↓2 On branch main · 2 behind upstream · Show changes",
+      "app main On branch main · Show changes",
     ]);
-    expect(headers[0].querySelector("[dir=ltr]")?.getAttribute("title")).toBe("On branch feature/login · 3 ahead, 19 behind upstream");
+    expect(headers[0].querySelector("[dir=ltr]")?.getAttribute("title")).toBe("On branch feature/login · 3 ahead, 19 behind upstream · Show changes");
+    // The hover actions are laid over the name's container; the branch is outside it, so they cannot cover it
+    const actions = headers[0].querySelector("[data-new-terminal]")!.parentElement!;
+    expect(actions.className).toContain("absolute");
+    expect(actions.parentElement!.classList.contains("relative")).toBe(true);
+    expect(actions.parentElement!.contains(headers[0].querySelector("[data-header]"))).toBe(true);
+    expect(actions.parentElement!.contains(headers[0].querySelector("[dir=ltr]"))).toBe(false);
     // No horizontal dividers between project header and sessions
     expect(tree().querySelector("[data-project-header] hr")).toBeNull();
     first.unmount();
@@ -693,6 +699,14 @@ describe("Projects as workspaces", () => {
     await fireEvent.input(filter, { target: { value: "" } });
     await fireEvent.click(document.querySelector<HTMLButtonElement>("[data-clear-recent]")!);
     expect(recentProjects()).toEqual([]);
+  });
+
+  it("Clear in Recent keeps the entry of an open project, which Recent does not show", async () => {
+    recordRecentProject({ path: "/w/app" });
+    recordRecentProject({ path: "/w/web" });
+    await show(tab("app", [pane({ localCwd: "/w/app" })]));
+    await fireEvent.click(document.querySelector<HTMLButtonElement>("[data-clear-recent]")!);
+    expect(recentProjects().map((p) => p.path)).toEqual(["/w/app"]);
   });
 
   it("records a project as recent only once its shell started there", async () => {
@@ -1234,11 +1248,10 @@ describe("Projects as workspaces", () => {
     handleAgentStateChange(p, "working", "done");
     await settle();
 
-    const reviewWrap = tree().querySelector<HTMLElement>("[data-agent-review]")!;
-    expect(reviewWrap).toBeTruthy();
-    expect(reviewWrap.textContent).toContain("+42");
-    expect(reviewWrap.textContent).toContain("−7");
-    const reviewBtn = tree().querySelector<HTMLButtonElement>("[data-review-changes]")!;
+    const reviewBtn = tree().querySelector<HTMLButtonElement>("[data-agent-review] [data-review-changes]")!;
+    expect(reviewBtn.textContent).toContain("+42");
+    expect(reviewBtn.textContent).toContain("−7");
+    expect(tree().querySelector("[data-dismiss-review]")?.getAttribute("aria-label")).toBe("Close");
     await fireEvent.click(reviewBtn);
     await settle();
     const dialog = screen.getByRole("dialog", { name: "Changes in app" });

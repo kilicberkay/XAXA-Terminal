@@ -38,7 +38,7 @@
   {#if onclick}
     <button
       type="button"
-      class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1 py-0.5 text-[11px] leading-none text-muted tabular-nums transition-colors hover:bg-wash-2 hover:text-fg focus-visible:-outline-offset-2"
+      class="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded px-1 text-[11px] leading-none text-muted tabular-nums transition-colors hover:bg-wash-2 hover:text-fg focus-visible:-outline-offset-2"
       title={label}
       onclick={(e) => {
         e.stopPropagation();

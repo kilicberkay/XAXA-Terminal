@@ -7,6 +7,13 @@ All notable changes to XAXA Terminal are documented in this file.
 ### Fixed
 
 - **Theme switching freeze**: light/dark now switches in a single frame. The old fade animated every element at once, so nested text colors kept restarting their transition, which froze the window and left parts of it in the old colors for a moment.
+- **Projects sidebar actions**: hovering or focusing a project no longer covers its branch and changes badge with the `+` and `…` buttons, so a short branch can be clicked again. The branch uses the free space of the row and is the first to shorten when there is none, before the project name.
+- **Clear in Recent** removes only the entries it shows; open and pinned projects keep theirs.
+- **Projects sidebar readability**: secondary text on the selected row meets 4.5:1 contrast in both themes, and the × buttons are labelled "Close" instead of "Cancel".
+
+### Changed
+
+- **Projects sidebar targets**: the branch and the changes badge have a taller click area and the branch tooltip says what a click does; the line counts of an agent review open the review too.
 
 ## [0.9.30]
 

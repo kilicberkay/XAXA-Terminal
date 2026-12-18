@@ -231,12 +231,6 @@ export function removeRecentProject(path: string, distro?: string | null): void 
   saveRecent();
 }
 
-export function clearRecentProjects(): void {
-  if (!store.recent.length) return;
-  store.recent = [];
-  saveRecent();
-}
-
 /** Reloads in-memory state from localStorage (used by tests) */
 export function resetProjectPins(): void {
   store.pinned = loadPinned();
