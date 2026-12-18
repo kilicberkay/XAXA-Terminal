@@ -2869,12 +2869,14 @@ pub async fn sftp_download(
 ) -> CmdResult<()> {
     let preserve_links = preserve_links.unwrap_or(false);
     let local = require_absolute(&local_path)?;
-    // Windows drops a trailing dot or space: "notes." would replace "notes"
-    if local
-        .file_name()
-        .is_some_and(|n| !n.to_str().is_some_and(safe_name))
-    {
-        return Err(crate::err!("err.fs.unsafeName", name = local.display()));
+    if let Some(name) = local.file_name().and_then(|n| n.to_str()) {
+        // Unix'te ters eğik çizgi içeren özgün adı tek dosya indirirken koru.
+        // Yeniden adlandırılan hedeflerde ve Windows'ta ortak kurallar geçerli.
+        let original =
+            cfg!(unix) && remote_path.rsplit('/').next() == Some(name) && remote_name_ok(name);
+        if !original && !safe_name(name) {
+            return Err(crate::err!("err.fs.unsafeName", name = local.display()));
+        }
     }
 
     // The cancel flag is registered before planning so a cancel during a large folder listing is not lost.
