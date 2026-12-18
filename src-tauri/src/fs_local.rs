@@ -433,6 +433,9 @@ fn copy_tree(
             skipped.push((name(), link_err(e)));
         }
     } else if meta.is_dir() {
+        #[cfg(not(unix))]
+        let dir = std::fs::DirBuilder::new();
+        #[cfg(unix)]
         let mut dir = std::fs::DirBuilder::new();
         // Never wider than the source, writable until it is filled
         #[cfg(unix)]
