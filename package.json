@@ -44,13 +44,13 @@
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2",
     "@testing-library/svelte": "^5.4.2",
-    "jsdom": "^31.0.1",
-    "selenium-webdriver": "^4.54.0",
-    "svelte": "^5.56.3",
-    "svelte-check": "^4.6.0",
+    "jsdom": "^31.3.0",
+    "selenium-webdriver": "^4.55.0",
+    "svelte": "^5.61.0",
+    "svelte-check": "^4.8.0",
     "tailwindcss": "^4.3.5",
     "typescript": "~6.0.3",
-    "vite": "^8.0.16",
+    "vite": "^8.4.3",
     "vitest": "^5.1.2"
   },
   "private": true
