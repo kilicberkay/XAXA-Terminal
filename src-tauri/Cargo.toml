@@ -59,7 +59,7 @@ aes = { version = "0.9", features = ["zeroize"] }
 des = "0.9"
 flate2 = "1"
 ironrdp = { version = "0.13", features = ["connector", "session", "input", "graphics", "displaycontrol", "dvc", "svc", "cliprdr", "rdpsnd"] }
-ironrdp-tokio = "0.7"
+ironrdp-tokio = "0.13"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 sha2 = "0.11"
 md-5 = "0.10"
