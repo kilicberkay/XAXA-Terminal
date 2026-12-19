@@ -355,7 +355,7 @@ impl FtpSession {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 pub(crate) fn test_transfer_idle(state: &FtpState, conn_id: &str) -> bool {
     state
         .sessions
