@@ -775,6 +775,12 @@ describe("RDP (real FreeRDP shadow server)", { skip: skipRdp }, () => {
 
   step("connect: profile, password and certificate prompts, desktop canvas, then close", async (context) => {
     cleanupAfter(context);
+    if (process.env.XAXA_REQUIRE_FREERDP3 === "1") {
+      const engine = await d.executeAsyncScript(
+        "const cb = arguments[arguments.length - 1]; try { window.__TAURI_INTERNALS__.invoke('rdp_embedded_engine').then((v) => cb(String(v)), (e) => cb('ERR:' + e)); } catch (e) { cb('ERR:' + e); }",
+      );
+      assert.equal(engine, "FreeRDP 3", "RDP UI e2e requires the FreeRDP 3 engine");
+    }
     await createProfile("e2e-rdp", "rdp", { host: rdpHost, port: rdpPort, username: rdpUser });
     await profileMenu("e2e-rdp", "RDP");
     await connectDesktop(rdpPassword);

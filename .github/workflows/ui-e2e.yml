@@ -38,10 +38,10 @@ jobs:
           echo "app=$app" >> "$GITHUB_OUTPUT"
 
   linux:
-    name: ui-e2e (ubuntu-22.04)
+    name: ui-e2e (ubuntu-24.04)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,7 +49,7 @@ jobs:
       - name: Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential lld pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev webkit2gtk-driver xvfb xauth dbus dbus-x11 socat
+          sudo apt-get install -y --no-install-recommends build-essential lld pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev webkit2gtk-driver xvfb xauth dbus dbus-daemon dbus-bin dbus-x11 socat freerdp3-dev libavcodec-dev
           echo 'RUSTFLAGS=-C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -63,7 +63,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          key: ui-e2e
+          key: ui-e2e-2404
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -76,9 +76,15 @@ jobs:
 
       - run: npm ci
 
-      # Debug build, no bundle: binary at src-tauri/target/debug/xaxa-terminal
+      # Debug build, no bundle: binary at src-tauri/target/debug/xaxa-terminal. build.rs also builds the
+      # FreeRDP 3 bridge into OUT_DIR when freerdp3-dev is installed; the explicit build below pins a stable path.
       - name: Build the app
         run: npm run tauri build -- --debug --no-bundle
+
+      - name: Build FreeRDP 3 bridge
+        run: |
+          sh src-tauri/c/build-bridge.sh src-tauri/target/debug/libxaxa_freerdp.so
+          readelf -d src-tauri/target/debug/libxaxa_freerdp.so | grep NEEDED
 
       - name: Start protocol lab
         env:
@@ -91,6 +97,9 @@ jobs:
       # The default Xvfb screen (640x480x8) is too small for a 1280x800 window
       - name: UI tests
         timeout-minutes: 15
+        env:
+          XAXA_FREERDP_BRIDGE: ${{ github.workspace }}/src-tauri/target/debug/libxaxa_freerdp.so
+          XAXA_REQUIRE_FREERDP3: "1"
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24 -noreset" node --test --test-concurrency=1 --test-reporter=spec e2e-ui/app.test.mjs e2e-ui/helpers.test.mjs
 
       - name: Screenshots

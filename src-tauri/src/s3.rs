@@ -117,7 +117,7 @@ impl S3Manager {
 }
 
 /// Test helper: ETag of an object (multipart uploads end in `-<parts>`).
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 pub(crate) async fn test_object_etag(
     state: &S3Manager,
     conn_id: &str,

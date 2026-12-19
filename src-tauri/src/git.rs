@@ -4978,6 +4978,8 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         let s = |p: &Path| p.display().to_string();
         let repo = tmp.join("repo");
         assert!(git(tmp, &["init", "-q", "-b", "main", "repo"]));
+        assert!(git(&repo, &["config", "user.name", "Test User"]));
+        assert!(git(&repo, &["config", "user.email", "test@example.com"]));
         assert!(git(&repo, &["config", "core.autocrlf", "false"]));
         write(&repo.join("a.txt"), "one\n");
         assert!(git(&repo, &["add", "."]));
