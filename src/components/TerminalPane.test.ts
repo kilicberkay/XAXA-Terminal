@@ -1091,6 +1091,16 @@ describe("TerminalPane — clipboard", () => {
     expect(errorToasts()).toEqual(["Couldn't copy to clipboard: permission denied"]);
   });
 
+  it("falls back to native desktop_clipboard_write when Web Clipboard writeText is denied", async () => {
+    clipboard.writeText.mockRejectedValue(new DOMException("Not allowed", "NotAllowedError"));
+    const { ipc, term } = await mountLocal({ desktop_clipboard_write: () => null });
+    term.selection = "copied-native";
+    term.pressCtrlShift("KeyC");
+    await flush();
+    expect(ipc.argsOf("desktop_clipboard_write")).toEqual([{ text: "copied-native" }]);
+    expect(errorToasts()).toEqual([]);
+  });
+
   it("Ctrl+Shift+V pastes the clipboard with term_write and focuses the terminal (confirmation off)", async () => {
     settings.confirmMultilinePaste = false;
     clipboard.readText.mockResolvedValue("echo 1\necho 2");
@@ -1518,6 +1528,17 @@ describe("TerminalPane — clipboard", () => {
     expect(errorToasts()).toEqual(["Couldn't read from clipboard: access denied"]);
   });
 
+  it("falls back to native desktop_clipboard_read when Web Clipboard readText is denied", async () => {
+    clipboard.readText.mockRejectedValue(
+      new DOMException("The request is not allowed by the user agent or the platform in the current context", "NotAllowedError"),
+    );
+    const { ipc, term } = await mountLocal({ desktop_clipboard_read: () => "echo native-paste" });
+    term.pressCtrlShift("KeyV");
+    await flush();
+    expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "echo native-paste" }]);
+    expect(errorToasts()).toEqual([]);
+  });
+
   it("with copy on select on, the selection is copied; with it off it is not", async () => {
     const { term } = await mountLocal();
     vi.useFakeTimers();
@@ -1539,6 +1560,40 @@ describe("TerminalPane — clipboard", () => {
   });
 
   const ctrl = (code: string) => new KeyboardEvent("keydown", { code, key: code.slice(3).toLowerCase(), ctrlKey: true, cancelable: true });
+
+  it("macOS üzerinde hem ⌘C hem de kısayol listesindeki ⌘⇧C seçimi kopyalar", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    try {
+      const { term } = await mountLocal();
+      for (const shiftKey of [false, true]) {
+        term.selection = "metin";
+        expect(term.key(new KeyboardEvent("keydown", { code: "KeyC", metaKey: true, shiftKey }))).toBe(false);
+      }
+      expect(clipboard.writeText).toHaveBeenCalledTimes(2);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it("macOS Meta için seçilen Option tarafını kullanır", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const before = { macOptionIsMeta: settings.macOptionIsMeta, macOptionSide: settings.macOptionSide };
+    try {
+      settings.macOptionIsMeta = true;
+      settings.macOptionSide = "right";
+      const { term } = await mountLocal();
+      for (const code of ["AltLeft", "AltRight"]) {
+        term.key(new KeyboardEvent("keydown", { code, altKey: true }));
+        term.key(new KeyboardEvent("keydown", { code: "KeyB", altKey: true }));
+        expect(term.options.macOptionIsMeta).toBe(code === "AltRight");
+        term.key(new KeyboardEvent("keyup", { code }));
+        expect(term.options.macOptionIsMeta).toBe(false);
+      }
+    } finally {
+      platform.mockRestore();
+      Object.assign(settings, before);
+    }
+  });
 
   it("Windows style: Ctrl+C copies and clears a selection, otherwise ^C goes to the shell; Ctrl+V pastes", async () => {
     settings.ctrlCopyPaste = true;
@@ -1616,6 +1671,36 @@ describe("TerminalPane — font size and pane actions", () => {
     zoomFont(0);
     await flush();
     expect(term.options.fontSize).toBe(base);
+  });
+
+  it("on macOS Cmd+wheel zooms the terminal font size; on non-macOS Meta+wheel is ignored", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    try {
+      const { container } = await mountLocal();
+      const host = container.querySelector('[role="presentation"]')!;
+      const base = settings.fontSize;
+      const metaWheel = (deltaY: number) => {
+        const ev = new WheelEvent("wheel", { deltaY, metaKey: true, bubbles: true, cancelable: true });
+        host.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      };
+      expect(metaWheel(-100)).toBe(true);
+      expect(termFontSize()).toBe(base + 1);
+      expect(metaWheel(100)).toBe(true);
+      expect(termFontSize()).toBe(base);
+
+      platform.mockReturnValue("Linux x86_64");
+      const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64)");
+      try {
+        expect(metaWheel(-100)).toBe(false);
+        expect(termFontSize()).toBe(base);
+      } finally {
+        ua.mockRestore();
+      }
+      zoomFont(0);
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   it("clear/reset actions are registered for the command palette and removed on unmount", async () => {
@@ -2253,6 +2338,26 @@ describe("TerminalPane — WebGL contexts", () => {
     }
     return tabs;
   }
+  it("WebGL kapatıldığında açık sekmeler DOM çizimine geçer ve yenilenir", async () => {
+    const refreshSpy = vi.fn();
+    proto.refresh = refreshSpy;
+    await mountTabs(2);
+    expect(owners()).toEqual([0, 1]);
+    refreshSpy.mockClear();
+    try {
+      settings.terminalWebgl = false;
+      await flush();
+      expect(owners()).toEqual([]);
+      expect(refreshSpy).toHaveBeenCalledTimes(2);
+      expect(refreshSpy).toHaveBeenCalledWith(0, terms[0].rows - 1);
+      expect(refreshSpy).toHaveBeenCalledWith(0, terms[1].rows - 1);
+    } finally {
+      settings.terminalWebgl = true;
+    }
+    await flush();
+    expect(owners()).toEqual([1]);
+  });
+
   const show = async (tab: { id: string }) => {
     app.activeId = tab.id;
     await flush();

@@ -49,7 +49,7 @@
   "security.autoLockHelp": "Geöffnete Sitzungen laufen weiter, während der Tresor gesperrt ist.",
   "security.autoLockManual": "Manuell sperren mit <b>{keys}</b>",
   "security.contentProtection": "Bildschirmaufnahmeschutz",
-  "security.contentProtectionHelp": "Unter Windows/macOS erscheint das Fenster in Screenshots und Aufnahmen leer. Unter Linux nicht unterstützt.",
+  "security.contentProtectionHelp": "Windows und macOS fordern Aufnahmeschutz beim Betriebssystem an. Aufnahmewerkzeuge können ihn insbesondere unter macOS ignorieren. Unter Linux nicht verfügbar.",
   "security.file": "Datei: <b>{path}</b>",
   "security.exportWarning": "Die Datei enthält alle Sitzungen und gespeicherten Passwörter. Wählen Sie ein starkes Passwort, das sich von Ihrem Master-Passwort unterscheidet; wenn Sie es vergessen, kann die Datei nicht geöffnet werden.",
   "security.importStripped": "Aus Sicherheitsgründen werden Startbefehle, automatische Antworten, Portweiterleitungen, ProxyCommand, Agent- und vertrauenswürdige X11-Weiterleitung, RDP-Startprogramme und freigegebene Geräte sowie vertrauenswürdige Zertifikate nicht importiert. Bereits im Tresor vorhandene Sitzungen bleiben unverändert.",
@@ -73,5 +73,8 @@
   "security.switchVaultBody": "Der ausgewählte Ordner enthält bereits einen Tresor. Die App wird gesperrt und öffnet diesen Tresor; Sie benötigen sein Master-Passwort. Die Sitzungen des aktuellen Tresors bleiben in <b>{dir}</b> und werden nicht zusammengeführt. Um sie mitzunehmen, exportieren Sie sie vorher und importieren Sie sie nach dem Wechsel.",
   "security.switchVault": "Wechseln",
   "security.importSettings": "Auch die in der Datei gespeicherten Einstellungen übernehmen",
-  "security.importSettingsHelp": "Editor-, Shell-, Protokollordner-, Zwischenablage-, X11- und Update-Einstellungen bleiben unverändert; Bildschirmaufnahmeschutz und automatische Sperre können nur strenger werden."
+  "security.importSettingsHelp": "Editor-, Shell-, Protokollordner-, Zwischenablage-, X11- und Update-Einstellungen bleiben unverändert; Bildschirmaufnahmeschutz und automatische Sperre können nur strenger werden.",
+  "security.settingsImportConfirm": "Ich bestätige die mit * markierten sensiblen Änderungen.",
+  "security.settingsImportFailed": "Speichern fehlgeschlagen. Prüfe die aktuellen Einstellungen und importiere erneut.",
+  "security.settingsImportRulesChanged": "Regelinhalte oder Reihenfolge ändern sich. Muster sind in dieser Vorschau ausgeblendet, da sie sensible Texte enthalten können."
 }

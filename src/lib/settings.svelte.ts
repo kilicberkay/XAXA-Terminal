@@ -29,22 +29,23 @@ export const FONT_MIN = 10;
 export const FONT_MAX = 36;
 const FONT_DEFAULT = 13;
 
-const isWindows = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
-/** Evaluated per call (unlike isWindows) so tests can change the user agent */
+/** Evaluated per call so tests can change the user agent / platform */
 export const onWindows = (): boolean => typeof navigator !== "undefined" && /Win/i.test(navigator.platform || navigator.userAgent);
 /** Evaluated per call so tests can change the platform */
 export const isMac = (): boolean =>
   typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
 
 /** Same rules as the backend's X display check: empty, host:N[.S] (6000+N <= 65535) or /socket/path:N[.S] */
-export function validX11Display(v: string): boolean {
+export function validX11Display(v: string, windows = onWindows()): boolean {
   if (!v) return true;
-  const m = /^(.*):(\d+)(?:\.\d+)?$/s.exec(v);
-  if (!m) return false;
-  const [, host, n] = m;
-  if (host.startsWith("/")) return true;
+  const m = /^(.*):(\d+)(?:\.(\d+))?$/.exec(v);
+  if (!m || /[\p{Cc}]/u.test(v)) return false;
+  const [, host, n, screen = "0"] = m;
+  if (Number(screen) > 0xffffffff) return false;
+  if (host.startsWith("/")) return !windows && Number(n) <= 65535;
   if (6000 + Number(n) > 65535) return false;
-  return host === "" || host === "unix" || /^\[[^\]\s]+\]$/.test(host) || !/[\s,#*?![\]@/\\]/.test(host);
+  const name = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+  return host === "" || (name !== "" && new TextEncoder().encode(name).length <= 255 && !/[\s,#*?![\]@/\\]/.test(name));
 }
 
 /** Defaults of app-wide shortcuts (App.svelte); in-terminal shortcuts are fixed */
@@ -129,9 +130,17 @@ export const FIXED_KEYS = {
 /** Assigning one of these counts as a conflict */
 export const FIXED_SHORTCUTS = Object.values(FIXED_KEYS).flat();
 
-/** Display form of a combo: on macOS Ctrl (Cmd) and Alt (Option) show as ⌘ and ⌥ */
-export const keyLabel = (combo: string): string =>
-  isMac() ? combo.replace(/^Ctrl\+/, "⌘").replace(/(^|\+|⌘)Alt\+/, "$1⌥").replace("Shift+", "⇧") : combo;
+/** Display form of a combo: on macOS Ctrl (Cmd) and Alt (Option) show as ⌘ and ⌥; Ctrl+Tab stays ⌃Tab (⌘Tab is App Switcher) */
+export const keyLabel = (combo: string): string => {
+  if (!isMac()) return combo;
+  const ctrl = /^Ctrl\+(Shift\+)?Tab$/.test(combo) ? "⌃" : "⌘";
+  return combo.replace(/^Ctrl\+/, ctrl).replace(/(^|\+|⌘|⌃)Alt\+/, "$1⌥").replace("Shift+", "⇧");
+};
+
+export const isFixedShortcut = (combo: string): boolean =>
+  FIXED_SHORTCUTS.includes(combo) || (isMac() && /^Ctrl\+[CVF]$/.test(combo));
+
+export const platformState = $state({ trayAvailable: null as boolean | null, startMinimizedError: false });
 
 /**
  * Tooltip text with its shortcut: "{keys}" in a translation is filled in, otherwise " (keys)" is appended.
@@ -210,24 +219,41 @@ export function comboOf(e: KeyboardEvent): string | null {
   return `${ctrl ? "Ctrl+" : ""}${e.altKey ? "Alt+" : ""}${e.shiftKey && key !== "=" ? "Shift+" : ""}${key}`;
 }
 
-const validCombo = (v: unknown): v is string =>
-  typeof v === "string" && v.length <= 24 && /^(Ctrl\+(Alt\+)?|Alt\+)(Shift\+)?[^+]+$/.test(v);
+const validCombo = (v: unknown): v is string => {
+  if (typeof v !== "string" || v.length > 24) return false;
+  const m = /^(Ctrl\+(?:Alt\+)?|Alt\+)(Shift\+)?([^+]+)$/.exec(v);
+  if (!m) return false;
+  const [, , shift, key] = m;
+  if (shift && key === "=") return false;
+  return /^[A-Z0-9]$/.test(key) || /^F(?:[1-9]|1[0-2])$/.test(key) ||
+    /^Arrow(?:Up|Down|Left|Right)$/.test(key) || Object.hasOwn(KEY_NAMES, key) ||
+    (key.length === 1 && /^[^\p{L}\p{N}\p{C}\s+]$/u.test(key));
+};
+
+const clipboardCombo = (combo: string) => combo === "Ctrl+C" || combo === "Ctrl+V";
 
 /** "" = turned off */
-export const shortcut = (id: ShortcutId): string => settings.shortcuts[id] ?? SHORTCUTS[id];
+export const shortcut = (id: ShortcutId): string => {
+  const combo = settings.shortcuts[id] ?? SHORTCUTS[id];
+  return settings.ctrlCopyPaste && clipboardCombo(combo) ? "" : combo;
+};
 
-/**
- * Custom assignments ("" = off). A default (e.g. one added in an update) that equals another action's custom combo is
- * turned off: the user's binding wins.
- */
-function cleanShortcuts(raw: unknown): Settings["shortcuts"] {
+/** Özel atama varsayılandan önceliklidir; bir tuş yalnız bir eyleme atanır. */
+function cleanShortcuts(raw: unknown, ctrlCopyPaste: boolean): Settings["shortcuts"] {
   const out: Settings["shortcuts"] = {};
+  const custom = new Set<string>();
   for (const id of SHORTCUT_IDS) {
     const v: unknown = raw && typeof raw === "object" ? (raw as Record<string, unknown>)[id] : undefined;
-    if (v === "" || validCombo(v)) out[id] = v;
+    if (v === "") out[id] = v;
+    else if (validCombo(v) && !isFixedShortcut(v) && !(ctrlCopyPaste && clipboardCombo(v))) {
+      if (v === SHORTCUTS[id]) out[id] = v;
+      else if (!custom.has(v)) {
+        custom.add(v);
+        out[id] = v;
+      }
+    }
   }
-  const custom = new Set(SHORTCUT_IDS.filter((id) => out[id] && out[id] !== SHORTCUTS[id]).map((id) => out[id]));
-  for (const id of SHORTCUT_IDS) if (out[id] === undefined && custom.has(SHORTCUTS[id])) out[id] = "";
+  for (const id of SHORTCUT_IDS) if ((out[id] ?? SHORTCUTS[id]) === SHORTCUTS[id] && custom.has(SHORTCUTS[id])) out[id] = "";
   return out;
 }
 
@@ -327,10 +353,12 @@ export interface Settings {
   confirmCloseTab: boolean;
   /** Use the Option key as Meta (Alt) on macOS */
   macOptionIsMeta: boolean;
+  macOptionSide: "both" | "left" | "right";
   /** Terminal line height (1.0–2.0) */
   lineHeight: number;
   unicodeGraphemes: boolean;
   terminalImages: boolean;
+  terminalWebgl: boolean;
   /** xterm.js screen reader mode */
   screenReaderMode: boolean;
   /** Terminal bell notification: off / visual / audible */
@@ -363,6 +391,8 @@ export interface Settings {
 
 export const AUTO_LOCK_OPTIONS = [0, 5, 15, 30, 60];
 
+export const SETTINGS_SCHEMA_VERSION = 1;
+
 const KEY = "xaxa.settings";
 const DEFAULTS: Settings = {
   theme: "system",
@@ -371,7 +401,7 @@ const DEFAULTS: Settings = {
   cursorStyle: "block",
   cursorBlink: true,
   copyOnSelect: false,
-  ctrlCopyPaste: isWindows,
+  ctrlCopyPaste: onWindows(),
   shortcuts: {},
   sidePanelWidth: 300,
   externalEditor: "",
@@ -413,9 +443,11 @@ const DEFAULTS: Settings = {
   notifyDisconnect: true,
   confirmCloseTab: false,
   macOptionIsMeta: false,
+  macOptionSide: "both",
   lineHeight: 1.2,
   unicodeGraphemes: false,
   terminalImages: false,
+  terminalWebgl: true,
   screenReaderMode: false,
   bellStyle: "none",
   keywordHighlight: false,
@@ -438,106 +470,155 @@ export const cleanEditor = (v: unknown): string => (typeof v === "string" ? v.tr
 export const clamp = (v: unknown, min: number, max: number, def: number): number =>
   typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v))) : def;
 
-function load(): Settings {
-  let raw: Partial<Settings> = {};
+export type SettingKey = keyof Settings;
+const keys = Object.keys(DEFAULTS) as SettingKey[];
+export function defaultSettings(): Settings {
+  return parseSettings({});
+}
+
+const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+export function modifiedSettings(scope: readonly SettingKey[] = keys): SettingKey[] {
+  const defaults = defaultSettings();
+  return scope.filter((k) => !same(settings[k], defaults[k]));
+}
+
+export const settingsSave = $state<{ status: "saving" | "saved" | "error" | "corrupt" }>({ status: "saved" });
+let corruptPending = false;
+
+function decodeStored(text: string | null): Settings | null {
+  if (text === null) return defaultSettings();
+  let raw: unknown;
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    // a "null" record used to crash the app on startup when reading raw.theme
-    if (v && typeof v === "object") raw = v;
+    raw = JSON.parse(text);
   } catch {
-    // corrupt record: continue with defaults
+    raw = null;
   }
-  return parseSettings(raw);
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) return parseSettings(raw);
+  settingsSave.status = "corrupt";
+  corruptPending = true;
+  return null;
+}
+
+let migrate = false;
+function load(): Settings {
+  try {
+    const text = localStorage.getItem(KEY);
+    const value = decodeStored(text);
+    migrate = value !== null && text !== null && text !== JSON.stringify(value);
+    return value ?? defaultSettings();
+  } catch {
+    settingsSave.status = "error";
+    return defaultSettings();
+  }
 }
 
 /** Fields read from records written by older versions */
-type LegacySettings = Partial<Settings> & { overwritePolicy?: unknown };
+type LegacySettings = Partial<Settings> & { overwritePolicy?: unknown; schemaVersion?: unknown };
+
+/** Centralizes legacy schema migrations (unversioned and older records) into the current Settings shape */
+export function migrateRawSettings(raw: LegacySettings): Partial<Settings> {
+  const out: Partial<Settings> = { ...raw };
+  // Older versions had one rule for both directions (overwritePolicy): it becomes the default of each
+  if (raw.overwritePolicy !== undefined) {
+    if (out.overwriteDownload == null) out.overwriteDownload = cleanOverwrite(raw.overwritePolicy);
+    if (out.overwriteUpload == null) out.overwriteUpload = cleanOverwrite(raw.overwritePolicy);
+  }
+  // Settings from before bellFlash: on for those who already wanted to hear about bells
+  if (typeof out.bellFlash !== "boolean" && raw.notifyBell === true) {
+    out.bellFlash = true;
+  }
+  return out;
+}
 
 /** Validates every field (stored record, imported file); anything missing or invalid gets its default */
 export function parseSettings(raw: Partial<Settings>): Settings {
-  const checklist: Partial<Settings["checklist"]> = raw.checklist && typeof raw.checklist === "object" ? raw.checklist : {};
+  const migrated = migrateRawSettings(raw as LegacySettings);
+  const checklist: Partial<Settings["checklist"]> = migrated.checklist && typeof migrated.checklist === "object" ? migrated.checklist : {};
+  const ctrlCopyPaste = typeof migrated.ctrlCopyPaste === "boolean" ? migrated.ctrlCopyPaste : onWindows();
+  const x11Display = typeof migrated.x11Display === "string" ? migrated.x11Display.trim().slice(0, 255) : "";
   return {
-    theme: raw.theme === "light" || raw.theme === "dark" ? raw.theme : "system",
-    fontSize: clamp(raw.fontSize, FONT_MIN, FONT_MAX, DEFAULTS.fontSize),
-    scrollback: clamp(raw.scrollback, 1000, 100000, DEFAULTS.scrollback),
-    cursorStyle: raw.cursorStyle === "bar" || raw.cursorStyle === "underline" ? raw.cursorStyle : "block",
-    cursorBlink: typeof raw.cursorBlink === "boolean" ? raw.cursorBlink : DEFAULTS.cursorBlink,
-    copyOnSelect: raw.copyOnSelect === true,
-    ctrlCopyPaste: typeof raw.ctrlCopyPaste === "boolean" ? raw.ctrlCopyPaste : DEFAULTS.ctrlCopyPaste,
-    shortcuts: cleanShortcuts(raw.shortcuts),
-    sidePanelWidth: clamp(raw.sidePanelWidth, 220, 4000, DEFAULTS.sidePanelWidth),
-    externalEditor: cleanEditor(raw.externalEditor),
-    remoteOpenWith: REMOTE_OPEN_WITH.includes(raw.remoteOpenWith as RemoteOpenWith) ? (raw.remoteOpenWith as RemoteOpenWith) : "internal",
-    autoLockMinutes: AUTO_LOCK_OPTIONS.includes(raw.autoLockMinutes as number)
-      ? (raw.autoLockMinutes as number)
+    theme: migrated.theme === "light" || migrated.theme === "dark" ? migrated.theme : "system",
+    fontSize: clamp(migrated.fontSize, FONT_MIN, FONT_MAX, DEFAULTS.fontSize),
+    scrollback: clamp(migrated.scrollback, 1000, 100000, DEFAULTS.scrollback),
+    cursorStyle: migrated.cursorStyle === "bar" || migrated.cursorStyle === "underline" ? migrated.cursorStyle : "block",
+    cursorBlink: typeof migrated.cursorBlink === "boolean" ? migrated.cursorBlink : DEFAULTS.cursorBlink,
+    copyOnSelect: migrated.copyOnSelect === true,
+    ctrlCopyPaste,
+    shortcuts: cleanShortcuts(migrated.shortcuts, ctrlCopyPaste),
+    sidePanelWidth: clamp(migrated.sidePanelWidth, 220, 4000, DEFAULTS.sidePanelWidth),
+    externalEditor: cleanEditor(migrated.externalEditor),
+    remoteOpenWith: REMOTE_OPEN_WITH.includes(migrated.remoteOpenWith as RemoteOpenWith) ? (migrated.remoteOpenWith as RemoteOpenWith) : "internal",
+    autoLockMinutes: AUTO_LOCK_OPTIONS.includes(migrated.autoLockMinutes as number)
+      ? (migrated.autoLockMinutes as number)
       : DEFAULTS.autoLockMinutes,
-    contentProtection: raw.contentProtection === true,
-    closeToTray: typeof raw.closeToTray === "boolean" ? raw.closeToTray : DEFAULTS.closeToTray,
-    restoreScrollback: raw.restoreScrollback === true,
-    restoreTabs: typeof raw.restoreTabs === "boolean" ? raw.restoreTabs : DEFAULTS.restoreTabs,
-    autoReconnect: typeof raw.autoReconnect === "boolean" ? raw.autoReconnect : DEFAULTS.autoReconnect,
-    animateStatus: typeof raw.animateStatus === "boolean" ? raw.animateStatus : DEFAULTS.animateStatus,
-    notifyAgent: typeof raw.notifyAgent === "boolean" ? raw.notifyAgent : DEFAULTS.notifyAgent,
-    notifyAgentDone: typeof raw.notifyAgentDone === "boolean" ? raw.notifyAgentDone : DEFAULTS.notifyAgentDone,
-    checkUpdates: typeof raw.checkUpdates === "boolean" ? raw.checkUpdates : null,
-    language: isLocale(raw.language) ? raw.language : "system",
-    transferParallel: clamp(raw.transferParallel, 1, 10, DEFAULTS.transferParallel),
-    limitDownKBps: clamp(raw.limitDownKBps, 0, MAX_LIMIT_KBPS, 0),
-    limitUpKBps: clamp(raw.limitUpKBps, 0, MAX_LIMIT_KBPS, 0),
-    preserveLinks: raw.preserveLinks === true,
-    // Older versions had one rule for both directions (overwritePolicy): it becomes the default of each
-    overwriteDownload: cleanOverwrite(raw.overwriteDownload ?? (raw as LegacySettings).overwritePolicy),
-    overwriteUpload: cleanOverwrite(raw.overwriteUpload ?? (raw as LegacySettings).overwritePolicy),
-    confirmTransfer: typeof raw.confirmTransfer === "boolean" ? raw.confirmTransfer : DEFAULTS.confirmTransfer,
-    keepFileVersions: typeof raw.keepFileVersions === "boolean" ? raw.keepFileVersions : DEFAULTS.keepFileVersions,
-    clipboardHistory: typeof raw.clipboardHistory === "boolean" ? raw.clipboardHistory : DEFAULTS.clipboardHistory,
-    rightClickPaste: raw.rightClickPaste === true,
-    fontFamily: typeof raw.fontFamily === "string" ? raw.fontFamily.trim().slice(0, 120) : "",
-    x11Display: typeof raw.x11Display === "string" ? raw.x11Display.trim().slice(0, 255) : "",
-    terminalScheme: TERMINAL_SCHEMES.includes(raw.terminalScheme as TerminalScheme)
-      ? (raw.terminalScheme as TerminalScheme)
+    contentProtection: migrated.contentProtection === true,
+    closeToTray: typeof migrated.closeToTray === "boolean" ? migrated.closeToTray : DEFAULTS.closeToTray,
+    restoreTabs: typeof migrated.restoreTabs === "boolean" ? migrated.restoreTabs : DEFAULTS.restoreTabs,
+    restoreScrollback: migrated.restoreScrollback === true,
+    autoReconnect: typeof migrated.autoReconnect === "boolean" ? migrated.autoReconnect : DEFAULTS.autoReconnect,
+    animateStatus: typeof migrated.animateStatus === "boolean" ? migrated.animateStatus : DEFAULTS.animateStatus,
+    notifyAgent: typeof migrated.notifyAgent === "boolean" ? migrated.notifyAgent : DEFAULTS.notifyAgent,
+    notifyAgentDone: typeof migrated.notifyAgentDone === "boolean" ? migrated.notifyAgentDone : DEFAULTS.notifyAgentDone,
+    checkUpdates: typeof migrated.checkUpdates === "boolean" ? migrated.checkUpdates : null,
+    language: isLocale(migrated.language) ? migrated.language : "system",
+    transferParallel: clamp(migrated.transferParallel, 1, 10, DEFAULTS.transferParallel),
+    limitDownKBps: clamp(migrated.limitDownKBps, 0, MAX_LIMIT_KBPS, 0),
+    limitUpKBps: clamp(migrated.limitUpKBps, 0, MAX_LIMIT_KBPS, 0),
+    preserveLinks: migrated.preserveLinks === true,
+    overwriteDownload: cleanOverwrite(migrated.overwriteDownload),
+    overwriteUpload: cleanOverwrite(migrated.overwriteUpload),
+    confirmTransfer: typeof migrated.confirmTransfer === "boolean" ? migrated.confirmTransfer : DEFAULTS.confirmTransfer,
+    keepFileVersions: typeof migrated.keepFileVersions === "boolean" ? migrated.keepFileVersions : DEFAULTS.keepFileVersions,
+    clipboardHistory: typeof migrated.clipboardHistory === "boolean" ? migrated.clipboardHistory : DEFAULTS.clipboardHistory,
+    rightClickPaste: migrated.rightClickPaste === true,
+    fontFamily: typeof migrated.fontFamily === "string" ? migrated.fontFamily.trim().slice(0, 120) : "",
+    x11Display: validX11Display(x11Display) ? x11Display : "",
+    terminalScheme: TERMINAL_SCHEMES.includes(migrated.terminalScheme as TerminalScheme)
+      ? (migrated.terminalScheme as TerminalScheme)
       : "default",
     confirmMultilinePaste:
-      typeof raw.confirmMultilinePaste === "boolean" ? raw.confirmMultilinePaste : DEFAULTS.confirmMultilinePaste,
-    programTabTitle: raw.programTabTitle === true,
-    osc52Clipboard: OSC52_MODES.includes(raw.osc52Clipboard as Osc52Mode)
-      ? (raw.osc52Clipboard as Osc52Mode)
+      typeof migrated.confirmMultilinePaste === "boolean" ? migrated.confirmMultilinePaste : DEFAULTS.confirmMultilinePaste,
+    programTabTitle: migrated.programTabTitle === true,
+    osc52Clipboard: OSC52_MODES.includes(migrated.osc52Clipboard as Osc52Mode)
+      ? (migrated.osc52Clipboard as Osc52Mode)
       : "off",
     // Selection key only: the backend looks the id up in the detected list, no path is executed here
-    defaultShell: typeof raw.defaultShell === "string" ? raw.defaultShell.slice(0, 1024) : "",
-    startMinimized: raw.startMinimized === true,
-    autoDownloadUpdates: raw.autoDownloadUpdates === true,
-    notifyBell: raw.notifyBell === true,
-    // Settings from before this option: on for those who already wanted to hear about bells
-    bellFlash: typeof raw.bellFlash === "boolean" ? raw.bellFlash : raw.notifyBell === true,
-    notifyOsc: raw.notifyOsc === true,
-    notifyTransfer: typeof raw.notifyTransfer === "boolean" ? raw.notifyTransfer : DEFAULTS.notifyTransfer,
-    notifyDisconnect: typeof raw.notifyDisconnect === "boolean" ? raw.notifyDisconnect : DEFAULTS.notifyDisconnect,
-    confirmCloseTab: raw.confirmCloseTab === true,
-    macOptionIsMeta: raw.macOptionIsMeta === true,
+    defaultShell: typeof migrated.defaultShell === "string" ? migrated.defaultShell.slice(0, 1024) : "",
+    startMinimized: migrated.startMinimized === true,
+    autoDownloadUpdates: migrated.autoDownloadUpdates === true,
+    notifyBell: migrated.notifyBell === true,
+    bellFlash: typeof migrated.bellFlash === "boolean" ? migrated.bellFlash : DEFAULTS.bellFlash,
+    notifyOsc: migrated.notifyOsc === true,
+    notifyTransfer: typeof migrated.notifyTransfer === "boolean" ? migrated.notifyTransfer : DEFAULTS.notifyTransfer,
+    notifyDisconnect: typeof migrated.notifyDisconnect === "boolean" ? migrated.notifyDisconnect : DEFAULTS.notifyDisconnect,
+    confirmCloseTab: migrated.confirmCloseTab === true,
+    macOptionIsMeta: migrated.macOptionIsMeta === true,
+    macOptionSide: migrated.macOptionSide === "left" || migrated.macOptionSide === "right" ? migrated.macOptionSide : "both",
     lineHeight:
-      typeof raw.lineHeight === "number" && Number.isFinite(raw.lineHeight)
-        ? Math.min(2, Math.max(1, Math.round(raw.lineHeight * 10) / 10))
+      typeof migrated.lineHeight === "number" && Number.isFinite(migrated.lineHeight)
+        ? Math.min(2, Math.max(1, Math.round(migrated.lineHeight * 10) / 10))
         : DEFAULTS.lineHeight,
-    unicodeGraphemes: raw.unicodeGraphemes === true,
-    terminalImages: raw.terminalImages === true,
-    screenReaderMode: raw.screenReaderMode === true,
-    bellStyle: BELL_STYLES.includes(raw.bellStyle as BellStyle) ? (raw.bellStyle as BellStyle) : "none",
-    keywordHighlight: raw.keywordHighlight === true,
-    highlightRules: cleanRules(raw.highlightRules),
-    autoLogDir: typeof raw.autoLogDir === "string" ? raw.autoLogDir.slice(0, 1024) : "",
-    desktopCaptureDir: typeof raw.desktopCaptureDir === "string" ? raw.desktopCaptureDir.slice(0, 1024) : "",
-    desktopIdleTimeoutMin: DESKTOP_IDLE_OPTIONS.includes(raw.desktopIdleTimeoutMin as number)
-      ? (raw.desktopIdleTimeoutMin as number)
+    unicodeGraphemes: migrated.unicodeGraphemes === true,
+    terminalImages: migrated.terminalImages === true,
+    terminalWebgl: migrated.terminalWebgl !== false,
+    screenReaderMode: migrated.screenReaderMode === true,
+    bellStyle: BELL_STYLES.includes(migrated.bellStyle as BellStyle) ? (migrated.bellStyle as BellStyle) : "none",
+    keywordHighlight: migrated.keywordHighlight === true,
+    highlightRules: cleanRules(migrated.highlightRules),
+    autoLogDir: typeof migrated.autoLogDir === "string" ? migrated.autoLogDir.slice(0, 1024) : "",
+    desktopCaptureDir: typeof migrated.desktopCaptureDir === "string" ? migrated.desktopCaptureDir.slice(0, 1024) : "",
+    desktopIdleTimeoutMin: DESKTOP_IDLE_OPTIONS.includes(migrated.desktopIdleTimeoutMin as number)
+      ? (migrated.desktopIdleTimeoutMin as number)
       : DEFAULTS.desktopIdleTimeoutMin,
-    desktopIdleAction: raw.desktopIdleAction === "disconnect" ? "disconnect" : "lock",
-    desktopScrollSpeed: DESKTOP_SCROLL_SPEEDS.includes(raw.desktopScrollSpeed as number)
-      ? (raw.desktopScrollSpeed as number)
+    desktopIdleAction: migrated.desktopIdleAction === "disconnect" ? "disconnect" : "lock",
+    desktopScrollSpeed: DESKTOP_SCROLL_SPEEDS.includes(migrated.desktopScrollSpeed as number)
+      ? (migrated.desktopScrollSpeed as number)
       : DEFAULTS.desktopScrollSpeed,
-    desktopInvertScroll: raw.desktopInvertScroll === true,
-    desktopGpuVideo: raw.desktopGpuVideo === true,
-    autoLogPlain: typeof raw.autoLogPlain === "boolean" ? raw.autoLogPlain : DEFAULTS.autoLogPlain,
-    autoLogTimestamps: typeof raw.autoLogTimestamps === "boolean" ? raw.autoLogTimestamps : DEFAULTS.autoLogTimestamps,
+    desktopInvertScroll: migrated.desktopInvertScroll === true,
+    desktopGpuVideo: migrated.desktopGpuVideo === true,
+    autoLogPlain: typeof migrated.autoLogPlain === "boolean" ? migrated.autoLogPlain : DEFAULTS.autoLogPlain,
+    autoLogTimestamps: typeof migrated.autoLogTimestamps === "boolean" ? migrated.autoLogTimestamps : DEFAULTS.autoLogTimestamps,
     checklist: {
       palette: checklist.palette === true,
       theme: checklist.theme === true,
@@ -548,34 +629,65 @@ export function parseSettings(raw: Partial<Settings>): Settings {
 
 const SETTINGS_FILE_FORMAT = "xaxa-terminal-settings";
 
-/** Settings as the text of an export file */
-export function exportSettings(): string {
-  return JSON.stringify({ format: SETTINGS_FILE_FORMAT, version: 1, settings: $state.snapshot(settings) }, null, 2);
+const MAX_SETTINGS_BYTES = 256 << 10;
+
+export function portableSettings(): Partial<Settings> {
+  const out: Partial<Settings> = parseSettings($state.snapshot(settings));
+  for (const key of KEPT_ON_IMPORT) delete out[key];
+  return out;
 }
 
-/** Applies an export file; values it lacks keep their current setting, invalid ones get the default. false: not a settings export */
-export function importSettings(text: string): boolean {
-  let file: { format?: unknown; settings?: unknown } | null;
+export function exportSettings(): string {
+  // Özel vurgulama desenleri serbest metin içerir, yalnız şifreli yedekte taşınır.
+  const out = portableSettings();
+  delete out.highlightRules;
+  delete out.keywordHighlight;
+  return JSON.stringify({ format: SETTINGS_FILE_FORMAT, version: SETTINGS_SCHEMA_VERSION, settings: out }, null, 2);
+}
+
+function record(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+
+export function previewSettingsImport(text: string): SettingsImportPreview | null {
+  if (text.length > MAX_SETTINGS_BYTES || new TextEncoder().encode(text).length > MAX_SETTINGS_BYTES) return null;
+  let file: unknown;
   try {
     file = JSON.parse(text);
   } catch {
-    return false;
+    return null;
   }
-  if (!file || typeof file !== "object" || file.format !== SETTINGS_FILE_FORMAT || !file.settings || typeof file.settings !== "object") {
-    return false;
-  }
-  applySettings(file.settings, true);
-  return true;
+  if (!record(file) || file.format !== SETTINGS_FILE_FORMAT || file.version !== SETTINGS_SCHEMA_VERSION) return null;
+  return previewVaultSettings(file.settings);
 }
 
 /**
  * Tells History where the next settings change came from (read and cleared there): an import, or another window
  * (remote: that window already recorded it)
  */
-export const settingsSource = { imported: false, remote: false };
+export const settingsSource = {
+  imported: false,
+  remote: false,
+  beforeRemote: (_changes: Partial<Settings>) => {},
+  afterSave: (_saved: Settings) => {},
+};
 
 /** Settings that run programs, write files, reach the clipboard or the network: a file never changes them */
 const KEPT_ON_IMPORT = [
+  "copyOnSelect",
+  "ctrlCopyPaste",
+  "rightClickPaste",
+  "autoDownloadUpdates",
+  "autoReconnect",
+  "restoreTabs",
+  "restoreScrollback",
+  "keepFileVersions",
+  "autoLogPlain",
+  "autoLogTimestamps",
+  "notifyOsc",
+  "terminalImages",
+  "checklist",
+  "sidePanelWidth",
   "externalEditor",
   "defaultShell",
   "autoLogDir",
@@ -584,7 +696,7 @@ const KEPT_ON_IMPORT = [
   "clipboardHistory",
   "x11Display",
   "checkUpdates",
-] as const;
+] as const satisfies readonly SettingKey[];
 
 /** An imported file keeps the sensitive settings and may only make screen protection, the locks and the paste question stricter */
 export function guardImport(current: Settings, next: Settings): Settings {
@@ -596,30 +708,127 @@ export function guardImport(current: Settings, next: Settings): Settings {
     ...kept,
     contentProtection: current.contentProtection || next.contentProtection,
     confirmMultilinePaste: current.confirmMultilinePaste || next.confirmMultilinePaste,
+    confirmTransfer: current.confirmTransfer || next.confirmTransfer,
+    confirmCloseTab: current.confirmCloseTab || next.confirmCloseTab,
     autoLockMinutes: stricter(current.autoLockMinutes, next.autoLockMinutes),
     desktopIdleTimeoutMin: stricter(current.desktopIdleTimeoutMin, next.desktopIdleTimeoutMin),
   };
 }
 
-/**
- * Applies a settings object over the current ones; values it lacks are kept, invalid ones get the default.
- * imported: from a file (settings or vault export), see guardImport.
- */
-export function applySettings(raw: object, imported = false): void {
-  settingsSource.imported ||= imported;
-  const current = $state.snapshot(settings);
-  // An older file's single rule replaces both current rules unless the file has the new ones too
-  const { overwritePolicy: legacy, ...rest } = raw as LegacySettings;
-  const fromLegacy = legacy === undefined ? {} : { overwriteDownload: legacy, overwriteUpload: legacy };
-  const next = parseSettings({ ...current, ...fromLegacy, ...rest } as Partial<Settings>);
-  Object.assign(settings, imported ? guardImport(current, next) : next);
+const SENSITIVE = new Set<SettingKey>([
+  "overwriteDownload", "overwriteUpload", "preserveLinks", "remoteOpenWith", "shortcuts", "highlightRules",
+  "contentProtection", "confirmMultilinePaste", "confirmTransfer", "confirmCloseTab", "autoLockMinutes",
+  "desktopIdleTimeoutMin", "desktopIdleAction", "keywordHighlight", "startMinimized", "closeToTray",
+]);
+
+export interface SettingsImportPreview {
+  changes: { key: SettingKey; before: unknown; after: unknown; sensitive: boolean }[];
+  sensitive: boolean;
+  apply: (confirmed?: boolean) => boolean | Promise<boolean>;
 }
 
-export function resetSettings(): void {
-  Object.assign(settings, parseSettings({}));
+// Kasa JSON anahtarlarını farklı sıralayabilir. Doğrulayıcının attığı veya dönüştürdüğü geçersiz alanları reddet.
+function matchesSchema(value: unknown, parsed: unknown): boolean {
+  if (Array.isArray(parsed)) {
+    return Array.isArray(value) && value.length === parsed.length && value.every((v, i) => matchesSchema(v, parsed[i]));
+  }
+  if (!record(parsed)) return value === parsed;
+  return record(value) && Object.entries(value).every(([k, v]) => Object.hasOwn(parsed, k) && matchesSchema(v, parsed[k]));
+}
+
+/** Validates imported shortcuts syntax and uniqueness while allowing OS-specific conflicts to be stripped by cleanShortcuts */
+function validImportShortcuts(raw: unknown): boolean {
+  if (!record(raw)) return false;
+  const seen = new Set<string>();
+  for (const [id, v] of Object.entries(raw)) {
+    if (!Object.hasOwn(SHORTCUTS, id)) return false;
+    if (v === "") continue;
+    if (!validCombo(v) || FIXED_SHORTCUTS.includes(v)) return false;
+    if (seen.has(v)) return false;
+    seen.add(v);
+  }
+  return true;
+}
+
+export function previewVaultSettings(raw: unknown): SettingsImportPreview | null {
+  if (!record(raw) || !Object.keys(raw).length) return null;
+  const current = $state.snapshot(settings);
+  const { overwritePolicy, ...rest } = raw;
+  if (overwritePolicy !== undefined && cleanOverwrite(overwritePolicy) !== overwritePolicy) return null;
+  const legacy = overwritePolicy === undefined ? {} : { overwriteDownload: overwritePolicy, overwriteUpload: overwritePolicy };
+  const parsed = parseSettings({ ...current, ...legacy, ...rest } as Partial<Settings>);
+  // Pano tercihi yerel kalır, kısayollar içe aktarılan değil yerel tercihle doğrulanır.
+  if (Object.hasOwn(rest, "shortcuts")) parsed.shortcuts = cleanShortcuts(rest.shortcuts, current.ctrlCopyPaste);
+  for (const [key, value] of Object.entries(rest)) {
+    // Başka platformdan alınan geçerli DISPLAY değeri yerel ayarı zaten değiştiremez.
+    if (key === "x11Display" && typeof value === "string") {
+      const trimmed = value.trim();
+      if (trimmed.length <= 255 && validX11Display(trimmed, false)) continue;
+    }
+    if (!Object.hasOwn(parsed, key)) return null;
+    if (key === "shortcuts") {
+      if (!validImportShortcuts(value)) return null;
+      continue;
+    }
+    const validated = parsed[key as SettingKey];
+    // Eski dosyalarda sayısal değerler izin verilen aralığa çekilir.
+    if (typeof validated === "number" && typeof value === "number" && Number.isFinite(value)
+      && !["autoLockMinutes", "desktopIdleTimeoutMin", "desktopScrollSpeed"].includes(key)) continue;
+    const candidate = (key === "fontFamily" || key === "externalEditor") && typeof value === "string" ? value.trim() : value;
+    if (!matchesSchema(candidate, validated)) return null;
+  }
+  // Dosyada bulunmayan tercihleri yeniden biçimlendirme.
+  const incoming = { ...legacy, ...rest };
+  const patch = Object.fromEntries(keys.filter((k) => Object.hasOwn(incoming, k)).map((k) => [k, parsed[k]]));
+  const next = guardImport(current, { ...current, ...patch });
+  const changes = keys
+    .filter((key) => !same(current[key], next[key]))
+    .map((key) => ({ key, before: current[key], after: next[key], sensitive: SENSITIVE.has(key) }));
+  const sensitive = changes.some((c) => c.sensitive);
+  const original = JSON.stringify(current);
+  return {
+    changes: structuredClone(changes),
+    sensitive,
+    apply(confirmed = false) {
+      if (sensitive && !confirmed) return false;
+      return withSettingsLock(() => {
+        if (JSON.stringify(settings) !== original) return false;
+        if (!changes.length) return true;
+        return persistSettings(next, false, true, true);
+      });
+    },
+  };
+}
+
+export function importSettings(text: string): boolean | Promise<boolean> {
+  return previewSettingsImport(text)?.apply() ?? false;
+}
+
+// Geçmiş ve sıfırlama içindir. Dosyalar önce doğrulanıp önizlenir.
+export function applySettings(raw: object, recover = false): boolean | Promise<boolean> {
+  return withSettingsLock(() => persistSettings(parseSettings({ ...$state.snapshot(settings), ...raw }), recover));
+}
+
+export function resetSettings(scope: SettingKey | readonly SettingKey[] = keys): boolean | Promise<boolean> {
+  const defaults = defaultSettings();
+  const selected = typeof scope === "string" ? [scope] : scope;
+  const resetZoom = selected.includes("fontSize");
+  const result = applySettings(Object.fromEntries(selected.map((k) => [k, defaults[k]])), true);
+  if (resetZoom) {
+    if (typeof result === "boolean") {
+      if (result) zoom.offset = 0;
+    } else {
+      return result.then((ok) => {
+        if (ok) zoom.offset = 0;
+        return ok;
+      });
+    }
+  }
+  return result;
 }
 
 export const settings = $state<Settings>(load());
+let baseline = $state.snapshot(settings);
 
 /** RDP/VNC wheel multiplier: the speed setting, negative when the scroll direction is inverted. */
 export function desktopWheelSpeed(): number {
@@ -645,21 +854,106 @@ function applyTheme(): void {
 
 media.addEventListener("change", applyTheme);
 
-// Another window (moved tabs) changed the settings: theme, language and the rest follow. The value written back is the
-// same parsed record, so the windows settle instead of echoing each other.
+// Her pencere yalnızca kendi değiştirdiği alanları en yeni kayıt üzerine uygular.
+function persistSettings(staged?: Settings, recover = false, imported = false, abortOnRemote = false): boolean {
+  try {
+    const text = localStorage.getItem(KEY);
+    const stored = decodeStored(text);
+    if (!stored) {
+      if (!recover) return false;
+      // Kullanıcı kurtarma istediğinde bozuk kaydı değiştirmeden önce sakla.
+      const backup = KEY + ".corrupt";
+      const previous = localStorage.getItem(backup);
+      if (previous !== text) localStorage.setItem(previous === null ? backup : backup + "." + Date.now(), text!);
+    }
+    let next = staged ? { ...staged } : $state.snapshot(settings);
+    const remote: Partial<Settings> = {};
+    if (stored && !same(stored, baseline)) {
+      // Önizleme başka bir pencerenin değişikliklerini içermiyor.
+      if (abortOnRemote) {
+        persistSettings();
+        return false;
+      }
+      for (const k of keys) {
+        if (!same(stored[k], baseline[k]) && same(next[k], baseline[k])) {
+          Object.assign(remote, { [k]: stored[k] });
+        }
+      }
+      Object.assign(next, remote);
+    }
+    next = parseSettings(next);
+    const value = JSON.stringify(next);
+    if (value !== text && (text !== null || !same(next, defaultSettings()))) localStorage.setItem(KEY, value);
+    if (Object.keys(remote).length) {
+      settingsSource.beforeRemote(structuredClone(remote));
+      settingsSource.remote = true;
+      Object.assign(settings, structuredClone(remote));
+    }
+    for (const key of keys) {
+      if (!same(settings[key], next[key])) Object.assign(settings, { [key]: structuredClone(next[key]) });
+    }
+    baseline = structuredClone(next);
+    migrate = false;
+    corruptPending = false;
+    settingsSave.status = "saved";
+    if (imported) settingsSource.imported = true;
+    settingsSource.afterSave(structuredClone(next));
+    return true;
+  } catch {
+    settingsSave.status = "error";
+    return false;
+  }
+}
+
+// Web Locks aynı origin'deki pencerelerin okuma/yazma işlemlerini sıraya alır.
+function withSettingsLock(action: () => boolean, timeoutMs?: number): boolean | Promise<boolean> {
+  if (!navigator.locks) return action();
+  const previous = settingsSave.status;
+  settingsSave.status = "saving";
+  const controller = timeoutMs === undefined ? null : new AbortController();
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
+  const request = controller ? navigator.locks.request(KEY, { signal: controller.signal }, action) : navigator.locks.request(KEY, action);
+  return request.then((saved) => {
+    if (settingsSave.status === "saving") settingsSave.status = previous === "saving" ? "saved" : previous;
+    return saved;
+  }).catch(() => {
+    settingsSave.status = "error";
+    return false;
+  }).finally(() => clearTimeout(timer));
+}
+
+export function retrySettingsSave(): boolean | Promise<boolean> {
+  const recover = settingsSave.status === "corrupt" || corruptPending;
+  return withSettingsLock(() => persistSettings(undefined, recover));
+}
+
+let pendingSave = false;
+function scheduleSettingsSave(): void {
+  if (pendingSave) return;
+  pendingSave = true;
+  let started = false;
+  const result = withSettingsLock(() => {
+    started = true;
+    pendingSave = false;
+    return persistSettings();
+  });
+  if (typeof result !== "boolean") void result.finally(() => { if (!started) pendingSave = false; });
+}
+
+/** Çıkış/kilit öncesinde sıradaki kayıt işlemlerini tamamla. */
+export async function flushSettingsSave(): Promise<boolean> {
+  return await withSettingsLock(() => persistSettings(), 2000);
+}
+
+// Sırada eski olaylar kalabilir. Olaydaki değer yerine en son kaydı oku.
 addEventListener("storage", (e) => {
-  if (e.key !== KEY || e.newValue === null || e.newValue === JSON.stringify(settings)) return;
-  settingsSource.remote = true;
-  Object.assign(settings, load());
+  if (e.key === KEY || e.key === null) scheduleSettingsSave();
 });
 
 $effect.root(() => {
   $effect(() => {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(settings));
-    } catch {
-      // storage full or restricted
-    }
+    if (JSON.stringify(settings) === JSON.stringify(baseline) && !migrate) return;
+    untrack(scheduleSettingsSave);
   });
   $effect(() => {
     void settings.theme;

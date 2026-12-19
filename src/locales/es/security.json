@@ -51,7 +51,7 @@
   "security.autoLockHelp": "Las sesiones abiertas siguen ejecutándose mientras la bóveda está bloqueada.",
   "security.autoLockManual": "Bloquea manualmente con <b>{keys}</b>",
   "security.contentProtection": "Protección contra captura de pantalla",
-  "security.contentProtectionHelp": "En Windows/macOS la ventana aparece en blanco en capturas y grabaciones de pantalla. No es compatible con Linux.",
+  "security.contentProtectionHelp": "Windows y macOS solicitan protección de captura al sistema operativo. Las herramientas de captura pueden ignorarla, especialmente en macOS. No disponible en Linux.",
   "security.file": "Archivo: <b>{path}</b>",
   "security.exportWarning": "El archivo contiene todas las sesiones y contraseñas guardadas. Elige una contraseña segura distinta de tu contraseña maestra; si la olvidas, el archivo no se podrá abrir.",
   "security.importStripped": "Por seguridad, al importar se omiten los comandos de inicio, las respuestas automáticas, las redirecciones de puertos, ProxyCommand, el reenvío de agente y de X11 de confianza, los programas de inicio y dispositivos compartidos de RDP y los certificados de confianza. Las sesiones que ya están en la bóveda no cambian.",
@@ -75,5 +75,8 @@
   "security.switchVaultBody": "La carpeta seleccionada ya contiene una bóveda. La aplicación se bloquea y abre esa bóveda; necesitas su contraseña maestra. Las sesiones de la bóveda actual se quedan en <b>{dir}</b> y no se combinan. Para llevarlas contigo, expórtalas antes e impórtalas después del cambio.",
   "security.switchVault": "Cambiar",
   "security.importSettings": "Aplicar también los ajustes guardados en el archivo",
-  "security.importSettingsHelp": "Los ajustes de editor, shell, carpeta de registros, portapapeles, X11 y actualizaciones no cambian; la protección contra capturas de pantalla y el bloqueo automático solo pueden volverse más estrictos."
+  "security.importSettingsHelp": "Los ajustes de editor, shell, carpeta de registros, portapapeles, X11 y actualizaciones no cambian; la protección contra capturas de pantalla y el bloqueo automático solo pueden volverse más estrictos.",
+  "security.settingsImportConfirm": "Apruebo los cambios sensibles marcados con *.",
+  "security.settingsImportFailed": "No se pudieron guardar los ajustes. Revisa los ajustes actuales y vuelve a importar.",
+  "security.settingsImportRulesChanged": "Cambiará el contenido o el orden de las reglas. Los patrones se ocultan porque pueden contener texto sensible."
 }

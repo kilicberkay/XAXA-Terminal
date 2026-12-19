@@ -53,7 +53,7 @@ vi.mock("./lib/api", async (orig) => {
 import * as apiMod from "./lib/api";
 import * as appMod from "./lib/app.svelte";
 import { app } from "./lib/app.svelte";
-import { settings, termFontSize, zoomFont } from "./lib/settings.svelte";
+import { platformState, settings, settingsSave, termFontSize, zoomFont } from "./lib/settings.svelte";
 import { toasts } from "./lib/toast.svelte";
 import { drawer } from "./lib/drawer.svelte";
 import { version } from "../package.json";
@@ -70,7 +70,7 @@ let ipc: ReturnType<typeof mockApi>;
 beforeEach(() => {
   vi.clearAllMocks();
   app.paletteOpen = app.sshImportOpen = app.knownHostsOpen = false;
-  ipc = mockApi({ set_content_protection: () => null });
+  ipc = mockApi({ set_content_protection: () => null, set_close_to_tray: () => true });
   app.vault = "unlocked";
   app.sidebarOpen = true;
   app.settingsOpen = false;
@@ -303,6 +303,8 @@ describe("App", () => {
       expect(app.sidebarOpen).toBe(false);
       expect(key({ key: "b", code: "KeyB", metaKey: true, isComposing: true }).defaultPrevented).toBe(false);
       expect(app.sidebarOpen).toBe(false);
+      expect(key({ key: "¡", code: "Digit1", metaKey: true, altKey: true }, inner).defaultPrevented).toBe(true);
+      expect(key({ key: "ArrowUp", code: "ArrowUp", metaKey: true, altKey: true }, inner).defaultPrevented).toBe(true);
       key({ key: "k", code: "KeyK", metaKey: true }, inner);
       await flush();
       expect(document.querySelector('[role="combobox"]')).not.toBeNull();
@@ -444,11 +446,11 @@ describe("App", () => {
 
   it("locks automatically when idle; activity resets the timer; 0 minutes is off", async () => {
     vi.useFakeTimers();
-    settings.autoLockMinutes = 1;
+    settings.autoLockMinutes = 5;
     render(App);
-    await vi.advanceTimersByTimeAsync(50_000);
+    await vi.advanceTimersByTimeAsync(290_000);
     fireEvent.mouseDown(window);
-    await vi.advanceTimersByTimeAsync(50_000);
+    await vi.advanceTimersByTimeAsync(290_000);
     expect(appMod.lockVault).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(20_000);
     expect(appMod.lockVault).toHaveBeenCalled();
@@ -502,24 +504,88 @@ describe("App", () => {
     },
   );
 
-  it("the screenshot protection setting is passed to the backend; an error is reported if it can't be enabled", async () => {
-    settings.contentProtection = true;
+  it("ayar kayıt hatasını başarılı kayda kadar bir kez bildirir", async () => {
     render(App);
     await flush();
-    expect(ipc.argsOf("set_content_protection").at(-1)).toEqual({ enabled: true });
+    const errors = () => toasts.filter((item) => item.message.startsWith("Could not save settings"));
+    try {
+      settingsSave.status = "error";
+      await flush();
+      expect(errors()).toHaveLength(1);
+      toasts.splice(toasts.indexOf(errors()[0]), 1);
+      settingsSave.status = "saving";
+      await flush();
+      settingsSave.status = "error";
+      await flush();
+      expect(errors()).toHaveLength(0);
+      settingsSave.status = "saved";
+      await flush();
+      settingsSave.status = "error";
+      await flush();
+      expect(errors()).toHaveLength(1);
+    } finally {
+      settingsSave.status = "saved";
+    }
+  });
 
-    clearMocks();
-    mockApi({
-      set_content_protection: () => {
-        throw "unsupported";
-      },
-    });
-    settings.contentProtection = false;
-    await flush();
-    expect(toasts.some((t) => t.message.includes("protection"))).toBe(false);
-    settings.contentProtection = true;
-    await flush();
-    expect(toasts.some((t) => t.kind === "error" && t.message.includes("unsupported"))).toBe(true);
+  it("açık RDP yan ekranında koruma değişikliğini uygular", async () => {
+    const original = location.href;
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    history.replaceState(null, "", "?rdpMonitor=1&connId=r&idx=1&vw=1024&vh=768");
+    try {
+      render(App);
+      await flush();
+      expect(ipc.called("rdp_add_mirror")).toBe(true);
+      settings.contentProtection = true;
+      await flush();
+      settings.contentProtection = false;
+      await flush();
+      expect(ipc.argsOf("set_content_protection")).toEqual([{ enabled: false }, { enabled: true }, { enabled: false }]);
+    } finally {
+      platform.mockRestore();
+      history.replaceState(null, "", original);
+    }
+  });
+
+  it("the screenshot protection setting is passed to the backend; an error is reported if it can't be enabled", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    try {
+      settings.contentProtection = true;
+      render(App);
+      await flush();
+      expect(ipc.argsOf("set_content_protection").at(-1)).toEqual({ enabled: true });
+
+      clearMocks();
+      mockApi({
+        set_content_protection: () => {
+          throw "unsupported";
+        },
+      });
+      settings.contentProtection = false;
+      await flush();
+      expect(toasts.some((t) => t.message.includes("protection"))).toBe(false);
+      settings.contentProtection = true;
+      await flush();
+      expect(toasts.some((t) => t.kind === "error" && t.message.includes("unsupported"))).toBe(true);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it("skips set_content_protection on Linux", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64)");
+    try {
+      settings.contentProtection = true;
+      render(App);
+      await flush();
+      settings.contentProtection = false;
+      await flush();
+      expect(ipc.called("set_content_protection")).toBe(false);
+    } finally {
+      platform.mockRestore();
+      ua.mockRestore();
+    }
   });
 
   it("outside the terminal Ctrl+S, Ctrl+P, Ctrl+R and F5 browser shortcuts are blocked; inside the terminal they are not", async () => {
@@ -594,6 +660,35 @@ describe("App", () => {
     expect(app.settingsOpen).toBe(true);
   });
 
+  it("Ctrl+F5 atanmışsa terminal dışında da çalışır ve sayfayı yenilemez", async () => {
+    const prev = settings.shortcuts.newTab;
+    try {
+      settings.shortcuts.newTab = "Ctrl+F5";
+      render(App);
+      await flush();
+      expect(key({ code: "F5", key: "F5", ctrlKey: true }).defaultPrevented).toBe(true);
+      expect(appMod.openLocal).toHaveBeenCalledWith(null);
+    } finally {
+      if (prev === undefined) delete settings.shortcuts.newTab;
+      else settings.shortcuts.newTab = prev;
+    }
+  });
+
+  it("tepsi yoksa gizli başlangıcı önler ve yazma hatasını bildirir", async () => {
+    const before = { startMinimized: settings.startMinimized, closeToTray: settings.closeToTray };
+    try {
+      Object.assign(settings, { startMinimized: true, closeToTray: true });
+      ipc = mockApi({ set_close_to_tray: () => false, set_start_minimized: () => Promise.reject("denied") });
+      render(App);
+      await flush();
+      expect(ipc.argsOf("set_start_minimized")).toEqual([{ enabled: false }]);
+      expect(platformState.trayAvailable).toBe(false);
+      expect(platformState.startMinimizedError).toBe(true);
+    } finally {
+      Object.assign(settings, before);
+    }
+  });
+
   it("starts minimized only when closing goes to the tray: without its icon the window could not be opened", async () => {
     const before = { startMinimized: settings.startMinimized, closeToTray: settings.closeToTray };
     try {
@@ -606,6 +701,31 @@ describe("App", () => {
       expect(ipc.argsOf("set_start_minimized").at(-1)).toEqual({ enabled: true });
     } finally {
       Object.assign(settings, before);
+    }
+  });
+
+  it("re-checks tray availability when Settings opens, not redundantly when Settings closes", async () => {
+    const before = { closeToTray: settings.closeToTray };
+    try {
+      render(App);
+      await flush();
+      const initialCalls = ipc.argsOf("set_close_to_tray").length;
+      expect(initialCalls).toBe(1);
+
+      app.settingsOpen = true;
+      await flush();
+      expect(ipc.argsOf("set_close_to_tray").length).toBe(initialCalls + 1);
+
+      app.settingsOpen = false;
+      await flush();
+      expect(ipc.argsOf("set_close_to_tray").length).toBe(initialCalls + 1);
+
+      settings.closeToTray = !settings.closeToTray;
+      await flush();
+      expect(ipc.argsOf("set_close_to_tray").length).toBe(initialCalls + 2);
+    } finally {
+      app.settingsOpen = false;
+      settings.closeToTray = before.closeToTray;
     }
   });
 

@@ -1,9 +1,9 @@
 // Local activity history: events are queued, then appended to the encrypted history.xaxa (vault key) in batches.
 // Never recorded: terminal input, values typed into snippet {{variables}}, passwords or other secrets.
-import { untrack } from "svelte";
 import { api, profileInput, type FileVersionMeta, type Profile, type ProfileInput, type Snippet } from "./api";
 import { app, loadProfiles, reopenTab, saveSnippets, type ClosedTab } from "./app.svelte";
 import { creds, identityOf, resolveProfile } from "./credentials.svelte";
+import { t } from "./i18n.svelte";
 import { applySettings, settings, settingsSource, type Settings } from "./settings.svelte";
 import { toastHooks } from "./toast.svelte";
 import { dropKeptVersions } from "./versions.svelte";
@@ -40,7 +40,7 @@ export type Restore =
   | { kind: "profileEdit"; before: ProfileInput }
   | { kind: "snippet"; snippet: Snippet }
   | { kind: "snippetEdit"; before: Snippet }
-  | { kind: "settings"; before: Settings }
+  | { kind: "settings"; before: Partial<Settings> }
   | { kind: "tab"; snapshot: ClosedTab }
   /**
    * before: the fields leaving the group copied into the profile, with their old values.
@@ -293,7 +293,7 @@ export async function restore(e: HistoryEvent): Promise<void> {
     if (!(await saveSnippets(next))) return;
   } else if (r.kind === "settings") {
     const keep = Object.fromEntries(QUIET_SETTINGS.map((k) => [k, $state.snapshot(settings[k])]));
-    applySettings({ ...r.before, ...keep });
+    if (!await applySettings({ ...r.before, ...keep })) throw new Error(t("settings.save.error"));
   } else if (r.kind === "tab") {
     reopenTab(r.snapshot);
   }
@@ -319,28 +319,33 @@ export function recordSnippetChanges(before: Snippet[], after: Snippet[]): void 
 // ---- Settings: changes within FLUSH_MS become one event; `before` is the last recorded state ----
 
 let savedSettings = $state.snapshot(settings);
+let persistedSettings = savedSettings;
 let settingsTimer: ReturnType<typeof setTimeout> | null = null;
 
-function commitSettings(): void {
+function commitSettings(imported = false): void {
   settingsTimer = null;
-  const now = $state.snapshot(settings);
+  const now = persistedSettings;
   const before = savedSettings;
   savedSettings = now;
-  // Applied from another window's change: that window records it
-  if (settingsSource.remote) {
-    settingsSource.remote = false;
-    settingsSource.imported = false;
-    return;
-  }
-  const type = settingsSource.imported ? "settings.import" : "settings.change";
-  settingsSource.imported = false;
+  settingsSource.remote = false;
+  const type = imported ? "settings.import" : "settings.change";
   const quiet: readonly string[] = QUIET_SETTINGS;
   const changed = (Object.keys(now) as (keyof Settings)[]).filter(
     (k) => !quiet.includes(k) && JSON.stringify(now[k]) !== JSON.stringify(before[k]),
   );
-  if (changed.length)
-    record(type, "", { target: changed.join(", "), count: changed.length, restore: { kind: "settings", before } });
+  if (changed.length) {
+    // Geri alma, olaydan sonra değişen ilgisiz alanları korur.
+    const previous = Object.fromEntries(changed.map((k) => [k, before[k]]));
+    record(type, "", { target: changed.join(", "), count: changed.length, restore: { kind: "settings", before: previous } });
+  }
 }
+
+// Diğer pencerenin alanlarını geçmişe ekleme. Yerel değişiklikleri olaydan önce tamamla.
+settingsSource.beforeRemote = (changes) => {
+  commitSettingsChange();
+  savedSettings = { ...savedSettings, ...structuredClone(changes) };
+  persistedSettings = { ...persistedSettings, ...structuredClone(changes) };
+};
 
 /** Records a settings change still waiting for its debounce (before quitting) */
 export function commitSettingsChange(): void {
@@ -349,14 +354,20 @@ export function commitSettingsChange(): void {
   commitSettings();
 }
 
-$effect.root(() => {
-  $effect(() => {
-    JSON.stringify(settings);
-    untrack(() => {
-      if (settingsTimer) clearTimeout(settingsTimer);
-      settingsTimer = setTimeout(commitSettings, FLUSH_MS);
-    });
-  });
-});
+// Geçmişe yalnız başarıyla yazılan tercihler girer; başarısız yazımlar yeniden denemeyi bekler.
+settingsSource.afterSave = (next) => {
+  const imported = settingsSource.imported;
+  settingsSource.imported = false;
+  if (JSON.stringify(next) === JSON.stringify(persistedSettings)) return;
+  if (imported) {
+    commitSettingsChange();
+    persistedSettings = structuredClone(next);
+    commitSettings(true);
+    return;
+  }
+  persistedSettings = structuredClone(next);
+  if (settingsTimer) clearTimeout(settingsTimer);
+  settingsTimer = setTimeout(commitSettings, FLUSH_MS);
+};
 
 toastHooks.onError = (message) => record("alert", message);

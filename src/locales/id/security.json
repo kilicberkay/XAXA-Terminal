@@ -47,7 +47,7 @@
   "security.autoLockHelp": "Sesi yang terbuka tetap berjalan saat brankas terkunci.",
   "security.autoLockManual": "Kunci secara manual dengan <b>{keys}</b>",
   "security.contentProtection": "Perlindungan tangkapan layar",
-  "security.contentProtectionHelp": "Di Windows/macOS, jendela tampak kosong pada tangkapan layar dan rekaman. Tidak didukung di Linux.",
+  "security.contentProtectionHelp": "Windows dan macOS meminta perlindungan tangkapan layar dari sistem operasi. Alat tangkapan dapat mengabaikannya, terutama di macOS. Tidak tersedia di Linux.",
   "security.file": "Berkas: <b>{path}</b>",
   "security.exportWarning": "Berkas berisi semua sesi dan kata sandi tersimpan. Pilih kata sandi yang kuat dan berbeda dari kata sandi utama Anda; jika Anda lupa, berkas tidak dapat dibuka.",
   "security.importStripped": "Demi keamanan, impor tidak menyertakan perintah awal, balasan otomatis, penerusan port, ProxyCommand, penerusan agen dan X11 tepercaya, program awal dan perangkat bersama RDP, serta sertifikat tepercaya. Sesi yang sudah ada di brankas tidak berubah.",
@@ -71,5 +71,8 @@
   "security.switchVaultBody": "Folder yang dipilih sudah berisi brankas. Aplikasi akan terkunci dan membuka brankas itu; Anda memerlukan kata sandi utamanya. Sesi brankas saat ini tetap berada di <b>{dir}</b> dan tidak digabungkan. Untuk membawanya, ekspor dahulu lalu impor setelah beralih.",
   "security.switchVault": "Beralih",
   "security.importSettings": "Terapkan juga pengaturan yang tersimpan di file",
-  "security.importSettingsHelp": "Pengaturan editor, shell, folder log, papan klip, X11, dan pembaruan tetap seperti semula; perlindungan tangkapan layar dan kunci otomatis hanya bisa menjadi lebih ketat."
+  "security.importSettingsHelp": "Pengaturan editor, shell, folder log, papan klip, X11, dan pembaruan tetap seperti semula; perlindungan tangkapan layar dan kunci otomatis hanya bisa menjadi lebih ketat.",
+  "security.settingsImportConfirm": "Saya menyetujui perubahan sensitif bertanda *.",
+  "security.settingsImportFailed": "Pengaturan gagal disimpan. Periksa pengaturan saat ini dan impor kembali.",
+  "security.settingsImportRulesChanged": "Isi atau urutan aturan akan berubah. Pola disembunyikan karena mungkin berisi teks sensitif."
 }

@@ -4,6 +4,32 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.32]
+
+### Fixed
+
+- **Terminal clipboard on Linux (Wayland/X11)**: pasting and copying in the terminal, as well as pasting screenshots into SSH sessions, now fall back to native OS clipboard helpers (`wl-paste`/`wl-copy`/`xclip`/`xsel`) when WebKitGTK denies Web Clipboard API access. Missing Linux clipboard helpers are reported instead of silently returning empty text.
+- **Settings import and security**: importing settings from JSON or a vault backup now opens a preview showing old and new values, requires explicit confirmation for sensitive changes, never overwrites machine-specific or security preferences silently, rejects invalid files, and accepts valid cross-platform exports. Importing a vault backup without embedded settings no longer shows an error.
+- **Settings persistence and multi-window sync**: failed saves and corrupt settings files are surfaced in the Settings footer with a one-click **Retry save** recovery action (backing up the corrupt record first). Fixed a Svelte 5 proxy-aliasing bug that could drop subsequent in-place edits to shortcuts or highlight rules after a reset or remote merge, and serialized cross-window writes so concurrent changes rebase cleanly.
+- **Settings reset**: resetting all settings or the General category also disables native autostart (with rollback on save failure) and still completes when the autostart plugin is unavailable or stored settings are corrupt.
+- **Open sessions and platform behavior**:
+  - Screen capture protection now applies to open RDP secondary monitor windows and is skipped on Linux where it is unsupported.
+  - Turning off SSH auto-reconnect cancels pending backoff timers and in-flight automatic reconnect attempts immediately.
+  - Changing the default Windows shell no longer alters already-open terminals.
+  - Turning off terminal WebGL immediately refreshes the DOM viewport.
+  - Linux system tray availability is checked dynamically over D-Bus without redundant checks on Settings close.
+  - Windows X11 display validation rejects Unix socket paths, and **Test X11 display** tests the typed address instead of being overridden by `$DISPLAY`.
+  - `Ctrl+F5` and other function-key shortcuts work outside the terminal, and macOS displays native `⌘C/⌘V/⌘F`, `⌃Tab`/`⌃⇧Tab`, `⌘Click`, and `⌘Wheel` bindings (with `⌘+Wheel` zoom and left/right Option-as-Meta support).
+- **RDP memory retention**: returning RDP frame memory to the OS after a session closes reduces idle memory usage.
+
+### Changed
+
+- **Settings UI/UX**:
+  - **Modified settings only** now shows each setting's current and default value inline and supports per-setting and per-category reset.
+  - Settings search now highlights and focuses editable/fixed shortcuts and Trusted Host Keys, and pressing `Enter` focuses the matched control.
+  - Recording a conflicting editable shortcut offers a one-click **Replace** action to move the binding.
+  - Added localized display session information, apply-timing hints for terminal WebGL and screen-reader mode, improved short-viewport layout so the save status bar is never clipped, and updated all 10 locales.
+
 ## [0.9.31]
 
 ### Fixed

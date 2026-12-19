@@ -7,8 +7,9 @@
   import Rich from "../Rich.svelte";
   import { newPasswordErrors } from "../../lib/password";
   import { record } from "../../lib/history.svelte";
-  import { applySettings, AUTO_LOCK_OPTIONS, isMac, keyLabel, onWindows, settings, shortcut } from "../../lib/settings.svelte";
+  import { portableSettings, previewVaultSettings, type SettingsImportPreview, AUTO_LOCK_OPTIONS, isMac, keyLabel, onWindows, settings, shortcut } from "../../lib/settings.svelte";
   import { errorText, toast } from "../../lib/toast.svelte";
+  import SettingsImportDialog from "../SettingsImportDialog.svelte";
   import ConfirmDialog from "../ConfirmDialog.svelte";
   import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
@@ -16,6 +17,7 @@
   import PasswordInput from "./PasswordInput.svelte";
   import ResetVaultDialog from "./ResetVaultDialog.svelte";
 
+  let importPreview = $state.raw<SettingsImportPreview | null>(null);
   type Action = "change" | "export" | "import";
   const TITLES: Record<Action, string> = {
     change: "security.changeTitle",
@@ -158,16 +160,18 @@
         await api.vaultChangePassword(cur, nw);
         toast(t("security.changed"), "success");
       } else if (a === "export") {
-        await api.vaultExport(path, nw, $state.snapshot(settings));
+        await api.vaultExport(path, nw, portableSettings());
         toast(t("security.exported"), "success");
         record("vault.export", fileName(path));
       } else {
         const res = await api.vaultImport(path, cur);
-        // Settings from the file only when asked; validated and guarded like a settings import, History can undo them
-        if (withSettings && res.settings) applySettings(res.settings, true);
         toast(t("security.imported", { count: res.added }), "success");
         record("vault.import", fileName(path), { count: res.added });
         await Promise.all([loadProfiles(), loadSnippets()]);
+        if (withSettings && res.settings != null) {
+          importPreview = previewVaultSettings(res.settings);
+          if (!importPreview) toast(t("settings.importInvalid"), "error");
+        }
       }
       dlgOpen = false;
     } catch (err) {
@@ -213,7 +217,7 @@
     />
   </div>
 
-  <div class="flex items-start justify-between gap-4">
+  <div class="flex items-start justify-between gap-4 transition-opacity {captureProtection ? '' : 'opacity-60'}">
     <div>
       <label class="text-sm text-fg" for="{uid}-cp">{t("security.contentProtection")}</label>
       <p id="{uid}-cp-help" class="help">{t("security.contentProtectionHelp")}</p>
@@ -229,7 +233,7 @@
     />
   </div>
 
-  <div class="flex items-start justify-between gap-4">
+  <div class="flex items-start justify-between gap-4" data-search={t("security.khTitle")}>
     <div>
       <p class="text-sm text-fg" id="{uid}-kh">{t("security.khTitle")}</p>
       <p id="{uid}-kh-help" class="help">{t("security.khHelp")}</p>
@@ -354,6 +358,7 @@
   {/snippet}
 </Modal>
 
+<SettingsImportDialog bind:preview={importPreview} />
 <ResetVaultDialog bind:open={resetOpen} />
 
 <ConfirmDialog

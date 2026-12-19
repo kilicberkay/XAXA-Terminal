@@ -1221,6 +1221,39 @@ describe("automatic reconnect", () => {
     expect(attempts()).toBe(2);
   });
 
+  it("ayar kapatıldığında sekme ve bölmelerin bekleyen denemeleri durur", async () => {
+    const t = await connectedTab();
+    a.app.profiles = [prof("p1")];
+    a.openLocal(null);
+    await a.launchInNewPane(tab(), { kind: "ssh", profile: prof("p1") });
+    a.handleSshClosed({ connId: "c1", reason: "EOF" });
+    expect(t.reconnect).not.toBeNull();
+    a.closeTab(t.id);
+    a.settings.autoReconnect = false;
+    a.flushSync();
+    a.settings.autoReconnect = true;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(attempts()).toBe(0);
+  });
+
+  it("başka pencerede kapatılan otomatik bağlantı sunucu yanıtını beklemez", async () => {
+    const d = deferred<ConnectResult>();
+    const t = await connectedTab(() => d.promise);
+    a.handleSshClosed({ connId: "c1", reason: "EOF" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(a.io.of("ssh_connect")[1].req).toMatchObject({ automaticReconnect: true });
+    localStorage.setItem("xaxa.settings", JSON.stringify({ autoReconnect: false }));
+    dispatchEvent(new StorageEvent("storage", { key: "xaxa.settings" }));
+    a.flushSync();
+    expect(t.reconnect).toBeNull();
+    expect(a.io.of("ssh_cancel_auto_reconnects")).toHaveLength(1);
+    a.settings.autoReconnect = true;
+    d.resolve({ status: "connected", connId: "late" });
+    await settle();
+    expect(a.io.of("ssh_disconnect")).toContainEqual({ connId: "late" });
+    expect(t.connId).toBe("c1");
+  });
+
   it("Cancel: no attempt is made, the state is cleared", async () => {
     const t = await connectedTab();
     a.handleSshClosed({ connId: "c1", reason: "EOF" });

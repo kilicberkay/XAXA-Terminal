@@ -1,4 +1,4 @@
-import { tick } from "svelte";
+import { tick, untrack } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { ask as askDialog, save } from "@tauri-apps/plugin-dialog";
 import { forgetTab, migrateAgentNotices, notifyDisconnect } from "./notify";
@@ -50,7 +50,7 @@ import { cdLine, localCwd, OSC7_HOOK, unsafeForTerminal } from "./shell";
 import { fillSnippet, LEGACY_SNIPPETS_KEY, mergeSnippets, parseSnippets, snippetVars } from "./snippets";
 import { t as tr } from "./i18n.svelte";
 import { dismiss, errorText, toast, toasts } from "./toast.svelte";
-import { settings } from "./settings.svelte";
+import { flushSettingsSave, settings } from "./settings.svelte";
 import { clearTransferLog, dropConnTransfers, holdTransfers, pauseConnTransfers, pendingTransfers, readPending, rebindConnTransfers, restoreTransfer, transfers } from "./transfers.svelte";
 import { externalEdits } from "./externalEdits.svelte";
 import { commitSettingsChange, flushHistory, historyLocked, historyVaultOpened, record, recordSnippetChanges, resetHistory } from "./history.svelte";
@@ -486,7 +486,12 @@ export async function reloadVaultData(): Promise<void> {
 }
 
 /** Before this window does something that may lock the vault: pending deletes run, history is written */
-export async function settleBeforeLock(): Promise<void> {
+export async function settleBeforeLock(recordLock = false): Promise<void> {
+  await flushSettingsSave();
+  if (recordLock) {
+    commitSettingsChange();
+    record("vault.lock", "");
+  }
   await Promise.all([...beforeLock].map((f) => f()));
   await persistNow();
 }
@@ -502,9 +507,7 @@ async function persistNow(): Promise<void> {
 
 export function lockVault(): void {
   if (app.vault !== "unlocked") return;
-  commitSettingsChange(); // logged before the lock event, as it happened
-  record("vault.lock", "");
-  void settleBeforeLock()
+  void settleBeforeLock(true)
     .then(() => api.vaultLock())
     .then(
       () => vaultLocked(),
@@ -1422,6 +1425,7 @@ export async function requestQuit(): Promise<void> {
 export async function settleBeforeQuit(): Promise<void> {
   await Promise.all([...beforeQuit].map((f) => f()));
   await refreshFinalLocalCwds();
+  await flushSettingsSave();
   await persistNow();
 }
 
@@ -2111,6 +2115,10 @@ export const inProjects = (tab: Tab): boolean =>
 let lastProjectId = $state<string | null>(null);
 $effect.root(() => {
   $effect(() => {
+    void settings.programTabTitle;
+    untrack(() => app.tabs.forEach(syncTitle));
+  });
+  $effect(() => {
     const tab = activeTab();
     if (tab && inProjects(tab)) lastProjectId = tab.id;
   });
@@ -2578,9 +2586,9 @@ export const isLocalPane = (tab: Tab, pane: Pane): boolean => (pane.source ? pan
 /** The local shell id a pane runs; null for the default shell or a pane that is not local */
 export const paneShell = (tab: Tab, pane: Pane): string | null =>
   pane.source ? (pane.source.kind === "local" ? pane.source.shell : null) : tab.kind === "local" ? tab.shell : null;
-/** Effective local shell id, falling back to the resolved default or first detected shell when null */
+/** Rust null ile açılan oturumda ilk kabuğu kullanır. Sonraki tercih değişiklikleri çalışan oturumu etkilemez. */
 export const effectivePaneShell = (tab: Tab, pane: Pane): string | null =>
-  paneShell(tab, pane) ?? (isLocalPane(tab, pane) ? (defaultShellId() ?? app.shells[0]?.id ?? null) : null);
+  paneShell(tab, pane) ?? (isLocalPane(tab, pane) ? (app.shells[0]?.id ?? null) : null);
 export function toggleFollow(tab: Tab): void {
   tab.follow = !tab.follow;
   writeStore(FOLLOW_KEY, tab.follow ? "1" : "0"); // new tabs use the last choice
@@ -3363,7 +3371,7 @@ export async function connectFtpTab(tab: Tab): Promise<void> {
     secret = null;
     tab.connecting = false;
   }
-  adoptOwnConn(tab, "ftp", connId, base.profileId, () => (tab.ftpReq = { ...base, secret: null, saveSecret: false }));
+  adoptOwnConn(tab, "ftp", connId, base.profileId, () => { tab.ftpReq = { ...base, secret: null, saveSecret: false }; });
 }
 
 /** Sets up an S3 / S3-compatible connection (first connection or reconnect) */
@@ -3405,7 +3413,7 @@ export async function connectS3Tab(tab: Tab): Promise<void> {
     secret = null;
     tab.connecting = false;
   }
-  adoptOwnConn(tab, "s3", connId, base.profileId, () => (tab.s3Req = { ...base, secret: null, saveSecret: false }));
+  adoptOwnConn(tab, "s3", connId, base.profileId, () => { tab.s3Req = { ...base, secret: null, saveSecret: false }; });
 }
 
 /** Sets up a WebDAV / WebDAVS connection (first connection or reconnect) */
@@ -3445,7 +3453,7 @@ export async function connectWebDavTab(tab: Tab): Promise<void> {
     secret = null;
     tab.connecting = false;
   }
-  adoptOwnConn(tab, "webdav", connId, base.profileId, () => (tab.webdavReq = { ...base, secret: null, saveSecret: false }));
+  adoptOwnConn(tab, "webdav", connId, base.profileId, () => { tab.webdavReq = { ...base, secret: null, saveSecret: false }; });
 }
 
 // ---- VNC / RDP Remote Desktop ----
@@ -3862,9 +3870,10 @@ async function autoReconnectPaneConn(oldConnId: string, profileId: string, lostM
   const profile = app.profiles.find((p) => p.id === profileId);
   if (!profile) return;
   const req = profileReq(profile);
+  const epoch = reconnectEpoch;
   paneReconnecting.set(oldConnId, () => {});
   try {
-    const stillUsed = () => allPanes().some((p) => p.source?.kind === "ssh" && p.source.connId === oldConnId);
+    const stillUsed = () => settings.autoReconnect && epoch === reconnectEpoch && allPanes().some((p) => p.source?.kind === "ssh" && p.source.connId === oldConnId);
     for (const sec of BACKOFF_SEC) {
       await paneWait(oldConnId, sec * 1000);
       if (!stillUsed()) return;
@@ -3892,7 +3901,7 @@ async function autoReconnectPaneConn(oldConnId: string, profileId: string, lostM
       if (res === "user") break;
     }
   } finally {
-    paneReconnecting.delete(oldConnId);
+    if (epoch === reconnectEpoch) paneReconnecting.delete(oldConnId);
   }
 }
 
@@ -3963,7 +3972,7 @@ export function handleSshClosed(e: SshClosedEvent): void {
   if (e.reason) record("conn.lost", c.label, { target: errorText(e.reason) });
   reportLost(c.label, lostMsg);
   // reason null: the user closed it; ones we closed ourselves (releaseConn) are already removed from connections
-  if (e.reason === null || !settings.autoReconnect) return;
+  if (e.reason === null) return;
   reconnectShared(e.connId, c, lostMsg);
 }
 
@@ -3972,6 +3981,7 @@ const lossMessage = (label: string, reason: string | null | undefined): string =
 
 /** A single tab re-establishes the connection (SSH first, else SFTP); attachConn moves the sharing tabs too */
 function reconnectShared(connId: string, c: Connection, lostMsg: string): void {
+  if (!settings.autoReconnect) return;
   const owner =
     app.tabs.find((t) => t.kind === "ssh" && t.connId === connId) ??
     app.tabs.find((t) => t.kind === "sftp" && t.connId === connId);
@@ -4087,6 +4097,26 @@ const BACKOFF_SEC = [2, 5, 10, 20, 30, 30];
 export const RECONNECT_TRIES = BACKOFF_SEC.length;
 /** Ends a pending reconnect wait at once (Try now / Cancel / tab closed) */
 const wakers = new Map<string, () => void>();
+let reconnectEpoch = 0;
+
+$effect.root(() => {
+  $effect(() => {
+    if (settings.autoReconnect) return;
+    untrack(() => {
+      // Yeniden açmak, önceki denemelerin geç gelen sonuçlarını geçerli kılmaz.
+      reconnectEpoch++;
+      let pending = paneReconnecting.size > 0;
+      for (const tab of app.tabs) {
+        if (!tab.reconnect) continue;
+        pending ||= tab.connecting;
+        cancelReconnect(tab);
+      }
+      for (const wake of paneReconnecting.values()) wake();
+      paneReconnecting.clear();
+      if (pending) void api.sshCancelAutoReconnects().catch((e) => toast(errorText(e), "error"));
+    });
+  });
+});
 
 /** Waits ms, or for the network to return if ms=null; can be woken early via wakers */
 function pause(tab: Tab, ms: number | null): Promise<void> {
@@ -4114,7 +4144,7 @@ export function cancelReconnect(tab: Tab): void {
 /** Connect without dialogs: "user" if the vault data isn't enough (prompt, host key, auth error), "retry" on network/server errors */
 async function connectQuiet(req: ConnectRequest): Promise<{ connId: string } | "user" | "retry"> {
   try {
-    const res = await api.sshConnect({ ...req, secret: null, saveSecret: false, jumpSecrets: {} });
+    const res = await api.sshConnect({ ...req, automaticReconnect: true, secret: null, saveSecret: false, jumpSecrets: {} });
     if (res.status === "connected") {
       if (res.warnings?.length) connWarnings.set(res.connId, res.warnings);
       if (res.kex) connKex.set(res.connId, res.kex);
@@ -4133,7 +4163,7 @@ async function autoReconnect(tab: Tab, lostMsg: string): Promise<void> {
   tab.reconnect = { attempt: 0, at: null, offline: false };
   const r = tab.reconnect; // reactive proxy: its identity tells cancel from a new loop
   // Cancel or closing the tab sets tab.reconnect to null
-  const alive = () => tab.reconnect === r && app.tabs.some((t) => t.id === tab.id);
+  const alive = () => settings.autoReconnect && tab.reconnect === r && app.tabs.some((t) => t.id === tab.id);
   for (const [i, sec] of BACKOFF_SEC.entries()) {
     Object.assign(r, { attempt: i + 1, at: Date.now() + sec * 1000 });
     await pause(tab, sec * 1000);

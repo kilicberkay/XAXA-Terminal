@@ -51,7 +51,7 @@
   "security.autoLockHelp": "As sessões abertas continuam em execução enquanto o cofre está bloqueado.",
   "security.autoLockManual": "Bloqueie manualmente com <b>{keys}</b>",
   "security.contentProtection": "Proteção contra captura de tela",
-  "security.contentProtectionHelp": "No Windows/macOS, a janela aparece em branco em capturas e gravações de tela. Não é compatível com Linux.",
+  "security.contentProtectionHelp": "Windows e macOS solicitam proteção contra captura ao sistema operacional. Ferramentas de captura podem ignorá-la, especialmente no macOS. Indisponível no Linux.",
   "security.file": "Arquivo: <b>{path}</b>",
   "security.exportWarning": "O arquivo contém todas as sessões e senhas salvas. Escolha uma senha forte, diferente da sua senha mestra; se você a esquecer, o arquivo não poderá ser aberto.",
   "security.importStripped": "Por segurança, a importação deixa de fora comandos de inicialização, respostas automáticas, encaminhamentos de porta, ProxyCommand, encaminhamento de agente e de X11 confiável, programas de inicialização e dispositivos compartilhados de RDP e certificados confiáveis. As sessões que já estão no cofre não são alteradas.",
@@ -75,5 +75,8 @@
   "security.switchVaultBody": "A pasta selecionada já contém um cofre. O aplicativo é bloqueado e abre esse cofre; você precisa da senha mestra dele. As sessões do cofre atual ficam em <b>{dir}</b> e não são mescladas. Para levá-las, exporte-as antes e importe-as depois da mudança.",
   "security.switchVault": "Mudar",
   "security.importSettings": "Aplicar também as configurações salvas no arquivo",
-  "security.importSettingsHelp": "As configurações de editor, shell, pasta de logs, área de transferência, X11 e atualizações permanecem como estão; a proteção contra captura de tela e o bloqueio automático só podem ficar mais rígidos."
+  "security.importSettingsHelp": "As configurações de editor, shell, pasta de logs, área de transferência, X11 e atualizações permanecem como estão; a proteção contra captura de tela e o bloqueio automático só podem ficar mais rígidos.",
+  "security.settingsImportConfirm": "Aprovo as alterações sensíveis marcadas com *.",
+  "security.settingsImportFailed": "Não foi possível salvar as configurações. Confira as configurações atuais e importe novamente.",
+  "security.settingsImportRulesChanged": "O conteúdo ou a ordem das regras mudará. Os padrões são ocultos porque podem conter texto sensível."
 }

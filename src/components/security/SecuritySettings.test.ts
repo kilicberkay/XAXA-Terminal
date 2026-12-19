@@ -168,6 +168,7 @@ describe("SecuritySettings", () => {
         render(SecuritySettings);
         const sw = screen.getByRole("switch", { name: "Screen capture protection" }) as HTMLInputElement;
         expect([sw.disabled, sw.checked]).toEqual([true, false]);
+        expect(sw.parentElement?.classList.contains("opacity-60")).toBe(true);
         // A setting that came from another system is not changed by looking at it
         expect(settings.contentProtection).toBe(true);
       } finally {
@@ -181,6 +182,7 @@ describe("SecuritySettings", () => {
       render(SecuritySettings);
       const sw = screen.getByRole("switch", { name: "Screen capture protection" }) as HTMLInputElement;
       expect(sw.checked).toBe(false);
+      expect(sw.parentElement?.classList.contains("opacity-60")).toBe(false);
       await fireEvent.click(sw);
       await tick();
       expect(settings.contentProtection).toBe(true);
@@ -407,7 +409,7 @@ describe("SecuritySettings", () => {
       const ipc = mockApi({
         vault_import: () => ({
           added: 0,
-          settings: { cursorStyle: "bar", scrollback: "not a number", externalEditor: "/tmp/evil.sh", contentProtection: false, autoLockMinutes: 0 },
+          settings: { cursorStyle: "bar", scrollback: 10000, externalEditor: "/tmp/evil.sh", contentProtection: false, autoLockMinutes: 0 },
         }),
         profiles_list: () => [],
         snippets_get: () => [],
@@ -422,10 +424,81 @@ describe("SecuritySettings", () => {
         await type(field("File password"), "short");
         await submit("Import", "Import");
         expect(ipc.called("vault_import")).toBe(true);
+        expect(settings.cursorStyle).toBe("block");
+        expect(openDialog("Import settings").textContent).not.toContain("/tmp/evil.sh");
+        await submit("Import settings", "Save");
         expect(settings).toMatchObject({ cursorStyle: "bar", scrollback: 10000, externalEditor: "code --wait", contentProtection: true, autoLockMinutes: 15 });
       } finally {
         Object.assign(settings, { externalEditor: "", contentProtection: false });
       }
+    });
+
+    it("kasa ayarlarında hassas değişiklikler açık onay istiyor ve iptal edilebiliyor", async () => {
+      dlg.open.mockResolvedValue("/backup.xaxa-export");
+      mockApi({
+        vault_import: () => ({ added: 0, settings: { overwriteUpload: "overwrite" } }),
+        profiles_list: () => [],
+        snippets_get: () => [],
+      });
+      const previous = settings.overwriteUpload;
+      settings.overwriteUpload = "ask";
+      try {
+        render(SecuritySettings);
+        for (const action of ["Cancel", "Save"]) {
+          await fireEvent.click(screen.getByRole("button", { name: "Import" }));
+          await flush();
+          await fireEvent.click(screen.getByRole("checkbox", { name: "Also apply the settings saved in the file" }));
+          await type(field("File password"), "short");
+          await submit("Import", "Import");
+          const preview = within(openDialog("Import settings"));
+          const save = preview.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+          expect(save.disabled).toBe(true);
+          expect(settings.overwriteUpload).toBe("ask");
+          await fireEvent.click(preview.getByRole("checkbox", { name: /approve the sensitive changes/ }));
+          expect(save.disabled).toBe(false);
+          await submit("Import settings", action);
+          expect(settings.overwriteUpload).toBe(action === "Cancel" ? "ask" : "overwrite");
+        }
+      } finally {
+        settings.overwriteUpload = previous;
+      }
+    });
+
+    it("kasadaki geçersiz ayarlar kısmen uygulanmaz", async () => {
+      dlg.open.mockResolvedValue("/backup.xaxa-export");
+      const cursorStyle = settings.cursorStyle;
+      mockApi({
+        vault_import: () => ({ added: 0, settings: { cursorStyle: "underline", scrollback: "not a number" } }),
+        profiles_list: () => [],
+        snippets_get: () => [],
+      });
+      render(SecuritySettings);
+      await fireEvent.click(screen.getByRole("button", { name: "Import" }));
+      await flush();
+      await fireEvent.click(screen.getByRole("checkbox", { name: "Also apply the settings saved in the file" }));
+      await type(field("File password"), "short");
+      await submit("Import", "Import");
+      expect(settings.cursorStyle).toBe(cursorStyle);
+      expect(lastToast()?.kind).toBe("error");
+      expect(screen.queryByRole("dialog", { name: "Import settings" })).toBeNull();
+    });
+
+    it("does not show an invalid settings error when a vault backup has no settings", async () => {
+      dlg.open.mockResolvedValue("/backup.xaxa-export");
+      mockApi({
+        vault_import: () => ({ added: 2, settings: null }),
+        profiles_list: () => [],
+        snippets_get: () => [],
+      });
+      render(SecuritySettings);
+      await fireEvent.click(screen.getByRole("button", { name: "Import" }));
+      await flush();
+      await fireEvent.click(screen.getByRole("checkbox", { name: "Also apply the settings saved in the file" }));
+      await type(field("File password"), "short");
+      await submit("Import", "Import");
+      expect(toasts.some((item) => item.kind === "error")).toBe(false);
+      expect(lastToast()).toMatchObject({ kind: "success", message: "2 profiles added" });
+      expect(screen.queryByRole("dialog", { name: "Import settings" })).toBeNull();
     });
 
     it("the form does not open when the selection is cancelled", async () => {
@@ -451,10 +524,12 @@ describe("SecuritySettings", () => {
     });
   });
 
-  it("Manage… opens the trusted host keys dialog", async () => {
+  it("Manage… opens the trusted host keys dialog and row is searchable", async () => {
     mockApi({ known_hosts_list: () => [] });
     render(SecuritySettings);
-    await fireEvent.click(screen.getByRole("button", { name: "Manage… Trusted host keys" }));
+    const btn = screen.getByRole("button", { name: "Manage… Trusted host keys" });
+    expect(btn.closest("[data-search]")?.getAttribute("data-search")).toBe("Trusted host keys");
+    await fireEvent.click(btn);
     expect(app.knownHostsOpen).toBe(true);
   });
 

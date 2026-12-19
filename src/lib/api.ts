@@ -215,6 +215,7 @@ export const profileInput = ({
 }: Profile): ProfileInput => rest;
 
 export interface ConnectRequest {
+  automaticReconnect?: boolean;
   host: string;
   port: number;
   username: string;
@@ -1074,8 +1075,10 @@ export const api = {
 
   /** Hides the window content from screenshots/recording (Windows, macOS; no effect on Linux) */
   setContentProtection: (enabled: boolean) => invoke<void>("set_content_protection", { enabled }),
+  desktopSession: () => invoke<string>("desktop_session"),
+  testX11Display: (display: string) => invoke<string>("test_x11_display", { display }),
   setCloseToTray: (enabled: boolean, showLabel: string, quitLabel: string) =>
-    invoke<void>("set_close_to_tray", { enabled, showLabel, quitLabel }),
+    invoke<boolean>("set_close_to_tray", { enabled, showLabel, quitLabel }),
   setStartMinimized: (enabled: boolean) => invoke<void>("set_start_minimized", { enabled }),
   /** true: closing the window / tray Quit emits quit-requested instead of quitting */
   setQuitConfirm: (enabled: boolean) => invoke<void>("set_quit_confirm", { enabled }),
@@ -1229,6 +1232,7 @@ export const api = {
   termAttach: (termId: string, onOutput: TermOutput) => invoke<number>("term_attach", { termId, onData: outputChannel(onOutput) }),
 
   // SSH connection and host keys
+  sshCancelAutoReconnects: () => invoke<void>("ssh_cancel_auto_reconnects"),
   sshConnect: (req: ConnectRequest) => invoke<ConnectResult>("ssh_connect", { req }),
   /** Writes the key seen in the last connection attempt to known_hosts; replace=true replaces a changed key */
   /** once: trust an unknown key until the app quits, without saving it */
@@ -1545,6 +1549,7 @@ export const api = {
   desktopCloseMonitorWindows: (connId: string) => invoke<void>("desktop_close_monitor_windows", { connId }),
   desktopSetKeyboardGrab: (grab: boolean) => invoke<void>("desktop_set_keyboard_grab", { grab }),
   desktopClipboardRead: () => invoke<string>("desktop_clipboard_read"),
+  desktopClipboardReadImage: () => invoke<string | null>("desktop_clipboard_read_image"),
   desktopClipboardWrite: (text: string) => invoke<void>("desktop_clipboard_write", { text }),
   desktopClipboardWritePng: (dataBase64: string) => invoke<void>("desktop_clipboard_write_png", { dataBase64 }),
   desktopDefaultCaptureDir: () => invoke<string>("desktop_default_capture_dir"),

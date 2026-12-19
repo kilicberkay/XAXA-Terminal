@@ -69,6 +69,44 @@ struct SshWarning<'a> {
     message: &'a str,
 }
 
+fn resolve_test_display<'a>(explicit: &'a str, env_display: Option<&'a str>) -> &'a str {
+    [Some(explicit), env_display]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|d| !d.is_empty())
+        .unwrap_or(DEFAULT_DISPLAY)
+}
+
+// Yalnız sokete erişimi dener. Kimlik bilgisi veya X11 komutu göndermez.
+#[tauri::command]
+pub(crate) async fn test_x11_display(display: String) -> Result<String, String> {
+    let trimmed = display.trim();
+    if display.len() > 1020 || (!trimmed.is_empty() && parse_display(trimmed).is_none()) {
+        let shown: String = trimmed.chars().take(64).collect();
+        return Err(crate::err!("err.x11.badDisplay", display = shown));
+    }
+    let env = std::env::var("DISPLAY").ok();
+    let target_display = resolve_test_display(trimmed, env.as_deref());
+    let x = X11::with_display(target_display, false)?;
+    let connected = match &x.target {
+        Target::Tcp(host, port) => matches!(
+            tokio::time::timeout(CONNECT_TIMEOUT, crate::net::connect(host, *port)).await,
+            Ok(Ok(_))
+        ),
+        #[cfg(unix)]
+        Target::Unix(path) => matches!(
+            tokio::time::timeout(CONNECT_TIMEOUT, connect_unix(path)).await,
+            Ok(Ok(_))
+        ),
+    };
+    if connected {
+        Ok(x.display)
+    } else {
+        Err(crate::err!("err.x11.noServer", display = x.display))
+    }
+}
+
 impl X11 {
     /// DISPLAY wins over the configured X display (app setting), then 127.0.0.1:0.0.
     /// Err: an `err.x11.badDisplay` message.
@@ -247,6 +285,9 @@ fn xauth_display(display: &str) -> String {
 /// `[host]:N[.S]` → (where the X server listens, screen S). `:N` / `unix:N` is the local socket (TCP on Windows,
 /// where VcXsrv/X410/Xming listen on 6000+N); a path is an XQuartz launchd socket named `…:N`.
 fn parse_display(d: &str) -> Option<(Target, u32)> {
+    if d.chars().any(char::is_control) {
+        return None;
+    }
     let (host, rest) = d.trim().rsplit_once(':')?;
     let (num, screen) = match rest.split_once('.') {
         Some((n, s)) => (n, s.parse().ok()?),
@@ -504,6 +545,8 @@ mod tests {
             ":x",
             ":0.x",
             "host:70000",
+            "host:0.4294967296",
+            "/tmp/x\0:0",
             "host:60000",
             "a b:0",
             ":-1",
@@ -660,6 +703,22 @@ mod tests {
         })
         .unwrap();
         crate::types::api_ts::assert_matches("SshWarningEvent", &v);
+    }
+
+    #[test]
+    fn explicit_test_display_takes_precedence_over_env_display() {
+        assert_eq!(
+            resolve_test_display("127.0.0.1:10.0", Some(":0")),
+            "127.0.0.1:10.0"
+        );
+        assert_eq!(
+            resolve_test_display("  localhost:2.0  ", Some(":0")),
+            "localhost:2.0"
+        );
+        assert_eq!(resolve_test_display("", Some(":0")), ":0");
+        assert_eq!(resolve_test_display("   ", Some(" :1 ")), ":1");
+        assert_eq!(resolve_test_display("", None), DEFAULT_DISPLAY);
+        assert_eq!(resolve_test_display("   ", Some("   ")), DEFAULT_DISPLAY);
     }
 
     #[test]
