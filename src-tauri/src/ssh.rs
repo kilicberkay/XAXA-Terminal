@@ -436,7 +436,7 @@ fn host_list_matches(hosts: &str, pattern: &str) -> bool {
     matched
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 fn line_matches(line: &str, pattern: &str) -> bool {
     line_hosts(line).is_some_and(|hosts| hosts.split(',').any(|h| host_token_matches(h, pattern)))
 }

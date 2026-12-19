@@ -4520,6 +4520,7 @@ mod tests {
 
         // A hung helper is killed at the deadline instead of blocking forever, and reaped.
         let mut slow = spawn("sleep", &["30"]);
+        #[cfg(target_os = "linux")]
         let pid = slow.id();
         let start = std::time::Instant::now();
         assert!(
