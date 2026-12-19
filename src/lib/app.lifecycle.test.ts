@@ -481,6 +481,27 @@ describe("connection lifecycle", () => {
     expect(a.toasts.length).toBe(before);
   });
 
+  it("closing a tab on a closed connection waits for its transfer cleanup", async () => {
+    const t = await sshTab();
+    const { enqueue } = await import("./transfers.svelte");
+    const job = enqueue({ connId: "c1", direction: "upload", from: "/local/a", to: "/remote/a", name: "a" }, undefined, true);
+    const discarded = deferred<void>();
+    a.io.handlers.transfer_discard = () => discarded.promise;
+    a.app.connections.c1.status = "closed";
+    a.closeTab(t.id);
+    let flushed = false;
+    const pending = a.flushConnCloses().then(() => {
+      flushed = true;
+    });
+    await settle();
+    expect(a.io.of("transfer_discard")).toEqual([{ transferId: job.id }]);
+    expect(flushed).toBe(false);
+    discarded.resolve();
+    await pending;
+    expect(flushed).toBe(true);
+    expect(a.io.of("ssh_disconnect")).toEqual([]);
+  });
+
   it("a reconnect moves the images to the new connection; a dropped connection's are forgotten on close", async () => {
     const t = await sshTab();
     a.trackPastedImage("c1", "/tmp/xaxa-paste-1.png");

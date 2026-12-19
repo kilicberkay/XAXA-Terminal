@@ -78,16 +78,18 @@ Measured from Linux `/proc/<pid>/{stat,status,smaps_rollup,fd}` across the entir
 
 Run sequentially against the live Docker protocol lab (`local` 1M lines, `ssh` 1M lines, `sftp` 32 MiB upload, `vnc` RFB 3.8, `rdp` FreeRDP 3):
 
-| Scenario | Cycles | Baseline USS | Peak Active USS | Final Closed USS | Growth (Last − First) | Retention vs. Scenario Base | Leftover Shells | Status |
-| --- | :---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: |
-| **Local (1M lines)** | 3/3 | 227.7 MiB | 516.9 MiB | 485.4 MiB | +7.4 MiB | +257.8 MiB¹ | 0 | Exceeded 256 MiB¹ |
-| **SSH (1M lines)** | 3/3 | 485.5 MiB | 557.3 MiB | 537.4 MiB | +3.4 MiB | +52.0 MiB | 0 | PASS |
-| **SFTP (32 MiB upload)** | 3/3 | 537.5 MiB | 315.5 MiB | 310.5 MiB | +5.6 MiB | −227.0 MiB¹ | 0 | PASS |
-| **VNC (RFB 3.8)** | 3/3 | 302.1 MiB | 313.8 MiB | 303.6 MiB | −0.6 MiB | +1.5 MiB | 0 | PASS |
-| **RDP (FreeRDP 3)** | 3/3 | 303.7 MiB | 448.5 MiB | 314.4 MiB | +5.0 MiB | +10.7 MiB | 0 | PASS |
-| **Global Retention (all 15 rounds)** | **15** | **227.7 MiB** | — | **313.7 MiB** | — | **+86.0 MiB** (limit 384 MiB) | **0** | **PASS** |
+| Scenario | Cycles | Baseline USS | Peak Active USS | Final Closed USS | Growth (Last − First) | Retention vs. Scenario Base | App USS Retention | App Threads / FDs | Leftover Shells | Status |
+| --- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: |
+| **Local (1M lines)** | 3/3 | 227.7 MiB | 516.9 MiB | 485.4 MiB | +7.4 MiB | +257.8 MiB¹ | +5.1 MiB | −1 / +1 | 0 | FAIL — total retention > 256 MiB¹ |
+| **SSH (1M lines)** | 3/3 | 485.5 MiB | 557.3 MiB | 537.4 MiB | +3.4 MiB | +52.0 MiB | +0.1 MiB | 0 / 0 | 0 | PASS |
+| **SFTP (32 MiB upload)** | 3/3 | 537.5 MiB | 315.5 MiB | 310.5 MiB | +5.6 MiB | −227.0 MiB¹ | +2.3 MiB | 0 / 0 | 0 | PASS |
+| **VNC (RFB 3.8)** | 3/3 | 302.1 MiB | 313.8 MiB | 303.6 MiB | −0.6 MiB | +1.5 MiB | +0.5 MiB | 0 / 0 | 0 | PASS |
+| **RDP (FreeRDP 3)** | 3/3 | 303.7 MiB | 448.5 MiB | 314.4 MiB | +5.0 MiB | +10.7 MiB | +5.2 MiB | **+16 / +19** | 0 | **FAIL** — app thread/fd retention (limit 8)² |
+| **Global Retention (all 15 rounds)** | **15** | **227.7 MiB** | — | **313.7 MiB** | — | **+86.0 MiB** (limit 384 MiB) | — | — | **0** | **PASS** |
 
 > ¹ **Honest note on WebKitGTK delayed GC**: During the `local` 1M-line flood scenario, Rust backend (`app`) retention was only **+5.1 MiB**, while `WebKitWebProcess` held **+252.8 MiB** past the 4 s settle window (exceeding the 256 MiB per-scenario threshold by 1.8 MiB). On the following `sftp` cycle, WebKitGC fired and reclaimed **−229.1 MiB**, bringing global retention across all 5 protocols down to **+86.0 MiB**. On RDP close, Linux `libc::malloc_trim(0)` immediately returned ~134 MiB of FreeRDP/frame buffer heap back to the OS (`448.5 MiB → 314.4 MiB`).
+
+> ² **New app-process retention gates (evaluated from the same raw samples):** `soak.mjs` now also gates `app-retention` (Rust `app` USS ≤ 64 MiB above the scenario baseline; all scenarios pass at +0.1–5.2 MiB), `app-thread-retention` and `app-fd-retention` (each ≤ 8 above the scenario baseline). The recorded RDP rounds leave the Rust app at 83 threads / 81 fds versus 67 / 62 baseline (**+16 threads / +19 fds**), so RDP fails those checks and the run's overall `pass` is false. The raw JSON was recorded before the new check objects were added; its samples already contain the failure. `scripts/benchmarks/run-v0933-suite.sh` runs only **3 cycles**, while the release preflight requires the latest nightly artifact to have every scenario at **≥ 5 cycles** (nightly default: 10); a 3-cycle `v0.9.33/soak.json` cannot substitute for the nightly release gate.
 
 ---
 

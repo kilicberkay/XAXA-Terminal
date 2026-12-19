@@ -350,6 +350,31 @@ describe("TerminalPane — input and output", () => {
     ]);
   });
 
+  it("does not broadcast mouse reports or wheel cursor keys, but still broadcasts typed keys", async () => {
+    const { ipc, term } = await mountLocal();
+    const sourceTab = app.tabs.at(-1)!;
+    openLocal(null);
+    const peer = app.tabs.at(-1)!.panes[0];
+    peer.termId = "t2";
+    app.activeId = sourceTab.id;
+    setMultiExec(true);
+    peer.joined = true;
+
+    const mouse = "\x1b[<0;10;5M";
+    term.type(mouse);
+    term.wheel(-120);
+    await Promise.resolve();
+    term.type("\x1b[A");
+    await flush();
+
+    expect(ipc.argsOf("term_write")).toEqual([
+      { termId: "t1", data: mouse },
+      { termId: "t1", data: "\x1b[A" },
+      { termId: "t1", data: "\x1b[A" },
+      { termId: "t2", data: "\x1b[A" },
+    ]);
+  });
+
   it("sends term_resize after a resize (after 60 ms); the same size is not sent again", async () => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
@@ -630,6 +655,11 @@ describe("TerminalPane — search", () => {
     const search = term.search!;
     await fireEvent.input(input, { target: { value: "error" } });
     const calls = search.calls.length;
+    // Intermediate composition text is not searched either
+    input.value = "err";
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+    await flush();
+    expect(search.calls).toHaveLength(calls);
     await fireEvent.keyDown(input, { key: "Enter", isComposing: true });
     await fireEvent.keyDown(input, { key: "F3", isComposing: true });
     await fireEvent.keyDown(input, { key: "Escape", isComposing: true });
@@ -716,6 +746,26 @@ describe("TerminalPane — session end", () => {
     outputs[1].onmessage(new TextEncoder().encode("NEW").buffer as ArrayBuffer);
     expect(term.text()).not.toContain("OLD");
     expect(term.text()).toContain("NEW");
+  });
+
+  it("Enter and R that confirm an IME composition do not restart an ended pane", async () => {
+    const { ipc, pane, term } = await mountLocal();
+    handleTermExit({ termId: "t1", code: 0 });
+    await flush();
+    const enter = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", isComposing: true, cancelable: true });
+    expect(term.key(enter)).toBe(true);
+    expect(enter.defaultPrevented).toBe(false);
+    expect(term.key(new KeyboardEvent("keydown", { key: "r", code: "KeyR", isComposing: true, cancelable: true }))).toBe(true);
+    await flush();
+    expect(ipc.argsOf("local_open")).toHaveLength(1);
+    expect(pane.exited).toBe(true);
+
+    // Once composition ends, Enter restarts as before
+    const plain = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", cancelable: true });
+    expect(term.key(plain)).toBe(false);
+    await flush();
+    expect(ipc.argsOf("local_open")).toHaveLength(2);
+    expect(pane.exited).toBe(false);
   });
 
   it("recording stops if the terminal closes while recording", async () => {
@@ -1113,6 +1163,73 @@ describe("TerminalPane — clipboard", () => {
     await flush();
     expect(ipc.argsOf("desktop_clipboard_write")).toEqual([{ text: "copied-native" }]);
     expect(errorToasts()).toEqual([]);
+  });
+
+  describe("OSC 52", () => {
+    afterEach(() => {
+      settings.osc52Clipboard = "off";
+      app.vault = "loading";
+    });
+
+    it("does not answer a query when focus, pane, session or vault changed while reading the clipboard", async () => {
+      settings.osc52Clipboard = "readwrite";
+      vi.spyOn(document, "hasFocus").mockReturnValue(true);
+      let finish!: (text: string) => void;
+      clipboard.readText.mockReturnValue(new Promise<string>((resolve) => { finish = resolve; }));
+      const { ipc, tab, pane, term } = await mountLocal();
+
+      // Focus moves to another pane before the clipboard permission resolves
+      term.osc(52, "c;?");
+      expect(clipboard.readText).toHaveBeenCalledTimes(1);
+      tab.focusedPane = "other";
+      finish("secret");
+      await flush();
+      expect(ipc.called("term_write")).toBe(false);
+
+      // The vault locks while the prompt is open
+      tab.focusedPane = pane.id;
+      clipboard.readText.mockReturnValue(new Promise<string>((resolve) => { finish = resolve; }));
+      term.osc(52, "c;?");
+      app.vault = "locked";
+      finish("secret");
+      await flush();
+      expect(ipc.called("term_write")).toBe(false);
+
+      // Still the focused pane on an unlocked vault: the reply carries the selection asked for
+      app.vault = "unlocked";
+      clipboard.readText.mockResolvedValue("hello");
+      term.osc(52, "p;?");
+      await flush();
+      expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: `\x1b]52;p;${btoa("hello")}\x07` }]);
+    });
+
+    it("answers an empty clipboard with an empty payload only for the focused readwrite pane", async () => {
+      settings.osc52Clipboard = "readwrite";
+      const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+      clipboard.readText.mockResolvedValue("");
+      const { ipc, tab, term } = await mountLocal();
+
+      term.osc(52, "c;?");
+      await flush();
+      expect(ipc.argsOf("term_write")).toEqual([{ termId: "t1", data: "\x1b]52;c;\x07" }]);
+
+      // Write-only mode never answers queries
+      settings.osc52Clipboard = "write";
+      term.osc(52, "c;?");
+      await flush();
+      expect(ipc.argsOf("term_write")).toHaveLength(1);
+
+      // Neither an unfocused window nor an unfocused pane gets a reply
+      settings.osc52Clipboard = "readwrite";
+      focus.mockReturnValue(false);
+      term.osc(52, "c;?");
+      await flush();
+      focus.mockReturnValue(true);
+      tab.focusedPane = "other";
+      term.osc(52, "c;?");
+      await flush();
+      expect(ipc.argsOf("term_write")).toHaveLength(1);
+    });
   });
 
   it("Ctrl+Shift+V pastes the clipboard with term_write and focuses the terminal (confirmation off)", async () => {

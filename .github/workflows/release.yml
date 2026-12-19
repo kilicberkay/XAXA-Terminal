@@ -465,13 +465,24 @@ jobs:
         working-directory: ${{ runner.temp }}/assets
         run: |
           set -euo pipefail
-          # API asset URLs, like tauri-action writes them (browser URLs of a draft are not reachable).
+          # tauri-action writes API asset URLs (a draft's browser URL is not reachable until publish), but
+          # unauthenticated GitHub API downloads are rate-limited to 60/hour per IP. Map each asset to its
+          # published release-download URL and add any missing platform from its bundle and .sig.
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" \
-            --jq "[.[] | select(.tag_name == \"$TAG\") | .assets[] | {(.name): .url}] | add" > "$RUNNER_TEMP/asset-urls.json"
-          added=$(python3 - "$RUNNER_TEMP/asset-urls.json" <<'EOF'
-          import glob, json, sys
-          urls = json.load(open(sys.argv[1]))
+            --jq "[.[] | select(.tag_name == \"$TAG\") | .assets[] | {(.url): .name}] | add" > "$RUNNER_TEMP/asset-urls.json"
+          changed=$(python3 - "$RUNNER_TEMP/asset-urls.json" <<'EOF'
+          import glob, json, os, sys, urllib.parse
+          api_names = json.load(open(sys.argv[1]))
           latest = json.load(open("latest.json"))
+          base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{urllib.parse.quote(os.environ['TAG'], safe='')}/"
+          def browser_url(name):
+              return base + urllib.parse.quote(name, safe="._-+")
+          changed = False
+          for platform in latest["platforms"].values():
+              name = api_names.get(platform.get("url"))
+              if name:
+                  platform["url"] = browser_url(name)
+                  changed = True
           bundles = {
               "*_x64-setup.exe": ["windows-x86_64", "windows-x86_64-nsis"],
               "*_amd64.AppImage": ["linux-x86_64", "linux-x86_64-appimage"],
@@ -480,25 +491,27 @@ jobs:
               "*_aarch64.app.tar.gz": ["darwin-aarch64", "darwin-aarch64-app"],
               "*_x64.app.tar.gz": ["darwin-x86_64", "darwin-x86_64-app"],
           }
-          added = []
           for pattern, keys in bundles.items():
               files = glob.glob(pattern)
               if len(files) != 1:
                   sys.exit(f"::error::expected one {pattern}, found {files}")
-              entry = {"signature": open(files[0] + ".sig").read(), "url": urls[files[0]]}
               for key in keys:
                   if key not in latest["platforms"]:
-                      latest["platforms"][key] = entry
-                      added.append(key)
-          if added:
+                      latest["platforms"][key] = {
+                          "signature": open(files[0] + ".sig").read(),
+                          "url": browser_url(files[0]),
+                      }
+                      changed = True
+                      print(f"added {key}", file=sys.stderr)
+          if changed:
               json.dump(latest, open("latest.json", "w"), indent=2)
-          print(" ".join(added))
+          print("changed" if changed else "unchanged")
           EOF
           )
-          if [[ -z "$added" ]]; then
-            echo "latest.json has every platform"
+          if [[ "$changed" == unchanged ]]; then
+            echo "latest.json has every platform with release download URLs"
           else
-            echo "::warning::latest.json was missing: $added"
+            echo "::notice::latest.json updated with release download URLs"
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber latest.json
           fi
 

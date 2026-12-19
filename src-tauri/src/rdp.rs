@@ -67,10 +67,10 @@ pub(crate) const OP_AUDIO: u8 = 4;
 
 const DEFAULT_WIDTH: u16 = 1280;
 const DEFAULT_HEIGHT: u16 = 720;
-const MIN_WIDTH: u16 = 640;
-const MAX_WIDTH: u16 = 3840;
-const MIN_HEIGHT: u16 = 480;
-const MAX_HEIGHT: u16 = 2160;
+const MIN_WIDTH: u16 = 200;
+const MAX_WIDTH: u16 = 8192;
+const MIN_HEIGHT: u16 = 200;
+const MAX_HEIGHT: u16 = 8192;
 
 /// Zero-cost `Sync` adapter for `AsyncRead + AsyncWrite + Send + Unpin` streams
 /// (such as `russh::ChannelStream<Msg>`), required by `ironrdp_tokio::TokioStream`.
@@ -2647,6 +2647,8 @@ where
     if let Some(cid) = owned_ssh_conn_id {
         let _ = ssh::ssh_disconnect(app.clone(), cid).await;
     }
+    // A failed handshake already allocated TLS/PDU buffers on a blocking thread; return those pages too.
+    let _ = tokio::task::spawn_blocking(crate::trim_heap).await;
     failed
 }
 
@@ -3461,6 +3463,77 @@ pub fn wol_wake(mac: String, broadcast: Option<String>, port: Option<u16>) -> Cm
 
 // ---------- Native OS Clipboard Bridge (bypasses WebKitGTK permission denials) ----------
 
+const CLIPBOARD_HELPER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Waits for a spawned clipboard helper at most `timeout`, killing and reaping it on timeout so a
+/// stuck helper neither blocks the caller nor leaves a zombie. Returns the exit status only when
+/// the child finished on its own.
+fn wait_child_bounded(
+    child: &mut std::process::Child,
+    timeout: std::time::Duration,
+) -> Option<std::process::ExitStatus> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+/// Spawns a command with stdout piped, drains stdout on a reader thread so a full pipe cannot
+/// block the helper, and waits at most `timeout` (killing and reaping on timeout). `max_bytes`
+/// rejects oversized output. Err is only a spawn/pipe setup failure; Ok(None) means the child
+/// timed out or its output was unusable.
+fn read_command_output_bounded(
+    command: &mut std::process::Command,
+    timeout: std::time::Duration,
+    max_bytes: Option<usize>,
+) -> std::io::Result<Option<(std::process::ExitStatus, Vec<u8>)>> {
+    use std::io::Read as _;
+    use std::process::Stdio;
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = command.spawn()?;
+    let Some(mut stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ok(None);
+    };
+    let reader = std::thread::spawn(move || -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        match max_bytes {
+            Some(limit) => {
+                stdout
+                    .take(limit.saturating_add(1) as u64)
+                    .read_to_end(&mut out)
+                    .ok()?;
+                (out.len() <= limit).then_some(out)
+            }
+            None => {
+                stdout.read_to_end(&mut out).ok()?;
+                Some(out)
+            }
+        }
+    });
+    let Some(status) = wait_child_bounded(&mut child, timeout) else {
+        return Ok(None);
+    };
+    let Some(out) = reader.join().ok().flatten() else {
+        return Ok(None);
+    };
+    Ok(Some((status, out)))
+}
+
 #[cfg(target_os = "linux")]
 fn run_write_cmd(cmd: &str, args: &[&str], text: &str) -> bool {
     use std::io::Write as _;
@@ -3476,7 +3549,7 @@ fn run_write_cmd(cmd: &str, args: &[&str], text: &str) -> bool {
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(text.as_bytes());
     }
-    child.wait().is_ok_and(|s| s.success())
+    wait_child_bounded(&mut child, CLIPBOARD_HELPER_TIMEOUT).is_some_and(|s| s.success())
 }
 
 /// Windows PowerShell reads and writes its pipes in the console code page and ends output with a newline;
@@ -3537,21 +3610,27 @@ pub(crate) fn os_clipboard_read() -> Result<String, String> {
     }
     #[cfg(target_os = "macos")]
     {
-        let out = std::process::Command::new("pbpaste")
-            .output()
-            .map_err(|e| e.to_string())?;
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        let mut cmd = std::process::Command::new("pbpaste");
+        match read_command_output_bounded(&mut cmd, CLIPBOARD_HELPER_TIMEOUT, None)
+            .map_err(|e| e.to_string())?
+        {
+            Some((_, stdout)) => Ok(String::from_utf8_lossy(&stdout).into_owned()),
+            None => Err("clipboard helper not available".into()),
+        }
     }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", POWERSHELL_CLIPBOARD_READ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map_err(|e| e.to_string())?;
-        powershell_clipboard_text(&out.stdout)
+        let mut cmd = std::process::Command::new("powershell");
+        cmd.args(["-NoProfile", "-Command", POWERSHELL_CLIPBOARD_READ])
+            .creation_flags(CREATE_NO_WINDOW);
+        match read_command_output_bounded(&mut cmd, CLIPBOARD_HELPER_TIMEOUT, None)
+            .map_err(|e| e.to_string())?
+        {
+            Some((_, stdout)) => powershell_clipboard_text(&stdout),
+            None => Err("clipboard helper not available".into()),
+        }
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
@@ -3585,7 +3664,7 @@ pub(crate) fn os_clipboard_write(text: &str) -> Result<(), String> {
                 .write_all(text.as_bytes())
                 .map_err(|e| e.to_string())?;
         }
-        let _ = child.wait();
+        let _ = wait_child_bounded(&mut child, CLIPBOARD_HELPER_TIMEOUT);
         Ok(())
     }
     #[cfg(windows)]
@@ -3608,7 +3687,7 @@ pub(crate) fn os_clipboard_write(text: &str) -> Result<(), String> {
                 )
                 .map_err(|e| e.to_string())?;
         }
-        let _ = child.wait();
+        let _ = wait_child_bounded(&mut child, CLIPBOARD_HELPER_TIMEOUT);
         Ok(())
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
@@ -3701,48 +3780,15 @@ enum HelperCmd {
 /// (a clipboard owner that does not answer would otherwise hang a blocking thread on every paste).
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn run_helper_cmd_checked(cmd: &str, args: &[&str]) -> HelperCmd {
-    use std::io::Read as _;
-    use std::process::Stdio;
-    let mut child = match std::process::Command::new(cmd)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return HelperCmd::NotFound,
-        Err(_) => return HelperCmd::Failed,
-    };
-    let Some(mut stdout) = child.stdout.take() else {
-        return HelperCmd::Failed;
-    };
-    // Read while waiting: clipboard text can exceed the pipe buffer, and a full pipe blocks the helper.
-    let reader = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        stdout.read_to_end(&mut out).ok().map(|_| out)
-    });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break s,
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(20))
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return HelperCmd::Failed;
-            }
+    let mut command = std::process::Command::new(cmd);
+    command.args(args);
+    match read_command_output_bounded(&mut command, CLIPBOARD_HELPER_TIMEOUT, None) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => HelperCmd::NotFound,
+        Err(_) | Ok(None) => HelperCmd::Failed,
+        Ok(Some((status, out))) if status.success() => {
+            HelperCmd::Output(String::from_utf8_lossy(&out).into_owned())
         }
-    };
-    let Ok(Some(out)) = reader.join() else {
-        return HelperCmd::Failed;
-    };
-    if status.success() {
-        HelperCmd::Output(String::from_utf8_lossy(&out).into_owned())
-    } else {
-        HelperCmd::Failed
+        Ok(Some(_)) => HelperCmd::Failed,
     }
 }
 
@@ -4101,19 +4147,21 @@ impl RdpRecorder {
 
 fn ffmpeg_available() -> bool {
     let mut cmd = std::process::Command::new("ffmpeg");
-    cmd.args(["-hide_banner", "-encoders"])
-        .stderr(std::process::Stdio::null());
+    cmd.args(["-hide_banner", "-encoders"]);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
         cmd.creation_flags(0x0800_0000);
     }
-    cmd.output().is_ok_and(|out| {
-        out.status.success()
-            && String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .any(|line| line.split_whitespace().nth(1) == Some("libx264"))
-    })
+    let Ok(Some((status, stdout))) =
+        read_command_output_bounded(&mut cmd, CLIPBOARD_HELPER_TIMEOUT, None)
+    else {
+        return false;
+    };
+    status.success()
+        && String::from_utf8_lossy(&stdout)
+            .lines()
+            .any(|line| line.split_whitespace().nth(1) == Some("libx264"))
 }
 
 #[tauri::command]
@@ -4328,7 +4376,7 @@ pub(crate) fn os_clipboard_write_png(bytes: &[u8]) -> Result<(), String> {
             if let Some(mut stdin) = child.stdin.take() {
                 let _ = stdin.write_all(bytes);
             }
-            child.wait().is_ok_and(|s| s.success())
+            wait_child_bounded(&mut child, CLIPBOARD_HELPER_TIMEOUT).is_some_and(|s| s.success())
         };
         let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
         if has_wayland && try_cmd("wl-copy", &["--type", "image/png"]) {
@@ -4351,41 +4399,12 @@ pub(crate) fn os_clipboard_write_png(bytes: &[u8]) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 fn run_helper_cmd_bytes(cmd: &str, args: &[&str], max_bytes: usize) -> Option<Vec<u8>> {
-    use std::io::Read as _;
-    use std::process::Stdio;
-    let mut child = std::process::Command::new(cmd)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        stdout
-            .take((max_bytes + 1) as u64)
-            .read_to_end(&mut out)
-            .ok()
-            .filter(|_| out.len() <= max_bytes)
-            .map(|_| out)
-    });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break s,
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(20))
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    };
-    let out = reader.join().ok()??;
-    status.success().then_some(out)
+    let mut command = std::process::Command::new(cmd);
+    command.args(args);
+    match read_command_output_bounded(&mut command, CLIPBOARD_HELPER_TIMEOUT, Some(max_bytes)) {
+        Ok(Some((status, out))) if status.success() => Some(out),
+        _ => None,
+    }
 }
 
 pub(crate) fn os_clipboard_read_image() -> Result<Option<String>, String> {
@@ -4474,6 +4493,85 @@ mod tests {
         // Clipboard text larger than the pipe buffer must not deadlock the helper.
         let big = super::run_helper_cmd("head", &["-c", "300000", "/dev/zero"]).unwrap();
         assert_eq!(big.len(), 300_000);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_clipboard_write_child_is_killed_and_reaped() {
+        let spawn = |cmd: &str, args: &[&str]| {
+            std::process::Command::new(cmd)
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("spawn child")
+        };
+
+        // Normal success and failure exits keep their status.
+        let mut ok = spawn("true", &[]);
+        let status = super::wait_child_bounded(&mut ok, std::time::Duration::from_secs(3))
+            .expect("short child exits");
+        assert!(status.success());
+        let mut fail = spawn("false", &[]);
+        let status = super::wait_child_bounded(&mut fail, std::time::Duration::from_secs(3))
+            .expect("short child exits");
+        assert!(!status.success());
+
+        // A hung helper is killed at the deadline instead of blocking forever, and reaped.
+        let mut slow = spawn("sleep", &["30"]);
+        #[cfg(target_os = "linux")]
+        let pid = slow.id();
+        let start = std::time::Instant::now();
+        assert!(
+            super::wait_child_bounded(&mut slow, std::time::Duration::from_millis(100)).is_none()
+        );
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        #[cfg(target_os = "linux")]
+        assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_command_output_bounded_times_out_and_drains_large_output() {
+        let run = |cmd: &str, args: &[&str], timeout: std::time::Duration, max: Option<usize>| {
+            let mut command = std::process::Command::new(cmd);
+            command.args(args);
+            super::read_command_output_bounded(&mut command, timeout, max)
+        };
+        let ready = || std::time::Duration::from_secs(3);
+
+        let (status, out) = run("sh", &["-c", "printf hello"], ready(), None)
+            .expect("spawn")
+            .expect("exit");
+        assert!(status.success());
+        assert_eq!(out, b"hello");
+
+        // A hung command is killed at the deadline instead of blocking the reader.
+        let start = std::time::Instant::now();
+        assert!(
+            run(
+                "sleep",
+                &["30"],
+                std::time::Duration::from_millis(100),
+                None
+            )
+            .expect("spawn")
+            .is_none()
+        );
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+
+        // Output larger than the pipe buffer must be drained, not deadlock the child.
+        let (status, big) = run("head", &["-c", "300000", "/dev/zero"], ready(), None)
+            .expect("spawn")
+            .expect("exit");
+        assert!(status.success());
+        assert_eq!(big.len(), 300_000);
+        assert!(
+            run("head", &["-c", "300000", "/dev/zero"], ready(), Some(1024))
+                .expect("spawn")
+                .is_none()
+        );
     }
 
     use super::*;
@@ -4933,9 +5031,12 @@ mod tests {
     fn request_result_json_shape_and_dimension_clamping() {
         // Dimension clamping & defaults
         assert_eq!(clamp_desktop_size(None, None), (1280, 720));
-        assert_eq!(clamp_desktop_size(Some(100), Some(100)), (640, 480));
-        assert_eq!(clamp_desktop_size(Some(9999), Some(9999)), (3840, 2160));
+        assert_eq!(clamp_desktop_size(Some(100), Some(100)), (200, 200));
+        assert_eq!(clamp_desktop_size(Some(9999), Some(9999)), (8192, 8192));
         assert_eq!(clamp_desktop_size(Some(1920), Some(1080)), (1920, 1080));
+        assert_eq!(clamp_desktop_size(Some(200), Some(8192)), (200, 8192));
+        assert_eq!(clamp_desktop_size(Some(199), Some(8193)), (200, 8192));
+        assert_eq!(clamp_desktop_size(Some(8193), Some(199)), (8192, 200));
 
         // RdpConnectRequest camelCase deserialization
         let req: RdpConnectRequest = serde_json::from_value(serde_json::json!({

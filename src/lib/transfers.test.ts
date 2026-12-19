@@ -470,6 +470,60 @@ describe("order", () => {
     expect(m.transfers.map((t) => t.name)).toEqual(["run", "c", "a", "x", "b"]);
   });
 
+  it("a server-to-server copy moves in the queue of the connection whose list asks", () => {
+    m.holdTransfers(true);
+    m.enqueue(up("a1", "c1"));
+    m.enqueue({ connId: "c2", dstConnId: "c1", direction: "remote", from: "/x/copy", to: "/y/copy", name: "copy" });
+    m.enqueue(up("b1", "c2"));
+    m.enqueue(up("a2", "c1"));
+    expect(m.transfers.map((t) => t.name)).toEqual(["a1", "copy", "b1", "a2"]);
+
+    // Target list c1: a1, copy, a2. Moving the copy up swaps it with a1, not with source c2's entries.
+    m.moveTransfer(byName("copy").id, -1, "c1");
+    expect(m.transfers.map((t) => t.name)).toEqual(["copy", "a1", "b1", "a2"]);
+    // Source list c2: copy, b1. Moving it down there only passes b1; its place in c1's queue stays first.
+    m.moveTransfer(byName("copy").id, 1, "c2");
+    expect(m.transfers.map((t) => t.name)).toEqual(["b1", "copy", "a1", "a2"]);
+    // Without a connection id the source queue stays the default.
+    m.moveTransfer(byName("copy").id, -1);
+    expect(m.transfers.map((t) => t.name)).toEqual(["copy", "b1", "a1", "a2"]);
+  });
+
+  it("moving a copy in one queue does not shift it in the other connection's queue", () => {
+    m.holdTransfers(true);
+    m.enqueue(up("a", "c1"));
+    m.enqueue({ connId: "c2", dstConnId: "c1", direction: "remote", from: "/x/copy", to: "/y/copy", name: "x" });
+    m.enqueue(up("b", "c2"));
+    m.enqueue(up("d", "c1"));
+    const queue = (connId: string) =>
+      m.transfers.filter((t) => t.status === "queued" && (t.connId === connId || t.dstConnId === connId)).map((t) => t.name);
+    expect([queue("c1"), queue("c2")]).toEqual([["a", "x", "d"], ["x", "b"]]);
+
+    m.moveTransfer(byName("x").id, 1, "c1");
+    expect(m.transfers.map((t) => t.name)).toEqual(["a", "d", "x", "b"]);
+    expect([queue("c1"), queue("c2")]).toEqual([["a", "d", "x"], ["x", "b"]]);
+
+    // Up across entries of another connection: only the c1 neighbor passes behind x; c2's [x, b] stays.
+    m.moveTransfer(byName("x").id, -1, "c1");
+    expect(m.transfers.map((t) => t.name)).toEqual(["a", "x", "d", "b"]);
+    expect([queue("c1"), queue("c2")]).toEqual([["a", "x", "d"], ["x", "b"]]);
+  });
+
+  it("moving a copy up past another connection's queued item keeps its source queue", () => {
+    m.holdTransfers(true);
+    m.enqueue(up("a", "c1"));
+    m.enqueue(up("b", "c2"));
+    m.enqueue({ connId: "c2", dstConnId: "c1", direction: "remote", from: "/x/copy", to: "/y/copy", name: "x" });
+    m.enqueue(up("d", "c1"));
+    const queue = (connId: string) =>
+      m.transfers.filter((t) => t.status === "queued" && (t.connId === connId || t.dstConnId === connId)).map((t) => t.name);
+    expect([queue("c1"), queue("c2")]).toEqual([["a", "x", "d"], ["b", "x"]]);
+
+    m.moveTransfer(byName("x").id, -1, "c1");
+    expect(m.transfers.map((t) => t.name)).toEqual(["b", "x", "a", "d"]);
+    expect([queue("c1"), queue("c2")]).toEqual([["x", "a", "d"], ["b", "x"]]);
+  });
+
   it("clearing deletes a failed transfer's kept partial file, not asked for finished ones", async () => {
     m.enqueue(up("ok"));
     m.enqueue(up("bad"));

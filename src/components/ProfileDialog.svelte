@@ -614,23 +614,23 @@
       isRdp && f.rdpResolution === "custom"
         ? (() => {
             const w = Number(f.rdpWidth.trim());
-            return f.rdpWidth.trim() && Number.isInteger(w) && w >= 640 && w <= 3840
+            return f.rdpWidth.trim() && Number.isInteger(w) && w >= 200 && w <= 8192
               ? ""
-              : `${t("profile.rdpResolution")} (W): 640–3840`;
+              : t("profile.rdpWidthRange");
           })()
         : "",
     rdpHeight:
       isRdp && f.rdpResolution === "custom"
         ? (() => {
             const h = Number(f.rdpHeight.trim());
-            return f.rdpHeight.trim() && Number.isInteger(h) && h >= 480 && h <= 2160
+            return f.rdpHeight.trim() && Number.isInteger(h) && h >= 200 && h <= 8192
               ? ""
-              : `${t("profile.rdpResolution")} (H): 480–2160`;
+              : t("profile.rdpHeightRange");
           })()
         : "",
     wolMac:
       isDesktop && f.wolMac.trim() && !WOL_MAC_RE.test(f.wolMac.trim())
-        ? `${t("profile.wolMac")}: ${t("profile.wolMacPlaceholder")}`
+        ? t("profile.wolMacInvalid")
         : "",
   });
   const err = (k: keyof typeof errors) => (tried ? errors[k] : "");
@@ -1468,7 +1468,7 @@
             {#if f.rdpResolution === "custom"}
               <div class="grid grid-cols-2 gap-3">
                 <div>
-                  <label class="label" for="pf-rdp-w">{t("profile.rdpResolution")} (W)</label>
+                  <label class="label" for="pf-rdp-w">{t("desktop.width")}</label>
                   <input
                     id="pf-rdp-w"
                     class="field font-mono text-xs"
@@ -1482,7 +1482,7 @@
                   {#if err("rdpWidth")}<p id="pf-rdp-w-err" class="field-error" role="alert">{err("rdpWidth")}</p>{/if}
                 </div>
                 <div>
-                  <label class="label" for="pf-rdp-h">{t("profile.rdpResolution")} (H)</label>
+                  <label class="label" for="pf-rdp-h">{t("desktop.height")}</label>
                   <input
                     id="pf-rdp-h"
                     class="field font-mono text-xs"

@@ -342,6 +342,10 @@ fn build_request_target(
     key: &str,
     query: &[(&str, &str)],
 ) -> CmdResult<(Url, String, String)> {
+    // A dot segment would be collapsed by URL parsing while the signature keeps the raw key.
+    if key.split('/').any(|seg| seg == "." || seg == "..") {
+        return Err("err.fs.invalidPath".into());
+    }
     let base = &cfg.endpoint;
     let base_host = base.host_str().ok_or("err.profile.host")?;
     let port_suffix = base.port().map(|p| format!(":{p}")).unwrap_or_default();
@@ -357,24 +361,24 @@ fn build_request_target(
             (format!("{base_host}{port_suffix}"), path)
         }
         Some(b) => {
-            let trimmed_key = key.trim_start_matches('/');
+            // A key can start with `/` (a path with `//` after the bucket): it is part of the S3 key.
             if use_path_style(cfg, b) {
-                let path = if trimmed_key.is_empty() {
+                let path = if key.is_empty() {
                     format!("{base_path}/{b}")
                 } else {
-                    format!("{base_path}/{b}/{trimmed_key}")
+                    format!("{base_path}/{b}/{key}")
                 };
                 (format!("{base_host}{port_suffix}"), path)
             } else {
                 let host = format!("{b}.{base_host}{port_suffix}");
-                let path = if trimmed_key.is_empty() {
+                let path = if key.is_empty() {
                     if base_path.is_empty() {
                         "/".to_string()
                     } else {
                         format!("{base_path}/")
                     }
                 } else {
-                    format!("{base_path}/{trimmed_key}")
+                    format!("{base_path}/{key}")
                 };
                 (host, path)
             }
@@ -402,14 +406,14 @@ fn build_request_target(
     Ok((url, host_header, canonical_uri))
 }
 
-/// A virtual path without surrounding slashes; control characters and `..` segments are refused.
+/// A virtual path without surrounding slashes; control characters and `.`/`..` segments are refused.
 /// Spaces are kept: they can be part of real object names (`report.txt `).
 pub(crate) fn clean_virtual_path(path: &str) -> CmdResult<&str> {
     if path.chars().any(char::is_control) {
         return Err("err.fs.invalidPath".into());
     }
     let trimmed = path.trim_matches('/');
-    if trimmed.split('/').any(|seg| seg == "..") {
+    if trimmed.split('/').any(|seg| matches!(seg, "." | "..")) {
         return Err("err.fs.invalidPath".into());
     }
     Ok(trimmed)
@@ -581,10 +585,18 @@ fn extract_s3_error_message(body: &str) -> Option<String> {
     }
 }
 
+/// A 200 reply whose XML is not the expected document (a proxy login page, an embedded `<Error>`) is not an
+/// empty listing: return the server's error message when there is one, otherwise a parse error.
+fn s3_xml_root_error(xml: &str, what: &str, expected: &str) -> String {
+    extract_s3_error_message(xml)
+        .unwrap_or_else(|| format!("Failed to parse {what} XML: expected <{expected}>"))
+}
+
 pub(crate) fn parse_list_buckets_xml(xml: &str) -> CmdResult<Vec<FileEntry>> {
     let mut reader = Reader::from_str(xml);
     let mut entries = Vec::new();
     let mut in_bucket = false;
+    let mut root_ok = false;
     let mut field = String::new();
     let mut cur_name = String::new();
     let mut cur_date = String::new();
@@ -593,6 +605,16 @@ pub(crate) fn parse_list_buckets_xml(xml: &str) -> CmdResult<Vec<FileEntry>> {
         match reader.read_event() {
             Ok(Event::Start(e)) => {
                 let local = e.local_name();
+                if !root_ok {
+                    if local.as_ref() != "ListAllMyBucketsResult" {
+                        return Err(s3_xml_root_error(
+                            xml,
+                            "S3 bucket list",
+                            "ListAllMyBucketsResult",
+                        ));
+                    }
+                    root_ok = true;
+                }
                 let local = local.as_ref();
                 if local == "Bucket" {
                     in_bucket = true;
@@ -636,7 +658,26 @@ pub(crate) fn parse_list_buckets_xml(xml: &str) -> CmdResult<Vec<FileEntry>> {
                 "CreationDate" => push_xml_ref(&mut cur_date, &e),
                 _ => {}
             },
-            Ok(Event::Eof) => break,
+            Ok(Event::Empty(e)) if !root_ok => {
+                if e.local_name().as_ref() != "ListAllMyBucketsResult" {
+                    return Err(s3_xml_root_error(
+                        xml,
+                        "S3 bucket list",
+                        "ListAllMyBucketsResult",
+                    ));
+                }
+                root_ok = true;
+            }
+            Ok(Event::Eof) => {
+                if !root_ok {
+                    return Err(s3_xml_root_error(
+                        xml,
+                        "S3 bucket list",
+                        "ListAllMyBucketsResult",
+                    ));
+                }
+                break;
+            }
             Err(e) => return Err(format!("Failed to parse S3 bucket list XML: {e}")),
             _ => {}
         }
@@ -663,6 +704,7 @@ pub(crate) fn parse_list_objects_v2_xml(
 
     let mut in_contents = false;
     let mut in_common_prefixes = false;
+    let mut root_ok = false;
     let mut field = String::new();
 
     let mut cur_key = String::new();
@@ -676,6 +718,16 @@ pub(crate) fn parse_list_objects_v2_xml(
         match reader.read_event() {
             Ok(Event::Start(e)) => {
                 let local = e.local_name();
+                if !root_ok {
+                    if local.as_ref() != "ListBucketResult" {
+                        return Err(s3_xml_root_error(
+                            xml,
+                            "S3 ListObjectsV2",
+                            "ListBucketResult",
+                        ));
+                    }
+                    root_ok = true;
+                }
                 match local.as_ref() {
                     "Contents" => {
                         in_contents = true;
@@ -778,7 +830,26 @@ pub(crate) fn parse_list_objects_v2_xml(
                     push_xml_ref(&mut cur_token, &e);
                 }
             }
-            Ok(Event::Eof) => break,
+            Ok(Event::Empty(e)) if !root_ok => {
+                if e.local_name().as_ref() != "ListBucketResult" {
+                    return Err(s3_xml_root_error(
+                        xml,
+                        "S3 ListObjectsV2",
+                        "ListBucketResult",
+                    ));
+                }
+                root_ok = true;
+            }
+            Ok(Event::Eof) => {
+                if !root_ok {
+                    return Err(s3_xml_root_error(
+                        xml,
+                        "S3 ListObjectsV2",
+                        "ListBucketResult",
+                    ));
+                }
+                break;
+            }
             Err(e) => return Err(format!("Failed to parse S3 ListObjectsV2 XML: {e}")),
             _ => {}
         }
@@ -1736,20 +1807,31 @@ pub async fn s3_list(
 pub async fn s3_mkdir(state: State<'_, S3Manager>, conn_id: String, path: String) -> CmdResult<()> {
     let conn = state.get(&conn_id)?;
     let (bucket, key) = require_bucket_path(&path)?;
-    let target_key = if key.is_empty() {
-        String::new()
+    // An empty key creates the bucket: outside us-east-1 S3 needs the region in the request body.
+    let (target_key, headers, body) = if key.is_empty() {
+        if conn.cfg.region.eq_ignore_ascii_case("us-east-1") {
+            (String::new(), Vec::new(), Vec::new())
+        } else {
+            let xml = format!(
+                "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\
+                 <LocationConstraint>{}</LocationConstraint></CreateBucketConfiguration>",
+                quick_xml::escape::escape(&conn.cfg.region)
+            );
+            (
+                String::new(),
+                vec![("content-type", "application/xml")],
+                xml.into_bytes(),
+            )
+        }
     } else {
-        format!("{}/", key.trim_end_matches('/'))
-    };
-    let resp = conn
-        .send_bytes(
-            Method::PUT,
-            Some(&bucket),
-            &target_key,
-            &[],
-            &[],
+        (
+            format!("{}/", key.trim_end_matches('/')),
+            Vec::new(),
             Vec::new(),
         )
+    };
+    let resp = conn
+        .send_bytes(Method::PUT, Some(&bucket), &target_key, &[], &headers, body)
         .await?;
     let status = resp.status();
     if !status.is_success() {
@@ -1827,6 +1909,31 @@ pub async fn s3_read_text(
     read_capped_text(resp, "S3").await
 }
 
+/// Image/binary preview: the object as base64, capped like `sftp_read_bytes`/`ftp_read_bytes`.
+#[tauri::command]
+pub async fn s3_read_bytes(
+    state: State<'_, S3Manager>,
+    conn_id: String,
+    path: String,
+) -> CmdResult<String> {
+    let conn = state.get(&conn_id)?;
+    let (bucket, key) = require_bucket_path(&path)?;
+    if key.is_empty() {
+        return Err("err.fs.invalidPath".into());
+    }
+
+    let resp = conn
+        .send_bytes(Method::GET, Some(&bucket), &key, &[], &[], Vec::new())
+        .await?;
+    let status = resp.status();
+    if !status.is_success() {
+        let text = read_listing(resp, "S3").await.unwrap_or_default();
+        return Err(format_http_error(status, &text));
+    }
+    let buf = read_capped_bytes(resp, "S3").await?;
+    Ok(STANDARD.encode(&buf))
+}
+
 #[tauri::command]
 pub async fn s3_write_text(
     state: State<'_, S3Manager>,
@@ -1895,6 +2002,11 @@ pub(crate) async fn open_upload_file(
 pub(crate) async fn read_capped_text(resp: reqwest::Response, proto: &str) -> CmdResult<String> {
     let buf = read_capped(resp, proto, TEXT_LIMIT).await?;
     String::from_utf8(buf).map_err(|_| "err.sftp.notText".into())
+}
+
+/// Reads a binary response body of at most `TEXT_LIMIT` bytes, capped like SFTP/FTP byte reads.
+pub(crate) async fn read_capped_bytes(resp: reqwest::Response, proto: &str) -> CmdResult<Vec<u8>> {
+    read_capped(resp, proto, TEXT_LIMIT).await
 }
 
 /// Most bytes read from a listing (S3 XML page, WebDAV PROPFIND) or an error reply: far above a real answer
@@ -2870,8 +2982,135 @@ mod tests {
             split_s3_path("/my-bucket/a/b/c.txt").unwrap(),
             (Some("my-bucket".into()), "a/b/c.txt".into())
         );
-        assert!(split_s3_path("/my-bucket/../etc/passwd").is_err());
+        for bad in [
+            "/my-bucket/../etc/passwd",
+            "/my-bucket/./file",
+            "/my-bucket/dir/./file",
+            "/my-bucket/.",
+            "/my-bucket/..",
+        ] {
+            assert_eq!(
+                split_s3_path(bad).unwrap_err(),
+                "err.fs.invalidPath",
+                "{bad}"
+            );
+        }
         assert!(split_s3_path("/my-bucket/bad\0key").is_err());
+        let cfg = S3ConfigInternal {
+            endpoint: Url::parse("http://127.0.0.1").unwrap(),
+            region: "us-east-1".into(),
+            access_key: "AKIDEXAMPLE".into(),
+            secret_key: Zeroizing::new("secret".into()),
+            session_token: None,
+            bucket: None,
+            path_style: true,
+        };
+        // Keys from listings/internal callers are refused too, never URL-normalized to another object.
+        for bad in ["a/./b", "a/../b", "./a", "a/."] {
+            assert_eq!(
+                build_request_target(&cfg, Some("bucket"), bad, &[]).unwrap_err(),
+                "err.fs.invalidPath",
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn wrong_root_xml_is_not_an_empty_listing() {
+        let err = parse_list_objects_v2_xml(
+            "<Error><Code>AccessDenied</Code><Message>login required</Message></Error>",
+            "b",
+            "",
+        )
+        .unwrap_err();
+        assert!(err.contains("login required"), "{err}");
+        assert!(parse_list_objects_v2_xml("<html/>", "b", "").is_err());
+        assert!(parse_list_objects_v2_xml("", "b", "").is_err());
+        assert!(
+            parse_list_objects_v2_xml("<ListBucketResult/>", "b", "")
+                .unwrap()
+                .entries
+                .is_empty()
+        );
+
+        let err = parse_list_buckets_xml(
+            "<Error><Code>AccessDenied</Code><Message>login required</Message></Error>",
+        )
+        .unwrap_err();
+        assert!(err.contains("login required"), "{err}");
+        assert!(parse_list_buckets_xml("<html/>").is_err());
+        assert!(parse_list_buckets_xml("").is_err());
+        assert!(
+            parse_list_buckets_xml("<ListAllMyBucketsResult/>")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn creating_a_bucket_sends_the_region_outside_us_east_1() {
+        for (region, expects_body) in [("us-east-1", false), ("eu-west-1", true)] {
+            let requests = Arc::new(StdMutex::new(Vec::new()));
+            let log = requests.clone();
+            let base = crate::net::http_stub(move |request| {
+                log.lock().unwrap().push(request.to_owned());
+                (200, String::new())
+            })
+            .await;
+            let root = tempfile::tempdir().unwrap();
+            let app = crate::term::testing::mock_app_at(root.path());
+            app.manage(S3Manager::default());
+            let mut conn = stub_connection(&base);
+            conn.cfg.region = region.into();
+            app.state::<S3Manager>()
+                .sessions
+                .lock()
+                .unwrap()
+                .insert("s".into(), Arc::new(conn));
+            s3_mkdir(app.state(), "s".into(), "/newbucket".into())
+                .await
+                .unwrap();
+            let requests = requests.lock().unwrap();
+            assert!(requests[0].starts_with("PUT /newbucket "), "{requests:?}");
+            assert_eq!(
+                requests[0].contains("<LocationConstraint>eu-west-1</LocationConstraint>"),
+                expects_body,
+                "{requests:?}"
+            );
+            assert_eq!(
+                requests[0].contains("content-type: application/xml\r\n"),
+                expects_body,
+                "{requests:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_key_starting_with_a_slash_keeps_its_leading_slash_in_the_request() {
+        let requests = Arc::new(StdMutex::new(Vec::new()));
+        let log = requests.clone();
+        let base = crate::net::http_stub(move |request| {
+            log.lock().unwrap().push(request.to_owned());
+            (204, String::new())
+        })
+        .await;
+        let conn = stub_connection(&base);
+        assert_eq!(
+            split_s3_path("/bucket//file").unwrap(),
+            (Some("bucket".into()), "/file".into())
+        );
+        // The listing of a key named `/file` has the virtual path `/bucket//file`.
+        conn.delete_object("bucket", "/file").await.unwrap();
+        conn.delete_object("bucket", "file").await.unwrap();
+        let requests = requests.lock().unwrap();
+        assert!(
+            requests[0].starts_with("DELETE /bucket//file "),
+            "{requests:?}"
+        );
+        assert!(
+            requests[1].starts_with("DELETE /bucket/file "),
+            "{requests:?}"
+        );
     }
 
     #[test]
@@ -2885,6 +3124,45 @@ mod tests {
             (Some("my-bucket".into()), " logs ".into())
         );
         assert_eq!(clean_virtual_path("/ notes.txt/").unwrap(), " notes.txt");
+    }
+
+    #[tokio::test]
+    async fn read_bytes_returns_base64_for_binary_and_honors_the_cap() {
+        let base = crate::net::http_stub(|head| {
+            if head.starts_with("GET /bucket/img.png ") {
+                (
+                    200,
+                    String::from_utf8(vec![0, b'P', b'N', b'G', 127]).unwrap(),
+                )
+            } else {
+                (200, "x".repeat(TEXT_LIMIT as usize + 1))
+            }
+        })
+        .await;
+        let root = tempfile::tempdir().unwrap();
+        let app = crate::term::testing::mock_app_at(root.path());
+        app.manage(S3Manager::default());
+        app.state::<S3Manager>()
+            .sessions
+            .lock()
+            .unwrap()
+            .insert("s".into(), Arc::new(stub_connection(&base)));
+        let bytes = s3_read_bytes(app.state(), "s".into(), "/bucket/img.png".into())
+            .await
+            .unwrap();
+        assert_eq!(bytes, STANDARD.encode([0, b'P', b'N', b'G', 127]));
+        assert_eq!(
+            s3_read_bytes(app.state(), "s".into(), "/bucket/big.bin".into()).await,
+            Err("err.sftp.tooBig".into())
+        );
+        assert_eq!(
+            s3_read_bytes(app.state(), "s".into(), "/bucket/./img.png".into()).await,
+            Err("err.fs.invalidPath".into())
+        );
+        assert_eq!(
+            s3_read_bytes(app.state(), "s".into(), "/bucket".into()).await,
+            Err("err.fs.invalidPath".into())
+        );
     }
 
     #[test]

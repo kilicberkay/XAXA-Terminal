@@ -75,7 +75,7 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
 | **SSH** | `russh 0.66` (`ring`) | Password, keys, certs, FIDO2/`ssh-agent`, TOTP 2FA, post-quantum `mlkem768x25519`, multi-hop `ProxyJump`, `ProxyCommand`, `-L`/`-R`/`-D` tunnels, X11, Linux `/proc` server telemetry |
 | **SFTP + SCP** | `russh-sftp 4.0` + `scp` | Side panel or dual-pane manager, automatic SCP fallback, pooled 4-channel transfers, pause/resume, SHA-256 verification, external editor round-trip, remote file version history |
 | **FTP / FTPS / FTPES** | `suppaftp 13` + `rustls` | Plain FTP, Implicit FTPS (990), Explicit FTPES (`AUTH TLS`), auto passive/active probe, pooled parallel transfers, pinned TLS certificates |
-| **S3 & WebDAV / S** | `reqwest 0.13` + `rustls` | AWS S3, Cloudflare R2, MinIO, B2, Spaces, Nextcloud/WebDAV; SigV4 auth, path-style endpoints, ETag `If-Match` safe saves, quota display |
+| **S3 & WebDAV / WebDAVS** | `reqwest 0.13` + `rustls` | AWS S3, Cloudflare R2, MinIO, B2, Spaces, Nextcloud/WebDAV; SigV4 auth, path-style endpoints; WebDAV ETag `If-Match` safe saves & quota display |
 | **RDP** | `ironrdp 0.13` + `libfreerdp3` | NLA/TLS only (no plain RDP), cert pinning, SSH jump tunnel, clipboard, audio, multi-monitor; runtime FreeRDP 3 bridge (Linux/macOS) adds GFX H.264, RD Gateway & device redirection |
 | **VNC** | Pure-Rust RFB 3.8 | Tight/JPEG/ZRLE with lossless settle, VeNCrypt X509 TLS pinning, SSH jump tunnel, dynamic resize, UTF-8 clipboard |
 | **Local PTY** | `portable-pty` + ConPTY | `/etc/shells` on Linux/macOS; PowerShell 7, Windows PowerShell, `cmd`, Git Bash & WSL distros on Windows; per-terminal local CPU/RAM monitor |

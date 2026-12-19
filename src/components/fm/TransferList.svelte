@@ -292,15 +292,14 @@
     return eta !== null ? `${progress} · ${formatEta(eta)}` : progress;
   }
 
-  /** 1-based place of each waiting transfer among the waiting ones using its connection (start order, as moveTransfer
-   * steps: a server-to-server copy also waits in its target connection's line) */
+  /** 1-based place of each waiting transfer in this connection's queue (start order over the waiting transfers using
+   * it: a server-to-server copy waits in both its source and target connection's lines) */
   const queuePositions = $derived.by(() => {
-    const ahead = new Map<string, number>();
     const pos = new Map<string, number>();
+    let n = 0;
     for (const y of transfers) {
-      if (y.status !== "queued") continue;
-      pos.set(y.id, (ahead.get(y.connId) ?? 0) + 1);
-      for (const c of new Set([y.connId, y.dstConnId])) if (c) ahead.set(c, (ahead.get(c) ?? 0) + 1);
+      if (y.status !== "queued" || (y.connId !== connId && y.dstConnId !== connId)) continue;
+      pos.set(y.id, ++n);
     }
     return pos;
   });
@@ -439,7 +438,7 @@
           label: t("transferQueue.moveTop"),
           icon: "arrow-up",
           run: () => {
-            for (let n = queuePos(x); n > 1; n--) moveTransfer(x.id, -1);
+            for (let n = queuePos(x); n > 1; n--) moveTransfer(x.id, -1, connId);
           },
         });
       if (x.error) items.push({ label: t("fmTransfers.copyError"), icon: "copy", sep: true, run: () => void copy(errorText(x.error ?? "")) });
@@ -817,7 +816,7 @@
                     tabindex={tab}
                     aria-label={t("transferQueue.moveUpLabel", { name: x.name })}
                     title={t("transferQueue.moveUp")}
-                    onclick={() => moveTransfer(x.id, -1)}
+                    onclick={() => moveTransfer(x.id, -1, connId)}
                   >
                     <Icon name="arrow-up" size={14} />
                   </button>
@@ -827,7 +826,7 @@
                     tabindex={tab}
                     aria-label={t("transferQueue.moveDownLabel", { name: x.name })}
                     title={t("transferQueue.moveDown")}
-                    onclick={() => moveTransfer(x.id, 1)}
+                    onclick={() => moveTransfer(x.id, 1, connId)}
                   >
                     <Icon name="arrow-down" size={14} />
                   </button>

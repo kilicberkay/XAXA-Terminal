@@ -196,7 +196,13 @@ async fn in_process(opts: Opts) -> Backend {
 }
 
 fn external() -> Option<Backend> {
-    let addr = std::env::var("XAXA_E2E_SSH").ok()?;
+    let addr = match std::env::var("XAXA_E2E_SSH") {
+        Ok(addr) => addr,
+        Err(_) if std::env::var("XAXA_E2E_REQUIRE").is_ok_and(|v| v == "1") => {
+            panic!("XAXA_E2E_SSH is required when XAXA_E2E_REQUIRE=1")
+        }
+        Err(_) => return None,
+    };
     let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("XAXA_E2E_SSH requires {k}"));
     let (host, port) = addr.rsplit_once(':').expect("XAXA_E2E_SSH=host:port");
     Some(Backend {

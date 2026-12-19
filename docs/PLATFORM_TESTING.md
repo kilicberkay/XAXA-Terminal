@@ -11,7 +11,7 @@ parts that need real machines or self-hosted infrastructure.
 | Frontend tests + svelte-check + build + bundle budget | `.github/workflows/ci.yml` (`frontend`) | Svelte components, 10-locale parity, accessibility/RTL audits, lazy chunks |
 | Backend e2e against the protocol lab | `.github/workflows/ci.yml` (`ubuntu-22.04`) | Real OpenSSH, Dropbear, legacy SSH, SFTP, ProFTPD FTP/FTPES/FTPS, vsftpd, Telnet, serial, plus RDP, VNC, MinIO S3 and rclone WebDAV |
 | UI e2e (Linux, tauri-driver) | `.github/workflows/ui-e2e.yml` | Local, SSH, SFTP, FTP, Telnet, S3, WebDAV, VNC and RDP main flows, settings, tabs, language/RTL |
-| Memory and stability soak | `.github/workflows/nightly.yml` (`schedule` + `workflow_dispatch`) | Local, SSH, SFTP, VNC and RDP repeated sessions; permanent growth/retention thresholds; JSON artifacts; optional heavy 150k-object S3/durability run |
+| Memory and stability soak | `.github/workflows/nightly.yml` (`schedule` + `workflow_dispatch`) | Local, SSH, SFTP, VNC and RDP repeated sessions; total/app USS growth/retention and thread/fd retention thresholds; JSON artifacts; optional heavy 150k-object S3/durability run |
 | Windows self-hosted UI + resource measurement | `.github/workflows/windows-e2e.yml` (`schedule` + `workflow_dispatch`) | 4–5 main UI flows and `PrivateMemorySize64`/`WorkingSet64` on a real Windows 11 VM |
 | Release package smoke | `.github/workflows/release.yml` | NSIS install and portable files (Windows), `.deb` + AppImage startup (Linux), `.app` startup (macOS) |
 
@@ -55,14 +55,20 @@ dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x800x24 -noreset" \
 ```
 
 The nightly workflow (`Nightly memory soak`, `.github/workflows/nightly.yml`) runs the same script
-against the protocol lab and uploads the JSON report. It defaults to `--cycles 10` and total-USS
-thresholds `--max-growth-mb 96` / `--max-retention-mb 256` / `--max-global-retention-mb 384`
-(the WebKit/GC delayed release is noisy; per-process app retention is reported separately in the
-JSON). Threads/fds must not grow by more than 8 between the first and last closed rounds and no
-shell process may be left behind. The release preflight requires the latest nightly run for the
-tagged `main` commit to be green and at most 36 hours old, and downloads its `nightly-soak-report`
-artifact to verify that all five scenarios ran at least 5 cycles and both retention checks passed;
-use `workflow_dispatch` on `main` to run it before tagging when needed.
+against the protocol lab and uploads the JSON report. It defaults to `--cycles 10` and thresholds
+`--max-growth-mb 96` / `--max-retention-mb 256` / `--max-app-retention-mb 64` /
+`--max-global-retention-mb 384` (the WebKit/GC delayed release is noisy; the Rust `app` process is
+gated separately by app USS retention). Per scenario, `soak.mjs` checks total-USS accumulation and
+retention, app USS retention (≤ 64 MiB above the scenario baseline), thread/fd accumulation (≤ 8
+between the first and last closed rounds), app thread/fd retention (≤ 8 above the scenario baseline)
+and no leftover shells. A clean run also needs the ≤ 384 MiB global total-USS retention check to
+pass. The release preflight requires the latest nightly run for the tagged `main` commit to be green
+and at most 36 hours old, and downloads its `nightly-soak-report` artifact to verify that all five
+scenarios ran at least 5 cycles and passed all per-scenario checks plus global retention; use
+`workflow_dispatch` on `main` to run it before tagging when needed. Note that
+`scripts/benchmarks/run-v0933-suite.sh` records the v0.9.33 benchmark soak with `--cycles 3`, which is
+below the ≥ 5-cycle requirement (and must equal `cyclesRequested`) enforced on the nightly artifact;
+a 3-cycle `docs/benchmarks/v0.9.33/soak.json` cannot substitute for the nightly release gate.
 
 ## Windows
 
@@ -84,7 +90,7 @@ From an elevated PowerShell on the VM (create a registration token in the reposi
 
 ```powershell
 .\packaging\windows\setup-runner.ps1 `
-  -RepoUrl https://github.com/kilicberkay/XAXA-Terminal -Token <registration-token> `
+  -RepoUrl https://github.com/kilicberkay/xaxa-terminal -Token <registration-token> `
   -Name xaxa-win11 -Labels xaxa-vm
 ```
 

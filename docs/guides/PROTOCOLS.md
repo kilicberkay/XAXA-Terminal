@@ -26,7 +26,7 @@ Every protocol below is implemented in the Rust backend (`src-tauri/src/`) with 
 
 ## SSH
 
-- **Authentication**: Password, OpenSSH/PEM/PuTTY PPK private keys (file path or vault-embedded up to 64 KiB, with passphrase), OpenSSH user certificates (file-based), `ssh-agent` (including FIDO2 / YubiKey hardware keys), keyboard-interactive / 2FA, and built-in RFC 6238 TOTP autofill (SHA-1, 6 digits, 30 s).
+- **Authentication**: Password, OpenSSH/PEM/PuTTY PPK private keys (file path or vault-embedded up to 64 KiB, with passphrase), OpenSSH user certificates (file-based or held in `ssh-agent`), `ssh-agent` (including FIDO2 / YubiKey hardware keys), keyboard-interactive / 2FA, and built-in RFC 6238 TOTP autofill (SHA-1, 6 digits, 30 s).
 - **Cryptography**: `russh 0.66.1` with `ring`; supports post-quantum `mlkem768x25519-sha256` key exchange (displayed in the toolbar), Ed25519, ECDSA, and RSA keys. Legacy CBC, 3DES, and DSA are intentionally omitted.
 - **Routing & Proxies**: Multi-hop `ProxyJump` chains (per-hop auth & host-key check), custom `ProxyCommand` (`%h`, `%p`, `%r` — works with `cloudflared`, AWS SSM, `nc`), HTTP CONNECT and SOCKS5 proxies, Happy Eyeballs (RFC 8305) dual-stack fallback.
 - **Tunnels & X11**: Local (`-L`), Remote (`-R`), and Dynamic (`-D`, SOCKS5 & HTTP CONNECT) port forwarding with live RX/TX counters and auto-start per profile. Untrusted (`-X`) and trusted (`-Y`) X11 forwarding with randomized cookies.
@@ -49,7 +49,7 @@ Verified against `src/components/fm/capabilities.ts`:
 | Built-in text editor & diff | Yes (+ Save with sudo) | Yes | Yes | Yes (ETag `If-Match`) |
 | External editor round-trip | Yes (text & binary ≤ 100 MiB) | Yes (UTF-8 ≤ 5 MiB) | Yes (UTF-8 ≤ 5 MiB) | Yes (UTF-8 ≤ 5 MiB + ETag) |
 | Remote file version history | Yes | Yes | Yes | Yes |
-| Binary / image preview | Yes | Yes | No | No |
+| Binary / image preview | Yes | Yes | Yes | Yes |
 | Remote find & archive/extract | Yes | No | No | No |
 | `chmod` / `chown` / symlinks | Yes (`chmod`, `chown`, symlinks) | `chmod` only | No | No |
 | Server-side copy | Yes | No | No | No |

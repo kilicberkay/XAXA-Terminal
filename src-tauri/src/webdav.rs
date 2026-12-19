@@ -21,7 +21,7 @@ use crate::profiles::Protocol;
 use crate::s3::{
     SMALL_BODY, Watchdog, aws_uri_encode, clean_virtual_path, download_to_file, idle_timeout,
     install_rustls_provider, net_err, open_upload_file, parse_iso8601_mtime, progress_body,
-    push_xml_ref, read_capped_text, read_listing, send_timed, status_err,
+    push_xml_ref, read_capped_bytes, read_capped_text, read_listing, send_timed, status_err,
 };
 use crate::sftp::{RUN, SftpState, emit_progress, require_absolute, run_cancellable};
 use crate::types::{
@@ -80,10 +80,38 @@ pub enum WebDavConnectResult {
 }
 
 struct WebDavConnection {
+    /// Follows same-origin redirects for safe methods (GET/HEAD/PROPFIND, collection slash redirects).
     client: Client,
+    /// Never follows redirects: a 3xx on PUT/MOVE/DELETE/MKCOL must fail instead of replaying as a GET.
+    write_client: Client,
     origin: Url,
     base_path: String,
     auth_header: Option<Zeroizing<String>>,
+}
+
+fn safe_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let same_origin = attempt.previous().last().is_some_and(|prev| {
+            let next = attempt.url();
+            prev.scheme() == next.scheme()
+                && prev.host_str() == next.host_str()
+                && prev.port_or_known_default() == next.port_or_known_default()
+        });
+        if same_origin {
+            reqwest::redirect::Policy::default().redirect(attempt)
+        } else {
+            // Never forward the Authorization header to another origin.
+            attempt.stop()
+        }
+    })
+}
+
+fn new_http_client(redirect: reqwest::redirect::Policy) -> CmdResult<Client> {
+    Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .redirect(redirect)
+        .build()
+        .map_err(|e| format!("Failed to initialize HTTP client: {e}"))
 }
 
 #[derive(Default)]
@@ -115,7 +143,8 @@ impl WebDavManager {
     #[cfg(test)]
     pub(crate) fn connect_test(&self, conn_id: &str, base: &str) {
         let conn = WebDavConnection {
-            client: Client::new(),
+            client: new_http_client(safe_redirects()).unwrap(),
+            write_client: new_http_client(reqwest::redirect::Policy::none()).unwrap(),
             origin: Url::parse(base).unwrap(),
             base_path: String::new(),
             auth_header: None,
@@ -145,16 +174,16 @@ fn normalize_virtual_path(path: &str) -> CmdResult<String> {
 }
 
 fn encode_path_segments(path: &str) -> String {
-    let segs: Vec<String> = path
+    let trimmed = path.trim_matches('/');
+    if trimmed.is_empty() {
+        return "/".to_string();
+    }
+    // Keep empty segments between slashes: `/a//b` is a different server path from `/a/b`.
+    let segs: Vec<String> = trimmed
         .split('/')
-        .filter(|s| !s.is_empty())
         .map(|s| aws_uri_encode(s, true))
         .collect();
-    if segs.is_empty() {
-        "/".to_string()
-    } else {
-        format!("/{}", segs.join("/"))
-    }
+    format!("/{}", segs.join("/"))
 }
 
 pub(crate) fn join_webdav_url(
@@ -288,6 +317,7 @@ pub(crate) fn parse_propfind_xml(
     let mut used = String::new();
     let mut etag = String::new();
 
+    let mut root_ok = false;
     let mut in_response = false;
     let mut in_resourcetype = false;
     let mut field = DavField::None;
@@ -301,6 +331,14 @@ pub(crate) fn parse_propfind_xml(
         match reader.read_event() {
             Ok(Event::Start(e)) => {
                 let local = e.local_name();
+                if !root_ok {
+                    if !local.as_ref().eq_ignore_ascii_case("multistatus") {
+                        return Err(
+                            "Failed to parse WebDAV PROPFIND XML: expected <multistatus>".into(),
+                        );
+                    }
+                    root_ok = true;
+                }
                 let name = local.as_ref();
                 if name.eq_ignore_ascii_case("response") {
                     in_response = true;
@@ -336,7 +374,16 @@ pub(crate) fn parse_propfind_xml(
                 }
             }
             Ok(Event::Empty(e)) => {
-                if in_resourcetype && e.local_name().as_ref().eq_ignore_ascii_case("collection") {
+                let local = e.local_name();
+                if !root_ok {
+                    if !local.as_ref().eq_ignore_ascii_case("multistatus") {
+                        return Err(
+                            "Failed to parse WebDAV PROPFIND XML: expected <multistatus>".into(),
+                        );
+                    }
+                    root_ok = true;
+                }
+                if in_resourcetype && local.as_ref().eq_ignore_ascii_case("collection") {
                     cur_is_dir = true;
                 }
             }
@@ -411,7 +458,14 @@ pub(crate) fn parse_propfind_xml(
                 DavField::LastModified => push_xml_ref(&mut cur_mtime, &e),
                 DavField::QuotaAvailable | DavField::QuotaUsed | DavField::None => {}
             },
-            Ok(Event::Eof) => break,
+            Ok(Event::Eof) => {
+                if !root_ok {
+                    return Err(
+                        "Failed to parse WebDAV PROPFIND XML: expected <multistatus>".into(),
+                    );
+                }
+                break;
+            }
             Err(e) => return Err(format!("Failed to parse WebDAV PROPFIND XML: {e}")),
             _ => {}
         }
@@ -558,13 +612,12 @@ pub async fn webdav_connect(
     let origin = Url::parse(&format!("{scheme}://{host_formatted}:{}", req.port))
         .map_err(|_| "err.profile.host")?;
 
-    let client = Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .build()
-        .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
+    let client = new_http_client(safe_redirects())?;
+    let write_client = new_http_client(reqwest::redirect::Policy::none())?;
 
     let conn = Arc::new(WebDavConnection {
         client,
+        write_client,
         origin,
         base_path,
         auth_header,
@@ -677,7 +730,11 @@ pub async fn webdav_mkdir(
     let url = conn.url_for(&path, true)?;
     let headers = conn.base_headers()?;
     let mkcol = Method::from_bytes(b"MKCOL").expect("valid HTTP method");
-    let resp = send_timed(conn.client.request(mkcol, url).headers(headers), false).await?;
+    let resp = send_timed(
+        conn.write_client.request(mkcol, url).headers(headers),
+        false,
+    )
+    .await?;
     let status = resp.status();
     if !status.is_success() {
         return Err(format_status_error("MKCOL", status));
@@ -697,7 +754,9 @@ pub async fn webdav_delete(
     let headers = conn.base_headers()?;
     // A collection DELETE is recursive on the server (a big tree may take minutes): long reply limit, like MOVE.
     let resp = send_timed(
-        conn.client.request(Method::DELETE, url).headers(headers),
+        conn.write_client
+            .request(Method::DELETE, url)
+            .headers(headers),
         true,
     )
     .await?;
@@ -737,7 +796,11 @@ impl WebDavConnection {
         );
 
         let mv = Method::from_bytes(b"MOVE").expect("valid HTTP method");
-        let resp = send_timed(self.client.request(mv, from_url).headers(headers), true).await?;
+        let resp = send_timed(
+            self.write_client.request(mv, from_url).headers(headers),
+            true,
+        )
+        .await?;
         match resp.status() {
             StatusCode::PRECONDITION_FAILED => Err("err.fs.exists".into()),
             StatusCode::MULTI_STATUS => members_result("MOVE", resp).await,
@@ -801,6 +864,29 @@ pub async fn webdav_read_text(
     Ok((read_capped_text(resp, "WebDAV").await?, etag))
 }
 
+/// Image/binary preview: the file as base64, capped like `sftp_read_bytes`/`ftp_read_bytes`.
+#[tauri::command]
+pub async fn webdav_read_bytes(
+    state: State<'_, WebDavManager>,
+    conn_id: String,
+    path: String,
+) -> CmdResult<String> {
+    let conn = state.get(&conn_id)?;
+    let url = conn.url_for(&path, false)?;
+    let headers = conn.base_headers()?;
+    let resp = send_timed(
+        conn.client.request(Method::GET, url).headers(headers),
+        false,
+    )
+    .await?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(format_status_error("GET", status));
+    }
+    let buf = read_capped_bytes(resp, "WebDAV").await?;
+    Ok(BASE64_STANDARD.encode(&buf))
+}
+
 #[tauri::command]
 pub async fn webdav_write_text(
     state: State<'_, WebDavManager>,
@@ -815,7 +901,7 @@ pub async fn webdav_write_text(
     condition(&mut headers, etag.as_deref())?;
     let content_len = content.len();
     let resp = send_timed(
-        conn.client
+        conn.write_client
             .request(Method::PUT, url)
             .headers(headers)
             .body(content.into_bytes()),
@@ -904,7 +990,7 @@ impl Drop for DavUpload {
         if let Some(url) = self.collection.take()
             && let Ok(headers) = self.conn.base_headers()
         {
-            let request = self.conn.client.delete(url).headers(headers);
+            let request = self.conn.write_client.delete(url).headers(headers);
             tokio::spawn(async move {
                 let _ = send_timed(request, false).await;
             });
@@ -932,7 +1018,7 @@ async fn chunk_upload<R: Runtime>(
     );
     headers.insert("oc-total-length", total.into());
     let response = send_timed(
-        conn.client
+        conn.write_client
             .request(Method::from_bytes(b"MKCOL").unwrap(), collection.clone())
             .headers(headers.clone()),
         false,
@@ -994,7 +1080,7 @@ async fn chunk_upload<R: Runtime>(
         );
         let dog = Watchdog::new();
         let request = conn
-            .client
+            .write_client
             .put(part(&format!("{number:05}")))
             .headers(headers.clone())
             .header(CONTENT_LENGTH, size)
@@ -1013,7 +1099,7 @@ async fn chunk_upload<R: Runtime>(
         headers.insert("x-oc-mtime", time.clone());
     }
     let response = send_timed(
-        conn.client
+        conn.write_client
             .request(Method::from_bytes(b"MOVE").unwrap(), part(".file"))
             .headers(headers),
         true,
@@ -1088,7 +1174,7 @@ pub async fn webdav_upload(
         }
         let dog = Watchdog::new();
         let request = conn
-            .client
+            .write_client
             .request(Method::PUT, url)
             .headers(headers)
             .body(progress_body(
@@ -1117,6 +1203,67 @@ pub async fn webdav_upload(
 mod tests {
     use super::*;
 
+    fn test_connection(base: &str) -> WebDavConnection {
+        WebDavConnection {
+            client: new_http_client(safe_redirects()).unwrap(),
+            write_client: new_http_client(reqwest::redirect::Policy::none()).unwrap(),
+            origin: Url::parse(base).unwrap(),
+            base_path: String::new(),
+            auth_header: None,
+        }
+    }
+
+    /// Minimal raw HTTP server for tests that need real headers (Location) and concurrent requests.
+    async fn raw_http_stub<F>(respond: F) -> String
+    where
+        F: Fn(&str) -> String + Send + Sync + 'static,
+    {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let respond = Arc::new(respond);
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let respond = respond.clone();
+                tokio::spawn(async move {
+                    let mut head = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    let start = loop {
+                        if let Some(end) = head.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break end + 4;
+                        }
+                        if head.len() >= 64 * 1024 {
+                            return;
+                        }
+                        match sock.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => head.extend_from_slice(&chunk[..n]),
+                        }
+                    };
+                    let length = String::from_utf8_lossy(&head[..start])
+                        .lines()
+                        .filter_map(|line| line.split_once(':'))
+                        .find(|(key, _)| key.eq_ignore_ascii_case("content-length"))
+                        .map_or(0, |(_, value)| value.trim().parse::<usize>().unwrap_or(0));
+                    if length > 1024 * 1024 {
+                        return;
+                    }
+                    let read = head.len();
+                    if read < start + length {
+                        head.resize(start + length, 0);
+                        if sock.read_exact(&mut head[read..]).await.is_err() {
+                            return;
+                        }
+                    }
+                    let request = String::from_utf8_lossy(&head).into_owned();
+                    let reply = respond(&request);
+                    let _ = sock.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        base
+    }
+
     #[tokio::test]
     async fn nextcloud_chunks_keep_destination_and_refuse_overwrite() {
         install_rustls_provider();
@@ -1127,12 +1274,7 @@ mod tests {
             (201, String::new())
         })
         .await;
-        let conn = Arc::new(WebDavConnection {
-            client: Client::new(),
-            origin: Url::parse(&base).unwrap(),
-            base_path: String::new(),
-            auth_header: None,
-        });
+        let conn = Arc::new(test_connection(&base));
         assert!(upload_collection(&conn.origin).is_none());
         let dest = conn
             .url_for("/cloud/remote.php/dav/files/a b/dir/test", false)
@@ -1259,12 +1401,7 @@ mod tests {
             (status, String::new())
         })
         .await;
-        let conn = WebDavConnection {
-            client: Client::new(),
-            origin: Url::parse(&base).unwrap(),
-            base_path: String::new(),
-            auth_header: None,
-        };
+        let conn = test_connection(&base);
         let res = conn.move_to("/docs/a", "/docs/b", false).await;
         let head = seen.lock().unwrap().clone();
         (res, head)
@@ -1273,12 +1410,7 @@ mod tests {
     #[tokio::test]
     async fn metadata_requests_time_out_and_listings_are_capped() {
         install_rustls_provider();
-        let conn = |base: &str| WebDavConnection {
-            client: Client::new(),
-            origin: Url::parse(base).unwrap(),
-            base_path: String::new(),
-            auth_header: None,
-        };
+        let conn = |base: &str| test_connection(base);
         // Accepts and never answers: PROPFIND and MOVE must fail instead of hanging.
         let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", silent.local_addr().unwrap());
@@ -1333,12 +1465,7 @@ mod tests {
             )
         })
         .await;
-        let conn = WebDavConnection {
-            client: Client::new(),
-            origin: Url::parse(&base).unwrap(),
-            base_path: String::new(),
-            auth_header: None,
-        };
+        let conn = test_connection(&base);
         assert!(conn.is_collection("/docs/sub").await.unwrap());
         assert!(!conn.is_collection("/docs/a.txt").await.unwrap());
         assert!(conn.is_collection("/").await.unwrap());
@@ -1545,6 +1672,196 @@ mod tests {
             "https://nas.local:5006/file.txt"
         );
         assert!(join_webdav_url(&origin, "/dav", "/../etc/passwd", false).is_err());
+        assert_eq!(
+            join_webdav_url(&origin, "/dav", "/a//b", false)
+                .unwrap()
+                .as_str(),
+            "https://nas.local:5006/dav/a//b"
+        );
+        assert_eq!(
+            join_webdav_url(&origin, "/dav", "/My %20/Türkçe.txt", false)
+                .unwrap()
+                .as_str(),
+            "https://nas.local:5006/dav/My%20%2520/T%C3%BCrk%C3%A7e.txt"
+        );
+    }
+
+    #[test]
+    fn propfind_refuses_non_multistatus_xml() {
+        assert!(parse_propfind_xml("<html/>", "", "/").is_err());
+        assert!(parse_propfind_xml("", "", "/").is_err());
+        assert!(
+            parse_propfind_xml(
+                "<d:error xmlns:d=\"DAV:\"><d:message>login</d:message></d:error>",
+                "",
+                "/"
+            )
+            .is_err()
+        );
+        assert!(parse_propfind_xml("<d:multistatus xmlns:d=\"DAV:\"/>", "", "/").is_ok());
+    }
+
+    #[tokio::test]
+    async fn redirects_on_mutating_requests_fail_instead_of_replaying_as_get() {
+        use crate::term::testing::mock_app_at;
+        install_rustls_provider();
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let log = seen.clone();
+        let base = raw_http_stub(move |request| {
+            let line = request.lines().next().unwrap_or("").to_string();
+            log.lock().unwrap().push(line.clone());
+            if line.contains("/landed") {
+                "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nlanded".into()
+            } else {
+                "HTTP/1.1 303 See Other\r\nLocation: /landed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    .into()
+            }
+        })
+        .await;
+        let root = tempfile::tempdir().unwrap();
+        let app = mock_app_at(root.path());
+        app.manage(WebDavManager::default());
+        app.state::<WebDavManager>().connect_test("w", &base);
+        let put = webdav_write_text(
+            app.state(),
+            "w".into(),
+            "/docs/a.txt".into(),
+            "data".into(),
+            None,
+        )
+        .await
+        .map(|_| ());
+        let mkcol = webdav_mkdir(app.state(), "w".into(), "/docs/new".into()).await;
+        let delete = webdav_delete(app.state(), "w".into(), "/docs/a".into(), false).await;
+        let moved = webdav_rename(
+            app.state(),
+            "w".into(),
+            "/docs/a".into(),
+            "/docs/b".into(),
+            false,
+        )
+        .await;
+        for result in [put, mkcol, delete, moved] {
+            let err = result.unwrap_err();
+            assert!(err.contains("HTTP 303"), "{err}");
+        }
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 4, "{seen:?}");
+        assert!(
+            seen.iter().all(|line| !line.starts_with("GET ")),
+            "{seen:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn propfind_collection_redirect_is_still_followed() {
+        install_rustls_provider();
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let log = seen.clone();
+        let base = raw_http_stub(move |request| {
+            let line = request.lines().next().unwrap_or("").to_string();
+            log.lock().unwrap().push(line.clone());
+            if line == "PROPFIND /docs/sub HTTP/1.1" {
+                "HTTP/1.1 301 Moved Permanently\r\nLocation: /docs/sub/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+            } else {
+                let xml = r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/docs/sub/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response></d:multistatus>"#;
+                format!(
+                    "HTTP/1.1 207 Multi-Status\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{xml}",
+                    xml.len()
+                )
+            }
+        })
+        .await;
+        let conn = test_connection(&base);
+        assert!(conn.is_collection("/docs/sub").await.unwrap());
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        assert_eq!(seen[0], "PROPFIND /docs/sub HTTP/1.1");
+        assert_eq!(seen[1], "PROPFIND /docs/sub/ HTTP/1.1");
+    }
+
+    #[tokio::test]
+    async fn cross_origin_redirects_never_get_the_authorization_header() {
+        use crate::term::testing::mock_app_at;
+        install_rustls_provider();
+        let target_seen = Arc::new(StdMutex::new(Vec::new()));
+        let target_log = target_seen.clone();
+        let target = raw_http_stub(move |request| {
+            target_log
+                .lock()
+                .unwrap()
+                .push(request.to_ascii_lowercase());
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".into()
+        })
+        .await;
+        let target_url = format!("{target}/steal");
+        let source_seen = Arc::new(StdMutex::new(Vec::new()));
+        let source_log = source_seen.clone();
+        let source = raw_http_stub(move |request| {
+            source_log
+                .lock()
+                .unwrap()
+                .push(request.to_ascii_lowercase());
+            format!(
+                "HTTP/1.1 302 Found\r\nLocation: {target_url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+        })
+        .await;
+        let root = tempfile::tempdir().unwrap();
+        let app = mock_app_at(root.path());
+        app.manage(WebDavManager::default());
+        let mut conn = test_connection(&source);
+        conn.auth_header = Some(Zeroizing::new("Basic c2VjcmV0".into()));
+        app.state::<WebDavManager>()
+            .sessions
+            .lock()
+            .unwrap()
+            .insert("w".into(), Arc::new(conn));
+        let result = webdav_read_text(app.state(), "w".into(), "/file.txt".into()).await;
+        assert!(result.is_err(), "{result:?}");
+        let source = source_seen.lock().unwrap();
+        assert!(
+            source[0].contains("authorization: basic c2vjcmv0"),
+            "{source:?}"
+        );
+        assert!(
+            target_seen.lock().unwrap().is_empty(),
+            "cross-origin redirect must not be followed: {:?}",
+            target_seen.lock().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn read_bytes_returns_base64_with_the_binary_cap() {
+        use crate::term::testing::mock_app_at;
+        install_rustls_provider();
+        let base = crate::net::http_stub(|head| {
+            if head.starts_with("GET /img.png ") {
+                (
+                    200,
+                    String::from_utf8(vec![0, b'P', b'N', b'G', 127]).unwrap(),
+                )
+            } else {
+                (200, "x".repeat(crate::sftp::TEXT_LIMIT as usize + 1))
+            }
+        })
+        .await;
+        let root = tempfile::tempdir().unwrap();
+        let app = mock_app_at(root.path());
+        app.manage(WebDavManager::default());
+        app.state::<WebDavManager>().connect_test("w", &base);
+        let bytes = webdav_read_bytes(app.state(), "w".into(), "/img.png".into())
+            .await
+            .unwrap();
+        assert_eq!(bytes, BASE64_STANDARD.encode([0, b'P', b'N', b'G', 127]));
+        assert_eq!(
+            webdav_read_bytes(app.state(), "w".into(), "/big.bin".into()).await,
+            Err("err.sftp.tooBig".into())
+        );
+        assert_eq!(
+            webdav_read_bytes(app.state(), "w".into(), "/../secret".into()).await,
+            Err("err.fs.invalidPath".into())
+        );
     }
 
     #[test]

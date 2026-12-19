@@ -1415,6 +1415,8 @@ export const api = {
   s3Delete: (connId: string, path: string, isDir: boolean) => invoke<void>("s3_delete", { connId, path, isDir }),
   s3Rename: (connId: string, from: string, to: string, isDir: boolean) => invoke<void>("s3_rename", { connId, from, to, isDir }),
   s3ReadText: (connId: string, path: string) => invoke<string>("s3_read_text", { connId, path }),
+  /** Image preview: base64 of a file up to 5 MiB (like sftpReadBytes) */
+  s3ReadBytes: (connId: string, path: string) => invoke<string>("s3_read_bytes", { connId, path }),
   s3WriteText: (connId: string, path: string, content: string) => invoke<void>("s3_write_text", { connId, path, content }),
   s3Download: (connId: string, remotePath: string, localPath: string, transferId: string) =>
     invoke<void>("s3_download", { connId, remotePath, localPath, transferId }),
@@ -1430,6 +1432,8 @@ export const api = {
   webdavDelete: (connId: string, path: string, isDir: boolean) => invoke<void>("webdav_delete", { connId, path, isDir }),
   webdavRename: (connId: string, from: string, to: string, isDir: boolean) => invoke<void>("webdav_rename", { connId, from, to, isDir }),
   webdavReadText: (connId: string, path: string) => invoke<[string, string | null]>("webdav_read_text", { connId, path }),
+  /** Image preview: base64 of a file up to 5 MiB (like sftpReadBytes) */
+  webdavReadBytes: (connId: string, path: string) => invoke<string>("webdav_read_bytes", { connId, path }),
   webdavWriteText: (connId: string, path: string, content: string, etag?: string) =>
     invoke<string | null>("webdav_write_text", { connId, path, content, etag }),
   webdavDownload: (connId: string, remotePath: string, localPath: string, transferId: string) =>

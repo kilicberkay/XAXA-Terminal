@@ -534,7 +534,7 @@ const ERR_KEEP: u64 = 4096;
 /// Filter drivers a repository may define before it is refused (each costs eight arguments)
 const FILTERS_MAX: usize = 32;
 const WORKTREES_MAX: usize = 256;
-const GUARD_ARGS: [&str; 17] = [
+const GUARD_ARGS: [&str; 19] = [
     "--no-pager",
     "--no-optional-locks",
     "--literal-pathspecs",
@@ -554,6 +554,9 @@ const GUARD_ARGS: [&str; 17] = [
     "gc.auto=0",
     "-c",
     "receive.autogc=false",
+    // `fetch.all` would fetch remotes the transport guard below was not chosen for
+    "-c",
+    "fetch.all=false",
 ];
 /// Config keys (as `--get-regexp` sees them: section and key lowercased) naming a program git runs to sign or
 /// verify a commit or push
@@ -572,6 +575,33 @@ const LOCAL_RECEIVE_PACK: &str = "--receive-pack=git -c core.hooksPath=/dev/null
      -c hook.push-to-checkout.enabled=false -c hook.reference-transaction.enabled=false \
      -c receive.denyCurrentBranch=refuse receive-pack";
 
+/// upload-pack for a fetch/pull from a local repository. Like receive-pack it runs in that repository and with
+/// its config, which `-c` does not reach (git clears GIT_CONFIG_PARAMETERS for a local transport), so its
+/// alternate-refs command (and any hook or automatic maintenance) would run.
+const LOCAL_UPLOAD_PACK: &str = "--upload-pack=git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.untrackedCache=false \
+     -c core.alternateRefsCommand=true -c maintenance.auto=false -c gc.auto=0 \
+     -c 'uploadpack.packObjectsHook=exec ' upload-pack";
+
+/// A UNC/device path or a `file://` URL with a host: git would reach a Windows network share (NTLM leak) without
+/// a transport, so it is refused instead of being treated as a local path.
+fn unsafe_remote_url(url: &str) -> bool {
+    let u = url.trim();
+    if u.starts_with(r"\\") || u.starts_with("//") {
+        return true;
+    }
+    if !u.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("file:")) {
+        return false;
+    }
+    let rest = &u[5..];
+    let Some(after) = rest.strip_prefix("//") else {
+        return rest.starts_with(r"\\") || rest.starts_with("//");
+    };
+    // `file:///path` has an empty authority; a host or a second UNC slash is refused
+    !after.starts_with('/')
+        || after.starts_with("//")
+        || after.trim_start_matches('/').starts_with(r"\\")
+}
+
 /// Whether git reaches `url` over the network (ssh, git://, http(s)), where receive-pack runs on the server, as
 /// `transport_get` and `parse_connect_url` decide. Anything else is treated as local: a stricter receive-pack is
 /// harmless for a target that is not.
@@ -584,11 +614,13 @@ fn network_url(url: &str) -> bool {
         && scheme
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
+    if scheme_ok && scheme.eq_ignore_ascii_case("file") {
+        return false;
+    }
     if scheme_ok && url[colon..].starts_with("://") {
-        return matches!(
-            scheme,
-            "ssh" | "git+ssh" | "ssh+git" | "git" | "http" | "https"
-        );
+        return ["ssh", "git+ssh", "ssh+git", "git", "http", "https"]
+            .iter()
+            .any(|s| scheme.eq_ignore_ascii_case(s));
     }
     // scp-like `host:path`, unless a '/' comes first or it is a drive letter (`C:\x`) or a remote helper (`x::y`)
     !url[..colon].contains(['/', '\\'])
@@ -923,6 +955,30 @@ fn parse_status(out: &[u8]) -> Option<Vec<GitChange>> {
         });
     }
     Some(list)
+}
+
+/// One entry per path: a file removed from the index but kept on disk (`git rm --cached`) is listed twice,
+/// Deleted (staged) and Untracked; keep the tracked one with its unstaged side set.
+fn dedupe_changes(files: Vec<GitChange>) -> Vec<GitChange> {
+    let mut at: HashMap<String, usize> = HashMap::new();
+    let mut unique: Vec<GitChange> = Vec::with_capacity(files.len());
+    for mut c in files {
+        match at.get(&c.path) {
+            Some(&i) => {
+                unique[i].unstaged = true;
+                if unique[i].kind == GitChangeKind::Untracked && c.kind != GitChangeKind::Untracked
+                {
+                    c.unstaged = true;
+                    unique[i] = c;
+                }
+            }
+            None => {
+                at.insert(c.path.clone(), unique.len());
+                unique.push(c);
+            }
+        }
+    }
+    unique
 }
 
 /// `diff --name-status -z --no-renames` entries: `<status>\0<path>\0`; None on output it does not know.
@@ -1291,6 +1347,9 @@ impl Repo {
             .or_else(|| get("remote.pushdefault"))
             .or_else(|| branch_key("remote"))
             .unwrap_or(sole);
+        if unsafe_remote_url(remote) {
+            return Err(crate::err!("err.git.unsafeConfig", key = "remote"));
+        }
         let got = run(&["remote", "get-url", "--push", "--all", "--", remote])?;
         let text = String::from_utf8_lossy(&got.out);
         let urls: Vec<&str> = if got.ok {
@@ -1298,6 +1357,9 @@ impl Repo {
         } else {
             vec![remote]
         };
+        if urls.iter().any(|u| unsafe_remote_url(u)) {
+            return Err(crate::err!("err.git.unsafeConfig", key = "remote"));
+        }
         let network = urls.iter().filter(|u| network_url(u)).count();
         match network {
             0 => Ok(Some(LOCAL_RECEIVE_PACK)),
@@ -1311,6 +1373,61 @@ impl Repo {
                     .collect();
                 Err(crate::err!("err.git.unsafeConfig", key = key))
             }
+        }
+    }
+
+    /// LOCAL_UPLOAD_PACK when fetch/pull would fetch from a local repository, None for a server; Err when it
+    /// cannot tell (no URL) or the URL is not one plain argv value. The URL is resolved as git does
+    /// (`branch.<name>.remote`, else `origin`; `insteadOf`, a URL as the remote, `.git/remotes`).
+    fn fetch_upload_pack(&self) -> CmdResult<Option<&'static str>> {
+        let run = |args: &[&str]| run_git(self.git(&[], args), READ_TIMEOUT, SMALL_OUT_MAX);
+        let head = run(&["symbolic-ref", "-q", "HEAD"])?;
+        let head = String::from_utf8_lossy(&head.out);
+        let branch = head.trim_end().strip_prefix("refs/heads/");
+        let mut remote: Option<String> = None;
+        if let Some(b) = branch {
+            let ran = run(&["config", "-z", "--get-regexp", r"^branch\..*\.remote$"])?;
+            if ran.over || !(ran.ok || ran.out.is_empty()) {
+                return Err(ran.error());
+            }
+            // `<key>\n<value>\0`; the last value of a key wins
+            let text = String::from_utf8_lossy(&ran.out);
+            let want = format!("branch.{b}.remote");
+            remote = text
+                .split('\0')
+                .filter_map(|e| e.split_once('\n'))
+                .rfind(|(k, _)| *k == want)
+                .map(|(_, v)| v.to_owned());
+        }
+        let remote = match remote {
+            Some(r) if !r.is_empty() => r,
+            // branch.<name>.remote unset: git uses the only configured remote, else origin
+            _ => {
+                let remotes = run(&["remote"])?;
+                let remotes = String::from_utf8_lossy(&remotes.out);
+                let mut names = remotes.lines();
+                match (names.next(), names.next()) {
+                    (Some(name), None) => name.to_owned(),
+                    _ => "origin".into(),
+                }
+            }
+        };
+        if unsafe_remote_url(&remote) {
+            return Err(crate::err!("err.git.unsafeConfig", key = "remote"));
+        }
+        let got = run(&["ls-remote", "--get-url", "--", &remote])?;
+        let text = String::from_utf8_lossy(&got.out);
+        let url = text.trim_end_matches(['\n', '\r']);
+        if got.over || !got.ok {
+            return Err(got.error());
+        }
+        if url.is_empty() || url.chars().any(char::is_control) || unsafe_remote_url(url) {
+            return Err(crate::err!("err.git.unsafeConfig", key = "remote"));
+        }
+        if network_url(url) {
+            Ok(None)
+        } else {
+            Ok(Some(LOCAL_UPLOAD_PACK))
         }
     }
 
@@ -1368,7 +1485,7 @@ pub async fn git_change_summary(
             return Ok(None);
         };
         let guards = repo.filter_guards()?;
-        let list = repo.status(&guards)?;
+        let list = dedupe_changes(repo.status(&guards)?);
         let untracked = list
             .iter()
             .filter(|c| c.kind == GitChangeKind::Untracked)
@@ -1466,20 +1583,7 @@ pub async fn git_changed_files(
             );
             files = tracked;
         }
-        // A file removed from the index but kept on disk (`git rm --cached`) is listed twice: Deleted (staged) and
-        // Untracked. One entry per path (the list is keyed by it), the tracked one, with its unstaged side set.
-        let mut at: HashMap<String, usize> = HashMap::new();
-        let mut unique: Vec<GitChange> = Vec::with_capacity(files.len());
-        for c in files {
-            match at.get(&c.path) {
-                Some(&i) => unique[i].unstaged = true,
-                None => {
-                    at.insert(c.path.clone(), unique.len());
-                    unique.push(c);
-                }
-            }
-        }
-        files = unique;
+        files = dedupe_changes(files);
         // Attach per-file +/- line stats for tracked files when any exist.
         if files.iter().any(|f| f.kind != GitChangeKind::Untracked) {
             let stat_args = [
@@ -1659,7 +1763,8 @@ pub async fn git_file_diff(
         }
         let before_path = orig.as_deref().unwrap_or(&file);
         let head_spec = format!("{}:{before_path}", base.as_deref().unwrap_or("HEAD"));
-        let index_spec = format!(":{file}");
+        // `:0:` keeps a file whose name looks like a stage (`2:x`) from reading another index entry
+        let index_spec = format!(":0:{file}");
         let (before, after) = match (base.is_none(), staged) {
             (true, Some(true)) => (
                 read_blob(&repo, &head_spec)?,
@@ -2423,7 +2528,7 @@ pub async fn git_commit(
 /// Network-enabled git sync (`fetch`, `pull`, `push`): explicitly requested by the user,
 /// keeps `GIT_TERMINAL_PROMPT=0` so it never hangs on credentials. A repository that sets a program for it is
 /// refused; GIT_ALLOW_PROTOCOL (overrides all config) allows no transport that runs one (`ext::`, remote helpers).
-/// A push to a local repository gets LOCAL_RECEIVE_PACK.
+/// A push to a local repository gets LOCAL_RECEIVE_PACK; a fetch/pull from one gets LOCAL_UPLOAD_PACK.
 #[tauri::command]
 pub async fn git_sync(path: String, distro: Option<String>, op: String) -> CmdResult<String> {
     blocking(move || {
@@ -2443,6 +2548,10 @@ pub async fn git_sync(path: String, distro: Option<String>, op: String) -> CmdRe
         repo.refuse_programs(SYNC_KEYS)?;
         let receive_pack = match op.as_str() {
             "push" => repo.push_receive_pack()?,
+            _ => None,
+        };
+        let upload_pack = match op.as_str() {
+            "fetch" | "pull" => repo.fetch_upload_pack()?,
             _ => None,
         };
         let guards = repo.filter_guards()?;
@@ -2474,7 +2583,8 @@ pub async fn git_sync(path: String, distro: Option<String>, op: String) -> CmdRe
             .args(GUARD_ARGS)
             .args(&guards)
             .args(args)
-            .args(receive_pack);
+            .args(receive_pack)
+            .args(upload_pack);
         let ran = run_git(cmd, SYNC_TIMEOUT, SMALL_OUT_MAX)?;
         if !ran.ok {
             return Err(ran.error());
@@ -3978,7 +4088,16 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         assert!(git(&repo, &["push", "-q", "origin", "main"]));
         assert!(git(tmp, &["clone", "-q", &s(&bare), "peer"]));
 
-        assert!(git(tmp, &["init", "-q", "--bare", "alt.git"]));
+        // An alternate with a ref makes upload-pack list its refs (and run alternateRefsCommand).
+        assert!(git(tmp, &["init", "-q", "--bare", "-b", "main", "alt.git"]));
+        assert!(git(tmp, &["init", "-q", "-b", "main", "alt-src"]));
+        write(&tmp.join("alt-src/alt.txt"), "alt\n");
+        assert!(git(&tmp.join("alt-src"), &["add", "."]));
+        assert!(git(&tmp.join("alt-src"), &["commit", "-q", "-m", "alt"]));
+        assert!(git(
+            &tmp.join("alt-src"),
+            &["push", "-q", &s(&tmp.join("alt.git")), "main"]
+        ));
         write(
             &bare.join("objects/info/alternates"),
             &format!("{}\n", s(&tmp.join("alt.git/objects"))),
@@ -4054,6 +4173,158 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         );
     }
 
+    /// A local fetch/pull overrides `uploadpack.packObjectsHook` (also honored from protected config), so a hook
+    /// in the source repository or user config never runs while the fetch itself still transfers objects.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn local_fetch_overrides_pack_objects_hook() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path();
+        if !git(tmp, &["--version"]) {
+            eprintln!("git not available: skipped");
+            return;
+        }
+        let s = |p: &Path| p.display().to_string();
+        let origin = tmp.join("origin.git");
+        let seed = tmp.join("seed");
+        let work = tmp.join("work");
+        let marker = tmp.join("pack-hook-ran");
+        assert!(git(
+            tmp,
+            &["init", "-q", "--bare", "-b", "main", "origin.git"]
+        ));
+        assert!(git(tmp, &["init", "-q", "-b", "main", "seed"]));
+        let seed_commit = |name: &str, text: &str| {
+            write(&seed.join(name), text);
+            assert!(git(&seed, &["add", "."]));
+            assert!(git(&seed, &["commit", "-q", "-m", name]));
+            assert!(git(&seed, &["push", "-q", &s(&origin), "main"]));
+        };
+        seed_commit("a.txt", "one\n");
+        assert!(git(tmp, &["clone", "-q", &s(&origin), "work"]));
+        let hook = tmp.join("pack-hook.sh");
+        write(
+            &hook,
+            &format!("#!/bin/sh\ntouch '{}'\nexec \"$@\"\n", marker.display()),
+        );
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        // Source repository config (honored by older Git for this hook)
+        assert!(git(
+            &origin,
+            &["config", "uploadpack.packObjectsHook", &s(&hook)]
+        ));
+        seed_commit("b.txt", "two\n");
+        git_sync(s(&work), None, "fetch".into()).await.unwrap();
+        assert!(!marker.exists(), "packObjectsHook ran in local fetch");
+        // The same hook in protected (global) config would run without the override: the override keeps it off
+        let global = tmp.join("global.gitconfig");
+        write(
+            &global,
+            &format!("[uploadpack]\n\tpackObjectsHook = {}\n", s(&hook)),
+        );
+        seed_commit("c.txt", "three\n");
+        let fetched = Command::new("git")
+            .env("GIT_CONFIG_GLOBAL", &global)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .arg("-C")
+            .arg(&work)
+            .args(GUARD_ARGS)
+            .args(["fetch", LOCAL_UPLOAD_PACK, "origin"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(fetched.success(), "guarded fetch failed");
+        assert!(
+            !marker.exists(),
+            "the packObjectsHook override did not hold"
+        );
+        seed_commit("d.txt", "four\n");
+        git_sync(s(&work), None, "pull".into()).await.unwrap();
+        assert_eq!(fs::read_to_string(work.join("d.txt")).unwrap(), "four\n");
+        assert!(!marker.exists(), "packObjectsHook ran in local pull");
+    }
+
+    /// Fetch/pull choose the local upload-pack guard from the URL git will use, following branch.<name>.remote,
+    /// URL rewrites and a URL used as the remote itself.
+    #[test]
+    fn fetch_upload_pack_follows_the_effective_url() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let s = |p: &Path| p.display().to_string();
+        if !git(tmp.path(), &["init", "-q", "-b", "main", &s(&repo)]) {
+            return;
+        }
+        assert!(git(&repo, &["commit", "-q", "--allow-empty", "-m", "c1"]));
+        let upload = || Repo::find(&s(&repo), None).unwrap().fetch_upload_pack();
+        // No origin configured: `git fetch` still resolves it as a path, not a server
+        assert_eq!(upload().unwrap(), Some(LOCAL_UPLOAD_PACK));
+        // A lone remote is the default when branch.<name>.remote is unset; a network remote gets no local guard
+        assert!(git(
+            &repo,
+            &["remote", "add", "upstream", "ssh://example.invalid/up.git"]
+        ));
+        assert_eq!(upload().unwrap(), None);
+        assert!(git(&repo, &["remote", "set-url", "upstream", &s(&repo)]));
+        assert_eq!(upload().unwrap(), Some(LOCAL_UPLOAD_PACK));
+        // More than one remote falls back to origin
+        assert!(git(
+            &repo,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "ssh://example.invalid/origin.git"
+            ]
+        ));
+        assert_eq!(upload().unwrap(), None);
+        // branch.<name>.remote picks the URL, not origin
+        assert!(git(
+            &repo,
+            &[
+                "config",
+                "branch.main.remote",
+                "https://example.invalid/repo.git"
+            ]
+        ));
+        assert_eq!(upload().unwrap(), None);
+        // insteadOf rewrites it to a local repository, as fetch will
+        assert!(git(
+            &repo,
+            &[
+                "config",
+                &format!("url.{}.insteadOf", s(&repo)),
+                "https://example.invalid/repo.git"
+            ]
+        ));
+        assert_eq!(upload().unwrap(), Some(LOCAL_UPLOAD_PACK));
+        assert!(git(
+            &repo,
+            &["config", "branch.main.remote", "ssh://example.invalid/x"]
+        ));
+        assert_eq!(upload().unwrap(), None);
+        assert!(git(&repo, &["config", "branch.main.remote", "."]));
+        assert_eq!(upload().unwrap(), Some(LOCAL_UPLOAD_PACK));
+        // A file URL without a host stays local; UNC paths and file URLs with a host are refused
+        assert!(git(
+            &repo,
+            &["config", "branch.main.remote", "file:///srv/repo"]
+        ));
+        assert_eq!(upload().unwrap(), Some(LOCAL_UPLOAD_PACK));
+        for bad in [
+            r"\\server\share\repo",
+            "//server/share/repo",
+            "file://server/share/repo",
+            "file://localhost/repo",
+            "file:////server/share/repo",
+        ] {
+            assert!(git(&repo, &["config", "branch.main.remote", bad]));
+            assert!(upload().is_err(), "{bad:?}");
+        }
+    }
+
     /// Without a configured remote, `git push` goes to the only remote, whatever its name.
     #[test]
     fn push_goes_to_the_only_remote() {
@@ -4072,12 +4343,50 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
             &["remote", "set-url", "up", &s(&tmp.path().join("x.git"))]
         ));
         assert_eq!(pack().unwrap(), Some(LOCAL_RECEIVE_PACK));
+        for bad in [
+            r"\\server\share\x.git",
+            "//server/share/x.git",
+            "file://server/share/x.git",
+        ] {
+            assert!(git(repo, &["remote", "set-url", "--push", "up", bad]));
+            assert!(pack().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn unsafe_remote_urls_are_refused() {
+        for bad in [
+            r"\\server\share\repo",
+            r"\\?\UNC\server\share\repo",
+            "//server/share/repo",
+            "file://server/share/repo",
+            "file://localhost/repo",
+            "file:////server/share/repo",
+            r"file:///\\server\share\repo",
+            r"file:\\server\share\repo",
+            "file://",
+        ] {
+            assert!(unsafe_remote_url(bad), "{bad:?}");
+        }
+        for ok in [
+            "/srv/repo",
+            "../repo",
+            r"C:\src\repo",
+            "file:///srv/repo",
+            "file:///C:/src/repo",
+            "file:/srv/repo",
+            "ssh://host/repo",
+            "https://host/repo",
+        ] {
+            assert!(!unsafe_remote_url(ok), "{ok:?}");
+        }
     }
 
     #[test]
     fn network_urls() {
         for url in [
             "ssh://example.com/x",
+            "SSH://example.com/x",
             "git+ssh://example.com/x",
             "git://example.com/x",
             "https://example.com/x",
@@ -4092,6 +4401,7 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
             ".",
             "../x",
             "file:///srv/x.git",
+            "file:/srv/x.git",
             "x",
             "./a://b",
             "a/b:c",
@@ -4323,6 +4633,22 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         .unwrap();
         assert_eq!(d.before.as_deref(), Some("one\ntwo\n"));
         assert_eq!(d.after.as_deref(), Some("one\ntwo\nthree\n"));
+        #[cfg(unix)]
+        {
+            // A file named like an index stage spec still reads its own index entry
+            write(&repo.join("2:note"), "old\n");
+            assert!(git(&repo, &["add", "2:note"]));
+            assert!(git(&repo, &["commit", "-q", "-m", "colon"]));
+            write(&repo.join("2:note"), "new\n");
+            assert!(git(&repo, &["add", "2:note"]));
+            let d = git_file_diff(s(&repo), None, "2:note".into(), None, None, Some(true))
+                .await
+                .unwrap();
+            assert_eq!(
+                (d.before.as_deref(), d.after.as_deref()),
+                (Some("old\n"), Some("new\n"))
+            );
+        }
         for bad in ["--exec=evil", "HEAD~1"] {
             assert!(
                 git_changed_files(s(&repo), None, Some(bad.into()))
@@ -4382,6 +4708,12 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
             list.files.iter().filter(|f| f.path == "a.txt").count(),
             1,
             "duplicate path crashes Svelte keyed each"
+        );
+        let sum = git_change_summary(s(&repo), None).await.unwrap().unwrap();
+        assert_eq!(
+            (sum.files, sum.untracked),
+            (1, 0),
+            "the summary counts a `git rm --cached` file once, as the list does"
         );
 
         // Stage, unstage (verify actual staged status transitions), commit, branch switch, worktree sibling & delete_branch

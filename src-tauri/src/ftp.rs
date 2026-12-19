@@ -79,8 +79,21 @@ const FTP_DATA_UNREACHABLE: &str = "err.ftp.dataUnreachable";
 /// The server refused another connection or login: its limit per user or address (see ftp_login_err).
 const FTP_TOO_MANY: &str = "err.ftp.tooManyConnections";
 
+/// The inner error of an `err.ftp.originalMoved` failure, if there is one.
+fn original_moved_cause(error: &str) -> Option<String> {
+    let (key, params) = error.split_once('|')?;
+    if key != "err.ftp.originalMoved" {
+        return None;
+    }
+    let params: serde_json::Value = serde_json::from_str(params).ok()?;
+    params.get("error")?.as_str().map(str::to_owned)
+}
+
 /// Whether the error requires closing the session (timeout, closed or network-dropped connection)
 fn ends_session(error: &str) -> bool {
+    if original_moved_cause(error).is_some_and(|cause| ends_session(&cause)) {
+        return true;
+    }
     error == FTP_TIMEOUT
         || error == FTP_CLOSED
         || matches!(
@@ -340,6 +353,16 @@ impl FtpSession {
             FtpStream::Tls(s) => s.set_mode(mode),
         }
     }
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+pub(crate) fn test_transfer_idle(state: &FtpState, conn_id: &str) -> bool {
+    state
+        .sessions
+        .lock()
+        .unwrap()
+        .get(conn_id)
+        .is_some_and(|c| !c.pool.idle.lock().unwrap().is_empty())
 }
 
 #[derive(Default)]
@@ -1927,6 +1950,29 @@ async fn store_bytes<T: TokioTlsStream + Send>(
     .await
 }
 
+/// The listing entry of `path` in its parent folder, if the listing is available. A failed listing falls back to
+/// `None`; a connection error is returned.
+async fn remote_entry<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    listing: &StdMutex<Listing>,
+    closed: &watch::Sender<bool>,
+    path: &str,
+) -> CmdResult<Option<FileEntry>> {
+    let Some((dir, name)) = path.rsplit_once('/') else {
+        return Ok(None);
+    };
+    let dir = if dir.is_empty() { "/" } else { dir };
+    match ftp_step(closed, async {
+        list_dir(stream, listing, dir).await.map_err(ftp_err)
+    })
+    .await
+    {
+        Ok(entries) => Ok(entries.into_iter().find(|e| e.name == name)),
+        Err(e) if ends_session(&e) => Err(e),
+        Err(_) => Ok(None),
+    }
+}
+
 /// Saves into a temp file in the same folder and renames it over the target, so a dropped data connection never
 /// leaves the target truncated. The temp file first gets the target's mode; if the server refuses that, the target
 /// is overwritten in place as before rather than widening its permissions. A server that will not rename over an
@@ -1939,21 +1985,7 @@ async fn write_text_to<T: TokioTlsStream + Send>(
     path: &str,
     content: &[u8],
 ) -> CmdResult<()> {
-    let existing = match path.rsplit_once('/') {
-        Some((dir, name)) => {
-            let dir = if dir.is_empty() { "/" } else { dir };
-            match ftp_step(closed, async {
-                list_dir(stream, listing, dir).await.map_err(ftp_err)
-            })
-            .await
-            {
-                Ok(entries) => entries.into_iter().find(|e| e.name == name),
-                Err(e) if ends_session(&e) => return Err(e),
-                Err(_) => None,
-            }
-        }
-        None => None,
-    };
+    let existing = remote_entry(stream, listing, closed, path).await?;
     if existing
         .as_ref()
         .is_some_and(|e| e.kind == EntryKind::Symlink)
@@ -1979,7 +2011,7 @@ async fn write_text_to<T: TokioTlsStream + Send>(
     if let Some(mode) = existing.as_ref().and_then(|e| e.perms) {
         let command = chmod_command(&tmp, mode)?;
         match ftp_step(closed, async {
-            stream.site(&command).await.map_err(ftp_err)
+            stream.site(&command).await.map(drop).map_err(ftp_err)
         })
         .await
         {
@@ -2112,6 +2144,8 @@ struct Item<L> {
     name: String,
     size: u64,
     mtime: Option<i64>,
+    /// Permission bits reported for a file; None if the listing has none or it is a link.
+    perms: Option<u32>,
 }
 
 fn not_dir(path: &dyn std::fmt::Display) -> String {
@@ -2200,6 +2234,7 @@ async fn download_from<T: TokioTlsStream + Send>(
     local_path: &Path,
     size: Option<u64>,
     mtime: Option<i64>,
+    perms: Option<u32>,
 ) -> CmdResult<()> {
     let current = file_name_of(remote_path);
     let st = prog.app.state::<SftpState>();
@@ -2278,7 +2313,14 @@ async fn download_from<T: TokioTlsStream + Send>(
                 .open(&part_path)
                 .await
         } else {
-            tokio::fs::File::create_new(&part_path).await
+            let mut opts = tokio::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            // A known file mode makes the part owner-only while it downloads, like the SFTP part.
+            #[cfg(unix)]
+            if perms.is_some() {
+                opts.mode(0o600);
+            }
+            opts.open(&part_path).await
         }
         .map_err(io_err)?;
         let mut written = offset;
@@ -2303,11 +2345,13 @@ async fn download_from<T: TokioTlsStream + Send>(
             prog.add(n as u64, current);
         }
         ftp_step(closed, async { file.flush().await.map_err(io_err) }).await?;
-        // The source's time, as SFTP keeps it: otherwise the "newer" rule sees every downloaded file as changed.
+        // The source's mode and time, as SFTP keeps them: otherwise the "newer" rule sees every downloaded file as
+        // changed and downloaded scripts lose their bits.
         let file = file.into_std().await;
         if let Some(secs) = src_mtime {
             let _ = file.set_modified(UNIX_EPOCH + Duration::from_secs(u64::from(secs)));
         }
+        crate::sftp::apply_local_perms(&file, perms);
         let file = tokio::fs::File::from_std(file);
         // On disk before the rename makes it the real file: a crash must not leave a renamed, empty file.
         ftp_step(closed, async { file.sync_all().await.map_err(io_err) }).await?;
@@ -2360,12 +2404,202 @@ async fn download_from<T: TokioTlsStream + Send>(
     Ok(())
 }
 
-/// Uploads straight to the target. A kept partial upload of the same source (same size and mtime) is continued with
-/// APPE from the size the server has; if the server refuses APPE, the file starts over. While the transfer runs,
-/// `resume.partial` holds the target: it exists (created or truncated) and is incomplete until the server confirms it.
-/// The part's `path` is what a failed upload may delete: the target if this upload created it, else empty (`existed`:
-/// servers that store uploads under a temporary name still have the original intact, see remove_partial). `old_size`:
-/// the original's size, None if unknown.
+/// Temp path in the target's folder for an upload that must not touch the existing file until it is complete.
+fn upload_part_path(remote: &str) -> String {
+    let id = Uuid::new_v4().simple().to_string();
+    crate::sftp::sibling(remote, ".", &format!(".xaxa-{}.part", &id[..8]))
+}
+
+/// A kept temp upload of the same target, if one is recorded; reusing it avoids leaving the old part behind.
+fn kept_temp_path(st: &SftpState, conn_id: &str, target: &str) -> Option<String> {
+    let parts = st.parts.lock().unwrap();
+    parts.values().find_map(|p| match p {
+        Part::Remote {
+            conn_id: c,
+            target: t,
+            path,
+            ..
+        } if c == conn_id && t == target && !path.is_empty() && path != target => {
+            Some(path.clone())
+        }
+        _ => None,
+    })
+}
+
+/// Streams `file` into `transfer` from `offset`, honoring the upload speed limit and the connection's close signal.
+async fn stream_upload<T: TokioTlsStream + Send>(
+    closed: &watch::Sender<bool>,
+    prog: &Progress<'_>,
+    transfer: &mut TransferStream<T>,
+    file: &mut tokio::fs::File,
+    offset: u64,
+    current: &str,
+) -> CmdResult<()> {
+    let st = prog.app.state::<SftpState>();
+    let limit = &st.up_limit;
+    let mut buf = vec![0u8; TRANSFER_CHUNK];
+    ftp_step(closed, async {
+        file.seek(std::io::SeekFrom::Start(offset))
+            .await
+            .map_err(io_err)
+    })
+    .await?;
+    loop {
+        let want = limit.chunk().min(buf.len());
+        let n = ftp_step(closed, async {
+            file.read(&mut buf[..want]).await.map_err(io_err)
+        })
+        .await?;
+        if n == 0 {
+            return Ok(());
+        }
+        ftp_step(closed, limit.take(n, &AtomicU8::new(RUN))).await?;
+        let mut remaining = &buf[..n];
+        while !remaining.is_empty() {
+            let n = ftp_step(closed, async {
+                transfer.write(remaining).await.map_err(io_err)
+            })
+            .await?;
+            if n == 0 {
+                return Err(io_err(std::io::ErrorKind::WriteZero.into()));
+            }
+            remaining = &remaining[n..];
+            prog.add(n as u64, current);
+        }
+    }
+}
+
+/// Renames `tmp` over `target` once its upload is complete. A server that refuses to replace an existing file gets
+/// the target moved aside and put back if the swap fails; `tmp` is left for the transfer's part record on failure.
+async fn rename_upload_over<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    tmp: &str,
+    target: &str,
+) -> CmdResult<()> {
+    let rename_err = match ftp_step(closed, async {
+        stream.rename(tmp, target).await.map_err(ftp_err)
+    })
+    .await
+    {
+        Ok(()) => return Ok(()),
+        Err(e) if ends_session(&e) => return Err(e),
+        Err(e) => e,
+    };
+    let id = Uuid::new_v4().simple().to_string();
+    let backup = crate::sftp::sibling(target, ".", &format!(".xaxa-{}.bak", &id[..8]));
+    match ftp_step(closed, async {
+        stream.rename(target, &backup).await.map_err(ftp_err)
+    })
+    .await
+    {
+        Ok(()) => {}
+        Err(e) if ends_session(&e) => return Err(e),
+        Err(_) => return Err(rename_err),
+    }
+    match ftp_step(closed, async {
+        stream.rename(tmp, target).await.map_err(ftp_err)
+    })
+    .await
+    {
+        Ok(()) => {
+            let _ = ftp_step(closed, async { stream.rm(&backup).await.map_err(ftp_err) }).await;
+            Ok(())
+        }
+        Err(e) => {
+            let restored = !ends_session(&e)
+                && ftp_step(closed, async {
+                    stream
+                        .rename(backup.as_str(), target)
+                        .await
+                        .map_err(ftp_err)
+                })
+                .await
+                .is_ok();
+            if restored {
+                Err(e)
+            } else {
+                Err(crate::err!(
+                    "err.ftp.originalMoved",
+                    path = backup,
+                    error = e
+                ))
+            }
+        }
+    }
+}
+
+/// Makes the temp copy as private as the target before any content is written into it.
+async fn set_temp_mode<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    path: &str,
+    mode: u32,
+) -> CmdResult<()> {
+    let command = chmod_command(path, mode)?;
+    ftp_step(closed, async {
+        stream.site(&command).await.map(drop).map_err(ftp_err)
+    })
+    .await
+}
+
+/// Best-effort removal of a temp copy; already missing is fine, otherwise the error is returned.
+async fn remove_temp_path<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    path: &str,
+) -> CmdResult<()> {
+    match ftp_step(closed, async { stream.rm(path).await.map_err(ftp_err) }).await {
+        Ok(()) => Ok(()),
+        Err(e) if e.starts_with("err.ftp.unavailable") => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Overwrites an existing file in place (the fallback when a temp copy cannot keep the target's mode or be appended
+/// to). The target's original mode is preserved by the server; an interruption leaves the legacy part record.
+#[allow(clippy::too_many_arguments)]
+async fn upload_in_place<T: TokioTlsStream + Send>(
+    stream: &mut ImplAsyncFtpStream<T>,
+    closed: &watch::Sender<bool>,
+    prog: &Progress<'_>,
+    resume: &Resume<'_>,
+    file: &mut tokio::fs::File,
+    remote_path: &str,
+    size: u64,
+    src_mtime: Option<u32>,
+    old_size: Option<u64>,
+    current: &str,
+) -> CmdResult<()> {
+    *resume.partial.lock().unwrap() = Some(Part::Remote {
+        conn_id: resume.conn_id.to_string(),
+        target: remote_path.to_string(),
+        path: String::new(),
+        src_mtime,
+        src_size: Some(size),
+        old_size,
+    });
+    let mut transfer = ftp_step(closed, async {
+        stream.put_with_stream(remote_path).await.map_err(ftp_err)
+    })
+    .await?;
+    if let Err(error) = stream_upload(closed, prog, &mut transfer, file, 0, current).await {
+        abort_transfer(stream, closed, transfer, &error).await?;
+        return Err(error);
+    }
+    ftp_step(closed, async { transfer.finish().await.map_err(ftp_err) }).await?;
+    *resume.partial.lock().unwrap() = None;
+    prog.emit(current);
+    Ok(())
+}
+
+/// Uploads a kept partial of the same source (same size and mtime) as a continuation from the size the server has
+/// (`APPE`); if the server refuses `APPE`, the file starts over. An existing regular file is uploaded to a temp name
+/// in the same folder and renamed over the target once complete, so an interrupted transfer never leaves the target
+/// truncated; the target's mode is kept when the server supports `SITE CHMOD`, otherwise the upload falls back to
+/// overwriting in place as before. `resume.partial` holds the current part: its `path` is the temp name for an
+/// atomic upload, the target for a file this upload created, or empty for the legacy in-place overwrite of an
+/// existing file (never deleted). `old_size`: the original's size, None if unknown.
 #[allow(clippy::too_many_arguments)]
 async fn upload_to<T: TokioTlsStream + Send>(
     stream: &mut ImplAsyncFtpStream<T>,
@@ -2375,7 +2609,8 @@ async fn upload_to<T: TokioTlsStream + Send>(
     local_path: &Path,
     remote_path: &str,
     existed: bool,
-    mut old_size: Option<u64>,
+    old_size: Option<u64>,
+    existing: Option<&FileEntry>,
 ) -> CmdResult<()> {
     let mut file = tokio::fs::File::open(local_path).await.map_err(io_err)?;
     let meta = file.metadata().await.map_err(io_err)?;
@@ -2384,12 +2619,28 @@ async fn upload_to<T: TokioTlsStream + Send>(
     let current = file_name_of(remote_path);
     let st = prog.app.state::<SftpState>();
     let same_target = |p: &Part| matches!(p, Part::Remote { conn_id, target, .. } if conn_id == resume.conn_id && target == remote_path);
-    let mut offset = 0;
-    let mut path = if existed {
+    let target_perms = existing
+        .filter(|e| e.kind == EntryKind::File)
+        .and_then(|e| e.perms);
+    // Only a known regular file with a known mode is replaced through a temp name: a symlink must be written in
+    // place so the link itself is kept, and without the mode a rename would silently change the file's permissions
+    // (MLSD without unix.mode, DOS listings), so the direct upload is kept instead.
+    let mut atomic = existed && target_perms.is_some();
+    let mut old_size = old_size;
+    let mut transfer_path = if atomic {
+        kept_temp_path(&st, resume.conn_id, remote_path)
+            .unwrap_or_else(|| upload_part_path(remote_path))
+    } else {
+        remote_path.to_string()
+    };
+    let mut path = if atomic {
+        transfer_path.clone()
+    } else if existed {
         String::new()
     } else {
         remote_path.to_string()
     };
+    let mut offset = 0;
     if resume.on
         && src_mtime.is_some()
         && let Some((
@@ -2405,20 +2656,149 @@ async fn upload_to<T: TokioTlsStream + Send>(
         && m == src_mtime
         && s == Some(size)
     {
-        // Continued: whether the file is the upload's own carries over.
-        path = owned;
-        old_size = old;
-        // The size of a replaced file means the server still has that file and no part of this upload.
-        offset = ftp_step(closed, remote_size(stream, remote_path))
-            .await?
-            .filter(|n| *n <= size && (!path.is_empty() || old_size.is_some_and(|old| old != *n)))
-            .unwrap_or(0);
+        let is_temp = !owned.is_empty() && owned != remote_path;
+        if is_temp && atomic {
+            // The kept part is an atomic temp file of an existing target whose mode is known this time.
+            transfer_path = owned.clone();
+            path = owned;
+            old_size = old;
+            offset = ftp_step(closed, remote_size(stream, &transfer_path))
+                .await?
+                .filter(|n| *n <= size)
+                .unwrap_or(0);
+        } else {
+            if is_temp {
+                // The mode is no longer known: continue in place instead of renaming a temp with unknown mode.
+                if let Err(e) = remove_temp_path(stream, closed, &owned).await
+                    && ends_session(&e)
+                {
+                    return Err(e);
+                }
+            }
+            if owned == remote_path {
+                // The file was created by an earlier upload: the target itself is the part.
+                atomic = false;
+                transfer_path = remote_path.to_string();
+                path = remote_path.to_string();
+                old_size = old;
+                offset = ftp_step(closed, remote_size(stream, remote_path))
+                    .await?
+                    .filter(|n| *n <= size)
+                    .unwrap_or(0);
+            } else if existed {
+                // A kept part of an older version's in-place overwrite of an existing file.
+                atomic = false;
+                transfer_path = remote_path.to_string();
+                path = String::new();
+                old_size = old;
+                // The size of a replaced file means the server still has that file and no part of this upload.
+                offset = ftp_step(closed, remote_size(stream, remote_path))
+                    .await?
+                    .filter(|n| *n <= size && old_size.is_some_and(|old| old != *n))
+                    .unwrap_or(0);
+            }
+        }
+    }
+
+    if atomic && let Some(mode) = target_perms {
+        *resume.partial.lock().unwrap() = Some(Part::Remote {
+            conn_id: resume.conn_id.to_string(),
+            target: remote_path.to_string(),
+            path: path.clone(),
+            src_mtime,
+            src_size: Some(size),
+            old_size,
+        });
+        let dropped = {
+            let mut parts = st.parts.lock().unwrap();
+            let before = parts.len();
+            parts.retain(|_, p| !same_target(p));
+            before != parts.len()
+        };
+        if dropped {
+            st.persist_parts();
+        }
+        // The empty temp copy exists before its mode is set; no content is written until then.
+        if offset == 0 {
+            let create = ftp_step(closed, async {
+                stream
+                    .put_with_stream(&transfer_path)
+                    .await
+                    .map_err(ftp_err)
+            })
+            .await?;
+            ftp_step(closed, async { create.finish().await.map_err(ftp_err) }).await?;
+        }
+        if let Err(e) = set_temp_mode(stream, closed, &transfer_path, mode).await {
+            if ends_session(&e) {
+                return Err(e);
+            }
+            remove_temp_path(stream, closed, &transfer_path).await?;
+            return upload_in_place(
+                stream,
+                closed,
+                prog,
+                resume,
+                &mut file,
+                remote_path,
+                size,
+                src_mtime,
+                old_size,
+                current,
+            )
+            .await;
+        }
+        let mut transfer = match ftp_step(closed, async {
+            stream
+                .append_with_stream(&transfer_path)
+                .await
+                .map_err(ftp_err)
+        })
+        .await
+        {
+            Ok(transfer) => transfer,
+            Err(e) if ends_session(&e) => return Err(e),
+            Err(_) => {
+                remove_temp_path(stream, closed, &transfer_path).await?;
+                return upload_in_place(
+                    stream,
+                    closed,
+                    prog,
+                    resume,
+                    &mut file,
+                    remote_path,
+                    size,
+                    src_mtime,
+                    old_size,
+                    current,
+                )
+                .await;
+            }
+        };
+        prog.done.fetch_add(offset, Ordering::Relaxed);
+        prog.emit(current);
+        if let Err(error) =
+            stream_upload(closed, prog, &mut transfer, &mut file, offset, current).await
+        {
+            abort_transfer(stream, closed, transfer, &error).await?;
+            return Err(error);
+        }
+        ftp_step(closed, async { transfer.finish().await.map_err(ftp_err) }).await?;
+        // A server that mishandled APPE would leave a corrupt file (it is deleted as a failed upload).
+        if offset > 0 && ftp_step(closed, remote_size(stream, &transfer_path)).await? != Some(size)
+        {
+            return Err(crate::err!("err.ftp.resumeMismatch"));
+        }
+        rename_upload_over(stream, closed, &transfer_path, remote_path).await?;
+        *resume.partial.lock().unwrap() = None;
+        prog.emit(current);
+        return Ok(());
     }
 
     let mut transfer = ftp_step(closed, async {
         if offset > 0 {
             match stream
-                .append_with_stream(remote_path)
+                .append_with_stream(&transfer_path)
                 .await
                 .map_err(ftp_err)
             {
@@ -2427,13 +2807,16 @@ async fn upload_to<T: TokioTlsStream + Send>(
                 result => return result,
             }
         }
-        stream.put_with_stream(remote_path).await.map_err(ftp_err)
+        stream
+            .put_with_stream(&transfer_path)
+            .await
+            .map_err(ftp_err)
     })
     .await?;
     *resume.partial.lock().unwrap() = Some(Part::Remote {
         conn_id: resume.conn_id.to_string(),
         target: remote_path.to_string(),
-        path,
+        path: path.clone(),
         src_mtime,
         src_size: Some(size),
         old_size,
@@ -2452,49 +2835,15 @@ async fn upload_to<T: TokioTlsStream + Send>(
 
     prog.done.fetch_add(offset, Ordering::Relaxed);
     prog.emit(current);
-    let mut buf = vec![0u8; TRANSFER_CHUNK];
-
-    let copy = async {
-        ftp_step(closed, async {
-            file.seek(std::io::SeekFrom::Start(offset))
-                .await
-                .map_err(io_err)
-        })
-        .await?;
-        let limit = &st.up_limit;
-        loop {
-            let want = limit.chunk().min(buf.len());
-            let n = ftp_step(closed, async {
-                file.read(&mut buf[..want]).await.map_err(io_err)
-            })
-            .await?;
-            if n == 0 {
-                return Ok(());
-            }
-            ftp_step(closed, limit.take(n, &AtomicU8::new(RUN))).await?;
-            let mut remaining = &buf[..n];
-            while !remaining.is_empty() {
-                let n = ftp_step(closed, async {
-                    transfer.write(remaining).await.map_err(io_err)
-                })
-                .await?;
-                if n == 0 {
-                    return Err(io_err(std::io::ErrorKind::WriteZero.into()));
-                }
-                remaining = &remaining[n..];
-                prog.add(n as u64, current);
-            }
-        }
-    }
-    .await;
-    if let Err(error) = copy {
+    if let Err(error) = stream_upload(closed, prog, &mut transfer, &mut file, offset, current).await
+    {
         abort_transfer(stream, closed, transfer, &error).await?;
         return Err(error);
     }
 
     ftp_step(closed, async { transfer.finish().await.map_err(ftp_err) }).await?;
     // A server that mishandled APPE would leave a corrupt file (it is deleted as a failed upload).
-    if offset > 0 && ftp_step(closed, remote_size(stream, remote_path)).await? != Some(size) {
+    if offset > 0 && ftp_step(closed, remote_size(stream, &transfer_path)).await? != Some(size) {
         return Err(crate::err!("err.ftp.resumeMismatch"));
     }
     *resume.partial.lock().unwrap() = None;
@@ -2572,7 +2921,7 @@ async fn download_queue<T: TokioTlsStream + Send>(
     while let Some(f) = files.next(false) {
         let (size, mtime) = (Some(f.size), f.mtime);
         match download_from(
-            stream, closed, prog, resume, &f.remote, &f.local, size, mtime,
+            stream, closed, prog, resume, &f.remote, &f.local, size, mtime, f.perms,
         )
         .await
         {
@@ -2621,10 +2970,16 @@ async fn download_more(
             async |session: &mut FtpSession, closed: &watch::Sender<bool>| match &mut session.stream
             {
                 FtpStream::Plain(s) => {
-                    download_from(s, closed, prog, &own, &f.remote, &f.local, size, mtime).await
+                    download_from(
+                        s, closed, prog, &own, &f.remote, &f.local, size, mtime, f.perms,
+                    )
+                    .await
                 }
                 FtpStream::Tls(s) => {
-                    download_from(s, closed, prog, &own, &f.remote, &f.local, size, mtime).await
+                    download_from(
+                        s, closed, prog, &own, &f.remote, &f.local, size, mtime, f.perms,
+                    )
+                    .await
                 }
             }
         })
@@ -2679,6 +3034,10 @@ async fn download<T: TokioTlsStream + Send>(
     let Some(root_real) = real_dir(stream, closed, remote_root, true).await? else {
         let size = ftp_step(closed, remote_size(stream, remote_root)).await?;
         let mtime = ftp_step(closed, remote_mtime(stream, remote_root)).await?;
+        let perms = remote_entry(stream, listing, closed, remote_root)
+            .await?
+            .filter(|e| e.kind == EntryKind::File)
+            .and_then(|e| e.perms);
         prog.set_total(size.unwrap_or(0));
         let unresumable = &prog.app.state::<FtpState>().unresumable;
         if size.is_none() {
@@ -2693,6 +3052,7 @@ async fn download<T: TokioTlsStream + Send>(
             local_root,
             size,
             mtime,
+            perms,
         )
         .await;
         unresumable.lock().unwrap().remove(prog.id);
@@ -2706,6 +3066,7 @@ async fn download<T: TokioTlsStream + Send>(
         name: String::new(),
         size: 0,
         mtime: None,
+        perms: None,
     }];
     let mut files = Vec::new();
     // Entries the server refused (e.g. a legacy-codepage name it cannot match after lossy UTF-8 decoding): the
@@ -2756,6 +3117,7 @@ async fn download<T: TokioTlsStream + Send>(
                 name: e.name,
                 size: e.size,
                 mtime: e.mtime,
+                perms: (e.kind == EntryKind::File).then_some(e.perms).flatten(),
             };
             match e.kind {
                 EntryKind::Dir => dirs.push(item),
@@ -2947,6 +3309,11 @@ async fn upload<T: TokioTlsStream + Send>(
             }
         })
         .await?;
+        let existing = if existed {
+            remote_entry(stream, listing, closed, remote_root).await?
+        } else {
+            None
+        };
         return upload_to(
             stream,
             closed,
@@ -2956,6 +3323,7 @@ async fn upload<T: TokioTlsStream + Send>(
             remote_root,
             existed,
             old_size,
+            existing.as_ref(),
         )
         .await;
     }
@@ -2970,6 +3338,7 @@ async fn upload<T: TokioTlsStream + Send>(
         name: String::new(),
         size: 0,
         mtime: None,
+        perms: None,
     }];
     let mut files = Vec::new();
     // Entries that are not uploaded (links, special files, names FTP cannot carry) and files the server refused.
@@ -3005,6 +3374,7 @@ async fn upload<T: TokioTlsStream + Send>(
                 name,
                 size: 0,
                 mtime: None,
+                perms: None,
             };
             if kind.is_dir() {
                 dirs.push(item);
@@ -3107,12 +3477,13 @@ async fn upload<T: TokioTlsStream + Send>(
             &f.remote,
             old.is_some(),
             old_size,
+            old,
         )
         .await
         {
             Err(e) if refused(&e) => {
-                // A file the server had before is never deleted after its reply: servers that store uploads under a
-                // temporary name still have it intact. Only a file this upload created (or resumed) is of no use.
+                // A kept part is deleted when it is the upload's own file (a new file's target or an overwrite's
+                // temp copy); an existing file uploaded in place has an empty path and is never deleted.
                 let part = resume
                     .partial
                     .lock()
@@ -3120,7 +3491,7 @@ async fn upload<T: TokioTlsStream + Send>(
                     .take()
                     .filter(|p| matches!(p, Part::Remote { path, .. } if !path.is_empty()));
                 if !file_refused(&e) {
-                    // Space, quota, login...: every other file would fail the same way. An own file is left to
+                    // Space, quota, login...: every other file would fail the same way. An own part is left to
                     // the job, which deletes it (see FtpState::transfer).
                     *resume.partial.lock().unwrap() = part;
                     return Err(e);
@@ -4084,6 +4455,33 @@ mod tests {
         assert_eq!(ftp_err(FtpError::DataConnectionAlreadyOpen), FTP_CLOSED);
     }
 
+    /// An `originalMoved` failure caused by a lost session still classifies as session-ending and keeps the backup
+    /// path plus the underlying reason; an ordinary server refusal does not.
+    #[test]
+    fn original_moved_keeps_the_session_cause() {
+        let backup = "/d/.xaxa-1.bak";
+        for cause in [
+            crate::err!("err.ftp.connectionLost", error = "reset"),
+            FTP_CLOSED.into(),
+            FTP_TIMEOUT.into(),
+        ] {
+            let e = crate::err!("err.ftp.originalMoved", path = backup, error = cause);
+            assert!(ends_session(&e), "{e}");
+            assert!(
+                e.starts_with("err.ftp.originalMoved|") && e.contains(backup),
+                "{e}"
+            );
+            assert_eq!(original_moved_cause(&e), Some(cause));
+        }
+        let refused = crate::err!(
+            "err.ftp.originalMoved",
+            path = backup,
+            error = "err.ftp.error|{}"
+        );
+        assert!(!ends_session(&refused), "{refused}");
+        assert_eq!(original_moved_cause("err.ftp.error|{}"), None);
+    }
+
     #[test]
     fn folder_skips_report_relative_paths_and_reasons() {
         assert_eq!(skipped_result(&[], "/up"), Ok(()));
@@ -4261,6 +4659,24 @@ mod tests {
             error.starts_with("err.ftp.originalMoved|") && error.contains(".bak"),
             "{error}"
         );
+
+        // The session closes during the swap: the failure still ends the session, keeps the backup path, and does
+        // not try the restore on a dead control connection.
+        let (result, seen) = save_text("150", vec!["550 exists", "421 closing"]).await;
+        let error = result.unwrap_err();
+        assert!(
+            error.starts_with("err.ftp.originalMoved|")
+                && error.contains(".bak")
+                && error.contains(FTP_CLOSED_BY_SERVER),
+            "{error}"
+        );
+        assert!(ends_session(&error), "{error}");
+        assert!(
+            !seen
+                .iter()
+                .any(|c| c.starts_with("RNFR /d/.a.txt.xaxa-") && c.ends_with(".bak")),
+            "no restore attempt after the session closed: {seen:?}"
+        );
     }
 
     /// A folder upload skips the file the server refuses, uploads the rest and reports it with its reason; a single
@@ -4364,9 +4780,9 @@ mod tests {
         );
     }
 
-    /// A full server (452 after the data) stops a folder upload: the other files would fail the same way. A file the
-    /// server had before is not deleted (on servers that store uploads under a temporary name it is intact); one the
-    /// upload created is left to the job, which deletes it.
+    /// A full server (452 after the data) stops a folder upload: the other files would fail the same way. An existing
+    /// file was uploaded under a temp name, so the target is intact and only the temp part belongs to the job; a file
+    /// the upload created is left to the job too.
     #[cfg(target_os = "linux")]
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs a display (DISPLAY): cargo test --lib refused_upload -- --ignored"]
@@ -4433,8 +4849,10 @@ mod tests {
 
         assert_eq!(existing, Err(NO_SPACE.into()));
         assert!(
-            existing_part.is_none(),
-            "a file the server had is left alone"
+            matches!(&existing_part, Some(Part::Remote { target, path, .. })
+                if (target == "/up/a.txt" || target == "/up/b.txt")
+                    && path.starts_with("/up/") && path.ends_with(".part")),
+            "an existing file's temp copy is the job's to delete"
         );
         assert_eq!(created, Err(NO_SPACE.into()));
         assert!(
@@ -4444,7 +4862,483 @@ mod tests {
         let stores: Vec<_> = seen.iter().filter(|c| c.starts_with("STOR ")).collect();
         assert_eq!(stores.len(), 2, "one file per upload: {seen:?}");
         assert!(stores[0].starts_with("STOR /up/") && stores[1].starts_with("STOR /new/"));
+        assert!(
+            !stores[0].contains("STOR /up/a.txt") && !stores[0].contains("STOR /up/b.txt"),
+            "the existing target is never written directly: {seen:?}"
+        );
         assert!(!seen.iter().any(|c| c.starts_with("DELE ")), "{seen:?}");
+    }
+
+    /// An existing regular file is uploaded under an empty temp name, gets the target's mode before any content is
+    /// appended, and is renamed over the target; a server that refuses to rename over an existing file gets the
+    /// target moved aside and back.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib existing_file_upload -- --ignored"]
+    async fn existing_file_upload_uses_a_temp_file_and_keeps_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("local.bin");
+        std::fs::write(&local, b"new").unwrap();
+        for swap in [false, true] {
+            let old = "-rw-r--r--    1 alice users      3 Jan 15 10:30 old.txt";
+            let rnto_calls = Arc::new(AtomicUsize::new(0));
+            let rnto = rnto_calls.clone();
+            let (addr, server) = fake_server(logged_in(move |cmd| match cmd {
+                "SIZE /old.txt" => ("213 3", vec![]),
+                "LIST -a /" => ("150", vec![old]),
+                c if c.starts_with("SITE CHMOD 644 /.old.txt.xaxa-") => ("200 ok", vec![]),
+                c if c.starts_with("STOR /.old.txt.xaxa-") => ("150", vec![]),
+                c if c.starts_with("APPE /.old.txt.xaxa-") => ("150", vec![]),
+                c if c.starts_with("RNFR /.old.txt.xaxa-") || c == "RNFR /old.txt" => {
+                    ("350 ready", vec![])
+                }
+                "RNTO /old.txt" if swap && rnto.fetch_add(1, Ordering::SeqCst) == 0 => {
+                    ("550 exists", vec![])
+                }
+                "RNTO /old.txt" => ("250 ok", vec![]),
+                c if c.starts_with("RNTO /.old.txt.xaxa-") => ("250 ok", vec![]),
+                c if c.starts_with("DELE /.old.txt.xaxa-") => ("250 ok", vec![]),
+                _ => ("500 unknown", vec![]),
+            }))
+            .await;
+            let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+                .await
+                .unwrap();
+            let prog = Progress::new(bench::app(), "temp-upload");
+            let partial = StdMutex::new(None);
+            let resume = Resume {
+                on: false,
+                conn_id: "c",
+                partial: &partial,
+            };
+            let closed = watch::channel(false).0;
+            let listing = session.listing.clone();
+            let FtpStream::Plain(s) = &mut session.stream else {
+                panic!("plain FTP");
+            };
+            let result = upload(
+                s,
+                &listing,
+                &closed,
+                &prog,
+                &resume,
+                &local,
+                "/old.txt",
+                FolderPolicy::Overwrite,
+            )
+            .await;
+            drop(session);
+            let seen = server.await.unwrap();
+            assert_eq!(result, Ok(()), "{swap}: {seen:?}");
+            assert!(partial.lock().unwrap().is_none());
+            let store = seen
+                .iter()
+                .find(|c| c.starts_with("STOR "))
+                .unwrap_or_else(|| panic!("{swap}: {seen:?}"));
+            let temp = store.strip_prefix("STOR ").unwrap();
+            assert!(
+                temp.starts_with("/.old.txt.xaxa-") && temp.ends_with(".part"),
+                "{swap}: {seen:?}"
+            );
+            assert!(
+                !seen.iter().any(|c| c == "STOR /old.txt"),
+                "{swap}: {seen:?}"
+            );
+            let chmod = seen
+                .iter()
+                .position(|c| c == &format!("SITE CHMOD 644 {temp}"));
+            let append = seen.iter().position(|c| c == &format!("APPE {temp}"));
+            let ren = seen.iter().position(|c| c == &format!("RNFR {temp}"));
+            assert!(
+                chmod.is_some()
+                    && append.is_some_and(|a| chmod.unwrap() < a)
+                    && ren.is_some_and(|r| append.unwrap() < r),
+                "mode is set before content, rename last: {swap}: {seen:?}"
+            );
+            assert!(
+                seen.iter().any(|c| c == "RNTO /old.txt"),
+                "{swap}: {seen:?}"
+            );
+            if swap {
+                let backup = seen
+                    .iter()
+                    .find(|c| c.starts_with("RNTO /.old.txt.xaxa-") && c.ends_with(".bak"))
+                    .unwrap_or_else(|| panic!("{seen:?}"));
+                let backup = backup.strip_prefix("RNTO ").unwrap();
+                assert!(seen.iter().any(|c| c == "RNFR /old.txt"), "{seen:?}");
+                assert!(seen.iter().any(|c| c == &format!("DELE {backup}")));
+            }
+        }
+    }
+
+    /// A server that refuses SITE CHMOD (before any content is written) gets the temp removed and the existing file
+    /// overwritten in place, so its mode is not widened.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib existing_upload_without_chmod -- --ignored"]
+    async fn existing_upload_falls_back_to_in_place_without_chmod() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("local.bin");
+        std::fs::write(&local, b"new").unwrap();
+        let old = "-rw-r--r--    1 alice users      3 Jan 15 10:30 old.txt";
+        let (addr, server) = fake_server(logged_in(move |cmd| match cmd {
+            "SIZE /old.txt" => ("213 3", vec![]),
+            "LIST -a /" => ("150", vec![old]),
+            c if c.starts_with("SITE CHMOD ") => ("500 unsupported", vec![]),
+            c if c.starts_with("STOR /.old.txt.xaxa-") || c == "STOR /old.txt" => ("150", vec![]),
+            c if c.starts_with("DELE /.old.txt.xaxa-") => ("250 ok", vec![]),
+            _ => ("500 unknown", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let prog = Progress::new(bench::app(), "fallback-upload");
+        let partial = StdMutex::new(None);
+        let resume = Resume {
+            on: false,
+            conn_id: "c",
+            partial: &partial,
+        };
+        let closed = watch::channel(false).0;
+        let listing = session.listing.clone();
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        let result = upload(
+            s,
+            &listing,
+            &closed,
+            &prog,
+            &resume,
+            &local,
+            "/old.txt",
+            FolderPolicy::Overwrite,
+        )
+        .await;
+        drop(session);
+        let seen = server.await.unwrap();
+        assert_eq!(result, Ok(()), "{seen:?}");
+        assert!(partial.lock().unwrap().is_none());
+        let stores: Vec<_> = seen.iter().filter(|c| c.starts_with("STOR ")).collect();
+        assert_eq!(stores.len(), 2, "{seen:?}");
+        assert!(stores[0].starts_with("STOR /.old.txt.xaxa-"), "{seen:?}");
+        assert_eq!(stores[1], "STOR /old.txt", "{seen:?}");
+        assert!(
+            seen.iter()
+                .any(|c| c.starts_with("DELE /.old.txt.xaxa-") && c.ends_with(".part")),
+            "{seen:?}"
+        );
+        assert!(!seen.iter().any(|c| c.starts_with("RNFR ")), "{seen:?}");
+    }
+
+    /// A server that refuses APPE after the temp was created and set to the target's mode gets the temp removed and
+    /// the existing file overwritten in place.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib existing_upload_without_chmod -- --ignored"]
+    async fn existing_upload_falls_back_when_appe_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("local.bin");
+        std::fs::write(&local, b"new").unwrap();
+        let old = "-rw-r--r--    1 alice users      3 Jan 15 10:30 old.txt";
+        let (addr, server) = fake_server(logged_in(move |cmd| match cmd {
+            "SIZE /old.txt" => ("213 3", vec![]),
+            "LIST -a /" => ("150", vec![old]),
+            c if c.starts_with("SITE CHMOD 644 /.old.txt.xaxa-") => ("200 ok", vec![]),
+            c if c.starts_with("STOR /.old.txt.xaxa-") || c == "STOR /old.txt" => ("150", vec![]),
+            c if c.starts_with("APPE /.old.txt.xaxa-") => ("502 APPE not implemented", vec![]),
+            c if c.starts_with("DELE /.old.txt.xaxa-") => ("250 ok", vec![]),
+            _ => ("500 unknown", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let prog = Progress::new(bench::app(), "appe-fallback-upload");
+        let partial = StdMutex::new(None);
+        let resume = Resume {
+            on: false,
+            conn_id: "c",
+            partial: &partial,
+        };
+        let closed = watch::channel(false).0;
+        let listing = session.listing.clone();
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        let result = upload(
+            s,
+            &listing,
+            &closed,
+            &prog,
+            &resume,
+            &local,
+            "/old.txt",
+            FolderPolicy::Overwrite,
+        )
+        .await;
+        drop(session);
+        let seen = server.await.unwrap();
+        assert_eq!(result, Ok(()), "{seen:?}");
+        assert!(partial.lock().unwrap().is_none());
+        let stores: Vec<_> = seen.iter().filter(|c| c.starts_with("STOR ")).collect();
+        assert_eq!(stores.len(), 2, "{seen:?}");
+        assert!(stores[0].starts_with("STOR /.old.txt.xaxa-"), "{seen:?}");
+        assert_eq!(stores[1], "STOR /old.txt", "{seen:?}");
+        let deletes = seen
+            .iter()
+            .filter(|c| c.starts_with("DELE /.old.txt.xaxa-"))
+            .count();
+        assert_eq!(deletes, 1, "{seen:?}");
+        assert!(!seen.iter().any(|c| c.starts_with("RNFR ")), "{seen:?}");
+    }
+
+    /// A target whose mode is unknown (e.g. MLSD without unix.mode) is overwritten in place, never renamed over with
+    /// server-default permissions; a kept temp part is not resumed as atomic either.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib existing_upload_without_known -- --ignored"]
+    async fn existing_upload_without_known_perms_stays_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("local.bin");
+        std::fs::write(&local, b"new").unwrap();
+        let mtime = local_mtime(&std::fs::metadata(&local).unwrap()).unwrap();
+        let mlsd = "type=file;size=3;modify=20240115103000; old.txt";
+        let (addr, server) = fake_server(logged_in(move |cmd| match cmd {
+            "SIZE /old.txt" => ("213 3", vec![]),
+            "MLSD /" => ("150", vec![mlsd]),
+            "DELE /.old.txt.xaxa-1.part" => ("250 ok", vec![]),
+            "STOR /old.txt" => ("150", vec![]),
+            _ => ("500 unknown", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        *session.listing.lock().unwrap() = Listing::Mlsd;
+        let app = bench::app();
+        let prog = Progress::new(app, "unknown-perms-upload");
+        let part = serde_json::json!({ "Remote": {
+            "conn_id": "c", "target": "/old.txt", "path": "/.old.txt.xaxa-1.part",
+            "src_mtime": mtime, "src_size": 3, "old_size": 3,
+        } });
+        app.state::<SftpState>()
+            .parts
+            .lock()
+            .unwrap()
+            .insert(prog.id.into(), serde_json::from_value(part).unwrap());
+        let partial = StdMutex::new(None);
+        let resume = Resume {
+            on: true,
+            conn_id: "c",
+            partial: &partial,
+        };
+        let closed = watch::channel(false).0;
+        let listing = session.listing.clone();
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        let result = upload(
+            s,
+            &listing,
+            &closed,
+            &prog,
+            &resume,
+            &local,
+            "/old.txt",
+            FolderPolicy::Overwrite,
+        )
+        .await;
+        drop(session);
+        let seen = server.await.unwrap();
+        assert_eq!(result, Ok(()), "{seen:?}");
+        assert!(
+            seen.iter().any(|c| c == "DELE /.old.txt.xaxa-1.part"),
+            "the unifyable temp part is removed: {seen:?}"
+        );
+        assert!(seen.iter().any(|c| c == "STOR /old.txt"), "{seen:?}");
+        assert!(
+            !seen.iter().any(|c| c.starts_with("STOR /.old.txt.xaxa-")
+                || c.starts_with("APPE ")
+                || c.starts_with("RNFR ")),
+            "{seen:?}"
+        );
+        assert!(partial.lock().unwrap().is_none());
+    }
+
+    /// An interrupted upload of an existing file never touches the target: the partial stays in its temp file.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib interrupted_upload -- --ignored"]
+    async fn interrupted_upload_keeps_an_existing_target_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("empty.bin");
+        std::fs::write(&local, b"").unwrap();
+        let old = "-rw-r--r--    1 alice users      5 Jan 15 10:30 old.txt";
+        let (addr, server) = fake_server(logged_in(move |cmd| match cmd {
+            "SIZE /old.txt" => ("213 5", vec![]),
+            "LIST -a /" => ("150", vec![old]),
+            c if c.starts_with("STOR /.old.txt.xaxa-") => ("150", vec![]),
+            c if c.starts_with("SITE CHMOD 644 /.old.txt.xaxa-") => ("200 ok", vec![]),
+            c if c.starts_with("APPE /.old.txt.xaxa-") => {
+                ("150|426 Connection closed; transfer aborted.", vec![])
+            }
+            _ => ("500 unknown", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let prog = Progress::new(bench::app(), "interrupted-upload");
+        let partial = StdMutex::new(None);
+        let resume = Resume {
+            on: false,
+            conn_id: "c",
+            partial: &partial,
+        };
+        let closed = watch::channel(false).0;
+        let listing = session.listing.clone();
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        let result = upload(
+            s,
+            &listing,
+            &closed,
+            &prog,
+            &resume,
+            &local,
+            "/old.txt",
+            FolderPolicy::Overwrite,
+        )
+        .await;
+        drop(session);
+        let seen = server.await.unwrap();
+        let error = result.unwrap_err();
+        assert!(error.starts_with("err.ftp.dataFailed"), "{error}");
+        assert!(
+            !seen
+                .iter()
+                .any(|c| c == "STOR /old.txt" || c == "RNTO /old.txt" || c == "RNFR /old.txt"),
+            "the existing target is never touched: {seen:?}"
+        );
+        assert!(
+            seen.iter()
+                .any(|c| c.starts_with("STOR /.old.txt.xaxa-") && c.ends_with(".part")),
+            "{seen:?}"
+        );
+        // Mode is set on the empty temp before APPE sends any content.
+        let chmod = seen
+            .iter()
+            .position(|c| c.starts_with("SITE CHMOD 644 /.old.txt.xaxa-"));
+        let append = seen
+            .iter()
+            .position(|c| c.starts_with("APPE /.old.txt.xaxa-"));
+        assert!(
+            chmod.is_some() && append.is_some_and(|a| chmod.unwrap() < a),
+            "{seen:?}"
+        );
+        let part = partial.lock().unwrap().take().unwrap();
+        assert!(
+            matches!(&part, Part::Remote { conn_id, target, path, src_size: Some(0), old_size: Some(5), .. }
+                if conn_id == "c" && target == "/old.txt"
+                    && path.starts_with("/.old.txt.xaxa-") && path.ends_with(".part")),
+            "the kept part is the temp file of the existing target"
+        );
+    }
+
+    /// A resumed upload of an existing file continues its temp part with APPE and then renames it over the target.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib resumed_upload -- --ignored"]
+    async fn resumed_upload_continues_its_temp_part() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("local.bin");
+        std::fs::write(&local, b"hello").unwrap();
+        let mtime = local_mtime(&std::fs::metadata(&local).unwrap()).unwrap();
+        let old = "-rw-r--r--    1 alice users      3 Jan 15 10:30 old.txt";
+        let sizes = Arc::new(AtomicUsize::new(0));
+        let size_calls = sizes.clone();
+        let (addr, server) = fake_server(logged_in(move |cmd| match cmd {
+            "SIZE /old.txt" => ("213 3", vec![]),
+            "SIZE /.old.txt.xaxa-1.part" => {
+                if size_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    ("213 2", vec![])
+                } else {
+                    ("213 5", vec![])
+                }
+            }
+            "LIST -a /" => ("150", vec![old]),
+            "APPE /.old.txt.xaxa-1.part" => ("150", vec![]),
+            c if c.starts_with("SITE CHMOD 644 /.old.txt.xaxa-") => ("200 ok", vec![]),
+            c if c.starts_with("RNFR /.old.txt.xaxa-") => ("350 ready", vec![]),
+            "RNTO /old.txt" => ("250 ok", vec![]),
+            _ => ("500 unknown", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let app = bench::app();
+        let prog = Progress::new(app, "resume-temp-upload");
+        let part = serde_json::json!({ "Remote": {
+            "conn_id": "c", "target": "/old.txt", "path": "/.old.txt.xaxa-1.part",
+            "src_mtime": mtime, "src_size": 5, "old_size": 3,
+        } });
+        app.state::<SftpState>()
+            .parts
+            .lock()
+            .unwrap()
+            .insert(prog.id.into(), serde_json::from_value(part).unwrap());
+        let partial = StdMutex::new(None);
+        let resume = Resume {
+            on: true,
+            conn_id: "c",
+            partial: &partial,
+        };
+        let closed = watch::channel(false).0;
+        let listing = session.listing.clone();
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        let result = upload(
+            s,
+            &listing,
+            &closed,
+            &prog,
+            &resume,
+            &local,
+            "/old.txt",
+            FolderPolicy::Overwrite,
+        )
+        .await;
+        drop(session);
+        let seen = server.await.unwrap();
+        assert_eq!(result, Ok(()), "{seen:?}");
+        assert!(partial.lock().unwrap().is_none());
+        assert!(
+            seen.iter().any(|c| c == "APPE /.old.txt.xaxa-1.part")
+                && !seen.iter().any(|c| c.starts_with("STOR ")),
+            "{seen:?}"
+        );
+        let chmod = seen
+            .iter()
+            .position(|c| c == "SITE CHMOD 644 /.old.txt.xaxa-1.part");
+        let append = seen.iter().position(|c| c == "APPE /.old.txt.xaxa-1.part");
+        assert!(
+            chmod.is_some() && append.is_some_and(|a| chmod.unwrap() < a),
+            "the resumed temp is set to the target mode before APPE: {seen:?}"
+        );
+        assert!(seen.iter().any(|c| c == "RNTO /old.txt"), "{seen:?}");
+        assert!(
+            app.state::<SftpState>()
+                .parts
+                .lock()
+                .unwrap()
+                .get(&prog.id.to_string())
+                .is_none()
+        );
     }
 
     /// A failed upload over a file the server already had leaves the job nothing to delete (servers that store
@@ -4665,11 +5559,62 @@ mod tests {
             &local,
             Some(7),
             Some(MTIME),
+            None,
         )
         .await
         .unwrap();
         let meta = std::fs::metadata(&local).unwrap();
         assert_eq!(local_mtime(&meta), Some(MTIME));
+    }
+
+    /// A downloaded file gets the source's permission bits, so private and executable files keep their mode.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a display (DISPLAY): cargo test --lib download_keeps_the_source_permissions -- --ignored"]
+    async fn download_keeps_the_source_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("f.sh");
+        let line = "-rwxr-x---    1 alice users      5 Jan 15 10:30 f.sh";
+        let (addr, _server) = fake_server(logged_in(move |cmd| match cmd {
+            "PWD" => ("257 \"/\"", vec![]),
+            "CWD /f.sh" => ("550 Not a directory.", vec![]),
+            "SIZE /f.sh" => ("213 5", vec![]),
+            "LIST -a /" => ("150", vec![line]),
+            "RETR /f.sh" => ("150", vec!["hel"]),
+            _ => ("500 unknown", vec![]),
+        }))
+        .await;
+        let mut session = open_session(&test_params(addr, Protocol::Ftp, data_mode(false)))
+            .await
+            .unwrap();
+        let prog = Progress::new(bench::app(), "perm-download");
+        let partial = StdMutex::new(None);
+        let resume = Resume {
+            on: false,
+            conn_id: "c",
+            partial: &partial,
+        };
+        let closed = watch::channel(false).0;
+        let listing = session.listing.clone();
+        let FtpStream::Plain(s) = &mut session.stream else {
+            panic!("plain FTP");
+        };
+        download(
+            s,
+            &listing,
+            &closed,
+            &prog,
+            &resume,
+            "/f.sh",
+            &local,
+            FolderPolicy::Overwrite,
+            None,
+        )
+        .await
+        .unwrap();
+        let mode = std::fs::metadata(&local).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o750);
     }
 
     /// A download cut short (fewer bytes than SIZE, still 226) fails as a data connection failure and keeps its
@@ -4712,6 +5657,7 @@ mod tests {
             &local,
             Some(7),
             None,
+            None,
         )
         .await;
         assert_eq!(
@@ -4737,9 +5683,19 @@ mod tests {
             .insert("size-check-download".into(), part);
 
         let resume = Resume { on: true, ..resume };
-        download_from(s, &closed, &prog, &resume, "/f.txt", &local, Some(7), None)
-            .await
-            .unwrap();
+        download_from(
+            s,
+            &closed,
+            &prog,
+            &resume,
+            "/f.txt",
+            &local,
+            Some(7),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         assert_eq!(std::fs::read(&local).unwrap(), b"hel\r\n\r\n");
         assert!(!st.parts.lock().unwrap().contains_key("size-check-download"));
         // More than the listed size (a log still growing, a wrong listing) is a complete download
@@ -4748,9 +5704,19 @@ mod tests {
             ..resume
         };
         let log = dir.path().join("app.log");
-        download_from(s, &closed, &prog, &resume, "/app.log", &log, Some(3), None)
-            .await
-            .unwrap();
+        download_from(
+            s,
+            &closed,
+            &prog,
+            &resume,
+            "/app.log",
+            &log,
+            Some(3),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         assert_eq!(std::fs::read(&log).unwrap(), b"grown\r\n");
         drop(session);
         let seen = server.await.unwrap();
@@ -5557,6 +6523,7 @@ mod tests {
             parent: 0,
             size: 1,
             mtime: None,
+            perms: None,
         };
         let files = Files {
             queue: StdMutex::default(),

@@ -762,6 +762,8 @@ async fn rfb_handshake(
             .await?;
         stream.flush().await?;
     }
+    // VNC auth is followed by SecurityResult in every version; plain None skips it on 3.3/3.7,
+    // while 3.8 and VeNCrypt (including its None subtype) always send it.
     if (chosen == SEC_VNC_AUTH || version == RfbVersion::V38 || tls.is_some())
         && let Err(msg) = read_security_result(stream, version).await?
     {
@@ -3036,6 +3038,65 @@ mod tests {
                 .await
                 .unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+        }
+    }
+
+    #[tokio::test]
+    async fn rfb_33_vnc_auth_and_37_none_do_not_desync() {
+        for (banner, vnc_auth, width, height) in [
+            (&b"RFB 003.003\n"[..], true, 320u16, 240u16),
+            (&b"RFB 003.007\n"[..], false, 640u16, 480u16),
+        ] {
+            let (client, mut server) = tokio::io::duplex(2048);
+            let mut client: Box<dyn VncStream> = Box::new(client);
+            let banner = banner.to_vec();
+            let srv = tokio::spawn(async move {
+                server.write_all(&banner).await.unwrap();
+                let mut ver = [0u8; 12];
+                server.read_exact(&mut ver).await.unwrap();
+                assert_eq!(&ver, &banner[..]);
+                if vnc_auth {
+                    server.write_all(&2u32.to_be_bytes()).await.unwrap();
+                    let challenge = [9u8; 16];
+                    server.write_all(&challenge).await.unwrap();
+                    let mut resp = [0u8; 16];
+                    server.read_exact(&mut resp).await.unwrap();
+                    assert_eq!(resp, vnc_des_encrypt("pw", &challenge));
+                    server.write_all(&0u32.to_be_bytes()).await.unwrap();
+                } else {
+                    server.write_all(&[1, SEC_NONE]).await.unwrap();
+                    assert_eq!(server.read_u8().await.unwrap(), SEC_NONE);
+                }
+                assert_eq!(server.read_u8().await.unwrap(), 1);
+                let mut init = Vec::new();
+                init.extend_from_slice(&width.to_be_bytes());
+                init.extend_from_slice(&height.to_be_bytes());
+                init.extend_from_slice(&[0u8; 16]);
+                init.extend_from_slice(&4u32.to_be_bytes());
+                init.extend_from_slice(b"Desk");
+                server.write_all(&init).await.unwrap();
+                let mut post = vec![0u8; 20 + encode_set_encodings(INITIAL_QUALITY).len()];
+                server.read_exact(&mut post).await.unwrap();
+                assert_eq!(&post[..20], &encode_set_pixel_format_rgba());
+                assert_eq!(&post[20..], encode_set_encodings(INITIAL_QUALITY));
+            });
+            let outcome = tokio::time::timeout(
+                Duration::from_secs(5),
+                rfb_handshake(&mut client, vnc_auth.then_some("pw"), None),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            drop(client);
+            srv.await.unwrap();
+            assert_eq!(
+                outcome,
+                HandshakeOutcome::Connected {
+                    width,
+                    height,
+                    name: "Desk".to_string(),
+                }
+            );
         }
     }
 

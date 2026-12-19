@@ -276,6 +276,7 @@
   }
 
   function handleWindowKey(e: KeyboardEvent): void {
+    if (e.isComposing) return;
     // A popover left open in a background tab must not swallow the active tab's Escape
     if (expanded && active && e.key === "Escape") {
       e.preventDefault();

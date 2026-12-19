@@ -1471,12 +1471,12 @@ export function closeTab(id: string, remember = true): void {
       delete app.connections[connId];
       const disconnect = OWN_CONN_DISCONNECT[tab.kind];
       // A paused upload's part sits under its real name on the server: delete it before the connection goes
-      if (desktop) disconnect(connId).catch(() => {});
-      else void dropConn(connId).then(() => disconnect(connId).catch(() => {}));
+      if (desktop) trackConnClose(disconnect(connId).catch(() => {}));
+      else trackConnClose(dropConn(connId).then(() => disconnect(connId).catch(() => {})));
     }
     return;
   }
-  for (const c of new Set([tab.connId, ...tab.panes.map(paneConn)])) if (c) releaseConn(c);
+  for (const c of new Set([tab.connId, ...tab.panes.map(paneConn)])) if (c) trackConnClose(releaseConn(c));
 }
 
 /** Tabs opened or pinned while the confirmation is pending stay open */
@@ -3202,6 +3202,22 @@ function removePastedImages(connId: string, next: () => void): void {
   void Promise.race([removed, new Promise((r) => setTimeout(r, PASTED_CLEANUP_MS))]).then(next);
 }
 
+/** Connection cleanups started by closing tabs; a tab window waits for them before its webview goes */
+const connCloses = new Set<Promise<void>>();
+function trackConnClose(p: Promise<unknown>): void {
+  const done: Promise<void> = p.then(
+    () => {},
+    () => {},
+  ).then(() => {
+    connCloses.delete(done);
+  });
+  connCloses.add(done);
+}
+/** Resolves once all connection closes (transfer discard, pasted images, disconnect) of closed tabs finished */
+export async function flushConnCloses(): Promise<void> {
+  while (connCloses.size) await Promise.all([...connCloses]);
+}
+
 /** Closes the connection if no tab or pane uses it anymore; resolves once it is closed (at once if it stays or already was) */
 async function releaseConn(connId: string): Promise<void> {
   if (app.tabs.some((t) => t.connId === connId || t.panes.some((p) => paneConn(p) === connId))) return;
@@ -3210,8 +3226,10 @@ async function releaseConn(connId: string): Promise<void> {
   startupDone.delete(connId);
   const dropped = dropConn(connId);
   if (c?.status === "connected") record("conn.close", c.label);
-  if (c?.status === "closed") pastedImages.delete(connId);
-  else {
+  if (c?.status === "closed") {
+    pastedImages.delete(connId);
+    await dropped;
+  } else {
     await dropped;
     await new Promise<void>((done) => removePastedImages(connId, done));
     await api.sshDisconnect(connId).catch((e) => toast(errorText(e), "error"));

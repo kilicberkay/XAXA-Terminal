@@ -20,6 +20,9 @@
   let mode = $state(0o644);
   let octal = $state("644");
   let modeChanged = false;
+  /** The first item's special bits when the dialog opened; untouched special bits stay per item */
+  let startSpecial = 0;
+  let specialChanged = false;
   let recursive = $state(false);
   // Owner/group as numeric ids (SFTP has no names); empty = unchanged. FTP cannot change ownership.
   let uid = $state("");
@@ -38,11 +41,14 @@
 
   $effect(() => {
     if (!open) return;
-    const raw = (entries[0]?.perms ?? 0o644) & 0o7777;
-    const m = entries.length > 1 ? raw & 0o777 : raw;
+    // The first item's full mode (including setuid/setgid/sticky); masking it for multiple items
+    // made Apply silently clear those bits even when the user changed nothing.
+    const m = (entries[0]?.perms ?? 0o644) & 0o7777;
     mode = m;
     octal = toOctal(m);
     modeChanged = false;
+    startSpecial = m & 0o7000;
+    specialChanged = false;
     recursive = false;
     // Prefilled only when every item has the same id
     const same = (k: "uid" | "gid") => {
@@ -65,6 +71,7 @@
     const m = parseOctal(octal);
     if (m !== null) {
       mode = m;
+      specialChanged = (m & 0o7000) !== startSpecial;
       modeChanged = true;
     }
   }
@@ -75,7 +82,11 @@
     const targetConn = connId;
     const targetFtp = ftp;
     const targetMode = mode;
+    const targetSpecialChanged = specialChanged;
     const targetRecursive = recursive && hasDir;
+    // Untouched setuid/setgid/sticky bits stay with each item; only the rwx bits follow the dialog
+    const modeFor = (en: FileEntry) =>
+      targetSpecialChanged ? targetMode : (targetMode & 0o777) | ((en.perms ?? 0) & 0o7000);
     const targets = [...entries];
     const newUid = !targetFtp && uid.trim() !== startUid ? (uid.trim() === "" ? null : Number(uid.trim())) : null;
     const newGid = !targetFtp && gid.trim() !== startGid ? (gid.trim() === "" ? null : Number(gid.trim())) : null;
@@ -86,8 +97,9 @@
     for (const en of targets) {
       try {
         if (applyMode) {
-          if (targetFtp) await api.ftpChmod(targetConn, en.path, targetMode);
-          else await api.sftpChmod(targetConn, en.path, targetMode, targetRecursive && en.kind === "dir" ? true : undefined);
+          const applyTo = modeFor(en);
+          if (targetFtp) await api.ftpChmod(targetConn, en.path, applyTo);
+          else await api.sftpChmod(targetConn, en.path, applyTo, targetRecursive && en.kind === "dir" ? true : undefined);
         }
         if (ownerChanged)
           await api.sftpChown(targetConn, en.path, newUid, newGid, targetRecursive && en.kind === "dir");

@@ -441,6 +441,11 @@ impl TermHandle for TelnetTerm {
                 TermControl::Rts(on) => {
                     return self.send(com_command(5, &[if on { 11 } else { 12 }]));
                 }
+                TermControl::Break => {
+                    self.send(com_command(5, &[5]))?;
+                    std::thread::sleep(Duration::from_millis(250));
+                    return self.send(com_command(5, &[6]));
+                }
                 _ => {}
             }
         }
@@ -885,6 +890,34 @@ mod tests {
             let mut answers = com_settings(config);
             answers[index] = bad;
             assert!(negotiate(answers).1, "{index}");
+        }
+    }
+
+    #[test]
+    fn rfc2217_controls_use_com_port_set_control() {
+        use crate::term::TermControl;
+        let (data_tx, mut rx) = mpsc::channel(8);
+        let term = TelnetTerm {
+            rfc2217: true,
+            data_tx,
+            resize_tx: watch::channel(None).0,
+            close_tx: watch::channel(false).0,
+            size: Arc::new(Mutex::new((80, 24))),
+            naws_enabled: Arc::new(AtomicBool::new(false)),
+        };
+        for (control, value) in [
+            (TermControl::Dtr(true), 8),
+            (TermControl::Dtr(false), 9),
+            (TermControl::Break, 5),
+        ] {
+            term.control(control).unwrap();
+            assert_eq!(rx.try_recv().unwrap(), com_command(5, &[value]));
+        }
+        // The break is released after the pulse, through the same COM-PORT option.
+        assert_eq!(rx.try_recv().unwrap(), com_command(5, &[6]));
+        for (control, value) in [(TermControl::Rts(true), 11), (TermControl::Rts(false), 12)] {
+            term.control(control).unwrap();
+            assert_eq!(rx.try_recv().unwrap(), com_command(5, &[value]));
         }
     }
 

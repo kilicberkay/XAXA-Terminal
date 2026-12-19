@@ -408,18 +408,49 @@ pub(crate) fn host_token_matches(token: &str, pattern: &str) -> bool {
     }
 }
 
+fn line_hosts(line: &str) -> Option<&str> {
+    let hosts = line.split_whitespace().next()?;
+    (!hosts.starts_with('#') && !hosts.starts_with('@')).then_some(hosts)
+}
+
+/// OpenSSH host list matching: comma-separated glob patterns (`*`, `?`), `!` negation, hashed tokens.
+fn host_list_matches(hosts: &str, pattern: &str) -> bool {
+    let mut matched = false;
+    for entry in hosts.split(',') {
+        let (negated, token) = match entry.strip_prefix('!') {
+            Some(token) => (true, token),
+            None => (false, entry),
+        };
+        let hit = if token.starts_with('|') {
+            matches_hashed_host(token, pattern)
+        } else {
+            crate::sshconfig::glob(&token.to_ascii_lowercase(), pattern)
+        };
+        if hit {
+            if negated {
+                return false;
+            }
+            matched = true;
+        }
+    }
+    matched
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
 fn line_matches(line: &str, pattern: &str) -> bool {
-    let hosts = line.split_whitespace().next().unwrap_or("");
-    !hosts.starts_with('#')
-        && !hosts.starts_with('@')
-        && hosts.split(',').any(|h| host_token_matches(h, pattern))
+    line_hosts(line).is_some_and(|hosts| hosts.split(',').any(|h| host_token_matches(h, pattern)))
+}
+
+/// Whether a known_hosts line's host list (glob/negation included) currently covers `pattern`.
+fn line_covers_host(line: &str, pattern: &str) -> bool {
+    line_hosts(line).is_some_and(|hosts| host_list_matches(hosts, pattern))
 }
 
 /// Keys stored in the text for this host:port; unreadable lines are skipped.
 fn stored_keys(text: &str, host: &str, port: u16) -> Vec<PublicKey> {
     let pattern = host_pattern(host, port);
     text.lines()
-        .filter(|l| line_matches(l, &pattern))
+        .filter(|l| line_hosts(l).is_some_and(|h| host_list_matches(h, &pattern)))
         .filter_map(|l| {
             let mut f = l.split_whitespace().skip(1);
             let (algo, b64) = (f.next()?, f.next()?);
@@ -433,23 +464,7 @@ fn marked_keys(text: &str, marker: &str, host: &str, port: u16) -> Vec<PublicKey
     text.lines()
         .filter_map(|line| {
             let mut fields = line.split_whitespace();
-            if fields.next()? != marker {
-                return None;
-            }
-            let mut matched = false;
-            for entry in fields.next()?.split(',') {
-                let token = entry.strip_prefix('!').unwrap_or(entry);
-                let hit = if token.starts_with('|') {
-                    matches_hashed_host(token, &pattern)
-                } else {
-                    crate::sshconfig::glob(&token.to_ascii_lowercase(), &pattern)
-                };
-                if hit && entry.starts_with('!') {
-                    return None;
-                }
-                matched |= hit;
-            }
-            if !matched {
+            if fields.next()? != marker || !host_list_matches(fields.next()?, &pattern) {
                 return None;
             }
             PublicKey::from_openssh(&format!("{} {}", fields.next()?, fields.next()?)).ok()
@@ -607,14 +622,31 @@ fn add_known_host(
     let pattern = host_pattern(host, port);
     let mut out = String::new();
     for line in old.lines() {
-        if replace && line_matches(line, &pattern) {
+        if replace && line_covers_host(line, &pattern) {
             let Some((hosts, rest)) = line.trim_start().split_once(char::is_whitespace) else {
                 continue;
             };
-            let kept: Vec<&str> = hosts
-                .split(',')
-                .filter(|h| !host_token_matches(h, &pattern))
-                .collect();
+            let mut kept: Vec<String> = Vec::new();
+            let mut wildcard = false;
+            for entry in hosts.split(',') {
+                if entry.starts_with('!') {
+                    kept.push(entry.to_owned());
+                } else if host_token_matches(entry, &pattern) {
+                    // Exact/hashed entry for this host: remove it (a shared line keeps the other hosts).
+                } else {
+                    if !entry.starts_with('|')
+                        && crate::sshconfig::glob(&entry.to_ascii_lowercase(), &pattern)
+                    {
+                        wildcard = true;
+                    }
+                    kept.push(entry.to_owned());
+                }
+            }
+            // A wildcard covering this host cannot be narrowed: exclude it for this host only, so other
+            // hosts keep matching while the old key is no longer trusted here.
+            if wildcard {
+                kept.push(format!("!{pattern}"));
+            }
             if !kept.is_empty() {
                 out.push_str(&format!("{} {rest}\n", kept.join(",")));
             }
@@ -2476,11 +2508,79 @@ fn host_key_order(
     ordered
 }
 
-async fn rsa_hash(h: &SshHandle, key: &PublicKey) -> Option<HashAlg> {
+async fn rsa_hash<H: client::Handler>(h: &client::Handle<H>, key: &PublicKey) -> Option<HashAlg> {
     if !key.algorithm().is_rsa() {
         return None;
     }
     h.best_supported_rsa_hash().await.ok().flatten().flatten()
+}
+
+/// Tries each agent identity in order; certificates use `authenticate_certificate_with`, plain keys
+/// `authenticate_publickey_with`. Returns the last auth result (a non-partial failure lets the caller try
+/// keyboard-interactive/password).
+async fn authenticate_agent<H, S>(
+    h: &mut client::Handle<H>,
+    user: &str,
+    agent: &mut S,
+    ids: Vec<AgentIdentity>,
+) -> Result<AuthResult, Stop>
+where
+    H: client::Handler,
+    S: russh::Signer,
+    S::Error: std::fmt::Display,
+{
+    let mut r = AuthResult::Failure {
+        remaining_methods: MethodSet::empty(),
+        partial_success: false,
+    };
+    for id in ids {
+        let (key, cert) = match id {
+            AgentIdentity::PublicKey { key, .. } => (key, None),
+            AgentIdentity::Certificate { certificate, .. } => (
+                PublicKey::new(certificate.public_key().clone(), ""),
+                Some(certificate),
+            ),
+        };
+        let hash = rsa_hash(h, &key).await;
+        // Agent signing may wait for user confirmation/a hardware key touch: timeout is AUTH_TIMEOUT.
+        let signed = match cert {
+            Some(cert) => {
+                tokio::time::timeout(
+                    AUTH_TIMEOUT,
+                    h.authenticate_certificate_with(user, cert, hash, agent),
+                )
+                .await
+            }
+            None => {
+                tokio::time::timeout(
+                    AUTH_TIMEOUT,
+                    h.authenticate_publickey_with(user, key, hash, agent),
+                )
+                .await
+            }
+        };
+        let signed = match signed {
+            Err(_) => return Err(Stop::from("err.ssh.timeout")),
+            Ok(Ok(next)) => next,
+            // If the connection dropped, show the real error instead of "agent rejected".
+            Ok(Err(e)) if h.is_closed() => {
+                return Err(Stop::Fail(crate::err!("err.ssh.authError", error = e)));
+            }
+            // A signing error on one key (e.g. confirmation denied) does not block the next key.
+            Ok(Err(_)) => continue,
+        };
+        r = signed;
+        if !matches!(
+            r,
+            AuthResult::Failure {
+                partial_success: false,
+                ..
+            }
+        ) {
+            break;
+        }
+    }
+    Ok(r)
 }
 
 /// The server's auth reply is awaited for at most CONNECT_TIMEOUT: an unresponsive server must not
@@ -2565,44 +2665,7 @@ async fn authenticate(
                 Ok(Ok(v)) => v,
             };
             let ids = ids?;
-            let mut r = AuthResult::Failure {
-                remaining_methods: MethodSet::empty(),
-                partial_success: false,
-            };
-            // shortcut: certificates in the agent are skipped; add authenticate_certificate_with if needed.
-            for id in ids {
-                let AgentIdentity::PublicKey { key, .. } = id else {
-                    continue;
-                };
-                let hash = rsa_hash(h, &key).await;
-                // Agent signing may wait for user confirmation/a hardware key touch: timeout is AUTH_TIMEOUT.
-                let signed = tokio::time::timeout(
-                    AUTH_TIMEOUT,
-                    h.authenticate_publickey_with(user, key, hash, &mut agent),
-                )
-                .await
-                .map_err(|_| Stop::from("err.ssh.timeout"))?;
-                match signed {
-                    Ok(next) => {
-                        r = next;
-                        if !matches!(
-                            r,
-                            AuthResult::Failure {
-                                partial_success: false,
-                                ..
-                            }
-                        ) {
-                            break;
-                        }
-                    }
-                    // If the connection dropped, show the real error instead of "agent rejected".
-                    Err(e) if h.is_closed() => {
-                        return Err(Stop::Fail(crate::err!("err.ssh.authError", error = e)));
-                    }
-                    // A signing error on one key (e.g. confirmation denied) does not block the next key.
-                    Err(_) => {}
-                }
-            }
+            let r = authenticate_agent(h, user, &mut agent, ids).await?;
             (None, r, "err.ssh.agentRejected")
         }
     };
@@ -4021,6 +4084,199 @@ mod tests {
             kh.vault = format!("@revoked *.example {revoked}").into();
             assert!(!kh.trusts_certificate("srv.example", 22, &cert));
         }
+    }
+
+    #[test]
+    fn known_hosts_wildcards_and_negation() {
+        let text = format!("*.example.com,!bad.example.com {K1}\n");
+        assert_eq!(stored_keys(&text, "a.example.com", 22).len(), 1);
+        assert!(stored_keys(&text, "bad.example.com", 22).is_empty());
+        assert!(stored_keys(&text, "example.com", 22).is_empty());
+        assert_eq!(
+            host_status("", &text, "a.example.com", 22, &key(K1)),
+            HostStatus::Trusted
+        );
+        assert_eq!(
+            host_status("", &text, "bad.example.com", 22, &key(K1)),
+            HostStatus::Unknown
+        );
+        let port = format!("[*.example.com]:2222 {K1}\n");
+        assert_eq!(stored_keys(&port, "A.EXAMPLE.COM", 2222).len(), 1);
+        // Replacing a single host keeps the wildcard for other hosts but excludes this host from it.
+        let out = add_known_host(&text, "a.example.com", 22, &key(K2), true).unwrap();
+        assert!(
+            out.starts_with(&format!(
+                "*.example.com,!bad.example.com,!a.example.com {K1}\n"
+            )),
+            "{out}"
+        );
+        assert_eq!(
+            host_status(&out, "", "a.example.com", 22, &key(K2)),
+            HostStatus::Trusted
+        );
+        assert_ne!(
+            host_status(&out, "", "a.example.com", 22, &key(K1)),
+            HostStatus::Trusted
+        );
+        assert_eq!(
+            host_status(&out, "", "b.example.com", 22, &key(K1)),
+            HostStatus::Trusted
+        );
+        assert_eq!(
+            host_status(&out, "", "bad.example.com", 22, &key(K1)),
+            HostStatus::Unknown
+        );
+
+        let out = add_known_host(&port, "a.example.com", 2222, &key(K2), true).unwrap();
+        assert!(
+            out.starts_with(&format!(
+                "[*.example.com]:2222,![a.example.com]:2222 {K1}\n"
+            )),
+            "{out}"
+        );
+        assert_eq!(
+            host_status(&out, "", "a.example.com", 2222, &key(K2)),
+            HostStatus::Trusted
+        );
+        assert_ne!(
+            host_status(&out, "", "a.example.com", 2222, &key(K1)),
+            HostStatus::Trusted
+        );
+        assert_eq!(
+            host_status(&out, "", "b.example.com", 2222, &key(K1)),
+            HostStatus::Trusted
+        );
+    }
+
+    #[tokio::test]
+    async fn agent_certificate_identity_authenticates() {
+        use russh::keys::Algorithm;
+        use russh::keys::signature::{SignatureEncoding as _, Signer as _};
+        use russh::keys::ssh_key::certificate::{Builder, CertType};
+
+        let mut rng = rand::rng();
+        let ca = PrivateKey::random(&mut rng, Algorithm::Ed25519).unwrap();
+        let key = PrivateKey::random(&mut rng, Algorithm::Ed25519).unwrap();
+        let mut builder = Builder::new(
+            vec![7; 32],
+            key.public_key().key_data().clone(),
+            0,
+            u64::MAX,
+        )
+        .unwrap();
+        builder.cert_type(CertType::User).unwrap();
+        builder.key_id("agent-cert").unwrap();
+        builder.valid_principal("tester").unwrap();
+        let cert = builder.sign(&ca).unwrap();
+
+        #[derive(Debug)]
+        struct SignErr;
+        impl From<russh::SendError> for SignErr {
+            fn from(_: russh::SendError) -> Self {
+                SignErr
+            }
+        }
+        impl std::fmt::Display for SignErr {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("sign failed")
+            }
+        }
+        struct TestSigner {
+            key: PrivateKey,
+            signed_cert: Arc<std::sync::atomic::AtomicBool>,
+        }
+        impl russh::Signer for TestSigner {
+            type Error = SignErr;
+            async fn auth_sign(
+                &mut self,
+                identity: &AgentIdentity,
+                _hash_alg: Option<HashAlg>,
+                to_sign: Vec<u8>,
+            ) -> Result<Vec<u8>, Self::Error> {
+                if !matches!(identity, AgentIdentity::Certificate { .. }) {
+                    return Err(SignErr);
+                }
+                self.signed_cert
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                let sig = self.key.try_sign(&to_sign).map_err(|_| SignErr)?;
+                // Like the agent client: the signed message with the length-prefixed signature appended.
+                let encoded = sig.to_bytes();
+                let mut out = to_sign;
+                out.extend_from_slice(&(encoded.len() as u32).to_be_bytes());
+                out.extend_from_slice(&encoded);
+                Ok(out)
+            }
+        }
+
+        struct Server;
+        impl russh::server::Handler for Server {
+            type Error = russh::Error;
+            async fn auth_publickey_offered(
+                &mut self,
+                _user: &str,
+                _offer: russh::server::PublicKeyOffer<'_>,
+            ) -> Result<russh::server::Auth, Self::Error> {
+                Ok(russh::server::Auth::Accept)
+            }
+            async fn auth_openssh_certificate(
+                &mut self,
+                _user: &str,
+                cert: &Certificate,
+            ) -> Result<russh::server::Auth, Self::Error> {
+                Ok(if cert.key_id() == "agent-cert" {
+                    russh::server::Auth::Accept
+                } else {
+                    russh::server::Auth::Reject {
+                        proceed_with_methods: None,
+                        partial_success: false,
+                    }
+                })
+            }
+        }
+
+        struct Client;
+        impl russh::client::Handler for Client {
+            type Error = russh::Error;
+            async fn check_server_key(
+                &mut self,
+                _key: &PublicKeyOrCertificate,
+            ) -> Result<bool, Self::Error> {
+                Ok(true)
+            }
+        }
+
+        let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+        let mut server_config = russh::server::Config::default();
+        server_config
+            .keys
+            .push(PrivateKey::random(&mut rng, Algorithm::Ed25519).unwrap());
+        server_config.inactivity_timeout = None;
+        server_config.auth_rejection_time = std::time::Duration::ZERO;
+        server_config.auth_rejection_time_initial = Some(std::time::Duration::ZERO);
+        let server = tokio::spawn(async move {
+            russh::server::run_stream(Arc::new(server_config), server_io, Server).await
+        });
+        let mut handle =
+            client::connect_stream(Arc::new(client::Config::default()), client_io, Client)
+                .await
+                .unwrap();
+        let signed_cert = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut signer = TestSigner {
+            key,
+            signed_cert: signed_cert.clone(),
+        };
+        let ids = vec![AgentIdentity::Certificate {
+            certificate: cert,
+            comment: String::new(),
+        }];
+        let r = match authenticate_agent(&mut handle, "tester", &mut signer, ids).await {
+            Ok(r) => r,
+            Err(Stop::Fail(e)) => panic!("agent certificate authentication failed: {e}"),
+            Err(Stop::Result(_)) => panic!("agent certificate authentication returned a result"),
+        };
+        assert!(matches!(r, AuthResult::Success), "{r:?}");
+        assert!(signed_cert.load(std::sync::atomic::Ordering::SeqCst));
+        server.abort();
     }
 
     #[test]

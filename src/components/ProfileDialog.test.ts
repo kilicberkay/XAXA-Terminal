@@ -4,6 +4,8 @@ import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile } from "../lib/api";
 import { app } from "../lib/app.svelte";
+import { loadLocale, t } from "../lib/i18n.svelte";
+import { settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import { flushClipboard, TOTP_CLEAR_MS } from "../lib/clipboard.svelte";
 import ProfileDialog from "./ProfileDialog.svelte";
@@ -1525,8 +1527,8 @@ describe("ProfileDialog — RDP settings & .rdp import/export", () => {
     const macInput = field("Wake-on-LAN MAC");
 
     // Out-of-range dimensions & invalid MAC block save with inline errors
-    await fireEvent.input(wInput, { target: { value: "320" } });
-    await fireEvent.input(hInput, { target: { value: "4000" } });
+    await fireEvent.input(wInput, { target: { value: "199" } });
+    await fireEvent.input(hInput, { target: { value: "8193" } });
     await fireEvent.input(macInput, { target: { value: "not-a-mac" } });
     await submit();
 
@@ -1534,22 +1536,70 @@ describe("ProfileDialog — RDP settings & .rdp import/export", () => {
     expect(wInput.getAttribute("aria-invalid")).toBe("true");
     expect(hInput.getAttribute("aria-invalid")).toBe("true");
     expect(macInput.getAttribute("aria-invalid")).toBe("true");
-    expect(document.getElementById("pf-rdp-w-err")?.textContent).toContain("640–3840");
-    expect(document.getElementById("pf-rdp-h-err")?.textContent).toContain("480–2160");
-    expect(document.getElementById("pf-wol-mac-err")).toBeTruthy();
+    expect(document.getElementById("pf-rdp-w-err")?.textContent).toContain("200");
+    expect(document.getElementById("pf-rdp-w-err")?.textContent).toContain("8192");
+    expect(document.getElementById("pf-rdp-h-err")?.textContent).toContain("200");
+    expect(document.getElementById("pf-rdp-h-err")?.textContent).toContain("8192");
+    expect(document.getElementById("pf-wol-mac-err")?.textContent).toBe(t("profile.wolMacInvalid"));
 
-    // Fixing dimensions and using 12-hex MAC allows saving
-    await fireEvent.input(wInput, { target: { value: "1280" } });
-    await fireEvent.input(hInput, { target: { value: "800" } });
+    // The opposite bounds are rejected too (8193 wide / 199 high)
+    await fireEvent.input(wInput, { target: { value: "8193" } });
+    await fireEvent.input(hInput, { target: { value: "199" } });
+    expect(wInput.getAttribute("aria-invalid")).toBe("true");
+    expect(hInput.getAttribute("aria-invalid")).toBe("true");
+
+    // Inclusive 200..8192 bounds are accepted; no error is shown
+    await fireEvent.input(wInput, { target: { value: "8192" } });
+    await fireEvent.input(hInput, { target: { value: "200" } });
+    expect(wInput.getAttribute("aria-invalid")).toBe("false");
+    expect(hInput.getAttribute("aria-invalid")).toBe("false");
+    expect(document.getElementById("pf-rdp-w-err")).toBeNull();
+    expect(document.getElementById("pf-rdp-h-err")).toBeNull();
+
+    // Lower width / upper height bounds are accepted, and a valid 12-hex MAC saves
+    await fireEvent.input(wInput, { target: { value: "200" } });
+    await fireEvent.input(hInput, { target: { value: "8192" } });
     await fireEvent.input(macInput, { target: { value: "aabbccddeeff" } });
     await submit();
 
     expect(api.called("profile_save")).toBe(true);
     expect(api.argsOf("profile_save")[0].profile).toMatchObject({
-      rdpWidth: 1280,
-      rdpHeight: 800,
+      rdpWidth: 200,
+      rdpHeight: 8192,
       wolMac: "aabbccddeeff",
     });
+  });
+
+  it("localizes custom resolution width/height and MAC validation messages", async () => {
+    const prev = settings.language;
+    settings.language = "tr";
+    await loadLocale("tr");
+    try {
+      render(ProfileDialog, { profile: null, onclose: vi.fn() });
+      await fireEvent.change(screen.getByLabelText(t("profile.protocol")), { target: { value: "rdp" } });
+      await type(t("profile.name"), "WinVal");
+      await type(t("profile.host"), "10.0.0.9");
+      await fireEvent.change(screen.getByLabelText(t("profile.rdpResolution")), { target: { value: "custom" } });
+
+      const wInput = document.getElementById("pf-rdp-w") as HTMLInputElement;
+      const hInput = document.getElementById("pf-rdp-h") as HTMLInputElement;
+      expect(screen.getByLabelText(t("desktop.width"))).toBe(wInput);
+      expect(screen.getByLabelText(t("desktop.height"))).toBe(hInput);
+
+      await fireEvent.input(wInput, { target: { value: "199" } });
+      await fireEvent.input(hInput, { target: { value: "8193" } });
+      await fireEvent.input(field(t("profile.wolMac")), { target: { value: "not-a-mac" } });
+      await fireEvent.click(btn(t("common.save")));
+      await flush();
+
+      expect(document.getElementById("pf-rdp-w-err")?.textContent).toBe(t("profile.rdpWidthRange"));
+      expect(document.getElementById("pf-rdp-h-err")?.textContent).toBe(t("profile.rdpHeightRange"));
+      expect(document.getElementById("pf-wol-mac-err")?.textContent).toBe(t("profile.wolMacInvalid"));
+      expect(document.body.textContent).not.toContain("(W)");
+      expect(document.body.textContent).not.toContain("(H)");
+    } finally {
+      settings.language = prev;
+    }
   });
 
   it("saves RD Gateway, device redirection and session options and disables them on IronRDP", async () => {

@@ -19,12 +19,20 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SELF = fileURLToPath(import.meta.url);
+const isMain = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(SELF);
+  } catch {
+    return false;
+  }
+})();
 const ALL_SCENARIOS = ["local", "ssh", "sftp", "vnc", "rdp"];
 const PASSWORD = "soak-password-2026";
 const HZ = 100; // getconf CLK_TCK on Linux
 
 // ---- D-Bus isolation: run in our own session bus (single-instance lock is D-Bus based) ----
-if (!process.env.XAXA_SOAK_DBUS && !process.argv.includes("--help") && !process.argv.includes("-h")) {
+if (isMain && !process.env.XAXA_SOAK_DBUS && !process.argv.includes("--help") && !process.argv.includes("-h")) {
   const child = spawn("dbus-run-session", ["--", process.execPath, SELF, ...process.argv.slice(2)], {
     stdio: ["inherit", "pipe", "pipe"],
     env: { ...process.env, XAXA_SOAK_DBUS: "1" },
@@ -56,9 +64,11 @@ function usage() {
   --require-all                Fail when a selected scenario's env vars are missing
   --max-growth-mb <n>          Max last-round vs first-round closed total USS growth (default: 96)
   --max-retention-mb <n>       Max last-round closed total USS above baseline (default: 256)
+  --max-app-retention-mb <n>   Max last-round closed app (Rust) USS above baseline (default: 64)
   --max-global-retention-mb <n> Max final closed total USS above the initial baseline across all scenarios (default: 384)
   --max-growth-mb-<scenario>   Per-scenario override (e.g. --max-growth-mb-rdp 32)
   --max-retention-mb-<scen>    Per-scenario override
+  --max-app-retention-mb-<scen> Per-scenario app retention override
   --local-lines <n>            seq lines for the local scenario (default: 1000000)
   --ssh-lines <n>              seq lines for the SSH scenario (default: 1000000)
   --sftp-size-mb <n>           Upload size for the SFTP scenario (default: 32)
@@ -74,7 +84,7 @@ XAXA_E2E_* env vars from the protocol lab select SSH/SFTP/VNC/RDP. Without --req
 missing env skips that scenario cleanly.`);
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const opts = {
     app: "src-tauri/target/release/xaxa-terminal",
     out: path.join(os.tmpdir(), "xaxa-soak-report.json"),
@@ -89,11 +99,16 @@ function parseArgs(argv) {
     // per-cycle leak (5 cycles) while tolerating one delayed collection.
     maxGrowthMb: 96,
     maxRetentionMb: 256,
+    // The Rust app process is not subject to WebKit's delayed GC. A FreeRDP/frame-buffer arena kept after
+    // close measured ~134 MiB (v0.9.33 fix: malloc_trim); the 256 MiB total-USS limit alone missed that,
+    // while post-fix app retention stays at 0-6 MiB. Gate the app process separately.
+    maxAppRetentionMb: 64,
     // Five scenarios in one run accumulate WebKit lazy chunks and delayed GC (~286 MiB measured on 24.04);
     // 384 leaves headroom while per-round growth and per-scenario retention stay strict.
     maxGlobalRetentionMb: 384,
     growthByScenario: {},
     retentionByScenario: {},
+    appRetentionByScenario: {},
     localLines: 1_000_000,
     sshLines: 1_000_000,
     sftpSizeMb: 32,
@@ -138,6 +153,7 @@ function parseArgs(argv) {
     }
     const growthSc = name.startsWith("max-growth-mb-") ? name.slice("max-growth-mb-".length) : null;
     const retentionSc = name.startsWith("max-retention-mb-") ? name.slice("max-retention-mb-".length) : null;
+    const appRetentionSc = name.startsWith("max-app-retention-mb-") ? name.slice("max-app-retention-mb-".length) : null;
     if (growthSc) {
       if (!ALL_SCENARIOS.includes(growthSc)) throw new Error(`Unknown scenario in --${name}`);
       opts.growthByScenario[growthSc] = num(name, value, { min: 0 });
@@ -148,6 +164,11 @@ function parseArgs(argv) {
       opts.retentionByScenario[retentionSc] = num(name, value, { min: 0 });
       continue;
     }
+    if (appRetentionSc) {
+      if (!ALL_SCENARIOS.includes(appRetentionSc)) throw new Error(`Unknown scenario in --${name}`);
+      opts.appRetentionByScenario[appRetentionSc] = num(name, value, { min: 0 });
+      continue;
+    }
     switch (name) {
       case "app": opts.app = value; break;
       case "out": opts.out = value; break;
@@ -155,6 +176,7 @@ function parseArgs(argv) {
       case "scenarios": opts.scenarios = value; break;
       case "max-growth-mb": opts.maxGrowthMb = num(name, value, { min: 0 }); break;
       case "max-retention-mb": opts.maxRetentionMb = num(name, value, { min: 0 }); break;
+      case "max-app-retention-mb": opts.maxAppRetentionMb = num(name, value, { min: 0 }); break;
       case "max-global-retention-mb": opts.maxGlobalRetentionMb = num(name, value, { min: 0 }); break;
       case "local-lines": opts.localLines = num(name, value, { int: true, min: 1 }); break;
       case "ssh-lines": opts.sshLines = num(name, value, { int: true, min: 1 }); break;
@@ -188,19 +210,21 @@ function parseArgs(argv) {
 }
 
 let CFG;
-try {
-  CFG = parseArgs(process.argv.slice(2));
-} catch (e) {
-  console.error(`[soak] ${e.message}`);
-  process.exit(2);
-}
-if (CFG.help) {
-  usage();
-  process.exit(0);
-}
-if (process.env.XAXA_SOAK_DBUS === "1" && !process.env.DBUS_SESSION_BUS_ADDRESS) {
-  console.error("[soak] XAXA_SOAK_DBUS=1 requires DBUS_SESSION_BUS_ADDRESS (run under dbus-run-session)");
-  process.exit(2);
+if (isMain) {
+  try {
+    CFG = parseArgs(process.argv.slice(2));
+  } catch (e) {
+    console.error(`[soak] ${e.message}`);
+    process.exit(2);
+  }
+  if (CFG.help) {
+    usage();
+    process.exit(0);
+  }
+  if (process.env.XAXA_SOAK_DBUS === "1" && !process.env.DBUS_SESSION_BUS_ADDRESS) {
+    console.error("[soak] XAXA_SOAK_DBUS=1 requires DBUS_SESSION_BUS_ADDRESS (run under dbus-run-session)");
+    process.exit(2);
+  }
 }
 
 // ---------- /proc sampling ----------
@@ -402,8 +426,8 @@ const mib = (kb) => kb / 1024;
 let h = null;
 let By, Key, button, click, field, label, text, type, visible, waitFor;
 let typeInTerminal, searchTerminal;
-let APP = CFG.app;
-let OUT = CFG.out;
+let APP = CFG?.app;
+let OUT = CFG?.out;
 let xvfbProc = null;
 let driver = null;
 let rootPid = null;
@@ -442,6 +466,7 @@ function thresholdsFor(id) {
   return {
     maxGrowthMb: CFG.growthByScenario[id] ?? CFG.maxGrowthMb,
     maxRetentionMb: CFG.retentionByScenario[id] ?? CFG.maxRetentionMb,
+    maxAppRetentionMb: CFG.appRetentionByScenario[id] ?? CFG.maxAppRetentionMb,
   };
 }
 
@@ -513,7 +538,12 @@ function initReport() {
       display: process.env.DISPLAY ?? null,
     },
     thresholds: {
-      default: { maxGrowthMb: CFG.maxGrowthMb, maxRetentionMb: CFG.maxRetentionMb, maxGlobalRetentionMb: CFG.maxGlobalRetentionMb },
+      default: {
+        maxGrowthMb: CFG.maxGrowthMb,
+        maxRetentionMb: CFG.maxRetentionMb,
+        maxAppRetentionMb: CFG.maxAppRetentionMb,
+        maxGlobalRetentionMb: CFG.maxGlobalRetentionMb,
+      },
       byScenario: Object.fromEntries(CFG.selected.map((id) => [id, thresholdsFor(id)])),
     },
     baseline: null,
@@ -594,14 +624,14 @@ async function createProfile({ name, protocol = "ssh", host, port, username, vnc
   if (protocol !== "vnc") await type(driver, field("Username"), username);
   if (protocol === "vnc" && vncTls) {
     // Require TLS (VeNCrypt X.509) checkbox lives in the desktop settings <details>
-    await driver.executeScript(`
-      const checkboxes = [...document.querySelectorAll('#profile-form input[type="checkbox"]')];
+    const tlsChecked = await driver.executeScript(`
       const label = [...document.querySelectorAll('#profile-form label')].find(l => /Require TLS/i.test(l.textContent || ''));
-      if (label) {
-        const cb = label.querySelector('input[type="checkbox"]');
-        if (cb && !cb.checked) cb.click();
-      }
+      const cb = label?.querySelector('input[type="checkbox"]');
+      if (!cb) return false;
+      if (!cb.checked) cb.click();
+      return cb.checked;
     `);
+    if (!tlsChecked) throw new Error("--vnc-tls: Require TLS checkbox not found or could not be checked");
     await sleep(100);
   }
   await click(driver, By.css('#profile-form [type="submit"], button[form="profile-form"]'));
@@ -978,13 +1008,24 @@ async function runDesktopRound(roundNo, profileName, protocol, password, entry) 
     const openAt = Date.now();
     // Disconnect explicitly (clean session close), then close the tab. A missing/broken Disconnect control fails.
     let disconnectedAt = Date.now();
+    let disconnectError = null;
     try {
       const disconnectEl = await visible(driver, label("Disconnect"), { timeout: 5000 });
       await clickElement(disconnectEl, "desktop disconnect");
       await waitFor(async () => !(await uiState()).desktopCanvas, { timeout: 15_000, message: "desktop disconnected" });
+    } catch (e) {
+      disconnectError = e;
+      throw e;
     } finally {
       disconnectedAt = Date.now();
-      await closeAllTabs().catch((e) => log(`round ${roundNo} ${protocol}: tab cleanup failed: ${e.message}`));
+      if (disconnectError) {
+        // Best effort on the failure path; the scenario still fails with the original disconnect error.
+        await closeAllTabs().catch((e) => log(`round ${roundNo} ${protocol}: tab cleanup failed: ${e.message}`));
+      } else {
+        // A tab that stays open means the desktop session is still alive; fail the round instead of
+        // recording a "closed" sample that still contains it.
+        await closeAllTabs();
+      }
     }
     await sleep(CFG.closeWaitMs);
     const closedSettled = await settle(`round ${roundNo} closed`, { quietPct: 3 });
@@ -1006,7 +1047,7 @@ async function runDesktopRound(roundNo, profileName, protocol, password, entry) 
   }
 }
 
-function finalizeScenario(entry) {
+export function finalizeScenario(entry) {
   if (!entry.rounds.length) {
     entry.pass = false;
     if (entry.status !== "failed") entry.status = "failed";
@@ -1027,6 +1068,14 @@ function finalizeScenario(entry) {
   const leftoverShells = last.byKind.shell?.n ?? 0;
   const THREAD_TOLERANCE = 8;
   const FD_TOLERANCE = 8;
+  // Resource retention against the scenario baseline, not just last-vs-first growth: a session that
+  // leaks threads/fds/private memory once (first closed already holds it) has zero growth between rounds.
+  const appBase = base.byKind.app;
+  const appLast = last.byKind.app;
+  const appRetentionKb = (appLast?.ussKb ?? 0) - (appBase?.ussKb ?? 0);
+  const appThreadRetention = (appLast?.threads ?? 0) - (appBase?.threads ?? 0);
+  const appFdRetention = (appLast?.fds ?? 0) - (appBase?.fds ?? 0);
+  const maxAppRetentionKb = Math.round((entry.thresholds.maxAppRetentionMb ?? CFG?.maxAppRetentionMb ?? 64) * 1024);
   entry.checks = [
     {
       name: "accumulation",
@@ -1049,6 +1098,16 @@ function finalizeScenario(entry) {
       pass: retentionKb <= maxRetentionKb,
     },
     {
+      name: "app-retention",
+      metric: "app-uss",
+      description: "last round closed app (Rust) USS - baseline app USS",
+      actualKb: appRetentionKb,
+      limitKb: maxAppRetentionKb,
+      actualMiB: mib(appRetentionKb),
+      limitMiB: maxAppRetentionKb / 1024,
+      pass: appRetentionKb <= maxAppRetentionKb,
+    },
+    {
       name: "thread-accumulation",
       metric: "threads",
       description: "last round closed threads - first round closed threads",
@@ -1063,6 +1122,22 @@ function finalizeScenario(entry) {
       actual: fdDelta,
       limit: FD_TOLERANCE,
       pass: fdDelta <= FD_TOLERANCE,
+    },
+    {
+      name: "app-thread-retention",
+      metric: "app-threads",
+      description: "last round closed app threads - baseline app threads",
+      actual: appThreadRetention,
+      limit: THREAD_TOLERANCE,
+      pass: appThreadRetention <= THREAD_TOLERANCE,
+    },
+    {
+      name: "app-fd-retention",
+      metric: "app-fds",
+      description: "last round closed app fds - baseline app fds",
+      actual: appFdRetention,
+      limit: FD_TOLERANCE,
+      pass: appFdRetention <= FD_TOLERANCE,
     },
     {
       name: "leftover-shells",
@@ -1451,32 +1526,34 @@ async function cleanup() {
   try { if (h?.home) rmSync(h.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch {}
 }
 
-try {
-  await main();
-  exitCode = report.overall.pass ? 0 : 1;
-} catch (e) {
-  log("FATAL", e);
-  if (report) {
-    report.error = String(e?.stack ?? e);
-    report.overall.error = String(e?.message ?? e);
-    report.overall.pass = false;
-    if (!report.overall.failedScenarios?.length) {
-      report.overall.failedScenarios = CFG.selected.filter((id) => report.scenarios[id]?.status === "failed" || report.scenarios[id]?.status === "pending");
+if (isMain) {
+  try {
+    await main();
+    exitCode = report.overall.pass ? 0 : 1;
+  } catch (e) {
+    log("FATAL", e);
+    if (report) {
+      report.error = String(e?.stack ?? e);
+      report.overall.error = String(e?.message ?? e);
+      report.overall.pass = false;
+      if (!report.overall.failedScenarios?.length) {
+        report.overall.failedScenarios = CFG.selected.filter((id) => report.scenarios[id]?.status === "failed" || report.scenarios[id]?.status === "pending");
+      }
     }
-  }
-  exitCode = 1;
-} finally {
-  if (report) {
-    report.finishedAt ??= new Date().toISOString();
-    try {
-      mkdirSync(path.dirname(OUT), { recursive: true });
-      writeFileSync(OUT, JSON.stringify(report, null, 1));
-      log("report written:", OUT);
-      try { printSummary(report); } catch (pe) { log("summary error", pe.message); }
-    } catch (we) {
-      log("could not write report:", we.message);
+    exitCode = 1;
+  } finally {
+    if (report) {
+      report.finishedAt ??= new Date().toISOString();
+      try {
+        mkdirSync(path.dirname(OUT), { recursive: true });
+        writeFileSync(OUT, JSON.stringify(report, null, 1));
+        log("report written:", OUT);
+        try { printSummary(report); } catch (pe) { log("summary error", pe.message); }
+      } catch (we) {
+        log("could not write report:", we.message);
+      }
     }
+    await cleanup();
   }
-  await cleanup();
+  process.exit(exitCode);
 }
-process.exit(exitCode);

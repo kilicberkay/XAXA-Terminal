@@ -1,14 +1,13 @@
 # Known Limitations
 
-This list documents real architectural boundaries and platform constraints verified directly in the v0.9.33 source code.
+This list documents real architectural boundaries and platform constraints verified directly in the v0.9.34 source code.
 
 ## Protocols & Remote Desktop
 
 - **Windows embedded RDP (`IronRDP` only)**: The runtime `libfreerdp3` C bridge (`rdp_freerdp.rs`) is compiled for Linux and macOS only. On Windows, embedded RDP tabs use pure-Rust `IronRDP`, which does not yet support GPU H.264/AVC444 video, RD Gateway, shared folders, microphone, printer/smartcard redirection, start programs, legacy TLS 1.0/1.1, or Suppress Output PDU for hidden tabs. Use the built-in external FreeRDP 3 launcher when those features are needed on Windows.
 - **RDP keyboard layout detection**: RDP scancode layout is inferred from the UI/system locale (`rdpScancodes.ts`) rather than queried directly from the OS keyboard layout API.
 - **RDP video recording**: Requires external `ffmpeg` installed on `PATH`.
-- **S3 & WebDAV file managers**: Support single-file transfers only (no recursive folder upload/download), no pause/resume, no binary preview (`readBytes`), no remote find/archive/chmod. External-edit save on FTP and S3 is non-atomic (read-then-write), unlike SFTP and WebDAV ETag-guarded saves.
-- **SSH agent certificates**: OpenSSH user certificates held inside an `ssh-agent` are currently skipped; file-based user certificates are supported (`ssh.rs`).
+- **S3 & WebDAV file managers**: Support single-file transfers only (recursive folder copy is available through mirror preview), no pause/resume, no remote find/archive/chmod. External-edit save on FTP and S3 is non-atomic (read-then-write), unlike SFTP and WebDAV ETag-guarded saves.
 - **TOTP parameters**: Built-in TOTP autofill supports standard RFC 6238 `SHA-1` / `6 digits` / `30 s` secrets only (`totp.rs`).
 - **Protocols not implemented**: No native Docker/Podman socket client (only read-only `docker ps`/`podman ps` over SSH in Server Stats), no Kubernetes client, no Mosh, no SMB/CIFS, and no database clients.
 

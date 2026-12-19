@@ -136,14 +136,25 @@ impl Flow {
 
     /// Async `wait_blocking`, for the SSH sender task.
     pub async fn wait(&self) {
-        let deadline = tokio::time::Instant::now() + FLOW_STALL;
+        let mut prev = *self.unacked.lock().unwrap();
+        if !self.over(prev) {
+            return;
+        }
+        let mut deadline = tokio::time::Instant::now() + FLOW_STALL;
         loop {
             // Created before the check: an ack in between still wakes it (notify_waiters wakes created futures).
             let acked = self.notify.notified();
-            if !self.over(*self.unacked.lock().unwrap()) {
+            let unacked = *self.unacked.lock().unwrap();
+            if !self.over(unacked) {
                 return;
             }
+            // Only a quiet period counts as a lost ack; progress keeps waiting for the rest.
+            if unacked < prev {
+                deadline = tokio::time::Instant::now() + FLOW_STALL;
+            }
+            prev = unacked;
             if tokio::time::timeout_at(deadline, acked).await.is_err() {
+                // Acks were lost: start counting afresh.
                 *self.unacked.lock().unwrap() = 0;
                 return;
             }
@@ -152,9 +163,15 @@ impl Flow {
 
     /// For thread readers (local PTY).
     pub fn wait_blocking(&self) {
-        let deadline = Instant::now() + FLOW_STALL;
         let mut u = self.unacked.lock().unwrap();
+        let mut prev = *u;
+        let mut deadline = Instant::now() + FLOW_STALL;
         while self.over(*u) {
+            // Only a quiet period counts as a lost ack; progress keeps waiting for the rest.
+            if *u < prev {
+                deadline = Instant::now() + FLOW_STALL;
+            }
+            prev = *u;
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 // Acks were lost: start counting afresh, otherwise every later chunk would wait the full stall again.
@@ -644,6 +661,46 @@ mod tests {
         let t = tokio::time::Instant::now();
         flow.wait().await;
         assert_eq!(t.elapsed(), Duration::from_millis(10));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn async_flow_wait_resets_stall_while_acks_progress() {
+        let flow = Arc::new(Flow::default());
+        flow.sent(FLOW_HIGH + 100);
+        let f = flow.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+            f.ack_from(0, 30);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            f.ack_from(0, 30);
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+            f.ack_from(0, 50);
+        });
+        let t = tokio::time::Instant::now();
+        flow.wait().await;
+        assert_eq!(t.elapsed(), Duration::from_millis(2500));
+        assert_eq!(*flow.unacked.lock().unwrap(), FLOW_HIGH - 10);
+    }
+
+    #[test]
+    fn blocking_flow_wait_resets_stall_while_acks_progress() {
+        let flow = Arc::new(Flow::default());
+        flow.sent(FLOW_HIGH + 100);
+        let f = flow.clone();
+        let acker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1100));
+            f.ack_from(0, 30);
+            std::thread::sleep(Duration::from_millis(600));
+            f.ack_from(0, 30);
+            std::thread::sleep(Duration::from_millis(900));
+            f.ack_from(0, 50);
+        });
+        let t = Instant::now();
+        flow.wait_blocking();
+        let waited = t.elapsed();
+        acker.join().unwrap();
+        assert!(waited >= Duration::from_millis(2400), "{waited:?}");
+        assert_eq!(*flow.unacked.lock().unwrap(), FLOW_HIGH - 10);
     }
 
     #[test]

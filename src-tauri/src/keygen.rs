@@ -130,6 +130,17 @@ fn ensure_ssh_dir(dir: &Path) -> CmdResult<()> {
 }
 
 fn write_new_file(path: &Path, content: &[u8], unix_mode: u32) -> CmdResult<()> {
+    write_created_file(path, unix_mode, |file| {
+        file.write_all(content).and_then(|_| file.sync_all())
+    })
+}
+
+/// Creates `path` exclusively and writes through `write`; a failed write removes the partial file it created.
+fn write_created_file(
+    path: &Path,
+    unix_mode: u32,
+    write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> CmdResult<()> {
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -143,9 +154,13 @@ fn write_new_file(path: &Path, content: &[u8], unix_mode: u32) -> CmdResult<()> 
     let mut file = opts
         .open(path)
         .map_err(|e| crate::err!("err.fs.error", error = e))?;
-    file.write_all(content)
-        .and_then(|_| file.sync_all())
-        .map_err(|e| crate::err!("err.fs.error", error = e))
+    let result = write(&mut file);
+    drop(file);
+    if let Err(e) = result {
+        let _ = fs::remove_file(path);
+        return Err(crate::err!("err.fs.error", error = e));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -432,6 +447,32 @@ mod tests {
             "key\0null",
         ] {
             assert!(!valid_key_name(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn write_new_file_removes_partial_file_on_write_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("partial");
+        let err = write_created_file(&path, 0o600, |file| {
+            file.write_all(b"partial")?;
+            Err(std::io::Error::other("injected"))
+        })
+        .unwrap_err();
+        assert!(err.starts_with("err.fs.error"), "{err}");
+        assert!(!path.exists(), "partial file left behind");
+
+        // A successful write keeps the file (and its mode on Unix).
+        let ok = dir.path().join("key");
+        write_new_file(&ok, b"secret", 0o600).unwrap();
+        assert_eq!(fs::read(&ok).unwrap(), b"secret");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&ok).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
         }
     }
 

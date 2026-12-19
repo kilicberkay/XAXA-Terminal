@@ -483,6 +483,20 @@ describe("ServerStats", () => {
     expect(esc.defaultPrevented).toBe(false);
   });
 
+  it("Esc during IME composition leaves the details popover open", async () => {
+    mockApi({ ssh_stats: () => sample() });
+    render(ServerStats, { connId: "c1", active: true });
+    await step();
+    await fireEvent.click(group()!);
+    expect(screen.getByRole("region", { name: "Server details" })).toBeTruthy();
+    const ime = new KeyboardEvent("keydown", { key: "Escape", isComposing: true, cancelable: true, bubbles: true });
+    window.dispatchEvent(ime);
+    expect(ime.defaultPrevented).toBe(false);
+    expect(screen.getByRole("region", { name: "Server details" })).toBeTruthy();
+    await fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Server details" })).toBeNull();
+  });
+
   it("lists listening TCP ports and starts a local -L tunnel on click (handles errors without marking forwarded)", async () => {
     let fail = false;
     const m = mockApi({

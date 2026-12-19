@@ -55,7 +55,7 @@ const CAPABILITIES: Record<FileProtocol, FileProtocolCapabilities> = {
     canServerCopy: false,
     canFolderTransfer: false,
     canExternalEdit: true,
-    canReadBytes: false,
+    canReadBytes: true,
     hasOwner: false,
   },
   webdav: {
@@ -68,7 +68,7 @@ const CAPABILITIES: Record<FileProtocol, FileProtocolCapabilities> = {
     canServerCopy: false,
     canFolderTransfer: false,
     canExternalEdit: true,
-    canReadBytes: false,
+    canReadBytes: true,
     hasOwner: false,
   },
 };
@@ -116,6 +116,7 @@ export function remoteFs(protocol: FileProtocol, connId: string): RemoteFsAdapte
       rename: (from, to, isDir) => api.s3Rename(connId, from, to, isDir),
       readText: (path) => api.s3ReadText(connId, path),
       writeText: (path, content) => api.s3WriteText(connId, path, content),
+      readBytes: (path) => api.s3ReadBytes(connId, path),
     };
   }
   if (protocol === "webdav") {
@@ -135,6 +136,8 @@ export function remoteFs(protocol: FileProtocol, connId: string): RemoteFsAdapte
         lastRead = { path, content, etag };
         return content;
       },
+      // Binary preview does not touch lastRead: it holds the text baseline's ETag
+      readBytes: (path) => api.webdavReadBytes(connId, path),
       async writeText(path, content, expectedBaseline) {
         let expected: string | undefined;
         if (expectedBaseline === undefined) {

@@ -9,6 +9,9 @@ mkdir -p "$dir"; cd "$dir"
 for n in $sizes; do
   [ -f "rand-${n}M.bin" ] || head -c "$((n * 1048576))" /dev/urandom >"rand-${n}M.bin"
   [ -f "zero-${n}M.bin" ] || head -c "$((n * 1048576))" /dev/zero >"zero-${n}M.bin"
+  # bench_sftp_transfer generates cases named rand-<N>M (no .bin) and rand-1G for 1024 MiB.
+  if [ "$n" = 1024 ]; then canon=rand-1G; else canon="rand-${n}M"; fi
+  [ -e "$canon" ] || ln "rand-${n}M.bin" "$canon"
 done
 small() { # <dir> <count>
   [ -d "$1" ] && return; mkdir -p "$1"

@@ -26,12 +26,21 @@ const REQUIRED_LAZY_CHUNKS: readonly [label: string, pattern: RegExp][] = [
 
 const eagerSources = import.meta.glob<string>(
   [
+    "../main.ts",
     "../App.svelte",
-    "../components/TerminalTab.svelte",
     "./**/*.ts",
     "./**/*.svelte",
+    "../components/**/*.ts",
+    "../components/**/*.svelte",
     "!./**/*.test.ts",
     "!./**/*.spec.ts",
+    "!../**/*.test.ts",
+    "!../**/*.spec.ts",
+    // The four heavy views are lazy themselves; their internal imports are not part of the eager graph.
+    "!../components/FileManager.svelte",
+    "!../components/DesktopTab.svelte",
+    "!../components/ProfileDialog.svelte",
+    "!../components/SettingsDialog.svelte",
   ],
   { eager: true, query: "?raw", import: "default" },
 );
@@ -59,9 +68,10 @@ function findStaticHeavyImports(source: string, heavyModules: readonly string[])
 
   for (const mod of heavyModules) {
     const escaped = mod.replace(/\./g, "\\.");
-    // Matches static `import ... from ".../Mod.svelte"`, `import ".../Mod.svelte"`, and `export ... from ".../Mod.svelte"`.
+    // Matches static `import ... from ".../Mod.svelte"` (including multi-line import/export clauses),
+    // side-effect `import "../Mod.svelte"`, and `export ... from "../Mod.svelte"`.
     const stmtRe = new RegExp(
-      `(?:^|[;\\n])\\s*(import|export)\\s+(?!type\\b)([^;\\n]*?\\bfrom\\s+)?["'](?:[^"'\\n]*/)?${escaped}["']`,
+      `(?:^|[;\\n])\\s*(import|export)\\s+(?!type\\b)([^;'"]*?\\bfrom\\s+)?["'](?:[^"'\\n]*/)?${escaped}["']`,
       "g",
     );
     for (const match of clean.matchAll(stmtRe)) {
@@ -106,12 +116,23 @@ describe("Static lazy-loading boundary guard", () => {
       export { default as Desktop } from "./components/DesktopTab.svelte";
     `;
     expect(findStaticHeavyImports(bad, LAZY_HEAVY_MODULES)).toHaveLength(3);
+
+    const multiline = `
+      import {
+        default as FileManager,
+      } from "./components/FileManager.svelte";
+      export {
+        default as Settings
+      } from "./components/SettingsDialog.svelte";
+    `;
+    expect(findStaticHeavyImports(multiline, LAZY_HEAVY_MODULES)).toHaveLength(2);
   });
 
   it("eager startup graph never statically value-imports heavy lazy components", () => {
     const files = Object.keys(eagerSources);
     expect(files).toContain("../App.svelte");
     expect(files).toContain("../components/TerminalTab.svelte");
+    expect(files).toContain("../components/Sidebar.svelte");
     expect(files).toContain("./app.svelte.ts");
 
     const allViolations: string[] = [];

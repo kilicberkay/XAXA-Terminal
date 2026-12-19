@@ -44,9 +44,40 @@ fn insert(d: &mut Payload, profile_id: &str, secret: &str) -> CmdResult<()> {
 
 pub fn clear(profile_id: &str) -> CmdResult<()> {
     vault::update(|d| {
-        d.secrets.remove(profile_id);
+        clear_secret(d, profile_id);
         Ok(())
     })
+}
+
+/// Mirrors `insert`: a profile that logs in with an identity clears the identity's password (shared by its
+/// profiles) and the copies in every profile that resolves to it; otherwise it clears the profile's own.
+fn clear_secret(d: &mut Payload, profile_id: &str) {
+    let identity_id = d
+        .profiles
+        .iter()
+        .find(|p| p.id == profile_id)
+        .and_then(|p| crate::profiles::identity_of(d, p).map(|i| i.id.clone()));
+    let Some(identity_id) = identity_id else {
+        d.secrets.remove(profile_id);
+        return;
+    };
+    if d.identity_secrets.remove(&identity_id).is_none() {
+        // The identity has no shared password: profile passwords are independent, so only clear this profile's.
+        d.secrets.remove(profile_id);
+        return;
+    }
+    let profile_ids: Vec<String> = d
+        .profiles
+        .iter()
+        .filter(|p| {
+            p.identity_id.as_deref() == Some(identity_id.as_str())
+                || crate::profiles::identity_of(d, p).is_some_and(|i| i.id == identity_id)
+        })
+        .map(|p| p.id.clone())
+        .collect();
+    for id in profile_ids {
+        d.secrets.remove(&id);
+    }
 }
 
 /// Validates that `pem` fits within `MAX_SSH_KEY_BYTES` and is a valid SSH private key
@@ -200,6 +231,61 @@ mod tests {
             assert_eq!(crate::profiles::secret_of(&d, id).unwrap().0, "new");
             assert_eq!(d.secrets[id].0, "new");
         }
+
+        // Clearing any profile that logs in with the identity clears its password and every copy.
+        clear_secret(&mut d, &linked.id);
+        assert!(d.identity_secrets.is_empty());
+        for id in [&linked.id, &other.id] {
+            assert!(crate::profiles::secret_of(&d, id).is_none());
+            assert!(!d.secrets.contains_key(id));
+        }
+
+        // Clearing an unlinked profile removes only its own password.
+        d.secrets.insert(other.id.clone(), Secret("own".into()));
+        clear_secret(&mut d, &other.id);
+        assert!(d.secrets.is_empty());
+        assert!(d.identity_secrets.is_empty());
+    }
+
+    #[test]
+    fn clear_secret_keeps_other_profiles_when_identity_has_no_password() {
+        let mut d = Payload::empty();
+        let ident_id = "6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9a11";
+        d.identities.push(crate::profiles::Identity {
+            id: ident_id.into(),
+            name: "ops".into(),
+            username: "ops".into(),
+            auth: crate::profiles::AuthMethod::Password,
+            key_path: None,
+            cert_path: None,
+        });
+        let profile = |id: &str| -> crate::profiles::ProfileInput {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "name": "A", "group": null, "host": "h", "port": 22,
+                "username": "ops", "auth": "password", "keyPath": null, "identityId": ident_id
+            }))
+            .unwrap()
+        };
+        let (a, b) = (
+            profile("6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9a10"),
+            profile("6f1c5b0e-4a7d-4d1e-9a51-0c2b8f2c9a12"),
+        );
+        d.secrets.insert(a.id.clone(), Secret("own-a".into()));
+        d.secrets.insert(b.id.clone(), Secret("own-b".into()));
+        d.profiles.extend([a.clone(), b.clone()]);
+
+        // No shared identity password: clearing A must not wipe B's own password.
+        clear_secret(&mut d, &a.id);
+        assert!(!d.secrets.contains_key(&a.id));
+        assert_eq!(d.secrets[&b.id].0, "own-b");
+
+        // With a shared identity password, clearing it removes derived copies in every linked profile.
+        d.identity_secrets
+            .insert(ident_id.into(), Secret("shared".into()));
+        d.secrets.insert(a.id.clone(), Secret("shared".into()));
+        clear_secret(&mut d, &b.id);
+        assert!(d.identity_secrets.is_empty());
+        assert!(d.secrets.is_empty());
     }
 
     fn ed25519_pem(seed: u8, passphrase: Option<&str>) -> String {

@@ -1046,6 +1046,8 @@
           return false;
         }
         if (e.type !== "keydown") return true;
+        // Enter / R that confirm an IME composition are not shortcuts
+        if (e.isComposing) return true;
         if (ended && !e.ctrlKey && !e.altKey && !e.metaKey && (e.key === "Enter" || e.code === "KeyR")) {
           e.preventDefault();
           restart();
@@ -1094,9 +1096,11 @@
           if (data === "\r") data = lineEnd === "LF" ? "\n" : lineEnd === "CRLF" ? "\r\n" : "\r";
           if (localEcho && !data.includes("\x1b")) t.write(data.replace(/[^\r\n\t\x20-\x7e\u00a0-\uffff]/g, ""));
         }
-        const broadcast = userInput && !pasteHereOnly;
+        const mouseReport = MOUSE_REPORT.test(data);
+        // Wheel cursor keys and mouse reports belong to the pane they happened in, not to broadcast input
+        const broadcast = userInput && !pasteHereOnly && !wheelInput && !mouseReport;
         // Only what the user typed or pasted answers a finished agent; terminal replies, mouse reports and wheel scrolls do not
-        const seen = userInput && !wheelInput && !MOUSE_REPORT.test(data);
+        const seen = userInput && !wheelInput && !mouseReport;
         if (userInput && data.includes("\r")) {
           submitted = true;
           awaitingRemote = !!pane.remoteHost;
@@ -1202,12 +1206,22 @@
         const sel = data.slice(0, semi) || "c";
         const payload = data.slice(semi + 1).trim();
         if (payload === "?") {
-          if (mode !== "readwrite" || !document.hasFocus() || app.activeId !== tab.id || tab.focusedPane !== pane.id || !openedId) return true;
+          if (mode !== "readwrite" || !document.hasFocus() || app.activeId !== tab.id || tab.focusedPane !== pane.id || !openedId || app.vault === "locked") return true;
           const targetId = openedId;
+          // The clipboard read may wait for permission: reply only if the pane is still the one that asked
+          const allowed = () =>
+            !disposed &&
+            app.vault !== "locked" &&
+            document.hasFocus() &&
+            app.activeId === tab.id &&
+            tab.focusedPane === pane.id &&
+            openedId === targetId &&
+            settings.osc52Clipboard === "readwrite";
           void navigator.clipboard
             ?.readText()
             .then((txt) => {
-              if (disposed || !txt) return;
+              // An empty clipboard still gets a reply: the querying program waits for one
+              if (!allowed()) return;
               const bytes = new TextEncoder().encode(txt);
               if (bytes.length > 100 * 1024) return;
               let bin = "";
@@ -2115,7 +2129,9 @@
         aria-invalid={invalid}
         spellcheck="false"
         autocomplete="off"
-        oninput={() => find(1, true)}
+        oninput={(e) => {
+          if (!("isComposing" in e) || !e.isComposing) find(1, true);
+        }}
         onkeydown={(e) => {
           if (e.isComposing || e.key !== "Enter") return;
           e.preventDefault();
