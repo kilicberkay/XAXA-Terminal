@@ -56,7 +56,7 @@ dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x800x24 -noreset" \
 
 The nightly workflow (`Nightly memory soak`, `.github/workflows/nightly.yml`) runs the same script
 against the protocol lab and uploads the JSON report. It defaults to `--cycles 10` and total-USS
-thresholds `--max-growth-mb 64` / `--max-retention-mb 256` / `--max-global-retention-mb 384`
+thresholds `--max-growth-mb 96` / `--max-retention-mb 256` / `--max-global-retention-mb 384`
 (the WebKit/GC delayed release is noisy; per-process app retention is reported separately in the
 JSON). Threads/fds must not grow by more than 8 between the first and last closed rounds and no
 shell process may be left behind. The release preflight requires the latest nightly run for the

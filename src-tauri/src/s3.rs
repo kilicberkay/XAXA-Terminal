@@ -1417,20 +1417,33 @@ fn conn_err(e: &dyn std::error::Error) -> String {
 
 /// A server or proxy that stops answering would hold a transfer slot forever. Not the client's read_timeout:
 /// reqwest counts that from the request start to the response headers, which would cut off long uploads.
-#[cfg(not(test))]
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
-#[cfg(test)]
-const IDLE_TIMEOUT: Duration = Duration::from_millis(300);
 
 /// After an upload's last byte: the server may store or move the whole file before it answers (a proxy buffering the
 /// body, a large WebDAV PUT), so the stall guard waits this long for the response.
-#[cfg(not(test))]
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(600);
+
 #[cfg(test)]
-const RESPONSE_TIMEOUT: Duration = Duration::from_secs(1);
+static REAL_TIMEOUTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Unit tests use short timeouts to exercise stalls quickly; the E2E app (same test binary, `--ignored`)
+/// opts back into production timeouts so real 64 MiB uploads are not cut off after 300 ms.
+#[cfg(all(test, not(target_os = "macos")))]
+pub(crate) fn use_production_timeouts() {
+    REAL_TIMEOUTS.store(true, std::sync::atomic::Ordering::Release);
+}
+
+fn timeouts() -> (Duration, Duration) {
+    #[cfg(test)]
+    if !REAL_TIMEOUTS.load(std::sync::atomic::Ordering::Acquire) {
+        return (Duration::from_millis(300), Duration::from_secs(1));
+    }
+    (IDLE_TIMEOUT, RESPONSE_TIMEOUT)
+}
 
 pub(crate) async fn idle_timeout<T>(fut: impl Future<Output = T>) -> CmdResult<T> {
-    tokio::time::timeout(IDLE_TIMEOUT, fut)
+    let (idle, _) = timeouts();
+    tokio::time::timeout(idle, fut)
         .await
         .map_err(|_| crate::err!("err.http.connection", error = "timed out"))
 }
@@ -1445,7 +1458,8 @@ pub(crate) async fn send_timed(
     request: reqwest::RequestBuilder,
     slow: bool,
 ) -> CmdResult<reqwest::Response> {
-    let limit = if slow { RESPONSE_TIMEOUT } else { IDLE_TIMEOUT };
+    let (idle, response) = timeouts();
+    let limit = if slow { response } else { idle };
     tokio::time::timeout(limit, request.send())
         .await
         .map_err(|_| crate::err!("err.http.connection", error = "timed out"))?
@@ -1473,8 +1487,10 @@ impl Watchdog {
         let chunks = futures_util::TryStreamExt::into_stream(
             futures_util::TryStreamExt::inspect_ok(stream, move |_| stamp(&clock, Instant::now())),
         );
+        let (idle, response) = timeouts();
+        let after_body = response.saturating_sub(idle);
         let sent = futures_util::stream::poll_fn(move |_| {
-            stamp(&end, Instant::now() + (RESPONSE_TIMEOUT - IDLE_TIMEOUT));
+            stamp(&end, Instant::now() + after_body);
             std::task::Poll::Ready(None)
         });
         Body::wrap_stream(futures_util::StreamExt::chain(chunks, sent))
@@ -1482,9 +1498,10 @@ impl Watchdog {
 
     pub(crate) async fn watch<T>(&self, fut: impl Future<Output = T>) -> CmdResult<T> {
         tokio::pin!(fut);
+        let (idle, _) = timeouts();
         loop {
             let last = *self.0.lock().unwrap_or_else(|e| e.into_inner());
-            let deadline = tokio::time::Instant::from_std(last + IDLE_TIMEOUT);
+            let deadline = tokio::time::Instant::from_std(last + idle);
             if let Ok(out) = tokio::time::timeout_at(deadline, &mut fut).await {
                 return Ok(out);
             }
@@ -2548,9 +2565,10 @@ mod tests {
                 .unwrap();
         });
         let dog = Watchdog::new();
-        let trickle = futures_util::stream::unfold(0, |i| async move {
+        let (idle, _) = timeouts();
+        let trickle = futures_util::stream::unfold(0, move |i| async move {
             (i < 6).then_some(())?;
-            tokio::time::sleep(IDLE_TIMEOUT / 3).await;
+            tokio::time::sleep(idle / 3).await;
             Some((Ok(b"data".to_vec()), i + 1))
         });
         let request = Client::new().put(&url).body(dog.body(trickle));
@@ -2569,7 +2587,7 @@ mod tests {
                 assert!(n > 0);
                 seen.extend_from_slice(&buf[..n]);
             }
-            tokio::time::sleep(IDLE_TIMEOUT * 2).await;
+            tokio::time::sleep(timeouts().0 * 2).await;
             sock.write_all(b"HTTP/1.1 201 Created\r\ncontent-length: 0\r\n\r\n")
                 .await
                 .unwrap();
