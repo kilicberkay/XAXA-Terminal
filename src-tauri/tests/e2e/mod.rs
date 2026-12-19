@@ -79,6 +79,8 @@ fn app() -> &'static AppHandle {
                 std::env::set_var("XAXA_TEST_HOME", home_dir());
                 std::env::set_var("SSH_AUTH_SOCK", agent_sock());
             }
+            // E2E uploads are real; use production HTTP stall timeouts instead of the unit-test shortcuts.
+            s3::use_production_timeouts();
             let mut ctx = tauri::test::mock_context(tauri::test::noop_assets());
             ctx.config_mut().identifier = "com.xaxa.e2e".into();
             ctx.config_mut().app.app_directories_override =

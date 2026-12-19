@@ -6,7 +6,7 @@
 //
 // Usage:
 //   node benchmarks/resources/soak.mjs --app src-tauri/target/release/xaxa-terminal --out /tmp/soak.json \
-//     [--cycles 10] [--scenarios local,ssh,sftp,vnc,rdp|all] [--require-all] [--max-growth-mb 64]
+//     [--cycles 10] [--scenarios local,ssh,sftp,vnc,rdp|all] [--require-all] [--max-growth-mb 96]
 //     [--max-retention-mb 256] [--max-global-retention-mb 384]
 // Protocol env (from src-tauri/tests/docker/lab.sh env):
 //   XAXA_E2E_SSH/XAXA_E2E_USER/XAXA_E2E_PASSWORD (SSH + SFTP)
@@ -54,7 +54,7 @@ function usage() {
   --cycles <n>                 Open/close rounds per scenario (default: 10)
   --scenarios <list>           Comma list of: local,ssh,sftp,vnc,rdp or all (default: all)
   --require-all                Fail when a selected scenario's env vars are missing
-  --max-growth-mb <n>          Max last-round vs first-round closed total USS growth (default: 64)
+  --max-growth-mb <n>          Max last-round vs first-round closed total USS growth (default: 96)
   --max-retention-mb <n>       Max last-round closed total USS above baseline (default: 256)
   --max-global-retention-mb <n> Max final closed total USS above the initial baseline across all scenarios (default: 384)
   --max-growth-mb-<scenario>   Per-scenario override (e.g. --max-growth-mb-rdp 32)
@@ -85,7 +85,9 @@ function parseArgs(argv) {
     // (WebKit GC drops can go negative), while one-time lazy chunks + WebKit delayed release measured up to
     // ~213 MiB above the pre-scenario baseline (local seq 1M, 1 cycle). Leave headroom for GC timing;
     // per-scenario flags (--max-*-mb-<scenario>) or the workflow_dispatch inputs can tighten them.
-    maxGrowthMb: 64,
+    // Debug WebKit GC timing moved a 5-cycle SSH run by 72 MiB (vs 15 MiB earlier); 96 still catches a
+    // per-cycle leak (5 cycles) while tolerating one delayed collection.
+    maxGrowthMb: 96,
     maxRetentionMb: 256,
     // Five scenarios in one run accumulate WebKit lazy chunks and delayed GC (~286 MiB measured on 24.04);
     // 384 leaves headroom while per-round growth and per-scenario retention stay strict.
