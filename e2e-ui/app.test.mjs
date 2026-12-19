@@ -161,7 +161,7 @@ describe("XAXA Terminal (real app)", () => {
       assert.equal(await tray.isSelected(), false);
     }
     assert.equal(await (await visible(d, field("Restore tabs"))).isSelected(), true);
-    await click(d, button("Connections"));
+    await click(d, By.css("#st-tab-connections"));
     const reconnect = await visible(d, field("Reconnect when dropped"));
     assert.equal(await reconnect.isSelected(), true);
     await reconnect.click();
@@ -175,9 +175,9 @@ describe("XAXA Terminal (real app)", () => {
     assert.equal(await trayAfter.isEnabled(), trayEnabled);
     assert.equal(await trayAfter.isSelected(), false);
     assert.equal(await (await visible(d, field("Restore tabs"))).isSelected(), true);
-    await click(d, button("Connections"));
+    await click(d, By.css("#st-tab-connections"));
     assert.equal(await (await visible(d, field("Reconnect when dropped"))).isSelected(), false);
-    await click(d, button("General"));
+    await click(d, By.css("#st-tab-general"));
     await closeDialog("Settings");
   });
 
