@@ -1273,6 +1273,10 @@ async fn ftp_reconnects_after_idle_timeout() {
     };
     // The mode probe logs in the transfer connection (the server refuses PORT: passive stays).
     wait_until("mode probe", || server.count("PORT") == 1).await;
+    wait_until("mode probe returned its session", || {
+        ftp::test_transfer_idle(&app().state::<ftp::FtpState>(), &conn)
+    })
+    .await;
     tokio::time::timeout(WAIT, download(1))
         .await
         .unwrap()

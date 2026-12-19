@@ -355,6 +355,16 @@ impl FtpSession {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn test_transfer_idle(state: &FtpState, conn_id: &str) -> bool {
+    state
+        .sessions
+        .lock()
+        .unwrap()
+        .get(conn_id)
+        .is_some_and(|c| !c.pool.idle.lock().unwrap().is_empty())
+}
+
 #[derive(Default)]
 pub struct FtpState {
     sessions: StdMutex<HashMap<String, Arc<FtpConnection>>>,

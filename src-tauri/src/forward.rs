@@ -872,11 +872,12 @@ async fn forward_stop_inner(fwd_state: &ForwardState, forward_id: String) -> Cmd
                 cancel.send_replace(true);
             }
             let (_, host, port) = &remote.key;
-            let result = (remote.cancel)(host.clone(), *port).await;
-            // Release the port and entry even when the server's cancel request fails/times out.
+            // Keep both records when the server's cancel request fails or times out: the active
+            // relay was flagged canceled (so lookup_remote already refuses it), and the listed
+            // entry lets the user retry the stop, which removes both on success.
+            (remote.cancel)(host.clone(), *port).await?;
             fwd_state.remote_targets.lock().unwrap().remove(&remote.key);
             fwd_state.inner.lock().unwrap().remove(&forward_id);
-            result?;
         }
     }
     Ok(())
@@ -1016,7 +1017,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn remote_stop_failure_releases_port_and_entry() {
+    async fn remote_stop_failure_keeps_entry_for_retry() {
         let st = ForwardState::default();
         let key: RemoteKey = ("c".into(), "127.0.0.1".into(), 8080);
         let (tx, _) = tokio::sync::watch::channel(false);
@@ -1025,8 +1026,20 @@ mod tests {
             .unwrap()
             .insert(key.clone(), ("dest".into(), 80, tx, Traffic::default()));
         let id = "f1".to_string();
-        let cancel: RemoteCancel =
-            Arc::new(|_, _| Box::pin(async { Err("err.forward.stop|timeout".to_string()) }));
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let cancel: RemoteCancel = {
+            let calls = calls.clone();
+            Arc::new(move |_, _| {
+                let first = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+                Box::pin(async move {
+                    if first {
+                        Err("err.forward.stop|timeout".to_string())
+                    } else {
+                        Ok(())
+                    }
+                })
+            })
+        };
         st.inner.lock().unwrap().insert(
             id.clone(),
             Entry {
@@ -1043,7 +1056,7 @@ mod tests {
                     traffic: Traffic::default(),
                 },
                 kind: EntryKind::Remote(Arc::new(RemoteForward {
-                    cancel,
+                    cancel: cancel.clone(),
                     key: key.clone(),
                     stop: tokio::sync::Mutex::new(()),
                 })),
@@ -1052,10 +1065,43 @@ mod tests {
 
         let err = forward_stop_inner(&st, id.clone()).await.unwrap_err();
         assert_eq!(err, "err.forward.stop|timeout");
+        assert!(st.inner.lock().unwrap().contains_key(&id));
+        assert!(st.remote_targets.lock().unwrap().contains_key(&key));
+        assert!(st.lookup_remote("c", "127.0.0.1", 8080).is_none());
+
+        // The retry reaches the server again and clears both records when it succeeds.
+        assert_eq!(forward_stop_inner(&st, id.clone()).await, Ok(()));
         assert!(!st.inner.lock().unwrap().contains_key(&id));
         assert!(!st.remote_targets.lock().unwrap().contains_key(&key));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
 
-        // The same bind key can be reserved again after the failed cancel.
+        // An entry whose relay record already disappeared is cleaned up on stop.
+        st.inner.lock().unwrap().insert(
+            id.clone(),
+            Entry {
+                info: ActiveForward {
+                    id: id.clone(),
+                    conn_id: "c".into(),
+                    spec: ForwardSpec {
+                        kind: ForwardKind::Remote,
+                        bind_host: "127.0.0.1".into(),
+                        bind_port: 8080,
+                        dest_host: Some("dest".into()),
+                        dest_port: Some(80),
+                    },
+                    traffic: Traffic::default(),
+                },
+                kind: EntryKind::Remote(Arc::new(RemoteForward {
+                    cancel: cancel.clone(),
+                    key: key.clone(),
+                    stop: tokio::sync::Mutex::new(()),
+                })),
+            },
+        );
+        assert_eq!(forward_stop_inner(&st, id.clone()).await, Ok(()));
+        assert!(!st.inner.lock().unwrap().contains_key(&id));
+
+        // The same bind key can be reserved again after a successful stop.
         let (tx, _) = tokio::sync::watch::channel(false);
         st.remote_targets
             .lock()
