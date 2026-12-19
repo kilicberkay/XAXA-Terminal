@@ -2261,6 +2261,95 @@ fn merge_blocks_case_and_hashed_host_key_injection() {
 }
 
 #[test]
+fn merge_rejects_a_second_host_key_within_one_file() {
+    let hashed = "|1|AAECAwQFBgcICQoLDA0ODxAREhM=|Wgcx+Fm+LmaWwC7rQ80eIf2uHe0=";
+    let mut d = Payload::empty();
+    let mut inc = Payload::empty();
+    inc.known_hosts = concat!(
+        "new.example.com ssh-ed25519 AAAA1\n",
+        "new.example.com ssh-ed25519 AAAA2\n",
+        "[NEW.example.com]:22 ssh-ed25519 AAAA3\n",
+        "multi.example.com,multi.example.com ssh-ed25519 AAAA4\n",
+        "multi.example.com ssh-ed25519 AAAA5\n",
+        "[example.com]:2222 ssh-ed25519 AAAA6\n",
+        "|1|AAECAwQFBgcICQoLDA0ODxAREhM=|Wgcx+Fm+LmaWwC7rQ80eIf2uHe0= ssh-ed25519 AAAA7\n",
+    )
+    .into();
+    merge(&mut d, &inc, true, Some(""));
+    assert!(d.known_hosts.contains("AAAA1"));
+    assert!(!d.known_hosts.contains("AAAA2"));
+    assert!(!d.known_hosts.contains("AAAA3"));
+    assert!(d.known_hosts.contains("AAAA4"));
+    assert!(!d.known_hosts.contains("AAAA5"));
+    assert!(d.known_hosts.contains("AAAA6"));
+    assert!(!d.known_hosts.contains("AAAA7"));
+
+    // A hashed line taken first blocks a plain line for the same host in the same file.
+    let mut d = Payload::empty();
+    let mut inc = Payload::empty();
+    inc.known_hosts = format!("{hashed} ssh-ed25519 AAAA8\n[example.com]:2222 ssh-ed25519 AAAA9\n");
+    merge(&mut d, &inc, true, Some(""));
+    assert!(d.known_hosts.contains("AAAA8"));
+    assert!(!d.known_hosts.contains("AAAA9"));
+}
+
+#[test]
+fn merge_blocks_host_keys_conflicting_with_existing_wildcards_and_negations() {
+    let hashed = "|1|AAECAwQFBgcICQoLDA0ODxAREhM=|Wgcx+Fm+LmaWwC7rQ80eIf2uHe0=";
+    // Vault wildcard pattern matches the imported host (including `[host]:22`).
+    let mut d = Payload::empty();
+    d.known_hosts = "*.example.com ssh-ed25519 AAAA1\n".into();
+    let mut inc = Payload::empty();
+    inc.known_hosts = concat!(
+        "pay.example.com ssh-ed25519 AAAA2\n",
+        "[PAY.example.com]:22 ssh-ed25519 AAAA3\n",
+        "other.test ssh-ed25519 AAAA4\n",
+    )
+    .into();
+    merge(&mut d, &inc, true, Some(""));
+    assert!(d.known_hosts.contains("*.example.com ssh-ed25519 AAAA1"));
+    assert!(d.known_hosts.contains("other.test ssh-ed25519 AAAA4"));
+    assert!(!d.known_hosts.contains("AAAA2"));
+    assert!(!d.known_hosts.contains("AAAA3"));
+
+    // A wildcard in ~/.ssh/known_hosts blocks a matching plain import too.
+    let mut d = Payload::empty();
+    let mut inc = Payload::empty();
+    inc.known_hosts = "ha.example.com ssh-ed25519 AAAA5\n".into();
+    merge(
+        &mut d,
+        &inc,
+        true,
+        Some("h?.example.com ssh-ed25519 AAAA1\n"),
+    );
+    assert!(d.known_hosts.is_empty());
+
+    // Negation excludes the host from the existing line's trust, so it is not a conflict.
+    let mut d = Payload::empty();
+    d.known_hosts = "*.example.com,!pay.example.com ssh-ed25519 AAAA1\n".into();
+    let mut inc = Payload::empty();
+    inc.known_hosts = "pay.example.com ssh-ed25519 AAAA6\n".into();
+    merge(&mut d, &inc, true, Some(""));
+    assert!(d.known_hosts.contains("AAAA6"));
+
+    // A hashed import line cannot be checked against an existing wildcard: rejected conservatively.
+    let mut d = Payload::empty();
+    d.known_hosts = "*.example.com ssh-ed25519 AAAA1\n".into();
+    let mut inc = Payload::empty();
+    inc.known_hosts = format!("{hashed} ssh-ed25519 AAAA7\n");
+    merge(&mut d, &inc, true, Some(""));
+    assert!(!d.known_hosts.contains("AAAA7"));
+
+    // Same-file hashed/plain conflict is still blocked.
+    let mut d = Payload::empty();
+    let mut inc = Payload::empty();
+    inc.known_hosts = format!("{hashed} ssh-ed25519 AAAA8\n[example.com]:2222 ssh-ed25519 AAAA9\n");
+    merge(&mut d, &inc, true, Some(""));
+    assert!(d.known_hosts.contains("AAAA8"));
+    assert!(!d.known_hosts.contains("AAAA9"));
+}
+
+#[test]
 fn merge_rejects_wildcards_markers_and_default_port_alias() {
     // Even into an empty vault, wildcard/negated patterns and marker lines are not taken.
     let mut d = Payload::empty();

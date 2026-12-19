@@ -66,7 +66,13 @@
 
   function onKey(e: KeyboardEvent): void {
     // Esc in a nested dialog (snippet editor, confirmations) closes only that dialog
-    if (e.key !== "Escape" || e.defaultPrevented || (e.target instanceof Element && e.target.closest("dialog"))) return;
+    if (
+      e.isComposing ||
+      e.key !== "Escape" ||
+      e.defaultPrevented ||
+      (e.target instanceof Element && e.target.closest("dialog"))
+    )
+      return;
     e.preventDefault();
     onclose();
   }

@@ -16,6 +16,7 @@ import {
   closeAllTabs,
   closeCost,
   confirmCloseTabs,
+  flushConnCloses,
   focusNextAgent,
   initVault,
   moveBlocker,
@@ -216,28 +217,16 @@ async function closeTabWindow(): Promise<void> {
   closing = true;
   // Tabs already handed to another window (their text still being collected) keep their sessions: that window owns them
   const tabs = app.tabs.filter((t) => !leavingTabs.has(t.id));
-  const handed = new Set(app.tabs.filter((t) => leavingTabs.has(t.id)).flatMap(tabConns));
   const terms = tabs.flatMap((t) => t.panes.map((p) => p.termId)).filter((id): id is string => !!id);
-  const ftp = tabs.filter((t) => t.kind === "ftp" && t.connId).map((t) => t.connId!);
-  const s3 = tabs.filter((t) => t.kind === "s3" && t.connId).map((t) => t.connId!);
-  const webdav = tabs.filter((t) => t.kind === "webdav" && t.connId).map((t) => t.connId!);
-  const vnc = tabs.filter((t) => t.kind === "vnc" && t.connId).map((t) => t.connId!);
-  const rdp = tabs.filter((t) => t.kind === "rdp" && t.connId).map((t) => t.connId!);
-  const owned = new Set([...ftp, ...s3, ...webdav, ...vnc, ...rdp]);
-  const ssh = Object.keys(app.connections).filter((c) => !owned.has(c) && !handed.has(c));
   const connecting = () => tabs.some((t) => t.connecting || t.panes.some((p) => p.connecting));
   const pending = connecting();
   closeAllTabs();
+  // Connections no tab owns anymore still end with the window. Closing the tabs already started their ordered cleanup
+  // (transfers discarded, pasted images removed, then disconnect); it is awaited here instead of disconnecting twice.
+  const kept = new Set(app.tabs.flatMap(tabConns));
+  const orphanSsh = Object.keys(app.connections).filter((c) => !kept.has(c));
   // Awaited here: the webview is gone right after, and a session nobody shows must not keep running
-  await Promise.allSettled([
-    ...terms.map(api.termClose),
-    ...ssh.map(api.sshDisconnect),
-    ...ftp.map(api.ftpDisconnect),
-    ...s3.map(api.s3Disconnect),
-    ...webdav.map(api.webdavDisconnect),
-    ...vnc.map(api.vncDisconnect),
-    ...rdp.map(api.rdpDisconnect),
-  ]);
+  await Promise.allSettled([...terms.map(api.termClose), ...orphanSsh.map(api.sshDisconnect), flushConnCloses()]);
   // Only this page can disconnect what a running attempt still opens: it stays, hidden, until the attempt ends
   if (pending) {
     await getCurrentWindow().hide().catch(() => {});

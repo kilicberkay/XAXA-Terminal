@@ -88,8 +88,12 @@ enum EntryKind {
     Remote(Arc<RemoteForward>),
 }
 
+type RemoteCancel = Arc<
+    dyn Fn(String, u32) -> futures_util::future::BoxFuture<'static, CmdResult<()>> + Send + Sync,
+>;
+
 struct RemoteForward {
-    handle: Arc<SshHandle>,
+    cancel: RemoteCancel,
     key: RemoteKey,
     stop: tokio::sync::Mutex<()>,
 }
@@ -408,6 +412,13 @@ async fn start_remote_forward(
 
     let id = uuid::Uuid::new_v4().to_string();
     let bind_host = spec.bind_host.clone();
+    let cancel: RemoteCancel = {
+        let handle = handle.clone();
+        Arc::new(move |host: String, port: u32| {
+            let handle = handle.clone();
+            Box::pin(async move { cancel_remote(&handle, &host, port).await })
+        })
+    };
     fwd_state.inner.lock().unwrap().insert(
         id.clone(),
         Entry {
@@ -418,7 +429,7 @@ async fn start_remote_forward(
                 spec,
             },
             kind: EntryKind::Remote(Arc::new(RemoteForward {
-                handle: handle.clone(),
+                cancel,
                 key: (conn_id.clone(), bind_host.clone(), actual_port),
                 stop: tokio::sync::Mutex::new(()),
             })),
@@ -828,6 +839,10 @@ async fn cancel_remote(handle: &SshHandle, host: &str, port: u32) -> CmdResult<(
 
 #[tauri::command]
 pub async fn forward_stop(fwd_state: State<'_, ForwardState>, forward_id: String) -> CmdResult<()> {
+    forward_stop_inner(&fwd_state, forward_id).await
+}
+
+async fn forward_stop_inner(fwd_state: &ForwardState, forward_id: String) -> CmdResult<()> {
     let kind = {
         let mut entries = fwd_state.inner.lock().unwrap();
         match entries.get(&forward_id).map(|entry| &entry.kind) {
@@ -850,14 +865,18 @@ pub async fn forward_stop(fwd_state: State<'_, ForwardState>, forward_id: String
             {
                 let targets = fwd_state.remote_targets.lock().unwrap();
                 let Some((_, _, cancel, _)) = targets.get(&remote.key) else {
+                    drop(targets);
+                    fwd_state.inner.lock().unwrap().remove(&forward_id);
                     return Ok(());
                 };
                 cancel.send_replace(true);
             }
             let (_, host, port) = &remote.key;
-            cancel_remote(&remote.handle, host, *port).await?;
+            let result = (remote.cancel)(host.clone(), *port).await;
+            // Release the port and entry even when the server's cancel request fails/times out.
             fwd_state.remote_targets.lock().unwrap().remove(&remote.key);
             fwd_state.inner.lock().unwrap().remove(&forward_id);
+            result?;
         }
     }
     Ok(())
@@ -994,6 +1013,58 @@ mod tests {
         let (r, out) = run(&[5, 1, 0, 5, 1, 0, 1, 127, 0, 0, 1, 0, 0]).await;
         assert_eq!(r.unwrap(), Err(REP_GENERAL_FAILURE));
         assert_eq!(out[2..4], [5, REP_GENERAL_FAILURE]);
+    }
+
+    #[tokio::test]
+    async fn remote_stop_failure_releases_port_and_entry() {
+        let st = ForwardState::default();
+        let key: RemoteKey = ("c".into(), "127.0.0.1".into(), 8080);
+        let (tx, _) = tokio::sync::watch::channel(false);
+        st.remote_targets
+            .lock()
+            .unwrap()
+            .insert(key.clone(), ("dest".into(), 80, tx, Traffic::default()));
+        let id = "f1".to_string();
+        let cancel: RemoteCancel =
+            Arc::new(|_, _| Box::pin(async { Err("err.forward.stop|timeout".to_string()) }));
+        st.inner.lock().unwrap().insert(
+            id.clone(),
+            Entry {
+                info: ActiveForward {
+                    id: id.clone(),
+                    conn_id: "c".into(),
+                    spec: ForwardSpec {
+                        kind: ForwardKind::Remote,
+                        bind_host: "127.0.0.1".into(),
+                        bind_port: 8080,
+                        dest_host: Some("dest".into()),
+                        dest_port: Some(80),
+                    },
+                    traffic: Traffic::default(),
+                },
+                kind: EntryKind::Remote(Arc::new(RemoteForward {
+                    cancel,
+                    key: key.clone(),
+                    stop: tokio::sync::Mutex::new(()),
+                })),
+            },
+        );
+
+        let err = forward_stop_inner(&st, id.clone()).await.unwrap_err();
+        assert_eq!(err, "err.forward.stop|timeout");
+        assert!(!st.inner.lock().unwrap().contains_key(&id));
+        assert!(!st.remote_targets.lock().unwrap().contains_key(&key));
+
+        // The same bind key can be reserved again after the failed cancel.
+        let (tx, _) = tokio::sync::watch::channel(false);
+        st.remote_targets
+            .lock()
+            .unwrap()
+            .insert(key, ("dest2".into(), 81, tx, Traffic::default()));
+        assert_eq!(
+            st.lookup_remote("c", "127.0.0.1", 8080).map(|r| r.0),
+            Some("dest2".into())
+        );
     }
 
     #[test]

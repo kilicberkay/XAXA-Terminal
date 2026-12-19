@@ -15,7 +15,7 @@ Only the latest minor release line receives security fixes. Please reproduce iss
 
 **Do not open a public issue, pull request or discussion for a vulnerability.**
 
-Report it privately through GitHub: [**Report a vulnerability**](https://github.com/kilicberkay/XAXA-Terminal/security/advisories/new) (repository **Security** tab → **Report a vulnerability**). If that form is not available, open an issue that only asks for a private contact channel, without any technical details.
+Report it privately through GitHub: [**Report a vulnerability**](https://github.com/kilicberkay/xaxa-terminal/security/advisories/new) (repository **Security** tab → **Report a vulnerability**). If that form is not available, open an issue that only asks for a private contact channel, without any technical details.
 
 Examples of what we want to hear about:
 
@@ -42,6 +42,6 @@ Please include:
 Release packages are not OS code-signed yet (no Windows Authenticode, no Apple Developer ID or notarization). You can verify downloads with:
 
 - `SHA256SUMS.txt`, attached to every release
-- the GitHub build provenance attestation: `gh attestation verify <file> --repo kilicberkay/XAXA-Terminal`
+- the GitHub build provenance attestation: `gh attestation verify <file> --repo kilicberkay/xaxa-terminal`
 
 In-app updates are verified against the minisign public key embedded in the app before installation.

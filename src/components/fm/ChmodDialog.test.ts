@@ -77,6 +77,35 @@ describe("ChmodDialog", () => {
     expect(octal().value).toBe("4751");
   });
 
+  it("a multi-selection keeps the first item's setuid/setgid/sticky bits on Apply", async () => {
+    const { ipc } = setup([entry("a", 0o4755), entry("b", 0o4755)], { sftp_chmod: () => {} });
+    expect(octal().value).toBe("4755");
+    await fireEvent.click(applyBtn());
+    await flush();
+    expect(ipc.argsOf("sftp_chmod")).toEqual([
+      { connId: "c1", path: "/srv/a", mode: 0o4755 },
+      { connId: "c1", path: "/srv/b", mode: 0o4755 },
+    ]);
+  });
+
+  it("a multi-selection keeps each item's own special bits when they were not changed", async () => {
+    const { ipc } = setup([entry("a", 0o4755), entry("b", 0o644)], { sftp_chmod: () => {} });
+    await fireEvent.click(applyBtn());
+    await flush();
+    expect(ipc.argsOf("sftp_chmod").map((a) => a.mode)).toEqual([0o4755, 0o755]);
+  });
+
+  it.each([
+    ["5755", 0o5755],
+    ["755", 0o755],
+  ])("changing special bits explicitly (octal %s) applies the mode to every item", async (value, expected) => {
+    const { ipc } = setup([entry("a", 0o4755), entry("b", 0o644)], { sftp_chmod: () => {} });
+    await fireEvent.input(octal(), { target: { value } });
+    await fireEvent.click(applyBtn());
+    await flush();
+    expect(ipc.argsOf("sftp_chmod").map((a) => a.mode)).toEqual([expected, expected]);
+  });
+
   it.each(["89", "75", "77777", "abc", ""])("invalid octal (%j): shows an error, Apply disabled, checkboxes unchanged", async (v) => {
     const { ipc } = setup([entry("a", 0o755)]);
     await fireEvent.input(octal(), { target: { value: v } });

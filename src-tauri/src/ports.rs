@@ -243,7 +243,7 @@ fn is_local_bind_addr(ip_hex: &str, ipv6: bool) -> bool {
         let bytes = val.to_ne_bytes();
         bytes[0] == 127 // 127.0.0.0/8 (127.0.0.1 is 0100007F on LE -> bytes[0] == 127)
     } else {
-        if ip_hex.len() != 32 {
+        if ip_hex.len() != 32 || !ip_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return false;
         }
         // :: (all zeros)
@@ -374,6 +374,19 @@ mod tests {
         assert_eq!(map.get(&20002), Some(&5173));
         assert_eq!(map.get(&20003), Some(&3001));
         assert_eq!(map.get(&20004), None); // global IPv6 address
+    }
+
+    #[test]
+    fn malformed_proc_net_tcp_lines_are_skipped() {
+        // A 32-byte non-ASCII string whose multibyte character crosses the 8-byte word boundary.
+        let ip = format!("0000000é{}", "0".repeat(23));
+        assert_eq!(ip.len(), 32);
+        let sample = format!(
+            "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: {ip}:1F90 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 30001 1 0\n   1: 0000000000000000000000000000000G:1F90 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 30002 1 0\n"
+        );
+        let mut map = HashMap::new();
+        parse_proc_net_tcp(&sample, true, &mut map);
+        assert!(map.is_empty());
     }
 
     #[test]

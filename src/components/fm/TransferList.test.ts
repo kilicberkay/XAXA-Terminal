@@ -760,6 +760,26 @@ describe("TransferList", { shuffle: false }, () => {
     expect(transfers.map((t) => t.id)).toEqual(["x", "q2", "q1"]);
   });
 
+  it("a queued copy after another transfer on its target connection takes the next place", () => {
+    add({ id: "q1", name: "a", status: "queued" });
+    add({ id: "x", name: "copy.bin", status: "queued", connId: "c2", dstConnId: "c1", direction: "remote" });
+    add({ id: "q2", name: "b", status: "queued" });
+    render(TransferList, { connId: "c1" });
+    expect(rows().map((r) => within(r).queryByText(/^Queued · #\d$/)?.textContent)).toEqual(["Queued · #1", "Queued · #2", "Queued · #3"]);
+  });
+
+  it("moving a queued copy in its target connection's list swaps it within that queue", async () => {
+    add({ id: "q1", name: "a", status: "queued" });
+    add({ id: "x", name: "copy.bin", status: "queued", connId: "c2", dstConnId: "c1", direction: "remote" });
+    add({ id: "q2", name: "b", status: "queued" });
+    render(TransferList, { connId: "c1" });
+    await fireEvent.click(screen.getByRole("button", { name: "Move copy.bin up in the queue" }));
+    expect(transfers.map((t) => t.id)).toEqual(["x", "q1", "q2"]);
+    expect(rows().map((r) => within(r).queryByText(/^Queued · #\d$/)?.textContent)).toEqual(["Queued · #1", "Queued · #2", "Queued · #3"]);
+    await fireEvent.click(screen.getByRole("button", { name: "Move copy.bin down in the queue" }));
+    expect(transfers.map((t) => t.id)).toEqual(["q1", "x", "q2"]);
+  });
+
   it("lists server-to-server copies of the target connection too", () => {
     add({ id: "r", name: "copy.bin", status: "running", connId: "c2", dstConnId: "c1", direction: "remote" });
     render(TransferList, { connId: "c1" });

@@ -735,6 +735,24 @@ unsafe extern "C" fn cb_on_resize(userdata: *mut c_void, width: u16, height: u16
     }));
 }
 
+/// Cursor bitmaps over this edge are rejected: a hostile server would otherwise make the
+/// base64 event allocation grow without a meaningful bound.
+const CURSOR_BITMAP_MAX_EDGE: u16 = 256;
+
+/// Validates an RDP cursor bitmap header against its RGBA payload length. Zero or oversized
+/// dimensions and a length that is not exactly `width * height * 4` are rejected; the
+/// multiplication stays within `usize` because the dimensions are bounded first.
+fn valid_cursor_bitmap(width: u16, height: u16, rgba_len: usize) -> bool {
+    if width == 0
+        || height == 0
+        || width > CURSOR_BITMAP_MAX_EDGE
+        || height > CURSOR_BITMAP_MAX_EDGE
+    {
+        return false;
+    }
+    usize::from(width) * usize::from(height) * 4 == rgba_len
+}
+
 unsafe extern "C" fn cb_on_cursor(
     userdata: *mut c_void,
     kind: u8,
@@ -769,7 +787,9 @@ unsafe extern "C" fn cb_on_cursor(
                 hotspot_y: None,
                 rgba_base64: None,
             },
-            XAXA_CURSOR_BITMAP if !rgba_data.is_null() && rgba_len > 0 => {
+            XAXA_CURSOR_BITMAP
+                if !rgba_data.is_null() && valid_cursor_bitmap(width, height, rgba_len) =>
+            {
                 let bytes = unsafe { std::slice::from_raw_parts(rgba_data, rgba_len) };
                 RdpCursorEvent {
                     conn_id: &cb.conn_id,
@@ -1829,6 +1849,37 @@ mod tests {
     }
 
     #[test]
+    fn cursor_bitmap_dimensions_and_length_are_validated() {
+        assert!(valid_cursor_bitmap(1, 1, 4));
+        assert!(valid_cursor_bitmap(32, 32, 32 * 32 * 4));
+        assert!(valid_cursor_bitmap(
+            CURSOR_BITMAP_MAX_EDGE,
+            CURSOR_BITMAP_MAX_EDGE,
+            usize::from(CURSOR_BITMAP_MAX_EDGE) * usize::from(CURSOR_BITMAP_MAX_EDGE) * 4
+        ));
+        // Zero and oversized dimensions are rejected before any size multiplication.
+        assert!(!valid_cursor_bitmap(0, 1, 0));
+        assert!(!valid_cursor_bitmap(1, 0, 0));
+        assert!(!valid_cursor_bitmap(0, 0, 0));
+        assert!(!valid_cursor_bitmap(
+            CURSOR_BITMAP_MAX_EDGE + 1,
+            1,
+            usize::from(CURSOR_BITMAP_MAX_EDGE + 1) * 4
+        ));
+        assert!(!valid_cursor_bitmap(
+            1,
+            CURSOR_BITMAP_MAX_EDGE + 1,
+            usize::from(CURSOR_BITMAP_MAX_EDGE + 1) * 4
+        ));
+        assert!(!valid_cursor_bitmap(u16::MAX, u16::MAX, usize::MAX));
+        // The RGBA length must match width * height * 4 exactly.
+        assert!(!valid_cursor_bitmap(2, 2, 0));
+        assert!(!valid_cursor_bitmap(2, 2, 15));
+        assert!(!valid_cursor_bitmap(2, 2, 17));
+        assert!(!valid_cursor_bitmap(2, 2, usize::MAX));
+    }
+
+    #[test]
     fn quality_code_maps_presets() {
         assert_eq!(quality_code(Some("lan")), XAXA_QUALITY_LAN);
         assert_eq!(quality_code(Some("low")), XAXA_QUALITY_LOW);
@@ -1975,6 +2026,99 @@ mod tests {
             xaxa_freerdp_request_stop(sess);
             release_session(SendSessionPtr(sess), None);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "live RDP server: XAXA_E2E_RDP / XAXA_E2E_RDP_USER / XAXA_E2E_RDP_PASSWORD"]
+    fn live_server_releases_gfx_decode_threads_and_fds() {
+        if !available() {
+            assert!(
+                std::env::var_os("XAXA_REQUIRE_FREERDP3").is_none(),
+                "the FreeRDP bridge could not be loaded"
+            );
+            return;
+        }
+        let Ok(addr) = std::env::var("XAXA_E2E_RDP") else {
+            return;
+        };
+        let (host, port) = addr.rsplit_once(':').expect("host:port");
+        let host = CString::new(host.trim_matches(['[', ']'])).expect("host");
+        let port: u16 = port.parse().expect("port");
+        let user = CString::new(std::env::var("XAXA_E2E_RDP_USER").expect("user")).expect("user");
+        let pass =
+            CString::new(std::env::var("XAXA_E2E_RDP_PASSWORD").expect("password")).expect("pass");
+        let cbs = XaxaRdpCallbacks {
+            userdata: std::ptr::null_mut(),
+            on_paint_batch: None,
+            on_yuv420_rect: None,
+            on_yuv444_rect: None,
+            on_copy_rect: None,
+            on_repaint: None,
+            on_snapshot: None,
+            on_resize: None,
+            on_cursor: None,
+            on_clipboard_text: None,
+            on_clipboard_image: None,
+            on_capabilities: None,
+            on_stats: None,
+        };
+        let make = |pin: *const c_char| {
+            // SAFETY: all-zero means "not set" for every optional field.
+            let mut cfg: XaxaRdpConfig = unsafe { std::mem::zeroed() };
+            cfg.host = host.as_ptr();
+            cfg.port = port;
+            cfg.username = user.as_ptr();
+            cfg.password = pass.as_ptr();
+            cfg.pinned_cert_fp = pin;
+            cfg.width = 800;
+            cfg.height = 600;
+            cfg.quality = XAXA_QUALITY_BALANCED;
+            cfg.security_tls = 1;
+            let sess = unsafe { xaxa_freerdp_new(&cfg, &cbs) };
+            assert!(!sess.is_null());
+            sess
+        };
+        // First connection learns the self-signed certificate fingerprint, like the trust prompt.
+        let probe = make(std::ptr::null());
+        let mut out = XaxaRdpConnectOut::default();
+        assert_eq!(
+            unsafe { xaxa_freerdp_connect(probe, &mut out) },
+            XAXA_RDP_CERT_UNTRUSTED
+        );
+        let pin = CString::new(cbuf_to_string(&out.cert_fp)).expect("fingerprint");
+        release_session(SendSessionPtr(probe), None);
+
+        let count = |dir: &str| std::fs::read_dir(dir).map(|d| d.count()).unwrap_or(0);
+        let threads_before = count("/proc/self/task");
+        let fds_before = count("/proc/self/fd");
+
+        let sess = make(pin.as_ptr());
+        let mut out = XaxaRdpConnectOut::default();
+        assert_eq!(unsafe { xaxa_freerdp_connect(sess, &mut out) }, XAXA_RDP_OK);
+        let ptr = SendSessionPtr(sess);
+        let run = std::thread::spawn(move || {
+            let mut code = 0u32;
+            let mut msg = [0 as c_char; 128];
+            unsafe { xaxa_freerdp_run_loop(ptr.raw(), &mut code, msg.as_mut_ptr(), msg.len()) };
+        });
+        // Let the server send a progressive-codec frame; its decode used to start WinPR's
+        // process-global thread pool (one thread and eventfd per CPU) that outlived the session.
+        std::thread::sleep(Duration::from_millis(1500));
+        unsafe { xaxa_freerdp_request_stop(sess) };
+        run.join().unwrap();
+        release_session(SendSessionPtr(sess), None);
+
+        let threads_after = count("/proc/self/task");
+        let fds_after = count("/proc/self/fd");
+        assert!(
+            threads_after <= threads_before + 2,
+            "RDP close retained threads: {threads_before} -> {threads_after}"
+        );
+        assert!(
+            fds_after <= fds_before + 2,
+            "RDP close retained fds: {fds_before} -> {fds_after}"
+        );
     }
 
     /// A server that accepts the TCP connection and never answers the negotiation request.

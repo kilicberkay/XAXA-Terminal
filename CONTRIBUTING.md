@@ -17,8 +17,8 @@ Thanks for helping. Bug reports, translations, documentation and code are all we
 You need [Node.js](https://nodejs.org/) LTS, [Rust](https://rustup.rs/) (stable) and the Tauri 2 system dependencies listed under [Build from source](README.md#build-from-source).
 
 ```sh
-git clone https://github.com/kilicberkay/XAXA-Terminal.git
-cd XAXA-Terminal
+git clone https://github.com/kilicberkay/xaxa-terminal.git
+cd xaxa-terminal
 npm ci
 npm run tauri dev     # app with hot reload
 ```

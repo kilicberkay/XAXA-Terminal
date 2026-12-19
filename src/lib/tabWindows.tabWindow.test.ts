@@ -101,6 +101,89 @@ describe("tab window state", () => {
     expect(a.io.of("ssh_disconnect")).toEqual([]);
   });
 
+  it("closing the window discards a closed FTP tab's paused upload part before disconnecting once", async () => {
+    a.settings.confirmCloseTab = false;
+    a.io.handlers["plugin:dialog|message"] = () => "Yes";
+    a.io.handlers.ftp_connect = () => "ftp1";
+    a.io.handlers.ftp_disconnect = () => null;
+    a.io.handlers.ftp_transfer_pause = () => null;
+    const upload = deferred<void>();
+    a.io.handlers.ftp_upload = () => upload.promise;
+    const discarded = deferred<void>();
+    a.io.handlers.transfer_discard = () => discarded.promise;
+    await a.openProfile({
+      id: "p1",
+      name: "files",
+      group: null,
+      host: "192.0.2.10",
+      port: 21,
+      username: "alice",
+      auth: "password",
+      keyPath: null,
+      jumpProfileId: null,
+      hasSecret: false,
+      protocol: "ftp",
+    });
+    expect(a.app.tabs[0]).toMatchObject({ kind: "ftp", connId: "ftp1" });
+    // Dynamic import: loadApp reset the module registry, a static import would bind the previous app instance
+    const { enqueue, pauseTransfer } = await import("./transfers.svelte");
+    const t = enqueue({ connId: "ftp1", direction: "upload", from: "/l/a", to: "/r/a", name: "a", protocol: "ftp" });
+    await settle();
+    await pauseTransfer(t.id);
+    upload.reject("err.transfer.paused");
+    await settle();
+    expect(t.status).toBe("paused");
+
+    await a.io.emit("tauri://close-requested");
+    await settle();
+    expect(a.app.tabs).toEqual([]);
+    expect(a.io.of("transfer_discard")).toEqual([{ transferId: t.id }]);
+    expect(a.io.of("ftp_disconnect")).toEqual([]);
+    expect(a.io.of("tab_window_close")).toEqual([]);
+
+    discarded.resolve();
+    await settle();
+    expect(a.io.of("ftp_disconnect")).toEqual([{ connId: "ftp1" }]);
+    expect(a.io.of("tab_window_close")).toHaveLength(1);
+    expect(a.io.calls.filter((c) => c.cmd === "transfer_discard" || c.cmd === "ftp_disconnect").map((c) => c.cmd)).toEqual([
+      "transfer_discard",
+      "ftp_disconnect",
+    ]);
+  });
+
+  it("closing the window removes pasted images before disconnecting an SSH session and disconnects once", async () => {
+    a.settings.confirmCloseTab = false;
+    a.io.handlers.ssh_connect = () => ({ status: "connected", connId: "c1" });
+    a.io.handlers.ssh_disconnect = () => null;
+    await a.openProfile({
+      id: "p1",
+      name: "web",
+      group: null,
+      host: "192.0.2.10",
+      port: 22,
+      username: "alice",
+      auth: "agent",
+      keyPath: null,
+      jumpProfileId: null,
+      hasSecret: false,
+    });
+    a.trackPastedImage("c1", "/tmp/clip.png");
+    const removed = deferred<void>();
+    a.io.handlers.sftp_remove = () => removed.promise;
+
+    await a.io.emit("tauri://close-requested");
+    await settle();
+    expect(a.app.tabs).toEqual([]);
+    expect(a.io.of("sftp_remove")).toHaveLength(1);
+    expect(a.io.of("ssh_disconnect")).toEqual([]);
+    expect(a.io.of("tab_window_close")).toEqual([]);
+
+    removed.resolve();
+    await settle();
+    expect(a.io.of("ssh_disconnect")).toEqual([{ connId: "c1" }]);
+    expect(a.io.of("tab_window_close")).toHaveLength(1);
+  });
+
   it("closing the window during a connection attempt waits for it, so the new connection is not left open", async () => {
     a.settings.confirmCloseTab = false;
     a.io.handlers["plugin:dialog|message"] = () => "Yes";

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Interleaved (ABAB...) measurement: in each round every tool transfers every case once; the whole run is under a shared lock.
 # Usage: compare.sh <rounds> <case,case> <out.jsonl> <x|o>:<label>[:<binary>] ... [-- port]
+# NOTE: current x: bench_sftp_transfer is self-contained (in-process server + self-generated data under
+# TMPDIR); it shares neither $X/data nor sshd/PORT with o: OpenSSH. Case names are translated, and
+# zero-*/small100 fail fast in run-xaxa.sh; tree/small1000 datasets are not identical on the two legs.
 #   x:<label>:<xaxa test binary>   o:<label>  (OpenSSH sftp, NOT FileZilla)
 # Environment: X (work root; default scratchpad/xfer), PORT (default from sshd/env; change it for the proxy)
 set -euo pipefail

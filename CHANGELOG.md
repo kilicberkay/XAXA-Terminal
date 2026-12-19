@@ -4,6 +4,31 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.34]
+
+### Fixed
+
+- **FTP transfer integrity and permissions**: uploads over an existing regular file now use a temporary part, set the target mode before writing content and swap atomically via rename (with backup/rollback and resume); unknown permissions, symlinks or servers without `SITE CHMOD`/`APPE` fall back to in-place writes. Downloads apply remote POSIX modes to the finished file and create partial files with `0600`. Session-ending errors wrapped in `originalMoved` are classified so leases, backups and partial files are cleaned up correctly.
+- **S3 and WebDAV correctness**: leading slashes in S3 keys (paths containing `//`) are preserved; `.` and `..` segments that URL normalization would redirect to another object are rejected; XML roots are validated so error or proxy responses are reported instead of empty listings; empty WebDAV path segments are preserved and `LocationConstraint` is sent outside `us-east-1`. WebDAV write methods no longer follow redirects (3xx is an error rather than a silent successful GET after a 303), while safe PROPFIND collection redirects remain same-origin only so the `Authorization` header cannot leak.
+- **SSH and host keys**: OpenSSH user certificates held in `ssh-agent` are supported; `known_hosts` matching handles comma-separated glob/negation lists across stored and marked keys; vault imports conflicting with existing wildcard or negated entries are rejected; replacing a host key excludes the old wildcard key for that host without changing other hosts.
+- **Vault, identity secrets and key files**: clearing a profile/identity secret only removes linked profiles' copies when the identity actually holds a shared secret; identity-bound profiles do not fall back to stale profile passwords; `hasSecret` reflects resolved identity secrets; failed key writes remove the partial private-key file.
+- **Git hardening**: local fetch/pull neutralizes `uploadpack.packObjectsHook` and checks the resolved local remote; UNC and host-bearing `file://` remotes are refused (NTLM/SMB leak); `fetch.all=false` is forced; effective remote URL and single non-`origin` remote fallback are resolved correctly; change summaries and file lists deduplicate together; index specs target stage 0.
+- **RDP, VNC and clipboard**: RFB 3.3/3.7/3.8 SecurityResult handling no longer desynchronizes VNC handshakes; FreeRDP progressive decoding no longer leaves the WinPR thread pool behind (+16 threads/+19 fds after RDP close) and failed IronRDP handshakes trim freed heap; RDP cursor bitmaps validate dimensions/length before encoding, and clipboard/ffmpeg helper processes are bounded (3 s), killed and reaped on hang, including clipboard reads.
+- **Terminal and session state**: terminal flow control only renews the stall timeout when acks make progress; OSC 52 revalidates focus/vault/read-write state and replies for an empty clipboard; IME composition no longer triggers shortcuts, search or opens shells; multi-exec ignores mouse/wheel reports; closing tab windows waits for connection cleanup (paused transfer discard, pasted image removal) before disconnecting; transfer queue moves preserve the order of both connections for server-to-server copies.
+- **File manager, editor and UI**: multi-selection chmod preserves or changes special bits per item instead of copying the first item's bits; transfer queue numbering is per visible connection; editor search uses Unicode (`giu`) matching without lower-casing index drift; Drawer/ServerStats ignore Escape during IME composition; custom RDP profile and desktop resolutions accept the backend's full 200–8192 range with localized validation strings in all 10 languages.
+- **Serial, Telnet, ports and release tooling**: RFC 2217 break uses COM-PORT `SET-CONTROL`; malformed `/proc/net/tcp6` lines are skipped without panic; nightlies run the ignored glibc `trim_heap` test; EdgeDriver archives are extracted safely after path validation, all PE binaries are verified against Microsoft Authenticode, and the verified driver is placed in a clean directory; the Windows runner zip is SHA-256 verified; `latest.json` uses browser download URLs; deprecated `dialog:allow-ask` permissions are removed.
+- **Soak, benchmarks and e2e tooling**: `soak.mjs` gates app-process USS/thread/fd retention (catching the RDP thread-pool leak), fails on swallowed desktop close errors and has a fixture test; the benchmark suite rejects malformed JSON/failed SSH rounds, maps legacy case names to the new dataset, and bundle budget checks cover every eager component and multi-line import; `XAXA_E2E_REQUIRE=1` errors instead of silently skipping missing lab configuration.
+
+### Changed
+
+- **RDP progressive/RFX decoding** runs single-threaded in FreeRDP to avoid creating the process-global WinPR pool; GFX/H.264 paths remain available (CPU-side decode may use one thread while memory returns to baseline after RDP close).
+- **Documentation and constants**: FileZilla comparison docs, README protocol table, repository URL casing, soak threshold docs and the protocol capability table are updated; TS/Rust constants parity tests cover more limits.
+
+### Added
+
+- **Binary/image preview for S3 and WebDAV**: file managers open image previews through new `s3_read_bytes` and `webdav_read_bytes` commands, matching SFTP/FTP limits.
+- **Soak review gates**: app USS retention (64 MiB), app thread/fd retention (8), the `soak-finalize` fixture test and nightly `trim_heap` coverage.
+
 ## [0.9.33]
 
 ### Fixed

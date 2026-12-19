@@ -39,12 +39,13 @@ function handlers(protocol: FileProtocol): Record<string, Handler> {
     case "ftp":
       return { ftp_home: () => DIR, ftp_list: list, ftp_read_text: (a) => read(a.path), ftp_read_bytes: () => "iVBORw0KGgo=" };
     case "s3":
-      return { s3_home: () => DIR, s3_list: list, s3_read_text: (a) => read(a.path) };
+      return { s3_home: () => DIR, s3_list: list, s3_read_text: (a) => read(a.path), s3_read_bytes: () => "iVBORw0KGgo=" };
     case "webdav":
       return {
         webdav_home: () => DIR,
         webdav_list: () => ({ entries: list(), available: null, used: null, etags: {} }),
         webdav_read_text: (a) => [read(a.path), null],
+        webdav_read_bytes: () => "iVBORw0KGgo=",
       };
     default:
       return { sftp_home: () => DIR, sftp_list: list, sftp_read_text: (a) => read(a.path), sftp_read_bytes: () => "iVBORw0KGgo=" };
@@ -112,7 +113,7 @@ describe("remoteOpenWith: setting × protocol × entry × file kind", () => {
     await activate(name, entry);
 
     // Images open the preview wherever the protocol can read bytes, whatever the setting
-    if (kind === "image" && (protocol === "sftp" || protocol === "ftp")) {
+    if (kind === "image") {
       expect(ipc.argsOf(`${protocol}_read_bytes`)).toEqual([{ connId, path: `${DIR}/${name}` }]);
       expect(screen.getByRole("img", { name })).toBeTruthy();
       expect(ipc.called(readCmd(protocol)) || ipc.called("external_edit_open") || !!askDialog()).toBe(false);

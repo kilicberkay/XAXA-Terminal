@@ -43,9 +43,14 @@ const sshEnv = process.env.XAXA_E2E_SSH;
 const sshUser = process.env.XAXA_E2E_USER;
 const sshPassword = process.env.XAXA_E2E_PASSWORD;
 const sshKey = process.env.XAXA_E2E_KEY;
-const skipSsh =
-  !(sshEnv && sshUser && (sshPassword || sshKey)) &&
-  "XAXA_E2E_SSH, XAXA_E2E_USER and XAXA_E2E_PASSWORD (or XAXA_E2E_KEY) are not set";
+// The workflows set XAXA_E2E_REQUIRE=1: a missing lab variable must fail instead of silently
+// skipping the only protocol flow in this runner (same guard as app.test.mjs).
+const skipSsh = (() => {
+  if (sshEnv && sshUser && (sshPassword || sshKey)) return false;
+  const message = "XAXA_E2E_SSH, XAXA_E2E_USER and XAXA_E2E_PASSWORD (or XAXA_E2E_KEY) are not set";
+  if (process.env.XAXA_E2E_REQUIRE === "1") throw new Error(`Required protocol lab env missing: ${message}`);
+  return message;
+})();
 
 before(async () => {
   await h.startDriver();

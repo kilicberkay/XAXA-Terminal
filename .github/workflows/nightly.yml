@@ -89,6 +89,12 @@ jobs:
           sh src-tauri/c/build-bridge.sh src-tauri/target/debug/libxaxa_freerdp.so
           readelf -d src-tauri/target/debug/libxaxa_freerdp.so | grep NEEDED
 
+      # Ignored because it measures /proc/self/status RssAnon: parallel test allocations would distort
+      # the reading, so it runs alone with its own filter.
+      - name: trim_heap returns freed arena pages
+        working-directory: src-tauri
+        run: cargo test --locked --lib trim_heap_returns_freed_arena_pages -- --ignored --test-threads=1
+
       - name: Start protocol lab
         env:
           XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab

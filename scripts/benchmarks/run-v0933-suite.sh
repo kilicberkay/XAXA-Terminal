@@ -136,7 +136,19 @@ env -u WAYLAND_DISPLAY dbus-run-session -- \
   node benchmarks/terminal/flood.mjs 3 'seq 1 1000000' 'seq 1 2000000' > "$FLOOD_TMP"
 python3 - "$FLOOD_TMP" "$OUT_DIR/terminal-flood.json" <<'PY'
 import json, sys
-rows = [json.loads(line) for line in open(sys.argv[1]) if line.strip().startswith("{")]
+rows = []
+for lineno, line in enumerate(open(sys.argv[1]), 1):
+    if not line.strip():
+        continue
+    try:
+        row = json.loads(line)
+    except json.JSONDecodeError as e:
+        sys.exit(f"terminal-flood: invalid JSON on line {lineno}: {e}")
+    if row.get("render_ms") is None:
+        sys.exit(f"terminal-flood: run on line {lineno} has no render_ms (timeout or discard): {row.get('cmd')}")
+    rows.append(row)
+if not rows:
+    sys.exit("terminal-flood: no measurement rows")
 with open(sys.argv[2], "w") as f:
     json.dump(rows, f, indent=2)
 PY
@@ -178,7 +190,7 @@ import json, os, statistics, subprocess, sys, time
 
 out_path = sys.argv[1]
 host_port = os.environ.get("XAXA_E2E_SSH", "127.0.0.1:2222")
-host, port = host_port.split(":")
+host, port = host_port.rsplit(":", 1)
 user = os.environ.get("XAXA_E2E_USER", "xaxa")
 key = os.environ.get("XAXA_E2E_KEY", "src-tauri/tests/docker/.lab/id_ed25519")
 
@@ -201,17 +213,19 @@ for i in range(10):
     if r.returncode == 0:
         runs_ms.append(round(dt, 2))
 
+if len(runs_ms) != 10:
+    sys.exit(f"SSH latency: only {len(runs_ms)}/10 runs succeeded (auth/key/lab failure)")
 s = sorted(runs_ms)
-p95_idx = min(len(s) - 1, int(round(0.95 * (len(s) - 1)))) if s else 0
+p95_idx = min(len(s) - 1, int(round(0.95 * (len(s) - 1))))
 data = {
     "scenario": "ssh_ed25519_exec_true_loopback",
-    "target": f"127.0.0.1:{port}",
+    "target": host_port,
     "reps": len(runs_ms),
     "runs_ms": runs_ms,
-    "median_ms": round(statistics.median(runs_ms), 2) if runs_ms else None,
-    "p95_ms": s[p95_idx] if s else None,
-    "min_ms": min(runs_ms) if runs_ms else None,
-    "max_ms": max(runs_ms) if runs_ms else None,
+    "median_ms": round(statistics.median(runs_ms), 2),
+    "p95_ms": s[p95_idx],
+    "min_ms": min(runs_ms),
+    "max_ms": max(runs_ms),
 }
 with open(out_path, "w") as f:
     json.dump(data, f, indent=2)

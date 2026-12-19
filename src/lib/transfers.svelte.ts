@@ -688,14 +688,29 @@ export function retryFailed(connId: string): void {
   }
 }
 
-/** Swaps a waiting transfer with the previous/next waiting one on the same connection (order = start order) */
-export function moveTransfer(id: string, delta: -1 | 1): void {
+/**
+ * Moves a waiting transfer past the previous/next waiting one in `connId`'s queue (default: its source connection).
+ * A server-to-server copy waits in both connections' queues, so the list it is moved in chooses which one applies.
+ * Only the neighbor changes side of the transfer; moving it in place keeps the transfer's order in other queues.
+ */
+export function moveTransfer(id: string, delta: -1 | 1, connId?: string): void {
   const i = transfers.findIndex((x) => x.id === id);
   const t = transfers[i];
   if (t?.status !== "queued") return;
+  const c = connId ?? t.connId;
   let j = i + delta;
-  while (j >= 0 && j < transfers.length && (!usesConn(transfers[j], t.connId) || transfers[j].status !== "queued")) j += delta;
+  while (j >= 0 && j < transfers.length && (!usesConn(transfers[j], c) || transfers[j].status !== "queued")) j += delta;
   if (j < 0 || j >= transfers.length) return;
+  // Swapping is only safe when no item of the transfer's other queues lies between: crossing one would also
+  // change its order there (e.g. a server-to-server copy moved in its target's queue changing the source's).
+  const otherConns = connsOf(t).filter((x) => x !== c);
+  for (let k = Math.min(i, j) + 1; k < Math.max(i, j); k++)
+    if (otherConns.some((x) => usesConn(transfers[k], x))) {
+      // Move only the neighbor to the other side of the transfer; every other item keeps its relative order
+      const [neighbor] = transfers.splice(j, 1);
+      transfers.splice(i, 0, neighbor);
+      return;
+    }
   [transfers[i], transfers[j]] = [transfers[j], transfers[i]];
 }
 

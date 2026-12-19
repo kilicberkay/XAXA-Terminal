@@ -91,6 +91,16 @@ describe("Drawer", () => {
     expect(onclose).not.toHaveBeenCalled();
   });
 
+  it("Esc during IME composition leaves the drawer open", async () => {
+    const onclose = vi.fn();
+    render(Drawer, { title: "Snippets", onclose, children: content });
+    const field = screen.getByLabelText("Field");
+    await fireEvent.keyDown(field, { key: "Escape", isComposing: true });
+    expect(onclose).not.toHaveBeenCalled();
+    await fireEvent.keyDown(field, { key: "Escape" });
+    expect(onclose).toHaveBeenCalledOnce();
+  });
+
   it("keyboard resize clamps between 280 px and half the window and stores the width (mirrored in RTL)", async () => {
     renderDrawer();
     const sep = screen.getByRole("separator", { name: "Resize panel" });

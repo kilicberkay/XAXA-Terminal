@@ -41,10 +41,13 @@ fn env_url(var: &str) -> Option<(String, u16)> {
         }
         return None;
     };
-    let url = url::Url::parse(&v).ok()?;
-    let host = url.host_str()?.to_string();
-    let port = url.port_or_known_default()?;
-    Some((host, port))
+    let parsed = url::Url::parse(&v)
+        .ok()
+        .and_then(|url| Some((url.host_str()?.to_string(), url.port_or_known_default()?)));
+    if parsed.is_none() && require_lab() {
+        panic!("{var} is not a valid URL: {v:?}");
+    }
+    parsed
 }
 
 /// (endpoint, access key, secret, bucket) of the S3 lab.

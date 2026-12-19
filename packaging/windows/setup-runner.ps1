@@ -24,9 +24,17 @@ $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/actions/runner/r
 $asset = $release.assets | Where-Object { $_.name -like 'actions-runner-win-x64-*.zip' } | Select-Object -First 1
 if (-not $asset) { throw 'actions-runner win-x64 asset was not found.' }
 $zip = Join-Path $RunnerDir $asset.name
+$digest = [regex]::Match([string]$asset.digest, '^sha256:([0-9a-fA-F]{64})$')
+if (-not $digest.Success) { throw "actions/runner asset $($asset.name) has no SHA-256 digest; refusing to extract." }
+$expected = $digest.Groups[1].Value.ToLowerInvariant()
 if (-not (Test-Path -LiteralPath $zip)) {
   Write-Host "Downloading $($asset.name)..."
   Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -UseBasicParsing
+}
+$actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($actual -ne $expected) {
+  Remove-Item -LiteralPath $zip -Force
+  throw "SHA-256 mismatch for $($asset.name): expected $expected, got $actual."
 }
 Expand-Archive -LiteralPath $zip -DestinationPath $RunnerDir -Force
 

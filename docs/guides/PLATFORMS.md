@@ -33,5 +33,6 @@ All differences below are verified directly in `src-tauri/src/` and `src/`:
 | **X11 forwarding** | `xauth` on `PATH`; Unix socket (incl. abstract WSLg) or TCP | `/opt/X11/bin/xauth` (XQuartz) | TCP only (e.g. VcXsrv / X410, default `127.0.0.1:0.0`); Trusted (`-Y`) preselected |
 | **Serial port extras** | Adds `/dev/serial/by-id` symlinks; supports Mark/Space parity | Filters out Mark/Space parity in UI | Standard `COM` ports; supports Mark/Space parity |
 | **Clipboard defaults & fallbacks** | `Ctrl+Shift+C/V` default; falls back to `wl-copy`/`wl-paste`/`xclip`/`xsel` if WebKitGTK blocks clipboard API | `⌘C`/`⌘V`; configurable left/right Option-as-Meta | `Ctrl+C`/`Ctrl+V` toggle enabled by default |
-| **Memory trimming** | `libc::malloc_trim(0)` on session close (returns freed glibc pages from FreeRDP/FFmpeg) | System allocator | System allocator; blocks UNC paths (`\\host\share`) to prevent NTLM leaks |
+| **Memory trimming** | `libc::malloc_trim(0)` on session close (returns freed glibc pages from FreeRDP/FFmpeg) | System allocator | System allocator |
+| **UNC / network paths (`\\host\share`)** | Blocked in vault, secrets, git and RDP paths | Blocked in vault, secrets, git and RDP paths | Blocked in vault, secrets, git and RDP paths to prevent NTLM credential leaks |
 | **Local startup diagnostics** | Standard stderr | Standard stderr | First 120 s logged locally to `%LOCALAPPDATA%\com.xaxa.terminal\logs\startup.log` |

@@ -849,6 +849,53 @@ describe("DesktopTab", () => {
     });
   });
 
+  it("accepts and clamps custom resolution inputs at the 200..8192 bounds", async () => {
+    const m = mockApi({ rdp_resize: () => undefined, rdp_set_view_only: () => undefined });
+    render(DesktopTab, { tab: makeRdpTab() });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Resolution & DPI" }));
+    const width = screen.getByRole("spinbutton", { name: "Custom Width" }) as HTMLInputElement;
+    const height = screen.getByRole("spinbutton", { name: "Custom Height" }) as HTMLInputElement;
+    expect(width.min).toBe("200");
+    expect(width.max).toBe("8192");
+    expect(height.min).toBe("200");
+    expect(height.max).toBe("8192");
+
+    // Inclusive bounds are accepted unchanged
+    await fireEvent.input(width, { target: { value: "200" } });
+    await fireEvent.input(height, { target: { value: "8192" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => {
+      expect(m.argsOf("rdp_resize").at(-1)).toEqual({ connId: "r1", width: 200, height: 8192, scaleFactor: 100 });
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Resolution & DPI" }));
+    await fireEvent.input(screen.getByRole("spinbutton", { name: "Custom Width" }), { target: { value: "8192" } });
+    await fireEvent.input(screen.getByRole("spinbutton", { name: "Custom Height" }), { target: { value: "200" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => {
+      expect(m.argsOf("rdp_resize").at(-1)).toEqual({ connId: "r1", width: 8192, height: 200, scaleFactor: 100 });
+    });
+
+    // 199x8193 is rejected by the input constraints and does not submit
+    await fireEvent.click(screen.getByRole("button", { name: "Resolution & DPI" }));
+    const width3 = screen.getByRole("spinbutton", { name: "Custom Width" }) as HTMLInputElement;
+    const height3 = screen.getByRole("spinbutton", { name: "Custom Height" }) as HTMLInputElement;
+    await fireEvent.input(width3, { target: { value: "199" } });
+    await fireEvent.input(height3, { target: { value: "8193" } });
+    expect(width3.checkValidity()).toBe(false);
+    expect(height3.checkValidity()).toBe(false);
+    const before = m.argsOf("rdp_resize").length;
+    await fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(m.argsOf("rdp_resize")).toHaveLength(before);
+
+    // Even if native validation is bypassed, applyResolution clamps to 200x8192
+    await fireEvent.submit(width3.closest("form")!);
+    await waitFor(() => {
+      expect(m.argsOf("rdp_resize").at(-1)).toEqual({ connId: "r1", width: 200, height: 8192, scaleFactor: 100 });
+    });
+  });
+
   it("switches scale modes and zoom levels from the Display popover", async () => {
     mockApi({
       rdp_set_view_only: () => undefined,

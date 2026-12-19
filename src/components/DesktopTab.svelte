@@ -2065,8 +2065,8 @@
   async function applyResolution(w: number, h: number, mode: ScaleMode = "fit"): Promise<void> {
     if (!connected || !tab.connId || !canResize) return;
     if (multiMonitorCount > 1) return;
-    const ew = clampEven(w, 640, 3840);
-    const eh = clampEven(h, 480, 2160);
+    const ew = clampEven(w, 200, 8192);
+    const eh = clampEven(h, 200, 8192);
     scaleMode = mode;
     customW = ew;
     customH = eh;
@@ -2996,8 +2996,8 @@
         >
           <input
             type="number"
-            min={640}
-            max={3840}
+            min={200}
+            max={8192}
             step={2}
             aria-label={`${t("desktop.resolutionCustom")} ${t("desktop.width")}`}
             class="field field-sm w-16 font-mono text-xs"
@@ -3006,8 +3006,8 @@
           <span class="text-muted">×</span>
           <input
             type="number"
-            min={480}
-            max={2160}
+            min={200}
+            max={8192}
             step={2}
             aria-label={`${t("desktop.resolutionCustom")} ${t("desktop.height")}`}
             class="field field-sm w-16 font-mono text-xs"

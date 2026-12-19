@@ -748,18 +748,18 @@ pub(crate) fn resolve(d: &vault::Payload, mut p: ProfileInput) -> ProfileInput {
     p
 }
 
-/// The saved password a connection of profile `id` uses: its identity's if that has one, else its own.
+/// The saved password a connection of profile `id` uses: its identity's while an identity is in effect (a profile copy
+/// may belong to an earlier login and is never used), otherwise its own.
 pub(crate) fn secret_of<'a>(d: &'a vault::Payload, id: &str) -> Option<&'a vault::Secret> {
-    d.profiles
-        .iter()
-        .find(|p| p.id == id)
-        .and_then(|p| identity_of(d, p))
-        .and_then(|i| d.identity_secrets.get(&i.id))
-        .or_else(|| d.secrets.get(id))
+    let p = d.profiles.iter().find(|p| p.id == id)?;
+    match identity_of(d, p) {
+        Some(i) => d.identity_secrets.get(&i.id),
+        None => d.secrets.get(id),
+    }
 }
 
 /// Copies identity `id`'s login and password into the profiles linked to it: what an older app version, which drops
-/// the link, keeps using. Without a saved identity password the profiles keep their own.
+/// the link, keeps using. Without a saved identity password the stored copies are left alone (unused while linked).
 pub(crate) fn sync_identity(d: &mut vault::Payload, id: &str) {
     let Some(i) = d.identities.iter().find(|i| i.id == id).cloned() else {
         return;
@@ -930,7 +930,7 @@ pub(crate) fn check_jump(profiles: &[ProfileInput], p: &ProfileInput) -> CmdResu
 }
 
 fn listed(d: &vault::Payload, profile: ProfileInput) -> Profile {
-    let has_secret = d.secrets.contains_key(&profile.id);
+    let has_secret = secret_of(d, &profile.id).is_some();
     let has_totp = d.totp.contains_key(&profile.id);
     let has_proxy_secret = d.proxy_secrets.contains_key(&profile.id);
     let has_embedded_key = d.ssh_keys.contains_key(&profile.id);
@@ -1327,10 +1327,18 @@ fn save_identity(
     }
     match secret {
         Some("") => {
-            d.identity_secrets.remove(&identity.id);
-            for p in &d.profiles {
-                if p.identity_id.as_deref() == Some(identity.id.as_str()) {
-                    d.secrets.remove(&p.id);
+            if d.identity_secrets.remove(&identity.id).is_some() {
+                let ids: Vec<String> = d
+                    .profiles
+                    .iter()
+                    .filter(|p| {
+                        p.identity_id.as_deref() == Some(identity.id.as_str())
+                            || identity_of(d, p).is_some_and(|i| i.id == identity.id)
+                    })
+                    .map(|p| p.id.clone())
+                    .collect();
+                for id in ids {
+                    d.secrets.remove(&id);
                 }
             }
         }
@@ -2765,6 +2773,58 @@ mod tests {
     }
 
     #[test]
+    fn identity_without_password_never_falls_back_to_stale_profile_secret() {
+        let mut d = vault::Payload::empty();
+        let i = identity("ops", "ops");
+        save_identity(&mut d, i.clone(), None).unwrap();
+        let mut p = valid("web");
+        save(&mut d, p.clone()).unwrap();
+        d.secrets.insert(p.id.clone(), vault::Secret("own".into()));
+        assert_eq!(secret_of(&d, &p.id).unwrap().0, "own");
+
+        // Linking an identity without a password must not send the old profile password to its login/server.
+        p.identity_id = Some(i.id.clone());
+        assert!(!save(&mut d, p.clone()).unwrap().has_secret);
+        assert!(secret_of(&d, &p.id).is_none());
+
+        // A group identity without a password hides a stale profile copy the same way.
+        let g = in_group("db", "prod", "");
+        save(&mut d, g.clone()).unwrap();
+        d.secrets
+            .insert(g.id.clone(), vault::Secret("stale".into()));
+        set_group_defaults(
+            &mut d,
+            "prod".into(),
+            GroupDefaults {
+                identity_id: Some(i.id.clone()),
+                ..GroupDefaults::default()
+            },
+            true,
+        )
+        .unwrap();
+        assert!(secret_of(&d, &g.id).is_none());
+
+        // Clearing an identity that has no shared password must not erase independent profile copies.
+        assert!(
+            !save_identity(&mut d, i.clone(), Some(""))
+                .unwrap()
+                .has_secret
+        );
+        assert_eq!(d.secrets[&p.id].0, "own");
+        assert_eq!(d.secrets[&g.id].0, "stale");
+
+        // Once the identity has a password, it is copied for older app versions as before.
+        save_identity(&mut d, i.clone(), Some("id-pw")).unwrap();
+        assert_eq!(secret_of(&d, &p.id).unwrap().0, "id-pw");
+        assert_eq!(d.secrets[&p.id].0, "id-pw");
+        // Unlinking keeps the copied login and password.
+        let mut unlinked = d.profiles.iter().find(|x| x.id == p.id).unwrap().clone();
+        unlinked.identity_id = None;
+        save(&mut d, unlinked).unwrap();
+        assert_eq!(secret_of(&d, &p.id).unwrap().0, "id-pw");
+    }
+
+    #[test]
     fn dangling_or_unsupported_identity_link_is_dropped() {
         let mut d = vault::Payload::empty();
         let mut p = valid("web");
@@ -2870,10 +2930,18 @@ mod tests {
         )
         .unwrap();
         let p = in_group("web", "prod/web", "");
-        save(&mut d, p.clone()).unwrap();
+        assert!(save(&mut d, p.clone()).unwrap().has_secret);
         let r = resolve(&d, p.clone());
         assert_eq!((r.username.as_str(), r.auth), ("ops", AuthMethod::Key));
         assert_eq!(secret_of(&d, &p.id).unwrap().0, "pw");
+        // A stale profile copy must not survive clearing the identity password.
+        d.secrets
+            .insert(p.id.clone(), vault::Secret("stale".into()));
+        let mut cleared = d.identities[0].clone();
+        validate_identity(&mut cleared).unwrap();
+        save_identity(&mut d, cleared, Some("")).unwrap();
+        assert!(secret_of(&d, &p.id).is_none());
+        assert!(!d.secrets.contains_key(&p.id));
         // A profile with its own username keeps its own login and password
         let own = in_group("db", "prod", "alice");
         save(&mut d, own.clone()).unwrap();

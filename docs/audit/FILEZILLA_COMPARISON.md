@@ -18,7 +18,7 @@ So **no FileZilla number was measured or estimated.** Procedure for a manual mea
 - SHA-256 verification;
 - a separate `XDG_CONFIG_HOME` and a separate ssh-agent, so the user's FileZilla settings are left alone.
 
-The competitor that was measured is **OpenSSH `sftp -b`**. The "Competitor" column in the tables is OpenSSH, not FileZilla. According to web sources, FileZilla's SFTP engine is based on PuTTY psftp and uses 32 KiB blocks ([competitor analysis](COMPETITOR_ANALYSIS.md), class [2]/[5]).
+The competitor that was measured is **OpenSSH `sftp -b`**. The "Competitor" column in the tables is OpenSSH, not FileZilla. Before 3.70, FileZilla's SFTP engine was based on PuTTY `psftp` and assumed 32 KiB blocks ([competitor analysis](COMPETITOR_ANALYSIS.md), class [2]/[5]); since 3.70 it uses its own `fzssh` library, so that figure is historical and does not describe FileZilla 3.70+.
 
 ## Method
 

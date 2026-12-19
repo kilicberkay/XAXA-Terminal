@@ -497,6 +497,33 @@ describe("TextEditor", () => {
     expect(dialog().open).toBe(true);
   });
 
+  it("find uses the original text's offsets when lowercasing changes length", async () => {
+    await setup({ sftp_read_text: () => "İst\nfoo" });
+    area().dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, bubbles: true, cancelable: true }));
+    await flush();
+    const input = screen.getByRole("textbox", { name: "Find in file" }) as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: "st" } });
+    expect(screen.getByText("1 / 1")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Next match" }));
+    expect(area().selectionStart).toBe(1);
+    expect(area().selectionEnd).toBe(3);
+  });
+
+  it("find matches Unicode case folding (ß/ẞ, k/K) at the original offsets", async () => {
+    await setup({ sftp_read_text: () => "ẞ\nKelvin" });
+    area().dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, bubbles: true, cancelable: true }));
+    await flush();
+    const input = screen.getByRole("textbox", { name: "Find in file" }) as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: "ß" } });
+    expect(screen.getByText("1 / 1")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Next match" }));
+    expect([area().selectionStart, area().selectionEnd]).toEqual([0, 1]);
+    await fireEvent.input(input, { target: { value: "k" } });
+    expect(screen.getByText("1 / 1")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Next match" }));
+    expect([area().selectionStart, area().selectionEnd]).toEqual([2, 3]);
+  });
+
   it("find bar ignores Enter and Escape during IME composition", async () => {
     await setup({ sftp_read_text: () => "foo bar\nfoo" });
     area().dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, bubbles: true, cancelable: true }));

@@ -3196,6 +3196,9 @@ XaxaRdpSession* xaxa_freerdp_new(const XaxaRdpConfig* cfg, const XaxaRdpCallback
     /* MS-RDPEGFX (H.264 / AVC444 / Progressive) — Remmina parity! */
     ok &= freerdp_settings_set_bool(s, FreeRDP_SupportDynamicChannels, TRUE);
     ok &= freerdp_settings_set_bool(s, FreeRDP_SupportGraphicsPipeline, TRUE);
+    /* Progressive/RFX decode would otherwise create WinPR's default thread pool (one thread
+     * per CPU plus an eventfd each) once per process and never release it on disconnect. */
+    ok &= freerdp_settings_set_uint32(s, FreeRDP_ThreadingFlags, THREADING_FLAGS_DISABLE_THREADS);
     ok &= freerdp_settings_set_bool(s, FreeRDP_NSCodec, TRUE);
     ok &= freerdp_settings_set_bool(s, FreeRDP_GfxH264, TRUE);
     ok &= freerdp_settings_set_bool(s, FreeRDP_GfxProgressive, TRUE);

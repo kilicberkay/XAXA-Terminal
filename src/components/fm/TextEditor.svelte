@@ -144,15 +144,15 @@
   });
 
   const MAX_MATCHES = 10_000;
+  type FindMatch = { start: number; end: number };
+  // Match on the original text: toLowerCase can change a string's length (e.g. "İ" → "i̇"), which would shift offsets
   const matches = $derived.by(() => {
-    if (!findQuery) return [] as number[];
-    const q = findQuery.toLowerCase();
-    const hay = text.toLowerCase();
-    const out: number[] = [];
-    let idx = 0;
-    while (out.length < MAX_MATCHES && (idx = hay.indexOf(q, idx)) !== -1) {
-      out.push(idx);
-      idx += Math.max(1, q.length);
+    if (!findQuery) return [] as FindMatch[];
+    const re = new RegExp(findQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
+    const out: FindMatch[] = [];
+    for (const m of text.matchAll(re)) {
+      out.push({ start: m.index!, end: m.index! + m[0].length });
+      if (out.length >= MAX_MATCHES) break;
     }
     return out;
   });
@@ -170,11 +170,10 @@
   // Text is drawn only up to the end of the match's line (enough for wrapping and position), and skipped for very large files.
   const markParts = $derived.by(() => {
     if (text.length > HL_LIMIT) return null;
-    const pos = findOpen ? (matches[matchIndex] ?? -1) : -1;
-    if (pos < 0) return null;
-    const end = pos + findQuery.length;
-    const eol = text.indexOf("\n", end);
-    return { before: text.slice(0, pos), match: text.slice(pos, end), after: text.slice(end, eol === -1 ? text.length : eol) };
+    const pos = findOpen ? matches[matchIndex] : undefined;
+    if (!pos) return null;
+    const eol = text.indexOf("\n", pos.end);
+    return { before: text.slice(0, pos.start), match: text.slice(pos.start, pos.end), after: text.slice(pos.end, eol === -1 ? text.length : eol) };
   });
 
   $effect(() => {
@@ -462,7 +461,7 @@
     if (!matches.length || !textarea) return;
     matchIndex = ((nextIdx % matches.length) + matches.length) % matches.length;
     const pos = matches[matchIndex];
-    textarea.setSelectionRange(pos, pos + findQuery.length);
+    textarea.setSelectionRange(pos.start, pos.end);
     updateCursor();
     // An unfocused textarea does not scroll to the selection: center on the mark position
     void tick().then(() => {
@@ -473,7 +472,7 @@
       } else {
         // Large file without the mark layer: center on the match's line (exact unless word wrap is on)
         const lineHeight = parseFloat(getComputedStyle(textarea).lineHeight) || 0;
-        textarea.scrollTop = Math.max(0, countNewlines(text, pos) * lineHeight - textarea.clientHeight / 2);
+        textarea.scrollTop = Math.max(0, countNewlines(text, pos.start) * lineHeight - textarea.clientHeight / 2);
       }
       syncScroll();
     });

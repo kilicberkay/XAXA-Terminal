@@ -10,7 +10,6 @@
     "dialog:allow-open",
     "dialog:allow-save",
     "dialog:allow-message",
-    "dialog:allow-ask",
     "updater:default",
     "process:allow-restart",
     "autostart:allow-enable",

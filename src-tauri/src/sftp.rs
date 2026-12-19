@@ -2016,7 +2016,7 @@ fn local_file_perms(meta: &std::fs::Metadata) -> Option<u32> {
 }
 
 /// Applies the remote file's permission bits to the downloaded local file (Unix).
-fn apply_local_perms(file: &std::fs::File, perms: Option<u32>) {
+pub(crate) fn apply_local_perms(file: &std::fs::File, perms: Option<u32>) {
     #[cfg(unix)]
     if let Some(mode) = perms {
         use std::os::unix::fs::PermissionsExt;

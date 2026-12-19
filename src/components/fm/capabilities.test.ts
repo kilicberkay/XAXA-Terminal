@@ -55,7 +55,7 @@ describe("file protocol capabilities", () => {
       expect(canServerCopy(proto)).toBe(false);
       // Their transfer commands move single files only
       expect(fileCapabilities(proto).canFolderTransfer).toBe(false);
-      expect(fileCapabilities(proto).canReadBytes).toBe(false);
+      expect(fileCapabilities(proto).canReadBytes).toBe(true);
       expect(fileCapabilities(proto).hasOwner).toBe(false);
     }
   });
@@ -68,6 +68,7 @@ describe("file protocol capabilities", () => {
     io.handlers.s3_delete = () => undefined;
     io.handlers.s3_rename = () => undefined;
     io.handlers.s3_read_text = () => "hello";
+    io.handlers.s3_read_bytes = () => "aGVsbG8=";
     io.handlers.s3_write_text = () => undefined;
 
     await fs.home();
@@ -76,6 +77,7 @@ describe("file protocol capabilities", () => {
     await fs.remove("/bucket/dir", true);
     await fs.rename("/bucket/a", "/bucket/b", false);
     expect(await fs.readText("/bucket/b")).toBe("hello");
+    expect(await fs.readBytes!("/bucket/b.png")).toBe("aGVsbG8=");
     await fs.writeText("/bucket/b", "updated");
 
     expect(io.calls).toEqual([
@@ -85,6 +87,7 @@ describe("file protocol capabilities", () => {
       { cmd: "s3_delete", args: { connId: "s1", path: "/bucket/dir", isDir: true } },
       { cmd: "s3_rename", args: { connId: "s1", from: "/bucket/a", to: "/bucket/b", isDir: false } },
       { cmd: "s3_read_text", args: { connId: "s1", path: "/bucket/b" } },
+      { cmd: "s3_read_bytes", args: { connId: "s1", path: "/bucket/b.png" } },
       { cmd: "s3_write_text", args: { connId: "s1", path: "/bucket/b", content: "updated" } },
     ]);
   });
@@ -129,6 +132,7 @@ describe("file protocol capabilities", () => {
     io.handlers.webdav_delete = () => undefined;
     io.handlers.webdav_rename = () => undefined;
     io.handlers.webdav_read_text = () => ["hello", '"v1"'];
+    io.handlers.webdav_read_bytes = () => "aGVsbG8=";
     io.handlers.webdav_write_text = () => undefined;
 
     await fs.home();
@@ -137,6 +141,7 @@ describe("file protocol capabilities", () => {
     await fs.remove("/docs/dir", true);
     await fs.rename("/docs/a", "/docs/b", false);
     expect(await fs.readText("/docs/b")).toBe("hello");
+    expect(await fs.readBytes!("/docs/b.png")).toBe("aGVsbG8=");
     await fs.writeText("/docs/b", "updated", "hello");
 
     expect(io.calls).toEqual([
@@ -146,7 +151,20 @@ describe("file protocol capabilities", () => {
       { cmd: "webdav_delete", args: { connId: "w1", path: "/docs/dir", isDir: true } },
       { cmd: "webdav_rename", args: { connId: "w1", from: "/docs/a", to: "/docs/b", isDir: false } },
       { cmd: "webdav_read_text", args: { connId: "w1", path: "/docs/b" } },
+      { cmd: "webdav_read_bytes", args: { connId: "w1", path: "/docs/b.png" } },
       { cmd: "webdav_write_text", args: { connId: "w1", path: "/docs/b", content: "updated", etag: '"v1"'  } },
     ]);
+  });
+
+  it("WebDAV binary read leaves the last read text ETag untouched", async () => {
+    const fs = remoteFs("webdav", "w1");
+    io.handlers.webdav_read_text = () => ["hello", '"v1"'];
+    io.handlers.webdav_read_bytes = () => "aGVsbG8=";
+    io.handlers.webdav_write_text = () => '"v2"';
+    await fs.readText("/docs/b");
+    await fs.readBytes!("/docs/b.png");
+    await fs.writeText("/docs/b", "updated", "hello");
+    expect(io.of("webdav_read_text")).toHaveLength(1);
+    expect(io.of("webdav_write_text")).toEqual([{ connId: "w1", path: "/docs/b", content: "updated", etag: '"v1"' }]);
   });
 });

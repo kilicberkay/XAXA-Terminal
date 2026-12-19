@@ -877,14 +877,11 @@ fn merge(
     };
     // Collect host names already in the vault's and the user's known_hosts (lowercase + hashed lines): an import must
     // not add a second/different key for a known host and suppress the MITM warning (a vault entry hides ~/.ssh's).
+    let mut existing_fields: Vec<String> = Vec::new();
     let mut existing_plain: HashSet<String> = HashSet::new();
     let mut existing_hashed: Vec<String> = Vec::new();
-    for l in [d.known_hosts.as_str(), user_known_hosts.unwrap_or("")]
-        .into_iter()
-        .flat_map(str::lines)
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-    {
+    let mut existing_wildcard = false;
+    let mut collect_existing = |l: &str| {
         let mut f = l.split_whitespace();
         let first = f.next().unwrap_or("");
         let host_field = if first.starts_with('@') {
@@ -892,14 +889,56 @@ fn merge(
         } else {
             first
         };
+        if host_field.is_empty() {
+            return;
+        }
+        existing_fields.push(host_field.to_string());
         for h in host_field.split(',').filter(|s| !s.is_empty()) {
+            if h.strip_prefix('!').unwrap_or(h).contains(['*', '?']) {
+                existing_wildcard = true;
+            }
             if h.starts_with("|1|") {
                 existing_hashed.push(h.to_string());
             } else {
                 existing_plain.insert(normalize(h));
             }
         }
+    };
+    for l in [d.known_hosts.as_str(), user_known_hosts.unwrap_or("")]
+        .into_iter()
+        .flat_map(str::lines)
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        collect_existing(l);
     }
+    drop(collect_existing);
+    // Like ssh.rs: an existing host list may contain glob patterns (`*`, `?`) and `!` negations.
+    let host_list_matches = |hosts: &str, pattern: &str| {
+        let pattern = normalize(pattern);
+        let mut matched = false;
+        for entry in hosts.split(',') {
+            let (negated, token) = match entry.strip_prefix('!') {
+                Some(token) => (true, token),
+                None => (false, entry),
+            };
+            if token.is_empty() {
+                continue;
+            }
+            let hit = if token.starts_with('|') {
+                crate::ssh::matches_hashed_host(token, &pattern)
+            } else {
+                crate::sshconfig::glob(&normalize(token), &pattern)
+            };
+            if hit {
+                if negated {
+                    return false;
+                }
+                matched = true;
+            }
+        }
+        matched
+    };
     for line in incoming.known_hosts.lines().map(str::trim) {
         // Lines over the limit are not taken; otherwise later known_hosts_update calls would always fail.
         if d.known_hosts.len() + line.len() + 2 > MAX_KNOWN_HOSTS_BYTES {
@@ -916,18 +955,22 @@ fn merge(
                 continue;
             }
             // Two hashed names cannot be compared: a hashed line is taken only if no hashed entry exists. An unreadable
-            // ~/.ssh/known_hosts may know any host.
+            // ~/.ssh/known_hosts may know any host. A hashed host cannot be checked against an existing wildcard/negation
+            // pattern, so any existing wildcard is treated as a conflict.
             let conflicts = user_known_hosts.is_none()
                 || host_field.split(',').filter(|s| !s.is_empty()).any(|h| {
                     if h.starts_with('|') {
                         !h.starts_with("|1|")
                             || !existing_hashed.is_empty()
+                            || existing_wildcard
                             || existing_plain
                                 .iter()
                                 .any(|p| crate::ssh::matches_hashed_host(h, p))
                     } else {
                         let hl = normalize(h);
-                        existing_plain.contains(&hl)
+                        existing_fields
+                            .iter()
+                            .any(|hosts| host_list_matches(hosts, &hl))
                             || existing_hashed
                                 .iter()
                                 .any(|eh| crate::ssh::matches_hashed_host(eh, &hl))
@@ -938,6 +981,17 @@ fn merge(
             }
         }
         if lines.insert(line.to_string()) {
+            // Names from lines already taken in this file must block a second key for the same host.
+            if !host_field.starts_with('#') && !host_field.is_empty() {
+                existing_fields.push(host_field.to_string());
+                for h in host_field.split(',').filter(|s| !s.is_empty()) {
+                    if h.starts_with('|') {
+                        existing_hashed.push(h.to_string());
+                    } else {
+                        existing_plain.insert(normalize(h));
+                    }
+                }
+            }
             if !d.known_hosts.is_empty() && !d.known_hosts.ends_with('\n') {
                 d.known_hosts.push('\n');
             }
