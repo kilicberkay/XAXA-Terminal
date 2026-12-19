@@ -1,0 +1,182 @@
+[
+  {
+    "label": "v0933-release",
+    "app": "<repo>/src-tauri/target/release/xaxa-terminal",
+    "renderer": "webgl",
+    "background": false,
+    "cmd": "seq 1 1000000",
+    "rep": 0,
+    "render_ms": 827,
+    "channel_fetches": 0,
+    "xterm_discards": 0,
+    "rss_before_kb": {
+      "Xvfb": 57340,
+      "tauri-driver": 3944,
+      "WebKitWebDriver": 27852,
+      "xaxa-terminal": 212032,
+      "WebKitNetworkPr": 65040,
+      "WebKitWebProces": 347944,
+      "sh": 5292
+    },
+    "rss_peak_kb": {
+      "Xvfb": 57340,
+      "tauri-driver": 3944,
+      "WebKitWebDriver": 32172,
+      "xaxa-terminal": 215080,
+      "WebKitNetworkPr": 65040,
+      "WebKitWebProces": 615200,
+      "sh": 5428,
+      "seq": 2404
+    }
+  },
+  {
+    "label": "v0933-release",
+    "app": "<repo>/src-tauri/target/release/xaxa-terminal",
+    "renderer": "webgl",
+    "background": false,
+    "cmd": "seq 1 2000000",
+    "rep": 0,
+    "render_ms": 1230,
+    "channel_fetches": 0,
+    "xterm_discards": 0,
+    "rss_before_kb": {
+      "Xvfb": 57340,
+      "tauri-driver": 3944,
+      "WebKitWebDriver": 27576,
+      "xaxa-terminal": 213388,
+      "WebKitNetworkPr": 65040,
+      "WebKitWebProces": 600212,
+      "sh": 5428
+    },
+    "rss_peak_kb": {
+      "Xvfb": 57340,
+      "tauri-driver": 3952,
+      "WebKitWebDriver": 32020,
+      "xaxa-terminal": 216220,
+      "WebKitNetworkPr": 65040,
+      "WebKitWebProces": 633844,
+      "sh": 5428,
+      "seq": 2428
+    }
+  },
+  {
+    "label": "v0933-release",
+    "app": "<repo>/src-tauri/target/release/xaxa-terminal",
+    "renderer": "webgl",
+    "background": false,
+    "cmd": "seq 1 1000000",
+    "rep": 1,
+    "render_ms": 654,
+    "channel_fetches": 0,
+    "xterm_discards": 0,
+    "rss_before_kb": {
+      "Xvfb": 57340,
+      "tauri-driver": 3952,
+      "WebKitWebDriver": 27576,
+      "xaxa-terminal": 215452,
+      "WebKitNetworkPr": 65040,
+      "WebKitWebProces": 621924,
+      "sh": 5428
+    },
+    "rss_peak_kb": {
+      "Xvfb": 57340,
+      "tauri-driver": 3952,
+      "WebKitWebDriver": 31980,
+      "xaxa-terminal": 216940,
+      "WebKitNetworkPr": 65040,
+      "WebKitWebProces": 636352,
+      "sh": 5428,
+      "seq": 2428
+    }
+  },
+  {
+    "label": "v0933-release",
+    "app": "<repo>/src-tauri/target/release/xaxa-terminal",
+    "renderer": "webgl",
+    "background": false,
+    "cmd": "seq 1 2000000",
+    "rep": 1,
+    "render_ms": 1274,
+    "channel_fetches": 0,
+    "xterm_discards": 0,
+    "rss_before_kb": {
+      "Xvfb": 57340,
+      "tauri-driver": 3952,
+      "WebKitWebDriver": 27564,
+      "xaxa-terminal": 215528,
+      "WebKitNetworkPr": 65040,
+      "WebKitWebProces": 631684,
+      "sh": 5428
+    },
+    "rss_peak_kb": {
+      "Xvfb": 57340,
+      "tauri-driver": 3952,
+      "WebKitWebDriver": 32008,
+      "xaxa-terminal": 217092,
+      "WebKitNetworkPr": 65052,
+      "WebKitWebProces": 637104,
+      "sh": 5428,
+      "seq": 2420
+    }
+  },
+  {
+    "label": "v0933-release",
+    "app": "<repo>/src-tauri/target/release/xaxa-terminal",
+    "renderer": "webgl",
+    "background": false,
+    "cmd": "seq 1 1000000",
+    "rep": 2,
+    "render_ms": 652,
+    "channel_fetches": 0,
+    "xterm_discards": 0,
+    "rss_before_kb": {
+      "Xvfb": 57340,
+      "tauri-driver": 3952,
+      "WebKitWebDriver": 27528,
+      "xaxa-terminal": 215532,
+      "WebKitNetworkPr": 65156,
+      "WebKitWebProces": 624356,
+      "sh": 5428
+    },
+    "rss_peak_kb": {
+      "Xvfb": 57340,
+      "tauri-driver": 3952,
+      "WebKitWebDriver": 31936,
+      "xaxa-terminal": 216608,
+      "WebKitNetworkPr": 65156,
+      "WebKitWebProces": 633312,
+      "sh": 5428,
+      "seq": 2424
+    }
+  },
+  {
+    "label": "v0933-release",
+    "app": "<repo>/src-tauri/target/release/xaxa-terminal",
+    "renderer": "webgl",
+    "background": false,
+    "cmd": "seq 1 2000000",
+    "rep": 2,
+    "render_ms": 1226,
+    "channel_fetches": 0,
+    "xterm_discards": 0,
+    "rss_before_kb": {
+      "Xvfb": 57340,
+      "tauri-driver": 3952,
+      "WebKitWebDriver": 27532,
+      "xaxa-terminal": 215496,
+      "WebKitNetworkPr": 65156,
+      "WebKitWebProces": 619328,
+      "sh": 5428
+    },
+    "rss_peak_kb": {
+      "Xvfb": 60508,
+      "tauri-driver": 3952,
+      "WebKitWebDriver": 31932,
+      "xaxa-terminal": 216148,
+      "WebKitNetworkPr": 65156,
+      "WebKitWebProces": 637636,
+      "sh": 5428,
+      "seq": 2428
+    }
+  }
+]

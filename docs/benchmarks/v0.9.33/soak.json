@@ -1,0 +1,8368 @@
+{
+ "schemaVersion": 1,
+ "startedAt": "2026-12-19T18:45:47.582Z",
+ "finishedAt": "2026-12-19T18:49:01.639Z",
+ "platform": {
+  "os": "linux",
+  "arch": "x64",
+  "release": "7.3.9-2-cachyos",
+  "node": "v26.15.0"
+ },
+ "config": {
+  "app": "<repo>/src-tauri/target/release/xaxa-terminal",
+  "out": "<repo>/docs/benchmarks/v0.9.33/soak.json",
+  "cycles": 3,
+  "scenarios": [
+   "local",
+   "ssh",
+   "sftp",
+   "vnc",
+   "rdp"
+  ],
+  "requireAll": true,
+  "localLines": 1000000,
+  "sshLines": 1000000,
+  "sftpSizeMb": 32,
+  "closeWaitMs": 4000,
+  "settleMaxMs": 30000,
+  "settleQuietMs": 1000,
+  "desktopWaitMs": 2500,
+  "actionTimeoutMs": 180000,
+  "connectTimeoutMs": 90000,
+  "vncTls": false,
+  "freerdpBridge": null,
+  "display": ":2"
+ },
+ "thresholds": {
+  "default": {
+   "maxGrowthMb": 96,
+   "maxRetentionMb": 256,
+   "maxGlobalRetentionMb": 384
+  },
+  "byScenario": {
+   "local": {
+    "maxGrowthMb": 96,
+    "maxRetentionMb": 256
+   },
+   "ssh": {
+    "maxGrowthMb": 96,
+    "maxRetentionMb": 256
+   },
+   "sftp": {
+    "maxGrowthMb": 96,
+    "maxRetentionMb": 256
+   },
+   "vnc": {
+    "maxGrowthMb": 96,
+    "maxRetentionMb": 256
+   },
+   "rdp": {
+    "maxGrowthMb": 96,
+    "maxRetentionMb": 256
+   }
+  }
+ },
+ "baseline": {
+  "label": "baseline",
+  "t": 1797705955887,
+  "total": {
+   "n": 3,
+   "pssKb": 313065,
+   "ussKb": 233140,
+   "rssKb": 587148,
+   "rssAnonKb": 198892,
+   "pssAnonKb": 198892,
+   "threads": 134,
+   "fds": 128,
+   "ticks": 133
+  },
+  "byKind": {
+   "app": {
+    "n": 1,
+    "pssKb": 108973,
+    "ussKb": 84556,
+    "rssKb": 210504,
+    "rssAnonKb": 54240,
+    "pssAnonKb": 54240,
+    "threads": 68,
+    "fds": 61,
+    "ticks": 38
+   },
+   "network": {
+    "n": 1,
+    "pssKb": 28624,
+    "ussKb": 22828,
+    "rssKb": 65416,
+    "rssAnonKb": 22756,
+    "pssAnonKb": 22756,
+    "threads": 12,
+    "fds": 27,
+    "ticks": 2
+   },
+   "web": {
+    "n": 1,
+    "pssKb": 175468,
+    "ussKb": 125756,
+    "rssKb": 311228,
+    "rssAnonKb": 121896,
+    "pssAnonKb": 121896,
+    "threads": 54,
+    "fds": 40,
+    "ticks": 93
+   }
+  },
+  "quiet": true,
+  "waitedMs": 4561,
+  "processes": [
+   {
+    "pid": 1978008,
+    "comm": "xaxa-terminal",
+    "kind": "app",
+    "ussKb": 84556,
+    "rssAnonKb": 54240,
+    "rssKb": 210504,
+    "pssKb": 108973,
+    "threads": 68,
+    "fds": 61
+   },
+   {
+    "pid": 1978118,
+    "comm": "WebKitNetworkPr",
+    "kind": "network",
+    "ussKb": 22828,
+    "rssAnonKb": 22756,
+    "rssKb": 65416,
+    "pssKb": 28624,
+    "threads": 12,
+    "fds": 27
+   },
+   {
+    "pid": 1978224,
+    "comm": "WebKitWebProces",
+    "kind": "web",
+    "ussKb": 125756,
+    "rssAnonKb": 121896,
+    "rssKb": 311228,
+    "pssKb": 175468,
+    "threads": 54,
+    "fds": 40
+   }
+  ]
+ },
+ "scenarios": {
+  "local": {
+   "id": "local",
+   "status": "failed",
+   "engine": null,
+   "pass": false,
+   "error": null,
+   "skipReason": null,
+   "missingEnv": [],
+   "thresholds": {
+    "maxGrowthMb": 96,
+    "maxRetentionMb": 256
+   },
+   "cyclesRequested": 3,
+   "cyclesCompleted": 3,
+   "baseline": {
+    "label": "baseline",
+    "t": 1797705955887,
+    "total": {
+     "n": 3,
+     "pssKb": 313065,
+     "ussKb": 233140,
+     "rssKb": 587148,
+     "rssAnonKb": 198892,
+     "pssAnonKb": 198892,
+     "threads": 134,
+     "fds": 128,
+     "ticks": 133
+    },
+    "byKind": {
+     "app": {
+      "n": 1,
+      "pssKb": 108973,
+      "ussKb": 84556,
+      "rssKb": 210504,
+      "rssAnonKb": 54240,
+      "pssAnonKb": 54240,
+      "threads": 68,
+      "fds": 61,
+      "ticks": 38
+     },
+     "network": {
+      "n": 1,
+      "pssKb": 28624,
+      "ussKb": 22828,
+      "rssKb": 65416,
+      "rssAnonKb": 22756,
+      "pssAnonKb": 22756,
+      "threads": 12,
+      "fds": 27,
+      "ticks": 2
+     },
+     "web": {
+      "n": 1,
+      "pssKb": 175468,
+      "ussKb": 125756,
+      "rssKb": 311228,
+      "rssAnonKb": 121896,
+      "pssAnonKb": 121896,
+      "threads": 54,
+      "fds": 40,
+      "ticks": 93
+     }
+    },
+    "app": {
+     "ussKb": 84556,
+     "rssAnonKb": 54240,
+     "threads": 68,
+     "fds": 61
+    },
+    "web": {
+     "ussKb": 125756,
+     "rssAnonKb": 121896,
+     "threads": 54,
+     "fds": 40,
+     "n": 1
+    },
+    "network": {
+     "ussKb": 22828,
+     "rssAnonKb": 22756,
+     "threads": 12,
+     "fds": 27
+    },
+    "shells": 0
+   },
+   "series": [
+    {
+     "label": "round 1 open",
+     "t": 1797705958346,
+     "total": {
+      "n": 4,
+      "pssKb": 576279,
+      "ussKb": 493088,
+      "rssKb": 857092,
+      "rssAnonKb": 457548,
+      "pssAnonKb": 457548,
+      "threads": 155,
+      "fds": 136,
+      "ticks": 279
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 111734,
+       "ussKb": 87324,
+       "rssKb": 213272,
+       "rssAnonKb": 56560,
+       "pssAnonKb": 56560,
+       "threads": 72,
+       "fds": 65,
+       "ticks": 78
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28432,
+       "ussKb": 22636,
+       "rssKb": 65224,
+       "rssAnonKb": 22564,
+       "pssAnonKb": 22564,
+       "threads": 12,
+       "fds": 27,
+       "ticks": 2
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 434504,
+       "ussKb": 381908,
+       "rssKb": 573236,
+       "rssAnonKb": 377720,
+       "pssAnonKb": 377720,
+       "threads": 70,
+       "fds": 40,
+       "ticks": 199
+      },
+      "shell": {
+       "n": 1,
+       "pssKb": 1609,
+       "ussKb": 1220,
+       "rssKb": 5360,
+       "rssAnonKb": 704,
+       "pssAnonKb": 704,
+       "threads": 1,
+       "fds": 4,
+       "ticks": 0
+      }
+     },
+     "round": 1,
+     "phase": "open"
+    },
+    {
+     "label": "round 1 closed",
+     "t": 1797705964756,
+     "total": {
+      "n": 3,
+      "pssKb": 572559,
+      "ussKb": 489548,
+      "rssKb": 850692,
+      "rssAnonKb": 454332,
+      "pssAnonKb": 454332,
+      "threads": 142,
+      "fds": 129,
+      "ticks": 319
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 110198,
+       "ussKb": 85844,
+       "rssKb": 211792,
+       "rssAnonKb": 54888,
+       "pssAnonKb": 54888,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 85
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28421,
+       "ussKb": 22624,
+       "rssKb": 65340,
+       "rssAnonKb": 22552,
+       "pssAnonKb": 22552,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 2
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 433940,
+       "ussKb": 381080,
+       "rssKb": 573560,
+       "rssAnonKb": 376892,
+       "pssAnonKb": 376892,
+       "threads": 64,
+       "fds": 40,
+       "ticks": 232
+      }
+     },
+     "round": 1,
+     "phase": "closed",
+     "processes": [
+      {
+       "pid": 1978008,
+       "comm": "xaxa-terminal",
+       "kind": "app",
+       "ussKb": 85844,
+       "rssAnonKb": 54888,
+       "rssKb": 211792,
+       "pssKb": 110198,
+       "threads": 67,
+       "fds": 62
+      },
+      {
+       "pid": 1978118,
+       "comm": "WebKitNetworkPr",
+       "kind": "network",
+       "ussKb": 22624,
+       "rssAnonKb": 22552,
+       "rssKb": 65340,
+       "pssKb": 28421,
+       "threads": 11,
+       "fds": 27
+      },
+      {
+       "pid": 1978224,
+       "comm": "WebKitWebProces",
+       "kind": "web",
+       "ussKb": 381080,
+       "rssAnonKb": 376892,
+       "rssKb": 573560,
+       "pssKb": 433940,
+       "threads": 64,
+       "fds": 40
+      }
+     ]
+    },
+    {
+     "label": "round 2 open",
+     "t": 1797705967393,
+     "total": {
+      "n": 4,
+      "pssKb": 594611,
+      "ussKb": 511236,
+      "rssKb": 876448,
+      "rssAnonKb": 475452,
+      "pssAnonKb": 475452,
+      "threads": 150,
+      "fds": 136,
+      "ticks": 455
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 113728,
+       "ussKb": 89376,
+       "rssKb": 215324,
+       "rssAnonKb": 58420,
+       "pssAnonKb": 58420,
+       "threads": 71,
+       "fds": 65,
+       "ticks": 127
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28421,
+       "ussKb": 22624,
+       "rssKb": 65340,
+       "rssAnonKb": 22552,
+       "pssAnonKb": 22552,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 2
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 450825,
+       "ussKb": 397968,
+       "rssKb": 590448,
+       "rssAnonKb": 393780,
+       "pssAnonKb": 393780,
+       "threads": 67,
+       "fds": 40,
+       "ticks": 326
+      },
+      "shell": {
+       "n": 1,
+       "pssKb": 1637,
+       "ussKb": 1268,
+       "rssKb": 5336,
+       "rssAnonKb": 700,
+       "pssAnonKb": 700,
+       "threads": 1,
+       "fds": 4,
+       "ticks": 0
+      }
+     },
+     "round": 2,
+     "phase": "open"
+    },
+    {
+     "label": "round 2 closed",
+     "t": 1797705974071,
+     "total": {
+      "n": 3,
+      "pssKb": 576476,
+      "ussKb": 493372,
+      "rssKb": 854516,
+      "rssAnonKb": 458156,
+      "pssAnonKb": 458156,
+      "threads": 142,
+      "fds": 129,
+      "ticks": 494
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 113732,
+       "ussKb": 89344,
+       "rssKb": 215292,
+       "rssAnonKb": 58388,
+       "pssAnonKb": 58388,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 134
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28426,
+       "ussKb": 22624,
+       "rssKb": 65340,
+       "rssAnonKb": 22552,
+       "pssAnonKb": 22552,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 2
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 434318,
+       "ussKb": 381404,
+       "rssKb": 573884,
+       "rssAnonKb": 377216,
+       "pssAnonKb": 377216,
+       "threads": 64,
+       "fds": 40,
+       "ticks": 358
+      }
+     },
+     "round": 2,
+     "phase": "closed",
+     "processes": [
+      {
+       "pid": 1978008,
+       "comm": "xaxa-terminal",
+       "kind": "app",
+       "ussKb": 89344,
+       "rssAnonKb": 58388,
+       "rssKb": 215292,
+       "pssKb": 113732,
+       "threads": 67,
+       "fds": 62
+      },
+      {
+       "pid": 1978118,
+       "comm": "WebKitNetworkPr",
+       "kind": "network",
+       "ussKb": 22624,
+       "rssAnonKb": 22552,
+       "rssKb": 65340,
+       "pssKb": 28426,
+       "threads": 11,
+       "fds": 27
+      },
+      {
+       "pid": 1978224,
+       "comm": "WebKitWebProces",
+       "kind": "web",
+       "ussKb": 381404,
+       "rssAnonKb": 377216,
+       "rssKb": 573884,
+       "pssKb": 434318,
+       "threads": 64,
+       "fds": 40
+      }
+     ]
+    },
+    {
+     "label": "round 3 open",
+     "t": 1797705976393,
+     "total": {
+      "n": 4,
+      "pssKb": 593272,
+      "ussKb": 509788,
+      "rssKb": 875072,
+      "rssAnonKb": 474068,
+      "pssAnonKb": 474068,
+      "threads": 150,
+      "fds": 136,
+      "ticks": 615
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 115892,
+       "ussKb": 91508,
+       "rssKb": 217456,
+       "rssAnonKb": 60552,
+       "pssAnonKb": 60552,
+       "threads": 71,
+       "fds": 65,
+       "ticks": 175
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28425,
+       "ussKb": 22624,
+       "rssKb": 65340,
+       "rssAnonKb": 22552,
+       "pssAnonKb": 22552,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 2
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 447358,
+       "ussKb": 394448,
+       "rssKb": 586928,
+       "rssAnonKb": 390260,
+       "pssAnonKb": 390260,
+       "threads": 67,
+       "fds": 40,
+       "ticks": 438
+      },
+      "shell": {
+       "n": 1,
+       "pssKb": 1597,
+       "ussKb": 1208,
+       "rssKb": 5348,
+       "rssAnonKb": 704,
+       "pssAnonKb": 704,
+       "threads": 1,
+       "fds": 4,
+       "ticks": 0
+      }
+     },
+     "round": 3,
+     "phase": "open"
+    },
+    {
+     "label": "round 3 closed",
+     "t": 1797705983056,
+     "total": {
+      "n": 3,
+      "pssKb": 580174,
+      "ussKb": 497076,
+      "rssKb": 858220,
+      "rssAnonKb": 461860,
+      "pssAnonKb": 461860,
+      "threads": 142,
+      "fds": 129,
+      "ticks": 655
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 114214,
+       "ussKb": 89828,
+       "rssKb": 215776,
+       "rssAnonKb": 58872,
+       "pssAnonKb": 58872,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 182
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28424,
+       "ussKb": 22624,
+       "rssKb": 65340,
+       "rssAnonKb": 22552,
+       "pssAnonKb": 22552,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 2
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 437536,
+       "ussKb": 384624,
+       "rssKb": 577104,
+       "rssAnonKb": 380436,
+       "pssAnonKb": 380436,
+       "threads": 64,
+       "fds": 40,
+       "ticks": 471
+      }
+     },
+     "round": 3,
+     "phase": "closed",
+     "processes": [
+      {
+       "pid": 1978008,
+       "comm": "xaxa-terminal",
+       "kind": "app",
+       "ussKb": 89828,
+       "rssAnonKb": 58872,
+       "rssKb": 215776,
+       "pssKb": 114214,
+       "threads": 67,
+       "fds": 62
+      },
+      {
+       "pid": 1978118,
+       "comm": "WebKitNetworkPr",
+       "kind": "network",
+       "ussKb": 22624,
+       "rssAnonKb": 22552,
+       "rssKb": 65340,
+       "pssKb": 28424,
+       "threads": 11,
+       "fds": 27
+      },
+      {
+       "pid": 1978224,
+       "comm": "WebKitWebProces",
+       "kind": "web",
+       "ussKb": 384624,
+       "rssAnonKb": 380436,
+       "rssKb": 577104,
+       "pssKb": 437536,
+       "threads": 64,
+       "fds": 40
+      }
+     ]
+    }
+   ],
+   "activeSeries": [
+    {
+     "round": 1,
+     "ms": 277,
+     "totalUssKb": 345368,
+     "totalRssAnonKb": 307648,
+     "totalRssKb": 709440,
+     "appUssKb": 86876,
+     "appRssAnonKb": 56072,
+     "webUssKb": 234240,
+     "webRssAnonKb": 227996,
+     "networkUssKb": 22836,
+     "threads": 156,
+     "fds": 139,
+     "procs": 5
+    },
+    {
+     "round": 2,
+     "ms": 272,
+     "totalUssKb": 514432,
+     "totalRssAnonKb": 478436,
+     "totalRssKb": 881740,
+     "appUssKb": 89748,
+     "appRssAnonKb": 58792,
+     "webUssKb": 400580,
+     "webRssAnonKb": 396264,
+     "networkUssKb": 22636,
+     "threads": 151,
+     "fds": 139,
+     "procs": 5
+    },
+    {
+     "round": 3,
+     "ms": 276,
+     "totalUssKb": 521116,
+     "totalRssAnonKb": 485308,
+     "totalRssKb": 888624,
+     "appUssKb": 92036,
+     "appRssAnonKb": 61076,
+     "webUssKb": 405040,
+     "webRssAnonKb": 400852,
+     "networkUssKb": 22636,
+     "threads": 151,
+     "fds": 139,
+     "procs": 5
+    }
+   ],
+   "rounds": [
+    {
+     "round": 1,
+     "timings": {
+      "openMs": 312,
+      "outputMs": 213,
+      "flagMs": 831,
+      "settleMs": 1624,
+      "closeMs": 8865
+     },
+     "open": {
+      "label": "round 1 open",
+      "t": 1797705958346,
+      "total": {
+       "n": 4,
+       "pssKb": 576279,
+       "ussKb": 493088,
+       "rssKb": 857092,
+       "rssAnonKb": 457548,
+       "pssAnonKb": 457548,
+       "threads": 155,
+       "fds": 136,
+       "ticks": 279
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 111734,
+        "ussKb": 87324,
+        "rssKb": 213272,
+        "rssAnonKb": 56560,
+        "pssAnonKb": 56560,
+        "threads": 72,
+        "fds": 65,
+        "ticks": 78
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28432,
+        "ussKb": 22636,
+        "rssKb": 65224,
+        "rssAnonKb": 22564,
+        "pssAnonKb": 22564,
+        "threads": 12,
+        "fds": 27,
+        "ticks": 2
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 434504,
+        "ussKb": 381908,
+        "rssKb": 573236,
+        "rssAnonKb": 377720,
+        "pssAnonKb": 377720,
+        "threads": 70,
+        "fds": 40,
+        "ticks": 199
+       },
+       "shell": {
+        "n": 1,
+        "pssKb": 1609,
+        "ussKb": 1220,
+        "rssKb": 5360,
+        "rssAnonKb": 704,
+        "pssAnonKb": 704,
+        "threads": 1,
+        "fds": 4,
+        "ticks": 0
+       }
+      },
+      "app": {
+       "ussKb": 87324,
+       "rssAnonKb": 56560,
+       "threads": 72,
+       "fds": 65
+      },
+      "web": {
+       "ussKb": 381908,
+       "rssAnonKb": 377720,
+       "threads": 70,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22636,
+       "rssAnonKb": 22564,
+       "threads": 12,
+       "fds": 27
+      },
+      "shells": 1
+     },
+     "closed": {
+      "label": "round 1 closed",
+      "t": 1797705964756,
+      "total": {
+       "n": 3,
+       "pssKb": 572559,
+       "ussKb": 489548,
+       "rssKb": 850692,
+       "rssAnonKb": 454332,
+       "pssAnonKb": 454332,
+       "threads": 142,
+       "fds": 129,
+       "ticks": 319
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 110198,
+        "ussKb": 85844,
+        "rssKb": 211792,
+        "rssAnonKb": 54888,
+        "pssAnonKb": 54888,
+        "threads": 67,
+        "fds": 62,
+        "ticks": 85
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28421,
+        "ussKb": 22624,
+        "rssKb": 65340,
+        "rssAnonKb": 22552,
+        "pssAnonKb": 22552,
+        "threads": 11,
+        "fds": 27,
+        "ticks": 2
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 433940,
+        "ussKb": 381080,
+        "rssKb": 573560,
+        "rssAnonKb": 376892,
+        "pssAnonKb": 376892,
+        "threads": 64,
+        "fds": 40,
+        "ticks": 232
+       }
+      },
+      "app": {
+       "ussKb": 85844,
+       "rssAnonKb": 54888,
+       "threads": 67,
+       "fds": 62
+      },
+      "web": {
+       "ussKb": 381080,
+       "rssAnonKb": 376892,
+       "threads": 64,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22624,
+       "rssAnonKb": 22552,
+       "threads": 11,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "peak": {
+      "total": {
+       "ussKb": 529324,
+       "rssAnonKb": 493784,
+       "rssKb": 893328,
+       "threads": 156,
+       "fds": 139,
+       "n": 5
+      },
+      "byKind": {
+       "app": {
+        "ussKb": 88872,
+        "rssAnonKb": 58108,
+        "rssKb": 214820,
+        "threads": 72,
+        "fds": 65,
+        "n": 1
+       },
+       "network": {
+        "ussKb": 22836,
+        "rssAnonKb": 22764,
+        "rssKb": 65424,
+        "threads": 12,
+        "fds": 27,
+        "n": 1
+       },
+       "web": {
+        "ussKb": 416396,
+        "rssAnonKb": 412208,
+        "rssKb": 607724,
+        "threads": 70,
+        "fds": 41,
+        "n": 1
+       },
+       "shell": {
+        "ussKb": 1416,
+        "rssAnonKb": 816,
+        "rssKb": 7784,
+        "threads": 2,
+        "fds": 7,
+        "n": 2
+       }
+      }
+     }
+    },
+    {
+     "round": 2,
+     "timings": {
+      "openMs": 202,
+      "outputMs": 206,
+      "flagMs": 725,
+      "settleMs": 1911,
+      "closeMs": 9314
+     },
+     "open": {
+      "label": "round 2 open",
+      "t": 1797705967393,
+      "total": {
+       "n": 4,
+       "pssKb": 594611,
+       "ussKb": 511236,
+       "rssKb": 876448,
+       "rssAnonKb": 475452,
+       "pssAnonKb": 475452,
+       "threads": 150,
+       "fds": 136,
+       "ticks": 455
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 113728,
+        "ussKb": 89376,
+        "rssKb": 215324,
+        "rssAnonKb": 58420,
+        "pssAnonKb": 58420,
+        "threads": 71,
+        "fds": 65,
+        "ticks": 127
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28421,
+        "ussKb": 22624,
+        "rssKb": 65340,
+        "rssAnonKb": 22552,
+        "pssAnonKb": 22552,
+        "threads": 11,
+        "fds": 27,
+        "ticks": 2
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 450825,
+        "ussKb": 397968,
+        "rssKb": 590448,
+        "rssAnonKb": 393780,
+        "pssAnonKb": 393780,
+        "threads": 67,
+        "fds": 40,
+        "ticks": 326
+       },
+       "shell": {
+        "n": 1,
+        "pssKb": 1637,
+        "ussKb": 1268,
+        "rssKb": 5336,
+        "rssAnonKb": 700,
+        "pssAnonKb": 700,
+        "threads": 1,
+        "fds": 4,
+        "ticks": 0
+       }
+      },
+      "app": {
+       "ussKb": 89376,
+       "rssAnonKb": 58420,
+       "threads": 71,
+       "fds": 65
+      },
+      "web": {
+       "ussKb": 397968,
+       "rssAnonKb": 393780,
+       "threads": 67,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22624,
+       "rssAnonKb": 22552,
+       "threads": 11,
+       "fds": 27
+      },
+      "shells": 1
+     },
+     "closed": {
+      "label": "round 2 closed",
+      "t": 1797705974071,
+      "total": {
+       "n": 3,
+       "pssKb": 576476,
+       "ussKb": 493372,
+       "rssKb": 854516,
+       "rssAnonKb": 458156,
+       "pssAnonKb": 458156,
+       "threads": 142,
+       "fds": 129,
+       "ticks": 494
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 113732,
+        "ussKb": 89344,
+        "rssKb": 215292,
+        "rssAnonKb": 58388,
+        "pssAnonKb": 58388,
+        "threads": 67,
+        "fds": 62,
+        "ticks": 134
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28426,
+        "ussKb": 22624,
+        "rssKb": 65340,
+        "rssAnonKb": 22552,
+        "pssAnonKb": 22552,
+        "threads": 11,
+        "fds": 27,
+        "ticks": 2
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 434318,
+        "ussKb": 381404,
+        "rssKb": 573884,
+        "rssAnonKb": 377216,
+        "pssAnonKb": 377216,
+        "threads": 64,
+        "fds": 40,
+        "ticks": 358
+       }
+      },
+      "app": {
+       "ussKb": 89344,
+       "rssAnonKb": 58388,
+       "threads": 67,
+       "fds": 62
+      },
+      "web": {
+       "ussKb": 381404,
+       "rssAnonKb": 377216,
+       "threads": 64,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22624,
+       "rssAnonKb": 22552,
+       "threads": 11,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "peak": {
+      "total": {
+       "ussKb": 522804,
+       "rssAnonKb": 487020,
+       "rssKb": 888016,
+       "threads": 151,
+       "fds": 139,
+       "n": 5
+      },
+      "byKind": {
+       "app": {
+        "ussKb": 90988,
+        "rssAnonKb": 60032,
+        "rssKb": 216936,
+        "threads": 71,
+        "fds": 65,
+        "n": 1
+       },
+       "network": {
+        "ussKb": 22636,
+        "rssAnonKb": 22564,
+        "rssKb": 65352,
+        "threads": 11,
+        "fds": 27,
+        "n": 1
+       },
+       "web": {
+        "ussKb": 407912,
+        "rssAnonKb": 403724,
+        "rssKb": 600392,
+        "threads": 67,
+        "fds": 40,
+        "n": 1
+       },
+       "shell": {
+        "ussKb": 1468,
+        "rssAnonKb": 816,
+        "rssKb": 7760,
+        "threads": 2,
+        "fds": 7,
+        "n": 2
+       }
+      }
+     }
+    },
+    {
+     "round": 3,
+     "timings": {
+      "openMs": 208,
+      "outputMs": 165,
+      "flagMs": 684,
+      "settleMs": 1637,
+      "closeMs": 8985
+     },
+     "open": {
+      "label": "round 3 open",
+      "t": 1797705976393,
+      "total": {
+       "n": 4,
+       "pssKb": 593272,
+       "ussKb": 509788,
+       "rssKb": 875072,
+       "rssAnonKb": 474068,
+       "pssAnonKb": 474068,
+       "threads": 150,
+       "fds": 136,
+       "ticks": 615
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 115892,
+        "ussKb": 91508,
+        "rssKb": 217456,
+        "rssAnonKb": 60552,
+        "pssAnonKb": 60552,
+        "threads": 71,
+        "fds": 65,
+        "ticks": 175
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28425,
+        "ussKb": 22624,
+        "rssKb": 65340,
+        "rssAnonKb": 22552,
+        "pssAnonKb": 22552,
+        "threads": 11,
+        "fds": 27,
+        "ticks": 2
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 447358,
+        "ussKb": 394448,
+        "rssKb": 586928,
+        "rssAnonKb": 390260,
+        "pssAnonKb": 390260,
+        "threads": 67,
+        "fds": 40,
+        "ticks": 438
+       },
+       "shell": {
+        "n": 1,
+        "pssKb": 1597,
+        "ussKb": 1208,
+        "rssKb": 5348,
+        "rssAnonKb": 704,
+        "pssAnonKb": 704,
+        "threads": 1,
+        "fds": 4,
+        "ticks": 0
+       }
+      },
+      "app": {
+       "ussKb": 91508,
+       "rssAnonKb": 60552,
+       "threads": 71,
+       "fds": 65
+      },
+      "web": {
+       "ussKb": 394448,
+       "rssAnonKb": 390260,
+       "threads": 67,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22624,
+       "rssAnonKb": 22552,
+       "threads": 11,
+       "fds": 27
+      },
+      "shells": 1
+     },
+     "closed": {
+      "label": "round 3 closed",
+      "t": 1797705983056,
+      "total": {
+       "n": 3,
+       "pssKb": 580174,
+       "ussKb": 497076,
+       "rssKb": 858220,
+       "rssAnonKb": 461860,
+       "pssAnonKb": 461860,
+       "threads": 142,
+       "fds": 129,
+       "ticks": 655
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 114214,
+        "ussKb": 89828,
+        "rssKb": 215776,
+        "rssAnonKb": 58872,
+        "pssAnonKb": 58872,
+        "threads": 67,
+        "fds": 62,
+        "ticks": 182
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28424,
+        "ussKb": 22624,
+        "rssKb": 65340,
+        "rssAnonKb": 22552,
+        "pssAnonKb": 22552,
+        "threads": 11,
+        "fds": 27,
+        "ticks": 2
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 437536,
+        "ussKb": 384624,
+        "rssKb": 577104,
+        "rssAnonKb": 380436,
+        "pssAnonKb": 380436,
+        "threads": 64,
+        "fds": 40,
+        "ticks": 471
+       }
+      },
+      "app": {
+       "ussKb": 89828,
+       "rssAnonKb": 58872,
+       "threads": 67,
+       "fds": 62
+      },
+      "web": {
+       "ussKb": 384624,
+       "rssAnonKb": 380436,
+       "threads": 64,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22624,
+       "rssAnonKb": 22552,
+       "threads": 11,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "peak": {
+      "total": {
+       "ussKb": 526848,
+       "rssAnonKb": 491128,
+       "rssKb": 892132,
+       "threads": 151,
+       "fds": 139,
+       "n": 5
+      },
+      "byKind": {
+       "app": {
+        "ussKb": 92728,
+        "rssAnonKb": 61772,
+        "rssKb": 218676,
+        "threads": 71,
+        "fds": 65,
+        "n": 1
+       },
+       "network": {
+        "ussKb": 22636,
+        "rssAnonKb": 22564,
+        "rssKb": 65352,
+        "threads": 11,
+        "fds": 27,
+        "n": 1
+       },
+       "web": {
+        "ussKb": 410276,
+        "rssAnonKb": 406088,
+        "rssKb": 602756,
+        "threads": 67,
+        "fds": 40,
+        "n": 1
+       },
+       "shell": {
+        "ussKb": 1404,
+        "rssAnonKb": 816,
+        "rssKb": 7772,
+        "threads": 2,
+        "fds": 7,
+        "n": 2
+       }
+      }
+     }
+    }
+   ],
+   "comparisons": {
+    "baseline": {
+     "label": "baseline",
+     "t": 1797705955887,
+     "total": {
+      "n": 3,
+      "pssKb": 313065,
+      "ussKb": 233140,
+      "rssKb": 587148,
+      "rssAnonKb": 198892,
+      "pssAnonKb": 198892,
+      "threads": 134,
+      "fds": 128,
+      "ticks": 133
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 108973,
+       "ussKb": 84556,
+       "rssKb": 210504,
+       "rssAnonKb": 54240,
+       "pssAnonKb": 54240,
+       "threads": 68,
+       "fds": 61,
+       "ticks": 38
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28624,
+       "ussKb": 22828,
+       "rssKb": 65416,
+       "rssAnonKb": 22756,
+       "pssAnonKb": 22756,
+       "threads": 12,
+       "fds": 27,
+       "ticks": 2
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 175468,
+       "ussKb": 125756,
+       "rssKb": 311228,
+       "rssAnonKb": 121896,
+       "pssAnonKb": 121896,
+       "threads": 54,
+       "fds": 40,
+       "ticks": 93
+      }
+     },
+     "app": {
+      "ussKb": 84556,
+      "rssAnonKb": 54240,
+      "threads": 68,
+      "fds": 61
+     },
+     "web": {
+      "ussKb": 125756,
+      "rssAnonKb": 121896,
+      "threads": 54,
+      "fds": 40,
+      "n": 1
+     },
+     "network": {
+      "ussKb": 22828,
+      "rssAnonKb": 22756,
+      "threads": 12,
+      "fds": 27
+     },
+     "shells": 0
+    },
+    "firstClosed": {
+     "label": "round 1 closed",
+     "t": 1797705964756,
+     "total": {
+      "n": 3,
+      "pssKb": 572559,
+      "ussKb": 489548,
+      "rssKb": 850692,
+      "rssAnonKb": 454332,
+      "pssAnonKb": 454332,
+      "threads": 142,
+      "fds": 129,
+      "ticks": 319
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 110198,
+       "ussKb": 85844,
+       "rssKb": 211792,
+       "rssAnonKb": 54888,
+       "pssAnonKb": 54888,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 85
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28421,
+       "ussKb": 22624,
+       "rssKb": 65340,
+       "rssAnonKb": 22552,
+       "pssAnonKb": 22552,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 2
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 433940,
+       "ussKb": 381080,
+       "rssKb": 573560,
+       "rssAnonKb": 376892,
+       "pssAnonKb": 376892,
+       "threads": 64,
+       "fds": 40,
+       "ticks": 232
+      }
+     },
+     "app": {
+      "ussKb": 85844,
+      "rssAnonKb": 54888,
+      "threads": 67,
+      "fds": 62
+     },
+     "web": {
+      "ussKb": 381080,
+      "rssAnonKb": 376892,
+      "threads": 64,
+      "fds": 40,
+      "n": 1
+     },
+     "network": {
+      "ussKb": 22624,
+      "rssAnonKb": 22552,
+      "threads": 11,
+      "fds": 27
+     },
+     "shells": 0
+    },
+    "lastClosed": {
+     "label": "round 3 closed",
+     "t": 1797705983056,
+     "total": {
+      "n": 3,
+      "pssKb": 580174,
+      "ussKb": 497076,
+      "rssKb": 858220,
+      "rssAnonKb": 461860,
+      "pssAnonKb": 461860,
+      "threads": 142,
+      "fds": 129,
+      "ticks": 655
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 114214,
+       "ussKb": 89828,
+       "rssKb": 215776,
+       "rssAnonKb": 58872,
+       "pssAnonKb": 58872,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 182
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28424,
+       "ussKb": 22624,
+       "rssKb": 65340,
+       "rssAnonKb": 22552,
+       "pssAnonKb": 22552,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 2
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 437536,
+       "ussKb": 384624,
+       "rssKb": 577104,
+       "rssAnonKb": 380436,
+       "pssAnonKb": 380436,
+       "threads": 64,
+       "fds": 40,
+       "ticks": 471
+      }
+     },
+     "app": {
+      "ussKb": 89828,
+      "rssAnonKb": 58872,
+      "threads": 67,
+      "fds": 62
+     },
+     "web": {
+      "ussKb": 384624,
+      "rssAnonKb": 380436,
+      "threads": 64,
+      "fds": 40,
+      "n": 1
+     },
+     "network": {
+      "ussKb": 22624,
+      "rssAnonKb": 22552,
+      "threads": 11,
+      "fds": 27
+     },
+     "shells": 0
+    },
+    "growthKb": 7528,
+    "growthMiB": 7.3515625,
+    "retentionKb": 263936,
+    "retentionMiB": 257.75,
+    "anonGrowthKb": 7528,
+    "anonGrowthMiB": 7.3515625,
+    "anonRetentionKb": 262968,
+    "anonRetentionMiB": 256.8046875,
+    "byKind": {
+     "app": {
+      "firstClosedUssKb": 85844,
+      "firstClosedRssAnonKb": 54888,
+      "lastClosedUssKb": 89828,
+      "lastClosedRssAnonKb": 58872,
+      "growthKb": 3984,
+      "retentionKb": 5272
+     },
+     "network": {
+      "firstClosedUssKb": 22624,
+      "firstClosedRssAnonKb": 22552,
+      "lastClosedUssKb": 22624,
+      "lastClosedRssAnonKb": 22552,
+      "growthKb": 0,
+      "retentionKb": -204
+     },
+     "web": {
+      "firstClosedUssKb": 381080,
+      "firstClosedRssAnonKb": 376892,
+      "lastClosedUssKb": 384624,
+      "lastClosedRssAnonKb": 380436,
+      "growthKb": 3544,
+      "retentionKb": 258868
+     }
+    }
+   },
+   "checks": [
+    {
+     "name": "accumulation",
+     "metric": "total-uss",
+     "description": "last round closed USS - first round closed USS",
+     "actualKb": 7528,
+     "limitKb": 98304,
+     "actualMiB": 7.3515625,
+     "limitMiB": 96,
+     "pass": true
+    },
+    {
+     "name": "retention",
+     "metric": "total-uss",
+     "description": "last round closed USS - baseline USS",
+     "actualKb": 263936,
+     "limitKb": 262144,
+     "actualMiB": 257.75,
+     "limitMiB": 256,
+     "pass": false
+    },
+    {
+     "name": "thread-accumulation",
+     "metric": "threads",
+     "description": "last round closed threads - first round closed threads",
+     "actual": 0,
+     "limit": 8,
+     "pass": true
+    },
+    {
+     "name": "fd-accumulation",
+     "metric": "fds",
+     "description": "last round closed fds - first round closed fds",
+     "actual": 0,
+     "limit": 8,
+     "pass": true
+    },
+    {
+     "name": "leftover-shells",
+     "metric": "shells",
+     "description": "shell processes still alive after closing all tabs",
+     "actual": 0,
+     "limit": 0,
+     "pass": true
+    }
+   ],
+   "resources": {
+    "baseline": {
+     "processes": 3,
+     "threads": 134,
+     "fds": 128,
+     "shells": 0
+    },
+    "final": {
+     "processes": 3,
+     "threads": 142,
+     "fds": 129,
+     "shells": 0
+    },
+    "peak": {
+     "processes": 5,
+     "threads": 156,
+     "fds": 139
+    },
+    "leftoverShells": 0,
+    "byKind": {
+     "baseline": {
+      "app": {
+       "n": 1,
+       "threads": 68,
+       "fds": 61,
+       "ussKb": 84556,
+       "rssAnonKb": 54240
+      },
+      "network": {
+       "n": 1,
+       "threads": 12,
+       "fds": 27,
+       "ussKb": 22828,
+       "rssAnonKb": 22756
+      },
+      "web": {
+       "n": 1,
+       "threads": 54,
+       "fds": 40,
+       "ussKb": 125756,
+       "rssAnonKb": 121896
+      }
+     },
+     "final": {
+      "app": {
+       "n": 1,
+       "threads": 67,
+       "fds": 62,
+       "ussKb": 89828,
+       "rssAnonKb": 58872
+      },
+      "network": {
+       "n": 1,
+       "threads": 11,
+       "fds": 27,
+       "ussKb": 22624,
+       "rssAnonKb": 22552
+      },
+      "web": {
+       "n": 1,
+       "threads": 64,
+       "fds": 40,
+       "ussKb": 384624,
+       "rssAnonKb": 380436
+      }
+     }
+    }
+   },
+   "timings": {
+    "setupMs": 18183,
+    "totalMs": 27168
+   }
+  },
+  "ssh": {
+   "id": "ssh",
+   "status": "passed",
+   "engine": null,
+   "pass": true,
+   "error": null,
+   "skipReason": null,
+   "missingEnv": [],
+   "thresholds": {
+    "maxGrowthMb": 96,
+    "maxRetentionMb": 256
+   },
+   "cyclesRequested": 3,
+   "cyclesCompleted": 3,
+   "baseline": {
+    "label": "ssh baseline",
+    "t": 1797705984910,
+    "total": {
+     "n": 3,
+     "pssKb": 580238,
+     "ussKb": 497140,
+     "rssKb": 858284,
+     "rssAnonKb": 461924,
+     "pssAnonKb": 461924,
+     "threads": 142,
+     "fds": 129,
+     "ticks": 655
+    },
+    "byKind": {
+     "app": {
+      "n": 1,
+      "pssKb": 114221,
+      "ussKb": 89836,
+      "rssKb": 215784,
+      "rssAnonKb": 58880,
+      "pssAnonKb": 58880,
+      "threads": 67,
+      "fds": 62,
+      "ticks": 182
+     },
+     "network": {
+      "n": 1,
+      "pssKb": 28424,
+      "ussKb": 22624,
+      "rssKb": 65340,
+      "rssAnonKb": 22552,
+      "pssAnonKb": 22552,
+      "threads": 11,
+      "fds": 27,
+      "ticks": 2
+     },
+     "web": {
+      "n": 1,
+      "pssKb": 437593,
+      "ussKb": 384680,
+      "rssKb": 577160,
+      "rssAnonKb": 380492,
+      "pssAnonKb": 380492,
+      "threads": 64,
+      "fds": 40,
+      "ticks": 471
+     }
+    },
+    "app": {
+     "ussKb": 89836,
+     "rssAnonKb": 58880,
+     "threads": 67,
+     "fds": 62
+    },
+    "web": {
+     "ussKb": 384680,
+     "rssAnonKb": 380492,
+     "threads": 64,
+     "fds": 40,
+     "n": 1
+    },
+    "network": {
+     "ussKb": 22624,
+     "rssAnonKb": 22552,
+     "threads": 11,
+     "fds": 27
+    },
+    "shells": 0
+   },
+   "series": [
+    {
+     "label": "round 1 open",
+     "t": 1797705992448,
+     "total": {
+      "n": 3,
+      "pssKb": 635857,
+      "ussKb": 552224,
+      "rssKb": 915576,
+      "rssAnonKb": 514652,
+      "pssAnonKb": 514652,
+      "threads": 147,
+      "fds": 130,
+      "ticks": 964
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 114100,
+       "ussKb": 89696,
+       "rssKb": 215964,
+       "rssAnonKb": 56852,
+       "pssAnonKb": 56852,
+       "threads": 67,
+       "fds": 63,
+       "ticks": 255
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28407,
+       "ussKb": 22616,
+       "rssKb": 65332,
+       "rssAnonKb": 22544,
+       "pssAnonKb": 22544,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 3
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 493350,
+       "ussKb": 439912,
+       "rssKb": 634280,
+       "rssAnonKb": 435256,
+       "pssAnonKb": 435256,
+       "threads": 69,
+       "fds": 40,
+       "ticks": 706
+      }
+     },
+     "round": 1,
+     "phase": "open"
+    },
+    {
+     "label": "round 1 closed",
+     "t": 1797705999171,
+     "total": {
+      "n": 3,
+      "pssKb": 630456,
+      "ussKb": 546824,
+      "rssKb": 910176,
+      "rssAnonKb": 509252,
+      "pssAnonKb": 509252,
+      "threads": 144,
+      "fds": 129,
+      "ticks": 1004
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 113876,
+       "ussKb": 89472,
+       "rssKb": 215740,
+       "rssAnonKb": 56628,
+       "pssAnonKb": 56628,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 262
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28407,
+       "ussKb": 22616,
+       "rssKb": 65332,
+       "rssAnonKb": 22544,
+       "pssAnonKb": 22544,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 3
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 488173,
+       "ussKb": 434736,
+       "rssKb": 629104,
+       "rssAnonKb": 430080,
+       "pssAnonKb": 430080,
+       "threads": 66,
+       "fds": 40,
+       "ticks": 739
+      }
+     },
+     "round": 1,
+     "phase": "closed",
+     "processes": [
+      {
+       "pid": 1978008,
+       "comm": "xaxa-terminal",
+       "kind": "app",
+       "ussKb": 89472,
+       "rssAnonKb": 56628,
+       "rssKb": 215740,
+       "pssKb": 113876,
+       "threads": 67,
+       "fds": 62
+      },
+      {
+       "pid": 1978118,
+       "comm": "WebKitNetworkPr",
+       "kind": "network",
+       "ussKb": 22616,
+       "rssAnonKb": 22544,
+       "rssKb": 65332,
+       "pssKb": 28407,
+       "threads": 11,
+       "fds": 27
+      },
+      {
+       "pid": 1978224,
+       "comm": "WebKitWebProces",
+       "kind": "web",
+       "ussKb": 434736,
+       "rssAnonKb": 430080,
+       "rssKb": 629104,
+       "pssKb": 488173,
+       "threads": 66,
+       "fds": 40
+      }
+     ]
+    },
+    {
+     "label": "round 2 open",
+     "t": 1797706004674,
+     "total": {
+      "n": 3,
+      "pssKb": 632651,
+      "ussKb": 549020,
+      "rssKb": 912372,
+      "rssAnonKb": 511448,
+      "pssAnonKb": 511448,
+      "threads": 147,
+      "fds": 130,
+      "ticks": 1252
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 114247,
+       "ussKb": 89844,
+       "rssKb": 216112,
+       "rssAnonKb": 57000,
+       "pssAnonKb": 57000,
+       "threads": 67,
+       "fds": 63,
+       "ticks": 328
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28407,
+       "ussKb": 22616,
+       "rssKb": 65332,
+       "rssAnonKb": 22544,
+       "pssAnonKb": 22544,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 3
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 489997,
+       "ussKb": 436560,
+       "rssKb": 630928,
+       "rssAnonKb": 431904,
+       "pssAnonKb": 431904,
+       "threads": 69,
+       "fds": 40,
+       "ticks": 921
+      }
+     },
+     "round": 2,
+     "phase": "open"
+    },
+    {
+     "label": "round 2 closed",
+     "t": 1797706011401,
+     "total": {
+      "n": 3,
+      "pssKb": 629247,
+      "ussKb": 545628,
+      "rssKb": 908980,
+      "rssAnonKb": 508056,
+      "pssAnonKb": 508056,
+      "threads": 144,
+      "fds": 129,
+      "ticks": 1293
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 113953,
+       "ussKb": 89548,
+       "rssKb": 215816,
+       "rssAnonKb": 56704,
+       "pssAnonKb": 56704,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 336
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28409,
+       "ussKb": 22616,
+       "rssKb": 65332,
+       "rssAnonKb": 22544,
+       "pssAnonKb": 22544,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 3
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 486885,
+       "ussKb": 433464,
+       "rssKb": 627832,
+       "rssAnonKb": 428808,
+       "pssAnonKb": 428808,
+       "threads": 66,
+       "fds": 40,
+       "ticks": 954
+      }
+     },
+     "round": 2,
+     "phase": "closed",
+     "processes": [
+      {
+       "pid": 1978008,
+       "comm": "xaxa-terminal",
+       "kind": "app",
+       "ussKb": 89548,
+       "rssAnonKb": 56704,
+       "rssKb": 215816,
+       "pssKb": 113953,
+       "threads": 67,
+       "fds": 62
+      },
+      {
+       "pid": 1978118,
+       "comm": "WebKitNetworkPr",
+       "kind": "network",
+       "ussKb": 22616,
+       "rssAnonKb": 22544,
+       "rssKb": 65332,
+       "pssKb": 28409,
+       "threads": 11,
+       "fds": 27
+      },
+      {
+       "pid": 1978224,
+       "comm": "WebKitWebProces",
+       "kind": "web",
+       "ussKb": 433464,
+       "rssAnonKb": 428808,
+       "rssKb": 627832,
+       "pssKb": 486885,
+       "threads": 66,
+       "fds": 40
+      }
+     ]
+    },
+    {
+     "label": "round 3 open",
+     "t": 1797706018184,
+     "total": {
+      "n": 3,
+      "pssKb": 633246,
+      "ussKb": 549656,
+      "rssKb": 913008,
+      "rssAnonKb": 512016,
+      "pssAnonKb": 512016,
+      "threads": 147,
+      "fds": 130,
+      "ticks": 1536
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 114369,
+       "ussKb": 89968,
+       "rssKb": 216236,
+       "rssAnonKb": 57124,
+       "pssAnonKb": 57124,
+       "threads": 67,
+       "fds": 63,
+       "ticks": 402
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28409,
+       "ussKb": 22616,
+       "rssKb": 65332,
+       "rssAnonKb": 22544,
+       "pssAnonKb": 22544,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 3
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 490468,
+       "ussKb": 437072,
+       "rssKb": 631440,
+       "rssAnonKb": 432348,
+       "pssAnonKb": 432348,
+       "threads": 69,
+       "fds": 40,
+       "ticks": 1131
+      }
+     },
+     "round": 3,
+     "phase": "open"
+    },
+    {
+     "label": "round 3 closed",
+     "t": 1797706024911,
+     "total": {
+      "n": 3,
+      "pssKb": 633939,
+      "ussKb": 550348,
+      "rssKb": 913700,
+      "rssAnonKb": 512708,
+      "pssAnonKb": 512708,
+      "threads": 144,
+      "fds": 129,
+      "ticks": 1574
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 114349,
+       "ussKb": 89948,
+       "rssKb": 216216,
+       "rssAnonKb": 57104,
+       "pssAnonKb": 57104,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 408
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28409,
+       "ussKb": 22616,
+       "rssKb": 65332,
+       "rssAnonKb": 22544,
+       "pssAnonKb": 22544,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 3
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 491181,
+       "ussKb": 437784,
+       "rssKb": 632152,
+       "rssAnonKb": 433060,
+       "pssAnonKb": 433060,
+       "threads": 66,
+       "fds": 40,
+       "ticks": 1163
+      }
+     },
+     "round": 3,
+     "phase": "closed",
+     "processes": [
+      {
+       "pid": 1978008,
+       "comm": "xaxa-terminal",
+       "kind": "app",
+       "ussKb": 89948,
+       "rssAnonKb": 57104,
+       "rssKb": 216216,
+       "pssKb": 114349,
+       "threads": 67,
+       "fds": 62
+      },
+      {
+       "pid": 1978118,
+       "comm": "WebKitNetworkPr",
+       "kind": "network",
+       "ussKb": 22616,
+       "rssAnonKb": 22544,
+       "rssKb": 65332,
+       "pssKb": 28409,
+       "threads": 11,
+       "fds": 27
+      },
+      {
+       "pid": 1978224,
+       "comm": "WebKitWebProces",
+       "kind": "web",
+       "ussKb": 437784,
+       "rssAnonKb": 433060,
+       "rssKb": 632152,
+       "pssKb": 491181,
+       "threads": 66,
+       "fds": 40
+      }
+     ]
+    }
+   ],
+   "activeSeries": [
+    {
+     "round": 1,
+     "ms": 270,
+     "totalUssKb": 339748,
+     "totalRssAnonKb": 302164,
+     "totalRssKb": 702832,
+     "appUssKb": 89932,
+     "appRssAnonKb": 57076,
+     "webUssKb": 227200,
+     "webRssAnonKb": 222544,
+     "networkUssKb": 22616,
+     "threads": 147,
+     "fds": 131,
+     "procs": 3
+    },
+    {
+     "round": 1,
+     "ms": 775,
+     "totalUssKb": 463016,
+     "totalRssAnonKb": 425352,
+     "totalRssKb": 826276,
+     "appUssKb": 89808,
+     "appRssAnonKb": 56964,
+     "webUssKb": 350592,
+     "webRssAnonKb": 345844,
+     "networkUssKb": 22616,
+     "threads": 147,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 1,
+     "ms": 1276,
+     "totalUssKb": 564728,
+     "totalRssAnonKb": 527060,
+     "totalRssKb": 927984,
+     "appUssKb": 89860,
+     "appRssAnonKb": 56988,
+     "webUssKb": 452252,
+     "webRssAnonKb": 447528,
+     "networkUssKb": 22616,
+     "threads": 147,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 1,
+     "ms": 1777,
+     "totalUssKb": 554592,
+     "totalRssAnonKb": 517020,
+     "totalRssKb": 917944,
+     "appUssKb": 89776,
+     "appRssAnonKb": 56932,
+     "webUssKb": 442200,
+     "webRssAnonKb": 437544,
+     "networkUssKb": 22616,
+     "threads": 147,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 1,
+     "ms": 2545,
+     "totalUssKb": 552316,
+     "totalRssAnonKb": 514744,
+     "totalRssKb": 915668,
+     "appUssKb": 89696,
+     "appRssAnonKb": 56852,
+     "webUssKb": 440004,
+     "webRssAnonKb": 435348,
+     "networkUssKb": 22616,
+     "threads": 147,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 2,
+     "ms": 276,
+     "totalUssKb": 355892,
+     "totalRssAnonKb": 318312,
+     "totalRssKb": 719236,
+     "appUssKb": 90112,
+     "appRssAnonKb": 57268,
+     "webUssKb": 243164,
+     "webRssAnonKb": 238500,
+     "networkUssKb": 22616,
+     "threads": 147,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 2,
+     "ms": 778,
+     "totalUssKb": 489968,
+     "totalRssAnonKb": 452164,
+     "totalRssKb": 853088,
+     "appUssKb": 90000,
+     "appRssAnonKb": 57144,
+     "webUssKb": 377352,
+     "webRssAnonKb": 372476,
+     "networkUssKb": 22616,
+     "threads": 147,
+     "fds": 132,
+     "procs": 3
+    },
+    {
+     "round": 2,
+     "ms": 1280,
+     "totalUssKb": 550760,
+     "totalRssAnonKb": 513188,
+     "totalRssKb": 914112,
+     "appUssKb": 89984,
+     "appRssAnonKb": 57140,
+     "webUssKb": 438160,
+     "webRssAnonKb": 433504,
+     "networkUssKb": 22616,
+     "threads": 147,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 2,
+     "ms": 2024,
+     "totalUssKb": 549576,
+     "totalRssAnonKb": 512004,
+     "totalRssKb": 912928,
+     "appUssKb": 89844,
+     "appRssAnonKb": 57000,
+     "webUssKb": 437116,
+     "webRssAnonKb": 432460,
+     "networkUssKb": 22616,
+     "threads": 147,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 2,
+     "ms": 2766,
+     "totalUssKb": 549176,
+     "totalRssAnonKb": 511604,
+     "totalRssKb": 912528,
+     "appUssKb": 89844,
+     "appRssAnonKb": 57000,
+     "webUssKb": 436716,
+     "webRssAnonKb": 432060,
+     "networkUssKb": 22616,
+     "threads": 147,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 271,
+     "totalUssKb": 355012,
+     "totalRssAnonKb": 317332,
+     "totalRssKb": 718320,
+     "appUssKb": 90108,
+     "appRssAnonKb": 57264,
+     "webUssKb": 242288,
+     "webRssAnonKb": 237524,
+     "networkUssKb": 22616,
+     "threads": 147,
+     "fds": 132,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 777,
+     "totalUssKb": 557824,
+     "totalRssAnonKb": 519224,
+     "totalRssKb": 920216,
+     "appUssKb": 90192,
+     "appRssAnonKb": 57348,
+     "webUssKb": 445016,
+     "webRssAnonKb": 439332,
+     "networkUssKb": 22616,
+     "threads": 147,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 1278,
+     "totalUssKb": 564644,
+     "totalRssAnonKb": 526972,
+     "totalRssKb": 927964,
+     "appUssKb": 90292,
+     "appRssAnonKb": 57416,
+     "webUssKb": 451736,
+     "webRssAnonKb": 447012,
+     "networkUssKb": 22616,
+     "threads": 147,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 2019,
+     "totalUssKb": 549412,
+     "totalRssAnonKb": 511772,
+     "totalRssKb": 912764,
+     "appUssKb": 90200,
+     "appRssAnonKb": 57356,
+     "webUssKb": 436596,
+     "webRssAnonKb": 431872,
+     "networkUssKb": 22616,
+     "threads": 147,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 2543,
+     "totalUssKb": 549116,
+     "totalRssAnonKb": 511476,
+     "totalRssKb": 912468,
+     "appUssKb": 90188,
+     "appRssAnonKb": 57344,
+     "webUssKb": 436312,
+     "webRssAnonKb": 431588,
+     "networkUssKb": 22616,
+     "threads": 147,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 3082,
+     "totalUssKb": 548968,
+     "totalRssAnonKb": 511328,
+     "totalRssKb": 912320,
+     "appUssKb": 90188,
+     "appRssAnonKb": 57344,
+     "webUssKb": 436164,
+     "webRssAnonKb": 431440,
+     "networkUssKb": 22616,
+     "threads": 147,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 3629,
+     "totalUssKb": 551548,
+     "totalRssAnonKb": 513908,
+     "totalRssKb": 914900,
+     "appUssKb": 90008,
+     "appRssAnonKb": 57164,
+     "webUssKb": 438924,
+     "webRssAnonKb": 434200,
+     "networkUssKb": 22616,
+     "threads": 147,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 4174,
+     "totalUssKb": 549656,
+     "totalRssAnonKb": 512016,
+     "totalRssKb": 913008,
+     "appUssKb": 89968,
+     "appRssAnonKb": 57124,
+     "webUssKb": 437072,
+     "webRssAnonKb": 432348,
+     "networkUssKb": 22616,
+     "threads": 147,
+     "fds": 130,
+     "procs": 3
+    }
+   ],
+   "rounds": [
+    {
+     "round": 1,
+     "timings": {
+      "connectMs": 3302,
+      "sshelMs": 13094,
+      "openMs": 13094
+     },
+     "open": {
+      "label": "round 1 open",
+      "t": 1797705992448,
+      "total": {
+       "n": 3,
+       "pssKb": 635857,
+       "ussKb": 552224,
+       "rssKb": 915576,
+       "rssAnonKb": 514652,
+       "pssAnonKb": 514652,
+       "threads": 147,
+       "fds": 130,
+       "ticks": 964
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 114100,
+        "ussKb": 89696,
+        "rssKb": 215964,
+        "rssAnonKb": 56852,
+        "pssAnonKb": 56852,
+        "threads": 67,
+        "fds": 63,
+        "ticks": 255
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28407,
+        "ussKb": 22616,
+        "rssKb": 65332,
+        "rssAnonKb": 22544,
+        "pssAnonKb": 22544,
+        "threads": 11,
+        "fds": 27,
+        "ticks": 3
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 493350,
+        "ussKb": 439912,
+        "rssKb": 634280,
+        "rssAnonKb": 435256,
+        "pssAnonKb": 435256,
+        "threads": 69,
+        "fds": 40,
+        "ticks": 706
+       }
+      },
+      "app": {
+       "ussKb": 89696,
+       "rssAnonKb": 56852,
+       "threads": 67,
+       "fds": 63
+      },
+      "web": {
+       "ussKb": 439912,
+       "rssAnonKb": 435256,
+       "threads": 69,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22616,
+       "rssAnonKb": 22544,
+       "threads": 11,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "closed": {
+      "label": "round 1 closed",
+      "t": 1797705999171,
+      "total": {
+       "n": 3,
+       "pssKb": 630456,
+       "ussKb": 546824,
+       "rssKb": 910176,
+       "rssAnonKb": 509252,
+       "pssAnonKb": 509252,
+       "threads": 144,
+       "fds": 129,
+       "ticks": 1004
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 113876,
+        "ussKb": 89472,
+        "rssKb": 215740,
+        "rssAnonKb": 56628,
+        "pssAnonKb": 56628,
+        "threads": 67,
+        "fds": 62,
+        "ticks": 262
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28407,
+        "ussKb": 22616,
+        "rssKb": 65332,
+        "rssAnonKb": 22544,
+        "pssAnonKb": 22544,
+        "threads": 11,
+        "fds": 27,
+        "ticks": 3
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 488173,
+        "ussKb": 434736,
+        "rssKb": 629104,
+        "rssAnonKb": 430080,
+        "pssAnonKb": 430080,
+        "threads": 66,
+        "fds": 40,
+        "ticks": 739
+       }
+      },
+      "app": {
+       "ussKb": 89472,
+       "rssAnonKb": 56628,
+       "threads": 67,
+       "fds": 62
+      },
+      "web": {
+       "ussKb": 434736,
+       "rssAnonKb": 430080,
+       "threads": 66,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22616,
+       "rssAnonKb": 22544,
+       "threads": 11,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "peak": {
+      "total": {
+       "ussKb": 570628,
+       "rssAnonKb": 533056,
+       "rssKb": 933980,
+       "threads": 147,
+       "fds": 131,
+       "n": 3
+      },
+      "byKind": {
+       "app": {
+        "ussKb": 90020,
+        "rssAnonKb": 57176,
+        "rssKb": 216288,
+        "threads": 67,
+        "fds": 63,
+        "n": 1
+       },
+       "network": {
+        "ussKb": 22616,
+        "rssAnonKb": 22544,
+        "rssKb": 65332,
+        "threads": 11,
+        "fds": 27,
+        "n": 1
+       },
+       "web": {
+        "ussKb": 458056,
+        "rssAnonKb": 453400,
+        "rssKb": 652424,
+        "threads": 69,
+        "fds": 41,
+        "n": 1
+       }
+      }
+     }
+    },
+    {
+     "round": 2,
+     "timings": {
+      "connectMs": 2209,
+      "sshelMs": 12230,
+      "openMs": 12230
+     },
+     "open": {
+      "label": "round 2 open",
+      "t": 1797706004674,
+      "total": {
+       "n": 3,
+       "pssKb": 632651,
+       "ussKb": 549020,
+       "rssKb": 912372,
+       "rssAnonKb": 511448,
+       "pssAnonKb": 511448,
+       "threads": 147,
+       "fds": 130,
+       "ticks": 1252
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 114247,
+        "ussKb": 89844,
+        "rssKb": 216112,
+        "rssAnonKb": 57000,
+        "pssAnonKb": 57000,
+        "threads": 67,
+        "fds": 63,
+        "ticks": 328
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28407,
+        "ussKb": 22616,
+        "rssKb": 65332,
+        "rssAnonKb": 22544,
+        "pssAnonKb": 22544,
+        "threads": 11,
+        "fds": 27,
+        "ticks": 3
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 489997,
+        "ussKb": 436560,
+        "rssKb": 630928,
+        "rssAnonKb": 431904,
+        "pssAnonKb": 431904,
+        "threads": 69,
+        "fds": 40,
+        "ticks": 921
+       }
+      },
+      "app": {
+       "ussKb": 89844,
+       "rssAnonKb": 57000,
+       "threads": 67,
+       "fds": 63
+      },
+      "web": {
+       "ussKb": 436560,
+       "rssAnonKb": 431904,
+       "threads": 69,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22616,
+       "rssAnonKb": 22544,
+       "threads": 11,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "closed": {
+      "label": "round 2 closed",
+      "t": 1797706011401,
+      "total": {
+       "n": 3,
+       "pssKb": 629247,
+       "ussKb": 545628,
+       "rssKb": 908980,
+       "rssAnonKb": 508056,
+       "pssAnonKb": 508056,
+       "threads": 144,
+       "fds": 129,
+       "ticks": 1293
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 113953,
+        "ussKb": 89548,
+        "rssKb": 215816,
+        "rssAnonKb": 56704,
+        "pssAnonKb": 56704,
+        "threads": 67,
+        "fds": 62,
+        "ticks": 336
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28409,
+        "ussKb": 22616,
+        "rssKb": 65332,
+        "rssAnonKb": 22544,
+        "pssAnonKb": 22544,
+        "threads": 11,
+        "fds": 27,
+        "ticks": 3
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 486885,
+        "ussKb": 433464,
+        "rssKb": 627832,
+        "rssAnonKb": 428808,
+        "pssAnonKb": 428808,
+        "threads": 66,
+        "fds": 40,
+        "ticks": 954
+       }
+      },
+      "app": {
+       "ussKb": 89548,
+       "rssAnonKb": 56704,
+       "threads": 67,
+       "fds": 62
+      },
+      "web": {
+       "ussKb": 433464,
+       "rssAnonKb": 428808,
+       "threads": 66,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22616,
+       "rssAnonKb": 22544,
+       "threads": 11,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "peak": {
+      "total": {
+       "ussKb": 566344,
+       "rssAnonKb": 529568,
+       "rssKb": 930492,
+       "threads": 147,
+       "fds": 132,
+       "n": 3
+      },
+      "byKind": {
+       "app": {
+        "ussKb": 90144,
+        "rssAnonKb": 57300,
+        "rssKb": 216412,
+        "threads": 67,
+        "fds": 65,
+        "n": 1
+       },
+       "network": {
+        "ussKb": 22616,
+        "rssAnonKb": 22544,
+        "rssKb": 65332,
+        "threads": 11,
+        "fds": 27,
+        "n": 1
+       },
+       "web": {
+        "ussKb": 453796,
+        "rssAnonKb": 449936,
+        "rssKb": 648960,
+        "threads": 69,
+        "fds": 40,
+        "n": 1
+       }
+      }
+     }
+    },
+    {
+     "round": 3,
+     "timings": {
+      "connectMs": 2348,
+      "sshelMs": 13510,
+      "openMs": 13510
+     },
+     "open": {
+      "label": "round 3 open",
+      "t": 1797706018184,
+      "total": {
+       "n": 3,
+       "pssKb": 633246,
+       "ussKb": 549656,
+       "rssKb": 913008,
+       "rssAnonKb": 512016,
+       "pssAnonKb": 512016,
+       "threads": 147,
+       "fds": 130,
+       "ticks": 1536
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 114369,
+        "ussKb": 89968,
+        "rssKb": 216236,
+        "rssAnonKb": 57124,
+        "pssAnonKb": 57124,
+        "threads": 67,
+        "fds": 63,
+        "ticks": 402
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28409,
+        "ussKb": 22616,
+        "rssKb": 65332,
+        "rssAnonKb": 22544,
+        "pssAnonKb": 22544,
+        "threads": 11,
+        "fds": 27,
+        "ticks": 3
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 490468,
+        "ussKb": 437072,
+        "rssKb": 631440,
+        "rssAnonKb": 432348,
+        "pssAnonKb": 432348,
+        "threads": 69,
+        "fds": 40,
+        "ticks": 1131
+       }
+      },
+      "app": {
+       "ussKb": 89968,
+       "rssAnonKb": 57124,
+       "threads": 67,
+       "fds": 63
+      },
+      "web": {
+       "ussKb": 437072,
+       "rssAnonKb": 432348,
+       "threads": 69,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22616,
+       "rssAnonKb": 22544,
+       "threads": 11,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "closed": {
+      "label": "round 3 closed",
+      "t": 1797706024911,
+      "total": {
+       "n": 3,
+       "pssKb": 633939,
+       "ussKb": 550348,
+       "rssKb": 913700,
+       "rssAnonKb": 512708,
+       "pssAnonKb": 512708,
+       "threads": 144,
+       "fds": 129,
+       "ticks": 1574
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 114349,
+        "ussKb": 89948,
+        "rssKb": 216216,
+        "rssAnonKb": 57104,
+        "pssAnonKb": 57104,
+        "threads": 67,
+        "fds": 62,
+        "ticks": 408
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28409,
+        "ussKb": 22616,
+        "rssKb": 65332,
+        "rssAnonKb": 22544,
+        "pssAnonKb": 22544,
+        "threads": 11,
+        "fds": 27,
+        "ticks": 3
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 491181,
+        "ussKb": 437784,
+        "rssKb": 632152,
+        "rssAnonKb": 433060,
+        "pssAnonKb": 433060,
+        "threads": 66,
+        "fds": 40,
+        "ticks": 1163
+       }
+      },
+      "app": {
+       "ussKb": 89948,
+       "rssAnonKb": 57104,
+       "threads": 67,
+       "fds": 62
+      },
+      "web": {
+       "ussKb": 437784,
+       "rssAnonKb": 433060,
+       "threads": 66,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22616,
+       "rssAnonKb": 22544,
+       "threads": 11,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "peak": {
+      "total": {
+       "ussKb": 565368,
+       "rssAnonKb": 527708,
+       "rssKb": 928700,
+       "threads": 147,
+       "fds": 133,
+       "n": 3
+      },
+      "byKind": {
+       "app": {
+        "ussKb": 90416,
+        "rssAnonKb": 57560,
+        "rssKb": 216672,
+        "threads": 67,
+        "fds": 65,
+        "n": 1
+       },
+       "network": {
+        "ussKb": 22616,
+        "rssAnonKb": 22544,
+        "rssKb": 65332,
+        "threads": 11,
+        "fds": 27,
+        "n": 1
+       },
+       "web": {
+        "ussKb": 452336,
+        "rssAnonKb": 447604,
+        "rssKb": 646696,
+        "threads": 69,
+        "fds": 41,
+        "n": 1
+       }
+      }
+     }
+    }
+   ],
+   "comparisons": {
+    "baseline": {
+     "label": "ssh baseline",
+     "t": 1797705984910,
+     "total": {
+      "n": 3,
+      "pssKb": 580238,
+      "ussKb": 497140,
+      "rssKb": 858284,
+      "rssAnonKb": 461924,
+      "pssAnonKb": 461924,
+      "threads": 142,
+      "fds": 129,
+      "ticks": 655
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 114221,
+       "ussKb": 89836,
+       "rssKb": 215784,
+       "rssAnonKb": 58880,
+       "pssAnonKb": 58880,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 182
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28424,
+       "ussKb": 22624,
+       "rssKb": 65340,
+       "rssAnonKb": 22552,
+       "pssAnonKb": 22552,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 2
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 437593,
+       "ussKb": 384680,
+       "rssKb": 577160,
+       "rssAnonKb": 380492,
+       "pssAnonKb": 380492,
+       "threads": 64,
+       "fds": 40,
+       "ticks": 471
+      }
+     },
+     "app": {
+      "ussKb": 89836,
+      "rssAnonKb": 58880,
+      "threads": 67,
+      "fds": 62
+     },
+     "web": {
+      "ussKb": 384680,
+      "rssAnonKb": 380492,
+      "threads": 64,
+      "fds": 40,
+      "n": 1
+     },
+     "network": {
+      "ussKb": 22624,
+      "rssAnonKb": 22552,
+      "threads": 11,
+      "fds": 27
+     },
+     "shells": 0
+    },
+    "firstClosed": {
+     "label": "round 1 closed",
+     "t": 1797705999171,
+     "total": {
+      "n": 3,
+      "pssKb": 630456,
+      "ussKb": 546824,
+      "rssKb": 910176,
+      "rssAnonKb": 509252,
+      "pssAnonKb": 509252,
+      "threads": 144,
+      "fds": 129,
+      "ticks": 1004
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 113876,
+       "ussKb": 89472,
+       "rssKb": 215740,
+       "rssAnonKb": 56628,
+       "pssAnonKb": 56628,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 262
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28407,
+       "ussKb": 22616,
+       "rssKb": 65332,
+       "rssAnonKb": 22544,
+       "pssAnonKb": 22544,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 3
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 488173,
+       "ussKb": 434736,
+       "rssKb": 629104,
+       "rssAnonKb": 430080,
+       "pssAnonKb": 430080,
+       "threads": 66,
+       "fds": 40,
+       "ticks": 739
+      }
+     },
+     "app": {
+      "ussKb": 89472,
+      "rssAnonKb": 56628,
+      "threads": 67,
+      "fds": 62
+     },
+     "web": {
+      "ussKb": 434736,
+      "rssAnonKb": 430080,
+      "threads": 66,
+      "fds": 40,
+      "n": 1
+     },
+     "network": {
+      "ussKb": 22616,
+      "rssAnonKb": 22544,
+      "threads": 11,
+      "fds": 27
+     },
+     "shells": 0
+    },
+    "lastClosed": {
+     "label": "round 3 closed",
+     "t": 1797706024911,
+     "total": {
+      "n": 3,
+      "pssKb": 633939,
+      "ussKb": 550348,
+      "rssKb": 913700,
+      "rssAnonKb": 512708,
+      "pssAnonKb": 512708,
+      "threads": 144,
+      "fds": 129,
+      "ticks": 1574
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 114349,
+       "ussKb": 89948,
+       "rssKb": 216216,
+       "rssAnonKb": 57104,
+       "pssAnonKb": 57104,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 408
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28409,
+       "ussKb": 22616,
+       "rssKb": 65332,
+       "rssAnonKb": 22544,
+       "pssAnonKb": 22544,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 3
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 491181,
+       "ussKb": 437784,
+       "rssKb": 632152,
+       "rssAnonKb": 433060,
+       "pssAnonKb": 433060,
+       "threads": 66,
+       "fds": 40,
+       "ticks": 1163
+      }
+     },
+     "app": {
+      "ussKb": 89948,
+      "rssAnonKb": 57104,
+      "threads": 67,
+      "fds": 62
+     },
+     "web": {
+      "ussKb": 437784,
+      "rssAnonKb": 433060,
+      "threads": 66,
+      "fds": 40,
+      "n": 1
+     },
+     "network": {
+      "ussKb": 22616,
+      "rssAnonKb": 22544,
+      "threads": 11,
+      "fds": 27
+     },
+     "shells": 0
+    },
+    "growthKb": 3524,
+    "growthMiB": 3.44140625,
+    "retentionKb": 53208,
+    "retentionMiB": 51.9609375,
+    "anonGrowthKb": 3456,
+    "anonGrowthMiB": 3.375,
+    "anonRetentionKb": 50784,
+    "anonRetentionMiB": 49.59375,
+    "byKind": {
+     "app": {
+      "firstClosedUssKb": 89472,
+      "firstClosedRssAnonKb": 56628,
+      "lastClosedUssKb": 89948,
+      "lastClosedRssAnonKb": 57104,
+      "growthKb": 476,
+      "retentionKb": 112
+     },
+     "network": {
+      "firstClosedUssKb": 22616,
+      "firstClosedRssAnonKb": 22544,
+      "lastClosedUssKb": 22616,
+      "lastClosedRssAnonKb": 22544,
+      "growthKb": 0,
+      "retentionKb": -8
+     },
+     "web": {
+      "firstClosedUssKb": 434736,
+      "firstClosedRssAnonKb": 430080,
+      "lastClosedUssKb": 437784,
+      "lastClosedRssAnonKb": 433060,
+      "growthKb": 3048,
+      "retentionKb": 53104
+     }
+    }
+   },
+   "checks": [
+    {
+     "name": "accumulation",
+     "metric": "total-uss",
+     "description": "last round closed USS - first round closed USS",
+     "actualKb": 3524,
+     "limitKb": 98304,
+     "actualMiB": 3.44140625,
+     "limitMiB": 96,
+     "pass": true
+    },
+    {
+     "name": "retention",
+     "metric": "total-uss",
+     "description": "last round closed USS - baseline USS",
+     "actualKb": 53208,
+     "limitKb": 262144,
+     "actualMiB": 51.9609375,
+     "limitMiB": 256,
+     "pass": true
+    },
+    {
+     "name": "thread-accumulation",
+     "metric": "threads",
+     "description": "last round closed threads - first round closed threads",
+     "actual": 0,
+     "limit": 8,
+     "pass": true
+    },
+    {
+     "name": "fd-accumulation",
+     "metric": "fds",
+     "description": "last round closed fds - first round closed fds",
+     "actual": 0,
+     "limit": 8,
+     "pass": true
+    },
+    {
+     "name": "leftover-shells",
+     "metric": "shells",
+     "description": "shell processes still alive after closing all tabs",
+     "actual": 0,
+     "limit": 0,
+     "pass": true
+    }
+   ],
+   "resources": {
+    "baseline": {
+     "processes": 3,
+     "threads": 142,
+     "fds": 129,
+     "shells": 0
+    },
+    "final": {
+     "processes": 3,
+     "threads": 144,
+     "fds": 129,
+     "shells": 0
+    },
+    "peak": {
+     "processes": 3,
+     "threads": 147,
+     "fds": 133
+    },
+    "leftoverShells": 0,
+    "byKind": {
+     "baseline": {
+      "app": {
+       "n": 1,
+       "threads": 67,
+       "fds": 62,
+       "ussKb": 89836,
+       "rssAnonKb": 58880
+      },
+      "network": {
+       "n": 1,
+       "threads": 11,
+       "fds": 27,
+       "ussKb": 22624,
+       "rssAnonKb": 22552
+      },
+      "web": {
+       "n": 1,
+       "threads": 64,
+       "fds": 40,
+       "ussKb": 384680,
+       "rssAnonKb": 380492
+      }
+     },
+     "final": {
+      "app": {
+       "n": 1,
+       "threads": 67,
+       "fds": 62,
+       "ussKb": 89948,
+       "rssAnonKb": 57104
+      },
+      "network": {
+       "n": 1,
+       "threads": 11,
+       "fds": 27,
+       "ussKb": 22616,
+       "rssAnonKb": 22544
+      },
+      "web": {
+       "n": 1,
+       "threads": 66,
+       "fds": 40,
+       "ussKb": 437784,
+       "rssAnonKb": 433060
+      }
+     }
+    }
+   },
+   "timings": {
+    "setupMs": 28345,
+    "totalMs": 41855
+   }
+  },
+  "sftp": {
+   "id": "sftp",
+   "status": "passed",
+   "engine": null,
+   "pass": true,
+   "error": null,
+   "skipReason": null,
+   "missingEnv": [],
+   "thresholds": {
+    "maxGrowthMb": 96,
+    "maxRetentionMb": 256
+   },
+   "cyclesRequested": 3,
+   "cyclesCompleted": 3,
+   "baseline": {
+    "label": "sftp baseline",
+    "t": 1797706026812,
+    "total": {
+     "n": 3,
+     "pssKb": 634002,
+     "ussKb": 550416,
+     "rssKb": 913768,
+     "rssAnonKb": 512776,
+     "pssAnonKb": 512776,
+     "threads": 144,
+     "fds": 129,
+     "ticks": 1574
+    },
+    "byKind": {
+     "app": {
+      "n": 1,
+      "pssKb": 114367,
+      "ussKb": 89968,
+      "rssKb": 216236,
+      "rssAnonKb": 57124,
+      "pssAnonKb": 57124,
+      "threads": 67,
+      "fds": 62,
+      "ticks": 408
+     },
+     "network": {
+      "n": 1,
+      "pssKb": 28409,
+      "ussKb": 22616,
+      "rssKb": 65332,
+      "rssAnonKb": 22544,
+      "pssAnonKb": 22544,
+      "threads": 11,
+      "fds": 27,
+      "ticks": 3
+     },
+     "web": {
+      "n": 1,
+      "pssKb": 491226,
+      "ussKb": 437832,
+      "rssKb": 632200,
+      "rssAnonKb": 433108,
+      "pssAnonKb": 433108,
+      "threads": 66,
+      "fds": 40,
+      "ticks": 1163
+     }
+    },
+    "app": {
+     "ussKb": 89968,
+     "rssAnonKb": 57124,
+     "threads": 67,
+     "fds": 62
+    },
+    "web": {
+     "ussKb": 437832,
+     "rssAnonKb": 433108,
+     "threads": 66,
+     "fds": 40,
+     "n": 1
+    },
+    "network": {
+     "ussKb": 22616,
+     "rssAnonKb": 22544,
+     "threads": 11,
+     "fds": 27
+    },
+    "shells": 0
+   },
+   "series": [
+    {
+     "label": "round 1 open",
+     "t": 1797706032347,
+     "total": {
+      "n": 3,
+      "pssKb": 396726,
+      "ussKb": 313040,
+      "rssKb": 677324,
+      "rssAnonKb": 275024,
+      "pssAnonKb": 275024,
+      "threads": 144,
+      "fds": 130,
+      "ticks": 1674
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 117226,
+       "ussKb": 92880,
+       "rssKb": 219164,
+       "rssAnonKb": 59988,
+       "pssAnonKb": 59988,
+       "threads": 67,
+       "fds": 63,
+       "ticks": 426
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28381,
+       "ussKb": 22596,
+       "rssKb": 65312,
+       "rssAnonKb": 22524,
+       "pssAnonKb": 22524,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 3
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 251119,
+       "ussKb": 197564,
+       "rssKb": 392848,
+       "rssAnonKb": 192512,
+       "pssAnonKb": 192512,
+       "threads": 66,
+       "fds": 40,
+       "ticks": 1245
+      }
+     },
+     "round": 1,
+     "phase": "open"
+    },
+    {
+     "label": "round 1 closed",
+     "t": 1797706038744,
+     "total": {
+      "n": 3,
+      "pssKb": 395984,
+      "ussKb": 312208,
+      "rssKb": 676492,
+      "rssAnonKb": 274192,
+      "pssAnonKb": 274192,
+      "threads": 144,
+      "fds": 129,
+      "ticks": 1709
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 117234,
+       "ussKb": 92856,
+       "rssKb": 219140,
+       "rssAnonKb": 59964,
+       "pssAnonKb": 59964,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 432
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28357,
+       "ussKb": 22568,
+       "rssKb": 65284,
+       "rssAnonKb": 22496,
+       "pssAnonKb": 22496,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 3
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 250393,
+       "ussKb": 196784,
+       "rssKb": 392068,
+       "rssAnonKb": 191732,
+       "pssAnonKb": 191732,
+       "threads": 66,
+       "fds": 40,
+       "ticks": 1274
+      }
+     },
+     "round": 1,
+     "phase": "closed",
+     "processes": [
+      {
+       "pid": 1978008,
+       "comm": "xaxa-terminal",
+       "kind": "app",
+       "ussKb": 92856,
+       "rssAnonKb": 59964,
+       "rssKb": 219140,
+       "pssKb": 117234,
+       "threads": 67,
+       "fds": 62
+      },
+      {
+       "pid": 1978118,
+       "comm": "WebKitNetworkPr",
+       "kind": "network",
+       "ussKb": 22568,
+       "rssAnonKb": 22496,
+       "rssKb": 65284,
+       "pssKb": 28357,
+       "threads": 11,
+       "fds": 27
+      },
+      {
+       "pid": 1978224,
+       "comm": "WebKitWebProces",
+       "kind": "web",
+       "ussKb": 196784,
+       "rssAnonKb": 191732,
+       "rssKb": 392068,
+       "pssKb": 250393,
+       "threads": 66,
+       "fds": 40
+      }
+     ]
+    },
+    {
+     "label": "round 2 open",
+     "t": 1797706043161,
+     "total": {
+      "n": 3,
+      "pssKb": 405962,
+      "ussKb": 322180,
+      "rssKb": 686464,
+      "rssAnonKb": 284164,
+      "pssAnonKb": 284164,
+      "threads": 136,
+      "fds": 130,
+      "ticks": 1759
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 118509,
+       "ussKb": 94128,
+       "rssKb": 220412,
+       "rssAnonKb": 61236,
+       "pssAnonKb": 61236,
+       "threads": 67,
+       "fds": 63,
+       "ticks": 442
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28339,
+       "ussKb": 22548,
+       "rssKb": 65264,
+       "rssAnonKb": 22476,
+       "pssAnonKb": 22476,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 3
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 259114,
+       "ussKb": 205504,
+       "rssKb": 400788,
+       "rssAnonKb": 200452,
+       "pssAnonKb": 200452,
+       "threads": 58,
+       "fds": 40,
+       "ticks": 1314
+      }
+     },
+     "round": 2,
+     "phase": "open"
+    },
+    {
+     "label": "round 2 closed",
+     "t": 1797706049843,
+     "total": {
+      "n": 3,
+      "pssKb": 406874,
+      "ussKb": 323092,
+      "rssKb": 687376,
+      "rssAnonKb": 285076,
+      "pssAnonKb": 285076,
+      "threads": 136,
+      "fds": 129,
+      "ticks": 1797
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 118481,
+       "ussKb": 94100,
+       "rssKb": 220384,
+       "rssAnonKb": 61208,
+       "pssAnonKb": 61208,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 450
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28335,
+       "ussKb": 22544,
+       "rssKb": 65260,
+       "rssAnonKb": 22472,
+       "pssAnonKb": 22472,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 3
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 260058,
+       "ussKb": 206448,
+       "rssKb": 401732,
+       "rssAnonKb": 201396,
+       "pssAnonKb": 201396,
+       "threads": 58,
+       "fds": 40,
+       "ticks": 1344
+      }
+     },
+     "round": 2,
+     "phase": "closed",
+     "processes": [
+      {
+       "pid": 1978008,
+       "comm": "xaxa-terminal",
+       "kind": "app",
+       "ussKb": 94100,
+       "rssAnonKb": 61208,
+       "rssKb": 220384,
+       "pssKb": 118481,
+       "threads": 67,
+       "fds": 62
+      },
+      {
+       "pid": 1978118,
+       "comm": "WebKitNetworkPr",
+       "kind": "network",
+       "ussKb": 22544,
+       "rssAnonKb": 22472,
+       "rssKb": 65260,
+       "pssKb": 28335,
+       "threads": 11,
+       "fds": 27
+      },
+      {
+       "pid": 1978224,
+       "comm": "WebKitWebProces",
+       "kind": "web",
+       "ussKb": 206448,
+       "rssAnonKb": 201396,
+       "rssKb": 401732,
+       "pssKb": 260058,
+       "threads": 58,
+       "fds": 40
+      }
+     ]
+    },
+    {
+     "label": "round 3 open",
+     "t": 1797706055210,
+     "total": {
+      "n": 3,
+      "pssKb": 404118,
+      "ussKb": 320432,
+      "rssKb": 684716,
+      "rssAnonKb": 282416,
+      "pssAnonKb": 282416,
+      "threads": 144,
+      "fds": 130,
+      "ticks": 1853
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 118890,
+       "ussKb": 94544,
+       "rssKb": 220828,
+       "rssAnonKb": 61652,
+       "pssAnonKb": 61652,
+       "threads": 67,
+       "fds": 63,
+       "ticks": 460
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28305,
+       "ussKb": 22520,
+       "rssKb": 65236,
+       "rssAnonKb": 22448,
+       "pssAnonKb": 22448,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 3
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 256923,
+       "ussKb": 203368,
+       "rssKb": 398652,
+       "rssAnonKb": 198316,
+       "pssAnonKb": 198316,
+       "threads": 66,
+       "fds": 40,
+       "ticks": 1390
+      }
+     },
+     "round": 3,
+     "phase": "open"
+    },
+    {
+     "label": "round 3 closed",
+     "t": 1797706061880,
+     "total": {
+      "n": 3,
+      "pssKb": 401669,
+      "ussKb": 317980,
+      "rssKb": 682264,
+      "rssAnonKb": 279964,
+      "pssAnonKb": 279964,
+      "threads": 135,
+      "fds": 129,
+      "ticks": 1889
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 116623,
+       "ussKb": 92276,
+       "rssKb": 218560,
+       "rssAnonKb": 59384,
+       "pssAnonKb": 59384,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 466
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28298,
+       "ussKb": 22512,
+       "rssKb": 65228,
+       "rssAnonKb": 22440,
+       "pssAnonKb": 22440,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 3
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 256748,
+       "ussKb": 203192,
+       "rssKb": 398476,
+       "rssAnonKb": 198140,
+       "pssAnonKb": 198140,
+       "threads": 57,
+       "fds": 40,
+       "ticks": 1420
+      }
+     },
+     "round": 3,
+     "phase": "closed",
+     "processes": [
+      {
+       "pid": 1978008,
+       "comm": "xaxa-terminal",
+       "kind": "app",
+       "ussKb": 92276,
+       "rssAnonKb": 59384,
+       "rssKb": 218560,
+       "pssKb": 116623,
+       "threads": 67,
+       "fds": 62
+      },
+      {
+       "pid": 1978118,
+       "comm": "WebKitNetworkPr",
+       "kind": "network",
+       "ussKb": 22512,
+       "rssAnonKb": 22440,
+       "rssKb": 65228,
+       "pssKb": 28298,
+       "threads": 11,
+       "fds": 27
+      },
+      {
+       "pid": 1978224,
+       "comm": "WebKitWebProces",
+       "kind": "web",
+       "ussKb": 203192,
+       "rssAnonKb": 198140,
+       "rssKb": 398476,
+       "pssKb": 256748,
+       "threads": 57,
+       "fds": 40
+      }
+     ]
+    }
+   ],
+   "activeSeries": [
+    {
+     "round": 1,
+     "ms": 269,
+     "totalUssKb": 313188,
+     "totalRssAnonKb": 275172,
+     "totalRssKb": 677472,
+     "appUssKb": 93004,
+     "appRssAnonKb": 60112,
+     "webUssKb": 197560,
+     "webRssAnonKb": 192508,
+     "networkUssKb": 22624,
+     "threads": 144,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 1,
+     "ms": 1014,
+     "totalUssKb": 313040,
+     "totalRssAnonKb": 275024,
+     "totalRssKb": 677324,
+     "appUssKb": 92880,
+     "appRssAnonKb": 59988,
+     "webUssKb": 197564,
+     "webRssAnonKb": 192512,
+     "networkUssKb": 22596,
+     "threads": 144,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 1,
+     "ms": 1535,
+     "totalUssKb": 313040,
+     "totalRssAnonKb": 275024,
+     "totalRssKb": 677324,
+     "appUssKb": 92880,
+     "appRssAnonKb": 59988,
+     "webUssKb": 197564,
+     "webRssAnonKb": 192512,
+     "networkUssKb": 22596,
+     "threads": 144,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 2,
+     "ms": 270,
+     "totalUssKb": 322424,
+     "totalRssAnonKb": 284408,
+     "totalRssKb": 686708,
+     "appUssKb": 94184,
+     "appRssAnonKb": 61292,
+     "webUssKb": 205664,
+     "webRssAnonKb": 200612,
+     "networkUssKb": 22576,
+     "threads": 136,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 2,
+     "ms": 1009,
+     "totalUssKb": 322180,
+     "totalRssAnonKb": 284164,
+     "totalRssKb": 686464,
+     "appUssKb": 94128,
+     "appRssAnonKb": 61236,
+     "webUssKb": 205504,
+     "webRssAnonKb": 200452,
+     "networkUssKb": 22548,
+     "threads": 136,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 2,
+     "ms": 1540,
+     "totalUssKb": 322180,
+     "totalRssAnonKb": 284164,
+     "totalRssKb": 686464,
+     "appUssKb": 94128,
+     "appRssAnonKb": 61236,
+     "webUssKb": 205504,
+     "webRssAnonKb": 200452,
+     "networkUssKb": 22548,
+     "threads": 136,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 271,
+     "totalUssKb": 320388,
+     "totalRssAnonKb": 282372,
+     "totalRssKb": 684672,
+     "appUssKb": 94240,
+     "appRssAnonKb": 61348,
+     "webUssKb": 203628,
+     "webRssAnonKb": 198576,
+     "networkUssKb": 22520,
+     "threads": 144,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 772,
+     "totalUssKb": 320636,
+     "totalRssAnonKb": 282620,
+     "totalRssKb": 684920,
+     "appUssKb": 94580,
+     "appRssAnonKb": 61688,
+     "webUssKb": 203520,
+     "webRssAnonKb": 198468,
+     "networkUssKb": 22536,
+     "threads": 144,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 1517,
+     "totalUssKb": 320564,
+     "totalRssAnonKb": 282548,
+     "totalRssKb": 684848,
+     "appUssKb": 94552,
+     "appRssAnonKb": 61660,
+     "webUssKb": 203492,
+     "webRssAnonKb": 198440,
+     "networkUssKb": 22520,
+     "threads": 144,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 2020,
+     "totalUssKb": 320564,
+     "totalRssAnonKb": 282548,
+     "totalRssKb": 684848,
+     "appUssKb": 94552,
+     "appRssAnonKb": 61660,
+     "webUssKb": 203492,
+     "webRssAnonKb": 198440,
+     "networkUssKb": 22520,
+     "threads": 144,
+     "fds": 130,
+     "procs": 3
+    }
+   ],
+   "rounds": [
+    {
+     "round": 1,
+     "timings": {
+      "connectMs": 1387,
+      "localMs": 426,
+      "uploadMs": 436,
+      "settleMs": 1354
+     },
+     "open": {
+      "label": "round 1 open",
+      "t": 1797706032347,
+      "total": {
+       "n": 3,
+       "pssKb": 396726,
+       "ussKb": 313040,
+       "rssKb": 677324,
+       "rssAnonKb": 275024,
+       "pssAnonKb": 275024,
+       "threads": 144,
+       "fds": 130,
+       "ticks": 1674
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 117226,
+        "ussKb": 92880,
+        "rssKb": 219164,
+        "rssAnonKb": 59988,
+        "pssAnonKb": 59988,
+        "threads": 67,
+        "fds": 63,
+        "ticks": 426
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28381,
+        "ussKb": 22596,
+        "rssKb": 65312,
+        "rssAnonKb": 22524,
+        "pssAnonKb": 22524,
+        "threads": 11,
+        "fds": 27,
+        "ticks": 3
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 251119,
+        "ussKb": 197564,
+        "rssKb": 392848,
+        "rssAnonKb": 192512,
+        "pssAnonKb": 192512,
+        "threads": 66,
+        "fds": 40,
+        "ticks": 1245
+       }
+      },
+      "app": {
+       "ussKb": 92880,
+       "rssAnonKb": 59988,
+       "threads": 67,
+       "fds": 63
+      },
+      "web": {
+       "ussKb": 197564,
+       "rssAnonKb": 192512,
+       "threads": 66,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22596,
+       "rssAnonKb": 22524,
+       "threads": 11,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "closed": {
+      "label": "round 1 closed",
+      "t": 1797706038744,
+      "total": {
+       "n": 3,
+       "pssKb": 395984,
+       "ussKb": 312208,
+       "rssKb": 676492,
+       "rssAnonKb": 274192,
+       "pssAnonKb": 274192,
+       "threads": 144,
+       "fds": 129,
+       "ticks": 1709
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 117234,
+        "ussKb": 92856,
+        "rssKb": 219140,
+        "rssAnonKb": 59964,
+        "pssAnonKb": 59964,
+        "threads": 67,
+        "fds": 62,
+        "ticks": 432
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28357,
+        "ussKb": 22568,
+        "rssKb": 65284,
+        "rssAnonKb": 22496,
+        "pssAnonKb": 22496,
+        "threads": 11,
+        "fds": 27,
+        "ticks": 3
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 250393,
+        "ussKb": 196784,
+        "rssKb": 392068,
+        "rssAnonKb": 191732,
+        "pssAnonKb": 191732,
+        "threads": 66,
+        "fds": 40,
+        "ticks": 1274
+       }
+      },
+      "app": {
+       "ussKb": 92856,
+       "rssAnonKb": 59964,
+       "threads": 67,
+       "fds": 62
+      },
+      "web": {
+       "ussKb": 196784,
+       "rssAnonKb": 191732,
+       "threads": 66,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22568,
+       "rssAnonKb": 22496,
+       "threads": 11,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "peak": {
+      "total": {
+       "ussKb": 313272,
+       "rssAnonKb": 275256,
+       "rssKb": 677556,
+       "threads": 144,
+       "fds": 130,
+       "n": 3
+      },
+      "byKind": {
+       "app": {
+        "ussKb": 93024,
+        "rssAnonKb": 60132,
+        "rssKb": 219308,
+        "threads": 67,
+        "fds": 63,
+        "n": 1
+       },
+       "network": {
+        "ussKb": 22624,
+        "rssAnonKb": 22552,
+        "rssKb": 65340,
+        "threads": 11,
+        "fds": 27,
+        "n": 1
+       },
+       "web": {
+        "ussKb": 197624,
+        "rssAnonKb": 192572,
+        "rssKb": 392908,
+        "threads": 66,
+        "fds": 40,
+        "n": 1
+       }
+      }
+     }
+    },
+    {
+     "round": 2,
+     "timings": {
+      "connectMs": 1706,
+      "localMs": 391,
+      "uploadMs": 427,
+      "settleMs": 1364
+     },
+     "open": {
+      "label": "round 2 open",
+      "t": 1797706043161,
+      "total": {
+       "n": 3,
+       "pssKb": 405962,
+       "ussKb": 322180,
+       "rssKb": 686464,
+       "rssAnonKb": 284164,
+       "pssAnonKb": 284164,
+       "threads": 136,
+       "fds": 130,
+       "ticks": 1759
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 118509,
+        "ussKb": 94128,
+        "rssKb": 220412,
+        "rssAnonKb": 61236,
+        "pssAnonKb": 61236,
+        "threads": 67,
+        "fds": 63,
+        "ticks": 442
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28339,
+        "ussKb": 22548,
+        "rssKb": 65264,
+        "rssAnonKb": 22476,
+        "pssAnonKb": 22476,
+        "threads": 11,
+        "fds": 27,
+        "ticks": 3
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 259114,
+        "ussKb": 205504,
+        "rssKb": 400788,
+        "rssAnonKb": 200452,
+        "pssAnonKb": 200452,
+        "threads": 58,
+        "fds": 40,
+        "ticks": 1314
+       }
+      },
+      "app": {
+       "ussKb": 94128,
+       "rssAnonKb": 61236,
+       "threads": 67,
+       "fds": 63
+      },
+      "web": {
+       "ussKb": 205504,
+       "rssAnonKb": 200452,
+       "threads": 58,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22548,
+       "rssAnonKb": 22476,
+       "threads": 11,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "closed": {
+      "label": "round 2 closed",
+      "t": 1797706049843,
+      "total": {
+       "n": 3,
+       "pssKb": 406874,
+       "ussKb": 323092,
+       "rssKb": 687376,
+       "rssAnonKb": 285076,
+       "pssAnonKb": 285076,
+       "threads": 136,
+       "fds": 129,
+       "ticks": 1797
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 118481,
+        "ussKb": 94100,
+        "rssKb": 220384,
+        "rssAnonKb": 61208,
+        "pssAnonKb": 61208,
+        "threads": 67,
+        "fds": 62,
+        "ticks": 450
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28335,
+        "ussKb": 22544,
+        "rssKb": 65260,
+        "rssAnonKb": 22472,
+        "pssAnonKb": 22472,
+        "threads": 11,
+        "fds": 27,
+        "ticks": 3
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 260058,
+        "ussKb": 206448,
+        "rssKb": 401732,
+        "rssAnonKb": 201396,
+        "pssAnonKb": 201396,
+        "threads": 58,
+        "fds": 40,
+        "ticks": 1344
+       }
+      },
+      "app": {
+       "ussKb": 94100,
+       "rssAnonKb": 61208,
+       "threads": 67,
+       "fds": 62
+      },
+      "web": {
+       "ussKb": 206448,
+       "rssAnonKb": 201396,
+       "threads": 58,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22544,
+       "rssAnonKb": 22472,
+       "threads": 11,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "peak": {
+      "total": {
+       "ussKb": 323092,
+       "rssAnonKb": 285076,
+       "rssKb": 687376,
+       "threads": 136,
+       "fds": 130,
+       "n": 3
+      },
+      "byKind": {
+       "app": {
+        "ussKb": 94252,
+        "rssAnonKb": 61360,
+        "rssKb": 220536,
+        "threads": 67,
+        "fds": 63,
+        "n": 1
+       },
+       "network": {
+        "ussKb": 22576,
+        "rssAnonKb": 22504,
+        "rssKb": 65292,
+        "threads": 11,
+        "fds": 27,
+        "n": 1
+       },
+       "web": {
+        "ussKb": 206448,
+        "rssAnonKb": 201396,
+        "rssKb": 401732,
+        "threads": 58,
+        "fds": 40,
+        "n": 1
+       }
+      }
+     }
+    },
+    {
+     "round": 3,
+     "timings": {
+      "connectMs": 1670,
+      "localMs": 473,
+      "uploadMs": 613,
+      "settleMs": 2161
+     },
+     "open": {
+      "label": "round 3 open",
+      "t": 1797706055210,
+      "total": {
+       "n": 3,
+       "pssKb": 404118,
+       "ussKb": 320432,
+       "rssKb": 684716,
+       "rssAnonKb": 282416,
+       "pssAnonKb": 282416,
+       "threads": 144,
+       "fds": 130,
+       "ticks": 1853
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 118890,
+        "ussKb": 94544,
+        "rssKb": 220828,
+        "rssAnonKb": 61652,
+        "pssAnonKb": 61652,
+        "threads": 67,
+        "fds": 63,
+        "ticks": 460
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28305,
+        "ussKb": 22520,
+        "rssKb": 65236,
+        "rssAnonKb": 22448,
+        "pssAnonKb": 22448,
+        "threads": 11,
+        "fds": 27,
+        "ticks": 3
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 256923,
+        "ussKb": 203368,
+        "rssKb": 398652,
+        "rssAnonKb": 198316,
+        "pssAnonKb": 198316,
+        "threads": 66,
+        "fds": 40,
+        "ticks": 1390
+       }
+      },
+      "app": {
+       "ussKb": 94544,
+       "rssAnonKb": 61652,
+       "threads": 67,
+       "fds": 63
+      },
+      "web": {
+       "ussKb": 203368,
+       "rssAnonKb": 198316,
+       "threads": 66,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22520,
+       "rssAnonKb": 22448,
+       "threads": 11,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "closed": {
+      "label": "round 3 closed",
+      "t": 1797706061880,
+      "total": {
+       "n": 3,
+       "pssKb": 401669,
+       "ussKb": 317980,
+       "rssKb": 682264,
+       "rssAnonKb": 279964,
+       "pssAnonKb": 279964,
+       "threads": 135,
+       "fds": 129,
+       "ticks": 1889
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 116623,
+        "ussKb": 92276,
+        "rssKb": 218560,
+        "rssAnonKb": 59384,
+        "pssAnonKb": 59384,
+        "threads": 67,
+        "fds": 62,
+        "ticks": 466
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28298,
+        "ussKb": 22512,
+        "rssKb": 65228,
+        "rssAnonKb": 22440,
+        "pssAnonKb": 22440,
+        "threads": 11,
+        "fds": 27,
+        "ticks": 3
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 256748,
+        "ussKb": 203192,
+        "rssKb": 398476,
+        "rssAnonKb": 198140,
+        "pssAnonKb": 198140,
+        "threads": 57,
+        "fds": 40,
+        "ticks": 1420
+       }
+      },
+      "app": {
+       "ussKb": 92276,
+       "rssAnonKb": 59384,
+       "threads": 67,
+       "fds": 62
+      },
+      "web": {
+       "ussKb": 203192,
+       "rssAnonKb": 198140,
+       "threads": 57,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22512,
+       "rssAnonKb": 22440,
+       "threads": 11,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "peak": {
+      "total": {
+       "ussKb": 320860,
+       "rssAnonKb": 282844,
+       "rssKb": 685144,
+       "threads": 144,
+       "fds": 130,
+       "n": 3
+      },
+      "byKind": {
+       "app": {
+        "ussKb": 94604,
+        "rssAnonKb": 61712,
+        "rssKb": 220888,
+        "threads": 67,
+        "fds": 63,
+        "n": 1
+       },
+       "network": {
+        "ussKb": 22548,
+        "rssAnonKb": 22476,
+        "rssKb": 65264,
+        "threads": 11,
+        "fds": 27,
+        "n": 1
+       },
+       "web": {
+        "ussKb": 203708,
+        "rssAnonKb": 198656,
+        "rssKb": 398992,
+        "threads": 66,
+        "fds": 40,
+        "n": 1
+       }
+      }
+     }
+    }
+   ],
+   "comparisons": {
+    "baseline": {
+     "label": "sftp baseline",
+     "t": 1797706026812,
+     "total": {
+      "n": 3,
+      "pssKb": 634002,
+      "ussKb": 550416,
+      "rssKb": 913768,
+      "rssAnonKb": 512776,
+      "pssAnonKb": 512776,
+      "threads": 144,
+      "fds": 129,
+      "ticks": 1574
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 114367,
+       "ussKb": 89968,
+       "rssKb": 216236,
+       "rssAnonKb": 57124,
+       "pssAnonKb": 57124,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 408
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28409,
+       "ussKb": 22616,
+       "rssKb": 65332,
+       "rssAnonKb": 22544,
+       "pssAnonKb": 22544,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 3
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 491226,
+       "ussKb": 437832,
+       "rssKb": 632200,
+       "rssAnonKb": 433108,
+       "pssAnonKb": 433108,
+       "threads": 66,
+       "fds": 40,
+       "ticks": 1163
+      }
+     },
+     "app": {
+      "ussKb": 89968,
+      "rssAnonKb": 57124,
+      "threads": 67,
+      "fds": 62
+     },
+     "web": {
+      "ussKb": 437832,
+      "rssAnonKb": 433108,
+      "threads": 66,
+      "fds": 40,
+      "n": 1
+     },
+     "network": {
+      "ussKb": 22616,
+      "rssAnonKb": 22544,
+      "threads": 11,
+      "fds": 27
+     },
+     "shells": 0
+    },
+    "firstClosed": {
+     "label": "round 1 closed",
+     "t": 1797706038744,
+     "total": {
+      "n": 3,
+      "pssKb": 395984,
+      "ussKb": 312208,
+      "rssKb": 676492,
+      "rssAnonKb": 274192,
+      "pssAnonKb": 274192,
+      "threads": 144,
+      "fds": 129,
+      "ticks": 1709
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 117234,
+       "ussKb": 92856,
+       "rssKb": 219140,
+       "rssAnonKb": 59964,
+       "pssAnonKb": 59964,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 432
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28357,
+       "ussKb": 22568,
+       "rssKb": 65284,
+       "rssAnonKb": 22496,
+       "pssAnonKb": 22496,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 3
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 250393,
+       "ussKb": 196784,
+       "rssKb": 392068,
+       "rssAnonKb": 191732,
+       "pssAnonKb": 191732,
+       "threads": 66,
+       "fds": 40,
+       "ticks": 1274
+      }
+     },
+     "app": {
+      "ussKb": 92856,
+      "rssAnonKb": 59964,
+      "threads": 67,
+      "fds": 62
+     },
+     "web": {
+      "ussKb": 196784,
+      "rssAnonKb": 191732,
+      "threads": 66,
+      "fds": 40,
+      "n": 1
+     },
+     "network": {
+      "ussKb": 22568,
+      "rssAnonKb": 22496,
+      "threads": 11,
+      "fds": 27
+     },
+     "shells": 0
+    },
+    "lastClosed": {
+     "label": "round 3 closed",
+     "t": 1797706061880,
+     "total": {
+      "n": 3,
+      "pssKb": 401669,
+      "ussKb": 317980,
+      "rssKb": 682264,
+      "rssAnonKb": 279964,
+      "pssAnonKb": 279964,
+      "threads": 135,
+      "fds": 129,
+      "ticks": 1889
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 116623,
+       "ussKb": 92276,
+       "rssKb": 218560,
+       "rssAnonKb": 59384,
+       "pssAnonKb": 59384,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 466
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28298,
+       "ussKb": 22512,
+       "rssKb": 65228,
+       "rssAnonKb": 22440,
+       "pssAnonKb": 22440,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 3
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 256748,
+       "ussKb": 203192,
+       "rssKb": 398476,
+       "rssAnonKb": 198140,
+       "pssAnonKb": 198140,
+       "threads": 57,
+       "fds": 40,
+       "ticks": 1420
+      }
+     },
+     "app": {
+      "ussKb": 92276,
+      "rssAnonKb": 59384,
+      "threads": 67,
+      "fds": 62
+     },
+     "web": {
+      "ussKb": 203192,
+      "rssAnonKb": 198140,
+      "threads": 57,
+      "fds": 40,
+      "n": 1
+     },
+     "network": {
+      "ussKb": 22512,
+      "rssAnonKb": 22440,
+      "threads": 11,
+      "fds": 27
+     },
+     "shells": 0
+    },
+    "growthKb": 5772,
+    "growthMiB": 5.63671875,
+    "retentionKb": -232436,
+    "retentionMiB": -226.98828125,
+    "anonGrowthKb": 5772,
+    "anonGrowthMiB": 5.63671875,
+    "anonRetentionKb": -232812,
+    "anonRetentionMiB": -227.35546875,
+    "byKind": {
+     "app": {
+      "firstClosedUssKb": 92856,
+      "firstClosedRssAnonKb": 59964,
+      "lastClosedUssKb": 92276,
+      "lastClosedRssAnonKb": 59384,
+      "growthKb": -580,
+      "retentionKb": 2308
+     },
+     "network": {
+      "firstClosedUssKb": 22568,
+      "firstClosedRssAnonKb": 22496,
+      "lastClosedUssKb": 22512,
+      "lastClosedRssAnonKb": 22440,
+      "growthKb": -56,
+      "retentionKb": -104
+     },
+     "web": {
+      "firstClosedUssKb": 196784,
+      "firstClosedRssAnonKb": 191732,
+      "lastClosedUssKb": 203192,
+      "lastClosedRssAnonKb": 198140,
+      "growthKb": 6408,
+      "retentionKb": -234640
+     }
+    }
+   },
+   "checks": [
+    {
+     "name": "accumulation",
+     "metric": "total-uss",
+     "description": "last round closed USS - first round closed USS",
+     "actualKb": 5772,
+     "limitKb": 98304,
+     "actualMiB": 5.63671875,
+     "limitMiB": 96,
+     "pass": true
+    },
+    {
+     "name": "retention",
+     "metric": "total-uss",
+     "description": "last round closed USS - baseline USS",
+     "actualKb": -232436,
+     "limitKb": 262144,
+     "actualMiB": -226.98828125,
+     "limitMiB": 256,
+     "pass": true
+    },
+    {
+     "name": "thread-accumulation",
+     "metric": "threads",
+     "description": "last round closed threads - first round closed threads",
+     "actual": -9,
+     "limit": 8,
+     "pass": true
+    },
+    {
+     "name": "fd-accumulation",
+     "metric": "fds",
+     "description": "last round closed fds - first round closed fds",
+     "actual": 0,
+     "limit": 8,
+     "pass": true
+    },
+    {
+     "name": "leftover-shells",
+     "metric": "shells",
+     "description": "shell processes still alive after closing all tabs",
+     "actual": 0,
+     "limit": 0,
+     "pass": true
+    }
+   ],
+   "resources": {
+    "baseline": {
+     "processes": 3,
+     "threads": 144,
+     "fds": 129,
+     "shells": 0
+    },
+    "final": {
+     "processes": 3,
+     "threads": 135,
+     "fds": 129,
+     "shells": 0
+    },
+    "peak": {
+     "processes": 3,
+     "threads": 144,
+     "fds": 130
+    },
+    "leftoverShells": 0,
+    "byKind": {
+     "baseline": {
+      "app": {
+       "n": 1,
+       "threads": 67,
+       "fds": 62,
+       "ussKb": 89968,
+       "rssAnonKb": 57124
+      },
+      "network": {
+       "n": 1,
+       "threads": 11,
+       "fds": 27,
+       "ussKb": 22616,
+       "rssAnonKb": 22544
+      },
+      "web": {
+       "n": 1,
+       "threads": 66,
+       "fds": 40,
+       "ussKb": 437832,
+       "rssAnonKb": 433108
+      }
+     },
+     "final": {
+      "app": {
+       "n": 1,
+       "threads": 67,
+       "fds": 62,
+       "ussKb": 92276,
+       "rssAnonKb": 59384
+      },
+      "network": {
+       "n": 1,
+       "threads": 11,
+       "fds": 27,
+       "ussKb": 22512,
+       "rssAnonKb": 22440
+      },
+      "web": {
+       "n": 1,
+       "threads": 57,
+       "fds": 40,
+       "ussKb": 203192,
+       "rssAnonKb": 198140
+      }
+     }
+    }
+   },
+   "timings": {
+    "setupMs": 24932,
+    "totalMs": 36968
+   }
+  },
+  "vnc": {
+   "id": "vnc",
+   "status": "passed",
+   "engine": null,
+   "pass": true,
+   "error": null,
+   "skipReason": null,
+   "missingEnv": [],
+   "thresholds": {
+    "maxGrowthMb": 96,
+    "maxRetentionMb": 256
+   },
+   "cyclesRequested": 3,
+   "cyclesCompleted": 3,
+   "baseline": {
+    "label": "vnc baseline",
+    "t": 1797706064549,
+    "total": {
+     "n": 3,
+     "pssKb": 393041,
+     "ussKb": 309352,
+     "rssKb": 673636,
+     "rssAnonKb": 271336,
+     "pssAnonKb": 271336,
+     "threads": 143,
+     "fds": 129,
+     "ticks": 1892
+    },
+    "byKind": {
+     "app": {
+      "n": 1,
+      "pssKb": 116643,
+      "ussKb": 92296,
+      "rssKb": 218580,
+      "rssAnonKb": 59404,
+      "pssAnonKb": 59404,
+      "threads": 67,
+      "fds": 62,
+      "ticks": 467
+     },
+     "network": {
+      "n": 1,
+      "pssKb": 28298,
+      "ussKb": 22512,
+      "rssKb": 65228,
+      "rssAnonKb": 22440,
+      "pssAnonKb": 22440,
+      "threads": 11,
+      "fds": 27,
+      "ticks": 3
+     },
+     "web": {
+      "n": 1,
+      "pssKb": 248100,
+      "ussKb": 194544,
+      "rssKb": 389828,
+      "rssAnonKb": 189492,
+      "pssAnonKb": 189492,
+      "threads": 65,
+      "fds": 40,
+      "ticks": 1422
+     }
+    },
+    "app": {
+     "ussKb": 92296,
+     "rssAnonKb": 59404,
+     "threads": 67,
+     "fds": 62
+    },
+    "web": {
+     "ussKb": 194544,
+     "rssAnonKb": 189492,
+     "threads": 65,
+     "fds": 40,
+     "n": 1
+    },
+    "network": {
+     "ussKb": 22512,
+     "rssAnonKb": 22440,
+     "threads": 11,
+     "fds": 27
+    },
+    "shells": 0
+   },
+   "series": [
+    {
+     "label": "round 1 open",
+     "t": 1797706070010,
+     "total": {
+      "n": 3,
+      "pssKb": 398587,
+      "ussKb": 313948,
+      "rssKb": 682124,
+      "rssAnonKb": 275676,
+      "pssAnonKb": 275676,
+      "threads": 148,
+      "fds": 130,
+      "ticks": 1946
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 117323,
+       "ussKb": 92828,
+       "rssKb": 219880,
+       "rssAnonKb": 59872,
+       "pssAnonKb": 59872,
+       "threads": 67,
+       "fds": 63,
+       "ticks": 476
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 29793,
+       "ussKb": 23448,
+       "rssKb": 68404,
+       "rssAnonKb": 23376,
+       "pssAnonKb": 23376,
+       "threads": 12,
+       "fds": 27,
+       "ticks": 4
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 251471,
+       "ussKb": 197672,
+       "rssKb": 393840,
+       "rssAnonKb": 192428,
+       "pssAnonKb": 192428,
+       "threads": 69,
+       "fds": 40,
+       "ticks": 1466
+      }
+     },
+     "round": 1,
+     "phase": "open"
+    },
+    {
+     "label": "round 1 closed",
+     "t": 1797706076584,
+     "total": {
+      "n": 3,
+      "pssKb": 396127,
+      "ussKb": 311488,
+      "rssKb": 679664,
+      "rssAnonKb": 273152,
+      "pssAnonKb": 273152,
+      "threads": 145,
+      "fds": 129,
+      "ticks": 1985
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 117355,
+       "ussKb": 92860,
+       "rssKb": 219912,
+       "rssAnonKb": 59840,
+       "pssAnonKb": 59840,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 483
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 29793,
+       "ussKb": 23448,
+       "rssKb": 68404,
+       "rssAnonKb": 23376,
+       "pssAnonKb": 23376,
+       "threads": 12,
+       "fds": 27,
+       "ticks": 4
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 248979,
+       "ussKb": 195180,
+       "rssKb": 391348,
+       "rssAnonKb": 189936,
+       "pssAnonKb": 189936,
+       "threads": 66,
+       "fds": 40,
+       "ticks": 1498
+      }
+     },
+     "round": 1,
+     "phase": "closed",
+     "processes": [
+      {
+       "pid": 1978008,
+       "comm": "xaxa-terminal",
+       "kind": "app",
+       "ussKb": 92860,
+       "rssAnonKb": 59840,
+       "rssKb": 219912,
+       "pssKb": 117355,
+       "threads": 67,
+       "fds": 62
+      },
+      {
+       "pid": 1978118,
+       "comm": "WebKitNetworkPr",
+       "kind": "network",
+       "ussKb": 23448,
+       "rssAnonKb": 23376,
+       "rssKb": 68404,
+       "pssKb": 29793,
+       "threads": 12,
+       "fds": 27
+      },
+      {
+       "pid": 1978224,
+       "comm": "WebKitWebProces",
+       "kind": "web",
+       "ussKb": 195180,
+       "rssAnonKb": 189936,
+       "rssKb": 391348,
+       "pssKb": 248979,
+       "threads": 66,
+       "fds": 40
+      }
+     ]
+    },
+    {
+     "label": "round 2 open",
+     "t": 1797706080975,
+     "total": {
+      "n": 3,
+      "pssKb": 397127,
+      "ussKb": 312488,
+      "rssKb": 680664,
+      "rssAnonKb": 274152,
+      "pssAnonKb": 274152,
+      "threads": 148,
+      "fds": 130,
+      "ticks": 2018
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 117363,
+       "ussKb": 92868,
+       "rssKb": 219920,
+       "rssAnonKb": 59848,
+       "pssAnonKb": 59848,
+       "threads": 67,
+       "fds": 63,
+       "ticks": 489
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 29069,
+       "ussKb": 22724,
+       "rssKb": 67680,
+       "rssAnonKb": 22652,
+       "pssAnonKb": 22652,
+       "threads": 12,
+       "fds": 27,
+       "ticks": 5
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 250695,
+       "ussKb": 196896,
+       "rssKb": 393064,
+       "rssAnonKb": 191652,
+       "pssAnonKb": 191652,
+       "threads": 69,
+       "fds": 40,
+       "ticks": 1524
+      }
+     },
+     "round": 2,
+     "phase": "open"
+    },
+    {
+     "label": "round 2 closed",
+     "t": 1797706087869,
+     "total": {
+      "n": 3,
+      "pssKb": 397499,
+      "ussKb": 312860,
+      "rssKb": 681036,
+      "rssAnonKb": 274524,
+      "pssAnonKb": 274524,
+      "threads": 148,
+      "fds": 129,
+      "ticks": 2058
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 117307,
+       "ussKb": 92812,
+       "rssKb": 219864,
+       "rssAnonKb": 59792,
+       "pssAnonKb": 59792,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 496
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 29073,
+       "ussKb": 22728,
+       "rssKb": 67684,
+       "rssAnonKb": 22656,
+       "pssAnonKb": 22656,
+       "threads": 12,
+       "fds": 27,
+       "ticks": 5
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 251119,
+       "ussKb": 197320,
+       "rssKb": 393488,
+       "rssAnonKb": 192076,
+       "pssAnonKb": 192076,
+       "threads": 69,
+       "fds": 40,
+       "ticks": 1557
+      }
+     },
+     "round": 2,
+     "phase": "closed",
+     "processes": [
+      {
+       "pid": 1978008,
+       "comm": "xaxa-terminal",
+       "kind": "app",
+       "ussKb": 92812,
+       "rssAnonKb": 59792,
+       "rssKb": 219864,
+       "pssKb": 117307,
+       "threads": 67,
+       "fds": 62
+      },
+      {
+       "pid": 1978118,
+       "comm": "WebKitNetworkPr",
+       "kind": "network",
+       "ussKb": 22728,
+       "rssAnonKb": 22656,
+       "rssKb": 67684,
+       "pssKb": 29073,
+       "threads": 12,
+       "fds": 27
+      },
+      {
+       "pid": 1978224,
+       "comm": "WebKitWebProces",
+       "kind": "web",
+       "ussKb": 197320,
+       "rssAnonKb": 192076,
+       "rssKb": 393488,
+       "pssKb": 251119,
+       "threads": 69,
+       "fds": 40
+      }
+     ]
+    },
+    {
+     "label": "round 3 open",
+     "t": 1797706093052,
+     "total": {
+      "n": 3,
+      "pssKb": 395679,
+      "ussKb": 310948,
+      "rssKb": 679124,
+      "rssAnonKb": 272612,
+      "pssAnonKb": 272612,
+      "threads": 147,
+      "fds": 130,
+      "ticks": 2097
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 117388,
+       "ussKb": 92860,
+       "rssKb": 219912,
+       "rssAnonKb": 59840,
+       "pssAnonKb": 59840,
+       "threads": 67,
+       "fds": 63,
+       "ticks": 504
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28714,
+       "ussKb": 22364,
+       "rssKb": 67320,
+       "rssAnonKb": 22292,
+       "pssAnonKb": 22292,
+       "threads": 12,
+       "fds": 27,
+       "ticks": 5
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 249577,
+       "ussKb": 195724,
+       "rssKb": 391892,
+       "rssAnonKb": 190480,
+       "pssAnonKb": 190480,
+       "threads": 68,
+       "fds": 40,
+       "ticks": 1588
+      }
+     },
+     "round": 3,
+     "phase": "open"
+    },
+    {
+     "label": "round 3 closed",
+     "t": 1797706099937,
+     "total": {
+      "n": 3,
+      "pssKb": 395619,
+      "ussKb": 310888,
+      "rssKb": 679064,
+      "rssAnonKb": 272552,
+      "pssAnonKb": 272552,
+      "threads": 144,
+      "fds": 129,
+      "ticks": 2138
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 117340,
+       "ussKb": 92812,
+       "rssKb": 219864,
+       "rssAnonKb": 59792,
+       "pssAnonKb": 59792,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 511
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28718,
+       "ussKb": 22368,
+       "rssKb": 67324,
+       "rssAnonKb": 22296,
+       "pssAnonKb": 22296,
+       "threads": 12,
+       "fds": 27,
+       "ticks": 5
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 249561,
+       "ussKb": 195708,
+       "rssKb": 391876,
+       "rssAnonKb": 190464,
+       "pssAnonKb": 190464,
+       "threads": 65,
+       "fds": 40,
+       "ticks": 1622
+      }
+     },
+     "round": 3,
+     "phase": "closed",
+     "processes": [
+      {
+       "pid": 1978008,
+       "comm": "xaxa-terminal",
+       "kind": "app",
+       "ussKb": 92812,
+       "rssAnonKb": 59792,
+       "rssKb": 219864,
+       "pssKb": 117340,
+       "threads": 67,
+       "fds": 62
+      },
+      {
+       "pid": 1978118,
+       "comm": "WebKitNetworkPr",
+       "kind": "network",
+       "ussKb": 22368,
+       "rssAnonKb": 22296,
+       "rssKb": 67324,
+       "pssKb": 28718,
+       "threads": 12,
+       "fds": 27
+      },
+      {
+       "pid": 1978224,
+       "comm": "WebKitWebProces",
+       "kind": "web",
+       "ussKb": 195708,
+       "rssAnonKb": 190464,
+       "rssKb": 391876,
+       "pssKb": 249561,
+       "threads": 65,
+       "fds": 40
+      }
+     ]
+    }
+   ],
+   "activeSeries": [
+    {
+     "round": 1,
+     "ms": 267,
+     "totalUssKb": 315492,
+     "totalRssAnonKb": 277284,
+     "totalRssKb": 679776,
+     "appUssKb": 92416,
+     "appRssAnonKb": 59460,
+     "webUssKb": 200704,
+     "webRssAnonKb": 195524,
+     "networkUssKb": 22372,
+     "threads": 144,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 1,
+     "ms": 769,
+     "totalUssKb": 312048,
+     "totalRssAnonKb": 273840,
+     "totalRssKb": 676332,
+     "appUssKb": 92352,
+     "appRssAnonKb": 59396,
+     "webUssKb": 197324,
+     "webRssAnonKb": 192144,
+     "networkUssKb": 22372,
+     "threads": 144,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 1,
+     "ms": 1274,
+     "totalUssKb": 318568,
+     "totalRssAnonKb": 280828,
+     "totalRssKb": 687276,
+     "appUssKb": 93168,
+     "appRssAnonKb": 60744,
+     "webUssKb": 201416,
+     "webRssAnonKb": 196172,
+     "networkUssKb": 23984,
+     "threads": 148,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 1,
+     "ms": 1778,
+     "totalUssKb": 313932,
+     "totalRssAnonKb": 275660,
+     "totalRssKb": 682108,
+     "appUssKb": 92820,
+     "appRssAnonKb": 59864,
+     "webUssKb": 197664,
+     "webRssAnonKb": 192420,
+     "networkUssKb": 23448,
+     "threads": 148,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 1,
+     "ms": 2278,
+     "totalUssKb": 313948,
+     "totalRssAnonKb": 275676,
+     "totalRssKb": 682124,
+     "appUssKb": 92828,
+     "appRssAnonKb": 59872,
+     "webUssKb": 197672,
+     "webRssAnonKb": 192428,
+     "networkUssKb": 23448,
+     "threads": 148,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 2,
+     "ms": 270,
+     "totalUssKb": 311560,
+     "totalRssAnonKb": 273224,
+     "totalRssKb": 679736,
+     "appUssKb": 92920,
+     "appRssAnonKb": 59900,
+     "webUssKb": 195540,
+     "webRssAnonKb": 190296,
+     "networkUssKb": 23100,
+     "threads": 145,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 2,
+     "ms": 772,
+     "totalUssKb": 311452,
+     "totalRssAnonKb": 273116,
+     "totalRssKb": 679628,
+     "appUssKb": 92848,
+     "appRssAnonKb": 59828,
+     "webUssKb": 195504,
+     "webRssAnonKb": 190260,
+     "networkUssKb": 23100,
+     "threads": 145,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 2,
+     "ms": 1275,
+     "totalUssKb": 319884,
+     "totalRssAnonKb": 281548,
+     "totalRssKb": 688060,
+     "appUssKb": 94000,
+     "appRssAnonKb": 60980,
+     "webUssKb": 202664,
+     "webRssAnonKb": 197420,
+     "networkUssKb": 23220,
+     "threads": 148,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 2,
+     "ms": 1777,
+     "totalUssKb": 312492,
+     "totalRssAnonKb": 274156,
+     "totalRssKb": 680668,
+     "appUssKb": 92860,
+     "appRssAnonKb": 59840,
+     "webUssKb": 196892,
+     "webRssAnonKb": 191648,
+     "networkUssKb": 22740,
+     "threads": 148,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 2,
+     "ms": 2277,
+     "totalUssKb": 312488,
+     "totalRssAnonKb": 274152,
+     "totalRssKb": 680664,
+     "appUssKb": 92868,
+     "appRssAnonKb": 59848,
+     "webUssKb": 196896,
+     "webRssAnonKb": 191652,
+     "networkUssKb": 22724,
+     "threads": 148,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 270,
+     "totalUssKb": 313552,
+     "totalRssAnonKb": 275216,
+     "totalRssKb": 681728,
+     "appUssKb": 92828,
+     "appRssAnonKb": 59808,
+     "webUssKb": 197996,
+     "webRssAnonKb": 192752,
+     "networkUssKb": 22728,
+     "threads": 144,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 773,
+     "totalUssKb": 317708,
+     "totalRssAnonKb": 279372,
+     "totalRssKb": 685884,
+     "appUssKb": 93920,
+     "appRssAnonKb": 60900,
+     "webUssKb": 200892,
+     "webRssAnonKb": 195648,
+     "networkUssKb": 22896,
+     "threads": 147,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 1274,
+     "totalUssKb": 313176,
+     "totalRssAnonKb": 274840,
+     "totalRssKb": 681352,
+     "appUssKb": 93096,
+     "appRssAnonKb": 60076,
+     "webUssKb": 197608,
+     "webRssAnonKb": 192364,
+     "networkUssKb": 22472,
+     "threads": 147,
+     "fds": 130,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 2025,
+     "totalUssKb": 310964,
+     "totalRssAnonKb": 272628,
+     "totalRssKb": 679140,
+     "appUssKb": 92852,
+     "appRssAnonKb": 59832,
+     "webUssKb": 195732,
+     "webRssAnonKb": 190488,
+     "networkUssKb": 22380,
+     "threads": 147,
+     "fds": 130,
+     "procs": 3
+    }
+   ],
+   "rounds": [
+    {
+     "round": 1,
+     "timings": {
+      "connectMs": 1873,
+      "observeMs": 2519,
+      "disconnectMs": 131,
+      "settleMs": 2169
+     },
+     "open": {
+      "label": "round 1 open",
+      "t": 1797706070010,
+      "total": {
+       "n": 3,
+       "pssKb": 398587,
+       "ussKb": 313948,
+       "rssKb": 682124,
+       "rssAnonKb": 275676,
+       "pssAnonKb": 275676,
+       "threads": 148,
+       "fds": 130,
+       "ticks": 1946
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 117323,
+        "ussKb": 92828,
+        "rssKb": 219880,
+        "rssAnonKb": 59872,
+        "pssAnonKb": 59872,
+        "threads": 67,
+        "fds": 63,
+        "ticks": 476
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 29793,
+        "ussKb": 23448,
+        "rssKb": 68404,
+        "rssAnonKb": 23376,
+        "pssAnonKb": 23376,
+        "threads": 12,
+        "fds": 27,
+        "ticks": 4
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 251471,
+        "ussKb": 197672,
+        "rssKb": 393840,
+        "rssAnonKb": 192428,
+        "pssAnonKb": 192428,
+        "threads": 69,
+        "fds": 40,
+        "ticks": 1466
+       }
+      },
+      "app": {
+       "ussKb": 92828,
+       "rssAnonKb": 59872,
+       "threads": 67,
+       "fds": 63
+      },
+      "web": {
+       "ussKb": 197672,
+       "rssAnonKb": 192428,
+       "threads": 69,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 23448,
+       "rssAnonKb": 23376,
+       "threads": 12,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "closed": {
+      "label": "round 1 closed",
+      "t": 1797706076584,
+      "total": {
+       "n": 3,
+       "pssKb": 396127,
+       "ussKb": 311488,
+       "rssKb": 679664,
+       "rssAnonKb": 273152,
+       "pssAnonKb": 273152,
+       "threads": 145,
+       "fds": 129,
+       "ticks": 1985
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 117355,
+        "ussKb": 92860,
+        "rssKb": 219912,
+        "rssAnonKb": 59840,
+        "pssAnonKb": 59840,
+        "threads": 67,
+        "fds": 62,
+        "ticks": 483
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 29793,
+        "ussKb": 23448,
+        "rssKb": 68404,
+        "rssAnonKb": 23376,
+        "pssAnonKb": 23376,
+        "threads": 12,
+        "fds": 27,
+        "ticks": 4
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 248979,
+        "ussKb": 195180,
+        "rssKb": 391348,
+        "rssAnonKb": 189936,
+        "pssAnonKb": 189936,
+        "threads": 66,
+        "fds": 40,
+        "ticks": 1498
+       }
+      },
+      "app": {
+       "ussKb": 92860,
+       "rssAnonKb": 59840,
+       "threads": 67,
+       "fds": 62
+      },
+      "web": {
+       "ussKb": 195180,
+       "rssAnonKb": 189936,
+       "threads": 66,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 23448,
+       "rssAnonKb": 23376,
+       "threads": 12,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "peak": {
+      "total": {
+       "ussKb": 319648,
+       "rssAnonKb": 281376,
+       "rssKb": 687824,
+       "threads": 148,
+       "fds": 130,
+       "n": 3
+      },
+      "byKind": {
+       "app": {
+        "ussKb": 93692,
+        "rssAnonKb": 60744,
+        "rssKb": 220752,
+        "threads": 67,
+        "fds": 63,
+        "n": 1
+       },
+       "network": {
+        "ussKb": 24556,
+        "rssAnonKb": 24484,
+        "rssKb": 69512,
+        "threads": 12,
+        "fds": 27,
+        "n": 1
+       },
+       "web": {
+        "ussKb": 201416,
+        "rssAnonKb": 196172,
+        "rssKb": 397584,
+        "threads": 69,
+        "fds": 40,
+        "n": 1
+       }
+      }
+     }
+    },
+    {
+     "round": 2,
+     "timings": {
+      "connectMs": 1871,
+      "observeMs": 2520,
+      "disconnectMs": 133,
+      "settleMs": 2438
+     },
+     "open": {
+      "label": "round 2 open",
+      "t": 1797706080975,
+      "total": {
+       "n": 3,
+       "pssKb": 397127,
+       "ussKb": 312488,
+       "rssKb": 680664,
+       "rssAnonKb": 274152,
+       "pssAnonKb": 274152,
+       "threads": 148,
+       "fds": 130,
+       "ticks": 2018
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 117363,
+        "ussKb": 92868,
+        "rssKb": 219920,
+        "rssAnonKb": 59848,
+        "pssAnonKb": 59848,
+        "threads": 67,
+        "fds": 63,
+        "ticks": 489
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 29069,
+        "ussKb": 22724,
+        "rssKb": 67680,
+        "rssAnonKb": 22652,
+        "pssAnonKb": 22652,
+        "threads": 12,
+        "fds": 27,
+        "ticks": 5
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 250695,
+        "ussKb": 196896,
+        "rssKb": 393064,
+        "rssAnonKb": 191652,
+        "pssAnonKb": 191652,
+        "threads": 69,
+        "fds": 40,
+        "ticks": 1524
+       }
+      },
+      "app": {
+       "ussKb": 92868,
+       "rssAnonKb": 59848,
+       "threads": 67,
+       "fds": 63
+      },
+      "web": {
+       "ussKb": 196896,
+       "rssAnonKb": 191652,
+       "threads": 69,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22724,
+       "rssAnonKb": 22652,
+       "threads": 12,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "closed": {
+      "label": "round 2 closed",
+      "t": 1797706087869,
+      "total": {
+       "n": 3,
+       "pssKb": 397499,
+       "ussKb": 312860,
+       "rssKb": 681036,
+       "rssAnonKb": 274524,
+       "pssAnonKb": 274524,
+       "threads": 148,
+       "fds": 129,
+       "ticks": 2058
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 117307,
+        "ussKb": 92812,
+        "rssKb": 219864,
+        "rssAnonKb": 59792,
+        "pssAnonKb": 59792,
+        "threads": 67,
+        "fds": 62,
+        "ticks": 496
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 29073,
+        "ussKb": 22728,
+        "rssKb": 67684,
+        "rssAnonKb": 22656,
+        "pssAnonKb": 22656,
+        "threads": 12,
+        "fds": 27,
+        "ticks": 5
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 251119,
+        "ussKb": 197320,
+        "rssKb": 393488,
+        "rssAnonKb": 192076,
+        "pssAnonKb": 192076,
+        "threads": 69,
+        "fds": 40,
+        "ticks": 1557
+       }
+      },
+      "app": {
+       "ussKb": 92812,
+       "rssAnonKb": 59792,
+       "threads": 67,
+       "fds": 62
+      },
+      "web": {
+       "ussKb": 197320,
+       "rssAnonKb": 192076,
+       "threads": 69,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22728,
+       "rssAnonKb": 22656,
+       "threads": 12,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "peak": {
+      "total": {
+       "ussKb": 321364,
+       "rssAnonKb": 283028,
+       "rssKb": 689540,
+       "threads": 148,
+       "fds": 130,
+       "n": 3
+      },
+      "byKind": {
+       "app": {
+        "ussKb": 94000,
+        "rssAnonKb": 60980,
+        "rssKb": 221052,
+        "threads": 67,
+        "fds": 63,
+        "n": 1
+       },
+       "network": {
+        "ussKb": 23244,
+        "rssAnonKb": 23172,
+        "rssKb": 68200,
+        "threads": 12,
+        "fds": 27,
+        "n": 1
+       },
+       "web": {
+        "ussKb": 204128,
+        "rssAnonKb": 198884,
+        "rssKb": 400296,
+        "threads": 69,
+        "fds": 40,
+        "n": 1
+       }
+      }
+     }
+    },
+    {
+     "round": 3,
+     "timings": {
+      "connectMs": 2664,
+      "observeMs": 2519,
+      "disconnectMs": 134,
+      "settleMs": 2440
+     },
+     "open": {
+      "label": "round 3 open",
+      "t": 1797706093052,
+      "total": {
+       "n": 3,
+       "pssKb": 395679,
+       "ussKb": 310948,
+       "rssKb": 679124,
+       "rssAnonKb": 272612,
+       "pssAnonKb": 272612,
+       "threads": 147,
+       "fds": 130,
+       "ticks": 2097
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 117388,
+        "ussKb": 92860,
+        "rssKb": 219912,
+        "rssAnonKb": 59840,
+        "pssAnonKb": 59840,
+        "threads": 67,
+        "fds": 63,
+        "ticks": 504
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28714,
+        "ussKb": 22364,
+        "rssKb": 67320,
+        "rssAnonKb": 22292,
+        "pssAnonKb": 22292,
+        "threads": 12,
+        "fds": 27,
+        "ticks": 5
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 249577,
+        "ussKb": 195724,
+        "rssKb": 391892,
+        "rssAnonKb": 190480,
+        "pssAnonKb": 190480,
+        "threads": 68,
+        "fds": 40,
+        "ticks": 1588
+       }
+      },
+      "app": {
+       "ussKb": 92860,
+       "rssAnonKb": 59840,
+       "threads": 67,
+       "fds": 63
+      },
+      "web": {
+       "ussKb": 195724,
+       "rssAnonKb": 190480,
+       "threads": 68,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22364,
+       "rssAnonKb": 22292,
+       "threads": 12,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "closed": {
+      "label": "round 3 closed",
+      "t": 1797706099937,
+      "total": {
+       "n": 3,
+       "pssKb": 395619,
+       "ussKb": 310888,
+       "rssKb": 679064,
+       "rssAnonKb": 272552,
+       "pssAnonKb": 272552,
+       "threads": 144,
+       "fds": 129,
+       "ticks": 2138
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 117340,
+        "ussKb": 92812,
+        "rssKb": 219864,
+        "rssAnonKb": 59792,
+        "pssAnonKb": 59792,
+        "threads": 67,
+        "fds": 62,
+        "ticks": 511
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28718,
+        "ussKb": 22368,
+        "rssKb": 67324,
+        "rssAnonKb": 22296,
+        "pssAnonKb": 22296,
+        "threads": 12,
+        "fds": 27,
+        "ticks": 5
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 249561,
+        "ussKb": 195708,
+        "rssKb": 391876,
+        "rssAnonKb": 190464,
+        "pssAnonKb": 190464,
+        "threads": 65,
+        "fds": 40,
+        "ticks": 1622
+       }
+      },
+      "app": {
+       "ussKb": 92812,
+       "rssAnonKb": 59792,
+       "threads": 67,
+       "fds": 62
+      },
+      "web": {
+       "ussKb": 195708,
+       "rssAnonKb": 190464,
+       "threads": 65,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 22368,
+       "rssAnonKb": 22296,
+       "threads": 12,
+       "fds": 27
+      },
+      "shells": 0
+     },
+     "peak": {
+      "total": {
+       "ussKb": 317708,
+       "rssAnonKb": 279372,
+       "rssKb": 685884,
+       "threads": 147,
+       "fds": 130,
+       "n": 3
+      },
+      "byKind": {
+       "app": {
+        "ussKb": 93920,
+        "rssAnonKb": 60900,
+        "rssKb": 220972,
+        "threads": 67,
+        "fds": 63,
+        "n": 1
+       },
+       "network": {
+        "ussKb": 22896,
+        "rssAnonKb": 22824,
+        "rssKb": 67852,
+        "threads": 12,
+        "fds": 27,
+        "n": 1
+       },
+       "web": {
+        "ussKb": 200892,
+        "rssAnonKb": 195648,
+        "rssKb": 397060,
+        "threads": 68,
+        "fds": 40,
+        "n": 1
+       }
+      }
+     }
+    }
+   ],
+   "comparisons": {
+    "baseline": {
+     "label": "vnc baseline",
+     "t": 1797706064549,
+     "total": {
+      "n": 3,
+      "pssKb": 393041,
+      "ussKb": 309352,
+      "rssKb": 673636,
+      "rssAnonKb": 271336,
+      "pssAnonKb": 271336,
+      "threads": 143,
+      "fds": 129,
+      "ticks": 1892
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 116643,
+       "ussKb": 92296,
+       "rssKb": 218580,
+       "rssAnonKb": 59404,
+       "pssAnonKb": 59404,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 467
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28298,
+       "ussKb": 22512,
+       "rssKb": 65228,
+       "rssAnonKb": 22440,
+       "pssAnonKb": 22440,
+       "threads": 11,
+       "fds": 27,
+       "ticks": 3
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 248100,
+       "ussKb": 194544,
+       "rssKb": 389828,
+       "rssAnonKb": 189492,
+       "pssAnonKb": 189492,
+       "threads": 65,
+       "fds": 40,
+       "ticks": 1422
+      }
+     },
+     "app": {
+      "ussKb": 92296,
+      "rssAnonKb": 59404,
+      "threads": 67,
+      "fds": 62
+     },
+     "web": {
+      "ussKb": 194544,
+      "rssAnonKb": 189492,
+      "threads": 65,
+      "fds": 40,
+      "n": 1
+     },
+     "network": {
+      "ussKb": 22512,
+      "rssAnonKb": 22440,
+      "threads": 11,
+      "fds": 27
+     },
+     "shells": 0
+    },
+    "firstClosed": {
+     "label": "round 1 closed",
+     "t": 1797706076584,
+     "total": {
+      "n": 3,
+      "pssKb": 396127,
+      "ussKb": 311488,
+      "rssKb": 679664,
+      "rssAnonKb": 273152,
+      "pssAnonKb": 273152,
+      "threads": 145,
+      "fds": 129,
+      "ticks": 1985
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 117355,
+       "ussKb": 92860,
+       "rssKb": 219912,
+       "rssAnonKb": 59840,
+       "pssAnonKb": 59840,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 483
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 29793,
+       "ussKb": 23448,
+       "rssKb": 68404,
+       "rssAnonKb": 23376,
+       "pssAnonKb": 23376,
+       "threads": 12,
+       "fds": 27,
+       "ticks": 4
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 248979,
+       "ussKb": 195180,
+       "rssKb": 391348,
+       "rssAnonKb": 189936,
+       "pssAnonKb": 189936,
+       "threads": 66,
+       "fds": 40,
+       "ticks": 1498
+      }
+     },
+     "app": {
+      "ussKb": 92860,
+      "rssAnonKb": 59840,
+      "threads": 67,
+      "fds": 62
+     },
+     "web": {
+      "ussKb": 195180,
+      "rssAnonKb": 189936,
+      "threads": 66,
+      "fds": 40,
+      "n": 1
+     },
+     "network": {
+      "ussKb": 23448,
+      "rssAnonKb": 23376,
+      "threads": 12,
+      "fds": 27
+     },
+     "shells": 0
+    },
+    "lastClosed": {
+     "label": "round 3 closed",
+     "t": 1797706099937,
+     "total": {
+      "n": 3,
+      "pssKb": 395619,
+      "ussKb": 310888,
+      "rssKb": 679064,
+      "rssAnonKb": 272552,
+      "pssAnonKb": 272552,
+      "threads": 144,
+      "fds": 129,
+      "ticks": 2138
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 117340,
+       "ussKb": 92812,
+       "rssKb": 219864,
+       "rssAnonKb": 59792,
+       "pssAnonKb": 59792,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 511
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28718,
+       "ussKb": 22368,
+       "rssKb": 67324,
+       "rssAnonKb": 22296,
+       "pssAnonKb": 22296,
+       "threads": 12,
+       "fds": 27,
+       "ticks": 5
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 249561,
+       "ussKb": 195708,
+       "rssKb": 391876,
+       "rssAnonKb": 190464,
+       "pssAnonKb": 190464,
+       "threads": 65,
+       "fds": 40,
+       "ticks": 1622
+      }
+     },
+     "app": {
+      "ussKb": 92812,
+      "rssAnonKb": 59792,
+      "threads": 67,
+      "fds": 62
+     },
+     "web": {
+      "ussKb": 195708,
+      "rssAnonKb": 190464,
+      "threads": 65,
+      "fds": 40,
+      "n": 1
+     },
+     "network": {
+      "ussKb": 22368,
+      "rssAnonKb": 22296,
+      "threads": 12,
+      "fds": 27
+     },
+     "shells": 0
+    },
+    "growthKb": -600,
+    "growthMiB": -0.5859375,
+    "retentionKb": 1536,
+    "retentionMiB": 1.5,
+    "anonGrowthKb": -600,
+    "anonGrowthMiB": -0.5859375,
+    "anonRetentionKb": 1216,
+    "anonRetentionMiB": 1.1875,
+    "byKind": {
+     "app": {
+      "firstClosedUssKb": 92860,
+      "firstClosedRssAnonKb": 59840,
+      "lastClosedUssKb": 92812,
+      "lastClosedRssAnonKb": 59792,
+      "growthKb": -48,
+      "retentionKb": 516
+     },
+     "network": {
+      "firstClosedUssKb": 23448,
+      "firstClosedRssAnonKb": 23376,
+      "lastClosedUssKb": 22368,
+      "lastClosedRssAnonKb": 22296,
+      "growthKb": -1080,
+      "retentionKb": -144
+     },
+     "web": {
+      "firstClosedUssKb": 195180,
+      "firstClosedRssAnonKb": 189936,
+      "lastClosedUssKb": 195708,
+      "lastClosedRssAnonKb": 190464,
+      "growthKb": 528,
+      "retentionKb": 1164
+     }
+    }
+   },
+   "checks": [
+    {
+     "name": "accumulation",
+     "metric": "total-uss",
+     "description": "last round closed USS - first round closed USS",
+     "actualKb": -600,
+     "limitKb": 98304,
+     "actualMiB": -0.5859375,
+     "limitMiB": 96,
+     "pass": true
+    },
+    {
+     "name": "retention",
+     "metric": "total-uss",
+     "description": "last round closed USS - baseline USS",
+     "actualKb": 1536,
+     "limitKb": 262144,
+     "actualMiB": 1.5,
+     "limitMiB": 256,
+     "pass": true
+    },
+    {
+     "name": "thread-accumulation",
+     "metric": "threads",
+     "description": "last round closed threads - first round closed threads",
+     "actual": -1,
+     "limit": 8,
+     "pass": true
+    },
+    {
+     "name": "fd-accumulation",
+     "metric": "fds",
+     "description": "last round closed fds - first round closed fds",
+     "actual": 0,
+     "limit": 8,
+     "pass": true
+    },
+    {
+     "name": "leftover-shells",
+     "metric": "shells",
+     "description": "shell processes still alive after closing all tabs",
+     "actual": 0,
+     "limit": 0,
+     "pass": true
+    }
+   ],
+   "resources": {
+    "baseline": {
+     "processes": 3,
+     "threads": 143,
+     "fds": 129,
+     "shells": 0
+    },
+    "final": {
+     "processes": 3,
+     "threads": 144,
+     "fds": 129,
+     "shells": 0
+    },
+    "peak": {
+     "processes": 3,
+     "threads": 148,
+     "fds": 130
+    },
+    "leftoverShells": 0,
+    "byKind": {
+     "baseline": {
+      "app": {
+       "n": 1,
+       "threads": 67,
+       "fds": 62,
+       "ussKb": 92296,
+       "rssAnonKb": 59404
+      },
+      "network": {
+       "n": 1,
+       "threads": 11,
+       "fds": 27,
+       "ussKb": 22512,
+       "rssAnonKb": 22440
+      },
+      "web": {
+       "n": 1,
+       "threads": 65,
+       "fds": 40,
+       "ussKb": 194544,
+       "rssAnonKb": 189492
+      }
+     },
+     "final": {
+      "app": {
+       "n": 1,
+       "threads": 67,
+       "fds": 62,
+       "ussKb": 92812,
+       "rssAnonKb": 59792
+      },
+      "network": {
+       "n": 1,
+       "threads": 12,
+       "fds": 27,
+       "ussKb": 22368,
+       "rssAnonKb": 22296
+      },
+      "web": {
+       "n": 1,
+       "threads": 65,
+       "fds": 40,
+       "ussKb": 195708,
+       "rssAnonKb": 190464
+      }
+     }
+    }
+   },
+   "timings": {
+    "setupMs": 25989,
+    "totalMs": 38057
+   }
+  },
+  "rdp": {
+   "id": "rdp",
+   "status": "passed",
+   "engine": "FreeRDP 3",
+   "pass": true,
+   "error": null,
+   "skipReason": null,
+   "missingEnv": [],
+   "thresholds": {
+    "maxGrowthMb": 96,
+    "maxRetentionMb": 256
+   },
+   "cyclesRequested": 3,
+   "cyclesCompleted": 3,
+   "baseline": {
+    "label": "rdp baseline",
+    "t": 1797706101799,
+    "total": {
+     "n": 3,
+     "pssKb": 395711,
+     "ussKb": 310980,
+     "rssKb": 679156,
+     "rssAnonKb": 272644,
+     "pssAnonKb": 272644,
+     "threads": 144,
+     "fds": 129,
+     "ticks": 2138
+    },
+    "byKind": {
+     "app": {
+      "n": 1,
+      "pssKb": 117360,
+      "ussKb": 92832,
+      "rssKb": 219884,
+      "rssAnonKb": 59812,
+      "pssAnonKb": 59812,
+      "threads": 67,
+      "fds": 62,
+      "ticks": 511
+     },
+     "network": {
+      "n": 1,
+      "pssKb": 28718,
+      "ussKb": 22368,
+      "rssKb": 67324,
+      "rssAnonKb": 22296,
+      "pssAnonKb": 22296,
+      "threads": 12,
+      "fds": 27,
+      "ticks": 5
+     },
+     "web": {
+      "n": 1,
+      "pssKb": 249633,
+      "ussKb": 195780,
+      "rssKb": 391948,
+      "rssAnonKb": 190536,
+      "pssAnonKb": 190536,
+      "threads": 65,
+      "fds": 40,
+      "ticks": 1622
+     }
+    },
+    "app": {
+     "ussKb": 92832,
+     "rssAnonKb": 59812,
+     "threads": 67,
+     "fds": 62
+    },
+    "web": {
+     "ussKb": 195780,
+     "rssAnonKb": 190536,
+     "threads": 65,
+     "fds": 40,
+     "n": 1
+    },
+    "network": {
+     "ussKb": 22368,
+     "rssAnonKb": 22296,
+     "threads": 12,
+     "fds": 27
+    },
+    "shells": 0
+   },
+   "series": [
+    {
+     "label": "round 1 open",
+     "t": 1797706108137,
+     "total": {
+      "n": 3,
+      "pssKb": 545086,
+      "ussKb": 452820,
+      "rssKb": 845260,
+      "rssAnonKb": 413260,
+      "pssAnonKb": 413260,
+      "threads": 174,
+      "fds": 183,
+      "ticks": 2301
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 222265,
+       "ussKb": 190512,
+       "rssKb": 339932,
+       "rssAnonKb": 156280,
+       "pssAnonKb": 156280,
+       "threads": 91,
+       "fds": 113,
+       "ticks": 589
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 34534,
+       "ussKb": 27976,
+       "rssKb": 74516,
+       "rssAnonKb": 27904,
+       "pssAnonKb": 27904,
+       "threads": 14,
+       "fds": 30,
+       "ticks": 13
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 288287,
+       "ussKb": 234332,
+       "rssKb": 430812,
+       "rssAnonKb": 229076,
+       "pssAnonKb": 229076,
+       "threads": 69,
+       "fds": 40,
+       "ticks": 1699
+      }
+     },
+     "round": 1,
+     "phase": "open"
+    },
+    {
+     "label": "round 1 closed",
+     "t": 1797706114759,
+     "total": {
+      "n": 3,
+      "pssKb": 408975,
+      "ussKb": 316840,
+      "rssKb": 709280,
+      "rssAnonKb": 277216,
+      "pssAnonKb": 277216,
+      "threads": 162,
+      "fds": 150,
+      "ticks": 2341
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 121465,
+       "ussKb": 89780,
+       "rssKb": 239200,
+       "rssAnonKb": 55484,
+       "pssAnonKb": 55484,
+       "threads": 83,
+       "fds": 81,
+       "ticks": 597
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 30583,
+       "ussKb": 24032,
+       "rssKb": 70572,
+       "rssAnonKb": 23960,
+       "pssAnonKb": 23960,
+       "threads": 14,
+       "fds": 29,
+       "ticks": 13
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 256927,
+       "ussKb": 203028,
+       "rssKb": 399508,
+       "rssAnonKb": 197772,
+       "pssAnonKb": 197772,
+       "threads": 65,
+       "fds": 40,
+       "ticks": 1731
+      }
+     },
+     "round": 1,
+     "phase": "closed",
+     "processes": [
+      {
+       "pid": 1978008,
+       "comm": "xaxa-terminal",
+       "kind": "app",
+       "ussKb": 89780,
+       "rssAnonKb": 55484,
+       "rssKb": 239200,
+       "pssKb": 121465,
+       "threads": 83,
+       "fds": 81
+      },
+      {
+       "pid": 1978118,
+       "comm": "WebKitNetworkPr",
+       "kind": "network",
+       "ussKb": 24032,
+       "rssAnonKb": 23960,
+       "rssKb": 70572,
+       "pssKb": 30583,
+       "threads": 14,
+       "fds": 29
+      },
+      {
+       "pid": 1978224,
+       "comm": "WebKitWebProces",
+       "kind": "web",
+       "ussKb": 203028,
+       "rssAnonKb": 197772,
+       "rssKb": 399508,
+       "pssKb": 256927,
+       "threads": 65,
+       "fds": 40
+      }
+     ]
+    },
+    {
+     "label": "round 2 open",
+     "t": 1797706118915,
+     "total": {
+      "n": 3,
+      "pssKb": 537874,
+      "ussKb": 445736,
+      "rssKb": 838176,
+      "rssAnonKb": 406112,
+      "pssAnonKb": 406112,
+      "threads": 173,
+      "fds": 183,
+      "ticks": 2447
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 228642,
+       "ussKb": 196956,
+       "rssKb": 346376,
+       "rssAnonKb": 162660,
+       "pssAnonKb": 162660,
+       "threads": 91,
+       "fds": 113,
+       "ticks": 662
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 35592,
+       "ussKb": 29040,
+       "rssKb": 75580,
+       "rssAnonKb": 28968,
+       "pssAnonKb": 28968,
+       "threads": 14,
+       "fds": 30,
+       "ticks": 22
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 273640,
+       "ussKb": 219740,
+       "rssKb": 416220,
+       "rssAnonKb": 214484,
+       "pssAnonKb": 214484,
+       "threads": 68,
+       "fds": 40,
+       "ticks": 1763
+      }
+     },
+     "round": 2,
+     "phase": "open"
+    },
+    {
+     "label": "round 2 closed",
+     "t": 1797706125512,
+     "total": {
+      "n": 3,
+      "pssKb": 415350,
+      "ussKb": 323212,
+      "rssKb": 715652,
+      "rssAnonKb": 283588,
+      "pssAnonKb": 283588,
+      "threads": 161,
+      "fds": 150,
+      "ticks": 2495
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 129750,
+       "ussKb": 98064,
+       "rssKb": 247484,
+       "rssAnonKb": 63768,
+       "pssAnonKb": 63768,
+       "threads": 83,
+       "fds": 81,
+       "ticks": 673
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 29928,
+       "ussKb": 23376,
+       "rssKb": 69916,
+       "rssAnonKb": 23304,
+       "pssAnonKb": 23304,
+       "threads": 14,
+       "fds": 29,
+       "ticks": 22
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 255672,
+       "ussKb": 201772,
+       "rssKb": 398252,
+       "rssAnonKb": 196516,
+       "pssAnonKb": 196516,
+       "threads": 64,
+       "fds": 40,
+       "ticks": 1800
+      }
+     },
+     "round": 2,
+     "phase": "closed",
+     "processes": [
+      {
+       "pid": 1978008,
+       "comm": "xaxa-terminal",
+       "kind": "app",
+       "ussKb": 98064,
+       "rssAnonKb": 63768,
+       "rssKb": 247484,
+       "pssKb": 129750,
+       "threads": 83,
+       "fds": 81
+      },
+      {
+       "pid": 1978118,
+       "comm": "WebKitNetworkPr",
+       "kind": "network",
+       "ussKb": 23376,
+       "rssAnonKb": 23304,
+       "rssKb": 69916,
+       "pssKb": 29928,
+       "threads": 14,
+       "fds": 29
+      },
+      {
+       "pid": 1978224,
+       "comm": "WebKitWebProces",
+       "kind": "web",
+       "ussKb": 201772,
+       "rssAnonKb": 196516,
+       "rssKb": 398252,
+       "pssKb": 255672,
+       "threads": 64,
+       "fds": 40
+      }
+     ]
+    },
+    {
+     "label": "round 3 open",
+     "t": 1797706129663,
+     "total": {
+      "n": 3,
+      "pssKb": 540298,
+      "ussKb": 448160,
+      "rssKb": 840600,
+      "rssAnonKb": 408536,
+      "pssAnonKb": 408536,
+      "threads": 174,
+      "fds": 183,
+      "ticks": 2609
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 235026,
+       "ussKb": 203340,
+       "rssKb": 352760,
+       "rssAnonKb": 169044,
+       "pssAnonKb": 169044,
+       "threads": 91,
+       "fds": 113,
+       "ticks": 741
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 37644,
+       "ussKb": 31092,
+       "rssKb": 77632,
+       "rssAnonKb": 31020,
+       "pssAnonKb": 31020,
+       "threads": 14,
+       "fds": 30,
+       "ticks": 33
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 267628,
+       "ussKb": 213728,
+       "rssKb": 410208,
+       "rssAnonKb": 208472,
+       "pssAnonKb": 208472,
+       "threads": 69,
+       "fds": 40,
+       "ticks": 1835
+      }
+     },
+     "round": 3,
+     "phase": "open"
+    },
+    {
+     "label": "round 3 closed",
+     "t": 1797706136256,
+     "total": {
+      "n": 3,
+      "pssKb": 414058,
+      "ussKb": 321920,
+      "rssKb": 714360,
+      "rssAnonKb": 282296,
+      "pssAnonKb": 282296,
+      "threads": 162,
+      "fds": 150,
+      "ticks": 2654
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 129874,
+       "ussKb": 98188,
+       "rssKb": 247608,
+       "rssAnonKb": 63892,
+       "pssAnonKb": 63892,
+       "threads": 83,
+       "fds": 81,
+       "ticks": 751
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28012,
+       "ussKb": 21460,
+       "rssKb": 68000,
+       "rssAnonKb": 21388,
+       "pssAnonKb": 21388,
+       "threads": 14,
+       "fds": 29,
+       "ticks": 33
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 256172,
+       "ussKb": 202272,
+       "rssKb": 398752,
+       "rssAnonKb": 197016,
+       "pssAnonKb": 197016,
+       "threads": 65,
+       "fds": 40,
+       "ticks": 1870
+      }
+     },
+     "round": 3,
+     "phase": "closed",
+     "processes": [
+      {
+       "pid": 1978008,
+       "comm": "xaxa-terminal",
+       "kind": "app",
+       "ussKb": 98188,
+       "rssAnonKb": 63892,
+       "rssKb": 247608,
+       "pssKb": 129874,
+       "threads": 83,
+       "fds": 81
+      },
+      {
+       "pid": 1978118,
+       "comm": "WebKitNetworkPr",
+       "kind": "network",
+       "ussKb": 21460,
+       "rssAnonKb": 21388,
+       "rssKb": 68000,
+       "pssKb": 28012,
+       "threads": 14,
+       "fds": 29
+      },
+      {
+       "pid": 1978224,
+       "comm": "WebKitWebProces",
+       "kind": "web",
+       "ussKb": 202272,
+       "rssAnonKb": 197016,
+       "rssKb": 398752,
+       "pssKb": 256172,
+       "threads": 65,
+       "fds": 40
+      }
+     ]
+    }
+   ],
+   "activeSeries": [
+    {
+     "round": 1,
+     "ms": 272,
+     "totalUssKb": 408728,
+     "totalRssAnonKb": 369168,
+     "totalRssKb": 801168,
+     "appUssKb": 170672,
+     "appRssAnonKb": 136440,
+     "webUssKb": 209956,
+     "webRssAnonKb": 204700,
+     "networkUssKb": 28100,
+     "threads": 174,
+     "fds": 183,
+     "procs": 3
+    },
+    {
+     "round": 1,
+     "ms": 774,
+     "totalUssKb": 415864,
+     "totalRssAnonKb": 376304,
+     "totalRssKb": 808304,
+     "appUssKb": 176164,
+     "appRssAnonKb": 141932,
+     "webUssKb": 211600,
+     "webRssAnonKb": 206344,
+     "networkUssKb": 28100,
+     "threads": 174,
+     "fds": 183,
+     "procs": 3
+    },
+    {
+     "round": 1,
+     "ms": 1277,
+     "totalUssKb": 430800,
+     "totalRssAnonKb": 391240,
+     "totalRssKb": 823240,
+     "appUssKb": 181700,
+     "appRssAnonKb": 147468,
+     "webUssKb": 221120,
+     "webRssAnonKb": 215864,
+     "networkUssKb": 27980,
+     "threads": 174,
+     "fds": 183,
+     "procs": 3
+    },
+    {
+     "round": 1,
+     "ms": 1781,
+     "totalUssKb": 432368,
+     "totalRssAnonKb": 392808,
+     "totalRssKb": 824808,
+     "appUssKb": 185172,
+     "appRssAnonKb": 150940,
+     "webUssKb": 219220,
+     "webRssAnonKb": 213964,
+     "networkUssKb": 27976,
+     "threads": 174,
+     "fds": 183,
+     "procs": 3
+    },
+    {
+     "round": 1,
+     "ms": 2282,
+     "totalUssKb": 445032,
+     "totalRssAnonKb": 405472,
+     "totalRssKb": 837472,
+     "appUssKb": 188480,
+     "appRssAnonKb": 154248,
+     "webUssKb": 228576,
+     "webRssAnonKb": 223320,
+     "networkUssKb": 27976,
+     "threads": 174,
+     "fds": 183,
+     "procs": 3
+    },
+    {
+     "round": 2,
+     "ms": 271,
+     "totalUssKb": 428180,
+     "totalRssAnonKb": 388556,
+     "totalRssKb": 820620,
+     "appUssKb": 176368,
+     "appRssAnonKb": 142072,
+     "webUssKb": 222764,
+     "webRssAnonKb": 217508,
+     "networkUssKb": 29048,
+     "threads": 173,
+     "fds": 183,
+     "procs": 3
+    },
+    {
+     "round": 2,
+     "ms": 773,
+     "totalUssKb": 440720,
+     "totalRssAnonKb": 401096,
+     "totalRssKb": 833160,
+     "appUssKb": 179436,
+     "appRssAnonKb": 145140,
+     "webUssKb": 232236,
+     "webRssAnonKb": 226980,
+     "networkUssKb": 29048,
+     "threads": 173,
+     "fds": 183,
+     "procs": 3
+    },
+    {
+     "round": 2,
+     "ms": 1275,
+     "totalUssKb": 429740,
+     "totalRssAnonKb": 390116,
+     "totalRssKb": 822180,
+     "appUssKb": 184604,
+     "appRssAnonKb": 150308,
+     "webUssKb": 216092,
+     "webRssAnonKb": 210836,
+     "networkUssKb": 29044,
+     "threads": 173,
+     "fds": 183,
+     "procs": 3
+    },
+    {
+     "round": 2,
+     "ms": 1779,
+     "totalUssKb": 444276,
+     "totalRssAnonKb": 404652,
+     "totalRssKb": 836716,
+     "appUssKb": 189796,
+     "appRssAnonKb": 155500,
+     "webUssKb": 225440,
+     "webRssAnonKb": 220184,
+     "networkUssKb": 29040,
+     "threads": 173,
+     "fds": 183,
+     "procs": 3
+    },
+    {
+     "round": 2,
+     "ms": 2279,
+     "totalUssKb": 439960,
+     "totalRssAnonKb": 400336,
+     "totalRssKb": 832400,
+     "appUssKb": 194928,
+     "appRssAnonKb": 160632,
+     "webUssKb": 215992,
+     "webRssAnonKb": 210736,
+     "networkUssKb": 29040,
+     "threads": 173,
+     "fds": 183,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 271,
+     "totalUssKb": 426816,
+     "totalRssAnonKb": 387192,
+     "totalRssKb": 819256,
+     "appUssKb": 179760,
+     "appRssAnonKb": 145464,
+     "webUssKb": 215956,
+     "webRssAnonKb": 210700,
+     "networkUssKb": 31100,
+     "threads": 174,
+     "fds": 183,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 773,
+     "totalUssKb": 440280,
+     "totalRssAnonKb": 400656,
+     "totalRssKb": 832720,
+     "appUssKb": 183852,
+     "appRssAnonKb": 149556,
+     "webUssKb": 225328,
+     "webRssAnonKb": 220072,
+     "networkUssKb": 31100,
+     "threads": 174,
+     "fds": 183,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 1278,
+     "totalUssKb": 455828,
+     "totalRssAnonKb": 416204,
+     "totalRssKb": 848268,
+     "appUssKb": 190048,
+     "appRssAnonKb": 155752,
+     "webUssKb": 234684,
+     "webRssAnonKb": 229428,
+     "networkUssKb": 31096,
+     "threads": 174,
+     "fds": 183,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 1780,
+     "totalUssKb": 446844,
+     "totalRssAnonKb": 407220,
+     "totalRssKb": 839284,
+     "appUssKb": 196184,
+     "appRssAnonKb": 161888,
+     "webUssKb": 219568,
+     "webRssAnonKb": 214312,
+     "networkUssKb": 31092,
+     "threads": 174,
+     "fds": 183,
+     "procs": 3
+    },
+    {
+     "round": 3,
+     "ms": 2281,
+     "totalUssKb": 459264,
+     "totalRssAnonKb": 419640,
+     "totalRssKb": 851704,
+     "appUssKb": 201312,
+     "appRssAnonKb": 167016,
+     "webUssKb": 226860,
+     "webRssAnonKb": 221604,
+     "networkUssKb": 31092,
+     "threads": 174,
+     "fds": 183,
+     "procs": 3
+    }
+   ],
+   "rounds": [
+    {
+     "round": 1,
+     "timings": {
+      "connectMs": 2277,
+      "observeMs": 2563,
+      "disconnectMs": 132,
+      "settleMs": 2173
+     },
+     "open": {
+      "label": "round 1 open",
+      "t": 1797706108137,
+      "total": {
+       "n": 3,
+       "pssKb": 545086,
+       "ussKb": 452820,
+       "rssKb": 845260,
+       "rssAnonKb": 413260,
+       "pssAnonKb": 413260,
+       "threads": 174,
+       "fds": 183,
+       "ticks": 2301
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 222265,
+        "ussKb": 190512,
+        "rssKb": 339932,
+        "rssAnonKb": 156280,
+        "pssAnonKb": 156280,
+        "threads": 91,
+        "fds": 113,
+        "ticks": 589
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 34534,
+        "ussKb": 27976,
+        "rssKb": 74516,
+        "rssAnonKb": 27904,
+        "pssAnonKb": 27904,
+        "threads": 14,
+        "fds": 30,
+        "ticks": 13
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 288287,
+        "ussKb": 234332,
+        "rssKb": 430812,
+        "rssAnonKb": 229076,
+        "pssAnonKb": 229076,
+        "threads": 69,
+        "fds": 40,
+        "ticks": 1699
+       }
+      },
+      "app": {
+       "ussKb": 190512,
+       "rssAnonKb": 156280,
+       "threads": 91,
+       "fds": 113
+      },
+      "web": {
+       "ussKb": 234332,
+       "rssAnonKb": 229076,
+       "threads": 69,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 27976,
+       "rssAnonKb": 27904,
+       "threads": 14,
+       "fds": 30
+      },
+      "shells": 0
+     },
+     "closed": {
+      "label": "round 1 closed",
+      "t": 1797706114759,
+      "total": {
+       "n": 3,
+       "pssKb": 408975,
+       "ussKb": 316840,
+       "rssKb": 709280,
+       "rssAnonKb": 277216,
+       "pssAnonKb": 277216,
+       "threads": 162,
+       "fds": 150,
+       "ticks": 2341
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 121465,
+        "ussKb": 89780,
+        "rssKb": 239200,
+        "rssAnonKb": 55484,
+        "pssAnonKb": 55484,
+        "threads": 83,
+        "fds": 81,
+        "ticks": 597
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 30583,
+        "ussKb": 24032,
+        "rssKb": 70572,
+        "rssAnonKb": 23960,
+        "pssAnonKb": 23960,
+        "threads": 14,
+        "fds": 29,
+        "ticks": 13
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 256927,
+        "ussKb": 203028,
+        "rssKb": 399508,
+        "rssAnonKb": 197772,
+        "pssAnonKb": 197772,
+        "threads": 65,
+        "fds": 40,
+        "ticks": 1731
+       }
+      },
+      "app": {
+       "ussKb": 89780,
+       "rssAnonKb": 55484,
+       "threads": 83,
+       "fds": 81
+      },
+      "web": {
+       "ussKb": 203028,
+       "rssAnonKb": 197772,
+       "threads": 65,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 24032,
+       "rssAnonKb": 23960,
+       "threads": 14,
+       "fds": 29
+      },
+      "shells": 0
+     },
+     "peak": {
+      "total": {
+       "ussKb": 452820,
+       "rssAnonKb": 413260,
+       "rssKb": 845260,
+       "threads": 174,
+       "fds": 183,
+       "n": 3
+      },
+      "byKind": {
+       "app": {
+        "ussKb": 190512,
+        "rssAnonKb": 156280,
+        "rssKb": 339932,
+        "threads": 91,
+        "fds": 113,
+        "n": 1
+       },
+       "network": {
+        "ussKb": 28100,
+        "rssAnonKb": 28028,
+        "rssKb": 74640,
+        "threads": 14,
+        "fds": 30,
+        "n": 1
+       },
+       "web": {
+        "ussKb": 234332,
+        "rssAnonKb": 229076,
+        "rssKb": 430812,
+        "threads": 69,
+        "fds": 40,
+        "n": 1
+       }
+      }
+     }
+    },
+    {
+     "round": 2,
+     "timings": {
+      "connectMs": 1636,
+      "observeMs": 2521,
+      "disconnectMs": 91,
+      "settleMs": 2185
+     },
+     "open": {
+      "label": "round 2 open",
+      "t": 1797706118915,
+      "total": {
+       "n": 3,
+       "pssKb": 537874,
+       "ussKb": 445736,
+       "rssKb": 838176,
+       "rssAnonKb": 406112,
+       "pssAnonKb": 406112,
+       "threads": 173,
+       "fds": 183,
+       "ticks": 2447
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 228642,
+        "ussKb": 196956,
+        "rssKb": 346376,
+        "rssAnonKb": 162660,
+        "pssAnonKb": 162660,
+        "threads": 91,
+        "fds": 113,
+        "ticks": 662
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 35592,
+        "ussKb": 29040,
+        "rssKb": 75580,
+        "rssAnonKb": 28968,
+        "pssAnonKb": 28968,
+        "threads": 14,
+        "fds": 30,
+        "ticks": 22
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 273640,
+        "ussKb": 219740,
+        "rssKb": 416220,
+        "rssAnonKb": 214484,
+        "pssAnonKb": 214484,
+        "threads": 68,
+        "fds": 40,
+        "ticks": 1763
+       }
+      },
+      "app": {
+       "ussKb": 196956,
+       "rssAnonKb": 162660,
+       "threads": 91,
+       "fds": 113
+      },
+      "web": {
+       "ussKb": 219740,
+       "rssAnonKb": 214484,
+       "threads": 68,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 29040,
+       "rssAnonKb": 28968,
+       "threads": 14,
+       "fds": 30
+      },
+      "shells": 0
+     },
+     "closed": {
+      "label": "round 2 closed",
+      "t": 1797706125512,
+      "total": {
+       "n": 3,
+       "pssKb": 415350,
+       "ussKb": 323212,
+       "rssKb": 715652,
+       "rssAnonKb": 283588,
+       "pssAnonKb": 283588,
+       "threads": 161,
+       "fds": 150,
+       "ticks": 2495
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 129750,
+        "ussKb": 98064,
+        "rssKb": 247484,
+        "rssAnonKb": 63768,
+        "pssAnonKb": 63768,
+        "threads": 83,
+        "fds": 81,
+        "ticks": 673
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 29928,
+        "ussKb": 23376,
+        "rssKb": 69916,
+        "rssAnonKb": 23304,
+        "pssAnonKb": 23304,
+        "threads": 14,
+        "fds": 29,
+        "ticks": 22
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 255672,
+        "ussKb": 201772,
+        "rssKb": 398252,
+        "rssAnonKb": 196516,
+        "pssAnonKb": 196516,
+        "threads": 64,
+        "fds": 40,
+        "ticks": 1800
+       }
+      },
+      "app": {
+       "ussKb": 98064,
+       "rssAnonKb": 63768,
+       "threads": 83,
+       "fds": 81
+      },
+      "web": {
+       "ussKb": 201772,
+       "rssAnonKb": 196516,
+       "threads": 64,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 23376,
+       "rssAnonKb": 23304,
+       "threads": 14,
+       "fds": 29
+      },
+      "shells": 0
+     },
+     "peak": {
+      "total": {
+       "ussKb": 448136,
+       "rssAnonKb": 408512,
+       "rssKb": 840576,
+       "threads": 173,
+       "fds": 185,
+       "n": 3
+      },
+      "byKind": {
+       "app": {
+        "ussKb": 196956,
+        "rssAnonKb": 162660,
+        "rssKb": 346376,
+        "threads": 91,
+        "fds": 113,
+        "n": 1
+       },
+       "network": {
+        "ussKb": 29048,
+        "rssAnonKb": 28976,
+        "rssKb": 75588,
+        "threads": 14,
+        "fds": 32,
+        "n": 1
+       },
+       "web": {
+        "ussKb": 233904,
+        "rssAnonKb": 228648,
+        "rssKb": 430384,
+        "threads": 68,
+        "fds": 40,
+        "n": 1
+       }
+      }
+     }
+    },
+    {
+     "round": 3,
+     "timings": {
+      "connectMs": 1628,
+      "observeMs": 2523,
+      "disconnectMs": 97,
+      "settleMs": 2176
+     },
+     "open": {
+      "label": "round 3 open",
+      "t": 1797706129663,
+      "total": {
+       "n": 3,
+       "pssKb": 540298,
+       "ussKb": 448160,
+       "rssKb": 840600,
+       "rssAnonKb": 408536,
+       "pssAnonKb": 408536,
+       "threads": 174,
+       "fds": 183,
+       "ticks": 2609
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 235026,
+        "ussKb": 203340,
+        "rssKb": 352760,
+        "rssAnonKb": 169044,
+        "pssAnonKb": 169044,
+        "threads": 91,
+        "fds": 113,
+        "ticks": 741
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 37644,
+        "ussKb": 31092,
+        "rssKb": 77632,
+        "rssAnonKb": 31020,
+        "pssAnonKb": 31020,
+        "threads": 14,
+        "fds": 30,
+        "ticks": 33
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 267628,
+        "ussKb": 213728,
+        "rssKb": 410208,
+        "rssAnonKb": 208472,
+        "pssAnonKb": 208472,
+        "threads": 69,
+        "fds": 40,
+        "ticks": 1835
+       }
+      },
+      "app": {
+       "ussKb": 203340,
+       "rssAnonKb": 169044,
+       "threads": 91,
+       "fds": 113
+      },
+      "web": {
+       "ussKb": 213728,
+       "rssAnonKb": 208472,
+       "threads": 69,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 31092,
+       "rssAnonKb": 31020,
+       "threads": 14,
+       "fds": 30
+      },
+      "shells": 0
+     },
+     "closed": {
+      "label": "round 3 closed",
+      "t": 1797706136256,
+      "total": {
+       "n": 3,
+       "pssKb": 414058,
+       "ussKb": 321920,
+       "rssKb": 714360,
+       "rssAnonKb": 282296,
+       "pssAnonKb": 282296,
+       "threads": 162,
+       "fds": 150,
+       "ticks": 2654
+      },
+      "byKind": {
+       "app": {
+        "n": 1,
+        "pssKb": 129874,
+        "ussKb": 98188,
+        "rssKb": 247608,
+        "rssAnonKb": 63892,
+        "pssAnonKb": 63892,
+        "threads": 83,
+        "fds": 81,
+        "ticks": 751
+       },
+       "network": {
+        "n": 1,
+        "pssKb": 28012,
+        "ussKb": 21460,
+        "rssKb": 68000,
+        "rssAnonKb": 21388,
+        "pssAnonKb": 21388,
+        "threads": 14,
+        "fds": 29,
+        "ticks": 33
+       },
+       "web": {
+        "n": 1,
+        "pssKb": 256172,
+        "ussKb": 202272,
+        "rssKb": 398752,
+        "rssAnonKb": 197016,
+        "pssAnonKb": 197016,
+        "threads": 65,
+        "fds": 40,
+        "ticks": 1870
+       }
+      },
+      "app": {
+       "ussKb": 98188,
+       "rssAnonKb": 63892,
+       "threads": 83,
+       "fds": 81
+      },
+      "web": {
+       "ussKb": 202272,
+       "rssAnonKb": 197016,
+       "threads": 65,
+       "fds": 40,
+       "n": 1
+      },
+      "network": {
+       "ussKb": 21460,
+       "rssAnonKb": 21388,
+       "threads": 14,
+       "fds": 29
+      },
+      "shells": 0
+     },
+     "peak": {
+      "total": {
+       "ussKb": 459264,
+       "rssAnonKb": 419640,
+       "rssKb": 851704,
+       "threads": 174,
+       "fds": 183,
+       "n": 3
+      },
+      "byKind": {
+       "app": {
+        "ussKb": 203340,
+        "rssAnonKb": 169044,
+        "rssKb": 352760,
+        "threads": 91,
+        "fds": 113,
+        "n": 1
+       },
+       "network": {
+        "ussKb": 31100,
+        "rssAnonKb": 31028,
+        "rssKb": 77640,
+        "threads": 14,
+        "fds": 30,
+        "n": 1
+       },
+       "web": {
+        "ussKb": 234684,
+        "rssAnonKb": 229428,
+        "rssKb": 431164,
+        "threads": 69,
+        "fds": 40,
+        "n": 1
+       }
+      }
+     }
+    }
+   ],
+   "comparisons": {
+    "baseline": {
+     "label": "rdp baseline",
+     "t": 1797706101799,
+     "total": {
+      "n": 3,
+      "pssKb": 395711,
+      "ussKb": 310980,
+      "rssKb": 679156,
+      "rssAnonKb": 272644,
+      "pssAnonKb": 272644,
+      "threads": 144,
+      "fds": 129,
+      "ticks": 2138
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 117360,
+       "ussKb": 92832,
+       "rssKb": 219884,
+       "rssAnonKb": 59812,
+       "pssAnonKb": 59812,
+       "threads": 67,
+       "fds": 62,
+       "ticks": 511
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28718,
+       "ussKb": 22368,
+       "rssKb": 67324,
+       "rssAnonKb": 22296,
+       "pssAnonKb": 22296,
+       "threads": 12,
+       "fds": 27,
+       "ticks": 5
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 249633,
+       "ussKb": 195780,
+       "rssKb": 391948,
+       "rssAnonKb": 190536,
+       "pssAnonKb": 190536,
+       "threads": 65,
+       "fds": 40,
+       "ticks": 1622
+      }
+     },
+     "app": {
+      "ussKb": 92832,
+      "rssAnonKb": 59812,
+      "threads": 67,
+      "fds": 62
+     },
+     "web": {
+      "ussKb": 195780,
+      "rssAnonKb": 190536,
+      "threads": 65,
+      "fds": 40,
+      "n": 1
+     },
+     "network": {
+      "ussKb": 22368,
+      "rssAnonKb": 22296,
+      "threads": 12,
+      "fds": 27
+     },
+     "shells": 0
+    },
+    "firstClosed": {
+     "label": "round 1 closed",
+     "t": 1797706114759,
+     "total": {
+      "n": 3,
+      "pssKb": 408975,
+      "ussKb": 316840,
+      "rssKb": 709280,
+      "rssAnonKb": 277216,
+      "pssAnonKb": 277216,
+      "threads": 162,
+      "fds": 150,
+      "ticks": 2341
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 121465,
+       "ussKb": 89780,
+       "rssKb": 239200,
+       "rssAnonKb": 55484,
+       "pssAnonKb": 55484,
+       "threads": 83,
+       "fds": 81,
+       "ticks": 597
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 30583,
+       "ussKb": 24032,
+       "rssKb": 70572,
+       "rssAnonKb": 23960,
+       "pssAnonKb": 23960,
+       "threads": 14,
+       "fds": 29,
+       "ticks": 13
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 256927,
+       "ussKb": 203028,
+       "rssKb": 399508,
+       "rssAnonKb": 197772,
+       "pssAnonKb": 197772,
+       "threads": 65,
+       "fds": 40,
+       "ticks": 1731
+      }
+     },
+     "app": {
+      "ussKb": 89780,
+      "rssAnonKb": 55484,
+      "threads": 83,
+      "fds": 81
+     },
+     "web": {
+      "ussKb": 203028,
+      "rssAnonKb": 197772,
+      "threads": 65,
+      "fds": 40,
+      "n": 1
+     },
+     "network": {
+      "ussKb": 24032,
+      "rssAnonKb": 23960,
+      "threads": 14,
+      "fds": 29
+     },
+     "shells": 0
+    },
+    "lastClosed": {
+     "label": "round 3 closed",
+     "t": 1797706136256,
+     "total": {
+      "n": 3,
+      "pssKb": 414058,
+      "ussKb": 321920,
+      "rssKb": 714360,
+      "rssAnonKb": 282296,
+      "pssAnonKb": 282296,
+      "threads": 162,
+      "fds": 150,
+      "ticks": 2654
+     },
+     "byKind": {
+      "app": {
+       "n": 1,
+       "pssKb": 129874,
+       "ussKb": 98188,
+       "rssKb": 247608,
+       "rssAnonKb": 63892,
+       "pssAnonKb": 63892,
+       "threads": 83,
+       "fds": 81,
+       "ticks": 751
+      },
+      "network": {
+       "n": 1,
+       "pssKb": 28012,
+       "ussKb": 21460,
+       "rssKb": 68000,
+       "rssAnonKb": 21388,
+       "pssAnonKb": 21388,
+       "threads": 14,
+       "fds": 29,
+       "ticks": 33
+      },
+      "web": {
+       "n": 1,
+       "pssKb": 256172,
+       "ussKb": 202272,
+       "rssKb": 398752,
+       "rssAnonKb": 197016,
+       "pssAnonKb": 197016,
+       "threads": 65,
+       "fds": 40,
+       "ticks": 1870
+      }
+     },
+     "app": {
+      "ussKb": 98188,
+      "rssAnonKb": 63892,
+      "threads": 83,
+      "fds": 81
+     },
+     "web": {
+      "ussKb": 202272,
+      "rssAnonKb": 197016,
+      "threads": 65,
+      "fds": 40,
+      "n": 1
+     },
+     "network": {
+      "ussKb": 21460,
+      "rssAnonKb": 21388,
+      "threads": 14,
+      "fds": 29
+     },
+     "shells": 0
+    },
+    "growthKb": 5080,
+    "growthMiB": 4.9609375,
+    "retentionKb": 10940,
+    "retentionMiB": 10.68359375,
+    "anonGrowthKb": 5080,
+    "anonGrowthMiB": 4.9609375,
+    "anonRetentionKb": 9652,
+    "anonRetentionMiB": 9.42578125,
+    "byKind": {
+     "app": {
+      "firstClosedUssKb": 89780,
+      "firstClosedRssAnonKb": 55484,
+      "lastClosedUssKb": 98188,
+      "lastClosedRssAnonKb": 63892,
+      "growthKb": 8408,
+      "retentionKb": 5356
+     },
+     "network": {
+      "firstClosedUssKb": 24032,
+      "firstClosedRssAnonKb": 23960,
+      "lastClosedUssKb": 21460,
+      "lastClosedRssAnonKb": 21388,
+      "growthKb": -2572,
+      "retentionKb": -908
+     },
+     "web": {
+      "firstClosedUssKb": 203028,
+      "firstClosedRssAnonKb": 197772,
+      "lastClosedUssKb": 202272,
+      "lastClosedRssAnonKb": 197016,
+      "growthKb": -756,
+      "retentionKb": 6492
+     }
+    }
+   },
+   "checks": [
+    {
+     "name": "accumulation",
+     "metric": "total-uss",
+     "description": "last round closed USS - first round closed USS",
+     "actualKb": 5080,
+     "limitKb": 98304,
+     "actualMiB": 4.9609375,
+     "limitMiB": 96,
+     "pass": true
+    },
+    {
+     "name": "retention",
+     "metric": "total-uss",
+     "description": "last round closed USS - baseline USS",
+     "actualKb": 10940,
+     "limitKb": 262144,
+     "actualMiB": 10.68359375,
+     "limitMiB": 256,
+     "pass": true
+    },
+    {
+     "name": "thread-accumulation",
+     "metric": "threads",
+     "description": "last round closed threads - first round closed threads",
+     "actual": 0,
+     "limit": 8,
+     "pass": true
+    },
+    {
+     "name": "fd-accumulation",
+     "metric": "fds",
+     "description": "last round closed fds - first round closed fds",
+     "actual": 0,
+     "limit": 8,
+     "pass": true
+    },
+    {
+     "name": "leftover-shells",
+     "metric": "shells",
+     "description": "shell processes still alive after closing all tabs",
+     "actual": 0,
+     "limit": 0,
+     "pass": true
+    }
+   ],
+   "resources": {
+    "baseline": {
+     "processes": 3,
+     "threads": 144,
+     "fds": 129,
+     "shells": 0
+    },
+    "final": {
+     "processes": 3,
+     "threads": 162,
+     "fds": 150,
+     "shells": 0
+    },
+    "peak": {
+     "processes": 3,
+     "threads": 174,
+     "fds": 185
+    },
+    "leftoverShells": 0,
+    "byKind": {
+     "baseline": {
+      "app": {
+       "n": 1,
+       "threads": 67,
+       "fds": 62,
+       "ussKb": 92832,
+       "rssAnonKb": 59812
+      },
+      "network": {
+       "n": 1,
+       "threads": 12,
+       "fds": 27,
+       "ussKb": 22368,
+       "rssAnonKb": 22296
+      },
+      "web": {
+       "n": 1,
+       "threads": 65,
+       "fds": 40,
+       "ussKb": 195780,
+       "rssAnonKb": 190536
+      }
+     },
+     "final": {
+      "app": {
+       "n": 1,
+       "threads": 83,
+       "fds": 81,
+       "ussKb": 98188,
+       "rssAnonKb": 63892
+      },
+      "network": {
+       "n": 1,
+       "threads": 14,
+       "fds": 29,
+       "ussKb": 21460,
+       "rssAnonKb": 21388
+      },
+      "web": {
+       "n": 1,
+       "threads": 65,
+       "fds": 40,
+       "ussKb": 202272,
+       "rssAnonKb": 197016
+      }
+     }
+    }
+   },
+   "timings": {
+    "setupMs": 25575,
+    "totalMs": 36319
+   }
+  }
+ },
+ "skipped": [],
+ "overall": {
+  "pass": false,
+  "failedScenarios": [
+   "local"
+  ],
+  "skippedScenarios": [],
+  "durationMs": 194056,
+  "error": null,
+  "globalRetention": {
+   "metric": "total-uss",
+   "description": "final settled closed USS - initial baseline USS (all scenarios)",
+   "actualKb": 88112,
+   "limitKb": 393216,
+   "actualMiB": 86.046875,
+   "limitMiB": 384,
+   "finalClosed": {
+    "label": "global final",
+    "t": 1797706141639,
+    "total": {
+     "n": 3,
+     "pssKb": 415387,
+     "ussKb": 321252,
+     "rssKb": 713652,
+     "rssAnonKb": 281588,
+     "pssAnonKb": 281588,
+     "threads": 158,
+     "fds": 149,
+     "ticks": 2654
+    },
+    "byKind": {
+     "app": {
+      "n": 1,
+      "pssKb": 130529,
+      "ussKb": 97560,
+      "rssKb": 246952,
+      "rssAnonKb": 63236,
+      "pssAnonKb": 63236,
+      "threads": 83,
+      "fds": 80,
+      "ticks": 751
+     },
+     "network": {
+      "n": 1,
+      "pssKb": 28312,
+      "ussKb": 21460,
+      "rssKb": 68000,
+      "rssAnonKb": 21388,
+      "pssAnonKb": 21388,
+      "threads": 13,
+      "fds": 29,
+      "ticks": 33
+     },
+     "web": {
+      "n": 1,
+      "pssKb": 256546,
+      "ussKb": 202232,
+      "rssKb": 398700,
+      "rssAnonKb": 196964,
+      "pssAnonKb": 196964,
+      "threads": 62,
+      "fds": 40,
+      "ticks": 1870
+     }
+    },
+    "app": {
+     "ussKb": 97560,
+     "rssAnonKb": 63236,
+     "threads": 83,
+     "fds": 80
+    },
+    "web": {
+     "ussKb": 202232,
+     "rssAnonKb": 196964,
+     "threads": 62,
+     "fds": 40,
+     "n": 1
+    },
+    "network": {
+     "ussKb": 21460,
+     "rssAnonKb": 21388,
+     "threads": 13,
+     "fds": 29
+    },
+    "shells": 0
+   },
+   "pass": true
+  }
+ }
+}
