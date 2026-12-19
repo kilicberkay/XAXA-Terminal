@@ -42,7 +42,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 <table>
   <tr>
     <td colspan="2" valign="top">
-      <a href="docs/screenshots/projects-agents-dark.png"><img alt="Projects view in v0.9.31: the single Projects tab with a count badge and a dot for a waiting agent, showing api-gateway's Claude Code pane (asking for approval to run npm test) and Codex pane side by side with a Show only this button; the redesigned sidebar shows active status filter pills (hiding zero-count states), a waiting-for-you queue (Ctrl+Shift+A), api-gateway pinned at Alt+1 with inline main ↑2 ↓1 branch and 3 changed files, a 2× concurrent-agent badge and a :3000 port chip, a nested auth-fix worktree with a finished agent, and web-app with inline feature/login branch and compact agent rows" src="docs/screenshots/projects-agents-dark.png"></a>
+      <a href="docs/screenshots/projects-agents-dark.png"><img alt="Projects view in v0.9.32: the single Projects tab with a count badge and a dot for a waiting agent, showing api-gateway's Claude Code pane (asking for approval to run npm test) and Codex pane side by side with a Show only this button; the redesigned sidebar shows active status filter pills (hiding zero-count states), a waiting-for-you queue (Ctrl+Shift+A), api-gateway pinned at Alt+1 with inline main ↑2 ↓1 branch and 3 changed files, a 2× concurrent-agent badge and a :3000 port chip, a nested auth-fix worktree with a finished agent, and web-app with inline feature/login branch and compact agent rows" src="docs/screenshots/projects-agents-dark.png"></a>
       <p align="center"><b>Projects as workspaces</b>: one Projects tab, inline git headers, worktrees and agent status</p>
     </td>
   </tr>
@@ -88,7 +88,7 @@ built with Tauri 2 (Rust) and Svelte 5.
       <p align="center"><b>External editor</b> stops before overwriting server changes</p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/settings-file-versions-dark.png"><img alt="Files and Transfers settings with the external editor command, the Open remote files with choice, the File versions section showing the keep switch, 4 kept versions and the Clear versions button, and transfer limits" src="docs/screenshots/settings-file-versions-dark.png"></a>
+      <a href="docs/screenshots/settings-file-versions-dark.png"><img alt="Settings dialog on Files & Transfers with the 10-category sidebar, Modified settings only filter, external editor command, Open remote files with choice, File versions section showing 4 kept versions (14 KiB) and Clear versions button, transfer limits, and the save-status footer" src="docs/screenshots/settings-file-versions-dark.png"></a>
       <p align="center"><b>Editor choice</b> and file version settings</p>
     </td>
   </tr>
@@ -168,7 +168,7 @@ built with Tauri 2 (Rust) and Svelte 5.
 - **ZMODEM**: local, SSH and serial terminals detect ZMODEM requests; press the button and pick a single file. CRC-16, files under 4 GiB; a download never replaces an existing file.
 - **Session logs**: record any session by hand (plain text or raw ANSI), or turn on automatic logging per SSH / Telnet / Serial profile: every connection is written to its own `<session name>_<date>_<time>.log` in a configurable folder, with an optional `[YYYY-MM-DD HH:MM:SS]` prefix per line.
 - **Keyword highlighting** (off by default): rules of words or regexes color matches in terminal output, with defaults for errors, warnings and success. A rule can also send a desktop notification when new output matches in a background tab. Copied text, logs and recordings stay unchanged.
-- **Clipboard**: optional Windows-style `Ctrl+C` / `Ctrl+V` (on by default on Windows), copy on select, middle-click paste, multi-line paste confirmation (skipped when the program uses bracketed paste), opt-in OSC 52 clipboard access for remote tmux / vim, and pasting clipboard images into SSH panes as uploaded files for AI agents on the server.
+- **Clipboard**: optional Windows-style `Ctrl+C` / `Ctrl+V` (on by default on Windows), copy on select, middle-click paste, multi-line paste confirmation (skipped when the program uses bracketed paste), opt-in OSC 52 clipboard access for remote tmux / vim, pasting clipboard images into SSH panes as uploaded files for AI agents on the server, and automatic fallback to native OS clipboard helpers (`wl-paste`/`wl-copy`/`xclip`/`xsel`) on Linux when WebKitGTK blocks Web Clipboard access.
 - **Sessions**: groups and nested groups (`Staging/DB`), multi-select move and delete, sorting by name or recent use, quick connect (`host`, `host:port`, or an `ssh -p … -i … user@host` command), and tab restore on startup (can be turned off), optionally with the previous terminal output encrypted locally. Local panes reopen in their last folder (including WSL) and new split panes open in the same folder: bash, Git Bash, WSL, zsh, PowerShell and Command Prompt report their folder without editing user startup files (Linux also falls back to `/proc/<pid>/cwd`, and **Enable folder reporting** in Projects types the hook on request for shells without automatic reporting).
 - **Identities and group defaults**: save a login (username, auth method, key, certificate, optional password) once as an identity and link it from many sessions; editing it updates them all, and unlinking or deleting it leaves a copy in each session. Groups can set a default username, identity, jump host and keep-alive that sessions with an empty field inherit (the login only for SSH and RDP).
 - **Command palette**: `Ctrl+K` / `Ctrl+Shift+P` for sessions, tabs, terminal actions, transfers, `project:` actions, **Open folder as project…** and recent projects.
@@ -234,10 +234,11 @@ built with Tauri 2 (Rust) and Svelte 5.
 
 #### Desktop integration
 
-- Autostart at login, start minimized to the tray, close to tray, window-state persistence.
+- **Settings**: 10 searchable categories with `Enter`-to-focus, a **Modified settings only** filter showing `current → default` values with per-setting and per-category reset, save-status feedback with corrupt-storage backup and one-click retry, multi-window sync, and import previews that require explicit confirmation for sensitive changes while keeping machine-specific and security preferences intact.
+- Autostart at login, start minimized to the tray, close to tray (with dynamic Linux D-Bus tray detection), window-state persistence.
 - Native notifications for the terminal bell, finished transfers, disconnects, AI agents in background tabs that start waiting for you, and commands of 10 s or more finishing in background tabs (when the shell emits OSC 133 marks); bursts are sent as one notification. A tab's **Notify me** menu watches it for new output, 30 s of silence or the end of a command, and the taskbar can flash on the bell. Notifications can be muted per tab from the Projects view.
 - Optional, signed in-app updates (see [Security model](#security-model)).
-- Screenshot protection: hides window contents from screen capture on Windows and macOS.
+- Screenshot protection: hides window contents from screen capture on Windows and macOS (including open RDP secondary monitor windows).
 
 </details>
 
@@ -358,7 +359,7 @@ You can move it to a folder of your choice (for example a synced directory you c
 | `Ctrl+F` or `/` · `F2` · `F5` | Filter · rename · refresh in the file manager |
 | `Ctrl+Alt+Home` | Release the keyboard from a VNC / RDP tab |
 
-App shortcuts can be reassigned in **Settings → Shortcuts**, except `Alt+1` – `Alt+9` (pinned projects), which are fixed. On macOS, use `Cmd` instead of `Ctrl` (pane focus and `Ctrl+Alt+1` – `Ctrl+Alt+9` keep `Ctrl+Alt`); `Cmd+B`, `Cmd+K` and `Cmd+1` – `Cmd+9` work inside the terminal too.
+App shortcuts can be reassigned in **Settings → Shortcuts** (with conflict detection and one-click **Replace**), except `Alt+1` – `Alt+9` (pinned projects), which are fixed. On macOS, use `Cmd` instead of `Ctrl` for copy/paste/search (`⌘C`/`⌘V`/`⌘F`), `⌘Click`, `⌘+Wheel` zoom and most app shortcuts (`⌃Tab` / `⌃⇧Tab` keep `Control` so they don't clash with the OS app switcher, and pane focus / `Ctrl+Alt+1` – `Ctrl+Alt+9` support both `Ctrl+Alt` and `Cmd+Alt`); `Cmd+B`, `Cmd+K` and `Cmd+1` – `Cmd+9` work inside the terminal too, and left/right Option keys can be configured as Meta independently.
 
 </details>
 
