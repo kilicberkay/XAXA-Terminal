@@ -2,7 +2,7 @@
 
 XAXA Terminal builds and ships native packages for **Linux**, **macOS**, and **Windows** using Tauri 2 (Rust backend + OS-native WebView).
 
-## Verification & testing scope (v0.9.33)
+## Verification & testing scope (v0.9.34)
 
 To stay transparent about what is verified where:
 
@@ -12,7 +12,7 @@ To stay transparent about what is verified where:
 | **Windows (x64)** | `windows-latest` (`ci.yml`) + in-process Rust E2E | Self-hosted Windows 11 VM runner (`windows-e2e.yml`) | Silent NSIS install + portable zip (`release.yml`) | Not captured natively on this Linux host |
 | **macOS (Apple Silicon & Intel)** | `macos-latest` (`ci.yml`) | Manual / CI build only | `.app` startup/SIGTERM smoke (incl. Rosetta x64) | Not captured natively on this Linux host |
 
-All screenshots, animated demos, and performance benchmarks published in this repository were captured natively on **Linux x86_64** from the live v0.9.33 build — never faked with macOS or Windows window chrome.
+All screenshots, animated demos, and performance benchmarks published in this repository were captured natively on **Linux x86_64** from the live v0.9.34 build — never faked with macOS or Windows window chrome.
 
 ## Platform-specific behavior matrix
 
@@ -22,7 +22,7 @@ All differences below are verified directly in `src-tauri/src/` and `src/`:
 | --- | --- | --- | --- |
 | **WebView runtime** | WebKitGTK 4.1 | WKWebView | Edge WebView2 |
 | **Local shells** | `$SHELL` + `/etc/shells` | `$SHELL` + `/etc/shells` (adds Homebrew to `PATH`) | Bundled ConPTY + `OpenConsole.exe`; detects PowerShell 7, Windows PowerShell, `cmd.exe`, Git Bash, and WSL distros |
-| **Embedded RDP engine** | Runtime `libfreerdp3` C bridge (`.deb`/`.rpm`/Arch) with automatic fallback to pure-Rust **IronRDP** | Runtime `libfreerdp3` bridge with automatic fallback to **IronRDP** | **IronRDP only** (pure Rust); FreeRDP 3-only features (GPU H.264, RD Gateway, shared folders, mic, printers, smartcards, start program) require external FreeRDP 3 launcher |
+| **Embedded RDP engine** | Runtime `libfreerdp3` C bridge (`.deb`/`.rpm`/Arch) with automatic fallback to pure-Rust **IronRDP** | **IronRDP only** in the official `.dmg` (no bundled FreeRDP 3 bridge; a source build with the bridge can load `libfreerdp3`); FreeRDP 3-only features require external FreeRDP 3 launcher | **IronRDP only** (pure Rust); FreeRDP 3-only features (GPU H.264, RD Gateway, shared folders, mic, printers, smartcards, start program) require external FreeRDP 3 launcher |
 | **External native FreeRDP launcher** | `sdl-freerdp3`, `wlfreerdp3`, `xfreerdp3`, `sdl-freerdp`, `xfreerdp` | `sdl-freerdp3`, `sdl-freerdp` (incl. Homebrew) | `sdl-freerdp3.exe`, `wfreerdp3.exe`, `wfreerdp.exe` |
 | **Remote file drag-out to OS** | Download-first via GTK (`drag_data_get`) | Download-first via `drag` crate | **Virtual file streaming** (`IDataObject`/`FILEDESCRIPTORW`): drag starts immediately and streams bytes on drop |
 | **Local terminal resource stats** | Supported (`/proc`) | Supported (macOS APIs) | Supported (Win32 ToolHelp/ProcessStatus + WSL) |
@@ -34,5 +34,5 @@ All differences below are verified directly in `src-tauri/src/` and `src/`:
 | **Serial port extras** | Adds `/dev/serial/by-id` symlinks; supports Mark/Space parity | Filters out Mark/Space parity in UI | Standard `COM` ports; supports Mark/Space parity |
 | **Clipboard defaults & fallbacks** | `Ctrl+Shift+C/V` default; falls back to `wl-copy`/`wl-paste`/`xclip`/`xsel` if WebKitGTK blocks clipboard API | `⌘C`/`⌘V`; configurable left/right Option-as-Meta | `Ctrl+C`/`Ctrl+V` toggle enabled by default |
 | **Memory trimming** | `libc::malloc_trim(0)` on session close (returns freed glibc pages from FreeRDP/FFmpeg) | System allocator | System allocator |
-| **UNC / network paths (`\\host\share`)** | Blocked in vault, secrets, git and RDP paths | Blocked in vault, secrets, git and RDP paths | Blocked in vault, secrets, git and RDP paths to prevent NTLM credential leaks |
+| **UNC / network paths (`\\host\share`, host-bearing `file://` git remotes)** | Blocked in vault, secrets and git remote paths | Blocked in vault, secrets and git remote paths | Blocked in vault, secrets, git and RDP paths to prevent NTLM credential leaks |
 | **Local startup diagnostics** | Standard stderr | Standard stderr | First 120 s logged locally to `%LOCALAPPDATA%\com.xaxa.terminal\logs\startup.log` |

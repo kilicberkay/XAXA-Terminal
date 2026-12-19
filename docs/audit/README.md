@@ -3,7 +3,7 @@
 > [!NOTE]
 > The documents in this directory are **point-in-time engineering audits and baseline reports from v0.9.0 – v0.9.1 (December 2026)**. They are preserved as historical context for architectural and performance decisions made during early development.
 
-For **current, verified v0.9.33 documentation and measurements**, see:
+For **current, verified v0.9.34 documentation and measurements**, see:
 
 - **Benchmarks & raw measurements**: [docs/benchmarks/BENCHMARKS.md](../benchmarks/BENCHMARKS.md)
 - **System & security architecture**: [docs/architecture/ARCHITECTURE.md](../architecture/ARCHITECTURE.md)

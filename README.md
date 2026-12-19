@@ -13,10 +13,10 @@ Built with **Tauri 2 (Rust)** and **Svelte 5**. No account. No cloud backend. No
 [![CI](https://img.shields.io/github/actions/workflow/status/kilicberkay/xaxa-terminal/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/kilicberkay/xaxa-terminal/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/kilicberkay/xaxa-terminal?style=flat-square&color=4A4A52)](LICENSE)
 
-**[Download v0.9.33](https://github.com/kilicberkay/xaxa-terminal/releases/latest)** &nbsp;·&nbsp;
+**[Download v0.9.34](https://github.com/kilicberkay/XAXA-Terminal/releases/tag/v0.9.34)** &nbsp;·&nbsp;
 [Protocols](#supported-protocols) &nbsp;·&nbsp;
 [Showcase](#feature-showcase) &nbsp;·&nbsp;
-[Benchmarks](#verified-performance-v0933) &nbsp;·&nbsp;
+[Benchmarks](#verified-performance-v0934) &nbsp;·&nbsp;
 [Architecture](#technical-architecture) &nbsp;·&nbsp;
 [Security](#security--privacy) &nbsp;·&nbsp;
 [Docs](docs/README.md)
@@ -27,13 +27,13 @@ Built with **Tauri 2 (Rust)** and **Svelte 5**. No account. No cloud backend. No
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/terminal-sftp-dark.png">
-  <img alt="XAXA Terminal v0.9.33: SSH session to web-01 with SFTP side panel, organized sidebar groups, and live server telemetry in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
+  <img alt="XAXA Terminal v0.9.34: SSH session to web-01 with SFTP side panel, organized sidebar groups, and live server telemetry in the status bar" src="docs/screenshots/terminal-sftp-light.png" width="100%">
 </picture>
 
 <details>
 <summary><b>Watch live product walkthrough (23 s real recording — SSH, SFTP, split multi-exec, command palette, theme switch &amp; FreeRDP 3)</b></summary>
 <br>
-<img alt="Live XAXA Terminal v0.9.33 product walkthrough recorded from the compiled release binary" src="docs/demos/overview.gif" width="100%">
+<img alt="Live XAXA Terminal v0.9.34 product walkthrough recorded from the compiled release binary" src="docs/demos/overview.gif" width="100%">
 </details>
 
 ---
@@ -42,14 +42,14 @@ Built with **Tauri 2 (Rust)** and **Svelte 5**. No account. No cloud backend. No
 
 Pre-built installers for every release are published on [GitHub Releases](https://github.com/kilicberkay/xaxa-terminal/releases/latest) alongside `SHA256SUMS.txt` and GitHub SLSA build provenance attestations.
 
-| Platform | Package (v0.9.33) | Size | Install |
+| Platform | Package (v0.9.34) | Size | Install |
 | --- | --- | ---: | --- |
-| **Windows (x64)** | `XAXA.Terminal_0.9.33_x64-setup.exe` | 6.4 MiB | Per-user NSIS installer (bundles ConPTY) |
-| **Windows Portable** | `XAXA.Terminal_0.9.33_x64-portable.zip` | 8.4 MiB | Unzip & run `xaxa-terminal.exe` (`data/` next to binary) |
-| **macOS (Apple Silicon / Intel)** | `…_aarch64.dmg` / `…_x64.dmg` | 8.3 / 8.9 MiB | Drag to Applications, or `brew install --cask kilicberkay/tap/xaxa-terminal` |
-| **Debian / Ubuntu** | `XAXA.Terminal_0.9.33_amd64.deb` | 9.5 MiB | `sudo apt install ./XAXA.Terminal_0.9.33_amd64.deb` |
-| **Fedora / openSUSE** | `XAXA.Terminal-0.9.33-1.x86_64.rpm` | 9.5 MiB | `sudo dnf install ./XAXA.Terminal-0.9.33-1.x86_64.rpm` |
-| **Any Linux (x86_64)** | `XAXA.Terminal_0.9.33_amd64.AppImage` | 83.6 MiB | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
+| **Windows (x64)** | `XAXA.Terminal_0.9.34_x64-setup.exe` | 6.38 MiB | Per-user NSIS installer (bundles ConPTY) |
+| **Windows Portable** | `XAXA.Terminal_0.9.34_x64-portable.zip` | 8.38 MiB | Unzip & run `xaxa-terminal.exe` (`data/` next to binary) |
+| **macOS (Apple Silicon / Intel)** | `XAXA.Terminal_0.9.34_aarch64.dmg` / `XAXA.Terminal_0.9.34_x64.dmg` | 8.36 / 8.94 MiB | Drag to Applications, or `brew install --cask kilicberkay/tap/xaxa-terminal` |
+| **Debian / Ubuntu** | `XAXA.Terminal_0.9.34_amd64.deb` | 9.52 MiB | `sudo apt install ./XAXA.Terminal_0.9.34_amd64.deb` |
+| **Fedora / openSUSE** | `XAXA.Terminal-0.9.34-1.x86_64.rpm` | 9.53 MiB | `sudo dnf install ./XAXA.Terminal-0.9.34-1.x86_64.rpm` |
+| **Any Linux (x86_64)** | `XAXA.Terminal_0.9.34_amd64.AppImage` | 83.60 MiB | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
 | **Arch Linux** | `PKGBUILD` + `SRCINFO` (release asset) | — | Download `PKGBUILD` and run `makepkg -si` |
 
 > [!IMPORTANT]
@@ -61,7 +61,7 @@ Pre-built installers for every release are published on [GitHub Releases](https:
 
 - **Strictly local-first.** Zero accounts, zero cloud sync servers, zero analytics. All credentials, host keys, and snippets live in one local `vault.xaxa` encrypted with **Argon2id** + **XChaCha20-Poly1305**. Want multi-device sync? Point the vault at Syncthing, Nextcloud, iCloud, or OneDrive — XAXA merges per-entry changes automatically.
 - **Every remote protocol in one native window.** Local shells, SSH, SFTP/SCP, FTP/FTPS/FTPES, S3, WebDAV, VNC, RDP, Telnet, and serial ports — paired with a dual-pane file manager, port-forwarding dashboard, git project workspaces, and live CLI agent monitoring.
-- **Native footprint, measured speed.** A Rust Edition 2024 async core on the OS WebView instead of a bundled browser: **6.4–9.5 MiB** native installers, **96.7 ms** warm window startup (**122.9 ms** cold), and **0.05%** idle CPU.
+- **Native footprint, measured speed.** A Rust Edition 2024 async core on the OS WebView instead of a bundled browser: **6.38–9.53 MiB** native installers, **98.1 ms** warm window startup (**124.7 ms** cold), and **0.10%** idle CPU.
 - **Zero migration friction.** Import existing sessions directly from `~/.ssh/config`, MobaXterm, PuTTY / KiTTY, WinSCP, and FileZilla.
 
 ---
@@ -74,9 +74,9 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
 | --- | --- | --- |
 | **SSH** | `russh 0.66` (`ring`) | Password, keys, certs, FIDO2/`ssh-agent`, TOTP 2FA, post-quantum `mlkem768x25519`, multi-hop `ProxyJump`, `ProxyCommand`, `-L`/`-R`/`-D` tunnels, X11, Linux `/proc` server telemetry |
 | **SFTP + SCP** | `russh-sftp 4.0` + `scp` | Side panel or dual-pane manager, automatic SCP fallback, pooled 4-channel transfers, pause/resume, SHA-256 verification, external editor round-trip, remote file version history |
-| **FTP / FTPS / FTPES** | `suppaftp 13` + `rustls` | Plain FTP, Implicit FTPS (990), Explicit FTPES (`AUTH TLS`), auto passive/active probe, pooled parallel transfers, pinned TLS certificates |
-| **S3 & WebDAV / WebDAVS** | `reqwest 0.13` + `rustls` | AWS S3, Cloudflare R2, MinIO, B2, Spaces, Nextcloud/WebDAV; SigV4 auth, path-style endpoints; WebDAV ETag `If-Match` safe saves & quota display |
-| **RDP** | `ironrdp 0.13` + `libfreerdp3` | NLA/TLS only (no plain RDP), cert pinning, SSH jump tunnel, clipboard, audio, multi-monitor; runtime FreeRDP 3 bridge (Linux/macOS) adds GFX H.264, RD Gateway & device redirection |
+| **FTP / FTPS / FTPES** | `suppaftp 13` + `rustls` | Plain FTP, Implicit FTPS (990), Explicit FTPES (`AUTH TLS`), auto passive/active probe, pooled parallel transfers, pinned TLS certificates; atomic temp+rename saves with in-place fallback |
+| **S3 & WebDAV / WebDAVS** | `reqwest 0.13` + `rustls` | AWS S3, Cloudflare R2, MinIO, B2, Spaces, Nextcloud/WebDAV; SigV4 auth, path-style endpoints, binary/image preview; S3 rejects `.`/`..` key segments and disables redirects; WebDAV ETag `If-Match` safe saves, quota display, and write redirects refused |
+| **RDP** | `ironrdp 0.13` + `libfreerdp3` | NLA/TLS only (no plain RDP), cert pinning, SSH jump tunnel, clipboard, audio, multi-monitor; runtime FreeRDP 3 bridge in Linux packages adds GFX H.264, RD Gateway & device redirection (official macOS `.dmg` uses IronRDP only) |
 | **VNC** | Pure-Rust RFB 3.8 | Tight/JPEG/ZRLE with lossless settle, VeNCrypt X509 TLS pinning, SSH jump tunnel, dynamic resize, UTF-8 clipboard |
 | **Local PTY** | `portable-pty` + ConPTY | `/etc/shells` on Linux/macOS; PowerShell 7, Windows PowerShell, `cmd`, Git Bash & WSL distros on Windows; per-terminal local CPU/RAM monitor |
 | **Telnet, Serial & Tools** | `serial2`, pure-Rust RFC 854 | UART/COM/`by-id` serial ports, RFC 2217 Telnet, Expect auto-reply rules, ZMODEM CRC-16 transfers, Wake-on-LAN |
@@ -86,7 +86,7 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
 ## Feature Showcase
 
 <details>
-<summary><b>Watch feature demos (real v0.9.33 recordings — SSH+SFTP, Split Multi-Exec, Command Palette &amp; FreeRDP 3 desktop)</b></summary>
+<summary><b>Watch feature demos (real v0.9.34 recordings — SSH+SFTP, Split Multi-Exec, Command Palette &amp; FreeRDP 3 desktop)</b></summary>
 <br>
 <table>
   <tr>
@@ -237,48 +237,55 @@ Native builds are produced in CI for **Linux**, **Windows**, and **macOS**. Full
 | --- | --- | --- | --- |
 | **WebView** | WebKitGTK 4.1 | Edge WebView2 | WKWebView |
 | **Local shells** | `/etc/shells` | Bundled ConPTY, PowerShell, `cmd`, Git Bash, WSL | `/etc/shells` (+ Homebrew `PATH`) |
-| **Embedded RDP** | `libfreerdp3` bridge + IronRDP fallback | IronRDP (pure Rust; external FreeRDP launcher supported) | `libfreerdp3` bridge + IronRDP fallback |
+| **Embedded RDP** | `libfreerdp3` bridge + IronRDP fallback | IronRDP (pure Rust; external FreeRDP launcher supported) | IronRDP (official `.dmg` does not bundle the FreeRDP 3 bridge; external FreeRDP launcher supported) |
 | **Remote file drag-out** | Download-first (GTK) | Virtual COM streaming (`IDataObject`) | Download-first (`drag`) |
 | **Screenshot protection** | Not enforced by Linux compositors | Supported | Supported |
 | **CI & verification** | CI + Docker lab + UI E2E + Nightly soak + Live screenshots/benchmarks | CI + Self-hosted Win11 UI E2E + Release smoke | CI + `.app` Release smoke (incl. Rosetta) |
 
 ---
 
-## Verified Performance (v0.9.33)
+## Verified Performance (v0.9.34)
 
-All numbers below were measured on the **v0.9.33 release build** (`5a94b4b3`, Linux x86_64, AMD Ryzen 7 7800X3D, 30.5 GiB RAM, FreeRDP 3.33.1). Full methodology, scope limitations, and sanitized raw datasets: **[docs/benchmarks/BENCHMARKS.md](docs/benchmarks/BENCHMARKS.md)** & [`docs/benchmarks/v0.9.33/`](docs/benchmarks/v0.9.33/).
+All numbers below were measured on the **v0.9.34 release build** (`fd3eb777`, Linux x86_64, AMD Ryzen 7 7800X3D, 30.5 GiB RAM, FreeRDP 3.33.1). Full methodology, scope limitations, and sanitized raw datasets: **[docs/benchmarks/BENCHMARKS.md](docs/benchmarks/BENCHMARKS.md)** & [`docs/benchmarks/v0.9.34/`](docs/benchmarks/v0.9.34/).
 
 | Measurement | Median | Detail / Range |
 | --- | ---: | --- |
-| **Warm / Cold window startup** (`n=10`) | **96.7 ms** / **122.9 ms** | P95: `102.3 ms` warm / `127.4 ms` cold |
-| **Warm / Cold interactive ready** (`n=5`) | **311.5 ms** / **343.2 ms** | Includes `vault_status` IPC + first paint |
-| **Idle memory (0 tabs, vault unlocked)** | **85.1 MiB** app / **232.9 MiB** total USS | PSS: `314.0 MiB` · RSS: `578.8 MiB` · Idle CPU: **0.05%** |
-| **Active local terminal (+1 tab)** | **250.0 MiB** total USS | `+17.1 MiB` USS delta · Idle CPU: **0.94%** |
-| **RDP (FreeRDP 3) post-close retention** | **+10.7 MiB** USS (`448.5 → 314.4 MiB`) | `malloc_trim(0)` returns ~134 MiB on close (3-cycle soak) |
-| **Terminal flood (`seq 1 2000000`, WebGL)** | **1,230 ms** (~**11.54 MiB/s**) | 0 write-buffer discards across 3 runs |
-| **SFTP 100 MiB (20 ms RTT, SHA-256)** | **355.1 MiB/s** down / **38.2 MiB/s** up | 0 ms loopback: `2,632.2` down / `378.5` MiB/s up |
-| **FTPES 100 MiB (20 ms RTT, TLS)** | **206.2 MiB/s** down / **239.4 MiB/s** up | 0 ms loopback: `1,982.4` down / `1,860.4` MiB/s up |
-| **Native installer size (v0.9.33)** | **6.36 – 9.50 MiB** | `.exe` 6.36 · `.dmg` 8.33/8.91 · `.deb`/`.rpm` 9.50 MiB |
+| **Warm / Cold window startup** (`n=10`) | **98.1 ms** / **124.7 ms** | P95: `101.9 ms` warm / `130.1 ms` cold |
+| **Warm / Cold first contentful paint** (`n=5`) | **310.6 ms** / **341.6 ms** | P95: `342.6 ms` warm / `360.6 ms` cold |
+| **Warm / Cold interactive ready** (`n=5`) | **331.6 ms** / **359.6 ms** | Includes `vault_status` IPC + first paint |
+| **Idle memory (0 tabs, vault unlocked)** | **268.3 MiB** total USS | App backend **86.6 MiB** USS · PSS: `355.5 MiB` · RSS: `573.6 MiB` · Idle CPU: **0.10%** |
+| **Active local terminal (+1 tab)** | **285.0 MiB** total USS | PSS: `375.4 MiB` · RSS: `601.1 MiB` · Idle CPU: **1.04%** |
+| **RDP (FreeRDP 3) 5-cycle soak retention** | **+20.1 MiB** total USS (app **+16.3 MiB**) | Peak `491.5` → `360.5 MiB` closed (−131.0 MiB tree); app 68 threads / 62 fds (0/0 retention) |
+| **Local 1M-line soak** | **+300.0 MiB** total retention* | Rust app **+1.2 MiB**; WebKitWebProcess delayed GC reclaimed −232.5 MiB next cycle |
+| **Terminal flood (`seq 1 2000000`, WebGL)** | **1,248 ms** (~**11.38 MiB/s**) | `seq 1 1000000`: 622 ms (~10.56 MiB/s); 0 write-buffer discards |
+| **SSH loopback connect + exec** (`n=10`) | **119.17 ms** | P95: `122.44 ms` · range `117.07 – 122.44 ms` |
+| **SFTP 100 MiB (20 ms RTT, SHA-256)** | **356.3 MiB/s** down / **37.4 MiB/s** up | 0 ms loopback: `2,524.4` down / `258.5` MiB/s up |
+| **FTP 100 MiB (20 ms RTT)** | **201.2 MiB/s** down / **254.2 MiB/s** up | 0 ms loopback: `2,934.5` down / `2,724.3` MiB/s up |
+| **FTPES 100 MiB (20 ms RTT, TLS)** | **173.1 MiB/s** down / **238.1 MiB/s** up | 0 ms loopback: `1,444.5` down / `1,762.5` MiB/s up |
+| **FTPS 100 MiB (20 ms RTT, TLS)** | **172.7 MiB/s** down / **240.1 MiB/s** up | 0 ms loopback: `1,675.8` down / `1,506.9` MiB/s up |
+| **Native installer size (v0.9.34)** | **6.38 – 9.53 MiB** | `.exe` 6.38 · `.dmg` 8.36/8.94 · `.deb` 9.52 · `.rpm` 9.53 MiB |
+
+*The v0.9.34 local soak's overall `pass` is `false` solely on total-USS retention due to delayed WebKitGTK GC; Rust app retention was +1.2 MiB, and global 25-round retention stayed at +96.7 MiB (limit 384 MiB, PASS). See [BENCHMARKS.md](docs/benchmarks/BENCHMARKS.md) for full soak details.*
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/charts/startup-latency-dark.svg">
-  <img alt="XAXA Terminal v0.9.33 cold and warm startup latency chart" src="docs/benchmarks/charts/startup-latency-light.svg" width="100%">
+  <img alt="XAXA Terminal v0.9.34 cold and warm startup latency chart" src="docs/benchmarks/charts/startup-latency-light.svg" width="100%">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/benchmarks/charts/transfer-throughput-dark.svg">
-  <img alt="XAXA Terminal v0.9.33 SFTP, FTP, FTPES, and FTPS 100 MiB transfer throughput chart" src="docs/benchmarks/charts/transfer-throughput-light.svg" width="100%">
+  <img alt="XAXA Terminal v0.9.34 SFTP, FTP, FTPES, and FTPS 100 MiB transfer throughput chart" src="docs/benchmarks/charts/transfer-throughput-light.svg" width="100%">
 </picture>
 
 ---
 
 ## Technical Architecture
 
-XAXA Terminal separates presentation (**Svelte 5** + `@xterm/xterm 6` in the OS WebView) from protocol execution and cryptography (**45 Rust modules** on `tokio 1.54`) across a lock-gated Tauri 2 IPC boundary (**276 commands** wrapped in `guard_locked`) and a token-authenticated loopback WebSocket for remote desktop frames. Deep dive: **[docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md)**.
+XAXA Terminal separates presentation (**Svelte 5** + `@xterm/xterm 6` in the OS WebView) from protocol execution and cryptography (**44 Rust modules** on `tokio 1.54`) across a lock-gated Tauri 2 IPC boundary (**278 commands** wrapped in `guard_locked`) and a token-authenticated loopback WebSocket for remote desktop frames. Deep dive: **[docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md)**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/system-architecture-dark.svg">
-  <img alt="XAXA Terminal v0.9.33 system architecture diagram" src="docs/diagrams/system-architecture-light.svg" width="100%">
+  <img alt="XAXA Terminal v0.9.34 system architecture diagram" src="docs/diagrams/system-architecture-light.svg" width="100%">
 </picture>
 
 ---
@@ -292,8 +299,8 @@ Deep cryptographic specification & threat boundaries: **[docs/guides/SECURITY_MO
 | **Accounts, cloud & telemetry** | None. Zero network calls except servers you connect to (and opt-in GitHub Releases update checks). |
 | **Vault encryption (`vault.xaxa`)** | **Argon2id** (`64 MiB`, `t=3`, `p=1`) + **XChaCha20-Poly1305** AEAD (61-byte header AAD, fresh 24-byte nonce per write, atomic `0600` rename + verified `.bak`). |
 | **Memory hygiene & IPC lock gate** | `zeroize` wipes keys & decrypted payloads on lock; `secrets.rs` never exposes passwords/keys to the WebView; `guard_locked` blocks non-allowlisted commands while locked; auto-lock on idle & OS sleep. |
-| **Host & certificate trust** | Strict SSH `known_hosts` (`@revoked`, `@cert-authority`) + SHA-256 DER pinning for FTPS, VNC TLS, and RDP. Plain unencrypted RDP is disabled. |
-| **Untrusted import & git hardening** | Untrusted vault imports strip startup commands, expect rules, `ProxyCommand`, tunnels, and RDP device redirection. App-run git disables repo hooks and `GIT_ALLOW_PROTOCOL`; Windows blocks UNC paths. |
+| **Host & certificate trust** | Strict SSH `known_hosts` (`@revoked`, `@cert-authority`, comma-separated glob/negation patterns) + SHA-256 DER pinning for FTPS, VNC TLS, and RDP. Plain unencrypted RDP is disabled. |
+| **Untrusted import & git hardening** | Untrusted vault imports strip startup commands, expect rules, `ProxyCommand`, tunnels, and RDP device redirection, and reject `known_hosts` marker lines plus wildcard/negated patterns. Failed SSH key generation removes partial/private files. App-run git disables repo hooks, neutralizes `uploadpack.packObjectsHook`, sets `GIT_ALLOW_PROTOCOL` and `fetch.all=false`, and rejects UNC or host-bearing `file://` remotes on every platform. |
 | **Supply chain** | Opt-in updates verified with embedded **Minisign** key; every release ships `SHA256SUMS.txt` and GitHub SLSA provenance attestations. |
 
 ---
@@ -317,7 +324,7 @@ npm run tauri build   # production bundles in src-tauri/target/release/bundle/
 - **[Documentation Hub](docs/README.md)** — Full index of all guides
 - **[Getting Started](docs/guides/GETTING_STARTED.md)** · **[Installation](docs/guides/INSTALLATION.md)** · **[Supported Platforms](docs/guides/PLATFORMS.md)**
 - **[Supported Protocols](docs/guides/PROTOCOLS.md)** · **[Session Management](docs/guides/SESSION_MANAGEMENT.md)** · **[Configuration](docs/guides/CONFIGURATION.md)** · **[Keyboard Shortcuts](docs/guides/KEYBOARD_SHORTCUTS.md)**
-- **[System Architecture](docs/architecture/ARCHITECTURE.md)** · **[Security Model](docs/guides/SECURITY_MODEL.md)** · **[Benchmarks (v0.9.33)](docs/benchmarks/BENCHMARKS.md)**
+- **[System Architecture](docs/architecture/ARCHITECTURE.md)** · **[Security Model](docs/guides/SECURITY_MODEL.md)** · **[Benchmarks (v0.9.34)](docs/benchmarks/BENCHMARKS.md)**
 - **[Development & Testing](docs/guides/DEVELOPMENT.md)** · **[Platform Testing](docs/PLATFORM_TESTING.md)** · **[Troubleshooting & FAQ](docs/guides/TROUBLESHOOTING.md)** · **[Known Limitations](docs/guides/KNOWN_LIMITATIONS.md)**
 - **[Product Metadata Manifest](docs/product-manifest.json)** — Machine-readable product, asset, release & benchmark JSON for website integration
 

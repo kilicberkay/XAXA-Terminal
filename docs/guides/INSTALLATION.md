@@ -1,19 +1,19 @@
 # Installation
 
-Pre-built packages for every release are published on [GitHub Releases](https://github.com/kilicberkay/xaxa-terminal/releases/latest).
+Pre-built packages for every release are published on [GitHub Releases](https://github.com/kilicberkay/xaxa-terminal/releases/latest); the v0.9.34 assets are listed on the [v0.9.34 release page](https://github.com/kilicberkay/XAXA-Terminal/releases/tag/v0.9.34) alongside `SHA256SUMS.txt`.
 
-## Pre-built packages (v0.9.33)
+## Pre-built packages (v0.9.34)
 
-| Platform | Artifact | Size (v0.9.33) | Install Method |
+| Platform | Artifact | Size (v0.9.34) | Install Method |
 | --- | --- | ---: | --- |
-| **Windows (x64)** | `XAXA.Terminal_0.9.33_x64-setup.exe` | 6.4 MiB | Run installer (per-user, no admin required; bundles ConPTY) |
-| **Windows Portable (x64)** | `XAXA.Terminal_0.9.33_x64-portable.zip` | 8.4 MiB | Extract anywhere (incl. USB) and run `xaxa-terminal.exe` |
-| **macOS Apple Silicon** | `XAXA.Terminal_0.9.33_aarch64.dmg` | 8.3 MiB | Open `.dmg` and drag **XAXA Terminal** to **Applications** |
-| **macOS Intel** | `XAXA.Terminal_0.9.33_x64.dmg` | 8.9 MiB | Open `.dmg` and drag **XAXA Terminal** to **Applications** |
+| **Windows (x64)** | `XAXA.Terminal_0.9.34_x64-setup.exe` | 6.38 MiB (6,691,208 B) | Run installer (per-user, no admin required; bundles ConPTY) |
+| **Windows Portable (x64)** | `XAXA.Terminal_0.9.34_x64-portable.zip` | 8.38 MiB (8,784,154 B) | Extract anywhere (incl. USB) and run `xaxa-terminal.exe` |
+| **macOS Apple Silicon** | `XAXA.Terminal_0.9.34_aarch64.dmg` | 8.36 MiB (8,765,121 B) | Open `.dmg` and drag **XAXA Terminal** to **Applications** |
+| **macOS Intel** | `XAXA.Terminal_0.9.34_x64.dmg` | 8.94 MiB (9,374,269 B) | Open `.dmg` and drag **XAXA Terminal** to **Applications** |
 | **macOS (Homebrew)** | `kilicberkay/tap/xaxa-terminal` | — | `brew install --cask kilicberkay/tap/xaxa-terminal` |
-| **Debian / Ubuntu (x64)** | `XAXA.Terminal_0.9.33_amd64.deb` | 9.5 MiB | `sudo apt install ./XAXA.Terminal_0.9.33_amd64.deb` |
-| **Fedora / openSUSE (x64)** | `XAXA.Terminal-0.9.33-1.x86_64.rpm` | 9.5 MiB | `sudo dnf install ./XAXA.Terminal-0.9.33-1.x86_64.rpm` |
-| **Any Linux (x86_64)** | `XAXA.Terminal_0.9.33_amd64.AppImage` | 83.6 MiB | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
+| **Debian / Ubuntu (x64)** | `XAXA.Terminal_0.9.34_amd64.deb` | 9.52 MiB (9,985,602 B) | `sudo apt install ./XAXA.Terminal_0.9.34_amd64.deb` |
+| **Fedora / openSUSE (x64)** | `XAXA.Terminal-0.9.34-1.x86_64.rpm` | 9.53 MiB (9,993,298 B) | `sudo dnf install ./XAXA.Terminal-0.9.34-1.x86_64.rpm` |
+| **Any Linux (x86_64)** | `XAXA.Terminal_0.9.34_amd64.AppImage` | 83.60 MiB (87,665,144 B) | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
 | **Arch Linux** | `PKGBUILD` + `SRCINFO` (attached to release) | — | Download `PKGBUILD` into an empty directory and run `makepkg -si` |
 
 ### Package manager manifests attached to releases
@@ -21,14 +21,15 @@ Pre-built packages for every release are published on [GitHub Releases](https://
 - **Homebrew**: Automatically synced to [`kilicberkay/homebrew-tap`](https://github.com/kilicberkay/homebrew-tap) on stable releases (`xaxa-terminal.rb` is also attached directly to the release).
 - **Scoop & Winget**: `xaxa-terminal.json` and `kilicberkay.XAXATerminal*.yaml` manifests are generated and attached to each stable release, though not yet published in an official Scoop bucket or the community Winget repository.
 
-## Enabling embedded FreeRDP 3 on Linux & macOS
+## Enabling embedded FreeRDP 3 on Linux
 
-The `.deb`, `.rpm`, and Arch packages bundle the thin runtime bridge (`/usr/lib/xaxa-terminal/libxaxa_freerdp.so`), which dynamically loads system `libfreerdp3` when installed and falls back automatically to pure-Rust **IronRDP** otherwise:
+The Linux `.deb`, `.rpm`, and Arch packages bundle the thin runtime bridge (`/usr/lib/xaxa-terminal/libxaxa_freerdp.so`), which dynamically loads system `libfreerdp3` when installed and falls back automatically to pure-Rust **IronRDP** otherwise:
 
 - **Debian / Ubuntu 24.04+**: `sudo apt install libfreerdp3-3 libfreerdp-client3-3 libwinpr3-3`
 - **Fedora**: `sudo dnf install freerdp-libs`
 - **Arch Linux**: `sudo pacman -S freerdp`
-- **macOS (Homebrew)**: `brew install freerdp` (when built with the FreeRDP bridge)
+
+The official macOS `.dmg` does not bundle the FreeRDP 3 bridge and uses pure-Rust **IronRDP**; the bridge is available only in source builds that compile `libxaxa_freerdp` against a local FreeRDP 3 installation.
 
 ## Verifying downloads
 
@@ -50,7 +51,7 @@ Download `SHA256SUMS.txt` alongside your installer and run:
 sha256sum -c SHA256SUMS.txt --ignore-missing
 
 # Windows (PowerShell)
-Get-FileHash .\XAXA.Terminal_0.9.33_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\XAXA.Terminal_0.9.34_x64-setup.exe -Algorithm SHA256
 ```
 
 ### 2. Verify GitHub SLSA build provenance
@@ -58,7 +59,7 @@ Get-FileHash .\XAXA.Terminal_0.9.33_x64-setup.exe -Algorithm SHA256
 Every release asset is attested by `actions/attest-build-provenance` during CI builds:
 
 ```sh
-gh attestation verify XAXA.Terminal_0.9.33_amd64.deb --repo kilicberkay/xaxa-terminal
+gh attestation verify XAXA.Terminal_0.9.34_amd64.deb --repo kilicberkay/xaxa-terminal
 ```
 
 ## Portable mode

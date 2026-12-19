@@ -26,11 +26,11 @@ XAXA Terminal coordinates three window roles with minimal per-window Tauri capab
 
 ### 3. IPC & Frame Transport Boundary
 
-- **Tauri 2 IPC**: **276 `#[tauri::command]` handlers** registered in `src-tauri/src/lib.rs`, uniformly wrapped in `guard_locked` (rejecting all commands outside the 42-command safe allowlist while the vault is locked).
+- **Tauri 2 IPC**: **278 `#[tauri::command]` handlers** registered in `src-tauri/src/lib.rs`, uniformly wrapped in `guard_locked` (rejecting all commands outside the 42-command safe allowlist while the vault is locked).
 - **Terminal Data Flow**: Backend PTY/SSH/Telnet/Serial readers push chunks over Tauri channels with frontend backpressure (`term_ack`) so large terminal floods do not exhaust WebView memory.
 - **Remote Desktop Streaming (`desktop_ws.rs`)**: VNC and RDP video frames (raw RGBA or FreeRDP 3 YUV420P/YUV444P planes) and PCM audio stream over an ephemeral loopback WebSocket (`ws://127.0.0.1:<port>/?token=<uuid>`) rendered directly onto a WebGL/2D `DesktopCanvasRenderer` and Web Audio `DesktopAudioPlayer`.
 
-### 4. Rust Async Core (`src-tauri/src/`, 45 modules)
+### 4. Rust Async Core (`src-tauri/src/`, 44 production modules)
 
 Powered by `tokio 1.54`, organized by responsibility:
 
@@ -39,7 +39,7 @@ Powered by `tokio 1.54`, organized by responsibility:
 | **Remote Desktop (RDP & VNC)** | `rdp.rs`, `rdp_audio.rs`, `rdp_freerdp.rs`, `rdp_native.rs`, `vnc.rs`, `vnc_codec.rs`, `desktop_ws.rs`, `c/freerdp_bridge.c` | `ironrdp 0.13`, `libloading 0.9` (`libfreerdp3`), pure-Rust RFB 3.8, `des`, `flate2` | 59 |
 | **SFTP, SCP & Local Files** | `sftp.rs`, `scp.rs`, `fs_local.rs`, `external_edit.rs`, `drag_out.rs` | `russh-sftp 4.0`, `gtk`/`gdk` (Linux), `windows` COM virtual stream (Win), `drag` (macOS) | 51 |
 | **Vault, Profiles & Secrets** | `vault.rs`, `vault/sync.rs`, `vault/versions.rs`, `profiles.rs`, `secrets.rs`, `importers.rs`, `sshconfig.rs` | `argon2 0.6`, `chacha20poly1305 0.11`, `zeroize 1.9`, `keyring 3.6` | 53 |
-| **FTP, S3 & WebDAV** | `ftp.rs`, `s3.rs`, `webdav.rs`, `tls.rs` | `suppaftp 13.1`, `reqwest 0.13`, `rustls 0.23`, `quick-xml 0.42`, `hmac`/`sha2` | 39 |
+| **FTP, S3 & WebDAV** | `ftp.rs`, `s3.rs`, `webdav.rs`, `tls.rs` | `suppaftp 13.1`, `reqwest 0.13`, `rustls 0.23`, `quick-xml 0.42`, `hmac`/`sha2` | 41 |
 | **Git & Projects** | `git.rs`, `ports.rs`, `stats.rs` | Hardened `git` subprocesses, Linux `/proc` & OS process APIs | 24 |
 | **SSH, Tunnels, X11 & Keys** | `ssh.rs`, `forward.rs`, `x11.rs`, `keygen.rs`, `known_hosts.rs` | `russh 0.66.1` (`ring`, `kex-mlkem`), `socket2` | 17 |
 | **Terminal, Local PTY, Serial & Telnet** | `local.rs`, `term.rs`, `term/zmodem.rs`, `serial.rs`, `telnet.rs`, `session_log.rs` | `portable-pty 0.9`, `serial2 0.2`, pure-Rust RFC 854 & ZMODEM | 21 |
@@ -56,9 +56,9 @@ flowchart TB
     Desk["DesktopTab & rdp-mon-*<br/>WebGL YUV Canvas · Web Audio"]
   end
 
-  IPC["Tauri 2 IPC (276 cmds · guard_locked)<br/>+ Loopback WS (127.0.0.1 token)"]
+  IPC["Tauri 2 IPC (278 cmds · guard_locked)<br/>+ Loopback WS (127.0.0.1 token)"]
 
-  subgraph Core["Rust Tokio Core (45 modules)"]
+  subgraph Core["Rust Tokio Core (44 modules)"]
     SSH["SSH / Tunnels / X11<br/>russh 0.66 + ring"]
     Files["SFTP / SCP / FTP / S3 / WebDAV<br/>russh-sftp · suppaftp · reqwest"]
     RDP["VNC (RFB 3.8) & RDP<br/>ironrdp 0.13 + libfreerdp3 bridge"]

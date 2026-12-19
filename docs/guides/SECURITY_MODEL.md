@@ -34,10 +34,11 @@ Using the same vault key and AEAD container format, four additional files stay s
 - Derived vault keys, `Secret`, `Snippet`, `Payload` (`known_hosts`), file versions, and connect request secrets wrap sensitive bytes in `Zeroizing` / `Drop::zeroize` so plaintext is wiped on drop and lock.
 - Vault serialization uses an exact-size `Counter` pre-pass before allocating the buffer so growing `Vec` reallocations do not leave plaintext copies in freed heap chunks.
 - `src-tauri/src/secrets.rs` ensures profile passwords, TOTP secrets, proxy credentials, and vault-embedded SSH private keys (up to 64 KiB) are **never** returned to the WebView frontend.
+- Failed SSH key generation (`keygen.rs`) removes partial files on write errors and deletes the private key if writing the public key fails.
 
 ## 3. IPC Lock Gate & Auto-Lock (`lib.rs`)
 
-- Every one of the **276 `#[tauri::command]` handlers** is wrapped by `guard_locked`.
+- Every one of the **278 `#[tauri::command]` handlers** is wrapped by `guard_locked`.
 - When `!vault::is_unlocked()`, any command outside the 42-command `ALLOWED_WHILE_LOCKED` allowlist (vault unlock/create/status/reset, window/tray controls, and session cancel/disconnect teardown) is rejected with `err.vault.locked`.
 - **Auto-lock** defaults to 15 minutes of inactivity, syncs activity timestamps across detached windows, and locks immediately upon detecting an OS sleep/suspend gap (`> 3 min`).
 
@@ -50,15 +51,15 @@ Using the same vault key and AEAD container format, four additional files stay s
 
 ## 5. Host Keys & TLS Certificate Pinning
 
-- **SSH (`known_hosts.rs`)**: Validates against both the encrypted vault `known_hosts` and read-only `~/.ssh/known_hosts` (including hashed `|1|...` HMAC-SHA1 entries, `@cert-authority`, and `@revoked`). Unknown or changed keys require explicit user confirmation (one-time in-memory trust or persistent save).
+- **SSH (`known_hosts.rs`, `ssh.rs`)**: Validates against both the encrypted vault `known_hosts` and read-only `~/.ssh/known_hosts` (including hashed `|1|...` HMAC-SHA1 entries, `@cert-authority`, `@revoked`, and comma-separated host lists with glob `*`/`?` patterns and `!` negation). Unknown or changed keys require explicit user confirmation (one-time in-memory trust or persistent save).
 - **FTPS / FTPES / VNC (VeNCrypt) / RDP (`tls.rs`)**: Uses `rustls` with `rustls-native-certs`. Self-signed, expired, or hostname-mismatched certificates present their SHA-256 DER fingerprint for explicit pinning in the vault. Once TLS is required or pinned, XAXA never silently downgrades to plaintext. Plain unencrypted RDP security is never offered.
 
 ## 6. Untrusted Input, Import & Hostile Repository Hardening
 
-- **Exported Vault Imports (`sanitize_untrusted = true`)**: Strips fields capable of automatic execution or local resource exposure — `startup_command`, `expect_rules`, `rdp_start_program`, `proxy_command`, `tunnels`, `forward_agent`, `forward_x11_trusted`, `rdp_shared_folder`, `rdp_microphone`, `rdp_smartcards`, and `rdp_printers` — and prevents group default inheritance. Imported `known_hosts` lines that conflict with `~/.ssh/known_hosts` are refused.
+- **Exported Vault Imports (`sanitize_untrusted = true`)**: Strips fields capable of automatic execution or local resource exposure — `startup_command`, `expect_rules`, `rdp_start_program`, `proxy_command`, `tunnels`, `forward_agent`, `forward_x11_trusted`, `rdp_shared_folder`, `rdp_microphone`, `rdp_smartcards`, and `rdp_printers` — and prevents group default inheritance. Imported `known_hosts` marker lines (`@cert-authority`/`@revoked`) and wildcard or negated host patterns are rejected, and imported lines that conflict with `~/.ssh/known_hosts` are refused.
 - **Settings JSON Imports (`guardImport`)**: Cannot modify execution paths, external editors, network/update URLs, or clipboard permissions, and refuses to weaken security locks without explicit user action.
-- **Git Workspace Hardening (`git.rs`)**: App-run git commands disable repository/worktree config hooks (`hook.<name>.event`/`command`), disable `core.fsmonitor` and automatic maintenance, set `GIT_ALLOW_PROTOCOL=none` for local/read-only commands (and `https:http:ssh:git:file` for explicit fetch/pull/push to block `ext::` helpers) plus `GIT_NO_LAZY_FETCH=1`, validate snapshot paths, and refuse repositories configuring `core.worktree`, `gc.recentObjectsHook`, `git-lfs` commands, or executable hooks (`core.sshCommand`, credential helpers, signing programs) for Commit/Fetch/Pull/Push.
-- **WebView & OS Boundaries**: Strict CSP in `tauri.conf.json`, minimal per-window Tauri capabilities (`default.json`, `tab-window.json`, `rdp-monitor.json`), `open_external_url` restricted to `http://`/`https://`, loopback-only token-authenticated WebSocket (`ws://127.0.0.1:<port>/?token=<uuid>`) for VNC/RDP frame streaming, and Windows UNC path blocking (`\\host\share`) across vault, secrets, git, and RDP to prevent NTLM credential leaks.
+- **Git Workspace Hardening (`git.rs`)**: App-run git commands disable repository/worktree config hooks (`hook.<name>.event`/`command`), disable `core.fsmonitor` and automatic maintenance, set `GIT_ALLOW_PROTOCOL=none` for local/read-only commands (and `https:http:ssh:git:file` for explicit fetch/pull/push to block `ext::` helpers) plus `GIT_NO_LAZY_FETCH=1` and `fetch.all=false` (so fetch never selects remotes the transport guard was not chosen for), validate snapshot paths, and refuse repositories configuring `core.worktree`, `gc.recentObjectsHook`, `git-lfs` commands, or executable hooks (`core.sshCommand`, credential helpers, signing programs) for Commit/Fetch/Pull/Push. Local fetch/pull neutralizes `uploadpack.packObjectsHook` so repo-configured commands cannot run, and UNC paths or host-bearing `file://` remotes are refused on every platform (not only Windows) to prevent SMB/NTLM credential leaks.
+- **WebView & OS Boundaries**: Strict CSP in `tauri.conf.json`, minimal per-window Tauri capabilities (`default.json`, `tab-window.json`, `rdp-monitor.json`), `open_external_url` restricted to `http://`/`https://`, loopback-only token-authenticated WebSocket (`ws://127.0.0.1:<port>/?token=<uuid>`) for VNC/RDP frame streaming, and Windows UNC path blocking (`\\host\share`) across vault, secrets, git, and RDP to prevent NTLM credential leaks. S3 disables HTTP redirects and rejects `.`/`..` object segments; WebDAV refuses redirects on mutating requests and only follows same-origin redirects for safe `GET`/`HEAD`/`PROPFIND` requests.
 
 ## 7. Signed Updates & Build Provenance
 

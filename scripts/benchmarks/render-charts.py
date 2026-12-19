@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Render Swiss Modernist SVG benchmark charts (dark & light) directly from
-verified raw v0.9.33 benchmark datasets in docs/benchmarks/v0.9.33/."""
+verified raw v0.9.34 benchmark datasets in docs/benchmarks/v0.9.34/."""
 import json
 import os
 import statistics
 from html import escape
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-DATA_DIR = os.path.join(ROOT, "docs", "benchmarks", "v0.9.33")
+DATA_DIR = os.path.join(ROOT, "docs", "benchmarks", "v0.9.34")
 OUT_DIR = os.path.join(ROOT, "docs", "benchmarks", "charts")
 os.makedirs(OUT_DIR, exist_ok=True)
 
@@ -296,7 +296,8 @@ def render_memory(env, res, soak, mode):
             out.append(f'  <text x="{rx+10}" y="{y+14.5}" class="mono" font-size="11" font-weight="600" fill="{t["text"]}">{uss:.1f} USS</text>')
         y += 37
 
-    out.append(f'  <text x="28" y="{H-16}" class="mono" font-size="9.8" fill="{t["text_muted"]}">Solid = USS (private memory); faded extension = PSS (incl. shared libs) · RDP returns ~134 MiB on close via malloc_trim(0)</text>')
+    rdp_trim = rdp_peak_uss - mib(rdp_closed["ussKb"])
+    out.append(f'  <text x="28" y="{H-16}" class="mono" font-size="9.8" fill="{t["text_muted"]}">Solid = USS (private memory); faded extension = PSS (incl. shared libs) · RDP releases ~{rdp_trim:.0f} MiB on close via malloc_trim(0)</text>')
     out.append("</svg>\n")
     p = os.path.join(OUT_DIR, f"memory-profile-{mode}.svg")
     open(p, "w", encoding="utf-8").write("\n".join(out))
@@ -309,20 +310,20 @@ def render_packages(env, mode):
     out = svg_open(W, H, f"XAXA Terminal Release Package Sizes ({mode})", t)
     chart_header(
         out, W,
-        "Verified Release Artifact Sizes — v0.9.33",
-        "GitHub Release v0.9.33 · Exact byte sizes (MiB)",
+        "Published Release Artifact Sizes — v0.9.34",
+        "v0.9.34 GitHub Release · Exact byte sizes (MiB)",
         None, t
     )
 
-    # Exact byte sizes verified from `gh release view v0.9.33`
+    # Exact byte sizes verified from the published v0.9.34 release assets
     pkgs = [
-        ("Windows NSIS Installer (.exe)", 6669744 / (1024 * 1024), t["pink"], "Includes ConPTY"),
-        ("macOS Apple Silicon (.dmg)", 8737835 / (1024 * 1024), t["cyan"], "aarch64"),
-        ("Windows Portable (.zip)", 8758104 / (1024 * 1024), t["pink_soft"], "Zero-install"),
-        ("macOS Intel (.dmg)", 9345806 / (1024 * 1024), t["blue"], "x86_64"),
-        ("Linux Debian / Ubuntu (.deb)", 9958362 / (1024 * 1024), t["green"], "FreeRDP 3 bridge"),
-        ("Linux Fedora / SUSE (.rpm)", 9965345 / (1024 * 1024), t["green"], "FreeRDP 3 bridge"),
-        ("Linux Universal (.AppImage)", 87636472 / (1024 * 1024), t["slate"], "Bundles WebKitGTK"),
+        ("Windows NSIS Installer (.exe)", 6691208 / (1024 * 1024), t["pink"], "Includes ConPTY"),
+        ("macOS Apple Silicon (.dmg)", 8765121 / (1024 * 1024), t["cyan"], "aarch64"),
+        ("Windows Portable (.zip)", 8784154 / (1024 * 1024), t["pink_soft"], "Zero-install"),
+        ("macOS Intel (.dmg)", 9374269 / (1024 * 1024), t["blue"], "x86_64"),
+        ("Linux Debian / Ubuntu (.deb)", 9985602 / (1024 * 1024), t["green"], "FreeRDP 3 bridge"),
+        ("Linux Fedora / SUSE (.rpm)", 9993298 / (1024 * 1024), t["green"], "FreeRDP 3 bridge"),
+        ("Linux Universal (.AppImage)", 87665144 / (1024 * 1024), t["slate"], "Bundles WebKitGTK"),
     ]
 
     max_mb = 90.0

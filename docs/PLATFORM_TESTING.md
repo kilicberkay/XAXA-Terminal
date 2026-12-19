@@ -66,9 +66,9 @@ pass. The release preflight requires the latest nightly run for the tagged `main
 and at most 36 hours old, and downloads its `nightly-soak-report` artifact to verify that all five
 scenarios ran at least 5 cycles and passed all per-scenario checks plus global retention; use
 `workflow_dispatch` on `main` to run it before tagging when needed. Note that
-`scripts/benchmarks/run-v0933-suite.sh` records the v0.9.33 benchmark soak with `--cycles 3`, which is
-below the ≥ 5-cycle requirement (and must equal `cyclesRequested`) enforced on the nightly artifact;
-a 3-cycle `docs/benchmarks/v0.9.33/soak.json` cannot substitute for the nightly release gate.
+`scripts/benchmarks/run-v0934-suite.sh` records the v0.9.34 benchmark soak with `--cycles 5`,
+matching the ≥ 5-cycle requirement (and `cyclesRequested`) enforced on the nightly artifact; the
+local `docs/benchmarks/v0.9.34/soak.json` still cannot substitute for the nightly release gate.
 
 ## Windows
 

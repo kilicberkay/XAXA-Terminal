@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Reproducible authentic screenshot capture for XAXA Terminal (v0.9.33, Linux x86_64).
+ * Reproducible authentic screenshot capture for XAXA Terminal (v0.9.34, Linux x86_64).
  * Drives the real compiled release binary via tauri-driver + WebKitWebDriver under Xvfb
  * against the local Docker protocol lab (src-tauri/tests/docker/lab.sh).
  *
@@ -226,7 +226,7 @@ async function main() {
     await click(d, button("Save"));
     await visible(d, By.xpath('//nav[@aria-label="Session list"]//span[normalize-space()="edge-web-02"]'));
 
-    // 3. Local Terminal + v0.9.33 Local Resource Monitor popover
+    // 3. Local Terminal + v0.9.34 Local Resource Monitor popover
     await click(d, label("New local terminal"));
     await visible(d, By.css(".xterm-screen"), { timeout: 20_000 });
     await sleep(600);

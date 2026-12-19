@@ -2,7 +2,7 @@
 /**
  * Captures authentic HiDPI (2560x1600) remote desktop screenshots (RDP via FreeRDP 3
  * and VNC via RFB 3.8) plus refreshed local-terminal and S3 captures directly from
- * the compiled v0.9.33 release binary against real live desktop & protocol servers.
+ * the compiled v0.9.34 release binary against real live desktop & protocol servers.
  */
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

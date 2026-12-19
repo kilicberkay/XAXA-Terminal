@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Reproducible authentic product demo recorder for XAXA Terminal (v0.9.33, Linux x86_64).
+ * Reproducible authentic product demo recorder for XAXA Terminal (v0.9.34, Linux x86_64).
  * Launches the real compiled release binary via tauri-driver under Xvfb (1280x800),
  * records live X11 frames with ffmpeg (x11grab), and encodes crisp, palette-optimized GIFs
  * into docs/demos/:
