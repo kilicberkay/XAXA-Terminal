@@ -1,0 +1,644 @@
+{
+  "schemaVersion": "1.0.0",
+  "generatedAtUtc": "2026-12-19T19:08:00Z",
+  "product": {
+    "name": "XAXA Terminal",
+    "slug": "xaxa-terminal",
+    "appId": "com.xaxa.terminal",
+    "tagline": "Your server. Direct.",
+    "summary": "Local-only SSH, SFTP, FTP/FTPS, S3, WebDAV, VNC, RDP, Telnet, serial, and local terminal client for Windows, Linux, and macOS \u2014 built with Tauri 2 (Rust) and Svelte 5. No account, no cloud, no telemetry.",
+    "version": "0.9.33",
+    "commit": "5a94b4b3841d4300a39e791a5a325a7e02c9b4c2",
+    "license": "MIT",
+    "author": "Berkay KILI\u00c7",
+    "repository": "https://github.com/kilicberkay/xaxa-terminal",
+    "releasesUrl": "https://github.com/kilicberkay/xaxa-terminal/releases/latest",
+    "stack": {
+      "framework": "Tauri 2",
+      "backend": "Rust (Edition 2024, Tokio 1.54)",
+      "frontend": "Svelte 5, TypeScript 6, Tailwind CSS 4, Vite 8",
+      "terminal": "@xterm/xterm 6.0 (WebGL + DOM)",
+      "vaultCrypto": "Argon2id (64 MiB, t=3, p=1) + XChaCha20-Poly1305 AEAD",
+      "locales": [
+        "en",
+        "tr",
+        "de",
+        "fr",
+        "es",
+        "pt-BR",
+        "ru",
+        "id",
+        "zh-CN",
+        "ar"
+      ]
+    },
+    "brandTokens": {
+      "version": "3.0",
+      "primaryAccentDark": "#F74A87",
+      "primaryAccentLight": "#C02863",
+      "darkCanvas": "#0E0E12",
+      "darkSurface": "#17171D",
+      "darkBorder": "#2A2A31",
+      "lightCanvas": "#F4F4F6",
+      "lightSurface": "#FFFFFF",
+      "lightBorder": "#DCDCE0",
+      "fonts": {
+        "sans": "Geist",
+        "mono": "Geist Mono"
+      }
+    }
+  },
+  "release": {
+    "tag": "v0.9.33",
+    "publishedAtUtc": "2026-12-19T16:11:50Z",
+    "url": "https://github.com/kilicberkay/xaxa-terminal/releases/tag/v0.9.33",
+    "checksumsUrl": "https://github.com/kilicberkay/xaxa-terminal/releases/download/v0.9.33/SHA256SUMS.txt",
+    "codeSigned": false,
+    "slsaProvenance": true,
+    "minisignUpdater": true,
+    "artifacts": [
+      {
+        "platform": "windows",
+        "arch": "x64",
+        "format": "nsis-exe",
+        "filename": "XAXA.Terminal_0.9.33_x64-setup.exe",
+        "bytes": 6669744,
+        "mib": 6.36,
+        "downloadUrl": "https://github.com/kilicberkay/xaxa-terminal/releases/download/v0.9.33/XAXA.Terminal_0.9.33_x64-setup.exe",
+        "inAppUpdater": true
+      },
+      {
+        "platform": "windows",
+        "arch": "x64",
+        "format": "portable-zip",
+        "filename": "XAXA.Terminal_0.9.33_x64-portable.zip",
+        "bytes": 8758104,
+        "mib": 8.35,
+        "downloadUrl": "https://github.com/kilicberkay/xaxa-terminal/releases/download/v0.9.33/XAXA.Terminal_0.9.33_x64-portable.zip",
+        "inAppUpdater": false
+      },
+      {
+        "platform": "macos",
+        "arch": "aarch64",
+        "format": "dmg",
+        "filename": "XAXA.Terminal_0.9.33_aarch64.dmg",
+        "bytes": 8737835,
+        "mib": 8.33,
+        "downloadUrl": "https://github.com/kilicberkay/xaxa-terminal/releases/download/v0.9.33/XAXA.Terminal_0.9.33_aarch64.dmg",
+        "inAppUpdater": true
+      },
+      {
+        "platform": "macos",
+        "arch": "x64",
+        "format": "dmg",
+        "filename": "XAXA.Terminal_0.9.33_x64.dmg",
+        "bytes": 9345806,
+        "mib": 8.91,
+        "downloadUrl": "https://github.com/kilicberkay/xaxa-terminal/releases/download/v0.9.33/XAXA.Terminal_0.9.33_x64.dmg",
+        "inAppUpdater": true
+      },
+      {
+        "platform": "linux",
+        "arch": "amd64",
+        "format": "deb",
+        "filename": "XAXA.Terminal_0.9.33_amd64.deb",
+        "bytes": 9958362,
+        "mib": 9.5,
+        "downloadUrl": "https://github.com/kilicberkay/xaxa-terminal/releases/download/v0.9.33/XAXA.Terminal_0.9.33_amd64.deb",
+        "inAppUpdater": false
+      },
+      {
+        "platform": "linux",
+        "arch": "x86_64",
+        "format": "rpm",
+        "filename": "XAXA.Terminal-0.9.33-1.x86_64.rpm",
+        "bytes": 9965345,
+        "mib": 9.5,
+        "downloadUrl": "https://github.com/kilicberkay/xaxa-terminal/releases/download/v0.9.33/XAXA.Terminal-0.9.33-1.x86_64.rpm",
+        "inAppUpdater": false
+      },
+      {
+        "platform": "linux",
+        "arch": "amd64",
+        "format": "appimage",
+        "filename": "XAXA.Terminal_0.9.33_amd64.AppImage",
+        "bytes": 87636472,
+        "mib": 83.58,
+        "downloadUrl": "https://github.com/kilicberkay/xaxa-terminal/releases/download/v0.9.33/XAXA.Terminal_0.9.33_amd64.AppImage",
+        "inAppUpdater": true
+      }
+    ],
+    "packageManagers": {
+      "homebrew": "brew install --cask kilicberkay/tap/xaxa-terminal",
+      "archPkgbuild": "https://github.com/kilicberkay/xaxa-terminal/releases/download/v0.9.33/PKGBUILD",
+      "scoopManifest": "https://github.com/kilicberkay/xaxa-terminal/releases/download/v0.9.33/xaxa-terminal.json",
+      "wingetManifest": "https://github.com/kilicberkay/xaxa-terminal/releases/download/v0.9.33/kilicberkay.XAXATerminal.yaml"
+    }
+  },
+  "protocols": [
+    {
+      "id": "ssh",
+      "name": "SSH",
+      "engine": "russh 0.66.1 (ring)",
+      "features": [
+        "Password/Key/Cert/Agent/FIDO2/TOTP",
+        "Post-quantum ML-KEM768+X25519",
+        "ProxyJump & ProxyCommand",
+        "-L/-R/-D Tunnels & X11",
+        "Linux /proc telemetry"
+      ]
+    },
+    {
+      "id": "sftp",
+      "name": "SFTP + SCP fallback",
+      "engine": "russh-sftp 4.0 + scp",
+      "features": [
+        "Dual-pane & side panel",
+        "Pooled 4-channel transfers",
+        "Pause/resume & SHA-256 verify",
+        "External editor & version history"
+      ]
+    },
+    {
+      "id": "ftp",
+      "name": "FTP / FTPS / FTPES",
+      "engine": "suppaftp 13.1 + rustls",
+      "features": [
+        "Plain, Implicit (990), Explicit (AUTH TLS)",
+        "Passive/active failover",
+        "Pooled parallel transfers",
+        "Pinned TLS certs"
+      ]
+    },
+    {
+      "id": "s3",
+      "name": "S3 (compatible)",
+      "engine": "reqwest 0.13 + AWS SigV4",
+      "features": [
+        "AWS S3, R2, MinIO, B2, Spaces",
+        "Path-style & custom endpoints",
+        "Single-file upload/download & text edit"
+      ]
+    },
+    {
+      "id": "webdav",
+      "name": "WebDAV / WebDAVS",
+      "engine": "reqwest 0.13 + quick-xml",
+      "features": [
+        "Basic auth",
+        "ETag If-Match conflict guard",
+        "Quota reporting",
+        "Nextcloud chunked upload"
+      ]
+    },
+    {
+      "id": "rdp",
+      "name": "RDP",
+      "engine": "ironrdp 0.13 (all OS) + libfreerdp3 bridge (Linux/macOS)",
+      "features": [
+        "NLA/TLS only",
+        "Multi-monitor & dynamic resize",
+        "Clipboard & RDPSND audio",
+        "FreeRDP 3 GFX H.264, Gateway & redirection"
+      ]
+    },
+    {
+      "id": "vnc",
+      "name": "VNC",
+      "engine": "Pure-Rust RFB 3.8",
+      "features": [
+        "Raw/CopyRect/Zlib/ZRLE/Tight+JPEG",
+        "VeNCrypt X509 TLS pinning",
+        "SSH jump tunnel",
+        "Extended UTF-8 clipboard"
+      ]
+    },
+    {
+      "id": "local",
+      "name": "Local PTY",
+      "engine": "portable-pty 0.9 + Windows ConPTY",
+      "features": [
+        "/etc/shells, PowerShell, cmd, Git Bash, WSL",
+        "Per-terminal CPU/RAM monitor",
+        "OSC 7/52/133/7501"
+      ]
+    },
+    {
+      "id": "telnet",
+      "name": "Telnet",
+      "engine": "Pure-Rust async RFC 854",
+      "features": [
+        "NAWS, TTYPE, NEW-ENVIRON, RFC 2217",
+        "Session logs & Expect triggers"
+      ]
+    },
+    {
+      "id": "serial",
+      "name": "Serial",
+      "engine": "serial2 0.2",
+      "features": [
+        "COM / ttyUSB / ttyACM / by-id",
+        "Custom baud, parity, flow control, hex view"
+      ]
+    }
+  ],
+  "platforms": [
+    {
+      "id": "linux",
+      "name": "Linux (x86_64)",
+      "webview": "WebKitGTK 4.1",
+      "rdpEngine": "FreeRDP 3 runtime bridge + IronRDP fallback",
+      "verifiedLiveCaptures": true,
+      "verifiedBenchmarks": true
+    },
+    {
+      "id": "windows",
+      "name": "Windows (x64)",
+      "webview": "Edge WebView2",
+      "rdpEngine": "IronRDP (external FreeRDP 3 launcher supported)",
+      "verifiedLiveCaptures": false,
+      "verifiedBenchmarks": false
+    },
+    {
+      "id": "macos",
+      "name": "macOS 10.15+ (Apple Silicon & Intel)",
+      "webview": "WKWebView",
+      "rdpEngine": "FreeRDP 3 runtime bridge + IronRDP fallback",
+      "verifiedLiveCaptures": false,
+      "verifiedBenchmarks": false
+    }
+  ],
+  "assets": {
+    "brand": {
+      "headerDark": "docs/brand/readme-header-dark.svg",
+      "headerLight": "docs/brand/readme-header-light.svg",
+      "horizontalDark": "docs/brand/xaxa-terminal-horizontal-dark.svg",
+      "horizontalLight": "docs/brand/xaxa-terminal-horizontal-light.svg",
+      "markDark": "docs/brand/xaxa-mark-dark.svg",
+      "markLight": "docs/brand/xaxa-mark-light.svg",
+      "socialPreviewPng": "docs/brand/social-preview.png",
+      "socialPreviewSvg": "docs/brand/social-preview.svg"
+    },
+    "diagrams": {
+      "systemArchitectureDark": "docs/diagrams/system-architecture-dark.svg",
+      "systemArchitectureLight": "docs/diagrams/system-architecture-light.svg",
+      "securityArchitectureDark": "docs/diagrams/security-architecture-dark.svg",
+      "securityArchitectureLight": "docs/diagrams/security-architecture-light.svg"
+    },
+    "benchmarkCharts": {
+      "startupLatencyDark": "docs/benchmarks/charts/startup-latency-dark.svg",
+      "startupLatencyLight": "docs/benchmarks/charts/startup-latency-light.svg",
+      "transferThroughputDark": "docs/benchmarks/charts/transfer-throughput-dark.svg",
+      "transferThroughputLight": "docs/benchmarks/charts/transfer-throughput-light.svg",
+      "memoryProfileDark": "docs/benchmarks/charts/memory-profile-dark.svg",
+      "memoryProfileLight": "docs/benchmarks/charts/memory-profile-light.svg",
+      "packageSizesDark": "docs/benchmarks/charts/package-sizes-dark.svg",
+      "packageSizesLight": "docs/benchmarks/charts/package-sizes-light.svg"
+    },
+    "demos": [
+      {
+        "id": "overview",
+        "path": "docs/demos/overview.gif",
+        "durationSec": 23.1,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Complete Product Walkthrough"
+      },
+      {
+        "id": "ssh-sftp-transfer",
+        "path": "docs/demos/ssh-sftp-transfer.gif",
+        "durationSec": 22.6,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "SSH + SFTP Live Session"
+      },
+      {
+        "id": "split-multi-exec",
+        "path": "docs/demos/split-multi-exec.gif",
+        "durationSec": 14.1,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Split Panes & Multi-Exec Broadcast"
+      },
+      {
+        "id": "command-palette-themes",
+        "path": "docs/demos/command-palette-themes.gif",
+        "durationSec": 8.6,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Command Palette & Theme Switching"
+      },
+      {
+        "id": "remote-desktop",
+        "path": "docs/demos/remote-desktop.gif",
+        "durationSec": 8.1,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Embedded RDP (FreeRDP 3) & Live Stats"
+      }
+    ],
+    "screenshots": [
+      {
+        "id": "terminal-sftp-dark",
+        "path": "docs/screenshots/terminal-sftp-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "SSH Terminal + SFTP Side Panel (Dark)"
+      },
+      {
+        "id": "terminal-sftp-light",
+        "path": "docs/screenshots/terminal-sftp-light.png",
+        "theme": "light",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "SSH Terminal + SFTP Side Panel (Light)"
+      },
+      {
+        "id": "projects-agents-dark",
+        "path": "docs/screenshots/projects-agents-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Projects Workspace & CLI Agent Cockpit"
+      },
+      {
+        "id": "git-changes-dark",
+        "path": "docs/screenshots/git-changes-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Interactive Git Changes & Diff Review"
+      },
+      {
+        "id": "file-manager-dark",
+        "path": "docs/screenshots/file-manager-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Dual-Pane SFTP File Manager (Dark)"
+      },
+      {
+        "id": "file-manager-light",
+        "path": "docs/screenshots/file-manager-light.png",
+        "theme": "light",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Dual-Pane SFTP File Manager (Light)"
+      },
+      {
+        "id": "ftp-s3-files-dark",
+        "path": "docs/screenshots/ftp-s3-files-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Dual-Pane S3 Object Storage Browser"
+      },
+      {
+        "id": "local-terminal-dark",
+        "path": "docs/screenshots/local-terminal-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Local Terminal & Resource Monitor Popover"
+      },
+      {
+        "id": "multi-exec-dark",
+        "path": "docs/screenshots/multi-exec-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "4-Pane Split Terminal with Multi-Exec"
+      },
+      {
+        "id": "port-forwards-dark",
+        "path": "docs/screenshots/port-forwards-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Port Forwarding (-L, -R, SOCKS5 -D)"
+      },
+      {
+        "id": "remote-desktop-dark",
+        "path": "docs/screenshots/remote-desktop-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "VNC Session with Live Stats"
+      },
+      {
+        "id": "rdp-session-dark",
+        "path": "docs/screenshots/rdp-session-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "RDP Session (FreeRDP 3) with Live Stats"
+      },
+      {
+        "id": "home-screen-dark",
+        "path": "docs/screenshots/home-screen-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Home Screen & Quick Actions"
+      },
+      {
+        "id": "connection-manager-dark",
+        "path": "docs/screenshots/connection-manager-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Connection Manager Profile Dialog"
+      },
+      {
+        "id": "command-palette-dark",
+        "path": "docs/screenshots/command-palette-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Command Palette"
+      },
+      {
+        "id": "keyboard-shortcuts-dark",
+        "path": "docs/screenshots/keyboard-shortcuts-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Keyboard Shortcuts Cheat Sheet"
+      },
+      {
+        "id": "themes-settings-dark",
+        "path": "docs/screenshots/themes-settings-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Terminal Appearance & Theme Settings"
+      },
+      {
+        "id": "settings-file-versions-dark",
+        "path": "docs/screenshots/settings-file-versions-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Files & Transfers Settings"
+      },
+      {
+        "id": "file-history-dark",
+        "path": "docs/screenshots/file-history-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Remote File Version History"
+      },
+      {
+        "id": "file-restore-dark",
+        "path": "docs/screenshots/file-restore-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "File Restore Diff Dialog"
+      },
+      {
+        "id": "external-edit-conflict-dark",
+        "path": "docs/screenshots/external-edit-conflict-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "External Editor Conflict Review"
+      },
+      {
+        "id": "clipboard-history-dark",
+        "path": "docs/screenshots/clipboard-history-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Encrypted Clipboard History Drawer"
+      },
+      {
+        "id": "vault-locked-dark",
+        "path": "docs/screenshots/vault-locked-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Encrypted Vault Lock Screen"
+      },
+      {
+        "id": "settings-arabic-dark",
+        "path": "docs/screenshots/settings-arabic-dark.png",
+        "theme": "dark",
+        "width": 2560,
+        "height": 1600,
+        "platform": "linux",
+        "version": "0.9.33",
+        "title": "Arabic Right-to-Left (RTL) Localization"
+      }
+    ]
+  },
+  "benchmarks": {
+    "version": "0.9.33",
+    "commit": "5a94b4b3841d4300a39e791a5a325a7e02c9b4c2",
+    "buildType": "release",
+    "measuredAtUtc": "2026-12-19T18:37:56Z",
+    "environment": {
+      "os": "CachyOS (Linux 7.3.9-2-cachyos x86_64)",
+      "cpu": "AMD Ryzen 7 7800X3D 8-Core Processor (16 logical CPUs)",
+      "ramGib": 30.5,
+      "freerdp3": "3.33.1"
+    },
+    "rawDataDir": "docs/benchmarks/v0.9.33",
+    "reportDoc": "docs/benchmarks/BENCHMARKS.md",
+    "metrics": {
+      "startup": {
+        "warmWindowMedianMs": 96.7,
+        "warmWindowP95Ms": 102.3,
+        "coldWindowMedianMs": 122.9,
+        "coldWindowP95Ms": 127.4,
+        "warmReadyMedianMs": 311.5,
+        "coldReadyMedianMs": 343.2
+      },
+      "memory": {
+        "idleAppUssMiB": 85.1,
+        "idleTotalUssMiB": 232.9,
+        "idleTotalPssMiB": 314.0,
+        "idleTotalRssMiB": 578.8,
+        "oneTabTotalUssMiB": 250.0,
+        "idleCpuNoTabPct": 0.05,
+        "idleCpuOneTabPct": 0.94,
+        "rdpPeakTotalUssMiB": 448.5,
+        "rdpClosedTotalUssMiB": 314.4,
+        "rdpRetentionMiB": 10.7,
+        "vncRetentionMiB": 1.5,
+        "globalSoakRetentionMiB": 86.0
+      },
+      "terminalFloodWebGL": {
+        "seq1M_medianMs": 654,
+        "seq1M_mibPerSec": 10.05,
+        "seq2M_medianMs": 1230,
+        "seq2M_mibPerSec": 11.54,
+        "writeBufferDiscards": 0
+      },
+      "sshLoopbackConnectExec": {
+        "medianMs": 119.56,
+        "p95Ms": 122.66
+      },
+      "transfers100MiB": {
+        "sftpDown0msMiBs": 2632.2,
+        "sftpUp0msMiBs": 378.5,
+        "sftpDown20msMiBs": 355.1,
+        "sftpUp20msMiBs": 38.2,
+        "ftpDown20msMiBs": 226.4,
+        "ftpUp20msMiBs": 255.0,
+        "ftpesDown20msMiBs": 206.2,
+        "ftpesUp20msMiBs": 239.4,
+        "ftpsDown20msMiBs": 206.3,
+        "ftpsUp20msMiBs": 240.3
+      }
+    }
+  }
+}

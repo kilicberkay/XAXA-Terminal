@@ -1,0 +1,83 @@
+# Installation
+
+Pre-built packages for every release are published on [GitHub Releases](https://github.com/kilicberkay/xaxa-terminal/releases/latest).
+
+## Pre-built packages (v0.9.33)
+
+| Platform | Artifact | Size (v0.9.33) | Install Method |
+| --- | --- | ---: | --- |
+| **Windows (x64)** | `XAXA.Terminal_0.9.33_x64-setup.exe` | 6.4 MiB | Run installer (per-user, no admin required; bundles ConPTY) |
+| **Windows Portable (x64)** | `XAXA.Terminal_0.9.33_x64-portable.zip` | 8.4 MiB | Extract anywhere (incl. USB) and run `xaxa-terminal.exe` |
+| **macOS Apple Silicon** | `XAXA.Terminal_0.9.33_aarch64.dmg` | 8.3 MiB | Open `.dmg` and drag **XAXA Terminal** to **Applications** |
+| **macOS Intel** | `XAXA.Terminal_0.9.33_x64.dmg` | 8.9 MiB | Open `.dmg` and drag **XAXA Terminal** to **Applications** |
+| **macOS (Homebrew)** | `kilicberkay/tap/xaxa-terminal` | — | `brew install --cask kilicberkay/tap/xaxa-terminal` |
+| **Debian / Ubuntu (x64)** | `XAXA.Terminal_0.9.33_amd64.deb` | 9.5 MiB | `sudo apt install ./XAXA.Terminal_0.9.33_amd64.deb` |
+| **Fedora / openSUSE (x64)** | `XAXA.Terminal-0.9.33-1.x86_64.rpm` | 9.5 MiB | `sudo dnf install ./XAXA.Terminal-0.9.33-1.x86_64.rpm` |
+| **Any Linux (x86_64)** | `XAXA.Terminal_0.9.33_amd64.AppImage` | 83.6 MiB | `chmod +x XAXA.Terminal_*.AppImage && ./XAXA.Terminal_*.AppImage` |
+| **Arch Linux** | `PKGBUILD` + `SRCINFO` (attached to release) | — | Download `PKGBUILD` into an empty directory and run `makepkg -si` |
+
+### Package manager manifests attached to releases
+
+- **Homebrew**: Automatically synced to [`kilicberkay/homebrew-tap`](https://github.com/kilicberkay/homebrew-tap) on stable releases (`xaxa-terminal.rb` is also attached directly to the release).
+- **Scoop & Winget**: `xaxa-terminal.json` and `kilicberkay.XAXATerminal*.yaml` manifests are generated and attached to each stable release, though not yet published in an official Scoop bucket or the community Winget repository.
+
+## Enabling embedded FreeRDP 3 on Linux & macOS
+
+The `.deb`, `.rpm`, and Arch packages bundle the thin runtime bridge (`/usr/lib/xaxa-terminal/libxaxa_freerdp.so`), which dynamically loads system `libfreerdp3` when installed and falls back automatically to pure-Rust **IronRDP** otherwise:
+
+- **Debian / Ubuntu 24.04+**: `sudo apt install libfreerdp3-3 libfreerdp-client3-3 libwinpr3-3`
+- **Fedora**: `sudo dnf install freerdp-libs`
+- **Arch Linux**: `sudo pacman -S freerdp`
+- **macOS (Homebrew)**: `brew install freerdp` (when built with the FreeRDP bridge)
+
+## Verifying downloads
+
+> [!IMPORTANT]
+> Releases are **not OS code-signed yet** (no Windows Authenticode signature, no Apple notarization). Windows SmartScreen may show a warning on first launch — select **More info → Run anyway**. On macOS, if Gatekeeper blocks the unsigned app, run:
+> ```sh
+> xattr -dr com.apple.quarantine "/Applications/XAXA Terminal.app"
+> ```
+> See [docs/CODE_SIGNING.md](../CODE_SIGNING.md) for the SignPath.io code-signing roadmap.
+
+Every release ships cryptographic verification artifacts:
+
+### 1. Verify SHA-256 checksum
+
+Download `SHA256SUMS.txt` alongside your installer and run:
+
+```sh
+# Linux / macOS
+sha256sum -c SHA256SUMS.txt --ignore-missing
+
+# Windows (PowerShell)
+Get-FileHash .\XAXA.Terminal_0.9.33_x64-setup.exe -Algorithm SHA256
+```
+
+### 2. Verify GitHub SLSA build provenance
+
+Every release asset is attested by `actions/attest-build-provenance` during CI builds:
+
+```sh
+gh attestation verify XAXA.Terminal_0.9.33_amd64.deb --repo kilicberkay/xaxa-terminal
+```
+
+## Portable mode
+
+XAXA Terminal enters **portable mode** automatically when any of the following exists next to the executable:
+
+- A `data/` directory
+- A `portable` or `portable.flag` file
+
+In portable mode, `vault.xaxa` and local encrypted databases (`history.xaxa`, `clipboard.xaxa`, `scrollback.xaxa`, `versions/`) are stored inside `<exe_dir>/data/` instead of the OS application config directory, and in-app updates are disabled (`external`).
+
+## In-app updates
+
+Update checks are **opt-in** (**Settings → About & Updates**) and query GitHub Releases (`latest.json`). Downloaded updates are verified against the project's embedded **Minisign** public key before installation.
+
+| Install Type | In-App Auto-Update? | Behavior |
+| --- | :---: | --- |
+| Windows NSIS installer (`.exe`) | Yes | Passive signed installer update |
+| macOS `.dmg` / `.app` | Yes | Signed `.app.tar.gz` update |
+| Linux `.AppImage` | Yes | Signed AppImage replacement |
+| Linux `.deb` / `.rpm` | No (`package`) | Opens the release download page |
+| Arch `PKGBUILD` / Portable zip | No (`external`) | Managed by package manager or manual replace |

@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" width="960" height="380" role="img">
+  <title>XAXA Terminal Release Package Sizes (dark)</title>
+  <defs><style>.sans{font-family:'Geist', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;}.mono{font-family:'Geist Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;}</style></defs>
+  <rect x="0" y="0" width="960" height="380" rx="12" fill="#0E0E12" />
+  <rect x="0.5" y="0.5" width="959" height="379" rx="12" fill="none" stroke="#2A2A31" stroke-width="1" />
+  <rect x="28" y="24" width="6" height="20" rx="2" fill="#F74A87" />
+  <text x="44" y="39" class="sans" font-size="15.5" font-weight="700" letter-spacing="-0.02em" fill="#F4F4F6">Verified Release Artifact Sizes — v0.9.33</text>
+  <text x="932" y="38" text-anchor="end" class="mono" font-size="10.5" fill="#8A8A93">GitHub Release v0.9.33 · Exact byte sizes (MiB)</text>
+  <line x1="28" y1="56" x2="932" y2="56" stroke="#2A2A31" stroke-width="1" />
+  <line x1="235.0" y1="74" x2="235.0" y2="322" stroke="#23232B" stroke-width="1" />
+  <text x="235.0" y="340" text-anchor="middle" class="mono" font-size="10" fill="#8A8A93">0 MiB</text>
+  <line x1="320.0" y1="74" x2="320.0" y2="322" stroke="#23232B" stroke-width="1" />
+  <text x="320.0" y="340" text-anchor="middle" class="mono" font-size="10" fill="#8A8A93">15 MiB</text>
+  <line x1="405.0" y1="74" x2="405.0" y2="322" stroke="#23232B" stroke-width="1" />
+  <text x="405.0" y="340" text-anchor="middle" class="mono" font-size="10" fill="#8A8A93">30 MiB</text>
+  <line x1="490.0" y1="74" x2="490.0" y2="322" stroke="#23232B" stroke-width="1" />
+  <text x="490.0" y="340" text-anchor="middle" class="mono" font-size="10" fill="#8A8A93">45 MiB</text>
+  <line x1="575.0" y1="74" x2="575.0" y2="322" stroke="#23232B" stroke-width="1" />
+  <text x="575.0" y="340" text-anchor="middle" class="mono" font-size="10" fill="#8A8A93">60 MiB</text>
+  <line x1="660.0" y1="74" x2="660.0" y2="322" stroke="#23232B" stroke-width="1" />
+  <text x="660.0" y="340" text-anchor="middle" class="mono" font-size="10" fill="#8A8A93">75 MiB</text>
+  <line x1="745.0" y1="74" x2="745.0" y2="322" stroke="#23232B" stroke-width="1" />
+  <text x="745.0" y="340" text-anchor="middle" class="mono" font-size="10" fill="#8A8A93">90 MiB</text>
+  <text x="221" y="100" text-anchor="end" class="sans" font-size="12" fill="#F4F4F6">Windows NSIS Installer (.exe)</text>
+  <rect x="235" y="86" width="510" height="20" rx="4" fill="#202027" />
+  <rect x="235" y="86" width="36.0" height="20" rx="4" fill="#F74A87" />
+  <text x="755" y="100" class="mono" font-size="11.2" font-weight="600" fill="#F4F4F6">6.36 MiB</text>
+  <text x="825" y="100" class="sans" font-size="10" fill="#8A8A93">Includes ConPTY</text>
+  <text x="221" y="133" text-anchor="end" class="sans" font-size="12" fill="#F4F4F6">macOS Apple Silicon (.dmg)</text>
+  <rect x="235" y="119" width="510" height="20" rx="4" fill="#202027" />
+  <rect x="235" y="119" width="47.2" height="20" rx="4" fill="#0DC4D5" />
+  <text x="755" y="133" class="mono" font-size="11.2" font-weight="600" fill="#F4F4F6">8.33 MiB</text>
+  <text x="825" y="133" class="sans" font-size="10" fill="#8A8A93">aarch64</text>
+  <text x="221" y="166" text-anchor="end" class="sans" font-size="12" fill="#F4F4F6">Windows Portable (.zip)</text>
+  <rect x="235" y="152" width="510" height="20" rx="4" fill="#202027" />
+  <rect x="235" y="152" width="47.3" height="20" rx="4" fill="#C02863" />
+  <text x="755" y="166" class="mono" font-size="11.2" font-weight="600" fill="#F4F4F6">8.35 MiB</text>
+  <text x="825" y="166" class="sans" font-size="10" fill="#8A8A93">Zero-install</text>
+  <text x="221" y="199" text-anchor="end" class="sans" font-size="12" fill="#F4F4F6">macOS Intel (.dmg)</text>
+  <rect x="235" y="185" width="510" height="20" rx="4" fill="#202027" />
+  <rect x="235" y="185" width="50.5" height="20" rx="4" fill="#8BB4FE" />
+  <text x="755" y="199" class="mono" font-size="11.2" font-weight="600" fill="#F4F4F6">8.91 MiB</text>
+  <text x="825" y="199" class="sans" font-size="10" fill="#8A8A93">x86_64</text>
+  <text x="221" y="232" text-anchor="end" class="sans" font-size="12" fill="#F4F4F6">Linux Debian / Ubuntu (.deb)</text>
+  <rect x="235" y="218" width="510" height="20" rx="4" fill="#202027" />
+  <rect x="235" y="218" width="53.8" height="20" rx="4" fill="#4FC798" />
+  <text x="755" y="232" class="mono" font-size="11.2" font-weight="600" fill="#F4F4F6">9.50 MiB</text>
+  <text x="825" y="232" class="sans" font-size="10" fill="#8A8A93">FreeRDP 3 bridge</text>
+  <text x="221" y="265" text-anchor="end" class="sans" font-size="12" fill="#F4F4F6">Linux Fedora / SUSE (.rpm)</text>
+  <rect x="235" y="251" width="510" height="20" rx="4" fill="#202027" />
+  <rect x="235" y="251" width="53.9" height="20" rx="4" fill="#4FC798" />
+  <text x="755" y="265" class="mono" font-size="11.2" font-weight="600" fill="#F4F4F6">9.50 MiB</text>
+  <text x="825" y="265" class="sans" font-size="10" fill="#8A8A93">FreeRDP 3 bridge</text>
+  <text x="221" y="298" text-anchor="end" class="sans" font-size="12" fill="#F4F4F6">Linux Universal (.AppImage)</text>
+  <rect x="235" y="284" width="510" height="20" rx="4" fill="#202027" />
+  <rect x="235" y="284" width="473.6" height="20" rx="4" fill="#6B6B74" />
+  <text x="755" y="298" class="mono" font-size="11.2" font-weight="600" fill="#F4F4F6">83.58 MiB</text>
+  <text x="825" y="298" class="sans" font-size="10" fill="#8A8A93">Bundles WebKitGTK</text>
+  <text x="28" y="364" class="mono" font-size="9.8" fill="#8A8A93">System WebView architecture keeps native installers under 10 MiB · AppImage bundles GTK/WebKit runtime libraries</text>
+</svg>

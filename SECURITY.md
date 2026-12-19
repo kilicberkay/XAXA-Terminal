@@ -1,10 +1,10 @@
 # Security Policy
 
-XAXA Terminal stores SSH credentials and infrastructure metadata, so security reports get priority. The security model is summarized in the [README](README.md#security-model).
+XAXA Terminal stores SSH credentials and infrastructure metadata, so security reports get priority. The security model is documented in [docs/guides/SECURITY_MODEL.md](docs/guides/SECURITY_MODEL.md) and summarized in the [README](README.md#security--privacy).
 
 ## Supported versions
 
-Only the latest minor release line receives security fixes. Please reproduce issues on the [latest release](https://github.com/kilicberkay/XAXA-Terminal/releases/latest) before reporting.
+Only the latest minor release line receives security fixes. Please reproduce issues on the [latest release](https://github.com/kilicberkay/xaxa-terminal/releases/latest) before reporting.
 
 | Version | Supported |
 | ------- | --------- |
