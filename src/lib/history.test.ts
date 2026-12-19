@@ -272,6 +272,24 @@ describe("emitters", () => {
     expect(appended()).toHaveLength(1);
   });
 
+  it("yazılamayan değişiklik, başarılı yeniden denemeden önce geçmişe girmez", async () => {
+    const m = await import("./settings.svelte");
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
+    try {
+      a.settings.cursorStyle = "bar";
+      await flushTimers();
+      expect(m.settingsSave.status).toBe("error");
+      expect(appended()).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await m.retrySettingsSave()).toBe(true);
+    await flushTimers();
+    expect(appended()).toMatchObject([
+      { type: "settings.change", target: "cursorStyle", restore: { kind: "settings", before: { cursorStyle: "block" } } },
+    ]);
+  });
+
   it("a settings change from another window is recorded only there", async () => {
     const next = { ...JSON.parse(JSON.stringify(a.settings)), cursorStyle: "bar" };
     localStorage.setItem("xaxa.settings", JSON.stringify(next));
@@ -285,11 +303,44 @@ describe("emitters", () => {
     expect(appended()).toMatchObject([{ type: "settings.change", target: "cursorStyle" }]);
   });
 
+  it("uzak değişiklikten önceki ve sonraki yerel değişiklikler kaybolmaz, geri alma yalnız kendi alanını etkiler", async () => {
+    a.settings.theme = "dark";
+    a.flushSync();
+    const next = JSON.stringify({ ...a.settings, cursorStyle: "bar" });
+    localStorage.setItem("xaxa.settings", next);
+    dispatchEvent(new StorageEvent("storage", { key: "xaxa.settings", newValue: next }));
+    a.settings.fontFamily = "Mono";
+    await flushTimers();
+    expect(appended().map((e) => e.target)).toEqual(["theme", "fontFamily"]);
+    const first = appended()[0] as unknown as import("./history.svelte").HistoryEvent;
+    expect(first.restore).toEqual({ kind: "settings", before: { theme: "system" } });
+    await h.restore(first);
+    expect(a.settings).toMatchObject({ theme: "system", cursorStyle: "bar", fontFamily: "Mono" });
+  });
+
   it("settings import is labelled as an import", async () => {
     const { importSettings } = await import("./settings.svelte");
     expect(importSettings(JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings: { scrollback: 5000 } }))).toBe(true);
     await flushTimers();
     expect(appended()).toMatchObject([{ type: "settings.import", target: "scrollback" }]);
+  });
+
+  it("settingsSource.imported does not bleed across the 2 s debounce window into or from manual edits", async () => {
+    const { importSettings } = await import("./settings.svelte");
+    // Manual edit followed by import within FLUSH_MS
+    a.settings.theme = "dark";
+    a.flushSync();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(importSettings(JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings: { scrollback: 5000 } }))).toBe(true);
+    // Followed by another manual edit within FLUSH_MS
+    await vi.advanceTimersByTimeAsync(500);
+    a.settings.cursorStyle = "bar";
+    await flushTimers();
+    expect(appended().map((e) => [e.type, e.target])).toEqual([
+      ["settings.change", "theme"],
+      ["settings.import", "scrollback"],
+      ["settings.change", "cursorStyle"],
+    ]);
   });
 });
 
@@ -437,6 +488,16 @@ describe("restore", () => {
     await flushTimers();
     expect(types()).toContain("history.restore");
     expect(appended().at(-1)).toMatchObject({ type: "settings.change", restore: { before: { theme: "dark" } } });
+  });
+
+  it("settings: restore succeeds and preserves unrelated remote changes from another window", async () => {
+    a.settings.theme = "dark";
+    await flushTimers();
+    const remote = { ...JSON.parse(JSON.stringify(a.settings)), cursorStyle: "underline" };
+    localStorage.setItem("xaxa.settings", JSON.stringify(remote));
+    await run(ev({ kind: "settings", before: { theme: "system" } }, "settings.change"));
+    expect(a.settings.theme).toBe("system");
+    expect(a.settings.cursorStyle).toBe("underline");
   });
 
   it("tab: a closed SSH tab reopens from its snapshot without secrets", async () => {

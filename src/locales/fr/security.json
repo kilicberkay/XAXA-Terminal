@@ -51,7 +51,7 @@
   "security.autoLockHelp": "Les sessions ouvertes continuent de s’exécuter pendant que le coffre est verrouillé.",
   "security.autoLockManual": "Verrouillez manuellement avec <b>{keys}</b>",
   "security.contentProtection": "Protection contre la capture d’écran",
-  "security.contentProtectionHelp": "Sous Windows/macOS, la fenêtre apparaît vide dans les captures et enregistrements d’écran. Non pris en charge sous Linux.",
+  "security.contentProtectionHelp": "Windows et macOS demandent une protection contre la capture au système. Les outils de capture peuvent l’ignorer, en particulier sur macOS. Indisponible sous Linux.",
   "security.file": "Fichier : <b>{path}</b>",
   "security.exportWarning": "Le fichier contient toutes les sessions et tous les mots de passe enregistrés. Choisissez un mot de passe robuste, différent de votre mot de passe principal ; si vous l’oubliez, le fichier ne pourra pas être ouvert.",
   "security.importStripped": "Par sécurité, l’importation ignore les commandes de démarrage, les réponses automatiques, les redirections de ports, ProxyCommand, le transfert d’agent et le transfert X11 approuvé, les programmes de démarrage et appareils partagés RDP, ainsi que les certificats approuvés. Les sessions déjà présentes dans le coffre ne changent pas.",
@@ -75,5 +75,8 @@
   "security.switchVaultBody": "Le dossier sélectionné contient déjà un coffre. L’application se verrouille et ouvre ce coffre ; il vous faut son mot de passe principal. Les sessions du coffre actuel restent dans <b>{dir}</b> et ne sont pas fusionnées. Pour les emporter, exportez-les d’abord, puis importez-les après le changement.",
   "security.switchVault": "Changer",
   "security.importSettings": "Appliquer aussi les paramètres enregistrés dans le fichier",
-  "security.importSettingsHelp": "Les paramètres d’éditeur, de shell, de dossier de journaux, de presse-papiers, X11 et de mises à jour restent inchangés ; la protection contre la capture d’écran et le verrouillage automatique ne peuvent que devenir plus stricts."
+  "security.importSettingsHelp": "Les paramètres d’éditeur, de shell, de dossier de journaux, de presse-papiers, X11 et de mises à jour restent inchangés ; la protection contre la capture d’écran et le verrouillage automatique ne peuvent que devenir plus stricts.",
+  "security.settingsImportConfirm": "J’approuve les modifications sensibles marquées d’un astérisque (*).",
+  "security.settingsImportFailed": "Enregistrement impossible. Vérifiez les paramètres actuels et relancez l’importation.",
+  "security.settingsImportRulesChanged": "Le contenu ou l’ordre des règles va changer. Les motifs sont masqués car ils peuvent contenir du texte sensible."
 }

@@ -92,6 +92,8 @@ const PROXY_AUTH: &str = "err.ssh.proxyAuth";
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectRequest {
+    #[serde(default)]
+    automatic_reconnect: bool,
     host: String,
     port: u32,
     username: String,
@@ -250,6 +252,7 @@ type PendingMap = HashMap<PendingKey, (u64, PublicKey)>;
 
 #[derive(Default)]
 pub struct SshState {
+    cancel_reconnects: tokio::sync::Notify,
     conns: Mutex<HashMap<String, Conn>>,
     /// Not-yet-trusted keys seen in recent connection attempts: (host, port, fingerprint) → (sequence, key).
     pending: Mutex<PendingMap>,
@@ -2128,6 +2131,7 @@ fn on_jump(s: Stop) -> Stop {
 
 /// Forwards interactive login prompts to the waiting command and waits for the user's answer.
 struct Asker {
+    automatic_reconnect: bool,
     app: AppHandle,
     /// The call waiting for the flow's next result; None on cancel/timeout.
     reply: Option<Reply>,
@@ -2146,6 +2150,15 @@ impl Asker {
         instructions: String,
         prompts: Vec<InteractivePrompt>,
     ) -> Result<Zeroizing<Vec<String>>, Stop> {
+        // Otomatik deneme kullanıcı yanıtı beklemez ve iptalde bekleyen istem bırakmaz.
+        if self.automatic_reconnect {
+            return Err(ConnectResult::AuthFailed {
+                message: "err.ssh.authCancelled".into(),
+                hop,
+                jump_id: None,
+            }
+            .into());
+        }
         let reply = self.reply.take().ok_or("err.ssh.unexpectedReply")?;
         let pending_id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
@@ -2199,20 +2212,35 @@ impl Asker {
 }
 
 #[tauri::command]
+pub fn ssh_cancel_auto_reconnects(app: AppHandle) {
+    app.state::<SshState>().cancel_reconnects.notify_waiters();
+}
+
+#[tauri::command]
 pub async fn ssh_connect(app: AppHandle, req: ConnectRequest) -> CmdResult<ConnectResult> {
     let (reply, rx) = oneshot::channel();
-    // Interactive login spans several command calls, so the flow runs in a separate task;
-    // each intermediate result (needInteractive) goes to the call waiting at that moment.
-    tokio::spawn(async move {
-        let mut asker = Asker {
-            app: app.clone(),
-            reply: Some(reply),
-            warnings: Vec::new(),
-            kex: None,
+    let mut asker = Asker {
+        automatic_reconnect: req.automatic_reconnect,
+        app: app.clone(),
+        reply: Some(reply),
+        warnings: Vec::new(),
+        kex: None,
+    };
+    if req.automatic_reconnect {
+        let state = app.state::<SshState>();
+        let result = tokio::select! {
+            biased;
+            _ = state.cancel_reconnects.notified() => return Err("err.ssh.aborted".into()),
+            result = connect(&app, req, &mut asker) => result,
         };
-        let result = connect(&app, req, &mut asker).await;
         asker.finish(result);
-    });
+    } else {
+        // Etkileşimli oturum açma birden çok komut boyunca çalışır.
+        tokio::spawn(async move {
+            let result = connect(&app, req, &mut asker).await;
+            asker.finish(result);
+        });
+    }
     rx.await.map_err(|_| "err.ssh.aborted".to_string())?
 }
 
@@ -2853,6 +2881,7 @@ pub(crate) async fn open_direct_tcpip_via_jump(
         return Err("err.profile.jumpNotFound".into());
     }
     let req = ConnectRequest {
+        automatic_reconnect: false,
         host: profile.host,
         port: u32::from(profile.port),
         username: profile.username,

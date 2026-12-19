@@ -210,6 +210,22 @@ fn tray_host_available() -> bool {
     true
 }
 
+#[tauri::command]
+fn desktop_session() -> &'static str {
+    #[cfg(target_os = "linux")]
+    {
+        match std::env::var("XDG_SESSION_TYPE").as_deref() {
+            Ok("wayland") => "Wayland",
+            Ok("x11") => "X11",
+            _ if std::env::var_os("WAYLAND_DISPLAY").is_some() => "Wayland",
+            _ if std::env::var_os("DISPLAY").is_some() => "X11",
+            _ => "Linux",
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    if cfg!(windows) { "Windows" } else { "macOS" }
+}
+
 fn start_minimized_marker(app: &AppHandle) -> Option<std::path::PathBuf> {
     app.path()
         .app_config_dir()
@@ -219,9 +235,11 @@ fn start_minimized_marker(app: &AppHandle) -> Option<std::path::PathBuf> {
 
 #[tauri::command]
 fn set_start_minimized(app: AppHandle, enabled: bool) -> types::CmdResult<()> {
-    let Some(path) = start_minimized_marker(&app) else {
-        return Ok(());
-    };
+    let path = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| e.to_string())?
+        .join(START_MINIMIZED_MARKER);
     if enabled {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -252,17 +270,23 @@ fn set_close_to_tray(
     enabled: bool,
     show_label: String,
     quit_label: String,
-) -> types::CmdResult<()> {
+) -> types::CmdResult<bool> {
     let state = app.state::<CloseToTray>();
-    if !enabled {
-        state.0.store(false, Ordering::Relaxed);
+    let available = tray_host_available();
+    if !enabled || !available {
+        if state.0.swap(false, Ordering::Relaxed) {
+            // Gizli açılmış pencere, tepsi kaldırıldığında erişilemez kalmasın.
+            if app
+                .get_webview_window("main")
+                .is_some_and(|w| matches!(w.is_visible(), Ok(false)))
+            {
+                show_main_window(&app);
+            }
+        }
         if let Some(tray) = app.tray_by_id(MAIN_TRAY) {
             tray.set_visible(false).map_err(|e| e.to_string())?;
         }
-        return Ok(());
-    }
-    if !tray_host_available() {
-        return Ok(());
+        return Ok(available);
     }
 
     let show = MenuItem::with_id(&app, "tray-show", show_label, true, None::<&str>)
@@ -287,7 +311,7 @@ fn set_close_to_tray(
             .map_err(|e| e.to_string())?;
     }
     state.0.store(true, Ordering::Relaxed);
-    Ok(())
+    Ok(true)
 }
 
 fn enqueue_launch_requests(app: &AppHandle, reqs: Vec<launch::LaunchRequest>) {
@@ -530,6 +554,7 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     // Only while the vault folder is missing, before the first unlock.
     "vault_use_default_folder",
     "set_content_protection",
+    "desktop_session",
     "set_close_to_tray",
     "set_start_minimized",
     "set_quit_confirm",
@@ -553,6 +578,7 @@ const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "desktop_close_monitor_windows",
     "desktop_set_keyboard_grab",
     "ssh_auth_cancel",
+    "ssh_cancel_auto_reconnects",
     "session_log_stop",
     "forward_stop",
     "forward_list",
@@ -614,6 +640,14 @@ fn with_homebrew_dirs(path: &std::ffi::OsStr) -> std::ffi::OsString {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // glibc raises its mmap threshold after a large block is freed, so multi-MB RDP frames then come from
+    // per-thread arenas that keep the memory after the session closes (+~90 MiB per session). A fixed threshold
+    // keeps blocks over 128 KiB on mmap, which returns them to the OS on free.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: first statement of the program, before any other thread or allocation-heavy work.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
+    }
     #[cfg(target_os = "macos")]
     if let Some(path) = std::env::var_os("PATH").filter(|p| !p.is_empty()) {
         // SAFETY: first statement of the program, no other thread exists yet.
@@ -747,14 +781,13 @@ pub fn run() {
             // If the tray cannot be set up the window does not stay hidden: otherwise the app is unreachable (XPL-01).
             let in_tray = !has_launch
                 && should_start_minimized(app.handle())
-                && tray_host_available()
                 && set_close_to_tray(
                     app.handle().clone(),
                     true,
                     "Show XAXA Terminal".into(),
                     "Quit".into(),
                 )
-                .is_ok()
+                .unwrap_or(false)
                 && app.tray_by_id(MAIN_TRAY).is_some();
             #[cfg(windows)]
             startup_trace::log(format_args!("setup in_tray={in_tray}"));
@@ -769,6 +802,8 @@ pub fn run() {
         .invoke_handler(guard_locked(tauri::generate_handler![
             updates_managed_externally,
             open_external_url,
+            desktop_session,
+            x11::test_x11_display,
             set_close_to_tray,
             set_start_minimized,
             set_quit_confirm,
@@ -880,6 +915,7 @@ pub fn run() {
             fs_local::cmd::fs_reveal,
             fs_local::cmd::folder_reveal,
             ssh::ssh_connect,
+            ssh::ssh_cancel_auto_reconnects,
             ssh::ssh_trust_host_key,
             ssh::ssh_disconnect,
             ssh::ssh_probe,
@@ -1009,6 +1045,7 @@ pub fn run() {
             rdp::rdp_type_stored_secret,
             rdp::rdp_lock_and_disconnect,
             rdp::desktop_clipboard_read,
+            rdp::desktop_clipboard_read_image,
             rdp::clipboard_concealed,
             rdp::desktop_clipboard_write,
             rdp::desktop_clipboard_write_png,

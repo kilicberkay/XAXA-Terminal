@@ -366,7 +366,10 @@ describe("tabs", () => {
   it("openLocal(null) uses the default shell from settings; leaves it to the backend if the shell no longer exists", () => {
     const ubuntu = { id: "wsl:Ubuntu 24.04", name: "Ubuntu 24.04", path: "C:\\Windows\\System32\\wsl.exe", args: ["-d", "Ubuntu 24.04"] };
     a.app.shells = [{ id: "/bin/bash", name: "bash", path: "/bin/bash", args: [] }, ubuntu];
+    a.openLocal(null);
+    const running = tab();
     a.settings.defaultShell = "wsl:Ubuntu 24.04";
+    expect(a.effectivePaneShell(running, running.panes[0])).toBe("/bin/bash");
     a.openLocal(null);
     expect(tab()).toMatchObject({ title: "Ubuntu 24.04", shell: "wsl:Ubuntu 24.04" });
     a.settings.defaultShell = "wsl:Deleted";
@@ -573,7 +576,7 @@ describe("tab extras", () => {
     expect(t.title).toBe("Local terminal");
     expect(a.paneLabel(t, p1)).toBe("Local terminal #1");
     a.settings.programTabTitle = true;
-    a.syncTitle(t);
+    a.flushSync();
     expect(t.title).toBe("vim notes.txt");
     const p2 = a.splitPane(t)!;
     a.focusPane(t, p2);
@@ -595,6 +598,8 @@ describe("tab extras", () => {
     a.renameTab(t.id, "");
     expect(t.title).toBe("make");
     a.settings.programTabTitle = false;
+    a.flushSync();
+    expect(t.title).toBe("Local terminal");
   });
 
   it("reopens the last closed tabs (at most 10) with their name and color; nothing left shows a note", () => {

@@ -47,7 +47,7 @@
   "security.autoLockHelp": "Kasa kilitlenince açık oturumlar arka planda sürer.",
   "security.autoLockManual": "Elle kilitlemek için <b>{keys}</b>",
   "security.contentProtection": "Ekran görüntüsü koruması",
-  "security.contentProtectionHelp": "Windows/macOS'ta ekran kaydı ve görüntüsünde pencere boş görünür. Linux'ta desteklenmez.",
+  "security.contentProtectionHelp": "Windows ve macOS, işletim sisteminden pencere yakalama koruması ister. Yakalama araçları özellikle macOS üzerinde bu korumayı yok sayabilir. Linux’ta kullanılamaz.",
   "security.file": "Dosya: <b>{path}</b>",
   "security.exportWarning": "Dosya tüm oturumları ve kayıtlı parolaları içerir. Ana parolandan farklı, güçlü bir parola seç; bu parolayı unutursan dosya açılamaz.",
   "security.importStripped": "Güvenlik için içe aktarmada başlangıç komutları, otomatik yanıtlar, port yönlendirmeleri, ProxyCommand, ajan ve güvenilir X11 yönlendirmesi, RDP başlangıç programları ile paylaşılan aygıtlar ve güvenilen sertifikalar alınmaz. Kasada zaten bulunan oturumlar değişmez.",
@@ -71,5 +71,8 @@
   "security.switchVaultBody": "Seçilen klasörde zaten bir kasa var. Uygulama kilitlenir ve o kasayı açar; ana parolası gerekir. Şu anki kasanın oturumları <b>{dir}</b> klasöründe kalır ve birleştirilmez. Yanında götürmek için önce dışa aktar, geçişten sonra içe aktar.",
   "security.switchVault": "Geç",
   "security.importSettings": "Dosyadaki ayarları da uygula",
-  "security.importSettingsHelp": "Düzenleyici, kabuk, kayıt klasörü, pano, X11 ve güncelleme ayarları olduğu gibi kalır; ekran görüntüsü koruması ve otomatik kilit yalnızca daha sıkı hale gelebilir."
+  "security.importSettingsHelp": "Düzenleyici, kabuk, kayıt klasörü, pano, X11 ve güncelleme ayarları olduğu gibi kalır; ekran görüntüsü koruması ve otomatik kilit yalnızca daha sıkı hale gelebilir.",
+  "security.settingsImportConfirm": "* ile işaretli hassas değişiklikleri onaylıyorum.",
+  "security.settingsImportFailed": "Ayarlar kaydedilemedi. Geçerli ayarları kontrol edip yeniden içe aktarın.",
+  "security.settingsImportRulesChanged": "Kuralların içeriği veya sırası değişecek. Hassas bilgiler içerebilecek desenler önizlemede gizlidir."
 }

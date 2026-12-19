@@ -49,7 +49,7 @@
   "security.autoLockHelp": "Open sessions keep running while the vault is locked.",
   "security.autoLockManual": "Lock manually with <b>{keys}</b>",
   "security.contentProtection": "Screen capture protection",
-  "security.contentProtectionHelp": "On Windows/macOS the window appears blank in screenshots and recordings. Not supported on Linux.",
+  "security.contentProtectionHelp": "Windows and macOS request OS-level window capture protection. Capture tools may ignore it, particularly on macOS. Unavailable on Linux.",
   "security.file": "File: <b>{path}</b>",
   "security.exportWarning": "The file contains all sessions and saved passwords. Choose a strong password different from your master password; if you forget it, the file cannot be opened.",
   "security.importStripped": "For safety, an import leaves out startup commands, automatic replies, port forwards, ProxyCommand, agent and trusted X11 forwarding, RDP start programs and shared devices, and trusted certificates. Sessions already in the vault are not changed.",
@@ -73,5 +73,8 @@
   "security.switchVaultBody": "The selected folder already has a vault. The app locks and opens that vault; you need its master password. The sessions of the current vault stay in <b>{dir}</b> and are not merged. To take them with you, export them first and import them after the switch.",
   "security.switchVault": "Switch",
   "security.importSettings": "Also apply the settings saved in the file",
-  "security.importSettingsHelp": "Editor, shell, log folder, clipboard, X11 and update settings stay as they are; screen capture protection and auto-lock can only become stricter."
+  "security.importSettingsHelp": "Editor, shell, log folder, clipboard, X11 and update settings stay as they are; screen capture protection and auto-lock can only become stricter.",
+  "security.settingsImportConfirm": "I approve the sensitive changes marked with *.",
+  "security.settingsImportFailed": "Could not save these settings. Check the current settings and import again.",
+  "security.settingsImportRulesChanged": "Rule contents or order will change. The rule patterns are hidden in this preview because they may contain sensitive text."
 }

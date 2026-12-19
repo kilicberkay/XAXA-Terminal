@@ -397,9 +397,27 @@
     }
   }
 
+  async function writeClipboardText(text: string): Promise<void> {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch (e) {
+        try {
+          const res = await api.desktopClipboardWrite(text);
+          if (res !== undefined) return;
+        } catch {
+          // Fall through and surface original error
+        }
+        throw e;
+      }
+    }
+    await api.desktopClipboardWrite(text);
+  }
+
   /** Copies to the clipboard and keeps the text in the clipboard history (source: terminal or osc52) */
   function copyOut(text: string, source: "terminal" | "osc52" = "terminal"): Promise<void> {
-    return navigator.clipboard.writeText(text).then(() => recordClip(text, source, paneTarget(tab, pane)));
+    return writeClipboardText(text).then(() => recordClip(text, source, paneTarget(tab, pane)));
   }
 
   function copy(): void {
@@ -639,17 +657,31 @@
     if (!held) pasteText(text);
   }
 
+  async function readClipboardText(): Promise<{ text: string; failed: unknown }> {
+    let failed: unknown = null;
+    if (navigator.clipboard?.readText) {
+      try {
+        return { text: await navigator.clipboard.readText(), failed: null };
+      } catch (e) {
+        failed = e;
+      }
+    }
+    try {
+      const native = await api.desktopClipboardRead();
+      if (typeof native === "string") {
+        return { text: native, failed: null };
+      }
+    } catch (e) {
+      failed ??= e;
+    }
+    return { text: "", failed };
+  }
+
   /** ctrlV: plain Ctrl+V taken over by the Windows-style setting */
   async function paste(ctrlV = false): Promise<void> {
     const target = pane.termId;
     const current = () => !disposed && target === pane.termId;
-    let text = "";
-    let failed: unknown = null;
-    try {
-      text = await navigator.clipboard.readText();
-    } catch (e) {
-      failed = e;
-    }
+    let { text, failed } = await readClipboardText();
     if (!current()) return;
     if (text) {
       if (holdMultiline(text)) return;
@@ -689,10 +721,26 @@
 
   // Keyboard shortcuts have no paste event; this API may be missing or ask for permission depending on the webview
   async function clipboardImage(): Promise<Blob | undefined> {
-    if (!navigator.clipboard?.read) return undefined;
-    for (const item of await navigator.clipboard.read()) {
-      const type = item.types.find((x) => x === "image/png") ?? item.types.find((x) => x.startsWith("image/"));
-      if (type) return item.getType(type);
+    if (navigator.clipboard?.read) {
+      try {
+        for (const item of await navigator.clipboard.read()) {
+          const type = item.types.find((x) => x === "image/png") ?? item.types.find((x) => x.startsWith("image/"));
+          if (type) return item.getType(type);
+        }
+      } catch {
+        // Fall back to native OS clipboard image reader (e.g. WebKitGTK on Linux)
+      }
+    }
+    try {
+      const b64 = await api.desktopClipboardReadImage();
+      if (typeof b64 === "string" && b64.length > 0) {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return new Blob([bytes], { type: "image/png" });
+      }
+    } catch {
+      // No native image available
     }
     return undefined;
   }
@@ -952,7 +1000,7 @@
         cursorStyle: settings.cursorStyle,
         cursorBlink: settings.cursorBlink,
         screenReaderMode: settings.screenReaderMode,
-        macOptionIsMeta: settings.macOptionIsMeta,
+        macOptionIsMeta: settings.macOptionIsMeta && settings.macOptionSide === "both",
         theme: xtermTheme(),
         // Search decorations (match highlight and counter) use the proposed API
         allowProposedApi: true,
@@ -981,7 +1029,17 @@
         }));
       }
       const mac = isMac();
+      // xterm tek bir Meta anahtarı sunuyor. Tuşu işlemeden önce basılan Option tarafını uygula.
+      let optionSide: "left" | "right" | null = null;
       t.attachCustomKeyEventHandler((e) => {
+        if (mac && (e.type === "keydown" || e.type === "keyup")) {
+          if (!e.altKey) optionSide = null;
+          else if (e.code === "AltLeft" || e.code === "AltRight") {
+            const left = e.code === "AltLeft";
+            optionSide = (e.type === "keydown") === left ? "left" : "right";
+          }
+          t.options.macOptionIsMeta = settings.macOptionIsMeta && (settings.macOptionSide === "both" || settings.macOptionSide === optionSide);
+        }
         if (e.type === "keydown" && (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey && !e.ctrlKey && !e.altKey))) {
           e.preventDefault();
           menuAtHost();
@@ -1004,7 +1062,7 @@
           e.preventDefault();
           return false;
         }
-        const macCmd = mac && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+        const macCmd = mac && e.metaKey && !e.ctrlKey && !e.altKey;
         const ctrlShift = e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey;
         if (!macCmd && !ctrlShift) return true;
         if (e.code === "KeyC") {
@@ -1273,11 +1331,12 @@
           ackGen = () => g;
         },
       });
-      // Ctrl+wheel changes the font size (before xterm scrolling and page zoom)
+      // Ctrl+wheel (Cmd+wheel on macOS) changes the font size (before xterm scrolling and page zoom)
       host.addEventListener(
         "wheel",
         (e) => {
-          if (!e.ctrlKey || !e.deltaY) return;
+          const mod = isMac() ? e.metaKey || e.ctrlKey : e.ctrlKey;
+          if (!mod || !e.deltaY) return;
           e.preventDefault();
           e.stopPropagation();
           zoomFont(e.deltaY < 0 ? 1 : -1);
@@ -1765,7 +1824,12 @@
     const t = term;
     const active = webglEligible;
     if (!t) return;
-    if (app.vault !== "unlocked") return dropWebgl();
+    if (app.vault !== "unlocked" || !settings.terminalWebgl) {
+      const hadWebgl = !!webgl;
+      dropWebgl();
+      if (hadWebgl && !disposed) t.refresh(0, t.rows - 1);
+      return;
+    }
     if (active && !webgl && !webglFailed) {
       for (const p of webglPanes) {
         if (webglPanes.size < MAX_WEBGL) break;
@@ -1824,7 +1888,7 @@
     cur.options.cursorStyle = cursorStyle;
     cur.options.cursorBlink = cursorBlink;
     cur.options.screenReaderMode = screenReaderMode;
-    cur.options.macOptionIsMeta = macOptionIsMeta;
+    cur.options.macOptionIsMeta = macOptionIsMeta && settings.macOptionSide === "both";
     cur.options.theme = xtermTheme();
     if (untrack(() => app.activeId === tab.id)) refit();
   });

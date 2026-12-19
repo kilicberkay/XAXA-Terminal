@@ -62,7 +62,7 @@
   import { linkWindows } from "./lib/tabWindows.svelte";
   import { parseRdpMonitorParams, tabWindow } from "./lib/windowRole";
   import { isRtl, t } from "./lib/i18n.svelte";
-  import { comboOf, isMac, settings, shortcut, SHORTCUT_IDS, zoomFont, type ShortcutId } from "./lib/settings.svelte";
+  import { comboOf, isMac, onWindows, platformState, settings, settingsSave, shortcut, SHORTCUT_IDS, zoomFont, type ShortcutId } from "./lib/settings.svelte";
   import { errorText, toast } from "./lib/toast.svelte";
   import { closeDrawer, drawer, openDrawer, toggleDrawer } from "./lib/drawer.svelte";
   import { transfers } from "./lib/transfers.svelte";
@@ -290,25 +290,54 @@
     };
   });
 
+  let lastSaveError = "";
   $effect(() => {
-    if (rdpMonitorParams) return;
+    const status = settingsSave.status;
+    if (status === "saved") lastSaveError = "";
+    if ((status === "error" || status === "corrupt") && status !== lastSaveError) {
+      lastSaveError = status;
+      untrack(() => toast(t(`settings.save.${status}`), "error"));
+    }
+  });
+
+  $effect(() => {
+    // Her pencere kendi Tauri korumasını günceller, RDP yan ekranları da buna dahildir.
+    if (!onWindows() && !isMac()) return;
     const on = settings.contentProtection;
     api.setContentProtection(on).catch((e) => {
       if (on) toast(t("app.contentProtectionFailed", { error: errorText(e) }), "error");
     });
   });
 
+  let wasSettingsOpen = false;
+  let trayRecheck = $state(0);
   $effect(() => {
-    if (rdpMonitorParams || tabWindow) return; // tray and startup settings belong to the main window
-    const enabled = settings.closeToTray;
-    api.setCloseToTray(enabled, t("settings.trayShow"), t("settings.trayQuit")).catch((e) => {
-      if (enabled) toast(t("settings.trayFailed", { error: errorText(e) }), "error");
-    });
+    const open = app.settingsOpen;
+    if (open && !wasSettingsOpen) untrack(() => { trayRecheck += 1; });
+    wasSettingsOpen = open;
   });
 
   $effect(() => {
-    // Without the tray icon a window that starts hidden could not be opened
-    if (!rdpMonitorParams && !tabWindow) api.setStartMinimized(settings.startMinimized && settings.closeToTray).catch(() => {});
+    if (rdpMonitorParams || tabWindow) return; // tray and startup settings belong to the main window
+    // Linux paneli uygulamadan sonra açılabilir. Ayarlar açılırken desteği yeniden denetle.
+    void trayRecheck;
+    const enabled = settings.closeToTray;
+    const minimized = enabled && settings.startMinimized;
+    let stale = false;
+    api.setCloseToTray(enabled, t("settings.trayShow"), t("settings.trayQuit")).catch((e) => {
+      if (!stale) toast(t("settings.trayFailed", { error: errorText(e) }), "error");
+      return false;
+    }).then(async (available) => {
+      if (stale) return;
+      platformState.trayAvailable = available;
+      try {
+        await api.setStartMinimized(available && minimized);
+        if (!stale) platformState.startMinimizedError = false;
+      } catch {
+        if (!stale) platformState.startMinimizedError = true;
+      }
+    });
+    return () => { stale = true; };
   });
 
   // Larger than background timer throttling (WebViews may delay hidden-window timers to once a minute)
@@ -338,18 +367,16 @@
     const inTerminal = e.target instanceof Element && !!e.target.closest(".xterm");
     const tab = activeTab();
 
-    // F5 (page reload) is blocked outside the terminal
-    if (!inTerminal && (e.code === "F5" || e.key === "F5")) {
-      e.preventDefault();
-      return;
-    }
+    // Sayfa yenilemeyi engelle, ancak atanmış Ctrl+F5 gibi kısayolları işlemeye devam et.
+    if (!inTerminal && (e.code === "F5" || e.key === "F5")) e.preventDefault();
 
     // Ctrl+Alt+Arrow: focus between split panes; Ctrl+Alt+1..9: tab (in the terminal Ctrl+1..9 are control characters)
-    if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey) {
+    const macCommand = isMac() && e.metaKey && !e.ctrlKey;
+    if (e.altKey && !e.shiftKey && ((e.ctrlKey && !e.metaKey) || macCommand)) {
       const vertical = e.key === "ArrowUp" || e.key === "ArrowDown";
       const arrow = vertical || e.key === "ArrowLeft" || e.key === "ArrowRight";
       // If e.key is not a digit, a character is typed with AltGr (e.g. AltGr+7 = "{" on Turkish Q): left to the terminal
-      const digit = /^Digit[1-9]$/.test(e.code) && e.key === e.code.slice(5) && !e.getModifierState?.("AltGraph");
+      const digit = /^Digit[1-9]$/.test(e.code) && (macCommand || (e.key === e.code.slice(5) && !e.getModifierState?.("AltGraph")));
       if (arrow || digit) {
         if (document.querySelector('dialog[open], [role="alertdialog"][aria-modal="true"]')) return;
         // In RTL the grid columns run right to left

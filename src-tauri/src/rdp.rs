@@ -3483,23 +3483,41 @@ fn powershell_clipboard_text(stdout: &[u8]) -> Result<String, String> {
 pub(crate) fn os_clipboard_read() -> Result<String, String> {
     #[cfg(target_os = "linux")]
     {
+        let mut any_helper = false;
+        let mut try_read = |cmd: &str, args: &[&str]| -> Option<String> {
+            match run_helper_cmd_checked(cmd, args) {
+                HelperCmd::Output(text) => {
+                    any_helper = true;
+                    Some(text)
+                }
+                HelperCmd::Failed => {
+                    any_helper = true;
+                    None
+                }
+                HelperCmd::NotFound => None,
+            }
+        };
         let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
         if has_wayland
-            && let Some(text) = run_helper_cmd(
+            && let Some(text) = try_read(
                 "wl-paste",
                 &["--no-newline", "--type", "text/plain;charset=utf-8"],
             )
-            .or_else(|| run_helper_cmd("wl-paste", &["--no-newline", "--type", "text/plain"]))
-            .or_else(|| run_helper_cmd("wl-paste", &["--no-newline", "--type", "UTF8_STRING"]))
+            .or_else(|| try_read("wl-paste", &["--no-newline", "--type", "text/plain"]))
+            .or_else(|| try_read("wl-paste", &["--no-newline", "--type", "UTF8_STRING"]))
         {
             return Ok(text);
         }
-        if let Some(text) = run_helper_cmd("xclip", &["-selection", "clipboard", "-o"])
-            .or_else(|| run_helper_cmd("xsel", &["--clipboard", "--output"]))
+        if let Some(text) = try_read("xclip", &["-selection", "clipboard", "-o"])
+            .or_else(|| try_read("xsel", &["--clipboard", "--output"]))
         {
             return Ok(text);
         }
-        Ok(String::new())
+        if any_helper {
+            Ok(String::new())
+        } else {
+            Err("clipboard helper not available".into())
+        }
     }
     #[cfg(target_os = "macos")]
     {
@@ -3656,21 +3674,33 @@ fn os_clipboard_types() -> Option<String> {
     }
 }
 
-/// Runs a clipboard helper and returns its output; None when it fails or is still running after 3 s (a
-/// clipboard owner that does not answer would otherwise hang it, and a blocking thread with it, on every
-/// paste or Ctrl press). Then it is killed.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn run_helper_cmd(cmd: &str, args: &[&str]) -> Option<String> {
+enum HelperCmd {
+    Output(String),
+    Failed,
+    NotFound,
+}
+
+/// Runs a clipboard helper and distinguishes missing binaries from non-zero exits or 3 s timeouts
+/// (a clipboard owner that does not answer would otherwise hang a blocking thread on every paste).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn run_helper_cmd_checked(cmd: &str, args: &[&str]) -> HelperCmd {
     use std::io::Read as _;
     use std::process::Stdio;
-    let mut child = std::process::Command::new(cmd)
+    let mut child = match std::process::Command::new(cmd)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .ok()?;
-    let mut stdout = child.stdout.take()?;
+    {
+        Ok(c) => c,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return HelperCmd::NotFound,
+        Err(_) => return HelperCmd::Failed,
+    };
+    let Some(mut stdout) = child.stdout.take() else {
+        return HelperCmd::Failed;
+    };
     // Read while waiting: clipboard text can exceed the pipe buffer, and a full pipe blocks the helper.
     let reader = std::thread::spawn(move || {
         let mut out = Vec::new();
@@ -3686,14 +3716,26 @@ fn run_helper_cmd(cmd: &str, args: &[&str]) -> Option<String> {
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                return HelperCmd::Failed;
             }
         }
     };
-    let out = reader.join().ok()??;
-    status
-        .success()
-        .then(|| String::from_utf8_lossy(&out).into_owned())
+    let Ok(Some(out)) = reader.join() else {
+        return HelperCmd::Failed;
+    };
+    if status.success() {
+        HelperCmd::Output(String::from_utf8_lossy(&out).into_owned())
+    } else {
+        HelperCmd::Failed
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn run_helper_cmd(cmd: &str, args: &[&str]) -> Option<String> {
+    match run_helper_cmd_checked(cmd, args) {
+        HelperCmd::Output(s) => Some(s),
+        HelperCmd::Failed | HelperCmd::NotFound => None,
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -4289,6 +4331,84 @@ pub(crate) fn os_clipboard_write_png(bytes: &[u8]) -> Result<(), String> {
         let _ = bytes;
         Err("use browser clipboard".into())
     }
+}
+
+#[cfg(target_os = "linux")]
+fn run_helper_cmd_bytes(cmd: &str, args: &[&str], max_bytes: usize) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    use std::process::Stdio;
+    let mut child = std::process::Command::new(cmd)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        stdout
+            .take((max_bytes + 1) as u64)
+            .read_to_end(&mut out)
+            .ok()
+            .filter(|_| out.len() <= max_bytes)
+            .map(|_| out)
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    let out = reader.join().ok()??;
+    status.success().then_some(out)
+}
+
+pub(crate) fn os_clipboard_read_image() -> Result<Option<String>, String> {
+    #[cfg(target_os = "linux")]
+    {
+        use base64::Engine as _;
+        const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
+        const PNG_SIG: &[u8] = b"\x89PNG\r\n\x1a\n";
+        let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        let bytes = if has_wayland {
+            run_helper_cmd_bytes("wl-paste", &["--type", "image/png"], MAX_IMAGE_BYTES)
+        } else {
+            None
+        }
+        .or_else(|| {
+            run_helper_cmd_bytes(
+                "xclip",
+                &["-selection", "clipboard", "-t", "image/png", "-o"],
+                MAX_IMAGE_BYTES,
+            )
+        });
+        match bytes {
+            Some(b) if b.starts_with(PNG_SIG) => {
+                Ok(Some(base64::engine::general_purpose::STANDARD.encode(&b)))
+            }
+            _ => Ok(None),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+pub async fn desktop_clipboard_read_image() -> CmdResult<Option<String>> {
+    tokio::task::spawn_blocking(os_clipboard_read_image)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

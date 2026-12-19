@@ -68,9 +68,11 @@ const DEFAULTS = {
   notifyDisconnect: true,
   confirmCloseTab: false,
   macOptionIsMeta: false,
+  macOptionSide: "both",
   lineHeight: 1.2,
   unicodeGraphemes: false,
   terminalImages: false,
+  terminalWebgl: true,
   screenReaderMode: false,
   bellStyle: "none",
   keywordHighlight: false,
@@ -158,9 +160,11 @@ describe("loading", () => {
       notifyDisconnect: false,
       confirmCloseTab: true,
       macOptionIsMeta: true,
+      macOptionSide: "left",
       lineHeight: 1.5,
       unicodeGraphemes: true,
       terminalImages: true,
+      terminalWebgl: false,
       screenReaderMode: true,
       bellStyle: "visual",
       keywordHighlight: true,
@@ -185,6 +189,32 @@ describe("loading", () => {
     expect((await load({ notifyBell: true })).settings.bellFlash).toBe(true);
     expect((await load({ notifyBell: false })).settings.bellFlash).toBe(false);
     expect((await load({ notifyBell: true, bellFlash: false })).settings.bellFlash).toBe(false);
+  });
+
+  it("DEFAULTS.ctrlCopyPaste uses onWindows() (platform as well as userAgent)", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    try {
+      const m = await load();
+      expect(m.settings.ctrlCopyPaste).toBe(true);
+      expect(m.defaultSettings().ctrlCopyPaste).toBe(true);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it("SETTINGS_SCHEMA_VERSION and migrateRawSettings centralize legacy migrations", async () => {
+    const m = await load();
+    expect(m.SETTINGS_SCHEMA_VERSION).toBe(1);
+    expect(m.migrateRawSettings({ overwritePolicy: "newer" })).toMatchObject({
+      overwriteDownload: "newer",
+      overwriteUpload: "newer",
+    });
+    expect(m.migrateRawSettings({ overwritePolicy: "skip", overwriteUpload: "size" })).toMatchObject({
+      overwriteDownload: "skip",
+      overwriteUpload: "size",
+    });
+    expect(m.migrateRawSettings({ notifyBell: true })).toMatchObject({ bellFlash: true });
+    expect(m.migrateRawSettings({ notifyBell: true, bellFlash: false })).toMatchObject({ bellFlash: false });
   });
 
   it("unknown keys are dropped and not written back to disk", async () => {
@@ -318,9 +348,10 @@ describe("helpers", () => {
     expect(clamp(undefined, 1, 10, 3)).toBe(3);
   });
 
-  it("x11Display: trimmed, limited to 255 characters, non-strings become empty", async () => {
+  it("X11 ayarı geçerli adresi korur, geçersiz kaydı boş değere döndürür", async () => {
     expect((await load({ x11Display: "  192.0.2.10:0.0 " })).settings.x11Display).toBe("192.0.2.10:0.0");
-    expect((await load({ x11Display: "a".repeat(300) })).settings.x11Display).toHaveLength(255);
+    expect((await load({ x11Display: "a".repeat(300) })).settings.x11Display).toBe("");
+    expect((await load({ x11Display: "/tmp/launchd-x/org.xquartz:0" })).settings.x11Display).toBe("/tmp/launchd-x/org.xquartz:0");
     expect((await load({ x11Display: 5 })).settings.x11Display).toBe("");
   });
 
@@ -330,6 +361,26 @@ describe("helpers", () => {
       expect(validX11Display(ok), ok).toBe(true);
     for (const bad of ["0", "localhost", ":", ":a", ":0.", ":0.x", "host:-1", ":59536", "a b:0", "a,b:0", "a#b:0", "a@b:0", "a/b:0", "a\\b:0", "[::1:0", "a!b:0", "a*b:0"])
       expect(validX11Display(bad), bad).toBe(false);
+  });
+
+  it("Windows X11 ayarında Unix soketlerini ve taşan ekran numaralarını reddeder", async () => {
+    const { validX11Display } = await load();
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    try {
+      expect(validX11Display("/tmp/x:0")).toBe(false);
+      expect(validX11Display("localhost:0.4294967296")).toBe(false);
+      expect(validX11Display("[a@b]:0")).toBe(false);
+      expect(validX11Display(":0.0")).toBe(true);
+      const { parseSettings, previewVaultSettings } = await import("./settings.svelte");
+      expect(parseSettings({ x11Display: "/tmp/x:0" }).x11Display).toBe("");
+      expect(parseSettings({ x11Display: "localhost:0.0" }).x11Display).toBe("localhost:0.0");
+      // Windows, başka platformdaki geçerli soket adresinin yerel olmayan tercihlerle taşınmasını engellemez.
+      expect(previewVaultSettings({ x11Display: "/tmp/x:0", theme: "dark" })?.changes).toEqual([
+        { key: "theme", before: "system", after: "dark", sensitive: false },
+      ]);
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   it("cleanEditor: trims, limits, empties non-strings", async () => {
@@ -353,6 +404,143 @@ describe("helpers", () => {
 });
 
 describe("persistence", () => {
+  it("eşzamanlı pencere yazıları kilit altında birleştirilir ve eski önizleme reddedilir", async () => {
+    const m = await load(DEFAULTS);
+    flushSync();
+    let release!: () => void;
+    let queue = new Promise<void>((resolve) => { release = resolve; });
+    const request = vi.fn((_name: string, options: LockOptions | (() => boolean), action?: () => boolean) => {
+      const result = queue.then(typeof options === "function" ? options : action!);
+      queue = result.then(() => {});
+      return result;
+    });
+    Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+    try {
+      m.settings.fontSize = 21;
+      flushSync();
+      expect(m.settingsSave.status).toBe("saving");
+      const anotherWindow = JSON.parse(localStorage.getItem(KEY)!);
+      anotherWindow.theme = "dark";
+      localStorage.setItem(KEY, JSON.stringify(anotherWindow));
+      release();
+      await m.flushSettingsSave();
+      expect(request).toHaveBeenCalledWith(KEY, expect.any(Function));
+      expect(m.settings.theme).toBe("dark");
+      expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ fontSize: 21, theme: "dark" });
+      const preview = m.previewSettingsImport(JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings: { fontSize: 19 } }))!;
+      const latest = JSON.parse(localStorage.getItem(KEY)!);
+      latest.theme = "light";
+      localStorage.setItem(KEY, JSON.stringify(latest));
+      expect(await preview.apply()).toBe(false);
+      expect(m.settings.fontSize).toBe(21);
+      expect(m.settings.theme).toBe("light");
+    } finally {
+      Reflect.deleteProperty(navigator, "locks");
+    }
+  });
+
+  it("sıfırlama yazılamıyorsa bellekteki ayarı da korur", async () => {
+    const m = await load({ ...DEFAULTS, theme: "light" });
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
+    try {
+      expect(m.resetSettings("theme")).toBe(false);
+      expect(m.settings.theme).toBe("light");
+      expect(m.settingsSave.status).toBe("error");
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it("bozuk kaydı açık kurtarma isteğine kadar korur, kurtarmadan önce yedekler", async () => {
+    const m = await load("{bad", true);
+    m.settings.theme = "light";
+    flushSync();
+    expect(m.settingsSave.status).toBe("corrupt");
+    expect(localStorage.getItem(KEY)).toBe("{bad");
+    expect(m.retrySettingsSave()).toBe(true);
+    expect(Object.values(localStorage)).toContain("{bad");
+    expect(m.settingsSave.status).toBe("saved");
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ theme: "light" });
+  });
+
+  it("bozuk yedek yazımı hata verirse bir sonraki retrySettingsSave tek seferde kurtarır", async () => {
+    const m = await load("{bad", true);
+    expect(m.settingsSave.status).toBe("corrupt");
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
+    try {
+      expect(m.retrySettingsSave()).toBe(false);
+      expect(m.settingsSave.status).toBe("error");
+    } finally {
+      write.mockRestore();
+    }
+    expect(m.retrySettingsSave()).toBe(true);
+    expect(m.settingsSave.status).toBe("saved");
+    expect(localStorage.getItem(KEY + ".corrupt")).toBe("{bad");
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual(DEFAULTS);
+  });
+
+  it("resetSettings bozuk kaydı yedekleyip varsayılanları yazar ve zoom offset'i sıfırlar", async () => {
+    const m = await load("{corrupt", true);
+    expect(m.settingsSave.status).toBe("corrupt");
+    m.zoomFont(3);
+    expect(m.zoom.offset).toBe(3);
+    expect(m.resetSettings()).toBe(true);
+    expect(m.settingsSave.status).toBe("saved");
+    expect(m.zoom.offset).toBe(0);
+    expect(localStorage.getItem(KEY + ".corrupt")).toBe("{corrupt");
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual(DEFAULTS);
+  });
+
+  it("resetSettings ve applySettings başka pencerenin ilgisiz değişikliği üzerine rebase eder", async () => {
+    const m = await load({ ...DEFAULTS, theme: "dark", fontSize: 18 });
+    localStorage.setItem(KEY, JSON.stringify({ ...DEFAULTS, theme: "dark", fontSize: 18, cursorStyle: "bar" }));
+    expect(m.resetSettings("theme")).toBe(true);
+    expect(m.settings).toMatchObject({ theme: "system", cursorStyle: "bar", fontSize: 18 });
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ theme: "system", cursorStyle: "bar", fontSize: 18 });
+
+    localStorage.setItem(KEY, JSON.stringify({ ...DEFAULTS, theme: "system", cursorStyle: "bar", fontSize: 18, scrollback: 25000 }));
+    expect(m.applySettings({ fontSize: 15 })).toBe(true);
+    expect(m.settings).toMatchObject({ fontSize: 15, scrollback: 25000, cursorStyle: "bar" });
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ fontSize: 15, scrollback: 25000, cursorStyle: "bar" });
+  });
+
+  it("kayıt hatasında önceki veriyi korur ve yeniden denemede son değişiklikleri kaydeder", async () => {
+    const m = await load({ ...DEFAULTS, theme: "dark" });
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
+    try {
+      m.settings.cursorStyle = "bar";
+      flushSync();
+      expect(m.settingsSave.status).toBe("error");
+      expect(JSON.parse(localStorage.getItem(KEY)!).cursorStyle).toBe("block");
+    } finally {
+      write.mockRestore();
+    }
+    expect(m.retrySettingsSave()).toBe(true);
+    expect(m.settingsSave.status).toBe("saved");
+    expect((await load(localStorage.getItem(KEY)!, true)).settings.cursorStyle).toBe("bar");
+  });
+
+  it("değişmemiş tam kayıt açılırken tekrar yazılmaz", async () => {
+    const write = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      await load(DEFAULTS);
+      flushSync();
+      expect(write).toHaveBeenCalledTimes(1);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it("tek alan ve kategori sıfırlaması yalnız seçilen alanları değiştirir", async () => {
+    const m = await load({ theme: "dark", fontSize: 25, cursorStyle: "bar", scrollback: 5000 });
+    m.resetSettings("theme");
+    expect(m.modifiedSettings(["theme", "fontSize"])).toEqual(["fontSize"]);
+    m.resetSettings(["fontSize", "cursorStyle"]);
+    expect(m.modifiedSettings()).toEqual(["scrollback"]);
+    m.defaultSettings().highlightRules.length = 0;
+    expect(m.defaultSettings().highlightRules).toEqual(DEFAULT_HIGHLIGHT_RULES);
+  });
+
   it("a change is written to localStorage", async () => {
     const m = await load();
     m.settings.fontSize = 20;
@@ -388,6 +576,23 @@ describe("persistence", () => {
 });
 
 describe("other windows", () => {
+  it("önizleme sonrası henüz bildirilmeyen pencere değişikliği varsa içe aktarmayı durdurur", async () => {
+    const m = await load(DEFAULTS);
+    const preview = m.previewVaultSettings({ theme: "dark" });
+    localStorage.setItem(KEY, JSON.stringify({ ...DEFAULTS, theme: "light" }));
+    expect(preview?.apply(true)).toBe(false);
+    expect(m.settings.theme).toBe("light");
+    expect(JSON.parse(localStorage.getItem(KEY)!).theme).toBe("light");
+  });
+  it("depolama olayı gelmeden yapılan yerel değişiklik uzak alanı ezmez", async () => {
+    const m = await load(DEFAULTS);
+    localStorage.setItem(KEY, JSON.stringify({ ...DEFAULTS, theme: "dark" }));
+    m.settings.fontSize = 22;
+    flushSync();
+    expect(m.settings).toMatchObject({ theme: "dark", fontSize: 22 });
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ theme: "dark", fontSize: 22 });
+  });
+
   it("a change applied from another window (storage event) is marked remote for History", async () => {
     const m = await load();
     expect(m.settingsSource.remote).toBe(false);
@@ -422,21 +627,25 @@ describe("overwrite rule migration", () => {
   it("an older export's single rule replaces both current rules; a newer export keeps its own", async () => {
     const m = await load({ overwriteDownload: "rename", overwriteUpload: "skip" });
     const file = (settings: object) => JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings });
-    expect(m.importSettings(file({ overwritePolicy: "overwrite" }))).toBe(true);
+    const preview = m.previewSettingsImport(file({ overwritePolicy: "overwrite" }))!;
+    expect(preview.sensitive).toBe(true);
+    expect(preview.apply()).toBe(false);
+    expect([m.settings.overwriteDownload, m.settings.overwriteUpload]).toEqual(["rename", "skip"]);
+    expect(preview.apply(true)).toBe(true);
     expect([m.settings.overwriteDownload, m.settings.overwriteUpload]).toEqual(["overwrite", "overwrite"]);
-    expect(m.importSettings(file({ overwritePolicy: "skip", overwriteDownload: "newer" }))).toBe(true);
+    expect(m.previewSettingsImport(file({ overwritePolicy: "skip", overwriteDownload: "newer" }))?.apply(true)).toBe(true);
     expect([m.settings.overwriteDownload, m.settings.overwriteUpload]).toEqual(["newer", "skip"]);
     m.settings.overwriteUpload = "sizeOrNewer";
     const exported = m.exportSettings();
     expect(JSON.parse(exported).settings).not.toHaveProperty("overwritePolicy");
     m.settings.overwriteUpload = "ask";
-    expect(m.importSettings(exported)).toBe(true);
+    expect(m.previewSettingsImport(exported)?.apply(true)).toBe(true);
     expect(m.settings.overwriteUpload).toBe("sizeOrNewer");
   });
 });
 
 describe("export, import and reset", () => {
-  it("an export imports back; missing values keep the current setting, invalid ones get the default", async () => {
+  it("an export imports back; missing values stay unchanged, numbers are clamped", async () => {
     const m = await load({ fontSize: 20, theme: "dark" });
     const file = m.exportSettings();
     m.settings.fontSize = 14;
@@ -451,6 +660,14 @@ describe("export, import and reset", () => {
   });
 
   it.each([
+    ["array", JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings: [] })],
+    ["empty", JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings: {} })],
+    ["missing version", JSON.stringify({ format: "xaxa-terminal-settings", settings: { fontSize: 20 } })],
+    ["unsupported version", JSON.stringify({ format: "xaxa-terminal-settings", version: 99, settings: { fontSize: 20 } })],
+    ["wrong type", JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings: { fontSize: 20, cursorBlink: 1 } })],
+    ["unknown field", JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings: { foo: "x" } })],
+    ["malformed rule", JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings: { highlightRules: [{}] } })],
+    ["oversized", " ".repeat(256 << 10) + JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings: { fontSize: 20 } })],
     ["not JSON", "{oops"],
     ["null", "null"],
     ["another format", JSON.stringify({ format: "other", settings: { fontSize: 20 } })],
@@ -500,11 +717,11 @@ describe("export, import and reset", () => {
     expect(m.settings).toMatchObject({ ...local, fontSize: 20 });
     // A shorter auto-lock and screen protection on are stricter: taken
     m.settings.contentProtection = false;
-    expect(m.importSettings(file({ contentProtection: true, autoLockMinutes: 5 }))).toBe(true);
+    expect(m.previewSettingsImport(file({ contentProtection: true, autoLockMinutes: 5 }))?.apply(true)).toBe(true);
     expect(m.settings).toMatchObject({ contentProtection: true, autoLockMinutes: 5 });
     // Never (0) locally: any lock time is stricter
     Object.assign(m.settings, { autoLockMinutes: 0, desktopIdleTimeoutMin: 0, confirmMultilinePaste: false });
-    expect(m.importSettings(file({ autoLockMinutes: 30, desktopIdleTimeoutMin: 30, confirmMultilinePaste: true }))).toBe(true);
+    expect(m.previewSettingsImport(file({ autoLockMinutes: 30, desktopIdleTimeoutMin: 30, confirmMultilinePaste: true }))?.apply(true)).toBe(true);
     expect(m.settings).toMatchObject({ autoLockMinutes: 30, desktopIdleTimeoutMin: 30, confirmMultilinePaste: true });
     // Restoring a change from History is not an import: everything applies
     m.applySettings({ externalEditor: "vim", autoLockMinutes: 0, contentProtection: false });
@@ -516,20 +733,50 @@ describe("export, import and reset", () => {
     const file = m.exportSettings();
     expect(JSON.parse(file).settings.remoteOpenWith).toBe("external");
     m.settings.remoteOpenWith = "internal";
-    expect(m.importSettings(file)).toBe(true);
+    expect(m.importSettings(file)).toBe(false);
+    expect(m.previewSettingsImport(file)?.apply(true)).toBe(true);
     expect(m.settings.remoteOpenWith).toBe("external");
     const other = (v: unknown) => JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings: { remoteOpenWith: v } });
-    expect(m.importSettings(other("ask"))).toBe(true);
+    expect(m.previewSettingsImport(other("ask"))?.apply(true)).toBe(true);
     expect(m.settings.remoteOpenWith).toBe("ask");
-    // Invalid in a file: the default
-    expect(m.importSettings(other("launch"))).toBe(true);
-    expect(m.settings.remoteOpenWith).toBe("internal");
+    expect(m.importSettings(other("launch"))).toBe(false);
+    expect(m.settings.remoteOpenWith).toBe("ask");
     // Missing in a file: the current value stays
     m.settings.remoteOpenWith = "external";
     expect(m.importSettings(JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings: { fontSize: 15 } }))).toBe(true);
     expect(m.settings.remoteOpenWith).toBe("external");
     m.resetSettings();
     expect(m.settings.remoteOpenWith).toBe("internal");
+  });
+
+  it("iki aktarım yolu da yerel alanları korur ve eski önizleme kaydedilmez", async () => {
+    const local = { defaultShell: "local-shell", externalEditor: "local-editor", autoLogDir: "/local-log", desktopCaptureDir: "/local-capture", x11Display: ":1" };
+    const m = await load(local);
+    const file = JSON.parse(m.exportSettings()).settings;
+    for (const key of [...Object.keys(local), "keywordHighlight", "highlightRules"]) expect(file).not.toHaveProperty(key);
+    expect(m.portableSettings().highlightRules).toEqual(DEFAULT_HIGHLIGHT_RULES);
+    const incoming = { copyOnSelect: true, rightClickPaste: true, autoDownloadUpdates: true, confirmTransfer: false, fontSize: 20 };
+    const text = JSON.stringify({ format: "xaxa-terminal-settings", version: 1, settings: incoming });
+    for (const preview of [m.previewVaultSettings(incoming), m.previewSettingsImport(text)]) {
+      expect(preview?.changes.map((c) => c.key)).toEqual(["fontSize"]);
+    }
+    const preview = m.previewVaultSettings(incoming)!;
+    m.settings.fontSize = 21;
+    expect(preview.apply(true)).toBe(false);
+    expect(m.settings.fontSize).toBe(21);
+  });
+
+  it("kayıt başarısız olursa önizleme bellekteki ayarları değiştirmez", async () => {
+    const m = await load({ fontSize: 18 });
+    const preview = m.previewVaultSettings({ fontSize: 22 })!;
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
+    try {
+      expect(preview.apply()).toBe(false);
+      expect(m.settings.fontSize).toBe(18);
+      expect(m.settingsSource.imported).toBe(false);
+    } finally {
+      write.mockRestore();
+    }
   });
 
   it("reset restores every default", async () => {
@@ -667,6 +914,62 @@ describe("shortcuts", () => {
     expect(comboOf(ev({ code: "NumpadMultiply", key: "*", ctrlKey: true }))).toBe("Ctrl+*");
   });
 
+  it("kısayollar gerçek tuşlarla sınırlıdır, yinelenen ve yerel pano kısayolları reddedilir", async () => {
+    const m = await load({
+      ctrlCopyPaste: true,
+      shortcuts: {
+        newTab: "Ctrl+F5", closeTab: "Ctrl+F5", palette: "Ctrl+V",
+        lock: "Ctrl+UnrealKey", splitPane: "Ctrl+\u0001", toggleRecording: "Alt+;",
+      },
+    });
+    expect(m.shortcut("newTab")).toBe("Ctrl+F5");
+    expect(m.shortcut("closeTab")).toBe(m.SHORTCUTS.closeTab);
+    expect(m.shortcut("palette")).toBe(m.SHORTCUTS.palette);
+    expect(m.shortcut("lock")).toBe(m.SHORTCUTS.lock);
+    expect(m.shortcut("splitPane")).toBe(m.SHORTCUTS.splitPane);
+    expect(m.shortcut("toggleRecording")).toBe("Alt+;");
+    expect(m.previewVaultSettings({ shortcuts: { newTab: "Ctrl+F5", closeTab: "Ctrl+F5" } })).toBeNull();
+    // Cross-platform valid shortcut (Ctrl+V from Linux with ctrlCopyPaste: false) is stripped rather than rejecting the export
+    const crossOs = m.previewVaultSettings({ shortcuts: { newTab: "Ctrl+V" }, ctrlCopyPaste: false, theme: "dark" });
+    expect(crossOs).not.toBeNull();
+    expect(crossOs?.changes).toContainEqual({ key: "theme", before: "system", after: "dark", sensitive: false });
+    expect(crossOs?.changes.find((c) => c.key === "shortcuts")?.after).toEqual({});
+    expect(m.previewVaultSettings({ shortcuts: { newTab: "Ctrl+K" } })).toBeNull();
+    expect(m.previewVaultSettings({ shortcuts: { newTab: "Ctrl+Imaginary" } })).toBeNull();
+    expect(m.previewVaultSettings({ shortcuts: { newTab: "Ctrl+F6" } })?.sensitive).toBe(true);
+  });
+
+  it("previewVaultSettings trims string fields and allows cross-platform shortcuts stripped on macOS", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    try {
+      const m = await load();
+      const preview = m.previewVaultSettings({
+        x11Display: "  :0.0  ",
+        fontFamily: "  JetBrains Mono  ",
+        externalEditor: "  vim  ",
+        shortcuts: { newTab: "Ctrl+F", closeTab: "Ctrl+C", splitPane: "Ctrl+Shift+N" },
+        theme: "dark",
+      });
+      expect(preview).not.toBeNull();
+      expect(preview?.apply(true)).toBe(true);
+      expect(m.settings.fontFamily).toBe("JetBrains Mono");
+      expect(m.settings.theme).toBe("dark");
+      expect(m.settings.shortcuts).toEqual({ splitPane: "Ctrl+Shift+N" });
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it("mutating nested settings in place after resetSettings still persists to localStorage", async () => {
+    const m = await load({ shortcuts: { lock: "Ctrl+Shift+F12" } });
+    expect(await m.resetSettings(["shortcuts"])).toBe(true);
+    expect(m.settings.shortcuts).toEqual({});
+    m.settings.shortcuts.lock = "Ctrl+Shift+F11";
+    flushSync();
+    await m.flushSettingsSave();
+    expect(JSON.parse(localStorage.getItem(KEY)!).shortcuts).toEqual({ lock: "Ctrl+Shift+F11" });
+  });
+
   it("shortcut returns the custom assignment, else the default; zoomFont stays within limits", async () => {
     const m = await load({ shortcuts: { lock: "Ctrl+Shift+F12" }, fontSize: 36 });
     expect(m.shortcut("lock")).toBe("Ctrl+Shift+F12");
@@ -719,6 +1022,9 @@ describe("shortcuts", () => {
       expect(m.keyLabel("Ctrl+Shift+T")).toBe("⌘⇧T");
       expect(m.keyLabel("Ctrl+Alt+K")).toBe("⌘⌥K");
       expect(m.keyLabel("Alt+K")).toBe("⌥K");
+      expect(m.keyLabel("Ctrl+Tab")).toBe("⌃Tab");
+      expect(m.keyLabel("Ctrl+Shift+Tab")).toBe("⌃⇧Tab");
+      expect(m.isFixedShortcut("Ctrl+V")).toBe(true);
     } finally {
       platform.mockRestore();
     }

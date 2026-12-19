@@ -8,10 +8,11 @@ import type { FileVersionMeta } from "../lib/api";
 import { app } from "../lib/app.svelte";
 import { canRestore, history } from "../lib/history.svelte";
 import { loadLocale } from "../lib/i18n.svelte";
-import { settings, TERMINAL_SCHEMES, type Settings } from "../lib/settings.svelte";
+import { settings, settingsSave, platformState, TERMINAL_SCHEMES, type Settings } from "../lib/settings.svelte";
 import { toasts } from "../lib/toast.svelte";
 import { updates } from "../lib/updates.svelte";
 import SettingsDialog from "./SettingsDialog.svelte";
+import SettingsImportDialog from "./SettingsImportDialog.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "./test-utils";
 
 // settings.svelte.ts uses matchMedia when the module loads; jsdom has none
@@ -103,7 +104,7 @@ describe("SettingsDialog", () => {
 
   it.each([
     ["autostart", "General"],
-    ["notification", "General"],
+    ["notification", "Desktop notifications"],
     ["osc52", "Terminal"],
     ["line height", "Terminal"],
     ["screen reader", "Terminal"],
@@ -121,7 +122,7 @@ describe("SettingsDialog", () => {
   it.each([
     ["General", "Restore tabs", "restoreTabs"],
     ["General", "Restore previous terminal output", "restoreScrollback"],
-    ["General", "Reconnect when dropped", "autoReconnect"],
+    ["Connections", "Reconnect when dropped", "autoReconnect"],
     ["Terminal", "Blinking cursor", "cursorBlink"],
     ["Terminal", "Copy on select", "copyOnSelect"],
     ["Terminal", "Confirm multi-line paste", "confirmMultilinePaste"],
@@ -145,6 +146,7 @@ describe("SettingsDialog", () => {
 
   it("desktop notifications link to keyword highlighting under Terminal and focus its switch", async () => {
     render(SettingsDialog);
+    await openCat("Desktop notifications");
     await fireEvent.click(btn("Open keyword highlighting"));
     await tick();
     expect(document.activeElement).toBe(sw("Highlight keywords"));
@@ -397,8 +399,45 @@ describe("SettingsDialog", () => {
     expect(sw("Start minimized to tray").disabled).toBe(true);
   });
 
-  it("General: tray, start minimized and notification switches update the settings", async () => {
+  it("kullanılamayan sistem tepsisi kayıtlı tercihi değiştirmeden kapalı gösterilir", async () => {
+    const prev = platformState.trayAvailable;
+    platformState.trayAvailable = false;
+    settings.closeToTray = true;
+    settings.startMinimized = true;
+    mockApi({ "plugin:autostart|is_enabled": () => true });
+    try {
+      render(SettingsDialog);
+      await flush();
+      expect(sw("Close to system tray")).toMatchObject({ checked: false, disabled: true });
+      expect(sw("Start minimized to tray")).toMatchObject({ checked: false, disabled: true });
+      expect(settings).toMatchObject({ closeToTray: true, startMinimized: true });
+      platformState.trayAvailable = true;
+      await tick();
+      expect(sw("Close to system tray")).toMatchObject({ checked: true, disabled: false });
+      expect(sw("Start minimized to tray")).toMatchObject({ checked: true, disabled: false });
+    } finally {
+      platformState.trayAvailable = prev;
+    }
+  });
+
+  it("IronRDP GPU seçimini devre dışı gösterir, boşta kalma eylemi zaman aşımına bağlıdır", async () => {
+    settings.desktopGpuVideo = true;
+    settings.desktopIdleTimeoutMin = 0;
+    mockApi({ rdp_embedded_engine: () => "IronRDP" });
     render(SettingsDialog);
+    await openCat("Remote Desktop");
+    await flush();
+    expect(sw("GPU video decoding (experimental, FreeRDP)")).toMatchObject({ checked: false, disabled: true });
+    expect(settings.desktopGpuVideo).toBe(true);
+    expect(screen.getByLabelText("When idle")).toMatchObject({ disabled: true });
+    await fireEvent.change(screen.getByLabelText("Idle timeout"), { target: { value: "5" } });
+    expect(screen.getByLabelText("When idle")).toMatchObject({ disabled: false });
+  });
+
+  it("General: tray, start minimized and notification switches update the settings", async () => {
+    mockApi({ "plugin:autostart|is_enabled": () => true });
+    render(SettingsDialog);
+    await flush();
     const keys = [
       ["Close to system tray", "closeToTray"],
       ["Start minimized to tray", "startMinimized"],
@@ -407,6 +446,8 @@ describe("SettingsDialog", () => {
       ["Terminal bell", "notifyBell"],
     ] as const;
     for (const [name, key] of keys) {
+      if (key === "startMinimized") { settings.closeToTray = true; await tick(); }
+      if (key === "notifyDisconnect") await openCat("Desktop notifications");
       const before = settings[key];
       expect(sw(name).checked).toBe(before);
       await fireEvent.click(sw(name));
@@ -461,11 +502,9 @@ describe("SettingsDialog", () => {
     expect(within(group).getAllByRole("switch").map((s) => s.getAttribute("aria-describedby"))).toEqual([
       "st-restoreTabs-help",
       "st-restoreScrollback-help",
-      "st-autoReconnect-help",
       "st-confirmCloseTab-help",
     ]);
     expect(within(group).getByRole("switch", { name: "Restore tabs" })).toBeTruthy();
-    expect(within(group).getByRole("switch", { name: "Reconnect when dropped" })).toBeTruthy();
     expect(within(group).getByText(/Only profile IDs are stored/)).toBeTruthy();
   });
 
@@ -500,7 +539,7 @@ describe("SettingsDialog", () => {
       await openCat("Shortcuts");
       const keys = screen.getByRole("region", { name: "Shortcuts" });
       const dts = [...keys.querySelectorAll("dt")].map((dt) => dt.textContent?.replace(/\s+/g, " ").trim());
-      expect(dts).toEqual(expect.arrayContaining(["⌘⇧C / ⌘⇧V", "⌘1..9 / ⌘⌥1..9", "⌘K"]));
+      expect(dts).toEqual(expect.arrayContaining(["⌘C / ⌘V / ⌘⇧C / ⌘⇧V", "⌘F / ⌘⇧F", "⌘Wheel", "⌘Click", "⌘1..9 / ⌘⌥1..9", "⌘K"]));
       expect(screen.getByRole("button", { name: "New local terminal tab ⌘⇧T" })).toBeTruthy();
     } finally {
       platform.mockRestore();
@@ -598,6 +637,40 @@ describe("SettingsDialog", () => {
     expect(missed).toEqual([]);
   });
 
+  it("arama kabuk eş anlamlısını ve değiştirilmiş ayarı doğru denetime odaklar", async () => {
+    settings.fontSize = 21;
+    render(SettingsDialog);
+    const search = screen.getByRole("searchbox", { name: "Search settings" });
+    await fireEvent.input(search, { target: { value: "powershell" } });
+    await flush();
+    await fireEvent.keyDown(search, { key: "Enter" });
+    expect(document.activeElement).toBe(screen.getByLabelText("Default shell"));
+    await fireEvent.input(search, { target: { value: "font size" } });
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Modified settings only" }));
+    await flush();
+    await fireEvent.keyDown(search, { key: "Enter" });
+    expect(document.activeElement).toBe(btn("Font size"));
+    await fireEvent.click(btn("Font size"));
+    await flush();
+    expect(document.activeElement).toBe(screen.getByLabelText("Font size"));
+  });
+
+  it("Ctrl+C ve Ctrl+V tercihi mevcut özel atamayı geçersiz kılmaz", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
+    try {
+      settings.ctrlCopyPaste = false;
+      settings.shortcuts = { newTab: "Ctrl+C" };
+      render(SettingsDialog);
+      await openCat("Terminal");
+      const control = sw("Copy and paste with Ctrl+C / Ctrl+V");
+      await fireEvent.click(control);
+      expect(control.checked).toBe(false);
+      expect(settings.ctrlCopyPaste).toBe(false);
+      expect(settings.shortcuts.newTab).toBe("Ctrl+C");
+      expect(toasts.at(-1)?.message).toContain("Ctrl+C is already used");
+    } finally { platform.mockRestore(); }
+  });
+
   it("settings search finds a Turkish label that starts with a dotted capital İ", async () => {
     settings.language = "tr";
     await loadLocale("tr");
@@ -608,8 +681,9 @@ describe("SettingsDialog", () => {
     expect(document.querySelector(".search-hit")).toBeTruthy();
   });
 
-  it("the backup section says which settings an import leaves alone", () => {
+  it("the backup section says which settings an import leaves alone", async () => {
     render(SettingsDialog);
+    await openCat("Backup & Restore");
     expect(screen.getByText(/An import keeps this computer's programs, folders/)).toBeTruthy();
   });
 
@@ -631,7 +705,8 @@ describe("SettingsDialog", () => {
   it("categories are tabs: one tab stop, arrows/Home/End move and open, the panel is labelled by the tab", async () => {
     render(SettingsDialog);
     const tabs = within(screen.getByRole("tablist", { name: "Settings" })).getAllByRole("tab");
-    expect(tabs.map((t) => t.tabIndex)).toEqual([0, -1, -1, -1, -1, -1]);
+    expect(tabs.map((t) => t.tabIndex)).toEqual([0, ...tabs.slice(1).map(() => -1)]);
+    expect(tabs).toHaveLength(10);
     expect(tabs[0].getAttribute("aria-selected")).toBe("true");
     tabs[0].focus();
     await fireEvent.keyDown(tabs[0], { key: "ArrowDown" });
@@ -641,14 +716,14 @@ describe("SettingsDialog", () => {
     expect(screen.getByRole("tabpanel", { name: "Terminal" })).toBeTruthy();
     await fireEvent.keyDown(tabs[1], { key: "End" });
     await tick();
-    expect(document.activeElement).toBe(tabs[5]);
-    await fireEvent.keyDown(tabs[5], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(tabs.at(-1)!);
+    await fireEvent.keyDown(tabs.at(-1)!, { key: "ArrowDown" });
     await tick();
     expect(document.activeElement).toBe(tabs[0]);
     await fireEvent.keyDown(tabs[0], { key: "ArrowUp" });
     await tick();
-    expect(document.activeElement).toBe(tabs[5]);
-    await fireEvent.keyDown(tabs[5], { key: "Home" });
+    expect(document.activeElement).toBe(tabs.at(-1)!);
+    await fireEvent.keyDown(tabs.at(-1)!, { key: "Home" });
     await tick();
     expect(document.activeElement).toBe(tabs[0]);
   });
@@ -703,8 +778,8 @@ describe("SettingsDialog", () => {
     ["clipboard history", "Security & Vault"],
     ["confirm before closing", "General"],
     ["download updates", "About & Updates"],
-    ["transfer finished", "General"],
-    ["export settings", "General"],
+    ["transfer finished", "Desktop notifications"],
+    ["export settings", "Backup & Restore"],
   ])("settings without a search label before are found: %j → %s", async (q, cat) => {
     render(SettingsDialog);
     await fireEvent.input(screen.getByRole("searchbox", { name: "Search settings" }), { target: { value: q } });
@@ -738,6 +813,7 @@ describe("SettingsDialog", () => {
     settings.fontSize = 21;
     vi.mocked(save).mockResolvedValueOnce("/home/u/xaxa-settings.json");
     render(SettingsDialog);
+    await openCat("Backup & Restore");
     await fireEvent.click(btn("Export settings"));
     await flush();
     expect(api.argsOf("fs_write_text")[0].path).toBe("/home/u/xaxa-settings.json");
@@ -747,6 +823,9 @@ describe("SettingsDialog", () => {
     settings.fontSize = 13;
     vi.mocked(openFile).mockResolvedValueOnce("/home/u/xaxa-settings.json");
     await fireEvent.click(btn("Import settings"));
+    await flush();
+    expect(settings.fontSize).toBe(13);
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Import settings" })).getByRole("button", { name: "Save" }));
     await flush();
     expect(settings.fontSize).toBe(21);
     expect(toasts.at(-1)?.message).toBe("Settings imported");
@@ -761,6 +840,7 @@ describe("SettingsDialog", () => {
   it("reset to defaults asks first; Cancel keeps the settings", async () => {
     settings.fontSize = 22;
     render(SettingsDialog);
+    await openCat("Backup & Restore");
     await fireEvent.click(btn("Reset to defaults"));
     await tick();
     const dlg = screen.getByRole("dialog", { name: "Reset to defaults" });
@@ -774,6 +854,52 @@ describe("SettingsDialog", () => {
     await tick();
     expect(settings.fontSize).toBe(13);
     expect(toasts.at(-1)?.message).toBe("Settings reset to defaults");
+  });
+
+  it("modified-only shows changed preferences and supports individual and category reset", async () => {
+    settings.fontSize = 21;
+    settings.scrollback = 20000;
+    render(SettingsDialog);
+    await fireEvent.click(screen.getByRole("checkbox", { name: "Modified settings only" }));
+    await openCat("Terminal");
+    const fontRow = btn("Font size").closest("li")!;
+    expect(fontRow.textContent).toContain("21");
+    expect(fontRow.textContent).toContain("13");
+    await fireEvent.click(btn("Reset to default: Font size"));
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Reset to defaults" })).getByRole("button", { name: "Reset to defaults" }));
+    await flush();
+    expect(settings.fontSize).toBe(13);
+    expect(settings.scrollback).toBe(20000);
+    await fireEvent.click(btn("Reset category"));
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Reset to defaults" })).getByRole("button", { name: "Reset to defaults" }));
+    await flush();
+    expect(settings.scrollback).toBe(10000);
+  });
+
+  it("reset all also disables native autostart", async () => {
+    let enabled = true;
+    const io = mockApi({ "plugin:autostart|is_enabled": () => enabled, "plugin:autostart|disable": () => { enabled = false; } });
+    render(SettingsDialog);
+    await openCat("Backup & Restore");
+    await fireEvent.click(btn("Reset to defaults"));
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "Reset to defaults" })).getByRole("button", { name: "Reset to defaults" }));
+    await flush();
+    expect(io.called("plugin:autostart|disable")).toBe(true);
+    expect(enabled).toBe(false);
+  });
+
+  it("shortcut conflict offers Replace to move an editable binding in one click", async () => {
+    render(SettingsDialog);
+    await openCat("Shortcuts");
+    const lockBtn = document.getElementById("scb-lock") as HTMLButtonElement;
+    await fireEvent.click(lockBtn);
+    await fireEvent.keyDown(lockBtn, { key: "T", code: "KeyT", ctrlKey: true, shiftKey: true });
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("New local terminal tab");
+    await fireEvent.click(within(alert).getByRole("button", { name: "Replace" }));
+    expect(settings.shortcuts.lock).toBe("Ctrl+Shift+T");
+    expect(settings.shortcuts.newTab).toBe("");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("Security: turning clipboard history off deletes nothing; Clear clipboard history asks first, pinned only when ticked", async () => {
@@ -873,10 +999,92 @@ describe("SettingsDialog", () => {
 
   it("accessibility: controls in every category have names", async () => {
     render(SettingsDialog);
-    for (const cat of ["General", "Terminal", "Files & Transfers", "Security & Vault", "Shortcuts", "About & Updates"]) {
+    for (const cat of ["General", "Terminal", "Connections", "Remote Desktop", "Files & Transfers", "Security & Vault", "Desktop notifications", "Shortcuts", "Backup & Restore", "About & Updates"]) {
       await openCat(cat);
       expectAccessibleNames(document.body);
     }
+  });
+
+  it("save status indicator shows saving/saved/error/corrupt states and Retry save recovers", async () => {
+    const prevStatus = settingsSave.status;
+    try {
+      settingsSave.status = "saving";
+      render(SettingsDialog);
+      expect(screen.getByText("Saving settings…")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Retry save" })).toBeNull();
+
+      settingsSave.status = "saved";
+      await tick();
+      expect(screen.getByText("Settings saved")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Retry save" })).toBeNull();
+
+      settingsSave.status = "error";
+      await tick();
+      expect(screen.getByText("Could not save settings. Changes may be lost on restart.")).toBeTruthy();
+      await fireEvent.click(btn("Retry save"));
+      await flush();
+      expect(settingsSave.status).toBe("saved");
+      expect(screen.queryByRole("button", { name: "Retry save" })).toBeNull();
+
+      localStorage.setItem("xaxa.settings", "{bad-json");
+      settingsSave.status = "corrupt";
+      await tick();
+      expect(screen.getByText("Settings record is damaged. Retry saves a recovery copy before writing.")).toBeTruthy();
+      await fireEvent.click(btn("Retry save"));
+      await flush();
+      expect(settingsSave.status).toBe("saved");
+      expect(localStorage.getItem("xaxa.settings.corrupt")).toBe("{bad-json");
+    } finally {
+      settingsSave.status = prevStatus;
+      localStorage.removeItem("xaxa.settings.corrupt");
+    }
+  });
+
+  it.each([
+    ["reopen closed tab", "Reopen closed tab Ctrl+Shift+Y"],
+    ["multi-exec", "Toggle multi-exec Off"],
+  ])("searching editable shortcut %j highlights its row and Enter focuses its button", async (query, buttonName) => {
+    settings.shortcuts = {};
+    render(SettingsDialog);
+    const search = screen.getByRole("searchbox", { name: "Search settings" });
+    await fireEvent.input(search, { target: { value: query } });
+    await flush();
+    const hits = document.querySelectorAll("li.search-hit");
+    expect(hits).toHaveLength(1);
+    const button = screen.getByRole("button", { name: buttonName });
+    expect(hits[0].contains(button)).toBe(true);
+    await fireEvent.keyDown(search, { key: "Enter" });
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("SettingsImportDialog formats macOptionSide, autoLockMinutes, desktopIdleTimeoutMin, desktopScrollSpeed and language", () => {
+    render(SettingsImportDialog, {
+      props: {
+        preview: {
+          sensitive: false,
+          changes: [
+            { key: "macOptionSide", before: "both", after: "left", sensitive: false },
+            { key: "autoLockMinutes", before: 0, after: 15, sensitive: false },
+            { key: "desktopIdleTimeoutMin", before: 0, after: 10, sensitive: false },
+            { key: "desktopScrollSpeed", before: 1, after: 1.5, sensitive: false },
+            { key: "language", before: "system", after: "tr", sensitive: false },
+          ],
+          apply: () => true,
+        },
+      },
+    });
+    const dialog = screen.getByRole("dialog", { name: "Import settings" });
+    const text = dialog.textContent ?? "";
+    expect(text).toContain("Both Option keys");
+    expect(text).toContain("Left Option");
+    expect(text).toContain("Never");
+    expect(text).toContain("15 minutes");
+    expect(text).toContain("Off");
+    expect(text).toContain("10 min");
+    expect(text).toContain("1×");
+    expect(text).toContain("1.5×");
+    expect(text).toContain("System (English)");
+    expect(text).toContain("Türkçe");
   });
 });
 
