@@ -1124,7 +1124,7 @@ impl russh_sftp::server::Handler for SftpFs {
         }
         #[cfg(not(unix))]
         {
-            let _ = (target, path);
+            let _ = (id, target, path);
             Err(StatusCode::OpUnsupported)
         }
     }

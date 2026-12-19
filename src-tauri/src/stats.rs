@@ -544,7 +544,7 @@ fn local_sample(targets: &[crate::term::LocalTarget]) -> Option<LocalStats> {
 
 /// Fixed read-only script for WSL distros: aggregates Linux processes whose environment carries the terminal id
 /// (passed through WSLENV at spawn, inherited by children). Prints one header and one row per terminal.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, all(test, target_os = "linux")))]
 const WSL_STATS_SCRIPT: &str = r##"
 hz=$(getconf CLK_TCK 2>/dev/null || echo 100)
 page=$(getconf PAGESIZE 2>/dev/null || echo 4096)
