@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/readme-header-dark.svg">
-  <img alt="XAXA Terminal — Your server. Direct." src="docs/brand/readme-header-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/hero-header-dark.svg">
+  <img alt="XAXA Terminal — Your server. Direct." src="docs/brand/hero-header-light.svg" width="100%">
 </picture>
 
 ### Local-only SSH, SFTP, FTP/FTPS, S3, WebDAV, VNC, RDP, Telnet, serial & local terminal client for Windows, Linux, and macOS.
@@ -164,11 +164,11 @@ Every protocol runs natively in Rust (`src-tauri/src/`) with zero external relay
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/remote-desktop-dark.png"><img alt="Live VNC session streaming an Ubuntu Linux desktop with htop, Mousepad, Thunar, and Session info stats popover" src="docs/screenshots/remote-desktop-dark.png" width="100%"></a>
+      <a href="docs/screenshots/vnc-desktop-dark.png"><img alt="Live VNC session streaming an Ubuntu Linux desktop with htop, Mousepad, Thunar, and Session info stats popover" src="docs/screenshots/vnc-desktop-dark.png" width="100%"></a>
       <p align="center"><b>VNC (RFB 3.8)</b> — live Linux desktop with VeNCrypt TLS, lossless refresh &amp; stats</p>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/rdp-session-dark.png"><img alt="Live RDP FreeRDP 3 session streaming an Ubuntu Linux desktop with htop, nginx.conf in Mousepad, Thunar, and Session info stats popover" src="docs/screenshots/rdp-session-dark.png" width="100%"></a>
+      <a href="docs/screenshots/rdp-desktop-dark.png"><img alt="Live RDP FreeRDP 3 session streaming an Ubuntu Linux desktop with htop, nginx.conf in Mousepad, Thunar, and Session info stats popover" src="docs/screenshots/rdp-desktop-dark.png" width="100%"></a>
       <p align="center"><b>RDP (FreeRDP 3 / IronRDP)</b> — live desktop, multi-monitor, audio &amp; redactable screenshots</p>
     </td>
   </tr>

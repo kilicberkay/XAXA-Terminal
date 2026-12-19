@@ -270,8 +270,8 @@
   ],
   "assets": {
     "brand": {
-      "headerDark": "docs/brand/readme-header-dark.svg",
-      "headerLight": "docs/brand/readme-header-light.svg",
+      "headerDark": "docs/brand/hero-header-dark.svg",
+      "headerLight": "docs/brand/hero-header-light.svg",
       "horizontalDark": "docs/brand/xaxa-terminal-horizontal-dark.svg",
       "horizontalLight": "docs/brand/xaxa-terminal-horizontal-light.svg",
       "markDark": "docs/brand/xaxa-mark-dark.svg",
@@ -439,24 +439,24 @@
         "title": "Port Forwarding (-L, -R, SOCKS5 -D)"
       },
       {
-        "id": "remote-desktop-dark",
-        "path": "docs/screenshots/remote-desktop-dark.png",
+        "id": "vnc-desktop-dark",
+        "path": "docs/screenshots/vnc-desktop-dark.png",
         "theme": "dark",
         "width": 2560,
         "height": 1600,
         "platform": "linux",
         "version": "0.9.33",
-        "title": "VNC Session with Live Stats"
+        "title": "VNC Live Ubuntu Desktop with Session Stats"
       },
       {
-        "id": "rdp-session-dark",
-        "path": "docs/screenshots/rdp-session-dark.png",
+        "id": "rdp-desktop-dark",
+        "path": "docs/screenshots/rdp-desktop-dark.png",
         "theme": "dark",
         "width": 2560,
         "height": 1600,
         "platform": "linux",
         "version": "0.9.33",
-        "title": "RDP Session (FreeRDP 3) with Live Stats"
+        "title": "RDP Live Ubuntu Desktop (FreeRDP 3) with Session Stats"
       },
       {
         "id": "home-screen-dark",

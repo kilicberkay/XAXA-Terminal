@@ -220,7 +220,7 @@ async function main() {
     const vncInfo = await visibleNow(d, By.css('[aria-label*="Session info"], [title*="Session info"], button[aria-label*="stats" i]'));
     if (vncInfo) await vncInfo.click();
     await sleep(1200);
-    await saveShot(d, "remote-desktop-dark.png");
+    await saveShot(d, "vnc-desktop-dark.png");
 
     // 2. REAL RDP Desktop (prod-eu-01 via FreeRDP 3) + Session info & stats
     await profileMenu(d, "prod-eu-01", "RDP");
@@ -229,7 +229,7 @@ async function main() {
     const rdpInfo = await visibleNow(d, By.css('[aria-label*="Session info"], [title*="Session info"], button[aria-label*="stats" i]'));
     if (rdpInfo) await rdpInfo.click();
     await sleep(1200);
-    await saveShot(d, "rdp-session-dark.png");
+    await saveShot(d, "rdp-desktop-dark.png");
 
     // 3. Refreshed Local Terminal with real live numeric CPU% in Resource Monitor popover
     await click(d, label("New local terminal"));
