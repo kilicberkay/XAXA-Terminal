@@ -152,8 +152,14 @@ describe("XAXA Terminal (real app)", () => {
 
     await openSettings();
     const tray = await visible(d, field("Close to system tray"));
-    assert.equal(await tray.isSelected(), true);
-    await tray.click();
+    const trayEnabled = await tray.isEnabled();
+    if (trayEnabled) {
+      assert.equal(await tray.isSelected(), true);
+      await tray.click();
+    } else {
+      // Headless Linux (Xvfb) has no StatusNotifierWatcher, so close-to-tray is disabled and shown off
+      assert.equal(await tray.isSelected(), false);
+    }
     const reconnect = await visible(d, field("Reconnect when dropped"));
     assert.equal(await reconnect.isSelected(), true);
     await reconnect.click();
@@ -164,7 +170,9 @@ describe("XAXA Terminal (real app)", () => {
     await restart();
     assert.equal(await h.isDark(d), !dark);
     await openSettings();
-    assert.equal(await (await visible(d, field("Close to system tray"))).isSelected(), false);
+    const trayAfter = await visible(d, field("Close to system tray"));
+    assert.equal(await trayAfter.isEnabled(), trayEnabled);
+    assert.equal(await trayAfter.isSelected(), false);
     assert.equal(await (await visible(d, field("Reconnect when dropped"))).isSelected(), false);
     assert.equal(await (await visible(d, field("Restore tabs"))).isSelected(), true);
     await closeDialog("Settings");
