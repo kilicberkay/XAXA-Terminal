@@ -65,5 +65,11 @@
   "status.nextDone": "转到下一个已完成的智能体",
   "status.agentList": "所有智能体",
   "status.notices": "最近的智能体通知",
-  "status.noticesClear": "清除通知"
+  "status.noticesClear": "清除通知",
+  "status.localTerminals": {
+    "other": "{count} 个终端"
+  },
+  "status.localProcesses": {
+    "other": "{count} 个进程"
+  }
 }

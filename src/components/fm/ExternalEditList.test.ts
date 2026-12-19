@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { externalEdits, type ExternalEdit } from "../../lib/externalEdits.svelte";
 import { toasts } from "../../lib/toast.svelte";
 import { clearMocks, expectAccessibleNames, flush, mockApi } from "../test-utils";
@@ -23,6 +23,12 @@ function add(x: Partial<ExternalEdit> & Pick<ExternalEdit, "editId" | "name">): 
 }
 
 const stopBtn = (name: string) => screen.getByRole("button", { name: `Stop watching ${name}` });
+
+beforeEach(() => {
+  // These tests exercise the side-by-side panes; the Unified/Wrap default is covered in DiffView.test.
+  localStorage.setItem("xaxa.diffMode", "split");
+  localStorage.setItem("xaxa.diffWrap", "0");
+});
 
 afterEach(() => {
   externalEdits.splice(0);

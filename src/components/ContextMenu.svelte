@@ -19,6 +19,8 @@
     checked?: boolean;
     /** With checked: an on/off item (menuitemcheckbox) instead of one choice of a set */
     toggle?: boolean;
+    /** Non-interactive summary row (not focusable, not a menuitem) */
+    heading?: boolean;
   }
   /** Only long menus (e.g. the pane launcher with many hosts) get a filter field; short ones use type-ahead */
   const FILTER_MIN = 15;
@@ -166,30 +168,42 @@
   {#each shown as item, i (i)}
     {@const index = items.indexOf(item)}
     {#if item.sep && !filter.trim()}<div class="menu-sep" role="separator"></div>{/if}
-    <button
-      type="button"
-      role={item.checked === undefined ? "menuitem" : item.toggle ? "menuitemcheckbox" : "menuitemradio"}
-      aria-checked={item.checked}
-      class="menu-item {item.danger ? 'menu-item-danger' : ''}"
-      disabled={item.disabled}
-      aria-haspopup={item.children ? "menu" : undefined}
-      aria-expanded={item.children ? sub?.index === index : undefined}
-      onclick={(e) => activate(item, index, e.currentTarget)}
-      onpointerenter={(e) => {
-        if (item.children && !item.disabled) openSub(index, e.currentTarget);
-        else if (sub) sub = null;
-      }}
-    >
-      {#if item.swatch}
-        <span class="inline-block size-3 shrink-0 rounded-full {item.swatch}" aria-hidden="true"></span>
-      {:else}
-        <Icon name={item.icon} size={14} />
-      {/if}
-      <span class="min-w-0 flex-1 truncate" title={item.label}>{item.label}</span>
-      {#if item.hint}<span class="ms-auto ps-3 truncate text-xs text-muted">{item.hint}</span>{/if}
-      {#if item.checked}<Icon name="check" size={12} class="ms-auto shrink-0" />{/if}
-      {#if item.children}<Icon name="chevron-right" size={12} class="ms-auto text-muted rtl:-scale-x-100" />{/if}
-    </button>
+    {#if item.heading}
+      <div class="flex h-8 w-full items-center gap-2 px-2 text-xs text-fg-2" role="presentation" data-menu-heading>
+        {#if item.swatch}
+          <span class="inline-block size-3 shrink-0 rounded-full {item.swatch}" aria-hidden="true"></span>
+        {:else}
+          <Icon name={item.icon} size={14} class="text-muted" />
+        {/if}
+        <span class="min-w-0 flex-1 truncate" title={item.label}>{item.label}</span>
+        {#if item.hint}<span class="ms-auto ps-3 truncate text-muted">{item.hint}</span>{/if}
+      </div>
+    {:else}
+      <button
+        type="button"
+        role={item.checked === undefined ? "menuitem" : item.toggle ? "menuitemcheckbox" : "menuitemradio"}
+        aria-checked={item.checked}
+        class="menu-item {item.danger ? 'menu-item-danger' : ''}"
+        disabled={item.disabled}
+        aria-haspopup={item.children ? "menu" : undefined}
+        aria-expanded={item.children ? sub?.index === index : undefined}
+        onclick={(e) => activate(item, index, e.currentTarget)}
+        onpointerenter={(e) => {
+          if (item.children && !item.disabled) openSub(index, e.currentTarget);
+          else if (sub) sub = null;
+        }}
+      >
+        {#if item.swatch}
+          <span class="inline-block size-3 shrink-0 rounded-full {item.swatch}" aria-hidden="true"></span>
+        {:else}
+          <Icon name={item.icon} size={14} />
+        {/if}
+        <span class="min-w-0 flex-1 truncate" title={item.label}>{item.label}</span>
+        {#if item.hint}<span class="ms-auto ps-3 truncate text-xs text-muted">{item.hint}</span>{/if}
+        {#if item.checked}<Icon name="check" size={12} class="ms-auto shrink-0" />{/if}
+        {#if item.children}<Icon name="chevron-right" size={12} class="ms-auto text-muted rtl:-scale-x-100" />{/if}
+      </button>
+    {/if}
   {/each}
   {#if sub && items[sub.index]?.children}
     <Self x={sub.x} y={sub.y} items={items[sub.index].children!} onclose={() => (sub = null)} {ondone} nested />

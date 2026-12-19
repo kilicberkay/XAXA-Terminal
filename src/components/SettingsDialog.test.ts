@@ -553,6 +553,13 @@ describe("SettingsDialog", () => {
     const rec = screen.getByRole("button", { name: "New local terminal tab Ctrl+Shift+T" });
     await fireEvent.click(rec);
     expect(rec.textContent?.trim()).toBe("Press keys…");
+    // Keys that belong to an IME composition are not recorded
+    await fireEvent.keyDown(rec, { key: "Enter", code: "Enter", isComposing: true });
+    await fireEvent.keyDown(rec, { key: "N", code: "KeyN", ctrlKey: true, shiftKey: true, isComposing: true });
+    await fireEvent.keyDown(rec, { key: "Escape", code: "Escape", isComposing: true });
+    expect(settings.shortcuts).toEqual({});
+    expect(rec.textContent?.trim()).toBe("Press keys…");
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeTruthy();
     // Only a modifier, or a key without Ctrl: keep waiting
     await fireEvent.keyDown(rec, { key: "Control", code: "ControlLeft", ctrlKey: true });
     await fireEvent.keyDown(rec, { key: "n", code: "KeyN" });
@@ -764,6 +771,9 @@ describe("SettingsDialog", () => {
     expect(hits).toHaveLength(1);
     const field = screen.getByLabelText("Line height");
     expect(hits[0].contains(field)).toBe(true);
+    search.focus();
+    await fireEvent.keyDown(search, { key: "Enter", isComposing: true });
+    expect(document.activeElement).toBe(search);
     await fireEvent.keyDown(search, { key: "Enter" });
     expect(document.activeElement).toBe(field);
     await fireEvent.input(search, { target: { value: "" } });

@@ -168,7 +168,7 @@
   // Ctrl+F (also Ctrl+Shift+F): opens the active tab's filter even if the list is not focused.
   // Ctrl+D adds a bookmark only with focus inside the file manager. Ignored when the terminal or another field has focus
   function onWindowKey(e: KeyboardEvent): void {
-    if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || (e.code !== "KeyF" && e.code !== "KeyD")) return;
+    if (e.isComposing || e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || (e.code !== "KeyF" && e.code !== "KeyD")) return;
     if (!root || root.closest("[inert]")) return;
     const active = document.activeElement;
     const inside = !!active && root.contains(active);
@@ -1082,6 +1082,7 @@
       type="button"
       class="btn-icon size-7"
       aria-haspopup="dialog"
+      aria-expanded={bookmarksOpen}
       aria-label="{t('fm.bookmarks')}{bookmarks.length ? ` (${bookmarks.length})` : ''}"
       title={t("fm.bookmarks")}
       onclick={() => (bookmarksOpen = true)}

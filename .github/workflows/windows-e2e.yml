@@ -1,0 +1,141 @@
+name: Windows e2e
+
+# Runs on a self-hosted Windows 11 VM (labels: self-hosted, windows, x64, xaxa-vm).
+# The VM must reach the Linux protocol lab (see docs/PLATFORM_TESTING.md); set the repository
+# variable XAXA_WIN_LAB_HOST if it is not 192.168.122.1.
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-e2e
+  cancel-in-progress: false
+
+jobs:
+  windows-ui:
+    name: Windows VM UI + resources
+    runs-on: [self-hosted, windows, x64, xaxa-vm]
+    timeout-minutes: 90
+    env:
+      CI: "true"
+      XAXA_LAB_HOST: ${{ vars.XAXA_WIN_LAB_HOST || '192.168.122.1' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Exclude Cargo dirs from Windows Defender
+        shell: powershell
+        run: |
+          Add-MpPreference -ExclusionPath "$PWD\src-tauri\target" -ErrorAction SilentlyContinue
+          if ($env:CARGO_HOME) { Add-MpPreference -ExclusionPath $env:CARGO_HOME -ErrorAction SilentlyContinue }
+
+      - run: npm ci
+
+      - name: Install tauri-driver
+        shell: powershell
+        run: |
+          if (-not (Get-Command tauri-driver -ErrorAction SilentlyContinue)) {
+            cargo install tauri-driver --locked
+          }
+          $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
+          if (Test-Path $cargoBin) {
+            [System.IO.File]::AppendAllText($env:GITHUB_PATH, "$cargoBin`n", (New-Object System.Text.UTF8Encoding($false)))
+          }
+
+      - name: Resolve msedgedriver
+        shell: powershell
+        run: |
+          Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+          & ./packaging/windows/get-msedgedriver.ps1
+
+      - name: Build the app (debug, no bundle)
+        shell: powershell
+        run: npm run tauri build -- --debug --no-bundle
+
+      - name: Reset app data (throwaway VM)
+        shell: powershell
+        run: |
+          foreach ($dir in @((Join-Path $env:APPDATA 'com.xaxa.terminal'), (Join-Path $env:LOCALAPPDATA 'com.xaxa.terminal'))) {
+            if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+          }
+
+      - name: Configure protocol lab endpoints
+        shell: powershell
+        run: |
+          $lab = $env:XAXA_LAB_HOST
+          if (-not $lab) { throw 'XAXA_LAB_HOST is empty' }
+          $ports = 2222, 2121, 2990, 2323, 3390, 5900, 9000, 8080
+          foreach ($port in $ports) {
+            if (-not (Test-NetConnection -ComputerName $lab -Port $port -InformationLevel Quiet -WarningAction SilentlyContinue)) {
+              throw "Protocol lab is not reachable at $($lab):$port. Start the lab on the Linux host and run packaging/linux/lab-relay.sh (see docs/PLATFORM_TESTING.md)."
+            }
+          }
+          $vars = @{
+            XAXA_E2E_SSH = "$($lab):2222"
+            XAXA_E2E_USER = 'xaxa'
+            XAXA_E2E_PASSWORD = 'test-password'
+            XAXA_E2E_FTP = "$($lab):2121"
+            XAXA_E2E_FTPS = "$($lab):2990"
+            XAXA_E2E_TELNET = "$($lab):2323"
+            XAXA_E2E_RDP = "$($lab):3390"
+            XAXA_E2E_RDP_USER = 'xaxa'
+            XAXA_E2E_RDP_PASSWORD = 'test-password'
+            XAXA_E2E_VNC = "$($lab):5900"
+            XAXA_E2E_VNC_PASSWORD = 'test-password'
+            XAXA_E2E_S3 = "http://$($lab):9000"
+            XAXA_E2E_S3_ACCESS = 'xaxa-e2e'
+            XAXA_E2E_S3_SECRET = 'xaxa-e2e-secret'
+            XAXA_E2E_WEBDAV = "http://$($lab):8080"
+            XAXA_E2E_WEBDAV_USER = 'xaxa'
+            XAXA_E2E_WEBDAV_PASSWORD = 'test-password'
+            XAXA_E2E_REQUIRE = '1'
+          }
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          foreach ($key in $vars.Keys) {
+            [System.IO.File]::AppendAllText($env:GITHUB_ENV, "$key=$($vars[$key])`n", $utf8)
+          }
+
+      - name: UI flows + resource measurement
+        timeout-minutes: 40
+        shell: powershell
+        run: |
+          Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+          $out = Join-Path $env:RUNNER_TEMP 'windows-ui-resources.json'
+          & ./benchmarks/windows/measure-resources.ps1 -TimeoutSec 1800 -Command "node --test --test-reporter=spec e2e-ui/windows.runner.mjs" -OutFile $out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Idle resource measurement
+        if: always()
+        shell: powershell
+        run: |
+          Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+          $app = Join-Path $PWD 'src-tauri/target/debug/xaxa-terminal.exe'
+          $out = Join-Path $env:RUNNER_TEMP 'windows-idle-resources.json'
+          try {
+            & ./benchmarks/windows/measure-resources.ps1 -AppPath $app -HoldSeconds 20 -OutFile $out
+          } catch {
+            Write-Warning "Idle measurement failed: $_"
+          } finally {
+            Get-Process xaxa-terminal -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Upload resource measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-resources
+          path: |
+            ${{ runner.temp }}/windows-*-resources.json
+          if-no-files-found: ignore

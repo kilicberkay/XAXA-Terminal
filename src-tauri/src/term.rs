@@ -35,6 +35,18 @@ pub trait TermHandle: Send + Sync {
     fn pid(&self) -> Option<u32> {
         None
     }
+    /// Windows WSL details for a local shell: (wsl.exe path, distro name; empty = default distro).
+    fn wsl(&self) -> Option<(String, String)> {
+        None
+    }
+}
+
+/// A live local shell process targeted by resource sampling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalTarget {
+    pub term_id: String,
+    pub pid: u32,
+    pub wsl: Option<(String, String)>,
 }
 
 #[derive(Default)]
@@ -222,6 +234,26 @@ impl Terminals {
     pub fn pid(&self, id: &str) -> Option<u32> {
         let handle = self.inner.lock().unwrap().get(id).cloned()?;
         handle.pid()
+    }
+
+    /// Live local shell targets in the caller's order; unknown, exited or non-local terminals are skipped.
+    pub fn local_targets(&self, ids: &[String]) -> Vec<LocalTarget> {
+        let handles: Vec<(String, Arc<dyn TermHandle>)> = {
+            let inner = self.inner.lock().unwrap();
+            ids.iter()
+                .filter_map(|id| inner.get(id).map(|h| (id.clone(), h.clone())))
+                .collect()
+        };
+        handles
+            .into_iter()
+            .filter_map(|(term_id, handle)| {
+                Some(LocalTarget {
+                    term_id,
+                    pid: handle.pid()?,
+                    wsl: handle.wsl(),
+                })
+            })
+            .collect()
     }
 
     #[cfg(test)]

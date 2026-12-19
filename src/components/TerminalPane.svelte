@@ -1990,6 +1990,7 @@
           aria-label={t("terminal.renamePane")}
           onblur={() => endPaneRename(true)}
           onkeydown={(e) => {
+            if (e.isComposing) return;
             if (e.key === "Enter" || e.key === "Escape") {
               e.preventDefault();
               e.stopPropagation();
@@ -2090,7 +2091,9 @@
     <div
       class="absolute end-3 z-30 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-end gap-0.5 rounded-lg border border-line bg-raised p-1 text-fg-2 shadow-lg {header ? 'top-9' : 'top-2'}"
       role="search"
+      aria-label={t("terminal.search")}
       onkeydown={(e) => {
+        if (e.isComposing) return;
         if (e.key === "Escape") {
           e.preventDefault();
           closeSearch();
@@ -2114,7 +2117,7 @@
         autocomplete="off"
         oninput={() => find(1, true)}
         onkeydown={(e) => {
-          if (e.key !== "Enter") return;
+          if (e.isComposing || e.key !== "Enter") return;
           e.preventDefault();
           find(e.shiftKey ? -1 : 1);
         }}

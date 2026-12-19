@@ -530,7 +530,7 @@ describe("TerminalPane — search", () => {
     expect(screen.queryByRole("search")).toBeNull();
     expect(term.pressCtrlShift("KeyX")).toBe(true);
     await openSearchBar(term);
-    expect(screen.getByRole("search")).toBeTruthy();
+    expect(screen.getByRole("search", { name: "Search in terminal" })).toBeTruthy();
   });
 
   it("searches incrementally while typing; Enter finds the next match, Shift+Enter the previous", async () => {
@@ -622,6 +622,20 @@ describe("TerminalPane — search", () => {
     expect(input.getAttribute("aria-invalid")).toBe("false");
     expect(screen.queryByText("error")).toBeNull();
     expect(search.calls.at(-1)).toMatchObject({ query: "(abc)", opts: { regex: true } });
+  });
+
+  it("ignores Enter, Escape and F3 during IME composition", async () => {
+    const { term } = await mountLocal();
+    const input = await openSearchBar(term);
+    const search = term.search!;
+    await fireEvent.input(input, { target: { value: "error" } });
+    const calls = search.calls.length;
+    await fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    await fireEvent.keyDown(input, { key: "F3", isComposing: true });
+    await fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+    await flush();
+    expect(search.calls).toHaveLength(calls);
+    expect(screen.getByRole("search")).toBeTruthy();
   });
 
   it("Esc closes search, clears highlights and focuses the terminal", async () => {
@@ -1278,6 +1292,9 @@ describe("TerminalPane — clipboard", () => {
     await flush();
     const input = screen.getByRole("textbox", { name: "Rename pane" });
     await fireEvent.input(input, { target: { value: "monitor" } });
+    await fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    await fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+    expect(screen.getByRole("textbox", { name: "Rename pane" })).toBeTruthy();
     await fireEvent.keyDown(input, { key: "Enter" });
     await flush();
     expect(pane.name).toBe("monitor");

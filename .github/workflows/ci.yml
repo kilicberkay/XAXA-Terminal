@@ -111,10 +111,11 @@ jobs:
             }
           '
 
-      - name: ShellCheck & Arch PKGBUILD dry-run
+      - name: ShellCheck & packaging dry-runs
         run: |
-          shellcheck -x -e SC2154 packaging/arch/render.sh
+          shellcheck -x -e SC2154 packaging/arch/render.sh packaging/linux/*.sh
           bash -n packaging/arch/PKGBUILD
+          bash -n packaging/macos/smoke.sh
           dummy="$RUNNER_TEMP/XAXA.Terminal_0.0.1_amd64.deb"
           printf 'dummy' > "$dummy"
           bash packaging/arch/render.sh 0.0.1 "$dummy" LICENSE "$RUNNER_TEMP/arch-test"

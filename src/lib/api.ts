@@ -912,10 +912,17 @@ export interface GeneratedKey {
   fingerprint: string;
 }
 
-export interface LocalStats {
+export interface LocalTermStats {
+  termId: string;
   cpuTicks: number;
-  totalTicks: number;
+  /** bytes */
   rss: number;
+  processes: number;
+}
+
+export interface LocalStats {
+  totalTicks: number;
+  terminals: LocalTermStats[];
 }
 
 /** Remote Linux server summary; ssh_stats returns an error if there is no /proc */

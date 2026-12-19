@@ -832,6 +832,8 @@ describe("DesktopTab", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "Resolution & DPI" }));
     expectAccessibleNames(container);
+    expect(screen.getByRole("spinbutton", { name: "Custom Width" })).toBeTruthy();
+    expect(screen.getByRole("spinbutton", { name: "Custom Height" })).toBeTruthy();
 
     // Preset 1920x1080
     await fireEvent.click(screen.getByRole("button", { name: "1920×1080" }));
@@ -1045,6 +1047,7 @@ describe("DesktopTab", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Capture & Record" }));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Export .rdp file" }));
     await waitFor(() => expect(m.argsOf("desktop_save_bytes")).toHaveLength(1));
+    expect(m.argsOf("plugin:dialog|save")[0].options).toMatchObject({ filters: [{ name: "RDP Profile", extensions: ["rdp"] }] });
     const parsed = parseRdpFile(atob(m.argsOf("desktop_save_bytes")[0].dataBase64 as string));
     expect(parsed).toMatchObject({
       security: "tls",

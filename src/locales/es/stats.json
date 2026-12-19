@@ -1,5 +1,5 @@
 {
-  "stats.localShells": "Intérpretes locales de esta pestaña · porcentaje de CPU total y suma de RSS sin procesos secundarios",
+  "stats.localShells": "Terminales locales de esta ventana · porcentaje de CPU total y memoria combinada de sus árboles de procesos, incluidos procesos secundarios y de WSL",
   "stats.sshResponse": "Tiempo de respuesta de las estadísticas SSH",
   "stats.group": "Estado del servidor",
   "stats.hostTitle": "{hostname} · {cores} núcleos",

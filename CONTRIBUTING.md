@@ -29,10 +29,10 @@ Project layout:
 | --- | --- |
 | `src/` | Svelte 5 + TypeScript frontend (`components/`, `lib/`, `locales/`) |
 | `src-tauri/` | Rust backend: SSH, SFTP, FTP, S3, WebDAV, VNC, RDP, PTY, vault, importers |
-| `src-tauri/tests/e2e/` | Rust end-to-end tests against in-process and OpenSSH test servers |
-| `e2e-ui/` | WebDriver UI tests (`tauri-driver`) |
-| `packaging/` | Arch Linux `PKGBUILD`, Homebrew cask, Scoop and Winget manifest templates |
-| `docs/` | Brand assets, screenshots and background reports (`docs/audit/`) |
+| `src-tauri/tests/` | Rust end-to-end tests against in-process servers and the Docker protocol lab (OpenSSH, FTP/FTPS, Telnet, serial, RDP, VNC, MinIO S3, WebDAV, FTPS data certificates); lab fixtures in `tests/docker/` |
+| `e2e-ui/` | WebDriver UI tests (`tauri-driver`), including per-protocol flows and the Windows runner suite |
+| `packaging/` | Arch Linux `PKGBUILD`, Homebrew cask, Scoop and Winget manifests, Linux/macOS/Windows smoke scripts and Windows runner helpers |
+| `docs/` | Brand assets, screenshots, platform testing guide (`PLATFORM_TESTING.md`) and background reports (`docs/audit/`) |
 
 ## Checks
 
@@ -49,7 +49,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test --lib
 ```
 
-The Rust end-to-end suite needs Docker for the OpenSSH test server and is optional locally: `cargo test --lib e2e -- --ignored --skip e2e::bench --test-threads=1`.
+The Rust end-to-end suite needs Docker for the protocol lab (OpenSSH, FTP/FTPS, Telnet, S3, WebDAV, VNC and RDP); see [docs/PLATFORM_TESTING.md](docs/PLATFORM_TESTING.md) for `src-tauri/tests/docker/lab.sh` and for the optional `cargo test --lib e2e -- --ignored --skip e2e::bench --test-threads=1` command. The UI e2e suite (`e2e-ui/`) uses `tauri-driver` and the same lab variables.
 
 ## Making changes
 

@@ -218,7 +218,8 @@
   let cursor = $state(-1);
   let anchor = -1;
   let table: HTMLTableElement | undefined = $state();
-  let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  let menu = $state<{ x: number; y: number; items: MenuItem[]; opener?: HTMLElement } | null>(null);
+  let moreButton = $state<HTMLButtonElement>();
   let reqSeq = 0;
   /** Another folder is being opened: a background refresh of the shown one must not cancel that */
   let opening = false;
@@ -537,6 +538,7 @@
   }
 
   async function onFilterKeydown(e: KeyboardEvent) {
+    if (e.isComposing) return;
     if (e.key === "Enter" || e.key === "ArrowDown" || e.key === "ArrowUp") {
       // In a long list the typed filter may not be applied yet
       appliedFilter = filter;
@@ -1073,7 +1075,7 @@
       items.push({ label: t("fm.uploadFile"), icon: "upload", run: () => onupload(false) });
       if (caps.canFolderTransfer) items.push({ label: t("fm.uploadFolder"), icon: "folder", run: () => onupload(true) });
     }
-    menu = { x: isRtl() ? r.right : r.left, y: r.bottom + 2, items };
+    menu = { x: isRtl() ? r.right : r.left, y: r.bottom + 2, items, opener: e.currentTarget as HTMLElement };
   }
 
   function closeMenu() {
@@ -1985,7 +1987,16 @@
         {/if}
       {/if}
     {:else}
-      <button type="button" class="btn-icon" aria-label={t("sidebar.more")} title={t("sidebar.more")} aria-haspopup="menu" onclick={openMoreMenu}>
+      <button
+        bind:this={moreButton}
+        type="button"
+        class="btn-icon"
+        aria-label={t("sidebar.more")}
+        title={t("sidebar.more")}
+        aria-haspopup="menu"
+        aria-expanded={menu?.opener === moreButton}
+        onclick={openMoreMenu}
+      >
         <Icon name="more" />
       </button>
     {/if}

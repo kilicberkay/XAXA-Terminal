@@ -116,6 +116,28 @@ impl S3Manager {
     }
 }
 
+/// Test helper: ETag of an object (multipart uploads end in `-<parts>`).
+#[cfg(test)]
+pub(crate) async fn test_object_etag(
+    state: &S3Manager,
+    conn_id: &str,
+    path: &str,
+) -> CmdResult<String> {
+    let conn = state.get(conn_id)?;
+    let (bucket, key) = require_bucket_path(path)?;
+    let head = conn
+        .send_bytes(Method::HEAD, Some(&bucket), &key, &[], &[], vec![])
+        .await?;
+    if !head.status().is_success() {
+        return Err(format_http_error(head.status(), ""));
+    }
+    head.headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+        .ok_or_else(|| "err.s3.noEtag".into())
+}
+
 pub(crate) fn install_rustls_provider() {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();

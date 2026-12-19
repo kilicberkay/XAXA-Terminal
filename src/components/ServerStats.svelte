@@ -1,12 +1,13 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { api, type ContainerInfo, type ServerStats, type ServiceInfo } from "../lib/api";
-  import { fmtNumber, locale, t } from "../lib/i18n.svelte";
+  import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { usagePct } from "./fm/util";
   import Icon from "./Icon.svelte";
 
   let { connId, active, onRunCommand }: { connId: string; active: boolean; onRunCommand?: (cmd: string) => void } = $props();
+  const uid = $props.id();
 
   const INTERVAL = 5000;
   const MAX_INTERVAL = 60_000;
@@ -35,6 +36,11 @@
   let inflight: { started: number; response: Promise<ServerStats> } | null = null;
 
   type PopoverTab = "overview" | "containers" | "services";
+  const STATS_TABS: readonly { id: PopoverTab; label: string }[] = [
+    { id: "overview", label: "stats.tabOverview" },
+    { id: "containers", label: "stats.tabContainers" },
+    { id: "services", label: "stats.tabServices" },
+  ];
   let popoverTab = $state<PopoverTab>("overview");
   let containers = $state<ContainerInfo[] | null>(null);
   let containersLoading = $state(false);
@@ -226,6 +232,29 @@
     else if (next === "services") void loadServices();
   }
 
+  /** Horizontal tablist: arrows follow reading direction, Home/End jump to the ends */
+  function tabKey(e: KeyboardEvent, current: PopoverTab): void {
+    if (e.isComposing) return;
+    const i = STATS_TABS.findIndex((x) => x.id === current);
+    const forward = isRtl() ? "ArrowLeft" : "ArrowRight";
+    const back = isRtl() ? "ArrowRight" : "ArrowLeft";
+    const next =
+      e.key === "Home"
+        ? 0
+        : e.key === "End"
+          ? STATS_TABS.length - 1
+          : e.key === forward
+            ? (i + 1) % STATS_TABS.length
+            : e.key === back
+              ? (i - 1 + STATS_TABS.length) % STATS_TABS.length
+              : undefined;
+    if (next === undefined) return;
+    e.preventDefault();
+    const target = STATS_TABS[next];
+    selectTab(target.id);
+    rootEl?.querySelector<HTMLElement>(`[role="tab"][id="${uid}-stats-tab-${target.id}"]`)?.focus();
+  }
+
   const safeArg = (v: string) => (/^[a-zA-Z0-9_.:/@-]+$/.test(v) ? v : `'${v.replace(/'/g, "'\\''")}'`);
 
   function runTerminalCmd(cmd: string): void {
@@ -323,21 +352,26 @@
         </div>
 
         <div class="mb-2.5 flex items-center gap-1 rounded-lg bg-wash p-0.5" role="tablist" aria-label={t("stats.details")}>
-          {#each [["overview", "stats.tabOverview"], ["containers", "stats.tabContainers"], ["services", "stats.tabServices"]] as const as [id, labelKey] (id)}
+          {#each STATS_TABS as tab (tab.id)}
             <button
               type="button"
               role="tab"
-              aria-selected={popoverTab === id}
-              class="flex-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors {popoverTab === id
+              id="{uid}-stats-tab-{tab.id}"
+              aria-selected={popoverTab === tab.id}
+              aria-controls="{uid}-stats-tabpanel"
+              tabindex={popoverTab === tab.id ? 0 : -1}
+              class="flex-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors {popoverTab === tab.id
                 ? 'bg-raised text-fg-strong shadow-xs'
                 : 'text-muted hover:text-fg'}"
-              onclick={() => selectTab(id)}
+              onclick={() => selectTab(tab.id)}
+              onkeydown={(e) => tabKey(e, tab.id)}
             >
-              {t(labelKey)}
+              {t(tab.label)}
             </button>
           {/each}
         </div>
 
+        <div id="{uid}-stats-tabpanel" role="tabpanel" aria-labelledby="{uid}-stats-tab-{popoverTab}">
         {#if popoverTab === "overview"}
         <div class="grid grid-cols-1 gap-x-4 gap-y-2 @xs:grid-cols-2">
           <div>
@@ -541,6 +575,7 @@
             </div>
           {/if}
         {/if}
+        </div>
       </div>
     {/if}
 

@@ -48,8 +48,10 @@ describe("GitChangesDialog", () => {
     // Selected file header displays the full readable path without truncation
     expect(dialog.querySelector("[data-selected-file-path]")?.textContent?.trim()).toBe("src/a.ts");
     await within(dialog).findByText("Lines added: 1, removed: 1");
-    within(dialog).getByRole("region", { name: "HEAD" });
-    within(dialog).getByRole("region", { name: "Working tree" });
+    // Fresh dialogs start in Unified view with Wrap on
+    expect(within(dialog).getByRole("button", { name: "Unified" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(dialog).getByRole("button", { name: "Wrap" }).getAttribute("aria-pressed")).toBe("true");
+    within(dialog).getByRole("region", { name: "HEAD → Working tree" });
     within(dialog).getByText("Only the first 3 files are listed");
     expect(ipc.argsOf("git_changed_files")).toEqual([{ path: "/r", distro: "Ubuntu", base: null }]);
 
@@ -106,7 +108,7 @@ describe("GitChangesDialog", () => {
     const rows = [...within(dialog).getByRole("list", { name: "Changed files" }).querySelectorAll<HTMLButtonElement>("[data-file-row]")];
     expect(rows.map((b) => b.title)).toEqual(["src/a.ts", "old.txt → new.txt"]);
     await within(dialog).findByText("Lines added: 1, removed: 1");
-    within(dialog).getByRole("region", { name: "aaaaaaa" });
+    within(dialog).getByRole("region", { name: "aaaaaaa → Working tree" });
     expect(ipc.argsOf("git_changed_files")).toEqual([{ path: "/r", distro: null, base }]);
     expect(ipc.argsOf("git_file_diff")).toEqual([{ path: "/r", distro: null, file: "src/a.ts", orig: null, base }]);
   });
@@ -239,10 +241,10 @@ describe("GitChangesDialog", () => {
       await settle();
       expect(ipc.argsOf("git_checkout")).toEqual([{ path: "/r", distro: null, branch: "feat/x", create: false }]);
 
-      // First click arms discard confirmation; second click executes git_discard
-      await fireEvent.click(within(dialog).getByRole("button", { name: "Discard changes: src/a.ts" }));
+      // The selected file header always shows a Discard changes button; two clicks arm and execute it
+      await fireEvent.click(within(dialog).getByRole("button", { name: "Discard changes" }));
       expect(ipc.argsOf("git_discard")).toEqual([]);
-      await fireEvent.click(within(dialog).getByRole("button", { name: "Discard changes?: src/a.ts" }));
+      await fireEvent.click(within(dialog).getByRole("button", { name: "Discard changes?" }));
       await settle();
       expect(ipc.argsOf("git_discard")).toEqual([{ path: "/r", distro: null, file: "src/a.ts", untracked: false, orig: null }]);
 

@@ -420,7 +420,9 @@ describe("DesktopMonitorWindow", () => {
 
     expect(screen.getByRole("region", { name: "Monitor 2" })).toBeTruthy();
     expect(screen.getByText("1920×1080")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+    const closeBtn = screen.getByRole("button", { name: "Close" });
+    expect(closeBtn.classList.contains("ms-1")).toBe(true);
+    expect(closeBtn.classList.contains("ml-1")).toBe(false);
     expectAccessibleNames(container);
   });
 

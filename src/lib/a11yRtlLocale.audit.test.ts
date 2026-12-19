@@ -385,6 +385,18 @@ describe("10-Locale Exhaustive Audit", () => {
     expect(segments.some((s) => s.tag === "b" && s.text === dangerousPath)).toBe(true);
     expect(segments.some((s) => s.tag === "code")).toBe(false);
   });
+
+  it("home tagline and desktop dialog/accessibility labels are translated in every non-English locale", () => {
+    const keys = ["home.tagline", "desktop.width", "desktop.height", "desktop.rdpProfileFilter"];
+    for (const key of keys) {
+      expect(typeof enDict[key], `en:${key}`).toBe("string");
+      for (const loc of EXPECTED_LOCALES.filter((l) => l !== "en")) {
+        const value = mergedLocaleDicts[loc][key];
+        expect(typeof value, `${loc}:${key} value type`).toBe("string");
+        expect(value, `${loc}:${key} must not copy English`).not.toBe(enDict[key]);
+      }
+    }
+  });
 });
 
 // ============================================================================
@@ -1176,7 +1188,10 @@ describe("StatusBar — Accessible Indicators, Roles, Drawer Toggles & RTL Audit
 
   it("renders accessible Arabic RTL labels, restores focus when closing agent menu with Escape, and keeps CPU/RAM LTR", async () => {
     mockApi({
-      local_stats: () => ({ cpuTicks: 10, totalTicks: 100, rss: 32 * 1024 ** 2 }),
+      local_stats: () => ({
+        totalTicks: 100,
+        terminals: [{ termId: "local-1", cpuTicks: 10, rss: 32 * 1024 ** 2, processes: 1 }],
+      }),
     });
     await setActiveLocale("ar");
     expect(isRtl()).toBe(true);

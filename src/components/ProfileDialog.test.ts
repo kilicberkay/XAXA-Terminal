@@ -806,9 +806,13 @@ describe("ProfileDialog — editing", () => {
     expect(toasts.map((t) => [t.kind, t.message])).toEqual([["error", "vault is locked"]]);
   });
 
-  it("Ctrl+S saves the profile", async () => {
+  it("Ctrl+S saves the profile; IME composition keys do not", async () => {
     savedProfile = existing;
     render(ProfileDialog, { profile: existing, onclose: vi.fn() });
+    await fireEvent.keyDown(window, { key: "s", code: "KeyS", ctrlKey: true, isComposing: true });
+    await flush();
+    expect(api.called("profile_save")).toBe(false);
+    expect(dialogOpen()).toBe(true);
     await fireEvent.keyDown(window, { key: "s", code: "KeyS", ctrlKey: true });
     await flush();
     expect(api.called("profile_save")).toBe(true);

@@ -380,7 +380,7 @@
   {:else if !list.files.length}
     <p class="empty">{t("git.noChanges")}</p>
   {:else}
-    <div class="grid gap-3 md:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]">
+    <div class="grid gap-3 md:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
       <div class="flex min-w-0 flex-col gap-2">
         {#if list.files.length > 5}
           <input
@@ -429,7 +429,7 @@
             </div>
           </div>
         {/if}
-        <ul class="max-h-[60vh] space-y-0.5 overflow-auto" aria-label={t("git.files")}>
+        <ul class="max-h-[60vh] space-y-0.5 overflow-auto pe-4 pb-1 [scrollbar-gutter:stable]" aria-label={t("git.files")}>
           {#each filteredFiles as f (f.path)}
             {@const parts = splitPath(f.path)}
             <li class="group flex items-center gap-0.5">
@@ -471,29 +471,29 @@
               {#if !review && !isNestedRepo(f) && typeof api.gitStage === "function"}
                 {@const armed = confirmDiscard === f.path}
                 <div
-                  class="flex shrink-0 items-center transition-opacity {armed
+                  class="flex shrink-0 items-center gap-1 pe-1 transition-opacity {armed || selected === f.path
                     ? 'pointer-events-auto opacity-100'
                     : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100'}"
                 >
                   <button
                     type="button"
-                    class="btn-icon h-6 w-6 focus-visible:-outline-offset-2"
+                    class="btn-icon h-7 w-7 focus-visible:-outline-offset-2"
                     title={f.staged && !f.unstaged ? t("git.unstage") : t("git.stage")}
                     aria-label={`${f.staged && !f.unstaged ? t("git.unstage") : t("git.stage")}: ${f.path}`}
                     disabled={!!busyOp}
                     onclick={() => void toggleStage(f)}
                   >
-                    <Icon name={f.staged && !f.unstaged ? "minus" : "plus"} size={12} />
+                    <Icon name={f.staged && !f.unstaged ? "minus" : "plus"} size={13} />
                   </button>
                   <button
                     type="button"
-                    class="btn-icon h-6 w-6 focus-visible:-outline-offset-2 {armed ? 'bg-danger-soft text-danger' : 'hover:text-danger'}"
+                    class="btn-icon h-7 w-7 focus-visible:-outline-offset-2 {armed ? 'bg-danger-soft text-danger' : 'hover:text-danger'}"
                     title={armed ? `${t("git.discard")}?` : t("git.discard")}
                     aria-label={armed ? `${t("git.discard")}?: ${f.path}` : `${t("git.discard")}: ${f.path}`}
                     disabled={!!busyOp}
                     onclick={() => void discardFile(f)}
                   >
-                    <Icon name={armed ? "check" : "undo"} size={12} />
+                    <Icon name={armed ? "check" : "undo"} size={13} />
                   </button>
                 </div>
               {/if}
@@ -540,6 +540,20 @@
             <div dir="ltr" class="min-w-0 flex-1 break-all font-mono" data-selected-file-path>
               {#if selectedFile.orig}<span class="text-muted">{selectedFile.orig} → </span>{/if}{#if sp.dir}<span class="text-muted">{sp.dir}/</span>{/if}<span class="font-semibold text-fg-strong">{sp.name}</span>
             </div>
+            {#if !review && !isNestedRepo(selectedFile) && typeof api.gitStage === "function"}
+              {@const armed = confirmDiscard === selectedFile.path}
+              <button
+                type="button"
+                class="btn btn-sm h-6 shrink-0 gap-1 px-2 text-[11px] {armed ? 'bg-danger-soft text-danger' : 'hover:text-danger'}"
+                title={armed ? `${t("git.discard")}?` : t("git.discard")}
+                aria-label={armed ? `${t("git.discard")}?` : t("git.discard")}
+                disabled={!!busyOp}
+                onclick={() => void discardFile(selectedFile)}
+              >
+                <Icon name={armed ? "check" : "undo"} size={12} />
+                {armed ? `${t("git.discard")}?` : t("git.discard")}
+              </button>
+            {/if}
             <button
               type="button"
               class="btn-icon h-6 w-6 shrink-0"

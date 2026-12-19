@@ -65,5 +65,11 @@
   "status.nextDone": "Ke agen selesai berikutnya",
   "status.agentList": "Semua agen",
   "status.notices": "Notifikasi agen terbaru",
-  "status.noticesClear": "Hapus notifikasi"
+  "status.noticesClear": "Hapus notifikasi",
+  "status.localTerminals": {
+    "other": "{count} terminal"
+  },
+  "status.localProcesses": {
+    "other": "{count} proses"
+  }
 }

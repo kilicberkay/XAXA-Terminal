@@ -467,10 +467,14 @@ describe("SnippetsPanel", () => {
     expect(screen.getByText("No matching snippets.")).toBeTruthy();
   });
 
-  it("Ctrl+Enter / Cmd+Enter saves from the command text area", async () => {
+  it("Ctrl+Enter / Cmd+Enter saves from the command text area; IME composition Enter does not", async () => {
     const { m } = setup();
     await fireEvent.click(screen.getByRole("button", { name: "Edit: Disk" }));
     const cmd = screen.getByLabelText("Command");
+    await fireEvent.keyDown(cmd, { key: "Enter", ctrlKey: true, isComposing: true });
+    await flush();
+    expect(m.argsOf("snippets_set")).toHaveLength(0);
+    expect(openDialogs()).toEqual(["Edit snippet"]);
     await fireEvent.keyDown(cmd, { key: "Enter", ctrlKey: true });
     await flush();
     expect(m.argsOf("snippets_set")).toHaveLength(1);

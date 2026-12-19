@@ -530,6 +530,8 @@ struct LocalTerm {
     /// Unix only: for SIGKILL to a shell that ignores SIGHUP (on Windows kill is already TerminateProcess).
     #[cfg_attr(not(unix), allow(dead_code))]
     pid: Option<u32>,
+    /// Windows WSL shells: (wsl.exe path, distro name; empty = default distro); used for resource accounting.
+    wsl: Option<(String, String)>,
 }
 
 impl TermHandle for LocalTerm {
@@ -537,6 +539,10 @@ impl TermHandle for LocalTerm {
         // Only return the PID while the child has not been reaped (prevents inspecting a reused PID).
         let alive = self.killer.lock().ok().is_some_and(|k| k.is_some());
         if alive { self.pid } else { None }
+    }
+
+    fn wsl(&self) -> Option<(String, String)> {
+        self.wsl.clone()
     }
 
     fn write(&self, data: &[u8]) -> CmdResult<()> {
@@ -651,27 +657,40 @@ const CMD_PROMPT: &str = r"$e]9;9;$P$e\$e]133;A$e\$P$G";
 /// would switch it off; Linux bash then gets it from here. Safe under `set -u` even when HOSTNAME is unset.
 const BASH_TITLE: &str = r#"__xaxa_h="${HOSTNAME:-}"; printf "\033]0;%s@%s:%s\007" "${USER:-}" "${__xaxa_h%%.*}" "${PWD/#${HOME:-}/\~}"; unset __xaxa_h"#;
 
-/// Ensures `WSLENV` forwards `PROMPT_COMMAND` from Windows into WSL without path translation (`/u`).
-/// An existing `PROMPT_COMMAND/w` (WSL→Win only) or `PROMPT_COMMAND/p` (path-mangled) entry is replaced/upgraded.
-fn merge_wslenv_prompt_command(existing: Option<String>) -> String {
+/// Distro name for a WSL shell (`wsl:<distro>`), or an empty name for a plain wsl.exe (default distro).
+fn wsl_distro(shell: &ShellInfo) -> Option<String> {
+    if let Some(distro) = shell.id.strip_prefix("wsl:") {
+        return Some(distro.to_owned());
+    }
+    let plain = shell.name.eq_ignore_ascii_case("wsl")
+        || Path::new(&shell.path)
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("wsl.exe"));
+    plain.then(String::new)
+}
+
+/// Ensures `WSLENV` forwards `name` from Windows into WSL without path translation (`/u`).
+/// An existing `NAME/w` (WSL→Win only) or `NAME/p` (path-mangled) entry is replaced/upgraded.
+fn merge_wslenv_entry(existing: Option<String>, name: &str) -> String {
     let Some(w) = existing else {
-        return "PROMPT_COMMAND/u".into();
+        return format!("{name}/u");
     };
     if w.is_empty() {
-        return "PROMPT_COMMAND/u".into();
+        return format!("{name}/u");
     }
+    let prefix = format!("{name}/");
     let mut has_ok = false;
     let mut parts: Vec<String> = Vec::new();
     for entry in w.split(':').filter(|e| !e.is_empty()) {
-        if let Some(flags) = entry.strip_prefix("PROMPT_COMMAND/") {
-            // /u forwards Win->WSL; reject /p and /l which mangle the bash script as a path.
+        if let Some(flags) = entry.strip_prefix(&prefix) {
+            // /u forwards Win->WSL; reject /p and /l which mangle values as paths/lists.
             if flags.contains('u') && !flags.contains('p') && !flags.contains('l') {
                 has_ok = true;
                 parts.push(entry.to_owned());
             }
-            // Otherwise drop incompatible PROMPT_COMMAND flags and replace with /u below.
-        } else if entry == "PROMPT_COMMAND" {
-            // Bare PROMPT_COMMAND forwards both ways unmodified.
+            // Otherwise drop incompatible flags and replace with /u below.
+        } else if entry == name {
+            // Bare entry forwards both ways unmodified.
             has_ok = true;
             parts.push(entry.to_owned());
         } else {
@@ -679,9 +698,13 @@ fn merge_wslenv_prompt_command(existing: Option<String>) -> String {
         }
     }
     if !has_ok {
-        parts.push("PROMPT_COMMAND/u".into());
+        parts.push(format!("{name}/u"));
     }
     parts.join(":")
+}
+
+fn merge_wslenv_prompt_command(existing: Option<String>) -> String {
+    merge_wslenv_entry(existing, "PROMPT_COMMAND")
 }
 
 /// Environment that makes the shell report its folder at every prompt, without touching user files. `parent` reads the
@@ -698,7 +721,7 @@ fn cwd_report_env(
     };
     // wsl.exe passes Windows variables listed in WSLENV (`:`-separated, case-sensitive names) into the distro;
     // `/u`: only from Windows into WSL, unchanged (no path translation).
-    if shell.id.starts_with("wsl:") || shell.name.eq_ignore_ascii_case("wsl") {
+    if wsl_distro(shell).is_some() {
         let wslenv = merge_wslenv_prompt_command(parent("WSLENV"));
         return vec![("PROMPT_COMMAND", prompt_command(true)), ("WSLENV", wslenv)];
     }
@@ -1004,10 +1027,24 @@ fn local_open_sync<R: Runtime>(
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     // Folder reporting through the environment and safe shell-integration wrappers
-    let parent = |k: &str| cmd.get_env(k)?.to_str().map(str::to_owned);
-    for (k, v) in cwd_report_env(&shell, parent) {
+    let report_env = {
+        let parent = |k: &str| cmd.get_env(k)?.to_str().map(str::to_owned);
+        cwd_report_env(&shell, parent)
+    };
+    for (k, v) in report_env {
         cmd.env(k, v);
     }
+    let id = Terminals::new_id();
+    // WSL terminals carry their terminal id into Linux so resource sampling can include the distro's process tree.
+    let wsl_distro_name = wsl_distro(&shell);
+    if wsl_distro_name.is_some() {
+        let current = cmd
+            .get_env("WSLENV")
+            .map(|v| v.to_string_lossy().into_owned());
+        cmd.env("WSLENV", merge_wslenv_entry(current, "XAXA_TERM_ID"));
+        cmd.env("XAXA_TERM_ID", &id);
+    }
+    let wsl = wsl_distro_name.map(|distro| (shell.path.clone(), distro));
     apply_shell_integration(&shell, &mut cmd);
 
     let mut child = pair
@@ -1042,12 +1079,12 @@ fn local_open_sync<R: Runtime>(
         }
     });
 
-    let id = Terminals::new_id();
     let handle = Arc::new(LocalTerm {
         master: Mutex::new(Some(pair.master)),
         write_tx: Mutex::new(Some(write_tx)),
         killer: Arc::new(Mutex::new(Some(killer))),
         pid,
+        wsl,
     });
     app.state::<Terminals>().insert(id.clone(), handle.clone());
     let flow = app.state::<Terminals>().flow(&id);
@@ -1423,6 +1460,25 @@ mod tests {
             wsl_env(&shell(r"C:\Windows\System32\wsl.exe", "wsl"), None),
             with_wslenv("PROMPT_COMMAND/u")
         );
+        // The terminal id is forwarded as well, keeping existing entries and fixing bad flags.
+        assert_eq!(
+            merge_wslenv_entry(Some("PROMPT_COMMAND/u:GOPATH/l".into()), "XAXA_TERM_ID"),
+            "PROMPT_COMMAND/u:GOPATH/l:XAXA_TERM_ID/u"
+        );
+        assert_eq!(
+            merge_wslenv_entry(Some("XAXA_TERM_ID/p".into()), "XAXA_TERM_ID"),
+            "XAXA_TERM_ID/u"
+        );
+        assert_eq!(
+            merge_wslenv_entry(Some("XAXA_TERM_ID".into()), "XAXA_TERM_ID"),
+            "XAXA_TERM_ID"
+        );
+        assert_eq!(wsl_distro(&distro).as_deref(), Some("Ubuntu"));
+        assert_eq!(
+            wsl_distro(&shell(r"C:\Windows\System32\wsl.exe", "wsl")).as_deref(),
+            Some("")
+        );
+        assert_eq!(wsl_distro(&bash), None);
 
         for name in ["zsh", "fish", "pwsh", "powershell", "sh", "dash"] {
             assert!(

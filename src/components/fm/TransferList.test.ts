@@ -32,7 +32,8 @@ function add(t: Partial<Transfer> & Pick<Transfer, "id" | "name" | "status">): v
 
 const rows = () => screen.getAllByRole("listitem");
 const isSelected = (row: HTMLElement) => within(row).queryByText("Selected") !== null;
-const openMore = () => fireEvent.click(screen.getByRole("button", { name: "More transfer actions" }));
+const moreBtn = () => screen.getByRole("button", { name: "More transfer actions" });
+const openMore = () => fireEvent.click(moreBtn());
 const menuItems = () => screen.getAllByRole("menuitem").map((m) => m.textContent?.trim());
 
 const cancelBtn = (name: string) => screen.queryByRole("button", { name: `Cancel transfer of ${name}` });
@@ -151,7 +152,9 @@ describe("TransferList", { shuffle: false }, () => {
     render(TransferList, { connId: "c1" });
     const row = screen.getByRole("button", { name: /^photos Completed/ });
     expect(row.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(row.getAttribute("aria-expanded")).toBe("false");
     await fireEvent.click(row);
+    expect(row.getAttribute("aria-expanded")).toBe("true");
     const dialog = screen.getByRole("dialog", { name: "photos" });
     const text = dialog.textContent!;
     for (const part of ["/srv/photos", "/home/u/photos", "Completed", "8.0 MiB", "4s", "2.0 MiB/s", "… and 1 more item"]) {
@@ -210,8 +213,13 @@ describe("TransferList", { shuffle: false }, () => {
     add({ id: "3", name: "c", status: "error", error: "x" });
     add({ id: "4", name: "d", status: "done", connId: "c2" });
     render(TransferList, { connId: "c1" });
+    expect(moreBtn().getAttribute("aria-expanded")).toBe("false");
     await openMore();
+    expect(moreBtn().getAttribute("aria-expanded")).toBe("true");
     expect(menuItems()).toEqual(["Transfer log", "Clear completed", "Clear failed", "Clear finished"]);
+    await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(moreBtn().getAttribute("aria-expanded")).toBe("false");
+    await openMore();
     await fireEvent.click(screen.getByRole("menuitem", { name: "Clear finished" }));
     expect(screen.queryByText("b")).toBeNull();
     expect(screen.queryByText("c")).toBeNull();

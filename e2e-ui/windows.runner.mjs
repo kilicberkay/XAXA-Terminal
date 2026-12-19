@@ -1,0 +1,178 @@
+// Focused UI e2e suite for the self-hosted Windows VM runner (also runnable on Linux for debugging).
+// Covers 5 main flows: first launch/vault, local terminal, SSH + SFTP against the protocol lab,
+// settings/lock/tabs, and language/RTL. Run: node --test e2e-ui/windows.runner.mjs
+import assert from "node:assert/strict";
+import { rmSync } from "node:fs";
+import { after, before, describe, test } from "node:test";
+import { By, Key, button, click, field, label, text, type, visible, waitFor } from "./helpers.mjs";
+import * as h from "./helpers.mjs";
+
+const PASSWORD = "Win-E2e-Password-2026!";
+const tabs = By.css("header [data-tab]");
+let d = null;
+
+const step = (name, fn) => test(name, (context) => h.shotOnFail(() => d, name, () => fn(context)));
+
+async function closeAllTabs() {
+  while ((await d.findElements(tabs)).length) {
+    const n = (await d.findElements(tabs)).length;
+    await click(d, By.css('[aria-label^="Close tab"]'));
+    await waitFor(async () => (await d.findElements(tabs)).length < n, { message: "tab closed" });
+  }
+}
+
+async function profileMenu(name, item) {
+  await click(d, By.xpath(`//nav[@aria-label="Session list"]//button[.//span[normalize-space()="${name}"]]`));
+  await click(d, label(`More actions: ${name}`));
+  await click(d, By.xpath(`//*[@role="menuitem"][normalize-space()="${item}"]`));
+}
+
+async function openSettings() {
+  await click(d, By.css('button[aria-label="Settings"]'));
+  await visible(d, By.css('dialog[aria-label="Settings"]'));
+}
+
+async function closeDialog(title) {
+  await click(d, By.css(`dialog[aria-label="${title}"] [aria-label="Close"]`));
+  await waitFor(async () => !(await d.findElement(By.css(`dialog[aria-label="${title}"]`)).isDisplayed()), {
+    message: `${title} closed`,
+  });
+}
+
+const sshEnv = process.env.XAXA_E2E_SSH;
+const sshUser = process.env.XAXA_E2E_USER;
+const sshPassword = process.env.XAXA_E2E_PASSWORD;
+const sshKey = process.env.XAXA_E2E_KEY;
+const skipSsh =
+  !(sshEnv && sshUser && (sshPassword || sshKey)) &&
+  "XAXA_E2E_SSH, XAXA_E2E_USER and XAXA_E2E_PASSWORD (or XAXA_E2E_KEY) are not set";
+
+before(async () => {
+  await h.startDriver();
+});
+
+after(async () => {
+  if (d) await h.quit(d);
+  h.stopDriver();
+  await h.sleep(3000);
+  rmSync(h.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+});
+
+describe("XAXA Terminal (Windows runner subset)", () => {
+  step("first launch: create the vault and open the main window", async () => {
+    d = await h.launch();
+    await d.executeScript(
+      "localStorage.setItem('xaxa.settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('xaxa.settings') || '{}'), language: 'en' })); location.reload();",
+    );
+    await visible(d, text("Create a master password"), { timeout: 30_000 });
+    await type(d, field("Master password"), PASSWORD);
+    await type(d, field("Repeat password"), PASSWORD);
+    const updates = await visible(d, By.css('dialog[aria-labelledby="lock-title"] input[type="checkbox"]'));
+    if (await updates.isSelected()) await updates.click();
+    await click(d, button("Create vault"));
+    await h.waitMain(d);
+    await visible(d, text("Your server. Direct."));
+  });
+
+  step("local terminal: command output and search", async () => {
+    await click(d, label("New local terminal"));
+    await h.typeInTerminal(d, "echo xaxa-$((6*7))\n");
+    const found = await h.searchTerminal(d, "xaxa-42");
+    assert.ok(found);
+  });
+
+  step("lock/unlock and settings language/RTL", async () => {
+    await h.ctrlShift(d, "l");
+    await visible(d, text("Vault locked"));
+    await h.unlock(d, PASSWORD);
+    await openSettings();
+    const pick = (code) => click(d, By.css(`#st-language option[value="${code}"]`));
+    const html = (attr) => d.executeScript(`return document.documentElement.${attr}`);
+    await pick("tr");
+    await waitFor(async () => (await html("lang")) === "tr", { message: "html lang=tr" });
+    await visible(d, By.css('dialog[aria-label="Ayarlar"]'));
+    await pick("ar");
+    await waitFor(async () => (await html("dir")) === "rtl", { message: "html dir=rtl" });
+    await pick("en");
+    await waitFor(async () => (await html("dir")) === "ltr" && (await html("lang")) === "en", { message: "English, ltr" });
+    await closeDialog("Settings");
+  });
+
+  step("tabs: open, pin/unpin via keyboard menu, close and reopen", async () => {
+    await closeAllTabs();
+    for (let i = 0; i < 2; i++) await click(d, label("New local terminal"));
+    await waitFor(async () => (await d.findElements(tabs)).length === 2, { message: "2 tabs" });
+    const activeId = () =>
+      d.executeScript(
+        'return document.querySelector(\'header [data-tab] button[aria-current="page"]\')?.closest("[data-tab]")?.dataset.tab ?? null',
+      );
+    const tabText = (id) =>
+      d.executeScript('return document.querySelector(`header [data-tab="${CSS.escape(arguments[0])}"] button`)?.textContent ?? ""', id);
+    await d.executeScript('document.querySelector(\'header [data-tab] button[aria-current="page"]\')?.focus()');
+    await d.actions().keyDown(Key.SHIFT).sendKeys(Key.F10).keyUp(Key.SHIFT).perform();
+    await click(d, By.xpath('//*[@role="menuitem"][normalize-space()="Pin tab"]'));
+    const pinnedId = await activeId();
+    await waitFor(async () => /\(Pinned\)/.test(await tabText(pinnedId)), { message: "pinned tab" });
+    await d.executeScript('document.querySelector(\'header [data-tab] button[aria-current="page"]\')?.focus()');
+    await d.actions().keyDown(Key.SHIFT).sendKeys(Key.F10).keyUp(Key.SHIFT).perform();
+    await click(d, By.xpath('//*[@role="menuitem"][normalize-space()="Unpin tab"]'));
+    await waitFor(async () => !/\(Pinned\)/.test(await tabText(pinnedId)), { message: "unpinned tab" });
+    const n = (await d.findElements(tabs)).length;
+    const closingId = await activeId();
+    await click(d, By.css(`header [data-tab="${closingId}"] [data-tab-close]`));
+    await waitFor(async () => (await d.findElements(tabs)).length === n - 1, { message: "tab closed" });
+    await h.ctrlShift(d, "y");
+    await waitFor(async () => (await d.findElements(tabs)).length === n, { message: "tab reopened" });
+    await closeAllTabs();
+  });
+});
+
+describe("SSH + SFTP (real OpenSSH server)", { skip: skipSsh }, () => {
+  const [sshHost, sshPort = "22"] = (sshEnv ?? "").split(/:(?=\d+$)/);
+  const dir = `xaxa-win-${process.pid}`;
+
+  step("SSH connect, trust, command, SFTP pane and folder", async () => {
+    await click(d, label("New session"));
+    await visible(d, By.css('dialog[aria-label="New SSH session"]'));
+    await type(d, field("Name"), "win-e2e-ssh");
+    await type(d, field("Host"), sshHost);
+    await type(d, field("Port"), sshPort);
+    await type(d, field("Username"), sshUser);
+    if (!sshPassword) {
+      await click(d, button("Private key"));
+      await type(d, field("Private key file"), sshKey);
+    }
+    await click(d, button("Save"));
+    await profileMenu("win-e2e-ssh", "SSH terminal");
+    if (sshPassword) {
+      await type(d, field("Password"), sshPassword);
+      await click(d, button("Connect"));
+    }
+    await visible(d, By.css('dialog[aria-label="Unknown host key"]'), { timeout: 30_000 });
+    await click(d, button("Trust and connect"));
+    await waitFor(
+      async () => {
+        await h.typeInTerminal(d, "printf 'win-ssh-%s\\n' 42\n");
+        return h.searchTerminal(d, "win-ssh-42", 3000).catch(() => null);
+      },
+      { timeout: 45_000, interval: 0, message: 'terminal shows "win-ssh-42"' },
+    );
+    const pane = await visible(d, By.css('section[aria-label="Remote files"]'), { timeout: 30_000 });
+    const pathInput = await pane.findElement(By.css('[aria-label="Remote path"]'));
+    await waitFor(async () => /^\//.test((await pathInput.getAttribute("value")) ?? ""), { message: "remote home dir" });
+    await pane.findElement(By.css('[aria-label="New folder"]')).click();
+    const dialog = await visible(d, By.css('dialog[aria-label="New folder"]'));
+    await dialog.findElement(By.css("input")).sendKeys(dir);
+    await dialog.findElement(By.xpath('.//button[normalize-space()="Create"]')).click();
+    await visible(d, By.xpath(`//table[@aria-label="Remote file list"]//span[normalize-space()="${dir}"]`));
+    // Clean up while the SSH terminal is still open (the tab closes right after).
+    await waitFor(
+      async () => {
+        await h.typeInTerminal(d, `rmdir ${dir} 2>/dev/null; printf 'win-rm-%s\\n' 42\n`);
+        return h.searchTerminal(d, "win-rm-42", 3000).catch(() => null);
+      },
+      { timeout: 30_000, interval: 0, message: "cleanup output" },
+    );
+    await closeAllTabs();
+  });
+});

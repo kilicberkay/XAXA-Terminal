@@ -224,6 +224,7 @@
   }
 
   function handleKeydown(e: KeyboardEvent): void {
+    if (e.isComposing) return;
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z") {
       if (ops.length > 0) {
         e.preventDefault();
@@ -280,7 +281,7 @@
         onclick={undo}
         title="{t('desktop.annotateUndo')} (Ctrl+Z)"
       >
-        <Icon name="arrow-left" size={14} />
+        <Icon name="arrow-left" size={14} class="rtl:-scale-x-100" />
         <span>{t("desktop.annotateUndo")}</span>
       </button>
     </div>

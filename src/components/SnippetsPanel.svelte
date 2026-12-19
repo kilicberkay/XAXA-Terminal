@@ -416,6 +416,7 @@
         aria-invalid={cmdBad}
         aria-describedby={cmdBad ? `${uid}-err` : `${uid}-cmd-help`}
         onkeydown={(e) => {
+          if (e.isComposing) return;
           if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
             e.preventDefault();
             void submitForm();

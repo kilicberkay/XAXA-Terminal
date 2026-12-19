@@ -403,6 +403,72 @@ describe("ServerStats", () => {
     expect(document.activeElement?.getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("details tabs use roving tabindex and arrow/Home/End navigation, mirrored in RTL", async () => {
+    mockApi({
+      ssh_stats: () => sample(),
+      ssh_list_containers: () => [],
+      ssh_list_services: () => [],
+    });
+    const { unmount } = render(ServerStats, { connId: "c1", active: true });
+    await step();
+    await fireEvent.click(group()!);
+    const pop = screen.getByRole("region", { name: "Server details" });
+    const tabs = within(pop).getAllByRole("tab");
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    const overviewPanel = within(pop).getByRole("tabpanel", { name: "Overview" });
+    expect(tabs[0].getAttribute("aria-controls")).toBe(overviewPanel.id);
+    expect(overviewPanel.id).toBeTruthy();
+    expect(overviewPanel.getAttribute("aria-labelledby")).toBe(tabs[0].id);
+
+    tabs[0].focus();
+    await fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
+    await step();
+    expect(document.activeElement).toBe(tabs[1]);
+    expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+    expect(tabs[1].tabIndex).toBe(0);
+    expect(tabs[0].tabIndex).toBe(-1);
+    expect(within(pop).getByRole("tabpanel", { name: "Containers" })).toBeTruthy();
+    await fireEvent.keyDown(tabs[1], { key: "End" });
+    await step();
+    expect(document.activeElement).toBe(tabs[2]);
+    expect(tabs[2].getAttribute("aria-selected")).toBe("true");
+    await fireEvent.keyDown(tabs[2], { key: "ArrowRight" });
+    await step();
+    expect(document.activeElement).toBe(tabs[0]);
+    await fireEvent.keyDown(tabs[0], { key: "Home" });
+    await step();
+    expect(document.activeElement).toBe(tabs[0]);
+    unmount();
+    clearMocks();
+
+    // Arabic RTL: ArrowLeft moves forward, ArrowRight moves back
+    const { settings } = await import("../lib/settings.svelte");
+    const { loadLocale, isRtl, t } = await import("../lib/i18n.svelte");
+    const prev = settings.language;
+    settings.language = "ar";
+    await loadLocale("ar");
+    mockApi({ ssh_stats: () => sample(), ssh_list_containers: () => [], ssh_list_services: () => [] });
+    try {
+      expect(isRtl()).toBe(true);
+      render(ServerStats, { connId: "c1", active: true });
+      await step();
+      await fireEvent.click(screen.getByRole("group", { name: t("stats.group") }));
+      const rtlTabs = within(screen.getByRole("region", { name: t("stats.details") })).getAllByRole("tab");
+      rtlTabs[0].focus();
+      await fireEvent.keyDown(rtlTabs[0], { key: "ArrowLeft" });
+      await step();
+      expect(document.activeElement).toBe(rtlTabs[1]);
+      expect(rtlTabs[1].getAttribute("aria-selected")).toBe("true");
+      await fireEvent.keyDown(rtlTabs[1], { key: "ArrowRight" });
+      await step();
+      expect(document.activeElement).toBe(rtlTabs[0]);
+    } finally {
+      settings.language = prev;
+    }
+    await step();
+  });
+
   it("an open popover in a background tab leaves Escape to the active tab", async () => {
     mockApi({ ssh_stats: () => sample() });
     // A reactive getter changes only `active`, as the tab switch in the parent does

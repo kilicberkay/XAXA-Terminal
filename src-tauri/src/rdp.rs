@@ -499,6 +499,17 @@ pub struct RdpManager {
     pub(crate) sessions: StdMutex<HashMap<String, RdpSessionHandle>>,
 }
 
+/// Aborts a session task, waits until its future (and any buffered image/FreeRDP handles) is dropped,
+/// then trims the heap off the async runtime. `drop_all` and `rdp_disconnect` need this too because
+/// aborting skips the cleanup at the end of the task body.
+fn trim_after_abort(task: JoinHandle<()>) {
+    task.abort();
+    tauri::async_runtime::spawn(async move {
+        let _ = task.await;
+        let _ = tokio::task::spawn_blocking(crate::trim_heap).await;
+    });
+}
+
 impl RdpManager {
     /// Stops sending frames to the mirrors of a destroyed window.
     pub(crate) fn drop_window_mirrors(&self, label: &str) {
@@ -539,7 +550,7 @@ impl RdpManager {
                     srv.stop();
                 }
                 *s.ws_tx.lock().unwrap() = None;
-                s.session_task.abort();
+                trim_after_abort(s.session_task);
                 close_monitor_windows_for(app, &conn_id);
             }
         }
@@ -2412,6 +2423,11 @@ where
                 },
             );
         }
+        drop(image);
+        drop(active_stage);
+        drop(framed);
+        // Glibc's trim walks all arenas; keep it off the Tokio worker so IPC/SSH stay responsive.
+        let _ = tokio::task::spawn_blocking(crate::trim_heap).await;
     });
 
     RdpSessionHandle {
@@ -2791,7 +2807,7 @@ pub async fn rdp_disconnect(
             srv.stop();
         }
         *session.ws_tx.lock().unwrap() = None;
-        session.session_task.abort();
+        trim_after_abort(session.session_task);
         if let Some(ssh_cid) = session.owned_ssh_conn_id {
             let _ = ssh::ssh_disconnect(app.clone(), ssh_cid).await;
         }

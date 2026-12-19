@@ -104,6 +104,8 @@ describe("ScreenshotAnnotator", () => {
     expect(rectBtn.getAttribute("aria-pressed")).toBe("false");
     expect(blurBtn.getAttribute("aria-pressed")).toBe("false");
     expect(undoBtn.disabled).toBe(true);
+    // Undo arrow follows the reading direction in Arabic RTL
+    expect(undoBtn.querySelector("svg")?.classList.contains("rtl:-scale-x-100")).toBe(true);
 
     expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
@@ -195,6 +197,10 @@ describe("ScreenshotAnnotator", () => {
     });
     expect(ctx.getImageData).not.toHaveBeenCalled();
     expect(ctx.putImageData).not.toHaveBeenCalled();
+
+    // IME composition keys do not undo annotations
+    await fireEvent.keyDown(window, { key: "z", code: "KeyZ", ctrlKey: true, isComposing: true });
+    expect(undoBtn.disabled).toBe(false);
 
     // Undo all 3 annotations
     await fireEvent.click(undoBtn);

@@ -169,6 +169,8 @@ describe("FileManager: dual panel", () => {
     await setup();
     const filterOf = (side: "Local" | "Remote") => within(pane(side)).getByRole("textbox", { name: "Filter by file name" });
     (document.activeElement as HTMLElement | null)?.blur();
+    await fireEvent.keyDown(window, { key: "f", code: "KeyF", ctrlKey: true, isComposing: true });
+    expect(document.activeElement).not.toBe(filterOf("Remote"));
     await fireEvent.keyDown(window, { key: "f", code: "KeyF", ctrlKey: true });
     expect(document.activeElement).toBe(filterOf("Remote"));
     within(pane("Local")).getByRole("textbox", { name: "Local path" }).focus();
@@ -215,7 +217,10 @@ describe("FileManager: dual panel", () => {
     await addBookmark("Logs");
     view.unmount();
     await setup({ bookmarkScope: "p1" });
-    await fireEvent.click(screen.getByRole("button", { name: "Bookmarks (1)" }));
+    const bookmarksBtn = screen.getByRole("button", { name: "Bookmarks (1)" });
+    expect(bookmarksBtn.getAttribute("aria-expanded")).toBe("false");
+    await fireEvent.click(bookmarksBtn);
+    expect(bookmarksBtn.getAttribute("aria-expanded")).toBe("true");
     const list = screen.getByRole("dialog", { name: "Bookmarks" });
     await fireEvent.click(within(list).getByRole("button", { name: "Logs /dl ↔ /var/log" }));
     await flush();

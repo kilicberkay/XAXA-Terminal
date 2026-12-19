@@ -480,6 +480,7 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
+    if (e.isComposing) return;
     if ((e.ctrlKey || e.metaKey) && (e.code === "KeyS" || (!e.code && e.key.toLowerCase() === "s"))) {
       e.preventDefault();
       void save();
@@ -648,6 +649,11 @@
         aria-label={t("fmEditor.findLabel")}
         placeholder={t("fmEditor.findPlaceholder")}
         onkeydown={(e) => {
+          if (e.isComposing) {
+            // Keep composition Escape from closing the surrounding editor dialog
+            if (e.key === "Escape") e.stopPropagation();
+            return;
+          }
           if (e.key === "Enter") {
             e.preventDefault();
             jumpToMatch(e.shiftKey ? matchIndex - 1 : matchIndex + 1);

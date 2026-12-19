@@ -273,76 +273,481 @@ fn cpu_counters(line: &str) -> Option<(u64, u64)> {
     Some((cpu_total, cpu_idle))
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalTermStats {
+    pub term_id: String,
+    pub cpu_ticks: u64,
+    pub rss: u64,
+    pub processes: u32,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalStats {
+    pub total_ticks: u64,
+    pub terminals: Vec<LocalTermStats>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct LocalUsage {
     cpu_ticks: u64,
-    total_ticks: u64,
     rss: u64,
+    processes: u32,
+}
+
+fn build_local_stats(
+    total_ticks: u64,
+    targets: &[crate::term::LocalTarget],
+    usages: HashMap<String, LocalUsage>,
+) -> LocalStats {
+    LocalStats {
+        total_ticks,
+        terminals: targets
+            .iter()
+            .filter_map(|target| {
+                let usage = usages.get(&target.term_id)?;
+                Some(LocalTermStats {
+                    term_id: target.term_id.clone(),
+                    cpu_ticks: usage.cpu_ticks,
+                    rss: usage.rss,
+                    processes: usage.processes,
+                })
+            })
+            .collect(),
+    }
 }
 
 #[cfg(target_os = "linux")]
-fn shell_counters(stat: &str, status: &str) -> Option<(u64, u64)> {
-    // The process name may contain spaces and parentheses: the first field after the last ')' is field 3.
-    let mut fields = stat.rsplit_once(')')?.1.split_ascii_whitespace();
-    let user: u64 = fields.nth(11)?.parse().ok()?;
-    let system: u64 = fields.next()?.parse().ok()?;
-    let rss: u64 = status
-        .lines()
-        .find_map(|l| l.strip_prefix("VmRSS:"))?
-        .trim()
-        .strip_suffix(" kB")?
-        .parse()
-        .ok()?;
-    Some((user.checked_add(system)?, rss.checked_mul(1024)?))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ProcInfo {
+    ppid: u32,
+    sid: u32,
+    cpu_ticks: u64,
+}
+
+/// Fields after the process name (which may contain spaces and parentheses), starting at field 3 (state).
+#[cfg(target_os = "linux")]
+fn parse_proc_stat(stat: &str) -> Option<ProcInfo> {
+    let tokens: Vec<&str> = stat.rsplit_once(')')?.1.split_ascii_whitespace().collect();
+    let ppid = tokens.get(1)?.parse().ok()?;
+    let sid = tokens.get(3)?.parse().ok()?;
+    // utime, stime, cutime, cstime: a reaped child's CPU stays visible in its parent between samples.
+    let mut cpu_ticks = 0u64;
+    for i in 11..=14 {
+        cpu_ticks = cpu_ticks.saturating_add(tokens.get(i)?.parse::<u64>().ok()?);
+    }
+    Some(ProcInfo {
+        ppid,
+        sid,
+        cpu_ticks,
+    })
 }
 
 #[cfg(target_os = "linux")]
-fn local_sample(pids: &[u32]) -> Option<LocalStats> {
-    use std::fs::{File, read_to_string};
+fn parse_statm_pages(statm: &str) -> Option<u64> {
+    statm.split_ascii_whitespace().nth(1)?.parse().ok()
+}
+
+#[cfg(target_os = "linux")]
+fn proc_children(procs: &HashMap<u32, ProcInfo>) -> HashMap<u32, Vec<u32>> {
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (&pid, info) in procs {
+        if info.ppid != 0 && info.ppid != pid {
+            children.entry(info.ppid).or_default().push(pid);
+        }
+    }
+    children
+}
+
+/// Processes of one terminal: its descendants and anything left in its session (portable-pty makes the shell a session leader).
+#[cfg(target_os = "linux")]
+fn linux_tree(
+    root: u32,
+    procs: &HashMap<u32, ProcInfo>,
+    children: &HashMap<u32, Vec<u32>>,
+) -> std::collections::HashSet<u32> {
+    let mut members = std::collections::HashSet::new();
+    let mut stack = vec![root];
+    while let Some(pid) = stack.pop() {
+        if !members.insert(pid) {
+            continue;
+        }
+        if let Some(kids) = children.get(&pid) {
+            stack.extend(kids.iter().copied());
+        }
+    }
+    for (&pid, info) in procs {
+        if info.sid == root {
+            members.insert(pid);
+        }
+    }
+    members
+}
+
+#[cfg(target_os = "linux")]
+fn local_sample(targets: &[crate::term::LocalTarget]) -> Option<LocalStats> {
+    use std::fs::{File, read_dir, read_to_string};
     use std::io::{BufRead, BufReader};
     let mut line = String::new();
     BufReader::new(File::open("/proc/stat").ok()?)
         .read_line(&mut line)
         .ok()?;
     let (total_ticks, _) = cpu_counters(&line)?;
-    let mut sample = LocalStats {
-        cpu_ticks: 0,
-        total_ticks,
-        rss: 0,
-    };
-    for pid in pids {
-        let stat = read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        let status = read_to_string(format!("/proc/{pid}/status")).ok()?;
-        let (ticks, rss) = shell_counters(&stat, &status)?;
-        sample.cpu_ticks = sample.cpu_ticks.checked_add(ticks)?;
-        sample.rss = sample.rss.checked_add(rss)?;
+    let page_size = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
+        .ok()
+        .filter(|p| *p > 0)
+        .unwrap_or(4096);
+    let mut procs: HashMap<u32, ProcInfo> = HashMap::new();
+    for entry in read_dir("/proc").ok()?.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let Ok(stat) = read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        if let Some(info) = parse_proc_stat(&stat) {
+            procs.insert(pid, info);
+        }
     }
-    Some(sample)
+    let children = proc_children(&procs);
+    let mut usages = HashMap::new();
+    for target in targets {
+        if !procs.contains_key(&target.pid) {
+            continue;
+        }
+        let mut usage = LocalUsage::default();
+        for pid in linux_tree(target.pid, &procs, &children) {
+            let Some(info) = procs.get(&pid) else {
+                continue;
+            };
+            let Ok(statm) = read_to_string(format!("/proc/{pid}/statm")) else {
+                continue;
+            };
+            let Some(pages) = parse_statm_pages(&statm) else {
+                continue;
+            };
+            usage.cpu_ticks = usage.cpu_ticks.saturating_add(info.cpu_ticks);
+            usage.rss = usage.rss.saturating_add(pages.saturating_mul(page_size));
+            usage.processes = usage.processes.saturating_add(1);
+        }
+        if usage.processes > 0 {
+            usages.insert(target.term_id.clone(), usage);
+        }
+    }
+    Some(build_local_stats(total_ticks, targets, usages))
+}
+
+#[cfg(target_os = "macos")]
+fn local_sample(targets: &[crate::term::LocalTarget]) -> Option<LocalStats> {
+    use std::collections::{HashMap, HashSet};
+    use std::mem::MaybeUninit;
+    unsafe extern "C" {
+        fn mach_absolute_time() -> u64;
+    }
+    // proc_taskinfo and mach_absolute_time use the same time unit.
+    let cores = u64::try_from(unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }).ok()?;
+    if cores == 0 {
+        return None;
+    }
+    let total_ticks = unsafe { mach_absolute_time() }.saturating_mul(cores);
+    let needed = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    if needed <= 0 {
+        return None;
+    }
+    let capacity = (needed as usize).saturating_add(64);
+    let mut pids = vec![0i32; capacity];
+    let got = unsafe {
+        libc::proc_listallpids(
+            pids.as_mut_ptr().cast(),
+            (pids.len() * size_of::<i32>()) as i32,
+        )
+    };
+    if got <= 0 {
+        return None;
+    }
+    let count = (got as usize).min(pids.len());
+    let mut parents: HashMap<u32, u32> = HashMap::new();
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    for &pid in &pids[..count] {
+        if pid <= 0 {
+            continue;
+        }
+        let mut bsd = MaybeUninit::<libc::proc_bsdinfo>::uninit();
+        let size = size_of::<libc::proc_bsdinfo>() as i32;
+        let bytes = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                bsd.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        if bytes != size {
+            continue;
+        }
+        let info = unsafe { bsd.assume_init() };
+        let pid = info.pbi_pid;
+        parents.insert(pid, info.pbi_ppid);
+        if info.pbi_ppid != 0 && info.pbi_ppid != pid {
+            children.entry(info.pbi_ppid).or_default().push(pid);
+        }
+    }
+    let mut usages = HashMap::new();
+    for target in targets {
+        if !parents.contains_key(&target.pid) {
+            continue;
+        }
+        let mut seen = HashSet::new();
+        let mut stack = vec![target.pid];
+        let mut usage = LocalUsage::default();
+        while let Some(pid) = stack.pop() {
+            if !seen.insert(pid) {
+                continue;
+            }
+            if let Some(kids) = children.get(&pid) {
+                stack.extend(kids.iter().copied());
+            }
+            let mut info = MaybeUninit::<libc::proc_taskinfo>::uninit();
+            let size = size_of::<libc::proc_taskinfo>() as i32;
+            let bytes = unsafe {
+                libc::proc_pidinfo(
+                    pid as i32,
+                    libc::PROC_PIDTASKINFO,
+                    0,
+                    info.as_mut_ptr().cast(),
+                    size,
+                )
+            };
+            if bytes != size {
+                continue;
+            }
+            let info = unsafe { info.assume_init() };
+            usage.cpu_ticks = usage
+                .cpu_ticks
+                .saturating_add(info.pti_total_user)
+                .saturating_add(info.pti_total_system);
+            usage.rss = usage.rss.saturating_add(info.pti_resident_size);
+            usage.processes = usage.processes.saturating_add(1);
+        }
+        if usage.processes > 0 {
+            usages.insert(target.term_id.clone(), usage);
+        }
+    }
+    Some(build_local_stats(total_ticks, targets, usages))
+}
+
+/// Fixed read-only script for WSL distros: aggregates Linux processes whose environment carries the terminal id
+/// (passed through WSLENV at spawn, inherited by children). Prints one header and one row per terminal.
+#[cfg(any(windows, test))]
+const WSL_STATS_SCRIPT: &str = r##"
+hz=$(getconf CLK_TCK 2>/dev/null || echo 100)
+page=$(getconf PAGESIZE 2>/dev/null || echo 4096)
+echo "R $hz $page"
+declare -A ticks rss count
+shopt -s nullglob
+for d in /proc/[0-9]*; do
+  f="$d/environ"
+  [[ -r "$f" ]] || continue
+  tid=""
+  while IFS= read -r -d '' item; do
+    case "$item" in
+      XAXA_TERM_ID=*) tid="${item#XAXA_TERM_ID=}"; break ;;
+    esac
+  done < "$f"
+  [[ -n "$tid" ]] || continue
+  st=""
+  IFS= read -r st < "$d/stat" || continue
+  rest="${st##*) }"
+  read -r -a fields <<< "$rest"
+  (( ${#fields[@]} >= 15 )) || continue
+  ct=$(( fields[11] + fields[12] + fields[13] + fields[14] ))
+  mem=""
+  IFS= read -r mem < "$d/statm" || continue
+  read -r _ pages _ <<< "$mem"
+  ticks["$tid"]=$(( ${ticks["$tid"]:-0} + ct ))
+  rss["$tid"]=$(( ${rss["$tid"]:-0} + pages ))
+  count["$tid"]=$(( ${count["$tid"]:-0} + 1 ))
+done
+for tid in "${!ticks[@]}"; do
+  printf 'T %s %s %s %s\n' "$tid" "${ticks[$tid]}" "${rss[$tid]}" "${count[$tid]}"
+done
+"##;
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct WslUsage {
+    ticks: u64,
+    pages: u64,
+    processes: u32,
+}
+
+#[cfg(any(windows, test))]
+struct WslProbe {
+    hz: u64,
+    page: u64,
+    terms: HashMap<String, WslUsage>,
+}
+
+#[cfg(any(windows, test))]
+fn parse_wsl_stats(out: &str) -> Option<WslProbe> {
+    let mut hz = None;
+    let mut page = None;
+    let mut terms: HashMap<String, WslUsage> = HashMap::new();
+    for line in out.lines() {
+        let mut parts = line.split_ascii_whitespace();
+        match parts.next() {
+            Some("R") => {
+                let h = parts.next()?.parse::<u64>().ok()?;
+                let p = parts.next()?.parse::<u64>().ok()?;
+                if h == 0 || p == 0 || h > 10_000_000 || p > (1 << 30) {
+                    return None;
+                }
+                hz = Some(h);
+                page = Some(p);
+            }
+            Some("T") => {
+                let term_id = parts.next()?.to_owned();
+                let ticks = parts.next()?.parse::<u64>().ok()?;
+                let pages = parts.next()?.parse::<u64>().ok()?;
+                let processes = parts.next()?.parse::<u32>().ok()?;
+                if term_id.is_empty() {
+                    continue;
+                }
+                let entry = terms.entry(term_id).or_default();
+                entry.ticks = entry.ticks.saturating_add(ticks);
+                entry.pages = entry.pages.saturating_add(pages);
+                entry.processes = entry.processes.saturating_add(processes);
+            }
+            _ => {}
+        }
+    }
+    Some(WslProbe {
+        hz: hz?,
+        page: page?,
+        terms,
+    })
 }
 
 #[cfg(windows)]
-fn local_sample(pids: &[u32]) -> Option<LocalStats> {
+fn run_wsl_probe(exe: &str, distro: &str) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut cmd = Command::new(exe);
+    if !distro.is_empty() {
+        cmd.args(["-d", distro]);
+    }
+    cmd.args(["--exec", "/usr/bin/env", "bash", "-c", WSL_STATS_SCRIPT]);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW);
+    let mut child = cmd.spawn().ok()?;
+    let deadline = std::time::Instant::now() + Duration::from_millis(1500);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let out = child.wait_with_output().ok()?;
+    if out.stdout.len() > 64 * 1024 {
+        return None;
+    }
+    String::from_utf8(out.stdout).ok()
+}
+
+#[cfg(windows)]
+fn probe_wsl(exe: &str, distro: &str, ids: &[&str]) -> HashMap<String, LocalUsage> {
+    let Some(out) = run_wsl_probe(exe, distro) else {
+        return HashMap::new();
+    };
+    let Some(probe) = parse_wsl_stats(&out) else {
+        return HashMap::new();
+    };
+    let mut result = HashMap::new();
+    for id in ids {
+        let Some(raw) = probe.terms.get(*id) else {
+            continue;
+        };
+        let ticks = (u128::from(raw.ticks) * 10_000_000 / u128::from(probe.hz))
+            .min(u128::from(u64::MAX)) as u64;
+        result.insert(
+            (*id).to_owned(),
+            LocalUsage {
+                cpu_ticks: ticks,
+                rss: raw.pages.saturating_mul(probe.page),
+                processes: raw.processes,
+            },
+        );
+    }
+    result
+}
+
+#[cfg(windows)]
+fn local_sample(targets: &[crate::term::LocalTarget]) -> Option<LocalStats> {
+    use std::collections::{HashMap, HashSet};
     use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
     use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
     use windows::Win32::System::Threading::{
         GetProcessTimes, GetSystemTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     let ticks =
         |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+    let mut idle = FILETIME::default();
     let mut kernel = FILETIME::default();
     let mut user = FILETIME::default();
     // Kernel time includes idle time.
-    unsafe { GetSystemTimes(None, Some(&mut kernel), Some(&mut user)) }.ok()?;
-    let mut sample = LocalStats {
-        cpu_ticks: 0,
-        total_ticks: ticks(kernel) + ticks(user),
-        rss: 0,
+    unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) }.ok()?;
+    let total_ticks = ticks(kernel).saturating_add(ticks(user));
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.ok()?;
+    let snapshot = unsafe { windows_core::Owned::new(snapshot) };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
     };
-    for &pid in pids {
+    let mut present = HashSet::new();
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    unsafe {
+        if Process32FirstW(*snapshot, &mut entry).is_ok() {
+            loop {
+                let pid = entry.th32ProcessID;
+                let ppid = entry.th32ParentProcessID;
+                if pid != 0 {
+                    present.insert(pid);
+                    if ppid != 0 && ppid != pid {
+                        children.entry(ppid).or_default().push(pid);
+                    }
+                }
+                if Process32NextW(*snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    let usage_of = |pid: u32| -> Option<(u64, u64)> {
         let mut memory = PROCESS_MEMORY_COUNTERS::default();
         let mut created = FILETIME::default();
         let mut exited = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
         // Owned closes the process handle exactly once, error paths included.
         unsafe {
             let process = windows_core::Owned::new(
@@ -356,49 +761,60 @@ fn local_sample(pids: &[u32]) -> Option<LocalStats> {
             )
             .ok()?;
         }
-        sample.cpu_ticks += ticks(kernel) + ticks(user);
-        sample.rss += memory.WorkingSetSize as u64;
-    }
-    Some(sample)
-}
-
-#[cfg(target_os = "macos")]
-fn local_sample(pids: &[u32]) -> Option<LocalStats> {
-    unsafe extern "C" {
-        fn mach_absolute_time() -> u64;
-    }
-    // proc_taskinfo and mach_absolute_time use the same time unit.
-    let cores = u64::try_from(unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }).ok()?;
-    let mut sample = LocalStats {
-        cpu_ticks: 0,
-        total_ticks: unsafe { mach_absolute_time() }.checked_mul(cores)?,
-        rss: 0,
+        Some((
+            ticks(kernel).saturating_add(ticks(user)),
+            memory.WorkingSetSize as u64,
+        ))
     };
-    for &pid in pids {
-        let mut info = std::mem::MaybeUninit::<libc::proc_taskinfo>::uninit();
-        let size = size_of::<libc::proc_taskinfo>() as i32;
-        let bytes = unsafe {
-            libc::proc_pidinfo(
-                pid as i32,
-                libc::PROC_PIDTASKINFO,
-                0,
-                info.as_mut_ptr().cast(),
-                size,
-            )
-        };
-        if bytes != size {
-            return None;
+    let mut usages: HashMap<String, LocalUsage> = HashMap::new();
+    for target in targets {
+        if !present.contains(&target.pid) {
+            continue;
         }
-        // Read the struct only when it was filled completely.
-        let info = unsafe { info.assume_init() };
-        sample.cpu_ticks += info.pti_total_user + info.pti_total_system;
-        sample.rss += info.pti_resident_size;
+        let mut seen = HashSet::new();
+        let mut stack = vec![target.pid];
+        let mut usage = LocalUsage::default();
+        while let Some(pid) = stack.pop() {
+            if !seen.insert(pid) {
+                continue;
+            }
+            if let Some(kids) = children.get(&pid) {
+                stack.extend(kids.iter().copied());
+            }
+            if let Some((cpu, rss)) = usage_of(pid) {
+                usage.cpu_ticks = usage.cpu_ticks.saturating_add(cpu);
+                usage.rss = usage.rss.saturating_add(rss);
+                usage.processes = usage.processes.saturating_add(1);
+            }
+        }
+        if usage.processes > 0 {
+            usages.insert(target.term_id.clone(), usage);
+        }
     }
-    Some(sample)
+    // WSL2 keeps the distro's Linux processes in a VM: the Windows tree above only sees wsl.exe. Ask each
+    // distro once for the Linux processes tagged with the terminal ids (bounded by a short timeout).
+    let mut groups: HashMap<(String, String), Vec<&str>> = HashMap::new();
+    for target in targets {
+        if let Some((exe, distro)) = &target.wsl {
+            groups
+                .entry((exe.clone(), distro.clone()))
+                .or_default()
+                .push(target.term_id.as_str());
+        }
+    }
+    for ((exe, distro), ids) in groups {
+        for (term_id, linux) in probe_wsl(&exe, &distro, &ids) {
+            let entry = usages.entry(term_id).or_default();
+            entry.cpu_ticks = entry.cpu_ticks.saturating_add(linux.cpu_ticks);
+            entry.rss = entry.rss.saturating_add(linux.rss);
+            entry.processes = entry.processes.saturating_add(linux.processes);
+        }
+    }
+    Some(build_local_stats(total_ticks, targets, usages))
 }
 
 #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
-fn local_sample(_: &[u32]) -> Option<LocalStats> {
+fn local_sample(_: &[crate::term::LocalTarget]) -> Option<LocalStats> {
     None
 }
 
@@ -407,17 +823,14 @@ pub async fn local_stats(
     terms: State<'_, crate::term::Terminals>,
     term_ids: Vec<String>,
 ) -> CmdResult<Option<LocalStats>> {
-    if term_ids.is_empty() || term_ids.len() > 64 {
+    if term_ids.is_empty() || term_ids.len() > 256 {
         return Ok(None);
     }
-    let Some(pids) = term_ids
-        .iter()
-        .map(|id| terms.pid(id))
-        .collect::<Option<Vec<_>>>()
-    else {
+    let targets = terms.local_targets(&term_ids);
+    if targets.is_empty() {
         return Ok(None);
-    };
-    tokio::task::spawn_blocking(move || local_sample(&pids))
+    }
+    tokio::task::spawn_blocking(move || local_sample(&targets))
         .await
         .map_err(|e| e.to_string())
 }
@@ -807,22 +1220,202 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn local_shell_stats() {
-        let stat = "42 (a ) b) S 1 2 3 4 5 6 7 8 9 10 120 30 100 200";
+    fn parses_linux_proc_and_tree() {
+        let info = parse_proc_stat("42 (a ) b) S 1 2 3 4 5 6 7 8 9 10 120 30 100 200").unwrap();
         assert_eq!(
-            shell_counters(stat, "VmRSS:  4096 kB"),
-            Some((150, 4_194_304))
+            info,
+            ProcInfo {
+                ppid: 1,
+                sid: 3,
+                cpu_ticks: 450
+            }
         );
-        assert!(shell_counters(stat, "VmSize:  4096 kB").is_none());
-        assert!(shell_counters("truncated", "VmRSS: 42 kB").is_none());
+        assert!(parse_proc_stat("truncated").is_none());
+        assert_eq!(parse_statm_pages("100 4096 12 0 0 0 0 0"), Some(4096));
+        assert!(parse_statm_pages("100").is_none());
+        let procs = HashMap::from([
+            (
+                100,
+                ProcInfo {
+                    ppid: 1,
+                    sid: 100,
+                    cpu_ticks: 5,
+                },
+            ),
+            (
+                101,
+                ProcInfo {
+                    ppid: 100,
+                    sid: 100,
+                    cpu_ticks: 7,
+                },
+            ),
+            (
+                102,
+                ProcInfo {
+                    ppid: 101,
+                    sid: 200,
+                    cpu_ticks: 9,
+                },
+            ),
+            (
+                150,
+                ProcInfo {
+                    ppid: 1,
+                    sid: 100,
+                    cpu_ticks: 11,
+                },
+            ),
+            (
+                200,
+                ProcInfo {
+                    ppid: 1,
+                    sid: 200,
+                    cpu_ticks: 13,
+                },
+            ),
+        ]);
+        let children = proc_children(&procs);
+        let members = linux_tree(100, &procs, &children);
+        for pid in [100, 101, 102, 150] {
+            assert!(members.contains(&pid), "{pid}");
+        }
+        assert!(!members.contains(&200));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn local_sample_counts_terminal_descendants() {
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let Ok(mut child) = Command::new("/bin/sh")
+            .args(["-c", "sleep 5 & wait"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+        else {
+            return;
+        };
+        let pid = child.id();
+        // The shell starts `sleep` asynchronously: wait until the child process exists before sampling.
+        let children_file = format!("/proc/{pid}/task/{pid}/children");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            match std::fs::read_to_string(&children_file) {
+                Ok(text) if !text.trim().is_empty() => break,
+                Ok(_) if std::time::Instant::now() >= deadline => break,
+                Ok(_) => std::thread::sleep(std::time::Duration::from_millis(20)),
+                Err(_) => {
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    break;
+                }
+            }
+        }
+        let target = crate::term::LocalTarget {
+            term_id: "t".into(),
+            pid,
+            wsl: None,
+        };
+        let sample = local_sample(&[target]);
+        unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+        let _ = child.wait();
+        let term = sample
+            .unwrap()
+            .terminals
+            .into_iter()
+            .next()
+            .expect("process tree");
+        assert_eq!(term.term_id, "t");
+        assert!(term.processes >= 2, "shell and sleep: {term:?}");
+        assert!(term.rss > 0);
+    }
+
+    #[cfg(any(windows, test))]
+    #[test]
+    fn parses_wsl_probe_output() {
+        let out = "R 100 4096\nT t1 250 128 3\nT t2 0 0 0\n";
+        let probe = parse_wsl_stats(out).unwrap();
+        assert_eq!((probe.hz, probe.page), (100, 4096));
+        assert_eq!(
+            probe.terms.get("t1"),
+            Some(&WslUsage {
+                ticks: 250,
+                pages: 128,
+                processes: 3
+            })
+        );
+        assert_eq!(
+            probe.terms.get("t2"),
+            Some(&WslUsage {
+                ticks: 0,
+                pages: 0,
+                processes: 0
+            })
+        );
+        assert!(parse_wsl_stats("T t1 1 1 1").is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn wsl_probe_script_reads_tagged_processes() {
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let Some(bash) = ["/bin/bash", "/usr/bin/bash"]
+            .into_iter()
+            .find(|p| std::path::Path::new(p).is_file())
+        else {
+            return;
+        };
+        let tag = "00000000-0000-4000-8000-000000000033";
+        let Ok(mut child) = Command::new("/bin/sh")
+            .args(["-c", "sleep 5 & wait"])
+            .env("XAXA_TERM_ID", tag)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+        else {
+            return;
+        };
+        let pid = child.id();
+        let out = Command::new(bash)
+            .args(["--noprofile", "--norc", "-c", WSL_STATS_SCRIPT])
+            .output();
+        unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+        let _ = child.wait();
+        let out = out.unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let probe = parse_wsl_stats(&String::from_utf8_lossy(&out.stdout)).unwrap();
+        let usage = probe.terms.get(tag).expect("tagged process");
+        assert!(usage.processes >= 2, "{usage:?}");
+        assert!(usage.pages > 0);
+        assert!(probe.hz > 0 && probe.page > 0);
     }
 
     #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     #[test]
     fn local_stats_match_frontend() {
-        let stats = local_sample(&[std::process::id()]).unwrap();
-        assert!(stats.rss > 0 && stats.total_ticks > 0);
-        crate::types::api_ts::assert_matches("LocalStats", &serde_json::to_value(stats).unwrap());
+        let target = crate::term::LocalTarget {
+            term_id: "t".into(),
+            pid: std::process::id(),
+            wsl: None,
+        };
+        let stats = local_sample(&[target]).unwrap();
+        assert!(stats.total_ticks > 0);
+        let term = stats.terminals.first().expect("current process");
+        assert!(term.rss > 0 && term.processes >= 1);
+        crate::types::api_ts::assert_matches("LocalStats", &serde_json::to_value(&stats).unwrap());
+        crate::types::api_ts::assert_matches(
+            "LocalTermStats",
+            &serde_json::to_value(term).unwrap(),
+        );
     }
 
     const OUT: &str = "@@host

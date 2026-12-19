@@ -77,5 +77,15 @@
   "status.nextDone": "Aller à l'agent terminé suivant",
   "status.agentList": "Tous les agents",
   "status.notices": "Notifications récentes des agents",
-  "status.noticesClear": "Effacer les notifications"
+  "status.noticesClear": "Effacer les notifications",
+  "status.localTerminals": {
+    "one": "{count} terminal",
+    "many": "{count} de terminaux",
+    "other": "{count} terminaux"
+  },
+  "status.localProcesses": {
+    "one": "{count} processus",
+    "many": "{count} de processus",
+    "other": "{count} processus"
+  }
 }
