@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate Swiss Modernist system and security architecture SVG diagrams (dark & light)
-for XAXA Terminal v0.9.33 using verified brand tokens."""
+for XAXA Terminal v0.9.34 using verified brand tokens."""
 import os
 from html import escape
 
@@ -95,7 +95,7 @@ def render_system(mode):
     # Top title bar
     out.append(f'  <rect x="28" y="24" width="6" height="22" rx="2" fill="{t["pink"]}" />')
     out.append(f'  <text x="44" y="40" class="sans" font-size="16" font-weight="700" letter-spacing="-0.02em" fill="{t["text"]}">XAXA Terminal — System Architecture</text>')
-    out.append(f'  <text x="{W-28}" y="39" text-anchor="end" class="mono" font-size="11" fill="{t["text_muted"]}">v0.9.33 · Tauri 2 (Rust) + Svelte 5 · Local-only</text>')
+    out.append(f'  <text x="{W-28}" y="39" text-anchor="end" class="mono" font-size="11" fill="{t["text_muted"]}">v0.9.34 · Tauri 2 (Rust) + Svelte 5 · Local-only</text>')
     out.append(f'  <line x1="28" y1="60" x2="{W-28}" y2="60" stroke="{t["border"]}" stroke-width="1" />')
 
     # LAYER 1: Frontend / WebView
@@ -140,7 +140,7 @@ def render_system(mode):
 
     out.append(f'  <rect x="28" y="{y_ipc}" width="{W-56}" height="52" rx="8" fill="{t["pink_bg"]}" stroke="{t["pink_border"]}" stroke-width="1" />')
     out.append(f'  <text x="44" y="{y_ipc+21}" class="mono" font-size="11" font-weight="600" fill="{t["pink"]}">IPC BOUNDARY · TAURI 2 + LOOPBACK WS</text>')
-    out.append(f'  <text x="44" y="{y_ipc+39}" class="sans" font-size="11.5" fill="{t["text_sec"]}">276 #[tauri::command] handlers wrapped in guard_locked (42-cmd allowlist)  ·  Secrets never sent to WebView  ·  ws://127.0.0.1:&lt;port&gt;/?token=&lt;uuid&gt; for VNC/RDP frames</text>')
+    out.append(f'  <text x="44" y="{y_ipc+39}" class="sans" font-size="11.5" fill="{t["text_sec"]}">278 #[tauri::command] handlers wrapped in guard_locked (42-cmd allowlist)  ·  Secrets never sent to WebView  ·  ws://127.0.0.1:&lt;port&gt;/?token=&lt;uuid&gt; for VNC/RDP frames</text>')
 
     y2_box = 344
     out.append(f'  <line x1="280" y1="{y_ipc+52}" x2="280" y2="{y2_box}" stroke="{t["pink"]}" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)" />')
@@ -148,7 +148,7 @@ def render_system(mode):
 
     # LAYER 2: Rust Async Core
     out.append(f'  <rect x="28" y="{y2_box}" width="{W-56}" height="180" rx="8" fill="{t["surface"]}" stroke="{t["border"]}" stroke-width="1" />')
-    out.append(f'  <text x="44" y="{y2_box+22}" class="mono" font-size="10.5" font-weight="600" letter-spacing="0.06em" fill="{t["pink"]}">02 · RUST ASYNC CORE — TOKIO RUNTIME (45 MODULES · RUST EDITION 2024)</text>')
+    out.append(f'  <text x="44" y="{y2_box+22}" class="mono" font-size="10.5" font-weight="600" letter-spacing="0.06em" fill="{t["pink"]}">02 · RUST ASYNC CORE — TOKIO RUNTIME (44 MODULES · RUST EDITION 2024)</text>')
     out.append(f'  <text x="{W-44}" y="{y2_box+22}" text-anchor="end" class="mono" font-size="10" fill="{t["text_muted"]}">No backend server · No cloud · Zero telemetry</text>')
 
     y2 = y2_box + 34
@@ -167,7 +167,7 @@ def render_system(mode):
     out.append(card(x0 + 2 * (cw + gap), y2, cw, h1, "Remote Desktop Engines", "ironrdp 0.13 · libfreerdp3 · RFB", [
         "Pure-Rust RFB 3.8 VNC + VeNCrypt",
         "IronRDP (all OS) + NLA/TLS only",
-        "Runtime FreeRDP 3 C bridge (Lin/Mac)",
+        "Runtime FreeRDP 3 C bridge (Linux packages)",
         "SSH jump tunnel, GFX H.264, audio",
     ], t["blue"], t))
     out.append(card(x0 + 3 * (cw + gap), y2, cw, h1, "Local PTY, Serial & Git", "portable-pty · serial2 · git.rs", [
@@ -260,7 +260,7 @@ def render_security(mode):
     out.append(f'  <rect x="28" y="{y2}" width="516" height="{h2}" rx="8" fill="{t["surface"]}" stroke="{t["border"]}" stroke-width="1" />')
     out.append(f'  <text x="44" y="{y2+22}" class="mono" font-size="10.5" font-weight="600" letter-spacing="0.06em" fill="{t["pink"]}">02 · IPC ENFORCEMENT &amp; AUTO-LOCK (lib.rs)</text>')
     items_ipc = [
-        ("guard_locked:", "Wraps all 276 Tauri cmds; returns err.vault.locked when locked"),
+        ("guard_locked:", "Wraps all 278 Tauri cmds; returns err.vault.locked when locked"),
         ("42-cmd allowlist:", "Only unlock/create/status/reset, tray, and teardown allowed"),
         ("Auto-lock & sleep:", "15 min default idle + instant lock on >3 min OS sleep gap"),
         ("WebView boundary:", "Strict CSP, per-window caps, loopback 127.0.0.1 WS token"),
@@ -296,15 +296,15 @@ def render_security(mode):
     out.append(f'  <text x="44" y="{y3+22}" class="mono" font-size="10.5" font-weight="600" letter-spacing="0.06em" fill="{t["pink"]}">04 · PROTOCOL TRUST &amp; UNTRUSTED INPUT HARDENING</text>')
 
     defenses = [
-        ("SSH & TLS Pinning", "known_hosts + SHA-256 DER",
+        ("SSH & TLS Pinning", "known_hosts glob/! + SHA-256 DER",
          "Checks vault + ~/.ssh/known_hosts (@revoked &",
          "@cert-authority). Pins FTPS/VNC/RDP; no plain RDP.", t["blue"]),
         ("Untrusted Vault & Settings Import", "sanitize_untrusted + guardImport",
          "Strips startup cmds, expect rules, tunnels,",
-         "ProxyCommand & RDP device redirection on import.", t["pink"]),
-        ("Hostile Git & OS Protections", "git.rs + Windows UNC block",
-         "Disables repo git hooks, GIT_ALLOW_PROTOCOL=none,",
-         "core.fsmonitor=false. Blocks Win UNC NTLM leaks.", t["green"]),
+         "ProxyCommand; rejects known_hosts wildcards.", t["pink"]),
+        ("Hostile Git & OS Protections", "git.rs + UNC/file:// block",
+         "Disables repo hooks, packObjectsHook, fetch.all,",
+         "GIT_ALLOW_PROTOCOL=none; blocks UNC/host file://.", t["green"]),
     ]
     dw = 334
     for i, (dt, ds, l1, l2, ac) in enumerate(defenses):

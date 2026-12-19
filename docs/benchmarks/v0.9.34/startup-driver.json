@@ -1,0 +1,376 @@
+{
+ "mode": "driver",
+ "runs": 5,
+ "summary": {
+  "xaxa-terminal cold window_after_post_ms": {
+   "n": 5,
+   "median": 130.859375,
+   "min": 130.060546875,
+   "max": 133.147216796875,
+   "stdev": 1.5056219505035315
+  },
+  "xaxa-terminal cold origin_after_post_ms": {
+   "n": 5,
+   "median": 211.023681640625,
+   "min": 202.865966796875,
+   "max": 228.585693359375,
+   "stdev": 10.993937929270205
+  },
+  "xaxa-terminal cold dcl_ms": {
+   "n": 5,
+   "median": 123,
+   "min": 116,
+   "max": 127,
+   "stdev": 4.505552130427524
+  },
+  "xaxa-terminal cold ready_ms": {
+   "n": 5,
+   "median": 151,
+   "min": 143,
+   "max": 154,
+   "stdev": 4.560701700396552
+  },
+  "xaxa-terminal cold fcp_after_post_ms": {
+   "n": 5,
+   "median": 341.563720703125,
+   "min": 327.865966796875,
+   "max": 360.585693359375,
+   "stdev": 13.635565939752318
+  },
+  "xaxa-terminal cold ready_after_post_ms": {
+   "n": 5,
+   "median": 359.563720703125,
+   "min": 345.865966796875,
+   "max": 379.585693359375,
+   "stdev": 14.140575666394245
+  },
+  "xaxa-terminal cold blank_window_ms": {
+   "n": 5,
+   "median": 210.704345703125,
+   "min": 197.805419921875,
+   "max": 227.729736328125,
+   "stdev": 13.163482883721892
+  },
+  "xaxa-terminal cold session_ms": {
+   "n": 5,
+   "median": 133.54223100759555,
+   "min": 130.23442699341103,
+   "max": 134.7378810023656,
+   "stdev": 1.8283995460986004
+  },
+  "xaxa-terminal warm window_after_post_ms": {
+   "n": 5,
+   "median": 107.34130859375,
+   "min": 104.033203125,
+   "max": 112.408203125,
+   "stdev": 3.3340206150974816
+  },
+  "xaxa-terminal warm origin_after_post_ms": {
+   "n": 5,
+   "median": 183.55419921875,
+   "min": 177.30712890625,
+   "max": 204.568115234375,
+   "stdev": 12.50976167796398
+  },
+  "xaxa-terminal warm dcl_ms": {
+   "n": 5,
+   "median": 118,
+   "min": 118,
+   "max": 128,
+   "stdev": 4.33589667773576
+  },
+  "xaxa-terminal warm ready_ms": {
+   "n": 5,
+   "median": 148,
+   "min": 146,
+   "max": 158,
+   "stdev": 4.979959839195493
+  },
+  "xaxa-terminal warm fcp_after_post_ms": {
+   "n": 5,
+   "median": 310.55419921875,
+   "min": 306.30712890625,
+   "max": 342.568115234375,
+   "stdev": 15.880639885626655
+  },
+  "xaxa-terminal warm ready_after_post_ms": {
+   "n": 5,
+   "median": 331.55419921875,
+   "min": 325.82421875,
+   "max": 362.568115234375,
+   "stdev": 15.634689075060981
+  },
+  "xaxa-terminal warm blank_window_ms": {
+   "n": 5,
+   "median": 202.754150390625,
+   "min": 199.48291015625,
+   "max": 230.159912109375,
+   "stdev": 14.217013937006733
+  },
+  "xaxa-terminal warm session_ms": {
+   "n": 5,
+   "median": 107.74309599946719,
+   "min": 107.04444099974353,
+   "max": 112.17875999864191,
+   "stdev": 2.1335649199631104
+  }
+ },
+ "raw": {
+  "<repo>/src-tauri/target/release/xaxa-terminal": {
+   "cold": [
+    {
+     "session_ms": 133.99113799096085,
+     "origin_after_post_ms": 228.585693359375,
+     "res": [],
+     "ready_ms": 151,
+     "already": false,
+     "timeOrigin": 1797718090959,
+     "nav": {
+      "load": 134,
+      "responseEnd": 6,
+      "dcl": 123,
+      "domInteractive": 6
+     },
+     "paint": [
+      [
+       "first-contentful-paint",
+       132
+      ]
+     ],
+     "window_after_post_ms": 133.1396484375,
+     "fcp_after_post_ms": 360.585693359375,
+     "blank_window_ms": 227.446044921875,
+     "ready_after_post_ms": 379.585693359375,
+     "dcl_ms": 123
+    },
+    {
+     "session_ms": 131.76117499824613,
+     "origin_after_post_ms": 223.140625,
+     "res": [],
+     "ready_ms": 154,
+     "already": false,
+     "timeOrigin": 1797718091965,
+     "nav": {
+      "load": 137,
+      "responseEnd": 7,
+      "dcl": 127,
+      "domInteractive": 7
+     },
+     "paint": [
+      [
+       "first-contentful-paint",
+       135
+      ]
+     ],
+     "window_after_post_ms": 130.410888671875,
+     "fcp_after_post_ms": 358.140625,
+     "blank_window_ms": 227.729736328125,
+     "ready_after_post_ms": 377.140625,
+     "dcl_ms": 127
+    },
+    {
+     "session_ms": 133.54223100759555,
+     "origin_after_post_ms": 211.023681640625,
+     "res": [],
+     "ready_ms": 147,
+     "already": false,
+     "timeOrigin": 1797718092993,
+     "nav": {
+      "load": 131,
+      "responseEnd": 3,
+      "dcl": 120,
+      "domInteractive": 3
+     },
+     "paint": [
+      [
+       "first-contentful-paint",
+       129
+      ]
+     ],
+     "window_after_post_ms": 133.147216796875,
+     "fcp_after_post_ms": 340.023681640625,
+     "blank_window_ms": 206.87646484375,
+     "ready_after_post_ms": 358.023681640625,
+     "dcl_ms": 120
+    },
+    {
+     "session_ms": 134.7378810023656,
+     "origin_after_post_ms": 206.563720703125,
+     "res": [],
+     "ready_ms": 153,
+     "already": false,
+     "timeOrigin": 1797718093994,
+     "nav": {
+      "load": 137,
+      "responseEnd": 3,
+      "dcl": 126,
+      "domInteractive": 3
+     },
+     "paint": [
+      [
+       "first-contentful-paint",
+       135
+      ]
+     ],
+     "window_after_post_ms": 130.859375,
+     "fcp_after_post_ms": 341.563720703125,
+     "blank_window_ms": 210.704345703125,
+     "ready_after_post_ms": 359.563720703125,
+     "dcl_ms": 126
+    },
+    {
+     "session_ms": 130.23442699341103,
+     "origin_after_post_ms": 202.865966796875,
+     "res": [],
+     "ready_ms": 143,
+     "already": false,
+     "timeOrigin": 1797718094994,
+     "nav": {
+      "load": 127,
+      "responseEnd": 3,
+      "dcl": 116,
+      "domInteractive": 3
+     },
+     "paint": [
+      [
+       "first-contentful-paint",
+       125
+      ]
+     ],
+     "window_after_post_ms": 130.060546875,
+     "fcp_after_post_ms": 327.865966796875,
+     "blank_window_ms": 197.805419921875,
+     "ready_after_post_ms": 345.865966796875,
+     "dcl_ms": 116
+    }
+   ],
+   "warm": [
+    {
+     "session_ms": 109.44186200504191,
+     "origin_after_post_ms": 204.568115234375,
+     "res": [],
+     "ready_ms": 158,
+     "already": false,
+     "timeOrigin": 1797718091475,
+     "nav": {
+      "load": 140,
+      "responseEnd": 4,
+      "dcl": 128,
+      "domInteractive": 4
+     },
+     "paint": [
+      [
+       "first-contentful-paint",
+       138
+      ]
+     ],
+     "window_after_post_ms": 112.408203125,
+     "fcp_after_post_ms": 342.568115234375,
+     "blank_window_ms": 230.159912109375,
+     "ready_after_post_ms": 362.568115234375,
+     "dcl_ms": 128
+    },
+    {
+     "session_ms": 107.31798899360001,
+     "origin_after_post_ms": 200.53955078125,
+     "res": [],
+     "ready_ms": 146,
+     "already": false,
+     "timeOrigin": 1797718092479,
+     "nav": {
+      "load": 129,
+      "responseEnd": 3,
+      "dcl": 118,
+      "domInteractive": 3
+     },
+     "paint": [
+      [
+       "first-contentful-paint",
+       127
+      ]
+     ],
+     "window_after_post_ms": 104.033203125,
+     "fcp_after_post_ms": 327.53955078125,
+     "blank_window_ms": 223.50634765625,
+     "ready_after_post_ms": 346.53955078125,
+     "dcl_ms": 118
+    },
+    {
+     "session_ms": 112.17875999864191,
+     "origin_after_post_ms": 183.55419921875,
+     "res": [],
+     "ready_ms": 148,
+     "already": false,
+     "timeOrigin": 1797718093483,
+     "nav": {
+      "load": 130,
+      "responseEnd": 3,
+      "dcl": 118,
+      "domInteractive": 3
+     },
+     "paint": [
+      [
+       "first-contentful-paint",
+       127
+      ]
+     ],
+     "window_after_post_ms": 107.800048828125,
+     "fcp_after_post_ms": 310.55419921875,
+     "blank_window_ms": 202.754150390625,
+     "ready_after_post_ms": 331.55419921875,
+     "dcl_ms": 118
+    },
+    {
+     "session_ms": 107.74309599946719,
+     "origin_after_post_ms": 177.30712890625,
+     "res": [],
+     "ready_ms": 150,
+     "already": false,
+     "timeOrigin": 1797718094484,
+     "nav": {
+      "load": 132,
+      "responseEnd": 3,
+      "dcl": 120,
+      "domInteractive": 3
+     },
+     "paint": [
+      [
+       "first-contentful-paint",
+       129
+      ]
+     ],
+     "window_after_post_ms": 104.56689453125,
+     "fcp_after_post_ms": 306.30712890625,
+     "blank_window_ms": 201.740234375,
+     "ready_after_post_ms": 327.30712890625,
+     "dcl_ms": 120
+    },
+    {
+     "session_ms": 107.04444099974353,
+     "origin_after_post_ms": 179.82421875,
+     "res": [],
+     "ready_ms": 146,
+     "already": false,
+     "timeOrigin": 1797718095477,
+     "nav": {
+      "load": 129,
+      "responseEnd": 3,
+      "dcl": 118,
+      "domInteractive": 3
+     },
+     "paint": [
+      [
+       "first-contentful-paint",
+       127
+      ]
+     ],
+     "window_after_post_ms": 107.34130859375,
+     "fcp_after_post_ms": 306.82421875,
+     "blank_window_ms": 199.48291015625,
+     "ready_after_post_ms": 325.82421875,
+     "dcl_ms": 118
+    }
+   ]
+  }
+ }
+}

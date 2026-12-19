@@ -4,10 +4,10 @@ This list documents real architectural boundaries and platform constraints verif
 
 ## Protocols & Remote Desktop
 
-- **Windows embedded RDP (`IronRDP` only)**: The runtime `libfreerdp3` C bridge (`rdp_freerdp.rs`) is compiled for Linux and macOS only. On Windows, embedded RDP tabs use pure-Rust `IronRDP`, which does not yet support GPU H.264/AVC444 video, RD Gateway, shared folders, microphone, printer/smartcard redirection, start programs, legacy TLS 1.0/1.1, or Suppress Output PDU for hidden tabs. Use the built-in external FreeRDP 3 launcher when those features are needed on Windows.
+- **Embedded RDP (`IronRDP` on Windows and official macOS `.dmg`)**: The runtime `libfreerdp3` C bridge (`rdp_freerdp.rs`) is bundled in the Linux `.deb`, `.rpm`, and Arch packages and can be built from source on Linux/macOS; the official macOS `.dmg` does not package it. On Windows and official macOS builds, embedded RDP tabs use pure-Rust `IronRDP`, which does not yet support GPU H.264/AVC444 video, RD Gateway, shared folders, microphone, printer/smartcard redirection, start programs, legacy TLS 1.0/1.1, or Suppress Output PDU for hidden tabs. Use the built-in external FreeRDP 3 launcher when those features are needed.
 - **RDP keyboard layout detection**: RDP scancode layout is inferred from the UI/system locale (`rdpScancodes.ts`) rather than queried directly from the OS keyboard layout API.
 - **RDP video recording**: Requires external `ffmpeg` installed on `PATH`.
-- **S3 & WebDAV file managers**: Support single-file transfers only (recursive folder copy is available through mirror preview), no pause/resume, no remote find/archive/chmod. External-edit save on FTP and S3 is non-atomic (read-then-write), unlike SFTP and WebDAV ETag-guarded saves.
+- **S3 & WebDAV file managers**: Support single-file transfers only (recursive folder copy is available through mirror preview), no pause/resume, no remote find/archive/chmod. External-edit save on S3 is non-atomic (read-then-write); FTP saves are atomic via temp file + rename in the same folder with an in-place fallback, unlike SFTP and WebDAV ETag-guarded saves.
 - **TOTP parameters**: Built-in TOTP autofill supports standard RFC 6238 `SHA-1` / `6 digits` / `30 s` secrets only (`totp.rs`).
 - **Protocols not implemented**: No native Docker/Podman socket client (only read-only `docker ps`/`podman ps` over SSH in Server Stats), no Kubernetes client, no Mosh, no SMB/CIFS, and no database clients.
 

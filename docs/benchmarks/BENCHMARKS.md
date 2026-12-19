@@ -1,8 +1,8 @@
-# Benchmarks & Performance (v0.9.33)
+# Benchmarks & Performance (v0.9.34)
 
-Every measurement in this document was recorded directly against the **v0.9.33 production release build** (`src-tauri/target/release/xaxa-terminal`, commit `5a94b4b3`) using the repository's existing benchmark harnesses in [`benchmarks/`](../../benchmarks/) and [`src-tauri/`](../../src-tauri/). Raw, sanitized datasets are stored in [`docs/benchmarks/v0.9.33/`](v0.9.33/).
+Every measurement in this document was recorded directly against the **v0.9.34 release build** (`src-tauri/target/release/xaxa-terminal`, commit `fd3eb777`) using the repository's existing benchmark harnesses in [`benchmarks/`](../../benchmarks/) and [`src-tauri/`](../../src-tauri/). Raw, sanitized datasets are stored in [`docs/benchmarks/v0.9.34/`](v0.9.34/).
 
-No synthetic estimates, no extrapolated figures, and no cross-hardware competitor comparisons are included.
+No synthetic estimates, no extrapolated figures, and no cross-hardware competitor comparisons are included. Section 5 lists the exact sizes of the published v0.9.34 release artifacts.
 
 ---
 
@@ -10,15 +10,15 @@ No synthetic estimates, no extrapolated figures, and no cross-hardware competito
 
 | Parameter | Value |
 | --- | --- |
-| **Version / Commit** | `v0.9.33` (`5a94b4b3841d4300a39e791a5a325a7e02c9b4c2`) |
+| **Version / Commit** | `v0.9.34` (`fd3eb7775e4c440452ef7a863d381ccf6014f4ac`) |
 | **Build Type** | Release (`npm run tauri build -- --no-bundle` + `libxaxa_freerdp.so`) |
-| **Measured Date (UTC)** | `2026-12-19` |
+| **Measured Date (UTC)** | `2026-12-19` (suite started `2026-12-19T22:07:58Z`) |
 | **Operating System** | CachyOS (`Linux 7.3.9-2-cachyos x86_64`) |
 | **CPU** | AMD Ryzen 7 7800X3D 8-Core Processor (16 logical CPUs) |
 | **RAM** | 30.5 GiB |
 | **Toolchain / Runtime** | `rustc 1.100.1`, Node `v26.15.0`, FreeRDP `3.33.1` |
 | **Display Harness** | Headless `Xvfb` + private `dbus-run-session` + isolated `HOME` / `XDG_*` |
-| **Raw Metadata** | [`v0.9.33/environment.json`](v0.9.33/environment.json) |
+| **Raw Metadata** | [`v0.9.34/environment.json`](v0.9.34/environment.json) |
 
 ---
 
@@ -28,17 +28,17 @@ Measured with [`benchmarks/startup/startup.py`](../../benchmarks/startup/startup
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="charts/startup-latency-dark.svg">
-  <img alt="XAXA Terminal v0.9.33 cold and warm startup latency chart" src="charts/startup-latency-light.svg" width="100%">
+  <img alt="XAXA Terminal v0.9.34 cold and warm startup latency chart" src="charts/startup-latency-light.svg" width="100%">
 </picture>
 
 | Metric | Mode | Runs | Median | P95 | Min – Max | Raw Data |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| **Window mapped** (`exec → window visible`) | Warm | 10 | **96.7 ms** | 102.3 ms | 91.1 – 102.3 ms | [`startup-window.json`](v0.9.33/startup-window.json) |
-| **Window mapped** (`exec → window visible`) | Cold | 10 | **122.9 ms** | 127.4 ms | 120.1 – 127.4 ms | [`startup-window.json`](v0.9.33/startup-window.json) |
-| **First Contentful Paint (FCP)** | Warm | 5 | **295.5 ms** | 310.1 ms | 286.5 – 310.1 ms | [`startup-driver.json`](v0.9.33/startup-driver.json) |
-| **First Contentful Paint (FCP)** | Cold | 5 | **326.2 ms** | 334.4 ms | 314.2 – 334.4 ms | [`startup-driver.json`](v0.9.33/startup-driver.json) |
-| **Interactive Ready** (`vault_status` IPC + first paint) | Warm | 5 | **311.5 ms** | 327.1 ms | 302.5 – 327.1 ms | [`startup-driver.json`](v0.9.33/startup-driver.json) |
-| **Interactive Ready** (`vault_status` IPC + first paint) | Cold | 5 | **343.2 ms** | 354.4 ms | 331.2 – 354.4 ms | [`startup-driver.json`](v0.9.33/startup-driver.json) |
+| **Window mapped** (`exec → window visible`) | Warm | 10 | **98.1 ms** | 101.9 ms | 94.6 – 101.9 ms | [`startup-window.json`](v0.9.34/startup-window.json) |
+| **Window mapped** (`exec → window visible`) | Cold | 10 | **124.7 ms** | 130.1 ms | 123.2 – 130.1 ms | [`startup-window.json`](v0.9.34/startup-window.json) |
+| **First Contentful Paint (FCP)** | Warm | 5 | **310.6 ms** | 342.6 ms | 306.3 – 342.6 ms | [`startup-driver.json`](v0.9.34/startup-driver.json) |
+| **First Contentful Paint (FCP)** | Cold | 5 | **341.6 ms** | 360.6 ms | 327.9 – 360.6 ms | [`startup-driver.json`](v0.9.34/startup-driver.json) |
+| **Interactive Ready** (`vault_status` IPC + first paint) | Warm | 5 | **331.6 ms** | 362.6 ms | 325.8 – 362.6 ms | [`startup-driver.json`](v0.9.34/startup-driver.json) |
+| **Interactive Ready** (`vault_status` IPC + first paint) | Cold | 5 | **359.6 ms** | 379.6 ms | 345.9 – 379.6 ms | [`startup-driver.json`](v0.9.34/startup-driver.json) |
 
 ---
 
@@ -54,61 +54,61 @@ Measured from Linux `/proc/<pid>/{stat,status,smaps_rollup,fd}` across the entir
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="charts/memory-profile-dark.svg">
-  <img alt="XAXA Terminal v0.9.33 USS and PSS memory profile chart" src="charts/memory-profile-light.svg" width="100%">
+  <img alt="XAXA Terminal v0.9.34 USS and PSS memory profile chart" src="charts/memory-profile-light.svg" width="100%">
 </picture>
 
-### Idle & Single-Tab Footprint ([`resources.json`](v0.9.33/resources.json))
+### Idle & Single-Tab Footprint ([`resources.json`](v0.9.34/resources.json))
 
 | State / Process | USS | PSS | RSS | Threads | FDs | Idle CPU (20 s) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Rust backend (`xaxa-terminal`) — 0 tabs** | **85.1 MiB** | 110.0 MiB | 207.4 MiB | 69 | 61 | 0.05% |
-| `WebKitWebProcess` — 0 tabs | 125.3 MiB | 175.5 MiB | 307.4 MiB | 54 | 40 | 0.00% |
-| `WebKitNetworkProcess` — 0 tabs | 22.4 MiB | 28.5 MiB | 64.0 MiB | 12 | 27 | 0.00% |
-| **Full tree — Idle (0 tabs, vault unlocked)** | **232.9 MiB** | **314.0 MiB** | 578.8 MiB | 135 | 128 | **0.05%** |
-| **Full tree — 1 active local terminal tab** | **250.0 MiB** | **334.1 MiB** | 605.8 MiB | 152 | 136 | **0.94%** |
+| **Rust backend (`xaxa-terminal`) — 0 tabs** | **86.6 MiB** | 119.4 MiB | 203.7 MiB | 69 | 61 | 0.10% |
+| `WebKitWebProcess` — 0 tabs | 157.4 MiB | 204.0 MiB | 305.8 MiB | 54 | 40 | 0.00% |
+| `WebKitNetworkProcess` — 0 tabs | 24.3 MiB | 32.1 MiB | 64.1 MiB | 12 | 27 | 0.00% |
+| **Full tree — Idle (0 tabs, vault unlocked)** | **268.3 MiB** | **355.5 MiB** | 573.6 MiB | 135 | 128 | **0.10%** |
+| **Full tree — 1 active local terminal tab** | **285.0 MiB** | **375.4 MiB** | 601.1 MiB | 150 | 136 | **1.04%** |
 
-### Tab Open/Close Lifecycle (10 cycles, [`resources.json`](v0.9.33/resources.json))
+### Tab Open/Close Lifecycle (10 cycles, [`resources.json`](v0.9.34/resources.json))
 
-- **Rust `app` PSS slope (second half)**: `15.8 KiB / cycle`
+- **Rust `app` PSS slope (second half, cycles 5–10)**: `170.0 KiB / cycle`
 - **File descriptors**: `129 → 129` (`0.0 / cycle`)
 - **Leftover child shells**: `0`
-- **Post-1M-line output (`seq 1 1000000`, 6.57 MiB)**: Rust `app` USS moved from `85.4 MiB` → `89.3 MiB` active → returned to **`85.5 MiB`** 10 s after tab close.
+- **Post-1M-line output (`seq 1 1000000`, 6.57 MiB)**: Rust `app` USS moved from `85.9 MiB` → `89.7 MiB` active → `87.2 MiB` after 10 s → **`85.6 MiB`** after tab close (+10 s). Total tree USS peaked at `491.4 MiB` while WebKit held the output and settled to `296.7 MiB` after close.
 
-### Multi-Protocol Soak (5 protocols × 3 open/close cycles, [`soak.json`](v0.9.33/soak.json))
+### Multi-Protocol Soak (5 protocols × 5 open/close cycles, [`soak.json`](v0.9.34/soak.json))
 
 Run sequentially against the live Docker protocol lab (`local` 1M lines, `ssh` 1M lines, `sftp` 32 MiB upload, `vnc` RFB 3.8, `rdp` FreeRDP 3):
 
 | Scenario | Cycles | Baseline USS | Peak Active USS | Final Closed USS | Growth (Last − First) | Retention vs. Scenario Base | App USS Retention | App Threads / FDs | Leftover Shells | Status |
 | --- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: |
-| **Local (1M lines)** | 3/3 | 227.7 MiB | 516.9 MiB | 485.4 MiB | +7.4 MiB | +257.8 MiB¹ | +5.1 MiB | −1 / +1 | 0 | FAIL — total retention > 256 MiB¹ |
-| **SSH (1M lines)** | 3/3 | 485.5 MiB | 557.3 MiB | 537.4 MiB | +3.4 MiB | +52.0 MiB | +0.1 MiB | 0 / 0 | 0 | PASS |
-| **SFTP (32 MiB upload)** | 3/3 | 537.5 MiB | 315.5 MiB | 310.5 MiB | +5.6 MiB | −227.0 MiB¹ | +2.3 MiB | 0 / 0 | 0 | PASS |
-| **VNC (RFB 3.8)** | 3/3 | 302.1 MiB | 313.8 MiB | 303.6 MiB | −0.6 MiB | +1.5 MiB | +0.5 MiB | 0 / 0 | 0 | PASS |
-| **RDP (FreeRDP 3)** | 3/3 | 303.7 MiB | 448.5 MiB | 314.4 MiB | +5.0 MiB | +10.7 MiB | +5.2 MiB | **+16 / +19** | 0 | **FAIL** — app thread/fd retention (limit 8)² |
-| **Global Retention (all 15 rounds)** | **15** | **227.7 MiB** | — | **313.7 MiB** | — | **+86.0 MiB** (limit 384 MiB) | — | — | **0** | **PASS** |
+| **Local (1M lines)** | 5/5 | 262.9 MiB | 589.8 MiB | 562.9 MiB | +47.6 MiB | +300.0 MiB¹ | +1.2 MiB | −1 / +1 | 0 | FAIL — total retention > 256 MiB¹ |
+| **SSH (1M lines)** | 5/5 | 558.3 MiB | 661.2 MiB | 574.7 MiB | −64.2 MiB | +16.4 MiB | +1.4 MiB | 0 / 0 | 0 | PASS |
+| **SFTP (32 MiB upload)** | 5/5 | 574.8 MiB | 352.1 MiB | 342.3 MiB | +6.5 MiB | −232.5 MiB¹ | +3.5 MiB | 0 / 0 | 0 | PASS |
+| **VNC (RFB 3.8)** | 5/5 | 342.2 MiB | 354.7 MiB | 340.3 MiB | −4.2 MiB | −1.9 MiB | −0.4 MiB | 0 / 0 | 0 | PASS |
+| **RDP (FreeRDP 3)** | 5/5 | 340.4 MiB | 491.5 MiB | 360.5 MiB | +3.1 MiB | +20.1 MiB | **+16.3 MiB** | **0 / 0** | 0 | **PASS**² |
+| **Global Retention (all 25 rounds)** | **25** | **262.9 MiB** | — | **359.5 MiB** | — | **+96.7 MiB** (limit 384 MiB) | — | — | **0** | **PASS** |
 
-> ¹ **Honest note on WebKitGTK delayed GC**: During the `local` 1M-line flood scenario, Rust backend (`app`) retention was only **+5.1 MiB**, while `WebKitWebProcess` held **+252.8 MiB** past the 4 s settle window (exceeding the 256 MiB per-scenario threshold by 1.8 MiB). On the following `sftp` cycle, WebKitGC fired and reclaimed **−229.1 MiB**, bringing global retention across all 5 protocols down to **+86.0 MiB**. On RDP close, Linux `libc::malloc_trim(0)` immediately returned ~134 MiB of FreeRDP/frame buffer heap back to the OS (`448.5 MiB → 314.4 MiB`).
+> ¹ **Honest note on WebKitGTK delayed GC**: During the `local` 1M-line flood scenario, Rust backend (`app`) retention was only **+1.2 MiB**, while `WebKitWebProcess` held **+299.0 MiB** (151.4 → 450.4 MiB) past the 4 s settle window, exceeding the 256 MiB per-scenario threshold by 44.0 MiB. On the following `sftp` cycle, WebKit GC fired and reclaimed **−232.5 MiB**, bringing global retention across all 5 protocols down to **+96.7 MiB** (limit 384 MiB, PASS). The run's overall `pass` is `false` solely because of the `local` scenario's total-USS retention check. On RDP close, the process tree dropped from the `491.5 MiB` session peak to `360.5 MiB` (**−131.0 MiB**).
 
-> ² **New app-process retention gates (evaluated from the same raw samples):** `soak.mjs` now also gates `app-retention` (Rust `app` USS ≤ 64 MiB above the scenario baseline; all scenarios pass at +0.1–5.2 MiB), `app-thread-retention` and `app-fd-retention` (each ≤ 8 above the scenario baseline). The recorded RDP rounds leave the Rust app at 83 threads / 81 fds versus 67 / 62 baseline (**+16 threads / +19 fds**), so RDP fails those checks and the run's overall `pass` is false. The raw JSON was recorded before the new check objects were added; its samples already contain the failure. `scripts/benchmarks/run-v0933-suite.sh` runs only **3 cycles**, while the release preflight requires the latest nightly artifact to have every scenario at **≥ 5 cycles** (nightly default: 10); a 3-cycle `v0.9.33/soak.json` cannot substitute for the nightly release gate.
+> ² **New app-process retention gates in `soak.mjs`**: the v0.9.34 run evaluates `app-retention` (Rust `app` USS ≤ 64 MiB above the scenario baseline), `app-thread-retention` and `app-fd-retention` (each ≤ 8 above the scenario baseline). All five scenarios pass the app-retention gate (−0.4 to +16.3 MiB across scenarios; RDP +16.3 MiB), and all five pass the app thread/fd retention gates. RDP's `app` process returns to **68 threads / 62 fds** versus its 68 / 62 baseline (0 / 0 retention) after all five cycles.
 
 ---
 
 ## 3. Terminal Rendering Throughput & SSH Latency
 
-### Terminal Flood Throughput (WebGL renderer, [`terminal-flood.json`](v0.9.33/terminal-flood.json))
+### Terminal Flood Throughput (WebGL renderer, [`terminal-flood.json`](v0.9.34/terminal-flood.json))
 
 Measured end-to-end from `Enter` keydown until `@xterm/xterm` finishes parsing the full output and triggers trailing BEL (`\a`), via [`benchmarks/terminal/flood.mjs`](../../benchmarks/terminal/flood.mjs):
 
 | Workload | Payload Size | Renderer | Reps | Median Time | Effective Throughput | WriteBuffer Discards |
 | --- | ---: | :---: | ---: | ---: | ---: | ---: |
-| `seq 1 1000000` | 6.57 MiB | WebGL | 3 | **654 ms** (652–827 ms) | **10.05 MiB/s** | 0 |
-| `seq 1 2000000` | 14.20 MiB | WebGL | 3 | **1,230 ms** (1,226–1,274 ms) | **11.54 MiB/s** | 0 |
+| `seq 1 1000000` | 6.57 MiB | WebGL | 3 | **622 ms** (570–1,201 ms) | **10.56 MiB/s** | 0 |
+| `seq 1 2000000` | 14.20 MiB | WebGL | 3 | **1,248 ms** (1,238–1,286 ms) | **11.38 MiB/s** | 0 |
 
-### SSH Loopback Connect + Exec Latency ([`ssh-latency.json`](v0.9.33/ssh-latency.json))
+### SSH Loopback Connect + Exec Latency ([`ssh-latency.json`](v0.9.34/ssh-latency.json))
 
 Measured across 10 consecutive fresh Ed25519 SSH connections (`ControlMaster=no`) against the local Docker OpenSSH lab (`127.0.0.1:2222`, `ssh ... true`):
 
-- **Median**: **119.56 ms** · **P95**: **122.66 ms** · **Min – Max**: `117.01 – 122.66 ms`
+- **Median**: **119.17 ms** · **P95**: **122.44 ms** · **Min – Max**: `117.07 – 122.44 ms`
 
 ---
 
@@ -118,73 +118,80 @@ Measured with the in-process `--release` Rust protocol benchmarks (`bench_sftp_t
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="charts/transfer-throughput-dark.svg">
-  <img alt="XAXA Terminal v0.9.33 SFTP, FTP, FTPES, and FTPS 100 MiB transfer throughput chart" src="charts/transfer-throughput-light.svg" width="100%">
+  <img alt="XAXA Terminal v0.9.34 SFTP, FTP, FTPES, and FTPS 100 MiB transfer throughput chart" src="charts/transfer-throughput-light.svg" width="100%">
 </picture>
 
-### SFTP Throughput ([`sftp-transfer.jsonl`](v0.9.33/sftp-transfer.jsonl), 3 reps, SHA-256 verified)
+### SFTP Throughput ([`sftp-transfer.jsonl`](v0.9.34/sftp-transfer.jsonl), 3 reps, SHA-256 verified)
 
 | Case | Direction | 0 ms RTT Median | 0 ms Time | 20 ms RTT Median | 20 ms Time | Peak RSS Delta (20 ms) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `rand-100M` (100 MiB) | Download | **2,632.2 MiB/s** | 0.038 s | **355.1 MiB/s** | 0.282 s | 9.7 MiB |
-| `rand-100M` (100 MiB) | Upload | **378.5 MiB/s** | 0.264 s | **38.2 MiB/s** | 2.615 s | 0.8 MiB |
-| `rand-10M` (10 MiB) | Download | **1,720.6 MiB/s** | 0.006 s | **71.8 MiB/s** | 0.139 s | 2.6 MiB |
-| `rand-10M` (10 MiB) | Upload | **109.9 MiB/s** | 0.091 s | **19.9 MiB/s** | 0.502 s | 0.2 MiB |
-| `rand-1M` (1 MiB) | Download | **586.6 MiB/s** | 0.002 s | **7.4 MiB/s** | 0.135 s | 0.2 MiB |
-| `rand-1M` (1 MiB) | Upload | **12.1 MiB/s** | 0.083 s | **4.5 MiB/s** | 0.221 s | 0.8 MiB |
-| `small1000` (1,000 files, 31.7 MiB) | Download | **18.6 MiB/s** | 1.701 s | **3.4 MiB/s** | 9.267 s | 0.1 MiB |
-| `small1000` (1,000 files, 31.7 MiB) | Upload | **120.0 MiB/s** | 0.264 s | **1.7 MiB/s** | 18.273 s | 0.0 MiB |
+| `rand-100M` (100 MiB) | Download | **2,524.4 MiB/s** | 0.040 s | **356.3 MiB/s** | 0.281 s | 5.9 MiB |
+| `rand-100M` (100 MiB) | Upload | **258.5 MiB/s** | 0.387 s | **37.4 MiB/s** | 2.674 s | 0.0 MiB |
+| `rand-10M` (10 MiB) | Download | **1,690.8 MiB/s** | 0.006 s | **56.1 MiB/s** | 0.178 s | 3.7 MiB |
+| `rand-10M` (10 MiB) | Upload | **112.6 MiB/s** | 0.089 s | **21.6 MiB/s** | 0.462 s | 0.8 MiB |
+| `rand-1M` (1 MiB) | Download | **565.7 MiB/s** | 0.002 s | **7.4 MiB/s** | 0.135 s | 0.0 MiB |
+| `rand-1M` (1 MiB) | Upload | **12.1 MiB/s** | 0.083 s | **3.8 MiB/s** | 0.262 s | 0.8 MiB |
+| `small1000` (1,000 files, 31.7 MiB) | Download | **19.5 MiB/s** | 1.620 s | **3.4 MiB/s** | 9.267 s | 0.0 MiB |
+| `small1000` (1,000 files, 31.7 MiB) | Upload | **78.9 MiB/s** | 0.401 s | **1.8 MiB/s** | 18.077 s | 0.0 MiB |
 
-*Note: Single-lane SFTP upload over 20 ms RTT (`38.2 MiB/s`) is bounded by the SSH channel window and `fsync@openssh.com` flush; SSH profiles support up to 4 parallel SFTP channels for large uploads ≥ 64 MiB.*
+*Note: Single-lane SFTP upload over 20 ms RTT (`37.4 MiB/s`) is bounded by the SSH channel window and `fsync@openssh.com` flush; SSH profiles support up to 4 parallel SFTP channels for large uploads ≥ 64 MiB.*
 
-### FTP / FTPES / FTPS Throughput — 100 MiB ([`ftp-transfer.jsonl`](v0.9.33/ftp-transfer.jsonl), 3 reps)
+### FTP / FTPES / FTPS Throughput — 100 MiB ([`ftp-transfer.jsonl`](v0.9.34/ftp-transfer.jsonl), 3 reps)
 
 | Protocol | Direction | 0 ms RTT Median | 20 ms RTT Median | Peak RSS (20 ms) |
 | --- | --- | ---: | ---: | ---: |
-| **FTP (Plain)** | Download / Upload | 3,430.4 / 3,294.0 MiB/s | **226.4 / 255.0 MiB/s** | 125.2 MiB |
-| **FTPES (Explicit TLS)** | Download / Upload | 1,982.4 / 1,860.4 MiB/s | **206.2 / 239.4 MiB/s** | 125.9 MiB |
-| **FTPS (Implicit TLS)** | Download / Upload | 1,968.7 / 1,826.1 MiB/s | **206.3 / 240.3 MiB/s** | 126.1 MiB |
+| **FTP (Plain)** | Download / Upload | 2,934.5 / 2,724.3 MiB/s | **201.2 / 254.2 MiB/s** | 125.4 MiB |
+| **FTPES (Explicit TLS)** | Download / Upload | 1,444.5 / 1,762.5 MiB/s | **173.1 / 238.1 MiB/s** | 125.7 MiB |
+| **FTPS (Implicit TLS)** | Download / Upload | 1,675.8 / 1,506.9 MiB/s | **172.7 / 240.1 MiB/s** | 126.2 MiB |
 
 ---
 
-## 5. Package & Bundle Sizes (v0.9.33)
+## 5. Package & Bundle Sizes (v0.9.34 published)
 
-Exact sizes from the published [`v0.9.33` GitHub Release](https://github.com/kilicberkay/xaxa-terminal/releases/tag/v0.9.33) and local production Vite build:
+Artifact sizes are the exact byte counts of the assets attached to the [`v0.9.34` GitHub Release](https://github.com/kilicberkay/XAXA-Terminal/releases/tag/v0.9.34) (published `2026-12-19T22:47:54Z`).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="charts/package-sizes-dark.svg">
-  <img alt="XAXA Terminal v0.9.33 verified release package sizes chart" src="charts/package-sizes-light.svg" width="100%">
+  <img alt="XAXA Terminal v0.9.34 published release package sizes chart" src="charts/package-sizes-light.svg" width="100%">
 </picture>
 
 | Artifact | Size | Notes |
 | --- | ---: | --- |
-| `XAXA.Terminal_0.9.33_x64-setup.exe` | **6.36 MiB** (6,669,744 B) | Windows NSIS per-user installer (bundles ConPTY) |
-| `XAXA.Terminal_0.9.33_aarch64.dmg` | **8.33 MiB** (8,737,835 B) | macOS Apple Silicon disk image |
-| `XAXA.Terminal_0.9.33_x64-portable.zip` | **8.35 MiB** (8,758,104 B) | Windows portable archive |
-| `XAXA.Terminal_0.9.33_x64.dmg` | **8.91 MiB** (9,345,806 B) | macOS Intel disk image |
-| `XAXA.Terminal_0.9.33_amd64.deb` | **9.50 MiB** (9,958,362 B) | Debian/Ubuntu package (includes FreeRDP 3 bridge) |
-| `XAXA.Terminal-0.9.33-1.x86_64.rpm` | **9.50 MiB** (9,965,345 B) | Fedora/openSUSE package (includes FreeRDP 3 bridge) |
-| `XAXA.Terminal_0.9.33_amd64.AppImage` | **83.58 MiB** (87,636,472 B) | Self-contained Linux AppImage (bundles WebKitGTK/GTK) |
-| Release binary (`xaxa-terminal`, Linux x86_64) | **24.27 MiB** (25,444,144 B) | Uncompressed ELF executable |
-| Frontend entry JS (`dist/assets/index-*.js`) | **448.2 KiB** (135.6 KiB gzip) | CI budget strictly enforces `<= 650 KiB` |
+| `XAXA.Terminal_0.9.34_x64-setup.exe` | **6.38 MiB** (6,691,208 B) | Windows NSIS per-user installer (bundles ConPTY) |
+| `XAXA.Terminal_0.9.34_aarch64.dmg` | **8.36 MiB** (8,765,121 B) | macOS Apple Silicon disk image (IronRDP; no FreeRDP bridge) |
+| `XAXA.Terminal_0.9.34_x64-portable.zip` | **8.38 MiB** (8,784,154 B) | Windows portable archive |
+| `XAXA.Terminal_0.9.34_x64.dmg` | **8.94 MiB** (9,374,269 B) | macOS Intel disk image (IronRDP; no FreeRDP bridge) |
+| `XAXA.Terminal_0.9.34_aarch64.app.tar.gz` | **8.51 MiB** (8,927,833 B) | macOS Apple Silicon updater archive |
+| `XAXA.Terminal_0.9.34_x64.app.tar.gz` | **9.04 MiB** (9,474,379 B) | macOS Intel updater archive |
+| `XAXA.Terminal_0.9.34_amd64.deb` | **9.52 MiB** (9,985,602 B) | Debian/Ubuntu package (includes FreeRDP 3 bridge) |
+| `XAXA.Terminal-0.9.34-1.x86_64.rpm` | **9.53 MiB** (9,993,298 B) | Fedora/openSUSE package (includes FreeRDP 3 bridge) |
+| `XAXA.Terminal_0.9.34_amd64.AppImage` | **83.60 MiB** (87,665,144 B) | Self-contained Linux AppImage (bundles WebKitGTK/GTK) |
+| Release binary (`xaxa-terminal`, Linux x86_64) | **24.36 MiB** (25,543,088 B) | v0.9.34 uncompressed ELF executable, commit `fd3eb777` |
+| Frontend entry JS (`dist/assets/index-BkimwEMz.js`) | **448.5 KiB** (134.2 KiB gzip / 137,386 B) | v0.9.34 production build; CI budget enforces `<= 650 KiB` |
 
 ---
 
 ## Reproducing These Benchmarks
 
 ```sh
-# 1. Build the exact release binary and start the local Docker protocol lab
+# 1. Build the exact release binary, FreeRDP 3 bridge and start the local Docker protocol lab
 npm run tauri build -- --no-bundle
-eval "$(src-tauri/tests/docker/lab.sh up)"
+(cd src-tauri && sh c/build-bridge.sh "$(pwd)/target/release/libxaxa_freerdp.so")
+src-tauri/tests/docker/lab.sh up
 
-# 2. Run the full v0.9.33 benchmark suite (writes sanitized raw outputs to docs/benchmarks/v0.9.33/)
-bash scripts/benchmarks/run-v0933-suite.sh
+# 2. Run the full v0.9.34 benchmark suite (writes sanitized raw outputs to docs/benchmarks/v0.9.34/)
+bash scripts/benchmarks/run-v0934-suite.sh
 
 # 3. Regenerate dark & light SVG charts directly from the raw outputs
 python3 scripts/benchmarks/render-charts.py
+
+# 4. Stop the local Docker protocol lab
+src-tauri/tests/docker/lab.sh down
 ```
 
 ### Scope & Limitations
 
 - All measurements were collected on **Linux x86_64** (CachyOS, AMD Ryzen 7 7800X3D, 30.5 GiB RAM) under `Xvfb`. Windows (`WebView2` + ConPTY) and macOS (`WKWebView`) have different runtime memory and startup characteristics and were not benchmarked on this host.
 - SFTP and FTP/FTPS throughput tests run against in-process servers over `tmpfs` with optional synthetic delay proxies to isolate protocol throughput from physical storage and network jitter.
+- The 5-protocol soak ran 5 cycles per scenario against the local Docker protocol lab. The `local` scenario's total-USS retention exceeded the 256 MiB threshold because of delayed `WebKitWebProcess` GC (Rust `app` retention +1.2 MiB); this is recorded honestly in [`soak.json`](v0.9.34/soak.json) and the run's overall `pass` is `false`. A local soak report is benchmark evidence and does not replace the nightly `nightly-soak-report` artifact required by the release preflight.
 - No third-party competitor benchmark numbers are shown because identical hardware/workload runs for other applications were not executed in this benchmark pass.

@@ -9,11 +9,11 @@ Every protocol below is implemented in the Rust backend (`src-tauri/src/`) with 
 | **Local PTY** | `local.rs`, `term.rs` | `portable-pty 0.9` (+ bundled ConPTY on Windows) | Local OS pseudo-terminal (incl. WSL distros) |
 | **SSH** | `ssh.rs`, `forward.rs`, `x11.rs`, `known_hosts.rs` | `russh 0.66.1` (`ring`) | AES-GCM/CTR, ChaCha20, ML-KEM768+X25519 PQ KEX, strict `known_hosts` |
 | **SFTP + SCP fallback** | `sftp.rs`, `scp.rs` | `russh-sftp 4.0` + `scp -f`/`-t` over SSH exec | SSH channel; automatic SCP fallback for SFTP-less devices (OpenWrt/Dropbear) |
-| **FTP / FTPS / FTPES** | `ftp.rs`, `tls.rs` | `suppaftp 13.1` + `rustls 0.23` | Plain FTP (21), Implicit FTPS (990), Explicit FTPES (`AUTH TLS`), cert pinning |
-| **S3 (compatible)** | `s3.rs` | `reqwest 0.13` + `rustls` + AWS SigV4 (`hmac`/`sha2`) | HTTPS / custom endpoints (AWS S3, Cloudflare R2, MinIO, B2, Spaces, Hetzner) |
-| **WebDAV / WebDAVS** | `webdav.rs` | `reqwest 0.13` + `rustls` + `quick-xml` | HTTPS/HTTP Basic Auth, ETag conflict checks (`If-Match`), quota reporting |
+| **FTP / FTPS / FTPES** | `ftp.rs`, `tls.rs` | `suppaftp 13.1` + `rustls 0.23` | Plain FTP (21), Implicit FTPS (990), Explicit FTPES (`AUTH TLS`), cert pinning; atomic temp+rename saves (in-place fallback) |
+| **S3 (compatible)** | `s3.rs` | `reqwest 0.13` + `rustls` + AWS SigV4 (`hmac`/`sha2`) | HTTPS / custom endpoints (AWS S3, Cloudflare R2, MinIO, B2, Spaces, Hetzner); redirects disabled, `.`/`..` key segments rejected |
+| **WebDAV / WebDAVS** | `webdav.rs` | `reqwest 0.13` + `rustls` + `quick-xml` | HTTPS/HTTP Basic Auth, ETag conflict checks (`If-Match`), quota reporting; write redirects refused, same-origin safe GET/HEAD/PROPFIND redirects only |
 | **VNC** | `vnc.rs`, `vnc_codec.rs`, `desktop_ws.rs` | Pure-Rust RFB 3.8 (RFC 6143) | None / VNC Auth / VeNCrypt X509 TLS (pinned certs) / SSH Jump tunnel |
-| **RDP** | `rdp.rs`, `rdp_freerdp.rs`, `rdp_native.rs` | `ironrdp 0.13` (all OS) + runtime `libfreerdp3` (Linux/macOS) | NLA/TLS only (plain RDP disabled), cert pinning, SSH Jump tunnel |
+| **RDP** | `rdp.rs`, `rdp_freerdp.rs`, `rdp_native.rs` | `ironrdp 0.13` (all OS) + runtime `libfreerdp3` (Linux packages; optional macOS source builds) | NLA/TLS only (plain RDP disabled), cert pinning, SSH Jump tunnel |
 | **Telnet** | `telnet.rs` | Pure-Rust async RFC 854 | TCP (ECHO, SGA, BINARY, NAWS, TTYPE, NEW-ENVIRON, RFC 2217) |
 | **Serial** | `serial.rs` | `serial2 0.2` | Local UART / `COM` / `/dev/ttyUSB*` / `/dev/serial/by-id/*` |
 | **ZMODEM** | `term/zmodem.rs` | Pure-Rust CRC-16 | In-band binary transfer over local, SSH, or serial terminal |
@@ -30,7 +30,7 @@ Every protocol below is implemented in the Rust backend (`src-tauri/src/`) with 
 - **Cryptography**: `russh 0.66.1` with `ring`; supports post-quantum `mlkem768x25519-sha256` key exchange (displayed in the toolbar), Ed25519, ECDSA, and RSA keys. Legacy CBC, 3DES, and DSA are intentionally omitted.
 - **Routing & Proxies**: Multi-hop `ProxyJump` chains (per-hop auth & host-key check), custom `ProxyCommand` (`%h`, `%p`, `%r` — works with `cloudflared`, AWS SSM, `nc`), HTTP CONNECT and SOCKS5 proxies, Happy Eyeballs (RFC 8305) dual-stack fallback.
 - **Tunnels & X11**: Local (`-L`), Remote (`-R`), and Dynamic (`-D`, SOCKS5 & HTTP CONNECT) port forwarding with live RX/TX counters and auto-start per profile. Untrusted (`-X`) and trusted (`-Y`) X11 forwarding with randomized cookies.
-- **Key Generation**: Built-in Ed25519, RSA-3072/4096, ECDSA-P256/384/521, and FIDO2 (`ed25519-sk`/`ecdsa-sk` via `ssh-keygen`) keypair generator with `ssh-copy-id` deployment.
+- **Key Generation**: Built-in Ed25519, RSA-3072/4096, ECDSA-P256/384/521, and FIDO2 (`ed25519-sk`/`ecdsa-sk` via `ssh-keygen`) keypair generator with `ssh-copy-id` deployment; failed generation removes partial/private files.
 - **Server Telemetry (Linux remote hosts)**: Live CPU %, load average, memory, disk mounts, network RX/TX rates, uptime, logged-in users, listening TCP ports (with one-click `-L` forward), read-only Docker/Podman containers, and read-only `systemd` services.
 
 ## File Manager Protocol Capabilities
@@ -55,6 +55,12 @@ Verified against `src/components/fm/capabilities.ts`:
 | Server-side copy | Yes | No | No | No |
 | Free space / quota display | Yes | No | No | Yes |
 
+**Save & redirect behavior**:
+
+- **FTP / FTPS / FTPES**: Saves upload to a temp file in the same folder and renames it over the target, so an interrupted transfer never truncates the target. When the server refuses rename/mode preservation, the target is overwritten in place as a fallback (symlinks are always written in place so the link itself is kept).
+- **S3**: HTTP redirects are disabled (any 3xx response fails); object keys/paths containing `.` or `..` segments are rejected so URL normalization cannot diverge from the signed key.
+- **WebDAV / WebDAVS**: Write methods (`PUT`, `MOVE`, `DELETE`, `MKCOL`) never follow redirects; only same-origin redirects on safe `GET`/`HEAD`/`PROPFIND` requests are followed.
+
 ## Remote Desktop (VNC & RDP)
 
 ### VNC (RFB 3.8)
@@ -62,7 +68,7 @@ Verified against `src/components/fm/capabilities.ts`:
 - **Security**: Supports VeNCrypt 0.2 (`X509Vnc` / `X509None`) with explicit SHA-256 certificate pinning and never downgrades to plaintext once TLS is required or pinned. Can also tunnel transparently through any saved SSH jump host in memory.
 
 ### RDP (IronRDP & FreeRDP 3)
-- **Dual Engine**: Pure-Rust `ironrdp 0.13` works on every platform out of the box (NLA/TLS, CLIPRDR clipboard, DisplayControl dynamic resize & multi-monitor, RDPSND audio). On Linux and macOS, when `libfreerdp3` is present, XAXA loads the runtime C bridge (`libxaxa_freerdp`) to unlock **GFX H.264/AVC444**, **RD Gateway**, **shared folder / printer / smartcard / microphone redirection**, **legacy TLS**, and **start program**.
+- **Dual Engine**: Pure-Rust `ironrdp 0.13` works on every platform out of the box (NLA/TLS, CLIPRDR clipboard, DisplayControl dynamic resize & multi-monitor, RDPSND audio). On Linux packages (`.deb`, `.rpm`, Arch), when `libfreerdp3` is present, XAXA loads the runtime C bridge (`libxaxa_freerdp`) to unlock **GFX H.264/AVC444**, **RD Gateway**, **shared folder / printer / smartcard / microphone redirection**, **legacy TLS**, and **start program**. The official macOS `.dmg` does not bundle the bridge and uses IronRDP; a macOS source build can include it.
 - **Controls**: Fit / Stretch / 1:1 / Zoom scaling, DPI (100–200%), view-only mode (enforced in backend), special keys (`Ctrl+Alt+Del`, `Win+L/D/R`, `Alt+Tab`, `Alt+F4`, `Ctrl+Shift+Esc`), stored-secret typing, lock-and-disconnect, Desktop Wall multi-session preview grid, screenshot annotator with solid-box Redact tool, `.mp4` recording (via external `ffmpeg`), `.rdp` import/export, and external native FreeRDP 3 launch.
 
 ## Serial & Telnet

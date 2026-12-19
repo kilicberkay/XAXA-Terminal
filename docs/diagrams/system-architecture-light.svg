@@ -17,7 +17,7 @@
 
   <rect x="28" y="24" width="6" height="22" rx="2" fill="#C02863" />
   <text x="44" y="40" class="sans" font-size="16" font-weight="700" letter-spacing="-0.02em" fill="#0E0E12">XAXA Terminal — System Architecture</text>
-  <text x="1092" y="39" text-anchor="end" class="mono" font-size="11" fill="#6B6B74">v0.9.33 · Tauri 2 (Rust) + Svelte 5 · Local-only</text>
+  <text x="1092" y="39" text-anchor="end" class="mono" font-size="11" fill="#6B6B74">v0.9.34 · Tauri 2 (Rust) + Svelte 5 · Local-only</text>
   <line x1="28" y1="60" x2="1092" y2="60" stroke="#DCDCE0" stroke-width="1" />
   <rect x="28" y="76" width="1064" height="180" rx="8" fill="#FFFFFF" stroke="#DCDCE0" stroke-width="1" />
   <text x="44" y="98" class="mono" font-size="10.5" font-weight="600" letter-spacing="0.06em" fill="#C02863">01 · PRESENTATION LAYER — SYSTEM WEBVIEW (SVELTE 5 + TYPESCRIPT)</text>
@@ -58,11 +58,11 @@
   <line x1="840" y1="256" x2="840" y2="274" stroke="#C02863" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)" />
   <rect x="28" y="274" width="1064" height="52" rx="8" fill="#FFEBF3" stroke="#FF9BBD" stroke-width="1" />
   <text x="44" y="295" class="mono" font-size="11" font-weight="600" fill="#C02863">IPC BOUNDARY · TAURI 2 + LOOPBACK WS</text>
-  <text x="44" y="313" class="sans" font-size="11.5" fill="#4A4A52">276 #[tauri::command] handlers wrapped in guard_locked (42-cmd allowlist)  ·  Secrets never sent to WebView  ·  ws://127.0.0.1:&lt;port&gt;/?token=&lt;uuid&gt; for VNC/RDP frames</text>
+  <text x="44" y="313" class="sans" font-size="11.5" fill="#4A4A52">278 #[tauri::command] handlers wrapped in guard_locked (42-cmd allowlist)  ·  Secrets never sent to WebView  ·  ws://127.0.0.1:&lt;port&gt;/?token=&lt;uuid&gt; for VNC/RDP frames</text>
   <line x1="280" y1="326" x2="280" y2="344" stroke="#C02863" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)" />
   <line x1="840" y1="326" x2="840" y2="344" stroke="#C02863" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)" />
   <rect x="28" y="344" width="1064" height="180" rx="8" fill="#FFFFFF" stroke="#DCDCE0" stroke-width="1" />
-  <text x="44" y="366" class="mono" font-size="10.5" font-weight="600" letter-spacing="0.06em" fill="#C02863">02 · RUST ASYNC CORE — TOKIO RUNTIME (45 MODULES · RUST EDITION 2024)</text>
+  <text x="44" y="366" class="mono" font-size="10.5" font-weight="600" letter-spacing="0.06em" fill="#C02863">02 · RUST ASYNC CORE — TOKIO RUNTIME (44 MODULES · RUST EDITION 2024)</text>
   <text x="1076" y="366" text-anchor="end" class="mono" font-size="10" fill="#6B6B74">No backend server · No cloud · Zero telemetry</text>
   <rect x="44" y="378" width="248" height="132" rx="6" fill="#F4F4F6" stroke="#DCDCE0" stroke-width="1" />
   <rect x="44" y="378" width="248" height="2.5" rx="1" fill="#C02863" />
@@ -86,7 +86,7 @@
   <text x="586" y="418" class="mono" font-size="10.5" fill="#6B6B74">ironrdp 0.13 · libfreerdp3 · RFB</text>
   <circle cx="590" cy="434.5" r="2" fill="#1D4ED8" />  <text x="599" y="438" class="sans" font-size="11.5" fill="#4A4A52">Pure-Rust RFB 3.8 VNC + VeNCrypt</text>
   <circle cx="590" cy="452.0" r="2" fill="#1D4ED8" />  <text x="599" y="455.5" class="sans" font-size="11.5" fill="#4A4A52">IronRDP (all OS) + NLA/TLS only</text>
-  <circle cx="590" cy="469.5" r="2" fill="#1D4ED8" />  <text x="599" y="473.0" class="sans" font-size="11.5" fill="#4A4A52">Runtime FreeRDP 3 C bridge (Lin/Mac)</text>
+  <circle cx="590" cy="469.5" r="2" fill="#1D4ED8" />  <text x="599" y="473.0" class="sans" font-size="11.5" fill="#4A4A52">Runtime FreeRDP 3 C bridge (Linux packages)</text>
   <circle cx="590" cy="487.0" r="2" fill="#1D4ED8" />  <text x="599" y="490.5" class="sans" font-size="11.5" fill="#4A4A52">SSH jump tunnel, GFX H.264, audio</text>
   <rect x="836" y="378" width="248" height="132" rx="6" fill="#F4F4F6" stroke="#DCDCE0" stroke-width="1" />
   <rect x="836" y="378" width="248" height="2.5" rx="1" fill="#8A6200" />
