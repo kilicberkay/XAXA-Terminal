@@ -28,8 +28,12 @@ body:
       multiple: true
       options:
         - Terminal / panes / multi-exec
+        - Projects / AI agents / Git
         - SSH / authentication / ProxyJump
         - SFTP / FTP / file manager
+        - S3 / WebDAV
+        - VNC / RDP (Remote desktop)
+        - Telnet / Serial
         - Transfers
         - Port forwarding / proxies
         - Sessions / import

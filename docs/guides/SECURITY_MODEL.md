@@ -1,0 +1,66 @@
+# Security Model
+
+XAXA Terminal is engineered as a **strictly local-first** application: no user accounts, no cloud backend, no analytics, and no telemetry. Every claim below is verified directly against `src-tauri/src/`.
+
+For vulnerability reporting and release verification procedures, see [SECURITY.md](../../SECURITY.md).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/security-architecture-dark.svg">
+  <img alt="XAXA Terminal local-first security and vault architecture flow" src="../diagrams/security-architecture-light.svg" width="100%">
+</picture>
+
+## 1. Encrypted Vault Format (`src-tauri/src/vault.rs`)
+
+Profiles, credentials, identities, snippets, group defaults, `known_hosts`, and pinned TLS certificates are stored in a single encrypted file (`vault.xaxa`):
+
+- **Binary layout**: `magic(8) | version(1) | argon2_m(4) | argon2_t(4) | argon2_p(4) | salt(16) | nonce(24) | XChaCha20-Poly1305(JSON)`
+- **Header authentication**: All 61 header bytes are authenticated as AEAD Associated Data (AAD).
+- **Key derivation**: Argon2id v0x13 (`m = 65536 KiB` / 64 MiB, `t = 3`, `p = 1`, 16-byte random salt) producing a 32-byte key. On load, parameters are strictly bounded (`m <= 1 GiB`, `m * t <= 2 GiB·passes`; stricter on untrusted imports: `m <= 256 MiB`).
+- **Encryption**: XChaCha20-Poly1305 with a fresh random 24-byte nonce on every write.
+- **Password rules**: Master password requires at least 10 characters (`MIN_PASSWORD_CHARS = 10`) with exponential unlock failure backoff (`250 ms` to `5000 ms`).
+- **Atomic writes & recovery**: Unix directories are created `0700`, temp files `0600`, flushed with `fsync`, atomically renamed, and parent directory `fsync`'d. A `.bak` backup is only updated when the previous file decrypted cleanly.
+
+### Device-local encrypted databases
+
+Using the same vault key and AEAD container format, four additional files stay strictly **device-local** (never included in BYO-Sync or encrypted vault exports):
+
+- `history.xaxa` (`XAXAHST\0`) — Activity log
+- `clipboard.xaxa` (`XAXACLP\0`) — Clipboard history
+- `scrollback.xaxa` (`XAXASCR\0`) — Optional restored terminal scrollback
+- `versions/` (`index.xaxa` + `<id>.xaxa`, 50 MiB total cap, 30-day retention) — Remote file edit snapshots
+
+## 2. Memory Hygiene & Secret Isolation (`zeroize`, `secrets.rs`)
+
+- Derived vault keys, `Secret`, `Snippet`, `Payload` (`known_hosts`), file versions, and connect request secrets wrap sensitive bytes in `Zeroizing` / `Drop::zeroize` so plaintext is wiped on drop and lock.
+- Vault serialization uses an exact-size `Counter` pre-pass before allocating the buffer so growing `Vec` reallocations do not leave plaintext copies in freed heap chunks.
+- `src-tauri/src/secrets.rs` ensures profile passwords, TOTP secrets, proxy credentials, and vault-embedded SSH private keys (up to 64 KiB) are **never** returned to the WebView frontend.
+
+## 3. IPC Lock Gate & Auto-Lock (`lib.rs`)
+
+- Every one of the **276 `#[tauri::command]` handlers** is wrapped by `guard_locked`.
+- When `!vault::is_unlocked()`, any command outside the 42-command `ALLOWED_WHILE_LOCKED` allowlist (vault unlock/create/status/reset, window/tray controls, and session cancel/disconnect teardown) is rejected with `err.vault.locked`.
+- **Auto-lock** defaults to 15 minutes of inactivity, syncs activity timestamps across detached windows, and locks immediately upon detecting an OS sleep/suspend gap (`> 3 min`).
+
+## 4. Optional OS Keyring ("Remember on this device")
+
+- Disabled by default.
+- When enabled, stores the **derived 32-byte vault key** (never the master password) via `keyring 3.6` (macOS Keychain, Windows Credential Manager, Linux Secret Service) under service `xaxa-terminal`, account `vault-key`.
+- Rotated automatically on master password change and removed on vault reset or stale key detection.
+- **Trade-off**: Anyone logged in to your OS user session can open the vault without typing the master password.
+
+## 5. Host Keys & TLS Certificate Pinning
+
+- **SSH (`known_hosts.rs`)**: Validates against both the encrypted vault `known_hosts` and read-only `~/.ssh/known_hosts` (including hashed `|1|...` HMAC-SHA1 entries, `@cert-authority`, and `@revoked`). Unknown or changed keys require explicit user confirmation (one-time in-memory trust or persistent save).
+- **FTPS / FTPES / VNC (VeNCrypt) / RDP (`tls.rs`)**: Uses `rustls` with `rustls-native-certs`. Self-signed, expired, or hostname-mismatched certificates present their SHA-256 DER fingerprint for explicit pinning in the vault. Once TLS is required or pinned, XAXA never silently downgrades to plaintext. Plain unencrypted RDP security is never offered.
+
+## 6. Untrusted Input, Import & Hostile Repository Hardening
+
+- **Exported Vault Imports (`sanitize_untrusted = true`)**: Strips fields capable of automatic execution or local resource exposure — `startup_command`, `expect_rules`, `rdp_start_program`, `proxy_command`, `tunnels`, `forward_agent`, `forward_x11_trusted`, `rdp_shared_folder`, `rdp_microphone`, `rdp_smartcards`, and `rdp_printers` — and prevents group default inheritance. Imported `known_hosts` lines that conflict with `~/.ssh/known_hosts` are refused.
+- **Settings JSON Imports (`guardImport`)**: Cannot modify execution paths, external editors, network/update URLs, or clipboard permissions, and refuses to weaken security locks without explicit user action.
+- **Git Workspace Hardening (`git.rs`)**: App-run git commands disable repository/worktree config hooks (`hook.<name>.event`/`command`), disable `core.fsmonitor` and automatic maintenance, set `GIT_ALLOW_PROTOCOL=none` for local/read-only commands (and `https:http:ssh:git:file` for explicit fetch/pull/push to block `ext::` helpers) plus `GIT_NO_LAZY_FETCH=1`, validate snapshot paths, and refuse repositories configuring `core.worktree`, `gc.recentObjectsHook`, `git-lfs` commands, or executable hooks (`core.sshCommand`, credential helpers, signing programs) for Commit/Fetch/Pull/Push.
+- **WebView & OS Boundaries**: Strict CSP in `tauri.conf.json`, minimal per-window Tauri capabilities (`default.json`, `tab-window.json`, `rdp-monitor.json`), `open_external_url` restricted to `http://`/`https://`, loopback-only token-authenticated WebSocket (`ws://127.0.0.1:<port>/?token=<uuid>`) for VNC/RDP frame streaming, and Windows UNC path blocking (`\\host\share`) across vault, secrets, git, and RDP to prevent NTLM credential leaks.
+
+## 7. Signed Updates & Build Provenance
+
+- Opt-in update checks (`Settings → About & Updates`) fetch `latest.json` from GitHub Releases and verify signatures against the embedded **Minisign** public key before applying.
+- Every release publishes `SHA256SUMS.txt` and GitHub SLSA build provenance attestations (`actions/attest-build-provenance`).
