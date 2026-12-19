@@ -1,5 +1,5 @@
 {
-  "stats.localShells": "Lokale Shells dieses Tabs · Anteil an der gesamten CPU und RSS-Summe ohne Kindprozesse",
+  "stats.localShells": "Lokale Terminals in diesem Fenster · Anteil an der gesamten CPU und gemeinsamer Arbeitsspeicher ihrer Prozessbäume, einschließlich Kind- und WSL-Prozessen",
   "stats.sshResponse": "Antwortzeit der SSH-Statistikanfrage",
   "stats.group": "Serverstatus",
   "stats.hostTitle": "{hostname} · {cores} Kerne",

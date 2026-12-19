@@ -1,5 +1,5 @@
 {
-  "stats.localShells": "Bu sekmedeki yerel kabuklar · toplam CPU payı ve RSS toplamı, alt süreçler hariç",
+  "stats.localShells": "Bu penceredeki yerel terminaller · toplam CPU payı ve süreç ağaçlarının toplam belleği; alt süreçler ve WSL süreçleri dahil",
   "stats.sshResponse": "SSH istatistik isteğinin yanıt süresi",
   "stats.group": "Sunucu durumu",
   "stats.hostTitle": "{hostname} · {cores} çekirdek",

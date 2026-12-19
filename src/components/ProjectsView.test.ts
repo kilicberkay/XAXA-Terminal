@@ -676,6 +676,19 @@ describe("Projects as workspaces", () => {
     expect(document.activeElement).toBe(header("lib"));
   });
 
+  it("filter input ignores Enter, Escape and ArrowDown during IME composition", async () => {
+    await show(tab("tests", [agent("blocked", "claude-code")]), tab("lib", [pane({ localCwd: "/w/lib" })]));
+    const filter = document.getElementById("projects-filter") as HTMLInputElement;
+    filter.focus();
+    await fireEvent.input(filter, { target: { value: "lib" } });
+    await fireEvent.keyDown(filter, { key: "Enter", isComposing: true });
+    expect(jumpToPane).not.toHaveBeenCalled();
+    await fireEvent.keyDown(filter, { key: "ArrowDown", isComposing: true });
+    expect(document.activeElement).toBe(filter);
+    await fireEvent.keyDown(filter, { key: "Escape", isComposing: true });
+    expect(filter.value).toBe("lib");
+  });
+
   it("Save layout as recipe saves the whole project while a filter shows part of it", async () => {
     const busy = pane({ localCwd: "/w/app", agent: { app: "claude", state: "working", since: 0, source: "osc7501" } });
     await show(tab("app", [busy, pane({ localCwd: "/w/app" }), pane({ localCwd: "/w/app" })]));

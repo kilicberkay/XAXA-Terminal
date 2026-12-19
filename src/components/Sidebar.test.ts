@@ -265,9 +265,13 @@ describe("Sidebar — context menu", () => {
     render(Sidebar);
     const more = screen.getByRole("button", { name: "More actions: nas" });
     expect(more.getAttribute("aria-haspopup")).toBe("menu");
+    expect(more.getAttribute("aria-expanded")).toBe("false");
     await fireEvent.click(more);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
     await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await flush();
     expect(screen.queryByRole("menu")).toBeNull();
+    expect(more.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(more);
   });
 
@@ -819,7 +823,11 @@ describe("Sidebar — multi-select and grouping", () => {
     await fireEvent.keyDown(profileButton("nas"), { key: " ", metaKey: true });
     expect(selectedNames()).toEqual(["db-1"]);
     await fireEvent.keyDown(profileButton("nas"), { key: " ", ctrlKey: true });
-    await fireEvent.click(screen.getByRole("button", { name: "Actions…" }));
+    const actions = screen.getByRole("button", { name: "Actions…" });
+    expect(actions.getAttribute("aria-haspopup")).toBe("menu");
+    expect(actions.getAttribute("aria-expanded")).toBe("false");
+    await fireEvent.click(actions);
+    expect(actions.getAttribute("aria-expanded")).toBe("true");
     const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((b) => b.textContent?.trim());
     expect(items).toContain("Delete (2)");
   });
@@ -1000,7 +1008,7 @@ describe("Sidebar — multi-select and grouping", () => {
       ];
     });
     const headerNames = () =>
-      [...nav().querySelectorAll("button[aria-expanded]")].map((b) => b.textContent?.replace(/\s+/g, " ").trim());
+      [...nav().querySelectorAll("button[data-header]")].map((b) => b.textContent?.replace(/\s+/g, " ").trim());
 
     it("subgroups are indented under the parent; the parent header shows the total; collapsing hides subgroups", async () => {
       render(Sidebar);

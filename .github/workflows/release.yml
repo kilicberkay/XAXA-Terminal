@@ -61,6 +61,64 @@ jobs:
           echo "::error::Timed out waiting for CI / UI e2e runs of $SHA."
           exit 1
 
+      - name: Nightly memory soak gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHA=$(git rev-parse 'HEAD^{commit}')
+          out=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/runs?head_sha=$SHA&per_page=10" \
+            --jq '.workflow_runs[0] // empty | "\(.id) \(.status) \(.conclusion // "-") \(.created_at) \(.html_url)"')
+          if [[ -z "$out" ]]; then
+            echo "::error::No Nightly memory soak run found for $SHA. Merge the release commit to main, run Nightly memory soak (workflow_dispatch) on main, then tag."
+            exit 1
+          fi
+          read -r run_id status conclusion created url <<<"$out"
+          echo "Latest Nightly memory soak for $SHA: $status $conclusion $created $url"
+          if [[ "$status" != "completed" || "$conclusion" != "success" ]]; then
+            echo "::error::Latest Nightly memory soak for $SHA is not green. Run or re-run it before releasing."
+            exit 1
+          fi
+          python3 - "$created" <<'PY'
+          import datetime, sys
+          created = datetime.datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00"))
+          age = datetime.datetime.now(datetime.timezone.utc) - created
+          if age > datetime.timedelta(hours=36):
+              print(f"::error::Latest Nightly memory soak is {age.total_seconds() / 3600:.1f} h old (limit 36 h).")
+              sys.exit(1)
+          PY
+          artifact_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts" \
+            --jq '.artifacts[] | select(.name == "nightly-soak-report") | .id' | head -n1)
+          if [[ -z "$artifact_id" ]]; then
+            echo "::error::Nightly run $run_id has no nightly-soak-report artifact."
+            exit 1
+          fi
+          report_dir=$(mktemp -d)
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id/zip" > "$report_dir/soak.zip"
+          python3 - "$report_dir/soak.zip" <<'PY'
+          import glob, json, os, sys, zipfile
+          zpath = sys.argv[1]
+          out = os.path.dirname(zpath)
+          with zipfile.ZipFile(zpath) as z:
+              z.extractall(out)
+          files = glob.glob(os.path.join(out, "**", "soak-report.json"), recursive=True)
+          if not files:
+              sys.exit("::error::soak-report.json missing from nightly artifact")
+          r = json.load(open(files[0]))
+          overall = r.get("overall", {})
+          if overall.get("pass") is not True:
+              sys.exit(f"::error::soak report overall is not pass: {overall}")
+          if not (overall.get("globalRetention") or {}).get("pass"):
+              sys.exit("::error::soak report has no passing global retention check")
+          for sid in ("local", "ssh", "sftp", "vnc", "rdp"):
+              s = r.get("scenarios", {}).get(sid)
+              if not s or s.get("status") != "passed":
+                  sys.exit(f"::error::nightly soak scenario {sid} did not pass: {s and s.get('status')}")
+              done = s.get("cyclesCompleted", 0)
+              if done < 5 or done != s.get("cyclesRequested"):
+                  sys.exit(f"::error::nightly soak scenario {sid} ran {done}/{s.get('cyclesRequested')} cycles (need >= 5)")
+          print("nightly soak artifact verified: all 5 scenarios passed with full cycles and global retention")
+          PY
+
       - name: Version consistency
         run: |
           VER="${GITHUB_REF_NAME#v}"
@@ -147,7 +205,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential lld pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
+          sudo apt-get install -y --no-install-recommends build-essential lld pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils xvfb dbus-x11
           echo 'RUSTFLAGS=-C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
 
       - name: Exclude Cargo dirs from Windows Defender
@@ -219,6 +277,34 @@ jobs:
           cmp "$target/libxaxa_freerdp.so" "$RUNNER_TEMP/deb/$bridge"
           sudo apt-get install -y rpm2cpio cpio
           rpm2cpio "$target"/bundle/rpm/*.rpm | cpio -i --to-stdout "./$bridge" | cmp "$target/libxaxa_freerdp.so" -
+
+      - name: Smoke test Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          target=src-tauri/target/release
+          deb=$(find "$target/bundle/deb" -maxdepth 1 -name '*.deb' -print -quit)
+          appimage=$(find "$target/bundle/appimage" -maxdepth 1 -name '*.AppImage' -print -quit)
+          [[ -f "$deb" && -f "$appimage" ]] || { echo "Missing Linux bundles"; exit 1; }
+          bash packaging/linux/smoke-deb.sh "$deb" 8
+          bash packaging/linux/smoke-appimage.sh "$appimage" 8
+
+      - name: Install Rosetta for Intel smoke test
+        if: runner.os == 'macOS' && matrix.target == 'x86_64-apple-darwin'
+        shell: bash
+        run: |
+          if [[ "$(uname -m)" == "arm64" ]]; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+          fi
+
+      - name: Smoke test macOS app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=$(find "src-tauri/target/${{ matrix.target }}/release/bundle/macos" -maxdepth 1 -name '*.app' -print -quit)
+          [[ -d "$app" ]] || { echo "Missing macOS app bundle"; exit 1; }
+          bash packaging/macos/smoke.sh "$app" 8
 
       - name: Verify Windows installer
         if: runner.os == 'Windows'

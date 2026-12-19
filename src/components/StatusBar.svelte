@@ -18,11 +18,13 @@
     paneTarget,
     setMultiExec,
     showProjects,
+    type Pane,
+    type Tab,
   } from "../lib/app.svelte";
   import { keyHint, settings, shortcut, termFontSize, toggleTheme, ui, zoom, zoomFont } from "../lib/settings.svelte";
   import { fmtNumber, isRtl, locale, t } from "../lib/i18n.svelte";
   import { speedLimit, transferSummary } from "../lib/transfers.svelte";
-  import { api, type LocalStats } from "../lib/api";
+  import { api } from "../lib/api";
   import { drawer, toggleDrawer, type DrawerId } from "../lib/drawer.svelte";
   import { errorText, toast } from "../lib/toast.svelte";
   import { bugReportUrl, releaseUrl, REPO_URL } from "../lib/updates.svelte";
@@ -38,38 +40,80 @@
 
   const live = $derived(liveSessions().length);
   let visible = $state(document.visibilityState === "visible");
-  let localUsage = $state<{ cpu: number | null; rss: number } | null>(null);
+  interface LocalRow {
+    termId: string;
+    cpu: number | null;
+    rss: number;
+    processes: number;
+  }
+  interface LocalPane {
+    tab: Tab;
+    pane: Pane;
+    termId: string;
+  }
+  const localPanes = $derived.by(() => {
+    const out: LocalPane[] = [];
+    for (const tab of app.tabs) {
+      for (const pane of tab.panes) {
+        const kind = pane.source?.kind ?? tab.kind;
+        if (kind === "local" && pane.termId && !pane.exited) out.push({ tab, pane, termId: pane.termId });
+      }
+    }
+    return out;
+  });
+  let localUsage = $state<{ cpu: number | null; rss: number; processes: number; rows: LocalRow[] } | null>(null);
+  let localPrevious = new Map<string, number>();
+  let localPreviousTotal: number | null = null;
   $effect(() => {
-    localUsage = null;
-    const tab = activeTab();
-    if (!tab || !visible || app.vault !== "unlocked") return;
-    const ids = tab.panes.flatMap((p) =>
-      (p.source?.kind ?? tab.kind) === "local" && p.termId && !p.exited ? [p.termId] : [],
-    );
-    if (!ids.length) return;
-    let previous: LocalStats | null = null;
-    let timer: ReturnType<typeof setTimeout>;
+    const ids = localPanes.map((entry) => entry.termId);
+    if (!ids.length || !visible || app.vault !== "unlocked") {
+      localUsage = null;
+      localPrevious.clear();
+      localPreviousTotal = null;
+      return;
+    }
     let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     async function sample() {
       try {
         const current = await api.localStats(ids);
         if (stopped) return;
         if (!current) {
           localUsage = null;
-          return;
+        } else {
+          const totalDelta = localPreviousTotal === null ? 0 : current.totalTicks - localPreviousTotal;
+          let currentTicks = 0;
+          let previousTicks = 0;
+          let compared = false;
+          const rows: LocalRow[] = current.terminals.map((term) => {
+            const before = localPrevious.get(term.termId);
+            const cpu = before !== undefined && totalDelta > 0 && term.cpuTicks >= before ? (term.cpuTicks - before) / totalDelta : null;
+            if (before !== undefined) {
+              currentTicks += term.cpuTicks;
+              previousTicks += before;
+              compared = true;
+            }
+            return { termId: term.termId, cpu, rss: term.rss, processes: term.processes };
+          });
+          const cpu = compared && totalDelta > 0 && currentTicks >= previousTicks ? (currentTicks - previousTicks) / totalDelta : null;
+          localUsage = {
+            cpu,
+            rss: current.terminals.reduce((sum, term) => sum + term.rss, 0),
+            processes: current.terminals.reduce((sum, term) => sum + term.processes, 0),
+            rows,
+          };
+          localPrevious = new Map(current.terminals.map((term) => [term.termId, term.cpuTicks]));
+          localPreviousTotal = current.totalTicks;
         }
-        const cpu = previous && current.totalTicks > previous.totalTicks && current.cpuTicks >= previous.cpuTicks
-          ? (current.cpuTicks - previous.cpuTicks) / (current.totalTicks - previous.totalTicks)
-          : null;
-        localUsage = { cpu, rss: current.rss };
-        previous = current;
-        timer = setTimeout(sample, 5000);
       } catch (e) {
-        if (!stopped) {
-          localUsage = null;
-          console.warn("Could not get local shell statistics", e);
-        }
+        if (stopped) return;
+        localUsage = null;
+        localPrevious.clear();
+        localPreviousTotal = null;
+        console.warn("Could not get local shell statistics", e);
       }
+      // 5 s also keeps the short-lived wsl.exe probe used for WSL terminals from becoming a steady CPU cost.
+      if (!stopped) timer = setTimeout(sample, 5000);
     }
     void sample();
     return () => {
@@ -77,6 +121,7 @@
       clearTimeout(timer);
     };
   });
+  const pctText = (cpu: number | null) => (cpu === null ? "—" : fmtNumber(cpu, { style: "percent", maximumFractionDigits: 1 }));
   const openUrl = (url: string) => api.openExternalUrl(url).catch((e) => toast(errorText(e), "error"));
   /** Props shared by the footer buttons that open a drawer view */
   const toggle = (id: DrawerId) => ({
@@ -104,10 +149,38 @@
     return { target: toolbar ? null : paneTarget(tab, pane), recording: !!pane?.logging };
   });
   /** The open popup menu and the button that opened it (focus returns there) */
-  let menu = $state<{ kind: "agents" | "notices"; x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
-  function openMenu(kind: "agents" | "notices", el: HTMLElement, items: MenuItem[]): void {
+  let menu = $state<{ kind: "agents" | "notices" | "local"; x: number; y: number; items: MenuItem[]; opener: HTMLElement } | null>(null);
+  function openMenu(kind: "agents" | "notices" | "local", el: HTMLElement, items: MenuItem[]): void {
     const r = el.getBoundingClientRect();
     menu = { kind, x: isRtl() ? r.right : r.left, y: r.top, items, opener: el };
+  }
+  /** All local terminals in this window, largest CPU/RAM first; a row jumps to its pane */
+  function localResourceItems(): MenuItem[] {
+    const usage = localUsage;
+    if (!usage) return [];
+    const byTerm = new Map(usage.rows.map((row) => [row.termId, row]));
+    const rows = localPanes.flatMap((entry) => {
+      const row = byTerm.get(entry.termId);
+      return row ? [{ ...entry, row }] : [];
+    });
+    rows.sort((a, b) => (b.row.cpu ?? -1) - (a.row.cpu ?? -1) || b.row.rss - a.row.rss);
+    const items: MenuItem[] = [
+      {
+        label: `${t("status.localTerminals", { count: fmtNumber(rows.length) })} · ${t("status.localProcesses", { count: fmtNumber(usage.processes) })}`,
+        icon: "terminal",
+        hint: `CPU ${pctText(usage.cpu)} · ${formatSize(usage.rss, locale())}`,
+        heading: true,
+      },
+    ];
+    for (const { tab, pane, row } of rows) {
+      items.push({
+        label: paneLabel(tab, pane),
+        icon: "terminal",
+        hint: `CPU ${pctText(row.cpu)} · ${formatSize(row.rss, locale())} · ${t("status.localProcesses", { count: fmtNumber(row.processes) })}`,
+        run: () => jumpToPane(tab, pane),
+      });
+    }
+    return items;
   }
   const SWATCH = { blocked: "bg-primary-strong", error: "bg-danger-border", working: "bg-info-border", done: "bg-success-border", idle: "bg-muted" };
   /** Every agent here, most urgent state first (as the counters), each state after a separator; then the Projects view */
@@ -329,12 +402,24 @@
     </span>
   {/if}
 
-  {#if localUsage}
-    <span class="hidden min-w-0 truncate tabular-nums @2xl:block" title={t("stats.localShells")} dir="ltr">
+  {#if localUsage && localUsage.rows.length}
+    <button
+      type="button"
+      class="hidden h-6 min-w-0 shrink-0 items-center gap-1.5 rounded px-1 tabular-nums hover:bg-wash hover:text-fg @2xl:flex {menu?.kind === 'local' ? 'bg-wash text-fg' : ''}"
+      title={t("stats.localShells")}
+      dir="ltr"
+      aria-haspopup="menu"
+      aria-expanded={menu?.kind === "local"}
+      data-local-usage
+      onclick={(e) => openMenu("local", e.currentTarget, localResourceItems())}
+    >
       <span class="sr-only">{t("stats.localShells")}</span>
-      CPU {localUsage.cpu === null ? "—" : fmtNumber(localUsage.cpu, { style: "percent", maximumFractionDigits: 1 })}
-      · RAM {formatSize(localUsage.rss, locale())}
-    </span>
+      <Icon name="terminal" size={13} class="shrink-0 text-muted" />
+      <span class="text-muted" aria-hidden="true">{fmtNumber(localUsage.rows.length)} ·</span>
+      <span aria-hidden="true">
+        CPU {pctText(localUsage.cpu)} · RAM {formatSize(localUsage.rss, locale())}
+      </span>
+    </button>
   {/if}
 
   {#if scope}

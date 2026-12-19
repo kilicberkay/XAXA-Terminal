@@ -333,6 +333,9 @@ const CASES: Record<string, Case> = {
 describe("HistoryPanel restore confirmation", () => {
   let saved: string;
   beforeEach(() => {
+    // Side-by-side restore regions are asserted here; Unified/Wrap default is covered in DiffView.test.
+    localStorage.setItem("xaxa.diffMode", "split");
+    localStorage.setItem("xaxa.diffWrap", "0");
     toasts.length = 0;
     app.vault = "unlocked";
     app.profiles = [];

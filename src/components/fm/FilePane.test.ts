@@ -185,7 +185,11 @@ describe("FilePane: listing", () => {
     paneWidth = 240;
     await remote({ onupload: () => {} });
     expect(screen.queryByRole("button", { name: "New file" })).toBeNull();
-    await fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const more = screen.getByRole("button", { name: "More actions" });
+    expect(more.getAttribute("aria-haspopup")).toBe("menu");
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    await fireEvent.click(more);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getAllByRole("menuitem").map((m) => m.textContent?.trim())).toEqual([
       "Search on server",
       "New file",
@@ -193,6 +197,9 @@ describe("FilePane: listing", () => {
       "Upload files",
       "Upload folder",
     ]);
+    await fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await flush();
+    expect(more.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("shows 'Loading…' and aria-busy while loading", async () => {
@@ -552,6 +559,22 @@ describe("FilePane: hidden files and filter", () => {
     await fireEvent.dblClick(row("docs"));
     await flush();
     expect(box.value).toBe("");
+  });
+
+  it("filter input ignores Enter/Escape/Arrow keys during IME composition", async () => {
+    const { ipc } = await remote();
+    const box = screen.getByRole("textbox", { name: "Filter by file name" }) as HTMLInputElement;
+    box.focus();
+    await fireEvent.input(box, { target: { value: "doc" } });
+    await fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    await flush();
+    expect(pathBox().value).toBe("/home/u");
+    expect(listCalls(ipc)).toEqual(["/home/u"]);
+    await fireEvent.keyDown(box, { key: "ArrowDown", isComposing: true });
+    expect(selectedNames()).toEqual([]);
+    await fireEvent.keyDown(box, { key: "Escape", isComposing: true });
+    expect(box.value).toBe("doc");
+    expect(document.activeElement).toBe(box);
   });
 
   it("text typed in the filter while the next folder loads is kept and applied to it; Enter waits for the listing", async () => {

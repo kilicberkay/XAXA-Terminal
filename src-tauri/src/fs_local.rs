@@ -377,6 +377,18 @@ pub(crate) fn link_err(e: std::io::Error) -> String {
 
 /// Creates a symlink that stays inside its folder. One already there with the same target is left as it is.
 pub(crate) fn create_link(target: &str, dst: &Path) -> std::io::Result<()> {
+    create_link_kind(target, dst, None)
+}
+
+/// As `create_link`; `target_is_dir` lets a copy state the source target's type on Windows even
+/// when the copied target directory has not been created yet.
+pub(crate) fn create_link_kind(
+    target: &str,
+    dst: &Path,
+    target_is_dir: Option<bool>,
+) -> std::io::Result<()> {
+    #[cfg(not(windows))]
+    let _ = target_is_dir;
     if !safe_link(target) {
         return Err(std::io::ErrorKind::InvalidInput.into());
     }
@@ -405,7 +417,8 @@ pub(crate) fn create_link(target: &str, dst: &Path) -> std::io::Result<()> {
     }
     #[cfg(windows)]
     {
-        if resolved.is_dir() {
+        let is_dir = target_is_dir.unwrap_or_else(|| resolved.is_dir());
+        if is_dir {
             std::os::windows::fs::symlink_dir(&native, dst)
         } else {
             std::os::windows::fs::symlink_file(&native, dst)
@@ -429,7 +442,15 @@ fn copy_tree(
         } else {
             raw.to_string()
         };
-        if let Err(e) = create_link(&target, dst) {
+        // On Windows, use the source target's type: the copied target folder may come later in copy_tree.
+        // Only touch the source after safe_link accepted the target; on Unix the kind is never needed.
+        let target_is_dir = cfg!(windows)
+            && safe_link(&target)
+            && src
+                .parent()
+                .and_then(|p| std::fs::metadata(p.join(&link)).ok())
+                .is_some_and(|m| m.is_dir());
+        if let Err(e) = create_link_kind(&target, dst, Some(target_is_dir)) {
             skipped.push((name(), link_err(e)));
         }
     } else if meta.is_dir() {
@@ -1417,6 +1438,109 @@ fn preserves_only_safe_links() {
         assert!(create_link(invalid, &dst.join("blocked")).is_err());
     }
     assert!(create_link("a", &dst.join("a")).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn copy_preserves_safe_links_and_skips_unsafe_or_traversal_ones() {
+    use std::fs::read_link;
+    use std::os::unix::fs::symlink;
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("source");
+    std::fs::create_dir_all(src.join("sub")).unwrap();
+    std::fs::write(src.join("a.txt"), "A").unwrap();
+    std::fs::write(src.join("sub/b.txt"), "B").unwrap();
+    let safe = [
+        ("safe-file", "a.txt"),
+        ("safe-sub", "sub"),
+        ("safe-dot", "./a.txt"),
+        ("safe-nested", "sub/b.txt"),
+    ];
+    for (name, target) in safe {
+        symlink(target, src.join(name)).unwrap();
+    }
+    let unsafe_links = [
+        ("abs", "/etc/hostname"),
+        ("up", "../outside"),
+        ("dotdot", "sub/../a.txt"),
+        ("back", "..\\outside"),
+        ("drive", "C:/Windows"),
+        ("bad", "bad\u{fffd}name"),
+    ];
+    for (name, target) in unsafe_links {
+        symlink(target, src.join(name)).unwrap();
+    }
+    let s = |p: &Path| p.display().to_string();
+
+    // preserve_links=true: safe links are kept, unsafe ones skipped and reported once.
+    let dst = d.path().join("kept");
+    let e = copy_item(s(&src), s(&dst), true).unwrap_err();
+    assert!(
+        e.starts_with("err.sftp.skipped|") && e.contains(r#""count":"6""#),
+        "{e}"
+    );
+    for (name, target) in safe {
+        assert_eq!(
+            read_link(dst.join(name)).unwrap(),
+            Path::new(target),
+            "{name}"
+        );
+    }
+    for (name, _) in unsafe_links {
+        assert!(std::fs::symlink_metadata(dst.join(name)).is_err(), "{name}");
+    }
+    assert_eq!(std::fs::read_to_string(dst.join("sub/b.txt")).unwrap(), "B");
+
+    // Default preserve_links=false: every link is skipped; files and folders are copied.
+    let dst_plain = d.path().join("plain");
+    let e = copy_item(s(&src), s(&dst_plain), false).unwrap_err();
+    assert!(e.contains(r#""count":"10""#), "{e}");
+    for (name, _) in safe.iter().chain(unsafe_links.iter()) {
+        assert!(
+            std::fs::symlink_metadata(dst_plain.join(name)).is_err(),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(dst_plain.join("a.txt")).unwrap(),
+        "A"
+    );
+
+    // An existing destination symlink is never written through, in either mode.
+    let victim = d.path().join("victim.txt");
+    std::fs::write(&victim, "keep").unwrap();
+    for preserve in [false, true] {
+        let target_link = d.path().join(format!("existing-{preserve}"));
+        symlink(&victim, &target_link).unwrap();
+        assert!(copy_item(s(&src.join("a.txt")), s(&target_link), preserve).is_err());
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+        assert!(target_link.symlink_metadata().unwrap().is_symlink());
+    }
+
+    // An intermediate symlink in the destination tree is refused for a preserved link.
+    let blocked = d.path().join("blocked");
+    let outside = d.path().join("outside");
+    std::fs::create_dir_all(&blocked).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    symlink(&outside, blocked.join("escape")).unwrap();
+    assert!(create_link("escape/pwn", &blocked.join("link")).is_err());
+    assert!(std::fs::symlink_metadata(blocked.join("link")).is_err());
+    assert!(std::fs::symlink_metadata(outside.join("pwn")).is_err());
+
+    // A selected root symlink is preserved only when its target is safe.
+    let root_ok = src.join("safe-file");
+    let dst_ok = d.path().join("root-link");
+    copy_item(s(&root_ok), s(&dst_ok), true).unwrap();
+    assert_eq!(read_link(&dst_ok).unwrap(), Path::new("a.txt"));
+    let root_bad = d.path().join("root-escape");
+    symlink("/etc/hostname", &root_bad).unwrap();
+    let dst_bad = d.path().join("root-bad-copy");
+    let e = copy_item(s(&root_bad), s(&dst_bad), true).unwrap_err();
+    assert!(
+        e.starts_with("err.sftp.skipped|") && e.contains(r#""count":"1""#),
+        "{e}"
+    );
+    assert!(std::fs::symlink_metadata(&dst_bad).is_err());
 }
 
 #[cfg(all(test, unix))]

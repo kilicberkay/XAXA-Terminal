@@ -646,7 +646,7 @@
   }
 
   function onKeydown(e: KeyboardEvent): void {
-    if (!open || busy || identityEditor) return;
+    if (!open || busy || identityEditor || e.isComposing) return;
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyS") {
       e.preventDefault();
       void doSave(false);

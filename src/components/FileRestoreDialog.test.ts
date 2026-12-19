@@ -111,6 +111,9 @@ const writes = (ipc: { argsOf: (c: string) => Record<string, unknown>[] }) => ip
 const restoreEvents = () => history.events.filter((e) => e.type === "history.restore");
 
 beforeEach(() => {
+  // Side-by-side panes are asserted here; the Unified/Wrap default is covered in DiffView.test.
+  localStorage.setItem("xaxa.diffMode", "split");
+  localStorage.setItem("xaxa.diffWrap", "0");
   toasts.length = 0;
   app.vault = "unlocked";
   app.profiles = [profile];

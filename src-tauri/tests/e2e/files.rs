@@ -1589,10 +1589,16 @@ async fn sftp_striped_roundtrip() {
         request["sftpLanes"] = 4.into();
         let c = connect_ok(&request).await;
         assert_eq!(app().state::<SshState>().sftp_lanes(&c), 4);
+        let fsyncs = server::FSYNCS.load(Ordering::SeqCst);
         Sftp(c.clone())
             .upload(&local, "/striped", "striped-upload")
             .await
             .unwrap();
+        assert_eq!(
+            server::FSYNCS.load(Ordering::SeqCst),
+            fsyncs + 1,
+            "one fsync for the finished part, whatever the channel count"
+        );
         assert!(std::fs::read(b.server.as_ref().unwrap().root.join("striped")).unwrap() == data);
         assert_eq!(sftp::upload_sessions(&app().state(), &c), 0);
         disconnect(&c).await;
@@ -2345,6 +2351,314 @@ async fn sftp_symlinks() {
     }
 }
 
+/// Folder upload/download/remote copy with preserve_links=true keeps only safe relative links inside the tree;
+/// absolute, `..`/backslash/colon/U+FFFD links and links through an existing symlink are skipped and reported.
+/// Default preserve_links=false still skips every link.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_preserve_links_copies_only_safe_relative_links() {
+    use std::fs::read_link;
+    use std::os::unix::fs::symlink;
+    let backend = in_process(server::Opts::default()).await;
+    let root = backend.server.as_ref().unwrap().root.clone();
+    let c = connect_ok(&req(&backend)).await;
+    let safe = [
+        ("safe-file", "a.txt"),
+        ("safe-sub", "sub"),
+        ("safe-dot", "./a.txt"),
+        ("safe-nested", "sub/b.txt"),
+    ];
+    let unsafe_links = [
+        ("abs", "/etc/hostname"),
+        ("up", "../outside"),
+        ("dotdot", "sub/../a.txt"),
+        ("back", "..\\outside"),
+        ("drive", "C:/Windows"),
+        ("bad", "bad\u{fffd}name"),
+    ];
+    let add_tree = |base: &Path| {
+        std::fs::create_dir_all(base.join("sub")).unwrap();
+        std::fs::write(base.join("a.txt"), "A").unwrap();
+        std::fs::write(base.join("sub/b.txt"), "B").unwrap();
+        for &(name, target) in &safe {
+            symlink(target, base.join(name)).unwrap();
+        }
+        for &(name, target) in &unsafe_links {
+            symlink(target, base.join(name)).unwrap();
+        }
+    };
+    let check_safe = |base: &Path, label: &str| {
+        assert_eq!(
+            std::fs::read_to_string(base.join("a.txt")).unwrap(),
+            "A",
+            "{label}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(base.join("sub/b.txt")).unwrap(),
+            "B",
+            "{label}"
+        );
+        for &(name, target) in &safe {
+            assert_eq!(
+                read_link(base.join(name)).unwrap(),
+                Path::new(target),
+                "{label}: {name}"
+            );
+        }
+        for &(name, _) in &unsafe_links {
+            assert!(
+                std::fs::symlink_metadata(base.join(name)).is_err(),
+                "{label}: {name}"
+            );
+        }
+    };
+    let no_links = |base: &Path, label: &str| {
+        for dir in [base.to_path_buf(), base.join("sub")] {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let p = entry.unwrap().path();
+                assert!(
+                    !std::fs::symlink_metadata(&p)
+                        .unwrap()
+                        .file_type()
+                        .is_symlink(),
+                    "{label}: {} is a symlink",
+                    p.display()
+                );
+            }
+        }
+    };
+
+    // Local source tree for the upload paths.
+    let src = local_temp().join("src");
+    add_tree(&src);
+    let upload = |local: &Path, remote: &str, id: &str, preserve: Option<bool>| {
+        let (local, remote, id) = (
+            local.display().to_string(),
+            remote.to_string(),
+            id.to_string(),
+        );
+        let c = c.clone();
+        async move {
+            sftp::sftp_upload(
+                app().clone(),
+                app().state(),
+                app().state(),
+                c,
+                local,
+                remote,
+                id,
+                false,
+                None,
+                preserve,
+            )
+            .await
+        }
+    };
+
+    // Upload preserve_links=true: safe relative links kept, unsafe links skipped/reported.
+    let e = upload(&src, "/links", "links-up", Some(true))
+        .await
+        .unwrap_err();
+    assert!(
+        e.starts_with("err.sftp.skipped|") && e.contains(r#""count":"6""#),
+        "{e}"
+    );
+    check_safe(&root.join("links"), "upload");
+
+    // Default preserve_links=false unchanged: every link skipped, files/folders copied.
+    let e = upload(&src, "/links-default", "links-up-default", None)
+        .await
+        .unwrap_err();
+    assert!(
+        e.starts_with("err.sftp.skipped|") && e.contains(r#""count":"10""#),
+        "{e}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("links-default/a.txt")).unwrap(),
+        "A"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("links-default/sub/b.txt")).unwrap(),
+        "B"
+    );
+    no_links(&root.join("links-default"), "upload default");
+
+    // Remote copy and download of the safe tree preserve the same relative links.
+    sftp::sftp_remote_copy(
+        app().clone(),
+        app().state(),
+        app().state(),
+        c.clone(),
+        "/links".into(),
+        c.clone(),
+        "/links-copy".into(),
+        "links-copy".into(),
+        false,
+        Some(true),
+    )
+    .await
+    .unwrap();
+    check_safe(&root.join("links-copy"), "remote copy");
+    let down = local_temp().join("down");
+    let local = down.display().to_string();
+    sftp::sftp_download(
+        app().clone(),
+        app().state(),
+        app().state(),
+        c.clone(),
+        "/links-copy".into(),
+        local,
+        "links-down".into(),
+        false,
+        None,
+        Some(true),
+    )
+    .await
+    .unwrap();
+    check_safe(&down, "download");
+
+    // A remote tree with unsafe links: download/remote copy keep safe links and report the rest skipped.
+    let remote_bad = root.join("remote-bad");
+    add_tree(&remote_bad);
+    let down_bad = local_temp().join("down-bad");
+    let e = sftp::sftp_download(
+        app().clone(),
+        app().state(),
+        app().state(),
+        c.clone(),
+        "/remote-bad".into(),
+        down_bad.display().to_string(),
+        "links-down-bad".into(),
+        false,
+        None,
+        Some(true),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        e.starts_with("err.sftp.skipped|") && e.contains(r#""count":"6""#),
+        "{e}"
+    );
+    check_safe(&down_bad, "download unsafe tree");
+
+    let down_plain = local_temp().join("down-plain");
+    let e = sftp::sftp_download(
+        app().clone(),
+        app().state(),
+        app().state(),
+        c.clone(),
+        "/remote-bad".into(),
+        down_plain.display().to_string(),
+        "links-down-plain".into(),
+        false,
+        None,
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        e.starts_with("err.sftp.skipped|") && e.contains(r#""count":"10""#),
+        "{e}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(down_plain.join("a.txt")).unwrap(),
+        "A"
+    );
+    no_links(&down_plain, "download default");
+
+    let e = sftp::sftp_remote_copy(
+        app().clone(),
+        app().state(),
+        app().state(),
+        c.clone(),
+        "/remote-bad".into(),
+        c.clone(),
+        "/bad-copy".into(),
+        "links-bad-copy".into(),
+        false,
+        Some(true),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        e.starts_with("err.sftp.skipped|") && e.contains(r#""count":"6""#),
+        "{e}"
+    );
+    check_safe(&root.join("bad-copy"), "remote copy unsafe tree");
+
+    // A link whose relative target goes through an existing remote symlink is skipped, not written through it.
+    let dest_with_link = root.join("dest-with-link");
+    let outside = root.join("outside");
+    std::fs::create_dir_all(&dest_with_link).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    symlink(&outside, dest_with_link.join("escape")).unwrap();
+    let one = local_temp();
+    symlink("escape/file", one.join("through")).unwrap();
+    let e = upload(
+        &one.join("through"),
+        "/dest-with-link/through",
+        "links-through",
+        Some(true),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        e.starts_with("err.sftp.skipped|") && e.contains(r#""count":"1""#),
+        "{e}"
+    );
+    assert!(std::fs::symlink_metadata(dest_with_link.join("through")).is_err());
+
+    // A folder upload (and remote copy) onto an existing symlink target skips it without writing through it.
+    let collision = local_temp().join("collision");
+    std::fs::create_dir_all(&collision).unwrap();
+    std::fs::write(collision.join("escape"), "pwn").unwrap();
+    let e = upload(&collision, "/dest-with-link", "links-collision", Some(true))
+        .await
+        .unwrap_err();
+    assert!(
+        e.starts_with("err.sftp.skipped|") && e.contains("err.fs.special"),
+        "{e}"
+    );
+    assert!(
+        std::fs::symlink_metadata(dest_with_link.join("escape"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+
+    let remote_collision = root.join("remote-collision");
+    std::fs::create_dir_all(&remote_collision).unwrap();
+    std::fs::write(remote_collision.join("escape"), "pwn").unwrap();
+    let e = sftp::sftp_remote_copy(
+        app().clone(),
+        app().state(),
+        app().state(),
+        c.clone(),
+        "/remote-collision".into(),
+        c.clone(),
+        "/dest-with-link".into(),
+        "links-collision-copy".into(),
+        false,
+        Some(true),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        e.starts_with("err.sftp.skipped|") && e.contains("err.fs.special"),
+        "{e}"
+    );
+    assert!(
+        std::fs::symlink_metadata(dest_with_link.join("escape"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+    disconnect(&c).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn sftp_text_limits() {
@@ -3010,6 +3324,7 @@ async fn sftp_striped_upload_pause_keeps_the_part() {
     let mut request = req(&b);
     request["sftpLanes"] = 4.into();
     let c = connect_ok(&request).await;
+    let fsyncs = server::FSYNCS.load(Ordering::SeqCst);
     let task = {
         let (s, src) = (Sftp(c.clone()), src.clone());
         tokio::spawn(async move { s.upload(&src, "/target.bin", "e2e-striped-pause").await })
@@ -3019,15 +3334,200 @@ async fn sftp_striped_upload_pause_keeps_the_part() {
     gate.open.close();
     let r = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
     assert_eq!(r, Err("err.transfer.paused".into()));
+    assert_eq!(
+        server::FSYNCS.load(Ordering::SeqCst),
+        fsyncs,
+        "a paused part is not fsynced"
+    );
     let part = partial_file(&root);
     assert!(assert_valid_part(&part, &data, "striped upload").len() >= 16 * 1024 * 1024);
     let s = Sftp(c.clone());
     s.upload_opt(&src, "/target.bin", "e2e-striped-pause", true)
         .await
         .unwrap();
+    assert_eq!(server::FSYNCS.load(Ordering::SeqCst), fsyncs + 1);
     let target = std::fs::read(root.join("target.bin")).unwrap();
     assert_same_content(&target, &data, "striped upload");
     assert!(!part.exists());
+    disconnect(&c).await;
+}
+
+/// Every completed SFTP upload flushes (fsync@openssh.com) exactly once before its part replaces the target:
+/// single/resumed files, folder small-file workers, remote copy and text saves. A failed fsync never replaces the
+/// target or leaves a part/temp file behind.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn sftp_uploads_fsync_once_before_replacing() {
+    let backend = in_process(server::Opts::default()).await;
+    let root = backend.server.as_ref().unwrap().root.clone();
+    let c = connect_ok(&req(&backend)).await;
+    let s = Sftp(c.clone());
+    let fsyncs = || server::FSYNCS.load(Ordering::SeqCst);
+
+    // Single file (sequential upload_file): one fsync before replacing an existing target.
+    std::fs::write(root.join("target.txt"), "old").unwrap();
+    let single = local_temp().join("single.txt");
+    std::fs::write(&single, "new").unwrap();
+    let before = fsyncs();
+    s.upload(&single, "/target.txt", "fsync-single")
+        .await
+        .unwrap();
+    assert_eq!(fsyncs(), before + 1);
+    assert_eq!(
+        std::fs::read_to_string(root.join("target.txt")).unwrap(),
+        "new"
+    );
+    assert!(no_temp_files(&s.names("/").await));
+
+    // Folder of several small files (put_small_files): one fsync per file.
+    let folder = local_temp().join("many");
+    std::fs::create_dir_all(&folder).unwrap();
+    for i in 0..4 {
+        std::fs::write(folder.join(format!("f{i}.txt")), format!("file-{i}")).unwrap();
+    }
+    let before = fsyncs();
+    s.upload(&folder, "/many", "fsync-folder").await.unwrap();
+    assert_eq!(fsyncs(), before + 4);
+    for i in 0..4 {
+        assert_eq!(
+            std::fs::read_to_string(root.join(format!("many/f{i}.txt"))).unwrap(),
+            format!("file-{i}")
+        );
+    }
+    assert!(no_temp_files(&s.names("/many").await));
+
+    // Resumed upload over an existing target still fsyncs once before replacing it.
+    let resume_src = local_temp().join("resume.bin");
+    std::fs::write(&resume_src, pattern(256 * 1024, 3)).unwrap();
+    std::fs::write(root.join("resume.bin"), pattern(128 * 1024, 9)).unwrap();
+    let before = fsyncs();
+    s.upload_opt(&resume_src, "/resume.bin", "fsync-resume", true)
+        .await
+        .unwrap();
+    assert_eq!(fsyncs(), before + 1);
+    assert_eq!(
+        std::fs::read(root.join("resume.bin")).unwrap(),
+        std::fs::read(&resume_src).unwrap()
+    );
+
+    // Remote copy: single file through upload_file, folder small files through put_small_files.
+    let before = fsyncs();
+    remote_copy(&c, "/target.txt", &c, "/copy.txt", "fsync-copy", false)
+        .await
+        .unwrap();
+    assert_eq!(fsyncs(), before + 1);
+    assert_eq!(
+        std::fs::read_to_string(root.join("copy.txt")).unwrap(),
+        "new"
+    );
+    let before = fsyncs();
+    remote_copy(&c, "/many", &c, "/many-copy", "fsync-copy-folder", false)
+        .await
+        .unwrap();
+    assert_eq!(fsyncs(), before + 4);
+    assert_eq!(
+        std::fs::read_to_string(root.join("many-copy/f3.txt")).unwrap(),
+        "file-3"
+    );
+
+    // External editor/text save path (write_via_temp): once, with the temp file removed.
+    let before = fsyncs();
+    s.write("/target.txt", "saved text").await.unwrap();
+    assert_eq!(fsyncs(), before + 1);
+    assert_eq!(
+        std::fs::read_to_string(root.join("target.txt")).unwrap(),
+        "saved text"
+    );
+    assert!(no_temp_files(&s.names("/").await));
+
+    // write_stream: an oversize save is refused before any fsync/replace; an exact save fsyncs once.
+    let session = sftp::session(&app().state(), &app().state(), &c)
+        .await
+        .unwrap();
+    let before = fsyncs();
+    assert_eq!(
+        sftp::write_stream(&session, "/target.txt", &mut &b"too long"[..], 3, None).await,
+        Err("err.editor.tooBig".into())
+    );
+    assert_eq!(fsyncs(), before);
+    assert_eq!(
+        std::fs::read_to_string(root.join("target.txt")).unwrap(),
+        "saved text"
+    );
+    sftp::write_stream(&session, "/target.txt", &mut &b"exact"[..], 5, None)
+        .await
+        .unwrap();
+    assert_eq!(fsyncs(), before + 1);
+    assert_eq!(
+        std::fs::read_to_string(root.join("target.txt")).unwrap(),
+        "exact"
+    );
+    disconnect(&c).await;
+
+    // A failed fsync leaves the target alone and removes the staging file.
+    let backend = in_process(server::Opts {
+        reject_fsync: true,
+        ..Default::default()
+    })
+    .await;
+    let root = backend.server.as_ref().unwrap().root.clone();
+    let c = connect_ok(&req(&backend)).await;
+    let s = Sftp(c.clone());
+    std::fs::write(root.join("keep.txt"), "old").unwrap();
+    let src = local_temp().join("fail.txt");
+    std::fs::write(&src, "new").unwrap();
+    let before = fsyncs();
+    assert!(s.upload(&src, "/keep.txt", "fsync-fail").await.is_err());
+    assert!(fsyncs() > before);
+    assert_eq!(
+        std::fs::read_to_string(root.join("keep.txt")).unwrap(),
+        "old"
+    );
+    assert!(no_temp_files(&s.names("/").await));
+
+    let before = fsyncs();
+    assert!(s.write("/keep.txt", "new").await.is_err());
+    assert!(fsyncs() > before);
+    assert_eq!(
+        std::fs::read_to_string(root.join("keep.txt")).unwrap(),
+        "old"
+    );
+    assert!(no_temp_files(&s.names("/").await));
+
+    let before = fsyncs();
+    assert!(
+        remote_copy(&c, "/keep.txt", &c, "/copy.txt", "fsync-fail-copy", false)
+            .await
+            .is_err()
+    );
+    assert!(fsyncs() > before);
+    assert_eq!(
+        std::fs::read_to_string(root.join("keep.txt")).unwrap(),
+        "old"
+    );
+    assert!(std::fs::symlink_metadata(root.join("copy.txt")).is_err());
+    assert!(no_temp_files(&s.names("/").await));
+
+    // Folder small files (put_small_files) also fail closed: existing targets stay, parts are removed.
+    std::fs::create_dir_all(root.join("fail-folder")).unwrap();
+    std::fs::write(root.join("fail-folder/old.txt"), "old").unwrap();
+    let folder = local_temp().join("fail-many");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("old.txt"), "new").unwrap();
+    std::fs::write(folder.join("new.txt"), "new").unwrap();
+    let before = fsyncs();
+    assert!(
+        s.upload(&folder, "/fail-folder", "fsync-fail-folder")
+            .await
+            .is_err()
+    );
+    assert!(fsyncs() > before);
+    assert_eq!(
+        std::fs::read_to_string(root.join("fail-folder/old.txt")).unwrap(),
+        "old"
+    );
+    assert!(std::fs::symlink_metadata(root.join("fail-folder/new.txt")).is_err());
+    assert!(no_temp_files(&s.names("/fail-folder").await));
     disconnect(&c).await;
 }
 

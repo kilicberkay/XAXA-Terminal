@@ -292,7 +292,11 @@ describe("TerminalTab — panes", () => {
     await flush();
     await fireEvent.click(within(paneRoot("Local terminal #4")).getByRole("button", { name: "Close pane" }));
     await flush();
-    await fireEvent.click(btn("Choose…"));
+    const choose = btn("Choose…");
+    expect(choose.getAttribute("aria-haspopup")).toBe("menu");
+    expect(choose.getAttribute("aria-expanded")).toBe("false");
+    await fireEvent.click(choose);
+    expect(choose.getAttribute("aria-expanded")).toBe("true");
     await fireEvent.click(screen.getByRole("menuitem", { name: "Debian" }));
     await flush();
     expect(ipc.argsOf("local_open").at(-1)).toMatchObject({ shell: "wsl:Debian" });

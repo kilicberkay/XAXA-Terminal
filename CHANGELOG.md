@@ -4,6 +4,31 @@ All notable changes to XAXA Terminal are documented in this file.
 
 ## [Unreleased]
 
+## [0.9.33]
+
+### Fixed
+
+- **Git security hardening**: repository/worktree config hooks (`hook.<name>.event`/`command`) are disabled for every app-run git command, automatic maintenance (`maintenance.auto`, `gc.auto`, `receive.autogc`) is turned off on commit/fetch/push and local receive-pack, and a push to a local repository also disables the receiving repository's config hooks. Repositories setting `core.worktree`, `gc.recentObjectsHook` or git-lfs command settings are refused instead of executing them; snapshot fingerprints validate every path before reading it, and `core.untrackedCache` is disabled.
+- **RDP memory retention**: fixed memory released after an RDP session was not returned to the OS on Linux (glibc arena pages from FreeRDP/FFmpeg/frame buffers). Heap pages are trimmed when a session ends, including failed connections and tasks aborted by disconnect or app shutdown; idle memory after repeated connect/close rounds stays near the starting value.
+- **SFTP upload durability**: folder and small-file uploads now flush (`fsync@openssh.com`) before replacing the target, and text saves/external edits flush exactly once at the end instead of potentially flushing on every pending read. A failed flush marks the part invalid, removes it and leaves the existing target untouched.
+- **Safe symlink transfers**: added regression tests for safe relative symlink preservation across local and SFTP copies (rejecting absolute paths, traversal, links through symlinks and existing target symlinks); unreadable local symlinks are reported as skipped while disk errors still abort the transfer.
+- **Accessibility, RTL and translations**: completed missing translations of the home tagline and editor labels in all 10 locales, ignored IME composition in shortcut handlers across dialogs/editors/filters, added missing `aria-expanded` states, roving tab focus with RTL arrow-key navigation in Server Stats, and mirrored remaining RTL icon/spacing details.
+- **FTPS data connection certificate validation**: added a real-server regression test using separate valid and mismatched data-connection certificates, alongside the existing unit test.
+- **Server stats tabs and Windows/UI tests**: duplicate DOM ids in multiple open Server Stats popovers are now unique per pane; the Windows runner suite moved out of the Linux test glob and cleans up its remote folder before closing.
+
+### Changed
+
+- **Diff view defaults and discard flow**: diff views now start in **Unified** view with **Wrap** on (saved Split/no-wrap choices are kept). In **Git Changes**, the selected file's header has an always-visible **Discard changes** button with two-click confirmation, selected-row stage/discard actions stay visible, and the file list leaves room away from the scrollbar.
+- **Windows runner and measurement**: the self-hosted Windows workflow resets the throwaway VM app data before each run and pins its UI test file; `measure-resources.ps1` has a bounded timeout that terminates the process tree.
+
+### Added
+
+- **Local terminal resource monitor**: the status bar now shows real CPU and RAM for all local terminals in the window, summing each terminal's child process tree on Linux, macOS and Windows (including already-reaped child CPU on Linux) and the Linux processes inside WSL distros on Windows. Clicking it lists every terminal with its CPU share, memory, process count and jumps to that pane.
+- **Protocol lab coverage**: real-server Rust e2e tests and Docker services for RDP (FreeRDP shadow server with moving picture), VNC (x11vnc), S3 (MinIO, including pagination, multipart, 429/503 and optional 150k-object stress), WebDAV (rclone, including `Overwrite: F`/412 handling and encoded paths), and FTPS data-connection certificate tests.
+- **UI e2e**: main flows for FTP, Telnet, S3, WebDAV, VNC and RDP added to the tauri-driver suite (19 steps total, full protocol lab in CI).
+- **Memory and stability soak**: `benchmarks/resources/soak.mjs` measures app and WebKit process trees across repeated local, SSH, SFTP, VNC and RDP sessions with permanent growth, per-scenario/global retention, thread, fd and leftover-shell checks; `Nightly memory soak` workflow runs it nightly and on demand, and the release preflight requires a green recent run for the tagged commit whose report artifact proves all five scenarios ran full cycles (at least 5) and passed the global retention check.
+- **Platform verification**: Windows self-hosted VM workflow with Edge WebDriver setup, resource measurement (`PrivateMemorySize64`/`WorkingSet64`) and runner setup scripts; Linux `.deb`/AppImage/RPM startup smoke scripts; macOS `.app` startup smoke test in the release workflow; `docs/PLATFORM_TESTING.md` with manual checklists, protocol lab usage and the release gate.
+
 ## [0.9.32]
 
 ### Fixed

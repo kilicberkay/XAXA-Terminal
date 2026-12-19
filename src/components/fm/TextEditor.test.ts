@@ -497,6 +497,22 @@ describe("TextEditor", () => {
     expect(dialog().open).toBe(true);
   });
 
+  it("find bar ignores Enter and Escape during IME composition", async () => {
+    await setup({ sftp_read_text: () => "foo bar\nfoo" });
+    area().dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, bubbles: true, cancelable: true }));
+    await flush();
+    const input = screen.getByRole("textbox", { name: "Find in file" }) as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: "foo" } });
+    expect(screen.getByText("1 / 2")).toBeTruthy();
+    await fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    await flush();
+    expect(screen.getByText("1 / 2")).toBeTruthy();
+    await fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+    await flush();
+    expect(screen.getByRole("textbox", { name: "Find in file" })).toBeTruthy();
+    expect(dialog().open).toBe(true);
+  });
+
   it("the active match is marked in a separate layer and the textarea scrolls to it", async () => {
     await setup({ sftp_read_text: () => "foo bar\nFOO baz\nfoo" });
     const offsetTop = vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockReturnValue(500);

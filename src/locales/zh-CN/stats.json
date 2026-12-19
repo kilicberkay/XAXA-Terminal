@@ -1,5 +1,5 @@
 {
-  "stats.localShells": "此标签页中的本地 Shell · 总 CPU 占比和 RSS 总和，不含子进程",
+  "stats.localShells": "此窗口中的本地终端 · 总 CPU 占比及其进程树的总内存，包含子进程和 WSL 进程",
   "stats.sshResponse": "SSH 统计请求响应时间",
   "stats.group": "服务器状态",
   "stats.hostTitle": "{hostname} · {cores} 核",

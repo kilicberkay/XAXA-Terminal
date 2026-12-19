@@ -13,7 +13,15 @@ const { By, Key, button, click, field, label, text, type, visible, waitFor } = h
 
 const PASSWORD = "E2e-Test-Password-2026!";
 const tabs = By.css("header [data-tab]");
+const REQUIRE_LAB = process.env.XAXA_E2E_REQUIRE === "1";
 let d = null;
+
+/** `lab.sh env` sets XAXA_E2E_REQUIRE=1 so a missing protocol server fails instead of skipping. */
+function skipUnless(ok, message) {
+  if (ok) return false;
+  if (REQUIRE_LAB) throw new Error(`Required protocol lab env missing: ${message}`);
+  return message;
+}
 
 /** Test step that takes a screenshot on failure */
 const step = (name, fn, opts = {}) => test(name, opts, (context) => h.shotOnFail(() => d, name, () => fn(context)));
@@ -56,6 +64,145 @@ async function closeDialog(title) {
   await click(d, By.css(`dialog[aria-label="${title}"] [aria-label="Close"]`));
   await waitFor(async () => !(await d.findElement(By.css(`dialog[aria-label="${title}"]`)).isDisplayed()), {
     message: `${title} closed`,
+  });
+}
+
+/** The previous suite can leave Settings open (known_hosts); close it before using the sidebar */
+async function closeStrayDialog() {
+  if (await visibleNow(By.css('dialog[aria-label="Settings"]'))) await closeDialog("Settings");
+}
+
+/** Creates a saved profile through the New session dialog; `configure` fills protocol-specific fields */
+async function createProfile(name, protocol, { host, port, username, configure } = {}) {
+  await closeStrayDialog();
+  await click(d, label("New session"));
+  await visible(d, By.css('dialog[aria-label="New SSH session"]'));
+  await type(d, field("Name"), name);
+  await click(d, By.css(`#pf-protocol option[value="${protocol}"]`));
+  if (protocol === "s3") {
+    await visible(d, By.id("pf-s3-endpoint"));
+  } else {
+    await visible(d, By.id("pf-host"));
+    await type(d, field("Host"), host);
+    await type(d, field("Port"), String(port));
+  }
+  if (username !== undefined) await type(d, field(protocol === "s3" ? "Access Key ID" : "Username"), username);
+  if (configure) await configure();
+  await click(d, button("Save"));
+  await visible(d, profileRow(name));
+}
+
+/** Answers the connect password prompt (the session has no password saved in the vault) */
+async function submitPassword(password) {
+  await visible(d, field("Password"), { timeout: 30_000 });
+  await type(d, field("Password"), password);
+  await click(d, button("Connect"));
+  await waitFor(
+    async () => {
+      for (const el of await d.findElements(field("Password"))) if (await el.isDisplayed().catch(() => false)) return false;
+      return true;
+    },
+    { message: "password prompt closed" },
+  );
+}
+
+async function visibleNow(locator) {
+  for (const el of await d.findElements(locator)) if (await el.isDisplayed().catch(() => false)) return el;
+  return null;
+}
+
+/** Waits for the remote file pane and its initial server listing, returning the pane element */
+async function remotePaneReady() {
+  const pane = await visible(d, By.css('section[aria-label="Remote files"]'), { timeout: 30_000 });
+  const pathInput = await pane.findElement(By.css('[aria-label="Remote path"]'));
+  await waitFor(async () => /^\//.test((await pathInput.getAttribute("value")) ?? ""), { message: "remote path loaded" });
+  return pane;
+}
+
+/** Creates a folder on the server, checks it appears in the remote listing, then deletes it through the UI */
+async function remoteFolderRoundTrip(name) {
+  const pane = await remotePaneReady();
+  const newFolder = await pane.findElement(label("New folder"));
+  await waitFor(() => newFolder.isEnabled(), { message: "New folder enabled" });
+  await newFolder.click();
+  const dialog = await visible(d, By.css('dialog[aria-label="New folder"]'));
+  await dialog.findElement(By.css("input")).sendKeys(name);
+  await dialog.findElement(By.xpath('.//button[normalize-space()="Create"]')).click();
+  const cell = `table[aria-label="Remote file list"] td[title="${name}"]`;
+  await visible(d, By.css(cell), { timeout: 30_000 });
+  // Click another column of the selected row: focuses the list without arming the rename-on-second-click timer
+  const rowCell = await visible(
+    d,
+    By.xpath(`//table[@aria-label="Remote file list"]//tr[td[@title="${name}"]]/td[2]`),
+  );
+  await rowCell.click();
+  await d.actions().sendKeys(Key.DELETE).perform();
+  await visible(d, By.css('dialog[aria-label="Confirm deletion"]'));
+  await click(d, button("Delete 1 item"));
+  await waitFor(async () => !(await d.findElements(By.css(cell))).length, {
+    timeout: 30_000,
+    message: "remote folder deleted",
+  });
+}
+
+/** Answers password and TLS certificate prompts until the remote desktop canvas is connected with server dimensions */
+async function connectDesktop(password) {
+  const canvasLocator = By.css('canvas[aria-label^="Remote desktop:"]');
+  const untrusted = 'dialog[aria-label="Untrusted TLS certificate"]';
+  const changed = 'dialog[aria-label="WARNING: TLS certificate changed"]';
+  await waitFor(
+    async () => {
+      if (await visibleNow(canvasLocator)) return true;
+      if (await visibleNow(By.css(changed))) {
+        const checkbox = await d.findElement(By.css(`${changed} input[type="checkbox"]`));
+        if (!(await checkbox.isSelected())) await checkbox.click();
+        await click(d, button("Trust this certificate"));
+        await waitFor(async () => !(await visibleNow(By.css(changed))), { message: "certificate dialog closed" });
+        return false;
+      }
+      if (await visibleNow(By.css(untrusted))) {
+        await click(d, button("Trust this certificate"));
+        await waitFor(async () => !(await visibleNow(By.css(untrusted))), { message: "certificate dialog closed" });
+        return false;
+      }
+      if (await visibleNow(field("Password"))) {
+        await type(d, field("Password"), password);
+        await click(d, button("Connect"));
+        await waitFor(
+          async () => {
+            for (const el of await d.findElements(field("Password"))) if (await el.isDisplayed().catch(() => false)) return false;
+            return true;
+          },
+          { message: "password prompt closed" },
+        );
+        return false;
+      }
+      return false;
+    },
+    { timeout: 45_000, interval: 150, message: "remote desktop connected" },
+  );
+  const canvas = await visible(d, canvasLocator);
+  await visible(d, label("Disconnect"), { timeout: 10_000 });
+  await waitFor(
+    async () => {
+      const [width, height] = await d.executeScript("const c = arguments[0]; return [c.width, c.height];", canvas);
+      // Both lab desktops are 800x600; canvas dimensions must match the server's real geometry.
+      return width === 800 && height === 600;
+    },
+    { timeout: 20_000, message: "desktop canvas has 800x600 server dimensions" },
+  );
+  return canvas;
+}
+
+/** Best-effort cleanup after a failed step so the following protocol flows start from a clean window */
+function cleanupAfter(context) {
+  context.after(async () => {
+    if (!d) return;
+    for (let i = 0; i < 2; i++) {
+      await d.actions().sendKeys(Key.ESCAPE).perform().catch(() => {});
+      await h.sleep(80);
+    }
+    await closeAllTabs().catch(() => {});
   });
 }
 
@@ -109,6 +256,21 @@ describe("XAXA Terminal (real app)", () => {
     // With the DOM renderer (no WebGL) the text also shows up in the rows
     const rows = await h.terminalRowsText(d);
     if (rows) assert.match(rows, /xaxa-42/);
+
+    // Real local resource sampling: the status bar opens a per-terminal breakdown
+    const usage = await visible(d, By.css("[data-local-usage]"), { timeout: 15_000 });
+    await waitFor(
+      async () => {
+        await usage.click();
+        return true;
+      },
+      { message: "resource indicator clicked" },
+    );
+    const summary = await visible(d, By.css("[data-menu-heading]"));
+    const summaryText = await d.executeScript("return arguments[0].textContent.replace(/\\s+/g, ' ').trim()", summary);
+    assert.match(summaryText, /1 terminal · \d+ process/);
+    await d.actions().sendKeys(Key.ESCAPE).perform();
+    await waitFor(async () => !(await d.findElements(By.css("[data-menu-heading]"))).length, { message: "resource menu closed" });
   });
 
   step("session profile: create, edit, delete", async () => {
@@ -266,7 +428,10 @@ const sshEnv = process.env.XAXA_E2E_SSH;
 const sshUser = process.env.XAXA_E2E_USER;
 const sshPassword = process.env.XAXA_E2E_PASSWORD;
 const sshKey = process.env.XAXA_E2E_KEY;
-const skipSsh = !(sshEnv && sshUser && (sshPassword || sshKey)) && "XAXA_E2E_SSH, XAXA_E2E_USER and XAXA_E2E_PASSWORD (or XAXA_E2E_KEY) are not set";
+const skipSsh = skipUnless(
+  !!(sshEnv && sshUser && (sshPassword || sshKey)),
+  "XAXA_E2E_SSH, XAXA_E2E_USER and XAXA_E2E_PASSWORD (or XAXA_E2E_KEY) are not set",
+);
 
 describe("SSH (real OpenSSH server)", { skip: skipSsh }, () => {
   const [sshHost, sshPort = "22"] = (sshEnv ?? "").split(/:(?=\d+$)/);
@@ -400,8 +565,11 @@ describe("SSH (real OpenSSH server)", { skip: skipSsh }, () => {
     await visible(d, text("Draft pending"));
     await click(d, button("Review changes"));
     const review = await visible(d, modal);
-    assert.match(await review.findElement(label("Server version")).getText(), /port=80/);
-    assert.match(await review.findElement(label("Local draft")).getText(), /port=81/);
+    const unified = By.css('section[aria-label="Server version → Local draft"]');
+    const diffText = async () => (await review.findElement(unified)).getText();
+    const firstDiff = await diffText();
+    assert.match(firstDiff, /port=80/);
+    assert.match(firstDiff, /port=81/);
     await click(d, button("Save to server"));
     await waitFor(async () => !(await review.isDisplayed()));
     await h.typeInTerminal(d, `grep -qx 'port=81' ${name} && printf 'server-%s\\n' written\n`);
@@ -412,7 +580,7 @@ describe("SSH (real OpenSSH server)", { skip: skipSsh }, () => {
     await h.searchTerminal(d, "outside-changed");
     await click(d, button("Review changes"));
     await visible(d, text("The server file changed. Your local draft is still available."));
-    assert.match(await review.findElement(label("Local draft")).getText(), /port=82/);
+    assert.match(await diffText(), /port=82/);
     assert.equal(await review.findElement(By.xpath('.//button[normalize-space()="Save to server"]')).isEnabled(), false);
     await closeDialog(title);
     await click(d, label(`Discard draft ${name}`));
@@ -432,5 +600,184 @@ describe("SSH (real OpenSSH server)", { skip: skipSsh }, () => {
     await click(d, By.xpath('//dialog[@aria-label="Remove key"]//button[normalize-space()="Remove"]'));
     await visible(d, text("No trusted host keys yet"));
     await d.actions().sendKeys(Key.ESCAPE).perform();
+  });
+});
+
+const labUser = process.env.XAXA_E2E_USER;
+const labPassword = process.env.XAXA_E2E_PASSWORD;
+
+function splitHostPort(address, defaultPort) {
+  const [host, port = String(defaultPort)] = (address ?? "").split(/:(?=\d+$)/);
+  return { host, port };
+}
+
+// Real ProFTPD server: XAXA_E2E_FTP=host:port, XAXA_E2E_USER and XAXA_E2E_PASSWORD
+const ftpEnv = process.env.XAXA_E2E_FTP;
+const skipFtp = skipUnless(
+  !!(ftpEnv && labUser && labPassword),
+  "XAXA_E2E_FTP, XAXA_E2E_USER and XAXA_E2E_PASSWORD are not set",
+);
+
+describe("FTP (real ProFTPD server)", { skip: skipFtp }, () => {
+  const { host: ftpHost, port: ftpPort } = splitHostPort(ftpEnv, 21);
+
+  step("connect: profile, password prompt, create and delete a folder", async (context) => {
+    cleanupAfter(context);
+    const dir = `xaxa-ui-ftp-${process.pid}`;
+    await createProfile("e2e-ftp", "ftp", { host: ftpHost, port: ftpPort, username: labUser });
+    await profileMenu("e2e-ftp", "FTP");
+    await submitPassword(labPassword);
+    await remoteFolderRoundTrip(dir);
+    await closeAllTabs();
+  });
+});
+
+// Real busybox telnetd: XAXA_E2E_TELNET=host:port, XAXA_E2E_USER and XAXA_E2E_PASSWORD
+const telnetEnv = process.env.XAXA_E2E_TELNET;
+const skipTelnet = skipUnless(
+  !!(telnetEnv && labUser && labPassword),
+  "XAXA_E2E_TELNET, XAXA_E2E_USER and XAXA_E2E_PASSWORD are not set",
+);
+
+describe("Telnet (real telnetd)", { skip: skipTelnet }, () => {
+  const { host: telnetHost, port: telnetPort } = splitHostPort(telnetEnv, 23);
+
+  step("connect: profile, login and a command output, then close", async (context) => {
+    cleanupAfter(context);
+    await createProfile("e2e-telnet", "telnet", { host: telnetHost, port: telnetPort });
+    await profileMenu("e2e-telnet", "Telnet");
+    await waitFor(
+      async () => h.searchTerminal(d, "login:", 3000).catch(() => null),
+      { timeout: 45_000, interval: 0, message: 'terminal shows "login:"' },
+    );
+    await h.typeInTerminal(d, `${labUser}\n`);
+    await waitFor(
+      async () => h.searchTerminal(d, "Password:", 3000).catch(() => null),
+      { timeout: 30_000, interval: 0, message: 'terminal shows "Password:"' },
+    );
+    await h.typeInTerminal(d, `${labPassword}\n`);
+    await waitFor(
+      async () => {
+        await h.typeInTerminal(d, "echo telnet-$((6*7))-$(id -un)\n");
+        return h.searchTerminal(d, `telnet-42-${labUser}`, 3000).catch(() => null);
+      },
+      { timeout: 45_000, interval: 0, message: `terminal shows "telnet-42-${labUser}"` },
+    );
+    await closeAllTabs();
+  });
+});
+
+// Real MinIO server: XAXA_E2E_S3=http://host:port, XAXA_E2E_S3_ACCESS and XAXA_E2E_S3_SECRET (bucket optional)
+const s3Raw = process.env.XAXA_E2E_S3;
+const s3Access = process.env.XAXA_E2E_S3_ACCESS;
+const s3Secret = process.env.XAXA_E2E_S3_SECRET;
+const s3Bucket = (process.env.XAXA_E2E_S3_BUCKET ?? "").trim();
+const s3Endpoint = s3Raw ? (/^https?:\/\//i.test(s3Raw) ? s3Raw : `http://${s3Raw}`) : "";
+const skipS3 = skipUnless(
+  !!(s3Raw && s3Access && s3Secret),
+  "XAXA_E2E_S3, XAXA_E2E_S3_ACCESS and XAXA_E2E_S3_SECRET are not set",
+);
+
+describe("S3 (real MinIO server)", { skip: skipS3 }, () => {
+  step("connect: profile, secret prompt, create and delete a folder", async (context) => {
+    cleanupAfter(context);
+    const dir = `xaxa-ui-s3-${process.pid}`;
+    await createProfile("e2e-s3", "s3", {
+      username: s3Access,
+      configure: async () => {
+        await type(d, field("Endpoint URL"), s3Endpoint);
+        if (s3Bucket) await type(d, field("Bucket (optional)"), s3Bucket);
+        const pathStyle = await visible(d, By.id("pf-s3-path-style"));
+        if (!(await pathStyle.isSelected())) await pathStyle.click();
+      },
+    });
+    await profileMenu("e2e-s3", "S3");
+    await submitPassword(s3Secret);
+    const pane = await remotePaneReady();
+    const pathInput = await pane.findElement(By.css('[aria-label="Remote path"]'));
+    // Without a bucket in the profile, S3 starts at the bucket list: enter the first bucket first
+    if (((await pathInput.getAttribute("value")) ?? "") === "/") {
+      const first = await visible(d, By.css('table[aria-label="Remote file list"] tbody td[title]'), { timeout: 30_000 });
+      await first.click();
+      await d.actions().sendKeys(Key.ENTER).perform();
+      await waitFor(async () => ((await pathInput.getAttribute("value")) ?? "").length > 1, {
+        timeout: 30_000,
+        message: "entered an S3 bucket",
+      });
+    }
+    await remoteFolderRoundTrip(dir);
+    await closeAllTabs();
+  });
+});
+
+// Real rclone WebDAV server: XAXA_E2E_WEBDAV=http://host:port, XAXA_E2E_WEBDAV_USER and XAXA_E2E_WEBDAV_PASSWORD
+const webdavRaw = process.env.XAXA_E2E_WEBDAV;
+const webdavUser = process.env.XAXA_E2E_WEBDAV_USER;
+const webdavPassword = process.env.XAXA_E2E_WEBDAV_PASSWORD;
+const webdavUrl = (() => {
+  if (!webdavRaw) return null;
+  try {
+    return new URL(/^https?:\/\//i.test(webdavRaw) ? webdavRaw : `http://${webdavRaw}`);
+  } catch {
+    return null;
+  }
+})();
+const skipWebdav = skipUnless(
+  !!(webdavUrl && webdavUser && webdavPassword),
+  "XAXA_E2E_WEBDAV, XAXA_E2E_WEBDAV_USER and XAXA_E2E_WEBDAV_PASSWORD are not set",
+);
+
+describe("WebDAV (real rclone server)", { skip: skipWebdav }, () => {
+  const tls = webdavUrl?.protocol === "https:";
+  const protocol = tls ? "webdavs" : "webdav";
+  const host = (webdavUrl?.hostname ?? "").replace(/^\[|\]$/g, "");
+  const port = webdavUrl?.port || (tls ? "443" : "80");
+
+  step("connect: profile, password prompt, create and delete a folder", async (context) => {
+    cleanupAfter(context);
+    const dir = `xaxa-ui-webdav-${process.pid}`;
+    await createProfile("e2e-webdav", protocol, { host, port, username: webdavUser });
+    await profileMenu("e2e-webdav", tls ? "WebDAVS" : "WebDAV");
+    await submitPassword(webdavPassword);
+    await remoteFolderRoundTrip(dir);
+    await closeAllTabs();
+  });
+});
+
+// Real x11vnc server: XAXA_E2E_VNC=host:port and XAXA_E2E_VNC_PASSWORD
+const vncEnv = process.env.XAXA_E2E_VNC;
+const vncPassword = process.env.XAXA_E2E_VNC_PASSWORD;
+const skipVnc = skipUnless(!!(vncEnv && vncPassword), "XAXA_E2E_VNC and XAXA_E2E_VNC_PASSWORD are not set");
+
+describe("VNC (real x11vnc server)", { skip: skipVnc }, () => {
+  const { host: vncHost, port: vncPort } = splitHostPort(vncEnv, 5900);
+
+  step("connect: profile, password prompt, desktop canvas, then close", async (context) => {
+    cleanupAfter(context);
+    await createProfile("e2e-vnc", "vnc", { host: vncHost, port: vncPort });
+    await profileMenu("e2e-vnc", "VNC");
+    await connectDesktop(vncPassword);
+    await closeAllTabs();
+  });
+});
+
+// Real FreeRDP shadow server: XAXA_E2E_RDP=host:port, XAXA_E2E_RDP_USER and XAXA_E2E_RDP_PASSWORD
+const rdpEnv = process.env.XAXA_E2E_RDP;
+const rdpUser = process.env.XAXA_E2E_RDP_USER;
+const rdpPassword = process.env.XAXA_E2E_RDP_PASSWORD;
+const skipRdp = skipUnless(
+  !!(rdpEnv && rdpUser && rdpPassword),
+  "XAXA_E2E_RDP, XAXA_E2E_RDP_USER and XAXA_E2E_RDP_PASSWORD are not set",
+);
+
+describe("RDP (real FreeRDP shadow server)", { skip: skipRdp }, () => {
+  const { host: rdpHost, port: rdpPort } = splitHostPort(rdpEnv, 3389);
+
+  step("connect: profile, password and certificate prompts, desktop canvas, then close", async (context) => {
+    cleanupAfter(context);
+    await createProfile("e2e-rdp", "rdp", { host: rdpHost, port: rdpPort, username: rdpUser });
+    await profileMenu("e2e-rdp", "RDP");
+    await connectDesktop(rdpPassword);
+    await closeAllTabs();
   });
 });

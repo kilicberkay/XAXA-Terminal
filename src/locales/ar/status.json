@@ -85,5 +85,21 @@
   "status.nextDone": "الانتقال إلى الوكيل المنتهي التالي",
   "status.agentList": "كل الوكلاء",
   "status.notices": "إشعارات الوكلاء الأخيرة",
-  "status.noticesClear": "مسح الإشعارات"
+  "status.noticesClear": "مسح الإشعارات",
+  "status.localTerminals": {
+    "zero": "{count} طرفية",
+    "one": "{count} طرفية",
+    "two": "{count} طرفيتان",
+    "few": "{count} طرفيات",
+    "many": "{count} طرفية",
+    "other": "{count} طرفية"
+  },
+  "status.localProcesses": {
+    "zero": "{count} عملية",
+    "one": "{count} عملية",
+    "two": "{count} عمليتان",
+    "few": "{count} عمليات",
+    "many": "{count} عملية",
+    "other": "{count} عملية"
+  }
 }

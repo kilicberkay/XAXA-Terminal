@@ -1,8 +1,8 @@
 name: UI e2e
 
 # The real built app is launched via tauri-driver (WebKitWebDriver) and the UI is driven (e2e-ui/).
-# No Windows job: it needs an msedgedriver matching the WebView2 version, and the Tauri/WebView2 dirs
-# cannot be isolated via environment variables; not added since it could not be verified locally.
+# Windows runs in a separate self-hosted VM workflow (.github/workflows/windows-e2e.yml) because it
+# needs an msedgedriver matching the WebView2 version and the VM's AppData cannot be isolated by env.
 on:
   push:
     branches: [main]
@@ -42,14 +42,14 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential lld pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev webkit2gtk-driver xvfb
+          sudo apt-get install -y --no-install-recommends build-essential lld pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev webkit2gtk-driver xvfb xauth dbus dbus-x11 socat
           echo 'RUSTFLAGS=-C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -80,34 +80,18 @@ jobs:
       - name: Build the app
         run: npm run tauri build -- --debug --no-bundle
 
-      - name: Cache OpenSSH test image
-        id: sshd-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/xaxa-e2e-sshd.tar
-          key: xaxa-e2e-sshd-${{ hashFiles('src-tauri/tests/docker/Dockerfile', 'src-tauri/tests/docker/sshd_config') }}
-
-      - name: OpenSSH test server
+      - name: Start protocol lab
+        env:
+          XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
         run: |
-          if [ -f "$RUNNER_TEMP/xaxa-e2e-sshd.tar" ]; then
-            docker load -i "$RUNNER_TEMP/xaxa-e2e-sshd.tar"
-          else
-            docker build -t xaxa-e2e-sshd src-tauri/tests/docker
-            docker save -o "$RUNNER_TEMP/xaxa-e2e-sshd.tar" xaxa-e2e-sshd
-          fi
-          docker run -d --name xaxa-e2e-sshd --network host xaxa-e2e-sshd
-          for i in $(seq 30); do (exec 3<>/dev/tcp/127.0.0.1/2222) 2>/dev/null && break; sleep 1; done
-          {
-            echo "XAXA_E2E_SSH=127.0.0.1:2222"
-            echo "XAXA_E2E_USER=xaxa"
-            echo "XAXA_E2E_PASSWORD=test-password"
-            echo "XAXA_E2E_SHOTS=$RUNNER_TEMP/ui-e2e-screenshots"
-          } >> "$GITHUB_ENV"
+          src-tauri/tests/docker/lab.sh up >/dev/null
+          src-tauri/tests/docker/lab.sh env | grep -v '^#' | sed 's/^export //' >> "$GITHUB_ENV"
+          echo "XAXA_E2E_SHOTS=$RUNNER_TEMP/ui-e2e-screenshots" >> "$GITHUB_ENV"
 
       # The default Xvfb screen (640x480x8) is too small for a 1280x800 window
       - name: UI tests
-        timeout-minutes: 10
-        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node --test --test-reporter=spec e2e-ui/
+        timeout-minutes: 15
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24 -noreset" node --test --test-concurrency=1 --test-reporter=spec e2e-ui/app.test.mjs e2e-ui/helpers.test.mjs
 
       - name: Screenshots
         if: failure() || cancelled()
@@ -117,6 +101,14 @@ jobs:
           path: ${{ runner.temp }}/ui-e2e-screenshots
           if-no-files-found: ignore
 
-      - name: sshd log
+      - name: Lab logs
         if: failure() || cancelled()
-        run: docker logs xaxa-e2e-sshd
+        env:
+          XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
+        run: docker compose -f src-tauri/tests/docker/compose.yml logs --tail=200 || true
+
+      - name: Stop protocol lab
+        if: always()
+        env:
+          XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
+        run: src-tauri/tests/docker/lab.sh down

@@ -4,6 +4,9 @@
 #   2121 FTP + FTPES (AUTH TLS)   2990 implicit FTPS   2323 Telnet   user xaxa / test-password
 #   2224 Dropbear   2225 OpenSSH with only an ssh-rsa (SHA-1) host key   2226 OpenSSH with only SHA-1 key exchange
 #   2122 vsftpd (plain FTP, LIST only)
+#   3390 RDP (FreeRDP shadow, TLS + PAM)   5900 VNC (x11vnc, password)
+#   9000 S3 (MinIO, console 9001)          8080 WebDAV (rclone, basic auth)
+#   2991 FTPS data-cert good (pyftpdlib)   2992 FTPS bad data cert (control cert pinned, data cert differs)
 name: xaxa-lab
 x-health: &health
   interval: 1s
@@ -91,3 +94,71 @@ services:
     healthcheck:
       <<: *health
       test: ["CMD-SHELL", "nc -z -w 2 127.0.0.1 2323"]
+
+  rdp:
+    build: desktop
+    image: xaxa-e2e-desktop:lab
+    network_mode: host
+    command: ["/usr/local/bin/start-rdp.sh"]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "nc -z -w 2 127.0.0.1 3390"]
+
+  vnc:
+    image: xaxa-e2e-desktop:lab
+    pull_policy: never
+    network_mode: host
+    command: ["/usr/local/bin/start-vnc.sh"]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "timeout 2 nc 127.0.0.1 5900 | grep -q '^RFB '"]
+
+  minio:
+    # The official MinIO images were removed from Docker Hub; this alpine/minio tag is the last
+    # community release (2025-10-15) and keeps the same S3 API, 1000-key pages and SigV4 behaviour.
+    image: alpine/minio:RELEASE.2025-10-15T17-29-55Z
+    # The image's minio user cannot write a bind mount created by the host user.
+    user: "0:0"
+    network_mode: host
+    command: ["server", "/data", "--address", "127.0.0.1:9000", "--console-address", "127.0.0.1:9001"]
+    environment:
+      MINIO_ROOT_USER: xaxa-e2e
+      MINIO_ROOT_PASSWORD: xaxa-e2e-secret
+    volumes:
+      - ${XAXA_LAB_DIR:?}/minio:/data
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9000/minio/health/live"]
+
+  webdav:
+    image: rclone/rclone:1.71.2
+    network_mode: host
+    command: ["serve", "webdav", "/data", "--addr", "127.0.0.1:8080",
+              "--user", "xaxa", "--pass", "test-password"]
+    volumes:
+      - ${XAXA_LAB_DIR:?}/webdav:/data
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://xaxa:test-password@127.0.0.1:8080/"]
+
+  ftps-good:
+    build: ftps
+    image: xaxa-e2e-ftps:lab
+    network_mode: host
+    command: ["good"]
+    volumes:
+      - ${XAXA_LAB_DIR:?}/ftps-good:/data
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python3", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 2991), 2); assert s.recv(3) == b'220'"]
+
+  ftps-bad-data:
+    image: xaxa-e2e-ftps:lab
+    pull_policy: never
+    network_mode: host
+    command: ["bad-data"]
+    volumes:
+      - ${XAXA_LAB_DIR:?}/ftps-bad:/data
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python3", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 2992), 2); assert s.recv(3) == b'220'"]

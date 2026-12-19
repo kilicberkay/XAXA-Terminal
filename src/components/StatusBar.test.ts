@@ -112,37 +112,95 @@ afterEach(() => {
 });
 
 describe("StatusBar", () => {
-  it("measures only the running local shells of the active tab", async () => {
+  it("measures every local terminal across tabs and lists per-terminal CPU/RAM in a menu", async () => {
     vi.useFakeTimers();
     try {
       let n = 0;
       const m = mockApi({
-        local_stats: () => ({ cpuTicks: 10 + 25 * n, totalTicks: 100 + 100 * n++, rss: 16 * 1024 ** 2 }),
+        local_stats: () => {
+          const step = n++;
+          if (step === 0) {
+            return {
+              totalTicks: 100,
+              terminals: [
+                { termId: "x", cpuTicks: 10, rss: 4 * 1024 ** 2, processes: 1 },
+                { termId: "y", cpuTicks: 20, rss: 2 * 1024 ** 2, processes: 1 },
+                { termId: "z", cpuTicks: 30, rss: 10 * 1024 ** 2, processes: 2 },
+              ],
+            };
+          }
+          return {
+            totalTicks: 200,
+            terminals: [
+              { termId: "x", cpuTicks: 35, rss: 4 * 1024 ** 2, processes: 1 },
+              { termId: "y", cpuTicks: 20, rss: 2 * 1024 ** 2, processes: 1 },
+              { termId: "z", cpuTicks: 80, rss: 26 * 1024 ** 2, processes: 3 },
+            ],
+          };
+        },
       });
       app.tabs = [
         tab("t1", [
-          pane({ termId: "x" }),
-          pane({ termId: "y" }),
+          pane({ termId: "x", name: "light" }),
+          pane({ termId: "y", name: "idle" }),
           pane({ termId: "gone", exited: true }),
           pane({ termId: "remote", source: { kind: "ssh", connId: "s", profileId: "p", title: "ssh" } }),
         ]),
-        tab("t2", [pane({ termId: "z" })]),
+        tab("t2", [pane({ termId: "z", name: "heavy" })]),
       ];
       app.activeId = "t1";
       render(StatusBar);
       await vi.advanceTimersByTimeAsync(0);
-      expect(m.argsOf("local_stats")).toEqual([{ termIds: ["x", "y"] }]);
-      expect(screen.getByTitle(/Local shells/).textContent?.replace(/\s+/g, " ")).toContain("CPU — · RAM 16 MiB");
+      expect(m.argsOf("local_stats")).toEqual([{ termIds: ["x", "y", "z"] }]);
+      const trigger = () => screen.getByTitle(/Local terminals in this window/);
+      expect(trigger().textContent?.replace(/\s+/g, " ")).toContain("CPU — · RAM 16 MiB");
       await vi.advanceTimersByTimeAsync(5000);
-      expect(screen.getByTitle(/Local shells/).textContent).toContain("CPU 25%");
+      expect(trigger().textContent?.replace(/\s+/g, " ")).toContain("3 · CPU 75% · RAM 32 MiB");
+
+      // Switching tabs keeps measuring all terminals and does not reset the samples
       app.activeId = "t2";
       await vi.advanceTimersByTimeAsync(0);
-      expect(m.argsOf("local_stats").at(-1)).toEqual({ termIds: ["z"] });
-      expect(screen.getByTitle(/Local shells/).textContent).toContain("CPU —");
+      expect(trigger().textContent).toContain("CPU 75%");
+      expect(m.argsOf("local_stats")).toHaveLength(2);
+
+      await fireEvent.click(trigger());
+      const menu = screen.getByRole("menu");
+      expect(within(menu).getByText("3 terminals · 5 processes")).toBeTruthy();
+      expect(within(menu).getByText("CPU 75% · 32 MiB")).toBeTruthy();
+      expect(menu.querySelector("[data-menu-heading]")?.getAttribute("role")).toBe("presentation");
+      expect(within(menu).queryByRole("menuitem", { name: /3 terminals/ })).toBeNull();
+      const heavy = within(menu).getByRole("menuitem", { name: /heavy.*CPU 50% · 26 MiB · 3 processes/ });
+      expect(within(menu).getByRole("menuitem", { name: /light.*CPU 25% · 4\.0 MiB · 1 process/ })).toBeTruthy();
+      expect(within(menu).getByRole("menuitem", { name: /idle.*CPU 0% · 2\.0 MiB · 1 process/ })).toBeTruthy();
+      await fireEvent.click(heavy);
+      expect(jumpToPane).toHaveBeenLastCalledWith(app.tabs[1], app.tabs[1].panes[0]);
+
       app.vault = "locked";
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(m.argsOf("local_stats")).toHaveLength(3);
-      expect(screen.queryByTitle(/Local shells/)).toBeNull();
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(m.argsOf("local_stats")).toHaveLength(2);
+      expect(trigger).toThrow();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps polling after a temporarily unavailable sample", async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const m = mockApi({
+        local_stats: () => {
+          calls++;
+          return calls === 1 ? null : { totalTicks: 100, terminals: [{ termId: "x", cpuTicks: 5, rss: 1024, processes: 1 }] };
+        },
+      });
+      app.tabs = [tab("t1", [pane({ termId: "x" })])];
+      render(StatusBar);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(screen.queryByTitle(/Local terminals in this window/)).toBeNull();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(m.argsOf("local_stats")).toHaveLength(2);
+      expect(screen.getByTitle(/Local terminals in this window/).textContent).toContain("CPU —");
     } finally {
       vi.useRealTimers();
     }

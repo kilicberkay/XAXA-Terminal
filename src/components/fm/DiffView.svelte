@@ -52,8 +52,9 @@
     | { gap: true; old: number; count: number }
     | { gap: false; kind: "context" | "removed" | "added"; old: number | null; new: number | null; text: string; noEol: boolean };
 
-  let mode = $state<DiffMode>(readStorage(MODE_KEY) === "unified" ? "unified" : "split");
-  let wrap = $state(readStorage(WRAP_KEY) === "1");
+  // Unified + wrapped by default; an explicit choice saved by the user is kept.
+  let mode = $state<DiffMode>(readStorage(MODE_KEY) === "split" ? "split" : "unified");
+  let wrap = $state(readStorage(WRAP_KEY) !== "0");
 
   function setMode(next: DiffMode): void {
     mode = next;

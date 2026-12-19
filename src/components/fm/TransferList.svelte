@@ -128,7 +128,8 @@
   /** Roving tabindex: the row (and its buttons) in the Tab order */
   const focusId = $derived(view.some((x) => x.id === cursorId) ? cursorId : view[0]?.id);
   let grid: HTMLDivElement | undefined = $state();
-  let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  let menu = $state<{ x: number; y: number; items: MenuItem[]; opener?: HTMLElement } | null>(null);
+  let moreButton = $state<HTMLButtonElement>();
 
   // Countdown of automatic retries: ticks only while one is scheduled
   let now = $state(Date.now());
@@ -469,7 +470,7 @@
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const items: MenuItem[] = [{ label: t("fmTransfers.log"), icon: "clock", run: () => (logOpen = true) }];
     if (finished) items.push(...clearItems());
-    menu = { x: isRtl() ? r.right : r.left, y: r.bottom, items };
+    menu = { x: isRtl() ? r.right : r.left, y: r.bottom, items, opener: e.currentTarget as HTMLElement };
   }
 
   function clearItems(): MenuItem[] {
@@ -670,9 +671,11 @@
           </button>
         {/if}
         <button
+          bind:this={moreButton}
           type="button"
           class="btn-icon size-6"
           aria-haspopup="menu"
+          aria-expanded={menu?.opener === moreButton}
           aria-label={t("fmTransfers.moreActions")}
           title={t("fmTransfers.moreActions")}
           onclick={openMoreMenu}
@@ -762,6 +765,7 @@
                     type="button"
                     class="group flex w-full flex-wrap gap-x-2 rounded text-start @min-[24rem]:flex-nowrap"
                     aria-haspopup="dialog"
+                    aria-expanded={detailsOpen && detailsId === x.id}
                     tabindex={tab}
                     onclick={(e) => {
                       if (!e.shiftKey && !e.ctrlKey && !e.metaKey) openDetails(x);
@@ -990,6 +994,7 @@
                       class="btn btn-ghost btn-xs ms-auto"
                       tabindex={tab}
                       aria-haspopup="dialog"
+                      aria-expanded={detailsOpen && detailsId === x.id}
                       onclick={() => openDetails(x)}
                     >
                       {t("fmTransfers.allDetails")}

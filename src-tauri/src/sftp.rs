@@ -2101,16 +2101,23 @@ async fn write_via_temp<R: AsyncRead + Unpin>(
     };
 
     let result = async {
-        if let Some(limit) = limit {
-            let bytes = tokio::io::copy(&mut src.take(limit.saturating_add(1)), &mut f)
-                .await
-                .map_err(io_err)?;
-            if bytes > limit {
+        // Copy without flushing between reads: tokio::io::copy flushes the SFTP writer whenever the source returns
+        // Pending with an empty buffer, which would send an fsync@openssh.com mid-file on a slow source.
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut total = 0u64;
+        loop {
+            let n = src.read(&mut buf).await.map_err(io_err)?;
+            if n == 0 {
+                break;
+            }
+            total += n as u64;
+            if limit.is_some_and(|limit| total > limit) {
                 return Err("err.editor.tooBig".into());
             }
-        } else {
-            tokio::io::copy(src, &mut f).await.map_err(io_err)?;
+            f.write_all(&buf[..n]).await.map_err(io_err)?;
         }
+        // fsync@openssh.com once before the temp file replaces the target; no-op without the extension.
+        f.flush().await.map_err(io_err)?;
         f.shutdown().await.map_err(io_err)?;
         if meta.perms.is_some() {
             // umask may have narrowed the permissions; the write must not fail on servers without SETSTAT (Windows/FAT).
@@ -2432,7 +2439,8 @@ async fn write_part<W: AsyncWrite + Unpin>(
     })
 }
 
-/// Even after a pause or read error, the part must not be used before pending writes finish.
+/// Even after a pause or read error, the part must not be used before pending writes finish. This closes the
+/// part without flushing/fsyncing: a completed upload flushes once right before it replaces the target.
 async fn finish_part<W: AsyncWrite + Unpin>(dst: &mut W, part_valid: &mut bool) -> CmdResult<()> {
     dst.shutdown().await.map_err(|err| {
         *part_valid = false;
@@ -2599,9 +2607,19 @@ async fn plan_download(
                     match e.file_type() {
                         ft if ft.is_dir() => dirs.push((rp, lp, e.metadata())),
                         FileType::File => files.push((rp, lp, e.metadata())),
-                        FileType::Symlink if preserve_links => plan
-                            .links
-                            .push((s.read_link(rp).await.map_err(sftp_err)?, lp)),
+                        FileType::Symlink if preserve_links => {
+                            match s.read_link(rp.clone()).await {
+                                Ok(target) => plan.links.push((target, lp)),
+                                Err(e) => {
+                                    let e = sftp_err(e);
+                                    if skippable(&e) {
+                                        plan.skipped.push((rp, e));
+                                    } else {
+                                        return Err(e);
+                                    }
+                                }
+                            }
+                        }
                         _ => plan.skipped.push((rp, SPECIAL_ENTRY.into())),
                     }
                 }
@@ -3138,7 +3156,13 @@ pub async fn sftp_upload(
         let mut plan: Plan<PathBuf, String> = Plan::default();
         let meta = if preserve_links {tokio::fs::symlink_metadata(&local).await} else {tokio::fs::metadata(&local).await}.map_err(io_err)?;
         if meta.is_symlink() {
-            plan.links.push((local_link(&local).await?,remote_path.clone()));
+            match local_link(&local).await {
+                Ok(target) => plan.links.push((target, remote_path.clone())),
+                Err(err) if skippable(&err) || err == "err.fs.notUtf8" => {
+                    plan.skipped.push((local.display().to_string(), err))
+                }
+                Err(err) => return Err(err),
+            }
         } else if meta.is_dir() {
             let mut stack = vec![(local.clone(), remote_path.clone())];
             let policy = policy.filter(|p| *p != FolderPolicy::Overwrite);
@@ -3204,7 +3228,13 @@ pub async fn sftp_upload(
                         }
                         plan.files.push((e.path(), join(&rdir, &name), m.len()));
                     } else if preserve_links && ft.is_symlink() {
-                        plan.links.push((local_link(&e.path()).await?,join(&rdir,&name)));
+                        match local_link(&e.path()).await {
+                            Ok(target) => plan.links.push((target, join(&rdir, &name))),
+                            Err(err) if skippable(&err) || err == "err.fs.notUtf8" => {
+                                plan.skipped.push((e.path().display().to_string(), err))
+                            }
+                            Err(err) => return Err(err),
+                        }
                     } else {
                         plan.skipped.push((e.path().display().to_string(), SPECIAL_ENTRY.into()));
                     }
@@ -3513,6 +3543,8 @@ async fn put_small_files(
                             &app, &id_owned, &done, &last, total, n as u64, &current,
                         );
                     }
+                    // fsync@openssh.com once before the completed part replaces the target.
+                    dst.flush().await.map_err(io_err)?;
                     dst.shutdown().await.map_err(io_err)?;
                     set_part_attrs(&s, &part, &meta, src_mtime).await;
                     replace(&s, &part, &target).await
@@ -3560,7 +3592,7 @@ async fn put_small_files(
 }
 
 async fn local_link(path: &Path) -> CmdResult<String> {
-    let target = tokio::fs::read_link(path).await.map_err(io_err)?;
+    let target = tokio::fs::read_link(path).await.map_err(entry_io_err)?;
     let text = target.to_str().ok_or("err.fs.notUtf8")?;
     Ok(if cfg!(windows) {
         text.replace('\\', "/")
@@ -3688,9 +3720,19 @@ async fn plan_remote_copy(
                 match e.file_type() {
                     ft if ft.is_dir() => dirs.push((sp, dp, e.metadata().len())),
                     FileType::File => plan.files.push((sp, dp, e.metadata().len())),
-                    FileType::Symlink if preserve_links => plan
-                        .links
-                        .push((src_s.read_link(sp).await.map_err(sftp_err)?, dp)),
+                    FileType::Symlink if preserve_links => {
+                        match src_s.read_link(sp.clone()).await {
+                            Ok(target) => plan.links.push((target, dp)),
+                            Err(e) => {
+                                let e = sftp_err(e);
+                                if skippable(&e) {
+                                    plan.skipped.push((sp, e));
+                                } else {
+                                    return Err(e);
+                                }
+                            }
+                        }
+                    }
                     _ => plan.skipped.push((sp, SPECIAL_ENTRY.into())),
                 }
             }
@@ -4188,13 +4230,22 @@ async fn upload_file<S: AsyncRead + tokio::io::AsyncSeek + Unpin>(
                     .map_err(io_err)?;
                 pump(src, &mut f, prog, current, &mut part_valid).await?;
             }
-            // fsync@openssh.com before the part replaces the target, like the local sync_all of a download; a
-            // no-op on servers without the extension.
-            f.flush().await.map_err(io_err)
+            Ok::<(), String>(())
         }
         .await;
+        // One fsync@openssh.com before the completed part replaces the target, like the local sync_all of a
+        // download; a no-op on servers without the extension. A paused or failed copy is not flushed.
+        let flushed = if copy.is_ok() {
+            f.flush().await.map_err(|err| {
+                part_valid = false;
+                io_err(err)
+            })
+        } else {
+            Ok(())
+        };
         finish_part(&mut f, &mut part_valid).await?;
         copy?;
+        flushed?;
         prog.check()?;
         set_part_attrs(s, &part, &meta, local_mtime).await;
         replace(s, &part, target).await
@@ -5483,6 +5534,7 @@ mod tests {
         race: Option<(String, Vec<u8>)>,
         /// uid and gid of each file, if reported. New files belong to 1000:1000, which may change only the group.
         owners: Option<MemOwners>,
+        fsyncs: Arc<AtomicU64>,
     }
 
     type MemOwners = Arc<Mutex<HashMap<String, (u32, u32)>>>;
@@ -5495,6 +5547,31 @@ mod tests {
 
         fn unimplemented(&self) -> StatusCode {
             StatusCode::OpUnsupported
+        }
+
+        async fn init(
+            &mut self,
+            _version: u32,
+            _ext: HashMap<String, String>,
+        ) -> Result<russh_sftp::protocol::Version, StatusCode> {
+            let mut version = russh_sftp::protocol::Version::new();
+            version
+                .extensions
+                .insert(russh_sftp::extensions::FSYNC.into(), "1".into());
+            Ok(version)
+        }
+
+        async fn extended(
+            &mut self,
+            id: u32,
+            request: String,
+            _data: Vec<u8>,
+        ) -> Result<russh_sftp::protocol::Packet, StatusCode> {
+            if request != russh_sftp::extensions::FSYNC {
+                return Err(StatusCode::OpUnsupported);
+            }
+            self.fsyncs.fetch_add(1, Ordering::SeqCst);
+            Ok(russh_sftp::protocol::Packet::Status(ok_status(id)))
         }
 
         async fn open(
@@ -5695,7 +5772,15 @@ mod tests {
         files: &[(&str, &[u8])],
         race: Option<(&str, &[u8])>,
     ) -> (SftpSession, MemFiles) {
-        mem_session_owned(files, race, None).await
+        let (s, fs, _) = mem_session_with_fsync(files, race).await;
+        (s, fs)
+    }
+
+    async fn mem_session_with_fsync(
+        files: &[(&str, &[u8])],
+        race: Option<(&str, &[u8])>,
+    ) -> (SftpSession, MemFiles, Arc<AtomicU64>) {
+        mem_session_owned_full(files, race, None).await
     }
 
     async fn mem_session_owned(
@@ -5703,6 +5788,15 @@ mod tests {
         race: Option<(&str, &[u8])>,
         owners: Option<MemOwners>,
     ) -> (SftpSession, MemFiles) {
+        let (s, fs, _) = mem_session_owned_full(files, race, owners).await;
+        (s, fs)
+    }
+
+    async fn mem_session_owned_full(
+        files: &[(&str, &[u8])],
+        race: Option<(&str, &[u8])>,
+        owners: Option<MemOwners>,
+    ) -> (SftpSession, MemFiles, Arc<AtomicU64>) {
         let (client, server) = tokio::io::duplex(1 << 16);
         let fs: MemFiles = Arc::new(Mutex::new(
             files
@@ -5710,16 +5804,18 @@ mod tests {
                 .map(|(p, d)| (p.to_string(), d.to_vec()))
                 .collect(),
         ));
+        let fsyncs = Arc::new(AtomicU64::new(0));
         russh_sftp::server::run(
             server,
             MemSftp {
                 files: fs.clone(),
                 race: race.map(|(p, d)| (p.to_string(), d.to_vec())),
                 owners,
+                fsyncs: fsyncs.clone(),
             },
         )
         .await;
-        (SftpSession::new(client).await.unwrap(), fs)
+        (SftpSession::new(client).await.unwrap(), fs, fsyncs)
     }
 
     fn hash_of(data: &[u8]) -> Baseline<'static> {
@@ -5757,18 +5853,121 @@ mod tests {
             assert!(remote_link(&s, "a", "/d/link").await.unwrap());
         }
         assert_eq!(s.read_link("/d/link").await.unwrap(), "a");
+        // An existing link with another target is refused and kept as it is.
+        let r = remote_link(&s, "b", "/d/link").await;
+        assert!(matches!(r, Err(SftpError::Status(_))), "{r:?}");
+        assert_eq!(s.read_link("/d/link").await.unwrap(), "a");
         // Unsafe, or through another link: not created
-        for target in ["../x", "/etc/passwd", "link"] {
+        for target in [
+            "",
+            "../x",
+            "/etc/passwd",
+            "a/../b",
+            "a\\b",
+            "C:/x",
+            "bad\u{fffd}name",
+            ".//a",
+            "a//b",
+            "link",
+        ] {
             assert!(
                 !remote_link(&s, target, "/d/new").await.unwrap(),
-                "{target}"
+                "{target:?}"
             );
+            assert!(!fs.lock().unwrap().contains_key("/d/new"));
         }
-        assert!(!fs.lock().unwrap().contains_key("/d/new"));
+        // A syntactically safe target whose path runs through an existing symlink is refused (final and intermediate).
+        s.symlink("/outside", "/d/escape").await.unwrap();
+        for target in ["escape", "escape/file"] {
+            assert!(
+                !remote_link(&s, target, "/d/via").await.unwrap(),
+                "{target:?}"
+            );
+            assert!(!fs.lock().unwrap().contains_key("/d/via"));
+        }
         // Something else has the name: refused by the server, left untouched
         let r = remote_link(&s, "a", "/d/taken").await;
         assert!(matches!(r, Err(SftpError::Status(_))), "{r:?}");
         assert_eq!(fs.lock().unwrap()["/d/taken"], b"file");
+    }
+
+    /// A source returning Pending between reads must not make the temp-file write flush (and fsync) mid-file; the
+    /// completed save flushes exactly once before the rename. A rejected oversize save never replaces the target.
+    #[tokio::test]
+    async fn text_save_flushes_once_even_when_the_source_is_pending() {
+        struct PendingReader {
+            chunks: Vec<&'static [u8]>,
+            index: usize,
+            pending: bool,
+        }
+        impl AsyncRead for PendingReader {
+            fn poll_read(
+                mut self: std::pin::Pin<&mut Self>,
+                cx: &mut std::task::Context<'_>,
+                buf: &mut tokio::io::ReadBuf<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                if !self.pending {
+                    self.pending = true;
+                    cx.waker().wake_by_ref();
+                    return std::task::Poll::Pending;
+                }
+                self.pending = false;
+                if self.index == self.chunks.len() {
+                    return std::task::Poll::Ready(Ok(()));
+                }
+                let chunk = self.chunks[self.index];
+                let n = chunk.len().min(buf.remaining());
+                buf.put_slice(&chunk[..n]);
+                if n == chunk.len() {
+                    self.index += 1;
+                } else {
+                    let rest = &chunk[n..];
+                    let index = self.index;
+                    self.chunks[index] = rest;
+                }
+                std::task::Poll::Ready(Ok(()))
+            }
+        }
+        let reader = |chunks| PendingReader {
+            chunks,
+            index: 0,
+            pending: false,
+        };
+        let (s, files, fsyncs) = mem_session_with_fsync(&[("/srv/a.txt", b"old")], None).await;
+        write_stream(
+            &s,
+            "/srv/a.txt",
+            &mut reader(vec![b"hello ", b"world"]),
+            100,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(fsyncs.load(Ordering::SeqCst), 1);
+        assert_eq!(files.lock().unwrap()["/srv/a.txt"], b"hello world");
+
+        // One byte over the limit: rejected before the target is replaced and without another flush.
+        let before = fsyncs.load(Ordering::SeqCst);
+        assert_eq!(
+            write_stream(
+                &s,
+                "/srv/a.txt",
+                &mut reader(vec![b"hello world!"]),
+                11,
+                None,
+            )
+            .await,
+            Err("err.editor.tooBig".into())
+        );
+        assert_eq!(fsyncs.load(Ordering::SeqCst), before);
+        let files = files.lock().unwrap();
+        assert_eq!(files["/srv/a.txt"], b"hello world");
+        assert_eq!(
+            files.len(),
+            1,
+            "the temp file is removed: {:?}",
+            files.keys()
+        );
     }
 
     /// The baseline is compared right before the rename, after the temp file is written: a change made by another

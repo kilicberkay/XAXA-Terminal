@@ -53,6 +53,8 @@ pub struct Opts {
     pub sftp_channels: Option<usize>,
     /// SETSTAT with more than one attribute group is rejected (server without combined request support).
     pub reject_combined_setstat: bool,
+    /// fsync@openssh.com is advertised/requested but answered with a failure.
+    pub reject_fsync: bool,
     pub reject_first_forward_cancel: bool,
     pub forward_cancel_gate: Option<Arc<Semaphore>>,
     pub gate: Option<Arc<Gate>>,
@@ -592,6 +594,7 @@ impl server::Handler for Conn {
                     canon_root: self.canon_root.clone(),
                     gate: self.opts.gate.clone(),
                     reject_combined_setstat: self.opts.reject_combined_setstat,
+                    reject_fsync: self.opts.reject_fsync,
                     files: HashMap::new(),
                     dirs: HashMap::new(),
                     next: 0,
@@ -777,6 +780,7 @@ struct SftpFs {
     canon_root: PathBuf,
     gate: Option<Arc<Gate>>,
     reject_combined_setstat: bool,
+    reject_fsync: bool,
     files: HashMap<String, fs::File>,
     dirs: HashMap<String, Option<Vec<File>>>,
     next: u64,
@@ -916,6 +920,9 @@ impl russh_sftp::server::Handler for SftpFs {
             return Err(StatusCode::OpUnsupported);
         }
         FSYNCS.fetch_add(1, Ordering::SeqCst);
+        if self.reject_fsync {
+            return Err(StatusCode::Failure);
+        }
         Ok(russh_sftp::protocol::Packet::Status(ok(id)))
     }
 
@@ -1098,6 +1105,36 @@ impl russh_sftp::server::Handler for SftpFs {
     async fn remove(&mut self, id: u32, filename: SftpString) -> Result<Status, Self::Error> {
         fs::remove_file(self.path(&filename)?).map_err(io)?;
         Ok(ok(id))
+    }
+
+    /// Like OpenSSH's SFTPv3 symlink: the first string is the target, the second the new link path.
+    async fn symlink(
+        &mut self,
+        id: u32,
+        target: SftpString,
+        link: SftpString,
+    ) -> Result<Status, Self::Error> {
+        let path = self.path(&link)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let target = std::ffi::OsStr::from_bytes(target.as_bytes());
+            std::os::unix::fs::symlink(target, path).map_err(io)?;
+            Ok(ok(id))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (target, path);
+            Err(StatusCode::OpUnsupported)
+        }
+    }
+
+    async fn readlink(&mut self, id: u32, path: SftpString) -> Result<Name, Self::Error> {
+        let target = fs::read_link(self.path(&path)?).map_err(io)?;
+        Ok(Name {
+            id,
+            files: vec![File::dummy(target.to_string_lossy().into_owned())],
+        })
     }
 
     async fn rename(

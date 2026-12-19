@@ -607,6 +607,7 @@
   }
 
   function filterKey(e: KeyboardEvent & { currentTarget: HTMLInputElement }): void {
+    if (e.isComposing) return;
     if (e.key === "ArrowDown") {
       const first = nav?.querySelector<HTMLElement>("[data-header], [data-row], [data-inactive-project], [data-window-project]");
       if (first) {

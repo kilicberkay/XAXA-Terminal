@@ -1965,7 +1965,7 @@
         loadBalanceInfo: tab.rdpReq.loadBalanceInfo,
       });
       const filename = `${safeFilenameBase()}.rdp`;
-      const path = await pickSavePath(filename, "RDP Profile", ["rdp"]);
+      const path = await pickSavePath(filename, t("desktop.rdpProfileFilter"), ["rdp"]);
       if (path === null) return;
       if (typeof path === "string" && path.length > 0) {
         const bytes = new TextEncoder().encode(content);
@@ -2999,7 +2999,7 @@
             min={640}
             max={3840}
             step={2}
-            aria-label="{t('desktop.resolutionCustom')} W"
+            aria-label={`${t("desktop.resolutionCustom")} ${t("desktop.width")}`}
             class="field field-sm w-16 font-mono text-xs"
             bind:value={customW}
           />
@@ -3009,7 +3009,7 @@
             min={480}
             max={2160}
             step={2}
-            aria-label="{t('desktop.resolutionCustom')} H"
+            aria-label={`${t("desktop.resolutionCustom")} ${t("desktop.height")}`}
             class="field field-sm w-16 font-mono text-xs"
             bind:value={customH}
           />

@@ -638,16 +638,22 @@ fn with_homebrew_dirs(path: &std::ffi::OsStr) -> std::ffi::OsString {
     std::env::join_paths(dirs).unwrap_or_else(|_| path.into())
 }
 
+/// Returns free glibc heap pages to the OS after a session's buffers are freed. FreeRDP/FFmpeg and
+/// frame buffers leave pages in arenas, and glibc keeps them mapped until trimmed. Called on
+/// session close instead of tuning the global mmap threshold, so hot transfer buffers stay cheap.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub(crate) fn trim_heap() {
+    // SAFETY: malloc_trim is thread-safe and only releases unused heap pages.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+pub(crate) fn trim_heap() {}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // glibc raises its mmap threshold after a large block is freed, so multi-MB RDP frames then come from
-    // per-thread arenas that keep the memory after the session closes (+~90 MiB per session). A fixed threshold
-    // keeps blocks over 128 KiB on mmap, which returns them to the OS on free.
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: first statement of the program, before any other thread or allocation-heavy work.
-    unsafe {
-        libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
-    }
     #[cfg(target_os = "macos")]
     if let Some(path) = std::env::var_os("PATH").filter(|p| !p.is_empty()) {
         // SAFETY: first statement of the program, no other thread exists yet.
@@ -1346,6 +1352,38 @@ mod tests {
             cfg!(target_os = "linux")
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    #[ignore = "measures /proc/self/status RssAnon; run alone with --ignored --test-threads=1"]
+    fn trim_heap_returns_freed_arena_pages() {
+        fn rss_anon_kb() -> u64 {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix("RssAnon:"))
+                .and_then(|value| value.trim().trim_end_matches("kB").trim().parse().ok())
+                .unwrap()
+        }
+        // Interleave live pins with 64 KiB holes: freeing the holes leaves them in the heap
+        // (not at the top), so only an explicit trim returns the pages to the OS.
+        let mut live = Vec::with_capacity(512);
+        let mut holes = Vec::with_capacity(512);
+        for i in 0..512 {
+            live.push(vec![1u8; 1024]);
+            holes.push(vec![(i % 251) as u8; 64 * 1024]);
+        }
+        drop(holes);
+        let before = rss_anon_kb();
+        crate::trim_heap();
+        let after = rss_anon_kb();
+        assert!(
+            before.saturating_sub(after) >= 8 * 1024,
+            "trim_heap released {} KiB of RssAnon",
+            before.saturating_sub(after)
+        );
+        std::hint::black_box(live);
     }
 
     #[test]

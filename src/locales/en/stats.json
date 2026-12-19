@@ -1,5 +1,5 @@
 {
-  "stats.localShells": "Local shells in this tab · share of total CPU and combined RSS, excluding child processes",
+  "stats.localShells": "Local terminals in this window · share of total CPU and combined memory across their process trees, including child and WSL processes",
   "stats.sshResponse": "SSH stats request time",
   "stats.group": "Server status",
   "stats.hostTitle": "{hostname} · {cores} cores",

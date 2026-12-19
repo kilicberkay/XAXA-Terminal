@@ -8,7 +8,10 @@ afterEach(() => localStorage.clear());
 const text = (n: number, edit: Record<number, string> = {}) =>
   Array.from({ length: n }, (_, i) => (edit[i] ?? `line ${i + 1}`) + "\n").join("");
 
+/** Split layout tests set the legacy preference explicitly; the new-install default is asserted separately. */
 function setup(before: string, after: string) {
+  localStorage.setItem("xaxa.diffMode", "split");
+  localStorage.setItem("xaxa.diffWrap", "0");
   return render(DiffView, { before, after, beforeLabel: "Server version", afterLabel: "Local draft" });
 }
 
@@ -155,7 +158,16 @@ describe("DiffView", () => {
     expect(pres.every((p) => p.tabIndex === 0)).toBe(true);
   });
 
-  it("switches to Unified view with grouped removed/added lines, dual line numbers, line selection, and localStorage persistence", async () => {
+  it("defaults to Unified view with wrapping enabled, keeping a saved Split/no-wrap preference", () => {
+    render(DiffView, { before: "a\nold long line\nb\n", after: "a\nnew long line\nb\n", beforeLabel: "Server version", afterLabel: "Local draft" });
+    expect(screen.getByRole("button", { name: "Unified" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Split" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: "Wrap" }).getAttribute("aria-pressed")).toBe("true");
+    const region = screen.getByRole("region", { name: "Server version → Local draft" });
+    expect(region.querySelector(".whitespace-pre-wrap")).not.toBeNull();
+  });
+
+  it("Unified view groups removed/added lines with dual line numbers, line selection, and localStorage persistence", async () => {
     const onSelectLine = vi.fn();
     render(DiffView, {
       before: "keep\nold1\nold2\nend\n",
@@ -164,7 +176,12 @@ describe("DiffView", () => {
       afterLabel: "Working tree",
       onSelectLine,
     });
+    const splitBtn = screen.getByRole("button", { name: "Split" });
     const unifiedBtn = screen.getByRole("button", { name: "Unified" });
+    expect(unifiedBtn.getAttribute("aria-pressed")).toBe("true");
+    await fireEvent.click(splitBtn);
+    expect(splitBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem("xaxa.diffMode")).toBe("split");
     await fireEvent.click(unifiedBtn);
     expect(unifiedBtn.getAttribute("aria-pressed")).toBe("true");
     expect(localStorage.getItem("xaxa.diffMode")).toBe("unified");

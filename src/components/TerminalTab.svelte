@@ -496,6 +496,7 @@
               type="button"
               class="btn btn-ghost btn-sm text-muted hover:text-fg"
               aria-haspopup="menu"
+              aria-expanded={logMenu?.kind === "launch"}
               title={t("terminal.openInPane")}
               onclick={(e) => openLauncher(e.currentTarget)}
             >

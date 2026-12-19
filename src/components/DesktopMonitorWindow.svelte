@@ -633,7 +633,7 @@
     <button
       bind:this={closeButton}
       type="button"
-      class="ml-1 inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-white/25"
+      class="ms-1 inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-white/25"
       aria-label={t("common.close")}
       title={t("common.close")}
       onclick={closeMonitor}

@@ -577,6 +577,7 @@
             aria-describedby="{uid}-moba-hint"
             bind:value={mobaMasterPassword}
             onkeydown={(e) => {
+              if (e.isComposing) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 void load();

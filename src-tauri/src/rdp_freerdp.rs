@@ -1052,18 +1052,47 @@ impl Drop for FreeRdpHandle {
         unsafe {
             xaxa_freerdp_request_stop(sess.raw());
         }
-        let _ = std::thread::Builder::new()
+        let cleanup = Arc::new(StdMutex::new(Some((sess, cb_raw, thread))));
+        let task_cleanup = cleanup.clone();
+        if let Err(e) = std::thread::Builder::new()
             .name("xaxa-rdp-cleanup".into())
             .spawn(move || {
+                let Some((sess, cb_raw, thread)) = task_cleanup
+                    .lock()
+                    .unwrap_or_else(|x| x.into_inner())
+                    .take()
+                else {
+                    return;
+                };
                 if let Some(th) = thread {
                     let _ = th.join();
                 }
-                unsafe {
-                    xaxa_freerdp_free(sess.raw());
-                    drop(Arc::from_raw(cb_raw.raw()));
+                release_session(sess, Some(cb_raw));
+            })
+        {
+            // Thread creation failed (limit): clean up here rather than leaking the session and callback state.
+            if let Some((sess, cb_raw, thread)) =
+                cleanup.lock().unwrap_or_else(|x| x.into_inner()).take()
+            {
+                if let Some(th) = thread {
+                    let _ = th.join();
                 }
-            });
+                release_session(sess, Some(cb_raw));
+            }
+            eprintln!("xaxa-rdp-cleanup thread failed: {e}");
+        }
     }
+}
+
+/// Frees the FreeRDP context and callback state, then returns their freed heap pages to the OS.
+fn release_session(sess: SendSessionPtr, cb_raw: Option<SendCbPtr>) {
+    unsafe {
+        xaxa_freerdp_free(sess.raw());
+        if let Some(cb) = cb_raw {
+            drop(Arc::from_raw(cb.raw()));
+        }
+    }
+    crate::trim_heap();
 }
 
 fn lock_session(
@@ -1399,10 +1428,7 @@ pub(crate) async fn connect_embedded(
         if status == XAXA_RDP_OK && in_time {
             Ok(Ok((SendSessionPtr(sess), cb_raw, out.width, out.height)))
         } else {
-            unsafe {
-                xaxa_freerdp_free(sess);
-                drop(Arc::from_raw(cb_raw.raw()));
-            }
+            release_session(SendSessionPtr(sess), Some(cb_raw));
             Ok(Err(out))
         }
     });
@@ -1497,9 +1523,8 @@ pub(crate) async fn connect_embedded(
         Err(e) => {
             unsafe {
                 xaxa_freerdp_request_stop(sess_ptr.raw());
-                xaxa_freerdp_free(sess_ptr.raw());
-                drop(Arc::from_raw(cb_raw.raw()));
             }
+            release_session(sess_ptr, Some(cb_raw));
             cleanup_jump(jump_proxy_task, owned_ssh_conn_id, app.clone()).await;
             return Err(e.to_string());
         }
@@ -1948,7 +1973,7 @@ mod tests {
             xaxa_freerdp_request_snapshot(sess);
             xaxa_freerdp_release_all(sess);
             xaxa_freerdp_request_stop(sess);
-            xaxa_freerdp_free(sess);
+            release_session(SendSessionPtr(sess), None);
         }
     }
 

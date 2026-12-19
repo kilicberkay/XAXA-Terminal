@@ -1,15 +1,25 @@
 //! Real servers of the protocol lab (src-tauri/tests/docker/lab.sh): FTP, FTPES and implicit FTPS (ProFTPD with a
 //! self-signed certificate), Telnet (busybox telnetd), a serial port (socat pty pair), a second OpenSSH as
 //! ProxyJump host and X11 forwarding through OpenSSH. Each test returns early when its variable is not set:
-//! XAXA_E2E_FTP (plain + FTPES), XAXA_E2E_FTPS, XAXA_E2E_TELNET, XAXA_E2E_SERIAL + XAXA_E2E_SERIAL_PEER,
-//! XAXA_E2E_JUMP (with XAXA_E2E_SSH). `lab.sh env` prints them all.
+//! XAXA_E2E_FTP (plain + FTPES), XAXA_E2E_FTPS, XAXA_E2E_FTPS_DATA + XAXA_E2E_FTPS_BAD_DATA,
+//! XAXA_E2E_TELNET, XAXA_E2E_SERIAL + XAXA_E2E_SERIAL_PEER, XAXA_E2E_JUMP (with XAXA_E2E_SSH).
+//! `lab.sh env` prints them all.
 
 use super::*;
 use crate::profiles::Protocol;
 use crate::{serial, telnet};
 
+fn require_lab() -> bool {
+    std::env::var("XAXA_E2E_REQUIRE").is_ok_and(|v| v == "1")
+}
+
 fn lab_addr(var: &str) -> Option<(String, u16)> {
-    let v = std::env::var(var).ok()?;
+    let Some(v) = std::env::var(var).ok() else {
+        if require_lab() {
+            panic!("{var} is required when XAXA_E2E_REQUIRE=1");
+        }
+        return None;
+    };
     let (host, port) = v.rsplit_once(':').expect("host:port");
     Some((host.into(), port.parse().expect("port")))
 }
@@ -212,11 +222,13 @@ async fn lab_telnet_login_and_command() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
 async fn lab_serial_write_and_read() {
-    let (Ok(port), Ok(peer)) = (
+    let (port, peer) = match (
         std::env::var("XAXA_E2E_SERIAL"),
         std::env::var("XAXA_E2E_SERIAL_PEER"),
-    ) else {
-        return;
+    ) {
+        (Ok(port), Ok(peer)) => (port, peer),
+        _ if require_lab() => panic!("XAXA_E2E_SERIAL/XAXA_E2E_SERIAL_PEER are required"),
+        _ => return,
     };
     let (channel, out) = collected();
     let id = serial::serial_open(
@@ -667,5 +679,170 @@ async fn lab_ftp_edge_case_files() {
         .await
         .unwrap_or_else(|_| panic!("{case}: folder download with a symlink loop hangs"));
         assert_tree_download(case, &tree, res);
+        ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+    }
+}
+
+async fn ftp_open_as(
+    host: &str,
+    port: u16,
+    protocol: Protocol,
+    username: &str,
+    password: &str,
+) -> CmdResult<String> {
+    let request = serde_json::from_value(json!({
+        "host": host, "port": port, "protocol": protocol, "username": username,
+        "secret": password, "saveSecret": false,
+    }))
+    .unwrap();
+    ftp::ftp_connect(app().clone(), app().state(), request).await
+}
+
+fn cert_untrusted_prompt(err: &str, case: &str) -> serde_json::Value {
+    let json = err
+        .strip_prefix("err.ftp.certUntrusted|")
+        .unwrap_or_else(|| panic!("{case}: not a certificate prompt: {err}"));
+    serde_json::from_str(json).unwrap()
+}
+
+/// D5: real FTPS data-connection certificate verification against pyftpdlib lab servers.
+/// The good server uses one certificate for control and data; the bad-data server presents a
+/// different certificate on data connections only. An unpinned or changed pin is refused, the
+/// pinned control certificate works, wrong credentials fail, and the bad data certificate is
+/// refused even while the control certificate is pinned.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e: needs a display (DISPLAY); cargo test --lib e2e -- --ignored"]
+async fn lab_ftps_data_connection_certificate() {
+    let good = lab_addr("XAXA_E2E_FTPS_DATA");
+    let bad = lab_addr("XAXA_E2E_FTPS_BAD_DATA");
+    if good.is_none() && bad.is_none() {
+        return;
+    }
+    let user = std::env::var("XAXA_E2E_FTPS_USER").unwrap_or_else(|_| USER.into());
+    let password = std::env::var("XAXA_E2E_FTPS_PASSWORD").unwrap_or_else(|_| PASSWORD.into());
+
+    if let Some((host, port)) = good {
+        let case = "ftps good";
+        // Unpinned: refused with the prompt details.
+        let err = ftp_open_as(&host, port, Protocol::Ftpes, &user, &password)
+            .await
+            .unwrap_err();
+        let prompt = cert_untrusted_prompt(&err, case);
+        assert_eq!(prompt["previous"], "", "{case}: {prompt}");
+        let fingerprint = prompt["fingerprint"].as_str().unwrap().to_string();
+        // A different pin is reported as a changed certificate.
+        let other = ["00"; 32].join(":");
+        ftp::ftp_trust_cert(host.clone(), port, other.clone())
+            .await
+            .unwrap();
+        let err = ftp_open_as(&host, port, Protocol::Ftpes, &user, &password)
+            .await
+            .unwrap_err();
+        let changed = cert_untrusted_prompt(&err, case);
+        assert_eq!(changed["previous"], other.as_str(), "{case}: {changed}");
+        assert_eq!(changed["fingerprint"], fingerprint.as_str(), "{case}");
+        // Pin the real control certificate; wrong password still fails.
+        ftp::ftp_trust_cert(host.clone(), port, fingerprint)
+            .await
+            .unwrap();
+        let wrong = ftp_open_as(&host, port, Protocol::Ftpes, &user, "wrong-password").await;
+        assert!(
+            wrong.as_ref().is_err_and(|e| {
+                e.starts_with("err.ftp.auth") || e.starts_with("err.ftp.notLoggedIn")
+            }),
+            "{case}: wrong password: {wrong:?}"
+        );
+        // Pinned certificate: full file operations over FTPES data connections work.
+        let conn = ftp_open_as(&host, port, Protocol::Ftpes, &user, &password)
+            .await
+            .unwrap();
+        let home = ftp::ftp_home(app().state(), conn.clone()).await.unwrap();
+        let dir = format!(
+            "{}/xaxa-e2e-{}",
+            home.trim_end_matches('/'),
+            uuid::Uuid::new_v4().simple()
+        );
+        ftp::ftp_mkdir(app().state(), conn.clone(), dir.clone())
+            .await
+            .unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let src = local.path().join("cert-data.bin");
+        let data: Vec<u8> = (0..200_000u32).map(|i| (i * 13 % 251) as u8).collect();
+        std::fs::write(&src, &data).unwrap();
+        let remote = format!("{dir}/a.bin");
+        ftp::ftp_upload(
+            app().clone(),
+            app().state(),
+            conn.clone(),
+            src.to_string_lossy().into_owned(),
+            remote.clone(),
+            "ftps-cert-up".into(),
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            ftp_entries(&conn, &dir).await,
+            [("a.bin".to_string(), data.len() as u64)]
+        );
+        let dest = local.path().join("down.bin");
+        ftp::ftp_download(
+            app().clone(),
+            app().state(),
+            conn.clone(),
+            remote.clone(),
+            dest.to_string_lossy().into_owned(),
+            "ftps-cert-down".into(),
+            false,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            std::fs::read(&dest).unwrap(),
+            data,
+            "{case}: download content"
+        );
+        ftp::ftp_remove(app().state(), conn.clone(), remote, false)
+            .await
+            .unwrap();
+        ftp::ftp_remove(app().state(), conn.clone(), dir, false)
+            .await
+            .unwrap();
+        ftp::ftp_disconnect(app().state(), conn).await.unwrap();
+    }
+
+    if let Some((host, port)) = bad {
+        let case = "ftps bad data cert";
+        // Control certificate is untrusted until pinned; pinning it lets the control login succeed.
+        let err = ftp_open_as(&host, port, Protocol::Ftpes, &user, &password)
+            .await
+            .unwrap_err();
+        let prompt = cert_untrusted_prompt(&err, case);
+        let control_fp = prompt["fingerprint"].as_str().unwrap().to_string();
+        ftp::ftp_trust_cert(host.clone(), port, control_fp)
+            .await
+            .unwrap();
+        let conn = ftp_open_as(&host, port, Protocol::Ftpes, &user, &password)
+            .await
+            .unwrap_or_else(|e| panic!("{case}: control connection must work once pinned: {e}"));
+        assert_eq!(
+            ftp::ftp_home(app().state(), conn.clone()).await.unwrap(),
+            "/",
+            "{case}: control TLS + login work"
+        );
+        // The data connection uses a different self-signed cert: it must be refused.
+        let res =
+            tokio::time::timeout(WAIT, ftp::ftp_list(app().state(), conn.clone(), "/".into()))
+                .await
+                .expect("bad data certificate must not hang");
+        let err = res.expect_err("a different data-connection certificate must be refused");
+        assert!(
+            err.contains("invalid peer certificate") || err.contains("UnknownIssuer"),
+            "{case}: unexpected data-connection error: {err}"
+        );
+        ftp::ftp_disconnect(app().state(), conn).await.unwrap();
     }
 }

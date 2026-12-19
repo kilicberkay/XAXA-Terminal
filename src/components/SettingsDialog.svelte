@@ -274,7 +274,7 @@
 
   /** Enter in the search field moves focus to the highlighted setting */
   function focusHit(e: KeyboardEvent): void {
-    if (e.key !== "Enter") return;
+    if (e.isComposing || e.key !== "Enter") return;
     const row = panel?.querySelector<HTMLElement>(".search-hit");
     if (!row) return;
     e.preventDefault();
@@ -474,6 +474,12 @@
 
   function recordKey(e: KeyboardEvent, id: ShortcutId): void {
     if (recording !== id) return;
+    if (e.isComposing) {
+      // Keep IME composition keys from activating the recorder or closing the dialog
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     if (e.key === "Tab" && !e.ctrlKey && !e.metaKey) return; // Tab moves focus and ends recording (blur)
     e.preventDefault();
     e.stopPropagation(); // Esc must not close the settings dialog

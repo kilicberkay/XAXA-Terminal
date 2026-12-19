@@ -1,0 +1,208 @@
+name: Nightly memory soak
+
+# Long-running memory/stability soak (benchmarks/resources/soak.mjs): local large output, SSH large output,
+# SFTP large transfer, VNC and RDP open/close cycles against the protocol lab. Runs nightly and on demand.
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      cycles:
+        description: "Open/close rounds per scenario"
+        type: string
+        default: "10"
+      scenarios:
+        description: "Comma list: local,ssh,sftp,vnc,rdp"
+        type: string
+        default: "local,ssh,sftp,vnc,rdp"
+      max_growth_mb:
+        description: "Max last-vs-first closed total USS growth in MiB (empty = script default)"
+        type: string
+        default: ""
+      max_retention_mb:
+        description: "Max closed total USS above baseline in MiB (empty = script default)"
+        type: string
+        default: ""
+      max_global_retention_mb:
+        description: "Max final closed total USS above the initial baseline across all scenarios in MiB (empty = default)"
+        type: string
+        default: ""
+      heavy:
+        description: "Also run the heavy ignored Rust protocol-lab e2e suite"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-soak-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  soak:
+    name: memory soak (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential lld pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev \
+            libayatana-appindicator3-dev librsvg2-dev webkit2gtk-driver xvfb xauth \
+            dbus dbus-daemon dbus-bin dbus-x11 socat freerdp3-dev libavcodec-dev
+          echo 'RUSTFLAGS=-C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          key: nightly-soak
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/tauri-driver
+          key: tauri-driver-${{ runner.os }}-v1
+
+      - name: tauri-driver
+        run: command -v tauri-driver >/dev/null || cargo install tauri-driver --locked
+
+      - run: npm ci
+
+      # Debug build, no bundle: binary at src-tauri/target/debug/xaxa-terminal. build.rs also builds the
+      # FreeRDP 3 bridge into OUT_DIR when freerdp3-dev is installed; the explicit build below pins a stable path.
+      - name: Build the app
+        run: npm run tauri build -- --debug --no-bundle
+
+      - name: Build FreeRDP 3 bridge
+        run: |
+          sh src-tauri/c/build-bridge.sh src-tauri/target/debug/libxaxa_freerdp.so
+          readelf -d src-tauri/target/debug/libxaxa_freerdp.so | grep NEEDED
+
+      - name: Start protocol lab
+        env:
+          XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
+        run: |
+          src-tauri/tests/docker/lab.sh up >/dev/null
+          src-tauri/tests/docker/lab.sh env | grep -v '^#' | sed 's/^export //' >> "$GITHUB_ENV"
+
+      - name: Memory soak
+        timeout-minutes: 55
+        env:
+          XAXA_FREERDP_BRIDGE: ${{ github.workspace }}/src-tauri/target/debug/libxaxa_freerdp.so
+          XAXA_REQUIRE_FREERDP3: "1"
+          # The step below already provides the isolated D-Bus session and Xvfb; tell soak.mjs not to nest them.
+          XAXA_SOAK_DBUS: "1"
+          XAXA_SOAK_XVFB: "1"
+          INPUT_CYCLES: ${{ inputs.cycles }}
+          INPUT_SCENARIOS: ${{ inputs.scenarios }}
+          INPUT_GROWTH: ${{ inputs.max_growth_mb }}
+          INPUT_RETENTION: ${{ inputs.max_retention_mb }}
+          INPUT_GLOBAL_RETENTION: ${{ inputs.max_global_retention_mb }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/soak"
+          args=(
+            --app src-tauri/target/debug/xaxa-terminal
+            --out "$RUNNER_TEMP/soak/soak-report.json"
+            --cycles "${INPUT_CYCLES:-10}"
+            --scenarios "${INPUT_SCENARIOS:-local,ssh,sftp,vnc,rdp}"
+            --require-all
+          )
+          if [ -n "$INPUT_GROWTH" ]; then args+=(--max-growth-mb "$INPUT_GROWTH"); fi
+          if [ -n "$INPUT_RETENTION" ]; then args+=(--max-retention-mb "$INPUT_RETENTION"); fi
+          if [ -n "$INPUT_GLOBAL_RETENTION" ]; then args+=(--max-global-retention-mb "$INPUT_GLOBAL_RETENTION"); fi
+          dbus-run-session -- xvfb-run -a --server-args="-screen 0 1920x1080x24 -noreset" \
+            node benchmarks/resources/soak.mjs "${args[@]}"
+
+      - name: Upload soak report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-soak-report
+          path: ${{ runner.temp }}/soak/
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Print summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/soak/soak-report.json" ]; then
+            node benchmarks/resources/soak-summary.mjs "$RUNNER_TEMP/soak/soak-report.json"
+          fi
+
+      - name: Lab logs
+        if: failure() || cancelled()
+        env:
+          XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
+        run: docker compose -f src-tauri/tests/docker/compose.yml logs --tail=200 || true
+
+      - name: Stop protocol lab
+        if: always()
+        env:
+          XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
+        run: src-tauri/tests/docker/lab.sh down
+
+  durability:
+    name: heavy durability e2e (optional)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.heavy }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      XAXA_REQUIRE_FREERDP3: "1"
+      XAXA_E2E_S3_STRESS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential lld pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev \
+            libayatana-appindicator3-dev librsvg2-dev xvfb xauth socat \
+            freerdp3-dev libavcodec-dev
+          echo 'RUSTFLAGS=-C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          key: nightly-heavy
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # tauri::generate_context! needs at least one file in dist/; the UI is not needed for the Rust e2e suite.
+      - name: Empty dist stub
+        run: mkdir -p dist && echo '<!doctype html>' > dist/index.html
+
+      - name: Start protocol lab
+        env:
+          XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
+        run: |
+          src-tauri/tests/docker/lab.sh up >/dev/null
+          src-tauri/tests/docker/lab.sh env | grep -v '^#' | sed 's/^export //' >> "$GITHUB_ENV"
+
+      # All ignored Rust e2e tests (lab protocols + in-process stress), in parallel shards, under 24.04/FreeRDP 3.
+      - name: Ignored Rust e2e suite
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24 -noreset" src-tauri/tests/docker/lab.sh e2e
+
+      - name: Lab logs
+        if: failure() || cancelled()
+        env:
+          XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
+        run: docker compose -f src-tauri/tests/docker/compose.yml logs --tail=200 || true
+
+      - name: Stop protocol lab
+        if: always()
+        env:
+          XAXA_LAB_DIR: ${{ runner.temp }}/xaxa-lab
+        run: src-tauri/tests/docker/lab.sh down

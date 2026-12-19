@@ -17,6 +17,7 @@ mod faults;
 mod files;
 mod lab;
 mod ports;
+mod protocols;
 mod server;
 
 use std::net::SocketAddr;
@@ -33,7 +34,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use super::*;
-use crate::{external_edit, forward, ftp, profiles, secrets, sftp, stats, term};
+use crate::{
+    external_edit, forward, ftp, profiles, rdp, s3, secrets, sftp, stats, term, vnc, webdav,
+};
 use server::{CODE_PROMPT, OTP, Opts, TestServer};
 
 const USER: &str = "xaxa";
@@ -86,6 +89,10 @@ fn app() -> &'static AppHandle {
                 .manage(SshState::default())
                 .manage(sftp::SftpState::default())
                 .manage(ftp::FtpState::default())
+                .manage(s3::S3Manager::default())
+                .manage(webdav::WebDavManager::default())
+                .manage(vnc::VncManager::default())
+                .manage(rdp::RdpManager::default())
                 .manage(forward::ForwardState::default())
                 .manage(stats::StatsState::default())
                 .manage(external_edit::EditState::default())

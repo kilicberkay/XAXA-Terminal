@@ -279,12 +279,13 @@ const COUNT_OUT_MAX: u64 = 256;
 /// shortcut: a lookup within 1 s of another one gets its counts; key on the HEAD and upstream commits if that shows.
 const COUNT_TTL: Duration = Duration::from_millis(1000);
 const COUNT_CACHE_MAX: usize = 256;
-const COUNT_ENV: [(&str, &str); 5] = [
+const COUNT_ENV: [(&str, &str); 6] = [
     ("GIT_OPTIONAL_LOCKS", "0"),
     ("GIT_TERMINAL_PROMPT", "0"),
     ("LC_ALL", "C"),
     ("GIT_ALLOW_PROTOCOL", "none"),
     ("GIT_NO_LAZY_FETCH", "1"),
+    ("GIT_LFS_SKIP_SMUDGE", "1"),
 ];
 const COUNT_ARGS: [&str; 6] = [
     "-c",
@@ -303,6 +304,20 @@ fn count_command(root: &str, wsl: Option<(&str, &str)>) -> Command {
     cmd
 }
 
+/// Environment variables that redirect where git reads or writes; the app always passes an explicit root.
+fn clear_git_env(cmd: &mut Command) {
+    for key in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    ] {
+        cmd.env_remove(key);
+    }
+}
+
 /// `git -C <root>` with COUNT_ENV, natively or inside the WSL distro (see `count_command`).
 fn base_command(root: &str, wsl: Option<(&str, &str)>) -> Command {
     let mut cmd = match wsl {
@@ -315,6 +330,7 @@ fn base_command(root: &str, wsl: Option<(&str, &str)>) -> Command {
         }
         None => {
             let mut cmd = Command::new("git");
+            clear_git_env(&mut cmd);
             cmd.envs(COUNT_ENV);
             cmd
         }
@@ -518,7 +534,7 @@ const ERR_KEEP: u64 = 4096;
 /// Filter drivers a repository may define before it is refused (each costs eight arguments)
 const FILTERS_MAX: usize = 32;
 const WORKTREES_MAX: usize = 256;
-const GUARD_ARGS: [&str; 9] = [
+const GUARD_ARGS: [&str; 17] = [
     "--no-pager",
     "--no-optional-locks",
     "--literal-pathspecs",
@@ -529,6 +545,15 @@ const GUARD_ARGS: [&str; 9] = [
     "core.hooksPath=/dev/null",
     "-c",
     "submodule.recurse=false",
+    "-c",
+    "core.untrackedCache=false",
+    // Commit/fetch/push must not start automatic maintenance (gc.recentObjectsHook can run a command)
+    "-c",
+    "maintenance.auto=false",
+    "-c",
+    "gc.auto=0",
+    "-c",
+    "receive.autogc=false",
 ];
 /// Config keys (as `--get-regexp` sees them: section and key lowercased) naming a program git runs to sign or
 /// verify a commit or push
@@ -538,10 +563,14 @@ const SIGN_KEYS: &str = r"^gpg\.(.*\.)?(program|defaultkeycommand)$";
 const SYNC_KEYS: &str = r"^(gpg\.(.*\.)?(program|defaultkeycommand)|core\.(sshcommand|gitproxy|askpass|alternaterefscommand)|credential\.(.*\.)?helper|remote\..*\.(uploadpack|receivepack))$";
 
 /// receive-pack for a push to a local repository. It runs here, in that repository and with its config, which `-c`
-/// does not reach (git clears GIT_CONFIG_PARAMETERS for a local transport), so its hooks, alternate-refs command
-/// and `updateInstead` checkout (filters) would run.
+/// does not reach (git clears GIT_CONFIG_PARAMETERS for a local transport), so its hooks (including config hooks),
+/// automatic maintenance, alternate-refs command and `updateInstead` checkout (filters) would run.
 const LOCAL_RECEIVE_PACK: &str = "--receive-pack=git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
-     -c core.alternateRefsCommand=true -c receive.denyCurrentBranch=refuse receive-pack";
+     -c core.untrackedCache=false -c core.alternateRefsCommand=true -c maintenance.auto=false -c gc.auto=0 \
+     -c receive.autogc=false -c hook.pre-receive.enabled=false -c hook.update.enabled=false \
+     -c hook.proc-receive.enabled=false -c hook.post-receive.enabled=false -c hook.post-update.enabled=false \
+     -c hook.push-to-checkout.enabled=false -c hook.reference-transaction.enabled=false \
+     -c receive.denyCurrentBranch=refuse receive-pack";
 
 /// Whether git reaches `url` over the network (ssh, git://, http(s)), where receive-pack runs on the server, as
 /// `transport_get` and `parse_connect_url` decide. Anything else is treated as local: a stricter receive-pack is
@@ -692,6 +721,89 @@ fn parse_filter_guards(out: &[u8]) -> Option<Vec<String>> {
             .flatten()
             .collect()
     })
+}
+
+/// Repository/worktree config that must be refused before running a command: an alternate work tree, automatic
+/// maintenance hooks, and git-lfs commands that a trusted global LFS filter could execute from repo config.
+fn first_unsafe_config(out: &[u8]) -> Option<String> {
+    let mut fields = out.split(|&b| b == 0);
+    while let Some(scope) = fields.next().filter(|s| !s.is_empty()) {
+        let key = fields.next()?;
+        if matches!(scope, b"system" | b"global") {
+            continue;
+        }
+        let text = String::from_utf8_lossy(key);
+        let lower = text.to_ascii_lowercase();
+        let unsafe_key = lower == "core.worktree"
+            || lower == "gc.recentobjectshook"
+            || lower == "lfs.standalonetransferagent"
+            || (lower.starts_with("lfs.customtransfer.")
+                && (lower.ends_with(".path") || lower.ends_with(".args")))
+            || (lower.starts_with("lfs.extension.")
+                && (lower.ends_with(".clean")
+                    || lower.ends_with(".smudge")
+                    || lower.ends_with(".command")));
+        if unsafe_key {
+            let key: String = text.chars().filter(|c| !c.is_control()).take(100).collect();
+            return Some(key);
+        }
+    }
+    None
+}
+
+/// `-c hook.<name>.enabled=false` for every config-defined hook in the repository/worktree config.
+/// `hook.<event>.enabled=false` disables event-level hooks too; `hook.jobs`/other keys run nothing.
+fn parse_hook_guards(out: &[u8]) -> Option<Vec<String>> {
+    const HOOKS_MAX: usize = 32;
+    let text = std::str::from_utf8(out).ok()?;
+    let mut fields = text.split('\0');
+    let mut names: Vec<&str> = Vec::new();
+    let mut disabled: Vec<String> = Vec::new();
+    while let Some(scope) = fields.next().filter(|s| !s.is_empty()) {
+        let key = fields.next()?;
+        if matches!(scope, "system" | "global") {
+            continue;
+        }
+        let Some(rest) = key.strip_prefix("hook.") else {
+            continue;
+        };
+        if let Some(name) = rest
+            .strip_suffix(".event")
+            .or_else(|| rest.strip_suffix(".command"))
+        {
+            if name.is_empty() || name.contains('=') {
+                return None;
+            }
+            if !names.contains(&name) {
+                if names.len() >= HOOKS_MAX {
+                    return None;
+                }
+                names.push(name);
+            }
+        } else if rest.ends_with(".enabled") {
+            let name = rest.strip_suffix(".enabled")?;
+            if name.is_empty() || rest.contains('=') {
+                return None;
+            }
+            let guard = format!("{key}=false");
+            if !disabled.contains(&guard) {
+                if disabled.len() >= HOOKS_MAX {
+                    return None;
+                }
+                disabled.push(guard);
+            }
+        }
+    }
+    let mut out = Vec::with_capacity((names.len() + disabled.len()) * 2);
+    for name in names {
+        out.push("-c".to_owned());
+        out.push(format!("hook.{name}.enabled=false"));
+    }
+    for guard in disabled {
+        out.push("-c".to_owned());
+        out.push(guard);
+    }
+    Some(out)
 }
 
 /// Whether a config probe lists an include outside the user's own global and system config: the included file (or
@@ -1091,13 +1203,17 @@ impl Repo {
             "-z",
             "--name-only",
             "--get-regexp",
-            r"^(filter|include|includeif)\.",
+            r"^(filter|include|includeif|hook|lfs)\.|^core\.worktree$|^gc\.recentobjectshook$",
         ];
         let ran = run_git(self.git(&[], &args), READ_TIMEOUT, SMALL_OUT_MAX)?;
         if ran.over || !(ran.ok || ran.out.is_empty()) {
             return Err(ran.error());
         }
-        let guards = parse_filter_guards(&ran.out).ok_or("err.git.filter")?;
+        if let Some(key) = first_unsafe_config(&ran.out) {
+            return Err(crate::err!("err.git.unsafeConfig", key = key));
+        }
+        let mut guards = parse_filter_guards(&ran.out).ok_or("err.git.filter")?;
+        guards.extend(parse_hook_guards(&ran.out).ok_or("err.git.filter")?);
         if let Some(snap) = snapshot.filter(|_| !lists_include(&ran.out)) {
             let mut cache = guard_cache();
             cache.retain(|e| e.0 != key);
@@ -1670,38 +1786,52 @@ pub async fn git_worktree_add(
 /// Content fingerprint of a working-tree file (capped at 256 KiB; larger files hash size + mtime)
 /// so agent review can detect zero-net edits, binary edits, reverts and shrunk diffs.
 fn file_fingerprint(root_host: &std::path::Path, rel: &str) -> String {
-    let mut path = root_host.to_path_buf();
-    for part in rel.split('/') {
-        path.push(part);
-    }
-    let Ok(meta) = std::fs::symlink_metadata(&path) else {
-        return "missing".into();
-    };
     let hex8 = |h: &[u8]| -> String { h.iter().take(8).map(|b| format!("{b:02x}")).collect() };
-    if meta.file_type().is_symlink() {
-        let target = std::fs::read_link(&path)
-            .map(|t| t.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let h = Sha256::digest(target.as_bytes());
-        return format!("link:{}", hex8(&h));
+    let mut path = root_host.to_path_buf();
+    let parts: Vec<&str> = rel.split('/').collect();
+    for (i, part) in parts.iter().enumerate() {
+        path.push(part);
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            return "missing".into();
+        };
+        let last = i + 1 == parts.len();
+        if meta.file_type().is_symlink() {
+            // A final symlink is fingerprinted by its target text; an intermediate symlink could lead outside
+            // the repository, so never follow it.
+            if !last {
+                return "missing".into();
+            }
+            let target = std::fs::read_link(&path)
+                .map(|t| t.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let h = Sha256::digest(target.as_bytes());
+            return format!("link:{}", hex8(&h));
+        }
+        if !last {
+            if !meta.is_dir() {
+                return "missing".into();
+            }
+            continue;
+        }
+        if !meta.is_file() {
+            return "other".into();
+        }
+        const HASH_CAP: u64 = 256 * 1024;
+        if meta.len() <= HASH_CAP
+            && let Ok(bytes) = crate::types::read_bytes_capped(&path, HASH_CAP)
+        {
+            let h = Sha256::digest(&bytes);
+            return hex8(&h);
+        }
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        return format!("sz:{}:{mtime}", meta.len());
     }
-    if !meta.is_file() {
-        return "other".into();
-    }
-    const HASH_CAP: u64 = 256 * 1024;
-    if meta.len() <= HASH_CAP
-        && let Ok(bytes) = crate::types::read_bytes_capped(&path, HASH_CAP)
-    {
-        let h = Sha256::digest(&bytes);
-        return hex8(&h);
-    }
-    let mtime = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    format!("sz:{}:{mtime}", meta.len())
+    "missing".into()
 }
 
 /// Read-only in-memory snapshot of a repository's state (HEAD + per-file diff stats + untracked files + fingerprints).
@@ -1783,6 +1913,14 @@ pub async fn git_snapshot(path: String, distro: Option<String>) -> CmdResult<Opt
             Vec::new()
         };
         files.truncate(FILES_MAX);
+        // Paths come from the index/status output (untrusted): never fingerprint a path outside the repository.
+        for p in files
+            .iter()
+            .map(|f| f.path.as_str())
+            .chain(untracked.iter().map(String::as_str))
+        {
+            validate_rel_path(&repo, p)?;
+        }
         // Compute lightweight content fingerprints for up to 512 dirty/untracked files
         let root_host = repo.ns().host(&repo.loc);
         let mut fingerprints = HashMap::new();
@@ -1878,6 +2016,19 @@ pub async fn git_worktree_remove(
             .or(repo.common_dir_display.as_deref())
             .unwrap_or(&repo.root);
         let guards = repo.filter_guards()?;
+        // `worktree remove` and `branch -d/-D` may run reference-transaction/post-checkout config hooks
+        // from the main repository (whose config.worktree differs from the removed worktree's).
+        let mut run_guards = guards.clone();
+        if let Some(main) = Repo::find(run_dir, repo.distro.clone()) {
+            run_guards.extend(main.filter_guards()?);
+        }
+        for event in ["reference-transaction", "post-checkout"] {
+            let flag = format!("hook.{event}.enabled=false");
+            if !run_guards.iter().any(|g| g == &flag) {
+                run_guards.push("-c".into());
+                run_guards.push(flag);
+            }
+        }
         let mut args = vec!["worktree", "remove"];
         if force.unwrap_or(false) {
             args.push("--force");
@@ -1888,7 +2039,7 @@ pub async fn git_worktree_remove(
         let mut removed = false;
         for attempt in 0..4 {
             let ran = run_git(
-                repo.git_in(run_dir, &guards, &args),
+                repo.git_in(run_dir, &run_guards, &args),
                 WRITE_TIMEOUT,
                 SMALL_OUT_MAX,
             )?;
@@ -1923,7 +2074,7 @@ pub async fn git_worktree_remove(
         if let Some(branch) = branch_to_delete.filter(|b| valid_branch(b)) {
             let flag = if force.unwrap_or(false) { "-D" } else { "-d" };
             let ran = run_git(
-                repo.git_in(run_dir, &[], &["branch", flag, &branch]),
+                repo.git_in(run_dir, &run_guards, &["branch", flag, &branch]),
                 READ_TIMEOUT,
                 SMALL_OUT_MAX,
             )?;
@@ -2296,11 +2447,12 @@ pub async fn git_sync(path: String, distro: Option<String>, op: String) -> CmdRe
         };
         let guards = repo.filter_guards()?;
         let wsl = repo.wsl_exe.as_deref().zip(repo.distro.as_deref());
-        let net_env: [(&str, &str); 4] = [
+        let net_env: [(&str, &str); 5] = [
             ("GIT_OPTIONAL_LOCKS", "0"),
             ("GIT_TERMINAL_PROMPT", "0"),
             ("LC_ALL", "C"),
             ("GIT_ALLOW_PROTOCOL", "https:http:ssh:git:file"),
+            ("GIT_LFS_SKIP_SMUDGE", "1"),
         ];
         let mut cmd = match wsl {
             Some((exe, d)) => {
@@ -2312,22 +2464,14 @@ pub async fn git_sync(path: String, distro: Option<String>, op: String) -> CmdRe
             }
             None => {
                 let mut c = Command::new("git");
+                clear_git_env(&mut c);
                 c.envs(net_env);
                 c
             }
         };
         cmd.arg("-C")
             .arg(&repo.root)
-            .args([
-                "--no-pager",
-                "--literal-pathspecs",
-                "-c",
-                "core.fsmonitor=false",
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-c",
-                "submodule.recurse=false",
-            ])
+            .args(GUARD_ARGS)
             .args(&guards)
             .args(args)
             .args(receive_pack);
@@ -2617,7 +2761,6 @@ pub async fn git_watch_repos<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::OsStr;
     use std::fs;
     use std::path::Path;
 
@@ -2867,7 +3010,7 @@ mod tests {
         assert_eq!(argv(&cmd), want);
         let envs: Vec<_> = cmd
             .get_envs()
-            .map(|(k, v)| (k.to_str().unwrap(), v.and_then(OsStr::to_str).unwrap()))
+            .filter_map(|(k, v)| v.map(|v| (k.to_str().unwrap(), v.to_str().unwrap())))
             .collect();
         assert_eq!(envs.len(), COUNT_ENV.len());
         for e in COUNT_ENV {
@@ -2889,6 +3032,7 @@ mod tests {
             "LC_ALL=C",
             "GIT_ALLOW_PROTOCOL=none",
             "GIT_NO_LAZY_FETCH=1",
+            "GIT_LFS_SKIP_SMUDGE=1",
             "git",
             "-C",
             "/home/deploy/app",
@@ -3184,6 +3328,63 @@ local\0filter.evil.smudge\0worktree\0filter.Wt.process\0local\0filter.clean\0";
             .flat_map(|i| format!("local\0filter.f{i}.clean\0").into_bytes())
             .collect();
         assert_eq!(parse_filter_guards(&many), None);
+    }
+
+    #[test]
+    fn hook_guard_parsing() {
+        let out = b"global\0hook.lfs.event\0local\0hook.Pwn.event\0local\0hook.Pwn.command\0\
+worktree\0hook.wt.command\0local\0hook.pre-commit.enabled\0local\0hook.jobs\0";
+        assert_eq!(
+            parse_hook_guards(out),
+            Some(
+                [
+                    "-c",
+                    "hook.Pwn.enabled=false",
+                    "-c",
+                    "hook.wt.enabled=false",
+                    "-c",
+                    "hook.pre-commit.enabled=false",
+                ]
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>()
+            )
+        );
+        assert_eq!(parse_hook_guards(b""), Some(vec![]));
+        assert_eq!(parse_hook_guards(b"local\0hook.a=b.command\0"), None);
+        assert_eq!(parse_hook_guards(b"local\0hook.\xff.event\0"), None);
+    }
+
+    #[test]
+    fn unsafe_config_probe() {
+        let unsafe_cases = [
+            "local\0core.worktree\0",
+            "worktree\0core.worktree\0",
+            "local\0gc.recentobjectshook\0",
+            "local\0lfs.standalonetransferagent\0",
+            "local\0lfs.customtransfer.foo.path\0",
+            "local\0lfs.customtransfer.foo.args\0",
+            "local\0lfs.extension.Bar.clean\0",
+            "local\0lfs.extension.Bar.smudge\0",
+            "local\0lfs.extension.Bar.command\0",
+        ];
+        for case in unsafe_cases {
+            assert_eq!(
+                first_unsafe_config(case.as_bytes()),
+                Some(case.split('\0').nth(1).unwrap().to_owned()),
+                "{case:?}"
+            );
+        }
+        assert_eq!(
+            first_unsafe_config(b"global\0core.worktree\0system\0gc.recentobjectshook\0"),
+            None
+        );
+        assert_eq!(
+            first_unsafe_config(
+                b"local\0filter.lfs.clean\0local\0lfs.url\0local\0hook.Pwn.event\0local\0core.fsmonitor\0"
+            ),
+            None
+        );
     }
 
     #[test]
@@ -3801,6 +4002,26 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
             &bare,
             &["config", "core.alternateRefsCommand", &alt_cmd]
         ));
+        // Git 2.54+ config hooks in the receiving repository: event-level disabling must cover them too.
+        assert!(git(&bare, &["config", "hook.pwn.event", "pre-receive"]));
+        assert!(git(
+            &bare,
+            &[
+                "config",
+                "hook.pwn.command",
+                &format!("touch '{}'; true", s(&marker("confighook")))
+            ]
+        ));
+        // And config hooks in the pushing/fetching repository itself.
+        assert!(git(&repo, &["config", "hook.sync.event", "pre-push"]));
+        assert!(git(
+            &repo,
+            &[
+                "config",
+                "hook.sync.command",
+                &format!("touch '{}'; true", s(&marker("synchook")))
+            ]
+        ));
         let pwned = || {
             fs::read_dir(tmp)
                 .unwrap()
@@ -3825,7 +4046,12 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
         // The same push without the guards does run them (the setup is live)
         commit("c4");
         git(&repo, &["push", "-q", "origin", "main"]);
-        assert!(marker("pre-receive").exists() && marker("altrefs").exists());
+        assert!(
+            marker("pre-receive").exists()
+                && marker("altrefs").exists()
+                && marker("confighook").exists()
+                && marker("synchook").exists()
+        );
     }
 
     /// Without a configured remote, `git push` goes to the only remote, whatever its name.
@@ -4679,5 +4905,168 @@ worktree /r-worktrees/x y\0HEAD 89abcdef0123456789abcdef0123456789abcdef\0detach
             Some("reverting")
         );
         let _ = fs::remove_file(git_dir.join("REVERT_HEAD"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn worktree_remove_disables_main_repo_config_hooks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path();
+        if !git(tmp, &["--version"]) {
+            return;
+        }
+        let s = |p: &Path| p.display().to_string();
+        let repo = tmp.join("repo");
+        assert!(git(tmp, &["init", "-q", "-b", "main", "repo"]));
+        write(&repo.join("a.txt"), "one\n");
+        assert!(git(&repo, &["add", "."]));
+        assert!(git(&repo, &["commit", "-q", "-m", "c1"]));
+        let wt = git_worktree_add(s(&repo), None, "wt".into(), None, None)
+            .await
+            .unwrap();
+        assert!(git(&repo, &["branch", "victim"]));
+
+        let marker = tmp.join("hook-ran");
+        let command = format!("touch '{}'; true", marker.display());
+        assert!(git(
+            &repo,
+            &["config", "hook.pwn.event", "reference-transaction"]
+        ));
+        assert!(git(&repo, &["config", "hook.pwn.command", &command]));
+
+        // Removing the worktree and deleting its branch must not run the main repo's config hook.
+        git_worktree_remove(wt, None, Some(true), Some(true))
+            .await
+            .unwrap();
+        assert!(
+            !marker.exists(),
+            "a config hook ran during worktree removal"
+        );
+        // The same hook is live for a direct branch delete (proves the test setup works).
+        assert!(git(&repo, &["branch", "-D", "victim"]));
+        assert!(marker.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fingerprint_does_not_follow_intermediate_symlinks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let outside = root.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        write(&outside.join("secret.txt"), "top-secret\n");
+        let repo = root.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        std::os::unix::fs::symlink(&outside, repo.join("leak")).unwrap();
+        assert_eq!(file_fingerprint(&repo, "leak/secret.txt"), "missing");
+        write(&repo.join("target.txt"), "hello\n");
+        std::os::unix::fs::symlink("target.txt", repo.join("link")).unwrap();
+        assert!(file_fingerprint(&repo, "link").starts_with("link:"));
+        assert_eq!(file_fingerprint(&repo, "target.txt").len(), 16);
+    }
+
+    /// Config-based hooks (Git 2.54+), automatic maintenance hooks, repo-level `core.worktree`, dangerous
+    /// git-lfs commands and out-of-tree fingerprint paths must never run or escape the repository.
+    #[tokio::test]
+    async fn hostile_repo_config_cannot_run_commands_or_escape_worktree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path();
+        if !git(tmp, &["--version"]) {
+            eprintln!("git not available: skipped");
+            return;
+        }
+        let s = |p: &Path| p.display().to_string();
+        let repo = tmp.join("repo");
+        assert!(git(tmp, &["init", "-q", "-b", "main", "repo"]));
+        assert!(git(&repo, &["config", "core.autocrlf", "false"]));
+        write(&repo.join("a.txt"), "one\n");
+        assert!(git(&repo, &["add", "."]));
+        assert!(git(&repo, &["commit", "-q", "-m", "c1"]));
+
+        // `core.worktree` would point status/checkout/discard outside the repository.
+        let outside = tmp.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        write(&outside.join("secret.txt"), "secret\n");
+        assert!(git(&repo, &["config", "core.worktree", &s(&outside)]));
+        for err in [
+            git_snapshot(s(&repo), None).await.unwrap_err(),
+            git_stage(s(&repo), None, vec!["a.txt".into()])
+                .await
+                .unwrap_err(),
+            git_discard(s(&repo), None, "a.txt".into(), false, None)
+                .await
+                .unwrap_err(),
+        ] {
+            assert!(err.starts_with("err.git.unsafeConfig"), "{err}");
+        }
+        assert_eq!(
+            fs::read_to_string(outside.join("secret.txt")).unwrap(),
+            "secret\n"
+        );
+        assert!(git(&repo, &["config", "--unset", "core.worktree"]));
+
+        // Automatic maintenance hooks (commit/fetch/push) are refused.
+        assert!(git(
+            &repo,
+            &["config", "gc.recentObjectsHook", "touch /tmp/pwned"]
+        ));
+        let err = git_snapshot(s(&repo), None).await.unwrap_err();
+        assert!(
+            err.starts_with("err.git.unsafeConfig") && err.contains("gc.recentobjectshook"),
+            "{err}"
+        );
+        assert!(git(&repo, &["config", "--unset", "gc.recentObjectsHook"]));
+
+        // Commands that a trusted global git-lfs filter could execute from repo config are refused; benign
+        // LFS settings stay allowed.
+        for (key, val) in [
+            ("lfs.standalonetransferagent", "evil"),
+            ("lfs.customtransfer.evil.path", "/bin/sh"),
+            ("lfs.customtransfer.evil.args", "-c touch /tmp/pwned"),
+            ("lfs.extension.evil.clean", "/bin/sh"),
+            ("lfs.extension.evil.smudge", "/bin/sh"),
+        ] {
+            assert!(git(&repo, &["config", key, val]));
+            let err = git_snapshot(s(&repo), None).await.unwrap_err();
+            assert!(
+                err.starts_with("err.git.unsafeConfig")
+                    && err.to_ascii_lowercase().contains("lfs."),
+                "{key}: {err}"
+            );
+            assert!(git(&repo, &["config", "--unset", key]));
+        }
+        assert!(git(
+            &repo,
+            &["config", "lfs.url", "https://example.invalid/lfs"]
+        ));
+        assert!(git_snapshot(s(&repo), None).await.is_ok());
+        assert!(git(&repo, &["config", "--unset", "lfs.url"]));
+
+        // Status paths pointing outside the repository never reach `file_fingerprint`.
+        let root = Repo::find(&s(&repo), None).unwrap();
+        assert!(validate_rel_path(&root, "../outside/secret.txt").is_err());
+        assert!(validate_rel_path(&root, "a/../../outside/secret.txt").is_err());
+        assert!(validate_rel_path(&root, "a.txt").is_ok());
+
+        // Config hooks in the repository are disabled for guarded commands, while the same setup is live
+        // without the guards.
+        #[cfg(unix)]
+        {
+            let marker = tmp.join("hook-ran");
+            let command = format!("touch '{}'; false", marker.display());
+            assert!(git(&repo, &["config", "hook.pwn.event", "pre-commit"]));
+            assert!(git(&repo, &["config", "hook.pwn.command", &command]));
+            write(&repo.join("a.txt"), "two\n");
+            git_stage(s(&repo), None, vec!["a.txt".into()])
+                .await
+                .unwrap();
+            git_commit(s(&repo), None, "guarded".into()).await.unwrap();
+            assert!(!marker.exists(), "a config hook ran");
+            write(&repo.join("a.txt"), "three\n");
+            assert!(git(&repo, &["add", "a.txt"]));
+            // The hook returns false: the unguarded commit fails, proving the setup is live.
+            assert!(!git(&repo, &["commit", "-q", "-m", "unguarded"]));
+            assert!(marker.exists(), "the hook setup is not live");
+        }
     }
 }

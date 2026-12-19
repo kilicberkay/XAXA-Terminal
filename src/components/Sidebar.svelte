@@ -1187,6 +1187,8 @@
           type="button"
           class="btn btn-ghost btn-xs"
           aria-haspopup="menu"
+          data-menu-for="bulk-actions"
+          aria-expanded={menu?.trigger?.dataset.menuFor === "bulk-actions"}
           onclick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
             openMenu(selectedProfiles[0], isRtl() ? r.right : r.left, r.bottom + 4, e.currentTarget);
@@ -1441,6 +1443,8 @@
                   class="btn-icon"
                   aria-label={t("sidebar.moreFor", { name: p.name })}
                   aria-haspopup="menu"
+                  data-menu-for={`more-${p.id}`}
+                  aria-expanded={menu?.trigger?.dataset.menuFor === `more-${p.id}`}
                   title={t("sidebar.more")}
                   onclick={(e) => {
                     // Same as right-click: a row outside the selection becomes the selection

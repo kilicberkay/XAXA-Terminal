@@ -558,6 +558,9 @@ describe("SshConfigImport", () => {
       const master = screen.getByLabelText("MobaXterm master password (optional)");
       expect(document.getElementById(master.getAttribute("aria-describedby")!)?.textContent).toMatch(/MobaXterm master password/);
       await fireEvent.input(master, { target: { value: "wrong-password" } });
+      await fireEvent.keyDown(master, { key: "Enter", isComposing: true });
+      await flush();
+      expect(m.argsOf("import_mobaxterm")).toHaveLength(1);
       await fireEvent.click(within(dialog()).getByRole("button", { name: "Decrypt" }));
       await flush();
       expect(m.argsOf("import_mobaxterm").at(-1)).toEqual({ path: null, masterPassword: "wrong-password" });
