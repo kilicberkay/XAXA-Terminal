@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 560" width="1120" height="560" role="img">
+  <title>XAXA Terminal Security &amp; Vault Architecture (light)</title>
+  <defs>
+    <style>
+      .sans { font-family: 'Geist', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      .mono { font-family: 'Geist Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#C02863" />
+    </marker>
+    <marker id="arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#C2C2C8" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1120" height="560" rx="12" fill="#F4F4F6" />
+  <rect x="0.5" y="0.5" width="1119" height="559" rx="12" fill="none" stroke="#DCDCE0" stroke-width="1" />
+
+  <rect x="28" y="24" width="6" height="22" rx="2" fill="#C02863" />
+  <text x="44" y="40" class="sans" font-size="16" font-weight="700" letter-spacing="-0.02em" fill="#0E0E12">XAXA Terminal — Local-First Security &amp; Vault Flow</text>
+  <text x="1092" y="39" text-anchor="end" class="mono" font-size="11" fill="#6B6B74">Argon2id + XChaCha20-Poly1305 · Zeroize · Verified in src-tauri/src/vault.rs</text>
+  <line x1="28" y1="60" x2="1092" y2="60" stroke="#DCDCE0" stroke-width="1" />
+  <text x="28" y="84" class="mono" font-size="10.5" font-weight="600" letter-spacing="0.06em" fill="#C02863">01 · KEY DERIVATION &amp; MEMORY HYGIENE</text>
+  <rect x="28" y="96" width="240" height="118" rx="6" fill="#F4F4F6" stroke="#DCDCE0" stroke-width="1" />
+  <rect x="28" y="96" width="240" height="2.5" rx="1" fill="#C02863" />
+  <text x="42" y="120" class="sans" font-size="13" font-weight="600" fill="#0E0E12">Unlock Input</text>
+  <text x="42" y="136" class="mono" font-size="10.5" fill="#6B6B74">Master Password / Keyring</text>
+  <circle cx="46" cy="152.5" r="2" fill="#C02863" />  <text x="55" y="156" class="sans" font-size="11.5" fill="#4A4A52">Min 10 chars, backoff 250ms–5s</text>
+  <circle cx="46" cy="170.0" r="2" fill="#C02863" />  <text x="55" y="173.5" class="sans" font-size="11.5" fill="#4A4A52">Password never written to disk</text>
+  <circle cx="46" cy="187.5" r="2" fill="#C02863" />  <text x="55" y="191.0" class="sans" font-size="11.5" fill="#4A4A52">Optional OS keyring (off default)</text>
+  <line x1="270" y1="155.0" x2="292" y2="155.0" stroke="#C02863" stroke-width="1.5" marker-end="url(#arrow)" />
+  <rect x="296" y="96" width="245" height="118" rx="6" fill="#F4F4F6" stroke="#DCDCE0" stroke-width="1" />
+  <rect x="296" y="96" width="245" height="2.5" rx="1" fill="#0E7490" />
+  <text x="310" y="120" class="sans" font-size="13" font-weight="600" fill="#0E0E12">Argon2id v0x13 KDF</text>
+  <text x="310" y="136" class="mono" font-size="10.5" fill="#6B6B74">argon2 0.6 · 16B random salt</text>
+  <circle cx="314" cy="152.5" r="2" fill="#0E7490" />  <text x="323" y="156" class="sans" font-size="11.5" fill="#4A4A52">m = 64 MiB · t = 3 · p = 1</text>
+  <circle cx="314" cy="170.0" r="2" fill="#0E7490" />  <text x="323" y="173.5" class="sans" font-size="11.5" fill="#4A4A52">Load bounds: m &lt;= 1 GiB</text>
+  <circle cx="314" cy="187.5" r="2" fill="#0E7490" />  <text x="323" y="191.0" class="sans" font-size="11.5" fill="#4A4A52">Import bounds: m &lt;= 256 MiB</text>
+  <line x1="543" y1="155.0" x2="565" y2="155.0" stroke="#C02863" stroke-width="1.5" marker-end="url(#arrow)" />
+  <rect x="569" y="96" width="245" height="118" rx="6" fill="#F4F4F6" stroke="#DCDCE0" stroke-width="1" />
+  <rect x="569" y="96" width="245" height="2.5" rx="1" fill="#015A3F" />
+  <text x="583" y="120" class="sans" font-size="13" font-weight="600" fill="#0E0E12">Zeroizing Vault Key</text>
+  <text x="583" y="136" class="mono" font-size="10.5" fill="#6B6B74">zeroize 1.9 · 32-byte key in RAM</text>
+  <circle cx="587" cy="152.5" r="2" fill="#015A3F" />  <text x="596" y="156" class="sans" font-size="11.5" fill="#4A4A52">Zeroized immediately on lock</text>
+  <circle cx="587" cy="170.0" r="2" fill="#015A3F" />  <text x="596" y="173.5" class="sans" font-size="11.5" fill="#4A4A52">Exact-size serialization counter</text>
+  <circle cx="587" cy="187.5" r="2" fill="#015A3F" />  <text x="596" y="191.0" class="sans" font-size="11.5" fill="#4A4A52">secrets.rs blocks UI secret read</text>
+  <line x1="816" y1="155.0" x2="838" y2="155.0" stroke="#C02863" stroke-width="1.5" marker-end="url(#arrow)" />
+  <rect x="842" y="96" width="250" height="118" rx="6" fill="#F4F4F6" stroke="#DCDCE0" stroke-width="1" />
+  <rect x="842" y="96" width="250" height="2.5" rx="1" fill="#8A6200" />
+  <text x="856" y="120" class="sans" font-size="13" font-weight="600" fill="#0E0E12">AEAD File Format</text>
+  <text x="856" y="136" class="mono" font-size="10.5" fill="#6B6B74">XChaCha20-Poly1305 · 61B AAD</text>
+  <circle cx="860" cy="152.5" r="2" fill="#8A6200" />  <text x="869" y="156" class="sans" font-size="11.5" fill="#4A4A52">Fresh 24-byte nonce every write</text>
+  <circle cx="860" cy="170.0" r="2" fill="#8A6200" />  <text x="869" y="173.5" class="sans" font-size="11.5" fill="#4A4A52">0700 dir / 0600 file + fsync</text>
+  <circle cx="860" cy="187.5" r="2" fill="#8A6200" />  <text x="869" y="191.0" class="sans" font-size="11.5" fill="#4A4A52">Atomic rename + verified .bak</text>
+  <rect x="28" y="238" width="516" height="148" rx="8" fill="#FFFFFF" stroke="#DCDCE0" stroke-width="1" />
+  <text x="44" y="260" class="mono" font-size="10.5" font-weight="600" letter-spacing="0.06em" fill="#C02863">02 · IPC ENFORCEMENT &amp; AUTO-LOCK (lib.rs)</text>
+  <circle cx="48" cy="282.5" r="2.2" fill="#C02863" />
+  <text x="58" y="286" class="sans" font-size="11.2" fill="#4A4A52"><tspan font-weight="600" fill="#0E0E12">guard_locked:</tspan> Wraps all 276 Tauri cmds; returns err.vault.locked when locked</text>
+  <circle cx="48" cy="305.5" r="2.2" fill="#C02863" />
+  <text x="58" y="309" class="sans" font-size="11.2" fill="#4A4A52"><tspan font-weight="600" fill="#0E0E12">42-cmd allowlist:</tspan> Only unlock/create/status/reset, tray, and teardown allowed</text>
+  <circle cx="48" cy="328.5" r="2.2" fill="#C02863" />
+  <text x="58" y="332" class="sans" font-size="11.2" fill="#4A4A52"><tspan font-weight="600" fill="#0E0E12">Auto-lock &amp; sleep:</tspan> 15 min default idle + instant lock on &gt;3 min OS sleep gap</text>
+  <circle cx="48" cy="351.5" r="2.2" fill="#C02863" />
+  <text x="58" y="355" class="sans" font-size="11.2" fill="#4A4A52"><tspan font-weight="600" fill="#0E0E12">WebView boundary:</tspan> Strict CSP, per-window caps, loopback 127.0.0.1 WS token</text>
+  <rect x="564" y="238" width="528" height="148" rx="8" fill="#FFFFFF" stroke="#DCDCE0" stroke-width="1" />
+  <text x="580" y="260" class="mono" font-size="10.5" font-weight="600" letter-spacing="0.06em" fill="#C02863">03 · ENCRYPTED STORAGE PARTITIONING</text>
+  <rect x="580" y="274" width="242" height="96" rx="6" fill="#F4F4F6" stroke="#DCDCE0" stroke-width="1" />
+  <rect x="580" y="274" width="242" height="2.5" fill="#015A3F" />
+  <text x="592" y="294" class="mono" font-size="11" font-weight="600" fill="#0E0E12">vault.xaxa (BYO-Sync safe)</text>
+  <text x="592" y="312" class="sans" font-size="11" fill="#4A4A52">Profiles, Identities, Snippets,</text>
+  <text x="592" y="328" class="sans" font-size="11" fill="#4A4A52">Group Defaults, known_hosts, Certs</text>
+  <text x="592" y="348" class="mono" font-size="9.8" fill="#6B6B74">5s poll · LWW + 90d tombstones</text>
+  <rect x="834" y="274" width="242" height="96" rx="6" fill="#F4F4F6" stroke="#DCDCE0" stroke-width="1" />
+  <rect x="834" y="274" width="242" height="2.5" fill="#8A6200" />
+  <text x="846" y="294" class="mono" font-size="11" font-weight="600" fill="#0E0E12">Device-Local Only (never synced)</text>
+  <text x="846" y="312" class="sans" font-size="11" fill="#4A4A52">history.xaxa · clipboard.xaxa</text>
+  <text x="846" y="328" class="sans" font-size="11" fill="#4A4A52">scrollback.xaxa · versions/ (50 MiB)</text>
+  <text x="846" y="348" class="mono" font-size="9.8" fill="#6B6B74">Excluded from exports &amp; sync</text>
+  <rect x="28" y="406" width="1064" height="128" rx="8" fill="#FFFFFF" stroke="#DCDCE0" stroke-width="1" />
+  <text x="44" y="428" class="mono" font-size="10.5" font-weight="600" letter-spacing="0.06em" fill="#C02863">04 · PROTOCOL TRUST &amp; UNTRUSTED INPUT HARDENING</text>
+  <rect x="44" y="440" width="334" height="80" rx="6" fill="#F4F4F6" stroke="#DCDCE0" stroke-width="1" />
+  <rect x="44" y="440" width="3" height="80" rx="1.5" fill="#1D4ED8" />
+  <text x="57" y="459" class="sans" font-size="12" font-weight="600" fill="#0E0E12">SSH &amp; TLS Pinning</text>
+  <text x="57" y="474" class="mono" font-size="9.8" fill="#6B6B74">known_hosts + SHA-256 DER</text>
+  <text x="57" y="492" class="sans" font-size="10.4" fill="#4A4A52">Checks vault + ~/.ssh/known_hosts (@revoked &amp;</text>
+  <text x="57" y="507" class="sans" font-size="10.4" fill="#4A4A52">@cert-authority). Pins FTPS/VNC/RDP; no plain RDP.</text>
+  <rect x="393" y="440" width="334" height="80" rx="6" fill="#F4F4F6" stroke="#DCDCE0" stroke-width="1" />
+  <rect x="393" y="440" width="3" height="80" rx="1.5" fill="#C02863" />
+  <text x="406" y="459" class="sans" font-size="12" font-weight="600" fill="#0E0E12">Untrusted Vault &amp; Settings Import</text>
+  <text x="406" y="474" class="mono" font-size="9.8" fill="#6B6B74">sanitize_untrusted + guardImport</text>
+  <text x="406" y="492" class="sans" font-size="10.4" fill="#4A4A52">Strips startup cmds, expect rules, tunnels,</text>
+  <text x="406" y="507" class="sans" font-size="10.4" fill="#4A4A52">ProxyCommand &amp; RDP device redirection on import.</text>
+  <rect x="742" y="440" width="334" height="80" rx="6" fill="#F4F4F6" stroke="#DCDCE0" stroke-width="1" />
+  <rect x="742" y="440" width="3" height="80" rx="1.5" fill="#015A3F" />
+  <text x="755" y="459" class="sans" font-size="12" font-weight="600" fill="#0E0E12">Hostile Git &amp; OS Protections</text>
+  <text x="755" y="474" class="mono" font-size="9.8" fill="#6B6B74">git.rs + Windows UNC block</text>
+  <text x="755" y="492" class="sans" font-size="10.4" fill="#4A4A52">Disables repo git hooks, GIT_ALLOW_PROTOCOL=none,</text>
+  <text x="755" y="507" class="sans" font-size="10.4" fill="#4A4A52">core.fsmonitor=false. Blocks Win UNC NTLM leaks.</text>
+</svg>
